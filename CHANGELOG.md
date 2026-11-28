@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.3.16
 
 - The sidebar adopts a quieter rail layout: normal tabs sit flat on the canvas while active, blocked, plan-ready, and failed tabs elevate into 1dp-ringed cards with a full-width command drawer; Tree and Inbox move into a segmented bar with a waiting count; worker tabs connect via continuous rounded tree lines with a unified fold/count pill on line 2 and auto-fold fleets larger than four into a summary chip while keeping blocked workers visible.
 - The chat no longer shows a live inset of the agent's terminal above the composer. It repeated the status line; Alt+T still shows the whole screen.
