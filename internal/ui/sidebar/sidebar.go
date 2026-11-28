@@ -149,12 +149,13 @@ type Sidebar struct {
 	boardBt           widget.Clickable
 	monitorBt         widget.Clickable
 
-	undo             *undoNote
-	undoBtn, viewBtn widget.Clickable
-	snoozeBtn        [4]widget.Clickable
-	presets          []snoozePreset // the Snooze flyout's, as drawn
-	flyAct           int            // the menu entry whose flyout shows: actMove or actSnooze
-	inboxDrawn       bool           // the elems are the inbox's
+	undo              *undoNote
+	undoBtn, viewBtn  widget.Clickable
+	treeBtn, inboxBtn widget.Clickable
+	snoozeBtn         [4]widget.Clickable
+	presets           []snoozePreset // the Snooze flyout's, as drawn
+	flyAct            int            // the menu entry whose flyout shows: actMove or actSnooze
+	inboxDrawn        bool           // the elems are the inbox's
 
 	hostBtn map[string]*widget.Clickable // the host list's rows, "s:" session or "a:" pane
 	// The machine lines of a shared session's tree: their input by host,
@@ -483,6 +484,11 @@ func (s *Sidebar) Layout(gtx layout.Context, th *theme.Theme, st *model.State, s
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		bar(func(gtx layout.Context) layout.Dimensions {
 			d := s.header(gtx, th, name)
+			top += d.Size.Y
+			return d
+		}),
+		bar(func(gtx layout.Context) layout.Dimensions {
+			d := s.modeBar(gtx, v)
 			top += d.Size.Y
 			return d
 		}),

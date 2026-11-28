@@ -84,13 +84,29 @@ func sameAgent(app, agent string) bool {
 	return ok && (rest == "" || rest == "code" || rest == "cli")
 }
 
-// linesHeight is what tab id's program and status lines add to its row.
+// showProgram returns tab id's program report unless why already shows the same
+// error message and the program has no progress bar to display.
+func (v *view) showProgram(id, why string) *model.Program {
+	p := v.program[id]
+	if p == nil {
+		return nil
+	}
+	if why != "" && p.Progress < 0 {
+		if pm := firstLine(p.Message); pm != "" && (pm == why || p.App != "" && p.App+": "+pm == why) {
+			return nil
+		}
+	}
+	return p
+}
+
+// linesHeight is what tab id's program, reason and status lines add to its row.
 func (v *view) linesHeight(gtx layout.Context, id string) int {
 	h := statusHeight(gtx, v.th, v.status[id])
-	if whyLine(v.activity[id]) != "" {
+	why := whyLine(v.rowActivity(id))
+	if why != "" {
 		h += statusHeight(gtx, v.th, "why")
 	}
-	if v.program[id] != nil {
+	if v.showProgram(id, why) != nil {
 		_, l2 := rowLines(gtx, v.th)
 		h += gtx.Dp(statusGap) + l2
 	}

@@ -19,12 +19,15 @@ import (
 
 // switchFlash is how long the header's session name glows after the
 // window switched sessions.
-const switchFlash = 700 * time.Millisecond
+const (
+	switchFlash = 700 * time.Millisecond
+	headerH     = 52
+)
 
-// header is aide's brand bar: h-14, border-b, px-3, a 24px mark, then the
+// header is the brand bar: 52dp, border-b, px-3, a 22dp mark, then the
 // session's name, which opens the session switcher.
 func (s *Sidebar) header(gtx layout.Context, th *theme.Theme, session string) layout.Dimensions {
-	h := gtx.Dp(56)
+	h := gtx.Dp(headerH)
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 	gtx.Constraints = layout.Exact(image.Pt(w-gtx.Dp(18*2), h-1))
@@ -50,7 +53,7 @@ func (s *Sidebar) header(gtx layout.Context, th *theme.Theme, session string) la
 	}
 	if s.Host != "" {
 		// why: hrow measures the tag before the buttons after it, so it must leave them room.
-		reserve := gtx.Dp(22) + 4*gtx.Dp(28) + 6*gtx.Dp(6) + gtx.Dp(28) // logo, buttons, gaps, a cut session name
+		reserve := gtx.Dp(22) + 3*gtx.Dp(28) + 5*gtx.Dp(6) + gtx.Dp(28) // logo, buttons, gaps, a cut session name
 		hostMax := min(gtx.Dp(112), gtx.Constraints.Max.X-reserve)
 		items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
 			return hostTag(gtx, th, s.Host, hostMax)
@@ -63,13 +66,11 @@ func (s *Sidebar) header(gtx layout.Context, th *theme.Theme, session string) la
 		s.events = append(s.events, ToggleMonitor{})
 	}
 	hrow(gtx, h-1, gtx.Dp(6), append(items, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-		return s.viewButton(gtx, th)
-	}}, item{w: func(gtx layout.Context) layout.Dimensions {
 		return s.boardButton(gtx, th)
 	}}, item{w: func(gtx layout.Context) layout.Dimensions {
 		return toggleButton(gtx, th, &s.monitorBt, s.MonitorOn, icCPU)
 	}}, item{w: func(gtx layout.Context) layout.Dimensions {
-		return iconButton(gtx, th, &s.newTab, icPlus, gtx.Dp(28), gtx.Dp(16), true)
+		return s.newTabButton(gtx, th)
 	}})...)
 	off.Pop()
 	return layout.Dimensions{Size: image.Pt(w, h)}
@@ -125,10 +126,29 @@ func (s *Sidebar) sessionButton(gtx layout.Context, th *theme.Theme, name string
 	})
 }
 
-// viewButton switches between the tree and the inbox: an inbox glyph,
-// primary on a tinted fill while the inbox shows.
-func (s *Sidebar) viewButton(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	return toggleButton(gtx, th, &s.viewBtn, s.Inbox, icInbox)
+// newTabButton is the header's + button: subtle elevated rest fill and ring,
+// brighter on hover.
+func (s *Sidebar) newTabButton(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	size := gtx.Dp(28)
+	gtx.Constraints = layout.Exact(image.Pt(size, size))
+	glyph := gtx.Dp(16)
+	box := iconBox(size, glyph)
+	return clickable(gtx, &s.newTab, func(gtx layout.Context) layout.Dimensions {
+		rect := image.Rect(0, 0, box, box)
+		r := gtx.Dp(6)
+		fill := theme.Mix(th.Sidebar, th.Fg, 0.05)
+		col := theme.Mix(th.Fg, th.Muted, 0.3)
+		if s.newTab.Hovered() {
+			fill = th.SurfaceSecondary
+			col = th.Fg
+		}
+		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(rect, r).Op(gtx.Ops))
+		kit.Border(gtx, rect, r, gtx.Dp(1), th.BorderSubtle)
+		drawCentered(gtx, box, func(gtx layout.Context) layout.Dimensions {
+			return drawIcon(gtx, icPlus, glyph, col, 0)
+		})
+		return layout.Dimensions{Size: image.Pt(size, size)}
+	})
 }
 
 // toggleButton is a header button for a view that is on or off: the glyph,

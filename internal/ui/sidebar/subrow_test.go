@@ -102,7 +102,7 @@ func TestSubRows(t *testing.T) {
 func TestSubRowClick(t *testing.T) {
 	h := newSubHarness(t)
 	e := h.elem('a', "p3")
-	evs := h.click(f32.Pt(150, float32(56+(e.top+e.bot)/2)))
+	evs := h.click(f32.Pt(150, float32(chromeTop+(e.top+e.bot)/2)))
 	if !slices.Contains(evs, Event(SelectWorkspace{WorkspaceID: "m", PaneID: "p3"})) {
 		t.Fatalf("click on p3's sub-row sent %v", evs)
 	}
@@ -128,15 +128,16 @@ func TestSubRowAnswers(t *testing.T) {
 	if e1, _ := v.sub("m", "p1"); h.s.subAnswering(v, e1) {
 		t.Error("a working sub-row has Allow")
 	}
-	// Find Allow on p2's second line and click it.
+	// Find Allow on p2's stacked third line (below line 1 + hairline + mono detail) and click it.
 	e := h.elem('a', "p2")
 	th := theme.Dark()
 	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	line := gtx.Sp(th.Sp(theme.Small) * 1.5)
-	y := float32(56 + e.top + 3 + line + 3 + answerHeight(gtx, th)/2)
+	_, l2 := rowLines(gtx, th)
+	y := float32(chromeTop + e.top + subCardMargin + 5 + line + 5 + 1 + 5 + l2 + 5 + answerHeight(gtx, th)/2)
 	r := h.s.sub("p2")
 	var at f32.Point
-	for x := float32(280); x > 100 && at == (f32.Point{}); x -= 2 {
+	for x := float32(40); x < 240 && at == (f32.Point{}); x += 2 {
 		h.move(f32.Pt(x, y))
 		if r.allow.Hovered() {
 			at = f32.Pt(x, y)
@@ -161,7 +162,7 @@ func TestSubRowAnswers(t *testing.T) {
 func TestDragSubRows(t *testing.T) {
 	h := newSubHarness(t)
 	m, last := h.elem('s', "m"), h.elem('a', "p3")
-	p := f32.Pt(150, float32(56+h.elem('a', "p1").top+4))
+	p := f32.Pt(150, float32(chromeTop+h.elem('a', "p1").top+4))
 	h.pointer(pointer.Press, p)
 	h.pointer(pointer.Drag, p.Add(f32.Pt(0, 10)))
 	if !h.s.Dragging() || h.s.drag.kind != 's' || h.s.drag.id != "m" {
@@ -232,5 +233,62 @@ func TestChatRowNoAnswer(t *testing.T) {
 	v = newView(layout.Context{}, theme.Dark(), &h.st, "", "u1")
 	if h.s.answering(v, "u2", false, v.ownActivity("u2")) {
 		t.Error("a chat's row offers Allow and Deny")
+	}
+}
+
+// TestSubRowStackedAndConnectors: asking sub-rows stack line 1, hairline,
+// full-width mono detail, and action pills; consecutive sub-rows sit gapless
+// so the rounded tree connector has zero breaks and stops cleanly on isLast.
+func TestSubRowStackedAndConnectors(t *testing.T) {
+	h := newSubHarness(t)
+	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	th := theme.Dark()
+
+	flatH := subRowHeight(gtx, th, false, false, false)
+	noDetailH := subRowHeight(gtx, th, true, false, true)
+	withDetailH := subRowHeight(gtx, th, true, true, true)
+	if !(flatH < noDetailH && noDetailH < withDetailH) {
+		t.Fatalf("heights flat=%d noDetail=%d withDetail=%d, want strictly increasing", flatH, noDetailH, withDetailH)
+	}
+
+	p1, p2, p3 := h.elem('a', "p1"), h.elem('a', "p2"), h.elem('a', "p3")
+	if p1.bot != p2.top || p2.bot != p3.top {
+		t.Fatalf("gaps between sub-rows: p1=[%d,%d] p2=[%d,%d] p3=[%d,%d]", p1.top, p1.bot, p2.top, p2.bot, p3.top, p3.bot)
+	}
+	if p2.bot-p2.top != withDetailH {
+		t.Fatalf("asking sub-row height = %d, want stacked %d", p2.bot-p2.top, withDetailH)
+	}
+	// Exercise both !isLast (continuous trunk) and isLast (stops at curve).
+	subGuide(gtx, th, gtx.Dp(subIndent), 13, flatH, false)
+	subGuide(gtx, th, gtx.Dp(subIndent), 13, flatH, true)
+}
+
+// TestDuplicateProgramErrorSuppressed: when whyLine already displays the same
+// error message as a program report (with no progress bar), showProgram drops
+// the duplicate program line.
+func TestDuplicateProgramErrorSuppressed(t *testing.T) {
+	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	th := theme.Dark()
+	st := model.State{
+		Workspaces: []model.Workspace{{ID: "deploy", Name: "Deploy staging"}, {ID: "build", Name: "Release build"}},
+		Panes: []model.Pane{
+			{ID: "p1", WorkspaceID: "deploy", Program: &model.Program{App: "terraform", State: "error", Progress: -1, Message: "Apply failed: 2 errors"}},
+			{ID: "p2", WorkspaceID: "build", Program: &model.Program{App: "cargo", State: "working", Progress: 40, Message: "Compiling 112/280"}},
+		},
+		Activities: []model.Activity{
+			{PaneID: "p1", WorkspaceID: "deploy", Provider: model.ProviderTerminal, State: model.StateError, Detail: "Apply failed: 2 errors"},
+			{PaneID: "p2", WorkspaceID: "build", Provider: model.ProviderTerminal, State: model.StateWorking, Detail: "Compiling 112/280"},
+		},
+	}
+	v := newView(gtx, th, &st, "", "")
+	if p := v.showProgram("deploy", whyLine(v.rowActivity("deploy"))); p != nil {
+		t.Fatalf("duplicate program error not suppressed: %+v", p)
+	}
+	_, l2 := rowLines(gtx, th)
+	if got, want := v.linesHeight(gtx, "deploy"), gtx.Dp(statusGap)+l2; got != want {
+		t.Fatalf("deploy linesHeight = %d, want single why line %d", got, want)
+	}
+	if p := v.showProgram("build", whyLine(v.rowActivity("build"))); p == nil {
+		t.Fatal("progress bar program line was suppressed")
 	}
 }

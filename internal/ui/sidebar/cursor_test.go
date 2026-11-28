@@ -181,3 +181,37 @@ func TestCursorStyle(t *testing.T) {
 		t.Errorf("the cursor ring is %vdp, no heavier than the shown tab's 1dp border", cursorRingW)
 	}
 }
+
+// TestCursorAutoFoldToggle: Right unfolds an auto-folded (>4) fleet so the
+// cursor can step into its workers, and Left folds it back.
+func TestCursorAutoFoldToggle(t *testing.T) {
+	st := model.State{
+		Workspaces: []model.Workspace{{ID: "o", Name: "orch"}},
+		Activities: []model.Activity{{PaneID: "po", WorkspaceID: "o", Provider: model.ProviderClaude, State: model.StateWorking}},
+	}
+	for i := range 5 {
+		id := fmt.Sprintf("w%d", i+1)
+		st.Workspaces = append(st.Workspaces, model.Workspace{ID: id, Name: id, Parent: "o"})
+		st.Activities = append(st.Activities, model.Activity{PaneID: "p" + id, WorkspaceID: id, Provider: model.ProviderClaude, State: model.StateWorking})
+	}
+	var s Sidebar
+	s.Focus(&st, "", "o")
+	if cursorAt(&s) != "s:o" {
+		t.Fatalf("cursor starts on %s, want s:o", cursorAt(&s))
+	}
+	// Right unfolds the auto-folded fleet, second Right enters w1.
+	s.Key(&st, "", "o", key.Event{Name: key.NameRightArrow, State: key.Press})
+	if v, _ := s.cursorView(&st, "", "o"); s.isFolded(v, "o") {
+		t.Fatal("Right did not unfold auto-folded fleet")
+	}
+	s.Key(&st, "", "o", key.Event{Name: key.NameRightArrow, State: key.Press})
+	if cursorAt(&s) != "a:w1" {
+		t.Fatalf("second Right landed on %s, want a:w1", cursorAt(&s))
+	}
+	// Left returns to o, second Left folds it again.
+	s.Key(&st, "", "o", key.Event{Name: key.NameLeftArrow, State: key.Press})
+	s.Key(&st, "", "o", key.Event{Name: key.NameLeftArrow, State: key.Press})
+	if v, _ := s.cursorView(&st, "", "o"); !s.isFolded(v, "o") {
+		t.Fatal("Left did not re-fold fleet")
+	}
+}

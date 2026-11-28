@@ -128,7 +128,7 @@ func (h *dragHarness) at(id string, dy int) f32.Point {
 			if e.kind == 'g' {
 				top = e.head
 			}
-			return f32.Pt(100, float32(top+dy+56)) // below the 56dp header
+			return f32.Pt(100, float32(top+dy+chromeTop)) // below header + mode bar
 		}
 	}
 	h.t.Fatalf("no element %s", id)

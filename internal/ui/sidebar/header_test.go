@@ -25,12 +25,12 @@ func TestHeaderButtonsFitWithHost(t *testing.T) {
 		frame := func() {
 			ops.Reset()
 			gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
-				Constraints: layout.Exact(image.Pt(288, 56))}
+				Constraints: layout.Exact(image.Pt(288, headerH))}
 			s.header(gtx, theme.Dark(), "swift-otter")
 			r.Frame(&ops)
 		}
 		frame()
-		r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(288-18-14, 28)}) // the middle of the last 28dp button
+		r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(288-18-14, headerH/2)}) // the middle of the last 28dp button
 		frame()
 		if !s.newTab.Hovered() {
 			t.Errorf("host %q: the new tab button is not at the header's right edge", host)

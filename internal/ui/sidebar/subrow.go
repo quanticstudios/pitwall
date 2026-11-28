@@ -146,12 +146,24 @@ func (s *Sidebar) sub(pane string) *subRow {
 	return r
 }
 
-// shownSubs is tab id's sub-rows as drawn: all of them, or while the
-// user folded them only those that ask for an answer and the worker on
-// screen.
+// autoFoldThreshold is the maximum number of sub-rows shown expanded by
+// default; larger fleets auto-fold until the user expands them.
+const autoFoldThreshold = 4
+
+// isFolded reports whether tab id's sub-rows are folded away: explicit user
+// toggle when set, otherwise auto-folded for fleets larger than 4.
+func (s *Sidebar) isFolded(v *view, id string) bool {
+	if explicit, set := s.folded[id]; set {
+		return explicit
+	}
+	return len(v.subsOf(id)) > autoFoldThreshold
+}
+
+// shownSubs is tab id's sub-rows as drawn: all of them, or while folded only
+// those that ask for an answer and the worker on screen.
 func (s *Sidebar) shownSubs(v *view, id string) []subEntry {
 	all := v.subsOf(id)
-	if !s.folded[id] {
+	if !s.isFolded(v, id) {
 		return all
 	}
 	var out []subEntry
@@ -161,6 +173,103 @@ func (s *Sidebar) shownSubs(v *view, id string) []subEntry {
 		}
 	}
 	return out
+}
+
+// foldSummaryKey is the key in s.subs for tab id's folded summary chip.
+func foldSummaryKey(id string) string { return "\x00fold:" + id }
+
+// showFoldSummary reports whether tab id shows the compact folded summary chip
+// under its parent row: folded with at least one hidden sub-row.
+func (s *Sidebar) showFoldSummary(v *view, id string) bool {
+	if !s.isFolded(v, id) {
+		return false
+	}
+	return len(v.subsOf(id)) > len(s.shownSubs(v, id))
+}
+
+// foldSummaryHeight is the vertical slot reserved for the folded summary chip.
+func foldSummaryHeight(gtx layout.Context, th *theme.Theme) int {
+	_, l2 := rowLines(gtx, th)
+	return max(gtx.Dp(22), l2+gtx.Dp(5)) + gtx.Dp(4)
+}
+
+// foldSummaryText summarizes subs by state: "1 blocked · 7 working · 4 done".
+func foldSummaryText(v *view, subs []subEntry) string {
+	var blocked, working, done int
+	for _, e := range subs {
+		a, p := v.act(e), v.prompt(e)
+		switch {
+		case asking(p) || (a != nil && a.State == model.StateError):
+			blocked++
+		case a != nil && (a.State == model.StateWorking || a.State == model.StateConnecting || a.State == model.StateTerminalRunning):
+			working++
+		default:
+			done++
+		}
+	}
+	var parts []string
+	if blocked > 0 {
+		parts = append(parts, strconv.Itoa(blocked)+" blocked")
+	}
+	if working > 0 {
+		parts = append(parts, strconv.Itoa(working)+" working")
+	}
+	if done > 0 {
+		parts = append(parts, strconv.Itoa(done)+" done")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// foldSummaryChip draws the compact clickable summary chip under a folded
+// parent row, toggling expansion on click.
+func (s *Sidebar) foldSummaryChip(gtx layout.Context, v *view, id string) layout.Dimensions {
+	th := v.th
+	_, l2 := rowLines(gtx, th)
+	chipH := max(gtx.Dp(22), l2+gtx.Dp(5))
+	totalH := chipH + gtx.Dp(4)
+	w := gtx.Constraints.Max.X
+	maxW := max(w-gtx.Dp(subIndent)-gtx.Dp(4), 0)
+	fr := s.sub(foldSummaryKey(id))
+	summary := foldSummaryText(v, v.subsOf(id))
+
+	o := op.Offset(image.Pt(gtx.Dp(subIndent), gtx.Dp(2))).Push(gtx.Ops)
+	bg := theme.Mix(th.Sidebar, th.Fg, 0.045)
+	if fr.click.Hovered() {
+		bg = theme.Mix(th.Sidebar, th.Fg, 0.09)
+	}
+	border := theme.Mix(th.Sidebar, th.Fg, 0.08)
+	px := gtx.Dp(7)
+	cg := gtx
+	cg.Constraints = layout.Constraints{Max: image.Pt(maxW, chipH)}
+	clickable(cg, &fr.click, func(gtx layout.Context) layout.Dimensions {
+		m := op.Record(gtx.Ops)
+		ig := gtx
+		ig.Constraints = layout.Constraints{Max: image.Pt(max(maxW-2*px, 0), chipH)}
+		d := hrowFit(ig, chipH, gtx.Dp(6),
+			item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
+				col := th.Readable(th.Muted, bg)
+				if fr.click.Hovered() {
+					col = th.Fg
+				}
+				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), col, summary)
+			}},
+			item{w: func(gtx layout.Context) layout.Dimensions {
+				return label(gtx, th, medium(th.UIFont), th.Sp(theme.Caption), th.Readable(th.Primary, bg), "Show all")
+			}},
+		)
+		call := m.Stop()
+		sz := image.Pt(min(d.Size.X+2*px, maxW), chipH)
+		rect := image.Rectangle{Max: sz}
+		rr := gtx.Dp(5)
+		paint.FillShape(gtx.Ops, bg, clip.UniformRRect(rect, rr).Op(gtx.Ops))
+		kit.Border(gtx, rect, rr, max(gtx.Dp(1), 1), border)
+		co := op.Offset(image.Pt(px, 0)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		co.Pop()
+		return layout.Dimensions{Size: sz}
+	})
+	o.Pop()
+	return layout.Dimensions{Size: image.Pt(w, totalH)}
 }
 
 // asking reports whether a waits on the user's answer: an approval, a
@@ -195,18 +304,54 @@ func answerHeight(gtx layout.Context, th *theme.Theme) int {
 	return max(gtx.Dp(answerH), gtx.Sp(th.Sp(theme.Caption)*1.6))
 }
 
-// subPad is the space above and below a sub-row's line, in dp: 26dp
-// rows at the default size.
-const subPad = 4
+// subPad is the space above and below a flat sub-row's line, in dp: 26dp
+// rows at the default size. subCardMargin is the vertical margin around an
+// elevated asking sub-row card.
+const (
+	subPad        = 4
+	subCardMargin = 2
+)
 
-// subHeight is a sub-row's height: a line of small text at 1.5, subPad
-// above and below, and with Allow and Deny a second line for them.
-func subHeight(gtx layout.Context, th *theme.Theme, answering bool) int {
-	h := gtx.Sp(th.Sp(theme.Small)*1.5) + 2*gtx.Dp(subPad)
-	if answering {
-		h += answerHeight(gtx, th) + gtx.Dp(subPad)
+// subRowHeight is a sub-row's height: flat single line when !card, or an
+// elevated stacked card (line 1 + 1dp hairline + optional mono detail +
+// optional answer pills) when card.
+func subRowHeight(gtx layout.Context, th *theme.Theme, card, hasDetail, answering bool) int {
+	line := gtx.Sp(th.Sp(theme.Small) * 1.5)
+	if !card {
+		return line + 2*gtx.Dp(subPad)
 	}
+	h := 2*gtx.Dp(subCardMargin) + gtx.Dp(5) + line + gtx.Dp(5)
+	if !hasDetail && !answering {
+		return h
+	}
+	_, l2 := rowLines(gtx, th)
+	h += max(gtx.Dp(1), 1) + gtx.Dp(5)
+	if hasDetail {
+		h += l2
+		if answering {
+			h += gtx.Dp(5)
+		}
+	}
+	if answering {
+		h += answerHeight(gtx, th)
+	}
+	h += gtx.Dp(6)
 	return h
+}
+
+// subHeight is a sub-row's height: flat single line, or an elevated asking
+// card with detail and answer pills when answering.
+func subHeight(gtx layout.Context, th *theme.Theme, answering bool) int {
+	return subRowHeight(gtx, th, answering, answering, answering)
+}
+
+// subEntryHeight is sub-row e's laid-out height in v.
+func (s *Sidebar) subEntryHeight(gtx layout.Context, v *view, e subEntry, ghost bool) int {
+	p := v.prompt(e)
+	card := !ghost && asking(p)
+	answering := !ghost && s.subAsks(v, e)
+	hasDetail := card && p != nil && clampDetail(p.Detail) != ""
+	return subRowHeight(gtx, v.th, card, hasDetail, answering)
 }
 
 // paneAgent is the agent running in ap.
@@ -236,70 +381,111 @@ func paneTitle(ap model.AgentPane) string {
 	return agent
 }
 
-// subRowAt draws sub-row e under tab, the lifted copy when ghost, and
-// reports whether its pill animates.
-func (s *Sidebar) subRowAt(gtx layout.Context, v *view, tab string, e subEntry, ghost bool) (layout.Dimensions, bool) {
+// subRowAt draws sub-row e under tab, the lifted copy when ghost, with
+// isLast controlling whether the rounded tree connector stops at the curve or
+// continues down to the next sibling. It reports whether its dot animates.
+func (s *Sidebar) subRowAt(gtx layout.Context, v *view, tab string, e subEntry, ghost, isLast bool) (layout.Dimensions, bool) {
 	th := v.th
 	r := s.sub(e.id())
 	a, p := v.act(e), v.prompt(e)
+	card := !ghost && asking(p)
 	answering := !ghost && s.subAsks(v, e)
+	detail := ""
+	if card && p != nil {
+		detail = clampDetail(p.Detail)
+	}
+	hasDrawer := card && (detail != "" || answering)
 	w := gtx.Constraints.Max.X
-	h := subHeight(gtx, th, answering)
+	h := subRowHeight(gtx, th, card, detail != "", answering)
 	line, pad, inset := gtx.Sp(th.Sp(theme.Small)*1.5), gtx.Dp(subPad), gtx.Dp(8)
-	// Inside its tab's tile: its right column lines up with the tab's.
+	_, l2 := rowLines(gtx, th)
 	rect := image.Rect(gtx.Dp(subIndent), 0, w-gtx.Dp(4), h)
 	size := rect.Size()
 	rr := gtx.Dp(theme.RadiusControl)
+	margin, cardTopPad := 0, pad
+	if card {
+		rr = gtx.Dp(7)
+		margin, cardTopPad = gtx.Dp(subCardMargin), gtx.Dp(5)
+	}
+	cardRect := image.Rect(0, margin, size.X, size.Y-margin)
+	markY := margin + cardTopPad + line/2
+
 	focused := !ghost && tab == v.active && e.id() == s.Pane
 	if e.worker != nil {
 		focused = !ghost && e.worker.ID == v.active
 	}
 	hovered := !ghost && (r.hovered() || s.menuWS == e.id())
-	tile := s.row(tab).tile // the tab's tile, drawn just before
-	if tile.A == 0 || ghost {
-		tile = th.Sidebar
+	accent := th.Yellow
+	if p != nil && p.State == model.StatePlanReady {
+		accent = th.Purple
 	}
-	base := tile
+	base := th.Sidebar
+	ring := color.NRGBA{}
 	switch {
-	case ghost, hovered:
+	case ghost:
 		base = tileHover(th, th.SurfaceSecondary)
+	case card:
+		base = theme.Mix(th.Sidebar, accent, 0.10)
+		ring = theme.Mix(th.Sidebar, accent, 0.24)
+		if hovered {
+			base = tileHover(th, base)
+		}
+	case hovered:
+		base = tileHover(th, th.Sidebar)
 	case focused:
-		base = theme.Mix(tile, th.Primary, 0.12)
+		base = theme.Mix(th.Sidebar, th.Primary, 0.12)
 	case e.worker != nil && s.selected[e.worker.ID]:
-		base = theme.Mix(tile, th.Primary, 0.1)
+		base = theme.Mix(th.Sidebar, th.Primary, 0.1)
 	}
 	cursor := !ghost && s.cursorOn('a', e.id())
 	if cursor {
 		base = cursorFill(th, base, focused)
 	}
-	subGuide(gtx, th, tile, rect.Min.X, pad+line/2)
+	subGuide(gtx, th, rect.Min.X, markY, h, isLast)
 	defer op.Offset(rect.Min).Push(gtx.Ops).Pop()
+	drawerY := margin + cardTopPad + line + cardTopPad
+	drawerBg := base
 	if !ghost {
 		base = r.fill(gtx, base, hovered)
-		if base != tile {
-			paint.FillShape(gtx.Ops, base, clip.UniformRRect(image.Rectangle{Max: size}, rr).Op(gtx.Ops))
+		if base != th.Sidebar {
+			paint.FillShape(gtx.Ops, base, clip.UniformRRect(cardRect, rr).Op(gtx.Ops))
+		}
+		if hasDrawer {
+			drawerBg = drawerFill(th, base)
+			c := clip.UniformRRect(cardRect, rr).Push(gtx.Ops)
+			paint.FillShape(gtx.Ops, drawerBg, clip.Rect{Min: image.Pt(0, drawerY), Max: image.Pt(size.X, cardRect.Max.Y)}.Op())
+			paint.FillShape(gtx.Ops, tileHairline(th, base), clip.Rect{Min: image.Pt(0, drawerY), Max: image.Pt(size.X, drawerY+max(gtx.Dp(1), 1))}.Op())
+			c.Pop()
 		}
 		if cursor {
-			cursorRing(gtx, th, image.Rectangle{Max: size}, rr)
-		} else if gtx.Focused(&r.click) {
-			g := gtx.Dp(3)
-			kit.FocusRing(gtx, th, image.Rectangle{Max: size}.Inset(g), max(rr-g, 0))
+			cursorRing(gtx, th, cardRect, rr)
+		} else {
+			drawTileRing(gtx, cardRect, rr, ring)
+			if gtx.Focused(&r.click) {
+				g := gtx.Dp(3)
+				kit.FocusRing(gtx, th, cardRect.Inset(g), max(rr-g, 0))
+			}
 		}
 	}
-	// What it asks to do keeps a few words beside them.
-	answerG := gtx
-	answerG.Constraints = layout.Constraints{Max: image.Pt(max(size.X-2*inset-gtx.Dp(18+6+36), 0), answerHeight(gtx, th))}
-	answerW := 0
-	if answering {
-		answerW = answerSize(answerG, th, *p, base).X
+	// Stacked drawer: line 2 gets full-width mono detail, line 3 gets full-width pills.
+	drawerContentY := drawerY + max(gtx.Dp(1), 1) + gtx.Dp(5)
+	answerY := drawerContentY
+	if detail != "" {
+		answerY += l2 + gtx.Dp(5)
 	}
+	answerG := gtx
+	answerG.Constraints = layout.Constraints{Max: image.Pt(max(size.X-2*inset, 0), answerHeight(gtx, th))}
 	content := func(gtx layout.Context) layout.Dimensions {
 		g := gtx
 		g.Constraints = layout.Exact(image.Pt(size.X-2*inset, line))
-		o := op.Offset(image.Pt(inset, pad)).Push(gtx.Ops)
+		o := op.Offset(image.Pt(inset, margin+cardTopPad)).Push(gtx.Ops)
 		col := theme.Mix(base, th.Fg, 0.85)
-		if focused || ghost || model.Tier(a) == model.TierAttention {
+		nameFont := medium(th.UIFont)
+		if focused || ghost || card || model.Tier(a) == model.TierAttention {
 			col = th.Fg
+		}
+		if card {
+			nameFont = semibold(th.UIFont)
 		}
 		items := []item{
 			{w: func(gtx layout.Context) layout.Dimensions {
@@ -313,7 +499,7 @@ func (s *Sidebar) subRowAt(gtx layout.Context, v *view, tab string, e subEntry, 
 				if (e.worker != nil && s.renaming == e.worker.ID || s.replying == e.id()) && !ghost {
 					return s.renameField(gtx, th)
 				}
-				return label(gtx, th, medium(th.UIFont), th.Sp(theme.Small), col, subTitle(e))
+				return label(gtx, th, nameFont, th.Sp(theme.Small), col, subTitle(e))
 			}},
 		}
 		if e.worker != nil {
@@ -333,7 +519,7 @@ func (s *Sidebar) subRowAt(gtx layout.Context, v *view, tab string, e subEntry, 
 			prog = nil // the pill beside it already says the state
 		}
 		if prog != nil {
-			// A build the agent runs: its name and progress, before the agent's pill.
+			// A build the agent runs: its name and progress, before the agent's dot.
 			items = append(items, item{opt: true, w: func(gtx layout.Context) layout.Dimensions {
 				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Readable(StateColor(th, prog.Activity()), base), ProgramChip(*prog))
 			}})
@@ -345,18 +531,10 @@ func (s *Sidebar) subRowAt(gtx layout.Context, v *view, tab string, e subEntry, 
 		}
 		hrow(g, line, gtx.Dp(8), items...)
 		o.Pop()
-		if answering {
-			// What it asks to do, then room for Allow and Deny.
-			ah := answerHeight(gtx, th)
-			g.Constraints = layout.Exact(image.Pt(size.X-2*inset, ah))
-			o := op.Offset(image.Pt(inset, pad+line+pad)).Push(gtx.Ops)
-			hrow(g, ah, gtx.Dp(6),
-				item{shrink: true, ml: gtx.Dp(18), w: func(gtx layout.Context) layout.Dimensions {
-					return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Readable(th.Muted, base), clampDetail(p.Detail))
-				}},
-				item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-					return layout.Dimensions{Size: image.Pt(answerW, 0)}
-				}})
+		if detail != "" {
+			g.Constraints = layout.Exact(image.Pt(size.X-2*inset, l2))
+			o := op.Offset(image.Pt(inset, drawerContentY)).Push(gtx.Ops)
+			label(g, th, th.MonoFont, th.Sp(theme.Caption), th.Readable(accent, drawerBg), detail)
 			o.Pop()
 		}
 		return layout.Dimensions{Size: size}
@@ -367,45 +545,60 @@ func (s *Sidebar) subRowAt(gtx layout.Context, v *view, tab string, e subEntry, 
 		content(cg)
 		return layout.Dimensions{Size: image.Pt(w, h)}, false
 	}
-	area := clip.Rect{Max: size}.Push(gtx.Ops)
+	area := clip.Rect(cardRect).Push(gtx.Ops)
 	event.Op(gtx.Ops, &r.ctx)
 	clickable(cg, &r.click, content)
 	area.Pop()
 	if answering {
-		o := op.Offset(image.Pt(size.X-inset-answerW, pad+line+pad)).Push(gtx.Ops)
-		answerArea(answerG, th, answerBtns{allow: &r.allow, deny: &r.deny, plan: &r.plan, choices: &r.choices}, *p, base)
+		o := op.Offset(image.Pt(inset, answerY)).Push(gtx.Ops)
+		answerArea(answerG, th, answerBtns{allow: &r.allow, deny: &r.deny, plan: &r.plan, choices: &r.choices}, *p, drawerBg)
 		o.Pop()
 	}
 	if e.worker != nil && s.menuWS == e.worker.ID {
 		// A worker's menu is its tab's, below its sub-row's right end; the
 		// menu places itself from where it is drawn, at the anchor.
 		btn := gtx.Dp(24)
-		pos := image.Pt(size.X-btn, 0)
+		pos := image.Pt(size.X-btn, margin)
 		at := s.rowAt.Add(rect.Min).Add(pos)
 		o := op.Offset(pos).Push(gtx.Ops)
 		m := op.Record(gtx.Ops)
-		s.menu(gtx, v, *e.worker, image.Rectangle{Min: at, Max: at.Add(image.Pt(btn, line+2*pad))})
+		s.menu(gtx, v, *e.worker, image.Rectangle{Min: at, Max: at.Add(image.Pt(btn, line+2*cardTopPad))})
 		op.Defer(gtx.Ops, m.Stop())
 		o.Pop()
 	}
 	return layout.Dimensions{Size: image.Pt(w, h)}, model.Pulses(a) && !anim.Reduced()
 }
 
-// subGuide draws a sub-row's corner connector in a tile filled fill: a
-// 1dp L whose foot ends at x, at y, rounding its corner by 6dp.
-func subGuide(gtx layout.Context, th *theme.Theme, fill color.NRGBA, x, y int) {
+// subGuide draws an opaque 1dp rounded tree connector: a continuous vertical
+// trunk from the top of the sub-row curving with a 6dp radius into the mark
+// center at (x, y), continuing to h when !isLast and stopping cleanly at the
+// curve when isLast.
+func subGuide(gtx layout.Context, th *theme.Theme, x, y, h int, isLast bool) {
+	col := theme.Mix(th.Sidebar, th.Fg, 0.12)
 	lw := float32(max(gtx.Dp(1), 1))
-	x0, x1 := float32(x-gtx.Dp(12))+lw/2, float32(x)
-	y0, y1 := float32(-gtx.Dp(5)), float32(y)-lw/2
-	r := float32(gtx.Dp(6))
+	x0 := float32(x-gtx.Dp(12)) + lw/2
+	x1 := float32(x - gtx.Dp(2))
+	y1 := float32(y) - lw/2
+	r := min(float32(gtx.Dp(6)), max(y1, 0), max(x1-x0, 0))
 	const k = 0.5523 // a cubic's control distance for a quarter circle
+	if !isLast {
+		var trunk clip.Path
+		trunk.Begin(gtx.Ops)
+		trunk.MoveTo(f32.Pt(x0, 0))
+		trunk.LineTo(f32.Pt(x0, float32(h)))
+		paint.FillShape(gtx.Ops, col, clip.Stroke{Path: trunk.End(), Width: lw}.Op())
+	}
 	var p clip.Path
 	p.Begin(gtx.Ops)
-	p.MoveTo(f32.Pt(x0, y0))
-	p.LineTo(f32.Pt(x0, y1-r))
+	if isLast {
+		p.MoveTo(f32.Pt(x0, 0))
+		p.LineTo(f32.Pt(x0, max(y1-r, 0)))
+	} else {
+		p.MoveTo(f32.Pt(x0, max(y1-r, 0)))
+	}
 	p.CubeTo(f32.Pt(x0, y1-r+k*r), f32.Pt(x0+r-k*r, y1), f32.Pt(x0+r, y1))
 	p.LineTo(f32.Pt(x1, y1))
-	paint.FillShape(gtx.Ops, tileHairline(th, fill), clip.Stroke{Path: p.End(), Width: lw}.Op())
+	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: p.End(), Width: lw}.Op())
 }
 
 // subTitle is what a sub-row calls its pane or worker.
@@ -439,46 +632,71 @@ func (s *Sidebar) ghostSubs(gtx layout.Context, v *view, id string) int {
 	if len(subs) == 0 {
 		return 0
 	}
-	subsHairline(gtx, v.th, v.th.SurfaceSecondary, 0, gtx.Constraints.Max.X)
 	y := subsTop(gtx)
-	for _, e := range subs {
+	for i, e := range subs {
 		o := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-		d, _ := s.subRowAt(gtx, v, id, e, true)
+		d, _ := s.subRowAt(gtx, v, id, e, true, i == len(subs)-1)
 		o.Pop()
 		y += d.Size.Y
 	}
 	return y + subsBottom(gtx)
 }
 
-// foldChip is the chevron on line 2 of a tab with sub-rows, which turns
-// as clicking it folds and unfolds them.
-func (s *Sidebar) foldChip(gtx layout.Context, v *view, id string, col color.NRGBA, ghost bool) layout.Dimensions {
+// foldChip is the unified clickable worker fold+count pill on line 2 of a tab
+// with sub-rows: [chevron + icPeople + N], tinted blue when any worker works
+// and subtle muted otherwise.
+func (s *Sidebar) foldChip(gtx layout.Context, v *view, id string, base color.NRGBA, ghost bool) layout.Dimensions {
+	th := v.th
 	r := s.row(id)
-	_, l2 := rowLines(gtx, v.th)
+	_, l2 := rowLines(gtx, th)
+	n, working := v.workerChip(id)
+	open := !s.isFolded(v, id)
 	draw := func(gtx layout.Context) layout.Dimensions {
-		c := col
-		if !ghost && r.fold.Hovered() {
-			c = v.th.Fg
+		hovered := !ghost && r.fold.Hovered()
+		var bg color.NRGBA
+		if working {
+			if hovered {
+				bg = theme.Mix(base, th.Blue, 0.20)
+			} else {
+				bg = theme.Mix(base, th.Blue, 0.12)
+			}
+		} else {
+			if hovered {
+				bg = theme.Mix(base, th.Fg, 0.10)
+			} else {
+				bg = theme.Mix(base, th.Fg, 0.05)
+			}
 		}
-		return hrowFit(gtx, l2, 0, item{w: func(gtx layout.Context) layout.Dimensions {
-			return chevron(gtx, &r.foldT, !s.folded[id], gtx.Dp(12), c)
-		}})
+		col := chipColor(th, working, bg)
+		if !working && hovered {
+			col = th.Fg
+		}
+		pl, pr := gtx.Dp(4), gtx.Dp(5)
+		m := op.Record(gtx.Ops)
+		gtx.Constraints.Min = image.Point{}
+		d := hrowFit(gtx, l2, gtx.Dp(3),
+			item{w: func(gtx layout.Context) layout.Dimensions {
+				return chevron(gtx, &r.foldT, open, gtx.Dp(10), col)
+			}},
+			item{w: func(gtx layout.Context) layout.Dimensions {
+				return drawIcon(gtx, icPeople, gtx.Dp(11), col, 0)
+			}},
+			item{w: func(gtx layout.Context) layout.Dimensions {
+				return label(gtx, th, semibold(th.MonoFont), th.Sp(theme.Caption), col, strconv.Itoa(n))
+			}},
+		)
+		call := m.Stop()
+		sz := image.Pt(d.Size.X+pl+pr, l2)
+		paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(5)).Op(gtx.Ops))
+		o := op.Offset(image.Pt(pl, 0)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		o.Pop()
+		return layout.Dimensions{Size: sz}
 	}
 	if ghost {
 		return draw(gtx)
 	}
 	return clickable(gtx, &r.fold, draw)
-}
-
-// workerChip is the people icon and n on line 1 of a tab with sub-rows,
-// in col.
-func workerChip(gtx layout.Context, th *theme.Theme, n int, col color.NRGBA) layout.Dimensions {
-	gtx.Constraints.Min = image.Point{}
-	return hrowFit(gtx, gtx.Constraints.Max.Y, gtx.Dp(3),
-		item{w: func(gtx layout.Context) layout.Dimensions { return drawIcon(gtx, icPeople, gtx.Dp(13), col, 0) }},
-		item{w: func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, th, medium(th.MonoFont), th.Sp(theme.Caption), col, strconv.Itoa(n))
-		}})
 }
 
 // chipColor is the worker chip's color on base: Blue while any of the
@@ -522,7 +740,22 @@ func (s *Sidebar) subEvents(gtx layout.Context, v *view, dropped bool) {
 	live := map[string]bool{}
 	for _, ws := range v.st.Workspaces {
 		tab := ws.ID
-		for _, e := range v.subsOf(tab) {
+		subs := v.subsOf(tab)
+		if len(subs) > 0 {
+			fk := foldSummaryKey(tab)
+			live[fk] = true
+			if fr := s.subs[fk]; fr != nil {
+				for fr.click.Clicked(gtx) {
+					if !dropped {
+						if s.folded == nil {
+							s.folded = map[string]bool{}
+						}
+						s.folded[tab] = !s.isFolded(v, tab)
+					}
+				}
+			}
+		}
+		for _, e := range subs {
 			id := e.id()
 			live[id] = true
 			r := s.sub(id)

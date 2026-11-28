@@ -172,8 +172,11 @@ func (s *Sidebar) Key(st *model.State, session, active string, e key.Event) (evs
 			s.toggleSection(v, r.id)
 		case r.kind == 'g' && !s.isExpanded(r.id):
 			s.setExpanded(r.id, true)
-		case r.kind == 's' && s.folded[r.id] && len(v.subsOf(r.id)) > 0:
-			delete(s.folded, r.id)
+		case r.kind == 's' && s.isFolded(v, r.id) && len(v.subsOf(r.id)) > 0:
+			if s.folded == nil {
+				s.folded = map[string]bool{}
+			}
+			s.folded[r.id] = false
 		case r.kind == 's' && s.fleet(v, r.id) && !s.kidsOpen[r.id]:
 			s.setKidsOpen(r.id, true)
 		case i+1 < len(rows) && s.childOf(rows[i+1], r):
@@ -185,7 +188,7 @@ func (s *Sidebar) Key(st *model.State, session, active string, e key.Event) (evs
 			s.toggleSection(v, r.id)
 		case r.kind == 'g' && s.isExpanded(r.id):
 			s.setExpanded(r.id, false)
-		case r.kind == 's' && !s.folded[r.id] && len(s.shownSubs(v, r.id)) > 0:
+		case r.kind == 's' && !s.isFolded(v, r.id) && len(s.shownSubs(v, r.id)) > 0:
 			if s.folded == nil {
 				s.folded = map[string]bool{}
 			}

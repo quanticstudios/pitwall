@@ -21,7 +21,7 @@ import (
 func (s *Sidebar) projectHeader(gtx layout.Context, v *view, p model.Project) layout.Dimensions {
 	th := v.th
 	ps := s.project(p.ID)
-	w, h := gtx.Constraints.Max.X, gtx.Dp(40) // --pane-header-h
+	w, h := gtx.Constraints.Max.X, gtx.Dp(32)
 	hovered := ps.toggle.Hovered() || ps.add.Hovered() || ps.more.Hovered()
 	cursor := s.cursorOn('g', p.ID)
 	switch {
@@ -186,7 +186,7 @@ func groupSummary(v *view, tabs []model.Workspace) []stateCount {
 // pointer and returns its height.
 func (s *Sidebar) projectHeaderGhost(gtx layout.Context, v *view, p model.Project) int {
 	th := v.th
-	h := gtx.Dp(40)
+	h := gtx.Dp(32)
 	gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X-gtx.Dp(28), h))
 	o := op.Offset(image.Pt(gtx.Dp(14), 0)).Push(gtx.Ops)
 	hrow(gtx, h, gtx.Dp(8),

@@ -21,6 +21,39 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
+// subAsksAny reports whether tab id has sub-rows and any of them is asking
+// for the user's input. Because shownSubs always keeps every asking sub-row,
+// this matches checking shownSubs without needing sidebar fold state.
+func (v *view) subAsksAny(id string) bool {
+	for _, e := range v.subsOf(id) {
+		if asking(v.prompt(e)) {
+			return true
+		}
+	}
+	return false
+}
+
+// rowActivity is the activity a tab's parent row renders with. When a tab has
+// sub-rows and any shown sub-row is asking, the parent stays calm on its own
+// activity (or non-asking panes for multi-agent tabs) so only the asking
+// sub-row elevates. v.activity[id] is unchanged for group summaries and inbox.
+func (v *view) rowActivity(id string) *model.Activity {
+	if v.subAsksAny(id) {
+		own := v.ownActivity(id)
+		if v.agents[id] != nil && asking(own) {
+			var calm []model.Activity
+			for _, ap := range v.agents[id] {
+				if ap.Activity != nil && !asking(ap.Activity) {
+					calm = append(calm, *ap.Activity)
+				}
+			}
+			return model.Aggregate(calm)
+		}
+		return own
+	}
+	return v.activity[id]
+}
+
 // workspaceRow draws tab ws's row: its agent's mark or its state icon,
 // title and pill, then the branch with its diff stats, port and PR chips
 // (or the folder) and the time, or "Merged", which the "…" menu trigger and
@@ -30,7 +63,7 @@ import (
 func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, ghost bool, digit string) (layout.Dimensions, bool) {
 	th := v.th
 	r := s.row(ws.ID)
-	a := v.activity[ws.ID]
+	a := v.rowActivity(ws.ID)
 	isActive := ws.ID == v.active
 	stats, hasStats := v.st.Stats[ws.ID]
 	pr, hasPR := v.st.PRs[ws.ID]
@@ -38,7 +71,6 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 	title := Title(ws)
 
 	w := gtx.Constraints.Max.X
-	pad := gtx.Dp(8)
 	l1, l2 := rowLines(gtx, th)
 	h := rowHeight(gtx, th) + v.linesHeight(gtx, ws.ID)
 	if !ghost {
@@ -51,25 +83,45 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 	}
 	rect := image.Rect(0, 0, w, h)
 	rr := gtx.Dp(tileRadius)
-	// The tile takes in the sub-rows the tree placed under the row.
-	tileRect := rect
-	if r.tileH > h && !ghost {
-		tileRect.Max.Y = r.tileH
+
+	// Allow and Deny answer the tab's own agent, not a worker folded in.
+	own := v.ownActivity(ws.ID)
+	answering := s.answering(v, ws.ID, ghost, own)
+	planning := s.planning(v, ws.ID, ghost, own)
+	askingRow := s.replyable(v, ws.ID, ghost, own)
+	restart := !ghost && !answering && !planning && !askingRow && s.Restartable != nil && s.Restartable(ws.ID)
+	acting := answering || planning || askingRow || restart
+	why := whyLine(a)
+	prog := v.showProgram(ws.ID, why)
+	_, isCard := cardAccent(th, a)
+	hasDrawer := !ghost && isCard && (why != "" || answering || planning || askingRow)
+
+	pad := gtx.Dp(8)
+	lineGap := gtx.Dp(4)
+	if hasDrawer {
+		pad = gtx.Dp(6)
+		lineGap = gtx.Dp(2)
 	}
 
 	animating := model.Pulses(a) && !ghost && !anim.Reduced()
 	hovered := !ghost && r.hovered()
 	selected := s.selected[ws.ID] && !ghost
 	base := tileStyle(th, a, selected || isActive && !ghost)
+	ring := color.NRGBA{}
+	if !ghost {
+		ring = tileRing(th, a, selected || isActive)
+	}
 	if hovered {
 		base = tileHover(th, base)
 	}
 	unseen := v.unseen[ws.ID]
 	if ghost {
 		unseen = nil
+	} else if unseen != nil && v.subAsksAny(ws.ID) && (unseen.WorkspaceID != ws.ID || v.agents[ws.ID] != nil && asking(unseen)) {
+		unseen = nil
 	}
-	// The active row's fill keeps clear of state tints; a tab that needs the user is tinted already.
-	if unseen != nil && !isActive && model.Tier(a) != model.TierAttention {
+	// The active row's fill keeps clear of state tints; an action card is tinted already.
+	if unseen != nil && !isActive && !isCard {
 		base = theme.Mix(base, StateColor(th, unseen.State), 0.1)
 	}
 	if ws.Color != "" {
@@ -79,14 +131,27 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 	if cursor {
 		base = cursorFill(th, base, isActive)
 	}
+	drawerY := rowHeight(gtx, th) - gtx.Dp(8)
+	if prog != nil {
+		drawerY += gtx.Dp(statusGap) + l2
+	}
+	drawerY += statusHeight(gtx, th, ws.Status)
+	drawerBg := base
 	if ghost {
 		base = th.SurfaceSecondary
 	} else {
 		base = r.fill(gtx, base, hovered)
 		r.tile = base
-		drawTile(gtx, th, tileRect, base)
-		if tileRect.Max.Y > h {
-			subsHairline(gtx, th, base, h, w)
+		drawTile(gtx, th, rect, base)
+		if hasDrawer {
+			drawerBg = drawerFill(th, base)
+			c := clip.UniformRRect(rect, rr).Push(gtx.Ops)
+			paint.FillShape(gtx.Ops, drawerBg, clip.Rect{Min: image.Pt(0, drawerY), Max: image.Pt(w, h)}.Op())
+			paint.FillShape(gtx.Ops, tileHairline(th, base), clip.Rect{Min: image.Pt(0, drawerY), Max: image.Pt(w, drawerY+max(gtx.Dp(1), 1))}.Op())
+			c.Pop()
+		}
+		if !cursor {
+			drawTileRing(gtx, rect, rr, ring)
 		}
 	}
 	if cursor {
@@ -101,27 +166,28 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		paint.FillShape(gtx.Ops, StateColor(th, unseen.State), clip.UniformRRect(bar, bar.Dx()/2).Op(gtx.Ops))
 	}
 
-	// "…" then "×" show on hover in place of line 2's time. The ×'s strokes
+	// "…" then "×" show on hover in place of line 2's state. The ×'s strokes
 	// end at the content's right inset; its 24dp hit area runs past them.
 	showMore := !ghost && !s.Touch && ((hovered && !s.drag.active) || s.menuWS == ws.ID)
 	btn, glyph := gtx.Dp(24), gtx.Dp(16)
 	x := (btn-glyph)/2 + glyph/4 // the button's edge to the ×'s edge
-	// Allow and Deny answer the tab's own agent, not a worker folded in.
-	own := v.ownActivity(ws.ID)
-	answering := s.answering(v, ws.ID, ghost, own)
-	planning := s.planning(v, ws.ID, ghost, own)
-	asking := s.replyable(v, ws.ID, ghost, own)
-	restart := !ghost && !answering && !planning && !asking && s.Restartable != nil && s.Restartable(ws.ID)
-	settle := showMore && s.settleShows(v, ws.ID) && !answering && !planning && !asking
-	acting := answering || planning || asking || restart
-	// The answers get a line of their own under the text, from the title's
-	// x to the content's right edge.
+	settle := showMore && s.settleShows(v, ws.ID) && !answering && !planning && !askingRow
+	// The answers sit in the full-width drawer on action cards, or aligned with
+	// line 2 for standalone Restart.
+	left := gtx.Dp(12)
+	answerX := left + gtx.Dp(20)
+	answerW := max(w-2*left-gtx.Dp(20), 0)
+	answerBase := base
+	if hasDrawer {
+		answerX = left
+		answerW = max(w-2*left, 0)
+		answerBase = drawerBg
+	}
 	answerG := gtx
-	answerG.Constraints = layout.Constraints{Max: image.Pt(max(w-2*gtx.Dp(12)-gtx.Dp(20), 0), answerHeight(gtx, th))}
+	answerG.Constraints = layout.Constraints{Max: image.Pt(answerW, answerHeight(gtx, th))}
 	answerY := rowHeight(gtx, th) - gtx.Dp(8) + v.linesHeight(gtx, ws.ID) + gtx.Dp(actsGap)
 	content := func(gtx layout.Context) layout.Dimensions {
 		// pl-3 pr-3
-		left := gtx.Dp(12)
 		inner := w - 2*left
 		gtx.Constraints = layout.Exact(image.Pt(inner, l1))
 		off := op.Offset(image.Pt(left, pad)).Push(gtx.Ops)
@@ -169,23 +235,10 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		quiet := th.Readable(th.TextQuiet, base)
 		host, down := s.hostOf(ws.ID), s.hostDown(ws.ID)
 		inRepo := ws.Branch != ""
-		// The right column's line 1: the time, or what stands in for it,
-		// after the worker chip of a tab with sub-rows.
-		var right []item
-		if subs {
-			n, on := v.workerChip(ws.ID)
-			right = append(right, item{w: func(gtx layout.Context) layout.Dimensions {
-				return workerChip(gtx, th, n, chipColor(th, on, base))
-			}})
-		}
+		// The right column's line 1: compact timestamp or status text.
 		if txt, col := s.timeText(v, ws, a, inRepo && merged, down, host, muted, quiet); txt != "" {
-			right = append(right, item{w: func(gtx layout.Context) layout.Dimensions {
-				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), col, txt)
-			}})
-		}
-		if len(right) > 0 {
 			items = append(items, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-				return hrowFit(gtx, l1, gtx.Dp(8), right...)
+				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), col, txt)
 			}})
 		}
 		hrow(gtx, l1, gtx.Dp(8), items...)
@@ -194,12 +247,12 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		if v.remote[ws.ID] {
 			// Under the agent's mark, soft so it never outshouts the pill.
 			sz := gtx.Dp(12)
-			off = op.Offset(image.Pt(left, pad+l1+gtx.Dp(4)+(l2-sz)/2)).Push(gtx.Ops)
+			off = op.Offset(image.Pt(left, pad+l1+lineGap+(l2-sz)/2)).Push(gtx.Ops)
 			drawIcon(gtx, icRadio, sz, theme.Mix(base, th.Green, 0.6), 0)
 			off.Pop()
 		}
 		gtx.Constraints = layout.Exact(image.Pt(inner-gtx.Dp(20), l2))
-		off = op.Offset(image.Pt(left+gtx.Dp(20), pad+l1+gtx.Dp(4))).Push(gtx.Ops)
+		off = op.Offset(image.Pt(left+gtx.Dp(20), pad+l1+lineGap)).Push(gtx.Ops)
 		where := ws.Branch
 		if !inRepo {
 			where = model.ShortPath(v.st.LivePath(ws))
@@ -207,7 +260,7 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		var line []item
 		if subs {
 			line = append(line, item{w: func(gtx layout.Context) layout.Dimensions {
-				return s.foldChip(gtx, v, ws.ID, muted, ghost)
+				return s.foldChip(gtx, v, ws.ID, base, ghost)
 			}})
 		}
 		// The inbox mixes groups: each row names its own.
@@ -291,21 +344,12 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		}
 		hrow(gtx, l2, gtx.Dp(6), line...)
 		off.Pop()
-		y := pad + l1 + gtx.Dp(4) + l2
-		if why := whyLine(a); why != "" {
-			// The reason it needs the user, on its own line in its color.
+		y := pad + l1 + lineGap + l2
+		if prog != nil {
 			y += gtx.Dp(statusGap)
 			gtx.Constraints = layout.Exact(image.Pt(inner-gtx.Dp(20), l2))
 			off = op.Offset(image.Pt(left+gtx.Dp(20), y)).Push(gtx.Ops)
-			label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Readable(markOf(th, *a).dot, base), why)
-			off.Pop()
-			y += l2
-		}
-		if p := v.program[ws.ID]; p != nil {
-			y += gtx.Dp(statusGap)
-			gtx.Constraints = layout.Exact(image.Pt(inner-gtx.Dp(20), l2))
-			off = op.Offset(image.Pt(left+gtx.Dp(20), y)).Push(gtx.Ops)
-			programLine(gtx, th, *p, base, muted, l2)
+			programLine(gtx, th, *prog, base, muted, l2)
 			off.Pop()
 			y += l2
 		}
@@ -317,6 +361,24 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 			label(gtx, th, th.UIFont, th.Sp(theme.Caption), muted, ws.Status)
 			off.Pop()
 			y += l2
+		}
+		if why != "" {
+			if hasDrawer {
+				// Full-width mono command/reason inside the card drawer.
+				gtx.Constraints = layout.Exact(image.Pt(inner, l2))
+				off = op.Offset(image.Pt(left, drawerY+gtx.Dp(3))).Push(gtx.Ops)
+				label(gtx, th, th.MonoFont, th.Sp(theme.Caption), th.Readable(markOf(th, *a).dot, drawerBg), why)
+				off.Pop()
+				y = drawerY + gtx.Dp(statusGap) + l2
+			} else {
+				// Non-drawer fallback (e.g. ghost).
+				y += gtx.Dp(statusGap)
+				gtx.Constraints = layout.Exact(image.Pt(inner-gtx.Dp(20), l2))
+				off = op.Offset(image.Pt(left+gtx.Dp(20), y)).Push(gtx.Ops)
+				label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Readable(markOf(th, *a).dot, base), why)
+				off.Pop()
+				y += l2
+			}
 		}
 		if acting {
 			y += gtx.Dp(actsGap) + answerHeight(gtx, th) // drawn over the row below
@@ -342,14 +404,14 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 
 	// "×" at the right of line 2, centred on it, and "…" before it. The ×
 	// has no hidden hit area: a stray click there must not close the tab.
-	pos := image.Pt(w-gtx.Dp(12)+x-btn, pad+l1+gtx.Dp(4)+(l2-btn)/2)
-	if answering || planning || asking {
-		off := op.Offset(image.Pt(gtx.Dp(12)+gtx.Dp(20), answerY)).Push(gtx.Ops)
-		answerArea(answerG, th, answerBtns{allow: &r.allow, deny: &r.deny, plan: &r.plan, reply: &r.reply, choices: &r.choices}, *own, base)
+	pos := image.Pt(w-left+x-btn, pad+l1+lineGap+(l2-btn)/2)
+	if answering || planning || askingRow {
+		off := op.Offset(image.Pt(answerX, answerY)).Push(gtx.Ops)
+		answerArea(answerG, th, answerBtns{allow: &r.allow, deny: &r.deny, plan: &r.plan, reply: &r.reply, choices: &r.choices}, *own, answerBase)
 		off.Pop()
 	} else if restart {
-		off := op.Offset(image.Pt(gtx.Dp(12)+gtx.Dp(20), answerY)).Push(gtx.Ops)
-		pillButton(&r.restart, th, base, answerHeight(gtx, th), "Restart", th.Blue)(answerG)
+		off := op.Offset(image.Pt(answerX, answerY)).Push(gtx.Ops)
+		pillButton(&r.restart, th, answerBase, answerHeight(gtx, th), "Restart", th.Blue)(answerG)
 		off.Pop()
 	}
 	if showMore {
@@ -420,7 +482,7 @@ func (s *Sidebar) timeText(v *view, ws model.Workspace, a *model.Activity, merge
 		// A working agent that repeats an error or whose screen stays still says so in place of the time.
 		return QuietText(v.now, a), muted
 	}
-	return relTime(v.now, ws.UpdatedAt), quiet
+	return shortTime(v.now, ws.UpdatedAt), quiet
 }
 
 // Title is what a tab's row shows: the name the user gave it, else its
@@ -734,6 +796,27 @@ func QuietText(now time.Time, a *model.Activity) string {
 		return fmt.Sprintf("quiet %dh", int(d.Hours()))
 	}
 	return fmt.Sprintf("quiet %dm", int(d.Minutes()))
+}
+
+// shortTime returns compact relative timestamps for row line 1 ("now", "42s",
+// "3m", "1h", "4d"), leaving relTime / RelTime unchanged for hover cards and
+// external callers.
+func shortTime(now, t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	sec := int(now.Sub(t) / time.Second)
+	switch {
+	case sec < 5:
+		return "now"
+	case sec < 60:
+		return fmt.Sprintf("%ds", sec)
+	case sec < 3600:
+		return fmt.Sprintf("%dm", sec/60)
+	case sec < 86400:
+		return fmt.Sprintf("%dh", sec/3600)
+	}
+	return fmt.Sprintf("%dd", sec/86400)
 }
 
 // relTime ports aide's formatRelativeTime.

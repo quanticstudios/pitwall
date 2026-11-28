@@ -138,6 +138,37 @@ func TestRelTime(t *testing.T) {
 	}
 }
 
+func TestShortTime(t *testing.T) {
+	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+	for d, want := range map[time.Duration]string{
+		-time.Minute:       "now",
+		4 * time.Second:    "now",
+		42 * time.Second:   "42s",
+		3 * time.Minute:    "3m",
+		time.Hour:          "1h",
+		4 * 24 * time.Hour: "4d",
+	} {
+		if got := shortTime(now, now.Add(-d)); got != want {
+			t.Errorf("shortTime(-%v) = %q, want %q", d, got, want)
+		}
+	}
+	if got := shortTime(now, time.Time{}); got != "" {
+		t.Errorf("zero time = %q", got)
+	}
+	// Exported RelTime stays verbose for hover cards and external callers.
+	if got := RelTime(now, now.Add(-3*time.Minute)); got != "3m ago" {
+		t.Errorf("RelTime = %q, want 3m ago", got)
+	}
+}
+
+func TestGroupHeaderHeight(t *testing.T) {
+	h := newDragHarness(t)
+	g := h.elem('g', "g1")
+	if got := g.bot - g.head; got != 32 {
+		t.Fatalf("group header height = %d, want 32", got)
+	}
+}
+
 // QuietText names a working agent's still stretch in minutes, then hours,
 // and nothing for any other state.
 func TestQuietText(t *testing.T) {

@@ -10,44 +10,78 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// Every tab is a tile with no outline: a faint fill while live, none once
-// finished, a tint of Primary when selected, of amber or red when it needs
-// the user. Its state sits in a right column under the time: a 6dp dot
-// and a word.
+// Quiet Rail tiles: normal, live and finished tabs sit flat on the sidebar;
+// only active/selected tabs and blocked/plan/error action cards take a tinted
+// surface and 1dp inset ring. Its state sits in a right column under the time:
+// a 6dp dot and a word.
 
 // tileGap is the space between two tiles.
 const tileGap unit.Dp = 4
 
-// finished reports whether a's tab reads as finished: Done, Plan Ready or
-// Parked. Its tile drops the fill and its title dims.
+// finished reports whether a's tab reads as finished or idle: nil, Done or
+// Parked. Its title dims while staying flat on the sidebar.
 func finished(a *model.Activity) bool {
-	return a != nil && (a.State == model.StateCompleted || a.State == model.StatePlanReady || a.State == model.StateParked)
+	return a == nil || a.State == model.StateCompleted || a.State == model.StateParked
 }
 
-// tileStyle is a tab tile's fill, the sidebar's for none. Attention
-// outranks selection, which outranks finished.
-func tileStyle(th *theme.Theme, a *model.Activity, selected bool) color.NRGBA {
-	switch {
-	case model.Tier(a) == model.TierAttention:
-		col := th.Yellow
-		if a.State == model.StateError {
-			col = th.Red
-		}
-		return theme.Mix(th.Sidebar, col, 0.10)
-	case selected:
-		return theme.Mix(th.Sidebar, th.Primary, 0.13)
-	case finished(a):
-		return th.Sidebar
+// cardAccent returns the accent color of an elevated action card (Error,
+// PendingApproval, AwaitingInput, PlanReady) and true, or false for flat rows.
+func cardAccent(th *theme.Theme, a *model.Activity) (color.NRGBA, bool) {
+	if a == nil {
+		return color.NRGBA{}, false
 	}
-	return theme.Mix(th.Sidebar, th.Fg, 0.025)
+	switch a.State {
+	case model.StateError:
+		return th.Red, true
+	case model.StatePendingApproval, model.StateAwaitingInput:
+		return th.Yellow, true
+	case model.StatePlanReady:
+		return th.Purple, true
+	}
+	if model.Tier(a) == model.TierAttention {
+		return th.Yellow, true
+	}
+	return color.NRGBA{}, false
 }
 
-// tileHairline is the 1dp rule and corner guides inside a tile of fill.
+// tileStyle is a tab tile's fill, the sidebar's for flat rows. Action cards
+// outrank selection; normal live, finished and idle rows sit flat on Sidebar.
+func tileStyle(th *theme.Theme, a *model.Activity, selected bool) color.NRGBA {
+	if col, ok := cardAccent(th, a); ok {
+		return theme.Mix(th.Sidebar, col, 0.10)
+	}
+	if selected {
+		return theme.Mix(th.Sidebar, th.Primary, 0.13)
+	}
+	return th.Sidebar
+}
+
+// tileRing is a tab tile's 1dp inset ring color, or zero for flat rows.
+func tileRing(th *theme.Theme, a *model.Activity, selected bool) color.NRGBA {
+	if col, ok := cardAccent(th, a); ok {
+		return theme.Mix(th.Sidebar, col, 0.24)
+	}
+	if selected {
+		return theme.Mix(th.Sidebar, th.Primary, 0.28)
+	}
+	return color.NRGBA{}
+}
+
+// tileHairline is the 1dp divider inside an action card of fill.
 func tileHairline(th *theme.Theme, fill color.NRGBA) color.NRGBA {
-	return theme.Mix(fill, th.Fg, 0.06)
+	return theme.Mix(fill, th.Fg, 0.07)
+}
+
+// drawerFill is the slightly deeper tint of an action card's internal drawer.
+func drawerFill(th *theme.Theme, base color.NRGBA) color.NRGBA {
+	if th.Sidebar.R < th.Fg.R {
+		return theme.Mix(base, color.NRGBA{A: 0xff}, 0.18)
+	}
+	return theme.Mix(base, th.Fg, 0.03)
 }
 
 // tileHover is a tile's fill under the pointer.
@@ -96,7 +130,7 @@ func markOf(th *theme.Theme, a model.Activity) stateMark {
 // whyLine is the line a tab that needs the user adds for the reason, in
 // its state's color: "" for none.
 func whyLine(a *model.Activity) string {
-	if model.Tier(a) != model.TierAttention {
+	if model.Tier(a) != model.TierAttention && (a == nil || a.State != model.StatePlanReady) {
 		return ""
 	}
 	return firstLine(a.Detail)
@@ -134,7 +168,7 @@ func stateWord(gtx layout.Context, th *theme.Theme, m stateMark, base color.NRGB
 }
 
 // tileRadius is a tile's corner radius.
-const tileRadius unit.Dp = 10
+const tileRadius unit.Dp = 8
 
 // drawTile paints a tile's fill in rect, unless it is the sidebar's.
 func drawTile(gtx layout.Context, th *theme.Theme, rect image.Rectangle, fill color.NRGBA) {
@@ -143,14 +177,13 @@ func drawTile(gtx layout.Context, th *theme.Theme, rect image.Rectangle, fill co
 	}
 }
 
-// subsTop and subsBottom are the space a tile keeps above its sub-rows,
-// the hairline included, and below them.
-func subsTop(gtx layout.Context) int    { return max(gtx.Dp(1), 1) + gtx.Dp(3) }
-func subsBottom(gtx layout.Context) int { return gtx.Dp(4) }
-
-// subsHairline draws the 1dp rule between a tab and its sub-rows at y,
-// across the content of a tile filled fill, w wide.
-func subsHairline(gtx layout.Context, th *theme.Theme, fill color.NRGBA, y, w int) {
-	in := gtx.Dp(12)
-	paint.FillShape(gtx.Ops, tileHairline(th, fill), clip.Rect{Min: image.Pt(in, y), Max: image.Pt(w-in, y+max(gtx.Dp(1), 1))}.Op())
+// drawTileRing paints a 1dp inset ring around rect with radius r when ring is set.
+func drawTileRing(gtx layout.Context, rect image.Rectangle, r int, ring color.NRGBA) {
+	if ring.A != 0 {
+		kit.Border(gtx, rect, r, max(gtx.Dp(1), 1), ring)
+	}
 }
+
+// subsTop and subsBottom are the space kept above and below a tab's sub-rows.
+func subsTop(gtx layout.Context) int    { return gtx.Dp(2) }
+func subsBottom(gtx layout.Context) int { return gtx.Dp(4) }
