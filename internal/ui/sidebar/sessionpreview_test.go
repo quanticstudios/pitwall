@@ -114,7 +114,7 @@ func TestSessionPreviewHoverAndClick(t *testing.T) {
 		}
 	}
 	frame()
-	move(100, 156)
+	move(100, chromeTop+100)
 	now = now.Add(sessionPreviewDelay - time.Millisecond)
 	frame()
 	if s.preview.hover.shown != "" {
@@ -137,7 +137,7 @@ func TestSessionPreviewHoverAndClick(t *testing.T) {
 	if !slices.Contains(labels, "+3 more") || slices.Contains(labels, "Tab 11") {
 		t.Fatalf("preview did not cap its rows: %q", labels)
 	}
-	move(350, 192)
+	move(350, chromeTop+136)
 	now = now.Add(time.Second)
 	frame()
 	if !s.preview.inside || s.preview.hover.shown != "remote" {
@@ -149,13 +149,13 @@ func TestSessionPreviewHoverAndClick(t *testing.T) {
 	if s.preview.hover.shown != "" {
 		t.Fatal("preview stayed open off its row and popover")
 	}
-	move(100, 156)
+	move(100, chromeTop+100)
 	now = now.Add(sessionPreviewDelay)
 	frame()
-	move(350, 192)
+	move(350, chromeTop+136)
 	st.Activities[13].State = model.StateError
 	frame()
-	at := f32.Pt(350, 192)
+	at := f32.Pt(350, chromeTop+136)
 	r.Queue(pointer.Event{Kind: pointer.Press, Position: at, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary},
 		pointer.Event{Kind: pointer.Release, Position: at, Source: pointer.Mouse})
 	want := []Event{ShowSession{SessionID: "remote"}, SelectWorkspace{WorkspaceID: "14"}}

@@ -188,16 +188,16 @@ func TestHostList(t *testing.T) {
 		return frame()
 	}
 	frame()
-	// The header, a gap, then per host a 26dp heading and 28dp rows.
-	if got := click(56 + 6 + 26 + 28 + 26 + 14); !reflect.DeepEqual(got, []Event{ShowSession{SessionID: "rs"}}) {
+	// The header + mode bar, a gap, then per host a 26dp heading and 28dp rows.
+	if got := click(chromeTop + 6 + 26 + 28 + 26 + 14); !reflect.DeepEqual(got, []Event{ShowSession{SessionID: "rs"}}) {
 		t.Fatalf("click on box's session: %#v", got)
 	}
-	if got := click(56 + 6 + 2*(26+28) + 26 + 14); !reflect.DeepEqual(got, []Event{SelectWorkspace{WorkspaceID: "rw", PaneID: "rp"}}) {
+	if got := click(chromeTop + 6 + 2*(26+28) + 26 + 14); !reflect.DeepEqual(got, []Event{SelectWorkspace{WorkspaceID: "rw", PaneID: "rp"}}) {
 		t.Fatalf("click on the waiting agent: %#v", got)
 	}
 	s.Hosts = s.Hosts[:1]
 	frame()
-	if got := click(56 + 6 + 26 + 14); reflect.DeepEqual(got, []Event{ShowSession{SessionID: "ls"}}) {
+	if got := click(chromeTop + 6 + 26 + 14); reflect.DeepEqual(got, []Event{ShowSession{SessionID: "ls"}}) {
 		t.Fatal("one machine still draws the host list")
 	}
 }

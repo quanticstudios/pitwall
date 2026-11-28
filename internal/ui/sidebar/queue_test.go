@@ -57,7 +57,7 @@ func TestQueueSection(t *testing.T) {
 	head, row := queueHeights(layout.Context{Metric: unit.Metric{PxPerDp: 1}})
 	b := s.queue[0]
 	w := 288 - 1 - 2*int(listPad)
-	y := float32(56 + b.top + head + row/2)
+	y := float32(chromeTop + b.top + head + row/2)
 	start := f32.Pt(float32(int(listPad)+w-12-20-6-10), y) // right of the row: start, then remove
 	for range 2 {
 		r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: start})

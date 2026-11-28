@@ -286,7 +286,7 @@ func (s *Sidebar) hostList(gtx layout.Context, th *theme.Theme, st *model.State)
 				}
 				if btn("s:" + id).Hovered() {
 					over = id
-					s.preview.rowAnchor = image.Rect(0, gtx.Dp(56)+y, w, gtx.Dp(56)+y+gtx.Dp(28))
+					s.preview.rowAnchor = image.Rect(0, gtx.Dp(chromeTop)+y, w, gtx.Dp(chromeTop)+y+gtx.Dp(28))
 				}
 				dot := sessionActivity(acts[id])
 				sum := st.Summary(id)

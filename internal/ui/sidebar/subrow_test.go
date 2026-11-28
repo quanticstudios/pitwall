@@ -102,7 +102,7 @@ func TestSubRows(t *testing.T) {
 func TestSubRowClick(t *testing.T) {
 	h := newSubHarness(t)
 	e := h.elem('a', "p3")
-	evs := h.click(f32.Pt(150, float32(56+(e.top+e.bot)/2)))
+	evs := h.click(f32.Pt(150, float32(chromeTop+(e.top+e.bot)/2)))
 	if !slices.Contains(evs, Event(SelectWorkspace{WorkspaceID: "m", PaneID: "p3"})) {
 		t.Fatalf("click on p3's sub-row sent %v", evs)
 	}
@@ -133,7 +133,7 @@ func TestSubRowAnswers(t *testing.T) {
 	th := theme.Dark()
 	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	line := gtx.Sp(th.Sp(theme.Small) * 1.5)
-	y := float32(56 + e.top + 3 + line + 3 + answerHeight(gtx, th)/2)
+	y := float32(chromeTop + e.top + 3 + line + 3 + answerHeight(gtx, th)/2)
 	r := h.s.sub("p2")
 	var at f32.Point
 	for x := float32(280); x > 100 && at == (f32.Point{}); x -= 2 {
@@ -161,7 +161,7 @@ func TestSubRowAnswers(t *testing.T) {
 func TestDragSubRows(t *testing.T) {
 	h := newSubHarness(t)
 	m, last := h.elem('s', "m"), h.elem('a', "p3")
-	p := f32.Pt(150, float32(56+h.elem('a', "p1").top+4))
+	p := f32.Pt(150, float32(chromeTop+h.elem('a', "p1").top+4))
 	h.pointer(pointer.Press, p)
 	h.pointer(pointer.Drag, p.Add(f32.Pt(0, 10)))
 	if !h.s.Dragging() || h.s.drag.kind != 's' || h.s.drag.id != "m" {

@@ -55,7 +55,7 @@ func machineHarness(t *testing.T, sections bool) *dragHarness {
 func (h *dragHarness) line(host string, x int) f32.Point {
 	for _, e := range h.s.elems {
 		if e.kind == 'm' && e.id == host {
-			return f32.Pt(float32(x), float32(e.head+5+56))
+			return f32.Pt(float32(x), float32(e.head+5+chromeTop))
 		}
 	}
 	h.t.Fatalf("no line for %q", host)
@@ -251,7 +251,7 @@ func TestMachineHeaderEdge(t *testing.T) {
 	var top, bot int
 	for _, e := range h.s.elems {
 		if e.kind == 'm' && e.id == "box" {
-			top, bot = e.head+56, e.bot+56
+			top, bot = e.head+chromeTop, e.bot+chromeTop
 		}
 	}
 	for range 2 { // hover shows after the second move

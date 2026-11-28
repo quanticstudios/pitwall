@@ -118,7 +118,7 @@ func TestFoldClick(t *testing.T) {
 		t.Fatalf("click on o's row sent %v, want its own pane focused", evs)
 	}
 	e := h.elem('a', "w1")
-	evs := h.click(f32.Pt(150, float32(56+e.top+4)))
+	evs := h.click(f32.Pt(150, float32(chromeTop+e.top+4)))
 	if !slices.Contains(evs, Event(SelectWorkspace{WorkspaceID: "w1", PaneID: "p1"})) {
 		t.Fatalf("click on w1's sub-row sent %v", evs)
 	}
@@ -126,7 +126,7 @@ func TestFoldClick(t *testing.T) {
 	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	th := theme.Dark()
 	line := gtx.Sp(th.Sp(theme.Small) * 1.5)
-	y := float32(56 + e.top + 3 + line + 3 + answerHeight(gtx, th)/2)
+	y := float32(chromeTop + e.top + 3 + line + 3 + answerHeight(gtx, th)/2)
 	r := h.s.sub("w2")
 	var at f32.Point
 	for x := float32(280); x > 100 && at == (f32.Point{}); x -= 2 {
@@ -141,7 +141,7 @@ func TestFoldClick(t *testing.T) {
 	if evs := h.click(at); !slices.Contains(evs, Event(Answer{PaneID: "p2", At: time.Unix(5, 0).UnixNano(), Allow: true})) {
 		t.Fatalf("Allow sent %v", evs)
 	}
-	p := f32.Pt(150, float32(56+h.elem('a', "w3").top+4))
+	p := f32.Pt(150, float32(chromeTop+h.elem('a', "w3").top+4))
 	h.r.Queue(pointer.Event{Kind: pointer.Press, Position: p, Source: pointer.Mouse, Buttons: pointer.ButtonSecondary})
 	h.r.Queue(pointer.Event{Kind: pointer.Release, Position: p, Source: pointer.Mouse})
 	h.frame()
@@ -152,11 +152,11 @@ func TestFoldClick(t *testing.T) {
 	h.frame()
 	// Ctrl and Shift select the worker, not its parent, so the menu acts
 	// on it.
-	h.clickMods(f32.Pt(150, float32(56+h.elem('a', "w3").top+4)), key.ModShortcut)
+	h.clickMods(f32.Pt(150, float32(chromeTop+h.elem('a', "w3").top+4)), key.ModShortcut)
 	if !h.s.selected["w3"] || h.s.selected["o"] {
 		t.Fatalf("Ctrl+click on w3 selected %v", h.s.selected)
 	}
-	h.clickMods(f32.Pt(150, float32(56+h.elem('a', "w2").top+4)), key.ModShift)
+	h.clickMods(f32.Pt(150, float32(chromeTop+h.elem('a', "w2").top+4)), key.ModShift)
 	if got := slices.Sorted(maps.Keys(h.s.selected)); !slices.Equal(got, []string{"w2", "w3"}) {
 		t.Fatalf("Shift+click from w3 to w2 selected %v", got)
 	}
@@ -264,7 +264,7 @@ func TestFoldPlan(t *testing.T) {
 	e := h.elem('a', "p3")
 	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	th := theme.Dark()
-	y := float32(56 + e.top + 3 + gtx.Sp(th.Sp(theme.Small)*1.5) + 3 + answerHeight(gtx, th)/2)
+	y := float32(chromeTop + e.top + 3 + gtx.Sp(th.Sp(theme.Small)*1.5) + 3 + answerHeight(gtx, th)/2)
 	r := h.s.sub("p3")
 	var at f32.Point
 	for x := float32(280); x > 100 && at == (f32.Point{}); x -= 2 {

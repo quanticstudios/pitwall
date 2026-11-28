@@ -20,8 +20,8 @@ type ToggleSkillshare struct{}
 // icSkillshare names skillshare's mark: drawIcon draws drawMark for it.
 const icSkillshare = "skillshare-mark"
 
-// footer: the plan limits' meter when it shows, then Open folder as
-// group, the update button when there is one, skillshare while its CLI is
+// footer: the plan limits' meter when it shows, then Add folder,
+// the update button when there is one, skillshare while its CLI is
 // on PATH, detached tabs, settings.
 func (s *Sidebar) footer(gtx layout.Context, v *view) layout.Dimensions {
 	th := v.th
@@ -87,7 +87,7 @@ func (s *Sidebar) footer(gtx layout.Context, v *view) layout.Dimensions {
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// addButton is "Open folder as group", addW wide.
+// addButton is "Add folder", addW wide.
 func (s *Sidebar) addButton(gtx layout.Context, th *theme.Theme, addW, btn int) {
 	ag := gtx
 	ag.Constraints = layout.Exact(image.Pt(addW, btn))
@@ -102,7 +102,7 @@ func (s *Sidebar) addButton(gtx layout.Context, th *theme.Theme, addW, btn int) 
 		hrow(gtx, btn, gtx.Dp(8),
 			item{w: func(gtx layout.Context) layout.Dimensions { return drawIcon(gtx, icFolderKanb, gtx.Dp(14), col, 0) }},
 			item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
-				return label(gtx, th, medium(th.UIFont), th.Sp(theme.Small), col, "Open folder as group")
+				return label(gtx, th, medium(th.UIFont), th.Sp(theme.Small), col, "Add folder")
 			}},
 		)
 		return layout.Dimensions{Size: image.Pt(addW, btn)}
