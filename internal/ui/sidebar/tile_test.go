@@ -49,51 +49,77 @@ func TestStateMark(t *testing.T) {
 	}
 }
 
-// TestTileStyle: no tile has an outline. Live tiles fill a step toward
-// Fg, finished ones not at all, the selected one is tinted Primary and a
-// tab that needs the user amber, or red on an error.
+// TestTileStyle: Quiet Rail rows sit flat on th.Sidebar when idle, live or
+// finished; only active/selected tabs and blocked/plan/error action cards take
+// a tinted fill and 1dp inset ring at 8dp radius.
 func TestTileStyle(t *testing.T) {
 	th := theme.Dark()
 	act := func(s model.AgentState) *model.Activity { return &model.Activity{State: s} }
-	live := theme.Mix(th.Sidebar, th.Fg, 0.025)
 
-	if f := tileStyle(th, nil, false); f != live {
-		t.Errorf("idle tab = %v, want %v", f, live)
+	if tileRadius != 8 {
+		t.Errorf("tileRadius = %v, want 8", tileRadius)
 	}
-	if f := tileStyle(th, act(model.StateWorking), false); f != live {
-		t.Errorf("working tab = %v", f)
-	}
-	if live == th.Sidebar {
-		t.Error("a live tile does not show on the sidebar")
-	}
-	for _, s := range []model.AgentState{model.StateCompleted, model.StatePlanReady, model.StateParked} {
-		if f := tileStyle(th, act(s), false); f != th.Sidebar {
-			t.Errorf("%s tab = %v, want no fill", s, f)
+	for _, tc := range []struct {
+		name string
+		a    *model.Activity
+		dim  bool
+	}{
+		{"idle", nil, true},
+		{"working", act(model.StateWorking), false},
+		{"completed", act(model.StateCompleted), true},
+		{"parked", act(model.StateParked), true},
+	} {
+		if f := tileStyle(th, tc.a, false); f != th.Sidebar {
+			t.Errorf("%s fill = %v, want flat th.Sidebar %v", tc.name, f, th.Sidebar)
 		}
-		if c, bold := titleStyle(th, act(s)); c == th.Fg || bold {
-			t.Errorf("%s title stays bright", s)
+		if r := tileRing(th, tc.a, false); r.A != 0 {
+			t.Errorf("%s ring = %v, want no ring", tc.name, r)
+		}
+		c, bold := titleStyle(th, tc.a)
+		if tc.dim && (c == th.Fg || bold) {
+			t.Errorf("%s title stays bright/bold", tc.name)
+		}
+		if !tc.dim && (c != th.Fg || !bold) {
+			t.Errorf("%s title dims", tc.name)
 		}
 	}
-	if c, bold := titleStyle(th, act(model.StateWorking)); c != th.Fg || !bold {
-		t.Error("a live title dims")
-	}
+
 	if f := tileStyle(th, act(model.StateCompleted), true); f != theme.Mix(th.Sidebar, th.Primary, 0.13) {
-		t.Errorf("selected tab = %v", f)
+		t.Errorf("selected fill = %v", f)
 	}
-	amber := theme.Mix(th.Sidebar, th.Yellow, 0.10)
-	if f := tileStyle(th, act(model.StatePendingApproval), true); f != amber {
-		t.Errorf("selected approval = %v, want amber", f)
+	if r := tileRing(th, act(model.StateCompleted), true); r != theme.Mix(th.Sidebar, th.Primary, 0.28) {
+		t.Errorf("selected ring = %v", r)
 	}
-	if f := tileStyle(th, act(model.StateAwaitingInput), false); f != amber {
-		t.Errorf("input = %v, want amber", f)
+
+	amberFill, amberRing := theme.Mix(th.Sidebar, th.Yellow, 0.10), theme.Mix(th.Sidebar, th.Yellow, 0.24)
+	if f, r := tileStyle(th, act(model.StatePendingApproval), true), tileRing(th, act(model.StatePendingApproval), true); f != amberFill || r != amberRing {
+		t.Errorf("selected approval = (%v, %v), want amber (%v, %v)", f, r, amberFill, amberRing)
 	}
-	if f := tileStyle(th, act(model.StateError), false); f != theme.Mix(th.Sidebar, th.Red, 0.10) {
-		t.Errorf("error = %v, want red", f)
+	if f, r := tileStyle(th, act(model.StateAwaitingInput), false), tileRing(th, act(model.StateAwaitingInput), false); f != amberFill || r != amberRing {
+		t.Errorf("input = (%v, %v), want amber (%v, %v)", f, r, amberFill, amberRing)
 	}
+	purpleFill, purpleRing := theme.Mix(th.Sidebar, th.Purple, 0.10), theme.Mix(th.Sidebar, th.Purple, 0.24)
+	if f, r := tileStyle(th, act(model.StatePlanReady), false), tileRing(th, act(model.StatePlanReady), false); f != purpleFill || r != purpleRing {
+		t.Errorf("plan = (%v, %v), want purple (%v, %v)", f, r, purpleFill, purpleRing)
+	}
+	if c, bold := titleStyle(th, act(model.StatePlanReady)); c != th.Fg || !bold {
+		t.Error("plan card title dims")
+	}
+	redFill, redRing := theme.Mix(th.Sidebar, th.Red, 0.10), theme.Mix(th.Sidebar, th.Red, 0.24)
+	if f, r := tileStyle(th, act(model.StateError), false), tileRing(th, act(model.StateError), false); f != redFill || r != redRing {
+		t.Errorf("error = (%v, %v), want red (%v, %v)", f, r, redFill, redRing)
+	}
+
 	if whyLine(&model.Activity{State: model.StatePendingApproval, Detail: "Run: go test\nmore"}) != "Run: go test" {
 		t.Error("an approval's reason is its detail's first line")
 	}
+	if whyLine(&model.Activity{State: model.StatePlanReady, Detail: "Plan ready (4 files)"}) != "Plan ready (4 files)" {
+		t.Error("a plan's reason is its detail's first line")
+	}
 	if whyLine(&model.Activity{State: model.StateWorking, Detail: "x"}) != "" {
 		t.Error("a working tab has no reason line")
+	}
+	if drawerFill(th, amberFill) == amberFill {
+		t.Error("drawer fill does not deepen card fill")
 	}
 }

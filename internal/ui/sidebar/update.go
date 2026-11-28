@@ -224,7 +224,7 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 				if s.folded == nil {
 					s.folded = map[string]bool{}
 				}
-				s.folded[ws.ID] = !s.folded[ws.ID]
+				s.folded[ws.ID] = !s.isFolded(v, ws.ID)
 				folding = true
 			}
 		}

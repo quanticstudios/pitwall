@@ -126,10 +126,11 @@ func TestFoldClick(t *testing.T) {
 	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	th := theme.Dark()
 	line := gtx.Sp(th.Sp(theme.Small) * 1.5)
-	y := float32(chromeTop + e.top + 3 + line + 3 + answerHeight(gtx, th)/2)
+	// Stacked sub-row card (no detail): margin(2) + top(5) + line + bot(5) + hairline(1) + drawerTop(5) + half pill.
+	y := float32(chromeTop + e.top + subCardMargin + 5 + line + 5 + 1 + 5 + answerHeight(gtx, th)/2)
 	r := h.s.sub("w2")
 	var at f32.Point
-	for x := float32(280); x > 100 && at == (f32.Point{}); x -= 2 {
+	for x := float32(40); x < 240 && at == (f32.Point{}); x += 2 {
 		h.move(f32.Pt(x, y))
 		if r.allow.Hovered() {
 			at = f32.Pt(x, y)
@@ -264,10 +265,11 @@ func TestFoldPlan(t *testing.T) {
 	e := h.elem('a', "p3")
 	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	th := theme.Dark()
-	y := float32(chromeTop + e.top + 3 + gtx.Sp(th.Sp(theme.Small)*1.5) + 3 + answerHeight(gtx, th)/2)
+	line := gtx.Sp(th.Sp(theme.Small) * 1.5)
+	y := float32(chromeTop + e.top + subCardMargin + 5 + line + 5 + 1 + 5 + answerHeight(gtx, th)/2)
 	r := h.s.sub("p3")
 	var at f32.Point
-	for x := float32(280); x > 100 && at == (f32.Point{}); x -= 2 {
+	for x := float32(40); x < 240 && at == (f32.Point{}); x += 2 {
 		h.move(f32.Pt(x, y))
 		if r.plan.Hovered() {
 			at = f32.Pt(x, y)
@@ -322,5 +324,106 @@ func TestFoldReplyShowsForOwnQuestion(t *testing.T) {
 	v := newView(layout.Context{}, theme.Dark(), &h.st, "", "u1")
 	if !h.s.replyable(v, "o", false, v.ownActivity("o")) {
 		t.Fatal("worker sub-rows hide the parent's own Reply button")
+	}
+}
+
+// TestParentWorkerDedup: when a tab has sub-rows and a shown sub-row is asking,
+// the parent renders with its own calm activity (flat, no amber ring, no why)
+// while v.activity still bubbles up for group summaries and inbox sorting.
+func TestParentWorkerDedup(t *testing.T) {
+	h := newFoldHarness(t)
+	h.st.Activities[2].Detail = "Bash: go test ./..."
+	th := theme.Dark()
+	v := newView(layout.Context{}, th, &h.st, "", "u1")
+	if a := v.activity["o"]; a == nil || a.State != model.StatePendingApproval {
+		t.Fatalf("v.activity[o] = %+v, want PendingApproval for inbox/group summary", a)
+	}
+	ra := v.rowActivity("o")
+	if ra == nil || ra.State != model.StateWorking || ra.WorkspaceID != "o" {
+		t.Fatalf("rowActivity(o) = %+v, want calm Working", ra)
+	}
+	if f := tileStyle(th, ra, false); f != th.Sidebar {
+		t.Errorf("parent tile fill = %v, want flat th.Sidebar", f)
+	}
+	if r := tileRing(th, ra, false); r.A != 0 {
+		t.Errorf("parent tile ring = %v, want none", r)
+	}
+	if why := whyLine(ra); why != "" {
+		t.Errorf("parent whyLine = %q, want empty", why)
+	}
+
+	// Multi-agent pane tab: calm non-asking panes render on the parent while
+	// the asking pane elevates on its own sub-row.
+	subH := newSubHarness(t)
+	sv := newView(layout.Context{}, th, &subH.st, "", "u1")
+	if a := sv.activity["m"]; a == nil || a.State != model.StatePendingApproval {
+		t.Fatalf("v.activity[m] = %+v, want PendingApproval", a)
+	}
+	mra := sv.rowActivity("m")
+	if mra == nil || mra.State != model.StateWorking {
+		t.Fatalf("rowActivity(m) = %+v, want calm Working from non-asking panes", mra)
+	}
+	if why := whyLine(mra); why != "" {
+		t.Errorf("multi-agent parent whyLine = %q, want empty", why)
+	}
+}
+
+// TestSmartAutoFold: fleets with <=4 sub-rows start expanded; fleets with >4
+// auto-fold, display a clickable summary chip ("1 blocked · 7 working · 4 done"),
+// keep asking workers visible underneath, and toggle cleanly on click.
+func TestSmartAutoFold(t *testing.T) {
+	h := &dragHarness{t: t, now: time.Unix(1e9, 0)}
+	h.st = model.State{
+		Workspaces: []model.Workspace{{ID: "o", Name: "orch"}},
+		Activities: []model.Activity{{PaneID: "po", WorkspaceID: "o", Provider: model.ProviderClaude, State: model.StateWorking}},
+	}
+	for i := range 12 {
+		id := "w" + string(rune('a'+i))
+		h.st.Workspaces = append(h.st.Workspaces, model.Workspace{ID: id, Name: id, Parent: "o"})
+		st := model.StateWorking
+		switch {
+		case i == 2:
+			st = model.StatePendingApproval
+		case i >= 8:
+			st = model.StateCompleted
+		}
+		h.st.Activities = append(h.st.Activities, model.Activity{PaneID: "p" + id, WorkspaceID: id, Provider: model.ProviderClaude, State: st})
+	}
+	h.s.Answers = true
+	h.frame()
+	h.frame()
+
+	v := newView(layout.Context{}, theme.Dark(), &h.st, "", "o")
+	if !h.s.isFolded(v, "o") {
+		t.Fatal("12-worker fleet did not auto-fold")
+	}
+	if !h.s.showFoldSummary(v, "o") {
+		t.Fatal("auto-folded fleet did not show summary chip")
+	}
+	if got, want := foldSummaryText(v, v.subsOf("o")), "1 blocked · 7 working · 4 done"; got != want {
+		t.Fatalf("summary = %q, want %q", got, want)
+	}
+	if got, want := h.keys(), []string{"so", "awc"}; !slices.Equal(got, want) {
+		t.Fatalf("auto-folded elems = %v, want only parent and blocked worker %v", got, want)
+	}
+
+	// Clicking the summary chip directly under the parent row expands all 12.
+	oElem := h.elem('s', "o")
+	chipPt := f32.Pt(60, float32(chromeTop+oElem.bot+12))
+	h.move(chipPt)
+	h.click(chipPt)
+	if h.s.isFolded(v, "o") {
+		t.Fatal("clicking summary chip did not expand auto-folded fleet")
+	}
+	if len(h.keys()) != 13 {
+		t.Fatalf("expanded elems = %d, want 13 (parent + 12 workers)", len(h.keys()))
+	}
+
+	// Clicking the unified fold pill on line 2 folds it back.
+	foldPill := h.at("o", 40).Add(f32.Pt(-100+8+32+6, 0))
+	h.move(foldPill)
+	h.click(foldPill)
+	if !h.s.isFolded(v, "o") || len(h.keys()) != 2 {
+		t.Fatalf("re-folded: isFolded=%v elems=%v", h.s.isFolded(v, "o"), h.keys())
 	}
 }

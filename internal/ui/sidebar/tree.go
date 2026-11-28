@@ -77,7 +77,7 @@ func (s *Sidebar) place(gtx layout.Context, v *view) ([]elem, int) {
 			}
 			y += gtx.Dp(6) // pt-1.5, the first group's too
 			head := y
-			y += gtx.Dp(40)
+			y += gtx.Dp(32)
 			out = append(out, elem{kind: 'g', id: id, group: id, x: in, top: top, bot: y, head: head})
 			if s.isExpanded(id) {
 				for _, ws := range v.byProject[id] {
@@ -125,15 +125,18 @@ func (s *Sidebar) place(gtx layout.Context, v *view) ([]elem, int) {
 }
 
 // placeSubs appends tab id's shown sub-rows from y, x in, in group g, to
-// out, under the tile's hairline and with its bottom padding after the
-// last, and returns the y below them.
+// out, reserving room for a folded summary chip when sub-rows are hidden,
+// and returns the y below them.
 func (s *Sidebar) placeSubs(gtx layout.Context, v *view, id, g string, x, y int, out *[]elem) int {
+	if s.showFoldSummary(v, id) {
+		y += foldSummaryHeight(gtx, v.th)
+	}
 	subs := s.shownSubs(v, id)
 	if len(subs) > 0 {
-		y += subsTop(gtx) // the hairline under the tab, inside its tile
+		y += subsTop(gtx)
 	}
 	for _, e := range subs {
-		h := subHeight(gtx, v.th, s.subAsks(v, e))
+		h := s.subEntryHeight(gtx, v, e, false)
 		*out = append(*out, elem{kind: 'a', id: e.id(), parent: id, worker: e.worker != nil, group: g, x: x, top: y, bot: y + h})
 		y += h
 	}
@@ -267,14 +270,11 @@ func (s *Sidebar) tree(gtx layout.Context, v *view, top int) (layout.Dimensions,
 				o.Pop()
 				continue
 			}
-			// A tab's tile runs down past its sub-rows: it draws while any of it shows.
-			tile := e.bot
-			if e.kind == 's' {
-				for j := i + 1; j < len(elems) && elems[j].kind == 'a' && elems[j].parent == e.id; j++ {
-					tile = elems[j].bot + subsBottom(gtx)
-				}
+			visBot := ey1
+			if e.kind == 's' && s.showFoldSummary(v, e.id) {
+				visBot += foldSummaryHeight(gtx, v.th)
 			}
-			vis := inView(y, max(ey1, y+tile-e.top))
+			vis := inView(y, visBot)
 			if !vis && s.menuWS != e.id && s.renaming != e.id && s.replying != e.id && s.reply.ws != e.id && s.hover.shown != e.id {
 				continue
 			}
@@ -298,14 +298,19 @@ func (s *Sidebar) tree(gtx layout.Context, v *view, top int) (layout.Dimensions,
 			var a bool
 			if e.kind == 'a' {
 				if se, ok := v.sub(e.parent, e.id); ok {
-					_, a = s.subRowAt(rg, v, e.parent, se, false)
+					isLast := i+1 >= len(elems) || elems[i+1].kind != 'a' || elems[i+1].parent != e.parent
+					_, a = s.subRowAt(rg, v, e.parent, se, false, isLast)
 				}
 			} else {
 				if e.parent != "" {
 					workerGuide(rg, v.th, e.bot-e.top)
 				}
-				s.row(e.id).tileH = tile - e.top
 				_, a = s.workspaceRow(rg, v, byID[e.id], false, digit)
+				if s.showFoldSummary(v, e.id) {
+					so := op.Offset(image.Pt(0, e.bot-e.top)).Push(gtx.Ops)
+					s.foldSummaryChip(rg, v, e.id)
+					so.Pop()
+				}
 			}
 			fade.Pop()
 			o.Pop()
