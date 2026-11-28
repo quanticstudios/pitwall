@@ -166,6 +166,14 @@ func ModeName(m string) string {
 		return "Auto"
 	case "accept-edits":
 		return "Accept edits"
+	case "read-only": // Codex's /permissions presets (agent.CodexModes)
+		return "Read only"
+	case "ask-for-approval":
+		return "Ask for approval"
+	case "approve-for-me":
+		return "Approve for me"
+	case "full-access":
+		return "Full access"
 	}
 	return m
 }

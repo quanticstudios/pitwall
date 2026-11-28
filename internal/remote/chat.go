@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/logs"
@@ -102,10 +103,9 @@ var (
 )
 
 // ModesOf are the permission modes the phone offers for p's pane in mode,
-// in Shift+Tab's order; nil for an agent pitwall cannot switch. Claude
-// Code reaches bypass only in a session started with it, which mode shows.
-//
-// why: no Codex: pitwall cannot set Codex's mode in a terminal (paneSet).
+// in Shift+Tab's order, or Codex's /permissions presets; nil for an agent
+// pitwall cannot switch. Claude Code reaches bypass only in a session
+// started with it, which mode shows.
 func ModesOf(p model.Provider, mode string) []string {
 	switch p {
 	case model.ProviderClaude:
@@ -115,6 +115,8 @@ func ModesOf(p model.Provider, mode string) []string {
 		return []string{"default", "acceptEdits", "plan"}
 	case model.ProviderAntigravity:
 		return AgyModes
+	case model.ProviderCodex:
+		return agent.CodexModes
 	}
 	return nil
 }
@@ -204,6 +206,8 @@ func tabOf(st model.State, s model.Session, w model.Workspace) (Tab, bool) {
 			t.Models, t.Efforts = Models, Efforts
 		case model.ProviderAntigravity:
 			t.Efforts = AgyEfforts // its models are the daemon's to list
+		case model.ProviderCodex:
+			t.Efforts, t.Mode = agent.CodexEfforts, "" // its models are the daemon's to list; its hooks' modes name no preset
 		}
 	}
 	return t, true

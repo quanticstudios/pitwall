@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- The phone sets a Codex tab's model, effort and permissions. pitwall picks them in Codex's own /model and /permissions menus and presses s, so they hold for that session and Codex's config.toml stays as it was.
+
 ## v0.3.16
 
 - The sidebar adopts a quieter rail layout: normal tabs sit flat on the canvas while active, blocked, plan-ready, and failed tabs elevate into 1dp-ringed cards with a full-width command drawer; Tree and Inbox move into a segmented bar with a waiting count; worker tabs connect via continuous rounded tree lines with a unified fold/count pill on line 2 and auto-fold fleets larger than four into a summary chip while keeping blocked workers visible.

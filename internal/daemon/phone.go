@@ -66,6 +66,9 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 		if t.Provider == model.ProviderAntigravity && t.Send {
 			tabs[i].Models = d.phoneAgyModels()
 		}
+		if t.Provider == model.ProviderCodex && t.Send {
+			tabs[i].Models, tabs[i].Mode = phoneCodexModels(), d.phoneSettings[t.Pane].mode
+		}
 		if _, screen := d.phoneSettings[t.Pane]; !t.Chat {
 			if _, live := d.liveStatusline(t.Pane); screen || live {
 				set := d.settingsOf(t.Pane)
@@ -135,6 +138,9 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 			}
 			if hasSL { // the statusline's own words beat the screen's
 				tabs[i].Model, tabs[i].Effort = cmp.Or(set.model, tabs[i].Model), cmp.Or(set.effort, tabs[i].Effort)
+			}
+			if mdl, eff, ok := agent.CodexFooter(g); ok && tabs[i].Provider == model.ProviderCodex && tabs[i].Send {
+				tabs[i].Model, tabs[i].Effort = mdl, eff
 			}
 			if mode, mdl, eff, ok := agent.AgyFooter(g); ok && tabs[i].Provider == model.ProviderAntigravity && tabs[i].Send {
 				tabs[i].Mode, tabs[i].Model, tabs[i].Effort = mode, mdl, eff
@@ -666,9 +672,9 @@ func (m menuKeys) press(up func(vt.Grid) bool, k key.Name) error {
 	case !same:
 		return errors.New("that pane closed, so pitwall stopped")
 	case typed:
-		return errors.New("someone typed in that pane, so pitwall left Claude Code's menu to them")
+		return errors.New("someone typed in that pane, so pitwall left the agent's menu to them")
 	case !up(m.p.Snapshot()):
-		return errors.New("Claude Code's menu closed, so pitwall stopped")
+		return errors.New("the agent's menu closed, so pitwall stopped")
 	}
 	return d.handle(context.Background(), proto.Input{Pane: m.pane, Data: press(k, m.p.Modes())})
 }
@@ -682,8 +688,8 @@ func (d *Daemon) typeCommand(pane, command string) (_ Pane, since time.Time, err
 	d.mu.Lock()
 	prov := d.paneProvider(pane)
 	d.mu.Unlock()
-	if prov != model.ProviderClaude {
-		return nil, since, errors.New("only Claude Code takes the model and effort from here")
+	if prov != model.ProviderClaude && prov != model.ProviderCodex {
+		return nil, since, errors.New("only Claude Code and Codex take the model and effort from here")
 	}
 	p, busy, err := d.ready(pane)
 	if err != nil {
@@ -728,7 +734,9 @@ var switchWait = newTiming(1500 * time.Millisecond)
 // picker or /effort slider.
 var menuWait = newTiming(3 * time.Second)
 
-type phoneSettings struct{ model, effort string }
+// phoneSettings are a pane's model and effort as its screen last showed
+// them, and the Codex permission pitwall last set (codexMode).
+type phoneSettings struct{ model, effort, mode string }
 
 // keepClaudeSettings updates the phone's settings cache. Callers hold d.mu.
 func (d *Daemon) keepClaudeSettings(id string, p Pane, m, e string) {

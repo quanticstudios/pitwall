@@ -69,9 +69,9 @@ func TestPaneChatCodex(t *testing.T) {
 	if got := gotAfter(t, f.pane(1), before, 1); !strings.EqualFold(got, "y") {
 		t.Errorf("allow typed %q, want Y", got)
 	}
-	// Model, effort and mode stay in Codex's own terminal.
-	if r, _ := d.chatRequest(context.Background(), proto.ChatSet{Chat: "b", Model: "gpt-6.2-sol"}); r.(proto.ChatResult).Code != "unsupported" {
-		t.Errorf("set: %+v, want unsupported", r)
+	// Codex's menus wait while it asks (TestPhoneCommandCodex drives them).
+	if r, _ := d.chatRequest(context.Background(), proto.ChatSet{Chat: "b", Model: "gpt-6.2-sol"}); r.(proto.ChatResult).Code == "" {
+		t.Errorf("set while Codex asks: %+v, want refused", r)
 	}
 
 	d.mu.Lock()

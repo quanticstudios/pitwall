@@ -24,8 +24,9 @@ func modelNote(pick, current string) string {
 	return ""
 }
 
-// efforts are the effort levels, lowest first, for the five-bar glyph.
-var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+// efforts are the effort levels, lowest first, for the five-bar glyph:
+// Codex's Ultra lights all five, as Max does.
+var efforts = []string{"low", "medium", "high", "xhigh", "max", "ultra"}
 
 // effortLevel is how many of the glyph's five bars e lights: 0 for none
 // known.
@@ -66,6 +67,12 @@ func modeShort(m string) string {
 		return "Edits"
 	case "bypassPermissions":
 		return "Bypass"
+	case "ask-for-approval":
+		return "Ask"
+	case "approve-for-me":
+		return "Approve"
+	case "full-access":
+		return "Full"
 	}
 	return chatin.ModeName(m)
 }

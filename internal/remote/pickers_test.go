@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
@@ -21,8 +22,8 @@ func pickerState(panes ...model.Pane) model.State {
 	return st
 }
 
-// TestTabPickers: each agent's tab lists what its chips offer, and an
-// agent pitwall cannot switch lists none.
+// TestTabPickers: each agent's tab lists what its chips offer, and a
+// shell lists none. Codex's and agy's models are the daemon's to list.
 func TestTabPickers(t *testing.T) {
 	st := pickerState(
 		model.Pane{ID: "c", Provider: model.ProviderClaude, AgentMode: "plan"},
@@ -30,6 +31,7 @@ func TestTabPickers(t *testing.T) {
 		model.Pane{ID: "g", Provider: model.ProviderAntigravity},
 		model.Pane{ID: "x", Provider: model.ProviderCodex},
 		model.Pane{ID: "e", Provider: model.ProviderClaude, AgentMode: "plan", Exited: true},
+		model.Pane{ID: "sh", Provider: model.ProviderTerminal},
 	)
 	tabs := map[string]Tab{}
 	for _, tb := range Tabs(st, nil) {
@@ -46,15 +48,15 @@ func TestTabPickers(t *testing.T) {
 	if g := tabs["g"]; g.Picker || g.Models != nil || !reflect.DeepEqual(g.Efforts, AgyEfforts) || !reflect.DeepEqual(g.Modes, AgyModes) {
 		t.Errorf("agy %+v", g)
 	}
-	if x := tabs["x"]; !x.Send || x.Models != nil || x.Efforts != nil || x.Modes != nil {
+	if x := tabs["x"]; !x.Send || x.Picker || x.Models != nil || !reflect.DeepEqual(x.Efforts, agent.CodexEfforts) || !reflect.DeepEqual(x.Modes, agent.CodexModes) || x.Mode != "" {
 		t.Errorf("codex %+v", x)
 	}
 	if e := tabs["e"]; e.Models != nil || e.Modes != nil || e.Mode != "" {
 		t.Errorf("exited %+v", e)
 	}
-	b, _ := json.Marshal(tabs["x"])
-	if strings.Contains(string(b), "models") || strings.Contains(string(b), "modes") {
-		t.Errorf("codex wire %s", b)
+	b, _ := json.Marshal(tabs["sh"])
+	if strings.Contains(string(b), "efforts") || strings.Contains(string(b), "modes") {
+		t.Errorf("shell wire %s", b)
 	}
 }
 

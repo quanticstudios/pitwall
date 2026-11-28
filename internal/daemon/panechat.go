@@ -1322,11 +1322,12 @@ func (d *Daemon) paneApprove(id string, l paneLive, m proto.ChatApprove) error {
 // paneAnswer and answerPages live in question_drive.go.
 
 // paneSet sets the model or effort through Claude Code's own pickers, for
-// this session only, and the mode through Shift+Tab (paneMode).
+// this session only, and the mode through Shift+Tab (paneMode); Codex's
+// and agy's through theirs (codexSet, agySet).
 func (d *Daemon) paneSet(id string, l paneLive, m proto.ChatSet) error {
 	switch l.prov {
 	case model.ProviderCodex:
-		return chatError{"unsupported", "set Codex's model, effort and mode in its terminal (Alt+T)"}
+		return d.codexSet(id, m)
 	case model.ProviderAntigravity:
 		return d.agySet(id, l.p, m)
 	}
