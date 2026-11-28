@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- The sidebar adopts a quieter rail layout: normal tabs sit flat on the canvas while active, blocked, plan-ready, and failed tabs elevate into 1dp-ringed cards with a full-width command drawer; Tree and Inbox move into a segmented bar with a waiting count; worker tabs connect via continuous rounded tree lines with a unified fold/count pill on line 2 and auto-fold fleets larger than four into a summary chip while keeping blocked workers visible.
 - The chat no longer shows a live inset of the agent's terminal above the composer. It repeated the status line; Alt+T still shows the whole screen.
 - The inbox dock under the chat, and Needs you on the phone, show only while something waits on you. The "moving" count is gone: the sidebar already shows which agents work.
 - A /command or skill the agent knows, typed at the start of the chat box, shows as a purple chip, so you can tell it runs as a command.
