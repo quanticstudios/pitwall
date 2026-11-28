@@ -279,10 +279,24 @@ mode the footer reads.
 While the mode button is there, the effort button shows only its bars, so
 the row fits a phone. Its menu names each level.
 
-Codex has no buttons here: its `/model` opens a menu that pitwall cannot
-drive safely, and pitwall cannot set its mode in a terminal. An older
-computer sends no lists. The app then shows Claude Code's model and effort
-buttons as before, with no mode button.
+A Codex tab has the three buttons too. Its models are the ones Codex's
+`/model` lists, from the `models_cache.json` Codex keeps in `~/.codex` (or
+`$CODEX_HOME`), read once when pitwall starts. Its efforts run from Low to
+Ultra. pitwall opens `/model`, moves to the model and then to the effort,
+and presses `s`, Codex's key for this session only: Enter would save the
+pick to Codex's `config.toml`. Max and Ultra sit under More reasoning,
+which pitwall opens on the way. A model pick keeps the effort the session
+runs, and an effort pick keeps the model. The permission button offers
+Codex's `/permissions` presets: Read only, Ask for approval, Approve for
+me and Full access. pitwall picks the preset and answers yes when Codex
+asks to confirm Full access, since your pick already did. Codex's screen
+does not show the preset, so the button shows the last one pitwall set,
+and nothing until then. The model and effort buttons read Codex's footer.
+If a menu lacks the pick or does not move, pitwall backs out with Esc, which
+saves nothing, and the phone says why.
+
+An older computer sends no lists. The app then shows Claude Code's model
+and effort buttons as before, with no mode button.
 
 ## Approvals and questions
 
