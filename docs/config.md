@@ -88,7 +88,7 @@ inbox_dock = "open"                     # or "folded": the chat's inbox dock lis
 [git]
 merge_method = "squash"                 # or "merge", "rebase": Merge PR's gh pr merge flag
 archive_on_merge = false                # archive a merged worktree tab without a click
-send_failures_on_fail = false           # send CI failures once per head commit
+send_failures_on_fail = false           # send CI failures once per head commit, green after red, and PR merge or close
 send_review_on_request = false          # send requested changes once per review
 # auto_send_failures = false            # older name; send_failures_on_fail overrides it
 conflict_radar = true                   # mark tabs whose branches change the same files
@@ -96,6 +96,7 @@ conflict_radar = true                   # mark tabs whose branches change the sa
 [worktrees]
 # port_base = 3000
 # port_step = 10
+# sparse_checkout = ["apps/web", "packages/shared"]
 # setup = "pnpm install"
 # teardown = "docker compose down"       # runs before removing each worktree
 

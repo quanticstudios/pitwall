@@ -865,16 +865,23 @@ config keys under `[git]` are `send_failures_on_fail` and
 an explicit `send_failures_on_fail` takes precedence.
 
 The daemon sends failed checks once per head commit, only once GitHub
-reports the commit the tab has checked out. Requested changes go once per
-review, so pushing a new commit does not resend the same review. Both use
-the same fetch and prompt formatting as the manual commands. A tab without
-an agent gets nothing. A busy agent holds at most one message until it
-waits for input. A delivery notice says "Sent CI failures to <agent>" or
-"Sent review comments to <agent>". Failed or empty fetches can retry at the
-next poll. These sends also work with the window closed. The daemon keeps
-its deduplication history in memory, so a restart allows another send.
-Fleet workers with escalation enabled still escalate after two failing
-commits, as described below.
+reports the commit the tab has checked out. After an earlier failure was
+sent to a pane, once every check on that pull request passes, pitwall sends
+the pane one short note that CI is green. When the tab's pull request
+merges or closes, pitwall sends one short note saying which, unless
+`archive_on_merge` is already archiving the worktree tab. Green, merge and
+close notes follow the same `send_failures_on_fail` (or `auto_send_failures`)
+setting and go once per event without repeating on later polls; a green
+check with no earlier failure sends nothing. Requested changes go once per
+review, so pushing a new commit does not resend the same review. Failed
+checks and reviews use the same fetch and prompt formatting as the manual
+commands. A tab without an agent gets nothing. A busy agent holds at most
+one CI failure or review prompt until it waits for input. A delivery notice
+says "Sent CI failures to <agent>" or "Sent review comments to <agent>".
+Failed or empty fetches can retry at the next poll. These sends also work
+with the window closed. The daemon keeps its deduplication history in
+memory, so a restart allows another send. Fleet workers with escalation
+enabled still escalate after two failing commits, as described below.
 <img src="media/conflict.webp" alt="The hover card of the Retry failed webhooks tab: pull request #217 open with review required, build passed and test running, a red warning that it conflicts with the rate limiting tab in src/server/router.ts and which to merge first, its ports and the command it asks to run" width="600">
 
 Agents in worktrees of one repository can edit the same files without
@@ -2021,6 +2028,25 @@ Sampling needs Linux; on another system the monitor says why instead. A
 machine whose pitwall is older than the window's says it needs an update
 there.
 
+### Machine load
+
+The daemon samples CPU use, memory use and free disk on its machine every 5
+seconds on Linux (from `/proc/stat`, `/proc/meminfo` and `statfs` on `/` and
+your home directory). Other systems and older daemons report nothing and
+leave the footer blank.
+
+The sidebar footer shows one quiet line per connected machine, for this
+machine and any `[[hosts]]` machine with `window = true`. When a machine
+crosses an overload threshold, a warning card appears above the load strip:
+
+- Memory use over 90 percent.
+- Free disk under 5 percent.
+- CPU use at 95 percent or more for at least a minute.
+
+Click the card's `x` button to dismiss a warning until that condition clears.
+If a different condition trips on the same machine, or the same one returns
+after dropping below its threshold, the warning shows again.
+
 ### Replying from the sidebar
 
 An agent that asks a question shows Reply beside its pill, in the inbox and
@@ -2183,6 +2209,7 @@ for every repo. Nothing is copied, linked or run without one.
 # .pitwall/worktree.toml
 copy = [".env", ".env.local"] # copied from the main checkout
 link = ["node_modules"]       # symlinked to the main checkout's
+sparse_checkout = ["apps/web", "packages/shared"] # checked out with git sparse-checkout
 setup = "pnpm install"        # typed into the new tab's shell
 teardown = "docker compose down" # run before removing the worktree
 ```
@@ -2195,6 +2222,12 @@ teardown = "docker compose down" # run before removing the worktree
   the link: write `node_modules`.
 - A path the worktree already has, or the main checkout lacks, is skipped.
   Nothing is overwritten, and paths must stay inside the repo.
+- `sparse_checkout` checks out only matching paths in each new worktree
+  with `git sparse-checkout`, before `copy`, `link`, `setup` or an agent
+  starts. Plain folder paths use cone mode, which also keeps root-level
+  files. Patterns with wildcards, negation (`!`) or a leading `/` use
+  no-cone mode. Without it, or with an empty list, pitwall checks out the
+  whole repository.
 - `setup` is typed into the first pane of the new tab after `copy` and
   `link`, so you watch it run and keep the shell afterwards. A `setup` from
   your own `config.toml` runs at once. One from the repo's

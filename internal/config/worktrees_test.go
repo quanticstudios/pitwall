@@ -47,3 +47,37 @@ teardown = "pnpm stop"
 		t.Errorf("bad numbers: %+v %v", s.Worktrees, msgs(probs))
 	}
 }
+
+func TestLoadWorktreesSparseCheckout(t *testing.T) {
+	dir, repo := t.TempDir(), t.TempDir()
+	cfg := write(t, dir, "config.toml", `[worktrees]
+sparse_checkout = ["apps/default"]
+`)
+	// User config applies when the repo file is absent.
+	got, probs := LoadWorktrees(cfg, repo)
+	if !reflect.DeepEqual(got.SparseCheckout, []string{"apps/default"}) || probs != nil {
+		t.Fatalf("user config: %+v %v", got.SparseCheckout, probs)
+	}
+
+	// Repo config wins over user config, accepts cone and no-cone patterns, and drops bad ones.
+	write(t, filepath.Join(repo, ".pitwall"), "worktree.toml", `sparse_checkout = ["apps/web", "/docs/*.md", "!apps/web/big", "", "../outside", "a\nb"]
+`)
+	got, probs = LoadWorktrees(cfg, repo)
+	want := []string{"apps/web", "/docs/*.md", "!apps/web/big"}
+	if !reflect.DeepEqual(got.SparseCheckout, want) {
+		t.Errorf("repo sparse_checkout = %q, want %q", got.SparseCheckout, want)
+	}
+	m := msgs(probs)
+	for _, sub := range []string{`sparse_checkout: "" is empty`, `sparse_checkout: "../outside" cannot contain ..`, `contains a line break`} {
+		if !strings.Contains(m, sub) {
+			t.Errorf("problems %q missing %q", m, sub)
+		}
+	}
+
+	// An explicit empty list in the repo file turns off user sparse_checkout.
+	write(t, filepath.Join(repo, ".pitwall"), "worktree.toml", "sparse_checkout = []\n")
+	got, probs = LoadWorktrees(cfg, repo)
+	if len(got.SparseCheckout) != 0 || probs != nil {
+		t.Errorf("empty override: %+v %v", got.SparseCheckout, probs)
+	}
+}

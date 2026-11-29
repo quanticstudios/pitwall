@@ -48,6 +48,8 @@ import (
 // TestWireFingerprint checks a layout change against testdata/wire.txt and
 // fails until the right number is bumped.
 //
+// Level 107 added State.Load (MachineLoadLevel): each daemon's CPU, memory
+// and free disk reading. Older peers leave it nil and show nothing.
 // Level 106 added ClearPane (ClearPaneLevel): clear a pane's screen and
 // scrollback while keeping the current prompt line.
 // Level 102 added State.Away and ChatAwayDismiss (AwayLevel): a chat's
@@ -275,7 +277,11 @@ import (
 const Version = 18
 
 // Level is the count of additive changes within Version; see Version.
-const Level = 106
+const Level = 107
+
+// MachineLoadLevel is the level that added State.Load, each machine's CPU,
+// memory and free disk reading.
+const MachineLoadLevel = 107
 
 // ClearPaneLevel is the level that added ClearPane.
 const ClearPaneLevel = 106

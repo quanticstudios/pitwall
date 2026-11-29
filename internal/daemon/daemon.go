@@ -98,16 +98,17 @@ type Options struct {
 	// leaves the active rules alone without reading a cache or using the network.
 	UpdateScreenPatterns func(ctx context.Context)
 	// Profiles reads account profiles for new tabs; nil has none.
-	Profiles       func() map[string]config.Profile
-	StartPane      func(pane.Config) (Pane, error)
-	NewVT          vt.NewFunc
-	Derive         func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
-	SessionID      func(provider model.Provider, payload []byte) string
-	RepoRoot       func(ctx context.Context, path string) (string, bool)
-	Branch         func(ctx context.Context, path string) (branch string, inRepo bool)
-	Stats          func(ctx context.Context, worktree string) (model.BranchStats, error)
-	AddWorktree    func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom) (path, branch string, err error)
-	RemoveWorktree func(ctx context.Context, repoRoot, path string, deleteBranch, force bool) error
+	Profiles          func() map[string]config.Profile
+	StartPane         func(pane.Config) (Pane, error)
+	NewVT             vt.NewFunc
+	Derive            func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
+	SessionID         func(provider model.Provider, payload []byte) string
+	RepoRoot          func(ctx context.Context, path string) (string, bool)
+	Branch            func(ctx context.Context, path string) (branch string, inRepo bool)
+	Stats             func(ctx context.Context, worktree string) (model.BranchStats, error)
+	AddWorktree       func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom) (path, branch string, err error)
+	AddSparseWorktree func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom, sparse []string) (path, branch string, err error)
+	RemoveWorktree    func(ctx context.Context, repoRoot, path string, deleteBranch, force bool) error
 	// Orphans runs git worktree prune in repoRoot and lists the worktrees
 	// under its .worktrees that used says no tab uses; nil lists none.
 	Orphans func(ctx context.Context, repoRoot string, used func(path string) bool) ([]model.Orphan, error)
@@ -253,6 +254,10 @@ type Options struct {
 	// nothing and answers each watch with an Err. Defaults sets sector's
 	// sample and procs.
 	Monitor func() (sample.Snapshot, procs.Table, error)
+	// LoadSample reads this machine's CPU, memory and free disk for State.Load
+	// every LoadInterval (default 5s); nil leaves State.Load unknown.
+	LoadSample   func(time.Time) (model.MachineLoad, error)
+	LoadInterval time.Duration
 }
 
 type Daemon struct {
@@ -425,6 +430,7 @@ func Defaults() Options {
 		Branch:            gitBranch,
 		Stats:             gitstat.Stats,
 		AddWorktree:       gitstat.AddWorktree,
+		AddSparseWorktree: gitstat.AddSparseWorktree,
 		RemoveWorktree:    gitstat.RemoveWorktree,
 		PR:                prs.View,
 		PRs:               prs.Poll,
@@ -486,9 +492,10 @@ func Defaults() Options {
 		Worktrees: func(root string) (config.WorktreeSettings, []config.Problem) {
 			return config.LoadWorktrees(config.Path(), root)
 		},
-		Chats:   eventlog.Root(),
-		Queues:  filepath.Join(config.StateDir(), "chat-queues.json"),
-		Monitor: sectorReader(),
+		Chats:      eventlog.Root(),
+		Queues:     filepath.Join(config.StateDir(), "chat-queues.json"),
+		Monitor:    sectorReader(),
+		LoadSample: defaultLoadSampler(),
 	}
 }
 
@@ -624,6 +631,7 @@ func fromState(o Options, st model.State) *Daemon {
 		remember(c.Tab, c.Session)
 	}
 	st.DevProxyPort = 0 // A handoff's listener belongs to the sending daemon.
+	st.Load = nil       // Freshly sampled by this daemon.
 	if o.StatsInterval == 0 {
 		o.StatsInterval = 30 * time.Second
 	}
@@ -634,7 +642,7 @@ func fromState(o Options, st model.State) *Daemon {
 		st.Stats = map[string]model.BranchStats{}
 	}
 	d := &Daemon{o: o, st: st, panes: map[string]Pane{}, sizes: map[string][2]int{}, inputs: map[string]chan []byte{}, holds: map[string]chan chan []byte{}, clients: map[*client]struct{}{}, watchers: map[*client]struct{}{}, resumed: map[string]time.Time{}, chats: map[string]*chat{}}
-	d.prs = prPoll{seen: map[string]*prSeen{}, sent: map[string][]string{}, wake: make(chan struct{}, 1)}
+	d.prs = prPoll{seen: map[string]*prSeen{}, sent: map[string][]string{}, red: map[string]prRed{}, wake: make(chan struct{}, 1)}
 	d.mail = newMail()
 	// A handoff preserves live background work. NewWith drops activities
 	// before calling fromState because it relaunches the saved processes.
@@ -700,6 +708,10 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	wg.Go(func() { d.webLoop(ctx) })
 	wg.Go(func() { d.devProxyLoop(ctx) })
 	wg.Go(func() { d.keepAwakeLoop(ctx) })
+	if d.o.LoadSample != nil {
+		// Off wg so a stalled statfs on a hung mount never blocks daemon shutdown.
+		go d.loadLoop(ctx)
+	}
 
 	var acceptErr error
 	for {

@@ -594,6 +594,9 @@ type State struct {
 	// Inbox is what waits on the user across the tabs, for the chat's
 	// inbox dock and the phone. The daemon fills it in; it is not saved.
 	Inbox Inbox `json:"-"`
+	// Load is the daemon's latest CPU, memory and free disk reading, or nil
+	// when unsupported or from an older daemon. It is not saved.
+	Load *MachineLoad `json:"-"`
 }
 
 // Server is a process that listens on TCP ports, for a chat's Servers
