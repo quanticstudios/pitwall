@@ -290,6 +290,15 @@ type Sidebar struct {
 	Hints layout.Widget
 	cur   cursor // the keyboard cursor, see cursor.go
 
+	// Machine load warnings dismissed by the user, keyed by host name ("" for
+	// this machine). Bits clear once their condition drops below threshold.
+	// loadShown tracks the alert bits drawn on each card in the last frame so a
+	// click dismisses only what the user saw.
+	loadDismissed  map[string]model.LoadAlert
+	loadShown      map[string]model.LoadAlert
+	loadDismissBtn map[string]*widget.Clickable
+	loadDismissPos map[string]image.Rectangle
+
 	reply replyState // the reply sheet, see reply.go
 
 	events []Event
@@ -411,6 +420,7 @@ func (s *Sidebar) Layout(gtx layout.Context, th *theme.Theme, st *model.State, s
 	}
 	all := st
 	v := s.sessionView(gtx, th, st, session, activeWorkspace)
+	v.load, v.loadSet = all.Load, true
 	st = v.st
 	for _, id := range []string{s.renaming, s.replying} {
 		_, ok := v.activity[id]
@@ -577,6 +587,8 @@ type view struct {
 	sections [secCount][]string
 	secOf    map[string]section
 	need     map[string]status
+	load     *model.MachineLoad // fresh per-frame local load (bypasses viewCache)
+	loadSet  bool
 }
 
 // viewOf is newView sorted into the inbox when the sidebar shows it.

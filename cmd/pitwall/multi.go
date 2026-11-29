@@ -260,6 +260,7 @@ func (m *multi) merge() {
 	owner := map[string]*hostLink{}
 	local := m.hosts[0].b.State()
 	st.DevProxyPort = local.DevProxyPort
+	st.Load = local.Load
 	fold := map[string]map[string]string{} // by host: its session, the shared one here
 	forget, folded, shared := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, ss := range local.Sessions {
@@ -1214,7 +1215,11 @@ func (m *multi) Hosts() []sidebar.HostInfo {
 	m.mu.Unlock()
 	for _, h := range m.hosts {
 		l := h.b.Link()
+		hs := h.b.State()
 		hi := sidebar.HostInfo{Name: h.name, Up: up(h), Note: l.Note, SSH: h.ssh, Latency: l.RTT, Retry: l.Retry, Since: l.Since}
+		if hi.Up {
+			hi.Load = hs.Load
+		}
 		if l.State == app.LinkDown {
 			hi.Login = l.Login
 		}
@@ -1222,7 +1227,7 @@ func (m *multi) Hosts() []sidebar.HostInfo {
 		case app.LinkRestart, app.LinkStale:
 			hi.Note = "Runs another pitwall version; open it with pitwall --host " + h.name + " to restart it."
 		}
-		for _, s := range h.b.State().Sessions {
+		for _, s := range hs.Sessions {
 			if !folded[s.ID] {
 				hi.Sessions = append(hi.Sessions, s.ID)
 			}
