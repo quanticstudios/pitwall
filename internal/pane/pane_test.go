@@ -225,6 +225,55 @@ func TestScrollback(t *testing.T) {
 	}
 }
 
+func TestClear(t *testing.T) {
+	p, err := Start(Config{ID: "p1", Cmd: []string{"sh", "-c", `seq 20; printf '$ prompt '`}, Cols: 20, Rows: 5, NewVT: vt.New})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close() })
+	waitDone(t, p)
+	if n := p.ScrollbackLen(); n == 0 {
+		t.Fatal("expected scrollback before Clear")
+	}
+	if !p.Clear() {
+		t.Fatal("Clear returned false on main screen")
+	}
+	if n := p.ScrollbackLen(); n != 0 {
+		t.Fatalf("ScrollbackLen after Clear = %d, want 0", n)
+	}
+	g := p.Snapshot()
+	var row0 strings.Builder
+	for x := range g.Cols {
+		row0.WriteString(g.At(x, 0).Content)
+	}
+	if got := strings.TrimRight(row0.String(), " "); got != "$ prompt" {
+		t.Fatalf("row 0 = %q, want %q", got, "$ prompt")
+	}
+	if g.Cursor.X != 9 || g.Cursor.Y != 0 {
+		t.Fatalf("cursor = %+v, want (9, 0)", g.Cursor)
+	}
+	for y := 1; y < g.Rows; y++ {
+		for x := range g.Cols {
+			if c := g.At(x, y).Content; c != "" && c != " " {
+				t.Fatalf("row %d col %d = %q, want blank", y, x, c)
+			}
+		}
+	}
+
+	alt, err := Start(Config{ID: "p2", Cmd: []string{"sh", "-c", `seq 10; printf '\033[?1049hvim'`}, Cols: 20, Rows: 5, NewVT: vt.New})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { alt.Close() })
+	waitDone(t, alt)
+	if alt.Clear() {
+		t.Fatal("Clear returned true on alternate screen")
+	}
+	if g := alt.Snapshot(); !g.AltScreen || g.At(0, 0).Content != "v" {
+		t.Fatalf("alt screen changed: %+v", g.AltScreen)
+	}
+}
+
 // A detached descendant that keeps the slave open must not keep the pane
 // alive, or Close, once the pane's own process is gone.
 func TestDetachedSlaveHolder(t *testing.T) {

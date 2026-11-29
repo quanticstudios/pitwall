@@ -268,19 +268,29 @@ func (e *Emulator) MainLines() (lines []uv.Line, flags []LineFlags, cur, saved u
 	return s.buf.Lines, s.flags, cur, s.saved.Position
 }
 
+// SetMainLines replaces the main screen's rows, flags and cursors without
+// resizing or notifying the child. lines and flags must have height entries,
+// each row width cells; a cur.X of width leaves the cursor in the last column
+// waiting to wrap. The screen keeps the slices.
+func (e *Emulator) SetMainLines(lines []uv.Line, flags []LineFlags, cur, saved uv.Position) {
+	s := &e.scrs[0]
+	w, h := s.Width(), s.Height()
+	s.buf.Lines, s.flags = lines, flags
+	s.buf.Touched = nil
+	s.setCursor(min(cur.X, w-1), cur.Y, false)
+	s.saved.X, s.saved.Y = min(saved.X, w-1), min(saved.Y, h-1)
+	if !e.IsAltScreen() {
+		e.atPhantom = cur.X >= w
+	}
+}
+
 // ResizeMain is Resize with the main screen's rows replaced by lines:
 // height rows of width cells, with flags[y] row y's LineFlags. cur and saved
 // are the main screen's cursor and saved cursor; a cur.X of width leaves the
 // cursor in the last column waiting to wrap. The screen keeps the slices.
 func (e *Emulator) ResizeMain(width, height int, lines []uv.Line, flags []LineFlags, cur, saved uv.Position) {
 	e.Resize(width, height)
-	s := &e.scrs[0]
-	s.buf.Lines, s.flags = lines, flags
-	s.setCursor(min(cur.X, width-1), cur.Y, false)
-	s.saved.X, s.saved.Y = min(saved.X, width-1), min(saved.Y, height-1)
-	if !e.IsAltScreen() {
-		e.atPhantom = cur.X >= width
-	}
+	e.SetMainLines(lines, flags, cur, saved)
 }
 
 // Read reads data from the terminal input buffer.

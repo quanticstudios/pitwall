@@ -152,6 +152,7 @@ func allMessages() []any {
 		NewTask{Task: model.Task{NextStart: now, Repeat: 24 * time.Hour, ID: "t", SessionID: "s", Dir: "/tmp", Worktree: "fix", FreshWorktree: true, Base: "main", Cmd: []string{"codex", "fix it"}}, Queue: true, FromPane: "a"},
 		DropTask{ID: "t", Start: true},
 		EditScrollback{Pane: "a"},
+		ClearPane{Pane: "a"},
 		Scrollback{Pane: "a", Lines: 20},
 		ScrollbackResult{Pane: "a", Text: "history\nscreen\n"},
 		ForkPane{Pane: "a", Worktree: "side", Name: "alternative", ParentPane: "caller"},

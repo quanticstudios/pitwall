@@ -48,6 +48,8 @@ import (
 // TestWireFingerprint checks a layout change against testdata/wire.txt and
 // fails until the right number is bumped.
 //
+// Level 106 added ClearPane (ClearPaneLevel): clear a pane's screen and
+// scrollback while keeping the current prompt line.
 // Level 102 added State.Away and ChatAwayDismiss (AwayLevel): a chat's
 // Since you left card, and the window or phone dismissing it.
 // Level 101 added Codex and Antigravity chats to ChatTerminal
@@ -273,7 +275,10 @@ import (
 const Version = 18
 
 // Level is the count of additive changes within Version; see Version.
-const Level = 105
+const Level = 106
+
+// ClearPaneLevel is the level that added ClearPane.
+const ClearPaneLevel = 106
 
 // WorkerReportLevel is the level that added State.Reports, the worker report cards.
 const WorkerReportLevel = 105
@@ -601,6 +606,8 @@ func Since(msg any) int {
 			return PopupPathLevel
 		}
 		return PopupLevel
+	case ClearPane:
+		return ClearPaneLevel
 	case EditScrollback, Scrollback, ScrollbackResult:
 		return 56
 	case ReopenTab, ForgetTab:
@@ -1477,6 +1484,7 @@ var Messages = []any{
 	ChatRewindCheck{}, ChatRewindFiles{},
 	ChatFind{}, ChatFindResult{},
 	ChatSubscribe{},
+	ClearPane{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon
