@@ -137,7 +137,7 @@ the message is typed into the pane. Exit codes for `send`:
 | Exit code | Means                                                                                       |
 | --------- | ------------------------------------------------------------------------------------------- |
 | 0         | delivered (or queued without `--wait`)                                                      |
-| 4         | queued, delivery unconfirmed: the daemon restarted or the connection closed after sending (do not resend) |
+| 4         | queued, delivery unconfirmed: the daemon confirmed it queued the message and is restarting (do not resend) |
 | 124       | `--wait` timed out; stderr says why it is still queued, or that it is already being typed (do not resend) |
 | 1         | an error, or the message was dropped before delivery                                        |
 

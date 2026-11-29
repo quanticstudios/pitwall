@@ -3189,6 +3189,12 @@ func (d *Daemon) Freeze() {
 func (d *Daemon) Thaw() {
 	d.mu.Lock()
 	d.frozen = false
+	// why: deliver returns while frozen without re-arming, so a called-off shutdown would leave queued letters waiting for a hook.
+	for pane, q := range d.mail.queue {
+		if len(q) > 0 {
+			d.wake(pane, 0)
+		}
+	}
 	gone := map[string]Pane{}
 	for id, p := range d.panes {
 		select {

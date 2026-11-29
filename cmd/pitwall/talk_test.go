@@ -445,28 +445,28 @@ func serveFakeSendDaemon(t *testing.T, onSend func(c *proto.Conn, s proto.Send))
 	}()
 }
 
-// EOF after a sent Send (such as a daemon restart or handoff) and a
-// "daemon restarting" SendResult on --wait exit with sendUnconfirmed (4), not
-// 1, so callers know not to resend.
+// A "daemon restarting" SendResult on --wait exits with sendUnconfirmed (4),
+// so callers know not to resend. EOF before any reply exits 1: the daemon may
+// never have read the Send, so the caller must check or resend.
 func TestSendEOFAndRestartUnconfirmed(t *testing.T) {
-	t.Run("wait EOF after Send exits 4", func(t *testing.T) {
+	t.Run("wait EOF before a reply exits 1", func(t *testing.T) {
 		serveFakeSendDaemon(t, func(c *proto.Conn, _ proto.Send) {
 			// Close immediately without replying (as Serve ctx cancel does).
 			c.Close()
 		})
 		code, _, stderr := cliOutput("send", "#1", "--wait=5s", "--", "hello")
-		if code != 4 || !strings.Contains(stderr, "queued") || !strings.Contains(stderr, "unconfirmed") {
-			t.Fatalf("wait EOF: code=%d stderr=%q; want code 4 with queued/unconfirmed", code, stderr)
+		if code != 1 || !strings.Contains(stderr, "may not have arrived") {
+			t.Fatalf("wait EOF: code=%d stderr=%q; want code 1 saying it may not have arrived", code, stderr)
 		}
 	})
 
-	t.Run("non-wait EOF after Send exits 4", func(t *testing.T) {
+	t.Run("non-wait EOF before a reply exits 1", func(t *testing.T) {
 		serveFakeSendDaemon(t, func(c *proto.Conn, _ proto.Send) {
 			c.Close()
 		})
 		code, _, stderr := cliOutput("send", "#1", "--", "hello")
-		if code != 4 || !strings.Contains(stderr, "queued") || !strings.Contains(stderr, "unconfirmed") {
-			t.Fatalf("non-wait EOF: code=%d stderr=%q; want code 4 with queued/unconfirmed", code, stderr)
+		if code != 1 || !strings.Contains(stderr, "may not have arrived") {
+			t.Fatalf("non-wait EOF: code=%d stderr=%q; want code 1 saying it may not have arrived", code, stderr)
 		}
 	})
 

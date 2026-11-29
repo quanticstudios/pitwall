@@ -2102,3 +2102,22 @@ func TestSendWaitTimeoutWhileBeingTyped(t *testing.T) {
 		t.Fatalf("mid-paste message typed %q, want %q", got, want)
 	}
 }
+
+// TestSendWakesAfterThaw: a letter queued while the daemon is frozen for a
+// shutdown that is then called off is typed once Thaw runs, without waiting
+// for a hook.
+func TestSendWakesAfterThaw(t *testing.T) {
+	d, f := talkDaemon(t)
+	a := f.pane(0)
+	claudeHook(t, d, "a", `{"hook_event_name":"SessionStart","source":"startup"}`)
+	d.Freeze()
+	if err := d.send(proto.Send{Pane: "a", Text: "after thaw"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if got := a.got(); strings.Contains(string(got), "after thaw") {
+		t.Fatalf("typed while frozen: %q", got)
+	}
+	d.Thaw()
+	waitUntil(t, "the letter is typed after Thaw", func() bool { return strings.Contains(string(a.got()), "after thaw") })
+}

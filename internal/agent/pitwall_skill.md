@@ -29,8 +29,8 @@ There are two ways to talk:
   parked, or resuming). An agent sitting at its prompt with a background
   shell or subagent running counts as ready. Pass `--wait` or `--wait=30s`
   to block until the message is typed. Exit codes: 0 delivered (or queued
-  without `--wait`), 4 queued but unconfirmed because the daemon restarted
-  or the connection closed after send (do not resend), 124 `--wait` timed
+  without `--wait`), 4 queued but unconfirmed because the daemon confirmed
+  the queue and is restarting (do not resend), 124 `--wait` timed
   out (message stays queued or is being typed; do not resend), 1 error or
   dropped before delivery. Queued messages survive a daemon restart only
   when the pane's agent resumes. The reply arrives as your next prompt,
