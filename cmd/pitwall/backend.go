@@ -75,9 +75,10 @@ type backend struct {
 	pingAt  time.Time // when ping sent a Sync whose StateMsg has not come, zero for none
 	// view is the panes the last proto.View named, and waits a channel
 	// per pane added to it, closed when its first frame comes.
-	view  map[string]bool
-	live  map[string]bool // the panes of view asked for at the live screen (View.Live)
-	waits map[string]chan struct{}
+	view      map[string]bool
+	live      map[string]bool // the panes of view asked for at the live screen (View.Live)
+	waits     map[string]chan struct{}
+	syncWaits []chan struct{} // closed on the next StateMsg after sendSync's proto.Sync
 
 	// Send queues for sendLoop, so a daemon busy in a slow request never
 	// blocks the window: a few hundred small frames fill a unix socket.
@@ -247,6 +248,46 @@ func (b *backend) Send(msg any) error {
 	return nil
 }
 
+// syncBarrier is queued in b.out by sendSync; sendLoop registers its channel
+// and sends proto.Sync{} so recvLoop closes it once the daemon acknowledges
+// all preceding messages.
+type syncBarrier struct{ ch chan struct{} }
+
+// sendSync queues msg followed by a proto.Sync{} barrier and waits up to wait
+// for the daemon's StateMsg acknowledgement.
+func (b *backend) sendSync(msg any, wait time.Duration) error {
+	b.mu.Lock()
+	level := b.link.Level
+	if need := proto.Since(msg); need > level {
+		b.mu.Unlock()
+		return fmt.Errorf("%w: %T needs level %d, the daemon is at %d", errOlderDaemon, msg, need, level)
+	}
+	b.mu.Unlock()
+	ch := make(chan struct{})
+	b.outMu.Lock()
+	if err := b.outErr; err != nil {
+		b.outMu.Unlock()
+		return err
+	}
+	b.out = append(enqueue(b.out, msg), syncBarrier{ch: ch})
+	done, wake := b.done, b.outWake
+	b.outMu.Unlock()
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ch:
+		return nil
+	case <-done:
+		return errors.New("daemon connection lost")
+	case <-timer.C:
+		return errors.New("timed out waiting for daemon acknowledgement")
+	}
+}
+
 // sendLoop writes queued messages in order until the connection ends.
 func (b *backend) sendLoop() {
 	b.outMu.Lock()
@@ -272,6 +313,12 @@ func (b *backend) sendLoop() {
 				b.backed, b.peak = time.Time{}, 0
 			}
 			b.outMu.Unlock()
+			if sb, ok := msg.(syncBarrier); ok {
+				b.mu.Lock()
+				b.syncWaits = append(b.syncWaits, sb.ch)
+				b.mu.Unlock()
+				msg = proto.Sync{}
+			}
 			if err := conn.Send(msg); err != nil {
 				b.fail(conn, err, 1)
 				return
@@ -301,6 +348,10 @@ func (b *backend) fail(conn *proto.Conn, err error, unsent int) {
 	conn.Close()
 	b.mu.Lock()
 	b.link.Since, b.pingAt = time.Now(), time.Time{}
+	for _, ch := range b.syncWaits {
+		close(ch)
+	}
+	b.syncWaits = nil
 	b.mu.Unlock()
 	log.Printf("daemon connection lost: %q; %d queued messages not sent", err, unsent)
 	b.setLink(app.LinkDown, "Reconnecting…")
@@ -564,6 +615,12 @@ func (b *backend) recvLoop() {
 		switch m := msg.(type) {
 		case proto.StateMsg:
 			b.state, b.link.Level, b.link.Build = m.State, m.Level, m.Build
+			if len(b.syncWaits) > 0 {
+				for _, ch := range b.syncWaits {
+					close(ch)
+				}
+				b.syncWaits = nil
+			}
 			if !b.pingAt.IsZero() {
 				b.link.RTT, b.pingAt = time.Since(b.pingAt), time.Time{}
 			}

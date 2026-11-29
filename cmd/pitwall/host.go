@@ -175,7 +175,11 @@ func startCommand(restart bool) string {
 // socket makes sure a daemon runs on the host, forwards its socket here
 // and connects to it.
 func (r *sshHost) socket(restart bool) (net.Conn, error) {
-	sock, err := r.start(restart)
+	return r.socketCtx(context.Background(), restart)
+}
+
+func (r *sshHost) socketCtx(ctx context.Context, restart bool) (net.Conn, error) {
+	sock, err := r.startCtx(ctx, restart)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +189,8 @@ func (r *sshHost) socket(restart bool) (net.Conn, error) {
 	if err := r.control("forward", sock); err != nil {
 		return nil, fmt.Errorf("forward pitwall's socket from %s: %w", r.name, err)
 	}
-	return net.Dial(r.localNet, r.local)
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, r.localNet, r.local)
 }
 
 // dialHost connects to the daemon on [[hosts]] entry name as a client of
@@ -231,7 +236,11 @@ var startTimeout = 30 * time.Second
 // start runs remote-start on the host and returns the daemon's socket
 // there, or why this pitwall cannot use it.
 func (r *sshHost) start(restart bool) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+	return r.startCtx(context.Background(), restart)
+}
+
+func (r *sshHost) startCtx(parent context.Context, restart bool) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, startTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.ssh, r.sshArgs(nil, startCommand(restart))...)
 	nowindow.Set(cmd)

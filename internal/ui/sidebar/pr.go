@@ -237,7 +237,7 @@ func (s *Sidebar) prClicks(gtx layout.Context, v *view, ws model.Workspace) {
 		case block:
 			s.events = append(s.events, OpenPort{Port: port, URL: s.devURL(ws)})
 		case port > 0:
-			s.events = append(s.events, OpenPort{Port: port})
+			s.events = append(s.events, OpenPort{Port: port, URL: s.remotePortURL(ws.ID, port)})
 		}
 	}
 	for r.archive.Clicked(gtx) {
