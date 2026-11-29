@@ -156,6 +156,8 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 		in.Ports, in.Listening = ws.Ports, st.Listening[ws.ID]
 		if u.hostOf(ws.ID) == "" {
 			in.DevURL = ws.DevURL(st.DevProxyPort)
+		} else {
+			in.DevURL = ws.DevURL(u.remoteDevProxyPort())
 		}
 		dir = ws.Path
 		if c := findChat(st, ws.Chat); c != nil {

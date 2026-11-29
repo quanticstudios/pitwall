@@ -1,4 +1,4 @@
-18.105
+18.106
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -134,6 +134,8 @@ proto.Press{Pane string; At int64; Label string}
 proto.Prompt{Pane string; Text string}
 proto.Read{Pane string; Screen bool}
 proto.ReadResult{Pane string; Text string; Err string}
+proto.RemoteDevHost{Host string; SSH string; Tabs []proto.RemoteDevTab; Ports []int}
+proto.RemoteDevTab{ID string; DevHost string; Ports model.PortBlock; Listening []int}
 proto.RemoteWorkers{SessionID string; Add []model.RemoteWorker; Set []model.RemoteWorker; Drop []string}
 proto.RenameGroup{GroupID string; Name string}
 proto.RenameTab{WorkspaceID string; TabID string; Pane string; Name string}
@@ -173,6 +175,7 @@ proto.Skillshare{Pane string; ID uint64; Cancel bool; Call skillshare.Call}
 proto.SkillshareResult{ID uint64; Step string; Done bool; Reply skillshare.Reply}
 proto.StateMsg{State model.State; Level int; Build string}
 proto.Sync{}
+proto.SyncRemoteDev{Hosts []proto.RemoteDevHost; Merge bool}
 proto.Text{Pane string; Sel vt.Selection}
 proto.TextResult{Pane string; Sel vt.Selection; Text string}
 proto.Tmux{From string; Args []string; Env []string}

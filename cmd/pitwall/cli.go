@@ -37,6 +37,7 @@ var errNotRunning = errors.New("pitwall is not running")
 type cliConn struct {
 	*proto.Conn
 	socket net.Conn
+	level  int
 }
 
 func socketPath() (string, error) {
@@ -133,6 +134,7 @@ func syncMsg(conn *cliConn, requests ...any) (proto.StateMsg, error) {
 		case proto.Error:
 			daemonErr = errors.Join(daemonErr, errors.New(m.Message))
 		case proto.StateMsg:
+			conn.level = m.Level
 			return m, daemonErr
 		}
 	}
@@ -484,6 +486,25 @@ func startOnHost(local *cliConn, daemon string, session *model.Session, host str
 	if detached {
 		if hs, err = syncCLI(hc, proto.DetachSession{WorkspaceID: id, Detached: true}); err != nil {
 			return "", err
+		}
+	}
+	if local != nil && local.level >= proto.RemoteDevProxyLevel {
+		if w := hs.Workspace(id); w != nil && w.DevHost() != "" {
+			s, _ := config.Load()
+			tabInfo := proto.RemoteDevTab{
+				ID:        w.ID,
+				DevHost:   w.DevHost(),
+				Ports:     w.Ports,
+				Listening: slices.Clone(hs.Listening[w.ID]),
+			}
+			_, _ = syncCLI(local, proto.SyncRemoteDev{
+				Merge: true,
+				Hosts: []proto.RemoteDevHost{{
+					Host: host,
+					SSH:  sshDestForHost(host, s.Hosts),
+					Tabs: []proto.RemoteDevTab{tabInfo},
+				}},
+			})
 		}
 	}
 	return tabNumber(host, hs.Numbered(partID), id), problem

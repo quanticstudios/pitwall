@@ -483,8 +483,12 @@ Some things stay on the machine they belong to:
   read, under its state directory, until the tab closes, and the agent gets that
   file's path. With an older pitwall on the host, text still pastes, and
   an image paste says under the pane that the host's pitwall is too old.
-- Ctrl+click opens a web link here. A file link names a file on the host and
-  does nothing.
+- Ctrl+click opens a web link here. An HTTP `localhost` link from a remote
+  pane or chat opens through the local dev proxy over the existing ssh
+  connection (`<folder>.<repo>.localhost:7778` for a worktree port, or
+  `p<port>.<host>.host.localhost:7778` for other ports; see
+  [worktree ports and setup](usage.md#worktree-ports-and-setup)). A file link
+  names a file on the host and does nothing.
 - A program on the host can set the clipboard here with OSC 52, as Neovim
   and tmux do, but only after you allow it, so a program there cannot
   silently change what you paste here. The first write from a host

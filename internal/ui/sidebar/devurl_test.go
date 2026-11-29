@@ -51,6 +51,29 @@ func TestDevURLLocalOnly(t *testing.T) {
 	s.Host = ""
 	s.HostOf = func(string) string { return "box" }
 	if s.devURL(w) != "" {
-		t.Fatal("shared remote URL")
+		t.Fatal("shared remote URL without remote dev proxy")
+	}
+
+	// With RemoteDevProxyPort set, both standalone --host and shared remote tabs
+	// get named URLs and clickable port chips.
+	s.RemoteDevProxyPort = 7778
+	if got := s.devURL(w); got != "http://fix-login.web-app.localhost:7778" {
+		t.Fatalf("shared remote URL = %q", got)
+	}
+	s.Host, s.HostOf = "box", nil
+	if got := s.devURL(w); got != "http://fix-login.web-app.localhost:7778" {
+		t.Fatalf("--host remote URL = %q", got)
+	}
+
+	// Non-worktree remote server port uses the direct host-port route.
+	plain := model.Workspace{ID: "plain"}
+	v := &view{st: &model.State{Servers: map[string][]model.Server{"plain": {{PID: 9, Ports: []int{5173}}}}}}
+	s.rows = map[string]*rowState{}
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Constraints: layout.Exact(image.Pt(288, 800))}
+	s.row(plain.ID).port.Click()
+	s.prClicks(gtx, v, plain)
+	if len(s.events) != 1 || s.events[0] != (OpenPort{Port: 5173, URL: "http://p5173.box.host.localhost:7778"}) {
+		t.Fatalf("remote server chip events: %+v", s.events)
 	}
 }

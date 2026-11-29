@@ -168,6 +168,15 @@ func allMessages() []any {
 			Table:    procs.Table{Groups: []procs.Group{{Key: "claude 7", Kind: procs.Agent, PID: 7, Procs: []procs.Proc{{PID: 7, Comm: "claude"}}}}, Procs: 1},
 			Tabs:     map[string]string{"claude 7": "a"},
 		},
+		SyncRemoteDev{
+			Hosts: []RemoteDevHost{{
+				Host:  "box",
+				SSH:   "me@box",
+				Tabs:  []RemoteDevTab{{ID: "rw", DevHost: "fix.app.localhost", Ports: model.PortBlock{First: 3010, Last: 3019}, Listening: []int{3010}}},
+				Ports: []int{5173},
+			}},
+			Merge: true,
+		},
 	}
 }
 

@@ -111,11 +111,15 @@ func runGUI(session string) error {
 	}
 	b.name, b.redial = session, guiDial
 	var ab app.Backend = b
-	if s, _ := config.Load(); app.Host == "" {
+	s, _ := config.Load()
+	if app.Host == "" {
 		if hosts, closeHosts := windowHosts(s.Hosts); len(hosts) > 0 {
 			defer closeHosts()
 			ab = newMulti(b, hosts)
 		}
+	} else if hb, stop := newHostDevBackend(b, app.Host, s); hb != nil {
+		defer stop()
+		ab = hb
 	}
 	err = app.Run(ab)
 	log.Printf("window closed: %s", outcome(err))

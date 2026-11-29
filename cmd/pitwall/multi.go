@@ -72,6 +72,10 @@ type multi struct {
 	// watched is the host each running MonitorWatch went to, by tab id,
 	// so its stop reaches that host after the tab is gone from owner.
 	watched map[string]*hostLink
+	// devSync is the last remote dev-proxy snapshot sent to hosts[0] for each
+	// remote host, on local connection epoch devSyncEpoch.
+	devSync      map[string]proto.RemoteDevHost
+	devSyncEpoch int
 }
 
 type told struct {
@@ -121,6 +125,7 @@ var (
 	_ app.Paster          = (*multi)(nil)
 	_ app.SessionSearcher = (*multi)(nil)
 	_ app.ClipboardHoster = (*multi)(nil)
+	_ app.DevProxier      = (*multi)(nil)
 )
 
 // hostDial is one host of a multi and how to reach its daemon.
@@ -160,7 +165,7 @@ func windowHosts(hosts []config.Host) ([]hostDial, func()) {
 func newMulti(local *backend, remotes []hostDial) *multi {
 	m := &multi{changed: make(chan struct{}, 1), focus: make(chan proto.FocusSession, 1), owner: map[string]*hostLink{}, clipSeq: map[*hostLink]uint64{},
 		pending: map[[2]string]string{}, pendingHere: map[string][2]string{}, asked: map[[2]string]asked{},
-		told: map[string]told{}, watched: map[string]*hostLink{}}
+		told: map[string]told{}, watched: map[string]*hostLink{}, devSync: map[string]proto.RemoteDevHost{}}
 	m.hosts = append(m.hosts, &hostLink{b: local})
 	// The window takes its first session before its first frame.
 	select {
@@ -339,7 +344,66 @@ func (m *multi) merge() {
 		m.clipHost = m.clipFrom.name
 	}
 	m.mu.Unlock()
+	m.syncRemoteDev()
 	m.reconcile(local)
+}
+
+// syncRemoteDev pushes remote hosts' worktree tabs and scanned server ports to
+// this machine's daemon so the local dev proxy routes them over ssh.
+// Callers hold mergeMu.
+func (m *multi) syncRemoteDev() {
+	link := m.hosts[0].b.Link()
+	if link.State != app.LinkUp || link.Epoch == 0 || link.Level < proto.RemoteDevProxyLevel {
+		return
+	}
+	reset := link.Epoch != m.devSyncEpoch
+	var changed []proto.RemoteDevHost
+	for _, h := range m.hosts[1:] {
+		rh := remoteDevHostFromState(h.name, h.ssh, h.b.State())
+		prev, had := m.devSync[h.name]
+		if len(rh.Tabs) == 0 && len(rh.Ports) == 0 && !had {
+			continue
+		}
+		if reset || !had || !reflect.DeepEqual(rh, prev) {
+			changed = append(changed, rh)
+		}
+	}
+	if len(changed) == 0 {
+		m.devSyncEpoch = link.Epoch
+		return
+	}
+	if m.hosts[0].b.Send(proto.SyncRemoteDev{Hosts: changed}) == nil {
+		for _, rh := range changed {
+			m.devSync[rh.Host] = rh
+		}
+		m.devSyncEpoch = link.Epoch
+	}
+}
+
+// RemoteDevProxyPort implements app.DevProxier: this machine's bound dev proxy
+// port when the local daemon supports remote dev-proxy routing.
+func (m *multi) RemoteDevProxyPort() int {
+	if m.hosts[0].b.Link().Level < proto.RemoteDevProxyLevel {
+		return 0
+	}
+	return m.hosts[0].b.State().DevProxyPort
+}
+
+// AllowRemotePort implements app.DevProxier: registers a clicked localhost port
+// on host with this machine's dev proxy and waits for acknowledgement so the
+// browser request does not race ahead of registration.
+func (m *multi) AllowRemotePort(host string, port int) {
+	if host == "" || port < 1 || port > 65535 || m.hosts[0].b.Link().Level < proto.RemoteDevProxyLevel {
+		return
+	}
+	ssh := ""
+	if h := m.byName(host); h != nil {
+		ssh = h.ssh
+	}
+	_ = m.hosts[0].b.sendSync(proto.SyncRemoteDev{
+		Merge: true,
+		Hosts: []proto.RemoteDevHost{{Host: host, SSH: ssh, Ports: []int{port}}},
+	}, 500*time.Millisecond)
 }
 
 // ClipboardHost is the host whose pane made the clipboard write numbered

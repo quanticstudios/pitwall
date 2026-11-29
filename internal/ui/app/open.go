@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// linkOpener opens URLs for openLink; tests swap it.
+var linkOpener = OpenURL
+
 // openLink opens a link the user Ctrl+clicked in a pane with the OS opener.
 // The URL goes in as an argument of its own, never as shell text. A file
 // link on a Host names a file there, which this machine cannot open.
@@ -16,7 +19,7 @@ func openLink(url string) {
 		log.Printf("open link: %q is on %s", url, curHost())
 		return
 	}
-	if err := OpenURL(url); err != nil {
+	if err := linkOpener(url); err != nil {
 		log.Printf("open link: %q", err)
 	}
 }
