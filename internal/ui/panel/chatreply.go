@@ -155,7 +155,7 @@ var pathLike = regexp.MustCompile(`^[\w.@~+-]*[/.][\w./@~+-]*\w(:\d+){0,2}$`)
 // under the chat's folder when it is there, else "". code says link is
 // inline code, which opens only when it is a path to a file.
 func (t *Transcript) href(link string, code bool) string {
-	if code && !pathLike.MatchString(link) {
+	if code && !pathLike.MatchString(link) && !filepath.IsAbs(link) {
 		return ""
 	}
 	if strings.Contains(link, "://") || strings.HasPrefix(link, "mailto:") {
@@ -225,7 +225,7 @@ func tokenLinks(t string, code bool, href func(link string, code bool) string) [
 		w := strings.TrimRight(t[start:end], ".,;:!?)]}\"'")
 		w = strings.TrimLeft(w, "([{\"'")
 		lead := strings.Index(t[start:end], w)
-		if w != "" && (code || strings.HasPrefix(w, "/") || strings.HasPrefix(w, "~/")) {
+		if w != "" && (code || filepath.IsAbs(w) || strings.HasPrefix(w, "/") || strings.HasPrefix(w, "~/")) {
 			if h := href(w, true); h != "" {
 				lo := endRunes - utf8.RuneCountInString(t[start:end]) + utf8.RuneCountInString(t[start:start+lead])
 				out = append(out, tokenLink{lo, lo + utf8.RuneCountInString(w), h})
