@@ -1355,6 +1355,8 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.deleteWorktree(ctx, m)
 	case proto.EditScrollback:
 		return d.editScrollback(m)
+	case proto.ClearPane:
+		return d.clearPane(m)
 	case proto.OpenPane:
 		return d.openPane(m)
 	case proto.OpenPopup:

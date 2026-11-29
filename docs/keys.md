@@ -54,6 +54,12 @@ edit_scrollback = "Ctrl+Shift+F12"
 Choose a chord that is free in your preset. See [Tabs and panes](usage.md#tabs-and-panes)
 for editor selection and the right-click menu.
 
+`clear_pane` clears the focused pane's screen and scrollback while keeping the
+current prompt line at the top of the screen. In a full-screen app on the
+alternate screen, such as vim or an agent TUI, it does nothing. It is unbound
+in every preset; bind it under `[keys]` or run **Clear pane** from the command
+palette.
+
 To find what a key does, type it: in the palette, the settings search or the
 search field on the Keyboard shortcuts page, `ctrl+shift+d`, `shift ctrl d`
 and `⌃⇧D` all list only the actions bound to Ctrl+Shift+D. `+`, `-` and

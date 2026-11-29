@@ -20,3 +20,18 @@ func TestEditScrollbackBinding(t *testing.T) {
 		t.Fatal("action missing from config documentation")
 	}
 }
+
+func TestClearPaneBinding(t *testing.T) {
+	for _, name := range Presets {
+		if got := Preset(name).Global["clear_pane"]; len(got) != 0 {
+			t.Errorf("%s binds clear_pane: %v", name, got)
+		}
+	}
+	b, issues := resolveKeys(Keys{ClearPane: Binding{"Ctrl+Alt+K"}})
+	if len(issues) != 0 || b.Action(key.Event{Name: "K", Modifiers: key.ModCtrl | key.ModAlt}) != "clear_pane" {
+		t.Fatalf("binding: %v, %v", b.Global, issues)
+	}
+	if !strings.Contains(Default(), "clear_pane") || !strings.Contains(string(Schema()), "clear_pane") {
+		t.Fatal("clear_pane missing from config documentation")
+	}
+}

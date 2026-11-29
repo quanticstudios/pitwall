@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - A folded group of workers no longer adds a "9 working · Show all" row under its tab. The people chip on the tab row already shows the count and opens the list, and workers waiting on you still show while it is folded.
+- Clear the focused pane's screen and scrollback while keeping the current prompt line, with **Clear pane** in the command palette or by binding `clear_pane` under `[keys]`. Full-screen apps on the alternate screen ignore it.
 
 ## v0.3.17
 

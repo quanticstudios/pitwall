@@ -542,6 +542,11 @@ screen. Editor panes close on a daemon restart or reboot.
 CLI exports above 63 MiB return an error; use `--lines N` for fewer lines.
 The editor action has no reply-size limit.
 
+To clear the focused pane's screen and scrollback while keeping the current
+prompt line, run **Clear pane** from the command palette or bind `clear_pane`
+under `[keys]`. It is unbound by default and does nothing in a full-screen
+app on the alternate screen.
+
 <img src="media/scrollback-editor.png" alt="A pane's scrollback open in nvim in a split to its right" width="800">
 
 <img src="media/panemode.webp" alt="Pane mode: split down, move focus right, toggle fullscreen and leave with Esc, with the PANE hint showing the keys" width="800">

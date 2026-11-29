@@ -116,6 +116,15 @@ func (p *stopped) Scrollback() string {
 	return build()
 }
 
+// Clear clears the held pane's main screen and scrollback while keeping the
+// prompt line.
+func (p *stopped) Clear() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c, ok := p.vt.(interface{ Clear() bool })
+	return ok && c.Clear()
+}
+
 // Commands returns the emulator's OSC 133 command blocks.
 func (p *stopped) Commands() ([]vt.CommandBlock, bool) {
 	p.mu.Lock()

@@ -1157,6 +1157,10 @@ func (n *nav) globalOp(st *model.State, act string) any {
 			n.expectPane(st)
 			return proto.EditScrollback{Pane: n.focused()}
 		}
+	case "clear_pane":
+		if n.focused() != "" {
+			return proto.ClearPane{Pane: n.focused()}
+		}
 	case "close_pane":
 		if n.focused() != "" {
 			return proto.ClosePane{Pane: n.focused()}

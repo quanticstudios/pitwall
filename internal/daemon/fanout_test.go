@@ -113,6 +113,13 @@ func (p *emuPane) Done() <-chan struct{}  { return p.done }
 func (p *emuPane) ExitCode() int          { return 0 }
 func (p *emuPane) Cwd() string            { return "" }
 func (p *emuPane) Close() error           { p.once.Do(func() { close(p.done) }); return nil }
+func (p *emuPane) Clear() bool {
+	p.mu.Lock()
+	c, ok := p.e.(interface{ Clear() bool })
+	cleared := ok && c.Clear()
+	p.mu.Unlock()
+	return cleared
+}
 
 // tapConn counts and keeps what a client reads.
 type tapConn struct {

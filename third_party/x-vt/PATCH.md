@@ -43,7 +43,8 @@ line break. Upstream does not record that.
   leaves the cursor there waiting to wrap. Upstream wrote a cut-off blank in
   the first case and let the next character overwrite the wide character's
   right half in the second.
-- `Emulator.MainLines` returns the main screen's rows, flags and cursors, and
+- `Emulator.MainLines` returns the main screen's rows, flags and cursors,
+  `Emulator.SetMainLines` replaces them in place without resizing, and
   `Emulator.ResizeMain` resizes with the main screen's rows replaced. The
   rewrapping itself lives in pitwall's `internal/vt/reflow.go`.
 

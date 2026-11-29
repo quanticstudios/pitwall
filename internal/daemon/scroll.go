@@ -267,3 +267,23 @@ func (d *Daemon) unscroll(id string, p Pane) {
 		d.pushFrame(id, p)
 	}
 }
+
+// clearPane clears a pane's main screen and scrollback while keeping its
+// prompt line, snaps its view to the live screen, and pushes a frame.
+func (d *Daemon) clearPane(m proto.ClearPane) error {
+	p, err := d.pane(m.Pane)
+	if err != nil {
+		return err
+	}
+	c, ok := p.(interface{ Clear() bool })
+	if !ok || !c.Clear() {
+		return nil
+	}
+	d.mu.Lock()
+	if v := d.views[m.Pane]; v != nil {
+		v.off = 0
+	}
+	d.mu.Unlock()
+	d.pushFrame(m.Pane, p)
+	return nil
+}
