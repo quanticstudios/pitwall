@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- File paths in the chat open with Ctrl+click even inside a command, such as `xdg-open /path/to/page.html`, and absolute or `~/` paths in plain text are links too. Before, only a code span that held nothing but the path was a link.
+
 ## v0.3.18
 
 - A folded group of workers no longer adds a "9 working · Show all" row under its tab. The people chip on the tab row already shows the count and opens the list, and workers waiting on you still show while it is folded.

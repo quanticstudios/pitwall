@@ -4,6 +4,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +142,44 @@ func TestReplyHref(t *testing.T) {
 	} {
 		if got := tr.href(c.link, c.code); got != c.want {
 			t.Errorf("href(%q, %v) = %q, want %q", c.link, c.code, got, c.want)
+		}
+	}
+}
+
+// TestReplyPathTokens: a path inside a command in code, or an absolute
+// path in prose, is a link over just its own runes; trailing punctuation,
+// other words and missing files are not.
+func TestReplyPathTokens(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "page.html")
+	if err := os.WriteFile(page, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tr := Transcript{Dir: dir}
+	links := func(spans ...mdview.Span) []string {
+		p := spansPara(spans, tr.href)
+		r := []rune(p.text)
+		var out []string
+		for i, l := range p.links {
+			out = append(out, string(r[l[0]:l[1]])+" -> "+p.hrefs[i])
+		}
+		return out
+	}
+	want := page + " -> " + mdview.FileURL(page)
+	for _, c := range []struct {
+		name  string
+		spans []mdview.Span
+		want  []string
+	}{
+		{"command in code", []mdview.Span{{Text: "Open it with "}, {Text: "xdg-open " + page, Mono: true}, {Text: "."}}, []string{want}},
+		{"prose", []mdview.Span{{Text: "The page is at " + page + ", ready."}}, []string{want}},
+		{"relative in code", []mdview.Span{{Text: "cat page.html | wc", Mono: true}}, []string{"page.html -> " + mdview.FileURL(page)}},
+		{"relative in prose stays text", []mdview.Span{{Text: "see page.html now"}}, nil},
+		{"missing file", []mdview.Span{{Text: "rm " + filepath.Join(dir, "gone.html"), Mono: true}}, nil},
+		{"whole code path", []mdview.Span{{Text: page, Mono: true}}, []string{want}},
+	} {
+		if got := links(c.spans...); !slices.Equal(got, c.want) {
+			t.Errorf("%s: links %q, want %q", c.name, got, c.want)
 		}
 	}
 }
