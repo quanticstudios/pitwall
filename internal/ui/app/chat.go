@@ -228,7 +228,7 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 		}
 		for _, a := range t.ServerActions() {
 			if a.Open != "" {
-				openLink(a.Open)
+				u.openTabLink(st, ws.ID, a.Open)
 				continue
 			}
 			u.send(proto.ServerStop{Workspace: ws.ID, PID: a.PID, Port: a.Port, Force: a.Force})

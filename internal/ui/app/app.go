@@ -746,6 +746,7 @@ func (u *ui) layout(gtx gl.Context) {
 	st := u.b.State()
 	u.syncSidebarRev(&st)
 	u.sidebar.DevProxyPort = st.DevProxyPort
+	u.sidebar.RemoteDevProxyPort = u.remoteDevProxyPort()
 	u.sidebar.SlashCommands = func(ws, pane string) ([]session.Command, model.Provider) { return u.replyCommands(&st, ws, pane) }
 	for _, p := range u.panes {
 		p.rect = image.Rectangle{}
@@ -1702,7 +1703,7 @@ func (u *ui) layoutPane(gtx gl.Context, st *model.State, p *paneUI, id string, r
 	u.paneCopy(gtx, st, p, id, rect)
 	u.panePaste(gtx, p, id, rect, m)
 	if l := p.view.OpenLink(); l != "" && !u.openReader(gtx, st, id, l, rect) {
-		openLink(l)
+		u.openPaneLink(st, id, l)
 	}
 	if len(input) > 0 {
 		u.send(proto.Input{Pane: id, Data: input})

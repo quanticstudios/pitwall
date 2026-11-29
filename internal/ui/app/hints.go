@@ -226,6 +226,11 @@ func (u *ui) hintAct(gtx gl.Context, st *model.State, t hintTarget, open bool) {
 	if u.openReader(gtx, st, t.pane, target, r) {
 		return
 	}
+	wsID := ""
+	if pn := findPane(st, t.pane); pn != nil {
+		wsID = pn.WorkspaceID
+	}
+	target = u.prepareRemoteURL(st, wsID, t.pane, target)
 	if err := hintOpen(target); err != nil {
 		log.Printf("hints: open %q: %v", target, err)
 		u.copyText(gtx, t.Text, r)

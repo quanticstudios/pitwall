@@ -16,7 +16,7 @@ import (
 // set, else with the desktop opener.
 func (u *ui) openChatTarget(st *model.State, chat, dir, target string) {
 	if strings.Contains(target, "://") {
-		openLink(target)
+		u.openChatLink(st, chat, target)
 		return
 	}
 	if c := findChat(st, chat); len(u.cfg.OpenPath) > 0 && c != nil && u.link().Level >= proto.PopupPathLevel {

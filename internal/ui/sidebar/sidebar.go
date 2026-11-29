@@ -36,7 +36,8 @@ type Sidebar struct {
 	Slash         SlashMenu
 	SlashCommands func(ws, pane string) ([]session.Command, model.Provider)
 
-	DevProxyPort int // zero keeps direct port URLs
+	DevProxyPort       int // zero keeps direct port URLs for local tabs
+	RemoteDevProxyPort int // local dev proxy port forwarding remote tabs; zero hides remote port links
 	// Forks is whether the daemon supports terminal forks.
 	CloseDoneWorkers bool
 	Forks            bool

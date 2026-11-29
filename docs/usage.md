@@ -2180,11 +2180,21 @@ daemon, so a config edit cannot point links at another listener. Pick a
 free port if the configured one stays occupied.
 The proxy port must not overlap the worktree blocks.
 
-With `pitwall --host`, the daemon checks the host's ports, so the hover
-card and Changes view still list them, but the row shows no chip and the
-views offer no named link. The proxy stays on the daemon's loopback and
-is not forwarded over SSH. `PITWALL_URL` inside a remote pane refers to that
-host's loopback. Open a forwarded port directly to reach a remote dev server.
+Remote tabs and `--host` workers use the same `<folder>.<repo>.localhost:7778`
+and `<n>.<folder>.<repo>.localhost:7778` URLs when the local dev proxy is
+enabled. Requests go to the remote host's loopback port over the existing ssh
+connection (`ssh -W`), with no extra listener on the remote host's network.
+When a remote tab prints an HTTP `localhost`, `127.0.0.1`, `[::1]` or
+`0.0.0.0` link, clicking it opens through that forward pinned to that host and
+port: a unique worktree port in a multi-host window uses
+`<n>.<folder>.<repo>.localhost:7778`, and any other port or a standalone
+`pitwall --host` window uses `http://p<port>.<host>.host.localhost:7778`. The
+sidebar port chip, hover card, Changes view and Servers view open remote
+servers the same way. If two tabs on local and remote machines share the same
+`<folder>.<repo>.localhost` name, the proxy returns 409; clicking a `localhost`
+link in the remote tab falls back to its `p<port>.<host>.host.localhost` URL.
+If `[dev_proxy]` is disabled locally, remote tabs show no port chip or open
+button.
 
 Next.js, Create React App, Rails with Puma's default config and any app that
 reads `process.env.PORT` pick up `PORT` on their own. Others need it passed:

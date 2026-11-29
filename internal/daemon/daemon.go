@@ -90,6 +90,14 @@ type Pane interface {
 // pass fakes to NewWith.
 type Options struct {
 	DevProxy config.DevProxySettings // local dev servers; fixed until daemon restart
+	// Hosts reads [[hosts]] for resolving remote ssh destinations in the dev proxy.
+	Hosts func() []config.Host
+	// DialRemote opens a TCP stream to loopback port on a remote host over ssh;
+	// nil uses DialRemoteSSH.
+	DialRemote func(ctx context.Context, host, ssh string, port int) (net.Conn, error)
+	// FetchRemoteDev fetches remote host's current worktree tabs and server ports
+	// on demand when no window client streams them; nil skips lazy fetches.
+	FetchRemoteDev func(ctx context.Context, host, ssh string) (proto.RemoteDevHost, error)
 	// KeepAwake reads [agents] keep_awake and keep_awake_grace live; nil leaves it off.
 	KeepAwake func() (bool, time.Duration)
 	// InhibitIdle blocks Linux sleep or macOS idle sleep until its closer closes.
@@ -336,6 +344,7 @@ type Daemon struct {
 	suggests      suggestJobs                  // each chat's latest suggested-prompt run; see chatsuggest.go
 	away          awayState                    // when chats were last seen and their Since you left cards; see away.go
 	srvSeen       seenServers                  // the tab each server found was in; see servers.go
+	remoteDev     remoteDevState               // remote hosts' dev-proxy tabs and ports; see devproxy.go
 	// archiving are the chats dropChat closes, until their folder is archived.
 	archiving map[string]chan struct{}
 	// unarchiveMu runs one unarchive at a time: two of one chat would race
@@ -471,6 +480,8 @@ func Defaults() Options {
 		RemoteDir:         remote.Dir(),
 		Web:               func() config.WebSettings { return config.LoadWeb(config.Path()) },
 		DevProxy:          func() config.DevProxySettings { s, _ := config.Load(); return s.DevProxy }(),
+		Hosts:             func() []config.Host { s, _ := config.Load(); return s.Hosts },
+		DialRemote:        DialRemoteSSH,
 		WebPath:           web.Path(),
 		Split:             layout.Split,
 		Remove:            layout.Remove,
@@ -958,6 +969,7 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 	}
 	done := make(chan struct{})
 	defer close(done)
+	defer d.dropRemoteDevClient(c)
 	go d.writeLoop(c, done)
 	// ChatReads and ChatSubscribes run in order off the loop: one that
 	// reads a big transcript must not hold up the keys sent after it.
@@ -1125,6 +1137,10 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if h, ok := m.(proto.HostCheck); ok {
 			c.queue(proto.HostCheckResult{Problems: CheckStart(ctx, h)}) // a reply to this client alone
+			continue
+		}
+		if s, ok := m.(proto.SyncRemoteDev); ok {
+			d.syncRemoteDev(c, s)
 			continue
 		}
 		if s, ok := m.(proto.Scrollback); ok {
@@ -1482,6 +1498,9 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.setOrigin(m)
 	case proto.RemoteWorkers:
 		return d.remoteWorkers(m)
+	case proto.SyncRemoteDev:
+		d.syncRemoteDev(nil, m)
+		return nil
 	case proto.Reparent:
 		return d.reparent(m)
 	case proto.SessionOrder:

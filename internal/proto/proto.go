@@ -48,6 +48,9 @@ import (
 // TestWireFingerprint checks a layout change against testdata/wire.txt and
 // fails until the right number is bumped.
 //
+// Level 108 added SyncRemoteDev, RemoteDevHost and RemoteDevTab
+// (RemoteDevProxyLevel): the local dev proxy routes remote worktree tabs and
+// forwarded host ports over the existing ssh connection.
 // Level 107 added State.Load (MachineLoadLevel): each daemon's CPU, memory
 // and free disk reading. Older peers leave it nil and show nothing.
 // Level 106 added ClearPane (ClearPaneLevel): clear a pane's screen and
@@ -277,7 +280,7 @@ import (
 const Version = 18
 
 // Level is the count of additive changes within Version; see Version.
-const Level = 107
+const Level = 108
 
 // MachineLoadLevel is the level that added State.Load, each machine's CPU,
 // memory and free disk reading.
@@ -285,6 +288,10 @@ const MachineLoadLevel = 107
 
 // ClearPaneLevel is the level that added ClearPane.
 const ClearPaneLevel = 106
+
+// RemoteDevProxyLevel is the level that added SyncRemoteDev for forwarding
+// remote worktree tabs and ports through the local dev proxy.
+const RemoteDevProxyLevel = 108
 
 // WorkerReportLevel is the level that added State.Reports, the worker report cards.
 const WorkerReportLevel = 105
@@ -572,6 +579,8 @@ const ProfileLevel = 35
 // knows. A client sends msg only to a daemon at that Level or above.
 func Since(msg any) int {
 	switch m := msg.(type) {
+	case SyncRemoteDev:
+		return RemoteDevProxyLevel
 	case HostCheck, HostCheckResult:
 		return HostCheckLevel
 	case RemoteWorkers, Reparent:
@@ -1491,6 +1500,7 @@ var Messages = []any{
 	ChatFind{}, ChatFindResult{},
 	ChatSubscribe{},
 	ClearPane{},
+	SyncRemoteDev{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon
@@ -1762,4 +1772,30 @@ type ChatProviderList struct{ Providers []ChatProvider }
 type ChatProvider struct {
 	ID   model.Provider `json:"id"`
 	Name string         `json:"name"`
+}
+
+// RemoteDevTab is a remote worktree tab's dev-proxy routing entry.
+type RemoteDevTab struct {
+	ID        string          // tab id on Host
+	DevHost   string          // folder.repo.localhost
+	Ports     model.PortBlock // allocated port block on Host
+	Listening []int           // open ports inside Ports on Host
+}
+
+// RemoteDevHost is one remote host's tabs and extra allowed ports for the
+// local dev proxy.
+type RemoteDevHost struct {
+	Host  string         // [[hosts]] name or --host argument
+	SSH   string         // ssh destination; empty resolves from config
+	Tabs  []RemoteDevTab // worktree tabs with ports on Host
+	Ports []int          // extra allowed ports (scanned servers or clicked links)
+}
+
+// SyncRemoteDev updates the local daemon's dev-proxy routes for remote hosts.
+// When Merge is false, each host's tabs and scanned ports replace its previous
+// snapshot while keeping merged ports. When Merge is true, listed tabs and
+// ports are added to the host's existing entries.
+type SyncRemoteDev struct {
+	Hosts []RemoteDevHost
+	Merge bool
 }

@@ -37,3 +37,24 @@ func TestDevURLSurvivesBranchChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestHostPortDevURL(t *testing.T) {
+	if got := HostPortDevHost("box", 5173); got != "p5173.box.host.localhost" {
+		t.Fatalf("HostPortDevHost(box, 5173) = %q", got)
+	}
+	// Distinct host names that sanitize to the same prefix get distinct labels.
+	a, b, c := HostPortDevHost("dev-box", 5173), HostPortDevHost("dev.box", 5173), HostPortDevHost("dev_box", 5173)
+	if a != "p5173.dev-box.host.localhost" || a == b || a == c || b == c {
+		t.Fatalf("host labels collided: dev-box=%q dev.box=%q dev_box=%q", a, b, c)
+	}
+	u := HostPortDevURL("me@Box.Example", 3000, 7778)
+	if !strings.HasPrefix(u, "http://p3000.me-box-example-") || !strings.HasSuffix(u, ".host.localhost:7778") {
+		t.Fatalf("HostPortDevURL = %q", u)
+	}
+	if len(HostDevLabel(strings.Repeat("A.", 40))) > 63 {
+		t.Fatalf("long host label exceeded 63 bytes: %q", HostDevLabel(strings.Repeat("A.", 40)))
+	}
+	if HostPortDevURL("", 3000, 7778) != "" || HostPortDevURL("box", 0, 7778) != "" || HostPortDevURL("box", 65536, 7778) != "" || HostPortDevURL("box", 3000, 0) != "" {
+		t.Fatal("invalid inputs produced a URL")
+	}
+}

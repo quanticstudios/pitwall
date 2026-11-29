@@ -347,7 +347,7 @@ func runDaemon() (err error) {
 		return err
 	}
 	daemonSetup(path)
-	d, err := daemon.New()
+	d, err := daemon.NewWith(daemonOptions())
 	if err != nil {
 		ln.Close()
 		return err
@@ -383,6 +383,12 @@ func serveDaemon(d *daemon.Daemon, ln net.Listener) error {
 		}
 	}()
 	return d.Serve(ctx, ln)
+}
+
+func daemonOptions() daemon.Options {
+	o := daemon.Defaults()
+	o.FetchRemoteDev = fetchRemoteDev
+	return o
 }
 
 // daemonSetup prepares this process to serve path as the daemon.
@@ -421,7 +427,7 @@ func runHandoffDaemon(answer *os.File) (err error) {
 	var d *daemon.Daemon
 	var ln net.Listener
 	if err == nil {
-		d, ln, err = daemon.Takeover(path, daemon.Defaults())
+		d, ln, err = daemon.Takeover(path, daemonOptions())
 	}
 	msg := "ok"
 	if err != nil {
