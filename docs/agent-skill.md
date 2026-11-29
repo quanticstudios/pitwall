@@ -110,7 +110,8 @@ with `new`.
 `pitwall prompt <pane> [--wait] [--timeout 10m] -- "text"` types text into
 the pane's agent and presses Enter. The text can also be the last
 argument, or come on stdin with `-` or no text. prompt first waits until the
-agent is idle or done, so prompting an agent still on its last turn waits
+agent sits at its prompt (idle, done, pr-open, parked, or waiting with only
+background tasks running), so prompting an agent still on its last turn waits
 for it; if the agent is blocked, it prints `blocked: <question>` and exits
 2 without typing. The agent must report through hooks (`agent` in
 `ls --json` names it, and `pitwall hooks install` sets them up); an agent
@@ -122,14 +123,30 @@ process exited, 124 `--timeout` passed, 1 an error, such as a turn that
 did not start within 30 seconds or one that ended without a reply (an
 interrupted turn).
 
-`pitwall send <pane> -- "text"` queues a message for the pane's agent and
-returns at once. The text can also be the last argument, or come on stdin
-with `-` or no text. pitwall types it, and presses Enter, the next time
-the agent sits at its prompt: idle or done, not blocked, no form on
-screen, and the user has not typed in that pane for a few seconds. It
-types one message per turn, oldest first, and waits for that turn to end
-before the next. Above the text it types one line naming the sender and
-the address to reply to:
+`pitwall send [--host name] [-s session] [--wait[=dur]] [--timeout dur] <pane> -- "text"`
+delivers a message to the pane's agent or queues it when the target cannot
+take it yet. The text can also be the last argument, or come on stdin with `-`
+or no text. It always prints a status line on stderr naming the resolved
+target (`#N`, tab title, `@id`, and the resolved session when `$PITWALL_PANE`
+is unset). When the message is delivered right away, stderr says `delivered to ...`.
+When it is queued, stderr says `queued for ... (<reason>); it will be typed when that ends`
+(for example: mid-turn, waiting on the user, a draft in the input box, a menu
+on screen, parked, resuming, or earlier messages ahead). With `--wait` or `--wait=30s` (or `--wait --timeout 30s`), `send` blocks until
+the message is typed into the pane. Exit codes for `send`:
+
+| Exit code | Means                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------- |
+| 0         | delivered (or queued without `--wait`)                                                      |
+| 4         | queued, delivery unconfirmed: the daemon queued it, then restarted or the connection closed (do not resend) |
+| 124       | `--wait` timed out; stderr says why it is still queued, or that it is already being typed (do not resend) |
+| 1         | an error, or the message was dropped before delivery                                        |
+
+pitwall types each message, and presses Enter, the next time the agent sits at
+its prompt: idle, done, pr-open, or waiting with a background shell or subagent
+still running, not blocked, no form on screen, not visibly busy on screen, and
+the user has not typed in that pane for a few seconds. It types one message
+per turn, oldest first, and waits for that turn to end before the next. Above
+the text it types one line naming the sender and the address to reply to:
 
 ```text
 [pitwall: message from claude in #3.1; reply with: pitwall send @8c1f3a90d2e4b7a1 "..."]
@@ -140,13 +157,16 @@ The sender is the pane `send` runs in (`$PITWALL_PANE`); from outside a
 pitwall pane the header says `message from a script` and has no reply
 address. The `@` address keeps working if tabs are renumbered. A pane
 cannot send to itself, and the agent must report through hooks, as for
-`prompt`. Messages live in the daemon's memory only: closing the pane drops
-its queue, and a daemon restart loses every queue. `queued` in
-`ls --json` counts a pane's messages not yet typed. After the user last
-typed into a pane, agents can send it 20 messages; the 21st is refused
-with an error that says to stop and ask the user, and the user's next
-key in that pane resets the count. Messages from a script are not
-counted.
+`prompt`. Queued messages are saved to disk and survive a daemon restart or
+handoff when the pane's agent resumes; if the pane or agent did not resume,
+pitwall logs it and shows a notice. Closing a pane, exiting a held pane, or an
+agent exiting back to a shell drops its queued messages loudly: `--wait`
+senders get an error, pitwall logs it, shows a notice, and emits
+`queued.dropped`. `queued` in `ls --json` counts a pane's messages not yet
+typed. After the user last typed into a pane, agents can send it 20 messages;
+the 21st is refused with an error that says to stop and ask the user (without
+waking a parked pane), and the user's next key in that pane resets the count.
+Messages from a script are not counted.
 
 `pitwall send-key [-s session] <pane> [--] <key>...` sends single keys by name
 (`enter`, `esc`, `tab`, `shift+tab`, `space`, `backspace`, `delete`, `insert`,
@@ -182,6 +202,8 @@ field names (see `docs/web-protocol.md`):
   - `tab.opened`, `tab.closed`: `title` (tab opened or closed).
   - `pr.state`: `prState`, optional `prReason`, `prDetail`, `prNumber`.
   - `queued.sent`: `from` (sending pane id or `""`), `queued` (remaining queued messages).
+  - `queued.dropped`: a queued message was dropped (pane closed, exited, or agent left); `from`, `queued`, optional `detail`.
+  - `queued.failed`: typing a queued message into the pane failed; `from`, `queued`, optional `detail`.
   - `turn.end`: `agent`, `state`, optional `detail`.
   - `pane.exited`: `exitCode`.
 

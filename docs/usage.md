@@ -2778,11 +2778,19 @@ daemon socket exists):
 - **`pitwall events [--json] [--session S] [--pane P]`**: streams live changes —
   agent states (`working`, `pending-approval`, `awaiting-input`, `plan-ready`,
   `done`, `error`, with `detail`), title changes, tabs opened or closed, worker
-  PR state, queued messages sent, turn ends, and pane exits. Prints one readable
+  PR state, queued messages sent, dropped or failed, turn ends, and pane exits. Prints one readable
   line per event by default, or one JSON object per line with `--json` (stable
   fields documented in [docs/web-protocol.md](web-protocol.md) and
   [docs/agent-skill.md](agent-skill.md)). Exits 0 on Ctrl+C and non-zero if the
   daemon connection drops.
+- **`pitwall send [--host name] [--wait[=dur]] <pane> -- <text>`**: delivers
+  a message to an agent pane or queues it for its next prompt. Always prints on
+  stderr whether it delivered right away or queued and why. With
+  `--wait[=dur]`, it blocks until the message is typed: exit 0 on delivery,
+  exit 4 when the daemon queued the message and then restarted or the
+  connection closed (queued, unconfirmed; do not resend), exit 124 on timeout (still queued or being
+  typed), and exit 1 on error or drop. Queued messages persist across daemon
+  restarts and handoffs when the pane's agent resumes.
 - **`pitwall send-key [-s session] <pane> [--] <key>...`**: sends single keys by
   name (`enter`, `esc`, `tab`, `shift+tab`, `up`, `down`, `ctrl+c`, digits,
   letters, modifier chords) encoded with `internal/input` for the pane's active

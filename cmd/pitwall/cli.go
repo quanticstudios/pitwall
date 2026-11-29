@@ -213,7 +213,7 @@ func runCLI(args []string, in *os.File, out, errOut io.Writer) int {
 		if in != nil {
 			stdin = in
 		}
-		err = sendCommand(args[1:], stdin)
+		return sendCommand(args[1:], stdin, out, errOut)
 	default:
 		err = sessionCommand(args, in, out, errOut)
 	}

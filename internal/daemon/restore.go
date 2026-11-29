@@ -41,6 +41,7 @@ func (d *Daemon) restorePane(p model.Pane, saved []model.Activity) error {
 	}
 	if store.Resumes(p) {
 		d.resumed[p.ID] = time.Now()
+		delete(d.mail.resumedReady, p.ID)
 		if model.ReportedName(p.Provider) != "" {
 			d.sawHook(p.ID)
 		}
@@ -48,6 +49,13 @@ func (d *Daemon) restorePane(p model.Pane, saved []model.Activity) error {
 		d.restartNudge(p.ID, saved)
 		d.agyResumed(p)
 		d.codexResumed(p)
+	}
+	if len(d.mail.queue[p.ID]) > 0 {
+		wait := time.Duration(0)
+		if store.Resumes(p) {
+			wait = restartWait
+		}
+		d.wake(p.ID, wait)
 	}
 	d.restoreLimitResume(p.ID, true)
 	return nil

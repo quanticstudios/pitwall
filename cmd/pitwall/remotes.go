@@ -298,6 +298,13 @@ func (r *remotes) find(addr string, pane bool) (*hostPart, model.Workspace, mode
 	}
 	w, p, err := on(r.state, r.session.ID, addr)
 	if err == nil || !strings.HasPrefix(addr, "@") {
+		if err != nil && onHost == "" {
+			if name, _, ok := strings.Cut(strings.TrimPrefix(addr, "#"), ":"); ok && !slices.Contains(r.names(), name) {
+				if s, loadErr := config.Load(); loadErr == nil && slices.ContainsFunc(s.Hosts, func(h config.Host) bool { return h.Name == name }) {
+					return nil, model.Workspace{}, model.Pane{}, fmt.Errorf("session %s has no tabs on %s; use --host %s to reach %s's own session", r.session.Name, name, name, name)
+				}
+			}
+		}
 		return nil, w, p, err
 	}
 	var unreached []string

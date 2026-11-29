@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -35,6 +37,8 @@ func TestCutHost(t *testing.T) {
 		{args: []string{"ls", "--host", "box", "-s", "--host"}, want: []string{"ls", "-s", "--host"}, host: "box"},
 		{args: []string{"wait", "1", "--until", "--host=box"}, want: []string{"wait", "1", "--until", "--host=box"}},
 		{args: []string{"prompt", "1", "--timeout", "--host=box"}, want: []string{"prompt", "1", "--timeout", "--host=box"}},
+		{args: []string{"send", "1", "--wait", "--timeout", "--host=box"}, want: []string{"send", "1", "--wait", "--timeout", "--host=box"}},
+		{args: []string{"send", "--host", "box", "--wait=5s", "1", "--", "hi"}, want: []string{"send", "--wait=5s", "1", "--", "hi"}, host: "box"},
 		{args: []string{"send", "-s", "--", "--host", "box"}, want: []string{"send", "-s", "--", "--host", "box"}},
 		{args: []string{"ls", "--host", "local"}, bad: true},
 		{args: []string{"ls", "--host", "a", "--host", "b"}, bad: true},
@@ -323,4 +327,121 @@ func TestHostFlag(t *testing.T) {
 	if code := runCLI([]string{"ls", "--host", "box", "--children"}, nil, &out, &errOut); code == 0 || !strings.Contains(errOut.String(), "--children") {
 		t.Fatalf("ls --children --host: %d %q", code, errOut.String())
 	}
+}
+
+// Remote sends (box:N and --host box) check the remote daemon's protocol
+// level (not only the local daemon's), handle --wait and SendResult over
+// hosts, and guide callers toward --host when box is configured in [[hosts]]
+// without a part in the current session.
+func TestSendRemoteHostChecksAndWait(t *testing.T) {
+	t.Run("box:N checks remote daemon level", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			boxLevel int
+			args     []string
+			wantCode int
+			wantErr  string
+		}{
+			{"old remote below Send level", 15, []string{"send", "box:2", "--", "hi"}, 1, "box: the daemon is older"},
+			{"old remote below SendResultLevel with --wait", proto.SendResultLevel - 1, []string{"send", "box:2", "--wait=1s", "--", "hi"}, 1, "box: the daemon is older"},
+			{"new remote delivers with --wait", proto.Level, []string{"send", "box:2", "--wait=2s", "--", "hi"}, 0, "delivered to box:2"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				here, box := remoteState()
+				if tc.boxLevel < proto.OriginLevel {
+					box.Sessions[0].Origin = model.Origin{}
+				}
+				fakeCLI(t, cliExchange{state: here, level: proto.Level})
+				prev := dialHost
+				t.Cleanup(func() { dialHost = prev })
+				dialHost = func(name, kind string) (*cliConn, func(), error) {
+					a, b := net.Pipe()
+					go func() {
+						defer b.Close()
+						c := proto.NewConn(b)
+						if _, err := c.Recv(); err != nil {
+							return
+						}
+						for {
+							msg, err := c.Recv()
+							if err != nil {
+								return
+							}
+							switch m := msg.(type) {
+							case proto.Sync:
+								c.Send(proto.StateMsg{State: box, Level: tc.boxLevel})
+							case proto.Send:
+								if tc.boxLevel >= proto.SendResultLevel {
+									c.Send(proto.SendResult{Pane: m.Pane, Delivered: true})
+								}
+							}
+						}
+					}()
+					conn, err := hello(a, kind)
+					return conn, func() { a.Close() }, err
+				}
+				code, _, stderr := cliOutput(tc.args...)
+				if code != tc.wantCode || !strings.Contains(stderr, tc.wantErr) {
+					t.Fatalf("%v: exit %d stderr=%q; want %d and %q", tc.args, code, stderr, tc.wantCode, tc.wantErr)
+				}
+			})
+		}
+	})
+
+	t.Run("--host box --wait delivers", func(t *testing.T) {
+		t.Setenv("PITWALL_SOCKET", t.TempDir()+"/none.sock")
+		box := driveState(model.ProviderClaude, model.StateCompleted, false, 0).State
+		prev := dialHost
+		t.Cleanup(func() { dialHost = prev })
+		dialHost = func(name, kind string) (*cliConn, func(), error) {
+			a, b := net.Pipe()
+			go func() {
+				defer b.Close()
+				c := proto.NewConn(b)
+				if _, err := c.Recv(); err != nil {
+					return
+				}
+				for {
+					msg, err := c.Recv()
+					if err != nil {
+						return
+					}
+					switch m := msg.(type) {
+					case proto.Sync:
+						c.Send(proto.StateMsg{State: box, Level: proto.Level})
+					case proto.Send:
+						if !m.Wait || m.Timeout != 2*time.Second {
+							c.Send(proto.Error{Message: "missing wait flags"})
+							return
+						}
+						c.Send(proto.SendResult{Pane: m.Pane, Delivered: true})
+					}
+				}
+			}()
+			conn, err := hello(a, kind)
+			return conn, func() { a.Close() }, err
+		}
+		code, _, stderr := cliOutput("send", "--host", "box", "--wait=2s", "1", "--", "hello")
+		if code != 0 || !strings.Contains(stderr, "delivered to box:1") {
+			t.Fatalf("--host wait: exit %d stderr=%q", code, stderr)
+		}
+	})
+
+	t.Run("configured host without session part suggests --host", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfgDir)
+		cfg := filepath.Join(cfgDir, "pitwall")
+		if err := os.MkdirAll(cfg, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cfg, "config.toml"), []byte("[[hosts]]\nname = \"box\"\nssh = \"me@box\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		st := hostState("s", "w", "p")
+		fakeCLI(t, cliExchange{state: st, level: proto.Level})
+		code, _, stderr := cliOutput("send", "box:1", "--", "hi")
+		if code == 0 || !strings.Contains(stderr, "use --host box") {
+			t.Fatalf("unlinked host box:1: exit %d stderr=%q", code, stderr)
+		}
+	})
 }

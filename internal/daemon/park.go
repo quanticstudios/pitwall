@@ -247,6 +247,8 @@ func (d *Daemon) parkPane(id string, live Pane, note string) {
 	delete(d.inputs, id)
 	delete(d.holds, id)
 	delete(d.resumed, id)
+	delete(d.mail.typed, id)
+	delete(d.mail.resumedReady, id)
 	delete(d.quiet, id)
 	delete(d.park.idle, id)
 	delete(d.park.waking, id)
@@ -255,6 +257,7 @@ func (d *Daemon) parkPane(id string, live Pane, note string) {
 	delete(d.live.hookSeq, id)
 	delete(d.live.fg, id)
 	delete(d.live.background, id)
+	delete(d.live.endedAt, id)
 	delete(d.live.started, id)
 	delete(d.live.fresh, id)
 	delete(d.live.resumeSeen, id)
@@ -307,24 +310,33 @@ func (d *Daemon) pushParked(id string) {
 // agent is back. A failed start leaves the pane parked with the error. It
 // reports whether the pane was parked. Callers hold d.mu.
 func (d *Daemon) unpark(id string) bool {
+	parked, _ := d.unparkErr(id)
+	return parked
+}
+
+// unparkErr is unpark, also returning the start error when resuming a parked
+// pane failed so callers like send and prompt can refuse instead of stranding
+// messages on a parked pane that did not wake. Callers hold d.mu.
+func (d *Daemon) unparkErr(id string) (bool, error) {
 	old, ok := d.panes[id].(*stopped)
 	i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == id })
 	if !ok || !old.parked || i < 0 {
-		return false
+		return false, nil
 	}
 	if d.closing || d.frozen {
-		return true // the input waits in keys or the mail queue
+		return true, nil // the input waits in keys or the mail queue
 	}
 	sp := d.st.Panes[i]
 	if err := d.startVT(id, d.o.RestoreCmd(sp), sp.Cwd, d.portsOf(sp.WorkspaceID), sp.Env, d.carryVT(sp, old)); err != nil {
 		log.Printf("pane %s: resume a parked agent: %q", id, err)
 		d.setParked(id, sp, "Could not resume: "+err.Error()+". Press Enter to try again.")
 		d.changed()
-		return true
+		return true, fmt.Errorf("could not resume parked %s: %w", sp.Provider, err)
 	}
 	log.Printf("pane %s: resuming parked %q", id, sp.Provider)
 	now := time.Now()
 	d.resumed[id] = now
+	delete(d.mail.resumedReady, id)
 	if d.park.waking == nil {
 		d.park.waking = map[string]time.Time{}
 	}
@@ -333,7 +345,7 @@ func (d *Daemon) unpark(id string) bool {
 		d.st.Activities = slices.Delete(d.st.Activities, ai, ai+1)
 	}
 	d.changed()
-	return true
+	return true, nil
 }
 
 // holdParked takes input b for a parked or waking pane, reporting whether
@@ -364,15 +376,22 @@ func (d *Daemon) holdParked(id string, b []byte) bool {
 }
 
 // queueParked queues l for parked or waking pane id and resumes it,
-// reporting whether id was one. Callers hold d.mu.
-func (d *Daemon) queueParked(id string, l letter) bool {
+// reporting whether id was one and any resume error. Callers hold d.mu.
+func (d *Daemon) queueParked(id string, l letter) (bool, error) {
 	_, waking := d.park.waking[id]
-	if !waking && !d.unpark(id) {
-		return false
+	if !waking {
+		parked, err := d.unparkErr(id)
+		if err != nil {
+			return true, err
+		}
+		if !parked {
+			return false, nil
+		}
 	}
 	d.mail.queue[id] = append(d.mail.queue[id], l)
+	d.queuesChanged()
 	d.changed()
-	return true
+	return true, nil
 }
 
 // waitsToWake reports whether pane id is parked or waking, so a letter
@@ -428,6 +447,10 @@ func (d *Daemon) checkWaking() {
 		}
 		delete(d.park.waking, l.id)
 		delete(d.park.stalled, l.id)
+		if d.mail.resumedReady == nil {
+			d.mail.resumedReady = map[string]bool{}
+		}
+		d.mail.resumedReady[l.id] = true
 		if len(d.mail.queue[l.id]) > 0 {
 			d.wake(l.id, 0)
 		}
@@ -464,6 +487,15 @@ func (d *Daemon) reparkFailed(id string, p Pane, code int) bool {
 	}
 	log.Printf("pane %s: the parked agent exited %d while resuming; parked again", id, code)
 	d.parkPane(id, p, fmt.Sprintf("The agent exited with code %d while resuming. Press Enter to try again.", code))
+	if q := d.mail.queue[id]; len(q) > 0 {
+		err := fmt.Errorf("agent exited with code %d while resuming (re-parked; message stays queued)", code)
+		for i := range q {
+			if q[i].notify != nil {
+				notifyLetter(q[i].notify, sendOutcome{err: err})
+				q[i].notify = nil
+			}
+		}
+	}
 	return true
 }
 

@@ -6,14 +6,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -483,10 +486,97 @@ func textArg(text []string, in io.Reader, what string) (string, error) {
 	return msg, nil
 }
 
-// sendCommand queues a message for a pane's agent and returns: the
-// daemon types it, under a header naming this pane, when that agent next
-// sits at its prompt.
-func sendCommand(args []string, in io.Reader) error {
+// sendUnconfirmed is pitwall send's exit code when the daemon confirmed it
+// queued the message and then stopped: it stays queued, so do not resend.
+const sendUnconfirmed = 4
+
+var errSendUnconfirmed = errors.New("daemon connection closed after it queued the message")
+
+var errSendLost = errors.New("the connection to the daemon closed before it confirmed the message, so it may not have arrived: check pitwall ls or send it again")
+
+func isConnDrop(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET)
+}
+
+const sendUsage = `usage: pitwall send [--host name] [-s session] [--wait[=dur]] [--timeout dur] <pane> [-- text | text | -]
+
+Deliver a message to a pane's agent, or queue it until the agent next sits at
+its prompt. Prints on stderr whether the message was delivered or queued and
+why.
+
+Exit codes:
+  0    delivered (or queued without --wait)
+  4    queued, delivery unconfirmed (the daemon queued it, then restarted or the connection closed; do not resend)
+  124  --wait timed out (message stays queued or is being typed)
+  1    error or dropped before delivery
+
+Flags:
+  --host name     send to [[hosts]] machine name
+  -s session      session name or id
+  --wait[=dur]    block until the message is typed (or dur elapses; exit 124 on timeout)
+  --timeout dur   maximum time to wait (requires --wait)
+  -h, --help      show this help`
+
+// waitFlag parses --wait (bool true, no timeout), --wait=false, or --wait=30s.
+type waitFlag struct {
+	set     bool
+	wait    bool
+	hasDur  bool
+	timeout time.Duration
+}
+
+func (f *waitFlag) String() string {
+	if !f.wait {
+		return "false"
+	}
+	if f.hasDur {
+		return f.timeout.String()
+	}
+	return "true"
+}
+
+func (f *waitFlag) IsBoolFlag() bool { return true }
+
+func (f *waitFlag) Set(v string) error {
+	f.set = true
+	switch v {
+	case "", "true":
+		f.wait, f.hasDur, f.timeout = true, false, 0
+		return nil
+	case "false":
+		f.wait, f.hasDur, f.timeout = false, false, 0
+		return nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return fmt.Errorf("invalid --wait value %q: use a duration such as 30s", v)
+	}
+	if d <= 0 {
+		return errors.New("--wait duration must be > 0")
+	}
+	f.wait, f.hasDur, f.timeout = true, true, d
+	return nil
+}
+
+func sendCommand(args []string, in io.Reader, out, errOut io.Writer) int {
+	code, err := runSend(args, in, out, errOut)
+	if err != nil {
+		if v, refused := proto.RefusedVersion(proto.Error{Message: err.Error()}); refused {
+			err = versionRefusal(v)
+		}
+		fmt.Fprintln(errOut, "pitwall:", err)
+		if code == 0 {
+			return 1
+		}
+		return code
+	}
+	return code
+}
+
+// runSend queues or delivers a message for a pane's agent and prints on stderr
+// whether it was delivered immediately or queued (with the hold reason). With
+// --wait[=dur] it blocks until the message is typed or times out (exit 124).
+func runSend(args []string, in io.Reader, out, errOut io.Writer) (int, error) {
 	var text []string
 	if i := slices.Index(args, "--"); i >= 0 {
 		args, text = args[:i], args[i+1:]
@@ -494,53 +584,259 @@ func sendCommand(args []string, in io.Reader) error {
 	flags := flag.NewFlagSet("send", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	sessionName := flags.String("s", "", "")
+	var waitOpt waitFlag
+	flags.Var(&waitOpt, "wait", "")
+	timeout := flags.Duration("timeout", 0, "")
+	timeoutSet := false
 	args, err := parseFlags(flags, args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(out, sendUsage)
+		return 0, nil
+	}
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "timeout" {
+			timeoutSet = true
+		}
+	})
 	if len(args) == 2 && text == nil {
 		args, text = args[:1], args[1:]
 	}
 	if err != nil || len(args) != 1 {
-		return errors.New("usage: pitwall send [--host name] [-s session] <pane> [-- text | text | -]")
+		return 1, errors.New(sendUsage)
+	}
+	if timeoutSet {
+		if !waitOpt.wait {
+			return 1, errors.New("--timeout requires --wait")
+		}
+		if waitOpt.hasDur {
+			return 1, errors.New("pass a duration to --wait=<dur> or --timeout <dur>, not both")
+		}
+		if *timeout <= 0 {
+			return 1, errors.New("--timeout must be > 0")
+		}
+		waitOpt.timeout = *timeout
+		waitOpt.hasDur = true
 	}
 	msg, err := textArg(text, in, "message")
 	if err != nil {
-		return err
+		return 1, err
 	}
 	conn, err := dialCLI()
 	if err != nil {
-		return err
+		return 1, err
 	}
 	defer conn.Close()
 	m, err := syncMsg(conn)
 	if err != nil {
-		return err
-	}
-	if m.Level < proto.Since(proto.Send{}) {
-		return errOlder
+		return 1, err
 	}
 	session, err := currentSession(m.State, *sessionName)
 	if err != nil {
-		return err
+		return 1, err
 	}
 	r := newRemotes(conn, m.State, session)
 	defer r.close()
-	h, _, p, err := r.pane(args[0])
+	h, w, p, err := r.pane(args[0])
 	if err != nil {
-		return err
+		return 1, err
+	}
+	target, targetLevel, targetState, targetSess := conn, m.Level, m.State, session
+	targetHost := onHost
+	if h != nil {
+		target, targetLevel, targetState, targetHost = h.conn, h.level, h.state, h.name
+		if s := h.state.Session(h.part); s != nil {
+			targetSess = *s
+		}
+	}
+	if targetLevel < proto.Since(proto.Send{}) {
+		if h != nil {
+			return 1, fmt.Errorf("%s: %w", h.name, errOlder)
+		}
+		return 1, errOlder
+	}
+	if waitOpt.wait && targetLevel < proto.SendResultLevel {
+		if h != nil {
+			return 1, fmt.Errorf("%s: the daemon is older than this pitwall; restart or update it to use send --wait", h.name)
+		}
+		return 1, errors.New("the daemon is older than this pitwall; restart or update it to use send --wait")
 	}
 	from := envCaller("").Pane
 	if !slices.ContainsFunc(m.State.Panes, func(sp model.Pane) bool { return sp.ID == from }) {
 		from = "" // a script, or a pane of another daemon
 	}
-	target := conn
-	if h != nil {
-		// A host's daemon does not know from: its header says the message
-		// comes from an agent on another machine that reads the reply.
-		target = h.conn
-	} else if p.ID == from {
-		return errors.New("that is this pane: send to another agent's pane")
+	if h == nil && p.ID == from {
+		return 1, errors.New("that is this pane: send to another agent's pane")
 	}
-	_, err = syncCLI(target, proto.Send{Pane: p.ID, From: from, Text: msg})
-	return err
+	label := sendTargetLabel(targetState, targetSess, targetHost, w, p, args[0], *sessionName != "", from != "" && h == nil)
+	req := proto.Send{Pane: p.ID, From: from, Text: msg, Wait: waitOpt.wait, Timeout: waitOpt.timeout}
+	res, gotResult, afterState, err := sendPaneMsg(target, req)
+	if errors.Is(err, errSendUnconfirmed) {
+		fmt.Fprintf(errOut, "pitwall: queued for %s (the daemon queued it, then the connection closed; delivery unconfirmed, do not resend)\n", label)
+		return sendUnconfirmed, nil
+	}
+	if err != nil {
+		return 1, err
+	}
+	switch {
+	case !gotResult:
+		if afterState.Queued[p.ID] > 0 {
+			fmt.Fprintf(errOut, "pitwall: queued for %s (older daemon; delivery not confirmed)\n", label)
+		} else {
+			fmt.Fprintf(errOut, "pitwall: sent to %s (older daemon; delivery not confirmed)\n", label)
+		}
+		return 0, nil
+	case res.TimedOut && !res.Queued:
+		fmt.Fprintf(errOut, "pitwall: timed out after %s waiting for %s; message is being typed\n", waitOpt.timeout, label)
+		return waitTimeout, nil
+	case res.TimedOut:
+		why := res.Reason
+		if why == "" {
+			why = "agent not ready"
+		}
+		fmt.Fprintf(errOut, "pitwall: timed out after %s waiting for %s (%s); message is still queued\n", waitOpt.timeout, label, why)
+		return waitTimeout, nil
+	case res.Delivered:
+		fmt.Fprintf(errOut, "pitwall: delivered to %s\n", label)
+		return 0, nil
+	case !res.Queued && res.Reason == "being typed":
+		fmt.Fprintf(errOut, "pitwall: sending to %s; message is being typed\n", label)
+		return 0, nil
+	case waitOpt.wait:
+		why := res.Reason
+		if why == "" {
+			why = "daemon restarting; message stays queued"
+		}
+		fmt.Fprintf(errOut, "pitwall: queued for %s (%s); delivery unconfirmed, do not resend\n", label, why)
+		return sendUnconfirmed, nil
+	default:
+		why := res.Reason
+		if why == "" {
+			why = "agent not ready"
+		}
+		fmt.Fprintf(errOut, "pitwall: queued for %s (%s); it will be typed when that ends\n", label, why)
+		return 0, nil
+	}
+}
+
+// sendPaneMsg sends req to target and reads its SendResult (when supported) or
+// StateMsg (for older daemons and tests that do not send SendResult).
+func sendPaneMsg(target *cliConn, req proto.Send) (res proto.SendResult, gotResult bool, after model.State, err error) {
+	if req.Wait {
+		var deadline time.Time
+		if req.Timeout > 0 {
+			deadline = time.Now().Add(req.Timeout + 10*time.Second)
+		}
+		if err := target.socket.SetDeadline(deadline); err != nil {
+			return proto.SendResult{}, false, model.State{}, err
+		}
+		if err := target.Send(req); err != nil {
+			return proto.SendResult{}, false, model.State{}, err
+		}
+		accepted := false
+		for {
+			msg, err := target.Recv()
+			if err != nil {
+				if isConnDrop(err) && accepted {
+					return proto.SendResult{}, false, model.State{}, errSendUnconfirmed
+				}
+				if isConnDrop(err) {
+					return proto.SendResult{}, false, model.State{}, errSendLost
+				}
+				return proto.SendResult{}, false, model.State{}, err
+			}
+			switch m := msg.(type) {
+			case proto.Error:
+				return proto.SendResult{}, false, model.State{}, errors.New(m.Message)
+			case proto.SendResult:
+				if m.Err != "" {
+					return proto.SendResult{}, false, model.State{}, errors.New(m.Err)
+				}
+				if m.Accepted {
+					accepted = true
+					continue
+				}
+				return m, true, model.State{}, nil
+			}
+		}
+	}
+	if err := target.socket.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return proto.SendResult{}, false, model.State{}, err
+	}
+	if err := target.Send(req); err != nil {
+		return proto.SendResult{}, false, model.State{}, err
+	}
+	syncErr := target.Send(proto.Sync{})
+	var daemonErr error
+	for {
+		msg, err := target.Recv()
+		if err != nil {
+			if daemonErr != nil {
+				return proto.SendResult{}, false, model.State{}, daemonErr
+			}
+			if gotResult {
+				return res, true, model.State{}, nil
+			}
+			if isConnDrop(err) {
+				return proto.SendResult{}, false, model.State{}, errSendLost
+			}
+			if syncErr != nil {
+				return proto.SendResult{}, false, model.State{}, syncErr
+			}
+			return proto.SendResult{}, false, model.State{}, err
+		}
+		switch m := msg.(type) {
+		case proto.Error:
+			daemonErr = errors.Join(daemonErr, errors.New(m.Message))
+		case proto.SendResult:
+			if m.Err != "" {
+				daemonErr = errors.Join(daemonErr, errors.New(m.Err))
+			} else {
+				res, gotResult = m, true
+			}
+		case proto.StateMsg:
+			target.level = m.Level
+			return res, gotResult, m.State, daemonErr
+		}
+	}
+}
+
+// sendTargetLabel formats the resolved target pane for pitwall send's stderr
+// line, naming its address, tab title, stable @id, and session when resolved
+// outside a pitwall pane without -s or @id.
+func sendTargetLabel(st model.State, sess model.Session, host string, w model.Workspace, p model.Pane, rawAddr string, explicitSess, callerInSession bool) string {
+	tabs := st.Numbered(w.SessionID)
+	addr := "@" + p.ID
+	if ti := slices.IndexFunc(tabs, func(t model.Workspace) bool { return t.ID == w.ID }); ti >= 0 {
+		addr = hostAddr(host, ti+1)
+		panes := tabPanes(st, tabs[ti])
+		if len(panes) > 1 {
+			if pi := slices.IndexFunc(panes, func(x model.Pane) bool { return x.ID == p.ID }); pi >= 0 {
+				addr = fmt.Sprintf("%s.%d", addr, pi+1)
+			}
+		}
+	}
+	title := tabTitle(w)
+	out := addr
+	if title != "" {
+		out += fmt.Sprintf(" %q", title)
+	}
+	if addr != "@"+p.ID {
+		out += " (@" + p.ID + ")"
+	}
+	byID := strings.HasPrefix(hostLocal(rawAddr), "@")
+	if !byID && !explicitSess && !callerInSession && sess.Name != "" {
+		live := 0
+		for _, s := range st.Sessions {
+			if !s.Killing {
+				live++
+			}
+		}
+		out += " in session " + sess.Name
+		if live > 1 {
+			out += fmt.Sprintf(" (%d sessions open; use -s or @id to target another)", live)
+		}
+	}
+	return out
 }
 
 func promptCommand(args []string, in io.Reader, out, errOut io.Writer) int {
@@ -678,7 +974,8 @@ func promptPane(args []string, in io.Reader, out io.Writer) (int, error) {
 		if ok, code, err := gone(state); ok {
 			return code, err
 		}
-		agent, st, question := paneState(state, state.Panes[find(state)])
+		pNow := state.Panes[find(state)]
+		agent, st, question := paneState(state, pNow)
 		if st == "blocked" {
 			fmt.Fprintf(out, "blocked: %s\n", question)
 			return waitBlocked, nil
@@ -686,7 +983,7 @@ func promptPane(args []string, in io.Reader, out io.Writer) (int, error) {
 		if agent == "" {
 			return waitError, errors.New("the pane runs no agent")
 		}
-		if st == "idle" || st == "done" || st == "parked" {
+		if control.PromptReady(state, pNow) {
 			break // the daemon resumes a parked agent and types the prompt once it is back
 		}
 		if state, err = watch.next(); err != nil {
@@ -730,12 +1027,13 @@ func promptPane(args []string, in io.Reader, out io.Writer) (int, error) {
 		if !started.Load() {
 			continue
 		}
-		_, st, question := paneState(state, state.Panes[find(state)])
-		switch st {
-		case "blocked":
+		pNow := state.Panes[find(state)]
+		_, st, question := paneState(state, pNow)
+		switch {
+		case st == "blocked":
 			fmt.Fprintf(out, "blocked: %s\n", question)
 			return waitBlocked, nil
-		case "done", "idle":
+		case control.PromptReady(state, pNow) && st != "parked":
 			reply, err := readPane(conn, proto.Read{Pane: pane})
 			if err != nil {
 				return waitError, fmt.Errorf("the turn ended, but: %w", err)

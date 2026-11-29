@@ -104,10 +104,10 @@ refuses; the old daemon then handles the exit as usual.
 ## What does not move
 
 The same things a restart loses today: each pane's last agent reply for
-`pitwall read`, messages `pitwall send` queued for a busy agent, OSC
-notifications, liveness timers, the running turn's timing and the conflict
-radar's last run. Activities do move, so an agent mid-turn still shows
-working.
+`pitwall read`, OSC notifications, liveness timers, the running turn's
+timing and the conflict radar's last run. Activities and queued `pitwall send`
+messages do move (queues through `chat-queues.json`), so an agent mid-turn
+still shows working and its queued messages go in when its turn ends.
 
 A hook that fires during the freeze waits in the socket's backlog; one that
 waits longer than its own 500 ms limit is dropped. A GUI's connection closes

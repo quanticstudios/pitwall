@@ -31,10 +31,30 @@ func InputReady(p model.Provider, g vt.Grid) bool {
 		return false
 	}
 	raw, _ := boxRows(g)
-	if p == model.ProviderCodex {
+	switch p {
+	case model.ProviderCodex:
 		return slices.ContainsFunc(raw, codexGlyph)
+	case model.ProviderClaude:
+		return claudeBox(raw)
+	case model.ProviderAntigravity:
+		return agyBox(raw)
 	}
-	return p == model.ProviderClaude && claudeBox(raw)
+	return false
+}
+
+// agyBox reports whether raw shows Antigravity CLI's input box: a rule with
+// a > line under it and a rule below that.
+func agyBox(raw []string) bool {
+	for i := len(raw) - 3; i >= 0; i-- {
+		if isRule(raw[i]) && strings.HasPrefix(strings.TrimSpace(raw[i+1]), ">") {
+			for j := i + 2; j < len(raw); j++ {
+				if isRule(raw[j]) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // claudeBox reports whether raw shows Claude Code's input box: a rule with

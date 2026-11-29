@@ -79,6 +79,9 @@ type liveness struct {
 	tuiKeyAt   map[string]time.Time
 	workStart  map[string]time.Time
 	screenWait map[string]*screenWait
+	// endedAt is when a non-hook transition (screen detection, settle, OSC 7501,
+	// or quiet recovery) last ended a working or waiting stretch on the pane.
+	endedAt map[string]time.Time
 }
 
 // foregrounder is the optional Pane method behind the exit check;
@@ -281,6 +284,11 @@ func (d *Daemon) checkForeground() {
 			delete(d.live.screenWait, id)
 		}
 	}
+	for id := range d.live.endedAt {
+		if d.panes[id] == nil {
+			delete(d.live.endedAt, id)
+		}
+	}
 	// Hooks own a pane only while their agent's group is in the foreground.
 	// Once it leaves, an agent started later without hooks is detect's.
 	for id, want := range d.live.fg {
@@ -346,8 +354,27 @@ func (d *Daemon) dropActivity(id string) {
 	delete(d.live.workStart, id)
 	delete(d.live.screenWait, id)
 	if i := d.activityIndex(id); i >= 0 {
+		prev := d.st.Activities[i].State
 		d.st.Activities = slices.Delete(d.st.Activities, i, i+1)
+		if prev == model.StateWorking || waits(prev) {
+			d.noteNonHookEnd(id, time.Now())
+		}
+		if len(d.mail.queue[id]) > 0 {
+			d.wake(id, 0)
+		}
 		d.changed()
+	}
+}
+
+// noteNonHookEnd records that a non-hook state change ended an active or
+// waiting turn on pane id so queued sends do not stall for sendStart.
+// Callers hold d.mu.
+func (d *Daemon) noteNonHookEnd(id string, at time.Time) {
+	if d.live.endedAt == nil {
+		d.live.endedAt = map[string]time.Time{}
+	}
+	if at.After(d.live.endedAt[id]) {
+		d.live.endedAt[id] = at
 	}
 }
 

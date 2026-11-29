@@ -1156,6 +1156,7 @@ func (s *Server) promptPane(ctx context.Context, c *conn, id, pane, text string,
 			return
 		}
 		agent, state, question := control.PaneState(st, st.Panes[i])
+		promptReady := control.PromptReady(st, st.Panes[i])
 		if a := slices.IndexFunc(st.Activities, func(a model.Activity) bool { return a.PaneID == pane }); !sent.IsZero() && a >= 0 && st.Activities[a].UpdatedAt.After(sent) {
 			started, noStart = true, nil
 		}
@@ -1166,7 +1167,7 @@ func (s *Server) promptPane(ctx context.Context, c *conn, id, pane, text string,
 		case (sent.IsZero() || started) && state == "blocked":
 			c.replyControl(ctx, ok(id, "", map[string]any{"outcome": control.Blocked, "question": question}))
 			return
-		case sent.IsZero() && (state == "idle" || state == "done" || state == "parked"):
+		case sent.IsZero() && promptReady:
 			// The daemon resumes a parked agent and types the prompt once it is back.
 			sent = time.Now()
 			if err := s.Control.Do(ctx, proto.Prompt{Pane: pane, Text: text}); err != nil {
@@ -1180,7 +1181,7 @@ func (s *Server) promptPane(ctx context.Context, c *conn, id, pane, text string,
 			t := time.NewTimer(time.Duration(promptStartWait.Load()))
 			defer t.Stop()
 			noStart = t.C
-		case started && (state == "done" || state == "idle"):
+		case started && promptReady && state != "parked":
 			reply, err := s.Control.Read(pane, false)
 			if err != nil {
 				err = ctlErr{"not-found", "the turn ended, but: " + err.Error()}

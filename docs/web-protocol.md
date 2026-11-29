@@ -996,6 +996,8 @@ stops them.
 | `tab.closed` | a tab closes | `tab`, `title`, optional `parent` |
 | `pr.state` | a tab or worker's pull request state changes | `tab`, optional `parent`, `prState`, `prReason`, optional `prNumber`, `prDetail`, `prUrl` |
 | `queued.sent` | a queued message is sent to a pane | `tab`, `pane`, optional `from`, `queued` (remaining count) |
+| `queued.dropped` | a queued message is dropped (pane closed, exited, or agent left) | `tab`, `pane`, optional `from`, `queued` (remaining count), optional `detail` |
+| `queued.failed` | typing a queued message into a pane failed | `tab`, `pane`, optional `from`, `queued` (remaining count), optional `detail` |
 | `turn.end` | an agent's turn finishes | `tab`, `pane`, `agent`, `state` (`done` or `error`), optional `detail` |
 | `pane.exited` | a pane's process exits | `tab`, `pane`, optional `agent`, `exitCode` |
 
