@@ -385,10 +385,11 @@ func readLoadProcStat(pid int) (*loadProc, uint64, bool) {
 		return nil, 0, false
 	}
 	num := func(i int) uint64 { v, _ := strconv.ParseUint(f[i], 10, 64); return v }
+	id := func(i int) int { v, _ := strconv.ParseInt(f[i], 10, 32); return int(v) } // pids fit in 32 bits
 	p := &loadProc{
 		pid:   pid,
-		ppid:  int(num(1)),
-		sid:   int(num(3)),
+		ppid:  id(1),
+		sid:   id(3),
 		comm:  s[open+1 : end],
 		rss:   num(21),
 		start: num(19),
