@@ -357,7 +357,7 @@ func TestPromptParts(t *testing.T) {
 	if shown != "Explain this:" || len(ps) != 1 || ps[0].lines != 3 {
 		t.Fatalf("typed plus pasted: shown %q, pastes %+v", shown, ps)
 	}
-	if !slashCommand("/model claude-opus-5-5") || slashCommand("/tmp/x is a path\nwith lines") || slashCommand("fix /model") {
+	if !slashCommand("/usage") || slashCommand("/model claude-opus-5-5") || slashCommand("/tmp/x is a path\nwith lines") || slashCommand("fix /model") {
 		t.Fatal("slashCommand")
 	}
 	if got, cut := summaryCut("The output was:\n\n```\n2 notes.txt\n```", 3, 280); got != "The output was:\n2 notes.txt" || !cut {
