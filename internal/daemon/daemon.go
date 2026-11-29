@@ -98,16 +98,17 @@ type Options struct {
 	// leaves the active rules alone without reading a cache or using the network.
 	UpdateScreenPatterns func(ctx context.Context)
 	// Profiles reads account profiles for new tabs; nil has none.
-	Profiles       func() map[string]config.Profile
-	StartPane      func(pane.Config) (Pane, error)
-	NewVT          vt.NewFunc
-	Derive         func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
-	SessionID      func(provider model.Provider, payload []byte) string
-	RepoRoot       func(ctx context.Context, path string) (string, bool)
-	Branch         func(ctx context.Context, path string) (branch string, inRepo bool)
-	Stats          func(ctx context.Context, worktree string) (model.BranchStats, error)
-	AddWorktree    func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom) (path, branch string, err error)
-	RemoveWorktree func(ctx context.Context, repoRoot, path string, deleteBranch, force bool) error
+	Profiles          func() map[string]config.Profile
+	StartPane         func(pane.Config) (Pane, error)
+	NewVT             vt.NewFunc
+	Derive            func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
+	SessionID         func(provider model.Provider, payload []byte) string
+	RepoRoot          func(ctx context.Context, path string) (string, bool)
+	Branch            func(ctx context.Context, path string) (branch string, inRepo bool)
+	Stats             func(ctx context.Context, worktree string) (model.BranchStats, error)
+	AddWorktree       func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom) (path, branch string, err error)
+	AddSparseWorktree func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom, sparse []string) (path, branch string, err error)
+	RemoveWorktree    func(ctx context.Context, repoRoot, path string, deleteBranch, force bool) error
 	// Orphans runs git worktree prune in repoRoot and lists the worktrees
 	// under its .worktrees that used says no tab uses; nil lists none.
 	Orphans func(ctx context.Context, repoRoot string, used func(path string) bool) ([]model.Orphan, error)
@@ -425,6 +426,7 @@ func Defaults() Options {
 		Branch:            gitBranch,
 		Stats:             gitstat.Stats,
 		AddWorktree:       gitstat.AddWorktree,
+		AddSparseWorktree: gitstat.AddSparseWorktree,
 		RemoveWorktree:    gitstat.RemoveWorktree,
 		PR:                prs.View,
 		PRs:               prs.Poll,

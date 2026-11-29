@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/pane"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
@@ -240,3 +242,78 @@ func TestPortInUse(t *testing.T) {
 type nilEmulator struct{ vt.Emulator }
 
 func (nilEmulator) Write(p []byte) (int, error) { return len(p), nil }
+
+// sparse_checkout in .pitwall/worktree.toml applies before the new tab's pane
+// starts; without the setting, the full repository is checked out.
+func TestWorktreeSparseCheckout(t *testing.T) {
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(tmp, "repo")
+	mkdir(t, repo)
+	gitIn(t, repo, "init", "--initial-branch=main")
+	for _, f := range []string{"root.txt", "apps/web/index.ts", "apps/api/server.go", "packages/shared/util.ts"} {
+		p := filepath.Join(repo, filepath.FromSlash(f))
+		mkdir(t, filepath.Dir(p))
+		if err := os.WriteFile(p, []byte(f+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-m", "files")
+
+	wtCfg := filepath.Join(repo, config.WorktreeFile)
+	mkdir(t, filepath.Dir(wtCfg))
+	if err := os.WriteFile(wtCfg, []byte("sparse_checkout = [\"apps/web\", \"packages/shared\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "config.toml")
+
+	f := &fakes{statsCalls: map[string]int{}}
+	o := f.options()
+	o.RepoRoot = gitstat.RepoRoot
+	o.AddWorktree = gitstat.AddWorktree
+	o.AddSparseWorktree = gitstat.AddSparseWorktree
+	o.RemoveWorktree = gitstat.RemoveWorktree
+	o.Worktrees = func(root string) (config.WorktreeSettings, []config.Problem) {
+		return config.LoadWorktrees(cfg, root)
+	}
+	startPane := o.StartPane
+	seenAtStart := map[string]map[string]bool{}
+	o.StartPane = func(c pane.Config) (Pane, error) {
+		if strings.Contains(c.Cwd, ".worktrees") {
+			snap := map[string]bool{}
+			for _, rel := range []string{"root.txt", "apps/web/index.ts", "apps/api/server.go", "packages/shared/util.ts"} {
+				_, err := os.Stat(filepath.Join(c.Cwd, filepath.FromSlash(rel)))
+				snap[rel] = err == nil
+			}
+			seenAtStart[filepath.Base(c.Cwd)] = snap
+		}
+		return startPane(c)
+	}
+
+	d := newDaemon(t, o)
+	ctx := context.Background()
+	must(t, d.handle(ctx, proto.NewSession{Cwd: t.TempDir()}))
+	must(t, d.handle(ctx, proto.AddProject{Path: repo}))
+	pid := d.state().Projects[0].ID
+
+	must(t, d.handle(ctx, proto.NewWorkspace{ProjectID: pid, Name: "sparse", Cmd: []string{"agent"}}))
+	got := seenAtStart["sparse"]
+	if !got["root.txt"] || !got["apps/web/index.ts"] || !got["packages/shared/util.ts"] || got["apps/api/server.go"] {
+		t.Fatalf("at agent start, sparse worktree had %+v", got)
+	}
+
+	// Remove the setting: full checkout returns.
+	if err := os.Remove(wtCfg); err != nil {
+		t.Fatal(err)
+	}
+	must(t, d.handle(ctx, proto.NewWorkspace{ProjectID: pid, Name: "full", Cmd: []string{"agent"}}))
+	got = seenAtStart["full"]
+	for _, rel := range []string{"root.txt", "apps/web/index.ts", "apps/api/server.go", "packages/shared/util.ts"} {
+		if !got[rel] {
+			t.Fatalf("at agent start, full worktree missing %s (%+v)", rel, got)
+		}
+	}
+}

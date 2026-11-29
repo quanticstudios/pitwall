@@ -2171,6 +2171,7 @@ for every repo. Nothing is copied, linked or run without one.
 # .pitwall/worktree.toml
 copy = [".env", ".env.local"] # copied from the main checkout
 link = ["node_modules"]       # symlinked to the main checkout's
+sparse_checkout = ["apps/web", "packages/shared"] # checked out with git sparse-checkout
 setup = "pnpm install"        # typed into the new tab's shell
 teardown = "docker compose down" # run before removing the worktree
 ```
@@ -2183,6 +2184,12 @@ teardown = "docker compose down" # run before removing the worktree
   the link: write `node_modules`.
 - A path the worktree already has, or the main checkout lacks, is skipped.
   Nothing is overwritten, and paths must stay inside the repo.
+- `sparse_checkout` checks out only matching paths in each new worktree
+  with `git sparse-checkout`, before `copy`, `link`, `setup` or an agent
+  starts. Plain folder paths use cone mode, which also keeps root-level
+  files. Patterns with wildcards, negation (`!`) or a leading `/` use
+  no-cone mode. Without it, or with an empty list, pitwall checks out the
+  whole repository.
 - `setup` is typed into the first pane of the new tab after `copy` and
   `link`, so you watch it run and keep the shell afterwards. A `setup` from
   your own `config.toml` runs at once. One from the repo's

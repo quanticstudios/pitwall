@@ -208,19 +208,30 @@ func (d *Daemon) worktreeSetup(id string, typed []byte, problems []error) error 
 }
 
 // worktree makes a worktree of the repo at root, as gitstat.AddWorktree
-// does with name (from.Name() when "") and from, and copies and links
-// [worktrees] files into it. problems are what went wrong once git had
-// made it.
+// (or gitstat.AddSparseWorktree when sparse_checkout is configured) does with
+// name (from.Name() when "") and from, and copies and links [worktrees] files
+// into it. problems are what went wrong once git had made it.
 func (d *Daemon) worktree(ctx context.Context, root, name string, from model.WorktreeFrom) (path, branch string, wt config.WorktreeSettings, problems []error, err error) {
-	if path, branch, err = d.o.AddWorktree(ctx, root, cmp.Or(name, from.Name()), from); err != nil || d.o.Worktrees == nil {
+	if d.o.Worktrees != nil {
+		var probs []config.Problem
+		wt, probs = d.o.Worktrees(root)
+		for _, pr := range probs {
+			problems = append(problems, errors.New(pr.String()))
+		}
+	}
+	wtName := cmp.Or(name, from.Name())
+	if len(wt.SparseCheckout) > 0 && d.o.AddSparseWorktree != nil {
+		path, branch, err = d.o.AddSparseWorktree(ctx, root, wtName, from, wt.SparseCheckout)
+	} else {
+		path, branch, err = d.o.AddWorktree(ctx, root, wtName, from)
+	}
+	if err != nil {
 		return path, branch, wt, nil, err
 	}
-	wt, probs := d.o.Worktrees(root)
-	for _, pr := range probs {
-		problems = append(problems, errors.New(pr.String()))
-	}
-	if err := prepareWorktree(root, path, wt); err != nil {
-		problems = append(problems, err)
+	if d.o.Worktrees != nil {
+		if err := prepareWorktree(root, path, wt); err != nil {
+			problems = append(problems, err)
+		}
 	}
 	return path, branch, wt, problems, nil
 }
