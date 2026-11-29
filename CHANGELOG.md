@@ -26,6 +26,7 @@ takes `--dry-run`.
 
 - File paths in the chat open with Ctrl+click even inside a command, such as `xdg-open /path/to/page.html`, and absolute or `~/` paths in plain text are links too. Before, only a code span that held nothing but the path was a link.
 - Machine load in the sidebar footer now shows a 5-minute CPU trace with memory and disk bars for each machine, and hovering or focusing a row opens a detail card with per-core load, memory, swap, disk totals and top CPU users grouped by tab or agent. Control it from Settings, Sidebar, Machine load (`always`, `warn`, `off`), by right-clicking the strip to hide it, or with Show machine load and Hide machine load in the command palette.
+- Inline code in desktop chat replies and prompts now draws at the UI font's x-height in a theme-tinted purple that keeps 4.5:1 contrast on its chip, while code path links and normal links stay blue and underlined.
 
 ## v0.3.18
 
