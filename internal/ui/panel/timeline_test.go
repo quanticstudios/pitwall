@@ -111,7 +111,7 @@ func TestToolCallsVisibility(t *testing.T) {
 
 // TestToolCallsRunning: a call still running shows under failed, the
 // newest one live; zen hides a running turn's words until it ends and
-// keeps its working line.
+// leaves live status to the composer.
 func TestToolCallsRunning(t *testing.T) {
 	s := visibilityChat()
 	s.Content = s.Content[:len(s.Content)-1] // no reply yet
@@ -124,8 +124,8 @@ func TestToolCallsRunning(t *testing.T) {
 		t.Errorf("failed: the running edit is gone: %v", got)
 	}
 	got = visRows(t, &Transcript{ToolCalls: ToolsZen}, s)
-	if slices.Contains(got, "reply") || !slices.Contains(got, "turn-running") {
-		t.Errorf("zen while running: %v, want no reply and the working line", got)
+	if slices.Contains(got, "reply") || slices.Contains(got, "turn-running") {
+		t.Errorf("zen while running: %v, want no reply and no duplicate working row", got)
 	}
 	got = visRows(t, &Transcript{ToolCalls: ToolsAll}, s)
 	if !slices.Contains(got, "reply") {

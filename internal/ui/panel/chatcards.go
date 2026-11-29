@@ -78,18 +78,11 @@ func (d *cdraw) requestTitle(a session.Approval) string {
 	return d.agent() + " asks for approval"
 }
 
-// tail is what follows the items: the chat's error, the requests it waits
-// on, and a working line before a turn has items.
+// tail is what follows the items: the chat's error and the requests it waits
+// on. Live turn status shows in the composer's status row instead.
 func (d *cdraw) tail() []layout.Widget {
 	s := d.s
 	var out []layout.Widget
-	if n := len(s.Content); s.SessionState == session.StateRunning && (n == 0 || s.Content[n-1].Kind == session.KindUserPrompt) {
-		start := parseTime(s.UpdatedAt)
-		if n > 0 {
-			start = parseTime(s.Content[n-1].UpdatedAt)
-		}
-		out = append(out, func(gtx layout.Context) layout.Dimensions { return d.working(gtx, start) })
-	}
 	// A stopped turn already ends on its Interrupted line.
 	if msg, stopped := endLine(s); msg != "" && !stopped {
 		out = append(out, func(gtx layout.Context) layout.Dimensions { return d.notice(gtx, "error", d.th.Red, "", msg) })
@@ -185,32 +178,6 @@ func endLine(s *session.Snapshot) (msg string, stopped bool) {
 		return "Stopped", true
 	}
 	return *s.LastError, false
-}
-
-// working is the header of a turn that has nothing to show yet.
-func (d *cdraw) working(gtx layout.Context, start time.Time) layout.Dimensions {
-	if d.ledger {
-		return d.ledgerWorking(gtx, start)
-	}
-	th := d.th
-	d.t.live = true
-	hh := gtx.Dp(rowH) + 2
-	w := gtx.Constraints.Max.X
-	rrect(gtx, image.Rect(0, 0, w, hh), gtx.Dp(theme.RadiusPopover), th.Surface, th.BorderSubtle)
-	x := gtx.Dp(rowPad) + gtx.Dp(14) + gtx.Dp(theme.SpaceS)
-	at(gtx, image.Pt(x, (hh-gtx.Dp(11))/2), func(gtx layout.Context) layout.Dimensions {
-		return spinner(gtx, gtx.Dp(11), th.Surface, th.Blue, d.sec)
-	})
-	x += gtx.Dp(11) + gtx.Dp(theme.SpaceS)
-	title := "Working"
-	if !start.IsZero() {
-		title = logTitle(d.t.now.Sub(start), 0, true)
-	}
-	c, td := measure(gtx, func(gtx layout.Context) layout.Dimensions {
-		return d.lbl(gtx, medium(th.UIFont), th.Sp(theme.Small), th.Muted, title)
-	})
-	at(gtx, image.Pt(x, (hh-td.Size.Y)/2), func(gtx layout.Context) layout.Dimensions { c.Add(gtx.Ops); return td })
-	return layout.Dimensions{Size: image.Pt(w, hh)}
 }
 
 // card is a request card in the needs-you yellow: an icon and title, then

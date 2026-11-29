@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -26,9 +27,13 @@ func spin(turn, text string) session.Item {
 	return it
 }
 
-// The status line says the agent's own spinner row while a turn runs, and
+// The status line says the agent's own spinner row while a turn runs,
+// falls back to Working… with elapsed time when there is none, and puts
 // what waits on the user over it.
 func TestLedgerStatus(t *testing.T) {
+	now := time.Date(2026, 11, 27, 13, 5, 13, 0, time.UTC)
+	ago := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339Nano) }
+	turn := "t1"
 	for _, tc := range []struct {
 		name string
 		s    *session.Snapshot
@@ -42,7 +47,14 @@ func TestLedgerStatus(t *testing.T) {
 		{"plan", &session.Snapshot{PlanApproval: &session.PlanApproval{ID: "p1"}}, "", false, "Waiting for plan review", "yellow"},
 		{"limit", &session.Snapshot{UsageLimit: &session.UsageLimit{Label: "5-hour"}}, "", false, "Usage limit reached", "yellow"},
 		{"working", &session.Snapshot{SessionState: session.StateRunning, Running: true}, "", false, "Working…", "muted"},
-		{"spinner", &session.Snapshot{SessionState: session.StateRunning, Running: true, Live: []session.Item{spin("t1", "Nesting… 9s · ↓ 232 tokens")}}, "", false, "Nesting… 9s · ↓ 232 tokens", "muted"},
+		{"working-under-1s", &session.Snapshot{SessionState: session.StateRunning, Running: true, Turns: []session.TurnSummary{{ID: turn, State: session.TurnRunning, StartedAt: ago(400 * time.Millisecond)}}}, "", false, "Working…", "muted"},
+		{"working-turn-sec", &session.Snapshot{SessionState: session.StateRunning, Running: true, Turns: []session.TurnSummary{{ID: turn, State: session.TurnRunning, StartedAt: ago(13 * time.Second)}}}, "", false, "Working… 13s", "muted"},
+		{"working-turn-min", &session.Snapshot{SessionState: session.StateRunning, Running: true, Turns: []session.TurnSummary{{ID: turn, State: session.TurnRunning, StartedAt: ago(2*time.Minute + 5*time.Second)}}}, "", false, "Working… 2m 05s", "muted"},
+		{"working-turn-hour", &session.Snapshot{SessionState: session.StateRunning, Running: true, Turns: []session.TurnSummary{{ID: turn, State: session.TurnRunning, StartedAt: ago(time.Hour + 5*time.Minute)}}}, "", false, "Working… 1h 05m", "muted"},
+		{"working-prompt-stamp", &session.Snapshot{SessionState: session.StateRunning, Running: true, Content: []session.Item{{ID: "p1", Kind: session.KindUserPrompt, CreatedAt: ago(9 * time.Second)}}}, "", false, "Working… 9s", "muted"},
+		{"working-item-stamp", &session.Snapshot{SessionState: session.StateRunning, Running: true, Content: []session.Item{{ID: "p1", Kind: session.KindUserPrompt, CreatedAt: ago(20 * time.Second)}, {ID: "c1", Kind: session.KindToolCall, CreatedAt: ago(7 * time.Second)}}}, "", false, "Working… 7s", "muted"},
+		{"working-updated-at", &session.Snapshot{SessionState: session.StateRunning, Running: true, UpdatedAt: ago(4 * time.Second)}, "", false, "Working… 4s", "muted"},
+		{"spinner", &session.Snapshot{SessionState: session.StateRunning, Running: true, Turns: []session.TurnSummary{{ID: turn, State: session.TurnRunning, StartedAt: ago(13 * time.Second)}}, Live: []session.Item{spin("t1", "Nesting… 9s · ↓ 232 tokens")}}, "", false, "Nesting… 9s · ↓ 232 tokens", "muted"},
 		{"compaction", &session.Snapshot{SessionState: session.StateRunning, Running: true, Live: []session.Item{spin("", "Compacting conversation… 7s")}}, "", false, "Working…", "muted"},
 		{"spinner-approval", &session.Snapshot{SessionState: session.StateRunning, Running: true, PendingApprovals: []session.Approval{{ID: "a1"}}, Live: []session.Item{spin("t1", "Nesting… 9s")}}, "", false, "Waiting for approval", "yellow"},
 		{"spinner-idle", &session.Snapshot{SessionState: session.StateReady, Live: []session.Item{spin("t1", "Nesting… 9s")}}, "", false, "", ""},
@@ -50,10 +62,31 @@ func TestLedgerStatus(t *testing.T) {
 		{"error-note", &session.Snapshot{SessionState: session.StateReady}, "Failed to attach", false, "Failed to attach", "red"},
 		{"ok-note", &session.Snapshot{SessionState: session.StateReady}, "Kept files", true, "Kept files", "muted"},
 	} {
-		_, msg, tone := ledgerStatus(tc.s, tc.note, tc.ok)
+		_, msg, tone, _ := ledgerStatus(tc.s, tc.note, tc.ok, now)
 		if msg != tc.msg || tone != tc.tone {
 			t.Errorf("%s: got (%q, %q), want (%q, %q)", tc.name, msg, tone, tc.msg, tc.tone)
 		}
+	}
+
+	// Fallback elapsed timer schedules a 1 Hz wakeup on the next whole second,
+	// while a LiveStatus row schedules no extra timer.
+	th := theme.Dark()
+	var c Composer
+	var r input.Router
+	var ops op.Ops
+	snap := &session.Snapshot{
+		SessionID: "c1", SessionState: session.StateRunning, Running: true,
+		Turns: []session.TurnSummary{{ID: turn, State: session.TurnRunning, StartedAt: ago(13*time.Second + 300*time.Millisecond)}},
+	}
+	gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(800, 200)), Now: now}
+	c.Layout(gtx, th, Env{Chat: "c1", Snap: snap, Width: 760, Ledger: true})
+	r.Frame(&ops)
+	wake, ok := r.WakeupTime()
+	if !ok {
+		t.Fatal("fallback status did not schedule a wakeup for the next second")
+	}
+	if d := wake.Sub(now); d != 700*time.Millisecond {
+		t.Fatalf("fallback wakeup in %v, want 700ms (next second boundary)", d)
 	}
 }
 

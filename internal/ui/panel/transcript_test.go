@@ -228,10 +228,9 @@ func longTurn(n int) *session.Snapshot {
 }
 
 // TestTranscriptTurn: a work log is one header row, running or done,
-// until the user opens it, with a Working line under it while it runs and
-// a Worked line over it once done. Open, it is a list row per call, so
-// only the calls in view are laid out, and it stays open after the turn
-// ends. A failed call does not open its log.
+// until the user opens it, with a Worked line over it once done. Open, it
+// is a list row per call, so only the calls in view are laid out, and it
+// stays open after the turn ends. A failed call does not open its log.
 func TestTranscriptTurn(t *testing.T) {
 	th := theme.Dark()
 	s := longTurn(2000)
@@ -240,13 +239,13 @@ func TestTranscriptTurn(t *testing.T) {
 	now := time.Now()
 	transcriptFrame(&tr, th, s, &ops, now)
 	transcriptFrame(&tr, th, s, &ops, now)
-	if len(tr.rows) != 3 || tr.rows[1].seg != segHead || !tr.rows[1].running || tr.rows[1].open || tr.rows[2].seg != segTurn {
-		t.Fatalf("running turn: %d rows, want the prompt, one folded header and Working", len(tr.rows))
+	if len(tr.rows) != 2 || tr.rows[1].seg != segHead || !tr.rows[1].running || tr.rows[1].open {
+		t.Fatalf("running turn: %d rows, want the prompt and one folded header", len(tr.rows))
 	}
 	tr.clicks[logID(s, tr.rows[1].b)].Click()
 	transcriptFrame(&tr, th, s, &ops, now)
 	transcriptFrame(&tr, th, s, &ops, now)
-	if len(tr.rows) != 2003 || tr.laid == 0 || tr.laid > 60 {
+	if len(tr.rows) != 2002 || tr.laid == 0 || tr.laid > 60 {
 		t.Fatalf("opened log: %d rows, laid out %d of 2,000 calls", len(tr.rows), tr.laid)
 	}
 	s.Turns[0].State = session.TurnCompleted

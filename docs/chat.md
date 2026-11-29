@@ -349,13 +349,10 @@ Windows lists none.
   you send.
 - Each turn's tool calls fold into one work log, such as "Worked for 48s ·
   4 tools". Click it to open it.
-- While a turn runs in a terminal tab, the line at the top of the composer
-  shows the agent's own spinner row in place of "Working…", such as
 - A finished turn's work rolls up into one line above its reply: "Worked
   2m 14s" with its counts as chips, such as "6 tools", "2 files" and, in
   red, "1 test failed". Click it to show every call under it, and again to
-  fold them. A running turn's line, "Working 12s", sits under its work and
-  counts as it goes.
+  fold them.
 - The Tools setting picks how that line starts. Tools: open, with every
   call. Failed only: folded, with the failed calls left under it. No tools:
   folded. Zen: folded, and the agent's longer reports stay under it. In
@@ -365,14 +362,16 @@ Windows lists none.
   lines added against removed, a row per file with its own counts, and
   Review, which opens the changes panel. Click a file's row to open its
   diff there.
-- While a turn runs in a terminal tab, the line under the composer shows
-  the agent's own spinner row in place of "Working…", such as
-  "Flibbertigibbeting… 11s · ↓ 789 tokens · thinking" for Claude Code,
-  "Working… 5s" for Codex or "Running command… 12s" for Antigravity.
-  Antigravity's thought keeps its own Thinking row, and the line says
-  "Thinking… 12s". That line shows in both chat layouts and lists no key
-  hints. A compaction, which runs no turn, shows in the transcript as
-  "Compacting conversation… 7s · ↓ 122 tokens" until it ends.
+- While a turn runs, the line at the top of the composer shows the agent's
+  live status, such as "Flibbertigibbeting… 11s · ↓ 789 tokens · thinking"
+  for Claude Code, "Working… 5s" for Codex or "Running command… 12s" for
+  Antigravity. When the agent has no spinner row of its own, the line
+  counts elapsed time as "Working… 13s". The transcript does not repeat a
+  separate Working row above it. Antigravity's thought keeps its own
+  Thinking row, and the line says "Thinking… 12s". That line shows in both
+  chat layouts and lists no key hints. A compaction, which runs no turn,
+  shows in the transcript as "Compacting conversation… 7s · ↓ 122 tokens"
+  until it ends.
 - Replies render as markdown: tables, lists, quotes, code blocks and diffs,
   with Copy on each block and Copy reply under the reply.
 - Each tool call has its own row. An edit shows its file, +N −M and the diff
