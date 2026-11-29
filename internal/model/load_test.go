@@ -90,3 +90,98 @@ func TestLoadTrackerCPUPegged(t *testing.T) {
 		t.Fatal("unknown CPU kept CPUPegged")
 	}
 }
+
+func TestMachineLoadLevelsAndDiskUsed(t *testing.T) {
+	if (*MachineLoad)(nil).DiskUsed() != -1 {
+		t.Fatal("nil DiskUsed != -1")
+	}
+	if (&MachineLoad{DiskFree: -1}).DiskUsed() != -1 {
+		t.Fatal("unknown DiskUsed != -1")
+	}
+	for _, tc := range []struct {
+		name      string
+		load      MachineLoad
+		wantCPU   LoadLevel
+		wantMem   LoadLevel
+		wantDisk  LoadLevel
+		wantDUsed int
+	}{
+		{"unknown", MachineLoad{CPU: -1, Mem: -1, DiskFree: -1}, LoadNormal, LoadNormal, LoadNormal, -1},
+		{"below yellow", MachineLoad{CPU: 79, Mem: 79, DiskFree: 21}, LoadNormal, LoadNormal, LoadNormal, 79},
+		{"yellow boundary", MachineLoad{CPU: 80, Mem: 80, DiskFree: 20}, LoadCaution, LoadCaution, LoadCaution, 80},
+		{"cpu 97 not pegged yet stays yellow", MachineLoad{CPU: 97, Mem: 90, DiskFree: 5}, LoadCaution, LoadCaution, LoadCaution, 95},
+		{"critical thresholds", MachineLoad{CPU: 95, Mem: 91, DiskFree: 4, CPUPegged: true}, LoadCritical, LoadCritical, LoadCritical, 96},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := tc.load
+			if got := l.CPULevel(); got != tc.wantCPU {
+				t.Errorf("CPULevel() = %v, want %v", got, tc.wantCPU)
+			}
+			if got := l.MemLevel(); got != tc.wantMem {
+				t.Errorf("MemLevel() = %v, want %v", got, tc.wantMem)
+			}
+			if got := l.DiskLevel(); got != tc.wantDisk {
+				t.Errorf("DiskLevel() = %v, want %v", got, tc.wantDisk)
+			}
+			if got := l.DiskUsed(); got != tc.wantDUsed {
+				t.Errorf("DiskUsed() = %d, want %d", got, tc.wantDUsed)
+			}
+		})
+	}
+}
+
+func TestMachineLoadHasDetail(t *testing.T) {
+	if (*MachineLoad)(nil).HasDetail() {
+		t.Fatal("nil reported HasDetail")
+	}
+	if (&MachineLoad{CPU: 10}).HasDetail() {
+		t.Fatal("nil Detail reported HasDetail")
+	}
+	if (&MachineLoad{Detail: &MachineLoadDetail{}}).HasDetail() {
+		t.Fatal("empty Detail reported HasDetail")
+	}
+	for _, d := range []*MachineLoadDetail{
+		{PerCore: []int{12}},
+		{MemTotalBytes: 1 << 30},
+		{DiskTotalBytes: 1 << 30},
+		{TopUsers: []LoadUser{{Name: "tab", CPUPct: 5}}},
+	} {
+		if !(&MachineLoad{Detail: d}).HasDetail() {
+			t.Errorf("%+v: HasDetail = false, want true", d)
+		}
+	}
+}
+
+func TestLoadRing(t *testing.T) {
+	var r LoadRing
+	if r.Len() != 0 || len(r.Values(nil)) != 0 {
+		t.Fatalf("empty ring: len=%d vals=%v", r.Len(), r.Values(nil))
+	}
+	// Negative values are ignored; values above 100 clamp.
+	r.Push(-1)
+	if r.Len() != 0 {
+		t.Fatalf("negative push grew ring to %d", r.Len())
+	}
+	r.Push(150)
+	if got := r.Values(nil); len(got) != 1 || got[0] != 100 {
+		t.Fatalf("clamped push = %v, want [100]", got)
+	}
+	r.Reset()
+
+	// Fill past LoadHistoryLen (60) and check oldest-first wrap-around.
+	for i := range 75 {
+		r.Push(i)
+	}
+	if r.Len() != LoadHistoryLen {
+		t.Fatalf("Len() = %d, want %d", r.Len(), LoadHistoryLen)
+	}
+	got := r.Values(nil)
+	if len(got) != LoadHistoryLen {
+		t.Fatalf("len(Values) = %d, want %d", len(got), LoadHistoryLen)
+	}
+	for i, v := range got {
+		if want := 15 + i; v != want {
+			t.Fatalf("Values[%d] = %d, want %d", i, v, want)
+		}
+	}
+}

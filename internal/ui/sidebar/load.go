@@ -5,41 +5,96 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"strconv"
 	"strings"
+	"time"
 
+	"gioui.org/f32"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
+const (
+	loadHoverDelay  = 250 * time.Millisecond
+	loadSampleEvery = 5 * time.Second
+)
+
 // machineLoad is one machine's reading to draw in the sidebar footer.
 type machineLoad struct {
 	key   string // "" for local (or single host), else host name
-	name  string // "" in a single-machine footer; "local" or host name with several
+	name  string // "local" or host name
 	title string // warning card heading: "This machine" or host name
+	off   bool   // offline remote host ("not connected")
 	load  *model.MachineLoad
 }
 
-// machineLoads returns the connected machines that reported load data, this
-// machine first. Older daemons and unsupported platforms return nil and are
-// omitted.
+// loadHistory keeps one machine's 60-sample CPU ring and dedup metadata.
+type loadHistory struct {
+	ring    model.LoadRing
+	lastSeq uint64
+	lastCPU int
+	lastAt  time.Time
+	seen    bool
+}
+
+// loadRects holds footer-relative rects collected during loadSection so footer
+// can translate them to sidebar coordinates once the footer height is known.
+type loadRects struct {
+	dismiss map[string]image.Rectangle
+	rows    map[string]image.Rectangle
+	strip   image.Rectangle
+}
+
+// loadMode returns the normalized [sidebar] machine_load setting ("always",
+// "warn" or "off"), treating empty as "always".
+func (s *Sidebar) loadMode() string {
+	switch s.MachineLoad {
+	case config.MachineLoadWarn, config.MachineLoadOff:
+		return s.MachineLoad
+	}
+	return config.MachineLoadAlways
+}
+
+// machineLoads returns the machines for the Traces strip, this machine first.
+// Connected older daemons (< Level 107) and unsupported OSes send nil Load and
+// are omitted; offline remote hosts appear as "not connected" once at least one
+// machine has reported load data.
 func (s *Sidebar) machineLoads(local *model.MachineLoad) []machineLoad {
 	if len(s.Hosts) >= 2 {
+		anyData := false
+		for _, hi := range s.Hosts {
+			if hi.Up && hi.Load.HasData() {
+				anyData = true
+				break
+			}
+			if h := s.loadHist[hi.Name]; h != nil && h.seen {
+				anyData = true
+				break
+			}
+		}
+		if !anyData {
+			return nil
+		}
 		var out []machineLoad
 		for _, hi := range s.Hosts {
-			if !hi.Up || !hi.Load.HasData() {
+			title := cmp.Or(hi.Name, "This machine")
+			if !hi.Up {
+				out = append(out, machineLoad{key: hi.Name, name: hostName(hi.Name), title: title, off: true})
 				continue
 			}
-			title := hi.Name
-			if title == "" {
-				title = "This machine"
+			if !hi.Load.HasData() {
+				continue
 			}
 			out = append(out, machineLoad{key: hi.Name, name: hostName(hi.Name), title: title, load: hi.Load})
 		}
@@ -52,7 +107,239 @@ func (s *Sidebar) machineLoads(local *model.MachineLoad) []machineLoad {
 	if !load.HasData() {
 		return nil
 	}
-	return []machineLoad{{key: s.Host, title: cmp.Or(s.Host, "This machine"), load: load}}
+	return []machineLoad{{key: s.Host, name: hostName(s.Host), title: cmp.Or(s.Host, "This machine"), load: load}}
+}
+
+// recordLoadHistory updates each machine's 60-sample CPU ring buffer. It runs
+// even while "warn" hides the strip so the trace is already filled if a machine
+// becomes overloaded.
+func (s *Sidebar) recordLoadHistory(loads []machineLoad, now time.Time) {
+	if s.loadHist == nil {
+		s.loadHist = map[string]*loadHistory{}
+	}
+	for _, m := range loads {
+		h := s.loadHist[m.key]
+		if m.off {
+			if h != nil {
+				h.ring.Reset()
+				h.lastSeq = 0
+			}
+			continue
+		}
+		if m.load == nil || m.load.CPU < 0 {
+			continue
+		}
+		if h == nil {
+			h = &loadHistory{lastCPU: -1}
+			s.loadHist[m.key] = h
+		}
+		h.seen = true
+		push := false
+		switch {
+		case h.ring.Len() == 0:
+			push = true
+		case m.load.Seq != 0:
+			push = m.load.Seq != h.lastSeq
+		default:
+			push = m.load.CPU != h.lastCPU || (!now.IsZero() && !h.lastAt.IsZero() && now.Sub(h.lastAt) >= loadSampleEvery)
+		}
+		if push {
+			h.ring.Push(m.load.CPU)
+			h.lastSeq = m.load.Seq
+			h.lastCPU = m.load.CPU
+			h.lastAt = now
+		}
+	}
+}
+
+// loadHistoryValues returns key's stored CPU readings, oldest first.
+func (s *Sidebar) loadHistoryValues(key string) []int {
+	h := s.loadHist[key]
+	if h == nil {
+		return nil
+	}
+	return h.ring.Values(nil)
+}
+
+// seedLoadHistory fills key's 60-sample ring for tests.
+func (s *Sidebar) seedLoadHistory(key string, cpus []int, seq uint64, at time.Time) {
+	if s.loadHist == nil {
+		s.loadHist = map[string]*loadHistory{}
+	}
+	h := &loadHistory{lastSeq: seq, lastCPU: -1, lastAt: at, seen: true}
+	for _, c := range cpus {
+		h.ring.Push(c)
+		h.lastCPU = c
+	}
+	s.loadHist[key] = h
+}
+
+func (s *Sidebar) loadDismissButton(key string) *widget.Clickable {
+	if s.loadDismissBtn == nil {
+		s.loadDismissBtn = map[string]*widget.Clickable{}
+	}
+	c := s.loadDismissBtn[key]
+	if c == nil {
+		c = new(widget.Clickable)
+		s.loadDismissBtn[key] = c
+	}
+	return c
+}
+
+func (s *Sidebar) loadRowButton(key string) *widget.Clickable {
+	if s.loadRowBtn == nil {
+		s.loadRowBtn = map[string]*widget.Clickable{}
+	}
+	c := s.loadRowBtn[key]
+	if c == nil {
+		c = new(widget.Clickable)
+		s.loadRowBtn[key] = c
+	}
+	return c
+}
+
+// loadDismissRect returns the last drawn sidebar-relative rect of key's
+// warning dismiss button, for tests.
+func (s *Sidebar) loadDismissRect(key string) (image.Rectangle, bool) {
+	r, ok := s.loadDismissPos[key]
+	return r, ok
+}
+
+// loadRowRect returns the last drawn sidebar-relative rect of key's machine
+// row, for tests.
+func (s *Sidebar) loadRowRect(key string) (image.Rectangle, bool) {
+	r, ok := s.loadRowPos[key]
+	return r, ok
+}
+
+func (s *Sidebar) setLoadRects(r loadRects, shift image.Point) {
+	if len(r.dismiss) > 0 {
+		s.loadDismissPos = make(map[string]image.Rectangle, len(r.dismiss))
+		for k, rect := range r.dismiss {
+			s.loadDismissPos[k] = rect.Add(shift)
+		}
+	} else {
+		s.loadDismissPos = nil
+	}
+	if len(r.rows) > 0 {
+		s.loadRowPos = make(map[string]image.Rectangle, len(r.rows))
+		for k, rect := range r.rows {
+			s.loadRowPos[k] = rect.Add(shift)
+		}
+	} else {
+		s.loadRowPos = nil
+	}
+	if !r.strip.Empty() {
+		s.loadStripPos = r.strip.Add(shift)
+	} else {
+		s.loadStripPos = image.Rectangle{}
+	}
+}
+
+// loadRowToken prefixes a machine key so local ("") is non-empty in hoverState
+// and loadFocusKey, where "" means none.
+func loadRowToken(key string) string { return "m:" + key }
+
+// updateLoadInput handles right-clicks on the Traces strip, "Hide machine load"
+// menu clicks, and clicks on machine rows to toggle focus.
+func (s *Sidebar) updateLoadInput(gtx layout.Context, press func(event.Tag) (right, middle bool)) {
+	if right, _ := press(&s.loadCtxTag); right {
+		open := !s.loadMenuOpen
+		s.closeMenus()
+		s.loadHover.dismiss()
+		s.loadFocusKey = ""
+		s.loadMenuOpen = open
+	}
+	if s.loadMenuOpen {
+		for s.loadHideBtn.Clicked(gtx) {
+			s.loadMenuOpen = false
+			s.loadHover.dismiss()
+			s.loadFocusKey = ""
+			s.events = append(s.events, SetMachineLoad{Mode: config.MachineLoadOff})
+		}
+	}
+	for k, c := range s.loadRowBtn {
+		for c.Clicked(gtx) {
+			hasDetail := false
+			for _, m := range s.loadLast {
+				if m.key == k && !m.off && m.load.HasDetail() {
+					hasDetail = true
+					break
+				}
+			}
+			tok := loadRowToken(k)
+			if !hasDetail || s.loadFocusKey == tok {
+				s.loadFocusKey = ""
+				s.loadWasFocused = false
+			} else {
+				s.loadFocusKey = tok
+				s.loadWasFocused = false
+				gtx.Execute(key.FocusCmd{Tag: c})
+			}
+		}
+	}
+}
+
+// loadHoverFrame tracks hover and keyboard focus on machine load rows.
+func (s *Sidebar) loadHoverFrame(gtx layout.Context) {
+	if s.ExpandAll || s.Touch || s.loadMode() == config.MachineLoadOff {
+		s.loadHover.dismiss()
+		s.loadFocusKey, s.loadWasFocused = "", false
+		return
+	}
+	if s.drag.kind != 0 || s.menuOpen() || s.Editing() || len(s.events) > 0 {
+		s.loadHover.dismiss()
+		s.loadFocusKey, s.loadWasFocused = "", false
+		return
+	}
+	s.loadHover.delay = loadHoverDelay
+	over := ""
+	focused := ""
+	for _, m := range s.loadLast {
+		if m.off || !m.load.HasDetail() {
+			continue
+		}
+		c := s.loadRowBtn[m.key]
+		if c == nil {
+			continue
+		}
+		tok := loadRowToken(m.key)
+		if gtx.Focused(c) {
+			focused = tok
+		}
+		if c.Hovered() {
+			over = tok
+		}
+	}
+	if focused != "" {
+		s.loadFocusKey, s.loadWasFocused = focused, true
+	} else if s.loadWasFocused {
+		s.loadFocusKey, s.loadWasFocused = "", false
+	} else if s.loadFocusKey != "" {
+		// Keep pending click focus until Gio delivers it, while the machine still has detail.
+		keep := false
+		for _, m := range s.loadLast {
+			if loadRowToken(m.key) == s.loadFocusKey && !m.off && m.load.HasDetail() {
+				keep = true
+				break
+			}
+		}
+		if !keep {
+			s.loadFocusKey = ""
+		}
+	}
+	if wake := s.loadHover.step(gtx.Now, over); !wake.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: wake})
+	}
+}
+
+// loadCardActive returns the machine key whose hover card should show now.
+func (s *Sidebar) loadCardActive() (string, bool) {
+	tok := s.loadFocusKey
+	if tok == "" {
+		tok = s.loadHover.shown
+	}
+	return strings.CutPrefix(tok, "m:")
 }
 
 // loadAlertText formats the active, undismissed overload conditions in l.
@@ -88,36 +375,61 @@ func loadAlertAccent(th *theme.Theme, l *model.MachineLoad, shown model.LoadAler
 	return th.Yellow
 }
 
-func (s *Sidebar) loadDismissButton(key string) *widget.Clickable {
-	if s.loadDismissBtn == nil {
-		s.loadDismissBtn = map[string]*widget.Clickable{}
-	}
-	c := s.loadDismissBtn[key]
-	if c == nil {
-		c = new(widget.Clickable)
-		s.loadDismissBtn[key] = c
-	}
-	return c
+// loadNeutralColor is the neutral bar and sparkline color below 80%.
+func loadNeutralColor(th *theme.Theme) color.NRGBA {
+	return theme.Mix(th.Sidebar, th.Muted, 0.88)
 }
 
-// loadDismissRect returns the last drawn sidebar-relative rect of key's
-// warning dismiss button, for tests.
-func (s *Sidebar) loadDismissRect(key string) (image.Rectangle, bool) {
-	r, ok := s.loadDismissPos[key]
-	return r, ok
+// loadLevelColor maps a LoadLevel to its bar/stroke color.
+func loadLevelColor(th *theme.Theme, lvl model.LoadLevel) color.NRGBA {
+	switch lvl {
+	case model.LoadCritical:
+		return th.Red
+	case model.LoadCaution:
+		return th.Yellow
+	}
+	return loadNeutralColor(th)
 }
 
-// loadSection draws any undismissed overload warning cards and the quiet per-
-// machine load rows at y0 inside the footer, returning the vertical space used
-// (0 when no machine reports load) and each dismiss button's footer-relative
-// rect. When the sidebar is short, cards and rows cap to a third of its height
-// so the tab tree and footer buttons stay reachable.
-func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.MachineLoad, w, px, y0 int) (int, map[string]image.Rectangle) {
+// loadSection draws any undismissed overload warning cards and the Traces strip
+// at y0 inside the footer, returning the vertical space used (0 when hidden or
+// unknown) and footer-relative rects for dismiss buttons, machine rows and the
+// strip itself.
+func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.MachineLoad, w, px, y0 int) (int, loadRects) {
+	mode := s.loadMode()
+	if mode == config.MachineLoadOff {
+		s.loadShown = nil
+		s.loadLast = nil
+		s.loadMenuOpen = false
+		s.loadHover.dismiss()
+		s.loadFocusKey = ""
+		return 0, loadRects{}
+	}
 	loads := s.machineLoads(local)
 	if len(loads) == 0 {
 		s.loadShown = nil
-		return 0, nil
+		s.loadLast = nil
+		return 0, loadRects{}
 	}
+	s.recordLoadHistory(loads, gtx.Now)
+
+	anyOverloaded := false
+	for _, m := range loads {
+		if !m.off && m.load.Alerts() != 0 {
+			anyOverloaded = true
+			break
+		}
+	}
+	if mode == config.MachineLoadWarn && !anyOverloaded {
+		s.loadShown = nil
+		s.loadLast = nil
+		s.loadMenuOpen = false
+		s.loadHover.dismiss()
+		s.loadFocusKey = ""
+		return 0, loadRects{}
+	}
+	s.loadLast = loads
+
 	if s.loadDismissed == nil {
 		s.loadDismissed = map[string]model.LoadAlert{}
 	}
@@ -125,8 +437,11 @@ func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.
 	shown := make([]model.LoadAlert, len(loads))
 	warnTotal := 0
 	for i, m := range loads {
+		if m.off {
+			delete(s.loadDismissed, m.key)
+			continue
+		}
 		active := m.load.Alerts()
-		// Clear any dismissed condition that dropped back under threshold.
 		if d := s.loadDismissed[m.key] & active; d == 0 {
 			delete(s.loadDismissed, m.key)
 		} else {
@@ -134,8 +449,6 @@ func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.
 		}
 		if btn := s.loadDismissBtn[m.key]; btn != nil {
 			for btn.Clicked(gtx) {
-				// Dismiss only what the user saw on the card; a newly tripped
-				// condition that arrived before the click still shows.
 				seen := s.loadShown[m.key]
 				if seen == 0 {
 					seen = active
@@ -156,20 +469,22 @@ func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.
 	}
 
 	y := 0
-	rowH := gtx.Dp(18)
-	rowX := px + gtx.Dp(8)
+	headH := gtx.Dp(12)
+	headGap := gtx.Dp(2)
+	rowH := gtx.Dp(24)
+	rowX := px + gtx.Dp(4)
 	rowW := max(0, w-2*rowX)
 	botGap := gtx.Dp(4)
 	maxH := 0
 	if s.height > 0 {
-		maxH = max(gtx.Dp(96), s.height/3)
+		maxH = max(gtx.Dp(110), s.height/3)
 	}
 
-	var dismissRects map[string]image.Rectangle
+	var rects loadRects
 	nextShown := map[string]model.LoadAlert{}
 	cardGap := gtx.Dp(6)
 	cardW := max(0, w-2*px)
-	cardBudget := maxH - rowH - botGap
+	cardBudget := maxH - headH - headGap - rowH - botGap
 	warnDrawn := 0
 	for i, m := range loads {
 		if shown[i] == 0 {
@@ -183,59 +498,403 @@ func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.
 		call := cm.Stop()
 		overflowH := 0
 		if rem > 0 {
-			overflowH = rowH
+			overflowH = gtx.Dp(18)
 		}
 		if maxH > 0 && warnDrawn > 0 && y+ch+cardGap+overflowH > cardBudget {
 			left := warnTotal - warnDrawn
+			oh := gtx.Dp(18)
 			off := op.Offset(image.Pt(rowX, y0+y)).Push(gtx.Ops)
 			og := gtx
-			og.Constraints = layout.Exact(image.Pt(rowW, rowH))
-			hrow(og, rowH, 0, item{w: func(gtx layout.Context) layout.Dimensions {
+			og.Constraints = layout.Exact(image.Pt(rowW, oh))
+			hrow(og, oh, 0, item{w: func(gtx layout.Context) layout.Dimensions {
 				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Muted, fmt.Sprintf("+%d more %s", left, plural(left, "warning", "warnings")))
 			}})
 			off.Pop()
-			y += rowH + gtx.Dp(2)
+			y += oh + gtx.Dp(2)
 			break
 		}
 		off := op.Offset(image.Pt(px, y0+y)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
 		off.Pop()
-		if dismissRects == nil {
-			dismissRects = map[string]image.Rectangle{}
+		if rects.dismiss == nil {
+			rects.dismiss = map[string]image.Rectangle{}
 		}
-		dismissRects[m.key] = btnRect.Add(image.Pt(px, y0+y))
+		rects.dismiss[m.key] = btnRect.Add(image.Pt(px, y0+y))
 		nextShown[m.key] = shown[i]
 		y += ch + cardGap
 		warnDrawn++
 	}
 	s.loadShown = nextShown
 
+	stripTop := y
+	rowPad := gtx.Dp(4)
+	stripX := px
+	stripW := max(0, w-2*px)
+	cols := loadColumns(gtx, max(0, stripW-2*rowPad))
+
+	// Record the strip so we can wrap its exact bounding rect in the right-click tag.
+	sm := op.Record(gtx.Ops)
+	sy := 0
+	// Quiet header row naming the columns once.
+	ho := op.Offset(image.Pt(rowPad, sy)).Push(gtx.Ops)
+	s.loadHeaderRow(gtx, th, cols, headH)
+	ho.Pop()
+	sy += headH + headGap
+
 	for i, m := range loads {
 		rem := len(loads) - i - 1
-		if maxH > 0 && rem > 0 && y+2*rowH+botGap > maxH {
+		if maxH > 0 && rem > 0 && stripTop+sy+2*rowH+botGap > maxH {
 			left := len(loads) - i
-			off := op.Offset(image.Pt(rowX, y0+y)).Push(gtx.Ops)
+			oh := gtx.Dp(18)
+			off := op.Offset(image.Pt(rowPad, sy)).Push(gtx.Ops)
 			og := gtx
-			og.Constraints = layout.Exact(image.Pt(rowW, rowH))
-			hrow(og, rowH, 0, item{w: func(gtx layout.Context) layout.Dimensions {
+			og.Constraints = layout.Exact(image.Pt(max(0, stripW-2*rowPad), oh))
+			hrow(og, oh, 0, item{w: func(gtx layout.Context) layout.Dimensions {
 				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.TextQuiet, fmt.Sprintf("+%d more %s", left, plural(left, "machine", "machines")))
 			}})
 			off.Pop()
-			y += rowH
+			sy += oh
 			break
 		}
-		if maxH > 0 && y+rowH+botGap > maxH {
+		if maxH > 0 && stripTop+sy+rowH+botGap > maxH {
 			break
 		}
-		off := op.Offset(image.Pt(rowX, y0+y)).Push(gtx.Ops)
+		off := op.Offset(image.Pt(0, sy)).Push(gtx.Ops)
 		rg := gtx
-		rg.Constraints = layout.Exact(image.Pt(rowW, rowH))
-		s.loadRow(rg, th, m)
+		rg.Constraints = layout.Exact(image.Pt(stripW, rowH))
+		s.loadTraceRow(rg, th, cols, rowPad, m)
 		off.Pop()
-		y += rowH
+		if rects.rows == nil {
+			rects.rows = map[string]image.Rectangle{}
+		}
+		rects.rows[m.key] = image.Rect(stripX, y0+stripTop+sy, stripX+stripW, y0+stripTop+sy+rowH)
+		sy += rowH
 	}
-	y += botGap
-	return y, dismissRects
+	stripCall := sm.Stop()
+
+	stripRect := image.Rect(stripX, y0+stripTop, stripX+stripW, y0+stripTop+sy)
+	rects.strip = stripRect
+	so := op.Offset(stripRect.Min).Push(gtx.Ops)
+	area := clip.Rect{Max: stripRect.Size()}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &s.loadCtxTag)
+	stripCall.Add(gtx.Ops)
+	area.Pop()
+	so.Pop()
+
+	y = stripTop + sy + botGap
+	return y, rects
+}
+
+// loadCols holds pixel column offsets and widths for the Traces strip.
+type loadCols struct {
+	nameW, cpuX, cpuW, memX, memW, diskX, diskW, gap int
+}
+
+func loadColumns(gtx layout.Context, w int) loadCols {
+	gap := gtx.Dp(6)
+	nameW := gtx.Dp(38)
+	memW := gtx.Dp(50)
+	diskW := gtx.Dp(52)
+	cpuW := max(gtx.Dp(36), w-nameW-memW-diskW-3*gap)
+	cpuX := nameW + gap
+	memX := cpuX + cpuW + gap
+	diskX := memX + memW + gap
+	return loadCols{nameW: nameW, cpuX: cpuX, cpuW: cpuW, memX: memX, memW: memW, diskX: diskX, diskW: diskW, gap: gap}
+}
+
+// loadHeaderRow draws the quiet column names above the machine rows.
+func (s *Sidebar) loadHeaderRow(gtx layout.Context, th *theme.Theme, c loadCols, h int) {
+	f := medium(th.MonoFont)
+	sz := th.Sp(9)
+	col := th.TextQuiet
+	draw := func(x, w int, txt string) {
+		if w <= 0 {
+			return
+		}
+		o := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Exact(image.Pt(w, h))
+		hrow(g, h, 0, item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
+			return label(gtx, th, f, sz, col, txt)
+		}})
+		o.Pop()
+	}
+	draw(c.cpuX, c.cpuW, "cpu, 5 min")
+	draw(c.memX, c.memW, "mem")
+	draw(c.diskX, c.diskW, "disk used")
+}
+
+// loadTraceRow draws one machine row: host-tinted name, 5-minute CPU trace and
+// value, and short memory and disk used bars. Offline machines show
+// "not connected".
+func (s *Sidebar) loadTraceRow(gtx layout.Context, th *theme.Theme, c loadCols, padX int, m machineLoad) {
+	w, h := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
+	innerW := max(0, w-2*padX)
+	size := image.Pt(w, h)
+	rad := gtx.Dp(4)
+
+	btn := s.loadRowButton(m.key)
+	hasCard := !m.off && m.load.HasDetail()
+	hovered := btn.Hovered()
+	focused := hasCard && (gtx.Focused(btn) || s.loadFocusKey == loadRowToken(m.key))
+	rowBg := th.Sidebar
+	if hovered || focused {
+		rowBg = theme.Mix(th.Sidebar, th.Fg, 0.05)
+	}
+
+	content := func(gtx layout.Context) layout.Dimensions {
+		if rowBg != th.Sidebar {
+			paint.FillShape(gtx.Ops, rowBg, clip.UniformRRect(image.Rectangle{Max: size}, rad).Op(gtx.Ops))
+		}
+		if focused {
+			kit.Border(gtx, image.Rectangle{Max: size}, rad, max(gtx.Dp(1), 1), theme.Mix(rowBg, th.Primary, 0.65))
+		}
+
+		// Column 1: machine name in its host tint.
+		nameCol := th.Muted
+		nameFont := medium(th.UIFont)
+		switch {
+		case m.off:
+			nameCol = th.TextQuiet
+			nameFont = th.UIFont
+		case m.key != "":
+			nameCol = th.Readable(HostColor(th, s.Hosts, m.key), rowBg)
+		}
+		in := op.Offset(image.Pt(padX, 0)).Push(gtx.Ops)
+		defer in.Pop()
+
+		no := op.Offset(image.Pt(0, 0)).Push(gtx.Ops)
+		ng := gtx
+		ng.Constraints = layout.Exact(image.Pt(c.nameW, h))
+		hrow(ng, h, 0, item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
+			return label(gtx, th, nameFont, th.Sp(theme.Caption), nameCol, m.name)
+		}})
+		no.Pop()
+
+		if m.off {
+			oo := op.Offset(image.Pt(c.cpuX, 0)).Push(gtx.Ops)
+			og := gtx
+			og.Constraints = layout.Exact(image.Pt(max(0, innerW-c.cpuX), h))
+			hrow(og, h, 0, item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
+				return label(gtx, th, th.UIFont, th.Sp(10.5), th.TextQuiet, "not connected")
+			}})
+			oo.Pop()
+			return layout.Dimensions{Size: size}
+		}
+
+		// Column 2: 5-minute CPU trace + current value.
+		l := m.load
+		cpuValW := gtx.Dp(26)
+		sparkGap := gtx.Dp(4)
+		sparkW := max(0, c.cpuW-cpuValW-sparkGap)
+		sparkH := gtx.Dp(18)
+		cpuLvl := l.CPULevel()
+		if sparkW > 0 {
+			pts := s.loadHistoryValues(m.key)
+			if len(pts) == 0 && l.CPU >= 0 {
+				pts = []int{l.CPU}
+			}
+			so := op.Offset(image.Pt(c.cpuX, (h-sparkH)/2)).Push(gtx.Ops)
+			drawLoadSpark(gtx, th, pts, cpuLvl, sparkW, sparkH, rowBg)
+			so.Pop()
+		}
+		cpuTxt := "-"
+		if l.CPU >= 0 {
+			cpuTxt = strconv.Itoa(l.CPU) + "%"
+		}
+		cpuTxtCol := th.Fg
+		if cpuLvl != model.LoadNormal {
+			cpuTxtCol = th.Readable(loadLevelColor(th, cpuLvl), rowBg)
+		}
+		vo := op.Offset(image.Pt(c.cpuX+c.cpuW-cpuValW, 0)).Push(gtx.Ops)
+		vg := gtx
+		vg.Constraints = layout.Exact(image.Pt(cpuValW, h))
+		hrow(vg, h, 0, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
+			return label(gtx, th, medium(th.MonoFont), th.Sp(10), cpuTxtCol, cpuTxt)
+		}})
+		vo.Pop()
+
+		// Column 3: memory bar + percent.
+		drawLoadMiniBar(gtx, th, c.memX, c.memW, h, l.Mem, l.MemLevel(), rowBg)
+		// Column 4: disk used bar + percent.
+		drawLoadMiniBar(gtx, th, c.diskX, c.diskW, h, l.DiskUsed(), l.DiskLevel(), rowBg)
+
+		return layout.Dimensions{Size: size}
+	}
+
+	if m.off {
+		content(gtx)
+		return
+	}
+	clickable(gtx, btn, content)
+}
+
+// drawLoadMiniBar draws one short rounded horizontal bar beside its right-
+// aligned percent value.
+func drawLoadMiniBar(gtx layout.Context, th *theme.Theme, x, w, h, pct int, lvl model.LoadLevel, rowBg color.NRGBA) {
+	if w <= 0 {
+		return
+	}
+	valW := gtx.Dp(25)
+	barGap := gtx.Dp(3)
+	barW := max(0, w-valW-barGap)
+	barH := max(gtx.Dp(4), 2)
+	rad := barH / 2
+	col := loadLevelColor(th, lvl)
+
+	if barW > 0 {
+		by := (h - barH) / 2
+		track := image.Rect(x, by, x+barW, by+barH)
+		paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(track, rad).Op(gtx.Ops))
+		if pct > 0 {
+			fw := min(barW, max(barH/2, int(math.Round(float64(barW)*float64(min(100, pct))/100))))
+			fill := image.Rect(x, by, x+fw, by+barH)
+			paint.FillShape(gtx.Ops, col, clip.UniformRRect(fill, min(rad, fw/2)).Op(gtx.Ops))
+		}
+	}
+
+	txt := "-"
+	if pct >= 0 {
+		txt = strconv.Itoa(pct) + "%"
+	}
+	txtCol := th.Muted
+	if lvl != model.LoadNormal {
+		txtCol = th.Readable(col, rowBg)
+	}
+	vo := op.Offset(image.Pt(x+w-valW, 0)).Push(gtx.Ops)
+	vg := gtx
+	vg.Constraints = layout.Exact(image.Pt(valW, h))
+	hrow(vg, h, 0, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
+		return label(gtx, th, medium(th.MonoFont), th.Sp(9.5), txtCol, txt)
+	}})
+	vo.Pop()
+}
+
+// Adapted from sector: view/draw.go
+
+// drawLoadSpark draws the 5-minute CPU trace in a w by h box: a dashed 95%
+// warning rule, tinted area fill, crisp stroke and current-value dot.
+func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.LoadLevel, w, h int, rowBg color.NRGBA) {
+	if w <= 2 || h <= 2 {
+		return
+	}
+	col := loadLevelColor(th, lvl)
+	padY := float32(max(gtx.Dp(2), 2))
+	plotH := float32(h) - 2*padY
+	yOf := func(v int) float32 {
+		c := float32(max(0, min(100, v))) / 100
+		return padY + (1-c)*plotH
+	}
+	botY := float32(h) - padY/2
+
+	// Dashed warning line at LoadCPUWarn (95%).
+	limY := int(math.Round(float64(yOf(model.LoadCPUWarn))))
+	dashCol := theme.Mix(rowBg, th.Muted, 0.25)
+	dashOn, dashOff := max(gtx.Dp(2), 2), max(gtx.Dp(2), 2)
+	for dx := 0; dx < w; dx += dashOn + dashOff {
+		paint.FillShape(gtx.Ops, dashCol, clip.Rect{Min: image.Pt(dx, limY), Max: image.Pt(min(w, dx+dashOn), limY+1)}.Op())
+	}
+
+	n := len(pts)
+	if n == 0 {
+		return
+	}
+	dotR := float32(gtx.Dp(2)) * 0.85
+	maxX := float32(w) - dotR
+	fpts := make([]f32.Point, n)
+	if n == 1 {
+		fpts[0] = f32.Pt(maxX, yOf(pts[0]))
+		// Short flat lead-in so a single reading still reads as a trace.
+		leadX := max(float32(0), maxX-float32(gtx.Dp(5)))
+		lead := []f32.Point{f32.Pt(leadX, fpts[0].Y), fpts[0]}
+		strokeLoadPolyline(gtx, lead, float32(gtx.Dp(1))*1.25, col)
+		drawLoadDot(gtx, fpts[0], dotR, col)
+		return
+	}
+	span := float32(model.LoadHistoryLen - 1)
+	offset := float32(model.LoadHistoryLen - n)
+	for i, v := range pts {
+		x := (offset + float32(i)) * maxX / span
+		fpts[i] = f32.Pt(x, yOf(v))
+	}
+	// Tinted area fill under the trace, flattened against rowBg so Gio's linear
+	// alpha blending does not overshoot.
+	fillLoadArea(gtx, fpts, botY, theme.Mix(rowBg, col, 0.14))
+	strokeLoadPolyline(gtx, fpts, float32(gtx.Dp(1))*1.25, col)
+	drawLoadDot(gtx, fpts[n-1], dotR, col)
+}
+
+func fillLoadArea(gtx layout.Context, pts []f32.Point, baseY float32, c color.NRGBA) {
+	if len(pts) < 2 {
+		return
+	}
+	var p clip.Path
+	p.Begin(gtx.Ops)
+	p.MoveTo(pts[0])
+	for _, q := range pts[1:] {
+		p.LineTo(q)
+	}
+	p.LineTo(f32.Pt(pts[len(pts)-1].X, baseY))
+	p.LineTo(f32.Pt(pts[0].X, baseY))
+	p.Close()
+	paint.FillShape(gtx.Ops, c, clip.Outline{Path: p.End()}.Op())
+}
+
+func strokeLoadPolyline(gtx layout.Context, pts []f32.Point, width float32, c color.NRGBA) {
+	if len(pts) < 2 {
+		return
+	}
+	if width < 1 {
+		width = 1
+	}
+	var p clip.Path
+	p.Begin(gtx.Ops)
+	p.MoveTo(pts[0])
+	for _, q := range pts[1:] {
+		p.LineTo(q)
+	}
+	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: p.End(), Width: width}.Op())
+}
+
+func drawLoadDot(gtx layout.Context, center f32.Point, r float32, c color.NRGBA) {
+	if r < 1 {
+		r = 1
+	}
+	box := image.Rect(
+		int(math.Round(float64(center.X-r))),
+		int(math.Round(float64(center.Y-r))),
+		int(math.Round(float64(center.X+r))),
+		int(math.Round(float64(center.Y+r))),
+	)
+	if box.Dx() < 2 {
+		box.Max.X = box.Min.X + 2
+	}
+	if box.Dy() < 2 {
+		box.Max.Y = box.Min.Y + 2
+	}
+	paint.FillShape(gtx.Ops, c, clip.Ellipse(box).Op(gtx.Ops))
+}
+
+// drawLoadMenu draws the right-click context menu ("Hide machine load") above
+// the Traces strip when open.
+func (s *Sidebar) drawLoadMenu(gtx layout.Context, th *theme.Theme) {
+	if !s.loadMenuOpen || s.loadStripPos.Empty() {
+		return
+	}
+	m := op.Record(gtx.Ops)
+	s.catcher(gtx)
+	pad, rowH := gtx.Dp(4), gtx.Dp(32)
+	w := gtx.Dp(188)
+	size := image.Pt(w, 2*pad+rowH)
+	at := kit.Place(s.loadStripPos, size, s.bounds(), kit.Above, gtx.Dp(6), gtx.Dp(8))
+	o := op.Offset(at).Push(gtx.Ops)
+	pop := s.popIn(gtx, s.menuAt, size)
+	floatingSurface(gtx, th, size)
+	s.blockClicks(gtx, size)
+	s.menuRow(gtx, th, &s.loadHideBtn, image.Pt(pad, pad), image.Pt(w-2*pad, rowH), icEyeOff, th.Muted, "Hide machine load", th.Fg, "", false)
+	pop()
+	o.Pop()
+	op.Defer(gtx.Ops, m.Stop())
 }
 
 // loadWarningCard draws one machine's overload warning card and returns its
@@ -308,74 +967,4 @@ func (s *Sidebar) loadWarningCard(gtx layout.Context, th *theme.Theme, m machine
 	do.Pop()
 
 	return cardH, image.Rect(bx, by, bx+btnS, by+btnS)
-}
-
-// loadRow draws one quiet footer line of CPU, memory and free disk for m.
-func (s *Sidebar) loadRow(gtx layout.Context, th *theme.Theme, m machineLoad) {
-	h := gtx.Constraints.Max.Y
-	l := m.load
-	valCol := func(hot, critical bool) (color.NRGBA, bool) {
-		switch {
-		case critical:
-			return th.Readable(th.Red, th.Sidebar), true
-		case hot:
-			return th.Readable(th.Yellow, th.Sidebar), true
-		}
-		return th.Muted, false
-	}
-	metric := func(name, val, suffix string, hot, critical bool) layout.Widget {
-		c, bold := valCol(hot, critical)
-		vf := th.MonoFont
-		if bold {
-			vf = semibold(vf)
-		}
-		return func(gtx layout.Context) layout.Dimensions {
-			items := []item{
-				{w: func(gtx layout.Context) layout.Dimensions {
-					return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.TextQuiet, name)
-				}},
-				{w: func(gtx layout.Context) layout.Dimensions {
-					return label(gtx, th, vf, th.Sp(theme.Caption), c, val)
-				}},
-			}
-			if suffix != "" {
-				sc := th.TextQuiet
-				if hot || critical {
-					sc = c
-				}
-				items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
-					return label(gtx, th, th.UIFont, th.Sp(theme.Caption), sc, suffix)
-				}})
-			}
-			return hrowFit(gtx, h, gtx.Dp(3), items...)
-		}
-	}
-
-	var metrics []item
-	if l.CPU >= 0 {
-		metrics = append(metrics, item{w: metric("CPU", strconv.Itoa(l.CPU)+"%", "", l.CPUPegged, false)})
-	}
-	if l.Mem >= 0 {
-		metrics = append(metrics, item{w: metric("Mem", strconv.Itoa(l.Mem)+"%", "", l.Mem > model.LoadMemWarn, l.Mem >= 95)})
-	}
-	if l.DiskFree >= 0 {
-		metrics = append(metrics, item{w: metric("Disk", strconv.Itoa(l.DiskFree)+"%", "free", l.DiskFree < model.LoadDiskFreeWarn, l.DiskFree < model.LoadDiskFreeWarn)})
-	}
-	if m.name == "" {
-		hrow(gtx, h, gtx.Dp(10), metrics...)
-		return
-	}
-	nameC := th.Muted
-	if m.key != "" {
-		nameC = th.Readable(HostColor(th, s.Hosts, m.key), th.Sidebar)
-	}
-	items := []item{
-		{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, th, medium(th.UIFont), th.Sp(theme.Caption), nameC, m.name)
-		}},
-		{right: true, w: func(gtx layout.Context) layout.Dimensions {
-			return hrowFit(gtx, h, gtx.Dp(7), metrics...)
-		}},
-	}
-	hrow(gtx, h, gtx.Dp(6), items...)
 }

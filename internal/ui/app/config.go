@@ -194,3 +194,20 @@ func (u *ui) setSidebarView(inbox bool) {
 		log.Printf("sidebar view: %q", err)
 	}
 }
+
+// setMachineLoad keeps [sidebar] machine_load ("always", "warn" or "off") in
+// config.toml and applies it immediately.
+func (u *ui) setMachineLoad(mode string) {
+	u.cfg.Sidebar.MachineLoad = mode
+	u.sidebar.MachineLoad = mode
+	path := cmp.Or(u.cfg.Path, config.Path())
+	var err error
+	if mode == config.MachineLoadAlways {
+		err = config.RemoveKey(path, "sidebar", "machine_load")
+	} else {
+		err = config.SetKey(path, "sidebar", "machine_load", config.Quote(mode))
+	}
+	if err != nil {
+		log.Printf("sidebar machine_load: %q", err)
+	}
+}

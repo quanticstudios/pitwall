@@ -48,6 +48,10 @@ import (
 // TestWireFingerprint checks a layout change against testdata/wire.txt and
 // fails until the right number is bumped.
 //
+// Level 109 added MachineLoad.Seq and MachineLoad.Detail
+// (MachineLoadDetailLevel): per-core CPU, memory/swap/disk byte totals and
+// top CPU users for the sidebar's machine load hover card. Older peers leave
+// Detail nil and show only the strip.
 // Level 108 added SyncRemoteDev, RemoteDevHost and RemoteDevTab
 // (RemoteDevProxyLevel): the local dev proxy routes remote worktree tabs and
 // forwarded host ports over the existing ssh connection.
@@ -280,7 +284,11 @@ import (
 const Version = 18
 
 // Level is the count of additive changes within Version; see Version.
-const Level = 108
+const Level = 109
+
+// MachineLoadDetailLevel is the level that added MachineLoad.Seq and
+// MachineLoad.Detail for the machine load hover card.
+const MachineLoadDetailLevel = 109
 
 // MachineLoadLevel is the level that added State.Load, each machine's CPU,
 // memory and free disk reading.

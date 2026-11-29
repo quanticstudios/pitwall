@@ -146,10 +146,11 @@ its disconnected dialog.
 
 [The monitor](usage.md#the-monitor) of a host's tab, or its Monitor tab, shows that host, sampled
 by its own daemon over the same connection, and dims with "No data since"
-while the host is down. Each connected Linux host also reports its CPU,
-memory and free disk in the sidebar footer, with overload warnings when a
-machine runs short of resources ([Machine load](usage.md#machine-load)). Older
-daemons and offline hosts show nothing there.
+while the host is down. Each connected Linux host also reports a 5-minute CPU trace, memory and disk
+bars, overload warnings and a hover detail card in the sidebar footer
+([Machine load](usage.md#machine-load)). Offline hosts show `not connected`,
+older daemons without detail show the strip without the card, and pre-load
+daemons show nothing there.
 
 Every action goes to the daemon that owns the tab, pane or session it
 names. A new session or tab opens on the host of the session the window

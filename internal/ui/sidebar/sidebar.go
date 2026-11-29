@@ -126,6 +126,10 @@ type Sidebar struct {
 	HideSessions bool
 	// SessionPreview opens a session's tab list when its host row is hovered.
 	SessionPreview bool
+	// MachineLoad controls the footer's machine load strip and warning cards:
+	// "" or "always" always shows them, "warn" shows them only while a machine
+	// is overloaded, and "off" hides all load UI.
+	MachineLoad string
 	// Inbox shows the inbox in place of the tree; WorkingShelf gives
 	// working tabs their own section in it. Shelves is whether the daemon
 	// takes SetInbox, to settle and snooze; pinning works without it.
@@ -291,14 +295,23 @@ type Sidebar struct {
 	Hints layout.Widget
 	cur   cursor // the keyboard cursor, see cursor.go
 
-	// Machine load warnings dismissed by the user, keyed by host name ("" for
-	// this machine). Bits clear once their condition drops below threshold.
-	// loadShown tracks the alert bits drawn on each card in the last frame so a
-	// click dismisses only what the user saw.
+	// Machine load warnings, per-machine 60-sample CPU history, row hover/focus
+	// state and right-click menu.
 	loadDismissed  map[string]model.LoadAlert
 	loadShown      map[string]model.LoadAlert
 	loadDismissBtn map[string]*widget.Clickable
 	loadDismissPos map[string]image.Rectangle
+	loadHist       map[string]*loadHistory
+	loadRowBtn     map[string]*widget.Clickable
+	loadRowPos     map[string]image.Rectangle
+	loadStripPos   image.Rectangle
+	loadLast       []machineLoad
+	loadHover      hoverState
+	loadFocusKey   string
+	loadWasFocused bool
+	loadCtxTag     int
+	loadMenuOpen   bool
+	loadHideBtn    widget.Clickable
 
 	reply replyState // the reply sheet, see reply.go
 
@@ -528,6 +541,8 @@ func (s *Sidebar) Layout(gtx layout.Context, th *theme.Theme, st *model.State, s
 	}
 	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(w-1, 0), Max: size}.Op())
 	s.drawHover(gtx, v, w, h)
+	s.drawLoadCard(gtx, th, all, w, h)
+	s.drawLoadMenu(gtx, th)
 	s.drawSessionPreview(gtx, th, all)
 
 	switch {

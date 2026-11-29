@@ -492,6 +492,7 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 	for s.upgrade.Clicked(gtx) {
 		s.events = append(s.events, RunUpdate{})
 	}
+	s.updateLoadInput(gtx, press)
 	// Refresh hover state for every clickable drawn below.
 	drain := func(c *widget.Clickable) {
 		for {
@@ -545,7 +546,10 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 	for i := range s.snoozeBtn {
 		drain(&s.snoozeBtn[i])
 	}
-	for _, c := range []*widget.Clickable{&s.addProject, &s.detached, &s.settings, &s.newTab, &s.sessions, &s.upgrade, &s.undoBtn, &s.viewBtn, &s.reply.send} {
+	for _, c := range []*widget.Clickable{&s.addProject, &s.detached, &s.settings, &s.newTab, &s.sessions, &s.upgrade, &s.undoBtn, &s.viewBtn, &s.reply.send, &s.loadHideBtn} {
+		drain(c)
+	}
+	for _, c := range s.loadRowBtn {
 		drain(c)
 	}
 }
@@ -553,11 +557,11 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 // snapshot is the sidebar state input can change, to spot that it did.
 func (s *Sidebar) snapshot() [8]string {
 	return [8]string{s.menuWS, s.groupMenu, s.appearance, s.renaming, s.renamingGroup, s.anchor,
-		fmt.Sprint(s.detachedOpen, s.moveOpen, s.killArmed), fmt.Sprint(len(s.selected), s.expanded, s.folded)}
+		fmt.Sprint(s.detachedOpen, s.loadMenuOpen, s.moveOpen, s.killArmed), fmt.Sprint(len(s.selected), s.expanded, s.folded)}
 }
 
 func (s *Sidebar) closeMenus() {
-	s.menuWS, s.groupMenu, s.detachedOpen, s.appearance, s.moveOpen, s.killArmed = "", "", false, "", false, ""
+	s.menuWS, s.groupMenu, s.detachedOpen, s.loadMenuOpen, s.appearance, s.moveOpen, s.killArmed = "", "", false, false, "", false, ""
 }
 
 func (s *Sidebar) toggleMenu(id string) {

@@ -127,6 +127,8 @@ type Keys struct {
 	AddToChat       Binding `toml:"add_to_chat" group:"Terminal" doc:"Add the selection to the chat: a terminal excerpt chip in the composer of the tab's agent chat, or of the chat last shown, sent as a fenced block under its command when shell integration (OSC 133) knows it. The pane's right-click menu has it too"`
 	ToggleSidebar   Binding `toml:"toggle_sidebar" group:"Window" doc:"Show or hide the sidebar. aide's Ctrl+B then never reaches the shell (readline's backward-char, the tmux prefix); set toggle_sidebar = \"Ctrl+Shift+B\" or [] to give it back"`
 	FocusSidebar    Binding `toml:"focus_sidebar" group:"Window" doc:"Focus sidebar: move through its groups, tabs and agents with the arrow keys or j and k, Enter to open one, Esc to go back to the pane. See docs/keys.md"`
+	ShowMachineLoad Binding `toml:"show_machine_load" group:"Window" doc:"Show machine load: show CPU, memory and disk for each machine at the foot of the sidebar"`
+	HideMachineLoad Binding `toml:"hide_machine_load" group:"Window" doc:"Hide machine load: hide the sidebar footer's machine load strip and overload warnings"`
 	TogglePanel     Binding `toml:"toggle_panel" group:"Agents" doc:"Show or hide the agent panel. It follows the agent in the focused pane"`
 	ChatBigger      Binding `toml:"chat_text_bigger" group:"Agents" doc:"Make the desktop chat's text bigger by a point, and keep it in [font] chat_size. The window takes this key only on a chat tab or a pane showing its chat"`
 	ChatSmaller     Binding `toml:"chat_text_smaller" group:"Agents" doc:"Make the desktop chat's text smaller by a point, as chat_text_bigger does"`

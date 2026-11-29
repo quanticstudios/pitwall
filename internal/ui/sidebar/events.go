@@ -182,3 +182,6 @@ type DropTask struct {
 // SetHostColor sets a host's color in shared sessions, a tab color id, ""
 // for the palette's turn.
 type SetHostColor struct{ Host, Color string }
+
+// SetMachineLoad changes [sidebar] machine_load ("always", "warn" or "off").
+type SetMachineLoad struct{ Mode string }

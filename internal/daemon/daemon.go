@@ -266,6 +266,7 @@ type Options struct {
 	// every LoadInterval (default 5s); nil leaves State.Load unknown.
 	LoadSample   func(time.Time) (model.MachineLoad, error)
 	LoadInterval time.Duration
+	loadSampler  *loadSampler // default Linux sampler so NewWith can attach paneLoadOwners
 }
 
 type Daemon struct {
@@ -412,6 +413,11 @@ func Defaults() Options {
 	}
 	awake := setting(config.Path(), func(s config.Settings) config.Settings { return s })
 	prs := forge.NewPoller()
+	ls := newLinuxLoadSampler()
+	var loadSample func(time.Time) (model.MachineLoad, error)
+	if ls != nil {
+		loadSample = ls.sample
+	}
 	return Options{
 		KeepAwake: func() (bool, time.Duration) {
 			s := awake()
@@ -503,10 +509,11 @@ func Defaults() Options {
 		Worktrees: func(root string) (config.WorktreeSettings, []config.Problem) {
 			return config.LoadWorktrees(config.Path(), root)
 		},
-		Chats:      eventlog.Root(),
-		Queues:     filepath.Join(config.StateDir(), "chat-queues.json"),
-		Monitor:    sectorReader(),
-		LoadSample: defaultLoadSampler(),
+		Chats:       eventlog.Root(),
+		Queues:      filepath.Join(config.StateDir(), "chat-queues.json"),
+		Monitor:     sectorReader(),
+		LoadSample:  loadSample,
+		loadSampler: ls,
 	}
 }
 
@@ -653,6 +660,9 @@ func fromState(o Options, st model.State) *Daemon {
 		st.Stats = map[string]model.BranchStats{}
 	}
 	d := &Daemon{o: o, st: st, panes: map[string]Pane{}, sizes: map[string][2]int{}, inputs: map[string]chan []byte{}, holds: map[string]chan chan []byte{}, clients: map[*client]struct{}{}, watchers: map[*client]struct{}{}, resumed: map[string]time.Time{}, chats: map[string]*chat{}}
+	if o.loadSampler != nil {
+		o.loadSampler.owners = d.paneLoadOwners
+	}
 	d.prs = prPoll{seen: map[string]*prSeen{}, sent: map[string][]string{}, red: map[string]prRed{}, wake: make(chan struct{}, 1)}
 	d.mail = newMail()
 	// A handoff preserves live background work. NewWith drops activities

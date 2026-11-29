@@ -24,6 +24,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -409,5 +410,71 @@ func TestListScrollWheelAndReduceMotion(t *testing.T) {
 	r2.Frame(&ops)
 	if _, ok := r2.WakeupTime(); ok {
 		t.Fatal("reduce_motion caret scheduled blink wakeup")
+	}
+}
+
+func TestMachineLoadPaletteAndRightClick(t *testing.T) {
+	es := paletteEntries(conventional)
+	for q, want := range map[string]string{
+		"show machine load": "show_machine_load",
+		"hide machine load": "hide_machine_load",
+	} {
+		got := rank(es, q)
+		if len(got) == 0 || got[0].action.Name != want {
+			t.Fatalf("palette query %q ranked %v first, want %s", q, names(got), want)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "config.toml")
+	u, keys := keyWindow(t, conventional)
+	u.cfg.Path = path
+	u.cfg.Sidebar.MachineLoad = config.MachineLoadAlways
+	u.sidebar.MachineLoad = config.MachineLoadAlways
+	typed := func(s string) []key.Event {
+		var out []key.Event
+		for _, r := range strings.ToUpper(s) {
+			n := key.Name(r)
+			if r == ' ' {
+				n = key.NameSpace
+			}
+			out = append(out, press(n, 0))
+		}
+		return out
+	}
+
+	// Hide machine load via command palette persists "off".
+	cs := key.ModCtrl | key.ModShift
+	keys(press("P", cs))
+	keys(typed("hide machine load")...)
+	keys(press(key.NameReturn, 0))
+	if u.cfg.Sidebar.MachineLoad != config.MachineLoadOff || u.sidebar.MachineLoad != config.MachineLoadOff {
+		t.Fatalf("after Hide machine load: cfg=%q sidebar=%q, want off", u.cfg.Sidebar.MachineLoad, u.sidebar.MachineLoad)
+	}
+	s, probs := config.LoadFile(path)
+	if len(probs) != 0 || s.Sidebar.MachineLoad != config.MachineLoadOff {
+		t.Fatalf("persisted after hide: %q probs=%v", s.Sidebar.MachineLoad, probs)
+	}
+
+	// Show machine load via command palette persists "always".
+	keys(press("P", cs))
+	keys(typed("show machine load")...)
+	keys(press(key.NameReturn, 0))
+	if u.cfg.Sidebar.MachineLoad != config.MachineLoadAlways || u.sidebar.MachineLoad != config.MachineLoadAlways {
+		t.Fatalf("after Show machine load: cfg=%q sidebar=%q, want always", u.cfg.Sidebar.MachineLoad, u.sidebar.MachineLoad)
+	}
+	s, probs = config.LoadFile(path)
+	if len(probs) != 0 || s.Sidebar.MachineLoad != config.MachineLoadAlways {
+		t.Fatalf("persisted after show: %q probs=%v", s.Sidebar.MachineLoad, probs)
+	}
+
+	// Sidebar right-click Hide machine load event persists "off".
+	st := u.b.State()
+	u.sidebarEvent(&st, sidebar.SetMachineLoad{Mode: config.MachineLoadOff})
+	if u.cfg.Sidebar.MachineLoad != config.MachineLoadOff || u.sidebar.MachineLoad != config.MachineLoadOff {
+		t.Fatalf("after SetMachineLoad{off}: cfg=%q sidebar=%q, want off", u.cfg.Sidebar.MachineLoad, u.sidebar.MachineLoad)
+	}
+	s, probs = config.LoadFile(path)
+	if len(probs) != 0 || s.Sidebar.MachineLoad != config.MachineLoadOff {
+		t.Fatalf("persisted after right-click hide: %q probs=%v", s.Sidebar.MachineLoad, probs)
 	}
 }

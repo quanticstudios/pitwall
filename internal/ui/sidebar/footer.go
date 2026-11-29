@@ -33,7 +33,7 @@ func (s *Sidebar) footer(gtx layout.Context, v *view) layout.Dimensions {
 	if !v.loadSet && v.st != nil {
 		localLoad = v.st.Load
 	}
-	dy, dismissRects := s.loadSection(gtx, th, localLoad, w, px, 1+px)
+	dy, rects := s.loadSection(gtx, th, localLoad, w, px, 1+px)
 	top += dy
 	if len(s.Limits) > 0 {
 		mh := gtx.Dp(20)
@@ -56,15 +56,8 @@ func (s *Sidebar) footer(gtx layout.Context, v *view) layout.Dimensions {
 	}
 	defer op.Offset(image.Pt(0, top)).Push(gtx.Ops).Pop()
 	h := 1 + 2*px + btn + top
-	if len(dismissRects) > 0 {
-		s.loadDismissPos = make(map[string]image.Rectangle, len(dismissRects))
-		shift := image.Pt(0, s.height-h)
-		for k, r := range dismissRects {
-			s.loadDismissPos[k] = r.Add(shift)
-		}
-	} else {
-		s.loadDismissPos = nil
-	}
+	shift := image.Pt(0, s.height-h)
+	s.setLoadRects(rects, shift)
 	gap := gtx.Dp(4)
 	type footBtn struct {
 		c    *widget.Clickable

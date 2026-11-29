@@ -528,7 +528,7 @@ func (s *Sidebar) popIn(gtx layout.Context, at time.Time, size image.Point) func
 
 // noteMenus starts a menu's entrance when the open one changes.
 func (s *Sidebar) noteMenus(now time.Time) {
-	k := fmt.Sprint(s.menuWS, "\x00", s.groupMenu, "\x00", s.appearance, "\x00", s.detachedOpen)
+	k := fmt.Sprint(s.menuWS, "\x00", s.groupMenu, "\x00", s.appearance, "\x00", s.detachedOpen, "\x00", s.loadMenuOpen)
 	if k != s.menuKey {
 		s.menuKey, s.menuAt = k, now
 	}

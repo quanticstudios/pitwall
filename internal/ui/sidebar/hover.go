@@ -94,6 +94,8 @@ func (h *hoverState) dismiss() {
 // losing focus.
 func (s *Sidebar) HideHover() {
 	s.hover.dismiss()
+	s.loadHover.dismiss()
+	s.loadFocusKey = ""
 	s.preview.hover.dismiss()
 }
 
@@ -125,6 +127,10 @@ func (s *Sidebar) hoverFrame(gtx layout.Context) {
 	}
 	if wake := s.hover.step(gtx.Now, over); !wake.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: wake})
+	}
+	s.loadHoverFrame(gtx)
+	if _, ok := s.loadCardActive(); ok {
+		s.hover.dismiss()
 	}
 }
 

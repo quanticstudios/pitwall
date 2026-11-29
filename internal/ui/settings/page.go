@@ -879,6 +879,11 @@ func (p *Page) appearance() []section {
 				extra: "animation reduce_motion", control: p.toggle("appearance", "reduce_motion", p.s.ReduceMotion)},
 		}},
 		{title: "Sidebar", rows: []row{
+			{label: "Machine load", desc: "CPU, memory and disk for each machine, at the foot of the sidebar.",
+				extra: "machine_load cpu memory disk load strip traces overload", control: p.dropdown("sidebar", "machine_load",
+					[]string{config.MachineLoadAlways, config.MachineLoadWarn, config.MachineLoadOff},
+					[]string{"Always", "When overloaded", "Off"},
+					cmp.Or(p.s.Sidebar.MachineLoad, config.MachineLoadAlways))},
 			{label: "View", desc: "The tree lists tabs under their groups. The inbox lists every agent tab by what it needs from you. The button left of + in the sidebar's header switches too.",
 				extra: "inbox tree list view sections", control: p.choice("sidebar", "view", []string{"tree", "inbox"}, []string{"Tree", "Inbox"}, !p.s.Sidebar.Inbox)},
 			{label: "Workers", desc: "The tabs an agent opened. Folded lists them as small rows under its tab's row. Separate gives each a row of its own: under its tab behind a bar of their states in the tree, sorted on its own in the inbox.",
