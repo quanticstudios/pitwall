@@ -159,7 +159,7 @@ proto.SecondOpinion{Pane string; Agent string}
 proto.SeePane{Pane string}
 proto.SelectTab{WorkspaceID string; TabID string}
 proto.Send{Pane string; From string; Text string; Wait bool; Timeout time.Duration}
-proto.SendResult{Pane string; Delivered bool; Queued bool; Reason string; TimedOut bool; Err string}
+proto.SendResult{Pane string; Delivered bool; Queued bool; Reason string; TimedOut bool; Err string; Accepted bool}
 proto.ServerStop{Workspace string; PID int; Port int; Force bool}
 proto.ServerStopResult{Workspace string; PID int; Port int; Force bool; Running bool; Err string}
 proto.SessionKill{SessionID string}

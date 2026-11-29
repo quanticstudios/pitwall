@@ -2787,8 +2787,8 @@ daemon socket exists):
   a message to an agent pane or queues it for its next prompt. Always prints on
   stderr whether it delivered right away or queued and why. With
   `--wait[=dur]`, it blocks until the message is typed: exit 0 on delivery,
-  exit 4 when the daemon confirmed it queued the message and is restarting
-  (queued, unconfirmed; do not resend), exit 124 on timeout (still queued or being
+  exit 4 when the daemon queued the message and then restarted or the
+  connection closed (queued, unconfirmed; do not resend), exit 124 on timeout (still queued or being
   typed), and exit 1 on error or drop. Queued messages persist across daemon
   restarts and handoffs when the pane's agent resumes.
 - **`pitwall send-key [-s session] <pane> [--] <key>...`**: sends single keys by

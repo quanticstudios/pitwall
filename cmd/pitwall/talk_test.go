@@ -470,6 +470,17 @@ func TestSendEOFAndRestartUnconfirmed(t *testing.T) {
 		}
 	})
 
+	t.Run("wait EOF after the daemon accepted exits 4", func(t *testing.T) {
+		serveFakeSendDaemon(t, func(c *proto.Conn, s proto.Send) {
+			_ = c.Send(proto.SendResult{Pane: s.Pane, Queued: true, Accepted: true})
+			c.Close()
+		})
+		code, _, stderr := cliOutput("send", "#1", "--wait=5s", "--", "hello")
+		if code != 4 || !strings.Contains(stderr, "unconfirmed") {
+			t.Fatalf("wait EOF after accept: code=%d stderr=%q; want code 4 with unconfirmed", code, stderr)
+		}
+	})
+
 	t.Run("wait SendResult daemon restarting exits 4", func(t *testing.T) {
 		serveFakeSendDaemon(t, func(c *proto.Conn, s proto.Send) {
 			_ = c.Send(proto.SendResult{Pane: s.Pane, Queued: true, Reason: "daemon restarting; message stays queued"})

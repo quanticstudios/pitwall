@@ -1250,7 +1250,7 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		if s, ok := m.(proto.Send); ok && hello.Level >= proto.SendResultLevel {
 			if s.Wait {
 				sendWaits.Go(func() {
-					res, err := d.sendReport(connCtx, s)
+					res, err := d.sendReportAck(connCtx, s, func() { c.queue(proto.SendResult{Pane: s.Pane, Queued: true, Accepted: true}) })
 					if err != nil {
 						c.queue(proto.Error{Message: err.Error()})
 						return

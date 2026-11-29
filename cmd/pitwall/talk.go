@@ -490,6 +490,8 @@ func textArg(text []string, in io.Reader, what string) (string, error) {
 // queued the message and then stopped: it stays queued, so do not resend.
 const sendUnconfirmed = 4
 
+var errSendUnconfirmed = errors.New("daemon connection closed after it queued the message")
+
 var errSendLost = errors.New("the connection to the daemon closed before it confirmed the message, so it may not have arrived: check pitwall ls or send it again")
 
 func isConnDrop(err error) bool {
@@ -504,7 +506,7 @@ why.
 
 Exit codes:
   0    delivered (or queued without --wait)
-  4    queued, delivery unconfirmed (the daemon confirmed the queue and is restarting; do not resend)
+  4    queued, delivery unconfirmed (the daemon queued it, then restarted or the connection closed; do not resend)
   124  --wait timed out (message stays queued or is being typed)
   1    error or dropped before delivery
 
@@ -668,6 +670,10 @@ func runSend(args []string, in io.Reader, out, errOut io.Writer) (int, error) {
 	label := sendTargetLabel(targetState, targetSess, targetHost, w, p, args[0], *sessionName != "", from != "" && h == nil)
 	req := proto.Send{Pane: p.ID, From: from, Text: msg, Wait: waitOpt.wait, Timeout: waitOpt.timeout}
 	res, gotResult, afterState, err := sendPaneMsg(target, req)
+	if errors.Is(err, errSendUnconfirmed) {
+		fmt.Fprintf(errOut, "pitwall: queued for %s (the daemon queued it, then the connection closed; delivery unconfirmed, do not resend)\n", label)
+		return sendUnconfirmed, nil
+	}
 	if err != nil {
 		return 1, err
 	}
@@ -726,9 +732,13 @@ func sendPaneMsg(target *cliConn, req proto.Send) (res proto.SendResult, gotResu
 		if err := target.Send(req); err != nil {
 			return proto.SendResult{}, false, model.State{}, err
 		}
+		accepted := false
 		for {
 			msg, err := target.Recv()
 			if err != nil {
+				if isConnDrop(err) && accepted {
+					return proto.SendResult{}, false, model.State{}, errSendUnconfirmed
+				}
 				if isConnDrop(err) {
 					return proto.SendResult{}, false, model.State{}, errSendLost
 				}
@@ -740,6 +750,10 @@ func sendPaneMsg(target *cliConn, req proto.Send) (res proto.SendResult, gotResu
 			case proto.SendResult:
 				if m.Err != "" {
 					return proto.SendResult{}, false, model.State{}, errors.New(m.Err)
+				}
+				if m.Accepted {
+					accepted = true
+					continue
 				}
 				return m, true, model.State{}, nil
 			}

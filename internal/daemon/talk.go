@@ -349,10 +349,20 @@ func (d *Daemon) enqueueSend(m proto.Send, notice string, one bool, queueLimit i
 // sendReport queues m and reports whether it was typed right away or queued
 // (with why). With m.Wait it blocks until typed, failed, or m.Timeout passes.
 func (d *Daemon) sendReport(ctx context.Context, m proto.Send) (proto.SendResult, error) {
+	return d.sendReportAck(ctx, m, nil)
+}
+
+// sendReportAck is sendReport that, for a Wait send, calls accepted once the
+// message is queued, before it waits: a client that loses the connection after
+// that knows the message stays queued.
+func (d *Daemon) sendReportAck(ctx context.Context, m proto.Send, accepted func()) (proto.SendResult, error) {
 	notify := make(chan sendOutcome, 1)
 	reason, err := d.enqueueSend(m, "", false, 0, notify, m.Wait)
 	if err != nil {
 		return proto.SendResult{}, err
+	}
+	if m.Wait && accepted != nil {
+		accepted()
 	}
 	if m.From == "" {
 		d.recordPrompt(m.Pane)

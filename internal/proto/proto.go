@@ -1418,6 +1418,9 @@ type SendResult struct {
 	Reason    string
 	TimedOut  bool
 	Err       string
+	// Accepted marks the first answer to a Wait send: the daemon queued the
+	// message, so it survives a restart; the final answer follows.
+	Accepted bool
 }
 
 // Deliver is the window's review comments, Reply or sent checks for Pane's
