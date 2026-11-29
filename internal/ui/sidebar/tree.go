@@ -125,12 +125,8 @@ func (s *Sidebar) place(gtx layout.Context, v *view) ([]elem, int) {
 }
 
 // placeSubs appends tab id's shown sub-rows from y, x in, in group g, to
-// out, reserving room for a folded summary chip when sub-rows are hidden,
-// and returns the y below them.
+// out, and returns the y below them.
 func (s *Sidebar) placeSubs(gtx layout.Context, v *view, id, g string, x, y int, out *[]elem) int {
-	if s.showFoldSummary(v, id) {
-		y += foldSummaryHeight(gtx, v.th)
-	}
 	subs := s.shownSubs(v, id)
 	if len(subs) > 0 {
 		y += subsTop(gtx)
@@ -270,11 +266,7 @@ func (s *Sidebar) tree(gtx layout.Context, v *view, top int) (layout.Dimensions,
 				o.Pop()
 				continue
 			}
-			visBot := ey1
-			if e.kind == 's' && s.showFoldSummary(v, e.id) {
-				visBot += foldSummaryHeight(gtx, v.th)
-			}
-			vis := inView(y, visBot)
+			vis := inView(y, ey1)
 			if !vis && s.menuWS != e.id && s.renaming != e.id && s.replying != e.id && s.reply.ws != e.id && s.hover.shown != e.id {
 				continue
 			}
@@ -306,11 +298,6 @@ func (s *Sidebar) tree(gtx layout.Context, v *view, top int) (layout.Dimensions,
 					workerGuide(rg, v.th, e.bot-e.top)
 				}
 				_, a = s.workspaceRow(rg, v, byID[e.id], false, digit)
-				if s.showFoldSummary(v, e.id) {
-					so := op.Offset(image.Pt(0, e.bot-e.top)).Push(gtx.Ops)
-					s.foldSummaryChip(rg, v, e.id)
-					so.Pop()
-				}
 			}
 			fade.Pop()
 			o.Pop()
