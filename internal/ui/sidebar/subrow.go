@@ -175,103 +175,6 @@ func (s *Sidebar) shownSubs(v *view, id string) []subEntry {
 	return out
 }
 
-// foldSummaryKey is the key in s.subs for tab id's folded summary chip.
-func foldSummaryKey(id string) string { return "\x00fold:" + id }
-
-// showFoldSummary reports whether tab id shows the compact folded summary chip
-// under its parent row: folded with at least one hidden sub-row.
-func (s *Sidebar) showFoldSummary(v *view, id string) bool {
-	if !s.isFolded(v, id) {
-		return false
-	}
-	return len(v.subsOf(id)) > len(s.shownSubs(v, id))
-}
-
-// foldSummaryHeight is the vertical slot reserved for the folded summary chip.
-func foldSummaryHeight(gtx layout.Context, th *theme.Theme) int {
-	_, l2 := rowLines(gtx, th)
-	return max(gtx.Dp(22), l2+gtx.Dp(5)) + gtx.Dp(4)
-}
-
-// foldSummaryText summarizes subs by state: "1 blocked · 7 working · 4 done".
-func foldSummaryText(v *view, subs []subEntry) string {
-	var blocked, working, done int
-	for _, e := range subs {
-		a, p := v.act(e), v.prompt(e)
-		switch {
-		case asking(p) || (a != nil && a.State == model.StateError):
-			blocked++
-		case a != nil && (a.State == model.StateWorking || a.State == model.StateConnecting || a.State == model.StateTerminalRunning):
-			working++
-		default:
-			done++
-		}
-	}
-	var parts []string
-	if blocked > 0 {
-		parts = append(parts, strconv.Itoa(blocked)+" blocked")
-	}
-	if working > 0 {
-		parts = append(parts, strconv.Itoa(working)+" working")
-	}
-	if done > 0 {
-		parts = append(parts, strconv.Itoa(done)+" done")
-	}
-	return strings.Join(parts, " · ")
-}
-
-// foldSummaryChip draws the compact clickable summary chip under a folded
-// parent row, toggling expansion on click.
-func (s *Sidebar) foldSummaryChip(gtx layout.Context, v *view, id string) layout.Dimensions {
-	th := v.th
-	_, l2 := rowLines(gtx, th)
-	chipH := max(gtx.Dp(22), l2+gtx.Dp(5))
-	totalH := chipH + gtx.Dp(4)
-	w := gtx.Constraints.Max.X
-	maxW := max(w-gtx.Dp(subIndent)-gtx.Dp(4), 0)
-	fr := s.sub(foldSummaryKey(id))
-	summary := foldSummaryText(v, v.subsOf(id))
-
-	o := op.Offset(image.Pt(gtx.Dp(subIndent), gtx.Dp(2))).Push(gtx.Ops)
-	bg := theme.Mix(th.Sidebar, th.Fg, 0.045)
-	if fr.click.Hovered() {
-		bg = theme.Mix(th.Sidebar, th.Fg, 0.09)
-	}
-	border := theme.Mix(th.Sidebar, th.Fg, 0.08)
-	px := gtx.Dp(7)
-	cg := gtx
-	cg.Constraints = layout.Constraints{Max: image.Pt(maxW, chipH)}
-	clickable(cg, &fr.click, func(gtx layout.Context) layout.Dimensions {
-		m := op.Record(gtx.Ops)
-		ig := gtx
-		ig.Constraints = layout.Constraints{Max: image.Pt(max(maxW-2*px, 0), chipH)}
-		d := hrowFit(ig, chipH, gtx.Dp(6),
-			item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
-				col := th.Readable(th.Muted, bg)
-				if fr.click.Hovered() {
-					col = th.Fg
-				}
-				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), col, summary)
-			}},
-			item{w: func(gtx layout.Context) layout.Dimensions {
-				return label(gtx, th, medium(th.UIFont), th.Sp(theme.Caption), th.Readable(th.Primary, bg), "Show all")
-			}},
-		)
-		call := m.Stop()
-		sz := image.Pt(min(d.Size.X+2*px, maxW), chipH)
-		rect := image.Rectangle{Max: sz}
-		rr := gtx.Dp(5)
-		paint.FillShape(gtx.Ops, bg, clip.UniformRRect(rect, rr).Op(gtx.Ops))
-		kit.Border(gtx, rect, rr, max(gtx.Dp(1), 1), border)
-		co := op.Offset(image.Pt(px, 0)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		co.Pop()
-		return layout.Dimensions{Size: sz}
-	})
-	o.Pop()
-	return layout.Dimensions{Size: image.Pt(w, totalH)}
-}
-
 // asking reports whether a waits on the user's answer: an approval, a
 // question or a plan.
 func asking(a *model.Activity) bool {
@@ -741,20 +644,6 @@ func (s *Sidebar) subEvents(gtx layout.Context, v *view, dropped bool) {
 	for _, ws := range v.st.Workspaces {
 		tab := ws.ID
 		subs := v.subsOf(tab)
-		if len(subs) > 0 {
-			fk := foldSummaryKey(tab)
-			live[fk] = true
-			if fr := s.subs[fk]; fr != nil {
-				for fr.click.Clicked(gtx) {
-					if !dropped {
-						if s.folded == nil {
-							s.folded = map[string]bool{}
-						}
-						s.folded[tab] = !s.isFolded(v, tab)
-					}
-				}
-			}
-		}
 		for _, e := range subs {
 			id := e.id()
 			live[id] = true
