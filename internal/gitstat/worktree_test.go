@@ -233,3 +233,117 @@ func TestOrphans(t *testing.T) {
 		t.Fatalf("Orphans = %+v", got)
 	}
 }
+
+func TestSparseConeMode(t *testing.T) {
+	for _, c := range []struct {
+		patterns []string
+		want     bool
+	}{
+		{[]string{"apps/web", "packages/shared/"}, true},
+		{[]string{"."}, true},
+		{[]string{"/apps/web"}, false},
+		{[]string{"apps/web", "!apps/web/big"}, false},
+		{[]string{"apps/*.go"}, false},
+		{[]string{"apps/?"}, false},
+		{[]string{"apps/[ab]"}, false},
+		{[]string{`apps\web`}, false},
+	} {
+		if got := sparseConeMode(c.patterns); got != c.want {
+			t.Errorf("sparseConeMode(%q) = %v, want %v", c.patterns, got, c.want)
+		}
+	}
+}
+
+func TestAddSparseWorktree(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	for _, f := range []string{
+		"apps/web/index.ts",
+		"apps/web/skip.tmp",
+		"apps/api/server.go",
+		"packages/shared/util.ts",
+		"docs/guide.md",
+	} {
+		rel := filepath.FromSlash(f)
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, dir, rel, f+"\n")
+	}
+	commit(t, dir)
+
+	exists := func(root, rel string) bool {
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+		return err == nil
+	}
+
+	// Cone mode: plain folder paths check out root files and matching folders only.
+	conePath, branch, err := AddSparseWorktree(ctx, dir, "cone-wt", model.WorktreeFrom{}, []string{"apps/web", "packages/shared"})
+	if err != nil {
+		t.Fatalf("AddSparseWorktree cone: %v", err)
+	}
+	if branch != "cone-wt" {
+		t.Fatalf("branch = %q, want cone-wt", branch)
+	}
+	if got := runGit(t, conePath, "config", "--get", "core.sparseCheckoutCone"); got != "true" {
+		t.Errorf("core.sparseCheckoutCone = %q, want true", got)
+	}
+	for _, rel := range []string{"file.txt", "apps/web/index.ts", "packages/shared/util.ts"} {
+		if !exists(conePath, rel) {
+			t.Errorf("cone worktree missing %s", rel)
+		}
+	}
+	for _, rel := range []string{"apps/api/server.go", "docs/guide.md"} {
+		if exists(conePath, rel) {
+			t.Errorf("cone worktree unexpectedly checked out %s", rel)
+		}
+	}
+	if changed, err := Status(ctx, conePath); err != nil || len(changed) != 0 {
+		t.Errorf("cone worktree status = %q, %v", changed, err)
+	}
+
+	// No-cone mode: wildcards and negation check out only matching files.
+	globPath, _, err := AddSparseWorktree(ctx, dir, "glob-wt", model.WorktreeFrom{}, []string{"/apps/web/*", "!/apps/web/*.tmp", "/docs/guide.md"})
+	if err != nil {
+		t.Fatalf("AddSparseWorktree no-cone: %v", err)
+	}
+	if got := runGit(t, globPath, "config", "--get", "core.sparseCheckoutCone"); got != "false" {
+		t.Errorf("core.sparseCheckoutCone = %q, want false", got)
+	}
+	for _, rel := range []string{"apps/web/index.ts", "docs/guide.md"} {
+		if !exists(globPath, rel) {
+			t.Errorf("no-cone worktree missing %s", rel)
+		}
+	}
+	for _, rel := range []string{"file.txt", "apps/web/skip.tmp", "apps/api/server.go", "packages/shared/util.ts"} {
+		if exists(globPath, rel) {
+			t.Errorf("no-cone worktree unexpectedly checked out %s", rel)
+		}
+	}
+	if changed, err := Status(ctx, globPath); err != nil || len(changed) != 0 {
+		t.Errorf("no-cone worktree status = %q, %v", changed, err)
+	}
+
+	// No sparse patterns: full checkout, unchanged behaviour.
+	fullPath, _, err := AddSparseWorktree(ctx, dir, "full-wt", model.WorktreeFrom{}, nil)
+	if err != nil {
+		t.Fatalf("AddSparseWorktree full: %v", err)
+	}
+	for _, rel := range []string{"file.txt", "apps/web/index.ts", "apps/api/server.go", "packages/shared/util.ts", "docs/guide.md"} {
+		if !exists(fullPath, rel) {
+			t.Errorf("full worktree missing %s", rel)
+		}
+	}
+
+	// Main checkout stays untouched and full.
+	for _, rel := range []string{"file.txt", "apps/web/index.ts", "apps/api/server.go", "packages/shared/util.ts", "docs/guide.md"} {
+		if !exists(dir, rel) {
+			t.Errorf("main repo missing %s", rel)
+		}
+	}
+
+	// Sparse worktrees remove cleanly.
+	if err := RemoveWorktree(ctx, dir, conePath, true, false); err != nil {
+		t.Errorf("RemoveWorktree sparse: %v", err)
+	}
+}

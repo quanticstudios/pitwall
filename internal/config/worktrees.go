@@ -5,24 +5,28 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
 
 // Worktrees is [worktrees], and the whole of a repo's .pitwall/worktree.toml.
 type Worktrees struct {
-	PortBase *float64 `toml:"port_base" min:"1024" max:"65535" doc:"Each worktree tab pitwall makes gets the lowest free block of port_step ports at port_base + N × port_step, N from 1 (3010-3019 first, by default), so the main checkout keeps port_base. Its panes get PORT, PITWALL_PORT_BASE and PITWALL_PORTS"`
-	PortStep *float64 `toml:"port_step" min:"0" max:"1000" doc:"How many ports each worktree tab gets; 0 gives them none"`
-	Copy     []string `toml:"copy" doc:"Files copied from the main checkout into a new worktree that lacks them, such as [\".env\", \".env.local\"]. Paths are relative to the repo root. Empty by default: .env files hold secrets"`
-	Link     []string `toml:"link" doc:"Paths linked (symlinked) from the main checkout into a new worktree that lacks them, such as [\"node_modules\"]. A shared node_modules breaks when branches need different dependencies"`
-	Setup    string   `toml:"setup" doc:"A command typed into the shell of a new worktree tab, such as \"pnpm install\", after copy and link. From config.toml it runs in that pane, in view; from a repo's .pitwall/worktree.toml it waits there for you to press Enter"`
-	Teardown string   `toml:"teardown" doc:"Shell command run in the worktree before removal, with its port environment. Commands from config.toml run as is; a repo command needs approval each time or is skipped with a notice. Failure keeps the worktree; worktree rm --force skips teardown. Limit: 2 minutes"`
+	PortBase       *float64 `toml:"port_base" min:"1024" max:"65535" doc:"Each worktree tab pitwall makes gets the lowest free block of port_step ports at port_base + N × port_step, N from 1 (3010-3019 first, by default), so the main checkout keeps port_base. Its panes get PORT, PITWALL_PORT_BASE and PITWALL_PORTS"`
+	PortStep       *float64 `toml:"port_step" min:"0" max:"1000" doc:"How many ports each worktree tab gets; 0 gives them none"`
+	Copy           []string `toml:"copy" doc:"Files copied from the main checkout into a new worktree that lacks them, such as [\".env\", \".env.local\"]. Paths are relative to the repo root. Empty by default: .env files hold secrets"`
+	Link           []string `toml:"link" doc:"Paths linked (symlinked) from the main checkout into a new worktree that lacks them, such as [\"node_modules\"]. A shared node_modules breaks when branches need different dependencies"`
+	SparseCheckout []string `toml:"sparse_checkout" doc:"Sparse-checkout patterns for new worktrees, such as [\"apps/web\", \"packages/shared\"]. Uses git sparse-checkout in cone mode when every pattern is a plain folder path, and no-cone mode when any uses wildcards, negation or a leading slash. Empty checks out the whole repository"`
+	Setup          string   `toml:"setup" doc:"A command typed into the shell of a new worktree tab, such as \"pnpm install\", after copy and link. From config.toml it runs in that pane, in view; from a repo's .pitwall/worktree.toml it waits there for you to press Enter"`
+	Teardown       string   `toml:"teardown" doc:"Shell command run in the worktree before removal, with its port environment. Commands from config.toml run as is; a repo command needs approval each time or is skipped with a notice. Failure keeps the worktree; worktree rm --force skips teardown. Limit: 2 minutes"`
 }
 
 // WorktreeSettings is [worktrees] with every value filled in.
 type WorktreeSettings struct {
 	PortBase, PortStep int
 	Copy, Link         []string
+	SparseCheckout     []string
 	Setup              string
 	// SetupFromRepo is true when Setup came from the repo's WorktreeFile,
 	// which anyone who wrote the repo controls: it is typed in for the user
@@ -43,7 +47,7 @@ const (
 
 func defaultWorktrees() Worktrees {
 	base, step := float64(DefaultPortBase), float64(DefaultPortStep)
-	return Worktrees{PortBase: &base, PortStep: &step, Copy: []string{}, Link: []string{}}
+	return Worktrees{PortBase: &base, PortStep: &step, Copy: []string{}, Link: []string{}, SparseCheckout: []string{}}
 }
 
 // resolveWorktrees is c over base: each value c sets replaces base's,
@@ -77,6 +81,16 @@ func resolveWorktrees(c Worktrees, base WorktreeSettings, prefix string) (Worktr
 	}
 	paths(c.Copy, "copy", &base.Copy)
 	paths(c.Link, "link", &base.Link)
+	if c.SparseCheckout != nil {
+		base.SparseCheckout = nil
+		for _, p := range c.SparseCheckout {
+			if msg := badSparsePattern(p); msg != "" {
+				issues = append(issues, issue{prefix + "sparse_checkout", fmt.Sprintf("%q %s", p, msg)})
+				continue
+			}
+			base.SparseCheckout = append(base.SparseCheckout, p)
+		}
+	}
 	if c.Setup != "" {
 		base.Setup = c.Setup
 	}
@@ -84,6 +98,21 @@ func resolveWorktrees(c Worktrees, base WorktreeSettings, prefix string) (Worktr
 		base.Teardown = c.Teardown
 	}
 	return base, issues
+}
+
+// badSparsePattern reports why a sparse_checkout pattern cannot be used, or "".
+func badSparsePattern(p string) string {
+	if strings.TrimSpace(p) == "" {
+		return "is empty"
+	}
+	if strings.ContainsAny(p, "\r\n\x00") {
+		return "contains a line break or null byte"
+	}
+	s := strings.TrimPrefix(p, "!")
+	if slices.Contains(strings.Split(s, "/"), "..") {
+		return "cannot contain .."
+	}
+	return ""
 }
 
 // WorktreeFile is a repo's own worktree settings, relative to its root.

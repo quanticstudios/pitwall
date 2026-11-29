@@ -19,6 +19,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/guard"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/pane"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
@@ -179,6 +180,55 @@ func TestControlWorktreeRefusalCleanup(t *testing.T) {
 	}
 	if refs := gitIn(t, repo, "branch", "--list", "refused"); refs != "" {
 		t.Fatalf("guard refusal left a branch: %s", refs)
+	}
+}
+
+// worktreeNew over the web protocol applies sparse_checkout before the agent starts.
+func TestControlWorktreeNewSparse(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	repo := gitRepo(t)
+	for _, f := range []string{"root.txt", "apps/web/index.ts", "apps/api/server.go"} {
+		p := filepath.Join(repo, filepath.FromSlash(f))
+		mkdir(t, filepath.Dir(p))
+		if err := os.WriteFile(p, []byte(f+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-m", "files")
+	wtCfg := filepath.Join(repo, config.WorktreeFile)
+	mkdir(t, filepath.Dir(wtCfg))
+	if err := os.WriteFile(wtCfg, []byte("sparse_checkout = [\"apps/web\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "config.toml")
+
+	var checkedWeb, checkedAPI bool
+	_, _, sock := controlDaemon(t, func(o *Options) {
+		o.AddWorktree = gitstat.AddWorktree
+		o.AddSparseWorktree = gitstat.AddSparseWorktree
+		o.RemoveWorktree = gitstat.RemoveWorktree
+		o.Worktrees = func(root string) (config.WorktreeSettings, []config.Problem) {
+			return config.LoadWorktrees(cfg, root)
+		}
+		origStart := o.StartPane
+		o.StartPane = func(c pane.Config) (Pane, error) {
+			if filepath.Base(c.Cwd) == "sparse" {
+				_, errWeb := os.Stat(filepath.Join(c.Cwd, "apps", "web", "index.ts"))
+				_, errAPI := os.Stat(filepath.Join(c.Cwd, "apps", "api", "server.go"))
+				checkedWeb, checkedAPI = errWeb == nil, errAPI == nil
+			}
+			return origStart(c)
+		}
+	})
+	c := dialJSON(t, sock)
+	c.hello(t)
+	r := c.call(t, fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"sparse","cmd":["sh"]}`, repo))
+	if r["ok"] != true {
+		t.Fatalf("worktreeNew sparse: %v", r)
+	}
+	if !checkedWeb || checkedAPI {
+		t.Fatalf("at agent start: apps/web present=%v, apps/api present=%v; want true, false", checkedWeb, checkedAPI)
 	}
 }
 

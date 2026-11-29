@@ -178,6 +178,14 @@ func Slug(name string) string {
 // checked out as from says, and returns its path and branch. It first
 // keeps .worktrees out of git status (see excludeWorktrees).
 func AddWorktree(ctx context.Context, repoRoot, name string, from model.WorktreeFrom) (path, branch string, err error) {
+	return AddSparseWorktree(ctx, repoRoot, name, from, nil)
+}
+
+// AddSparseWorktree is AddWorktree with optional git sparse-checkout patterns.
+// When sparse is non-empty, the worktree is created without checking out the
+// whole repository, configured with git sparse-checkout (cone mode when all
+// patterns allow it, else no-cone mode), and then checked out.
+func AddSparseWorktree(ctx context.Context, repoRoot, name string, from model.WorktreeFrom, sparse []string) (path, branch string, err error) {
 	slug := Slug(name)
 	if slug == "" {
 		return "", "", fmt.Errorf("workspace name must contain a letter or digit")
@@ -238,11 +246,24 @@ func AddWorktree(ctx context.Context, repoRoot, name string, from model.Worktree
 	default:
 		return "", "", fmt.Errorf("unknown worktree kind %d", from.Kind)
 	}
+	if len(sparse) > 0 {
+		args = slices.Insert(args, 2, "--no-checkout")
+	}
 	if err := excludeWorktrees(ctx, repoRoot); err != nil {
 		return "", "", err
 	}
 	if _, err = git(ctx, repoRoot, args...); err != nil {
 		return path, branch, err
+	}
+	if len(sparse) > 0 {
+		if err = applySparseCheckout(ctx, path, sparse); err != nil {
+			// Remove the unpopulated worktree and a fresh branch so a retry is not blocked.
+			fresh := from.Kind == model.FromNew || from.Kind == model.FromRemote
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			_ = RemoveWorktree(cleanup, repoRoot, path, fresh, true)
+			return path, branch, err
+		}
 	}
 	if record != "" {
 		// why: the review view offers it as a base; a failed write only
@@ -250,6 +271,33 @@ func AddWorktree(ctx context.Context, repoRoot, name string, from model.Worktree
 		git(ctx, repoRoot, "config", "branch."+branch+"."+fromKey, record)
 	}
 	return path, branch, nil
+}
+
+// sparseConeMode reports whether every pattern can use git sparse-checkout's
+// cone mode: plain folder paths with no leading slash, negation, wildcards or
+// backslash escapes.
+func sparseConeMode(patterns []string) bool {
+	for _, p := range patterns {
+		if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "!") || strings.ContainsAny(p, "*?[]\\") {
+			return false
+		}
+	}
+	return true
+}
+
+func applySparseCheckout(ctx context.Context, worktree string, patterns []string) error {
+	mode := "--no-cone"
+	if sparseConeMode(patterns) {
+		mode = "--cone"
+	}
+	args := append([]string{"sparse-checkout", "set", mode, "--"}, patterns...)
+	if _, err := git(ctx, worktree, args...); err != nil {
+		return err
+	}
+	if _, err := git(ctx, worktree, "checkout"); err != nil {
+		return err
+	}
+	return nil
 }
 
 // excludeWorktrees adds /.worktrees/ to the repo's .git/info/exclude
