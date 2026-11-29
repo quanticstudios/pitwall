@@ -284,15 +284,6 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
-func TestLogTitle(t *testing.T) {
-	if got := logTitle(48*time.Second, 4, false); got != "Worked for 48s · 4 tools" {
-		t.Fatal(got)
-	}
-	if got := logTitle(21*time.Second, 1, true); got != "Working for 21s · 1 tool" {
-		t.Fatal(got)
-	}
-}
-
 // TestToolOutput: a running call with no output shows its progress; a
 // finished one shows only its output.
 func TestToolOutput(t *testing.T) {

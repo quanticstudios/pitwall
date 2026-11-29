@@ -67,14 +67,14 @@ func TestTurnSplit(t *testing.T) {
 	want := map[string]string{
 		"claude-finished": "prompt | worked | prose:Running the | fold 3 | prose:The divide | call | prose:Running the | call | reply | changes",
 		"claude-running": "prompt | worked | prose:Running the | fold 3 | prose:The divide | call | prose:Running the | call | reply | changes | " +
-			"prompt | prose:Reading the | call | prose:The tests | live 2 | working",
+			"prompt | prose:Reading the | call | prose:The tests | live 2",
 		// The rollout logs an MCP call and the plan before its prompt: that
 		// block is part of the turn after it, which alone runs and has the
 		// Worked line.
 		"codex-finished": "call | todo | prompt | worked | prose:I’ll look | fold 2 | prose:`update_plan` is | fold 2 | prose:The regression | fold 4 | reply | changes",
-		"codex-running":  "call | todo | prompt | prose:I’ll look | fold 2 | prose:`update_plan` is | fold 2 | prose:The regression | live 4 | working",
+		"codex-running":  "call | todo | prompt | prose:I’ll look | fold 2 | prose:`update_plan` is | fold 2 | prose:The regression | live 4",
 		"agy-finished":   "prompt | worked | thought | prose:I'll run | fold 3 | prose:`divide` floors | fold 2 | reply",
-		"agy-running":    "prompt | thought | prose:I'll run | fold 3 | prose:`divide` floors | live 1 | working",
+		"agy-running":    "prompt | thought | prose:I'll run | fold 3 | prose:`divide` floors | live 1",
 	}
 	for _, f := range turnFixtures {
 		for _, run := range []bool{false, true} {
@@ -122,7 +122,7 @@ func TestTurnSplitFolds(t *testing.T) {
 		session.Item{ID: "x1", Kind: session.KindReasoningText, Phase: session.PhaseSummary, Text: "Checking the new test fails without the fix.", TurnID: &turn},
 		session.Item{ID: "x2", Kind: session.KindToolCall, TurnID: &turn, Tool: &session.ToolCall{ToolName: "Bash", Command: "git stash", Status: "running"}})
 	got := frame(s)
-	if !strings.HasPrefix(got, open) || !strings.HasSuffix(got, "prose:The tests | fold 2 | prose:Checking the | live 1 | working") {
+	if !strings.HasPrefix(got, open) || !strings.HasSuffix(got, "prose:The tests | fold 2 | prose:Checking the | live 1") {
 		t.Fatalf("new events:\n got %s", got)
 	}
 	again := *s // a reconnect: the same chat in a fresh snapshot
@@ -150,7 +150,7 @@ func TestTurnSplitFolds(t *testing.T) {
 func TestTurnSplitAnswered(t *testing.T) {
 	for _, tc := range []struct{ file, want, hidden string }{
 		{"ask-then-work.jsonl", "prompt | worked | reply | tail | fold 40 | reply", "prompt | worked | tail | reply"},
-		{"ask-then-work-running.jsonl", "prompt | reply | tail | live 40 | working", ""},
+		{"ask-then-work-running.jsonl", "prompt | reply | tail | live 40", ""},
 	} {
 		s := renderSnap(t, filepath.Join("testdata", tc.file))
 		running := strings.Contains(tc.file, "running")

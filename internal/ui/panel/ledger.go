@@ -118,6 +118,7 @@ func (t *Transcript) buildLedgerRows(gtx layout.Context, d *cdraw) {
 	}
 	lastTurnFrom := -1
 	lastTurnOpen := false
+	var lastTurnStart time.Time
 	reps := 0 // the next of Reports to place
 	for bi, b := range t.blocks {
 		if b.kind != blockTurn || b.lo == b.from { // never inside a turn
@@ -132,11 +133,11 @@ func (t *Transcript) buildLedgerRows(gtx layout.Context, d *cdraw) {
 		if b.kind == blockAsk {
 			start := len(t.rows)
 			t.resRowLedger(gtx, b, t.askLine(d.s, b.lo))
+			when := ledgerItemTime(d.s, b.from)
 			if len(t.rows) > start {
-				when := ledgerItemTime(d.s, b.from)
 				markGutter(start, b.from, when)
 			}
-			lastTurnFrom, lastTurnOpen = b.from, true
+			lastTurnFrom, lastTurnOpen, lastTurnStart = b.from, true, when
 			continue
 		}
 		if b.kind != blockTurn {
@@ -147,7 +148,7 @@ func (t *Transcript) buildLedgerRows(gtx layout.Context, d *cdraw) {
 				}
 				t.rows = append(t.rows, r)
 			}
-			lastTurnOpen = false
+			lastTurnOpen, lastTurnStart = false, time.Time{}
 			continue
 		}
 		last := b.turn == "" || lastOf[b.turn] == bi
@@ -187,15 +188,11 @@ func (t *Transcript) buildLedgerRows(gtx layout.Context, d *cdraw) {
 			}
 			t.rows = append(t.rows, trow{b: b, seg: segReply, running: run, inTurn: true})
 		}
-		if run && !hasPendingRequest(d.s, t.sent) {
-			st := turnStart
-			t.rows = append(t.rows, trow{b: whole, tail: func(gtx layout.Context) layout.Dimensions { return d.ledgerWorking(gtx, st) }, inTurn: true})
-		}
 		t.changeRowIn(d, b, run)
 		if len(t.rows) > start {
 			markGutter(start, b.from, turnStart)
 		}
-		lastTurnFrom, lastTurnOpen = b.from, true
+		lastTurnFrom, lastTurnOpen, lastTurnStart = b.from, true, turnStart
 	}
 	if n := len(t.blocks); n > 0 && stopped[t.blocks[n-1].turn] {
 		t.rows = append(t.rows, trow{tail: d.interrupted, inTurn: true})
@@ -208,10 +205,17 @@ func (t *Transcript) buildLedgerRows(gtx layout.Context, d *cdraw) {
 	for _, w := range d.tail() {
 		t.rows = append(t.rows, trow{tail: w, inTurn: true})
 	}
-	// If tail rows open an agent response that had no items yet (for example
-	// right after sending a prompt), give the first tail row the agent gutter.
+	// If tail rows open an agent response that had no visible items yet (for
+	// example an approval after a prompt or hidden tool calls), give the first
+	// tail row the agent gutter with the turn's start time.
 	if len(t.rows) > tailStart && (!lastTurnOpen || !turnHasGutter[lastTurnFrom]) {
-		when := parseTime(d.s.UpdatedAt)
+		when := time.Time{}
+		if lastTurnOpen {
+			when = lastTurnStart
+		}
+		if when.IsZero() {
+			when = parseTime(d.s.UpdatedAt)
+		}
 		if n := len(d.s.Content); n > 0 && when.IsZero() {
 			when = parseTime(d.s.Content[n-1].UpdatedAt)
 		}
@@ -230,20 +234,6 @@ func (t *Transcript) resRowLedger(gtx layout.Context, b block, r *resolved) {
 	if !r.gone {
 		t.rows = append(t.rows, trow{b: b, res: r, open: t.toggled(gtx, "res:"+r.id, false), inTurn: true})
 	}
-}
-
-func hasPendingRequest(s *session.Snapshot, sent map[string]bool) bool {
-	for _, a := range s.PendingApprovals {
-		if !sent[a.ID] {
-			return true
-		}
-	}
-	for _, in := range s.PendingUserInputs {
-		if !sent[in.ID] {
-			return true
-		}
-	}
-	return s.PlanApproval != nil && !sent[s.PlanApproval.ID]
 }
 
 func ledgerItemTime(s *session.Snapshot, i int) time.Time {
@@ -340,30 +330,6 @@ func (d *cdraw) ledgerPrompt(gtx layout.Context, it *session.Item) layout.Dimens
 	}
 	d.promptTools(gtx, it, w+gtx.Dp(theme.SpaceXS), dims.Size.Y)
 	return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
-}
-
-// ledgerWorking is the quiet running-turn indicator in Ledger's text column.
-func (d *cdraw) ledgerWorking(gtx layout.Context, start time.Time) layout.Dimensions {
-	th := d.th
-	d.t.live = true
-	hh := gtx.Dp(hit)
-	at(gtx, image.Pt(0, (hh-gtx.Dp(12))/2), func(gtx layout.Context) layout.Dimensions {
-		return spinner(gtx, gtx.Dp(12), th.Bg, th.Blue, d.sec)
-	})
-	title := "Working…"
-	if !start.IsZero() {
-		if took := d.t.now.Sub(start); took >= time.Second {
-			title = "Working for " + duration(took)
-		}
-	}
-	c, td := measure(gtx, func(gtx layout.Context) layout.Dimensions {
-		return d.lbl(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, title)
-	})
-	at(gtx, image.Pt(gtx.Dp(12)+gtx.Dp(theme.SpaceS), (hh-td.Size.Y)/2), func(gtx layout.Context) layout.Dimensions {
-		c.Add(gtx.Ops)
-		return td
-	})
-	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, hh)}
 }
 
 // ledgerApprovalCard is the Ledger direction's compact approval card (.ask):

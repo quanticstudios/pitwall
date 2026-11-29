@@ -136,6 +136,8 @@ type Transcript struct {
 	epoch      time.Time
 	now        time.Time
 	hrefs      map[string]string // memoized os.Stat -> FileURL (or "") by abs path
+	monoFor    *theme.Theme      // theme monoScale was measured for
+	monoScale  float32           // inline code scale matching UI x-height
 
 	open   map[string]bool // folds the user opened or closed, by id
 	fold   []int           // the items of the fold buildRows lays out
@@ -282,7 +284,7 @@ type trow struct {
 	i        int       // segItem, segProse: the item
 	top      bool      // segItem: a call on its own, not in a fold
 	open     bool      // segHead: the fold is open; segTurn: the turn's work shows
-	running  bool      // segHead, segReply, segTurn: the turn runs
+	running  bool      // segHead, segReply: the turn runs
 	res      *resolved // open: its details show
 	tail     layout.Widget
 	gap      unit.Dp   // space above it
@@ -303,7 +305,7 @@ const (
 	segHead                      // a turn's work log header
 	segItem                      // an item in an open work log
 	segProse                     // an item written for the reader, between the folds
-	segTurn                      // Worked for over a finished turn's work, Working for under a running one's
+	segTurn                      // Worked line over a finished turn's work
 	segReply                     // a turn's reply
 	segTodo                      // a turn's task list, its last task-list call i
 	segChanges                   // a finished turn's change card
@@ -1187,9 +1189,7 @@ func (t *Transcript) layoutChat(gtx layout.Context, th *theme.Theme, s *session.
 			}
 			dims = d.logHead(gtx, r)
 		case r.seg == segTurn:
-			if !r.running {
-				recordFold(turnID(s, r.b), t.toolMode() == ToolsAll)
-			}
+			recordFold(turnID(s, r.b), t.toolMode() == ToolsAll)
 			dims = d.turnLine(gtx, r)
 		case r.seg == segItem:
 			t.laid++
@@ -1718,9 +1718,6 @@ func (t *Transcript) buildBaseRows(gtx layout.Context, d *cdraw) {
 				t.resRow(gtx, block{}, &t.done[k])
 			}
 			t.rows = append(t.rows, trow{b: b, seg: segReply, running: run})
-		}
-		if run {
-			t.rows = append(t.rows, trow{b: whole, seg: segTurn, running: true})
 		}
 		t.changeRow(d, b, run)
 	}

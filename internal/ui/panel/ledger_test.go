@@ -270,3 +270,76 @@ func TestLayoutSwitchKeepsScroll(t *testing.T) {
 		t.Fatalf("after switch back: BeforeEnd=%v anchor=%q, want true/%q", tr.list.Position.BeforeEnd, tr.anchor, wantAnchor)
 	}
 }
+
+func TestLedgerWorkingTurnNoDuplicateAndKeepsGutter(t *testing.T) {
+	th := theme.Dark()
+	t0 := time.Date(2026, 11, 21, 14, 1, 0, 0, time.UTC)
+	at := func(sec int) string { return t0.Add(time.Duration(sec) * time.Second).Format(time.RFC3339Nano) }
+	now := t0.Add(15 * time.Second)
+	turn := "t1"
+
+	layoutLedger := func(s *session.Snapshot, mode string) *Transcript {
+		tr := &Transcript{Dir: "/repo", ChatLayout: LayoutLedger, ToolCalls: mode}
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(1100, 900)), Now: now}
+		tr.Layout(gtx, th, s, false)
+		return tr
+	}
+
+	// Running turn with visible work: no working tail row, and the first
+	// visible row of the turn keeps the Ledger turn-start gutter and divider.
+	s := &session.Snapshot{
+		SessionID:    "s1",
+		Provider:     model.ProviderClaude,
+		SessionState: session.StateRunning,
+		Running:      true,
+		Turns:        []session.TurnSummary{{ID: turn, State: session.TurnRunning, StartedAt: at(2)}},
+		Content: []session.Item{
+			{ID: "p1", Kind: session.KindUserPrompt, Text: "Run tests.", TurnID: &turn, CreatedAt: at(0), UpdatedAt: at(0)},
+			{ID: "c1", Kind: session.KindToolCall, TurnID: &turn, CreatedAt: at(2), UpdatedAt: at(2),
+				Tool: &session.ToolCall{CallID: "c1", ToolName: "Bash", Command: "go test ./...", Status: "running"}},
+		},
+	}
+	tr := layoutLedger(s, ToolsAll)
+	if len(tr.rows) != 2 {
+		t.Fatalf("running turn with tool call: got %d rows, want 2 (prompt + tool, no working row)", len(tr.rows))
+	}
+	if !tr.rows[1].gutter || !tr.rows[1].divider || !tr.rows[1].gutterAt.Equal(t0.Add(2*time.Second)) {
+		t.Fatalf("turn start gutter lost: gutter=%v divider=%v at=%v, want true/true/%v",
+			tr.rows[1].gutter, tr.rows[1].divider, tr.rows[1].gutterAt, t0.Add(2*time.Second))
+	}
+
+	// Running turn with hidden calls and a pending approval: approval card
+	// receives the turn's original start timestamp in its gutter.
+	sHidden := *s
+	sHidden.UpdatedAt = at(12)
+	sHidden.PendingApprovals = []session.Approval{{
+		ID:          "a1",
+		RequestType: session.RequestCommand,
+		Request:     &session.ToolRequest{ToolName: "Bash", Command: "git push"},
+	}}
+	trHidden := layoutLedger(&sHidden, ToolsNone)
+	if len(trHidden.rows) != 2 {
+		t.Fatalf("hidden calls + approval: got %d rows, want 2 (prompt + approval)", len(trHidden.rows))
+	}
+	if !trHidden.rows[1].gutter || !trHidden.rows[1].divider || !trHidden.rows[1].gutterAt.Equal(t0.Add(2*time.Second)) {
+		t.Fatalf("approval gutter = (%v, %v, %v), want (true, true, %v)",
+			trHidden.rows[1].gutter, trHidden.rows[1].divider, trHidden.rows[1].gutterAt, t0.Add(2*time.Second))
+	}
+
+	// Right after sending a prompt (no items yet): no duplicate working tail row.
+	sPrompt := &session.Snapshot{
+		SessionID:    "s1",
+		Provider:     model.ProviderClaude,
+		SessionState: session.StateRunning,
+		Running:      true,
+		UpdatedAt:    at(0),
+		Content: []session.Item{
+			{ID: "p1", Kind: session.KindUserPrompt, Text: "Run tests.", CreatedAt: at(0), UpdatedAt: at(0)},
+		},
+	}
+	trPrompt := layoutLedger(sPrompt, ToolsAll)
+	if len(trPrompt.rows) != 1 {
+		t.Fatalf("prompt-only running turn: got %d rows, want 1 (prompt only, composer shows status)", len(trPrompt.rows))
+	}
+}
