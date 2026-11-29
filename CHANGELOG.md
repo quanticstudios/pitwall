@@ -28,6 +28,7 @@ takes `--dry-run`.
 - Clear the focused pane's screen and scrollback while keeping the current prompt line, with **Clear pane** in the command palette or by binding `clear_pane` under `[keys]`. Full-screen apps on the alternate screen ignore it.
 - Inactive panes in a split can now be dimmed with a subtle veil from the theme. Off by default; turn it on in Settings, Appearance, Dim inactive panes, or with `[appearance] dim_inactive_panes = "on"`. A single pane is never dimmed, and dimmed panes keep painting live output.
 - Shift+click in a terminal pane extends the current selection from its anchor, keeping character, word, or line mode.
+- A `/skill` message in the desktop chat keeps the skill name in a purple chip and wraps the full text across lines instead of cutting it to one line.
 
 ## v0.3.17
 
