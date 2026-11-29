@@ -567,6 +567,11 @@ Killing a detached tab keeps its two-click confirmation. CLI kills keep
 their existing behavior. Closing the window keeps the daemon and its agents
 running.
 
+To make the focused pane stand out in a split, set **Settings > Appearance
+> Dim inactive panes** to **On**, or set `[appearance] dim_inactive_panes =
+"on"`. Every other pane in the visible split gets a subtle veil from the
+theme while still painting live output. A single pane is never dimmed.
+
 The same menu pins a tab and colors it. As in a browser, pinning moves the
 tab to the top, after the tabs already pinned (inside its group when it
 has one), and unpinning puts it right after them. A pinned tab shows a pin

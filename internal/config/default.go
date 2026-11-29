@@ -33,6 +33,7 @@ func defaults() Config {
 	c.Appear.ReduceMotion, c.Appear.RemoteControl = &off, &on
 	c.Appear.ConfirmClose = &on
 	c.Appear.HostSections = "divider"
+	c.Appear.DimInactivePanes = "off"
 	c.Worktrees = defaultWorktrees()
 	c.Git = defaultGit()
 	c.Sidebar = defaultSidebar()

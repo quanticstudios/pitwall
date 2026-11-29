@@ -48,6 +48,9 @@ mono_size = 14
 line_height = 1.1
 mono_fallback = ["Noto Sans Mono CJK SC"]
 
+[appearance]
+dim_inactive_panes = "off"              # or "on": veil every pane in a split except the focused one
+
 [layout]
 pane_gap = 4
 pane_margin = 4
@@ -409,6 +412,12 @@ turn. The dialog names the tab and agents and asks once for the whole close.
 Set `confirm_close = false`, or turn off **Settings > Appearance > Confirm
 close**, to skip this check. Pinned tabs still ask to unpin first, with no
 second dialog. CLI kills keep their existing behavior.
+
+`dim_inactive_panes` under `[appearance]` defaults to `"off"`. Set it to
+`"on"`, or pick **On** in **Settings > Appearance > Dim inactive panes**,
+to draw a subtle veil from the theme over every pane in a visible split
+except the focused one. A single pane is never dimmed, and dimmed panes
+keep painting live output.
 
 The muted text color of every built-in theme reads at 4.5:1 or better on
 its backgrounds. Status chips darken or lighten their text until it does,
