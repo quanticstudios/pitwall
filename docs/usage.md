@@ -942,7 +942,9 @@ Selecting text with the mouse copies it to the clipboard, as zellij and Warp
 do, and a small "Copied 42 characters" notice shows at the bottom of the panes.
 Drag to select, double-click a word, triple-click a line (the whole line
 the program printed, across the rows it wrapped onto), Alt+drag a block, or
-hold Shift when a program owns the mouse. Drag past the top or bottom of the
+hold Shift when a program owns the mouse. Shift+click extends an existing
+selection from its anchor, keeping character, word or line mode. Drag past the
+top or bottom of the
 pane to scroll it, faster the further you go, so one selection can take any
 amount of history. A selection stays on its text while new output scrolls
 it, and goes when that text leaves the history or the pane is resized. Copy

@@ -305,7 +305,7 @@ func (v *View) pointer(e pointer.Event, g *vt.Grid, m vt.Modes, focused bool) []
 		return nil
 	}
 	// Shift forces local selection even when the program owns the mouse.
-	if m.Mouse != vt.MouseOff && e.Modifiers&key.ModShift == 0 {
+	if m.Mouse != vt.MouseOff && e.Modifiers&key.ModShift == 0 && !v.dragging {
 		if focused {
 			// Gio reports the buttons held after the event; the program
 			// wants the one pressed or released.
@@ -328,8 +328,19 @@ func (v *View) pointer(e pointer.Event, g *vt.Grid, m vt.Modes, focused bool) []
 		if e.Buttons != pointer.ButtonPrimary {
 			return nil
 		}
-		v.clicks++
-		if e.Time-v.lastPress.Time >= 400*time.Millisecond || cell != v.lastCell || v.clicks > 3 {
+		same := e.Time-v.lastPress.Time < 400*time.Millisecond && cell == v.lastCell
+		// Shift+click extends an existing selection; a third rapid click on
+		// the same cell still promotes a Shift+double-click to a line select.
+		if e.Modifiers&key.ModShift != 0 && v.selOn && !(same && v.clicks == 2) {
+			v.clicks = 0
+			v.lastPress, v.lastCell = e, cell
+			v.extend(g, cell)
+			v.dragging, v.dragAt = true, e.Position
+			return nil
+		}
+		if same && v.clicks < 3 {
+			v.clicks++
+		} else {
 			v.clicks = 1
 		}
 		v.lastPress, v.lastCell = e, cell
@@ -337,15 +348,17 @@ func (v *View) pointer(e pointer.Event, g *vt.Grid, m vt.Modes, focused bool) []
 		switch v.clicks {
 		case 2:
 			x0, x1 := wordAt(g, cell.X, cell.Y)
-			v.selectDone(vt.Selection{A: vt.Pos{Line: at.Line, Col: x0}, B: vt.Pos{Line: at.Line, Col: x1}}, g)
+			v.wordA, v.wordB, v.selWord = vt.Pos{Line: at.Line, Col: x0}, vt.Pos{Line: at.Line, Col: x1}, true
+			v.selectDone(vt.Selection{A: v.wordA, B: v.wordB}, g)
 		case 3:
+			v.selWord = false
 			v.selectDone(vt.Selection{A: at, B: at, Mode: vt.SelectLines}, g)
 		default:
 			mode := vt.SelectChars
 			if e.Modifiers&key.ModAlt != 0 {
 				mode = vt.SelectBlock
 			}
-			v.sel, v.selOn, v.selCols = vt.Selection{A: at, B: at, Mode: mode}, false, g.Cols
+			v.sel, v.selOn, v.selCols, v.selWord = vt.Selection{A: at, B: at, Mode: mode}, false, g.Cols, false
 			v.dragging, v.dragAt = true, e.Position
 		}
 	case pointer.Drag:
