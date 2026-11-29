@@ -142,13 +142,30 @@ func promptSender(shown string) (sender, string) {
 	return s, shown[m[1]:]
 }
 
-var slashLine = regexp.MustCompile(`^/[A-Za-z][\w:.-]*(\s.*)?$`)
+var slashToken = regexp.MustCompile(`^/[A-Za-z][\w:.-]*`)
 
-// slashCommand is whether a prompt is a slash command alone, which shows
-// as a command chip, not a bubble.
-func slashCommand(text string) bool {
+// slashParts splits a leading /command or /skill from text: the token
+// (such as "/fleet"), the trimmed arguments after it, and whether text
+// starts with one. A path such as "/tmp/x" does not match because a
+// slash follows the first segment instead of whitespace or the end.
+func slashParts(text string) (cmd, args string, ok bool) {
 	t := strings.TrimSpace(text)
-	return t != "" && !strings.Contains(t, "\n") && slashLine.MatchString(t)
+	cmd = slashToken.FindString(t)
+	if cmd == "" {
+		return "", "", false
+	}
+	rest := t[len(cmd):]
+	if rest != "" && rest[0] != ' ' && rest[0] != '\t' && rest[0] != '\n' && rest[0] != '\r' {
+		return "", "", false
+	}
+	return cmd, strings.TrimSpace(rest), true
+}
+
+// slashCommand is whether a prompt is a bare slash command with no
+// arguments, which shows as a command chip alone rather than a bubble.
+func slashCommand(text string) bool {
+	_, args, ok := slashParts(text)
+	return ok && args == ""
 }
 
 // settingLabel is a setting divider's text with a model id named as the

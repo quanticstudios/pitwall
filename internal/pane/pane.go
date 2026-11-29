@@ -441,3 +441,16 @@ func (p *Pane) HistoryText(limit int) (int, string) {
 	defer p.mu.Unlock()
 	return vt.HistoryText(p.vt, limit)
 }
+
+// Clear clears the pane's screen and scrollback while keeping the current
+// prompt line. It does nothing and reports false on the alternate screen.
+func (p *Pane) Clear() bool {
+	p.mu.Lock()
+	c, ok := p.vt.(interface{ Clear() bool })
+	cleared := ok && c.Clear()
+	p.mu.Unlock()
+	if cleared {
+		p.signal()
+	}
+	return cleared
+}

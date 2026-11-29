@@ -1167,8 +1167,9 @@ func TestTypeLines(t *testing.T) {
 }
 
 // Claude Code numbers a pasted image once it has read the file, so a small
-// one pasted second could take #1: each image's path goes in only after
-// the one before shows its [Image #N] token.
+// one pasted second could take #1, and Enter before the last image finishes
+// reading drops it: each image's path waits for its [Image #N] token before
+// the next image, the text or Enter goes in.
 func TestTypeLetterImageOrder(t *testing.T) {
 	d, f, _ := remoteDaemon(t)
 	p := f.pane(0) // Claude Code
@@ -1177,28 +1178,86 @@ func TestTypeLetterImageOrder(t *testing.T) {
 	p.mu.Unlock()
 	old := imageWait.set(2 * time.Second)
 	defer imageWait.set(old)
-	early := make(chan bool, 1)
+	earlySecond := make(chan bool, 1)
+	earlyText := make(chan bool, 1)
 	go func() {
 		for !strings.Contains(p.got(), "a.png") {
 			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(50 * time.Millisecond) // Claude Code reads the picture
+		time.Sleep(50 * time.Millisecond) // Claude Code reads the first picture
 		p.mu.Lock()
-		early <- strings.Contains(string(p.input), "b.png")
+		earlySecond <- strings.Contains(string(p.input), "b.png")
 		p.screen = []string{"> [Image #1] "}
+		p.mu.Unlock()
+
+		for !strings.Contains(p.got(), "b.png") {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond) // Claude Code reads the second picture
+		p.mu.Lock()
+		earlyText <- strings.Contains(string(p.input), "look")
+		p.screen = []string{"> [Image #1] [Image #2] "}
 		p.mu.Unlock()
 	}()
 	if err := d.typeLetter("a", p, []string{"/tmp/a.png", "/tmp/b.png"}, "look", nil); err != nil {
 		t.Fatal(err)
 	}
-	if <-early {
+	if <-earlySecond {
 		t.Fatal("the second path went in before the first image's token showed")
 	}
-	for end := time.Now().Add(time.Second); !strings.Contains(p.got(), "b.png") && time.Now().Before(end); {
+	if <-earlyText {
+		t.Fatal("text went in before the last image's token showed")
+	}
+	for end := time.Now().Add(time.Second); !strings.Contains(p.got(), "look") && time.Now().Before(end); {
 		time.Sleep(time.Millisecond) // the pane takes input off this goroutine
 	}
-	if got := p.got(); !strings.Contains(got, "b.png") || strings.Index(got, "a.png") > strings.Index(got, "b.png") {
-		t.Fatalf("typed %q: want a.png first", got)
+	if got := p.got(); !strings.Contains(got, "b.png") || strings.Index(got, "a.png") > strings.Index(got, "b.png") || strings.Index(got, "b.png") > strings.Index(got, "look") {
+		t.Fatalf("typed %q: want a.png, then b.png, then look", got)
+	}
+}
+
+// TestTypeLetterWaitsForSingleImageInBox: a single image waits for [Image #1]
+// inside Claude Code's input box even when earlier output above the box
+// holds [Image #1] and scrolls away while Claude reads the file.
+func TestTypeLetterWaitsForSingleImageInBox(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	p := f.pane(0) // Claude Code
+	rule := strings.Repeat("─", 40)
+	p.mu.Lock()
+	p.screen = []string{"  [Image #1] earlier prompt", rule, "❯ ", rule}
+	p.mu.Unlock()
+	old := imageWait.set(2 * time.Second)
+	defer imageWait.set(old)
+	early := make(chan bool, 1)
+	go func() {
+		for !strings.Contains(p.got(), "shot.png") {
+			time.Sleep(time.Millisecond)
+		}
+		// A transient redraw hiding a box border while earlier [Image #1] is still
+		// above the box must not count as the new image attaching.
+		p.mu.Lock()
+		p.screen = []string{"  [Image #1] earlier prompt", "❯ "}
+		p.mu.Unlock()
+		time.Sleep(40 * time.Millisecond)
+		// Earlier [Image #1] then scrolls off the top while Claude still reads the file.
+		p.mu.Lock()
+		p.screen = []string{"  working...", rule, "❯ ", rule}
+		p.mu.Unlock()
+		time.Sleep(40 * time.Millisecond)
+		p.mu.Lock()
+		early <- strings.Contains(string(p.input), "why is this cut?")
+		p.screen = []string{"  working...", rule, "❯ [Image #1] ", rule}
+		p.mu.Unlock()
+	}()
+	if err := d.typeLetter("a", p, []string{"/tmp/shot.png"}, "why is this cut?", nil); err != nil {
+		t.Fatal(err)
+	}
+	if <-early {
+		t.Fatal("text went in before [Image #1] showed in Claude's input box")
+	}
+	waitUntil(t, "text typed", func() bool { return strings.Contains(p.got(), "why is this cut?") })
+	if got := p.got(); strings.Index(got, "shot.png") > strings.Index(got, "why is this cut?") {
+		t.Fatalf("typed %q: want shot.png before text", got)
 	}
 }
 

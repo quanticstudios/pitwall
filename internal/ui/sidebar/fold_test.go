@@ -369,8 +369,8 @@ func TestParentWorkerDedup(t *testing.T) {
 }
 
 // TestSmartAutoFold: fleets with <=4 sub-rows start expanded; fleets with >4
-// auto-fold, display a clickable summary chip ("1 blocked · 7 working · 4 done"),
-// keep asking workers visible underneath, and toggle cleanly on click.
+// auto-fold with no summary row (the fold chip on the tab row carries the
+// count), keep asking workers visible underneath, and toggle on the chip.
 func TestSmartAutoFold(t *testing.T) {
 	h := &dragHarness{t: t, now: time.Unix(1e9, 0)}
 	h.st = model.State{
@@ -397,30 +397,28 @@ func TestSmartAutoFold(t *testing.T) {
 	if !h.s.isFolded(v, "o") {
 		t.Fatal("12-worker fleet did not auto-fold")
 	}
-	if !h.s.showFoldSummary(v, "o") {
-		t.Fatal("auto-folded fleet did not show summary chip")
-	}
-	if got, want := foldSummaryText(v, v.subsOf("o")), "1 blocked · 7 working · 4 done"; got != want {
-		t.Fatalf("summary = %q, want %q", got, want)
-	}
 	if got, want := h.keys(), []string{"so", "awc"}; !slices.Equal(got, want) {
 		t.Fatalf("auto-folded elems = %v, want only parent and blocked worker %v", got, want)
 	}
 
-	// Clicking the summary chip directly under the parent row expands all 12.
-	oElem := h.elem('s', "o")
-	chipPt := f32.Pt(60, float32(chromeTop+oElem.bot+12))
-	h.move(chipPt)
-	h.click(chipPt)
+	// The asking worker sits right under the parent row: no summary row.
+	if o, w := h.elem('s', "o"), h.elem('a', "wc"); w.top-o.bot > 12 {
+		t.Fatalf("gap between parent and first worker = %d, want no summary row", w.top-o.bot)
+	}
+
+	// Clicking the fold pill on line 2 expands all 12.
+	foldPill := h.at("o", 40).Add(f32.Pt(-100+8+32+6, 0))
+	h.move(foldPill)
+	h.click(foldPill)
 	if h.s.isFolded(v, "o") {
-		t.Fatal("clicking summary chip did not expand auto-folded fleet")
+		t.Fatal("clicking the fold pill did not expand auto-folded fleet")
 	}
 	if len(h.keys()) != 13 {
 		t.Fatalf("expanded elems = %d, want 13 (parent + 12 workers)", len(h.keys()))
 	}
 
-	// Clicking the unified fold pill on line 2 folds it back.
-	foldPill := h.at("o", 40).Add(f32.Pt(-100+8+32+6, 0))
+	// Clicking it again folds it back.
+	foldPill = h.at("o", 40).Add(f32.Pt(-100+8+32+6, 0))
 	h.move(foldPill)
 	h.click(foldPill)
 	if !h.s.isFolded(v, "o") || len(h.keys()) != 2 {

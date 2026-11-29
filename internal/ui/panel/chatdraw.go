@@ -322,10 +322,16 @@ func (d *cdraw) block(gtx layout.Context, b block) layout.Dimensions {
 // prompt is a user prompt's bubble on the right, its images above the
 // text.
 func (d *cdraw) prompt(gtx layout.Context, it *session.Item) layout.Dimensions {
-	th := d.th
 	if slashCommand(it.Text) && len(it.Attachments) == 0 {
 		return d.commandChip(gtx, strings.TrimSpace(it.Text), true)
 	}
+	return d.promptBubble(gtx, it, true)
+}
+
+// promptBubble draws it in the user's right-aligned bubble, with Copy,
+// Edit and Rewind on hover when tools is true.
+func (d *cdraw) promptBubble(gtx layout.Context, it *session.Item, tools bool) layout.Dimensions {
+	th := d.th
 	maxW := d.col * 84 / 100
 	px, py := gtx.Dp(14), gtx.Dp(10)
 	g := gtx
@@ -346,7 +352,9 @@ func (d *cdraw) prompt(gtx layout.Context, it *session.Item) layout.Dimensions {
 	o := op.Offset(image.Pt(x+px, py)).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	o.Pop()
-	d.promptTools(gtx, it, x, bh)
+	if tools {
+		d.promptTools(gtx, it, x, bh)
+	}
 	return layout.Dimensions{Size: image.Pt(d.col, bh)}
 }
 
@@ -418,12 +426,16 @@ func (d *cdraw) imageChips(gtx layout.Context, sl *widget.Selectable, chips []ch
 	}
 }
 
-// imageChip draws an image token's chip over its slot: the blue chip
-// colors, a 1 em image icon in the room left of its label's region r, and
-// the label redrawn in blue on the line's baseline.
+// imageChip draws an inline chip over its slot: blue with an image icon
+// for [Image #N], or purple with a lightning icon for a leading /skill,
+// and the label redrawn in the chip's color on the line's baseline.
 func (d *cdraw) imageChip(gtx layout.Context, slot image.Rectangle, r widget.Region, c chip, st tstyle) {
 	th := d.th
-	bg, fg := th.Chip(th.Blue, th.SurfaceSecondary)
+	col, ic := th.Blue, "image"
+	if c.skill {
+		col, ic = th.Purple, "zap"
+	}
+	bg, fg := th.Chip(col, th.SurfaceSecondary)
 	em := gtx.Sp(st.size)
 	base := r.Bounds.Max.Y - r.Baseline
 	top, bottom, iconY := theme.ChipRows(base, em, gtx.Dp(2))
@@ -431,7 +443,7 @@ func (d *cdraw) imageChip(gtx layout.Context, slot image.Rectangle, r widget.Reg
 	paint.FillShape(gtx.Ops, bg, clip.UniformRRect(box, gtx.Dp(5)).Op(gtx.Ops))
 	ix := box.Min.X + (r.Bounds.Min.X-box.Min.X-em)*6/10 // the slot's slack split 6:4 like its 6 dp and 4 dp pads
 	at(gtx, image.Pt(ix, iconY), func(gtx layout.Context) layout.Dimensions {
-		return sidebar.Icon(gtx, "image", em, fg)
+		return sidebar.Icon(gtx, ic, em, fg)
 	})
 	call, ld := measure(gtx, func(gtx layout.Context) layout.Dimensions {
 		return widget.Label{MaxLines: 1}.Layout(gtx, th.Shaper, st.f, st.size, c.name, material(gtx, fg))

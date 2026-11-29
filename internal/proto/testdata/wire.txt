@@ -1,4 +1,4 @@
-18.105
+18.106
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -82,6 +82,7 @@ proto.ChatSuggest{Chat string; Turn string}
 proto.ChatSuggestResult{Chat string; Turn string; Text string; Code string; Err string}
 proto.ChatTerminal{Chat string; On bool}
 proto.ChatUnarchive{Chat string}
+proto.ClearPane{Pane string}
 proto.CloseDoneWorkers{WorkspaceID string}
 proto.ClosePane{Pane string}
 proto.CloseTab{WorkspaceID string; TabID string}

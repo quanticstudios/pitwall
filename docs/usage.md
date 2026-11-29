@@ -542,6 +542,11 @@ screen. Editor panes close on a daemon restart or reboot.
 CLI exports above 63 MiB return an error; use `--lines N` for fewer lines.
 The editor action has no reply-size limit.
 
+To clear the focused pane's screen and scrollback while keeping the current
+prompt line, run **Clear pane** from the command palette or bind `clear_pane`
+under `[keys]`. It is unbound by default and does nothing in a full-screen
+app on the alternate screen.
+
 <img src="media/scrollback-editor.png" alt="A pane's scrollback open in nvim in a split to its right" width="800">
 
 <img src="media/panemode.webp" alt="Pane mode: split down, move focus right, toggle fullscreen and leave with Esc, with the PANE hint showing the keys" width="800">
@@ -561,6 +566,11 @@ close**, or set `[appearance] confirm_close = false`, to skip this check.
 Killing a detached tab keeps its two-click confirmation. CLI kills keep
 their existing behavior. Closing the window keeps the daemon and its agents
 running.
+
+To make the focused pane stand out in a split, set **Settings > Appearance
+> Dim inactive panes** to **On**, or set `[appearance] dim_inactive_panes =
+"on"`. Every other pane in the visible split gets a subtle veil from the
+theme while still painting live output. A single pane is never dimmed.
 
 The same menu pins a tab and colors it. As in a browser, pinning moves the
 tab to the top, after the tabs already pinned (inside its group when it
@@ -942,7 +952,9 @@ Selecting text with the mouse copies it to the clipboard, as zellij and Warp
 do, and a small "Copied 42 characters" notice shows at the bottom of the panes.
 Drag to select, double-click a word, triple-click a line (the whole line
 the program printed, across the rows it wrapped onto), Alt+drag a block, or
-hold Shift when a program owns the mouse. Drag past the top or bottom of the
+hold Shift when a program owns the mouse. Shift+click extends an existing
+selection from its anchor, keeping character, word or line mode. Drag past the
+top or bottom of the
 pane to scroll it, faster the further you go, so one selection can take any
 amount of history. A selection stays on its text while new output scrolls
 it, and goes when that text leaves the history or the pane is resized. Copy

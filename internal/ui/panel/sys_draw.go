@@ -54,7 +54,13 @@ func (d *cdraw) sysItem(gtx layout.Context, it *session.Item, inLog bool) layout
 	}
 	switch it.Phase {
 	case session.PhaseCommand:
-		return pad(func(gtx layout.Context) layout.Dimensions { return d.commandChip(gtx, txt, !inLog) })
+		if _, args, ok := slashParts(txt); ok && args != "" {
+			if !inLog && !d.ledger {
+				return d.promptBubble(gtx, it, false)
+			}
+			return pad(func(gtx layout.Context) layout.Dimensions { return d.promptText(gtx, it) })
+		}
+		return pad(func(gtx layout.Context) layout.Dimensions { return d.commandChip(gtx, txt, !inLog && !d.ledger) })
 	case session.PhaseOutput:
 		return pad(func(gtx layout.Context) layout.Dimensions { return d.commandOutput(gtx, it.ID, txt, !inLog) })
 	case session.PhaseSetting:

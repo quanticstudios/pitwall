@@ -15,11 +15,13 @@ import (
 // lines.
 const nbsp = " "
 
-// chip is an [Image #N] token as the prompt draws it: label is the rune
-// range of its name in the drawn text, slot that and its padding.
+// chip is an inline token as a prompt draws it (an [Image #N] or a
+// leading /skill): label is the rune range of its name in the drawn
+// text, slot that and its padding.
 type chip struct {
 	label, slot [2]int
 	name        string
+	skill       bool
 }
 
 // ctext is a prompt with its tokens widened for chips, and the way back
@@ -36,11 +38,11 @@ type ctext struct {
 	head string
 }
 
-// chipText widens each [Image #N] in s to lead no-break spaces, the
-// name "Image #N" and trail spaces: the room a chip's icon and padding
-// take.
+// chipText widens a leading /skill and each [Image #N] in s to lead
+// no-break spaces, the chip label and trail spaces: the room a chip's
+// icon and padding take.
 func chipText(s string, lead, trail int) ctext {
-	return spansChips([]mdview.Span{{Text: s}}, nil, [2]int{lead, trail}).ct
+	return spansChipsAt([]mdview.Span{{Text: s}}, nil, [2]int{lead, trail}, true).ct
 }
 
 // typed is the typed text that drawn runes [a, b) stand for.

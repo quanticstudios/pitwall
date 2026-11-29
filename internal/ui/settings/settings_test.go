@@ -405,3 +405,53 @@ func TestCount(t *testing.T) {
 		}
 	}
 }
+
+func TestDimInactivePanesSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	var p Page
+	p.Show(path)
+	p.s, _ = config.LoadFile(path)
+	p.th = theme.Dark()
+	var ops op.Ops
+	gtx := gl.Context{Ops: &ops, Constraints: gl.Exact(image.Pt(800, 600))}
+	findRow := func() *row {
+		for _, sec := range p.appearance() {
+			if sec.title != "Panes" {
+				continue
+			}
+			for i := range sec.rows {
+				if sec.rows[i].label == "Dim inactive panes" {
+					return &sec.rows[i]
+				}
+			}
+		}
+		t.Fatal("missing Appearance > Panes > Dim inactive panes row")
+		return nil
+	}
+	const ddKey = "pick:appearance.dim_inactive_panes"
+	// Open the dropdown and pick On, then Off.
+	for _, tc := range []struct {
+		opt  string
+		want bool
+	}{
+		{"on", true},
+		{"off", false},
+	} {
+		r := findRow()
+		p.btn("dd:" + ddKey).Click()
+		r.control(gtx)
+		if p.dd != ddKey {
+			t.Fatalf("after clicking dropdown, p.dd = %q, want %q", p.dd, ddKey)
+		}
+		p.btn(ddKey + ":" + tc.opt).Click()
+		r.control(gtx)
+		if p.dd != "" {
+			t.Fatalf("after picking %s, p.dd = %q, want closed", tc.opt, p.dd)
+		}
+		s, probs := config.LoadFile(path)
+		if len(probs) != 0 || s.DimInactivePanes != tc.want {
+			t.Fatalf("pick %s: DimInactivePanes=%v, want %v; probs=%v", tc.opt, s.DimInactivePanes, tc.want, probs)
+		}
+		p.s = s
+	}
+}

@@ -22,6 +22,15 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- A folded group of workers no longer adds a "9 working · Show all" row under its tab. The people chip on the tab row already shows the count and opens the list, and workers waiting on you still show while it is folded.
+- Clear the focused pane's screen and scrollback while keeping the current prompt line, with **Clear pane** in the command palette or by binding `clear_pane` under `[keys]`. Full-screen apps on the alternate screen ignore it.
+- Inactive panes in a split can now be dimmed with a subtle veil from the theme. Off by default; turn it on in Settings, Appearance, Dim inactive panes, or with `[appearance] dim_inactive_panes = "on"`. A single pane is never dimmed, and dimmed panes keep painting live output.
+- Shift+click in a terminal pane extends the current selection from its anchor, keeping character, word, or line mode.
+- A `/skill` message in the desktop chat keeps the skill name in a purple chip and wraps the full text across lines instead of cutting it to one line.
+- Images sent with a queued message now reach Claude Code and show in the desktop and phone chats after delivery. Pitwall waits for Claude Code to attach each pasted image before pressing Enter, and reads image blocks on mid-turn queued messages from its transcript.
+
 ## v0.3.17
 
 - The phone sets a Codex tab's model, effort and permissions. pitwall picks them in Codex's own /model and /permissions menus and presses s, so they hold for that session and Codex's config.toml stays as it was.

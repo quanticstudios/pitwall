@@ -76,10 +76,20 @@ func boxRows(g vt.Grid) (raw, shown []string) {
 	return raw, shown
 }
 
-// claudeDraft reads the box Claude Code draws between its last two rules,
-// which opens with ❯, or with ! in shell mode.
-func claudeDraft(raw, shown []string) bool {
-	top, bottom := -1, -1
+// ClaudeInput returns the text inside Claude Code's input box (between its
+// last two rules, opening with ❯ or !), or false when the screen shows none.
+func ClaudeInput(g vt.Grid) (string, bool) {
+	raw, _ := boxRows(g)
+	top, bottom, ok := claudeBoxBounds(raw)
+	if !ok {
+		return "", false
+	}
+	return strings.Join(raw[top+1:bottom], "\n"), true
+}
+
+// claudeBoxBounds finds the rules framing Claude Code's input box.
+func claudeBoxBounds(raw []string) (top, bottom int, ok bool) {
+	top, bottom = -1, -1
 	for i := len(raw) - 1; i >= 0 && top < 0; i-- {
 		if !isRule(raw[i]) {
 			continue
@@ -91,10 +101,20 @@ func claudeDraft(raw, shown []string) bool {
 		}
 	}
 	if top < 0 {
-		return false
+		return 0, 0, false
 	}
 	box := strings.TrimSpace(strings.Join(raw[top+1:bottom], "\n"))
 	if !strings.HasPrefix(box, "❯") && !strings.HasPrefix(box, "!") {
+		return 0, 0, false
+	}
+	return top, bottom, true
+}
+
+// claudeDraft reads the box Claude Code draws between its last two rules,
+// which opens with ❯, or with ! in shell mode.
+func claudeDraft(raw, shown []string) bool {
+	top, bottom, ok := claudeBoxBounds(raw)
+	if !ok {
 		return false
 	}
 	text := strings.TrimSpace(strings.Join(shown[top+1:bottom], "\n"))

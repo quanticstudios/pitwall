@@ -817,6 +817,10 @@ func (p *Page) appearance() []section {
 				control: p.themePicker("theme_dark", p.s.ThemeDark, "aide-dark")},
 		)
 	}
+	dimPanes := "off"
+	if p.s.DimInactivePanes {
+		dimPanes = "on"
+	}
 	return []section{
 		{rows: themeRows},
 		{title: "Text", rows: []row{
@@ -860,6 +864,9 @@ func (p *Page) appearance() []section {
 				})},
 		}},
 		{title: "Panes", rows: []row{
+			{label: "Dim inactive panes", desc: "Veil every pane in a split except the focused one. A single pane is never dimmed.",
+				extra:   "dim_inactive_panes dim panes unfocused inactive split veil focus",
+				control: p.dropdown("appearance", "dim_inactive_panes", []string{"off", "on"}, []string{"Off", "On"}, dimPanes)},
 			{label: "Confirm close", desc: "Ask before closing a tab or pane with an agent working or waiting on you mid-turn. Pinned tabs always ask to unpin first.",
 				extra: "confirm_close stop kill agent tab", control: p.toggle("appearance", "confirm_close", p.s.ConfirmClose)},
 			{label: "Pane gap", desc: "Space between split panes, in dp.", extra: "spacing split",

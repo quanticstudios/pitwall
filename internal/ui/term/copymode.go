@@ -60,12 +60,12 @@ func (v *View) toggleCopyMode(g *vt.Grid, rows int) {
 	if !g.Cursor.Visible || g.Cursor.Y >= g.Rows {
 		v.cm.cur = vt.Pos{Line: v.top + uint64(max(0, min(rows, g.Rows)-1))}
 	}
-	v.selOn, v.dragging = false, false
+	v.selOn, v.selWord, v.dragging = false, false, false
 }
 
 func (v *View) exitCopyMode() {
 	v.cm = copyMode{}
-	v.selOn = false
+	v.selOn, v.selWord = false, false
 }
 
 // copyModeKey runs one key press in copy mode.

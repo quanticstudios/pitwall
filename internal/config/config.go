@@ -101,6 +101,7 @@ type Keys struct {
 	SplitRight      Binding `toml:"split_right" group:"Panes" doc:"Split the pane to the right"`
 	SplitDown       Binding `toml:"split_down" group:"Panes" doc:"Split the pane below"`
 	EditScrollback  Binding `toml:"edit_scrollback" group:"Panes" doc:"Open scrollback in editor"`
+	ClearPane       Binding `toml:"clear_pane" group:"Panes" doc:"Clear pane: clear the focused pane's screen and scrollback, keeping the prompt line"`
 	ClosePane       Binding `toml:"close_pane" group:"Panes" doc:"Close the pane (the tab with its last pane)"`
 	Switcher        Binding `toml:"switcher" group:"Tabs" doc:"Show or hide the tab switcher"`
 	PinSwitcher     Binding `toml:"pin_switcher" group:"Tabs" doc:"Keep the switcher open after the hold modifier is released"`
@@ -241,13 +242,14 @@ type Font struct {
 
 // Appearance is [appearance].
 type Appearance struct {
-	FollowSystem  *bool  `toml:"follow_system" doc:"Switch between theme_light and theme_dark to match the system light or dark appearance"`
-	ThemeLight    string `toml:"theme_light" enum:"@themes" doc:"Theme used when follow_system is on and the system is in light mode (default aide-light)"`
-	ThemeDark     string `toml:"theme_dark" enum:"@themes" doc:"Theme used when follow_system is on and the system is in dark mode (default aide-dark)"`
-	ConfirmClose  *bool  `toml:"confirm_close" doc:"Ask before closing a tab or pane with an agent mid-turn. Pinned tabs always ask to unpin first. On by default"`
-	ReduceMotion  *bool  `toml:"reduce_motion" doc:"Show dialogs, menus, hover and focus changes at once instead of easing them in"`
-	RemoteControl *bool  `toml:"remote_control" doc:"Mark a tab in the sidebar, under its agent's icon, while its agent can be driven from another device: Claude Code with /remote-control on"`
-	HostSections  string `toml:"host_sections" enum:"divider,sections" doc:"How the sidebar splits a shared session's tabs by machine. divider puts a thin labelled line above each machine's tabs; sections gives each machine a header that collapses. Both show the host's latency or why it is offline. See docs/remote.md"`
+	FollowSystem     *bool  `toml:"follow_system" doc:"Switch between theme_light and theme_dark to match the system light or dark appearance"`
+	ThemeLight       string `toml:"theme_light" enum:"@themes" doc:"Theme used when follow_system is on and the system is in light mode (default aide-light)"`
+	ThemeDark        string `toml:"theme_dark" enum:"@themes" doc:"Theme used when follow_system is on and the system is in dark mode (default aide-dark)"`
+	ConfirmClose     *bool  `toml:"confirm_close" doc:"Ask before closing a tab or pane with an agent mid-turn. Pinned tabs always ask to unpin first. On by default"`
+	ReduceMotion     *bool  `toml:"reduce_motion" doc:"Show dialogs, menus, hover and focus changes at once instead of easing them in"`
+	RemoteControl    *bool  `toml:"remote_control" doc:"Mark a tab in the sidebar, under its agent's icon, while its agent can be driven from another device: Claude Code with /remote-control on"`
+	HostSections     string `toml:"host_sections" enum:"divider,sections" doc:"How the sidebar splits a shared session's tabs by machine. divider puts a thin labelled line above each machine's tabs; sections gives each machine a header that collapses. Both show the host's latency or why it is offline. See docs/remote.md"`
+	DimInactivePanes string `toml:"dim_inactive_panes" enum:"off,on" doc:"Dim every pane in a split except the focused one with a subtle veil from the theme. Off by default. A single pane is never dimmed"`
 }
 
 // Layout is [layout].
@@ -354,6 +356,9 @@ type Settings struct {
 	// HostSections is [appearance] host_sections = "sections": a shared
 	// session's machines get collapsible headers, not divider lines.
 	HostSections bool
+	// DimInactivePanes is [appearance] dim_inactive_panes = "on": veil every
+	// pane in a visible split except the focused one.
+	DimInactivePanes bool
 	// MaxRunning is [agents] max_running: 0 for no limit.
 	MaxRunning int
 	// KeepAwake blocks Linux sleep or macOS idle sleep during work and for KeepAwakeGrace afterward.
@@ -684,6 +689,13 @@ func LoadFile(path string) (Settings, []Problem) {
 		s.HostSections = true
 	default:
 		fi = append(fi, issue{"appearance.host_sections", fmt.Sprintf("%q is not divider or sections; using divider", c.Appear.HostSections)})
+	}
+	switch c.Appear.DimInactivePanes {
+	case "", "off":
+	case "on":
+		s.DimInactivePanes = true
+	default:
+		fi = append(fi, issue{"appearance.dim_inactive_panes", fmt.Sprintf("%q is not off or on; using off", c.Appear.DimInactivePanes)})
 	}
 	s.LimitsInSidebar = c.Usage.LimitsInSidebar != nil && *c.Usage.LimitsInSidebar
 	for i, h := range c.Hosts {

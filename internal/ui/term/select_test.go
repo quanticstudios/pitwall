@@ -32,10 +32,14 @@ func newPane(t *testing.T) *pane {
 
 // frame lays out g after queuing evs and returns the program's input.
 func (p *pane) frame(g *vt.Grid, evs ...event.Event) string {
+	return p.frameModes(g, vt.Modes{}, evs...)
+}
+
+func (p *pane) frameModes(g *vt.Grid, m vt.Modes, evs ...event.Event) string {
 	p.r.Queue(evs...)
 	gtx := testContext(image.Pt(400, 300))
 	gtx.Source, gtx.Now = p.r.Source(), p.now
-	_, in, _, _ := p.v.Layout(gtx, testTheme(), g, vt.Modes{}, true)
+	_, in, _, _ := p.v.Layout(gtx, testTheme(), g, m, true)
 	p.r.Frame(gtx.Ops)
 	return string(in)
 }
@@ -326,5 +330,137 @@ func TestAddToChat(t *testing.T) {
 	p.frame(g)
 	if c, ok := p.v.ToChat(); !ok || c.Text != "FAIL ./b\nok ./c" {
 		t.Fatalf("Run: %+v %v", c, ok)
+	}
+}
+
+// TestShiftClickExtend checks Shift+click extends an existing selection from
+// its anchor in char, word and line modes, leaves no-selection clicks alone,
+// and still forces local selection when the program owns the mouse.
+func TestShiftClickExtend(t *testing.T) {
+	p := newPane(t)
+	p.v.CopyOnSelect = true
+	g := grid("alpha beta gamma", "delta epsilon")
+	p.v.SetScroll(0, 0, 0)
+	p.frame(g)
+
+	// No selection: Shift+click selects nothing.
+	p.frame(g, p.press(6, 0, key.ModShift), p.release(6, 0))
+	if p.v.Selected() {
+		t.Fatal("Shift+click with no selection selected text")
+	}
+	if c, ok := p.v.Copied(); ok {
+		t.Fatalf("Shift+click with no selection copied %+v", c)
+	}
+
+	// Character selection: extend forward, backward past anchor, and across lines.
+	p.frame(g, p.press(2, 0, 0), p.move(4, 0), p.release(4, 0))
+	if c, ok := p.v.Copied(); !ok || c.Text != "pha" {
+		t.Fatalf("initial drag: %+v %v", c, ok)
+	}
+	p.frame(g, p.press(9, 0, key.ModShift), p.release(9, 0))
+	if c, ok := p.v.Copied(); !ok || c.Text != "pha beta" {
+		t.Errorf("char extend forward: %+v %v, want %q", c, ok, "pha beta")
+	}
+	p.frame(g, p.press(0, 0, key.ModShift), p.release(0, 0))
+	if c, ok := p.v.Copied(); !ok || c.Text != "alp" {
+		t.Errorf("char extend backward: %+v %v, want %q", c, ok, "alp")
+	}
+	p.frame(g, p.press(3, 1, key.ModShift), p.release(3, 1))
+	if c, ok := p.v.Copied(); !ok || c.Text != "pha beta gamma\ndelt" {
+		t.Errorf("char extend across lines: %+v %v", c, ok)
+	}
+
+	// Word selection (double click): extend forward, backward and forward again.
+	click := p.press(7, 0, 0) // inside "beta" (6..9)
+	click2 := click
+	click2.Time += 100 * time.Millisecond
+	p.frame(g, click, p.release(7, 0), click2, p.release(7, 0))
+	if c, ok := p.v.Copied(); !ok || c.Text != "beta" {
+		t.Fatalf("double click: %+v %v", c, ok)
+	}
+	p.frame(g, p.press(12, 0, key.ModShift), p.release(12, 0)) // inside "gamma"
+	if c, ok := p.v.Copied(); !ok || c.Text != "beta gamma" {
+		t.Errorf("word extend forward: %+v %v, want %q", c, ok, "beta gamma")
+	}
+	p.frame(g, p.press(2, 0, key.ModShift), p.release(2, 0)) // inside "alpha"
+	if c, ok := p.v.Copied(); !ok || c.Text != "alpha beta" {
+		t.Errorf("word extend backward: %+v %v, want %q", c, ok, "alpha beta")
+	}
+	p.frame(g, p.press(12, 0, key.ModShift), p.release(12, 0)) // forward again keeps anchor word
+	if c, ok := p.v.Copied(); !ok || c.Text != "beta gamma" {
+		t.Errorf("word extend forward again: %+v %v, want %q", c, ok, "beta gamma")
+	}
+	p.frame(g, p.press(1, 1, key.ModShift), p.release(1, 1)) // inside "delta" on next line
+	if c, ok := p.v.Copied(); !ok || c.Text != "beta gamma\ndelta" {
+		t.Errorf("word extend next line: %+v %v, want %q", c, ok, "beta gamma\ndelta")
+	}
+
+	// Line selection (triple click): extend forward and backward across wrapped lines.
+	wg := wrapped("one", `long l\`, `ine he\`, "re", "x  y", "last")
+	p.frame(wg)
+	tclick := p.press(1, 2, 0)
+	tevs := []event.Event{tclick, p.release(1, 2)}
+	for range 2 {
+		tclick.Time += 100 * time.Millisecond
+		tevs = append(tevs, tclick, p.release(1, 2))
+	}
+	p.frame(wg, tevs...)
+	if c, ok := p.v.Copied(); !ok || c.Text != "long line here" || c.Sel.Mode != vt.SelectLines {
+		t.Fatalf("triple click: %+v %v", c, ok)
+	}
+	p.frame(wg, p.press(0, 4, key.ModShift), p.release(0, 4))
+	if c, ok := p.v.Copied(); !ok || c.Text != "long line here\nx  y" || c.Sel.Mode != vt.SelectLines {
+		t.Errorf("line extend forward: %+v %v", c, ok)
+	}
+	p.frame(wg, p.press(2, 0, key.ModShift), p.release(2, 0))
+	if c, ok := p.v.Copied(); !ok || c.Text != "one\nlong line here" || c.Sel.Mode != vt.SelectLines {
+		t.Errorf("line extend backward: %+v %v", c, ok)
+	}
+
+	// Mouse owned by the program: Shift still forces local drag, Shift+click
+	// extends locally, and Shift+triple-click still selects a line.
+	p2 := newPane(t)
+	p2.v.CopyOnSelect = true
+	p2.v.SetScroll(0, 0, 0)
+	mouse := vt.Modes{Mouse: vt.MouseNormal, MouseSGR: true}
+	p2.frameModes(g, mouse)
+
+	// Plain click goes to the program.
+	if in := p2.frameModes(g, mouse, p2.press(1, 0, 0), p2.release(1, 0)); in == "" || p2.v.Selected() {
+		t.Errorf("plain click with mouse on: input %q, selected %v", in, p2.v.Selected())
+	}
+	// Shift+drag with no selection selects locally and sends nothing.
+	if in := p2.frameModes(g, mouse, p2.press(6, 0, key.ModShift), p2.move(9, 0), p2.release(9, 0)); in != "" {
+		t.Errorf("Shift+drag leaked %q to program", in)
+	}
+	if c, ok := p2.v.Copied(); !ok || c.Text != "beta" {
+		t.Fatalf("Shift+drag with mouse on: %+v %v", c, ok)
+	}
+	// Shift+click extends that selection locally and sends nothing.
+	if in := p2.frameModes(g, mouse, p2.press(15, 0, key.ModShift), p2.release(15, 0)); in != "" {
+		t.Errorf("Shift+click extend leaked %q to program", in)
+	}
+	if c, ok := p2.v.Copied(); !ok || c.Text != "beta gamma" {
+		t.Errorf("Shift+click extend with mouse on: %+v %v", c, ok)
+	}
+	// Shift+triple-click on a fresh pane with mouse on selects the line locally.
+	p3 := newPane(t)
+	p3.v.CopyOnSelect = true
+	p3.v.SetScroll(0, 0, 0)
+	p3.frameModes(g, mouse)
+	sc := p3.press(1, 0, key.ModShift)
+	sr := p3.release(1, 0)
+	sr.Modifiers = key.ModShift
+	sevs := []event.Event{sc, sr}
+	for range 2 {
+		sc.Time += 100 * time.Millisecond
+		sr.Time = sc.Time
+		sevs = append(sevs, sc, sr)
+	}
+	if in := p3.frameModes(g, mouse, sevs...); in != "" {
+		t.Errorf("Shift+triple-click leaked %q to program", in)
+	}
+	if c, ok := p3.v.Copied(); !ok || c.Text != "alpha beta gamma" || c.Sel.Mode != vt.SelectLines {
+		t.Errorf("Shift+triple-click with mouse on: %+v %v", c, ok)
 	}
 }

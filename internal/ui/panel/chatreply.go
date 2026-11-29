@@ -106,7 +106,8 @@ func (t *Transcript) parse(text, src string, old *reply, pad [2]int) *reply {
 	for i, b := range r.blocks {
 		switch b.Kind {
 		case mdview.Para, mdview.Heading:
-			p := spansChips(b.Spans, t.href, pad)
+			leadSlash := pad != noChips && i == 0 && b.Kind == mdview.Para && b.Marker == "" && b.Indent == 0 && b.Quote == 0
+			p := spansChipsAt(b.Spans, t.href, pad, leadSlash)
 			r.paras[i] = p
 			plain = append(plain, b.Marker+sp(b.Marker)+p.plain)
 		case mdview.Code, mdview.Mermaid:
@@ -204,6 +205,35 @@ func spansPara(spans []mdview.Span, href func(link string, code bool) string) pa
 // pad[0] no-break spaces, the name "Image #N" and pad[1] spaces, the room
 // its chip takes; a copy gives back the token. noChips leaves them text.
 func spansChips(spans []mdview.Span, href func(link string, code bool) string, pad [2]int) para {
+	return spansChipsAt(spans, href, pad, false)
+}
+
+// slashHead is the leading /command token at the start of plain span t
+// when it ends at whitespace or the end of the paragraph, checking the
+// following spans if t holds only the token.
+func slashHead(t string, rest []mdview.Span) string {
+	cmd := slashToken.FindString(t)
+	if cmd == "" {
+		return ""
+	}
+	after := t[len(cmd):]
+	if after == "" {
+		for _, s := range rest {
+			if s.Text != "" {
+				after = s.Text
+				break
+			}
+		}
+	}
+	if after != "" && after[0] != ' ' && after[0] != '\t' && after[0] != '\n' && after[0] != '\r' {
+		return ""
+	}
+	return cmd
+}
+
+// spansChipsAt is spansChips; when leadSlash is true, a leading /skill
+// token at the start of the first plain span also widens into a chip.
+func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string, pad [2]int, leadSlash bool) para {
 	var p para
 	var b, plain strings.Builder
 	n, at := 0, 0
@@ -227,12 +257,29 @@ func spansChips(spans []mdview.Span, href func(link string, code bool) string, p
 			put(nbsp, at, at) // room for the chip's padding, kept out of a copy
 		}
 		lo := n
+		last := 0
+		if leadSlash && i == 0 && pad != noChips && !s.Bold && !s.Italic && !s.Mono && !s.Strike && s.Link == "" {
+			if cmd := slashHead(t, spans[1:]); cmd != "" {
+				tok := utf8.RuneCountInString(cmd)
+				slot := n
+				put(strings.Repeat(nbsp, pad[0]), at, at+tok)
+				start := n
+				put(cmd, at, at+tok)
+				label := [2]int{start, n}
+				put(strings.Repeat(nbsp, pad[1]), at, at+tok)
+				p.ct.chips = append(p.ct.chips, chip{label: label, slot: [2]int{slot, n}, name: cmd, skill: true})
+				at += tok
+				last = len(cmd)
+			}
+		}
+		offset := last
 		var refs []imageRef
 		if pad != noChips && !s.Mono {
-			refs = imageRefs(t)
+			refs = imageRefs(t[offset:])
 		}
-		last := 0
 		for _, r := range refs {
+			r.start += offset
+			r.end += offset
 			text(t[last:r.start])
 			tok := utf8.RuneCountInString(t[r.start:r.end])
 			name := "Image" + nbsp + "#" + strconv.Itoa(r.n)

@@ -22,6 +22,29 @@ func (v *View) selectDone(s vt.Selection, g *vt.Grid) {
 	v.dragging, v.selDone = false, true
 }
 
+// extend moves the selection's head to cell, snapping to whole words when
+// the selection started from a double click.
+func (v *View) extend(g *vt.Grid, cell image.Point) {
+	at := v.pos(cell)
+	if !v.selWord {
+		v.sel.B = at
+	} else {
+		x0, x1 := wordAt(g, cell.X, cell.Y)
+		p0, p1 := vt.Pos{Line: at.Line, Col: x0}, vt.Pos{Line: at.Line, Col: x1}
+		switch {
+		case p0.Before(v.wordA):
+			v.sel.A, v.sel.B = v.wordB, p0
+		case v.wordB.Before(p1):
+			v.sel.A, v.sel.B = v.wordA, p1
+		default:
+			v.sel.A, v.sel.B = v.wordA, v.wordB
+		}
+	}
+	if v.cm.marked {
+		v.cm.cur = v.sel.B
+	}
+}
+
 // drag moves the selection's head to the cell under v.dragAt. Past the top
 // or bottom of the view it takes the edge row and sets v.auto, the rows
 // beyond it, for autoscroll.
@@ -37,9 +60,9 @@ func (v *View) drag(g *vt.Grid) {
 		v.auto = y - g.Rows + 1
 	}
 	x := (int(v.dragAt.X) - v.pad) / v.cell.X
-	head := v.pos(image.Pt(min(max(x, 0), g.Cols-1), min(max(y, 0), g.Rows-1)))
-	v.sel.B = head
-	v.selOn = v.selOn || head != v.sel.A
+	cell := image.Pt(min(max(x, 0), g.Cols-1), min(max(y, 0), g.Rows-1))
+	v.extend(g, cell)
+	v.selOn = v.selOn || v.sel.B != v.sel.A
 }
 
 // autoRate is how many lines a second a drag d rows past the view scrolls:
@@ -58,7 +81,7 @@ func (v *View) dropStale(g *vt.Grid) {
 	p, _ := v.sel.Ordered()
 	trimmed := v.pushed >= uint64(v.scrMax) && p.Line < v.pushed-uint64(v.scrMax)
 	if g.Cols != v.selCols || trimmed {
-		v.selOn, v.dragging, v.auto = false, false, 0
+		v.selOn, v.selWord, v.dragging, v.auto = false, false, false, 0
 		v.cm.marked = false
 	}
 }

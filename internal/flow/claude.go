@@ -458,5 +458,22 @@ func (e claudeEntry) queuedPrompt() string {
 	if a.Type != "queued_command" || a.Origin != nil && a.Origin.Kind != "human" {
 		return ""
 	}
-	return claudeResult(a.Prompt)
+	if text := claudeResult(a.Prompt); strings.TrimSpace(text) != "" {
+		return text
+	}
+	return imageBlockMarkers(a.Prompt)
+}
+
+func imageBlockMarkers(raw json.RawMessage) string {
+	var blocks []claudeBlock
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	var parts []string
+	for _, bl := range blocks {
+		if bl.Type == "image" {
+			parts = append(parts, "[Image #"+strconv.Itoa(len(parts)+1)+"]")
+		}
+	}
+	return strings.Join(parts, " ")
 }

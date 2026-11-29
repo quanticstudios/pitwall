@@ -735,3 +735,24 @@ func TestToggleMonitorKey(t *testing.T) {
 		}
 	}
 }
+
+func TestDimInactivePanes(t *testing.T) {
+	for _, tc := range []struct {
+		text  string
+		want  bool
+		probs int
+	}{
+		{"", false, 0},
+		{"[appearance]\ndim_inactive_panes = \"off\"\n", false, 0},
+		{"[appearance]\ndim_inactive_panes = \"on\"\n", true, 0},
+		{"[appearance]\ndim_inactive_panes = \"heavy\"\n", false, 1},
+	} {
+		s, problems := LoadFile(write(t, t.TempDir(), "config.toml", tc.text))
+		if len(problems) != tc.probs || s.DimInactivePanes != tc.want {
+			t.Errorf("%q: dim %v, problems %v", tc.text, s.DimInactivePanes, problems)
+		}
+	}
+	if !strings.Contains(Default(), `# dim_inactive_panes = "off"`) || !strings.Contains(string(Schema()), `"dim_inactive_panes"`) {
+		t.Fatal("dim_inactive_panes missing from default config or schema")
+	}
+}
