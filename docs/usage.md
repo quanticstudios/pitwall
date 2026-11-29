@@ -855,16 +855,23 @@ config keys under `[git]` are `send_failures_on_fail` and
 an explicit `send_failures_on_fail` takes precedence.
 
 The daemon sends failed checks once per head commit, only once GitHub
-reports the commit the tab has checked out. Requested changes go once per
-review, so pushing a new commit does not resend the same review. Both use
-the same fetch and prompt formatting as the manual commands. A tab without
-an agent gets nothing. A busy agent holds at most one message until it
-waits for input. A delivery notice says "Sent CI failures to <agent>" or
-"Sent review comments to <agent>". Failed or empty fetches can retry at the
-next poll. These sends also work with the window closed. The daemon keeps
-its deduplication history in memory, so a restart allows another send.
-Fleet workers with escalation enabled still escalate after two failing
-commits, as described below.
+reports the commit the tab has checked out. After an earlier failure was
+sent to a pane, once every check on that pull request passes, pitwall sends
+the pane one short note that CI is green. When the tab's pull request
+merges or closes, pitwall sends one short note saying which, unless
+`archive_on_merge` is already archiving the worktree tab. Green, merge and
+close notes follow the same `send_failures_on_fail` (or `auto_send_failures`)
+setting and go once per event without repeating on later polls; a green
+check with no earlier failure sends nothing. Requested changes go once per
+review, so pushing a new commit does not resend the same review. Failed
+checks and reviews use the same fetch and prompt formatting as the manual
+commands. A tab without an agent gets nothing. A busy agent holds at most
+one CI failure or review prompt until it waits for input. A delivery notice
+says "Sent CI failures to <agent>" or "Sent review comments to <agent>".
+Failed or empty fetches can retry at the next poll. These sends also work
+with the window closed. The daemon keeps its deduplication history in
+memory, so a restart allows another send. Fleet workers with escalation
+enabled still escalate after two failing commits, as described below.
 <img src="media/conflict.webp" alt="The hover card of the Retry failed webhooks tab: pull request #217 open with review required, build passed and test running, a red warning that it conflicts with the rate limiting tab in src/server/router.ts and which to merge first, its ports and the command it asks to run" width="600">
 
 Agents in worktrees of one repository can edit the same files without

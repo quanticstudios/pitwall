@@ -76,8 +76,15 @@ func TestAutoSendFailures(t *testing.T) {
 		t.Fatalf("typed %q, want %q", got, want)
 	}
 	poll(1) // that head went
+	waitUntil(t, "first failure Enter", func() bool { return strings.HasSuffix(f.pane(0).got(), "\r") })
+	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"ok"}`)
+	n := len(f.pane(0).got())
 	answer.Checks = []model.Check{{Name: "test", State: model.CheckPass}}
 	poll(1)
+	if got := gotAfter(t, f.pane(0), n, len("CI is green")); !strings.Contains(got, "CI is green") {
+		t.Fatalf("green typed %q", got)
+	}
+	waitUntil(t, "green Enter", func() bool { return strings.HasSuffix(f.pane(0).got(), "\r") })
 	answer.Checks = failing
 	poll(1) // a rerun on the same head cannot send twice
 	answer.Head = "h2"
@@ -93,7 +100,7 @@ func TestAutoSendFailures(t *testing.T) {
 		t.Fatalf("%d queued messages, want 1", queued)
 	}
 	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"ok"}`)
-	n := len(f.pane(0).got())
+	n = len(f.pane(0).got())
 	poll(2)
 	if got := gotAfter(t, f.pane(0), n, len(want)); !strings.HasPrefix(got, want) {
 		t.Fatalf("typed %q, want %q", got, want)
@@ -283,19 +290,22 @@ func TestAutoSendOneSlot(t *testing.T) {
 	claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","prompt":"fix"}`)
 	claudeHook(t, d, "b", `{"hook_event_name":"SessionStart","source":"startup"}`)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
-	answer.Review = model.ReviewRequired
-	d.pollPRs(context.Background(), now)
-	if failures != 0 || reviews != 0 {
-		t.Fatal("sent while pending without changes requested")
-	}
 	answer.State = model.PRClosed
 	answer.Checks[0].State = model.CheckFail
 	answer.Review = model.ReviewChanges
-	d.pollPRs(context.Background(), now.Add(time.Hour))
+	d.pollPRs(context.Background(), now)
 	if failures != 0 || reviews != 0 {
 		t.Fatal("sent for a closed PR")
 	}
 	answer.State = model.PROpen
+	answer.Checks[0].State = model.CheckPending
+	answer.Review = model.ReviewRequired
+	d.pollPRs(context.Background(), now.Add(time.Hour))
+	if failures != 0 || reviews != 0 {
+		t.Fatal("sent while pending without changes requested")
+	}
+	answer.Checks[0].State = model.CheckFail
+	answer.Review = model.ReviewChanges
 	d.pollPRs(context.Background(), now.Add(2*time.Hour))
 	d.pollPRs(context.Background(), now.Add(3*time.Hour))
 	if failures != 1 || reviews != 0 {
@@ -318,4 +328,198 @@ func TestAutoSendOneSlot(t *testing.T) {
 	if failures != 1 || reviews != 1 {
 		t.Fatalf("fetches %d/%d, want 1/1", failures, reviews)
 	}
+}
+
+// TestAutoSendGreenAfterRed: with [git] auto_send_failures on, a green check
+// run after no earlier failure sends nothing. Once pitwall has sent a failure
+// to a pane, every check passing sends that pane one short note that CI is
+// green, never repeating on later polls, and respecting the setting.
+func TestAutoSendGreenAfterRed(t *testing.T) {
+	oldSettle := sendSettle.set(10 * time.Millisecond)
+	t.Cleanup(func() { sendSettle.set(oldSettle) })
+	d, f := autoSendDaemon(t)
+	passing := []model.Check{{Name: "test", State: model.CheckPass}, {Name: "lint", State: model.CheckSkip}}
+	pending := []model.Check{{Name: "test", State: model.CheckPass}, {Name: "build", State: model.CheckPending}}
+	failing := []model.Check{{Name: "test", State: model.CheckFail}}
+	answer := model.PR{Number: 7, State: model.PROpen, Checks: passing, Head: "h1"}
+	on, local := true, "h1"
+	d.o.PR = func(context.Context, string) (*model.PR, error) { pr := answer; return &pr, nil }
+	d.o.AutoSendFailures = func() bool { return on }
+	d.o.Head = func(context.Context, string) (string, error) { return local, nil }
+	d.o.Failures = func(context.Context, string) ([]forge.FailedCheck, error) {
+		return []forge.FailedCheck{{Name: "test", URL: "https://ci/1", Log: "boom"}}, nil
+	}
+	d.mu.Lock()
+	d.st.Workspaces[0].Branch, d.st.Workspaces[0].Path = "feature", "/r"
+	d.mu.Unlock()
+	claudeHook(t, d, "a", `{"hook_event_name":"SessionStart","source":"startup"}`)
+
+	t0 := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	step := 0
+	poll := func() {
+		step++
+		d.pollPRs(context.Background(), t0.Add(time.Duration(step)*time.Hour))
+	}
+	noSend := func(why string) {
+		t.Helper()
+		d.sendMu.Lock()
+		defer d.sendMu.Unlock()
+		before := len(f.pane(0).got())
+		poll()
+		d.mu.Lock()
+		queued := len(d.mail.queue["a"])
+		d.mu.Unlock()
+		if len(f.pane(0).got()) != before || queued != 0 {
+			t.Fatalf("%s: input %q, queued %d", why, f.pane(0).got()[before:], queued)
+		}
+	}
+
+	// Green with no earlier failure sends nothing.
+	noSend("green without earlier failure")
+
+	// Send a failure on h2; pending checks do not send green.
+	answer.Head, local, answer.Checks = "h2", "h2", failing
+	poll()
+	failWant := "These checks failed on pull request #7:"
+	if got := gotAfter(t, f.pane(0), 0, len(failWant)); !strings.Contains(got, failWant) {
+		t.Fatalf("failure typed %q, want %q", got, failWant)
+	}
+	waitUntil(t, "failure Enter", func() bool { return strings.HasSuffix(f.pane(0).got(), "\r") })
+	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"ok"}`)
+
+	answer.Head, local, answer.Checks = "h3", "h3", pending
+	noSend("still pending after failure")
+
+	// Turning the setting off suppresses the green note.
+	on, answer.Checks = false, passing
+	noSend("setting off when turning green")
+
+	// Re-enabling sends one green note, then never repeats on later polls or another green head.
+	on = true
+	n := len(f.pane(0).got())
+	poll()
+	greenWant := "All checks passed on pull request #7; CI is green."
+	if got := gotAfter(t, f.pane(0), n, len(greenWant)); !strings.Contains(got, greenWant) {
+		t.Fatalf("green typed %q, want %q", got, greenWant)
+	}
+	waitUntil(t, "green Enter", func() bool { return strings.HasSuffix(f.pane(0).got(), "\r") })
+	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"ok"}`)
+	noSend("repeat poll while green")
+
+	answer.Head, local = "h4", "h4"
+	noSend("subsequent green head without new failure")
+
+	// A new failure followed by green sends one more green note.
+	n = len(f.pane(0).got())
+	answer.Head, local, answer.Checks = "h5", "h5", failing
+	poll()
+	if got := gotAfter(t, f.pane(0), n, len(failWant)); !strings.Contains(got, failWant) {
+		t.Fatalf("second failure typed %q", got)
+	}
+	waitUntil(t, "second failure Enter", func() bool { return strings.HasSuffix(f.pane(0).got(), "\r") })
+	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"ok"}`)
+
+	n = len(f.pane(0).got())
+	answer.Head, local, answer.Checks = "h6", "h6", passing
+	poll()
+	if got := gotAfter(t, f.pane(0), n, len(greenWant)); !strings.Contains(got, greenWant) {
+		t.Fatalf("second green typed %q, want %q", got, greenWant)
+	}
+	waitUntil(t, "second green Enter", func() bool { return strings.HasSuffix(f.pane(0).got(), "\r") })
+	noSend("repeat poll after second green")
+}
+
+// TestAutoSendPRMergedClosed: with [git] auto_send_failures on, a pull request
+// transitioning from open to merged or closed sends the tab's agent one short
+// note saying which, never repeats on later polls, skips PRs already terminal
+// on the first poll, skips archiving worktrees, and respects the setting.
+func TestAutoSendPRMergedClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state model.PRState
+		want  string
+	}{
+		{"merged", model.PRMerged, "Pull request #7 merged."},
+		{"closed", model.PRClosed, "Pull request #7 closed."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldSettle := sendSettle.set(10 * time.Millisecond)
+			t.Cleanup(func() { sendSettle.set(oldSettle) })
+			d, f := autoSendDaemon(t)
+			answer := model.PR{Number: 7, State: tc.state, Head: "h1"}
+			on := true
+			d.o.PR = func(context.Context, string) (*model.PR, error) { pr := answer; return &pr, nil }
+			d.o.AutoSendFailures = func() bool { return on }
+			d.mu.Lock()
+			d.st.Workspaces[0].Branch, d.st.Workspaces[0].Path = "feature", "/r"
+			d.mu.Unlock()
+			claudeHook(t, d, "a", `{"hook_event_name":"SessionStart","source":"startup"}`)
+
+			t0 := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+			step := 0
+			poll := func() {
+				step++
+				d.pollPRs(context.Background(), t0.Add(time.Duration(step)*25*time.Hour))
+			}
+			noSend := func(why string) {
+				t.Helper()
+				d.sendMu.Lock()
+				defer d.sendMu.Unlock()
+				before := len(f.pane(0).got())
+				poll()
+				d.mu.Lock()
+				queued := len(d.mail.queue["a"])
+				d.mu.Unlock()
+				if len(f.pane(0).got()) != before || queued != 0 {
+					t.Fatalf("%s: input %q, queued %d", why, f.pane(0).got()[before:], queued)
+				}
+			}
+
+			// Already merged/closed on first poll sends nothing.
+			noSend("already " + tc.name + " on first poll")
+
+			// With setting off, open -> terminal sends nothing.
+			on, answer.State = false, model.PROpen
+			noSend("open with setting off")
+			answer.State = tc.state
+			noSend(tc.name + " with setting off")
+
+			// With setting on, open -> terminal sends one note and never repeats.
+			on, answer.State = true, model.PROpen
+			noSend("open with setting on")
+			answer.State = tc.state
+			poll()
+			if got := gotAfter(t, f.pane(0), 0, len(tc.want)); !strings.Contains(got, tc.want) {
+				t.Fatalf("typed %q, want %q", got, tc.want)
+			}
+			waitUntil(t, tc.name+" Enter", func() bool { return strings.HasSuffix(f.pane(0).got(), "\r") })
+			noSend("repeat poll while " + tc.name)
+		})
+	}
+
+	t.Run("archive_on_merge_skips_note", func(t *testing.T) {
+		d, f := autoSendDaemon(t)
+		answer := model.PR{Number: 7, State: model.PROpen, Head: "h1"}
+		d.o.PR = func(context.Context, string) (*model.PR, error) { pr := answer; return &pr, nil }
+		d.o.AutoSendFailures = func() bool { return true }
+		d.o.ArchiveOnMerge = func() bool { return true }
+		d.o.RemoveWorktree = func(context.Context, string, string, bool, bool) error { return nil }
+		d.mu.Lock()
+		d.st.Workspaces[0].Branch, d.st.Workspaces[0].Path, d.st.Workspaces[0].WorktreeRoot = "feature", "/r/.worktrees/feature", "/r"
+		d.mu.Unlock()
+		claudeHook(t, d, "a", `{"hook_event_name":"SessionStart","source":"startup"}`)
+		t0 := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+		d.pollPRs(context.Background(), t0)
+		answer.State = model.PRMerged
+		d.sendMu.Lock()
+		d.pollPRs(context.Background(), t0.Add(time.Hour))
+		d.worktreeJobs.Wait()
+		d.mu.Lock()
+		queued := len(d.mail.queue["a"])
+		d.mu.Unlock()
+		d.sendMu.Unlock()
+		if f.pane(0).got() != "" || queued != 0 {
+			t.Fatalf("archiving worktree got note: input %q, queued %d", f.pane(0).got(), queued)
+		}
+	})
 }

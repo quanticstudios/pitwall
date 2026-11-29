@@ -31,8 +31,16 @@ type prPoll struct {
 	reviews map[string][]string // branch: review IDs already sent
 	busy    map[string]bool     // branch: a send fetch is running
 	sent    map[string][]string
+	red     map[string]prRed // branch: last PR and pane that got CI failures
 	pause   time.Time
 	wake    chan struct{} // a poke: run pollPRs now
+}
+
+// prRed remembers the pull request and pane that received failed checks,
+// so pitwall sends one green note when every check on it passes.
+type prRed struct {
+	pr   int
+	pane string
 }
 
 // prSeen is gh's last answer for one branch.
@@ -101,8 +109,9 @@ func (d *Daemon) hidden() bool {
 // does with its branch box ticked, when [git] archive_on_merge is on and
 // the tab is a worktree pitwall made. It settles in the sidebar's inbox
 // when [sidebar] settle_on_merge is on and it is not pinned. With [git]
-// auto_send_failures on, a branch's failed checks go to its tab's agent;
-// see sendAgent.
+// auto_send_failures on, a branch's failed checks go to its tab's agent,
+// followed by a short note when checks turn green or the pull request
+// merges or closes; see sendAgent.
 // send_review_on_request sends reviews through the same path. In
 // fleet mode, a lane worker past those sends is escalated; see escalate.
 func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
@@ -147,6 +156,7 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 			delete(d.prs.seen, k) // no tab is on that branch now
 			delete(d.prs.sent, k)
 			delete(d.prs.reviews, k)
+			delete(d.prs.red, k)
 		}
 	}
 	d.mu.Unlock()
@@ -185,7 +195,8 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 		}
 	}
 
-	failures := len(answers) > 0 && d.o.AutoSendFailures != nil && d.o.Head != nil && d.o.Failures != nil && d.o.AutoSendFailures()
+	ciOn := len(answers) > 0 && d.o.AutoSendFailures != nil && d.o.AutoSendFailures()
+	failures := ciOn && d.o.Head != nil && d.o.Failures != nil
 	var fleet config.Settings
 	fleetOn := false
 	reviews := len(answers) > 0 && d.o.SendReviewOnRequest != nil && d.o.Reviews != nil && d.o.SendReviewOnRequest()
@@ -217,24 +228,37 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 	}
 	changed := false
 	var archive []string
+	var notes []prNote
 	for _, w := range d.st.Workspaces {
 		old, had := d.st.PRs[w.ID]
+		k := keys[w.ID]
 		var pr *model.PR
-		if s := d.prs.seen[keys[w.ID]]; s != nil {
+		s := d.prs.seen[k]
+		if s != nil {
 			pr = s.pr
 		}
 		switch {
 		case pr == nil && had:
 			delete(d.st.PRs, w.ID)
+			delete(d.prs.red, k)
 			changed = true
 		case pr != nil && (!had || !reflect.DeepEqual(old, *pr)):
 			d.prMilestones(w, old, had, *pr, now)
 			merged := had && old.Number == pr.Number && old.State == model.PROpen && pr.State == model.PRMerged
+			closed := had && old.Number == pr.Number && old.State == model.PROpen && pr.State == model.PRClosed
 			if merged && w.WorktreeRoot != "" && !w.Pinned {
 				archive = append(archive, w.ID)
 			}
 			if merged && settle && !w.Pinned && w.Settled.IsZero() {
 				d.workspace(w.ID).Settled = now
+			}
+			if pr.State != model.PROpen {
+				delete(d.prs.red, k)
+			}
+			if ciOn && (merged || closed) && s != nil && s.err == nil {
+				if n, ok := d.prStateNote(w, *pr); ok {
+					notes = append(notes, n)
+				}
 			}
 			d.st.PRs[w.ID] = *pr
 			changed = true
@@ -245,15 +269,20 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 	}
 	var sends []autoSend
 	var escs []escalation
-	if failures || reviews {
+	if ciOn || reviews {
 		answered := map[string]bool{}
 		for k := range answers {
 			answered[k] = true
 		}
+		if ciOn {
+			notes = append(notes, d.greenNotes(answered, keys)...)
+		}
 		if fleetOn {
 			escs = d.escalations(answered, keys, fleet.Fleet.Escalate)
 		}
-		sends = d.autoSends(answered, keys, failures, reviews, fleetOn && fleet.Fleet.Escalate != "off")
+		if failures || reviews {
+			sends = d.autoSends(answered, keys, failures, reviews, fleetOn && fleet.Fleet.Escalate != "off")
+		}
 	}
 	d.mu.Unlock()
 
@@ -264,7 +293,17 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 		d.escalate(ctx, fleet, e)
 	}
 
-	if len(archive) == 0 || d.o.ArchiveOnMerge == nil || !d.o.ArchiveOnMerge() {
+	archiveOnMerge := len(archive) > 0 && d.o.ArchiveOnMerge != nil && d.o.ArchiveOnMerge()
+	for _, n := range notes {
+		if n.merged && archiveOnMerge && slices.Contains(archive, n.ws) {
+			continue
+		}
+		if err := d.send(proto.Send{Pane: n.pane, Text: n.text}); err != nil {
+			log.Printf("pr note: pane %s: %q", n.pane, err)
+		}
+	}
+
+	if !archiveOnMerge {
 		return
 	}
 	d.worktreeJobs.Go(func() { d.archiveWorktrees(ctx, archive) })
