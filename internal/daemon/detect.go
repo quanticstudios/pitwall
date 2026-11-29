@@ -289,6 +289,9 @@ func (d *Daemon) setActivity(ctx context.Context, id string, prov model.Provider
 		d.st.Activities[i] = next
 	}
 	d.noteWorkState(id, prevState, state, now)
+	if (prevState == model.StateWorking || waits(prevState)) && (state == model.StateCompleted || state == model.StateError) {
+		d.noteNonHookEnd(id, now)
+	}
 	if prov != model.ProviderTerminal {
 		p.Provider = prov
 		if w := d.workspace(p.WorkspaceID); w != nil {
@@ -297,6 +300,9 @@ func (d *Daemon) setActivity(ctx context.Context, id string, prov model.Provider
 		if state == model.StateCompleted {
 			go d.refreshStats(ctx, p.WorkspaceID)
 		}
+	}
+	if (state == model.StateCompleted || state == model.StateError) && len(d.mail.queue[id]) > 0 {
+		d.wake(id, 0)
 	}
 	d.changed()
 }

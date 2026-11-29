@@ -73,10 +73,11 @@ func (p *fakePane) Snapshot() vt.Grid {
 	if p.screen != nil {
 		g := vt.Grid{Cols: 80, Rows: len(p.screen), Title: p.title}
 		for _, row := range p.screen {
+			runes := []rune(row)
 			for x := range g.Cols {
 				c := vt.Cell{Width: 1}
-				if x < len(row) {
-					c.Content = row[x : x+1]
+				if x < len(runes) {
+					c.Content = string(runes[x])
 				}
 				g.Cells = append(g.Cells, c)
 			}
@@ -212,6 +213,12 @@ func (f *fakes) pane(i int) *fakePane {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.panes[i]
+}
+
+func (f *fakes) paneCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.panes)
 }
 
 // run starts a daemon on a socket in a temp dir and returns the socket path

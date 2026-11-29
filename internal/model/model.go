@@ -739,15 +739,25 @@ func (s *State) PartOf(origin Origin) *Session {
 	return nil
 }
 
-// Recent is the most recently used session, or nil when there is none.
+// Recent is the most recently used session, preferring sessions that are not
+// being killed, or nil when there is none.
 func (s *State) Recent() *Session {
-	var best *Session
+	var best, killing *Session
 	for i := range s.Sessions {
+		if s.Sessions[i].Killing {
+			if killing == nil || s.Sessions[i].UsedAt.After(killing.UsedAt) {
+				killing = &s.Sessions[i]
+			}
+			continue
+		}
 		if best == nil || s.Sessions[i].UsedAt.After(best.UsedAt) {
 			best = &s.Sessions[i]
 		}
 	}
-	return best
+	if best != nil {
+		return best
+	}
+	return killing
 }
 
 // RecentFree is the most recently used session no window shows, or nil.

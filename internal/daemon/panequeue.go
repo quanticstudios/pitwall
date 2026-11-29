@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"slices"
@@ -58,6 +59,7 @@ func (d *Daemon) chatEnqueue(pane string, in session.QueuedInput, l letter) {
 	}
 	l.chat = in.ID
 	q.rows = append(q.rows, chatRow{in, l})
+	delete(d.mail.sent, pane)
 	// why: the queue goes on with the work a limit stopped when it resets, so the limit resume would continue twice.
 	if d.dropResume(pane) {
 		d.changed()
@@ -552,12 +554,28 @@ func (d *Daemon) resumeStarted(pane string, at time.Time, g vt.Grid) bool {
 	return p != model.ProviderClaude && p != model.ProviderCodex || agent.InputReady(p, g)
 }
 
-// savedQueue is a chatQueue as Options.Queues keeps it, by pane.
+// savedQueue is a pane's persisted chat queue and queued mail as Options.Queues
+// keeps it, by pane.
 type savedQueue struct {
-	Rows    []savedRow `json:"rows,omitempty"`
-	Held    bool       `json:"held,omitempty"`
-	Sending []savedRow `json:"sending,omitempty"`
-	ErrOK   time.Time  `json:"errOK,omitzero"`
+	Rows    []savedRow  `json:"rows,omitempty"`
+	Held    bool        `json:"held,omitempty"`
+	Sending []savedRow  `json:"sending,omitempty"`
+	ErrOK   time.Time   `json:"errOK,omitzero"`
+	Mail    []savedMail `json:"mail,omitempty"`
+}
+
+// savedMail is a non-chat queued letter (pitwall send, review, autosend, etc.)
+// kept across daemon restarts and handoffs.
+type savedMail struct {
+	From   string         `json:"from,omitempty"`
+	Text   string         `json:"text"`
+	Plain  bool           `json:"plain,omitempty"`
+	Notice string         `json:"notice,omitempty"`
+	Owner  model.Provider `json:"owner,omitempty"`
+}
+
+func persistableMail(l letter) bool {
+	return l.chat == "" && !l.window && l.phone == 0 && l.text != restartLine
 }
 
 type savedRow struct {
@@ -584,8 +602,8 @@ func loadRows(rows []savedRow) []chatRow {
 	return out
 }
 
-// queuesJSON is every pane chat's queue as Options.Queues keeps it, and
-// its generation. Callers hold d.mu.
+// queuesJSON is every pane's chat queue and queued mail as Options.Queues keeps
+// it, and its generation. Callers hold d.mu.
 func (d *Daemon) queuesJSON() ([]byte, uint64) {
 	all := map[string]savedQueue{}
 	for pane, q := range d.mail.chat {
@@ -593,6 +611,20 @@ func (d *Daemon) queuesJSON() ([]byte, uint64) {
 			continue
 		}
 		all[pane] = savedQueue{Rows: saveRows(q.rows), Held: q.held, Sending: saveRows(q.sending), ErrOK: q.errOK}
+	}
+	for pane, q := range d.mail.queue {
+		var mail []savedMail
+		for _, l := range q {
+			if persistableMail(l) {
+				mail = append(mail, savedMail{From: l.from, Text: l.text, Plain: l.plain, Notice: l.notice, Owner: l.owner})
+			}
+		}
+		if len(mail) == 0 {
+			continue
+		}
+		sq := all[pane]
+		sq.Mail = mail
+		all[pane] = sq
 	}
 	b, _ := json.MarshalIndent(all, "", "  ")
 	d.queueGen++
@@ -640,8 +672,8 @@ func (d *Daemon) writeQueues(data []byte, gen uint64) {
 	d.queueSaved = data
 }
 
-// loadQueues brings back the pane chats' queues Options.Queues kept, for
-// the panes the state has. What was being typed comes back first, as
+// loadQueues brings back the pane chats' queues and queued mail Options.Queues
+// kept, for the panes the state has. What was being typed comes back first, as
 // maybe sent, to wait for Retry. Callers hold d.mu.
 func (d *Daemon) loadQueues() {
 	if d.o.Queues == "" {
@@ -659,18 +691,44 @@ func (d *Daemon) loadQueues() {
 		log.Printf("chat queues: %q", err)
 		return
 	}
+	dropped := 0
 	for pane, s := range all {
-		if !slices.ContainsFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == pane }) {
+		pi := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == pane })
+		if pi < 0 {
+			if len(s.Mail) > 0 {
+				dropped += len(s.Mail)
+				log.Printf("pane %s: dropped %d queued message(s) after restart (pane closed)", pane, len(s.Mail))
+			}
 			continue
 		}
-		q := &chatQueue{rows: loadRows(s.Rows), held: s.Held, errOK: s.ErrOK}
-		sent := loadRows(s.Sending)
-		for i := range sent {
-			sent[i].in.Error = mayHaveSent
+		if len(s.Rows)+len(s.Sending) > 0 {
+			q := &chatQueue{rows: loadRows(s.Rows), held: s.Held, errOK: s.ErrOK}
+			sent := loadRows(s.Sending)
+			for i := range sent {
+				sent[i].in.Error = mayHaveSent
+			}
+			q.rows = append(sent, q.rows...)
+			d.mail.chat[pane] = q
+			d.chatSync(pane)
 		}
-		q.rows = append(sent, q.rows...)
-		d.mail.chat[pane] = q
-		d.chatSync(pane)
+		if len(s.Mail) > 0 {
+			sp := d.st.Panes[pi]
+			if sp.Exited || sp.Provider == "" || sp.Provider == model.ProviderTerminal {
+				dropped += len(s.Mail)
+				log.Printf("pane %s: dropped %d queued message(s) after restart (agent did not resume)", pane, len(s.Mail))
+				continue
+			}
+			for _, m := range s.Mail {
+				d.mail.queue[pane] = append(d.mail.queue[pane], letter{from: m.From, text: m.Text, plain: m.Plain, notice: m.Notice, owner: m.Owner})
+			}
+			if !d.waitsToWake(pane) && !d.isRestoring(pane) {
+				d.wake(pane, 0)
+			}
+		}
+	}
+	if dropped > 0 {
+		d.st.Notice = fmt.Sprintf("Dropped %d queued message(s) after restart because their pane or agent did not resume.", dropped)
+		d.queuesChanged()
 	}
 }
 

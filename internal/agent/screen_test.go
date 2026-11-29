@@ -89,12 +89,17 @@ func TestInputReady(t *testing.T) {
 		{model.ProviderCodex, "codex-empty.txt", true},
 		{model.ProviderCodex, "codex-placeholder.txt", true},
 		{model.ProviderCodex, "codex-trust.txt", false},
+		{model.ProviderAntigravity, "antigravity-idle.txt", true},
+		{model.ProviderAntigravity, "antigravity-footer.txt", true},
+		{model.ProviderAntigravity, "antigravity-working.txt", false},
+		{model.ProviderAntigravity, "antigravity-model-menu.txt", false},
+		{model.ProviderAntigravity, "antigravity-trust.txt", false},
 	} {
 		if got := InputReady(tc.p, screenFixture(t, tc.file)); got != tc.ready {
 			t.Errorf("%s: ready %v, want %v", tc.file, got, tc.ready)
 		}
 	}
-	if InputReady(model.ProviderClaude, vt.Grid{}) || InputReady(model.ProviderCodex, vt.Grid{}) {
+	if InputReady(model.ProviderClaude, vt.Grid{}) || InputReady(model.ProviderCodex, vt.Grid{}) || InputReady(model.ProviderAntigravity, vt.Grid{}) {
 		t.Fatal("a blank startup screen is not an input box")
 	}
 }

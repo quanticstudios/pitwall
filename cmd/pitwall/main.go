@@ -117,11 +117,11 @@ const usage = `usage:
                              agent once it is idle or done, and press Enter.
                              --wait waits for that turn and prints the
                              agent's reply. Exit codes as wait's
-  pitwall send <pane> [-- text]
-                             queue text (- or none: stdin) for the pane's
-                             agent and return; pitwall types it, under a
-                             header naming this pane, at the agent's next
-                             prompt
+  pitwall send <pane> [--wait[=dur]] [-- text]
+                             deliver or queue text (- or none: stdin) for the
+                             pane's agent, under a header naming this pane,
+                             and report on stderr whether it was delivered or
+                             queued and why. --wait waits until it is typed
   pitwall send-key <pane> <key>...
                              send single keys by name (enter, esc, tab, up,
                              down, ctrl+c, shift+tab, a digit or letter),

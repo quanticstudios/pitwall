@@ -849,6 +849,7 @@ var skillReleased = []string{
 	"5076b71e7961cad9411675c4e5f1e02031046c099f30e2fc4cfff15bd0673f1a", // v0.1.11 to v0.2.10
 	"e185fea29052917e82cb05f04ff993022a688a892b9d05e95b848554c0734da4", // v0.2.11 to v0.2.12
 	"c42d7debf885337dc2c5c99703ce7a3ea64b4e68109c0892632dc569c8cf0411", // v0.2.13
+	"eb03cc680a19f621b615b073481e58617bde195932159f696cf94e62aaf63202", // v0.2.14 to v0.3.18
 }
 
 // IsSkill reports whether b is what Skill returns, now or in an earlier

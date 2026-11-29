@@ -24,7 +24,14 @@ There are two ways to talk:
   for the other agent's turn and prints its reply. Use it only when the
   other agent will not need to ask you anything back.
 - A conversation: `pitwall send <pane> -- "message"`, then END YOUR TURN.
-  The reply arrives as your next prompt, under a header such as
+  `pitwall send` prints on stderr whether the message was delivered now or
+  queued and why (mid-turn, waiting on the user, a draft in the box,
+  parked, or resuming). An agent sitting at its prompt with a background
+  shell or subagent running counts as ready. Pass `--wait` or `--wait=30s`
+  to block until the message is typed (exit 124 on timeout; the message
+  stays queued). Queued messages survive a daemon restart if the pane's
+  agent resumes. The reply arrives as your next prompt, under a header
+  such as
   `[pitwall: message from codex in #3.2; reply with: pitwall send @8c1f3a90d2e4b7a1 "..."]`.
   Answer with `pitwall send` to the address in that header.
 

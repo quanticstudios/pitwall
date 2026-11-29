@@ -109,7 +109,7 @@ func allMessages() []any {
 		TextResult{Pane: "a", Sel: vt.Selection{B: vt.Pos{Col: 4}}, Text: "hello\nworld"},
 		View{Panes: []string{"a", "b"}},
 		Prompt{Pane: "a", Text: "review the plan\nin plan.md"}, Read{Pane: "a", Screen: true}, ReadResult{Pane: "a", Text: "SHIP", Err: "none"},
-		Send{Pane: "a", From: "b", Text: "AGREE"},
+		Send{Pane: "a", From: "b", Text: "AGREE", Wait: true, Timeout: 5 * time.Second},
 		Deliver{Pane: "a", Text: "fix it", Images: []string{"/s/a.png"}, Seq: 7},
 		FocusDir{Pane: "a", Dir: layout.Down},
 		CancelResume{Pane: "a"},
@@ -178,6 +178,7 @@ func allMessages() []any {
 			}},
 			Merge: true,
 		},
+		SendResult{Pane: "a", Delivered: false, Queued: true, Reason: "claude is working on a turn", TimedOut: true, Err: ""},
 	}
 }
 

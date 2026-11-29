@@ -136,6 +136,45 @@ func TestCurrentSession(t *testing.T) {
 	if _, err := CurrentSession(model.State{}, Caller{}); err == nil {
 		t.Fatal("a session out of nothing")
 	}
+	// A session being killed is skipped when a live session exists.
+	state.Sessions[0].Killing = true
+	if s, err := CurrentSession(state, Caller{}); err != nil || s.ID != "s2" {
+		t.Fatalf("with newest session killing: %+v %v, want s2", s, err)
+	}
+}
+
+func TestPromptReady(t *testing.T) {
+	p := model.Pane{ID: "p", WorkspaceID: "w", Provider: model.ProviderClaude}
+	base := model.State{
+		Workspaces: []model.Workspace{{ID: "w"}},
+		Panes:      []model.Pane{p},
+	}
+	cases := []struct {
+		name string
+		act  *model.Activity
+		pr   model.PR
+		want bool
+	}{
+		{"idle", nil, model.PR{}, true},
+		{"done", &model.Activity{PaneID: "p", Provider: model.ProviderClaude, State: model.StateCompleted}, model.PR{}, true},
+		{"pr-open", &model.Activity{PaneID: "p", Provider: model.ProviderClaude, State: model.StateCompleted}, model.PR{State: model.PROpen, Reason: model.ReasonChecksPending}, true},
+		{"working", &model.Activity{PaneID: "p", Provider: model.ProviderClaude, State: model.StateWorking}, model.PR{}, false},
+		{"working-background", &model.Activity{PaneID: "p", Provider: model.ProviderClaude, State: model.StateWorking, Background: true}, model.PR{}, true},
+		{"parked", &model.Activity{PaneID: "p", Provider: model.ProviderClaude, State: model.StateParked}, model.PR{}, true},
+		{"blocked", &model.Activity{PaneID: "p", Provider: model.ProviderClaude, State: model.StatePendingApproval}, model.PR{}, false},
+	}
+	for _, tc := range cases {
+		st := base
+		if tc.act != nil {
+			st.Activities = []model.Activity{*tc.act}
+		}
+		if tc.pr.Reason != "" {
+			st.PRs = map[string]model.PR{"w": tc.pr}
+		}
+		if got := PromptReady(st, p); got != tc.want {
+			t.Errorf("%s: PromptReady = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 // Two callers in different sessions resolve #1 to their own session's tab.

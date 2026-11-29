@@ -197,6 +197,16 @@ func formatEventLine(frame map[string]any) string {
 		if q, ok := frame["queued"].(float64); ok {
 			parts = append(parts, fmt.Sprintf("(remaining: %d)", int(q)))
 		}
+	case "queued.dropped", "queued.failed":
+		if f := str("from"); f != "" {
+			parts = append(parts, "from @"+f)
+		}
+		if d := flat(str("detail")); d != "" {
+			parts = append(parts, d)
+		}
+		if q, ok := frame["queued"].(float64); ok {
+			parts = append(parts, fmt.Sprintf("(remaining: %d)", int(q)))
+		}
 	case "turn.end":
 		if a := str("agent"); a != "" {
 			parts = append(parts, a)

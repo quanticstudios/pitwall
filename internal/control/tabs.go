@@ -269,3 +269,18 @@ func PaneState(state model.State, p model.Pane) (agent, st, question string) {
 	}
 	return agent, "working", ""
 }
+
+// PromptReady reports whether pane p's agent sits at its prompt (or is parked
+// and resumable) ready to take a prompt: idle, done, pr-open, parked, or a
+// turn that ended with background work still running.
+func PromptReady(state model.State, p model.Pane) bool {
+	_, st, _ := PaneState(state, p)
+	switch st {
+	case "idle", "done", "pr-open", "parked":
+		return true
+	case "working":
+		i := slices.IndexFunc(state.Activities, func(a model.Activity) bool { return a.PaneID == p.ID })
+		return i >= 0 && state.Activities[i].State == model.StateWorking && state.Activities[i].Background
+	}
+	return false
+}

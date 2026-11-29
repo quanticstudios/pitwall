@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 )
@@ -210,6 +211,17 @@ func TestSinceHostCheck(t *testing.T) {
 	for _, m := range []any{HostCheck{}, HostCheckResult{}} {
 		if got := Since(m); got != HostCheckLevel {
 			t.Errorf("Since(%#v) = %d, want %d", m, got, HostCheckLevel)
+		}
+	}
+}
+
+func TestSinceSendResult(t *testing.T) {
+	if got := Since(Send{Pane: "a", Text: "hi"}); got != 16 {
+		t.Errorf("Since(plain Send) = %d, want 16", got)
+	}
+	for _, m := range []any{Send{Wait: true}, Send{Timeout: time.Second}, SendResult{}} {
+		if got := Since(m); got != SendResultLevel {
+			t.Errorf("Since(%#v) = %d, want %d", m, got, SendResultLevel)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -547,6 +548,9 @@ func (d *Daemon) typeLine(pane string, p Pane, text, empty string, quoted ...str
 		data = append(data, input.Paste(q, m)...) // why: a real paste, so Claude Code quotes a long one as pasted material
 	}
 	if err := d.handle(ctx, proto.Input{Pane: pane, Data: data}); err != nil {
+		if errors.Is(err, errInputFull) {
+			return fmt.Errorf("%w: %w", errNotPasted, err)
+		}
 		return err
 	}
 	if strings.HasPrefix(text, "/") {
@@ -601,6 +605,13 @@ func typeLines(text string, m vt.Modes) []byte {
 // pitwall from typing or pressing Enter.
 var errFormUp = errors.New("a menu is open in the agent's terminal")
 
+// errInputFull is returned when a pane's input buffer is full; errNotPasted
+// wraps it when nothing was written to the pane yet so deliver can retry.
+var (
+	errInputFull = errors.New("is not reading its input")
+	errNotPasted = errors.New("not pasted yet")
+)
+
 // clearBox is the key sequence that clears pasted text from an agent's input
 // box when a form appears between pasting and Enter: Ctrl+U for each line,
 // Backspace joining earlier lines when bracketed paste kept newlines.
@@ -645,7 +656,14 @@ func (d *Daemon) pressEnter(pane string, p Pane, pasted string) error {
 	previous := d.mail.daemonPrompt[pane]
 	d.mail.daemonPrompt[pane] = true
 	d.mu.Unlock()
-	err := d.handle(context.Background(), proto.Input{Pane: pane, Data: d.steerKey(pane, p.Modes())})
+	var err error
+	for attempt := range 4 {
+		err = d.handle(context.Background(), proto.Input{Pane: pane, Data: d.steerKey(pane, p.Modes())})
+		if err == nil || !errors.Is(err, errInputFull) || attempt == 3 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err != nil {
 		d.mu.Lock()
 		d.mail.daemonPrompt[pane] = previous
@@ -769,9 +787,12 @@ func (d *Daemon) typeLetter(pane string, p Pane, images []string, text string, q
 		return errFormUp
 	}
 	claude := prov == model.ProviderClaude
-	for _, img := range images {
+	for idx, img := range images {
 		shown, inBox := claudeImages(p.Snapshot())
 		if err := d.handle(ctx, proto.Input{Pane: pane, Data: input.PastePaths([]string{img}, m)}); err != nil {
+			if idx == 0 && errors.Is(err, errInputFull) {
+				return fmt.Errorf("%w: %w", errNotPasted, err)
+			}
 			return err
 		}
 		// why: Claude Code reads a pasted image file asynchronously, so the next image, the text and Enter must wait for its [Image #N] token or Enter submits without it.

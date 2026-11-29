@@ -777,11 +777,19 @@ func (d *Daemon) shutdown() {
 		d.o.Timing.Close(time.Second)
 		return
 	}
+	var qData []byte
+	var qGen uint64
+	if d.o.Queues != "" {
+		qData, qGen = d.queuesJSON()
+	}
 	d.closing = true
 	s, live := d.storedStateNoCwd()
 	sources := d.historySources(s)
 	panes := slices.Collect(maps.Values(d.panes))
 	d.mu.Unlock()
+	if d.o.Queues != "" {
+		d.writeQueues(qData, qGen)
+	}
 	fillCwds(&s, live)
 	captureHistory(&s, sources)
 	d.mu.Lock()
@@ -1076,6 +1084,9 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}()
 	}
 
+	connCtx, connCancel := context.WithCancel(ctx)
+	defer connCancel()
+
 	for {
 		var m any
 		m, err = conn.Recv()
@@ -1225,6 +1236,26 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if r, ok := m.(proto.Read); ok {
 			c.queue(d.read(r)) // a reply to this client alone
+			continue
+		}
+		if s, ok := m.(proto.Send); ok && hello.Level >= proto.SendResultLevel {
+			if s.Wait {
+				go func() {
+					res, err := d.sendReport(connCtx, s)
+					if err != nil {
+						c.queue(proto.Error{Message: err.Error()})
+						return
+					}
+					c.queue(res)
+				}()
+				continue
+			}
+			res, err := d.sendReport(connCtx, s)
+			if err != nil {
+				c.queue(proto.Error{Message: err.Error()})
+			} else {
+				c.queue(res)
+			}
 			continue
 		}
 		if f, ok := m.(proto.OpenForm); ok {
@@ -1413,15 +1444,21 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		// why: queued under d.mu, so a handoff, which holds it, takes
 		// every byte queued before it and none after.
 		d.mu.Lock()
+		ch := d.inputs[m.Pane]
 		queued := false
-		select {
-		case d.inputs[m.Pane] <- m.Data:
-			queued = true
-		default:
+		if ch != nil {
+			select {
+			case ch <- m.Data:
+				queued = true
+			default:
+			}
 		}
 		d.mu.Unlock()
+		if ch == nil {
+			return fmt.Errorf("pane %s is not running", m.Pane)
+		}
 		if !queued {
-			return fmt.Errorf("pane %s is not reading its input; dropped %d bytes", m.Pane, len(m.Data))
+			return fmt.Errorf("pane %s %w; dropped %d bytes", m.Pane, errInputFull, len(m.Data))
 		}
 		d.noteInput(m.Pane, m.Data)
 		return nil
@@ -1979,6 +2016,7 @@ func (d *Daemon) dropPane(id string) Pane {
 	delete(d.live.hookAt, id)
 	delete(d.live.hookSeq, id)
 	delete(d.live.background, id)
+	delete(d.live.endedAt, id)
 	delete(d.live.fg, id)
 	delete(d.live.started, id)
 	delete(d.live.fresh, id)
@@ -1999,6 +2037,7 @@ func (d *Daemon) dropPane(id string) Pane {
 		t.Stop()
 	}
 	delete(d.mail.wake, id)
+	d.dropQueuedMail(id, fmt.Sprintf("pane %s closed", id), false)
 	delete(d.mail.queue, id)
 	if d.mail.chat[id] != nil {
 		delete(d.mail.chat, id)
@@ -2013,6 +2052,7 @@ func (d *Daemon) dropPane(id string) Pane {
 	delete(d.mail.delivered, id)
 	delete(d.mail.daemonPrompt, id)
 	delete(d.mail.held, id)
+	delete(d.mail.resumedReady, id)
 	d.dropResume(id)
 	delete(d.lim.seen, id)
 	d.st.Activities = slices.DeleteFunc(d.st.Activities, func(a model.Activity) bool { return a.PaneID == id })
@@ -2379,8 +2419,14 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 	if !subagent && agent.Stopped(m.Payload) {
 		go d.headlineSoon(p.ID)
 	}
-	if !subagent && agent.PromptSubmitted(m.Payload) && !d.mail.daemonPrompt[p.ID] {
-		p.LastPromptAt, changed = now, true
+	if !subagent && agent.PromptSubmitted(m.Payload) {
+		if d.mail.resumedReady == nil {
+			d.mail.resumedReady = map[string]bool{}
+		}
+		d.mail.resumedReady[p.ID] = true
+		if !d.mail.daemonPrompt[p.ID] {
+			p.LastPromptAt, changed = now, true
+		}
 	}
 	if !subagent && agent.Prompt(m.Provider, m.Payload) != "" {
 		d.notePrompt(p.ID, now)
@@ -3026,6 +3072,9 @@ func (d *Daemon) exited(id string, p Pane) {
 		delete(d.live.started, id)
 		delete(d.live.fresh, id)
 		delete(d.live.resumeSeen, id)
+		delete(d.live.endedAt, id)
+		delete(d.mail.resumedReady, id)
+		d.dropQueuedMail(id, fmt.Sprintf("pane %s exited with code %d", id, code), true)
 		d.programExited(id)
 		d.st.Activities = slices.DeleteFunc(d.st.Activities, func(a model.Activity) bool { return a.PaneID == id && !ended(a.State) })
 		d.pokePR(sp.WorkspaceID) // a gh pr create or merge may have changed it

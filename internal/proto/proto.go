@@ -48,6 +48,9 @@ import (
 // TestWireFingerprint checks a layout change against testdata/wire.txt and
 // fails until the right number is bumped.
 //
+// Level 110 added Send.Wait, Send.Timeout and SendResult (SendResultLevel):
+// Send reports whether the message was delivered immediately or queued and why,
+// and with Wait waits until it is typed or Timeout expires.
 // Level 109 added MachineLoad.Seq and MachineLoad.Detail
 // (MachineLoadDetailLevel): per-core CPU, memory/swap/disk byte totals and
 // top CPU users for the sidebar's machine load hover card. Older peers leave
@@ -284,11 +287,14 @@ import (
 const Version = 18
 
 // Level is the count of additive changes within Version; see Version.
-const Level = 109
+const Level = 110
 
 // MachineLoadDetailLevel is the level that added MachineLoad.Seq and
 // MachineLoad.Detail for the machine load hover card.
 const MachineLoadDetailLevel = 109
+
+// SendResultLevel is the level that added SendResult and Send.Wait/Timeout.
+const SendResultLevel = 110
 
 // MachineLoadLevel is the level that added State.Load, each machine's CPU,
 // memory and free disk reading.
@@ -693,7 +699,12 @@ func Since(msg any) int {
 	case SetTabOptions:
 		return 18
 	case Send:
+		if m.Wait || m.Timeout > 0 {
+			return SendResultLevel
+		}
 		return 16
+	case SendResult:
+		return SendResultLevel
 	case Prompt, Read, ReadResult:
 		return 15
 	case View, FrameRows:
@@ -1387,11 +1398,26 @@ type ReadResult struct {
 // sending pane, "" for a script outside pitwall. The daemon answers Error
 // when Pane runs no agent that reports through hooks, when From is Pane,
 // and when agents have sent Pane too many messages since the user last
-// typed in it.
+// typed in it. Clients at SendResultLevel or above also receive a SendResult
+// reporting whether the message was typed now or queued (and why); with Wait,
+// the daemon holds SendResult until the message is typed, fails, or Timeout
+// passes (0 waits with no timeout).
 type Send struct {
-	Pane string
-	From string
-	Text string
+	Pane    string
+	From    string
+	Text    string
+	Wait    bool
+	Timeout time.Duration
+}
+
+// SendResult answers a Send for clients at SendResultLevel or above.
+type SendResult struct {
+	Pane      string
+	Delivered bool
+	Queued    bool
+	Reason    string
+	TimedOut  bool
+	Err       string
 }
 
 // Deliver is the window's review comments, Reply or sent checks for Pane's
@@ -1509,6 +1535,7 @@ var Messages = []any{
 	ChatSubscribe{},
 	ClearPane{},
 	SyncRemoteDev{},
+	SendResult{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon

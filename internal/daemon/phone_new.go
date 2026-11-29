@@ -107,6 +107,7 @@ func (d *Daemon) phoneRestart(id string) error {
 	sp.Exited, sp.ExitCode, sp.ExitUnknown = false, 0, false
 	if resumes {
 		d.resumed[id] = time.Now()
+		delete(d.mail.resumedReady, id)
 	}
 	log.Printf("pane %s: restarted from the phone, resume %t", id, resumes)
 	d.changed()

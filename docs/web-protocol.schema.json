@@ -3645,6 +3645,8 @@
             "tab.closed",
             "pr.state",
             "queued.sent",
+            "queued.dropped",
+            "queued.failed",
             "turn.end",
             "pane.exited"
           ]

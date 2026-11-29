@@ -312,3 +312,91 @@ func TestWatchNewPaneFromExit(t *testing.T) {
 		t.Fatalf("exitOf(quick) = %d %v, want 9", code, ok)
 	}
 }
+
+// fakeBgClaude is a fake Claude whose "bg" turn ends with a Stop hook that
+// keeps a background shell running (Working + Background).
+const fakeBgClaude = `#!/bin/sh
+hook() { printf '%s' "$1" | PITWALL_TEST_MAIN=1 "$PITWALL_TEST_EXE" hook claude; }
+hook '{"hook_event_name":"SessionStart","session_id":"bg1"}'
+while IFS= read -r line; do
+	hook '{"hook_event_name":"UserPromptSubmit","session_id":"bg1","prompt":"go"}'
+	case $line in
+	bg*) hook '{"hook_event_name":"Stop","session_id":"bg1","background_tasks":[{"type":"shell","status":"running"}],"last_assistant_message":"waiting in bg"}' ;;
+	block*) hook '{"hook_event_name":"PermissionRequest","session_id":"bg1","tool_name":"Bash","tool_input":{"description":"Run make"}}' ;;
+	slow*) sleep 0.4; hook '{"hook_event_name":"Stop","session_id":"bg1","last_assistant_message":"finished slow"}' ;;
+	*) hook "{\"hook_event_name\":\"Stop\",\"session_id\":\"bg1\",\"last_assistant_message\":\"reply: $line\"}" ;;
+	esac
+done
+`
+
+// TestSendCLIStatusWaitAndBackground tests the full CLI send path: stderr
+// reports delivery or queue reason, --wait[=dur] waits or exits 124 on
+// timeout, unset PITWALL_PANE names the resolved session, and both send and
+// prompt work on a Working+Background agent.
+func TestSendCLIStatusWaitAndBackground(t *testing.T) {
+	bin, run := talkDaemon(t)
+	bg := filepath.Join(bin, "bgclaude")
+	if err := os.WriteFile(bg, []byte(fakeBgClaude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(0, "#1\n", "new", "-n", "orch", "--", bg)
+	run(0, "idle\n", "wait", "1", "--until", "idle", "--timeout", "10s")
+	orchID := paneID(t, "1")
+
+	// Idle target: delivered immediately, reported on stderr with address,
+	// title, stable id and session (since PITWALL_PANE is unset).
+	stderr := run(0, "", "send", "#1", "--", "hello")
+	for _, want := range []string{"delivered to #1", `"orch"`, "@" + orchID, "in session"} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("idle send stderr = %q, want %q", stderr, want)
+		}
+	}
+	// Let the delivered send's turn finish before the next prompt.
+	run(0, "done\n", "wait", "1", "--until", "done", "--timeout", "10s")
+
+	// Put orch into Working + Background: both send and prompt --wait succeed.
+	run(0, "waiting in bg\n", "prompt", "#1", "--wait", "--timeout", "10s", "--", "bg start")
+	stderr = run(0, "", "send", "#1", "--wait=5s", "--", "while bg")
+	if !strings.Contains(stderr, "delivered to #1") {
+		t.Fatalf("send to Working+Background stderr = %q", stderr)
+	}
+	run(0, "done\n", "wait", "1", "--until", "done", "--timeout", "10s")
+	// Put orch back into Working + Background, then prompt --wait while Working+Background.
+	run(0, "waiting in bg\n", "prompt", "#1", "--wait", "--timeout", "10s", "--", "bg again")
+	run(0, "reply: ping bg\n", "prompt", "#1", "--wait", "--timeout", "10s", "--", "ping bg")
+
+	// Blocked target: plain send returns 0 and names why it queued; --wait=dur
+	// exits 124 naming why and saying the message stays queued.
+	run(2, "blocked: Bash\nRun make\n", "prompt", "#1", "--wait", "--timeout", "10s", "--", "block me")
+	stderr = run(0, "", "send", "#1", "--", "after block")
+	for _, want := range []string{"queued for #1", "waits on the user", "it will be typed when that ends"} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("blocked send stderr = %q, want %q", stderr, want)
+		}
+	}
+	stderr = run(124, "", "send", "#1", "--wait=150ms", "--", "still blocked")
+	for _, want := range []string{"timed out after 150ms", "still queued"} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("wait timeout stderr = %q, want %q", stderr, want)
+		}
+	}
+
+	// Second session with PITWALL_PANE unset: stderr explicitly calls out
+	// multiple open sessions so the caller sees which session #1 resolved to.
+	run(0, "", "session", "new", "second", "-d")
+	run(0, "#2\n", "new", "-s", "second", "-n", "other", "--", bg)
+	run(0, "idle\n", "wait", "-s", "second", "other", "--until", "idle", "--timeout", "10s")
+	stderr = run(0, "", "send", "#2", "--", "hi second")
+	if !strings.Contains(stderr, "in session second") || !strings.Contains(stderr, "2 sessions open") {
+		t.Fatalf("multi-session unset PITWALL_PANE stderr = %q", stderr)
+	}
+
+	// Flag validation and --help.
+	run(0, "usage: pitwall send", "send", "--help")
+	if stderr := run(1, "", "send", "#1", "--timeout", "1s", "--", "x"); !strings.Contains(stderr, "--timeout requires --wait") {
+		t.Fatalf("--timeout without --wait: %q", stderr)
+	}
+	if stderr := run(1, "", "send", "#1", "--wait=1s", "--timeout", "2s", "--", "x"); !strings.Contains(stderr, "not both") {
+		t.Fatalf("both --wait=dur and --timeout: %q", stderr)
+	}
+}
