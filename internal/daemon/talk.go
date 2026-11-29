@@ -102,7 +102,8 @@ func (d *Daemon) ready(pane string) (p Pane, busy bool, err error) {
 		return nil, false, fmt.Errorf("%s reports nothing through hooks, so pitwall cannot tell when its turn ends (pitwall hooks install)", sp.Provider)
 	case a.State == model.StatePendingApproval || a.State == model.StateAwaitingInput || a.State == model.StatePlanReady:
 		return nil, true, fmt.Errorf("%s waits on the user: %s", sp.Provider, a.Detail)
-	case a.State != "" && a.State != model.StateCompleted && a.State != model.StateError:
+	// why: a turn that ended with a background shell or subagent running reads Working, Background, with the agent at its prompt; an orchestrator waiting on its workers sits there for hours.
+	case a.State != "" && a.State != model.StateCompleted && a.State != model.StateError && !(a.State == model.StateWorking && a.Background):
 		return nil, true, fmt.Errorf("%s is working on a turn", sp.Provider)
 	}
 	switch g := p.Snapshot(); {
@@ -342,10 +343,10 @@ func (d *Daemon) deliver(pane string) {
 	d.mu.Unlock()
 	// i is the letter to type: the first, or a letter from the window, which
 	// passes one that cannot go, as that one may wait on the question it answers.
-	i, p, err := 0, Pane(nil), error(nil)
+	i, p, err, busy := 0, Pane(nil), error(nil), false
 	if first == 0 {
 		p, err = d.readyWindow(pane, firstPhone)
-	} else if p, _, err = d.ready(pane); err != nil && first > 0 {
+	} else if p, busy, err = d.ready(pane); err != nil && first > 0 {
 		i = first
 		p, err = d.readyWindow(pane, firstPhone)
 	}
@@ -373,7 +374,8 @@ func (d *Daemon) deliver(pane string) {
 			unecho = true
 		}
 	}
-	if (held || first >= 0 && err != nil) && !d.closing && len(d.mail.queue[pane]) > 0 {
+	// why: a hook wakes a queued message when the turn ends, but a state the screen or a timer changes sends none, and a missed wake must never strand a message.
+	if (held || first >= 0 && err != nil || busy) && !d.closing && len(d.mail.queue[pane]) > 0 {
 		d.wake(pane, sendLook.get())
 	}
 	d.mu.Unlock()
