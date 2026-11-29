@@ -252,4 +252,131 @@ func TestDefaultLoadSamplerLinux(t *testing.T) {
 	if first.Mem < 0 || first.Mem > 100 || first.DiskFree < 0 || first.DiskFree > 100 {
 		t.Fatalf("unexpected linux sample: %+v", first)
 	}
+	if first.Detail == nil || first.Detail.MemTotalBytes == 0 || first.Detail.DiskTotalBytes == 0 {
+		t.Fatalf("expected memory and disk totals in Detail: %+v", first.Detail)
+	}
+}
+
+func TestLoadSamplerDetail(t *testing.T) {
+	stats := []string{
+		"cpu  100 0 0 900 0 0 0 0\ncpu0 50 0 0 450 0 0 0 0\ncpu1 50 0 0 450 0 0 0 0\n",
+		"cpu  160 0 0 940 0 0 0 0\ncpu0 100 0 0 450 0 0 0 0\ncpu1 60 0 0 490 0 0 0 0\n",
+	}
+	step := 0
+	s := &loadSampler{
+		readStat: func() (string, error) {
+			v := stats[min(step, len(stats)-1)]
+			step++
+			return v, nil
+		},
+		readMeminfo: func() (string, error) {
+			return "MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\nSwapTotal: 4194304 kB\nSwapFree: 3145728 kB\n", nil
+		},
+		readDisk: func() diskUsage {
+			return diskUsage{freePct: 45, usedBytes: 550 << 30, totalBytes: 1000 << 30, mount: "/"}
+		},
+		readLoadavg: func() (string, error) { return "1.25 0.90 0.75 2/300 42\n", nil },
+		readProcs: func(owners map[int]paneLoadOwner, threads int) []model.LoadUser {
+			if threads != 2 {
+				t.Errorf("threads = %d, want 2", threads)
+			}
+			return []model.LoadUser{{Kind: model.LoadUserTab, WorkspaceID: "w1", Name: "api-server", Agent: "claude", CPUPct: 40}}
+		},
+	}
+	t0 := time.Unix(1_700_000_000, 0)
+	first, err := s.sample(t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Seq != 1 || first.Detail == nil {
+		t.Fatalf("first sample = %+v", first)
+	}
+	second, err := s.sample(t0.Add(5 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Seq != 2 || second.CPU != 60 || second.Detail == nil {
+		t.Fatalf("second sample = %+v", second)
+	}
+	d := second.Detail
+	if len(d.PerCore) != 2 || d.PerCore[0] != 100 || d.PerCore[1] != 20 {
+		t.Fatalf("PerCore = %v, want [100 20]", d.PerCore)
+	}
+	if d.MemTotalBytes != 16<<30 || d.MemUsedBytes != 8<<30 || d.SwapTotalBytes != 4<<30 || d.SwapUsedBytes != 1<<30 {
+		t.Fatalf("mem/swap bytes = %+v", d)
+	}
+	if d.DiskUsedBytes != 550<<30 || d.DiskTotalBytes != 1000<<30 || d.DiskMount != "/" {
+		t.Fatalf("disk bytes = %+v", d)
+	}
+	if d.LoadAvg != [3]float64{1.25, 0.9, 0.75} {
+		t.Fatalf("LoadAvg = %v", d.LoadAvg)
+	}
+	if len(d.TopUsers) != 1 || d.TopUsers[0].WorkspaceID != "w1" {
+		t.Fatalf("TopUsers = %+v", d.TopUsers)
+	}
+}
+
+func TestDaemonLoadDetailWireAndPaneOwners(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	d, sock, stop := runDaemon(t, f, func(o *Options) {
+		o.LoadInterval = 15 * time.Millisecond
+		o.LoadSample = func(time.Time) (model.MachineLoad, error) {
+			return model.MachineLoad{
+				CPU:      42,
+				Mem:      64,
+				DiskFree: 35,
+				Seq:      7,
+				Detail: &model.MachineLoadDetail{
+					PerCore:        []int{50, 34},
+					LoadAvg:        [3]float64{2.1, 1.8, 1.4},
+					MemUsedBytes:   20 << 30,
+					MemTotalBytes:  32 << 30,
+					SwapUsedBytes:  1 << 30,
+					SwapTotalBytes: 8 << 30,
+					DiskUsedBytes:  650 << 30,
+					DiskTotalBytes: 1000 << 30,
+					DiskMount:      "/",
+					TopUsers: []model.LoadUser{
+						{Kind: model.LoadUserTab, WorkspaceID: "w1", PaneID: "p1", Name: "api", Agent: "claude", CPUPct: 24.5, MemBytes: 2 << 30},
+					},
+				},
+			}, nil
+		}
+	})
+	defer stop()
+
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui"})
+	st := gui.waitState("load detail", func(s model.State) bool {
+		return s.Load != nil && s.Load.HasDetail() && s.Load.Seq == 7
+	})
+	det := st.Load.Detail
+	if len(det.PerCore) != 2 || det.PerCore[0] != 50 || det.MemTotalBytes != 32<<30 || len(det.TopUsers) != 1 || det.TopUsers[0].Agent != "claude" {
+		t.Fatalf("wire Detail = %+v", det)
+	}
+
+	// Verify paneLoadOwners resolves a pane's session ID to its tab and agent.
+	d.mu.Lock()
+	var paneID, wsID string
+	for _, p := range d.st.Panes {
+		paneID, wsID = p.ID, p.WorkspaceID
+		break
+	}
+	if paneID == "" {
+		d.mu.Unlock()
+		t.Fatal("daemon has no pane")
+	}
+	d.st.Workspaces[0].Name = "my-tab"
+	d.st.Workspaces[0].NameSet = true
+	d.st.Panes[0].Provider = model.ProviderClaude
+	if d.live.det == nil {
+		d.live.det = map[string]*detected{}
+	}
+	d.live.det[paneID] = &detected{sid: 4242}
+	d.mu.Unlock()
+
+	owners := d.paneLoadOwners()
+	got, ok := owners[4242]
+	if !ok || got.paneID != paneID || got.workspaceID != wsID || got.tabName != "my-tab" || got.agent != "claude" {
+		t.Fatalf("paneLoadOwners[4242] = %+v (ok=%v)", got, ok)
+	}
 }

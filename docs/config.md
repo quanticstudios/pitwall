@@ -71,6 +71,7 @@ sessions = true                         # host headings and sessions; off keeps 
 session_preview = true                  # hover a host-list session to see its tabs
 settle_after_days = 3                   # settle a tab this many days idle; 0 never
 settle_on_merge = true                  # settle a tab once its pull request merges
+machine_load = "always"                 # or "warn" (only when overloaded), "off": sidebar footer load strip and card
 
 [chat]
 claude = "chat"                         # or "terminal": how Claude Code panes show; Alt+T flips between chat and TUI

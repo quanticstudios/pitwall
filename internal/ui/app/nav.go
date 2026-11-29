@@ -81,6 +81,8 @@ type nav struct {
 	// sidebarKeys asks the window to move the keyboard into the sidebar,
 	// or back to the pane (focus_sidebar).
 	sidebarKeys bool
+	// machineLoad asks the window to set [sidebar] machine_load ("always" or "off").
+	machineLoad string
 
 	workspace string            // active tab (workspace) id
 	tab       string            // its model.Tab, "" when it has none
@@ -1088,6 +1090,10 @@ func (n *nav) globalOp(st *model.State, act string) any {
 		n.sidebarHidden = !n.sidebarHidden
 	case "focus_sidebar":
 		n.sidebarKeys = true
+	case "show_machine_load":
+		n.machineLoad = config.MachineLoadAlways
+	case "hide_machine_load":
+		n.machineLoad = config.MachineLoadOff
 	case "toggle_panel":
 		n.panelOpen = !n.panelOpen
 	case "find":

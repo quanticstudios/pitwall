@@ -538,7 +538,7 @@ func (s *Sidebar) dragEvents(gtx layout.Context, v *view) bool {
 
 // menuOpen reports whether a menu or popover covers part of the tree.
 func (s *Sidebar) menuOpen() bool {
-	return s.menuWS != "" || s.groupMenu != "" || s.appearance != "" || s.detachedOpen
+	return s.menuWS != "" || s.groupMenu != "" || s.appearance != "" || s.detachedOpen || s.loadMenuOpen
 }
 
 func (s *Sidebar) startDrag(gtx layout.Context, v *view) {

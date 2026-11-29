@@ -638,6 +638,10 @@ func (u *ui) openRequested(st *model.State, now time.Time) {
 		u.nav.skillshare = false
 		u.toggleSkillshare(st)
 	}
+	if m := u.nav.machineLoad; m != "" {
+		u.nav.machineLoad = ""
+		u.setMachineLoad(m)
+	}
 	if u.nav.monitor {
 		u.nav.monitor = false
 		u.openMonitor()
@@ -735,6 +739,7 @@ func (u *ui) layout(gtx gl.Context) {
 	u.sidebar.HostSections = u.cfg.HostSections
 	u.sidebar.HideSessions = !u.cfg.Sidebar.Sessions
 	u.sidebar.SessionPreview = u.cfg.Sidebar.SessionPreview
+	u.sidebar.MachineLoad = u.cfg.Sidebar.MachineLoad
 	u.sidebar.CloseDoneWorkers = u.link().Level >= proto.CloseDoneWorkersLevel
 	u.sidebar.Forks = u.link().Level >= proto.ForkLevel
 	if u.sidebar.Slash == nil {
@@ -1246,6 +1251,8 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.send(proto.SetTabInbox{WorkspaceID: e.WorkspaceID, Settled: e.Settled, SnoozedUntil: e.SnoozedUntil})
 	case sidebar.SetView:
 		u.setSidebarView(e.Inbox)
+	case sidebar.SetMachineLoad:
+		u.setMachineLoad(e.Mode)
 	case sidebar.RenameTab:
 		u.send(proto.RenameTab{WorkspaceID: e.WorkspaceID, Name: e.Name})
 	case sidebar.ViewDiff:

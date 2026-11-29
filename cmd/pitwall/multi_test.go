@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1065,21 +1066,44 @@ func TestMultiJoinsInboxes(t *testing.T) {
 	}
 }
 
-// TestMultiMachineLoad checks that each connected host exposes its own load,
-// an older host that sends none leaves Load nil, and a host that goes down
-// stops exposing stale load.
+// TestMultiMachineLoad checks that each connected host exposes its own load
+// (including hover card Detail), an older host that sends none leaves Load or
+// Detail nil, and a host that goes down stops exposing stale load.
 func TestMultiMachineLoad(t *testing.T) {
 	lst := hostState("ls", "lw", "lp")
-	lst.Load = &model.MachineLoad{CPU: 22, Mem: 45, DiskFree: 60}
+	lst.Load = &model.MachineLoad{
+		CPU: 22, Mem: 45, DiskFree: 60, Seq: 3,
+		Detail: &model.MachineLoadDetail{
+			PerCore:       []int{20, 24},
+			MemUsedBytes:  14 << 30,
+			MemTotalBytes: 32 << 30,
+		},
+	}
 	local, _ := localBackend(t, lst)
 
 	boxSt := hostState("rs", "rw", "rp")
-	boxSt.Load = &model.MachineLoad{CPU: 96, Mem: 93, DiskFree: 4, CPUPegged: true}
+	boxSt.Load = &model.MachineLoad{
+		CPU: 96, Mem: 93, DiskFree: 4, CPUPegged: true, Seq: 9,
+		Detail: &model.MachineLoadDetail{
+			PerCore:        []int{98, 94},
+			MemUsedBytes:   60 << 30,
+			MemTotalBytes:  64 << 30,
+			DiskUsedBytes:  960 << 30,
+			DiskTotalBytes: 1000 << 30,
+			TopUsers:       []model.LoadUser{{Kind: model.LoadUserTab, WorkspaceID: "rw", Name: "train", Agent: "claude", CPUPct: 82}},
+		},
+	}
 	boxConns := make(chan end, 1)
 	boxDial, boxDials := fakeDaemon(boxSt, boxConns), 0
 
-	oldSt := hostState("os", "ow", "op") // older daemon: Load is nil
+	// Level 107 peer: sends Load without Detail.
+	oldSt := hostState("os", "ow", "op")
+	oldSt.Load = &model.MachineLoad{CPU: 31, Mem: 48, DiskFree: 55}
 	oldConns := make(chan end, 1)
+
+	// Pre-107 peer: sends nil Load.
+	ancientSt := hostState("as", "aw", "ap")
+	ancientConns := make(chan end, 1)
 
 	m := newMulti(local, []hostDial{
 		{name: "box", dial: func(s string, r bool) (*proto.Conn, proto.StateMsg, error) {
@@ -1089,26 +1113,31 @@ func TestMultiMachineLoad(t *testing.T) {
 			return boxDial(s, r)
 		}},
 		{name: "old", dial: fakeDaemon(oldSt, oldConns)},
+		{name: "ancient", dial: fakeDaemon(ancientSt, ancientConns)},
 	})
 	bd := <-boxConns
 	od := <-oldConns
-	t.Cleanup(func() { bd.nc.Close(); od.nc.Close() })
+	ad := <-ancientConns
+	t.Cleanup(func() { bd.nc.Close(); od.nc.Close(); ad.nc.Close() })
 
-	waitFor(t, "both hosts up", func() bool {
+	waitFor(t, "all hosts up", func() bool {
 		hs := m.Hosts()
-		return len(hs) == 3 && hs[1].Up && hs[2].Up
+		return len(hs) == 4 && hs[1].Up && hs[2].Up && hs[3].Up
 	})
 	hs := m.Hosts()
-	if hs[0].Load == nil || *hs[0].Load != *lst.Load {
+	if !reflect.DeepEqual(hs[0].Load, lst.Load) {
 		t.Fatalf("local load = %+v, want %+v", hs[0].Load, lst.Load)
 	}
-	if hs[1].Load == nil || *hs[1].Load != *boxSt.Load {
+	if !reflect.DeepEqual(hs[1].Load, boxSt.Load) || !hs[1].Load.HasDetail() {
 		t.Fatalf("box load = %+v, want %+v", hs[1].Load, boxSt.Load)
 	}
-	if hs[2].Load != nil {
-		t.Fatalf("older host load = %+v, want nil", hs[2].Load)
+	if !reflect.DeepEqual(hs[2].Load, oldSt.Load) || hs[2].Load.HasDetail() {
+		t.Fatalf("old host load = %+v, want Detail == nil", hs[2].Load)
 	}
-	if got := m.State().Load; got == nil || *got != *lst.Load {
+	if hs[3].Load != nil {
+		t.Fatalf("ancient host load = %+v, want nil", hs[3].Load)
+	}
+	if got := m.State().Load; !reflect.DeepEqual(got, lst.Load) {
 		t.Fatalf("merged State.Load = %+v, want local %+v", got, lst.Load)
 	}
 

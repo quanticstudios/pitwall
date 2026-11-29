@@ -2030,14 +2030,27 @@ there.
 
 ### Machine load
 
-The daemon samples CPU use, memory use and free disk on its machine every 5
-seconds on Linux (from `/proc/stat`, `/proc/meminfo` and `statfs` on `/` and
-your home directory). Other systems and older daemons report nothing and
-leave the footer blank.
+The daemon samples CPU use, per-core load, memory, swap, disk use and top CPU
+processes every 5 seconds on Linux (from `/proc/stat`, `/proc/meminfo`,
+`/proc/loadavg`, `/proc` and `statfs` on `/` and your home directory). Other
+systems and older daemons report nothing and leave the footer blank.
 
-The sidebar footer shows one quiet line per connected machine, for this
-machine and any `[[hosts]]` machine with `window = true`. When a machine
-crosses an overload threshold, a warning card appears above the load strip:
+The sidebar footer shows a compact Traces strip with one quiet header row
+(`cpu, 5 min`, `mem`, `disk used`) and one row per machine for this machine
+and any `[[hosts]]` machine with `window = true`. Each row shows the machine
+name in its host color, a 5-minute CPU trace over the last 60 readings with
+the current percent, and short bars for memory and disk used. Bars and traces
+stay neutral gray below 80 percent, turn yellow from 80 percent, and turn red
+at the overload limits. Offline hosts show `not connected`.
+
+Hover or focus a machine row to open a detail card beside the sidebar with a
+larger 5-minute CPU trace, per-core load tiles, memory and swap in GB, disk
+used and total, and the top CPU users grouped by tab or agent when the daemon
+owns the process tree. Older daemons that do not send detail show the strip
+without the card.
+
+When a machine crosses an overload limit, a warning card appears above the
+strip:
 
 - Memory use over 90 percent.
 - Free disk under 5 percent.
@@ -2045,7 +2058,13 @@ crosses an overload threshold, a warning card appears above the load strip:
 
 Click the card's `x` button to dismiss a warning until that condition clears.
 If a different condition trips on the same machine, or the same one returns
-after dropping below its threshold, the warning shows again.
+after dropping below its limit, the warning shows again.
+
+Set `[sidebar] machine_load` in `config.toml` or **Settings, Appearance,
+Sidebar, Machine load** to `"always"` (default), `"warn"` (show the strip and
+warning cards only while a machine is overloaded) or `"off"` (hide all load
+UI). Right-click the strip for **Hide machine load**, or run **Show machine
+load** and **Hide machine load** from the command palette.
 
 ### Replying from the sidebar
 

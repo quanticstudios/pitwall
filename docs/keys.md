@@ -60,6 +60,11 @@ alternate screen, such as vim or an agent TUI, it does nothing. It is unbound
 in every preset; bind it under `[keys]` or run **Clear pane** from the command
 palette.
 
+`show_machine_load` and `hide_machine_load` set `[sidebar] machine_load` to
+`"always"` or `"off"`. Both are unbound in every preset; bind them under
+`[keys]` or run **Show machine load** and **Hide machine load** from the
+command palette.
+
 To find what a key does, type it: in the palette, the settings search or the
 search field on the Keyboard shortcuts page, `ctrl+shift+d`, `shift ctrl d`
 and `⌃⇧D` all list only the actions bound to Ctrl+Shift+D. `+`, `-` and

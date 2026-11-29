@@ -1,4 +1,4 @@
-18.108
+18.109
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -18,7 +18,9 @@ model.Inbox{Items []model.InboxItem; Moving int}
 model.InboxItem{Kind model.InboxKind; WorkspaceID string; PaneID string; At int64; Tab string; Text string; Command string; Answers []string; Form string}
 model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string}
 model.LimitResume{PaneID string; SessionID string; Provider model.Provider; Turn time.Time; Since time.Time; Resets time.Time; Message string; Pending bool; Drafting bool}
-model.MachineLoad{CPU int; Mem int; DiskFree int; CPUPegged bool}
+model.LoadUser{Kind model.LoadUserKind; Name string; Agent string; WorkspaceID string; PaneID string; CPUPct float64; MemBytes uint64}
+model.MachineLoad{CPU int; Mem int; DiskFree int; CPUPegged bool; Seq uint64; Detail *model.MachineLoadDetail}
+model.MachineLoadDetail{PerCore []int; LoadAvg [3]float64; MemUsedBytes uint64; MemTotalBytes uint64; SwapUsedBytes uint64; SwapTotalBytes uint64; DiskUsedBytes uint64; DiskTotalBytes uint64; DiskMount string; TopUsers []model.LoadUser}
 model.Origin{Daemon string; Session string}
 model.Orphan{Root string; Path string; Branch string; Committed time.Time; Teardown string; Dirty bool}
 model.Overlap{WorkspaceID string; Branch string; Files []string; Conflicts int}

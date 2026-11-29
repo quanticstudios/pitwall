@@ -455,3 +455,46 @@ func TestDimInactivePanesSetting(t *testing.T) {
 		p.s = s
 	}
 }
+
+func TestMachineLoadSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	var p Page
+	p.Show(path)
+	p.s, _ = config.LoadFile(path)
+	p.th = theme.Dark()
+	var ops op.Ops
+	gtx := gl.Context{Ops: &ops, Constraints: gl.Exact(image.Pt(800, 600))}
+	findRow := func() *row {
+		for _, sec := range p.appearance() {
+			if sec.title != "Sidebar" {
+				continue
+			}
+			for i := range sec.rows {
+				if sec.rows[i].label == "Machine load" {
+					return &sec.rows[i]
+				}
+			}
+		}
+		t.Fatal("missing Appearance > Sidebar > Machine load row")
+		return nil
+	}
+	const ddKey = "pick:sidebar.machine_load"
+	for _, want := range []string{config.MachineLoadWarn, config.MachineLoadOff, config.MachineLoadAlways} {
+		r := findRow()
+		p.btn("dd:" + ddKey).Click()
+		r.control(gtx)
+		if p.dd != ddKey {
+			t.Fatalf("after clicking Machine load dropdown, p.dd = %q, want %q", p.dd, ddKey)
+		}
+		p.btn(ddKey + ":" + want).Click()
+		r.control(gtx)
+		if p.dd != "" {
+			t.Fatalf("after picking %s, p.dd = %q, want closed", want, p.dd)
+		}
+		s, probs := config.LoadFile(path)
+		if len(probs) != 0 || s.Sidebar.MachineLoad != want {
+			t.Fatalf("pick %s: MachineLoad=%q, want %q; probs=%v", want, s.Sidebar.MachineLoad, want, probs)
+		}
+		p.s = s
+	}
+}
