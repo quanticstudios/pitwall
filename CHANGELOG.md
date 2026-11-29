@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.3.19
 
 - The desktop chat shows live working status once, in the composer's status line, instead of repeating a "Working for Ns" row in the transcript above it. When an agent reports no spinner row of its own, the composer status line counts elapsed time as "Working… 13s".
 - `pitwall send` now prints on stderr whether the message was delivered right away or queued and why, accepts `--wait[=dur]` to block until it is typed (exit 4 when the daemon queued the message and then restarted or the connection closed, exit 1 when it closed before the daemon queued it, exit 124 on timeout noting whether the message is still queued or already being typed), and names the resolved session when run outside a pitwall pane. Agents sitting at their prompt with a background shell or subagent running count as ready for both `send` and `prompt` without being typed into during a self-started turn. Queued `send` messages persist across daemon restarts and handoffs when the pane's agent resumes, and dropped or failed deliveries surface loudly instead of vanishing silently.
