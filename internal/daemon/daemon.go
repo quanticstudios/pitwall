@@ -253,6 +253,10 @@ type Options struct {
 	// nothing and answers each watch with an Err. Defaults sets sector's
 	// sample and procs.
 	Monitor func() (sample.Snapshot, procs.Table, error)
+	// LoadSample reads this machine's CPU, memory and free disk for State.Load
+	// every LoadInterval (default 5s); nil leaves State.Load unknown.
+	LoadSample   func(time.Time) (model.MachineLoad, error)
+	LoadInterval time.Duration
 }
 
 type Daemon struct {
@@ -486,9 +490,10 @@ func Defaults() Options {
 		Worktrees: func(root string) (config.WorktreeSettings, []config.Problem) {
 			return config.LoadWorktrees(config.Path(), root)
 		},
-		Chats:   eventlog.Root(),
-		Queues:  filepath.Join(config.StateDir(), "chat-queues.json"),
-		Monitor: sectorReader(),
+		Chats:      eventlog.Root(),
+		Queues:     filepath.Join(config.StateDir(), "chat-queues.json"),
+		Monitor:    sectorReader(),
+		LoadSample: defaultLoadSampler(),
 	}
 }
 
@@ -624,6 +629,7 @@ func fromState(o Options, st model.State) *Daemon {
 		remember(c.Tab, c.Session)
 	}
 	st.DevProxyPort = 0 // A handoff's listener belongs to the sending daemon.
+	st.Load = nil       // Freshly sampled by this daemon.
 	if o.StatsInterval == 0 {
 		o.StatsInterval = 30 * time.Second
 	}
@@ -700,6 +706,10 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	wg.Go(func() { d.webLoop(ctx) })
 	wg.Go(func() { d.devProxyLoop(ctx) })
 	wg.Go(func() { d.keepAwakeLoop(ctx) })
+	if d.o.LoadSample != nil {
+		// Off wg so a stalled statfs on a hung mount never blocks daemon shutdown.
+		go d.loadLoop(ctx)
+	}
 
 	var acceptErr error
 	for {

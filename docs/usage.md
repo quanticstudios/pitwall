@@ -2009,6 +2009,25 @@ Sampling needs Linux; on another system the monitor says why instead. A
 machine whose pitwall is older than the window's says it needs an update
 there.
 
+### Machine load
+
+The daemon samples CPU use, memory use and free disk on its machine every 5
+seconds on Linux (from `/proc/stat`, `/proc/meminfo` and `statfs` on `/` and
+your home directory). Other systems and older daemons report nothing and
+leave the footer blank.
+
+The sidebar footer shows one quiet line per connected machine, for this
+machine and any `[[hosts]]` machine with `window = true`. When a machine
+crosses an overload threshold, a warning card appears above the load strip:
+
+- Memory use over 90 percent.
+- Free disk under 5 percent.
+- CPU use at 95 percent or more for at least a minute.
+
+Click the card's `x` button to dismiss a warning until that condition clears.
+If a different condition trips on the same machine, or the same one returns
+after dropping below its threshold, the warning shows again.
+
 ### Replying from the sidebar
 
 An agent that asks a question shows Reply beside its pill, in the inbox and

@@ -1064,3 +1064,58 @@ func TestMultiJoinsInboxes(t *testing.T) {
 		t.Fatalf("joined inbox %+v", in)
 	}
 }
+
+// TestMultiMachineLoad checks that each connected host exposes its own load,
+// an older host that sends none leaves Load nil, and a host that goes down
+// stops exposing stale load.
+func TestMultiMachineLoad(t *testing.T) {
+	lst := hostState("ls", "lw", "lp")
+	lst.Load = &model.MachineLoad{CPU: 22, Mem: 45, DiskFree: 60}
+	local, _ := localBackend(t, lst)
+
+	boxSt := hostState("rs", "rw", "rp")
+	boxSt.Load = &model.MachineLoad{CPU: 96, Mem: 93, DiskFree: 4, CPUPegged: true}
+	boxConns := make(chan end, 1)
+	boxDial, boxDials := fakeDaemon(boxSt, boxConns), 0
+
+	oldSt := hostState("os", "ow", "op") // older daemon: Load is nil
+	oldConns := make(chan end, 1)
+
+	m := newMulti(local, []hostDial{
+		{name: "box", dial: func(s string, r bool) (*proto.Conn, proto.StateMsg, error) {
+			if boxDials++; boxDials > 1 {
+				return nil, proto.StateMsg{}, errors.New("offline")
+			}
+			return boxDial(s, r)
+		}},
+		{name: "old", dial: fakeDaemon(oldSt, oldConns)},
+	})
+	bd := <-boxConns
+	od := <-oldConns
+	t.Cleanup(func() { bd.nc.Close(); od.nc.Close() })
+
+	waitFor(t, "both hosts up", func() bool {
+		hs := m.Hosts()
+		return len(hs) == 3 && hs[1].Up && hs[2].Up
+	})
+	hs := m.Hosts()
+	if hs[0].Load == nil || *hs[0].Load != *lst.Load {
+		t.Fatalf("local load = %+v, want %+v", hs[0].Load, lst.Load)
+	}
+	if hs[1].Load == nil || *hs[1].Load != *boxSt.Load {
+		t.Fatalf("box load = %+v, want %+v", hs[1].Load, boxSt.Load)
+	}
+	if hs[2].Load != nil {
+		t.Fatalf("older host load = %+v, want nil", hs[2].Load)
+	}
+	if got := m.State().Load; got == nil || *got != *lst.Load {
+		t.Fatalf("merged State.Load = %+v, want local %+v", got, lst.Load)
+	}
+
+	// Dropping box clears its Load from Hosts so stale readings do not warn.
+	bd.nc.Close()
+	waitFor(t, "box down", func() bool { return !m.Hosts()[1].Up })
+	if got := m.Hosts()[1].Load; got != nil {
+		t.Fatalf("down host load = %+v, want nil", got)
+	}
+}

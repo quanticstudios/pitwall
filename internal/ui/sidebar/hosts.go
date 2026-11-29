@@ -34,10 +34,11 @@ type HostInfo struct {
 	Sessions []string // its session ids, in the switcher's order
 	SSH      string   // the ssh destination, "" for this machine
 	Latency  time.Duration
-	Retry    time.Time // while it is down, the next try; zero when none is due
-	Since    time.Time // while it is down, when it went down
-	Color    string    // a theme.ProjectColor id
-	Login    *Login    // while it is down because ssh waits on a person
+	Retry    time.Time          // while it is down, the next try; zero when none is due
+	Since    time.Time          // while it is down, when it went down
+	Color    string             // a theme.ProjectColor id
+	Login    *Login             // while it is down because ssh waits on a person
+	Load     *model.MachineLoad // latest CPU, memory and disk reading; nil when unknown
 }
 
 // ShowSession is a click on a session in the host list.

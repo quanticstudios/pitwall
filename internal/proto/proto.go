@@ -48,6 +48,8 @@ import (
 // TestWireFingerprint checks a layout change against testdata/wire.txt and
 // fails until the right number is bumped.
 //
+// Level 106 added State.Load (MachineLoadLevel): each daemon's CPU, memory
+// and free disk reading. Older peers leave it nil and show nothing.
 // Level 102 added State.Away and ChatAwayDismiss (AwayLevel): a chat's
 // Since you left card, and the window or phone dismissing it.
 // Level 101 added Codex and Antigravity chats to ChatTerminal
@@ -273,7 +275,11 @@ import (
 const Version = 18
 
 // Level is the count of additive changes within Version; see Version.
-const Level = 105
+const Level = 106
+
+// MachineLoadLevel is the level that added State.Load, each machine's CPU,
+// memory and free disk reading.
+const MachineLoadLevel = 106
 
 // WorkerReportLevel is the level that added State.Reports, the worker report cards.
 const WorkerReportLevel = 105

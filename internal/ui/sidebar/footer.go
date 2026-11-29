@@ -20,24 +20,31 @@ type ToggleSkillshare struct{}
 // icSkillshare names skillshare's mark: drawIcon draws drawMark for it.
 const icSkillshare = "skillshare-mark"
 
-// footer: the plan limits' meter when it shows, then Add folder,
-// the update button when there is one, skillshare while its CLI is
-// on PATH, detached tabs, settings.
+// footer: any machine load warning cards and per-machine load rows, the plan
+// limits' meter when it shows, then Add folder, the update button when there
+// is one, skillshare while its CLI is on PATH, detached tabs, settings.
 func (s *Sidebar) footer(gtx layout.Context, v *view) layout.Dimensions {
 	th := v.th
 	w := gtx.Constraints.Max.X
 	px, btn := gtx.Dp(8), gtx.Dp(28)
 	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Max: image.Pt(w, 1)}.Op())
 	top := 0
+	localLoad := v.load
+	if !v.loadSet && v.st != nil {
+		localLoad = v.st.Load
+	}
+	dy, dismissRects := s.loadSection(gtx, th, localLoad, w, px, 1+px)
+	top += dy
 	if len(s.Limits) > 0 {
-		top = gtx.Dp(20)
-		off := op.Offset(image.Pt(px+gtx.Dp(8), 1+px)).Push(gtx.Ops)
+		mh := gtx.Dp(20)
+		off := op.Offset(image.Pt(px+gtx.Dp(8), 1+px+top)).Push(gtx.Ops)
 		mg := gtx
 		mg.Constraints.Max.X = w - 2*px - gtx.Dp(16)
-		s.limitMeter(mg, th, top)
+		s.limitMeter(mg, th, mh)
 		if s.profileLimitRows() {
-			top *= len(s.Limits)
+			mh *= len(s.Limits)
 		}
+		top += mh
 		off.Pop()
 	}
 	if s.Hints != nil {
@@ -49,6 +56,15 @@ func (s *Sidebar) footer(gtx layout.Context, v *view) layout.Dimensions {
 	}
 	defer op.Offset(image.Pt(0, top)).Push(gtx.Ops).Pop()
 	h := 1 + 2*px + btn + top
+	if len(dismissRects) > 0 {
+		s.loadDismissPos = make(map[string]image.Rectangle, len(dismissRects))
+		shift := image.Pt(0, s.height-h)
+		for k, r := range dismissRects {
+			s.loadDismissPos[k] = r.Add(shift)
+		}
+	} else {
+		s.loadDismissPos = nil
+	}
 	gap := gtx.Dp(4)
 	type footBtn struct {
 		c    *widget.Clickable

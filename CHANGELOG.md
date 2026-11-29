@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- The sidebar footer shows CPU use, memory use and free disk for this machine and each connected Linux host, and warns when memory tops 90 percent, free disk drops under 5 percent, or CPU stays pegged for a minute. Warnings can be dismissed until the condition clears.
+
 ## v0.3.17
 
 - The phone sets a Codex tab's model, effort and permissions. pitwall picks them in Codex's own /model and /permissions menus and presses s, so they hold for that session and Codex's config.toml stays as it was.
