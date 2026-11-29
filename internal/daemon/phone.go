@@ -259,6 +259,9 @@ func phoneEntries(items []session.Item, mdl string) ([]flow.Entry, string) {
 		switch it.Kind {
 		case session.KindUserPrompt:
 			e.Kind = flow.EntryUser
+			if strings.TrimSpace(e.Text) == "" {
+				e.Text = imageMarkers(it.Attachments)
+			}
 		case session.KindAssistantText:
 			e.Kind = flow.EntryAssistant
 		case session.KindToolCall:
@@ -279,6 +282,18 @@ func phoneEntries(items []session.Item, mdl string) ([]flow.Entry, string) {
 		es = append(es, e)
 	}
 	return es, mdl
+}
+
+// imageMarkers formats "[Image #1] [Image #2]" for image attachments when a
+// prompt carries no text of its own.
+func imageMarkers(atts []session.Attachment) string {
+	var parts []string
+	for _, a := range atts {
+		if a.Kind == "image" {
+			parts = append(parts, fmt.Sprintf("[Image #%d]", len(parts)+1))
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // phoneAt is when item it began, in Unix ms, 0 when unknown.

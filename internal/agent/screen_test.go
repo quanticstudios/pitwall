@@ -135,6 +135,18 @@ func TestDraft(t *testing.T) {
 	}
 }
 
+func TestClaudeInput(t *testing.T) {
+	if box, ok := ClaudeInput(screenFixture(t, "claude-draft.txt")); !ok || !strings.Contains(box, "❯") {
+		t.Fatalf("claude-draft: got %q, %v", box, ok)
+	}
+	if _, ok := ClaudeInput(screenFixture(t, "codex-draft.txt")); ok {
+		t.Fatal("codex box read as Claude input")
+	}
+	if _, ok := ClaudeInput(vt.Grid{}); ok {
+		t.Fatal("empty grid read as Claude input")
+	}
+}
+
 func TestState(t *testing.T) {
 	for file, want := range map[string]model.AgentState{
 		"claude-spinner.txt":            model.StateWorking,
