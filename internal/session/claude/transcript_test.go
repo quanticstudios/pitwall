@@ -489,6 +489,42 @@ func TestTranscriptAbsorbed(t *testing.T) {
 	}
 }
 
+// TestTranscriptAbsorbedImage: a message with an image sent mid-turn is
+// recorded by Claude Code as a queued_command attachment whose prompt is a
+// content-block array. The transcript keeps both text and image attachments
+// (and an image-only queued message too).
+func TestTranscriptAbsorbedImage(t *testing.T) {
+	tr := NewTranscript()
+	q1 := `{"type":"attachment","uuid":"q1","timestamp":"2026-11-29T18:29:07Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"[Image #1] also, why is this cut?"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}],"commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}}`
+	q2 := `{"type":"attachment","uuid":"q2","timestamp":"2026-11-29T18:29:08Z","attachment":{"type":"queued_command","prompt":[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"/9j/"}}],"commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}}`
+	lines := []string{
+		`{"type":"user","uuid":"p1","timestamp":"2026-11-29T18:29:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"work"}}`,
+		q1,
+		q2,
+	}
+	snap := base()
+	for _, l := range lines {
+		snap = apply(t, snap, tr.Line([]byte(l)))
+	}
+	if len(snap.Content) != 3 {
+		t.Fatalf("content %+v", snap.Content)
+	}
+	it := snap.Content[1]
+	if it.Kind != session.KindUserPrompt || it.Text != "[Image #1] also, why is this cut?" || len(it.Attachments) != 1 {
+		t.Fatalf("queued text+image item: %+v", it)
+	}
+	if a := it.Attachments[0]; a.Kind != "image" || a.MimeType != "image/png" || a.Data != "iVBORw0KGgo=" || a.ID != "image-1" {
+		t.Errorf("attachment %+v", a)
+	}
+	alone := snap.Content[2]
+	if alone.Kind != session.KindUserPrompt || len(alone.Attachments) != 1 || alone.Attachments[0].MimeType != "image/jpeg" {
+		t.Fatalf("queued image-only item: %+v", alone)
+	}
+	if MarkOf([]byte(q1)) != MarkItem {
+		t.Errorf("MarkOf(human queued_command) = %v, want MarkItem", MarkOf([]byte(q1)))
+	}
+}
+
 // TestTranscriptAskBeforeLine: the hook that a question waits can come
 // before Claude Code writes the AskUserQuestion call; once the call is
 // read, the request becomes the question, under the same id.

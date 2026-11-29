@@ -245,3 +245,17 @@ func TestCapturedMultilineCommandKeepsEveryLine(t *testing.T) {
 		t.Fatalf("command: %#v", es)
 	}
 }
+
+func TestQueuedCommandWithImage(t *testing.T) {
+	l, _ := logOf(t, model.ProviderClaude,
+		`{"type":"attachment","timestamp":"2026-11-29T18:29:07Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"[Image #1] why is this cut?"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}],"origin":{"kind":"human"}}}`,
+		`{"type":"attachment","timestamp":"2026-11-29T18:29:08Z","attachment":{"type":"queued_command","prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}],"origin":{"kind":"human"}}}`,
+	)
+	es := l.Last(10)
+	if len(es) != 2 || es[0].Kind != EntryUser || es[0].Text != "[Image #1] why is this cut?" {
+		t.Fatalf("entries: %+v", es)
+	}
+	if es[1].Kind != EntryUser || es[1].Text != "[Image #1]" {
+		t.Fatalf("image-only queued entry: %+v", es[1])
+	}
+}

@@ -237,14 +237,14 @@ func (t *Transcript) attachment(l transcriptLine) []session.Event {
 	}
 	switch a.Type {
 	case "queued_command":
-		var text string
+		text, atts, _, ok := promptContent(a.Prompt)
 		switch {
-		case json.Unmarshal(a.Prompt, &text) != nil:
+		case !ok:
 		case strings.Contains(text, "<task-notification>"):
 			return t.notified(l, harness(text), text)
-		case a.Origin != nil && a.Origin.Kind == "human" && strings.TrimSpace(text) != "":
+		case a.Origin != nil && a.Origin.Kind == "human" && (strings.TrimSpace(text) != "" || len(atts) > 0):
 			// A message the user sent mid-turn, which the running turn took.
-			return []session.Event{{Type: session.EventContent, ItemID: l.UUID, Kind: session.KindUserPrompt, Text: text}}
+			return []session.Event{{Type: session.EventContent, ItemID: l.UUID, Kind: session.KindUserPrompt, Text: text, Attachments: atts}}
 		}
 	case "hook_system_message": // a hook's systemMessage, which stream-json gives as an informational line
 		text := str(a.Content)
@@ -373,6 +373,34 @@ func (t *Transcript) prompt(l transcriptLine, text string, atts []session.Attach
 		session.Event{Type: session.EventTurnStarted, TurnID: t.turn})
 }
 
+// promptContent reads a prompt's text and base64 image blocks from raw,
+// which is either a JSON string or an array of content blocks.
+func promptContent(raw json.RawMessage) (text string, atts []session.Attachment, toolResult, ok bool) {
+	if json.Unmarshal(raw, &text) == nil {
+		return text, nil, false, true
+	}
+	var blocks []block
+	if json.Unmarshal(raw, &blocks) != nil {
+		return "", nil, false, false
+	}
+	var parts []string
+	for _, b := range blocks {
+		switch b.Type {
+		case "tool_result":
+			return "", nil, true, true
+		case "text":
+			parts = append(parts, b.Text)
+		case "image":
+			if s := b.Source; s != nil && s.Type == "base64" && s.Data != "" {
+				n := strconv.Itoa(len(atts) + 1)
+				atts = append(atts, session.Attachment{ID: "image-" + n, Kind: "image", MimeType: s.MediaType,
+					Name: "image-" + n + "." + strings.TrimPrefix(s.MediaType, "image/"), SizeBytes: int64(len(s.Data) / 4 * 3), Data: s.Data})
+			}
+		}
+	}
+	return strings.Join(parts, "\n"), atts, false, true
+}
+
 // promptText is the text and pictures of a user line that is something the
 // user said, false for a tool's result, a slash command's echo, a !
 // command's output, a harness note or a compaction summary, as flow reads
@@ -383,29 +411,9 @@ func promptText(l transcriptLine) (string, []session.Attachment, bool) {
 		return "", nil, false
 	}
 	human := l.Origin != nil && l.Origin.Kind == "human"
-	var text string
-	var atts []session.Attachment
-	if json.Unmarshal(l.Message.Content, &text) != nil {
-		var blocks []block
-		if json.Unmarshal(l.Message.Content, &blocks) != nil {
-			return "", nil, false
-		}
-		var parts []string
-		for _, b := range blocks {
-			switch b.Type {
-			case "tool_result":
-				return "", nil, false
-			case "text":
-				parts = append(parts, b.Text)
-			case "image":
-				if s := b.Source; s != nil && s.Type == "base64" && s.Data != "" {
-					n := strconv.Itoa(len(atts) + 1)
-					atts = append(atts, session.Attachment{ID: "image-" + n, Kind: "image", MimeType: s.MediaType,
-						Name: "image-" + n + "." + strings.TrimPrefix(s.MediaType, "image/"), SizeBytes: int64(len(s.Data) / 4 * 3), Data: s.Data})
-				}
-			}
-		}
-		text = strings.Join(parts, "\n")
+	text, atts, toolResult, ok := promptContent(l.Message.Content)
+	if !ok || toolResult {
+		return "", nil, false
 	}
 	t := strings.TrimSpace(text)
 	if strings.HasPrefix(t, "<") && !strings.HasPrefix(t, "<pasted_content") {
@@ -706,6 +714,10 @@ func MarkOf(b []byte) Mark {
 		return MarkItem
 	case "assistant":
 		return MarkItem
+	case "attachment":
+		if l.Attachment != nil && l.Attachment.Type == "queued_command" && l.Attachment.Origin != nil && l.Attachment.Origin.Kind == "human" {
+			return MarkItem
+		}
 	case "system":
 		if l.Subtype == "compact_boundary" {
 			return MarkCompact

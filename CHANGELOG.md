@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Images sent with a queued message now reach Claude Code and show in the desktop and phone chats after delivery. Pitwall waits for Claude Code to attach each pasted image before pressing Enter, and reads image blocks on mid-turn queued messages from its transcript.
+
 ## v0.3.17
 
 - The phone sets a Codex tab's model, effort and permissions. pitwall picks them in Codex's own /model and /permissions menus and presses s, so they hold for that session and Codex's config.toml stays as it was.

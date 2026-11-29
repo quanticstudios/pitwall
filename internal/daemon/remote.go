@@ -461,7 +461,7 @@ func (d *Daemon) checkForms() {
 var replyDelay = newTiming(100 * time.Millisecond)
 
 // imageWait is how long a Claude Code pane gets to show a pasted image's
-// token before the next image's path goes in.
+// token before the next image, text or Enter goes in.
 var imageWait = newTiming(3 * time.Second)
 
 // remoteReply pastes text into pane, cleaned of control characters, and
@@ -748,6 +748,15 @@ func formAnnounced(a model.Activity) bool {
 	return a.State == model.StateAwaitingInput && a.Menu && time.Since(a.UpdatedAt) < formDraw
 }
 
+// claudeImages is how many [Image #N] tokens show in Claude Code's input
+// box, and whether the box was found on screen.
+func claudeImages(g vt.Grid) (int, bool) {
+	if box, ok := agent.ClaudeInput(g); ok {
+		return strings.Count(box, "[Image #"), true
+	}
+	return strings.Count(screenText(g), "[Image #"), false
+}
+
 // typeLetter pastes each image's path into pane p, then text, and presses
 // Enter. Images with no text go in with no empty paste.
 func (d *Daemon) typeLetter(pane string, p Pane, images []string, text string, quoted []string) error {
@@ -760,14 +769,19 @@ func (d *Daemon) typeLetter(pane string, p Pane, images []string, text string, q
 		return errFormUp
 	}
 	claude := prov == model.ProviderClaude
-	for i, img := range images {
-		shown := strings.Count(screenText(p.Snapshot()), "[Image #")
+	for _, img := range images {
+		shown, inBox := claudeImages(p.Snapshot())
 		if err := d.handle(ctx, proto.Input{Pane: pane, Data: input.PastePaths([]string{img}, m)}); err != nil {
 			return err
 		}
-		// why: Claude Code numbers a pasted image once it has read the file, so a smaller one pasted next could take this one's number.
-		for end := time.Now().Add(imageWait.get()); claude && i < len(images)-1 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			if strings.Count(screenText(p.Snapshot()), "[Image #") > shown {
+		// why: Claude Code reads a pasted image file asynchronously, so the next image, the text and Enter must wait for its [Image #N] token or Enter submits without it.
+		for end := time.Now().Add(imageWait.get()); claude && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			n, ok := claudeImages(p.Snapshot())
+			if inBox && !ok {
+				// why: a redraw hiding a box rule must not fall back to counting older [Image #N] tokens above the box.
+				continue
+			}
+			if n > shown {
 				break
 			}
 		}
