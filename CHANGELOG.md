@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Inline code in desktop chat replies and prompts now draws at the UI font's x-height in a theme-tinted purple that keeps 4.5:1 contrast on its chip, while code path links and normal links stay blue and underlined.
+
 ## v0.3.18
 
 - A folded group of workers no longer adds a "9 working · Show all" row under its tab. The people chip on the tab row already shows the count and opens the list, and workers waiting on you still show while it is folded.

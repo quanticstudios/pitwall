@@ -136,6 +136,8 @@ type Transcript struct {
 	epoch      time.Time
 	now        time.Time
 	hrefs      map[string]string // memoized os.Stat -> FileURL (or "") by abs path
+	monoFor    *theme.Theme      // theme monoScale was measured for
+	monoScale  float32           // inline code scale matching UI x-height
 
 	open   map[string]bool // folds the user opened or closed, by id
 	fold   []int           // the items of the fold buildRows lays out

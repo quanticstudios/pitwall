@@ -357,9 +357,18 @@ func (d *cdraw) between(gtx layout.Context, it *session.Item) layout.Dimensions 
 	return dims
 }
 
-// inlineMono is inline code's size over its text's: mono 12.5 in 14 sp
-// prose.
-const inlineMono = 12.5 / 14
+// inlineMono is inline code's size over its text's: the mono font matched
+// to the UI font's x-height, cached per theme on Transcript.
+func (d *cdraw) inlineMono() float32 {
+	if d.t != nil && d.t.monoFor == d.th && d.t.monoScale > 0 {
+		return d.t.monoScale
+	}
+	s := mdview.MonoScale(d.th)
+	if d.t != nil {
+		d.t.monoFor, d.t.monoScale = d.th, s
+	}
+	return s
+}
 
 // quoteIndent is how far each block quote level moves its text right.
 const quoteIndent = theme.SpaceL
@@ -421,7 +430,7 @@ func (d *cdraw) shownBlocks(gtx layout.Context, id string, r *reply) (shown []in
 func (d *cdraw) markdown(gtx layout.Context, id string, r *reply) layout.Dimensions {
 	th := d.th
 	r.doc.Size = th.Sp(theme.Large)
-	r.doc.Code, r.doc.CodeFill = th.Fg, th.SurfaceSecondary
+	r.doc.Code, r.doc.CodeFill = d.codeColor(th.SurfaceSecondary), th.SurfaceSecondary
 	y, w, right := 0, gtx.Constraints.Max.X, 0
 	shown, depth := d.shownBlocks(gtx, id, r)
 	var runs []int // where each quote level's open run started
@@ -541,8 +550,33 @@ func (d *cdraw) summary(gtx layout.Context, id, key string, b *mdview.Block, p p
 	})
 }
 
-// linkColor is a link's text: the accent, readable on the page.
-func (d *cdraw) linkColor() color.NRGBA { return d.th.Readable(d.th.Blue, d.th.Bg) }
+// linkColor is a link's text: the accent, readable on bg.
+func (d *cdraw) linkColor(bg color.NRGBA) color.NRGBA { return d.th.Readable(d.th.Blue, bg) }
+
+// inCode reports whether rune range r sits inside one of code's spans.
+func inCode(r [2]int, code [][2]int) bool {
+	for _, c := range code {
+		if r[0] >= c[0] && r[1] <= c[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// codePill is an inline code chip's background: SurfaceSecondary on the page,
+// and Surface on a prompt bubble (which itself sits on SurfaceSecondary).
+func (d *cdraw) codePill() color.NRGBA {
+	if d.own && !d.ledger { // on the prompt's bubble, as its code blocks
+		return d.th.Surface
+	}
+	return d.th.SurfaceSecondary
+}
+
+// codeColor is inline code's text: the theme's purple mixed with Fg, moved
+// toward Fg until it reads at 4.5:1 on pill.
+func (d *cdraw) codeColor(pill color.NRGBA) color.NRGBA {
+	return d.th.Readable(theme.Mix(d.th.Fg, d.th.Purple, 0.55), pill)
+}
 
 // para is a paragraph, heading or list item: selectable text in the
 // prose width, bold, italic and code in their own fonts, inline code on
@@ -567,17 +601,26 @@ func (d *cdraw) para(gtx layout.Context, key string, b *mdview.Block, p para) la
 	}
 	sl := d.t.sel(key)
 	sl.Styles, sl.Colors = sl.Styles[:0], sl.Colors[:0]
+	mono := d.inlineMono()
 	for _, r := range p.runs {
-		if f, scale, ok := mdview.SpanFont(th, st.f, r.s, inlineMono); ok {
+		if f, scale, ok := mdview.SpanFont(th, st.f, r.s, mono); ok {
 			sl.Styles = append(sl.Styles, text.Style{Start: r.lo, End: r.hi, Font: f, Scale: scale})
 		}
 	}
-	link := d.linkColor()
+	pageBg, pill := th.Bg, d.codePill()
+	if d.own && !d.ledger {
+		pageBg = th.SurfaceSecondary
+	}
+	link, codeLink, code := d.linkColor(pageBg), d.linkColor(pill), d.codeColor(pill)
 	for _, r := range p.links {
-		sl.Colors = append(sl.Colors, widget.TextColor{Start: r[0], End: r[1], Color: link})
+		c := link
+		if inCode(r, p.code) {
+			c = codeLink
+		}
+		sl.Colors = append(sl.Colors, widget.TextColor{Start: r[0], End: r[1], Color: c})
 	}
 	for _, r := range p.code {
-		sl.Colors = append(sl.Colors, widget.TextColor{Start: r[0], End: r[1], Color: th.Fg})
+		sl.Colors = append(sl.Colors, widget.TextColor{Start: r[0], End: r[1], Color: code})
 	}
 	d.copyAs(sl, p.ct)
 	g := gtx
@@ -585,10 +628,6 @@ func (d *cdraw) para(gtx layout.Context, key string, b *mdview.Block, p para) la
 	call, td := measure(g, func(gtx layout.Context) layout.Dimensions { return d.selectable(gtx, sl, st, p.text) })
 	o := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
 	em := gtx.Sp(st.size)
-	pill := th.SurfaceSecondary
-	if d.own && !d.ledger { // on the prompt's bubble, as its code blocks
-		pill = th.Surface
-	}
 	var rg []widget.Region
 	for _, r := range p.code {
 		rg = sl.Regions(r[0], r[1], rg[:0])
@@ -612,9 +651,13 @@ func (d *cdraw) para(gtx layout.Context, key string, b *mdview.Block, p para) la
 		}
 	}
 	for i, r := range p.links {
+		lc, lbg := link, pageBg
+		if inCode(r, p.code) {
+			lc, lbg = codeLink, pill
+		}
 		rg = sl.Regions(r[0], r[1], rg[:0])
 		for j, g := range rg {
-			line := theme.Mix(link, th.Bg, 0.5)
+			line := theme.Mix(lc, lbg, 0.5)
 			y := g.Bounds.Max.Y - g.Baseline + gtx.Dp(theme.Space2XS)
 			under := clip.Rect{Min: image.Pt(g.Bounds.Min.X, y), Max: image.Pt(g.Bounds.Max.X, y+thin)}
 			if p.hrefs[i] == "" {
@@ -626,7 +669,7 @@ func (d *cdraw) para(gtx layout.Context, key string, b *mdview.Block, p para) la
 				d.t.openTarget(p.hrefs[i])
 			}
 			if c.Hovered() {
-				line = link
+				line = lc
 			}
 			paint.FillShape(gtx.Ops, line, under.Op())
 			at(gtx, g.Bounds.Min, func(gtx layout.Context) layout.Dimensions {
