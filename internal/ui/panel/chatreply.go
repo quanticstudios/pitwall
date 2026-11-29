@@ -169,6 +169,13 @@ func (t *Transcript) href(link string, code bool) string {
 	if p == "" {
 		return ""
 	}
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		p = filepath.Join(home, rest)
+	}
 	if !filepath.IsAbs(p) {
 		if t.Dir == "" {
 			return ""
@@ -193,6 +200,50 @@ func (t *Transcript) href(link string, code bool) string {
 }
 
 var lineSuffix = regexp.MustCompile(`(:\d+)+$`)
+
+// tokenLink is one file path inside a span: runes [lo, hi) of it, and
+// what a click opens.
+type tokenLink struct {
+	lo, hi int
+	href   string
+}
+
+// tokenLinks finds the file paths among t's words, so a path inside a
+// command (`xdg-open /tmp/a.html`) or in prose opens like one in code of
+// its own. In prose only absolute and ~/ paths count, so a word with a dot
+// stays a word. Trailing punctuation stays out of the link.
+func tokenLinks(t string, code bool, href func(link string, code bool) string) []tokenLink {
+	if code && !strings.ContainsAny(t, " \t") {
+		return nil // the whole span was already tried as one path
+	}
+	var out []tokenLink
+	runes, start := 0, -1
+	flush := func(end int, endRunes int) {
+		if start < 0 {
+			return
+		}
+		w := strings.TrimRight(t[start:end], ".,;:!?)]}\"'")
+		w = strings.TrimLeft(w, "([{\"'")
+		lead := strings.Index(t[start:end], w)
+		if w != "" && (code || strings.HasPrefix(w, "/") || strings.HasPrefix(w, "~/")) {
+			if h := href(w, true); h != "" {
+				lo := endRunes - utf8.RuneCountInString(t[start:end]) + utf8.RuneCountInString(t[start:start+lead])
+				out = append(out, tokenLink{lo, lo + utf8.RuneCountInString(w), h})
+			}
+		}
+		start = -1
+	}
+	for i, c := range t {
+		if c == ' ' || c == '\t' || c == '\n' {
+			flush(i, runes)
+		} else if start < 0 {
+			start = i
+		}
+		runes++
+	}
+	flush(len(t), runes)
+	return out
+}
 
 // spansPara joins spans into one string, noting its styled runs and where
 // code and links run. href, when not nil, is what a link or a path in
@@ -311,6 +362,11 @@ func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string,
 		if s.Link != "" || link != "" {
 			p.links = append(p.links, [2]int{lo, hi})
 			p.hrefs = append(p.hrefs, link)
+		} else if href != nil && last == 0 && len(refs) == 0 && !s.Bold && !s.Italic && !s.Strike {
+			for _, tl := range tokenLinks(t, s.Mono, href) {
+				p.links = append(p.links, [2]int{lo + tl.lo, lo + tl.hi})
+				p.hrefs = append(p.hrefs, tl.href)
+			}
 		}
 		if s.Mono && (i+1 == len(spans) || !strings.ContainsAny(spans[i+1].Text[:min(1, len(spans[i+1].Text))], ".,:;!?)")) {
 			put(nbsp, at, at)
