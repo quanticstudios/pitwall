@@ -634,7 +634,7 @@ func fromState(o Options, st model.State) *Daemon {
 		st.Stats = map[string]model.BranchStats{}
 	}
 	d := &Daemon{o: o, st: st, panes: map[string]Pane{}, sizes: map[string][2]int{}, inputs: map[string]chan []byte{}, holds: map[string]chan chan []byte{}, clients: map[*client]struct{}{}, watchers: map[*client]struct{}{}, resumed: map[string]time.Time{}, chats: map[string]*chat{}}
-	d.prs = prPoll{seen: map[string]*prSeen{}, sent: map[string][]string{}, wake: make(chan struct{}, 1)}
+	d.prs = prPoll{seen: map[string]*prSeen{}, sent: map[string][]string{}, red: map[string]prRed{}, wake: make(chan struct{}, 1)}
 	d.mail = newMail()
 	// A handoff preserves live background work. NewWith drops activities
 	// before calling fromState because it relaunches the saved processes.

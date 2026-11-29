@@ -30,6 +30,7 @@ takes `--dry-run`.
 - Shift+click in a terminal pane extends the current selection from its anchor, keeping character, word, or line mode.
 - A `/skill` message in the desktop chat keeps the skill name in a purple chip and wraps the full text across lines instead of cutting it to one line.
 - Images sent with a queued message now reach Claude Code and show in the desktop and phone chats after delivery. Pitwall waits for Claude Code to attach each pasted image before pressing Enter, and reads image blocks on mid-turn queued messages from its transcript.
+- With `send_failures_on_fail` (or `auto_send_failures`) on, pitwall sends the agent one short note when CI turns green after an earlier failure, and one short note when its pull request merges or closes.
 
 ## v0.3.17
 

@@ -238,6 +238,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		w.Lane = model.Lane{Name: "big", Start: time.Now(), Escalated: true}
 	}
 	delete(d.prs.sent, e.key) // the new agent gets its own sends
+	delete(d.prs.red, e.key)
 	d.changed()
 	d.mu.Unlock()
 	closeAll(closing)

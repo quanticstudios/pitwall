@@ -140,6 +140,10 @@ func (d *Daemon) sendAgent(ctx context.Context, a autoSend) {
 	d.mu.Lock()
 	if a.act == "send_failures" {
 		d.prs.sent[a.key] = append(d.prs.sent[a.key], a.pr.Head)
+		if d.prs.red == nil {
+			d.prs.red = map[string]prRed{}
+		}
+		d.prs.red[a.key] = prRed{pr: a.pr.Number, pane: a.pane}
 	} else {
 		if d.prs.reviews == nil {
 			d.prs.reviews = map[string][]string{}
@@ -147,6 +151,86 @@ func (d *Daemon) sendAgent(ctx context.Context, a autoSend) {
 		d.prs.reviews[a.key] = append(d.prs.reviews[a.key], a.reviews...)
 	}
 	d.mu.Unlock()
+}
+
+// prNote is one short status note for a tab's agent: CI turned green after an
+// earlier failure send, or the pull request merged or closed.
+type prNote struct {
+	ws, pane, text string
+	merged         bool
+}
+
+// prStateNote builds the merged or closed note for workspace w's first live
+// agent pane. Callers hold d.mu.
+func (d *Daemon) prStateNote(w model.Workspace, pr model.PR) (prNote, bool) {
+	pane := d.liveAgentPane(w)
+	if pane == "" {
+		return prNote{}, false
+	}
+	merged := pr.State == model.PRMerged
+	text := fmt.Sprintf("Pull request #%d closed.", pr.Number)
+	if merged {
+		text = fmt.Sprintf("Pull request #%d merged.", pr.Number)
+	}
+	return prNote{ws: w.ID, pane: pane, text: text, merged: merged}, true
+}
+
+// greenNotes returns one short note for each branch whose open pull request
+// now passes every check after pitwall sent its pane a failure. It clears the
+// remembered failure so later polls never repeat the note. Callers hold d.mu.
+func (d *Daemon) greenNotes(answered map[string]bool, keys map[string]string) []prNote {
+	var out []prNote
+	for _, w := range d.st.Workspaces {
+		k := keys[w.ID]
+		r, ok := d.prs.red[k]
+		if !ok || !answered[k] {
+			continue
+		}
+		s := d.prs.seen[k]
+		pr, hasPR := d.st.PRs[w.ID]
+		if s == nil || s.err != nil || !hasPR {
+			continue
+		}
+		if pr.Number != r.pr {
+			delete(d.prs.red, k)
+			continue
+		}
+		if pr.State != model.PROpen || pr.CI() != model.CheckPass {
+			continue
+		}
+		if !d.hasLiveAgentPane(w, r.pane) {
+			continue
+		}
+		delete(d.prs.red, k)
+		out = append(out, prNote{
+			ws:   w.ID,
+			pane: r.pane,
+			text: fmt.Sprintf("All checks passed on pull request #%d; CI is green.", pr.Number),
+		})
+	}
+	return out
+}
+
+// liveAgentPane is w's first non-exited agent pane, or "" for none.
+// Callers hold d.mu.
+func (d *Daemon) liveAgentPane(w model.Workspace) string {
+	for _, ap := range d.st.AgentPanes(w) {
+		if !ap.Pane.Exited {
+			return ap.Pane.ID
+		}
+	}
+	return ""
+}
+
+// hasLiveAgentPane reports whether pane id is a non-exited agent pane of w.
+// Callers hold d.mu.
+func (d *Daemon) hasLiveAgentPane(w model.Workspace, id string) bool {
+	for _, ap := range d.st.AgentPanes(w) {
+		if ap.Pane.ID == id && !ap.Pane.Exited {
+			return true
+		}
+	}
+	return false
 }
 
 // gitHead is the commit checked out at dir.
