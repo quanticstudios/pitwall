@@ -2,10 +2,14 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -332,7 +336,7 @@ func setScreen(p *fakePane, rows []string) {
 func draftDaemon(t *testing.T) (*Daemon, *fakePane) {
 	t.Helper()
 	d, f := talkDaemon(t)
-	oldSettle, oldQuiet, oldLook := sendSettle.set(time.Millisecond), sendQuiet.set(50*time.Millisecond), sendLook.set(10*time.Millisecond)
+	oldSettle, oldQuiet, oldLook, oldBgStill := sendSettle.set(time.Millisecond), sendQuiet.set(50*time.Millisecond), sendLook.set(10*time.Millisecond), bgStill.set(15*time.Millisecond)
 	t.Cleanup(func() {
 		// why: see TestSend; a look can outlive the test.
 		d.mu.Lock()
@@ -345,6 +349,7 @@ func draftDaemon(t *testing.T) (*Daemon, *fakePane) {
 		sendSettle.set(oldSettle)
 		sendQuiet.set(oldQuiet)
 		sendLook.set(oldLook)
+		bgStill.set(oldBgStill)
 		d.sendMu.Unlock()
 	})
 	claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","prompt":"plan"}`)
@@ -1085,14 +1090,16 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	f.saved = model.State{
 		Sessions: []model.Session{{ID: "s", Name: "work"}},
 		Workspaces: []model.Workspace{{ID: "w", SessionID: "s", Name: "w", Tabs: []model.Tab{{ID: "t", Layout: &layout.Node{
-			Dir: layout.Horizontal, Children: []*layout.Node{{Pane: "a"}, {Pane: "b"}}}}}, ActiveTab: "t"}},
+			Dir: layout.Horizontal, Children: []*layout.Node{{Pane: "a"}, {Pane: "b"}, {Pane: "c"}}}}}, ActiveTab: "t"}},
 		Panes: []model.Pane{
 			{ID: "a", WorkspaceID: "w", Provider: model.ProviderClaude, SessionID: "sess-a"},
 			{ID: "b", WorkspaceID: "w", Provider: model.ProviderClaude}, // no SessionID -> won't resume
+			{ID: "c", WorkspaceID: "w", Provider: model.ProviderCodex},  // started in shell before first prompt -> won't resume
 		},
 	}
 	o := f.options()
 	o.Derive = agent.Derive
+	o.SessionID = agent.SessionID
 	o.Queues = qFile
 	d, err := NewWith(o)
 	if err != nil {
@@ -1100,18 +1107,23 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	}
 	claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","session_id":"sess-a","prompt":"busy"}`)
 	claudeHook(t, d, "b", `{"hook_event_name":"UserPromptSubmit","prompt":"busy"}`)
+	if err := d.agentEvent(context.Background(), proto.AgentEvent{Pane: "c", Provider: model.ProviderCodex, Payload: []byte(`{"hook_event_name":"UserPromptSubmit","prompt":"busy"}`)}); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.send(proto.Send{Pane: "a", Text: "survives restart"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.send(proto.Send{Pane: "b", Text: "pane wont resume"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.send(proto.Send{Pane: "c", Text: "codex shell wont resume"}); err != nil {
+		t.Fatal(err)
+	}
 	d.saveQueues()
-	// Save state as shutdown does (clear b's provider because without SessionID
-	// NewWith relaunches a plain shell).
+	// Save state verbatim as shutdown does: b and c keep their stale Provider
+	// even though without SessionID they restore as plain shells.
 	d.mu.Lock()
 	s := d.storedState()
-	s.Panes[1].Provider = ""
 	d.mu.Unlock()
 	f.saved = s
 
@@ -1131,9 +1143,18 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	notice := d2.st.Notice
 	aQueue := len(d2.mail.queue["a"])
 	bQueue := len(d2.mail.queue["b"])
+	cQueue := len(d2.mail.queue["c"])
 	d2.mu.Unlock()
-	if !strings.Contains(notice, "Dropped 1 queued message") || bQueue != 0 {
-		t.Fatalf("unresumed pane b: notice %q, bQueue %d", notice, bQueue)
+	if !strings.Contains(notice, "Dropped 2 queued message") || bQueue != 0 || cQueue != 0 {
+		t.Fatalf("unresumed panes b/c: notice %q, bQueue %d, cQueue %d", notice, bQueue, cQueue)
+	}
+	// Neither plain shell pane may ever receive the dropped messages.
+	time.Sleep(40 * time.Millisecond)
+	if got := d2.panes["b"].(*fakePane).got(); got != "" {
+		t.Fatalf("typed %q into unresumed shell pane b", got)
+	}
+	if got := d2.panes["c"].(*fakePane).got(); got != "" {
+		t.Fatalf("typed %q into unresumed shell pane c", got)
 	}
 	// a had a mid-turn restartLine plus our persisted message.
 	if aQueue != 2 {
@@ -1322,8 +1343,14 @@ func TestSendTypeLetterFailureAndFormRetry(t *testing.T) {
 			t.Fatalf("unexpected event before delivery: %+v", ev)
 		default:
 		}
+		// Wait for clearBox's Ctrl+U to drain through the async input channel
+		// before clearing the menu and recording the offset.
+		wantClear := scriptHeader + "after form\x15"
+		if got := gotAfter(t, a, 0, len(wantClear)); got != wantClear {
+			t.Fatalf("before menu closed typed %q, want %q", got, wantClear)
+		}
 		// Close the menu: message delivers promptly (not stalled 30s on sendStart).
-		before := len(a.got())
+		before := len(wantClear)
 		setScreen(a, []string{"────────", "❯ ", "────────"})
 		want := scriptHeader + "after form\r"
 		if got := gotAfter(t, a, before, len(want)); got != want {
@@ -1399,12 +1426,12 @@ func TestSendLimitParkedAndResuming(t *testing.T) {
 		}
 	})
 
-	t.Run("failed unpark returns error", func(t *testing.T) {
+	t.Run("failed unpark refuses CLI send and prompt but queues internal notes", func(t *testing.T) {
 		d, f := parkDaemon(t)
 		park(t, d, f)
 		d.o.StartPane = func(pane.Config) (Pane, error) { return nil, errors.New("binary missing") }
-		if err := d.send(proto.Send{Pane: "a", Text: "hello"}); err == nil || !strings.Contains(err.Error(), "binary missing") {
-			t.Fatalf("send on failed unpark = %v", err)
+		if _, err := d.sendReport(t.Context(), proto.Send{Pane: "a", Text: "hello"}); err == nil || !strings.Contains(err.Error(), "binary missing") {
+			t.Fatalf("CLI sendReport on failed unpark = %v", err)
 		}
 		if err := d.prompt(proto.Prompt{Pane: "a", Text: "hello"}); err == nil || !strings.Contains(err.Error(), "binary missing") {
 			t.Fatalf("prompt on failed unpark = %v", err)
@@ -1413,7 +1440,18 @@ func TestSendLimitParkedAndResuming(t *testing.T) {
 		qlen := len(d.mail.queue["a"])
 		d.mu.Unlock()
 		if qlen != 0 {
-			t.Fatalf("failed unpark left %d queued messages", qlen)
+			t.Fatalf("failed unpark CLI/prompt left %d queued messages", qlen)
+		}
+		// Daemon-internal notes (CI green, PR merged, fleet nudges) use d.send
+		// and stay queued so they are not lost when unpark temporarily fails.
+		if err := d.send(proto.Send{Pane: "a", Text: "CI is green"}); err != nil {
+			t.Fatalf("internal send on failed unpark = %v, want nil (keep queued)", err)
+		}
+		d.mu.Lock()
+		qlen = len(d.mail.queue["a"])
+		d.mu.Unlock()
+		if qlen != 1 {
+			t.Fatalf("internal send queue = %d, want 1", qlen)
 		}
 	})
 
@@ -1582,4 +1620,485 @@ func TestSendCodexAndAntigravityScreenStates(t *testing.T) {
 			t.Fatalf("after agy checkQuiet typed %q, want %q", got, want)
 		}
 	})
+}
+
+// send --wait answers Queued (not an error) when the daemon stops so callers do
+// not resend a letter that shutdown already persisted.
+func TestSendWaitAcrossDaemonStopping(t *testing.T) {
+	oldSettle, oldLook := sendSettle.set(time.Millisecond), sendLook.set(10*time.Millisecond)
+	t.Cleanup(func() { sendSettle.set(oldSettle); sendLook.set(oldLook) })
+
+	qFile := filepath.Join(t.TempDir(), "chat-queues.json")
+	d, _ := talkDaemonWith(t, func(o *Options) { o.Queues = qFile })
+	d.mu.Lock()
+	d.st.Panes[0].Provider = model.ProviderClaude
+	d.st.Panes[0].SessionID = "sess-a"
+	d.mu.Unlock()
+	claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","session_id":"sess-a","prompt":"busy"}`)
+
+	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "d.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveCtx, serveCancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- d.Serve(serveCtx, ln) }()
+	waitUntil(t, "serving", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.served != nil
+	})
+
+	connCtx, connCancel := context.WithCancel(serveCtx)
+	defer connCancel()
+	type report struct {
+		res proto.SendResult
+		err error
+	}
+	ch := make(chan report, 1)
+	go func() {
+		res, err := d.sendReport(connCtx, proto.Send{Pane: "a", Text: "across restart", Wait: true, Timeout: 5 * time.Second})
+		ch <- report{res, err}
+	}()
+	waitUntil(t, "queued", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return len(d.mail.queue["a"]) == 1
+	})
+
+	serveCancel()
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
+	got := <-ch
+	if got.err != nil || !got.res.Queued || got.res.Delivered || !strings.Contains(got.res.Reason, "daemon restarting") {
+		t.Fatalf("sendReport across daemon stop = %+v, %v; want Queued with daemon restarting", got.res, got.err)
+	}
+	data, err := os.ReadFile(qFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "across restart") {
+		t.Fatalf("persisted queues missing letter: %s", data)
+	}
+}
+
+// Restored mail waits past restartWait until either a hook arrives or
+// agent.InputReady sees the agent's real input box (never typing on an empty
+// or shell screen).
+func TestSendRestoredRequiresHookOrInputReady(t *testing.T) {
+	oldSettle, oldLook := sendSettle.set(time.Millisecond), sendLook.set(10*time.Millisecond)
+	t.Cleanup(func() { sendSettle.set(oldSettle); sendLook.set(oldLook) })
+
+	qFile := filepath.Join(t.TempDir(), "chat-queues.json")
+	f := &fakes{statsCalls: map[string]int{}}
+	f.saved = model.State{
+		Sessions: []model.Session{{ID: "s", Name: "work"}},
+		Workspaces: []model.Workspace{{ID: "w", SessionID: "s", Name: "w", Tabs: []model.Tab{{ID: "t", Layout: &layout.Node{
+			Dir: layout.Horizontal, Children: []*layout.Node{{Pane: "a"}, {Pane: "b"}}}}}, ActiveTab: "t"}},
+		Panes: []model.Pane{
+			{ID: "a", WorkspaceID: "w", Provider: model.ProviderClaude, SessionID: "sess-a"},
+			{ID: "b", WorkspaceID: "w", Provider: model.ProviderGemini, SessionID: "sess-b"},
+		},
+	}
+	o := f.options()
+	o.Derive = agent.Derive
+	o.SessionID = agent.SessionID
+	o.Queues = qFile
+	raw, err := json.Marshal(map[string]savedQueue{
+		"a": {Mail: []savedMail{{Text: "wait for box"}}},
+		"b": {Mail: []savedMail{{Text: "wait for hook"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(qFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		d.mu.Lock()
+		for _, w := range d.mail.wake {
+			w.Stop()
+		}
+		clear(d.mail.queue)
+		d.mu.Unlock()
+	})
+	pA := d.panes["a"].(*fakePane)
+	pB := d.panes["b"].(*fakePane)
+	d.mu.Lock()
+	d.resumed["a"] = time.Now().Add(-restartWait)
+	d.resumed["b"] = time.Now().Add(-restartWait)
+	d.wake("a", 0)
+	d.wake("b", 0)
+	d.mu.Unlock()
+
+	// Neither hook nor InputReady: even with empty (Rows==0) or shell screens,
+	// restored letters must not be typed.
+	time.Sleep(50 * time.Millisecond)
+	if got := pA.got(); got != "" {
+		t.Fatalf("typed %q into resumed pane a with empty screen and no hook", got)
+	}
+	if got := pB.got(); got != "" {
+		t.Fatalf("typed %q into resumed pane b with empty screen and no hook", got)
+	}
+	setScreen(pA, []string{"user@host:~$ "})
+	time.Sleep(50 * time.Millisecond)
+	if got := pA.got(); got != "" {
+		t.Fatalf("typed %q into shell screen on resumed pane a", got)
+	}
+
+	// Drawing Claude's real input box unlocks pane a without needing a hook.
+	setScreen(pA, []string{"────────", "❯ ", "────────"})
+	wantA := scriptHeader + "wait for box\r"
+	if got := gotAfter(t, pA, 0, len(wantA)); got != wantA {
+		t.Fatalf("pane a after InputReady typed %q, want %q", got, wantA)
+	}
+
+	// Sending a hook unlocks pane b (Gemini has no InputReady box rule).
+	if err := d.agentEvent(context.Background(), proto.AgentEvent{
+		Pane:     "b",
+		Provider: model.ProviderGemini,
+		Payload:  []byte(`{"hook_event_name":"SessionStart","session_id":"sess-b"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantB := scriptHeader + "wait for hook\r"
+	if got := gotAfter(t, pB, 0, len(wantB)); got != wantB {
+		t.Fatalf("pane b after hook typed %q, want %q", got, wantB)
+	}
+}
+
+type hookSnapPane struct {
+	*fakePane
+	onSnap func()
+}
+
+func (p *hookSnapPane) Snapshot() vt.Grid {
+	if p.onSnap != nil {
+		p.onSnap()
+	}
+	return p.fakePane.Snapshot()
+}
+
+// shutdown takes sendMu before snapshotting queues so an in-flight deliver is
+// never both typed and persisted, and hitting a form or full input buffer while
+// closing keeps the letter persisted instead of dropping it.
+func TestSendShutdownSyncAndClosingPreserve(t *testing.T) {
+	t.Run("shutdown waits for active deliver so letter is not duplicated", func(t *testing.T) {
+		oldSettle, oldLook := sendSettle.set(time.Millisecond), sendLook.set(10*time.Millisecond)
+		t.Cleanup(func() { sendSettle.set(oldSettle); sendLook.set(oldLook) })
+
+		qFile := filepath.Join(t.TempDir(), "chat-queues.json")
+		inReady := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		d, f := talkDaemonWith(t, func(o *Options) {
+			o.Queues = qFile
+			origSave := o.Save
+			o.Save = func(s model.State) error {
+				// Without sendMu in shutdown, queuesJSON already ran before Save
+				// while panes are still open; releasing deliver here lets it
+				// type into the pane after queuesJSON snapshotted the letter.
+				unblock()
+				time.Sleep(40 * time.Millisecond)
+				if origSave != nil {
+					return origSave(s)
+				}
+				return nil
+			}
+		})
+		claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","session_id":"sess-a","prompt":"p"}`)
+		claudeHook(t, d, "a", `{"hook_event_name":"Stop","session_id":"sess-a","last_assistant_message":"ok"}`)
+
+		var once sync.Once
+		base := f.pane(0)
+		hp := &hookSnapPane{
+			fakePane: base,
+			onSnap: func() {
+				once.Do(func() {
+					close(inReady)
+					<-release
+				})
+			},
+		}
+		d.mu.Lock()
+		d.panes["a"] = hp
+		d.mu.Unlock()
+
+		// Bypass canQueue's Snapshot by enqueuing straight into queue and waking
+		// deliver so the first Snapshot blocked is inside deliver -> ready().
+		d.mu.Lock()
+		d.mail.queue["a"] = append(d.mail.queue["a"], letter{text: "no duplicate"})
+		d.wake("a", 0)
+		d.mu.Unlock()
+
+		<-inReady
+		shutDone := make(chan struct{})
+		go func() {
+			d.shutdown()
+			close(shutDone)
+		}()
+		// Give shutdown time to block on sendMu (or race past queuesJSON without it).
+		time.Sleep(30 * time.Millisecond)
+		unblock()
+		<-shutDone
+
+		typed := strings.Contains(base.got(), "no duplicate")
+		data, err := os.ReadFile(qFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		persisted := strings.Contains(string(data), "no duplicate")
+		if typed && persisted {
+			t.Fatalf("letter was BOTH typed into pane and persisted in %s (duplicate on restart)", qFile)
+		}
+		if !typed && !persisted {
+			t.Fatalf("letter was NEITHER typed nor persisted (lost on shutdown)")
+		}
+	})
+
+	t.Run("form mid-paste while closing keeps letter persisted", func(t *testing.T) {
+		oldReply := replyDelay.set(20 * time.Millisecond)
+		t.Cleanup(func() { replyDelay.set(oldReply) })
+		qFile := filepath.Join(t.TempDir(), "chat-queues.json")
+		d, a := draftDaemon(t)
+		d.o.Queues = qFile
+		menu := []string{"Which database?", "> 1. Redis", "  2. SQLite", "Press enter to confirm or esc to cancel"}
+		setScreen(a, []string{"────────", "❯ ", "────────"})
+		a.mu.Lock()
+		a.wrote = func() {
+			a.screen = menu
+			d.mu.Lock()
+			d.closing = true
+			d.mu.Unlock()
+		}
+		a.mu.Unlock()
+
+		res, err := d.sendReport(t.Context(), proto.Send{Pane: "a", Text: "keep on form closing", Wait: true, Timeout: 2 * time.Second})
+		if err != nil || !res.Queued || res.Delivered {
+			t.Fatalf("sendReport form while closing = %+v, %v; want Queued", res, err)
+		}
+		d.mu.Lock()
+		qlen := len(d.mail.queue["a"])
+		d.mu.Unlock()
+		if qlen != 1 {
+			t.Fatalf("queue len = %d after form while closing, want 1", qlen)
+		}
+		data, err := os.ReadFile(qFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "keep on form closing") {
+			t.Fatalf("persisted queues missing letter after form while closing: %s", data)
+		}
+	})
+
+	t.Run("errNotPasted while closing keeps letter persisted", func(t *testing.T) {
+		qFile := filepath.Join(t.TempDir(), "chat-queues.json")
+		d, _ := draftDaemon(t)
+		d.o.Queues = qFile
+		full := make(chan []byte, inputQueue)
+		for len(full) < cap(full) {
+			full <- []byte("x")
+		}
+		d.mu.Lock()
+		live := d.inputs["a"]
+		d.inputs["a"] = full
+		d.mu.Unlock()
+		t.Cleanup(func() {
+			d.mu.Lock()
+			d.inputs["a"] = live
+			d.mu.Unlock()
+		})
+		notify := make(chan sendOutcome, 1)
+		d.mu.Lock()
+		d.mail.queue["a"] = []letter{{text: "keep on full closing", notify: notify, waitDelivery: true}}
+		d.closing = true
+		d.mu.Unlock()
+		// Simulate closing flipping after deliver already passed its initial check:
+		// clear closing so deliver enters typeLetter, and flip it via a snapshot hook.
+		d.mu.Lock()
+		d.closing = false
+		base := d.panes["a"].(*fakePane)
+		var once sync.Once
+		d.panes["a"] = &hookSnapPane{
+			fakePane: base,
+			onSnap: func() {
+				// First Snapshot is inside ready(); second is inside typeLetter().
+				// Flip closing on the second Snapshot, right before handle(Input) hits errInputFull.
+				d.mu.Lock()
+				typed := !d.mail.typed["a"].IsZero()
+				d.mu.Unlock()
+				if !typed {
+					return
+				}
+				once.Do(func() {
+					d.mu.Lock()
+					d.closing = true
+					d.mu.Unlock()
+				})
+			},
+		}
+		d.mu.Unlock()
+
+		d.deliver("a")
+		select {
+		case out := <-notify:
+			if out.err != nil || !out.queued {
+				t.Fatalf("notify on errNotPasted while closing = %+v, want queued without err", out)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("no outcome notified")
+		}
+		d.mu.Lock()
+		qlen := len(d.mail.queue["a"])
+		d.mu.Unlock()
+		if qlen != 1 {
+			t.Fatalf("queue len = %d after errNotPasted while closing, want 1", qlen)
+		}
+		data, err := os.ReadFile(qFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "keep on full closing") {
+			t.Fatalf("persisted queues missing letter after errNotPasted while closing: %s", data)
+		}
+	})
+}
+
+// Claude sitting idle at its prompt with background tasks can show a busy-looking
+// footer without blocking send, whereas a self-started turn (spinner above box
+// or streaming text above box without any new hook) still holds send.
+func TestSendBackgroundFooterAndSelfStartedTurn(t *testing.T) {
+	t.Run("background footer with esc to interrupt stays ready", func(t *testing.T) {
+		d, a := draftDaemon(t)
+		claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","prompt":"start workers"}`)
+		claudeHook(t, d, "a", `{"hook_event_name":"Stop","background_tasks":[{"type":"shell","status":"running"}],"last_assistant_message":"waiting"}`)
+		setScreen(a, []string{
+			"✻ Worked for 9s",
+			"────────────────────────────────────────────────────────────────────────────────",
+			"❯ ",
+			"────────────────────────────────────────────────────────────────────────────────",
+			"  ⏵⏵ accept edits on · 2 background tasks · ↓ to manage · esc to interrupt",
+		})
+		res, err := d.sendReport(t.Context(), proto.Send{Pane: "a", Text: "check workers"})
+		if err != nil || !res.Delivered || res.Queued {
+			t.Fatalf("sendReport with background footer = %+v, %v; want Delivered", res, err)
+		}
+		want := scriptHeader + "check workers\r"
+		if got := gotAfter(t, a, 0, len(want)); got != want {
+			t.Fatalf("typed %q, want %q", got, want)
+		}
+	})
+
+	t.Run("self-started turn with spinner above box holds send", func(t *testing.T) {
+		d, a := draftDaemon(t)
+		claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","prompt":"start workers"}`)
+		claudeHook(t, d, "a", `{"hook_event_name":"Stop","background_tasks":[{"type":"shell","status":"running"}],"last_assistant_message":"waiting"}`)
+		// Background task finished and Claude started a turn without firing any hook.
+		setScreen(a, []string{
+			"✢ Nesting… (2s · ↓ 40 tokens)",
+			"────────────────────────────────────────────────────────────────────────────────",
+			"❯ ",
+			"────────────────────────────────────────────────────────────────────────────────",
+			"  ⏵⏵ accept edits on · esc to interrupt",
+		})
+		res, err := d.sendReport(t.Context(), proto.Send{Pane: "a", Text: "after self turn"})
+		if err != nil || res.Delivered || !res.Queued || !strings.Contains(res.Reason, "working on a turn") {
+			t.Fatalf("sendReport during self-started spinner = %+v, %v; want Queued working", res, err)
+		}
+		if got := a.got(); got != "" {
+			t.Fatalf("typed %q into self-started turn", got)
+		}
+		// Self-started turn finishes with Stop and idle screen.
+		setScreen(a, []string{
+			"✻ Worked for 4s",
+			"────────────────────────────────────────────────────────────────────────────────",
+			"❯ ",
+			"────────────────────────────────────────────────────────────────────────────────",
+			"  ⏵⏵ accept edits on",
+		})
+		claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"worker done"}`)
+		want := scriptHeader + "after self turn\r"
+		if got := gotAfter(t, a, 0, len(want)); got != want {
+			t.Fatalf("after self-started turn typed %q, want %q", got, want)
+		}
+	})
+
+	t.Run("self-started text-only streaming turn without spinner holds send", func(t *testing.T) {
+		d, a := draftDaemon(t)
+		claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","prompt":"start workers"}`)
+		claudeHook(t, d, "a", `{"hook_event_name":"Stop","background_tasks":[{"type":"shell","status":"running"}],"last_assistant_message":"waiting"}`)
+
+		stopStream := make(chan struct{})
+		streamDone := make(chan struct{})
+		go func() {
+			defer close(streamDone)
+			for i := 0; ; i++ {
+				setScreen(a, []string{
+					fmt.Sprintf("● Background task finished, streaming line %d", i),
+					"────────────────────────────────────────────────────────────────────────────────",
+					"❯ ",
+					"────────────────────────────────────────────────────────────────────────────────",
+					"  ⏵⏵ accept edits on · 1 background task · ↓ to manage",
+				})
+				select {
+				case <-stopStream:
+					return
+				case <-time.After(3 * time.Millisecond):
+				}
+			}
+		}()
+		time.Sleep(10 * time.Millisecond)
+
+		res, err := d.sendReport(t.Context(), proto.Send{Pane: "a", Text: "wait for stream"})
+		if err != nil || res.Delivered || !res.Queued || !strings.Contains(res.Reason, "working on a turn") {
+			close(stopStream)
+			<-streamDone
+			t.Fatalf("sendReport during streaming self-turn = %+v, %v; want Queued working", res, err)
+		}
+		if got := a.got(); got != "" {
+			close(stopStream)
+			<-streamDone
+			t.Fatalf("typed %q into streaming self-started turn", got)
+		}
+
+		close(stopStream)
+		<-streamDone
+		setScreen(a, []string{
+			"✻ Worked for 4s",
+			"────────────────────────────────────────────────────────────────────────────────",
+			"❯ ",
+			"────────────────────────────────────────────────────────────────────────────────",
+			"  ⏵⏵ accept edits on",
+		})
+		claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"worker done"}`)
+		want := scriptHeader + "wait for stream\r"
+		if got := gotAfter(t, a, 0, len(want)); got != want {
+			t.Fatalf("after streaming turn typed %q, want %q", got, want)
+		}
+	})
+}
+
+// With --wait --timeout, if the timer fires while typeLetter is mid-paste,
+// sendReport reports "being typed" instead of "still queued".
+func TestSendWaitTimeoutWhileBeingTyped(t *testing.T) {
+	oldReply := replyDelay.set(120 * time.Millisecond)
+	t.Cleanup(func() { replyDelay.set(oldReply) })
+	d, a := draftDaemon(t)
+
+	res, err := d.sendReport(t.Context(), proto.Send{Pane: "a", Text: "mid paste", Wait: true, Timeout: 25 * time.Millisecond})
+	if err != nil || !res.TimedOut || res.Queued || res.Reason != "being typed" {
+		t.Fatalf("wait timeout mid-paste = %+v, %v; want TimedOut, !Queued, Reason=%q", res, err, "being typed")
+	}
+	want := scriptHeader + "mid paste\r"
+	if got := gotAfter(t, a, 0, len(want)); got != want {
+		t.Fatalf("mid-paste message typed %q, want %q", got, want)
+	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/daemon"
 	"github.com/quanticstudios/pitwall/internal/layout"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
@@ -399,4 +400,197 @@ func TestSendCLIStatusWaitAndBackground(t *testing.T) {
 	if stderr := run(1, "", "send", "#1", "--wait=1s", "--timeout", "2s", "--", "x"); !strings.Contains(stderr, "not both") {
 		t.Fatalf("both --wait=dur and --timeout: %q", stderr)
 	}
+}
+
+// serveFakeSendDaemon starts a mock unix socket daemon that completes the
+// initial Sync handshake and passes any proto.Send to onSend.
+func serveFakeSendDaemon(t *testing.T, onSend func(c *proto.Conn, s proto.Send)) {
+	t.Helper()
+	sock := sockPath(t, "fake-send.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	t.Setenv("PITWALL_SOCKET", sock)
+	t.Setenv("PITWALL_PANE", "")
+	st := driveState(model.ProviderClaude, model.StateCompleted, false, 0).State
+	go func() {
+		for {
+			nc, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(nc net.Conn) {
+				defer nc.Close()
+				c := proto.NewConn(nc)
+				if _, err := c.Recv(); err != nil {
+					return
+				}
+				for {
+					m, err := c.Recv()
+					if err != nil {
+						return
+					}
+					switch req := m.(type) {
+					case proto.Sync:
+						_ = c.Send(proto.StateMsg{State: st, Level: proto.Level})
+					case proto.Send:
+						onSend(c, req)
+						return
+					}
+				}
+			}(nc)
+		}
+	}()
+}
+
+// EOF after a sent Send (such as a daemon restart or handoff) and a
+// "daemon restarting" SendResult on --wait exit with sendUnconfirmed (4), not
+// 1, so callers know not to resend.
+func TestSendEOFAndRestartUnconfirmed(t *testing.T) {
+	t.Run("wait EOF after Send exits 4", func(t *testing.T) {
+		serveFakeSendDaemon(t, func(c *proto.Conn, _ proto.Send) {
+			// Close immediately without replying (as Serve ctx cancel does).
+			c.Close()
+		})
+		code, _, stderr := cliOutput("send", "#1", "--wait=5s", "--", "hello")
+		if code != 4 || !strings.Contains(stderr, "queued") || !strings.Contains(stderr, "unconfirmed") {
+			t.Fatalf("wait EOF: code=%d stderr=%q; want code 4 with queued/unconfirmed", code, stderr)
+		}
+	})
+
+	t.Run("non-wait EOF after Send exits 4", func(t *testing.T) {
+		serveFakeSendDaemon(t, func(c *proto.Conn, _ proto.Send) {
+			c.Close()
+		})
+		code, _, stderr := cliOutput("send", "#1", "--", "hello")
+		if code != 4 || !strings.Contains(stderr, "queued") || !strings.Contains(stderr, "unconfirmed") {
+			t.Fatalf("non-wait EOF: code=%d stderr=%q; want code 4 with queued/unconfirmed", code, stderr)
+		}
+	})
+
+	t.Run("wait SendResult daemon restarting exits 4", func(t *testing.T) {
+		serveFakeSendDaemon(t, func(c *proto.Conn, s proto.Send) {
+			_ = c.Send(proto.SendResult{Pane: s.Pane, Queued: true, Reason: "daemon restarting; message stays queued"})
+		})
+		code, _, stderr := cliOutput("send", "#1", "--wait=5s", "--", "hello")
+		if code != 4 || !strings.Contains(stderr, "daemon restarting") || !strings.Contains(stderr, "unconfirmed") {
+			t.Fatalf("wait daemon restarting: code=%d stderr=%q; want code 4 with daemon restarting/unconfirmed", code, stderr)
+		}
+	})
+
+	t.Run("wait timeout while being typed reports being typed", func(t *testing.T) {
+		serveFakeSendDaemon(t, func(c *proto.Conn, s proto.Send) {
+			_ = c.Send(proto.SendResult{Pane: s.Pane, TimedOut: true, Reason: "being typed"})
+		})
+		code, _, stderr := cliOutput("send", "#1", "--wait=50ms", "--", "hello")
+		if code != 124 || !strings.Contains(stderr, "being typed") || strings.Contains(stderr, "still queued") {
+			t.Fatalf("wait mid-paste timeout: code=%d stderr=%q; want code 124 with being typed", code, stderr)
+		}
+	})
+
+	t.Run("real daemon shutdown during send --wait exits 4 and persists mail", func(t *testing.T) {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		home := t.TempDir()
+		setHome(t, home)
+		stateDir := t.TempDir()
+		t.Setenv("XDG_STATE_HOME", stateDir)
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+		sock := sockPath(t, "stop.sock")
+		t.Setenv("PITWALL_SOCKET", sock)
+		t.Setenv("PITWALL_PANE", "")
+		t.Setenv("PITWALL_TEST_EXE", exe)
+		bin := filepath.Join(home, "bin")
+		if err := os.Mkdir(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		claude := filepath.Join(bin, "claude")
+		if err := os.WriteFile(claude, []byte(fakeClaude), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		d, err := daemon.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		served := make(chan error, 1)
+		go func() { served <- d.Serve(ctx, ln) }()
+
+		if code, _, stderr := cliOutput("new", "-n", "lead", "--", claude); code != 0 {
+			cancel()
+			<-served
+			t.Fatalf("new: %d %q", code, stderr)
+		}
+		if code, _, stderr := cliOutput("wait", "1", "--until", "idle", "--timeout", "10s"); code != 0 {
+			cancel()
+			<-served
+			t.Fatalf("wait idle: %d %q", code, stderr)
+		}
+		if code, _, stderr := cliOutput("prompt", "1", "--wait", "--timeout", "10s", "block please"); code != 2 {
+			cancel()
+			<-served
+			t.Fatalf("prompt block: %d %q", code, stderr)
+		}
+
+		type res struct {
+			code   int
+			stderr string
+		}
+		done := make(chan res, 1)
+		go func() {
+			code, _, stderr := cliOutput("send", "1", "--wait=10s", "--", "survives real shutdown")
+			done <- res{code, stderr}
+		}()
+		// Wait until the message is queued in the daemon before shutting down,
+		// polling directly over proto.Dial so we never race cliOutput's global onHost.
+		for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+			c, derr := proto.Dial(sock)
+			if derr == nil {
+				_ = c.Send(proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+				_ = c.Send(proto.Sync{})
+				msg, rerr := c.Recv()
+				c.Close()
+				if rerr == nil {
+					if sm, ok := msg.(proto.StateMsg); ok {
+						queued := 0
+						for _, n := range sm.State.Queued {
+							queued += n
+						}
+						if queued == 1 {
+							break
+						}
+					}
+				}
+			}
+			if time.Since(start) > 5*time.Second {
+				cancel()
+				<-served
+				t.Fatal("send --wait was not queued in time")
+			}
+		}
+		cancel()
+		if err := <-served; err != nil {
+			t.Fatal(err)
+		}
+		got := <-done
+		if got.code != 4 || !strings.Contains(got.stderr, "unconfirmed") {
+			t.Fatalf("send --wait across real daemon stop: code=%d stderr=%q; want code 4 with unconfirmed", got.code, got.stderr)
+		}
+		qData, err := os.ReadFile(filepath.Join(stateDir, "pitwall", "chat-queues.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(qData), "survives real shutdown") {
+			t.Fatalf("chat-queues.json missing message after shutdown: %s", qData)
+		}
+	})
 }

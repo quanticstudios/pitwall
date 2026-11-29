@@ -122,6 +122,8 @@ const usage = `usage:
                              pane's agent, under a header naming this pane,
                              and report on stderr whether it was delivered or
                              queued and why. --wait waits until it is typed
+                             (exit 0 delivered, 4 queued/unconfirmed across
+                             restart, 124 timed out, 1 error)
   pitwall send-key <pane> <key>...
                              send single keys by name (enter, esc, tab, up,
                              down, ctrl+c, shift+tab, a digit or letter),

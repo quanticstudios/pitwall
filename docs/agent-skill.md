@@ -131,10 +131,15 @@ target (`#N`, tab title, `@id`, and the resolved session when `$PITWALL_PANE`
 is unset). When the message is delivered right away, stderr says `delivered to ...`.
 When it is queued, stderr says `queued for ... (<reason>); it will be typed when that ends`
 (for example: mid-turn, waiting on the user, a draft in the input box, a menu
-on screen, parked, resuming, or earlier messages ahead). With `--wait` or
-`--wait=30s` (or `--wait --timeout 30s`), `send` blocks until the message is
-typed into the pane; on timeout it exits 124, prints why the target is still
-waiting, and leaves the message queued.
+on screen, parked, resuming, or earlier messages ahead). With `--wait` or `--wait=30s` (or `--wait --timeout 30s`), `send` blocks until
+the message is typed into the pane. Exit codes for `send`:
+
+| Exit code | Means                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------- |
+| 0         | delivered (or queued without `--wait`)                                                      |
+| 4         | queued, delivery unconfirmed: the daemon restarted or the connection closed after sending (do not resend) |
+| 124       | `--wait` timed out; stderr says why it is still queued, or that it is already being typed (do not resend) |
+| 1         | an error, or the message was dropped before delivery                                        |
 
 pitwall types each message, and presses Enter, the next time the agent sits at
 its prompt: idle, done, pr-open, or waiting with a background shell or subagent

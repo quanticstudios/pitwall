@@ -675,7 +675,13 @@ func (d *Daemon) writeQueues(data []byte, gen uint64) {
 // loadQueues brings back the pane chats' queues and queued mail Options.Queues
 // kept, for the panes the state has. What was being typed comes back first, as
 // maybe sent, to wait for Retry. Callers hold d.mu.
-func (d *Daemon) loadQueues() {
+func (d *Daemon) loadQueues() { d.loadQueuesMode(false) }
+
+// loadQueuesMode is loadQueues; with handoff set, live processes moved over
+// without restarting, so panes without a resume command keep their queued mail.
+// On a restart, only panes whose agent actually resumes (store.Resumes) keep
+// mail, and those letters wait for a hook or InputReady before typing.
+func (d *Daemon) loadQueuesMode(handoff bool) {
 	if d.o.Queues == "" {
 		return
 	}
@@ -713,13 +719,17 @@ func (d *Daemon) loadQueues() {
 		}
 		if len(s.Mail) > 0 {
 			sp := d.st.Panes[pi]
-			if sp.Exited || sp.Provider == "" || sp.Provider == model.ProviderTerminal {
+			keep := !sp.Exited && store.Resumes(sp)
+			if handoff {
+				keep = !sp.Exited && sp.Provider != "" && sp.Provider != model.ProviderTerminal
+			}
+			if !keep {
 				dropped += len(s.Mail)
 				log.Printf("pane %s: dropped %d queued message(s) after restart (agent did not resume)", pane, len(s.Mail))
 				continue
 			}
 			for _, m := range s.Mail {
-				d.mail.queue[pane] = append(d.mail.queue[pane], letter{from: m.From, text: m.Text, plain: m.Plain, notice: m.Notice, owner: m.Owner})
+				d.mail.queue[pane] = append(d.mail.queue[pane], letter{from: m.From, text: m.Text, plain: m.Plain, notice: m.Notice, owner: m.Owner, restored: !handoff})
 			}
 			if !d.waitsToWake(pane) && !d.isRestoring(pane) {
 				d.wake(pane, 0)

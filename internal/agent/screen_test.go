@@ -104,6 +104,45 @@ func TestInputReady(t *testing.T) {
 	}
 }
 
+func TestClaudeAboveBoxAndSpinner(t *testing.T) {
+	for file, want := range map[string]bool{
+		"claude-idle.txt":               false,
+		"claude-streaming.txt":          false,
+		"claude-md-streaming.txt":       false,
+		"claude-spinner.txt":            true,
+		"tuios-claude-code-working.txt": true,
+		"live/claude-start.txt":         true,
+		"live/claude-bullet.txt":        true,
+		"live/claude-running.txt":       true,
+		"live/claude-tool.txt":          true,
+	} {
+		if got := ClaudeSpinner(screenFixture(t, file)); got != want {
+			t.Errorf("ClaudeSpinner(%s) = %v, want %v", file, got, want)
+		}
+	}
+	// An idle screen whose footer below the input box mentions background work
+	// and "esc to interrupt" is not a spinner above the box.
+	e := vt.New(100, 12, nil)
+	e.Write([]byte(strings.Join([]string{
+		"  * indented reply bullet…",
+		"✻ Worked for 9s",
+		"────────────────────────────────────────────────────────────────────────────────",
+		"❯ ",
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  ⏵⏵ accept edits on · 2 background tasks · ↓ to manage · esc to interrupt",
+	}, "\r\n")))
+	g := e.Snapshot()
+	if ReadScreenOf(model.ProviderClaude, g) != ScreenBusy {
+		t.Fatal("expected background footer with esc to interrupt to match generic ScreenBusy")
+	}
+	if ClaudeSpinner(g) {
+		t.Fatal("ClaudeSpinner matched background footer or indented bullet")
+	}
+	if above := ClaudeAboveBox(g); len(above) != 2 || above[1] != "✻ Worked for 9s" {
+		t.Fatalf("ClaudeAboveBox = %q", above)
+	}
+}
+
 func TestDraft(t *testing.T) {
 	for _, tc := range []struct {
 		p     model.Provider

@@ -6,11 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
@@ -484,11 +486,28 @@ func textArg(text []string, in io.Reader, what string) (string, error) {
 	return msg, nil
 }
 
+// sendUnconfirmed is pitwall send's exit code when the daemon restarted or
+// closed the connection after receiving Send: the message may still be queued
+// and must not be resent blindly.
+const sendUnconfirmed = 4
+
+var errSendUnconfirmed = errors.New("daemon connection closed after sending")
+
+func isConnDrop(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET)
+}
+
 const sendUsage = `usage: pitwall send [--host name] [-s session] [--wait[=dur]] [--timeout dur] <pane> [-- text | text | -]
 
 Deliver a message to a pane's agent, or queue it until the agent next sits at
 its prompt. Prints on stderr whether the message was delivered or queued and
 why.
+
+Exit codes:
+  0    delivered (or queued without --wait)
+  4    queued, delivery unconfirmed (daemon restarting or connection closed after send; do not resend)
+  124  --wait timed out (message stays queued or is being typed)
+  1    error or dropped before delivery
 
 Flags:
   --host name     send to [[hosts]] machine name
@@ -647,12 +666,16 @@ func runSend(args []string, in io.Reader, out, errOut io.Writer) (int, error) {
 	if h == nil && p.ID == from {
 		return 1, errors.New("that is this pane: send to another agent's pane")
 	}
+	label := sendTargetLabel(targetState, targetSess, targetHost, w, p, args[0], *sessionName != "", from != "" && h == nil)
 	req := proto.Send{Pane: p.ID, From: from, Text: msg, Wait: waitOpt.wait, Timeout: waitOpt.timeout}
 	res, gotResult, afterState, err := sendPaneMsg(target, req)
+	if errors.Is(err, errSendUnconfirmed) {
+		fmt.Fprintf(errOut, "pitwall: queued for %s (connection closed; delivery unconfirmed, do not resend)\n", label)
+		return sendUnconfirmed, nil
+	}
 	if err != nil {
 		return 1, err
 	}
-	label := sendTargetLabel(targetState, targetSess, targetHost, w, p, args[0], *sessionName != "", from != "" && h == nil)
 	switch {
 	case !gotResult:
 		if afterState.Queued[p.ID] > 0 {
@@ -661,6 +684,9 @@ func runSend(args []string, in io.Reader, out, errOut io.Writer) (int, error) {
 			fmt.Fprintf(errOut, "pitwall: sent to %s (older daemon; delivery not confirmed)\n", label)
 		}
 		return 0, nil
+	case res.TimedOut && !res.Queued:
+		fmt.Fprintf(errOut, "pitwall: timed out after %s waiting for %s; message is being typed\n", waitOpt.timeout, label)
+		return waitTimeout, nil
 	case res.TimedOut:
 		why := res.Reason
 		if why == "" {
@@ -671,6 +697,16 @@ func runSend(args []string, in io.Reader, out, errOut io.Writer) (int, error) {
 	case res.Delivered:
 		fmt.Fprintf(errOut, "pitwall: delivered to %s\n", label)
 		return 0, nil
+	case !res.Queued && res.Reason == "being typed":
+		fmt.Fprintf(errOut, "pitwall: sending to %s; message is being typed\n", label)
+		return 0, nil
+	case waitOpt.wait:
+		why := res.Reason
+		if why == "" {
+			why = "daemon restarting; message stays queued"
+		}
+		fmt.Fprintf(errOut, "pitwall: queued for %s (%s); delivery unconfirmed, do not resend\n", label, why)
+		return sendUnconfirmed, nil
 	default:
 		why := res.Reason
 		if why == "" {
@@ -698,6 +734,9 @@ func sendPaneMsg(target *cliConn, req proto.Send) (res proto.SendResult, gotResu
 		for {
 			msg, err := target.Recv()
 			if err != nil {
+				if isConnDrop(err) {
+					return proto.SendResult{}, false, model.State{}, errSendUnconfirmed
+				}
 				return proto.SendResult{}, false, model.State{}, err
 			}
 			switch m := msg.(type) {
@@ -714,12 +753,10 @@ func sendPaneMsg(target *cliConn, req proto.Send) (res proto.SendResult, gotResu
 	if err := target.socket.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return proto.SendResult{}, false, model.State{}, err
 	}
-	var sendErr error
-	for _, r := range []any{req, proto.Sync{}} {
-		if sendErr = target.Send(r); sendErr != nil {
-			break
-		}
+	if err := target.Send(req); err != nil {
+		return proto.SendResult{}, false, model.State{}, err
 	}
+	syncErr := target.Send(proto.Sync{})
 	var daemonErr error
 	for {
 		msg, err := target.Recv()
@@ -727,8 +764,14 @@ func sendPaneMsg(target *cliConn, req proto.Send) (res proto.SendResult, gotResu
 			if daemonErr != nil {
 				return proto.SendResult{}, false, model.State{}, daemonErr
 			}
-			if sendErr != nil {
-				return proto.SendResult{}, false, model.State{}, sendErr
+			if gotResult {
+				return res, true, model.State{}, nil
+			}
+			if isConnDrop(err) {
+				return proto.SendResult{}, false, model.State{}, errSendUnconfirmed
+			}
+			if syncErr != nil {
+				return proto.SendResult{}, false, model.State{}, syncErr
 			}
 			return proto.SendResult{}, false, model.State{}, err
 		}

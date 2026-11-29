@@ -763,6 +763,7 @@ func (d *Daemon) shutdown() {
 	d.stopRestores()
 	d.mu.Unlock()
 	d.closeChats()
+	d.sendMu.Lock()
 	d.saveMu.Lock()
 	d.mu.Lock()
 	for _, r := range d.lim.pending {
@@ -773,10 +774,15 @@ func (d *Daemon) shutdown() {
 		// The state and panes are the new daemon's now.
 		d.mu.Unlock()
 		d.saveMu.Unlock()
+		d.sendMu.Unlock()
 		d.o.Errors.Close(time.Second)
 		d.o.Timing.Close(time.Second)
 		return
 	}
+	for _, t := range d.mail.wake {
+		t.Stop()
+	}
+	clear(d.mail.wake)
 	var qData []byte
 	var qGen uint64
 	if d.o.Queues != "" {
@@ -790,6 +796,7 @@ func (d *Daemon) shutdown() {
 	if d.o.Queues != "" {
 		d.writeQueues(qData, qGen)
 	}
+	d.sendMu.Unlock()
 	fillCwds(&s, live)
 	captureHistory(&s, sources)
 	d.mu.Lock()
@@ -1084,6 +1091,8 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}()
 	}
 
+	var sendWaits sync.WaitGroup
+	defer sendWaits.Wait()
 	connCtx, connCancel := context.WithCancel(ctx)
 	defer connCancel()
 
@@ -1240,14 +1249,14 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if s, ok := m.(proto.Send); ok && hello.Level >= proto.SendResultLevel {
 			if s.Wait {
-				go func() {
+				sendWaits.Go(func() {
 					res, err := d.sendReport(connCtx, s)
 					if err != nil {
 						c.queue(proto.Error{Message: err.Error()})
 						return
 					}
 					c.queue(res)
-				}()
+				})
 				continue
 			}
 			res, err := d.sendReport(connCtx, s)

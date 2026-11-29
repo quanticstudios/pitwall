@@ -82,6 +82,10 @@ func (d *Daemon) prompt(m proto.Prompt) error {
 // the end of a turn or the user clears: a turn running, a question
 // waiting, a form on screen, the user's draft in the input box.
 func (d *Daemon) ready(pane string) (p Pane, busy bool, err error) {
+	return d.readyCheck(pane, true)
+}
+
+func (d *Daemon) readyCheck(pane string, settleStill bool) (p Pane, busy bool, err error) {
 	d.mu.Lock()
 	p = d.panes[pane]
 	i := slices.IndexFunc(d.st.Panes, func(sp model.Pane) bool { return sp.ID == pane })
@@ -110,13 +114,54 @@ func (d *Daemon) ready(pane string) (p Pane, busy bool, err error) {
 	case a.State != "" && a.State != model.StateCompleted && a.State != model.StateError && !(a.State == model.StateWorking && a.Background):
 		return nil, true, fmt.Errorf("%s is working on a turn", sp.Provider)
 	}
-	switch g := p.Snapshot(); {
+	bgClaude := sp.Provider == model.ProviderClaude && a.State == model.StateWorking && a.Background
+	g := p.Snapshot()
+	switch {
 	case agent.ReadScreenOf(sp.Provider, g) == agent.ScreenForm || agent.FormUp(sp.Provider, g, ""):
 		return nil, true, fmt.Errorf("%s shows a prompt to answer", sp.Provider)
+	// why: no capture proves Claude's background-task footer never matches generic ScreenBusy; check above-box spinner and stillness instead so an idle orchestrator is not blocked while a self-started turn still is.
+	case bgClaude:
+		if agent.ClaudeSpinner(g) {
+			return nil, true, fmt.Errorf("%s is working on a turn", sp.Provider)
+		}
 	case agent.ReadScreenOf(sp.Provider, g) == agent.ScreenBusy:
 		return nil, true, fmt.Errorf("%s is working on a turn", sp.Provider)
-	case drafting && agent.Draft(sp.Provider, g):
+	}
+	if drafting && agent.Draft(sp.Provider, g) {
 		return nil, true, errDraft
+	}
+	// why: a Claude self-started text-only turn (when a background task finishes) fires no hook before Stop and may hide its spinner while streaming; require the rows above the input box to stay still for bgStill.
+	if bgClaude && settleStill {
+		if w := bgStill.get(); w > 0 {
+			before := agent.ClaudeAboveBox(g)
+			time.Sleep(w)
+			g2 := p.Snapshot()
+			switch {
+			case agent.ReadScreenOf(sp.Provider, g2) == agent.ScreenForm || agent.FormUp(sp.Provider, g2, ""):
+				return nil, true, fmt.Errorf("%s shows a prompt to answer", sp.Provider)
+			case agent.ClaudeSpinner(g2) || !slices.Equal(before, agent.ClaudeAboveBox(g2)):
+				return nil, true, fmt.Errorf("%s is working on a turn", sp.Provider)
+			case drafting && agent.Draft(sp.Provider, g2):
+				return nil, true, errDraft
+			}
+			d.mu.Lock()
+			if d.panes[pane] != p || d.inputs[pane] == nil {
+				d.mu.Unlock()
+				return nil, false, fmt.Errorf("no running pane %s", pane)
+			}
+			if ai := d.activityIndex(pane); ai >= 0 {
+				a2 := d.st.Activities[ai]
+				if a2.State == model.StatePendingApproval || a2.State == model.StateAwaitingInput || a2.State == model.StatePlanReady {
+					d.mu.Unlock()
+					return nil, true, fmt.Errorf("%s waits on the user: %s", sp.Provider, a2.Detail)
+				}
+				if a2.State != "" && a2.State != model.StateCompleted && a2.State != model.StateError && !(a2.State == model.StateWorking && a2.Background) {
+					d.mu.Unlock()
+					return nil, true, fmt.Errorf("%s is working on a turn", sp.Provider)
+				}
+			}
+			d.mu.Unlock()
+		}
 	}
 	return p, false, nil
 }
@@ -134,6 +179,9 @@ var (
 	// sendLook is how often a draft that holds messages is read again.
 	// why: nothing reports a box going empty, and only such a pane is looked at.
 	sendLook = newTiming(time.Second)
+	// bgStill is how long rows above Claude's input box must stay still while
+	// Working+Background so a send never lands in a self-started streaming turn.
+	bgStill = newTiming(500 * time.Millisecond)
 	// sendStart is how long the next message waits for the turn the last
 	// one started to report; past it, the agent dropped that one.
 	sendStart = 30 * time.Second
@@ -171,10 +219,12 @@ type mail struct {
 	// resumedReady marks a pane resumed after restart or unpark whose agent
 	// has reached its input box once, so send no longer holds for restartWait.
 	resumedReady map[string]bool
+	// typing is the notify channel of the letter deliver is currently pasting.
+	typing map[string]chan sendOutcome
 }
 
 func newMail() mail {
-	return mail{queue: map[string][]letter{}, typed: map[string]time.Time{}, keyAt: map[string]time.Time{}, sent: map[string]int{}, wake: map[string]*time.Timer{}, drafting: map[string]bool{}, returnAt: map[string]time.Time{}, held: map[string]bool{}, chat: map[string]*chatQueue{}, delivered: map[string]uint64{}, daemonPrompt: map[string]bool{}, resumedReady: map[string]bool{}}
+	return mail{queue: map[string][]letter{}, typed: map[string]time.Time{}, keyAt: map[string]time.Time{}, sent: map[string]int{}, wake: map[string]*time.Timer{}, drafting: map[string]bool{}, returnAt: map[string]time.Time{}, held: map[string]bool{}, chat: map[string]*chatQueue{}, delivered: map[string]uint64{}, daemonPrompt: map[string]bool{}, resumedReady: map[string]bool{}, typing: map[string]chan sendOutcome{}}
 }
 
 type sendOutcome struct {
@@ -214,8 +264,9 @@ type letter struct {
 	// notify receives the delivery outcome for sendReport / send --wait.
 	notify       chan sendOutcome
 	waitDelivery bool
-	miss         int // consecutive non-busy ready() failures in deliver
-	retries      int // retries on transient errInputFull before pasting
+	restored     bool // loaded from disk after restart: needs a hook or InputReady
+	miss         int  // consecutive non-busy ready() failures in deliver
+	retries      int  // retries on transient errInputFull before pasting
 }
 
 // send queues m for its pane's agent, which gets it when it next sits at
@@ -260,7 +311,7 @@ func (d *Daemon) enqueueSend(m proto.Send, notice string, one bool, queueLimit i
 		return "", fmt.Errorf("agents sent that pane %d messages since the user last typed in it: stop, and ask the user before sending more", sendLimit)
 	}
 	wasParked, uerr := d.unparkErr(m.Pane)
-	if uerr != nil {
+	if uerr != nil && notify != nil {
 		return "", uerr
 	}
 	if m.From != "" {
@@ -321,7 +372,7 @@ func (d *Daemon) sendReport(ctx context.Context, m proto.Send) (proto.SendResult
 		defer t.Stop()
 		timeoutC = t.C
 	}
-	detach := func() {
+	detach := func() (beingTyped bool) {
 		d.mu.Lock()
 		q := d.mail.queue[m.Pane]
 		for i := range q {
@@ -329,7 +380,11 @@ func (d *Daemon) sendReport(ctx context.Context, m proto.Send) (proto.SendResult
 				q[i].notify = nil
 			}
 		}
+		if d.mail.typing[m.Pane] == notify {
+			beingTyped = true
+		}
 		d.mu.Unlock()
+		return beingTyped
 	}
 	select {
 	case out := <-notify:
@@ -338,6 +393,20 @@ func (d *Daemon) sendReport(ctx context.Context, m proto.Send) (proto.SendResult
 		}
 		return proto.SendResult{Pane: m.Pane, Delivered: out.delivered, Queued: out.queued, Reason: out.reason}, nil
 	case <-timeoutC:
+		beingTyped := detach()
+		select {
+		case out := <-notify:
+			if out.err != nil {
+				return proto.SendResult{}, out.err
+			}
+			return proto.SendResult{Pane: m.Pane, Delivered: out.delivered, Queued: out.queued, Reason: out.reason}, nil
+		default:
+		}
+		if beingTyped {
+			return proto.SendResult{Pane: m.Pane, TimedOut: m.Wait, Reason: "being typed"}, nil
+		}
+		return proto.SendResult{Pane: m.Pane, Queued: true, TimedOut: m.Wait, Reason: d.holdReason(m.Pane)}, nil
+	case <-ctx.Done():
 		detach()
 		select {
 		case out := <-notify:
@@ -347,11 +416,19 @@ func (d *Daemon) sendReport(ctx context.Context, m proto.Send) (proto.SendResult
 			return proto.SendResult{Pane: m.Pane, Delivered: out.delivered, Queued: out.queued, Reason: out.reason}, nil
 		default:
 		}
-		return proto.SendResult{Pane: m.Pane, Queued: true, TimedOut: m.Wait, Reason: d.holdReason(m.Pane)}, nil
-	case <-ctx.Done():
-		detach()
+		if d.stopping() {
+			return proto.SendResult{Pane: m.Pane, Queued: true, Reason: "daemon restarting; message stays queued"}, nil
+		}
 		return proto.SendResult{}, ctx.Err()
 	}
+}
+
+func (d *Daemon) stopping() bool {
+	d.mu.Lock()
+	closing := d.closing || d.handedOff
+	served := d.served
+	d.mu.Unlock()
+	return closing || served != nil && served.Err() != nil
 }
 
 func (d *Daemon) queuedAheadReasonLocked(pane string, ahead int) string {
@@ -397,7 +474,7 @@ func (d *Daemon) holdReason(pane string) string {
 	case resumed && !resumedReady:
 		return fmt.Sprintf("%s is resuming", prov)
 	}
-	if _, _, err := d.ready(pane); err != nil {
+	if _, _, err := d.readyCheck(pane, false); err != nil {
 		return err.Error()
 	}
 	switch {
@@ -417,14 +494,30 @@ func (d *Daemon) isRestoring(pane string) bool {
 }
 
 // isResuming reports whether a pane resumed after a daemon restart is still
-// loading before send letters may be typed into it. Callers hold d.mu.
-func (d *Daemon) isResuming(pane string, prov model.Provider, g vt.Grid) (bool, time.Duration) {
+// loading before send letters may be typed into it. Restored letters from disk
+// also require a hook or agent.InputReady so they never land in a plain shell.
+// Callers hold d.mu.
+func (d *Daemon) isResuming(pane string, prov model.Provider, g vt.Grid, restored bool) (bool, time.Duration) {
 	at, ok := d.resumed[pane]
-	if !ok || d.mail.resumedReady[pane] {
+	if ok && !d.mail.resumedReady[pane] {
+		if left := restartWait - time.Since(at); left > 0 {
+			return true, left
+		}
+	}
+	if restored {
+		if d.live.hookAt[pane].IsZero() && !agent.InputReady(prov, g) {
+			return true, sendLook.get()
+		}
+		if ok {
+			if d.mail.resumedReady == nil {
+				d.mail.resumedReady = map[string]bool{}
+			}
+			d.mail.resumedReady[pane] = true
+		}
 		return false, 0
 	}
-	if left := restartWait - time.Since(at); left > 0 {
-		return true, left
+	if !ok || d.mail.resumedReady[pane] {
+		return false, 0
 	}
 	if !d.live.hookAt[pane].IsZero() || g.Rows == 0 || (prov != model.ProviderClaude && prov != model.ProviderCodex && prov != model.ProviderAntigravity) || agent.InputReady(prov, g) {
 		if d.mail.resumedReady == nil {
@@ -464,7 +557,7 @@ func (d *Daemon) canQueue(pane string) error {
 		}
 		return nil
 	}
-	if _, busy, err := d.ready(pane); err != nil && !busy {
+	if _, busy, err := d.readyCheck(pane, false); err != nil && !busy {
 		return err
 	}
 	return nil
@@ -555,6 +648,10 @@ func (d *Daemon) deliver(pane string) {
 	defer d.sendMu.Unlock()
 	waiting, again := d.chatReason(pane)
 	d.mu.Lock()
+	if d.closing || d.frozen {
+		d.mu.Unlock()
+		return
+	}
 	d.dropOrphanPhone(pane)
 	if len(d.mail.queue[pane]) == 0 {
 		d.mu.Unlock()
@@ -660,6 +757,9 @@ func (d *Daemon) deliver(pane string) {
 	d.mu.Lock()
 	_, needSnap := d.resumed[pane]
 	needSnap = needSnap && !d.mail.resumedReady[pane]
+	if !needSnap && i < len(d.mail.queue[pane]) && d.mail.queue[pane][i].restored && d.live.hookAt[pane].IsZero() {
+		needSnap = true
+	}
 	d.mu.Unlock()
 	if needSnap {
 		snap = p.Snapshot()
@@ -675,7 +775,7 @@ func (d *Daemon) deliver(pane string) {
 	// why: Claude 2.1.330 drops a Return typed while --resume still loads, though its hooks already came, and the line stays in its box.
 	if l.chat == "" && !l.window {
 		prov := d.paneProvider(pane)
-		if resuming, wait := d.isResuming(pane, prov, snap); resuming {
+		if resuming, wait := d.isResuming(pane, prov, snap, l.restored); resuming {
 			if !l.waitDelivery && l.notify != nil {
 				notifyLetter(l.notify, sendOutcome{queued: true, reason: fmt.Sprintf("%s is resuming", prov)})
 				q[i].notify = nil
@@ -756,6 +856,12 @@ func (d *Daemon) deliver(pane string) {
 	}
 	prevTyped, prevDelivered := d.mail.typed[pane], d.mail.delivered[pane]
 	d.mail.typed[pane] = time.Now()
+	if l.notify != nil {
+		if d.mail.typing == nil {
+			d.mail.typing = map[string]chan sendOutcome{}
+		}
+		d.mail.typing[pane] = l.notify
+	}
 	delete(d.replies, pane)
 	text := l.text
 	if !l.plain {
@@ -773,7 +879,13 @@ func (d *Daemon) deliver(pane string) {
 	err = d.typeLetter(pane, p, l.images, text, l.quoted)
 	if err != nil {
 		d.unechoPane(pane)
+		var qData []byte
+		var qGen uint64
+		var closingNotify chan sendOutcome
 		d.mu.Lock()
+		if l.notify != nil && d.mail.typing[pane] == l.notify {
+			delete(d.mail.typing, pane)
+		}
 		d.mail.typed[pane], d.mail.delivered[pane] = prevTyped, prevDelivered
 		switch {
 		case isChat && errors.Is(err, errFormUp):
@@ -793,7 +905,14 @@ func (d *Daemon) deliver(pane string) {
 				notifyLetter(l.notify, sendOutcome{queued: true, reason: errFormUp.Error()})
 				l.notify = nil
 			}
-			if d.panes[pane] != nil && !d.closing {
+			if d.closing {
+				closingNotify, l.notify = l.notify, nil
+				d.mail.queue[pane] = slices.Insert(d.mail.queue[pane], 0, l)
+				d.changed()
+				if !d.handedOff && d.o.Queues != "" && persistableMail(l) {
+					qData, qGen = d.queuesJSON()
+				}
+			} else if d.panes[pane] != nil {
 				d.mail.queue[pane] = slices.Insert(d.mail.queue[pane], 0, l)
 				d.wake(pane, sendLook.get())
 				d.changed()
@@ -802,12 +921,22 @@ func (d *Daemon) deliver(pane string) {
 				l.notify = nil
 			}
 			log.Printf("pane %s: a message waits for the open menu: %q", pane, err)
-		case errors.Is(err, errNotPasted) && !l.window && len(l.images) == 0 && l.retries < 3 && d.panes[pane] != nil && !d.closing:
-			l.retries++
-			d.mail.queue[pane] = slices.Insert(d.mail.queue[pane], 0, l)
-			d.wake(pane, sendLook.get())
-			d.changed()
-			log.Printf("pane %s: input buffer full before paste; retrying (%d/3): %q", pane, l.retries, err)
+		case errors.Is(err, errNotPasted) && !l.window && len(l.images) == 0 && (d.closing || l.retries < 3 && d.panes[pane] != nil):
+			if d.closing {
+				closingNotify, l.notify = l.notify, nil
+				d.mail.queue[pane] = slices.Insert(d.mail.queue[pane], 0, l)
+				d.changed()
+				if !d.handedOff && d.o.Queues != "" && persistableMail(l) {
+					qData, qGen = d.queuesJSON()
+				}
+				log.Printf("pane %s: input buffer full before paste while closing; keeping queued: %q", pane, err)
+			} else {
+				l.retries++
+				d.mail.queue[pane] = slices.Insert(d.mail.queue[pane], 0, l)
+				d.wake(pane, sendLook.get())
+				d.changed()
+				log.Printf("pane %s: input buffer full before paste; retrying (%d/3): %q", pane, l.retries, err)
+			}
 		default:
 			if l.phone != 0 {
 				d.notePhoneDropped(pane, l.phone)
@@ -836,9 +965,18 @@ func (d *Daemon) deliver(pane string) {
 			log.Printf("pane %s: message not sent: %q", pane, err)
 		}
 		d.mu.Unlock()
+		if qData != nil {
+			d.writeQueues(qData, qGen)
+		}
+		if closingNotify != nil {
+			notifyLetter(closingNotify, sendOutcome{queued: true, reason: "daemon restarting; message stays queued"})
+		}
 		return
 	}
 	d.mu.Lock()
+	if l.notify != nil && d.mail.typing[pane] == l.notify {
+		delete(d.mail.typing, pane)
+	}
 	rem := len(d.mail.queue[pane])
 	d.emitEventLocked(web.ControlEvent{
 		Event:  "queued.sent",

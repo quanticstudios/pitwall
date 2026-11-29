@@ -3,6 +3,7 @@ package agent
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/vt"
@@ -248,3 +249,49 @@ func SwitchModelAsked(g vt.Grid) bool {
 }
 
 var switchYes = regexp.MustCompile(`(?m)^\W*1\. Yes, switch to `)
+
+// ClaudeAboveBox returns the non-empty rows above Claude Code's input box
+// border, or all non-empty rows when no input box is drawn.
+func ClaudeAboveBox(g vt.Grid) []string {
+	rows := screenRows(g)
+	end := len(rows)
+	for i := len(rows) - 2; i >= 0; i-- {
+		if isRule(rows[i]) && strings.HasPrefix(strings.TrimSpace(rows[i+1]), "❯") {
+			end = i
+			break
+		}
+	}
+	var out []string
+	for _, r := range rows[:end] {
+		if !blank(r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// ClaudeSpinner reports whether screen g shows an active Claude Code spinner
+// row above its input box, ignoring the footer below the box where background
+// tasks can show status while Claude sits idle at its prompt.
+func ClaudeSpinner(g vt.Grid) bool {
+	above := ClaudeAboveBox(g)
+	if len(above) == 0 {
+		return false
+	}
+	start := max(0, len(above)-6)
+	p := activePatterns.Load()
+	for _, l := range above[start:] {
+		if strings.HasPrefix(l, " ") {
+			continue
+		}
+		if c, _ := utf8.DecodeRuneInString(l); strings.ContainsRune(claudeSpinners, c) && strings.Contains(l, "…") {
+			return true
+		}
+		for _, re := range p.spinner {
+			if re.MatchString(l) {
+				return true
+			}
+		}
+	}
+	return false
+}
