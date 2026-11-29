@@ -94,7 +94,10 @@ type View struct {
 
 	sel         vt.Selection // the selection, while selOn
 	selOn       bool
-	selCols     int  // the grid width sel was made at: a rewrap renumbers lines
+	selCols     int    // the grid width sel was made at: a rewrap renumbers lines
+	selWord     bool   // sel started from a double-clicked word
+	wordA       vt.Pos // anchor word's inclusive ends while selWord
+	wordB       vt.Pos
 	dragging    bool // a mouse selection is being dragged
 	dragAt      f32.Point
 	auto        int // rows the drag is above (< 0) or below the view, which scrolls it
