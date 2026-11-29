@@ -153,22 +153,16 @@ func (t *Transcript) changeRowIn(d *cdraw, b block, run bool) {
 	}
 }
 
-// turnLine is a turn's work in one line, as the roll-up draws it: a
+// turnLine is a finished turn's work in one line, as the roll-up draws it: a
 // chevron, "Worked 2m 14s", the counts as chips with a failure in red,
 // the tokens quiet at the end, on a quiet band. A click shows the work
-// under it or folds it. A running turn's line says "Working 12s" under
-// its work and does not fold.
+// under it or folds it.
 func (d *cdraw) turnLine(gtx layout.Context, r *trow) layout.Dimensions {
 	th := d.th
 	w := gtx.Constraints.Max.X
 	start, end, _ := turnTimes(d.s, r.b, r.b.hi == len(d.s.Content))
 	took := end.Sub(start)
-	verb := "Worked"
-	if r.running {
-		verb, took = "Working", d.t.now.Sub(start)
-		d.t.live = true
-	}
-	label := verb
+	label := "Worked"
 	if !start.IsZero() && took >= time.Second {
 		label += " " + duration(took)
 	}
@@ -194,19 +188,12 @@ func (d *cdraw) turnLine(gtx layout.Context, r *trow) layout.Dimensions {
 		if c.hovered {
 			col = th.Fg
 		}
-		if !r.running {
-			chev := "chevron-right"
-			if r.open {
-				chev = "chevron-down"
-			}
-			icon(gtx, image.Pt(x, (hh-gtx.Dp(12))/2), chev, 12, col)
-			x += gtx.Dp(12) + gtx.Dp(theme.SpaceS)
-		} else {
-			at(gtx, image.Pt(x, (hh-gtx.Dp(12))/2), func(gtx layout.Context) layout.Dimensions {
-				return spinner(gtx, gtx.Dp(12), th.Surface, th.Blue, d.sec)
-			})
-			x += gtx.Dp(12) + gtx.Dp(theme.SpaceS)
+		chev := "chevron-right"
+		if r.open {
+			chev = "chevron-down"
 		}
+		icon(gtx, image.Pt(x, (hh-gtx.Dp(12))/2), chev, 12, col)
+		x += gtx.Dp(12) + gtx.Dp(theme.SpaceS)
 		lc, ld := measure(gtx, func(gtx layout.Context) layout.Dimensions {
 			return d.lbl(gtx, th.UIFont, th.Sp(theme.Body), col, label)
 		})
@@ -231,10 +218,6 @@ func (d *cdraw) turnLine(gtx layout.Context, r *trow) layout.Dimensions {
 	}
 	var dims layout.Dimensions
 	at(gtx, image.Pt(0, pt), func(gtx layout.Context) layout.Dimensions {
-		if r.running {
-			dims = band(gtx, clicker{})
-			return dims
-		}
 		c := d.t.click(turnID(d.s, r.b))
 		dims = clickable(gtx, c, func(gtx layout.Context) layout.Dimensions {
 			return band(gtx, clicker{hovered: c.Hovered(), pressed: c.Pressed()})

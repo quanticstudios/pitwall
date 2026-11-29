@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- The desktop chat shows live working status once, in the composer's status line, instead of repeating a "Working for Ns" row in the transcript above it. When an agent reports no spinner row of its own, the composer status line counts elapsed time as "Working… 13s".
 - File paths in the chat open with Ctrl+click even inside a command, such as `xdg-open /path/to/page.html`, and absolute or `~/` paths in plain text are links too. Before, only a code span that held nothing but the path was a link.
 
 ## v0.3.18

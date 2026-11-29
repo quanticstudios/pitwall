@@ -649,23 +649,6 @@ func parseTime(s string) time.Time {
 	return t
 }
 
-// logTitle is a work log's header: Worked for 48s · 4 tools, or Working
-// for 21s while it runs.
-func logTitle(took time.Duration, tools int, running bool) string {
-	verb := "Worked for "
-	if running {
-		verb = "Working for "
-	}
-	t := verb + duration(took)
-	if took < time.Second {
-		t = strings.TrimSuffix(verb, " for ")
-	}
-	if tools > 0 {
-		t += " · " + plural(tools, "tool")
-	}
-	return t
-}
-
 // turnTokens is the tokens the turn's usage reports count, 0 for none.
 func turnTokens(s *session.Snapshot, turn string) int64 {
 	var n int64

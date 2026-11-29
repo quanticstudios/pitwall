@@ -1,9 +1,11 @@
 package chatin
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
@@ -626,36 +628,109 @@ func (c *Composer) ledgerGhostStop(gtx layout.Context, th *theme.Theme) layout.D
 	})
 }
 
-// ledgerStatus is the left side of the status line under the Ledger card.
-func ledgerStatus(s *session.Snapshot, note string, noteOK bool) (icon, msg, tone string) {
+// ledgerStatus is the composer's top status line: a transient note, a
+// waiting state, the agent's live spinner row, or "Working…" with elapsed
+// time while a turn runs without one. start is non-zero only for the
+// fallback, so statusRow knows when to tick its clock.
+func ledgerStatus(s *session.Snapshot, note string, noteOK bool, now time.Time) (icon, msg, tone string, start time.Time) {
 	if note != "" {
 		if noteOK {
-			return "", note, "muted"
+			return "", note, "muted", time.Time{}
 		}
-		return "circle-alert", note, "red"
+		return "circle-alert", note, "red", time.Time{}
 	}
 	if s == nil {
-		return "", "", ""
+		return "", "", "", time.Time{}
 	}
 	switch {
 	case len(s.PendingApprovals) > 0:
-		return "clock", "Waiting for approval", "yellow"
+		return "clock", "Waiting for approval", "yellow", time.Time{}
 	case len(s.PendingUserInputs) > 0:
-		return "clock", "Waiting for answer", "yellow"
+		return "clock", "Waiting for answer", "yellow", time.Time{}
 	case s.PlanApproval != nil:
-		return "clock", "Waiting for plan review", "yellow"
+		return "clock", "Waiting for plan review", "yellow", time.Time{}
 	case s.UsageLimit != nil:
-		return "circle-alert", "Usage limit reached", "yellow"
+		return "circle-alert", "Usage limit reached", "yellow", time.Time{}
 	case s.Busy():
 		// The agent's own spinner row, such as "Nesting… 9s · ↓ 232 tokens", says more than ours.
 		for _, it := range s.Live {
 			if it.ID == session.LiveStatus && it.TurnID != nil && it.Text != "" {
-				return "clock", it.Text, "muted"
+				return "clock", it.Text, "muted", time.Time{}
 			}
 		}
-		return "clock", "Working…", "muted"
+		start = busyStart(s)
+		if !start.IsZero() && !now.IsZero() {
+			if took := now.Sub(start); took >= time.Second {
+				return "clock", "Working… " + workDuration(took), "muted", start
+			}
+		}
+		return "clock", "Working…", "muted", start
 	}
-	return "", "", ""
+	return "", "", "", time.Time{}
+}
+
+// busyStart is when s's running turn started, zero if unknown.
+func busyStart(s *session.Snapshot) time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	for i := len(s.Turns) - 1; i >= 0; i-- {
+		t := &s.Turns[i]
+		if t.State != session.TurnRunning {
+			continue
+		}
+		if at := parseStamp(t.StartedAt); !at.IsZero() {
+			return at
+		}
+		for j := range s.Content {
+			if s.Content[j].TurnID != nil && *s.Content[j].TurnID == t.ID {
+				if at := itemStamp(&s.Content[j]); !at.IsZero() {
+					return at
+				}
+			}
+		}
+		break
+	}
+	if n := len(s.Content); n > 0 {
+		if s.Content[n-1].Kind == session.KindUserPrompt {
+			if at := itemStamp(&s.Content[n-1]); !at.IsZero() {
+				return at
+			}
+		} else {
+			first := n - 1
+			for first > 0 && s.Content[first-1].Kind != session.KindUserPrompt {
+				first--
+			}
+			if at := itemStamp(&s.Content[first]); !at.IsZero() {
+				return at
+			}
+		}
+	}
+	return parseStamp(s.UpdatedAt)
+}
+
+func parseStamp(s string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, s)
+	return t
+}
+
+func itemStamp(it *session.Item) time.Time {
+	if t := parseStamp(it.CreatedAt); !t.IsZero() {
+		return t
+	}
+	return parseStamp(it.UpdatedAt)
+}
+
+// workDuration formats an elapsed turn duration as 13s, 2m 05s, or 1h 05m.
+func workDuration(d time.Duration) string {
+	s := max(0, int(d/time.Second))
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%ds", s)
+	case s < 3600:
+		return fmt.Sprintf("%dm %02ds", s/60, s%60)
+	}
+	return fmt.Sprintf("%dh %02dm", s/3600, s/60%60)
 }
 
 // statusRow is the card's top line: the waiting or working state, or the
@@ -667,7 +742,7 @@ func (c *Composer) statusRow(gtx layout.Context, th *theme.Theme, env Env) layou
 	if env.Ledger {
 		note, ok = c.note, c.noteOK
 	}
-	ic, msg, tone := ledgerStatus(env.Snap, note, ok)
+	ic, msg, tone, start := ledgerStatus(env.Snap, note, ok, gtx.Now)
 	if msg == "" {
 		return layout.Dimensions{}
 	}
@@ -680,6 +755,13 @@ func (c *Composer) statusRow(gtx layout.Context, th *theme.Theme, env Env) layou
 		col = th.Readable(th.Red, th.Surface)
 	}
 	spinner := tone == "muted" && ic == "clock" && env.Snap.Busy()
+	if spinner && !start.IsZero() && !gtx.Now.IsZero() {
+		next := start.Add((max(0, gtx.Now.Sub(start))/time.Second + 1) * time.Second)
+		if minAt := gtx.Now.Add(100 * time.Millisecond); next.Before(minAt) {
+			next = minAt
+		}
+		gtx.Execute(op.InvalidateCmd{At: next})
+	}
 	lg := gtx
 	lg.Constraints = layout.Constraints{Max: image.Pt(max(0, w-2*gtx.Dp(theme.SpaceM)), h)}
 	o := op.Offset(image.Pt(gtx.Dp(theme.SpaceM), 0)).Push(gtx.Ops)
