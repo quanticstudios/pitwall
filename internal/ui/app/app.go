@@ -278,6 +278,7 @@ type paneUI struct {
 	hooksInstall, hooksHide widget.Clickable
 	hooksBox                bool
 	border                  anim.Color       // the frame's color, easing between focused and not
+	veil                    anim.Value       // 0..1 veil opacity over an unfocused split pane
 	tag                     gesture.Hover    // a remote pane's host tag
 	retry                   widget.Clickable // its offline line's Retry now
 	offBox                  bool             // its address is the offline line's pointer tag
@@ -1429,7 +1430,10 @@ func (u *ui) layoutPanes(gtx gl.Context, st *model.State) {
 		order = append(order, pop)
 	}
 	hints := u.layoutHints(st, ws.ID, order)
-	for id, r := range rectsOf(root, area, gap) {
+	rects := rectsOf(root, area, gap)
+	split := len(rects) > 1
+	active := u.nav.focused()
+	for id, r := range rects {
 		live[id] = true
 		p, pn := u.paneView(st, id), findPane(st, id)
 		p.view.SetHints(u.hints.on && slices.Contains(u.hints.panes, id), hints[id])
@@ -1437,8 +1441,10 @@ func (u *ui) layoutPanes(gtx gl.Context, st *model.State) {
 		if a, ok := unseen[id]; ok {
 			att = &a
 		}
+		dim := u.dimPane(split, active, id)
 		if u.paneChatShown(st, ws, id) {
 			u.layoutPaneChat(gtx, st, ws, p, id, r, id == focused, sole)
+			u.drawPaneVeil(gtx, p, r, sole, split, dim)
 			continue
 		}
 		u.layoutPane(gtx, st, p, id, r, id == focused, findFocus && id == u.find.pane, sole, att)
@@ -1448,6 +1454,7 @@ func (u *ui) layoutPanes(gtx gl.Context, st *model.State) {
 		if id == zoom {
 			u.drawZoomHint(gtx, r)
 		}
+		u.drawPaneVeil(gtx, p, r, sole, split, dim)
 	}
 	pop := u.nav.popup()
 	if pop != "" && ws.Popup != nil && ws.Popup.Pane == pop {
@@ -1529,6 +1536,39 @@ func roundedFor(gtx gl.Context, sole bool) int {
 		return 0
 	}
 	return gtx.Dp(10) - 1
+}
+
+// dimPane reports whether pane id should be veiled in a visible split.
+func (u *ui) dimPane(split bool, active, id string) bool {
+	return u.cfg.DimInactivePanes && split && active != "" && id != active
+}
+
+// drawPaneVeil draws a subtle theme veil over an unfocused pane in a split.
+// A single pane is never dimmed.
+func (u *ui) drawPaneVeil(gtx gl.Context, p *paneUI, r layout.Rect, sole, split, dim bool) {
+	if !u.cfg.DimInactivePanes || !split {
+		p.veil = anim.Value{}
+		return
+	}
+	target := float32(0)
+	if dim {
+		target = 1
+	}
+	p.veil.Set(gtx.Now, target, anim.Focus)
+	a := p.veil.Get(gtx)
+	if a <= 0 {
+		return
+	}
+	veil := u.th.PaneVeil
+	veil.A = uint8(float32(veil.A)*a + 0.5)
+	if veil.A == 0 {
+		return
+	}
+	in := image.Rect(r.X, r.Y, r.X+r.W, r.Y+r.H).Inset(1)
+	if in.Empty() {
+		return
+	}
+	paint.FillShape(gtx.Ops, veil, clip.UniformRRect(in, roundedFor(gtx, sole)).Op(gtx.Ops))
 }
 
 // focusClicks moves the keys to pane id on a press in it. The window

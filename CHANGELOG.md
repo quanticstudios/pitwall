@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Inactive panes in a split can now be dimmed with a subtle veil from the theme. Off by default; turn it on in Settings, Appearance, Dim inactive panes, or with `[appearance] dim_inactive_panes = "on"`. A single pane is never dimmed, and dimmed panes keep painting live output.
+
 ## v0.3.17
 
 - The phone sets a Codex tab's model, effort and permissions. pitwall picks them in Codex's own /model and /permissions menus and presses s, so they hold for that session and Codex's config.toml stays as it was.

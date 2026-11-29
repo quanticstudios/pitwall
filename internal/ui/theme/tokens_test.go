@@ -150,6 +150,23 @@ func TestHoverElevated(t *testing.T) {
 	}
 }
 
+func TestPaneVeil(t *testing.T) {
+	for _, name := range config.Themes {
+		c, _ := config.Builtin(name)
+		th, _ := New(c, config.Font{})
+		if th.PaneVeil.A == 0 || th.PaneVeil.A >= ScrimAlpha {
+			t.Errorf("%s: PaneVeil alpha = %d, want 1..%d", name, th.PaneVeil.A, ScrimAlpha-1)
+		}
+		base := th.Bg
+		if luminance(th.Bg) >= 0.5 {
+			base = th.SurfaceSecondary
+		}
+		if th.PaneVeil.R != base.R || th.PaneVeil.G != base.G || th.PaneVeil.B != base.B {
+			t.Errorf("%s: PaneVeil RGB = (%d,%d,%d), want theme base (%d,%d,%d)", name, th.PaneVeil.R, th.PaneVeil.G, th.PaneVeil.B, base.R, base.G, base.B)
+		}
+	}
+}
+
 // TestChipRows: an inline chip and its icon centre on the capitals'
 // middle and hold them with room, at the sizes chats use.
 func TestChipRows(t *testing.T) {

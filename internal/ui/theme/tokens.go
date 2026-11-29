@@ -15,6 +15,7 @@ type Tokens struct {
 	TextQuiet                     color.NRGBA // the quietest text that still reads at 4.5:1
 	OnDanger                      color.NRGBA // text on a Red fill
 	Scrim                         color.NRGBA // the backdrop under a dialog or overlay
+	PaneVeil                      color.NRGBA // subtle veil over unfocused panes in a split
 	SelectedBg                    color.NRGBA // a picked option's fill
 }
 
@@ -39,6 +40,12 @@ func (t *Theme) derive() {
 		t.OnDanger = t.Bg
 	}
 	t.Scrim = color.NRGBA{A: ScrimAlpha}
+	if luminance(t.Bg) < 0.5 {
+		t.PaneVeil = color.NRGBA{R: t.Bg.R, G: t.Bg.G, B: t.Bg.B, A: 0x6c}
+	} else {
+		// Gio blends in linear light, so a lower alpha softens light panes without washing them out.
+		t.PaneVeil = color.NRGBA{R: t.SurfaceSecondary.R, G: t.SurfaceSecondary.G, B: t.SurfaceSecondary.B, A: 0x38}
+	}
 	t.SelectedBg = Mix(t.SurfaceSecondary, t.Primary, 0.15)
 }
 
