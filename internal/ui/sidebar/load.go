@@ -882,9 +882,9 @@ func loadSparkPoints(pts []int, minX, maxX float32, scale int, padY, plotH float
 }
 
 // drawLoadSpark draws the 5-minute CPU trace in a w by h box: a subtle
-// baseline, a dashed 95% warning rule when inside the autoscaled y axis (or a
-// tiny quiet max label at the top left otherwise), tinted area fill, crisp
-// stroke and current-value dot.
+// baseline, a dashed 95% warning rule when inside the autoscaled y axis, tinted
+// area fill, crisp stroke and current-value dot. Scale labels live in the hover
+// card so no second percentage sits beside the row's CPU reading.
 func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.LoadLevel, w, h int, rowBg color.NRGBA) {
 	if w <= 2 || h <= 2 {
 		return
@@ -899,7 +899,6 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 	botY := padY + plotH
 
 	n := len(pts)
-	minX := float32(0)
 	if model.LoadCPUWarn <= scale {
 		// Dashed warning line at LoadCPUWarn (95%) when inside the y scale.
 		limY := int(math.Round(float64(yOf(model.LoadCPUWarn))))
@@ -908,23 +907,11 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 		for dx := 0; dx < w; dx += dashOn + dashOff {
 			paint.FillShape(gtx.Ops, dashCol, clip.Rect{Min: image.Pt(dx, limY), Max: image.Pt(min(w, dx+dashOn), limY+1)}.Op())
 		}
-	} else if n > 0 {
-		// Tiny quiet ceiling label at the top left when autoscale hides the 95% rule.
-		m := op.Record(gtx.Ops)
-		lg := gtx
-		lg.Constraints = layout.Constraints{Max: image.Pt(w, h)}
-		d := label(lg, th, th.MonoFont, th.Sp(8), th.TextQuiet, strconv.Itoa(scale)+"%")
-		call := m.Stop()
-		gap := gtx.Dp(2)
-		if d.Size.X+gap+gtx.Dp(16) <= w {
-			call.Add(gtx.Ops)
-			minX = float32(d.Size.X + gap)
-		}
 	}
 
 	// Subtle baseline so low-load traces sit anchored across the plot width.
 	baseY := min(h-1, int(math.Round(float64(botY))))
-	paint.FillShape(gtx.Ops, theme.Mix(rowBg, th.Muted, 0.16), clip.Rect{Min: image.Pt(int(minX), baseY), Max: image.Pt(w, baseY+1)}.Op())
+	paint.FillShape(gtx.Ops, theme.Mix(rowBg, th.Muted, 0.16), clip.Rect{Min: image.Pt(0, baseY), Max: image.Pt(w, baseY+1)}.Op())
 
 	if n == 0 {
 		return
@@ -935,14 +922,14 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 	if n == 1 {
 		p := f32.Pt(maxX, yOf(pts[0]))
 		// Short flat lead-in so a single reading still reads as a trace.
-		leadX := max(minX, maxX-float32(gtx.Dp(5)))
+		leadX := max(float32(0), maxX-float32(gtx.Dp(5)))
 		lead := []f32.Point{f32.Pt(leadX, p.Y), p}
 		fillLoadArea(gtx, lead, botY, fillCol)
 		strokeLoadPolyline(gtx, lead, float32(gtx.Dp(1))*1.25, col)
 		drawLoadDot(gtx, p, dotR, col)
 		return
 	}
-	fpts := loadSparkPoints(pts, minX, maxX, scale, padY, plotH)
+	fpts := loadSparkPoints(pts, 0, maxX, scale, padY, plotH)
 	// Tinted area fill under the trace, flattened against rowBg so Gio's linear
 	// alpha blending does not overshoot.
 	fillLoadArea(gtx, fpts, botY, fillCol)

@@ -847,8 +847,8 @@ func TestLoadTraceScaleAndYMapping(t *testing.T) {
 		t.Fatalf("full 5m sparkline bounds = [%.2f..%.2f], want [%.2f..%.2f]", ptsFull[0].X, ptsFull[len(ptsFull)-1].X, minX, maxX)
 	}
 
-	// Row sparkline draws a quiet max label when autoscale hides the 95% rule,
-	// omits it at 100% scale, and skips it if the box is too narrow.
+	// Row sparkline omits inline ceiling text labels (the hover card shows the
+	// y scale) so a second percentage never sits next to the row's CPU reading.
 	sparkLabels := func(pts []int, w int) []string {
 		var r input.Router
 		var ops op.Ops
@@ -859,17 +859,17 @@ func TestLoadTraceScaleAndYMapping(t *testing.T) {
 		r.Frame(&ops)
 		return collectSemantics(&r)
 	}
-	if got := sparkLabels([]int{1, 2, 4}, 78); !slices.Contains(got, "10%") {
-		t.Errorf("autoscaled sparkline missing max label 10%% in %q", got)
-	}
-	if got := sparkLabels([]int{10, 25, 30}, 78); !slices.Contains(got, "50%") {
-		t.Errorf("autoscaled sparkline missing max label 50%% in %q", got)
-	}
-	if got := sparkLabels([]int{20, 60}, 78); slices.Contains(got, "100%") {
-		t.Errorf("100%% scale sparkline should rely on 95%% rule instead of max label: %q", got)
-	}
-	if got := sparkLabels([]int{1, 2, 4}, 16); slices.Contains(got, "10%") {
-		t.Errorf("narrow sparkline should omit max label to avoid collision: %q", got)
+	for _, tc := range []struct {
+		pts []int
+		bad string
+	}{
+		{[]int{1, 2, 4}, "10%"},
+		{[]int{10, 25, 30}, "50%"},
+		{[]int{20, 60}, "100%"},
+	} {
+		if got := sparkLabels(tc.pts, 78); slices.Contains(got, tc.bad) {
+			t.Errorf("row sparkline drew inline ceiling label %q in %q", tc.bad, got)
+		}
 	}
 }
 
