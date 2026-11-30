@@ -626,6 +626,10 @@ func (u *ui) openRequested(st *model.State, now time.Time) {
 		u.nav.task = false
 		u.openTask(st, "")
 	}
+	if u.nav.addFolder {
+		u.nav.addFolder = false
+		u.modal.open(modalAddProject, "")
+	}
 	if u.nav.diff {
 		u.nav.diff = false
 		u.toggleReview(st)

@@ -472,8 +472,6 @@ func (u *ui) runAction(st *model.State, a config.Action) {
 		}
 	case a.Name == "open_settings":
 		u.toggleSettings()
-	case a.Name == "add_folder":
-		u.modal.open(modalAddProject, "")
 	case a.Name == "show_machine_load":
 		u.setMachineLoad(config.MachineLoadAlways)
 	case a.Name == "hide_machine_load":

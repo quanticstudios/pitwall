@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,6 +42,21 @@ func TestAddFolderPaletteAndFooterLoadMode(t *testing.T) {
 	keys(press(key.NameReturn, 0))
 	if u.modal.kind != modalAddProject {
 		t.Fatalf("running add folder from palette opened modal %v, want modalAddProject", u.modal.kind)
+	}
+
+	// A user-bound [keys] add_folder chord opens the Add folder modal.
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("[keys]\nadd_folder = \"Alt+Shift+F\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, probs := config.LoadFile(cfgPath)
+	if len(probs) != 0 {
+		t.Fatalf("config.LoadFile probs = %v", probs)
+	}
+	u2, keys2 := keyWindow(t, loaded.Keys)
+	keys2(press("F", key.ModAlt|key.ModShift))
+	if u2.modal.kind != modalAddProject {
+		t.Fatalf("bound add_folder chord opened modal %v, want modalAddProject", u2.modal.kind)
 	}
 
 	// Footer bar chart menu emits SetMachineLoad for warn, off, always and persists [sidebar] machine_load.
