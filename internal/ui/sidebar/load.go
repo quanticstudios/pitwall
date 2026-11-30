@@ -35,8 +35,12 @@ type machineLoad struct {
 	key   string // "" for local (or single host), else host name
 	name  string // "local" or host name
 	title string // warning card heading: "This machine" or host name
-	off   bool   // offline remote host ("not connected")
 	load  *model.MachineLoad
+}
+
+// hasCard reports whether m has load data and can open a hover card.
+func (m machineLoad) hasCard() bool {
+	return m.load.HasData()
 }
 
 // loadHistory keeps one machine's 60-sample CPU ring and dedup metadata.
@@ -66,10 +70,10 @@ func (s *Sidebar) loadMode() string {
 	return config.MachineLoadAlways
 }
 
-// machineLoads returns the machines for the Traces strip, this machine first.
-// Connected older daemons (< Level 107) and unsupported OSes send nil Load and
-// are omitted; offline remote hosts appear as "not connected" once at least one
-// machine has reported load data.
+// machineLoads returns the connected machines for the Traces strip, this
+// machine first. The strip appears only once at least one machine has reported
+// load data. Offline remote hosts are omitted; connected older daemons
+// (< Level 107) with nil Load appear as "update pitwall for load".
 func (s *Sidebar) machineLoads(local *model.MachineLoad) []machineLoad {
 	if len(s.Hosts) >= 2 {
 		anyData := false
@@ -88,15 +92,15 @@ func (s *Sidebar) machineLoads(local *model.MachineLoad) []machineLoad {
 		}
 		var out []machineLoad
 		for _, hi := range s.Hosts {
-			title := cmp.Or(hi.Name, "This machine")
 			if !hi.Up {
-				out = append(out, machineLoad{key: hi.Name, name: hostName(hi.Name), title: title, off: true})
 				continue
 			}
-			if !hi.Load.HasData() {
-				continue
+			title := cmp.Or(hi.Name, "This machine")
+			var load *model.MachineLoad
+			if hi.Load.HasData() {
+				load = hi.Load
 			}
-			out = append(out, machineLoad{key: hi.Name, name: hostName(hi.Name), title: title, load: hi.Load})
+			out = append(out, machineLoad{key: hi.Name, name: hostName(hi.Name), title: title, load: load})
 		}
 		return out
 	}
@@ -117,15 +121,16 @@ func (s *Sidebar) recordLoadHistory(loads []machineLoad, now time.Time) {
 	if s.loadHist == nil {
 		s.loadHist = map[string]*loadHistory{}
 	}
-	for _, m := range loads {
-		h := s.loadHist[m.key]
-		if m.off {
-			if h != nil {
+	for _, hi := range s.Hosts {
+		if !hi.Up {
+			if h := s.loadHist[hi.Name]; h != nil {
 				h.ring.Reset()
 				h.lastSeq = 0
 			}
-			continue
 		}
+	}
+	for _, m := range loads {
+		h := s.loadHist[m.key]
 		if m.load == nil || m.load.CPU < 0 {
 			continue
 		}
@@ -260,15 +265,15 @@ func (s *Sidebar) updateLoadInput(gtx layout.Context, press func(event.Tag) (rig
 	}
 	for k, c := range s.loadRowBtn {
 		for c.Clicked(gtx) {
-			hasDetail := false
+			canCard := false
 			for _, m := range s.loadLast {
-				if m.key == k && !m.off && m.load.HasDetail() {
-					hasDetail = true
+				if m.key == k && m.hasCard() {
+					canCard = true
 					break
 				}
 			}
 			tok := loadRowToken(k)
-			if !hasDetail || s.loadFocusKey == tok {
+			if !canCard || s.loadFocusKey == tok {
 				s.loadFocusKey = ""
 				s.loadWasFocused = false
 			} else {
@@ -296,7 +301,7 @@ func (s *Sidebar) loadHoverFrame(gtx layout.Context) {
 	over := ""
 	focused := ""
 	for _, m := range s.loadLast {
-		if m.off || !m.load.HasDetail() {
+		if !m.hasCard() {
 			continue
 		}
 		c := s.loadRowBtn[m.key]
@@ -311,15 +316,15 @@ func (s *Sidebar) loadHoverFrame(gtx layout.Context) {
 			over = tok
 		}
 	}
-	if focused != "" {
+	if focused != "" && (s.loadWasFocused || s.loadFocusKey == "" || focused == s.loadFocusKey) {
 		s.loadFocusKey, s.loadWasFocused = focused, true
 	} else if s.loadWasFocused {
 		s.loadFocusKey, s.loadWasFocused = "", false
 	} else if s.loadFocusKey != "" {
-		// Keep pending click focus until Gio delivers it, while the machine still has detail.
+		// Keep pending click focus until Gio delivers it, while the machine still has data.
 		keep := false
 		for _, m := range s.loadLast {
-			if loadRowToken(m.key) == s.loadFocusKey && !m.off && m.load.HasDetail() {
+			if loadRowToken(m.key) == s.loadFocusKey && m.hasCard() {
 				keep = true
 				break
 			}
@@ -412,10 +417,27 @@ func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.
 		return 0, loadRects{}
 	}
 	s.recordLoadHistory(loads, gtx.Now)
+	if !gtx.Now.IsZero() {
+		var wake time.Time
+		for _, m := range loads {
+			if m.load == nil || m.load.Seq != 0 {
+				continue
+			}
+			if h := s.loadHist[m.key]; h != nil && !h.lastAt.IsZero() {
+				at := h.lastAt.Add(loadSampleEvery)
+				if at.After(gtx.Now) && (wake.IsZero() || at.Before(wake)) {
+					wake = at
+				}
+			}
+		}
+		if !wake.IsZero() {
+			gtx.Execute(op.InvalidateCmd{At: wake})
+		}
+	}
 
 	anyOverloaded := false
 	for _, m := range loads {
-		if !m.off && m.load.Alerts() != 0 {
+		if m.load.Alerts() != 0 {
 			anyOverloaded = true
 			break
 		}
@@ -433,14 +455,15 @@ func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.
 	if s.loadDismissed == nil {
 		s.loadDismissed = map[string]model.LoadAlert{}
 	}
+	for _, hi := range s.Hosts {
+		if !hi.Up {
+			delete(s.loadDismissed, hi.Name)
+		}
+	}
 	acted := false
 	shown := make([]model.LoadAlert, len(loads))
 	warnTotal := 0
 	for i, m := range loads {
-		if m.off {
-			delete(s.loadDismissed, m.key)
-			continue
-		}
 		active := m.load.Alerts()
 		if d := s.loadDismissed[m.key] & active; d == 0 {
 			delete(s.loadDismissed, m.key)
@@ -594,7 +617,7 @@ func loadColumns(gtx layout.Context, w int) loadCols {
 	gap := gtx.Dp(6)
 	nameW := gtx.Dp(38)
 	memW := gtx.Dp(50)
-	diskW := gtx.Dp(52)
+	diskW := gtx.Dp(50)
 	cpuW := max(gtx.Dp(36), w-nameW-memW-diskW-3*gap)
 	cpuX := nameW + gap
 	memX := cpuX + cpuW + gap
@@ -621,12 +644,12 @@ func (s *Sidebar) loadHeaderRow(gtx layout.Context, th *theme.Theme, c loadCols,
 	}
 	draw(c.cpuX, c.cpuW, "cpu, 5 min")
 	draw(c.memX, c.memW, "mem")
-	draw(c.diskX, c.diskW, "disk used")
+	draw(c.diskX, c.diskW, "disk")
 }
 
 // loadTraceRow draws one machine row: host-tinted name, 5-minute CPU trace and
-// value, and short memory and disk used bars. Offline machines show
-// "not connected".
+// value, and short memory and disk bars. Connected hosts without load data show
+// "update pitwall for load".
 func (s *Sidebar) loadTraceRow(gtx layout.Context, th *theme.Theme, c loadCols, padX int, m machineLoad) {
 	w, h := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
 	innerW := max(0, w-2*padX)
@@ -634,8 +657,8 @@ func (s *Sidebar) loadTraceRow(gtx layout.Context, th *theme.Theme, c loadCols, 
 	rad := gtx.Dp(4)
 
 	btn := s.loadRowButton(m.key)
-	hasCard := !m.off && m.load.HasDetail()
-	hovered := btn.Hovered()
+	hasCard := m.hasCard()
+	hovered := hasCard && btn.Hovered()
 	focused := hasCard && (gtx.Focused(btn) || s.loadFocusKey == loadRowToken(m.key))
 	rowBg := th.Sidebar
 	if hovered || focused {
@@ -653,11 +676,7 @@ func (s *Sidebar) loadTraceRow(gtx layout.Context, th *theme.Theme, c loadCols, 
 		// Column 1: machine name in its host tint.
 		nameCol := th.Muted
 		nameFont := medium(th.UIFont)
-		switch {
-		case m.off:
-			nameCol = th.TextQuiet
-			nameFont = th.UIFont
-		case m.key != "":
+		if m.key != "" {
 			nameCol = th.Readable(HostColor(th, s.Hosts, m.key), rowBg)
 		}
 		in := op.Offset(image.Pt(padX, 0)).Push(gtx.Ops)
@@ -671,12 +690,12 @@ func (s *Sidebar) loadTraceRow(gtx layout.Context, th *theme.Theme, c loadCols, 
 		}})
 		no.Pop()
 
-		if m.off {
+		if !m.load.HasData() {
 			oo := op.Offset(image.Pt(c.cpuX, 0)).Push(gtx.Ops)
 			og := gtx
 			og.Constraints = layout.Exact(image.Pt(max(0, innerW-c.cpuX), h))
 			hrow(og, h, 0, item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
-				return label(gtx, th, th.UIFont, th.Sp(10.5), th.TextQuiet, "not connected")
+				return label(gtx, th, th.UIFont, th.Sp(10.5), th.TextQuiet, "update pitwall for load")
 			}})
 			oo.Pop()
 			return layout.Dimensions{Size: size}
@@ -722,7 +741,7 @@ func (s *Sidebar) loadTraceRow(gtx layout.Context, th *theme.Theme, c loadCols, 
 		return layout.Dimensions{Size: size}
 	}
 
-	if m.off {
+	if !hasCard {
 		content(gtx)
 		return
 	}
@@ -772,8 +791,57 @@ func drawLoadMiniBar(gtx layout.Context, th *theme.Theme, x, w, h, pct int, lvl 
 
 // Adapted from sector: view/draw.go
 
-// drawLoadSpark draws the 5-minute CPU trace in a w by h box: a dashed 95%
-// warning rule, tinted area fill, crisp stroke and current-value dot.
+// loadTraceScale picks a stepped y-axis ceiling (10, 20, 50 or 100%) for CPU
+// trace readings so low load has visible shape with headroom above peaks.
+func loadTraceScale(pts []int) int {
+	peak := 0
+	for _, v := range pts {
+		peak = max(peak, min(100, v))
+	}
+	switch {
+	case peak <= 7:
+		return 10
+	case peak <= 15:
+		return 20
+	case peak <= 40:
+		return 50
+	default:
+		return 100
+	}
+}
+
+// loadTraceY maps a CPU percent v (0..100) onto a pixel y coordinate inside
+// [padTop, padTop+plotH] for an axis capped at scale.
+func loadTraceY(v, scale int, padTop, plotH float32) float32 {
+	if scale <= 0 {
+		scale = 100
+	}
+	c := float32(max(0, min(scale, v))) / float32(scale)
+	return padTop + (1-c)*plotH
+}
+
+// loadSpanLabel formats the left time-axis label for n 5-second CPU readings.
+func loadSpanLabel(n int) string {
+	if n <= 1 {
+		return ""
+	}
+	if n >= model.LoadHistoryLen {
+		return "5m ago"
+	}
+	secs := (n - 1) * int(loadSampleEvery/time.Second)
+	if secs < 60 {
+		return strconv.Itoa(secs) + "s ago"
+	}
+	mins, rem := secs/60, secs%60
+	if rem == 0 {
+		return strconv.Itoa(mins) + "m ago"
+	}
+	return fmt.Sprintf("%dm %ds ago", mins, rem)
+}
+
+// drawLoadSpark draws the 5-minute CPU trace in a w by h box: a subtle
+// baseline, a dashed 95% warning rule when inside the autoscaled y axis, tinted
+// area fill, crisp stroke and current-value dot.
 func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.LoadLevel, w, h int, rowBg color.NRGBA) {
 	if w <= 2 || h <= 2 {
 		return
@@ -781,18 +849,24 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 	col := loadLevelColor(th, lvl)
 	padY := float32(max(gtx.Dp(2), 2))
 	plotH := float32(h) - 2*padY
+	scale := loadTraceScale(pts)
 	yOf := func(v int) float32 {
-		c := float32(max(0, min(100, v))) / 100
-		return padY + (1-c)*plotH
+		return loadTraceY(v, scale, padY, plotH)
 	}
-	botY := float32(h) - padY/2
+	botY := padY + plotH
 
-	// Dashed warning line at LoadCPUWarn (95%).
-	limY := int(math.Round(float64(yOf(model.LoadCPUWarn))))
-	dashCol := theme.Mix(rowBg, th.Muted, 0.25)
-	dashOn, dashOff := max(gtx.Dp(2), 2), max(gtx.Dp(2), 2)
-	for dx := 0; dx < w; dx += dashOn + dashOff {
-		paint.FillShape(gtx.Ops, dashCol, clip.Rect{Min: image.Pt(dx, limY), Max: image.Pt(min(w, dx+dashOn), limY+1)}.Op())
+	// Subtle baseline so low-load traces sit anchored across the sparkline width.
+	baseY := min(h-1, int(math.Round(float64(botY))))
+	paint.FillShape(gtx.Ops, theme.Mix(rowBg, th.Muted, 0.16), clip.Rect{Min: image.Pt(0, baseY), Max: image.Pt(w, baseY+1)}.Op())
+
+	// Dashed warning line at LoadCPUWarn (95%) only when inside the y scale.
+	if model.LoadCPUWarn <= scale {
+		limY := int(math.Round(float64(yOf(model.LoadCPUWarn))))
+		dashCol := theme.Mix(rowBg, th.Muted, 0.25)
+		dashOn, dashOff := max(gtx.Dp(2), 2), max(gtx.Dp(2), 2)
+		for dx := 0; dx < w; dx += dashOn + dashOff {
+			paint.FillShape(gtx.Ops, dashCol, clip.Rect{Min: image.Pt(dx, limY), Max: image.Pt(min(w, dx+dashOn), limY+1)}.Op())
+		}
 	}
 
 	n := len(pts)
@@ -801,25 +875,25 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 	}
 	dotR := float32(gtx.Dp(2)) * 0.85
 	maxX := float32(w) - dotR
-	fpts := make([]f32.Point, n)
+	fillCol := theme.Mix(rowBg, col, 0.16)
 	if n == 1 {
-		fpts[0] = f32.Pt(maxX, yOf(pts[0]))
+		p := f32.Pt(maxX, yOf(pts[0]))
 		// Short flat lead-in so a single reading still reads as a trace.
-		leadX := max(float32(0), maxX-float32(gtx.Dp(5)))
-		lead := []f32.Point{f32.Pt(leadX, fpts[0].Y), fpts[0]}
+		leadX := max(float32(0), maxX-float32(gtx.Dp(10)))
+		lead := []f32.Point{f32.Pt(leadX, p.Y), p}
+		fillLoadArea(gtx, lead, botY, fillCol)
 		strokeLoadPolyline(gtx, lead, float32(gtx.Dp(1))*1.25, col)
-		drawLoadDot(gtx, fpts[0], dotR, col)
+		drawLoadDot(gtx, p, dotR, col)
 		return
 	}
-	span := float32(model.LoadHistoryLen - 1)
-	offset := float32(model.LoadHistoryLen - n)
+	fpts := make([]f32.Point, n)
+	span := float32(n - 1)
 	for i, v := range pts {
-		x := (offset + float32(i)) * maxX / span
-		fpts[i] = f32.Pt(x, yOf(v))
+		fpts[i] = f32.Pt(float32(i)*maxX/span, yOf(v))
 	}
 	// Tinted area fill under the trace, flattened against rowBg so Gio's linear
 	// alpha blending does not overshoot.
-	fillLoadArea(gtx, fpts, botY, theme.Mix(rowBg, col, 0.14))
+	fillLoadArea(gtx, fpts, botY, fillCol)
 	strokeLoadPolyline(gtx, fpts, float32(gtx.Dp(1))*1.25, col)
 	drawLoadDot(gtx, fpts[n-1], dotR, col)
 }

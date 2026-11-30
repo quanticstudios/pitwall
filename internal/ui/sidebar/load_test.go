@@ -119,9 +119,23 @@ func TestSidebarLoadHiddenWhenUnknown(t *testing.T) {
 	st := loadTestState(nil) // older peer or non-Linux
 	var s Sidebar
 	got := labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &st, "s1", "w1") }, 288, time.Now())
-	for _, bad := range []string{"cpu, 5 min", "mem", "disk used", "This machine"} {
+	for _, bad := range []string{"cpu, 5 min", "mem", "disk", "This machine"} {
 		if slices.Contains(got, bad) {
 			t.Errorf("nil load showed %q in %q", bad, got)
+		}
+	}
+
+	// Multi-host where no machine has reported load data yet keeps the strip hidden.
+	s = Sidebar{
+		Hosts: []HostInfo{
+			{Up: true, Sessions: []string{"s1"}},
+			{Name: "ci", Up: true},
+		},
+	}
+	got = labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &st, "s1", "w1") }, 288, time.Now())
+	for _, bad := range []string{"cpu, 5 min", "mem", "disk", "update pitwall for load"} {
+		if slices.Contains(got, bad) {
+			t.Errorf("multi-host without any load data showed %q in %q", bad, got)
 		}
 	}
 }
@@ -131,14 +145,14 @@ func TestSidebarLoadSingleAndMultiHost(t *testing.T) {
 	st := loadTestState(&model.MachineLoad{CPU: 24, Mem: 61, DiskFree: 42})
 	var s Sidebar
 	got := labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &st, "s1", "w1") }, 288, now)
-	for _, want := range []string{"cpu, 5 min", "mem", "disk used", "local", "24%", "61%", "58%"} {
+	for _, want := range []string{"cpu, 5 min", "mem", "disk", "local", "24%", "61%", "58%"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("single machine missing %q in %q", want, got)
 		}
 	}
 
 	// Multi-host: local and box connected (box overloaded), old peer sends nil
-	// (omitted), gpu is offline and shows "not connected" without stale numbers.
+	// ("update pitwall for load"), and offline gpu is omitted completely.
 	s = Sidebar{
 		Hosts: []HostInfo{
 			{Up: true, Sessions: []string{"s1"}, Load: &model.MachineLoad{CPU: 18, Mem: 52, DiskFree: 48}},
@@ -148,15 +162,76 @@ func TestSidebarLoadSingleAndMultiHost(t *testing.T) {
 		},
 	}
 	got = labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &st, "s1", "w1") }, 288, now)
-	for _, want := range []string{"cpu, 5 min", "local", "18%", "52%", "box", "97%", "94%", "CPU 97% · Mem 94% · Disk 3% free", "gpu", "not connected"} {
+	for _, want := range []string{"cpu, 5 min", "mem", "disk", "local", "18%", "52%", "box", "97%", "94%", "CPU 97% · Mem 94% · Disk 3% free", "old", "update pitwall for load"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("multi-host missing %q in %q", want, got)
 		}
 	}
-	for _, bad := range []string{"99%", "1%"} {
+	for _, bad := range []string{"not connected", "99%", "1%"} {
 		if slices.Contains(got, bad) {
-			t.Errorf("offline host load leaked %q in %q", bad, got)
+			t.Errorf("offline host leaked %q in %q", bad, got)
 		}
+	}
+	if _, ok := s.loadRowRect("gpu"); ok {
+		t.Errorf("offline host gpu should not have a load row")
+	}
+
+	// Column headers ("mem", "disk") must fit their column widths without clipping.
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(240, 40)}}
+	th := theme.Dark()
+	cols := loadColumns(gtx, 240-2*gtx.Dp(12)-2*gtx.Dp(4))
+	for _, h := range []struct {
+		text string
+		w    int
+	}{{"mem", cols.memW}, {"disk", cols.diskW}} {
+		dims := label(gtx, th, medium(th.MonoFont), th.Sp(9), th.TextQuiet, h.text)
+		if dims.Size.X > h.w {
+			t.Errorf("header %q width %d exceeds column width %d", h.text, dims.Size.X, h.w)
+		}
+	}
+}
+
+func TestSidebarLoadConnectedHostWithoutLoad(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	st := loadTestState(&model.MachineLoad{CPU: 12, Mem: 44, DiskFree: 58, Seq: 1})
+	s := Sidebar{
+		Window: image.Pt(700, 600),
+		Hosts: []HostInfo{
+			{Up: true, Sessions: []string{"s1"}, Load: st.Load},
+			{Name: "ci", SSH: "me@ci", Color: "teal", Up: true},
+		},
+	}
+	var r input.Router
+	var ops op.Ops
+	render := func(now time.Time) []string {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(288, 600)), Now: now}
+		s.Layout(gtx, theme.Dark(), &st, "s1", "w1")
+		r.Frame(&ops)
+		return collectSemantics(&r)
+	}
+
+	got := render(t0)
+	for _, want := range []string{"local", "12%", "ci", "update pitwall for load"} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+	rect, ok := s.loadRowRect("ci")
+	if !ok {
+		t.Fatal("missing row rect for connected nil-load host ci")
+	}
+	center := f32.Pt(float32(rect.Min.X+rect.Dx()/2), float32(rect.Min.Y+rect.Dy()/2))
+	r.Queue(pointer.Event{Kind: pointer.Move, Position: center, Source: pointer.Mouse})
+	_ = render(t0.Add(10 * time.Millisecond))
+	got = render(t0.Add(loadHoverDelay + 50*time.Millisecond))
+	if key, active := s.loadCardActive(); active {
+		t.Fatalf("nil-load host ci opened hover card for %q", key)
+	}
+	if slices.Contains(got, "Update pitwall on ci for per-process detail") {
+		t.Fatalf("nil-load host ci should not open a card: %q", got)
 	}
 }
 
@@ -316,7 +391,8 @@ func TestSidebarLoadHoverCardAndOlderPeer(t *testing.T) {
 		t.Errorf("hover card used stale fallback name instead of live tab title: %q", got)
 	}
 
-	// Hover older peer ("old", Detail == nil): card stays closed.
+	// Hover older peer ("old", Detail == nil): opens a summary card with CPU
+	// trace, mem and disk from what we have, plus a quiet update hint.
 	oldRect, ok := s.loadRowRect("old")
 	if !ok {
 		t.Fatal("missing old host load row rect")
@@ -325,17 +401,192 @@ func TestSidebarLoadHoverCardAndOlderPeer(t *testing.T) {
 	r.Queue(pointer.Event{Kind: pointer.Move, Position: oldPt, Source: pointer.Mouse})
 	render(t0.Add(loadHoverDelay + time.Second))
 	got = render(t0.Add(loadHoverDelay + 2*time.Second))
-	if slices.Contains(got, "Top CPU") {
-		t.Fatalf("older peer without Detail opened hover card: %q", got)
+	for _, want := range []string{"old", "CPU, 5 min", "30%", "Memory", "40%", "Disk", "Update pitwall on old for per-process detail"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("older peer summary card missing %q in %q", want, got)
+		}
+	}
+	for _, bad := range []string{"Cores", "Top CPU", "Swap"} {
+		if slices.Contains(got, bad) {
+			t.Errorf("older peer without Detail should not show %q in %q", bad, got)
+		}
 	}
 
-	// Focusing local row (clicking it) opens the card immediately without hover.
+	// Clicking older peer opens its summary card via focus too.
 	r.Queue(pointer.Event{Kind: pointer.Move, Position: f32.Pt(10, 10), Source: pointer.Mouse})
 	render(t0.Add(3 * time.Second))
+	s.loadRowButton("old").Click()
+	got = render(t0.Add(3 * time.Second))
+	if !slices.Contains(got, "Update pitwall on old for per-process detail") {
+		t.Fatalf("focusing older peer row did not open summary card: %q", got)
+	}
+
+	// Focusing local row (clicking it) opens the detail card immediately without hover.
 	s.loadRowButton("").Click()
 	got = render(t0.Add(3 * time.Second))
 	if !slices.Contains(got, "Top CPU") || !slices.Contains(got, "eng-3452-live") {
 		t.Fatalf("focusing local row did not open hover card: %q", got)
+	}
+}
+
+func TestLoadTraceScaleAndYMapping(t *testing.T) {
+	cases := []struct {
+		pts       []int
+		wantScale int
+	}{
+		{nil, 10},
+		{[]int{0}, 10},
+		{[]int{2}, 10},
+		{[]int{1, 2, 4, 2, 7}, 10},
+		{[]int{2, 8, 12, 15}, 20},
+		{[]int{10, 16, 40}, 50},
+		{[]int{10, 41, 60}, 100},
+		{[]int{95, 100}, 100},
+	}
+	for _, tc := range cases {
+		if got := loadTraceScale(tc.pts); got != tc.wantScale {
+			t.Errorf("loadTraceScale(%v) = %d, want %d", tc.pts, got, tc.wantScale)
+		}
+	}
+
+	// At 2% CPU inside an 18dp sparkline (padTop=2, plotH=14), autoscaling lifts
+	// the trace to 20% of plot height (2.8px above baseline) instead of hugging
+	// the bottom (0.28px on a fixed 0..100 axis), and keeps 95% out of scale.
+	scale := loadTraceScale([]int{1, 2, 3, 2})
+	if model.LoadCPUWarn <= scale {
+		t.Fatalf("low-load scale %d unexpectedly includes 95%% warning rule", scale)
+	}
+	y0 := loadTraceY(0, scale, 2, 14)
+	y2 := loadTraceY(2, scale, 2, 14)
+	y5 := loadTraceY(5, scale, 2, 14)
+	if lift := y0 - y2; lift < 2.5 {
+		t.Fatalf("2%% CPU lift above baseline = %.2fpx (y0=%.2f y2=%.2f), want >= 2.5px", lift, y0, y2)
+	}
+	if !(y5 < y2 && y2 < y0) {
+		t.Fatalf("y mapping not strictly decreasing with CPU: y0=%.2f y2=%.2f y5=%.2f", y0, y2, y5)
+	}
+
+	// Span labels honestly reflect sparse rings and reach "5m ago" when full.
+	for _, tc := range []struct {
+		n    int
+		want string
+	}{
+		{0, ""},
+		{1, ""},
+		{2, "5s ago"},
+		{7, "30s ago"},
+		{13, "1m ago"},
+		{15, "1m 10s ago"},
+		{model.LoadHistoryLen, "5m ago"},
+	} {
+		if got := loadSpanLabel(tc.n); got != tc.want {
+			t.Errorf("loadSpanLabel(%d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}
+
+func TestSidebarLoadLiveUpdateWhileHovered(t *testing.T) {
+	anim.SetReduced(true)
+	t.Cleanup(func() { anim.SetReduced(false) })
+
+	t0 := time.Unix(1_700_000_000, 0)
+
+	// Single-host with viewCache active (Rev != 0): hovering local and delivering
+	// a new State.Load without bumping Rev updates both the strip row and card.
+	st := loadTestState(&model.MachineLoad{CPU: 2, Mem: 53, DiskFree: 42, Seq: 1, Detail: sampleLoadDetail(false)})
+	s := Sidebar{Window: image.Pt(700, 640), Rev: 1}
+	var r input.Router
+	var ops op.Ops
+	render := func(now time.Time) []string {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(288, 640)), Now: now}
+		s.Layout(gtx, theme.Dark(), &st, "s1", "w1")
+		r.Frame(&ops)
+		return collectSemantics(&r)
+	}
+
+	render(t0)
+	localRect, ok := s.loadRowRect("")
+	if !ok {
+		t.Fatal("missing local load row rect")
+	}
+	pt := f32.Pt(float32(localRect.Min.X+20), float32(localRect.Min.Y+localRect.Dy()/2))
+	r.Queue(pointer.Event{Kind: pointer.Move, Position: pt, Source: pointer.Mouse})
+	render(t0)
+	got := render(t0.Add(loadHoverDelay + time.Millisecond))
+	if !slices.Contains(got, "2%") || !slices.Contains(got, "53%") || !slices.Contains(got, "Top CPU") {
+		t.Fatalf("initial hovered render missing expected labels: %q", got)
+	}
+
+	// Deliver a new load reading without moving the pointer or bumping Rev.
+	nextDetail := sampleLoadDetail(true)
+	nextDetail.LoadAvg = [3]float64{9.4, 7.2, 5.1}
+	st.Load = &model.MachineLoad{CPU: 47, Mem: 68, DiskFree: 39, Seq: 2, Detail: nextDetail}
+	got = render(t0.Add(loadHoverDelay + 5*time.Second))
+	for _, want := range []string{"47%", "68%", "61%", "9.4 · 7.2 · 5.1", "Top CPU"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("single-host hovered update missing %q in %q", want, got)
+		}
+	}
+	if slices.Contains(got, "2%") || slices.Contains(got, "53%") {
+		t.Errorf("single-host hovered update kept stale values: %q", got)
+	}
+	if hist := s.loadHistoryValues(""); len(hist) != 2 || hist[1] != 47 {
+		t.Fatalf("single-host history did not record live reading: %v", hist)
+	}
+
+	// Multi-host with viewCache active (Rev != 0): hovering an older peer ("box",
+	// Detail == nil) and delivering a new reading updates both row and summary card,
+	// and schedules a 5s wakeup so an idle Seq==0 peer keeps advancing its trace.
+	st2 := loadTestState(&model.MachineLoad{CPU: 3, Mem: 50, DiskFree: 50, Seq: 1, Detail: sampleLoadDetail(false)})
+	s2 := Sidebar{
+		Window: image.Pt(700, 640),
+		Rev:    1,
+		Hosts: []HostInfo{
+			{Up: true, Sessions: []string{"s1"}, Load: st2.Load},
+			{Name: "box", Up: true, Load: &model.MachineLoad{CPU: 2, Mem: 21, DiskFree: 52}},
+		},
+	}
+	var r2 input.Router
+	var ops2 op.Ops
+	render2 := func(now time.Time) ([]string, time.Time, bool) {
+		ops2.Reset()
+		gtx := layout.Context{Ops: &ops2, Source: r2.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(288, 640)), Now: now}
+		s2.Layout(gtx, theme.Dark(), &st2, "s1", "w1")
+		r2.Frame(&ops2)
+		wake, hasWake := r2.WakeupTime()
+		return collectSemantics(&r2), wake, hasWake
+	}
+
+	render2(t0)
+	boxRect, ok := s2.loadRowRect("box")
+	if !ok {
+		t.Fatal("missing box load row rect")
+	}
+	boxPt := f32.Pt(float32(boxRect.Min.X+20), float32(boxRect.Min.Y+boxRect.Dy()/2))
+	r2.Queue(pointer.Event{Kind: pointer.Move, Position: boxPt, Source: pointer.Mouse})
+	render2(t0)
+	got2, wake, hasWake := render2(t0.Add(loadHoverDelay + time.Millisecond))
+	for _, want := range []string{"box", "2%", "21%", "48%", "Update pitwall on box for per-process detail"} {
+		if !slices.Contains(got2, want) {
+			t.Errorf("initial box hover missing %q in %q", want, got2)
+		}
+	}
+	if !hasWake || wake.Sub(t0.Add(loadHoverDelay+time.Millisecond)) > loadSampleEvery {
+		t.Errorf("Seq==0 peer did not schedule <=5s wakeup: has=%v dt=%v", hasWake, wake.Sub(t0.Add(loadHoverDelay+time.Millisecond)))
+	}
+
+	s2.Hosts[1].Load = &model.MachineLoad{CPU: 38, Mem: 44, DiskFree: 45}
+	got2, _, _ = render2(t0.Add(loadHoverDelay + 5*time.Second))
+	for _, want := range []string{"38%", "44%", "55%", "Update pitwall on box for per-process detail"} {
+		if !slices.Contains(got2, want) {
+			t.Errorf("box hovered update missing %q in %q", want, got2)
+		}
+	}
+	if slices.Contains(got2, "21%") {
+		t.Errorf("box hovered update kept stale memory value: %q", got2)
 	}
 }
 
@@ -597,6 +848,29 @@ func TestMachineLoadTracesShot(t *testing.T) {
 				}
 				sb.seedLoadHistory("", demoTraceHistory(6, 5, 2, false, true), 60, now)
 				sb.seedLoadHistory("box", demoTraceHistory(44, 18, 97, true, false), 60, now)
+				return sb
+			},
+		},
+		{
+			name: "traces-card-old-peer-dark",
+			w:    660, h: 640,
+			th:        theme.Dark(),
+			st:        loadTestState(&model.MachineLoad{CPU: 2, Mem: 53, DiskFree: 42, Seq: 60, Detail: sampleLoadDetail(false)}),
+			focusHost: "box",
+			checkCard: true,
+			setup: func() Sidebar {
+				sb := Sidebar{
+					Window:       image.Pt(660, 640),
+					HideSessions: true,
+					Hosts: []HostInfo{
+						{Up: true, Sessions: []string{"s1"}, Load: &model.MachineLoad{CPU: 2, Mem: 53, DiskFree: 42, Seq: 60, Detail: sampleLoadDetail(false)}},
+						{Name: "box", SSH: "me@box", Color: "purple", Up: true, Latency: 28 * time.Millisecond, Load: &model.MachineLoad{CPU: 2, Mem: 21, DiskFree: 52}},
+						{Name: "ci", SSH: "me@ci", Color: "teal", Up: true},
+						{Name: "laptop", SSH: "me@laptop", Up: false},
+					},
+				}
+				sb.seedLoadHistory("", []int{4, 3, 2, 3, 2, 1, 2}, 60, now)
+				sb.seedLoadHistory("box", []int{2, 3, 2, 1, 2}, 0, now)
 				return sb
 			},
 		},

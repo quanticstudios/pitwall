@@ -45,41 +45,43 @@ type loadCardUser struct {
 
 // loadCardFor resolves m's detail and live tab titles from all for the hover card.
 func (s *Sidebar) loadCardFor(th *theme.Theme, all *model.State, m machineLoad) *loadCardData {
-	if m.off || !m.load.HasDetail() {
+	if !m.hasCard() {
 		return nil
 	}
-	d := m.load.Detail
 	pts := s.loadHistoryValues(m.key)
 	if len(pts) == 0 && m.load.CPU >= 0 {
 		pts = []int{m.load.CPU}
 	}
-	users := make([]loadCardUser, 0, len(d.TopUsers))
-	for _, u := range d.TopUsers {
-		name := u.Name
-		if u.Kind == model.LoadUserTab && u.WorkspaceID != "" && all != nil {
-			if ws := all.Workspace(u.WorkspaceID); ws != nil {
-				name = Title(*ws)
+	var users []loadCardUser
+	if d := m.load.Detail; d != nil && len(d.TopUsers) > 0 {
+		users = make([]loadCardUser, 0, len(d.TopUsers))
+		for _, u := range d.TopUsers {
+			name := u.Name
+			if u.Kind == model.LoadUserTab && u.WorkspaceID != "" && all != nil {
+				if ws := all.Workspace(u.WorkspaceID); ws != nil {
+					name = Title(*ws)
+				}
 			}
+			name = cmp.Or(name, u.Agent, "process")
+			tag := ""
+			switch {
+			case u.Agent != "" && u.Agent != name:
+				tag = u.Agent
+			case u.Kind == model.LoadUserTab:
+				tag = "tab"
+			case u.Kind == model.LoadUserApp:
+				tag = "app"
+			case u.Kind == model.LoadUserSystem:
+				tag = "system"
+			}
+			users = append(users, loadCardUser{
+				name:     name,
+				tag:      tag,
+				kind:     u.Kind,
+				cpuPct:   u.CPUPct,
+				memBytes: u.MemBytes,
+			})
 		}
-		name = cmp.Or(name, u.Agent, "process")
-		tag := ""
-		switch {
-		case u.Agent != "" && u.Agent != name:
-			tag = u.Agent
-		case u.Kind == model.LoadUserTab:
-			tag = "tab"
-		case u.Kind == model.LoadUserApp:
-			tag = "app"
-		case u.Kind == model.LoadUserSystem:
-			tag = "system"
-		}
-		users = append(users, loadCardUser{
-			name:     name,
-			tag:      tag,
-			kind:     u.Kind,
-			cpuPct:   u.CPUPct,
-			memBytes: u.MemBytes,
-		})
 	}
 	hc := th.Fg
 	if m.key != "" {
@@ -97,7 +99,7 @@ func (s *Sidebar) loadCardFor(th *theme.Theme, all *model.State, m machineLoad) 
 }
 
 // drawLoadCard draws the hovered or focused machine's sector-style detail card
-// beside its row in the footer. Older peers (Detail == nil) open no card.
+// beside its row in the footer. Older peers without Detail open a summary card.
 func (s *Sidebar) drawLoadCard(gtx layout.Context, th *theme.Theme, all *model.State, w, h int) {
 	key, ok := s.loadCardActive()
 	if !ok {
@@ -110,7 +112,7 @@ func (s *Sidebar) drawLoadCard(gtx layout.Context, th *theme.Theme, all *model.S
 			break
 		}
 	}
-	if target == nil || target.off || !target.load.HasDetail() {
+	if target == nil || !target.hasCard() {
 		return
 	}
 	row, ok := s.loadRowPos[key]
@@ -171,7 +173,7 @@ func drawLoadCardBox(gtx layout.Context, th *theme.Theme, cd *loadCardData, alph
 			return drawLoadBadge(gtx, th, chipBg, chipFg, "overloaded")
 		}})
 	}
-	if d.LoadAvg[0] > 0 || d.LoadAvg[1] > 0 || d.LoadAvg[2] > 0 {
+	if d != nil && (d.LoadAvg[0] > 0 || d.LoadAvg[1] > 0 || d.LoadAvg[2] > 0) {
 		avg := fmt.Sprintf("%.1f · %.1f · %.1f", d.LoadAvg[0], d.LoadAvg[1], d.LoadAvg[2])
 		headItems = append(headItems, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
 			return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), quiet, avg)
@@ -201,7 +203,7 @@ func drawLoadCardBox(gtx layout.Context, th *theme.Theme, cd *loadCardData, alph
 			return label(gtx, th, semibold(th.MonoFont), th.Sp(theme.Small), cpuValCol, cpuStr)
 		}},
 	}
-	if len(d.PerCore) > 0 {
+	if d != nil && len(d.PerCore) > 0 {
 		rightItems = append(rightItems, item{w: func(gtx layout.Context) layout.Dimensions {
 			return label(gtx, th, th.UIFont, th.Sp(theme.Caption), quiet, fmt.Sprintf("of %d threads", len(d.PerCore)))
 		}})
@@ -222,7 +224,7 @@ func drawLoadCardBox(gtx layout.Context, th *theme.Theme, cd *loadCardData, alph
 	y += graphH
 
 	// 3. Per-core load tile grid (adapted from sector: view/cores.go).
-	if len(d.PerCore) > 0 {
+	if d != nil && len(d.PerCore) > 0 {
 		y += gtx.Dp(8)
 		coreHeadH := gtx.Dp(15)
 		cho := op.Offset(image.Pt(padX, y)).Push(gtx.Ops)
@@ -244,67 +246,82 @@ func drawLoadCardBox(gtx layout.Context, th *theme.Theme, cd *loadCardData, alph
 		cgo.Pop()
 	}
 
-	// 4. Memory, swap and disk bars with GB/TB totals.
-	if d.MemTotalBytes > 0 || d.DiskTotalBytes > 0 {
+	// 4. Memory, swap and disk bars (with GB/TB totals when Detail is available).
+	hasMemTotal := d != nil && d.MemTotalBytes > 0
+	hasDiskTotal := d != nil && d.DiskTotalBytes > 0
+	hasMem := hasMemTotal || cd.load.Mem >= 0
+	hasDisk := hasDiskTotal || cd.load.DiskUsed() >= 0
+	if hasMem || hasDisk {
 		rule()
-		if d.MemTotalBytes > 0 {
+		if hasMem {
 			memLvl := cd.load.MemLevel()
 			memCol := loadLevelColor(th, memLvl)
-			memShare := byteShare(d.MemUsedBytes, d.MemTotalBytes)
-			memPct := cd.load.Mem
-			if memPct < 0 {
-				memPct = int(math.Round(memShare * 100))
-			}
-			y += drawLoadMeter(gtx, th, padX, y, innerW, bg, trackCol, "Memory", formatBytePair(d.MemUsedBytes, d.MemTotalBytes), strconv.Itoa(memPct)+"%", memShare, memCol, memLvl != model.LoadNormal, gtx.Dp(4))
-
-			y += gtx.Dp(6)
-			if d.SwapTotalBytes > 0 {
-				swapShare := byteShare(d.SwapUsedBytes, d.SwapTotalBytes)
-				swapPct := int(math.Round(swapShare * 100))
-				swapLvl := model.LoadNormal
-				if swapPct > model.LoadMemWarn {
-					swapLvl = model.LoadCritical
-				} else if swapPct >= model.LoadYellow {
-					swapLvl = model.LoadCaution
+			if hasMemTotal {
+				memShare := byteShare(d.MemUsedBytes, d.MemTotalBytes)
+				memPct := cd.load.Mem
+				if memPct < 0 {
+					memPct = int(math.Round(memShare * 100))
 				}
-				y += drawLoadMeter(gtx, th, padX, y, innerW, bg, trackCol, "Swap", formatBytePair(d.SwapUsedBytes, d.SwapTotalBytes), strconv.Itoa(swapPct)+"%", swapShare, loadLevelColor(th, swapLvl), swapLvl != model.LoadNormal, gtx.Dp(3))
+				y += drawLoadMeter(gtx, th, padX, y, innerW, bg, trackCol, "Memory", formatBytePair(d.MemUsedBytes, d.MemTotalBytes), strconv.Itoa(memPct)+"%", memShare, memCol, memLvl != model.LoadNormal, gtx.Dp(4))
+
+				y += gtx.Dp(6)
+				if d.SwapTotalBytes > 0 {
+					swapShare := byteShare(d.SwapUsedBytes, d.SwapTotalBytes)
+					swapPct := int(math.Round(swapShare * 100))
+					swapLvl := model.LoadNormal
+					if swapPct > model.LoadMemWarn {
+						swapLvl = model.LoadCritical
+					} else if swapPct >= model.LoadYellow {
+						swapLvl = model.LoadCaution
+					}
+					y += drawLoadMeter(gtx, th, padX, y, innerW, bg, trackCol, "Swap", formatBytePair(d.SwapUsedBytes, d.SwapTotalBytes), strconv.Itoa(swapPct)+"%", swapShare, loadLevelColor(th, swapLvl), swapLvl != model.LoadNormal, gtx.Dp(3))
+				} else {
+					sh := gtx.Dp(14)
+					so := op.Offset(image.Pt(padX, y)).Push(gtx.Ops)
+					sg := gtx
+					sg.Constraints = layout.Exact(image.Pt(innerW, sh))
+					hrow(sg, sh, gtx.Dp(6),
+						item{w: func(gtx layout.Context) layout.Dimensions {
+							return label(gtx, th, th.UIFont, th.Sp(theme.Caption), quiet, "Swap")
+						}},
+						item{right: true, w: func(gtx layout.Context) layout.Dimensions {
+							return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), quiet, "off")
+						}},
+					)
+					so.Pop()
+					y += sh
+				}
 			} else {
-				sh := gtx.Dp(14)
-				so := op.Offset(image.Pt(padX, y)).Push(gtx.Ops)
-				sg := gtx
-				sg.Constraints = layout.Exact(image.Pt(innerW, sh))
-				hrow(sg, sh, gtx.Dp(6),
-					item{w: func(gtx layout.Context) layout.Dimensions {
-						return label(gtx, th, th.UIFont, th.Sp(theme.Caption), quiet, "Swap")
-					}},
-					item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-						return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), quiet, "off")
-					}},
-				)
-				so.Pop()
-				y += sh
+				memPct := cd.load.Mem
+				y += drawLoadMeter(gtx, th, padX, y, innerW, bg, trackCol, "Memory", "", strconv.Itoa(memPct)+"%", float64(memPct)/100, memCol, memLvl != model.LoadNormal, gtx.Dp(4))
 			}
 		}
-		if d.DiskTotalBytes > 0 {
-			if d.MemTotalBytes > 0 {
+		if hasDisk {
+			if hasMem {
 				y += gtx.Dp(8)
-			}
-			diskLbl := "Disk"
-			if d.DiskMount != "" && d.DiskMount != "/" {
-				diskLbl = "Disk " + model.ShortPath(d.DiskMount)
 			}
 			diskLvl := cd.load.DiskLevel()
 			diskCol := loadLevelColor(th, diskLvl)
-			diskShare := byteShare(d.DiskUsedBytes, d.DiskTotalBytes)
-			diskPct := cd.load.DiskUsed()
-			if diskPct < 0 {
-				diskPct = int(math.Round(diskShare * 100))
+			if hasDiskTotal {
+				diskLbl := "Disk"
+				if d.DiskMount != "" && d.DiskMount != "/" {
+					diskLbl = "Disk " + model.ShortPath(d.DiskMount)
+				}
+				diskShare := byteShare(d.DiskUsedBytes, d.DiskTotalBytes)
+				diskPct := cd.load.DiskUsed()
+				if diskPct < 0 {
+					diskPct = int(math.Round(diskShare * 100))
+				}
+				y += drawLoadMeter(gtx, th, padX, y, innerW, bg, trackCol, diskLbl, formatBytePair(d.DiskUsedBytes, d.DiskTotalBytes), strconv.Itoa(diskPct)+"%", diskShare, diskCol, diskLvl != model.LoadNormal, gtx.Dp(4))
+			} else {
+				diskPct := cd.load.DiskUsed()
+				y += drawLoadMeter(gtx, th, padX, y, innerW, bg, trackCol, "Disk", "", strconv.Itoa(diskPct)+"%", float64(diskPct)/100, diskCol, diskLvl != model.LoadNormal, gtx.Dp(4))
 			}
-			y += drawLoadMeter(gtx, th, padX, y, innerW, bg, trackCol, diskLbl, formatBytePair(d.DiskUsedBytes, d.DiskTotalBytes), strconv.Itoa(diskPct)+"%", diskShare, diskCol, diskLvl != model.LoadNormal, gtx.Dp(4))
 		}
 	}
 
-	// 5. Top CPU users (adapted from sector: view/procpanel.go).
+	// 5. Top CPU users (adapted from sector: view/procpanel.go), or a quiet
+	// update note when the host runs an older daemon without Detail.
 	if len(cd.users) > 0 {
 		rule()
 		uh := gtx.Dp(15)
@@ -334,6 +351,18 @@ func drawLoadCardBox(gtx layout.Context, th *theme.Theme, cd *loadCardData, alph
 			ro.Pop()
 			y += rowH
 		}
+	} else if !cd.load.HasDetail() {
+		rule()
+		note := "Update pitwall on this machine for per-process detail"
+		if cd.key != "" {
+			note = fmt.Sprintf("Update pitwall on %s for per-process detail", cd.name)
+		}
+		no := op.Offset(image.Pt(padX, y)).Push(gtx.Ops)
+		ng := gtx
+		ng.Constraints = layout.Constraints{Max: image.Pt(innerW, gtx.Dp(40))}
+		nd := wrapLabel(ng, th, th.UIFont, th.Sp(theme.Caption), quiet, note, 2)
+		no.Pop()
+		y += nd.Size.Y
 	}
 
 	body := m.Stop()
@@ -364,8 +393,8 @@ func drawLoadBadge(gtx layout.Context, th *theme.Theme, bg, fg color.NRGBA, txt 
 // Adapted from sector: view/cpu.go and view/lower.go
 
 // drawLoadCardGraph draws the larger 5-minute CPU trace inside the hover card,
-// with horizontal gridlines, a 95% warning rule, right-side percent labels and
-// bottom time labels.
+// with autoscaled horizontal gridlines, a 95% warning rule when inside the
+// scale, right-side percent labels and bottom time labels.
 func drawLoadCardGraph(gtx layout.Context, th *theme.Theme, pts []int, lvl model.LoadLevel, w, h int, bg color.NRGBA) {
 	gutterW := gtx.Dp(30)
 	timeH := gtx.Dp(16)
@@ -373,33 +402,35 @@ func drawLoadCardGraph(gtx layout.Context, th *theme.Theme, pts []int, lvl model
 	ph := max(gtx.Dp(20), h-timeH)
 	padTop := float32(gtx.Dp(6))
 	plotH := float32(ph) - padTop - 1
+	scale := loadTraceScale(pts)
 	yOf := func(v int) float32 {
-		c := float32(max(0, min(100, v))) / 100
-		return padTop + (1-c)*plotH
+		return loadTraceY(v, scale, padTop, plotH)
 	}
 	col := loadLevelColor(th, lvl)
 	gridCol := theme.Mix(bg, th.Fg, 0.06)
 	axisCol := theme.Mix(bg, th.Fg, 0.14)
 
-	// Gridlines at 25%, 50%, 75%, 100% and bottom axis at 0%.
-	for _, pct := range []int{25, 50, 75, 100} {
-		yy := int(math.Round(float64(yOf(pct))))
+	// Four equal gridlines across the active y scale and bottom axis at 0%.
+	for _, frac := range []float32{0.25, 0.5, 0.75, 1} {
+		yy := int(math.Round(float64(padTop + (1-frac)*plotH)))
 		paint.FillShape(gtx.Ops, gridCol, clip.Rect{Min: image.Pt(0, yy), Max: image.Pt(pw, yy+1)}.Op())
 	}
 	paint.FillShape(gtx.Ops, axisCol, clip.Rect{Min: image.Pt(0, ph-1), Max: image.Pt(pw, ph)}.Op())
 
-	// Dashed 95% warning rule.
-	limY := int(math.Round(float64(yOf(model.LoadCPUWarn))))
-	dashCol := theme.Mix(bg, th.Muted, 0.28)
-	if lvl == model.LoadCritical {
-		dashCol = theme.Mix(bg, th.Red, 0.4)
-	}
-	dashOn, dashOff := max(gtx.Dp(3), 2), max(gtx.Dp(3), 2)
-	for dx := 0; dx < pw; dx += dashOn + dashOff {
-		paint.FillShape(gtx.Ops, dashCol, clip.Rect{Min: image.Pt(dx, limY), Max: image.Pt(min(pw, dx+dashOn), limY+1)}.Op())
+	// Dashed 95% warning rule only when inside the active y scale.
+	if model.LoadCPUWarn <= scale {
+		limY := int(math.Round(float64(yOf(model.LoadCPUWarn))))
+		dashCol := theme.Mix(bg, th.Muted, 0.28)
+		if lvl == model.LoadCritical {
+			dashCol = theme.Mix(bg, th.Red, 0.4)
+		}
+		dashOn, dashOff := max(gtx.Dp(3), 2), max(gtx.Dp(3), 2)
+		for dx := 0; dx < pw; dx += dashOn + dashOff {
+			paint.FillShape(gtx.Ops, dashCol, clip.Rect{Min: image.Pt(dx, limY), Max: image.Pt(min(pw, dx+dashOn), limY+1)}.Op())
+		}
 	}
 
-	// Right-side percent gutter labels.
+	// Right-side percent gutter labels reflecting the active y scale.
 	placeRight := func(y int, txt string) {
 		m := op.Record(gtx.Ops)
 		g := gtx
@@ -411,8 +442,8 @@ func drawLoadCardGraph(gtx layout.Context, th *theme.Theme, pts []int, lvl model
 		call.Add(gtx.Ops)
 		o.Pop()
 	}
-	placeRight(int(yOf(100)), "100%")
-	placeRight(int(yOf(50)), "50%")
+	placeRight(int(yOf(scale)), strconv.Itoa(scale)+"%")
+	placeRight(int(yOf(scale/2)), strconv.Itoa(scale/2)+"%")
 	placeRight(ph-1, "0%")
 
 	// Trace area, stroke and endpoint dot.
@@ -420,19 +451,21 @@ func drawLoadCardGraph(gtx layout.Context, th *theme.Theme, pts []int, lvl model
 	if n > 0 {
 		dotR := float32(gtx.Dp(2)) * 1.1
 		maxX := float32(pw) - dotR
-		fpts := make([]f32.Point, n)
+		fillCol := theme.Mix(bg, col, 0.18)
 		if n == 1 {
-			fpts[0] = f32.Pt(maxX, yOf(pts[0]))
-			leadX := max(float32(0), maxX-float32(gtx.Dp(8)))
-			strokeLoadPolyline(gtx, []f32.Point{f32.Pt(leadX, fpts[0].Y), fpts[0]}, float32(gtx.Dp(1))*1.5, col)
-			drawLoadDot(gtx, fpts[0], dotR, col)
+			p := f32.Pt(maxX, yOf(pts[0]))
+			leadX := max(float32(0), maxX-float32(gtx.Dp(16)))
+			lead := []f32.Point{f32.Pt(leadX, p.Y), p}
+			fillLoadArea(gtx, lead, float32(ph-1), fillCol)
+			strokeLoadPolyline(gtx, lead, float32(gtx.Dp(1))*1.5, col)
+			drawLoadDot(gtx, p, dotR, col)
 		} else {
-			span := float32(model.LoadHistoryLen - 1)
-			offset := float32(model.LoadHistoryLen - n)
+			fpts := make([]f32.Point, n)
+			span := float32(n - 1)
 			for i, v := range pts {
-				fpts[i] = f32.Pt((offset+float32(i))*maxX/span, yOf(v))
+				fpts[i] = f32.Pt(float32(i)*maxX/span, yOf(v))
 			}
-			fillLoadArea(gtx, fpts, float32(ph-1), theme.Mix(bg, col, 0.18))
+			fillLoadArea(gtx, fpts, float32(ph-1), fillCol)
 			strokeLoadPolyline(gtx, fpts, float32(gtx.Dp(1))*1.5, col)
 			drawLoadDot(gtx, fpts[n-1], dotR, col)
 		}
@@ -442,14 +475,16 @@ func drawLoadCardGraph(gtx layout.Context, th *theme.Theme, pts []int, lvl model
 	to := op.Offset(image.Pt(0, ph+gtx.Dp(2))).Push(gtx.Ops)
 	tg := gtx
 	tg.Constraints = layout.Exact(image.Pt(pw, timeH-gtx.Dp(2)))
-	hrow(tg, timeH-gtx.Dp(2), 0,
-		item{w: func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, th, th.MonoFont, th.Sp(9), th.TextQuiet, "5m ago")
-		}},
-		item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, th, th.MonoFont, th.Sp(9), th.TextQuiet, "now")
-		}},
-	)
+	var timeItems []item
+	if spanLbl := loadSpanLabel(n); spanLbl != "" {
+		timeItems = append(timeItems, item{w: func(gtx layout.Context) layout.Dimensions {
+			return label(gtx, th, th.MonoFont, th.Sp(9), th.TextQuiet, spanLbl)
+		}})
+	}
+	timeItems = append(timeItems, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
+		return label(gtx, th, th.MonoFont, th.Sp(9), th.TextQuiet, "now")
+	}})
+	hrow(tg, timeH-gtx.Dp(2), 0, timeItems...)
 	to.Pop()
 }
 
@@ -523,23 +558,35 @@ func drawLoadMeter(gtx layout.Context, th *theme.Theme, x, y, w int, bg, trackCo
 	lh := gtx.Dp(15)
 	muted := theme.Mix(bg, th.Muted, 0.92)
 	pctCol := th.TextQuiet
+	if pair == "" {
+		pctCol = th.Fg
+	}
 	if hot {
 		pctCol = th.Readable(barCol, bg)
 	}
 	lo := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 	lg := gtx
 	lg.Constraints = layout.Exact(image.Pt(w, lh))
-	hrow(lg, lh, gtx.Dp(6),
-		item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
+	items := []item{
+		{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
 			return label(gtx, th, medium(th.UIFont), th.Sp(theme.Small), muted, title)
 		}},
-		item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), th.Fg, pair)
-		}},
-		item{w: func(gtx layout.Context) layout.Dimensions {
+	}
+	if pair != "" {
+		items = append(items,
+			item{right: true, w: func(gtx layout.Context) layout.Dimensions {
+				return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), th.Fg, pair)
+			}},
+			item{w: func(gtx layout.Context) layout.Dimensions {
+				return label(gtx, th, medium(th.MonoFont), th.Sp(theme.Caption), pctCol, pctTxt)
+			}},
+		)
+	} else {
+		items = append(items, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
 			return label(gtx, th, medium(th.MonoFont), th.Sp(theme.Caption), pctCol, pctTxt)
-		}},
-	)
+		}})
+	}
+	hrow(lg, lh, gtx.Dp(6), items...)
 	lo.Pop()
 
 	by := y + lh + gtx.Dp(4)

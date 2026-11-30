@@ -557,7 +557,7 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 // snapshot is the sidebar state input can change, to spot that it did.
 func (s *Sidebar) snapshot() [8]string {
 	return [8]string{s.menuWS, s.groupMenu, s.appearance, s.renaming, s.renamingGroup, s.anchor,
-		fmt.Sprint(s.detachedOpen, s.loadMenuOpen, s.moveOpen, s.killArmed), fmt.Sprint(len(s.selected), s.expanded, s.folded)}
+		fmt.Sprint(s.detachedOpen, s.loadMenuOpen, s.loadFocusKey, s.moveOpen, s.killArmed), fmt.Sprint(len(s.selected), s.expanded, s.folded)}
 }
 
 func (s *Sidebar) closeMenus() {
