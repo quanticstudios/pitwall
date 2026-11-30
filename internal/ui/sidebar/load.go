@@ -49,7 +49,6 @@ type loadHistory struct {
 	lastSeq uint64
 	lastCPU int
 	lastAt  time.Time
-	seen    bool
 }
 
 // loadRects holds footer-relative rects collected during loadSection so footer
@@ -71,18 +70,14 @@ func (s *Sidebar) loadMode() string {
 }
 
 // machineLoads returns the connected machines for the Traces strip, this
-// machine first. The strip appears only once at least one machine has reported
-// load data. Offline remote hosts are omitted; connected older daemons
+// machine first. The strip appears only when at least one connected machine
+// has load data. Offline remote hosts are omitted; connected older daemons
 // (< Level 107) with nil Load appear as "update pitwall for load".
 func (s *Sidebar) machineLoads(local *model.MachineLoad) []machineLoad {
 	if len(s.Hosts) >= 2 {
 		anyData := false
 		for _, hi := range s.Hosts {
 			if hi.Up && hi.Load.HasData() {
-				anyData = true
-				break
-			}
-			if h := s.loadHist[hi.Name]; h != nil && h.seen {
 				anyData = true
 				break
 			}
@@ -121,14 +116,6 @@ func (s *Sidebar) recordLoadHistory(loads []machineLoad, now time.Time) {
 	if s.loadHist == nil {
 		s.loadHist = map[string]*loadHistory{}
 	}
-	for _, hi := range s.Hosts {
-		if !hi.Up {
-			if h := s.loadHist[hi.Name]; h != nil {
-				h.ring.Reset()
-				h.lastSeq = 0
-			}
-		}
-	}
 	for _, m := range loads {
 		h := s.loadHist[m.key]
 		if m.load == nil || m.load.CPU < 0 {
@@ -138,7 +125,6 @@ func (s *Sidebar) recordLoadHistory(loads []machineLoad, now time.Time) {
 			h = &loadHistory{lastCPU: -1}
 			s.loadHist[m.key] = h
 		}
-		h.seen = true
 		push := false
 		switch {
 		case h.ring.Len() == 0:
@@ -171,7 +157,7 @@ func (s *Sidebar) seedLoadHistory(key string, cpus []int, seq uint64, at time.Ti
 	if s.loadHist == nil {
 		s.loadHist = map[string]*loadHistory{}
 	}
-	h := &loadHistory{lastSeq: seq, lastCPU: -1, lastAt: at, seen: true}
+	h := &loadHistory{lastSeq: seq, lastCPU: -1, lastAt: at}
 	for _, c := range cpus {
 		h.ring.Push(c)
 		h.lastCPU = c
@@ -410,13 +396,41 @@ func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.
 		s.loadFocusKey = ""
 		return 0, loadRects{}
 	}
+	for _, hi := range s.Hosts {
+		if !hi.Up {
+			if h := s.loadHist[hi.Name]; h != nil {
+				h.ring.Reset()
+				h.lastSeq = 0
+			}
+			delete(s.loadDismissed, hi.Name)
+		}
+	}
 	loads := s.machineLoads(local)
 	if len(loads) == 0 {
 		s.loadShown = nil
 		s.loadLast = nil
+		s.loadMenuOpen = false
+		s.loadHover.dismiss()
+		s.loadFocusKey = ""
 		return 0, loadRects{}
 	}
 	s.recordLoadHistory(loads, gtx.Now)
+
+	anyOverloaded := false
+	for _, m := range loads {
+		if m.load.Alerts() != 0 {
+			anyOverloaded = true
+			break
+		}
+	}
+	if mode == config.MachineLoadWarn && !anyOverloaded {
+		s.loadShown = nil
+		s.loadLast = nil
+		s.loadMenuOpen = false
+		s.loadHover.dismiss()
+		s.loadFocusKey = ""
+		return 0, loadRects{}
+	}
 	if !gtx.Now.IsZero() {
 		var wake time.Time
 		for _, m := range loads {
@@ -434,31 +448,10 @@ func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.
 			gtx.Execute(op.InvalidateCmd{At: wake})
 		}
 	}
-
-	anyOverloaded := false
-	for _, m := range loads {
-		if m.load.Alerts() != 0 {
-			anyOverloaded = true
-			break
-		}
-	}
-	if mode == config.MachineLoadWarn && !anyOverloaded {
-		s.loadShown = nil
-		s.loadLast = nil
-		s.loadMenuOpen = false
-		s.loadHover.dismiss()
-		s.loadFocusKey = ""
-		return 0, loadRects{}
-	}
 	s.loadLast = loads
 
 	if s.loadDismissed == nil {
 		s.loadDismissed = map[string]model.LoadAlert{}
-	}
-	for _, hi := range s.Hosts {
-		if !hi.Up {
-			delete(s.loadDismissed, hi.Name)
-		}
 	}
 	acted := false
 	shown := make([]model.LoadAlert, len(loads))
@@ -839,9 +832,28 @@ func loadSpanLabel(n int) string {
 	return fmt.Sprintf("%dm %ds ago", mins, rem)
 }
 
+// loadSparkPoints maps pts onto a right-aligned 5-minute timeline inside
+// [minX, maxX] and [padY, padY+plotH].
+func loadSparkPoints(pts []int, minX, maxX float32, scale int, padY, plotH float32) []f32.Point {
+	if len(pts) > model.LoadHistoryLen {
+		pts = pts[len(pts)-model.LoadHistoryLen:]
+	}
+	n := len(pts)
+	fpts := make([]f32.Point, n)
+	span := float32(model.LoadHistoryLen - 1)
+	offset := float32(model.LoadHistoryLen - n)
+	plotW := max(float32(0), maxX-minX)
+	for i, v := range pts {
+		x := minX + (offset+float32(i))*plotW/span
+		fpts[i] = f32.Pt(x, loadTraceY(v, scale, padY, plotH))
+	}
+	return fpts
+}
+
 // drawLoadSpark draws the 5-minute CPU trace in a w by h box: a subtle
-// baseline, a dashed 95% warning rule when inside the autoscaled y axis, tinted
-// area fill, crisp stroke and current-value dot.
+// baseline, a dashed 95% warning rule when inside the autoscaled y axis (or a
+// tiny quiet max label at the top left otherwise), tinted area fill, crisp
+// stroke and current-value dot.
 func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.LoadLevel, w, h int, rowBg color.NRGBA) {
 	if w <= 2 || h <= 2 {
 		return
@@ -855,21 +867,34 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 	}
 	botY := padY + plotH
 
-	// Subtle baseline so low-load traces sit anchored across the sparkline width.
-	baseY := min(h-1, int(math.Round(float64(botY))))
-	paint.FillShape(gtx.Ops, theme.Mix(rowBg, th.Muted, 0.16), clip.Rect{Min: image.Pt(0, baseY), Max: image.Pt(w, baseY+1)}.Op())
-
-	// Dashed warning line at LoadCPUWarn (95%) only when inside the y scale.
+	n := len(pts)
+	minX := float32(0)
 	if model.LoadCPUWarn <= scale {
+		// Dashed warning line at LoadCPUWarn (95%) when inside the y scale.
 		limY := int(math.Round(float64(yOf(model.LoadCPUWarn))))
 		dashCol := theme.Mix(rowBg, th.Muted, 0.25)
 		dashOn, dashOff := max(gtx.Dp(2), 2), max(gtx.Dp(2), 2)
 		for dx := 0; dx < w; dx += dashOn + dashOff {
 			paint.FillShape(gtx.Ops, dashCol, clip.Rect{Min: image.Pt(dx, limY), Max: image.Pt(min(w, dx+dashOn), limY+1)}.Op())
 		}
+	} else if n > 0 {
+		// Tiny quiet ceiling label at the top left when autoscale hides the 95% rule.
+		m := op.Record(gtx.Ops)
+		lg := gtx
+		lg.Constraints = layout.Constraints{Max: image.Pt(w, h)}
+		d := label(lg, th, th.MonoFont, th.Sp(8), th.TextQuiet, strconv.Itoa(scale)+"%")
+		call := m.Stop()
+		gap := gtx.Dp(2)
+		if d.Size.X+gap+gtx.Dp(16) <= w {
+			call.Add(gtx.Ops)
+			minX = float32(d.Size.X + gap)
+		}
 	}
 
-	n := len(pts)
+	// Subtle baseline so low-load traces sit anchored across the plot width.
+	baseY := min(h-1, int(math.Round(float64(botY))))
+	paint.FillShape(gtx.Ops, theme.Mix(rowBg, th.Muted, 0.16), clip.Rect{Min: image.Pt(int(minX), baseY), Max: image.Pt(w, baseY+1)}.Op())
+
 	if n == 0 {
 		return
 	}
@@ -879,23 +904,19 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 	if n == 1 {
 		p := f32.Pt(maxX, yOf(pts[0]))
 		// Short flat lead-in so a single reading still reads as a trace.
-		leadX := max(float32(0), maxX-float32(gtx.Dp(10)))
+		leadX := max(minX, maxX-float32(gtx.Dp(5)))
 		lead := []f32.Point{f32.Pt(leadX, p.Y), p}
 		fillLoadArea(gtx, lead, botY, fillCol)
 		strokeLoadPolyline(gtx, lead, float32(gtx.Dp(1))*1.25, col)
 		drawLoadDot(gtx, p, dotR, col)
 		return
 	}
-	fpts := make([]f32.Point, n)
-	span := float32(n - 1)
-	for i, v := range pts {
-		fpts[i] = f32.Pt(float32(i)*maxX/span, yOf(v))
-	}
+	fpts := loadSparkPoints(pts, minX, maxX, scale, padY, plotH)
 	// Tinted area fill under the trace, flattened against rowBg so Gio's linear
 	// alpha blending does not overshoot.
 	fillLoadArea(gtx, fpts, botY, fillCol)
 	strokeLoadPolyline(gtx, fpts, float32(gtx.Dp(1))*1.25, col)
-	drawLoadDot(gtx, fpts[n-1], dotR, col)
+	drawLoadDot(gtx, fpts[len(fpts)-1], dotR, col)
 }
 
 func fillLoadArea(gtx layout.Context, pts []f32.Point, baseY float32, c color.NRGBA) {

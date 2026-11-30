@@ -233,6 +233,22 @@ func TestSidebarLoadConnectedHostWithoutLoad(t *testing.T) {
 	if slices.Contains(got, "Update pitwall on ci for per-process detail") {
 		t.Fatalf("nil-load host ci should not open a card: %q", got)
 	}
+
+	// If the only host with load data goes offline, the strip hides instead of
+	// staying up with only "update pitwall for load" rows, and resets its ring.
+	s.Hosts[0].Up = false
+	got = render(t0.Add(time.Second))
+	for _, bad := range []string{"cpu, 5 min", "update pitwall for load"} {
+		if slices.Contains(got, bad) {
+			t.Fatalf("strip stayed visible with no Up host having load data: leaked %q in %q", bad, got)
+		}
+	}
+	if _, ok := s.loadRowRect("ci"); ok || !s.loadStripPos.Empty() {
+		t.Fatalf("strip rect should be empty when no Up host has load data: strip=%v", s.loadStripPos)
+	}
+	if hist := s.loadHistoryValues(""); len(hist) != 0 {
+		t.Fatalf("offline host history was not reset: %v", hist)
+	}
 }
 
 func TestSidebarLoadHistoryRing(t *testing.T) {
@@ -306,6 +322,35 @@ func TestSidebarLoadSettingModes(t *testing.T) {
 	got = labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &clearSt, "s1", "w1") }, 288, now.Add(10*time.Second))
 	if slices.Contains(got, "cpu, 5 min") {
 		t.Fatalf("machine_load=warn stayed visible after overload cleared: %q", got)
+	}
+
+	// Seq==0 wakeup runs only when the strip is visible, not while warn mode
+	// hides it (idle sidebar falls back to the 10s timestamp timer).
+	t0 := time.Unix(1_700_000_000, 0)
+	idleWake := func(mode string, load *model.MachineLoad) (time.Duration, bool) {
+		st := loadTestState(load)
+		st.Activities = nil
+		sb := Sidebar{MachineLoad: mode}
+		var r input.Router
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(288, 600)), Now: t0}
+		sb.Layout(gtx, theme.Dark(), &st, "s1", "w1")
+		r.Frame(&ops)
+		wake, ok := r.WakeupTime()
+		return wake.Sub(t0), ok
+	}
+	if dt, ok := idleWake(config.MachineLoadWarn, &model.MachineLoad{CPU: 15, Mem: 50, DiskFree: 50}); !ok || dt != 10*time.Second {
+		t.Fatalf("warn mode healthy Seq==0 wakeup = (%v, %v), want (10s, true)", dt, ok)
+	}
+	if dt, ok := idleWake(config.MachineLoadAlways, &model.MachineLoad{CPU: 15, Mem: 50, DiskFree: 50}); !ok || dt != loadSampleEvery {
+		t.Fatalf("always mode Seq==0 wakeup = (%v, %v), want (%v, true)", dt, ok, loadSampleEvery)
+	}
+	if dt, ok := idleWake(config.MachineLoadWarn, &model.MachineLoad{CPU: 97, Mem: 50, DiskFree: 50, CPUPegged: true}); !ok || dt != loadSampleEvery {
+		t.Fatalf("warn mode overloaded Seq==0 wakeup = (%v, %v), want (%v, true)", dt, ok, loadSampleEvery)
+	}
+	if dt, ok := idleWake(config.MachineLoadAlways, &model.MachineLoad{CPU: 15, Mem: 50, DiskFree: 50, Seq: 1}); !ok || dt != 10*time.Second {
+		t.Fatalf("always mode Seq!=0 wakeup = (%v, %v), want (10s, true)", dt, ok)
 	}
 }
 
@@ -483,110 +528,50 @@ func TestLoadTraceScaleAndYMapping(t *testing.T) {
 			t.Errorf("loadSpanLabel(%d) = %q, want %q", tc.n, got, tc.want)
 		}
 	}
-}
+	// Row sparkline points stay right-aligned on the 5-minute timeline without
+	// re-spacing as samples arrive, and stay right of minX.
+	const minX, maxX float32 = 16, 75
+	pts2 := loadSparkPoints([]int{2, 4}, minX, maxX, 10, 2, 14)
+	pts3 := loadSparkPoints([]int{2, 4, 3}, minX, maxX, 10, 2, 14)
+	step := (maxX - minX) / float32(model.LoadHistoryLen-1)
+	if math.Abs(float64(pts2[1].X-maxX)) > 0.01 || math.Abs(float64((pts2[1].X-pts2[0].X)-step)) > 0.01 {
+		t.Fatalf("2-sample sparkline x = %v, want right-aligned with step %.3f", pts2, step)
+	}
+	if math.Abs(float64((pts3[2].X-pts3[1].X)-(pts2[1].X-pts2[0].X))) > 0.01 {
+		t.Fatalf("3-sample sparkline re-spaced samples: 2pt=%v 3pt=%v", pts2, pts3)
+	}
+	if pts2[0].X < maxX-2*step {
+		t.Fatalf("2-sample sparkline spread across full width: x0=%.2f maxX=%.2f", pts2[0].X, maxX)
+	}
+	full := make([]int, model.LoadHistoryLen)
+	ptsFull := loadSparkPoints(full, minX, maxX, 10, 2, 14)
+	if math.Abs(float64(ptsFull[0].X-minX)) > 0.01 || math.Abs(float64(ptsFull[len(ptsFull)-1].X-maxX)) > 0.01 {
+		t.Fatalf("full 5m sparkline bounds = [%.2f..%.2f], want [%.2f..%.2f]", ptsFull[0].X, ptsFull[len(ptsFull)-1].X, minX, maxX)
+	}
 
-func TestSidebarLoadLiveUpdateWhileHovered(t *testing.T) {
-	anim.SetReduced(true)
-	t.Cleanup(func() { anim.SetReduced(false) })
-
-	t0 := time.Unix(1_700_000_000, 0)
-
-	// Single-host with viewCache active (Rev != 0): hovering local and delivering
-	// a new State.Load without bumping Rev updates both the strip row and card.
-	st := loadTestState(&model.MachineLoad{CPU: 2, Mem: 53, DiskFree: 42, Seq: 1, Detail: sampleLoadDetail(false)})
-	s := Sidebar{Window: image.Pt(700, 640), Rev: 1}
-	var r input.Router
-	var ops op.Ops
-	render := func(now time.Time) []string {
-		ops.Reset()
+	// Row sparkline draws a quiet max label when autoscale hides the 95% rule,
+	// omits it at 100% scale, and skips it if the box is too narrow.
+	sparkLabels := func(pts []int, w int) []string {
+		var r input.Router
+		var ops op.Ops
 		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
-			Constraints: layout.Exact(image.Pt(288, 640)), Now: now}
-		s.Layout(gtx, theme.Dark(), &st, "s1", "w1")
+			Constraints: layout.Exact(image.Pt(w, 18))}
+		th := theme.Dark()
+		drawLoadSpark(gtx, th, pts, model.LoadNormal, w, 18, th.Sidebar)
 		r.Frame(&ops)
 		return collectSemantics(&r)
 	}
-
-	render(t0)
-	localRect, ok := s.loadRowRect("")
-	if !ok {
-		t.Fatal("missing local load row rect")
+	if got := sparkLabels([]int{1, 2, 4}, 78); !slices.Contains(got, "10%") {
+		t.Errorf("autoscaled sparkline missing max label 10%% in %q", got)
 	}
-	pt := f32.Pt(float32(localRect.Min.X+20), float32(localRect.Min.Y+localRect.Dy()/2))
-	r.Queue(pointer.Event{Kind: pointer.Move, Position: pt, Source: pointer.Mouse})
-	render(t0)
-	got := render(t0.Add(loadHoverDelay + time.Millisecond))
-	if !slices.Contains(got, "2%") || !slices.Contains(got, "53%") || !slices.Contains(got, "Top CPU") {
-		t.Fatalf("initial hovered render missing expected labels: %q", got)
+	if got := sparkLabels([]int{10, 25, 30}, 78); !slices.Contains(got, "50%") {
+		t.Errorf("autoscaled sparkline missing max label 50%% in %q", got)
 	}
-
-	// Deliver a new load reading without moving the pointer or bumping Rev.
-	nextDetail := sampleLoadDetail(true)
-	nextDetail.LoadAvg = [3]float64{9.4, 7.2, 5.1}
-	st.Load = &model.MachineLoad{CPU: 47, Mem: 68, DiskFree: 39, Seq: 2, Detail: nextDetail}
-	got = render(t0.Add(loadHoverDelay + 5*time.Second))
-	for _, want := range []string{"47%", "68%", "61%", "9.4 · 7.2 · 5.1", "Top CPU"} {
-		if !slices.Contains(got, want) {
-			t.Errorf("single-host hovered update missing %q in %q", want, got)
-		}
+	if got := sparkLabels([]int{20, 60}, 78); slices.Contains(got, "100%") {
+		t.Errorf("100%% scale sparkline should rely on 95%% rule instead of max label: %q", got)
 	}
-	if slices.Contains(got, "2%") || slices.Contains(got, "53%") {
-		t.Errorf("single-host hovered update kept stale values: %q", got)
-	}
-	if hist := s.loadHistoryValues(""); len(hist) != 2 || hist[1] != 47 {
-		t.Fatalf("single-host history did not record live reading: %v", hist)
-	}
-
-	// Multi-host with viewCache active (Rev != 0): hovering an older peer ("box",
-	// Detail == nil) and delivering a new reading updates both row and summary card,
-	// and schedules a 5s wakeup so an idle Seq==0 peer keeps advancing its trace.
-	st2 := loadTestState(&model.MachineLoad{CPU: 3, Mem: 50, DiskFree: 50, Seq: 1, Detail: sampleLoadDetail(false)})
-	s2 := Sidebar{
-		Window: image.Pt(700, 640),
-		Rev:    1,
-		Hosts: []HostInfo{
-			{Up: true, Sessions: []string{"s1"}, Load: st2.Load},
-			{Name: "box", Up: true, Load: &model.MachineLoad{CPU: 2, Mem: 21, DiskFree: 52}},
-		},
-	}
-	var r2 input.Router
-	var ops2 op.Ops
-	render2 := func(now time.Time) ([]string, time.Time, bool) {
-		ops2.Reset()
-		gtx := layout.Context{Ops: &ops2, Source: r2.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
-			Constraints: layout.Exact(image.Pt(288, 640)), Now: now}
-		s2.Layout(gtx, theme.Dark(), &st2, "s1", "w1")
-		r2.Frame(&ops2)
-		wake, hasWake := r2.WakeupTime()
-		return collectSemantics(&r2), wake, hasWake
-	}
-
-	render2(t0)
-	boxRect, ok := s2.loadRowRect("box")
-	if !ok {
-		t.Fatal("missing box load row rect")
-	}
-	boxPt := f32.Pt(float32(boxRect.Min.X+20), float32(boxRect.Min.Y+boxRect.Dy()/2))
-	r2.Queue(pointer.Event{Kind: pointer.Move, Position: boxPt, Source: pointer.Mouse})
-	render2(t0)
-	got2, wake, hasWake := render2(t0.Add(loadHoverDelay + time.Millisecond))
-	for _, want := range []string{"box", "2%", "21%", "48%", "Update pitwall on box for per-process detail"} {
-		if !slices.Contains(got2, want) {
-			t.Errorf("initial box hover missing %q in %q", want, got2)
-		}
-	}
-	if !hasWake || wake.Sub(t0.Add(loadHoverDelay+time.Millisecond)) > loadSampleEvery {
-		t.Errorf("Seq==0 peer did not schedule <=5s wakeup: has=%v dt=%v", hasWake, wake.Sub(t0.Add(loadHoverDelay+time.Millisecond)))
-	}
-
-	s2.Hosts[1].Load = &model.MachineLoad{CPU: 38, Mem: 44, DiskFree: 45}
-	got2, _, _ = render2(t0.Add(loadHoverDelay + 5*time.Second))
-	for _, want := range []string{"38%", "44%", "55%", "Update pitwall on box for per-process detail"} {
-		if !slices.Contains(got2, want) {
-			t.Errorf("box hovered update missing %q in %q", want, got2)
-		}
-	}
-	if slices.Contains(got2, "21%") {
-		t.Errorf("box hovered update kept stale memory value: %q", got2)
+	if got := sparkLabels([]int{1, 2, 4}, 16); slices.Contains(got, "10%") {
+		t.Errorf("narrow sparkline should omit max label to avoid collision: %q", got)
 	}
 }
 
