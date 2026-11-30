@@ -19,7 +19,7 @@ import (
 
 func TestChangesDevURL(t *testing.T) {
 	var p Panel
-	p.SetView(ViewChanges, -1)
+	p.SetView(ViewChanges)
 	var ops op.Ops
 	gtx := layout.Context{Ops: &ops, Now: time.Now(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800))}
 	in := Input{Pane: &model.Pane{}, Git: true, Base: "main", Ports: model.PortBlock{First: 3010, Last: 3019}, DevURL: "http://fix.web-app.localhost:7778"}
@@ -42,34 +42,49 @@ func views(in *Input) string {
 	return strings.Join(out, " ")
 }
 
-// TestTabs: Subagents and Plan show when the feed has them and always
-// for Claude; pi and Codex without them get neither; a shell gets Flow and
-// Changes only.
+// TestTabs: Flow, Plan and Subagents are gone as top-level tabs; Timeline lives
+// behind the overflow menu; Crew is first whenever the tab has child workers or
+// subagents; Changes stays second (or sole tab without workers).
 func TestTabs(t *testing.T) {
 	now := time.Now()
-	full := &flow.Feed{
-		Plan:      []flow.Step{{State: flow.StepDone}, {State: flow.StepActive}, {}},
+	subs := &flow.Feed{
+		Plan:      []flow.Step{{State: flow.StepDone}, {State: flow.StepDone}, {State: flow.StepDone}, {State: flow.StepActive}, {}},
 		Subagents: []flow.Subagent{{ID: "a", Start: now}, {ID: "b", Start: now, End: now}},
+	}
+	workers := []Worker{
+		{Worker: model.Worker{ID: "w1", Name: "worker-1", Group: model.WorkMoving, Chip: "working"}, State: model.LaneWorking},
+		{Worker: model.Worker{ID: "w2", Name: "worker-2", Group: model.WorkDone, Chip: "merged"}, State: model.LaneMerged},
 	}
 	for _, c := range []struct {
 		name string
 		in   Input
 		want string
 	}{
-		{"shell", Input{Pane: &model.Pane{}, Git: true, Files: make([]gitstat.FileStat, 2)}, "flow: changes:2"},
-		{"claude, no transcript", Input{Pane: &model.Pane{Provider: model.ProviderClaude}}, "flow: subagents: plan: changes: timeline:"},
-		{"claude", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: full}, "flow: subagents:2 plan:1/3 changes: timeline:3"},
-		{"codex, empty", Input{Pane: &model.Pane{Provider: model.ProviderCodex}, Feed: &flow.Feed{}}, "flow: changes: timeline:"},
-		{"codex, plan", Input{Pane: &model.Pane{Provider: model.ProviderCodex}, Feed: &flow.Feed{Plan: []flow.Step{}}}, "flow: plan: changes: timeline:"},
-		{"pi", Input{Activity: &model.Activity{Provider: model.ProviderPi}, Feed: &flow.Feed{}}, "flow: changes: timeline:"},
+		{"shell without workers", Input{Pane: &model.Pane{}, Git: true, Files: make([]gitstat.FileStat, 2)}, "changes:2"},
+		{"claude without workers or subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}}, "changes:"},
+		{"claude with plan only", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: &flow.Feed{Plan: subs.Plan}}, "changes:"},
+		{"claude with subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: subs, Git: true, Files: make([]gitstat.FileStat, 1)}, "crew:2 changes:1"},
+		{"tab with child workers", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers, Git: true, Files: make([]gitstat.FileStat, 1)}, "crew:2 changes:1"},
+		{"tab with child workers and subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers, Feed: subs, Git: true, Files: make([]gitstat.FileStat, 3)}, "crew:4 changes:3"},
+		{"codex empty", Input{Pane: &model.Pane{Provider: model.ProviderCodex}, Feed: &flow.Feed{}}, "changes:"},
+		{"pi", Input{Activity: &model.Activity{Provider: model.ProviderPi}, Feed: &flow.Feed{}}, "changes:"},
 	} {
 		if got := views(&c.in); got != c.want {
 			t.Errorf("%s: tabs %q, want %q", c.name, got, c.want)
 		}
 	}
-	in := Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: full}
-	if !tabsFor(&in)[1].live {
-		t.Error("Subagents has no live dot while one runs")
+	in := Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: subs}
+	if !tabsFor(&in)[0].live {
+		t.Error("Crew has no live dot while a subagent runs")
+	}
+	summary, active := planHeaderText(subs.Plan)
+	if summary != "Plan 3 of 5" || active != "" {
+		t.Fatalf("planHeaderText = (%q, %q), want (\"Plan 3 of 5\", \"\")", summary, active)
+	}
+	subs.Plan[3].Text = "Wire lanes"
+	summary, active = planHeaderText(subs.Plan)
+	if summary != "Plan 3 of 5" || active != "Wire lanes" {
+		t.Fatalf("planHeaderText = (%q, %q), want (\"Plan 3 of 5\", \"Wire lanes\")", summary, active)
 	}
 }
 
@@ -117,32 +132,36 @@ func TestTimeline(t *testing.T) {
 	}
 }
 
-// TestGraph: a working turn with a running subagent and a pending
-// approval draws Prompt, Agent, Subagents, the gate and a pending
-// Outcome; a finished one draws a completed Outcome.
-func TestGraph(t *testing.T) {
+// TestOverflowTimeline opens Timeline from the header's overflow menu.
+func TestOverflowTimeline(t *testing.T) {
+	th := theme.Dark()
 	now := time.Now()
 	in := Input{
-		Now:      now,
-		Pane:     &model.Pane{Provider: model.ProviderClaude},
-		Activity: &model.Activity{State: model.StatePendingApproval, Detail: "go test"},
-		Feed: &flow.Feed{
-			Turns:     []flow.Turn{{Prompt: "p", Start: now.Add(-time.Minute), Subagents: []int{0}}},
-			Subagents: []flow.Subagent{{Name: "s", Start: now.Add(-time.Second)}},
-		},
+		Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude},
+		Feed: &flow.Feed{Turns: []flow.Turn{{Prompt: "go", Start: now.Add(-time.Minute)}}},
+		Git:  true,
+		Now:  now,
 	}
-	var got []string
-	for _, n := range graphFor(&in) {
-		got = append(got, n.kind+"/"+n.edge)
+	var p Panel
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}
+		p.Layout(gtx, th, in)
 	}
-	if want := []string{"Prompt/", "Agent/prompt", "Subagents/spawn", "Approval/return", "Outcome/then"}; !slices.Equal(got, want) {
-		t.Fatalf("nodes %v, want %v", got, want)
+	frame()
+	if p.view != ViewChanges {
+		t.Fatalf("initial view = %q, want changes", p.view)
 	}
-	in.Activity = &model.Activity{State: model.StateCompleted}
-	in.Feed.Subagents[0].End = now
-	g := graphFor(&in)
-	if o := g[len(g)-1]; o.state != nodeCompleted || o.title != "Done" || g[2].state != nodeCompleted {
-		t.Fatalf("finished turn: outcome %+v, subagents %+v", o, g[2])
+	p.moreBtn.Click()
+	frame()
+	if !p.menuOpen {
+		t.Fatal("overflow menu did not open")
+	}
+	p.timelineBtn.Click()
+	frame()
+	if p.view != ViewTimeline || p.menuOpen {
+		t.Fatalf("after clicking Timeline: view = %q, menuOpen = %v", p.view, p.menuOpen)
 	}
 }
 
@@ -154,11 +173,37 @@ func TestLayoutViews(t *testing.T) {
 	full := Input{
 		Pane:     &model.Pane{ID: "p", Provider: model.ProviderClaude, Transcript: "/t"},
 		Activity: &model.Activity{State: model.StateWorking},
+		Workers: []Worker{
+			{
+				Worker:   model.Worker{ID: "w1", Name: "eng-3473-top-memory", Group: model.WorkNeedsYou, Chip: "1 for you", Since: now.Add(-4 * time.Minute)},
+				PaneID:   "p1",
+				State:    model.LaneNeedsYou,
+				Activity: &model.Activity{PaneID: "p1", State: model.StateAwaitingInput, Detail: "Under Top CPU or replace swap?", UpdatedAt: now.Add(-4 * time.Minute)},
+				History:  []model.WorkerEvent{{State: model.LaneWorking, At: now.Add(-20 * time.Minute)}, {State: model.LaneNeedsYou, At: now.Add(-4 * time.Minute)}},
+				Screen:   []ScreenLine{{Text: "  1. Under Top CPU   2. Replace swap", Tone: ToneYellow}},
+			},
+			{
+				Worker:  model.Worker{ID: "w2", Name: "eng-3474-freeze-log", Group: model.WorkMoving, Chip: "working", Since: now.Add(-18 * time.Minute)},
+				PaneID:  "p2",
+				State:   model.LaneCI,
+				PR:      &model.PR{Number: 617, State: model.PROpen, Checks: []model.Check{{State: model.CheckPass}, {State: model.CheckPending}}},
+				Queued:  1,
+				History: []model.WorkerEvent{{State: model.LaneWorking, At: now.Add(-18 * time.Minute)}, {State: model.LaneCI, At: now.Add(-5 * time.Minute)}},
+				Screen:  []ScreenLine{{Text: "go test ./...", Tone: TonePlain}},
+			},
+			{
+				Worker:  model.Worker{ID: "w3", Name: "eng-3472-pairing", Group: model.WorkDone, Chip: "merged", Since: now.Add(-41 * time.Minute)},
+				PaneID:  "p3",
+				State:   model.LaneMerged,
+				PR:      &model.PR{Number: 615, State: model.PRMerged, Checks: []model.Check{{State: model.CheckPass}}},
+				History: []model.WorkerEvent{{State: model.LaneWorking, At: now.Add(-90 * time.Minute)}, {State: model.LanePROpen, At: now.Add(-60 * time.Minute)}, {State: model.LaneMerged, At: now.Add(-41 * time.Minute)}},
+			},
+		},
 		Feed: &flow.Feed{
 			Turns: []flow.Turn{{Prompt: "old", Start: now.Add(-time.Hour), End: now.Add(-50 * time.Minute)},
 				{Prompt: "new", Start: now.Add(-time.Minute), Subagents: []int{0}, Calls: []flow.Call{{Time: now, Tool: "Bash", Arg: "make", Running: true}}}},
 			Plan:      []flow.Step{{Text: "a", State: flow.StepDone}, {Text: "b", State: flow.StepActive}, {Text: "c"}},
-			Subagents: []flow.Subagent{{ID: "s", Name: "s", Prompt: strings.Repeat("long prompt ", 200), Start: now, Calls: []flow.Call{{Time: now, Tool: "Read", Arg: "x", Running: true}}}},
+			Subagents: []flow.Subagent{{ID: "s", Name: "recon", Type: "Explore", Prompt: strings.Repeat("long prompt ", 20), Start: now.Add(-2 * time.Minute), Calls: []flow.Call{{Time: now, Tool: "Read", Arg: "x", Running: true}}}},
 		},
 		Git: true, Base: "main", Files: []gitstat.FileStat{{Path: "a/b.go", Add: 1, Status: 'M'}, {Path: "new.txt", Add: 3, Status: '?'}},
 		Now: now,
@@ -170,25 +215,23 @@ func TestLayoutViews(t *testing.T) {
 		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(w, 800)), Now: now}
 		p.Layout(gtx, th, in)
 	}
-	for _, v := range []View{ViewFlow, ViewSubagents, ViewPlan, ViewChanges, ViewTimeline} {
-		for _, detail := range []int{-1, 0} {
-			var p Panel
-			p.SetView(v, detail)
-			frame(&p, full, 432)
-			frame(&p, full, 320)
-			if p.view != v {
-				t.Fatalf("view %s fell back to %s", v, p.view)
-			}
-			if !p.live && v != ViewChanges {
-				t.Errorf("view %s (detail %d) with a running call is not live", v, detail)
-			}
-			for _, in := range empty {
-				frame(&p, in, 432)
-			}
+	for _, v := range []View{ViewCrew, ViewChanges, ViewTimeline} {
+		var p Panel
+		p.SetView(v)
+		frame(&p, full, 432)
+		frame(&p, full, 320)
+		if p.view != v {
+			t.Fatalf("view %s fell back to %s", v, p.view)
+		}
+		if v == ViewCrew && !p.live {
+			t.Error("Crew with a running worker is not live")
+		}
+		for _, in := range empty {
+			frame(&p, in, 432)
 		}
 	}
 	var p Panel
-	p.SetView(ViewChanges, -1)
+	p.SetView(ViewChanges)
 	frame(&p, Input{Pane: &model.Pane{}, Git: true}, 432)
 	if p.live || p.tick {
 		t.Error("a still panel asks for frames")

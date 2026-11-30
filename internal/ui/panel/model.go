@@ -2,7 +2,6 @@ package panel
 
 import (
 	"fmt"
-	"hash/fnv"
 	"path"
 	"slices"
 	"strings"
@@ -11,14 +10,58 @@ import (
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
-	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
+
+// ScreenTone tints one line of a worker's screen peek.
+type ScreenTone uint8
+
+const (
+	TonePlain ScreenTone = iota
+	ToneMuted
+	ToneBlue
+	ToneGreen
+	ToneYellow
+	ToneRed
+)
+
+// ScreenLine is one line from a worker pane's live terminal screen.
+type ScreenLine struct {
+	Text string
+	Tone ScreenTone
+}
+
+// FormButton is one button on a button-only waiting pitwall form.
+type FormButton struct {
+	ID     string
+	Label  string
+	Cancel bool
+}
+
+// Worker is one child worker tab shown as a lane in the Crew tab. It embeds
+// model.Worker (ID, Name, Group, Chip, Since, Host) from State.WorkRail and
+// adds the lane history, PR, queue and screen peek needed by Crew.
+type Worker struct {
+	model.Worker
+	PaneID      string
+	ChatID      string // non-empty when the worker runs a managed chat (no PTY pane)
+	State       model.LaneState
+	Activity    *model.Activity
+	PR          *model.PR
+	Queued      int
+	History     []model.WorkerEvent
+	Screen      []ScreenLine // last 6 lines, filled for opened lanes and needs-you lanes
+	StartedAt   time.Time
+	FormID      string       // waiting pitwall form ID, "" when none
+	FormTitle   string       // waiting pitwall form title
+	FormButtons []FormButton // direct buttons when the form has no input/choice fields
+}
 
 // Input is everything one frame of the panel shows, for the focused pane.
 type Input struct {
 	Pane     *model.Pane     // the focused pane, nil when there is none
 	Activity *model.Activity // the pane's activity, nil when idle
 	Feed     *flow.Feed      // nil until the agent's session file has been read
+	Workers  []Worker        // child worker tabs of the focused tab, in creation order
 	Branch   model.BranchStats
 	// Base and Files are gitstat.Files for the pane's live directory; Git
 	// is false until a call succeeded there.
@@ -33,21 +76,24 @@ type Input struct {
 	Now       time.Time
 	// ShowCost shows what the agent's tokens cost at list prices.
 	ShowCost bool
+	// CanAnswer and CanPress report whether the connected daemon supports
+	// proto.Answer and proto.Press; when false, those buttons stay disabled.
+	CanAnswer bool
+	CanPress  bool
 	// WaitGit and WaitFeed are set while git, or the session file, has
 	// been asked and not answered yet: the views show a loading line
 	// instead of their empty state.
 	WaitGit, WaitFeed bool
 }
 
-// View is one of the panel's tabs.
+// View is one of the panel's views. Crew and Changes are top-level tabs;
+// Timeline opens from the header's overflow menu.
 type View string
 
 const (
-	ViewFlow      View = "flow"
-	ViewSubagents View = "subagents"
-	ViewPlan      View = "plan"
-	ViewChanges   View = "changes"
-	ViewTimeline  View = "timeline"
+	ViewCrew     View = "crew"
+	ViewChanges  View = "changes"
+	ViewTimeline View = "timeline"
 )
 
 // agent is the pane's coding agent, "" for a shell or no pane.
@@ -67,12 +113,9 @@ func (in *Input) agent() model.Provider {
 	return ""
 }
 
-// turn is the feed's current or latest turn, nil without one.
-func (in *Input) turn() *flow.Turn {
-	if in.Feed == nil || len(in.Feed.Turns) == 0 {
-		return nil
-	}
-	return &in.Feed.Turns[len(in.Feed.Turns)-1]
+// hasCrew reports whether the focused tab has child workers or agent subagents.
+func (in *Input) hasCrew() bool {
+	return len(in.Workers) > 0 || (in.Feed != nil && len(in.Feed.Subagents) > 0)
 }
 
 type tab struct {
@@ -82,31 +125,20 @@ type tab struct {
 	live  bool // a pulsing dot before the count
 }
 
-// tabsFor lists the tabs in order. Subagents and Plan show when the feed
-// has them, and always for Claude, which can make both; Timeline needs an
-// agent. Flow and Changes always show.
+// tabsFor lists the top-level tabs in order: Crew first whenever the tab has
+// child workers or subagents, followed by Changes. Timeline sits in the
+// header's overflow menu instead of the tab bar.
 func tabsFor(in *Input) []tab {
-	ag := in.agent()
-	out := []tab{{view: ViewFlow, label: "Flow"}}
+	var out []tab
 	var subs []flow.Subagent
-	var plan []flow.Step
 	if in.Feed != nil {
-		subs, plan = in.Feed.Subagents, in.Feed.Plan
+		subs = in.Feed.Subagents
 	}
-	if ag == model.ProviderClaude || len(subs) > 0 {
-		t := tab{view: ViewSubagents, label: "Subagents"}
-		if len(subs) > 0 {
-			t.count = fmt.Sprint(len(subs))
-		}
-		t.live = slices.ContainsFunc(subs, flow.Subagent.Running)
-		out = append(out, t)
-	}
-	if ag == model.ProviderClaude || plan != nil {
-		t := tab{view: ViewPlan, label: "Plan"}
-		if len(plan) > 0 {
-			done, n := planCounts(plan)
-			t.count = fmt.Sprintf("%d/%d", done, n)
-		}
+	if n := len(in.Workers) + len(subs); n > 0 {
+		t := tab{view: ViewCrew, label: "Crew", count: fmt.Sprint(n)}
+		t.live = slices.ContainsFunc(in.Workers, func(w Worker) bool {
+			return w.State == model.LaneWorking || w.State == model.LaneCI || w.State == model.LaneNeedsYou
+		}) || slices.ContainsFunc(subs, flow.Subagent.Running)
 		out = append(out, t)
 	}
 	ch := tab{view: ViewChanges, label: "Changes"}
@@ -114,13 +146,6 @@ func tabsFor(in *Input) []tab {
 		ch.count = fmt.Sprint(len(in.Files))
 	}
 	out = append(out, ch)
-	if ag != "" {
-		t := tab{view: ViewTimeline, label: "Timeline"}
-		if n := len(timeline(in)); n > 0 {
-			t.count = fmt.Sprint(n)
-		}
-		out = append(out, t)
-	}
 	return out
 }
 
@@ -132,6 +157,22 @@ func planCounts(plan []flow.Step) (done, total int) {
 		}
 	}
 	return done, len(plan)
+}
+
+// planHeaderText formats the panel header's compact plan line ("Plan 3 of 5"),
+// returning "" when there is no plan.
+func planHeaderText(plan []flow.Step) (summary, active string) {
+	if len(plan) == 0 {
+		return "", ""
+	}
+	done, total := planCounts(plan)
+	for _, s := range plan {
+		if s.State == flow.StepActive {
+			active = s.Text
+			break
+		}
+	}
+	return fmt.Sprintf("Plan %d of %d", done, total), active
 }
 
 // event is one line of the timeline.
@@ -219,259 +260,6 @@ func short(arg string) string {
 	return arg
 }
 
-// banner is the "What is happening" box at the top of Flow.
-type banner struct {
-	kind    string // "" working, "wait", "error" or "done"
-	eyebrow string
-	what    string
-	why     string
-}
-
-func bannerFor(in *Input) banner {
-	name := sidebar.AgentName(in.agent())
-	a, t := in.Activity, in.turn()
-	if a == nil {
-		if t != nil && !t.End.IsZero() {
-			return banner{kind: "done", eyebrow: "Finished " + sidebar.RelTime(in.Now, t.End), what: "Latest turn completed", why: firstLine(t.Reply)}
-		}
-		return banner{kind: "done", eyebrow: "Idle", what: name + " is waiting for a prompt"}
-	}
-	switch a.State {
-	case model.StatePendingApproval:
-		return banner{kind: "wait", eyebrow: "Needs you", what: name + " wants approval", why: firstLine(a.Detail)}
-	case model.StateAwaitingInput:
-		return banner{kind: "wait", eyebrow: "Needs you", what: name + " asks you something", why: firstLine(a.Detail)}
-	case model.StatePlanReady:
-		return banner{kind: "wait", eyebrow: "Needs you", what: "The plan is ready for review", why: firstLine(a.Detail)}
-	case model.StateError:
-		return banner{kind: "error", eyebrow: "Stopped on an error", what: name + " hit an error", why: firstLine(a.Detail)}
-	case model.StateCompleted, model.StatePROpen:
-		b := banner{kind: "done", eyebrow: "Finished " + sidebar.RelTime(in.Now, a.UpdatedAt), what: "Latest turn completed"}
-		if a.State == model.StatePROpen {
-			b.what = "Turn finished; the pull request is open"
-		}
-		if t != nil {
-			b.why = firstLine(t.Reply)
-		}
-		if b.why == "" {
-			b.why = firstLine(a.Detail)
-		}
-		return b
-	case model.StateConnecting:
-		return banner{eyebrow: "What is happening", what: name + " is starting"}
-	}
-	b := banner{eyebrow: "What is happening", what: "Thinking"}
-	if t == nil {
-		return b
-	}
-	var why []string
-	if c := lastCall(t); c != nil {
-		b.what = callTitle(c.Tool)
-		s := strings.TrimSpace(c.Tool + " " + c.Arg)
-		if c.Running {
-			s += " for " + duration(in.Now.Sub(c.Time))
-		}
-		why = append(why, s+".")
-	} else {
-		why = append(why, "Turn running for "+duration(in.Now.Sub(t.Start))+".")
-	}
-	if n := runningSubagents(in.Feed); n > 0 {
-		why = append(why, plural(n, "subagent")+" still working.")
-	}
-	b.why = strings.Join(why, " ")
-	return b
-}
-
-func lastCall(t *flow.Turn) *flow.Call {
-	if len(t.Calls) == 0 {
-		return nil
-	}
-	return &t.Calls[len(t.Calls)-1]
-}
-
-// callTitle says what a tool call does, for the banner.
-func callTitle(tool string) string {
-	switch strings.ToLower(tool) {
-	case "bash", "exec", "exec_command", "shell", "local_shell", "bashoutput":
-		return "Running a command"
-	case "read", "view_image", "notebookread":
-		return "Reading files"
-	case "edit", "multiedit", "write", "apply_patch", "notebookedit":
-		return "Editing files"
-	case "grep", "glob", "find", "ls":
-		return "Searching the code"
-	case "webfetch", "websearch", "web_search":
-		return "Reading the web"
-	case "task", "agent", "spawn_agent":
-		return "Starting a subagent"
-	case "todowrite", "update_plan":
-		return "Updating the plan"
-	}
-	return "Using " + tool
-}
-
-func runningSubagents(f *flow.Feed) int {
-	if f == nil {
-		return 0
-	}
-	n := 0
-	for _, s := range f.Subagents {
-		if s.Running() {
-			n++
-		}
-	}
-	return n
-}
-
-// nodeState is how a graph node is drawn.
-type nodeState int
-
-const (
-	nodeCompleted nodeState = iota
-	nodeRunning
-	nodeWaiting
-	nodePending
-)
-
-// node is one box of the Flow graph; edge labels the line into it.
-type node struct {
-	kind, title, detail string
-	state               nodeState
-	edge                string
-	subagents           bool // a click opens the Subagents tab
-}
-
-// graphFor is the current turn as a column of nodes: Prompt, Agent,
-// Subagents when the turn spawned any, the approval while an
-// approval waits, and Outcome.
-func graphFor(in *Input) []node {
-	name := sidebar.AgentName(in.agent())
-	a, t := in.Activity, in.turn()
-	state := model.AgentState("")
-	if a != nil {
-		state = a.State
-	}
-	ended := t != nil && !t.End.IsZero() || state == model.StateCompleted || state == model.StatePROpen
-
-	prompt := node{kind: "Prompt", title: "No prompt yet", state: nodeCompleted}
-	if t != nil {
-		prompt.title, prompt.detail = t.Prompt, "you · "+sidebar.RelTime(in.Now, t.Start)
-	} else if in.Pane != nil && in.Pane.Prompt != "" {
-		prompt.title, prompt.detail = in.Pane.Prompt, "you"
-	}
-	out := []node{prompt}
-
-	ag := node{kind: "Agent", title: name + " owns the turn", edge: "prompt", state: nodeCompleted}
-	calls := 0
-	if t != nil {
-		calls = len(t.Calls)
-		if c := lastCall(t); c != nil {
-			ag.title = strings.TrimSpace(c.Tool + " " + c.Arg)
-		}
-	}
-	ag.detail = strings.ToLower(name) + " · " + plural(calls, "tool call")
-	if in.Pane != nil && in.Pane.AgentMode != "" {
-		ag.detail += " · " + in.Pane.AgentMode
-	}
-	switch {
-	case ended:
-	case state == model.StateWorking || state == model.StateConnecting:
-		ag.state = nodeRunning
-	case state == model.StateAwaitingInput || state == model.StatePlanReady:
-		ag.state = nodeWaiting
-	}
-	out = append(out, ag)
-
-	if t != nil && len(t.Subagents) > 0 {
-		n := node{kind: "Subagents", edge: "spawn", state: nodeCompleted, subagents: true}
-		var run []flow.Subagent
-		var last *flow.Subagent
-		for _, i := range t.Subagents {
-			if i < 0 || i >= len(in.Feed.Subagents) {
-				continue
-			}
-			s := in.Feed.Subagents[i]
-			if s.Running() {
-				run = append(run, s)
-			} else if last == nil || s.End.After(last.End) {
-				last = &s
-			}
-		}
-		if len(run) > 0 {
-			n.state = nodeRunning
-			n.title = fmt.Sprintf("%d spawned, %d working", len(t.Subagents), len(run))
-			n.detail = run[0].Name + " · " + duration(in.Now.Sub(run[0].Start))
-		} else {
-			n.title = fmt.Sprintf("%d spawned, all done", len(t.Subagents))
-			if last != nil {
-				n.detail = last.Name + " finished"
-			}
-		}
-		out = append(out, n)
-	}
-
-	gate := state == model.StatePendingApproval
-	if gate {
-		n := node{kind: "Approval", title: "Approval: " + firstLine(a.Detail), state: nodeWaiting, edge: "asks", detail: "waiting for you"}
-		if out[len(out)-1].subagents {
-			n.edge = "return"
-		}
-		out = append(out, n)
-	}
-
-	o := node{kind: "Outcome", title: "Turn result", detail: "not reached yet", state: nodePending, edge: "result"}
-	switch {
-	case gate:
-		o.edge, o.detail = "then", "waiting on the approval"
-	case out[len(out)-1].subagents:
-		o.edge = "return"
-	}
-	switch {
-	case state == model.StateError:
-		o.state, o.title, o.detail = nodeWaiting, "Error", firstLine(a.Detail)
-	case ended:
-		o.state, o.title = nodeCompleted, "Done"
-		o.detail = plural(calls, "tool call")
-		if t != nil && !t.End.IsZero() {
-			o.detail += " · " + duration(t.End.Sub(t.Start))
-		}
-		if t != nil && t.Reply != "" {
-			o.detail = firstLine(t.Reply)
-		}
-	}
-	return append(out, o)
-}
-
-// stat is one cell of the Flow stats grid.
-type stat struct {
-	key, value string
-	add, del   int // Changes draws these in green and red before value
-	changes    bool
-}
-
-func statsFor(in *Input) []stat {
-	var calls, errs int
-	took := "-"
-	if t := in.turn(); t != nil {
-		calls, errs = len(t.Calls), t.Errors()
-		end := t.End
-		if end.IsZero() {
-			end = in.Now
-		}
-		took = duration(end.Sub(t.Start))
-	}
-	ch := stat{key: "Changes", changes: true, add: in.Branch.Additions, del: in.Branch.Deletions}
-	if in.Git {
-		ch.value = plural(len(in.Files), "file")
-	}
-	return []stat{
-		{key: "Tool calls", value: fmt.Sprint(calls)},
-		{key: "Errors", value: fmt.Sprint(errs)},
-		{key: "Turn time", value: took},
-		ch,
-	}
-}
-
 // duration is "12s", "3m 13s" or "1h 04m".
 func duration(d time.Duration) string {
 	s := max(0, int(d/time.Second))
@@ -500,13 +288,6 @@ func plural(n int, what string) string {
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return s
-}
-
-// hue is a subagent's avatar hue, 0-359, from its id.
-func hue(id string) float64 {
-	h := fnv.New32a()
-	h.Write([]byte(id))
-	return float64(h.Sum32() % 360)
 }
 
 // splitPath is a file's directory with its slash, and its name.

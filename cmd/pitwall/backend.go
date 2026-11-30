@@ -119,15 +119,16 @@ func newBackend(c *proto.Conn, session string) *backend {
 }
 
 var (
-	_ app.Focuser   = (*backend)(nil)
-	_ app.Linker    = (*backend)(nil)
-	_ app.Finder    = (*backend)(nil)
-	_ app.Worktreer = (*backend)(nil)
-	_ app.Texter    = (*backend)(nil)
-	_ app.Viewer    = (*backend)(nil)
-	_ app.Chatter   = (*backend)(nil)
-	_ app.Monitorer = (*backend)(nil)
-	_ app.Imager    = (*backend)(nil)
+	_ app.Focuser      = (*backend)(nil)
+	_ app.Linker       = (*backend)(nil)
+	_ app.Finder       = (*backend)(nil)
+	_ app.Worktreer    = (*backend)(nil)
+	_ app.Texter       = (*backend)(nil)
+	_ app.Viewer       = (*backend)(nil)
+	_ app.Chatter      = (*backend)(nil)
+	_ app.Monitorer    = (*backend)(nil)
+	_ app.Imager       = (*backend)(nil)
+	_ app.SendReporter = (*backend)(nil)
 )
 
 func (b *backend) State() model.State {

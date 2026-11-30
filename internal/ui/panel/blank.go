@@ -27,11 +27,15 @@ func (in *Input) baseName() string {
 	return "base"
 }
 
-// blankFor is what view v shows instead of its rows, nil when it has
-// rows. Flow draws the agent's banner over a blank when there is an
-// agent.
+// blankFor is what view v shows instead of its rows, nil when it has rows.
 func blankFor(in *Input, v View) *blank {
-	if v == ViewChanges {
+	switch v {
+	case ViewCrew:
+		if in.hasCrew() {
+			return nil
+		}
+		return &blank{icon: "bot", text: "No workers yet. Child tabs and subagents started here appear as lanes."}
+	case ViewChanges:
 		switch {
 		case in.Git && len(in.Files) == 0:
 			return &blank{icon: "check", text: "No changes from " + in.baseName() + "."}
@@ -55,20 +59,8 @@ func blankFor(in *Input, v View) *blank {
 		return &blank{wait: true, text: "Reading the session file…"}
 	case in.Feed == nil:
 		return &blank{icon: "book-open", text: "No session file yet. The panel reads it once a hook names it, usually at the next prompt or tool call."}
-	}
-	switch v {
-	case ViewSubagents:
-		if len(in.Feed.Subagents) == 0 {
-			return &blank{icon: "bot", text: "No subagents yet. " + name + " starts them for side tasks."}
-		}
-	case ViewPlan:
-		if len(in.Feed.Plan) == 0 {
-			return &blank{icon: "layers", text: "No plan yet. " + name + " writes one for longer work."}
-		}
-	case ViewTimeline:
-		if len(timeline(in)) == 0 {
-			return &blank{icon: "zap", text: "Nothing has happened in this session yet."}
-		}
+	case v == ViewTimeline && len(timeline(in)) == 0:
+		return &blank{icon: "zap", text: "Nothing has happened in this session yet."}
 	}
 	return nil
 }

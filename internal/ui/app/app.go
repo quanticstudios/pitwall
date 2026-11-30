@@ -395,7 +395,6 @@ type ui struct {
 
 	panel       sidePanel                    // the agent panel on the right while nav.panelOpen
 	transcripts map[string]*panel.Transcript // the chat tabs', by chat id, see chatTranscript
-	workRails   map[string]*panel.WorkRail   // the orchestrator chats' work rails, by chat id (workrail.go)
 	chatHead    chatHead                     // the chat tab's header, or its terminal view's bar
 	paneHeads   map[string]*chatHead         // the pane chats' headers, by pane id
 	tui         map[string]*tuiDialog        // TUI-only commands' dialogs, by chat id (tuidialog.go)
@@ -775,6 +774,10 @@ func (u *ui) layout(gtx gl.Context) {
 		OpenBoard = false
 		u.toggleBoard()
 	}
+	if OpenPanel && u.nav.workspace != "" {
+		OpenPanel = false
+		u.nav.panelOpen = true
+	}
 	if PeekTab != "" && u.nav.workspace != "" {
 		u.openPeek(&st, PeekTab, "")
 		PeekTab = ""
@@ -914,6 +917,7 @@ func (u *ui) layout(gtx gl.Context) {
 	// The panes take their final width at once, so the PTYs resize once.
 	// The sidebar slides in or out and pushes them along; the agent panel
 	// slides in from the right edge (aide's 200ms ease-out).
+	u.syncCrewAutoOpen(&st)
 	shown := u.slide(gtx, u.slideAt, !u.nav.sidebarHidden) // how much of the sidebar shows
 	sideOpen := u.nav.panelOpen && !u.settings.Shown() && !u.review.on
 	if sideOpen != u.panelShown {
@@ -1596,6 +1600,7 @@ func (u *ui) focusClicks(gtx gl.Context, p *paneUI, id string) {
 			if id != u.nav.peek { // a peek's pane is not the shown tab's
 				u.nav.setFocus(id)
 			}
+			u.panel.view.Blur()
 			u.leaveSidebar()
 		}
 	}

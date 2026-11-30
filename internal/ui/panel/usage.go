@@ -35,26 +35,7 @@ func headerText(u flow.Usage, cost bool) string {
 	return s
 }
 
-// usageStats are the session's tokens by kind, for the Session grid.
-func usageStats(u flow.Usage) []stat {
-	t := u.Tokens()
-	n := func(v int64) string {
-		if u.Partial {
-			return sidebar.TokenCount(v) + "+"
-		}
-		return sidebar.TokenCount(v)
-	}
-	return []stat{
-		{key: "Input", value: n(t.Input)},
-		{key: "Output", value: n(t.Output)},
-		{key: "Cache read", value: n(t.CacheRead)},
-		{key: "Cache write", value: n(t.CacheWrite)},
-	}
-}
-
-// usageNote is the paragraph under the Session grid: tokens by model when
-// there are several, the context, the cost or why there is none, and
-// what a partial count misses.
+// usageNote is the paragraph describing tokens by model, context and cost.
 func usageNote(u flow.Usage, cost bool) string {
 	var out []string
 	if len(u.Models) > 1 {
@@ -138,7 +119,36 @@ func (d *drawer) meter(f float64) layout.Widget {
 	}
 }
 
-// session is Flow's Session section: the grid and its note.
-func (d *drawer) session(u flow.Usage) []layout.Widget {
-	return []layout.Widget{d.section("Session"), d.stats(usageStats(u)), space(8), d.note(usageNote(u, d.in.ShowCost))}
+// planLine is the header's compact plan progress line ("Plan 3 of 5"),
+// drawing nothing when the feed has no plan.
+func (d *drawer) planLine(gtx layout.Context) layout.Dimensions {
+	if d.in.Feed == nil || len(d.in.Feed.Plan) == 0 {
+		return layout.Dimensions{}
+	}
+	plan := d.in.Feed.Plan
+	done, total := planCounts(plan)
+	summary, active := planHeaderText(plan)
+	return layout.Inset{Left: 14, Right: 14, Bottom: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		bar := func(gtx layout.Context) layout.Dimensions {
+			w, h := gtx.Dp(36), gtx.Dp(4)
+			lh := gtx.Sp(d.th.Sp(theme.Caption) * 1.4)
+			y := (lh - h) / 2
+			track := image.Rect(0, y, w, y+h)
+			paint.FillShape(gtx.Ops, theme.Mix(d.c.bg, d.c.fg, 0.1), clip.UniformRRect(track, h/2).Op(gtx.Ops))
+			if done > 0 && total > 0 {
+				fill := track
+				fill.Max.X = max(h, w*done/total)
+				paint.FillShape(gtx.Ops, d.c.green, clip.UniformRRect(fill, h/2).Op(gtx.Ops))
+			}
+			return layout.Dimensions{Size: image.Pt(w, lh)}
+		}
+		parts := []part{
+			{w: bar},
+			{gap: gtx.Dp(8), w: d.text(medium(d.th.UIFont), d.th.Sp(theme.Caption), d.c.fg, summary, 1)},
+		}
+		if active != "" {
+			parts = append(parts, part{flex: true, w: d.text(d.th.UIFont, d.th.Sp(theme.Caption), d.c.muted, " · "+active, 1)})
+		}
+		return row(gtx, parts...)
+	})
 }
