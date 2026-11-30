@@ -198,7 +198,7 @@ func (s *SlashMenu) update(txt string, caret int, cmds []session.Command, p mode
 	case word[0] == '$':
 		cmds = MidCommands(cmds) // Codex reads a $skill anywhere in the prompt
 	case start > 0:
-		if !midPrompt(p) { // why: Codex 0.172.0 reads /skill as text, at the start too; it takes $skill
+		if !session.AllowMidSlash(p, cmds, string([]rune(txt)[:start])) { // why: Codex 0.172.0 takes $skill, and a leading /command stays unchanged on send
 			s.rows, s.note = nil, ""
 			return
 		}
@@ -235,17 +235,12 @@ func (s *SlashMenu) update(txt string, caret int, cmds []session.Command, p mode
 	}
 }
 
-// midPrompt reports whether provider p reads a /skill that is not the
-// prompt's first word.
-func midPrompt(p model.Provider) bool {
-	return p == "" || p == model.ProviderClaude || p == model.ProviderAntigravity
-}
-
-// MidCommands is the commands a provider reads in the middle of a
-// prompt: skills and custom commands, never a built-in.
+// MidCommands is the commands that may be picked in the middle of a
+// prompt: skills and custom commands, never a built-in or terminal-only
+// command.
 func MidCommands(cmds []session.Command) []session.Command {
 	return slices.DeleteFunc(slices.Clone(cmds), func(c session.Command) bool {
-		return c.Terminal || (c.Source != "user" && c.Source != "project" && c.Source != "plugin" && c.Source != "system")
+		return !c.IsSkill()
 	})
 }
 

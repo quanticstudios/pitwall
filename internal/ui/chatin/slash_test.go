@@ -7,6 +7,7 @@ import (
 
 	"gioui.org/io/key"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/antigravity"
@@ -210,8 +211,103 @@ func TestSlashMidDraft(t *testing.T) {
 
 	h.c.SetText("")
 	h.c.SetText("use /ship now")
-	if m := h.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != "use /ship now" {
+	if m := h.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != "/ship use /ship now" {
 		t.Fatalf("a mid-draft /skill sent %+v", m)
+	}
+
+	// Leading built-in does not open the mid-draft skill menu, while
+	// contiguous leading skills do.
+	h.c.SetText("")
+	h.typ("/compact explain /sh")
+	if h.c.slash.shown() {
+		t.Fatal("mid-draft /word opened menu after leading built-in")
+	}
+	h.c.SetText("")
+	h.typ("/ship /ux")
+	if got := names(h.c.slash.rows); !slices.Equal(got, []string{"ux-review"}) {
+		t.Fatalf("stacked leading skills rows %q", got)
+	}
+	h.press(key.NameEscape, 0)
+	h.c.SetText("")
+	h.typ("/ship explain /ux")
+	if h.c.slash.shown() {
+		t.Fatal("mid-draft /word opened menu after prose following leading skill")
+	}
+}
+
+// Sending a mid-text /skill to agy or Claude prepends it so the agent
+// runs the skill while leaving the user's text unchanged; a leading
+// /skill is unchanged, and Codex keeps $skill as typed anywhere.
+func TestMidTextSkillSend(t *testing.T) {
+	cmds := append(slices.Clone(midCommands),
+		session.Command{Name: "fleet", Description: "Run a fleet of workers", Source: "user"})
+	userText := "I just want polish, keep stuff thats not yet in there, in there. we are testing this internaly. do not bother with 200% yet. fix everything else using /fleet"
+
+	for _, tc := range []struct {
+		name string
+		prov string
+		text string
+		want string
+	}{
+		{"agy mid-text /fleet", "antigravity", userText, "/fleet " + userText},
+		{"agy leading /fleet unchanged", "antigravity", "/fleet fix everything", "/fleet fix everything"},
+		{"agy leading built-in unchanged", "antigravity", "/compact keep notes on /fleet", "/compact keep notes on /fleet"},
+		{"claude mid-text /fleet", "claude", "fix everything using /fleet", "/fleet fix everything using /fleet"},
+		{"claude leading /fleet unchanged", "claude", "/fleet fix everything", "/fleet fix everything"},
+		{"codex mid-text $fleet unchanged", "codex", "fix everything using $fleet", "fix everything using $fleet"},
+		{"codex leading $fleet unchanged", "codex", "$fleet fix everything", "$fleet fix everything"},
+		{"codex /fleet unchanged", "codex", "fix everything using /fleet", "fix everything using /fleet"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.snap.Provider = model.Provider(tc.prov)
+			h.snap.Commands = cmds
+			h.c.SetText(tc.text)
+			h.frame()
+			if h.c.slash.open() {
+				h.press(key.NameEscape, 0)
+			}
+			m := h.press(key.NameReturn, 0)
+			if len(m) != 1 {
+				t.Fatalf("sent %+v, want 1 ChatSend", m)
+			}
+			if got := m[0].(proto.ChatSend).Text; got != tc.want {
+				t.Errorf("sent %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Picking a mid-text skill from the / menu in agy and sending it
+	// rewrites the outgoing prompt to lead with /fleet.
+	h := newHarness(t)
+	h.snap.Provider = model.ProviderAntigravity
+	h.snap.Commands = cmds
+	h.typ("fix everything else using /fl")
+	if m := h.press(key.NameTab, 0); len(m) != 0 || h.c.Text() != "fix everything else using /fleet " {
+		t.Fatalf("pick: sent %+v, text %q", m, h.c.Text())
+	}
+	if m := h.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != "/fleet fix everything else using /fleet " {
+		t.Fatalf("send after pick: %+v", m)
+	}
+	if slashUsed["fleet"] == 0 {
+		t.Errorf("mid-text /fleet was not counted in slashUsed: %v", slashUsed)
+	}
+
+	// While busy with follow_up = steer, a mid-text /fleet rewrites to a
+	// leading /fleet command, so the button and send treat it as queued
+	// (not joined onto prose).
+	busy := newHarness(t)
+	busy.snap.Provider = model.ProviderAntigravity
+	busy.snap.SessionState = session.StateRunning
+	busy.snap.Commands = cmds
+	busy.opts = func(e *Env) { e.Steer = true }
+	busy.c.SetText("fix everything using /fleet ")
+	busy.frame()
+	if got := busy.c.button(busy.env()); got != ButtonQueue {
+		t.Errorf("busy button for mid-text /fleet = %v, want ButtonQueue", got)
+	}
+	if m := busy.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).How != "queue" || m[0].(proto.ChatSend).Text != "/fleet fix everything using /fleet " {
+		t.Fatalf("busy mid-text /fleet sent %+v", m)
 	}
 }
 

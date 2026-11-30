@@ -109,11 +109,30 @@ func (c *Chat) First() int64 {
 
 func norm(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+func settledText(got, want string) bool {
+	if got == want {
+		return true
+	}
+	if want == "" || !strings.HasSuffix(got, " "+want) {
+		return false
+	}
+	prefix := strings.Fields(got[:len(got)-len(want)])
+	if len(prefix) == 0 {
+		return false
+	}
+	for _, tok := range prefix {
+		if len(tok) < 2 || tok[0] != '/' || strings.ContainsAny(tok[1:], "/\\") {
+			return false
+		}
+	}
+	return true
+}
+
 // settle drops the message, sent or on its way, that e shows: the
 // transcript can show a prompt before the send's answer comes.
 func (c *Chat) settle(e flow.Entry) {
 	if i := slices.IndexFunc(c.Pending, func(p *Pending) bool {
-		return p.Err == "" && e.Seq > p.After && pendingText(p.Text, p.Image) == pendingText(e.Text, p.Image)
+		return p.Err == "" && e.Seq > p.After && settledText(pendingText(e.Text, p.Image), pendingText(p.Text, p.Image))
 	}); i >= 0 {
 		c.Pending = slices.Delete(c.Pending, i, i+1)
 	}

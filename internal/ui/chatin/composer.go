@@ -433,10 +433,24 @@ func (c *Composer) button(env Env) Button {
 	switch {
 	case c.qedit.id != "":
 		return ButtonSave
-	case b == ButtonQueue && followUp(env, c.Text(), false) != "queue":
-		return ButtonSteer
+	case b == ButtonQueue:
+		txt := c.Text()
+		if len(c.draft.Parts) > 0 {
+			txt = c.draft.Expand(txt)
+		}
+		if followUp(env, sendText(env, txt), false) != "queue" {
+			return ButtonSteer
+		}
 	}
 	return b
+}
+
+// sendText applies the provider's skill-rewrite rule to text.
+func sendText(env Env, text string) string {
+	if env.Snap == nil {
+		return text
+	}
+	return session.RewriteSkills(env.Snap.Provider, env.Snap.Commands, text)
 }
 
 func (c *Composer) hasDraft() bool {
@@ -494,7 +508,7 @@ func (c *Composer) submit(env Env, at time.Time, other bool) {
 		c.draft.Clear()
 		return
 	}
-	out := c.draft.Expand(text)
+	out := sendText(env, c.draft.Expand(text))
 	if n := utf8.RuneCountInString(out); n > MessageLimit {
 		c.note, c.noteOK = "The message is "+itoa(n)+" characters, over "+itoa(MessageLimit)+": shorten it or send it in parts", false
 		return
@@ -507,7 +521,7 @@ func (c *Composer) submit(env Env, at time.Time, other bool) {
 	m := proto.ChatSend{Chat: env.Chat, Text: out, Attachments: atts}
 	working := env.Snap.Busy() || Pending(env.Snap)
 	if working {
-		m.How = followUp(env, text, other)
+		m.How = followUp(env, out, other)
 	}
 	note := ""
 	switch {
@@ -516,14 +530,18 @@ func (c *Composer) submit(env Env, at time.Time, other bool) {
 		c.queuedNow(m, at)
 	case m.How == "queue":
 		c.queuedNow(m, at)
-	case joins(env, text, other):
+	case joins(env, out, other):
 		m.Join = true
 		c.takeQueue(env, at)
 	}
 	c.out = append(c.out, m)
-	if name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(text), "/"), " "); strings.HasPrefix(text, "/") {
-		if i := slices.IndexFunc(env.Snap.Commands, func(c session.Command) bool { return c.Is(name) }); i >= 0 {
-			slashUsed[env.Snap.Commands[i].Name]++ // SlashMatches ranks by name, so an alias counts for it
+	if env.Snap != nil {
+		seen := map[string]bool{}
+		for _, sp := range session.CommandSpans(env.Snap.Provider, env.Snap.Commands, text) {
+			if !seen[sp.Name] {
+				seen[sp.Name] = true
+				slashUsed[sp.Name]++ // SlashMatches ranks by name, so an alias counts for it
+			}
 		}
 	}
 	kept := c.draft

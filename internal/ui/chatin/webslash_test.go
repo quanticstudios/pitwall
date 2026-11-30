@@ -60,7 +60,8 @@ func TestWebSlashPort(t *testing.T) {
 	}
 	var ins []in
 	texts := []string{"/", "/co", "/CON", "/re", "/rev", "/cost", "/cmpt", "/summarizing", "/ux", "/full", "/zz", "/con", "/üb", "/grö", "/sk",
-		"please run /re and then push", "fix /sh\nnext", "use /com", "use /sk", "see /tmp/x", "/a\\b", "and/or", "see https://x.io/a", "é /ü", "run /", ""}
+		"please run /re and then push", "fix /sh\nnext", "use /com", "use /sk", "see /tmp/x", "/a\\b", "and/or", "see https://x.io/a", "é /ü", "run /",
+		"/compact explain /re", "/release /pdf", "/release explain /pdf", ""}
 	for _, s := range texts {
 		r := []rune(s)
 		n := len(r)

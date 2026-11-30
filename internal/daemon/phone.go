@@ -364,6 +364,7 @@ func (d *Daemon) phoneSendPaths(pane, text string, images, quoted []string) (uin
 	d.mu.Lock()
 	d.awaySeen(pane)
 	c := d.chats[pane]
+	pc := d.paneChats[pane]
 	prov := d.paneProvider(pane)
 	d.mu.Unlock()
 	if c != nil {
@@ -377,6 +378,12 @@ func (d *Daemon) phoneSendPaths(pane, text string, images, quoted []string) (uin
 	}
 	if d.paneExited(pane) {
 		return 0, errors.New("the agent in that tab has exited")
+	}
+	if pc != nil {
+		pc.mu.Lock()
+		cmds := pc.snap.Commands
+		pc.mu.Unlock()
+		text = session.RewriteSkills(prov, cmds, text)
 	}
 	d.mu.Lock()
 	d.phoneSeq++

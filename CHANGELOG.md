@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - The sidebar footer now shows one left-aligned row of quiet icon buttons with tooltips (settings, skillshare with its count badge when installed, detached tabs, and a new bar chart icon whose dropdown menu sets `[sidebar] machine_load` to Always, When overloaded, or Off), with the update button as a single refresh icon on the right edge only when an update is ready. Add folder moved out of the footer and stays reachable from the header "+" menu and the command palette.
+- A mid-sentence `/skill` (such as `/fleet`) in an Antigravity or Claude Code chat now prepends `/skill ` on send while keeping your text intact, so the agent runs the skill instead of ignoring it; a leading `/skill` is sent unchanged, Codex keeps `$skill` anywhere, and the composer highlights every command or skill chip that will actually run.
 
 ## v0.3.20
 

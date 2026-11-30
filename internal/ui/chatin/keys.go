@@ -599,7 +599,7 @@ func (c *Composer) saveQueued(env Env) {
 		}
 	}
 	same := len(toks) == len(c.qedit.ids) && !slices.ContainsFunc(toks, func(t string) bool { return c.qedit.ids[t] == "" })
-	out := c.draft.Expand(text)
+	out := sendText(env, c.draft.Expand(text))
 	switch {
 	case same:
 		// why: the daemon keeps the message's attachments, so each token goes back to its number.

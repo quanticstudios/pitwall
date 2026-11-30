@@ -1166,11 +1166,29 @@ function slashMatches(cmds, query, used) {
     .map((m) => m.c);
 }
 
-// midPrompt is whether provider p reads a /skill past the prompt's first word.
+// midPrompt is whether provider p offers /skill past the prompt's first word.
 function midPrompt(p) { return !p || p === 'claude' || p === 'antigravity'; }
 
 // midCommands is the skills and custom commands, never a built-in.
 function midCommands(cmds) { return cmds.filter((c) => !c.terminal && ['user', 'project', 'plugin', 'system'].includes(c.source)); }
+
+function trimSlashPunct(s) { return s.replace(/[.,;:!?)\]}]+$/, ''); }
+function isSlashTok(s) { return s.length > 1 && s[0] === '/' && !/[/\\]/.test(s.slice(1)); }
+
+// allowMidSlash matches session.AllowMidSlash: a prompt that starts with a
+// /command only allows another /skill immediately after leading /skills.
+function allowMidSlash(p, cmds, before) {
+  if (!midPrompt(p)) return false;
+  const fields = before.trim().split(/\s+/).filter(Boolean);
+  if (!fields.length || !isSlashTok(trimSlashPunct(fields[0]))) return true;
+  const skills = midCommands(cmds);
+  return fields.every((f) => {
+    const tok = trimSlashPunct(f);
+    if (!isSlashTok(tok)) return false;
+    const name = tok.slice(1).toLowerCase();
+    return skills.some((c) => c.name.toLowerCase() === name || (c.aliases || []).some((a) => a.toLowerCase() === name));
+  });
+}
 
 // slashRows is the menu for text with the caret at caret in a chat of
 // provider p: the word's index and its rows, none for a path.
@@ -1179,7 +1197,7 @@ function slashRows(text, caret, p, cmds, used) {
   const q = w ? w.word.slice(1) : '';
   if (!w || /[/\\]/.test(q)) return { start: 0, rows: [] };
   if (w.start > 0) {
-    if (!midPrompt(p)) return { start: 0, rows: [] };
+    if (!allowMidSlash(p, cmds, text.slice(0, w.start))) return { start: 0, rows: [] };
     cmds = midCommands(cmds);
   }
   return { start: w.start, rows: slashMatches(cmds, q, used) };
@@ -1324,9 +1342,15 @@ composer.onsubmit = (e) => {
 
 function norm(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
 
+function settledText(got, want) {
+  if (got === want) return true;
+  if (!want || !got.endsWith(' ' + want)) return false;
+  return /^(\/[^\s/\\]+ )+$/.test(got.slice(0, got.length - want.length));
+}
+
 // settle drops the pending message the transcript now shows.
 function settle(t, seq) {
-  const i = pending.findIndex((p) => seq > p.after && norm(p.image ? p.text.replace(/\[Image #\d+\]/g, "") : p.text) === norm(p.image ? t.replace(/\[Image #\d+\]/g, "") : t));
+  const i = pending.findIndex((p) => seq > p.after && settledText(norm(p.image ? t.replace(/\[Image #\d+\]/g, "") : t), norm(p.image ? p.text.replace(/\[Image #\d+\]/g, "") : p.text)));
   if (i >= 0) {
     pending[i].node.remove();
     pending.splice(i, 1);

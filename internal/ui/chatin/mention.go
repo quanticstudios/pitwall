@@ -208,17 +208,15 @@ func (c *Composer) mentionChips(gtx layout.Context, th *theme.Theme) {
 	}
 }
 
-// slashChip covers the draft's leading /command with a chip when the
-// agent has that command or skill, so it reads as one and not as prose.
+// slashChip covers every command or skill token in the draft that the
+// agent will run (directly or after RewriteSkills), so what the composer
+// shows matches what the agent will do.
 func (c *Composer) slashChip(gtx layout.Context, th *theme.Theme, env Env) {
 	if env.Snap == nil {
 		return
 	}
-	txt := c.Text()
-	tok, _, _ := strings.Cut(txt, " ")
-	tok, _, _ = strings.Cut(tok, "\n")
-	if KnownSlash(tok, env.Snap.Commands) {
-		c.textChip(gtx, th, th.Purple, 0, utf8.RuneCountInString(tok), tok)
+	for _, sp := range session.CommandSpans(env.Snap.Provider, env.Snap.Commands, c.Text()) {
+		c.textChip(gtx, th, th.Purple, sp.Start, sp.End, sp.Token)
 	}
 }
 
