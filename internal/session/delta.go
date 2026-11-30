@@ -511,6 +511,9 @@ func setSnapshotField(n *Snapshot, k string, val json.RawMessage, cloneExtra fun
 	case "live":
 		n.Live = nil
 		return json.Unmarshal(val, &n.Live)
+	case "managed":
+		n.Managed = false
+		return json.Unmarshal(val, &n.Managed)
 	default:
 		cloneExtra()
 		if n.Extra == nil {
@@ -589,6 +592,8 @@ func unsetSnapshotField(n *Snapshot, k string, cloneExtra func()) {
 		n.Commands = nil
 	case "live":
 		n.Live = nil
+	case "managed":
+		n.Managed = false
 	default:
 		if _, ok := n.Extra[k]; ok {
 			cloneExtra()

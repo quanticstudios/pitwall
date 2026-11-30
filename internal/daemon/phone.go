@@ -213,12 +213,13 @@ func (d *Daemon) phoneChatMenu(id string) []session.Command {
 	c := d.chats[id]
 	d.mu.Unlock()
 	if c == nil {
-		pc, _, ok := d.paneChatOf(id)
+		pc, l, ok := d.paneChatOf(id)
 		if !ok {
 			return nil
 		}
 		pc.mu.Lock()
 		defer pc.mu.Unlock()
+		pc.commands(l, time.Now())
 		return slices.Clone(pc.snap.Commands)
 	}
 	var cmds []session.Command
@@ -364,7 +365,6 @@ func (d *Daemon) phoneSendPaths(pane, text string, images, quoted []string) (uin
 	d.mu.Lock()
 	d.awaySeen(pane)
 	c := d.chats[pane]
-	pc := d.paneChats[pane]
 	prov := d.paneProvider(pane)
 	d.mu.Unlock()
 	if c != nil {
@@ -378,12 +378,6 @@ func (d *Daemon) phoneSendPaths(pane, text string, images, quoted []string) (uin
 	}
 	if d.paneExited(pane) {
 		return 0, errors.New("the agent in that tab has exited")
-	}
-	if pc != nil {
-		pc.mu.Lock()
-		cmds := pc.snap.Commands
-		pc.mu.Unlock()
-		text = session.RewriteSkills(prov, cmds, text)
 	}
 	d.mu.Lock()
 	d.phoneSeq++

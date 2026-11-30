@@ -194,6 +194,7 @@ type imageRead struct {
 type sent struct {
 	text  string
 	draft Draft
+	picks []string
 	at    time.Time
 }
 
@@ -241,6 +242,9 @@ func (c *Composer) SetText(s string) {
 	c.ed.SetText(glue(s))
 	c.ed.SetCaret(c.ed.Len(), c.ed.Len())
 	c.draft.Sync(s)
+	if s == "" {
+		c.slash.ResetPicks()
+	}
 }
 
 // Images is the draft's images in token order.
@@ -303,6 +307,7 @@ func (c *Composer) Result(r Result, now time.Time) {
 		if l := c.last; r.Message != "" && l != nil && now.Sub(l.at) < holdFor && c.ed.Len() == 0 && len(c.draft.Images) == 0 {
 			c.draft = l.draft
 			c.SetText(l.text)
+			c.slash.picks = slices.Clone(l.picks)
 		}
 		if r.Message != "" { // refused: the queue stays as the chat lists it
 			for _, id := range c.q.joined {
@@ -433,24 +438,20 @@ func (c *Composer) button(env Env) Button {
 	switch {
 	case c.qedit.id != "":
 		return ButtonSave
-	case b == ButtonQueue:
-		txt := c.Text()
-		if len(c.draft.Parts) > 0 {
-			txt = c.draft.Expand(txt)
-		}
-		if followUp(env, sendText(env, txt), false) != "queue" {
-			return ButtonSteer
-		}
+	case b == ButtonQueue && followUp(env, c.sendText(env, c.Text()), false) != "queue":
+		return ButtonSteer
 	}
 	return b
 }
 
-// sendText applies the provider's skill-rewrite rule to text.
-func sendText(env Env, text string) string {
-	if env.Snap == nil {
+// sendText prepends explicitly picked mid-text /skills for leading-only
+// providers (Antigravity and Claude Code), using only the snapshot's own
+// command list.
+func (c *Composer) sendText(env Env, text string) string {
+	if env.Snap == nil || len(env.Snap.Commands) == 0 {
 		return text
 	}
-	return session.RewriteSkills(env.Snap.Provider, env.Snap.Commands, text)
+	return c.slash.Apply(env.Snap.Provider, env.Snap.Commands, singleLeadingSkill(env.Snap), text)
 }
 
 func (c *Composer) hasDraft() bool {
@@ -508,7 +509,7 @@ func (c *Composer) submit(env Env, at time.Time, other bool) {
 		c.draft.Clear()
 		return
 	}
-	out := sendText(env, c.draft.Expand(text))
+	out := c.sendText(env, c.draft.Expand(text))
 	if n := utf8.RuneCountInString(out); n > MessageLimit {
 		c.note, c.noteOK = "The message is "+itoa(n)+" characters, over "+itoa(MessageLimit)+": shorten it or send it in parts", false
 		return
@@ -535,22 +536,52 @@ func (c *Composer) submit(env Env, at time.Time, other bool) {
 		c.takeQueue(env, at)
 	}
 	c.out = append(c.out, m)
-	if env.Snap != nil {
-		seen := map[string]bool{}
-		for _, sp := range session.CommandSpans(env.Snap.Provider, env.Snap.Commands, text) {
-			if !seen[sp.Name] {
-				seen[sp.Name] = true
-				slashUsed[sp.Name]++ // SlashMatches ranks by name, so an alias counts for it
-			}
-		}
-	}
+	c.recordUsed(env, text)
 	kept := c.draft
 	kept.Images = imgs
-	c.last = &sent{text: text, draft: kept, at: at}
+	c.last = &sent{text: text, draft: kept, picks: slices.Clone(c.slash.picks), at: at}
 	c.note, c.noteOK, c.hist = note, note != "", recall{}
 	c.ed.SetText("")
 	c.draft.Clear()
+	c.slash.ResetPicks()
 	c.editing, c.confirm = "", 0
+}
+
+// recordUsed counts the commands or skills in text that will run, so
+// SlashMatches ranks them first next time.
+func (c *Composer) recordUsed(env Env, text string) {
+	if env.Snap == nil || len(env.Snap.Commands) == 0 {
+		return
+	}
+	cmds := env.Snap.Commands
+	p := env.Snap.Provider
+	seen := map[string]bool{}
+	bump := func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			slashUsed[name]++ // SlashMatches ranks by name, so an alias counts for it
+		}
+	}
+	if _, _, tok, ok := leadingSlash(text); ok {
+		if cmd, found := matchCommand(tok[1:], cmds); found && (p != model.ProviderCodex || !isSkill(cmd)) {
+			bump(cmd.Name)
+		}
+		if p != model.ProviderCodex {
+			return
+		}
+	}
+	if p == model.ProviderCodex {
+		for _, cmd := range cmds {
+			if !isSkill(cmd) {
+				continue
+			}
+			skillSpans(text, "$"+cmd.Name, func(int, int) { bump(cmd.Name) })
+		}
+		return
+	}
+	for _, name := range c.slash.ActivePicks(p, cmds, singleLeadingSkill(env.Snap), text) {
+		bump(name)
+	}
 }
 
 // steerQueue runs the steer key on an empty box: what is queued goes now

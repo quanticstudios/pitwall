@@ -1155,13 +1155,6 @@ func (d *Daemon) paneSend(pc *paneChat, l paneLive, m proto.ChatSend) (note stri
 	}
 	if m.Skill != nil {
 		sm.Text = "/" + m.Skill.Name + " " + sm.Text
-	} else {
-		pc.mu.Lock()
-		pc.commands(l, time.Now())
-		cmds := pc.snap.Commands
-		pc.mu.Unlock()
-		sm.Text = session.RewriteSkills(l.prov, cmds, sm.Text)
-		m.Text = session.RewriteSkills(l.prov, cmds, m.Text)
 	}
 	var paths []string
 	for _, img := range sm.Images {

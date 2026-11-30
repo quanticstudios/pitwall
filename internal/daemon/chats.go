@@ -29,8 +29,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
-	"github.com/quanticstudios/pitwall/internal/session/antigravity"
-	"github.com/quanticstudios/pitwall/internal/session/claude"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/store"
 	"github.com/quanticstudios/pitwall/internal/web"
@@ -1391,7 +1389,9 @@ func (c *chat) read(r proto.ChatRead) (proto.ChatDeltas, error) {
 		}
 	}
 	from := window(c.snap.Content, len(c.snap.Content))
-	out.Snapshot, out.Older = wireSnapshot(c.snap, from), int64(from)
+	s := c.snap
+	s.Managed = true
+	out.Snapshot, out.Older = wireSnapshot(s, from), int64(from)
 	return out, nil
 }
 
@@ -1556,18 +1556,6 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 	case "", "queue", "steer", "now":
 	default:
 		return "", "", invalid("unknown send %q: want steer, now or queue", how)
-	}
-	if m.Skill == nil {
-		cmds := c.snap.Commands
-		if len(cmds) == 0 {
-			switch c.cfg.Provider {
-			case model.ProviderClaude:
-				cmds = claude.Commands(claudeConfigDir(model.Pane{Env: c.cfg.Env}), c.cfg.Cwd)
-			case model.ProviderAntigravity:
-				cmds = antigravity.Commands(homeOf(c.cfg.Env), c.cfg.Cwd)
-			}
-		}
-		m.Text = session.RewriteSkills(c.cfg.Provider, cmds, m.Text)
 	}
 	if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
 		return "", "", invalid("nothing to send")
