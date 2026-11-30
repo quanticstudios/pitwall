@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Machine load rows in the sidebar footer now place each right-aligned percent value 3dp before its own graph (CPU value then trace, memory value then bar, disk value then bar) with 12dp gutters between columns, right-aligning the `cpu`, `mem` and `disk` headers over their numbers and placing `5 min` over the CPU trace.
 - Machine load rows in the sidebar footer now open a hover card for every connected machine with load data (including hosts on older daemons without per-process detail, showing CPU trace, memory, disk and an update note), keep connected pre-load hosts visible with an "update pitwall for load" row while omitting offline hosts, use a compact "disk" header that fits without clipping, and autoscale the CPU trace y axis so low load stays readable with a quiet ceiling label on the row trace when the 95% warning rule is above the active scale.
 
 ## v0.3.19
