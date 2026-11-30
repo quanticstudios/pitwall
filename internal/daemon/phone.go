@@ -617,7 +617,13 @@ func (m menuKeys) pickForSession(what, value string) error {
 	walk := back
 	for range maxMenuSteps {
 		if target == at {
-			return m.press(up, "s")
+			if err := m.press(up, "s"); err != nil {
+				return err
+			}
+			// Wait for s to reach the pane and close the menu before releasing
+			// paneCommandLock, so a queued command does not see the old menu.
+			waitMenu(read, func(_, _ int, ok bool) bool { return !ok })
+			return nil
 		}
 		looking := target < 0
 		if looking && walk == back && at == top {
