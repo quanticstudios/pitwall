@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Machine load rows in the sidebar footer now open a hover card for every connected machine with load data (including hosts on older daemons without per-process detail, showing CPU trace, memory, disk and an update note), keep connected pre-load hosts visible with an "update pitwall for load" row while omitting offline hosts, use a compact "disk" header that fits without clipping, and autoscale the CPU trace y axis so low load stays readable with a quiet ceiling label on the row trace when the 95% warning rule is above the active scale.
+
 ## v0.3.19
 
 - The desktop chat shows live working status once, in the composer's status line, instead of repeating a "Working for Ns" row in the transcript above it. When an agent reports no spinner row of its own, the composer status line counts elapsed time as "Working… 13s".
