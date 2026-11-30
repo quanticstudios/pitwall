@@ -48,6 +48,8 @@ import (
 // TestWireFingerprint checks a layout change against testdata/wire.txt and
 // fails until the right number is bumped.
 //
+// Level 111 added State.WorkerHistory: per-worker lane state transitions kept
+// by the daemon so Crew lanes survive GUI restarts.
 // Level 110 added Send.Wait, Send.Timeout and SendResult (SendResultLevel):
 // Send reports whether the message was delivered immediately or queued and why,
 // and with Wait waits until it is typed or Timeout expires.
@@ -287,7 +289,7 @@ import (
 const Version = 18
 
 // Level is the count of additive changes within Version; see Version.
-const Level = 110
+const Level = 111
 
 // MachineLoadDetailLevel is the level that added MachineLoad.Seq and
 // MachineLoad.Detail for the machine load hover card.

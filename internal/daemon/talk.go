@@ -352,24 +352,27 @@ func (d *Daemon) sendReport(ctx context.Context, m proto.Send) (proto.SendResult
 	return d.sendReportAck(ctx, m, nil)
 }
 
-// sendReportAck is sendReport that, for a Wait send, calls accepted once the
-// message is queued, before it waits: a client that loses the connection after
-// that knows the message stays queued.
-func (d *Daemon) sendReportAck(ctx context.Context, m proto.Send, accepted func()) (proto.SendResult, error) {
-	notify := make(chan sendOutcome, 1)
+// startSend enqueues m synchronously so consecutive sends on one connection
+// preserve arrival order. When m is already known to stay queued (non-Wait),
+// imm holds the immediate SendResult and the caller needs no wait.
+func (d *Daemon) startSend(m proto.Send) (notify chan sendOutcome, imm *proto.SendResult, err error) {
+	notify = make(chan sendOutcome, 1)
 	reason, err := d.enqueueSend(m, "", false, 0, notify, m.Wait)
 	if err != nil {
-		return proto.SendResult{}, err
-	}
-	if m.Wait && accepted != nil {
-		accepted()
+		return nil, nil, err
 	}
 	if m.From == "" {
 		d.recordPrompt(m.Pane)
 	}
 	if !m.Wait && reason != "" {
-		return proto.SendResult{Pane: m.Pane, Queued: true, Reason: reason}, nil
+		return nil, &proto.SendResult{Pane: m.Pane, Queued: true, Reason: reason}, nil
 	}
+	return notify, nil, nil
+}
+
+// finishSend waits for a letter started by startSend to be typed, queued,
+// timed out, or canceled.
+func (d *Daemon) finishSend(ctx context.Context, m proto.Send, notify chan sendOutcome) (proto.SendResult, error) {
 	var timeoutC <-chan time.Time
 	switch {
 	case m.Wait && m.Timeout > 0:
@@ -377,7 +380,7 @@ func (d *Daemon) sendReportAck(ctx context.Context, m proto.Send, accepted func(
 		defer t.Stop()
 		timeoutC = t.C
 	case !m.Wait:
-		// Never let a busy sendMu on another pane stall a non-wait CLI past its socket deadline.
+		// Never let a busy sendMu on another pane stall a non-wait client past its deadline.
 		t := time.NewTimer(3500 * time.Millisecond)
 		defer t.Stop()
 		timeoutC = t.C
@@ -431,6 +434,23 @@ func (d *Daemon) sendReportAck(ctx context.Context, m proto.Send, accepted func(
 		}
 		return proto.SendResult{}, ctx.Err()
 	}
+}
+
+// sendReportAck is sendReport that, for a Wait send, calls accepted once the
+// message is queued, before it waits: a client that loses the connection after
+// that knows the message stays queued.
+func (d *Daemon) sendReportAck(ctx context.Context, m proto.Send, accepted func()) (proto.SendResult, error) {
+	notify, imm, err := d.startSend(m)
+	if err != nil {
+		return proto.SendResult{}, err
+	}
+	if m.Wait && accepted != nil {
+		accepted()
+	}
+	if imm != nil {
+		return *imm, nil
+	}
+	return d.finishSend(ctx, m, notify)
 }
 
 func (d *Daemon) stopping() bool {

@@ -77,40 +77,6 @@ func rrect(gtx layout.Context, r image.Rectangle, rad int, fill, bc color.NRGBA)
 	paint.FillShape(gtx.Ops, fill, clip.UniformRRect(r, rad).Op(gtx.Ops))
 }
 
-// dashedBorder draws a 1dp dashed outline of a rounded rectangle: solid
-// corners, 4dp dashes along the sides.
-func dashedBorder(gtx layout.Context, r image.Rectangle, rad int, c color.NRGBA) {
-	w := float32(gtx.Dp(1))
-	inner := clip.UniformRRect(r, rad)
-	defer clip.Stroke{Path: inner.Path(gtx.Ops), Width: w * 2}.Op().Push(gtx.Ops).Pop()
-	defer clip.Rect(r).Push(gtx.Ops).Pop()
-	var p clip.Path
-	p.Begin(gtx.Ops)
-	box := func(x0, y0, x1, y1 int) {
-		p.MoveTo(f32.Pt(float32(x0), float32(y0)))
-		p.LineTo(f32.Pt(float32(x1), float32(y0)))
-		p.LineTo(f32.Pt(float32(x1), float32(y1)))
-		p.LineTo(f32.Pt(float32(x0), float32(y1)))
-		p.Close()
-	}
-	box(r.Min.X, r.Min.Y, r.Min.X+rad, r.Min.Y+rad)
-	box(r.Max.X-rad, r.Min.Y, r.Max.X, r.Min.Y+rad)
-	box(r.Min.X, r.Max.Y-rad, r.Min.X+rad, r.Max.Y)
-	box(r.Max.X-rad, r.Max.Y-rad, r.Max.X, r.Max.Y)
-	dash, gap := gtx.Dp(4), gtx.Dp(4)
-	for x := r.Min.X + rad + gap/2; x < r.Max.X-rad; x += dash + gap {
-		e := min(x+dash, r.Max.X-rad)
-		box(x, r.Min.Y, e, r.Min.Y+rad)
-		box(x, r.Max.Y-rad, e, r.Max.Y)
-	}
-	for y := r.Min.Y + rad + gap/2; y < r.Max.Y-rad; y += dash + gap {
-		e := min(y+dash, r.Max.Y-rad)
-		box(r.Min.X, y, r.Min.X+rad, e)
-		box(r.Max.X-rad, y, r.Max.X, e)
-	}
-	paint.FillShape(gtx.Ops, c, clip.Outline{Path: p.End()}.Op())
-}
-
 // stroke draws a polyline.
 func stroke(gtx layout.Context, w float32, c color.NRGBA, pts ...f32.Point) {
 	var p clip.Path
@@ -118,42 +84,6 @@ func stroke(gtx layout.Context, w float32, c color.NRGBA, pts ...f32.Point) {
 	p.MoveTo(pts[0])
 	for _, q := range pts[1:] {
 		p.LineTo(q)
-	}
-	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: p.End(), Width: w}.Op())
-}
-
-// bezier draws the graph's edge from a to b, a vertical S-curve, dashed
-// when not reached.
-func bezier(gtx layout.Context, a, b f32.Point, w float32, c color.NRGBA, dashed bool) {
-	my := (a.Y + b.Y) / 2
-	at := func(t float32) f32.Point {
-		u := 1 - t
-		c1, c2 := f32.Pt(a.X, my), f32.Pt(b.X, my)
-		return a.Mul(u * u * u).Add(c1.Mul(3 * u * u * t)).Add(c2.Mul(3 * u * t * t)).Add(b.Mul(t * t * t))
-	}
-	var p clip.Path
-	p.Begin(gtx.Ops)
-	p.MoveTo(a)
-	if !dashed {
-		p.CubeTo(f32.Pt(a.X, my), f32.Pt(b.X, my), b)
-	} else {
-		const n = 64
-		dash := float32(gtx.Dp(4))
-		run, on, prev := float32(0), true, a
-		for i := 1; i <= n; i++ {
-			q := at(float32(i) / n)
-			d := q.Sub(prev)
-			run += float32(math.Hypot(float64(d.X), float64(d.Y)))
-			if on {
-				p.LineTo(q)
-			} else {
-				p.MoveTo(q)
-			}
-			if run >= dash {
-				run, on = 0, !on
-			}
-			prev = q
-		}
 	}
 	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: p.End(), Width: w}.Op())
 }
@@ -198,34 +128,6 @@ func pulse(t float64) float32 {
 	return float32(0.675 + 0.325*math.Cos(t*2*math.Pi/1.4))
 }
 
-// avatar is a subagent's mark, four petals in its hue around a dark eye.
-func avatar(gtx layout.Context, h float64, d int, bg color.NRGBA) layout.Dimensions {
-	a, b := hsl(h, 0.70, 0.62), hsl(h, 0.65, 0.45)
-	u := float32(d) / 24
-	dot := func(cx, cy, r float32, c color.NRGBA) {
-		paint.FillShape(gtx.Ops, c, clip.Ellipse{
-			Min: image.Pt(int(math.Round(float64((cx-r)*u))), int(math.Round(float64((cy-r)*u)))),
-			Max: image.Pt(int(math.Round(float64((cx+r)*u))), int(math.Round(float64((cy+r)*u)))),
-		}.Op(gtx.Ops))
-	}
-	dot(8, 8, 5.5, a)
-	dot(16, 8, 5.5, b)
-	dot(8, 16, 5.5, b)
-	dot(16, 16, 5.5, a)
-	dot(12, 12, 3, bg)
-	return layout.Dimensions{Size: image.Pt(d, d)}
-}
-
-// hsl converts CSS hsl() to a color; h in degrees, s and l in 0..1.
-func hsl(h, s, l float64) color.NRGBA {
-	f := func(n float64) uint8 {
-		k := math.Mod(n+h/30, 12)
-		a := s * min(l, 1-l)
-		return uint8(math.Round(255 * (l - a*max(-1, min(k-3, 9-k, 1)))))
-	}
-	return color.NRGBA{R: f(0), G: f(8), B: f(4), A: 0xff}
-}
-
 // clickable wraps c with a pointer cursor.
 func clickable(gtx layout.Context, c *widget.Clickable, w layout.Widget) layout.Dimensions {
 	return kit.Clickable(gtx, c, w)
@@ -241,6 +143,15 @@ type part struct {
 // row lays parts left to right, top-aligned, the flex part filling what
 // the others leave; it is as wide as the constraints.
 func row(gtx layout.Context, parts ...part) layout.Dimensions {
+	return rowAlign(gtx, false, parts...)
+}
+
+// rowMid lays parts left to right, vertically centered on the tallest part.
+func rowMid(gtx layout.Context, parts ...part) layout.Dimensions {
+	return rowAlign(gtx, true, parts...)
+}
+
+func rowAlign(gtx layout.Context, mid bool, parts ...part) layout.Dimensions {
 	maxW := gtx.Constraints.Max.X
 	calls := make([]op.CallOp, len(parts))
 	dims := make([]layout.Dimensions, len(parts))
@@ -265,14 +176,21 @@ func row(gtx layout.Context, parts ...part) layout.Dimensions {
 			dims[i].Size.X = max(dims[i].Size.X, maxW-used)
 		}
 	}
-	x, h := 0, 0
+	h := 0
+	for _, dm := range dims {
+		h = max(h, dm.Size.Y)
+	}
+	x := 0
 	for i, p := range parts {
 		x += p.gap
-		off := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+		y := 0
+		if mid {
+			y = max(0, (h-dims[i].Size.Y)/2)
+		}
+		off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 		calls[i].Add(gtx.Ops)
 		off.Pop()
 		x += dims[i].Size.X
-		h = max(h, dims[i].Size.Y)
 	}
 	return layout.Dimensions{Size: image.Pt(maxW, h)}
 }

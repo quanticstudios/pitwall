@@ -60,4 +60,28 @@ func TestChat(t *testing.T) {
 	if Chat(managed.Snapshot{}).Plan != nil {
 		t.Fatal("a chat with no task list has a plan")
 	}
+
+	// Subagent tool calls become Feed.Subagents for the Crew tab.
+	subSnap := managed.Snapshot{
+		Provider: model.ProviderClaude,
+		Turns:    []managed.TurnSummary{{ID: "t1", RequestText: "Audit auth", StartedAt: "2026-10-05T10:00:00.000Z", State: managed.TurnRunning}},
+		Content: []managed.Item{
+			{ID: "s1", Kind: managed.KindToolCall, TurnID: str("t1"), CreatedAt: "2026-10-05T10:00:05.000Z",
+				Tool: &managed.ToolCall{
+					CallID:    "call-1",
+					ToolName:  "Agent",
+					Status:    "running",
+					StartedAt: "2026-10-05T10:00:05.000Z",
+					Input:     json.RawMessage(`{"description":"Auth recon","subagent_type":"Explore","prompt":"Find auth handlers"}`),
+					Progress:  "Reading middleware.go",
+					SubagentCalls: []managed.ToolCall{
+						{ToolName: "Read", Status: "completed", StartedAt: "2026-10-05T10:00:07.000Z", Input: json.RawMessage(`{"file_path":"internal/http/auth.go"}`)},
+					},
+				}},
+		},
+	}
+	sf := Chat(subSnap)
+	if len(sf.Subagents) != 1 || sf.Subagents[0].Name != "Auth recon" || sf.Subagents[0].Type != "Explore" || !sf.Subagents[0].Running() || len(sf.Subagents[0].Calls) != 1 {
+		t.Fatalf("subagents = %+v", sf.Subagents)
+	}
 }

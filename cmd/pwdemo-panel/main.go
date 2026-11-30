@@ -32,8 +32,7 @@ var (
 
 func main() {
 	agent := flag.String("agent", "claude", "claude, codex or pi")
-	view := flag.String("view", "flow", "flow, subagents, plan, changes or timeline")
-	detail := flag.Int("detail", -1, "in subagents, the subagent to open")
+	view := flag.String("view", "crew", "crew, changes or timeline")
 	static := flag.Bool("static", false, "no simulated updates")
 	file := flag.String("file", "", "read this session file of -agent through flow.Watch instead of the fake feed")
 	flag.BoolVar(&showCost, "cost", false, "show token use in dollars, as [usage] show_cost does")
@@ -42,7 +41,7 @@ func main() {
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title("pwdemo-panel"), app.Size(unit.Dp(panel.Width), unit.Dp(962)))
-		if err := run(w, *agent, panel.View(*view), *detail, *static, *file); err != nil {
+		if err := run(w, *agent, panel.View(*view), *static, *file); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)
@@ -50,7 +49,7 @@ func main() {
 	app.Main()
 }
 
-func run(w *app.Window, agent string, view panel.View, detail int, static bool, file string) error {
+func run(w *app.Window, agent string, view panel.View, static bool, file string) error {
 	th := theme.Dark()
 	start := time.Now()
 	var mu sync.Mutex
@@ -73,7 +72,7 @@ func run(w *app.Window, agent string, view panel.View, detail int, static bool, 
 		go simulate(&mu, inputs["claude"], w.Invalidate)
 	}
 	var p panel.Panel
-	p.SetView(view, detail)
+	p.SetView(view)
 	var ops op.Ops
 	for {
 		switch e := w.Event().(type) {
@@ -94,6 +93,7 @@ func run(w *app.Window, agent string, view panel.View, detail int, static bool, 
 			in := *inputs[agent]
 			in.Now = time.Now()
 			in.ShowCost = showCost
+			in.CanAnswer, in.CanPress = true, true
 			switch blank {
 			case "loading":
 				in.Feed, in.Git, in.Files, in.WaitGit, in.WaitFeed = nil, false, nil, true, true
@@ -101,6 +101,12 @@ func run(w *app.Window, agent string, view panel.View, detail int, static bool, 
 				in.Feed, in.Files = &flow.Feed{Provider: in.Pane.Provider}, nil
 			}
 			p.Layout(gtx, th, in)
+			for _, act := range p.Actions() {
+				switch act.Kind {
+				case panel.CrewAnswer, panel.CrewSend:
+					p.SetSendFeedback(act.WorkspaceID, "delivered: "+act.Text, false)
+				}
+			}
 			mu.Unlock()
 			e.Frame(gtx.Ops)
 		}
@@ -167,10 +173,98 @@ func claude(start time.Time) *panel.Input {
 			"claude-haiku-4-5": {Input: 41_300, Output: 9_870, CacheRead: 210_500, CacheWrite: 38_100},
 		}},
 	}
+	workers := []panel.Worker{
+		{
+			Worker: model.Worker{ID: "w-ask", Name: "3473-top-memory", Group: model.WorkNeedsYou, Chip: "1 for you", Since: ago(4 * time.Minute)},
+			PaneID: "p-ask",
+			State:  model.LaneNeedsYou,
+			Activity: &model.Activity{
+				PaneID: "p-ask", WorkspaceID: "w-ask", Provider: model.ProviderClaude,
+				State:     model.StateAwaitingInput,
+				Detail:    "Should Top memory sit under Top CPU or replace swap?",
+				Buttons:   []string{"Under Top CPU", "Replace swap"},
+				UpdatedAt: ago(4 * time.Minute),
+			},
+			History: []model.WorkerEvent{
+				{State: model.LaneWorking, At: ago(22 * time.Minute)},
+				{State: model.LaneNeedsYou, At: ago(4 * time.Minute)},
+			},
+			Screen: []panel.ScreenLine{
+				{Text: "● Reading internal/ui/sidebar/loadcard.go", Tone: panel.ToneMuted},
+				{Text: "  Card has room for 3 rows below Top CPU.", Tone: panel.TonePlain},
+				{Text: "? Should Top memory sit under Top CPU or replace swap?", Tone: panel.ToneYellow},
+				{Text: "  1. Under Top CPU   2. Replace swap", Tone: panel.ToneYellow},
+				{Text: "> waiting for your answer", Tone: panel.ToneMuted},
+			},
+			StartedAt: ago(22 * time.Minute),
+		},
+		{
+			Worker: model.Worker{ID: "w-ci", Name: "3474-freeze-log", Group: model.WorkMoving, Chip: "working", Since: ago(18 * time.Minute)},
+			PaneID: "p-ci",
+			State:  model.LaneCI,
+			PR: &model.PR{
+				Number: 617, State: model.PROpen,
+				Checks: append(repeatChecks(12, model.CheckPass), repeatChecks(17, model.CheckPending)...),
+			},
+			Queued: 1,
+			History: []model.WorkerEvent{
+				{State: model.LaneWorking, At: ago(18 * time.Minute)},
+				{State: model.LaneCI, At: ago(5 * time.Minute)},
+			},
+			Screen: []panel.ScreenLine{
+				{Text: "● Edit internal/ui/sidebar/load.go", Tone: panel.ToneMuted},
+				{Text: "  + log one line per 5s while a load row is hovered", Tone: panel.TonePlain},
+				{Text: "● Bash go test ./internal/ui/sidebar -run TestSidebarLoad", Tone: panel.ToneMuted},
+				{Text: "  ok  20 passed", Tone: panel.ToneGreen},
+				{Text: "● Bash git push origin eng-3474-freeze-log", Tone: panel.ToneMuted},
+				{Text: "⣯ Generating…", Tone: panel.ToneBlue},
+			},
+			StartedAt: ago(18 * time.Minute),
+		},
+		{
+			Worker: model.Worker{ID: "w-m1", Name: "3472-load-strip-pairing", Group: model.WorkDone, Chip: "merged", Since: ago(41 * time.Minute)},
+			PaneID: "p-m1",
+			State:  model.LaneMerged,
+			PR:     &model.PR{Number: 615, State: model.PRMerged, Checks: repeatChecks(29, model.CheckPass)},
+			History: []model.WorkerEvent{
+				{State: model.LaneWorking, At: ago(85 * time.Minute)},
+				{State: model.LaneCI, At: ago(65 * time.Minute)},
+				{State: model.LanePROpen, At: ago(58 * time.Minute)},
+				{State: model.LaneWorking, At: ago(52 * time.Minute)},
+				{State: model.LaneCI, At: ago(46 * time.Minute)},
+				{State: model.LanePROpen, At: ago(43 * time.Minute)},
+				{State: model.LaneMerged, At: ago(41 * time.Minute)},
+			},
+			Screen: []panel.ScreenLine{
+				{Text: "  go test ./internal/ui/... ./cmd/...: exit 0 (2374 passed)", Tone: panel.TonePlain},
+				{Text: "  git push origin eng-3472-load-strip-pairing: exit 0", Tone: panel.TonePlain},
+				{Text: "  DONE", Tone: panel.ToneGreen},
+			},
+			StartedAt: ago(85 * time.Minute),
+		},
+		{
+			Worker: model.Worker{ID: "w-m2", Name: "3462-r2", Group: model.WorkDone, Chip: "merged", Since: ago(60 * time.Minute)},
+			PaneID: "p-m2",
+			State:  model.LaneMerged,
+			PR:     &model.PR{Number: 614, State: model.PRMerged, Checks: repeatChecks(29, model.CheckPass)},
+			History: []model.WorkerEvent{
+				{State: model.LaneWorking, At: ago(80 * time.Minute)},
+				{State: model.LaneCI, At: ago(71 * time.Minute)},
+				{State: model.LaneMerged, At: ago(60 * time.Minute)},
+			},
+			Screen: []panel.ScreenLine{
+				{Text: "  gofmt -l cmd internal: exit 0", Tone: panel.TonePlain},
+				{Text: "  go vet ./...: exit 0", Tone: panel.TonePlain},
+				{Text: "  DONE", Tone: panel.ToneGreen},
+			},
+			StartedAt: ago(80 * time.Minute),
+		},
+	}
 	return &panel.Input{
 		Pane:     &model.Pane{ID: "p1", Provider: model.ProviderClaude, AgentMode: "bypass permissions", Transcript: "/fake"},
 		Activity: &model.Activity{PaneID: "p1", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: start},
 		Feed:     feed,
+		Workers:  workers,
 		Branch:   model.BranchStats{Additions: 412, Deletions: 38},
 		Ports:    model.PortBlock{First: 3010, Last: 3019},
 		Git:      true, Base: "main",
@@ -179,6 +273,14 @@ func claude(start time.Time) *panel.Input {
 			{Path: "internal/http/middleware.go", Add: 24, Del: 3, Status: 'M'}, {Path: "loadtest/orders_test.go", Add: 190, Del: 35, Status: '?'},
 		},
 	}
+}
+
+func repeatChecks(n int, st model.CheckState) []model.Check {
+	out := make([]model.Check, n)
+	for i := range out {
+		out[i] = model.Check{State: st}
+	}
+	return out
 }
 
 func codex(start time.Time) *panel.Input {

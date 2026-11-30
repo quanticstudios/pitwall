@@ -597,6 +597,10 @@ type State struct {
 	// Load is the daemon's latest CPU, memory and free disk reading, or nil
 	// when unsupported or from an older daemon. It is not saved.
 	Load *MachineLoad `json:"-"`
+	// WorkerHistory is, per worker tab id, its lane state transitions since it
+	// started, oldest first. The daemon maintains it so Crew lanes survive GUI
+	// and daemon restarts.
+	WorkerHistory map[string][]WorkerEvent `json:",omitempty"`
 }
 
 // Server is a process that listens on TCP ports, for a chat's Servers
@@ -821,6 +825,14 @@ func (s *State) View(session string) State {
 	for id, l := range s.Listening {
 		if in[id] {
 			v.Listening[id] = l
+		}
+	}
+	if len(s.WorkerHistory) > 0 {
+		v.WorkerHistory = make(map[string][]WorkerEvent, len(s.WorkerHistory))
+		for id, h := range s.WorkerHistory {
+			if in[id] {
+				v.WorkerHistory[id] = h
+			}
 		}
 	}
 	return v

@@ -1,6 +1,8 @@
 package flow
 
 import (
+	"cmp"
+	"encoding/json"
 	"path"
 	"strings"
 
@@ -9,7 +11,7 @@ import (
 
 // Chat is the Feed of a managed session's snapshot, so the side panel
 // shows a chat as it shows an agent pane: turns with their calls and
-// reply, and the latest task list as the plan.
+// reply, subagents, and the latest task list as the plan.
 func Chat(s managed.Snapshot) Feed {
 	f := Feed{Provider: s.Provider}
 	at := map[string]int{} // turn id to its index in f.Turns
@@ -34,6 +36,12 @@ func Chat(s managed.Snapshot) Feed {
 					f.Plan = append(f.Plan, Step{Text: t.Subject, State: stepState(t.Status)})
 				}
 			}
+			if sa, isSub := chatSubagent(it); isSub {
+				f.Subagents = append(f.Subagents, sa)
+				if ok {
+					f.Turns[i].Subagents = append(f.Turns[i].Subagents, len(f.Subagents)-1)
+				}
+			}
 			if ok {
 				when := it.CreatedAt
 				if when == "" {
@@ -52,6 +60,50 @@ func Chat(s managed.Snapshot) Feed {
 		f.Turns = f.Turns[n-maxTurns:]
 	}
 	return f
+}
+
+func chatSubagent(it managed.Item) (Subagent, bool) {
+	c := it.Tool
+	switch c.ToolName {
+	case "Task", "Agent", "invoke_subagent":
+	default:
+		return Subagent{}, false
+	}
+	var in struct {
+		Description string `json:"description"`
+		Role        string `json:"Role"`
+		Type        string `json:"subagent_type"`
+		TypeName    string `json:"TypeName"`
+		Prompt      string `json:"prompt"`
+		PromptCap   string `json:"Prompt"`
+	}
+	_ = json.Unmarshal(c.Input, &in)
+	start := parseTime(cmp.Or(c.StartedAt, it.CreatedAt, it.UpdatedAt))
+	sa := Subagent{
+		ID:     cmp.Or(c.CallID, it.ID),
+		Name:   cut(firstLine(cmp.Or(in.Description, in.Role, c.ToolName)), 200),
+		Type:   cmp.Or(in.Type, in.TypeName),
+		Prompt: cut(cmp.Or(in.Prompt, in.PromptCap), 2000),
+		Start:  start,
+		Failed: c.Status == "failed",
+		Latest: cut(cmp.Or(c.Output, c.Progress), 2000),
+	}
+	if c.Status != "running" {
+		sa.End = parseTime(cmp.Or(c.EndedAt, it.UpdatedAt, it.CreatedAt))
+		if sa.End.IsZero() {
+			sa.End = start
+		}
+	}
+	for _, sc := range c.SubagentCalls {
+		sa.Calls = append(sa.Calls, Call{
+			Time:    parseTime(cmp.Or(sc.StartedAt, sc.EndedAt)),
+			Tool:    sc.ToolName,
+			Arg:     cut(ToolArg(sc), 120),
+			Running: sc.Status == "running",
+			Failed:  sc.Status == "failed",
+		})
+	}
+	return sa, true
 }
 
 // ToolPath is a chat's file tool call's file in full, "" for another

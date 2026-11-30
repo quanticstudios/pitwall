@@ -1259,6 +1259,29 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 				})
 				continue
 			}
+			if hello.Kind == "gui" {
+				// Enqueue synchronously on the connection loop so two quick
+				// submits to one pane never race into reverse queue order;
+				// only the wait runs off the loop.
+				notify, imm, err := d.startSend(s)
+				if err != nil {
+					c.queue(proto.SendResult{Pane: s.Pane, Err: err.Error()})
+					continue
+				}
+				if imm != nil {
+					c.queue(*imm)
+					continue
+				}
+				sendWaits.Go(func() {
+					res, err := d.finishSend(connCtx, s, notify)
+					if err != nil {
+						c.queue(proto.SendResult{Pane: s.Pane, Err: err.Error()})
+						return
+					}
+					c.queue(res)
+				})
+				continue
+			}
 			res, err := d.sendReport(connCtx, s)
 			if err != nil {
 				c.queue(proto.Error{Message: err.Error()})
@@ -1313,8 +1336,30 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 				continue
 			}
 		}
+		var answerPane string
+		if hello.Kind == "gui" && hello.Level >= proto.SendResultLevel {
+			switch a := m.(type) {
+			case proto.Answer:
+				answerPane = a.Pane
+			case proto.Press:
+				answerPane = a.Pane
+			case proto.FormAnswer:
+				d.mu.Lock()
+				if fi := slices.IndexFunc(d.st.Forms, func(f model.Form) bool { return f.ID == a.ID }); fi >= 0 {
+					answerPane = d.st.Forms[fi].PaneID
+				}
+				d.mu.Unlock()
+			}
+		}
 		start := time.Now()
 		herr := d.handle(ctx, m)
+		if answerPane != "" {
+			if herr != nil {
+				c.queue(proto.SendResult{Pane: answerPane, Err: herr.Error()})
+			} else {
+				c.queue(proto.SendResult{Pane: answerPane, Delivered: true})
+			}
+		}
 		if in, ok := m.(proto.Input); ok && herr == nil {
 			d.noteUserKey(in.Pane, in.Data) // why: here, not in handle, which the daemon's own typing calls
 		}
@@ -3136,13 +3181,15 @@ func (d *Daemon) changed() {
 	case d.awakeWake <- struct{}{}:
 	default:
 	}
-	d.syncTurns(time.Now())
-	d.pumpQueue(time.Now())
+	now := time.Now()
+	d.syncTurns(now)
+	d.pumpQueue(now)
 	d.pruneNotices()
 	d.dropOrphanForms()
 	d.wakeTabs()
 	d.retitle()
 	d.fixOrders()
+	d.recordWorkerHistory(now)
 	d.st.Inbox = inboxOf(&d.st)
 	d.st.Version++
 	d.pokePanes() // hooks, queue edits and the like change what a pane chat shows
@@ -3354,6 +3401,7 @@ func (d *Daemon) snapshot() model.State {
 	s.Drafting = maps.Clone(d.mail.drafting)
 	s.Away = maps.Clone(s.Away) // cards are replaced, never changed in place
 	s.Reports = maps.Clone(s.Reports)
+	s.WorkerHistory = maps.Clone(s.WorkerHistory)
 	s.DraftHeld = maps.Clone(d.mail.held)
 	s.Delivered = maps.Clone(d.mail.delivered)
 	s.Skillshare = d.o.Skillshare.Installed != nil && d.o.Skillshare.Installed()
