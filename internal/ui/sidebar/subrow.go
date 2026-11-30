@@ -178,7 +178,7 @@ func (s *Sidebar) shownSubs(v *view, id string) []subEntry {
 // asking reports whether a waits on the user's answer: an approval, a
 // question or a plan.
 func asking(a *model.Activity) bool {
-	return a != nil && (a.State == model.StatePendingApproval || a.State == model.StateAwaitingInput || a.State == model.StatePlanReady)
+	return a != nil && model.AwaitingAnswer(a.State)
 }
 
 // subAnswering reports whether e's sub-row shows Allow and Deny.
@@ -427,8 +427,13 @@ func (s *Sidebar) subRowAt(gtx layout.Context, v *view, tab string, e subEntry, 
 				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Readable(StateColor(th, prog.Activity()), base), ProgramChip(*prog))
 			}})
 		}
+		if age := waitingText(v.now, p); card && age != "" {
+			items = append(items, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
+				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Readable(th.Muted, base), age)
+			}})
+		}
 		if a != nil {
-			// Only the dot: the tab's line 2 counts their states once.
+			// The dot: the tab's line 2 counts their states once.
 			m := markOf(th, *a)
 			items = append(items, item{right: true, w: func(gtx layout.Context) layout.Dimensions { return stateDot(gtx, m, base, v.t(s)) }})
 		}

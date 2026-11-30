@@ -166,8 +166,12 @@ func (n *notifier) run(ctx context.Context, b Backend, initial model.State, inva
 	ready := initial.Version != 0 || len(initial.Projects) > 0 || len(initial.Activities) > 0
 	if ready {
 		h, _ = model.DecideNotifications(h, initial.Activities, false, "", time.Now())
+		if due := h.Next(); !due.IsZero() {
+			timer.Reset(time.Until(due))
+		}
 	}
 	for {
+		viewChanged := false
 		select {
 		case <-ctx.Done():
 			return
@@ -178,13 +182,14 @@ func (n *notifier) run(ctx context.Context, b Backend, initial model.State, inva
 			invalidate()
 			ready = true
 		case <-n.wake:
+			viewChanged = true
 		case <-timer.C:
 		}
 		if !ready {
 			continue
 		}
 		st := b.State()
-		if h.Idle() && st.Version == version {
+		if !viewChanged && h.Idle() && st.Version == version {
 			continue
 		}
 		// A lower version starts a new baseline without notifying its snapshot.

@@ -71,7 +71,7 @@ func TestSplit(t *testing.T) {
 		{span: span{at(30), at(50)}, kind: Search},
 		{span: span{at(55), at(80)}, kind: Edit},
 	}
-	wall, mdl, wait, tools := split(at(0), at(100), []span{{at(60), at(70)}}, calls)
+	wall, mdl, wait, tools := split(at(0), at(100), []waitSpan{{span{at(60), at(70)}, model.StatePendingApproval}}, calls)
 	want := map[string]int64{Test: 25000, Search: 15000, Edit: 15000}
 	if wall != 100000 || wait != 10000 || !maps.Equal(tools, want) || mdl != 35000 {
 		t.Fatalf("wall %d model %d wait %d tools %v", wall, mdl, wait, tools)
@@ -475,5 +475,27 @@ func TestSummarizePolls(t *testing.T) {
 		if !strings.Contains(r, want) {
 			t.Errorf("report lacks %q:\n%s", want, r)
 		}
+	}
+}
+
+func TestWaitBreakdownAndUnattributedAntigravityTime(t *testing.T) {
+	tr := Tracker{}
+	w := where()
+	w.Provider = string(model.ProviderAntigravity)
+	tr.State(w, model.StateWorking, at(0))
+	tr.State(w, model.StatePendingApproval, at(10))
+	tr.State(w, model.StateAwaitingInput, at(13))
+	tr.State(w, model.StateWorking, at(18))
+	tr.State(w, model.StatePlanReady, at(22))
+	e := tr.State(w, model.StateCompleted, at(29))[0]
+	want := map[model.AgentState]int64{model.StatePendingApproval: 3000, model.StateAwaitingInput: 5000, model.StatePlanReady: 7000}
+	if e.Wait != 15000 || !maps.Equal(e.Waits, want) || e.Model != 0 || e.Unattributed != 14000 {
+		t.Fatalf("turn %+v", e)
+	}
+	legacy := e
+	legacy.Waits, legacy.Model, legacy.Unattributed = nil, e.Unattributed, 0
+	s := Summarize([]Event{e, legacy}, at(0), at(30), time.UTC)
+	if s.Parts[Unattributed] != 28000 || s.Parts[Model] != 0 || s.Waits[""] != 15000 {
+		t.Fatalf("summary %+v", s)
 	}
 }

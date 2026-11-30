@@ -478,6 +478,8 @@ func (s *Sidebar) timeText(v *view, ws model.Workspace, a *model.Activity, merge
 		return "Merged", v.th.Purple
 	case down:
 		return s.lastSeen(host, v.now), quiet
+	case waitingText(v.now, a) != "":
+		return waitingText(v.now, a), muted
 	case QuietText(v.now, a) != "":
 		// A working agent that repeats an error or whose screen stays still says so in place of the time.
 		return QuietText(v.now, a), muted
@@ -776,6 +778,17 @@ func QueueLabel(st *model.State, ws model.Workspace) string {
 // draftHeld reports whether the user's draft holds messages to an agent of ws.
 func draftHeld(st *model.State, ws model.Workspace) bool {
 	return slices.ContainsFunc(st.AgentPanes(ws), func(ap model.AgentPane) bool { return st.DraftHeld[ap.Pane.ID] })
+}
+
+func waitingText(now time.Time, a *model.Activity) string {
+	if !asking(a) || a.Notice || a.UpdatedAt.IsZero() {
+		return ""
+	}
+	age := shortTime(now, a.UpdatedAt)
+	if age == "now" {
+		return "Waiting"
+	}
+	return "Waiting " + age
 }
 
 // QuietText is what a working activity says in place of the time: "same

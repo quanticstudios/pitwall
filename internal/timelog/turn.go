@@ -29,7 +29,8 @@ type turn struct {
 	w        Where
 	start    time.Time
 	waitFrom time.Time // zero while not waiting
-	waits    []span
+	waitKind model.AgentState
+	waits    []waitSpan
 	open     []call
 	stale    []call // calls with an id whose end never came, set aside
 	calls    []call
@@ -45,18 +46,18 @@ const idleMax = 10 * time.Minute
 
 type span struct{ from, to time.Time }
 
+type waitSpan struct {
+	span
+	kind model.AgentState
+}
+
 type call struct {
 	span
 	id, tool, cmd, kind string
 }
 
-// waiting reports a state in which the agent waits on the user.
-func waiting(s model.AgentState) bool {
-	return s == model.StatePendingApproval || s == model.StateAwaitingInput || s == model.StatePlanReady
-}
-
 // Running reports a state inside a turn: working or waiting on the user.
-func Running(s model.AgentState) bool { return s == model.StateWorking || waiting(s) }
+func Running(s model.AgentState) bool { return s == model.StateWorking || model.AwaitingAnswer(s) }
 
 // Has reports whether a turn runs in pane.
 func (tr *Tracker) Has(pane string) bool { return tr.turns[pane] != nil }
@@ -84,8 +85,8 @@ func (tr *Tracker) State(w Where, s model.AgentState, now time.Time) []Event {
 		}
 		t = &turn{w: w, start: now, alive: now}
 		tr.turns[w.Pane] = t
-		if waiting(s) {
-			t.waitFrom = now
+		if model.AwaitingAnswer(s) {
+			t.waitFrom, t.waitKind = now, s
 		}
 		if w.Tab != "" && !tr.tabs[w.Tab] {
 			tr.tabs[w.Tab] = true
@@ -93,12 +94,11 @@ func (tr *Tracker) State(w Where, s model.AgentState, now time.Time) []Event {
 		}
 	case t != nil && Running(s):
 		t.w = w
-		switch w := waiting(s); {
-		case w && t.waitFrom.IsZero():
-			t.waitFrom = now
-		case !w && !t.waitFrom.IsZero():
-			t.waits = append(t.waits, span{t.waitFrom, now})
-			t.waitFrom, t.alive = time.Time{}, now
+		if s != t.waitKind {
+			t.endWait(now)
+			if model.AwaitingAnswer(s) {
+				t.waitFrom, t.waitKind = now, s
+			}
 		}
 	case t != nil:
 		end := Interrupted
@@ -111,6 +111,13 @@ func (tr *Tracker) State(w Where, s model.AgentState, now time.Time) []Event {
 		return []Event{tr.finish(w.Pane, now, end)}
 	}
 	return nil
+}
+
+func (t *turn) endWait(now time.Time) {
+	if !t.waitFrom.IsZero() {
+		t.waits = append(t.waits, waitSpan{span{t.waitFrom, now}, t.waitKind})
+		t.waitFrom, t.waitKind, t.alive = time.Time{}, "", now
+	}
 }
 
 // Close ends the turn in pane, which closed.
@@ -211,9 +218,7 @@ func (tr *Tracker) finish(pane string, now time.Time, end string) Event {
 	if end != Completed && end != Failed && t.waitFrom.IsZero() && now.Sub(t.alive) > idleMax {
 		now = t.alive.Add(idleMax) // the agent stopped answering: see idleMax
 	}
-	if !t.waitFrom.IsZero() {
-		t.waits = append(t.waits, span{t.waitFrom, now})
-	}
+	t.endWait(now)
 	if end == Completed || end == Failed {
 		// The agent finished its reply, so its calls are over: one with an
 		// id that sent no end is set aside, as in Tool.
@@ -230,6 +235,17 @@ func (tr *Tracker) finish(pane string, now time.Time, end string) Event {
 		t.calls[i].kind = Classify(t.calls[i].tool, t.calls[i].cmd)
 	}
 	e.Ms, e.Model, e.Wait, e.Tools = split(t.start, now, t.waits, t.calls)
+	if e.Provider == string(model.ProviderAntigravity) {
+		e.Unattributed, e.Model = e.Model, 0
+	}
+	if e.Wait > 0 {
+		e.Waits = map[model.AgentState]int64{}
+		for _, w := range t.waits {
+			if d := ms(w.to.Sub(t.start)) - ms(w.from.Sub(t.start)); d > 0 {
+				e.Waits[w.kind] += d
+			}
+		}
+	}
 	var slow []Cmd
 	for _, c := range t.calls {
 		if c.cmd == "" {
@@ -247,7 +263,7 @@ func (tr *Tracker) finish(pane string, now time.Time, end string) Event {
 func ms(d time.Duration) int64 { return d.Milliseconds() }
 
 // overlap is the ms of s inside any of waits, which do not overlap.
-func overlap(s span, waits []span) int64 {
+func overlap(s span, waits []waitSpan) int64 {
 	var n int64
 	for _, w := range waits {
 		if from, to := later(s.from, w.from), earlier(s.to, w.to); to.After(from) {
@@ -277,7 +293,7 @@ func earlier(a, b time.Time) time.Time {
 // runs under it, such as one waiting for approval, and time two kinds of
 // call share is split evenly between them, so the parts add up to the
 // wall time.
-func split(start, end time.Time, waits []span, calls []call) (wall, mdl, wait int64, tools map[string]int64) {
+func split(start, end time.Time, waits []waitSpan, calls []call) (wall, mdl, wait int64, tools map[string]int64) {
 	wall = ms(end.Sub(start))
 	type edge struct {
 		at   int64
@@ -292,7 +308,7 @@ func split(start, end time.Time, waits []span, calls []call) (wall, mdl, wait in
 		}
 	}
 	for _, w := range waits {
-		add(w, "")
+		add(w.span, "")
 	}
 	for _, c := range calls {
 		add(c.span, c.kind)

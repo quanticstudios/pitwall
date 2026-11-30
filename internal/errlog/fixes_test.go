@@ -43,7 +43,9 @@ func TestLikelyFix(t *testing.T) {
 		{Event{Kind: Command, Output: "zsh:1: can't create temp file for here document: no space left on device"}, ""},
 		{Event{Kind: Command, Output: "error: unknown module named foo"}, ""},
 		{Event{Kind: Command, Output: "--- FAIL: TestRateLimit (0.00s)\nexit status 1"}, ""},
-		{Event{Kind: Command, Output: "cat: /home/u/notes.md: No such file or directory"}, ""},
+		{Event{Kind: Command, Output: "cat: /home/u/notes.md: No such file or directory"}, "Use rg --files"},
+		{Event{Kind: Tool, Output: "file does not exist"}, "Use rg --files"},
+		{Event{Kind: Command, Output: "rtk: Failed to execute command: command: No such file or directory (os error 2)"}, "Run shell builtins"},
 		{Event{Kind: Command, Output: "zsh: foo not found"}, ""},
 		{Event{Kind: Command, Output: "error: model not found in registry"}, ""},
 	} {

@@ -378,6 +378,10 @@ func (b *backend) startDialing(restart bool) {
 // replaces a daemon of another Version.
 func (b *backend) dial(restart bool) {
 	wait := retryMin
+	limit := retryMax
+	if b.guest || app.Host != "" {
+		limit = remoteRetryMax
+	}
 	wasOpen := false // the shared connection, when waitRetry last looked
 	for {
 		conn, initial, err := b.redial(b.sessionName(), restart)
@@ -413,7 +417,7 @@ func (b *backend) dial(restart bool) {
 			note = fmt.Sprintf("%s. Run %s", login.reason, login.fix)
 			ask = &sidebar.Login{Reason: login.reason, Command: login.fix, URL: login.url}
 		} else {
-			wait = min(2*wait, retryMax)
+			wait = min(2*wait, limit)
 		}
 		log.Printf("reconnect: %q; next try in %v", err, delay)
 		b.mu.Lock()

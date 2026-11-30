@@ -42,6 +42,8 @@ type Activity struct {
 	// in; it is not saved.
 	Command   string `json:"-"`
 	UpdatedAt time.Time
+	// Notice marks a terminal notification that the user can view without answering.
+	Notice bool `json:"-"`
 	// Unseen is set while a needs-you activity (NeedsYou) has not been in
 	// the focused pane of a focused window since UpdatedAt.
 	Unseen bool

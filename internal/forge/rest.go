@@ -161,7 +161,8 @@ func (p *Poller) get(ctx context.Context, dir, path string) (response, error) {
 		return response{}, ErrNoGH
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return response{}, fmt.Errorf("gh api: HTTP %d", res.StatusCode)
+		endpoint, _, _ := strings.Cut(path, "?")
+		return response{}, fmt.Errorf("gh api: HTTP %d for %s", res.StatusCode, endpoint)
 	}
 	if runerr != nil {
 		return response{}, runerr

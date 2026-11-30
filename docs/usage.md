@@ -315,6 +315,12 @@ This needs notify-send from libnotify 0.7.10 or later; older ones show plain
 notifications. macOS notifications from osascript take no actions, so a
 click there does nothing, and Windows toasts stay plain.
 
+The sidebar shows how long an approval, question or plan has waited.
+After 15 minutes, Pitwall sends one reminder while the prompt remains
+unanswered. The desktop skips the reminder while you view that tab.
+
+<img src="media/approval-wait.png" alt="Sidebar approval card with a Waiting 22m label" width="288">
+
 Settings > Notifications, or `[notifications]` in config.toml, picks what
 notifies:
 
@@ -1185,9 +1191,12 @@ prompt to the agent stopping, failing, being interrupted or its pane
 closing, and the daemon writes one line per turn to `timing.jsonl` in the
 state folder: its tab, branch, agent, folder (`cwd`), start and end, and how its time split
 between the model, tools and waiting on you for an approval or an answer.
-Tool time comes from the hooks around each call, so parallel calls count
-once, and commands sort into tests, builds, lint, git, CI and `gh` (watches
-and sleeps included), installs and other shell; other tools into reading,
+New turns break down waits by approval, question and plan review. Earlier
+turns show waits with an unknown reason. Antigravity does not report
+tool durations in its completion hook, so the remaining time is
+unattributed. Tool time comes from the hooks around each call, so parallel
+calls count once. Commands sort into tests, builds, lint, git, CI and `gh`
+(including watches and sleeps), installs and other shell. Other tools sort into reading,
 editing, subagents, web and MCP. Model time is what is left. Claude Code,
 Codex, Gemini CLI and OpenCode bracket every call that runs. Claude Code
 and Codex send no end for a call another hook blocked, you denied or the

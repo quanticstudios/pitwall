@@ -495,3 +495,13 @@ func TestRESTReviewDecisionSurvivesCheckError(t *testing.T) {
 		t.Fatal("check retry repeated GraphQL for an unchanged timestamp")
 	}
 }
+
+func TestRESTFailureIdentifiesEndpoint(t *testing.T) {
+	f := newRESTFake(t)
+	const path = "repos/example/widgets/pulls?state=open&per_page=100"
+	f.set(path, fakeResponse{Status: 404})
+	_, err := NewPoller().get(context.Background(), f.repo("fix-x"), path)
+	if err == nil || err.Error() != "gh api: HTTP 404 for repos/example/widgets/pulls" {
+		t.Fatalf("REST error: %v", err)
+	}
+}

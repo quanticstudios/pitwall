@@ -221,7 +221,7 @@ func (d *Daemon) showNotice(id string, a *attention, n vt.Notification) {
 	now := time.Now()
 	a.last = now
 	a.notice = &model.Activity{PaneID: id, WorkspaceID: p.WorkspaceID, Provider: prov,
-		State: model.StateAwaitingInput, Detail: detail, UpdatedAt: now}
+		State: model.StateAwaitingInput, Detail: detail, UpdatedAt: now, Notice: true}
 	if w := d.workspace(p.WorkspaceID); w != nil {
 		w.UpdatedAt = now
 	}

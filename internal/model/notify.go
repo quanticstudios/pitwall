@@ -11,6 +11,8 @@ import (
 // workspace.
 const NotificationInterval = 3 * time.Second
 
+const promptReminderAfter = 15 * time.Minute
+
 type notificationKey struct {
 	pane    string
 	state   AgentState
@@ -29,19 +31,22 @@ type Notifications struct {
 	seen       map[notificationKey]bool
 	last       map[string]time.Time
 	pending    map[string]Activity
+	reminded   map[notificationKey]bool
+	reminder   time.Time
 }
 
 // DecideNotifications is pure: it copies history before updating it.
 // Returned activities are deliveries, by workspace id; pending activities
 // wait until the workspace's NotificationInterval expires. Only unseen
-// activities (Activity.Unseen) notify, so a notification and the attention
-// ring agree; looking at a workspace consumes its activity too.
+// activities (Activity.Unseen) notify on change. An unanswered prompt gets
+// one reminder even if the user saw it before leaving the workspace.
 func DecideNotifications(previous Notifications, next []Activity, focused bool, activeWorkspace string, now time.Time) (Notifications, []Activity) {
 	h := Notifications{
 		activities: make(map[string]Activity, len(next)),
 		seen:       maps.Clone(previous.seen),
 		last:       maps.Clone(previous.last),
 		pending:    maps.Clone(previous.pending),
+		reminded:   map[notificationKey]bool{},
 	}
 	if h.seen == nil {
 		h.seen = map[notificationKey]bool{}
@@ -91,7 +96,31 @@ func DecideNotifications(previous Notifications, next []Activity, focused bool, 
 			delete(h.pending, ws)
 		}
 	}
-	slices.SortFunc(out, func(a, b Activity) int { return strings.Compare(a.WorkspaceID, b.WorkspaceID) })
+	for _, a := range ordered {
+		if a.Notice || !AwaitingAnswer(a.State) || a.UpdatedAt.IsZero() {
+			continue
+		}
+		key := activityKey(a)
+		if previous.reminded[key] {
+			h.reminded[key] = true
+			continue
+		}
+		if focused && a.WorkspaceID == activeWorkspace {
+			continue
+		}
+		due := a.UpdatedAt.Add(promptReminderAfter)
+		if next := notifyDue(h, a.WorkspaceID); next.After(due) {
+			due = next
+		}
+		if previous.activities != nil && !now.Before(due) {
+			out = append(out, a)
+			h.reminded[key] = true
+			h.last[a.WorkspaceID] = now
+		} else if h.reminder.IsZero() || due.Before(h.reminder) {
+			h.reminder = due
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Activity) int { return strings.Compare(a.WorkspaceID, b.WorkspaceID) })
 	return h, out
 }
 
@@ -107,7 +136,7 @@ func notifyDue(h Notifications, ws string) time.Time {
 // Next is when the earliest pending notification may go out, zero when
 // none waits.
 func (h Notifications) Next() time.Time {
-	var due time.Time
+	due := h.reminder
 	for ws := range h.pending {
 		if t := notifyDue(h, ws); due.IsZero() || t.Before(due) {
 			due = t
@@ -117,7 +146,9 @@ func (h Notifications) Next() time.Time {
 }
 
 // Idle reports a history past its first snapshot with nothing pending.
-func (h Notifications) Idle() bool { return h.activities != nil && len(h.pending) == 0 }
+func (h Notifications) Idle() bool {
+	return h.activities != nil && len(h.pending) == 0 && h.reminder.IsZero()
+}
 
 // Sent records a notification of workspace ws at t, which starts its
 // interval. DecideNotifications records its own deliveries; a notifier
