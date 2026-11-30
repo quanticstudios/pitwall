@@ -470,18 +470,42 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 		s.events = append(s.events, SetView{Inbox: s.Inbox})
 	}
 	for s.newTab.Clicked(gtx) {
-		s.events = append(s.events, NewTab{Loose: true})
+		open := !s.newMenuOpen
+		s.closeMenus()
+		s.newMenuOpen = open
+	}
+	if s.newMenuOpen {
+		for s.newMenuItem[0].Clicked(gtx) {
+			s.closeMenus()
+			s.events = append(s.events, NewTab{Loose: true})
+		}
+		for s.newMenuItem[1].Clicked(gtx) {
+			s.closeMenus()
+			s.events = append(s.events, AddProject{})
+		}
 	}
 	for s.sessions.Clicked(gtx) {
 		s.events = append(s.events, OpenSessions{})
-	}
-	for s.addProject.Clicked(gtx) {
-		s.events = append(s.events, AddProject{})
 	}
 	for s.detached.Clicked(gtx) {
 		open := !s.detachedOpen
 		s.closeMenus()
 		s.detachedOpen = open
+	}
+	for s.loadModeBt.Clicked(gtx) {
+		open := !s.loadModeOpen
+		s.closeMenus()
+		s.loadModeOpen = open
+	}
+	if s.loadModeOpen {
+		for i, opt := range loadModeOptions {
+			for s.loadModeItem[i].Clicked(gtx) {
+				s.closeMenus()
+				s.loadHover.dismiss()
+				s.loadFocusKey = ""
+				s.events = append(s.events, SetMachineLoad{Mode: opt.mode})
+			}
+		}
 	}
 	for s.settings.Clicked(gtx) {
 		s.events = append(s.events, OpenSettings{})
@@ -546,7 +570,13 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 	for i := range s.snoozeBtn {
 		drain(&s.snoozeBtn[i])
 	}
-	for _, c := range []*widget.Clickable{&s.addProject, &s.detached, &s.settings, &s.newTab, &s.sessions, &s.upgrade, &s.undoBtn, &s.viewBtn, &s.reply.send, &s.loadHideBtn} {
+	for i := range s.newMenuItem {
+		drain(&s.newMenuItem[i])
+	}
+	for i := range s.loadModeItem {
+		drain(&s.loadModeItem[i])
+	}
+	for _, c := range []*widget.Clickable{&s.detached, &s.settings, &s.skillshareBt, &s.loadModeBt, &s.newTab, &s.sessions, &s.upgrade, &s.undoBtn, &s.viewBtn, &s.reply.send, &s.loadHideBtn} {
 		drain(c)
 	}
 	for _, c := range s.loadRowBtn {
@@ -557,11 +587,11 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 // snapshot is the sidebar state input can change, to spot that it did.
 func (s *Sidebar) snapshot() [8]string {
 	return [8]string{s.menuWS, s.groupMenu, s.appearance, s.renaming, s.renamingGroup, s.anchor,
-		fmt.Sprint(s.detachedOpen, s.loadMenuOpen, s.loadFocusKey, s.moveOpen, s.killArmed), fmt.Sprint(len(s.selected), s.expanded, s.folded)}
+		fmt.Sprint(s.detachedOpen, s.loadMenuOpen, s.newMenuOpen, s.loadModeOpen, s.loadFocusKey, s.moveOpen, s.killArmed), fmt.Sprint(len(s.selected), s.expanded, s.folded)}
 }
 
 func (s *Sidebar) closeMenus() {
-	s.menuWS, s.groupMenu, s.detachedOpen, s.loadMenuOpen, s.appearance, s.moveOpen, s.killArmed = "", "", false, false, "", false, ""
+	s.menuWS, s.groupMenu, s.detachedOpen, s.loadMenuOpen, s.newMenuOpen, s.loadModeOpen, s.appearance, s.moveOpen, s.killArmed = "", "", false, false, false, false, "", false, ""
 }
 
 func (s *Sidebar) toggleMenu(id string) {

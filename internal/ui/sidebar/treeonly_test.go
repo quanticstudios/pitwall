@@ -36,7 +36,7 @@ func TestTreeOnly(t *testing.T) {
 			r.Frame(&ops)
 		}
 		frame()
-		gear := f32.Pt(265, 578)
+		gear := f32.Pt(22, 578)
 		r.Queue(
 			pointer.Event{Kind: pointer.Move, Position: gear, Source: pointer.Mouse},
 			pointer.Event{Kind: pointer.Press, Position: gear, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse},

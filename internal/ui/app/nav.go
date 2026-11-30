@@ -83,6 +83,8 @@ type nav struct {
 	sidebarKeys bool
 	// machineLoad asks the window to set [sidebar] machine_load ("always" or "off").
 	machineLoad string
+	// addFolder asks the window to open the Add folder modal.
+	addFolder bool
 
 	workspace string            // active tab (workspace) id
 	tab       string            // its model.Tab, "" when it has none
@@ -1068,6 +1070,8 @@ func (n *nav) globalOp(st *model.State, act string) any {
 		n.paneMode, n.tabMode = true, false
 	case "new_task":
 		n.task = true
+	case "add_folder":
+		n.addFolder = true
 	case "open_monitor":
 		n.monitor = true
 	case "command_palette":

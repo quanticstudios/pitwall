@@ -70,7 +70,7 @@ func (s *Sidebar) header(gtx layout.Context, th *theme.Theme, session string) la
 	}}, item{w: func(gtx layout.Context) layout.Dimensions {
 		return toggleButton(gtx, th, &s.monitorBt, s.MonitorOn, icCPU)
 	}}, item{w: func(gtx layout.Context) layout.Dimensions {
-		return s.newTabButton(gtx, th)
+		return s.newTabButton(gtx, th, w, h)
 	}})...)
 	off.Pop()
 	return layout.Dimensions{Size: image.Pt(w, h)}
@@ -127,18 +127,18 @@ func (s *Sidebar) sessionButton(gtx layout.Context, th *theme.Theme, name string
 }
 
 // newTabButton is the header's + button: subtle elevated rest fill and ring,
-// brighter on hover.
-func (s *Sidebar) newTabButton(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+// brighter on hover or while its menu is open.
+func (s *Sidebar) newTabButton(gtx layout.Context, th *theme.Theme, w, h int) layout.Dimensions {
 	size := gtx.Dp(28)
 	gtx.Constraints = layout.Exact(image.Pt(size, size))
 	glyph := gtx.Dp(16)
 	box := iconBox(size, glyph)
-	return clickable(gtx, &s.newTab, func(gtx layout.Context) layout.Dimensions {
+	d := clickable(gtx, &s.newTab, func(gtx layout.Context) layout.Dimensions {
 		rect := image.Rect(0, 0, box, box)
 		r := gtx.Dp(6)
 		fill := theme.Mix(th.Sidebar, th.Fg, 0.05)
 		col := theme.Mix(th.Fg, th.Muted, 0.3)
-		if s.newTab.Hovered() {
+		if s.newTab.Hovered() || s.newMenuOpen {
 			fill = th.SurfaceSecondary
 			col = th.Fg
 		}
@@ -149,6 +149,19 @@ func (s *Sidebar) newTabButton(gtx layout.Context, th *theme.Theme) layout.Dimen
 		})
 		return layout.Dimensions{Size: image.Pt(size, size)}
 	})
+	if s.newMenuOpen {
+		m := op.Record(gtx.Ops)
+		s.catcher(gtx)
+		minPt := image.Pt(w-gtx.Dp(18)-size, (h-1-size)/2)
+		anchor := image.Rectangle{Min: minPt, Max: minPt.Add(image.Pt(size, size))}
+		entries := []menuEntry{
+			{c: &s.newMenuItem[0], icon: icPlus, text: "New tab"},
+			{c: &s.newMenuItem[1], icon: icFolderPlus, text: "Add folder"},
+		}
+		s.menuList(gtx, th, anchor, entries)
+		op.Defer(gtx.Ops, m.Stop())
+	}
+	return d
 }
 
 // toggleButton is a header button for a view that is on or off: the glyph,

@@ -180,7 +180,13 @@ type Sidebar struct {
 	rows     map[string]*rowState
 	list     layout.List
 
-	addProject, detached, settings, newTab, sessions, upgrade widget.Clickable
+	detached, settings, newTab, sessions, upgrade, loadModeBt widget.Clickable
+	newMenuOpen                                               bool
+	newMenuItem                                               [2]widget.Clickable
+	loadModeOpen                                              bool
+	loadModeItem                                              [3]widget.Clickable
+	footTipOf                                                 *widget.Clickable
+	footTipSince, footTipShown                                time.Time
 
 	// session is the session drawn; switchedAt is when it last changed, for
 	// the header's flash.
