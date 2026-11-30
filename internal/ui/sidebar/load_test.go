@@ -115,11 +115,26 @@ func collectSemantics(r *input.Router) []string {
 	return out
 }
 
+func collectSemanticBounds(r *input.Router) map[string]image.Rectangle {
+	out := map[string]image.Rectangle{}
+	var walk func([]input.SemanticNode)
+	walk = func(nodes []input.SemanticNode) {
+		for _, n := range nodes {
+			if n.Desc.Label != "" {
+				out[n.Desc.Label] = n.Desc.Bounds
+			}
+			walk(n.Children)
+		}
+	}
+	walk(r.AppendSemantics(nil))
+	return out
+}
+
 func TestSidebarLoadHiddenWhenUnknown(t *testing.T) {
 	st := loadTestState(nil) // older peer or non-Linux
 	var s Sidebar
 	got := labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &st, "s1", "w1") }, 288, time.Now())
-	for _, bad := range []string{"cpu, 5 min", "mem", "disk", "This machine"} {
+	for _, bad := range []string{"cpu", "5 min", "mem", "disk", "This machine"} {
 		if slices.Contains(got, bad) {
 			t.Errorf("nil load showed %q in %q", bad, got)
 		}
@@ -133,7 +148,7 @@ func TestSidebarLoadHiddenWhenUnknown(t *testing.T) {
 		},
 	}
 	got = labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &st, "s1", "w1") }, 288, time.Now())
-	for _, bad := range []string{"cpu, 5 min", "mem", "disk", "update pitwall for load"} {
+	for _, bad := range []string{"cpu", "5 min", "mem", "disk", "update pitwall for load"} {
 		if slices.Contains(got, bad) {
 			t.Errorf("multi-host without any load data showed %q in %q", bad, got)
 		}
@@ -145,7 +160,7 @@ func TestSidebarLoadSingleAndMultiHost(t *testing.T) {
 	st := loadTestState(&model.MachineLoad{CPU: 24, Mem: 61, DiskFree: 42})
 	var s Sidebar
 	got := labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &st, "s1", "w1") }, 288, now)
-	for _, want := range []string{"cpu, 5 min", "mem", "disk", "local", "24%", "61%", "58%"} {
+	for _, want := range []string{"cpu", "5 min", "mem", "disk", "local", "24%", "61%", "58%"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("single machine missing %q in %q", want, got)
 		}
@@ -162,7 +177,7 @@ func TestSidebarLoadSingleAndMultiHost(t *testing.T) {
 		},
 	}
 	got = labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &st, "s1", "w1") }, 288, now)
-	for _, want := range []string{"cpu, 5 min", "mem", "disk", "local", "18%", "52%", "box", "97%", "94%", "CPU 97% · Mem 94% · Disk 3% free", "old", "update pitwall for load"} {
+	for _, want := range []string{"cpu", "5 min", "mem", "disk", "local", "18%", "52%", "box", "97%", "94%", "CPU 97% · Mem 94% · Disk 3% free", "old", "update pitwall for load"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("multi-host missing %q in %q", want, got)
 		}
@@ -176,7 +191,7 @@ func TestSidebarLoadSingleAndMultiHost(t *testing.T) {
 		t.Errorf("offline host gpu should not have a load row")
 	}
 
-	// Column headers ("mem", "disk") must fit their column widths without clipping.
+	// Column headers ("cpu", "mem", "disk") must fit their value boxes without clipping.
 	var ops op.Ops
 	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(240, 40)}}
 	th := theme.Dark()
@@ -184,10 +199,293 @@ func TestSidebarLoadSingleAndMultiHost(t *testing.T) {
 	for _, h := range []struct {
 		text string
 		w    int
-	}{{"mem", cols.memW}, {"disk", cols.diskW}} {
+	}{{"cpu", cols.cpu.valW}, {"mem", cols.mem.valW}, {"disk", cols.disk.valW}} {
 		dims := label(gtx, th, medium(th.MonoFont), th.Sp(9), th.TextQuiet, h.text)
 		if dims.Size.X > h.w {
-			t.Errorf("header %q width %d exceeds column width %d", h.text, dims.Size.X, h.w)
+			t.Errorf("header %q width %d exceeds value box width %d", h.text, dims.Size.X, h.w)
+		}
+	}
+}
+
+func TestLoadColumnsAndRowPairing(t *testing.T) {
+	// At a 280dp sidebar (px=8, rowPad=4 -> inner width 256dp), column gutters
+	// are 12dp, each metric column puts its right-aligned value box 3dp before
+	// its graph, CPU trace takes the remaining width (45dp), and bars are 26dp.
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(280, 600)),
+	}
+	const (
+		px     = 8
+		rowPad = 4
+		stripW = 280 - 2*px
+		innerW = stripW - 2*rowPad
+		rowH   = 24
+		headH  = 12
+	)
+	cols := loadColumns(gtx, innerW)
+
+	if cols.gap != 12 {
+		t.Fatalf("gap = %d, want 12", cols.gap)
+	}
+	if cols.pairGap != 3 {
+		t.Fatalf("pairGap = %d, want 3", cols.pairGap)
+	}
+	if got := cols.cpuX - cols.nameW; got != 12 {
+		t.Errorf("name->cpu gap = %d, want 12", got)
+	}
+	if got := cols.memX - (cols.cpuX + cols.cpuW); got != 12 {
+		t.Errorf("cpu->mem gap = %d, want 12", got)
+	}
+	if got := cols.diskX - (cols.memX + cols.memW); got != 12 {
+		t.Errorf("mem->disk gap = %d, want 12", got)
+	}
+	if cols.diskX+cols.diskW != innerW {
+		t.Errorf("right edge = %d, want %d", cols.diskX+cols.diskW, innerW)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		colX, colW int
+		p          loadPair
+		wantValW   int
+		wantGraphW int
+	}{
+		{"cpu", cols.cpuX, cols.cpuW, cols.cpu, 26, 45},
+		{"mem", cols.memX, cols.memW, cols.mem, 25, 26},
+		{"disk", cols.diskX, cols.diskW, cols.disk, 25, 26},
+	} {
+		if tc.p.valX != tc.colX {
+			t.Errorf("%s valX = %d, want %d", tc.name, tc.p.valX, tc.colX)
+		}
+		if tc.p.valW != tc.wantValW {
+			t.Errorf("%s valW = %d, want %d", tc.name, tc.p.valW, tc.wantValW)
+		}
+		if gap := tc.p.graphX - (tc.p.valX + tc.p.valW); gap != 3 {
+			t.Errorf("%s value->graph gap = %d, want 3", tc.name, gap)
+		}
+		if tc.p.graphW != tc.wantGraphW {
+			t.Errorf("%s graphW = %d, want %d", tc.name, tc.p.graphW, tc.wantGraphW)
+		}
+		if tc.p.graphX+tc.p.graphW != tc.colX+tc.colW {
+			t.Errorf("%s graph right edge = %d, want %d", tc.name, tc.p.graphX+tc.p.graphW, tc.colX+tc.colW)
+		}
+	}
+
+	// Render header and a row (CPU 9%, mem 57%, disk 58% used) and verify each
+	// header starts at its column left edge and each right-aligned value ends
+	// 3dp left of its own graph.
+	var s Sidebar
+	th := theme.Dark()
+	m := machineLoad{
+		key:   "",
+		name:  "local",
+		title: "This machine",
+		load:  &model.MachineLoad{CPU: 9, Mem: 57, DiskFree: 42, Seq: 1},
+	}
+	var r input.Router
+	ops.Reset()
+	hgtx := layout.Context{
+		Ops:         &ops,
+		Source:      r.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(stripW, headH+2+rowH)),
+	}
+	ho := op.Offset(image.Pt(rowPad, 0)).Push(hgtx.Ops)
+	s.loadHeaderRow(hgtx, th, cols, headH)
+	ho.Pop()
+	ro := op.Offset(image.Pt(0, headH+2)).Push(hgtx.Ops)
+	rg := hgtx
+	rg.Constraints = layout.Exact(image.Pt(stripW, rowH))
+	s.loadTraceRow(rg, th, cols, rowPad, m)
+	ro.Pop()
+	r.Frame(&ops)
+
+	measureW := func(txt string, sp unit.Sp, maxW int) int {
+		var mo op.Ops
+		mg := layout.Context{
+			Ops:         &mo,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(maxW, rowH)},
+		}
+		return label(mg, th, medium(th.MonoFont), sp, th.Fg, txt).Size.X
+	}
+
+	bounds := collectSemanticBounds(&r)
+	// Each column header right-aligns to its value box's right edge so it lines
+	// up with the numbers below; "5 min" left-aligns at the CPU trace's start.
+	for _, tc := range []struct {
+		header string
+		p      loadPair
+	}{
+		{"cpu", cols.cpu},
+		{"mem", cols.mem},
+		{"disk", cols.disk},
+	} {
+		b, ok := bounds[tc.header]
+		if !ok {
+			t.Fatalf("missing header %q in %v", tc.header, bounds)
+		}
+		textW := measureW(tc.header, th.Sp(9), tc.p.valW)
+		if textW > tc.p.valW {
+			t.Errorf("header %q width %d exceeds value box %d", tc.header, textW, tc.p.valW)
+		}
+		gotRight := b.Min.X + textW
+		wantRight := rowPad + tc.p.valX + tc.p.valW
+		if gotRight != wantRight {
+			t.Errorf("header %q right edge = %d (Min.X=%d + textW=%d), want %d (value box right edge)", tc.header, gotRight, b.Min.X, textW, wantRight)
+		}
+		if b.Min.X < rowPad+tc.p.valX {
+			t.Errorf("header %q Min.X = %d overflows left of column %d", tc.header, b.Min.X, rowPad+tc.p.valX)
+		}
+	}
+	if b, ok := bounds["5 min"]; !ok {
+		t.Fatalf(`missing header "5 min" in %v`, bounds)
+	} else {
+		if wantX := rowPad + cols.cpu.graphX; b.Min.X != wantX {
+			t.Errorf(`header "5 min" Min.X = %d, want %d (trace start)`, b.Min.X, wantX)
+		}
+		if w5 := measureW("5 min", th.Sp(9), cols.cpu.graphW); w5 > cols.cpu.graphW {
+			t.Errorf(`header "5 min" width %d exceeds trace width %d`, w5, cols.cpu.graphW)
+		}
+	}
+
+	// "100%" must fit in the CPU value box (26dp) and bar value box (25dp) without clipping.
+	if w100 := measureW("100%", th.Sp(10), 100); w100 > cols.cpu.valW {
+		t.Errorf(`CPU "100%%" width %d exceeds cpu.valW %d`, w100, cols.cpu.valW)
+	}
+	if w100 := measureW("100%", th.Sp(9.5), 100); w100 > cols.mem.valW {
+		t.Errorf(`bar "100%%" width %d exceeds mem.valW %d`, w100, cols.mem.valW)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		label string
+		sp    unit.Sp
+		p     loadPair
+	}{
+		{"cpu", "9%", th.Sp(10), cols.cpu},
+		{"mem", "57%", th.Sp(9.5), cols.mem},
+		{"disk", "58%", th.Sp(9.5), cols.disk},
+	} {
+		b, ok := bounds[tc.label]
+		if !ok {
+			t.Fatalf("missing value %q in %v", tc.label, bounds)
+		}
+		textW := measureW(tc.label, tc.sp, tc.p.valW)
+		// widget.Label's semantic bounds keep the box width (valW) when shifted
+		// right by hrow, so Min.X is the text's left edge and Min.X+textW is its
+		// right edge.
+		gotRight := b.Min.X + textW
+		wantRight := rowPad + tc.p.valX + tc.p.valW
+		graphLeft := rowPad + tc.p.graphX
+		if gotRight != wantRight {
+			t.Errorf("%s value %q right edge = %d (Min.X=%d + textW=%d), want %d", tc.name, tc.label, gotRight, b.Min.X, textW, wantRight)
+		}
+		if gap := graphLeft - gotRight; gap != 3 {
+			t.Errorf("%s value->graph gap = %d, want 3 (val right=%d, graph left=%d)", tc.name, gap, gotRight, graphLeft)
+		}
+		if b.Min.X < rowPad+tc.p.valX {
+			t.Errorf("%s value %q Min.X = %d overflows left of column %d", tc.name, tc.label, b.Min.X, rowPad+tc.p.valX)
+		}
+	}
+
+	// Verify rendered pixels when headless GPU is available: column gutters
+	// (12dp) stay pure sidebar background and each bar's leftmost pixel sits
+	// 3dp right of its value box.
+	win, err := headless.NewWindow(stripW, headH+2+rowH)
+	if err != nil {
+		return
+	}
+	defer win.Release()
+	var renderOps op.Ops
+	paint.FillShape(&renderOps, th.Sidebar, clip.Rect{Max: image.Pt(stripW, headH+2+rowH)}.Op())
+	hgtx = layout.Context{
+		Ops:         &renderOps,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(stripW, headH+2+rowH)),
+	}
+	ho = op.Offset(image.Pt(rowPad, 0)).Push(hgtx.Ops)
+	s.loadHeaderRow(hgtx, th, cols, headH)
+	ho.Pop()
+	ro = op.Offset(image.Pt(0, headH+2)).Push(hgtx.Ops)
+	rg = hgtx
+	rg.Constraints = layout.Exact(image.Pt(stripW, rowH))
+	s.loadTraceRow(rg, th, cols, rowPad, m)
+	ro.Pop()
+	if err := win.Frame(&renderOps); err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, stripW, headH+2+rowH))
+	if err := win.Screenshot(img); err != nil {
+		t.Fatal(err)
+	}
+	rowTop := headH + 2
+	isBg := func(x, y int) bool {
+		c := img.RGBAAt(x, y)
+		return c.R == th.Sidebar.R && c.G == th.Sidebar.G && c.B == th.Sidebar.B
+	}
+	// Column gutters between CPU->mem and mem->disk must be 12px of clean background.
+	for _, g := range []struct {
+		name   string
+		x0, x1 int
+	}{
+		{"cpu->mem", rowPad + cols.cpuX + cols.cpuW, rowPad + cols.memX},
+		{"mem->disk", rowPad + cols.memX + cols.memW, rowPad + cols.diskX},
+	} {
+		if g.x1-g.x0 != 12 {
+			t.Fatalf("%s gutter width = %d, want 12", g.name, g.x1-g.x0)
+		}
+		for x := g.x0; x < g.x1; x++ {
+			for y := rowTop; y < rowTop+rowH; y++ {
+				if !isBg(x, y) {
+					t.Errorf("%s gutter painted non-bg pixel at (%d,%d)", g.name, x, y)
+					break
+				}
+			}
+		}
+	}
+	// Each pair's 3px gap between value box and graph must be clean background,
+	// and each graph must paint pixels starting at graphX.
+	barMidY := rowTop + rowH/2
+	for _, tc := range []struct {
+		name  string
+		p     loadPair
+		isBar bool
+	}{
+		{"cpu", cols.cpu, false},
+		{"mem", cols.mem, true},
+		{"disk", cols.disk, true},
+	} {
+		gapStart := rowPad + tc.p.valX + tc.p.valW
+		gapEnd := rowPad + tc.p.graphX
+		for x := gapStart; x < gapEnd; x++ {
+			for y := rowTop; y < rowTop+rowH; y++ {
+				if !isBg(x, y) {
+					t.Errorf("%s pair gap painted non-bg pixel at (%d,%d)", tc.name, x, y)
+					break
+				}
+			}
+		}
+		if tc.isBar {
+			if isBg(gapEnd, barMidY) {
+				t.Errorf("%s bar missing pixel at graphX=%d, y=%d", tc.name, gapEnd, barMidY)
+			}
+		} else {
+			painted := false
+			for x := gapEnd; x < gapEnd+tc.p.graphW && !painted; x++ {
+				for y := rowTop; y < rowTop+rowH; y++ {
+					if !isBg(x, y) {
+						painted = true
+						break
+					}
+				}
+			}
+			if !painted {
+				t.Errorf("cpu trace painted no pixels in [%d..%d)", gapEnd, gapEnd+tc.p.graphW)
+			}
 		}
 	}
 }
@@ -238,7 +536,7 @@ func TestSidebarLoadConnectedHostWithoutLoad(t *testing.T) {
 	// staying up with only "update pitwall for load" rows, and resets its ring.
 	s.Hosts[0].Up = false
 	got = render(t0.Add(time.Second))
-	for _, bad := range []string{"cpu, 5 min", "update pitwall for load"} {
+	for _, bad := range []string{"cpu", "5 min", "update pitwall for load"} {
 		if slices.Contains(got, bad) {
 			t.Fatalf("strip stayed visible with no Up host having load data: leaked %q in %q", bad, got)
 		}
@@ -297,7 +595,7 @@ func TestSidebarLoadSettingModes(t *testing.T) {
 	// "off": no strip and no warning card even when overloaded.
 	s := Sidebar{MachineLoad: config.MachineLoadOff}
 	got := labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &hot, "s1", "w1") }, 288, now)
-	for _, bad := range []string{"cpu, 5 min", "local", "97%", "Memory 93%"} {
+	for _, bad := range []string{"cpu", "5 min", "local", "97%", "Memory 93%"} {
 		if slices.Contains(got, bad) {
 			t.Errorf("machine_load=off showed %q in %q", bad, got)
 		}
@@ -306,21 +604,21 @@ func TestSidebarLoadSettingModes(t *testing.T) {
 	// "warn": hidden while healthy, still records history, shows when overloaded, hides again when clear.
 	s = Sidebar{MachineLoad: config.MachineLoadWarn}
 	got = labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &healthy, "s1", "w1") }, 288, now)
-	if slices.Contains(got, "cpu, 5 min") {
+	if slices.Contains(got, "5 min") {
 		t.Fatalf("machine_load=warn showed strip when healthy: %q", got)
 	}
 	if hist := s.loadHistoryValues(""); len(hist) != 1 || hist[0] != 15 {
 		t.Fatalf("machine_load=warn did not record background history: %v", hist)
 	}
 	got = labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &hot, "s1", "w1") }, 288, now.Add(5*time.Second))
-	for _, want := range []string{"cpu, 5 min", "97%", "93%"} {
+	for _, want := range []string{"cpu", "5 min", "97%", "93%"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("machine_load=warn missing %q when overloaded: %q", want, got)
 		}
 	}
 	clearSt := loadTestState(&model.MachineLoad{CPU: 20, Mem: 50, DiskFree: 50, Seq: 3})
 	got = labels(func(gtx layout.Context) { s.Layout(gtx, theme.Dark(), &clearSt, "s1", "w1") }, 288, now.Add(10*time.Second))
-	if slices.Contains(got, "cpu, 5 min") {
+	if slices.Contains(got, "5 min") {
 		t.Fatalf("machine_load=warn stayed visible after overload cleared: %q", got)
 	}
 
@@ -549,8 +847,8 @@ func TestLoadTraceScaleAndYMapping(t *testing.T) {
 		t.Fatalf("full 5m sparkline bounds = [%.2f..%.2f], want [%.2f..%.2f]", ptsFull[0].X, ptsFull[len(ptsFull)-1].X, minX, maxX)
 	}
 
-	// Row sparkline draws a quiet max label when autoscale hides the 95% rule,
-	// omits it at 100% scale, and skips it if the box is too narrow.
+	// Row sparkline omits inline ceiling text labels (the hover card shows the
+	// y scale) so a second percentage never sits next to the row's CPU reading.
 	sparkLabels := func(pts []int, w int) []string {
 		var r input.Router
 		var ops op.Ops
@@ -561,17 +859,17 @@ func TestLoadTraceScaleAndYMapping(t *testing.T) {
 		r.Frame(&ops)
 		return collectSemantics(&r)
 	}
-	if got := sparkLabels([]int{1, 2, 4}, 78); !slices.Contains(got, "10%") {
-		t.Errorf("autoscaled sparkline missing max label 10%% in %q", got)
-	}
-	if got := sparkLabels([]int{10, 25, 30}, 78); !slices.Contains(got, "50%") {
-		t.Errorf("autoscaled sparkline missing max label 50%% in %q", got)
-	}
-	if got := sparkLabels([]int{20, 60}, 78); slices.Contains(got, "100%") {
-		t.Errorf("100%% scale sparkline should rely on 95%% rule instead of max label: %q", got)
-	}
-	if got := sparkLabels([]int{1, 2, 4}, 16); slices.Contains(got, "10%") {
-		t.Errorf("narrow sparkline should omit max label to avoid collision: %q", got)
+	for _, tc := range []struct {
+		pts []int
+		bad string
+	}{
+		{[]int{1, 2, 4}, "10%"},
+		{[]int{10, 25, 30}, "50%"},
+		{[]int{20, 60}, "100%"},
+	} {
+		if got := sparkLabels(tc.pts, 78); slices.Contains(got, tc.bad) {
+			t.Errorf("row sparkline drew inline ceiling label %q in %q", tc.bad, got)
+		}
 	}
 }
 
@@ -668,7 +966,7 @@ func TestSidebarLoadWarningDismissAndClear(t *testing.T) {
 	_ = render()
 	st.Load = nil
 	got = render()
-	if slices.Contains(got, "cpu, 5 min") || slices.Contains(got, "50%") {
+	if slices.Contains(got, "5 min") || slices.Contains(got, "50%") {
 		t.Fatalf("stale cached load showed after nil update: %q", got)
 	}
 }

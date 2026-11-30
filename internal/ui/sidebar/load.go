@@ -601,43 +601,77 @@ func (s *Sidebar) loadSection(gtx layout.Context, th *theme.Theme, local *model.
 	return y, rects
 }
 
+// loadPair holds pixel offsets and widths for a metric column: a right-aligned
+// value box followed by its graph (CPU trace or memory/disk bar) after pairGap.
+type loadPair struct {
+	valX, valW     int
+	graphX, graphW int
+}
+
 // loadCols holds pixel column offsets and widths for the Traces strip.
 type loadCols struct {
-	nameW, cpuX, cpuW, memX, memW, diskX, diskW, gap int
+	nameW, cpuX, cpuW, memX, memW, diskX, diskW, gap, pairGap int
+	cpu, mem, disk                                            loadPair
+}
+
+func loadPairLayout(x, w, valW, pairGap int) loadPair {
+	valW = min(valW, max(0, w))
+	graphX := x + valW + pairGap
+	graphW := max(0, x+w-graphX)
+	return loadPair{valX: x, valW: valW, graphX: graphX, graphW: graphW}
 }
 
 func loadColumns(gtx layout.Context, w int) loadCols {
-	gap := gtx.Dp(6)
+	gap := gtx.Dp(12)
+	pairGap := gtx.Dp(3)
 	nameW := gtx.Dp(38)
-	memW := gtx.Dp(50)
-	diskW := gtx.Dp(50)
+	cpuValW := gtx.Dp(26)
+	barValW := gtx.Dp(25)
+	memW := gtx.Dp(54)
+	diskW := gtx.Dp(54)
 	cpuW := max(gtx.Dp(36), w-nameW-memW-diskW-3*gap)
 	cpuX := nameW + gap
 	memX := cpuX + cpuW + gap
 	diskX := memX + memW + gap
-	return loadCols{nameW: nameW, cpuX: cpuX, cpuW: cpuW, memX: memX, memW: memW, diskX: diskX, diskW: diskW, gap: gap}
+	return loadCols{
+		nameW:   nameW,
+		cpuX:    cpuX,
+		cpuW:    cpuW,
+		memX:    memX,
+		memW:    memW,
+		diskX:   diskX,
+		diskW:   diskW,
+		gap:     gap,
+		pairGap: pairGap,
+		cpu:     loadPairLayout(cpuX, cpuW, cpuValW, pairGap),
+		mem:     loadPairLayout(memX, memW, barValW, pairGap),
+		disk:    loadPairLayout(diskX, diskW, barValW, pairGap),
+	}
 }
 
-// loadHeaderRow draws the quiet column names above the machine rows.
+// loadHeaderRow draws the quiet column names above the machine rows: each
+// metric label right-aligns to its value box to line up with the numbers below,
+// and "5 min" left-aligns over the CPU trace.
 func (s *Sidebar) loadHeaderRow(gtx layout.Context, th *theme.Theme, c loadCols, h int) {
 	f := medium(th.MonoFont)
 	sz := th.Sp(9)
 	col := th.TextQuiet
-	draw := func(x, w int, txt string) {
+	draw := func(x, w int, right bool, txt string) {
 		if w <= 0 {
 			return
 		}
 		o := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Exact(image.Pt(w, h))
-		hrow(g, h, 0, item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
+		hrow(g, h, 0, item{shrink: !right, right: right, w: func(gtx layout.Context) layout.Dimensions {
 			return label(gtx, th, f, sz, col, txt)
 		}})
 		o.Pop()
 	}
-	draw(c.cpuX, c.cpuW, "cpu, 5 min")
-	draw(c.memX, c.memW, "mem")
-	draw(c.diskX, c.diskW, "disk")
+	draw(c.cpu.valX, c.cpu.valW, true, "cpu")
+	draw(c.cpu.graphX, c.cpu.graphW, false, "5 min")
+	draw(c.mem.valX, c.mem.valW, true, "mem")
+	draw(c.disk.valX, c.disk.valW, true, "disk")
 }
 
 // loadTraceRow draws one machine row: host-tinted name, 5-minute CPU trace and
@@ -694,22 +728,9 @@ func (s *Sidebar) loadTraceRow(gtx layout.Context, th *theme.Theme, c loadCols, 
 			return layout.Dimensions{Size: size}
 		}
 
-		// Column 2: 5-minute CPU trace + current value.
+		// Column 2: current CPU value, then its 5-minute trace.
 		l := m.load
-		cpuValW := gtx.Dp(26)
-		sparkGap := gtx.Dp(4)
-		sparkW := max(0, c.cpuW-cpuValW-sparkGap)
-		sparkH := gtx.Dp(18)
 		cpuLvl := l.CPULevel()
-		if sparkW > 0 {
-			pts := s.loadHistoryValues(m.key)
-			if len(pts) == 0 && l.CPU >= 0 {
-				pts = []int{l.CPU}
-			}
-			so := op.Offset(image.Pt(c.cpuX, (h-sparkH)/2)).Push(gtx.Ops)
-			drawLoadSpark(gtx, th, pts, cpuLvl, sparkW, sparkH, rowBg)
-			so.Pop()
-		}
 		cpuTxt := "-"
 		if l.CPU >= 0 {
 			cpuTxt = strconv.Itoa(l.CPU) + "%"
@@ -718,18 +739,30 @@ func (s *Sidebar) loadTraceRow(gtx layout.Context, th *theme.Theme, c loadCols, 
 		if cpuLvl != model.LoadNormal {
 			cpuTxtCol = th.Readable(loadLevelColor(th, cpuLvl), rowBg)
 		}
-		vo := op.Offset(image.Pt(c.cpuX+c.cpuW-cpuValW, 0)).Push(gtx.Ops)
-		vg := gtx
-		vg.Constraints = layout.Exact(image.Pt(cpuValW, h))
-		hrow(vg, h, 0, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, th, medium(th.MonoFont), th.Sp(10), cpuTxtCol, cpuTxt)
-		}})
-		vo.Pop()
+		if c.cpu.valW > 0 {
+			vo := op.Offset(image.Pt(c.cpu.valX, 0)).Push(gtx.Ops)
+			vg := gtx
+			vg.Constraints = layout.Exact(image.Pt(c.cpu.valW, h))
+			hrow(vg, h, 0, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
+				return label(gtx, th, medium(th.MonoFont), th.Sp(10), cpuTxtCol, cpuTxt)
+			}})
+			vo.Pop()
+		}
+		sparkH := gtx.Dp(18)
+		if c.cpu.graphW > 0 {
+			pts := s.loadHistoryValues(m.key)
+			if len(pts) == 0 && l.CPU >= 0 {
+				pts = []int{l.CPU}
+			}
+			so := op.Offset(image.Pt(c.cpu.graphX, (h-sparkH)/2)).Push(gtx.Ops)
+			drawLoadSpark(gtx, th, pts, cpuLvl, c.cpu.graphW, sparkH, rowBg)
+			so.Pop()
+		}
 
-		// Column 3: memory bar + percent.
-		drawLoadMiniBar(gtx, th, c.memX, c.memW, h, l.Mem, l.MemLevel(), rowBg)
-		// Column 4: disk used bar + percent.
-		drawLoadMiniBar(gtx, th, c.diskX, c.diskW, h, l.DiskUsed(), l.DiskLevel(), rowBg)
+		// Column 3: memory percent, then its bar.
+		drawLoadMiniBar(gtx, th, c.mem, h, l.Mem, l.MemLevel(), rowBg)
+		// Column 4: disk used percent, then its bar.
+		drawLoadMiniBar(gtx, th, c.disk, h, l.DiskUsed(), l.DiskLevel(), rowBg)
 
 		return layout.Dimensions{Size: size}
 	}
@@ -741,30 +774,13 @@ func (s *Sidebar) loadTraceRow(gtx layout.Context, th *theme.Theme, c loadCols, 
 	clickable(gtx, btn, content)
 }
 
-// drawLoadMiniBar draws one short rounded horizontal bar beside its right-
-// aligned percent value.
-func drawLoadMiniBar(gtx layout.Context, th *theme.Theme, x, w, h, pct int, lvl model.LoadLevel, rowBg color.NRGBA) {
-	if w <= 0 {
+// drawLoadMiniBar draws one right-aligned percent value followed by its short
+// rounded horizontal bar.
+func drawLoadMiniBar(gtx layout.Context, th *theme.Theme, p loadPair, h, pct int, lvl model.LoadLevel, rowBg color.NRGBA) {
+	if p.valW <= 0 && p.graphW <= 0 {
 		return
 	}
-	valW := gtx.Dp(25)
-	barGap := gtx.Dp(3)
-	barW := max(0, w-valW-barGap)
-	barH := max(gtx.Dp(4), 2)
-	rad := barH / 2
 	col := loadLevelColor(th, lvl)
-
-	if barW > 0 {
-		by := (h - barH) / 2
-		track := image.Rect(x, by, x+barW, by+barH)
-		paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(track, rad).Op(gtx.Ops))
-		if pct > 0 {
-			fw := min(barW, max(barH/2, int(math.Round(float64(barW)*float64(min(100, pct))/100))))
-			fill := image.Rect(x, by, x+fw, by+barH)
-			paint.FillShape(gtx.Ops, col, clip.UniformRRect(fill, min(rad, fw/2)).Op(gtx.Ops))
-		}
-	}
-
 	txt := "-"
 	if pct >= 0 {
 		txt = strconv.Itoa(pct) + "%"
@@ -773,13 +789,28 @@ func drawLoadMiniBar(gtx layout.Context, th *theme.Theme, x, w, h, pct int, lvl 
 	if lvl != model.LoadNormal {
 		txtCol = th.Readable(col, rowBg)
 	}
-	vo := op.Offset(image.Pt(x+w-valW, 0)).Push(gtx.Ops)
-	vg := gtx
-	vg.Constraints = layout.Exact(image.Pt(valW, h))
-	hrow(vg, h, 0, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-		return label(gtx, th, medium(th.MonoFont), th.Sp(9.5), txtCol, txt)
-	}})
-	vo.Pop()
+	if p.valW > 0 {
+		vo := op.Offset(image.Pt(p.valX, 0)).Push(gtx.Ops)
+		vg := gtx
+		vg.Constraints = layout.Exact(image.Pt(p.valW, h))
+		hrow(vg, h, 0, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
+			return label(gtx, th, medium(th.MonoFont), th.Sp(9.5), txtCol, txt)
+		}})
+		vo.Pop()
+	}
+
+	if p.graphW > 0 {
+		barH := max(gtx.Dp(4), 2)
+		rad := barH / 2
+		by := (h - barH) / 2
+		track := image.Rect(p.graphX, by, p.graphX+p.graphW, by+barH)
+		paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(track, rad).Op(gtx.Ops))
+		if pct > 0 {
+			fw := min(p.graphW, max(barH/2, int(math.Round(float64(p.graphW)*float64(min(100, pct))/100))))
+			fill := image.Rect(p.graphX, by, p.graphX+fw, by+barH)
+			paint.FillShape(gtx.Ops, col, clip.UniformRRect(fill, min(rad, fw/2)).Op(gtx.Ops))
+		}
+	}
 }
 
 // Adapted from sector: view/draw.go
@@ -851,9 +882,9 @@ func loadSparkPoints(pts []int, minX, maxX float32, scale int, padY, plotH float
 }
 
 // drawLoadSpark draws the 5-minute CPU trace in a w by h box: a subtle
-// baseline, a dashed 95% warning rule when inside the autoscaled y axis (or a
-// tiny quiet max label at the top left otherwise), tinted area fill, crisp
-// stroke and current-value dot.
+// baseline, a dashed 95% warning rule when inside the autoscaled y axis, tinted
+// area fill, crisp stroke and current-value dot. Scale labels live in the hover
+// card so no second percentage sits beside the row's CPU reading.
 func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.LoadLevel, w, h int, rowBg color.NRGBA) {
 	if w <= 2 || h <= 2 {
 		return
@@ -868,7 +899,6 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 	botY := padY + plotH
 
 	n := len(pts)
-	minX := float32(0)
 	if model.LoadCPUWarn <= scale {
 		// Dashed warning line at LoadCPUWarn (95%) when inside the y scale.
 		limY := int(math.Round(float64(yOf(model.LoadCPUWarn))))
@@ -877,23 +907,11 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 		for dx := 0; dx < w; dx += dashOn + dashOff {
 			paint.FillShape(gtx.Ops, dashCol, clip.Rect{Min: image.Pt(dx, limY), Max: image.Pt(min(w, dx+dashOn), limY+1)}.Op())
 		}
-	} else if n > 0 {
-		// Tiny quiet ceiling label at the top left when autoscale hides the 95% rule.
-		m := op.Record(gtx.Ops)
-		lg := gtx
-		lg.Constraints = layout.Constraints{Max: image.Pt(w, h)}
-		d := label(lg, th, th.MonoFont, th.Sp(8), th.TextQuiet, strconv.Itoa(scale)+"%")
-		call := m.Stop()
-		gap := gtx.Dp(2)
-		if d.Size.X+gap+gtx.Dp(16) <= w {
-			call.Add(gtx.Ops)
-			minX = float32(d.Size.X + gap)
-		}
 	}
 
 	// Subtle baseline so low-load traces sit anchored across the plot width.
 	baseY := min(h-1, int(math.Round(float64(botY))))
-	paint.FillShape(gtx.Ops, theme.Mix(rowBg, th.Muted, 0.16), clip.Rect{Min: image.Pt(int(minX), baseY), Max: image.Pt(w, baseY+1)}.Op())
+	paint.FillShape(gtx.Ops, theme.Mix(rowBg, th.Muted, 0.16), clip.Rect{Min: image.Pt(0, baseY), Max: image.Pt(w, baseY+1)}.Op())
 
 	if n == 0 {
 		return
@@ -904,14 +922,14 @@ func drawLoadSpark(gtx layout.Context, th *theme.Theme, pts []int, lvl model.Loa
 	if n == 1 {
 		p := f32.Pt(maxX, yOf(pts[0]))
 		// Short flat lead-in so a single reading still reads as a trace.
-		leadX := max(minX, maxX-float32(gtx.Dp(5)))
+		leadX := max(float32(0), maxX-float32(gtx.Dp(5)))
 		lead := []f32.Point{f32.Pt(leadX, p.Y), p}
 		fillLoadArea(gtx, lead, botY, fillCol)
 		strokeLoadPolyline(gtx, lead, float32(gtx.Dp(1))*1.25, col)
 		drawLoadDot(gtx, p, dotR, col)
 		return
 	}
-	fpts := loadSparkPoints(pts, minX, maxX, scale, padY, plotH)
+	fpts := loadSparkPoints(pts, 0, maxX, scale, padY, plotH)
 	// Tinted area fill under the trace, flattened against rowBg so Gio's linear
 	// alpha blending does not overshoot.
 	fillLoadArea(gtx, fpts, botY, fillCol)
