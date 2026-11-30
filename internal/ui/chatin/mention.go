@@ -19,6 +19,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
@@ -208,17 +209,168 @@ func (c *Composer) mentionChips(gtx layout.Context, th *theme.Theme) {
 	}
 }
 
-// slashChip covers the draft's leading /command with a chip when the
-// agent has that command or skill, so it reads as one and not as prose.
-func (c *Composer) slashChip(gtx layout.Context, th *theme.Theme, env Env) {
-	if env.Snap == nil {
+// skillSpans calls fn with the rune span [s, e) of every occurrence of
+// tok in txt preceded by start-of-string or whitespace and followed by
+// end-of-string, whitespace, or trailing sentence punctuation.
+func skillSpans(txt, tok string, fn func(s, e int)) {
+	if tok == "" || len(tok) > len(txt) {
 		return
 	}
-	txt := c.Text()
-	tok, _, _ := strings.Cut(txt, " ")
-	tok, _, _ = strings.Cut(tok, "\n")
-	if KnownSlash(tok, env.Snap.Commands) {
-		c.textChip(gtx, th, th.Purple, 0, utf8.RuneCountInString(tok), tok)
+	tokRunes := utf8.RuneCountInString(tok)
+	bytePos, runePos := 0, 0
+	for bytePos < len(txt) {
+		i := strings.Index(txt[bytePos:], tok)
+		if i < 0 {
+			return
+		}
+		matchByte := bytePos + i
+		runePos += utf8.RuneCountInString(txt[bytePos:matchByte])
+		endByte := matchByte + len(tok)
+		leftOK := matchByte == 0
+		if !leftOK {
+			prev, _ := utf8.DecodeLastRuneInString(txt[:matchByte])
+			leftOK = unicode.IsSpace(prev)
+		}
+		rightOK := endByte == len(txt)
+		if !rightOK {
+			next, _ := utf8.DecodeRuneInString(txt[endByte:])
+			rightOK = unicode.IsSpace(next) || strings.ContainsRune(".,;:!?)]}", next)
+		}
+		if leftOK && rightOK {
+			fn(runePos, runePos+tokRunes)
+		}
+		_, w := utf8.DecodeRuneInString(txt[matchByte:])
+		bytePos = matchByte + w
+		runePos++
+	}
+}
+
+// leadingSlash returns the rune span and token of txt's first
+// whitespace-delimited word when it is a slash command (starts with /,
+// length > 1, and contains no second / or \).
+func leadingSlash(txt string) (start, end int, tok string, ok bool) {
+	r := []rune(txt)
+	i := 0
+	for i < len(r) && unicode.IsSpace(r[i]) {
+		i++
+	}
+	if i >= len(r) || r[i] != '/' {
+		return 0, 0, "", false
+	}
+	s := i
+	for i < len(r) && !unicode.IsSpace(r[i]) {
+		i++
+	}
+	w := string(r[s:i])
+	if len(w) <= 1 || strings.ContainsAny(w[1:], "/\\") {
+		return 0, 0, "", false
+	}
+	return s, i, w, true
+}
+
+// matchCommand finds a command in cmds whose name or alias matches name,
+// ignoring case.
+func matchCommand(name string, cmds []session.Command) (session.Command, bool) {
+	if name == "" {
+		return session.Command{}, false
+	}
+	for _, c := range cmds {
+		if strings.EqualFold(c.Name, name) || slices.ContainsFunc(c.Aliases, func(a string) bool { return strings.EqualFold(a, name) }) {
+			return c, true
+		}
+	}
+	return session.Command{}, false
+}
+
+// singleLeadingSkill reports whether s's agent expands only the first
+// leading /skill (Claude Code under -p / managed chats; its TUI and agy
+// stack several).
+func singleLeadingSkill(s *session.Snapshot) bool {
+	return s != nil && s.Provider == model.ProviderClaude && (s.Managed || s.PaneID == "")
+}
+
+type chipSpan struct {
+	start, end int
+	tok        string
+}
+
+// chipSpans returns the rune spans in txt that slashChip paints purple:
+// leading /commands, Codex $skills anywhere, and mid-text /skills
+// explicitly picked from the / menu (at most one for Claude -p).
+func (c *Composer) chipSpans(env Env, txt string) []chipSpan {
+	if env.Snap == nil || len(env.Snap.Commands) == 0 {
+		return nil
+	}
+	cmds := env.Snap.Commands
+	p := env.Snap.Provider
+	var out []chipSpan
+
+	if p == model.ProviderCodex {
+		if s, e, tok, ok := leadingSlash(txt); ok {
+			if cmd, found := matchCommand(tok[1:], cmds); found && !isSkill(cmd) {
+				return []chipSpan{{s, e, tok}}
+			}
+		}
+		for _, cmd := range cmds {
+			if !isSkill(cmd) {
+				continue
+			}
+			tok := "$" + cmd.Name
+			skillSpans(txt, tok, func(s, e int) { out = append(out, chipSpan{s, e, tok}) })
+		}
+		return out
+	}
+
+	single := singleLeadingSkill(env.Snap)
+	if s, e, tok, ok := leadingSlash(txt); ok {
+		cmd, found := matchCommand(tok[1:], cmds)
+		if !found {
+			return nil
+		}
+		out = append(out, chipSpan{s, e, tok})
+		if !isSkill(cmd) || single {
+			return out
+		}
+		// Both agy and Claude Code's TUI stack contiguous leading /skills.
+		r := []rune(txt)
+		for pos := e; pos < len(r); {
+			for pos < len(r) && unicode.IsSpace(r[pos]) {
+				pos++
+			}
+			if pos >= len(r) || r[pos] != '/' {
+				break
+			}
+			ws := pos
+			for pos < len(r) && !unicode.IsSpace(r[pos]) {
+				pos++
+			}
+			w := string(r[ws:pos])
+			if len(w) <= 1 || strings.ContainsAny(w[1:], "/\\") {
+				break
+			}
+			sc, ok := matchCommand(w[1:], cmds)
+			if !ok || !isSkill(sc) {
+				break
+			}
+			out = append(out, chipSpan{ws, pos, w})
+		}
+		return out
+	}
+
+	for _, name := range c.slash.ActivePicks(p, cmds, single, txt) {
+		tok := "/" + name
+		skillSpans(txt, tok, func(s, e int) { out = append(out, chipSpan{s, e, tok}) })
+	}
+	return out
+}
+
+// slashChip covers every command or skill token in the draft that the
+// agent will run: a leading /command, Codex $skills anywhere, and
+// mid-text /skills explicitly picked from the / menu. Free-text /words
+// are never chipped, so display and send never disagree.
+func (c *Composer) slashChip(gtx layout.Context, th *theme.Theme, env Env) {
+	for _, sp := range c.chipSpans(env, c.Text()) {
+		c.textChip(gtx, th, th.Purple, sp.start, sp.end, sp.tok)
 	}
 }
 

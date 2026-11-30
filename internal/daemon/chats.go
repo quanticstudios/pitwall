@@ -1389,7 +1389,9 @@ func (c *chat) read(r proto.ChatRead) (proto.ChatDeltas, error) {
 		}
 	}
 	from := window(c.snap.Content, len(c.snap.Content))
-	out.Snapshot, out.Older = wireSnapshot(c.snap, from), int64(from)
+	s := c.snap
+	s.Managed = true
+	out.Snapshot, out.Older = wireSnapshot(s, from), int64(from)
 	return out, nil
 }
 

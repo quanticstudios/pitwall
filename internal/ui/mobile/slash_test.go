@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"context"
 	"image"
 	"image/png"
 	"os"
@@ -163,5 +164,108 @@ func TestPhoneSlashMenu(t *testing.T) {
 	tap("$release")
 	if got := c.cmp.ed.Text(); got != "$release " { // Codex reads a skill as $name
 		t.Fatalf("codex pick: %q", got)
+	}
+}
+
+type recordSendAPI struct {
+	fakeAPI
+	sent []string
+}
+
+func (r *recordSendAPI) Send(_ context.Context, _, text string) (uint64, error) {
+	r.sent = append(r.sent, text)
+	return 1, nil
+}
+
+// Explicit mid-text /skill picks from the phone's / menu prepend the
+// skill on send (and cap to one on Claude -p chats); free-text /words
+// are never rewritten.
+func TestPhoneMidTextSkillSend(t *testing.T) {
+	th := Theme()
+	const w, h, scale = 400, 760, 2
+	win, err := headless.NewWindow(w*scale, h*scale)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer win.Release()
+
+	run := func(agent string, chat bool, setup func(c *chatView, draft func(string, int), tap func(string))) (sent string) {
+		t.Helper()
+		c := newChat("p1")
+		c.slashes.cmds = phoneCommands
+		api := &recordSendAPI{}
+		env := chatEnv{
+			Online: true, Open: true,
+			Tab: remote.Tab{Item: remote.Item{Pane: "p1", Agent: agent, State: "completed"}, Chat: chat, Send: true},
+			Do: func(fn func(context.Context, chatAPI) error, done func(error)) {
+				done(fn(context.Background(), api))
+			},
+		}
+		var r input.Router
+		var ops op.Ops
+		frame := func() {
+			ops.Reset()
+			gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale},
+				Constraints: layout.Exact(image.Pt(w*scale, h*scale)), Now: time.Unix(1e9, 0)}
+			c.layout(gtx, th, env)
+			r.Frame(&ops)
+		}
+		draft := func(s string, caret int) {
+			setDraft(&c.cmp.ed, s)
+			c.cmp.ed.SetCaret(caret, caret)
+			frame()
+			frame()
+		}
+		tap := func(label string) {
+			t.Helper()
+			for _, n := range r.AppendSemantics(nil) {
+				if n.Desc.Label == label {
+					p := f32.Pt(float32(n.Desc.Bounds.Min.X+n.Desc.Bounds.Max.X)/2, float32(n.Desc.Bounds.Min.Y+n.Desc.Bounds.Max.Y)/2)
+					r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: p},
+						pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: p})
+					frame()
+					frame()
+					return
+				}
+			}
+			t.Fatalf("no row %q", label)
+		}
+		frame()
+		r.Source().Execute(key.FocusCmd{Tag: &c.cmp.ed})
+		setup(&c, draft, tap)
+		c.sendDraft(env)
+		if len(api.sent) != 1 {
+			t.Fatalf("sent %+v, want 1", api.sent)
+		}
+		if c.cmp.ed.Text() != "" {
+			t.Fatalf("box not cleared after send: %q", c.cmp.ed.Text())
+		}
+		return api.sent[0]
+	}
+
+	// agy mid-text pick rewrites on send.
+	if got := run("antigravity", false, func(c *chatView, draft func(string, int), tap func(string)) {
+		draft("please run /re and then push", 14)
+		tap("/code-review")
+	}); got != "/code-review please run /code-review and then push" {
+		t.Errorf("agy pick sent %q", got)
+	}
+
+	// Free-text /skill without picking from menu is never rewritten.
+	if got := run("antigravity", false, func(c *chatView, draft func(string, int), _ func(string)) {
+		draft("don't run /code-review yet", 26)
+	}); got != "don't run /code-review yet" {
+		t.Errorf("free text sent %q", got)
+	}
+
+	// Claude -p (Chat: true) caps two mid-text picks to the first skill.
+	if got := run("claude", true, func(c *chatView, draft func(string, int), tap func(string)) {
+		draft("run /re", 7)
+		tap("/release")
+		s := c.cmp.ed.Text() + "and /pd"
+		draft(s, len(s))
+		tap("/pdf")
+	}); got != "/release run /release and /pdf " {
+		t.Errorf("claude -p two picks sent %q", got)
 	}
 }

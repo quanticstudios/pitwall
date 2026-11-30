@@ -31,10 +31,11 @@ type SlashMenu struct {
 	sel    int    // the highlighted row
 	picked string // its name, which keeps the highlight when the list is read again
 	query  string
-	start  int    // the word's rune index in the draft
-	note   string // shown in place of rows when there are none; it takes no keys but Esc
-	shut   string // the text Esc closed the menu on; it stays shut until the text changes
-	codex  bool   // the chat is Codex's, which takes a skill as $name
+	start  int      // the word's rune index in the draft
+	note   string   // shown in place of rows when there are none; it takes no keys but Esc
+	shut   string   // the text Esc closed the menu on; it stays shut until the text changes
+	codex  bool     // the chat is Codex's, which takes a skill as $name
+	picks  []string // mid-text /skill names explicitly picked from the menu in this draft
 	anchor image.Rectangle
 	tag    int // the menu's own press target
 	// hovered is the row under the pointer this frame, and was last
@@ -235,18 +236,78 @@ func (s *SlashMenu) update(txt string, caret int, cmds []session.Command, p mode
 	}
 }
 
-// midPrompt reports whether provider p reads a /skill that is not the
-// prompt's first word.
+// midPrompt reports whether provider p offers /skill picks past the
+// prompt's first word (Antigravity and Claude Code rewrite explicit
+// mid-text picks to leading form on send; Codex uses $skill).
 func midPrompt(p model.Provider) bool {
 	return p == "" || p == model.ProviderClaude || p == model.ProviderAntigravity
 }
 
-// MidCommands is the commands a provider reads in the middle of a
-// prompt: skills and custom commands, never a built-in.
+// isSkill reports whether c is a user, project, plugin or system skill
+// rather than a built-in or terminal-only command.
+func isSkill(c session.Command) bool {
+	return !c.Terminal && (c.Source == "user" || c.Source == "project" || c.Source == "plugin" || c.Source == "system")
+}
+
+// MidCommands is the commands that may be picked in the middle of a
+// prompt: skills and custom commands, never a built-in or terminal-only
+// command.
 func MidCommands(cmds []session.Command) []session.Command {
 	return slices.DeleteFunc(slices.Clone(cmds), func(c session.Command) bool {
-		return c.Terminal || (c.Source != "user" && c.Source != "project" && c.Source != "plugin" && c.Source != "system")
+		return !isSkill(c)
 	})
+}
+
+// ResetPicks forgets mid-text /skill picks recorded for the current draft.
+func (s *SlashMenu) ResetPicks() { s.picks = nil }
+
+// ActivePicks returns the explicitly picked mid-text /skill names that
+// still appear in text and exist in cmds, and will be prepended on send
+// for provider p. Free-text /words that were not picked from the menu
+// are never included, and prompts that already start with a /command
+// return nil. When singleSkill is true (Claude -p managed chats, which
+// expand only the first leading skill), at most one pick is returned.
+func (s *SlashMenu) ActivePicks(p model.Provider, cmds []session.Command, singleSkill bool, text string) []string {
+	if len(s.picks) == 0 || len(cmds) == 0 || !midPrompt(p) {
+		return nil
+	}
+	if _, _, _, ok := leadingSlash(text); ok {
+		return nil
+	}
+	var out []string
+	for _, name := range s.picks {
+		cmd, ok := matchCommand(name, cmds)
+		if !ok || !isSkill(cmd) {
+			continue
+		}
+		found := false
+		skillSpans(text, "/"+name, func(int, int) { found = true })
+		if found {
+			out = append(out, name)
+			if singleSkill {
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Apply prepends each active picked mid-text skill as "/name " ahead of
+// text, leaving text otherwise unchanged. Free-text /words are never
+// rewritten.
+func (s *SlashMenu) Apply(p model.Provider, cmds []session.Command, singleSkill bool, text string) string {
+	picks := s.ActivePicks(p, cmds, singleSkill, text)
+	if len(picks) == 0 {
+		return text
+	}
+	var b strings.Builder
+	for _, name := range picks {
+		b.WriteByte('/')
+		b.WriteString(name)
+		b.WriteByte(' ')
+	}
+	b.WriteString(text)
+	return b.String()
 }
 
 // key runs key e on the open menu of ed, whose text is txt: Up and
@@ -295,6 +356,9 @@ func (s *SlashMenu) pick(gtx layout.Context, ed *widget.Editor, txt, name string
 	}
 	ed.SetCaret(start, end)
 	ed.Insert(mark + name + " ")
+	if start > 0 && mark == "/" && !slices.Contains(s.picks, name) {
+		s.picks = append(s.picks, name)
+	}
 	s.rows, s.note = nil, ""
 	gtx.Execute(key.FocusCmd{Tag: ed})
 }

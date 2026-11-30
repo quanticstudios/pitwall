@@ -135,3 +135,114 @@ func TestPaneChatCodexSkillSend(t *testing.T) {
 		}
 	}
 }
+
+// The daemon never rewrites free-text /skill mentions on send (so prose
+// such as "don't run /fleet yet" or "GET /api returns 500" and
+// agent-to-agent notes go verbatim); a leading /fleet (as rewritten by
+// the composer on an explicit mid-text pick) goes to agy as one write
+// with its Enter, and phoneChatMenu refreshes pc.commands() like the
+// desktop.
+func TestPaneChatNoFreeTextRewriteAndPhoneMenuRefresh(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	dir := t.TempDir()
+	writeSkill := func(path, name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("---\nname: "+name+"\ndescription: Test skill\n---\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSkill(filepath.Join(dir, ".claude", "skills", "fleet", "SKILL.md"), "fleet")
+	writeSkill(filepath.Join(dir, ".gemini", "config", "skills", "fleet", "SKILL.md"), "fleet")
+	writeSkill(filepath.Join(dir, ".gemini", "config", "skills", "api", "SKILL.md"), "api")
+
+	copyTo := func(src, name string) string {
+		t.Helper()
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	claudeLog := filepath.Join(dir, "s.jsonl")
+	os.WriteFile(claudeLog, []byte(`{"type":"user","uuid":"p1","timestamp":"2026-11-18T10:00:00Z","message":{"role":"user","content":"hi"}}`+"\n"), 0o600)
+	d.mu.Lock()
+	d.st.Panes[0].Transcript = claudeLog
+	d.st.Panes[0].Env = []string{"CLAUDE_CONFIG_DIR=" + filepath.Join(dir, ".claude")}
+	d.st.Panes[2].Provider, d.st.Panes[2].Transcript = model.ProviderAntigravity, copyTo("../session/antigravity/testdata/transcript_full.jsonl", "agy.jsonl")
+	d.st.Panes[2].Env = []string{"HOME=" + dir}
+	for _, id := range []string{"a", "c"} {
+		d.st.Activities[d.activityIndex(id)].State = model.StateCompleted
+	}
+	d.mu.Unlock()
+	for _, i := range []int{0, 2} {
+		f.pane(i).mu.Lock()
+		f.pane(i).screen = []string{"> "}
+		f.pane(i).mu.Unlock()
+	}
+
+	// phoneChatMenu refreshes pc.commands() without requiring a prior read.
+	cmds := d.phoneChatMenu("c")
+	foundFleet := false
+	for _, cmd := range cmds {
+		if cmd.Name == "fleet" && cmd.Source == "user" {
+			foundFleet = true
+		}
+	}
+	if !foundFleet {
+		t.Fatalf("phoneChatMenu(c) did not refresh commands: %+v", cmds)
+	}
+
+	// Free-text prompts containing /fleet or /api are never rewritten by
+	// the daemon.
+	for _, tc := range []struct {
+		id, text string
+		pane     int
+	}{
+		{"c", "don't run /fleet yet", 2},
+		{"c", "GET /api returns 500", 2},
+		{"a", "don't re-run /fleet", 0},
+	} {
+		before := len(f.pane(tc.pane).got())
+		if r, _ := d.chatRequest(context.Background(), proto.ChatSend{Chat: tc.id, Text: tc.text}); r.(proto.ChatResult).Code != "" {
+			t.Fatalf("%s send %q: %+v", tc.id, tc.text, r)
+		}
+		got := gotAfter(t, f.pane(tc.pane), before, len(tc.text)+1)
+		if strings.Contains(got, "/fleet "+tc.text) || strings.Contains(got, "/api "+tc.text) {
+			t.Errorf("%s rewrote free text %q to %q", tc.id, tc.text, got)
+		}
+		if !strings.Contains(got, tc.text) {
+			t.Errorf("%s typed %q, want %q", tc.id, got, tc.text)
+		}
+	}
+
+	// A leading /fleet (as sent by the composer after a mid-text pick)
+	// reaches agy as one write with Enter so agy runs it.
+	var agyWrites []string
+	p2 := f.pane(2)
+	p2.mu.Lock()
+	n2 := len(p2.input)
+	p2.wrote = func() { agyWrites = append(agyWrites, string(p2.input[n2:])); n2 = len(p2.input) }
+	p2.mu.Unlock()
+
+	lead := "/fleet fix everything else using /fleet"
+	before := len(p2.got())
+	if r, _ := d.chatRequest(context.Background(), proto.ChatSend{Chat: "c", Text: lead}); r.(proto.ChatResult).Code != "" {
+		t.Fatalf("agy leading send: %+v", r)
+	}
+	wantAgy := lead + "\r"
+	if got := gotAfter(t, p2, before, len(wantAgy)); got != wantAgy {
+		t.Errorf("agy leading typed %q, want %q", got, wantAgy)
+	}
+	p2.mu.Lock()
+	if len(agyWrites) != 1 || agyWrites[0] != wantAgy {
+		t.Errorf("agy leading writes %q, want single write %q", agyWrites, wantAgy)
+	}
+	p2.mu.Unlock()
+}

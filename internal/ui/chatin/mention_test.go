@@ -165,3 +165,95 @@ func TestKnownSlash(t *testing.T) {
 		}
 	}
 }
+
+// TestSlashChipSpans checks that composer chips match what the agent
+// will run: leading /commands, Codex $skills (never /skill), and
+// explicitly picked mid-text /skills (capped to one on Claude -p), never
+// free-text /words.
+func TestSlashChipSpans(t *testing.T) {
+	cmds := []session.Command{
+		{Name: "review"},
+		{Name: "fleet", Source: "user"},
+		{Name: "ship", Source: "project"},
+	}
+	for _, tc := range []struct {
+		name  string
+		snap  session.Snapshot
+		picks []string
+		text  string
+		want  []chipSpan
+	}{
+		{
+			"agy free text gets no chip",
+			session.Snapshot{Provider: "antigravity", PaneID: "p", Commands: cmds},
+			nil,
+			"don't run /fleet yet",
+			nil,
+		},
+		{
+			"agy picked mid-text skill gets chip",
+			session.Snapshot{Provider: "antigravity", PaneID: "p", Commands: cmds},
+			[]string{"fleet"},
+			"fix it using /fleet.",
+			[]chipSpan{{13, 19, "/fleet"}},
+		},
+		{
+			"claude TUI stacks two picked skills",
+			session.Snapshot{Provider: "claude", PaneID: "p", Commands: cmds},
+			[]string{"fleet", "ship"},
+			"use /fleet and /ship ",
+			[]chipSpan{{4, 10, "/fleet"}, {15, 20, "/ship"}},
+		},
+		{
+			"claude -p chips only first picked skill",
+			session.Snapshot{Provider: "claude", PaneID: "c", Managed: true, Commands: cmds},
+			[]string{"fleet", "ship"},
+			"use /fleet and /ship ",
+			[]chipSpan{{4, 10, "/fleet"}},
+		},
+		{
+			"claude -p leading stacked skills chips only first",
+			session.Snapshot{Provider: "claude", Managed: true, Commands: cmds},
+			nil,
+			"/fleet /ship fix it",
+			[]chipSpan{{0, 6, "/fleet"}},
+		},
+		{
+			"agy leading stacked skills chips both",
+			session.Snapshot{Provider: "antigravity", PaneID: "p", Commands: cmds},
+			nil,
+			"/fleet /ship fix it",
+			[]chipSpan{{0, 6, "/fleet"}, {7, 12, "/ship"}},
+		},
+		{
+			"codex leading built-in chipped",
+			session.Snapshot{Provider: "codex", PaneID: "p", Commands: cmds},
+			nil,
+			"/review diff",
+			[]chipSpan{{0, 7, "/review"}},
+		},
+		{
+			"codex leading /skill not chipped",
+			session.Snapshot{Provider: "codex", PaneID: "p", Commands: cmds},
+			nil,
+			"/fleet fix it",
+			nil,
+		},
+		{
+			"codex $skill chipped even after leading /skill prose",
+			session.Snapshot{Provider: "codex", PaneID: "p", Commands: cmds},
+			nil,
+			"/fleet is old; use $ship.",
+			[]chipSpan{{19, 24, "$ship"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var c Composer
+			c.slash.picks = tc.picks
+			got := c.chipSpans(Env{Snap: &tc.snap}, tc.text)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("chipSpans(%q) = %+v, want %+v", tc.text, got, tc.want)
+			}
+		})
+	}
+}

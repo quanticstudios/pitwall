@@ -19,6 +19,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/ui/chatin"
@@ -776,12 +777,15 @@ func effortGlyph(gtx C, th *theme.Theme, level int, col color.NRGBA) D {
 // transcript has it. On a failure the text stays in the box.
 func (c *chatView) sendDraft(env chatEnv) {
 	k := &c.cmp
-	text := k.ed.Text()
+	raw := k.ed.Text()
+	p := model.Provider(env.Tab.Agent)
+	single := env.Tab.Chat && p == model.ProviderClaude
+	text := c.slashes.Apply(p, c.slashes.cmds, single, raw)
 	attachment := k.attachment
 	k.sending, k.notSent = true, ""
 	pane := c.pane
-	p := c.data.Send(text)
-	p.Image = attachment != nil
+	pend := c.data.Send(text)
+	pend.Image = attachment != nil
 	tabUpdates := c.tabUpdates
 	var id uint64
 	env.Do(func(ctx context.Context, api chatAPI) (err error) {
@@ -807,22 +811,23 @@ func (c *chatView) sendDraft(env chatEnv) {
 		}
 		k.sending = false
 		if err != nil {
-			c.data.Drop(p)
+			c.data.Drop(pend)
 			k.notSent = err.Error()
 			return
 		}
 		if k.attachment == attachment {
 			k.attachment = nil
 		}
-		if k.ed.Text() == text {
+		if k.ed.Text() == raw {
 			k.ed.SetText("")
+			c.slashes.ResetPicks()
 		}
-		if c.data.Has(p) { // else the transcript showed it before this answer
+		if c.data.Has(pend) { // else the transcript showed it before this answer
 			tab := env.Tab
 			if c.tabUpdates != tabUpdates {
 				tab = c.tab
 			}
-			c.data.Sent(p, id, tab, env.now())
+			c.data.Sent(pend, id, tab, env.now())
 			if c.tabUpdates != tabUpdates {
 				c.data.Update(tab, env.now()) // the queue can drain before the HTTP answer arrives
 			}

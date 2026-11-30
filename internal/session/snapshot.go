@@ -59,6 +59,9 @@ type Snapshot struct {
 	// after Content; the transcript's own items replace it as they land.
 	// Pitwall's; a DeltaLive sets it.
 	Live []Item `json:"live,omitempty"`
+	// Managed marks a chat tab driven by a session.Driver (such as
+	// claude -p), as opposed to a terminal pane chat; pitwall's.
+	Managed bool `json:"managed,omitempty"`
 
 	// Extra holds the keys of aide's snapshot that pitwall has no field for.
 	Extra map[string]json.RawMessage `json:"-"`

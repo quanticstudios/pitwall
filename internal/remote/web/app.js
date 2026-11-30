@@ -316,6 +316,7 @@ function openChat(p, push) {
   more.textContent = '';
   model = '';
   commands = null;
+  slash.pickedSkills = [];
   first = 0;
   hasMore = false;
   stick = true;
@@ -1112,7 +1113,7 @@ text.addEventListener('keydown', (e) => {
 
 let commands = null;          // the open chat's, from its "commands" event; an older daemon sends none, and no menu opens
 const slashUsed = new Map();  // the commands picked here, by name, which rank first
-const slash = { rows: [], start: 0, sel: 0, query: '', picked: '', shut: '' };
+const slash = { rows: [], start: 0, sel: 0, query: '', picked: '', shut: '', pickedSkills: [] };
 const slashEl = $('slash');
 
 // slashWord is the /word the caret is in: its index and the whole word. The
@@ -1166,7 +1167,7 @@ function slashMatches(cmds, query, used) {
     .map((m) => m.c);
 }
 
-// midPrompt is whether provider p reads a /skill past the prompt's first word.
+// midPrompt is whether provider p offers /skill picks past the prompt's first word.
 function midPrompt(p) { return !p || p === 'claude' || p === 'antigravity'; }
 
 // midCommands is the skills and custom commands, never a built-in.
@@ -1198,6 +1199,36 @@ function slashPick(text, start, name, mark = '/') {
   if (text[end] === ' ') end++;
   const put = mark + name + ' ';
   return { text: text.slice(0, start) + put + text.slice(end), caret: start + put.length };
+}
+
+// slashApply ports chatin.SlashMenu.Apply: prepends each explicitly picked
+// mid-text /skill that still appears in text and exists in cmds. Free-text
+// /words that were not picked are never rewritten.
+function slashApply(text, picks, p, cmds, singleSkill) {
+  if (!picks || !picks.length || !cmds || !cmds.length || !midPrompt(p)) return text;
+  const first = text.trimStart().split(/\s+/)[0] || '';
+  if (first.length > 1 && first[0] === '/' && !/[/\\]/.test(first.slice(1))) return text;
+  const skills = midCommands(cmds);
+  const active = [];
+  for (const name of picks) {
+    const lower = name.toLowerCase();
+    if (!skills.some((c) => c.name.toLowerCase() === lower || (c.aliases || []).some((a) => a.toLowerCase() === lower))) continue;
+    const tok = '/' + name;
+    let at = 0, found = false;
+    while ((at = text.indexOf(tok, at)) >= 0) {
+      const leftOK = at === 0 || /\s/.test(text[at - 1]);
+      const end = at + tok.length;
+      const rightOK = end === text.length || /[\s.,;:!?)\]}]/.test(text[end]);
+      if (leftOK && rightOK) { found = true; break; }
+      at++;
+    }
+    if (found) {
+      active.push(name);
+      if (singleSkill) break;
+    }
+  }
+  if (!active.length) return text;
+  return active.map((n) => '/' + n + ' ').join('') + text;
 }
 
 // slashNote is the quiet note at a row's right, as chatin.RowNote.
@@ -1254,7 +1285,11 @@ function slashDraw() {
 function slashAgent() { const t = tabOf(pane); return t ? t.agent : ''; }
 
 function slashChoose(c) {
-  const r = slashPick(text.value, slash.start, c.name, slashMark(c, slashAgent()));
+  const mark = slashMark(c, slashAgent());
+  const r = slashPick(text.value, slash.start, c.name, mark);
+  if (slash.start > 0 && mark === '/' && !slash.pickedSkills.includes(c.name)) {
+    slash.pickedSkills.push(c.name);
+  }
   slashUsed.set(c.name, (slashUsed.get(c.name) || 0) + 1);
   text.value = r.text;
   text.focus();
@@ -1286,14 +1321,18 @@ function slashKey(e) {
 
 composer.onsubmit = (e) => {
   e.preventDefault();
-  const body = text.value;
+  const raw = text.value;
   const image = attachment, target = pane;
-  if (imageSending || (!body.trim() && !image) || !target) return;
-  if (boxAnswers(body, image) && answerCard.boxAnswer(body)) {
+  if (imageSending || (!raw.trim() && !image) || !target) return;
+  if (boxAnswers(raw, image) && answerCard.boxAnswer(raw)) {
     text.value = '';
+    slash.pickedSkills = [];
     grow();
     return;
   }
+  const t = tabOf(pane);
+  const body = slashApply(raw, slash.pickedSkills, slashAgent(), commands, !!(t && t.chat && t.agent === 'claude'));
+  slash.pickedSkills = [];
   if (image) { imageSending = true; $("send").disabled = true; }
   const p = { text: body, image: !!image, after: Math.max(0, ...shown.keys()), node: el('div', 'msg user pending', body || (image ? 'Picture' : '')) };
   p.label = el('span', 'state', 'Sending');
@@ -1303,7 +1342,6 @@ composer.onsubmit = (e) => {
   toBottom();
   text.value = '';
   grow();
-  const t = tabOf(pane);
   (image ? uploadImage(target, image.file) : Promise.resolve(''))
     .then((image) => api('/api/send', { pane: target, text: body, image }))
     .then((r) => {
