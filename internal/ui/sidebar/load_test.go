@@ -990,10 +990,16 @@ func TestSidebarLoadCompactAtSmallHeight(t *testing.T) {
 	s.Layout(gtx, theme.Dark(), &st, "s1", "w1")
 	r.Frame(&ops)
 	got := collectSemantics(&r)
-	for _, want := range []string{"api-server", "Add folder"} {
-		if !slices.Contains(got, want) {
-			t.Errorf("360dp sidebar lost %q: %q", want, got)
-		}
+	if !slices.Contains(got, "api-server") {
+		t.Errorf("360dp sidebar lost %q: %q", "api-server", got)
+	}
+	// Footer icon row stays visible at the bottom of the 360dp sidebar.
+	r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(8+14, 360-8-14)})
+	ops.Reset()
+	s.Layout(gtx, theme.Dark(), &st, "s1", "w1")
+	r.Frame(&ops)
+	if !s.settings.Hovered() {
+		t.Errorf("360dp sidebar lost footer settings button")
 	}
 	if !slices.ContainsFunc(got, func(l string) bool { return strings.Contains(l, "more warning") }) {
 		t.Errorf("expected capped warning overflow note at 360dp: %q", got)

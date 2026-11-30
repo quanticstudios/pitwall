@@ -87,6 +87,7 @@ type Keys struct {
 	DenyPrompt      Binding `toml:"deny_prompt" group:"Agents" doc:"Deny the permission prompt of the focused pane, else of the shown tab, as its Deny button does"`
 	NewTask         Binding `toml:"new_task" group:"Agents" doc:"New task: start an agent on a prompt in a tab of its own, now or from the queue once a running agent finishes"`
 	NewTab          Binding `toml:"new_tab" group:"Tabs" doc:"New tab below this one, in its folder"`
+	AddFolder       Binding `toml:"add_folder" group:"Tabs" doc:"Add folder: add a folder as a group in the sidebar"`
 	CloseTab        Binding `toml:"close_tab" group:"Tabs" doc:"Close the tab and all its panes"`
 	PeekTab         Binding `toml:"peek_tab" group:"Tabs" doc:"Peek at tab: pick a tab and show its focused pane over this one, to read, scroll and type into without leaving your place. Esc closes the peek. Alt+click on a sidebar row and Space on a board card peek too"`
 	KeepPeek        Binding `toml:"keep_peek" group:"Tabs" doc:"Go to the peeked tab: close the peek and show its tab. The window takes this key only while a peek is open"`

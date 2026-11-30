@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- The sidebar footer now shows one left-aligned row of quiet icon buttons with tooltips (settings, skillshare with its count badge when installed, detached tabs, and a new bar chart icon whose dropdown menu sets `[sidebar] machine_load` to Always, When overloaded, or Off), with the update button as a single refresh icon on the right edge only when an update is ready. Add folder moved out of the footer and stays reachable from the header "+" menu and the command palette.
+
 ## v0.3.20
 
 - Machine load rows in the sidebar footer now place each right-aligned percent value 3dp before its own graph (CPU value then trace, memory value then bar, disk value then bar) with 12dp gutters between columns, right-aligning the `cpu`, `mem` and `disk` headers over their numbers, placing `5 min` over the CPU trace, and leaving the autoscale ceiling label in the hover card so no second percentage sits beside the CPU reading.

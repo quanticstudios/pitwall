@@ -2,6 +2,7 @@ package sidebar
 
 import (
 	"image"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -9,6 +10,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -20,9 +22,24 @@ type ToggleSkillshare struct{}
 // icSkillshare names skillshare's mark: drawIcon draws drawMark for it.
 const icSkillshare = "skillshare-mark"
 
+const (
+	footTipDelay = 500 * time.Millisecond
+	footTipChain = 300 * time.Millisecond
+)
+
+var loadModeOptions = [3]struct {
+	mode  string
+	label string
+}{
+	{config.MachineLoadAlways, "Always"},
+	{config.MachineLoadWarn, "When overloaded"},
+	{config.MachineLoadOff, "Off"},
+}
+
 // footer: any machine load warning cards and per-machine load rows, the plan
-// limits' meter when it shows, then Add folder, the update button when there
-// is one, skillshare while its CLI is on PATH, detached tabs, settings.
+// limits' meter when it shows, any keyboard hints, then one left-aligned row
+// of quiet icon buttons (settings, skillshare when installed, detached tabs,
+// machine load) and the update icon alone on the right when an update is ready.
 func (s *Sidebar) footer(gtx layout.Context, v *view) layout.Dimensions {
 	th := v.th
 	w := gtx.Constraints.Max.X
@@ -58,89 +75,126 @@ func (s *Sidebar) footer(gtx layout.Context, v *view) layout.Dimensions {
 	h := 1 + 2*px + btn + top
 	shift := image.Pt(0, s.height-h)
 	s.setLoadRects(rects, shift)
+
 	gap := gtx.Dp(4)
 	type footBtn struct {
 		c    *widget.Clickable
 		icon string
+		tip  string
 	}
-	btns := []footBtn{{&s.detached, icDetach}, {&s.settings, icSettings}}
+	left := make([]footBtn, 0, 4)
+	left = append(left, footBtn{&s.settings, icSettings, "Settings"})
 	if s.Skillshare {
-		btns = append([]footBtn{{&s.skillshareBt, icSkillshare}}, btns...)
+		left = append(left, footBtn{&s.skillshareBt, icSkillshare, "Skillshare"})
 	}
-	addW := w - 2*px - len(btns)*(btn+gap)
-	x := px + addW + gap
-	off := op.Offset(image.Pt(px, 1+px)).Push(gtx.Ops)
-	if s.Update != "" {
-		// The update button takes the label's room; the folder keeps its icon.
-		s.updateButton(gtx, th, addW, btn)
-		iconButton(gtx, th, &s.addProject, icFolderKanb, btn, gtx.Dp(14), true)
-	} else {
-		s.addButton(gtx, th, addW, btn)
-	}
-	off.Pop()
+	left = append(left,
+		footBtn{&s.detached, icDetach, "Detached tabs"},
+		footBtn{&s.loadModeBt, icBarChart, "Machine load"},
+	)
 
-	for i, b := range btns {
-		off := op.Offset(image.Pt(x+i*(btn+gap), 1+px)).Push(gtx.Ops)
+	rowOrigin := image.Pt(0, s.height-h+top)
+	rowY := rowOrigin.Y + 1 + px
+	var tipBtn *widget.Clickable
+	var tipText string
+	var tipAnchor image.Rectangle
+	drawBtn := func(bx int, b footBtn) {
+		anchor := image.Rectangle{Min: image.Pt(bx, rowY), Max: image.Pt(bx+btn, rowY+btn)}
+		off := op.Offset(image.Pt(bx, 1+px)).Push(gtx.Ops)
 		iconButton(gtx, th, b.c, b.icon, btn, gtx.Dp(14), true)
 		if b.c == &s.skillshareBt && s.SkillshareWaiting > 0 {
 			countBadge(gtx, th, btn, s.SkillshareWaiting)
 		}
 		if b.c == &s.detached && s.detachedOpen {
 			m := op.Record(gtx.Ops)
-			at := image.Pt(x+i*(btn+gap), s.height-h+top+1+px)
-			s.detachedMenu(gtx, v, image.Rectangle{Min: at, Max: at.Add(image.Pt(btn, btn))})
+			s.detachedMenu(gtx, v, anchor)
+			op.Defer(gtx.Ops, m.Stop())
+		}
+		if b.c == &s.loadModeBt && s.loadModeOpen {
+			m := op.Record(gtx.Ops)
+			s.loadModeMenu(gtx, th, anchor)
 			op.Defer(gtx.Ops, m.Stop())
 		}
 		off.Pop()
+		if !s.menuOpen() && !s.Touch && b.c.Hovered() && b.tip != "" {
+			tipBtn, tipText, tipAnchor = b.c, b.tip, anchor
+		}
 	}
+	for i, b := range left {
+		drawBtn(px+i*(btn+gap), b)
+	}
+	if s.Update != "" {
+		drawBtn(w-px-btn, footBtn{&s.upgrade, icRefresh, s.Update})
+	}
+	s.footerTip(gtx, th, w, rowOrigin, tipBtn, tipText, tipAnchor)
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// addButton is "Add folder", addW wide.
-func (s *Sidebar) addButton(gtx layout.Context, th *theme.Theme, addW, btn int) {
-	ag := gtx
-	ag.Constraints = layout.Exact(image.Pt(addW, btn))
-	clickable(ag, &s.addProject, func(gtx layout.Context) layout.Dimensions {
-		col := th.Muted
-		if s.addProject.Hovered() {
-			col = th.Fg
-			paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(image.Rect(0, 0, addW, btn), gtx.Dp(8)).Op(gtx.Ops))
-		}
-		gtx.Constraints = layout.Exact(image.Pt(addW-gtx.Dp(16), btn))
-		defer op.Offset(image.Pt(gtx.Dp(8), 0)).Push(gtx.Ops).Pop()
-		hrow(gtx, btn, gtx.Dp(8),
-			item{w: func(gtx layout.Context) layout.Dimensions { return drawIcon(gtx, icFolderKanb, gtx.Dp(14), col, 0) }},
-			item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
-				return label(gtx, th, medium(th.UIFont), th.Sp(theme.Small), col, "Add folder")
-			}},
-		)
-		return layout.Dimensions{Size: image.Pt(addW, btn)}
-	})
+// footerTip draws the hovered footer button's tooltip above anchor once
+// footTipDelay has elapsed, or immediately while chaining from another tooltip.
+func (s *Sidebar) footerTip(gtx layout.Context, th *theme.Theme, w int, origin image.Point, c *widget.Clickable, tip string, anchor image.Rectangle) {
+	if c == nil || tip == "" {
+		s.footTipOf = nil
+		return
+	}
+	if s.footTipOf != c {
+		s.footTipOf, s.footTipSince = c, gtx.Now
+	}
+	ready := gtx.Now.Sub(s.footTipSince) >= footTipDelay ||
+		(!s.footTipShown.IsZero() && gtx.Now.Sub(s.footTipShown) <= footTipChain)
+	if !ready {
+		gtx.Execute(op.InvalidateCmd{At: s.footTipSince.Add(footTipDelay)})
+		return
+	}
+	s.footTipShown = gtx.Now
+	m := op.Record(gtx.Ops)
+	lm := op.Record(gtx.Ops)
+	lg := gtx
+	lg.Constraints = layout.Constraints{Max: image.Pt(max(w-gtx.Dp(16), 0), gtx.Dp(24))}
+	d := label(lg, th, th.UIFont, th.Sp(theme.Small), th.Fg, tip)
+	textCall := lm.Stop()
+	pad := image.Pt(gtx.Dp(theme.SpaceS), gtx.Dp(theme.SpaceXS))
+	box := d.Size.Add(pad.Mul(2))
+	at := kit.Place(anchor, box, image.Rect(0, 0, w, s.height), kit.Above, gtx.Dp(6), gtx.Dp(8))
+	o := op.Offset(at.Sub(origin)).Push(gtx.Ops)
+	kit.Surface(gtx, image.Rectangle{Max: box}, gtx.Dp(theme.RadiusControl), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	o2 := op.Offset(pad).Push(gtx.Ops)
+	textCall.Add(gtx.Ops)
+	o2.Pop()
+	o.Pop()
+	op.Defer(gtx.Ops, m.Stop())
 }
 
-// updateButton draws the update button, primary text on a primary tint,
-// ending at x, h tall.
-func (s *Sidebar) updateButton(gtx layout.Context, th *theme.Theme, x, h int) {
-	m := op.Record(gtx.Ops)
-	lg := gtx
-	lg.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(140), h)}
-	d := label(lg, th, medium(th.UIFont), th.Sp(theme.Small), th.Primary, s.Update)
-	text := m.Stop()
-	pad, bh := gtx.Dp(10), gtx.Dp(22)
-	size := image.Pt(d.Size.X+2*pad, h)
-	defer op.Offset(image.Pt(x-size.X, 0)).Push(gtx.Ops).Pop()
-	gtx.Constraints = layout.Exact(size)
-	clickable(gtx, &s.upgrade, func(gtx layout.Context) layout.Dimensions {
-		tint := float32(0.14)
-		if s.upgrade.Hovered() {
-			tint = 0.24
+// loadModeMenu lists the [sidebar] machine_load options above anchor, its
+// trigger's rect in the sidebar.
+func (s *Sidebar) loadModeMenu(gtx layout.Context, th *theme.Theme, anchor image.Rectangle) {
+	s.catcher(gtx)
+	cur := s.loadMode()
+	w, p, headH, rowH := gtx.Dp(188), gtx.Dp(4), gtx.Dp(28), gtx.Dp(32)
+	size := image.Pt(w, 2*p+headH+len(loadModeOptions)*rowH)
+	at := kit.Place(anchor, size, s.bounds(), kit.Above, gtx.Dp(8), gtx.Dp(8)).Sub(anchor.Min)
+	defer op.Offset(at).Push(gtx.Ops).Pop()
+	defer s.popIn(gtx, s.menuAt, size)()
+	floatingSurface(gtx, th, size)
+	s.blockClicks(gtx, size)
+
+	off := op.Offset(image.Pt(p+gtx.Dp(8), p)).Push(gtx.Ops)
+	hg := gtx
+	hg.Constraints = layout.Exact(image.Pt(w-2*p-gtx.Dp(16), headH))
+	hrow(hg, headH, 0, item{w: func(gtx layout.Context) layout.Dimensions {
+		return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Small), th.Muted, "Machine load")
+	}})
+	off.Pop()
+
+	entries := make([]menuEntry, len(loadModeOptions))
+	for i, opt := range loadModeOptions {
+		entries[i] = menuEntry{c: &s.loadModeItem[i], text: opt.label}
+		icon, iconCol := "", th.Muted
+		if opt.mode == cur {
+			icon, iconCol = icCheck, th.Primary
 		}
-		top := (h - bh) / 2
-		paint.FillShape(gtx.Ops, theme.Mix(th.Sidebar, th.Primary, tint), clip.UniformRRect(image.Rect(0, top, size.X, top+bh), gtx.Dp(6)).Op(gtx.Ops))
-		defer op.Offset(image.Pt(pad, (h-d.Size.Y)/2)).Push(gtx.Ops).Pop()
-		text.Add(gtx.Ops)
-		return layout.Dimensions{Size: size}
-	})
+		s.menuRow(gtx, th, &s.loadModeItem[i], image.Pt(p, p+headH+i*rowH), image.Pt(w-2*p, rowH), icon, iconCol, opt.label, th.Fg, "", false)
+	}
+	s.noteMenu(entries)
 }
 
 // detachedMenu lists the detached tabs above anchor, its trigger's rect in
