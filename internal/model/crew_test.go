@@ -1,0 +1,133 @@
+package model
+
+import (
+	"testing"
+	"time"
+)
+
+func TestWorkerLaneState(t *testing.T) {
+	w := Workspace{ID: "w1", SessionID: "s1", Parent: "root"}
+	for _, tc := range []struct {
+		name string
+		st   State
+		want LaneState
+	}{
+		{
+			name: "starting without hooks",
+			st:   State{Panes: []Pane{{ID: "p1", WorkspaceID: "w1"}}},
+			want: LaneWorking,
+		},
+		{
+			name: "working agent",
+			st:   State{Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateWorking}}},
+			want: LaneWorking,
+		},
+		{
+			name: "awaiting input overrides CI pending",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateAwaitingInput}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PROpen, Checks: []Check{{State: CheckPending}}}},
+			},
+			want: LaneNeedsYou,
+		},
+		{
+			name: "waiting form needs you",
+			st:   State{Forms: []Form{{ID: "f1", WorkspaceID: "w1", Waits: true}}},
+			want: LaneNeedsYou,
+		},
+		{
+			name: "pending approval needs you",
+			st:   State{Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StatePendingApproval}}},
+			want: LaneNeedsYou,
+		},
+		{
+			name: "error overrides PR open",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateError}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PROpen}},
+			},
+			want: LaneFailed,
+		},
+		{
+			name: "CI pending while working",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateWorking}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PROpen, Checks: []Check{{State: CheckPending}}}},
+			},
+			want: LaneCI,
+		},
+		{
+			name: "PR open and waiting after turn done",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PROpen, Checks: []Check{{State: CheckPass}}}},
+			},
+			want: LanePROpen,
+		},
+		{
+			name: "PR CI failed after turn done",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StatePROpen}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PROpen, Checks: []Check{{State: CheckFail}}}},
+			},
+			want: LaneFailed,
+		},
+		{
+			name: "PR CI failed while worker actively fixing",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateWorking}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PROpen, Checks: []Check{{State: CheckFail}}}},
+			},
+			want: LaneWorking,
+		},
+		{
+			name: "PR merged",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PRMerged}},
+			},
+			want: LaneMerged,
+		},
+		{
+			name: "completed without PR",
+			st:   State{Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted}}},
+			want: LaneDone,
+		},
+		{
+			name: "exited non-zero without activity",
+			st:   State{Panes: []Pane{{ID: "p1", WorkspaceID: "w1", Exited: true, ExitCode: 1}}},
+			want: LaneFailed,
+		},
+		{
+			name: "exited zero without activity",
+			st:   State{Panes: []Pane{{ID: "p1", WorkspaceID: "w1", Exited: true, ExitCode: 0}}},
+			want: LaneDone,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.st.WorkerLaneState(w); got != tc.want {
+				t.Fatalf("WorkerLaneState = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestViewWorkerHistory(t *testing.T) {
+	now := time.Now()
+	st := State{
+		Sessions: []Session{{ID: "s1"}, {ID: "s2"}},
+		Workspaces: []Workspace{
+			{ID: "root", SessionID: "s1"},
+			{ID: "w1", SessionID: "s1", Parent: "root"},
+			{ID: "other", SessionID: "s2", Parent: "root2"},
+		},
+		WorkerHistory: map[string][]WorkerEvent{
+			"w1":    {{State: LaneWorking, At: now}},
+			"other": {{State: LaneWorking, At: now}},
+		},
+	}
+	v := st.View("s1")
+	if len(v.WorkerHistory) != 1 || len(v.WorkerHistory["w1"]) != 1 {
+		t.Fatalf("View(s1).WorkerHistory = %+v, want only w1", v.WorkerHistory)
+	}
+}

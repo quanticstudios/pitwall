@@ -1,0 +1,173 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+)
+
+func TestWorkerHistoryLifecycleAndPersistence(t *testing.T) {
+	f := &fakes{}
+	d := newDaemon(t, f.options())
+	ctx := context.Background()
+	must(t, d.handle(ctx, proto.NewSession{Name: "lead", Cwd: t.TempDir()}))
+	st := d.state()
+	leadWS := st.Workspaces[0].ID
+	leadPane := st.Panes[0].ID
+
+	must(t, d.handle(ctx, proto.NewSession{Name: "worker-1", Cwd: t.TempDir(), ParentPane: leadPane}))
+	st = d.state()
+	var workerWS, workerPane string
+	for _, w := range st.Workspaces {
+		if w.Parent == leadWS {
+			workerWS = w.ID
+		}
+	}
+	for _, p := range st.Panes {
+		if p.WorkspaceID == workerWS {
+			workerPane = p.ID
+		}
+	}
+	if workerWS == "" || workerPane == "" {
+		t.Fatalf("missing worker workspace/pane in %+v", st)
+	}
+	_ = f
+
+	// Initial worker creation records working.
+	hist := st.WorkerHistory[workerWS]
+	if len(hist) != 1 || hist[0].State != model.LaneWorking {
+		t.Fatalf("initial WorkerHistory = %+v, want [working]", hist)
+	}
+	if _, ok := st.WorkerHistory[leadWS]; ok {
+		t.Fatalf("root tab %s should not record WorkerHistory", leadWS)
+	}
+
+	// Transition through needs-you, working, CI pending, PR open, merged.
+	t0 := time.Date(2026, 11, 30, 18, 0, 0, 0, time.UTC)
+	step := func(at time.Time, act model.AgentState, pr *model.PR) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.st.Activities = []model.Activity{{PaneID: workerPane, WorkspaceID: workerWS, Provider: model.ProviderClaude, State: act, UpdatedAt: at}}
+		if pr != nil {
+			if d.st.PRs == nil {
+				d.st.PRs = map[string]model.PR{}
+			}
+			d.st.PRs[workerWS] = *pr
+		}
+		d.recordWorkerHistory(at)
+	}
+	step(t0.Add(2*time.Minute), model.StateAwaitingInput, nil)
+	step(t0.Add(3*time.Minute), model.StateAwaitingInput, nil) // duplicate ignored
+	step(t0.Add(5*time.Minute), model.StateWorking, nil)
+	step(t0.Add(10*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PROpen, Checks: []model.Check{{State: model.CheckPending}}})
+	step(t0.Add(15*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PROpen, Checks: []model.Check{{State: model.CheckPass}}})
+	step(t0.Add(20*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PRMerged})
+
+	st = d.state()
+	hist = st.WorkerHistory[workerWS]
+	want := []model.LaneState{model.LaneWorking, model.LaneNeedsYou, model.LaneWorking, model.LaneCI, model.LanePROpen, model.LaneMerged}
+	if len(hist) != len(want) {
+		t.Fatalf("WorkerHistory len = %d (%+v), want %d (%v)", len(hist), hist, len(want), want)
+	}
+	for i, w := range want {
+		if hist[i].State != w {
+			t.Fatalf("WorkerHistory[%d] = %q, want %q", i, hist[i].State, w)
+		}
+	}
+
+	// Survives JSON save/load (daemon and GUI restarts).
+	raw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("marshal state: %v", err)
+	}
+	var restored model.State
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if len(restored.WorkerHistory[workerWS]) != len(want) {
+		t.Fatalf("restored WorkerHistory = %+v, want %d events", restored.WorkerHistory[workerWS], len(want))
+	}
+
+	// Closing the worker tab prunes its history.
+	must(t, d.handle(ctx, proto.KillSession{WorkspaceID: workerWS}))
+	st = d.state()
+	if len(st.WorkerHistory) != 0 {
+		t.Fatalf("WorkerHistory after kill = %+v, want empty", st.WorkerHistory)
+	}
+}
+
+// TestGUISendPreservesQueueOrderAndReportsResult verifies rapid GUI Send calls
+// enqueue synchronously on the connection loop in arrival order, and that Press
+// reports real delivery/failure outcomes via SendResult.
+func TestGUISendPreservesQueueOrderAndReportsResult(t *testing.T) {
+	d, _ := draftDaemon(t)
+	claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","prompt":"busy"}`)
+
+	// Short temp dir keeps the unix socket path under sockaddr_un's 108-byte limit on Windows.
+	dir, err := os.MkdirTemp("", "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- d.Serve(ctx, ln) }()
+	defer func() {
+		cancel()
+		<-served
+	}()
+	waitUntil(t, "serving", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.served != nil
+	})
+
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui"})
+	want := []string{"m1", "m2", "m3", "m4", "m5"}
+	for _, txt := range want {
+		gui.send(proto.Send{Pane: "a", Text: txt})
+	}
+	for i := range want {
+		r := gui.waitFor("send result", func(m any) bool {
+			sr, ok := m.(proto.SendResult)
+			return ok && sr.Pane == "a"
+		}).(proto.SendResult)
+		if !r.Queued || r.Delivered || r.Err != "" || r.Reason == "" {
+			t.Fatalf("result[%d] = %+v, want Queued with Reason", i, r)
+		}
+	}
+
+	d.mu.Lock()
+	q := append([]letter(nil), d.mail.queue["a"]...)
+	d.mu.Unlock()
+	if len(q) != len(want) {
+		t.Fatalf("queue len = %d, want %d", len(q), len(want))
+	}
+	for i, w := range want {
+		if q[i].text != w {
+			t.Fatalf("queue[%d] = %q, want %q (full order: %+v)", i, q[i].text, w, q)
+		}
+	}
+
+	// Stale Press reports real error via SendResult rather than claiming delivered.
+	gui.send(proto.Press{Pane: "a", At: 123, Label: "Allow"})
+	pr := gui.waitFor("press result", func(m any) bool {
+		sr, ok := m.(proto.SendResult)
+		return ok && sr.Pane == "a" && sr.Err != ""
+	}).(proto.SendResult)
+	if pr.Delivered || pr.Err == "" {
+		t.Fatalf("stale Press result = %+v, want Err", pr)
+	}
+}

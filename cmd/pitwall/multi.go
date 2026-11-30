@@ -322,6 +322,7 @@ func (m *multi) merge() {
 		st.Servers = join(st.Servers, s.Servers)
 		st.Away = join(st.Away, s.Away)
 		st.Reports = join(st.Reports, s.Reports)
+		st.WorkerHistory = join(st.WorkerHistory, s.WorkerHistory)
 		st.Inbox.Items = append(st.Inbox.Items, s.Inbox.Items...)
 		if st.Notice == "" {
 			st.Notice = s.Notice
@@ -1327,6 +1328,13 @@ func (m *multi) TakePasted(pane string) (proto.PasteImageResult, bool) {
 		return h.b.TakePasted(pane)
 	}
 	return proto.PasteImageResult{}, false
+}
+
+func (m *multi) TakeSendResult(pane string) (proto.SendResult, bool) {
+	if h := m.of(pane); h != nil {
+		return h.b.TakeSendResult(pane)
+	}
+	return proto.SendResult{}, false
 }
 
 func (m *multi) Chat(id string) (session.Snapshot, bool) {

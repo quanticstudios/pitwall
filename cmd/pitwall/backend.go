@@ -48,6 +48,7 @@ type backend struct {
 	texts   map[string]proto.TextResult       // per pane, a Text reply not yet taken
 	icons   map[string]*proto.FaviconResult   // per folder, the daemon's FaviconResult, nil while it is out
 	pastes  map[string]proto.PasteImageResult // per pane, a PasteImage reply not yet taken
+	sends   map[string]proto.SendResult       // per pane, a SendResult not yet taken
 	imgs    images                            // the images frames place
 	moves   []proto.FocusDir                  // not yet taken by the window
 	ssID    uint64                            // the last Skillshare's ID
@@ -104,7 +105,7 @@ var errOlderDaemon = errors.New("the daemon is older than this window")
 // tab $PITWALL_ATTACH names. With c nil it starts disconnected.
 func newBackend(c *proto.Conn, session string) *backend {
 	b := &backend{conn: c, changed: make(chan struct{}, 1), focus: make(chan proto.FocusSession, 1), retry: make(chan struct{}, 1),
-		frames: map[string]proto.Frame{}, view: map[string]bool{}, waits: map[string]chan struct{}{}, found: map[string]proto.SearchResult{}, texts: map[string]proto.TextResult{}, icons: map[string]*proto.FaviconResult{}, pastes: map[string]proto.PasteImageResult{}, chatReq: map[string][]any{}, chatOut: map[string][]chatin.Result{}, outWake: make(chan struct{}, 1), done: make(chan struct{})}
+		frames: map[string]proto.Frame{}, view: map[string]bool{}, waits: map[string]chan struct{}{}, found: map[string]proto.SearchResult{}, texts: map[string]proto.TextResult{}, icons: map[string]*proto.FaviconResult{}, pastes: map[string]proto.PasteImageResult{}, sends: map[string]proto.SendResult{}, chatReq: map[string][]any{}, chatOut: map[string][]chatin.Result{}, outWake: make(chan struct{}, 1), done: make(chan struct{})}
 	if c == nil {
 		b.outErr = errNotConnected
 		close(b.done)
@@ -633,6 +634,7 @@ func (b *backend) recvLoop() {
 					delete(b.frames, id)
 					delete(b.found, id)
 					delete(b.texts, id)
+					delete(b.sends, id)
 				}
 			}
 		case proto.FocusDir:
@@ -651,6 +653,8 @@ func (b *backend) recvLoop() {
 			b.texts[m.Pane] = m
 		case proto.PasteImageResult:
 			b.pastes[m.Pane] = m
+		case proto.SendResult:
+			b.sends[m.Pane] = m
 		case proto.ImageResult:
 			b.imgs.put(m.Image, b.keepImages)
 			pane = m.Pane
@@ -744,6 +748,15 @@ func (b *backend) TakePasted(pane string) (proto.PasteImageResult, bool) {
 	defer b.mu.Unlock()
 	r, ok := b.pastes[pane]
 	delete(b.pastes, pane)
+	return r, ok
+}
+
+// TakeSendResult implements app.SendReporter: the pane's SendResult, once.
+func (b *backend) TakeSendResult(pane string) (proto.SendResult, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r, ok := b.sends[pane]
+	delete(b.sends, pane)
 	return r, ok
 }
 
@@ -883,8 +896,8 @@ func (b *backend) chatAnswered(m proto.ChatResult) {
 	r := chatin.Result{Req: req}
 	if refused {
 		r.Message = m.Message
-	} else if rewind {
-		r.Note = m.Message // where a rewind kept the files, for a pane chat, whose transcript cannot say
+	} else if rewind || send {
+		r.Note = m.Message // rewind notes or "queued" / "queued: ..." from ChatSend
 	}
 	b.chatOut[m.Chat] = append(b.chatOut[m.Chat], r)
 }
