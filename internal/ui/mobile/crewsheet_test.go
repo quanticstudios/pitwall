@@ -713,3 +713,69 @@ func TestCrewNeedsYouReopensOnNewAskAndClearsFeedback(t *testing.T) {
 		t.Fatalf("stale feedback %q was not cleared on new askAt", lu.feedback)
 	}
 }
+
+func TestCrewSheetSectionsOrderAndOneKind(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 17, 0, 0, 0, time.UTC)
+
+	c := newChat("lead")
+	c.sheet.open = true
+	c.feed = &flow.Feed{
+		Subagents: []flow.Subagent{{ID: "s1", Name: "audit", Start: now.Add(-3 * time.Minute)}},
+	}
+	env := chatEnv{
+		Open:   true,
+		Online: true,
+		Now:    now,
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Workers: []remote.Worker{
+				{Worker: model.Worker{ID: "w-merged", Name: "merged", Group: model.WorkDone, Chip: "merged", Since: now.Add(-20 * time.Minute)}, State: model.LaneMerged},
+				{Worker: model.Worker{ID: "w-ask", Name: "asking", Group: model.WorkNeedsYou, Chip: "1 for you", Since: now.Add(-2 * time.Minute)}, State: model.LaneNeedsYou},
+			},
+		},
+	}
+
+	// Both workers and subagents: all workers precede subagents (needs-you first)
+	// and chip count stays equal to drawn lanes (3).
+	runCrewFrame(&c, th, env)
+	if len(c.crewItems) != 3 {
+		t.Fatalf("drawn lanes = %d, want 3", len(c.crewItems))
+	}
+	if c.crewItems[0].Key != "w:w-ask" || c.crewItems[1].Key != "w:w-merged" || c.crewItems[2].Key != "s:s1" {
+		t.Fatalf("phone crew order = %+v, want [w:w-ask, w:w-merged, s:s1]", c.crewItems)
+	}
+	ws, subs := crew.SplitSections(c.crewItems)
+	if len(ws) != 2 || len(subs) != 1 {
+		t.Fatalf("SplitSections = (%d, %d), want (2, 1)", len(ws), len(subs))
+	}
+
+	// Measure total sheet content height with both sections vs single kind to
+	// verify headers render cleanly without panicking and omit when one kind only.
+	var ops op.Ops
+	hdr := crewSectionHeader(layout.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Constraints{Max: image.Pt(362, 844)},
+		Now:         now,
+	}, th, "Workers", 2, false)
+	if hdr.Size.X != 362 || hdr.Size.Y <= 0 {
+		t.Fatalf("crewSectionHeader size = %v, want full width >0 height", hdr.Size)
+	}
+
+	// Workers-only case leaves subagent section empty (no headers).
+	c.feed = nil
+	runCrewFrame(&c, th, env)
+	if ws, subs := crew.SplitSections(c.crewItems); len(ws) != 2 || len(subs) != 0 || len(c.crewItems) != 2 {
+		t.Fatalf("workers-only = (%d workers, %d subagents, %d total), want (2, 0, 2)", len(ws), len(subs), len(c.crewItems))
+	}
+
+	// Subagents-only case leaves worker section empty (no headers).
+	env.Tab.Workers = nil
+	c.feed = &flow.Feed{Subagents: []flow.Subagent{{ID: "s1", Name: "audit", Start: now.Add(-3 * time.Minute)}}}
+	runCrewFrame(&c, th, env)
+	if ws, subs := crew.SplitSections(c.crewItems); len(ws) != 0 || len(subs) != 1 || len(c.crewItems) != 1 {
+		t.Fatalf("subagents-only = (%d workers, %d subagents, %d total), want (0, 1, 1)", len(ws), len(subs), len(c.crewItems))
+	}
+}

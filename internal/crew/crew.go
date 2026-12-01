@@ -109,10 +109,19 @@ type Option struct {
 	FormCancel   bool
 }
 
-// Seg is one normalized horizontal bar segment [Start, End] in 0..1.
+// Seg is one horizontal bar segment on a lane track, normalized to [Start, End]
+// in 0..1 across the axis window and carrying its real wall-clock span.
 type Seg struct {
 	Start, End float32
 	State      model.LaneState
+	From, To   time.Time
+	Ongoing    bool
+}
+
+// StateDuration is the accumulated wall-clock time a lane spent in one state.
+type StateDuration struct {
+	State    model.LaneState
+	Duration time.Duration
 }
 
 // Item unifies a child worker tab or an agent subagent on the shared time axis.
@@ -317,17 +326,18 @@ func NextExpiry(items []Item, now time.Time) time.Time {
 	return soonest
 }
 
-// BuildItems orders workers and subagents using model.WorkGroup: workers
-// needing a direct answer pinned first, then Needs you, Blocked, Moving, Done,
-// newest change first within each group. Running subagents with recent
-// activity appear; finished subagents appear only if they finished in an
-// active current turn or within FinishedSubagentWindow, capped at
-// MaxFinishedSubagents.
+// BuildItems orders workers first, then subagents, so Crew draws a Workers
+// section above a Subagents section on the shared time axis. Within Workers,
+// workers needing a direct answer are pinned first, then Needs you, Blocked,
+// Moving, Done, newest change first within each group. Within Subagents,
+// running subagents with recent activity and recent finished subagents (in an
+// active current turn or within FinishedSubagentGrace, capped at
+// MaxFinishedSubagents) follow the same group and recency ordering.
 func BuildItems(workers []Worker, feed *flow.Feed, now time.Time) []Item {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	var out []Item
+	var workerItems []Item
 	for i := range workers {
 		w := &workers[i]
 		st := w.State
@@ -345,7 +355,7 @@ func BuildItems(workers []Worker, feed *flow.Feed, now time.Time) []Item {
 		if len(w.History) > 0 && w.History[len(w.History)-1].At.After(upd) {
 			upd = w.History[len(w.History)-1].At
 		}
-		out = append(out, Item{
+		workerItems = append(workerItems, Item{
 			Key:     "w:" + w.ID,
 			Name:    w.Name,
 			Group:   InferWorkGroup(w, st),
@@ -356,6 +366,7 @@ func BuildItems(workers []Worker, feed *flow.Feed, now time.Time) []Item {
 			Updated: upd,
 		})
 	}
+	var subItems []Item
 	if feed != nil {
 		var doneSubs []Item
 		for i := range feed.Subagents {
@@ -382,7 +393,7 @@ func BuildItems(workers []Worker, feed *flow.Feed, now time.Time) []Item {
 				it.State = model.LaneWorking
 				it.Updated = s.Start
 				it.History = []model.WorkerEvent{{State: model.LaneWorking, At: s.Start}}
-				out = append(out, it)
+				subItems = append(subItems, it)
 			case s.Failed:
 				it.Group = model.WorkBlocked
 				it.State = model.LaneFailed
@@ -401,7 +412,7 @@ func BuildItems(workers []Worker, feed *flow.Feed, now time.Time) []Item {
 		if len(doneSubs) > MaxFinishedSubagents {
 			doneSubs = doneSubs[:MaxFinishedSubagents]
 		}
-		out = append(out, doneSubs...)
+		subItems = append(subItems, doneSubs...)
 	}
 	rank := func(it Item) int {
 		if it.Worker != nil && it.State == model.LaneNeedsYou {
@@ -409,15 +420,32 @@ func BuildItems(workers []Worker, feed *flow.Feed, now time.Time) []Item {
 		}
 		return int(it.Group)
 	}
-	slices.SortStableFunc(out, func(a, b Item) int {
-		return cmp.Or(cmp.Compare(rank(a), rank(b)), b.Updated.Compare(a.Updated))
-	})
-	return out
+	sortItems := func(xs []Item) {
+		slices.SortStableFunc(xs, func(a, b Item) int {
+			return cmp.Or(cmp.Compare(rank(a), rank(b)), b.Updated.Compare(a.Updated))
+		})
+	}
+	sortItems(workerItems)
+	sortItems(subItems)
+	return append(workerItems, subItems...)
+}
+
+// SplitSections splits BuildItems output into its contiguous worker and
+// subagent slices. Section headers are drawn only when both are non-empty.
+func SplitSections(items []Item) (workers, subagents []Item) {
+	n := 0
+	for n < len(items) && items[n].Worker != nil {
+		n++
+	}
+	return items[:n], items[n:]
 }
 
 // BuildSegments converts a worker's state history into normalized 0..1 bar
 // segments across [axisStart, now], plus the merged tick position if merged.
+// Each segment keeps its real wall-clock [From, To] span (even when From sits
+// before axisStart) so hover tooltips report truthful times and durations.
 func BuildSegments(history []model.WorkerEvent, fallback model.LaneState, fallbackStart, axisStart, now time.Time) (segs []Seg, mergedPos float32, hasMerged bool) {
+	knownStart := len(history) > 0
 	if len(history) == 0 {
 		if fallback == "" {
 			return nil, 0, false
@@ -425,6 +453,8 @@ func BuildSegments(history []model.WorkerEvent, fallback model.LaneState, fallba
 		at := fallbackStart
 		if at.IsZero() || at.After(now) {
 			at = axisStart
+		} else {
+			knownStart = true
 		}
 		history = []model.WorkerEvent{{State: fallback, At: at}}
 	}
@@ -445,9 +475,14 @@ func BuildSegments(history []model.WorkerEvent, fallback model.LaneState, fallba
 		case model.LaneDone:
 			continue
 		}
+		ongoing := i+1 >= len(history)
 		end := now
-		if i+1 < len(history) {
+		if !ongoing {
 			end = history[i+1].At
+		}
+		if end.After(now) {
+			end = now
+			ongoing = true
 		}
 		if end.Before(ev.At) {
 			end = ev.At
@@ -459,9 +494,207 @@ func BuildSegments(history []model.WorkerEvent, fallback model.LaneState, fallba
 		if a >= 1 && ev.At.After(now) {
 			continue
 		}
-		segs = append(segs, Seg{Start: a, End: b, State: ev.State})
+		seg := Seg{Start: a, End: b, State: ev.State, Ongoing: ongoing}
+		if knownStart && !ev.At.IsZero() {
+			seg.From = ev.At
+			seg.To = end
+		}
+		segs = append(segs, seg)
 	}
 	return segs, mergedPos, hasMerged
+}
+
+// StateDurations sums time spent in each lane state from history clipped to
+// [start, now], returning non-zero states in canonical legend order (working,
+// CI, PR open, needs you, failed, idle). Terminal merged/done markers end the
+// preceding state without adding duration after them; a mid-run done/merged
+// gap followed by a later active state counts as idle.
+func StateDurations(history []model.WorkerEvent, fallback model.LaneState, start, now time.Time) []StateDuration {
+	if now.IsZero() {
+		return nil
+	}
+	isTerminal := func(st model.LaneState) bool {
+		return st == model.LaneMerged || st == model.LaneDone
+	}
+	if len(history) == 0 {
+		if fallback == "" || isTerminal(fallback) || start.IsZero() || !now.After(start) {
+			return nil
+		}
+		history = []model.WorkerEvent{{State: fallback, At: start}}
+	}
+	lastActive := -1
+	for i := len(history) - 1; i >= 0; i-- {
+		if !isTerminal(history[i].State) {
+			lastActive = i
+			break
+		}
+	}
+	if lastActive < 0 {
+		return nil
+	}
+	totals := map[model.LaneState]time.Duration{}
+	for i, ev := range history {
+		st := ev.State
+		if isTerminal(st) {
+			if i >= lastActive {
+				continue
+			}
+			st = model.LaneIdle
+		}
+		from := ev.At
+		if from.IsZero() {
+			continue
+		}
+		to := now
+		if i+1 < len(history) {
+			to = history[i+1].At
+		}
+		if !start.IsZero() && from.Before(start) {
+			from = start
+		}
+		if to.After(now) {
+			to = now
+		}
+		if to.After(from) {
+			totals[st] += to.Sub(from)
+		}
+	}
+	order := []model.LaneState{
+		model.LaneWorking,
+		model.LaneCI,
+		model.LanePROpen,
+		model.LaneNeedsYou,
+		model.LaneFailed,
+		model.LaneIdle,
+	}
+	var out []StateDuration
+	for _, st := range order {
+		if d := totals[st]; d > 0 {
+			out = append(out, StateDuration{State: st, Duration: d})
+		}
+	}
+	return out
+}
+
+// FormatDuration formats a lane or segment duration concisely ("45s", "3m",
+// "1h 12m", "2d 4h").
+func FormatDuration(d time.Duration) string {
+	if d <= 0 {
+		return "0s"
+	}
+	if d < time.Second {
+		return "<1s"
+	}
+	if d < time.Minute {
+		s := int(math.Round(d.Seconds()))
+		if s >= 60 {
+			return "1m"
+		}
+		return fmt.Sprintf("%ds", s)
+	}
+	mins := int(math.Round(d.Minutes()))
+	if mins < 60 {
+		return fmt.Sprintf("%dm", mins)
+	}
+	hrs := mins / 60
+	remM := mins % 60
+	if hrs < 24 {
+		if remM == 0 {
+			return fmt.Sprintf("%dh", hrs)
+		}
+		return fmt.Sprintf("%dh %dm", hrs, remM)
+	}
+	days := hrs / 24
+	remH := hrs % 24
+	if remH == 0 {
+		return fmt.Sprintf("%dd", days)
+	}
+	return fmt.Sprintf("%dd %dh", days, remH)
+}
+
+// StateTitle returns the title-cased name for a lane state, used in track
+// tooltips and at the start of an open lane's duration summary line.
+func StateTitle(st model.LaneState) string {
+	switch st {
+	case model.LaneWorking:
+		return "Working"
+	case model.LaneCI:
+		return "CI"
+	case model.LanePROpen:
+		return "PR open"
+	case model.LaneNeedsYou:
+		return "Needs you"
+	case model.LaneFailed:
+		return "Failed"
+	case model.LaneMerged:
+		return "Merged"
+	case model.LaneDone:
+		return "Done"
+	default:
+		return "Idle"
+	}
+}
+
+func summaryStateName(st model.LaneState, first bool) string {
+	if first {
+		return StateTitle(st)
+	}
+	switch st {
+	case model.LaneWorking:
+		return "working"
+	case model.LaneCI:
+		return "CI"
+	case model.LanePROpen:
+		return "PR open"
+	case model.LaneNeedsYou:
+		return "needs you"
+	case model.LaneFailed:
+		return "failed"
+	default:
+		return "idle"
+	}
+}
+
+// FormatDurationSummary formats per-state durations into one quiet summary
+// line, such as "Working 1h 12m · CI 8m · PR open 22m · idle 15m".
+func FormatDurationSummary(durs []StateDuration) string {
+	var parts []string
+	for _, sd := range durs {
+		if sd.Duration < time.Second {
+			continue
+		}
+		parts = append(parts, summaryStateName(sd.State, len(parts) == 0)+" "+FormatDuration(sd.Duration))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// FormatSegmentTooltip formats a track segment hover tooltip such as
+// "Working · 14:02 to 14:38 · 36m" or "CI · 14:38 to now · 4m".
+// Clock times use loc (or seg.From.Location() when loc is nil).
+func FormatSegmentTooltip(seg Seg, loc *time.Location) string {
+	name := StateTitle(seg.State)
+	if seg.From.IsZero() {
+		return name
+	}
+	from, to := seg.From, seg.To
+	if loc != nil {
+		from, to = from.In(loc), to.In(loc)
+	}
+	endStr := "now"
+	if !seg.Ongoing && !to.IsZero() {
+		endStr = to.Format("15:04")
+	}
+	dur := to.Sub(from)
+	if dur < 0 {
+		dur = 0
+	}
+	return fmt.Sprintf("%s · %s to %s · %s", name, from.Format("15:04"), endStr, FormatDuration(dur))
+}
+
+// FormatGapTooltip formats a hover tooltip for an idle gap between segments,
+// such as "Idle · 3m".
+func FormatGapTooltip(dur time.Duration) string {
+	return "Idle · " + FormatDuration(dur)
 }
 
 // AxisEarliest picks the start timestamp for the shared time axis: live lanes

@@ -263,7 +263,19 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 		rows = append(rows, func(gtx C) D { return crewNeedsBanner(gtx, th, bannerText) })
 	}
 	rows = append(rows, func(gtx C) D { return crewAxisRow(gtx, th, ticks) })
+	workers, subagents := crew.SplitSections(items)
+	showHeaders := len(workers) > 0 && len(subagents) > 0
 	for i, it := range items {
+		if showHeaders {
+			switch i {
+			case 0:
+				wc := len(workers)
+				rows = append(rows, func(gtx C) D { return crewSectionHeader(gtx, th, "Workers", wc, false) })
+			case len(workers):
+				sc := len(subagents)
+				rows = append(rows, func(gtx C) D { return crewSectionHeader(gtx, th, "Subagents", sc, true) })
+			}
+		}
 		it := it
 		segs := segsByItem[i]
 		mpos := mergedPosByItem[i]
@@ -773,6 +785,34 @@ func crewNeedsBanner(gtx C, th *theme.Theme, text string) D {
 	})
 }
 
+// crewSectionHeader draws a quiet divider matching the sidebar's machine
+// header: muted label on the left, a hairline filling the room, and the
+// section count on the right.
+func crewSectionHeader(gtx C, th *theme.Theme, title string, count int, topGap bool) D {
+	top := unit.Dp(2)
+	if topGap {
+		top = unit.Dp(8)
+	}
+	return layout.Inset{Top: top, Bottom: 6, Left: 4, Right: 4}.Layout(gtx, func(gtx C) D {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return midFlex(gtx,
+			layout.Rigid(func(gtx C) D {
+				return label(gtx, th, weight(th.UIFont, font.SemiBold), 12.5, th.Readable(th.Muted, th.SurfaceElevated), 1, title)
+			}),
+			layout.Rigid(layout.Spacer{Width: 7}.Layout),
+			layout.Flexed(1, func(gtx C) D {
+				w, m, lw := gtx.Constraints.Max.X, gtx.Dp(2), max(gtx.Dp(1), 1)
+				paint.FillShape(gtx.Ops, theme.Mix(th.SurfaceElevated, th.Fg, 0.10), clip.Rect{Min: image.Pt(m, 0), Max: image.Pt(max(w-m, m), lw)}.Op())
+				return D{Size: image.Pt(w, lw)}
+			}),
+			layout.Rigid(layout.Spacer{Width: 7}.Layout),
+			layout.Rigid(func(gtx C) D {
+				return label(gtx, th, th.UIFont, 12, th.Muted, 1, strconv.Itoa(count))
+			}),
+		)
+	})
+}
+
 // crewAxisRow draws at most 3 proportional ticks aligned to the 12dp inner
 // horizontal padding of every lane card's track below it.
 func crewAxisRow(gtx C, th *theme.Theme, ticks []string) D {
@@ -1052,6 +1092,7 @@ func drawCrewSegment(gtx C, th *theme.Theme, r image.Rectangle, rad int, bg colo
 }
 
 func (c *chatView) crewLaneDrawer(gtx C, th *theme.Theme, env chatEnv, it crew.Item, lu *crewLaneUI, now time.Time) D {
+	summary := crew.FormatDurationSummary(crew.StateDurations(it.History, it.State, it.Start, now))
 	return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 10}.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		var children []layout.FlexChild
@@ -1059,23 +1100,30 @@ func (c *chatView) crewLaneDrawer(gtx C, th *theme.Theme, env chatEnv, it crew.I
 		case it.Subagent != nil:
 			children = crewSubagentDrawer(th, it.Subagent, now)
 		case it.State == model.LaneNeedsYou:
-			children = c.crewNeedsYouDrawer(th, env, it.Worker, lu, now)
+			children = c.crewNeedsYouDrawer(th, env, it.Worker, lu, summary, now)
 		default:
-			children = c.crewWorkerDrawer(th, env, it.Worker, lu, now)
+			children = c.crewWorkerDrawer(th, env, it.Worker, lu, summary, now)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
 
-func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Worker, lu *crewLaneUI, now time.Time) []layout.FlexChild {
+func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Worker, lu *crewLaneUI, summary string, now time.Time) []layout.FlexChild {
 	rw := c.rawWorker(w.ID)
 	since := crewWorkerSince(w, now, true)
 	rows := []layout.FlexChild{
 		layout.Rigid(func(gtx C) D {
 			return crewMetaRow(gtx, th, model.LaneNeedsYou, w.PR, since, false)
 		}),
-		layout.Rigid(layout.Spacer{Height: 8}.Layout),
 	}
+	if summary != "" {
+		rows = append(rows, layout.Rigid(func(gtx C) D {
+			return layout.Inset{Top: 5}.Layout(gtx, func(gtx C) D {
+				return label(gtx, th, th.UIFont, 12, th.TextQuiet, 2, summary)
+			})
+		}))
+	}
+	rows = append(rows, layout.Rigid(layout.Spacer{Height: 8}.Layout))
 
 	// Question text.
 	qText := crew.QuestionText(w)
@@ -1261,7 +1309,7 @@ func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Work
 	return rows
 }
 
-func (c *chatView) crewWorkerDrawer(th *theme.Theme, env chatEnv, w *crew.Worker, lu *crewLaneUI, now time.Time) []layout.FlexChild {
+func (c *chatView) crewWorkerDrawer(th *theme.Theme, env chatEnv, w *crew.Worker, lu *crewLaneUI, summary string, now time.Time) []layout.FlexChild {
 	rw := c.rawWorker(w.ID)
 	since := crewWorkerSince(w, now, false)
 	spinning := w.State == model.LaneWorking || w.State == model.LaneCI
@@ -1269,11 +1317,20 @@ func (c *chatView) crewWorkerDrawer(th *theme.Theme, env chatEnv, w *crew.Worker
 		layout.Rigid(func(gtx C) D {
 			return crewMetaRow(gtx, th, w.State, w.PR, since, spinning)
 		}),
+	}
+	if summary != "" {
+		rows = append(rows, layout.Rigid(func(gtx C) D {
+			return layout.Inset{Top: 5}.Layout(gtx, func(gtx C) D {
+				return label(gtx, th, th.UIFont, 12, th.TextQuiet, 2, summary)
+			})
+		}))
+	}
+	rows = append(rows,
 		layout.Rigid(layout.Spacer{Height: 8}.Layout),
 		layout.Rigid(func(gtx C) D {
 			return crewPeekBox(gtx, th, lu.peek, lu.peekLoading && !lu.peekLoaded)
 		}),
-	}
+	)
 	if rw != nil && (rw.Queued > 0 || len(rw.Queue) > 0) {
 		rows = append(rows, layout.Rigid(layout.Spacer{Height: 8}.Layout), layout.Rigid(func(gtx C) D {
 			return crewQueuedBox(gtx, th, rw.Queued, rw.Queue)

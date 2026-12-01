@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -818,5 +820,170 @@ func TestCrewFinishedSubagentGrace(t *testing.T) {
 	}
 	if n := len(buildCrewItems(&old)); n != 0 {
 		t.Fatalf("finished 10m ago: %d lanes, want 0", n)
+	}
+}
+
+func TestCrewSectionHeadersOnlyWhenBothPresent(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 1, 17, 0, 0, 0, time.UTC)
+	workers := []Worker{
+		{Worker: model.Worker{ID: "w1", Name: "working", Group: model.WorkMoving, Chip: "working"}, State: model.LaneWorking, StartedAt: now.Add(-10 * time.Minute)},
+		{Worker: model.Worker{ID: "w2", Name: "merged", Group: model.WorkDone, Chip: "merged"}, State: model.LaneMerged, StartedAt: now.Add(-20 * time.Minute)},
+	}
+	feed := &flow.Feed{
+		Subagents: []flow.Subagent{
+			{ID: "s1", Name: "audit", Start: now.Add(-4 * time.Minute)},
+		},
+	}
+
+	countRows := func(in Input) (rows int, tabCount string, lanes int) {
+		in.Now = now
+		items := buildCrewItems(&in)
+		var p Panel
+		d := drawer{th: th, c: palette(th), p: &p, in: &in, crewItems: items}
+		tabs := tabsForCrew(&in, items)
+		return len(d.crew()), tabs[0].count, len(items)
+	}
+
+	// Only workers: axis + 2 lanes + legend (working + merged) = 4, no section headers.
+	wRows, wCount, wLanes := countRows(Input{Workers: workers})
+	if wRows != 4 || wCount != "2" || wLanes != 2 {
+		t.Fatalf("workers-only = (rows=%d, count=%q, lanes=%d), want (4, 2, 2)", wRows, wCount, wLanes)
+	}
+
+	// Only subagent (working only -> legend hidden): axis + 1 lane = 2, no section headers.
+	sRows, sCount, sLanes := countRows(Input{Feed: feed})
+	if sRows != 2 || sCount != "1" || sLanes != 1 {
+		t.Fatalf("subagents-only = (rows=%d, count=%q, lanes=%d), want (2, 1, 1)", sRows, sCount, sLanes)
+	}
+
+	// Both workers and subagents: axis + Workers header + 2 worker lanes + Subagents header + 1 subagent lane + legend = 7,
+	// while tab count stays equal to drawn lanes (3).
+	bRows, bCount, bLanes := countRows(Input{Workers: workers, Feed: feed})
+	if bRows != 7 || bCount != "3" || bLanes != 3 {
+		t.Fatalf("both sections = (rows=%d, count=%q, lanes=%d), want (7, 3, 3)", bRows, bCount, bLanes)
+	}
+}
+
+func TestHitCrewTrackMinWidthAndGaps(t *testing.T) {
+	now := time.Date(2026, 12, 1, 14, 42, 0, 0, time.UTC)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 1, h, m, 0, 0, time.UTC) }
+	axisStart := at(13, 42) // 60m span across 240px -> 4px per minute
+
+	// Narrow 15s segment draws 3px wide ([120, 123)) but stays hoverable across
+	// a 6px hit target ([118, 124)); gap between segments reports "Idle · 3m".
+	segs := []laneSeg{
+		{Start: 0.2, End: 0.4, State: model.LaneWorking, From: at(13, 54), To: at(14, 6)},
+		{Start: 0.45, End: 0.45 + 1.0/240.0, State: model.LaneCI, From: at(14, 9), To: at(14, 9).Add(15 * time.Second)},
+		{Start: 0.7, End: 1.0, State: model.LanePROpen, From: at(14, 24), To: now, Ongoing: true},
+	}
+	_ = axisStart
+
+	// Direct hit on Working segment.
+	hit, ok := hitCrewTrack(segs, 0, time.Time{}, false, 240, 3, 6, 2, 70, time.UTC)
+	if !ok || hit.text != "Working · 13:54 to 14:06 · 12m" {
+		t.Fatalf("working hit = (%+v, %v)", hit, ok)
+	}
+	// Narrow CI segment draws [108, 111) (3px) with 6px hover target [106, 112).
+	for _, px := range []int{106, 107, 108, 110, 111} {
+		hit, ok = hitCrewTrack(segs, 0, time.Time{}, false, 240, 3, 6, 2, px, time.UTC)
+		if !ok || hit.text != "CI · 14:09 to 14:09 · 15s" {
+			t.Fatalf("narrow hit at px=%d = (%+v, %v)", px, hit, ok)
+		}
+	}
+	// Gap between Working (ends at x=96) and CI's expanded hit box (starts at x=106).
+	hit, ok = hitCrewTrack(segs, 0, time.Time{}, false, 240, 3, 6, 2, 100, time.UTC)
+	if !ok || hit.text != "Idle · 3m" {
+		t.Fatalf("gap hit = (%+v, %v), want Idle · 3m", hit, ok)
+	}
+	// Ongoing PR open segment.
+	hit, ok = hitCrewTrack(segs, 0, time.Time{}, false, 240, 3, 6, 2, 200, time.UTC)
+	if !ok || hit.text != "PR open · 14:24 to now · 18m" {
+		t.Fatalf("ongoing hit = (%+v, %v)", hit, ok)
+	}
+	// Empty area before the first segment does not trigger a tooltip.
+	if hit, ok = hitCrewTrack(segs, 0, time.Time{}, false, 240, 3, 6, 2, 10, time.UTC); ok {
+		t.Fatalf("empty track before first seg hit = %+v, want miss", hit)
+	}
+}
+
+func TestCrewTrackHoverTooltipAndClickThrough(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 1, 14, 42, 0, 0, time.UTC)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 1, h, m, 0, 0, time.UTC) }
+
+	in := Input{
+		Now: now,
+		Workers: []Worker{
+			{
+				Worker: model.Worker{ID: "w1", Name: "ci-worker", Group: model.WorkMoving, Chip: "working"},
+				State:  model.LaneCI,
+				History: []model.WorkerEvent{
+					{State: model.LaneWorking, At: at(14, 2)},
+					{State: model.LaneCI, At: at(14, 38)},
+				},
+				StartedAt: at(14, 2),
+			},
+		},
+	}
+
+	var p Panel
+	var r input.Router
+	var ops op.Ops
+	size := image.Pt(432, 400)
+	frame := func(ts time.Time, evs ...pointer.Event) {
+		for _, e := range evs {
+			r.Queue(e)
+		}
+		ops.Reset()
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Now:         ts,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(size),
+		}
+		p.Layout(gtx, th, in)
+		r.Frame(&ops)
+	}
+
+	// Render initial frame to register hit areas.
+	t0 := now
+	frame(t0)
+
+	// Compute track position on the first lane row:
+	// Header height (~45px) + space(12) + axis (~17px) + mid-lane (~17px) ≈ 91px.
+	// Inner inset Left=14, crewLabelWidth(404)=156 -> track starts at x=170, width=246.
+	// Axis span for 40m history is 1h (13:42..14:42):
+	// Working (14:02..14:38) spans [0.333..0.933] -> track x [82..230] -> panel x [252..400].
+	// CI (14:38..14:42) spans [0.933..1.0] -> track x [230..246] -> panel x [400..416].
+	laneY := float32(92)
+	workPt := f32.Pt(310, laneY)
+	ciPt := f32.Pt(408, laneY)
+
+	// Move onto Working segment and let crewTrackTipDelay elapse.
+	frame(t0, pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: workPt})
+	frame(t0.Add(crewTrackTipDelay + 10*time.Millisecond))
+	if p.lastTipText != "Working · 14:02 to 14:38 · 36m" {
+		t.Fatalf("working hover tooltip = %q, want %q", p.lastTipText, "Working · 14:02 to 14:38 · 36m")
+	}
+
+	// Glide immediately onto CI segment (chains without waiting for delay).
+	t1 := t0.Add(crewTrackTipDelay + 50*time.Millisecond)
+	frame(t1, pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: ciPt})
+	frame(t1.Add(10 * time.Millisecond))
+	if p.lastTipText != "CI · 14:38 to now · 4m" {
+		t.Fatalf("CI hover tooltip = %q, want %q", p.lastTipText, "CI · 14:38 to now · 4m")
+	}
+
+	// Clicking on the track still passes through to toggle the lane open.
+	t2 := t1.Add(40 * time.Millisecond)
+	frame(t2,
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: workPt},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: workPt},
+	)
+	frame(t2.Add(10 * time.Millisecond))
+	if !p.laneState("w:w1").open {
+		t.Fatal("clicking a track segment did not toggle the lane open")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 )
@@ -108,5 +109,162 @@ func TestChatPeekLines(t *testing.T) {
 	}
 	if lines[2].Text != "Running go test ./internal/crew" || lines[2].Tone != ToneBlue {
 		t.Fatalf("tool line = %+v, want blue Running go test ./internal/crew", lines[2])
+	}
+}
+
+func TestBuildItemsSectionsOrderAndSplit(t *testing.T) {
+	now := time.Date(2026, 12, 1, 17, 0, 0, 0, time.UTC)
+	workers := []Worker{
+		{Worker: model.Worker{ID: "w-merged", Name: "merged", Group: model.WorkDone, Chip: "merged", Since: now.Add(-30 * time.Minute)}, State: model.LaneMerged},
+		{Worker: model.Worker{ID: "w-idle", Name: "idle", Group: model.WorkMoving, Chip: "unknown", Since: now.Add(-5 * time.Minute)}, State: model.LaneIdle},
+		{Worker: model.Worker{ID: "w-work", Name: "working", Group: model.WorkMoving, Chip: "working", Since: now.Add(-10 * time.Minute)}, State: model.LaneWorking},
+		{Worker: model.Worker{ID: "w-ask", Name: "asking", Group: model.WorkNeedsYou, Chip: "1 for you", Since: now.Add(-2 * time.Minute)}, State: model.LaneNeedsYou},
+	}
+	feed := &flow.Feed{
+		Subagents: []flow.Subagent{
+			{ID: "s-done", Name: "done-sub", Start: now.Add(-4 * time.Minute), End: now.Add(-2 * time.Minute)},
+			{ID: "s-run", Name: "running-sub", Start: now.Add(-1 * time.Minute)},
+			{ID: "s-fail", Name: "failed-sub", Start: now.Add(-3 * time.Minute), End: now.Add(-1 * time.Minute), Failed: true},
+		},
+	}
+
+	// Both sections present: every worker (needs-you pinned first, including done/idle)
+	// precedes every subagent, and SplitSections divides them cleanly.
+	items := BuildItems(workers, feed, now)
+	wantKeys := []string{"w:w-ask", "w:w-work", "w:w-idle", "w:w-merged", "s:s-fail", "s:s-run", "s:s-done"}
+	gotKeys := make([]string, len(items))
+	for i, it := range items {
+		gotKeys[i] = it.Key
+	}
+	if !slices.Equal(gotKeys, wantKeys) {
+		t.Fatalf("section order = %v, want %v", gotKeys, wantKeys)
+	}
+	ws, subs := SplitSections(items)
+	if len(ws) != 4 || len(subs) != 3 {
+		t.Fatalf("SplitSections = (%d workers, %d subagents), want (4, 3)", len(ws), len(subs))
+	}
+
+	// Workers only: subagents slice is empty.
+	onlyW := BuildItems(workers, nil, now)
+	if ws, subs := SplitSections(onlyW); len(ws) != 4 || len(subs) != 0 {
+		t.Fatalf("workers-only SplitSections = (%d, %d), want (4, 0)", len(ws), len(subs))
+	}
+
+	// Subagents only: workers slice is empty.
+	onlyS := BuildItems(nil, feed, now)
+	if ws, subs := SplitSections(onlyS); len(ws) != 0 || len(subs) != 3 {
+		t.Fatalf("subagents-only SplitSections = (%d, %d), want (0, 3)", len(ws), len(subs))
+	}
+}
+
+func TestStateDurationsAndFormatting(t *testing.T) {
+	now := time.Date(2026, 12, 1, 14, 42, 0, 0, time.UTC)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 1, h, m, 0, 0, time.UTC) }
+
+	// 1. Open-ended last state extends to now.
+	openHist := []model.WorkerEvent{
+		{State: model.LaneWorking, At: at(14, 2)},
+		{State: model.LaneCI, At: at(14, 38)},
+	}
+	durs := StateDurations(openHist, model.LaneCI, at(14, 2), now)
+	wantOpen := []StateDuration{
+		{State: model.LaneWorking, Duration: 36 * time.Minute},
+		{State: model.LaneCI, Duration: 4 * time.Minute},
+	}
+	if !slices.Equal(durs, wantOpen) {
+		t.Fatalf("open-ended durations = %+v, want %+v", durs, wantOpen)
+	}
+	if got := FormatDurationSummary(durs); got != "Working 36m · CI 4m" {
+		t.Fatalf("open-ended summary = %q, want %q", got, "Working 36m · CI 4m")
+	}
+
+	// Segment tooltips match the exact format for ended and ongoing states.
+	segs, _, _ := BuildSegments(openHist, model.LaneCI, at(14, 2), at(14, 0), now)
+	if len(segs) != 2 {
+		t.Fatalf("open segs = %+v, want 2", segs)
+	}
+	if got := FormatSegmentTooltip(segs[0], time.UTC); got != "Working · 14:02 to 14:38 · 36m" {
+		t.Fatalf("seg[0] tooltip = %q", got)
+	}
+	if got := FormatSegmentTooltip(segs[1], time.UTC); got != "CI · 14:38 to now · 4m" {
+		t.Fatalf("seg[1] tooltip = %q", got)
+	}
+	if got := FormatGapTooltip(3 * time.Minute); got != "Idle · 3m" {
+		t.Fatalf("gap tooltip = %q", got)
+	}
+
+	// 2. Merged tick terminates the preceding state and adds no duration after merge.
+	mergedHist := []model.WorkerEvent{
+		{State: model.LaneWorking, At: at(12, 0)},
+		{State: model.LaneCI, At: at(13, 0)},
+		{State: model.LanePROpen, At: at(13, 8)},
+		{State: model.LaneIdle, At: at(13, 30)},
+		{State: model.LaneWorking, At: at(13, 45)},
+		{State: model.LaneMerged, At: at(13, 57)},
+	}
+	durs = StateDurations(mergedHist, model.LaneMerged, at(12, 0), now)
+	wantMerged := []StateDuration{
+		{State: model.LaneWorking, Duration: 72 * time.Minute},
+		{State: model.LaneCI, Duration: 8 * time.Minute},
+		{State: model.LanePROpen, Duration: 22 * time.Minute},
+		{State: model.LaneIdle, Duration: 15 * time.Minute},
+	}
+	if !slices.Equal(durs, wantMerged) {
+		t.Fatalf("merged durations = %+v, want %+v", durs, wantMerged)
+	}
+	if got := FormatDurationSummary(durs); got != "Working 1h 12m · CI 8m · PR open 22m · idle 15m" {
+		t.Fatalf("merged summary = %q, want %q", got, "Working 1h 12m · CI 8m · PR open 22m · idle 15m")
+	}
+
+	// 3. History before the axis start is still counted in StateDurations and
+	// kept unclipped on a straddling segment's From/To tooltip.
+	axisStart := at(13, 42) // 1h window before now (14:42)
+	earlyHist := []model.WorkerEvent{
+		{State: model.LaneWorking, At: at(11, 30)}, // completely before axisStart (1h 30m)
+		{State: model.LaneCI, At: at(13, 0)},       // completely before axisStart (20m)
+		{State: model.LanePROpen, At: at(13, 20)},  // straddles axisStart (40m: 13:20..14:00)
+		{State: model.LaneWorking, At: at(14, 0)},  // inside axis (42m: 14:00..14:42)
+	}
+	durs = StateDurations(earlyHist, model.LaneWorking, at(11, 30), now)
+	wantEarly := []StateDuration{
+		{State: model.LaneWorking, Duration: 132 * time.Minute},
+		{State: model.LaneCI, Duration: 20 * time.Minute},
+		{State: model.LanePROpen, Duration: 40 * time.Minute},
+	}
+	if !slices.Equal(durs, wantEarly) {
+		t.Fatalf("before-axis durations = %+v, want %+v", durs, wantEarly)
+	}
+	segs, _, _ = BuildSegments(earlyHist, model.LaneWorking, at(11, 30), axisStart, now)
+	if len(segs) != 2 || segs[0].State != model.LanePROpen || segs[0].Start != 0 {
+		t.Fatalf("straddling segs = %+v", segs)
+	}
+	if got := FormatSegmentTooltip(segs[0], time.UTC); got != "PR open · 13:20 to 14:00 · 40m" {
+		t.Fatalf("straddling seg tooltip = %q, want %q", got, "PR open · 13:20 to 14:00 · 40m")
+	}
+
+	// Clipping to start trims history older than the lane's start.
+	clipped := StateDurations(earlyHist, model.LaneWorking, at(13, 30), now)
+	wantClipped := []StateDuration{
+		{State: model.LaneWorking, Duration: 42 * time.Minute},
+		{State: model.LanePROpen, Duration: 30 * time.Minute},
+	}
+	if !slices.Equal(clipped, wantClipped) {
+		t.Fatalf("clipped-to-start durations = %+v, want %+v", clipped, wantClipped)
+	}
+
+	// Mid-run Done gap counts as idle, while terminal Done stops the clock.
+	gapHist := []model.WorkerEvent{
+		{State: model.LaneWorking, At: at(14, 0)},
+		{State: model.LaneDone, At: at(14, 10)},
+		{State: model.LaneWorking, At: at(14, 13)},
+		{State: model.LaneDone, At: at(14, 20)},
+	}
+	durs = StateDurations(gapHist, model.LaneDone, at(14, 0), now)
+	wantGap := []StateDuration{
+		{State: model.LaneWorking, Duration: 17 * time.Minute},
+		{State: model.LaneIdle, Duration: 3 * time.Minute},
+	}
+	if !slices.Equal(durs, wantGap) {
+		t.Fatalf("gap durations = %+v, want %+v", durs, wantGap)
 	}
 }
