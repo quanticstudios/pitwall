@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Phone bottom navigation bar: replaced the top Tabs and Agents segmented bar on the list screen with a bottom navigation bar (icon over label, foreground color with primary indicator when selected, muted when inactive, needs-you count badge on Agents, 60dp touch targets, top hairline and sidebar fill), shown only on the list screen and hidden while the soft keyboard is open so list and feed content scroll strictly above it.
 - The working spinner on the desktop chat composer's status line turns again. It drew a fixed quarter ring that only refreshed with the elapsed time, so a working agent looked stuck. With reduce motion on, it holds still.
 - Phone chat Crew button: removed the floating "Crew · N" chip row under the title pill so replies start right under the header, moved Crew to a quiet chip at the right end of the composer's tool row (people icon and lane count, with an amber dot when a worker needs you or a blue spinner while one works), and added Crew as the first item of the title pill's tab menu with its count and needs-you dot.
 

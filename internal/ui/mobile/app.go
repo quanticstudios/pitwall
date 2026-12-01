@@ -16,6 +16,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/op"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -61,9 +62,10 @@ type App struct {
 	closed  chan struct{}
 	updates phoneUpdates
 
-	fleet   *phone.Fleet // nil while no machine is paired
-	links   map[string]*link
-	focused bool
+	fleet        *phone.Fleet // nil while no machine is paired
+	links        map[string]*link
+	focused      bool
+	keyboardOpen bool // soft keyboard is up (from FrameEvent.Insets.Bottom)
 
 	st      model.State
 	session string // the State session the list shows
@@ -159,6 +161,7 @@ func Run(w *app.Window, th *theme.Theme, dir string) error {
 			if state, ok := takeInstallState(); ok {
 				a.applyInstallState(state)
 			}
+			a.keyboardOpen = e.Insets.Bottom >= keyboardInsetMin
 			var gtx C
 			// why: a tap that changes the screen lands mid-layout; the frame must show the new
 			// screen, or it shows the old one, with its hit areas, until the next input.
@@ -571,6 +574,10 @@ func (a *App) screen() screen {
 	}
 	return screen{a.fleet == nil || a.adding, a.machines, a.pair.manual, a.pair.scanning, a.chat.scr.open, a.form.on, a.chat.sheet.open, a.pair.untrusted, a.chat.pane, a.list.menu, reader}
 }
+
+// keyboardInsetMin distinguishes an open soft keyboard from Android's gesture
+// or 3-button navigation bar (at most ~48dp) when reading FrameEvent.Insets.
+const keyboardInsetMin unit.Dp = 120
 
 // layoutFrame paints the background and lays the app out zoomed. It
 // ignores the frame's Insets: Android already sizes Gio's window inside the
