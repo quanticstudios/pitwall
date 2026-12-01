@@ -2,9 +2,13 @@ package mobile
 
 import (
 	"context"
+	"fmt"
 	"image"
 	"image/color"
+	"strconv"
 
+	"gioui.org/font"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -15,13 +19,13 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// tabMenu is the title pill's menu: Screen for a terminal tab, Restart
-// for a tab whose command exited, and Close tab, which asks for a second
-// tap.
+// tabMenu is the title pill's menu: Crew when the tab has lanes, Screen for a
+// terminal tab, Restart for a tab whose command exited, and Close tab, which
+// asks for a second tap.
 type tabMenu struct {
-	more, scrim, screen, restart, close widget.Clickable
-	open, armed                         bool
-	gone                                bool // the tab closed from here: the chat leaves
+	more, scrim, crew, screen, restart, close widget.Clickable
+	open, armed                               bool
+	gone                                      bool // the tab closed from here: the chat leaves
 }
 
 // tabActions reports which of the menu's actions env's tab takes.
@@ -60,13 +64,19 @@ func (m *tabMenu) toggle(gtx C) {
 // header at the right.
 func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 	m := &c.menu
+	hasCrew := c.hasCrew(env)
 	restart, closes := tabActions(env)
 	screen := screenAction(env)
 	if !m.open {
 		return
 	}
-	if (!restart && !closes && !screen) || m.scrim.Clicked(gtx) {
+	if (!hasCrew && !restart && !closes && !screen) || m.scrim.Clicked(gtx) {
 		m.open, m.armed = false, false
+		return
+	}
+	if hasCrew && m.crew.Clicked(gtx) {
+		m.open, m.armed = false, false
+		c.sheet.open = true
 		return
 	}
 	if screen && m.screen.Clicked(gtx) {
@@ -104,6 +114,21 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 		return D{Size: gtx.Constraints.Max}
 	})
 	var rows []layout.FlexChild
+	if hasCrew {
+		count, needs, _ := crewStatus(c.crewItems)
+		rows = append(rows, layout.Rigid(func(gtx C) D {
+			return crewMenuItem(gtx, th, &m.crew, count, needs)
+		}))
+		if screen || restart || closes {
+			rows = append(rows, layout.Rigid(func(gtx C) D {
+				return layout.Inset{Left: 10, Right: 10, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
+					sz := image.Pt(gtx.Constraints.Max.X, 1)
+					paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Max: sz}.Op())
+					return D{Size: sz}
+				})
+			}))
+		}
+	}
 	if screen {
 		rows = append(rows, layout.Rigid(func(gtx C) D {
 			return menuItem(gtx, th, &m.screen, 0, "screen", "Screen", "The agent's terminal as it is now", false)
@@ -179,6 +204,49 @@ func closeMenuItem(gtx C, th *theme.Theme, b *widget.Clickable, name, note strin
 		}
 		if fill.A > 0 {
 			paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusPopover)).Op(gtx.Ops))
+		}
+		call.Add(gtx.Ops)
+		return d
+	})
+}
+
+// crewMenuItem draws Crew as the first item of the tab menu, with its lane
+// count and an amber dot when a worker needs you.
+func crewMenuItem(gtx C, th *theme.Theme, b *widget.Clickable, count, needs int) D {
+	return b.Layout(gtx, func(gtx C) D {
+		semantic.LabelOp(fmt.Sprintf("Crew, %d", count)).Add(gtx.Ops)
+		m := op.Record(gtx.Ops)
+		d := layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(52))
+			note := "Workers and subagents"
+			noteCol := th.Muted
+			if needs > 0 {
+				note = fmt.Sprintf("%d needs you", needs)
+				noteCol = th.Readable(th.Yellow, th.SurfaceElevated)
+			}
+			return midFlex(gtx,
+				layout.Rigid(func(gtx C) D {
+					if needs == 0 {
+						return D{}
+					}
+					return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D { return circle(gtx, th.Yellow, 8) })
+				}),
+				layout.Flexed(1, func(gtx C) D {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 16.5, th.Fg, 1, "Crew") }),
+						layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, noteCol, 1, note) }),
+					)
+				}),
+				layout.Rigid(func(gtx C) D {
+					return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
+						return label(gtx, th, weight(th.UIFont, font.Medium), 14, th.Muted, 1, strconv.Itoa(count))
+					})
+				}),
+			)
+		})
+		call := m.Stop()
+		if b.Pressed() {
+			paint.FillShape(gtx.Ops, theme.Mix(th.SurfaceElevated, th.Fg, 0.08), clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusPopover)).Op(gtx.Ops))
 		}
 		call.Add(gtx.Ops)
 		return d

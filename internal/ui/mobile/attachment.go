@@ -102,53 +102,51 @@ func (c *chatView) attachments(gtx C, th *theme.Theme, env chatEnv) D {
 	}
 	canPick := env.Attach && env.Online && !k.sending && !k.loadingImage
 	canRemove := k.attachment != nil && !k.sending
-	return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx C) D {
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx C) D {
-				if !env.Attach {
-					return D{}
-				}
-				semantic.LabelOp("Choose picture").Add(gtx.Ops)
-				return roundButtonWhen(gtx, th, &k.attach, "paperclip", 20, th.Muted, canPick)
-			}),
-			layout.Rigid(func(gtx C) D {
-				if !env.Attach {
-					return D{}
-				}
-				semantic.LabelOp("Paste picture").Add(gtx.Ops)
-				return roundButtonWhen(gtx, th, &k.pasteImage, "clipboard", 20, th.Muted, canPick)
-			}),
-			layout.Rigid(func(gtx C) D {
-				if k.attachment == nil {
-					return D{}
-				}
-				return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
-					s := gtx.Dp(48)
-					sz := image.Pt(s, s)
-					rad := gtx.Dp(theme.RadiusPopover)
-					paint.FillShape(gtx.Ops, th.BorderSubtle, clip.UniformRRect(image.Rectangle{Max: sz}, rad).Op(gtx.Ops))
-					inner := clip.UniformRRect(image.Rectangle{Max: sz}.Inset(1), max(0, rad-1))
-					defer inner.Push(gtx.Ops).Pop()
-					paint.FillShape(gtx.Ops, th.Surface, inner.Op(gtx.Ops))
-					gtx.Constraints = layout.Exact(sz)
-					return widget.Image{Src: k.attachment.thumb, Fit: widget.Cover}.Layout(gtx)
-				})
-			}),
-			layout.Rigid(func(gtx C) D {
-				if k.attachment == nil {
-					return D{}
-				}
-				semantic.LabelOp("Remove picture").Add(gtx.Ops)
-				return roundButtonWhen(gtx, th, &k.removeImage, "x", 18, th.Muted, canRemove)
-			}),
-			layout.Rigid(func(gtx C) D {
-				if !k.loadingImage && k.inserts == 0 {
-					return D{}
-				}
-				return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
-					return spinner(gtx, 18, th.Readable(th.Primary, th.Bg))
-				})
-			}),
-		)
-	})
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx C) D {
+			if !env.Attach {
+				return D{}
+			}
+			semantic.LabelOp("Choose picture").Add(gtx.Ops)
+			return roundButtonWhen(gtx, th, &k.attach, "paperclip", 20, th.Muted, canPick)
+		}),
+		layout.Rigid(func(gtx C) D {
+			if !env.Attach {
+				return D{}
+			}
+			semantic.LabelOp("Paste picture").Add(gtx.Ops)
+			return roundButtonWhen(gtx, th, &k.pasteImage, "clipboard", 20, th.Muted, canPick)
+		}),
+		layout.Rigid(func(gtx C) D {
+			if k.attachment == nil {
+				return D{}
+			}
+			return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
+				s := gtx.Dp(48)
+				sz := image.Pt(s, s)
+				rad := gtx.Dp(theme.RadiusPopover)
+				paint.FillShape(gtx.Ops, th.BorderSubtle, clip.UniformRRect(image.Rectangle{Max: sz}, rad).Op(gtx.Ops))
+				inner := clip.UniformRRect(image.Rectangle{Max: sz}.Inset(1), max(0, rad-1))
+				defer inner.Push(gtx.Ops).Pop()
+				paint.FillShape(gtx.Ops, th.Surface, inner.Op(gtx.Ops))
+				gtx.Constraints = layout.Exact(sz)
+				return widget.Image{Src: k.attachment.thumb, Fit: widget.Cover}.Layout(gtx)
+			})
+		}),
+		layout.Rigid(func(gtx C) D {
+			if k.attachment == nil {
+				return D{}
+			}
+			semantic.LabelOp("Remove picture").Add(gtx.Ops)
+			return roundButtonWhen(gtx, th, &k.removeImage, "x", 18, th.Muted, canRemove)
+		}),
+		layout.Rigid(func(gtx C) D {
+			if !k.loadingImage && k.inserts == 0 {
+				return D{}
+			}
+			return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
+				return spinner(gtx, 18, th.Readable(th.Primary, th.Bg))
+			})
+		}),
+	)
 }

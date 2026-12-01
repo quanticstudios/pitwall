@@ -35,7 +35,7 @@ var DemoStates = []string{
 	"agy", "agy-model-menu", "agy-mode-menu", "away", "away-short",
 	"idle", "needs-you", "queued-two", "tab-menu", "reports",
 	"long-turn", "edits", "failed", "work-open",
-	"crew", "crew-sheet",
+	"crew", "crew-working", "crew-idle", "crew-menu", "crew-sheet",
 }
 
 // demoAPI answers the chat's calls after a short wait, as a computer would.
@@ -264,17 +264,28 @@ func demoChat(state string) (*chatView, chatEnv, bool) {
 			c.work(2).open = true
 			c.row(10).open = true
 		}
-	case "crew", "crew-sheet":
-		env.Tab.Workers = demoWorkers(env.Now)
+	case "crew", "crew-working", "crew-idle", "crew-menu", "crew-sheet":
+		workers := demoWorkers(env.Now)
+		switch state {
+		case "crew-working":
+			workers = workers[1:] // working, CI, merged (no needs-you)
+		case "crew-idle":
+			workers = workers[3:] // merged only (neither needs-you nor working)
+		}
+		env.Tab.Workers = workers
+		env.Attach = true
 		env.CanClose, env.CanPress, env.CanForm, env.CanPeek = true, true, true, true
 		env.OpenTab = func(string) bool { return true }
-		c.feed = &flow.Feed{
-			Turns: []flow.Turn{{Start: env.Now.Add(-12 * time.Minute), Subagents: []int{0}}},
-			Subagents: []flow.Subagent{
-				{ID: "sub-audit", Name: "Audit hit targets", Type: "Explore", Start: env.Now.Add(-6 * time.Minute), Prompt: "Check 44dp touch targets across mobile sheets.", Latest: "Verified 6 buttons in crewsheet.go."},
-			},
+		if state != "crew-idle" {
+			c.feed = &flow.Feed{
+				Turns: []flow.Turn{{Start: env.Now.Add(-12 * time.Minute), Subagents: []int{0}}},
+				Subagents: []flow.Subagent{
+					{ID: "sub-audit", Name: "Audit hit targets", Type: "Explore", Start: env.Now.Add(-6 * time.Minute), Prompt: "Check 44dp touch targets across mobile sheets.", Latest: "Verified 6 buttons in crewsheet.go."},
+				},
+			}
 		}
 		c.sheet.open = state == "crew-sheet"
+		c.menu.open = state == "crew-menu"
 	case "screen":
 		c.scr.show()
 	case "host":

@@ -6,12 +6,15 @@ import (
 	"image"
 	"image/color"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -265,6 +268,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 		}
 		return c.cmpFrame(gtx, th, func(gtx C) D {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx C) D { return c.composerToolRow(gtx, th, env, false) }),
 				layout.Rigid(func(gtx C) D {
 					return layout.Inset{Left: 6, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
 						return midFlex(gtx,
@@ -372,7 +376,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 				}
 				return strip(gtx, th, bold, rest, bad, open)
 			}),
-			layout.Rigid(func(gtx C) D { return c.attachments(gtx, th, env) }),
+			layout.Rigid(func(gtx C) D { return c.composerToolRow(gtx, th, env, true) }),
 			layout.Rigid(func(gtx C) D {
 				return msgBox(gtx, th, focused, !env.Online, func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -414,6 +418,92 @@ func toggle(cur, menu string) string {
 		return ""
 	}
 	return menu
+}
+
+// composerToolRow is the row above the message box: attach and clipboard on
+// the left when enabled, and the Crew button at the right end when the tab has
+// Crew lanes.
+func (c *chatView) composerToolRow(gtx C, th *theme.Theme, env chatEnv, withAttach bool) D {
+	showAttach := withAttach && (env.Attach || c.cmp.attachment != nil)
+	showCrew := c.hasCrew(env)
+	if !showAttach && !showCrew {
+		return D{}
+	}
+	return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx C) D {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx C) D {
+				if !showAttach {
+					return D{}
+				}
+				return c.attachments(gtx, th, env)
+			}),
+			layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Max.X, 0)} }),
+			layout.Rigid(func(gtx C) D {
+				if !showCrew {
+					return D{}
+				}
+				return c.crewButton(gtx, th, env)
+			}),
+		)
+	})
+}
+
+// crewButton is the Crew button at the right end of the composer's tool row:
+// a 44dp touch target around a quiet chip with the people icon, lane count,
+// and an amber dot when a worker needs you or a blue spinner while one works.
+func (c *chatView) crewButton(gtx C, th *theme.Theme, env chatEnv) D {
+	if !c.hasCrew(env) {
+		return D{}
+	}
+	if c.sheet.chip.Clicked(gtx) {
+		c.sheet.open = true
+	}
+	count, _, badge := crewStatus(c.crewItems)
+	return c.sheet.chip.Layout(gtx, func(gtx C) D {
+		semantic.LabelOp(fmt.Sprintf("Crew, %d", count)).Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		hitH, chipH := gtx.Dp(crewHit), gtx.Dp(34)
+		fill := th.Surface
+		if c.sheet.chip.Pressed() || c.sheet.open {
+			fill = th.SurfaceSecondary
+		}
+		gtx.Constraints.Min = image.Point{}
+		m := op.Record(gtx.Ops)
+		cd := box(gtx, fill, th.BorderSubtle, theme.RadiusCard, layout.Inset{Left: 10, Right: 11}, func(gtx C) D {
+			gtx.Constraints.Min = image.Pt(0, chipH)
+			return midFlex(gtx,
+				layout.Rigid(func(gtx C) D {
+					switch badge {
+					case crewBadgeNeedsYou:
+						return layout.Inset{Right: 6}.Layout(gtx, func(gtx C) D { return circle(gtx, th.Yellow, 8) })
+					case crewBadgeWorking:
+						col := th.Readable(th.Blue, fill)
+						return layout.Inset{Right: 6}.Layout(gtx, func(gtx C) D {
+							if env.Online {
+								return spinner(gtx, 14, col)
+							}
+							return glyph(gtx, icLoader, 14, col)
+						})
+					default:
+						return D{}
+					}
+				}),
+				layout.Rigid(func(gtx C) D { return glyph(gtx, icPeople, 16, th.Muted) }),
+				layout.Rigid(layout.Spacer{Width: 6}.Layout),
+				layout.Rigid(func(gtx C) D {
+					return label(gtx, th, weight(th.UIFont, font.Medium), 14, th.Fg, 1, strconv.Itoa(count))
+				}),
+			)
+		})
+		call := m.Stop()
+		w := max(cd.Size.X, hitH)
+		h := max(cd.Size.Y, hitH)
+		off := op.Offset(image.Pt((w-cd.Size.X)/2, (h-cd.Size.Y)/2)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		off.Pop()
+		return D{Size: image.Pt(w, h)}
+	})
 }
 
 // fieldRow is the field and the send button, with the chips under the
