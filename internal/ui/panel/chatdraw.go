@@ -39,12 +39,6 @@ type cdraw struct {
 	synFor      *theme.Theme
 }
 
-// avgChar is the width of an average character of reply prose: 0.47 of
-// its size, as measured on English replies in the UI font.
-func (d *cdraw) avgChar(gtx layout.Context) int {
-	return gtx.Sp(d.th.Sp(readStep)) * 47 / 100
-}
-
 // --- small pieces ---
 
 func (d *cdraw) selColor() color.NRGBA { return theme.Mix(d.th.Bg, d.th.Primary, 0.42) }

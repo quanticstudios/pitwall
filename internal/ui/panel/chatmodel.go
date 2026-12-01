@@ -175,19 +175,6 @@ func imageNo(refs []imageRef, n int) int {
 	return n
 }
 
-// proseChars is about where reply prose stops, in characters: the 65 to
-// 75 of a comfortable measure.
-const proseChars = 72
-
-// proseCap is how wide reply prose draws in a column col wide, for text
-// whose average character is avg wide.
-func proseCap(col, avg int) int {
-	if avg <= 0 {
-		return col
-	}
-	return min(col, proseChars*avg)
-}
-
 // keyAction is what a number key or Enter does to the newest request.
 type keyAction struct {
 	decision string // an approval's answer, "" for none

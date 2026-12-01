@@ -180,20 +180,6 @@ func TestPromptThumbZoom(t *testing.T) {
 	}
 }
 
-// TestProseCap: prose stops near 72 characters in a wide column, and at
-// the column in a narrow one.
-func TestProseCap(t *testing.T) {
-	if got := proseCap(960, 7); got != 72*7 {
-		t.Fatalf("wide column: %d", got)
-	}
-	if got := proseCap(400, 7); got != 400 {
-		t.Fatalf("narrow column: %d", got)
-	}
-	if got := proseCap(800, 0); got != 800 {
-		t.Fatalf("unmeasured font: %d", got)
-	}
-}
-
 // TestKeyActions: 1, 2 and 3 answer an approval, 1 and 2 one with no
 // Allow for session; a question takes its option numbers, one more for
 // its typed row, and Enter.
