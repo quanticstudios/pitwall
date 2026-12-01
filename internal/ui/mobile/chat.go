@@ -710,7 +710,7 @@ func (c *chatView) userEntry(gtx C, th *theme.Theme, r *entryRow, src string) D 
 		r.flat = mdview.Plain(src, blocks)
 		r.doc.Set(blocks)
 		r.text, r.parsed = src, true
-		r.doc.Size, r.doc.Follow, r.doc.Leading = promptSize, c.tap, readLeading
+		r.doc.Size, r.doc.NoteSize, r.doc.Follow, r.doc.Leading = promptSize, promptSize*0.875, c.tap, readLeading
 	}
 	if r.flat {
 		return prompt(gtx, th, src, 1)
@@ -776,7 +776,7 @@ func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size
 		}
 		r.doc.Set(blocks)
 		r.text, r.files, r.live, r.parsed = src, c.files, live, true
-		r.doc.Size, r.doc.Follow, r.doc.Leading = size, c.tap, readLeading
+		r.doc.Size, r.doc.NoteSize, r.doc.Follow, r.doc.Leading = size, size*0.875, c.tap, readLeading
 	}
 	return r.doc.Layout(gtx, th)
 }

@@ -342,6 +342,10 @@ func (a *App) saveUpdates(s phoneSettings) bool {
 	return true
 }
 
+func (u *phoneUpdates) installSpinning() bool {
+	return u.downloadCancel != nil || (u.installing && (u.installNote == "" || strings.HasPrefix(u.installNote, "Preparing") || strings.HasPrefix(u.installNote, "Downloading")))
+}
+
 func (a *App) updateLine(gtx C) D {
 	u, th := &a.updates, a.th
 	if !u.installing && u.installNote == "" && !u.release.offered(Version, u.settings) {
@@ -373,7 +377,7 @@ func (a *App) updateLine(gtx C) D {
 		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(touch))
 		return midFlex(gtx,
 			layout.Rigid(func(gtx C) D {
-				if !u.installing {
+				if !u.installSpinning() {
 					return D{}
 				}
 				return layout.Inset{Right: 8}.Layout(gtx, func(gtx C) D { return spinner(gtx, 12, th.Readable(th.Blue, bg)) })
@@ -414,6 +418,7 @@ func (a *App) updateSettings(gtx C) D {
 	}
 	note := u.checkText()
 	busy := u.cancel != nil || u.installing
+	spin := u.cancel != nil || u.installSpinning()
 	noteCol := th.Muted
 	switch {
 	case u.checkError != "" || (u.installNote != "" && !u.installing && u.installNote != "Update installed."):
@@ -429,7 +434,7 @@ func (a *App) updateSettings(gtx C) D {
 		layout.Rigid(func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					if !busy {
+					if !spin {
 						return D{}
 					}
 					return layout.Inset{Right: 8}.Layout(gtx, func(gtx C) D { return spinner(gtx, 12, th.Readable(th.Blue, th.Sidebar)) })
@@ -485,7 +490,8 @@ func (a *App) updateToggle(gtx C) D {
 			gtx.Execute(op.InvalidateCmd{})
 		}
 	}
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+	m := op.Record(gtx.Ops)
+	d := layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, func(gtx C) D {
 			return u.toggleRow.Layout(gtx, func(gtx C) D {
 				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(touch))
@@ -497,4 +503,10 @@ func (a *App) updateToggle(gtx C) D {
 			return kit.Switch(gtx, th, &u.toggle, u.settings.CheckUpdates)
 		}),
 	)
+	call := m.Stop()
+	if u.toggleRow.Pressed() || u.toggle.Pressed() {
+		paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
+	}
+	call.Add(gtx.Ops)
+	return d
 }

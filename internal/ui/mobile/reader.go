@@ -40,6 +40,7 @@ func (a *App) openFile(machine, tab, p, frag string) {
 	r.v = &mdview.View{
 		Invalidate: a.w.Invalidate,
 		Size:       replySize,
+		NoteSize:   replySize * 0.875,
 		Fetch: func(ctx context.Context, name string) ([]byte, error) {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()

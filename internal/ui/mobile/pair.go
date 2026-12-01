@@ -220,8 +220,7 @@ func (a *App) linkStep() []layout.Widget {
 func (a *App) codeStep() []layout.Widget {
 	p, th := &a.pair, a.th
 	w := a.pairHead(a.pairTitle(), "The address is pitwall's ", "[remote] url", "; a code is good for 10 minutes.")
-	addrBad := p.note != "" && (strings.TrimSpace(p.addr.Text()) == "" || strings.Contains(strings.ToLower(p.note), "address"))
-	codeBad := p.note != "" && !addrBad
+	addrBad, codeBad := pairCodeRings(p.addr.Text(), p.code.Text(), p.note)
 	w = append(w,
 		fieldLabel(th, "Address"),
 		func(gtx C) D {
@@ -239,6 +238,24 @@ func (a *App) codeStep() []layout.Widget {
 		w = append(w, a.cancelPairButton())
 	}
 	return w
+}
+
+// pairCodeRings reports whether Address and/or Code should show the error ring.
+func pairCodeRings(addr, code, note string) (addrBad, codeBad bool) {
+	if note == "" {
+		return false, false
+	}
+	emptyAddr := strings.TrimSpace(addr) == ""
+	emptyCode := strings.TrimSpace(code) == ""
+	if emptyAddr || emptyCode {
+		return emptyAddr, emptyCode
+	}
+	// Once both fields are filled, only a rejected or invalid code blames Code;
+	// URL, server, TLS and phone.Why network failures point at Address.
+	if strings.Contains(strings.ToLower(note), "code") {
+		return false, true
+	}
+	return true, false
 }
 
 func (a *App) certStep() []layout.Widget {

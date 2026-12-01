@@ -39,6 +39,9 @@ type Doc struct {
 	// Size is the body text's size; zero is the reader's, the type
 	// scale's Title step.
 	Size unit.Sp
+	// NoteSize is the size of Mermaid fallback notes and missing-image
+	// chips; zero keeps the theme's Body step.
+	NoteSize unit.Sp
 	// Code is inline code's color; zero is the reader's, purple toward Fg.
 	Code color.NRGBA
 	// CodeFill, when set, puts inline code on a pill of that color, as
@@ -112,6 +115,13 @@ func (d *Doc) size(th *theme.Theme) unit.Sp {
 		return d.Size
 	}
 	return th.Sp(theme.Title)
+}
+
+func (d *Doc) noteSize(th *theme.Theme) unit.Sp {
+	if d.NoteSize > 0 {
+		return d.NoteSize
+	}
+	return th.Sp(theme.Body)
 }
 
 // lineHeight is a text's LineHeight and LineHeightScale at size.
@@ -220,7 +230,7 @@ func (d *Doc) Block(gtx gl.Context, th *theme.Theme, i int) gl.Dimensions {
 			dims = d.graph(gtx, th, b.Graph)
 			break
 		}
-		noteSize := d.size(th) * 0.875
+		noteSize := d.noteSize(th)
 		nh := gtx.Sp(noteSize) * 3 / 2
 		label(gtx, th, image.Point{}, nh, w, th.UIFont, noteSize, th.TextQuiet, b.Note)
 		ct := op.Offset(image.Pt(0, nh)).Push(gtx.Ops)
@@ -626,7 +636,7 @@ func (d *Doc) images(gtx gl.Context, th *theme.Theme, i int, b *Block) gl.Dimens
 			// A panel in the image's place: its icon and its name, and why it
 			// is not shown in a tooltip.
 			px, py := gtx.Dp(theme.SpaceM), gtx.Dp(theme.SpaceS)
-			chipSize := d.size(th) * 0.875
+			chipSize := d.noteSize(th)
 			is := gtx.Sp(chipSize)
 			lg := gtx
 			lg.Constraints = gl.Constraints{Max: image.Pt(max(0, w-2*px-is-py), 1<<24)}

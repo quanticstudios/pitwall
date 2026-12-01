@@ -479,3 +479,68 @@ func TestCompletedReplyNotHealedBeforeNextPrompt(t *testing.T) {
 		t.Fatal("actively streaming assistant reply was not marked live/healed")
 	}
 }
+
+func TestUpdateInstallSpinningStopsOnAndroidConfirm(t *testing.T) {
+	th := Theme()
+	now := time.Unix(1e9, 0)
+	check := func(name string, setup func(*App), wantWake bool) {
+		t.Helper()
+		a := &App{th: th}
+		setup(a)
+		for _, surface := range []struct {
+			label string
+			draw  func(C) D
+		}{
+			{"updateLine", a.updateLine},
+			{"updateSettings", a.updateSettings},
+		} {
+			var r input.Router
+			var ops op.Ops
+			gtx := C{Ops: &ops, Source: r.Source(), Now: now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(390, 200))}
+			surface.draw(gtx)
+			r.Frame(&ops)
+			_, woke := r.WakeupTime()
+			if woke != wantWake {
+				t.Errorf("%s (%s): wakeup=%v, want %v", name, surface.label, woke, wantWake)
+			}
+		}
+	}
+	check("confirm in Android stays idle", func(a *App) {
+		a.updates.installing = true
+		a.updates.installNote = "Confirm installation in Android."
+	}, false)
+	check("preparing spins", func(a *App) {
+		a.updates.installing = true
+		a.updates.installNote = "Preparing installation…"
+	}, true)
+	check("downloading spins", func(a *App) {
+		a.updates.installing = true
+		a.updates.installNote = "Downloading update…"
+		a.updates.downloadCancel = func() {}
+	}, true)
+}
+
+func TestPairCodeRings(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		addr, code, note   string
+		wantAddr, wantCode bool
+	}{
+		{"no error", "https://box.lan", "ABCD", "", false, false},
+		{"both empty", "", "", "Paste the link pitwall remote pair prints, or the address and the code", true, true},
+		{"addr empty", "", "ABCD", "Paste the link pitwall remote pair prints, or the address and the code", true, false},
+		{"code empty", "https://box.lan", "", "Paste the link pitwall remote pair prints, or the address and the code", false, true},
+		{"wrong code", "https://box.lan", "ABCD", "That code was wrong, used or expired. Run pitwall remote pair again for a new one", false, true},
+		{"bad url", "ftp://box.lan", "ABCD", "That is not an http or https address", true, false},
+		{"conn refused", "https://box.lan", "ABCD", "Nothing answers there: is pitwall's phone page on?", true, false},
+		{"dns error", "https://box.lan", "ABCD", "Cannot find box.lan on the network", true, false},
+		{"timeout", "https://box.lan", "ABCD", "The computer did not answer in time", true, false},
+		{"unreachable", "https://box.lan", "ABCD", "The network cannot reach the computer", true, false},
+		{"dropped", "https://box.lan", "ABCD", "The connection dropped", true, false},
+	} {
+		gotAddr, gotCode := pairCodeRings(tc.addr, tc.code, tc.note)
+		if gotAddr != tc.wantAddr || gotCode != tc.wantCode {
+			t.Errorf("%s: pairCodeRings = (%v, %v), want (%v, %v)", tc.name, gotAddr, gotCode, tc.wantAddr, tc.wantCode)
+		}
+	}
+}
