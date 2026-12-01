@@ -779,3 +779,177 @@ func TestCrewSheetSectionsOrderAndOneKind(t *testing.T) {
 		t.Fatalf("subagents-only = (%d workers, %d subagents, %d total), want (0, 1, 1)", len(ws), len(subs), len(c.crewItems))
 	}
 }
+
+func TestCrewButtonVisibilityCountAndIndicators(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC)
+
+	newCtx := func(ops *op.Ops, w, h int) layout.Context {
+		return layout.Context{
+			Ops:         ops,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(w, h)},
+			Now:         now,
+		}
+	}
+
+	// No lanes: hidden in composer tool row and button returns zero size.
+	c := newChat("lead")
+	env := chatEnv{
+		Open:   true,
+		Online: true,
+		Now:    now,
+		Tab:    remote.Tab{Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"}, ID: "ws-lead", Send: true},
+	}
+	runCrewFrame(&c, th, env)
+	if c.hasCrew(env) {
+		t.Fatal("hasCrew = true with no lanes, want false")
+	}
+	var ops op.Ops
+	if d := c.crewButton(newCtx(&ops, 390, 844), th, env); d.Size != (image.Point{}) {
+		t.Fatalf("crewButton size without lanes = %v, want zero", d.Size)
+	}
+	if d := c.composerToolRow(newCtx(&ops, 390, 844), th, env, true); d.Size != (image.Point{}) {
+		t.Fatalf("composerToolRow size without attach or lanes = %v, want zero", d.Size)
+	}
+
+	// Only merged/done worker: shown, count=1, no dot or spinner, >=44dp target, full-width tool row.
+	env.Tab.Workers = []remote.Worker{
+		{Worker: model.Worker{ID: "w-done", Name: "done", Group: model.WorkDone, Chip: "merged"}, State: model.LaneMerged, StartedAt: now.Add(-20 * time.Minute)},
+	}
+	runCrewFrame(&c, th, env)
+	if count, needs, badge := crewStatus(c.crewItems); count != 1 || needs != 0 || badge != crewBadgeNone {
+		t.Fatalf("idle crewStatus = (%d, %d, %v), want (1, 0, none)", count, needs, badge)
+	}
+	ops.Reset()
+	btnD := c.crewButton(newCtx(&ops, 390, 844), th, env)
+	if btnD.Size.X < 44 || btnD.Size.Y < 44 {
+		t.Fatalf("crewButton touch target = %v, want >= 44x44", btnD.Size)
+	}
+	ops.Reset()
+	rowD := c.composerToolRow(newCtx(&ops, 390, 844), th, env, true)
+	if rowD.Size.X != 390 || rowD.Size.Y < 44 {
+		t.Fatalf("composerToolRow without attach = %v, want width 390 and height >= 44", rowD.Size)
+	}
+	envWithAttach := env
+	envWithAttach.Attach = true
+	ops.Reset()
+	rowAttachD := c.composerToolRow(newCtx(&ops, 390, 844), th, envWithAttach, true)
+	if rowAttachD.Size.X != 390 || rowAttachD.Size.Y < 44 {
+		t.Fatalf("composerToolRow with attach = %v, want width 390 and height >= 44", rowAttachD.Size)
+	}
+
+	// Working worker (or CI / running subagent) without needs-you: blue spinner.
+	env.Tab.Workers = append(env.Tab.Workers, remote.Worker{
+		Worker: model.Worker{ID: "w-work", Name: "working", Group: model.WorkMoving, Chip: "working"}, State: model.LaneWorking, StartedAt: now.Add(-10 * time.Minute),
+	})
+	c.feed = &flow.Feed{
+		Subagents: []flow.Subagent{{ID: "s1", Name: "audit", Start: now.Add(-3 * time.Minute)}},
+	}
+	runCrewFrame(&c, th, env)
+	if count, needs, badge := crewStatus(c.crewItems); count != 3 || needs != 0 || badge != crewBadgeWorking {
+		t.Fatalf("working crewStatus = (%d, %d, %v), want (3, 0, working)", count, needs, badge)
+	}
+
+	// Subagent-only running also shows blue spinner.
+	cSub := newChat("lead-sub")
+	cSub.feed = &flow.Feed{
+		Subagents: []flow.Subagent{{ID: "s1", Name: "audit", Start: now.Add(-2 * time.Minute)}},
+	}
+	envSub := chatEnv{Open: true, Online: true, Now: now, Tab: remote.Tab{Item: remote.Item{Pane: "lead-sub", Tab: "Lead"}, ID: "ws-sub", Send: true}}
+	runCrewFrame(&cSub, th, envSub)
+	if count, needs, badge := crewStatus(cSub.crewItems); count != 1 || needs != 0 || badge != crewBadgeWorking {
+		t.Fatalf("subagent-only crewStatus = (%d, %d, %v), want (1, 0, working)", count, needs, badge)
+	}
+
+	// Needs-you wins over working: amber dot with total lane count = 4.
+	env.Tab.Workers = append(env.Tab.Workers, remote.Worker{
+		Worker: model.Worker{ID: "w-ask", Name: "asking", Group: model.WorkNeedsYou, Chip: "1 for you"}, State: model.LaneNeedsYou, StartedAt: now.Add(-5 * time.Minute),
+	})
+	runCrewFrame(&c, th, env)
+	if count, needs, badge := crewStatus(c.crewItems); count != 4 || needs != 1 || badge != crewBadgeNeedsYou {
+		t.Fatalf("needs-you+working crewStatus = (%d, %d, %v), want (4, 1, needs-you)", count, needs, badge)
+	}
+}
+
+func TestCrewButtonAndTabMenuOpenSheet(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 18, 30, 0, 0, time.UTC)
+
+	c := newChat("lead")
+	env := chatEnv{
+		Open:   true,
+		Online: true,
+		Now:    now,
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Send: true,
+			Chat: true, // no Screen, no Restart, no Close: Crew is the only menu item
+		},
+	}
+
+	// Measure titleBar without Crew lanes.
+	runCrewFrame(&c, th, env)
+	var ops op.Ops
+	tbNoCrew := c.titleBar(layout.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(390, 844)),
+		Now:         now,
+	}, th, env)
+
+	// Without Crew lanes and no other tab actions, menu stays closed and crew click does nothing.
+	cEmpty := newChat("lead-empty")
+	cEmpty.menu.open = true
+	cEmpty.menu.crew.Click()
+	runCrewFrame(&cEmpty, th, env)
+	if cEmpty.menu.open || cEmpty.sheet.open {
+		t.Fatalf("without lanes: menu.open=%v sheet.open=%v, want false/false", cEmpty.menu.open, cEmpty.sheet.open)
+	}
+
+	// Add Crew lanes: titleBar height stays identical (no floating row under the title pill).
+	env.Tab.Workers = []remote.Worker{
+		{Worker: model.Worker{ID: "w-ask", Name: "asking", Group: model.WorkNeedsYou, Chip: "1 for you"}, State: model.LaneNeedsYou, StartedAt: now.Add(-4 * time.Minute)},
+		{Worker: model.Worker{ID: "w-work", Name: "working", Group: model.WorkMoving, Chip: "working"}, State: model.LaneWorking, StartedAt: now.Add(-8 * time.Minute)},
+	}
+	runCrewFrame(&c, th, env)
+	ops.Reset()
+	tbWithCrew := c.titleBar(layout.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(390, 844)),
+		Now:         now,
+	}, th, env)
+	if tbWithCrew.Size.Y != tbNoCrew.Size.Y {
+		t.Fatalf("titleBar height with Crew = %d, without Crew = %d; floating Crew row must be removed", tbWithCrew.Size.Y, tbNoCrew.Size.Y)
+	}
+
+	// 1. Tapping the composer Crew button opens the Crew sheet.
+	c.sheet.chip.Click()
+	runCrewFrame(&c, th, env)
+	if !c.sheet.open {
+		t.Fatal("composer Crew button click did not open Crew sheet")
+	}
+
+	// Close sheet, then open through the title pill's tab menu.
+	c.sheet.open = false
+	runCrewFrame(&c, th, env)
+
+	// 2. Tapping the title pill opens the tab menu even when Crew is its only item.
+	c.menu.more.Click()
+	runCrewFrame(&c, th, env)
+	if !c.menu.open {
+		t.Fatal("title pill click did not open tab menu when tab has Crew lanes")
+	}
+
+	// 3. Tapping Crew in the tab menu closes the menu and opens the Crew sheet.
+	c.menu.crew.Click()
+	runCrewFrame(&c, th, env)
+	if c.menu.open {
+		t.Fatal("tab menu stayed open after clicking Crew")
+	}
+	if !c.sheet.open {
+		t.Fatal("tab menu Crew item did not open Crew sheet")
+	}
+}

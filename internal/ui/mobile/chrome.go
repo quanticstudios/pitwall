@@ -52,36 +52,18 @@ func pillState(th *theme.Theme, t remote.Tab, open bool) (string, color.NRGBA) {
 func (c *chatView) titleBar(gtx C, th *theme.Theme, env chatEnv) D {
 	clear := th.Bg
 	clear.A = 0
-	h := gtx.Dp(c.topClear(env)) + gtx.Dp(8)
+	h := gtx.Dp(pillClear) + gtx.Dp(8)
 	cl := clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Push(gtx.Ops)
 	paint.LinearGradientOp{Stop1: layout.FPt(image.Pt(0, h-gtx.Dp(16))), Stop2: layout.FPt(image.Pt(0, h)), Color1: th.Bg, Color2: clear}.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
 	cl.Pop()
-	d := layout.Inset{Left: 10, Right: 10, Top: 8}.Layout(gtx, func(gtx C) D {
+	return layout.Inset{Left: 10, Right: 10, Top: 8}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx C) D { return floatButton(gtx, th, &c.backBtn, icBack) }),
 			layout.Rigid(layout.Spacer{Width: 8}.Layout),
 			layout.Flexed(1, func(gtx C) D { return c.titlePill(gtx, th, env) }),
 		)
 	})
-	if !c.hasCrew(env) {
-		return d
-	}
-	// why: on its own row so the tab's name keeps the pill's width at 360dp
-	o := op.Offset(image.Pt(0, d.Size.Y+gtx.Dp(8))).Push(gtx.Ops)
-	w := layout.Inset{Left: 10}.Layout(gtx, func(gtx C) D { return c.crewChip(gtx, th, env) })
-	o.Pop()
-	d.Size.Y += gtx.Dp(8) + w.Size.Y
-	return d
-}
-
-// topClear is the room the floating chrome takes over the log's top: the
-// title pill, and the Crew chip's row under it while the tab has Crew lanes.
-func (c *chatView) topClear(env chatEnv) unit.Dp {
-	if c.hasCrew(env) {
-		return pillClear + 56
-	}
-	return pillClear
 }
 
 // floatButton is a 48dp round floating surface around a lucide icon.
@@ -111,7 +93,7 @@ func (c *chatView) titlePill(gtx C, th *theme.Theme, env chatEnv) D {
 	}
 	word, col := pillState(th, t, env.Open)
 	r, cl := tabActions(env)
-	menu := r || cl || screenAction(env)
+	menu := r || cl || screenAction(env) || c.hasCrew(env)
 	draw := func(gtx C) D {
 		h := gtx.Dp(48)
 		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, h)

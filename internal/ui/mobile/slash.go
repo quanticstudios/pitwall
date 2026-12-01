@@ -54,7 +54,7 @@ func (c *chatView) slash(gtx C, th *theme.Theme, env chatEnv, top int) {
 		return
 	}
 	margin, pad := gtx.Dp(10), gtx.Dp(6)
-	avail := top - gtx.Dp(c.topClear(env)) - margin - 2*pad
+	avail := top - gtx.Dp(pillClear) - margin - 2*pad
 	n := min(len(rows), slashMax, max(1, avail/gtx.Dp(slashRowH)))
 	first := min(max(0, s.Selected()-n+1), len(rows)-n) // the highlighted row stays in view
 	w := gtx.Constraints.Max.X - 2*margin

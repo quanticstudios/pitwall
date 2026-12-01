@@ -554,7 +554,7 @@ func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
 			msg = emptyTranscriptText(screenAction(env))
 		}
 		gtx.Constraints.Min = gtx.Constraints.Max
-		return layout.Inset{Top: c.topClear(env), Left: 24, Right: 24}.Layout(gtx, func(gtx C) D {
+		return layout.Inset{Top: pillClear, Left: 24, Right: 24}.Layout(gtx, func(gtx C) D {
 			return layout.Center.Layout(gtx, func(gtx C) D {
 				return widget.Label{Alignment: text.Middle, WrapPolicy: text.WrapWords, LineHeight: 15, LineHeightScale: 1.4}.Layout(gtx, th.Shaper, th.UIFont, 15, msg, colorOp(gtx, th.Muted))
 			})
@@ -564,7 +564,7 @@ func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		in := layout.Inset{Left: 16, Right: 16, Bottom: 10}
 		if i == 0 {
-			in.Top = c.topClear(env) - 10 // why: the floating title pill covers the top
+			in.Top = pillClear - 10 // why: the floating title pill covers the top
 		}
 		if r := i - 1; i == 0 || !c.data.None && !c.data.Gone && r < len(c.rows) && c.rows[r].kind == rowFolded && c.data.Entries[c.rows[r].i].Kind == flow.EntryTool {
 			in.Bottom = 0 // why: a call's line is 48dp tall already
@@ -896,6 +896,7 @@ const (
 	icCheck   = "check"
 	icUp      = "arrow-up"
 	icWifiOff = "wifi-off"
+	icPeople  = "people"
 )
 
 // glyph draws sidebar.Icon's name in a size dp box.

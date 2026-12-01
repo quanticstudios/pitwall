@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +26,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
-	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -149,42 +147,35 @@ func (c *chatView) hasCrew(env chatEnv) bool {
 	return env.Open && len(c.crewItems) > 0
 }
 
-// crewChip is the "Crew · N" chip under the title pill, 48dp and floating,
-// with N equal to the drawn lanes and an amber dot when one needs you.
-func (c *chatView) crewChip(gtx C, th *theme.Theme, env chatEnv) D {
-	if !c.hasCrew(env) {
-		return D{}
-	}
-	if c.sheet.chip.Clicked(gtx) {
-		c.sheet.open = true
-	}
-	needs := slices.ContainsFunc(c.crewItems, func(it crew.Item) bool { return it.State == model.LaneNeedsYou })
-	return c.sheet.chip.Layout(gtx, func(gtx C) D {
-		pointer.CursorPointer.Add(gtx.Ops)
-		m := op.Record(gtx.Ops)
-		gtx.Constraints.Min = image.Pt(0, gtx.Dp(48))
-		d := layout.Inset{Left: 14, Right: 14}.Layout(gtx, func(gtx C) D {
-			return midFlex(gtx,
-				layout.Rigid(func(gtx C) D {
-					if !needs {
-						return D{}
-					}
-					return layout.Inset{Right: 7}.Layout(gtx, func(gtx C) D { return circle(gtx, th.Yellow, 8) })
-				}),
-				layout.Rigid(func(gtx C) D {
-					return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, th.Fg, 1, "Crew · "+strconv.Itoa(len(c.crewItems)))
-				}),
-			)
-		})
-		call := m.Stop()
-		fill := th.SurfaceElevated
-		if c.sheet.chip.Pressed() || c.sheet.open {
-			fill = theme.Mix(fill, th.Fg, 0.1)
+// crewBadge is the Crew button's status indicator: needs-you wins over working.
+type crewBadge uint8
+
+const (
+	crewBadgeNone crewBadge = iota
+	crewBadgeWorking
+	crewBadgeNeedsYou
+)
+
+// crewStatus summarizes the open chat's drawn Crew lanes: total count,
+// needs-you count, and the highest-priority indicator (amber dot for needs-you,
+// else blue spinner while one works, else nothing).
+func crewStatus(items []crew.Item) (count, needs int, badge crewBadge) {
+	count = len(items)
+	var working bool
+	for _, it := range items {
+		if it.State == model.LaneNeedsYou {
+			needs++
+		} else if crew.IsWorkingLane(it) {
+			working = true
 		}
-		kit.Surface(gtx, image.Rectangle{Max: d.Size}, d.Size.Y/2, kit.Floating, th.BorderStrong, fill)
-		call.Add(gtx.Ops)
-		return d
-	})
+	}
+	switch {
+	case needs > 0:
+		badge = crewBadgeNeedsYou
+	case working:
+		badge = crewBadgeWorking
+	}
+	return count, needs, badge
 }
 
 // crewNeedsBannerText formats the top banner when one or more workers wait on you.
