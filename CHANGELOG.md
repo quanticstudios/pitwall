@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.3.25
 
 - Phone bottom navigation bar: replaced the top Tabs and Agents segmented bar on the list screen with a bottom navigation bar (icon over label, foreground color with primary indicator when selected, muted when inactive, needs-you count badge on Agents, 60dp touch targets, top hairline and sidebar fill), shown only on the list screen and hidden while the soft keyboard is open so list and feed content scroll strictly above it.
 - The working spinner on the desktop chat composer's status line turns again. It drew a fixed quarter ring that only refreshed with the elapsed time, so a working agent looked stuck. With reduce motion on, it holds still.
