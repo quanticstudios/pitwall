@@ -301,6 +301,11 @@ func (p *parser) inlines(n ast.Node, st Span, out *[]inl) {
 				add(s)
 			} else if m := imgSrc.FindStringSubmatch(raw); m != nil {
 				*out = append(*out, inl{img: &Img{Src: m[1], Alt: attr(raw, "alt"), Link: st.Link}})
+			} else if p.breaks {
+				// why: in a chat a tag is text someone typed or pasted, not markup to hide.
+				s := st
+				s.Text = raw
+				add(s)
 			}
 		case *east.TaskCheckBox:
 			p.task = 1
@@ -351,6 +356,7 @@ var (
 	comment = regexp.MustCompile(`(?s)<!--.*?-->`)
 	summary = regexp.MustCompile(`(?is)<summary[^>]*>(.*?)</summary>`)
 	details = regexp.MustCompile(`<details\b[^>]*>`)
+	foldTag = regexp.MustCompile(`(?i)</?(?:details|summary)\b[^>]*>`)
 )
 
 // attr is the value of name in an HTML tag, "" without one.
@@ -363,7 +369,8 @@ func attr(tagText, name string) string {
 }
 
 // html shows an HTML block's images, as READMEs center a logo, and its
-// text without the tags. Comments show nothing.
+// text without the tags, or in a chat the block as typed. Comments show
+// nothing.
 func (p *parser) html(s string, indent, quote int) {
 	s = comment.ReplaceAllString(s, "")
 	if ms := imgSrc.FindAllStringSubmatchIndex(s, -1); ms != nil {
@@ -410,6 +417,9 @@ func (p *parser) html(s string, indent, quote int) {
 		p.folds = append(p.folds, 0)
 	}
 	t := strings.Join(strings.Fields(tag.ReplaceAllString(s, " ")), " ")
+	if p.breaks && strings.TrimSpace(foldTag.ReplaceAllString(s, "")) != "" {
+		t = strings.TrimSpace(s)
+	}
 	if t != "" {
 		p.emit(Block{Kind: Para, Indent: indent, Quote: quote, Spans: []Span{{Text: t}}})
 	}

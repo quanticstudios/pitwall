@@ -929,8 +929,8 @@ func TestPlain(t *testing.T) {
 		{"# title", false},
 		{"```\ncode\n```", false},
 		{"[the spec](https://example.com)", false},
-		{"x <b>y</b> z", false}, // the parse drops the tags
-		{"a \\*b\\*", true},     // goldmark keeps the backslashes
+		{"x <b>y</b> z", true}, // a chat shows tags as typed
+		{"a \\*b\\*", true},    // goldmark keeps the backslashes
 	} {
 		if got := Plain(c.src, ParseChat([]byte(c.src))); got != c.want {
 			t.Errorf("Plain(%q) = %v, want %v", c.src, got, c.want)
