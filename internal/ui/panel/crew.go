@@ -615,6 +615,7 @@ func (p *Panel) laneState(key string) *laneUI {
 func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 	p.editing = false
 	p.openPanes = p.openPanes[:0]
+	p.openWorkers = p.openWorkers[:0]
 	live := make(map[string]bool, len(items))
 	for _, it := range items {
 		live[it.key] = true
@@ -652,6 +653,9 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 			if w.PaneID != "" {
 				p.openPanes = append(p.openPanes, w.PaneID)
 			}
+		}
+		if lu.open && it.state != model.LaneNeedsYou {
+			p.openWorkers = append(p.openWorkers, w.ID)
 		}
 		if !lu.open {
 			continue
@@ -1646,20 +1650,23 @@ func (d *drawer) screenPeek(lines []ScreenLine) layout.Widget {
 		return boxed(gtx, layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			if len(lines) == 0 {
-				return d.text(d.th.MonoFont, unit.Sp(11), d.c.quiet, "(no screen output yet)", 1)(gtx)
+				return d.text(d.th.MonoFont, unit.Sp(11), d.c.quiet, "(no output yet)", 1)(gtx)
 			}
 			shown := lines
 			if len(shown) > 6 {
 				shown = shown[len(shown)-6:]
 			}
 			var children []layout.FlexChild
-			for _, ln := range shown {
+			for i, ln := range shown {
 				txt := ln.Text
 				if txt == "" {
 					txt = " "
 				}
 				col := d.screenToneColor(ln.Tone)
-				children = append(children, layout.Rigid(d.text(d.th.MonoFont, unit.Sp(11), col, txt, 1)))
+				if i > 0 {
+					children = append(children, layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout))
+				}
+				children = append(children, layout.Rigid(d.text(d.th.MonoFont, unit.Sp(11), col, txt, 2)))
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		}, func(sz image.Point) {
@@ -1847,30 +1854,55 @@ func crewLegendEntries(items []crewItem, segsByItem [][]laneSeg, mergedByItem []
 
 func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 	return pad(10, 4, 4, 6, func(gtx layout.Context) layout.Dimensions {
-		ws := make([]layout.Widget, len(entries))
-		for i, e := range entries {
-			ws[i] = func(gtx layout.Context) layout.Dimensions {
-				return rowFit(gtx,
-					part{w: func(gtx layout.Context) layout.Dimensions {
-						sw, sh := gtx.Dp(12), gtx.Dp(8)
-						lh := gtx.Sp(unit.Sp(11) * 1.35)
-						sy := max(0, (lh-sh)/2)
-						switch e.state {
-						case model.LaneMerged:
-							paint.FillShape(gtx.Ops, d.c.green, clip.UniformRRect(image.Rect(0, sy, sw, sy+sh), gtx.Dp(2)).Op(gtx.Ops))
-						case model.LaneDone:
-							dot := gtx.Dp(7)
-							circle(gtx, image.Pt(0, max(0, (lh-dot)/2)), dot, d.th.Muted)
-							return layout.Dimensions{Size: image.Pt(dot, lh)}
-						default:
-							d.drawSegment(gtx, image.Rect(0, sy, sw, sy+sh), gtx.Dp(2), d.c.bg, e.state)
-						}
-						return layout.Dimensions{Size: image.Pt(sw, lh)}
-					}},
-					part{gap: gtx.Dp(5), w: d.ui(11, d.c.muted, e.label)},
-				)
+		const fontSize = unit.Sp(11)
+		sw, sh := gtx.Dp(12), gtx.Dp(7)
+		dot := gtx.Dp(7)
+		rad := gtx.Dp(2)
+		swatchGap := gtx.Dp(5)
+		entryGap := gtx.Dp(12)
+		rowGap := gtx.Dp(6)
+		em := gtx.Sp(fontSize)
+
+		x, y, rowH, maxW := 0, 0, 0, 0
+		for _, e := range entries {
+			g := gtx
+			g.Constraints.Min = image.Point{}
+			lcall, ld := measure(g, d.ui(fontSize, d.c.muted, e.label))
+			w := sw
+			if e.state == model.LaneDone {
+				w = dot
 			}
+			itemW := w + swatchGap + ld.Size.X
+			if x > 0 && x+entryGap+itemW > gtx.Constraints.Max.X {
+				x, y, rowH = 0, y+rowH+rowGap, 0
+			} else if x > 0 {
+				x += entryGap
+			}
+			// Center each swatch on the label's x-height middle.
+			base := ld.Size.Y - ld.Baseline
+			mid := base - int(math.Round(float64(em)*0.27))
+			o := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+			if e.state == model.LaneDone {
+				dy := max(0, (2*mid-dot)/2)
+				circle(gtx, image.Pt(0, dy), dot, d.th.Muted)
+			} else {
+				sy := max(0, (2*mid-sh)/2)
+				r := image.Rect(0, sy, sw, sy+sh)
+				if e.state == model.LaneMerged {
+					paint.FillShape(gtx.Ops, d.c.green, clip.UniformRRect(r, rad).Op(gtx.Ops))
+				} else {
+					d.drawSegment(gtx, r, rad, d.c.bg, e.state)
+				}
+			}
+			lo := op.Offset(image.Pt(w+swatchGap, 0)).Push(gtx.Ops)
+			lcall.Add(gtx.Ops)
+			lo.Pop()
+			o.Pop()
+
+			x += itemW
+			rowH = max(rowH, ld.Size.Y)
+			maxW = max(maxW, x)
 		}
-		return wrapRow(gtx, gtx.Dp(10), ws...)
+		return layout.Dimensions{Size: image.Pt(maxW, y+rowH)}
 	})
 }

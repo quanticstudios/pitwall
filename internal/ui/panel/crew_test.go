@@ -4,6 +4,7 @@ import (
 	"image"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -623,6 +624,9 @@ func TestCrewOpenTabAndKillConfirm(t *testing.T) {
 	if lu.open {
 		t.Fatal("working lane should start closed")
 	}
+	if len(p.OpenWorkers()) != 0 {
+		t.Fatalf("OpenWorkers before open = %v, want empty", p.OpenWorkers())
+	}
 	lu.btn.Click()
 	frame()
 	if !lu.open {
@@ -630,6 +634,9 @@ func TestCrewOpenTabAndKillConfirm(t *testing.T) {
 	}
 	if !slices.Contains(p.OpenPanes(), "p1") {
 		t.Fatalf("OpenPanes = %v, want p1", p.OpenPanes())
+	}
+	if !slices.Contains(p.OpenWorkers(), "w1") {
+		t.Fatalf("OpenWorkers = %v, want w1", p.OpenWorkers())
 	}
 
 	// Open tab emits CrewOpen.
@@ -740,5 +747,28 @@ func TestCrewExpirySchedulesRedraw(t *testing.T) {
 	wantActiveExp := lastCall.Add(finishedSubagentWindow)
 	if exp := crewNextExpiry(buildCrewItems(&activeTurn), now); !exp.Equal(wantActiveExp) {
 		t.Fatalf("active-turn crewNextExpiry = %v, want %v", exp, wantActiveExp)
+	}
+}
+
+func TestScreenPeekWrapsTwoLines(t *testing.T) {
+	th := theme.Dark()
+	d := drawer{th: th, c: palette(th)}
+	measurePeek := func(text string) int {
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(260, 400)},
+		}
+		return d.screenPeek([]ScreenLine{{Text: text}})(gtx).Size.Y
+	}
+	h1 := measurePeek("short line")
+	h2 := measurePeek("go test -race ./internal/ui/sidebar -run TestSidebarLoadHoverLoggingAndThrottle")
+	hLong := measurePeek(strings.Repeat("very long command output token ", 15))
+	if h2 <= h1 {
+		t.Fatalf("wrapped line height = %d, want > single-line height %d", h2, h1)
+	}
+	if hLong != h2 {
+		t.Fatalf("multi-line cap height = %d, want 2-line height %d", hLong, h2)
 	}
 }

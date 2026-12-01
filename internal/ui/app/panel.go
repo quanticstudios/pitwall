@@ -15,6 +15,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/form"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
@@ -438,9 +439,13 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	pgtx := gtx
 	pgtx.Constraints = gl.Exact(r.Size())
 	beforeOpen := slices.Clone(u.panel.view.OpenPanes())
+	beforeWorkers := slices.Clone(u.panel.view.OpenWorkers())
 	u.panel.view.Layout(pgtx, u.th, in)
 	if !slices.Equal(beforeOpen, u.panel.view.OpenPanes()) && u.panel.drawnPanes != nil {
 		u.showPanes(u.panel.drawnPanes)
+	}
+	if !slices.Equal(beforeWorkers, u.panel.view.OpenWorkers()) {
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	if u.panel.lastWS != "" {
 		u.saveTabView(u.panel.lastWS, hasCrew)
@@ -484,9 +489,9 @@ func (u *ui) crewWorkers(st *model.State, ws model.Workspace) []panel.Worker {
 	if len(rows) == 0 {
 		return nil
 	}
-	wantScreen := map[string]bool{}
-	for _, id := range u.panel.view.OpenPanes() {
-		wantScreen[id] = true
+	wantPeek := map[string]bool{}
+	for _, id := range u.panel.view.OpenWorkers() {
+		wantPeek[id] = true
 	}
 	out := make([]panel.Worker, 0, len(rows))
 	for _, row := range rows {
@@ -556,10 +561,8 @@ func (u *ui) crewWorkers(st *model.State, ws model.Workspace) []panel.Worker {
 		}
 		laneState := st.WorkerLaneState(*w)
 		var screen []panel.ScreenLine
-		if paneID != "" && (wantScreen[paneID] || laneState == model.LaneNeedsYou) {
-			if g, _, ok := u.b.Frame(paneID); ok {
-				screen = lastScreenLines(g, 6)
-			}
+		if wantPeek[w.ID] {
+			screen = u.workerPeek(st, paneID, chatID, act, 6)
 		}
 		started := w.Lane.Start
 		if started.IsZero() {
@@ -749,10 +752,209 @@ func formatSendResult(r proto.SendResult) (string, bool) {
 	}
 }
 
-// lastScreenLines extracts the last n non-empty lines from g along with a
-// coarse color tone derived from each line's first colored cell.
+// workerPeek returns up to n lines describing what an expanded worker is
+// producing. Agent panes read their pane chat first (last assistant text plus
+// any running tool call) and fall back to agent.LiveScreen before the chat has
+// assistant text; only plain shell panes keep raw non-blank screen lines.
+func (u *ui) workerPeek(st *model.State, paneID, chatID string, act *model.Activity, n int) []panel.ScreenLine {
+	if n <= 0 {
+		return nil
+	}
+	ch, hasChatter := u.b.(Chatter)
+	if chatID != "" {
+		if hasChatter {
+			if snap, ok := ch.Chat(chatID); ok {
+				return chatPeekLines(snap, n)
+			}
+		}
+		return nil
+	}
+	if paneID == "" {
+		return nil
+	}
+	pane := findPane(st, paneID)
+	var prov model.Provider
+	if pane != nil {
+		prov = pane.Provider
+	}
+	if prov == "" && act != nil {
+		prov = act.Provider
+	}
+	if prov == "" || prov == model.ProviderTerminal {
+		if g, _, ok := u.b.Frame(paneID); ok {
+			return lastScreenLines(g, n)
+		}
+		return nil
+	}
+
+	var textLines []panel.ScreenLine
+	var toolLine, thoughtLine, statusLine string
+	if hasChatter && pane != nil && model.PaneChat(*pane) {
+		if snap, ok := ch.Chat(paneID); ok {
+			textLines, toolLine, thoughtLine, statusLine = extractChatPeek(snap)
+			if len(textLines) > 0 {
+				return finishPeek(textLines, toolLine, n)
+			}
+		}
+	}
+	if g, _, ok := u.b.Frame(paneID); ok {
+		lv := agent.LiveScreen(prov, g)
+		for _, r := range lv.Rows {
+			r = strings.TrimRight(r, " \t\u00a0")
+			if strings.TrimSpace(r) != "" {
+				textLines = append(textLines, panel.ScreenLine{Text: r, Tone: panel.TonePlain})
+			}
+		}
+		if len(textLines) == 0 && lv.Thinking != "" {
+			thoughtLine = lv.Thinking
+		}
+		if toolLine == "" {
+			if lv.Command != "" {
+				toolLine = "Running " + lv.Command
+			} else if verb, detail := agent.SplitStatus(lv.Status); verb != "" {
+				statusLine = strings.TrimSpace(verb + " " + detail)
+			}
+		}
+	}
+	if len(textLines) == 0 && thoughtLine != "" {
+		for _, ln := range splitNonBlankLines(thoughtLine) {
+			textLines = append(textLines, panel.ScreenLine{Text: ln, Tone: panel.ToneMuted})
+		}
+	}
+	if toolLine == "" {
+		toolLine = statusLine
+	}
+	return finishPeek(textLines, toolLine, n)
+}
+
+func chatPeekLines(snap session.Snapshot, n int) []panel.ScreenLine {
+	textLines, toolLine, thoughtLine, statusLine := extractChatPeek(snap)
+	if len(textLines) == 0 && thoughtLine != "" {
+		for _, ln := range splitNonBlankLines(thoughtLine) {
+			textLines = append(textLines, panel.ScreenLine{Text: ln, Tone: panel.ToneMuted})
+		}
+	}
+	if toolLine == "" {
+		toolLine = statusLine
+	}
+	return finishPeek(textLines, toolLine, n)
+}
+
+func extractChatPeek(snap session.Snapshot) (textLines []panel.ScreenLine, toolLine, thoughtLine, statusLine string) {
+	turnRunning := len(snap.Turns) == 0 || snap.Turns[len(snap.Turns)-1].State == session.TurnRunning
+	var lastText string
+	var runningTool *session.ToolCall
+	visit := func(items []session.Item) {
+		for i := range items {
+			it := &items[i]
+			switch it.Kind {
+			case session.KindUserPrompt:
+				runningTool = nil
+				thoughtLine = ""
+			case session.KindAssistantText:
+				if strings.TrimSpace(it.Text) != "" {
+					lastText = it.Text
+				}
+			case session.KindReasoningText, session.KindReasoningSummaryText:
+				if strings.TrimSpace(it.Text) != "" {
+					thoughtLine = it.Text
+				}
+			case session.KindToolCall:
+				if turnRunning && it.Tool != nil && it.Tool.Status == "running" {
+					runningTool = it.Tool
+				}
+			case session.KindSystem:
+				if it.ID == session.LiveStatus && strings.TrimSpace(it.Text) != "" {
+					statusLine = strings.TrimSpace(it.Text)
+				}
+			}
+		}
+	}
+	visit(snap.Content)
+	visit(snap.Live)
+	for _, ln := range splitNonBlankLines(lastText) {
+		textLines = append(textLines, panel.ScreenLine{Text: ln, Tone: panel.TonePlain})
+	}
+	if runningTool != nil {
+		toolLine = runningToolLine(runningTool)
+	}
+	return textLines, toolLine, thoughtLine, statusLine
+}
+
+func finishPeek(textLines []panel.ScreenLine, toolLine string, n int) []panel.ScreenLine {
+	if n <= 0 {
+		return nil
+	}
+	limit := n
+	if toolLine != "" {
+		limit = max(0, n-1)
+	}
+	if len(textLines) > limit {
+		textLines = textLines[len(textLines)-limit:]
+	}
+	if toolLine != "" {
+		textLines = append(textLines, panel.ScreenLine{Text: toolLine, Tone: panel.ToneBlue})
+	}
+	if len(textLines) == 0 {
+		return nil
+	}
+	return textLines
+}
+
+func splitNonBlankLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	raw := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	var out []string
+	for _, ln := range raw {
+		ln = strings.TrimRight(ln, " \t\u00a0")
+		if strings.TrimSpace(ln) != "" {
+			out = append(out, ln)
+		}
+	}
+	return out
+}
+
+func runningToolLine(c *session.ToolCall) string {
+	arg := flow.ToolArg(*c)
+	switch c.ToolName {
+	case "Bash", "bash", "exec_command", "shell_command", "shell", "run_shell_command", "run_command", "BashOutput":
+		if arg != "" {
+			return "Running " + arg
+		}
+		return "Running command"
+	case "Read", "read", "read_file", "NotebookRead":
+		if arg != "" {
+			return "Reading " + arg
+		}
+		return "Reading file"
+	case "Edit", "MultiEdit", "Write", "NotebookEdit", "edit", "write", "write_file", "replace", "apply_patch", "edit_file":
+		if arg != "" {
+			return "Editing " + arg
+		}
+		return "Editing file"
+	case "Grep", "Glob", "grep", "find", "glob", "search_file_content", "grep_search":
+		if arg != "" {
+			return "Searching " + arg
+		}
+		return "Searching"
+	default:
+		if arg != "" {
+			return "Running " + c.ToolName + " " + arg
+		}
+		if c.ToolName != "" {
+			return "Running " + c.ToolName
+		}
+		return ""
+	}
+}
+
+// lastScreenLines extracts the last n non-blank lines from a plain shell pane's
+// grid g along with a coarse color tone derived from each line's first colored
+// cell.
 func lastScreenLines(g vt.Grid, n int) []panel.ScreenLine {
-	if g.Rows <= 0 || g.Cols <= 0 || len(g.Cells) < g.Rows*g.Cols {
+	if g.Rows <= 0 || g.Cols <= 0 || len(g.Cells) < g.Rows*g.Cols || n <= 0 {
 		return nil
 	}
 	all := make([]panel.ScreenLine, 0, g.Rows)
@@ -773,10 +975,11 @@ func lastScreenLines(g vt.Grid, n int) []panel.ScreenLine {
 				tone = cellTone(c)
 			}
 		}
-		all = append(all, panel.ScreenLine{Text: strings.TrimRight(b.String(), " "), Tone: tone})
-	}
-	for len(all) > 0 && all[len(all)-1].Text == "" {
-		all = all[:len(all)-1]
+		text := strings.TrimRight(b.String(), " \u00a0")
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		all = append(all, panel.ScreenLine{Text: text, Tone: tone})
 	}
 	if len(all) > n {
 		all = all[len(all)-n:]

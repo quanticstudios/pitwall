@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"image"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -657,5 +658,215 @@ func TestCrewDisappearsAutoOpenAndTabView(t *testing.T) {
 	frame()
 	if !u.nav.panelOpen || u.panel.view.View() != panel.ViewCrew {
 		t.Fatalf("lead after new subagent following stale ones: open=%v view=%q, want open+crew", u.nav.panelOpen, u.panel.view.View())
+	}
+}
+
+func TestWorkerPeekSourcesAndSubscriptions(t *testing.T) {
+	now := time.Now()
+	fb := NewFakeBackend()
+	fb.st = model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "pitwall", UsedAt: now}},
+		Workspaces: []model.Workspace{
+			{ID: "lead", SessionID: "s1", Name: "lead", NameSet: true, ActiveTab: "t0", Tabs: []model.Tab{{ID: "t0", Layout: &layout.Node{Pane: "p-lead"}}}},
+			{ID: "w-claude", SessionID: "s1", Name: "claude-w", NameSet: true, Parent: "lead", ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p-claude"}}}},
+			{ID: "w-codex", SessionID: "s1", Name: "codex-w", NameSet: true, Parent: "lead", ActiveTab: "t2", Tabs: []model.Tab{{ID: "t2", Layout: &layout.Node{Pane: "p-codex"}}}},
+			{ID: "w-agy", SessionID: "s1", Name: "agy-w", NameSet: true, Parent: "lead", ActiveTab: "t3", Tabs: []model.Tab{{ID: "t3", Layout: &layout.Node{Pane: "p-agy"}}}},
+			{ID: "w-idle", SessionID: "s1", Name: "agy-idle", NameSet: true, Parent: "lead", ActiveTab: "t4", Tabs: []model.Tab{{ID: "t4", Layout: &layout.Node{Pane: "p-idle"}}}},
+			{ID: "w-shell", SessionID: "s1", Name: "shell-w", NameSet: true, Parent: "lead", ActiveTab: "t5", Tabs: []model.Tab{{ID: "t5", Layout: &layout.Node{Pane: "p-shell"}}}},
+			{ID: "w-chat", SessionID: "s1", Name: "chat-w", NameSet: true, Parent: "lead", Chat: "c-worker"},
+		},
+		Panes: []model.Pane{
+			{ID: "p-lead", WorkspaceID: "lead", Provider: model.ProviderClaude},
+			{ID: "p-claude", WorkspaceID: "w-claude", Provider: model.ProviderClaude},
+			{ID: "p-codex", WorkspaceID: "w-codex", Provider: model.ProviderCodex},
+			{ID: "p-agy", WorkspaceID: "w-agy", Provider: model.ProviderAntigravity},
+			{ID: "p-idle", WorkspaceID: "w-idle", Provider: model.ProviderAntigravity},
+			{ID: "p-shell", WorkspaceID: "w-shell", Provider: model.ProviderTerminal},
+		},
+	}
+
+	turnID := "t1"
+	claudeScreen := gridFromLines(
+		"● Streaming the fix summary from Claude.",
+		"  Updated the layout metrics.",
+		"✽ Moseying… (2s · ↓ 42 tokens)",
+		"────────────────────────────────────────────────────────────────────────────────",
+		"❯ ",
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Opus 5.5 · high · pitwall main · 6% 56k/1.0M",
+		"  ⏸ manual mode on",
+	)
+	codexScreen := gridFromLines(
+		"› Fix the legend alignment",
+		"",
+		"• Centered the legend swatches on the x-height middle.",
+		"",
+		"› Ask Codex to do anything",
+		"",
+		"  GPT-6-Luna low · ~/Work/pitwall",
+		"  ? for shortcuts",
+	)
+	agyWorkingScreen := gridFromLines(
+		"────────────────────────────────────────────────────────────",
+		"> Run the sidebar tests",
+		"● Running (go test ./internal/ui/...) (ctrl+o to expand)",
+		"⡿  Checking hover allocation path in loadcard before pushing... 14s",
+		"────────────────────────────────────────────────────────────────────────────────",
+		">",
+		"────────────────────────────────────────────────────────────────────────────────",
+		"auto · Gemini 4 Neon · xhigh · ~/Work/pitwall/.worktrees/eng-3481",
+		"? for shortcuts",
+	)
+	agyIdleScreen := gridFromLines(
+		"────────────────────────────────────────────────────────────────────────────────",
+		">",
+		"────────────────────────────────────────────────────────────────────────────────",
+		"auto · Gemini 4 Neon · xhigh · ~/Work/pitwall/.worktrees/eng-3481",
+		"? for shortcuts",
+	)
+	shellScreen := gridFromLines(
+		"line 1",
+		"",
+		"line 2",
+		"   ",
+		"line 3",
+		"line 4",
+		"line 5",
+		"line 6",
+		"line 7",
+		"",
+	)
+
+	b := &crewBackend{
+		FakeBackend: fb,
+		level:       proto.Level,
+		chats: map[string]session.Snapshot{
+			"p-claude": {
+				SessionID: "p-claude",
+				Provider:  model.ProviderClaude,
+				Turns:     []session.TurnSummary{{ID: turnID, State: session.TurnRunning}},
+				Content: []session.Item{
+					{ID: "a1", Kind: session.KindAssistantText, TurnID: &turnID, Text: "Line 1\n\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7"},
+					{ID: "tc1", Kind: session.KindToolCall, TurnID: &turnID, Tool: &session.ToolCall{ToolName: "Bash", Command: "go test ./internal/ui/...", Status: "running"}},
+				},
+			},
+			// p-codex has a chat snapshot with no assistant text yet: must fall back to LiveScreen.
+			"p-codex": {
+				SessionID: "p-codex",
+				Provider:  model.ProviderCodex,
+				Turns:     []session.TurnSummary{{ID: turnID, State: session.TurnRunning}},
+				Content:   []session.Item{{ID: "u1", Kind: session.KindUserPrompt, TurnID: &turnID, Text: "Fix the legend alignment"}},
+			},
+			// p-agy and p-idle have no chat loaded yet: fall back to LiveScreen.
+			"c-worker": {
+				SessionID: "c-worker",
+				Provider:  model.ProviderClaude,
+				Content:   []session.Item{{ID: "ac1", Kind: session.KindAssistantText, Text: "Chat worker reply"}},
+			},
+		},
+		chatReady: map[string]bool{"p-claude": true, "p-codex": true, "c-worker": true},
+		grids: map[string]vt.Grid{
+			"p-claude": claudeScreen,
+			"p-codex":  codexScreen,
+			"p-agy":    agyWorkingScreen,
+			"p-idle":   agyIdleScreen,
+			"p-shell":  shellScreen,
+		},
+		sendResults: map[string]proto.SendResult{},
+		chatResults: map[string][]chatin.Result{},
+	}
+
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelOpen: true}}
+	st := b.State()
+	u.nav.sync(&st)
+
+	// Closed drawers must NEVER subscribe to worker chats.
+	workers := u.crewWorkers(&st, st.Workspaces[0])
+	if len(b.chatCalls) != 0 {
+		t.Fatalf("closed drawers subscribed to chats: %v, want none", b.chatCalls)
+	}
+	for _, w := range workers {
+		if len(w.Screen) != 0 {
+			t.Fatalf("closed worker %s got peek %+v, want empty", w.ID, w.Screen)
+		}
+	}
+
+	texts := func(ls []panel.ScreenLine) []string {
+		out := make([]string, len(ls))
+		for i, l := range ls {
+			out[i] = l.Text
+		}
+		return out
+	}
+	assertNoChrome := func(name string, ls []panel.ScreenLine) {
+		t.Helper()
+		for _, l := range ls {
+			for _, bad := range []string{"────", "❯", "Ask Codex", "? for shortcuts", "Opus 5.5", "GPT-6-Luna", "Gemini 4 Neon", "manual mode"} {
+				if strings.Contains(l.Text, bad) {
+					t.Errorf("%s peek leaked chrome %q in %q", name, bad, l.Text)
+				}
+			}
+			if strings.TrimSpace(l.Text) == ">" {
+				t.Errorf("%s peek leaked empty > prompt", name)
+			}
+		}
+	}
+
+	// Claude pane with chat: last 5 assistant text lines + blue running tool line, no chrome.
+	gotClaude := u.workerPeek(&st, "p-claude", "", nil, 6)
+	wantClaude := []string{"Line 3", "Line 4", "Line 5", "Line 6", "Line 7", "Running go test ./internal/ui/..."}
+	if !slices.Equal(texts(gotClaude), wantClaude) {
+		t.Fatalf("claude chat peek = %q, want %q", texts(gotClaude), wantClaude)
+	}
+	if gotClaude[5].Tone != panel.ToneBlue {
+		t.Fatalf("running tool tone = %v, want ToneBlue", gotClaude[5].Tone)
+	}
+	assertNoChrome("claude-chat", gotClaude)
+
+	// Claude pane without chat: falls back to agent.LiveScreen without input box or footer.
+	b.chatReady["p-claude"] = false
+	gotClaudeLive := u.workerPeek(&st, "p-claude", "", nil, 6)
+	assertNoChrome("claude-live", gotClaudeLive)
+	if !slices.ContainsFunc(gotClaudeLive, func(l panel.ScreenLine) bool { return strings.Contains(l.Text, "Streaming the fix summary") }) {
+		t.Fatalf("claude live peek = %+v, want LiveScreen reply text", gotClaudeLive)
+	}
+
+	// Codex pane whose chat has no assistant text yet: falls back to agent.LiveScreen, never shows input box/footer.
+	gotCodex := u.workerPeek(&st, "p-codex", "", nil, 6)
+	assertNoChrome("codex-live", gotCodex)
+	if !slices.ContainsFunc(gotCodex, func(l panel.ScreenLine) bool { return strings.Contains(l.Text, "Centered the legend swatches") }) {
+		t.Fatalf("codex live peek = %+v, want LiveScreen reply text", gotCodex)
+	}
+
+	// Antigravity pane without chat: uses LiveScreen thought and running command, never shows input box/footer.
+	gotAgy := u.workerPeek(&st, "p-agy", "", nil, 6)
+	assertNoChrome("agy-live", gotAgy)
+	if !slices.ContainsFunc(gotAgy, func(l panel.ScreenLine) bool { return strings.Contains(l.Text, "Checking hover allocation path") }) {
+		t.Fatalf("agy live peek = %+v, want LiveScreen thought", gotAgy)
+	}
+	if !slices.ContainsFunc(gotAgy, func(l panel.ScreenLine) bool {
+		return l.Text == "Running go test ./internal/ui/..." && l.Tone == panel.ToneBlue
+	}) {
+		t.Fatalf("agy live peek = %+v, want blue running command", gotAgy)
+	}
+
+	// Idle Antigravity pane with only TUI chrome on screen: returns empty peek, never leaks chrome.
+	gotIdle := u.workerPeek(&st, "p-idle", "", nil, 6)
+	assertNoChrome("agy-idle", gotIdle)
+	if len(gotIdle) != 0 {
+		t.Fatalf("agy idle peek = %+v, want empty", gotIdle)
+	}
+
+	// Plain shell pane: keeps raw non-blank screen tail (last 6 non-blank lines).
+	gotShell := u.workerPeek(&st, "p-shell", "", nil, 6)
+	wantShell := []string{"line 2", "line 3", "line 4", "line 5", "line 6", "line 7"}
+	if !slices.Equal(texts(gotShell), wantShell) {
+		t.Fatalf("shell peek = %q, want %q", texts(gotShell), wantShell)
+	}
+
+	// Chat-only worker: reads its own chat.
+	gotChat := u.workerPeek(&st, "", "c-worker", nil, 6)
+	if !slices.Equal(texts(gotChat), []string{"Chat worker reply"}) {
+		t.Fatalf("chat worker peek = %q, want [Chat worker reply]", texts(gotChat))
 	}
 }

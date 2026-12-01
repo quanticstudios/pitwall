@@ -20,6 +20,7 @@ var OpenPanel bool
 type FakeCrew struct {
 	*FakeBackend
 	snap    session.Snapshot
+	chats   map[string]session.Snapshot
 	grids   map[string]vt.Grid
 	results map[string]proto.SendResult
 }
@@ -28,6 +29,7 @@ type FakeCrew struct {
 func NewFakeCrew() *FakeCrew {
 	f := &FakeCrew{
 		FakeBackend: NewFakeBackend(),
+		chats:       map[string]session.Snapshot{},
 		grids:       map[string]vt.Grid{},
 		results:     map[string]proto.SendResult{},
 	}
@@ -88,13 +90,13 @@ func NewFakeCrew() *FakeCrew {
 	}
 	st.Panes = []model.Pane{
 		{ID: "p-ask", WorkspaceID: "w-ask", Cwd: dir, Provider: model.ProviderClaude},
-		{ID: "p-ci", WorkspaceID: "w-ci", Cwd: dir, Provider: model.ProviderClaude},
+		{ID: "p-ci", WorkspaceID: "w-ci", Cwd: dir, Provider: model.ProviderAntigravity},
 		{ID: "p-m1", WorkspaceID: "w-m1", Cwd: dir, Provider: model.ProviderClaude},
 		{ID: "p-m2", WorkspaceID: "w-m2", Cwd: dir, Provider: model.ProviderClaude},
 	}
 	st.Activities = []model.Activity{
 		{PaneID: "p-ask", WorkspaceID: "w-ask", Provider: model.ProviderClaude, State: model.StateAwaitingInput, Detail: "Should Top memory sit under Top CPU or replace swap?", Buttons: []string{"Under Top CPU", "Replace swap"}, UpdatedAt: ago(4 * m)},
-		{PaneID: "p-ci", WorkspaceID: "w-ci", Provider: model.ProviderClaude, State: model.StateWorking, Detail: "Waiting on CI checks for PR #617", UpdatedAt: ago(5 * m)},
+		{PaneID: "p-ci", WorkspaceID: "w-ci", Provider: model.ProviderAntigravity, State: model.StateWorking, Detail: "Waiting on CI checks for PR #617", UpdatedAt: ago(5 * m)},
 		{PaneID: "p-m1", WorkspaceID: "w-m1", Provider: model.ProviderClaude, State: model.StateCompleted, Detail: "DONE", UpdatedAt: ago(41 * m)},
 		{PaneID: "p-m2", WorkspaceID: "w-m2", Provider: model.ProviderClaude, State: model.StateCompleted, Detail: "DONE", UpdatedAt: ago(60 * m)},
 	}
@@ -152,12 +154,17 @@ func NewFakeCrew() *FakeCrew {
 		coloredLine{cMuted, "> waiting for your answer"},
 	)
 	f.grids["p-ci"] = coloredGrid(
-		coloredLine{cMuted, "● Edit internal/ui/sidebar/load.go"},
-		coloredLine{cPlain, "  + log one line per 5s while a load row is hovered"},
-		coloredLine{cMuted, "● Bash go test ./internal/ui/sidebar -run TestSidebarLoad"},
-		coloredLine{cGreen, "  ok  20 passed"},
-		coloredLine{cMuted, "● Bash git push origin eng-3474-freeze-log"},
-		coloredLine{cBlue, "⣯ Generating..."},
+		coloredLine{cMuted, "● Read internal/ui/sidebar/load.go"},
+		coloredLine{cPlain, "● Edit internal/ui/sidebar/load.go (+24 -6 lines in loadRow hover logging)"},
+		coloredLine{cMuted, "  go test -race ./internal/ui/sidebar -run TestSidebarLoadHoverLoggingAndThrottle"},
+		coloredLine{cGreen, "  ok   github.com/quanticstudios/pitwall/internal/ui/sidebar  1.42s"},
+		coloredLine{cMuted, "● Running (git push origin eng-3474-freeze-log && gh pr checks 617) (ctrl+o to expand)"},
+		coloredLine{cBlue, "⡿  Running command... 14s"},
+		coloredLine{cMuted, "────────────────────────────────────────────────────────────────────────────────"},
+		coloredLine{cPlain, ">"},
+		coloredLine{cMuted, "────────────────────────────────────────────────────────────────────────────────"},
+		coloredLine{cMuted, "auto · Gemini 4 Neon · xhigh · ~/Work/pitwall/.worktrees/eng-3474-freeze-log"},
+		coloredLine{cMuted, "? for shortcuts"},
 	)
 	f.grids["p-m1"] = coloredGrid(
 		coloredLine{cPlain, "  go test ./internal/ui/... ./cmd/...: exit 0 (2374 passed)"},
@@ -169,12 +176,63 @@ func NewFakeCrew() *FakeCrew {
 		coloredLine{cPlain, "  go vet ./...: exit 0"},
 		coloredLine{cGreen, "  DONE"},
 	)
+	f.chats["p-ci"] = session.Snapshot{
+		SessionID: "p-ci",
+		PaneID:    "p-ci",
+		Provider:  model.ProviderAntigravity,
+		Running:   true,
+		Turns:     []session.TurnSummary{{ID: "t1", StartedAt: ts(18 * m), State: session.TurnRunning}},
+		Content: []session.Item{
+			{
+				ID:        "a-ci",
+				Kind:      session.KindAssistantText,
+				TurnID:    str("t1"),
+				CreatedAt: ts(6 * m),
+				Text: "Patched loadRow hover logging to skip per-frame allocations while the cursor rests on a host row.\n" +
+					"Verified internal/ui/sidebar with -race (1.42s, all passing) and pushed commit a1b2c3d to PR #617.\n" +
+					"Waiting for the remaining CI checks on eng-3474-freeze-log before reporting done.",
+			},
+			{
+				ID:        "tool-ci",
+				Kind:      session.KindToolCall,
+				TurnID:    str("t1"),
+				CreatedAt: ts(5 * m),
+				Tool: &session.ToolCall{
+					CallID:   "tool-ci",
+					ToolName: "Bash",
+					Command:  "go test -race ./internal/ui/sidebar -run TestSidebarLoadHoverLoggingAndThrottle",
+					Status:   "running",
+				},
+			},
+		},
+	}
+	f.chats["p-m1"] = session.Snapshot{
+		SessionID: "p-m1",
+		PaneID:    "p-m1",
+		Provider:  model.ProviderClaude,
+		Turns:     []session.TurnSummary{{ID: "t1", StartedAt: ts(85 * m), CompletedAt: &doneAt, State: session.TurnCompleted}},
+		Content: []session.Item{
+			{ID: "a-m1", Kind: session.KindAssistantText, TurnID: str("t1"), CreatedAt: ts(41 * m), Text: "All 2374 UI and CLI tests passed; PR #615 merged cleanly.\nDONE"},
+		},
+	}
+	f.chats["p-m2"] = session.Snapshot{
+		SessionID: "p-m2",
+		PaneID:    "p-m2",
+		Provider:  model.ProviderClaude,
+		Turns:     []session.TurnSummary{{ID: "t1", StartedAt: ts(80 * m), CompletedAt: &doneAt, State: session.TurnCompleted}},
+		Content: []session.Item{
+			{ID: "a-m2", Kind: session.KindAssistantText, TurnID: str("t1"), CreatedAt: ts(60 * m), Text: "gofmt and go vet are clean; PR #614 merged.\nDONE"},
+		},
+	}
 	return f
 }
 
 func (f *FakeCrew) Chat(id string) (session.Snapshot, bool) {
 	if id == f.snap.SessionID {
 		return f.snap, true
+	}
+	if s, ok := f.chats[id]; ok {
+		return s, true
 	}
 	return session.Snapshot{}, false
 }
