@@ -354,10 +354,25 @@ func (a *App) triageLayout(gtx C) D {
 		})
 	}
 	if len(items) == 0 {
+		shown := a.shown()
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(head),
 			layout.Flexed(1, func(gtx C) D {
-				return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, "No agents are running.") })
+				if shown != nil && !shown.online && shown.offline == "" {
+					return layout.Center.Layout(gtx, func(gtx C) D {
+						gtx.Constraints.Min = image.Point{}
+						return midFlex(gtx,
+							layout.Rigid(func(gtx C) D { return spinner(gtx, 16, th.Readable(th.Blue, th.Bg)) }),
+							layout.Rigid(layout.Spacer{Width: 10}.Layout),
+							layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, "Connecting to "+shown.m.Name+"…") }),
+						)
+					})
+				}
+				msg := "No agents are running."
+				if len(a.newLinks()) > 0 {
+					msg = "No agents are running. Tap + to start one."
+				}
+				return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg) })
 			}),
 		)
 	}
@@ -403,6 +418,9 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	open := func() { a.openChat(phone.NS(it.Machine.ID, t.ID)) }
 	answerable := allowable(t)
 	live := c.sentAt != t.At
+	if lk := a.links[it.Machine.ID]; lk == nil || !lk.online {
+		live = false
+	}
 	// why: a tap on Deny or Allow reaches the card's own Clickable around them too.
 	denied, allowed := c.deny.Clicked(gtx), c.allow.Clicked(gtx)
 	if c.open.Clicked(gtx) && !denied && !allowed {
@@ -415,10 +433,11 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 		act(true)
 	}
 	swipes := it.Group == needsYou
+	canAllow := answerable && live
 	if swipes {
 		switch c.drag.update(gtx, c, gtx.Constraints.Max.X) {
 		case 1:
-			if answerable && live {
+			if canAllow {
 				act(true)
 			} else {
 				defer open()
@@ -467,7 +486,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 		if c.open.Pressed() && !c.drag.took && !c.deny.Pressed() && !c.allow.Pressed() {
 			fill = theme.Mix(fill, th.Fg, 0.06)
 		}
-		return box(gtx, fill, ring, 14, layout.Inset{Left: 14, Right: 14, Top: 12, Bottom: 12}, func(gtx C) D {
+		return box(gtx, fill, ring, theme.RadiusCard, layout.Inset{Left: 14, Right: 14, Top: 12, Bottom: 12}, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			rows := []layout.FlexChild{
 				layout.Rigid(func(gtx C) D {
@@ -504,7 +523,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 			if swipes {
 				rows = append(rows, layout.Rigid(func(gtx C) D {
 					return layout.Inset{Top: 10}.Layout(gtx, func(gtx C) D {
-						return swipeHint(gtx, th, map[bool]string{true: "allow", false: "open"}[answerable])
+						return swipeHint(gtx, th, map[bool]string{true: "allow", false: "open"}[canAllow])
 					})
 				}))
 			}
@@ -513,13 +532,13 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	})
 	call := m.Stop()
 
-	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
+	defer clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusCard)).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, c)
 	dx := 0
 	if c.drag.took {
 		dx = int(c.drag.dx)
 		gtx.Execute(op.InvalidateCmd{})
-		right := map[bool]string{true: "Allow", false: "Open"}[answerable]
+		right := map[bool]string{true: "Allow", false: "Open"}[canAllow]
 		reveal(gtx, th, d.Size, dx, right, swipeVerdict(c.drag.dx, d.Size.X) != 0)
 	}
 	o := op.Offset(image.Pt(dx, 0)).Push(gtx.Ops)
@@ -556,12 +575,13 @@ func reveal(gtx C, th *theme.Theme, size image.Point, dx int, right string, past
 	if past {
 		k = 0.4
 	}
-	rr := clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(14))
-	paint.FillShape(gtx.Ops, theme.Mix(th.Bg, base, k), rr.Op(gtx.Ops))
+	bg := theme.Mix(th.Bg, base, k)
+	rr := clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(theme.RadiusCard))
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 	g := gtx
 	g.Constraints = layout.Constraints{Max: size}
 	m := op.Record(gtx.Ops)
-	ld := label(g, th, weight(th.UIFont, font.SemiBold), 15, th.Readable(base, th.Bg), 1, s)
+	ld := label(g, th, weight(th.UIFont, font.SemiBold), 15, th.Readable(base, bg), 1, s)
 	call := m.Stop()
 	x := gtx.Dp(20)
 	if dx < 0 {

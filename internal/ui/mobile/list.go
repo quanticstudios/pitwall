@@ -119,6 +119,16 @@ func (a *App) listLayout(gtx C) {
 			}
 			if len(a.st.Workspaces) == 0 {
 				fillMax(gtx, th.Sidebar)
+				if shown != nil && !shown.online && shown.offline == "" {
+					return layout.Center.Layout(gtx, func(gtx C) D {
+						gtx.Constraints.Min = image.Point{}
+						return midFlex(gtx,
+							layout.Rigid(func(gtx C) D { return spinner(gtx, 12, th.Readable(th.Blue, th.Sidebar)) }),
+							layout.Rigid(layout.Spacer{Width: theme.SpaceS}.Layout),
+							layout.Rigid(func(gtx C) D { return body(gtx, th, th.Muted, "Connecting to "+shown.m.Name+"…") }),
+						)
+					})
+				}
 				msg := "No tabs are open."
 				if len(a.newLinks()) > 0 {
 					msg = "No tabs are open. Tap + to start one."
@@ -320,8 +330,8 @@ func icon(name string) func(gtx C, col color.NRGBA, size int) {
 }
 
 // sessionChip names the session shown, with how many of the other
-// sessions' tabs wait on you; with more than one session it opens the
-// session menu.
+// sessions' tabs wait on you; with more than one session or machine it
+// opens the session menu.
 func (a *App) sessionChip(gtx C, name string) D {
 	th := a.th
 	others := 0
@@ -330,17 +340,18 @@ func (a *App) sessionChip(gtx C, name string) D {
 			others += phone.NeedsYou(&a.st, s.ID)
 		}
 	}
-	many := len(a.st.Sessions) > 1
-	return a.list.sessions.Layout(gtx, func(gtx C) D {
+	canOpen := len(a.st.Sessions) > 1 || a.many()
+	draw := func(gtx C) D {
 		gtx.Constraints.Min = image.Point{}
 		m := op.Record(gtx.Ops)
-		d := layout.Inset{Left: 6, Right: 6, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		d := layout.Inset{Left: 6, Right: 6}.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min.Y = gtx.Dp(touch)
+			return midFlex(gtx,
 				layout.Rigid(func(gtx C) D {
 					return label(gtx, th, weight(th.UIFont, 600), th.Sp(theme.Large), th.Fg, 1, name)
 				}),
 				layout.Rigid(func(gtx C) D {
-					if !many {
+					if !canOpen {
 						return D{}
 					}
 					return layout.Inset{Left: 4}.Layout(gtx, func(gtx C) D {
@@ -356,12 +367,16 @@ func (a *App) sessionChip(gtx C, name string) D {
 			)
 		})
 		call := m.Stop()
-		if a.list.sessions.Pressed() || a.list.menu == "sessions" {
-			paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(6)).Op(gtx.Ops))
+		if canOpen && (a.list.sessions.Pressed() || a.list.menu == "sessions") {
+			paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
 		}
 		call.Add(gtx.Ops)
 		return d
-	})
+	}
+	if !canOpen {
+		return draw(gtx)
+	}
+	return a.list.sessions.Layout(gtx, draw)
 }
 
 // badge is a count of tabs that wait on you: white on red, as a phone's
@@ -460,10 +475,21 @@ func (a *App) offlineLine(gtx C) D {
 	}
 	th := a.th
 	if l.offline == "" {
-		return box(gtx, th.Sidebar, color.NRGBA{}, 0, layout.Inset{Left: pad, Right: pad, Top: 6, Bottom: 6}, func(gtx C) D {
+		if len(a.st.Workspaces) == 0 {
+			return D{} // the empty body shows the centered connecting state
+		}
+		d := box(gtx, th.Sidebar, color.NRGBA{}, 0, layout.Inset{Left: pad, Right: pad, Top: 6, Bottom: 6}, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return label(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, 1, "Connecting…")
+			return midFlex(gtx,
+				layout.Rigid(func(gtx C) D { return spinner(gtx, 11, th.Readable(th.Blue, th.Sidebar)) }),
+				layout.Rigid(layout.Spacer{Width: theme.SpaceS}.Layout),
+				layout.Flexed(1, func(gtx C) D {
+					return label(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, 1, "Connecting to "+l.m.Name+"…")
+				}),
+			)
 		})
+		paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
+		return d
 	}
 	msg := offlineText(l.retryAt, gtx.Now)
 	if a.many() {
@@ -503,7 +529,11 @@ func (a *App) offlineLine(gtx C) D {
 
 // textButton is a borderless primary label, touch-tall.
 func textButton(gtx C, th *theme.Theme, c *widget.Clickable, s string) D {
-	return c.Layout(gtx, func(gtx C) D {
+	return textButtonWhen(gtx, th, c, s, true)
+}
+
+func textButtonWhen(gtx C, th *theme.Theme, c *widget.Clickable, s string, live bool) D {
+	draw := func(gtx C) D {
 		gtx.Constraints.Min = image.Point{}
 		m := op.Record(gtx.Ops)
 		d := layout.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
@@ -511,13 +541,18 @@ func textButton(gtx C, th *theme.Theme, c *widget.Clickable, s string) D {
 		})
 		call := m.Stop()
 		size := image.Pt(d.Size.X, max(d.Size.Y, gtx.Dp(touch)))
-		if c.Pressed() {
+		if live && c.Pressed() {
 			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
 		}
 		defer op.Offset(image.Pt(0, (size.Y-d.Size.Y)/2)).Push(gtx.Ops).Pop()
 		call.Add(gtx.Ops)
 		return D{Size: size}
-	})
+	}
+	if !live {
+		defer paint.PushOpacity(gtx.Ops, 0.45).Pop()
+		return draw(gtx)
+	}
+	return c.Layout(gtx, draw)
 }
 
 func rigids(ws []layout.Widget) []layout.FlexChild {
@@ -602,7 +637,7 @@ func (a *App) sessionMenu(gtx C) {
 		}
 	}
 	rows = append(rows, func(gtx C) D {
-		return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D { return divider(gtx, th.Border) })
+		return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D { return divider(gtx, th.Border) })
 	}, func(gtx C) D {
 		return menuRow(gtx, th, &l.add, false, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -650,9 +685,9 @@ func (a *App) sessionRow(c *widget.Clickable, s model.Session, machine string) l
 				layout.Rigid(func(gtx C) D {
 					switch {
 					case cur:
-						return sidebar.Icon(gtx, "check", gtx.Dp(14), th.Primary)
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return sidebar.Icon(gtx, "check", gtx.Dp(14), th.Primary) })
 					case waits > 0:
-						return badge(gtx, th, waits)
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return badge(gtx, th, waits) })
 					}
 					return D{}
 				}),

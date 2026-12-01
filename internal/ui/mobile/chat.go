@@ -144,11 +144,12 @@ type chatView struct {
 	// rows are the list's rows, entries with each turn's work folded,
 	// and turns that work; built again when gen, the entries' count or
 	// busy changes. gen counts changes to the entries and the folds.
-	rows    []logRow
-	turns   []turnWork
-	gen     uint64
-	rowsSig [3]uint64
-	works   map[int64]*workRow // a turn's Worked line, by its key
+	rows      []logRow
+	turns     []turnWork
+	gen       uint64
+	rowsSig   [3]uint64
+	streamSeq int64              // seq of an assistant entry actively arriving, for Heal
+	works     map[int64]*workRow // a turn's Worked line, by its key
 }
 
 // workRow is a turn's Worked line's click and whether it is open.
@@ -164,6 +165,7 @@ type entryRow struct {
 	file       widget.Clickable // a file tool's Open
 	text       string           // the reply or prompt doc shows, parsed once
 	files      bool             // its paths are links
+	live       bool             // parsed with Heal while streaming
 	parsed     bool
 	flat       bool // a prompt with no markdown, drawn as typed
 	doc        mdview.Doc
@@ -188,6 +190,7 @@ func (c *chatView) reset(e phone.Entries) {
 	c.gen++
 	c.rows = c.rows[:0]
 	c.entryRows = nil
+	c.streamSeq = 0
 	c.fresh = false
 	c.list.Position = layout.Position{BeforeEnd: false}
 }
@@ -202,11 +205,21 @@ func (c *chatView) add(e phone.Entries) {
 	if c.data.Add(e.Entries) && c.list.Position.BeforeEnd {
 		c.fresh = true
 	}
+	c.streamSeq = 0
+	if n := len(c.data.Entries); n > 0 {
+		last := c.data.Entries[n-1]
+		if last.Kind == flow.EntryAssistant && slices.ContainsFunc(e.Entries, func(x flow.Entry) bool { return x.Seq == last.Seq }) {
+			c.streamSeq = last.Seq
+		}
+	}
 }
 
 // update moves the sent messages along with t, from a new tab list.
 func (c *chatView) update(t remote.Tab, now time.Time) {
 	c.tab, c.tabUpdates = t, c.tabUpdates+1
+	if !phone.Busy(t) {
+		c.streamSeq = 0
+	}
 	c.data.Update(t, now)
 }
 
@@ -416,23 +429,35 @@ func offlineLine(gtx C, th *theme.Theme, text string, retry *widget.Clickable, c
 	return d
 }
 
-// textButton is a blue text button 48dp tall.
+// linkButton is a blue text button 48dp tall.
 func linkButton(gtx C, th *theme.Theme, c *widget.Clickable, s string) D {
-	return c.Layout(gtx, func(gtx C) D {
+	return linkButtonWhen(gtx, th, c, s, true)
+}
+
+func linkButtonWhen(gtx C, th *theme.Theme, c *widget.Clickable, s string, live bool) D {
+	draw := func(gtx C) D {
 		m := op.Record(gtx.Ops)
 		d := layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min.Y = gtx.Dp(48)
 			return layout.Center.Layout(gtx, func(gtx C) D {
-				return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, th.Readable(th.Blue, th.Sidebar), 1, s)
+				col := th.Readable(th.Blue, th.Sidebar)
+				if !live {
+					col = th.Muted
+				}
+				return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, col, 1, s)
 			})
 		})
 		call := m.Stop()
-		if c.Pressed() {
-			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(10)).Op(gtx.Ops))
+		if live && c.Pressed() {
+			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusPopover)).Op(gtx.Ops))
 		}
 		call.Add(gtx.Ops)
 		return d
-	})
+	}
+	if !live {
+		return draw(gtx)
+	}
+	return c.Layout(gtx, draw)
 }
 
 // older loads the page before the first entry once the top is near.
@@ -523,6 +548,18 @@ func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
 	if hasQuestion {
 		n++
 	}
+	if len(c.rows) == 0 && !hasQuestion && (c.data.None || c.data.Gone) && n == 2 {
+		msg := "This tab closed."
+		if c.data.None {
+			msg = emptyTranscriptText(screenAction(env))
+		}
+		gtx.Constraints.Min = gtx.Constraints.Max
+		return layout.Inset{Top: c.topClear(env), Left: 24, Right: 24}.Layout(gtx, func(gtx C) D {
+			return layout.Center.Layout(gtx, func(gtx C) D {
+				return widget.Label{Alignment: text.Middle, WrapPolicy: text.WrapWords, LineHeight: 15, LineHeightScale: 1.4}.Layout(gtx, th.Shaper, th.UIFont, 15, msg, colorOp(gtx, th.Muted))
+			})
+		})
+	}
 	return c.list.Layout(gtx, n, func(gtx C, i int) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		in := layout.Inset{Left: 16, Right: 16, Bottom: 10}
@@ -536,12 +573,19 @@ func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
 			if hasQuestion && i == n-1 {
 				return c.askCard(gtx, th, env)
 			}
-			return c.withReports(gtx, th, env, i, func(gtx C) D { return c.logItem(gtx, th, i, working) })
+			return c.withReports(gtx, th, env, i, func(gtx C) D { return c.logItem(gtx, th, env, i, working) })
 		})
 	})
 }
 
-func (c *chatView) logItem(gtx C, th *theme.Theme, i int, working string) D {
+func emptyTranscriptText(hasScreen bool) string {
+	if hasScreen {
+		return "No transcript for this tab. Open Screen from the title menu to see its terminal."
+	}
+	return "No transcript for this tab."
+}
+
+func (c *chatView) logItem(gtx C, th *theme.Theme, env chatEnv, i int, working string) D {
 	if i == 0 {
 		if c.loading {
 			return loadingLine(gtx, th)
@@ -551,7 +595,7 @@ func (c *chatView) logItem(gtx C, th *theme.Theme, i int, working string) D {
 	i--
 	if c.data.None {
 		if i == 0 {
-			return label(gtx, th, th.UIFont, 15, th.Muted, 0, "No transcript to show. pitwall shows the state of a shell or of an agent without hooks, never its screen.")
+			return label(gtx, th, th.UIFont, 15, th.Muted, 0, emptyTranscriptText(screenAction(env)))
 		}
 		i--
 	}
@@ -561,13 +605,20 @@ func (c *chatView) logItem(gtx C, th *theme.Theme, i int, working string) D {
 		}
 		i--
 	}
+	busy := phone.Busy(env.Tab)
+	if !busy {
+		c.streamSeq = 0
+	}
 	if i < len(c.rows) {
+		cont := i+1 < len(c.rows) && c.rows[i+1].kind == rowFolded
+		row := c.rows[i]
+		live := busy && c.streamSeq != 0 && i == len(c.rows)-1 && row.kind == rowEntry && c.data.Entries[row.i].Seq == c.streamSeq
 		if i+1 == c.away.mark {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx C) D { return awayMarker(gtx, th, c.away.label) }),
-				layout.Rigid(func(gtx C) D { return c.logRow(gtx, th, c.rows[i]) }))
+				layout.Rigid(func(gtx C) D { return c.logRow(gtx, th, row, cont, live) }))
 		}
-		return c.logRow(gtx, th, c.rows[i])
+		return c.logRow(gtx, th, row, cont, live)
 	}
 	i -= len(c.rows)
 	for _, p := range c.data.Pending {
@@ -586,7 +637,7 @@ func loadingLine(gtx C, th *theme.Theme) D {
 	gtx.Constraints.Min.Y = gtx.Dp(40)
 	return layout.Center.Layout(gtx, func(gtx C) D {
 		return midFlex(gtx,
-			layout.Rigid(func(gtx C) D { return circle(gtx, theme.Mix(th.Bg, th.Primary, 0.7), 6) }),
+			layout.Rigid(func(gtx C) D { return spinner(gtx, 14, th.Readable(th.Blue, th.Bg)) }),
 			layout.Rigid(layout.Spacer{Width: 8}.Layout),
 			layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 1, "Loading earlier messages") }),
 		)
@@ -607,8 +658,8 @@ func (c *chatView) newPill(gtx C, th *theme.Theme) D {
 	return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx C) D {
 		return c.newBtn.Layout(gtx, func(gtx C) D {
 			m := op.Record(gtx.Ops)
-			d := layout.Inset{Left: 14, Right: 14}.Layout(gtx, func(gtx C) D {
-				gtx.Constraints.Min.Y = gtx.Dp(36)
+			d := layout.Inset{Left: 16, Right: 16}.Layout(gtx, func(gtx C) D {
+				gtx.Constraints.Min.Y = gtx.Dp(44)
 				return midFlex(gtx,
 					layout.Rigid(func(gtx C) D { return glyph(gtx, icDown, 16, th.Fg) }),
 					layout.Rigid(layout.Spacer{Width: 6}.Layout),
@@ -630,14 +681,18 @@ func (c *chatView) newPill(gtx C, th *theme.Theme) D {
 }
 
 func (c *chatView) entry(gtx C, th *theme.Theme, e flow.Entry) D {
+	return c.entryAt(gtx, th, e, false)
+}
+
+func (c *chatView) entryAt(gtx C, th *theme.Theme, e flow.Entry, live bool) D {
 	switch e.Kind {
 	case flow.EntryUser:
 		return c.userEntry(gtx, th, c.row(e.Seq), e.Text)
 	case flow.EntryAssistant:
-		return c.reply(gtx, th, c.row(e.Seq), e.Text)
+		return c.replyAt(gtx, th, c.row(e.Seq), e.Text, replySize, live)
 	case flow.EntryError:
 		bg, fg := th.Chip(th.Red, th.Bg)
-		return box(gtx, bg, theme.Mix(th.Bg, th.Red, 0.3), 12, layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 10}, func(gtx C) D {
+		return box(gtx, bg, theme.Mix(th.Bg, th.Red, 0.3), theme.RadiusCard, layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 10}, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return label(gtx, th, th.UIFont, 15, fg, 0, e.Text)
 		})
@@ -703,19 +758,24 @@ func bubble(gtx C, th *theme.Theme, opacity float32, w layout.Widget) D {
 // parsed once for its text, laid out at the width each frame. Tapping a
 // link opens a markdown file, or copies anything else.
 func (c *chatView) reply(gtx C, th *theme.Theme, r *entryRow, src string) D {
-	return c.replyAt(gtx, th, r, src, replySize)
+	return c.replyAt(gtx, th, r, src, replySize, false)
 }
 
 // replyAt is reply at size: the turn's last at reading size, one between
-// calls smaller.
-func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size unit.Sp) D {
-	if !r.parsed || r.text != src || r.files != c.files || r.doc.Size != size {
-		blocks := mdview.ParseChat([]byte(src))
+// calls smaller. A live reply still streaming is healed so half-written
+// bold, code or fences do not jump as tokens arrive.
+func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size unit.Sp, live bool) D {
+	if !r.parsed || r.text != src || r.files != c.files || r.live != live || r.doc.Size != size {
+		parsedSrc := src
+		if live {
+			parsedSrc = mdview.Heal(src)
+		}
+		blocks := mdview.ParseChat([]byte(parsedSrc))
 		if c.files {
 			linkPaths(blocks)
 		}
 		r.doc.Set(blocks)
-		r.text, r.files, r.parsed = src, c.files, true
+		r.text, r.files, r.live, r.parsed = src, c.files, live, true
 		r.doc.Size, r.doc.Follow, r.doc.Leading = size, c.tap, readLeading
 	}
 	return r.doc.Layout(gtx, th)
@@ -809,7 +869,7 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 				r.toolDetab, r.toolCached = mdview.Detab(out), true
 			}
 			return layout.Inset{Left: 4, Bottom: 8}.Layout(gtx, func(gtx C) D {
-				return box(gtx, th.Surface, th.BorderSubtle, 9, layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 10}, func(gtx C) D {
+				return box(gtx, th.Surface, th.BorderSubtle, theme.RadiusPopover, layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 10}, func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return widget.Label{MaxLines: 40, Truncator: "…", LineHeight: monoSize, LineHeightScale: 1.4}.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, toolOut))
 				})
@@ -864,9 +924,13 @@ func circle(gtx C, col color.NRGBA, size unit.Dp) D {
 
 // roundButton is a 48dp round button around a lucide icon.
 func roundButton(gtx C, th *theme.Theme, c *widget.Clickable, d string, size unit.Dp, col color.NRGBA) D {
-	return c.Layout(gtx, func(gtx C) D {
+	return roundButtonWhen(gtx, th, c, d, size, col, true)
+}
+
+func roundButtonWhen(gtx C, th *theme.Theme, c *widget.Clickable, d string, size unit.Dp, col color.NRGBA, live bool) D {
+	draw := func(gtx C) D {
 		s := gtx.Dp(48)
-		if c.Pressed() {
+		if live && c.Pressed() {
 			paint.FillShape(gtx.Ops, th.Pressed, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
 		}
 		is := gtx.Dp(size)
@@ -874,7 +938,12 @@ func roundButton(gtx C, th *theme.Theme, c *widget.Clickable, d string, size uni
 		glyph(gtx, d, size, col)
 		o.Pop()
 		return D{Size: image.Pt(s, s)}
-	})
+	}
+	if !live {
+		defer paint.PushOpacity(gtx.Ops, 0.4).Pop()
+		return draw(gtx)
+	}
+	return c.Layout(gtx, draw)
 }
 
 // midFlex is a row of children centred on its height, at least gtx's
@@ -892,11 +961,11 @@ func midFlex(gtx C, children ...layout.FlexChild) D {
 	return D{Size: image.Pt(d.Size.X, max(h, d.Size.Y))}
 }
 
-// hostTag is the desktop's host tag for a tab on another machine, scaled
-// from its 17dp to the state pill's 20dp so the two sit level.
+// hostTag is the desktop's host tag for a tab on another machine, kept
+// compact so the tab's name keeps room on narrow screens.
 func hostTag(gtx C, th *theme.Theme, env chatEnv) D {
-	gtx.Metric.PxPerDp *= 20.0 / 17
-	gtx.Metric.PxPerSp *= 20.0 / 17
+	gtx.Metric.PxPerDp *= 18.0 / 17
+	gtx.Metric.PxPerSp *= 18.0 / 17
 	gtx.Constraints.Min = image.Point{}
-	return sidebar.HostChip(gtx, th, env.Hosts, env.Host, th.Bg)
+	return sidebar.HostChip(gtx, th, env.Hosts, env.Host, th.SurfaceElevated)
 }

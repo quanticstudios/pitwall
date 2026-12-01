@@ -95,17 +95,20 @@ func (a *App) machinesLayout(gtx C) {
 	}
 
 	fillMax(gtx, th.Sidebar)
-	var ws []layout.Widget
+	ws := []layout.Widget{
+		func(gtx C) D { return small(gtx, th, th.Muted, "Machines") },
+		gap(theme.SpaceXS),
+	}
 	for _, m := range a.fleet.Machines {
 		id := m.ID
-		ws = append(ws, func(gtx C) D { return a.machineCard(gtx, id) }, gap(10))
+		ws = append(ws, func(gtx C) D { return a.machineCard(gtx, id) }, gap(theme.SpaceS))
 	}
 	if v.note != "" {
-		ws = append(ws, func(gtx C) D { return small(gtx, th, th.Readable(th.Red, th.Sidebar), v.note) }, gap(10))
+		ws = append(ws, func(gtx C) D { return small(gtx, th, th.Readable(th.Red, th.Sidebar), v.note) }, gap(theme.SpaceS))
 	}
 	ws = append(ws, func(gtx C) D { return kit.WideButton(gtx, th, &v.add, kit.Secondary, kit.Large, "Add machine") },
-		gap(16), func(gtx C) D { return small(gtx, th, th.Muted, "Updates") }, gap(6), a.updateToggle, gap(12), a.updateSettings,
-		gap(16), func(gtx C) D {
+		gap(theme.SpaceL), func(gtx C) D { return small(gtx, th, th.Muted, "Updates") }, gap(theme.SpaceXS), a.updateToggle, gap(theme.SpaceM), a.updateSettings,
+		gap(theme.SpaceL), func(gtx C) D {
 			return layout.Center.Layout(gtx, func(gtx C) D {
 				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Muted, 1, "pitwall for Android "+Version)
 			})
@@ -149,9 +152,10 @@ func (a *App) machineCard(gtx C, id string) D {
 	if v.armed == id {
 		removeText = "Tap again to remove"
 	}
-	return box(gtx, th.Surface, th.BorderSubtle, theme.RadiusControl+2, layout.Inset{Left: 10, Right: 4, Top: 6, Bottom: 6}, func(gtx C) D {
+	stackAction := l.offline != "" || v.armed == id
+	return box(gtx, th.Surface, th.BorderSubtle, theme.RadiusCard, layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 8}, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		rows := []layout.FlexChild{
 			layout.Rigid(func(gtx C) D {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
@@ -160,13 +164,13 @@ func (a *App) machineCard(gtx C, id string) D {
 						})
 					}),
 					layout.Flexed(1, func(gtx C) D {
-						return pairField(gtx, th, v.names[id], v.boxes[id], "Name", th.UIFont, false, nil)
+						return pairField(gtx, th, v.names[id], v.boxes[id], "Name", th.UIFont, th.Bg, false, nil)
 					}),
 					layout.Rigid(func(gtx C) D {
 						if l.hello.Version == "" {
 							return D{}
 						}
-						return layout.Inset{Left: 8, Right: 6}.Layout(gtx, func(gtx C) D {
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
 							return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), th.Muted, 1, l.hello.Version)
 						})
 					}),
@@ -177,7 +181,26 @@ func (a *App) machineCard(gtx C, id string) D {
 					return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), th.Muted, 1, l.m.Server)
 				})
 			}),
-			layout.Rigid(func(gtx C) D {
+		}
+		if stackAction {
+			rows = append(rows,
+				layout.Rigid(func(gtx C) D {
+					col := th.Muted
+					if l.offline != "" {
+						col = th.Readable(th.Red, th.Surface)
+					}
+					return layout.Inset{Top: 4, Left: 22}.Layout(gtx, func(gtx C) D {
+						return label(gtx, th, th.UIFont, th.Sp(theme.Small), col, 3, status)
+					})
+				}),
+				layout.Rigid(func(gtx C) D {
+					return layout.E.Layout(gtx, func(gtx C) D {
+						return layout.Inset{Right: -10}.Layout(gtx, func(gtx C) D { return redButton(gtx, th, v.remove[id], removeText) })
+					})
+				}),
+			)
+		} else {
+			rows = append(rows, layout.Rigid(func(gtx C) D {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx C) D {
 						return layout.Inset{Left: 22}.Layout(gtx, func(gtx C) D {
@@ -185,11 +208,12 @@ func (a *App) machineCard(gtx C, id string) D {
 						})
 					}),
 					layout.Rigid(func(gtx C) D {
-						return redButton(gtx, th, v.remove[id], removeText)
+						return layout.Inset{Right: -10}.Layout(gtx, func(gtx C) D { return redButton(gtx, th, v.remove[id], removeText) })
 					}),
 				)
-			}),
-		)
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	})
 }
 

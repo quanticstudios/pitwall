@@ -164,7 +164,7 @@ func queueLine(t remote.Tab, ps []*phone.Pending, notSent string) (bold, rest st
 		return "", "", false
 	}
 	if t.Hold != "" {
-		return "waiting:", t.Hold, false
+		return "Waiting:", t.Hold, false
 	}
 	if len(queued) > 0 {
 		rest = strings.Join(strings.Fields(queued[0].Message()), " ")
@@ -260,7 +260,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 		case env.Open:
 			msg = "This tab runs no agent, so it takes no messages from here."
 		}
-		if restart && c.restartBtn.Clicked(gtx) {
+		if restart && !c.restarting && c.restartBtn.Clicked(gtx) {
 			c.restartTab(env)
 		}
 		return c.cmpFrame(gtx, th, func(gtx C) D {
@@ -277,7 +277,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 								if c.restarting {
 									text = "Restarting…"
 								}
-								return linkButton(gtx, th, &c.restartBtn, text)
+								return linkButtonWhen(gtx, th, &c.restartBtn, text, !c.restarting)
 							}),
 						)
 					})
@@ -367,7 +367,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 					return D{} // why: the box lists the rows of the queue itself
 				}
 				var open *widget.Clickable
-				if t.HoldMenu && bold == "waiting:" && !t.Chat && env.CanScreen {
+				if t.HoldMenu && bold == "Waiting:" && !t.Chat && env.CanScreen {
 					open = &k.openScreen
 				}
 				return strip(gtx, th, bold, rest, bad, open)
@@ -381,7 +381,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 							if status == "" {
 								return D{}
 							}
-							return statusRow(gtx, th, status, working)
+							return statusRow(gtx, th, status, working, env.Online)
 						}),
 						layout.Rigid(func(gtx C) D {
 							if !rows {
@@ -438,7 +438,7 @@ func (c *chatView) fieldRow(gtx C, th *theme.Theme, env chatEnv, st sendState, c
 			return layout.Inset{Left: 6, Right: 4, Bottom: 2}.Layout(gtx, func(gtx C) D {
 				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(50))
 				return midFlex(gtx,
-					layout.Flexed(1, func(gtx C) D { return c.chipRow(gtx, th, t, lists) }),
+					layout.Flexed(1, func(gtx C) D { return c.chipRow(gtx, th, t, lists, env.Online) }),
 					layout.Rigid(sendW),
 				)
 			})
@@ -477,11 +477,14 @@ func strip(gtx C, th *theme.Theme, bold, rest string, bad bool, open *widget.Cli
 			layout.Rigid(layout.Spacer{Width: 8}.Layout),
 			layout.Flexed(1, func(gtx C) D {
 				gtx.Constraints.Min.X = 0
-				lines := 1
-				if bold == "waiting:" {
+				lines, text := 1, rest
+				if bold == "Waiting:" {
 					lines = 0
 				}
-				return label(gtx, th, th.UIFont, 14, th.Muted, lines, rest)
+				if bad {
+					text = sentence(text)
+				}
+				return label(gtx, th, th.UIFont, 14, th.Muted, lines, text)
 			}),
 			layout.Rigid(func(gtx C) D {
 				if open == nil {
@@ -635,7 +638,7 @@ func sendButton(gtx C, th *theme.Theme, c *widget.Clickable, st sendState) D {
 
 // chipRow is the chips lists offers, left to right: the model chip takes
 // what the others leave.
-func (c *chatView) chipRow(gtx C, th *theme.Theme, t remote.Tab, lists [3][]string) D {
+func (c *chatView) chipRow(gtx C, th *theme.Theme, t remote.Tab, lists [3][]string, online bool) D {
 	k := &c.cmp
 	var row []layout.FlexChild
 	for which, l := range lists {
@@ -646,7 +649,7 @@ func (c *chatView) chipRow(gtx C, th *theme.Theme, t remote.Tab, lists [3][]stri
 		if len(row) > 0 {
 			row = append(row, layout.Rigid(layout.Spacer{Width: 2}.Layout))
 		}
-		w := func(gtx C) D { return c.chip(gtx, th, which, t) }
+		w := func(gtx C) D { return c.chip(gtx, th, which, t, online) }
 		if which == 0 {
 			row = append(row, layout.Flexed(1, w))
 		} else {
@@ -659,7 +662,7 @@ func (c *chatView) chipRow(gtx C, th *theme.Theme, t remote.Tab, lists [3][]stri
 // chip is the model (0), effort (1) or mode (2) chip: quiet text and a
 // chevron, 36dp in a 48dp hit area, filled only while pressed or open, its
 // name capped at 132dp so the send button never moves.
-func (c *chatView) chip(gtx C, th *theme.Theme, which int, t remote.Tab) D {
+func (c *chatView) chip(gtx C, th *theme.Theme, which int, t remote.Tab, online bool) D {
 	k := &c.cmp
 	btn, what := []*widget.Clickable{&k.modelChip, &k.effChip, &k.modeChip}[which], chipWhat[which]
 	pk := k.pending(what)
@@ -680,11 +683,7 @@ func (c *chatView) chip(gtx C, th *theme.Theme, which int, t remote.Tab) D {
 		if pend {
 			name = pk.value
 		}
-		if name == "" {
-			name = "Effort"
-		} else {
-			name = sentence(name)
-		}
+		name = chatin.EffortName(name)
 	default:
 		name = modeShort(k.modeShown(t.Mode))
 		if pend {
@@ -692,7 +691,7 @@ func (c *chatView) chip(gtx C, th *theme.Theme, which int, t remote.Tab) D {
 		}
 	}
 	gtx.Constraints.Min = image.Point{}
-	d := btn.Layout(gtx, func(gtx C) D {
+	draw := func(gtx C) D {
 		h := gtx.Dp(48)
 		m := op.Record(gtx.Ops)
 		cd := layout.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
@@ -701,7 +700,7 @@ func (c *chatView) chip(gtx C, th *theme.Theme, which int, t remote.Tab) D {
 			switch {
 			case pend:
 				fg = th.Readable(th.Blue, th.Surface)
-			case open || btn.Pressed():
+			case online && (open || btn.Pressed()):
 				fg = th.Fg
 			}
 			return midFlex(gtx,
@@ -723,17 +722,27 @@ func (c *chatView) chip(gtx C, th *theme.Theme, which int, t remote.Tab) D {
 		call := m.Stop()
 		y := (h - cd.Size.Y) / 2
 		rect := image.Rectangle{Min: image.Pt(0, y), Max: image.Pt(cd.Size.X, y+cd.Size.Y)}
-		switch r := rect.Dy() / 2; {
-		case open:
-			paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Primary, 0.14), clip.UniformRRect(rect, r).Op(gtx.Ops))
-		case btn.Pressed():
-			paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(rect, r).Op(gtx.Ops))
+		if online {
+			switch r := rect.Dy() / 2; {
+			case open:
+				paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Primary, 0.14), clip.UniformRRect(rect, r).Op(gtx.Ops))
+			case btn.Pressed():
+				paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(rect, r).Op(gtx.Ops))
+			}
 		}
 		o := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
 		o.Pop()
 		return D{Size: image.Pt(cd.Size.X, h)}
-	})
+	}
+	var d D
+	if !online {
+		st := paint.PushOpacity(gtx.Ops, 0.45)
+		d = draw(gtx)
+		st.Pop()
+	} else {
+		d = btn.Layout(gtx, draw)
+	}
 	k.chipW[which] = d.Size.X
 	return d
 }
@@ -763,7 +772,7 @@ func effortGlyph(gtx C, th *theme.Theme, level int, col color.NRGBA) D {
 		x := float32(i) * 3.7
 		bh := float32(i)*2.6 + 3.6
 		y := 12 - float32(i)*2.6 - 1.6
-		c := th.SurfaceElevated
+		c := theme.Mix(th.SurfaceElevated, th.Fg, 0.18)
 		if i < level {
 			c = col
 		}
@@ -925,7 +934,7 @@ func (c *chatView) menus(gtx C, th *theme.Theme, env chatEnv, top int) {
 		}
 	}
 	k.scrim.Layout(gtx, func(gtx C) D {
-		paint.FillShape(gtx.Ops, color.NRGBA{A: 0x5a}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: gtx.Constraints.Max}.Op())
 		return D{Size: gtx.Constraints.Max}
 	})
 	m := op.Record(gtx.Ops)
@@ -955,7 +964,7 @@ func (c *chatView) menus(gtx C, th *theme.Theme, env chatEnv, top int) {
 			case which == 2:
 				name, on = chatin.ModeName(v), v == current
 			default:
-				on = v == current
+				name, on = chatin.EffortName(v), v == current
 			}
 			children = append(children, layout.Rigid(func(gtx C) D {
 				return menuItem(gtx, th, k.item(k.menu+":"+v), which, v, name, note, on)
@@ -972,7 +981,10 @@ func (c *chatView) menus(gtx C, th *theme.Theme, env chatEnv, top int) {
 	p := kit.Place(anchor, d.Size, image.Rectangle{Max: gtx.Constraints.Max}, kit.BelowStart, gtx.Dp(6), gtx.Dp(10))
 	defer op.Offset(p).Push(gtx.Ops).Pop()
 	rect := image.Rectangle{Max: d.Size}
-	kit.Surface(gtx, rect, gtx.Dp(11), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	kit.Surface(gtx, rect, gtx.Dp(theme.RadiusCard), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
+	// why: a tap on the menu header or padding must not reach the scrim under it.
+	(&widget.Clickable{}).Layout(gtx, func(gtx C) D { return D{Size: d.Size} })
 	call.Add(gtx.Ops)
 }
 

@@ -220,8 +220,9 @@ func (d *Doc) Block(gtx gl.Context, th *theme.Theme, i int) gl.Dimensions {
 			dims = d.graph(gtx, th, b.Graph)
 			break
 		}
-		nh := gtx.Sp(th.Sp(theme.Body)) * 3 / 2
-		label(gtx, th, image.Point{}, nh, w, th.UIFont, th.Sp(theme.Body), th.TextQuiet, b.Note)
+		noteSize := d.size(th) * 0.875
+		nh := gtx.Sp(noteSize) * 3 / 2
+		label(gtx, th, image.Point{}, nh, w, th.UIFont, noteSize, th.TextQuiet, b.Note)
 		ct := op.Offset(image.Pt(0, nh)).Push(gtx.Ops)
 		cd := d.code(gtx, th, i, b.Text)
 		ct.Pop()
@@ -625,11 +626,12 @@ func (d *Doc) images(gtx gl.Context, th *theme.Theme, i int, b *Block) gl.Dimens
 			// A panel in the image's place: its icon and its name, and why it
 			// is not shown in a tooltip.
 			px, py := gtx.Dp(theme.SpaceM), gtx.Dp(theme.SpaceS)
-			is := gtx.Sp(th.Sp(theme.Body))
+			chipSize := d.size(th) * 0.875
+			is := gtx.Sp(chipSize)
 			lg := gtx
 			lg.Constraints = gl.Constraints{Max: image.Pt(max(0, w-2*px-is-py), 1<<24)}
 			m := op.Record(gtx.Ops)
-			dl := widget.Label{}.Layout(lg, th.Shaper, th.UIFont, th.Sp(theme.Body), imgName(im), colorCall(gtx, th.TextQuiet))
+			dl := widget.Label{}.Layout(lg, th.Shaper, th.UIFont, chipSize, imgName(im), colorCall(gtx, th.TextQuiet))
 			call := m.Stop()
 			tip := d.tip(part{i, k})
 			sz = image.Pt(dl.Size.X+2*px+is+py, dl.Size.Y+2*py)

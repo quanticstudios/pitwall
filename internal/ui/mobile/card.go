@@ -27,19 +27,19 @@ import (
 // cardState is the card of what the open tab asks, kept while the tab
 // asks the same thing, so typing survives a new list.
 type cardState struct {
-	key                  string
-	detail               layout.List
-	allow, deny, desktop widget.Clickable
-	reqs                 []*reqState
-	busy                 bool
-	note                 string
-	bad                  bool
-	questionBtns         []widget.Clickable
-	other                widget.Editor
-	otherBox             widget.Clickable
-	submit, otherSend    widget.Clickable
-	qBack, qNext         widget.Clickable
-	draft                string // the box's text when the terminal question came
+	key                              string
+	detail                           layout.List
+	allow, deny, desktop, openScreen widget.Clickable
+	reqs                             []*reqState
+	busy                             bool
+	note                             string
+	bad                              bool
+	questionBtns                     []widget.Clickable
+	other                            widget.Editor
+	otherBox                         widget.Clickable
+	submit, otherSend                widget.Clickable
+	qBack, qNext                     widget.Clickable
+	draft                            string // the box's text when the terminal question came
 }
 
 // reqState is one of a chat tab's requests: an approval, a plan or a
@@ -119,17 +119,18 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 		env.Do(func(ctx context.Context, api chatAPI) error { return api.Answer(ctx, pane, at, allow) },
 			done(map[bool]string{true: "Allowed.", false: "Denied."}[allow]))
 	}
-	if k.allow.Clicked(gtx) && !k.busy && t.AllowBlocked == "" {
+	if k.allow.Clicked(gtx) && !k.busy && env.Online && t.AllowBlocked == "" {
 		answer(true)
 	}
-	if k.deny.Clicked(gtx) && !k.busy {
+	if k.deny.Clicked(gtx) && !k.busy && env.Online {
 		answer(false)
 	}
 
-	if k.desktop.Clicked(gtx) && !k.busy && env.OpenDesktop != nil {
+	if k.desktop.Clicked(gtx) && !k.busy && env.Online && env.OpenDesktop != nil {
 		k.busy = true
 		env.OpenDesktop(done("Opened on desktop."))
 	}
+	live := !k.busy && env.Online
 	agent := agentName(t.Agent)
 	if agent == "" {
 		agent = "The agent"
@@ -167,22 +168,35 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 		switch {
 		case t.Answer && t.AllowBlocked != "":
 			w = append(w, gap(10), func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, th.Muted, 0, t.AllowBlocked) }, gap(12), func(gtx C) D {
-				return twoButtons(gtx, th, &k.deny, "Deny", &k.desktop, "Open on desktop", !k.busy)
+				return twoButtons(gtx, th, &k.deny, "Deny", &k.desktop, "Open on desktop", live)
 			})
 		case t.Answer:
 			w = append(w, gap(12), func(gtx C) D {
-				return twoButtons(gtx, th, &k.deny, "Deny", &k.allow, "Allow", !k.busy)
+				return twoButtons(gtx, th, &k.deny, "Deny", &k.allow, "Allow", live)
 			})
 			if k.note == "" {
-				k.note = "Always, and plan answers, are on the desktop sidebar."
+				k.note = "Always allow is on the desktop sidebar."
 			}
-		case k.note != "":
 		case t.State == "awaiting-input" && t.Reply:
-			k.note = "Type your answer below."
+			if k.note == "" {
+				k.note = "Type your answer below."
+			}
 		case t.State == "plan-ready":
-			k.note = "Answer the plan in its tab or from the sidebar."
+			if k.note == "" {
+				k.note = "Answer the plan in its tab or from the sidebar."
+			}
 		default:
-			k.note = "Its screen shows a menu: answer it in its tab."
+			if screenAction(env) {
+				if k.openScreen.Clicked(gtx) {
+					c.scr.show()
+				}
+				w = append(w, gap(12), func(gtx C) D { return cardButton(gtx, th, &k.openScreen, true, true, "Open screen") })
+				if k.note == "" {
+					k.note = "Its screen shows a menu."
+				}
+			} else if k.note == "" {
+				k.note = "Its screen shows a menu: answer it on the desktop."
+			}
 		}
 	}
 	if k.note != "" {
@@ -194,7 +208,7 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 	}
 	return layout.Inset{Left: 12, Right: 12, Bottom: 8, Top: 4}.Layout(gtx, func(gtx C) D {
 		ring := theme.Mix(th.Surface, th.Yellow, 0.4)
-		return box(gtx, th.Surface, ring, 14, layout.UniformInset(14), func(gtx C) D {
+		return box(gtx, th.Surface, ring, theme.RadiusCard, layout.UniformInset(14), func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			children := make([]layout.FlexChild, len(w))
 			for i := range w {
@@ -218,7 +232,7 @@ func cardHead(th *theme.Theme, s string) layout.Widget {
 
 // pre is text the agent wants to run, in mono on the background.
 func pre(gtx C, th *theme.Theme, s string, lines int) D {
-	return box(gtx, th.Bg, th.BorderSubtle, 9, layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 10}, func(gtx C) D {
+	return box(gtx, th.Bg, th.BorderSubtle, theme.RadiusPopover, layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 10}, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return widget.Label{MaxLines: lines, Truncator: "…", LineHeight: 19.5, LineHeightScale: 1}.Layout(gtx, th.Shaper, th.MonoFont, 13.5, mdview.Detab(s), colorOp(gtx, th.Fg))
 	})
@@ -298,26 +312,28 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 		env.Do(func(ctx context.Context, api chatAPI) error { return api.Approve(ctx, chat, id, decision, reason) }, done(msg))
 	}
 	if r.Kind != "input" {
-		if rs.allow.Clicked(gtx) && !k.busy {
+		if rs.allow.Clicked(gtx) && !k.busy && env.Online {
 			approve("allow", "Allowed.")
 		}
-		if rs.session.Clicked(gtx) && !k.busy && sessionOffered(r) {
+		if rs.session.Clicked(gtx) && !k.busy && env.Online && sessionOffered(r) {
 			approve("allow-session", "Allowed for this session.")
 		}
-		if rs.deny.Clicked(gtx) && !k.busy {
+		if rs.deny.Clicked(gtx) && !k.busy && env.Online {
 			approve("deny", "Denied.")
 		}
-		allow, deny := "Allow", "Deny"
+		live := !k.busy && env.Online
+		allow, deny, hint := "Allow", "Deny", "Reason to deny (optional)"
 		if r.Kind == "plan" {
-			allow, deny = "Approve", "Keep planning"
+			allow, deny, hint = "Approve", "Keep planning", "What to change (optional)"
 		}
-		w = append(w, gap(12), func(gtx C) D { return cardField(gtx, th, &rs.reason, &rs.reasonBox, "Reason to deny (optional)") },
-			gap(10), func(gtx C) D { return twoButtons(gtx, th, &rs.deny, deny, &rs.allow, allow, !k.busy) })
+		w = append(w, gap(12), func(gtx C) D { return cardField(gtx, th, &rs.reason, &rs.reasonBox, hint) },
+			gap(10), func(gtx C) D { return twoButtons(gtx, th, &rs.deny, deny, &rs.allow, allow, live) })
 		if sessionOffered(r) {
-			w = append(w, gap(10), func(gtx C) D { return cardButton(gtx, th, &rs.session, false, !k.busy, "Allow for this session") })
+			w = append(w, gap(10), func(gtx C) D { return cardButton(gtx, th, &rs.session, false, live, "Allow for this session") })
 		}
 		return w
 	}
+	live := !k.busy && env.Online
 	answered := func() []layout.Widget {
 		return append(w, gap(8), func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 2, "Answered: "+rs.sent) })
 	}
@@ -352,7 +368,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			cur := i == rs.step
 			chips = append(chips, func(gtx C) D { return stepPill(gtx, th, &rs.chips[i], lbl, cur, ans) })
 		}
-		w = append(w, gap(8), func(gtx C) D { return wrap(gtx, 6, chips) })
+		w = append(w, gap(2), func(gtx C) D { return wrap(gtx, 6, chips) })
 	}
 	i := rs.step
 	q := qs[i]
@@ -360,12 +376,16 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 	if prompt == "" {
 		prompt = q.Header
 	}
-	w = append(w, gap(10), func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 0, prompt) })
+	promptGap := unit.Dp(10)
+	if len(qs) > 1 {
+		promptGap = 4
+	}
+	w = append(w, gap(promptGap), func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 0, prompt) })
 	if len(q.Options) > 0 {
 		var btns []layout.Widget
 		preview := ""
 		for j, o := range q.Options {
-			if rs.opts[i][j].Clicked(gtx) && rs.sent == "" {
+			if rs.opts[i][j].Clicked(gtx) && rs.sent == "" && live {
 				rs.tap(i, q, o.Label)
 				k.note, k.bad = "", false
 				if !q.Multi {
@@ -390,7 +410,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 					lbl = "□ " + lbl
 				}
 			}
-			btns = append(btns, func(gtx C) D { return optionChip(gtx, th, &rs.opts[i][j], on, lbl) })
+			btns = append(btns, func(gtx C) D { return optionChip(gtx, th, &rs.opts[i][j], on, live, lbl) })
 		}
 		w = append(w, gap(8), func(gtx C) D { return wrap(gtx, 8, btns) })
 		if preview != "" {
@@ -415,7 +435,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			rs.step = rs.nextStep(rs.step)
 		}
 	}
-	if rs.send.Clicked(gtx) {
+	if rs.send.Clicked(gtx) && live {
 		c.sendInput(env, r, rs, done)
 	}
 	if rs.sent != "" { // sent this frame: no flash of the questions
@@ -425,13 +445,19 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 	last := rs.step == len(qs)-1
 	switch {
 	case len(qs) > 1 && rs.step > 0 && last:
-		w = append(w, gap(12), func(gtx C) D { return twoButtons(gtx, th, &rs.back, "Back", &rs.send, "Send", !k.busy) })
+		w = append(w, gap(12), func(gtx C) D {
+			return layout.Flex{}.Layout(gtx,
+				layout.Flexed(1, func(gtx C) D { return cardButton(gtx, th, &rs.back, false, !k.busy, "Back") }),
+				layout.Rigid(layout.Spacer{Width: 10}.Layout),
+				layout.Flexed(1, func(gtx C) D { return cardButton(gtx, th, &rs.send, true, live, "Send") }),
+			)
+		})
 	case len(qs) > 1 && rs.step > 0:
 		w = append(w, gap(12), func(gtx C) D { return twoButtons(gtx, th, &rs.back, "Back", &rs.next, "Next", !k.busy) })
 	case len(qs) > 1:
 		w = append(w, gap(12), func(gtx C) D { return cardButton(gtx, th, &rs.next, true, !k.busy, "Next") })
 	default:
-		w = append(w, gap(12), func(gtx C) D { return cardButton(gtx, th, &rs.send, true, !k.busy, "Send") })
+		w = append(w, gap(12), func(gtx C) D { return cardButton(gtx, th, &rs.send, true, live, "Send") })
 	}
 	return w
 }
@@ -491,9 +517,19 @@ func (rs *reqState) nextStep(i int) int {
 	return i
 }
 
-// stepPill is a clickable step header pill on a multi-question card.
+// stepPill is a clickable step header pill on a multi-question card,
+// padded to a 44dp touch height while keeping the compact pill look.
 func stepPill(gtx C, th *theme.Theme, c *widget.Clickable, s string, current, done bool) D {
-	return c.Layout(gtx, func(gtx C) D { return stepPillFace(gtx, th, s, current, done, c.Pressed()) })
+	return c.Layout(gtx, func(gtx C) D {
+		m := op.Record(gtx.Ops)
+		d := stepPillFace(gtx, th, s, current, done, c.Pressed())
+		call := m.Stop()
+		h := max(d.Size.Y, gtx.Dp(44))
+		o := op.Offset(image.Pt(0, (h-d.Size.Y)/2)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		o.Pop()
+		return D{Size: image.Pt(d.Size.X, h)}
+	})
 }
 
 func stepPillStatic(gtx C, th *theme.Theme, s string, current, done bool) D {
@@ -581,7 +617,7 @@ func (rs *reqState) answers(r remote.Request) map[string][]string {
 // back with a note when the answer fails.
 func (c *chatView) sendInput(env chatEnv, r remote.Request, rs *reqState, done func(string) func(error)) {
 	k := &c.card
-	if k.busy || rs.sent != "" {
+	if k.busy || rs.sent != "" || !env.Online {
 		return
 	}
 	if !rs.complete() {
@@ -668,8 +704,8 @@ func (c *chatView) answerFromBox(env chatEnv, text string, image bool) bool {
 
 // optionChip is one of a question's options, 48dp tall, filled once
 // picked.
-func optionChip(gtx C, th *theme.Theme, c *widget.Clickable, on bool, s string) D {
-	return c.Layout(gtx, func(gtx C) D {
+func optionChip(gtx C, th *theme.Theme, c *widget.Clickable, on, live bool, s string) D {
+	draw := func(gtx C) D {
 		m := op.Record(gtx.Ops)
 		d := layout.Inset{Left: 16, Right: 16}.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min.Y = gtx.Dp(48)
@@ -686,7 +722,7 @@ func optionChip(gtx C, th *theme.Theme, c *widget.Clickable, on bool, s string) 
 		if on {
 			fill, ring = th.Primary, th.Primary
 		}
-		if c.Pressed() {
+		if live && c.Pressed() {
 			fill = theme.Mix(fill, th.Fg, 0.16)
 		}
 		r := gtx.Dp(12)
@@ -694,7 +730,12 @@ func optionChip(gtx C, th *theme.Theme, c *widget.Clickable, on bool, s string) 
 		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: d.Size}.Inset(1), r-1).Op(gtx.Ops))
 		call.Add(gtx.Ops)
 		return d
-	})
+	}
+	if !live {
+		defer paint.PushOpacity(gtx.Ops, 0.5).Pop()
+		return draw(gtx)
+	}
+	return c.Layout(gtx, draw)
 }
 
 // wrap lays ws out in rows, gap apart, starting a row when one is full.

@@ -13,6 +13,7 @@ import (
 	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -67,6 +69,7 @@ func (a *App) pairLayout(gtx C) {
 	}
 	submit := false
 	for _, ed := range []*widget.Editor{&p.link, &p.addr, &p.code} {
+		ed.ReadOnly = p.busy
 		for {
 			ev, ok := ed.Update(gtx)
 			if !ok {
@@ -80,17 +83,17 @@ func (a *App) pairLayout(gtx C) {
 			}
 		}
 	}
-	if p.paste.Clicked(gtx) {
+	if p.paste.Clicked(gtx) && !p.busy {
 		gtx.Execute(key.FocusCmd{Tag: &p.link})
 		gtx.Execute(clipboard.ReadCmd{Tag: &p.link})
 	}
-	if p.swap.Clicked(gtx) {
+	if p.swap.Clicked(gtx) && !p.busy {
 		p.manual, p.note = !p.manual, ""
 	}
-	if p.back.Clicked(gtx) {
+	if p.back.Clicked(gtx) && !p.busy {
 		p.untrusted, p.note = "", ""
 	}
-	if p.cancel.Clicked(gtx) {
+	if p.cancel.Clicked(gtx) && !p.busy {
 		a.adding, p.note, p.untrusted, p.manual = false, "", "", false
 		return
 	}
@@ -145,7 +148,7 @@ func (a *App) pairLayout(gtx C) {
 	default:
 		w = a.linkStep()
 	}
-	in := layout.Inset{Top: 44, Left: pad + 2, Right: pad + 2, Bottom: pad}
+	in := layout.Inset{Top: 44, Left: pad, Right: pad, Bottom: pad}
 	in.Layout(gtx, func(gtx C) D {
 		return p.list.Layout(gtx, len(w), func(gtx C, i int) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -160,73 +163,82 @@ func (a *App) pairHead(title string, words ...string) []layout.Widget {
 	th := a.th
 	return []layout.Widget{
 		func(gtx C) D { return sidebar.Logo(gtx, th, gtx.Dp(24)) },
-		gap(16),
+		gap(theme.SpaceL),
 		func(gtx C) D { return label(gtx, th, weight(th.UIFont, 600), th.Sp(theme.Title)*1.15, th.Fg, 0, title) },
-		gap(6),
+		gap(theme.SpaceS),
 		func(gtx C) D { return prose(gtx, th, th.Muted, words...) },
-		gap(18),
+		gap(theme.SpaceL),
 	}
 }
 
 // prose draws parts as one paragraph in small text, every odd part in
 // the mono font, as inline code.
 func prose(gtx C, th *theme.Theme, col color.NRGBA, parts ...string) D {
+	mono := mdview.MonoScale(th)
 	spans := make([]styledtext.SpanStyle, 0, len(parts))
 	for i, s := range parts {
 		sp := styledtext.SpanStyle{Font: th.UIFont, Size: th.Sp(theme.Small), Color: col, Content: s}
 		if i%2 == 1 {
-			sp.Font, sp.Color = th.MonoFont, th.Fg
+			sp.Font, sp.Size, sp.Color = th.MonoFont, th.Sp(theme.Small)*unit.Sp(mono), th.Fg
 		}
 		spans = append(spans, sp)
 	}
 	return styledtext.Text(th.Shaper, spans...).Layout(gtx, nil)
 }
 
+func (a *App) pairTitle() string {
+	if a.adding {
+		return "Add a machine"
+	}
+	return "Pair with your computer"
+}
+
 func (a *App) linkStep() []layout.Widget {
 	p, th := &a.pair, a.th
-	title := "Pair with your computer"
-	if a.adding {
-		title = "Add a machine"
-	}
+	title := a.pairTitle()
 	w := a.pairHead(title, "On the computer, run ", "pitwall remote pair", " and paste the link it prints.")
 	if canScan {
 		w = a.pairHead(title, "On the computer, run ", "pitwall remote pair", ", then scan the QR code it shows or paste the link it prints.")
 		w = append(w, func(gtx C) D {
 			return kit.WideButton(gtx, th, &p.scan, kit.Secondary.When(!p.busy), kit.Large, "Scan QR code")
-		}, gap(18))
+		}, gap(theme.SpaceL))
 	}
 	w = append(w,
 		fieldLabel(th, "Pairing link"),
 		func(gtx C) D {
-			return pairField(gtx, th, &p.link, &p.linkBox, "https://box.example.com/#pair=…", th.MonoFont, p.note != "", &p.paste)
+			return pairField(gtx, th, &p.link, &p.linkBox, "https://box.lan/#pair=…", th.MonoFont, th.Surface, p.note != "", &p.paste)
 		},
 	)
 	w = append(w, a.pairNote()...)
-	w = append(w, gap(14), a.pairButton("Pair"), gap(6), a.swapButton("Enter the address and code instead"))
+	w = append(w, gap(theme.SpaceM), a.pairButton("Pair"), gap(theme.SpaceS), a.swapButton("Enter the address and code instead"))
 	if a.adding {
-		w = append(w, func(gtx C) D {
-			return layout.Center.Layout(gtx, func(gtx C) D { return textButton(gtx, th, &p.cancel, "Cancel") })
-		})
+		w = append(w, a.cancelPairButton())
 	}
 	return w
 }
 
 func (a *App) codeStep() []layout.Widget {
 	p, th := &a.pair, a.th
-	w := a.pairHead("Pair with your computer", "The address is pitwall's ", "[remote] url", "; a code is good for 10 minutes.")
+	w := a.pairHead(a.pairTitle(), "The address is pitwall's ", "[remote] url", "; a code is good for 10 minutes.")
+	addrBad := p.note != "" && (strings.TrimSpace(p.addr.Text()) == "" || strings.Contains(strings.ToLower(p.note), "address"))
+	codeBad := p.note != "" && !addrBad
 	w = append(w,
 		fieldLabel(th, "Address"),
 		func(gtx C) D {
-			return pairField(gtx, th, &p.addr, &p.addrBox, "https://box.example.com", th.MonoFont, false, nil)
+			return pairField(gtx, th, &p.addr, &p.addrBox, "https://box.example.com", th.MonoFont, th.Surface, addrBad, nil)
 		},
-		gap(14),
+		gap(theme.SpaceM),
 		fieldLabel(th, "Code"),
 		func(gtx C) D {
-			return pairField(gtx, th, &p.code, &p.codeBox, "ABCD2345…", th.MonoFont, p.note != "", nil)
+			return pairField(gtx, th, &p.code, &p.codeBox, "ABCD2345…", th.MonoFont, th.Surface, codeBad, nil)
 		},
 	)
 	w = append(w, a.pairNote()...)
-	return append(w, gap(14), a.pairButton("Pair"), gap(6), a.swapButton("Paste a link instead"))
+	w = append(w, gap(theme.SpaceM), a.pairButton("Pair"), gap(theme.SpaceS), a.swapButton("Paste a link instead"))
+	if a.adding {
+		w = append(w, a.cancelPairButton())
+	}
+	return w
 }
 
 func (a *App) certStep() []layout.Widget {
@@ -246,9 +258,16 @@ func (a *App) certStep() []layout.Widget {
 		},
 	)
 	w = append(w, a.pairNote()...)
-	return append(w, gap(14), a.pairButton("They match, pair"), gap(6), func(gtx C) D {
-		return layout.Center.Layout(gtx, func(gtx C) D { return textButton(gtx, th, &p.back, "Cancel") })
+	return append(w, gap(theme.SpaceM), a.pairButton("They match, pair"), gap(theme.SpaceS), func(gtx C) D {
+		return layout.Center.Layout(gtx, func(gtx C) D { return textButtonWhen(gtx, th, &p.back, "Cancel", !p.busy) })
 	})
+}
+
+func (a *App) cancelPairButton() layout.Widget {
+	p, th := &a.pair, a.th
+	return func(gtx C) D {
+		return layout.Center.Layout(gtx, func(gtx C) D { return textButtonWhen(gtx, th, &p.cancel, "Cancel", !p.busy) })
+	}
 }
 
 // fingerprintLines breaks a SHA-256 into four lines of eight bytes, so
@@ -264,7 +283,7 @@ func fingerprintLines(fp string) string {
 
 func fieldLabel(th *theme.Theme, s string) layout.Widget {
 	return func(gtx C) D {
-		return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx C) D { return small(gtx, th, th.Muted, s) })
+		return layout.Inset{Bottom: theme.SpaceXS}.Layout(gtx, func(gtx C) D { return small(gtx, th, th.Muted, s) })
 	}
 }
 
@@ -273,7 +292,7 @@ func (a *App) pairNote() []layout.Widget {
 	if p.note == "" {
 		return nil
 	}
-	return []layout.Widget{gap(6), func(gtx C) D { return small(gtx, th, th.Readable(th.Red, th.Bg), p.note) }}
+	return []layout.Widget{gap(theme.SpaceS), func(gtx C) D { return small(gtx, th, th.Readable(th.Red, th.Bg), p.note) }}
 }
 
 func (a *App) pairButton(s string) layout.Widget {
@@ -288,14 +307,14 @@ func (a *App) pairButton(s string) layout.Widget {
 
 func (a *App) swapButton(s string) layout.Widget {
 	return func(gtx C) D {
-		return layout.Center.Layout(gtx, func(gtx C) D { return textButton(gtx, a.th, &a.pair.swap, s) })
+		return layout.Center.Layout(gtx, func(gtx C) D { return textButtonWhen(gtx, a.th, &a.pair.swap, s, !a.pair.busy) })
 	}
 }
 
 // pairField is a ringed single-line field with hint while it is empty:
 // primary while focused, red with bad, and with paste, a clipboard button
 // at its end. A tap anywhere in it brings up the soft keyboard.
-func pairField(gtx C, th *theme.Theme, ed *widget.Editor, fs *widget.Clickable, hint string, f font.Font, bad bool, paste *widget.Clickable) D {
+func pairField(gtx C, th *theme.Theme, ed *widget.Editor, fs *widget.Clickable, hint string, f font.Font, fill color.NRGBA, bad bool, paste *widget.Clickable) D {
 	ring := th.BorderStrong
 	switch {
 	case bad:
@@ -303,16 +322,16 @@ func pairField(gtx C, th *theme.Theme, ed *widget.Editor, fs *widget.Clickable, 
 	case gtx.Focused(ed):
 		ring = theme.Mix(th.Bg, th.Primary, 0.7)
 	}
-	if fs.Clicked(gtx) {
+	if !ed.ReadOnly && fs.Clicked(gtx) {
 		gtx.Execute(key.FocusCmd{Tag: ed})
 		gtx.Execute(key.SoftKeyboardCmd{Show: true})
 	}
 	h := gtx.Dp(touch + 4)
-	return fs.Layout(gtx, func(gtx C) D {
+	draw := func(gtx C) D {
 		size := image.Pt(gtx.Constraints.Max.X, h)
 		rr := gtx.Dp(theme.RadiusControl)
 		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(image.Rectangle{Max: size}, rr).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(image.Rectangle{Max: size}.Inset(1), rr-1).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: size}.Inset(1), rr-1).Op(gtx.Ops))
 		gtx.Constraints = layout.Exact(size)
 		return layout.Inset{Left: 10, Right: 2}.Layout(gtx, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -321,6 +340,10 @@ func pairField(gtx C, th *theme.Theme, ed *widget.Editor, fs *widget.Clickable, 
 					return layout.W.Layout(gtx, func(gtx C) D {
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
 						size := th.Sp(theme.Body)
+						fg := th.Fg
+						if ed.ReadOnly {
+							fg = th.Muted
+						}
 						return layout.Stack{}.Layout(gtx,
 							layout.Stacked(func(gtx C) D {
 								if ed.Len() > 0 {
@@ -330,7 +353,7 @@ func pairField(gtx C, th *theme.Theme, ed *widget.Editor, fs *widget.Clickable, 
 							}),
 							layout.Stacked(func(gtx C) D {
 								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return ed.Layout(gtx, th.Shaper, f, size, colorOp(gtx, th.Fg), colorOp(gtx, theme.Mix(th.Bg, th.Primary, 0.35)))
+								return ed.Layout(gtx, th.Shaper, f, size, colorOp(gtx, fg), colorOp(gtx, theme.Mix(fill, th.Primary, 0.35)))
 							}),
 						)
 					})
@@ -340,11 +363,24 @@ func pairField(gtx C, th *theme.Theme, ed *widget.Editor, fs *widget.Clickable, 
 						return D{Size: image.Pt(gtx.Dp(8), 0)}
 					}
 					gtx.Constraints.Min.Y = 0
+					if ed.ReadOnly {
+						defer paint.PushOpacity(gtx.Ops, 0.45).Pop()
+						side := gtx.Dp(touch)
+						is := gtx.Dp(16)
+						o := op.Offset(image.Pt((side-is)/2, (side-is)/2)).Push(gtx.Ops)
+						sidebar.Icon(gtx, "clipboard", is, th.Muted)
+						o.Pop()
+						return D{Size: image.Pt(side, side)}
+					}
 					return iconButton(gtx, th, paste, icon("clipboard"))
 				}),
 			)
 		})
-	})
+	}
+	if ed.ReadOnly {
+		return draw(gtx)
+	}
+	return fs.Layout(gtx, draw)
 }
 
 func gap(dp unit.Dp) layout.Widget {

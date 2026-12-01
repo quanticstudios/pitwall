@@ -29,7 +29,9 @@ func Switch(gtx layout.Context, th *theme.Theme, c *widget.Clickable, on bool) l
 		if on {
 			track, ring, x = th.Primary, th.Primary, sz.X-in-knob
 		}
-		if c.Hovered() {
+		if c.Pressed() {
+			track = theme.Mix(track, th.Fg, 0.16)
+		} else if c.Hovered() {
 			track = theme.Mix(track, th.Fg, 0.08)
 		}
 		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(image.Rectangle{Max: sz}, sz.Y/2).Op(gtx.Ops))

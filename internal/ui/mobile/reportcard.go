@@ -131,7 +131,7 @@ func (c *chatView) reportCard(gtx C, th *theme.Theme, ce chatEnv, r model.Report
 				layout.Rigid(func(gtx C) D {
 					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
 						layout.Rigid(func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, font.SemiBold), 14.5, col, 1, r.Status.Label())
+							return label(gtx, th, weight(th.UIFont, font.SemiBold), 14.5, th.Readable(col, th.Surface), 1, r.Status.Label())
 						}),
 						layout.Rigid(layout.Spacer{Width: 8}.Layout),
 						layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 14.5, th.Muted, 2, r.Line) }),

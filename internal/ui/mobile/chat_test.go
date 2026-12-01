@@ -578,7 +578,7 @@ func TestGluePunct(t *testing.T) {
 func TestQueueLineExplainsDesktopDraft(t *testing.T) {
 	tab := remote.Tab{Queued: 1, Hold: "you are typing in this tab on the desktop"}
 	bold, rest, bad := queueLine(tab, nil, "")
-	if bold != "waiting:" || rest != tab.Hold || bad {
+	if bold != "Waiting:" || rest != tab.Hold || bad {
 		t.Fatalf("queue: %q %q %v", bold, rest, bad)
 	}
 	tab.Queued = 0
@@ -615,7 +615,7 @@ func TestApprovalPreflightBlocksAllowBeforeRequest(t *testing.T) {
 	var ops op.Ops
 	gtx := C{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(412, 800)}}
 	calls, desktop := 0, 0
-	env := chatEnv{Tab: remote.Tab{Item: remote.Item{Pane: "p", Agent: "claude", State: "pending-approval", Answer: true, Detail: "Bash\necho first\necho second"}, AllowBlocked: "Cannot confirm this command."},
+	env := chatEnv{Online: true, Tab: remote.Tab{Item: remote.Item{Pane: "p", Agent: "claude", State: "pending-approval", Answer: true, Detail: "Bash\necho first\necho second"}, AllowBlocked: "Cannot confirm this command."},
 		Do:          func(call func(context.Context, chatAPI) error, done func(error)) { calls++ },
 		OpenDesktop: func(done func(error)) { desktop++; done(nil) },
 	}

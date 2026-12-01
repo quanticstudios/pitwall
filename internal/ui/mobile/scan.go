@@ -142,6 +142,17 @@ func (a *App) viewfinder(gtx C) D {
 			p.img.Add(gtx.Ops)
 			paint.PaintOp{}.Add(gtx.Ops)
 			st.Pop()
+		} else {
+			g := gtx
+			g.Constraints = layout.Exact(size)
+			layout.Center.Layout(g, func(gtx C) D {
+				gtx.Constraints.Min = image.Point{}
+				return midFlex(gtx,
+					layout.Rigid(func(gtx C) D { return spinner(gtx, 12, th.Muted) }),
+					layout.Rigid(layout.Spacer{Width: theme.SpaceS}.Layout),
+					layout.Rigid(func(gtx C) D { return small(gtx, th, th.Muted, "Starting camera…") }),
+				)
+			})
 		}
 		return D{Size: size}
 	})

@@ -174,6 +174,9 @@ func (c *chatView) screenLayout(gtx C, th *theme.Theme, env chatEnv) {
 		s.open = false
 		return
 	}
+	if c.retry.Clicked(gtx) && env.Retry != nil {
+		env.Retry()
+	}
 	for i := range screenKeys {
 		if s.keys[i].Clicked(gtx) && env.Online && env.CanKey {
 			c.pressKey(env, screenKeys[i].name)
@@ -189,7 +192,7 @@ func (c *chatView) screenLayout(gtx C, th *theme.Theme, env chatEnv) {
 			}
 			return offlineLine(gtx, th, env.Offline, &c.retry, env.Retry != nil)
 		}),
-		layout.Flexed(1, func(gtx C) D { return s.body(gtx, th) }),
+		layout.Flexed(1, func(gtx C) D { return s.body(gtx, th, env.Online) }),
 		layout.Rigid(func(gtx C) D {
 			msg := s.keyErr
 			if msg == "" {
@@ -238,20 +241,36 @@ func (s *screenView) header(gtx C, th *theme.Theme, env chatEnv) D {
 			}),
 		)
 	})
-	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
+	paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
 	return d
 }
 
 // body is the screen's text in a dark box, scrolling both ways.
-func (s *screenView) body(gtx C, th *theme.Theme) D {
+func (s *screenView) body(gtx C, th *theme.Theme, online bool) D {
 	return layout.Inset{Left: 10, Right: 10, Top: 10, Bottom: 10}.Layout(gtx, func(gtx C) D {
 		size := gtx.Constraints.Max
-		rr := clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(12))
-		paint.FillShape(gtx.Ops, th.Surface, rr.Op(gtx.Ops))
-		defer rr.Push(gtx.Ops).Pop()
+		rad := gtx.Dp(theme.RadiusCard)
+		paint.FillShape(gtx.Ops, th.BorderSubtle, clip.UniformRRect(image.Rectangle{Max: size}, rad).Op(gtx.Ops))
+		inner := clip.UniformRRect(image.Rectangle{Max: size}.Inset(1), max(0, rad-1))
+		paint.FillShape(gtx.Ops, th.Surface, inner.Op(gtx.Ops))
+		defer inner.Push(gtx.Ops).Pop()
 		layout.UniformInset(12).Layout(gtx, func(gtx C) D {
 			if !s.read {
-				return label(gtx, th, th.UIFont, 15, th.Muted, 0, "Reading the screen")
+				return layout.Center.Layout(gtx, func(gtx C) D {
+					gtx.Constraints.Min = image.Point{}
+					if s.reading {
+						return midFlex(gtx,
+							layout.Rigid(func(gtx C) D { return spinner(gtx, 16, th.Readable(th.Blue, th.Surface)) }),
+							layout.Rigid(layout.Spacer{Width: 10}.Layout),
+							layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 1, "Reading the screen…") }),
+						)
+					}
+					msg := "Waiting for the screen…"
+					if !online {
+						msg = "Screen unavailable while offline."
+					}
+					return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg)
+				})
 			}
 			sp := screenSize(s.text, float32(gtx.Constraints.Max.X)/gtx.Metric.PxPerDp)
 			return s.vlist.Layout(gtx, 1, func(gtx C, _ int) D {
@@ -271,14 +290,15 @@ func (s *screenView) keyBar(gtx C, th *theme.Theme, on bool) D {
 	}
 	return layout.Inset{Left: 10, Right: 10, Bottom: 10}.Layout(gtx, func(gtx C) D {
 		rows := make([]layout.FlexChild, 0, len(screenRows))
-		for _, r := range screenRows {
-			rows = append(rows, layout.Rigid(func(gtx C) D { return s.keyRow(gtx, th, r[0], r[1]) }))
+		for ri, r := range screenRows {
+			last := ri == len(screenRows)-1
+			rows = append(rows, layout.Rigid(func(gtx C) D { return s.keyRow(gtx, th, r[0], r[1], on, last) }))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	})
 }
 
-func (s *screenView) keyRow(gtx C, th *theme.Theme, from, to int) D {
+func (s *screenView) keyRow(gtx C, th *theme.Theme, from, to int, on, last bool) D {
 	n, gap, h := to-from, gtx.Dp(6), gtx.Dp(44)
 	w := (gtx.Constraints.Max.X - gap*(n-1)) / n
 	for i := from; i < to; i++ {
@@ -286,20 +306,34 @@ func (s *screenView) keyRow(gtx C, th *theme.Theme, from, to int) D {
 		cg := gtx
 		cg.Constraints = layout.Exact(image.Pt(w, h))
 		k, b := screenKeys[i], &s.keys[i]
-		b.Layout(cg, func(gtx C) D {
+		draw := func(gtx C) D {
 			fill := th.SurfaceSecondary
-			if b.Pressed() {
+			if on && b.Pressed() {
 				fill = th.Pressed
 			}
-			paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(10)).Op(gtx.Ops))
-			return layout.Center.Layout(gtx, func(gtx C) D {
-				if k.icon != "" {
-					return glyph(gtx, k.icon, 20, th.Fg)
-				}
-				return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, th.Fg, 1, k.label)
+			paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(theme.RadiusPopover)).Op(gtx.Ops))
+			return layout.Inset{Left: 4, Right: 4}.Layout(gtx, func(gtx C) D {
+				return layout.Center.Layout(gtx, func(gtx C) D {
+					if k.icon != "" {
+						return glyph(gtx, k.icon, 20, th.Fg)
+					}
+					sz := unit.Sp(15)
+					if len(k.label) > 1 {
+						sz = 13
+					}
+					return label(gtx, th, weight(th.UIFont, font.SemiBold), sz, th.Fg, 1, k.label)
+				})
 			})
-		})
+		}
+		if on {
+			b.Layout(cg, draw)
+		} else {
+			draw(cg)
+		}
 		o.Pop()
+	}
+	if last {
+		return D{Size: image.Pt(gtx.Constraints.Max.X, h)}
 	}
 	return D{Size: image.Pt(gtx.Constraints.Max.X, h+gap)}
 }

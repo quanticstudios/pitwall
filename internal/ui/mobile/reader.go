@@ -113,7 +113,8 @@ func readerHeader(gtx C, th *theme.Theme, back *widget.Clickable, p string) D {
 								return D{}
 							}
 							return layout.Inset{Top: 3}.Layout(gtx, func(gtx C) D {
-								return label(gtx, th, th.UIFont, 14, th.Muted, 1, dir)
+								n := int(float32(gtx.Constraints.Max.X) / (float32(gtx.Sp(14)) * 0.55))
+								return label(gtx, th, th.UIFont, 14, th.Muted, 1, shortDir(dir, "", n))
 							})
 						}),
 					)
@@ -121,7 +122,7 @@ func readerHeader(gtx C, th *theme.Theme, back *widget.Clickable, p string) D {
 			}),
 		)
 	})
-	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
+	paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
 	return d
 }
 

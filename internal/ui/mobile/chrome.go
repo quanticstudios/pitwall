@@ -54,7 +54,7 @@ func (c *chatView) titleBar(gtx C, th *theme.Theme, env chatEnv) D {
 	clear.A = 0
 	h := gtx.Dp(c.topClear(env)) + gtx.Dp(8)
 	cl := clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Push(gtx.Ops)
-	paint.LinearGradientOp{Stop1: layout.FPt(image.Pt(0, h-gtx.Dp(24))), Stop2: layout.FPt(image.Pt(0, h)), Color1: th.Bg, Color2: clear}.Add(gtx.Ops)
+	paint.LinearGradientOp{Stop1: layout.FPt(image.Pt(0, h-gtx.Dp(16))), Stop2: layout.FPt(image.Pt(0, h)), Color1: th.Bg, Color2: clear}.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
 	cl.Pop()
 	d := layout.Inset{Left: 10, Right: 10, Top: 8}.Layout(gtx, func(gtx C) D {
@@ -116,13 +116,13 @@ func (c *chatView) titlePill(gtx C, th *theme.Theme, env chatEnv) D {
 		h := gtx.Dp(48)
 		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, h)
 		m := op.Record(gtx.Ops)
-		d := layout.Inset{Left: 16, Right: 14}.Layout(gtx, func(gtx C) D {
+		d := layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
 			return midFlex(gtx,
 				layout.Rigid(func(gtx C) D {
 					if word == "" {
 						return D{}
 					}
-					return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D { return circle(gtx, col, 8) })
+					return layout.Inset{Right: 8}.Layout(gtx, func(gtx C) D { return circle(gtx, col, 8) })
 				}),
 				layout.Flexed(1, func(gtx C) D {
 					return label(gtx, th, weight(th.UIFont, font.SemiBold), 15.5, th.Fg, 1, name)
@@ -131,13 +131,13 @@ func (c *chatView) titlePill(gtx C, th *theme.Theme, env chatEnv) D {
 					if env.Host == "" {
 						return D{}
 					}
-					return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return hostTag(gtx, th, env) })
+					return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D { return hostTag(gtx, th, env) })
 				}),
 				layout.Rigid(func(gtx C) D {
 					if word == "" {
 						return D{}
 					}
-					return layout.Inset{Left: 10}.Layout(gtx, func(gtx C) D {
+					return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
 						return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, th.Readable(col, th.SurfaceElevated), 1, word)
 					})
 				}),
@@ -145,7 +145,7 @@ func (c *chatView) titlePill(gtx C, th *theme.Theme, env chatEnv) D {
 					if !menu {
 						return D{}
 					}
-					return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D { return glyph(gtx, icDown, 15, th.Muted) })
+					return layout.Inset{Left: 4}.Layout(gtx, func(gtx C) D { return glyph(gtx, icDown, 15, th.Muted) })
 				}),
 			)
 		})
@@ -184,15 +184,18 @@ func (c *chatView) statusLine(env chatEnv) (text string, working bool) {
 }
 
 // statusRow draws statusLine's text with a spinner, or a clock while the
-// queue waits, over a line.
-func statusRow(gtx C, th *theme.Theme, text string, working bool) D {
+// queue waits, over a line. While offline, the spinner pauses.
+func statusRow(gtx C, th *theme.Theme, text string, working, online bool) D {
 	return withRule(gtx, th, func(gtx C) D {
 		return layout.Inset{Left: 16, Right: 12}.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min.Y = gtx.Dp(36)
 			return midFlex(gtx,
 				layout.Rigid(func(gtx C) D {
-					if working {
+					if working && online {
 						return spinner(gtx, 14, th.Readable(th.Blue, th.Surface))
+					}
+					if working {
+						return glyph(gtx, icLoader, 14, th.Muted)
 					}
 					return glyph(gtx, icClock, 14, th.Muted)
 				}),

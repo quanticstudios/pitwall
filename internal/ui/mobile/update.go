@@ -23,6 +23,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 	"github.com/quanticstudios/pitwall/internal/update"
@@ -158,21 +159,21 @@ func fetchPhoneRelease(ctx context.Context, c *http.Client, endpoint, etag strin
 }
 
 type phoneUpdates struct {
-	settings                        phoneSettings
-	release                         phoneRelease
-	etag                            string
-	next                            time.Time
-	cancel                          context.CancelFunc
-	request                         int
-	install, dismiss, toggle, check widget.Clickable
-	checked                         bool
-	checkError                      string
-	cache, installNote              string
-	installing                      bool
-	progress                        atomic.Int64
-	downloadSize                    int64
-	sweptCache                      string
-	downloadCancel                  context.CancelFunc
+	settings                                   phoneSettings
+	release                                    phoneRelease
+	etag                                       string
+	next                                       time.Time
+	cancel                                     context.CancelFunc
+	request                                    int
+	install, dismiss, toggle, toggleRow, check widget.Clickable
+	checked                                    bool
+	checkError                                 string
+	cache, installNote                         string
+	installing                                 bool
+	progress                                   atomic.Int64
+	downloadSize                               int64
+	sweptCache                                 string
+	downloadCancel                             context.CancelFunc
 }
 
 type installState struct {
@@ -288,7 +289,7 @@ func (a *App) startUpdateCheck(now time.Time, manual bool) {
 					u.installNote = ""
 				}
 			} else if err != nil {
-				u.checkError = "Could not check for updates: " + err.Error()
+				u.checkError = "Could not check for updates: " + phone.Why(err)
 				if errors.Is(err, errUpdateRateLimit) {
 					u.checkError = err.Error()
 				}
@@ -325,7 +326,7 @@ func (a *App) startInstall() {
 		a.postUpdate(func() {
 			u.downloadCancel = nil
 			if err != nil {
-				u.installing, u.installNote = false, "Update failed: "+err.Error()
+				u.installing, u.installNote = false, "Update failed: "+phone.Why(err)
 			}
 		})
 	}()
@@ -361,9 +362,23 @@ func (a *App) updateLine(gtx C) D {
 		a.startInstall()
 	}
 	note := u.lineText()
-	return layout.Inset{Left: pad, Right: 2}.Layout(gtx, func(gtx C) D {
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, th.Sp(theme.Small), th.Fg, 1, note) }),
+	isErr := u.installNote != "" && !u.installing && u.installNote != "Update installed."
+	bg := th.Surface
+	noteCol := th.Fg
+	if isErr {
+		bg = theme.Mix(th.Bg, th.Red, 0.12)
+		noteCol = th.Readable(th.Red, bg)
+	}
+	d := box(gtx, bg, theme.Transparent, 0, layout.Inset{Left: pad, Right: 2}, func(gtx C) D {
+		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(touch))
+		return midFlex(gtx,
+			layout.Rigid(func(gtx C) D {
+				if !u.installing {
+					return D{}
+				}
+				return layout.Inset{Right: 8}.Layout(gtx, func(gtx C) D { return spinner(gtx, 12, th.Readable(th.Blue, bg)) })
+			}),
+			layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, th.Sp(theme.Small), noteCol, 1, note) }),
 			layout.Rigid(func(gtx C) D {
 				if !u.canInstall() {
 					return D{}
@@ -383,6 +398,10 @@ func (a *App) updateLine(gtx C) D {
 			}),
 		)
 	})
+	if u.downloadCancel == nil {
+		paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
+	}
+	return d
 }
 
 func (a *App) updateSettings(gtx C) D {
@@ -394,14 +413,28 @@ func (a *App) updateSettings(gtx C) D {
 		a.startInstall()
 	}
 	note := u.checkText()
+	busy := u.cancel != nil || u.installing
+	noteCol := th.Muted
+	switch {
+	case u.checkError != "" || (u.installNote != "" && !u.installing && u.installNote != "Update installed."):
+		noteCol = th.Readable(th.Red, th.Sidebar)
+	case u.release.available(Version) || u.installing:
+		noteCol = th.Fg
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D {
-			return kit.WideButton(gtx, th, &u.check, kit.Secondary.When(u.cancel == nil && !u.installing), kit.Large, "Check for updates")
+			return kit.WideButton(gtx, th, &u.check, kit.Secondary.When(!busy), kit.Large, "Check for updates")
 		}),
-		layout.Rigid(gap(8)),
+		layout.Rigid(gap(theme.SpaceS)),
 		layout.Rigid(func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D { return small(gtx, th, th.Fg, note) }),
+				layout.Rigid(func(gtx C) D {
+					if !busy {
+						return D{}
+					}
+					return layout.Inset{Right: 8}.Layout(gtx, func(gtx C) D { return spinner(gtx, 12, th.Readable(th.Blue, th.Sidebar)) })
+				}),
+				layout.Flexed(1, func(gtx C) D { return small(gtx, th, noteCol, note) }),
 				layout.Rigid(func(gtx C) D {
 					if !u.canInstall() {
 						return D{}
@@ -410,7 +443,12 @@ func (a *App) updateSettings(gtx C) D {
 				}),
 			)
 		}),
-		layout.Rigid(a.updateProgress),
+		layout.Rigid(func(gtx C) D {
+			if u.downloadCancel == nil {
+				return D{}
+			}
+			return layout.Inset{Top: 6}.Layout(gtx, a.updateProgress)
+		}),
 	)
 }
 
@@ -422,7 +460,10 @@ func (a *App) updateProgress(gtx C) D {
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(4))
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	semantic.LabelOp("Update download").Add(gtx.Ops)
-	progress := float32(u.progress.Load()) / float32(u.downloadSize)
+	var progress float32
+	if u.downloadSize > 0 {
+		progress = min(max(float32(u.progress.Load())/float32(u.downloadSize), 0), 1)
+	}
 	semantic.DescriptionOp(fmt.Sprintf("%d percent", int(progress*100))).Add(gtx.Ops)
 	paint.FillShape(gtx.Ops, a.th.Border, clip.Rect{Max: size}.Op())
 	paint.FillShape(gtx.Ops, a.th.Primary, clip.Rect{Max: image.Pt(int(float32(size.X)*progress), size.Y)}.Op())
@@ -431,7 +472,7 @@ func (a *App) updateProgress(gtx C) D {
 
 func (a *App) updateToggle(gtx C) D {
 	u, th := &a.updates, a.th
-	if u.toggle.Clicked(gtx) {
+	if u.toggle.Clicked(gtx) || u.toggleRow.Clicked(gtx) {
 		s := u.settings
 		s.CheckUpdates = !s.CheckUpdates
 		if a.saveUpdates(s) {
@@ -445,7 +486,12 @@ func (a *App) updateToggle(gtx C) D {
 		}
 	}
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx C) D { return body(gtx, th, th.Fg, "Check daily") }),
+		layout.Flexed(1, func(gtx C) D {
+			return u.toggleRow.Layout(gtx, func(gtx C) D {
+				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(touch))
+				return midFlex(gtx, layout.Flexed(1, func(gtx C) D { return body(gtx, th, th.Fg, "Check daily") }))
+			})
+		}),
 		layout.Rigid(func(gtx C) D {
 			gtx.Constraints.Min.Y = gtx.Dp(touch)
 			return kit.Switch(gtx, th, &u.toggle, u.settings.CheckUpdates)
