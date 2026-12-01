@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.3.23
 
 - Crew tab polish: open worker peeks now show an agent pane's latest assistant text and running tool call from its pane chat (falling back to live screen reply, thought, and running command before assistant text lands, subscribing only while a drawer is open, and keeping raw non-blank screen tails only for plain shells) with two-line wrapping before an ellipsis, center legend swatches on their labels' x-height with even spacing, apply the two-hour window to unclosed turns and stale running subagents, keep old idle workers from stretching the time axis, and avoid rebuilding Crew items repeatedly each frame.
 - A message or reply in the chat now shows HTML as typed, such as a pasted `<script>` tag, instead of hiding the tag and showing only the text around it. Images, `<br>` and `<details>` folds still render, and the file reader still hides tags as GitHub does.
