@@ -1629,6 +1629,22 @@ func ring(gtx layout.Context, size int, frac float32, track, col color.NRGBA) la
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }
 
+// spinPeriod is how long the working spinner takes for one turn.
+const spinPeriod = 800 * time.Millisecond
+
+// spinRing is ring's lit quarter turning once every spinPeriod, held still
+// under reduce_motion.
+func spinRing(gtx layout.Context, size int, track, col color.NRGBA) layout.Dimensions {
+	if anim.Reduced() || gtx.Now.IsZero() {
+		return ring(gtx, size, 0.25, track, col)
+	}
+	turn := float32(gtx.Now.UnixNano()%int64(spinPeriod)) / float32(spinPeriod)
+	ctr := f32.Pt(float32(size)/2, float32(size)/2)
+	defer op.Affine(f32.Affine2D{}.Rotate(ctr, turn*2*math.Pi)).Push(gtx.Ops).Pop()
+	gtx.Execute(op.InvalidateCmd{})
+	return ring(gtx, size, 0.25, track, col)
+}
+
 // send is the 28dp main button for b: the arrow, dim while the box is
 // empty; the square Stop; or Queue.
 func (c *Composer) send(gtx layout.Context, th *theme.Theme, b Button) layout.Dimensions {

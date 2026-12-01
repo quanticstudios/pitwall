@@ -769,7 +769,7 @@ func (c *Composer) statusRow(gtx layout.Context, th *theme.Theme, env Env) layou
 	switch {
 	case spinner:
 		ws = append(ws, func(gtx layout.Context) layout.Dimensions {
-			return ring(gtx, gtx.Dp(12), 0.25, th.Border, th.Readable(th.Primary, th.Surface))
+			return spinRing(gtx, gtx.Dp(12), th.Border, th.Readable(th.Primary, th.Surface))
 		})
 	case ic != "":
 		ws = append(ws, func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, ic, gtx.Dp(12), col) })

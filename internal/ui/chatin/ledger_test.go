@@ -15,6 +15,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -68,8 +69,11 @@ func TestLedgerStatus(t *testing.T) {
 		}
 	}
 
-	// Fallback elapsed timer schedules a 1 Hz wakeup on the next whole second,
-	// while a LiveStatus row schedules no extra timer.
+	// Under reduce_motion the spinner holds still, so the fallback elapsed
+	// timer schedules a 1 Hz wakeup on the next whole second. With motion on,
+	// the spinner asks for the next frame.
+	anim.SetReduced(true)
+	defer anim.SetReduced(false)
 	th := theme.Dark()
 	var c Composer
 	var r input.Router
@@ -87,6 +91,13 @@ func TestLedgerStatus(t *testing.T) {
 	}
 	if d := wake.Sub(now); d != 700*time.Millisecond {
 		t.Fatalf("fallback wakeup in %v, want 700ms (next second boundary)", d)
+	}
+	anim.SetReduced(false)
+	ops.Reset()
+	c.Layout(gtx, th, Env{Chat: "c1", Snap: snap, Width: 760, Ledger: true})
+	r.Frame(&ops)
+	if wake, ok := r.WakeupTime(); !ok || wake.After(now) {
+		t.Fatalf("spinner wakeup = (%v, %v), want the next frame so it turns", wake, ok)
 	}
 }
 
