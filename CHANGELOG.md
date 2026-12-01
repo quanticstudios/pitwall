@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.3.22
 
 - Crew lanes no longer show an idle worker as working with a spinner. A worker tab with no agent activity, or an agent between turns without a pull request, now draws a muted "idle" lane, matching the sidebar.
 
