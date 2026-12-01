@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- A finished Claude subagent, such as a review, leaves the Crew tab 5 minutes after it ends instead of staying for 2 hours. Subagents of the turn that is still running stay while it runs.
+
 ## v0.3.23
 
 - Crew tab polish: open worker peeks now show an agent pane's latest assistant text and running tool call from its pane chat (falling back to live screen reply, thought, and running command before assistant text lands, subscribing only while a drawer is open, and keeping raw non-blank screen tails only for plain shells) with two-line wrapping before an ellipsis, center legend swatches on their labels' x-height with even spacing, apply the two-hour window to unclosed turns and stale running subagents, keep old idle workers from stretching the time axis, and avoid rebuilding Crew items repeatedly each frame.

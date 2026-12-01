@@ -286,7 +286,7 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 		Feed: &flow.Feed{
 			Turns: []flow.Turn{
 				{Prompt: "old turn", Start: now.Add(-60 * time.Hour), End: now.Add(-38 * time.Hour), Subagents: []int{1, 2, 3}},
-				{Prompt: "recent turn", Start: now.Add(-90 * time.Minute), End: now.Add(-5 * time.Minute), Subagents: []int{4, 5, 6, 7}},
+				{Prompt: "recent turn", Start: now.Add(-90 * time.Minute), Subagents: []int{4, 5, 6, 7}, Calls: []flow.Call{{Time: now.Add(-2 * time.Minute), Tool: "Bash"}}},
 			},
 			Subagents: []flow.Subagent{
 				{ID: "r1", Name: "running", Start: now.Add(-5 * time.Minute)},
@@ -594,7 +594,7 @@ func TestCrewLegendEntries(t *testing.T) {
 			},
 		},
 		Feed: &flow.Feed{
-			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: at(8), End: at(6)}},
+			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: at(8), End: at(3)}},
 		},
 	})
 	want := []model.LaneState{model.LaneWorking, model.LaneCI, model.LanePROpen, model.LaneMerged, model.LaneDone, model.LaneIdle}
@@ -732,21 +732,21 @@ func TestCrewDraftSurvivesNonCrewWorkspace(t *testing.T) {
 }
 
 // TestCrewExpirySchedulesRedraw verifies an idle panel showing a finished
-// subagent from an ended turn schedules an invalidation at the 2h cutoff,
+// subagent from an ended turn schedules an invalidation at the grace cutoff,
 // while a finished subagent kept by an active turn schedules none.
 func TestCrewExpirySchedulesRedraw(t *testing.T) {
 	th := theme.Dark()
 	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
-	endedAt := now.Add(-110 * time.Minute)
-	wantDeadline := endedAt.Add(finishedSubagentWindow)
+	endedAt := now.Add(-2 * time.Minute)
+	wantDeadline := endedAt.Add(finishedSubagentGrace)
 
 	idleFinished := Input{
 		Now:  now,
 		Pane: &model.Pane{ID: "p1", Provider: model.ProviderClaude},
 		Git:  true,
 		Feed: &flow.Feed{
-			Turns:     []flow.Turn{{Prompt: "done", Start: now.Add(-115 * time.Minute), End: endedAt, Subagents: []int{0}}},
-			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: now.Add(-114 * time.Minute), End: endedAt}},
+			Turns:     []flow.Turn{{Prompt: "done", Start: now.Add(-7 * time.Minute), End: endedAt, Subagents: []int{0}}},
+			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: now.Add(-6 * time.Minute), End: endedAt}},
 		},
 	}
 	items := buildCrewItems(&idleFinished)
@@ -769,7 +769,7 @@ func TestCrewExpirySchedulesRedraw(t *testing.T) {
 		Now: now,
 		Feed: &flow.Feed{
 			Turns:     []flow.Turn{{Prompt: "active", Start: now.Add(-115 * time.Minute), Subagents: []int{0}, Calls: []flow.Call{{Time: lastCall, Tool: "Bash"}}}},
-			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: now.Add(-114 * time.Minute), End: endedAt}},
+			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: now.Add(-114 * time.Minute), End: now.Add(-30 * time.Minute)}},
 		},
 	}
 	wantActiveExp := lastCall.Add(finishedSubagentWindow)
@@ -798,5 +798,25 @@ func TestScreenPeekWrapsTwoLines(t *testing.T) {
 	}
 	if hLong != h2 {
 		t.Fatalf("multi-line cap height = %d, want 2-line height %d", hLong, h2)
+	}
+}
+
+// A review subagent that finished in an earlier turn leaves the Crew after
+// finishedSubagentGrace instead of lingering for hours.
+func TestCrewFinishedSubagentGrace(t *testing.T) {
+	now := time.Date(2026, 12, 1, 17, 0, 0, 0, time.UTC)
+	in := func(endedMinsAgo int) Input {
+		end := now.Add(-time.Duration(endedMinsAgo) * time.Minute)
+		return Input{Now: now, Feed: &flow.Feed{
+			Turns:     []flow.Turn{{Prompt: "review", Start: end.Add(-5 * time.Minute), End: end, Subagents: []int{0}}},
+			Subagents: []flow.Subagent{{ID: "rev", Name: "Review PR 628", Start: end.Add(-4 * time.Minute), End: end}},
+		}}
+	}
+	recent, old := in(2), in(10)
+	if n := len(buildCrewItems(&recent)); n != 1 {
+		t.Fatalf("finished 2m ago: %d lanes, want 1", n)
+	}
+	if n := len(buildCrewItems(&old)); n != 0 {
+		t.Fatalf("finished 10m ago: %d lanes, want 0", n)
 	}
 }

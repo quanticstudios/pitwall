@@ -136,6 +136,11 @@ const maxFinishedSubagents = 3
 // stays visible in Crew before dropping out.
 const finishedSubagentWindow = 2 * time.Hour
 
+// finishedSubagentGrace is how long a finished subagent from an ended turn
+// stays as a lane: long enough to see it finish, short enough that old
+// reviews and recons do not pile up.
+const finishedSubagentGrace = 5 * time.Minute
+
 // subagentLastActivity returns the latest timestamp recorded on s (its start,
 // end, or tool calls), or zero when none are set.
 func subagentLastActivity(s *flow.Subagent) time.Time {
@@ -228,8 +233,8 @@ func subagentWindow(feed *flow.Feed, idx int, s *flow.Subagent, now time.Time) (
 		return true, last.Add(finishedSubagentWindow)
 	}
 	var best time.Time
-	if !s.End.IsZero() && now.Sub(s.End) <= finishedSubagentWindow {
-		best = s.End.Add(finishedSubagentWindow)
+	if !s.End.IsZero() && now.Sub(s.End) <= finishedSubagentGrace {
+		best = s.End.Add(finishedSubagentGrace)
 	}
 	if active, turnExp := currentTurnWindow(feed, idx, s, now); active {
 		if turnExp.IsZero() {
