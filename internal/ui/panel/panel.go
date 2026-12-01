@@ -109,6 +109,9 @@ func (p *Panel) Blur() {
 	p.editing = false
 	p.menuOpen = false
 	p.tipKey = ""
+	for _, lu := range p.crew {
+		lu.trackHover = false
+	}
 }
 
 // SetSendFeedback records a delivery note ("delivered", "queued: ...", or an
@@ -217,6 +220,9 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		p.openPanes = p.openPanes[:0]
 		p.openWorkers = p.openWorkers[:0]
 		p.tipKey = ""
+		for _, lu := range p.crew {
+			lu.trackHover = false
+		}
 	}
 
 	size := gtx.Constraints.Max
@@ -252,13 +258,16 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	})
 	off.Pop()
 	header.Add(gtx.Ops)
+	if !d.tipArmed {
+		p.tipKey = ""
+	}
 	if d.tipText != "" && d.tipIdx >= l.Position.First && d.tipIdx < len(heights) {
 		rowY := -l.Position.Offset
 		for i := l.Position.First; i < d.tipIdx; i++ {
 			rowY += heights[i]
 		}
-		anchor := image.Rect(gtx.Dp(14)+gtx.Dp(6), hd.Size.Y+rowY, gtx.Dp(14)+d.tipRowW, hd.Size.Y+rowY+d.tipRowH)
-		d.drawCrewNameTip(gtx, anchor, size)
+		anchor := d.tipRect.Add(image.Pt(gtx.Dp(14), hd.Size.Y+rowY))
+		d.drawCrewTip(gtx, anchor, d.tipSide, size)
 	}
 
 	switch {
@@ -282,10 +291,11 @@ type drawer struct {
 	in        *Input
 	t         float64 // seconds since the panel's first frame, for animations
 	crewItems []crewItem
+	tipArmed  bool
 	tipText   string
 	tipIdx    int
-	tipRowH   int
-	tipRowW   int
+	tipRect   image.Rectangle
+	tipSide   kit.Side
 }
 
 func (d *drawer) ui(size unit.Sp, col color.NRGBA, s string) layout.Widget {

@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	gioevent "gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -65,25 +68,31 @@ type (
 const (
 	finishedSubagentWindow = crew.FinishedSubagentWindow
 	finishedSubagentGrace  = crew.FinishedSubagentGrace
+	crewTrackTipDelay      = 250 * time.Millisecond
 )
 
 // laneUI holds per-lane interactive widgets across frames, keyed by lane key.
 type laneUI struct {
-	btn         widget.Clickable
-	open        bool
-	autoOpened  bool  // opened automatically for needs-you
-	askAt       int64 // Activity.UpdatedAt.UnixNano() of the needs-you state
-	optBtn      []widget.Clickable
-	ed          widget.Editor
-	sendBtn     widget.Clickable
-	openBtn     widget.Clickable
-	killBtn     widget.Clickable
-	killYesBtn  widget.Clickable
-	killNoBtn   widget.Clickable
-	confirmKill bool
-	feedback    string
-	feedbackErr bool
-	feedbackAt  time.Time
+	btn          widget.Clickable
+	trackTag     int
+	trackHover   bool
+	trackX       float32
+	hoverCache   trackHoverCache
+	summaryCache crew.SummaryCache
+	open         bool
+	autoOpened   bool  // opened automatically for needs-you
+	askAt        int64 // Activity.UpdatedAt.UnixNano() of the needs-you state
+	optBtn       []widget.Clickable
+	ed           widget.Editor
+	sendBtn      widget.Clickable
+	openBtn      widget.Clickable
+	killBtn      widget.Clickable
+	killYesBtn   widget.Clickable
+	killNoBtn    widget.Clickable
+	confirmKill  bool
+	feedback     string
+	feedbackErr  bool
+	feedbackAt   time.Time
 }
 
 func crewNextExpiry(items []crewItem, now time.Time) time.Time { return crew.NextExpiry(items, now) }
@@ -312,9 +321,19 @@ func (d *drawer) crew() []layout.Widget {
 		out = append(out, d.needsBanner(needs))
 	}
 	out = append(out, d.crewAxis(ticks))
+	workers, subagents := crew.SplitSections(items)
+	showHeaders := len(workers) > 0 && len(subagents) > 0
 	segsByItem := make([][]laneSeg, len(items))
 	mergedByItem := make([]bool, len(items))
 	for i, it := range items {
+		if showHeaders {
+			switch i {
+			case 0:
+				out = append(out, d.crewSectionHeader("Workers", len(workers), false))
+			case len(workers):
+				out = append(out, d.crewSectionHeader("Subagents", len(subagents), true))
+			}
+		}
 		segs, mergedPos, hasMerged := buildLaneSegments(it.History, it.State, it.Start, axisStart, now)
 		segsByItem[i] = segs
 		mergedByItem[i] = hasMerged
@@ -326,6 +345,27 @@ func (d *drawer) crew() []layout.Widget {
 		out = append(out, d.crewLegend(entries))
 	}
 	return out
+}
+
+// crewSectionHeader draws a quiet section divider matching the sidebar's
+// machine header: muted label on the left, a hairline filling the room, and
+// the section count on the right.
+func (d *drawer) crewSectionHeader(title string, count int, topGap bool) layout.Widget {
+	top := unit.Dp(4)
+	if topGap {
+		top = unit.Dp(10)
+	}
+	return pad(top, 2, 4, 6, func(gtx layout.Context) layout.Dimensions {
+		return rowMid(gtx,
+			part{w: d.text(semibold(d.th.UIFont), d.th.Sp(theme.Small), d.th.Readable(d.th.Muted, d.c.bg), title, 1)},
+			part{gap: gtx.Dp(7), flex: true, w: func(gtx layout.Context) layout.Dimensions {
+				w, m, lw := gtx.Constraints.Max.X, gtx.Dp(2), max(gtx.Dp(1), 1)
+				paint.FillShape(gtx.Ops, theme.Mix(d.c.bg, d.c.fg, 0.09), clip.Rect{Min: image.Pt(m, 0), Max: image.Pt(max(w-m, m), lw)}.Op())
+				return layout.Dimensions{Size: image.Pt(w, lw)}
+			}},
+			part{gap: gtx.Dp(7), w: d.text(d.th.UIFont, d.th.Sp(theme.Caption), d.th.Muted, strconv.Itoa(count), 1)},
+		)
+	})
 }
 
 func (d *drawer) needsBanner(needs []*Worker) layout.Widget {
@@ -456,9 +496,34 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 		w := gtx.Constraints.Max.X
 		h := gtx.Dp(34)
 		lw := crewLabelWidth(gtx)
+		tw := max(0, w-lw-gtx.Dp(2))
+		th := gtx.Dp(12)
+		ty := (h - th) / 2
+		minW := max(1, gtx.Dp(3))
+		tickW := max(1, gtx.Dp(2))
 		spinning := isWorkingLane(it)
 		if spinning {
 			d.p.tick = true
+		}
+		for {
+			ev, ok := gtx.Event(pointer.Filter{
+				Target: &lu.trackTag,
+				Kinds:  pointer.Enter | pointer.Move | pointer.Leave | pointer.Cancel,
+			})
+			if !ok {
+				break
+			}
+			e, ok := ev.(pointer.Event)
+			if !ok {
+				continue
+			}
+			switch e.Kind {
+			case pointer.Leave, pointer.Cancel:
+				lu.trackHover = false
+			case pointer.Enter, pointer.Move:
+				lu.trackHover = true
+				lu.trackX = e.Position.X
+			}
 		}
 		gtx.Constraints = layout.Exact(image.Pt(w, h))
 		dims := clickable(gtx, &lu.btn, func(gtx layout.Context) layout.Dimensions {
@@ -510,14 +575,10 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 				trackBg = theme.Mix(rowBg, d.c.bg, 0.45)
 			}
 			rightBox := func(gtx layout.Context) layout.Dimensions {
-				tw := max(0, gtx.Constraints.Max.X-gtx.Dp(2))
-				th := gtx.Dp(12)
-				ty := (h - th) / 2
 				trad := gtx.Dp(3)
 				trackR := image.Rect(0, ty, tw, ty+th)
 				if tw > 0 {
 					paint.FillShape(gtx.Ops, trackBg, clip.UniformRRect(trackR, trad).Op(gtx.Ops))
-					minW := gtx.Dp(3)
 					for _, seg := range segs {
 						x0 := int(math.Round(float64(seg.Start) * float64(tw)))
 						x1 := int(math.Round(float64(seg.End) * float64(tw)))
@@ -529,7 +590,6 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 						d.drawSegment(gtx, sr, trad, trackBg, seg.State)
 					}
 					if hasMerged {
-						tickW := gtx.Dp(2)
 						tx := max(0, min(tw-tickW, int(math.Round(float64(mergedPos)*float64(tw)))-tickW))
 						tr := image.Rect(tx, ty-gtx.Dp(3), tx+tickW, ty+th+gtx.Dp(3))
 						paint.FillShape(gtx.Ops, d.c.green, clip.UniformRRect(tr, gtx.Dp(1)).Op(gtx.Ops))
@@ -546,9 +606,239 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 				part{flex: true, w: rightBox},
 			)
 		})
+		// Register track hover above clickable with PassOp so clicks and row
+		// hover still reach lu.btn while segments report exact track-local X.
+		if tw > 0 {
+			trackOff := op.Offset(image.Pt(lw, 0)).Push(gtx.Ops)
+			pass := pointer.PassOp{}.Push(gtx.Ops)
+			area := clip.Rect(image.Rect(0, max(0, ty-gtx.Dp(6)), tw, min(h, ty+th+gtx.Dp(6)))).Push(gtx.Ops)
+			gioevent.Op(gtx.Ops, &lu.trackTag)
+			area.Pop()
+			pass.Pop()
+			trackOff.Pop()
+		}
+		if lu.trackHover && !d.p.menuOpen && tw > 0 {
+			minHit := max(6, gtx.Dp(6))
+			px := int(math.Round(float64(lu.trackX)))
+			if hit, tipKey, ok := lu.hoverCache.lookup(it, segs, mergedPos, hasMerged, tw, minW, minHit, tickW, px, d.in.Now); ok {
+				d.armCrewTip(gtx, tipKey, hit.text, crewTrackTipDelay, listIdx, image.Rect(lw+hit.x0, ty, lw+hit.x1, ty+th), kit.Above)
+				return dims
+			}
+		}
 		d.crewNameTip(gtx, it, lu, lw, w, h, listIdx)
 		return dims
 	}
+}
+
+type trackHit struct {
+	key  string
+	text string
+	x0   int
+	x1   int
+}
+
+// trackHoverCache caches the resolved track hover hit per lane keyed on
+// pointer pixel, track geometry, history/segments, and current second so 30fps
+// spinner frames avoid reallocating or reformatting tooltip strings.
+type trackHoverCache struct {
+	valid      bool
+	px, tw     int
+	minW       int
+	minHit     int
+	tickW      int
+	histLen    int
+	lastSt     model.LaneState
+	lastAt     int64
+	segsLen    int
+	firstStart float32
+	lastEnd    float32
+	mergedPos  float32
+	hasMerged  bool
+	sec        int64
+	hit        trackHit
+	tipKey     string
+	ok         bool
+}
+
+func (c *trackHoverCache) lookup(it crewItem, segs []laneSeg, mergedPos float32, hasMerged bool, tw, minW, minHit, tickW, px int, now time.Time) (trackHit, string, bool) {
+	var lastSt model.LaneState
+	var lastAt int64
+	if n := len(it.History); n > 0 {
+		last := it.History[n-1]
+		lastSt, lastAt = last.State, last.At.UnixNano()
+	}
+	var firstStart, lastEnd float32
+	if len(segs) > 0 {
+		firstStart, lastEnd = segs[0].Start, segs[len(segs)-1].End
+	}
+	sec := now.Unix()
+	if c.valid &&
+		c.px == px && c.tw == tw && c.minW == minW && c.minHit == minHit && c.tickW == tickW &&
+		c.histLen == len(it.History) && c.lastSt == lastSt && c.lastAt == lastAt &&
+		c.segsLen == len(segs) && c.firstStart == firstStart && c.lastEnd == lastEnd &&
+		c.mergedPos == mergedPos && c.hasMerged == hasMerged && c.sec == sec {
+		return c.hit, c.tipKey, c.ok
+	}
+	c.valid = true
+	c.px, c.tw, c.minW, c.minHit, c.tickW = px, tw, minW, minHit, tickW
+	c.histLen, c.lastSt, c.lastAt = len(it.History), lastSt, lastAt
+	c.segsLen, c.firstStart, c.lastEnd = len(segs), firstStart, lastEnd
+	c.mergedPos, c.hasMerged, c.sec = mergedPos, hasMerged, sec
+	c.hit, c.ok = hitCrewTrack(segs, mergedPos, mergedEventAt(it.History), hasMerged, tw, minW, minHit, tickW, px, now)
+	if c.ok {
+		c.tipKey = it.Key + ":" + c.hit.key
+	} else {
+		c.tipKey = ""
+	}
+	return c.hit, c.tipKey, c.ok
+}
+
+func mergedEventAt(history []model.WorkerEvent) time.Time {
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].State == model.LaneMerged && !history[i].At.IsZero() {
+			return history[i].At
+		}
+	}
+	return time.Time{}
+}
+
+// hitCrewTrack resolves a track-local pointer X against the merged tick (drawn
+// on top of the preceding bar's edge), narrow segments' widened >= minHit hover
+// boxes (so sandwiched narrow bars stay hoverable across minHit pixels), wide
+// segments, and idle gaps between consecutive segments.
+func hitCrewTrack(segs []laneSeg, mergedPos float32, mergedAt time.Time, hasMerged bool, tw, minW, minHit, tickW, px int, now time.Time) (trackHit, bool) {
+	if tw <= 0 || px < 0 || px >= tw {
+		return trackHit{}, false
+	}
+	loc := now.Location()
+	// Check the visible merged tick first because it draws on top of the
+	// preceding segment's last tickW pixels.
+	if hasMerged && !mergedAt.IsZero() {
+		tx := max(0, min(tw-tickW, int(math.Round(float64(mergedPos)*float64(tw)))-tickW))
+		mid := tx + tickW/2
+		mh0 := mid - minHit/2
+		mh1 := mh0 + minHit
+		if mh0 < 0 {
+			mh0, mh1 = 0, min(tw, minHit)
+		}
+		if mh1 > tw {
+			mh1 = tw
+			mh0 = max(0, tw-minHit)
+		}
+		if px >= mh0 && px < mh1 {
+			return trackHit{
+				key:  "merged",
+				text: crew.FormatMergedTooltip(mergedAt, now, loc),
+				x0:   tx,
+				x1:   tx + tickW,
+			}, true
+		}
+	}
+	type segBox struct {
+		x0, x1 int
+		h0, h1 int
+		narrow bool
+	}
+	var stackBoxes [16]segBox
+	var boxes []segBox
+	if len(segs) <= len(stackBoxes) {
+		boxes = stackBoxes[:len(segs)]
+	} else {
+		boxes = make([]segBox, len(segs))
+	}
+	for i, seg := range segs {
+		x0 := int(math.Round(float64(seg.Start) * float64(tw)))
+		x1 := int(math.Round(float64(seg.End) * float64(tw)))
+		if x1-x0 < minW {
+			x1 = min(tw, x0+minW)
+			x0 = max(0, x1-minW)
+		}
+		h0, h1 := x0, x1
+		narrow := h1-h0 < minHit
+		if narrow {
+			mid := (x0 + x1) / 2
+			h0 = mid - minHit/2
+			h1 = h0 + minHit
+			if h0 < 0 {
+				h0, h1 = 0, min(tw, minHit)
+			}
+			if h1 > tw {
+				h1 = tw
+				h0 = max(0, tw-minHit)
+			}
+		}
+		boxes[i] = segBox{x0: x0, x1: x1, h0: h0, h1: h1, narrow: narrow}
+	}
+	dist := func(b segBox) int {
+		d := 2*px - (b.x0 + b.x1)
+		if d < 0 {
+			return -d
+		}
+		return d
+	}
+	// Check narrow segments' widened >= minHit boxes before wide neighbors so a
+	// narrow bar sandwiched between two wide bars still gets a full 6px target.
+	best := -1
+	for i, b := range boxes {
+		if b.narrow && px >= b.h0 && px < b.h1 && (best < 0 || dist(b) < dist(boxes[best])) {
+			best = i
+		}
+	}
+	if best >= 0 {
+		return trackHit{
+			key:  fmt.Sprintf("seg:%d", best),
+			text: crew.FormatSegmentTooltip(segs[best], loc),
+			x0:   boxes[best].x0,
+			x1:   boxes[best].x1,
+		}, true
+	}
+	// Then check wide segments' drawn bars.
+	for i, b := range boxes {
+		if !b.narrow && px >= b.x0 && px < b.x1 && (best < 0 || dist(b) < dist(boxes[best])) {
+			best = i
+		}
+	}
+	if best >= 0 {
+		return trackHit{
+			key:  fmt.Sprintf("seg:%d", best),
+			text: crew.FormatSegmentTooltip(segs[best], loc),
+			x0:   boxes[best].x0,
+			x1:   boxes[best].x1,
+		}, true
+	}
+	// Gaps between consecutive segments report idle time.
+	for i := 0; i+1 < len(segs); i++ {
+		if boxes[i+1].x0 > boxes[i].x1 && px >= boxes[i].x1 && px < boxes[i+1].x0 {
+			dur := segs[i+1].From.Sub(segs[i].To)
+			if dur > 0 {
+				return trackHit{
+					key:  fmt.Sprintf("gap:%d", i),
+					text: crew.FormatGapTooltip(dur),
+					x0:   boxes[i].x1,
+					x1:   boxes[i+1].x0,
+				}, true
+			}
+		}
+	}
+	return trackHit{}, false
+}
+
+// armCrewTip manages the shared hover delay and chaining for Crew lane
+// tooltips (track segment durations and truncated worker names).
+func (d *drawer) armCrewTip(gtx layout.Context, key, tip string, delay time.Duration, listIdx int, rect image.Rectangle, side kit.Side) {
+	d.tipArmed = true
+	if d.p.tipKey != key {
+		d.p.tipKey, d.p.tipSince = key, gtx.Now
+	}
+	if gtx.Now.Sub(d.p.tipSince) < delay && (d.p.tipShown.IsZero() || gtx.Now.Sub(d.p.tipShown) > tipChain) {
+		gtx.Execute(op.InvalidateCmd{At: d.p.tipSince.Add(delay)})
+		return
+	}
+	d.p.tipShown = gtx.Now
+	d.tipText = tip
+	d.tipIdx = listIdx
+	d.tipRect = rect
+	d.tipSide = side
 }
 
 // crewNameTip arms and records the floating full-name tooltip when hovering a
@@ -556,9 +846,6 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 // after the list settles so kit.Place keeps even wrapped names inside bounds.
 func (d *drawer) crewNameTip(gtx layout.Context, it crewItem, lu *laneUI, lw, w, h, listIdx int) {
 	if !lu.btn.Hovered() || d.p.menuOpen || it.Name == "" {
-		if d.p.tipKey == it.Key {
-			d.p.tipKey = ""
-		}
 		return
 	}
 	nameAvail := max(0, lw-gtx.Dp(6)-gtx.Dp(8)-gtx.Dp(11)-gtx.Dp(6))
@@ -568,26 +855,12 @@ func (d *drawer) crewNameTip(gtx layout.Context, it crewItem, lu *laneUI, lw, w,
 	full := label(mg, d.th, medium(d.th.UIFont), unit.Sp(11.5), d.c.fg, it.Name, 1)
 	mm.Stop()
 	if full.Size.X <= nameAvail {
-		if d.p.tipKey == it.Key {
-			d.p.tipKey = ""
-		}
 		return
 	}
-	if d.p.tipKey != it.Key {
-		d.p.tipKey, d.p.tipSince = it.Key, gtx.Now
-	}
-	if gtx.Now.Sub(d.p.tipSince) < tipDelay && (d.p.tipShown.IsZero() || gtx.Now.Sub(d.p.tipShown) > tipChain) {
-		gtx.Execute(op.InvalidateCmd{At: d.p.tipSince.Add(tipDelay)})
-		return
-	}
-	d.p.tipShown = gtx.Now
-	d.tipText = it.Name
-	d.tipIdx = listIdx
-	d.tipRowH = h
-	d.tipRowW = w
+	d.armCrewTip(gtx, it.Key, it.Name, tipDelay, listIdx, image.Rect(gtx.Dp(6), 0, w, h), kit.AboveStart)
 }
 
-func (d *drawer) drawCrewNameTip(gtx layout.Context, anchor image.Rectangle, bounds image.Point) {
+func (d *drawer) drawCrewTip(gtx layout.Context, anchor image.Rectangle, side kit.Side, bounds image.Point) {
 	pad := image.Pt(gtx.Dp(theme.SpaceS), gtx.Dp(theme.SpaceXS))
 	margin := gtx.Dp(theme.SpaceS)
 	maxTipW := max(0, bounds.X-2*margin-2*pad.X)
@@ -597,8 +870,11 @@ func (d *drawer) drawCrewNameTip(gtx layout.Context, anchor image.Rectangle, bou
 	td := label(tg, d.th, d.th.UIFont, d.th.Sp(theme.Small), d.th.Fg, d.tipText, 0)
 	tcall := tm.Stop()
 	box := td.Size.Add(pad.Mul(2))
-	at := kit.Place(anchor, box, image.Rectangle{Max: bounds}, kit.AboveStart, gtx.Dp(theme.SpaceXS), margin)
+	at := kit.Place(anchor, box, image.Rectangle{Max: bounds}, side, gtx.Dp(theme.SpaceXS), margin)
 	o := op.Offset(at).Push(gtx.Ops)
+	cl := clip.Rect{Max: box}.Push(gtx.Ops)
+	semantic.LabelOp(d.tipText).Add(gtx.Ops)
+	cl.Pop()
 	kit.Surface(gtx, image.Rectangle{Max: box}, gtx.Dp(theme.RadiusControl), kit.Floating, d.th.BorderStrong, d.th.SurfaceElevated)
 	o2 := op.Offset(pad).Push(gtx.Ops)
 	tcall.Add(gtx.Ops)
@@ -721,6 +997,7 @@ func (d *drawer) subagentTag() layout.Widget {
 }
 
 func (d *drawer) crewDrawer(it crewItem, lu *laneUI, now time.Time) layout.Widget {
+	summary := lu.summaryCache.Get(it, now)
 	return pad(0, 0, 4, 0, func(gtx layout.Context) layout.Dimensions {
 		w := gtx.Constraints.Max.X
 		gtx.Constraints.Min.X = w
@@ -731,9 +1008,9 @@ func (d *drawer) crewDrawer(it crewItem, lu *laneUI, now time.Time) layout.Widge
 			case it.Subagent != nil:
 				rows = d.subagentDrawer(it.Subagent, now)
 			case it.State == model.LaneNeedsYou:
-				rows = d.needsYouDrawer(it.Worker, lu, now)
+				rows = d.needsYouDrawer(it.Worker, lu, summary, now)
 			default:
-				rows = d.workerDrawer(it.Worker, lu, now)
+				rows = d.workerDrawer(it.Worker, lu, summary, now)
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 		}, func(sz image.Point) {
@@ -744,7 +1021,7 @@ func (d *drawer) crewDrawer(it crewItem, lu *laneUI, now time.Time) layout.Widge
 	})
 }
 
-func (d *drawer) needsYouDrawer(w *Worker, lu *laneUI, now time.Time) []layout.FlexChild {
+func (d *drawer) needsYouDrawer(w *Worker, lu *laneUI, summary string, now time.Time) []layout.FlexChild {
 	since := ""
 	at := w.Since
 	if w.Activity != nil && !w.Activity.UpdatedAt.IsZero() {
@@ -766,8 +1043,12 @@ func (d *drawer) needsYouDrawer(w *Worker, lu *laneUI, now time.Time) []layout.F
 	for len(lu.optBtn) < len(opts) {
 		lu.optBtn = append(lu.optBtn, widget.Clickable{})
 	}
+	metaBot := unit.Dp(8)
+	if summary != "" {
+		metaBot = unit.Dp(3)
+	}
 	rows := []layout.FlexChild{
-		layout.Rigid(pad(2, 0, 8, 0, func(gtx layout.Context) layout.Dimensions {
+		layout.Rigid(pad(2, 0, metaBot, 0, func(gtx layout.Context) layout.Dimensions {
 			ps := []part{
 				{w: d.ui(11.5, d.th.Readable(d.th.Yellow, d.th.Surface), "needs you")},
 			}
@@ -780,8 +1061,11 @@ func (d *drawer) needsYouDrawer(w *Worker, lu *laneUI, now time.Time) []layout.F
 			}
 			return rowMid(gtx, ps...)
 		})),
-		layout.Rigid(pad(0, 0, 8, 0, d.text(d.th.UIFont, unit.Sp(12.5), d.c.fg, questionText(w), 0))),
 	}
+	if summary != "" {
+		rows = append(rows, layout.Rigid(pad(0, 0, 8, 0, d.text(d.th.UIFont, d.th.Sp(theme.Caption), d.c.quiet, summary, 0))))
+	}
+	rows = append(rows, layout.Rigid(pad(0, 0, 8, 0, d.text(d.th.UIFont, unit.Sp(12.5), d.c.fg, questionText(w), 0))))
 	if len(opts) > 0 {
 		rows = append(rows, layout.Rigid(pad(0, 0, 6, 0, d.answerButtons(opts, lu.optBtn))))
 	}
@@ -847,10 +1131,14 @@ func (d *drawer) answerButtons(opts []crewOption, btns []widget.Clickable) layou
 	}
 }
 
-func (d *drawer) workerDrawer(w *Worker, lu *laneUI, now time.Time) []layout.FlexChild {
+func (d *drawer) workerDrawer(w *Worker, lu *laneUI, summary string, now time.Time) []layout.FlexChild {
 	since := workerSince(w, now)
+	metaBot := unit.Dp(8)
+	if summary != "" {
+		metaBot = unit.Dp(3)
+	}
 	rows := []layout.FlexChild{
-		layout.Rigid(pad(2, 0, 8, 0, func(gtx layout.Context) layout.Dimensions {
+		layout.Rigid(pad(2, 0, metaBot, 0, func(gtx layout.Context) layout.Dimensions {
 			ps := []part{
 				{w: d.workerStatusChip(w, d.th.Surface)},
 				{gap: gtx.Dp(8), w: d.prBadge(w.PR)},
@@ -864,9 +1152,14 @@ func (d *drawer) workerDrawer(w *Worker, lu *laneUI, now time.Time) []layout.Fle
 			}
 			return rowMid(gtx, ps...)
 		})),
+	}
+	if summary != "" {
+		rows = append(rows, layout.Rigid(pad(0, 0, 7, 0, d.text(d.th.UIFont, d.th.Sp(theme.Caption), d.c.quiet, summary, 0))))
+	}
+	rows = append(rows,
 		layout.Rigid(d.screenPeek(w.Screen)),
 		layout.Rigid(pad(6, 0, 0, 0, d.sendRow(&lu.ed, &lu.sendBtn, "Message "+w.Name))),
-	}
+	)
 	if lu.feedback != "" {
 		rows = append(rows, layout.Rigid(d.sendFeedbackLine(lu)))
 	}
