@@ -164,7 +164,7 @@ func demoTurn(state string, at time.Time) []flow.Entry {
 func demoTab() remote.Tab {
 	return remote.Tab{Item: remote.Item{Pane: "p1", At: 1, Tab: "Fix the checkout race", Session: "demo", Agent: "claude",
 		State: "working", Label: "Working", Detail: "Bash " + demoRun},
-		ID: "ws1", Branch: "fix/checkout-race", Send: true, Picker: true, Modes: remote.ModesOf("claude", "default"), Mode: "default",
+		ID: "ws1", Branch: "fix/checkout-race", Send: true, Picker: true, Effort: "high", Modes: remote.ModesOf("claude", "default"), Mode: "default",
 		Spinner: "Flibbertigibbeting… 11s · ↓ 789 tokens · thinking"}
 }
 
@@ -174,7 +174,6 @@ func demoChat(state string) (*chatView, chatEnv, bool) {
 	c := newChat("p1")
 	c.reset(phone.Entries{Entries: demoEntries(), Model: "claude-opus-5-5"})
 	c.row(3).open = true
-	c.cmp.effort = "high"
 	t := demoTab()
 	env := chatEnv{Tab: t, Open: true, Online: true, CanScreen: true, CanKey: true, CanStop: true,
 		Models:  remote.Models,
@@ -218,7 +217,7 @@ func demoChat(state string) (*chatView, chatEnv, bool) {
 		k.picks = []*pick{{what: "model", value: "sonnet"}}
 	case "long-name":
 		idleTab()
-		c.data.Model, k.effort = "claude-opus-5-5[1m]", "max"
+		c.data.Model, env.Tab.Effort = "claude-opus-5-5[1m]", "max"
 	case "codex":
 		idleTab()
 		env.Tab.Agent, env.Tab.Picker, env.Tab.Tab = "codex", false, "Add rate limits"
@@ -230,7 +229,7 @@ func demoChat(state string) (*chatView, chatEnv, bool) {
 		env.Tab.Models = []string{"gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash", "claude-opus-5-5"}
 		env.Tab.Efforts, env.Tab.Modes = remote.AgyEfforts, remote.AgyModes
 		env.Tab.Model, env.Tab.Effort, env.Tab.Mode = "Gemini 4 Neon", "high", "auto"
-		k.effort, c.data.Model = "", ""
+		c.data.Model = ""
 		k.menu = map[string]string{"agy-model-menu": "model", "agy-mode-menu": "mode"}[state]
 	case "idle":
 		idleTab()

@@ -64,6 +64,9 @@ type View struct {
 	Fetch func(ctx context.Context, path string) ([]byte, error)
 	// Size is the text's size; zero is the type scale's Title step.
 	Size unit.Sp
+	// NoteSize is the size of Mermaid fallback notes and missing-image
+	// chips; zero keeps the theme's Body step.
+	NoteSize unit.Sp
 
 	on      bool
 	path    string
@@ -652,7 +655,7 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 		v.d.Set(doc)
 		v.d.Follow, v.d.Picture, v.docGen = v.follow, v.pic, gen
 	}
-	v.d.Size = v.Size
+	v.d.Size, v.d.NoteSize = v.Size, v.NoteSize
 	v.d.prep(gtx, th)
 	body := gtx.Sp(v.d.size(th))
 	side := gtx.Dp(theme.SpaceXL)

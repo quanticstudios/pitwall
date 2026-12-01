@@ -940,3 +940,19 @@ func TestPlain(t *testing.T) {
 		t.Errorf("1) list markers = %+v, want 1) and 2) as typed", b)
 	}
 }
+
+func TestDocNoteSizeDefaultAndOverride(t *testing.T) {
+	th := theme.Dark()
+	var d Doc
+	if got, want := d.noteSize(th), th.Sp(theme.Body); got != want {
+		t.Fatalf("default noteSize = %v, want %v", got, want)
+	}
+	d.Size = 15.5
+	if got, want := d.noteSize(th), th.Sp(theme.Body); got != want {
+		t.Fatalf("Size without NoteSize = %v, want %v", got, want)
+	}
+	d.NoteSize = 13.5
+	if got := d.noteSize(th); got != 13.5 {
+		t.Fatalf("explicit NoteSize = %v, want 13.5", got)
+	}
+}

@@ -100,7 +100,7 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 		}
 	}
 	m.scrim.Layout(gtx, func(gtx C) D {
-		paint.FillShape(gtx.Ops, color.NRGBA{A: 0x5a}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: gtx.Constraints.Max}.Op())
 		return D{Size: gtx.Constraints.Max}
 	})
 	var rows []layout.FlexChild
@@ -120,7 +120,7 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 			name, note = "Tap again to close", "This ends what runs in the tab"
 		}
 		rows = append(rows, layout.Rigid(func(gtx C) D {
-			return menuItem(gtx, th, &m.close, 0, "close", name, note, m.armed)
+			return closeMenuItem(gtx, th, &m.close, name, note, m.armed)
 		}))
 	}
 	rec := op.Record(gtx.Ops)
@@ -135,9 +135,52 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 	anchor := image.Rect(0, 0, gtx.Constraints.Max.X-gtx.Dp(8), gtx.Dp(64))
 	at := kit.Place(anchor, d.Size, image.Rectangle{Max: gtx.Constraints.Max}, kit.BelowEnd, gtx.Dp(2), gtx.Dp(10))
 	defer op.Offset(at).Push(gtx.Ops).Pop()
-	kit.Surface(gtx, image.Rectangle{Max: d.Size}, gtx.Dp(11), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	kit.Surface(gtx, image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusCard), kit.Floating, th.BorderStrong, th.SurfaceElevated)
 	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
 	// why: a tap on the panel between rows must not reach the scrim under it.
 	(&widget.Clickable{}).Layout(gtx, func(gtx C) D { return D{Size: d.Size} })
 	call.Add(gtx.Ops)
+}
+
+// closeMenuItem draws Close tab, switching to danger red once armed for a
+// second tap instead of looking like a selected radio option.
+func closeMenuItem(gtx C, th *theme.Theme, b *widget.Clickable, name, note string, armed bool) D {
+	return b.Layout(gtx, func(gtx C) D {
+		bg, red := th.Chip(th.Red, th.SurfaceElevated)
+		titleCol := th.Fg
+		if armed {
+			titleCol = red
+		}
+		m := op.Record(gtx.Ops)
+		d := layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(52))
+			return midFlex(gtx,
+				layout.Flexed(1, func(gtx C) D {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 16.5, titleCol, 1, name) }),
+						layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, th.Muted, 1, note) }),
+					)
+				}),
+				layout.Rigid(func(gtx C) D {
+					if !armed {
+						return D{}
+					}
+					return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return glyph(gtx, icAlert, 18, red) })
+				}),
+			)
+		})
+		call := m.Stop()
+		fill := color.NRGBA{}
+		switch {
+		case b.Pressed():
+			fill = theme.Mix(th.SurfaceElevated, th.Fg, 0.08)
+		case armed:
+			fill = bg
+		}
+		if fill.A > 0 {
+			paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusPopover)).Op(gtx.Ops))
+		}
+		call.Add(gtx.Ops)
+		return d
+	})
 }

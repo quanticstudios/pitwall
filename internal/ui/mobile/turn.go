@@ -34,16 +34,16 @@ func (c *chatView) rowOf(j int) int {
 }
 
 // logRow draws row of the list.
-func (c *chatView) logRow(gtx C, th *theme.Theme, row logRow) D {
+func (c *chatView) logRow(gtx C, th *theme.Theme, row logRow, cont, live bool) D {
 	switch row.kind {
 	case rowWork:
 		return c.workLine(gtx, th, c.turns[row.i])
 	case rowFolded:
-		return c.folded(gtx, th, c.data.Entries[row.i])
+		return c.folded(gtx, th, c.data.Entries[row.i], cont)
 	case rowDiff:
 		return diffCard(gtx, th, c.turns[row.i])
 	}
-	return c.entry(gtx, th, c.data.Entries[row.i])
+	return c.entryAt(gtx, th, c.data.Entries[row.i], live)
 }
 
 // workLine is a turn's work in one line, "Worked 2m 14s · 6 tools · 1
@@ -107,7 +107,7 @@ func (c *chatView) workLine(gtx C, th *theme.Theme, t turnWork) D {
 		if w.click.Pressed() {
 			fill = theme.Mix(fill, th.Fg, 0.08)
 		}
-		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rect(0, inset, d.Size.X, d.Size.Y-inset), gtx.Dp(9)).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rect(0, inset, d.Size.X, d.Size.Y-inset), gtx.Dp(theme.RadiusPopover)).Op(gtx.Ops))
 		call.Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
 		return d
@@ -130,17 +130,21 @@ func chip(gtx C, th *theme.Theme, s string, fg, ring color.NRGBA) D {
 
 // folded is an entry of an open Worked line: a call on a line of its
 // own, or a reply between calls, quieter than the turn's last.
-func (c *chatView) folded(gtx C, th *theme.Theme, e flow.Entry) D {
+func (c *chatView) folded(gtx C, th *theme.Theme, e flow.Entry, cont bool) D {
 	return layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
 		d := layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
 			if e.Kind == flow.EntryTool {
 				return c.tool(gtx, th, c.row(e.Seq), e)
 			}
 			defer paint.PushOpacity(gtx.Ops, 0.72).Pop()
-			return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D { return c.replyAt(gtx, th, c.row(e.Seq), e.Text, workSize) })
+			return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D { return c.replyAt(gtx, th, c.row(e.Seq), e.Text, workSize, false) })
 		})
-		// The rule at the left ties the calls to their line.
-		paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Max: image.Pt(max(1, gtx.Dp(1.5)), d.Size.Y+gtx.Dp(10))}.Op())
+		// The rule at the left ties the calls to their line; only bridge the inter-row gap when another folded row follows.
+		ruleH := d.Size.Y
+		if cont {
+			ruleH += gtx.Dp(10)
+		}
+		paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Max: image.Pt(max(1, gtx.Dp(1.5)), ruleH)}.Op())
 		return d
 	})
 }
@@ -149,6 +153,7 @@ func (c *chatView) folded(gtx C, th *theme.Theme, e flow.Entry) D {
 // row per file with its counts.
 func diffCard(gtx C, th *theme.Theme, t turnWork) D {
 	add, del := t.totals()
+	hasTotals := add > 0 || del > 0
 	green, red := th.Readable(th.Green, th.Surface), th.Readable(th.Red, th.Surface)
 	shown, more := t.files, 0
 	if len(shown) > diffFiles+1 { // one more file than the cap shows instead of "1 more"
@@ -170,10 +175,19 @@ func diffCard(gtx C, th *theme.Theme, t turnWork) D {
 					layout.Rigid(func(gtx C) D {
 						return label(gtx, th, weight(th.UIFont, font.SemiBold), workSize, th.Fg, 1, "Edited "+plural(len(t.files), "file"))
 					}),
-					layout.Rigid(layout.Spacer{Width: 10}.Layout),
-					layout.Rigid(func(gtx C) D { return counts(gtx, add, del, 13.5) }),
+					layout.Rigid(func(gtx C) D {
+						if !hasTotals {
+							return D{}
+						}
+						return layout.Inset{Left: 10}.Layout(gtx, func(gtx C) D { return counts(gtx, add, del, 13.5) })
+					}),
 					layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Min.X, 0)} }),
-					layout.Rigid(func(gtx C) D { return diffBar(gtx, th, add, del) }),
+					layout.Rigid(func(gtx C) D {
+						if !hasTotals {
+							return D{}
+						}
+						return diffBar(gtx, th, add, del)
+					}),
 				)
 			})
 			paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
@@ -185,8 +199,12 @@ func diffCard(gtx C, th *theme.Theme, t turnWork) D {
 			return layout.Inset{Left: 14, Right: 14, Top: 7, Bottom: 7}.Layout(gtx, func(gtx C) D {
 				return midFlex(gtx,
 					layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.MonoFont, 13.5, th.Fg, 1, f.name) }),
-					layout.Rigid(layout.Spacer{Width: 10}.Layout),
-					layout.Rigid(func(gtx C) D { return counts(gtx, f.add, f.del, 13) }),
+					layout.Rigid(func(gtx C) D {
+						if f.add == 0 && f.del == 0 {
+							return D{}
+						}
+						return layout.Inset{Left: 10}.Layout(gtx, func(gtx C) D { return counts(gtx, f.add, f.del, 13) })
+					}),
 				)
 			})
 		}))
@@ -199,7 +217,7 @@ func diffCard(gtx C, th *theme.Theme, t turnWork) D {
 		}))
 	}
 	rows = append(rows, layout.Rigid(layout.Spacer{Height: 5}.Layout))
-	return box(gtx, th.Surface, th.BorderSubtle, 10, layout.Inset{}, func(gtx C) D {
+	return box(gtx, th.Surface, th.BorderSubtle, theme.RadiusCard, layout.Inset{}, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	})

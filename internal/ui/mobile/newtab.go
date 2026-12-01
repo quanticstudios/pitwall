@@ -242,8 +242,31 @@ func (a *App) newLayout(gtx C) {
 	if f.load.Clicked(gtx) {
 		a.loadNew(f.machine)
 	}
+	for _, ed := range []*widget.Editor{&f.path, &f.branch, &f.brief} {
+		ed.ReadOnly = f.sending
+	}
+	// why: apply pending IME edits before Start reads the fields or sets a note.
+	for _, ed := range []*widget.Editor{&f.path, &f.branch} {
+		for {
+			ev, ok := ed.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, ok := ev.(widget.ChangeEvent); ok {
+				f.note = ""
+			}
+		}
+	}
+	for {
+		if _, ok := f.brief.Update(gtx); !ok {
+			break
+		}
+	}
 	if f.start.Clicked(gtx) && f.loaded && !f.sending {
 		a.startNew()
+	}
+	for _, ed := range []*widget.Editor{&f.path, &f.branch, &f.brief} {
+		ed.ReadOnly = f.sending
 	}
 	if f.focus != nil {
 		gtx.Execute(key.FocusCmd{Tag: f.focus})
@@ -251,7 +274,7 @@ func (a *App) newLayout(gtx C) {
 		f.focus = nil
 	}
 	for _, k := range []string{"machine", "folder", "agent", "worktree"} {
-		if f.sel(k).Clicked(gtx) {
+		if f.sel(k).Clicked(gtx) && !f.sending {
 			f.menu = k
 		}
 	}
@@ -294,7 +317,13 @@ func (a *App) newFields() []layout.Widget {
 		return append(ws, func(gtx C) D { return small(gtx, th, th.Readable(th.Red, th.Sidebar), f.loadErr) }, gap(10),
 			func(gtx C) D { return kit.WideButton(gtx, th, &f.load, kit.Secondary, kit.Large, "Try again") })
 	case !f.loaded:
-		return append(ws, func(gtx C) D { return small(gtx, th, th.Muted, "Loading…") })
+		return append(ws, gap(theme.SpaceXS), func(gtx C) D {
+			return midFlex(gtx,
+				layout.Rigid(func(gtx C) D { return spinner(gtx, 12, th.Readable(th.Blue, th.Sidebar)) }),
+				layout.Rigid(layout.Spacer{Width: theme.SpaceS}.Layout),
+				layout.Flexed(1, func(gtx C) D { return small(gtx, th, th.Muted, "Loading folders and agents…") }),
+			)
+		})
 	}
 	folder, where := "Type a path", ""
 	if !f.typed() {
@@ -334,7 +363,7 @@ func (a *App) newFields() []layout.Widget {
 	if f.sending {
 		text = "Starting…"
 	}
-	return append(ws, gap(16), func(gtx C) D { return kit.WideButton(gtx, th, &f.start, kit.Primary, kit.Large, text) })
+	return append(ws, gap(theme.SpaceL), func(gtx C) D { return kit.WideButton(gtx, th, &f.start, kit.Primary.When(!f.sending), kit.Large, text) })
 }
 
 func (a *App) machineName(id string) string {
@@ -372,7 +401,9 @@ func (a *App) selectRow(k, value, sub, home string) layout.Widget {
 							}),
 						)
 					}),
-					layout.Rigid(func(gtx C) D { return sidebar.Icon(gtx, "chevron-down", gtx.Dp(14), th.Muted) }),
+					layout.Rigid(func(gtx C) D {
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return sidebar.Icon(gtx, "chevron-down", gtx.Dp(14), th.Muted) })
+					}),
 				)
 			})
 		})
@@ -504,7 +535,7 @@ func (a *App) newMenu(gtx C) {
 								if !c.on {
 									return D{}
 								}
-								return sidebar.Icon(gtx, "check", gtx.Dp(14), th.Primary)
+								return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return sidebar.Icon(gtx, "check", gtx.Dp(14), th.Primary) })
 							}),
 						)
 					})

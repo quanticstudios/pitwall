@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"gioui.org/layout"
 
@@ -27,7 +28,11 @@ func (c *chatView) terminalQuestion(gtx C, th *theme.Theme, env chatEnv, done fu
 			return a.Question(ctx, env.Tab.Pane, q.ID, option, text)
 		}, done(""))
 	}
-	w := []layout.Widget{cardHead(th, agentName(env.Tab.Agent)+" asks")}
+	agent := agentName(env.Tab.Agent)
+	if agent == "" {
+		agent = "The agent"
+	}
+	w := []layout.Widget{cardHead(th, agent+" asks")}
 	if len(q.Tabs) > 0 {
 		var chips []layout.Widget
 		for i, tab := range q.Tabs {
@@ -51,19 +56,20 @@ func (c *chatView) terminalQuestion(gtx C, th *theme.Theme, env chatEnv, done fu
 		name := o.Label
 		if q.Multi {
 			if o.Selected {
-				name = "[x] " + name
+				name = "✓ " + name
 			} else {
-				name = "[ ] " + name
+				name = "□ " + name
 			}
 		}
 		w = append(w, gap(8), func(gtx C) D { return cardButton(gtx, th, &k.questionBtns[i], o.Selected, !k.busy && env.Online, name) })
 	}
 	if q.Other {
 		w = append(w, gap(8), func(gtx C) D { return cardField(gtx, th, &k.other, &k.otherBox, "Other") })
-		if k.otherSend.Clicked(gtx) {
+		canSendOther := !k.busy && env.Online && strings.TrimSpace(k.other.Text()) != ""
+		if k.otherSend.Clicked(gtx) && canSendOther {
 			answer(-2, k.other.Text())
 		}
-		w = append(w, gap(8), func(gtx C) D { return cardButton(gtx, th, &k.otherSend, false, !k.busy && env.Online, "Send Other") })
+		w = append(w, gap(8), func(gtx C) D { return cardButton(gtx, th, &k.otherSend, false, canSendOther, "Send Other") })
 	}
 	if q.Submit {
 		if k.submit.Clicked(gtx) {

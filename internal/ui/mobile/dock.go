@@ -185,9 +185,24 @@ func (a *App) inbox(gtx C) D {
 		ws = append(ws, func(gtx C) D {
 			gtx.Constraints.Max.Y = maxH
 			d.list.Axis = layout.Vertical
-			return d.list.Layout(gtx, len(rows), func(gtx C, i int) D {
+			dims := d.list.Layout(gtx, len(rows), func(gtx C, i int) D {
 				return layout.Inset{Left: pad, Right: pad, Bottom: 8}.Layout(gtx, func(gtx C) D { return a.inboxCard(gtx, rows[i]) })
 			})
+			if d.list.Position.BeforeEnd {
+				fh := min(gtx.Dp(18), dims.Size.Y)
+				clear := th.Sidebar
+				clear.A = 0
+				cl := clip.Rect{Min: image.Pt(0, dims.Size.Y-fh), Max: dims.Size}.Push(gtx.Ops)
+				paint.LinearGradientOp{
+					Stop1:  layout.FPt(image.Pt(0, dims.Size.Y-fh)),
+					Stop2:  layout.FPt(image.Pt(0, dims.Size.Y)),
+					Color1: clear,
+					Color2: th.Sidebar,
+				}.Add(gtx.Ops)
+				paint.PaintOp{}.Add(gtx.Ops)
+				cl.Pop()
+			}
+			return dims
 		})
 	}
 	ws = append(ws, func(gtx C) D {
@@ -220,13 +235,17 @@ func (a *App) inboxHead(gtx C, rows []dockRow, open bool) D {
 			return layout.W.Layout(gtx, func(gtx C) D {
 				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx C) D {
-						return label(gtx, th, weight(th.UIFont, font.SemiBold), th.Sp(theme.Body), th.Fg, 1, title)
-					}),
 					layout.Flexed(1, func(gtx C) D {
-						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
-							return label(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, 1, counts)
-						})
+						return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								return label(gtx, th, weight(th.UIFont, font.SemiBold), th.Sp(theme.Body), th.Fg, 1, title)
+							}),
+							layout.Flexed(1, func(gtx C) D {
+								return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
+									return label(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, 1, counts)
+								})
+							}),
+						)
 					}),
 					layout.Rigid(func(gtx C) D {
 						if len(rows) == 0 {
@@ -350,9 +369,9 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 						})
 					}))
 			},
-			gap(4),
+			gap(theme.SpaceXS),
 			func(gtx C) D { return label(gtx, th, th.UIFont, th.Sp(theme.Body), th.Muted, 2, r.it.Text) },
-			gap(10),
+			gap(theme.SpaceM),
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rigids(append(ws, buttons...))...)
 	})

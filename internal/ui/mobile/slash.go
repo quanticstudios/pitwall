@@ -54,14 +54,16 @@ func (c *chatView) slash(gtx C, th *theme.Theme, env chatEnv, top int) {
 		return
 	}
 	margin, pad := gtx.Dp(10), gtx.Dp(6)
-	n := min(len(rows), slashMax, max(1, (top-2*margin-2*pad)/gtx.Dp(slashRowH)))
+	avail := top - gtx.Dp(c.topClear(env)) - margin - 2*pad
+	n := min(len(rows), slashMax, max(1, avail/gtx.Dp(slashRowH)))
 	first := min(max(0, s.Selected()-n+1), len(rows)-n) // the highlighted row stays in view
 	w := gtx.Constraints.Max.X - 2*margin
 	h := n*gtx.Dp(slashRowH) + 2*pad
 	defer op.Offset(image.Pt(margin, top-h-gtx.Dp(6))).Push(gtx.Ops).Pop()
 	rect := image.Rectangle{Max: image.Pt(w, h)}
-	kit.Surface(gtx, rect, gtx.Dp(11), kit.Floating, th.BorderStrong, th.SurfaceElevated)
-	cl := clip.UniformRRect(rect, gtx.Dp(11)).Push(gtx.Ops)
+	rad := gtx.Dp(theme.RadiusCard)
+	kit.Surface(gtx, rect, rad, kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	cl := clip.UniformRRect(rect, rad).Push(gtx.Ops)
 	event.Op(gtx.Ops, &s.tag) // why: a tap between rows goes no further
 	cl.Pop()
 	g := gtx

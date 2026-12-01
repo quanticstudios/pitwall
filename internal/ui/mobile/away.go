@@ -17,7 +17,6 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/model"
-	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -172,13 +171,15 @@ func (c *chatView) awayCard(gtx C, th *theme.Theme, ce chatEnv) D {
 			layout.Rigid(layout.Spacer{Width: 8}.Layout),
 			layout.Flexed(1, func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.SemiBold), 14, th.Muted, 1, head) }),
 			layout.Rigid(func(gtx C) D {
-				return iconButton(gtx, th, &c.away.close, func(gtx C, col color.NRGBA, size int) { sidebar.Icon(gtx, "x", size, col) })
+				return roundButton(gtx, th, &c.away.close, "x", 18, th.Muted)
 			}),
 		)
 	}}
 	text := func(s string, size unit.Sp, col color.NRGBA, lines int) {
 		if s != "" {
-			w = append(w, gap(4), func(gtx C) D { return label(gtx, th, th.UIFont, size, col, lines, s) })
+			w = append(w, gap(4), func(gtx C) D {
+				return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, size, col, lines, s) })
+			})
 		}
 	}
 	text(a.Status, 15.5, th.Fg, 3)
@@ -203,7 +204,7 @@ func (c *chatView) awayCard(gtx C, th *theme.Theme, ce chatEnv) D {
 		return layout.Inset{Left: -12}.Layout(gtx, func(gtx C) D { return linkButton(gtx, th, &c.away.jump, "Show what you missed") })
 	})
 	return layout.Inset{Left: 12, Right: 12, Bottom: 8, Top: 4}.Layout(gtx, func(gtx C) D {
-		return box(gtx, th.Surface, th.BorderSubtle, 14, layout.Inset{Left: 14, Right: 4, Top: 4}, func(gtx C) D {
+		return box(gtx, th.Surface, th.BorderSubtle, theme.RadiusCard, layout.Inset{Left: 14, Right: 4, Top: 2}, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			children := make([]layout.FlexChild, len(w))
 			for i := range w {
