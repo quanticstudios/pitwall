@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- A message or reply in the chat now shows HTML as typed, such as a pasted `<script>` tag, instead of hiding the tag and showing only the text around it. Images, `<br>` and `<details>` folds still render, and the file reader still hides tags as GitHub does.
+
 ## v0.3.22
 
 - Crew tab polish: finished subagents drop out once older than two hours (unless finished in the current turn) so idle tabs hide Crew instead of stretching the axis to days, the Crew tab count matches the drawn lanes, lane rows give names the full column width with the full name on hover and move the "subagent" tag into the open drawer, the legend lists only states present in the drawn lanes (including done and idle) and hides when redundant, and axis ticks align to the track timeline.
