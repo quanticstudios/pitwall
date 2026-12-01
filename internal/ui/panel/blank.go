@@ -27,6 +27,11 @@ func (in *Input) baseName() string {
 	return "base"
 }
 
+var crewEmptyBlank = blank{
+	icon: "bot",
+	text: "No workers yet. Child tabs and subagents started here appear as lanes.",
+}
+
 // blankFor is what view v shows instead of its rows, nil when it has rows.
 func blankFor(in *Input, v View) *blank {
 	switch v {
@@ -34,7 +39,8 @@ func blankFor(in *Input, v View) *blank {
 		if in.HasCrew() {
 			return nil
 		}
-		return &blank{icon: "bot", text: "No workers yet. Child tabs and subagents started here appear as lanes."}
+		b := crewEmptyBlank
+		return &b
 	case ViewChanges:
 		switch {
 		case in.Git && len(in.Files) == 0:

@@ -312,7 +312,7 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 		t.Fatalf("subagent lanes = %v, want r1 + latest 3 recent finished (rec2, rec3, rec4)", subIDs)
 	}
 	// Tab count must equal the exact number of drawn lanes (2 workers + 4 subagents = 6).
-	tabs := tabsFor(&in)
+	tabs := tabsForCrew(&in, items)
 	if len(tabs) == 0 || tabs[0].view != ViewCrew || tabs[0].count != "6" || len(items) != 6 {
 		t.Fatalf("tabs = %+v, drawn items = %d, want Crew count 6", tabs, len(items))
 	}
@@ -323,13 +323,13 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 	}
 
 	// A finished subagent older than finishedSubagentWindow stays visible while
-	// its turn is still running (current turn).
+	// its turn is still actively running (last activity within 2 hours).
 	curTurnIn := Input{
 		Now: now,
 		Feed: &flow.Feed{
 			Turns: []flow.Turn{
 				{Prompt: "yesterday", Start: now.Add(-20 * time.Hour), End: now.Add(-19 * time.Hour), Subagents: []int{0}},
-				{Prompt: "long active turn", Start: now.Add(-3 * time.Hour), Subagents: []int{1}},
+				{Prompt: "long active turn", Start: now.Add(-3 * time.Hour), Subagents: []int{1}, Calls: []flow.Call{{Time: now.Add(-10 * time.Minute), Tool: "Bash"}}},
 			},
 			Subagents: []flow.Subagent{
 				{ID: "stale-prev", Name: "yesterday", Start: now.Add(-20 * time.Hour), End: now.Add(-19*time.Hour - 30*time.Minute)},
@@ -340,6 +340,115 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 	curItems := buildCrewItems(&curTurnIn)
 	if len(curItems) != 1 || curItems[0].subagent == nil || curItems[0].subagent.ID != "cur-turn" {
 		t.Fatalf("current-turn items = %+v, want only cur-turn", curItems)
+	}
+}
+
+// TestCrewStaleUnclosedTurnAndRunningSubagent verifies that an unclosed turn
+// or running subagent left behind when an agent is killed drops out once its
+// last activity is older than finishedSubagentWindow, while a long-running
+// subagent with recent tool calls stays visible.
+func TestCrewStaleUnclosedTurnAndRunningSubagent(t *testing.T) {
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+
+	// Killed mid-turn 20h ago: Turn.End is zero, but last activity is >2h ago.
+	killedTurn := Input{
+		Now: now,
+		Feed: &flow.Feed{
+			Turns: []flow.Turn{{
+				Prompt:    "killed turn",
+				Start:     now.Add(-21 * time.Hour),
+				Subagents: []int{0},
+				Calls:     []flow.Call{{Time: now.Add(-20 * time.Hour), Tool: "Bash"}},
+			}},
+			Subagents: []flow.Subagent{{
+				ID:    "done-in-killed-turn",
+				Name:  "finished before kill",
+				Start: now.Add(-21 * time.Hour),
+				End:   now.Add(-20*time.Hour - 30*time.Minute),
+			}},
+		},
+	}
+	if items := buildCrewItems(&killedTurn); len(items) != 0 || killedTurn.HasCrew() {
+		t.Fatalf("killed unclosed turn kept %d items (HasCrew=%v), want 0/false", len(items), killedTurn.HasCrew())
+	}
+
+	// Killed mid-subagent 20h ago: Subagent.End is zero, last call >2h ago.
+	killedSub := Input{
+		Now: now,
+		Feed: &flow.Feed{
+			Subagents: []flow.Subagent{{
+				ID:    "killed-running",
+				Name:  "orphaned subagent",
+				Start: now.Add(-20 * time.Hour),
+				Calls: []flow.Call{{Time: now.Add(-19*time.Hour - 50*time.Minute), Tool: "Read"}},
+			}},
+		},
+	}
+	if items := buildCrewItems(&killedSub); len(items) != 0 || killedSub.HasCrew() {
+		t.Fatalf("killed running subagent kept %d items (HasCrew=%v), want 0/false", len(items), killedSub.HasCrew())
+	}
+
+	// Long-running subagent started 3h ago with a recent tool call 15m ago stays live.
+	activeLongSub := Input{
+		Now: now,
+		Feed: &flow.Feed{
+			Subagents: []flow.Subagent{{
+				ID:    "active-long",
+				Name:  "long running subagent",
+				Start: now.Add(-3 * time.Hour),
+				Calls: []flow.Call{{Time: now.Add(-15 * time.Minute), Tool: "Bash", Running: true}},
+			}},
+		},
+	}
+	items := buildCrewItems(&activeLongSub)
+	if len(items) != 1 || !activeLongSub.HasCrew() || items[0].subagent.ID != "active-long" {
+		t.Fatalf("active long running subagent = %+v (HasCrew=%v), want active-long", items, activeLongSub.HasCrew())
+	}
+}
+
+// TestCrewIdleWorkerDoesNotStretchAxis verifies a worker idle since yesterday
+// does not count as live in crewAxisEarliest or stretch a short live run (or
+// an idle-only view) to a day-wide axis.
+func TestCrewIdleWorkerDoesNotStretchAxis(t *testing.T) {
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+
+	// Live 20m worker alongside a worker idle for 24h keeps a 30m axis.
+	mixed := Input{
+		Now: now,
+		Workers: []Worker{
+			{
+				Worker:    model.Worker{ID: "w-live", Name: "live", Group: model.WorkMoving, Chip: "working"},
+				State:     model.LaneWorking,
+				StartedAt: now.Add(-20 * time.Minute),
+				History:   []model.WorkerEvent{{State: model.LaneWorking, At: now.Add(-20 * time.Minute)}},
+			},
+			{
+				Worker:    model.Worker{ID: "w-idle", Name: "idle-yesterday", Group: model.WorkMoving, Chip: "unknown"},
+				State:     model.LaneIdle,
+				StartedAt: now.Add(-24 * time.Hour),
+				History:   []model.WorkerEvent{{State: model.LaneIdle, At: now.Add(-24 * time.Hour)}},
+			},
+		},
+	}
+	items := buildCrewItems(&mixed)
+	span, _ := axisSpan(crewAxisEarliest(items, now), now)
+	if span != 20*time.Minute {
+		t.Fatalf("live+old-idle axis span = %v, want 20m", span)
+	}
+
+	// Only a worker idle for 24h stays bounded to 4h instead of stretching to 1d.
+	idleOnly := Input{
+		Now: now,
+		Workers: []Worker{{
+			Worker:    model.Worker{ID: "w-idle", Name: "idle-yesterday", Group: model.WorkMoving, Chip: "unknown"},
+			State:     model.LaneIdle,
+			StartedAt: now.Add(-24 * time.Hour),
+			History:   []model.WorkerEvent{{State: model.LaneIdle, At: now.Add(-24 * time.Hour)}},
+		}},
+	}
+	span, _ = axisSpan(crewAxisEarliest(buildCrewItems(&idleOnly), now), now)
+	if span != 4*time.Hour {
+		t.Fatalf("idle-only axis span = %v, want 4h", span)
 	}
 }
 
@@ -363,13 +472,14 @@ func TestCrewHidesWhenOnlyStaleSubagents(t *testing.T) {
 			},
 		},
 	}
-	if items := buildCrewItems(&in); len(items) != 0 {
+	items := buildCrewItems(&in)
+	if len(items) != 0 {
 		t.Fatalf("stale subagents produced %d items, want 0", len(items))
 	}
 	if in.HasCrew() {
 		t.Fatal("HasCrew = true for stale subagents only, want false")
 	}
-	tabs := tabsFor(&in)
+	tabs := tabsForCrew(&in, items)
 	if len(tabs) != 1 || tabs[0].view != ViewChanges {
 		t.Fatalf("tabs = %+v, want only Changes", tabs)
 	}
@@ -618,15 +728,17 @@ func TestCrewExpirySchedulesRedraw(t *testing.T) {
 		t.Fatalf("panel wakeup = (%v, ok=%v), want (%v, true)", got, ok, wantDeadline)
 	}
 
-	// Active current turn keeps its subagent indefinitely: no clock expiry.
+	// Active current turn expires 2h after its latest activity, not indefinitely.
+	lastCall := now.Add(-20 * time.Minute)
 	activeTurn := Input{
 		Now: now,
 		Feed: &flow.Feed{
-			Turns:     []flow.Turn{{Prompt: "active", Start: now.Add(-115 * time.Minute), Subagents: []int{0}}},
+			Turns:     []flow.Turn{{Prompt: "active", Start: now.Add(-115 * time.Minute), Subagents: []int{0}, Calls: []flow.Call{{Time: lastCall, Tool: "Bash"}}}},
 			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: now.Add(-114 * time.Minute), End: endedAt}},
 		},
 	}
-	if exp := crewNextExpiry(buildCrewItems(&activeTurn), now); !exp.IsZero() {
-		t.Fatalf("active-turn crewNextExpiry = %v, want zero", exp)
+	wantActiveExp := lastCall.Add(finishedSubagentWindow)
+	if exp := crewNextExpiry(buildCrewItems(&activeTurn), now); !exp.Equal(wantActiveExp) {
+		t.Fatalf("active-turn crewNextExpiry = %v, want %v", exp, wantActiveExp)
 	}
 }

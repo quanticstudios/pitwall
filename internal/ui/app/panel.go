@@ -98,10 +98,11 @@ type chatSnapSig struct {
 }
 
 type chatSubState struct {
-	known  bool
-	sig    chatSnapSig
-	hadSub bool
-	feed   flow.Feed
+	known     bool
+	sig       chatSnapSig
+	hadSub    bool
+	checkedAt time.Time
+	feed      flow.Feed
 }
 
 func sigOfSnap(s session.Snapshot) chatSnapSig {
@@ -298,19 +299,26 @@ func (s *sidePanel) syncChatFeed(chatID string, snap session.Snapshot, now time.
 	cs = s.chatSubs[chatID]
 	if cs == nil {
 		f := flow.Chat(snap)
-		cs = &chatSubState{known: true, sig: sig, hadSub: hasSub(&f), feed: f}
+		cs = &chatSubState{known: true, sig: sig, hadSub: hasSub(&f), checkedAt: now, feed: f}
 		s.chatSubs[chatID] = cs
 		return cs, false
 	}
 	if cs.known && cs.sig == sig {
-		cs.hadSub = hasSub(&cs.feed)
+		if cs.hadSub && (cs.checkedAt.IsZero() || now.Before(cs.checkedAt) || now.Sub(cs.checkedAt) >= time.Second) {
+			cs.hadSub = hasSub(&cs.feed)
+			cs.checkedAt = now
+		}
 		return cs, false
 	}
-	prevSub := hasSub(&cs.feed)
+	prevSub := cs.hadSub
+	if prevSub && (cs.checkedAt.IsZero() || now.Before(cs.checkedAt) || now.Sub(cs.checkedAt) >= time.Second) {
+		prevSub = hasSub(&cs.feed)
+	}
 	f := flow.Chat(snap)
 	cs.sig = sig
 	cs.feed = f
 	cs.hadSub = hasSub(&f)
+	cs.checkedAt = now
 	if !cs.known {
 		cs.known = true
 		return cs, false
@@ -399,11 +407,12 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	in.WaitGit = u.panel.filesDir != "" && !u.panel.listed
 	in.WaitFeed = u.panel.watching != "" && u.panel.feed == nil
 	u.panel.mu.Unlock()
+	var chatSub *chatSubState
 	if ch, ok := u.b.(Chatter); ok && chat != "" {
 		s, read := ch.Chat(chat)
 		if read {
-			cs, _ := u.panel.syncChatFeed(chat, s, in.Now)
-			f := cs.feed
+			chatSub, _ = u.panel.syncChatFeed(chat, s, in.Now)
+			f := chatSub.feed
 			in.Feed = &f
 		}
 		in.WaitFeed = !read
@@ -411,7 +420,14 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 
 	u.pollCrewSendResults()
 
-	hasCrew := in.HasCrew()
+	hasCrew := len(in.Workers) > 0
+	if !hasCrew {
+		if chatSub != nil {
+			hasCrew = chatSub.hadSub
+		} else {
+			hasCrew = in.HasCrew()
+		}
+	}
 	if u.panel.lastWS != "" && !u.panel.lastHadCrew && hasCrew && u.panel.tabView[u.panel.lastWS] == "" {
 		u.panel.view.SetView(panel.ViewCrew)
 	}
