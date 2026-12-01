@@ -222,11 +222,42 @@ func (c *Client) Icon(ctx context.Context, hash string) (data []byte, svg bool, 
 
 // Send types or queues text for pane's agent and returns the message's id.
 func (c *Client) Send(ctx context.Context, pane, text string) (uint64, error) {
-	var out struct {
-		ID uint64 `json:"id"`
-	}
+	res, err := c.SendReport(ctx, pane, text)
+	return res.ID, err
+}
+
+// SendReport types or queues text for pane's agent and reports whether the
+// daemon delivered it immediately or queued it.
+func (c *Client) SendReport(ctx context.Context, pane, text string) (remote.SendResult, error) {
+	var out remote.SendResult
 	err := c.call(ctx, "POST", "api/send", map[string]string{"pane": pane, "text": text}, &out)
-	return out.ID, err
+	return out, err
+}
+
+// Press presses a structured TUI menu option on pane's open form (proto.Press).
+func (c *Client) Press(ctx context.Context, pane string, at int64, label string) error {
+	return c.call(ctx, "POST", "api/press", map[string]any{"pane": pane, "at": strconv.FormatInt(at, 10), "label": label}, nil)
+}
+
+// FormAnswer answers a button-only waiting pitwall form (proto.FormAnswer).
+func (c *Client) FormAnswer(ctx context.Context, id, button string, cancel bool) error {
+	return c.call(ctx, "POST", "api/form", map[string]any{"id": id, "button": button, "cancel": cancel}, nil)
+}
+
+// Peek returns a worker's redacted latest output lines on demand.
+func (c *Client) Peek(ctx context.Context, tab, pane string) ([]remote.PeekLine, error) {
+	var out struct {
+		Lines []remote.PeekLine `json:"lines"`
+	}
+	q := url.Values{}
+	if tab != "" {
+		q.Set("tab", tab)
+	}
+	if pane != "" {
+		q.Set("pane", pane)
+	}
+	err := c.call(ctx, "GET", "api/peek?"+q.Encode(), nil, &out)
+	return out.Lines, err
 }
 
 // Command picks a Claude Code pane's model or effort: what is "model" or
@@ -312,6 +343,11 @@ type Hello struct {
 	Screen bool `json:"screen"`
 	Key    bool `json:"key"`
 	Stop   bool `json:"stop"`
+	// Press, Form and Peek are Crew's structured menu press, button-only form
+	// answer and on-demand worker peek routes; an older daemon serves none.
+	Press bool `json:"press"`
+	Form  bool `json:"form"`
+	Peek  bool `json:"peek"`
 	// Latency is how long the stream's request took to get its answer's
 	// first byte over an open connection: a round trip and the server's
 	// check of the token.
@@ -327,9 +363,9 @@ type Entries struct {
 	Gone    bool         `json:"gone"` // reset: the tab closed
 }
 
-// Event is one event of the stream: Name is hello, tabs, reset, entries
-// or commands, and the field of that name holds it. Pane is the chat the
-// stream was opened for. An older daemon sends no commands.
+// Event is one event of the stream: Name is hello, tabs, reset, entries,
+// commands or feed, and the field of that name holds it. Pane is the chat the
+// stream was opened for. An older daemon sends no commands or feed.
 type Event struct {
 	Name     string
 	Pane     string
@@ -337,6 +373,7 @@ type Event struct {
 	Tabs     []remote.Tab
 	Entries  Entries
 	Commands []session.Command // the chat's / menu
+	Feed     *remote.Feed      // the chat's subagent feed for Crew
 }
 
 // streamIdle drops a stream that sent nothing, not even the server's ping
@@ -416,6 +453,11 @@ func decodeEvent(name string, data []byte) (Event, bool) {
 		}
 		ok := json.Unmarshal(data, &c) == nil
 		e.Commands = c.Commands
+		return e, ok
+	case "feed":
+		var f remote.Feed
+		ok := json.Unmarshal(data, &f) == nil
+		e.Feed = &f
 		return e, ok
 	default:
 		return e, false

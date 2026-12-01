@@ -504,13 +504,41 @@ While the agent works and the box is empty, the send button is Stop, a
 square. It interrupts the turn as the window's Stop does. For an agent in a
 terminal that is Esc, and the queue waits until you send again.
 
-### Workers
+### Crew
 
-A chat whose tab started workers shows a "Work · N" chip under its title pill,
-where N counts the workers not done yet. An amber dot means one waits on you. Tap
-it to open the Work sheet, which lists the workers grouped Needs you, Blocked,
-Moving and Done, as the desktop's rail does. Tap a worker to open its chat.
-Tap outside the sheet, or Back, to close it.
+A chat whose tab started workers or spawned running or recent subagents shows a
+"Crew · N" chip under its title pill, where N equals the drawn lanes. An amber
+dot means a worker waits on you. Tap the chip to open the Crew sheet. Tap
+outside the sheet, the close button, or Back to close it.
+
+Crew draws one lane per child worker and running or recent subagent on a shared
+time axis (capped to at most 3 ticks on phones) using the desktop Crew colors:
+working, CI running (striped), PR open, needs you, failed, merged (green tick),
+idle, and done. Finished subagents from an ended turn drop out after 5 minutes
+(subagents in an active turn stay while it runs, and inactive running subagents
+age out after 2 hours), and the legend lists only states present in the drawn
+lanes.
+
+When workers need you, a top banner reads "N needs you · <worker> ..." and each
+needs-you lane opens automatically at the top with the question, one button per
+structured answer the daemon reports, and a reply box for non-approval
+questions. Approvals go through `POST /api/answer` (never typed text), TUI
+menus go through `POST /api/press`, button-only waiting forms go through
+`POST /api/form`, and replies or worker messages go through `POST /api/send`
+and report whether the daemon delivered or queued them.
+
+Tap any lane to expand it inline with an on-demand redacted output peek
+(`GET /api/peek?tab=&pane=`, reading the worker's latest assistant text and
+running tool call rather than its input box), pull request and CI status,
+queued messages, a send box, Open chat, and Kill with a confirmation step
+(`POST /api/close`). The event stream carries enriched optional Crew fields
+(`state`, `startedAt`, `history`, `pr`, `queue`, `at`, `activityState`,
+`detail`, `command`, `answer`, `allowBlocked`, `buttons`, `options`, `menu`,
+`question`, `requests`, `formId`, `formTitle`, `formButtons`) inside each tab's
+`workers` array and emits `feed` events for the open chat's subagents. Older
+daemons without `press`, `form`, or `peek` advertised in `hello` remain
+compatible: Crew infers lane state from `group` and `chip` and keeps menu or
+form buttons disabled.
 
 ### Start, close and restart tabs
 
@@ -650,8 +678,8 @@ other one first, which forgets its pairings.
 ## What pitwall logs
 
 `daemon.log` gets a line for each pairing, each opened stream, each
-answer, message and model or effort pick, with the device's name: "allow
-sent to pane …", "message of 42 bytes queued for pane …", "/model sonnet
+answer, menu press, form answer, message and model or effort pick, with the device's name: "allow
+sent to pane …", "menu option pressed in pane …", "form … answered", "message of 42 bytes queued for pane …", "/model sonnet
 sent to pane …", "key esc sent to pane …", "stop sent to pane …", and for each file the app reads, its size and tab, never
 its path, nor what a message, a reply, a reason or an answer said. A tab the
 app opens logs its agent, folder and id, and whether it is a new worktree,

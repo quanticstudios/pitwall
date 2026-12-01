@@ -733,6 +733,9 @@ func (d *Daemon) deliver(pane string) {
 	}
 	if q := d.mail.queue[pane]; len(q) > 1 {
 		for k := 1; k < len(q); k++ {
+			if k == i && err == nil {
+				continue
+			}
 			if !q[k].waitDelivery && q[k].notify != nil {
 				notifyLetter(q[k].notify, sendOutcome{queued: true, reason: d.queuedAheadReasonLocked(pane, k)})
 				q[k].notify = nil
@@ -771,6 +774,10 @@ func (d *Daemon) deliver(pane string) {
 			d.chatReturn(pane, *l.row, l, errFormUp)
 			unecho = true
 		}
+	}
+	if err != nil && i < len(d.mail.queue[pane]) && !d.mail.queue[pane][i].waitDelivery && d.mail.queue[pane][i].notify != nil {
+		notifyLetter(d.mail.queue[pane][i].notify, sendOutcome{queued: true, reason: err.Error()})
+		d.mail.queue[pane][i].notify = nil
 	}
 	// why: a hook wakes a queued message when the turn ends, but a state the screen or a timer changes sends none, and a missed wake must never strand a message.
 	if (held || first >= 0 && err != nil || busy) && !d.closing && len(d.mail.queue[pane]) > 0 {
@@ -858,6 +865,10 @@ func (d *Daemon) deliver(pane string) {
 	}
 	// why: the agent a phone or steer message was for may have left since the readiness check, or run a tool in the foreground.
 	if (l.phone != 0 || l.steer && l.chat == "") && (d.agentGone(pane, l) || d.agentAway(pane)) {
+		if !l.waitDelivery && l.notify != nil && !d.agentGone(pane, l) {
+			notifyLetter(l.notify, sendOutcome{queued: true, reason: "the agent has another command in the foreground"})
+			q[i].notify = nil
+		}
 		if l.phone != 0 {
 			d.dropOrphanPhone(pane)
 		} else if l.row != nil && d.agentGone(pane, l) {
@@ -925,6 +936,14 @@ func (d *Daemon) deliver(pane string) {
 			d.chatSent(pane, err)
 			log.Printf("pane %s: a queued message was not sent: %q", pane, err)
 		case l.row != nil:
+			if l.notify != nil {
+				if errors.Is(err, errFormUp) {
+					notifyLetter(l.notify, sendOutcome{queued: true, reason: err.Error()})
+				} else {
+					notifyLetter(l.notify, sendOutcome{err: err})
+				}
+				l.notify = nil
+			}
 			d.chatReturn(pane, *l.row, l, err)
 			if l.phone != 0 && !errors.Is(err, errFormUp) {
 				d.notePhoneDropped(pane, l.phone)

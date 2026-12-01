@@ -1,0 +1,551 @@
+package mobile
+
+import (
+	"context"
+	"image"
+	"slices"
+	"testing"
+	"time"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+	"gioui.org/widget"
+
+	"github.com/quanticstudios/pitwall/internal/crew"
+	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
+)
+
+type crewSpyAPI struct {
+	chatAPI
+	answers []struct {
+		pane  string
+		at    int64
+		allow bool
+	}
+	presses []struct {
+		pane  string
+		at    int64
+		label string
+	}
+	forms []struct {
+		id, button string
+		cancel     bool
+	}
+	sends     []struct{ pane, text string }
+	peeks     []struct{ tab, pane string }
+	closed    []string
+	sendRes   remote.SendResult
+	peekLines []remote.PeekLine
+}
+
+func (s *crewSpyAPI) Answer(_ context.Context, pane string, at int64, allow bool) error {
+	s.answers = append(s.answers, struct {
+		pane  string
+		at    int64
+		allow bool
+	}{pane, at, allow})
+	return nil
+}
+
+func (s *crewSpyAPI) Press(_ context.Context, pane string, at int64, label string) error {
+	s.presses = append(s.presses, struct {
+		pane  string
+		at    int64
+		label string
+	}{pane, at, label})
+	return nil
+}
+
+func (s *crewSpyAPI) FormAnswer(_ context.Context, id, button string, cancel bool) error {
+	s.forms = append(s.forms, struct {
+		id, button string
+		cancel     bool
+	}{id, button, cancel})
+	return nil
+}
+
+func (s *crewSpyAPI) Send(_ context.Context, pane, text string) (uint64, error) {
+	s.sends = append(s.sends, struct{ pane, text string }{pane, text})
+	return 1, nil
+}
+
+func (s *crewSpyAPI) SendReport(_ context.Context, pane, text string) (remote.SendResult, error) {
+	s.sends = append(s.sends, struct{ pane, text string }{pane, text})
+	return s.sendRes, nil
+}
+
+func (s *crewSpyAPI) Peek(_ context.Context, tab, pane string) ([]remote.PeekLine, error) {
+	s.peeks = append(s.peeks, struct{ tab, pane string }{tab, pane})
+	return s.peekLines, nil
+}
+
+func (s *crewSpyAPI) CloseTab(_ context.Context, tab string) error {
+	s.closed = append(s.closed, tab)
+	return nil
+}
+
+func (s *crewSpyAPI) View(_ context.Context, _ string, _ bool) error { return nil }
+
+func runCrewFrame(c *chatView, th *theme.Theme, env chatEnv) {
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(390, 844)),
+		Now:         env.now(),
+	}
+	c.layout(gtx, th, env)
+}
+
+func TestCrewApprovalUsesAnswerNeverText(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	at := now.Add(-2 * time.Minute).UnixNano()
+
+	spy := &crewSpyAPI{sendRes: remote.SendResult{ID: 1, Delivered: true}}
+	c := newChat("lead")
+	c.sheet.open = true
+	env := chatEnv{
+		Open:     true,
+		Online:   true,
+		CanPress: true,
+		CanForm:  true,
+		CanPeek:  true,
+		CanClose: true,
+		Now:      now,
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Workers: []remote.Worker{
+				{
+					Worker:        model.Worker{ID: "w-app", Name: "fix-auth", Group: model.WorkNeedsYou, Chip: "1 for you", Since: now.Add(-2 * time.Minute)},
+					Pane:          "p-app",
+					Agent:         "claude",
+					State:         model.LaneNeedsYou,
+					At:            at,
+					ActivityState: string(model.StatePendingApproval),
+					Command:       "go test ./internal/auth",
+					Answer:        true,
+				},
+			},
+		},
+		Do: func(call func(context.Context, chatAPI) error, done func(error)) {
+			done(call(context.Background(), spy))
+		},
+	}
+
+	runCrewFrame(&c, th, env)
+	lu := c.sheet.lane("w:w-app")
+	if !lu.open {
+		t.Fatal("needs-you approval lane did not auto-open")
+	}
+	if len(lu.optBtn) < 2 {
+		t.Fatalf("approval buttons = %d, want 2 (Allow, Deny)", len(lu.optBtn))
+	}
+
+	// Clicking Allow routes through proto.Answer, never typed text.
+	lu.optBtn[0].Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.answers) != 1 || spy.answers[0].pane != "p-app" || spy.answers[0].at != at || !spy.answers[0].allow {
+		t.Fatalf("Allow answers = %+v, want Answer(p-app, at, true)", spy.answers)
+	}
+	if len(spy.sends) != 0 {
+		t.Fatalf("Allow sent text %+v, must NEVER send text for an approval", spy.sends)
+	}
+	if lu.feedback != "Delivered" {
+		t.Fatalf("feedback = %q, want Delivered", lu.feedback)
+	}
+
+	// Clicking Deny routes through Answer(allow=false), never text.
+	lu.optBtn[1].Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.answers) != 2 || spy.answers[1].allow {
+		t.Fatalf("Deny answers = %+v, want second Answer allow=false", spy.answers)
+	}
+	if len(spy.sends) != 0 {
+		t.Fatalf("Deny sent text %+v, must NEVER send text for an approval", spy.sends)
+	}
+
+	// Attempting to submit free text on an approval lane is blocked.
+	lu.ed.SetText("yes")
+	lu.sendBtn.Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.sends) != 0 {
+		t.Fatalf("approval free-text send emitted %+v, must NEVER send text", spy.sends)
+	}
+
+	// AllowBlocked disables Allow while keeping Deny working.
+	env.Tab.Workers[0].AllowBlocked = "cannot confirm prompt"
+	runCrewFrame(&c, th, env)
+	lu.optBtn[0].Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.answers) != 2 {
+		t.Fatalf("AllowBlocked click emitted %+v, want none", spy.answers)
+	}
+
+	// Unconfirmed screen (Answer=false) produces zero approval buttons and never sends text.
+	env.Tab.Workers[0].Answer = false
+	env.Tab.Workers[0].AllowBlocked = ""
+	runCrewFrame(&c, th, env)
+	if opts := workerOptions(c.crewItems[0].Worker, &env.Tab.Workers[0], env); len(opts) != 0 {
+		t.Fatalf("unconfirmed approval options = %+v, want none", opts)
+	}
+}
+
+func TestCrewMenuUsesPressAndFormUsesFormAnswer(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	at := now.Add(-1 * time.Minute).UnixNano()
+
+	spy := &crewSpyAPI{sendRes: remote.SendResult{ID: 5, Queued: true, Reason: "claude is busy"}}
+	c := newChat("lead")
+	c.sheet.open = true
+	env := chatEnv{
+		Open:     true,
+		Online:   true,
+		CanPress: true,
+		CanForm:  true,
+		Now:      now,
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Workers: []remote.Worker{
+				{
+					Worker:        model.Worker{ID: "w-menu", Name: "menu-worker", Group: model.WorkNeedsYou, Chip: "1 for you", Since: now.Add(-1 * time.Minute)},
+					Pane:          "p-menu",
+					Agent:         "claude",
+					State:         model.LaneNeedsYou,
+					At:            at,
+					ActivityState: string(model.StateAwaitingInput),
+					Detail:        "Pick an option",
+					Buttons:       []string{"Option A", "Option B"},
+					Menu:          true,
+				},
+				{
+					Worker:      model.Worker{ID: "w-form", Name: "form-worker", Group: model.WorkNeedsYou, Chip: "1 for you", Since: now.Add(-2 * time.Minute)},
+					Pane:        "p-form",
+					Agent:       "claude",
+					State:       model.LaneNeedsYou,
+					FormID:      "deploy-form",
+					FormTitle:   "Deploy staging?",
+					FormButtons: []remote.WorkerFormButton{{ID: "deploy", Label: "Deploy"}, {ID: "cancel", Label: "Cancel", Cancel: true}},
+				},
+				{
+					Worker:        model.Worker{ID: "w-opt", Name: "opt-worker", Group: model.WorkNeedsYou, Chip: "1 for you", Since: now.Add(-3 * time.Minute)},
+					Pane:          "p-opt",
+					Agent:         "claude",
+					State:         model.LaneNeedsYou,
+					At:            at,
+					ActivityState: string(model.StateAwaitingInput),
+					Detail:        "Which layout?",
+					Options:       []string{"Under Top CPU", "Replace swap"},
+				},
+			},
+		},
+		Do: func(call func(context.Context, chatAPI) error, done func(error)) {
+			done(call(context.Background(), spy))
+		},
+	}
+
+	runCrewFrame(&c, th, env)
+
+	// Menu button uses proto.Press, never text.
+	luMenu := c.sheet.lane("w:w-menu")
+	luMenu.optBtn[1].Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.presses) != 1 || spy.presses[0].pane != "p-menu" || spy.presses[0].at != at || spy.presses[0].label != "Option B" {
+		t.Fatalf("menu press = %+v, want Press(p-menu, at, Option B)", spy.presses)
+	}
+	if len(spy.sends) != 0 {
+		t.Fatalf("menu click sent text %+v, want none", spy.sends)
+	}
+
+	// Without CanPress, menu buttons stay disabled and emit nothing.
+	env.CanPress = false
+	runCrewFrame(&c, th, env)
+	luMenu.optBtn[0].Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.presses) != 1 || len(spy.sends) != 0 {
+		t.Fatalf("disabled menu emitted presses=%+v sends=%+v", spy.presses, spy.sends)
+	}
+
+	// Button-only form uses FormAnswer, never text.
+	luForm := c.sheet.lane("w:w-form")
+	luForm.optBtn[0].Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.forms) != 1 || spy.forms[0].id != "deploy-form" || spy.forms[0].button != "deploy" || spy.forms[0].cancel {
+		t.Fatalf("form answer = %+v, want FormAnswer(deploy-form, deploy, false)", spy.forms)
+	}
+	if len(spy.sends) != 0 {
+		t.Fatalf("form click sent text %+v, want none", spy.sends)
+	}
+
+	// Without CanForm, form buttons stay disabled and emit nothing.
+	env.CanForm = false
+	runCrewFrame(&c, th, env)
+	luForm.optBtn[1].Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.forms) != 1 {
+		t.Fatalf("disabled form emitted %+v", spy.forms)
+	}
+
+	// Non-menu options send the 1-based digit via SendReport and report queued feedback.
+	luOpt := c.sheet.lane("w:w-opt")
+	luOpt.optBtn[1].Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.sends) != 1 || spy.sends[0].pane != "p-opt" || spy.sends[0].text != "2" {
+		t.Fatalf("non-menu option sends = %+v, want digit 2", spy.sends)
+	}
+	if luOpt.feedback != "Queued · claude is busy" {
+		t.Fatalf("queued feedback = %q, want %q", luOpt.feedback, "Queued · claude is busy")
+	}
+}
+
+func TestCrewChipCountEqualsDrawnLanesAndDropsStaleSubagents(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+
+	c := newChat("lead")
+	c.feed = &flow.Feed{
+		Turns: []flow.Turn{
+			{Start: now.Add(-20 * time.Hour), End: now.Add(-19 * time.Hour), Subagents: []int{0}},
+			{Start: now.Add(-25 * time.Minute), End: now.Add(-10 * time.Minute), Subagents: []int{1}},
+			{Start: now.Add(-6 * time.Minute), End: now.Add(-2 * time.Minute), Subagents: []int{2}},
+		},
+		Subagents: []flow.Subagent{
+			{ID: "stale-1", Name: "yesterday-1", Start: now.Add(-20 * time.Hour), End: now.Add(-19*time.Hour - 30*time.Minute)},
+			{ID: "stale-grace", Name: "past-5m-grace", Start: now.Add(-20 * time.Minute), End: now.Add(-10 * time.Minute)},
+			{ID: "recent-1", Name: "recent-recon", Start: now.Add(-5 * time.Minute), End: now.Add(-2 * time.Minute)},
+			{ID: "running-1", Name: "live-audit", Start: now.Add(-4 * time.Minute)},
+			{ID: "killed-running", Name: "orphaned", Start: now.Add(-10 * time.Hour)},
+		},
+	}
+	env := chatEnv{
+		Open:   true,
+		Online: true,
+		Now:    now,
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Workers: []remote.Worker{
+				{Worker: model.Worker{ID: "w1", Name: "worker-1", Group: model.WorkMoving, Chip: "working"}, State: model.LaneWorking, StartedAt: now.Add(-15 * time.Minute)},
+				{Worker: model.Worker{ID: "w2", Name: "worker-2", Group: model.WorkDone, Chip: "merged"}, State: model.LaneMerged, StartedAt: now.Add(-35 * time.Minute)},
+			},
+		},
+	}
+
+	runCrewFrame(&c, th, env)
+	if !c.hasCrew(env) {
+		t.Fatal("hasCrew = false, want true")
+	}
+	// 2 workers + 1 running subagent + 1 recent finished subagent = 4; stale-1, stale-2, killed-running left out.
+	if len(c.crewItems) != 4 {
+		t.Fatalf("drawn lanes = %d (%+v), want 4", len(c.crewItems), c.crewItems)
+	}
+	var keys []string
+	for _, it := range c.crewItems {
+		keys = append(keys, it.Key)
+	}
+	for _, want := range []string{"w:w1", "w:w2", "s:running-1", "s:recent-1"} {
+		if !slices.Contains(keys, want) {
+			t.Fatalf("missing lane %q in %v", want, keys)
+		}
+	}
+	for _, stale := range []string{"s:stale-1", "s:stale-grace", "s:killed-running"} {
+		if slices.Contains(keys, stale) {
+			t.Fatalf("stale subagent %q was not left out: %v", stale, keys)
+		}
+	}
+
+	// Only stale subagents with no workers hides the Crew chip completely.
+	c2 := newChat("lead2")
+	c2.feed = &flow.Feed{
+		Turns: []flow.Turn{{Start: now.Add(-20 * time.Hour), End: now.Add(-19 * time.Hour), Subagents: []int{0}}},
+		Subagents: []flow.Subagent{
+			{ID: "stale-only", Name: "old", Start: now.Add(-20 * time.Hour), End: now.Add(-19*time.Hour - 30*time.Minute)},
+		},
+	}
+	env2 := chatEnv{Open: true, Online: true, Now: now, Tab: remote.Tab{Item: remote.Item{Pane: "lead2", Tab: "Lead2"}, ID: "ws2"}}
+	runCrewFrame(&c2, th, env2)
+	if c2.hasCrew(env2) || len(c2.crewItems) != 0 {
+		t.Fatalf("stale-only feed kept hasCrew=%v lanes=%d, want false/0", c2.hasCrew(env2), len(c2.crewItems))
+	}
+}
+
+func TestCrewWorkerHistoryTapPeekSendOpenKill(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+
+	spy := &crewSpyAPI{
+		sendRes: remote.SendResult{ID: 11, Delivered: true},
+		peekLines: []remote.PeekLine{
+			{Text: "Updated parser."},
+			{Text: "Running go test ./...", Tone: "blue"},
+		},
+	}
+	var openedTab string
+	c := newChat("lead")
+	c.sheet.open = true
+	env := chatEnv{
+		Open:     true,
+		Online:   true,
+		CanClose: true,
+		CanPeek:  true,
+		Now:      now,
+		OpenTab:  func(id string) bool { openedTab = id; return true },
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Workers: []remote.Worker{
+				{
+					Worker:    model.Worker{ID: "w-ci", Name: "eng-3475-ci", Group: model.WorkMoving, Chip: "CI running", Since: now.Add(-3 * time.Minute)},
+					Pane:      "p-ci",
+					Agent:     "claude",
+					State:     model.LaneCI,
+					StartedAt: now.Add(-30 * time.Minute),
+					PR: &remote.WorkerPR{
+						Number: 617,
+						State:  model.PROpen,
+						Checks: []remote.WorkerCheck{{Name: "build", State: model.CheckPass}, {Name: "test", State: model.CheckPending}},
+					},
+					Queued: 1,
+					Queue:  []remote.QueueRow{{ID: "q1", Text: "recheck flaky test"}},
+					History: []remote.WorkerEvent{
+						{State: model.LaneWorking, At: now.Add(-30 * time.Minute)},
+						{State: model.LaneCI, At: now.Add(-5 * time.Minute)},
+					},
+				},
+			},
+		},
+		Do: func(call func(context.Context, chatAPI) error, done func(error)) {
+			done(call(context.Background(), spy))
+		},
+	}
+
+	// Closed lane must NOT fetch peek.
+	runCrewFrame(&c, th, env)
+	if len(spy.peeks) != 0 {
+		t.Fatalf("closed lane fetched peek: %+v", spy.peeks)
+	}
+	// History reaches crew.BuildSegments cleanly.
+	segs, _, _ := crew.BuildSegments(c.crewItems[0].History, c.crewItems[0].State, c.crewItems[0].Start, now.Add(-time.Hour), now)
+	if len(segs) != 2 || segs[0].State != model.LaneWorking || segs[1].State != model.LaneCI {
+		t.Fatalf("worker history segments = %+v, want working + ci", segs)
+	}
+
+	// Tapping lane opens drawer and fetches peek on demand.
+	lu := c.sheet.lane("w:w-ci")
+	lu.btn.Click()
+	runCrewFrame(&c, th, env)
+	if !lu.open {
+		t.Fatal("tapping lane did not open drawer")
+	}
+	if len(spy.peeks) != 1 || spy.peeks[0].tab != "w-ci" || len(lu.peek) != 2 || lu.peek[1].Tone != crew.ToneBlue {
+		t.Fatalf("peek fetch = %+v, lines = %+v", spy.peeks, lu.peek)
+	}
+
+	// Send box sends message and reports Delivered.
+	lu.ed.SetText("check the logs")
+	lu.sendBtn.Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.sends) != 1 || spy.sends[0].pane != "p-ci" || spy.sends[0].text != "check the logs" || lu.feedback != "Delivered" {
+		t.Fatalf("worker send = %+v feedback=%q", spy.sends, lu.feedback)
+	}
+
+	// First Kill arms confirm; Cancel disarms without closing.
+	lu.killBtn.Click()
+	runCrewFrame(&c, th, env)
+	if !lu.confirmKill || len(spy.closed) != 0 {
+		t.Fatalf("first Kill click: confirmKill=%v closed=%v", lu.confirmKill, spy.closed)
+	}
+	lu.killNoBtn.Click()
+	runCrewFrame(&c, th, env)
+	if lu.confirmKill || len(spy.closed) != 0 {
+		t.Fatalf("Cancel click: confirmKill=%v closed=%v", lu.confirmKill, spy.closed)
+	}
+
+	// Kill -> Confirm kill closes tab.
+	lu.killBtn.Click()
+	runCrewFrame(&c, th, env)
+	lu.killYesBtn.Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.closed) != 1 || spy.closed[0] != "w-ci" {
+		t.Fatalf("Confirm kill closed = %v, want [w-ci]", spy.closed)
+	}
+
+	// Re-open and test Open chat.
+	lu.open = true
+	lu.openBtn.Click()
+	runCrewFrame(&c, th, env)
+	if openedTab != "w-ci" || c.sheet.open {
+		t.Fatalf("Open chat: openedTab=%q sheet.open=%v", openedTab, c.sheet.open)
+	}
+}
+
+func TestCrewPhoneSizingAxisAndHitTargets(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+
+	// Axis caps to at most 3 ticks and places them without overlap even when
+	// called with full-width Min constraints (as layout.List passes).
+	_, ticks := crew.AxisSpanMax(now.Add(-90*time.Minute), now, crewMaxTicks)
+	if len(ticks) > 3 {
+		t.Fatalf("ticks = %v, want <= 3", ticks)
+	}
+	var axisOps op.Ops
+	axisGtx := layout.Context{
+		Ops:         &axisOps,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Constraints{Min: image.Pt(362, 0), Max: image.Pt(362, 844)},
+		Now:         now,
+	}
+	mg := axisGtx
+	mg.Constraints.Min = image.Point{}
+	tickDims := make([]D, len(ticks))
+	for i, lbl := range ticks {
+		tickDims[i] = label(mg, th, th.MonoFont, 11, th.TextQuiet, 1, lbl)
+	}
+	chosen, xs := placeAxisTicks(tickDims, 338, 16)
+	if len(chosen) != 3 || xs[0] != 0 || xs[1] <= tickDims[0].Size.X || xs[2] <= xs[1]+tickDims[1].Size.X {
+		t.Fatalf("axis tick placement = chosen %v xs %v dims %+v, want 3 non-overlapping ticks", chosen, xs, tickDims)
+	}
+
+	// Measure key touch targets at 390dp width (1px == 1dp) and verify >= 44dp height.
+	measure := func(w layout.Widget) image.Point {
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(362, 844)},
+			Now:         now,
+		}
+		return w(gtx).Size
+	}
+
+	var b widget.Clickable
+	var ed widget.Editor
+	var edBox widget.Clickable
+	if sz := measure(func(gtx C) D { return crewAnswerButton(gtx, th, &b, "1", "Under Top CPU", false, false, false) }); sz.Y < 44 {
+		t.Errorf("crewAnswerButton height = %ddp, want >= 44dp", sz.Y)
+	}
+	if sz := measure(func(gtx C) D { return crewActionButton(gtx, th, &b, "Open chat", crewBtnPlain, false) }); sz.Y < 44 {
+		t.Errorf("crewActionButton height = %ddp, want >= 44dp", sz.Y)
+	}
+	if sz := measure(func(gtx C) D { return crewIconButton(gtx, th, &b, "x", 18, th.Muted) }); sz.X < 44 || sz.Y < 44 {
+		t.Errorf("crewIconButton size = %v, want >= 44x44dp", sz)
+	}
+	if sz := measure(func(gtx C) D { return crewTextField(gtx, th, &ed, &edBox, "Or type a reply…") }); sz.Y < 44 {
+		t.Errorf("crewTextField height = %ddp, want >= 44dp", sz.Y)
+	}
+	lu := &crewLaneUI{}
+	it := crew.Item{Key: "w:1", Name: "eng-3473-very-long-worker-name", State: model.LaneWorking}
+	if sz := measure(func(gtx C) D {
+		return crewLaneBar(gtx, th, it, lu, th.Surface, []crew.Seg{{Start: 0.2, End: 1, State: model.LaneWorking}}, 0, false)
+	}); sz.Y < 44 {
+		t.Errorf("crewLaneBar height = %ddp, want >= 44dp", sz.Y)
+	}
+}

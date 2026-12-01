@@ -80,9 +80,9 @@ type Tab struct {
 	// Inbox is what in this tab waits on the user (State.Inbox), which the
 	// phone's Needs you section answers.
 	Inbox []model.InboxItem `json:"inbox,omitempty"`
-	// Workers are the tabs this one started, grouped for the chat's Work
-	// sheet (model.State.WorkRail); nil for none or from an older daemon.
-	Workers []model.Worker `json:"workers,omitempty"`
+	// Workers are the tabs this one started, with Crew lane state, history,
+	// PR/CI, queues and structured questions; nil for none or from an older daemon.
+	Workers []Worker `json:"workers,omitempty"`
 	// Transcript is the agent session's file; the page never sees it.
 	Transcript string         `json:"-"`
 	Provider   model.Provider `json:"-"`
@@ -262,13 +262,14 @@ func redacted(es []flow.Entry) []flow.Entry {
 
 // chatView is what one stream knows it sent of a chat.
 type chatView struct {
-	log  *flow.Log
-	gen  int64
-	rev  int64
-	sent map[int64]uint64 // a chat tab's entries by seq, as hashes
-	none bool             // said that the tab has no transcript
-	cmds []session.Command
-	told bool // sent cmds
+	log      *flow.Log
+	gen      int64
+	rev      int64
+	sent     map[int64]uint64 // a chat tab's entries by seq, as hashes
+	none     bool             // said that the tab has no transcript
+	cmds     []session.Command
+	told     bool   // sent cmds
+	lastFeed []byte // last marshaled subagent Feed sent
 }
 
 // stream serves the page's event stream: "hello" once, "tabs" whenever the
@@ -301,7 +302,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 	}
 	if !send("hello", map[string]any{"device": d.Name, "version": s.Version, "web": s.Web != nil, "models": Models, "efforts": Efforts, "upload": s.Upload != nil, "files": s.Folder != nil,
 		"start": s.Start != nil, "close": s.CloseTab != nil, "restart": s.Restart != nil,
-		"screen": s.Screen != nil, "key": s.Key != nil, "stop": s.Stop != nil}) {
+		"screen": s.Screen != nil, "key": s.Key != nil, "stop": s.Stop != nil,
+		"press": s.Press != nil, "form": s.FormAnswer != nil, "peek": s.Peek != nil}) {
 		return
 	}
 	log.Printf("remote: %q opened the stream", d.Name)
@@ -374,7 +376,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 func (s *Server) chatEvents(v *chatView, tabs []Tab, pane string, send func(string, any) bool) bool {
 	i := slices.IndexFunc(tabs, func(t Tab) bool { return t.Pane == pane })
 	if i < 0 {
-		v.log = nil
+		v.log, v.lastFeed = nil, nil
 		if !v.none {
 			v.none = true
 			return send("reset", map[string]any{"entries": []flow.Entry{}, "gone": true})
@@ -388,19 +390,21 @@ func (s *Server) chatEvents(v *chatView, tabs []Tab, pane string, send func(stri
 			if v.log != nil {
 				v.log, v.sent = nil, nil
 			}
-			return s.entryEvents(v, es, model, send) && s.commandsEvent(v, pane, send)
+			return s.entryEvents(v, es, model, send) && s.commandsEvent(v, pane, send) && s.feedEvent(v, pane, send)
 		}
 	}
 	if t.Chat || t.Provider == model.ProviderAntigravity { // why: flow.Log has no reader of agy's transcript
-		return true
+		return s.feedEvent(v, pane, send)
 	}
 	if t.Transcript == "" {
 		v.log = nil
 		if !v.none {
 			v.none = true
-			return send("reset", map[string]any{"entries": []flow.Entry{}, "none": true})
+			if !send("reset", map[string]any{"entries": []flow.Entry{}, "none": true}) {
+				return false
+			}
 		}
-		return true
+		return s.feedEvent(v, pane, send)
 	}
 	s.lmu.Lock()
 	l := s.logOf(pane, t.Provider, t.Transcript)
@@ -418,10 +422,12 @@ func (s *Server) chatEvents(v *chatView, tabs []Tab, pane string, send func(stri
 	model := l.Model
 	v.log, v.gen, v.rev, v.none = l, l.Gen, l.Rev, false
 	s.lmu.Unlock()
-	if event == "" {
-		return true
+	if event != "" {
+		if !send(event, map[string]any{"entries": redacted(es), "model": model, "more": more}) {
+			return false
+		}
 	}
-	return send(event, map[string]any{"entries": redacted(es), "model": model, "more": more})
+	return s.feedEvent(v, pane, send)
 }
 
 // entryEvents sends a chat's entries es that are new or changed since
@@ -510,17 +516,33 @@ func (s *Server) sendText(w http.ResponseWriter, r *http.Request, d Device) {
 	if !decode(w, r, &req) {
 		return
 	}
-	var id uint64
-	var err error
 	if req.Image != "" {
 		if s.SendImage == nil {
 			http.Error(w, "images are unavailable", http.StatusNotFound)
 			return
 		}
-		id, err = s.SendImage(req.Pane, req.Text, req.Image)
-	} else {
-		id, err = s.Send(req.Pane, req.Text)
+		id, err := s.SendImage(req.Pane, req.Text, req.Image)
+		if err != nil {
+			log.Printf("remote: %q: message to pane %s refused: %q", d.Name, req.Pane, err)
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		log.Printf("remote: %q: message %d of %d bytes queued for pane %s", d.Name, id, len(req.Text), req.Pane) // never the text
+		writeJSON200(w, map[string]any{"id": id})
+		return
 	}
+	if s.SendReport != nil {
+		res, err := s.SendReport(req.Pane, req.Text)
+		if err != nil {
+			log.Printf("remote: %q: message to pane %s refused: %q", d.Name, req.Pane, err)
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		log.Printf("remote: %q: message %d of %d bytes for pane %s (delivered=%v queued=%v)", d.Name, res.ID, len(req.Text), req.Pane, res.Delivered, res.Queued) // never the text
+		writeJSON200(w, res)
+		return
+	}
+	id, err := s.Send(req.Pane, req.Text)
 	if err != nil {
 		log.Printf("remote: %q: message to pane %s refused: %q", d.Name, req.Pane, err)
 		http.Error(w, err.Error(), http.StatusConflict)

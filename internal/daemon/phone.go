@@ -57,6 +57,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 	chats := make([]*chat, len(tabs))
 	panes := make([]Pane, len(tabs))
 	asked := make([]string, len(tabs))
+	var wchecks []workerCheck
 	for i, t := range tabs {
 		if t.Chat {
 			chats[i] = d.chats[t.Pane]
@@ -80,12 +81,15 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 		}
 		tabs[i].Dropped = slices.Clone(d.phoneDropped[t.Pane])
 		tabs[i].Inbox = phoneInbox(d.st.Inbox, t.ID)
-		tabs[i].Workers = d.st.WorkRail(t.ID, nil)
+		ws, chks := d.phoneWorkersLocked(i, t.ID)
+		tabs[i].Workers = ws
+		wchecks = append(wchecks, chks...)
 		if rows, held, reason := d.chatQueued(t.Pane); !t.Chat && len(rows) > 0 {
 			tabs[i].Queue, tabs[i].QueueHold = phoneRows(rows), queueHeld(held, reason)
 		}
 	}
 	d.mu.Unlock()
+	finishPhoneWorkers(tabs, wchecks)
 	for i, p := range panes {
 		if p != nil {
 			g := p.Snapshot()
@@ -416,6 +420,9 @@ func (d *Daemon) agentAway(pane string) bool {
 func (d *Daemon) dropOrphanPhone(pane string) {
 	for i := len(d.mail.queue[pane]) - 1; i >= 0; i-- {
 		if l := d.mail.queue[pane][i]; l.phone != 0 && d.agentGone(pane, l) {
+			if l.notify != nil {
+				notifyLetter(l.notify, sendOutcome{err: errors.New("the agent left that pane")})
+			}
 			d.dropLetter(pane, i)
 			d.notePhoneDropped(pane, l.phone)
 			log.Printf("pane %s: phone message %d dropped: its agent left the pane", pane, l.phone)

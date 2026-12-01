@@ -141,7 +141,7 @@ func TestQuestionAnswerButtonsSendRightText(t *testing.T) {
 
 	// Needs-you worker is pinned to the top lane.
 	items := buildCrewItems(&in)
-	if len(items) != 2 || items[0].worker.ID != "w-ask" {
+	if len(items) != 2 || items[0].Worker.ID != "w-ask" {
 		t.Fatalf("crew order = %+v, want w-ask first", items)
 	}
 
@@ -303,8 +303,8 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 	items := buildCrewItems(&in)
 	var subIDs []string
 	for _, it := range items {
-		if it.subagent != nil {
-			subIDs = append(subIDs, it.subagent.ID)
+		if it.Subagent != nil {
+			subIDs = append(subIDs, it.Subagent.ID)
 		}
 	}
 	// Running subagent + latest 3 recent finished subagents (rec4, rec3, rec2);
@@ -339,7 +339,7 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 		},
 	}
 	curItems := buildCrewItems(&curTurnIn)
-	if len(curItems) != 1 || curItems[0].subagent == nil || curItems[0].subagent.ID != "cur-turn" {
+	if len(curItems) != 1 || curItems[0].Subagent == nil || curItems[0].Subagent.ID != "cur-turn" {
 		t.Fatalf("current-turn items = %+v, want only cur-turn", curItems)
 	}
 }
@@ -402,7 +402,7 @@ func TestCrewStaleUnclosedTurnAndRunningSubagent(t *testing.T) {
 		},
 	}
 	items := buildCrewItems(&activeLongSub)
-	if len(items) != 1 || !activeLongSub.HasCrew() || items[0].subagent.ID != "active-long" {
+	if len(items) != 1 || !activeLongSub.HasCrew() || items[0].Subagent.ID != "active-long" {
 		t.Fatalf("active long running subagent = %+v (HasCrew=%v), want active-long", items, activeLongSub.HasCrew())
 	}
 
@@ -426,7 +426,7 @@ func TestCrewStaleUnclosedTurnAndRunningSubagent(t *testing.T) {
 		},
 	}
 	items = buildCrewItems(&liveTurnLongSub)
-	if len(items) != 1 || !liveTurnLongSub.HasCrew() || items[0].subagent.ID != "no-calls-sub" {
+	if len(items) != 1 || !liveTurnLongSub.HasCrew() || items[0].Subagent.ID != "no-calls-sub" {
 		t.Fatalf("running subagent in active turn = %+v (HasCrew=%v), want no-calls-sub", items, liveTurnLongSub.HasCrew())
 	}
 	liveTurnLongSub.Feed.Turns[0].Calls[0].Time = now.Add(-2*time.Hour - 10*time.Minute)
@@ -535,11 +535,11 @@ func TestCrewLegendEntries(t *testing.T) {
 		segs := make([][]laneSeg, len(items))
 		merged := make([]bool, len(items))
 		for i, it := range items {
-			segs[i], _, merged[i] = buildLaneSegments(it.history, it.state, it.start, axisStart, now)
+			segs[i], _, merged[i] = buildLaneSegments(it.History, it.State, it.Start, axisStart, now)
 		}
 		var out []model.LaneState
 		for _, e := range crewLegendEntries(items, segs, merged) {
-			out = append(out, e.state)
+			out = append(out, e.State)
 		}
 		return out
 	}
@@ -616,7 +616,7 @@ func TestCrewIdleWorkerSortsBelowWorking(t *testing.T) {
 		},
 	}
 	items := buildCrewItems(&in)
-	if len(items) != 2 || items[0].worker.ID != "w-work" || items[1].worker.ID != "w-idle" {
+	if len(items) != 2 || items[0].Worker.ID != "w-work" || items[1].Worker.ID != "w-idle" {
 		t.Fatalf("order = %+v, want w-work before w-idle", items)
 	}
 	if isWorkingLane(items[1]) {

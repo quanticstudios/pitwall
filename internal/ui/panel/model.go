@@ -7,54 +7,34 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
 // ScreenTone tints one line of a worker's screen peek.
-type ScreenTone uint8
+type ScreenTone = crew.ScreenTone
 
 const (
-	TonePlain ScreenTone = iota
-	ToneMuted
-	ToneBlue
-	ToneGreen
-	ToneYellow
-	ToneRed
+	TonePlain  = crew.TonePlain
+	ToneMuted  = crew.ToneMuted
+	ToneBlue   = crew.ToneBlue
+	ToneGreen  = crew.ToneGreen
+	ToneYellow = crew.ToneYellow
+	ToneRed    = crew.ToneRed
 )
 
 // ScreenLine is one line from a worker pane's live terminal screen.
-type ScreenLine struct {
-	Text string
-	Tone ScreenTone
-}
+type ScreenLine = crew.ScreenLine
 
 // FormButton is one button on a button-only waiting pitwall form.
-type FormButton struct {
-	ID     string
-	Label  string
-	Cancel bool
-}
+type FormButton = crew.FormButton
 
 // Worker is one child worker tab shown as a lane in the Crew tab. It embeds
 // model.Worker (ID, Name, Group, Chip, Since, Host) from State.WorkRail and
 // adds the lane history, PR, queue and screen peek needed by Crew.
-type Worker struct {
-	model.Worker
-	PaneID      string
-	ChatID      string // non-empty when the worker runs a managed chat (no PTY pane)
-	State       model.LaneState
-	Activity    *model.Activity
-	PR          *model.PR
-	Queued      int
-	History     []model.WorkerEvent
-	Screen      []ScreenLine // last 6 lines, filled for opened lanes and needs-you lanes
-	StartedAt   time.Time
-	FormID      string       // waiting pitwall form ID, "" when none
-	FormTitle   string       // waiting pitwall form title
-	FormButtons []FormButton // direct buttons when the form has no input/choice fields
-}
+type Worker = crew.Worker
 
 // Input is everything one frame of the panel shows, for the focused pane.
 type Input struct {
@@ -117,22 +97,7 @@ func (in *Input) agent() model.Provider {
 // active subagents, or recent finished subagents) without building or sorting
 // the full lane list.
 func (in *Input) HasCrew() bool {
-	if len(in.Workers) > 0 {
-		return true
-	}
-	if in.Feed == nil || len(in.Feed.Subagents) == 0 {
-		return false
-	}
-	now := in.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	for i := range in.Feed.Subagents {
-		if keep, _ := subagentWindow(in.Feed, i, &in.Feed.Subagents[i], now); keep {
-			return true
-		}
-	}
-	return false
+	return crew.HasCrew(in.Workers, in.Feed, in.Now)
 }
 
 type tab struct {
@@ -145,12 +110,12 @@ type tab struct {
 // tabsForCrew lists the top-level tabs in order: Crew first whenever crew has
 // drawable lanes, followed by Changes. Timeline sits in the header's overflow
 // menu instead of the tab bar.
-func tabsForCrew(in *Input, crew []crewItem) []tab {
+func tabsForCrew(in *Input, items []crewItem) []tab {
 	var out []tab
-	if n := len(crew); n > 0 {
+	if n := len(items); n > 0 {
 		t := tab{view: ViewCrew, label: "Crew", count: fmt.Sprint(n)}
-		t.live = slices.ContainsFunc(crew, func(it crewItem) bool {
-			return it.state == model.LaneWorking || it.state == model.LaneCI || it.state == model.LaneNeedsYou
+		t.live = slices.ContainsFunc(items, func(it crewItem) bool {
+			return it.State == model.LaneWorking || it.State == model.LaneCI || it.State == model.LaneNeedsYou
 		})
 		out = append(out, t)
 	}

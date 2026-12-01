@@ -34,6 +34,8 @@ type demo struct {
 	mu      sync.Mutex
 	dir     string
 	tabs    []remote.Tab
+	feeds   map[string]*remote.Feed
+	peeks   map[string][]remote.PeekLine
 	changed chan struct{}
 	next    uint64
 	menus   map[string]bool // by pane, a menu on its screen that holds its queue
@@ -62,9 +64,14 @@ func serveDemo(addr string, variant int) (url, code string, err error) {
 		},
 		Changed:     d.wait,
 		ChatEntries: d.entries,
+		ChatFeed:    d.feed,
 		Send:        d.send,
+		SendReport:  d.sendReport,
 		Command:     d.command,
 		Answer:      d.answer,
+		Press:       d.press,
+		FormAnswer:  d.formAnswer,
+		Peek:        d.peek,
 		Reply:       func(pane string, _ int64, text string) error { _, err := d.send(pane, text); return err },
 		Screen:      d.screen,
 		Key:         d.key,
@@ -120,6 +127,11 @@ func (d *demo) closeTab(tab string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.tabs = slices.DeleteFunc(d.tabs, func(t remote.Tab) bool { return t.ID == tab })
+	for i := range d.tabs {
+		if len(d.tabs[i].Workers) > 0 {
+			d.tabs[i].Workers = slices.DeleteFunc(slices.Clone(d.tabs[i].Workers), func(w remote.Worker) bool { return w.ID == tab })
+		}
+	}
 	d.touch()
 	return nil
 }
@@ -167,27 +179,117 @@ func busy(t *remote.Tab) bool {
 	return t.State == string(model.StateWorking) || t.State == string(model.StatePendingApproval) || t.State == string(model.StateAwaitingInput)
 }
 
-// send queues text behind a turn, as the daemon does, or puts it in the
-// transcript at once.
-func (d *demo) send(pane, text string) (uint64, error) {
+// sendReport reports delivered vs queued and mirrors updates into parent Workers.
+func (d *demo) sendReport(pane, text string) (remote.SendResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	t, err := d.tab(pane)
 	if err != nil {
-		return 0, err
+		return remote.SendResult{}, err
 	}
 	if !t.Send {
-		return 0, errors.New("the pane runs no agent pitwall knows")
+		return remote.SendResult{}, errors.New("the pane runs no agent pitwall knows")
 	}
 	d.next++
-	if busy(t) {
+	queued := t.State == string(model.StateWorking) || t.State == string(model.StatePendingApproval)
+	if t.State == string(model.StateAwaitingInput) {
+		t.State, t.Label, t.Detail = string(model.StateWorking), "Working", ""
+		queued = false
+		d.updateWorkerLocked(t.ID, func(w *remote.Worker) {
+			w.Group, w.Chip, w.State = model.WorkMoving, "working", model.LaneWorking
+			w.ActivityState, w.Detail, w.Options, w.Buttons = string(model.StateWorking), "", nil, nil
+			w.History = append(w.History, remote.WorkerEvent{State: model.LaneWorking, At: time.Now()})
+		})
+	} else if queued {
 		t.Queued++
+		row := remote.QueueRow{ID: fmt.Sprintf("q-%d", d.next), Text: text}
+		t.Queue = append(t.Queue, row)
+		d.updateWorkerLocked(t.ID, func(w *remote.Worker) {
+			w.Queued++
+			w.Queue = append(w.Queue, row)
+		})
 	} else if t.Transcript != "" {
 		appendLines(t.Transcript, userLine(text))
 		t.State, t.Label, t.Detail = string(model.StateWorking), "Working", ""
 	}
 	d.touch()
-	return d.next, nil
+	if queued {
+		return remote.SendResult{ID: d.next, Queued: true, Reason: t.Agent + " is busy"}, nil
+	}
+	return remote.SendResult{ID: d.next, Delivered: true}, nil
+}
+
+func (d *demo) updateWorkerLocked(id string, fn func(*remote.Worker)) {
+	for i := range d.tabs {
+		for j := range d.tabs[i].Workers {
+			if d.tabs[i].Workers[j].ID == id {
+				ws := slices.Clone(d.tabs[i].Workers)
+				fn(&ws[j])
+				d.tabs[i].Workers = ws
+			}
+		}
+	}
+}
+
+func (d *demo) press(pane string, at int64, label string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	t, err := d.tab(pane)
+	if err != nil {
+		return err
+	}
+	t.State, t.Label, t.Detail = string(model.StateWorking), "Working", ""
+	d.updateWorkerLocked(t.ID, func(w *remote.Worker) {
+		w.Group, w.Chip, w.State = model.WorkMoving, "working", model.LaneWorking
+		w.ActivityState, w.Detail, w.Buttons, w.Options = string(model.StateWorking), "", nil, nil
+		w.History = append(w.History, remote.WorkerEvent{State: model.LaneWorking, At: time.Now()})
+	})
+	d.touch()
+	return nil
+}
+
+func (d *demo) formAnswer(id, button string, cancel bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.tabs {
+		for j := range d.tabs[i].Workers {
+			if d.tabs[i].Workers[j].FormID == id {
+				ws := slices.Clone(d.tabs[i].Workers)
+				ws[j].FormID, ws[j].FormTitle, ws[j].FormButtons = "", "", nil
+				ws[j].Group, ws[j].Chip, ws[j].State = model.WorkMoving, "working", model.LaneWorking
+				ws[j].History = append(ws[j].History, remote.WorkerEvent{State: model.LaneWorking, At: time.Now()})
+				d.tabs[i].Workers = ws
+			}
+		}
+	}
+	d.touch()
+	return nil
+}
+
+func (d *demo) peek(tab, pane string) ([]remote.PeekLine, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if lines, ok := d.peeks[tab]; ok {
+		return slices.Clone(lines), nil
+	}
+	if lines, ok := d.peeks[pane]; ok {
+		return slices.Clone(lines), nil
+	}
+	return []remote.PeekLine{{Text: "Working on branch changes…", Tone: "muted"}}, nil
+}
+
+func (d *demo) feed(pane string) (*remote.Feed, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f, ok := d.feeds[pane]
+	return f, ok
+}
+
+// send queues text behind a turn, as the daemon does, or puts it in the
+// transcript at once.
+func (d *demo) send(pane, text string) (uint64, error) {
+	res, err := d.sendReport(pane, text)
+	return res.ID, err
 }
 
 // command takes /model, /effort and /mode only between turns, as the
@@ -396,7 +498,98 @@ func (d *demo) fill(variant int) error {
 		Edited: []string{"index.go"}, EditedN: 1, Tests: "passed", Item: "x", Seq: 2,
 		Status: "The index now loads on the first query; cold start is 140 ms.", Needs: "Review the change, or say if the first query may take 0.6 s."}
 	rate, pr, fix, doc, site, certs, tidy = in(rate, "api"), in(pr, "api"), in(fix, "shop"), in(doc, "docs"), in(site, "docs"), in(certs, "infra"), in(tidy, "shop")
-	d.tabs = []remote.Tab{rate, pr, fix, search, tidy, nightly, doc, site, logs, certs}
+
+	// Orchestrator tab with a Crew of 4 workers (question, working, CI, merged)
+	// plus a running subagent so -demo 1 exercises the full phone Crew sheet.
+	agoT := func(m time.Duration) time.Time { return now.Add(-m * time.Minute) }
+	crewLead := in(tab("crew", "demo", "", "Ship the v1.4 release", "claude", "working", "Working", "release/1.4", ago(0)), "shop")
+	crewLead.Transcript = race
+	wAsk := in(tab("w-ask", "demo", "", "eng-3473-top-memory", "claude", "awaiting-input", "Input", "feat/top-memory", ago(4)), "shop")
+	wAsk.Parent = "crew"
+	wAsk.Detail, wAsk.Reply = "Should Top memory sit under Top CPU or replace swap?", true
+	wAsk.Transcript = readme
+	wWork := in(tab("w-work", "demo", "", "eng-3474-freeze-log", "codex", "working", "Working", "fix/freeze-log", ago(6)), "shop")
+	wWork.Parent = "crew"
+	wWork.Queued = 1
+	wWork.Queue = []remote.QueueRow{{ID: "q-bench", Text: "Run benchmarks before opening PR"}}
+	wCI := in(tab("w-ci", "demo", "", "eng-3475-ci-shards", "claude", "working", "CI running", "feat/ci-shards", ago(2)), "shop")
+	wCI.Parent = "crew"
+	wMerged := in(tab("w-merged", "demo", "", "eng-3471-theme-tokens", "claude", "completed", "Done", "feat/theme-tokens", ago(11)), "shop")
+	wMerged.Parent = "crew"
+	crewLead.Workers = []remote.Worker{
+		{
+			Worker:        model.Worker{ID: "w-ask", Name: "eng-3473-top-memory", Group: model.WorkNeedsYou, Chip: "1 for you", Since: agoT(4)},
+			Pane:          "p-w-ask",
+			Agent:         "claude",
+			State:         model.LaneNeedsYou,
+			StartedAt:     agoT(24),
+			At:            ago(4),
+			ActivityState: string(model.StateAwaitingInput),
+			Detail:        "Should Top memory sit under Top CPU or replace swap?",
+			Options:       []string{"Under Top CPU", "Replace swap"},
+			PR: &remote.WorkerPR{
+				Number: 619,
+				State:  model.PROpen,
+				Checks: []remote.WorkerCheck{{Name: "vet", State: model.CheckPass}},
+			},
+			History: []remote.WorkerEvent{
+				{State: model.LaneWorking, At: agoT(24)},
+				{State: model.LaneNeedsYou, At: agoT(4)},
+			},
+		},
+		{
+			Worker:    model.Worker{ID: "w-work", Name: "eng-3474-freeze-log", Group: model.WorkMoving, Chip: "working", Since: agoT(6), Host: "box"},
+			Pane:      "p-w-work",
+			Agent:     "codex",
+			State:     model.LaneWorking,
+			StartedAt: agoT(18),
+			Queued:    1,
+			Queue:     []remote.QueueRow{{ID: "q-bench", Text: "Run benchmarks before opening PR"}},
+			History: []remote.WorkerEvent{
+				{State: model.LaneWorking, At: agoT(18)},
+			},
+		},
+		{
+			Worker:    model.Worker{ID: "w-ci", Name: "eng-3475-ci-shards", Group: model.WorkMoving, Chip: "CI running", Since: agoT(2)},
+			Pane:      "p-w-ci",
+			Agent:     "claude",
+			State:     model.LaneCI,
+			StartedAt: agoT(28),
+			PR: &remote.WorkerPR{
+				Number: 617,
+				State:  model.PROpen,
+				Checks: []remote.WorkerCheck{
+					{Name: "build", State: model.CheckPass},
+					{Name: "vet", State: model.CheckPass},
+					{Name: "race-tests", State: model.CheckPending},
+				},
+			},
+			History: []remote.WorkerEvent{
+				{State: model.LaneWorking, At: agoT(28)},
+				{State: model.LaneCI, At: agoT(6)},
+			},
+		},
+		{
+			Worker:    model.Worker{ID: "w-merged", Name: "eng-3471-theme-tokens", Group: model.WorkDone, Chip: "merged", Since: agoT(11)},
+			Pane:      "p-w-merged",
+			Agent:     "claude",
+			State:     model.LaneMerged,
+			StartedAt: agoT(38),
+			PR: &remote.WorkerPR{
+				Number: 615,
+				State:  model.PRMerged,
+				Checks: []remote.WorkerCheck{{Name: "test", State: model.CheckPass}},
+			},
+			History: []remote.WorkerEvent{
+				{State: model.LaneWorking, At: agoT(38)},
+				{State: model.LaneCI, At: agoT(24)},
+				{State: model.LanePROpen, At: agoT(18)},
+				{State: model.LaneMerged, At: agoT(11)},
+			},
+		},
+	}
+
+	d.tabs = []remote.Tab{crewLead, wAsk, wWork, wCI, wMerged, rate, pr, fix, search, tidy, nightly, doc, site, logs, certs}
 	if variant == 1 {
 		deps := tab("deps", "main", "", "Bump the deps", "codex", "working", "Working", "chore/deps", ago(0))
 		notes := tab("notes", "main", "", "Write the release notes", "claude", "awaiting-input", "Input", "docs/release", ago(3))
@@ -412,13 +605,68 @@ func (d *demo) fill(variant int) error {
 	// why: every daemon's ids are its own random ones; two demo servers in one app must not share any.
 	tag := hex.EncodeToString(binary.BigEndian.AppendUint64(nil, rand.Uint64()))[:6]
 	d.menus = map[string]bool{}
+	d.feeds = map[string]*remote.Feed{}
+	d.peeks = map[string][]remote.PeekLine{}
 	for i := range d.tabs {
+		origID := d.tabs[i].ID
 		d.tabs[i].ID, d.tabs[i].Pane = tag+d.tabs[i].ID, tag+d.tabs[i].Pane
 		if d.tabs[i].HoldMenu {
 			d.menus[d.tabs[i].Pane] = true
 		}
 		if d.tabs[i].Parent != "" {
 			d.tabs[i].Parent = tag + d.tabs[i].Parent
+		}
+		for j := range d.tabs[i].Workers {
+			d.tabs[i].Workers[j].ID = tag + d.tabs[i].Workers[j].ID
+			if d.tabs[i].Workers[j].Pane != "" {
+				d.tabs[i].Workers[j].Pane = tag + d.tabs[i].Workers[j].Pane
+			}
+		}
+		switch origID {
+		case "crew":
+			d.feeds[d.tabs[i].Pane] = &remote.Feed{
+				Subagents: []remote.Subagent{
+					{
+						ID:     "sub-audit",
+						Name:   "Audit hit targets",
+						Type:   "Explore",
+						Prompt: "Check 44dp hit targets and axis ticks across mobile sheets.",
+						Start:  agoT(8),
+						Latest: "Checking button dimensions in crewsheet.go.",
+						Calls: []remote.SubagentCall{
+							{Tool: "Grep", Arg: "crewHit", Time: agoT(7)},
+							{Tool: "Read", Arg: "internal/ui/mobile/crewsheet.go", Time: agoT(6), Running: true},
+						},
+					},
+					{
+						ID:    "sub-stale",
+						Name:  "Yesterday recon",
+						Type:  "Explore",
+						Start: now.Add(-20 * time.Hour),
+						End:   now.Add(-19 * time.Hour),
+					},
+				},
+				LastTurn: &remote.FeedTurn{
+					Start:        agoT(15),
+					LastActivity: agoT(2),
+					Subagents:    []int{0},
+				},
+			}
+		case "w-work":
+			d.peeks[d.tabs[i].ID] = []remote.PeekLine{
+				{Text: "Replaced the blocking flush in log writer with a bounded ring."},
+				{Text: "Verifying no stalls under concurrent load."},
+				{Text: "Running go test -race ./internal/ui/sidebar", Tone: "blue"},
+			}
+		case "w-ci":
+			d.peeks[d.tabs[i].ID] = []remote.PeekLine{
+				{Text: "Split slow tests across 4 CI shards and pushed PR #617."},
+				{Text: "Waiting for race-tests check to complete.", Tone: "muted"},
+			}
+		case "w-merged":
+			d.peeks[d.tabs[i].ID] = []remote.PeekLine{
+				{Text: "PR #615 merged cleanly to main.", Tone: "green"},
+			}
 		}
 	}
 	return nil
