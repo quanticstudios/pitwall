@@ -7,7 +7,10 @@ import (
 	"strconv"
 	"time"
 
+	"gioui.org/font"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -38,7 +41,7 @@ type listView struct {
 	// restarting are the tabs whose Restart is on its way, by State id.
 	restarting map[string]bool
 	// feed shows the Agents feed (triage.go) in place of the tree; the
-	// views row under the header switches it.
+	// bottom navigation bar switches it.
 	feed            bool
 	tabsTab, agents widget.Clickable
 }
@@ -56,7 +59,11 @@ func (l *listView) btn(id string) *widget.Clickable {
 }
 
 // rowH is a list row's height in the app's dp: 48dp once zoomed.
-const rowH unit.Dp = 35
+// navBarH is the bottom navigation bar's height in the app's dp: ~60dp once zoomed (>=56dp).
+const (
+	rowH    unit.Dp = 35
+	navBarH unit.Dp = 44
+)
 
 func (a *App) listLayout(gtx C) {
 	th, l := a.th, &a.list
@@ -74,6 +81,14 @@ func (a *App) listLayout(gtx C) {
 	if l.newTab.Clicked(gtx) {
 		l.menu = ""
 		a.openNew()
+	}
+	if !a.keyboardOpen {
+		if l.tabsTab.Clicked(gtx) {
+			l.feed = false
+		}
+		if l.agents.Clicked(gtx) {
+			l.feed = true
+		}
 	}
 	shown := a.shown()
 	if l.retry.Clicked(gtx) && shown != nil {
@@ -103,7 +118,6 @@ func (a *App) listLayout(gtx C) {
 	}
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(a.listHeader),
-		layout.Rigid(a.views),
 		layout.Rigid(a.updateLine),
 		layout.Rigid(a.updateProgress),
 		layout.Rigid(a.offlineLine),
@@ -114,6 +128,7 @@ func (a *App) listLayout(gtx C) {
 			return a.inbox(gtx)
 		}),
 		layout.Flexed(1, func(gtx C) D {
+			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 			if l.feed {
 				return a.triageLayout(gtx)
 			}
@@ -156,65 +171,89 @@ func (a *App) listLayout(gtx C) {
 			}
 			return D{Size: gtx.Constraints.Max}
 		}),
+		layout.Rigid(a.bottomNav),
 	)
 	if l.menu == "sessions" {
 		a.sessionMenu(gtx)
 	}
 }
 
-// views is the row under the header that switches the list between
-// the session's tree (Tabs) and the Agents feed, with how many agents on
-// every machine need you.
-//
-// why: two tabs, one tap from launch, not a menu: the feed is the
-// phone's other start screen.
-func (a *App) views(gtx C) D {
-	th, l := a.th, &a.list
-	if l.tabsTab.Clicked(gtx) {
-		l.feed = false
-	}
-	if l.agents.Clicked(gtx) {
-		l.feed = true
-	}
+// needsYouCount returns the total number of tabs waiting on you across every
+// session, shown as the Agents badge in the bottom navigation bar.
+func (a *App) needsYouCount() int {
 	n := 0
 	for _, s := range a.st.Sessions {
 		n += phone.NeedsYou(&a.st, s.ID)
 	}
-	tab := func(c *widget.Clickable, on bool, s string, count int) layout.FlexChild {
+	return n
+}
+
+// bottomNav is the list screen's bottom navigation bar switching between the
+// session's tree (Tabs) and the Agents feed (Agents), with the needs-you badge
+// on Agents. Hidden while the soft keyboard is open. Android already sizes the
+// window inside the system gesture/nav bar (see layoutFrame), so no extra
+// bottom inset padding is added here.
+func (a *App) bottomNav(gtx C) D {
+	if a.keyboardOpen {
+		return D{}
+	}
+	th, l := a.th, &a.list
+	n := a.needsYouCount()
+	h := gtx.Dp(navBarH)
+	tab := func(c *widget.Clickable, on bool, iconName, s string, count int) layout.FlexChild {
 		return layout.Flexed(1, func(gtx C) D {
 			return c.Layout(gtx, func(gtx C) D {
-				size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(rowH))
+				semantic.LabelOp(s).Add(gtx.Ops)
+				pointer.CursorPointer.Add(gtx.Ops)
+				size := image.Pt(gtx.Constraints.Max.X, h)
 				if c.Pressed() {
 					paint.FillShape(gtx.Ops, th.Pressed, clip.Rect{Max: size}.Op())
 				}
 				col := th.Muted
+				w := font.Medium
 				if on {
 					col = th.Fg
-					paint.FillShape(gtx.Ops, th.Primary, clip.Rect{Min: image.Pt(size.X/2-gtx.Dp(22), size.Y-gtx.Dp(2)), Max: image.Pt(size.X/2+gtx.Dp(22), size.Y)}.Op())
+					w = font.SemiBold
+					indW, indH := gtx.Dp(32), gtx.Dp(2)
+					indRect := image.Rect(size.X/2-indW/2, 1, size.X/2+indW/2, 1+indH)
+					paint.FillShape(gtx.Ops, th.Primary, clip.UniformRRect(indRect, indH/2).Op(gtx.Ops))
 				}
 				g := gtx
 				g.Constraints = layout.Exact(size)
-				layout.Center.Layout(g, func(gtx C) D {
-					gtx.Constraints.Min = image.Point{}
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, 600), th.Sp(theme.Body), col, 1, s)
-						}),
-						layout.Rigid(func(gtx C) D {
-							if count == 0 {
-								return D{}
-							}
-							return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D { return badge(gtx, th, count) })
-						}),
-					)
+				layout.Inset{Top: 3}.Layout(g, func(gtx C) D {
+					return layout.Center.Layout(gtx, func(gtx C) D {
+						gtx.Constraints.Min = image.Point{}
+						return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								is := gtx.Dp(15)
+								d := sidebar.Icon(gtx, iconName, is, col)
+								if count > 0 {
+									m := op.Record(gtx.Ops)
+									badge(gtx, th, count)
+									call := m.Stop()
+									off := op.Offset(image.Pt(is-gtx.Dp(2), -gtx.Dp(3))).Push(gtx.Ops)
+									call.Add(gtx.Ops)
+									off.Pop()
+								}
+								return d
+							}),
+							layout.Rigid(layout.Spacer{Height: 2}.Layout),
+							layout.Rigid(func(gtx C) D {
+								return label(gtx, th, weight(th.UIFont, w), th.Sp(theme.Caption), col, 1, s)
+							}),
+						)
+					})
 				})
 				return D{Size: size}
 			})
 		})
 	}
-	paint.FillShape(gtx.Ops, th.Sidebar, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(rowH))}.Op())
-	d := layout.Flex{}.Layout(gtx, tab(&l.tabsTab, !l.feed, "Tabs", 0), tab(&l.agents, l.feed, "Agents", n))
-	paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
+	paint.FillShape(gtx.Ops, th.Sidebar, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
+	d := layout.Flex{}.Layout(gtx,
+		tab(&l.tabsTab, !l.feed, "layers", "Tabs", 0),
+		tab(&l.agents, l.feed, "bot", "Agents", n),
+	)
+	paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Max: image.Pt(d.Size.X, 1)}.Op())
 	return d
 }
 
