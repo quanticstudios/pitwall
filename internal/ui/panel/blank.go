@@ -35,12 +35,6 @@ var crewEmptyBlank = blank{
 // blankFor is what view v shows instead of its rows, nil when it has rows.
 func blankFor(in *Input, v View) *blank {
 	switch v {
-	case ViewCrew:
-		if in.HasCrew() {
-			return nil
-		}
-		b := crewEmptyBlank
-		return &b
 	case ViewChanges:
 		switch {
 		case in.Git && len(in.Files) == 0:

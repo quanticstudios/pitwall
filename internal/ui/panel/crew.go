@@ -208,6 +208,17 @@ func currentTurnWindow(feed *flow.Feed, idx int, s *flow.Subagent, now time.Time
 func subagentWindow(feed *flow.Feed, idx int, s *flow.Subagent, now time.Time) (keep bool, expires time.Time) {
 	if s.Running() {
 		last := subagentLastActivity(s)
+		// Keep a running subagent alive while the chat's current turn still has
+		// activity (for example when blocked on one long call or when the
+		// provider records no subagent calls); expire once both have been quiet
+		// for finishedSubagentWindow.
+		if feed != nil && len(feed.Turns) > 0 {
+			if cur := &feed.Turns[len(feed.Turns)-1]; cur.End.IsZero() {
+				if ct := turnLastActivity(feed, cur); ct.After(last) {
+					last = ct
+				}
+			}
+		}
 		if last.IsZero() {
 			return true, time.Time{}
 		}

@@ -869,4 +869,39 @@ func TestWorkerPeekSourcesAndSubscriptions(t *testing.T) {
 	if !slices.Equal(texts(gotChat), []string{"Chat worker reply"}) {
 		t.Fatalf("chat worker peek = %q, want [Chat worker reply]", texts(gotChat))
 	}
+
+	// New turn after an earlier completed turn: previous turn's assistant text
+	// must NOT appear above the new running command, and workerPeek must fall
+	// back to agent.LiveScreen for the new turn's streaming reply.
+	t1, t2 := "t1", "t2"
+	b.chatReady["p-claude"] = true
+	b.chats["p-claude"] = session.Snapshot{
+		SessionID: "p-claude",
+		Provider:  model.ProviderClaude,
+		Turns: []session.TurnSummary{
+			{ID: t1, State: session.TurnCompleted},
+			{ID: t2, State: session.TurnRunning},
+		},
+		Content: []session.Item{
+			{ID: "u1", Kind: session.KindUserPrompt, TurnID: &t1, Text: "Old task"},
+			{ID: "a1", Kind: session.KindAssistantText, TurnID: &t1, Text: "Previous turn final answer"},
+			{ID: "u2", Kind: session.KindUserPrompt, TurnID: &t2, Text: "New task"},
+			{ID: "tc2", Kind: session.KindToolCall, TurnID: &t2, Tool: &session.ToolCall{ToolName: "Bash", Command: "go test ./internal/ui/panel", Status: "running"}},
+		},
+	}
+	gotNewTurn := u.workerPeek(&st, "p-claude", "", nil, 6)
+	assertNoChrome("claude-new-turn", gotNewTurn)
+	for _, l := range gotNewTurn {
+		if strings.Contains(l.Text, "Previous turn final answer") {
+			t.Fatalf("new turn peek leaked previous turn answer: %+v", gotNewTurn)
+		}
+	}
+	if !slices.ContainsFunc(gotNewTurn, func(l panel.ScreenLine) bool { return strings.Contains(l.Text, "Streaming the fix summary") }) {
+		t.Fatalf("new turn peek did not fall back to LiveScreen: %+v", gotNewTurn)
+	}
+	if !slices.ContainsFunc(gotNewTurn, func(l panel.ScreenLine) bool {
+		return l.Text == "Running go test ./internal/ui/panel" && l.Tone == panel.ToneBlue
+	}) {
+		t.Fatalf("new turn peek missing running tool call: %+v", gotNewTurn)
+	}
 }

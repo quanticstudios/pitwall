@@ -405,6 +405,34 @@ func TestCrewStaleUnclosedTurnAndRunningSubagent(t *testing.T) {
 	if len(items) != 1 || !activeLongSub.HasCrew() || items[0].subagent.ID != "active-long" {
 		t.Fatalf("active long running subagent = %+v (HasCrew=%v), want active-long", items, activeLongSub.HasCrew())
 	}
+
+	// Running subagent with no Calls started 3h ago stays live while its parent
+	// chat turn is still active (e.g. another call 15m ago), and expires once
+	// both the subagent and turn have been quiet for >2h.
+	liveTurnLongSub := Input{
+		Now: now,
+		Feed: &flow.Feed{
+			Turns: []flow.Turn{{
+				Prompt:    "long turn",
+				Start:     now.Add(-3 * time.Hour),
+				Subagents: []int{0},
+				Calls:     []flow.Call{{Time: now.Add(-15 * time.Minute), Tool: "Bash"}},
+			}},
+			Subagents: []flow.Subagent{{
+				ID:    "no-calls-sub",
+				Name:  "blocked on one call",
+				Start: now.Add(-3 * time.Hour),
+			}},
+		},
+	}
+	items = buildCrewItems(&liveTurnLongSub)
+	if len(items) != 1 || !liveTurnLongSub.HasCrew() || items[0].subagent.ID != "no-calls-sub" {
+		t.Fatalf("running subagent in active turn = %+v (HasCrew=%v), want no-calls-sub", items, liveTurnLongSub.HasCrew())
+	}
+	liveTurnLongSub.Feed.Turns[0].Calls[0].Time = now.Add(-2*time.Hour - 10*time.Minute)
+	if items := buildCrewItems(&liveTurnLongSub); len(items) != 0 || liveTurnLongSub.HasCrew() {
+		t.Fatalf("running subagent after both subagent and turn quiet >2h = %+v (HasCrew=%v), want empty/false", items, liveTurnLongSub.HasCrew())
+	}
 }
 
 // TestCrewIdleWorkerDoesNotStretchAxis verifies a worker idle since yesterday
