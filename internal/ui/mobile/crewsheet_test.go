@@ -549,3 +549,167 @@ func TestCrewPhoneSizingAxisAndHitTargets(t *testing.T) {
 		t.Errorf("crewLaneBar height = %ddp, want >= 44dp", sz.Y)
 	}
 }
+
+func TestCrewLegacySendReportsSent(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+
+	// Older daemon answers /api/send with only {"id": 7} (neither Delivered nor Queued set).
+	spy := &crewSpyAPI{sendRes: remote.SendResult{ID: 7}}
+	c := newChat("lead")
+	c.sheet.open = true
+	env := chatEnv{
+		Open:   true,
+		Online: true,
+		Now:    now,
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Workers: []remote.Worker{
+				{Worker: model.Worker{ID: "w1", Name: "worker-1", Group: model.WorkMoving, Chip: "working"}, Pane: "p1", State: model.LaneWorking},
+			},
+		},
+		Do: func(call func(context.Context, chatAPI) error, done func(error)) {
+			done(call(context.Background(), spy))
+		},
+	}
+
+	runCrewFrame(&c, th, env)
+	lu := c.sheet.lane("w:w1")
+	lu.btn.Click()
+	runCrewFrame(&c, th, env)
+	lu.ed.SetText("status")
+	lu.sendBtn.Click()
+	runCrewFrame(&c, th, env)
+	if lu.feedback != "Sent" || lu.feedbackErr {
+		t.Fatalf("legacy send feedback = (%q, err=%v), want (Sent, false)", lu.feedback, lu.feedbackErr)
+	}
+}
+
+func TestCrewPeekRefreshKeyedToWorker(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	at1 := now.Add(-5 * time.Minute).UnixNano()
+	at2 := now.Add(-1 * time.Minute).UnixNano()
+
+	spy := &crewSpyAPI{peekLines: []remote.PeekLine{{Text: "hello"}}}
+	c := newChat("lead")
+	c.sheet.open = true
+	env := chatEnv{
+		Open:    true,
+		Online:  true,
+		CanPeek: true,
+		Now:     now,
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Workers: []remote.Worker{
+				{Worker: model.Worker{ID: "w1", Name: "worker-1", Group: model.WorkMoving, Chip: "working"}, Pane: "p1", State: model.LaneWorking, At: at1},
+			},
+		},
+		Do: func(call func(context.Context, chatAPI) error, done func(error)) {
+			done(call(context.Background(), spy))
+		},
+	}
+
+	runCrewFrame(&c, th, env)
+	lu := c.sheet.lane("w:w1")
+	lu.btn.Click()
+	runCrewFrame(&c, th, env)
+	if len(spy.peeks) != 1 {
+		t.Fatalf("initial open peeks = %d, want 1", len(spy.peeks))
+	}
+
+	// Unrelated tabs updates (e.g. another tab's spinner) must NOT re-fetch peek.
+	c.tabUpdates += 5
+	runCrewFrame(&c, th, env)
+	if len(spy.peeks) != 1 {
+		t.Fatalf("unrelated tabs update re-fetched peek: %d calls, want 1", len(spy.peeks))
+	}
+
+	// Changing worker's At, State, or Queued DOES trigger a refresh.
+	env.Tab.Workers[0].At = at2
+	runCrewFrame(&c, th, env)
+	if len(spy.peeks) != 2 {
+		t.Fatalf("worker At change peeks = %d, want 2", len(spy.peeks))
+	}
+	env.Tab.Workers[0].State = model.LaneCI
+	runCrewFrame(&c, th, env)
+	if len(spy.peeks) != 3 {
+		t.Fatalf("worker State change peeks = %d, want 3", len(spy.peeks))
+	}
+	env.Tab.Workers[0].Queued = 1
+	runCrewFrame(&c, th, env)
+	if len(spy.peeks) != 4 {
+		t.Fatalf("worker Queued change peeks = %d, want 4", len(spy.peeks))
+	}
+}
+
+func TestCrewNeedsYouReopensOnNewAskAndClearsFeedback(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	at1 := now.Add(-3 * time.Minute).UnixNano()
+	at2 := now.Add(-1 * time.Minute).UnixNano()
+
+	spy := &crewSpyAPI{sendRes: remote.SendResult{ID: 1, Delivered: true}}
+	c := newChat("lead")
+	c.sheet.open = true
+	env := chatEnv{
+		Open:   true,
+		Online: true,
+		Now:    now,
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Workers: []remote.Worker{
+				{
+					Worker:        model.Worker{ID: "w1", Name: "worker-1", Group: model.WorkNeedsYou, Chip: "1 for you"},
+					Pane:          "p1",
+					Agent:         "claude",
+					State:         model.LaneNeedsYou,
+					At:            at1,
+					ActivityState: string(model.StateAwaitingInput),
+					Detail:        "First question?",
+					Options:       []string{"Yes", "No"},
+				},
+			},
+		},
+		Do: func(call func(context.Context, chatAPI) error, done func(error)) {
+			done(call(context.Background(), spy))
+		},
+	}
+
+	// First question auto-opens, answer leaves Delivered feedback, user collapses lane.
+	runCrewFrame(&c, th, env)
+	lu := c.sheet.lane("w:w1")
+	if !lu.open {
+		t.Fatal("first needs-you did not auto-open")
+	}
+	lu.optBtn[0].Click()
+	runCrewFrame(&c, th, env)
+	if lu.feedback != "Delivered" {
+		t.Fatalf("feedback = %q, want Delivered", lu.feedback)
+	}
+	lu.btn.Click()
+	runCrewFrame(&c, th, env)
+	if lu.open {
+		t.Fatal("clicking lane did not close it")
+	}
+
+	// Same askAt keeps it closed.
+	runCrewFrame(&c, th, env)
+	if lu.open {
+		t.Fatal("same askAt unexpectedly re-opened closed lane")
+	}
+
+	// New askAt re-opens the lane and clears stale Delivered feedback.
+	env.Tab.Workers[0].At = at2
+	env.Tab.Workers[0].Detail = "Second question?"
+	runCrewFrame(&c, th, env)
+	if !lu.open {
+		t.Fatal("new askAt did not re-open needs-you lane")
+	}
+	if lu.feedback != "" {
+		t.Fatalf("stale feedback %q was not cleared on new askAt", lu.feedback)
+	}
+}
