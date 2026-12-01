@@ -31,7 +31,7 @@ func (in *Input) baseName() string {
 func blankFor(in *Input, v View) *blank {
 	switch v {
 	case ViewCrew:
-		if in.hasCrew() {
+		if in.HasCrew() {
 			return nil
 		}
 		return &blank{icon: "bot", text: "No workers yet. Child tabs and subagents started here appear as lanes."}

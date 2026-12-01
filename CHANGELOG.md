@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## v0.3.22
 
+- Crew tab polish: finished subagents drop out once older than two hours (unless finished in the current turn) so idle tabs hide Crew instead of stretching the axis to days, the Crew tab count matches the drawn lanes, lane rows give names the full column width with the full name on hover and move the "subagent" tag into the open drawer, the legend lists only states present in the drawn lanes (including done and idle) and hides when redundant, and axis ticks align to the track timeline.
 - Crew lanes no longer show an idle worker as working with a spinner. A worker tab with no agent activity, or an agent between turns without a pull request, now draws a muted "idle" lane, matching the sidebar.
 
 ## v0.3.21

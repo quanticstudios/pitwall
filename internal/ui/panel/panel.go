@@ -56,6 +56,9 @@ type Panel struct {
 	actions   []CrewAction
 	openPanes []string
 	editing   bool
+	tipKey    string
+	tipSince  time.Time
+	tipShown  time.Time
 
 	// Set while drawing: something pulses or spins, or a duration ticks.
 	live, tick bool
@@ -96,6 +99,7 @@ func (p *Panel) Editing() bool { return p.editing }
 func (p *Panel) Blur() {
 	p.editing = false
 	p.menuOpen = false
+	p.tipKey = ""
 }
 
 // SetSendFeedback records a delivery note ("delivered", "queued: ...", or an
@@ -147,7 +151,8 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	if p.port.Clicked(gtx) {
 		p.url = in.DevURL
 	}
-	tabs := tabsFor(&in)
+	crewItems := buildCrewItems(&in)
+	tabs := tabsForCrew(&in, crewItems)
 	hasTimeline := in.agent() != ""
 	for _, t := range tabs {
 		if b := p.tabBtn[t.view]; b != nil && b.Clicked(gtx) {
@@ -195,12 +200,12 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		p.view = tabs[0].view
 	}
 
-	crewItems := buildCrewItems(&in)
 	if p.view == ViewCrew {
 		p.crewUpdate(gtx, &in, crewItems)
 	} else {
 		p.editing = false
 		p.openPanes = p.openPanes[:0]
+		p.tipKey = ""
 	}
 
 	size := gtx.Constraints.Max
@@ -228,17 +233,32 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	// The timeline follows its newest line once it overflows; a short one
 	// stays at the top.
 	l.ScrollToEnd = p.view == ViewTimeline && l.Position.Length > bgtx.Constraints.Max.Y
+	heights := make([]int, len(items))
 	l.Layout(bgtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-		return inset.Layout(gtx, items[i])
+		dm := inset.Layout(gtx, items[i])
+		heights[i] = dm.Size.Y
+		return dm
 	})
 	off.Pop()
 	header.Add(gtx.Ops)
+	if d.tipText != "" && d.tipIdx >= l.Position.First && d.tipIdx < len(heights) {
+		rowY := -l.Position.Offset
+		for i := l.Position.First; i < d.tipIdx; i++ {
+			rowY += heights[i]
+		}
+		anchor := image.Rect(gtx.Dp(14)+gtx.Dp(6), hd.Size.Y+rowY, gtx.Dp(14)+d.tipRowW, hd.Size.Y+rowY+d.tipRowH)
+		d.drawCrewNameTip(gtx, anchor, size)
+	}
 
 	switch {
 	case p.live && !anim.Reduced():
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
 	case p.tick:
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Truncate(time.Second).Add(time.Second)})
+	default:
+		if exp := crewNextExpiry(crewItems, in.Now); !exp.IsZero() {
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(max(time.Millisecond, exp.Sub(in.Now)))})
+		}
 	}
 	return layout.Dimensions{Size: size}
 }
@@ -251,6 +271,10 @@ type drawer struct {
 	in        *Input
 	t         float64 // seconds since the panel's first frame, for animations
 	crewItems []crewItem
+	tipText   string
+	tipIdx    int
+	tipRowH   int
+	tipRowW   int
 }
 
 func (d *drawer) ui(size unit.Sp, col color.NRGBA, s string) layout.Widget {
