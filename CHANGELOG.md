@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.3.24
 
 - Crew sections and segment durations: split Crew lanes into a `Workers` section above a `Subagents` section with sidebar-style hairline dividers and counts when both kinds are present (hiding headers when only one kind appears, while keeping the shared time axis, legend, and tab/chip counts), added desktop track hover tooltips showing each segment's state, wall-clock span, and duration (with at least a 6px hit target and hoverable idle gaps between segments), and added a quiet per-state duration summary line inside open worker lanes on both desktop and phone.
 - Reply text in the desktop chat now uses the chat column's full width, as tables and code already did, instead of stopping near 72 characters. `[chat] width` (comfortable, standard or full) still sets how wide the column grows.
