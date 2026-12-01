@@ -18,11 +18,12 @@ func ForUser(w Workspace, a Activity) bool { return Orchestrator(w) || !TurnDone
 // WaitsOnUser reports whether a waits for the user: a question, an
 // approval, a plan or an error. Any tab's, worker or not, shows a notice.
 func WaitsOnUser(a Activity) bool {
-	switch a.State {
-	case StateAwaitingInput, StatePendingApproval, StatePlanReady, StateError:
-		return true
-	}
-	return false
+	return AwaitingAnswer(a.State) || a.State == StateError
+}
+
+// AwaitingAnswer reports whether an approval, question or plan needs an answer.
+func AwaitingAnswer(s AgentState) bool {
+	return s == StatePendingApproval || s == StateAwaitingInput || s == StatePlanReady
 }
 
 // NoticeBody is a notice's second line: the state's label and the first

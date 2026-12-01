@@ -2524,12 +2524,20 @@ const turnWait = 2 * time.Second
 // on its own. It returns the checkpoint's commit, "" for none or past
 // turnWait.
 func (d *Daemon) checkpointWait(dir, ws string) string {
+	start := time.Now()
 	done := make(chan string, 1)
-	go func() { done <- d.checkpoint(dir, ws) }()
+	go func() {
+		rev := d.checkpoint(dir, ws)
+		if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
+			log.Printf("tab %s: checkpoint in %q took %v", ws, logs.Redact(dir), elapsed.Round(time.Millisecond))
+		}
+		done <- rev
+	}()
 	select {
 	case rev := <-done:
 		return rev
 	case <-time.After(turnWait):
+		log.Printf("tab %s: checkpoint in %q exceeded the %v prompt wait", ws, logs.Redact(dir), turnWait)
 		return ""
 	}
 }

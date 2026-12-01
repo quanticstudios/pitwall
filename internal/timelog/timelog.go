@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/logs"
+	"github.com/quanticstudios/pitwall/internal/model"
 )
 
 // Version is the schema version every line carries as "v".
@@ -57,14 +58,16 @@ type Event struct {
 	Cwd      string    `json:"cwd,omitempty"` // a turn's pane folder, as on error lines
 
 	// A turn. The parts, in ms, add up to Ms.
-	Start time.Time        `json:"start,omitzero"`
-	End   string           `json:"end,omitempty"`
-	Ms    int64            `json:"ms,omitempty"`
-	Model int64            `json:"model,omitempty"`
-	Wait  int64            `json:"wait,omitempty"`  // waiting on the user: approvals, questions, plans
-	Tools map[string]int64 `json:"tools,omitempty"` // by kind
-	Reply int64            `json:"reply,omitempty"` // from the pane's previous turn's end to this start
-	Slow  []Cmd            `json:"slow,omitempty"`
+	Start        time.Time                  `json:"start,omitzero"`
+	End          string                     `json:"end,omitempty"`
+	Ms           int64                      `json:"ms,omitempty"`
+	Model        int64                      `json:"model,omitempty"`
+	Unattributed int64                      `json:"unattributed,omitempty"` // model and tool time the agent does not report separately
+	Wait         int64                      `json:"wait,omitempty"`
+	Waits        map[model.AgentState]int64 `json:"waits,omitempty"` // approval, question and plan portions of Wait
+	Tools        map[string]int64           `json:"tools,omitempty"` // by kind
+	Reply        int64                      `json:"reply,omitempty"` // from the pane's previous turn's end to this start
+	Slow         []Cmd                      `json:"slow,omitempty"`
 
 	// A milestone.
 	PR int    `json:"pr,omitempty"`

@@ -15,6 +15,8 @@ import (
 // The waits between reconnect tries double from retryMin up to retryMax.
 var retryMin, retryMax = 500 * time.Millisecond, 30 * time.Second
 
+const remoteRetryMax = 5 * time.Minute
+
 // foldIn is s with the sessions in to, each a part of a shared session
 // here, folded into that session: their groups, tabs, closed tabs and tasks move to it,
 // the sessions themselves go, and so do the tabs in forget.

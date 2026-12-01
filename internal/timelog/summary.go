@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/quanticstudios/pitwall/internal/model"
 )
 
 // Summary is a window of the log as Settings shows it. Times are ms.
@@ -18,7 +20,8 @@ type Summary struct {
 	Agent, Wait int64 // the agents' time, waiting on the user left out, and that wait
 	Reply       int64 // the median time the user took to send the next prompt
 	Replies     int
-	Parts       map[string]int64 // Model, Wait and each tool kind
+	Parts       map[string]int64           // Model, Unattributed, Wait and each tool kind
+	Waits       map[model.AgentState]int64 // empty state for waits logged without a kind
 	Days        []Day
 	Sinks       []Sink
 	Polls       []Sink // CI's kept commands by Poll name, the most time first
@@ -92,7 +95,7 @@ func SinkKey(cmd string) string {
 // in evs, with each tab's milestones read from all of evs. Days are cut at
 // midnight in loc.
 func Summarize(evs []Event, from, to time.Time, loc *time.Location) Summary {
-	s := Summary{From: from, To: to, Parts: map[string]int64{}}
+	s := Summary{From: from, To: to, Parts: map[string]int64{}, Waits: map[model.AgentState]int64{}}
 	day0 := time.Date(from.In(loc).Year(), from.In(loc).Month(), from.In(loc).Day(), 0, 0, 0, 0, loc)
 	for d := day0; !d.After(to); d = d.AddDate(0, 0, 1) {
 		s.Days = append(s.Days, Day{Date: d, Parts: map[string]int64{}})
@@ -114,7 +117,22 @@ func Summarize(evs []Event, from, to time.Time, loc *time.Location) Summary {
 		s.Agent += e.Agent()
 		s.Wait += e.Wait
 		var tools int64
+		if e.Provider == string(model.ProviderAntigravity) {
+			e.Unattributed += e.Model
+			e.Model = 0
+		}
 		parts := map[string]int64{Model: e.Model, Wait: e.Wait}
+		if e.Unattributed > 0 {
+			parts[Unattributed] = e.Unattributed
+		}
+		remaining := e.Wait
+		for k, v := range e.Waits {
+			s.Waits[k] += v
+			remaining -= v
+		}
+		if remaining > 0 {
+			s.Waits[""] += remaining
+		}
 		for k, v := range e.Tools {
 			parts[k] += v
 			tools += v
@@ -282,6 +300,25 @@ func Between(a, b time.Time) string {
 	return Dur(b.Sub(a).Milliseconds())
 }
 
+// WaitBreakdown names the recorded reasons for waiting and the time of each.
+func (s Summary) WaitBreakdown() string {
+	var parts []string
+	for _, v := range []struct {
+		kind model.AgentState
+		name string
+	}{
+		{model.StatePendingApproval, "approvals"},
+		{model.StateAwaitingInput, "questions"},
+		{model.StatePlanReady, "plans"},
+		{"", "unknown reason"},
+	} {
+		if n := s.Waits[v.kind]; n > 0 {
+			parts = append(parts, Dur(n)+" "+v.name)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
 // ByTime is the kinds in s.Parts with any time, the most first.
 func (s Summary) ByTime() []string {
 	var ks []string
@@ -305,6 +342,9 @@ func Report(s Summary, n int, span string) string {
 		"Find what takes the most time and tell me what to change to cut it: my CLAUDE.md or AGENTS.md, tests, builds, CI or how I review.\n\n")
 	fmt.Fprintf(&b, "- %d turns, median %s, p90 %s\n", s.Turns, Dur(s.Median), Dur(s.P90))
 	fmt.Fprintf(&b, "- Agents worked %s; inside turns they waited %s on me (approvals, questions, plans)\n", Hours(s.Agent), Hours(s.Wait))
+	if waits := s.WaitBreakdown(); waits != "" {
+		fmt.Fprintf(&b, "- Wait breakdown: %s\n", waits)
+	}
 	if s.Replies > 0 {
 		fmt.Fprintf(&b, "- After a turn ended, I took a median %s to send the next prompt (%d replies)\n", Dur(s.Reply), s.Replies)
 	}

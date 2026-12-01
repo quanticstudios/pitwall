@@ -432,7 +432,7 @@ func TestAgyScreenWaitRecordedInTiming(t *testing.T) {
 	if turn.Wait < 50 {
 		t.Fatalf("turn.Wait = %dms, want >= 50ms (turn=%+v)", turn.Wait, turn)
 	}
-	if turn.Model+turn.Wait != turn.Ms {
-		t.Errorf("turn parts mismatch: model=%d wait=%d ms=%d", turn.Model, turn.Wait, turn.Ms)
+	if turn.Model != 0 || turn.Unattributed+turn.Wait != turn.Ms || turn.Waits[model.StatePendingApproval] != turn.Wait {
+		t.Errorf("turn parts mismatch: %+v", turn)
 	}
 }

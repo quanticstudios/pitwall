@@ -491,3 +491,15 @@ func TestGroupSummary(t *testing.T) {
 		t.Fatalf("an idle group shows %v", got)
 	}
 }
+
+func TestWaitingText(t *testing.T) {
+	now := time.Now()
+	a := model.Activity{State: model.StatePendingApproval, UpdatedAt: now.Add(-2 * time.Hour)}
+	if got := waitingText(now, &a); got != "Waiting 2h" {
+		t.Fatalf("wait: %q", got)
+	}
+	a.State = model.StateError
+	if got := waitingText(now, &a); got != "" {
+		t.Fatalf("error is not an unanswered prompt: %q", got)
+	}
+}

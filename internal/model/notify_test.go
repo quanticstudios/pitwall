@@ -202,8 +202,8 @@ func TestNotificationsSendInOrder(t *testing.T) {
 	if strings.Join(order, ",") != "a,b,c" {
 		t.Fatalf("delivered %v, want a, b, c at once", order)
 	}
-	if !h.Idle() {
-		t.Fatalf("still pending: %v", h.pending)
+	if len(h.pending) != 0 || !h.Next().Equal(now.Add(promptReminderAfter)) {
+		t.Fatalf("initial notifications should leave only the reminder: %v, %v", h.pending, h.Next())
 	}
 
 	later := in("a", StateError)
@@ -226,5 +226,40 @@ func TestUrgent(t *testing.T) {
 		if got := Urgent(Activity{State: s}); got != want {
 			t.Errorf("Urgent(%s) = %v", s, got)
 		}
+	}
+}
+
+func TestUnansweredPromptReminder(t *testing.T) {
+	now := time.Now()
+	ask := Activity{PaneID: "p", WorkspaceID: "w", State: StatePendingApproval, UpdatedAt: now}
+	due := now.Add(promptReminderAfter)
+	h, out := DecideNotifications(Notifications{}, []Activity{ask}, false, "", now)
+	if len(out) != 0 || h.Idle() || !h.Next().Equal(due) {
+		t.Fatalf("baseline notified or missed its timer: %v, %v", out, h.Next())
+	}
+	if _, out = DecideNotifications(h, nil, false, "", due); len(out) != 0 {
+		t.Fatal("an answered prompt sent a reminder")
+	}
+	notice := ask
+	notice.State, notice.Notice = StateAwaitingInput, true
+	if next, out := DecideNotifications(h, []Activity{notice}, false, "", due); len(out) != 0 || !next.Next().IsZero() {
+		t.Fatal("a terminal notice should not send a reminder")
+	}
+	h, out = DecideNotifications(h, []Activity{ask}, true, ask.WorkspaceID, due)
+	if len(out) != 0 || !h.Next().IsZero() {
+		t.Fatalf("the visible prompt should wait for blur: %v, %v", out, h.Next())
+	}
+	h, out = DecideNotifications(h, []Activity{ask}, false, "", due)
+	if len(out) != 1 || out[0].PaneID != ask.PaneID || !h.Next().IsZero() {
+		t.Fatalf("expected one reminder: %v, %v", out, h.Next())
+	}
+	h, out = DecideNotifications(h, []Activity{ask}, false, "", due.Add(time.Hour))
+	if len(out) != 0 {
+		t.Fatal("one prompt sent a second reminder")
+	}
+	ask.UpdatedAt = due.Add(time.Hour)
+	h, out = DecideNotifications(h, []Activity{ask}, false, "", ask.UpdatedAt)
+	if len(out) != 0 || !h.Next().Equal(ask.UpdatedAt.Add(promptReminderAfter)) {
+		t.Fatalf("new prompt did not schedule its own reminder: %v, %v", out, h.Next())
 	}
 }

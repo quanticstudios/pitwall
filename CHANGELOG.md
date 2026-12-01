@@ -28,6 +28,11 @@ takes `--dry-run`.
 - A mid-sentence `/skill` picked from the `/` menu (such as `/fleet`) in an Antigravity or Claude Code chat now prepends `/skill ` on send while keeping your text intact, so the agent runs the skill instead of ignoring it; free-text `/words` that were not picked are never rewritten, leading `/skill` prompts stay unchanged, Claude `-p` chats prepend at most one picked skill, Codex keeps `$skill` anywhere, and the composer highlights only commands and skills that will actually run.
 - The right panel now opens with a Crew tab showing one live timeline lane per worker and Claude subagent, with working, CI running, PR open, needs you, failed, and merged segments on an adaptive time axis, a top "N needs you" banner, inline question answer buttons and free-text replies with delivered/queued status, inline 6-line screen peeks with PR/CI badges, queued counts, Open tab, and Kill confirmation. Flow is removed, Subagents merges into Crew, Timeline moves to the header's overflow menu, Plan becomes a compact "Plan N of M" header line, the old Workers rail beside orchestrator chats is removed, and the panel auto-opens the first time a tab starts a worker.
 - The daemon now records per-worker lane state history across restarts (wire level 111) and reports per-pane send and answer delivery outcomes back to GUI clients while preserving queue order on rapid sends.
+- Blocked tabs show how long they have waited. Pitwall reminds you once per unanswered approval, question or plan after 15 minutes.
+- Timing breaks out approvals, questions and plans. It shows Antigravity time without measured tool durations as unattributed.
+- Offline SSH hosts back off to five minutes between retries. Retry now still connects immediately.
+- Pull request polling logs the failing GitHub endpoint once per consecutive failure. Slow checkpoints log the workspace, elapsed time and prompt timeout.
+- Agent errors suggests how to find missing files and check executables before running them.
 
 ## v0.3.20
 

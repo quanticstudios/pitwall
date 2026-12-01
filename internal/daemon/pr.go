@@ -12,6 +12,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
+	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
@@ -205,11 +206,13 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 	}
 	settle := len(answers) > 0 && d.o.Settle != nil && d.o.Settle().SettleOnMerge
 	d.mu.Lock()
+	logged := map[string]bool{}
 	for k, a := range answers {
 		s := d.prs.seen[k]
 		if s == nil {
 			continue // its tabs went while gh ran
 		}
+		previous := s.err
 		s.at, s.err = now, a.err
 		switch {
 		case a.err == nil:
@@ -223,7 +226,17 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 			}
 		default:
 			s.fails++
-			log.Printf("pull requests: %q", a.err)
+			if previous == nil || previous.Error() != a.err.Error() {
+				msg := a.err.Error()
+				if !strings.HasPrefix(msg, "gh api: HTTP ") {
+					dir, branch, _ := strings.Cut(k, "\x00")
+					msg += " (" + dir + ", " + branch + ")"
+				}
+				if !logged[msg] {
+					log.Printf("pull requests: %q", logs.Redact(msg))
+					logged[msg] = true
+				}
+			}
 		}
 	}
 	changed := false

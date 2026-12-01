@@ -139,6 +139,7 @@ func (p *Page) timeParts() []part {
 	th := p.th
 	return []part{
 		{"Model", []string{timelog.Model}, th.Blue},
+		{"Unattributed", []string{timelog.Unattributed}, theme.Mix(th.SurfaceSecondary, th.Blue, 0.55)},
 		{"Tests", []string{timelog.Test}, theme.Mix(th.Red, th.Yellow, 0.5)},
 		{"Builds", []string{timelog.Build}, th.Purple},
 		{"CI and gh", []string{timelog.CI}, th.Green},
@@ -261,13 +262,19 @@ func (p *Page) timingHead(gtx gl.Context, s *timelog.Summary, win string) gl.Dim
 	total := s.Agent + s.Wait
 	head := "No tool time in these turns"
 	for _, k := range s.ByTime() {
-		if k != timelog.Model && k != timelog.Wait {
+		if k != timelog.Model && k != timelog.Wait && k != timelog.Unattributed {
 			head = timelog.Label(k) + " took " + timelog.Pct(s.Parts[k], total) + " of turn time"
 			break
 		}
 	}
 	sub := fmt.Sprintf("The model took %s and waiting on you %s, over %s.",
 		timelog.Pct(s.Parts[timelog.Model], total), timelog.Pct(s.Wait, total), plural(s.Turns, "turn"))
+	if n := s.Parts[timelog.Unattributed]; n > 0 {
+		sub += " Unattributed time was " + timelog.Pct(n, total) + "."
+	}
+	if waits := s.WaitBreakdown(); waits != "" {
+		sub += " Wait breakdown: " + waits + "."
+	}
 	return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 			return p.para(gtx, weight(th.UIFont, font.SemiBold), p.sp(24), th.Fg, head)

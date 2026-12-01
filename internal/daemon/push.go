@@ -29,6 +29,9 @@ func (d *Daemon) pushLoop(ctx context.Context, p *remote.Pusher) {
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
+	if due := h.Next(); !due.IsZero() {
+		timer.Reset(time.Until(due))
+	}
 	for {
 		select {
 		case <-ctx.Done():

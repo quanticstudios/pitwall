@@ -10,8 +10,9 @@ import (
 // Kinds of time in a turn: the model, waiting on the user, and each kind
 // of tool call.
 const (
-	Model = "model"
-	Wait  = "wait"
+	Model        = "model"
+	Unattributed = "unattributed"
+	Wait         = "wait"
 
 	// Shell commands.
 	Test    = "test"
@@ -32,13 +33,15 @@ const (
 )
 
 // Kinds is every kind, in the order a report lists them.
-var Kinds = []string{Model, Test, Build, CI, Lint, Git, Install, Shell, Search, Edit, Agent, Web, MCP, Tool, Wait}
+var Kinds = []string{Model, Unattributed, Test, Build, CI, Lint, Git, Install, Shell, Search, Edit, Agent, Web, MCP, Tool, Wait}
 
 // Label names kind for a person.
 func Label(kind string) string {
 	switch kind {
 	case Model:
 		return "Model"
+	case Unattributed:
+		return "Unattributed"
 	case Wait:
 		return "Waiting on you"
 	case Test:
