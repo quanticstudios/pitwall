@@ -846,7 +846,7 @@ func (p *Page) appearance() []section {
 						p.saveValue("chat", "layout", config.Quote(o))
 					}
 				})},
-			{label: "Chat width", desc: "How wide the desktop chat's messages and composer grow. Comfortable is 736 dp, standard 960 dp, full the whole tab. Reply text stops near 96 characters either way.",
+			{label: "Chat width", desc: "How wide the desktop chat's messages and composer grow. Comfortable is 736 dp, standard 960 dp, full the whole tab.",
 				extra: "width column reading comfortable standard full", control: p.labeled("chat.width", []string{"comfortable", "standard", "full"}, []string{"Comfortable", "Standard", "Full"}, chatWidthName(p.s.Chat.Width), func(o string) {
 					if o == "standard" {
 						p.save("chat", "width", nil)

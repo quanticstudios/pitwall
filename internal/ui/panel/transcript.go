@@ -987,7 +987,7 @@ func (t *Transcript) layoutChat(gtx layout.Context, th *theme.Theme, s *session.
 	if t.isLedger() {
 		d.ledger = true
 		d.geom = ledgerMetrics(gtx, s.Provider, size.X)
-		d.col, d.proseW = d.geom.textW, proseCap(d.geom.textW, d.avgChar(gtx))
+		d.col, d.proseW = d.geom.textW, d.geom.textW
 		col, x0 = d.geom.textW, d.geom.textX
 		planH = d.planStrip(gtx, size)
 	} else {
@@ -996,7 +996,7 @@ func (t *Transcript) layoutChat(gtx layout.Context, th *theme.Theme, s *session.
 		if t.Width > 0 {
 			col = min(col, gtx.Dp(t.Width))
 		}
-		d.col, d.proseW = col, proseCap(col, d.avgChar(gtx))
+		d.col, d.proseW = col, col
 		x0 = (size.X - col) / 2
 	}
 

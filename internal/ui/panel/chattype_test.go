@@ -67,8 +67,8 @@ func TestChatTypeShots(t *testing.T) {
 }
 
 // TestReplyMeasure draws a long reply in both layouts in a wide pane and
-// checks its text stops at a 65 to 75 character measure, not the pane's
-// or the column's width.
+// checks its text fills the column, as tables and code do, and stays
+// inside it.
 func TestReplyMeasure(t *testing.T) {
 	th := theme.Dark()
 	turn := "t1"
@@ -79,8 +79,6 @@ func TestReplyMeasure(t *testing.T) {
 	}}
 	var ops op.Ops
 	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
-	d := &cdraw{th: th}
-	avg := d.avgChar(gtx)
 	const w, h = 1440, 700
 	for _, lay := range []string{LayoutLedger, LayoutColumn} {
 		img, ch := ledgerFrame(t, th, s, lay, w, h)
@@ -96,9 +94,8 @@ func TestReplyMeasure(t *testing.T) {
 		if lo < 0 {
 			t.Fatalf("%s: no reply drawn", lay)
 		}
-		chars := (hi - x0) / avg
-		if chars < 65 || chars > 75 || hi-x0 >= col-gtx.Dp(40) {
-			t.Errorf("%s: reply runs %d px, about %d characters, in a %d px column; want 65 to 75", lay, hi-x0, chars, col)
+		if run := hi - x0; run < col-gtx.Dp(40) || run > col {
+			t.Errorf("%s: reply runs %d px in a %d px column; want it to fill the column", lay, run, col)
 		}
 	}
 }

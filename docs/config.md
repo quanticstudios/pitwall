@@ -210,9 +210,8 @@ live while keeping your scroll position.
 
 `[chat] width` sets how wide a chat's transcript and composer grow:
 `comfortable` is 736 dp, `standard` (the default) is 960 dp, enough for a
-120-column diff at the 12 px mono size, and `full` uses the whole tab. Code,
-diffs and tool output use the whole column; reply prose stops near 96
-characters so lines stay readable. It applies when the config reloads, and
+120-column diff at the 12 px mono size, and `full` uses the whole tab. Reply prose,
+tables, code, diffs and tool output all use the whole column. It applies when the config reloads, and
 Settings, Chat width, sets it too.
 
 `[chat] tool_calls` sets which tool calls the desktop chat shows, in every
