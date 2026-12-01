@@ -52,13 +52,15 @@ type Panel struct {
 	menuOpen     bool
 	menuBackdrop int
 
-	crew      map[string]*laneUI
-	actions   []CrewAction
-	openPanes []string
-	editing   bool
-	tipKey    string
-	tipSince  time.Time
-	tipShown  time.Time
+	crew        map[string]*laneUI
+	actions     []CrewAction
+	openPanes   []string
+	openWorkers []string
+	hasCrew     bool
+	editing     bool
+	tipKey      string
+	tipSince    time.Time
+	tipShown    time.Time
 
 	// Set while drawing: something pulses or spins, or a duration ticks.
 	live, tick bool
@@ -91,6 +93,13 @@ func (p *Panel) Actions() []CrewAction {
 // OpenPanes returns the worker pane IDs whose lanes are expanded (or need you),
 // so the window keeps their live screen frames flowing.
 func (p *Panel) OpenPanes() []string { return p.openPanes }
+
+// OpenWorkers returns the workspace IDs of worker lanes whose peek drawer is
+// expanded, so the window only subscribes to chats for open drawers.
+func (p *Panel) OpenWorkers() []string { return p.openWorkers }
+
+// HasCrew reports whether the panel had any Crew lanes on its last Layout frame.
+func (p *Panel) HasCrew() bool { return p.hasCrew }
 
 // Editing reports whether a Crew send or answer input box holds keyboard focus.
 func (p *Panel) Editing() bool { return p.editing }
@@ -152,6 +161,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		p.url = in.DevURL
 	}
 	crewItems := buildCrewItems(&in)
+	p.hasCrew = len(crewItems) > 0
 	tabs := tabsForCrew(&in, crewItems)
 	hasTimeline := in.agent() != ""
 	for _, t := range tabs {
@@ -205,6 +215,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	} else {
 		p.editing = false
 		p.openPanes = p.openPanes[:0]
+		p.openWorkers = p.openWorkers[:0]
 		p.tipKey = ""
 	}
 

@@ -36,7 +36,7 @@ func TestChangesDevURL(t *testing.T) {
 
 func views(in *Input) string {
 	var out []string
-	for _, t := range tabsFor(in) {
+	for _, t := range tabsForCrew(in, buildCrewItems(in)) {
 		out = append(out, string(t.view)+":"+t.count)
 	}
 	return strings.Join(out, " ")
@@ -74,7 +74,7 @@ func TestTabs(t *testing.T) {
 		}
 	}
 	in := Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: subs}
-	if !tabsFor(&in)[0].live {
+	if !tabsForCrew(&in, buildCrewItems(&in))[0].live {
 		t.Error("Crew has no live dot while a subagent runs")
 	}
 	summary, active := planHeaderText(subs.Plan)

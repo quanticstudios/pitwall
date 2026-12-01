@@ -114,9 +114,25 @@ func (in *Input) agent() model.Provider {
 }
 
 // HasCrew reports whether in has any Crew lanes to draw (child workers,
-// running subagents, or recent finished subagents).
+// active subagents, or recent finished subagents) without building or sorting
+// the full lane list.
 func (in *Input) HasCrew() bool {
-	return len(buildCrewItems(in)) > 0
+	if len(in.Workers) > 0 {
+		return true
+	}
+	if in.Feed == nil || len(in.Feed.Subagents) == 0 {
+		return false
+	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	for i := range in.Feed.Subagents {
+		if keep, _ := subagentWindow(in.Feed, i, &in.Feed.Subagents[i], now); keep {
+			return true
+		}
+	}
+	return false
 }
 
 type tab struct {
@@ -126,13 +142,9 @@ type tab struct {
 	live  bool // a pulsing dot before the count
 }
 
-// tabsFor lists the top-level tabs in order: Crew first whenever the tab has
-// drawable Crew lanes, followed by Changes. Timeline sits in the header's
-// overflow menu instead of the tab bar.
-func tabsFor(in *Input) []tab {
-	return tabsForCrew(in, buildCrewItems(in))
-}
-
+// tabsForCrew lists the top-level tabs in order: Crew first whenever crew has
+// drawable lanes, followed by Changes. Timeline sits in the header's overflow
+// menu instead of the tab bar.
 func tabsForCrew(in *Input, crew []crewItem) []tab {
 	var out []tab
 	if n := len(crew); n > 0 {

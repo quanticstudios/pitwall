@@ -136,34 +136,117 @@ const maxFinishedSubagents = 3
 // stays visible in Crew before dropping out.
 const finishedSubagentWindow = 2 * time.Hour
 
-// inCurrentTurn reports whether the finished subagent at idx in feed belongs to
-// the currently running turn.
-func inCurrentTurn(feed *flow.Feed, idx int, s *flow.Subagent) bool {
+// subagentLastActivity returns the latest timestamp recorded on s (its start,
+// end, or tool calls), or zero when none are set.
+func subagentLastActivity(s *flow.Subagent) time.Time {
+	t := s.Start
+	if !s.End.IsZero() && s.End.After(t) {
+		t = s.End
+	}
+	for _, c := range s.Calls {
+		if !c.Time.IsZero() && c.Time.After(t) {
+			t = c.Time
+		}
+	}
+	return t
+}
+
+// turnLastActivity returns the latest timestamp recorded on turn t (its start,
+// end, tool calls, or subagents), or zero when none are set.
+func turnLastActivity(feed *flow.Feed, t *flow.Turn) time.Time {
+	last := t.Start
+	if !t.End.IsZero() && t.End.After(last) {
+		last = t.End
+	}
+	for _, c := range t.Calls {
+		if !c.Time.IsZero() && c.Time.After(last) {
+			last = c.Time
+		}
+	}
+	if feed != nil {
+		for _, idx := range t.Subagents {
+			if idx >= 0 && idx < len(feed.Subagents) {
+				if st := subagentLastActivity(&feed.Subagents[idx]); st.After(last) {
+					last = st
+				}
+			}
+		}
+	}
+	return last
+}
+
+// currentTurnWindow reports whether finished subagent idx belongs to an active
+// unclosed current turn (one with activity inside finishedSubagentWindow) and
+// when that turn would age out if no further activity lands.
+func currentTurnWindow(feed *flow.Feed, idx int, s *flow.Subagent, now time.Time) (active bool, expires time.Time) {
 	if feed == nil || len(feed.Turns) == 0 {
-		return false
+		return false, time.Time{}
 	}
-	cur := feed.Turns[len(feed.Turns)-1]
+	cur := &feed.Turns[len(feed.Turns)-1]
 	if !cur.End.IsZero() {
-		return false
+		return false, time.Time{}
 	}
-	if slices.Contains(cur.Subagents, idx) {
-		return true
+	member := slices.Contains(cur.Subagents, idx) || (!cur.Start.IsZero() && !s.End.IsZero() && !s.End.Before(cur.Start))
+	if !member {
+		return false, time.Time{}
 	}
-	return !cur.Start.IsZero() && !s.End.IsZero() && !s.End.Before(cur.Start)
+	last := turnLastActivity(feed, cur)
+	if last.IsZero() {
+		return true, time.Time{}
+	}
+	if now.Sub(last) > finishedSubagentWindow {
+		return false, time.Time{}
+	}
+	return true, last.Add(finishedSubagentWindow)
 }
 
-// keepFinishedSubagent reports whether a finished subagent at idx in feed is
-// recent enough to draw: either it belongs to the currently running turn, or
-// it finished within finishedSubagentWindow of now.
-func keepFinishedSubagent(feed *flow.Feed, idx int, s *flow.Subagent, now time.Time) bool {
-	if inCurrentTurn(feed, idx, s) {
-		return true
+// subagentWindow reports whether subagent idx in feed is recent enough to draw
+// and when it will expire if no new activity arrives. Both running and finished
+// subagents (as well as unclosed current turns) age out after
+// finishedSubagentWindow of inactivity so a killed session cannot leave stale
+// lanes behind.
+func subagentWindow(feed *flow.Feed, idx int, s *flow.Subagent, now time.Time) (keep bool, expires time.Time) {
+	if s.Running() {
+		last := subagentLastActivity(s)
+		// Keep a running subagent alive while the chat's current turn still has
+		// activity (for example when blocked on one long call or when the
+		// provider records no subagent calls); expire once both have been quiet
+		// for finishedSubagentWindow.
+		if feed != nil && len(feed.Turns) > 0 {
+			if cur := &feed.Turns[len(feed.Turns)-1]; cur.End.IsZero() {
+				if ct := turnLastActivity(feed, cur); ct.After(last) {
+					last = ct
+				}
+			}
+		}
+		if last.IsZero() {
+			return true, time.Time{}
+		}
+		if now.Sub(last) > finishedSubagentWindow {
+			return false, time.Time{}
+		}
+		return true, last.Add(finishedSubagentWindow)
 	}
-	return !s.End.IsZero() && now.Sub(s.End) <= finishedSubagentWindow
+	var best time.Time
+	if !s.End.IsZero() && now.Sub(s.End) <= finishedSubagentWindow {
+		best = s.End.Add(finishedSubagentWindow)
+	}
+	if active, turnExp := currentTurnWindow(feed, idx, s, now); active {
+		if turnExp.IsZero() {
+			return true, time.Time{}
+		}
+		if turnExp.After(best) {
+			best = turnExp
+		}
+	}
+	if best.IsZero() {
+		return false, time.Time{}
+	}
+	return true, best
 }
 
-// crewNextExpiry returns the earliest time any drawn finished subagent will
-// age out of finishedSubagentWindow, or zero when none expires on the clock.
+// crewNextExpiry returns the earliest time any drawn subagent will age out of
+// finishedSubagentWindow, or zero when none expires on the clock.
 func crewNextExpiry(items []crewItem, now time.Time) time.Time {
 	var soonest time.Time
 	for _, it := range items {
@@ -183,9 +266,10 @@ func crewNextExpiry(items []crewItem, now time.Time) time.Time {
 
 // buildCrewItems orders workers and subagents using model.WorkGroup: workers
 // needing a direct answer pinned first, then Needs you, Blocked, Moving, Done,
-// newest change first within each group. Running subagents always appear;
-// finished subagents appear only if they finished in the current turn or within
-// finishedSubagentWindow, capped at maxFinishedSubagents.
+// newest change first within each group. Running subagents with recent
+// activity appear; finished subagents appear only if they finished in an
+// active current turn or within finishedSubagentWindow, capped at
+// maxFinishedSubagents.
 func buildCrewItems(in *Input) []crewItem {
 	now := in.Now
 	if now.IsZero() {
@@ -224,7 +308,8 @@ func buildCrewItems(in *Input) []crewItem {
 		var doneSubs []crewItem
 		for i := range in.Feed.Subagents {
 			s := &in.Feed.Subagents[i]
-			if !s.Running() && !keepFinishedSubagent(in.Feed, i, s, now) {
+			keep, expires := subagentWindow(in.Feed, i, s, now)
+			if !keep {
 				continue
 			}
 			key := "s:" + s.ID
@@ -237,9 +322,7 @@ func buildCrewItems(in *Input) []crewItem {
 				subagent: s,
 				start:    s.Start,
 				updated:  s.End,
-			}
-			if !s.Running() && !s.End.IsZero() && !inCurrentTurn(in.Feed, i, s) {
-				it.expires = s.End.Add(finishedSubagentWindow)
+				expires:  expires,
 			}
 			switch {
 			case s.Running():
@@ -543,6 +626,7 @@ func (p *Panel) laneState(key string) *laneUI {
 func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 	p.editing = false
 	p.openPanes = p.openPanes[:0]
+	p.openWorkers = p.openWorkers[:0]
 	live := make(map[string]bool, len(items))
 	for _, it := range items {
 		live[it.key] = true
@@ -580,6 +664,9 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 			if w.PaneID != "" {
 				p.openPanes = append(p.openPanes, w.PaneID)
 			}
+		}
+		if lu.open && it.state != model.LaneNeedsYou {
+			p.openWorkers = append(p.openWorkers, w.ID)
 		}
 		if !lu.open {
 			continue
@@ -705,9 +792,9 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 // --- Crew drawing ---
 
 // crewAxisEarliest picks the start timestamp for the shared time axis: live
-// lanes always fit, and finished lanes contribute only inside a bounded window
-// so stale finished subagents or older merged workers do not stretch a short
-// live run to days.
+// lanes always fit, and finished or idle lanes contribute only inside a bounded
+// window so stale finished subagents, idle workers, or older merged workers do
+// not stretch a short live run to days.
 func crewAxisEarliest(items []crewItem, now time.Time) time.Time {
 	itemStart := func(it crewItem) time.Time {
 		t := it.start
@@ -718,10 +805,13 @@ func crewAxisEarliest(items []crewItem, now time.Time) time.Time {
 		}
 		return t
 	}
+	quiet := func(st model.LaneState) bool {
+		return st == model.LaneDone || st == model.LaneMerged || st == model.LaneIdle
+	}
 	var liveEarliest time.Time
 	hasLive := false
 	for _, it := range items {
-		if it.state == model.LaneDone || it.state == model.LaneMerged {
+		if quiet(it.state) {
 			continue
 		}
 		hasLive = true
@@ -736,7 +826,7 @@ func crewAxisEarliest(items []crewItem, now time.Time) time.Time {
 	cutoff := now.Add(-bound)
 	earliest := liveEarliest
 	for _, it := range items {
-		if it.state != model.LaneDone && it.state != model.LaneMerged {
+		if !quiet(it.state) {
 			continue
 		}
 		t := itemStart(it)
@@ -748,22 +838,33 @@ func crewAxisEarliest(items []crewItem, now time.Time) time.Time {
 		}
 	}
 	if earliest.IsZero() {
-		// All items are older than the bound: anchor to the newest item's start
-		// so finished lanes still show something rather than an empty track.
+		// All items are older than the bound: anchor to the newest non-idle
+		// item's start so finished lanes still show segments, or bound idle-only
+		// lanes at cutoff since their bar extends to now.
 		var newest time.Time
+		hasIdle := false
 		for _, it := range items {
+			if it.state == model.LaneIdle {
+				hasIdle = true
+				continue
+			}
 			if t := itemStart(it); !t.IsZero() && (newest.IsZero() || t.After(newest)) {
 				newest = t
 			}
 		}
-		earliest = newest
+		if !newest.IsZero() {
+			earliest = newest
+		} else if hasIdle {
+			earliest = cutoff
+		}
 	}
 	return earliest
 }
 
 func (d *drawer) crew() []layout.Widget {
-	if b := blankFor(d.in, ViewCrew); b != nil {
-		return []layout.Widget{d.blank(b)}
+	if len(d.crewItems) == 0 {
+		b := crewEmptyBlank
+		return []layout.Widget{d.blank(&b)}
 	}
 	items := d.crewItems
 	now := d.in.Now
@@ -882,12 +983,19 @@ func (d *drawer) crewAxis(ticks []string) layout.Widget {
 				if n > 2 {
 					cands = append(cands, []int{0, n - 1})
 				}
-				chosen := all
-				xs := make([]int, len(all))
+				var chosen, xs []int
 				for _, cand := range cands {
 					if pos, ok := place(cand); ok {
 						chosen, xs = cand, pos
 						break
+					}
+				}
+				if len(chosen) == 0 {
+					if n == 1 {
+						chosen, xs = []int{0}, []int{0}
+					} else {
+						chosen = []int{0, n - 1}
+						xs = []int{0, max(0, w-dims[n-1].Size.X)}
 					}
 				}
 				for k, idx := range chosen {
@@ -1553,20 +1661,23 @@ func (d *drawer) screenPeek(lines []ScreenLine) layout.Widget {
 		return boxed(gtx, layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			if len(lines) == 0 {
-				return d.text(d.th.MonoFont, unit.Sp(11), d.c.quiet, "(no screen output yet)", 1)(gtx)
+				return d.text(d.th.MonoFont, unit.Sp(11), d.c.quiet, "(no output yet)", 1)(gtx)
 			}
 			shown := lines
 			if len(shown) > 6 {
 				shown = shown[len(shown)-6:]
 			}
 			var children []layout.FlexChild
-			for _, ln := range shown {
+			for i, ln := range shown {
 				txt := ln.Text
 				if txt == "" {
 					txt = " "
 				}
 				col := d.screenToneColor(ln.Tone)
-				children = append(children, layout.Rigid(d.text(d.th.MonoFont, unit.Sp(11), col, txt, 1)))
+				if i > 0 {
+					children = append(children, layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout))
+				}
+				children = append(children, layout.Rigid(d.text(d.th.MonoFont, unit.Sp(11), col, txt, 2)))
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		}, func(sz image.Point) {
@@ -1754,30 +1865,55 @@ func crewLegendEntries(items []crewItem, segsByItem [][]laneSeg, mergedByItem []
 
 func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 	return pad(10, 4, 4, 6, func(gtx layout.Context) layout.Dimensions {
-		ws := make([]layout.Widget, len(entries))
-		for i, e := range entries {
-			ws[i] = func(gtx layout.Context) layout.Dimensions {
-				return rowFit(gtx,
-					part{w: func(gtx layout.Context) layout.Dimensions {
-						sw, sh := gtx.Dp(12), gtx.Dp(8)
-						lh := gtx.Sp(unit.Sp(11) * 1.35)
-						sy := max(0, (lh-sh)/2)
-						switch e.state {
-						case model.LaneMerged:
-							paint.FillShape(gtx.Ops, d.c.green, clip.UniformRRect(image.Rect(0, sy, sw, sy+sh), gtx.Dp(2)).Op(gtx.Ops))
-						case model.LaneDone:
-							dot := gtx.Dp(7)
-							circle(gtx, image.Pt(0, max(0, (lh-dot)/2)), dot, d.th.Muted)
-							return layout.Dimensions{Size: image.Pt(dot, lh)}
-						default:
-							d.drawSegment(gtx, image.Rect(0, sy, sw, sy+sh), gtx.Dp(2), d.c.bg, e.state)
-						}
-						return layout.Dimensions{Size: image.Pt(sw, lh)}
-					}},
-					part{gap: gtx.Dp(5), w: d.ui(11, d.c.muted, e.label)},
-				)
+		const fontSize = unit.Sp(11)
+		sw, sh := gtx.Dp(12), gtx.Dp(7)
+		dot := gtx.Dp(7)
+		rad := gtx.Dp(2)
+		swatchGap := gtx.Dp(5)
+		entryGap := gtx.Dp(12)
+		rowGap := gtx.Dp(6)
+		em := gtx.Sp(fontSize)
+
+		x, y, rowH, maxW := 0, 0, 0, 0
+		for _, e := range entries {
+			g := gtx
+			g.Constraints.Min = image.Point{}
+			lcall, ld := measure(g, d.ui(fontSize, d.c.muted, e.label))
+			w := sw
+			if e.state == model.LaneDone {
+				w = dot
 			}
+			itemW := w + swatchGap + ld.Size.X
+			if x > 0 && x+entryGap+itemW > gtx.Constraints.Max.X {
+				x, y, rowH = 0, y+rowH+rowGap, 0
+			} else if x > 0 {
+				x += entryGap
+			}
+			// Center each swatch on the label's x-height middle.
+			base := ld.Size.Y - ld.Baseline
+			mid := base - int(math.Round(float64(em)*0.27))
+			o := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+			if e.state == model.LaneDone {
+				dy := max(0, (2*mid-dot)/2)
+				circle(gtx, image.Pt(0, dy), dot, d.th.Muted)
+			} else {
+				sy := max(0, (2*mid-sh)/2)
+				r := image.Rect(0, sy, sw, sy+sh)
+				if e.state == model.LaneMerged {
+					paint.FillShape(gtx.Ops, d.c.green, clip.UniformRRect(r, rad).Op(gtx.Ops))
+				} else {
+					d.drawSegment(gtx, r, rad, d.c.bg, e.state)
+				}
+			}
+			lo := op.Offset(image.Pt(w+swatchGap, 0)).Push(gtx.Ops)
+			lcall.Add(gtx.Ops)
+			lo.Pop()
+			o.Pop()
+
+			x += itemW
+			rowH = max(rowH, ld.Size.Y)
+			maxW = max(maxW, x)
 		}
-		return wrapRow(gtx, gtx.Dp(10), ws...)
+		return layout.Dimensions{Size: image.Pt(maxW, y+rowH)}
 	})
 }
