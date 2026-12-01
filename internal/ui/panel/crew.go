@@ -1,12 +1,10 @@
 package panel
 
 import (
-	"cmp"
 	"fmt"
 	"image"
 	"image/color"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +18,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -56,24 +55,17 @@ type CrewAction struct {
 	FormCancel   bool   // true when the clicked form button cancels
 }
 
-// crewOption is one clickable answer button in an opened needs-you lane.
-type crewOption struct {
-	Label        string
-	SendText     string
-	Menu         bool
-	Approval     bool
-	Allow        bool
-	Disabled     bool
-	FormID       string
-	FormButtonID string
-	FormCancel   bool
-}
+type (
+	crewOption      = crew.Option
+	laneSeg         = crew.Seg
+	crewItem        = crew.Item
+	crewLegendEntry = crew.LegendEntry
+)
 
-// laneSeg is one normalized horizontal bar segment [Start, End] in 0..1.
-type laneSeg struct {
-	Start, End float32
-	State      model.LaneState
-}
+const (
+	finishedSubagentWindow = crew.FinishedSubagentWindow
+	finishedSubagentGrace  = crew.FinishedSubagentGrace
+)
 
 // laneUI holds per-lane interactive widgets across frames, keyed by lane key.
 type laneUI struct {
@@ -94,522 +86,24 @@ type laneUI struct {
 	feedbackAt  time.Time
 }
 
-// crewItem unifies a child worker tab or an agent subagent on the lane axis.
-type crewItem struct {
-	key      string
-	name     string
-	group    model.WorkGroup
-	state    model.LaneState
-	worker   *Worker
-	subagent *flow.Subagent
-	history  []model.WorkerEvent
-	start    time.Time
-	updated  time.Time
-	expires  time.Time // non-zero when a finished subagent ages out on the clock
+func crewNextExpiry(items []crewItem, now time.Time) time.Time { return crew.NextExpiry(items, now) }
+func buildCrewItems(in *Input) []crewItem                      { return crew.BuildItems(in.Workers, in.Feed, in.Now) }
+func buildLaneSegments(history []model.WorkerEvent, fallback model.LaneState, fallbackStart, axisStart, now time.Time) ([]laneSeg, float32, bool) {
+	return crew.BuildSegments(history, fallback, fallbackStart, axisStart, now)
 }
-
-func inferWorkGroup(w *Worker, st model.LaneState) model.WorkGroup {
-	if st == model.LaneNeedsYou {
-		return model.WorkNeedsYou
-	}
-	if st == model.LaneIdle {
-		return model.WorkDone
-	}
-	if w.Chip != "" || w.Group != 0 {
-		return w.Group
-	}
-	switch st {
-	case model.LaneFailed:
-		return model.WorkBlocked
-	case model.LaneMerged, model.LaneDone:
-		return model.WorkDone
-	default:
-		return model.WorkMoving
-	}
-}
-
-// maxFinishedSubagents caps how many completed subagents appear as lanes so
-// long sessions do not pile up stale lanes or stretch the axis.
-const maxFinishedSubagents = 3
-
-// finishedSubagentWindow is how long a finished subagent from a previous turn
-// stays visible in Crew before dropping out.
-const finishedSubagentWindow = 2 * time.Hour
-
-// finishedSubagentGrace is how long a finished subagent from an ended turn
-// stays as a lane: long enough to see it finish, short enough that old
-// reviews and recons do not pile up.
-const finishedSubagentGrace = 5 * time.Minute
-
-// subagentLastActivity returns the latest timestamp recorded on s (its start,
-// end, or tool calls), or zero when none are set.
-func subagentLastActivity(s *flow.Subagent) time.Time {
-	t := s.Start
-	if !s.End.IsZero() && s.End.After(t) {
-		t = s.End
-	}
-	for _, c := range s.Calls {
-		if !c.Time.IsZero() && c.Time.After(t) {
-			t = c.Time
-		}
-	}
-	return t
-}
-
-// turnLastActivity returns the latest timestamp recorded on turn t (its start,
-// end, tool calls, or subagents), or zero when none are set.
-func turnLastActivity(feed *flow.Feed, t *flow.Turn) time.Time {
-	last := t.Start
-	if !t.End.IsZero() && t.End.After(last) {
-		last = t.End
-	}
-	for _, c := range t.Calls {
-		if !c.Time.IsZero() && c.Time.After(last) {
-			last = c.Time
-		}
-	}
-	if feed != nil {
-		for _, idx := range t.Subagents {
-			if idx >= 0 && idx < len(feed.Subagents) {
-				if st := subagentLastActivity(&feed.Subagents[idx]); st.After(last) {
-					last = st
-				}
-			}
-		}
-	}
-	return last
-}
-
-// currentTurnWindow reports whether finished subagent idx belongs to an active
-// unclosed current turn (one with activity inside finishedSubagentWindow) and
-// when that turn would age out if no further activity lands.
-func currentTurnWindow(feed *flow.Feed, idx int, s *flow.Subagent, now time.Time) (active bool, expires time.Time) {
-	if feed == nil || len(feed.Turns) == 0 {
-		return false, time.Time{}
-	}
-	cur := &feed.Turns[len(feed.Turns)-1]
-	if !cur.End.IsZero() {
-		return false, time.Time{}
-	}
-	member := slices.Contains(cur.Subagents, idx) || (!cur.Start.IsZero() && !s.End.IsZero() && !s.End.Before(cur.Start))
-	if !member {
-		return false, time.Time{}
-	}
-	last := turnLastActivity(feed, cur)
-	if last.IsZero() {
-		return true, time.Time{}
-	}
-	if now.Sub(last) > finishedSubagentWindow {
-		return false, time.Time{}
-	}
-	return true, last.Add(finishedSubagentWindow)
-}
-
-// subagentWindow reports whether subagent idx in feed is recent enough to draw
-// and when it will expire if no new activity arrives. Both running and finished
-// subagents (as well as unclosed current turns) age out after
-// finishedSubagentWindow of inactivity so a killed session cannot leave stale
-// lanes behind.
-func subagentWindow(feed *flow.Feed, idx int, s *flow.Subagent, now time.Time) (keep bool, expires time.Time) {
-	if s.Running() {
-		last := subagentLastActivity(s)
-		// Keep a running subagent alive while the chat's current turn still has
-		// activity (for example when blocked on one long call or when the
-		// provider records no subagent calls); expire once both have been quiet
-		// for finishedSubagentWindow.
-		if feed != nil && len(feed.Turns) > 0 {
-			if cur := &feed.Turns[len(feed.Turns)-1]; cur.End.IsZero() {
-				if ct := turnLastActivity(feed, cur); ct.After(last) {
-					last = ct
-				}
-			}
-		}
-		if last.IsZero() {
-			return true, time.Time{}
-		}
-		if now.Sub(last) > finishedSubagentWindow {
-			return false, time.Time{}
-		}
-		return true, last.Add(finishedSubagentWindow)
-	}
-	var best time.Time
-	if !s.End.IsZero() && now.Sub(s.End) <= finishedSubagentGrace {
-		best = s.End.Add(finishedSubagentGrace)
-	}
-	if active, turnExp := currentTurnWindow(feed, idx, s, now); active {
-		if turnExp.IsZero() {
-			return true, time.Time{}
-		}
-		if turnExp.After(best) {
-			best = turnExp
-		}
-	}
-	if best.IsZero() {
-		return false, time.Time{}
-	}
-	return true, best
-}
-
-// crewNextExpiry returns the earliest time any drawn subagent will age out of
-// finishedSubagentWindow, or zero when none expires on the clock.
-func crewNextExpiry(items []crewItem, now time.Time) time.Time {
-	var soonest time.Time
-	for _, it := range items {
-		if it.expires.IsZero() {
-			continue
-		}
-		exp := it.expires
-		if !exp.After(now) {
-			exp = now.Add(time.Millisecond)
-		}
-		if soonest.IsZero() || exp.Before(soonest) {
-			soonest = exp
-		}
-	}
-	return soonest
-}
-
-// buildCrewItems orders workers and subagents using model.WorkGroup: workers
-// needing a direct answer pinned first, then Needs you, Blocked, Moving, Done,
-// newest change first within each group. Running subagents with recent
-// activity appear; finished subagents appear only if they finished in an
-// active current turn or within finishedSubagentWindow, capped at
-// maxFinishedSubagents.
-func buildCrewItems(in *Input) []crewItem {
-	now := in.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	var out []crewItem
-	for i := range in.Workers {
-		w := &in.Workers[i]
-		st := w.State
-		if st == "" {
-			st = model.LaneIdle
-		}
-		start := w.StartedAt
-		if len(w.History) > 0 && !w.History[0].At.IsZero() {
-			start = w.History[0].At
-		}
-		upd := w.Since
-		if w.Activity != nil && !w.Activity.UpdatedAt.IsZero() {
-			upd = w.Activity.UpdatedAt
-		}
-		if len(w.History) > 0 && w.History[len(w.History)-1].At.After(upd) {
-			upd = w.History[len(w.History)-1].At
-		}
-		out = append(out, crewItem{
-			key:     "w:" + w.ID,
-			name:    w.Name,
-			group:   inferWorkGroup(w, st),
-			state:   st,
-			worker:  w,
-			history: w.History,
-			start:   start,
-			updated: upd,
-		})
-	}
-	if in.Feed != nil {
-		var doneSubs []crewItem
-		for i := range in.Feed.Subagents {
-			s := &in.Feed.Subagents[i]
-			keep, expires := subagentWindow(in.Feed, i, s, now)
-			if !keep {
-				continue
-			}
-			key := "s:" + s.ID
-			if s.ID == "" {
-				key = fmt.Sprintf("s:%d", i)
-			}
-			it := crewItem{
-				key:      key,
-				name:     s.Name,
-				subagent: s,
-				start:    s.Start,
-				updated:  s.End,
-				expires:  expires,
-			}
-			switch {
-			case s.Running():
-				it.group = model.WorkMoving
-				it.state = model.LaneWorking
-				it.updated = s.Start
-				it.history = []model.WorkerEvent{{State: model.LaneWorking, At: s.Start}}
-				out = append(out, it)
-			case s.Failed:
-				it.group = model.WorkBlocked
-				it.state = model.LaneFailed
-				it.history = []model.WorkerEvent{{State: model.LaneFailed, At: s.Start}, {State: model.LaneDone, At: s.End}}
-				doneSubs = append(doneSubs, it)
-			default:
-				it.group = model.WorkDone
-				it.state = model.LaneDone
-				it.history = []model.WorkerEvent{{State: model.LaneWorking, At: s.Start}, {State: model.LaneDone, At: s.End}}
-				doneSubs = append(doneSubs, it)
-			}
-		}
-		slices.SortStableFunc(doneSubs, func(a, b crewItem) int {
-			return b.updated.Compare(a.updated)
-		})
-		if len(doneSubs) > maxFinishedSubagents {
-			doneSubs = doneSubs[:maxFinishedSubagents]
-		}
-		out = append(out, doneSubs...)
-	}
-	rank := func(it crewItem) int {
-		if it.worker != nil && it.state == model.LaneNeedsYou {
-			return -1
-		}
-		return int(it.group)
-	}
-	slices.SortStableFunc(out, func(a, b crewItem) int {
-		return cmp.Or(cmp.Compare(rank(a), rank(b)), b.updated.Compare(a.updated))
-	})
-	return out
-}
-
-// buildLaneSegments converts a worker's state history into normalized 0..1 bar
-// segments across [axisStart, now], plus the merged tick position if merged.
-func buildLaneSegments(history []model.WorkerEvent, fallback model.LaneState, fallbackStart, axisStart, now time.Time) (segs []laneSeg, mergedPos float32, hasMerged bool) {
-	if len(history) == 0 {
-		if fallback == "" {
-			return nil, 0, false
-		}
-		at := fallbackStart
-		if at.IsZero() || at.After(now) {
-			at = axisStart
-		}
-		history = []model.WorkerEvent{{State: fallback, At: at}}
-	}
-	span := now.Sub(axisStart)
-	if span <= 0 {
-		span = time.Minute
-	}
-	norm := func(t time.Time) float32 {
-		f := float64(t.Sub(axisStart)) / float64(span)
-		return float32(max(0.0, min(1.0, f)))
-	}
-	for i, ev := range history {
-		switch ev.State {
-		case model.LaneMerged:
-			hasMerged = true
-			mergedPos = norm(ev.At)
-			continue
-		case model.LaneDone:
-			continue
-		}
-		end := now
-		if i+1 < len(history) {
-			end = history[i+1].At
-		}
-		if end.Before(ev.At) {
-			end = ev.At
-		}
-		a, b := norm(ev.At), norm(end)
-		if b <= 0 && ev.At.Before(axisStart) && end.Before(axisStart) {
-			continue
-		}
-		if a >= 1 && ev.At.After(now) {
-			continue
-		}
-		segs = append(segs, laneSeg{Start: a, End: b, State: ev.State})
-	}
-	return segs, mergedPos, hasMerged
-}
-
-// axisSpan picks a clean time window covering [earliest, now] and its tick
-// labels ending with "now".
-func axisSpan(earliest, now time.Time) (time.Duration, []string) {
-	raw := time.Duration(0)
-	if !earliest.IsZero() && now.After(earliest) {
-		raw = now.Sub(earliest)
-	}
-	type preset struct {
-		span  time.Duration
-		steps int
-	}
-	presets := []preset{
-		{time.Minute, 4},
-		{2 * time.Minute, 4},
-		{5 * time.Minute, 2},
-		{10 * time.Minute, 2},
-		{20 * time.Minute, 4},
-		{30 * time.Minute, 3},
-		{time.Hour, 4},
-		{2 * time.Hour, 4},
-		{4 * time.Hour, 4},
-		{8 * time.Hour, 4},
-		{12 * time.Hour, 4},
-		{24 * time.Hour, 4},
-	}
-	span, steps := 24*time.Hour, 4
-	matched := false
-	for _, p := range presets {
-		if raw <= p.span {
-			span, steps, matched = p.span, p.steps, true
-			break
-		}
-	}
-	if !matched {
-		days := int((raw + 24*time.Hour - 1) / (24 * time.Hour))
-		span = time.Duration(days) * 24 * time.Hour
-		steps = 4
-		if days%4 != 0 && days%3 == 0 {
-			steps = 3
-		} else if days%4 != 0 {
-			steps = 2
-		}
-	}
-	ticks := make([]string, steps+1)
-	for i := 0; i < steps; i++ {
-		rem := span * time.Duration(steps-i) / time.Duration(steps)
-		lbl := formatAxisDuration(rem)
-		if i == 0 {
-			lbl += " ago"
-		}
-		ticks[i] = lbl
-	}
-	ticks[steps] = "now"
-	return span, ticks
-}
-
-func formatAxisDuration(d time.Duration) string {
-	s := max(0, int(math.Round(d.Seconds())))
-	switch {
-	case s >= 86400:
-		days, hrs := s/86400, (s%86400)/3600
-		if hrs == 0 {
-			return fmt.Sprintf("%dd", days)
-		}
-		return fmt.Sprintf("%dd %dh", days, hrs)
-	case s >= 3600:
-		hrs, mins := s/3600, (s%3600)/60
-		if mins == 0 {
-			return fmt.Sprintf("%dh", hrs)
-		}
-		return fmt.Sprintf("%dh %dm", hrs, mins)
-	case s >= 60:
-		mins, secs := s/60, s%60
-		if secs == 0 {
-			return fmt.Sprintf("%dm", mins)
-		}
-		return fmt.Sprintf("%dm %ds", mins, secs)
-	default:
-		return fmt.Sprintf("%ds", s)
-	}
-}
-
-// questionOptions returns clickable answer buttons for a needs-you worker.
-// Buttons are only built from structured daemon sources: a button-only waiting
-// pitwall form, remote.Answerable pending approvals, Activity.Buttons (TUI
-// menus via proto.Press), or Activity.Options (proto.Press when Menu is set,
-// otherwise the 1-based digit). Screen lines are never parsed into buttons.
+func axisSpan(earliest, now time.Time) (time.Duration, []string) { return crew.AxisSpan(earliest, now) }
 func questionOptions(w *Worker, canAnswer, canPress bool) []crewOption {
-	if w == nil {
-		return nil
-	}
-	if w.FormID != "" {
-		if len(w.FormButtons) == 0 {
-			return nil
-		}
-		out := make([]crewOption, 0, len(w.FormButtons))
-		for _, b := range w.FormButtons {
-			out = append(out, crewOption{
-				Label:        b.Label,
-				FormID:       w.FormID,
-				FormButtonID: b.ID,
-				FormCancel:   b.Cancel,
-			})
-		}
-		return out
-	}
-	act := w.Activity
-	if act == nil {
-		return nil
-	}
-	if act.State == model.StatePendingApproval {
-		if !remote.Answerable(*act) || w.ChatID != "" {
-			return nil
-		}
-		out := []crewOption{
-			{Label: "Allow", SendText: "Allow", Approval: true, Allow: true, Disabled: !canAnswer},
-			{Label: "Deny", SendText: "Deny", Approval: true, Allow: false, Disabled: !canAnswer},
-		}
-		for _, b := range act.Buttons {
-			lb := strings.ToLower(strings.TrimSpace(b))
-			if lb == "" || lb == "allow" || lb == "deny" || lb == "yes" || lb == "no" {
-				continue
-			}
-			out = append(out, crewOption{Label: b, SendText: b, Menu: true, Disabled: !canPress})
-		}
-		return out
-	}
-	if len(act.Buttons) > 0 {
-		out := make([]crewOption, 0, len(act.Buttons))
-		for _, b := range act.Buttons {
-			if s := strings.TrimSpace(b); s != "" {
-				out = append(out, crewOption{Label: s, SendText: s, Menu: true, Disabled: !canPress})
-			}
-		}
-		return out
-	}
-	if len(act.Options) > 0 {
-		out := make([]crewOption, 0, len(act.Options))
-		for i, o := range act.Options {
-			s := strings.TrimSpace(o)
-			if s == "" {
-				continue
-			}
-			if act.Menu {
-				out = append(out, crewOption{Label: s, SendText: s, Menu: true, Disabled: !canPress})
-			} else {
-				// Send the 1-based digit, never the option's display label.
-				out = append(out, crewOption{Label: s, SendText: strconv.Itoa(i + 1)})
-			}
-		}
-		return out
-	}
-	return nil
+	return crew.QuestionOptions(w, canAnswer, canPress, remote.Answerable)
 }
-
-// questionText returns the question or prompt displayed in a needs-you drawer.
-func questionText(w *Worker) string {
-	if w.FormID != "" && w.FormTitle != "" {
-		return w.FormTitle
-	}
-	if w.Activity != nil {
-		if w.Activity.State == model.StatePendingApproval && w.Activity.Command != "" {
-			return "Approve command: " + firstLine(w.Activity.Command)
-		}
-		if d := strings.TrimSpace(w.Activity.Detail); d != "" {
-			return d
-		}
-		switch w.Activity.State {
-		case model.StatePendingApproval:
-			return "Waiting for approval."
-		case model.StatePlanReady:
-			return "Plan is ready for review."
-		}
-	}
-	if w.FormTitle != "" {
-		return w.FormTitle
-	}
-	return "Waiting for your answer."
+func questionText(w *Worker) string { return crew.QuestionText(w) }
+func needsPhrase(w *Worker) string  { return crew.NeedsPhrase(w) }
+func crewAxisEarliest(items []crewItem, now time.Time) time.Time {
+	return crew.AxisEarliest(items, now)
 }
-
-func needsPhrase(w *Worker) string {
-	if w.FormID != "" {
-		return w.Name + " is waiting on a form"
-	}
-	if w.Activity != nil {
-		switch w.Activity.State {
-		case model.StatePendingApproval:
-			return w.Name + " is waiting on approval"
-		case model.StatePlanReady:
-			return w.Name + " has a plan ready"
-		}
-	}
-	return w.Name + " is waiting on a question"
+func isWorkingLane(it crewItem) bool            { return crew.IsWorkingLane(it) }
+func laneStatusLabel(st model.LaneState) string { return crew.StatusLabel(st) }
+func crewLegendEntries(items []crewItem, segsByItem [][]laneSeg, mergedByItem []bool) []crewLegendEntry {
+	return crew.LegendEntries(items, segsByItem, mergedByItem)
 }
 
 func (p *Panel) laneState(key string) *laneUI {
@@ -634,13 +128,13 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 	p.openWorkers = p.openWorkers[:0]
 	live := make(map[string]bool, len(items))
 	for _, it := range items {
-		live[it.key] = true
-		lu := p.laneState(it.key)
+		live[it.Key] = true
+		lu := p.laneState(it.Key)
 
-		if it.worker != nil && it.state == model.LaneNeedsYou {
+		if it.Worker != nil && it.State == model.LaneNeedsYou {
 			var askAt int64
-			if it.worker.Activity != nil {
-				askAt = it.worker.Activity.UpdatedAt.UnixNano()
+			if it.Worker.Activity != nil {
+				askAt = it.Worker.Activity.UpdatedAt.UnixNano()
 			}
 			if !lu.autoOpened || lu.askAt != askAt {
 				lu.open = true
@@ -656,28 +150,28 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 		for lu.btn.Clicked(gtx) {
 			lu.open = !lu.open
 			lu.confirmKill = false
-			if it.worker == nil || it.state != model.LaneNeedsYou {
+			if it.Worker == nil || it.State != model.LaneNeedsYou {
 				lu.autoOpened = false
 			}
 		}
 
-		if it.worker == nil {
+		if it.Worker == nil {
 			continue
 		}
-		w := it.worker
-		if lu.open || it.state == model.LaneNeedsYou {
+		w := it.Worker
+		if lu.open || it.State == model.LaneNeedsYou {
 			if w.PaneID != "" {
 				p.openPanes = append(p.openPanes, w.PaneID)
 			}
 		}
-		if lu.open && it.state != model.LaneNeedsYou {
+		if lu.open && it.State != model.LaneNeedsYou {
 			p.openWorkers = append(p.openWorkers, w.ID)
 		}
 		if !lu.open {
 			continue
 		}
 
-		if it.state == model.LaneNeedsYou {
+		if it.State == model.LaneNeedsYou {
 			opts := questionOptions(w, in.CanAnswer, in.CanPress)
 			for len(lu.optBtn) < len(opts) {
 				lu.optBtn = append(lu.optBtn, widget.Clickable{})
@@ -720,7 +214,7 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 		}
 
 		isApproval := w.Activity != nil && w.Activity.State == model.StatePendingApproval
-		if it.state != model.LaneNeedsYou || (w.FormID == "" && !isApproval) {
+		if it.State != model.LaneNeedsYou || (w.FormID == "" && !isApproval) {
 			submit := false
 			for {
 				ev, ok := lu.ed.Update(gtx)
@@ -796,76 +290,6 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 
 // --- Crew drawing ---
 
-// crewAxisEarliest picks the start timestamp for the shared time axis: live
-// lanes always fit, and finished or idle lanes contribute only inside a bounded
-// window so stale finished subagents, idle workers, or older merged workers do
-// not stretch a short live run to days.
-func crewAxisEarliest(items []crewItem, now time.Time) time.Time {
-	itemStart := func(it crewItem) time.Time {
-		t := it.start
-		for _, ev := range it.history {
-			if !ev.At.IsZero() && (t.IsZero() || ev.At.Before(t)) {
-				t = ev.At
-			}
-		}
-		return t
-	}
-	quiet := func(st model.LaneState) bool {
-		return st == model.LaneDone || st == model.LaneMerged || st == model.LaneIdle
-	}
-	var liveEarliest time.Time
-	hasLive := false
-	for _, it := range items {
-		if quiet(it.state) {
-			continue
-		}
-		hasLive = true
-		if t := itemStart(it); !t.IsZero() && (liveEarliest.IsZero() || t.Before(liveEarliest)) {
-			liveEarliest = t
-		}
-	}
-	bound := 4 * time.Hour
-	if hasLive {
-		bound = max(2*time.Hour, 4*now.Sub(liveEarliest))
-	}
-	cutoff := now.Add(-bound)
-	earliest := liveEarliest
-	for _, it := range items {
-		if !quiet(it.state) {
-			continue
-		}
-		t := itemStart(it)
-		if t.IsZero() || t.Before(cutoff) {
-			continue
-		}
-		if earliest.IsZero() || t.Before(earliest) {
-			earliest = t
-		}
-	}
-	if earliest.IsZero() {
-		// All items are older than the bound: anchor to the newest non-idle
-		// item's start so finished lanes still show segments, or bound idle-only
-		// lanes at cutoff since their bar extends to now.
-		var newest time.Time
-		hasIdle := false
-		for _, it := range items {
-			if it.state == model.LaneIdle {
-				hasIdle = true
-				continue
-			}
-			if t := itemStart(it); !t.IsZero() && (newest.IsZero() || t.After(newest)) {
-				newest = t
-			}
-		}
-		if !newest.IsZero() {
-			earliest = newest
-		} else if hasIdle {
-			earliest = cutoff
-		}
-	}
-	return earliest
-}
-
 func (d *drawer) crew() []layout.Widget {
 	if len(d.crewItems) == 0 {
 		b := crewEmptyBlank
@@ -876,8 +300,8 @@ func (d *drawer) crew() []layout.Widget {
 
 	var needs []*Worker
 	for _, it := range items {
-		if it.worker != nil && it.state == model.LaneNeedsYou {
-			needs = append(needs, it.worker)
+		if it.Worker != nil && it.State == model.LaneNeedsYou {
+			needs = append(needs, it.Worker)
 		}
 	}
 	span, ticks := axisSpan(crewAxisEarliest(items, now), now)
@@ -891,7 +315,7 @@ func (d *drawer) crew() []layout.Widget {
 	segsByItem := make([][]laneSeg, len(items))
 	mergedByItem := make([]bool, len(items))
 	for i, it := range items {
-		segs, mergedPos, hasMerged := buildLaneSegments(it.history, it.state, it.start, axisStart, now)
+		segs, mergedPos, hasMerged := buildLaneSegments(it.History, it.State, it.Start, axisStart, now)
 		segsByItem[i] = segs
 		mergedByItem[i] = hasMerged
 		// listIdx is this lane's index in d.items(), which prepends space(12).
@@ -1015,7 +439,7 @@ func (d *drawer) crewAxis(ticks []string) layout.Widget {
 }
 
 func (d *drawer) crewLaneItem(it crewItem, segs []laneSeg, mergedPos float32, hasMerged bool, listIdx int, now time.Time) layout.Widget {
-	lu := d.p.laneState(it.key)
+	lu := d.p.laneState(it.Key)
 	return func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(d.crewLaneBar(it, lu, segs, mergedPos, hasMerged, listIdx)),
@@ -1058,7 +482,7 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 			}
 
 			nameCol := d.c.fg
-			if it.state == model.LaneNeedsYou {
+			if it.State == model.LaneNeedsYou {
 				nameCol = d.th.Readable(d.th.Yellow, rowBg)
 			}
 			// Left column: blue spinner while working (from WorkRail) or group dot,
@@ -1067,7 +491,7 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 				gtx.Constraints = layout.Constraints{Max: image.Pt(lw, h)}
 				ps := []part{
 					{w: d.laneMark(it, rowBg, spinning)},
-					{gap: gtx.Dp(6), flex: true, w: d.text(medium(d.th.UIFont), unit.Sp(11.5), nameCol, it.name, 1)},
+					{gap: gtx.Dp(6), flex: true, w: d.text(medium(d.th.UIFont), unit.Sp(11.5), nameCol, it.Name, 1)},
 				}
 				return layout.Inset{Left: 6, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					m := op.Record(gtx.Ops)
@@ -1131,8 +555,8 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 // row whose name does not fit inside the label column. Panel.Layout draws it
 // after the list settles so kit.Place keeps even wrapped names inside bounds.
 func (d *drawer) crewNameTip(gtx layout.Context, it crewItem, lu *laneUI, lw, w, h, listIdx int) {
-	if !lu.btn.Hovered() || d.p.menuOpen || it.name == "" {
-		if d.p.tipKey == it.key {
+	if !lu.btn.Hovered() || d.p.menuOpen || it.Name == "" {
+		if d.p.tipKey == it.Key {
 			d.p.tipKey = ""
 		}
 		return
@@ -1141,23 +565,23 @@ func (d *drawer) crewNameTip(gtx layout.Context, it crewItem, lu *laneUI, lw, w,
 	mg := gtx
 	mg.Constraints = layout.Constraints{Max: image.Pt(1<<20, h)}
 	mm := op.Record(gtx.Ops)
-	full := label(mg, d.th, medium(d.th.UIFont), unit.Sp(11.5), d.c.fg, it.name, 1)
+	full := label(mg, d.th, medium(d.th.UIFont), unit.Sp(11.5), d.c.fg, it.Name, 1)
 	mm.Stop()
 	if full.Size.X <= nameAvail {
-		if d.p.tipKey == it.key {
+		if d.p.tipKey == it.Key {
 			d.p.tipKey = ""
 		}
 		return
 	}
-	if d.p.tipKey != it.key {
-		d.p.tipKey, d.p.tipSince = it.key, gtx.Now
+	if d.p.tipKey != it.Key {
+		d.p.tipKey, d.p.tipSince = it.Key, gtx.Now
 	}
 	if gtx.Now.Sub(d.p.tipSince) < tipDelay && (d.p.tipShown.IsZero() || gtx.Now.Sub(d.p.tipShown) > tipChain) {
 		gtx.Execute(op.InvalidateCmd{At: d.p.tipSince.Add(tipDelay)})
 		return
 	}
 	d.p.tipShown = gtx.Now
-	d.tipText = it.name
+	d.tipText = it.Name
 	d.tipIdx = listIdx
 	d.tipRowH = h
 	d.tipRowW = w
@@ -1180,13 +604,6 @@ func (d *drawer) drawCrewNameTip(gtx layout.Context, anchor image.Rectangle, bou
 	tcall.Add(gtx.Ops)
 	o2.Pop()
 	o.Pop()
-}
-
-func isWorkingLane(it crewItem) bool {
-	if it.state == model.LaneWorking || it.state == model.LaneCI {
-		return true
-	}
-	return it.worker != nil && it.worker.Group == model.WorkMoving && (it.worker.Chip == "working" || it.worker.Chip == "background")
 }
 
 // laneMark draws the blue spinner beside a working worker's name (preserving
@@ -1217,7 +634,7 @@ func (d *drawer) laneMark(it crewItem, base color.NRGBA, spinning bool) layout.W
 		lh := gtx.Sp(unit.Sp(11.5) * 1.35)
 		x := (slot - sz) / 2
 		y := max(0, (lh-sz)/2)
-		if it.state == model.LaneNeedsYou {
+		if it.State == model.LaneNeedsYou {
 			circle(gtx, image.Pt(x-halo, y-halo), sz+2*halo, theme.Mix(base, col, 0.16))
 		}
 		circle(gtx, image.Pt(x, y), sz, col)
@@ -1240,7 +657,7 @@ func groupColor(th *theme.Theme, g model.WorkGroup) color.NRGBA {
 }
 
 func (d *drawer) itemColor(it crewItem) color.NRGBA {
-	switch it.state {
+	switch it.State {
 	case model.LanePROpen:
 		return d.c.purple
 	case model.LaneMerged:
@@ -1252,7 +669,7 @@ func (d *drawer) itemColor(it crewItem) color.NRGBA {
 	case model.LaneNeedsYou:
 		return d.c.yellow
 	}
-	return groupColor(d.th, it.group)
+	return groupColor(d.th, it.Group)
 }
 
 func (d *drawer) drawSegment(gtx layout.Context, r image.Rectangle, rad int, bg color.NRGBA, st model.LaneState) {
@@ -1293,27 +710,6 @@ func (d *drawer) drawSegment(gtx layout.Context, r image.Rectangle, rad int, bg 
 	paint.FillShape(gtx.Ops, col, clip.UniformRRect(r, rad).Op(gtx.Ops))
 }
 
-func laneStatusLabel(st model.LaneState) string {
-	switch st {
-	case model.LaneNeedsYou:
-		return "needs you"
-	case model.LaneWorking:
-		return "working"
-	case model.LaneCI:
-		return "CI running"
-	case model.LanePROpen:
-		return "PR open"
-	case model.LaneFailed:
-		return "failed"
-	case model.LaneMerged:
-		return "merged"
-	case model.LaneDone:
-		return "done"
-	default:
-		return "idle"
-	}
-}
-
 func (d *drawer) subagentTag() layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return boxed(gtx, layout.Inset{Top: 1, Bottom: 1, Left: 3, Right: 3},
@@ -1332,12 +728,12 @@ func (d *drawer) crewDrawer(it crewItem, lu *laneUI, now time.Time) layout.Widge
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			var rows []layout.FlexChild
 			switch {
-			case it.subagent != nil:
-				rows = d.subagentDrawer(it.subagent, now)
-			case it.state == model.LaneNeedsYou:
-				rows = d.needsYouDrawer(it.worker, lu, now)
+			case it.Subagent != nil:
+				rows = d.subagentDrawer(it.Subagent, now)
+			case it.State == model.LaneNeedsYou:
+				rows = d.needsYouDrawer(it.Worker, lu, now)
 			default:
-				rows = d.workerDrawer(it.worker, lu, now)
+				rows = d.workerDrawer(it.Worker, lu, now)
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 		}, func(sz image.Point) {
@@ -1612,44 +1008,17 @@ func workerSince(w *Worker, now time.Time) string {
 }
 
 func (d *drawer) prBadge(pr *model.PR) layout.Widget {
-	text, fg, bg := "no PR", d.c.quiet, theme.Mix(d.th.Surface, d.c.bg, 0.5)
-	if pr != nil {
-		prefix := ""
-		if pr.Number > 0 {
-			prefix = fmt.Sprintf("#%d ", pr.Number)
-		}
-		pass, fail, total := 0, 0, 0
-		for _, c := range pr.Checks {
-			if c.State == model.CheckSkip {
-				continue
-			}
-			total++
-			switch c.State {
-			case model.CheckPass:
-				pass++
-			case model.CheckFail:
-				fail++
-			}
-		}
-		switch pr.CI() {
-		case model.CheckPass:
-			text = fmt.Sprintf("%s%d/%d", prefix, pass, total)
-			fg, bg = d.c.green, theme.Mix(d.th.Surface, d.c.green, 0.12)
-		case model.CheckPending:
-			text = fmt.Sprintf("%sCI %d/%d", prefix, pass, total)
-			fg, bg = d.c.blue, theme.Mix(d.th.Surface, d.c.blue, 0.12)
-		case model.CheckFail:
-			text = fmt.Sprintf("%sCI %d failed", prefix, fail)
-			fg, bg = d.c.red, theme.Mix(d.th.Surface, d.c.red, 0.12)
-		default:
-			if pr.State == model.PRMerged {
-				text = prefix + "merged"
-				fg, bg = d.c.green, theme.Mix(d.th.Surface, d.c.green, 0.12)
-			} else {
-				text = prefix + "open"
-				fg, bg = d.c.purple, theme.Mix(d.th.Surface, d.c.purple, 0.12)
-			}
-		}
+	text, st := crew.PRBadge(pr)
+	fg, bg := d.c.quiet, theme.Mix(d.th.Surface, d.c.bg, 0.5)
+	switch st {
+	case model.LaneMerged:
+		fg, bg = d.c.green, theme.Mix(d.th.Surface, d.c.green, 0.12)
+	case model.LaneCI:
+		fg, bg = d.c.blue, theme.Mix(d.th.Surface, d.c.blue, 0.12)
+	case model.LaneFailed:
+		fg, bg = d.c.red, theme.Mix(d.th.Surface, d.c.red, 0.12)
+	case model.LanePROpen:
+		fg, bg = d.c.purple, theme.Mix(d.th.Surface, d.c.purple, 0.12)
 	}
 	return func(gtx layout.Context) layout.Dimensions {
 		return boxed(gtx, layout.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6},
@@ -1819,55 +1188,6 @@ func (d *drawer) subagentDrawer(s *flow.Subagent, now time.Time) []layout.FlexCh
 	return rows
 }
 
-type crewLegendEntry struct {
-	label string
-	state model.LaneState
-}
-
-// crewLegendEntries returns the ordered legend entries for the states actually
-// drawn in items, returning nil when the legend would say nothing new (no
-// states, or only working / needs-you alone which the spinner or banner already
-// labels).
-func crewLegendEntries(items []crewItem, segsByItem [][]laneSeg, mergedByItem []bool) []crewLegendEntry {
-	present := map[model.LaneState]bool{}
-	for i, it := range items {
-		if i < len(segsByItem) {
-			for _, seg := range segsByItem[i] {
-				present[seg.State] = true
-			}
-		}
-		if i < len(mergedByItem) && mergedByItem[i] {
-			present[model.LaneMerged] = true
-		}
-		if it.state == model.LaneDone || it.state == model.LaneIdle {
-			present[it.state] = true
-		}
-	}
-	all := []crewLegendEntry{
-		{"working", model.LaneWorking},
-		{"CI", model.LaneCI},
-		{"PR open", model.LanePROpen},
-		{"needs you", model.LaneNeedsYou},
-		{"failed", model.LaneFailed},
-		{"merged", model.LaneMerged},
-		{"done", model.LaneDone},
-		{"idle", model.LaneIdle},
-	}
-	var out []crewLegendEntry
-	for _, e := range all {
-		if present[e.state] {
-			out = append(out, e)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	if len(out) == 1 && (out[0].state == model.LaneWorking || out[0].state == model.LaneNeedsYou) {
-		return nil
-	}
-	return out
-}
-
 func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 	return pad(10, 4, 4, 6, func(gtx layout.Context) layout.Dimensions {
 		const fontSize = unit.Sp(11)
@@ -1883,9 +1203,9 @@ func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 		for _, e := range entries {
 			g := gtx
 			g.Constraints.Min = image.Point{}
-			lcall, ld := measure(g, d.ui(fontSize, d.c.muted, e.label))
+			lcall, ld := measure(g, d.ui(fontSize, d.c.muted, e.Label))
 			w := sw
-			if e.state == model.LaneDone {
+			if e.State == model.LaneDone {
 				w = dot
 			}
 			itemW := w + swatchGap + ld.Size.X
@@ -1898,16 +1218,16 @@ func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 			base := ld.Size.Y - ld.Baseline
 			mid := base - int(math.Round(float64(em)*0.27))
 			o := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-			if e.state == model.LaneDone {
+			if e.State == model.LaneDone {
 				dy := max(0, (2*mid-dot)/2)
 				circle(gtx, image.Pt(0, dy), dot, d.th.Muted)
 			} else {
 				sy := max(0, (2*mid-sh)/2)
 				r := image.Rect(0, sy, sw, sy+sh)
-				if e.state == model.LaneMerged {
+				if e.State == model.LaneMerged {
 					paint.FillShape(gtx.Ops, d.c.green, clip.UniformRRect(r, rad).Op(gtx.Ops))
 				} else {
-					d.drawSegment(gtx, r, rad, d.c.bg, e.state)
+					d.drawSegment(gtx, r, rad, d.c.bg, e.State)
 				}
 			}
 			lo := op.Offset(image.Pt(w+swatchGap, 0)).Push(gtx.Ops)

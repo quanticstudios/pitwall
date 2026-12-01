@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Phone Crew sheet: replaced the Android app's Work sheet and "Work · N" chip with the Crew sheet and "Crew · N" chip showing one shared-timeline lane per child worker and running or recent subagent (reusing the desktop's lane states, history, 5-minute finished-subagent grace window, and dynamic legend), auto-opened needs-you lanes at the top with safe inline answering (approvals via `/api/answer`, menus via `/api/press`, button-only forms via `/api/form`, and replies reporting delivered or queued), and expandable worker drawers with on-demand redacted peeks (`/api/peek`), PR/CI badges, queued messages, messaging, Open chat, and Kill confirmation.
 - A finished Claude subagent, such as a review, leaves the Crew tab 5 minutes after it ends instead of staying for 2 hours. Subagents of the turn that is still running stay while it runs.
 
 ## v0.3.23

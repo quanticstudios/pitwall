@@ -351,7 +351,7 @@ func (a *App) refresh() {
 		}
 	}
 	if t, ok := a.tab(); ok {
-		a.chat.data.Update(t, time.Now())
+		a.chat.update(t, time.Now())
 	}
 }
 
@@ -380,6 +380,10 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 	case "commands":
 		if e.Pane == a.chat.pane && a.chat.pane != "" && a.chatM == l.m.ID {
 			a.chat.slashes.cmds = append([]session.Command{}, e.Commands...) // never nil: the daemon sends them
+		}
+	case "feed":
+		if e.Pane == a.chat.pane && a.chat.pane != "" && a.chatM == l.m.ID {
+			a.chat.feed = e.Feed.ToFlow()
 		}
 	}
 }
@@ -524,7 +528,9 @@ func (a *App) chatLayout(gtx C) {
 	t, open := a.tab()
 	l := a.links[a.chatM]
 	env := chatEnv{Tab: t, Open: open, Online: l.online, Models: l.hello.Models, Efforts: l.hello.Efforts,
-		CanClose: l.hello.Close, CanRestart: l.hello.Restart, CanScreen: l.hello.Screen, CanKey: l.hello.Key, CanStop: l.hello.Stop, Attach: l.hello.Upload && t.Attach && canPickImage,
+		CanClose: l.hello.Close, CanRestart: l.hello.Restart, CanScreen: l.hello.Screen, CanKey: l.hello.Key, CanStop: l.hello.Stop,
+		CanPress: l.hello.Press, CanForm: l.hello.Form, CanPeek: l.hello.Peek,
+		Attach: l.hello.Upload && t.Attach && canPickImage,
 		PickImage: func(clip bool, done func([]byte, error)) {
 			pickImage(clip, func(b []byte, err error) { a.post(func() { done(b, err) }) })
 		},
@@ -554,8 +560,8 @@ func (a *App) chatLayout(gtx C) {
 
 // screen names what the window shows, so a frame can tell it changed.
 type screen struct {
-	pairing, machines, manual, scanning, terminal, form bool
-	untrusted, chat, menu, reader                       string
+	pairing, machines, manual, scanning, terminal, form, crew bool
+	untrusted, chat, menu, reader                             string
 }
 
 func (a *App) screen() screen {
@@ -563,7 +569,7 @@ func (a *App) screen() screen {
 	if a.reader.v != nil {
 		reader = a.reader.v.Path()
 	}
-	return screen{a.fleet == nil || a.adding, a.machines, a.pair.manual, a.pair.scanning, a.chat.scr.open, a.form.on, a.pair.untrusted, a.chat.pane, a.list.menu, reader}
+	return screen{a.fleet == nil || a.adding, a.machines, a.pair.manual, a.pair.scanning, a.chat.scr.open, a.form.on, a.chat.sheet.open, a.pair.untrusted, a.chat.pane, a.list.menu, reader}
 }
 
 // layoutFrame paints the background and lays the app out zoomed. It

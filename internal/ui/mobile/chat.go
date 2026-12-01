@@ -23,6 +23,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
@@ -41,10 +42,15 @@ import (
 // one.
 type chatAPI interface {
 	Send(ctx context.Context, pane, text string) (uint64, error)
+	SendReport(ctx context.Context, pane, text string) (remote.SendResult, error)
 	Command(ctx context.Context, pane, what, value string) error
 	Answer(ctx context.Context, pane string, at int64, allow bool) error
+	Press(ctx context.Context, pane string, at int64, label string) error
+	FormAnswer(ctx context.Context, id, button string, cancel bool) error
+	Question(ctx context.Context, pane, id string, option int, text string) error
 	Approve(ctx context.Context, chat, request, decision, reason string) error
 	Input(ctx context.Context, chat, request string, answers map[string][]string) error
+	Peek(ctx context.Context, tab, pane string) ([]remote.PeekLine, error)
 	Older(ctx context.Context, pane string, before int64) ([]flow.Entry, bool, error)
 	Screen(ctx context.Context, pane string) (string, error)
 	Key(ctx context.Context, pane, key string) error
@@ -74,6 +80,9 @@ type chatEnv struct {
 	// CanScreen, CanKey and CanStop are the machine serving the Screen
 	// view, its keys and Stop; an older daemon serves none.
 	CanScreen, CanKey, CanStop bool
+	// CanPress, CanForm and CanPeek are the machine serving Crew's menu
+	// press, button-only form answer and on-demand worker peek routes.
+	CanPress, CanForm, CanPeek bool
 	// Host is the machine the tab runs on, "" for the paired computer
 	// itself; Hosts are the machines, for the tag's color and up state.
 	Host  string
@@ -125,7 +134,11 @@ type chatView struct {
 	menu                   tabMenu
 	away                   awayState
 	reps                   reportState
-	sheet                  workSheet
+	sheet                  crewSheet
+	feed                   *flow.Feed
+	crewWorkers            []crew.Worker
+	crewItems              []crew.Item
+	crewRaw                map[string]*remote.Worker
 	beatAt                 time.Time // the last View beat sent for this chat
 
 	// rows are the list's rows, entries with each turn's work folded,
@@ -171,6 +184,7 @@ func newChat(pane string) chatView {
 // reset starts the chat over with a "reset" event.
 func (c *chatView) reset(e phone.Entries) {
 	c.data.Reset(e)
+	c.feed = nil
 	c.gen++
 	c.rows = c.rows[:0]
 	c.entryRows = nil
@@ -255,6 +269,7 @@ func (c *chatView) layout(gtx C, th *theme.Theme, env chatEnv) (closed bool) {
 	}
 	c.older(env)
 	c.viewBeat(gtx, env)
+	c.refreshCrew(gtx, env)
 	_, busy := c.data.Working(env.Tab)
 	c.buildRows(busy && env.Open)
 	c.awayMark(env)
@@ -307,7 +322,7 @@ func (c *chatView) layout(gtx C, th *theme.Theme, env chatEnv) (closed bool) {
 	c.menus(gtx, th, env, top)
 	c.slash(gtx, th, env, top)
 	c.tabMenuLayout(gtx, th, env)
-	c.workSheetLayout(gtx, th, env)
+	c.crewSheetLayout(gtx, th, env)
 	if l := c.tapped; l != "" {
 		c.tapped = ""
 		c.follow(gtx, env, l)
@@ -512,7 +527,7 @@ func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		in := layout.Inset{Left: 16, Right: 16, Bottom: 10}
 		if i == 0 {
-			in.Top = topClear(env) - 10 // why: the floating title pill covers the top
+			in.Top = c.topClear(env) - 10 // why: the floating title pill covers the top
 		}
 		if r := i - 1; i == 0 || !c.data.None && !c.data.Gone && r < len(c.rows) && c.rows[r].kind == rowFolded && c.data.Entries[c.rows[r].i].Kind == flow.EntryTool {
 			in.Bottom = 0 // why: a call's line is 48dp tall already

@@ -154,9 +154,13 @@ type Server struct {
 	Items func() []Item
 	// Answer presses Allow or Deny on pane's permission prompt, and Reply
 	// types text into pane and presses Enter, both only while the pane
-	// still shows the activity of UpdatedAt at.
-	Answer func(pane string, at int64, allow bool) error
-	Reply  func(pane string, at int64, text string) error
+	// still shows the activity of UpdatedAt at. Press presses a structured
+	// menu option on pane's open form (proto.Press); FormAnswer answers a
+	// button-only waiting pitwall form (proto.FormAnswer).
+	Answer     func(pane string, at int64, allow bool) error
+	Reply      func(pane string, at int64, text string) error
+	Press      func(pane string, at int64, label string) error
+	FormAnswer func(id, button string, cancel bool) error
 	// Approve answers chat's pending approval request with allow,
 	// allow-session or deny, and AnswerInput its input request, through
 	// the chat's loop as the GUI's answers go.
@@ -182,6 +186,7 @@ type Server struct {
 	Tabs        func() []Tab
 	Changed     func() <-chan struct{}
 	ChatEntries func(chat string) (entries []flow.Entry, model string, ok bool)
+	ChatFeed    func(chat string) (*Feed, bool)
 	Watch       func(chat string) (wake <-chan struct{}, stop func())
 	// AwayDismiss removes a chat's Since you left card (Tab.Away).
 	AwayDismiss func(chat string)
@@ -197,13 +202,16 @@ type Server struct {
 	// pane's model, effort or permission mode from "/model <id>",
 	// "/effort <level>" or "/mode <mode>", a value its Tab offers; the
 	// daemon refuses what its desktop chips would, as a model mid-turn.
-	Send    func(pane, text string) (id uint64, err error)
-	Command func(pane, command string) error
+	Send       func(pane, text string) (id uint64, err error)
+	SendReport func(pane, text string) (SendResult, error)
+	Command    func(pane, command string) error
 	// Queue sends pane's chat's queued message id now, removes it, or
 	// moves it to index.
 	Queue       func(pane, id, action string, index int) error
 	OpenDesktop func(pane string) error
 	Question    func(pane, id string, option int, text string) error
+	// Peek returns a worker's redacted latest output lines on demand.
+	Peek func(tab, pane string) ([]PeekLine, error)
 	// Screen is pane's screen as pitwall read --screen prints it, Key
 	// presses one of Keys in pane as pitwall send-key does, refused on a
 	// guarded tab, and Stop interrupts pane's agent's turn as the window's
@@ -306,6 +314,9 @@ func (s *Server) Handler() http.Handler {
 		}
 		if s.Question != nil {
 			mux.Handle("POST /api/question", sameOrigin(s.authed(s.question)))
+		}
+		if s.Peek != nil {
+			mux.Handle("GET /api/peek", sameOrigin(s.authed(s.peek)))
 		}
 		if s.Screen != nil {
 			mux.Handle("GET /api/screen", sameOrigin(s.authed(s.screen)))
@@ -416,6 +427,12 @@ func (s *Server) Handler() http.Handler {
 		log.Printf("remote: %q: %s sent to pane %s", d.Name, verb, req.Pane)
 		writeJSON200(w, map[string]any{})
 	})))
+	if s.Press != nil {
+		mux.Handle("POST /api/press", sameOrigin(s.authed(s.press)))
+	}
+	if s.FormAnswer != nil {
+		mux.Handle("POST /api/form", sameOrigin(s.authed(s.formAnswer)))
+	}
 	mux.Handle("POST /api/reply", sameOrigin(s.authed(func(w http.ResponseWriter, r *http.Request, d Device) {
 		var req struct {
 			Pane string `json:"pane"`

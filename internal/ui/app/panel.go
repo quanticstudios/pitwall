@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"image"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
-	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/form"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
@@ -789,237 +788,30 @@ func (u *ui) workerPeek(st *model.State, paneID, chatID string, act *model.Activ
 	var toolLine, thoughtLine, statusLine string
 	if hasChatter && pane != nil && model.PaneChat(*pane) {
 		if snap, ok := ch.Chat(paneID); ok {
-			textLines, toolLine, thoughtLine, statusLine = extractChatPeek(snap)
+			textLines, toolLine, thoughtLine, statusLine = crew.ExtractChatPeek(snap)
 			if len(textLines) > 0 {
-				return finishPeek(textLines, toolLine, n)
+				return crew.FinishPeek(textLines, toolLine, n)
 			}
 		}
 	}
 	if g, _, ok := u.b.Frame(paneID); ok {
-		lv := agent.LiveScreen(prov, g)
-		for _, r := range lv.Rows {
-			r = strings.TrimRight(r, " \t\u00a0")
-			if strings.TrimSpace(r) != "" {
-				textLines = append(textLines, panel.ScreenLine{Text: r, Tone: panel.TonePlain})
-			}
-		}
-		if len(textLines) == 0 && lv.Thinking != "" {
-			thoughtLine = lv.Thinking
-		}
-		if toolLine == "" {
-			if lv.Command != "" {
-				toolLine = "Running " + lv.Command
-			} else if verb, detail := agent.SplitStatus(lv.Status); verb != "" {
-				statusLine = strings.TrimSpace(verb + " " + detail)
-			}
-		}
+		return crew.LiveScreenPeek(prov, g, toolLine, thoughtLine, statusLine, n)
 	}
 	if len(textLines) == 0 && thoughtLine != "" {
-		for _, ln := range splitNonBlankLines(thoughtLine) {
+		for _, ln := range crew.SplitNonBlankLines(thoughtLine) {
 			textLines = append(textLines, panel.ScreenLine{Text: ln, Tone: panel.ToneMuted})
 		}
 	}
 	if toolLine == "" {
 		toolLine = statusLine
 	}
-	return finishPeek(textLines, toolLine, n)
+	return crew.FinishPeek(textLines, toolLine, n)
 }
 
 func chatPeekLines(snap session.Snapshot, n int) []panel.ScreenLine {
-	textLines, toolLine, thoughtLine, statusLine := extractChatPeek(snap)
-	if len(textLines) == 0 && thoughtLine != "" {
-		for _, ln := range splitNonBlankLines(thoughtLine) {
-			textLines = append(textLines, panel.ScreenLine{Text: ln, Tone: panel.ToneMuted})
-		}
-	}
-	if toolLine == "" {
-		toolLine = statusLine
-	}
-	return finishPeek(textLines, toolLine, n)
+	return crew.ChatPeekLines(snap, n)
 }
 
-func extractChatPeek(snap session.Snapshot) (textLines []panel.ScreenLine, toolLine, thoughtLine, statusLine string) {
-	turnRunning := len(snap.Turns) == 0 || snap.Turns[len(snap.Turns)-1].State == session.TurnRunning
-	var lastTurnID string
-	if len(snap.Turns) > 0 {
-		lastTurnID = snap.Turns[len(snap.Turns)-1].ID
-	}
-	for _, items := range [][]session.Item{snap.Content, snap.Live} {
-		for i := range items {
-			if items[i].Kind == session.KindUserPrompt && items[i].TurnID != nil && *items[i].TurnID != "" {
-				lastTurnID = *items[i].TurnID
-			}
-		}
-	}
-	inLastTurn := func(it *session.Item) bool {
-		if lastTurnID == "" {
-			return true
-		}
-		return it.TurnID != nil && *it.TurnID == lastTurnID
-	}
-	var lastText string
-	var runningTool *session.ToolCall
-	visit := func(items []session.Item) {
-		for i := range items {
-			it := &items[i]
-			switch it.Kind {
-			case session.KindUserPrompt:
-				lastText = ""
-				runningTool = nil
-				thoughtLine = ""
-			case session.KindAssistantText:
-				if inLastTurn(it) && strings.TrimSpace(it.Text) != "" {
-					lastText = it.Text
-				}
-			case session.KindReasoningText, session.KindReasoningSummaryText:
-				if inLastTurn(it) && strings.TrimSpace(it.Text) != "" {
-					thoughtLine = it.Text
-				}
-			case session.KindToolCall:
-				if turnRunning && inLastTurn(it) && it.Tool != nil && it.Tool.Status == "running" {
-					runningTool = it.Tool
-				}
-			case session.KindSystem:
-				if it.ID == session.LiveStatus && strings.TrimSpace(it.Text) != "" {
-					statusLine = strings.TrimSpace(it.Text)
-				}
-			}
-		}
-	}
-	visit(snap.Content)
-	visit(snap.Live)
-	for _, ln := range splitNonBlankLines(lastText) {
-		textLines = append(textLines, panel.ScreenLine{Text: ln, Tone: panel.TonePlain})
-	}
-	if runningTool != nil {
-		toolLine = runningToolLine(runningTool)
-	}
-	return textLines, toolLine, thoughtLine, statusLine
-}
-
-func finishPeek(textLines []panel.ScreenLine, toolLine string, n int) []panel.ScreenLine {
-	if n <= 0 {
-		return nil
-	}
-	limit := n
-	if toolLine != "" {
-		limit = max(0, n-1)
-	}
-	if len(textLines) > limit {
-		textLines = textLines[len(textLines)-limit:]
-	}
-	if toolLine != "" {
-		textLines = append(textLines, panel.ScreenLine{Text: toolLine, Tone: panel.ToneBlue})
-	}
-	if len(textLines) == 0 {
-		return nil
-	}
-	return textLines
-}
-
-func splitNonBlankLines(s string) []string {
-	if s == "" {
-		return nil
-	}
-	raw := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-	var out []string
-	for _, ln := range raw {
-		ln = strings.TrimRight(ln, " \t\u00a0")
-		if strings.TrimSpace(ln) != "" {
-			out = append(out, ln)
-		}
-	}
-	return out
-}
-
-func runningToolLine(c *session.ToolCall) string {
-	arg := flow.ToolArg(*c)
-	switch c.ToolName {
-	case "Bash", "bash", "exec_command", "shell_command", "shell", "run_shell_command", "run_command", "BashOutput":
-		if arg != "" {
-			return "Running " + arg
-		}
-		return "Running command"
-	case "Read", "read", "read_file", "NotebookRead":
-		if arg != "" {
-			return "Reading " + arg
-		}
-		return "Reading file"
-	case "Edit", "MultiEdit", "Write", "NotebookEdit", "edit", "write", "write_file", "replace", "apply_patch", "edit_file":
-		if arg != "" {
-			return "Editing " + arg
-		}
-		return "Editing file"
-	case "Grep", "Glob", "grep", "find", "glob", "search_file_content", "grep_search":
-		if arg != "" {
-			return "Searching " + arg
-		}
-		return "Searching"
-	default:
-		if arg != "" {
-			return "Running " + c.ToolName + " " + arg
-		}
-		if c.ToolName != "" {
-			return "Running " + c.ToolName
-		}
-		return ""
-	}
-}
-
-// lastScreenLines extracts the last n non-blank lines from a plain shell pane's
-// grid g along with a coarse color tone derived from each line's first colored
-// cell.
 func lastScreenLines(g vt.Grid, n int) []panel.ScreenLine {
-	if g.Rows <= 0 || g.Cols <= 0 || len(g.Cells) < g.Rows*g.Cols || n <= 0 {
-		return nil
-	}
-	all := make([]panel.ScreenLine, 0, g.Rows)
-	for y := range g.Rows {
-		var b strings.Builder
-		tone := panel.TonePlain
-		for x := range g.Cols {
-			c := g.At(x, y)
-			if c.Width == 0 {
-				continue
-			}
-			ch := c.Content
-			if ch == "" {
-				ch = " "
-			}
-			b.WriteString(ch)
-			if tone == panel.TonePlain && strings.TrimSpace(ch) != "" {
-				tone = cellTone(c)
-			}
-		}
-		text := strings.TrimRight(b.String(), " \u00a0")
-		if strings.TrimSpace(text) == "" {
-			continue
-		}
-		all = append(all, panel.ScreenLine{Text: text, Tone: tone})
-	}
-	if len(all) > n {
-		all = all[len(all)-n:]
-	}
-	return all
-}
-
-func cellTone(c vt.Cell) panel.ScreenTone {
-	if c.Attrs&vt.Faint != 0 {
-		return panel.ToneMuted
-	}
-	if c.FG&vt.PaletteFlag != 0 {
-		switch c.FG & 0xff {
-		case 1, 9:
-			return panel.ToneRed
-		case 2, 10:
-			return panel.ToneGreen
-		case 3, 11:
-			return panel.ToneYellow
-		case 4, 6, 12, 14:
-			return panel.ToneBlue
-		case 8:
-			return panel.ToneMuted
-		}
-	}
-	return panel.TonePlain
+	return crew.LastScreenLines(g, n)
 }

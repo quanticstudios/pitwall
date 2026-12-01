@@ -35,7 +35,7 @@ var DemoStates = []string{
 	"agy", "agy-model-menu", "agy-mode-menu", "away", "away-short",
 	"idle", "needs-you", "queued-two", "tab-menu", "reports",
 	"long-turn", "edits", "failed", "work-open",
-	"work", "work-sheet",
+	"crew", "crew-sheet",
 }
 
 // demoAPI answers the chat's calls after a short wait, as a computer would.
@@ -45,18 +45,34 @@ func (demoAPI) Send(ctx context.Context, pane, text string) (uint64, error) {
 	time.Sleep(400 * time.Millisecond)
 	return 7, nil
 }
+func (demoAPI) SendReport(ctx context.Context, pane, text string) (remote.SendResult, error) {
+	return remote.SendResult{ID: 7, Delivered: true}, nil
+}
 func (demoAPI) Command(ctx context.Context, pane, what, value string) error {
 	time.Sleep(300 * time.Millisecond)
 	return nil
 }
 func (demoAPI) Answer(ctx context.Context, pane string, at int64, allow bool) error { return nil }
-func (demoAPI) CloseTab(ctx context.Context, tab string) error                      { return nil }
-func (demoAPI) Restart(ctx context.Context, pane string) error                      { return nil }
+func (demoAPI) Press(ctx context.Context, pane string, at int64, label string) error {
+	return nil
+}
+func (demoAPI) FormAnswer(ctx context.Context, id, button string, cancel bool) error { return nil }
+func (demoAPI) Question(ctx context.Context, pane, id string, option int, text string) error {
+	return nil
+}
+func (demoAPI) CloseTab(ctx context.Context, tab string) error { return nil }
+func (demoAPI) Restart(ctx context.Context, pane string) error { return nil }
 func (demoAPI) Approve(ctx context.Context, chat, request, decision, reason string) error {
 	return nil
 }
 func (demoAPI) Input(ctx context.Context, chat, request string, answers map[string][]string) error {
 	return nil
+}
+func (demoAPI) Peek(ctx context.Context, tab, pane string) ([]remote.PeekLine, error) {
+	return []remote.PeekLine{
+		{Text: "Updated worker lane segments and verified race tests."},
+		{Text: "Running go test -race ./internal/ui/mobile", Tone: "blue"},
+	}, nil
 }
 func (demoAPI) Older(ctx context.Context, pane string, before int64) ([]flow.Entry, bool, error) {
 	return nil, false, nil
@@ -249,10 +265,17 @@ func demoChat(state string) (*chatView, chatEnv, bool) {
 			c.work(2).open = true
 			c.row(10).open = true
 		}
-	case "work", "work-sheet":
+	case "crew", "crew-sheet":
 		env.Tab.Workers = demoWorkers(env.Now)
+		env.CanClose, env.CanPress, env.CanForm, env.CanPeek = true, true, true, true
 		env.OpenTab = func(string) bool { return true }
-		c.sheet.open = state == "work-sheet"
+		c.feed = &flow.Feed{
+			Turns: []flow.Turn{{Start: env.Now.Add(-12 * time.Minute), Subagents: []int{0}}},
+			Subagents: []flow.Subagent{
+				{ID: "sub-audit", Name: "Audit hit targets", Type: "Explore", Start: env.Now.Add(-6 * time.Minute), Prompt: "Check 44dp touch targets across mobile sheets.", Latest: "Verified 6 buttons in crewsheet.go."},
+			},
+		}
+		c.sheet.open = state == "crew-sheet"
 	case "screen":
 		c.scr.show()
 	case "host":
@@ -352,15 +375,75 @@ func ChatDemo(w *app.Window, th *theme.Theme, state string) error {
 	}
 }
 
-// demoWorkers are the design's five workers and a merged one.
-func demoWorkers(now time.Time) []model.Worker {
+// demoWorkers are Crew demo workers covering needs-you question, working, CI,
+// and merged states with timeline history and PR/CI metadata.
+func demoWorkers(now time.Time) []remote.Worker {
 	ago := func(m int) time.Time { return now.Add(-time.Duration(m) * time.Minute) }
-	return []model.Worker{
-		{ID: "w1", Name: "since-you-left", Group: model.WorkNeedsYou, Chip: "1 for you", Since: ago(12)},
-		{ID: "w2", Name: "crisp-borders", Group: model.WorkNeedsYou, Chip: "CI failed", Since: ago(4)},
-		{ID: "w3", Name: "question-answer", Group: model.WorkMoving, Chip: "working", Since: ago(6), Host: "box"},
-		{ID: "w4", Name: "phone-new-agent", Group: model.WorkMoving, Chip: "review", Since: ago(8)},
-		{ID: "w5", Name: "chat-spinner", Group: model.WorkMoving, Chip: "CI running", Since: ago(2)},
-		{ID: "w6", Name: "phone-polish", Group: model.WorkDone, Chip: "merged", Since: ago(41)},
+	return []remote.Worker{
+		{
+			Worker:        model.Worker{ID: "w1", Name: "eng-3473-top-memory", Group: model.WorkNeedsYou, Chip: "1 for you", Since: ago(4)},
+			Pane:          "pw-1",
+			Agent:         "claude",
+			State:         model.LaneNeedsYou,
+			StartedAt:     ago(24),
+			At:            ago(4).UnixNano(),
+			ActivityState: string(model.StateAwaitingInput),
+			Detail:        "Should Top memory sit under Top CPU or replace swap?",
+			Options:       []string{"Under Top CPU", "Replace swap"},
+			History: []remote.WorkerEvent{
+				{State: model.LaneWorking, At: ago(24)},
+				{State: model.LaneNeedsYou, At: ago(4)},
+			},
+		},
+		{
+			Worker:    model.Worker{ID: "w2", Name: "eng-3474-freeze-log", Group: model.WorkMoving, Chip: "working", Since: ago(6), Host: "box"},
+			Pane:      "pw-2",
+			Agent:     "codex",
+			State:     model.LaneWorking,
+			StartedAt: ago(18),
+			Queued:    1,
+			Queue:     []remote.QueueRow{{ID: "q1", Text: "Run benchmarks before opening PR"}},
+			History: []remote.WorkerEvent{
+				{State: model.LaneWorking, At: ago(18)},
+			},
+		},
+		{
+			Worker:    model.Worker{ID: "w3", Name: "eng-3475-ci-shards", Group: model.WorkMoving, Chip: "CI running", Since: ago(2)},
+			Pane:      "pw-3",
+			Agent:     "claude",
+			State:     model.LaneCI,
+			StartedAt: ago(28),
+			PR: &remote.WorkerPR{
+				Number: 617,
+				State:  model.PROpen,
+				Checks: []remote.WorkerCheck{
+					{Name: "build", State: model.CheckPass},
+					{Name: "vet", State: model.CheckPass},
+					{Name: "race-tests", State: model.CheckPending},
+				},
+			},
+			History: []remote.WorkerEvent{
+				{State: model.LaneWorking, At: ago(28)},
+				{State: model.LaneCI, At: ago(6)},
+			},
+		},
+		{
+			Worker:    model.Worker{ID: "w4", Name: "eng-3471-theme-tokens", Group: model.WorkDone, Chip: "merged", Since: ago(11)},
+			Pane:      "pw-4",
+			Agent:     "claude",
+			State:     model.LaneMerged,
+			StartedAt: ago(38),
+			PR: &remote.WorkerPR{
+				Number: 615,
+				State:  model.PRMerged,
+				Checks: []remote.WorkerCheck{{Name: "test", State: model.CheckPass}},
+			},
+			History: []remote.WorkerEvent{
+				{State: model.LaneWorking, At: ago(38)},
+				{State: model.LaneCI, At: ago(24)},
+				{State: model.LanePROpen, At: ago(18)},
+				{State: model.LaneMerged, At: ago(11)},
+			},
+		},
 	}
 }
