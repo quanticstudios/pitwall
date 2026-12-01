@@ -71,6 +71,38 @@ func TestWorkerJSONRoundTripAndBackwardCompat(t *testing.T) {
 	}
 }
 
+func TestInferLaneStateTable(t *testing.T) {
+	cases := []struct {
+		name  string
+		group model.WorkGroup
+		chip  string
+		want  model.LaneState
+	}{
+		{"working", model.WorkMoving, "working", model.LaneWorking},
+		{"ci running", model.WorkMoving, "CI running", model.LaneCI},
+		{"pr open", model.WorkMoving, "PR open", model.LanePROpen},
+		{"ready to merge", model.WorkMoving, "ready to merge", model.LanePROpen},
+		{"review", model.WorkMoving, "review", model.LanePROpen},
+		{"parked defaults idle", model.WorkMoving, "parked", model.LaneIdle},
+		{"background defaults idle", model.WorkMoving, "background", model.LaneIdle},
+		{"unknown defaults idle", model.WorkMoving, "unknown", model.LaneIdle},
+		{"empty moving defaults idle", model.WorkMoving, "", model.LaneIdle},
+		{"needs you question", model.WorkNeedsYou, "1 for you", model.LaneNeedsYou},
+		{"needs you ci failed", model.WorkNeedsYou, "CI failed", model.LaneFailed},
+		{"blocked", model.WorkBlocked, "error", model.LaneFailed},
+		{"done merged", model.WorkDone, "merged", model.LaneMerged},
+		{"done plain", model.WorkDone, "done", model.LaneDone},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := inferLaneState(model.Worker{Group: tc.group, Chip: tc.chip})
+			if got != tc.want {
+				t.Fatalf("inferLaneState(group=%v, chip=%q) = %q, want %q", tc.group, tc.chip, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCrewHTTPRoutesAndFeedStream(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
@@ -100,13 +132,13 @@ func TestCrewHTTPRoutesAndFeedStream(t *testing.T) {
 		},
 		ChatFeed: func(chat string) (*Feed, bool) {
 			f := flow.Feed{
-				Turns: []flow.Turn{{Start: now.Add(-10 * time.Minute), Subagents: []int{0}}},
+				Turns: []flow.Turn{{Start: now.Add(-10 * time.Minute), Subagents: []int{1}}},
 				Subagents: []flow.Subagent{
-					{ID: "s1", Name: "recon sk-123456789012345678901234567890", Type: "Explore", Start: now.Add(-5 * time.Minute), Latest: "checked files"},
 					{ID: "s-stale", Name: "yesterday", Start: now.Add(-20 * time.Hour), End: now.Add(-19 * time.Hour)},
+					{ID: "s1", Name: "recon sk-123456789012345678901234567890", Type: "Explore", Start: now.Add(-5 * time.Minute), Latest: "checked files"},
 				},
 			}
-			return FeedFromFlow(f), true
+			return FeedFromFlowAt(f, now), true
 		},
 		Press: func(pane string, at int64, label string) error {
 			pressed.pane, pressed.at, pressed.label = pane, at, label
@@ -211,15 +243,60 @@ func TestCrewHTTPRoutesAndFeedStream(t *testing.T) {
 	if gotHello["press"] != true || gotHello["form"] != true || gotHello["peek"] != true {
 		t.Fatalf("hello capabilities = %+v", gotHello)
 	}
-	if len(gotFeed.Subagents) != 2 {
-		t.Fatalf("feed subagents = %+v, want 2", gotFeed.Subagents)
+	if len(gotFeed.Subagents) != 1 || gotFeed.Subagents[0].ID != "s1" {
+		t.Fatalf("feed subagents = %+v, want only kept s1 (stale filtered before wire)", gotFeed.Subagents)
+	}
+	if gotFeed.LastTurn == nil || len(gotFeed.LastTurn.Subagents) != 1 || gotFeed.LastTurn.Subagents[0] != 0 {
+		t.Fatalf("feed LastTurn.Subagents = %+v, want remapped [0]", gotFeed.LastTurn)
 	}
 	if strings.Contains(gotFeed.Subagents[0].Name, "sk-1234567890") {
 		t.Fatalf("feed did not redact secret: %q", gotFeed.Subagents[0].Name)
 	}
-	// Stale subagent drops out when passed through shared crew.BuildItems.
 	items := crew.BuildItems(nil, gotFeed.ToFlow(), now)
 	if len(items) != 1 || items[0].Subagent == nil || items[0].Subagent.ID != "s1" {
 		t.Fatalf("crew.BuildItems from remote.Feed = %+v, want only s1", items)
+	}
+}
+
+func TestFeedResendsAfterMidStreamReset(t *testing.T) {
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	entries := []flow.Entry{
+		{Seq: 1, Kind: flow.EntryUser, Text: "first"},
+		{Seq: 2, Kind: flow.EntryAssistant, Text: "second"},
+	}
+	feed := &Feed{Subagents: []Subagent{{ID: "s1", Name: "audit", Start: now.Add(-2 * time.Minute)}}}
+	srv := &Server{
+		ChatEntries: func(string) ([]flow.Entry, string, bool) { return entries, "claude-opus", true },
+		ChatFeed:    func(string) (*Feed, bool) { return feed, true },
+	}
+	tabs := []Tab{{Item: Item{Pane: "lead", Tab: "Lead", Agent: "claude"}, ID: "ws-lead"}}
+	var v chatView
+	var events []string
+	send := func(ev string, _ any) bool {
+		events = append(events, ev)
+		return true
+	}
+
+	// Initial poll sends reset + feed.
+	if !srv.chatEvents(&v, tabs, "lead", send) {
+		t.Fatal("initial chatEvents returned false")
+	}
+	// Second poll with unchanged entries & feed sends nothing.
+	events = nil
+	if !srv.chatEvents(&v, tabs, "lead", send) {
+		t.Fatal("steady chatEvents returned false")
+	}
+	if len(events) != 0 {
+		t.Fatalf("steady poll emitted %v, want none", events)
+	}
+
+	// Entries shrink (mid-stream reset) with unchanged feed must re-send feed after reset.
+	entries = []flow.Entry{{Seq: 1, Kind: flow.EntryUser, Text: "restarted"}}
+	events = nil
+	if !srv.chatEvents(&v, tabs, "lead", send) {
+		t.Fatal("reset chatEvents returned false")
+	}
+	if len(events) != 2 || events[0] != "reset" || events[1] != "feed" {
+		t.Fatalf("mid-stream reset events = %v, want [reset feed]", events)
 	}
 }

@@ -184,7 +184,7 @@ func (w Worker) ToCrew() crew.Worker {
 }
 
 func inferLaneState(w model.Worker) model.LaneState {
-	chip := strings.ToLower(w.Chip)
+	chip := strings.ToLower(strings.TrimSpace(w.Chip))
 	switch w.Group {
 	case model.WorkNeedsYou:
 		if strings.Contains(chip, "fail") {
@@ -200,14 +200,14 @@ func inferLaneState(w model.Worker) model.LaneState {
 		return model.LaneDone
 	default:
 		switch chip {
+		case "working":
+			return model.LaneWorking
 		case "ci running":
 			return model.LaneCI
-		case "review":
+		case "pr open", "ready to merge", "review":
 			return model.LanePROpen
-		case "unknown":
-			return model.LaneIdle
 		default:
-			return model.LaneWorking
+			return model.LaneIdle
 		}
 	}
 }
@@ -301,49 +301,72 @@ type Feed struct {
 	LastTurn  *FeedTurn  `json:"lastTurn,omitempty"`
 }
 
-// FeedFromFlow extracts the redacted Crew subagent feed from f.
+// FeedFromFlow extracts the redacted Crew subagent feed from f at time.Now,
+// sending only subagents that crew.SubagentWindow keeps.
 func FeedFromFlow(f flow.Feed) *Feed {
+	return FeedFromFlowAt(f, time.Now())
+}
+
+// FeedFromFlowAt extracts the redacted Crew subagent feed from f evaluated at
+// now, sending only subagents that crew.SubagentWindow keeps and remapping
+// LastTurn.Subagents indices accordingly.
+func FeedFromFlowAt(f flow.Feed, now time.Time) *Feed {
+	if now.IsZero() {
+		now = time.Now()
+	}
 	out := &Feed{}
-	if len(f.Subagents) > 0 {
-		out.Subagents = make([]Subagent, len(f.Subagents))
-		for i, s := range f.Subagents {
-			calls := s.Calls
-			if len(calls) > 8 {
-				calls = calls[len(calls)-8:]
-			}
-			var wcalls []SubagentCall
-			if len(calls) > 0 {
-				wcalls = make([]SubagentCall, len(calls))
-				for j, c := range calls {
-					wcalls[j] = SubagentCall{
-						Tool:    c.Tool,
-						Arg:     cutRunes(logs.Redact(c.Arg), 120),
-						Time:    c.Time,
-						Running: c.Running,
-						Failed:  c.Failed,
-					}
+	var remap map[int]int
+	for i := range f.Subagents {
+		s := &f.Subagents[i]
+		if keep, _ := crew.SubagentWindow(&f, i, s, now); !keep {
+			continue
+		}
+		if remap == nil {
+			remap = map[int]int{}
+		}
+		remap[i] = len(out.Subagents)
+		calls := s.Calls
+		if len(calls) > 8 {
+			calls = calls[len(calls)-8:]
+		}
+		var wcalls []SubagentCall
+		if len(calls) > 0 {
+			wcalls = make([]SubagentCall, len(calls))
+			for j, c := range calls {
+				wcalls[j] = SubagentCall{
+					Tool:    c.Tool,
+					Arg:     cutRunes(logs.Redact(c.Arg), 120),
+					Time:    c.Time,
+					Running: c.Running,
+					Failed:  c.Failed,
 				}
 			}
-			out.Subagents[i] = Subagent{
-				ID:     s.ID,
-				Name:   cutRunes(logs.Redact(s.Name), 200),
-				Type:   s.Type,
-				Prompt: cutRunes(logs.Redact(s.Prompt), 600),
-				Start:  s.Start,
-				End:    s.End,
-				Failed: s.Failed,
-				Latest: cutRunes(logs.Redact(s.Latest), 600),
-				Calls:  wcalls,
+		}
+		out.Subagents = append(out.Subagents, Subagent{
+			ID:     s.ID,
+			Name:   cutRunes(logs.Redact(s.Name), 200),
+			Type:   s.Type,
+			Prompt: cutRunes(logs.Redact(s.Prompt), 600),
+			Start:  s.Start,
+			End:    s.End,
+			Failed: s.Failed,
+			Latest: cutRunes(logs.Redact(s.Latest), 600),
+			Calls:  wcalls,
+		})
+	}
+	if len(f.Turns) > 0 && len(out.Subagents) > 0 {
+		cur := &f.Turns[len(f.Turns)-1]
+		var subs []int
+		for _, oldIdx := range cur.Subagents {
+			if newIdx, ok := remap[oldIdx]; ok {
+				subs = append(subs, newIdx)
 			}
 		}
-	}
-	if len(f.Turns) > 0 {
-		cur := &f.Turns[len(f.Turns)-1]
 		out.LastTurn = &FeedTurn{
 			Start:        cur.Start,
 			End:          cur.End,
 			LastActivity: crew.TurnLastActivity(&f, cur),
-			Subagents:    append([]int(nil), cur.Subagents...),
+			Subagents:    subs,
 		}
 	}
 	return out

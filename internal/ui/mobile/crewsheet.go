@@ -51,12 +51,29 @@ type crewSheet struct {
 	lanes    map[string]*crewLaneUI
 }
 
+// crewAskSig identifies one distinct needs-you prompt so a new question or
+// approval on the same worker re-opens its lane and clears stale feedback.
+type crewAskSig struct {
+	at     int64
+	formID string
+	qID    string
+	reqID  string
+}
+
+// crewPeekSig keys on-demand worker peek refreshes to changes on that worker
+// rather than unrelated tabs events from other tabs or machines.
+type crewPeekSig struct {
+	at     int64
+	state  model.LaneState
+	queued int
+}
+
 // crewLaneUI holds one Crew lane's expandable drawer state across frames.
 type crewLaneUI struct {
 	btn         widget.Clickable
 	open        bool
-	wasNeeds    bool
-	userClosed  bool
+	autoOpened  bool
+	askSig      crewAskSig
 	optBtn      []widget.Clickable
 	qSubmitBtn  widget.Clickable
 	qBackBtn    widget.Clickable
@@ -76,7 +93,7 @@ type crewLaneUI struct {
 	peek        []crew.ScreenLine
 	peekLoaded  bool
 	peekLoading bool
-	peekTabGen  uint64
+	peekSig     crewPeekSig
 	peekAt      time.Time
 }
 
@@ -176,7 +193,7 @@ func crewNeedsBannerText(needs []*crew.Worker) string {
 	return fmt.Sprintf("%d needs you · %s", len(needs), crew.NeedsPhrase(needs[0]))
 }
 
-// crewSheetLayout draws the open Crew sheet over the chat, at most 84% of its
+// crewSheetLayout draws the open Crew sheet over the chat, at most 91% of its
 // height, and handles lane toggles, answers, sends, Open chat, and Kill confirm.
 func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 	s := &c.sheet
@@ -197,23 +214,28 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 		isNeeds := it.Worker != nil && it.State == model.LaneNeedsYou
 		if isNeeds {
 			needs = append(needs, it.Worker)
-			if !lu.wasNeeds && !lu.userClosed {
+			sig := crewAskSignature(it.Worker, c.rawWorker(it.Worker.ID))
+			if !lu.autoOpened || lu.askSig != sig {
 				lu.open = true
+				lu.autoOpened = true
+				lu.askSig = sig
+				lu.feedback, lu.feedbackErr = "", false
 			}
-		} else if lu.wasNeeds {
-			lu.userClosed = false
+		} else if lu.autoOpened {
 			lu.open = false
+			lu.autoOpened = false
+			lu.askSig = crewAskSig{}
 			lu.confirmKill = false
+			lu.feedback, lu.feedbackErr = "", false
 		}
-		lu.wasNeeds = isNeeds
 
 		if lu.btn.Clicked(gtx) {
 			lu.open = !lu.open
-			if isNeeds {
-				lu.userClosed = !lu.open
-			}
 			if !lu.open {
 				lu.confirmKill = false
+			}
+			if !isNeeds {
+				lu.autoOpened = false
 			}
 		}
 		if lu.open && it.Worker != nil {
@@ -632,6 +654,47 @@ func (c *chatView) handleNeedsYouClicks(gtx C, env chatEnv, w *crew.Worker, rw *
 	}
 }
 
+func crewAskSignature(w *crew.Worker, rw *remote.Worker) crewAskSig {
+	var sig crewAskSig
+	if w != nil {
+		sig.formID = w.FormID
+		if w.Activity != nil {
+			sig.at = w.Activity.UpdatedAt.UnixNano()
+		}
+	}
+	if rw != nil {
+		if rw.At != 0 {
+			sig.at = rw.At
+		}
+		if rw.Question != nil {
+			sig.qID = rw.Question.ID
+		}
+		if len(rw.Requests) > 0 {
+			sig.reqID = rw.Requests[0].ID
+		}
+	}
+	return sig
+}
+
+func crewPeekSignature(it crew.Item, rw *remote.Worker) crewPeekSig {
+	sig := crewPeekSig{state: it.State}
+	if it.Worker != nil {
+		sig.queued = it.Worker.Queued
+		if it.Worker.Activity != nil {
+			sig.at = it.Worker.Activity.UpdatedAt.UnixNano()
+		}
+	}
+	if rw != nil {
+		if rw.At != 0 {
+			sig.at = rw.At
+		}
+		if n := len(rw.Queue); n > sig.queued {
+			sig.queued = n
+		}
+	}
+	return sig
+}
+
 func (c *chatView) sendCrewMessage(env chatEnv, lu *crewLaneUI, target, text string) {
 	lu.busy = true
 	lu.feedback, lu.feedbackErr = "Sending…", false
@@ -646,16 +709,20 @@ func (c *chatView) sendCrewMessage(env chatEnv, lu *crewLaneUI, target, text str
 			lu.feedback, lu.feedbackErr = sentence(err.Error()), true
 			return
 		}
-		if res.Queued {
+		switch {
+		case res.Queued:
 			if res.Reason != "" {
 				lu.feedback = "Queued · " + res.Reason
 			} else {
 				lu.feedback = "Queued"
 			}
-			lu.feedbackErr = false
-			return
+		case res.Delivered:
+			lu.feedback = "Delivered"
+		default:
+			// Older daemons answer /api/send with only {"id": N}.
+			lu.feedback = "Sent"
 		}
-		lu.feedback, lu.feedbackErr = "Delivered", false
+		lu.feedbackErr = false
 	})
 }
 
@@ -664,14 +731,15 @@ func (c *chatView) maybeFetchPeek(env chatEnv, it crew.Item, lu *crewLaneUI, now
 	if !env.CanPeek || !env.Online || env.Do == nil || lu.peekLoading || it.Worker == nil {
 		return
 	}
+	rw := c.rawWorker(it.Worker.ID)
+	sig := crewPeekSignature(it, rw)
 	staleWorking := env.Now.IsZero() && crew.IsWorkingLane(it) && now.Sub(lu.peekAt) >= 3*time.Second
-	if lu.peekLoaded && lu.peekTabGen == c.tabUpdates && !staleWorking {
+	if lu.peekLoaded && lu.peekSig == sig && !staleWorking {
 		return
 	}
 	lu.peekLoading = true
 	tabID := it.Worker.ID
-	paneID := workerTargetPane(it.Worker, c.rawWorker(tabID))
-	gen := c.tabUpdates
+	paneID := workerTargetPane(it.Worker, rw)
 	var lines []remote.PeekLine
 	env.Do(func(ctx context.Context, api chatAPI) error {
 		var err error
@@ -679,7 +747,7 @@ func (c *chatView) maybeFetchPeek(env chatEnv, it crew.Item, lu *crewLaneUI, now
 		return err
 	}, func(err error) {
 		lu.peekLoading = false
-		lu.peekTabGen = gen
+		lu.peekSig = sig
 		lu.peekAt = now
 		if err == nil {
 			lu.peekLoaded = true

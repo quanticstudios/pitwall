@@ -98,7 +98,7 @@ type chatEnv struct {
 	// path and #fragment; nil when the computer serves no files, and then
 	// a path in a reply is plain text.
 	OpenFile func(path, frag string)
-	// OpenTab opens a worker's tab (a report card's or a Work sheet row's) by
+	// OpenTab opens a worker's tab (a report card's or a Crew lane's) by
 	// its id on the tab's machine, false when that tab is gone.
 	OpenTab func(tab string) bool
 }

@@ -399,7 +399,7 @@ func (s *Server) chatEvents(v *chatView, tabs []Tab, pane string, send func(stri
 	if t.Transcript == "" {
 		v.log = nil
 		if !v.none {
-			v.none = true
+			v.none, v.lastFeed = true, nil
 			if !send("reset", map[string]any{"entries": []flow.Entry{}, "none": true}) {
 				return false
 			}
@@ -416,6 +416,7 @@ func (s *Server) chatEvents(v *chatView, tabs []Tab, pane string, send func(stri
 	case l != v.log || l.Gen != v.gen:
 		event, es = "reset", l.Last(pageSize)
 		more = len(es) > 0 && len(l.Before(es[0].Seq, 1)) > 0
+		v.lastFeed = nil
 	case l.Rev > v.rev:
 		event, es = "entries", l.Since(v.rev)
 	}
@@ -441,7 +442,7 @@ func (s *Server) entryEvents(v *chatView, es []flow.Entry, model string, send fu
 		hashes[e.Seq] = h.Sum64()
 	}
 	if v.sent == nil || len(hashes) < len(v.sent) {
-		v.sent = hashes
+		v.sent, v.lastFeed = hashes, nil
 		last := es[max(0, len(es)-pageSize):]
 		return send("reset", map[string]any{"entries": redacted(slices.Clone(last)), "model": model, "more": len(last) < len(es)})
 	}
