@@ -33,6 +33,7 @@ var (
 func main() {
 	agent := flag.String("agent", "claude", "claude, codex or pi")
 	view := flag.String("view", "crew", "crew, changes or timeline")
+	crew := flag.String("crew", "", "crew scenario: all, idle, done, working, stale")
 	static := flag.Bool("static", false, "no simulated updates")
 	file := flag.String("file", "", "read this session file of -agent through flow.Watch instead of the fake feed")
 	flag.BoolVar(&showCost, "cost", false, "show token use in dollars, as [usage] show_cost does")
@@ -41,7 +42,7 @@ func main() {
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title("pwdemo-panel"), app.Size(unit.Dp(panel.Width), unit.Dp(962)))
-		if err := run(w, *agent, panel.View(*view), *static, *file); err != nil {
+		if err := run(w, *agent, panel.View(*view), *crew, *static, *file); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)
@@ -49,12 +50,15 @@ func main() {
 	app.Main()
 }
 
-func run(w *app.Window, agent string, view panel.View, static bool, file string) error {
+func run(w *app.Window, agent string, view panel.View, crew string, static bool, file string) error {
 	th := theme.Dark()
 	start := time.Now()
 	var mu sync.Mutex
 	inputs := map[string]*panel.Input{"claude": claude(start), "codex": codex(start), "pi": pi(start)}
-	if file != "" {
+	if crew != "" {
+		inputs[agent] = crewScenario(start, crew)
+		static = true
+	} else if file != "" {
 		prov := model.Provider(agent)
 		in := &panel.Input{
 			Pane:     &model.Pane{ID: "p1", Provider: prov, Transcript: file},
@@ -373,4 +377,91 @@ func simulate(mu *sync.Mutex, in *panel.Input, invalidate func()) {
 		mu.Unlock()
 		invalidate()
 	}
+}
+
+func crewScenario(start time.Time, name string) *panel.Input {
+	in := claude(start)
+	ago := func(d time.Duration) time.Time { return start.Add(-d) }
+	switch name {
+	case "all":
+		in.Workers = append(in.Workers,
+			panel.Worker{
+				Worker:    model.Worker{ID: "w-work", Name: "3481-crew-tab-polish-long-name", Group: model.WorkMoving, Chip: "working", Since: ago(14 * time.Minute)},
+				PaneID:    "p-work",
+				State:     model.LaneWorking,
+				History:   []model.WorkerEvent{{State: model.LaneWorking, At: ago(14 * time.Minute)}},
+				Screen:    []panel.ScreenLine{{Text: "● Edit internal/ui/panel/crew.go", Tone: panel.ToneMuted}, {Text: "  running go test ./internal/ui/panel", Tone: panel.ToneBlue}},
+				StartedAt: ago(14 * time.Minute),
+			},
+			panel.Worker{
+				Worker:    model.Worker{ID: "w-pr", Name: "3479-sidebar-spacing", Group: model.WorkMoving, Chip: "review", Since: ago(9 * time.Minute)},
+				PaneID:    "p-pr",
+				State:     model.LanePROpen,
+				PR:        &model.PR{Number: 621, State: model.PROpen, Checks: repeatChecks(29, model.CheckPass)},
+				History:   []model.WorkerEvent{{State: model.LaneWorking, At: ago(38 * time.Minute)}, {State: model.LaneCI, At: ago(20 * time.Minute)}, {State: model.LanePROpen, At: ago(9 * time.Minute)}},
+				Screen:    []panel.ScreenLine{{Text: "  PR #621 open, all checks green", Tone: panel.ToneGreen}},
+				StartedAt: ago(38 * time.Minute),
+			},
+			panel.Worker{
+				Worker:    model.Worker{ID: "w-fail", Name: "3478-hook-timeout", Group: model.WorkNeedsYou, Chip: "CI failed", Since: ago(6 * time.Minute)},
+				PaneID:    "p-fail",
+				State:     model.LaneFailed,
+				PR:        &model.PR{Number: 620, State: model.PROpen, Checks: append(repeatChecks(27, model.CheckPass), repeatChecks(2, model.CheckFail)...)},
+				History:   []model.WorkerEvent{{State: model.LaneWorking, At: ago(45 * time.Minute)}, {State: model.LaneCI, At: ago(15 * time.Minute)}, {State: model.LaneFailed, At: ago(6 * time.Minute)}},
+				Screen:    []panel.ScreenLine{{Text: "FAIL  TestHookTimeout (2.01s)", Tone: panel.ToneRed}},
+				StartedAt: ago(45 * time.Minute),
+			},
+			panel.Worker{
+				Worker:    model.Worker{ID: "w-idle", Name: "3480-bench-idle", Group: model.WorkMoving, Chip: "unknown", Since: ago(11 * time.Minute)},
+				PaneID:    "p-idle",
+				State:     model.LaneIdle,
+				History:   []model.WorkerEvent{{State: model.LaneIdle, At: ago(11 * time.Minute)}},
+				Screen:    []panel.ScreenLine{{Text: "❯ ", Tone: panel.TonePlain}},
+				StartedAt: ago(11 * time.Minute),
+			},
+		)
+	case "idle":
+		in.Feed.Subagents = nil
+		in.Workers = []panel.Worker{
+			{
+				Worker:    model.Worker{ID: "w-idle-1", Name: "3480-bench-idle", Group: model.WorkMoving, Chip: "unknown", Since: ago(18 * time.Minute)},
+				PaneID:    "p-idle-1",
+				State:     model.LaneIdle,
+				History:   []model.WorkerEvent{{State: model.LaneIdle, At: ago(18 * time.Minute)}},
+				Screen:    []panel.ScreenLine{{Text: "❯ ", Tone: panel.TonePlain}},
+				StartedAt: ago(18 * time.Minute),
+			},
+			{
+				Worker:    model.Worker{ID: "w-idle-2", Name: "3482-long-idle-worker-branch-name", Group: model.WorkMoving, Chip: "unknown", Since: ago(8 * time.Minute)},
+				PaneID:    "p-idle-2",
+				State:     model.LaneIdle,
+				History:   []model.WorkerEvent{{State: model.LaneIdle, At: ago(8 * time.Minute)}},
+				StartedAt: ago(8 * time.Minute),
+			},
+		}
+	case "working":
+		in.Workers = []panel.Worker{
+			{
+				Worker:    model.Worker{ID: "w-work", Name: "3481-crew-polish", Group: model.WorkMoving, Chip: "working", Since: ago(12 * time.Minute)},
+				PaneID:    "p-work",
+				State:     model.LaneWorking,
+				History:   []model.WorkerEvent{{State: model.LaneWorking, At: ago(12 * time.Minute)}},
+				StartedAt: ago(12 * time.Minute),
+			},
+		}
+		in.Feed.Subagents = []flow.Subagent{in.Feed.Subagents[3]}
+	case "done":
+		in.Workers = nil
+		in.Feed.Turns[len(in.Feed.Turns)-1].End = ago(5 * time.Minute)
+		in.Feed.Subagents = in.Feed.Subagents[:3]
+	case "stale":
+		in.Workers = nil
+		in.Feed.Turns = []flow.Turn{{Prompt: "Review PRs", Start: ago(21 * time.Hour), End: ago(20 * time.Hour)}}
+		in.Feed.Subagents = []flow.Subagent{
+			{ID: "s1", Name: "Review PRs and merge status", Type: "Explore", Start: ago(21 * time.Hour), End: ago(20*time.Hour + 50*time.Minute)},
+			{ID: "s2", Name: "Review PR 619 diff and tests", Type: "general-purpose", Start: ago(20*time.Hour + 40*time.Minute), End: ago(20*time.Hour + 30*time.Minute)},
+			{ID: "s3", Name: "Finish review of sidebar footer", Type: "Explore", Start: ago(20*time.Hour + 20*time.Minute), End: ago(20*time.Hour + 10*time.Minute)},
+		}
+	}
+	return in
 }

@@ -502,3 +502,160 @@ func TestCrewPreservesViewPerTab(t *testing.T) {
 		t.Fatalf("returned to tab a view = %q, want changes preserved", u.panel.view.View())
 	}
 }
+
+// TestCrewDisappearsAutoOpenAndTabView verifies:
+//  1. A chat whose initial snapshot holds only stale (20h-old) finished
+//     subagents does not auto-open on initial load, and DOES auto-open when a
+//     new subagent starts later.
+//  2. A pending auto-open for a background tab is dropped (without opening
+//     Changes or burning autoOpened) if its worker closes before the tab is
+//     focused.
+//  3. When Crew disappears on a tab viewing Crew, the panel falls back to
+//     Changes without pinning the tab to Changes; when Crew returns, Crew
+//     becomes active again unless the user had explicitly chosen Changes.
+func TestCrewDisappearsAutoOpenAndTabView(t *testing.T) {
+	now := time.Now()
+	str := func(s string) *string { return &s }
+	staleDone := now.Add(-20 * time.Hour).UTC().Format(time.RFC3339Nano)
+	staleStart := now.Add(-21 * time.Hour).UTC().Format(time.RFC3339Nano)
+	freshStart := now.Add(-10 * time.Second).UTC().Format(time.RFC3339Nano)
+
+	staleSnap := session.Snapshot{
+		SessionID: "c-stale", Provider: model.ProviderClaude, Revision: 1,
+		Turns: []session.TurnSummary{{ID: "t1", RequestText: "old", StartedAt: staleStart, CompletedAt: &staleDone}},
+		Content: []session.Item{{
+			ID: "sub-old", Kind: session.KindToolCall, TurnID: str("t1"),
+			CreatedAt: staleStart, UpdatedAt: staleDone,
+			Tool: &session.ToolCall{
+				CallID: "call-old", ToolName: "Agent", Status: "completed",
+				StartedAt: staleStart, EndedAt: staleDone,
+				Input: json.RawMessage(`{"description":"old review","subagent_type":"Explore"}`),
+			},
+		}},
+	}
+	freshSnap := staleSnap
+	freshSnap.Revision = 2
+	freshSnap.Turns = append(slices.Clone(staleSnap.Turns), session.TurnSummary{ID: "t2", RequestText: "new", StartedAt: freshStart})
+	freshSnap.Content = append(slices.Clone(staleSnap.Content), session.Item{
+		ID: "sub-new", Kind: session.KindToolCall, TurnID: str("t2"),
+		CreatedAt: freshStart,
+		Tool: &session.ToolCall{
+			CallID: "call-new", ToolName: "Agent", Status: "running",
+			StartedAt: freshStart,
+			Input:     json.RawMessage(`{"description":"new recon","subagent_type":"Explore"}`),
+		},
+	})
+
+	fb := NewFakeBackend()
+	fb.st = model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "main", UsedAt: now, Order: []string{"lead", "bg", "pinned"}}},
+		Chats:    []model.Chat{{ID: "c-stale", WorkspaceID: "lead", Provider: model.ProviderClaude}},
+		Workspaces: []model.Workspace{
+			{ID: "lead", SessionID: "s1", Name: "lead", NameSet: true, Chat: "c-stale"},
+			{ID: "bg", SessionID: "s1", Name: "bg", NameSet: true, ActiveTab: "tbg", Tabs: []model.Tab{{ID: "tbg", Layout: &layout.Node{Pane: "pbg"}}}},
+			{ID: "pinned", SessionID: "s1", Name: "pinned", NameSet: true, ActiveTab: "tp", Tabs: []model.Tab{{ID: "tp", Layout: &layout.Node{Pane: "pp"}}}},
+			{ID: "wp", SessionID: "s1", Name: "wp", NameSet: true, Parent: "pinned", ActiveTab: "twp", Tabs: []model.Tab{{ID: "twp", Layout: &layout.Node{Pane: "pwp"}}}},
+		},
+		Panes: []model.Pane{
+			{ID: "pbg", WorkspaceID: "bg", Provider: model.ProviderClaude},
+			{ID: "pp", WorkspaceID: "pinned", Provider: model.ProviderClaude},
+			{ID: "pwp", WorkspaceID: "wp", Provider: model.ProviderClaude},
+		},
+	}
+	b := &crewBackend{
+		FakeBackend: fb,
+		level:       proto.Level,
+		grids:       map[string]vt.Grid{},
+		sendResults: map[string]proto.SendResult{},
+		chats:       map[string]session.Snapshot{"c-stale": staleSnap},
+		chatReady:   map[string]bool{"c-stale": true},
+	}
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide}}
+	var ops op.Ops
+	frameAt := now
+	frame := func() {
+		ops.Reset()
+		u.layout(gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(1440, 800)), Now: frameAt})
+		frameAt = frameAt.Add(time.Second)
+	}
+
+	// Frame 1 & 2: stale subagent does not auto-open the panel.
+	frame()
+	frame()
+	if u.nav.panelOpen {
+		t.Fatal("panel auto-opened for stale finished subagent")
+	}
+
+	// Background tab "bg" starts a worker, then that worker closes before "bg"
+	// is focused: switching to "bg" must NOT open the panel or burn autoOpened.
+	wbg := model.Workspace{ID: "wbg", SessionID: "s1", Name: "wbg", NameSet: true, Parent: "bg", ActiveTab: "twbg", Tabs: []model.Tab{{ID: "twbg", Layout: &layout.Node{Pane: "pwbg"}}}}
+	fb.st.Workspaces = append(fb.st.Workspaces, wbg)
+	fb.st.Panes = append(fb.st.Panes, model.Pane{ID: "pwbg", WorkspaceID: "wbg", Provider: model.ProviderClaude})
+	frame()
+	fb.st.Workspaces = fb.st.Workspaces[:len(fb.st.Workspaces)-1]
+	fb.st.Panes = fb.st.Panes[:len(fb.st.Panes)-1]
+	st := b.State()
+	u.nav.selectWorkspace(&st, "bg", "")
+	frame()
+	if u.nav.panelOpen {
+		t.Fatal("panel auto-opened on bg after its worker had already closed")
+	}
+	// Starting a new worker on "bg" now still auto-opens Crew.
+	fb.st.Workspaces = append(fb.st.Workspaces, wbg)
+	fb.st.Panes = append(fb.st.Panes, model.Pane{ID: "pwbg", WorkspaceID: "wbg", Provider: model.ProviderClaude})
+	frame()
+	if !u.nav.panelOpen || u.panel.view.View() != panel.ViewCrew {
+		t.Fatalf("bg after fresh worker: open=%v view=%q, want open+crew", u.nav.panelOpen, u.panel.view.View())
+	}
+
+	// When "bg" loses its worker while viewing Crew, it falls back to Changes;
+	// when a worker returns, Crew becomes active again (not pinned to Changes).
+	fb.st.Workspaces = fb.st.Workspaces[:len(fb.st.Workspaces)-1]
+	fb.st.Panes = fb.st.Panes[:len(fb.st.Panes)-1]
+	frame()
+	if u.panel.view.View() != panel.ViewChanges {
+		t.Fatalf("bg after Crew disappeared: view=%q, want changes", u.panel.view.View())
+	}
+	fb.st.Workspaces = append(fb.st.Workspaces, wbg)
+	fb.st.Panes = append(fb.st.Panes, model.Pane{ID: "pwbg", WorkspaceID: "wbg", Provider: model.ProviderClaude})
+	frame()
+	if u.panel.view.View() != panel.ViewCrew {
+		t.Fatalf("bg after Crew returned: view=%q, want crew", u.panel.view.View())
+	}
+
+	// On "pinned", the user explicitly chooses Changes while Crew exists; if
+	// Crew disappears and later returns, Changes stays preserved.
+	st = b.State()
+	u.nav.selectWorkspace(&st, "pinned", "")
+	frame()
+	u.panel.view.SetView(panel.ViewChanges)
+	frame()
+	if u.panel.view.View() != panel.ViewChanges {
+		t.Fatalf("pinned explicit Changes: view=%q", u.panel.view.View())
+	}
+	// Remove wp (index 3) so Crew disappears on "pinned".
+	wp := fb.st.Workspaces[3]
+	fb.st.Workspaces = slices.Delete(fb.st.Workspaces, 3, 4)
+	frame()
+	if u.panel.view.View() != panel.ViewChanges {
+		t.Fatalf("pinned without Crew: view=%q, want changes", u.panel.view.View())
+	}
+	// Re-add wp: user's explicit Changes choice stays preserved.
+	fb.st.Workspaces = append(fb.st.Workspaces, wp)
+	frame()
+	if u.panel.view.View() != panel.ViewChanges {
+		t.Fatalf("pinned after Crew returned: view=%q, want explicit changes preserved", u.panel.view.View())
+	}
+
+	// Switch back to "lead" (closed panel, only stale subagent so far), then a
+	// new subagent arrives: panel auto-opens on Crew!
+	u.nav.panelOpen = false
+	st = b.State()
+	u.nav.selectWorkspace(&st, "lead", "")
+	frame()
+	b.chats["c-stale"] = freshSnap
+	frame()
+	if !u.nav.panelOpen || u.panel.view.View() != panel.ViewCrew {
+		t.Fatalf("lead after new subagent following stale ones: open=%v view=%q, want open+crew", u.nav.panelOpen, u.panel.view.View())
+	}
+}

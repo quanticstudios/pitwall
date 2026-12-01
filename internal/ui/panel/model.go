@@ -113,9 +113,10 @@ func (in *Input) agent() model.Provider {
 	return ""
 }
 
-// hasCrew reports whether the focused tab has child workers or agent subagents.
-func (in *Input) hasCrew() bool {
-	return len(in.Workers) > 0 || (in.Feed != nil && len(in.Feed.Subagents) > 0)
+// HasCrew reports whether in has any Crew lanes to draw (child workers,
+// running subagents, or recent finished subagents).
+func (in *Input) HasCrew() bool {
+	return len(buildCrewItems(in)) > 0
 }
 
 type tab struct {
@@ -126,19 +127,19 @@ type tab struct {
 }
 
 // tabsFor lists the top-level tabs in order: Crew first whenever the tab has
-// child workers or subagents, followed by Changes. Timeline sits in the
-// header's overflow menu instead of the tab bar.
+// drawable Crew lanes, followed by Changes. Timeline sits in the header's
+// overflow menu instead of the tab bar.
 func tabsFor(in *Input) []tab {
+	return tabsForCrew(in, buildCrewItems(in))
+}
+
+func tabsForCrew(in *Input, crew []crewItem) []tab {
 	var out []tab
-	var subs []flow.Subagent
-	if in.Feed != nil {
-		subs = in.Feed.Subagents
-	}
-	if n := len(in.Workers) + len(subs); n > 0 {
+	if n := len(crew); n > 0 {
 		t := tab{view: ViewCrew, label: "Crew", count: fmt.Sprint(n)}
-		t.live = slices.ContainsFunc(in.Workers, func(w Worker) bool {
-			return w.State == model.LaneWorking || w.State == model.LaneCI || w.State == model.LaneNeedsYou
-		}) || slices.ContainsFunc(subs, flow.Subagent.Running)
+		t.live = slices.ContainsFunc(crew, func(it crewItem) bool {
+			return it.state == model.LaneWorking || it.state == model.LaneCI || it.state == model.LaneNeedsYou
+		})
 		out = append(out, t)
 	}
 	ch := tab{view: ViewChanges, label: "Changes"}

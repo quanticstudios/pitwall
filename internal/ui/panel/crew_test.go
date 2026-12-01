@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -258,8 +259,11 @@ func TestQuestionAnswerButtonsSendRightText(t *testing.T) {
 	}
 }
 
-// TestCrewCapsFinishedSubagentsAndBoundsAxis checks that old finished
-// subagents are capped and do not stretch a short live run's time axis to days.
+// TestCrewCapsFinishedSubagentsAndBoundsAxis checks that finished subagents
+// older than the recency window drop out (unless part of the current turn),
+// recent finished subagents are capped at maxFinishedSubagents, the Crew tab
+// count equals the drawn lanes, and old finished workers do not stretch a
+// short live run's time axis to days.
 func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 	now := time.Date(2026, 11, 30, 19, 0, 0, 0, time.UTC)
 	in := Input{
@@ -279,13 +283,19 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 			},
 		},
 		Feed: &flow.Feed{
+			Turns: []flow.Turn{
+				{Prompt: "old turn", Start: now.Add(-60 * time.Hour), End: now.Add(-38 * time.Hour), Subagents: []int{1, 2, 3}},
+				{Prompt: "recent turn", Start: now.Add(-90 * time.Minute), End: now.Add(-5 * time.Minute), Subagents: []int{4, 5, 6, 7}},
+			},
 			Subagents: []flow.Subagent{
 				{ID: "r1", Name: "running", Start: now.Add(-5 * time.Minute)},
-				{ID: "d1", Name: "done-1", Start: now.Add(-60 * time.Hour), End: now.Add(-59 * time.Hour)},
-				{ID: "d2", Name: "done-2", Start: now.Add(-50 * time.Hour), End: now.Add(-49 * time.Hour)},
-				{ID: "d3", Name: "done-3", Start: now.Add(-40 * time.Hour), End: now.Add(-39 * time.Hour)},
-				{ID: "d4", Name: "done-4", Start: now.Add(-30 * time.Minute), End: now.Add(-25 * time.Minute)},
-				{ID: "d5", Name: "done-5", Start: now.Add(-15 * time.Minute), End: now.Add(-10 * time.Minute)},
+				{ID: "old1", Name: "old-1", Start: now.Add(-60 * time.Hour), End: now.Add(-59 * time.Hour)},
+				{ID: "old2", Name: "old-2", Start: now.Add(-50 * time.Hour), End: now.Add(-49 * time.Hour)},
+				{ID: "old3", Name: "old-3", Start: now.Add(-40 * time.Hour), End: now.Add(-39 * time.Hour)},
+				{ID: "rec1", Name: "recent-1", Start: now.Add(-90 * time.Minute), End: now.Add(-80 * time.Minute)},
+				{ID: "rec2", Name: "recent-2", Start: now.Add(-50 * time.Minute), End: now.Add(-45 * time.Minute)},
+				{ID: "rec3", Name: "recent-3", Start: now.Add(-30 * time.Minute), End: now.Add(-25 * time.Minute)},
+				{ID: "rec4", Name: "recent-4", Start: now.Add(-15 * time.Minute), End: now.Add(-10 * time.Minute)},
 			},
 		},
 	}
@@ -296,14 +306,182 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 			subIDs = append(subIDs, it.subagent.ID)
 		}
 	}
-	// Running subagent + latest 3 finished subagents (d5, d4, d3).
-	if len(subIDs) != 4 || !slices.Contains(subIDs, "r1") || !slices.Contains(subIDs, "d5") || !slices.Contains(subIDs, "d4") || !slices.Contains(subIDs, "d3") || slices.Contains(subIDs, "d1") {
-		t.Fatalf("subagent lanes = %v, want r1 + latest 3 finished (d3, d4, d5)", subIDs)
+	// Running subagent + latest 3 recent finished subagents (rec4, rec3, rec2);
+	// old1..old3 drop out for age and rec1 drops out for maxFinishedSubagents.
+	if len(subIDs) != 4 || !slices.Contains(subIDs, "r1") || !slices.Contains(subIDs, "rec4") || !slices.Contains(subIDs, "rec3") || !slices.Contains(subIDs, "rec2") || slices.Contains(subIDs, "rec1") || slices.Contains(subIDs, "old3") {
+		t.Fatalf("subagent lanes = %v, want r1 + latest 3 recent finished (rec2, rec3, rec4)", subIDs)
+	}
+	// Tab count must equal the exact number of drawn lanes (2 workers + 4 subagents = 6).
+	tabs := tabsFor(&in)
+	if len(tabs) == 0 || tabs[0].view != ViewCrew || tabs[0].count != "6" || len(items) != 6 {
+		t.Fatalf("tabs = %+v, drawn items = %d, want Crew count 6", tabs, len(items))
 	}
 	earliest := crewAxisEarliest(items, now)
 	span, _ := axisSpan(earliest, now)
 	if span > 2*time.Hour {
 		t.Fatalf("axis span = %v (earliest %v ago), old finished items stretched live 20m run", span, now.Sub(earliest))
+	}
+
+	// A finished subagent older than finishedSubagentWindow stays visible while
+	// its turn is still running (current turn).
+	curTurnIn := Input{
+		Now: now,
+		Feed: &flow.Feed{
+			Turns: []flow.Turn{
+				{Prompt: "yesterday", Start: now.Add(-20 * time.Hour), End: now.Add(-19 * time.Hour), Subagents: []int{0}},
+				{Prompt: "long active turn", Start: now.Add(-3 * time.Hour), Subagents: []int{1}},
+			},
+			Subagents: []flow.Subagent{
+				{ID: "stale-prev", Name: "yesterday", Start: now.Add(-20 * time.Hour), End: now.Add(-19*time.Hour - 30*time.Minute)},
+				{ID: "cur-turn", Name: "current turn", Start: now.Add(-3 * time.Hour), End: now.Add(-2*time.Hour - 30*time.Minute)},
+			},
+		},
+	}
+	curItems := buildCrewItems(&curTurnIn)
+	if len(curItems) != 1 || curItems[0].subagent == nil || curItems[0].subagent.ID != "cur-turn" {
+		t.Fatalf("current-turn items = %+v, want only cur-turn", curItems)
+	}
+}
+
+// TestCrewHidesWhenOnlyStaleSubagents verifies that when all finished
+// subagents are older than the recency window and there are no workers, no
+// lanes are built, the Crew tab disappears, and Panel falls back to Changes.
+func TestCrewHidesWhenOnlyStaleSubagents(t *testing.T) {
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	in := Input{
+		Now:  now,
+		Pane: &model.Pane{ID: "p1", Provider: model.ProviderClaude},
+		Git:  true,
+		Feed: &flow.Feed{
+			Turns: []flow.Turn{
+				{Prompt: "review PRs", Start: now.Add(-21 * time.Hour), End: now.Add(-20 * time.Hour), Subagents: []int{0, 1, 2}},
+			},
+			Subagents: []flow.Subagent{
+				{ID: "s1", Name: "Review PRs", Start: now.Add(-21 * time.Hour), End: now.Add(-20*time.Hour - 40*time.Minute)},
+				{ID: "s2", Name: "Review PR 619", Start: now.Add(-20*time.Hour - 30*time.Minute), End: now.Add(-20*time.Hour - 20*time.Minute)},
+				{ID: "s3", Name: "Finish review", Start: now.Add(-20*time.Hour - 15*time.Minute), End: now.Add(-20*time.Hour - 5*time.Minute)},
+			},
+		},
+	}
+	if items := buildCrewItems(&in); len(items) != 0 {
+		t.Fatalf("stale subagents produced %d items, want 0", len(items))
+	}
+	if in.HasCrew() {
+		t.Fatal("HasCrew = true for stale subagents only, want false")
+	}
+	tabs := tabsFor(&in)
+	if len(tabs) != 1 || tabs[0].view != ViewChanges {
+		t.Fatalf("tabs = %+v, want only Changes", tabs)
+	}
+	var p Panel
+	p.SetView(ViewCrew)
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}
+	p.Layout(gtx, theme.Dark(), in)
+	if p.View() != ViewChanges {
+		t.Fatalf("panel view = %q, want changes when Crew disappears", p.View())
+	}
+}
+
+// TestCrewLegendEntries verifies the legend lists only states present in the
+// drawn lanes (including done and idle) and hides when it would say nothing new.
+func TestCrewLegendEntries(t *testing.T) {
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	at := func(minsAgo int) time.Time { return now.Add(-time.Duration(minsAgo) * time.Minute) }
+	statesFor := func(in Input) []model.LaneState {
+		in.Now = now
+		items := buildCrewItems(&in)
+		span, _ := axisSpan(crewAxisEarliest(items, now), now)
+		axisStart := now.Add(-span)
+		segs := make([][]laneSeg, len(items))
+		merged := make([]bool, len(items))
+		for i, it := range items {
+			segs[i], _, merged[i] = buildLaneSegments(it.history, it.state, it.start, axisStart, now)
+		}
+		var out []model.LaneState
+		for _, e := range crewLegendEntries(items, segs, merged) {
+			out = append(out, e.state)
+		}
+		return out
+	}
+
+	// Only working lanes: spinner already indicates working, so legend hides.
+	if got := statesFor(Input{
+		Workers: []Worker{{Worker: model.Worker{ID: "w1", Name: "work"}, State: model.LaneWorking, StartedAt: at(10)}},
+		Feed:    &flow.Feed{Subagents: []flow.Subagent{{ID: "s1", Name: "sub", Start: at(3)}}},
+	}); len(got) != 0 {
+		t.Fatalf("working-only legend = %v, want hidden", got)
+	}
+
+	// Only needs-you with no prior segment: banner and open drawer label it, so legend hides.
+	if got := statesFor(Input{
+		Workers: []Worker{{Worker: model.Worker{ID: "w1", Name: "ask"}, State: model.LaneNeedsYou, StartedAt: at(5)}},
+	}); len(got) != 0 {
+		t.Fatalf("needs-you-only legend = %v, want hidden", got)
+	}
+
+	// Idle workers alone: legend labels the muted idle bars.
+	if got := statesFor(Input{
+		Workers: []Worker{{Worker: model.Worker{ID: "w1", Name: "idle", Group: model.WorkMoving, Chip: "unknown"}, State: model.LaneIdle, StartedAt: at(10)}},
+	}); !slices.Equal(got, []model.LaneState{model.LaneIdle}) {
+		t.Fatalf("idle-only legend = %v, want [idle]", got)
+	}
+
+	// Mixed fleet with CI, PR open, merged, idle, and a finished subagent (no failed, no needs-you).
+	got := statesFor(Input{
+		Workers: []Worker{
+			{
+				Worker:    model.Worker{ID: "w-ci", Name: "ci"},
+				State:     model.LaneCI,
+				StartedAt: at(20),
+				History:   []model.WorkerEvent{{State: model.LaneWorking, At: at(20)}, {State: model.LaneCI, At: at(5)}},
+			},
+			{
+				Worker:    model.Worker{ID: "w-pr", Name: "pr"},
+				State:     model.LanePROpen,
+				StartedAt: at(30),
+				History:   []model.WorkerEvent{{State: model.LaneWorking, At: at(30)}, {State: model.LanePROpen, At: at(10)}},
+			},
+			{
+				Worker:    model.Worker{ID: "w-m", Name: "merged"},
+				State:     model.LaneMerged,
+				StartedAt: at(40),
+				History:   []model.WorkerEvent{{State: model.LaneWorking, At: at(40)}, {State: model.LaneMerged, At: at(15)}},
+			},
+			{
+				Worker:    model.Worker{ID: "w-idle", Name: "idle", Group: model.WorkMoving, Chip: "unknown"},
+				State:     model.LaneIdle,
+				StartedAt: at(12),
+			},
+		},
+		Feed: &flow.Feed{
+			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: at(8), End: at(6)}},
+		},
+	})
+	want := []model.LaneState{model.LaneWorking, model.LaneCI, model.LanePROpen, model.LaneMerged, model.LaneDone, model.LaneIdle}
+	if !slices.Equal(got, want) {
+		t.Fatalf("mixed legend = %v, want %v", got, want)
+	}
+}
+
+// TestCrewIdleWorkerSortsBelowWorking checks that an idle worker (even when
+// WorkRail sets Group=WorkMoving, Chip="unknown") does not sort ahead of an
+// active working lane or spin as working.
+func TestCrewIdleWorkerSortsBelowWorking(t *testing.T) {
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	in := Input{
+		Now: now,
+		Workers: []Worker{
+			{Worker: model.Worker{ID: "w-idle", Name: "idle", Group: model.WorkMoving, Chip: "unknown", Since: now.Add(-2 * time.Minute)}, State: model.LaneIdle},
+			{Worker: model.Worker{ID: "w-work", Name: "work", Group: model.WorkMoving, Chip: "working", Since: now.Add(-10 * time.Minute)}, State: model.LaneWorking},
+		},
+	}
+	items := buildCrewItems(&in)
+	if len(items) != 2 || items[0].worker.ID != "w-work" || items[1].worker.ID != "w-idle" {
+		t.Fatalf("order = %+v, want w-work before w-idle", items)
+	}
+	if isWorkingLane(items[1]) {
+		t.Fatal("idle worker reported isWorkingLane = true")
 	}
 }
 
@@ -374,5 +552,81 @@ func TestCrewOpenTabAndKillConfirm(t *testing.T) {
 	acts = p.Actions()
 	if len(acts) != 1 || acts[0].Kind != CrewKill || acts[0].WorkspaceID != "w1" {
 		t.Fatalf("Confirm kill action = %+v, want CrewKill w1", acts)
+	}
+}
+
+// TestCrewDraftSurvivesNonCrewWorkspace verifies switching to a workspace
+// without Crew and returning keeps unsent Crew drawer editor text intact.
+func TestCrewDraftSurvivesNonCrewWorkspace(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	withWorker := Input{
+		Now:     now,
+		Pane:    &model.Pane{ID: "lead", Provider: model.ProviderClaude},
+		Workers: []Worker{{Worker: model.Worker{ID: "w1", Name: "worker-1", Group: model.WorkMoving, Chip: "working"}, PaneID: "p1", State: model.LaneWorking, StartedAt: now.Add(-5 * time.Minute)}},
+	}
+	noCrew := Input{Now: now, Pane: &model.Pane{ID: "other"}, Git: true}
+	var p Panel
+	var ops op.Ops
+	frame := func(in Input) {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}
+		p.Layout(gtx, th, in)
+	}
+	frame(withWorker)
+	lu := p.laneState("w:w1")
+	lu.btn.Click()
+	frame(withWorker)
+	lu.ed.SetText("check the logs")
+	frame(noCrew)
+	p.SetView(ViewCrew)
+	frame(withWorker)
+	if got := p.laneState("w:w1").ed.Text(); got != "check the logs" {
+		t.Fatalf("unsent draft after visiting non-Crew workspace = %q, want %q", got, "check the logs")
+	}
+}
+
+// TestCrewExpirySchedulesRedraw verifies an idle panel showing a finished
+// subagent from an ended turn schedules an invalidation at the 2h cutoff,
+// while a finished subagent kept by an active turn schedules none.
+func TestCrewExpirySchedulesRedraw(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	endedAt := now.Add(-110 * time.Minute)
+	wantDeadline := endedAt.Add(finishedSubagentWindow)
+
+	idleFinished := Input{
+		Now:  now,
+		Pane: &model.Pane{ID: "p1", Provider: model.ProviderClaude},
+		Git:  true,
+		Feed: &flow.Feed{
+			Turns:     []flow.Turn{{Prompt: "done", Start: now.Add(-115 * time.Minute), End: endedAt, Subagents: []int{0}}},
+			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: now.Add(-114 * time.Minute), End: endedAt}},
+		},
+	}
+	items := buildCrewItems(&idleFinished)
+	if exp := crewNextExpiry(items, now); !exp.Equal(wantDeadline) {
+		t.Fatalf("crewNextExpiry = %v, want %v", exp, wantDeadline)
+	}
+	var p Panel
+	var ops op.Ops
+	var r input.Router
+	gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}
+	p.Layout(gtx, th, idleFinished)
+	r.Frame(&ops)
+	if got, ok := r.WakeupTime(); !ok || !got.Equal(wantDeadline) {
+		t.Fatalf("panel wakeup = (%v, ok=%v), want (%v, true)", got, ok, wantDeadline)
+	}
+
+	// Active current turn keeps its subagent indefinitely: no clock expiry.
+	activeTurn := Input{
+		Now: now,
+		Feed: &flow.Feed{
+			Turns:     []flow.Turn{{Prompt: "active", Start: now.Add(-115 * time.Minute), Subagents: []int{0}}},
+			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: now.Add(-114 * time.Minute), End: endedAt}},
+		},
+	}
+	if exp := crewNextExpiry(buildCrewItems(&activeTurn), now); !exp.IsZero() {
+		t.Fatalf("active-turn crewNextExpiry = %v, want zero", exp)
 	}
 }

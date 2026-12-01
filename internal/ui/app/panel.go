@@ -85,6 +85,7 @@ type sidePanel struct {
 	pendingChats map[string]string // chatID -> workspaceID
 	drawnPanes   map[string]bool
 	lastWS       string
+	lastHadCrew  bool
 }
 
 type chatSnapSig struct {
@@ -245,10 +246,11 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 	}
 	// Check Claude/agent subagents only for the focused tab's chat (which the
 	// window is already displaying), and only re-parse when its snapshot changes.
+	now := time.Now()
 	if ws := findWorkspace(st, u.nav.workspace); ws != nil && ws.Chat != "" {
 		if ch, ok := u.b.(Chatter); ok {
 			if snap, read := ch.Chat(ws.Chat); read {
-				cs, changed := p.syncChatFeed(ws.Chat, snap)
+				cs, changed := p.syncChatFeed(ws.Chat, snap, now)
 				if changed && cs.hadSub && !p.autoOpened[ws.ID] {
 					p.pendingOpen[ws.ID] = true
 				}
@@ -257,45 +259,83 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 	}
 	if ws := u.nav.workspace; ws != "" && p.pendingOpen[ws] {
 		delete(p.pendingOpen, ws)
-		p.autoOpened[ws] = true
-		u.nav.panelOpen = true
-		if p.tabView == nil {
-			p.tabView = map[string]panel.View{}
+		stillHasCrew := p.hadWorkers[ws]
+		if !stillHasCrew {
+			if w := findWorkspace(st, ws); w != nil && w.Chat != "" {
+				if cs := p.chatSubs[w.Chat]; cs != nil && cs.hadSub {
+					stillHasCrew = true
+				}
+			}
 		}
-		p.tabView[ws] = panel.ViewCrew
-		u.panel.view.SetView(panel.ViewCrew)
+		if stillHasCrew {
+			p.autoOpened[ws] = true
+			u.nav.panelOpen = true
+			if p.tabView == nil {
+				p.tabView = map[string]panel.View{}
+			}
+			p.tabView[ws] = panel.ViewCrew
+			if p.lastWS == "" || p.lastWS == ws {
+				u.panel.view.SetView(panel.ViewCrew)
+			}
+		}
 	}
 }
 
 // syncChatFeed updates the cached flow.Feed for chatID only when snap changes.
-// newSubagent is true only when a subagent appears after chatID's initial
-// snapshot was already known (so past subagents after a GUI restart do not
-// auto-open the panel).
-func (s *sidePanel) syncChatFeed(chatID string, snap session.Snapshot) (cs *chatSubState, newSubagent bool) {
+// newSubagent is true only when a visible Crew subagent appears after chatID's
+// initial snapshot was already known (so past subagents after a GUI restart do
+// not auto-open the panel, while a fresh subagent after stale ones dropped out
+// still does).
+func (s *sidePanel) syncChatFeed(chatID string, snap session.Snapshot, now time.Time) (cs *chatSubState, newSubagent bool) {
 	if s.chatSubs == nil {
 		s.chatSubs = map[string]*chatSubState{}
+	}
+	hasSub := func(f *flow.Feed) bool {
+		in := panel.Input{Feed: f, Now: now}
+		return in.HasCrew()
 	}
 	sig := sigOfSnap(snap)
 	cs = s.chatSubs[chatID]
 	if cs == nil {
 		f := flow.Chat(snap)
-		cs = &chatSubState{known: true, sig: sig, hadSub: len(f.Subagents) > 0, feed: f}
+		cs = &chatSubState{known: true, sig: sig, hadSub: hasSub(&f), feed: f}
 		s.chatSubs[chatID] = cs
 		return cs, false
 	}
 	if cs.known && cs.sig == sig {
+		cs.hadSub = hasSub(&cs.feed)
 		return cs, false
 	}
-	prevSub := cs.hadSub
+	prevSub := hasSub(&cs.feed)
 	f := flow.Chat(snap)
 	cs.sig = sig
 	cs.feed = f
-	cs.hadSub = len(f.Subagents) > 0
+	cs.hadSub = hasSub(&f)
 	if !cs.known {
 		cs.known = true
 		return cs, false
 	}
 	return cs, cs.hadSub && !prevSub
+}
+
+func (u *ui) saveTabView(wsID string, hasCrew bool) {
+	if wsID == "" {
+		return
+	}
+	if u.panel.tabView == nil {
+		u.panel.tabView = map[string]panel.View{}
+	}
+	v := u.panel.view.View()
+	if v == panel.ViewChanges && !hasCrew {
+		// Changes is the sole fallback when Crew is absent: keep an explicit
+		// Changes choice made while Crew existed, otherwise leave the tab
+		// unpinned so Crew becomes the default again when it returns.
+		if u.panel.tabView[wsID] != panel.ViewChanges {
+			delete(u.panel.tabView, wsID)
+		}
+		return
+	}
+	u.panel.tabView[wsID] = v
 }
 
 // layoutPanel draws the side panel in r for the focused pane and keeps its
@@ -316,11 +356,9 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	dir, chat := "", ""
 	if ws := findWorkspace(st, u.nav.workspace); ws != nil {
 		if u.panel.lastWS != "" && u.panel.lastWS != ws.ID {
-			if u.panel.tabView == nil {
-				u.panel.tabView = map[string]panel.View{}
-			}
-			u.panel.tabView[u.panel.lastWS] = u.panel.view.View()
+			u.saveTabView(u.panel.lastWS, u.panel.lastHadCrew)
 			u.panel.view.SetView(u.panel.tabView[ws.ID])
+			u.panel.lastHadCrew = false
 		}
 		u.panel.lastWS = ws.ID
 		in.Branch = st.Stats[ws.ID]
@@ -364,7 +402,7 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	if ch, ok := u.b.(Chatter); ok && chat != "" {
 		s, read := ch.Chat(chat)
 		if read {
-			cs, _ := u.panel.syncChatFeed(chat, s)
+			cs, _ := u.panel.syncChatFeed(chat, s, in.Now)
 			f := cs.feed
 			in.Feed = &f
 		}
@@ -372,6 +410,11 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	}
 
 	u.pollCrewSendResults()
+
+	hasCrew := in.HasCrew()
+	if u.panel.lastWS != "" && !u.panel.lastHadCrew && hasCrew && u.panel.tabView[u.panel.lastWS] == "" {
+		u.panel.view.SetView(panel.ViewCrew)
+	}
 
 	paint.FillShape(gtx.Ops, u.th.Border, clip.Rect{Min: r.Min, Max: image.Pt(r.Min.X+1, r.Max.Y)}.Op())
 	r.Min.X++
@@ -384,10 +427,8 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 		u.showPanes(u.panel.drawnPanes)
 	}
 	if u.panel.lastWS != "" {
-		if u.panel.tabView == nil {
-			u.panel.tabView = map[string]panel.View{}
-		}
-		u.panel.tabView[u.panel.lastWS] = u.panel.view.View()
+		u.saveTabView(u.panel.lastWS, hasCrew)
+		u.panel.lastHadCrew = hasCrew
 	}
 	if url := u.panel.view.OpenURL(); url != "" {
 		openLink(url)

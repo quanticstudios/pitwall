@@ -105,11 +105,15 @@ type crewItem struct {
 	history  []model.WorkerEvent
 	start    time.Time
 	updated  time.Time
+	expires  time.Time // non-zero when a finished subagent ages out on the clock
 }
 
 func inferWorkGroup(w *Worker, st model.LaneState) model.WorkGroup {
 	if st == model.LaneNeedsYou {
 		return model.WorkNeedsYou
+	}
+	if st == model.LaneIdle {
+		return model.WorkDone
 	}
 	if w.Chip != "" || w.Group != 0 {
 		return w.Group
@@ -128,17 +132,71 @@ func inferWorkGroup(w *Worker, st model.LaneState) model.WorkGroup {
 // long sessions do not pile up stale lanes or stretch the axis.
 const maxFinishedSubagents = 3
 
+// finishedSubagentWindow is how long a finished subagent from a previous turn
+// stays visible in Crew before dropping out.
+const finishedSubagentWindow = 2 * time.Hour
+
+// inCurrentTurn reports whether the finished subagent at idx in feed belongs to
+// the currently running turn.
+func inCurrentTurn(feed *flow.Feed, idx int, s *flow.Subagent) bool {
+	if feed == nil || len(feed.Turns) == 0 {
+		return false
+	}
+	cur := feed.Turns[len(feed.Turns)-1]
+	if !cur.End.IsZero() {
+		return false
+	}
+	if slices.Contains(cur.Subagents, idx) {
+		return true
+	}
+	return !cur.Start.IsZero() && !s.End.IsZero() && !s.End.Before(cur.Start)
+}
+
+// keepFinishedSubagent reports whether a finished subagent at idx in feed is
+// recent enough to draw: either it belongs to the currently running turn, or
+// it finished within finishedSubagentWindow of now.
+func keepFinishedSubagent(feed *flow.Feed, idx int, s *flow.Subagent, now time.Time) bool {
+	if inCurrentTurn(feed, idx, s) {
+		return true
+	}
+	return !s.End.IsZero() && now.Sub(s.End) <= finishedSubagentWindow
+}
+
+// crewNextExpiry returns the earliest time any drawn finished subagent will
+// age out of finishedSubagentWindow, or zero when none expires on the clock.
+func crewNextExpiry(items []crewItem, now time.Time) time.Time {
+	var soonest time.Time
+	for _, it := range items {
+		if it.expires.IsZero() {
+			continue
+		}
+		exp := it.expires
+		if !exp.After(now) {
+			exp = now.Add(time.Millisecond)
+		}
+		if soonest.IsZero() || exp.Before(soonest) {
+			soonest = exp
+		}
+	}
+	return soonest
+}
+
 // buildCrewItems orders workers and subagents using model.WorkGroup: workers
 // needing a direct answer pinned first, then Needs you, Blocked, Moving, Done,
-// newest change first within each group. Running subagents always appear; only
-// the latest maxFinishedSubagents finished subagents are kept.
+// newest change first within each group. Running subagents always appear;
+// finished subagents appear only if they finished in the current turn or within
+// finishedSubagentWindow, capped at maxFinishedSubagents.
 func buildCrewItems(in *Input) []crewItem {
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	var out []crewItem
 	for i := range in.Workers {
 		w := &in.Workers[i]
 		st := w.State
 		if st == "" {
-			st = model.LaneWorking
+			st = model.LaneIdle
 		}
 		start := w.StartedAt
 		if len(w.History) > 0 && !w.History[0].At.IsZero() {
@@ -166,6 +224,9 @@ func buildCrewItems(in *Input) []crewItem {
 		var doneSubs []crewItem
 		for i := range in.Feed.Subagents {
 			s := &in.Feed.Subagents[i]
+			if !s.Running() && !keepFinishedSubagent(in.Feed, i, s, now) {
+				continue
+			}
 			key := "s:" + s.ID
 			if s.ID == "" {
 				key = fmt.Sprintf("s:%d", i)
@@ -176,6 +237,9 @@ func buildCrewItems(in *Input) []crewItem {
 				subagent: s,
 				start:    s.Start,
 				updated:  s.End,
+			}
+			if !s.Running() && !s.End.IsZero() && !inCurrentTurn(in.Feed, i, s) {
+				it.expires = s.End.Add(finishedSubagentWindow)
 			}
 			switch {
 			case s.Running():
@@ -718,10 +782,19 @@ func (d *drawer) crew() []layout.Widget {
 		out = append(out, d.needsBanner(needs))
 	}
 	out = append(out, d.crewAxis(ticks))
-	for _, it := range items {
-		out = append(out, d.crewLaneItem(it, axisStart, now))
+	segsByItem := make([][]laneSeg, len(items))
+	mergedByItem := make([]bool, len(items))
+	for i, it := range items {
+		segs, mergedPos, hasMerged := buildLaneSegments(it.history, it.state, it.start, axisStart, now)
+		segsByItem[i] = segs
+		mergedByItem[i] = hasMerged
+		// listIdx is this lane's index in d.items(), which prepends space(12).
+		listIdx := 1 + len(out)
+		out = append(out, d.crewLaneItem(it, segs, mergedPos, hasMerged, listIdx, now))
 	}
-	out = append(out, d.crewLegend())
+	if entries := crewLegendEntries(items, segsByItem, mergedByItem); len(entries) > 0 {
+		out = append(out, d.crewLegend(entries))
+	}
 	return out
 }
 
@@ -756,42 +829,71 @@ func crewLabelWidth(gtx layout.Context) int {
 func (d *drawer) crewAxis(ticks []string) layout.Widget {
 	return pad(0, 2, 4, 0, func(gtx layout.Context) layout.Dimensions {
 		lw := crewLabelWidth(gtx)
-		trackW := max(0, gtx.Constraints.Max.X-lw)
-		shown := ticks
-		if trackW < gtx.Dp(170) && len(shown) > 3 {
-			shown = []string{shown[0], shown[len(shown)/2], shown[len(shown)-1]}
-		}
 		return row(gtx,
 			part{w: fixed(lw, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(lw, 1)} })},
 			part{flex: true, w: func(gtx layout.Context) layout.Dimensions {
 				w := gtx.Constraints.Max.X
-				n := len(shown)
+				n := len(ticks)
+				if n == 0 {
+					return layout.Dimensions{Size: image.Pt(w, 0)}
+				}
 				calls := make([]op.CallOp, n)
 				dims := make([]layout.Dimensions, n)
-				totalW, h := 0, 0
-				for i, lbl := range shown {
+				h := 0
+				for i, lbl := range ticks {
 					m := op.Record(gtx.Ops)
 					dims[i] = label(gtx, d.th, d.th.MonoFont, unit.Sp(10), d.c.quiet, lbl, 1)
 					calls[i] = m.Stop()
-					totalW += dims[i].Size.X
 					h = max(h, dims[i].Size.Y)
 				}
-				// Evenly distribute free space between labels (like CSS space-between)
-				// so the wider "2h ago" label never crowds the second tick.
-				x := 0.0
-				gap := 0.0
-				if n > 1 && w > totalW {
-					gap = float64(w-totalW) / float64(n-1)
-				}
-				for i := range shown {
-					px := int(math.Round(x))
-					if i == n-1 && n > 1 {
-						px = max(0, w-dims[i].Size.X)
+				// Place each tick at its true proportional x on [0, w] so labels
+				// line up with the lane segments below, dropping intermediate
+				// ticks only when their labels would crowd a neighbor.
+				minGap := gtx.Dp(14)
+				place := func(idxs []int) ([]int, bool) {
+					xs := make([]int, len(idxs))
+					last := len(idxs) - 1
+					for k, idx := range idxs {
+						dw := dims[idx].Size.X
+						var px int
+						switch {
+						case k == 0:
+							px = 0
+						case k == last:
+							px = max(0, w-dw)
+						default:
+							px = int(math.Round(float64(idx)/float64(n-1)*float64(w))) - dw/2
+						}
+						if k > 0 && px < xs[k-1]+dims[idxs[k-1]].Size.X+minGap {
+							return nil, false
+						}
+						xs[k] = px
 					}
-					o := op.Offset(image.Pt(px, 0)).Push(gtx.Ops)
-					calls[i].Add(gtx.Ops)
+					return xs, true
+				}
+				all := make([]int, n)
+				for i := range n {
+					all[i] = i
+				}
+				cands := [][]int{all}
+				if n > 3 && (n-1)%2 == 0 {
+					cands = append(cands, []int{0, (n - 1) / 2, n - 1})
+				}
+				if n > 2 {
+					cands = append(cands, []int{0, n - 1})
+				}
+				chosen := all
+				xs := make([]int, len(all))
+				for _, cand := range cands {
+					if pos, ok := place(cand); ok {
+						chosen, xs = cand, pos
+						break
+					}
+				}
+				for k, idx := range chosen {
+					o := op.Offset(image.Pt(xs[k], 0)).Push(gtx.Ops)
+					calls[idx].Add(gtx.Ops)
 					o.Pop()
-					x += float64(dims[i].Size.X) + gap
 				}
 				return layout.Dimensions{Size: image.Pt(w, h)}
 			}},
@@ -799,12 +901,11 @@ func (d *drawer) crewAxis(ticks []string) layout.Widget {
 	})
 }
 
-func (d *drawer) crewLaneItem(it crewItem, axisStart, now time.Time) layout.Widget {
+func (d *drawer) crewLaneItem(it crewItem, segs []laneSeg, mergedPos float32, hasMerged bool, listIdx int, now time.Time) layout.Widget {
 	lu := d.p.laneState(it.key)
-	segs, mergedPos, hasMerged := buildLaneSegments(it.history, it.state, it.start, axisStart, now)
 	return func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
-			layout.Rigid(d.crewLaneBar(it, lu, segs, mergedPos, hasMerged)),
+			layout.Rigid(d.crewLaneBar(it, lu, segs, mergedPos, hasMerged, listIdx)),
 		}
 		if lu.open {
 			children = append(children, layout.Rigid(d.crewDrawer(it, lu, now)))
@@ -813,7 +914,7 @@ func (d *drawer) crewLaneItem(it crewItem, axisStart, now time.Time) layout.Widg
 	}
 }
 
-func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos float32, hasMerged bool) layout.Widget {
+func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos float32, hasMerged bool, listIdx int) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		w := gtx.Constraints.Max.X
 		h := gtx.Dp(34)
@@ -823,7 +924,7 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 			d.p.tick = true
 		}
 		gtx.Constraints = layout.Exact(image.Pt(w, h))
-		return clickable(gtx, &lu.btn, func(gtx layout.Context) layout.Dimensions {
+		dims := clickable(gtx, &lu.btn, func(gtx layout.Context) layout.Dimensions {
 			rad := gtx.Dp(6)
 			rowBg := d.c.bg
 			filled := false
@@ -848,15 +949,12 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 				nameCol = d.th.Readable(d.th.Yellow, rowBg)
 			}
 			// Left column: blue spinner while working (from WorkRail) or group dot,
-			// worker name, and optional subagent marker.
+			// followed by the full label width for the worker or subagent name.
 			leftBox := func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints = layout.Constraints{Max: image.Pt(lw, h)}
 				ps := []part{
 					{w: d.laneMark(it, rowBg, spinning)},
 					{gap: gtx.Dp(6), flex: true, w: d.text(medium(d.th.UIFont), unit.Sp(11.5), nameCol, it.name, 1)},
-				}
-				if it.subagent != nil {
-					ps = append(ps, part{gap: gtx.Dp(5), w: d.subagentTag()})
 				}
 				return layout.Inset{Left: 6, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					m := op.Record(gtx.Ops)
@@ -911,7 +1009,64 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 				part{flex: true, w: rightBox},
 			)
 		})
+		d.crewNameTip(gtx, it, lu, lw, w, h, listIdx)
+		return dims
 	}
+}
+
+// crewNameTip arms and records the floating full-name tooltip when hovering a
+// row whose name does not fit inside the label column. Panel.Layout draws it
+// after the list settles so kit.Place keeps even wrapped names inside bounds.
+func (d *drawer) crewNameTip(gtx layout.Context, it crewItem, lu *laneUI, lw, w, h, listIdx int) {
+	if !lu.btn.Hovered() || d.p.menuOpen || it.name == "" {
+		if d.p.tipKey == it.key {
+			d.p.tipKey = ""
+		}
+		return
+	}
+	nameAvail := max(0, lw-gtx.Dp(6)-gtx.Dp(8)-gtx.Dp(11)-gtx.Dp(6))
+	mg := gtx
+	mg.Constraints = layout.Constraints{Max: image.Pt(1<<20, h)}
+	mm := op.Record(gtx.Ops)
+	full := label(mg, d.th, medium(d.th.UIFont), unit.Sp(11.5), d.c.fg, it.name, 1)
+	mm.Stop()
+	if full.Size.X <= nameAvail {
+		if d.p.tipKey == it.key {
+			d.p.tipKey = ""
+		}
+		return
+	}
+	if d.p.tipKey != it.key {
+		d.p.tipKey, d.p.tipSince = it.key, gtx.Now
+	}
+	if gtx.Now.Sub(d.p.tipSince) < tipDelay && (d.p.tipShown.IsZero() || gtx.Now.Sub(d.p.tipShown) > tipChain) {
+		gtx.Execute(op.InvalidateCmd{At: d.p.tipSince.Add(tipDelay)})
+		return
+	}
+	d.p.tipShown = gtx.Now
+	d.tipText = it.name
+	d.tipIdx = listIdx
+	d.tipRowH = h
+	d.tipRowW = w
+}
+
+func (d *drawer) drawCrewNameTip(gtx layout.Context, anchor image.Rectangle, bounds image.Point) {
+	pad := image.Pt(gtx.Dp(theme.SpaceS), gtx.Dp(theme.SpaceXS))
+	margin := gtx.Dp(theme.SpaceS)
+	maxTipW := max(0, bounds.X-2*margin-2*pad.X)
+	tm := op.Record(gtx.Ops)
+	tg := gtx
+	tg.Constraints = layout.Constraints{Max: image.Pt(maxTipW, max(0, bounds.Y-2*margin-2*pad.Y))}
+	td := label(tg, d.th, d.th.UIFont, d.th.Sp(theme.Small), d.th.Fg, d.tipText, 0)
+	tcall := tm.Stop()
+	box := td.Size.Add(pad.Mul(2))
+	at := kit.Place(anchor, box, image.Rectangle{Max: bounds}, kit.AboveStart, gtx.Dp(theme.SpaceXS), margin)
+	o := op.Offset(at).Push(gtx.Ops)
+	kit.Surface(gtx, image.Rectangle{Max: box}, gtx.Dp(theme.RadiusControl), kit.Floating, d.th.BorderStrong, d.th.SurfaceElevated)
+	o2 := op.Offset(pad).Push(gtx.Ops)
+	tcall.Add(gtx.Ops)
+	o2.Pop()
+	o.Pop()
 }
 
 func isWorkingLane(it crewItem) bool {
@@ -922,7 +1077,8 @@ func isWorkingLane(it crewItem) bool {
 }
 
 // laneMark draws the blue spinner beside a working worker's name (preserving
-// WorkRail's exact animation) or a group-colored status dot for other states.
+// WorkRail's exact animation) or a group-colored status dot for other states,
+// always in an 11dp slot so lane names align vertically across states.
 func (d *drawer) laneMark(it crewItem, base color.NRGBA, spinning bool) layout.Widget {
 	if spinning {
 		return func(gtx layout.Context) layout.Dimensions {
@@ -941,16 +1097,18 @@ func (d *drawer) laneMark(it crewItem, base color.NRGBA, spinning bool) layout.W
 		}
 	}
 	return func(gtx layout.Context) layout.Dimensions {
+		slot := gtx.Dp(11)
 		sz := gtx.Dp(7)
 		halo := gtx.Dp(3)
 		col := d.itemColor(it)
 		lh := gtx.Sp(unit.Sp(11.5) * 1.35)
+		x := (slot - sz) / 2
 		y := max(0, (lh-sz)/2)
 		if it.state == model.LaneNeedsYou {
-			circle(gtx, image.Pt(-halo, y-halo), sz+2*halo, theme.Mix(base, col, 0.16))
+			circle(gtx, image.Pt(x-halo, y-halo), sz+2*halo, theme.Mix(base, col, 0.16))
 		}
-		circle(gtx, image.Pt(0, y), sz, col)
-		return layout.Dimensions{Size: image.Pt(sz, lh)}
+		circle(gtx, image.Pt(x, y), sz, col)
+		return layout.Dimensions{Size: image.Pt(slot, lh)}
 	}
 }
 
@@ -974,6 +1132,12 @@ func (d *drawer) itemColor(it crewItem) color.NRGBA {
 		return d.c.purple
 	case model.LaneMerged:
 		return d.c.green
+	case model.LaneIdle, model.LaneDone:
+		return d.th.Muted
+	case model.LaneFailed:
+		return d.c.red
+	case model.LaneNeedsYou:
+		return d.c.yellow
 	}
 	return groupColor(d.th, it.group)
 }
@@ -1101,10 +1265,11 @@ func (d *drawer) needsYouDrawer(w *Worker, lu *laneUI, now time.Time) []layout.F
 			if w.PR != nil {
 				ps = append(ps, part{gap: gtx.Dp(8), w: d.prBadge(w.PR)})
 			}
+			ps = append(ps, part{flex: true, w: spacer1})
 			if since != "" {
 				ps = append(ps, part{gap: gtx.Dp(8), w: d.ui(11.5, d.c.muted, since)})
 			}
-			return rowFit(gtx, ps...)
+			return rowMid(gtx, ps...)
 		})),
 		layout.Rigid(pad(0, 0, 8, 0, d.text(d.th.UIFont, unit.Sp(12.5), d.c.fg, questionText(w), 0))),
 	}
@@ -1224,7 +1389,7 @@ func (d *drawer) workerDrawer(w *Worker, lu *laneUI, now time.Time) []layout.Fle
 func (d *drawer) workerStatusChip(w *Worker, base color.NRGBA) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		chip := w.Chip
-		if chip == "" {
+		if chip == "" || (w.State == model.LaneIdle && chip == "unknown") {
 			chip = laneStatusLabel(w.State)
 		}
 		if w.State == model.LaneWorking || w.State == model.LaneCI || (w.Group == model.WorkMoving && (chip == "working" || chip == "background")) {
@@ -1239,12 +1404,12 @@ func (d *drawer) workerStatusChip(w *Worker, base color.NRGBA) layout.Widget {
 		case w.State == model.LanePROpen:
 			fg = d.th.Readable(d.th.Purple, base)
 			ring = theme.Mix(d.th.BorderSubtle, d.th.Purple, 0.45)
+		case w.State == model.LaneFailed || w.Group == model.WorkBlocked:
+			fg = d.th.Readable(d.th.Red, base)
+			ring = theme.Mix(d.th.BorderSubtle, d.th.Red, 0.45)
 		case w.Group == model.WorkNeedsYou:
 			fg = d.th.Readable(d.th.Yellow, base)
 			ring = theme.Mix(d.th.BorderSubtle, d.th.Yellow, 0.45)
-		case w.Group == model.WorkBlocked || w.State == model.LaneFailed:
-			fg = d.th.Readable(d.th.Red, base)
-			ring = theme.Mix(d.th.BorderSubtle, d.th.Red, 0.45)
 		}
 		m := op.Record(gtx.Ops)
 		dm := layout.Inset{Left: theme.SpaceS - 1, Right: theme.SpaceS - 1, Top: 1, Bottom: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1494,11 +1659,15 @@ func (d *drawer) subagentDrawer(s *flow.Subagent, now time.Time) []layout.FlexCh
 			} else {
 				lead = d.ui(11.5, stCol, status)
 			}
-			ps := []part{{w: lead}}
-			if s.Type != "" {
-				ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.MonoFont, unit.Sp(11), d.c.purple, s.Type, 1)})
+			ps := []part{
+				{w: lead},
+				{gap: gtx.Dp(6), w: d.subagentTag()},
 			}
-			ps = append(ps, part{flex: true, w: spacer1})
+			if s.Type != "" {
+				ps = append(ps, part{gap: gtx.Dp(6), flex: true, w: d.text(d.th.MonoFont, unit.Sp(11), d.c.purple, s.Type, 1)})
+			} else {
+				ps = append(ps, part{flex: true, w: spacer1})
+			}
 			if when != "" {
 				ps = append(ps, part{gap: gtx.Dp(8), w: d.ui(11.5, d.c.muted, when)})
 			}
@@ -1534,20 +1703,57 @@ func (d *drawer) subagentDrawer(s *flow.Subagent, now time.Time) []layout.FlexCh
 	return rows
 }
 
-func (d *drawer) crewLegend() layout.Widget {
-	type entry struct {
-		label string
-		state model.LaneState
+type crewLegendEntry struct {
+	label string
+	state model.LaneState
+}
+
+// crewLegendEntries returns the ordered legend entries for the states actually
+// drawn in items, returning nil when the legend would say nothing new (no
+// states, or only working / needs-you alone which the spinner or banner already
+// labels).
+func crewLegendEntries(items []crewItem, segsByItem [][]laneSeg, mergedByItem []bool) []crewLegendEntry {
+	present := map[model.LaneState]bool{}
+	for i, it := range items {
+		if i < len(segsByItem) {
+			for _, seg := range segsByItem[i] {
+				present[seg.State] = true
+			}
+		}
+		if i < len(mergedByItem) && mergedByItem[i] {
+			present[model.LaneMerged] = true
+		}
+		if it.state == model.LaneDone || it.state == model.LaneIdle {
+			present[it.state] = true
+		}
 	}
-	entries := []entry{
+	all := []crewLegendEntry{
 		{"working", model.LaneWorking},
 		{"CI", model.LaneCI},
 		{"PR open", model.LanePROpen},
 		{"needs you", model.LaneNeedsYou},
 		{"failed", model.LaneFailed},
 		{"merged", model.LaneMerged},
+		{"done", model.LaneDone},
+		{"idle", model.LaneIdle},
 	}
-	return pad(10, 4, 4, 4, func(gtx layout.Context) layout.Dimensions {
+	var out []crewLegendEntry
+	for _, e := range all {
+		if present[e.state] {
+			out = append(out, e)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	if len(out) == 1 && (out[0].state == model.LaneWorking || out[0].state == model.LaneNeedsYou) {
+		return nil
+	}
+	return out
+}
+
+func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
+	return pad(10, 4, 4, 6, func(gtx layout.Context) layout.Dimensions {
 		ws := make([]layout.Widget, len(entries))
 		for i, e := range entries {
 			ws[i] = func(gtx layout.Context) layout.Dimensions {
@@ -1556,9 +1762,14 @@ func (d *drawer) crewLegend() layout.Widget {
 						sw, sh := gtx.Dp(12), gtx.Dp(8)
 						lh := gtx.Sp(unit.Sp(11) * 1.35)
 						sy := max(0, (lh-sh)/2)
-						if e.state == model.LaneMerged {
+						switch e.state {
+						case model.LaneMerged:
 							paint.FillShape(gtx.Ops, d.c.green, clip.UniformRRect(image.Rect(0, sy, sw, sy+sh), gtx.Dp(2)).Op(gtx.Ops))
-						} else {
+						case model.LaneDone:
+							dot := gtx.Dp(7)
+							circle(gtx, image.Pt(0, max(0, (lh-dot)/2)), dot, d.th.Muted)
+							return layout.Dimensions{Size: image.Pt(dot, lh)}
+						default:
 							d.drawSegment(gtx, image.Rect(0, sy, sw, sy+sh), gtx.Dp(2), d.c.bg, e.state)
 						}
 						return layout.Dimensions{Size: image.Pt(sw, lh)}
