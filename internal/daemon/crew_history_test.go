@@ -40,10 +40,10 @@ func TestWorkerHistoryLifecycleAndPersistence(t *testing.T) {
 	}
 	_ = f
 
-	// Initial worker creation records working.
+	// A new worker with no agent activity yet records idle.
 	hist := st.WorkerHistory[workerWS]
-	if len(hist) != 1 || hist[0].State != model.LaneWorking {
-		t.Fatalf("initial WorkerHistory = %+v, want [working]", hist)
+	if len(hist) != 1 || hist[0].State != model.LaneIdle {
+		t.Fatalf("initial WorkerHistory = %+v, want [idle]", hist)
 	}
 	if _, ok := st.WorkerHistory[leadWS]; ok {
 		t.Fatalf("root tab %s should not record WorkerHistory", leadWS)
@@ -72,7 +72,7 @@ func TestWorkerHistoryLifecycleAndPersistence(t *testing.T) {
 
 	st = d.state()
 	hist = st.WorkerHistory[workerWS]
-	want := []model.LaneState{model.LaneWorking, model.LaneNeedsYou, model.LaneWorking, model.LaneCI, model.LanePROpen, model.LaneMerged}
+	want := []model.LaneState{model.LaneIdle, model.LaneNeedsYou, model.LaneWorking, model.LaneCI, model.LanePROpen, model.LaneMerged}
 	if len(hist) != len(want) {
 		t.Fatalf("WorkerHistory len = %d (%+v), want %d (%v)", len(hist), hist, len(want), want)
 	}
