@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Crew lanes no longer show an idle worker as working with a spinner. A worker tab with no agent activity, or an agent between turns without a pull request, now draws a muted "idle" lane, matching the sidebar.
+
 ## v0.3.21
 
 - The sidebar footer now shows one left-aligned row of quiet icon buttons with tooltips (settings, skillshare with its count badge when installed, detached tabs, and a new bar chart icon whose dropdown menu sets `[sidebar] machine_load` to Always, When overloaded, or Off), with the update button as a single refresh icon on the right edge only when an update is ready. Add folder moved out of the footer and stays reachable from the header "+" menu and the command palette.

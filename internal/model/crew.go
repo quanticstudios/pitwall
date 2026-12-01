@@ -7,6 +7,7 @@ import "time"
 type LaneState string
 
 const (
+	LaneIdle     LaneState = "idle"
 	LaneWorking  LaneState = "working"
 	LaneCI       LaneState = "ci"
 	LanePROpen   LaneState = "pr-open"
@@ -24,7 +25,9 @@ type WorkerEvent struct {
 
 // WorkerLaneState derives w's current Crew lane phase from st: questions and
 // approvals first, then errors, pending CI on an open PR, active work, merged
-// or failing or open PRs, non-zero pane exits, and completed turns.
+// or failing or open PRs, non-zero pane exits, and completed turns. Anything
+// else (an idle agent, or a tab with no activity yet) is idle, as the sidebar
+// shows it.
 func (s *State) WorkerLaneState(w Workspace) LaneState {
 	for _, f := range s.Forms {
 		if f.Waits && f.WorkspaceID == w.ID {
@@ -56,7 +59,7 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 			if !act.Background {
 				return LaneWorking
 			}
-		case StateConnecting, StateTerminalRunning:
+		case StateConnecting, StateTerminalRunning, StateWatching:
 			return LaneWorking
 		}
 	}
@@ -99,5 +102,5 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 	if hasPanes && allExited {
 		return LaneDone
 	}
-	return LaneWorking
+	return LaneIdle
 }

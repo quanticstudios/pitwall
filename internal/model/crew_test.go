@@ -13,8 +13,13 @@ func TestWorkerLaneState(t *testing.T) {
 		want LaneState
 	}{
 		{
-			name: "starting without hooks",
+			name: "live pane without activity is idle",
 			st:   State{Panes: []Pane{{ID: "p1", WorkspaceID: "w1"}}},
+			want: LaneIdle,
+		},
+		{
+			name: "watching agent",
+			st:   State{Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateWatching}}},
 			want: LaneWorking,
 		},
 		{
