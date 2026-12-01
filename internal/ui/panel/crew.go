@@ -13,6 +13,7 @@ import (
 	gioevent "gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -72,24 +73,26 @@ const (
 
 // laneUI holds per-lane interactive widgets across frames, keyed by lane key.
 type laneUI struct {
-	btn         widget.Clickable
-	trackTag    int
-	trackHover  bool
-	trackX      float32
-	open        bool
-	autoOpened  bool  // opened automatically for needs-you
-	askAt       int64 // Activity.UpdatedAt.UnixNano() of the needs-you state
-	optBtn      []widget.Clickable
-	ed          widget.Editor
-	sendBtn     widget.Clickable
-	openBtn     widget.Clickable
-	killBtn     widget.Clickable
-	killYesBtn  widget.Clickable
-	killNoBtn   widget.Clickable
-	confirmKill bool
-	feedback    string
-	feedbackErr bool
-	feedbackAt  time.Time
+	btn          widget.Clickable
+	trackTag     int
+	trackHover   bool
+	trackX       float32
+	hoverCache   trackHoverCache
+	summaryCache crew.SummaryCache
+	open         bool
+	autoOpened   bool  // opened automatically for needs-you
+	askAt        int64 // Activity.UpdatedAt.UnixNano() of the needs-you state
+	optBtn       []widget.Clickable
+	ed           widget.Editor
+	sendBtn      widget.Clickable
+	openBtn      widget.Clickable
+	killBtn      widget.Clickable
+	killYesBtn   widget.Clickable
+	killNoBtn    widget.Clickable
+	confirmKill  bool
+	feedback     string
+	feedbackErr  bool
+	feedbackAt   time.Time
 }
 
 func crewNextExpiry(items []crewItem, now time.Time) time.Time { return crew.NextExpiry(items, now) }
@@ -616,8 +619,9 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 		}
 		if lu.trackHover && !d.p.menuOpen && tw > 0 {
 			minHit := max(6, gtx.Dp(6))
-			if hit, ok := hitCrewTrack(segs, mergedPos, mergedEventAt(it.History), hasMerged, tw, minW, minHit, tickW, int(math.Round(float64(lu.trackX))), d.in.Now.Location()); ok {
-				d.armCrewTip(gtx, it.Key+":"+hit.key, hit.text, crewTrackTipDelay, listIdx, image.Rect(lw+hit.x0, ty, lw+hit.x1, ty+th), kit.Above)
+			px := int(math.Round(float64(lu.trackX)))
+			if hit, tipKey, ok := lu.hoverCache.lookup(it, segs, mergedPos, hasMerged, tw, minW, minHit, tickW, px, d.in.Now); ok {
+				d.armCrewTip(gtx, tipKey, hit.text, crewTrackTipDelay, listIdx, image.Rect(lw+hit.x0, ty, lw+hit.x1, ty+th), kit.Above)
 				return dims
 			}
 		}
@@ -633,6 +637,62 @@ type trackHit struct {
 	x1   int
 }
 
+// trackHoverCache caches the resolved track hover hit per lane keyed on
+// pointer pixel, track geometry, history/segments, and current second so 30fps
+// spinner frames avoid reallocating or reformatting tooltip strings.
+type trackHoverCache struct {
+	valid      bool
+	px, tw     int
+	minW       int
+	minHit     int
+	tickW      int
+	histLen    int
+	lastSt     model.LaneState
+	lastAt     int64
+	segsLen    int
+	firstStart float32
+	lastEnd    float32
+	mergedPos  float32
+	hasMerged  bool
+	sec        int64
+	hit        trackHit
+	tipKey     string
+	ok         bool
+}
+
+func (c *trackHoverCache) lookup(it crewItem, segs []laneSeg, mergedPos float32, hasMerged bool, tw, minW, minHit, tickW, px int, now time.Time) (trackHit, string, bool) {
+	var lastSt model.LaneState
+	var lastAt int64
+	if n := len(it.History); n > 0 {
+		last := it.History[n-1]
+		lastSt, lastAt = last.State, last.At.UnixNano()
+	}
+	var firstStart, lastEnd float32
+	if len(segs) > 0 {
+		firstStart, lastEnd = segs[0].Start, segs[len(segs)-1].End
+	}
+	sec := now.Unix()
+	if c.valid &&
+		c.px == px && c.tw == tw && c.minW == minW && c.minHit == minHit && c.tickW == tickW &&
+		c.histLen == len(it.History) && c.lastSt == lastSt && c.lastAt == lastAt &&
+		c.segsLen == len(segs) && c.firstStart == firstStart && c.lastEnd == lastEnd &&
+		c.mergedPos == mergedPos && c.hasMerged == hasMerged && c.sec == sec {
+		return c.hit, c.tipKey, c.ok
+	}
+	c.valid = true
+	c.px, c.tw, c.minW, c.minHit, c.tickW = px, tw, minW, minHit, tickW
+	c.histLen, c.lastSt, c.lastAt = len(it.History), lastSt, lastAt
+	c.segsLen, c.firstStart, c.lastEnd = len(segs), firstStart, lastEnd
+	c.mergedPos, c.hasMerged, c.sec = mergedPos, hasMerged, sec
+	c.hit, c.ok = hitCrewTrack(segs, mergedPos, mergedEventAt(it.History), hasMerged, tw, minW, minHit, tickW, px, now)
+	if c.ok {
+		c.tipKey = it.Key + ":" + c.hit.key
+	} else {
+		c.tipKey = ""
+	}
+	return c.hit, c.tipKey, c.ok
+}
+
 func mergedEventAt(history []model.WorkerEvent) time.Time {
 	for i := len(history) - 1; i >= 0; i-- {
 		if history[i].State == model.LaneMerged && !history[i].At.IsZero() {
@@ -642,18 +702,50 @@ func mergedEventAt(history []model.WorkerEvent) time.Time {
 	return time.Time{}
 }
 
-// hitCrewTrack resolves a track-local pointer X against drawn segments (each
-// with a hover area at least minHit pixels wide, even when drawn narrower),
-// idle gaps between segments, and the merged tick.
-func hitCrewTrack(segs []laneSeg, mergedPos float32, mergedAt time.Time, hasMerged bool, tw, minW, minHit, tickW, px int, loc *time.Location) (trackHit, bool) {
+// hitCrewTrack resolves a track-local pointer X against the merged tick (drawn
+// on top of the preceding bar's edge), narrow segments' widened >= minHit hover
+// boxes (so sandwiched narrow bars stay hoverable across minHit pixels), wide
+// segments, and idle gaps between consecutive segments.
+func hitCrewTrack(segs []laneSeg, mergedPos float32, mergedAt time.Time, hasMerged bool, tw, minW, minHit, tickW, px int, now time.Time) (trackHit, bool) {
 	if tw <= 0 || px < 0 || px >= tw {
 		return trackHit{}, false
+	}
+	loc := now.Location()
+	// Check the visible merged tick first because it draws on top of the
+	// preceding segment's last tickW pixels.
+	if hasMerged && !mergedAt.IsZero() {
+		tx := max(0, min(tw-tickW, int(math.Round(float64(mergedPos)*float64(tw)))-tickW))
+		mid := tx + tickW/2
+		mh0 := mid - minHit/2
+		mh1 := mh0 + minHit
+		if mh0 < 0 {
+			mh0, mh1 = 0, min(tw, minHit)
+		}
+		if mh1 > tw {
+			mh1 = tw
+			mh0 = max(0, tw-minHit)
+		}
+		if px >= mh0 && px < mh1 {
+			return trackHit{
+				key:  "merged",
+				text: crew.FormatMergedTooltip(mergedAt, now, loc),
+				x0:   tx,
+				x1:   tx + tickW,
+			}, true
+		}
 	}
 	type segBox struct {
 		x0, x1 int
 		h0, h1 int
+		narrow bool
 	}
-	boxes := make([]segBox, len(segs))
+	var stackBoxes [16]segBox
+	var boxes []segBox
+	if len(segs) <= len(stackBoxes) {
+		boxes = stackBoxes[:len(segs)]
+	} else {
+		boxes = make([]segBox, len(segs))
+	}
 	for i, seg := range segs {
 		x0 := int(math.Round(float64(seg.Start) * float64(tw)))
 		x1 := int(math.Round(float64(seg.End) * float64(tw)))
@@ -662,7 +754,8 @@ func hitCrewTrack(segs []laneSeg, mergedPos float32, mergedAt time.Time, hasMerg
 			x0 = max(0, x1-minW)
 		}
 		h0, h1 := x0, x1
-		if h1-h0 < minHit {
+		narrow := h1-h0 < minHit
+		if narrow {
 			mid := (x0 + x1) / 2
 			h0 = mid - minHit/2
 			h1 = h0 + minHit
@@ -674,7 +767,7 @@ func hitCrewTrack(segs []laneSeg, mergedPos float32, mergedAt time.Time, hasMerg
 				h0 = max(0, tw-minHit)
 			}
 		}
-		boxes[i] = segBox{x0: x0, x1: x1, h0: h0, h1: h1}
+		boxes[i] = segBox{x0: x0, x1: x1, h0: h0, h1: h1, narrow: narrow}
 	}
 	dist := func(b segBox) int {
 		d := 2*px - (b.x0 + b.x1)
@@ -683,10 +776,11 @@ func hitCrewTrack(segs []laneSeg, mergedPos float32, mergedAt time.Time, hasMerg
 		}
 		return d
 	}
-	// Prefer a segment whose visible bar directly contains px.
+	// Check narrow segments' widened >= minHit boxes before wide neighbors so a
+	// narrow bar sandwiched between two wide bars still gets a full 6px target.
 	best := -1
 	for i, b := range boxes {
-		if px >= b.x0 && px < b.x1 && (best < 0 || dist(b) < dist(boxes[best])) {
+		if b.narrow && px >= b.h0 && px < b.h1 && (best < 0 || dist(b) < dist(boxes[best])) {
 			best = i
 		}
 	}
@@ -698,9 +792,9 @@ func hitCrewTrack(segs []laneSeg, mergedPos float32, mergedAt time.Time, hasMerg
 			x1:   boxes[best].x1,
 		}, true
 	}
-	// Next check expanded >= 6px hover targets for narrow segments.
+	// Then check wide segments' drawn bars.
 	for i, b := range boxes {
-		if px >= b.h0 && px < b.h1 && (best < 0 || dist(b) < dist(boxes[best])) {
+		if !b.narrow && px >= b.x0 && px < b.x1 && (best < 0 || dist(b) < dist(boxes[best])) {
 			best = i
 		}
 	}
@@ -724,25 +818,6 @@ func hitCrewTrack(segs []laneSeg, mergedPos float32, mergedAt time.Time, hasMerg
 					x1:   boxes[i+1].x0,
 				}, true
 			}
-		}
-	}
-	// Merged end tick when the pointer rests on or right next to it.
-	if hasMerged && !mergedAt.IsZero() {
-		tx := max(0, min(tw-tickW, int(math.Round(float64(mergedPos)*float64(tw)))-tickW))
-		mid := tx + tickW/2
-		mh0 := max(0, mid-minHit/2)
-		mh1 := min(tw, mh0+minHit)
-		if px >= mh0 && px < mh1 {
-			at := mergedAt
-			if loc != nil {
-				at = at.In(loc)
-			}
-			return trackHit{
-				key:  "merged",
-				text: "Merged · " + at.Format("15:04"),
-				x0:   tx,
-				x1:   tx + tickW,
-			}, true
 		}
 	}
 	return trackHit{}, false
@@ -797,6 +872,9 @@ func (d *drawer) drawCrewTip(gtx layout.Context, anchor image.Rectangle, side ki
 	box := td.Size.Add(pad.Mul(2))
 	at := kit.Place(anchor, box, image.Rectangle{Max: bounds}, side, gtx.Dp(theme.SpaceXS), margin)
 	o := op.Offset(at).Push(gtx.Ops)
+	cl := clip.Rect{Max: box}.Push(gtx.Ops)
+	semantic.LabelOp(d.tipText).Add(gtx.Ops)
+	cl.Pop()
 	kit.Surface(gtx, image.Rectangle{Max: box}, gtx.Dp(theme.RadiusControl), kit.Floating, d.th.BorderStrong, d.th.SurfaceElevated)
 	o2 := op.Offset(pad).Push(gtx.Ops)
 	tcall.Add(gtx.Ops)
@@ -919,7 +997,7 @@ func (d *drawer) subagentTag() layout.Widget {
 }
 
 func (d *drawer) crewDrawer(it crewItem, lu *laneUI, now time.Time) layout.Widget {
-	summary := crew.FormatDurationSummary(crew.StateDurations(it.History, it.State, it.Start, now))
+	summary := lu.summaryCache.Get(it, now)
 	return pad(0, 0, 4, 0, func(gtx layout.Context) layout.Dimensions {
 		w := gtx.Constraints.Max.X
 		gtx.Constraints.Min.X = w

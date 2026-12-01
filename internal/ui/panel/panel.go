@@ -61,7 +61,6 @@ type Panel struct {
 	tipKey      string
 	tipSince    time.Time
 	tipShown    time.Time
-	lastTipText string
 
 	// Set while drawing: something pulses or spins, or a duration ticks.
 	live, tick bool
@@ -110,7 +109,6 @@ func (p *Panel) Blur() {
 	p.editing = false
 	p.menuOpen = false
 	p.tipKey = ""
-	p.lastTipText = ""
 	for _, lu := range p.crew {
 		lu.trackHover = false
 	}
@@ -222,7 +220,6 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		p.openPanes = p.openPanes[:0]
 		p.openWorkers = p.openWorkers[:0]
 		p.tipKey = ""
-		p.lastTipText = ""
 		for _, lu := range p.crew {
 			lu.trackHover = false
 		}
@@ -264,7 +261,6 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	if !d.tipArmed {
 		p.tipKey = ""
 	}
-	p.lastTipText = d.tipText
 	if d.tipText != "" && d.tipIdx >= l.Position.First && d.tipIdx < len(heights) {
 		rowY := -l.Position.Offset
 		for i := l.Position.First; i < d.tipIdx; i++ {

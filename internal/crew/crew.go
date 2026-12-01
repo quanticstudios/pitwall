@@ -669,8 +669,9 @@ func FormatDurationSummary(durs []StateDuration) string {
 }
 
 // FormatSegmentTooltip formats a track segment hover tooltip such as
-// "Working · 14:02 to 14:38 · 36m" or "CI · 14:38 to now · 4m".
-// Clock times use loc (or seg.From.Location() when loc is nil).
+// "Working · 14:02 to 14:38 · 36m" or "CI · 14:38 to now · 4m". When start and
+// end fall on different calendar days, short dates are included ("Nov 30 14:00
+// to Dec 1 14:05 · 1d"). Clock times use loc (or seg.From.Location() when nil).
 func FormatSegmentTooltip(seg Seg, loc *time.Location) string {
 	name := StateTitle(seg.State)
 	if seg.From.IsZero() {
@@ -680,21 +681,81 @@ func FormatSegmentTooltip(seg Seg, loc *time.Location) string {
 	if loc != nil {
 		from, to = from.In(loc), to.In(loc)
 	}
+	crossDay := !to.IsZero() && (from.Year() != to.Year() || from.YearDay() != to.YearDay())
+	timeFmt := "15:04"
+	if crossDay {
+		timeFmt = "Jan 2 15:04"
+	}
 	endStr := "now"
 	if !seg.Ongoing && !to.IsZero() {
-		endStr = to.Format("15:04")
+		endStr = to.Format(timeFmt)
 	}
 	dur := to.Sub(from)
 	if dur < 0 {
 		dur = 0
 	}
-	return fmt.Sprintf("%s · %s to %s · %s", name, from.Format("15:04"), endStr, FormatDuration(dur))
+	return fmt.Sprintf("%s · %s to %s · %s", name, from.Format(timeFmt), endStr, FormatDuration(dur))
+}
+
+// FormatMergedTooltip formats a hover tooltip for a lane's green merged tick,
+// adding the short date when mergedAt falls on a different day from now.
+func FormatMergedTooltip(mergedAt, now time.Time, loc *time.Location) string {
+	if mergedAt.IsZero() {
+		return "Merged"
+	}
+	at := mergedAt
+	if loc != nil {
+		at = at.In(loc)
+		if !now.IsZero() {
+			now = now.In(loc)
+		}
+	}
+	timeFmt := "15:04"
+	if !now.IsZero() && (at.Year() != now.Year() || at.YearDay() != now.YearDay()) {
+		timeFmt = "Jan 2 15:04"
+	}
+	return "Merged · " + at.Format(timeFmt)
 }
 
 // FormatGapTooltip formats a hover tooltip for an idle gap between segments,
 // such as "Idle · 3m".
 func FormatGapTooltip(dur time.Duration) string {
 	return "Idle · " + FormatDuration(dur)
+}
+
+// SummaryCache caches an open lane's formatted duration summary keyed on its
+// history, state, start, and the current second so animated frames avoid
+// recomputing StateDurations every frame.
+type SummaryCache struct {
+	valid   bool
+	histLen int
+	lastSt  model.LaneState
+	lastAt  int64
+	state   model.LaneState
+	start   int64
+	sec     int64
+	text    string
+}
+
+// Get returns the cached duration summary for it at now, recomputing only when
+// the lane's history, state, start, or current second changed.
+func (c *SummaryCache) Get(it Item, now time.Time) string {
+	var lastSt model.LaneState
+	var lastAt int64
+	if n := len(it.History); n > 0 {
+		last := it.History[n-1]
+		lastSt, lastAt = last.State, last.At.UnixNano()
+	}
+	sec := now.Unix()
+	start := it.Start.UnixNano()
+	if c.valid && c.histLen == len(it.History) && c.lastSt == lastSt && c.lastAt == lastAt && c.state == it.State && c.start == start && c.sec == sec {
+		return c.text
+	}
+	c.valid = true
+	c.histLen, c.lastSt, c.lastAt = len(it.History), lastSt, lastAt
+	c.state, c.start, c.sec = it.State, start, sec
+	c.text = FormatDurationSummary(StateDurations(it.History, it.State, it.Start, now))
+	return c.text
 }
 
 // AxisEarliest picks the start timestamp for the shared time axis: live lanes

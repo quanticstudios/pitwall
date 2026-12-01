@@ -95,6 +95,8 @@ type crewLaneUI struct {
 	peekLoading bool
 	peekSig     crewPeekSig
 	peekAt      time.Time
+
+	summaryCache crew.SummaryCache
 }
 
 func (s *crewSheet) lane(key string) *crewLaneUI {
@@ -1092,7 +1094,7 @@ func drawCrewSegment(gtx C, th *theme.Theme, r image.Rectangle, rad int, bg colo
 }
 
 func (c *chatView) crewLaneDrawer(gtx C, th *theme.Theme, env chatEnv, it crew.Item, lu *crewLaneUI, now time.Time) D {
-	summary := crew.FormatDurationSummary(crew.StateDurations(it.History, it.State, it.Start, now))
+	summary := lu.summaryCache.Get(it, now)
 	return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 10}.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		var children []layout.FlexChild

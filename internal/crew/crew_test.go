@@ -267,4 +267,39 @@ func TestStateDurationsAndFormatting(t *testing.T) {
 	if !slices.Equal(durs, wantGap) {
 		t.Fatalf("gap durations = %+v, want %+v", durs, wantGap)
 	}
+
+	// Tooltips spanning midnight or multiple days include short dates.
+	prevDay := func(h, m int) time.Time { return time.Date(2026, 11, 30, h, m, 0, 0, time.UTC) }
+	multiDaySeg := Seg{State: model.LaneWorking, From: prevDay(14, 0), To: at(14, 5)}
+	if got := FormatSegmentTooltip(multiDaySeg, time.UTC); got != "Working · Nov 30 14:00 to Dec 1 14:05 · 1d" {
+		t.Fatalf("multi-day tooltip = %q", got)
+	}
+	midnightOngoing := Seg{State: model.LaneWorking, From: prevDay(23, 50), To: time.Date(2026, 12, 1, 0, 15, 0, 0, time.UTC), Ongoing: true}
+	if got := FormatSegmentTooltip(midnightOngoing, time.UTC); got != "Working · Nov 30 23:50 to now · 25m" {
+		t.Fatalf("midnight ongoing tooltip = %q", got)
+	}
+	if got := FormatMergedTooltip(at(14, 41), now, time.UTC); got != "Merged · 14:41" {
+		t.Fatalf("same-day merged tooltip = %q", got)
+	}
+	if got := FormatMergedTooltip(prevDay(14, 41), now, time.UTC); got != "Merged · Nov 30 14:41" {
+		t.Fatalf("prev-day merged tooltip = %q", got)
+	}
+
+	// SummaryCache reuses cached output within the same second and refreshes on
+	// second change or history update.
+	var sc SummaryCache
+	item := Item{
+		State:   model.LaneCI,
+		Start:   at(14, 2),
+		History: openHist,
+	}
+	if got := sc.Get(item, now); got != "Working 36m · CI 4m" {
+		t.Fatalf("cache initial = %q", got)
+	}
+	if got := sc.Get(item, now.Add(500*time.Millisecond)); got != "Working 36m · CI 4m" {
+		t.Fatalf("cache same-second = %q", got)
+	}
+	if got := sc.Get(item, now.Add(time.Minute)); got != "Working 36m · CI 5m" {
+		t.Fatalf("cache next-minute = %q", got)
+	}
 }
