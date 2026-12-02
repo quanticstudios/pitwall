@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.3.26
 
 - Timing gives sleeps, polling loops outside GitHub commands, and Pitwall waits their own categories. The report counts turns with unknown wait reasons. Agent errors groups no-match searches, full-command cleanup failures, and missing Python modules by cause.
 - Agent popups get buttons on the desktop and the phone: folder trust for Claude Code, Codex and agy, Claude Code's auto mode questions, Codex's update, hook review and full access prompts, onboarding notes, exit and rewind confirms, pickers and sliders. pitwall reads the popup off the screen, so it works with no hook too, and a button reads the screen again before every key it sends. A Claude Code plan's "Yes, and use auto mode" gets its own button beside Approve plan. A popup with no safe button shows Open tab.
