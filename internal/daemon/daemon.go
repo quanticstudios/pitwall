@@ -270,6 +270,9 @@ type Options struct {
 }
 
 type Daemon struct {
+	// pressMu holds one button's keys at a time: two buttons' keys
+	// interleaved would pick what neither meant.
+	pressMu         sync.Mutex
 	tabStarts       map[string]chan struct{} // in-flight client-chosen ids; guarded by mu
 	worktreeDeletes map[string]bool          // guarded by mu
 	worktreeJobs    sync.WaitGroup
@@ -1375,6 +1378,48 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 	}
 }
 
+// queueInput writes data to pane's input. With gen set, it refuses with
+// errOtherInput unless pane's key count is still *gen, and moves *gen on
+// past data: the check and the write are one step, so no key gets between.
+func (d *Daemon) queueInput(pane string, data []byte, gen *uint64) error {
+	// why: queued under d.mu, so a handoff, which holds it, takes
+	// every byte queued before it and none after.
+	d.mu.Lock()
+	ch := d.inputs[pane]
+	queued := false
+	switch {
+	case ch == nil:
+	case gen != nil && d.live.inputGen[pane] != *gen:
+		d.mu.Unlock()
+		return errOtherInput
+	default:
+		select {
+		case ch <- data:
+			queued = true
+			if pressed, _, _ := userKeys(data); pressed {
+				if d.live.inputGen == nil {
+					d.live.inputGen, d.live.inputAt = map[string]uint64{}, map[string]time.Time{}
+				}
+				d.live.inputGen[pane]++
+				d.live.inputAt[pane] = time.Now()
+			}
+			if gen != nil {
+				*gen = d.live.inputGen[pane]
+			}
+		default:
+		}
+	}
+	d.mu.Unlock()
+	if ch == nil {
+		return fmt.Errorf("pane %s is not running", pane)
+	}
+	if !queued {
+		return fmt.Errorf("pane %s %w; dropped %d bytes", pane, errInputFull, len(data))
+	}
+	d.noteInput(pane, data)
+	return nil
+}
+
 // clientKind is a Hello's Kind for the log: a kind pitwall sends, else
 // "other", since a client can send any text.
 func clientKind(k string) string {
@@ -1495,27 +1540,7 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 			return err
 		}
 		d.unscroll(m.Pane, p)
-		// why: queued under d.mu, so a handoff, which holds it, takes
-		// every byte queued before it and none after.
-		d.mu.Lock()
-		ch := d.inputs[m.Pane]
-		queued := false
-		if ch != nil {
-			select {
-			case ch <- m.Data:
-				queued = true
-			default:
-			}
-		}
-		d.mu.Unlock()
-		if ch == nil {
-			return fmt.Errorf("pane %s is not running", m.Pane)
-		}
-		if !queued {
-			return fmt.Errorf("pane %s %w; dropped %d bytes", m.Pane, errInputFull, len(m.Data))
-		}
-		d.noteInput(m.Pane, m.Data)
-		return nil
+		return d.queueInput(m.Pane, m.Data, nil)
 	case proto.Resize:
 		d.mu.Lock()
 		if slices.Contains(d.restoring.pending, m.Pane) {

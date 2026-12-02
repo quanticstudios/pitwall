@@ -1,0 +1,24 @@
+
+• No previous message to edit.
+
+
+  Select Syntax Theme
+  Move up/down to live preview themes
+
+  Type to filter themes...
+↑
+  base16-eighties-dark
+  base16-mocha-dark
+  base16-ocean-dark
+  base16-ocean-light
+  catppuccin-frappe
+  catppuccin-latte
+  catppuccin-macchiato
+› catppuccin-mocha (current)
+↓
+
+  12  fn greet(name: &str) -> String {
+  13 -    format!("Hello, {}!", name)
+  13 +    format!("Hello, {name}!")
+  14  }
+  enter select · esc back

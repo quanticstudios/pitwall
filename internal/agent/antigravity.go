@@ -575,6 +575,9 @@ func AgyPromptDetail(state model.AgentState, g vt.Grid) string {
 		if q := ReadQuestion(model.ProviderAntigravity, g); q != nil {
 			return Summary(q.Prompt)
 		}
+		if pp, ok := WaitingPopup(model.ProviderAntigravity, g); ok {
+			return Summary(pp.Title)
+		}
 		return ""
 	case model.StatePlanReady:
 		return "Approve plan"

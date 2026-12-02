@@ -1,0 +1,22 @@
+  Welcome to Codex, OpenAI's command-line coding agent
+
+> Set up Amazon Bedrock
+
+  No AWS credentials found.
+  Choose how you authenticate with AWS.
+
+> 1. AWS profile
+     Use AWS SSO or a named profile
+
+  2. AWS access keys
+     Enter an access key ID and secret access key
+
+  3. Environment variables
+     Use AWS credentials exported in your shell
+
+  4. Bedrock API key
+     Enter a Bedrock API key
+
+
+  Press enter to continue
+  Press esc to go back

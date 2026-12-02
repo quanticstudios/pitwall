@@ -1,0 +1,24 @@
+
+❯ /resume
+  ⎿  Resume cancelled
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  MCP servers
+  8 servers
+
+    claude.ai
+  ❯ ✔ claude.ai Claude Docs        9 tools
+    ✔ claude.ai Gmail              31 tools
+    ✔ claude.ai Google Calendar    9 tools
+    ✔ claude.ai Slack              30 tools
+    ✔ claude.ai Trimble SketchUp   14 tools
+    → Show unused connectors       1 hidden
+
+    Plugin MCPs (/plugin to manage)
+    ✔ easel                        1 tool
+
+    Other MCPs
+    ✔ claude-artifacts             42 tools
+
+  Learn more: https://code.claude.com/docs/en/mcp
+
+  ↑/↓ to navigate · Enter to view · Esc to close

@@ -1,0 +1,24 @@
+
+○ Thought for 16.9s (The command input arrived as raw text rather than an i...)
+● Ran (which pitwall; ls -la) (ctrl+o to expand)
+
+> /model
+  ⎿  Exited /model command
+
+> /effort
+  ⎿  Exited /effort command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Add Rule — Project — allowlist
+
+Enter a permission rule:
+
+
+
+Format: action(target)
+
+Keyboard: ↑/↓ Navigate  enter Select  esc Close
+
+                                                     auto · Gemini 4 Neon · high

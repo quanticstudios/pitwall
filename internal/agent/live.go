@@ -38,7 +38,7 @@ type Live struct {
 // SplitStatus cuts a spinner row's text, Live.Status, into its verb and
 // its detail: "Nesting… (9s · ↓ 232 tokens)" is "Nesting…" and
 // "9s · ↓ 232 tokens". The verb always ends in "…", Codex's "Working"
-// too, and the detail leaves out "esc to interrupt".
+// too, and the detail leaves out "esc to interrupt" and "esc to cancel".
 func SplitStatus(status string) (verb, detail string) {
 	verb, detail, _ = strings.Cut(status, " (")
 	verb = strings.TrimSpace(verb)
@@ -50,7 +50,7 @@ func SplitStatus(status string) (verb, detail string) {
 	}
 	var parts []string
 	for _, f := range strings.FieldsFunc(strings.TrimSuffix(detail, ")"), func(r rune) bool { return r == '·' || r == '•' }) {
-		if f = strings.TrimSpace(f); f != "" && f != "esc to interrupt" {
+		if f = strings.TrimSpace(f); f != "" && f != "esc to interrupt" && f != "esc to cancel" {
 			parts = append(parts, f)
 		}
 	}
@@ -237,6 +237,11 @@ var agyRun = regexp.MustCompile(`^[●○◉] Running \((.+?)\)(?: \(ctrl\+o to 
 // step has run a while, as in "Recalcula... 12s".
 var agyElapsed = regexp.MustCompile(`\s+((?:\d+h\s*)?(?:\d+m\s*)?\d+s)$`)
 
+// agyStatus is a spinner row Antigravity draws for its own work, in
+// Claude Code's form, as in "Compacting conversation… (5s · esc to
+// cancel)": a status, never a thought.
+var agyStatus = regexp.MustCompile(`^[^…]+… \([^()]*\)$`)
+
 // agyLive is the thought on Antigravity's spinner row, while it shows one
 // rather than a word or two of status, and the command of the call it
 // runs, when that call is its last row. status is the row as Live.Status
@@ -251,6 +256,10 @@ func agyLive(rows []string, anchor func(string) bool) (thought, command, status 
 				continue // an older spinner row
 			}
 			t, took := strings.TrimSpace(r[n:]), ""
+			if agyStatus.MatchString(t) {
+				status = t
+				continue
+			}
 			if m := agyElapsed.FindStringSubmatchIndex(t); m != nil {
 				t, took = t[:m[0]], t[m[2]:m[3]]
 			}

@@ -1,0 +1,24 @@
+> /effort
+  ⎿  Exited /effort command
+
+> /hooks
+  ⎿  Exited /hooks command
+
+> /config
+  ⎿  Exited /config command
+
+> /agents
+  ⎿  Exited /agents command
+
+> /skills
+  ⎿  Exited /skills command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Tasks
+  No background tasks.
+
+Keyboard: ↑/↓ Navigate  ←/→ Page  enter View output  k Kill Task  x Remove Task
+
+                                                     auto · Gemini 4 Neon · high

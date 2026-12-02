@@ -1,0 +1,24 @@
+
+› //review
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+  Edit Shortcut
+  Focus Main Composer · Global
+  Current leader c · Default keymap
+  Config `tui.keymap.global.focus_main_composer`
+  Focus the main conversation composer.
+
+
+› 1. Replace binding                   Capture a replacement key for `leader c`
+  2. Add alternate binding             Keep `leader c` and add another key
+  3. Use leader...                     Capture the key that follows the configured leader
+  4. Replace with key chord            Replace `leader c` with a two-stroke key chord
+  5. Add alternate key chord           Keep `leader c` and add a two-stroke key chord
+  –  Remove custom binding (disabled)  No custom root override to remove
+  6. Back to shortcuts                 Return to the shortcut list
+
+  Changes write the root `tui.keymap.*` override.
+  enter select · esc back

@@ -57,6 +57,9 @@ func (p *screenPatterns) readScreenFor(prov model.Provider, g vt.Grid, trace *Sc
 	if ReadQuestion(prov, g) != nil {
 		return ScreenForm
 	}
+	if _, ok := WaitingPopup(prov, g); ok {
+		return ScreenForm
+	}
 	return p.readCommonScreen(prov == model.ProviderClaude, g, trace)
 }
 
@@ -110,7 +113,7 @@ func (p *screenPatterns) state(g vt.Grid, trace *ScreenTrace) model.AgentState {
 		trace.decide("input")
 		return model.StateAwaitingInput
 	}
-	return p.commonState(true, p.readScreen(g, trace), g, trace)
+	return p.commonState("", true, p.readScreen(g, trace), g, trace)
 }
 
 func (p *screenPatterns) stateFor(prov model.Provider, g vt.Grid, trace *ScreenTrace) model.AgentState {
@@ -119,10 +122,18 @@ func (p *screenPatterns) stateFor(prov model.Provider, g vt.Grid, trace *ScreenT
 		return model.StateAwaitingInput
 	}
 	claudeEmptyPlan := prov == model.ProviderClaude
-	return p.commonState(claudeEmptyPlan, p.readScreenFor(prov, g, trace), g, trace)
+	return p.commonState(prov, claudeEmptyPlan, p.readScreenFor(prov, g, trace), g, trace)
 }
 
-func (p *screenPatterns) commonState(claudeEmptyPlan bool, scr Screen, g vt.Grid, trace *ScreenTrace) model.AgentState {
+func (p *screenPatterns) commonState(prov model.Provider, claudeEmptyPlan bool, scr Screen, g vt.Grid, trace *ScreenTrace) model.AgentState {
+	popup := func() bool {
+		pp, ok := WaitingPopup(prov, g)
+		if ok {
+			trace.check(PopupRule, pp.Title, pp.Title, true)
+			trace.decide("popup")
+		}
+		return ok
+	}
 	switch scr {
 	case ScreenBusy:
 		trace.decide("busy")
@@ -141,6 +152,10 @@ func (p *screenPatterns) commonState(claudeEmptyPlan bool, scr Screen, g vt.Grid
 			trace.decide("input")
 			return model.StateAwaitingInput
 		}
+	}
+	// A popup outranks the permission fallback: its options are not Yes and No.
+	if prov != "" && popup() {
+		return model.StateAwaitingInput
 	}
 	trace.decide("form")
 	return model.StatePendingApproval
@@ -162,6 +177,9 @@ func ScreenDetail(p model.Provider, state model.AgentState, g vt.Grid) string {
 	if state == model.StateAwaitingInput {
 		if q := ReadQuestion(p, g); q != nil {
 			return Summary(q.Prompt)
+		}
+		if pp, ok := WaitingPopup(p, g); ok {
+			return Summary(pp.Title)
 		}
 	}
 	return ""
@@ -190,8 +208,17 @@ func (rules *screenPatterns) stateOf(p model.Provider, g vt.Grid, trace *ScreenT
 		{s.Plan, model.StatePlanReady},
 		{s.Input, model.StateAwaitingInput},
 		{s.Approval, model.StatePendingApproval},
+		{nil, ""}, // a popup the rules above miss
 		{s.Busy, model.StateWorking},
 	} {
+		if m.subs == nil {
+			if pp, ok := WaitingPopup(p, g); ok {
+				trace.check(PopupRule, pp.Title, pp.Title, true)
+				trace.decide("popup")
+				return model.StateAwaitingInput
+			}
+			continue
+		}
 		for _, l := range lines {
 			low := strings.ToLower(l)
 			for _, sub := range m.subs {

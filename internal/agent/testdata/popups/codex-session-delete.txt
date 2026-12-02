@@ -1,0 +1,24 @@
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+• Permission selection requested: Approve for me
+
+• No previous message to
+                          Delete this session?
+• Usage: /goal [<objecti  Also deletes subagents and saved side chats. Cannot be undone.
+
+• Permission selection r
+                        › 1. No, keep this session                     Return to the current
+• No previous message to                                               session
+                          2. Yes, delete and return to command center  Permanently delete this
+                                                                       session now
+› //review
+                          enter select · esc back
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› Ask Codex to do anything
+
+  GPT-6.2-Sol default · ~/.cache/popup-probe/codex-scratch · Review

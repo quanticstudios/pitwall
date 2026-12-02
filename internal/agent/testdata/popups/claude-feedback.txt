@@ -1,0 +1,24 @@
+
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /resume
+  ⎿  Resume cancelled
+
+❯ /login
+  ⎿  Login interrupted
+
+❯ /add-dir
+  ⎿  Did not add a working directory.
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Feedback drafts
+
+  No feedback drafts yet
+  When Claude drafts feedback, it appears here for your review
+
+  ❯ + Write new feedback
+
+  /bug works anytime. Any other key closes this panel.
+
+  Enter to write new feedback · Esc to close

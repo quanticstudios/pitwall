@@ -1,0 +1,24 @@
+  Agent command center  Group: Project  g
+   All 2   Needs you 0   Working 0   Ready 2   Inactive 0                                         tab/shift+tab filter
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      Tasks                                           Status         Updated  │ Task details
+  ~/.cache/popup-probe/codex-scratch  2                                       │
+    ○ Untitled task                                   Ready           4s ago  │ Review
+  › ○ Review
+                          Permanently delete “Review”?
+                          Tasks with saved side chats stay intact. Otherwise, deleting this     ol
+                          task stops its running work and permanently deletes its history and   wn
+                          its child agents’ history.
+
+                                                                                                che/popup-probe/codex-
+                        › 1. Cancel
+                          2. Permanently delete task and child agents
+
+                          enter select · esc back
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+  ? help  esc back  ↑/↓ move  enter open  n new

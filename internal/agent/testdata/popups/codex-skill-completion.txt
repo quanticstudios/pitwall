@@ -1,0 +1,23 @@
+
+  >_ OpenAI Codex (v0.173.0)
+     ~/.cache/popup-probe/codex-scratch
+
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+
+› ChatGPT Space                 [App] Read, search, create, and edit pages and …
+  Codex Document Control        [App] Discover and control connected document s…
+  GitHub                        [App] Access repositories, issues, and pull req…
+  Gmail                         [App] Find and reference emails from your inbox.
+  Hotline                       [App] Look up local helpline information for th…
+  Image Gen                     [Skill] Generate or edit images for websites, g…
+  Impeccable                    [Skill] Use to design, redesign, critique, audi…
+  Investigate First             [Skill] Find credible cause before editing code
+↓
+  enter insert · esc close
+
+› $
+
+  GPT-6.2-Sol default · ~/.cache/popup-probe/codex-scratch

@@ -1,0 +1,24 @@
+● Ran (which pitwall; ls -la) (ctrl+o to expand)
+
+> /model
+  ⎿  Exited /model command
+
+> /effort
+  ⎿  Exited /effort command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Permission Config Editor
+
+Select a config scope to edit:
+
+> Project
+  Shared with Antigravity
+  Global
+
+  Rules that apply only to this project (highest priority)
+
+Keyboard: ↑/↓ Navigate  enter Save  esc Close
+
+                                                     auto · Gemini 4 Neon · high

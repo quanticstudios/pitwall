@@ -1,0 +1,14 @@
+
+     ▄▀▀▄
+    ▀▀▀▀▀▀
+   ▀▀▀▀▀▀▀▀
+  ▄▀▀    ▀▀▄
+ ▄▀▀      ▀▀▄
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+ SSO Endpoint:
+
+ > E.g. locations/global/workforcePools...
+
+ Enter the SSO URL provided by your IT admin to connect your work account

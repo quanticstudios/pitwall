@@ -288,7 +288,7 @@ func (d *cdraw) thinkRow(gtx layout.Context, i int) layout.Dimensions {
 	running := i == len(d.s.Content)-1 && d.s.SessionState == session.StateRunning
 	took := thinkTook(d.s, i)
 	if running {
-		took = d.t.now.Sub(parseTime(it.CreatedAt))
+		took = runningFor(it.CreatedAt, d.t.now)
 		d.t.live = true
 	}
 	open := txt != "" && d.t.toggled(gtx, it.ID, false)

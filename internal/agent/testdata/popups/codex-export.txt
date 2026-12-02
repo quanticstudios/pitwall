@@ -1,0 +1,24 @@
+
+• No previous message to edit.
+
+• Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set.
+
+• Permission selection requested: Read Only
+
+• No previous message to edit.
+
+
+› //review
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+  Export conversation
+  Save the complete conversation as Markdown
+
+
+› 1. Copy to clipboard  Copy the complete Markdown transcript
+  2. Save to file       Choose a Markdown filename
+
+  enter select · esc back

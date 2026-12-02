@@ -1,0 +1,24 @@
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+• Permission selection requested: Read Only
+
+• No previous message to edit.
+
+
+  How was this?
+
+
+› 1. bug           Crash, error message, hang, or broken UI/behavior
+  2. bad result    Output was off-target, incorrect, incomplete, or unhelpful
+  3. good result   Helpful, correct, high‑quality, or delightful result worth
+                   celebrating
+  4. safety check  Benign usage blocked due to safety checks or refusals
+  5. other         Slowness, feature suggestion, UX feedback, or anything else
+
+  enter select · esc back

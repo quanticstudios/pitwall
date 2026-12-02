@@ -1,0 +1,13 @@
+
+● Switched to auto mode.
+
+────────────────────────────────────────────────────────────────────────────────
+ Make auto mode your default permission mode?
+
+ Auto mode lets Claude handle permission prompts for you. You can change this
+ later in /config.
+
+ ❯ Yes, set auto mode as my default permission mode
+   No, keep manual mode
+
+ Enter to confirm · Esc to cancel

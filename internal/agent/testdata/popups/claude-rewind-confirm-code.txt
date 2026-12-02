@@ -1,0 +1,23 @@
+● I created b.txt in /home/tester/.cache/popup-probe/scratch/ with the content
+  x.
+
+✻ Churned for 2s · done 4:32 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore to the point before you sent this message:
+
+  │ Use the Write tool to create b.txt containing x. Nothing else.
+  │ (19s ago)
+
+  The conversation goes back to before this message.
+  The code will be restored -1 in b.txt.
+
+  ❯ 1. Restore code and conversation
+    2. Restore conversation
+    3. Restore code
+    4. Summarize from here
+  ↓ 5. Summarize up to here
+
+  ⚠ Restored files go back whole, losing later changes by anyone. Bash changes
+  to other files are not undone.

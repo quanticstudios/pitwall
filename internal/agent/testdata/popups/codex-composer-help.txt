@@ -1,0 +1,24 @@
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+• Permission selection requested: Read Only
+
+• No previous message to edit.
+
+  Keyboard shortcuts  ·  Tab: Keyboard
+
+  Compose                           Session
+  /            Commands             tab            Send message
+  @            Mention files        shift+tab      Change mode
+  !            Shell command        alt+,          Less reasoning
+  shift+enter  New line             alt+.          More reasoning
+  ^v           Paste image          f8             Voice
+  ^g           External editor      ←              Agents (empty prompt)
+  … resize to see all
+  /keymap customize
+
+› Ask Codex to do anything
+
+  GPT-6.2-Sol default · ~/.cache/popup-probe/codex-scratch
+  ? / esc close

@@ -1,0 +1,24 @@
+  Agent command center  Group: Project  g
+   All 2   Needs you 0   Working 0   Ready 2   Inactive 0                                         tab/shift+tab filter
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Task shortcuts
+
+  Navigate                   Tasks                      View
+  ↑        Up                n          New             tab/shift+tab  Filter
+  ↓        Down              w          New worktree    f3             Search
+  enter    Open              o          Resume          g              Group
+  pgup     Page up           f          Fork
+  pgdn     Page down         r          Rename
+  shift+↓  Next group        x          Stop
+  shift+↑  Previous group    a          Archive
+  ^c       Quit              h          Hide
+                             backspace  Delete
+                             p          Pin/unpin
+
+
+
+
+
+
+
+  esc back

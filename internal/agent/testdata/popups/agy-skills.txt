@@ -1,0 +1,23 @@
+  ⎿  Exited /agents command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Skills
+7 skills
+
+Create new skills
+  Workspace: /home/tester/.cache/popup-probe/work-probe/.agents/skills/{skill_na
+  Global:    ~/.gemini/antigravity-cli/skills/{skill_name}/SKILL.md
+  Shared:    ~/.gemini/skills/{skill_name}/SKILL.md
+
+/home/tester/.cache/popup-probe/home-onboard/.gemini/antigravity-cli/builtin/ski
+› agy-customizations: Comprehensive guide and reference for the A... · built-in
+  antigravity-guide: Provides a comprehensive guide, quick refere... · built-in
+  schedule automation: Interactive guide to design and create a s... · built-in
+  migrate-agent-settings: Migrates the user's MCP servers, skills... · built-in
+  migrate-workflows: Automatically migrate legacy workflows to mo... · built-in
+  run-workflow: How to write and run a dynamic workflow script wi... · built-in
+  [1-7 of 8 items]
+
+Keyboard: ↑/↓ Navigate  enter View  esc Cancel

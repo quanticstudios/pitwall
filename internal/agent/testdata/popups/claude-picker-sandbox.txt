@@ -1,0 +1,24 @@
+
+✻ Churned for 2s · done 4:32 PM
+
+❯ /add-dir ../scratch2
+  ⎿  Did not add ../scratch2 as a working directory.
+
+❯ Use the Read tool on /etc/hostname. Nothing else.
+
+  Read 1 file
+  ⎿  Interrupted · What should Claude do instead?
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Sandbox  Mode   Overrides   Config
+
+      Sandbox commands, with auto-allow
+      Sandbox commands, with regular permissions
+  ❯ ✔ No sandbox
+
+  Auto-allow mode: Commands will try to run in the sandbox automatically, and
+  attempts to run outside of the sandbox fallback to regular permissions.
+  Explicit ask/deny rules are always respected.
+
+  Learn more: https://code.claude.com/docs/en/sandboxing
+
+  ↓ to navigate · ←/→ to switch · Esc to close

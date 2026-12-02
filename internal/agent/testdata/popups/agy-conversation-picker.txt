@@ -1,0 +1,24 @@
+  /model
+
+○ Thought for 16.9s (The command input arrived as raw text rather than an i...)
+● Ran (which pitwall; ls -la) (ctrl+o to expand)
+
+> /model
+  ⎿  Exited /model command
+
+> /effort
+  ⎿  Exited /effort command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+   CLI    Other   (tab to cycle)
+
+  Conversations
+  Type to search conversations...  (type title:<query> to filter by title)
+> [CURRENT] Pitwall Model Command                          4 steps      just now
+
+Keyboard: ↑/↓ Navigate  ←/→ Page  enter Select  f2 Rename  f4 Delete
+  tab Switch Tab  esc Go back / Clear search
+
+                                                     auto · Gemini 4 Neon · high
