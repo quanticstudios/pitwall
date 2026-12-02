@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/timelog"
 )
 
 // TestIdlePopup checks a popup on a hooked Claude Code pane between turns:
@@ -32,6 +34,14 @@ func TestIdlePopup(t *testing.T) {
 	if s := d.stateOf(id); s != model.StateCompleted {
 		t.Fatalf("state %q", s)
 	}
+	timing := filepath.Join(t.TempDir(), "timing.jsonl")
+	tl, err := timelog.Open(timing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.o.Timing = tl
+	d.mu.Unlock()
 
 	const title = "Make auto mode your default permission mode?"
 	yes, no := "Yes, set auto mode as my default permission mode", "No, keep manual mode"
@@ -44,12 +54,6 @@ func TestIdlePopup(t *testing.T) {
 	})
 	if a := activity(); a.Detail != title || !slices.Equal(a.Buttons, []string{yes, no}) {
 		t.Fatalf("detail %q, buttons %q", a.Detail, a.Buttons)
-	}
-	d.mu.Lock()
-	timed := d.turns.Has(id)
-	d.mu.Unlock()
-	if timed {
-		t.Fatal("a popup between turns started a timed turn")
 	}
 
 	// An arrow the popup ignores refuses before Enter.
@@ -92,6 +96,19 @@ func TestIdlePopup(t *testing.T) {
 	time.Sleep(4 * settleDelay.get())
 	if s := d.stateOf(id); s != model.StateCompleted {
 		t.Fatalf("after the popup closed the pane is %q", s)
+	}
+	d.mu.Lock()
+	d.o.Timing = nil
+	d.mu.Unlock()
+	tl.Close(time.Second)
+	evs, err := timelog.Read(timing, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range evs {
+		if e.Kind == timelog.Turn {
+			t.Fatalf("a popup between turns logged a turn: %+v", e)
+		}
 	}
 
 	// A popup the user opens with a key in the TUI stays theirs.
@@ -232,5 +249,149 @@ func TestPopupClosedUnhooked(t *testing.T) {
 	time.Sleep(4 * settleDelay.get())
 	if s := d.stateOf(id); s != model.StateCompleted {
 		t.Fatalf("after the popup closed the pane is %q", s)
+	}
+}
+
+// trustPane opens an unhooked Claude Code pane on its trust dialog, with a
+// path line of path, and waits for its buttons.
+func trustPane(t *testing.T, path string) (*Daemon, *livePane, *wideLivePane, string, string) {
+	t.Helper()
+	d, lp, id := openLive(t, 100)
+	wp := &wideLivePane{lp}
+	d.mu.Lock()
+	d.panes[id] = wp
+	d.mu.Unlock()
+	screen := strings.Replace(loadAgentScreen(t, "popups/claude-trust-folder.txt"), "/home/tester/.cache/popup-probe/scratch", path, 1)
+	wp.show(screen, false)
+	waitUntil(t, "trust waits", func() bool { return slices.Contains(d.activityOf(id).Buttons, "Yes, I trust this folder") })
+	return d, lp, wp, id, screen
+}
+
+// onYes is the trust screen with its cursor moved to Yes.
+func onYes(screen string) string {
+	return strings.Replace(screen, " ❯ No, exit\n   Yes, I trust", "   No, exit\n ❯ Yes, I trust", 1)
+}
+
+// TestPopupChangedMidPress refuses Enter when, after its arrow, the
+// screen shows another folder's dialog, even one that differs only past a
+// wide gap.
+func TestPopupChangedMidPress(t *testing.T) {
+	oldWait := answerWait.set(time.Second)
+	t.Cleanup(func() { answerWait.set(oldWait) })
+	d, lp, wp, id, screen := trustPane(t, "/tmp/project   A")
+	other := onYes(strings.Replace(screen, "/tmp/project   A", "/tmp/project   B", 1))
+	lp.mu.Lock()
+	lp.wrote = func() {
+		if s := string(lp.input); strings.HasSuffix(s, "[B") || strings.HasSuffix(s, "OB") {
+			wp.show(other, false)
+		}
+	}
+	lp.mu.Unlock()
+	before := len(lp.got())
+	if err := d.pressOffer(id, d.activityOf(id).UpdatedAt.UnixNano(), "Yes, I trust this folder"); err == nil {
+		t.Fatal("pressed on into another folder's dialog")
+	}
+	if got := lp.got()[before:]; strings.Contains(got, "\r") {
+		t.Fatalf("keys %q", got)
+	}
+}
+
+// TestPopupOtherKeys refuses Enter when another key reached the tab after
+// the button's arrow, before the screen showed it.
+func TestPopupOtherKeys(t *testing.T) {
+	oldWait := answerWait.set(time.Second)
+	t.Cleanup(func() { answerWait.set(oldWait) })
+	d, lp, wp, id, screen := trustPane(t, "/tmp/project")
+	lp.mu.Lock()
+	lp.wrote = func() {
+		if s := string(lp.input); strings.HasSuffix(s, "[B") || strings.HasSuffix(s, "OB") {
+			go func() {
+				_ = d.handle(context.Background(), proto.Input{Pane: id, Data: []byte("x")})
+				wp.show(onYes(screen), false)
+			}()
+		}
+	}
+	lp.mu.Unlock()
+	before := len(lp.got())
+	if err := d.pressOffer(id, d.activityOf(id).UpdatedAt.UnixNano(), "Yes, I trust this folder"); err == nil {
+		t.Fatal("pressed Enter after another key")
+	}
+	if got := lp.got()[before:]; strings.Contains(got, "\r") {
+		t.Fatalf("keys %q", got)
+	}
+}
+
+// TestPopupQueueFull leaves the popup answerable when its input queue
+// refused the button's key: nothing reached the agent.
+func TestPopupQueueFull(t *testing.T) {
+	d, lp, id := openLive(t, 300)
+	wp := &wideLivePane{lp}
+	d.mu.Lock()
+	d.panes[id] = wp
+	d.mu.Unlock()
+	const label = "Trust and continue"
+	wp.show(loadAgentScreen(t, "popups/codex-trust-folder-80.txt"), false)
+	waitUntil(t, "trust waits", func() bool { return slices.Contains(d.activityOf(id).Buttons, label) })
+	at := d.activityOf(id).UpdatedAt.UnixNano()
+	d.mu.Lock()
+	in := d.inputs[id]
+	d.inputs[id] = make(chan []byte) // no reader: every key is refused
+	d.mu.Unlock()
+	if err := d.pressOffer(id, at, label); err == nil {
+		t.Fatal("a refused key reported success")
+	}
+	d.mu.Lock()
+	d.inputs[id] = in
+	d.mu.Unlock()
+	before := len(lp.got())
+	must(t, d.pressOffer(id, at, label))
+	waitUntil(t, "Enter", func() bool { return lp.got()[before:] == "\r" })
+}
+
+// TestPopupStuckOwn latches only the popup a failed press was for: a
+// second folder's dialog that replaced it stays answerable.
+func TestPopupStuckOwn(t *testing.T) {
+	oldWait := answerWait.set(300 * time.Millisecond)
+	t.Cleanup(func() { answerWait.set(oldWait) })
+	d, lp, wp, id, screen := trustPane(t, "/tmp/project-a")
+	at := d.activityOf(id).UpdatedAt
+	first := make(chan error, 1)
+	go func() { first <- d.pressOffer(id, at.UnixNano(), "Yes, I trust this folder") }()
+	waitUntil(t, "Down", func() bool { return strings.Contains(lp.got(), "B") })
+	wp.show(strings.Replace(screen, "/tmp/project-a", "/tmp/project-b", 1), false)
+	waitUntil(t, "the row moves on", func() bool { return !d.activityOf(id).UpdatedAt.Equal(at) })
+	if err := <-first; err == nil {
+		t.Fatal("the first press went on")
+	}
+	time.Sleep(answerWait.get())
+	before := len(lp.got())
+	must(t, d.pressOffer(id, d.activityOf(id).UpdatedAt.UnixNano(), "No, exit"))
+	waitUntil(t, "Enter", func() bool { return lp.got()[before:] == "\r" })
+}
+
+// TestPopupForegroundChanged forgets a popup when its agent leaves the
+// foreground: the next agent at an idle prompt gets none of the last one's
+// state back.
+func TestPopupForegroundChanged(t *testing.T) {
+	d, lp, id := openLive(t, 100)
+	wp := &wideLivePane{lp}
+	d.mu.Lock()
+	d.panes[id] = wp
+	d.mu.Unlock()
+	wp.show(loadAgentScreen(t, "claude-spinner.txt"), false)
+	waitUntil(t, "working", func() bool { return d.stateOf(id) == model.StateWorking })
+	wp.show(loadAgentScreen(t, "claude-idle.txt"), false)
+	waitUntil(t, "completed", func() bool { return d.stateOf(id) == model.StateCompleted })
+	wp.show(loadAgentScreen(t, "popups/synthetic-claude-auto-mode-default.txt"), false)
+	waitUntil(t, "popup waits", func() bool { return d.stateOf(id) == model.StateAwaitingInput })
+
+	wp.show(idleScreen, false)
+	lp.fgGroup.Store(200) // the shell
+	waitUntil(t, "shell", func() bool { return d.stateOf(id) == "" })
+	wp.show(loadAgentScreen(t, "codex-idle.txt"), false)
+	lp.fgGroup.Store(300)
+	time.Sleep(200 * time.Millisecond)
+	if a := d.activityOf(id); a.State != "" {
+		t.Fatalf("codex got %s %q", a.Provider, a.State)
 	}
 }

@@ -265,6 +265,17 @@ func TestPopupIdent(t *testing.T) {
 	if moved.Cursor != 1 || moved.Ident() != pa.Ident() {
 		t.Fatalf("cursor %d, ident changed %v", moved.Cursor, moved.Ident() != pa.Ident())
 	}
+	// Folder names past a wide gap still tell two dialogs apart.
+	spaced := func(name string) string {
+		return strings.Replace(a, "/home/tester/.cache/popup-probe/codex-scratch-80", "/tmp/project   "+name, 1)
+	}
+	if read(spaced("A")).Ident() == read(spaced("B")).Ident() {
+		t.Fatal("folders past a wide gap share an ident")
+	}
+	// A " > " in a folder name is no inline field.
+	if pp := read(strings.Replace(a, "codex-scratch-80", "repo > backup", 1)); pp.Title != "Folder access" {
+		t.Fatalf("title %q", pp.Title)
+	}
 }
 
 // TestPopupNotInTranscript refuses lists that only look like a popup: a
@@ -287,6 +298,23 @@ func TestPopupNotInTranscript(t *testing.T) {
 	)
 	if pp, ok := ReadPopup(model.ProviderCodex, quoted); ok {
 		t.Errorf("quoted menu read as popup %q", pp.Title)
+	}
+	numbered := gridOf(
+		"• Here is the menu you asked about:",
+		"",
+		"1. Pick a mode",
+		"",
+		"  › 1. First",
+		"    2. Second",
+		"",
+		"  enter pick · ↑/↓ move",
+		"",
+		"› draft I am still typing",
+		"",
+		"  gpt-6.2-sol high · 100% left · ~/repo",
+	)
+	if pp, ok := ReadPopup(model.ProviderCodex, numbered); ok {
+		t.Errorf("quoted menu under a numbered heading read as popup %q", pp.Title)
 	}
 	if pp, ok := ReadPopup(model.ProviderCodex, popupGrid(t, "testdata/popups/codex-overview-rename.txt")); ok {
 		t.Errorf("rename field read as popup %q", pp.Title)

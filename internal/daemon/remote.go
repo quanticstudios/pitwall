@@ -491,11 +491,11 @@ func (d *Daemon) popupShown(pane string, a model.Activity, pp *agent.Popup) bool
 	return true
 }
 
-// lastKey is when pane last got a key, from the user or the daemon.
-func (d *Daemon) lastKey(pane string) time.Time {
+// inputMark is how many keys pane has queued, and when the last went in.
+func (d *Daemon) inputMark(pane string) (uint64, time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.mail.keyAt[pane]
+	return d.live.inputGen[pane], d.live.inputAt[pane]
 }
 
 // pressPopup picks label on the popup a waits on: the one its buttons were
@@ -504,27 +504,32 @@ func (d *Daemon) lastKey(pane string) time.Time {
 // the cursor one row on. Anything else refuses before the next key.
 func (d *Daemon) pressPopup(pane string, p Pane, a model.Activity, label string) (err error) {
 	changed := errors.New("the popup changed; answer it in its tab")
+	others := errors.New("the tab got other keys; answer it in its tab")
+	// why: read before the screen, so a key queued after it, which the screen may not show, refuses ours.
+	gen, last := d.inputMark(pane)
+	if last.After(time.Now().Add(-answerWait.get())) {
+		return others // a key this recent may not be drawn yet
+	}
 	g := p.Snapshot()
 	first, ok := waitingPopup(a, g)
 	if !ok || !d.popupShown(pane, a, first) {
 		return changed
 	}
-	sent, cursor := false, first.Cursor
+	ident, sent, cursor := first.Ident(), false, first.Cursor
 	defer func() {
-		if err != nil && sent {
-			d.mu.Lock()
-			if seen, ok := d.live.popups[pane]; ok {
-				seen.stuck, seen.cursor = true, cursor
-				d.live.popups[pane] = seen
-			}
-			d.mu.Unlock()
+		if err == nil || !sent {
+			return
 		}
+		d.mu.Lock()
+		if seen, ok := d.live.popups[pane]; ok && seen.at.Equal(a.UpdatedAt) && seen.ident == ident {
+			seen.stuck, seen.cursor = true, cursor
+			d.live.popups[pane] = seen
+		}
+		d.mu.Unlock()
 	}()
-	// why: a key sent this recently, by the user or another button, may not be drawn yet.
-	fence := time.Now().Add(-answerWait.get())
 	for range popupSteps {
 		pp, ok := waitingPopup(a, g)
-		if !ok || !slices.Equal(pp.Heading, first.Heading) {
+		if !ok || pp.Ident() != ident {
 			return changed
 		}
 		i := pp.Find(label)
@@ -533,14 +538,14 @@ func (d *Daemon) pressPopup(pane string, p Pane, a model.Activity, label string)
 		}
 		k, moves := pp.Next(i)
 		cursor = pp.Cursor
-		if d.lastKey(pane).After(fence) {
-			return errors.New("the tab got other keys; answer it in its tab")
-		}
 		d.noteUserKey(pane, nil)
-		fence, sent = d.lastKey(pane), true
-		if err := d.handle(context.Background(), proto.Input{Pane: pane, Data: press(key.Name(k), p.Modes())}); err != nil {
+		if err := d.queueInput(pane, press(key.Name(k), p.Modes()), &gen); err != nil {
+			if errors.Is(err, errOtherInput) {
+				return others
+			}
 			return err
 		}
+		sent = true
 		if !moves {
 			return nil
 		}
@@ -760,7 +765,9 @@ var errFormUp = errors.New("a menu is open in the agent's terminal")
 // wraps it when nothing was written to the pane yet so deliver can retry.
 var (
 	errInputFull = errors.New("is not reading its input")
-	errNotPasted = errors.New("not pasted yet")
+	// errOtherInput is a key that queueInput refused: another went in first.
+	errOtherInput = errors.New("got other input first")
+	errNotPasted  = errors.New("not pasted yet")
 )
 
 // clearBox is the key sequence that clears pasted text from an agent's input

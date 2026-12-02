@@ -64,10 +64,12 @@ type detected struct {
 	agent model.Provider
 	since time.Time
 	turns int
-	// popup is set while the screen shows a popup, and before is the
-	// activity it replaced, nil for none.
-	popup  bool
-	before *model.Activity
+	// popup is set while the screen of the agent in foreground group
+	// popupFg shows a popup, and before is the activity it replaced, nil
+	// for none.
+	popup   bool
+	popupFg int
+	before  *model.Activity
 }
 
 // look is one pane's poll, read under d.mu and run outside it.
@@ -167,6 +169,9 @@ func (d *Daemon) lookAt(ctx context.Context, l look) {
 		d.live.det[l.id] = det
 	}
 	det.sid = l.sid
+	if det.popup && det.popupFg != fg {
+		det.popup, det.before = false, nil // its agent left the foreground
+	}
 	d.noteHooks(l.id, det, prov, screen, l.hooked, fresh)
 	var prev model.AgentState
 	if i := d.activityIndex(l.id); i >= 0 {
@@ -190,7 +195,7 @@ func (d *Daemon) lookAt(ctx context.Context, l look) {
 			det.popup = popup
 			switch {
 			case popup:
-				det.before = nil
+				det.popupFg, det.before = fg, nil
 				if i := d.activityIndex(l.id); i >= 0 {
 					a := d.st.Activities[i]
 					det.before = &a

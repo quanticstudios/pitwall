@@ -68,7 +68,7 @@ const popupRule = "screen-popup"
 // popupOwned reports a, a pane's activity, as the popup sw promoted on an
 // idle pane.
 func popupOwned(sw *screenWait, a model.Activity) bool {
-	return sw != nil && sw.promoted && sw.rule == popupRule && a.UpdatedAt.Equal(sw.promotedAt)
+	return sw != nil && sw.promoted && sw.rule == popupRule && (sw.promotedAt.IsZero() || a.UpdatedAt.Equal(sw.promotedAt))
 }
 
 // idleState reports a hooked pane's state between turns.
@@ -285,6 +285,10 @@ func (d *Daemon) checkIdlePopup(ctx context.Context, id string, prov model.Provi
 // detection and records ownership on sw so checkWaiting can clear it when the
 // prompt leaves. Callers hold d.mu.
 func (d *Daemon) promoteScreenWait(ctx context.Context, id string, prov model.Provider, sw *screenWait, target model.AgentState, detail, rule string, trace agent.ScreenTrace) {
+	if rule == popupRule {
+		// why: setActivity times turns as it publishes; a popup between turns must be owned by then.
+		sw.promoted, sw.rule, sw.promotedAt = true, rule, time.Time{}
+	}
 	d.setActivity(ctx, id, prov, target, detail)
 	d.recordExplanation(id, prov, target, rule, trace)
 	if i := d.activityIndex(id); i >= 0 {
@@ -295,6 +299,8 @@ func (d *Daemon) promoteScreenWait(ctx context.Context, id string, prov model.Pr
 		sw.detail = detail
 		sw.stillCells = nil
 		sw.stillCount = 0
+	} else if rule == popupRule {
+		sw.promoted = false
 	}
 }
 

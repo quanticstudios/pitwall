@@ -17,6 +17,7 @@ type Popup struct {
 	Body  string // one line under the heading: its question, or its first line
 	// Heading is every line of text above its options, Title first.
 	Heading []string
+	text    []string // the rows above its options, whole: Heading cuts wide gaps
 	// Options are its answers in screen order, wrapped labels joined.
 	Options []PopupOption
 	Cursor  int // the highlighted option, -1 when none is
@@ -219,11 +220,11 @@ func (r *popupReader) listAt(cy, cx int) *Popup {
 	if !ok {
 		return nil
 	}
-	lines, ok := r.headingFrom(opts[0].first, r.st.rules == "─▔", footer != "")
+	lines, text, ok := r.headingFrom(opts[0].first, r.st.rules == "─▔", footer != "")
 	if !ok || len(lines) == 0 && r.st.rules != "─▔" || r.fieldAbove(opts[0].first) {
 		return nil
 	}
-	pp := newPopup(lines, cursor)
+	pp := newPopup(lines, text, cursor)
 	checks := false
 	for _, o := range opts {
 		po := PopupOption{Label: o.label, Key: keyEnter}
@@ -435,16 +436,19 @@ func (r *popupReader) footerBelow(first, y int) (string, bool) {
 }
 
 // fieldAbove reports a text field over the options on row first, such as
-// Codex's "Rename › Review": a label, then a cursor glyph and its text. The
-// field owns Enter, so the list under it is not what a key would pick.
+// Codex's "Rename › Review": a row that starts with a one-word label, then
+// a cursor glyph and its text. The field owns Enter, so the list under it is
+// not what a key would pick.
 func (r *popupReader) fieldAbove(first int) bool {
 	from, _ := r.dialogTop(first)
 	for y := max(from, 0); y < first; y++ {
-		row := r.rows[y]
-		for x := 2; x+2 < len(row); x++ {
-			if strings.ContainsRune(r.st.cursors, row[x]) && row[x-1] == ' ' && unicode.IsLetter(row[x-2]) && row[x+1] == ' ' && row[x+2] != ' ' {
-				return true
-			}
+		row := []rune(strings.TrimSpace(string(r.rows[y])))
+		x := 0
+		for x < len(row) && unicode.IsLetter(row[x]) {
+			x++
+		}
+		if x > 0 && x+3 < len(row) && row[x] == ' ' && strings.ContainsRune(r.st.cursors, row[x+1]) && row[x+2] == ' ' && row[x+3] != ' ' {
+			return true
 		}
 	}
 	return false
@@ -457,12 +461,18 @@ func (r *popupReader) composer(y int) bool {
 }
 
 // overText reports a dialog cropped out of rows that hold other text left
-// of it: its own rows, from its heading over its first option's row first
-// to row y.
+// of it, past a gap: its own rows, from its heading over its first option's
+// row first to row y.
 func (r *popupReader) overText(first, y int) bool {
 	from, _ := r.dialogTop(first)
 	for k := max(from, 0); k <= y; k++ {
-		if n := len(r.rows[k]) - len(r.view[k]); n > 0 && strings.TrimSpace(string(r.rows[k][:n])) != "" {
+		n := len(r.rows[k]) - len(r.view[k])
+		if n <= 0 || strings.TrimSpace(string(r.rows[k][:n])) == "" {
+			continue
+		}
+		// A gap parts the dialog from the text under it; a list's "1. "
+		// runs into its own heading.
+		if r.rows[k][n-1] == ' ' || strings.HasPrefix(string(r.view[k]), "  ") {
 			return true
 		}
 	}
@@ -488,31 +498,34 @@ func hintRow(s string) bool {
 // heading is the title and body of a popup whose first option is on row
 // first: below the agent's full rule, or for agy the header over it, or
 // the block of text above, up to two blank rows or a transcript line.
-func (r *popupReader) heading(first int, needRule bool) ([]string, bool) {
+func (r *popupReader) heading(first int, needRule bool) (lines, text []string, ok bool) {
 	return r.headingFrom(first, needRule, false)
 }
 
 // headingFrom is heading; screen lets Claude Code's popup with no rule
 // over it count when its text starts at the top of the screen, as its
 // onboarding does.
-func (r *popupReader) headingFrom(first int, needRule, screen bool) ([]string, bool) {
+func (r *popupReader) headingFrom(first int, needRule, screen bool) (lines, text []string, ok bool) {
 	from, top := r.dialogTop(first)
 	if needRule && top < 0 && !(screen && from == 0) {
-		return nil, false // Claude Code draws every list under a rule
+		return nil, nil, false // Claude Code draws every list under a rule
 	}
-	var lines []string
 	for y := from; y < first; y++ {
 		if s := cutColumns(r.row(y)); s != "" && hasWord(s) {
 			lines = append(lines, s)
+		}
+		if s := strings.TrimSpace(r.row(y)); s != "" {
+			text = append(text, s)
 		}
 	}
 	// agy names a tool prompt over its rule: "Command", "Question".
 	if r.st.rules == "─" && top > 0 {
 		if h := cutColumns(r.row(top - 1)); h != "" && !strings.HasPrefix(h, ">") && !r.fullRule(top-1) && hasWord(h) {
 			lines = append([]string{h}, lines...)
+			text = append([]string{h}, text...)
 		}
 	}
-	return lines, true
+	return lines, text, true
 }
 
 // dialogTop is the first row of the popup whose first option is on row
@@ -528,8 +541,8 @@ func (r *popupReader) dialogTop(first int) (from, top int) {
 
 // newPopup is a popup with heading lines: the first is its title, and its
 // body is the question it ends on, else its second line.
-func newPopup(lines []string, cursor int) *Popup {
-	pp := &Popup{Heading: lines, Cursor: cursor}
+func newPopup(lines, text []string, cursor int) *Popup {
+	pp := &Popup{Heading: lines, text: text, Cursor: cursor}
 	if len(lines) == 0 {
 		return pp
 	}
@@ -542,12 +555,12 @@ func newPopup(lines []string, cursor int) *Popup {
 	return pp
 }
 
-// Ident is the popup's text without its cursor: its heading and its
-// options. Two popups with one title, such as Codex's folder access for two
-// folders, differ in it.
+// Ident is the popup's text without its cursor: the whole rows over its
+// options, and its options. Two popups with one title, such as Codex's
+// folder access for two folders, differ in it.
 func (pp *Popup) Ident() string {
 	var b strings.Builder
-	for _, l := range pp.Heading {
+	for _, l := range pp.text {
 		b.WriteString(l + "\n")
 	}
 	for _, o := range pp.Options {
@@ -645,11 +658,11 @@ func (r *popupReader) slider() *Popup {
 		if _, ok := r.footerBelow(y, y+2); !ok {
 			return nil
 		}
-		lines, ok := r.heading(y, r.st.rules == "─▔")
+		lines, text, ok := r.heading(y, r.st.rules == "─▔")
 		if !ok {
 			return nil
 		}
-		pp := newPopup(lines, -1)
+		pp := newPopup(lines, text, -1)
 		pp.Sideways = true
 		best := 1 << 30
 		for i, l := range levels {
@@ -703,11 +716,11 @@ func (r *popupReader) keys() *Popup {
 		} else {
 			return nil
 		}
-		lines, ok := r.heading(y, false)
+		lines, text, ok := r.heading(y, false)
 		if !ok || len(lines) == 0 {
 			return nil
 		}
-		pp := newPopup(lines, -1)
+		pp := newPopup(lines, text, -1)
 		pp.Options = opts
 		return pp
 	}
