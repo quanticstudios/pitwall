@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- The inbox dock over the chat composer has a dismiss button (×) on CI-failed and blocked rows. A dismissed row stays hidden until it leaves the inbox, so the same tab failing again shows again.
 - Plan comments in the desktop chat: click a block of a plan waiting for approval to comment on it, as in the review view, then Send N comments sends them as one change request in plan order. It never approves. Comments stay with the plan until sent, and a line says when the plan went without them.
 - A Claude Code plan prompt in a narrow pane, where "Would you like to proceed?" wraps onto two lines, now reads as a plan, so Refine and plan comments reach it instead of failing with "the pane shows no prompt to deny". Screen patterns version 2.
 - Messages queued behind a running turn now say what they wait on. The line over the queue reads "After this turn (running 3m): 2 subagents, npm test" on the desktop, in Ledger and Column, and on the phone. It counts the turn's running subagents and background shell commands, and names a single command. With none, it shows only the elapsed time. The reasons a queue waits after the turn ended are unchanged.

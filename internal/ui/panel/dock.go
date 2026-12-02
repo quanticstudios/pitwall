@@ -7,6 +7,8 @@ package panel
 
 import (
 	"image"
+	"image/color"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +34,10 @@ type Dock struct {
 	acts []DockAction
 	// toggled is set when the header's chevron flipped Open this frame.
 	toggled bool
+	// hidden are the CI and blocked rows the user dismissed, by
+	// dismissKey. A key drops once its row leaves the inbox, so the same
+	// tab failing again shows again.
+	hidden map[string]bool
 }
 
 // DockAction is a click on an inbox item's button: Answer is "allow" or
@@ -118,7 +124,7 @@ func dockLine(it model.InboxItem) string {
 // Layout draws the dock in the column at x, w wide, for the chat of tab
 // here, and returns its height. It runs its clicks first.
 func (d *Dock) Layout(gtx layout.Context, th *theme.Theme, in model.Inbox, here string, x, w int) layout.Dimensions {
-	items := DockItems(in, here)
+	items := d.visible(gtx, DockItems(in, here))
 	if len(items) == 0 || w <= 0 {
 		return layout.Dimensions{}
 	}
@@ -251,10 +257,53 @@ func (d *Dock) row(gtx layout.Context, th *theme.Theme, it model.InboxItem, line
 			})
 		}})
 	}
+	if !it.Kind.ForYou() {
+		parts = append(parts, part{gap: gtx.Dp(theme.Space2XS), w: func(gtx layout.Context) layout.Dimensions {
+			return at(gtx, image.Pt(0, (h-gtx.Dp(24))/2), func(gtx layout.Context) layout.Dimensions {
+				return kit.IconButton(gtx, th, d.btn(dismissKey(it)), kit.Ghost, kit.Small, func(gtx layout.Context, c color.NRGBA, s int) {
+					sidebar.Icon(gtx, "x", s, c)
+				})
+			})
+		}})
+	}
 	g := gtx
 	g.Constraints = layout.Constraints{Max: image.Pt(w-2*px, h)}
 	at(gtx, image.Pt(px, 0), func(gtx layout.Context) layout.Dimensions { return row(g, parts...) })
 	return layout.Dimensions{Size: image.Pt(w, h)}
+}
+
+// visible are items but the dismissed ones. It takes this frame's dismiss
+// clicks and forgets keys whose rows left the inbox.
+func (d *Dock) visible(gtx layout.Context, items []model.InboxItem) []model.InboxItem {
+	live := map[string]bool{}
+	for _, it := range items {
+		if it.Kind.ForYou() {
+			continue
+		}
+		k := dismissKey(it)
+		live[k] = true
+		for d.btn(k).Clicked(gtx) {
+			if d.hidden == nil {
+				d.hidden = map[string]bool{}
+			}
+			d.hidden[k] = true
+		}
+	}
+	for k := range d.hidden {
+		if !live[k] {
+			delete(d.hidden, k)
+		}
+	}
+	if len(d.hidden) == 0 {
+		return items
+	}
+	return slices.DeleteFunc(slices.Clone(items), func(it model.InboxItem) bool { return d.hidden[dismissKey(it)] })
+}
+
+// dismissKey names a CI or blocked row for its dismiss button; new text,
+// such as other checks failing, makes it a new row.
+func dismissKey(it model.InboxItem) string {
+	return dockKey(it, "\x00dismiss") + "\x00" + it.Text
 }
 
 // dockKey names an item's button across frames.
