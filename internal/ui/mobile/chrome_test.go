@@ -3,8 +3,10 @@ package mobile
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/session"
 )
 
 // The pill says Needs you while the tab waits on the user, else its label.
@@ -77,5 +79,24 @@ func TestStatusLine(t *testing.T) {
 	}
 	if composerHint("", true, true) != "Enter adds a line · / for commands" || composerHint("bad pick", true, true) != "bad pick" {
 		t.Error("composerHint")
+	}
+}
+
+// Over the queue's rows, the phone names the turn they wait behind; a
+// hold's reason replaces it.
+func TestAfterLine(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 3, 0, 0, time.UTC)
+	env := chatEnv{Open: true, Now: now, Tab: remote.Tab{Queue: []remote.QueueRow{{ID: "a"}},
+		QueueTurn: &session.QueueTurn{StartedAt: session.Stamp(now.Add(-3 * time.Minute)), Subagents: 2}}}
+	if s := afterLine(env); s != "After this turn (running 3m): 2 subagents" {
+		t.Errorf("after: %q", s)
+	}
+	env.Tab.QueueHold = "Paused"
+	if s := afterLine(env); s != "" {
+		t.Errorf("held: %q", s)
+	}
+	env.Tab.QueueHold, env.Tab.Queue = "", nil
+	if s := afterLine(env); s != "" {
+		t.Errorf("no rows: %q", s)
 	}
 }

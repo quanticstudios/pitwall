@@ -321,8 +321,13 @@ func (c *Composer) head(gtx layout.Context, th *theme.Theme, env Env) layout.Dim
 	}
 	folds := len(qs) > queueFold
 	s := QueueStatus(env.Snap, qs, env.Separate)
-	if env.Snap.QueueReason == "" && !env.Snap.QueuePaused && s != "" {
-		s = queueHint(env, s)
+	if t := env.Snap.QueueTurn; env.Snap.QueueReason == "" && !env.Snap.QueuePaused && (s != "" || t != nil) {
+		s = queueHint(env, s, gtx.Now)
+		if t != nil {
+			if at, err := time.Parse(time.RFC3339, t.StartedAt); err == nil {
+				gtx.Execute(op.InvalidateCmd{At: at.Add(gtx.Now.Sub(at).Truncate(time.Minute) + time.Minute)}) // the elapsed minutes move on
+			}
+		}
 	}
 	if s != "" || env.Snap.QueuePaused {
 		put(func(gtx layout.Context) layout.Dimensions { return c.queueStatus(gtx, th, env, s) })

@@ -388,6 +388,12 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 							return statusRow(gtx, th, status, working, env.Online)
 						}),
 						layout.Rigid(func(gtx C) D {
+							if after := afterLine(env); after != "" {
+								return statusRow(gtx, th, after, false, env.Online)
+							}
+							return D{}
+						}),
+						layout.Rigid(func(gtx C) D {
 							if !rows {
 								return D{}
 							}

@@ -246,6 +246,13 @@ func TestLedgerShots(t *testing.T) {
 	agyApproval.PendingApprovals = []session.Approval{approval}
 	agyApproval.QueuedInputs = queued
 
+	// A message queued behind a running turn, without and with the turn
+	// the daemon names (Snapshot.QueueTurn).
+	claudeQueued := ledgerBaseSnap(model.ProviderClaude, session.StateRunning, true)
+	claudeQueued.QueuedInputs = queued
+	claudeQueuedTurn := claudeQueued
+	claudeQueuedTurn.QueueTurn = &session.QueueTurn{StartedAt: time.Date(2026, 11, 21, 14, 1, 0, 0, time.UTC).Format(time.RFC3339Nano), Subagents: 2, Commands: []string{"npm test"}}
+
 	cases := []struct {
 		name string
 		size image.Point
@@ -259,6 +266,8 @@ func TestLedgerShots(t *testing.T) {
 		{"codex-tab-question", image.Pt(1360, 1050), model.ProviderCodex, false, codexQuestion},
 		{"agy-tab-finished", image.Pt(1360, 1050), model.ProviderAntigravity, false, agyFinished},
 		{"agy-pane-approval", image.Pt(1360, 1050), model.ProviderAntigravity, true, agyApproval},
+		{"claude-tab-queued-running", image.Pt(1440, 900), model.ProviderClaude, false, claudeQueued},
+		{"claude-tab-queued-turn", image.Pt(1440, 900), model.ProviderClaude, false, claudeQueuedTurn},
 		{"narrow-900", image.Pt(900, 1000), model.ProviderClaude, false, claudeApproval},
 		{"wide-3440", image.Pt(3440, 1400), model.ProviderClaude, false, claudeApproval},
 	}

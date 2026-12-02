@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Messages queued behind a running turn now say what they wait on. The line over the queue reads "After this turn (running 3m): 2 subagents, npm test" on the desktop, in Ledger and Column, and on the phone. It counts the turn's running subagents and background shell commands, and names a single command. With none, it shows only the elapsed time. The reasons a queue waits after the turn ended are unchanged.
+
 ## v0.3.25
 
 - Phone bottom navigation bar: replaced the top Tabs and Agents segmented bar on the list screen with a bottom navigation bar (icon over label, foreground color with primary indicator when selected, muted when inactive, needs-you count badge on Agents, 60dp touch targets, top hairline and sidebar fill), shown only on the list screen and hidden while the soft keyboard is open so list and feed content scroll strictly above it.

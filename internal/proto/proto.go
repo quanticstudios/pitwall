@@ -48,6 +48,10 @@ import (
 // TestWireFingerprint checks a layout change against testdata/wire.txt and
 // fails until the right number is bumped.
 //
+// Level 113 added the JSON fields Snapshot.QueueTurn and remote.Tab's
+// queueTurn: the running turn a queue waits behind, its start and the
+// subagents and background commands it runs. An older daemon sends none,
+// and the strip keeps its old line.
 // Level 112 added Activity.Notice so the sidebar can distinguish terminal
 // notifications from prompts that need an answer.
 // Level 111 added State.WorkerHistory: per-worker lane state transitions kept
@@ -291,7 +295,7 @@ import (
 const Version = 18
 
 // Level is the count of additive changes within Version; see Version.
-const Level = 112
+const Level = 113
 
 // MachineLoadDetailLevel is the level that added MachineLoad.Seq and
 // MachineLoad.Detail for the machine load hover card.

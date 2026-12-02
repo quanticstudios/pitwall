@@ -1825,6 +1825,15 @@ func (c *chat) wait() (why string, paused bool, until time.Time) {
 	return waitFailed, true, time.Time{}
 }
 
+// afterTurn is Snapshot.QueueTurn for a queue of n rows that wait for
+// nothing but s's running turn: not paused and no reason (wait); nil else.
+func afterTurn(s *session.Snapshot, n int, paused bool, why string) *session.QueueTurn {
+	if n == 0 || paused || why != "" || !s.Busy() {
+		return nil
+	}
+	return session.QueueTurnOf(s)
+}
+
 // unsent shows the queued messages a restart found marked Sending as
 // maybe sent, to wait for Retry, or drops them when the transcript has
 // their prompt. Owned by the loop.
@@ -1861,7 +1870,7 @@ func recentPrompt(text string) string {
 
 // syncQueue publishes the durable config's queue in aide's snapshot shape.
 func (c *chat) syncQueue() {
-	if len(c.cfg.Queue) == 0 && len(c.snap.QueuedInputs) == 0 && !c.cfg.Held && !c.snap.QueuePaused && c.snap.QueueReason == "" {
+	if len(c.cfg.Queue) == 0 && len(c.snap.QueuedInputs) == 0 && !c.cfg.Held && !c.snap.QueuePaused && c.snap.QueueReason == "" && c.snap.QueueTurn == nil {
 		return
 	}
 	inputs := make([]session.QueuedInput, 0, len(c.cfg.Queue))
@@ -1873,12 +1882,13 @@ func (c *chat) syncQueue() {
 		why, paused = "", false
 	}
 	paused = paused || c.cfg.Held
+	turn := afterTurn(&c.snap, len(inputs), paused, why)
 	if slices.EqualFunc(inputs, c.snap.QueuedInputs, func(a, b session.QueuedInput) bool {
 		return a.ID == b.ID && a.Text == b.Text && a.CreatedAt == b.CreatedAt && a.Error == b.Error && a.Alone == b.Alone
-	}) && c.snap.QueuePaused == paused && c.snap.QueueReason == why {
+	}) && c.snap.QueuePaused == paused && c.snap.QueueReason == why && turn.Equal(c.snap.QueueTurn) {
 		return
 	}
-	set, _ := json.Marshal(map[string]any{"queuedInputs": inputs, "queuePaused": paused, "queueReason": why})
+	set, _ := json.Marshal(map[string]any{"queuedInputs": inputs, "queuePaused": paused, "queueReason": why, "queueTurn": turn})
 	c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
 }
 

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gioui.org/io/key"
 
@@ -186,7 +187,7 @@ func TestJoinSteerSwapped(t *testing.T) {
 func TestJoinSteerWords(t *testing.T) {
 	snap := queueSnap()
 	e := Env{Snap: &snap, Steers: true, Join: true}
-	if s := queueHint(e, ""); s != "Queued: goes when the turn ends · Ctrl+Enter steers it in now" {
+	if s := queueHint(e, "", time.Time{}); s != "Queued: goes when the turn ends · Ctrl+Enter steers it in now" {
 		t.Fatalf("hint %q", s)
 	}
 	if s := sendTip(e, ButtonQueue); s != "Queue: sends when the turn ends (Enter). Steer it in now, with the queue: Ctrl+Enter" {
@@ -200,11 +201,11 @@ func TestJoinSteerWords(t *testing.T) {
 		t.Fatalf("a command's queue tip %q", s)
 	}
 	e.Steers = false
-	if s := queueHint(e, ""); !strings.Contains(s, "takes nothing mid-turn") {
+	if s := queueHint(e, "", time.Time{}); !strings.Contains(s, "takes nothing mid-turn") {
 		t.Fatalf("hint %q", s)
 	}
 	snap.SessionState = session.StateReady
-	if s := queueHint(e, ""); s != "" {
+	if s := queueHint(e, "", time.Time{}); s != "" {
 		t.Fatalf("idle hint %q", s)
 	}
 	if p := placeholder(Env{Snap: &snap}); p != "Reply to Claude" {
@@ -216,11 +217,27 @@ func TestJoinSteerWords(t *testing.T) {
 func TestJoinSteerHintJoined(t *testing.T) {
 	snap := queueSnap()
 	e := Env{Snap: &snap, Steers: true, Join: true}
-	if s := queueHint(e, "The next 2 go as one message"); s != "The next 2 go as one message when the turn ends · Ctrl+Enter steers them in now" {
+	if s := queueHint(e, "The next 2 go as one message", time.Time{}); s != "The next 2 go as one message when the turn ends · Ctrl+Enter steers them in now" {
 		t.Fatalf("hint %q", s)
 	}
 	snap.SessionState = session.StateReady
-	if s := queueHint(e, "The next 2 go as one message"); s != "The next 2 go as one message" {
+	if s := queueHint(e, "The next 2 go as one message", time.Time{}); s != "The next 2 go as one message" {
 		t.Fatalf("idle hint %q", s)
+	}
+}
+
+// While the daemon names the running turn, the hint leads with it, then
+// the joined line, then the steer key.
+func TestQueueHintTurn(t *testing.T) {
+	snap := queueSnap()
+	start := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	snap.QueueTurn = &session.QueueTurn{StartedAt: session.Stamp(start), Subagents: 2, Commands: []string{"npm test"}}
+	e := Env{Snap: &snap, Steers: true, Join: true}
+	now := start.Add(3 * time.Minute)
+	if s := queueHint(e, "", now); s != "After this turn (running 3m): 2 subagents, npm test · Ctrl+Enter steers it in now" {
+		t.Fatalf("hint %q", s)
+	}
+	if s := queueHint(e, "The next 2 go as one message", now); s != "After this turn (running 3m): 2 subagents, npm test · The next 2 go as one message · Ctrl+Enter steers them in now" {
+		t.Fatalf("joined hint %q", s)
 	}
 }

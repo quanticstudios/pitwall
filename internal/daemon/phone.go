@@ -56,6 +56,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 	tabs := remote.Tabs(d.st, queued)
 	chats := make([]*chat, len(tabs))
 	panes := make([]Pane, len(tabs))
+	pcs := make([]*paneChat, len(tabs))
 	asked := make([]string, len(tabs))
 	var wchecks []workerCheck
 	for i, t := range tabs {
@@ -86,9 +87,17 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 		wchecks = append(wchecks, chks...)
 		if rows, held, reason := d.chatQueued(t.Pane); !t.Chat && len(rows) > 0 {
 			tabs[i].Queue, tabs[i].QueueHold = phoneRows(rows), queueHeld(held, reason)
+			pcs[i] = d.paneChats[t.Pane]
 		}
 	}
 	d.mu.Unlock()
+	for i, pc := range pcs {
+		if pc != nil { // why: pc.mu is never taken under d.mu
+			pc.mu.Lock()
+			tabs[i].QueueTurn = pc.snap.QueueTurn
+			pc.mu.Unlock()
+		}
+	}
 	finishPhoneWorkers(tabs, wchecks)
 	for i, p := range panes {
 		if p != nil {
@@ -156,6 +165,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 			c.run(func() {
 				tabs[i].Requests = remote.Requests(c.snap, logs.Redact)
 				tabs[i].Queue, tabs[i].QueueHold = phoneRows(c.snap.QueuedInputs), queueHeld(c.snap.QueuePaused, c.snap.QueueReason)
+				tabs[i].QueueTurn = c.snap.QueueTurn
 			})
 		}
 	}

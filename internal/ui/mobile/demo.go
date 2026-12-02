@@ -24,6 +24,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -33,7 +34,7 @@ var DemoStates = []string{
 	"following", "scrolled", "ready", "queued", "six-lines", "sending", "not-sent",
 	"model-menu", "effort-menu", "model-pending", "long-name", "codex", "approval", "offline", "host", "screen",
 	"agy", "agy-model-menu", "agy-mode-menu", "away", "away-short",
-	"idle", "needs-you", "queued-two", "tab-menu", "reports",
+	"idle", "needs-you", "queued-two", "queued-turn", "tab-menu", "reports",
 	"long-turn", "edits", "failed", "work-open",
 	"crew", "crew-working", "crew-idle", "crew-menu", "crew-sheet",
 }
@@ -237,9 +238,12 @@ func demoChat(state string) (*chatView, chatEnv, bool) {
 		env.CanClose, c.menu.open = true, true
 	case "needs-you":
 		env.Tab.State, env.Tab.Label, env.Tab.Detail = "awaiting-input", "Input", ""
-	case "queued-two":
+	case "queued-two", "queued-turn":
 		env.Tab.Queued = 2
 		env.Tab.Queue = []remote.QueueRow{{ID: "q1", Text: "Run the cart benchmarks before you commit"}, {ID: "q2", Text: "Then open a PR against main and paste the numbers in its body"}}
+		if state == "queued-turn" {
+			env.Tab.QueueTurn = &session.QueueTurn{StartedAt: session.Stamp(env.Now.Add(-3 * time.Minute)), Subagents: 2, Commands: []string{"npm test"}}
+		}
 	case "approval":
 		env.Tab.State, env.Tab.Label, env.Tab.Detail, env.Tab.Answer = "pending-approval", "Approval", demoRun, true
 		c.data.Entries = c.data.Entries[:6]

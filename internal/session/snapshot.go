@@ -47,7 +47,10 @@ type Snapshot struct {
 	// QueueReason says why the queue waits although the turn ended, as
 	// "Waiting for your answer"; "" while it waits only for the turn.
 	// With QueuePaused it waits for Send (ChatQueue Action "resume").
-	QueueReason  string        `json:"queueReason,omitempty"`
+	QueueReason string `json:"queueReason,omitempty"`
+	// QueueTurn is the running turn a queue waits behind, while
+	// QueueReason is "" and nothing holds it; pitwall's.
+	QueueTurn    *QueueTurn    `json:"queueTurn,omitempty"`
 	UsageLimit   *UsageLimit   `json:"usageLimit,omitempty"`
 	Usage        *Usage        `json:"usage,omitempty"`
 	UsageReports []UsageReport `json:"usageReports,omitempty"`
