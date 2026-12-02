@@ -483,8 +483,10 @@ Working in blue, and so on. A tap on it opens the tab's menu.
 
 The message box shows the agent's status line on top while it works, such
 as "Thinking… 11s · ↓ 789 tokens". Messages waiting in the tab's queue
-list under it, oldest first, each with Move up and Remove. When the queue
-waits on you, the top line says why. The model, effort and mode under the
+list under it, oldest first, each with Move up and Remove. While they
+wait for the running turn, a line with a clock over them names it, as
+"After this turn (running 3m): 2 subagents, npm test", the same line the
+desktop shows. When the queue waits on you, the top line says why. The model, effort and mode under the
 field are quiet text; a tap opens each one's menu. One hint line sits
 under the box.
 

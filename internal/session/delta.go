@@ -493,6 +493,9 @@ func setSnapshotField(n *Snapshot, k string, val json.RawMessage, cloneExtra fun
 	case "queueReason":
 		n.QueueReason = ""
 		return json.Unmarshal(val, &n.QueueReason)
+	case "queueTurn":
+		n.QueueTurn = nil
+		return json.Unmarshal(val, &n.QueueTurn)
 	case "usageLimit":
 		n.UsageLimit = nil
 		return json.Unmarshal(val, &n.UsageLimit)
@@ -580,6 +583,8 @@ func unsetSnapshotField(n *Snapshot, k string, cloneExtra func()) {
 		n.QueuePaused = false
 	case "queueReason":
 		n.QueueReason = ""
+	case "queueTurn":
+		n.QueueTurn = nil
 	case "usageLimit":
 		n.UsageLimit = nil
 	case "usage":

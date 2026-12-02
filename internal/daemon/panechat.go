@@ -492,10 +492,11 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 	}
 	pc.settings(l)
 	pc.commands(l, time.Now())
+	turn := afterTurn(&pc.snap, len(l.queued), l.held, l.reason)
 	if !slices.EqualFunc(l.queued, pc.snap.QueuedInputs, func(a, b session.QueuedInput) bool {
 		return a.ID == b.ID && a.Text == b.Text && a.Error == b.Error && a.Alone == b.Alone
-	}) || l.held != pc.snap.QueuePaused || l.reason != pc.snap.QueueReason {
-		set, _ := json.Marshal(map[string]any{"queuedInputs": append([]session.QueuedInput{}, l.queued...), "queuePaused": l.held, "queueReason": l.reason})
+	}) || l.held != pc.snap.QueuePaused || l.reason != pc.snap.QueueReason || !turn.Equal(pc.snap.QueueTurn) {
+		set, _ := json.Marshal(map[string]any{"queuedInputs": append([]session.QueuedInput{}, l.queued...), "queuePaused": l.held, "queueReason": l.reason, "queueTurn": turn})
 		pc.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
 	}
 	pc.live(l)

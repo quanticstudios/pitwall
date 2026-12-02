@@ -165,6 +165,17 @@ func (c *chatView) statusLine(env chatEnv) (text string, working bool) {
 	return "", false
 }
 
+// afterLine is the line over the queue's rows while they wait only for
+// the running turn: what the daemon says the turn runs, its elapsed time
+// counted here (session.QueueTurn.Line); "" for none.
+func afterLine(env chatEnv) string {
+	t := env.Tab
+	if !env.Open || t.QueueTurn == nil || t.QueueHold != "" || len(t.Queue) == 0 {
+		return ""
+	}
+	return t.QueueTurn.Line(env.now())
+}
+
 // statusRow draws statusLine's text with a spinner, or a clock while the
 // queue waits, over a line. While offline, the spinner pauses.
 func statusRow(gtx C, th *theme.Theme, text string, working, online bool) D {

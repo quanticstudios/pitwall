@@ -74,7 +74,11 @@ turns still go to the same conversation, and the chat picks them up.
   When the turn ends, everything queued goes as one prompt, a blank line
   between messages. A slash command, a `!` command, and a message you marked
   **Send separately** each go in a turn of their own, in their place. A line
-  above the queue says when the next messages go as one.
+  above the queue says when the next messages go as one. While the turn
+  runs, that line names it: "After this turn (running 3m)", and the turn's
+  running subagents and background commands when the agent reports them,
+  as "After this turn (running 3m): 2 subagents, npm test". One command
+  shows by name, more as a count. The phone shows the same line.
 - **Ctrl+Enter** (Cmd+Enter on macOS) steers instead: the message goes into
   the running turn now, as typing it in the agent's terminal does, with
   every queued message ahead of it, in order, as one message, and the queue

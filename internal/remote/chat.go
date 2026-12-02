@@ -52,9 +52,12 @@ type Tab struct {
 	// Queue is what the tab's chat queued, in order, and QueueHold why it
 	// waits for the user although the turn ended ("" while it waits for
 	// the turn); POST /api/queue sends a row now, moves it or removes it.
-	Queue        []QueueRow `json:"queue,omitempty"`
-	QueueHold    string     `json:"queueHold,omitempty"`
-	AllowBlocked string     `json:"allowBlocked,omitempty"`
+	Queue     []QueueRow `json:"queue,omitempty"`
+	QueueHold string     `json:"queueHold,omitempty"`
+	// QueueTurn is the running turn the queue waits behind, while
+	// QueueHold is ""; its Line is the phone's queue line.
+	QueueTurn    *session.QueueTurn `json:"queueTurn,omitempty"`
+	AllowBlocked string             `json:"allowBlocked,omitempty"`
 	// Spinner is the agent's spinner row while its turn runs, verb and
 	// detail, such as "Nesting… 9s · ↓ 232 tokens"; "" for none or from a
 	// daemon too old to send it.

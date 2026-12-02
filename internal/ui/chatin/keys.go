@@ -386,13 +386,21 @@ func placeholder(env Env) string {
 // queueHint is the strip's line under a running turn when no reason
 // holds the queue: when its messages go, and the key that steers them
 // in. joined is QueueStatus's line on how many go as one, "" for none.
-func queueHint(env Env, joined string) string {
+// While the daemon names the running turn (Snapshot.QueueTurn), the line
+// leads with it, its elapsed time counted to now.
+func queueHint(env Env, joined string, now time.Time) string {
 	if !env.Snap.Busy() {
 		return joined
 	}
 	line, it := "Queued: goes when the turn ends", "it"
 	if joined != "" {
 		line, it = joined+" when the turn ends", "them"
+	}
+	if t := env.Snap.QueueTurn; t != nil {
+		line = t.Line(now)
+		if joined != "" {
+			line += " · " + joined
+		}
 	}
 	switch {
 	case !env.Steers:

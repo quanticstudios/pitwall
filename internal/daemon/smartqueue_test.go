@@ -526,3 +526,40 @@ func TestPaneSendNowOne(t *testing.T) {
 		t.Fatalf("left %+v held %v", rows, held)
 	}
 }
+
+// A queue behind a running turn names the turn in the snapshot: its start
+// and what it runs; a reason or a hold takes its place.
+func TestChatQueueTurn(t *testing.T) {
+	t1 := "t1"
+	start := "2026-12-02T10:00:00.000Z"
+	snap := session.Snapshot{SessionState: session.StateRunning,
+		Turns: []session.TurnSummary{{ID: "t0", State: session.TurnCompleted}, {ID: t1, State: session.TurnRunning, StartedAt: start}},
+		Content: []session.Item{
+			{ID: "a", TurnID: &t1, Tool: &session.ToolCall{ToolName: "Task", Status: "running"}},
+			{ID: "b", TurnID: &t1, Tool: &session.ToolCall{ToolName: "Agent", Status: "completed"}},
+			{ID: "c", TurnID: &t1, Tool: &session.ToolCall{ToolName: "Bash", Status: "completed", Command: "npm test", Background: "running"}},
+			{ID: "d", TurnID: &t1, Tool: &session.ToolCall{ToolName: "Bash", Status: "running", Command: "ls"}},
+		}}
+	ch := &chat{snap: snap, cfg: session.Config{Queue: []session.QueuedMessage{{ID: "q", Text: "after"}}}}
+	ch.syncQueue()
+	want := &session.QueueTurn{StartedAt: start, Subagents: 1, Commands: []string{"npm test"}}
+	if !want.Equal(ch.snap.QueueTurn) || ch.snap.QueueReason != "" {
+		t.Fatalf("running: %+v reason %q", ch.snap.QueueTurn, ch.snap.QueueReason)
+	}
+	ch.snap.PendingUserInputs = []session.InputRequest{{}}
+	ch.syncQueue()
+	if ch.snap.QueueTurn != nil || ch.snap.QueueReason != waitAnswer {
+		t.Fatalf("question: %+v reason %q", ch.snap.QueueTurn, ch.snap.QueueReason)
+	}
+	ch.snap.PendingUserInputs = nil
+	ch.cfg.Held = true
+	ch.syncQueue()
+	if ch.snap.QueueTurn != nil || !ch.snap.QueuePaused {
+		t.Fatalf("held: %+v", ch.snap.QueueTurn)
+	}
+	ch.cfg.Held, ch.cfg.Queue = false, nil
+	ch.syncQueue()
+	if ch.snap.QueueTurn != nil {
+		t.Fatalf("empty queue: %+v", ch.snap.QueueTurn)
+	}
+}
