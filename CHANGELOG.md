@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- An Antigravity `/compact` shows "Compacting conversation… 5s" in the desktop chat, as its TUI does, instead of a thought row reading "Thinking 2562047h 47m". A thinking row whose start time is unknown no longer counts from year 1.
 - Table cells in the desktop chat select as text: drag over part of a cell, or across cells, as in a paragraph. Before, a table selected only as a whole. Cells in one row still copy a tab apart, so a pasted row fills a sheet's columns, and a path in a cell opens on click as it does in a paragraph.
 - Codex 0.173 panes fill their desktop chat again. Codex 0.173 starts a daemon-updater that restarts the shared app-server as its child, and pitwall took that app-server's hooks for a nested agent's and dropped them, so a pane's SessionID stayed empty.
 - The inbox dock over the chat composer has a dismiss button (×) on CI-failed and blocked rows. A dismissed row stays hidden until it leaves the inbox, so the same tab failing again shows again.
