@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Agent popups get buttons on the desktop and the phone: folder trust for Claude Code, Codex and agy, Claude Code's auto mode questions, Codex's update, hook review and full access prompts, onboarding notes, exit and rewind confirms, pickers and sliders. pitwall reads the popup off the screen, so it works with no hook too, and a button reads the screen again before every key it sends. A Claude Code plan's "Yes, and use auto mode" gets its own button beside Approve plan. A popup with no safe button shows Open tab.
+- Codex 0.173 panes fill their desktop chat again. Codex 0.173 starts a daemon-updater that restarts the shared app-server as its child, and pitwall took that app-server's hooks for a nested agent's and dropped them, so a pane's SessionID stayed empty.
 - The inbox dock over the chat composer has a dismiss button (×) on CI-failed and blocked rows. A dismissed row stays hidden until it leaves the inbox, so the same tab failing again shows again.
 - Plan comments in the desktop chat: click a block of a plan waiting for approval to comment on it, as in the review view, then Send N comments sends them as one change request in plan order. It never approves. Comments stay with the plan until sent, and a line says when the plan went without them.
 - A Claude Code plan prompt in a narrow pane, where "Would you like to proceed?" wraps onto two lines, now reads as a plan, so Refine and plan comments reach it instead of failing with "the pane shows no prompt to deny". Screen patterns version 2.
