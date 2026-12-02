@@ -703,7 +703,7 @@ func (r *popupReader) keys() *Popup {
 	r.view = r.rows
 	for y := len(r.rows) - 1; y >= 0; y-- {
 		s := strings.TrimSpace(string(r.rows[y]))
-		if s == "" || agyStatus(s) {
+		if s == "" || agyStrip(s) {
 			continue
 		}
 		var opts []PopupOption
@@ -727,9 +727,9 @@ func (r *popupReader) keys() *Popup {
 	return nil
 }
 
-// agyStatus reports agy's status strip on its bottom row: its mode, model
+// agyStrip reports agy's status strip on its bottom row: its mode, model
 // and effort at the right edge, "esc to cancel" or a hint at the left.
-func agyStatus(s string) bool {
+func agyStrip(s string) bool {
 	return strings.Contains(s, " · ") && (strings.HasPrefix(s, "auto · ") || strings.HasPrefix(s, "plan · ") ||
 		strings.HasPrefix(s, "default · ") || strings.HasPrefix(s, "accept-edits · ") || strings.Contains(s, "      "))
 }
