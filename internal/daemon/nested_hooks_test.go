@@ -490,6 +490,11 @@ func TestNestedHooksExecPi(t *testing.T) {
 // Codex's sandbox, 330, with a Codex in it, 332. In pane c, a Claude
 // Code TUI, 500, runs a Codex, 510, directly. 610 is an app-server whose TUI
 // exited, so it went to init, and 620 a Codex run from its tool shell.
+// Codex 0.173 starts a daemon-updater and the app-server each in a session
+// of their own, and the updater restarts the app-server as its child: pane
+// d's TUI, 700, started updater 710, whose app-server 720 runs hooks direct
+// (721) and through a shell (723), and a Codex, 731, from a tool shell. 810
+// is an updater whose TUI exited, with app-server 820.
 var codexTree = map[int][2]int{
 	50: {1, 50}, 300: {50, 300}, 301: {300, 301}, 400: {50, 400},
 	310: {300, 310}, 311: {310, 311}, 312: {310, 312}, 313: {312, 312},
@@ -497,12 +502,17 @@ var codexTree = map[int][2]int{
 	330: {310, 330}, 331: {330, 331}, 332: {331, 331}, 333: {332, 333},
 	500: {50, 500}, 510: {500, 510}, 511: {510, 511},
 	610: {1, 610}, 611: {610, 611}, 615: {610, 615}, 620: {615, 615}, 621: {620, 621},
+	700: {50, 700}, 710: {700, 710}, 720: {710, 720}, 721: {720, 721}, 722: {720, 722}, 723: {722, 722},
+	730: {720, 730}, 731: {730, 730}, 732: {731, 732},
+	810: {1, 810}, 820: {810, 820}, 821: {820, 821},
 }
 
 var codexComm = map[int]string{
 	300: "codex", 400: "codex", 310: "codex", 312: "sh", 320: "bash", 321: "codex",
 	330: "codex", 331: "bwrap", 332: "codex", 500: "claude", 510: "codex",
 	610: "codex", 615: "bash", 620: "codex",
+	700: "codex", 710: "codex", 720: "codex", 722: "zsh", 730: "bash", 731: "codex",
+	810: "codex", 820: "codex",
 }
 
 func useCodexTree(t *testing.T) {
@@ -515,12 +525,13 @@ func useCodexTree(t *testing.T) {
 
 func TestCodexServer(t *testing.T) {
 	useCodexTree(t)
-	fgs := map[int]string{300: "a", 400: "b", 500: "c"}
+	fgs := map[int]string{300: "a", 400: "b", 500: "c", 700: "d"}
 	for _, c := range []struct {
 		pid, want int
 	}{
 		{311, serverHook}, {313, serverHook}, {611, serverHook},
-		{322, underServer}, {333, underServer}, {621, underServer},
+		{721, serverHook}, {723, serverHook}, {821, serverHook},
+		{322, underServer}, {333, underServer}, {621, underServer}, {732, underServer},
 		{511, notServer}, {301, notServer}, {9999, notServer},
 	} {
 		if got := codexServer(c.pid, fgs); got != c.want {
@@ -594,13 +605,18 @@ func TestCodexRoute(t *testing.T) {
 	if got := send(611, "sb", w("a"), true); got != "b" {
 		t.Errorf("a hook from the app-server whose TUI exited went to %q", got)
 	}
+	for _, pid := range []int{721, 723, 821} {
+		if got := send(pid, "sb", w("a"), true); got != "b" {
+			t.Errorf("hook %d from a Codex 0.173 updater's app-server went to %q", pid, got)
+		}
+	}
 	d.mu.Lock()
 	d.st.Chats = append(d.st.Chats, model.Chat{ID: "chat", WorkspaceID: "w", Provider: model.ProviderCodex})
 	d.mu.Unlock()
 	if _, server, nested := d.codexRoute(proto.AgentEvent{Pane: "chat", Provider: model.ProviderCodex}, 611); server || nested {
 		t.Error("a chat's own app-server hook was routed")
 	}
-	for _, pid := range []int{322, 621} {
+	for _, pid := range []int{322, 621, 732} {
 		if _, server, nested := d.codexRoute(proto.AgentEvent{Pane: "a", Provider: model.ProviderCodex}, pid); server || !nested {
 			t.Errorf("hook %d of a Codex the app-server runs: server %v, nested %v", pid, server, nested)
 		}

@@ -84,7 +84,11 @@ func codexServer(pid int, fgs map[int]string) int {
 // isServer reports whether process c is a Codex app-server: a `codex` in no
 // pane's foreground group (a pane's own Codex TUI is) that a Codex TUI
 // leading a pane's foreground group started, or, once that TUI exited,
-// that has no Codex and no pane's job above it.
+// that has no Codex and no pane's job above it. Codex 0.173 also starts a
+// daemon-updater in a session of its own, and the updater restarts the
+// app-server as its child, so a chain of such detached `codex` parents
+// counts as the app-server's starter. A Codex its tool shell runs has a
+// shell between, and stays under the server.
 func isServer(c int, fgs map[int]string) bool {
 	if c <= 1 || commOf(c) != "codex" {
 		return false
@@ -92,6 +96,13 @@ func isServer(c int, fgs map[int]string) bool {
 	up, pg := parentOf(c)
 	if pg <= 0 || fgs[pg] != "" {
 		return false
+	}
+	for range 64 {
+		next, upg := parentOf(up)
+		if up <= 1 || commOf(up) != "codex" || upg != up || fgs[upg] != "" {
+			break
+		}
+		up = next
 	}
 	if _, upg := parentOf(up); up > 1 && fgs[upg] != "" {
 		return commOf(up) == "codex"
