@@ -80,6 +80,10 @@ func TestThinkTook(t *testing.T) {
 	if d := thinkTook(s, 3); d != 0 {
 		t.Errorf("malformed: %v", d)
 	}
+	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+	if runningFor("", now) != 0 || runningFor(now.Add(time.Minute).Format(time.RFC3339), now) != 0 || runningFor(now.Add(-12*time.Second).Format(time.RFC3339), now) != 12*time.Second {
+		t.Error("runningFor")
+	}
 	if thoughtFor(0, false) != "Thought for 1s" || thoughtFor(5*time.Second, true) != "Thinking" {
 		t.Error("thoughtFor")
 	}

@@ -159,6 +159,7 @@ func TestSplitStatus(t *testing.T) {
 		{"antigravity-working.txt", model.ProviderAntigravity, "Running command…", ""},
 		{"antigravity-working-generating.txt", model.ProviderAntigravity, "Generating…", ""},
 		{"antigravity-md-streaming.txt", model.ProviderAntigravity, "Thinking…", "12s"},
+		{"antigravity-compacting", model.ProviderAntigravity, "Compacting conversation…", "5s"},
 	} {
 		var g vt.Grid
 		if strings.HasSuffix(tc.name, ".txt") {
@@ -174,6 +175,10 @@ func TestSplitStatus(t *testing.T) {
 		// why: agy's thought shows as its own row; the line says Thinking, never the thought again.
 		if verb == "Thinking…" && (lv.Thinking == "" || strings.HasSuffix(lv.Thinking, "12s")) {
 			t.Errorf("%s: thinking %q", tc.name, lv.Thinking)
+		}
+		// why: agy's own status rows, such as a compaction's, are no thought.
+		if verb != "Thinking…" && lv.Thinking != "" {
+			t.Errorf("%s: thinking %q under %q", tc.name, lv.Thinking, verb)
 		}
 	}
 	for status, want := range map[string][2]string{
