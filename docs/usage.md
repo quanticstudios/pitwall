@@ -255,13 +255,29 @@ presses, so if any of it changed, nothing is pressed and the buttons go within
 a second. A click also counts only if the question stayed the same from
 pressing the button to releasing it.
 
-Any other menu, such as a multi-select or several questions at once, shows
-**Open tab** in place of Reply. Enter on a menu picks the highlighted option,
-so a typed reply could not go in. A question without a menu keeps **Reply**.
+Any other popup an agent draws in its terminal makes the row wait on you,
+with or without hooks: folder trust in Claude Code, Codex and Antigravity,
+Claude Code's auto mode questions, Codex's update, hook review and full access
+prompts, onboarding notes, exit and rewind confirms, pickers and effort
+sliders. The row shows the popup's title and its options as buttons, labels as
+the agent writes them, "(recommended)" included. A button reads the screen
+before every key it sends: it presses the option's digit where digits pick,
+or moves the highlight one row at a time with the arrows, checking that it
+moved, then presses Enter. If the popup changed or the highlight did not move,
+nothing more is pressed and a notice says why. A popup you open yourself in
+the tab, by typing there in the last 3 seconds, stays yours: the row does not
+change. When the popup closes, the row goes back to what it showed before.
+
+A popup pitwall cannot answer with a button, such as a multi-select,
+several questions at once, a text field or a pager, shows **Open tab** in
+place of Reply. Enter on a menu picks the highlighted option, so a typed reply
+could not go in. A question without a menu keeps **Reply**.
 
 A Plan row has **Approve plan** where Claude Code's dialog offers "Yes,
 manually approve edits". It presses that option, never one that also raises
-the permission mode, and a dialog without it gets no button.
+the permission mode. The dialog's other yeses, such as "Yes, and use auto
+mode", get buttons under their own labels, so the button says the mode it
+switches to.
 Claude Code's "Exit plan mode?" dialog for an empty plan keeps the row in
 Plan and holds queued messages until you answer it in the tab.
 
