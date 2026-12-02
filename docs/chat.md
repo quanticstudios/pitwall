@@ -168,6 +168,27 @@ turns still go to the same conversation, and the chat picks them up.
   their number keys and Enter.
 - **Ctrl+Backspace** deletes a word, or a whole chip.
 
+## Comments on a plan
+
+A plan waiting for approval takes comments, as the review view takes them
+on a diff. Click a heading, paragraph, list item, table or code line in the
+plan card to open a comment field under it. **Enter** saves, **Shift+Enter**
+starts a new line and **Esc** cancels. A saved comment shows under its block
+with a marker beside it. Click the comment or its block again to edit it,
+or **Delete** to remove it.
+
+While comments wait, the card shows **Send N comments** next to Approve. It
+sends one change request, the same way Refine does, that quotes each
+commented block with your comment, in plan order. It never approves the
+plan. The comments stay with the plan when you scroll, close the panel or
+switch tabs. They go once sent, and when the plan is approved or replaced a
+line says how many were not sent.
+
+Claude takes the request in a chat tab and in a terminal pane shown as a
+chat. A pane's feedback field is one line, so the request arrives on one
+line there. Antigravity's plan prompt takes no feedback: pitwall refuses
+the send and the comments stay.
+
 ## Suggested next prompt
 
 Turn on **Suggest next prompt** in Settings, or `[chat] suggest_next =

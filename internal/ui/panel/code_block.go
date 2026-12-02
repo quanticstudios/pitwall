@@ -153,6 +153,7 @@ func (d *cdraw) codeBlock(gtx layout.Context, r *reply, key, lang, src string) l
 		extra := sw.Layout(gtx, th, w-2, bh, td.Size.X+2*px, rad-1, content)
 		return layout.Dimensions{Size: image.Pt(w, bh+extra)}
 	})
+	d.code = codeGeom{top: hh + 1 + py, h: td.Size.Y, n: strings.Count(strings.TrimRight(shown, "\n"), "\n") + 1}
 	ht := hh + bar.Size.Y
 	if folds {
 		ht += hh

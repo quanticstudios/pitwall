@@ -37,6 +37,8 @@ type cdraw struct {
 	geom        ledgerGeom                      // Ledger column widths
 	syn         *[syntax.Header + 1]color.NRGBA // code's token colors, for synFor
 	synFor      *theme.Theme
+	pd          *planDraft // the plan whose blocks markdown is drawing, nil otherwise
+	code        codeGeom   // the last code block's lines, for pd
 }
 
 // --- small pieces ---

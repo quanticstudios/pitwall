@@ -538,6 +538,9 @@ func (d *cdraw) markdown(gtx layout.Context, id string, r *reply) layout.Dimensi
 		default:
 			dims = at(g, image.Pt(fx, y), func(gtx layout.Context) layout.Dimensions { return r.doc.Block(gtx, th, i) })
 		}
+		if d.pd != nil {
+			dims.Size.Y += d.planBlock(gtx, r, i, fx, y, w-fx, dims)
+		}
 		y += dims.Size.Y
 		right = max(right, fx+dims.Size.X)
 		next := 0

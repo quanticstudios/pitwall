@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Plan comments in the desktop chat: click a block of a plan waiting for approval to comment on it, as in the review view, then Send N comments sends them as one change request in plan order. It never approves. Comments stay with the plan until sent, and a line says when the plan went without them.
 - Messages queued behind a running turn now say what they wait on. The line over the queue reads "After this turn (running 3m): 2 subagents, npm test" on the desktop, in Ledger and Column, and on the phone. It counts the turn's running subagents and background shell commands, and names a single command. With none, it shows only the elapsed time. The reasons a queue waits after the turn ended are unchanged.
 
 ## v0.3.25
