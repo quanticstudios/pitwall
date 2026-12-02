@@ -1,0 +1,13 @@
+⚠ Settings Error
+
+  /home/tester/.cache/popup-probe/home-seterr/.gemini/antigravity-cli/settings.j
+  └ settings file is malformed: invalid character 'n' looking for beginning of o
+
+Nothing has been written to your file yet.
+
+> Exit and fix manually
+  Continue with defaults this session
+  Overwrite the file with defaults
+
+  enter Confirm · esc Exit
+                                                     auto · Gemini 4 Neon · high

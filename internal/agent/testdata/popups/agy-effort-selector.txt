@@ -1,0 +1,24 @@
+
+────────────────────────────────────────────────────────────
+> [pitwall: message from antigravity in #3.1; reply with: pitwall send
+  @4b7d41b2af4cacf9 "..."]
+  /model
+
+○ Thought for 16.9s (The command input arrived as raw text rather than an i...)
+● Ran (which pitwall; ls -la) (ctrl+o to expand)
+
+> /model
+  ⎿  Exited /model command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Set Effort
+
+  ◂      ●━━━━━━━━━━●━━━━━━━━━━◉──────────○      ▸
+        low      medium      high       xhigh
+    Deeper reasoning for complex problems — slower but stronger  (current)
+
+Keyboard: ←/→ Effort  enter Select  esc Go Back
+
+                                                     auto · Gemini 4 Neon · high

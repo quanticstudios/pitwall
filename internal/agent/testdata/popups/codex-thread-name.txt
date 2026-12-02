@@ -1,0 +1,24 @@
+
+• Permission selection requested: Approve for me
+
+• No previous message to edit.
+
+• Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set.
+
+• Permission selection requested: Read Only
+
+• No previous message to edit.
+
+
+› //review
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+  Rename thread
+  Generating a title suggestion…
+
+› Review
+
+  enter submit · esc back

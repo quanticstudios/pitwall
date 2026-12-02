@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Agent popups get buttons on the desktop and the phone: folder trust for Claude Code, Codex and agy, Claude Code's auto mode questions, Codex's update, hook review and full access prompts, onboarding notes, exit and rewind confirms, pickers and sliders. pitwall reads the popup off the screen, so it works with no hook too, and a button reads the screen again before every key it sends. A Claude Code plan's "Yes, and use auto mode" gets its own button beside Approve plan. A popup with no safe button shows Open tab.
 - An Antigravity `/compact` shows "Compacting conversation… 5s" in the desktop chat, as its TUI does, instead of a thought row reading "Thinking 2562047h 47m". A thinking row whose start time is unknown no longer counts from year 1.
 - Table cells in the desktop chat select as text: drag over part of a cell, or across cells, as in a paragraph. Before, a table selected only as a whole. Cells in one row still copy a tab apart, so a pasted row fills a sheet's columns, and a path in a cell opens on click as it does in a paragraph.
 - Codex 0.173 panes fill their desktop chat again. Codex 0.173 starts a daemon-updater that restarts the shared app-server as its child, and pitwall took that app-server's hooks for a nested agent's and dropped them, so a pane's SessionID stayed empty.

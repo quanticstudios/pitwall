@@ -1,0 +1,24 @@
+
+  Apps
+  Use $ to insert an installed app into your prompt.
+  Installed 8 of 5026 available apps.
+
+  Type to search apps
+
+› ChatGPT Space                          Installed · Press Enter to open the app page to install, manage, or enable/
+                                         disable this app
+  GitHub                                 Installed · Access repositories, issues, and pull requests. Required for some
+                                         features such as Codex
+  Gmail                                  Installed · Find and reference emails from your inbox
+  Pets                                   Installed · Create and manage the user's animated companion pets inside ChatGPT
+                                         Work mode. Use only for ChatGPT Pets, not real-world animal advice, generic pet
+                                         images, or pets in other apps.
+  Plugin Management                      Installed · Manage plugins, settings, permissions, and connections. Prefer
+                                         available built-in tools or connected plugins when they fit the task.
+                                         Proactively search for plugins when an external app, account, or service would
+                                         materially help, even if the user did not request a plugin. Search before
+                                         claiming a service is unavailable or suggesting manual workarounds. Do not
+                                         suggest plugins for native web search, image generation, memory, or sites
+                                         unless a specific external provider or missing capability is needed.
+↓
+  enter select · esc back

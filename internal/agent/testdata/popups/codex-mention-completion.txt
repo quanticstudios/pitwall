@@ -1,0 +1,23 @@
+
+  >_ OpenAI Codex (v0.173.0)
+  Mentions
+  Files, directories, plugins, skills and tasks
+
+   All Results   Filesystem Only   Plugins
+
+  probe
+
+› probe-fixture.txt  ./                                                   File
+
+
+
+
+
+
+
+
+  enter/tab insert · esc close · ↑/↓ select · ←/→ filter
+
+› @probe
+
+  GPT-6.2-Sol default · ~/.cache/popup-probe/codex-scratch

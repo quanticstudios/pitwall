@@ -1,0 +1,24 @@
+
+  ⎿  Cancelled
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings  Status   Config   Usage   Stats
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search settings…                                                       │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+  ❯ Auto-compact                              on
+    Auto-compact window                       auto (400k tokens) ›
+    Idle compaction                           on
+    Continue automatically at usage limit     on
+    Switch models when a message is flagged   Not asked yet ›
+    Show tips                                 on
+    Claude-drafted feedback                   notify
+    Reduce motion                             off
+    Show Clawd carrying files                 off
+    Thinking mode                             on
+    Thinking can't be turned off for Sonnet 5.5
+    Fast mode (Opus 5.5)                      off
+    Prompt suggestions                        on
+    ↓ 41 more
+
+  ↓ to navigate · ↑ to switch tabs · Esc to go back

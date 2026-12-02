@@ -1,0 +1,24 @@
+● Ran (which pitwall; ls -la) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Switch Model
+
+  Search:
+          ────────────────────
+
+> Gemini 4 Neon     (current)
+  Gemini 4 Carbon
+  Gemini 4 Hydrogen
+  Orchestrator
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+
+  Effort  ◂      ●━━━━━━━━━━●━━━━━━━━━━◉──────────○      ▸
+                low      medium      high       xhigh
+            Deeper reasoning for complex problems — slower but stronger
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back
+
+                                                     auto · Gemini 4 Neon · high

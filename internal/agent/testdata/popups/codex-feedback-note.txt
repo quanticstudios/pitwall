@@ -1,0 +1,24 @@
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+• Permission selection requested: Approve for me
+
+• No previous message to edit.
+
+• Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set.
+
+• Permission selection requested: Read Only
+
+• No previous message to edit.
+
+▌ Tell us more (bug)
+▌
+▌ Feedback sent to OpenAI can be used to improve ChatGPT. Learn more.
+▌ You can also save feedback to a ZIP file, which is not sent to OpenAI.
+▌
+▌ (optional) Write a short description to help us further
+
+^s save ZIP · enter send to OpenAI · esc cancel

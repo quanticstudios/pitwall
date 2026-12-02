@@ -1,0 +1,23 @@
+ Fork a previous session
+
+ Filter:  Cwd  All    Sort:  Updated  Created
+
+ Type to search
+
+  › 1m ago      Review
+
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────── 1 / 1 · 100% ─
+ enter fork   esc new   ^c quit   tab focus   ←/→ option
+ ^o comfy   ^t preview   ^e exp   ↑/↓ browse

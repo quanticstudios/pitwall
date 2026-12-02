@@ -1,0 +1,24 @@
+  ⎿  Exited /hooks command
+
+> /config
+  ⎿  Exited /config command
+
+> /agents
+  ⎿  Exited /agents command
+
+> /skills
+  ⎿  Exited /skills command
+
+> /tasks
+  ⎿  Exited /tasks command
+
+> /credits
+  ⎿  Exited /credits command
+
+> /help
+  ⎿  Exited /help command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+press ctrl+c again to exit                           auto · Gemini 4 Neon · high

@@ -1,0 +1,24 @@
+
+❯ /model
+  ⎿  Kept model as Sonnet 5.5
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /resume
+  ⎿  Resume cancelled
+
+❯ /login
+  ⎿  Login interrupted
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Add directory to workspace
+
+  Claude Code will be able to read files in this directory and make edits when
+  auto-accept edits is on.
+
+  Directory path
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ../other-project                                                         │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+  Enter to add · Esc to cancel

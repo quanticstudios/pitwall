@@ -1,0 +1,24 @@
+
+
+❯ /chrome
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Plugins  Discover   Installed   Built-in   Marketplaces   Errors   Stats
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search plugins…                                                        │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+   All 3876 · Anthropic Directory 3793 · claude-plugins-official 314  (ctrl+s
+   to filter by marketplace)
+
+  ❯ [ ] frontend-design                              Anthropic Directory
+        Frontend design skill for UI/UX implementation
+    [ ] Superpowers                                  Anthropic Directory
+        Core skills library for Claude Code: TDD, debugging, collaboration …
+    [ ] code-review                                  Anthropic Directory
+        Automated code review for pull requests using multiple specialized …
+    [ ] context7                                     Anthropic Directory
+        Upstash Context7 MCP server for up-to-date documentation lookup. Co…
+
+    ↓ 3872 more
+
+  Space to toggle · / to search · Enter to select · Esc to close

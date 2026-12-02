@@ -1,0 +1,24 @@
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+• Permission selection requested: Approve for me
+
+• No previous message to edit.
+
+• Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set.
+
+
+  Select Reasoning Level for GPT-6.2-Sol
+
+
+› 1. Low (default)    Fast responses with lighter reasoning
+  2. Medium           Balances speed and reasoning depth for everyday tasks
+  3. High             Greater reasoning depth for complex problems
+  4. Extra high       Extra high reasoning depth for complex problems
+  5. More reasoning…  Max and Ultra consume usage limits faster
+
+  enter default · s session · esc back

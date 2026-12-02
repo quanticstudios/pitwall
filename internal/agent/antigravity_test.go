@@ -393,15 +393,22 @@ func TestAgyPromptDetectionAndDetail(t *testing.T) {
 			wantState:  model.StateWorking,
 			wantScreen: ScreenBusy,
 		},
+		// A picker reads as a popup: its rows are its buttons.
 		{
 			file:       "antigravity-model-menu.txt",
-			wantState:  "",
+			wantState:  model.StateAwaitingInput,
 			wantScreen: ScreenForm,
+			wantDetail: "Switch Model",
+			wantOffers: []Offer{{"Gemini 4 Neon", "⏎"}, {"Gemini 4 Carbon", "⏎"}, {"Gemini 4 Argon", "⏎"},
+				{"Gemini 4 Hydrogen", "⏎"}, {"Orchestrator", "⏎"}, {"Gemini 3.8 Flash", "⏎"}},
 		},
 		{
 			file:       "antigravity-settings-menu.txt",
-			wantState:  "",
+			wantState:  model.StateAwaitingInput,
 			wantScreen: ScreenForm,
+			wantDetail: "Settings",
+			wantOffers: []Offer{{"Agent Mode", "⏎"}, {"Animation Speed", "⏎"}, {"Artifact Review", "⏎"},
+				{"Color Scheme", "⏎"}, {"Conversation Picker Grouping", "⏎"}, {"Copy on Select", "⏎"}},
 		},
 		{
 			file:       "antigravity-idle.txt",
@@ -425,7 +432,7 @@ func TestAgyPromptDetectionAndDetail(t *testing.T) {
 			if got := ScreenDetail(model.ProviderAntigravity, tc.wantState, g); got != tc.wantDetail {
 				t.Errorf("ScreenDetail = %q, want %q", got, tc.wantDetail)
 			}
-			a := model.Activity{Provider: model.ProviderAntigravity, State: tc.wantState}
+			a := model.Activity{Provider: model.ProviderAntigravity, State: tc.wantState, Detail: tc.wantDetail}
 			gotOffers := Offers(a, g)
 			if len(gotOffers) != len(tc.wantOffers) {
 				t.Fatalf("Offers = %+v, want %+v", gotOffers, tc.wantOffers)

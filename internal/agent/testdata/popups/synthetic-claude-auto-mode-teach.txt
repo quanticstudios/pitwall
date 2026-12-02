@@ -1,0 +1,13 @@
+
+● Done.
+
+────────────────────────────────────────────────────────────────────────────────
+ Teach auto mode about your environment?
+
+ Run /auto-mode-setup to tell auto mode which commands and hosts are safe here.
+
+ ❯ 1. Yes
+   2. Not now
+   3. Don't show again
+
+ Enter to confirm · Esc to cancel

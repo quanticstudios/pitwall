@@ -1,0 +1,13 @@
+  Welcome to Codex, OpenAI's command-line coding agent
+
+> Set up Amazon Bedrock
+
+  Export AWS credentials, then run `codex --no-daemon` in that shell.
+
+  Setup guide: https://learn.chatgpt.com/docs/amazon-bedrock
+
+> 1. Choose another sign-in method
+
+
+  Press enter to continue
+  Press esc to go back

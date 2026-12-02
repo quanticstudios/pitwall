@@ -326,6 +326,12 @@ show the agent's review or submit page. Each answer names the current page;
 a changed page refuses an older tap. Always and Approve plan remain on
 the sidebar. pi has no permission prompts.
 
+Any other popup in an agent's terminal, such as folder trust, Claude Code's
+auto mode questions or an onboarding note, puts its tab in Waiting on you
+with the popup's title and one button per option, as on the desktop. A tap
+reads the screen again and refuses when the popup changed. Answer a popup
+with no safe button, such as a text field or a multi-select, in its tab.
+
 A chat tab shows what its agent asks in full: the tool and its command or
 file for an approval, the whole text of a plan, and each question of an
 input request with its options. An approval takes Allow, Allow for session,

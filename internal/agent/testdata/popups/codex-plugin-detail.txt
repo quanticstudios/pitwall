@@ -1,0 +1,24 @@
+
+  Plugins
+  Default templates · Installed by admin · OpenAI Curated
+  OpenAI default document, presentation, and spreadsheet templates.
+
+
+› 1. Back to plugins     Return to the plugin list
+     Installed by admin  This plugin is installed by your workspace admin
+     Source              Remote · OpenAI Curated
+     Auth                Auth on use
+     Version             local 0.1.1
+     Skills              artifact-template-analytics-dashboard, artifact-template-business-review, artifact-template-
+                         design-report, artifact-template-experiment-analysis, artifact-template-financial-budget,
+                         artifact-template-investment-committee-memo, artifact-template-legal-memorandum, artifact-
+                         template-market-trends-report, artifact-template-minimal-letterhead, artifact-template-
+                         operating-calendar, artifact-template-operating-review, artifact-template-project-kickoff,
+                         artifact-template-project-tracker, artifact-template-sales-pipeline, artifact-template-simple-
+                         dark-mode, artifact-template-simple-light-mode, artifact-template-strategy-memorandum,
+                         artifact-template-system-design, artifact-template-team-alignment, artifact-template-three-
+                         statement-forecast
+     Hooks               No plugin hooks
+     Apps                Default templates
+↓
+  esc close

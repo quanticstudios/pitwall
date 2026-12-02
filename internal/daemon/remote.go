@@ -402,6 +402,8 @@ const answerRefused = "Not answered: "
 // pane's form. It reads the screen first, so a stale button cannot answer
 // another form or type into a prompt.
 func (d *Daemon) pressOffer(pane string, at int64, label string) error {
+	d.pressMu.Lock()
+	defer d.pressMu.Unlock()
 	p, a, asked, err := d.waiting(pane, at)
 	if err != nil {
 		return err
@@ -412,6 +414,9 @@ func (d *Daemon) pressOffer(pane string, at int64, label string) error {
 	}
 	for _, o := range agent.Offers(a, g) {
 		if o.Label == label {
+			if pp, ok := waitingPopup(a, g); ok && pp.Find(label) >= 0 {
+				return d.pressPopup(pane, p, a, label)
+			}
 			if a.Provider == model.ProviderAntigravity && a.State == model.StateAwaitingInput {
 				if q := agent.ReadQuestion(model.ProviderAntigravity, g); q != nil {
 					if idx := slices.IndexFunc(q.Options, func(opt agent.QuestionOption) bool { return opt.Label == label }); idx >= 0 {
@@ -424,6 +429,148 @@ func (d *Daemon) pressOffer(pane string, at int64, label string) error {
 		}
 	}
 	return errors.New("the pane no longer offers " + label + "; answer it in its tab")
+}
+
+// waitingPopup is the popup a waits on, when g still shows it: the same
+// title as a.Detail.
+func waitingPopup(a model.Activity, g vt.Grid) (*agent.Popup, bool) {
+	if a.State != model.StateAwaitingInput {
+		return nil, false
+	}
+	pp, ok := agent.WaitingPopup(a.Provider, g)
+	return pp, ok && agent.Summary(pp.Title) == a.Detail
+}
+
+// popupSteps caps the arrows one press sends, past any real list's length.
+const popupSteps = 40
+
+// popupSeen is the popup a pane's buttons were read from: the activity's
+// time and the popup's Ident. stuck marks a press that gave up after
+// sending keys, with the cursor on row cursor: until the cursor moves, those
+// keys are not drawn, and the screen is no guide to the next press.
+type popupSeen struct {
+	at     time.Time
+	ident  string
+	stuck  bool
+	cursor int
+}
+
+// notePopup records ident, the popup a's buttons were read from. Another
+// popup under the same title moves a on, so a button shown for the first
+// refuses. Callers hold d.mu.
+func (d *Daemon) notePopup(a *model.Activity, ident string) {
+	seen, ok := d.live.popups[a.PaneID]
+	if ok && seen.at.Equal(a.UpdatedAt) && seen.ident == ident {
+		return
+	}
+	if ok && seen.at.Equal(a.UpdatedAt) {
+		old := a.UpdatedAt
+		a.UpdatedAt = time.Now()
+		if sw := d.live.screenWait[a.PaneID]; sw != nil && sw.promotedAt.Equal(old) {
+			sw.promotedAt = a.UpdatedAt
+		}
+		d.changed()
+	}
+	if d.live.popups == nil {
+		d.live.popups = map[string]popupSeen{}
+	}
+	d.live.popups[a.PaneID] = popupSeen{at: a.UpdatedAt, ident: ident}
+}
+
+// popupShown reports whether pane's buttons for a were read from pp, and
+// no earlier press left keys pp does not show yet.
+func (d *Daemon) popupShown(pane string, a model.Activity, pp *agent.Popup) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	seen := d.live.popups[pane]
+	if !seen.at.Equal(a.UpdatedAt) || seen.ident != pp.Ident() || seen.stuck && seen.cursor == pp.Cursor {
+		return false
+	}
+	seen.stuck = false
+	d.live.popups[pane] = seen
+	return true
+}
+
+// inputMark is how many keys pane has queued, and when the last went in.
+func (d *Daemon) inputMark(pane string) (uint64, time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.live.inputGen[pane], d.live.inputAt[pane]
+}
+
+// pressPopup picks label on the popup a waits on: the one its buttons were
+// read from. It re-reads the screen before every key: the same popup with
+// the option still there, no key from anyone else since, and after an arrow
+// the cursor one row on. Anything else refuses before the next key.
+func (d *Daemon) pressPopup(pane string, p Pane, a model.Activity, label string) (err error) {
+	changed := errors.New("the popup changed; answer it in its tab")
+	others := errors.New("the tab got other keys; answer it in its tab")
+	// why: read before the screen, so a key queued after it, which the screen may not show, refuses ours.
+	gen, last := d.inputMark(pane)
+	if last.After(time.Now().Add(-answerWait.get())) {
+		return others // a key this recent may not be drawn yet
+	}
+	g := p.Snapshot()
+	first, ok := waitingPopup(a, g)
+	if !ok || !d.popupShown(pane, a, first) {
+		return changed
+	}
+	ident, sent, cursor := first.Ident(), false, first.Cursor
+	defer func() {
+		if err == nil || !sent {
+			return
+		}
+		d.mu.Lock()
+		if seen, ok := d.live.popups[pane]; ok && seen.at.Equal(a.UpdatedAt) && seen.ident == ident {
+			seen.stuck, seen.cursor = true, cursor
+			d.live.popups[pane] = seen
+		}
+		d.mu.Unlock()
+	}()
+	for range popupSteps {
+		pp, ok := waitingPopup(a, g)
+		if !ok || pp.Ident() != ident {
+			return changed
+		}
+		i := pp.Find(label)
+		if i < 0 {
+			return changed
+		}
+		k, moves := pp.Next(i)
+		cursor = pp.Cursor
+		d.noteUserKey(pane, nil)
+		if err := d.queueInput(pane, press(key.Name(k), p.Modes()), &gen); err != nil {
+			if errors.Is(err, errOtherInput) {
+				return others
+			}
+			return err
+		}
+		sent = true
+		if !moves {
+			return nil
+		}
+		// why: an arrow the popup ignores would leave Enter on the wrong row.
+		if g, ok = cursorMoved(p, pp.Cursor, a); !ok {
+			return errors.New("the popup's cursor did not move; answer it in its tab")
+		}
+	}
+	return changed
+}
+
+// cursorMoved waits for p's popup cursor to leave row from and returns that
+// screen, or false when it stays there past answerWait.
+func cursorMoved(p Pane, from int, a model.Activity) (vt.Grid, bool) {
+	end := time.Now().Add(answerWait.get())
+	for {
+		g := p.Snapshot()
+		if pp, ok := waitingPopup(a, g); !ok || pp.Cursor != from {
+			return g, true
+		}
+		if time.Now().After(end) {
+			return g, false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // checkForms keeps each waiting agent's Buttons and Menu to what its screen
@@ -450,9 +597,13 @@ func (d *Daemon) checkForms() {
 			buttons = append(buttons, o.Label)
 		}
 		menu := c.a.State == model.StateAwaitingInput && (formAnnounced(c.a) || agent.Choosing(c.a.Provider, g))
+		pp, popup := waitingPopup(c.a, g)
 		d.mu.Lock()
 		// why: the screen was read outside d.mu; a newer activity waits for its own read.
 		if i := d.activityIndex(c.a.PaneID); i >= 0 && d.st.Activities[i].UpdatedAt.Equal(c.a.UpdatedAt) {
+			if popup {
+				d.notePopup(&d.st.Activities[i], pp.Ident())
+			}
 			if a := &d.st.Activities[i]; !slices.Equal(a.Buttons, buttons) || a.Menu != menu {
 				a.Buttons, a.Menu = buttons, menu
 				d.changed()
@@ -614,7 +765,9 @@ var errFormUp = errors.New("a menu is open in the agent's terminal")
 // wraps it when nothing was written to the pane yet so deliver can retry.
 var (
 	errInputFull = errors.New("is not reading its input")
-	errNotPasted = errors.New("not pasted yet")
+	// errOtherInput is a key that queueInput refused: another went in first.
+	errOtherInput = errors.New("got other input first")
+	errNotPasted  = errors.New("not pasted yet")
 )
 
 // clearBox is the key sequence that clears pasted text from an agent's input

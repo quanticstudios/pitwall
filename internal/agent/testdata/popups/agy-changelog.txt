@@ -1,0 +1,24 @@
+   Antigravity CLI Changelog
+
+  The terminal-first surface to interact with Antigravity agents. Stay in your
+  flow without context switching.
+
+  1.5.22
+
+  • Added the agy usage subcommand to check account quota from the command
+  line without starting a conversation, matching agy -p "/usage" across
+  terminal, piped, and structured output with --output-format (text, json,
+  stream-json) and --json.
+  • Improved the built-in edit_file tool to apply multiple non-overlapping
+  edits to a file in a single atomic call with zero partial writes, and
+  updated agy acp permission prompts to preview one diff per edit hunk.
+  • Improved command execution on Windows machines using Windows PowerShell 5.
+  1 (when PowerShell 7+ pwsh is unavailable) by guiding the agent to use
+  PowerShell cmdlets and ; with $LASTEXITCODE or $? instead of &&/|| chaining
+  or POSIX utilities.
+  • Improved responsiveness in long conversations by keeping evicted step
+  sizes cached in memory instead of reloading full step payloads from disk
+  (1–20 of 4713 lines)
+
+  ↑/↓ Navigate · esc Cancel
+                                                     auto · Gemini 4 Neon · high

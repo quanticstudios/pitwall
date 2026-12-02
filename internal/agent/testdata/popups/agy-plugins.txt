@@ -1,0 +1,24 @@
+  ⎿  Exited /model command
+
+> /effort
+  ⎿  Exited /effort command
+
+> /hooks
+  ⎿  Exited /hooks command
+
+> /config
+  ⎿  Exited /config command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+  Plugins (updating...)
+  Installed (0)    Discover (0)   (tab to cycle)
+  Type to search plugins...
+  No plugins installed yet. Press Tab to switch to Discover.
+
+
+Keyboard: ↑/↓ Navigate  ←/→ Page  tab Cycle Tabs  enter Expand Details
+  space Toggle Enable  esc Exit
+
+                                                     auto · Gemini 4 Neon · high

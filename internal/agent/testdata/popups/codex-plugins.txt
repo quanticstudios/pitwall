@@ -1,0 +1,24 @@
+
+• Permission selection requested: Read Only
+
+• No previous message to edit.
+
+
+  Plugins
+  Browse plugins from available marketplaces.
+  Installed 10 of 17423 available plugins.
+
+   All Plugins   Installed (10)   OpenAI Curated   Workspace   Add Marketplace
+
+  Type to search plugins
+
+› [-] Default templates                                             Installed         Press Enter to view plugin details
+  [*] GitHub                                                        Installed       · OpenAI Curated · Triage PRs, issu…
+  [*] Gmail                                                         Installed       · OpenAI Curated · Read and manage …
+  [-] Pages                                                         Installed       · OpenAI Curated · Create and edit …
+  [-] Pets                                                          Installed       · OpenAI Curated · Create and manag…
+  [-] Plugin Management                                             Installed       · OpenAI Curated · Discover and man…
+  [-] Sites                                                         Installed       · OpenAI Curated · Build and deploy…
+  [*] Slack                                                         Installed       · OpenAI Curated · Read and manage …
+↓
+  ←/→ tabs · enter details · tab toggle · esc close

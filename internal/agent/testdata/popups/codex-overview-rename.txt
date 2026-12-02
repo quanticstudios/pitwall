@@ -1,0 +1,24 @@
+  Agent command center  Group: Project  g
+   All 2   Needs you 0   Working 0   Ready 2   Inactive 0
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Rename › Review                                                             │ Task details
+      Tasks                                           Status         Updated  │
+  ~/.cache/popup-probe/codex-scratch  2                                       │ Review
+    ○ Untitled task                                   Ready           5s ago  │ ○ Ready
+  › ○ Review                                          Ready           2m ago  │
+                                                                              │ Model: gpt-6.2-sol
+                                                                              │ Reasoning: Unknown
+                                                                              │
+                                                                              │ Project
+                                                                              │ /home/tester/.cache/popup-probe/codex-
+                                                                              │ scratch
+                                                                              │
+                                                                              │ Prompt
+                                                                              │ //review
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+  esc back  enter rename
