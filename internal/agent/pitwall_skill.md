@@ -60,6 +60,23 @@ tabs. Give each worker its own tab, in this session:
   bar of their states, so the user can watch and step in.
 - `pitwall ls --children` lists them (`--json` for their `state`).
 
+
+Choose the wait by the result you need:
+
+- Worker finished a turn or opened a PR. Use `pitwall wait --until idle`.
+- Command finished. Use `pitwall new --wait` when launching it, or
+  `pitwall wait --until exit` if it is already running. Read its exit code.
+- PR needs follow-up on failed checks. When Pitwall sends CI failures
+  automatically, finish the turn after pushing and opening the PR.
+  If the task explicitly requires green CI, check the current PR state
+  and use the `pr.state` event stream with a timeout. Verify the checks
+  for the current head when the PR changes or the wait ends.
+
+Give each wait a timeout. For a background job you start in the shell,
+save its PID at launch and use that PID for cleanup. If the workflow
+requires a review, review the finished diff. Rerun after material
+changes or a failed review run.
+
 With fleet mode on, `pitwall worktree lanes` lists the user's lanes. Route
 each task by its size: one clear pull request, mechanical work included,
 to `small`; normal work to `normal`; whole features, investigations and

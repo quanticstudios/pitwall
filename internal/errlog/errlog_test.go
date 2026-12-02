@@ -62,7 +62,7 @@ func TestSignature(t *testing.T) {
 	if got := Signature(Event{Kind: Command, Output: "3f9c2e1ab4d5", Exit: 2}); got != "command failed with exit 2" {
 		t.Errorf("bare hex, no tool = %q", got)
 	}
-	if got := Signature(Event{Kind: Command, Command: "/usr/bin/grep -q x f", Quiet: true, Exit: 1}); got != "Exit 1 with no output: grep" {
+	if got := Signature(Event{Kind: Command, Command: "/usr/bin/grep -q x f", Quiet: true, Exit: 1}); got != "No matches from grep" {
 		t.Errorf("quiet = %q", got)
 	}
 	if got := Signature(Event{Kind: Command, Command: "sleep 99", Output: "Error: killed", Interrupted: true}); got != "Interrupted by you: sleep" {
@@ -286,3 +286,25 @@ If the issue persists, consider filing an issue at:
 https://github.com/ajeetdsouza/zoxide/issues
 
 Disable this message by setting _ZO_DOCTOR=0.`
+
+func TestShellFailureSignatures(t *testing.T) {
+	for _, tc := range []struct {
+		cmd, output string
+		exit        int
+		want        string
+	}{
+		{"rtk proxy rg pattern docs", "", 1, "No matches from rg"},
+		{"pgrep -x worker", "", 1, "No matches from pgrep"},
+		{"rg pattern dir; false", "", 1, "Bash failed with exit 1"},
+		{"rg pattern dir", "rg: could not read dir", 1, "rg: could not read dir"},
+		{"pkill -f worker; echo reached", "", 144, "Exit 144 after pkill with full command matching"},
+		{"pkill -f worker", "worker refused shutdown", 144, "worker refused shutdown"},
+		{"python inspect.py", "line one\nModuleNotFoundError: No module named 'PIL'\nline last", 1, "ModuleNotFoundError: No module named 'PIL'"},
+		{"python inspect.py", "ModuleNotFoundError: No module named 'numpy'", 1, "ModuleNotFoundError: No module named 'numpy'"},
+	} {
+		e := Event{Kind: Command, Tool: "Bash", Command: tc.cmd, Output: tc.output, Exit: tc.exit}
+		if got := Signature(e); got != tc.want {
+			t.Errorf("Signature(%q, %d, %q) = %q, want %q", tc.cmd, tc.exit, tc.output, got, tc.want)
+		}
+	}
+}

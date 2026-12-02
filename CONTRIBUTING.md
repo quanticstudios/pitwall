@@ -59,6 +59,15 @@ sh scripts/core-imports.sh
 sh scripts/core-imports_test.sh
 ```
 
+Run hook integration tests outside the Codex app-server process tree.
+Pitwall can treat a test hook from that tree as a nested agent hook.
+On Linux with a systemd user session, run the suite in a transient service:
+
+```sh
+systemd-run --user --wait --collect --pipe --working-directory="$PWD" \
+  "$(command -v mise)" exec -- go test -race -timeout 5m ./...
+```
+
 ### macOS
 
 Install Git, Go 1.27.4 and the Xcode Command Line Tools. In your shell, run:

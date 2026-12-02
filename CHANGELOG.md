@@ -24,6 +24,8 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Timing gives sleeps, polling loops outside GitHub commands, and Pitwall waits their own categories. The report counts turns with unknown wait reasons. Agent errors groups no-match searches, full-command cleanup failures, and missing Python modules by cause.
+
 - Codex 0.173 panes fill their desktop chat again. Codex 0.173 starts a daemon-updater that restarts the shared app-server as its child, and pitwall took that app-server's hooks for a nested agent's and dropped them, so a pane's SessionID stayed empty.
 - The inbox dock over the chat composer has a dismiss button (×) on CI-failed and blocked rows. A dismissed row stays hidden until it leaves the inbox, so the same tab failing again shows again.
 - Plan comments in the desktop chat: click a block of a plan waiting for approval to comment on it, as in the review view, then Send N comments sends them as one change request in plan order. It never approves. Comments stay with the plan until sent, and a line says when the plan went without them.

@@ -1191,12 +1191,13 @@ prompt to the agent stopping, failing, being interrupted or its pane
 closing, and the daemon writes one line per turn to `timing.jsonl` in the
 state folder: its tab, branch, agent, folder (`cwd`), start and end, and how its time split
 between the model, tools and waiting on you for an approval or an answer.
-New turns break down waits by approval, question and plan review. Earlier
-turns show waits with an unknown reason. Antigravity does not report
+New turns break down waits by approval, question and plan review. The report
+counts turns with any wait time whose reason is unknown. Antigravity does not report
 tool durations in its completion hook, so the remaining time is
 unattributed. Tool time comes from the hooks around each call, so parallel
 calls count once. Commands sort into tests, builds, lint, git, CI and `gh`
-(including watches and sleeps), installs and other shell. Other tools sort into reading,
+(including its watch commands), sleeps and other polling, Pitwall waits,
+installs and other shell. Older records can count sleeps and polling under CI. Other tools sort into reading,
 editing, subagents, web and MCP. Model time is what is left. Claude Code,
 Codex, Gemini CLI and OpenCode bracket every call that runs. Claude Code
 and Codex send no end for a call another hook blocked, you denied or the

@@ -82,7 +82,7 @@ func TestErrorsLogged(t *testing.T) {
 		}
 	}
 	c, q, a := evs[0], evs[1], evs[2]
-	if !q.Quiet || q.Exit != 1 || q.Command != "grep -q x f" || errlog.Signature(q) != "Exit 1 with no output: grep" {
+	if !q.Quiet || q.Exit != 1 || q.Command != "grep -q x f" || errlog.Signature(q) != "No matches from grep" {
 		t.Errorf("quiet %+v", q)
 	}
 	if c.Kind != errlog.Command || c.Pane != "a" || c.Provider != "claude" || c.Tool != "Bash" || c.Command != "npm test" ||
