@@ -1,0 +1,24 @@
+  This session is on Sonnet 5.5 (claude-sonnet-5-5). Your CLAUDE.md says Sonnet
+  is only for dev walks, one-PR fleet workers and read-only search. For planning
+  or hard work, claude-opus-5-5[1m] at high is the default.
+
+✻ Sautéed for 2s · done 4:20 PM
+
+❯ /model
+  ⎿  Kept model as Sonnet 5.5
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /resume
+  ⎿  Resume cancelled
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Hooks
+  no hooks yet
+
+  This menu is read-only. To add or change a hook, edit settings.json or ask
+  Claude. Learn more
+
+  ❯ All events
+
+  Enter to view · Esc to close

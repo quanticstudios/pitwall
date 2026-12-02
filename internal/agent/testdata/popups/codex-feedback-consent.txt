@@ -1,0 +1,24 @@
+     ~/.cache/popup-probe/codex-scratch
+
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGEN  Include logs and session history?
+  /status - show current
+  /permissions - choose   Saving a ZIP does not submit feedback to OpenAI.
+  /model - choose what m  Files may contain prompts, commands, and tool output:
+  /review - review any c    • codex-logs.log
+                            • client-logs.txt (if available)
+• Permission selection r    • codex-doctor-report.json
+                            • codex-apps-tools-cache.json (if available)
+• No previous message to    • codex-app-directory-cache.json (if available)
+                            • rollout-2026-12-02T16-19-19-01a23756-b890-7f83-80ee-cd4df03b1fcb
+• Usage: /goal [<objecti    • auto-review-rollout-01a23756-b890-7f83-80ee-cd4df03b1fcb.jsonl
+
+• Permission selection r
+                        › 1. Yes  Include session logs and diagnostics in the report
+• No previous message to  2. No   Keep only your note and report metadata
+
+                          enter select · esc back
+› Ask Codex to do anything
+
+  GPT-6.2-Sol default · ~/.cache/popup-probe/codex-scratch

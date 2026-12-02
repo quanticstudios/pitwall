@@ -1,0 +1,24 @@
+     ~/.cache/popup-probe/codex-scratch
+
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose
+  /model - choose what m  Enable full access?
+  /review - review any c  When Codex runs with full access, it can edit any file on your
+                          computer and run commands with network, without your approval.
+• Permission selection r  Exercise caution when enabling full access. This significantly
+                          increases the risk of data loss, leaks, or unexpected behavior.
+• No previous message to
+
+• Usage: /goal [<objecti› 1. Yes, continue anyway  Apply full access for this session
+                          2. Cancel                Go back without enabling full access
+• Permission selection r
+                          enter select · esc back
+• No previous message to edit.
+
+
+› Ask Codex to do anything
+
+  GPT-6.2-Sol default · ~/.cache/popup-probe/codex-scratch

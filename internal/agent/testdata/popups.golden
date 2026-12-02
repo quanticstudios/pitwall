@@ -1,0 +1,785 @@
+== agy-agents.txt
+none
+== agy-artifact-detail.txt
+none
+== agy-artifact-open-editor-confirm.txt
+title: implementation_plan.md
+body: Comments will be discarded if you modify the artifact. Open editor?
+    Open editor  [y]
+    Cancel  [n]
+== agy-artifact-review.txt
+none
+== agy-artifact-unsent-comments.txt
+title: implementation_plan.md
+body: You have 1 unsent comment(s). Send to agent?
+    Send + close  [y]
+    Discard + close  [n]
+== agy-ask-question-multi.txt
+title: Question
+body: Question 2/2: Which pets do you like?
+  > [ ] Cat  [move Space]
+    [ ] Dog  [move Space]
+    Write-in...  [text]
+    Submit All  [⏎]
+== agy-ask-question-single.txt
+title: Question
+body: Question 1/2: Which color do you prefer?
+  > Red  [move ⏎]
+    Blue  [move ⏎]
+    Write-in...  [text]
+== agy-ask-question-writein.txt
+title: Question
+body: Question 1/2: Which color do you prefer?
+    Red  [move ⏎]
+    Blue  [move ⏎]
+  > Write-in...  [text]
+== agy-auth-login.txt
+title: Welcome to the Antigravity CLI. You are currently not signed in.
+body: Select login method:
+  > Google OAuth  [move ⏎]
+    Use a Google Cloud project  [move ⏎]
+== agy-changelog.txt
+none
+== agy-context.txt
+none
+== agy-conversation-delete-confirm.txt
+title: CLI
+body: 
+    Conversations  [move ⏎]
+    Type to search conversations...  [text]
+  > [CURRENT] Pitwall Model Command [Delete? (y/n)]  [move ⏎]
+== agy-conversation-picker.txt
+title: CLI
+body: 
+    Conversations  [move ⏎]
+    Type to search conversations...  [text]
+  > [CURRENT] Pitwall Model Command  [move ⏎]
+== agy-credits.txt
+title: Antigravity CLI  credits
+body: Model AI Credits
+  > Get More AI Credits  [move ⏎]
+    See Activity  [move ⏎]
+== agy-diff.txt
+none
+== agy-effort-selector.txt
+title: Set Effort
+body: 
+slider
+    low  [move ⏎]
+    medium  [move ⏎]
+  > high  [move ⏎]
+    xhigh  [move ⏎]
+== agy-exit-confirm.txt
+none
+== agy-feedback-category.txt
+title: Submit Feedback
+body: What went wrong? Select a category to assist your report:
+  > Code doesn't work (e.g., syntax errors, bad logic)  [move ⏎]
+    Repeated itself (e.g., stuck running the same tool over again)  [move ⏎]
+    Took too many steps (e.g., progress was much too slow)  [move ⏎]
+    Ignored instructions (e.g., missed specific constraints)  [move ⏎]
+    Got stuck (e.g., unable to recover from an error)  [move ⏎]
+    Other  [move ⏎]
+== agy-feedback-review.txt
+none
+== agy-gcp-signin.txt
+title: Welcome to the Antigravity CLI. You are currently not signed in.
+body: Select Google Cloud sign-in method:
+  > Continue with Google Cloud  [move ⏎]
+    Use advanced SSO config  [move ⏎]
+== agy-gcp-wif-input.txt
+none
+== agy-help.txt
+none
+== agy-hooks-matchers.txt
+title: PreToolUse — Matchers
+body: Before tool execution
+  > + Add new matcher...  [move ⏎]
+    + Match all (no filter)  [move ⏎]
+    No hooks configured  [move ⏎]
+== agy-hooks-types.txt
+title: Hooks
+body: 5 hook types
+  > PreToolUse  [move ⏎]
+    PostToolUse  [move ⏎]
+    PreInvocation  [move ⏎]
+    PostInvocation  [move ⏎]
+    Stop  [move ⏎]
+== agy-mcp-servers.txt
+none
+== agy-model-selector.txt
+title: Switch Model
+body: Search:
+  > Gemini 4 Neon  [move ⏎]
+    Gemini 4 Carbon  [move ⏎]
+    Gemini 4 Hydrogen  [move ⏎]
+    Orchestrator  [move ⏎]
+    Claude Opus 5.5  [move ⏎]
+    Claude Sonnet 5.5  [move ⏎]
+== agy-nux-card.txt
+none
+== agy-onboarding-terms.txt
+none
+== agy-onboarding-theme.txt
+title: Welcome to Antigravity CLI!
+body: Choose your color scheme:
+  > terminal  [move ⏎]
+    light  [move ⏎]
+    solarized light  [move ⏎]
+    colorblind-friendly light  [move ⏎]
+    dark  [move ⏎]
+    solarized dark  [move ⏎]
+    colorblind-friendly dark  [move ⏎]
+    tokyo night  [move ⏎]
+== agy-permissions-add.txt
+none
+== agy-permissions-rules.txt
+none
+== agy-permissions-scope.txt
+title: Permission Config Editor
+body: Select a config scope to edit:
+  > Project  [move ⏎]
+    Shared with Antigravity  [move ⏎]
+    Global  [move ⏎]
+== agy-plugins.txt
+none
+== agy-rewind.txt
+none
+== agy-settings-error-confirm.txt
+title: ⚠ Overwrite settings.json?
+body: /home/tester/.cache/popup-probe/home-seterr/.gemini/antigravity-cli/settings.j
+  > Cancel  [move ⏎]
+    Overwrite  [move ⏎]
+== agy-settings-error.txt
+title: ⚠ Settings Error
+body: /home/tester/.cache/popup-probe/home-seterr/.gemini/antigravity-cli/settings.j
+  > Exit and fix manually  [move ⏎]
+    Continue with defaults this session  [move ⏎]
+    Overwrite the file with defaults  [move ⏎]
+== agy-settings.txt
+title: Settings
+body: Search:
+  > Agent Mode  [move ⏎]
+    Animation Speed  [move ⏎]
+    Artifact Review  [move ⏎]
+    Color Scheme  [move ⏎]
+    Conversation Picker Grouping none  [move ⏎]
+    Copy on Select  [move ⏎]
+== agy-skills.txt
+title: Skills
+body: 7 skills
+  > agy-customizations: Comprehensive guide and reference for the A... · built-in  [move ⏎]
+    antigravity-guide: Provides a comprehensive guide, quick refere... · built-in  [move ⏎]
+    schedule automation: Interactive guide to design and create a s... · built-in  [move ⏎]
+    migrate-agent-settings: Migrates the user's MCP servers, skills... · built-in  [move ⏎]
+    migrate-workflows: Automatically migrate legacy workflows to mo... · built-in  [move ⏎]
+    run-workflow: How to write and run a dynamic workflow script wi... · built-in  [move ⏎]
+== agy-tasks.txt
+none
+== agy-tool-confirm-amend.txt
+title: Command
+body: Run this command?
+  > Yes, and tell Antigravity CLI what to do next  [text]
+    Yes, and always allow in this conversation for commands that start with 'echo'  [move ⏎]
+    Yes, and always allow for commands that start with 'echo' (Persist to settings.json)  [move ⏎]
+    No, cancel  [move ⏎]
+== agy-tool-confirm-command.txt
+title: Command
+body: Run this command?
+  > Yes, run command  [move ⏎]
+    Yes, and always allow in this conversation for commands that start with 'echo'  [move ⏎]
+    Yes, and always allow for commands that start with 'echo' (Persist to settings.json)  [move ⏎]
+    No, cancel  [move ⏎]
+== agy-tool-confirm-create-file.txt
+title: Create file
+body: Allow creation of this file?
+  > Yes, allow creation  [move ⏎]
+    No, deny creation  [move ⏎]
+== agy-tool-confirm-edit-file.txt
+title: Pending edit
+body: Accept this file edit?
+  > Yes, accept this change  [move ⏎]
+    No, reject this change  [move ⏎]
+== agy-tool-confirm-expand.txt
+none
+== agy-tool-confirm-file-access.txt
+title: File access
+body: Allow access to this file?
+  > Yes, allow access  [move ⏎]
+    Yes, and always allow non-workspace access  [move ⏎]
+    No, deny access  [move ⏎]
+== agy-tool-confirm-fulldiff.txt
+none
+== agy-trust-folder-orchestrator.txt
+title: Accessing workspace:
+body: /home/tester/Work/pitwall-popups
+  > Yes, I trust this folder  [move ⏎]
+    No, exit  [move ⏎]
+== agy-trust-folder.txt
+title: Accessing workspace:
+body: /home/tester/.cache/popup-probe/work-probe
+  > Yes, I trust this folder  [move ⏎]
+    No, exit  [move ⏎]
+== agy-usage.txt
+none
+== claude-add-dir-confirm.txt
+title: Adding a new directory:
+body: /home/tester/.cache/popup-probe/scratch2
+  > No, leave it out  [move ⏎]
+    Yes, add it  [move ⏎]
+== claude-add-dir.txt
+none
+== claude-ask-user-question-multiselect.txt
+none
+== claude-ask-user-question-review.txt
+title: ←  ☒ Fruits  ☒ Size  ✔ Submit  →
+body: Review your answers
+  > Submit answers  [1]
+    Cancel  [2]
+== claude-ask-user-question.txt
+none
+== claude-bypass-permissions-warning.txt
+title: WARNING: Claude Code running in Bypass Permissions mode
+body: In Bypass Permissions mode, Claude Code will not ask for your approval
+  > No, exit  [move ⏎]
+    Yes, I accept  [move ⏎]
+== claude-chrome-detected.txt
+title: Claude in Chrome extension detected
+body: Claude will use your Chrome browser by default — navigating sites, filling
+  > No, keep browser tools off  [move ⏎]
+    Yes, use my browser  [move ⏎]
+== claude-exit-background-tasks.txt
+title: Background work is running
+body: The following will stop when you exit:
+  > Exit and stop tasks  [1]
+    Move to background and exit  [2]
+    Stay  [3]
+== claude-export.txt
+title: Export conversation
+body: 
+  > Copy to clipboard  [move ⏎]
+    Save to file  [move ⏎]
+== claude-external-imports.txt
+title: Allow external CLAUDE.md file imports?
+body: This project's CLAUDE.md or .claude/rules imports files outside the current
+  > No, disable external imports  [move ⏎]
+    Yes, allow external imports  [move ⏎]
+== claude-feedback.txt
+none
+== claude-mcp-project-server.txt
+title: New MCP server found in this project: probe-echo
+body: MCP servers may execute code or access system resources. All tool calls
+    Use this MCP server  [move ⏎]
+    Use this and all future MCP servers in this project  [move ⏎]
+  > Continue without using this MCP server  [move ⏎]
+== claude-onboarding-security.txt
+title: Welcome to Claude Code v2.1.334
+body: Security notes:
+    Continue  [⏎]
+== claude-onboarding-theme.txt
+none
+== claude-perm-bash-prefix.txt
+title: Bash command
+body: Do you want to proceed?
+  > Yes  [1]
+    Yes, and don’t ask again for: python3 *  [2]
+    Yes, and switch to auto mode · auto mode handles these prompts for you  [3]
+    No  [4]
+== claude-perm-bash.txt
+title: Bash command
+body: Do you want to proceed?
+  > Yes  [1]
+    Yes, and always allow access to /home/tester/.cache/popup-probe/scratch from this project  [2]
+    Yes, and switch to auto mode · auto mode handles these prompts for you  [3]
+    No  [4]
+== claude-perm-edit-amend.txt
+title: Edit file
+body: Do you want to make this edit to notes.txt?
+    Yes  [1]
+    Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)  [2]
+  > No, and tell Claude what to do differently  [text]
+== claude-perm-edit.txt
+title: Edit file
+body: Do you want to make this edit to notes.txt?
+  > Yes  [1]
+    Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)  [2]
+    No  [3]
+== claude-perm-read-outside.txt
+title: Read file
+body: Do you want to proceed?
+  > Yes  [1]
+    Yes, allow reading from /etc during this session  [2]
+    No  [3]
+== claude-perm-webfetch.txt
+title: Fetch · from the web-fetch agent
+body: Do you want to allow Claude to fetch this content?
+  > Yes  [1]
+    Yes, and don't ask again for example.com  [2]
+    No, and tell Claude what to do differently (esc)  [text]
+== claude-perm-write.txt
+title: Create file
+body: Do you want to create notes.txt?
+  > Yes  [1]
+    Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)  [2]
+    No  [3]
+== claude-picker-chrome.txt
+title: Claude in Chrome
+body: Let Claude use your Chrome browser: open sites, fill forms, take
+  > Manage permissions  [move ⏎]
+    Reconnect extension  [move ⏎]
+    Turn on by default  [move ⏎]
+== claude-picker-config.txt
+title: Settings  Status
+body: │ ⌕ Search settings…
+  > Auto-compact  [move ⏎]
+    Auto-compact window  [move ⏎]
+    Idle compaction  [move ⏎]
+    Continue automatically at usage limit  [move ⏎]
+    Switch models when a message is flagged  [move ⏎]
+    Show tips  [move ⏎]
+    Claude-drafted feedback  [move ⏎]
+    Reduce motion  [move ⏎]
+    Show Clawd carrying files  [move ⏎]
+    Thinking mode  [move ⏎]
+    Thinking can't be turned off for Sonnet 5.5  [move ⏎]
+    Fast mode (Opus 5.5)  [move ⏎]
+    Prompt suggestions  [move ⏎]
+== claude-picker-effort.txt
+title: Effort
+body: Faster
+slider
+    low  [move ⏎]
+  > medium  [move ⏎]
+    high  [move ⏎]
+    xhigh  [move ⏎]
+    max  [move ⏎]
+== claude-picker-fast.txt
+none
+== claude-picker-hooks.txt
+none
+== claude-picker-login.txt
+title: Login
+body: Claude Code can be used with your Claude subscription or billed based on API
+  > Claude account with subscription · Individual, Team, or Enterprise  [1]
+    Anthropic Console account · API usage billing  [2]
+    3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI  [3]
+== claude-picker-mcp.txt
+title: MCP servers
+body: 8 servers
+    claude.ai  [move ⏎]
+  > ✔ claude.ai Claude Docs  [move ⏎]
+    ✔ claude.ai Gmail  [move ⏎]
+    ✔ claude.ai Google Calendar  [move ⏎]
+    ✔ claude.ai Slack  [move ⏎]
+    ✔ claude.ai Trimble SketchUp  [move ⏎]
+    → Show unused connectors  [move ⏎]
+== claude-picker-memory.txt
+title: Memory
+body: ❯ Auto-memory  on
+  > ~/.claude/CLAUDE.md  [move ⏎]
+    User instructions  [move ⏎]
+    Saved in ~/.cache/popup-probe/home/CLAUDE.md  [move ⏎]
+    Project instructions  [move ⏎]
+    Open auto-memory folder  [move ⏎]
+== claude-picker-model.txt
+title: Select model
+body: Your pick is the default for new sessions. For other models, use --model.
+    Fable 5.2  [3]
+  > Sonnet 5.5 ✔  [4]
+== claude-picker-permissions.txt
+none
+== claude-picker-plugin.txt
+title: Plugins  Discover
+body: │ ⌕ Search plugins…
+  > [ ] frontend-design  [move ⏎]
+    [ ] Superpowers  [move ⏎]
+    [ ] code-review  [move ⏎]
+    [ ] context7  [move ⏎]
+== claude-picker-resume-list.txt
+title: Resume session
+body: │ ⌕ Search…
+  > Background sleep 900 command  [move ⏎]
+    2 minutes ago · master · 350.3KB  [move ⏎]
+== claude-picker-resume.txt
+none
+== claude-picker-rewind.txt
+none
+== claude-picker-sandbox.txt
+none
+== claude-picker-theme.txt
+none
+== claude-plan-approval.txt
+title: Ready to code?
+body: proceed?
+  > Yes, and use auto mode  [1]
+    Yes, manually approve edits  [2]
+    Tell Claude what to change  [text]
+== claude-rate-limit-options.txt
+title: What do you want to do?
+body: 
+  > Stop and wait for limit to reset  [1]
+    Add funds to continue with usage credits  [2]
+== claude-rewind-confirm-code.txt
+title: Rewind
+body: Restore to the point before you sent this message:
+  > Restore code and conversation  [1]
+    Restore conversation  [2]
+    Restore code  [3]
+    Summarize from here  [4]
+    Summarize up to here  [5]
+== claude-rewind-confirm.txt
+title: Rewind
+body: Restore to the point before you sent this message:
+  > Restore conversation  [1]
+    Summarize from here  [2]
+    Summarize up to here  [3]
+    Never mind  [4]
+== claude-trust-folder.txt
+title: Accessing workspace:
+body: /home/tester/.cache/popup-probe/scratch
+  > No, exit  [move ⏎]
+    Yes, I trust this folder  [move ⏎]
+== codex-agents-archive.txt
+title: Ready
+body: Ready
+  > Cancel  [move ⏎]
+    Archive task and child agents  [move ⏎]
+== codex-agents-delete.txt
+title: Ready
+body: Permanently delete “Review”?
+  > Cancel  [move ⏎]
+    Permanently delete task and child agents  [move ⏎]
+== codex-apps.txt
+none
+== codex-composer-help.txt
+none
+== codex-config-effects.txt
+title: Effects
+body: Configure visual effects
+  > [x] Animations  [move Space]
+    [x] Composer stars  [move Space]
+== codex-config.txt
+title: Configuration
+body: Changes save automatically
+  > Theme  [move ⏎]
+    Effects  [move ⏎]
+    Tips  [move ⏎]
+    Status line colors  [move ⏎]
+    Status line display  [move ⏎]
+    Terminal title display  [move ⏎]
+== codex-diff-pager.txt
+none
+== codex-enable-memories.txt
+title: Enable memories?
+body: Memories are disabled in this TUI session.
+  > Yes, enable  [move ⏎]
+    Not now  [move ⏎]
+== codex-experimental.txt
+title: Experimental features
+body: Checked features are configured on. Some experimental features take effect
+  > [ ] Analytics plan history  [move Space]
+    [ ] Custom status line  [move Space]
+    [ ] Bundled tools in login shells  [move Space]
+    [ ] Network proxy  [move Space]
+    [ ] System proxy  [move Space]
+    [ ] Prevent sleep while running  [move Space]
+    Save  [⏎]
+== codex-export.txt
+title: Export conversation
+body: Save the complete conversation as Markdown
+  > Copy to clipboard  [move ⏎]
+    Save to file  [move ⏎]
+== codex-feedback-consent.txt
+title: Include logs and session history?
+body: Saving a ZIP does not submit feedback to OpenAI.
+  > Yes  [move ⏎]
+    No  [move ⏎]
+== codex-feedback-note.txt
+none
+== codex-feedback.txt
+title: How was this?
+body: 
+  > bug  [move ⏎]
+    bad result  [move ⏎]
+    good result  [move ⏎]
+    safety check  [move ⏎]
+    other  [move ⏎]
+== codex-fork-picker.txt
+none
+== codex-hooks-browser.txt
+title: Hooks
+body: Lifecycle hooks from config and enabled plugins.
+  > PreToolUse  [move ⏎]
+    PermissionRequest  [move ⏎]
+    PostToolUse  [move ⏎]
+    PreCompact  [move ⏎]
+    PostCompact  [move ⏎]
+    SessionStart  [move ⏎]
+    SessionEnd  [move ⏎]
+    UserPromptSubmit  [move ⏎]
+== codex-hooks-handlers.txt
+title: PreToolUse hooks
+body: 1 hook needs review before it can run.
+    [x] 1  [move Space]
+  > [!]  [move ⏎]
+== codex-hooks.txt
+title: Hooks
+body: Lifecycle hooks from config and enabled plugins.
+  > PreToolUse  [move ⏎]
+    PermissionRequest  [move ⏎]
+    PostToolUse  [move ⏎]
+    PreCompact  [move ⏎]
+    PostCompact  [move ⏎]
+    SessionStart  [move ⏎]
+    SessionEnd  [move ⏎]
+    UserPromptSubmit  [move ⏎]
+== codex-keymap-edit.txt
+title: Edit Shortcut
+body: Focus Main Composer · Global
+  > Replace binding  [move ⏎]
+    Add alternate binding  [move ⏎]
+    Use leader...  [move ⏎]
+    Replace with key chord  [move ⏎]
+    Add alternate key chord  [move ⏎]
+== codex-keymap.txt
+none
+== codex-login-api-key.txt
+none
+== codex-login-bedrock-environment.txt
+title: Welcome to Codex, OpenAI's command-line coding agent
+body: > Set up Amazon Bedrock
+  > Choose another sign-in method  [move ⏎]
+== codex-login-bedrock-fields.txt
+title: Welcome to Codex, OpenAI's command-line coding agent
+body: > Set up Amazon Bedrock
+  > AWS access key ID:  [text]
+    AWS secret access key:  [text]
+    AWS session token (optional):  [text]
+== codex-login-bedrock.txt
+title: Welcome to Codex, OpenAI's command-line coding agent
+body: > Set up Amazon Bedrock
+  > AWS profile  [move ⏎]
+    AWS access keys  [move ⏎]
+    Environment variables  [move ⏎]
+    Bedrock API key  [move ⏎]
+== codex-login-method.txt
+title: Welcome to Codex, OpenAI's command-line coding agent
+body: Choose how you want to use Codex.
+  > Sign in with ChatGPT  [move ⏎]
+    Sign in with Device Code  [move ⏎]
+    Sign in another way  [move ⏎]
+== codex-login-other.txt
+title: Welcome to Codex, OpenAI's command-line coding agent
+body: Sign in another way
+  > Use an OpenAI API key  [move ⏎]
+    Use Amazon Bedrock  [move ⏎]
+== codex-mention-completion.txt
+none
+== codex-model-all-80.txt
+title: Select Model and Effort
+body: 
+  > GPT-6.2-Sol (current)  [move ⏎]
+    GPT-6.2-Astra  [move ⏎]
+    GPT-6.1 Terra  [move ⏎]
+    GPT-6.1-Sol  [move ⏎]
+    GPT-6-Astra  [move ⏎]
+    GPT-6-Sol  [move ⏎]
+    GPT-6-Luna  [move ⏎]
+    GPT-5.6-Sol  [move ⏎]
+== codex-model-all.txt
+title: Select Model and Effort
+body: 
+  > GPT-6.2-Sol (current)  [move ⏎]
+    GPT-6.2-Astra  [move ⏎]
+    GPT-6.1 Terra  [move ⏎]
+    GPT-6.1-Sol  [move ⏎]
+    GPT-6-Astra  [move ⏎]
+    GPT-6-Sol  [move ⏎]
+    GPT-6-Luna  [move ⏎]
+    GPT-5.6-Sol  [move ⏎]
+== codex-overview-help.txt
+none
+== codex-overview-rename.txt
+title: Agent command center  Group: Project  g
+body: All 2
+    ○ Untitled task  [move ⏎]
+  > ○ Review  [move ⏎]
+== codex-overview.txt
+none
+== codex-permissions-full-access-wide.txt
+title: Enable full access?
+body: When Codex runs with full access, it can edit any file on your
+  > Yes, continue anyway  [move ⏎]
+    Cancel  [move ⏎]
+== codex-permissions-full-access.txt
+title: Enable full access?
+body: When Codex runs with full access, it can edit any file on your
+  > Yes, continue anyway  [move ⏎]
+    Cancel  [move ⏎]
+== codex-permissions-wide.txt
+title: Update Model Permissions
+body: 
+    Ask for approval  [move ⏎]
+  > Approve for me (current)  [move ⏎]
+    Full Access  [move ⏎]
+    Read Only  [move ⏎]
+== codex-permissions.txt
+title: Update Model Permissions
+body: 
+  > Ask for approval  [move ⏎]
+    Approve for me  [move ⏎]
+    Full Access  [move ⏎]
+    Read Only  [move ⏎]
+== codex-plugin-detail.txt
+title: Plugins
+body: Default templates · Installed by admin · OpenAI Curated
+  > Back to plugins  [move ⏎]
+== codex-plugins.txt
+none
+== codex-reasoning-80.txt
+title: Select Reasoning Level for GPT-6.2-Sol
+body: 
+  > Low (default)  [move ⏎]
+    Medium  [move ⏎]
+    High  [move ⏎]
+    Extra high  [move ⏎]
+    More reasoning…  [move ⏎]
+== codex-reasoning-advanced.txt
+title: Advanced Reasoning
+body: ⚠ Consumes usage limits faster
+  > Max  [move ⏎]
+    Ultra  [move ⏎]
+== codex-reasoning.txt
+title: Select Reasoning Level for GPT-6.2-Sol
+body: 
+  > Low (default)  [move ⏎]
+    Medium  [move ⏎]
+    High  [move ⏎]
+    Extra high  [move ⏎]
+    More reasoning…  [move ⏎]
+== codex-resume-preview.txt
+none
+== codex-resume.txt
+none
+== codex-review-custom.txt
+none
+== codex-review.txt
+title: Select a review preset
+body: 
+  > Review against a base branch  [move ⏎]
+    Review uncommitted changes  [move ⏎]
+    Review a commit  [move ⏎]
+    Custom review instructions  [move ⏎]
+== codex-session-archive.txt
+title: Archive this session?
+body: Are you sure? This will archive the current session
+  > No, don't archive  [move ⏎]
+    Yes, archive  [move ⏎]
+== codex-session-delete.txt
+title: Delete this session?
+body: Also deletes subagents and saved side chats. Cannot be undone.
+  > No, keep this session  [move ⏎]
+    Yes, delete and return to command center  [move ⏎]
+== codex-session-directory.txt
+title: Working directory · resume
+body: Session = latest cwd recorded in the resumed session
+  > Use session directory (/home/tester/.cache/popup-probe/codex-scratch)  [move ⏎]
+    Use current directory (/home/tester/.cache/popup-probe/codex-other-cwd)  [move ⏎]
+    Always use session directory  [move ⏎]
+    Always use current directory  [move ⏎]
+== codex-skill-completion.txt
+none
+== codex-skills-manage.txt
+title: Enable/Disable Skills
+body: Turn skills on or off. Your changes are saved automatically.
+  > [x] add-concept  [move Space]
+    [x] agent-desktop  [move Space]
+    [x] agents-sdk  [move Space]
+    [x] animate-expo  [move Space]
+    [x] archify  [move Space]
+    [x] basin  [move Space]
+    [x] bend-check  [move Space]
+    [x] bend-write  [move Space]
+== codex-skills.txt
+title: Skills
+body: Choose an action
+  > List skills  [move ⏎]
+    Enable/Disable Skills  [move ⏎]
+== codex-slash-argument.txt
+none
+== codex-slash-command.txt
+none
+== codex-startup-hook-review.txt
+title: Hooks need review
+body: 1 hook is new or changed.
+  > Review hooks  [move ⏎]
+    Trust all and continue  [move ⏎]
+    Continue without trusting (hooks won't run)  [move ⏎]
+== codex-statusline.txt
+none
+== codex-theme.txt
+title: Select Syntax Theme
+body: Move up/down to live preview themes
+    Type to filter themes...  [text]
+    base16-eighties-dark  [move ⏎]
+    base16-mocha-dark  [move ⏎]
+    base16-ocean-dark  [move ⏎]
+    base16-ocean-light  [move ⏎]
+    catppuccin-frappe  [move ⏎]
+    catppuccin-latte  [move ⏎]
+    catppuccin-macchiato  [move ⏎]
+  > catppuccin-mocha (current)  [move ⏎]
+== codex-thread-name.txt
+none
+== codex-title.txt
+none
+== codex-trust-folder-80.txt
+title: Folder access
+body: /home/tester/.cache/popup-probe/codex-scratch-80
+  > Trust and continue  [move ⏎]
+    Back to Agent Command Center  [move ⏎]
+== codex-trust-folder-restricted.txt
+title: Folder access
+body: /home/tester/.cache/popup-probe/codex-scratch-80
+  > Open restricted  [move ⏎]
+    Back to Agent Command Center  [move ⏎]
+== codex-trust-folder-wide.txt
+title: Folder access
+body: /home/tester/.cache/popup-probe/codex-scratch-80
+  > Trust and continue  [move ⏎]
+    Back to Agent Command Center  [move ⏎]
+== codex-tui-mode.txt
+title: TUI mode for next launch
+body: 
+    Scrollback  [move ⏎]
+  > Fullscreen (current)  [move ⏎]
+== codex-update-available-80.txt
+title: Update available · 0.173.0 → 0.174.0
+body: Release notes: https://github.com/openai/codex/releases/latest
+  > Update now (runs `npm install -g @openai/codex`)  [move ⏎]
+    Skip  [move ⏎]
+    Skip until next version  [move ⏎]
+== codex-update-available.txt
+title: Update available · 0.173.0 → 0.174.0
+body: Release notes: https://github.com/openai/codex/releases/latest
+  > Update now (runs `npm install -g @openai/codex`)  [move ⏎]
+    Skip  [move ⏎]
+    Skip until next version  [move ⏎]
+== codex-usage-reset.txt
+title: Usage limit resets
+body: 2 usage limit resets available.
+  > Full reset  [move ⏎]
+    Full reset  [move ⏎]
+    Cancel  [move ⏎]
+== codex-usage.txt
+title: Usage
+body: Account usage and resets.
+  > View analytics  [move ⏎]
+    Redeem reset  [move ⏎]
+== codex-voice-settings.txt
+title: Voice settings
+body: 
+  > Set sound devices  [move ⏎]
+    Choose a voice  [move ⏎]
+== codex-warnings.txt
+none

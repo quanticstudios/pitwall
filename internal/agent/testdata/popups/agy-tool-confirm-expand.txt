@@ -1,0 +1,24 @@
+Expanded Tool Permission Editor
+────────────────────────────────────────────────────────────────────────────────
+
+  Full Command:
+    echo hi
+
+
+────────────────────────────────────────────────────────────────────────────────
+  Requested Permission (Editable):
+  > echo hi
+
+
+
+
+
+
+
+
+
+
+
+
+  enter confirm · esc back · pgup/pgdown scroll Full Command
+esc to cancel                                                Gemini 4 Neon · low

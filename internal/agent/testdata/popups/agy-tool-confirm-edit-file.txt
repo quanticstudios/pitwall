@@ -1,0 +1,24 @@
+
+● Edited 1 file (test.txt) (ctrl+o to expand)
+
+  Created /home/tester/.cache/popup-probe/work-probe/test.txt containing hi.
+
+────────────────────────────────────────────────────────────
+> Replace hi with bye in test.txt
+
+● Edited 1 file (test.txt) (ctrl+o to expand)
+
+Pending edit
+────────────────────────────────────────────────────────────────────────────────
+
+/home/tester/.cache/popup-probe/work-probe/test.txt  +1 -1
+  1  -  hi
+  1  +  bye
+
+  shift+tab to auto-approve file edits
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                                                Gemini 4 Neon · low

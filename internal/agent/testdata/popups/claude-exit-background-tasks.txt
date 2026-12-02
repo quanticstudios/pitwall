@@ -1,0 +1,24 @@
+  Fable 5.2 is here for your longest and toughest coding tasks. It draws down
+  usage faster than Opus 5.5. Switch with /model.
+  1 more notice hidden (ctrl+o to expand)
+
+❯ Run the Bash command sleep 900 with run_in_background true. Then stop, do not
+  wait.
+
+  Ran 1 shell command
+
+● The sleep 900 command is running in the background as task bt409x2tr. I'm not
+  waiting on it.
+
+✻ Cogitated for 2s · done 4:28 PM · 1 shell still running
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background work is running
+  The following will stop when you exit:
+
+  shell · Sleep for 900 seconds in background
+
+  ❯ 1. Exit and stop tasks
+    2. Move to background and exit
+    3. Stay
+
+  Enter to confirm · Esc to cancel

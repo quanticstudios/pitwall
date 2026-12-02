@@ -1,0 +1,24 @@
+  Agent command center  Group: Project  g
+   All 2   Needs you 0   Working 0   Ready 2   Inactive 0                                         tab/shift+tab filter
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      Tasks                                           Status         Updated  │ Task details
+  ~/.cache/popup-probe/codex-scratch  2                                       │
+    ○ Untitled task                                   Ready           1s ago  │ Review
+  › ○ Review                                          Ready           1m ago  │ ○ Ready
+                                                                              │
+                                                                              │ Model: gpt-6.2-sol
+                                                                              │ Reasoning: Unknown
+                                                                              │
+                                                                              │ Project
+                                                                              │ /home/tester/.cache/popup-probe/codex-
+                                                                              │ scratch
+                                                                              │
+                                                                              │ Prompt
+                                                                              │ //review
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+                                                                              │
+  ? help  esc back  ↑/↓ move  enter open  n new

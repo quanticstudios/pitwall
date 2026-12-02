@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.334
+▝▜██████▀  Sonnet 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/.cache/popup-probe/scratch
+
+  Fable 5.2 is here for your longest and toughest coding tasks. It draws down
+  usage faster than Opus 5.5. Switch with /model.
+  1 more notice hidden (ctrl+o to expand)
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume session
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search…                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+    scratch
+
+  ❯ Background sleep 900 command
+    2 minutes ago · master · 350.3KB
+
+    Pitwall #2.1 /model command
+    3 minutes ago · master · 641.1KB
+
+  Ctrl+A to show all projects · Ctrl+B to only show current branch · Space to
+  preview · Ctrl+R to rename · Type to search · Enter to resume · Esc to close

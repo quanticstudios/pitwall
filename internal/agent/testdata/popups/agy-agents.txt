@@ -1,0 +1,24 @@
+> /effort
+  ⎿  Exited /effort command
+
+> /hooks
+  ⎿  Exited /hooks command
+
+> /config
+  ⎿  Exited /config command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Create New Agents
+  Workspace: /home/tester/.cache/popup-probe/work-probe/.agents/agents/{agent...
+  Global: /home/tester/.cache/popup-probe/home-onboard/.gemini/config/agents/...
+
+
+Available Agents
+> ● default  Default agent
+
+Keyboard: ↑/↓ Navigate  enter Select / Toggle  k Kill Active Subagent  esc Go
+Back
+
+                                                     auto · Gemini 4 Neon · high

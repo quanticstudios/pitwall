@@ -1,0 +1,24 @@
+
+  >_ OpenAI Codex (v0.173.0)
+     ~/.cache/popup-probe/codex-scratch
+
+  To get started, describe a task or try one of these commands:
+
+  /i
+  /s  Enable memories?
+  /p  Memories are disabled in this TUI session.
+  /m
+  /r
+    › 1. Yes, enable  Save on the server for new threads without changing
+• Pe                  this thread
+      2. Not now      Keep memories disabled
+• No
+      Learn more: https://developers.openai.com/codex/memories
+      enter select · esc back
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6.2-Sol default · ~/.cache/popup-probe/codex-scratch

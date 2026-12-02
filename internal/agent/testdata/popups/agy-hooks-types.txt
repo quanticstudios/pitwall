@@ -1,0 +1,24 @@
+
+○ Thought for 16.9s (The command input arrived as raw text rather than an i...)
+● Ran (which pitwall; ls -la) (ctrl+o to expand)
+
+> /model
+  ⎿  Exited /model command
+
+> /effort
+  ⎿  Exited /effort command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+ Hooks
+   5 hook types
+
+ > PreToolUse      Before tool execution
+   PostToolUse     After tool execution
+   PreInvocation   Before each LLM invocation
+   PostInvocation  After each LLM invocation
+   Stop            When agent tries to exit
+
+   ↑/↓ Navigate · enter Select
+                                                     auto · Gemini 4 Neon · high

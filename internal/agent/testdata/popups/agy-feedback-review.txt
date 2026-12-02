@@ -1,0 +1,24 @@
+
+> /skills
+  ⎿  Exited /skills command
+
+> /tasks
+  ⎿  Exited /tasks command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Review Submission Data  (You can always provide manual feedback via /feedback)
+
+Your feedback helps improve Antigravity CLI. The following sanitized data will b
+
+Feedback: Code doesn't work (e.g., syntax errors, bad logic)
+
+Additional Details (optional):
+
+
+
+
+ ctrl+s Submit Feedback   esc Back
+
+                                                     auto · Gemini 4 Neon · high

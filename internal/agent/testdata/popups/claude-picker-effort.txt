@@ -1,0 +1,24 @@
+
+
+● /model is a built-in Claude Code command, so I can't run it from here. Type it
+  yourself at the prompt to pick a model.
+
+  This session is on Sonnet 5.5 (claude-sonnet-5-5). Your CLAUDE.md says Sonnet
+  is only for dev walks, one-PR fleet workers and read-only search. For planning
+  or hard work, claude-opus-5-5[1m] at high is the default.
+
+✻ Sautéed for 2s · done 4:20 PM
+
+❯ /model
+  ⎿  Kept model as Sonnet 5.5
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Effort
+
+         Faster                             Smarter
+         ──────────▲───────────────────────────────      Ultracode  off
+         low     medium     high     xhigh      max      Tab to toggle
+
+                        The default effort for this model
+
+
+  ←/→ to adjust · s to use this session only · Enter to save · Esc to cancel

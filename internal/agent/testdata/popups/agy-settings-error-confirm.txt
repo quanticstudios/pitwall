@@ -1,0 +1,12 @@
+⚠ Overwrite settings.json?
+
+  /home/tester/.cache/popup-probe/home-seterr/.gemini/antigravity-cli/settings.j
+
+Everything in it is lost, including any saved command approvals.
+A timestamped copy is saved next to it.
+
+> Cancel
+  Overwrite
+
+  enter Confirm · esc Back
+                                                     auto · Gemini 4 Neon · high

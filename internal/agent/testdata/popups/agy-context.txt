@@ -1,0 +1,24 @@
+  ⎿  Exited /tasks command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+└ Context Usage
+◉ ◉ ◉ ◉ ◉ ◉ □ □ □ □ □ □ □ □ □ □     Gemini 4 Neon (High)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     15.5k/1.0M tokens (1.5%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     Auto-compact at server default
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     To override, set
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     AGY_CLI_AUTO_COMPACT_OVERRIDE (e.g.
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     800000, 800K, 80%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     Token usage by category
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ◉ User messages: 178 tokens (0.0%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ◉ Agent responses: 463 tokens (0.0%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ◉ Tool calls: 707 tokens (0.1%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ⛁ System prompt: 4.2k tokens (0.4%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ⛁ System tools: 8.3k tokens (0.8%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ⛁ Skills: 1.1k tokens (0.1%)
+  (1–13 of 16 lines)
+
+Related: /artifact · /skill · /rewind
+  ↑/↓ Scroll · pgup/pgdown Page · ctrl+end Bottom · ctrl+home Top · esc Close
+                                                     auto · Gemini 4 Neon · high

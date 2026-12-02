@@ -1,0 +1,24 @@
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+
+  PreToolUse hooks
+  1 hook needs review before it can run.
+
+  [x]  1  Unnamed hook
+› [!]  2  Unnamed hook · new
+
+  Event     PreToolUse
+  Matcher   *
+  Source    User config - ~/.cache/popup-probe/codex-hooks-home/hooks.json
+  Command   /bin/true
+  Mode      Sync
+  Timeout   600s
+  Trust     New hook - review required
+
+
+  t trust · esc back

@@ -1,0 +1,24 @@
+● I created b.txt in /home/tester/.cache/popup-probe/scratch/ with the content
+  x.
+
+✻ Churned for 2s · done 4:32 PM
+
+❯ /add-dir ../scratch2
+  ⎿  Did not add ../scratch2 as a working directory.
+
+❯ Use the Read tool on /etc/hostname. Nothing else.
+
+  Reading /etc/hostname
+  ⎿  /etc/hostname
+
+────────────────────────────────────────────────────────────────────────────────
+ Read file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Read(/etc/hostname)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, allow reading from /etc during this session
+   3. No
+
+ Esc to cancel · Tab to amend

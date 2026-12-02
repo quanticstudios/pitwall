@@ -1,0 +1,7 @@
+ implementation_plan.md
+>   1     Create hello.txt in the workspace containing hello.
+    2     Verify the file exists and has the expected content.
+
+  c comment · ctrl+g editor · l hide lines · / search · g/G top/bottom
+  ctrl+u/ctrl+d half page · esc close
+                                                      plan · Gemini 4 Neon · low

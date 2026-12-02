@@ -1,0 +1,24 @@
+  /review - review any changes and find issues
+
+• Permission selection requested: Approve for me
+
+• No previous message to edit.
+
+• Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set.
+
+• Permission selection requested: Read Only
+
+• No previous message to edit.
+
+
+› //review
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+  Custom review instructions
+
+› Type instructions and press Enter
+
+  enter submit · esc back

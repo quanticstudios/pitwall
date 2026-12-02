@@ -1,0 +1,24 @@
+
+  The earlier edit to notes.txt was also rejected, so the file still says
+  "hello".
+
+✻ Brewed for 5s · done 4:25 PM
+
+❯ Use the AskUserQuestion tool to ask me one question: which color do I prefer,
+  options Red, Green, Blue. Then stop.
+────────────────────────────────────────────────────────────────────────────────
+ ☐ Color
+
+Which color do you prefer?
+
+❯ 1. Red
+     Red
+  2. Green
+     Green
+  3. Blue
+     Blue
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

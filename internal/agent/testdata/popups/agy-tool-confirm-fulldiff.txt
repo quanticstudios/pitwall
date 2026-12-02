@@ -1,0 +1,7 @@
+work-probe/test.txt  +1                                               change 1/1
+
+> 1  +  hi
+
+  n/N next/prev diff · / search · ←/→ cycle file · c comment · d delete comment
+  esc back
+esc to cancel                                                Gemini 4 Neon · low

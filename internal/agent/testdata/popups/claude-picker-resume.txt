@@ -1,0 +1,24 @@
+  yourself at the prompt to pick a model.
+
+  This session is on Sonnet 5.5 (claude-sonnet-5-5). Your CLAUDE.md says Sonnet
+  is only for dev walks, one-PR fleet workers and read-only search. For planning
+  or hard work, claude-opus-5-5[1m] at high is the default.
+
+✻ Sautéed for 2s · done 4:20 PM
+
+❯ /model
+  ⎿  Kept model as Sonnet 5.5
+
+❯ /effort
+  ⎿  Cancelled
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume session
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search…                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+    scratch
+
+  No sessions in this project yet
+
+  Ctrl+A to show all projects · Ctrl+B to only show current branch · Esc to
+  close

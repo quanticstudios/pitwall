@@ -1,0 +1,12 @@
+  Welcome to Codex, OpenAI's command-line coding agent
+
+> Set up Amazon Bedrock
+
+  Enter your AWS access keys.
+
+> AWS access key ID:
+  AWS secret access key:
+  AWS session token (optional):
+
+  Press enter to continue
+  Press esc to go back

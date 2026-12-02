@@ -1,0 +1,24 @@
+  ⎿  Exited /tasks command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+└ Models & Quota
+
+  Account: user@example.org
+
+GEMINI MODELS
+  Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, O
+
+  Weekly Limit Remaining
+    [█████████████████████████████████████████████░░░░░] 89.98%
+    Refreshes in 5d 21h 52m
+
+  Five Hour Limit Remaining
+    [████████████████████████████████████████████████░░] 95.99%
+    Refreshes in 3h 59m
+
+  (1–11 of 30 lines)
+
+  ↑/↓ Scroll · pgup/pgdown Page · ctrl+end Bottom · ctrl+home Top · esc Close
+                                                     auto · Gemini 4 Neon · high

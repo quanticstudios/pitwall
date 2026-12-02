@@ -1,0 +1,20 @@
+
+
+✻ Cooked for 1s · done 4:26 PM
+
+❯ Use AskUserQuestion once with two questions: Q1 header Fruits, multiSelect
+  true, which fruits do I like, options Apple, Banana, Cherry. Q2 header Size,
+  single select, options Small, Large. Then stop.
+
+────────────────────────────────────────────────────────────────────────────────
+←  ☒ Fruits  ☒ Size  ✔ Submit  →
+
+Review your answers
+
+ ● Which fruits do you like?
+   → Apple
+ ● Which size do you prefer?
+   → Small
+
+❯ 1. Submit answers
+  2. Cancel

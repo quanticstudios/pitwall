@@ -1,0 +1,24 @@
+• No previous message to edit.
+
+• Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set.
+
+• Permission selection requested: Read Only
+
+• No previous message to edit.
+
+
+› //review
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+  Usage limit resets
+  2 usage limit resets available.
+
+
+› 1. Full reset  Expires 11:42 PM on 12 Dec 2026
+  2. Full reset  Expires 7:14 AM on 26 Dec 2026
+  3. Cancel
+
+  enter choose · esc back
