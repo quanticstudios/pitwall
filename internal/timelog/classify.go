@@ -15,13 +15,15 @@ const (
 	Wait         = "wait"
 
 	// Shell commands.
-	Test    = "test"
-	Build   = "build"
-	Lint    = "lint" // and format
-	Git     = "git"
-	CI      = "ci" // gh, and sleeps and polls
-	Install = "install"
-	Shell   = "shell" // any other command
+	Test       = "test"
+	Build      = "build"
+	Lint       = "lint" // and format
+	Git        = "git"
+	CI         = "ci" // gh and its polling loops
+	Sleep      = "sleep"
+	WorkerWait = "worker-wait"
+	Install    = "install"
+	Shell      = "shell" // any other command
 
 	// Other tools.
 	Search = "read" // reading and searching files
@@ -33,7 +35,7 @@ const (
 )
 
 // Kinds is every kind, in the order a report lists them.
-var Kinds = []string{Model, Unattributed, Test, Build, CI, Lint, Git, Install, Shell, Search, Edit, Agent, Web, MCP, Tool, Wait}
+var Kinds = []string{Model, Unattributed, Test, Build, CI, Sleep, WorkerWait, Lint, Git, Install, Shell, Search, Edit, Agent, Web, MCP, Tool, Wait}
 
 // Label names kind for a person.
 func Label(kind string) string {
@@ -54,6 +56,10 @@ func Label(kind string) string {
 		return "Git"
 	case CI:
 		return "CI and gh"
+	case Sleep:
+		return "Sleeps and polling"
+	case WorkerWait:
+		return "Pitwall waits"
 	case Install:
 		return "Installs"
 	case Shell:
@@ -104,18 +110,13 @@ var segments = regexp.MustCompile("'[^']*'|\"(?:\\\\.|[^\"\\\\])*\"|&&|\\|\\||[;
 // substitutions are commands that run inside double-quoted words.
 var substitutions = regexp.MustCompile("\\$\\(([^)]*)\\)|`([^`]*)`")
 
-// Ranks: a compound command is the kind of its highest-ranked part, so
-// "go build && go test" is a test and "sleep 30; gh pr checks" CI. A
-// sleep alone is a poll, CI, but below everything that does work.
-var rank = map[string]int{CI: 7, Test: 6, Build: 5, Lint: 4, Install: 3, "sleep": 2, Git: 1}
+// The highest-ranked part classifies a compound command.
+var rank = map[string]int{CI: 8, Test: 7, Build: 6, Lint: 5, Install: 4, WorkerWait: 3, Sleep: 2, Git: 1}
 
 // Command is the kind of a shell command line.
 // ponytail: a word list per tool; a command it does not know is Shell.
 func Command(line string) string {
 	k, _ := command(line, true)
-	if k == "sleep" {
-		return CI
-	}
 	return k
 }
 
@@ -278,7 +279,12 @@ func kind(prog string, args []string) string {
 	case "gh":
 		return CI
 	case "sleep":
-		return "sleep"
+		return Sleep
+	case "pitwall":
+		if sub == "wait" || sub == "chat" && len(args) > 1 && args[1] == "wait" {
+			return WorkerWait
+		}
+		return Shell
 	case "git":
 		return Git
 	case "go":

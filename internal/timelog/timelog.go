@@ -18,7 +18,7 @@ import (
 )
 
 // Version is the schema version every line carries as "v".
-const Version = 1
+const Version = 2
 
 // MaxSize is the size at which the log moves to <name>.1.
 const MaxSize = 10 << 20

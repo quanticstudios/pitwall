@@ -143,6 +143,8 @@ func (p *Page) timeParts() []part {
 		{"Tests", []string{timelog.Test}, theme.Mix(th.Red, th.Yellow, 0.5)},
 		{"Builds", []string{timelog.Build}, th.Purple},
 		{"CI and gh", []string{timelog.CI}, th.Green},
+		{"Sleeps and polling", []string{timelog.Sleep}, theme.Mix(th.Yellow, th.Red, 0.25)},
+		{"Pitwall waits", []string{timelog.WorkerWait}, theme.Mix(th.Purple, th.Blue, 0.5)},
 		{"Other commands", []string{timelog.Lint, timelog.Git, timelog.Install, timelog.Shell}, theme.Mix(th.Red, th.Purple, 0.5)},
 		{"Files", []string{timelog.Search, timelog.Edit}, th.Yellow},
 		{"Other tools", []string{timelog.Agent, timelog.Web, timelog.MCP, timelog.Tool}, theme.Mix(th.Green, th.Blue, 0.6)},
@@ -236,10 +238,10 @@ func (p *Page) timing() []section {
 	}
 	return append(secs,
 		section{title: "Where the time goes",
-			desc: "Each turn runs from your prompt to the agent stopping. Tool time comes from the hooks around each call, counted once when calls run in parallel; model time is the rest. Hover a part for its hours.",
+			desc: "Each turn runs from your prompt to the agent stopping. Parallel tools count once. Unattributed time covers model and tool time the provider could not distinguish.",
 			rows: []row{{bare: true, control: func(gtx gl.Context) gl.Dimensions { return p.split(gtx, s) }}}},
-		section{title: "Waiting on CI",
-			desc: "Time in gh and in the sleeps and polls around it, inside turns, and the commands that took it. Each turn keeps its five slowest commands of a second or more, so the commands can add up to less.",
+		section{title: "CI and gh",
+			desc: "Time in GitHub commands and their polling loops. Each turn keeps up to five slow commands, so the list can add up to less than the total.",
 			rows: []row{{bare: true, control: func(gtx gl.Context) gl.Dimensions { return p.ciWait(gtx, s) }}}},
 		section{title: "Agent hours per day",
 			desc: "The agents' time in turns that ended each day, waiting on you left out.",
@@ -273,7 +275,7 @@ func (p *Page) timingHead(gtx gl.Context, s *timelog.Summary, win string) gl.Dim
 		sub += " Unattributed time was " + timelog.Pct(n, total) + "."
 	}
 	if waits := s.WaitBreakdown(); waits != "" {
-		sub += " Wait breakdown: " + waits + "."
+		sub += " Time waiting on you includes " + waits + "."
 	}
 	return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
@@ -391,7 +393,7 @@ func (p *Page) dayHours(gtx gl.Context, s *timelog.Summary) gl.Dimensions {
 func (p *Page) ciWait(gtx gl.Context, s *timelog.Summary) gl.Dimensions {
 	ci := s.Parts[timelog.CI]
 	if ci <= 0 {
-		return p.chartEmpty(gtx, "No time in gh, CI polls or sleeps in this window.")
+		return p.chartEmpty(gtx, "No CI or GitHub command time in this window.")
 	}
 	return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
@@ -407,7 +409,11 @@ func (p *Page) ciWait(gtx gl.Context, s *timelog.Summary) gl.Dimensions {
 // ciLine is CI's hours and share of turn time.
 func ciLine(s *timelog.Summary) string {
 	ci := s.Parts[timelog.CI]
-	return fmt.Sprintf("Agents waited %s on CI and gh, %s of turn time.", timelog.Dur(ci), timelog.Pct(ci, s.Agent+s.Wait))
+	line := fmt.Sprintf("CI and GitHub commands took %s, %s of turn time.", timelog.Dur(ci), timelog.Pct(ci, s.Agent+s.Wait))
+	if s.LegacyCI {
+		line += " Older timing records can include sleeps and other polling in this total."
+	}
+	return line
 }
 
 // sinks is ks, commands ranked by total time, each with its runs and

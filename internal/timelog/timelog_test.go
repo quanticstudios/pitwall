@@ -29,8 +29,12 @@ func TestClassify(t *testing.T) {
 		{"Bash", "git status && git diff", Git},
 		{"Bash", "gh pr checks 175 --watch", CI},
 		{"Bash", "sleep 60; gh run view 123", CI},
-		{"Bash", "sleep 30", CI},
-		{"Bash", "until curl -s localhost:8080; do sleep 2; done", CI},
+		{"Bash", "sleep 30", Sleep},
+		{"Bash", "rtk proxy pitwall wait 4 --until idle", WorkerWait},
+		{"Bash", "pitwall chat wait my-chat --timeout 1m", WorkerWait},
+		{"Bash", "pitwall ls", Shell},
+		{"Bash", "git status; sleep 5", Sleep},
+		{"Bash", "until curl -s localhost:8080; do sleep 2; done", Sleep},
 		{"Bash", "git push && gh pr create --fill", CI},
 		{"Bash", "npm ci", Install},
 		{"Bash", "uv sync", Install},
@@ -471,7 +475,7 @@ func TestSummarizePolls(t *testing.T) {
 		t.Fatalf("polls %+v", s.Polls)
 	}
 	r := Report(s, 10, "the last 7 days")
-	for _, want := range []string{"## Waiting on CI", "0.0h, 35% of turn time", "| `gh pr checks` | 2 | 30s | 40s |"} {
+	for _, want := range []string{"## CI and gh", "0.0h, 35% of turn time", "Older timing records", "| `gh pr checks` | 2 | 30s | 40s |"} {
 		if !strings.Contains(r, want) {
 			t.Errorf("report lacks %q:\n%s", want, r)
 		}
@@ -495,7 +499,24 @@ func TestWaitBreakdownAndUnattributedAntigravityTime(t *testing.T) {
 	legacy := e
 	legacy.Waits, legacy.Model, legacy.Unattributed = nil, e.Unattributed, 0
 	s := Summarize([]Event{e, legacy}, at(0), at(30), time.UTC)
-	if s.Parts[Unattributed] != 28000 || s.Parts[Model] != 0 || s.Waits[""] != 15000 {
+	if s.Parts[Unattributed] != 28000 || s.Parts[Model] != 0 || s.Waits[""] != 15000 || s.UnknownWaitTurns != 1 {
 		t.Fatalf("summary %+v", s)
+	}
+}
+
+func TestSummarizeCommandWaits(t *testing.T) {
+	ev := Event{V: Version, T: at(30), Kind: Turn, Ms: 30000,
+		Tools: map[string]int64{Sleep: 10000, WorkerWait: 10000, CI: 10000},
+		Slow:  []Cmd{{"sleep 10", Sleep, 10000}, {"pitwall wait 2", WorkerWait, 10000}, {"gh pr list", CI, 10000}},
+	}
+	s := Summarize([]Event{ev}, at(0), at(30), time.UTC)
+	if s.LegacyCI || s.Parts[Sleep] != 10000 || s.Parts[WorkerWait] != 10000 || len(s.Polls) != 1 || s.Polls[0].Command != "gh pr list" {
+		t.Fatalf("summary %+v", s)
+	}
+	r := Report(s, 5, "all time")
+	for _, name := range []string{Label(Sleep), Label(WorkerWait)} {
+		if !strings.Contains(r, "| "+name+" |") {
+			t.Errorf("report missing %q: %s", name, r)
+		}
 	}
 }

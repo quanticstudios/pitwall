@@ -266,7 +266,7 @@ func Days(evs []Event, from, to time.Time, loc *time.Location) []Day {
 }
 
 // errorWords mark the line of an output that says what went wrong.
-var errorWords = []string{"error", "not found", "no such", "no matches", "permission denied", "unknown", "invalid", "unrecognized", "cannot", "failed", "fatal", "zsh:", "bash:"}
+var errorWords = []string{"error", "not found", "does not exist", "no such", "no matches", "permission denied", "unknown", "invalid", "unrecognized", "cannot", "failed", "fatal", "zsh:", "bash:"}
 
 // Placeholders, applied in order: quoted text first, as it may hold the
 // rest; a glob before a path, as /x/* is both. A path, absolute or with a
@@ -282,6 +282,11 @@ var (
 	shell  = regexp.MustCompile(`^(\w+):N:`)
 	// bare is a line that is only data, such as one file of a listing.
 	bare = regexp.MustCompile(`^(?:<path>|<hex>|N)$`)
+	// Only single commands qualify as probes. A compound command may fail
+	// after a successful search.
+	probe        = regexp.MustCompile(`^(?:(?:rtk(?:[ \t]+proxy)?|command)[ \t]+)*/?(?:[\w.+-]+/)*(rg|grep|pgrep)[ \t]+[^|&;()<>\x60$\r\n\\]+$`)
+	pkillFull    = regexp.MustCompile(`^(?:rtk(?:[ \t]+proxy)?[ \t]+)?/?(?:[\w.+-]+/)*pkill[ \t]+(?:-[A-Za-z]+[ \t]+)*(?:-[A-Za-z]*f[A-Za-z]*|--full)(?:[ \t]|$)`)
+	pythonImport = regexp.MustCompile(`^ModuleNotFoundError: No module named '([\w.]+)'$`)
 )
 
 // shellNoise is lines a shell prints at start, not the command: zoxide's
@@ -306,10 +311,22 @@ const sigLen = 160
 // and shell start noise are dropped first; a line left as a bare path or
 // number gives way to the tool and exit code.
 func Signature(e Event) string {
-	switch {
-	case e.Interrupted:
+	if e.Interrupted {
 		return "Interrupted by you: " + head(e)
-	case e.Quiet:
+	}
+	if e.Kind == Command && strings.TrimSpace(e.Output) == "" {
+		switch e.Exit {
+		case 1:
+			if m := probe.FindStringSubmatch(strings.TrimSpace(e.Command)); m != nil {
+				return "No matches from " + m[1]
+			}
+		case 144:
+			if pkillFull.MatchString(strings.TrimSpace(e.Command)) {
+				return "Exit 144 after pkill with full command matching"
+			}
+		}
+	}
+	if e.Quiet {
 		return "Exit 1 with no output: " + head(e)
 	}
 	line := ""
@@ -326,6 +343,9 @@ func Signature(e Event) string {
 		line = l
 	}
 	line = strings.TrimPrefix(line, "…")
+	if pythonImport.MatchString(line) {
+		return line
+	}
 	line = quoted.ReplaceAllString(line, "<str>")
 	line = glob.ReplaceAllString(line, "<glob>")
 	line = path.ReplaceAllString(line, "$1<path>")

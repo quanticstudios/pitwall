@@ -14,18 +14,20 @@ import (
 
 // Summary is a window of the log as Settings shows it. Times are ms.
 type Summary struct {
-	From, To    time.Time
-	Turns       int
-	Median, P90 int64 // a turn's wall time
-	Agent, Wait int64 // the agents' time, waiting on the user left out, and that wait
-	Reply       int64 // the median time the user took to send the next prompt
-	Replies     int
-	Parts       map[string]int64           // Model, Unattributed, Wait and each tool kind
-	Waits       map[model.AgentState]int64 // empty state for waits logged without a kind
-	Days        []Day
-	Sinks       []Sink
-	Polls       []Sink // CI's kept commands by Poll name, the most time first
-	Tabs        []Tab
+	From, To         time.Time
+	Turns            int
+	Median, P90      int64 // a turn's wall time
+	Agent, Wait      int64 // the agents' time, waiting on the user left out, and that wait
+	Reply            int64 // the median time the user took to send the next prompt
+	Replies          int
+	Parts            map[string]int64           // Model, Unattributed, Wait and each tool kind
+	Waits            map[model.AgentState]int64 // empty state for waits logged without a kind
+	UnknownWaitTurns int
+	LegacyCI         bool
+	Days             []Day
+	Sinks            []Sink
+	Polls            []Sink // CI's kept commands by Poll name, the most time first
+	Tabs             []Tab
 }
 
 // Day is the parts of the turns that ended on Date, local time.
@@ -132,6 +134,12 @@ func Summarize(evs []Event, from, to time.Time, loc *time.Location) Summary {
 		}
 		if remaining > 0 {
 			s.Waits[""] += remaining
+		}
+		if remaining > 0 || e.Waits[""] > 0 {
+			s.UnknownWaitTurns++
+		}
+		if e.V <= 1 && e.Tools[CI] > 0 {
+			s.LegacyCI = true
 		}
 		for k, v := range e.Tools {
 			parts[k] += v
@@ -310,10 +318,18 @@ func (s Summary) WaitBreakdown() string {
 		{model.StatePendingApproval, "approvals"},
 		{model.StateAwaitingInput, "questions"},
 		{model.StatePlanReady, "plans"},
-		{"", "unknown reason"},
+		{"", "with an unknown reason"},
 	} {
 		if n := s.Waits[v.kind]; n > 0 {
-			parts = append(parts, Dur(n)+" "+v.name)
+			part := Dur(n) + " " + v.name
+			if v.kind == "" {
+				turns := "turns"
+				if s.UnknownWaitTurns == 1 {
+					turns = "turn"
+				}
+				part += fmt.Sprintf(" in %d %s", s.UnknownWaitTurns, turns)
+			}
+			parts = append(parts, part)
 		}
 	}
 	return strings.Join(parts, ", ")
@@ -341,9 +357,12 @@ func Report(s Summary, n int, span string) string {
 	fmt.Fprintf(&b, "I run several coding agents in parallel, one tab per task. pitwall timed their turns from my prompt to the agent stopping. "+
 		"Find what takes the most time and tell me what to change to cut it: my CLAUDE.md or AGENTS.md, tests, builds, CI or how I review.\n\n")
 	fmt.Fprintf(&b, "- %d turns, median %s, p90 %s\n", s.Turns, Dur(s.Median), Dur(s.P90))
-	fmt.Fprintf(&b, "- Agents worked %s; inside turns they waited %s on me (approvals, questions, plans)\n", Hours(s.Agent), Hours(s.Wait))
+	fmt.Fprintf(&b, "- Agent time was %s. Agents waited %s on me during turns.\n", Hours(s.Agent), Hours(s.Wait))
 	if waits := s.WaitBreakdown(); waits != "" {
-		fmt.Fprintf(&b, "- Wait breakdown: %s\n", waits)
+		fmt.Fprintf(&b, "- Time waiting on me includes %s.\n", waits)
+	}
+	if s.Parts[Unattributed] > 0 {
+		b.WriteString("- Unattributed time covers model and tool time the provider could not distinguish.\n")
 	}
 	if s.Replies > 0 {
 		fmt.Fprintf(&b, "- After a turn ended, I took a median %s to send the next prompt (%d replies)\n", Dur(s.Reply), s.Replies)
@@ -353,7 +372,10 @@ func Report(s Summary, n int, span string) string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", Label(k), Hours(s.Parts[k]), Pct(s.Parts[k], total))
 	}
 	if ci := s.Parts[CI]; ci > 0 {
-		fmt.Fprintf(&b, "\n## Waiting on CI\n\nAgents spent %s, %s of turn time, in `gh` and the sleeps and polls around it.\n", Hours(ci), Pct(ci, total))
+		fmt.Fprintf(&b, "\n## CI and gh\n\nCI and GitHub commands took %s, %s of turn time.\n", Hours(ci), Pct(ci, total))
+		if s.LegacyCI {
+			b.WriteString("Older timing records can include sleeps and other polling in this total.\n")
+		}
 		if len(s.Polls) > 0 {
 			b.WriteString("\n| Command | Runs | Median | Total |\n| --- | --- | --- | --- |\n")
 			for _, k := range s.Polls[:min(n, len(s.Polls))] {
