@@ -57,6 +57,17 @@ type screenWait struct {
 	detail     string
 	stillCells []vt.Cell
 	stillCount int
+	// before is the activity a popup on an idle pane replaced, nil for none.
+	before *model.Activity
+}
+
+// popupRule names a waiting state checkWaiting read from a popup on an
+// idle, hooked pane.
+const popupRule = "screen-popup"
+
+// idleState reports a hooked pane's state between turns.
+func idleState(s model.AgentState) bool {
+	return s == "" || s == model.StateCompleted
 }
 
 // noteWorkState updates workStart whenever pane id enters or leaves
@@ -83,6 +94,7 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 		prov     model.Provider
 		hookSeq  uint64
 		promoted bool
+		idle     bool
 		state    model.AgentState
 	}
 	var checks []check
@@ -93,11 +105,13 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 		if p == nil || sp.Exited {
 			continue
 		}
-		ai := d.activityIndex(sp.ID)
-		if ai < 0 {
+		hooked := !d.live.hookAt[sp.ID].IsZero()
+		var a model.Activity
+		if ai := d.activityIndex(sp.ID); ai >= 0 {
+			a = d.st.Activities[ai]
+		} else if !hooked {
 			continue
 		}
-		a := d.st.Activities[ai]
 		prov := a.Provider
 		if prov == "" {
 			prov = sp.Provider
@@ -107,7 +121,10 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 		}
 		sw := d.live.screenWait[sp.ID]
 		owned := sw != nil && sw.promoted && waits(a.State) && a.UpdatedAt.Equal(sw.promotedAt)
-		if a.State != model.StateWorking && !owned {
+		// why: detect reads an unhooked pane's popup itself; hooks own a hooked
+		// pane, and send nothing for a popup between turns.
+		idle := hooked && idleState(a.State)
+		if a.State != model.StateWorking && !owned && !idle {
 			continue
 		}
 		keep[sp.ID] = true
@@ -117,6 +134,7 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 			prov:     prov,
 			hookSeq:  d.live.hookSeq[sp.ID],
 			promoted: owned,
+			idle:     idle,
 			state:    a.State,
 		})
 	}
@@ -140,17 +158,23 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 			d.mu.Unlock()
 			continue
 		}
-		ai := d.activityIndex(c.id)
-		if ai < 0 {
+		var a model.Activity
+		if ai := d.activityIndex(c.id); ai >= 0 {
+			a = d.st.Activities[ai]
+		} else if !c.idle {
 			delete(d.live.screenWait, c.id)
 			d.mu.Unlock()
 			continue
 		}
-		a := d.st.Activities[ai]
 		sw := d.live.screenWait[c.id]
 
 		if sw != nil && sw.promoted && waits(a.State) && a.UpdatedAt.Equal(sw.promotedAt) {
 			d.updatePromotedWait(ctx, c.id, c.prov, sw, scr, screenState, detail, trace, g)
+			d.mu.Unlock()
+			continue
+		}
+		if c.idle && idleState(a.State) {
+			d.checkIdlePopup(ctx, c.id, c.prov, a, trace, detail, now)
 			d.mu.Unlock()
 			continue
 		}
@@ -179,8 +203,9 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 		// folder trust, plan) promote within agyPromptDelay (~1-2s). User TUI
 		// menus (/model, /settings) have screenState == "" and never enter
 		// this branch.
+		popup := trace.Rule == agent.PopupRule
 		if c.prov == model.ProviderAntigravity && (screenState == model.StatePendingApproval ||
-			screenState == model.StateAwaitingInput ||
+			(screenState == model.StateAwaitingInput && !(popup && sw.userMenu)) ||
 			(screenState == model.StatePlanReady && !sw.userMenu)) {
 			if now.Sub(sw.firstSeen) >= agyPromptDelay.get() {
 				d.promoteScreenWait(ctx, c.id, c.prov, sw, screenState, detail, "agy-screen", trace)
@@ -219,6 +244,37 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 	}
 }
 
+// checkIdlePopup makes a hooked pane between turns wait on the popup its
+// screen shows, once it has stayed agyPromptDelay, unless the user opened it
+// in the TUI. Callers hold d.mu.
+func (d *Daemon) checkIdlePopup(ctx context.Context, id string, prov model.Provider, a model.Activity, trace agent.ScreenTrace, detail string, now time.Time) {
+	if trace.Rule != agent.PopupRule {
+		delete(d.live.screenWait, id)
+		return
+	}
+	if d.live.screenWait == nil {
+		d.live.screenWait = map[string]*screenWait{}
+	}
+	sw := d.live.screenWait[id]
+	tuiKey := d.live.tuiKeyAt[id]
+	if sw == nil {
+		sw = &screenWait{firstSeen: now, userMenu: !tuiKey.IsZero() && now.Sub(tuiKey) <= userMenuWindow.get()}
+		if a.State != "" {
+			sw.before = &a
+		}
+		d.live.screenWait[id] = sw
+	}
+	if sw.userMenu || tuiKey.After(sw.firstSeen) {
+		sw.userMenu = true // keys while it shows: the user is answering in the TUI
+		return
+	}
+	if now.Sub(sw.firstSeen) >= agyPromptDelay.get() {
+		before := sw.before
+		d.promoteScreenWait(ctx, id, prov, sw, model.StateAwaitingInput, detail, popupRule, trace)
+		sw.before = before
+	}
+}
+
 // promoteScreenWait moves pane id into waiting state target from screen
 // detection and records ownership on sw so checkWaiting can clear it when the
 // prompt leaves. Callers hold d.mu.
@@ -236,6 +292,22 @@ func (d *Daemon) promoteScreenWait(ctx context.Context, id string, prov model.Pr
 	}
 }
 
+// restoreActivity puts back before, the activity a popup on an idle pane
+// replaced, as it was: no turn ran, so none ends. Callers hold d.mu.
+func (d *Daemon) restoreActivity(id string, before *model.Activity) {
+	delete(d.live.screenWait, id)
+	i := d.activityIndex(id)
+	switch {
+	case before != nil && i >= 0:
+		d.st.Activities[i] = *before
+	case before != nil:
+		d.st.Activities = append(d.st.Activities, *before)
+	case i >= 0:
+		d.st.Activities = slices.Delete(d.st.Activities, i, i+1)
+	}
+	d.changed()
+}
+
 // updatePromotedWait keeps a screen-promoted waiting state in sync with the
 // screen: updates if a different prompt replaced it, resumes working when the
 // prompt goes away and work continues, or clears to idle if the screen settles
@@ -245,7 +317,7 @@ func (d *Daemon) updatePromotedWait(ctx context.Context, id string, prov model.P
 	nextState := sw.state
 	nextDetail := sw.detail
 	switch {
-	case sw.rule == "agy-screen":
+	case sw.rule == "agy-screen" || sw.rule == popupRule:
 		if waits(screenState) {
 			stillWaiting = true
 			nextState, nextDetail = screenState, detail
@@ -270,6 +342,11 @@ func (d *Daemon) updatePromotedWait(ctx context.Context, id string, prov model.P
 		delete(d.live.screenWait, id)
 		d.setActivity(ctx, id, prov, model.StateWorking, "")
 		d.recordExplanation(id, prov, model.StateWorking, "screen-resumed", trace)
+		return
+	}
+	if sw.rule == popupRule {
+		d.restoreActivity(id, sw.before)
+		d.recordExplanation(id, prov, screenState, "screen-popup-closed", trace)
 		return
 	}
 	// ScreenNone: wait one poll to distinguish a streaming reply (moving) from

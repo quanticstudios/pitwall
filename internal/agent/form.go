@@ -115,6 +115,9 @@ func cursorMenu(g vt.Grid) (label string, ok bool) {
 // Enter picks the highlighted one instead of sending what was pasted. Each
 // agent is checked with its own rules only.
 func Choosing(p model.Provider, g vt.Grid) bool {
+	if _, ok := WaitingPopup(p, g); ok {
+		return true
+	}
 	switch p {
 	case model.ProviderAntigravity:
 		return agyMenuHint(g) || StateOf(p, g) == model.StateAwaitingInput
@@ -186,6 +189,35 @@ func AnswersYes(p model.Provider, g vt.Grid) bool {
 // does not know. Only a Claude Code question or a Claude Code or Codex
 // approval takes any.
 func Offers(a model.Activity, g vt.Grid) []Offer {
+	out := offers(a, g)
+	if len(out) == 0 && a.State == model.StateAwaitingInput {
+		out = popupOffers(a, g)
+	}
+	return out
+}
+
+// popupOffers are the options of the popup a waits on, by its title in
+// a.Detail: every one a button can pick, which is all but text fields and
+// labels that show twice.
+func popupOffers(a model.Activity, g vt.Grid) []Offer {
+	pp, ok := WaitingPopup(a.Provider, g)
+	if !ok || Summary(pp.Title) != a.Detail {
+		return nil
+	}
+	seen := map[string]int{}
+	for _, o := range pp.Options {
+		seen[o.Label]++
+	}
+	var out []Offer
+	for _, o := range pp.Options {
+		if !o.Text && seen[o.Label] == 1 {
+			out = append(out, Offer{o.Label, o.Key})
+		}
+	}
+	return out
+}
+
+func offers(a model.Activity, g vt.Grid) []Offer {
 	if a.Provider == model.ProviderAntigravity {
 		return agyOffers(a, g)
 	}
@@ -221,9 +253,10 @@ func Offers(a model.Activity, g vt.Grid) []Offer {
 	case model.StatePlanReady:
 		// why: the other yeses also raise the permission mode, which a button
 		// named Approve plan does not say.
-		return pickOption(a.Provider, opts, ApprovePlan, func(low string) bool {
+		out := pickOption(a.Provider, opts, ApprovePlan, func(low string) bool {
 			return strings.Contains(low, "manually approve")
 		})
+		return append(out, planModes(a.Provider, opts)...)
 	case model.StateAwaitingInput:
 		return questionOffers(a, rows, opts, cursor)
 	}
@@ -248,6 +281,21 @@ func pickOption(p model.Provider, opts []formOption, label string, match func(lo
 	}
 	if len(out) != 1 {
 		return nil
+	}
+	return out
+}
+
+// planModes are a Claude Code plan's other yeses, each under its own
+// label, as it says the mode it switches to: "Yes, and use auto mode".
+func planModes(p model.Provider, opts []formOption) []Offer {
+	if p != model.ProviderClaude {
+		return nil
+	}
+	var out []Offer
+	for i, o := range opts {
+		if low := strings.ToLower(o.label); strings.HasPrefix(low, "yes") && !strings.Contains(low, "manually approve") {
+			out = append(out, Offer{o.label, optionKey(p, i, o)})
+		}
 	}
 	return out
 }

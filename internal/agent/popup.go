@@ -43,9 +43,11 @@ const (
 // popupStyle is how one agent draws its popups.
 type popupStyle struct {
 	cursors string // the glyphs that mark the highlighted row
-	rules   string // the dashes of the full-width rule a popup starts below
-	digits  bool   // a numbered row's digit picks it
-	toggle  string // the key that ticks a checkbox the cursor is on
+	// numCursors are the glyphs that mark a numbered row, "" for cursors.
+	numCursors string
+	rules      string // the dashes of the full-width rule a popup starts below
+	digits     bool   // a numbered row's digit picks it
+	toggle     string // the key that ticks a checkbox the cursor is on
 	// crop reads a dialog drawn over the transcript from the cursor's
 	// column, as Codex centres some over old text.
 	crop bool
@@ -57,7 +59,7 @@ var popupStyles = map[model.Provider]popupStyle{
 	// Codex's numbers are not shortcuts.
 	model.ProviderCodex: {cursors: "›>", toggle: keySpace, crop: true},
 	// agy's sign-in menus ignore their numbers; arrows work everywhere.
-	model.ProviderAntigravity: {cursors: ">›", rules: "─", toggle: keySpace},
+	model.ProviderAntigravity: {cursors: ">›", numCursors: ">", rules: "─", toggle: keySpace},
 }
 
 var (
@@ -118,7 +120,8 @@ func emptyRow(s string) bool { return strings.TrimSpace(s) == "" }
 // fullRule reports a rule of the agent's dashes across the whole width.
 func (r *popupReader) fullRule(y int) bool {
 	row := r.rows[y]
-	if r.st.rules == "" || len(row) < r.cols-1 {
+	// why: agy rules off a user message at 60 columns; a popup's spans the pane.
+	if r.st.rules == "" || len(row) < min(r.cols-1, 70) || row[0] == ' ' {
 		return false
 	}
 	for _, c := range row {
@@ -192,6 +195,9 @@ func (r *popupReader) listAt(cy, cx int) *Popup {
 	var opts []optSpan
 	cursor := -1
 	if m := numbered.FindStringSubmatch(rest); m != nil {
+		if r.st.numCursors != "" && !strings.ContainsRune(r.st.numCursors, []rune(head)[cx]) {
+			return nil // another agent's numbered menu
+		}
 		opts, cursor = r.numberedList(cy, labelCol)
 	} else {
 		opts, cursor = r.plainList(cy, labelCol)
@@ -668,4 +674,80 @@ func (r *popupReader) keys() *Popup {
 func agyStatus(s string) bool {
 	return strings.Contains(s, " · ") && (strings.HasPrefix(s, "auto · ") || strings.HasPrefix(s, "plan · ") ||
 		strings.HasPrefix(s, "default · ") || strings.HasPrefix(s, "accept-edits · ") || strings.Contains(s, "      "))
+}
+
+// PopupRule is the ScreenTrace rule of a state read from a popup.
+const PopupRule = "popup/title"
+
+// WaitingPopup is the popup on agent p's screen g that no other path
+// answers: not a question, which has its own reader, and not a permission
+// prompt, whose first option is a Yes and another a No. A plan the
+// screen rules catch first never reaches it.
+func WaitingPopup(p model.Provider, g vt.Grid) (*Popup, bool) {
+	pp, ok := ReadPopup(p, g)
+	if !ok || ReadQuestion(p, g) != nil || permissionPrompt(p, pp) {
+		return nil, false
+	}
+	return pp, true
+}
+
+// permissionPrompt reports a popup that asks Yes or No first, where
+// Allow's key picks the Yes. Claude Code's Allow presses 1, so its Yes and
+// No dialog with no digits, such as making auto mode the default, is a
+// popup like any other.
+func permissionPrompt(p model.Provider, pp *Popup) bool {
+	if len(pp.Options) < 2 || !yesNo(pp.Options[0].Label, "yes") {
+		return false
+	}
+	if p == model.ProviderClaude && pp.Options[0].Key != "1" {
+		return false
+	}
+	for _, o := range pp.Options[1:] {
+		if yesNo(o.Label, "no") {
+			return true
+		}
+	}
+	return false
+}
+
+// yesNo reports whether label starts with the word w.
+func yesNo(label, w string) bool {
+	low := strings.ToLower(label)
+	return strings.HasPrefix(low, w) && (len(low) == len(w) || !unicode.IsLetter(rune(low[len(w)])))
+}
+
+// Find is the index of the one option a button can pick under label: not a
+// text field, and no other option shows the same label. It is -1 otherwise.
+func (pp *Popup) Find(label string) int {
+	at := -1
+	for i, o := range pp.Options {
+		if o.Label == label {
+			if at >= 0 || o.Text {
+				return -1
+			}
+			at = i
+		}
+	}
+	return at
+}
+
+// Next is the key that goes toward picking option i now, and whether it
+// only moves the cursor. An option's own key picks it, unless the cursor
+// sits on a text field, which would type a digit; with the cursor on the
+// option its key confirms it; otherwise an arrow moves one row toward it.
+func (pp *Popup) Next(i int) (k string, moves bool) {
+	o := pp.Options[i]
+	onText := pp.Cursor >= 0 && pp.Options[pp.Cursor].Text
+	if pp.Cursor == i || pp.Cursor < 0 || o.Direct && !onText {
+		return o.Key, false
+	}
+	switch {
+	case pp.Sideways && i < pp.Cursor:
+		return "←", true
+	case pp.Sideways:
+		return "→", true
+	case i < pp.Cursor:
+		return "↑", true
+	}
+	return "↓", true
 }

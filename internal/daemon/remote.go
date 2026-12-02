@@ -412,6 +412,9 @@ func (d *Daemon) pressOffer(pane string, at int64, label string) error {
 	}
 	for _, o := range agent.Offers(a, g) {
 		if o.Label == label {
+			if pp, ok := waitingPopup(a, g); ok && pp.Find(label) >= 0 {
+				return d.pressPopup(pane, p, a, label)
+			}
 			if a.Provider == model.ProviderAntigravity && a.State == model.StateAwaitingInput {
 				if q := agent.ReadQuestion(model.ProviderAntigravity, g); q != nil {
 					if idx := slices.IndexFunc(q.Options, func(opt agent.QuestionOption) bool { return opt.Label == label }); idx >= 0 {
@@ -424,6 +427,66 @@ func (d *Daemon) pressOffer(pane string, at int64, label string) error {
 		}
 	}
 	return errors.New("the pane no longer offers " + label + "; answer it in its tab")
+}
+
+// waitingPopup is the popup a waits on, when g still shows it: the same
+// title as a.Detail.
+func waitingPopup(a model.Activity, g vt.Grid) (*agent.Popup, bool) {
+	if a.State != model.StateAwaitingInput {
+		return nil, false
+	}
+	pp, ok := agent.WaitingPopup(a.Provider, g)
+	return pp, ok && agent.Summary(pp.Title) == a.Detail
+}
+
+// popupSteps caps the arrows one press sends, past any real list's length.
+const popupSteps = 40
+
+// pressPopup picks label on the popup a waits on. It re-reads the screen
+// before every key: the same popup with the option still there, and after an
+// arrow the cursor one row on. Anything else refuses before the next key.
+func (d *Daemon) pressPopup(pane string, p Pane, a model.Activity, label string) error {
+	changed := errors.New("the popup changed; answer it in its tab")
+	g := p.Snapshot()
+	for range popupSteps {
+		pp, ok := waitingPopup(a, g)
+		if !ok {
+			return changed
+		}
+		i := pp.Find(label)
+		if i < 0 {
+			return changed
+		}
+		k, moves := pp.Next(i)
+		d.noteUserKey(pane, nil)
+		if err := d.handle(context.Background(), proto.Input{Pane: pane, Data: press(key.Name(k), p.Modes())}); err != nil {
+			return err
+		}
+		if !moves {
+			return nil
+		}
+		// why: an arrow the popup ignores would leave Enter on the wrong row.
+		if g, ok = cursorMoved(p, pp.Cursor, a); !ok {
+			return errors.New("the popup's cursor did not move; answer it in its tab")
+		}
+	}
+	return changed
+}
+
+// cursorMoved waits for p's popup cursor to leave row from and returns that
+// screen, or false when it stays there past answerWait.
+func cursorMoved(p Pane, from int, a model.Activity) (vt.Grid, bool) {
+	end := time.Now().Add(answerWait.get())
+	for {
+		g := p.Snapshot()
+		if pp, ok := waitingPopup(a, g); !ok || pp.Cursor != from {
+			return g, true
+		}
+		if time.Now().After(end) {
+			return g, false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // checkForms keeps each waiting agent's Buttons and Menu to what its screen

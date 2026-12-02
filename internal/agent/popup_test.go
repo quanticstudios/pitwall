@@ -35,6 +35,7 @@ func popupGrid(t *testing.T, path string) vt.Grid {
 }
 
 func providerOf(name string) model.Provider {
+	name = strings.TrimPrefix(name, "synthetic-") // a screen built from the catalog's source strings
 	switch {
 	case strings.HasPrefix(name, "claude-"):
 		return model.ProviderClaude
@@ -197,5 +198,43 @@ esc to cancel                                                Gemini 4 Neon · lo
 				t.Errorf("read a popup: %s", describePopup(pp, ok))
 			}
 		})
+	}
+}
+
+// TestPopupNext walks the keys a button presses: arrows toward a row with
+// no key of its own, then its key; a digit only off a text field.
+func TestPopupNext(t *testing.T) {
+	pp := &Popup{Cursor: 1, Options: []PopupOption{
+		{Label: "Yes", Key: "1", Direct: true},
+		{Label: "Type here", Key: keyEnter, Text: true},
+		{Label: "Later", Key: keyEnter},
+		{Label: "Later", Key: keyEnter},
+	}}
+	if got := pp.Find("Type here"); got != -1 {
+		t.Errorf("Find(text field) = %d", got)
+	}
+	if got := pp.Find("Later"); got != -1 {
+		t.Errorf("Find(shown twice) = %d", got)
+	}
+	if k, moves := pp.Next(0); k != "↑" || !moves {
+		t.Errorf("digit from a text field: %q %v", k, moves)
+	}
+	pp.Cursor = 2
+	if k, moves := pp.Next(0); k != "1" || moves {
+		t.Errorf("digit: %q %v", k, moves)
+	}
+	pp.Options[0].Direct = false
+	if k, _ := pp.Next(0); k != "↑" {
+		t.Errorf("no digit: %q", k)
+	}
+	if k, moves := pp.Next(2); k != keyEnter || moves {
+		t.Errorf("on the row: %q %v", k, moves)
+	}
+	if k, _ := pp.Next(3); k != "↓" {
+		t.Errorf("below: %q", k)
+	}
+	pp.Sideways = true
+	if k, _ := pp.Next(0); k != "←" {
+		t.Errorf("slider left: %q", k)
 	}
 }

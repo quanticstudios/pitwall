@@ -83,7 +83,7 @@ func TestOffers(t *testing.T) {
 		{"description not on screen", otherNote, "claude-question.txt", nil},
 		{"multi-select has no options", model.Activity{Provider: model.ProviderClaude, State: model.StateAwaitingInput, Detail: question.Detail}, "claude-question.txt", nil},
 		{"numberless form has no keys", question, "tuios-claude-question.txt", nil},
-		{"plan", plan, "claude-plan.txt", []Offer{{ApprovePlan, "3"}}},
+		{"plan", plan, "claude-plan.txt", []Offer{{ApprovePlan, "3"}, {"Yes, and use auto mode", "1"}, {"Yes, auto-accept edits", "2"}}},
 		{"plan on a permission screen", plan, "claude-permission.txt", nil},
 		{"permission", perm, "claude-permission.txt", []Offer{{AllowAlways, "2"}}},
 		{"edit permission", perm, "claude-permission-accept-edits.txt", []Offer{{AllowAlways, "2"}}},
@@ -113,8 +113,8 @@ func TestEmptyPlan(t *testing.T) {
 	if FormUp(model.ProviderAntigravity, g, "") {
 		t.Error("Claude's empty plan matched Antigravity")
 	}
-	if got := Offers(model.Activity{Provider: model.ProviderClaude, State: model.StatePlanReady}, g); got != nil {
-		t.Errorf("auto mode has offers: %v", got)
+	if got := Offers(model.Activity{Provider: model.ProviderClaude, State: model.StatePlanReady}, g); !slices.Equal(got, []Offer{{"Yes, and use auto mode", "1"}}) {
+		t.Errorf("auto mode offers: %v", got)
 	}
 	for _, text := range []string{
 		"I will exit plan mode after writing the plan.",
@@ -147,8 +147,8 @@ func TestEmptyPlanTitles(t *testing.T) {
 			if trace.Rule != "plan/claude wants to exit plan mode" {
 				t.Fatalf("rule = %q", trace.Rule)
 			}
-			if got := Offers(model.Activity{Provider: model.ProviderClaude, State: model.StatePlanReady}, g); got != nil {
-				t.Errorf("auto mode has offers: %v", got)
+			if got := Offers(model.Activity{Provider: model.ProviderClaude, State: model.StatePlanReady}, g); !slices.Equal(got, []Offer{{"Yes, and use auto mode", "1"}}) {
+				t.Errorf("auto mode offers: %v", got)
 			}
 		})
 	}
@@ -169,8 +169,9 @@ func TestEmptyPlanNarrow(t *testing.T) {
 	}
 }
 
-// The plan's other yeses raise the permission mode, and two ways to say
-// always are a guess, so neither gets a button.
+// Two ways to say always are a guess, so neither gets a button. A plan's
+// yeses that raise the permission mode get buttons under their own labels,
+// never under Approve plan.
 func TestOffersAmbiguous(t *testing.T) {
 	perm := model.Activity{Provider: model.ProviderCodex, State: model.StatePendingApproval}
 	if got := Offers(perm, gridOf("Would you like to run the following command?", "› 1. Yes, proceed (y)",
@@ -178,7 +179,7 @@ func TestOffersAmbiguous(t *testing.T) {
 		t.Errorf("two always options: %v", got)
 	}
 	plan := model.Activity{Provider: model.ProviderClaude, State: model.StatePlanReady}
-	if got := Offers(plan, gridOf("Would you like to proceed?", "❯ 1. Yes, and use auto mode", "  2. Yes, auto-accept edits", "  3. No, keep planning")); got != nil {
+	if got := Offers(plan, gridOf("Would you like to proceed?", "❯ 1. Yes, and use auto mode", "  2. Yes, auto-accept edits", "  3. No, keep planning")); !slices.Equal(got, []Offer{{"Yes, and use auto mode", "1"}, {"Yes, auto-accept edits", "2"}}) {
 		t.Errorf("no manual yes: %v", got)
 	}
 }

@@ -1,7 +1,7 @@
 [
-  {"file": "claude-model-menu-scrolled.txt", "provider": "claude", "screen": 2, "state": "pending-approval"},
-  {"file": "claude-model-menu.txt", "provider": "claude", "screen": 2, "state": "pending-approval"},
-  {"file": "claude-effort-menu.txt", "provider": "claude", "screen": 2, "state": "pending-approval"},
+  {"file": "claude-model-menu-scrolled.txt", "provider": "claude", "screen": 2, "state": "awaiting-input"},
+  {"file": "claude-model-menu.txt", "provider": "claude", "screen": 2, "state": "awaiting-input"},
+  {"file": "claude-effort-menu.txt", "provider": "claude", "screen": 2, "state": "awaiting-input"},
   {"file": "claude-draft-rule.txt", "provider": "claude", "screen": 0, "state": ""},
   {"file": "codex-draft-third-line.txt", "provider": "codex", "screen": 0, "state": ""},
   {"file": "codex-placeholder-words.txt", "provider": "codex", "screen": 0, "state": ""},
@@ -33,7 +33,7 @@
   {"file": "tuios-claude-code-working.txt", "provider": "claude", "screen": 1, "state": "working"},
   {"file": "tuios-codex-working.txt", "provider": "codex", "screen": 1, "state": "working"},
   {"file": "tuios-codex-approval.txt", "provider": "codex", "screen": 2, "state": "pending-approval"},
-  {"file": "codex-trust.txt", "provider": "codex", "screen": 2, "state": "pending-approval"},
+  {"file": "codex-trust.txt", "provider": "codex", "screen": 2, "state": "awaiting-input"},
   {"file": "claude-idle.txt", "provider": "claude", "screen": 0, "state": ""},
   {"file": "codex-working.txt", "provider": "codex", "screen": 1, "state": "working"},
   {"file": "codex-idle.txt", "provider": "codex", "screen": 0, "state": ""},
@@ -53,8 +53,8 @@
   {"file": "antigravity-question-no-rec.txt", "provider": "antigravity", "state": "awaiting-input"},
   {"file": "antigravity-plan.txt", "provider": "antigravity", "state": ""},
   {"file": "antigravity-plan-artifact.txt", "provider": "antigravity", "state": "plan-ready"},
-  {"file": "antigravity-model-menu.txt", "provider": "antigravity", "state": ""},
-  {"file": "antigravity-settings-menu.txt", "provider": "antigravity", "state": ""},
+  {"file": "antigravity-model-menu.txt", "provider": "antigravity", "state": "awaiting-input"},
+  {"file": "antigravity-settings-menu.txt", "provider": "antigravity", "state": "awaiting-input"},
   {"file": "antigravity-idle.txt", "provider": "antigravity", "state": ""},
   {"file": "antigravity-footer.txt", "provider": "antigravity", "state": ""},
   {"file": "opencode-working.txt", "provider": "opencode", "state": "working"},
@@ -110,6 +110,6 @@
   {"file": "antigravity-md-blocks.txt", "provider": "antigravity", "state": ""},
   {"file": "antigravity-md-headings.txt", "provider": "antigravity", "state": ""},
   {"file": "antigravity-md-streaming.txt", "provider": "antigravity", "state": "working"},
-  {"file": "codex-folder-access.txt", "provider": "codex", "screen": 2, "state": "pending-approval"},
+  {"file": "codex-folder-access.txt", "provider": "codex", "screen": 2, "state": "awaiting-input"},
   {"file": "claude-permission-tip.txt", "provider": "claude", "screen": 2, "state": "pending-approval"}
 ]

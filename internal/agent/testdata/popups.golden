@@ -783,3 +783,31 @@ body:
     Choose a voice  [move ⏎]
 == codex-warnings.txt
 none
+== synthetic-claude-auto-mode-default.txt
+title: Make auto mode your default permission mode?
+body: Auto mode lets Claude handle permission prompts for you. You can change this
+  > Yes, set auto mode as my default permission mode  [move ⏎]
+    No, keep manual mode  [move ⏎]
+== synthetic-claude-auto-mode-teach.txt
+title: Teach auto mode about your environment?
+body: Run /auto-mode-setup to tell auto mode which commands and hosts are safe here.
+  > Yes  [1]
+    Not now  [2]
+    Don't show again  [3]
+== synthetic-claude-plan-approval-clear.txt
+title: Ready to code?
+body: proceed?
+  > Yes, clear context (31% used) and use auto mode  [1]
+    Yes, and use auto mode  [2]
+    Yes, manually approve edits  [3]
+    Tell Claude what to change  [text]
+== synthetic-claude-resume-large.txt
+title: This session is 3 days old and 412k tokens.
+body: Resuming the full session uses more of your limits.
+  > Resume from summary (instant, recommended)  [1]
+    Resume full session as-is  [2]
+    Don't ask again  [3]
+== synthetic-claude-usage-limit-reset.txt
+title: Your usage limit has reset
+body: 
+    Continue  [⏎]

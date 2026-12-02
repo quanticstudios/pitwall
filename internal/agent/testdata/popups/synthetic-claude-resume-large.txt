@@ -1,0 +1,11 @@
+
+────────────────────────────────────────────────────────────────────────────────
+ This session is 3 days old and 412k tokens.
+
+ Resuming the full session uses more of your limits.
+
+ ❯ 1. Resume from summary (instant, recommended)
+   2. Resume full session as-is
+   3. Don't ask again
+
+ Enter to confirm · Esc to cancel
