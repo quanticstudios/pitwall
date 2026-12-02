@@ -328,6 +328,16 @@ func thinkTook(s *session.Snapshot, i int) time.Duration {
 	return b.Sub(a)
 }
 
+// runningFor is how long a running item that began at has run, as of
+// now: 0 when at is unknown, as on a thought read off the screen.
+func runningFor(at string, now time.Time) time.Duration {
+	t := parseTime(at)
+	if t.IsZero() || now.Before(t) {
+		return 0
+	}
+	return now.Sub(t)
+}
+
 // thoughtFor is a thinking row's label: Thought for 12s.
 func thoughtFor(d time.Duration, running bool) string {
 	if running {

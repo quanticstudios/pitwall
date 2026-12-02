@@ -50,6 +50,11 @@ type Doc struct {
 	// Leading is the line height as a multiple of a text's size; zero
 	// keeps the reader's, 1.4 times the font's own line height.
 	Leading float32
+	// Cell, when set, draws a table's cell at row and col of block in
+	// the width gtx gives, at size, bold on the header row and aligned
+	// by al: the chat draws it as its own selectable text. nil draws it
+	// here.
+	Cell func(gtx gl.Context, block, row, col int, size unit.Sp, header bool, al text.Alignment) gl.Dimensions
 
 	blocks  []Block
 	th      *theme.Theme
@@ -520,10 +525,15 @@ func (d *Doc) table(gtx gl.Context, th *theme.Theme, i int, b *Block) gl.Dimensi
 				al = map[byte]text.Alignment{'c': text.Middle, 'r': text.End}[b.Align[c]]
 			}
 			cm := op.Record(gtx.Ops)
-			key := part{i, 1 + ri*cols + c}
-			st := d.state(key)
-			d.clicked(gtx, st)
-			dm := richtext.TextStyle{State: st, Styles: d.styled(key, th, cell, size, th.Fg, ri == 0), Shaper: th.Shaper, Alignment: al, LineHeightScale: 1.2}.Layout(cg)
+			var dm gl.Dimensions
+			if d.Cell != nil && c < len(r) {
+				dm = d.Cell(cg, i, ri, c, size, ri == 0, al)
+			} else {
+				key := part{i, 1 + ri*cols + c}
+				st := d.state(key)
+				d.clicked(gtx, st)
+				dm = richtext.TextStyle{State: st, Styles: d.styled(key, th, cell, size, th.Fg, ri == 0), Shaper: th.Shaper, Alignment: al, LineHeightScale: 1.2}.Layout(cg)
+			}
 			calls[c] = cm.Stop()
 			h = max(h, dm.Size.Y)
 		}
