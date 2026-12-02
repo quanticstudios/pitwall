@@ -160,3 +160,28 @@ func TestDockShots(t *testing.T) {
 		f.Close()
 	}
 }
+
+// TestDockDismiss checks that a dismissed CI row hides, that its key
+// drops once the row leaves the inbox, and that the same failure coming
+// back shows again.
+func TestDockDismiss(t *testing.T) {
+	gtx := layout.Context{Ops: new(op.Ops)}
+	items := DockItems(dockInbox(6), "here")
+	ci := items[4]
+	if ci.Kind != model.InboxCI {
+		t.Fatalf("item 4 is %s", ci.Kind)
+	}
+	d := Dock{hidden: map[string]bool{dismissKey(ci): true, dismissKey(items[0]): true}}
+	if got := d.visible(gtx, items); len(got) != 5 || slices.ContainsFunc(got, func(it model.InboxItem) bool { return it.Kind == model.InboxCI }) {
+		t.Fatalf("dismissed: %+v", got)
+	}
+	if len(d.hidden) != 1 {
+		t.Fatalf("an approval's key stays: %v", d.hidden)
+	}
+	if got := d.visible(gtx, items[:4]); len(got) != 4 || len(d.hidden) != 0 {
+		t.Fatalf("cleared: %d items, hidden %v", len(got), d.hidden)
+	}
+	if got := d.visible(gtx, items); len(got) != 6 {
+		t.Fatalf("failed again: %d items, want 6", len(got))
+	}
+}
