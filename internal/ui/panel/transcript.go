@@ -165,6 +165,7 @@ type Transcript struct {
 	keyPlan      bool                            // keyReq is a plan: 1 approves, 2 refines
 	keyNoSession bool                            // keyReq's prompt offers no Allow for this session: 2 denies
 	keyAsk       string                          // else the question they pick in
+	plan         *planDraft                      // comments on the plan that waits, see plancomments.go
 	typeIn       *widget.Editor                  // an Other field a key picked, to focus in the next Layout
 	askQs        map[string][]session.Question   // pending questions by request
 	asked        map[string]*askCache            // answered question calls' lines by item id
@@ -837,6 +838,9 @@ func (t *Transcript) decideWhy(id, decision, reason string) {
 		return
 	}
 	t.sent[id] = true
+	if t.plan != nil && t.plan.id == id {
+		t.plan.answer = decision
+	}
 	t.answers = append(t.answers, Answer{Request: id, Decision: decision, Reason: reason})
 	if t.keyReq == id {
 		t.keyReq = ""
@@ -858,6 +862,9 @@ func (t *Transcript) decideWhy(id, decision, reason string) {
 // request waits.
 func (t *Transcript) Refused(id string) {
 	delete(t.sent, id)
+	if t.plan != nil && t.plan.id == id { // the comments wait to be sent again
+		t.plan.sent, t.plan.answer = false, ""
+	}
 	t.done = slices.DeleteFunc(t.done, func(r resolved) bool { return r.id == id })
 }
 
@@ -1369,6 +1376,7 @@ func (t *Transcript) settle(gtx layout.Context, s *session.Snapshot) {
 			delete(t.askQs, id)
 		}
 	}
+	t.syncPlan(s.PlanApproval)
 	for id := range t.sent {
 		if !pending[id] {
 			delete(t.sent, id)

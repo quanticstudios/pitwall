@@ -14,6 +14,7 @@ func TestFeedback(t *testing.T) {
 		{"claude-permission.txt", 3, 0, true, true},
 		{"claude-permission-accept-edits.txt", 2, 0, true, true},
 		{"claude-plan-feedback.txt", 2, 0, false, true},
+		{"claude-plan-wrapped.txt", 2, 0, false, true},
 		{"claude-plan.txt", 3, 0, true, true},
 		{"claude-idle.txt", 0, 0, false, false},
 		{"claude-question.txt", 0, 0, false, false},

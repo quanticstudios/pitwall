@@ -900,7 +900,7 @@ func (u *ui) reviewEditor(gtx gl.Context, f *review.File, root string) {
 func (u *ui) reviewField(gtx gl.Context, f *review.File) gl.Dimensions {
 	th, r := u.th, &u.review
 	ref := review.Comment{Path: f.Path, Lines: f.Lines[r.editFrom : r.editTo+1]}.Ref()
-	return boxedCard(gtx, th, th.SurfaceElevated, theme.Mix(th.SurfaceElevated, th.Primary, 0.6), func(gtx gl.Context) gl.Dimensions {
+	return kit.Boxed(gtx, th.SurfaceElevated, theme.Mix(th.SurfaceElevated, th.Primary, 0.6), func(gtx gl.Context) gl.Dimensions {
 		return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
 			gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 				return para(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, "Comment on "+ref+" · Enter saves · Esc cancels")
@@ -946,7 +946,7 @@ func (u *ui) reviewNote(gtx gl.Context, root string, n *note, lost bool) gl.Dime
 	if n.state == noteSent {
 		fill = th.SurfaceSecondary
 	}
-	return boxedCard(gtx, th, fill, theme.Mix(fill, th.Fg, 0.1), func(gtx gl.Context) gl.Dimensions {
+	return kit.Boxed(gtx, fill, theme.Mix(fill, th.Fg, 0.1), func(gtx gl.Context) gl.Dimensions {
 		return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
 			gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -978,25 +978,6 @@ func (u *ui) reviewNote(gtx gl.Context, root string, n *note, lost bool) gl.Dime
 			}),
 		)
 	})
-}
-
-// boxedCard draws w on a rounded fill with a 1px border, as wide as the
-// constraints allow.
-func boxedCard(gtx gl.Context, th *theme.Theme, fill, border color.NRGBA, w gl.Widget) gl.Dimensions {
-	pad := image.Pt(gtx.Dp(12), gtx.Dp(8))
-	m := op.Record(gtx.Ops)
-	g := gtx
-	g.Constraints = gl.Constraints{Min: image.Pt(gtx.Constraints.Max.X-2*pad.X, 0), Max: gtx.Constraints.Max.Sub(pad.Mul(2))}
-	d := w(g)
-	call := m.Stop()
-	sz := image.Pt(gtx.Constraints.Max.X, d.Size.Y+2*pad.Y)
-	r := gtx.Dp(6)
-	paint.FillShape(gtx.Ops, border, clip.UniformRRect(image.Rectangle{Max: sz}, r).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rect(1, 1, sz.X-1, sz.Y-1), r-1).Op(gtx.Ops))
-	o := op.Offset(pad).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	o.Pop()
-	return gl.Dimensions{Size: sz}
 }
 
 // undoTurnBody is the dialog that confirms Undo turn.

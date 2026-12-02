@@ -258,6 +258,8 @@ func TestStateOf(t *testing.T) {
 		{model.ProviderAider, "aider-working.txt", model.StateWorking},
 		{model.ProviderAider, "aider-idle.txt", ""},
 		{model.ProviderClaude, "claude-spinner.txt", model.StateWorking},
+		// Claude Code 2.1.332 in 80 columns wraps "Would you like to / proceed?".
+		{model.ProviderClaude, "claude-plan-wrapped.txt", model.StatePlanReady},
 		{model.ProviderAmp, "claude-spinner.txt", ""}, // no rules: nothing is guessed
 	} {
 		if got := StateOf(tc.p, screenFixture(t, tc.file)); got != tc.want {

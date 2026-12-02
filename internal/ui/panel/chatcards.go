@@ -108,9 +108,10 @@ func (d *cdraw) tail() []layout.Widget {
 	return out
 }
 
-// planCard is a plan waiting for approval: the plan as markdown, then
-// Approve 1 and Refine 2, which opens a field for what to change and
-// sends it back for Claude to plan more.
+// planCard is a plan waiting for approval: the plan as markdown, its
+// blocks open to comments (plancomments.go), then Approve 1, Send N
+// comments while some wait, and Refine 2, which opens a field for what to
+// change and sends it back for Claude to plan more.
 func (d *cdraw) planCard(gtx layout.Context, p *session.PlanApproval) layout.Dimensions {
 	bs := d.t.answer[p.ID]
 	if bs == nil {
@@ -119,6 +120,12 @@ func (d *cdraw) planCard(gtx layout.Context, p *session.PlanApproval) layout.Dim
 	}
 	plan := session.Item{ID: "plan:" + p.ID, Text: strings.TrimSpace(deref(p.Detail))}
 	e := d.t.reasonField(p.ID)
+	pd := d.t.planDraftFor(p)
+	d.planEvents(gtx, pd)
+	if pd.send.Clicked(gtx) {
+		d.t.sendPlanNotes()
+	}
+	notes := len(pd.notes)
 	return d.card(gtx, "map", "Plan ready for review", func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return vstack(gtx, gtx.Dp(theme.SpaceM),
@@ -126,12 +133,28 @@ func (d *cdraw) planCard(gtx layout.Context, p *session.PlanApproval) layout.Dim
 				if plan.Text == "" {
 					return layout.Dimensions{}
 				}
-				return d.panelBox(gtx, func(gtx layout.Context) layout.Dimensions { return d.markdown(gtx, plan.ID, d.t.reply(&plan, false)) })
+				return d.panelBox(gtx, func(gtx layout.Context) layout.Dimensions {
+					d.pd = pd
+					defer func() { d.pd = nil }()
+					// The markers sit in a gutter: the box's padding and this.
+					g := gtx.Dp(planGutter - theme.SpaceL)
+					gtx.Constraints.Max.X -= g
+					dims := at(gtx, image.Pt(g, 0), func(gtx layout.Context) layout.Dimensions { return d.markdown(gtx, plan.ID, d.t.reply(&plan, false)) })
+					dims.Size.X += g
+					return dims
+				})
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				return hrow(gtx, gtx.Dp(theme.SpaceS),
 					func(gtx layout.Context) layout.Dimensions {
-						return d.keyButton(gtx, &bs[0], true, "Approve", "1", true)
+						// why: with comments written, sending them is the likely next step, not approving past them.
+						return d.keyButton(gtx, &bs[0], notes == 0, "Approve", "1", true)
+					},
+					func(gtx layout.Context) layout.Dimensions {
+						if notes == 0 {
+							return layout.Dimensions{}
+						}
+						return d.keyButton(gtx, &pd.send, true, "Send "+plural(notes, "comment"), "", true)
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						if e != nil {
