@@ -1,12 +1,13 @@
 {
   "schema_version": 1,
-  "patterns_version": 1,
+  "patterns_version": 2,
   "common": {
     "form": [
       "esc to cancel",
       "esc back",
       "do you want to proceed",
-      "would you like to proceed"
+      "would you like to proceed",
+      "approve with this feedback"
     ],
     "busy": [
       "esc to interrupt"
@@ -15,7 +16,8 @@
       "^\\s*[*·✢✳✶✻✽]\\s+\\S.*…(?:\\s+\\(\\d+[smh]|\\s*$)"
     ],
     "plan": [
-      "would you like to proceed"
+      "would you like to proceed",
+      "approve with this feedback"
     ],
     "input": [
       "enter to select",
