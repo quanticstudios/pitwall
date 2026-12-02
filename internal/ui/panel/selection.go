@@ -232,11 +232,22 @@ func (t *Transcript) selJoined(sep string) string {
 		parts = slices.DeleteFunc(parts, func(p part) bool { return itemOf(p.key) == id && p.key != keep })
 	}
 	slices.SortFunc(parts, func(x, y part) int { return x.o - y.o })
-	out := make([]string, len(parts))
+	// A table's cells in one row join a tab per column apart, as a sheet
+	// takes them pasted.
+	var b strings.Builder
 	for i, p := range parts {
-		out[i] = p.txt
+		if i > 0 {
+			row, col, ok := cellAt(p.key)
+			prow, pcol, pok := cellAt(parts[i-1].key)
+			if ok && pok && row == prow && col > pcol {
+				b.WriteString(strings.Repeat("\t", col-pcol))
+			} else {
+				b.WriteString(sep)
+			}
+		}
+		b.WriteString(p.txt)
 	}
-	return strings.Join(out, sep)
+	return b.String()
 }
 
 // copySel copies the selection, and tells the window so it shows its
