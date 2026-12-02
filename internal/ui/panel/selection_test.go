@@ -593,25 +593,25 @@ func TestSelectMarkdown(t *testing.T) {
 			t.Errorf("copy lacks %q:\n%s", w, got)
 		}
 	}
-	// A drag that ends in a table's top half leaves it out; its bottom
-	// half takes it whole.
-	var table string
-	for _, k := range g.drawnKeys() {
-		if g.tr.span.whole[g.sel(k)] {
-			table = k
+	// A table's cells select as text, each on its own: a drag over one
+	// cell copies its text alone, over two in a row a tab apart.
+	cell := func(row, col int) string {
+		for _, k := range g.drawnKeys() {
+			if strings.HasSuffix(k, fmt.Sprintf("/cell%d.%d", row, col)) {
+				return k
+			}
 		}
+		t.Fatalf("no cell %d.%d drawn", row, col)
+		return ""
 	}
-	if table == "" {
-		t.Fatal("no table drawn as a whole block")
+	c21 := g.box(cell(2, 1))
+	g.drag(left(c21), right(c21))
+	if c := g.copies[len(g.copies)-1]; c != "131" {
+		t.Errorf("a drag over one cell copied %q, want 131", c)
 	}
-	tb := g.box(table)
-	g.drag(left(from), image.Pt(tb.Min.X+10, tb.Min.Y+5))
-	if c := g.copies[len(g.copies)-1]; strings.Contains(c, "Width") {
-		t.Errorf("a drag into the table's top took it: %q", c)
-	}
-	g.drag(left(from), image.Pt(tb.Min.X+10, tb.Max.Y-5))
-	if c := g.copies[len(g.copies)-1]; !strings.HasSuffix(c, "132\t131\t132") {
-		t.Errorf("a drag into the table's bottom: %q", c)
+	g.drag(left(g.box(cell(1, 1))), right(g.box(cell(1, 2))))
+	if c := g.copies[len(g.copies)-1]; c != "79\t80" {
+		t.Errorf("a drag over two cells copied %q, want 79\\t80", c)
 	}
 }
 

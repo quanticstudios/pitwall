@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gioui.org/gpu/headless"
@@ -74,6 +75,18 @@ func TestSelectionShots(t *testing.T) {
 	shot("select-across.png", func(g *selRig) (image.Point, image.Point) {
 		from, to := g.box("a1/1"), g.box("a2/0")
 		return image.Pt(from.Min.X+from.Dx()/3, (from.Min.Y+from.Max.Y)/2), image.Pt(to.Min.X+to.Dx()/2, (to.Min.Y+to.Max.Y)/2)
+	})
+	shot("select-cells.png", func(g *selRig) (image.Point, image.Point) {
+		var a, b image.Rectangle
+		for _, k := range g.drawnKeys() {
+			switch {
+			case strings.HasSuffix(k, "/cell1.1"):
+				a = g.box(k)
+			case strings.HasSuffix(k, "/cell2.1"):
+				b = g.box(k)
+			}
+		}
+		return image.Pt(a.Min.X+a.Dx()/2, (a.Min.Y+a.Max.Y)/2), image.Pt(b.Max.X-1, (b.Min.Y+b.Max.Y)/2)
 	})
 	shot("select-all.png", func(g *selRig) (image.Point, image.Point) {
 		r := g.box("p1")

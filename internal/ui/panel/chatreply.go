@@ -18,6 +18,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -32,6 +33,7 @@ type reply struct {
 	blocks []mdview.Block
 	paras  map[int]para                // text blocks' plain text and styled ranges
 	tables map[int]string              // precomputed tablePlain by block index
+	cells  map[int][][]para            // a table's cells by row, by block index
 	doc    mdview.Doc                  // tables, flowcharts and images
 	plain  string                      // the reply without its markdown, for Copy reply
 	wide   map[string]*mdview.Sideways // code blocks' sideways scroll, by key
@@ -97,7 +99,7 @@ func (t *Transcript) promptDoc(id, src string, pad [2]int) *reply {
 // parse is text's doc, parsed from src; old's code blocks keep their
 // scroll and tokens.
 func (t *Transcript) parse(text, src string, old *reply, pad [2]int) *reply {
-	r := &reply{text: text, pad: pad, blocks: mdview.ParseChat([]byte(src)), paras: map[int]para{}, tables: map[int]string{}, wide: map[string]*mdview.Sideways{}, code: map[string]*hlBlock{}}
+	r := &reply{text: text, pad: pad, blocks: mdview.ParseChat([]byte(src)), paras: map[int]para{}, cells: map[int][][]para{}, tables: map[int]string{}, wide: map[string]*mdview.Sideways{}, code: map[string]*hlBlock{}}
 	if old != nil {
 		r.wide, r.code = old.wide, old.code // a code block keeps its scroll and tokens as the reply grows
 	}
@@ -115,6 +117,13 @@ func (t *Transcript) parse(text, src string, old *reply, pad [2]int) *reply {
 		case mdview.Table:
 			tp := tablePlain(&b)
 			r.tables[i] = tp
+			cells := make([][]para, len(b.Rows))
+			for ri, row := range b.Rows {
+				for _, c := range row {
+					cells[ri] = append(cells[ri], spansPara(c, t.href))
+				}
+			}
+			r.cells[i] = cells
 			plain = append(plain, tp)
 		case mdview.Images:
 			for _, im := range b.Imgs {
@@ -138,6 +147,22 @@ func tablePlain(b *mdview.Block) string {
 		rows[i] = strings.Join(cells, "\t")
 	}
 	return strings.Join(rows, "\n")
+}
+
+// cellKey is the selection's key of table block i's cell at row and col
+// in item id; cellAt reads it back, ok false for a key no cell's.
+func cellKey(id string, i, row, col int) string {
+	return id + "/" + strconv.Itoa(i) + "/cell" + strconv.Itoa(row) + "." + strconv.Itoa(col)
+}
+
+func cellAt(key string) (rowKey string, col int, ok bool) {
+	i := strings.LastIndex(key, "/cell")
+	j := strings.LastIndexByte(key, '.')
+	if i < 0 || j < i {
+		return "", 0, false
+	}
+	col, err := strconv.Atoi(key[j+1:])
+	return key[:j], col, err == nil
 }
 
 func sp(marker string) string {
@@ -487,6 +512,9 @@ func (d *cdraw) markdown(gtx layout.Context, id string, r *reply) layout.Dimensi
 	th := d.th
 	r.doc.Size = th.Sp(theme.Large)
 	r.doc.Code, r.doc.CodeFill = d.codeColor(th.SurfaceSecondary), th.SurfaceSecondary
+	r.doc.Cell = func(gtx layout.Context, i, row, col int, size unit.Sp, header bool, al text.Alignment) layout.Dimensions {
+		return d.cell(gtx, cellKey(id, i, row, col), r.cells[i][row][col], size, header, al)
+	}
 	y, w, right := 0, gtx.Constraints.Max.X, 0
 	shown, depth := d.shownBlocks(gtx, id, r)
 	var runs []int // where each quote level's open run started
@@ -530,8 +558,6 @@ func (d *cdraw) markdown(gtx layout.Context, id string, r *reply) layout.Dimensi
 				dims.Size.X += x
 				break
 			}
-			fallthrough
-		case mdview.Table:
 			dims = at(g, image.Pt(fx, y), func(gtx layout.Context) layout.Dimensions {
 				return d.whole(gtx, key, r.tables[i], func(gtx layout.Context) layout.Dimensions { return r.doc.Block(gtx, th, i) })
 			})
@@ -658,7 +684,34 @@ func (d *cdraw) para(gtx layout.Context, key string, b *mdview.Block, p para) la
 	if b.Quote > 0 {
 		st.c = th.Muted
 	}
+	g := gtx
+	g.Constraints = layout.Constraints{Max: image.Pt(w, gtx.Constraints.Max.Y)}
+	o := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+	td := d.runs(g, key, d.t.sel(key), p, st)
+	o.Pop()
+	if b.Marker != "" || b.Task != 0 {
+		d.marker(gtx, b, x, st, td)
+	}
+	return layout.Dimensions{Size: image.Pt(x+td.Size.X, td.Size.Y)}
+}
+
+// cell is a table's cell, its text as a paragraph's: selectable on its
+// own, semibold on the header row, aligned by al in the cell's width.
+func (d *cdraw) cell(gtx layout.Context, key string, p para, size unit.Sp, header bool, al text.Alignment) layout.Dimensions {
+	f := d.th.UIFont
+	if header {
+		f.Weight = font.SemiBold
+	}
 	sl := d.t.sel(key)
+	sl.Alignment = al
+	return d.runs(gtx, key, sl, p, tstyle{f, size, d.th.Fg, 1.2})
+}
+
+// runs draws p's text in st as sl, selectable: bold, italic and code in
+// their own fonts, inline code on a chip on the baseline, links in the
+// accent and clickable.
+func (d *cdraw) runs(gtx layout.Context, key string, sl *widget.Selectable, p para, st tstyle) layout.Dimensions {
+	th := d.th
 	sl.Styles, sl.Colors = sl.Styles[:0], sl.Colors[:0]
 	mono := d.inlineMono()
 	for _, r := range p.runs {
@@ -682,10 +735,7 @@ func (d *cdraw) para(gtx layout.Context, key string, b *mdview.Block, p para) la
 		sl.Colors = append(sl.Colors, widget.TextColor{Start: r[0], End: r[1], Color: code})
 	}
 	d.copyAs(sl, p.ct)
-	g := gtx
-	g.Constraints = layout.Constraints{Max: image.Pt(w, gtx.Constraints.Max.Y)}
-	call, td := measure(g, func(gtx layout.Context) layout.Dimensions { return d.selectable(gtx, sl, st, p.text) })
-	o := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+	call, td := measure(gtx, func(gtx layout.Context) layout.Dimensions { return d.selectable(gtx, sl, st, p.text) })
 	em := gtx.Sp(st.size)
 	var rg []widget.Region
 	for _, r := range p.code {
@@ -738,11 +788,7 @@ func (d *cdraw) para(gtx layout.Context, key string, b *mdview.Block, p para) la
 		}
 	}
 	d.imageChips(gtx, sl, p.ct.chips, st)
-	o.Pop()
-	if b.Marker != "" || b.Task != 0 {
-		d.marker(gtx, b, x, st, td)
-	}
-	return layout.Dimensions{Size: image.Pt(x+td.Size.X, td.Size.Y)}
+	return td
 }
 
 // marker draws a list item's marker in the gutter left of x, on the
