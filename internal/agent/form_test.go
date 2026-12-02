@@ -689,3 +689,30 @@ func TestAnswersYes(t *testing.T) {
 		}
 	}
 }
+
+// TestFormUpPopup keeps a composer send from pressing Enter on a popup,
+// such as Claude Code's unnumbered auto mode default dialog.
+func TestFormUpPopup(t *testing.T) {
+	g := screenFixture(t, "popups/synthetic-claude-auto-mode-default.txt")
+	if !FormUp(model.ProviderClaude, g, "") {
+		t.Fatal("auto mode dialog is not a form")
+	}
+}
+
+// TestPlanOffersTextField offers no plan button while the cursor is on
+// "Tell Claude what to change": its field would take the digit.
+func TestPlanOffersTextField(t *testing.T) {
+	b, err := os.ReadFile("testdata/claude-plan-feedback.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Replace(strings.Replace(string(b), "❯ 1. Yes, and use", "  1. Yes, and use", 1), "  3. Tell Claude", "❯ 3. Tell Claude", 1)
+	g := gridOf(strings.Split(strings.TrimRight(s, "\n"), "\n")...)
+	a := model.Activity{Provider: model.ProviderClaude, State: model.StatePlanReady}
+	if StateOf(a.Provider, g) != a.State {
+		t.Fatalf("state %q", StateOf(a.Provider, g))
+	}
+	if got := Offers(a, g); len(got) != 0 {
+		t.Fatalf("offers %v with the cursor on the text field", got)
+	}
+}

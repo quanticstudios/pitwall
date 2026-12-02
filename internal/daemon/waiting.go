@@ -65,6 +65,12 @@ type screenWait struct {
 // idle, hooked pane.
 const popupRule = "screen-popup"
 
+// popupOwned reports a, a pane's activity, as the popup sw promoted on an
+// idle pane.
+func popupOwned(sw *screenWait, a model.Activity) bool {
+	return sw != nil && sw.promoted && sw.rule == popupRule && a.UpdatedAt.Equal(sw.promotedAt)
+}
+
 // idleState reports a hooked pane's state between turns.
 func idleState(s model.AgentState) bool {
 	return s == "" || s == model.StateCompleted

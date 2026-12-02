@@ -64,6 +64,10 @@ type detected struct {
 	agent model.Provider
 	since time.Time
 	turns int
+	// popup is set while the screen shows a popup, and before is the
+	// activity it replaced, nil for none.
+	popup  bool
+	before *model.Activity
 }
 
 // look is one pane's poll, read under d.mu and run outside it.
@@ -182,6 +186,25 @@ func (d *Daemon) lookAt(ctx context.Context, l look) {
 	case prov != "":
 		s := screen
 		rule := trace.Rule
+		if popup := rule == agent.PopupRule; popup != det.popup {
+			det.popup = popup
+			switch {
+			case popup:
+				det.before = nil
+				if i := d.activityIndex(l.id); i >= 0 {
+					a := d.st.Activities[i]
+					det.before = &a
+				}
+			case s == "" && (det.before == nil || idleState(det.before.State)):
+				// The popup closed over the idle prompt it covered.
+				det.cells = g.Cells
+				d.restoreActivity(l.id, det.before)
+				d.recordExplanation(l.id, prov, "", "screen-popup-closed", trace)
+				return
+			case det.before != nil:
+				prev = det.before.State
+			}
+		}
 		if s == "" && prev == model.StateWorking && !slices.Equal(det.cells, g.Cells) {
 			rule = "screen-moving"
 			s = model.StateWorking // a reply streaming with the spinner hidden

@@ -263,8 +263,10 @@ sliders. The row shows the popup's title and its options as buttons, labels as
 the agent writes them, "(recommended)" included. A button reads the screen
 before every key it sends: it presses the option's digit where digits pick,
 or moves the highlight one row at a time with the arrows, checking that it
-moved, then presses Enter. If the popup changed or the highlight did not move,
-nothing more is pressed and a notice says why. A popup you open yourself in
+moved, then presses Enter. If the popup changed, the highlight did not move,
+or the tab got other keys in the last 2 seconds, nothing more is pressed and a
+notice says why. One button presses at a time, and a button shown for one
+popup never answers another with the same title. A popup you open yourself in
 the tab, by typing there in the last 3 seconds, stays yours: the row does not
 change. When the popup closes, the row goes back to what it showed before.
 

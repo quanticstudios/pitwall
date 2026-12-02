@@ -151,6 +151,9 @@ func FormUp(p model.Provider, g vt.Grid, pasted string) bool {
 		if ReadQuestion(p, g) != nil {
 			return true
 		}
+		if pp, ok := WaitingPopup(p, g); ok && (pp.Cursor < 0 || !pp.Options[pp.Cursor].Text) {
+			return true
+		}
 		if s := StateOf(p, g); s == model.StatePendingApproval || s == model.StatePlanReady || MenuHint(g) {
 			return true
 		}
@@ -251,6 +254,9 @@ func offers(a model.Activity, g vt.Grid) []Offer {
 			return strings.Contains(low, "don't ask again") || strings.Contains(low, "always") || strings.Contains(low, "allow all") || strings.Contains(low, "accept edits")
 		})
 	case model.StatePlanReady:
+		if textRow.MatchString(opts[cursor].label) {
+			return nil // its field takes the digit
+		}
 		// why: the other yeses also raise the permission mode, which a button
 		// named Approve plan does not say.
 		out := pickOption(a.Provider, opts, ApprovePlan, func(low string) bool {

@@ -238,3 +238,57 @@ func TestPopupNext(t *testing.T) {
 		t.Errorf("slider left: %q", k)
 	}
 }
+
+// TestPopupIdent tells two popups with one title apart, such as Codex's
+// folder access for two folders, and keeps one popup the same when only
+// its cursor moves.
+func TestPopupIdent(t *testing.T) {
+	b, err := os.ReadFile("testdata/popups/codex-trust-folder-80.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := string(b)
+	read := func(s string) *Popup {
+		t.Helper()
+		pp, ok := ReadPopup(model.ProviderCodex, gridOf(strings.Split(strings.TrimRight(s, "\n"), "\n")...))
+		if !ok {
+			t.Fatalf("no popup in %q", s)
+		}
+		return pp
+	}
+	pa := read(a)
+	pb := read(strings.Replace(a, "codex-scratch-80", "other-folder", 1))
+	if pa.Title != pb.Title || pa.Ident() == pb.Ident() {
+		t.Fatalf("titles %q %q, same ident %v", pa.Title, pb.Title, pa.Ident() == pb.Ident())
+	}
+	moved := read(strings.Replace(strings.Replace(a, "› 1. Trust", "  1. Trust", 1), "  2. Back", "› 2. Back", 1))
+	if moved.Cursor != 1 || moved.Ident() != pa.Ident() {
+		t.Fatalf("cursor %d, ident changed %v", moved.Cursor, moved.Ident() != pa.Ident())
+	}
+}
+
+// TestPopupNotInTranscript refuses lists that only look like a popup: a
+// Codex menu quoted in the transcript above a live draft, and a list
+// behind Codex's rename field, which owns Enter.
+func TestPopupNotInTranscript(t *testing.T) {
+	quoted := gridOf(
+		"• Here is the menu you asked about:",
+		"",
+		"  Pick a mode",
+		"",
+		"  › 1. First",
+		"    2. Second",
+		"",
+		"  enter pick · ↑/↓ move",
+		"",
+		"› draft I am still typing",
+		"",
+		"  gpt-6.2-sol high · 100% left · ~/repo",
+	)
+	if pp, ok := ReadPopup(model.ProviderCodex, quoted); ok {
+		t.Errorf("quoted menu read as popup %q", pp.Title)
+	}
+	if pp, ok := ReadPopup(model.ProviderCodex, popupGrid(t, "testdata/popups/codex-overview-rename.txt")); ok {
+		t.Errorf("rename field read as popup %q", pp.Title)
+	}
+}

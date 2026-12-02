@@ -270,6 +270,9 @@ type Options struct {
 }
 
 type Daemon struct {
+	// pressMu holds one button's keys at a time: two buttons' keys
+	// interleaved would pick what neither meant.
+	pressMu         sync.Mutex
 	tabStarts       map[string]chan struct{} // in-flight client-chosen ids; guarded by mu
 	worktreeDeletes map[string]bool          // guarded by mu
 	worktreeJobs    sync.WaitGroup

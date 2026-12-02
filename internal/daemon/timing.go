@@ -52,6 +52,13 @@ func (d *Daemon) syncTurn(p *model.Pane, now time.Time) {
 	var s model.AgentState
 	if i := d.activityIndex(p.ID); i >= 0 {
 		s = turnState(d.st.Activities[i])
+		// why: a popup between turns runs no turn; it is timed as the state it covers.
+		if sw := d.live.screenWait[p.ID]; popupOwned(sw, d.st.Activities[i]) {
+			s = ""
+			if sw.before != nil {
+				s = turnState(*sw.before)
+			}
+		}
 	}
 	// Hooks, screen detection and process exit can each end a turn.
 	// changed already publishes this transition, so no extra notification.

@@ -402,6 +402,8 @@ const answerRefused = "Not answered: "
 // pane's form. It reads the screen first, so a stale button cannot answer
 // another form or type into a prompt.
 func (d *Daemon) pressOffer(pane string, at int64, label string) error {
+	d.pressMu.Lock()
+	defer d.pressMu.Unlock()
 	p, a, asked, err := d.waiting(pane, at)
 	if err != nil {
 		return err
@@ -442,15 +444,87 @@ func waitingPopup(a model.Activity, g vt.Grid) (*agent.Popup, bool) {
 // popupSteps caps the arrows one press sends, past any real list's length.
 const popupSteps = 40
 
-// pressPopup picks label on the popup a waits on. It re-reads the screen
-// before every key: the same popup with the option still there, and after an
-// arrow the cursor one row on. Anything else refuses before the next key.
-func (d *Daemon) pressPopup(pane string, p Pane, a model.Activity, label string) error {
+// popupSeen is the popup a pane's buttons were read from: the activity's
+// time and the popup's Ident. stuck marks a press that gave up after
+// sending keys, with the cursor on row cursor: until the cursor moves, those
+// keys are not drawn, and the screen is no guide to the next press.
+type popupSeen struct {
+	at     time.Time
+	ident  string
+	stuck  bool
+	cursor int
+}
+
+// notePopup records ident, the popup a's buttons were read from. Another
+// popup under the same title moves a on, so a button shown for the first
+// refuses. Callers hold d.mu.
+func (d *Daemon) notePopup(a *model.Activity, ident string) {
+	seen, ok := d.live.popups[a.PaneID]
+	if ok && seen.at.Equal(a.UpdatedAt) && seen.ident == ident {
+		return
+	}
+	if ok && seen.at.Equal(a.UpdatedAt) {
+		old := a.UpdatedAt
+		a.UpdatedAt = time.Now()
+		if sw := d.live.screenWait[a.PaneID]; sw != nil && sw.promotedAt.Equal(old) {
+			sw.promotedAt = a.UpdatedAt
+		}
+		d.changed()
+	}
+	if d.live.popups == nil {
+		d.live.popups = map[string]popupSeen{}
+	}
+	d.live.popups[a.PaneID] = popupSeen{at: a.UpdatedAt, ident: ident}
+}
+
+// popupShown reports whether pane's buttons for a were read from pp, and
+// no earlier press left keys pp does not show yet.
+func (d *Daemon) popupShown(pane string, a model.Activity, pp *agent.Popup) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	seen := d.live.popups[pane]
+	if !seen.at.Equal(a.UpdatedAt) || seen.ident != pp.Ident() || seen.stuck && seen.cursor == pp.Cursor {
+		return false
+	}
+	seen.stuck = false
+	d.live.popups[pane] = seen
+	return true
+}
+
+// lastKey is when pane last got a key, from the user or the daemon.
+func (d *Daemon) lastKey(pane string) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.mail.keyAt[pane]
+}
+
+// pressPopup picks label on the popup a waits on: the one its buttons were
+// read from. It re-reads the screen before every key: the same popup with
+// the option still there, no key from anyone else since, and after an arrow
+// the cursor one row on. Anything else refuses before the next key.
+func (d *Daemon) pressPopup(pane string, p Pane, a model.Activity, label string) (err error) {
 	changed := errors.New("the popup changed; answer it in its tab")
 	g := p.Snapshot()
+	first, ok := waitingPopup(a, g)
+	if !ok || !d.popupShown(pane, a, first) {
+		return changed
+	}
+	sent, cursor := false, first.Cursor
+	defer func() {
+		if err != nil && sent {
+			d.mu.Lock()
+			if seen, ok := d.live.popups[pane]; ok {
+				seen.stuck, seen.cursor = true, cursor
+				d.live.popups[pane] = seen
+			}
+			d.mu.Unlock()
+		}
+	}()
+	// why: a key sent this recently, by the user or another button, may not be drawn yet.
+	fence := time.Now().Add(-answerWait.get())
 	for range popupSteps {
 		pp, ok := waitingPopup(a, g)
-		if !ok {
+		if !ok || !slices.Equal(pp.Heading, first.Heading) {
 			return changed
 		}
 		i := pp.Find(label)
@@ -458,7 +532,12 @@ func (d *Daemon) pressPopup(pane string, p Pane, a model.Activity, label string)
 			return changed
 		}
 		k, moves := pp.Next(i)
+		cursor = pp.Cursor
+		if d.lastKey(pane).After(fence) {
+			return errors.New("the tab got other keys; answer it in its tab")
+		}
 		d.noteUserKey(pane, nil)
+		fence, sent = d.lastKey(pane), true
 		if err := d.handle(context.Background(), proto.Input{Pane: pane, Data: press(key.Name(k), p.Modes())}); err != nil {
 			return err
 		}
@@ -513,9 +592,13 @@ func (d *Daemon) checkForms() {
 			buttons = append(buttons, o.Label)
 		}
 		menu := c.a.State == model.StateAwaitingInput && (formAnnounced(c.a) || agent.Choosing(c.a.Provider, g))
+		pp, popup := waitingPopup(c.a, g)
 		d.mu.Lock()
 		// why: the screen was read outside d.mu; a newer activity waits for its own read.
 		if i := d.activityIndex(c.a.PaneID); i >= 0 && d.st.Activities[i].UpdatedAt.Equal(c.a.UpdatedAt) {
+			if popup {
+				d.notePopup(&d.st.Activities[i], pp.Ident())
+			}
 			if a := &d.st.Activities[i]; !slices.Equal(a.Buttons, buttons) || a.Menu != menu {
 				a.Buttons, a.Menu = buttons, menu
 				d.changed()

@@ -79,6 +79,8 @@ type liveness struct {
 	tuiKeyAt   map[string]time.Time
 	workStart  map[string]time.Time
 	screenWait map[string]*screenWait
+	// popups is, per pane, the popup checkForms last read its buttons from.
+	popups map[string]popupSeen
 	// endedAt is when a non-hook transition (screen detection, settle, OSC 7501,
 	// or quiet recovery) last ended a working or waiting stretch on the pane.
 	endedAt map[string]time.Time
@@ -159,6 +161,10 @@ func (d *Daemon) settle(id string, at time.Time) {
 	defer d.mu.Unlock()
 	i := d.activityIndex(id)
 	if d.closing || d.panes[id] != p || d.live.hookAt[id].After(at) || i < 0 {
+		return
+	}
+	// why: a popup's own watcher puts back the state it covered, which no key ends.
+	if a := d.st.Activities[i]; a.State != model.StateWorking && !waits(a.State) || popupOwned(d.live.screenWait[id], a) {
 		return
 	}
 	prov := d.st.Activities[i].Provider
