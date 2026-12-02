@@ -54,7 +54,9 @@ func (d *cdraw) selectable(gtx layout.Context, sl *widget.Selectable, st tstyle,
 	sl.PaintSelectionWhenUnfocused = true
 	d.t.span.press(gtx, sl)
 	d.t.span.paint(d.t.msg.keys[sl], sl, txt)
-	gtx.Constraints.Min = image.Point{}
+	if sl.Alignment == text.Start {
+		gtx.Constraints.Min = image.Point{} // an aligned text lines up in the width it gets
+	}
 	g := gtx
 	g.Source = gtx.Source.Disabled()
 	m := op.Record(gtx.Ops)
