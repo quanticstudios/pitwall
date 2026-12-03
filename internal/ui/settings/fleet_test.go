@@ -5,18 +5,22 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"gioui.org/f32"
 	"gioui.org/gpu/headless"
+	"gioui.org/io/clipboard"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/transfer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -402,9 +406,9 @@ func TestFleetControlsSave(t *testing.T) {
 		d.r.Queue(key.Event{Name: key.NameReturn, State: key.Release})
 		d.frame()
 	}
-	typeNum("fleet.limit_fallback_at", "87")
+	typeNum("fleet.limit_fallback_at", "87.125")
 	reload()
-	if got := p.s.Fleet.LimitFallbackAt; got != 87 {
+	if got := p.s.Fleet.LimitFallbackAt; got != 87.125 {
 		t.Fatalf("typed threshold %g", got)
 	}
 	typeNum("fleet.limit_fallback_at", "120")
@@ -413,7 +417,7 @@ func TestFleetControlsSave(t *testing.T) {
 	}
 	p.err = ""
 	reload()
-	if got := p.s.Fleet.LimitFallbackAt; got != 87 {
+	if got := p.s.Fleet.LimitFallbackAt; got != 87.125 {
 		t.Fatalf("threshold after 120 %g", got)
 	}
 
@@ -432,11 +436,93 @@ func TestFleetControlsSave(t *testing.T) {
 		t.Fatalf("routing %q", p.s.Fleet.Routing)
 	}
 	b, _ := os.ReadFile(path)
-	for _, want := range []string{"# my caps", "claude = 81 # many", "limit_fallback_at = 87", `routing = "auto"`, "enabled = true"} {
+	for _, want := range []string{"# my caps", "claude = 81 # many", "limit_fallback_at = 87.125", `routing = "auto"`, "enabled = true"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("config lacks %q:\n%s", want, b)
 		}
 	}
+}
+
+func TestFleetCapStepsAboveFloatPrecision(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("the config caps worker counts at the platform int range")
+	}
+	p, d, path := fleetCapDriver(t, "9007199254740994")
+	d.click("fleet.concurrency.claude+")
+	loadFleetPage(t, p, path)
+	if got := p.s.Fleet.Concurrency[model.ProviderClaude]; int64(got) <= 9007199254740994 {
+		t.Fatalf("plus changed 9007199254740994 to %d", got)
+	}
+}
+
+func TestFleetCapEnterAfterMouseStep(t *testing.T) {
+	p, d, path := fleetCapDriver(t, "80")
+	e := &p.fl.nums["fleet.concurrency.claude"].e
+	d.frame(func(gtx gl.Context) { gtx.Execute(key.FocusCmd{Tag: e}) })
+	d.frame()
+	click := func(id string) {
+		t.Helper()
+		tr, ok := d.r.Source().Transform(p.clicks["fleet.concurrency.claude"+id])
+		if !ok {
+			t.Fatalf("button %q has no pointer area", id)
+		}
+		at := tr.Transform(f32.Pt(8, 8))
+		d.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+		d.frame()
+		loadFleetPage(t, p, path)
+	}
+	click("+")
+	if got := p.s.Fleet.Concurrency[model.ProviderClaude]; got != 81 || !d.r.Source().Focused(e) {
+		t.Fatalf("after plus: cap %d, field focused %v", got, d.r.Source().Focused(e))
+	}
+	d.frame()
+	d.r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+	d.frame()
+	loadFleetPage(t, p, path)
+	if got := p.s.Fleet.Concurrency[model.ProviderClaude]; got != 81 || e.Text() != "81" {
+		t.Fatalf("after Enter: cap %d, field %q", got, e.Text())
+	}
+	for _, step := range []struct {
+		button, field string
+		cap           int
+	}{{"-", "80", 80}, {"reset", "0", 0}} {
+		d.frame()
+		click(step.button)
+		if got := p.s.Fleet.Concurrency[model.ProviderClaude]; got != step.cap || e.Text() != step.field || !d.r.Source().Focused(e) {
+			t.Fatalf("after %s: cap %d, field %q, focused %v", step.button, got, e.Text(), d.r.Source().Focused(e))
+		}
+	}
+}
+
+func TestFleetCapRejectsNegativePaste(t *testing.T) {
+	p, d, path := fleetCapDriver(t, "80")
+	e := &p.fl.nums["fleet.concurrency.claude"].e
+	d.frame(func(gtx gl.Context) { gtx.Execute(key.FocusCmd{Tag: e}) })
+	d.frame()
+	e.SetCaret(0, e.Len())
+	d.frame(func(gtx gl.Context) { gtx.Execute(clipboard.ReadCmd{Tag: e}) })
+	d.r.Queue(transfer.DataEvent{Type: "application/text", Open: func() io.ReadCloser { return io.NopCloser(strings.NewReader("-5")) }})
+	d.frame()
+	d.r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+	d.frame()
+	loadFleetPage(t, p, path)
+	if got := p.s.Fleet.Concurrency[model.ProviderClaude]; got != 80 || p.err == "" {
+		t.Fatalf("after pasting -5: cap %d, error %q", got, p.err)
+	}
+}
+
+func fleetCapDriver(t *testing.T, cap string) (*Page, *uiDriver, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(fleetPresets+"\n[fleet.concurrency]\nclaude = "+cap+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{th: theme.Dark()}
+	loadFleetPage(t, p, path)
+	d := &uiDriver{t: t, p: p, size: image.Pt(700, 300), w: func() gl.Widget { return fleetControl(t, p, "Claude") }}
+	d.frame()
+	return p, d, path
 }
 
 // Escalate repeat red is a dropdown whose description names Respawn's

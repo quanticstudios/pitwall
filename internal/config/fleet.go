@@ -220,6 +220,11 @@ func resolveFleet(c Fleet, presets []AgentPreset) (FleetSettings, []issue) {
 	return f, issues
 }
 
+// MaxFleetCap is the largest whole float64 that config accepts as a cap.
+func MaxFleetCap() float64 {
+	return math.Floor(math.Nextafter(float64(math.MaxInt), 0))
+}
+
 func resolveFleetConcurrency(c FleetConcurrency, issues []issue) (map[model.Provider]int, []issue) {
 	var caps map[model.Provider]int
 	for _, cap := range []struct {
@@ -237,7 +242,7 @@ func resolveFleetConcurrency(c FleetConcurrency, issues []issue) (map[model.Prov
 		if cap.count == 0 {
 			continue
 		}
-		if !(cap.count > 0 && cap.count < float64(math.MaxInt) && cap.count == math.Trunc(cap.count)) {
+		if !(cap.count > 0 && cap.count <= MaxFleetCap() && cap.count == math.Trunc(cap.count)) {
 			issues = append(issues, issue{"fleet.concurrency." + cap.key, "want a nonnegative whole number of workers"})
 			continue
 		}

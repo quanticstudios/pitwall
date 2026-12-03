@@ -85,15 +85,18 @@ func (f *textField) layout(p *Page, gtx gl.Context, table, k, cur, def, placehol
 type numField struct {
 	e       widget.Editor
 	focused bool
+	saved   string
 }
 
-// maxCap is the highest concurrency cap the field takes: the largest
-// whole number a float64 holds exactly. Config takes any below MaxInt.
-const maxCap = 1 << 53
+func (f *numField) show(value string) {
+	f.saved = value
+	if f.e.Text() != f.saved {
+		f.e.SetText(f.saved)
+	}
+}
 
-// numStepper is stepper with a value that can be typed as well: Enter or
-// leaving the field saves a number from lo to hi, a whole one when whole,
-// and anything else shows an error and goes back to the saved value.
+// numStepper saves a number from lo to hi on Enter or blur. It restores
+// the saved value after a button press or an invalid edit.
 func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, whole bool) gl.Widget {
 	id := table + "." + k
 	if p.fl.nums == nil {
@@ -104,9 +107,28 @@ func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, w
 		f = &numField{}
 		p.fl.nums[id] = f
 	}
-	return p.stepperOf(table, k, v, lo, hi, step, def, func(gtx gl.Context, set func(float64)) gl.Dimensions {
+	format := config.Number
+	if whole {
+		format = func(n float64) string { return strconv.FormatInt(int64(n), 10) }
+	}
+	set := func(n float64) {
+		if n != v {
+			if n == def {
+				p.save(table, k, nil)
+			} else {
+				p.saveValue(table, k, format(n))
+			}
+			if p.err == "" {
+				v = n
+			}
+		}
+		f.show(format(v))
+	}
+	return p.stepperOf(table, k, v, step, def, func(n float64) {
+		set(min(hi, max(lo, n)))
+	}, func(gtx gl.Context) gl.Dimensions {
 		th, e := p.th, &f.e
-		e.SingleLine, e.Submit, e.Alignment, e.Filter = true, true, text.Middle, "0123456789."
+		e.SingleLine, e.Submit, e.Alignment = true, true, text.Middle
 		submit := false
 		for {
 			ev, ok := e.Update(gtx)
@@ -117,17 +139,17 @@ func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, w
 				submit = true
 			}
 		}
-		focused, cur := gtx.Focused(e), config.Number(v)
-		if t := strings.TrimSpace(e.Text()); (submit || f.focused && !focused) && t != cur {
-			n, err := strconv.ParseFloat(t, 64)
-			if err != nil || n < lo || n > hi || whole && n != math.Trunc(n) {
-				p.err = numRange(name, lo, hi, whole)
-				e.SetText(cur)
+		focused := gtx.Focused(e)
+		if entered := e.Text(); (submit || f.focused && !focused) && entered != f.saved {
+			n, ok := config.ParseNumber(entered)
+			if !ok || !(lo <= n && n <= hi) || whole && n != math.Trunc(n) {
+				p.err = numRange(name, format(lo), format(hi), whole)
+				f.show(format(v))
 			} else {
 				set(n)
 			}
-		} else if !focused && e.Text() != cur {
-			e.SetText(cur)
+		} else if !focused || e.Text() == f.saved {
+			f.show(format(v))
 		}
 		f.focused = focused
 		g := gtx
@@ -138,16 +160,12 @@ func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, w
 	})
 }
 
-// numRange is the error for a typed value outside what name takes.
-func numRange(name string, lo, hi float64, whole bool) string {
+func numRange(name, lo, hi string, whole bool) string {
 	kind := "a number"
 	if whole {
 		kind = "a whole number"
 	}
-	if hi >= maxCap {
-		return fmt.Sprintf("%s takes %s from %s up.", name, kind, config.Number(lo))
-	}
-	return fmt.Sprintf("%s takes %s from %s to %s.", name, kind, config.Number(lo), config.Number(hi))
+	return fmt.Sprintf("%s takes %s from %s to %s.", name, kind, lo, hi)
 }
 
 // fleetCaps are [fleet.concurrency]'s keys, their agents and names.
@@ -197,7 +215,7 @@ func (p *Page) fleet() []section {
 	for _, c := range fleetCaps {
 		caps = append(caps, row{label: c.name, desc: "Most " + c.name + " workers running at once in auto routing. 0 is no cap.",
 			extra:   "fleet concurrency cap workers " + c.key,
-			control: p.numStepper("fleet.concurrency", c.key, c.name+" cap", float64(f.Concurrency[c.provider]), 0, maxCap, 1, 0, true),
+			control: p.numStepper("fleet.concurrency", c.key, c.name+" cap", float64(f.Concurrency[c.provider]), 0, config.MaxFleetCap(), 1, 0, true),
 			below:   p.problemsAt("fleet.concurrency." + c.key)})
 	}
 	var known []string

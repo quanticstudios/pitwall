@@ -70,6 +70,22 @@ func BindingValue(cs []Chord) string {
 // Number is the TOML literal for v.
 func Number(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
+// ParseNumber reads a TOML number the same way config fields do.
+func ParseNumber(literal string) (float64, bool) {
+	var m map[string]any
+	if _, err := toml.Decode("value = "+literal, &m); err != nil || len(m) != 1 {
+		return 0, false
+	}
+	switch n := m["value"].(type) {
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	default:
+		return 0, false
+	}
+}
+
 func editFile(path, table, key string, value *string) error {
 	return changeFile(path, table, key, func(src string) (string, error) {
 		return editTOML(src, table, key, value), nil
