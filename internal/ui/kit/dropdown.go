@@ -130,6 +130,7 @@ func (d *Dropdown) Layout(gtx layout.Context, th *theme.Theme, at image.Point, w
 		d.prev = gtx.Source.Focus()
 		gtx.Execute(key.FocusCmd{Tag: d})
 	}
+	previous := d.hi
 	if p, closed := d.keys(gtx, len(items)); closed {
 		done = true
 		if p >= 0 {
@@ -163,7 +164,7 @@ func (d *Dropdown) Layout(gtx layout.Context, th *theme.Theme, at image.Point, w
 	event.Op(gtx.Ops, &d.panel)
 	event.Op(gtx.Ops, d)
 	pa.Pop()
-	if d.keyed && d.hi >= 0 && (d.hi < d.list.Position.First || d.hi >= d.list.Position.First+d.list.Position.Count) {
+	if d.hi != previous && d.hi >= 0 && (d.hi < d.list.Position.First || d.hi >= d.list.Position.First+d.list.Position.Count) {
 		d.list.ScrollTo(d.hi)
 	}
 	in := image.Rect(rect.Min.X+pad, rect.Min.Y+pad, rect.Max.X-pad, rect.Max.Y-pad)

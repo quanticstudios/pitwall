@@ -253,3 +253,45 @@ func TestDropdownScrolls(t *testing.T) {
 		t.Fatalf("keyboard row %d, list still at the top: %+v", d.hi, d.list.Position)
 	}
 }
+
+func TestDropdownWheelAfterKeyboard(t *testing.T) {
+	var d Dropdown
+	var r input.Router
+	var ops op.Ops
+	btns := make([]widget.Clickable, 30)
+	items := make([]DropdownItem, len(btns))
+	for i := range btns {
+		items[i] = DropdownItem{Btn: &btns[i], Label: "Group"}
+	}
+	bounds := image.Rect(0, 0, 300, 240)
+	frame := func() int {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(bounds.Max), Now: time.Unix(1e9+1, 0)}
+		d.Bounds = bounds
+		picked, _ := d.Layout(gtx, theme.Dark(), image.Pt(10, 10), 160, items, -1, DropdownStyle{Pad: 6})
+		r.Frame(&ops)
+		return picked
+	}
+	d.Open(time.Unix(1e9, 0))
+	frame()
+	frame()
+	r.Queue(key.Event{Name: key.NameDownArrow, State: key.Press})
+	frame()
+	r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(40, 75), Scroll: f32.Pt(0, 600)})
+	frame()
+	first := d.list.Position.First
+	if first == 0 {
+		t.Fatal("wheel did not scroll")
+	}
+	frame()
+	if got := d.list.Position.First; got != first {
+		t.Fatalf("first visible row snapped from %d to %d", first, got)
+	}
+	at := f32.Pt(40, float32(d.Rect().Min.Y+6+30+15-d.list.Position.Offset))
+	r.Queue(pointer.Event{Kind: pointer.Press, Position: at, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse},
+		pointer.Event{Kind: pointer.Release, Position: at, Source: pointer.Mouse})
+	if got := frame(); got != first+1 {
+		t.Fatalf("second visible row picked %d, want %d", got, first+1)
+	}
+}

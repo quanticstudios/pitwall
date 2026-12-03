@@ -549,11 +549,11 @@ func TestFleetEscalateDropdown(t *testing.T) {
 	}
 }
 
-// An Add preset menu of 13 presets opened near the foot of a 360 dp
+// An Add preset menu of 14 presets opened near the foot of a 360 dp
 // high page stays on the page and scrolls instead of running past it.
 func TestDropdownStaysOnPage(t *testing.T) {
 	var cfg strings.Builder
-	for i := range 13 {
+	for i := range 14 {
 		fmt.Fprintf(&cfg, "[[agents.preset]]\nname = \"Preset %02d\"\nagent = \"claude\"\n\n", i)
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -569,7 +569,6 @@ func TestDropdownStaysOnPage(t *testing.T) {
 	d.w = func() gl.Widget {
 		return func(gtx gl.Context) gl.Dimensions {
 			p.ddAt.page = page
-			p.ddAt.track(gtx)
 			o := op.Offset(at).Push(gtx.Ops)
 			g := gtx
 			g.Constraints = gl.Constraints{Max: page.Sub(at)}
@@ -579,6 +578,15 @@ func TestDropdownStaysOnPage(t *testing.T) {
 			return gl.Dimensions{Size: page}
 		}
 	}
+	t.Run("keyboard without pointer movement", func(t *testing.T) {
+		keyboard := &uiDriver{t: t, p: p, size: page, w: d.w}
+		defer func() { p.dd = "" }()
+		keyboard.click("dd:pick:fleet.small.add")
+		r, bounds := p.ddKit.Rect(), p.ddKit.Bounds
+		if p.dd == "" || !r.In(bounds) || r.Dy() >= 14*30 || r.Max.Y > 0 {
+			t.Fatalf("keyboard menu %v, open %q, want a bounded list above the trigger in %v", r, p.dd, bounds)
+		}
+	})
 	d.frame()
 	// The trigger sits under the "Off" line: press down the editor until
 	// a press lands on it.
@@ -595,15 +603,16 @@ func TestDropdownStaysOnPage(t *testing.T) {
 	if p.dd != "pick:fleet.small.add" {
 		t.Fatalf("the menu did not open")
 	}
-	r := p.ddKit.Rect().Add(p.ddAt.origin)
+	origin := p.ddKit.Bounds.Min.Mul(-1)
+	r := p.ddKit.Rect().Add(origin)
 	if !r.In(image.Rectangle{Max: page}) {
 		t.Fatalf("panel %v leaves the page %v", r, page)
 	}
-	if r.Dy() >= 13*30 {
-		t.Fatalf("panel %v holds all 13 presets without scrolling", r)
+	if r.Dy() >= 14*30 {
+		t.Fatalf("panel %v holds all 14 presets without scrolling", r)
 	}
-	if p.ddAt.origin.Y < at.Y {
-		t.Fatalf("trigger origin %v above the editor at %v", p.ddAt.origin, at)
+	if origin.Y < at.Y {
+		t.Fatalf("trigger origin %v above the editor at %v", origin, at)
 	}
 }
 

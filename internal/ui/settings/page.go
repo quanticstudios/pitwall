@@ -405,7 +405,6 @@ func (p *Page) Layout(gtx gl.Context, th *theme.Theme, s config.Settings, probs 
 	q := strings.TrimSpace(p.search.Text())
 
 	p.ddAt.page = size
-	p.ddAt.track(gtx)
 	p.columns(gtx, q)
 	p.ddAt.layer(gtx)
 
