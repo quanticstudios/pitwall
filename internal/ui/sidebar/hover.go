@@ -799,3 +799,18 @@ func (s *Sidebar) cardCrew(v *view, ws model.Workspace, c *card) {
 		c.driver = s.DriverLabel(id, effort)
 	}
 }
+
+// HoverTimer is a tab row's hover card timing for other views' cards:
+// open after resting on a target, switch at once while open, close after
+// a grace off every target.
+type HoverTimer struct{ h hoverState }
+
+// Step moves the timer to now with the pointer over target ("" for none)
+// and returns when it next needs a frame (zero for no need).
+func (t *HoverTimer) Step(now time.Time, over string) time.Time { return t.h.step(now, over) }
+
+// Shown is the target whose card is open, "" for none.
+func (t *HoverTimer) Shown() string { return t.h.shown }
+
+// Dismiss closes the card until the pointer moves to another target.
+func (t *HoverTimer) Dismiss() { t.h.dismiss() }

@@ -192,3 +192,12 @@ func drawMiniCrew(gtx layout.Context, th *theme.Theme, bg color.NRGBA, items []c
 	}
 	return layout.Dimensions{Size: image.Pt(w, len(items)*h)}
 }
+
+// DrawMiniCrew draws items as the hover card's mini lanes, for cards
+// outside the sidebar such as the fleet map's.
+func DrawMiniCrew(gtx layout.Context, th *theme.Theme, bg color.NRGBA, items []crew.Item, agentOf func(crew.Item) model.Provider, now time.Time) layout.Dimensions {
+	return drawMiniCrew(gtx, th, bg, items, agentOf, now)
+}
+
+// MiniLaneH is a mini crew lane's height.
+const MiniLaneH = miniLaneH

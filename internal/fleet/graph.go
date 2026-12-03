@@ -53,6 +53,7 @@ type Driver struct {
 	Provider              model.Provider
 	Preset, Model, Effort string
 	PrevPreset, PrevModel string // set after a respawn: "old -> new"
+	PrevEffort            string // the replaced model's effort, when known
 	Reason                string
 }
 
