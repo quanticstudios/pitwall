@@ -742,6 +742,8 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 		Branch     string   `json:"branch"`
 		PR         int      `json:"pr"`
 		Lane       string   `json:"lane"`
+		Driver     string   `json:"driver"`
+		Reason     string   `json:"reason"`
 		Clone      string   `json:"clone"`
 		At         string   `json:"at"`
 		Every      string   `json:"every"`
@@ -762,7 +764,7 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 	note := "" // a problem with a tab that did open
 	switch typ {
 	case "worktreeNew":
-		data, note, err = s.worktreeNew(ctx, st, r.Repo, r.Name, r.Session, r.ParentPane, r.Preset, r.Lane, r.Cmd, r.Guard, r.From, r.Branch, r.PR)
+		data, note, err = s.worktreeNew(ctx, st, r.Repo, r.Name, r.Session, r.ParentPane, r.Preset, r.Lane, r.Cmd, r.Guard, r.From, r.Branch, r.PR, r.Driver, r.Reason)
 	case "queueAdd":
 		err = s.queueAdd(ctx, st, r.Session, r.Dir, r.Preset, r.Model, r.At, r.Every, r.Worktree, r.Cmd)
 	case "queueList":
@@ -925,7 +927,7 @@ var driveFields = map[string][]string{
 	"tabNew":      {"pane", "session"},
 	"tabClose":    {"pane", "session"},
 	"setStatus":   {"pane", "session", "text", "state", "app", "progress", "message"},
-	"worktreeNew": {"repo", "name", "session", "parentPane", "from", "branch", "pr", "preset", "lane", "cmd", "guard"},
+	"worktreeNew": {"repo", "name", "session", "parentPane", "from", "branch", "pr", "preset", "lane", "cmd", "guard", "driver", "reason"},
 	"queueAdd":    {"session", "dir", "cmd", "preset", "model", "at", "every", "worktree"},
 	"queueList":   {"session"},
 	"queueDrop":   {"session", "task"},
@@ -1002,7 +1004,14 @@ func StartTab(ctx context.Context, c Control, dir, session, preset string, cmd [
 // the control command worktreeNew does; note is a setup problem of a tab
 // that opened.
 func StartWorktree(ctx context.Context, c Control, repo, name, session, preset string, cmd []string) (tab, pane, note string, err error) {
-	data, note, err := (&Server{Control: c}).worktreeNew(ctx, c.State(), repo, name, session, "", preset, "", cmd, false, "", "", 0)
+	data, note, err := (&Server{Control: c}).worktreeNew(ctx, c.State(), repo, name, session, "", preset, "", cmd, false, "", "", 0, "", "")
+	tab, pane = startIDs(data)
+	return tab, pane, note, err
+}
+
+// StartWorktreeLane asks the daemon to launch a worker in a new worktree.
+func StartWorktreeLane(ctx context.Context, c Control, repo, name, session, lane, brief string) (tab, pane, note string, err error) {
+	data, note, err := (&Server{Control: c}).worktreeNew(ctx, c.State(), repo, name, session, "", "", lane, []string{brief}, false, "", "", 0, "", "")
 	tab, pane = startIDs(data)
 	return tab, pane, note, err
 }
@@ -1208,7 +1217,7 @@ func (s *Server) promptPane(ctx context.Context, c *conn, id, pane, text string,
 // pitwall worktree new run there does, and answers its ids. A lane whose
 // workers start on another host is remote: this daemon starts nothing
 // elsewhere. note is a setup problem of a tab that opened.
-func (s *Server) worktreeNew(ctx context.Context, st model.State, repo, name, session, parentPane, preset, lane string, cmd []string, guarded bool, from, branch string, pr int) (data map[string]any, note string, err error) {
+func (s *Server) worktreeNew(ctx context.Context, st model.State, repo, name, session, parentPane, preset, lane string, cmd []string, guarded bool, from, branch string, pr int, driver, reason string) (data map[string]any, note string, err error) {
 	switch {
 	case !filepath.IsAbs(repo):
 		return nil, "", ctlErr{"invalid", "repo must be an absolute path"}
@@ -1216,21 +1225,27 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, repo, name, se
 		return nil, "", ctlErr{"invalid", "name is required: the worktree's folder and branch"}
 	case parentPane != "" && !slices.ContainsFunc(st.Panes, func(p model.Pane) bool { return p.ID == parentPane }):
 		return nil, "", ctlErr{"not-found", fmt.Sprintf("no pane %s", parentPane)}
+	case lane == "" && (driver != "" || reason != ""):
+		return nil, "", ctlErr{"invalid", "driver and reason require a lane"}
 	}
 	settings := s.Control.Settings()
+	msg := proto.NewWorkspace{Name: name, ParentPane: parentPane, Lane: lane, ID: newStartID()}
 	if lane != "" {
-		var host string
-		if preset, cmd, host, err = control.Lane(settings, lane, preset, cmd); err != nil {
+		l, err := control.LaneRequest(settings, lane, preset, cmd)
+		if err != nil {
 			return nil, "", ctlErr{"invalid", err.Error()}
 		}
-		if host != "" {
-			return nil, "", ctlErr{"remote", fmt.Sprintf("lane %s starts its workers on %s: run pitwall worktree new --lane %s, or connect to that host's socket", lane, host, lane)}
+		if l.Host != "" {
+			return nil, "", ctlErr{"remote", fmt.Sprintf("lane %s starts its workers on %s: run pitwall worktree new --lane %s, or connect to that host's socket", lane, l.Host, lane)}
 		}
-	}
-	caller := control.Caller{Pane: parentPane}
-	cmd, vars, err := control.Launch(settings, preset, guarded || control.WorkerGuard(settings, caller, cmd, preset), cmd)
-	if err != nil {
-		return nil, "", ctlErr{"invalid", err.Error()}
+		msg.LaneBrief, msg.Guard = strings.Join(cmd, " "), guarded
+		msg.DriverOverride, msg.DriverReason = driver, reason
+	} else {
+		caller := control.Caller{Pane: parentPane}
+		msg.Cmd, msg.Env, err = control.Launch(settings, preset, guarded || control.WorkerGuard(settings, caller, cmd, preset), cmd)
+		if err != nil {
+			return nil, "", ctlErr{"invalid", err.Error()}
+		}
 	}
 	root, err := control.MainRoot(ctx, repo)
 	if err != nil {
@@ -1240,14 +1255,11 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, repo, name, se
 	if err != nil {
 		return nil, "", ctlErr{"invalid", err.Error()}
 	}
-	msg := proto.NewWorkspace{Name: name, From: f, Cmd: cmd, Env: vars, ParentPane: parentPane, Lane: lane, ID: newStartID()}
-	if lane != "" {
-		msg.Driver = preset
-	}
+	msg.From = f
 	if parentPane != "" {
 		msg.Root = root // the worktree joins the parent's group, as from that pane
 	} else {
-		sess, err := pickSession(st, session, caller)
+		sess, err := pickSession(st, session, control.Caller{Pane: parentPane})
 		if err != nil && (session != "" || len(st.Sessions) > 0) {
 			return nil, "", err // with no session open, the daemon makes one
 		}

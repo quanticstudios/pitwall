@@ -172,10 +172,14 @@ func TestSelectNamedLimits(t *testing.T) {
 		return flow.Limit{Provider: provider, Name: name, Seen: now,
 			Windows: []flow.Window{{Minutes: 300, Used: used, Resets: now.Add(time.Hour)}}}
 	}
-	codexLimits := []flow.Limit{
-		limit(model.ProviderCodex, "GPT-5.3-Codex-Spark", 100),
-		limit(model.ProviderCodex, "", 10),
-	}
+	main := limit(model.ProviderCodex, "", 10)
+	mainFull := limit(model.ProviderCodex, "", 100)
+	spark := limit(model.ProviderCodex, "GPT-Spark", 100)
+	spark.ID = "codex_spark"
+	codexLimits := []flow.Limit{spark, main}
+	renamed := spark
+	renamed.Name = "Preview Models"
+	versioned := limit(model.ProviderCodex, "GPT-5.3-Codex-Spark", 100)
 	agyLimits := []flow.Limit{
 		limit(model.ProviderAntigravity, "Gemini Models", 90),
 		limit(model.ProviderAntigravity, "Claude and GPT models", 10),
@@ -187,6 +191,12 @@ func TestSelectNamedLimits(t *testing.T) {
 	}{
 		{name: "Codex Sol uses the main limit", agent: "codex", model: "gpt-5.6-sol", limits: codexLimits},
 		{name: "Codex Spark uses the named limit", agent: "codex", model: "gpt-5.3_codex spark", limits: codexLimits, reject: true},
+		{name: "Codex Spark matches the id after a label change", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{renamed, main}, reject: true},
+		{name: "Codex Spark matches the label alone", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{limit(model.ProviderCodex, "GPT-Spark", 100), main}, reject: true},
+		{name: "Codex Spark matches its specific version", agent: "codex", model: "gpt-5.3_codex spark", limits: []flow.Limit{versioned, main}, reject: true},
+		{name: "Codex Spark skips another version's limit", agent: "codex", model: "gpt-5.4-codex-spark", limits: []flow.Limit{versioned, main}, unknown: true},
+		{name: "Codex Spark with only main usage is unknown", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{main}, unknown: true},
+		{name: "Codex Spark ignores a full main bucket", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{limit(model.ProviderCodex, "GPT-Spark", 10), mainFull}},
 		{name: "agy Neon uses the Gemini group", agent: "agy", model: "gemini-4-neon", limits: agyLimits, reject: true},
 		{name: "agy Claude uses the Claude and GPT group", agent: "agy", model: "Claude Opus 5.5", limits: agyLimits},
 		{name: "agy GPT uses the Claude and GPT group", agent: "agy", model: "gpt-5.6-sol", limits: agyLimits},

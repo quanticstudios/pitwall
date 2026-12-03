@@ -16,12 +16,14 @@ import (
 
 // RouteState holds the observations for one worker launch or preview.
 type RouteState struct {
-	Now       time.Time
-	Profile   string // the launch account, empty for the default account
-	Limits    []flow.Limit
-	Running   map[model.Provider]int
-	Cooldowns map[model.Provider]time.Time // rate-limit cooldown end times
-	Override  *Override
+	Now              time.Time
+	Profile          string // the launch account, empty for the default account
+	Limits           []flow.Limit
+	Running          map[model.Provider]int
+	Cooldowns        map[model.Provider]time.Time // cooldowns when no profile map is supplied
+	ProfileCooldowns map[string]map[model.Provider]time.Time
+	Env              []string // launch environment overrides the preset's environment
+	Override         *Override
 }
 
 // Override is an explicit preset choice and its reason.
@@ -62,7 +64,7 @@ func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Deci
 	}
 	d := Decision{Preset: preset, Routing: policy}
 	if state.Override != nil || policy == config.RoutingStatic {
-		_, _, d.UsageUnknown = checkUsage(state, preset, agent.Identify("", preset.Agent), threshold)
+		_, _, d.UsageUnknown = checkUsage(state.forPreset(preset), preset, agent.Identify("", preset.Agent), threshold)
 		d.Reason = fmt.Sprintf("%s: preset for the %s lane", name, lane.Name)
 		if state.Override != nil {
 			d.Reason = name + ": " + cmp.Or(strings.TrimSpace(state.Override.Reason), "manual override")
@@ -78,7 +80,8 @@ func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Deci
 			continue
 		}
 		provider := agent.Identify("", p.Agent)
-		reason, reset, unknown := checkUsage(state, p, provider, threshold)
+		candidate := state.forPreset(p)
+		reason, reset, unknown := checkUsage(candidate, p, provider, threshold)
 		if name == lane.Preset {
 			d.UsageUnknown = unknown
 		}
@@ -86,7 +89,7 @@ func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Deci
 			nextReset = reset
 		}
 		if reason == "" {
-			switch cap, running, until := s.Fleet.Concurrency[provider], state.Running[provider], state.Cooldowns[provider]; {
+			switch cap, running, until := s.Fleet.Concurrency[provider], state.Running[provider], candidate.Cooldowns[provider]; {
 			case cap > 0 && running >= cap:
 				reason = fmt.Sprintf("%s reached its worker cap (%d running, cap %d)", agent.Command(provider), running, cap)
 			case state.Now.Before(until):
@@ -104,13 +107,29 @@ func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Deci
 	return d, nil
 }
 
+func (state RouteState) forPreset(preset config.AgentPreset) RouteState {
+	if profile, ok := config.EnvProfile(state.Env); ok {
+		state.Profile = profile
+	} else if profile, ok := config.EnvProfile(preset.Env); ok {
+		state.Profile = profile
+	}
+	if state.ProfileCooldowns != nil {
+		state.Cooldowns = state.ProfileCooldowns[state.Profile]
+	}
+	return state
+}
+
 func checkUsage(state RouteState, preset config.AgentPreset, provider model.Provider, threshold float64) (reason string, reset time.Time, unknown bool) {
 	modelName, _, _ := config.SplitArgs(preset.Agent, preset.Args)
 	modelName = normalizeModelName(modelName)
+	_, family := codexModelKeys(modelName)
+	named := provider == model.ProviderCodex && family == "spark" || slices.ContainsFunc(state.Limits, func(limit flow.Limit) bool {
+		return limit.Provider == provider && (limit.Name != "" || limit.ID != "") && limitApplies(limit, modelName)
+	})
 	var known, resetUnknown bool
 	var highest float64
 	for _, limit := range state.Limits {
-		if limit.Provider != provider || limit.Profile != state.Profile || !limitApplies(limit, modelName) {
+		if limit.Provider != provider || limit.Profile != state.Profile || named != (limit.Name != "" || limit.ID != "") || !limitApplies(limit, modelName) {
 			continue
 		}
 		for _, w := range limit.Windows {
@@ -165,23 +184,45 @@ func normalizeModelName(name string) string {
 }
 
 func limitApplies(limit flow.Limit, modelName string) bool {
-	if limit.Name == "" {
+	if limit.Name == "" && limit.ID == "" {
 		return true
 	}
 	if modelName == "" {
 		return false
 	}
+	name := normalizeModelName(limit.Name)
+	if limit.Provider == model.ProviderCodex {
+		full, family := codexModelKeys(modelName)
+		for _, alias := range []string{normalizeModelName(limit.ID), name} {
+			if key, _ := codexModelKeys(alias); key != "" && (key == full || key == family) {
+				return true
+			}
+		}
+		return false
+	}
 	if limit.Provider != model.ProviderAntigravity {
-		return modelName == normalizeModelName(limit.Name)
+		return modelName == name
 	}
 	// shortcut: Match agy groups by vendor until #650 supplies the model lists.
 	vendor, _, _ := strings.Cut(modelName, " ")
 	switch vendor {
 	case "gemini", "claude", "gpt":
-		return slices.Contains(strings.Fields(normalizeModelName(limit.Name)), vendor)
+		return slices.Contains(strings.Fields(name), vendor)
 	default:
 		return false
 	}
+}
+
+// codexModelKeys lets a family bucket such as codex_spark cover versioned
+// models while keeping a limit that names a specific version scoped to it.
+func codexModelKeys(name string) (full, family string) {
+	name = strings.TrimPrefix(strings.TrimPrefix(name, "gpt "), "codex ")
+	version, rest, _ := strings.Cut(name, " ")
+	if rest != "" && strings.Trim(version, "0123456789.") == "" {
+		family = strings.TrimPrefix(rest, "codex ")
+		return version + " " + family, family
+	}
+	return name, name
 }
 
 // NextPreset advances past current in the lane. Once that list is spent,

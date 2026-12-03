@@ -14,6 +14,8 @@ import (
 // Where is the pane a turn runs in, and its tab, for the line.
 type Where struct {
 	Pane, Tab, Project, Name, Branch, Provider, Cwd string
+	Repo, Preset, ModelName, Effort, Task           string
+	Attempt                                         int
 }
 
 // Tracker assembles turns from each pane's activity state and its agent's
@@ -207,7 +209,9 @@ func (t *turn) closeOpen(now time.Time, match func(call) bool) {
 }
 
 func (t *turn) line(kind string, at time.Time) Event {
-	return Event{T: at, Kind: kind, Pane: t.w.Pane, Tab: t.w.Tab, Project: t.w.Project, Name: t.w.Name, Branch: t.w.Branch, Provider: t.w.Provider, Cwd: t.w.Cwd}
+	w := t.w
+	return Event{T: at, Kind: kind, Pane: w.Pane, Tab: w.Tab, Project: w.Project, Name: w.Name, Branch: w.Branch, Provider: w.Provider, Cwd: w.Cwd,
+		Repo: w.Repo, Preset: w.Preset, ModelName: w.ModelName, Effort: w.Effort, Task: w.Task, Attempt: w.Attempt}
 }
 
 // finish ends pane's turn at now, or sooner if the agent went quiet

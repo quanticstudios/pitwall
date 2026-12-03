@@ -1,0 +1,190 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/control"
+	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/logs"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+)
+
+type fleetRouting struct {
+	limits    []flow.Limit
+	cooldowns map[string]map[model.Provider]time.Time
+}
+
+// fleetLimitsLoop reads limits off the launch path. Limit.Seen is the time
+// the agent reported its usage, so rereading an old report does not refresh it.
+func (d *Daemon) fleetLimitsLoop(ctx context.Context) {
+	if d.o.Limits == nil || d.o.Fleet == nil {
+		return
+	}
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		if s, on := d.fleetOn(); on && s.Fleet.Routing == config.RoutingAuto {
+			d.refreshFleetLimits()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (d *Daemon) refreshFleetLimits() {
+	limits := d.o.Limits()
+	d.mu.Lock()
+	d.routing.limits = limits
+	d.mu.Unlock()
+}
+
+// workspaceBrief reads the contract outside the daemon lock. An empty
+// result means that the client supplied a command or requested a shell.
+func workspaceBrief(s config.Settings, m proto.NewWorkspace) (string, error) {
+	if m.LaneBrief == "" && m.DriverOverride == "" && m.DriverReason == "" && !m.Guard {
+		return "", nil
+	}
+	_, valid := s.Fleet.Lane(m.Lane)
+	// Remote static workers can bring a preset from the source machine.
+	if m.Driver != "" && len(m.Cmd) > 0 && m.DriverOverride == "" && m.DriverReason == "" &&
+		(!s.Fleet.On || !valid || s.Fleet.Routing != config.RoutingAuto) {
+		return "", nil
+	}
+	if !valid || strings.TrimSpace(m.LaneBrief) == "" {
+		return "", fmt.Errorf("fleet routing needs an enabled lane and a brief")
+	}
+	if m.LaneContract != "" {
+		if !filepath.IsAbs(m.LaneContract) {
+			return "", fmt.Errorf("the caller's fleet contract path must be absolute")
+		}
+		s.Fleet.Contract = m.LaneContract
+	}
+	return s.Fleet.Brief(m.LaneBrief)
+}
+
+// routeWorkspace selects and builds the command immediately before launch.
+// Callers hold d.mu, so concurrent starts see panes already started.
+func (d *Daemon) routeWorkspace(s config.Settings, m *proto.NewWorkspace, brief string, now time.Time) (string, *model.FleetRoute, error) {
+	if brief == "" {
+		return "", nil, nil
+	}
+	lane, _ := s.Fleet.Lane(m.Lane)
+	state := fleet.RouteState{Now: now, Limits: d.routing.limits, ProfileCooldowns: d.routing.cooldowns, Env: m.Env}
+	if m.Driver != "" && len(m.Cmd) > 0 {
+		state.Env = nil // the source command's preset can belong to another provider
+	}
+	if m.DriverOverride != "" || m.DriverReason != "" {
+		if strings.TrimSpace(m.DriverOverride) == "" || strings.TrimSpace(m.DriverReason) == "" {
+			return "", nil, fmt.Errorf("a driver override needs a preset and reason")
+		}
+		state.Override = &fleet.Override{Preset: m.DriverOverride, Reason: logs.Redact(m.DriverReason)}
+	} else if s.Fleet.Routing == config.RoutingAuto {
+		state.Running = d.runningFleetWorkers()
+	}
+	decision, err := fleet.Select(s, lane, state)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(decision.Rejected) == 1+len(lane.Fallbacks) {
+		var reasons []string
+		for _, r := range decision.Rejected {
+			reasons = append(reasons, r.Reason)
+		}
+		return "", nil, fmt.Errorf("no eligible preset on the %s lane: %s", m.Lane, strings.Join(reasons, "; "))
+	}
+	guarded := m.Guard || s.GuardWorkers && (m.ParentPane != "" || m.ParentTab != "")
+	cmd, vars, err := control.Launch(s, decision.Preset.Name, guarded, []string{brief})
+	if err != nil {
+		return "", nil, err
+	}
+	if program := m.LanePrograms[cmd[0]]; program != "" {
+		if !filepath.IsAbs(program) {
+			return "", nil, fmt.Errorf("the caller's fleet executable path must be absolute")
+		}
+		cmd[0] = program
+	}
+	m.Cmd, m.Env, m.Driver = cmd, slices.Concat(vars, state.Env), decision.Preset.Name
+	route := &model.FleetRoute{UsageUnknown: decision.UsageUnknown}
+	for _, r := range decision.Rejected {
+		route.Rejected = append(route.Rejected, model.FleetRejection{Preset: r.Preset, Reason: r.Reason, UsageUnknown: r.UsageUnknown})
+	}
+	return decision.Reason, route, nil
+}
+
+func (d *Daemon) runningFleetWorkers() map[model.Provider]int {
+	workers := make(map[string]bool)
+	for _, w := range d.st.Workspaces {
+		if w.Lane.Name != "" {
+			workers[w.ID] = true
+		}
+	}
+	running := make(map[model.Provider]int)
+	for _, p := range d.st.Panes {
+		if p.Exited || d.panes[p.ID] == nil || !workers[p.WorkspaceID] {
+			continue
+		}
+		provider := p.Provider
+		if provider == "" && len(p.Cmd) > 0 {
+			provider = agent.Identify("", p.Cmd[0])
+		}
+		if provider != "" {
+			running[provider]++
+			delete(workers, p.WorkspaceID)
+		}
+	}
+	return running
+}
+
+// fleetCooldown records a freshly reported limit. Callers hold d.mu.
+func (d *Daemon) fleetCooldown(p model.Pane, provider model.Provider, now, reset time.Time) {
+	w := d.workspace(p.WorkspaceID)
+	if provider == "" || w == nil || w.Lane.Name == "" {
+		return
+	}
+	profile := w.Profile
+	if value, ok := config.EnvProfile(p.Env); ok {
+		profile = value
+	}
+	if reset.IsZero() {
+		reset = now.Add(15 * time.Minute)
+	}
+	if reset.After(d.routing.cooldowns[profile][provider]) && reset.After(now) {
+		if d.routing.cooldowns == nil {
+			d.routing.cooldowns = make(map[string]map[model.Provider]time.Time)
+		}
+		if d.routing.cooldowns[profile] == nil {
+			d.routing.cooldowns[profile] = make(map[model.Provider]time.Time)
+		}
+		d.routing.cooldowns[profile][provider] = reset
+	}
+}
+
+var fleetLimitError = regexp.MustCompile(`(?i)^(?:api error:\s*(?:429|rate limit)|rate_limit_error|resource_exhausted)\b`)
+
+// fleetLimit also accepts rate-limit errors reported by an agent hook or
+// shown on an API error line.
+func fleetLimit(text string, now time.Time) (string, time.Time, bool) {
+	if msg, reset, ok := agent.UsageLimit(text, now); ok {
+		return msg, reset, true
+	}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimLeft(line, " \t⎿⏺●■│")
+		if fleetLimitError.MatchString(line) {
+			return line, time.Time{}, true
+		}
+	}
+	return "", time.Time{}, false
+}

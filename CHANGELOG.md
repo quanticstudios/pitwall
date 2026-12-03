@@ -36,6 +36,12 @@ takes `--dry-run`.
 - Fleet config accepts ordered `fallbacks` per lane and adds `routing`, `limit_fallback_at` and `[fleet.concurrency]`. Routing defaults to `static`.
 - Fleet auto routing reports when all blocking usage windows for a preset will have reset.
 - Fleet auto routing applies named usage limits only to the models they cover.
+- Fleet auto routing applies the Codex Spark quota to versioned Spark models.
+- Fleet auto routing uses the Spark quota alone for Spark presets and tracks rate-limit cooldowns by account. Ordinary agent replies and user tabs do not start fleet cooldowns.
+- Fleet workers pick their preset at launch. Auto routing skips agents at their usage threshold, at their worker cap, or cooling down after a rate-limit error.
+- Local fleet launches resolve agent executables and relative contract paths in the calling shell. Reading the contract leaves the daemon free to respond to other requests.
+- Fleet respawns use the lane's next preset before trying the big lane. Pitwall records first pull requests, distinct failing commits, driver changes, and merge or closure for each task.
+- Fleet workers get one fresh agent on the same preset if escalation reaches the end of the preset list. Closing a worker tab leaves its pull request outcome as last observed.
 
 ## v0.3.26
 

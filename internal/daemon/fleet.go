@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/guard"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/store"
 )
 
 // Fleet mode ([fleet]): a worker started on a lane gets one nudge past its
@@ -150,28 +152,42 @@ func (d *Daemon) escalations(answered map[string]bool, keys map[string]string, m
 			pr.Head == "" || len(sent) < autoSendMax || slices.Contains(sent, pr.Head) {
 			continue
 		}
+		outcome := d.fleetOutcome(*w)
+		if outcome.Escalated {
+			continue
+		}
 		pane := d.agentPane(*w)
 		if pane == "" {
 			continue
 		}
 		w.Lane.Escalated, w.Lane.EscalatedAt = true, now
+		outcome.Escalated = true
+		d.storeFleetOutcome(w, outcome)
 		d.changed()
 		out = append(out, escalation{w.ID, k, d.st.LivePath(*w), pane, pr})
 	}
 	return out
 }
 
-// escalate tells e's parent tab, or with [fleet] escalate = "respawn" and a
-// big lane, closes the worker's agent and starts the big lane in its place.
+// escalate tries the next preset for a respawn, or tells the worker's parent.
 func (d *Daemon) escalate(ctx context.Context, s config.Settings, e escalation) {
-	big, ok := s.Fleet.Lane("big")
-	preset, found := s.FindPreset(big.Preset)
-	if s.Fleet.Escalate == "respawn" && ok && found {
-		err := d.respawn(ctx, s, e, preset)
-		if err == nil {
-			return
+	if s.Fleet.Escalate == "respawn" {
+		big, _ := s.Fleet.Lane("big")
+		var next string
+		d.mu.Lock()
+		if w := d.workspace(e.ws); w != nil {
+			lane, _ := s.Fleet.Lane(w.Lane.Name)
+			current := cmp.Or(w.Lane.Driver, lane.Preset)
+			next = cmp.Or(fleet.NextPreset(lane, big, current), current)
 		}
-		log.Printf("fleet: tab %s: respawn on the big lane: %q; telling its parent", e.ws, err)
+		d.mu.Unlock()
+		if preset, ok := s.FindPreset(next); ok && next != "" {
+			if err := d.respawn(ctx, s, e, preset); err == nil {
+				return
+			} else {
+				log.Printf("fleet: tab %s: respawn as %s: %q", e.ws, next, err)
+			}
+		}
 	}
 	d.mu.Lock()
 	var notes []note
@@ -187,7 +203,7 @@ func (d *Daemon) escalate(ctx context.Context, s config.Settings, e escalation) 
 	d.sendNotes(notes)
 }
 
-// respawn starts the big lane's preset, then closes e's agent pane. The
+// respawn starts preset, then closes e's agent pane. The
 // brief includes the contract, diff stat, failed checks and old screen.
 func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, preset config.AgentPreset) error {
 	d.mu.Lock()
@@ -216,7 +232,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	if err != nil {
 		return err
 	}
-	cmd := append(append([]string{preset.Agent}, preset.Args...), brief)
+	cmd := store.AgyInteractive(append(append([]string{preset.Agent}, preset.Args...), brief))
 	env := slices.Clone(preset.Env)
 	if preset.Guard || s.GuardWorkers || guarded {
 		env = append(env, guard.Env+"=1")
@@ -252,19 +268,35 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	closing := d.removePane(e.pane)
 	if w = d.workspace(e.ws); w != nil {
 		now := time.Now()
-		w.Lane = model.Lane{
-			Name: "big", Driver: preset.Name, Model: p.Model, Effort: p.Effort,
-			PrevDriver: l.Driver, PrevModel: cmp.Or(prevModel, l.Model), RouteReason: "CI failed again",
-			Start: now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,
-			Timebox: s.Fleet.Timebox("big"), Escalated: true, EscalatedAt: cmp.Or(l.EscalatedAt, now),
+		name, timebox, nudge := "big", s.Fleet.Timebox("big"), ""
+		lane, _ := s.Fleet.Lane(l.Name)
+		same := cmp.Or(l.Driver, lane.Preset) == preset.Name
+		if same || fleet.NextPreset(lane, config.LaneSettings{}, l.Driver) == preset.Name {
+			name, timebox, nudge = l.Name, l.Timebox, l.Nudge
+			if l.AttemptStart.IsZero() && l.Timebox == 0 && l.Nudge == "" {
+				timebox = s.Fleet.Timebox(l.Name)
+			}
 		}
+		failed := max(autoSendMax+1, len(d.fleetOutcome(*w).FailingHeads))
+		reason := fmt.Sprintf("CI failed %d times on %s. Next in the %s lane is %s.", failed, cmp.Or(l.Driver, l.Model, "the previous worker"), name, preset.Name)
+		if same {
+			reason = fmt.Sprintf("CI failed %d times on %s. Started a fresh agent on the same preset.", failed, preset.Name)
+		}
+		w.Lane = model.Lane{
+			Name: name, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
+			PrevDriver: l.Driver, PrevModel: cmp.Or(prevModel, l.Model), Outcome: l.Outcome,
+			RouteReason: reason,
+			Start:       now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,
+			Timebox: timebox, Nudge: nudge, Escalated: true, EscalatedAt: cmp.Or(l.EscalatedAt, now),
+		}
+		d.fleetAttempt(w, &l, now)
 	}
 	delete(d.prs.sent, e.key) // the new agent gets its own sends
 	delete(d.prs.red, e.key)
 	d.changed()
 	d.mu.Unlock()
 	closeAll(closing)
-	log.Printf("fleet: tab %s: CI failed again; started the big lane in place of pane %s", e.ws, e.pane)
+	log.Printf("fleet: tab %s: CI failed again, started %s in place of pane %s", e.ws, preset.Name, e.pane)
 	return nil
 }
 

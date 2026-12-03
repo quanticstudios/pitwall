@@ -22,7 +22,7 @@ import (
 // pushed anywhere reach it too. The tab joins the current session's part
 // on host, under the calling agent's tab, as new --host does, and carries
 // this machine's timebox and nudge for lane.
-func newWorktreeOnHost(ctx context.Context, conn *cliConn, out, errOut io.Writer, m proto.StateMsg, root, host, repo, id, name string, from model.WorktreeFrom, cmd, vars []string, lane, preset string) error {
+func newWorktreeOnHost(ctx context.Context, conn *cliConn, out, errOut io.Writer, m proto.StateMsg, root, host, repo, id, name string, from model.WorktreeFrom, cmd, vars []string, lane, preset, brief string, guarded bool) error {
 	session, err := currentSession(m.State, "")
 	if err := sharesHere(m, err); err != nil {
 		return err
@@ -47,6 +47,7 @@ func newWorktreeOnHost(ctx context.Context, conn *cliConn, out, errOut io.Writer
 		s, _ := config.Load()
 		wt.msg.Timebox, wt.msg.Nudge = s.Fleet.Timebox(lane), s.Fleet.Nudge
 		wt.msg.Driver = preset
+		wt.msg.LaneBrief, wt.msg.Guard = brief, guarded
 	}
 	parent := parentHere(m.State, session.ID)
 	num, err := startOnHost(conn, m.State.Daemon, &session, host, proto.NewSession{Name: name, Cwd: dir, Cmd: cmd, Env: vars, ID: id, ParentTab: parent}, false, wt)

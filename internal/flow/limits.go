@@ -17,6 +17,7 @@ type Limit struct {
 	Profile      string         `json:"profile,omitempty"`
 	ProfileLabel string         `json:"profile_label,omitempty"`
 	Provider     model.Provider `json:"provider"`
+	ID           string         `json:"id,omitempty"` // Codex's id for a named limit
 	// Name is Codex's name for a limit of a model's own, "" for the
 	// agent's main limit.
 	Name    string    `json:"name,omitempty"`
@@ -129,7 +130,7 @@ type codexWindow struct {
 func (r *codexLimits) limit(ts time.Time) (Limit, bool) {
 	l := Limit{Provider: model.ProviderCodex, Seen: ts}
 	if r.ID != "" && r.ID != "codex" {
-		l.Name = cmp.Or(r.Name, r.ID)
+		l.ID, l.Name = r.ID, cmp.Or(r.Name, r.ID)
 	}
 	for _, w := range []*codexWindow{r.Primary, r.Secondary} {
 		if w == nil {
@@ -157,7 +158,7 @@ func (s *Scanner) Limits(stateDir string) []Limit {
 func (s *Scanner) profileLimits(stateDir, profile string) []Limit {
 	latest := map[string]Limit{}
 	keep := func(l Limit) {
-		k := string(l.Provider) + "\x00" + l.Name
+		k := string(l.Provider) + "\x00" + cmp.Or(l.ID, l.Name)
 		if old, ok := latest[k]; !ok || l.Seen.After(old.Seen) {
 			latest[k] = l
 		}
@@ -180,7 +181,7 @@ func (s *Scanner) profileLimits(stateDir, profile string) []Limit {
 		out = append(out, l)
 	}
 	slices.SortFunc(out, func(a, b Limit) int {
-		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Name, b.Name))
+		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})
 	return out
 }

@@ -30,6 +30,10 @@ func TestLimitsCodex(t *testing.T) {
 		`{"timestamp":"`+stamp(30)+`","type":"session_meta","payload":{"id":"b","forked_from_id":"a"}}`+"\n",
 		`{"timestamp":"`+stamp(30)+`","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":10,"window_minutes":300,"resets_in_seconds":600}}}}`+"\n",
 	)
+	// A label change in another rollout keeps one bucket for the same id.
+	renamed := filepath.Join(dir, "rollout-c.jsonl")
+	writeFile(t, renamed,
+		`{"timestamp":"`+stamp(3)+`","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex_spark","limit_name":"Spark","primary":{"used_percent":15,"window_minutes":300,"resets_at":`+itoa(reset)+`}}}}`+"\n")
 	var s Scanner
 	s.Scan([]Source{{model.ProviderCodex, dir}}, time.Now().Add(-24*time.Hour))
 	got := s.Limits(t.TempDir())
@@ -38,12 +42,15 @@ func TestLimitsCodex(t *testing.T) {
 			{Minutes: 300, Used: 12.5, Resets: time.Unix(reset, 0)},
 			{Minutes: 10080, Used: 41, Resets: time.Unix(reset+86400, 0)},
 		}},
-		{Provider: model.ProviderCodex, Name: "GPT-Spark", Seen: t0.Add(6 * time.Second), Windows: []Window{
+		{Provider: model.ProviderCodex, ID: "codex_spark", Name: "GPT-Spark", Seen: t0.Add(6 * time.Second), Windows: []Window{
 			{Minutes: 300, Used: 3, Resets: time.Unix(reset, 0)},
 		}},
 	}
 	if !equalLimits(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+	if err := os.Remove(renamed); err != nil {
+		t.Fatal(err)
 	}
 
 	// The older field: a reset in seconds from the event's time.

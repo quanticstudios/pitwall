@@ -308,6 +308,9 @@ func startOnHost(local *cliConn, daemon string, session *model.Session, host str
 	if (len(tab.Cmd) > 0 || wt != nil) && m.Level >= proto.HostCheckLevel && !knownID {
 		req := proto.HostCheck{Cmd: tab.Cmd, Env: tab.Env, Cwd: tab.Cwd}
 		if wt != nil {
+			if wt.msg.LaneBrief != "" && m.Level >= proto.FleetRoutingLevel {
+				req.Cmd, req.Env = nil, nil // The selected command is known only at launch.
+			}
 			req.Repo, req.Clone = wt.msg.Root, wt.clone
 			req.Cwd = filepath.Join(req.Repo, ".worktrees", gitstat.Slug(tab.Name))
 		}
@@ -402,6 +405,9 @@ func startOnHost(local *cliConn, daemon string, session *model.Session, host str
 		var start any = tab
 		if wt != nil {
 			w := wt.msg
+			if m.Level < proto.FleetRoutingLevel {
+				w.LaneBrief, w.Guard = "", false
+			}
 			w.ID, w.Name, w.Cmd, w.Env, w.ParentTab, w.SessionID = tab.ID, tab.Name, tab.Cmd, tab.Env, tab.ParentTab, partID
 			start = w
 		}

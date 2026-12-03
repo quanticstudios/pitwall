@@ -181,7 +181,9 @@ func TestControlWorktreeNew(t *testing.T) {
 		{fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"fix","parentPane":"p1","cmd":["claude"]}`, repo),
 			id(proto.NewWorkspace{Name: "fix", Cmd: []string{"claude"}, Env: []string{"PITWALL_GUARD=1"}, ParentPane: "p1", Root: repo})},
 		{fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"fix","parentPane":"p1","lane":"big","cmd":["fix","it"]}`, repo),
-			id(proto.NewWorkspace{Name: "fix", Cmd: []string{"claude", "fix it"}, Env: []string{"PITWALL_GUARD=1"}, ParentPane: "p1", Root: repo, Lane: "big", Driver: "safe"})},
+			id(proto.NewWorkspace{Name: "fix", ParentPane: "p1", Root: repo, Lane: "big", LaneBrief: "fix it"})},
+		{fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"fix","parentPane":"p1","lane":"big","cmd":["fix","it"],"driver":"safe","reason":"regression","guard":true}`, repo),
+			id(proto.NewWorkspace{Name: "fix", ParentPane: "p1", Root: repo, Lane: "big", LaneBrief: "fix it", DriverOverride: "safe", DriverReason: "regression", Guard: true})},
 	} {
 		f.edit(func(f *fakeControl) { f.reqs = nil })
 		r := ask(t, c, tc.req)

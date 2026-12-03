@@ -57,6 +57,16 @@ func resolveProfiles(in map[string]Profile) (map[string]Profile, []issue) {
 // including when a profile has since been removed from config.toml.
 func (s Settings) ProfileLabel(name string) string { return cmp.Or(s.Profiles[name].Label, name) }
 
+// EnvProfile returns the last profile set in env, including an empty override.
+func EnvProfile(env []string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		if profile, ok := strings.CutPrefix(env[i], "PITWALL_PROFILE="); ok {
+			return profile, true
+		}
+	}
+	return "", false
+}
+
 // ProfileEnv adds a profile's overrides after preset variables. With no
 // profile the original variables are returned unchanged. Save the result
 // with the pane so a restart keeps its directories even after config edits.
