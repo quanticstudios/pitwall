@@ -114,7 +114,7 @@ func TestScopeMenuBlocksClickThrough(t *testing.T) {
 	h.now = h.now.Add(2 * time.Second)
 	h.frame()
 	h.s.bd.open = true
-	h.s.bd.opened = h.now
+	h.s.bd.menu.Open(h.now)
 	h.frame()
 	if !h.s.bd.open {
 		t.Fatal("scope menu did not stay open")

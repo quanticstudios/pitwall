@@ -122,6 +122,7 @@ type Page struct {
 	ddFilter widget.Editor
 	ddList   widget.List
 	ddTag    int
+	ddKit    kit.Dropdown // the open fixed-value dropdown's list
 	ddPanel  int
 	ddFocus  bool
 
