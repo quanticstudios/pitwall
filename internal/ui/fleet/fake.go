@@ -60,6 +60,7 @@ func Fake(now time.Time) Frame {
 	w5 := fakeLane{"w5", "ENG-3534", "CDP endpoint per worktree", "eng-3534-cdp-endpoint", model.ProviderClaude, opus, "high", model.LaneFailed, graph.StageCI, graph.AttentionFailed, m(80), m(80), m(60), 23, 5}.lane(now)
 	w5.Driver.PrevModel, w5.Driver.PrevEffort, w5.Driver.PrevPreset = sol, "xhigh", "sol-xhigh"
 	w5.Driver.Reason = "second red CI run"
+	w5.Escalated = true
 	w5.Land, w5.Ring = graph.LandOwn, r651
 	r4 := &graph.Ring{Branch: "eng-3530-browser-strip", Base: r651.Branch, Under: r651}
 	w4 := fakeLane{"w4", "ENG-3530", "Browser column on the strip", "eng-3530-browser-strip", model.ProviderClaude, opus, "medium", model.LaneWorking, graph.StageWorking, 0, m(110), m(110), m(120), 182, 9}.lane(now)

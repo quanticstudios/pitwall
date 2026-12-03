@@ -257,6 +257,29 @@ func TrainX(d *graph.Diagram, lb graph.LaneBox) (float32, bool) {
 	return min(x, end), true
 }
 
+// solidX is where a lane's solid line ends: at its train, at the stage a
+// finished lane reached when nothing of it was pushed, else at the end of
+// its path. The rest of the route is dashed.
+func solidX(d *graph.Diagram, lb graph.LaneBox) float32 {
+	if x, ok := TrainX(d, lb); ok {
+		return x
+	}
+	end := lb.Path[len(lb.Path)-1].X
+	if l := lb.Lane; l.Stage < graph.StagePushed {
+		return min(d.StageX(l.Stage), end)
+	}
+	return end
+}
+
+// pendingFrom is where a lane's own pull request starts its hatched CI run,
+// as Crew draws CI, and whether it has one.
+func pendingFrom(d *graph.Diagram, l *graph.Lane) (float32, bool) {
+	if l.Land != graph.LandOwn || l.Ring == nil || l.Ring.CI != model.CheckPending || l.Stage != graph.StageCI || l.Attention != graph.AttentionNone {
+		return 0, false
+	}
+	return d.StageX(graph.StagePR), true
+}
+
 // split cuts path at x into the part before and the part after.
 func split(path []graph.Point, x float32) (before, after []graph.Point) {
 	before = []graph.Point{path[0]}
@@ -288,10 +311,14 @@ func meta(l *graph.Lane) string {
 	case l.Attention == graph.AttentionNeedsYou:
 		return min(l.Elapsed) + box + "m · asks"
 	case l.Attention == graph.AttentionFailed:
-		if l.Stage >= graph.StagePR {
+		// A lane past PR holds its own PR's ring, so its CI is the lane's.
+		if l.Stage >= graph.StagePR && l.Ring != nil && l.Ring.CI == model.CheckFail {
+			if l.Escalated {
+				return "2nd red · respawn"
+			}
 			return "CI failed"
 		}
-		return "failed"
+		return "agent error"
 	case l.Stage == graph.StageCI && l.Ring != nil && l.Ring.CI == model.CheckPass:
 		return "checks green"
 	case l.Stage == graph.StageCI:
@@ -319,6 +346,22 @@ func trainGlyph(l *graph.Lane) string {
 		return glyphCI
 	}
 	return glyphWorking
+}
+
+// ink is an accent as label text: moved toward Fg until it reads on the
+// map. Lines and marks keep the raw accent.
+func ink(th *theme.Theme, c color.NRGBA) color.NRGBA { return th.Readable(c, th.Bg) }
+
+// hatch draws pts' first to last point as a hatched CI segment, as Crew
+// draws a running check.
+func (p pen) hatch(pts []graph.Point, bg color.NRGBA) {
+	if len(pts) < 2 {
+		return
+	}
+	a, b := p.pt(pts[0]), p.pt(pts[len(pts)-1])
+	h := p.dp(9)
+	rect := image.Rect(int(a.X), int(a.Y-h/2), int(b.X), int(a.Y+h/2))
+	sidebar.LaneSegment(p.gtx, p.th, rect, int(h/2), bg, model.LaneCI)
 }
 
 // train is a 11 dp station marker with glyph in it.
@@ -368,24 +411,28 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 			p.line(lb.Path, 2.5, pc.future, []float32{5, 5})
 			continue
 		}
-		x, ok := TrainX(d, lb)
-		if !ok {
-			p.line(lb.Path, w, col, nil)
-		} else {
-			before, after := split(lb.Path, x)
-			p.line(before, w, col, nil)
-			p.line(after, 2.5, pc.future, []float32{5, 5})
+		if x, ok := TrainX(d, lb); ok {
 			trains[l] = x
 		}
-		reach := lb.Path[len(lb.Path)-1].X
-		if ok {
-			reach = x
+		reach := solidX(d, lb)
+		before, after := split(lb.Path, reach)
+		if from, ok := pendingFrom(d, l); ok && from < reach {
+			solid, run := split(before, from)
+			p.line(solid, w, col, nil)
+			p.hatch(run, pc.bg)
+		} else {
+			p.line(before, w, col, nil)
 		}
+		p.line(after, 2.5, pc.future, []float32{5, 5})
 		for _, s := range d.Stations[1:] {
 			if s.X < reach-14 && s.X < lb.Path[len(lb.Path)-1].X-30 {
 				p.line([]graph.Point{{X: s.X, Y: lb.Y - 8}, {X: s.X, Y: lb.Y + 8}}, 2.5, th.Fg, nil)
 			}
 		}
+	}
+	// Arrows go between the lines and the labels, as A+ layers them.
+	if v.Messages != graph.MessagesOff {
+		v.drawEdges(p, pc, f, trains)
 	}
 	for _, rb := range d.Rings {
 		v.drawRing(p, pc, rb)
@@ -411,7 +458,7 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 			if !l.Start.IsZero() {
 				txt += " " + l.Start.Add(l.Elapsed).Local().Format("15:04")
 			}
-			p.textC(d.StageX(graph.StageCI), lb.Y+12, th.UIFont, theme.Body, th.Green, txt)
+			p.textC(d.StageX(graph.StageCI), lb.Y+12, th.UIFont, theme.Body, ink(th, th.Green), txt)
 			continue
 		}
 		x, ok := trains[l]
@@ -421,13 +468,12 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		at := graph.Point{X: x, Y: lb.Y}
 		p.train(at, col, trainGlyph(l))
 		if x < d.StageX(graph.StageCI)-40 {
-			p.halo(graph.Point{X: x + 17, Y: lb.Y - 9}, th.UIFont, theme.Body, col, meta(l), 1<<14)
+			p.halo(graph.Point{X: x + 17, Y: lb.Y - 9}, th.UIFont, theme.Body, ink(th, col), meta(l), 1<<14)
 		} else {
-			p.textC(x, lb.Y+15, th.UIFont, theme.Body, col, meta(l))
+			p.textC(x, lb.Y+15, th.UIFont, theme.Body, ink(th, col), meta(l))
 		}
 	}
 	if v.Messages != graph.MessagesOff {
-		v.drawEdges(p, pc, f, trains)
 		v.drawNodes(p, pc, f)
 	}
 }
@@ -452,10 +498,7 @@ func (v *View) drawTrunk(p pen, pc palette, rb graph.RingBox) {
 	before, after := split(rb.Tail, ciX)
 	switch r.CI {
 	case model.CheckPending:
-		a, b := p.pt(before[0]), p.pt(before[len(before)-1])
-		h := p.dp(9)
-		rect := image.Rect(int(a.X), int(a.Y-h/2), int(b.X), int(a.Y+h/2))
-		sidebar.LaneSegment(p.gtx, th, rect, int(h/2), pc.bg, model.LaneCI)
+		p.hatch(before, pc.bg)
 	case model.CheckFail:
 		p.line(before, 7, th.Red, nil)
 	case model.CheckPass:
@@ -506,7 +549,7 @@ func (v *View) drawRing(p pen, pc palette, rb graph.RingBox) {
 		if txt, col, g := ringMeta(th, r); txt != "" {
 			at := graph.Point{X: v.d.StageX(graph.StageCI), Y: rb.At.Y}
 			p.train(at, col, g)
-			p.textC(at.X, at.Y+15, th.UIFont, theme.Body, col, txt)
+			p.textC(at.X, at.Y+15, th.UIFont, theme.Body, ink(th, col), txt)
 		}
 	}
 }
@@ -522,6 +565,10 @@ func (v *View) drawLabel(p pen, pc palette, lb graph.LaneBox) {
 		alpha, tc, ic, dc = 0.5, pc.quiet, pc.quiet, pc.quiet
 	}
 	at := lab.Box.Min
+	// Mask what runs under the label, arrows and station guides, as A+
+	// strokes its text with the background.
+	mask := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 3, Y: at.Y}).Round(), Max: p.pt(graph.Point{X: lab.Box.Max.X + 3, Y: lab.Box.Max.Y}).Round()}
+	paint.FillShape(p.gtx.Ops, pc.bg, clip.UniformRRect(mask, int(p.dp(3))).Op(p.gtx.Ops))
 	p.mark(graph.Point{X: at.X, Y: at.Y + 1}, 16, l.Driver.Provider, alpha)
 	x := at.X + 23
 	y := at.Y - 1
