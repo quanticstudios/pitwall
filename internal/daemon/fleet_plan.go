@@ -103,18 +103,44 @@ func (d *Daemon) canLinkFleetTask(owner, task, ws string) error {
 	if t.Workspace != "" && t.Workspace != ws && d.workspace(t.Workspace) != nil {
 		return fmt.Errorf("fleet task %q already runs in tab %s", task, t.Workspace)
 	}
-	for _, o := range p.Tasks {
-		if o.ID != task && o.Workspace == ws {
-			return fmt.Errorf("tab %s already runs fleet task %q", ws, o.ID)
+	return d.boundElsewhere(owner, task, ws)
+}
+
+// boundElsewhere reports tab ws running a fleet task other than task in
+// owner's plan, in any plan: a tab runs one task. Callers hold d.mu.
+func (d *Daemon) boundElsewhere(owner, task, ws string) error {
+	for o, p := range d.st.Fleet {
+		for _, t := range p.Tasks {
+			if t.Workspace == ws && (o != owner || t.ID != task) {
+				return fmt.Errorf("tab %s already runs fleet task %q", ws, t.ID)
+			}
 		}
 	}
 	return nil
 }
 
-// putFleetPlan validates p and makes it owner's plan. Callers hold d.mu.
+// putFleetPlan validates p and makes it owner's plan. A tab that two tasks
+// name, in p or in p and another plan, is an error. Callers hold d.mu.
 func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 	if err := p.Validate(); err != nil {
 		return err
+	}
+	bound := map[string]string{}
+	for _, t := range p.Tasks {
+		if t.Workspace == "" {
+			continue
+		}
+		if other, ok := bound[t.Workspace]; ok {
+			return fmt.Errorf("tab %s runs fleet tasks %q and %q", t.Workspace, other, t.ID)
+		}
+		bound[t.Workspace] = t.ID
+	}
+	for o, q := range d.st.Fleet {
+		for _, t := range q.Tasks {
+			if _, ok := bound[t.Workspace]; ok && o != owner {
+				return fmt.Errorf("tab %s already runs fleet task %q of tab %s", t.Workspace, t.ID, o)
+			}
+		}
 	}
 	m := maps.Clone(d.st.Fleet)
 	if m == nil {

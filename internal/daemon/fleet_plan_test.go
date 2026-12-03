@@ -229,3 +229,39 @@ func TestStackedStats(t *testing.T) {
 		t.Fatalf("stats %+v, default calls %v", st.Stats, f.statsCalls)
 	}
 }
+
+// TestFleetTaskOneBinding keeps a tab on one task across every plan:
+// attaching, setting and patching a second binding fail.
+func TestFleetTaskOneBinding(t *testing.T) {
+	d, _, orch := closedDaemon(t, t.TempDir())
+	ctx := context.Background()
+	must(t, d.newSession(ctx, proto.NewSession{Name: "lead2", Cwd: t.TempDir()}))
+	must(t, d.newSession(ctx, proto.NewSession{Name: "worker", Cwd: t.TempDir()}))
+	ws := snapshot(d).Workspaces
+	lead2, worker := ws[len(ws)-2].ID, ws[len(ws)-1].ID
+	must(t, d.setFleetPlan(orch, fleetPlan()))
+	must(t, d.setFleetPlan(lead2, model.FleetPlan{Tasks: []model.FleetTask{{ID: "o1", Ticket: "ENG-9", Onto: "other"}}}))
+	must(t, d.attachFleetTask(orch, "t1", worker))
+	want := snapshot(d).Fleet
+
+	bound := model.FleetPlan{Tasks: []model.FleetTask{{ID: "o1", Ticket: "ENG-9", Workspace: worker}}}
+	twice := fleetPlan()
+	twice.Tasks[0].Workspace, twice.Tasks[1].Workspace = worker, worker
+	for name, err := range map[string]error{
+		"attach":    d.attachFleetTask(lead2, "o1", worker),
+		"set":       d.setFleetPlan(lead2, bound),
+		"patch":     d.patchFleetPlan(lead2, model.FleetPatch{Tasks: bound.Tasks}),
+		"same plan": d.setFleetPlan(orch, twice),
+		"start":     d.newWorkspace(ctx, proto.NewWorkspace{ID: worker, ParentTab: lead2, Task: "o1", Cmd: []string{"claude"}}),
+	} {
+		if err == nil {
+			t.Errorf("%s: bound the tab twice", name)
+		}
+	}
+	if got := snapshot(d).Fleet; !reflect.DeepEqual(got, want) {
+		t.Fatalf("plans changed: %+v", got)
+	}
+	if owner, task, _ := snapshot(d).FleetTaskOf(worker); owner != orch || task.ID != "t1" {
+		t.Fatalf("worker runs %s in %s", task.ID, owner)
+	}
+}
