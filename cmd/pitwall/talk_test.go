@@ -14,8 +14,10 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/daemon"
 	"github.com/quanticstudios/pitwall/internal/layout"
+	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/store"
 )
 
 // fakeClaude is an agent that reports through pitwall's hook as Claude
@@ -164,7 +166,27 @@ func TestAgentSend(t *testing.T) {
 	a := paneID(t, "1.3")
 	run(0, "idle\n", "wait", "1.2", "--until", "idle", "--timeout", "10s")
 	run(0, "idle\n", "wait", "1.3", "--until", "idle", "--timeout", "10s")
+	t.Setenv("PITWALL_PANE", b)
 	run(0, "got: start\n", "prompt", "@"+a, "--wait", "--timeout", "10s", "--", "start")
+	t.Setenv("PITWALL_PANE", "")
+	path := filepath.Join(filepath.Dir(store.Path()), "fleet-messages.jsonl")
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
+		got, err := logs.ReadJSONL(path, func(m model.FleetMessage) bool {
+			return m.Kind == model.FleetPrompt && m.State == model.FleetDelivered
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) == 1 {
+			if m := got[0]; m.From.Pane != b || m.To.Pane != a || m.Excerpt != "start" {
+				t.Fatalf("prompt journal = %+v", m)
+			}
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("delivered prompt journal = %+v", got)
+		}
+	}
 
 	// A's ping reached B, and B's pong came back to A as A's next prompt.
 	want := map[string]string{

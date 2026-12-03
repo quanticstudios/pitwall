@@ -370,6 +370,14 @@ func (d *Daemon) paneAnswer(id string, l paneLive, m proto.ChatAnswer) error {
 	pc.mu.Lock()
 	pc.catchUp(l)
 	pc.mu.Unlock()
+	switch m.Step {
+	case "submit":
+		return d.fleetAnswer(id, "Submit", err)
+	case "answer":
+		return d.fleetAnswer(id, fleetQuestionText(in.Questions[m.Target:m.Target+1], m.Answers), err)
+	case "":
+		return d.fleetAnswer(id, fleetQuestionText(in.Questions, m.Answers), err)
+	}
 	return err
 }
 

@@ -15,8 +15,8 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
-// handoffVersion changes whenever the messages below do; a daemon refuses
-// another version. The updater keeps it serving unless a restart was requested.
+// handoffVersion changes when the messages below change incompatibly. The
+// updater keeps a daemon of another version serving unless a restart is requested.
 const handoffVersion = 1
 
 // handoffTimeout bounds each wait before Commit, on both sides; tests
@@ -44,11 +44,12 @@ type (
 	// descriptors: the listener, then each running pane's PTY master in
 	// order.
 	handoffBundle struct {
-		Version int
-		State   model.State
-		Panes   int
-		FDs     int
-		Chats   []handoffChat
+		Version  int
+		State    model.State
+		Panes    int
+		FDs      int
+		Chats    []handoffChat
+		FleetSeq uint64 // highest assigned sequence, including unwritten records
 	}
 	handoffPane struct {
 		ID         string

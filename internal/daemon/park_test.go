@@ -219,14 +219,25 @@ func TestParkedSendResumesThenDelivers(t *testing.T) {
 // types the prompt with no header.
 func TestParkedPromptResumesThenTypes(t *testing.T) {
 	d, f := parkDaemon(t)
+	enableFleetHistory(t, d)
 	park(t, d, f)
-	if err := d.prompt(proto.Prompt{Pane: "a", Text: "fix it"}); err != nil {
+	if err := d.prompt(proto.Prompt{Pane: "a", From: "b", Text: "fix it"}); err != nil {
 		t.Fatal(err)
 	}
+	history := d.RecentFleetMessages("w")
+	if len(history) != 1 {
+		t.Fatalf("parked prompt = %+v", history)
+	}
+	queued := history[0]
+	expectFleetMessage(t, queued, model.FleetPrompt, model.FleetQueued, model.FleetOrchestrator, "a")
 	p := back(t, d, f)
 	if got := gotAfter(t, p, 0, 6); !strings.HasPrefix(got, "fix it") {
 		t.Fatalf("typed %q, want the prompt alone", got)
 	}
+	waitUntil(t, "parked prompt delivered under the same id", func() bool {
+		history := d.RecentFleetMessages("w")
+		return len(history) == 1 && history[0].ID == queued.ID && history[0].State == model.FleetDelivered
+	})
 }
 
 // Enter in a parked pane only resumes it; other keys wait until the agent

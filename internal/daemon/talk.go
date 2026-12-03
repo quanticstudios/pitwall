@@ -56,7 +56,11 @@ func (d *Daemon) prompt(m proto.Prompt) error {
 		return errors.New("the prompt is empty")
 	}
 	d.mu.Lock()
-	queued, err := d.queueParked(m.Pane, letter{text: m.Text, plain: true})
+	fm := d.newFleetMessage(d.fleetActor(m.From), m.Pane, model.FleetPrompt, m.Text)
+	queued, err := d.queueParked(m.Pane, letter{text: m.Text, plain: true, fleet: fm})
+	if queued && err == nil {
+		d.fleetJournal.add(fm, model.FleetQueued)
+	}
 	d.mu.Unlock()
 	if err != nil {
 		return err
@@ -73,8 +77,17 @@ func (d *Daemon) prompt(m proto.Prompt) error {
 	d.mu.Lock()
 	delete(d.replies, m.Pane)
 	d.mail.typed[m.Pane] = time.Now() // a queued message waits for this turn
+	d.fleetJournal.add(fm, model.FleetQueued)
 	d.mu.Unlock()
-	return d.typeLine(m.Pane, p, m.Text, "the prompt is empty")
+	err = d.typeLine(m.Pane, p, m.Text, "the prompt is empty")
+	d.mu.Lock()
+	state := model.FleetDelivered
+	if err != nil {
+		state = model.FleetDropped
+	}
+	d.fleetJournal.add(fm, state)
+	d.mu.Unlock()
+	return err
 }
 
 // ready returns pane's handle when its agent sits at its prompt, waiting
@@ -248,6 +261,7 @@ func notifyLetter(ch chan sendOutcome, out sendOutcome) {
 // A plain letter is pitwall's own and is typed without a header.
 type letter struct {
 	from, text string
+	fleet      model.FleetMessage
 	plain      bool
 	notice     string   // success notice prefix, completed with the agent name
 	images     []string // paths typed before the text
@@ -290,6 +304,10 @@ func (d *Daemon) sendMessageLimit(m proto.Send, notice string, one bool, queueLi
 }
 
 func (d *Daemon) enqueueSend(m proto.Send, notice string, one bool, queueLimit int, notify chan sendOutcome, waitDelivery bool) (immediateReason string, err error) {
+	return d.enqueueFleetSend(m, notice, one, queueLimit, notify, waitDelivery, "", model.FleetSend, "")
+}
+
+func (d *Daemon) enqueueFleetSend(m proto.Send, notice string, one bool, queueLimit int, notify chan sendOutcome, waitDelivery bool, sender model.FleetActorKind, kind model.FleetMessageKind, broadcast string) (immediateReason string, err error) {
 	switch {
 	case m.From == m.Pane:
 		return "", errors.New("that is the sending pane: send to another agent's pane")
@@ -301,6 +319,9 @@ func (d *Daemon) enqueueSend(m proto.Send, notice string, one bool, queueLimit i
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.closing || d.panes[m.Pane] == nil && !d.isRestoring(m.Pane) {
+		return "", fmt.Errorf("no running pane %s", m.Pane)
+	}
 	if queueLimit > 0 && len(d.mail.queue[m.Pane]) >= queueLimit {
 		return "", fmt.Errorf("%w: %d messages already wait for that pane", errSendFull, queueLimit)
 	}
@@ -322,6 +343,12 @@ func (d *Daemon) enqueueSend(m proto.Send, notice string, one bool, queueLimit i
 	restoring := d.isRestoring(m.Pane)
 	ahead := len(d.mail.queue[m.Pane])
 	l := letter{from: m.From, text: m.Text, notice: notice, notify: notify, waitDelivery: waitDelivery}
+	from := model.FleetActor{Kind: sender}
+	if sender == "" {
+		from = d.fleetActor(m.From)
+	}
+	l.fleet = d.newFleetMessage(from, m.Pane, kind, m.Text)
+	l.fleet.Broadcast = broadcast
 	if !waitDelivery {
 		switch {
 		case wasParked:
@@ -338,6 +365,7 @@ func (d *Daemon) enqueueSend(m proto.Send, notice string, one bool, queueLimit i
 		}
 	}
 	d.mail.queue[m.Pane] = append(d.mail.queue[m.Pane], l)
+	d.fleetJournal.add(l.fleet, model.FleetQueued)
 	d.queuesChanged()
 	d.changed()
 	if !waking && !restoring {
@@ -965,7 +993,8 @@ func (d *Daemon) deliver(pane string) {
 				d.mail.queue[pane] = slices.Insert(d.mail.queue[pane], 0, l)
 				d.wake(pane, sendLook.get())
 				d.changed()
-			} else if l.notify != nil {
+			} else {
+				d.fleetJournal.add(l.fleet, model.FleetDropped)
 				notifyLetter(l.notify, sendOutcome{err: err})
 				l.notify = nil
 			}
@@ -987,6 +1016,7 @@ func (d *Daemon) deliver(pane string) {
 				log.Printf("pane %s: input buffer full before paste; retrying (%d/3): %q", pane, l.retries, err)
 			}
 		default:
+			d.fleetJournal.add(l.fleet, model.FleetDropped)
 			if l.phone != 0 {
 				d.notePhoneDropped(pane, l.phone)
 			}
@@ -1023,6 +1053,7 @@ func (d *Daemon) deliver(pane string) {
 		return
 	}
 	d.mu.Lock()
+	d.fleetJournal.add(l.fleet, model.FleetDelivered)
 	if l.notify != nil && d.mail.typing[pane] == l.notify {
 		delete(d.mail.typing, pane)
 	}
@@ -1059,6 +1090,7 @@ func (d *Daemon) dropLetterErrLocked(pane string, i int, err error, event string
 		return
 	}
 	l := q[i]
+	d.fleetJournal.add(l.fleet, model.FleetDropped)
 	if len(q) == 1 {
 		delete(d.mail.queue, pane)
 	} else {
@@ -1126,6 +1158,9 @@ func (d *Daemon) dropQueuedMail(pane, why string, keepChat bool) {
 	userDropped, persistedDropped := 0, 0
 	deliverErr := fmt.Errorf("%s before the message was delivered", why)
 	for _, l := range dropped {
+		if !d.closing {
+			d.fleetJournal.add(l.fleet, model.FleetDropped)
+		}
 		if l.notify != nil {
 			notifyLetter(l.notify, sendOutcome{err: deliverErr})
 		}

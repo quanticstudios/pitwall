@@ -320,7 +320,8 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 		if n.merged && archiveOnMerge && slices.Contains(archive, n.ws) {
 			continue
 		}
-		if err := d.send(proto.Send{Pane: n.pane, Text: n.text}); err != nil {
+		m := proto.Send{Pane: n.pane, Text: n.text}
+		if _, err := d.enqueueFleetSend(m, "", false, 0, nil, false, model.FleetPitwall, model.FleetSend, ""); err != nil {
 			log.Printf("pr note: pane %s: %q", n.pane, err)
 		}
 	}

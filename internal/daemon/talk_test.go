@@ -1101,6 +1101,7 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	o.Derive = agent.Derive
 	o.SessionID = agent.SessionID
 	o.Queues = qFile
+	o.FleetMessages = filepath.Join(filepath.Dir(qFile), "fleet-messages.jsonl")
 	d, err := NewWith(o)
 	if err != nil {
 		t.Fatal(err)
@@ -1120,6 +1121,11 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.saveQueues()
+	queued := d.RecentFleetMessages("w")
+	if len(queued) != 3 {
+		t.Fatalf("journal before restart = %+v", queued)
+	}
+	d.closeFleetJournal()
 	// Save state verbatim as shutdown does: b and c keep their stale Provider
 	// even though without SessionID they restore as plain shells.
 	d.mu.Lock()
@@ -1130,6 +1136,14 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	d2, err := NewWith(o)
 	if err != nil {
 		t.Fatal(err)
+	}
+	t.Cleanup(d2.closeFleetJournal)
+	today := time.Now()
+	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
+	persisted, err := d2.FleetMessages(today, "w", 0)
+	must(t, err)
+	if len(persisted) != 3 || persisted[1].ID != queued[1].ID || persisted[1].State != model.FleetDropped {
+		t.Fatalf("journal after restart = %+v, before = %+v", persisted, queued)
 	}
 	t.Cleanup(func() {
 		d2.mu.Lock()
@@ -1180,6 +1194,10 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	if got := gotAfter(t, pA, n, len(want)); got != want {
 		t.Fatalf("persisted send typed %q, want %q", got, want)
 	}
+	waitUntil(t, "delivery updates the restored message", func() bool {
+		history := d2.RecentFleetMessages("w")
+		return len(history) == 3 && history[0].ID == queued[0].ID && history[0].State == model.FleetDelivered
+	})
 }
 
 // Closing a pane, exiting a held pane, or losing the agent inside a pane

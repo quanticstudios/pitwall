@@ -299,6 +299,30 @@ func TestHandoff(t *testing.T) {
 	}
 }
 
+func TestFleetMessageSequenceHandoff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fleet-messages.jsonl")
+	f := &fakes{statsCalls: map[string]int{}}
+	old, sock, stopOld := runDaemon(t, f, func(o *Options) { o.FleetMessages = path })
+	defer stopOld()
+	old.mu.Lock()
+	// A sequence the asynchronous journal never wrote to disk.
+	last := old.newFleetMessage(model.FleetActor{}, "", model.FleetSend, "before")
+	old.mu.Unlock()
+
+	o := f.options()
+	o.FleetMessages = path
+	d, ln, err := Takeover(sock, o)
+	must(t, err)
+	defer ln.Close()
+	defer d.closeFleetJournal()
+	d.mu.Lock()
+	m := d.newFleetMessage(model.FleetActor{}, "", model.FleetSend, "after")
+	d.mu.Unlock()
+	if last.Seq == 0 || m.Seq != last.Seq+1 {
+		t.Fatalf("sequence after handoff = %d, want %d + 1", m.Seq, last.Seq)
+	}
+}
+
 func testHandoff(t *testing.T, fault string) {
 	// why: t.TempDir holds the test name, which can push the socket path
 	// past sockaddr_un's 104 bytes on macOS.

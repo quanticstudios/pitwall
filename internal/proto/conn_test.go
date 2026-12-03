@@ -27,6 +27,27 @@ import (
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
+func TestPromptFromWireCompatibility(t *testing.T) {
+	type oldPrompt struct{ Pane, Text string }
+	old := oldPrompt{Pane: "a", Text: "review"}
+	current := Prompt{Pane: old.Pane, Text: old.Text, From: "b"}
+	var buf bytes.Buffer
+	if err := gob.NewEncoder(&buf).Encode(old); err != nil {
+		t.Fatal(err)
+	}
+	var got Prompt
+	if err := gob.NewDecoder(&buf).Decode(&got); err != nil || got != (Prompt{Pane: old.Pane, Text: old.Text}) {
+		t.Fatalf("old prompt decoded as %+v, %v", got, err)
+	}
+	if err := gob.NewEncoder(&buf).Encode(current); err != nil {
+		t.Fatal(err)
+	}
+	var peer oldPrompt
+	if err := gob.NewDecoder(&buf).Decode(&peer); err != nil || peer != old {
+		t.Fatalf("current prompt decoded as %+v, %v", peer, err)
+	}
+}
+
 func bigGrid(cols, rows int) vt.Grid {
 	g := vt.Grid{Cols: cols, Rows: rows, Cells: make([]vt.Cell, cols*rows),
 		Cursor: vt.Cursor{X: 3, Y: 4, Visible: true, Shape: vt.CursorBar}, Title: "zsh", AltScreen: true}
@@ -108,7 +129,7 @@ func allMessages() []any {
 		Text{Pane: "a", Sel: vt.Selection{A: vt.Pos{Line: 1 << 40, Col: 2}, B: vt.Pos{Line: 1<<40 + 3}, Mode: vt.SelectBlock}},
 		TextResult{Pane: "a", Sel: vt.Selection{B: vt.Pos{Col: 4}}, Text: "hello\nworld"},
 		View{Panes: []string{"a", "b"}},
-		Prompt{Pane: "a", Text: "review the plan\nin plan.md"}, Read{Pane: "a", Screen: true}, ReadResult{Pane: "a", Text: "SHIP", Err: "none"},
+		Prompt{Pane: "a", Text: "review the plan\nin plan.md", From: "b"}, Read{Pane: "a", Screen: true}, ReadResult{Pane: "a", Text: "SHIP", Err: "none"},
 		Send{Pane: "a", From: "b", Text: "AGREE", Wait: true, Timeout: 5 * time.Second},
 		Deliver{Pane: "a", Text: "fix it", Images: []string{"/s/a.png"}, Seq: 7},
 		FocusDir{Pane: "a", Dir: layout.Down},

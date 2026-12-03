@@ -67,6 +67,7 @@ func TestFleetTimebox(t *testing.T) {
 	t0 := time.Now()
 	s := fleetSettings()
 	d, _ := fleetDaemon(t, t0, &s)
+	enableFleetHistory(t, d)
 	// Hold delivery so every note stays queued for inspection after checkFleet.
 	d.sendMu.Lock()
 	defer d.sendMu.Unlock()
@@ -92,6 +93,12 @@ func TestFleetTimebox(t *testing.T) {
 	parent := "pitwall: worker #2.1 fix-login on the small lane is past twice its 30m timebox with no pull request open."
 	check(d, t0.Add(61*time.Minute), s.Fleet.Nudge, parent)
 	check(d, t0.Add(90*time.Minute), s.Fleet.Nudge, parent)
+	got := d.RecentFleetMessages("p")
+	if len(got) != 2 || got[0].Excerpt != s.Fleet.Nudge || got[1].Excerpt != parent {
+		t.Fatalf("timebox history = %+v", got)
+	}
+	expectFleetMessage(t, got[0], model.FleetNudge, model.FleetQueued, model.FleetPitwall, "wa")
+	expectFleetMessage(t, got[1], model.FleetNudge, model.FleetQueued, model.FleetPitwall, "pa")
 	if l := snapshot(d).Workspaces[1].Lane; !l.Nudged || !l.Told || !l.NudgedAt.Equal(t0.Add(31*time.Minute)) || !l.ToldAt.Equal(t0.Add(61*time.Minute)) {
 		t.Fatalf("lane %+v: want Nudged and Told kept for a restart", l)
 	}
@@ -176,6 +183,7 @@ func TestFleetEscalate(t *testing.T) {
 	failing := []model.Check{{Name: "test", State: model.CheckFail}}
 	setup := func(s *config.Settings) (*Daemon, *fakes) {
 		d, f := fleetDaemon(t, t0, s)
+		enableFleetHistory(t, d)
 		d.o.PR = func(context.Context, string) (*model.PR, error) {
 			return &model.PR{Number: 7, State: model.PROpen, Checks: failing, Head: "h3"}, nil
 		}
@@ -199,6 +207,11 @@ func TestFleetEscalate(t *testing.T) {
 	if got := parent.got(); !strings.Contains(got, "fix-login: CI failed again on pull request #7 after pitwall sent it the failures twice (test).") {
 		t.Fatalf("parent got %q", got)
 	}
+	waitUntil(t, "parent escalation delivered", func() bool {
+		history := d.RecentFleetMessages("p")
+		return len(history) == 1 && history[0].State == model.FleetDelivered
+	})
+	expectFleetMessage(t, d.RecentFleetMessages("p")[0], model.FleetEscalation, model.FleetDelivered, model.FleetPitwall, "pa")
 	n := len(parent.got())
 	// Hold delivery so a duplicate stays in the queue for inspection.
 	func() {
@@ -248,6 +261,11 @@ func TestFleetEscalate(t *testing.T) {
 	if len(panes) != 1 || panes[0].ID == "wa" {
 		t.Fatalf("worker tab's panes %+v: want one new pane", panes)
 	}
+	escalated := d.RecentFleetMessages("p")
+	if len(escalated) != 1 {
+		t.Fatalf("respawn history = %+v", escalated)
+	}
+	expectFleetMessage(t, escalated[0], model.FleetEscalation, model.FleetDelivered, model.FleetPitwall, panes[0].ID)
 	cmd := panes[0].Cmd
 	if len(cmd) != 4 || cmd[0] != "claude" || cmd[1] != "--effort" {
 		t.Fatalf("respawned %q", cmd)

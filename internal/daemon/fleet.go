@@ -33,7 +33,10 @@ func (d *Daemon) fleetOn() (config.Settings, bool) {
 }
 
 // note is a message to type at a pane's prompt once d.mu is free.
-type note struct{ pane, text string }
+type note struct {
+	pane, text string
+	kind       model.FleetMessageKind
+}
 
 // agentPane is the pane of w that runs its agent: the first live agent
 // pane, else its first live pane; "" for none. Callers hold d.mu.
@@ -96,7 +99,7 @@ func (d *Daemon) checkFleet(now time.Time) {
 			l.Nudged, l.NudgedAt = true, now
 			d.changed()
 			if worker != "" {
-				notes = append(notes, note{worker, nudge})
+				notes = append(notes, note{worker, nudge, model.FleetNudge})
 			}
 		}
 		if age >= 2*tb && !l.Told {
@@ -105,7 +108,7 @@ func (d *Daemon) checkFleet(now time.Time) {
 			if p := d.workspace(w.Parent); p != nil {
 				if to := d.agentPane(*p); to != "" {
 					notes = append(notes, note{to, fmt.Sprintf("pitwall: worker %s on the %s lane is past twice its %s timebox with no pull request open.",
-						d.workerName(*w, worker), w.Lane.Name, fmt.Sprintf("%gm", tb.Minutes()))})
+						d.workerName(*w, worker), w.Lane.Name, fmt.Sprintf("%gm", tb.Minutes())), model.FleetNudge})
 				}
 			}
 		}
@@ -116,7 +119,8 @@ func (d *Daemon) checkFleet(now time.Time) {
 
 func (d *Daemon) sendNotes(notes []note) {
 	for _, n := range notes {
-		if err := d.send(proto.Send{Pane: n.pane, Text: n.text}); err != nil {
+		m := proto.Send{Pane: n.pane, Text: n.text}
+		if _, err := d.enqueueFleetSend(m, "", false, 0, nil, false, model.FleetPitwall, cmp.Or(n.kind, model.FleetNudge), ""); err != nil {
 			log.Printf("fleet: pane %s: %q", n.pane, err)
 		}
 	}
@@ -175,7 +179,7 @@ func (d *Daemon) escalate(ctx context.Context, s config.Settings, e escalation) 
 		if p := d.workspace(w.Parent); p != nil {
 			if to := d.agentPane(*p); to != "" {
 				notes = append(notes, note{to, fmt.Sprintf("pitwall: worker %s: CI failed again on pull request #%d after pitwall sent it the failures twice (%s).",
-					d.workerName(*w, e.pane), e.pr.Number, strings.Join(e.pr.Failed(), ", "))})
+					d.workerName(*w, e.pane), e.pr.Number, strings.Join(e.pr.Failed(), ", ")), model.FleetEscalation})
 			}
 		}
 	}
@@ -237,6 +241,8 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	}
 	p := paneRecord(id, w.ID, w.Path, cmd, env)
 	d.st.Panes = append(d.st.Panes, p)
+	m := d.newFleetMessage(model.FleetActor{Kind: model.FleetPitwall}, id, model.FleetEscalation, brief)
+	d.fleetJournal.add(m, model.FleetDelivered)
 	l := w.Lane
 	prevModel := d.settingsOf(e.pane).model
 	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == e.pane }); i >= 0 {

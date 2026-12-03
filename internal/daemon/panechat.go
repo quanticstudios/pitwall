@@ -1297,19 +1297,19 @@ func (d *Daemon) paneApprove(id string, l paneLive, m proto.ChatApprove) error {
 		if g := p.Snapshot(); agent.StateOf(a.Provider, g) != model.StatePendingApproval || !agent.AgyAlwaysOffered(g) {
 			return errors.New("the pane's prompt offers no Allow for this conversation; answer it in its tab")
 		}
-		return d.paneKey(id, p, press("2", p.Modes()))
+		return d.fleetAnswer(id, m.Decision, d.paneKey(id, p, press("2", p.Modes())))
 	case agy && l.act.State == model.StateAwaitingInput && m.Decision == "allow":
 		return d.pressOffer(id, at, agent.Trust)
 	case agy && l.act.State == model.StateAwaitingInput && m.Decision == "deny":
 		return d.pressOffer(id, at, agent.DontTrust)
 	case m.Decision == "deny" && strings.TrimSpace(m.Reason) != "":
-		return d.pressFeedback(id, at, m.Reason)
+		return d.fleetAnswer(id, m.Decision, d.pressFeedback(id, at, m.Reason))
 	case m.Decision == "deny":
 		p, _, _, err := d.waiting(id, at)
 		if err != nil {
 			return err
 		}
-		return d.paneKey(id, p, press(key.NameEscape, p.Modes()))
+		return d.fleetAnswer(id, m.Decision, d.paneKey(id, p, press(key.NameEscape, p.Modes())))
 	case m.Decision != "allow" && m.Decision != "allow-session":
 		return invalid("unknown decision %q: want allow, allow-session or deny", m.Decision)
 	case l.act.State == model.StatePlanReady:
