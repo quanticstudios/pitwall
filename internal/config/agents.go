@@ -235,7 +235,8 @@ func SplitArgs(agent string, args []string) (model, effort string, rest []string
 // own flags, then rest. Either may be "".
 func PresetArgs(agent, model, effort string, rest []string) []string {
 	var out []string
-	switch filepath.Base(agent) {
+	base := strings.TrimSuffix(filepath.Base(agent), ".exe")
+	switch base {
 	case "claude", "agy":
 		if model != "" {
 			out = append(out, "--model", model)
@@ -252,7 +253,7 @@ func PresetArgs(agent, model, effort string, rest []string) []string {
 		}
 	case "pi", "opencode":
 		sep := ":"
-		if filepath.Base(agent) == "opencode" {
+		if base == "opencode" {
 			sep = "#"
 		}
 		if model != "" && effort != "" {

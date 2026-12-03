@@ -94,9 +94,11 @@ func TestPresetArgs(t *testing.T) {
 	}{
 		{"claude", "opus", "high", []string{"--verbose"}, []string{"--model", "opus", "--effort", "high", "--verbose"}},
 		{"codex", "gpt-x", "xhigh", nil, []string{"-m", "gpt-x", "-c", "model_reasoning_effort=xhigh"}},
+		{"codex.exe", "gpt-x", "high", nil, []string{"-m", "gpt-x", "-c", "model_reasoning_effort=high"}},
 		{"pi", "anthropic/claude-x", "high", nil, []string{"--model", "anthropic/claude-x:high"}},
 		{"opencode", "openai/gpt-x", "low", []string{"--port", "4096"}, []string{"--model", "openai/gpt-x#low", "--port", "4096"}},
 		{"opencode", "openai/gpt-x", "", nil, []string{"--model", "openai/gpt-x"}},
+		{"opencode.exe", "openai/gpt-x", "low", nil, []string{"--model", "openai/gpt-x#low"}},
 		{"claude", "", "max", nil, []string{"--effort", "max"}},
 		{"gemini", "", "", []string{"-m", "x"}, []string{"-m", "x"}},
 	} {
