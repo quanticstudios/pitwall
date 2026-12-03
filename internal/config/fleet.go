@@ -84,6 +84,10 @@ type LaneSettings struct {
 	Fallbacks []string
 	Timebox   time.Duration
 	Host      string // the [[hosts]] name its workers start on, "" for here
+	// Listed is the preset and fallbacks as config.toml names them, in
+	// order, those that name no preset included; routing uses Preset and
+	// Fallbacks.
+	Listed []string
 }
 
 // Lane is the lane named name, if fleet mode is on and the lane has a
@@ -183,6 +187,9 @@ func resolveFleet(c Fleet, presets []AgentPreset) (FleetSettings, []issue) {
 	for i, l := range []Lane{c.Small, c.Normal, c.Big} {
 		name := LaneNames[i]
 		ls := LaneSettings{Name: name, Preset: strings.TrimSpace(l.Preset), Timebox: time.Duration(DefaultTimeboxes[i] * float64(time.Minute)), Host: strings.TrimSpace(l.Host)}
+		if ls.Preset != "" {
+			ls.Listed = append(ls.Listed, ls.Preset)
+		}
 		if _, ok := settings.FindPreset(ls.Preset); ls.Preset != "" && !ok {
 			issues = append(issues, issue{"fleet." + name + ".preset", fmt.Sprintf("no [[agents.preset]] named %q", ls.Preset)})
 			ls.Preset = ""
@@ -190,6 +197,7 @@ func resolveFleet(c Fleet, presets []AgentPreset) (FleetSettings, []issue) {
 		path := "fleet." + name + ".fallbacks"
 		for _, raw := range l.Fallbacks {
 			preset := strings.TrimSpace(raw)
+			ls.Listed = append(ls.Listed, preset)
 			if _, ok := settings.FindPreset(preset); !ok {
 				issues = append(issues, issue{path, fmt.Sprintf("no [[agents.preset]] named %q", preset)})
 			} else if preset == ls.Preset || slices.Contains(ls.Fallbacks, preset) {

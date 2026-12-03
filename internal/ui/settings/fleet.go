@@ -98,7 +98,7 @@ func (p *Page) fleet() []section {
 		title := strings.ToUpper(l.Name[:1]) + l.Name[1:]
 		lanes = append(lanes,
 			row{label: title + " lane", desc: config.LaneDescs[i] + " The first preset starts; auto routing and escalation try the rest in order. An empty list turns the lane off.",
-				extra: "fleet lane preset fallbacks order " + l.Name, wide: true, control: p.laneEditor(table, lanePresets(l)),
+				extra: "fleet lane preset fallbacks order " + l.Name, wide: true, control: p.laneEditor(table, l.Listed),
 				below: p.problemsAt(table+".preset", table+".fallbacks")},
 			row{label: title + " timebox", desc: "Minutes a " + l.Name + " worker may run with no pull request open before pitwall nudges it once. 0 turns it off.",
 				extra: "fleet lane timebox nudge minutes " + l.Name, control: p.stepper(table, "timebox", l.Timebox.Minutes(), 0, 1440, 5, config.DefaultTimeboxes[i]),
@@ -164,14 +164,6 @@ func (p *Page) fleet() []section {
 	}
 }
 
-// lanePresets is l's presets in the order routing tries them.
-func lanePresets(l config.LaneSettings) []string {
-	if l.Preset == "" {
-		return slices.Clone(l.Fallbacks)
-	}
-	return append([]string{l.Preset}, l.Fallbacks...)
-}
-
 // moved is list with its item at i moved d places, or list as it is when
 // that would leave the list.
 func moved(list []string, i, d int) []string {
@@ -217,7 +209,7 @@ func laneEdits(table string, list []string) []config.KeyEdit {
 func (p *Page) laneEditor(table string, list []string) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		th := p.th
-		if len(p.s.Presets) == 0 {
+		if len(p.s.Presets) == 0 && len(list) == 0 {
 			return p.text(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, "No presets yet")
 		}
 		for i := range list {
@@ -263,9 +255,9 @@ func (p *Page) laneEditor(table string, list []string) gl.Widget {
 // name and what it runs, and the buttons that move and remove it.
 func (p *Page) laneEntry(gtx gl.Context, table string, i, n int, name string) gl.Dimensions {
 	th := p.th
-	summary := "missing"
+	summary, sc := "missing: no preset has this name", th.Red
 	if ps, ok := p.s.FindPreset(name); ok {
-		summary = presetSummary(ps)
+		summary, sc = presetSummary(ps), th.Muted
 	}
 	slot := func(id string, shown bool, glyph func(*clip.Path, float32)) gl.Widget {
 		return func(gtx gl.Context) gl.Dimensions {
@@ -288,7 +280,7 @@ func (p *Page) laneEntry(gtx gl.Context, table string, i, n int, name string) gl
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.text(gtx, f, th.Sp(theme.Body), th.Fg, name) }),
 		gl.Rigid(gl.Spacer{Width: 8}.Layout),
 		gl.Flexed(1, func(gtx gl.Context) gl.Dimensions {
-			return fill(gtx, p.text(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, summary))
+			return fill(gtx, p.text(gtx, th.UIFont, th.Sp(theme.Small), sc, summary))
 		}),
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 			return hstack(gtx, 2,

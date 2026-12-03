@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -57,8 +58,7 @@ func loadFleetPage(t *testing.T, p *Page, path string) {
 
 func smallLane(t *testing.T, p *Page) []string {
 	t.Helper()
-	l, _ := p.s.Fleet.Lane("small")
-	return lanePresets(l)
+	return p.s.Fleet.Lanes[0].Listed
 }
 
 // The lane editor adds, reorders and removes presets, and each change
@@ -157,6 +157,44 @@ func TestFleetPresetRenameWriteFails(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != cfg {
 		t.Fatalf("config changed:\n%s", b)
+	}
+}
+
+// A lane naming a preset that is gone lists it in place, marked, with a
+// remove button even when no preset is left; editing another entry keeps
+// it, while routing uses only the presets that exist.
+func TestFleetLaneMissingPreset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := "[fleet]\nenabled = true\n\n[fleet.small]\npreset = \"Gone\"\nfallbacks = [\"Deep\", \"Lost\"]\n"
+	if err := os.WriteFile(path, []byte(fleetPresets[:strings.Index(fleetPresets, "[fleet]")]+cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{th: theme.Dark()}
+	p.s.Path = path
+	loadFleetPage(t, p, path)
+	if got := smallLane(t, p); !slices.Equal(got, []string{"Gone", "Deep", "Lost"}) {
+		t.Fatalf("listed %v", got)
+	}
+	if l := p.s.Fleet.Lanes[0]; l.Preset != "" || !slices.Equal(l.Fallbacks, []string{"Deep"}) {
+		t.Fatalf("routing lane %+v", l)
+	}
+	p.saveLane("fleet.small", moved(smallLane(t, p), 1, 1)) // Deep down past Lost
+	loadFleetPage(t, p, path)
+	if got := smallLane(t, p); !slices.Equal(got, []string{"Gone", "Lost", "Deep"}) {
+		t.Fatalf("after a move %v", got)
+	}
+
+	// No presets at all: the missing names still get their buttons.
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadFleetPage(t, p, path)
+	var ops op.Ops
+	p.laneEditor("fleet.small", smallLane(t, p))(gl.Context{Ops: &ops, Constraints: gl.Exact(image.Pt(600, 400)), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}})
+	for i := range 3 {
+		if p.clicks[fmt.Sprint("fleet.small:rm:", i)] == nil {
+			t.Errorf("no remove button for entry %d", i)
+		}
 	}
 }
 

@@ -103,7 +103,7 @@ func (p *Page) replaceInLanes(from, to string) ([]config.KeyEdit, []string) {
 	var edits []config.KeyEdit
 	var off []string
 	for _, l := range p.s.Fleet.Lanes {
-		list := lanePresets(l)
+		list := slices.Clone(l.Listed)
 		i := slices.Index(list, from)
 		if i < 0 {
 			continue
