@@ -390,7 +390,7 @@ func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew
 		case secQuestion, secWorker:
 			title := "Worker"
 			if sec == secQuestion {
-				title = "Needs you"
+				title = "Question"
 			}
 			rows = append(rows, sheetHead(th, title))
 			if found {

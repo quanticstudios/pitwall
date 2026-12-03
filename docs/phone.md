@@ -548,6 +548,26 @@ daemons without `press`, `form`, or `peek` advertised in `hello` remain
 compatible: Crew infers lane state from `group` and `chip` and keeps menu or
 form buttons disabled.
 
+#### Fleet
+
+When a paired computer runs a fleet, a Fleet bar sits above Tabs and Agents
+with the count of workers, and pills for workers that need you or failed. The
+expand button in the Crew sheet's header opens the same screen. A computer
+whose daemon predates fleets shows no bar and keeps Crew as it was.
+
+The Fleet screen lists each repository and its stacks, with the stack's pull
+request and its checks. Workers that wait on you are pinned on top. Each row
+has the ticket, title, driver and timebox meter, and a stepper through
+Claimed, Working, Pushed, PR, CI and Merged: the current step is a dot, a ring
+when it waits on you and a cross when it failed, and the word next to it says
+the same. Queued tickets sit in their stack and say what they wait for.
+
+Tap a worker for its sheet: the question with Crew's answer buttons (or its
+peek, send box, Open chat and Kill), its messages with a dropdown of Off,
+Live (last 15 minutes) and Today plus Load older, its own crew, its driver
+with the reason and any respawn, its branch and where it lands. Back closes
+the dropdown, then the sheet, then the screen.
+
 #### Fleet API
 
 The `hello` event on `GET /api/stream` advertises `fleet: true` when the

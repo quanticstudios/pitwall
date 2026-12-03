@@ -127,6 +127,9 @@ func (a *App) fleetBar(gtx C) D {
 	if n.queued > 0 {
 		text += " · " + strconv.Itoa(n.queued) + " queued"
 	}
+	if n.needs+n.failed > 0 {
+		text = "" // the pills need the room at 360dp
+	}
 	return layout.Inset{Left: pad, Right: pad, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
 		return a.list.fleet.Layout(gtx, func(gtx C) D {
 			pointer.CursorPointer.Add(gtx.Ops)
