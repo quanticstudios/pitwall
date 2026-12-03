@@ -467,6 +467,32 @@ func TestFleetLaneNarrowLongName(t *testing.T) {
 	}
 }
 
+// A cap under a name Settings does not show, and a bad escalation, show
+// on the Fleet page next to where they belong.
+func TestFleetUnknownCapAndEscalation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := strings.Replace(fleetPresets, "enabled = true\n", "enabled = true\nescalate = \"loud\"\n", 1) + "\n[fleet.concurrency]\nantigravity = 2\nclaude = 1\n"
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{th: theme.Dark()}
+	loadFleetPage(t, p, path)
+	var other, escalate bool
+	for _, sec := range p.fleet() {
+		for _, r := range sec.rows {
+			switch {
+			case sec.title == "Concurrency" && r.label == "Other keys":
+				other = r.below != nil
+			case r.label == "Escalate repeat red":
+				escalate = r.below != nil
+			}
+		}
+	}
+	if !other || !escalate {
+		t.Errorf("unknown cap shown %v, escalation shown %v; problems %v", other, escalate, p.probs)
+	}
+}
+
 // A bad threshold, cap or routing shows under its own row and no other.
 func TestFleetProblemsInline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -487,6 +513,9 @@ func TestFleetProblemsInline(t *testing.T) {
 		if p.problemsAt(k) != nil {
 			t.Errorf("%s: shows a problem it does not have", k)
 		}
+	}
+	if p.problemsUnder("fleet.concurrency", []string{"claude", "pi"}) != nil {
+		t.Error("known cap keys show as unknown")
 	}
 	if f := p.s.Fleet; f.LimitFallbackAt != config.DefaultLimitFallbackAt || f.Concurrency[model.ProviderClaude] != 2 || f.Routing != config.RoutingStatic {
 		t.Errorf("resolved %+v", f)
@@ -624,7 +653,7 @@ func TestFleetShots(t *testing.T) {
 		repo := filepath.Join(dir, "repo")
 		path := filepath.Join(dir, "config.toml")
 		cfg := "[theme]\nname = \"" + name + "\"\n\n" + strings.Replace(fleetPresets, "enabled = true\n", "enabled = true\nrouting = \"auto\"\n", 1) +
-			"\n[fleet.normal]\npreset = \"Standard\"\nfallbacks = [\"Deep\"]\n\n[fleet.concurrency]\nclaude = 3\ngemini = 1.5\n"
+			"\n[fleet.normal]\npreset = \"Standard\"\nfallbacks = [\"Deep\"]\n\n[fleet.concurrency]\nclaude = 3\ngemini = 1.5\nantigravity = 2\n"
 		if shot.width < 600 {
 			cfg = strings.ReplaceAll(cfg, `"Standard"`, `"Standard with a long name for a narrow page"`)
 		}

@@ -196,6 +196,14 @@ func (p *Page) fleet() []section {
 			control: p.numStepper("fleet.concurrency", c.key, c.name+" cap", float64(f.Concurrency[c.provider]), 0, maxCap, 1, 0, true),
 			below:   p.problemsAt("fleet.concurrency." + c.key)})
 	}
+	var known []string
+	for _, c := range fleetCaps {
+		known = append(known, c.key)
+	}
+	if other := p.problemsUnder("fleet.concurrency", known); other != nil {
+		caps = append(caps, row{label: "Other keys", desc: "Settings shows caps for the keys claude, codex, agy (Antigravity), gemini, pi and opencode; config.toml has others.",
+			extra: "fleet concurrency unknown key", control: func(gl.Context) gl.Dimensions { return gl.Dimensions{} }, below: other})
+	}
 	return []section{
 		{rows: []row{
 			{label: "Fleet mode", desc: "Lanes start a preset by a task's size, the worker contract goes before each brief, workers past their timebox get a nudge, and repeat red checks escalate. Off by default.",
@@ -395,6 +403,24 @@ func (p *Page) problemsAt(prefixes ...string) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		return p.para(gtx, p.th.UIFont, p.th.Sp(theme.Small), p.th.Red, strings.Join(lines, "\n"))
 	}
+}
+
+// problemsUnder lists the config problems about keys in table other than
+// known, such as a misspelled key, in red; nil when there are none.
+func (p *Page) problemsUnder(table string, known []string) gl.Widget {
+	var keys []string
+	for _, pr := range p.probs {
+		if _, rest, ok := strings.Cut(pr, " "+table+"."); ok {
+			k, _, _ := strings.Cut(rest, ":")
+			if !slices.Contains(known, k) && !slices.Contains(keys, k) {
+				keys = append(keys, table+"."+k)
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	return p.problemsAt(keys...)
 }
 
 func (p *Page) outcomesPath() string {
