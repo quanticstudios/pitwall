@@ -1311,9 +1311,9 @@ daemon makes when missing.
 `ticket`, `title` and `stack` name the worker's planned work. A lane may
 set `routing` to `static` or `auto` for this launch. `driver` selects a
 preset and requires `reason`. Pass `task` to link the new tab to a task
-in the plan of `parentPane`'s tab. Retrying the same task returns its tab
-ID without starting another worker. A retry of a closed tab returns its
-tab ID without a pane.
+in the plan of `parentPane`'s tab. Retrying the same task returns its open
+worker's tab ID. If the worker's tab closed, the retry returns `conflict`.
+Remove the task with `fleetSet` and add it again to start a fresh worker.
 
 A worktree that opened but whose setup had a problem answers `ok` with
 the problem in `message`, as the CLI prints `#N` and then the problem.

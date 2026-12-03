@@ -1314,7 +1314,7 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, msg proto.NewW
 	w := st.Workspace(id)
 	if w == nil {
 		if err == nil && id != "" && msg.Task != "" {
-			return map[string]any{"tab": id}, "", nil // a retry of a task whose tab closed
+			err = ctlErr{"conflict", control.ClosedFleetTask(msg.Task).Error()}
 		}
 		if err == nil {
 			err = ctlErr{"conflict", "the worktree's tab did not open"}

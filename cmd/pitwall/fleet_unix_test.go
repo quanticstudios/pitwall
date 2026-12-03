@@ -85,6 +85,13 @@ preset = "Quick"
 			t.Fatalf("start or retry: %d %q %s", code, out, stderr)
 		}
 	}
+	if code, _, stderr := cliOutput("kill", "#2"); code != 0 {
+		t.Fatalf("kill worker: %d %s", code, stderr)
+	}
+	if code, out, stderr := worktreeOutput("new", "demo-1", "--ticket", "DEMO-1"); code != 1 || out != "" ||
+		!strings.Contains(stderr, `fleet task "DEMO-1"'s tab is closed; remove the task to start it again`) {
+		t.Fatalf("retry of a closed tab: %d %q %s", code, out, stderr)
+	}
 	run("", "choose", "all")
 	run("", "clear")
 	if out := run("", "ls"); !strings.Contains(out, "Scope: all\nNo fleet plans.") {

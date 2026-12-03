@@ -393,12 +393,16 @@ func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, roo
 	}
 	after, err := syncCLI(conn, msg)
 	if msg.Task != "" {
-		if plan := after.Fleet[msg.ParentTab]; plan.Task(msg.Task) != nil {
+		plan := after.Fleet[msg.ParentTab]
+		if task := plan.Task(msg.Task); task != nil {
 			if n := slices.IndexFunc(numbered(after, session.ID), func(w model.Workspace) bool {
-				return w.ID == plan.Task(msg.Task).Workspace
+				return w.ID == task.Workspace
 			}); n >= 0 {
 				_, printErr := fmt.Fprintf(out, "#%d\n", n+1)
 				return cmp.Or(printErr, err)
+			}
+			if task.Workspace != "" && after.Workspace(task.Workspace) == nil {
+				return cmp.Or(err, control.ClosedFleetTask(msg.Task))
 			}
 		}
 		return cmp.Or(err, fmt.Errorf("fleet task %q has no open tab", msg.Task))

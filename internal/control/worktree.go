@@ -13,6 +13,11 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
+// ClosedFleetTask reports why a start cannot reuse a closed worker.
+func ClosedFleetTask(task string) error {
+	return fmt.Errorf("fleet task %q's tab is closed; remove the task to start it again", task)
+}
+
 // MainRoot is the main worktree of the repo at dir, also from inside a
 // linked worktree.
 func MainRoot(ctx context.Context, dir string) (string, error) {

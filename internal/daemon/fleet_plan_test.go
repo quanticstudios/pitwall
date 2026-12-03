@@ -346,9 +346,8 @@ func TestFleetTaskStartReplay(t *testing.T) {
 	}
 }
 
-// TestFleetTaskRetryAfterReopen retries a task start after its worker
-// closed and its orchestrator reopened under another id, and starts no
-// second worker.
+// TestFleetTaskRetryAfterReopen checks that a reopened orchestrator still
+// reports a closed worker's task as a conflict.
 func TestFleetTaskRetryAfterReopen(t *testing.T) {
 	d, f, orch := closedDaemon(t, t.TempDir())
 	ctx := context.Background()
@@ -372,7 +371,12 @@ func TestFleetTaskRetryAfterReopen(t *testing.T) {
 	o := st.Workspaces[slices.IndexFunc(st.Workspaces, func(w model.Workspace) bool { return w.ID == c.ID })]
 	start.ProjectID, start.ParentPane = o.ProjectID, st.Panes[slices.IndexFunc(st.Panes, func(p model.Pane) bool { return p.WorkspaceID == c.ID })].ID
 	panes := len(f.panes)
-	must(t, d.newWorkspace(ctx, start))
+	d.mu.Lock()
+	delete(d.st.Starts, worker) // The archive still identifies the closed tab.
+	d.mu.Unlock()
+	if err := d.newWorkspace(ctx, start); err == nil || !strings.Contains(err.Error(), "tab is closed") {
+		t.Fatalf("retry of a closed tab: %v", err)
+	}
 	if len(f.panes) != panes {
 		t.Fatal("a retry after the orchestrator reopened started a second worker")
 	}

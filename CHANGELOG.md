@@ -35,6 +35,7 @@ takes `--dry-run`.
 - `pitwall fleet` manages plans and selects an orchestrator. WebSocket clients can read and subscribe to plans, and local scripts can read usage. Worktree starts accept ticket details and per-launch routing or preset overrides.
 - `pitwall fleet set` rejects tasks that name an unknown preset or an unavailable lane.
 - `pitwall fleet set` and `clear` accept the `@id` of a closed orchestrator.
+- Retrying a fleet task whose worker tab closed returns a conflict. Remove and re-add the task to start another worker.
 - Fleet workers keep their original task start and freeze each attempt's timebox. When a new agent takes over after repeated CI failures, pitwall keeps the previous preset and model.
 - Worktree lanes started through the control API record the preset that started the worker.
 - Settings preserves the model and effort when saving agent presets that use `.exe` commands.

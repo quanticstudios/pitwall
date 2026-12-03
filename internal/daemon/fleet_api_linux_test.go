@@ -158,6 +158,40 @@ func TestFleetSocketTaskStartAndRouting(t *testing.T) {
 	}
 }
 
+func TestFleetSocketRetryClosedTask(t *testing.T) {
+	_, _, sock := controlDaemon(t, func(*Options) {})
+	repo := gitRepo(t)
+	c := dialJSON(t, sock)
+	c.hello(t)
+	const set = `{"type":"fleetSet","id":"set","tab":"@w1","patch":{"Tasks":[{"ID":"DEMO-1"}]}}`
+	if r := c.call(t, set); r["ok"] != true {
+		t.Fatal(r)
+	}
+	const start = `{"type":"worktreeNew","id":"start","repo":%q,"name":%q,"parentPane":"p1","task":"DEMO-1","cmd":["make"]}`
+	r := c.call(t, fmt.Sprintf(start, repo, "demo-1"))
+	if r["ok"] != true {
+		t.Fatal(r)
+	}
+	id := dataOf(r)["tab"].(string)
+	if r := c.call(t, fmt.Sprintf(`{"type":"killTab","id":"kill","tab":"@%s"}`, id)); r["ok"] != true {
+		t.Fatal(r)
+	}
+	r = c.call(t, fmt.Sprintf(start, repo, "demo-1"))
+	if r["code"] != "conflict" || r["message"] != `fleet task "DEMO-1"'s tab is closed; remove the task to start it again` {
+		t.Fatalf("retry of a closed tab: %v", r)
+	}
+	if r := c.call(t, `{"type":"fleetSet","id":"remove","tab":"@w1","patch":{"RemoveTasks":["DEMO-1"]}}`); r["ok"] != true {
+		t.Fatal(r)
+	}
+	if r := c.call(t, set); r["ok"] != true {
+		t.Fatal(r)
+	}
+	r = c.call(t, fmt.Sprintf(start, repo, "demo-1-retry"))
+	if r["ok"] != true || dataOf(r)["tab"] == id || dataOf(r)["pane"] == nil {
+		t.Fatalf("start after removing and readding the task: %v", r)
+	}
+}
+
 func TestFleetWebSocket(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "web.json")
 	d, _, sock := controlDaemon(t, func(o *Options) { o.WebPath = path })
