@@ -128,6 +128,7 @@ type Page struct {
 	ddKit    kit.Dropdown // the open fixed-value dropdown's list
 	ddPanel  int
 	ddFocus  bool
+	ddAt     dropAnchor // where a dropdown trigger sits on the page
 
 	themes   []config.NamedTheme
 	im       themeImport
@@ -403,7 +404,10 @@ func (p *Page) Layout(gtx gl.Context, th *theme.Theme, s config.Settings, probs 
 	p.search.SingleLine = true
 	q := strings.TrimSpace(p.search.Text())
 
+	p.ddAt.page = size
+	p.ddAt.track(gtx)
 	p.columns(gtx, q)
+	p.ddAt.layer(gtx)
 
 	if p.focusSearch {
 		p.focusSearch = false

@@ -49,6 +49,14 @@ type Dropdown struct {
 	// Block is where a press outside the list closes it without reaching
 	// what is under, in Layout's coordinates. Zero blocks nowhere.
 	Block image.Rectangle
+	// Bounds, when not empty, is the area the list stays in, in Layout's
+	// coordinates, such as the window: a list that runs past its foot
+	// opens above Anchor when there is more room there, and a list taller
+	// than its room scrolls. Zero leaves the list at Layout's at, whole.
+	Bounds image.Rectangle
+	// Anchor is the trigger, in Layout's coordinates, that a list flips
+	// above; empty never flips.
+	Anchor image.Rectangle
 
 	opened   time.Time
 	focus    bool      // take the keyboard on the next frame
@@ -58,13 +66,19 @@ type Dropdown struct {
 	backdrop int
 	blocker  int
 	panel    int
+	list     layout.List
+	rect     image.Rectangle // where Layout last drew the list
 }
 
 // Open readies d for a list opening now: the keyboard moves to it on its
 // next Layout, starting on the picked row.
 func (d *Dropdown) Open(now time.Time) {
 	d.opened, d.focus, d.hi, d.keyed = now, true, -1, false
+	d.list.Position = layout.Position{}
 }
+
+// Rect is where Layout last drew the list, in its coordinates.
+func (d *Dropdown) Rect() image.Rectangle { return d.rect }
 
 // Close gives the keyboard back to what had it before the list opened,
 // if the list still has it. Layout does this itself when it reports done.
@@ -137,8 +151,9 @@ func (d *Dropdown) Layout(gtx layout.Context, th *theme.Theme, at image.Point, w
 	event.Op(gtx.Ops, &d.backdrop)
 	pass.Pop()
 	bg.Pop()
-	size := DropdownSize(gtx, w, len(items), st)
-	rect := image.Rectangle{Min: at, Max: at.Add(size)}
+	pad, rowH := gtx.Dp(st.Pad), gtx.Dp(dropdownRowH)
+	rect := dropdownRect(at, DropdownSize(gtx, w, len(items), st), d.Anchor, d.Bounds, gtx.Dp(8), 2*pad+min(len(items), 1)*rowH)
+	d.rect = rect
 	end := func() {}
 	if st.Rise > 0 {
 		end = PopIn(gtx, anim.At(gtx, d.opened, anim.Menu), rect, st.Rise)
@@ -148,22 +163,57 @@ func (d *Dropdown) Layout(gtx layout.Context, th *theme.Theme, at image.Point, w
 	event.Op(gtx.Ops, &d.panel)
 	event.Op(gtx.Ops, d)
 	pa.Pop()
-	pad, rowH := gtx.Dp(st.Pad), gtx.Dp(dropdownRowH)
-	for i := range items {
-		it := items[i]
-		ir := image.Rect(rect.Min.X+pad, rect.Min.Y+pad+i*rowH, rect.Max.X-pad, rect.Min.Y+pad+(i+1)*rowH)
-		o := op.Offset(ir.Min).Push(gtx.Ops)
-		g := gtx
-		g.Constraints = layout.Exact(ir.Size())
-		Clickable(g, it.Btn, func(gtx layout.Context) layout.Dimensions {
-			d.row(gtx, th, it, i == sel, d.keyed && i == d.hi || it.Btn.Hovered(), st)
-			return layout.Dimensions{Size: ir.Size()}
-		})
-		o.Pop()
+	if d.keyed && d.hi >= 0 && (d.hi < d.list.Position.First || d.hi >= d.list.Position.First+d.list.Position.Count) {
+		d.list.ScrollTo(d.hi)
 	}
+	in := image.Rect(rect.Min.X+pad, rect.Min.Y+pad, rect.Max.X-pad, rect.Max.Y-pad)
+	o := op.Offset(in.Min).Push(gtx.Ops)
+	cl := clip.Rect{Max: in.Size()}.Push(gtx.Ops)
+	lg := gtx
+	lg.Constraints = layout.Exact(in.Size())
+	d.list.Axis = layout.Vertical
+	d.list.Layout(lg, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+		it := items[i]
+		g := gtx
+		g.Constraints = layout.Exact(image.Pt(in.Dx(), rowH))
+		return Clickable(g, it.Btn, func(gtx layout.Context) layout.Dimensions {
+			d.row(gtx, th, it, i == sel, d.keyed && i == d.hi || it.Btn.Hovered(), st)
+			return layout.Dimensions{Size: g.Constraints.Max}
+		})
+	})
+	cl.Pop()
+	o.Pop()
 	end()
 	op.Defer(gtx.Ops, m.Stop())
 	return picked, done
+}
+
+// dropdownRect is where a list of size opens at at: as it is without
+// bounds; else kept margin inside them, above anchor when that has more
+// room than below, and no taller than its room but never under minH.
+func dropdownRect(at, size image.Point, anchor, bounds image.Rectangle, margin, minH int) image.Rectangle {
+	r := image.Rectangle{Min: at, Max: at.Add(size)}
+	if bounds.Empty() {
+		return r
+	}
+	lo, hi := bounds.Min.Add(image.Pt(margin, margin)), bounds.Max.Sub(image.Pt(margin, margin))
+	if r.Max.X > hi.X {
+		r = r.Add(image.Pt(max(hi.X-r.Max.X, lo.X-r.Min.X), 0))
+	}
+	if r.Max.Y <= hi.Y {
+		return r
+	}
+	below := hi.Y - at.Y
+	if !anchor.Empty() {
+		top := anchor.Min.Y - (at.Y - anchor.Max.Y) // as far above the anchor as at is below it
+		if above := top - lo.Y; above > below {
+			r.Max.Y = top
+			r.Min.Y = top - min(size.Y, above)
+			return r
+		}
+	}
+	r.Max.Y = at.Y + max(min(size.Y, below), minH)
+	return r
 }
 
 // row draws one row in the size of gtx's constraints.

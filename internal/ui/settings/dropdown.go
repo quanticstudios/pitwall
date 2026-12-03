@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 
+	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
@@ -45,6 +46,7 @@ func (p *Page) dropdownWith(ddKey string, opts, labels []string, cur, prompt str
 			} else {
 				p.dd, p.conflict, p.rec = ddKey, nil, slot{}
 				p.ddKit.Open(gtx.Now)
+				p.ddAt.scroll = p.list.Position
 			}
 		}
 		label, sel := cur, -1
@@ -81,9 +83,20 @@ func (p *Page) dropdownWith(ddKey string, opts, labels []string, cur, prompt str
 			o.Pop()
 			defer clip.Rect{Max: image.Pt(w, h)}.Push(gtx.Ops).Pop()
 			pointer.CursorPointer.Add(gtx.Ops)
+			p.ddAt.trigger(gtx, ddKey)
 			return gl.Dimensions{Size: image.Pt(w, h)}
 		})
+		if at := p.ddAt.scroll; p.dd == ddKey && (p.list.Position.First != at.First || p.list.Position.Offset != at.Offset) {
+			p.dd = "" // the page scrolled the trigger away from where the list would open
+			p.ddKit.Close(gtx)
+		}
 		if p.dd == ddKey {
+			// The list stays on the page once the pointer has shown where
+			// the trigger is; opened from the keyboard first, it opens below.
+			p.ddKit.Anchor, p.ddKit.Bounds = image.Rect(0, 0, w, h), image.Rectangle{}
+			if p.ddAt.key == ddKey && p.ddAt.page != (image.Point{}) {
+				p.ddKit.Bounds = image.Rectangle{Max: p.ddAt.page}.Sub(p.ddAt.origin)
+			}
 			i, done := p.ddKit.Layout(gtx, th, image.Pt(0, h+gtx.Dp(4)), w, items, sel, p.dropStyle())
 			if done {
 				p.dd = ""
@@ -94,6 +107,66 @@ func (p *Page) dropdownWith(ddKey string, opts, labels []string, cur, prompt str
 		}
 		return d
 	}
+}
+
+// dropAnchor finds a dropdown trigger's place on the page, which Gio does
+// not tell a widget: the pointer moving over the trigger reaches both a
+// pass-through handler over the page and one over the trigger, each in
+// its own coordinates. They take moves, not presses, so they are no
+// click targets.
+type dropAnchor struct {
+	page    image.Point // the page's size
+	pageTag int
+	tags    map[string]*int // a tag per trigger
+	at      image.Point     // the pointer, in page coordinates
+	key     string          // the trigger origin is for
+	origin  image.Point     // its top-left on the page
+	scroll  gl.Position     // the page's scroll when the list opened
+}
+
+// track reads where the pointer is on the page; call it before the
+// page's content.
+func (a *dropAnchor) track(gtx gl.Context) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &a.pageTag, Kinds: pointer.Move})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			a.at = e.Position.Round()
+		}
+	}
+}
+
+// layer puts the page's pass-through handler over its content.
+func (a *dropAnchor) layer(gtx gl.Context) {
+	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
+	defer clip.Rect{Max: a.page}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &a.pageTag)
+}
+
+// trigger notes the origin of trigger ddKey from the pointer moving over
+// it; call it inside the trigger's clip.
+func (a *dropAnchor) trigger(gtx gl.Context, ddKey string) {
+	if a.tags == nil {
+		a.tags = map[string]*int{}
+	}
+	tag := a.tags[ddKey]
+	if tag == nil {
+		tag = new(int)
+		a.tags[ddKey] = tag
+	}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Move})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			a.key, a.origin = ddKey, a.at.Sub(e.Position.Round())
+		}
+	}
+	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, tag)
 }
 
 // dropStyle is how settings' dropdown lists draw.

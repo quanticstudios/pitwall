@@ -197,3 +197,59 @@ func TestDropdownGivesFocusBack(t *testing.T) {
 		}
 	}
 }
+
+// TestDropdownRect: without bounds a list opens where asked; with them it
+// flips above its anchor when that has more room, else shortens to scroll.
+func TestDropdownRect(t *testing.T) {
+	size := image.Pt(160, 402) // 13 rows
+	anchor := image.Rect(20, 300, 180, 332)
+	at := image.Pt(20, 336)
+	if got := dropdownRect(at, size, anchor, image.Rectangle{}, 8, 42); got != (image.Rectangle{Min: at, Max: at.Add(size)}) {
+		t.Errorf("no bounds: %v", got)
+	}
+	if got := dropdownRect(at, size, anchor, image.Rect(0, 0, 351, 360), 8, 42); got != image.Rect(20, 8, 180, 296) {
+		t.Errorf("flip above, shortened: %v", got)
+	}
+	if got := dropdownRect(image.Pt(20, 40), size, image.Rect(20, 4, 180, 36), image.Rect(0, 0, 351, 360), 8, 42); got != image.Rect(20, 40, 180, 352) {
+		t.Errorf("no room above, shortened below: %v", got)
+	}
+	if got := dropdownRect(image.Pt(300, 40), image.Pt(160, 90), image.Rectangle{}, image.Rect(0, 0, 351, 360), 8, 42); got != image.Rect(183, 40, 343, 130) {
+		t.Errorf("kept inside the right edge: %v", got)
+	}
+}
+
+// TestDropdownScrolls: 13 rows in a 200 high window stay inside it, and
+// Down past the last row in view scrolls the list to the keyboard row.
+func TestDropdownScrolls(t *testing.T) {
+	var d Dropdown
+	var r input.Router
+	var ops op.Ops
+	btns := make([]widget.Clickable, 13)
+	items := make([]DropdownItem, len(btns))
+	for i := range btns {
+		items[i] = DropdownItem{Btn: &btns[i], Label: "Row"}
+	}
+	bounds := image.Rect(0, 0, 300, 200)
+	frame := func() {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(bounds.Max), Now: time.Unix(1e9+1, 0)}
+		d.Bounds, d.Anchor = bounds, image.Rect(10, 10, 170, 42)
+		d.Layout(gtx, theme.Dark(), image.Pt(10, 46), 160, items, -1, DropdownStyle{Pad: 6})
+		r.Frame(&ops)
+	}
+	d.Open(time.Unix(1e9, 0))
+	frame()
+	frame()
+	if got := d.Rect(); !got.In(bounds) || got.Dy() >= DropdownSize(layout.Context{Metric: unit.Metric{PxPerDp: 1}}, 160, 13, DropdownStyle{Pad: 6}).Y {
+		t.Fatalf("list %v in %v", got, bounds)
+	}
+	for range 12 {
+		r.Queue(key.Event{Name: key.NameDownArrow, State: key.Press})
+		frame()
+	}
+	frame()
+	if d.list.Position.First == 0 {
+		t.Fatalf("keyboard row %d, list still at the top: %+v", d.hi, d.list.Position)
+	}
+}

@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -377,6 +379,64 @@ func TestFleetEscalateDropdown(t *testing.T) {
 		if !strings.Contains(escalateDesc, want) {
 			t.Errorf("description lacks %q", want)
 		}
+	}
+}
+
+// An Add preset menu of 13 presets opened near the foot of a 360 dp
+// high page stays on the page and scrolls instead of running past it.
+func TestDropdownStaysOnPage(t *testing.T) {
+	var cfg strings.Builder
+	for i := range 13 {
+		fmt.Fprintf(&cfg, "[[agents.preset]]\nname = \"Preset %02d\"\nagent = \"claude\"\n\n", i)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(cfg.String()+"[fleet]\nenabled = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{th: theme.Dark()}
+	p.s.Path = path
+	loadFleetPage(t, p, path)
+	page := image.Pt(351, 360)
+	at := image.Pt(20, 300) // the editor's place on the page
+	d := &uiDriver{t: t, p: p, size: page}
+	d.w = func() gl.Widget {
+		return func(gtx gl.Context) gl.Dimensions {
+			p.ddAt.page = page
+			p.ddAt.track(gtx)
+			o := op.Offset(at).Push(gtx.Ops)
+			g := gtx
+			g.Constraints = gl.Constraints{Max: page.Sub(at)}
+			p.laneEditor("fleet.small", nil)(g)
+			o.Pop()
+			p.ddAt.layer(gtx)
+			return gl.Dimensions{Size: page}
+		}
+	}
+	d.frame()
+	// The trigger sits under the "Off" line: press down the editor until
+	// a press lands on it.
+	for y := at.Y; y < page.Y && p.dd == ""; y += 4 {
+		pos := f32.Pt(float32(at.X+20), float32(y))
+		d.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: pos})
+		d.frame()
+		d.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos})
+		d.frame()
+		d.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos})
+		d.frame()
+	}
+	d.frame()
+	if p.dd != "pick:fleet.small.add" {
+		t.Fatalf("the menu did not open")
+	}
+	r := p.ddKit.Rect().Add(p.ddAt.origin)
+	if !r.In(image.Rectangle{Max: page}) {
+		t.Fatalf("panel %v leaves the page %v", r, page)
+	}
+	if r.Dy() >= 13*30 {
+		t.Fatalf("panel %v holds all 13 presets without scrolling", r)
+	}
+	if p.ddAt.origin.Y < at.Y {
+		t.Fatalf("trigger origin %v above the editor at %v", p.ddAt.origin, at)
 	}
 }
 
