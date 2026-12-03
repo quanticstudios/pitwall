@@ -35,6 +35,10 @@ func expectFleetMessage(t *testing.T, m model.FleetMessage, kind model.FleetMess
 	}
 }
 
+func compareFleetRecipientPanes(a, b model.FleetMessage) int {
+	return strings.Compare(a.To.Pane, b.To.Pane)
+}
+
 func TestFleetMessageSendTransitions(t *testing.T) {
 	s := fleetSettings()
 	d, _ := fleetDaemon(t, time.Now(), &s)
@@ -84,6 +88,7 @@ func TestFleetMessagePrompt(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("prompt history = %+v", got)
 	}
+	slices.SortFunc(got, compareFleetRecipientPanes)
 	expectFleetMessage(t, got[0], model.FleetPrompt, model.FleetDelivered, model.FleetOrchestrator, "a")
 	expectFleetMessage(t, got[1], model.FleetPrompt, model.FleetDelivered, model.FleetUnknown, "b")
 	if got[0].From.Pane != "b" || got[0].Excerpt != "review" || gotAfter(t, f.pane(0), 0, len("review\r")) != "review\r" {
@@ -102,10 +107,13 @@ func TestFleetMessageBroadcastRecipients(t *testing.T) {
 	must(t, d.handle(t.Context(), proto.ClosePane{Pane: "b"}))
 	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"done"}`)
 	waitUntil(t, "broadcast delivery", func() bool {
-		return d.RecentFleetMessages("w")[0].State == model.FleetDelivered
+		return slices.ContainsFunc(d.RecentFleetMessages("w"), func(m model.FleetMessage) bool {
+			return m.To.Pane == "a" && m.State == model.FleetDelivered
+		})
 	})
 	got, err := d.FleetMessages(time.Time{}, "w", 0)
 	must(t, err)
+	slices.SortFunc(got, compareFleetRecipientPanes)
 	if len(got) != 2 || got[0].Broadcast == "" || got[0].Broadcast != got[1].Broadcast || got[0].ID == got[1].ID {
 		t.Fatalf("broadcast = %+v", got)
 	}

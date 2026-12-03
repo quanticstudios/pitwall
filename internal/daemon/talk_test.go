@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1122,6 +1123,7 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	}
 	d.saveQueues()
 	queued := d.RecentFleetMessages("w")
+	slices.SortFunc(queued, compareFleetRecipientPanes)
 	if len(queued) != 3 {
 		t.Fatalf("journal before restart = %+v", queued)
 	}
@@ -1142,6 +1144,7 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
 	persisted, err := d2.FleetMessages(today, "w", 0)
 	must(t, err)
+	slices.SortFunc(persisted, compareFleetRecipientPanes)
 	if len(persisted) != 3 || persisted[1].ID != queued[1].ID || persisted[1].State != model.FleetDropped {
 		t.Fatalf("journal after restart = %+v, before = %+v", persisted, queued)
 	}
@@ -1196,7 +1199,9 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	}
 	waitUntil(t, "delivery updates the restored message", func() bool {
 		history := d2.RecentFleetMessages("w")
-		return len(history) == 3 && history[0].ID == queued[0].ID && history[0].State == model.FleetDelivered
+		return len(history) == 3 && slices.ContainsFunc(history, func(m model.FleetMessage) bool {
+			return m.ID == queued[0].ID && m.State == model.FleetDelivered
+		})
 	})
 }
 

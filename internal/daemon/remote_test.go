@@ -261,6 +261,7 @@ func TestGUIAnswer(t *testing.T) {
 		t.Fatalf("deny sent %q", got)
 	}
 	got := d.RecentFleetMessages("w")
+	slices.SortFunc(got, compareFleetRecipientPanes)
 	if len(got) != 2 || got[0].Excerpt != "Allow" || got[1].Excerpt != "Deny" {
 		t.Fatalf("approval history = %+v", got)
 	}
