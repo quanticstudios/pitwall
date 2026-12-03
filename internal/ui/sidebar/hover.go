@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"strings"
 	"time"
 
@@ -124,6 +125,7 @@ func (s *Sidebar) hoverFrame(gtx layout.Context) {
 		}
 	}
 	s.radarInput(gtx)
+	s.crewScroll(gtx)
 	if over == "" && s.cardHover {
 		over = s.hover.shown // on to the card, for its file buttons
 	}
@@ -172,6 +174,16 @@ type card struct {
 	crew         []crew.Item // an orchestrator's child tabs and subagents
 	now          time.Time   // the crew's axis ends here
 	agentOf      func(crew.Item) model.Provider
+	maxH         int       // the tallest the card may be, 0 for any: the crew's lanes scroll past it
+	crewY        int       // how far the crew's lanes are scrolled
+	crewOut      *crewPort // where drawCard put the crew's lanes; nil for not wanted
+}
+
+// crewPort is where a card's crew lanes show, in the card, and how far
+// they scroll.
+type crewPort struct {
+	r   image.Rectangle
+	max int
 }
 
 func (c card) lines() string {
@@ -203,7 +215,7 @@ func (c card) lines() string {
 	if c.ports != "" {
 		out += "o"
 	}
-	if c.state != "" {
+	if c.state != "" || c.driver != "" {
 		out += "s"
 		if c.detail != "" {
 			out += "d"
@@ -533,18 +545,28 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 				o.Pop()
 				return layout.Dimensions{Size: image.Pt(icon, icon)}
 			}
+			if c.state == "" {
+				dot = nil // only the model: a terminal orchestrator with no activity
+			}
 			line(dot, func(gtx layout.Context) layout.Dimensions {
-				items := []item{{w: func(gtx layout.Context) layout.Dimensions {
-					return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Small), col, stateText(c.state))
-				}}}
+				var items []item
+				if c.state != "" {
+					items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
+						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Small), col, stateText(c.state))
+					}})
+				}
 				if c.quiet != "" {
 					items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
 						return label(gtx, th, th.UIFont, th.Sp(theme.Small), muted, c.quiet)
 					}})
 				}
 				if c.driver != "" {
+					d := c.driver
+					if len(items) > 0 {
+						d = "· " + d
+					}
 					items = append(items, item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
-						return label(gtx, th, th.UIFont, th.Sp(theme.Small), muted, "· "+c.driver)
+						return label(gtx, th, th.UIFont, th.Sp(theme.Small), muted, d)
 					}})
 				}
 				return hrowFit(gtx, gtx.Sp(th.Sp(theme.Body)*1.5), gtx.Dp(6), items...)
@@ -594,10 +616,21 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 			d := label(g, th, th.UIFont, th.Sp(theme.Caption), muted, crewTitle(c.crew))
 			o.Pop()
 			y += d.Size.Y + gap/2
-			o = op.Offset(image.Pt(padX, y)).Push(gtx.Ops)
-			d = drawMiniCrew(g, th, bg, c.crew, c.agentOf, c.now)
+			// The crew is the card's last line: past maxH its lanes scroll.
+			full, view := len(c.crew)*gtx.Dp(miniLaneH), len(c.crew)*gtx.Dp(miniLaneH)
+			if c.maxH > 0 {
+				view = min(full, max(c.maxH-y-padY, gtx.Dp(miniLaneH)))
+			}
+			scroll := min(max(c.crewY, 0), full-view)
+			if c.crewOut != nil {
+				*c.crewOut = crewPort{r: image.Rect(padX, y, w-padX, y+view), max: full - view}
+			}
+			cl := clip.Rect(image.Rect(0, y, w, y+view)).Push(gtx.Ops)
+			o = op.Offset(image.Pt(padX, y-scroll)).Push(gtx.Ops)
+			drawMiniCrew(g, th, bg, c.crew, c.agentOf, c.now)
 			o.Pop()
-			y += d.Size.Y + gap
+			cl.Pop()
+			y += view + gap
 		case 'p':
 			line(iconOf(projectIcon("layers"), muted), func(gtx layout.Context) layout.Dimensions {
 				return hrowFit(gtx, gtx.Sp(th.Sp(theme.Body)*1.5), 0, item{w: func(gtx layout.Context) layout.Dimensions {
@@ -667,6 +700,11 @@ func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 	}
 	c.fileBtn = s.fileButton
 	s.cardCrew(v, *ws, &c)
+	if s.crewFor != id {
+		s.crewFor, s.crewY = id, 0
+	}
+	var port crewPort
+	c.maxH, c.crewY, c.crewOut = s.bounds().Dy()-2*gtx.Dp(8), s.crewY, &port
 	if failures, review := SendBlocked(v.st, *ws, s.GH); c.pr != nil {
 		if failures == "" {
 			c.sendFails = &s.cardFails
@@ -676,13 +714,19 @@ func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 		}
 	}
 	size := drawCard(gtx, v.th, c, alpha)
-	if len(c.radar) > 0 || c.sendFails != nil || c.sendNotes != nil {
-		// The pointer on the card keeps it open for its buttons; the area
-		// passes presses on to them.
+	s.crewMax = port.max
+	if len(c.radar) > 0 || c.sendFails != nil || c.sendNotes != nil || len(c.crew) > 0 {
+		// The pointer on the card keeps it open for its buttons and its
+		// crew's scroll; the area passes presses on to them.
 		pass := pointer.PassOp{}.Push(gtx.Ops)
 		a := clip.Rect{Max: size}.Push(gtx.Ops)
 		event.Op(gtx.Ops, &s.cardTag)
 		a.Pop()
+		if port.max > 0 {
+			a = clip.Rect(port.r).Push(gtx.Ops)
+			event.Op(gtx.Ops, &s.crewTag)
+			a.Pop()
+		}
 		pass.Pop()
 	}
 	call := m.Stop()
@@ -691,10 +735,28 @@ func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 	op.Defer(gtx.Ops, call)
 }
 
+// crewScroll scrolls the open card's crew lanes by the wheel, within
+// the lanes the last frame could not fit.
+func (s *Sidebar) crewScroll(gtx layout.Context) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &s.crewTag, Kinds: pointer.Scroll,
+			ScrollY: pointer.ScrollRange{Min: -s.crewY, Max: s.crewMax - s.crewY}})
+		if !ok {
+			return
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			s.crewY = min(max(s.crewY+int(math.Round(float64(e.Scroll.Y))), 0), s.crewMax)
+		}
+	}
+}
+
 // cardCrew fills an orchestrator's crew and its chat's model into c:
 // the tabs ws started, and the subagents of the feed CrewFeed gives. A
 // tab that started none gets neither.
 func (s *Sidebar) cardCrew(v *view, ws model.Workspace, c *card) {
+	if len(v.st.WorkRail(ws.ID, nil)) == 0 {
+		return // not an orchestrator: read no feed for it
+	}
 	var feed *flow.Feed
 	if s.CrewFeed != nil {
 		feed = s.CrewFeed(ws.ID)
@@ -709,12 +771,17 @@ func (s *Sidebar) cardCrew(v *view, ws model.Workspace, c *card) {
 		}
 		return v.agent[it.Worker.ID]
 	}
+	id, effort := "", ""
 	for _, ch := range v.st.Chats {
 		if ws.Chat != "" && ch.ID == ws.Chat && ch.Model != "" {
-			c.driver = ch.Model
-			if s.DriverLabel != nil {
-				c.driver = s.DriverLabel(ch.Model, ch.Effort)
-			}
+			id, effort = ch.Model, ch.Effort
 		}
+	}
+	if id == "" && feed != nil {
+		id = feed.Usage.Model // a terminal orchestrator: its transcript's latest
+	}
+	c.driver = id
+	if id != "" && s.DriverLabel != nil {
+		c.driver = s.DriverLabel(id, effort)
 	}
 }

@@ -147,6 +147,9 @@ func crewTitle(items []crew.Item) string {
 	return out
 }
 
+// miniLaneH is a mini lane's height.
+const miniLaneH unit.Dp = 20
+
 // miniLaneLabel is a mini lane's name column, its mark included.
 const miniLaneLabel unit.Dp = 124
 
@@ -154,7 +157,7 @@ const miniLaneLabel unit.Dp = 124
 // axis ending now: the agent's mark (agentOf, "" for a subagent's dot),
 // its name and a track as Crew draws it. It returns the size.
 func drawMiniCrew(gtx layout.Context, th *theme.Theme, bg color.NRGBA, items []crew.Item, agentOf func(crew.Item) model.Provider, now time.Time) layout.Dimensions {
-	w, h := gtx.Constraints.Max.X, gtx.Dp(20)
+	w, h := gtx.Constraints.Max.X, gtx.Dp(miniLaneH)
 	span, _ := crew.AxisSpan(crew.AxisEarliest(items, now), now)
 	axisStart := now.Add(-span)
 	lw, mark := min(gtx.Dp(miniLaneLabel), w/2), gtx.Dp(12)

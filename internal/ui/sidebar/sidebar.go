@@ -282,6 +282,9 @@ type Sidebar struct {
 	// its file buttons, by other tab and path, for tab fileFor. Its PR's
 	// Send failures and Send review comments buttons.
 	cardTag                        int
+	crewTag                        int    // the card's crew lanes, for the wheel
+	crewFor                        string // the tab whose card crewY scrolls
+	crewY, crewMax                 int
 	cardHover                      bool
 	cardURL                        string
 	fileBtn                        map[string]*widget.Clickable
