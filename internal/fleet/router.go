@@ -1,0 +1,205 @@
+package fleet
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/model"
+)
+
+// RouteState holds the observations for one worker launch or preview.
+type RouteState struct {
+	Now       time.Time
+	Profile   string // the launch account, empty for the default account
+	Limits    []flow.Limit
+	Running   map[model.Provider]int
+	Cooldowns map[model.Provider]time.Time // rate-limit cooldown end times
+	Override  *Override
+}
+
+// Override is an explicit preset choice and its reason.
+type Override struct {
+	Preset string
+	Reason string
+}
+
+// Decision is the preset and why Select chose it.
+type Decision struct {
+	Preset       config.AgentPreset
+	Routing      string
+	Reason       string
+	Rejected     []Rejection
+	UsageUnknown bool      // any missing or stale usage for Preset
+	NextReset    time.Time // earliest known time all blocking usage windows reset for a candidate
+}
+
+// Rejection explains why auto routing skipped a candidate.
+type Rejection struct {
+	Preset       string
+	Reason       string
+	UsageUnknown bool
+}
+
+// Select returns the first eligible preset in the lane's order. Static
+// routing and explicit overrides bypass limits, caps and cooldowns.
+func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Decision, error) {
+	policy := cmp.Or(s.Fleet.Routing, config.RoutingStatic)
+	threshold := cmp.Or(s.Fleet.LimitFallbackAt, config.DefaultLimitFallbackAt)
+	name := lane.Preset
+	if state.Override != nil {
+		name = state.Override.Preset
+	}
+	preset, ok := s.FindPreset(name)
+	if !ok {
+		return Decision{}, fmt.Errorf("no [[agents.preset]] named %q", name)
+	}
+	d := Decision{Preset: preset, Routing: policy}
+	if state.Override != nil || policy == config.RoutingStatic {
+		_, _, d.UsageUnknown = checkUsage(state, preset, agent.Identify("", preset.Agent), threshold)
+		d.Reason = fmt.Sprintf("%s: preset for the %s lane", name, lane.Name)
+		if state.Override != nil {
+			d.Reason = name + ": " + cmp.Or(strings.TrimSpace(state.Override.Reason), "manual override")
+		}
+		return d, nil
+	}
+
+	var nextReset time.Time
+	for _, name := range slices.Concat([]string{lane.Preset}, lane.Fallbacks) {
+		p, ok := s.FindPreset(name)
+		if !ok {
+			d.Rejected = append(d.Rejected, Rejection{name, fmt.Sprintf("skipped %s: preset is missing", name), true})
+			continue
+		}
+		provider := agent.Identify("", p.Agent)
+		reason, reset, unknown := checkUsage(state, p, provider, threshold)
+		if name == lane.Preset {
+			d.UsageUnknown = unknown
+		}
+		if !reset.IsZero() && (nextReset.IsZero() || reset.Before(nextReset)) {
+			nextReset = reset
+		}
+		if reason == "" {
+			switch cap, running, until := s.Fleet.Concurrency[provider], state.Running[provider], state.Cooldowns[provider]; {
+			case cap > 0 && running >= cap:
+				reason = fmt.Sprintf("%s reached its worker cap (%d running, cap %d)", agent.Command(provider), running, cap)
+			case state.Now.Before(until):
+				reason = fmt.Sprintf("%s is cooling down until %s", agent.Command(provider), until.UTC().Format(time.RFC3339))
+			default:
+				d.Preset, d.UsageUnknown = p, unknown
+				d.Reason = fmt.Sprintf("%s: first eligible preset in the %s lane", name, lane.Name)
+				return d, nil
+			}
+		}
+		d.Rejected = append(d.Rejected, Rejection{name, fmt.Sprintf("skipped %s: %s", name, reason), unknown})
+	}
+	d.Reason = "all candidates over their limit"
+	d.NextReset = nextReset
+	return d, nil
+}
+
+func checkUsage(state RouteState, preset config.AgentPreset, provider model.Provider, threshold float64) (reason string, reset time.Time, unknown bool) {
+	modelName, _, _ := config.SplitArgs(preset.Agent, preset.Args)
+	modelName = normalizeModelName(modelName)
+	var known, resetUnknown bool
+	var highest float64
+	for _, limit := range state.Limits {
+		if limit.Provider != provider || limit.Profile != state.Profile || !limitApplies(limit, modelName) {
+			continue
+		}
+		for _, w := range limit.Windows {
+			// After a reported reset there is no observation of the new window.
+			if limit.Seen.IsZero() ||
+				(w.Minutes > 0 && state.Now.Sub(limit.Seen) > time.Duration(w.Minutes)*time.Minute) ||
+				(w.Resets.IsZero() && w.Minutes <= 0) ||
+				(!w.Resets.IsZero() && !state.Now.Before(w.Resets)) ||
+				!(w.Used >= 0 && w.Used <= 100) {
+				unknown = true
+				continue
+			}
+			known = true
+			if w.Used < threshold {
+				continue
+			}
+			if w.Resets.IsZero() {
+				resetUnknown = true
+			} else if w.Resets.After(reset) {
+				reset = w.Resets
+			}
+			if w.Used > highest {
+				highest = w.Used
+				window := fmt.Sprintf("%dm window", w.Minutes)
+				switch w.Minutes {
+				case 0:
+					window = "usage"
+				case 300:
+					window = "5h"
+				case 10080:
+					window = "weekly"
+				}
+				label := cmp.Or(agent.Command(provider), "agent")
+				label = strings.ToUpper(label[:1]) + label[1:]
+				if limit.Name != "" {
+					label += " " + limit.Name
+				}
+				reason = fmt.Sprintf("%s %s at %g%% (limit %g%%)", label, window, w.Used, threshold)
+			}
+		}
+	}
+	if resetUnknown {
+		reset = time.Time{}
+	}
+	return reason, reset, unknown || !known
+}
+
+func normalizeModelName(name string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return unicode.IsSpace(r) || r == '-' || r == '_'
+	}), " ")
+}
+
+func limitApplies(limit flow.Limit, modelName string) bool {
+	if limit.Name == "" {
+		return true
+	}
+	if modelName == "" {
+		return false
+	}
+	if limit.Provider != model.ProviderAntigravity {
+		return modelName == normalizeModelName(limit.Name)
+	}
+	// shortcut: Match agy groups by vendor until #650 supplies the model lists.
+	vendor, _, _ := strings.Cut(modelName, " ")
+	switch vendor {
+	case "gemini", "claude", "gpt":
+		return slices.Contains(strings.Fields(normalizeModelName(limit.Name)), vendor)
+	default:
+		return false
+	}
+}
+
+// NextPreset advances past current in the lane. Once that list is spent,
+// it returns the big lane's primary preset, or "" if there is no next preset.
+func NextPreset(lane, big config.LaneSettings, current string) string {
+	if lane.Preset != "" {
+		names := slices.Concat([]string{lane.Preset}, lane.Fallbacks)
+		if i := slices.Index(names, current); i >= 0 {
+			if i+1 < len(names) {
+				return names[i+1]
+			}
+			if lane.Name == "big" {
+				return ""
+			}
+		}
+	}
+	if big.Preset == current {
+		return ""
+	}
+	return big.Preset
+}

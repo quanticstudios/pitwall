@@ -2594,17 +2594,39 @@ keeps an eye on them while they run. Turn it on in **Settings, Fleet**, or
 under `[fleet]` in `config.toml`. It is off by default.
 
 ```toml
+[[agents.preset]]
+name = "Quick"
+agent = "codex"
+
+[[agents.preset]]
+name = "Standard"
+agent = "agy"
+
+[[agents.preset]]
+name = "Deep"
+agent = "claude"
+args = ["--model", "opus", "--effort", "high"]
+
 [fleet]
 enabled = true
 contract = "~/fleet/contract.md"   # goes before every --lane brief
 escalate = "parent"                # or "respawn", "off"
+routing = "static"                 # or "auto"
+limit_fallback_at = 85             # percent used in any current limit window
+
+[fleet.concurrency]                # running fleet workers per agent, 0 for no cap
+claude = 3
+codex = 4
+agy = 2
 
 [fleet.small]                      # one clear pull request, mechanical work included
 preset = "Quick"
+fallbacks = ["Standard", "Deep"]
 timebox = 30
 
 [fleet.normal]                     # normal work
 preset = "Standard"
+fallbacks = ["Deep"]
 timebox = 60
 
 [fleet.big]                        # whole features, investigations, risky changes
@@ -2612,9 +2634,14 @@ preset = "Deep"
 timebox = 120
 ```
 
-Each lane names one of your [presets](#agent-presets), and the preset
-picks the model: a fast, cheap one for small tasks, your strongest for big
-ones. Lanes ship empty; a lane without a preset is off. **Settings, Fleet**
+Each lane names a primary [preset](#agent-presets). Lanes ship empty, and a
+lane without a primary preset is off. Use `fallbacks` to list other presets
+in order. Static routing uses the primary preset. Auto routing tries the
+primary preset first, then the fallbacks. It skips agents at the usage
+threshold, at their worker cap, or on cooldown. A missing or stale usage
+report leaves usage unknown and lets the agent remain eligible.
+
+**Settings, Fleet**
 shows what each lane runs, such as "Codex, gpt-x, high", and its **New
 preset** button opens the preset editor. `pitwall worktree lanes` lists
 them, and

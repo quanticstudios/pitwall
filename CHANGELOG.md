@@ -33,6 +33,9 @@ takes `--dry-run`.
 - Settings preserves the model and effort when saving agent presets that use `.exe` commands.
 - Fleet shows a branch as pushed when the observed origin branch contains the local commit, even if origin has newer commits.
 - A tab whose pull request targets another branch, such as a stacked fleet worker, counts its diff against that branch instead of the default one, so the sidebar shows only its own changes. Before it has a pull request, a worker counts against its fleet task's branch, and a worktree made with `pitwall worktree new --from` against the branch it came from.
+- Fleet config accepts ordered `fallbacks` per lane and adds `routing`, `limit_fallback_at` and `[fleet.concurrency]`. Routing defaults to `static`.
+- Fleet auto routing reports when all blocking usage windows for a preset will have reset.
+- Fleet auto routing applies named usage limits only to the models they cover.
 
 ## v0.3.26
 
