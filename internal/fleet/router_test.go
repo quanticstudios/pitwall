@@ -166,6 +166,53 @@ func TestSelectUsageFreshness(t *testing.T) {
 	}
 }
 
+func TestSelectNamedLimits(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	limit := func(provider model.Provider, name string, used float64) flow.Limit {
+		return flow.Limit{Provider: provider, Name: name, Seen: now,
+			Windows: []flow.Window{{Minutes: 300, Used: used, Resets: now.Add(time.Hour)}}}
+	}
+	codexLimits := []flow.Limit{
+		limit(model.ProviderCodex, "GPT-5.3-Codex-Spark", 100),
+		limit(model.ProviderCodex, "", 10),
+	}
+	agyLimits := []flow.Limit{
+		limit(model.ProviderAntigravity, "Gemini Models", 90),
+		limit(model.ProviderAntigravity, "Claude and GPT models", 10),
+	}
+	for _, tc := range []struct {
+		name, agent, model string
+		limits             []flow.Limit
+		reject, unknown    bool
+	}{
+		{name: "Codex Sol uses the main limit", agent: "codex", model: "gpt-5.6-sol", limits: codexLimits},
+		{name: "Codex Spark uses the named limit", agent: "codex", model: "gpt-5.3_codex spark", limits: codexLimits, reject: true},
+		{name: "agy Neon uses the Gemini group", agent: "agy", model: "gemini-4-neon", limits: agyLimits, reject: true},
+		{name: "agy Claude uses the Claude and GPT group", agent: "agy", model: "Claude Opus 5.5", limits: agyLimits},
+		{name: "agy GPT uses the Claude and GPT group", agent: "agy", model: "gpt-5.6-sol", limits: agyLimits},
+		{name: "agy preset without a known group", agent: "agy", model: "custom", limits: agyLimits, unknown: true},
+		{name: "agy preset without a model", agent: "agy", limits: agyLimits, unknown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preset := config.AgentPreset{Name: "Primary", Agent: tc.agent, Args: config.PresetArgs(tc.agent, tc.model, "", nil)}
+			fallback := config.AgentPreset{Name: "Fallback", Agent: "claude"}
+			settings := config.Settings{Fleet: config.FleetSettings{Routing: config.RoutingAuto}, Presets: []config.AgentPreset{preset, fallback}}
+			lane := config.LaneSettings{Name: "small", Preset: preset.Name, Fallbacks: []string{fallback.Name}}
+			d, err := Select(settings, lane, RouteState{Now: now, Limits: tc.limits})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.reject {
+				if d.Preset.Name != fallback.Name || len(d.Rejected) != 1 || d.Rejected[0].UsageUnknown {
+					t.Fatalf("expected a rejection with known usage, got %+v", d)
+				}
+			} else if d.Preset.Name != preset.Name || d.UsageUnknown != tc.unknown || len(d.Rejected) != 0 {
+				t.Fatalf("expected the primary preset with usage unknown %t, got %+v", tc.unknown, d)
+			}
+		})
+	}
+}
+
 func TestSelectMissingOverride(t *testing.T) {
 	s := config.Settings{Presets: []config.AgentPreset{{Name: "Opus", Agent: "claude"}}}
 	d, err := Select(s, config.LaneSettings{Preset: "Opus"}, RouteState{Override: &Override{Preset: "removed"}})

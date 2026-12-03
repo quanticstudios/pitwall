@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
@@ -61,7 +62,7 @@ func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Deci
 	}
 	d := Decision{Preset: preset, Routing: policy}
 	if state.Override != nil || policy == config.RoutingStatic {
-		_, _, d.UsageUnknown = checkUsage(state, agent.Identify("", preset.Agent), threshold)
+		_, _, d.UsageUnknown = checkUsage(state, preset, agent.Identify("", preset.Agent), threshold)
 		d.Reason = fmt.Sprintf("%s: preset for the %s lane", name, lane.Name)
 		if state.Override != nil {
 			d.Reason = name + ": " + cmp.Or(strings.TrimSpace(state.Override.Reason), "manual override")
@@ -77,7 +78,7 @@ func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Deci
 			continue
 		}
 		provider := agent.Identify("", p.Agent)
-		reason, reset, unknown := checkUsage(state, provider, threshold)
+		reason, reset, unknown := checkUsage(state, p, provider, threshold)
 		if name == lane.Preset {
 			d.UsageUnknown = unknown
 		}
@@ -103,11 +104,13 @@ func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Deci
 	return d, nil
 }
 
-func checkUsage(state RouteState, provider model.Provider, threshold float64) (reason string, reset time.Time, unknown bool) {
+func checkUsage(state RouteState, preset config.AgentPreset, provider model.Provider, threshold float64) (reason string, reset time.Time, unknown bool) {
+	modelName, _, _ := config.SplitArgs(preset.Agent, preset.Args)
+	modelName = normalizeModelName(modelName)
 	var known, resetUnknown bool
 	var highest float64
 	for _, limit := range state.Limits {
-		if limit.Provider != provider || limit.Profile != state.Profile {
+		if limit.Provider != provider || limit.Profile != state.Profile || !limitApplies(limit, modelName) {
 			continue
 		}
 		for _, w := range limit.Windows {
@@ -153,6 +156,32 @@ func checkUsage(state RouteState, provider model.Provider, threshold float64) (r
 		reset = time.Time{}
 	}
 	return reason, reset, unknown || !known
+}
+
+func normalizeModelName(name string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return unicode.IsSpace(r) || r == '-' || r == '_'
+	}), " ")
+}
+
+func limitApplies(limit flow.Limit, modelName string) bool {
+	if limit.Name == "" {
+		return true
+	}
+	if modelName == "" {
+		return false
+	}
+	if limit.Provider != model.ProviderAntigravity {
+		return modelName == normalizeModelName(limit.Name)
+	}
+	// shortcut: Match agy groups by vendor until #650 supplies the model lists.
+	vendor, _, _ := strings.Cut(modelName, " ")
+	switch vendor {
+	case "gemini", "claude", "gpt":
+		return slices.Contains(strings.Fields(normalizeModelName(limit.Name)), vendor)
+	default:
+		return false
+	}
 }
 
 // NextPreset advances past current in the lane. Once that list is spent,
