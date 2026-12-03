@@ -38,9 +38,12 @@ func TestFleetRoutingClientPaths(t *testing.T) {
 	for _, mode := range []string{config.RoutingStatic, config.RoutingAuto} {
 		t.Run(mode, func(t *testing.T) {
 			s := fleetRoutingSettings(mode)
+			s.Presets[0].Name, s.Presets[0].Args[1] = "Spark", "gpt-5.3-codex-spark"
+			s.Fleet.Lanes[0].Preset = "Spark"
 			repo := gitRepo(t)
 			now := time.Now()
-			limits := []flow.Limit{{Provider: model.ProviderCodex, Seen: now, Windows: []flow.Window{{Minutes: 300, Used: 85, Resets: now.Add(time.Hour)}}}}
+			limits := []flow.Limit{{Provider: model.ProviderCodex, ID: "codex_spark", Name: "GPT-Spark",
+				Seen: now, Windows: []flow.Window{{Minutes: 300, Used: 85, Resets: now.Add(time.Hour)}}}}
 			d, _, sock := controlDaemon(t, func(o *Options) {
 				o.Fleet = func() config.Settings { return s }
 				o.Limits = func() []flow.Limit { return limits }
@@ -76,11 +79,11 @@ func TestFleetRoutingClientPaths(t *testing.T) {
 				}
 				l := w.Lane
 				if mode == config.RoutingStatic {
-					if l.Driver != "Sol" || l.Model != "sol" || l.Effort != "high" || len(l.Route.Rejected) != 0 {
+					if l.Driver != "Spark" || l.Model != "gpt-5.3-codex-spark" || l.Effort != "high" || len(l.Route.Rejected) != 0 {
 						t.Fatalf("%s: %+v", name, l)
 					}
 				} else if l.Driver != "Opus" || l.Model != "opus" || l.Effort != "max" || len(l.Route.Rejected) != 1 ||
-					!strings.Contains(l.Route.Rejected[0].Reason, "at 85%") {
+					!strings.Contains(l.Route.Rejected[0].Reason, "GPT-Spark 5h at 85%") {
 					t.Fatalf("%s: %+v, route %+v", name, l, l.Route)
 				}
 			}

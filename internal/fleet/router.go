@@ -165,23 +165,45 @@ func normalizeModelName(name string) string {
 }
 
 func limitApplies(limit flow.Limit, modelName string) bool {
-	if limit.Name == "" {
+	if limit.Name == "" && limit.ID == "" {
 		return true
 	}
 	if modelName == "" {
 		return false
 	}
+	name := normalizeModelName(limit.Name)
+	if limit.Provider == model.ProviderCodex {
+		full, family := codexModelKeys(modelName)
+		for _, alias := range []string{normalizeModelName(limit.ID), name} {
+			if key, _ := codexModelKeys(alias); key != "" && (key == full || key == family) {
+				return true
+			}
+		}
+		return false
+	}
 	if limit.Provider != model.ProviderAntigravity {
-		return modelName == normalizeModelName(limit.Name)
+		return modelName == name
 	}
 	// shortcut: Match agy groups by vendor until #650 supplies the model lists.
 	vendor, _, _ := strings.Cut(modelName, " ")
 	switch vendor {
 	case "gemini", "claude", "gpt":
-		return slices.Contains(strings.Fields(normalizeModelName(limit.Name)), vendor)
+		return slices.Contains(strings.Fields(name), vendor)
 	default:
 		return false
 	}
+}
+
+// codexModelKeys lets a family bucket such as codex_spark cover versioned
+// models while keeping a limit that names a specific version scoped to it.
+func codexModelKeys(name string) (full, family string) {
+	name = strings.TrimPrefix(strings.TrimPrefix(name, "gpt "), "codex ")
+	version, rest, _ := strings.Cut(name, " ")
+	if rest != "" && strings.Trim(version, "0123456789.") == "" {
+		family = strings.TrimPrefix(rest, "codex ")
+		return version + " " + family, family
+	}
+	return name, name
 }
 
 // NextPreset advances past current in the lane. Once that list is spent,
