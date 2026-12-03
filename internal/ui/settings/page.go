@@ -88,6 +88,9 @@ type Page struct {
 	// Limits are the agents' plan limits for Usage, nil before the window
 	// first read them.
 	Limits []flow.Limit
+	// RefreshLimits is called once when Settings > Usage opens, to trigger an
+	// out-of-band limit refresh (such as `agy usage --json`).
+	RefreshLimits func()
 	// Skillshare shows skillshare's key: the window sets it while the CLI
 	// is on the focused tab's machine.
 	Skillshare bool
@@ -584,6 +587,13 @@ func (p *Page) content(gtx gl.Context, q string) gl.Dimensions {
 				items = append(items, func(gtx gl.Context) gl.Dimensions { return p.card(gtx, r, first, last) })
 			}
 		}
+	}
+	if p.cat != catUsage {
+		p.us.mu.Lock()
+		p.us.limitsGen = 0
+		p.us.mu.Unlock()
+	} else if q == "" {
+		p.refreshLimits()
 	}
 	if q == "" && p.cat == catKeys {
 		space(24)

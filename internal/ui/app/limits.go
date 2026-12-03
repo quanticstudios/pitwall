@@ -1,8 +1,10 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,17 +22,37 @@ const (
 	limitNoticeAt = 90
 )
 
-// limitWatch keeps the plan limits that Codex's rollouts and pitwall
-// statusline report, for Settings, Usage, the sidebar's meter and the
-// notice a window at limitNoticeAt shows once.
+// limitWatch keeps the plan limits that Codex's rollouts, pitwall
+// statusline and `agy usage --json` report, for Settings, Usage, the
+// sidebar's meter and the notice a window at limitNoticeAt shows once.
 type limitWatch struct {
 	scan flow.ProfileScanner // Codex's latest days, per account
+	agy  flow.AntigravityLimits
 
 	mu     sync.Mutex
+	poke   chan struct{}
 	limits []flow.Limit
 	fired  map[string]bool // the windows a notice was shown for, by limitKey
 	notice string          // "" for none
 	key    string          // the window notice is for
+}
+
+func (lw *limitWatch) pokeChan() chan struct{} {
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	if lw.poke == nil {
+		lw.poke = make(chan struct{}, 1)
+	}
+	return lw.poke
+}
+
+// refresh asks watch to refresh limits now, forcing an `agy usage --json`
+// read when Settings > Usage opens. Never blocks.
+func (lw *limitWatch) refresh() {
+	select {
+	case lw.pokeChan() <- struct{}{}:
+	default:
+	}
 }
 
 // watch reads the limits now and every limitsEvery until stop closes.
@@ -38,15 +60,41 @@ func (lw *limitWatch) watch(stop <-chan struct{}, invalidate func()) {
 	home, _ := os.UserHomeDir()
 	t := time.NewTicker(limitsEvery)
 	defer t.Stop()
+	poke := lw.pokeChan()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-stop
+		cancel()
+	}()
+	force := false
 	for {
 		now := time.Now()
 		cfg, _ := config.Load()
-		lw.set(lw.scan.Read(home, config.StateDir(), cfg.Profiles, now, limitsDays), now)
+		local := lw.scan.Read(home, config.StateDir(), cfg.Profiles, now, limitsDays)
+		due := lw.agy.Due(now, force)
+		if due {
+			// Publish local limits right away so Claude and Codex do not wait
+			// on `agy usage --json`.
+			lw.set(append(slices.Clone(local), lw.agy.Cached()...), now)
+			invalidate()
+		}
+		agy := lw.agy.Read(ctx, force)
+		lw.set(append(local, agy...), time.Now())
 		invalidate()
+		if due {
+			select {
+			case <-poke:
+			default:
+			}
+		}
+		force = false
 		select {
 		case <-stop:
 			return
 		case <-t.C:
+		case <-poke:
+			force = true
 		}
 	}
 }

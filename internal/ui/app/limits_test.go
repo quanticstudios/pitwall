@@ -47,3 +47,19 @@ func TestLimitNotice(t *testing.T) {
 		t.Fatal("the next cycle did not notify")
 	}
 }
+
+func TestLimitWatchRefreshCoalesces(t *testing.T) {
+	var lw limitWatch
+	lw.refresh()
+	lw.refresh() // must not block when already queued
+	select {
+	case <-lw.pokeChan():
+	default:
+		t.Fatal("refresh did not signal poke channel")
+	}
+	select {
+	case <-lw.pokeChan():
+		t.Fatal("poke channel should coalesce multiple refreshes")
+	default:
+	}
+}

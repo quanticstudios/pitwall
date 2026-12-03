@@ -24,7 +24,11 @@ func (p *Page) limits() section {
 	seen := map[model.Provider]bool{}
 	for _, l := range p.Limits {
 		seen[l.Provider] = true
-		rows = append(rows, row{label: limitTitle(l), desc: "As of " + ago(now.Sub(l.Seen)), wide: true,
+		desc := "As of " + ago(now.Sub(l.Seen))
+		if l.Description != "" {
+			desc = l.Description + " · " + desc
+		}
+		rows = append(rows, row{label: limitTitle(l), desc: desc, wide: true,
 			extra: "limits plan rate 5-hour weekly reset quota",
 			control: func(gtx gl.Context) gl.Dimensions {
 				var kids []gl.FlexChild
@@ -54,7 +58,7 @@ func (p *Page) limits() section {
 			}})
 	}
 	if !seen[model.ProviderAntigravity] {
-		rows = append(rows, row{label: "Antigravity", desc: "Antigravity reports no plan quota on disk.",
+		rows = append(rows, row{label: "Antigravity", desc: "Quota comes from agy usage --json. Unavailable when agy is not on PATH or the command fails.",
 			extra: "limits plan rate quota antigravity agy", control: func(gtx gl.Context) gl.Dimensions {
 				return p.text(gtx, th.UIFont, p.th.Sp(theme.Body), th.Muted, "Quota unknown")
 			}})

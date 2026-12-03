@@ -88,16 +88,21 @@ func (d *Daemon) serveWeb(s config.WebSettings) (stop func()) {
 func usageReader() func(since time.Time) web.Usage {
 	var mu sync.Mutex
 	var limits flow.ProfileScanner
+	var agy flow.AntigravityLimits
 	var calls flow.Scanner
 	return func(since time.Time) web.Usage {
 		mu.Lock()
-		defer mu.Unlock()
 		home, _ := os.UserHomeDir()
 		cfg, _ := config.Load()
+		lims := limits.Read(home, config.StateDir(), cfg.Profiles, time.Now(), 8)
+		recs := calls.Scan(flow.Sources(home), since)
+		showCost := cfg.ShowCost
+		mu.Unlock()
+		lims = append(lims, agy.Read(context.Background(), false)...)
 		return web.Usage{
-			Limits:   limits.Read(home, config.StateDir(), cfg.Profiles, time.Now(), 8),
-			Records:  calls.Scan(flow.Sources(home), since),
-			ShowCost: cfg.ShowCost,
+			Limits:   lims,
+			Records:  recs,
+			ShowCost: showCost,
 		}
 	}
 }

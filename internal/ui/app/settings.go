@@ -60,6 +60,7 @@ func (u *ui) layoutSettings(gtx gl.Context, st *model.State) {
 		return
 	}
 	u.settings.Limits = u.limits.get()
+	u.settings.RefreshLimits = u.limits.refresh
 	u.settings.Skillshare = ssShown
 	u.settings.Repo = ""
 	if w := findWorkspace(st, u.settingsWS); w != nil {

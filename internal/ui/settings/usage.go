@@ -29,10 +29,11 @@ type usagePage struct {
 	byDay bool // Breakdown lists days rather than models
 	gen   int  // Show counts opens: each one scans again
 
-	mu       sync.Mutex
-	scanning bool
-	report   *flow.Report // nil before the first scan lands
-	of       [2]int       // the gen and days report was scanned for
+	mu        sync.Mutex
+	scanning  bool
+	limitsGen int          // the gen RefreshLimits was last triggered for
+	report    *flow.Report // nil before the first scan lands
+	of        [2]int       // the gen and days report was scanned for
 }
 
 var (
@@ -61,6 +62,22 @@ func (u *usagePage) shown() *flow.Report {
 		return nil
 	}
 	return u.report
+}
+
+// refreshLimits fires RefreshLimits once per open or visit to Settings > Usage,
+// outside u.mu.
+func (p *Page) refreshLimits() {
+	u := &p.us
+	u.mu.Lock()
+	var refresh func()
+	if u.limitsGen != u.gen {
+		u.limitsGen = u.gen
+		refresh = p.RefreshLimits
+	}
+	u.mu.Unlock()
+	if refresh != nil {
+		refresh()
+	}
 }
 
 // scan starts a scan in the background when the page was reopened or the

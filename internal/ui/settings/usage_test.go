@@ -234,7 +234,8 @@ func TestUsagePageUnpricedProvider(t *testing.T) {
 	p.us.byDay = false
 	draw(1000)
 
-	// Limits section includes an Antigravity row explaining quota is unknown.
+	// Limits section includes an Antigravity row explaining quota is unknown
+	// when no Antigravity limits are present.
 	lim := p.limits()
 	var foundAgy bool
 	for _, row := range lim.rows {
@@ -247,5 +248,45 @@ func TestUsagePageUnpricedProvider(t *testing.T) {
 	}
 	if !foundAgy {
 		t.Errorf("Limits section missing Antigravity row: %+v", lim.rows)
+	}
+
+	// When agy usage --json returns quota groups, Limits displays each group in
+	// place of the fallback row and triggers RefreshLimits once per Usage open.
+	data, err := os.ReadFile(filepath.Join("..", "..", "flow", "testdata", "antigravity", "usage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agyLims, ok := flow.AntigravityUsage(data, now)
+	if !ok || len(agyLims) != 2 {
+		t.Fatalf("AntigravityUsage = %+v, %v", agyLims, ok)
+	}
+	p.Limits = agyLims
+	lim = p.limits()
+	var titles []string
+	for _, row := range lim.rows {
+		titles = append(titles, row.label)
+		if row.label == "Antigravity" {
+			t.Errorf("unexpected fallback Antigravity row when groups exist: %+v", row)
+		}
+	}
+	if len(titles) < 2 || titles[0] != "Antigravity Gemini Models" || titles[1] != "Antigravity Claude and GPT models" {
+		t.Errorf("limits titles = %v, want Antigravity group titles first", titles)
+	}
+	refreshes := 0
+	p.RefreshLimits = func() { refreshes++ }
+	p.Show(filepath.Join(t.TempDir(), "config.toml"))
+	p.cat = catUsage
+	draw(1000)
+	draw(1000)
+	if refreshes != 1 {
+		t.Errorf("RefreshLimits calls after opening Usage = %d, want 1", refreshes)
+	}
+	// Switching away and back to Usage triggers RefreshLimits once more.
+	p.cat = catAppearance
+	draw(1000)
+	p.cat = catUsage
+	draw(1000)
+	if refreshes != 2 {
+		t.Errorf("RefreshLimits calls after returning to Usage = %d, want 2", refreshes)
 	}
 }
