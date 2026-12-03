@@ -106,7 +106,10 @@ func (d *Daemon) pendingResume(id string) *resume {
 // turn ended for a usage-limit message, which also catches one no hook
 // reported.
 func (d *Daemon) checkLimits() {
-	if !d.resumeOn() {
+	resumeOn := d.resumeOn()
+	fleet, fleetOn := d.fleetOn()
+	routing := fleetOn && fleet.Fleet.Routing == config.RoutingAuto
+	if !resumeOn {
 		d.mu.Lock()
 		changed := false
 		for _, p := range d.st.Panes {
@@ -115,7 +118,9 @@ func (d *Daemon) checkLimits() {
 		for id := range d.lim.pending {
 			changed = d.dropResume(id) || changed
 		}
-		clear(d.lim.checked)
+		if !routing {
+			clear(d.lim.checked)
+		}
 		if changed {
 			d.changed()
 		}
@@ -123,7 +128,9 @@ func (d *Daemon) checkLimits() {
 		if changed {
 			d.save()
 		}
-		return
+		if !routing {
+			return
+		}
 	}
 	type look struct {
 		id     string
@@ -142,7 +149,7 @@ func (d *Daemon) checkLimits() {
 	}
 	for _, sp := range d.st.Panes {
 		p := d.panes[sp.ID]
-		if p == nil || sp.Exited || sp.Provider != model.ProviderClaude && sp.Provider != model.ProviderCodex || d.pendingResume(sp.ID) != nil {
+		if p == nil || sp.Exited || sp.Provider == "" || (!routing && sp.Provider != model.ProviderClaude && sp.Provider != model.ProviderCodex) || d.pendingResume(sp.ID) != nil {
 			continue
 		}
 		var turn time.Time
@@ -177,15 +184,22 @@ func (d *Daemon) checkLimits() {
 			}
 			continue
 		}
-		msg, resets, ok := agent.UsageLimit(agent.ScreenText(g, 12), resumeNow())
+		now := resumeNow()
+		screen := agent.ScreenText(g, 12)
+		msg, resets, usage := agent.UsageLimit(screen, now)
+		ok := usage
+		if routing && !ok {
+			msg, resets, ok = fleetLimit(screen, now)
+		}
 		d.mu.Lock()
-		fresh := ok && d.lim.seen[l.id] != msg && !d.actedOnLimit(l.id, l.turn, msg)
+		fresh := d.panes[l.id] == l.p && ok && d.lim.seen[l.id] != msg && !d.actedOnLimit(l.id, l.turn, msg)
 		switch {
 		case d.panes[l.id] != l.p:
 		case !ok:
 			delete(d.lim.seen, l.id)
 		case fresh:
 			d.lim.seenMsg(l.id, msg)
+			d.fleetCooldown(l.prov, now, resets)
 		}
 		if hasSeq && d.panes[l.id] == l.p {
 			if d.lim.checked == nil {
@@ -194,7 +208,7 @@ func (d *Daemon) checkLimits() {
 			d.lim.checked[l.id] = limitChecked{p: l.p, seq: seq, turn: l.turn}
 		}
 		d.mu.Unlock()
-		if fresh {
+		if fresh && usage && resumeOn && (l.prov == model.ProviderClaude || l.prov == model.ProviderCodex) {
 			d.limitStopped(l.id, l.turn, msg, resets)
 		}
 	}

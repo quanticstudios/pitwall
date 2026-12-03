@@ -336,8 +336,9 @@ type Daemon struct {
 	paneCmd       map[string]*sync.Mutex // pane: held while a phone slash command goes in
 	awakeWake     chan struct{}          // wakes keepAwakeLoop on activity changes
 	prs           prPoll                 // see pr.go
-	radar         radar                  // see radar.go
-	queue         taskQueue              // see task.go
+	routing       fleetRouting
+	radar         radar     // see radar.go
+	queue         taskQueue // see task.go
 	phoneSettings map[string]phoneSettings
 	statuslines   map[string]statuslineRec // pane: its Claude Code statusline's last report
 	// paneChats are the pane chats a window read, by pane id (panechat.go).
@@ -740,6 +741,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	wg.Go(func() { d.statsLoop(ctx) })
 	wg.Go(func() { d.prLoop(ctx) })
 	wg.Go(func() { d.groupPRLoop(ctx) })
+	wg.Go(func() { d.fleetLimitsLoop(ctx) })
 	wg.Go(func() { d.settleLoop(ctx) })
 	wg.Go(func() { d.noteOrphans(ctx) })
 	if d.o.UpdateScreenPatterns != nil {
@@ -1789,10 +1791,9 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	}
 	root := d.repoRoot(ctx, path)
 
-	var fleet config.FleetSettings
-	if m.Lane != "" && m.Nudge == "" && m.Timebox == 0 {
-		s, _ := d.fleetOn()
-		fleet = s.Fleet
+	var settings config.Settings
+	if m.Lane != "" {
+		settings, _ = d.fleetOn()
 	}
 	failedStart := false
 	d.mu.Lock()
@@ -1842,6 +1843,11 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 			failedStart = true
 			return err
 		}
+	}
+	reason, route, err := d.routeWorkspace(settings, &m, time.Now())
+	if err != nil {
+		failedStart = true
+		return err
 	}
 	w := model.Workspace{
 		ID: cmp.Or(m.ID, newID()), SessionID: p.SessionID, ProjectID: p.ID, Name: m.Name, NameSet: named, Branch: branch, Path: path, UpdatedAt: time.Now(),
@@ -1893,10 +1899,13 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 				nw.Lane = model.Lane{
 					Name: m.Lane, Driver: m.Driver, Model: sp.Model, Effort: sp.Effort,
 					Start: now, OrigStart: now, AttemptStart: now,
-					Timebox: cmp.Or(m.Timebox, fleet.Timebox(m.Lane)), Nudge: m.Nudge,
+					Timebox: m.Timebox, Nudge: m.Nudge, Route: route,
+				}
+				if m.Nudge == "" && m.Timebox == 0 {
+					nw.Lane.Timebox = settings.Fleet.Timebox(m.Lane)
 				}
 				if m.Driver != "" {
-					nw.Lane.RouteReason = "lane preset"
+					nw.Lane.RouteReason = cmp.Or(reason, "lane preset")
 				}
 			}
 			if typed != nil {
@@ -2463,10 +2472,20 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 				go d.refreshStats(ctx, p.WorkspaceID)
 			}
 			if (next.State == model.StateCompleted || next.State == model.StateError) && !bgEnded {
-				if msg, resets, ok := agent.UsageLimit(agent.LastMessage(m.Payload), resumeNow()); ok && d.resumeOn() {
-					id, turn := p.ID, next.UpdatedAt
-					d.lim.seenMsg(id, msg)
-					limit = func() { d.limitStopped(id, turn, msg, resets) }
+				limitNow := resumeNow()
+				if msg, resets, ok := agent.UsageLimit(agent.LastMessage(m.Payload), limitNow); ok {
+					if d.lim.seen[p.ID] != msg {
+						d.fleetCooldown(m.Provider, limitNow, resets)
+					}
+					if d.resumeOn() {
+						id, turn := p.ID, next.UpdatedAt
+						d.lim.seenMsg(id, msg)
+						limit = func() { d.limitStopped(id, turn, msg, resets) }
+					}
+				} else if next.State == model.StateError && (prev == nil || prev.State != next.State || prev.Detail != next.Detail) {
+					if _, resets, ok := fleetLimit(next.Detail, limitNow); ok {
+						d.fleetCooldown(m.Provider, limitNow, resets)
+					}
 				}
 			}
 			if next.State == model.StateCompleted || next.State == model.StateError {

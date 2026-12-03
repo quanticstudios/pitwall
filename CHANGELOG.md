@@ -36,6 +36,7 @@ takes `--dry-run`.
 - Fleet config accepts ordered `fallbacks` per lane and adds `routing`, `limit_fallback_at` and `[fleet.concurrency]`. Routing defaults to `static`.
 - Fleet auto routing reports when all blocking usage windows for a preset will have reset.
 - Fleet auto routing applies named usage limits only to the models they cover.
+- Fleet workers pick their preset at launch. Auto routing skips agents at their usage threshold, at their worker cap, or cooling down after a rate-limit error.
 
 ## v0.3.26
 

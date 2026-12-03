@@ -35,7 +35,12 @@ func (d *Daemon) phoneStart(t remote.NewTab) (tab, pane string, err error) {
 	if !t.Worktree {
 		return web.StartTab(ctx, ctlHub{d}, t.Dir, t.Session, t.Preset, t.Cmd)
 	}
-	tab, pane, note, err := web.StartWorktree(ctx, ctlHub{d}, t.Dir, t.Branch, t.Session, t.Preset, t.Cmd)
+	var note string
+	if t.Lane != "" {
+		tab, pane, note, err = web.StartWorktreeLane(ctx, ctlHub{d}, t.Dir, t.Branch, t.Session, t.Lane, t.Brief)
+	} else {
+		tab, pane, note, err = web.StartWorktree(ctx, ctlHub{d}, t.Dir, t.Branch, t.Session, t.Preset, t.Cmd)
+	}
 	if note != "" {
 		log.Printf("remote: worktree tab %s: %s", tab, note)
 	}

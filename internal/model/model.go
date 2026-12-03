@@ -243,7 +243,8 @@ type Lane struct {
 	Driver, Model, Effort string // preset name and launch settings
 	PrevDriver, PrevModel string
 	RouteReason           string
-	OrigStart             time.Time // task start, preserved across attempts
+	Route                 *FleetRoute `json:",omitempty"`
+	OrigStart             time.Time   // task start, preserved across attempts
 	AttemptStart          time.Time
 	NudgedAt, ToldAt      time.Time
 	EscalatedAt           time.Time

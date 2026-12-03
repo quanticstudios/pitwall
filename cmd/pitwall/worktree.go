@@ -112,13 +112,15 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 	if (command == "ls" || command == "prune") != (len(args) == 0) || len(args) > 1 || dashes && len(cmd) == 0 && preset == "" {
 		return errors.New(worktreeUsage)
 	}
+	var laneBrief string
 	if lane != "" {
-		var laneHost string
 		s, _ := config.Load()
-		if preset, cmd, laneHost, err = control.Lane(s, lane, preset, cmd); err != nil {
+		l, err := control.LaneRequest(s, lane, preset, cmd)
+		if err != nil {
 			return err
 		}
-		host = cmp.Or(host, laneHost)
+		laneBrief = strings.Join(cmd, " ")
+		host = cmp.Or(host, l.Host)
 	}
 	if host == "local" { // this machine, over a lane's host
 		host = ""
@@ -129,14 +131,13 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 	if host != "" && branch != "" {
 		return errors.New("--branch cannot be used with --host: the branch may differ on the two machines. Use --from <branch> for a new branch off it")
 	}
-	// An agent's worker gets the guard when [agents] guard_workers says so.
-	if !guarded {
-		s, _ := config.Load()
-		guarded = control.WorkerGuard(s, envCaller(""), cmd, preset)
-	}
+	explicitGuard := guarded
 	var vars []string
-	if cmd, vars, err = launch(preset, guarded, cmd, host == ""); err != nil {
-		return err
+	if lane == "" {
+		s, _ := config.Load()
+		if cmd, vars, err = launch(preset, guarded || control.WorkerGuard(s, envCaller(""), cmd, preset), cmd, host == ""); err != nil {
+			return err
+		}
 	}
 	var root string
 	if !all {
@@ -179,17 +180,36 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		if err != nil {
 			return err
 		}
+		// Keep a prepared command for old daemons and hosts without local fleet settings.
+		if lane != "" && (host != "" || level < proto.FleetRoutingLevel) {
+			s, _ := config.Load()
+			if preset, cmd, _, err = control.Lane(s, lane, preset, cmd); err != nil {
+				return err
+			}
+			if cmd, vars, err = launch(preset, guarded || control.WorkerGuard(s, envCaller(""), cmd, preset), cmd, host == ""); err != nil {
+				return err
+			}
+		} else if lane != "" {
+			cmd = nil
+		}
 		if err := varsLevel(vars, level); err != nil {
 			return err
 		}
 		if host != "" {
 			m := proto.StateMsg{State: state, Level: level}
-			return newWorktreeOnHost(ctx, conn, out, errOut, m, root, host, repo, tabID, args[0], f, cmd, vars, lane, preset)
+			return newWorktreeOnHost(ctx, conn, out, errOut, m, root, host, repo, tabID, args[0], f, cmd, vars, lane, preset, laneBrief, explicitGuard)
 		}
 		if lane != "" && level < proto.LaneLevel {
 			return errors.New("the pitwall daemon running is older than this pitwall and would not keep the lane's timebox; it works once the daemon restarts")
 		}
-		return newWorktree(conn, out, state, level, root, args[0], f, cmd, vars, lane, preset)
+		req := proto.NewWorkspace{Name: args[0], From: f, Cmd: cmd, Env: vars, ParentPane: os.Getenv("PITWALL_PANE"), Lane: lane}
+		if lane != "" {
+			req.Driver = preset
+			if level >= proto.FleetRoutingLevel {
+				req.LaneBrief, req.Guard = laneBrief, explicitGuard
+			}
+		}
+		return newWorktree(conn, out, state, level, root, req)
 	case "rm":
 		return removeWorktree(ctx, conn, in, errOut, state, root, args[0], force, approve, level)
 	}
@@ -297,12 +317,8 @@ func listWorktrees(ctx context.Context, out io.Writer, state model.State, roots 
 // Run from an agent's pane, the tab joins the agent's group instead, and
 // no group is made. With no session the daemon makes one, as pitwall new
 // does.
-func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, root, name string, from model.WorktreeFrom, cmd, vars []string, lane, preset string) error {
+func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, root string, msg proto.NewWorkspace) error {
 	session, _ := currentSession(state, "")
-	msg := proto.NewWorkspace{Name: name, From: from, Cmd: cmd, Env: vars, ParentPane: os.Getenv("PITWALL_PANE"), Lane: lane}
-	if lane != "" {
-		msg.Driver = preset
-	}
 	if parent, err := resolveTab(state, "", ""); err == nil && level >= proto.WorkspaceRootLevel {
 		session.ID, msg.Root = parent.SessionID, root
 	} else {

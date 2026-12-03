@@ -59,24 +59,33 @@ func WorktreeFrom(ctx context.Context, root, from, branch string, pr int) (model
 // words of brief joined, with the worker contract before them) and the
 // [[hosts]] name its workers start on, "" for this machine.
 func Lane(s config.Settings, lane, preset string, brief []string) (string, []string, string, error) {
-	if preset != "" {
-		return "", nil, "", errors.New("use one of --preset and --lane")
-	}
-	if !s.Fleet.On {
-		return "", nil, "", errors.New("--lane needs fleet mode: turn it on in Settings, Fleet, or set enabled = true under [fleet] in config.toml")
-	}
-	l, ok := s.Fleet.Lane(lane)
-	if !ok {
-		return "", nil, "", fmt.Errorf("no lane %q with a preset; see pitwall worktree lanes", lane)
-	}
-	if len(brief) == 0 {
-		return "", nil, "", errors.New(`--lane needs a brief: pitwall worktree new <name> --lane small -- "<brief>"`)
+	l, err := LaneRequest(s, lane, preset, brief)
+	if err != nil {
+		return "", nil, "", err
 	}
 	text, err := s.Fleet.Brief(strings.Join(brief, " "))
 	if err != nil {
 		return "", nil, "", err
 	}
 	return l.Preset, []string{text}, l.Host, nil
+}
+
+// LaneRequest validates a lane request and identifies its host.
+func LaneRequest(s config.Settings, lane, preset string, brief []string) (config.LaneSettings, error) {
+	if preset != "" {
+		return config.LaneSettings{}, errors.New("use one of --preset and --lane")
+	}
+	if !s.Fleet.On {
+		return config.LaneSettings{}, errors.New("--lane needs fleet mode: turn it on in Settings, Fleet, or set enabled = true under [fleet] in config.toml")
+	}
+	l, ok := s.Fleet.Lane(lane)
+	if !ok {
+		return config.LaneSettings{}, fmt.Errorf("no lane %q with a preset; see pitwall worktree lanes", lane)
+	}
+	if strings.TrimSpace(strings.Join(brief, " ")) == "" {
+		return config.LaneSettings{}, errors.New(`--lane needs a brief: pitwall worktree new <name> --lane small -- "<brief>"`)
+	}
+	return l, nil
 }
 
 // Orphans are the tabs of session on this machine whose parent tab is

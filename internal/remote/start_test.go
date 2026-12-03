@@ -99,6 +99,7 @@ func TestNewTabEndpoint(t *testing.T) {
 		{`{"dir":` + q(dir) + `,"agent":"claude","worktree":true,"branch":"  "}`, "branch"},
 		{`{"dir":` + q(dir) + `,"agent":"terminal","brief":"hi"}`, "no first message"},
 		{`{"dir":` + q(dir) + `,"agent":"claude","brief":"--dangerously-skip-permissions"}`, "dash"},
+		{`{"dir":` + q(dir) + `,"lane":"small","brief":"go"}`, "needs a worktree"},
 	}
 	for _, b := range bad {
 		if st, body := call(t, h, "POST", "/api/new", token, b.body); st != 400 || !strings.Contains(body, b.want) {
@@ -120,18 +121,22 @@ func TestNewTabEndpoint(t *testing.T) {
 	if st, body := call(t, h, "POST", "/api/new", token, `{"session":"main","dir":`+q(dir)+`,"agent":"claude","worktree":true,"branch":" fix-login ","brief":"go"}`); st != 200 {
 		t.Fatalf("worktree: %d %s", st, body)
 	}
+	if st, body := call(t, h, "POST", "/api/new", token, `{"session":"main","dir":`+q(dir)+`,"lane":"small","worktree":true,"branch":"worker","brief":"go"}`); st != 200 {
+		t.Fatalf("lane worktree: %d %s", st, body)
+	}
 	want := []NewTab{
 		{Session: "main", Dir: dir, Agent: "terminal"},
 		{Session: "main", Dir: dir, Agent: "claude", Worktree: true, Branch: "fix-login", Brief: "go", Cmd: []string{"claude", "go"}},
+		{Session: "main", Dir: dir, Worktree: true, Branch: "worker", Lane: "small", Brief: "go"},
 	}
-	if len(started) != 2 || !equalNewTab(started[0], want[0]) || !equalNewTab(started[1], want[1]) {
+	if !slices.EqualFunc(started, want, equalNewTab) {
 		t.Fatalf("started %+v\nwant %+v", started, want)
 	}
 }
 
 func equalNewTab(a, b NewTab) bool {
 	return a.Session == b.Session && a.Dir == b.Dir && a.Agent == b.Agent && a.Worktree == b.Worktree && a.Branch == b.Branch &&
-		a.Brief == b.Brief && a.Preset == b.Preset && slices.Equal(a.Cmd, b.Cmd)
+		a.Brief == b.Brief && a.Lane == b.Lane && a.Preset == b.Preset && slices.Equal(a.Cmd, b.Cmd)
 }
 
 func TestCloseAndRestartEndpoints(t *testing.T) {

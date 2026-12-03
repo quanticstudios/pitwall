@@ -156,10 +156,18 @@ timebox = 15
 	}
 	after := before
 	after.Workspaces = []model.Workspace{{ID: "w", SessionID: "s", ProjectID: "g", Name: "fix"}}
-	fakeCLI(t, cliExchange{state: before, level: proto.Level},
-		cliExchange{request: proto.NewWorkspace{ProjectID: "g", Name: "fix", Cmd: []string{sh, "-c", "true", "Commit on the branch.\n\nFix the login redirect."}, Lane: "small", Driver: "Quick"}, state: after})
-	if code, out, stderr := worktreeOutput("new", "fix", "--lane", "small", "--", "Fix the login", "redirect."); code != 0 || out != "#1\n" {
-		t.Fatalf("%d %q %s", code, out, stderr)
+	for _, tc := range []struct {
+		level int
+		msg   proto.NewWorkspace
+	}{
+		{proto.Level, proto.NewWorkspace{LaneBrief: "Fix the login redirect."}},
+		{proto.FleetRoutingLevel - 1, proto.NewWorkspace{Cmd: []string{sh, "-c", "true", "Commit on the branch.\n\nFix the login redirect."}, Driver: "Quick"}},
+	} {
+		tc.msg.ProjectID, tc.msg.Name, tc.msg.Lane = "g", "fix", "small"
+		fakeCLI(t, cliExchange{state: before, level: tc.level}, cliExchange{request: tc.msg, state: after})
+		if code, out, stderr := worktreeOutput("new", "fix", "--lane", "small", "--", "Fix the login", "redirect."); code != 0 || out != "#1\n" {
+			t.Fatalf("level %d: %d %q %s", tc.level, code, out, stderr)
+		}
 	}
 	if code, out, _ := worktreeOutput("lanes"); code != 0 || !strings.Contains(out, "small   Quick") || !strings.Contains(out, "15m") || !strings.Contains(out, "(none: lane off)") {
 		t.Fatalf("lanes %d %q", code, out)

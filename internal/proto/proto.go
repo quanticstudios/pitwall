@@ -301,7 +301,11 @@ const Version = 18
 // Level 115 added State.Fleet and NewWorkspace.Task.
 //
 // Level 116 added Prompt.From.
-const Level = 116
+//
+// Level 117 added daemon fleet routing.
+const Level = 117
+
+const FleetRoutingLevel = 117
 
 // FleetPlanLevel is the level that added State.Fleet and NewWorkspace.Task.
 const FleetPlanLevel = 115
@@ -617,6 +621,9 @@ func Since(msg any) int {
 	case RemoteWorkers, Reparent:
 		return RemoteWorkerLevel
 	case NewWorkspace:
+		if m.LaneBrief != "" || m.DriverOverride != "" || m.DriverReason != "" || m.Guard {
+			return FleetRoutingLevel
+		}
 		if m.ID != "" || m.ParentTab != "" || m.SessionID != "" {
 			return RemoteWorkerLevel
 		}
@@ -891,6 +898,11 @@ type NewWorkspace struct {
 	// runs. With no ID, the tab's id derives from it, so a retried start
 	// makes no second tab.
 	Task string
+	// LaneBrief asks the daemon to build the lane command from this brief.
+	LaneBrief string
+	// DriverOverride selects a preset directly. DriverReason records why.
+	DriverOverride, DriverReason string
+	Guard                        bool
 }
 
 type RenameWorkspace struct {

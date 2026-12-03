@@ -53,6 +53,7 @@ type NewTab struct {
 	Worktree bool   `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`
 	Brief    string `json:"brief,omitempty"`
+	Lane     string `json:"lane,omitempty"`
 
 	Preset string   `json:"-"`
 	Cmd    []string `json:"-"`
@@ -164,7 +165,9 @@ func (r *NewTab) check(a Agent, home string) error {
 		return errors.New("type the folder's full path")
 	case r.Worktree && r.Branch == "":
 		return errors.New("name the new worktree's branch")
-	case a.Program == "" && r.Brief != "":
+	case r.Lane != "" && (!r.Worktree || r.Agent != "" || r.Brief == ""):
+		return errors.New("a lane needs a worktree and brief, with no agent selected")
+	case r.Lane == "" && a.Program == "" && r.Brief != "":
 		return errors.New("a terminal takes no first message")
 	case strings.HasPrefix(r.Brief, "-"):
 		return errors.New("start the first message with something other than a dash")
@@ -192,16 +195,22 @@ func (s *Server) startTab(w http.ResponseWriter, r *http.Request, d Device) {
 	}
 	opts := s.NewOptions(req.Session)
 	i := slices.IndexFunc(opts.Agents, func(a Agent) bool { return a.ID == req.Agent })
-	if i < 0 {
+	if req.Lane == "" && i < 0 {
 		http.Error(w, "pick an agent this machine offers", http.StatusBadRequest)
 		return
 	}
 	home, _ := os.UserHomeDir()
-	if err := req.check(opts.Agents[i], home); err != nil {
+	var agent Agent
+	if i >= 0 {
+		agent = opts.Agents[i]
+	}
+	if err := req.check(agent, home); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	req.Preset, req.Cmd = opts.Agents[i].Argv(req.Brief)
+	if req.Lane == "" {
+		req.Preset, req.Cmd = agent.Argv(req.Brief)
+	}
 	tab, pane, err := s.Start(req)
 	if err != nil {
 		log.Printf("remote: %q: new %s tab in %s refused: %q", d.Name, req.Agent, req.Dir, err)
