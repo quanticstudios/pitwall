@@ -1,6 +1,7 @@
 package sidebar
 
 import (
+	"fmt"
 	"image"
 	"strings"
 	"testing"
@@ -244,5 +245,35 @@ func TestCrewScroll(t *testing.T) {
 	}
 	if wheel(-200); s.crewY != 0 {
 		t.Fatalf("scrolled to %d, want the top", s.crewY)
+	}
+}
+
+// TestCardBusyFits: a 360dp window, a card whose PR checks and conflicts
+// leave no room for a crew lane: the whole card stays within maxH and
+// scrolls the rest.
+func TestCardBusyFits(t *testing.T) {
+	now := time.Date(2026, 12, 3, 14, 40, 0, 0, time.UTC)
+	st := crewState(now)
+	v := &view{st: &st, now: now, agent: map[string]model.Provider{}}
+	var s Sidebar
+	c := card{title: "orchestrator", path: "~/w/repo", branch: "eng-1", pr: &model.PR{Number: 7, State: model.PROpen}}
+	for i := range 8 {
+		c.pr.Checks = append(c.pr.Checks, model.Check{Name: fmt.Sprintf("check %d", i), State: model.CheckFail})
+	}
+	for i := range 3 {
+		c.radar = append(c.radar, radarEntry{name: fmt.Sprintf("tab %d", i), o: model.Overlap{Files: []string{"a.go", "b.go"}, Conflicts: 1}})
+	}
+	s.cardCrew(v, st.Workspaces[0], &c)
+	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(640, 2000))}
+	var port crewPort
+	c.crewOut = &port
+	full := drawCard(gtx, theme.Dark(), c, 1)
+	c.maxH = 344 // a 360dp window less its margins
+	size := drawCard(gtx, theme.Dark(), c, 1)
+	if full.Y <= c.maxH {
+		t.Fatalf("card %d tall, want one taller than %d for this test", full.Y, c.maxH)
+	}
+	if size.Y > c.maxH || port.max != full.Y-c.maxH || port.r != (image.Rectangle{Max: size}) {
+		t.Fatalf("height %d of %d, port %v; want the whole card scrolling %d", size.Y, c.maxH, port, full.Y-c.maxH)
 	}
 }

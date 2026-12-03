@@ -174,13 +174,13 @@ type card struct {
 	crew         []crew.Item // an orchestrator's child tabs and subagents
 	now          time.Time   // the crew's axis ends here
 	agentOf      func(crew.Item) model.Provider
-	maxH         int       // the tallest the card may be, 0 for any: the crew's lanes scroll past it
-	crewY        int       // how far the crew's lanes are scrolled
-	crewOut      *crewPort // where drawCard put the crew's lanes; nil for not wanted
+	maxH         int       // the tallest the card may be, 0 for any: the crew's lanes, else the card, scroll past it
+	crewY        int       // how far the crew's lanes, or the card, are scrolled
+	crewOut      *crewPort // where drawCard put what scrolls; nil for not wanted
 }
 
-// crewPort is where a card's crew lanes show, in the card, and how far
-// they scroll.
+// crewPort is what scrolls in a card, its crew lanes or the whole card,
+// and how far.
 type crewPort struct {
 	r   image.Rectangle
 	max int
@@ -616,10 +616,11 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 			d := label(g, th, th.UIFont, th.Sp(theme.Caption), muted, crewTitle(c.crew))
 			o.Pop()
 			y += d.Size.Y + gap/2
-			// The crew is the card's last line: past maxH its lanes scroll.
+			// The crew is the card's last line: past maxH its lanes scroll,
+			// or, with no room left for a lane, the whole card does.
 			full, view := len(c.crew)*gtx.Dp(miniLaneH), len(c.crew)*gtx.Dp(miniLaneH)
-			if c.maxH > 0 {
-				view = min(full, max(c.maxH-y-padY, gtx.Dp(miniLaneH)))
+			if room := c.maxH - y - padY; c.maxH > 0 && room >= gtx.Dp(miniLaneH) {
+				view = min(full, room)
 			}
 			scroll := min(max(c.crewY, 0), full-view)
 			if c.crewOut != nil {
@@ -641,13 +642,26 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 	}
 	body := m.Stop()
 	size := image.Pt(w, y-gap+padY)
+	scroll := 0
+	if c.maxH > 0 && size.Y > c.maxH {
+		// Taller than the window even with one crew lane: the card scrolls.
+		over := size.Y - c.maxH
+		scroll, size.Y = min(max(c.crewY, 0), over), c.maxH
+		if c.crewOut != nil {
+			*c.crewOut = crewPort{r: image.Rectangle{Max: size}, max: over}
+		}
+	}
 
 	fade := paint.PushOpacity(gtx.Ops, alpha)
 	rect := image.Rectangle{Max: size}
 	r := gtx.Dp(theme.RadiusPopover)
 	kit.Surface(gtx, rect.Inset(-1), r+1, kit.Raised, theme.Mix(th.Border, th.Fg, 0.08), bg)
 
+	cl := clip.Rect(rect).Push(gtx.Ops)
+	o := op.Offset(image.Pt(0, -scroll)).Push(gtx.Ops)
 	body.Add(gtx.Ops)
+	o.Pop()
+	cl.Pop()
 	fade.Pop()
 	return size
 }
@@ -715,7 +729,7 @@ func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 	}
 	size := drawCard(gtx, v.th, c, alpha)
 	s.crewMax = port.max
-	if len(c.radar) > 0 || c.sendFails != nil || c.sendNotes != nil || len(c.crew) > 0 {
+	if len(c.radar) > 0 || c.sendFails != nil || c.sendNotes != nil || len(c.crew) > 0 || port.max > 0 {
 		// The pointer on the card keeps it open for its buttons and its
 		// crew's scroll; the area passes presses on to them.
 		pass := pointer.PassOp{}.Push(gtx.Ops)
@@ -735,8 +749,8 @@ func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 	op.Defer(gtx.Ops, call)
 }
 
-// crewScroll scrolls the open card's crew lanes by the wheel, within
-// the lanes the last frame could not fit.
+// crewScroll scrolls the open card's crew lanes, or the whole card, by
+// the wheel, within what the last frame could not fit.
 func (s *Sidebar) crewScroll(gtx layout.Context) {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &s.crewTag, Kinds: pointer.Scroll,
