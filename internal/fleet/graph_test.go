@@ -351,6 +351,13 @@ func TestRespawnedDriver(t *testing.T) {
 	if l.Stage != StageClaimed {
 		t.Errorf("stage %v, want Claimed before any activity", l.Stage)
 	}
+	if l.Escalated {
+		t.Error("a lane pitwall has not escalated reads as escalated")
+	}
+	w.Lane.Escalated = true
+	if !f.build().Lanes()[0].Escalated {
+		t.Error("the lane's recorded escalation is lost")
+	}
 	w.Lane = model.Lane{Driver: "sol"}
 	f.st.Panes[1].Model = "Sol 6.2"
 	if got := f.build().Lanes()[0].DriverText(); got != "Sol 6.2" {

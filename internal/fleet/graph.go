@@ -104,6 +104,9 @@ type Lane struct {
 	Additions int
 	Deletions int
 	Crew      []Crew
+	// Escalated is set once pitwall has respawned the lane on a stronger
+	// model after repeat red checks.
+	Escalated bool
 
 	Land Land
 	// Ring is the lane's own pull request ring with LandOwn, or its group's
@@ -271,7 +274,7 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	l := &Lane{
 		ID: w.ID, Workspace: w.ID, Owner: owner, Branch: w.Branch,
 		Ticket: st.Ticket(w), Title: name(w), Lane: w.Lane.Name,
-		State: st.WorkerLaneState(w), Timebox: w.Lane.Timebox,
+		State: st.WorkerLaneState(w), Timebox: w.Lane.Timebox, Escalated: w.Lane.Escalated,
 	}
 	if t != nil {
 		l.Task, l.Onto, l.Title = t.ID, t.Onto, cmp.Or(t.Title, l.Title)
