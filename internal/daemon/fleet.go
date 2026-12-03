@@ -120,7 +120,7 @@ func (d *Daemon) checkFleet(now time.Time) {
 func (d *Daemon) sendNotes(notes []note) {
 	for _, n := range notes {
 		m := proto.Send{Pane: n.pane, Text: n.text}
-		if _, err := d.enqueueFleetSend(m, "", false, 0, nil, false, cmp.Or(n.kind, model.FleetNudge), ""); err != nil {
+		if _, err := d.enqueueFleetSend(m, "", false, 0, nil, false, model.FleetPitwall, cmp.Or(n.kind, model.FleetNudge), ""); err != nil {
 			log.Printf("fleet: pane %s: %q", n.pane, err)
 		}
 	}

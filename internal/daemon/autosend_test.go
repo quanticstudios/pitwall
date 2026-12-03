@@ -142,6 +142,7 @@ func waitNotice(t *testing.T, d *Daemon, want string) {
 // when the head changes or GitHub temporarily reports an approval.
 func TestAutoSendReviews(t *testing.T) {
 	d, f := autoSendDaemon(t)
+	enableFleetHistory(t, d)
 	answer := model.PR{Number: 7, State: model.PROpen, Head: "h1", Review: model.ReviewChanges, ChangeRequests: []string{"r1"}}
 	on, fetches := false, 0
 	d.o.PR = func(context.Context, string) (*model.PR, error) { pr := answer; return &pr, nil }
@@ -178,6 +179,11 @@ func TestAutoSendReviews(t *testing.T) {
 	}
 	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"ok"}`)
 	waitNotice(t, d, "Sent review comments to claude")
+	history := d.RecentFleetMessages("w")
+	if len(history) != 1 {
+		t.Fatalf("review history = %+v", history)
+	}
+	expectFleetMessage(t, history[0], model.FleetSend, model.FleetDelivered, model.FleetPitwall, "a")
 	// The notice follows queuing input; the pane's writer runs separately.
 	if got := gotAfter(t, f.pane(0), 0, len("Fix the test")); !strings.Contains(got, "Fix the test") {
 		t.Fatalf("review prompt %q", got)
@@ -344,6 +350,7 @@ func TestAutoSendGreenAfterRed(t *testing.T) {
 	oldSettle := sendSettle.set(10 * time.Millisecond)
 	t.Cleanup(func() { sendSettle.set(oldSettle) })
 	d, f := autoSendDaemon(t)
+	enableFleetHistory(t, d)
 	passing := []model.Check{{Name: "test", State: model.CheckPass}, {Name: "lint", State: model.CheckSkip}}
 	pending := []model.Check{{Name: "test", State: model.CheckPass}, {Name: "build", State: model.CheckPending}}
 	failing := []model.Check{{Name: "test", State: model.CheckFail}}
@@ -409,6 +416,15 @@ func TestAutoSendGreenAfterRed(t *testing.T) {
 		t.Fatalf("green typed %q, want %q", got, greenWant)
 	}
 	waitUntil(t, "green Enter", func() bool { return strings.HasSuffix(f.pane(0).got(), "\r") })
+	waitUntil(t, "green notice journaled", func() bool {
+		history := d.RecentFleetMessages("w")
+		return len(history) == 2 && history[1].State == model.FleetDelivered
+	})
+	green := d.RecentFleetMessages("w")[1]
+	expectFleetMessage(t, green, model.FleetSend, model.FleetDelivered, model.FleetPitwall, "a")
+	if green.Excerpt != greenWant {
+		t.Fatalf("green notice = %+v", green)
+	}
 	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"ok"}`)
 	noSend("repeat poll while green")
 

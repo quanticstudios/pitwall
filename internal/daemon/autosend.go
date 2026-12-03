@@ -136,7 +136,7 @@ func (d *Daemon) sendAgent(ctx context.Context, a autoSend) {
 		kind = model.FleetSend
 	}
 	m := proto.Send{Pane: a.pane, Text: text}
-	if _, err := d.enqueueFleetSend(m, "Sent "+what+" to ", true, 0, nil, false, kind, ""); err != nil {
+	if _, err := d.enqueueFleetSend(m, "Sent "+what+" to ", true, 0, nil, false, model.FleetPitwall, kind, ""); err != nil {
 		log.Printf("%s: pane %s: %q", a.act, a.pane, err)
 		return
 	}

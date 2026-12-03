@@ -280,7 +280,7 @@ func (d *Daemon) BroadcastFleet(from string, panes []string, text string) error 
 		}
 		seen[pane] = true
 		m := proto.Send{Pane: pane, From: from, Text: text}
-		if _, err := d.enqueueFleetSend(m, "", false, 0, nil, false, model.FleetBroadcast, id); err != nil {
+		if _, err := d.enqueueFleetSend(m, "", false, 0, nil, false, "", model.FleetBroadcast, id); err != nil {
 			errs = append(errs, err)
 		}
 	}

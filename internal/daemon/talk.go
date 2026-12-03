@@ -304,10 +304,10 @@ func (d *Daemon) sendMessageLimit(m proto.Send, notice string, one bool, queueLi
 }
 
 func (d *Daemon) enqueueSend(m proto.Send, notice string, one bool, queueLimit int, notify chan sendOutcome, waitDelivery bool) (immediateReason string, err error) {
-	return d.enqueueFleetSend(m, notice, one, queueLimit, notify, waitDelivery, model.FleetSend, "")
+	return d.enqueueFleetSend(m, notice, one, queueLimit, notify, waitDelivery, "", model.FleetSend, "")
 }
 
-func (d *Daemon) enqueueFleetSend(m proto.Send, notice string, one bool, queueLimit int, notify chan sendOutcome, waitDelivery bool, kind model.FleetMessageKind, broadcast string) (immediateReason string, err error) {
+func (d *Daemon) enqueueFleetSend(m proto.Send, notice string, one bool, queueLimit int, notify chan sendOutcome, waitDelivery bool, sender model.FleetActorKind, kind model.FleetMessageKind, broadcast string) (immediateReason string, err error) {
 	switch {
 	case m.From == m.Pane:
 		return "", errors.New("that is the sending pane: send to another agent's pane")
@@ -343,10 +343,9 @@ func (d *Daemon) enqueueFleetSend(m proto.Send, notice string, one bool, queueLi
 	restoring := d.isRestoring(m.Pane)
 	ahead := len(d.mail.queue[m.Pane])
 	l := letter{from: m.From, text: m.Text, notice: notice, notify: notify, waitDelivery: waitDelivery}
-	from := d.fleetActor(m.From)
-	switch kind {
-	case model.FleetCI, model.FleetNudge, model.FleetEscalation:
-		from = model.FleetActor{Kind: model.FleetPitwall}
+	from := model.FleetActor{Kind: sender}
+	if sender == "" {
+		from = d.fleetActor(m.From)
 	}
 	l.fleet = d.newFleetMessage(from, m.Pane, kind, m.Text)
 	l.fleet.Broadcast = broadcast
