@@ -1,4 +1,4 @@
-18.121
+18.122
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -12,6 +12,8 @@ model.ChatQueue{N int; Held string}
 model.Check{Name string; State model.CheckState}
 model.Clipboard{Seq uint64; Text string}
 model.ClosedTab{ID string; Tab model.Workspace; Pane model.Pane; Session string; Origin model.Origin; Group model.Project; PR int; ClosedAt time.Time; Gone bool; FinishedWorker bool}
+model.FleetActor{Kind model.FleetActorKind; Workspace string; Pane string; Orchestrator string}
+model.FleetMessage{ID string; At time.Time; Seq uint64; From model.FleetActor; To model.FleetActor; Kind model.FleetMessageKind; State model.FleetMessageState; Excerpt string; Broadcast string}
 model.FleetMeta{Ticket string; Title string; Stack string}
 model.FleetOutcome{Started time.Time; FirstPR time.Time; FailingHeads []string; Drivers []string; Respawns int; Result model.PRState; Escalated bool; UnknownCI bool}
 model.FleetPlan{Stacks []model.FleetStack; Tasks []model.FleetTask}
@@ -112,6 +114,8 @@ proto.Error{Message string}
 proto.Favicon{Dir string}
 proto.FaviconFile{Name string; Data []uint8}
 proto.FaviconResult{Dir string; Root string; Files []proto.FaviconFile}
+proto.FleetMessages{ID uint64; Since time.Time; Workspace string; Limit int}
+proto.FleetMessagesResult{ID uint64; Messages []model.FleetMessage; Err string}
 proto.FocusDir{Pane string; Dir layout.Direction}
 proto.FocusSession{WorkspaceID string; TabID string; SessionID string; Pane string}
 proto.ForgetTab{ID string}
@@ -156,6 +160,7 @@ proto.RenameWorkspace{WorkspaceID string; Name string}
 proto.ReopenTab{ID string; AtRoot bool}
 proto.Reparent{WorkspaceID string; ParentTab string; Origin model.Origin}
 proto.Resize{Pane string; Cols int; Rows int; CellW int; CellH int}
+proto.RespawnAs{Workspace string; Preset string}
 proto.RewindFile{Path string; From string; Status string}
 proto.Scroll{Pane string; Lines int; Prompts int}
 proto.Scrollback{Pane string; Lines int}

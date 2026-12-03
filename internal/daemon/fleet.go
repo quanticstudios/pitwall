@@ -128,10 +128,12 @@ func (d *Daemon) sendNotes(notes []note) {
 	}
 }
 
-// escalation is a lane worker whose checks failed again after two sends.
+// escalation is a lane worker whose checks failed again after two sends,
+// or one the user asked to respawn (asked).
 type escalation struct {
 	ws, key, dir, pane string
 	pr                 model.PR
+	asked              bool
 }
 
 // escalations lists, for [fleet] escalate, the lane workers whose open
@@ -164,7 +166,7 @@ func (d *Daemon) escalations(answered map[string]bool, keys map[string]string, m
 		outcome.Escalated = true
 		d.storeFleetOutcome(w, outcome)
 		d.changed()
-		out = append(out, escalation{w.ID, k, d.st.LivePath(*w), pane, pr})
+		out = append(out, escalation{ws: w.ID, key: k, dir: d.st.LivePath(*w), pane: pane, pr: pr})
 	}
 	return out
 }
@@ -221,14 +223,18 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	if d.o.DiffStat != nil {
 		stat, _ = d.o.DiffStat(ctx, e.dir)
 	}
-	if d.o.Failures != nil {
+	if d.o.Failures != nil && !e.asked {
 		cctx, cancel := context.WithTimeout(ctx, autoSendTimeout)
 		if checks, err := d.o.Failures(cctx, e.dir); err == nil && len(checks) > 0 {
 			failures = forge.FailuresPrompt(e.pr.Number, checks)
 		}
 		cancel()
 	}
-	brief, err := s.Fleet.Brief(respawnBrief(e.pr, stat, failures, screen))
+	text := respawnBrief(e.pr, stat, failures, screen)
+	if e.asked {
+		text = askedBrief(stat, screen)
+	}
+	brief, err := s.Fleet.Brief(text)
 	if err != nil {
 		return err
 	}
@@ -271,7 +277,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		name, timebox, nudge := "big", s.Fleet.Timebox("big"), ""
 		lane, _ := s.Fleet.Lane(l.Name)
 		same := cmp.Or(l.Driver, lane.Preset) == preset.Name
-		if same || fleet.NextPreset(lane, config.LaneSettings{}, l.Driver) == preset.Name {
+		if e.asked || same || fleet.NextPreset(lane, config.LaneSettings{}, l.Driver) == preset.Name {
 			name, timebox, nudge = l.Name, l.Timebox, l.Nudge
 			if l.AttemptStart.IsZero() && l.Timebox == 0 && l.Nudge == "" {
 				timebox = s.Fleet.Timebox(l.Name)
@@ -282,12 +288,17 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		if same {
 			reason = fmt.Sprintf("CI failed %d times on %s. Started a fresh agent on the same preset.", failed, preset.Name)
 		}
+		escalated, escalatedAt := true, cmp.Or(l.EscalatedAt, now)
+		if e.asked {
+			reason = fmt.Sprintf("Respawned as %s from the fleet view.", preset.Name)
+			escalated, escalatedAt = l.Escalated, l.EscalatedAt
+		}
 		w.Lane = model.Lane{
 			Name: name, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
 			PrevDriver: l.Driver, PrevModel: cmp.Or(prevModel, l.Model), Outcome: l.Outcome,
 			RouteReason: reason,
 			Start:       now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,
-			Timebox: timebox, Nudge: nudge, Escalated: true, EscalatedAt: cmp.Or(l.EscalatedAt, now),
+			Timebox: timebox, Nudge: nudge, Escalated: escalated, EscalatedAt: escalatedAt,
 		}
 		d.fleetAttempt(w, &l, now)
 	}
@@ -296,8 +307,61 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	d.changed()
 	d.mu.Unlock()
 	closeAll(closing)
-	log.Printf("fleet: tab %s: CI failed again, started %s in place of pane %s", e.ws, preset.Name, e.pane)
+	log.Printf("fleet: tab %s: started %s in place of pane %s (asked %v)", e.ws, preset.Name, e.pane, e.asked)
 	return nil
+}
+
+// respawnAs starts m.Preset in place of worker m.Workspace's agent, as the
+// fleet view's Respawn as asks. A failure leaves the old agent running and
+// says why in the notice.
+func (d *Daemon) respawnAs(ctx context.Context, m proto.RespawnAs) error {
+	err := func() error {
+		if d.o.Fleet == nil {
+			return fmt.Errorf("no settings to find preset %q in", m.Preset)
+		}
+		s := d.o.Fleet()
+		preset, ok := s.FindPreset(m.Preset)
+		if !ok {
+			return fmt.Errorf("no preset %q", m.Preset)
+		}
+		d.mu.Lock()
+		w := d.workspace(m.Workspace)
+		if w == nil {
+			d.mu.Unlock()
+			return fmt.Errorf("no tab %s", m.Workspace)
+		}
+		e := escalation{ws: w.ID, dir: d.st.LivePath(*w), pane: d.agentPane(*w), pr: d.st.PRs[w.ID], asked: true}
+		d.mu.Unlock()
+		if e.pane == "" {
+			return fmt.Errorf("tab %s runs no agent", m.Workspace)
+		}
+		return d.respawn(ctx, s, e, preset)
+	}()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err != nil {
+		d.st.Notice = respawnRefused + err.Error()
+		d.changed()
+	} else if strings.HasPrefix(d.st.Notice, respawnRefused) {
+		d.st.Notice = ""
+		d.changed()
+	}
+	return err
+}
+
+const respawnRefused = "Not respawned: "
+
+// askedBrief is the brief of the agent the user put in place of another.
+func askedBrief(stat, screen string) string {
+	var b strings.Builder
+	b.WriteString("You take over this branch from another agent, at the user's request. Read what is done, finish the task and push.\n")
+	if stat != "" {
+		b.WriteString("\nThe branch's changes against the default branch:\n" + stat + "\n")
+	}
+	if screen != "" {
+		b.WriteString("\nThe previous agent's last screen:\n" + screen + "\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // respawnBrief is the brief of the agent that takes over a branch whose

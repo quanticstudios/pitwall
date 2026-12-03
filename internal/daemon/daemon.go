@@ -1183,6 +1183,15 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			c.queue(d.commands(q))
 			continue
 		}
+		if q, ok := m.(proto.FleetMessages); ok {
+			r := proto.FleetMessagesResult{ID: q.ID}
+			var err error
+			if r.Messages, err = d.NewestFleetMessages(q.Since, q.Workspace, q.Limit); err != nil {
+				r.Err = err.Error()
+			}
+			c.queue(r) // a reply to this client alone
+			continue
+		}
 		if s, ok := m.(proto.Search); ok {
 			c.queue(d.search(s)) // a reply to this client alone
 			continue
@@ -1350,7 +1359,7 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if hello.Kind == "gui" {
 			switch request := m.(type) {
-			case proto.DeleteWorkspace, proto.DeleteWorktree:
+			case proto.DeleteWorkspace, proto.DeleteWorktree, proto.RespawnAs:
 				d.worktreeJobs.Go(func() {
 					if err := d.handle(ctx, request); err != nil {
 						c.queue(proto.Error{Message: err.Error()})
@@ -1611,6 +1620,8 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.agentEvent(ctx, m)
 	case proto.SeePane:
 		return d.seePane(m.Pane)
+	case proto.RespawnAs:
+		return d.respawnAs(ctx, m)
 	case proto.Answer:
 		return d.answerNotice(d.remoteAnswer(m.Pane, m.At, m.Allow))
 	case proto.Press:
