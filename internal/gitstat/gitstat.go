@@ -65,6 +65,13 @@ func storeMergeTree(k mergeTreeKey, v model.MergeStatus) {
 // branch to the work tree, committed, staged and unstaged, untracked files
 // left out, and how far the branch is ahead and behind.
 func Stats(ctx context.Context, worktree string) (model.BranchStats, error) {
+	return StatsFrom(ctx, worktree, "")
+}
+
+// StatsFrom is Stats counted against branch onto, such as a stacked pull
+// request's base, origin's copy first; the default branch when onto is ""
+// or names no branch here.
+func StatsFrom(ctx context.Context, worktree, onto string) (model.BranchStats, error) {
 	var stats model.BranchStats
 	r := newRunner(ctx, worktree)
 	commonOut, err := r.git(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -74,9 +81,12 @@ func Stats(ctx context.Context, worktree string) (model.BranchStats, error) {
 	commonDir := strings.TrimSpace(commonOut)
 	stats.DefaultBranch = originDefaultBranchWith(ctx, r, worktree)
 	stats.Pushed = pushedWith(ctx, r, worktree)
-	base, err := defaultRefWith(ctx, r, worktree)
-	if err != nil || base == "" {
-		return stats, err
+	base := ontoRefWith(ctx, r, worktree, onto)
+	if base == "" {
+		base, err = defaultRefWith(ctx, r, worktree)
+		if err != nil || base == "" {
+			return stats, err
+		}
 	}
 	stats.Base = base
 	mb, err := mergeBaseWith(ctx, r, worktree, base)
@@ -570,6 +580,20 @@ var workspaceSegment = regexp.MustCompile(`[^a-z0-9]+`)
 // Comparison uses the remote ref when available, as aide does.
 func defaultRef(ctx context.Context, dir string) (string, error) {
 	return defaultRefWith(ctx, runner{}, dir)
+}
+
+// ontoRefWith is the ref of branch onto, origin's before the local one, or
+// "" when onto is "" or neither exists.
+func ontoRefWith(ctx context.Context, r runner, dir, onto string) string {
+	if onto == "" {
+		return ""
+	}
+	for _, ref := range []string{"refs/remotes/origin/" + onto, "refs/heads/" + onto} {
+		if _, err := r.git(ctx, dir, "rev-parse", "--verify", "--quiet", ref); err == nil {
+			return ref
+		}
+	}
+	return ""
 }
 
 // OriginDefaultBranch returns the branch named by origin/HEAD, or "" if unknown.

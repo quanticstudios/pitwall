@@ -34,7 +34,8 @@ type prPoll struct {
 	sent    map[string][]string
 	red     map[string]prRed // branch: last PR and pane that got CI failures
 	pause   time.Time
-	wake    chan struct{} // a poke: run pollPRs now
+	wake    chan struct{}      // a poke: run pollPRs now
+	groups  map[string]*prSeen // fleet stack group PRs by groupKey
 }
 
 // prRed remembers the pull request and pane that received failed checks,
@@ -64,6 +65,7 @@ func (d *Daemon) prLoop(ctx context.Context) {
 	defer t.Stop()
 	for {
 		d.pollPRs(ctx, time.Now())
+		d.pollGroupPRs(ctx, time.Now())
 		d.checkFleet(time.Now())
 		select {
 		case <-ctx.Done():

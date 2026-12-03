@@ -36,6 +36,20 @@ func View(ctx context.Context, dir string) (*model.PR, error) {
 	return NewPoller().View(ctx, dir)
 }
 
+// ViewRef is pull request ref, a number or a head branch, of the repository
+// at dir; nil when it has none.
+func ViewRef(ctx context.Context, dir, ref string) (*model.PR, error) {
+	out, err := gh(ctx, dir, "pr", "view", ref, "--json", Fields)
+	if err != nil || out == nil {
+		return nil, err
+	}
+	pr, err := Parse(out)
+	if err != nil {
+		return nil, err
+	}
+	return &pr, nil
+}
+
 // Base is the branch pull request number of the repository at dir merges
 // into, such as "main".
 func Base(ctx context.Context, dir string, number int) (string, error) {

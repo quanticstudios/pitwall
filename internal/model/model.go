@@ -613,6 +613,10 @@ type State struct {
 	// started, oldest first. The daemon maintains it so Crew lanes survive GUI
 	// and daemon restarts.
 	WorkerHistory map[string][]WorkerEvent `json:",omitempty"`
+	// Fleet is, per orchestrator tab id, its fleet plan. It outlives the
+	// tab closing; only an explicit clear removes it. The daemon replaces
+	// a plan whole.
+	Fleet map[string]FleetPlan `json:",omitempty"`
 }
 
 // Server is a process that listens on TCP ports, for a chat's Servers

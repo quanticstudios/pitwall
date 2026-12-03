@@ -81,6 +81,9 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 	if len(d.st.Starts) > 0 && level < proto.StartHistoryLevel {
 		return fmt.Errorf("the new daemon needs protocol level %d to retain start ids; keeping this daemon running", proto.StartHistoryLevel)
 	}
+	if len(d.st.Fleet) > 0 && level < proto.FleetPlanLevel {
+		return fmt.Errorf("the new daemon needs protocol level %d to keep fleet plans; keeping this daemon running", proto.FleetPlanLevel)
+	}
 	log.Printf("handoff: freezing %d panes", len(d.st.Panes))
 	f := &frozen{ln: ln}
 	d.gate.pause(ln)

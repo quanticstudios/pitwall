@@ -28,6 +28,7 @@ takes `--dry-run`.
 - Worktree lanes started through the control API record the preset that started the worker.
 - Settings preserves the model and effort when saving agent presets that use `.exe` commands.
 - Fleet shows a branch as pushed when the observed origin branch contains the local commit, even if origin has newer commits.
+- A tab whose pull request targets another branch, such as a stacked fleet worker, counts its diff against that branch instead of the default one, so the sidebar shows only its own changes.
 
 ## v0.3.26
 

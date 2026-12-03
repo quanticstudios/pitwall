@@ -1,0 +1,229 @@
+package daemon
+
+import (
+	"context"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+)
+
+func fleetPlan() model.FleetPlan {
+	return model.FleetPlan{
+		Stacks: []model.FleetStack{{Name: "data", Branch: "fleet/data", Base: "main"}},
+		Tasks: []model.FleetTask{
+			{ID: "t1", Ticket: "ENG-1", Stack: "data", Lane: "normal"},
+			{ID: "t2", Ticket: "ENG-2", Stack: "data", Onto: "fleet/data", WaitsFor: []model.FleetWait{{Task: "t1", Until: model.WaitPR}}},
+		},
+	}
+}
+
+func plan(d *Daemon, owner string) (model.FleetPlan, bool) {
+	p, ok := snapshot(d).Fleet[owner]
+	return p, ok
+}
+
+// TestFleetPlanAtomic sets, patches and clears a plan; an invalid set or
+// patch fails and leaves the plan as it was.
+func TestFleetPlanAtomic(t *testing.T) {
+	d, _, orch := closedDaemon(t, t.TempDir())
+	if err := d.setFleetPlan("nope", fleetPlan()); err == nil {
+		t.Fatal("set a plan for a tab that is not there")
+	}
+	must(t, d.setFleetPlan(orch, fleetPlan()))
+	want, _ := plan(d, orch)
+
+	bad := fleetPlan()
+	bad.Tasks[0].WaitsFor = []model.FleetWait{{Task: "t2"}}
+	for name, err := range map[string]error{
+		"cycle":           d.setFleetPlan(orch, bad),
+		"unknown stack":   d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t3", Stack: "ui"}}}),
+		"duplicate":       d.setFleetPlan(orch, model.FleetPlan{Tasks: []model.FleetTask{{ID: "x"}, {ID: "x"}}}),
+		"dangling wait":   d.patchFleetPlan(orch, model.FleetPatch{RemoveTasks: []string{"t1"}}),
+		"orphaned stack":  d.patchFleetPlan(orch, model.FleetPatch{RemoveStacks: []string{"data"}}),
+		"wait condition":  d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t3", WaitsFor: []model.FleetWait{{Task: "t1", Until: "later"}}}}}),
+		"self dependency": d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t1", WaitsFor: []model.FleetWait{{Task: "t1"}}}}}),
+	} {
+		if err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		if got, _ := plan(d, orch); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s changed the plan: %+v", name, got)
+		}
+	}
+
+	must(t, d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t3", Ticket: "ENG-3", Stack: "data"}}}))
+	if got, _ := plan(d, orch); len(got.Tasks) != 3 || !got.Tasks[2].Queued() {
+		t.Fatalf("after patch: %+v", got.Tasks)
+	}
+	d.clearFleetPlan(orch)
+	if _, ok := plan(d, orch); ok {
+		t.Fatal("clear left the plan")
+	}
+}
+
+// TestFleetPlanSurvivesReopen keeps a plan through its orchestrator closing
+// and moves it, and links to the tab, to the id the tab reopens with.
+func TestFleetPlanSurvivesReopen(t *testing.T) {
+	d, _, orch := closedDaemon(t, t.TempDir())
+	ctx := context.Background()
+	p := fleetPlan()
+	p.Tasks[0].Workspace = orch // a task can name any tab, the orchestrator too
+	must(t, d.setFleetPlan(orch, p))
+	must(t, d.handle(ctx, proto.ClosePane{Pane: d.st.Panes[0].ID}))
+	if got, ok := plan(d, orch); !ok || got.Tasks[0].Workspace != orch {
+		t.Fatalf("plan after close: %+v, %t", got, ok)
+	}
+	c := d.st.Closed[0]
+	must(t, d.handle(ctx, proto.ReopenTab{ID: c.ID}))
+	if _, ok := plan(d, orch); ok && orch != c.ID {
+		t.Fatal("plan stayed under the old id")
+	}
+	got, ok := plan(d, c.ID)
+	if !ok || got.Tasks[0].Workspace != c.ID || len(got.Tasks) != 2 {
+		t.Fatalf("plan after reopen: %+v, %t", got, ok)
+	}
+}
+
+// TestFleetTaskLaunch starts a worker for a task twice and gets one tab,
+// linked to the task; attaching is idempotent and refuses a second tab.
+func TestFleetTaskLaunch(t *testing.T) {
+	d, f, orch := closedDaemon(t, t.TempDir())
+	ctx := context.Background()
+	lead := d.st.Panes[0].ID
+	must(t, d.setFleetPlan(orch, fleetPlan()))
+	project := d.st.Workspaces[0].ProjectID
+	start := proto.NewWorkspace{ProjectID: project, Name: "worker", ParentPane: lead, Task: "t1", Lane: "normal", Cmd: []string{"claude"}}
+	if err := d.newWorkspace(ctx, proto.NewWorkspace{ProjectID: project, ParentPane: lead, Task: "zz", Cmd: []string{"claude"}}); err == nil {
+		t.Fatal("started an unknown task")
+	}
+	tabs := len(d.st.Workspaces)
+
+	var wg sync.WaitGroup
+	for range 2 { // a retry racing the first start
+		wg.Go(func() { must(t, d.newWorkspace(ctx, start)) })
+	}
+	wg.Wait()
+	must(t, d.newWorkspace(ctx, start))
+	st := snapshot(d)
+	if len(st.Workspaces) != tabs+1 {
+		t.Fatalf("%d tabs after three starts of one task, want %d", len(st.Workspaces), tabs+1)
+	}
+	w := st.Workspaces[len(st.Workspaces)-1]
+	p := st.Fleet[orch]
+	task := p.Task("t1")
+	if task.Workspace != w.ID || w.Parent != orch || task.Queued() || !p.Task("t2").Queued() {
+		t.Fatalf("worker %+v, task %+v", w, task)
+	}
+	if n := len(f.panes); n != 2 {
+		t.Fatalf("%d panes started, want 2", n)
+	}
+
+	must(t, d.newSession(ctx, proto.NewSession{Name: "other", Cwd: t.TempDir()}))
+	other := snapshot(d).Workspaces[len(snapshot(d).Workspaces)-1].ID
+	must(t, d.attachFleetTask(orch, "t2", other))
+	must(t, d.attachFleetTask(orch, "t2", other))
+	if err := d.attachFleetTask(orch, "t1", other); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Fatalf("attached a task another tab runs: %v", err)
+	}
+	if p, _ = plan(d, orch); p.Task("t2").Workspace != other {
+		got := p.Task("t2").Workspace
+		t.Fatalf("t2 runs in %q, want %q", got, other)
+	}
+}
+
+// TestPollGroupPRs polls a stack's group PR when no tab is on its branch
+// and takes a tab's PR when one is.
+func TestPollGroupPRs(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	o := f.options()
+	var calls []string
+	o.GroupPR = func(_ context.Context, dir, ref string) (*model.PR, error) {
+		calls = append(calls, dir+" "+ref)
+		return &model.PR{Number: 652, State: model.PROpen, Base: "main", Checks: []model.Check{{Name: "test", State: model.CheckFail}}}, nil
+	}
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.st.Sessions = []model.Session{{ID: "s", Name: "s"}}
+	d.st.Workspaces = []model.Workspace{
+		{ID: "orch", SessionID: "s", Branch: "main", Path: "/r", RepoRoot: "/r"},
+		{ID: "w", SessionID: "s", Branch: "fleet/ui", Path: "/r/.worktrees/ui", RepoRoot: "/r"},
+	}
+	d.st.PRs["w"] = model.PR{Number: 653, State: model.PROpen, Base: "fleet/data"}
+	must(t, d.setFleetPlan("orch", model.FleetPlan{Stacks: []model.FleetStack{
+		{Name: "data", Branch: "fleet/data", PR: 652},
+		{Name: "ui", Branch: "fleet/ui"},
+		{Name: "later", Branch: "fleet/later"},
+	}}))
+	t0 := time.Now()
+	d.pollGroupPRs(t.Context(), t0)
+	if want := []string{"/r 652", "/r fleet/later"}; !slices.Equal(sorted(calls), want) {
+		t.Fatalf("gh calls %q, want %q", calls, want)
+	}
+	p := snapshot(d).Fleet["orch"]
+	if pr := p.Stacks[0].Pull; pr == nil || pr.Number != 652 || pr.CI() != model.CheckFail {
+		t.Fatalf("group PR: %+v", pr)
+	}
+	if pr := p.Stacks[1].Pull; pr == nil || pr.Number != 653 {
+		t.Fatalf("tab's PR: %+v", pr)
+	}
+	calls = nil
+	d.pollGroupPRs(t.Context(), t0.Add(time.Second))
+	if len(calls) != 0 {
+		t.Fatalf("polled again at once: %q", calls)
+	}
+	// A new plan keeps what was polled until the next answer.
+	must(t, d.setFleetPlan("orch", model.FleetPlan{Stacks: []model.FleetStack{{Name: "data", Branch: "fleet/data", PR: 652}}}))
+	if pr := snapshot(d).Fleet["orch"].Stacks[0].Pull; pr == nil || pr.Number != 652 {
+		t.Fatalf("replaced plan lost its group PR: %+v", pr)
+	}
+}
+
+func sorted(s []string) []string {
+	s = slices.Clone(s)
+	slices.Sort(s)
+	return s
+}
+
+// TestStackedStats counts a stacked worker against its PR's base, else its
+// task's onto branch, and the rest against the default branch.
+func TestStackedStats(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	o := f.options()
+	var mu sync.Mutex
+	onto := map[string]string{}
+	o.StatsFrom = func(_ context.Context, wt, base string) (model.BranchStats, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		onto[wt] = base
+		return model.BranchStats{Base: "refs/remotes/origin/" + base, Additions: 1}, nil
+	}
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.st.Sessions = []model.Session{{ID: "s", Name: "s"}}
+	d.st.Workspaces = []model.Workspace{
+		{ID: "orch", SessionID: "s", Path: "/x/repo"},
+		{ID: "pr", SessionID: "s", Path: "/x/a/repo"},
+		{ID: "task", SessionID: "s", Path: "/x/b/repo"},
+		{ID: "plain", SessionID: "s", Path: "/x/c/repo"},
+	}
+	d.st.PRs["pr"] = model.PR{Number: 1, Base: "fleet/data"}
+	must(t, d.setFleetPlan("orch", model.FleetPlan{Tasks: []model.FleetTask{{ID: "t", Onto: "fleet/ui", Workspace: "task"}}}))
+	d.refreshStats(t.Context(), "")
+	if want := map[string]string{"/x/a/repo": "fleet/data", "/x/b/repo": "fleet/ui"}; !reflect.DeepEqual(onto, want) {
+		t.Fatalf("StatsFrom bases %v, want %v", onto, want)
+	}
+	st := snapshot(d)
+	if st.Stats["pr"].Base != "refs/remotes/origin/fleet/data" || st.Stats["plain"].Base != "" || f.statsCalls["/x/c/repo"] != 1 {
+		t.Fatalf("stats %+v, default calls %v", st.Stats, f.statsCalls)
+	}
+}

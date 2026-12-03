@@ -50,3 +50,30 @@ func TestPushed(t *testing.T) {
 	runGit(t, dir, "reset", "--keep", "HEAD^")
 	check(true)
 }
+
+func TestStatsFrom(t *testing.T) {
+	dir := repo(t)
+	runGit(t, dir, "switch", "-c", "fleet/data")
+	writeFile(t, dir, "data.txt", "one\ntwo\n")
+	commit(t, dir)
+	runGit(t, dir, "switch", "-c", "fleet/ui")
+	writeFile(t, dir, "ui.txt", "three\n")
+	commit(t, dir)
+	for _, c := range []struct {
+		onto, base string
+		add, ahead int
+	}{
+		{"", "refs/heads/main", 3, 2},
+		{"fleet/data", "refs/heads/fleet/data", 1, 1},
+		{"gone", "refs/heads/main", 3, 2},
+	} {
+		got, err := StatsFrom(t.Context(), dir, c.onto)
+		if err != nil || got.Base != c.base || got.Additions != c.add || got.Ahead != c.ahead {
+			t.Errorf("StatsFrom(%q) = %+v, %v; want base %s, %d added", c.onto, got, err, c.base, c.add)
+		}
+	}
+	runGit(t, dir, "update-ref", "refs/remotes/origin/fleet/data", "fleet/data")
+	if got, _ := StatsFrom(t.Context(), dir, "fleet/data"); got.Base != "refs/remotes/origin/fleet/data" {
+		t.Errorf("origin's copy not preferred: base %s", got.Base)
+	}
+}
