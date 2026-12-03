@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -47,10 +48,20 @@ func (d *Daemon) addTab(w *model.Workspace, cwd string, cmd, env []string) error
 	if err := d.start(id, cmd, cwd, w.Ports, env); err != nil {
 		return err
 	}
-	d.st.Panes = append(d.st.Panes, model.Pane{ID: id, WorkspaceID: w.ID, Cmd: cmd, Cwd: cwd, Held: len(cmd) > 0, Env: env})
+	p := paneRecord(id, w.ID, cwd, cmd, env)
+	p.Held = len(cmd) > 0
+	d.st.Panes = append(d.st.Panes, p)
 	w.Tabs = append(w.Tabs, model.Tab{ID: newID(), Layout: &layout.Node{Pane: id}})
 	w.ActiveTab = w.Tabs[len(w.Tabs)-1].ID
 	return nil
+}
+
+func paneRecord(id, workspace, cwd string, cmd, env []string) model.Pane {
+	p := model.Pane{ID: id, WorkspaceID: workspace, Cmd: cmd, Cwd: cwd, Env: env}
+	if len(cmd) > 0 {
+		p.Model, p.Effort, _ = config.SplitArgs(cmd[0], cmd[1:])
+	}
+	return p
 }
 
 // removePane forgets a pane and takes it out of its tab. A tab left without

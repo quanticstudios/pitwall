@@ -72,6 +72,8 @@ func Stats(ctx context.Context, worktree string) (model.BranchStats, error) {
 		return stats, err
 	}
 	commonDir := strings.TrimSpace(commonOut)
+	stats.DefaultBranch = originDefaultBranchWith(ctx, r, worktree)
+	stats.Pushed = pushedWith(ctx, r, worktree)
 	base, err := defaultRefWith(ctx, r, worktree)
 	if err != nil || base == "" {
 		return stats, err
@@ -568,6 +570,39 @@ var workspaceSegment = regexp.MustCompile(`[^a-z0-9]+`)
 // Comparison uses the remote ref when available, as aide does.
 func defaultRef(ctx context.Context, dir string) (string, error) {
 	return defaultRefWith(ctx, runner{}, dir)
+}
+
+// OriginDefaultBranch returns the branch named by origin/HEAD, or "" if unknown.
+func OriginDefaultBranch(ctx context.Context, dir string) string {
+	return originDefaultBranchWith(ctx, runner{}, dir)
+}
+
+func originDefaultBranchWith(ctx context.Context, r runner, dir string) string {
+	out, err := r.git(ctx, dir, "symbolic-ref", "--quiet", "--no-recurse", "refs/remotes/origin/HEAD")
+	branch, ok := strings.CutPrefix(strings.TrimSpace(out), "refs/remotes/origin/")
+	if err != nil || !ok || branch == "HEAD" {
+		return ""
+	}
+	return branch
+}
+
+// Pushed reports whether local HEAD matches the observed tip of its branch on origin.
+func Pushed(ctx context.Context, dir string) bool {
+	return pushedWith(ctx, newRunner(ctx, dir), dir)
+}
+
+func pushedWith(ctx context.Context, r runner, dir string) bool {
+	out, err := r.git(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	branch, ok := strings.CutPrefix(strings.TrimSpace(out), "refs/heads/")
+	if err != nil || !ok || branch == "" || branch == "HEAD" {
+		return false
+	}
+	out, err = r.git(ctx, dir, "rev-parse", "HEAD^{commit}", "refs/remotes/origin/"+branch+"^{commit}")
+	if err != nil {
+		return false
+	}
+	local, remote, ok := strings.Cut(strings.TrimSpace(out), "\n")
+	return ok && local == remote
 }
 
 func defaultRefWith(ctx context.Context, r runner, dir string) (string, error) {

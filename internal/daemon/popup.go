@@ -97,7 +97,7 @@ func (d *Daemon) openPopup(m proto.OpenPopup) error {
 	if err := d.start(id, m.Cmd, cwd, w.Ports, env); err != nil {
 		return err
 	}
-	d.st.Panes = append(d.st.Panes, model.Pane{ID: id, WorkspaceID: w.ID, Cmd: m.Cmd, Cwd: cwd, Env: env})
+	d.st.Panes = append(d.st.Panes, paneRecord(id, w.ID, cwd, m.Cmd, env))
 	w.Popup = &model.Popup{Pane: id, Width: m.Width, Height: m.Height, Title: m.Title}
 	if m.Path != "" {
 		if d.pathPopups == nil {

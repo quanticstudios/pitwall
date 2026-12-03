@@ -92,7 +92,7 @@ func TestFleetTimebox(t *testing.T) {
 	parent := "pitwall: worker #2.1 fix-login on the small lane is past twice its 30m timebox with no pull request open."
 	check(d, t0.Add(61*time.Minute), s.Fleet.Nudge, parent)
 	check(d, t0.Add(90*time.Minute), s.Fleet.Nudge, parent)
-	if l := snapshot(d).Workspaces[1].Lane; !l.Nudged || !l.Told {
+	if l := snapshot(d).Workspaces[1].Lane; !l.Nudged || !l.Told || !l.NudgedAt.Equal(t0.Add(31*time.Minute)) || !l.ToldAt.Equal(t0.Add(61*time.Minute)) {
 		t.Fatalf("lane %+v: want Nudged and Told kept for a restart", l)
 	}
 
@@ -231,6 +231,11 @@ func TestFleetEscalate(t *testing.T) {
 	d, f = setup(&s)
 	d.sendMu.Lock()
 	defer d.sendMu.Unlock()
+	d.mu.Lock()
+	d.st.Workspaces[1].Lane.Driver = "Quick"
+	d.st.Workspaces[1].Lane.Model = "sonnet"
+	d.keepPaneSettings("wa", d.panes["wa"], model.ProviderClaude, "Sonnet 5.5", "high")
+	d.mu.Unlock()
 	f.paneNamed("wa").draw("$ go test ./...", "FAIL login_test.go:12")
 	d.pollPRs(context.Background(), t0)
 	snap := snapshot(d)
@@ -256,8 +261,10 @@ func TestFleetEscalate(t *testing.T) {
 	if !slices.Equal(panes[0].Env, []string{"A=1", hooked, "PITWALL_GUARD=1"}) {
 		t.Errorf("env %q", panes[0].Env)
 	}
-	if l := snap.Workspaces[1].Lane; l.Name != "big" || !l.Escalated {
-		t.Errorf("lane %+v: want big, escalated", l)
+	if l := snap.Workspaces[1].Lane; l.Name != "big" || !l.Escalated || !l.EscalatedAt.Equal(t0) ||
+		l.Driver != "Deep" || l.Effort != "max" || l.PrevDriver != "Quick" || l.PrevModel != "Sonnet 5.5" ||
+		l.RouteReason == "" || !l.OrigStart.Equal(t0) || !l.AttemptStart.After(t0) || l.Timebox != 2*time.Hour {
+		t.Errorf("respawned lane: %+v", l)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

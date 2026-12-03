@@ -1,4 +1,4 @@
-18.113
+18.114
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -6,7 +6,7 @@ image.Rectangle{Min image.Point; Max image.Point}
 layout.Node{Pane string; Dir layout.Dir; Ratios []float64; Children []*layout.Node}
 model.Activity{PaneID string; WorkspaceID string; Provider model.Provider; SessionID string; State model.AgentState; Detail string; Command string; UpdatedAt time.Time; Notice bool; Unseen bool; Resumes time.Time; AutoContinues bool; QuietSince time.Time; Repeats int; Repeating string; Options []string; OptionNotes []string; Buttons []string; Menu bool; Background bool}
 model.Away{Chat string; Since time.Time; At time.Time; Replies int; Turns int; Edited []string; EditedN int; Commands int; Failed string; Tests string; Item string; Seq int64; Status string; Needs string; Asking bool}
-model.BranchStats{Additions int; Deletions int; MergeStatus model.MergeStatus; Ahead int; Behind int; Base string; Compare string}
+model.BranchStats{Additions int; Deletions int; MergeStatus model.MergeStatus; Ahead int; Behind int; Base string; Compare string; DefaultBranch string; Pushed bool}
 model.Chat{ID string; WorkspaceID string; Provider model.Provider; Model string; Effort string; Mode string; Title string; RecentPrompt string; Pinned bool; State string; Pending int; Queued int; QueueHeld string; Turns int; Seq int64; UpdatedAt time.Time; Terminal string}
 model.ChatQueue{N int; Held string}
 model.Check{Name string; State model.CheckState}
@@ -16,7 +16,7 @@ model.Form{ID string; WorkspaceID string; PaneID string; Spec string; Title stri
 model.Headline{Turn string; Text string}
 model.Inbox{Items []model.InboxItem; Moving int}
 model.InboxItem{Kind model.InboxKind; WorkspaceID string; PaneID string; At int64; Tab string; Text string; Command string; Answers []string; Form string}
-model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string}
+model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string; Driver string; Model string; Effort string; PrevDriver string; PrevModel string; RouteReason string; OrigStart time.Time; AttemptStart time.Time; NudgedAt time.Time; ToldAt time.Time; EscalatedAt time.Time}
 model.LimitResume{PaneID string; SessionID string; Provider model.Provider; Turn time.Time; Since time.Time; Resets time.Time; Message string; Pending bool; Drafting bool}
 model.LoadUser{Kind model.LoadUserKind; Name string; Agent string; WorkspaceID string; PaneID string; CPUPct float64; MemBytes uint64}
 model.MachineLoad{CPU int; Mem int; DiskFree int; CPUPegged bool; Seq uint64; Detail *model.MachineLoadDetail}
@@ -24,8 +24,8 @@ model.MachineLoadDetail{PerCore []int; LoadAvg [3]float64; MemUsedBytes uint64; 
 model.Origin{Daemon string; Session string}
 model.Orphan{Root string; Path string; Branch string; Committed time.Time; Teardown string; Dirty bool}
 model.Overlap{WorkspaceID string; Branch string; Files []string; Conflicts int}
-model.PR{Number int; State model.PRState; Draft bool; URL string; Review model.Review; ChangeRequests []string; Conflicts bool; Checks []model.Check; Head string; Reason model.Reason; Detail string}
-model.Pane{ScrollbackFile string; ID string; WorkspaceID string; Cmd []string; Cwd string; Title string; TmuxTitle string; TmuxHoldFailed bool; Exited bool; ExitCode int; ExitUnknown bool; Held bool; Provider model.Provider; SessionID string; LimitResume *model.LimitResume; ResumeCmd []string; Prompt string; LastPromptAt time.Time; AgentMode string; Transcript string; HooksMissing bool; RemoteControl bool; Env []string; History *model.PaneHistory; Program *model.Program}
+model.PR{Number int; State model.PRState; Draft bool; URL string; Review model.Review; ChangeRequests []string; Conflicts bool; Checks []model.Check; Head string; Base string; Reason model.Reason; Detail string}
+model.Pane{ScrollbackFile string; ID string; WorkspaceID string; Cmd []string; Model string; Effort string; Cwd string; Title string; TmuxTitle string; TmuxHoldFailed bool; Exited bool; ExitCode int; ExitUnknown bool; Held bool; Provider model.Provider; SessionID string; LimitResume *model.LimitResume; ResumeCmd []string; Prompt string; LastPromptAt time.Time; AgentMode string; Transcript string; HooksMissing bool; RemoteControl bool; Env []string; History *model.PaneHistory; Program *model.Program}
 model.PaneHistory{Cols int; SavedAt time.Time; Data []uint8}
 model.Popup{Pane string; Width string; Height string; Title string}
 model.PortBlock{First int; Last int}
@@ -128,7 +128,7 @@ proto.NewGroup{Name string; WorkspaceIDs []string}
 proto.NewSession{Profile string; Name string; Cwd string; GroupID string; SessionID string; Cmd []string; FromPane string; Loose bool; ParentPane string; Env []string; Monitor bool; ID string; ParentTab string}
 proto.NewTab{Profile string; WorkspaceID string; Cwd string; FromPane string}
 proto.NewTask{Task model.Task; Queue bool; FromPane string}
-proto.NewWorkspace{ProjectID string; Name string; From model.WorktreeFrom; Cmd []string; ParentPane string; Root string; Env []string; Lane string; ID string; ParentTab string; SessionID string; Timebox time.Duration; Nudge string}
+proto.NewWorkspace{ProjectID string; Name string; From model.WorktreeFrom; Cmd []string; ParentPane string; Root string; Env []string; Lane string; ID string; ParentTab string; SessionID string; Timebox time.Duration; Nudge string; Driver string}
 proto.OpenForm{ID string; Pane string; Spec string; Update bool}
 proto.OpenPane{WorkspaceID string; TabID string; Target string; Dir layout.Dir; Cmd []string}
 proto.OpenPopup{WorkspaceID string; Pane string; Cmd []string; Dir string; Width string; Height string; Title string; Path string}

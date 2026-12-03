@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Fleet workers keep their original task start and freeze each attempt's timebox. When a new agent takes over after repeated CI failures, pitwall keeps the previous preset and model.
+
 ## v0.3.26
 
 - Timing gives sleeps, polling loops outside GitHub commands, and Pitwall waits their own categories. The report counts turns with unknown wait reasons. Agent errors groups no-match searches, full-command cleanup failures, and missing Python modules by cause.

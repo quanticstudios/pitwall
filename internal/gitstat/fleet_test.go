@@ -1,0 +1,49 @@
+package gitstat
+
+import "testing"
+
+func TestOriginDefaultBranch(t *testing.T) {
+	dir := repo(t)
+	if got := OriginDefaultBranch(t.Context(), dir); got != "" {
+		t.Fatalf("with no origin/HEAD: %q, want unknown", got)
+	}
+	if got, err := defaultRef(t.Context(), dir); got != "refs/heads/main" || err != nil {
+		t.Fatalf("diff base = %q, %v; want refs/heads/main", got, err)
+	}
+	runGit(t, dir, "update-ref", "refs/remotes/origin/team/trunk", "HEAD")
+	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/team/trunk")
+	if got := OriginDefaultBranch(t.Context(), dir); got != "team/trunk" {
+		t.Fatalf("origin/HEAD = %q, want team/trunk", got)
+	}
+	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/main")
+	if got := OriginDefaultBranch(t.Context(), dir); got != "" {
+		t.Fatalf("origin/HEAD pointing outside origin: %q, want unknown", got)
+	}
+}
+
+func TestPushed(t *testing.T) {
+	dir := repo(t)
+	remote := t.TempDir()
+	runGit(t, remote, "init", "--bare")
+	runGit(t, dir, "remote", "add", "origin", remote)
+	runGit(t, dir, "switch", "-c", "fleet/worker")
+	check := func(want bool) {
+		t.Helper()
+		if got := Pushed(t.Context(), dir); got != want {
+			t.Errorf("Pushed = %t, want %t", got, want)
+		}
+		got, err := Stats(t.Context(), dir)
+		if err != nil || got.Pushed != want {
+			t.Errorf("Stats.Pushed = %t, %v; want %t", got.Pushed, err, want)
+		}
+	}
+	check(false)
+	runGit(t, dir, "push", "origin", "fleet/worker")
+	check(true)
+	runGit(t, dir, "switch", "--detach")
+	check(false)
+	runGit(t, dir, "switch", "fleet/worker")
+	writeFile(t, dir, "file.txt", "local work\n")
+	commit(t, dir)
+	check(false)
+}

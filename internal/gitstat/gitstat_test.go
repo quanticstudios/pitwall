@@ -110,6 +110,7 @@ func TestCompare(t *testing.T) {
 	runGit(t, dir, "update-ref", "refs/remotes/origin/feature", "HEAD")
 	runGit(t, dir, "branch", "--set-upstream-to=origin/feature")
 	want.Compare = "https://gitlab.example.com/me/widgets/-/compare/main...feature"
+	want.Pushed = true
 	checkStats(t, dir, want)
 	runGit(t, dir, "remote", "set-url", "origin", "https://github.com/me/widgets.git")
 	want.Compare = ""
@@ -175,7 +176,7 @@ func TestDefaultRef(t *testing.T) {
 	writeFile(t, dir, "feature.txt", "feature\n")
 	commit(t, dir)
 	runGit(t, dir, "branch", "-f", "trunk", "HEAD")
-	checkStats(t, dir, model.BranchStats{Additions: 1, Ahead: 1, MergeStatus: model.MergeClean, Base: "refs/remotes/origin/trunk"})
+	checkStats(t, dir, model.BranchStats{Additions: 1, Ahead: 1, MergeStatus: model.MergeClean, Base: "refs/remotes/origin/trunk", DefaultBranch: "trunk"})
 }
 
 func TestWorktrees(t *testing.T) {

@@ -1,4 +1,5 @@
 {
+  "baseRefName": "stack/base",
   "isDraft": false,
   "mergeable": "MERGEABLE",
   "number": 123,

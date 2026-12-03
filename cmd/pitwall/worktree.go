@@ -184,12 +184,12 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		}
 		if host != "" {
 			m := proto.StateMsg{State: state, Level: level}
-			return newWorktreeOnHost(ctx, conn, out, errOut, m, root, host, repo, tabID, args[0], f, cmd, vars, lane)
+			return newWorktreeOnHost(ctx, conn, out, errOut, m, root, host, repo, tabID, args[0], f, cmd, vars, lane, preset)
 		}
 		if lane != "" && level < proto.LaneLevel {
 			return errors.New("the pitwall daemon running is older than this pitwall and would not keep the lane's timebox; it works once the daemon restarts")
 		}
-		return newWorktree(conn, out, state, level, root, args[0], f, cmd, vars, lane)
+		return newWorktree(conn, out, state, level, root, args[0], f, cmd, vars, lane, preset)
 	case "rm":
 		return removeWorktree(ctx, conn, in, errOut, state, root, args[0], force, approve, level)
 	}
@@ -297,9 +297,12 @@ func listWorktrees(ctx context.Context, out io.Writer, state model.State, roots 
 // Run from an agent's pane, the tab joins the agent's group instead, and
 // no group is made. With no session the daemon makes one, as pitwall new
 // does.
-func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, root, name string, from model.WorktreeFrom, cmd, vars []string, lane string) error {
+func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, root, name string, from model.WorktreeFrom, cmd, vars []string, lane, preset string) error {
 	session, _ := currentSession(state, "")
 	msg := proto.NewWorkspace{Name: name, From: from, Cmd: cmd, Env: vars, ParentPane: os.Getenv("PITWALL_PANE"), Lane: lane}
+	if lane != "" {
+		msg.Driver = preset
+	}
 	if parent, err := resolveTab(state, "", ""); err == nil && level >= proto.WorkspaceRootLevel {
 		session.ID, msg.Root = parent.SessionID, root
 	} else {

@@ -386,7 +386,7 @@ func TestRESTSidebarFields(t *testing.T) {
 		t.Fatal(r.Err)
 	}
 	pr := r.PR
-	if pr.Number != 7 || pr.URL != "https://github.com/example/widgets/pull/7" || !pr.Draft || !pr.Conflicts || pr.Head != "sha" || pr.State != model.PROpen || pr.Review != model.ReviewChanges || len(pr.ChangeRequests) != 1 || pr.ChangeRequests[0] != "request3" || pr.Detail != "conflicts with release" {
+	if pr.Number != 7 || pr.URL != "https://github.com/example/widgets/pull/7" || !pr.Draft || !pr.Conflicts || pr.Head != "sha" || pr.Base != "release" || pr.State != model.PROpen || pr.Review != model.ReviewChanges || len(pr.ChangeRequests) != 1 || pr.ChangeRequests[0] != "request3" || pr.Detail != "conflicts with release" {
 		t.Fatalf("sidebar fields: %+v", pr)
 	}
 	metadata("u2", false, false)
@@ -417,10 +417,18 @@ func TestRESTSidebarFields(t *testing.T) {
 	metadata("u4", false, true)
 	f.set("repos/example/widgets/git/ref/heads/release", fakeResponse{Body: `{"object":{"sha":"release2"}}`, ETag: "release2"})
 	p.now = func() time.Time { return time.Now().Add(OpenEvery) }
-	f.set("repos/example/widgets/pulls/7", fakeResponse{Body: strings.Replace(pullJSON(7, "feature", "example/widgets", "sha", "u4", "open"), `"mergeable":true`, `"mergeable":false`, 1), ETag: "base-moved"})
+	detail := strings.Replace(pullJSON(7, "feature", "example/widgets", "sha", "u4", "open"), `"mergeable":true`, `"mergeable":false`, 1)
+	f.set("repos/example/widgets/pulls/7", fakeResponse{Body: strings.Replace(detail, `"ref":"main"`, `"ref":"release"`, 1), ETag: "base-moved"})
 	r = p.Poll(context.Background(), []string{dir})[dir]
 	if r.Err != nil || !r.PR.Conflicts {
 		t.Fatalf("base update left stale mergeability: %+v", r)
+	}
+	f.set(pullsURL, fakeResponse{Body: "[" + detail + "]", ETag: "retargeted"})
+	f.set("repos/example/widgets/pulls/7", fakeResponse{Body: detail, ETag: "retargeted"})
+	p.Invalidate(dir)
+	r = p.Poll(context.Background(), []string{dir})[dir]
+	if r.Err != nil || r.PR == nil || r.PR.Base != "main" || r.PR.Head != "sha" {
+		t.Fatalf("retargeted PR: %+v", r)
 	}
 }
 

@@ -59,6 +59,8 @@ type PR struct {
 	Checks    []Check
 	// Head is the commit GitHub sees at the tip of the branch.
 	Head string
+	// Base is the branch the pull request targets.
+	Base string
 	// Reason is why it is not ready to merge, with Detail in a few words:
 	// "conflicting", "conflicts with main".
 	Reason Reason

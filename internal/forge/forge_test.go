@@ -52,7 +52,7 @@ func TestParse(t *testing.T) {
 		want model.PR
 		ci   model.CheckState
 	}{
-		{"open.json", model.PR{Number: 123, State: model.PROpen, URL: "https://github.com/example/widgets/pull/123", Review: model.ReviewChanges,
+		{"open.json", model.PR{Number: 123, State: model.PROpen, URL: "https://github.com/example/widgets/pull/123", Review: model.ReviewChanges, Base: "stack/base",
 			Checks: []model.Check{
 				{Name: "build", State: model.CheckPass}, {Name: "test (ubuntu-latest)", State: model.CheckFail}, {Name: "lint", State: model.CheckPending},
 				{Name: "deploy-preview", State: model.CheckSkip}, {Name: "ci/circleci: e2e", State: model.CheckPending}, {Name: "license/cla", State: model.CheckPass},

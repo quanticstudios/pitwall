@@ -183,7 +183,7 @@ func (d *Daemon) tmux(m proto.Tmux) (string, error) {
 		if e = d.start(id, cmd, cwd, w.Ports, env); e != nil {
 			return "", e
 		}
-		d.st.Panes = append(d.st.Panes, model.Pane{ID: id, WorkspaceID: w.ID, Cmd: cmd, Cwd: cwd, Env: env})
+		d.st.Panes = append(d.st.Panes, paneRecord(id, w.ID, cwd, cmd, env))
 		dir := layout.Vertical
 		if p.Has('h') {
 			dir = layout.Horizontal
@@ -242,7 +242,8 @@ func (d *Daemon) tmux(m proto.Tmux) (string, error) {
 			return "", e
 		}
 		title := pane.TmuxTitle
-		*pane = model.Pane{ID: id, WorkspaceID: pane.WorkspaceID, Cmd: cmd, Cwd: cwd, Env: env, Title: title, TmuxTitle: title, Held: held, TmuxHoldFailed: holdFailed}
+		*pane = paneRecord(id, pane.WorkspaceID, cwd, cmd, env)
+		pane.Title, pane.TmuxTitle, pane.Held, pane.TmuxHoldFailed = title, title, held, holdFailed
 		d.changed()
 		next := d.panes[id]
 		d.mu.Unlock()

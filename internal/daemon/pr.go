@@ -291,7 +291,7 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 			notes = append(notes, d.greenNotes(answered, keys)...)
 		}
 		if fleetOn {
-			escs = d.escalations(answered, keys, fleet.Fleet.Escalate)
+			escs = d.escalations(answered, keys, fleet.Fleet.Escalate, now)
 		}
 		if failures || reviews {
 			sends = d.autoSends(answered, keys, failures, reviews, fleetOn && fleet.Fleet.Escalate != "off")

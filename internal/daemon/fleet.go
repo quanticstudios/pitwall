@@ -75,27 +75,32 @@ func (d *Daemon) checkFleet(now time.Time) {
 	d.mu.Lock()
 	for i := range d.st.Workspaces {
 		w := &d.st.Workspaces[i]
-		tb, nudge := w.Lane.Timebox, cmp.Or(w.Lane.Nudge, s.Fleet.Nudge, config.DefaultNudge)
-		if tb <= 0 && w.Lane.Nudge == "" && on {
-			tb, nudge = s.Fleet.Timebox(w.Lane.Name), s.Fleet.Nudge
+		l := &w.Lane
+		if !on && l.Nudge == "" && (l.Timebox == 0 || !l.AttemptStart.IsZero()) {
+			continue
 		}
-		if tb <= 0 || w.Lane.Start.IsZero() || w.Lane.Nudged && w.Lane.Told {
+		tb, nudge := l.Timebox, cmp.Or(l.Nudge, s.Fleet.Nudge, config.DefaultNudge)
+		if on && l.AttemptStart.IsZero() && tb <= 0 && l.Nudge == "" {
+			tb = s.Fleet.Timebox(l.Name)
+		}
+		start := cmp.Or(l.AttemptStart, l.Start)
+		if tb <= 0 || start.IsZero() || l.Nudged && l.Told {
 			continue
 		}
 		if pr, ok := d.st.PRs[w.ID]; ok && pr.State != model.PRClosed {
 			continue
 		}
-		age := now.Sub(w.Lane.Start)
+		age := now.Sub(start)
 		worker := d.agentPane(*w)
-		if age >= tb && !w.Lane.Nudged {
-			w.Lane.Nudged = true
+		if age >= tb && !l.Nudged {
+			l.Nudged, l.NudgedAt = true, now
 			d.changed()
 			if worker != "" {
 				notes = append(notes, note{worker, nudge})
 			}
 		}
-		if age >= 2*tb && !w.Lane.Told {
-			w.Lane.Told = true
+		if age >= 2*tb && !l.Told {
+			l.Told, l.ToldAt = true, now
 			d.changed()
 			if p := d.workspace(w.Parent); p != nil {
 				if to := d.agentPane(*p); to != "" {
@@ -127,7 +132,7 @@ type escalation struct {
 // pull request has a failed check on a head auto_send_failures has not
 // sent, after it sent autoSendMax, and marks each escalated. Callers hold
 // d.mu.
-func (d *Daemon) escalations(answered map[string]bool, keys map[string]string, mode string) []escalation {
+func (d *Daemon) escalations(answered map[string]bool, keys map[string]string, mode string, now time.Time) []escalation {
 	if mode == "off" {
 		return nil
 	}
@@ -145,7 +150,7 @@ func (d *Daemon) escalations(answered map[string]bool, keys map[string]string, m
 		if pane == "" {
 			continue
 		}
-		w.Lane.Escalated = true
+		w.Lane.Escalated, w.Lane.EscalatedAt = true, now
 		d.changed()
 		out = append(out, escalation{w.ID, k, d.st.LivePath(*w), pane, pr})
 	}
@@ -178,9 +183,8 @@ func (d *Daemon) escalate(ctx context.Context, s config.Settings, e escalation) 
 	d.sendNotes(notes)
 }
 
-// respawn closes e's agent pane and starts preset, the big lane's, in its
-// place in the same worktree. Its brief is the worker contract, the
-// branch's diff stat, the failed checks and the old agent's last screen.
+// respawn starts the big lane's preset, then closes e's agent pane. The
+// brief includes the contract, diff stat, failed checks and old screen.
 func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, preset config.AgentPreset) error {
 	d.mu.Lock()
 	old := d.panes[e.pane]
@@ -231,11 +235,23 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		d.mu.Unlock()
 		return err
 	}
-	d.st.Panes = append(d.st.Panes, model.Pane{ID: id, WorkspaceID: w.ID, Cmd: cmd, Cwd: w.Path, Env: env})
+	p := paneRecord(id, w.ID, w.Path, cmd, env)
+	d.st.Panes = append(d.st.Panes, p)
+	l := w.Lane
+	prevModel := d.settingsOf(e.pane).model
+	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == e.pane }); i >= 0 {
+		prevModel = cmp.Or(prevModel, d.st.Panes[i].Model)
+	}
 	w.Tabs[ti].Layout = d.o.Split(w.Tabs[ti].Layout, e.pane, id, layout.Horizontal)
 	closing := d.removePane(e.pane)
 	if w = d.workspace(e.ws); w != nil {
-		w.Lane = model.Lane{Name: "big", Start: time.Now(), Escalated: true}
+		now := time.Now()
+		w.Lane = model.Lane{
+			Name: "big", Driver: preset.Name, Model: p.Model, Effort: p.Effort,
+			PrevDriver: l.Driver, PrevModel: cmp.Or(prevModel, l.Model), RouteReason: "CI failed again",
+			Start: now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,
+			Timebox: s.Fleet.Timebox("big"), Escalated: true, EscalatedAt: cmp.Or(l.EscalatedAt, now),
+		}
 	}
 	delete(d.prs.sent, e.key) // the new agent gets its own sends
 	delete(d.prs.red, e.key)

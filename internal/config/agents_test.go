@@ -120,6 +120,9 @@ func TestPresetArgs(t *testing.T) {
 		{"/usr/bin/claude", []string{"--effort", "huge", "--model", "opus"}, "opus", "", []string{"--effort", "huge"}},
 		{"pi", []string{"--model", "openai/gpt-x:turbo"}, "openai/gpt-x:turbo", "", nil},
 		{"opencode", []string{"-m", "a/b#max"}, "a/b", "max", nil},
+		{"codex.exe", []string{"-m=gpt-x", "-c", "model_reasoning_effort=high"}, "gpt-x", "high", nil},
+		{"agy", []string{"--model=gemini-4-neon", "--effort=xhigh"}, "gemini-4-neon", "xhigh", nil},
+		{"claude", []string{"--", "--model", "part-of-the-prompt"}, "", "", []string{"--", "--model", "part-of-the-prompt"}},
 	} {
 		m, e, rest := SplitArgs(tc.agent, tc.args)
 		if m != tc.model || e != tc.effort || !slices.Equal(rest, tc.rest) {

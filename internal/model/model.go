@@ -230,16 +230,23 @@ type Chat struct {
 // one nudge past the lane's timebox, one message to the parent tab past
 // twice the timebox, and one escalation on repeat red checks.
 type Lane struct {
-	Name  string // small, normal or big
-	Start time.Time
+	Name  string    // small, normal or big
+	Start time.Time // attempt start for clients and saves without AttemptStart
 	// Nudged, Told and Escalated are set once each is done, so a daemon
 	// restart does not repeat them.
 	Nudged, Told, Escalated bool
-	// Timebox and Nudge came with a worker from another machine's lane;
-	// With both 0 and "", use this daemon's [fleet]. A carried Nudge is
-	// always nonempty, so a carried zero Timebox keeps the timer disabled.
+	// Timebox is frozen for new attempts. A zero timebox disables their timer.
+	// Nudge holds the source host's text when the worker starts remotely.
 	Timebox time.Duration
 	Nudge   string
+
+	Driver, Model, Effort string // preset name and launch settings
+	PrevDriver, PrevModel string
+	RouteReason           string
+	OrigStart             time.Time // task start, preserved across attempts
+	AttemptStart          time.Time
+	NudgedAt, ToldAt      time.Time
+	EscalatedAt           time.Time
 }
 
 // PortBlock is the TCP ports First to Last; the zero value is none.
@@ -301,6 +308,8 @@ type Pane struct {
 	ID          string
 	WorkspaceID string
 	Cmd         []string // argv as launched; empty means the user's shell
+	Model       string   `json:",omitempty"`
+	Effort      string   `json:",omitempty"`
 	// Cwd is where the pane started; the daemon follows a shell at its
 	// prompt into the directory it changes to, about once a second.
 	Cwd            string
@@ -432,12 +441,15 @@ type BranchStats struct {
 	MergeStatus MergeStatus
 	Ahead       int
 	Behind      int
-	// Base is the default branch's ref the rest is counted against, such as
-	// "refs/remotes/origin/main"; "" from a daemon before proto.Level 2.
+	// Base is the ref used for comparison, such as "refs/remotes/origin/main".
 	Base string
 	// Compare is the web page to open a pull request on, for a branch
 	// with commits pushed to an origin that is not GitHub; else "".
 	Compare string
+	// DefaultBranch is the name in origin/HEAD, or "" when unknown.
+	DefaultBranch string
+	// Pushed reports that the observed remote branch tip matches local HEAD.
+	Pushed bool
 }
 
 // Session is a named set of tabs and groups, like a tmux session. A window
