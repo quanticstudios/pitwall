@@ -82,7 +82,8 @@ func (lw *limitWatch) watch(stop <-chan struct{}, invalidate func()) {
 		agy := lw.agy.Read(ctx, force)
 		lw.set(append(local, agy...), time.Now())
 		invalidate()
-		if due {
+		// Only a fresh result satisfies a refresh queued during the read.
+		if due && len(agy) > 0 && agy[0].Seen.After(now) {
 			select {
 			case <-poke:
 			default:

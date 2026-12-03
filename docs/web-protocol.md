@@ -796,9 +796,11 @@ same with or without it. Any client may send it.
 What Settings, Usage shows: each plan limit as its agent last reported it,
 and the tokens and cost of every agent's session files on this machine,
 by day and by session, over `days` days ending today (1 to 90, 30 when
-left out). The limits come from pitwall statusline's files and 8 days of
-Codex rollouts; the calls from the files `flow.Sources` names. Reading
-them can take seconds, so the result may come after later commands'.
+left out). The limits come from pitwall statusline's files, 8 days of
+Codex rollouts, and `agy usage --json`. A limit can include a `description`
+from the provider, such as the list of models that share its quota.
+Session files come from `flow.Sources`. Reading them can take seconds, so
+the result may come after later commands'.
 
 ```json
 {"type": "readUsage", "id": "19", "days": 2}

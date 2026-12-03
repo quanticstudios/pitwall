@@ -61,8 +61,12 @@ func usageData(u Usage, now time.Time, days int) map[string]any {
 			}
 			windows = append(windows, m)
 		}
-		limits = append(limits, map[string]any{"provider": l.Provider, "profile": l.Profile, "profileLabel": l.ProfileLabel,
-			"name": l.Name, "seen": l.Seen.UTC(), "windows": windows})
+		limit := map[string]any{"provider": l.Provider, "profile": l.Profile, "profileLabel": l.ProfileLabel,
+			"name": l.Name, "seen": l.Seen.UTC(), "windows": windows}
+		if l.Description != "" {
+			limit["description"] = l.Description
+		}
+		limits = append(limits, limit)
 	}
 	daily := make([]map[string]any, len(r.Days))
 	for i, d := range r.Days {

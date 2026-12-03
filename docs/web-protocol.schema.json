@@ -1958,7 +1958,11 @@
         },
         "name": {
           "type": "string",
-          "description": "Codex's name for a model's own limit, \"\" for the agent's main one."
+          "description": "The model or quota group name, \"\" for the agent's main limit."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional text from the provider, such as the models that share a quota group."
         },
         "seen": {
           "type": "string",
