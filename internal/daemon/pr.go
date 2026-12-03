@@ -39,7 +39,7 @@ type prPoll struct {
 	// with its own rate limit pause.
 	groups     map[string]*prSeen
 	groupPause time.Time
-	common     map[string]string // repo toplevel: git common dir
+	common     map[string]commonDirSeen // repo toplevel: git common dir lookup
 }
 
 // prRed remembers the pull request and pane that received failed checks,
@@ -53,6 +53,7 @@ type prRed struct {
 type prSeen struct {
 	at    time.Time // zero: due now
 	pr    *model.PR // the last PR gh reported, kept through errors
+	ref   string    // the head branch or PR ref of the last successful lookup
 	err   error
 	fails int // errors in a row, for forge.Next
 }
@@ -130,6 +131,7 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 	live := map[string]bool{}   // keys some tab has
 	d.mu.Lock()
 	hidden := d.hidden()
+	withFleet := len(d.st.Fleet) > 0
 	for _, w := range d.st.Workspaces {
 		if w.Branch == "" {
 			continue
@@ -170,11 +172,7 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 	}
 	d.mu.Unlock()
 
-	type got struct {
-		pr  *model.PR
-		err error
-	}
-	answers := map[string]got{}
+	answers := map[string]forge.Result{}
 	if d.o.PRs != nil && len(jobs) > 0 {
 		dirs := make([]string, 0, len(jobs))
 		for _, j := range jobs {
@@ -186,18 +184,21 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 			return
 		}
 		for _, j := range jobs {
-			r := batch[j.dir]
-			answers[j.key] = got{r.PR, r.Err}
+			answers[j.key] = batch[j.dir]
 		}
 	} else {
 		for _, j := range jobs {
 			cctx, cancel := context.WithTimeout(ctx, prTimeout)
 			pr, err := d.o.PR(cctx, j.dir)
+			var ref string
+			if err == nil && withFleet {
+				ref, _ = d.o.Branch(cctx, j.dir)
+			}
 			cancel()
 			if ctx.Err() != nil {
 				return
 			}
-			answers[j.key] = got{pr, err}
+			answers[j.key] = forge.Result{PR: pr, Err: err, Ref: ref}
 			if errors.Is(err, forge.ErrRateLimited) {
 				break
 			}
@@ -221,21 +222,21 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 			continue // its tabs went while gh ran
 		}
 		previous := s.err
-		s.at, s.err = now, a.err
+		s.at, s.err = now, a.Err
 		switch {
-		case a.err == nil:
-			s.pr, s.fails = a.pr, 0
-		case errors.Is(a.err, forge.ErrNoGH):
-			s.pr, s.fails = nil, 0
-		case errors.Is(a.err, forge.ErrRateLimited):
+		case a.Err == nil:
+			s.pr, s.fails, s.ref = a.PR, 0, a.Ref
+		case errors.Is(a.Err, forge.ErrNoGH):
+			s.pr, s.fails, s.ref = nil, 0, ""
+		case errors.Is(a.Err, forge.ErrRateLimited):
 			if d.o.PRWait == nil {
 				d.prs.pause = now.Add(forge.RateLimitPause)
-				log.Printf("pull requests: %q; pausing", a.err)
+				log.Printf("pull requests: %q; pausing", a.Err)
 			}
 		default:
 			s.fails++
-			if previous == nil || previous.Error() != a.err.Error() {
-				msg := a.err.Error()
+			if previous == nil || previous.Error() != a.Err.Error() {
+				msg := a.Err.Error()
 				if !strings.HasPrefix(msg, "gh api: HTTP ") {
 					dir, branch, _ := strings.Cut(k, "\x00")
 					msg += " (" + dir + ", " + branch + ")"

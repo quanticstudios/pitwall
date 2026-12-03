@@ -281,11 +281,11 @@ func TestRESTForkPaginationAndMerged(t *testing.T) {
 	f.set(page2, fakeResponse{Body: "[" + pullJSON(1, "feature", "example/widgets", "a", "u1", "open") + "]", ETag: "page2"})
 	f.details(1, "feature", "a", "u1")
 	batch := p.Poll(context.Background(), []string{dir, foreign})
-	if other := batch[foreign]; other.Err != nil || other.PR != nil {
+	if other := batch[foreign]; other.Err != nil || other.PR != nil || other.Ref != "foreign" {
 		t.Fatalf("fork-only branch matched: %+v", other)
 	}
 	r := batch[dir]
-	if r.Err != nil || r.PR.Number != 1 {
+	if r.Err != nil || r.PR.Number != 1 || r.Ref != "feature" {
 		t.Fatalf("fork match or pagination: %+v", r)
 	}
 	p.Invalidate(dir)
@@ -303,7 +303,9 @@ func TestRESTForkPaginationAndMerged(t *testing.T) {
 		t.Fatalf("merge: %+v", r)
 	}
 	p.now = func() time.Time { return time.Now().Add(time.Hour) }
-	p.Poll(context.Background(), []string{dir})
+	if cached := p.Poll(context.Background(), []string{dir})[dir]; cached.Ref != "feature" {
+		t.Fatalf("cached result lost the lookup ref: %+v", cached)
+	}
 	if f.calls("repos/example/widgets/pulls?state=all&head=example%3Afeature") != 1 {
 		t.Fatal("merged branch looked up again")
 	}

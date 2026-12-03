@@ -153,6 +153,12 @@ func TestPollGroupPRs(t *testing.T) {
 	o.CommonDir = func(_ context.Context, dir string) string {
 		return map[string]string{"/r": "/r/.git", "/wt/ui": "/r/.git", "/wt/data": "/r/.git"}[dir]
 	}
+	o.PRs = func(context.Context, []string) map[string]forge.Result {
+		return map[string]forge.Result{
+			"/wt/ui":   {Ref: "fleet/ui", PR: &model.PR{Number: 653, State: model.PROpen, Base: "fleet/data"}},
+			"/wt/data": {Ref: "fleet/data", PR: &model.PR{Number: 999, State: model.PROpen}},
+		}
+	}
 	d, err := NewWith(o)
 	if err != nil {
 		t.Fatal(err)
@@ -165,14 +171,13 @@ func TestPollGroupPRs(t *testing.T) {
 		{ID: "w", SessionID: "s", Branch: "fleet/ui", Path: "/wt/ui", RepoRoot: "/wt/ui"},
 		{ID: "x", SessionID: "s", Branch: "fleet/data", Path: "/wt/data", RepoRoot: "/wt/data"},
 	}
-	d.st.PRs["w"] = model.PR{Number: 653, State: model.PROpen, Base: "fleet/data"}
-	d.st.PRs["x"] = model.PR{Number: 999, State: model.PROpen} // not the stack's group PR
 	must(t, d.setFleetPlan("orch", model.FleetPlan{Stacks: []model.FleetStack{
 		{Name: "data", Branch: "fleet/data", PR: 652},
 		{Name: "ui", Branch: "fleet/ui"},
 		{Name: "later", Branch: "fleet/later"},
 	}}))
 	t0 := time.Now()
+	d.pollPRs(t.Context(), t0)
 	d.pollGroupPRs(t.Context(), t0)
 	if want := []string{"/r 652", "/r fleet/later"}; !slices.Equal(sorted(calls), want) {
 		t.Fatalf("gh calls %q, want %q", calls, want)
@@ -406,27 +411,45 @@ func TestGroupPRsApart(t *testing.T) {
 	}
 	d.st.Sessions = []model.Session{{ID: "s", Name: "s"}}
 	d.st.Workspaces = []model.Workspace{{ID: "orch", SessionID: "s", Path: "/r", RepoRoot: "/r"}}
-	must(t, d.setFleetPlan("orch", model.FleetPlan{Stacks: []model.FleetStack{{Name: "a", Branch: "a"}, {Name: "b", Branch: "b"}}}))
+	must(t, d.setFleetPlan("orch", model.FleetPlan{Stacks: []model.FleetStack{
+		{Name: "a", Branch: "a"}, {Name: "b", Branch: "b"}, {Name: "c", Branch: "c"},
+	}}))
 	t0 := time.Now()
 	d.pollGroupPRs(t.Context(), t0)
 	if !d.prs.pause.IsZero() || !d.prs.groupPause.After(t0) {
 		t.Fatalf("a group rate limit paused pause %v, group pause %v", d.prs.pause, d.prs.groupPause)
 	}
-	o.GroupPR = func(context.Context, string, string) (*model.PR, error) {
+	var roundDeadline time.Time
+	o.GroupPR = func(ctx context.Context, _, ref string) (*model.PR, error) {
 		calls++
-		time.Sleep(2 * time.Millisecond)
-		return nil, nil
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > groupBudget {
+			t.Fatalf("group lookup deadline %v exceeds the %v round budget", deadline, groupBudget)
+		}
+		if !roundDeadline.IsZero() && !deadline.Equal(roundDeadline) {
+			t.Fatalf("lookup %s got a new deadline %v, want %v", ref, deadline, roundDeadline)
+		}
+		roundDeadline = deadline
+		if ref == "b" {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return &model.PR{Number: 19, State: model.PROpen}, nil
 	}
 	d.o.GroupPR = o.GroupPR
 	defer func(b time.Duration) { groupBudget = b }(groupBudget)
-	groupBudget = time.Millisecond
+	groupBudget = 100 * time.Millisecond
 	calls = 0
-	later := t0.Add(24 * time.Hour) // both stacks due
+	later := t0.Add(24 * time.Hour) // all stacks due
 	d.pollGroupPRs(t.Context(), later)
-	if calls != 1 {
-		t.Fatalf("%d group calls past the budget, want 1", calls)
+	if calls != 2 {
+		t.Fatalf("%d group calls before the budget expired, want 2", calls)
+	}
+	if p := d.st.Fleet["orch"].Stacks[0].Pull; p == nil || p.Number != 19 {
+		t.Fatalf("timed-out lookup discarded an earlier answer: %+v", p)
 	}
 	calls = 0
+	roundDeadline = time.Time{}
 	d.pollGroupPRs(t.Context(), later.Add(time.Second))
 	if calls != 1 {
 		t.Fatalf("the stack the budget left was not due: %d calls", calls)

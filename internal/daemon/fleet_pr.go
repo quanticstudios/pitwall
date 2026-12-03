@@ -16,7 +16,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
-// groupBudget bounds one round of group PR calls; the stacks it leaves
+// groupBudget bounds one round of group PR polling; the stacks it leaves
 // stay due for the next round. Tests shorten it.
 var groupBudget = prTimeout
 
@@ -44,7 +44,9 @@ func (d *Daemon) groupPRLoop(ctx context.Context) {
 // polled through o.GroupPR in the orchestrator's repository, on
 // forge.Next's schedule. A closed orchestrator's stacks are not polled.
 func (d *Daemon) pollGroupPRs(ctx context.Context, now time.Time) {
-	d.learnCommonDirs(ctx)
+	round, cancel := context.WithTimeout(ctx, groupBudget)
+	defer cancel()
+	d.learnCommonDirs(round, now)
 	type job struct{ key, dir, ref string }
 	var jobs []job
 	d.mu.Lock()
@@ -93,12 +95,11 @@ func (d *Daemon) pollGroupPRs(ctx context.Context, now time.Time) {
 		err error
 	}
 	answers := map[string]got{}
-	start := time.Now()
 	for _, j := range jobs {
-		if time.Since(start) > groupBudget {
+		if round.Err() != nil {
 			break
 		}
-		cctx, cancel := context.WithTimeout(ctx, prTimeout)
+		cctx, cancel := context.WithTimeout(round, prTimeout)
 		pr, err := d.o.GroupPR(cctx, j.dir, j.ref)
 		cancel()
 		if ctx.Err() != nil {
@@ -135,9 +136,16 @@ func (d *Daemon) pollGroupPRs(ctx context.Context, now time.Time) {
 	d.syncStackPulls()
 }
 
-// learnCommonDirs records the git common directory of each tab's
-// repository toplevel not seen yet, outside d.mu.
-func (d *Daemon) learnCommonDirs(ctx context.Context) {
+const commonDirRetry = time.Minute
+
+type commonDirSeen struct {
+	dir   string
+	retry time.Time
+}
+
+// learnCommonDirs resolves uncached repository roots outside d.mu.
+// An empty result delays the next lookup.
+func (d *Daemon) learnCommonDirs(ctx context.Context, now time.Time) {
 	if d.o.CommonDir == nil {
 		return
 	}
@@ -145,8 +153,10 @@ func (d *Daemon) learnCommonDirs(ctx context.Context) {
 	var roots []string
 	if len(d.st.Fleet) > 0 {
 		for _, w := range d.st.Workspaces {
-			if _, ok := d.prs.common[w.RepoRoot]; !ok && w.RepoRoot != "" && !slices.Contains(roots, w.RepoRoot) {
-				roots = append(roots, w.RepoRoot)
+			root := planRepo(w)
+			seen := d.prs.common[root]
+			if root != "" && seen.dir == "" && !now.Before(seen.retry) && !slices.Contains(roots, root) {
+				roots = append(roots, root)
 			}
 		}
 	}
@@ -154,18 +164,21 @@ func (d *Daemon) learnCommonDirs(ctx context.Context) {
 	if len(roots) == 0 {
 		return
 	}
-	found := map[string]string{}
+	found := map[string]commonDirSeen{}
 	for _, r := range roots {
-		cctx, cancel := context.WithTimeout(ctx, prTimeout)
-		found[r] = d.o.CommonDir(cctx, r)
-		cancel()
 		if ctx.Err() != nil {
-			return
+			break
 		}
+		dir := d.o.CommonDir(ctx, r)
+		seen := commonDirSeen{dir: dir}
+		if dir == "" {
+			seen.retry = now.Add(commonDirRetry)
+		}
+		found[r] = seen
 	}
 	d.mu.Lock()
 	if d.prs.common == nil {
-		d.prs.common = map[string]string{}
+		d.prs.common = map[string]commonDirSeen{}
 	}
 	maps.Copy(d.prs.common, found)
 	d.mu.Unlock()
@@ -228,45 +241,36 @@ func groupRef(s model.FleetStack) string {
 	return s.Branch
 }
 
-// stackTabPR is the PR of the open tab on stack s's branch in orchestrator
-// o's repository, linked worktrees included, when that answers s's lookup:
-// a tab on the branch for a lookup by branch, its PR's number for one by
-// number. ok is false when no tab answers. Callers hold d.mu.
+// stackTabPR reuses a tab's poll when the lookup ran in the plan's
+// repository and used the stack's branch or found its PR number.
+// Callers hold d.mu.
 func (d *Daemon) stackTabPR(o model.Workspace, s model.FleetStack) (pull *model.PR, ok bool) {
-	w := d.stackTab(o, s.Branch)
-	if w == nil {
+	repo := d.repoOf(planRepo(o))
+	if s.Branch == "" || repo == "" {
 		return nil, false
 	}
-	pr, has := d.st.PRs[w.ID]
-	switch {
-	case has && (s.PR == 0 || pr.Number == s.PR):
-		return &pr, true
-	case s.PR == 0:
-		return nil, true // the tab's own poll answers for the branch
+	for _, w := range d.st.Workspaces {
+		if w.Branch != s.Branch {
+			continue
+		}
+		dir := d.st.LivePath(w)
+		root := dir
+		if dir == w.Path {
+			root = planRepo(w)
+		}
+		if d.repoOf(root) != repo {
+			continue
+		}
+		seen := d.prs.seen[prKey(dir, w.Branch)]
+		if seen != nil && (s.PR == 0 && seen.ref == s.Branch || s.PR > 0 && seen.pr != nil && seen.pr.Number == s.PR) {
+			return seen.pr, true
+		}
 	}
 	return nil, false
 }
 
-// stackTab is the open tab in orchestrator o's repository on branch, or
-// nil. Callers hold d.mu.
-func (d *Daemon) stackTab(o model.Workspace, branch string) *model.Workspace {
-	if branch == "" {
-		return nil
-	}
-	repo := d.repoOf(o)
-	for i := range d.st.Workspaces {
-		if w := &d.st.Workspaces[i]; w.Branch == branch && d.repoOf(*w) == repo {
-			return w
-		}
-	}
-	return nil
-}
-
-// repoOf is w's repository: its git common directory when known, else its
-// toplevel. Callers hold d.mu.
-func (d *Daemon) repoOf(w model.Workspace) string {
-	if c := d.prs.common[w.RepoRoot]; c != "" {
-		return c
-	}
-	return w.RepoRoot
+// repoOf identifies a directory by its git common directory when known.
+// Callers hold d.mu.
+func (d *Daemon) repoOf(dir string) string {
+	return cmp.Or(d.prs.common[dir].dir, dir)
 }

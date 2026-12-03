@@ -26,6 +26,7 @@ import (
 type Result struct {
 	PR  *model.PR
 	Err error
+	Ref string // the head branch or PR ref the lookup used
 }
 
 type response struct {
@@ -387,7 +388,7 @@ func (p *Poller) Poll(ctx context.Context, dirs []string) map[string]Result {
 			if !ok {
 				previous, known := p.branches[key]
 				if known && (previous == nil || previous.State != model.PROpen) {
-					results[b.dir] = Result{PR: previous}
+					results[b.dir] = Result{PR: previous, Ref: b.name}
 					continue
 				}
 				var closed []restPull
@@ -414,7 +415,7 @@ func (p *Poller) Poll(ctx context.Context, dirs []string) map[string]Result {
 				}
 				if !ok {
 					p.branches[key] = nil
-					results[b.dir] = Result{}
+					results[b.dir] = Result{Ref: b.name}
 					continue
 				}
 			}
@@ -423,6 +424,7 @@ func (p *Poller) Poll(ctx context.Context, dirs []string) map[string]Result {
 				value.PR, value.Err = p.pull(ctx, b.dir, repo, pr)
 				values[pr.Number] = value
 			}
+			value.Ref = b.name
 			results[b.dir] = value
 			if value.Err == nil {
 				p.branches[key] = value.PR
