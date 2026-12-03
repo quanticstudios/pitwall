@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/f32"
 	gioevent "gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -575,29 +574,7 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 				trackBg = theme.Mix(rowBg, d.c.bg, 0.45)
 			}
 			rightBox := func(gtx layout.Context) layout.Dimensions {
-				trad := gtx.Dp(3)
-				trackR := image.Rect(0, ty, tw, ty+th)
-				if tw > 0 {
-					paint.FillShape(gtx.Ops, trackBg, clip.UniformRRect(trackR, trad).Op(gtx.Ops))
-					for _, seg := range segs {
-						x0 := int(math.Round(float64(seg.Start) * float64(tw)))
-						x1 := int(math.Round(float64(seg.End) * float64(tw)))
-						if x1-x0 < minW {
-							x1 = min(tw, x0+minW)
-							x0 = max(0, x1-minW)
-						}
-						sr := image.Rect(x0, ty, x1, ty+th)
-						d.drawSegment(gtx, sr, trad, trackBg, seg.State)
-					}
-					if hasMerged {
-						tx := max(0, min(tw-tickW, int(math.Round(float64(mergedPos)*float64(tw)))-tickW))
-						tr := image.Rect(tx, ty-gtx.Dp(3), tx+tickW, ty+th+gtx.Dp(3))
-						paint.FillShape(gtx.Ops, d.c.green, clip.UniformRRect(tr, gtx.Dp(1)).Op(gtx.Ops))
-					}
-					nowW := max(1, gtx.Dp(1))
-					nr := image.Rect(max(0, tw-nowW), ty-gtx.Dp(6), tw, ty+th+gtx.Dp(6))
-					paint.FillShape(gtx.Ops, theme.Mix(d.c.bg, d.c.fg, 0.35), clip.Rect(nr).Op())
-				}
+				sidebar.LaneTrack(gtx, d.th, image.Rect(0, ty, tw, ty+th), trackBg, segs, mergedPos, hasMerged, 6)
 				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
 			}
 
@@ -918,72 +895,12 @@ func (d *drawer) laneMark(it crewItem, base color.NRGBA, spinning bool) layout.W
 	}
 }
 
-// groupColor is WorkRail's group dot color: amber waits on you, red is stuck,
-// blue moves, muted is done.
-func groupColor(th *theme.Theme, g model.WorkGroup) color.NRGBA {
-	switch g {
-	case model.WorkNeedsYou:
-		return th.Yellow
-	case model.WorkBlocked:
-		return th.Red
-	case model.WorkMoving:
-		return th.Blue
-	}
-	return th.Muted
-}
-
 func (d *drawer) itemColor(it crewItem) color.NRGBA {
-	switch it.State {
-	case model.LanePROpen:
-		return d.c.purple
-	case model.LaneMerged:
-		return d.c.green
-	case model.LaneIdle, model.LaneDone:
-		return d.th.Muted
-	case model.LaneFailed:
-		return d.c.red
-	case model.LaneNeedsYou:
-		return d.c.yellow
-	}
-	return groupColor(d.th, it.Group)
+	return sidebar.LaneColor(d.th, it.State, it.Group)
 }
 
 func (d *drawer) drawSegment(gtx layout.Context, r image.Rectangle, rad int, bg color.NRGBA, st model.LaneState) {
-	if r.Empty() {
-		return
-	}
-	if st == model.LaneCI {
-		cl := clip.UniformRRect(r, rad).Push(gtx.Ops)
-		paint.FillShape(gtx.Ops, theme.Mix(bg, d.c.blue, 0.30), clip.Rect(r).Op())
-		pitch := gtx.Dp(6)
-		if pitch < 4 {
-			pitch = 4
-		}
-		var p clip.Path
-		p.Begin(gtx.Ops)
-		h := r.Dy()
-		for x := r.Min.X - h; x < r.Max.X+h; x += pitch {
-			p.MoveTo(f32.Pt(float32(x), float32(r.Max.Y)))
-			p.LineTo(f32.Pt(float32(x+h), float32(r.Min.Y)))
-		}
-		paint.FillShape(gtx.Ops, theme.Mix(bg, d.c.blue, 0.75), clip.Stroke{Path: p.End(), Width: float32(gtx.Dp(2.5))}.Op())
-		cl.Pop()
-		return
-	}
-	var col color.NRGBA
-	switch st {
-	case model.LaneWorking:
-		col = theme.Mix(bg, d.c.blue, 0.55)
-	case model.LanePROpen:
-		col = theme.Mix(bg, d.c.purple, 0.60)
-	case model.LaneNeedsYou:
-		col = theme.Mix(bg, d.c.yellow, 0.80)
-	case model.LaneFailed:
-		col = theme.Mix(bg, d.c.red, 0.70)
-	default:
-		col = theme.Mix(bg, d.c.muted, 0.45)
-	}
-	paint.FillShape(gtx.Ops, col, clip.UniformRRect(r, rad).Op(gtx.Ops))
+	sidebar.LaneSegment(gtx, d.th, r, rad, bg, st)
 }
 
 func (d *drawer) subagentTag() layout.Widget {
