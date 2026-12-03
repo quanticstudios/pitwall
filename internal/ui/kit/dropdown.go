@@ -39,16 +39,24 @@ type DropdownStyle struct {
 	Check       IconFunc    // when set, the picked row reads medium and ends in it
 }
 
-// Dropdown is the open list of a dropdown control: rows of choices over
-// a backdrop that closes it on a press anywhere outside. Up and Down move
-// a keyboard row, Enter picks it, Esc closes. The caller owns whether it
-// is open and draws the trigger; call Open when it opens.
+// Dropdown is the open list of a dropdown control: rows of choices that
+// close on a press anywhere outside, which still reaches what is under
+// it. Up and Down move a keyboard row, Enter picks it, Esc closes, and
+// closing gives the keyboard back to what had it before. The caller owns
+// whether it is open and draws the trigger; call Open when it opens and
+// Close when it shuts the list itself.
 type Dropdown struct {
+	// Block is where a press outside the list closes it without reaching
+	// what is under, in Layout's coordinates. Zero blocks nowhere.
+	Block image.Rectangle
+
 	opened   time.Time
-	focus    bool // take the keyboard on the next frame
-	hi       int  // the keyboard row
-	keyed    bool // an arrow key moved hi: draw it
+	focus    bool      // take the keyboard on the next frame
+	prev     event.Tag // what had the keyboard before
+	hi       int       // the keyboard row
+	keyed    bool      // an arrow key moved hi: draw it
 	backdrop int
+	blocker  int
 	panel    int
 }
 
@@ -56,6 +64,15 @@ type Dropdown struct {
 // next Layout, starting on the picked row.
 func (d *Dropdown) Open(now time.Time) {
 	d.opened, d.focus, d.hi, d.keyed = now, true, -1, false
+}
+
+// Close gives the keyboard back to what had it before the list opened,
+// if the list still has it. Layout does this itself when it reports done.
+func (d *Dropdown) Close(gtx layout.Context) {
+	d.focus = false
+	if gtx.Source.Focused(d) {
+		gtx.Execute(key.FocusCmd{Tag: d.prev})
+	}
 }
 
 // dropdownRowH is a row's height.
@@ -86,14 +103,17 @@ func (d *Dropdown) Layout(gtx layout.Context, th *theme.Theme, at image.Point, w
 			done = true
 		}
 	}
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: &d.panel, Kinds: pointer.Press}); !ok {
-			break
+	for _, tag := range []event.Tag{&d.panel, &d.blocker} {
+		for {
+			if _, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press}); !ok {
+				break
+			}
 		}
 	}
 	if d.focus {
 		d.focus = false
 		d.hi = sel
+		d.prev = gtx.Source.Focus()
 		gtx.Execute(key.FocusCmd{Tag: d})
 	}
 	if p, closed := d.keys(gtx, len(items)); closed {
@@ -102,10 +122,20 @@ func (d *Dropdown) Layout(gtx layout.Context, th *theme.Theme, at image.Point, w
 			picked = p
 		}
 	}
+	if done {
+		d.Close(gtx)
+	}
 
 	m := op.Record(gtx.Ops)
+	if !d.Block.Empty() {
+		bl := clip.Rect(d.Block).Push(gtx.Ops)
+		event.Op(gtx.Ops, &d.blocker)
+		bl.Pop()
+	}
 	bg := clip.Rect{Min: image.Pt(-1<<14, -1<<14), Max: image.Pt(1<<14, 1<<14)}.Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &d.backdrop)
+	pass.Pop()
 	bg.Pop()
 	size := DropdownSize(gtx, w, len(items), st)
 	rect := image.Rectangle{Min: at, Max: at.Add(size)}

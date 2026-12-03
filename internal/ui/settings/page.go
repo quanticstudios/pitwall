@@ -268,6 +268,7 @@ func (p *Page) Keys(gtx gl.Context) Result {
 			switch {
 			case p.dd != "":
 				p.dd = ""
+				p.ddKit.Close(gtx)
 			case p.im.open:
 				p.im.open = false
 			case p.conflict != nil:

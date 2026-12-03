@@ -25,6 +25,7 @@ func (p *Page) dropdown(table, k string, opts, labels []string, cur string) gl.W
 		for c.Clicked(gtx) {
 			if p.dd == ddKey {
 				p.dd = ""
+				p.ddKit.Close(gtx)
 			} else {
 				p.dd, p.conflict, p.rec = ddKey, nil, slot{}
 				p.ddKit.Open(gtx.Now)
