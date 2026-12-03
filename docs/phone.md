@@ -562,7 +562,10 @@ selected orchestrator changes. `fleet-lanes` reports changes to the graph.
 Both events carry the full snapshot array. An empty array clears the fleet.
 `fleet-message` carries one journal row when a send is recorded or its
 delivery state changes. Use its ID to replace an existing row. The phone
-prefixes IDs with the paired machine's ID, as it does for tabs and panes.
+prefixes IDs for fleet messages, workspaces, tasks and panes with the paired
+machine's ID. Fleet snapshots use the sidebar's session ID, formed by adding
+`s:` before the session name. Machines with the same session name share that
+session ID.
 
 `GET /api/fleet/messages?window=live` reads the last 15 minutes.
 `window=today` starts at midnight in the daemon's time zone. Both return

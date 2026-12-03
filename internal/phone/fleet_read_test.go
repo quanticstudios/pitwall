@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/remote"
 )
 
 func TestOldServerFleetFallback(t *testing.T) {
@@ -47,9 +49,12 @@ func TestOldServerFleetFallback(t *testing.T) {
 func TestFleetMachineIDs(t *testing.T) {
 	f := NewFleet([]Machine{{ID: "first"}, {ID: "second"}})
 	for _, machine := range f.Machines {
+		f.Set(machine.ID, []remote.Tab{{ID: "o", Item: remote.Item{Session: "work"}}})
+	}
+	for _, machine := range f.Machines {
 		c := f.Client(machine.ID)
 		s := fleet.SnapshotOf(model.State{
-			Sessions:   []model.Session{{ID: "s", FleetOwner: "o"}},
+			Sessions:   []model.Session{{ID: "s", Name: "work", FleetOwner: "o"}},
 			Workspaces: []model.Workspace{{ID: "o", SessionID: "s"}},
 			Fleet: map[string]model.FleetPlan{"o": {Tasks: []model.FleetTask{
 				{ID: "first"}, {ID: "next", WaitsFor: []model.FleetWait{{Task: "first"}}},
@@ -61,7 +66,10 @@ func TestFleetMachineIDs(t *testing.T) {
 		prefix := machine.ID + "/"
 		lanes := s.Graph.Lanes()
 		plan := s.Plans[prefix+"o"]
-		if s.Session.ID != prefix+"s" || s.Owner != prefix+"o" || s.Graph.Orchestrators[0].ID != s.Owner ||
+		if got := f.MachinesOf(s.Session.ID); !slices.Equal(got, f.Machines) {
+			t.Errorf("machine %q snapshot session %q finds machines %v, want %v", machine.ID, s.Session.ID, got, f.Machines)
+		}
+		if s.Owner != prefix+"o" || s.Graph.Orchestrators[0].ID != s.Owner ||
 			len(lanes) != 2 || lanes[0].ID != prefix+"o/first" || lanes[1].WaitsFor[0].Task != lanes[0].Task ||
 			plan.Tasks[1].WaitsFor[0].Task != lanes[0].Task || lanes[0].Workspace != "" {
 			t.Fatalf("machine %q plan and lanes use different IDs", machine.ID)

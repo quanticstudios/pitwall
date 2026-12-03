@@ -21,6 +21,8 @@ import (
 // redacts it, so the app needs no endpoint of its own.
 func State(tabs []remote.Tab) model.State { return stateOf("", tabs) }
 
+func sessionID(name string) string { return "s:" + name }
+
 // stateOf is State with machine's id in every tab, pane and group id, as
 // NS makes them, so two machines' tabs and panes of one id stay two, and
 // so do their groups of one name. A session's id is its name alone: two
@@ -30,7 +32,7 @@ func stateOf(machine string, tabs []remote.Tab) model.State {
 	var st model.State
 	for _, t := range tabs {
 		t.ID, t.Pane = NS(machine, t.ID), NS(machine, t.Pane)
-		sid := "s:" + t.Session
+		sid := sessionID(t.Session)
 		s := st.Session(sid)
 		if s == nil {
 			st.Sessions = append(st.Sessions, model.Session{ID: sid, Name: t.Session})

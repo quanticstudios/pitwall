@@ -59,7 +59,7 @@ func (c *Client) namespaceFleet(ss []fleet.Snapshot) {
 	for i := range ss {
 		s := &ss[i]
 		if s.Session != nil {
-			s.Session.ID = c.fleetID(s.Session.ID)
+			s.Session.ID = sessionID(s.Session.Name)
 		}
 		s.Owner = c.fleetID(s.Owner)
 		plans := make(map[string]model.FleetPlan, len(s.Plans))
