@@ -288,8 +288,7 @@ func solidX(d *graph.Diagram, lb graph.LaneBox) float32 {
 // as Crew draws CI, and whether it has one: PR to its train, or PR to CI
 // beside a stacked ring, whose route stops at the ring.
 func pendingRun(d *graph.Diagram, lb graph.LaneBox) (from, to float32, ok bool) {
-	l := lb.Lane
-	if l.Land != graph.LandOwn || l.Ring == nil || l.Ring.CI != model.CheckPending || l.Stage != graph.StageCI || l.Attention != graph.AttentionNone {
+	if !lb.Lane.HasCIHatch() {
 		return 0, 0, false
 	}
 	return d.StageX(graph.StagePR), max(solidX(d, lb), d.StageX(graph.StageCI)), true

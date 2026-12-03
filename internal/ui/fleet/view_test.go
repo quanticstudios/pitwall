@@ -423,6 +423,24 @@ func TestStackedHatchHits(t *testing.T) {
 	}
 }
 
+func TestPlannedStackedHatchDoesNotHit(t *testing.T) {
+	h := newHarness(Fake(shotNow))
+	h.frame(0)
+	d := &h.v.d
+	lb := laneBox(t, d, laneOf(t, h.f, "w4"))
+	p := f32.Pt(float32(h.v.origin.X)+d.StageX(graph.StageCI)-25, float32(h.v.origin.Y)+lb.Y)
+	h.move(p)
+	h.frame(time.Millisecond)
+	if h.res.Hover.Kind != graph.HitNone {
+		t.Errorf("hover beside planned PR = %+v, want no hit", h.res.Hover)
+	}
+	h.click(p)
+	h.frame(time.Millisecond)
+	if h.res.Picked != "" {
+		t.Errorf("click beside planned PR picked %q, want no pick", h.res.Picked)
+	}
+}
+
 // near reports colors within the GPU's antialiasing noise.
 func near(a color.RGBA, b color.NRGBA) bool {
 	return !far(a.R, b.R) && !far(a.G, b.G) && !far(a.B, b.B)

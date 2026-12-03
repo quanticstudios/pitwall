@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- The fleet map accepts hover and clicks beyond a stacked pull request's ring only while its CI hatch is visible.
 - Starting a fleet task reports an error when its bound tab is missing and has no recorded start.
 - Fleet stack pull requests use the plan's repository. Group polls share a deadline and retry Git lookups that fail.
 - Fleet history keeps messages sent at the same time in send order, including across pages and daemon restarts.

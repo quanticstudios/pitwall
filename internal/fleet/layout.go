@@ -136,6 +136,12 @@ const (
 	NodePitwall = "pitwall"
 )
 
+// HasCIHatch reports whether the map draws a hatch for the lane's own CI.
+func (l *Lane) HasCIHatch() bool {
+	return !l.Queued && l.Land == LandOwn && l.Ring != nil && l.Ring.CI == model.CheckPending &&
+		l.Stage == StageCI && l.Attention == AttentionNone
+}
+
 // Layout places g. The same graph and options give the same diagram.
 func Layout(g Graph, o Options) Diagram {
 	measure := o.Measure
@@ -269,8 +275,8 @@ func Layout(g Graph, o Options) Diagram {
 				ly := ys[l]
 				end := paths[i][len(paths[i])-1]
 				hitX := maxX(paths[i])
-				if l.Land == LandOwn && l.Ring.Under != nil {
-					// A stacked lane's own CI runs right of its ring, off its route.
+				if l.HasCIHatch() && l.Ring.Under != nil {
+					// The hatch extends beyond the route of a stacked lane.
 					hitX = max(hitX, d.stageX[StageCI])
 				}
 				lb := LaneBox{Lane: l, Y: ly, Path: paths[i],
