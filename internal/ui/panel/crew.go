@@ -57,6 +57,20 @@ type CrewAction struct {
 	FormCancel   bool   // true when the clicked form button cancels
 }
 
+// AnswerAction builds the action for one of a worker's question options.
+func AnswerAction(w *Worker, o crew.Option) CrewAction {
+	a := CrewAction{Kind: CrewAnswer, WorkspaceID: w.ID, PaneID: w.PaneID, ChatID: w.ChatID}
+	if o.FormID != "" {
+		a.Kind, a.FormID, a.FormButtonID, a.FormCancel = CrewFormAnswer, o.FormID, o.FormButtonID, o.FormCancel
+		return a
+	}
+	if w.Activity != nil {
+		a.At = w.Activity.UpdatedAt.UnixNano()
+	}
+	a.Text, a.Menu, a.Approval, a.Allow = o.SendText, o.Menu, o.Approval, o.Allow
+	return a
+}
+
 type (
 	crewOption      = crew.Option
 	laneSeg         = crew.Seg
@@ -184,39 +198,12 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 			for len(lu.optBtn) < len(opts) {
 				lu.optBtn = append(lu.optBtn, widget.Clickable{})
 			}
-			var actAt int64
-			if w.Activity != nil {
-				actAt = w.Activity.UpdatedAt.UnixNano()
-			}
 			for i, o := range opts {
 				for lu.optBtn[i].Clicked(gtx) {
 					if o.Disabled {
 						continue
 					}
-					lu.feedback, lu.feedbackErr, lu.feedbackAt = "", false, time.Time{}
-					if o.FormID != "" {
-						p.actions = append(p.actions, CrewAction{
-							Kind:         CrewFormAnswer,
-							WorkspaceID:  w.ID,
-							PaneID:       w.PaneID,
-							ChatID:       w.ChatID,
-							FormID:       o.FormID,
-							FormButtonID: o.FormButtonID,
-							FormCancel:   o.FormCancel,
-						})
-						continue
-					}
-					p.actions = append(p.actions, CrewAction{
-						Kind:        CrewAnswer,
-						WorkspaceID: w.ID,
-						PaneID:      w.PaneID,
-						ChatID:      w.ChatID,
-						Text:        o.SendText,
-						At:          actAt,
-						Menu:        o.Menu,
-						Approval:    o.Approval,
-						Allow:       o.Allow,
-					})
+					p.actions = append(p.actions, AnswerAction(w, o))
 				}
 			}
 		}

@@ -7,13 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/fleet"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -22,12 +25,15 @@ import (
 // fleetWindow is a window on the fake fleet, showing its orchestrator,
 // and a function that presses keys, one frame each, and returns what
 // they typed into panes.
-func fleetWindow(t *testing.T) (*ui, *FakeFleet, func(...key.Event) string, func(), func(any) bool) {
+func fleetWindow(t *testing.T, router ...**input.Router) (*ui, *FakeFleet, func(...key.Event) string, func(), func(any) bool) {
 	t.Helper()
 	b := NewFakeFleet()
 	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}}
 	u.cfg.Presets = []config.AgentPreset{{Name: "Opus high", Agent: "claude"}, {Name: "Sol xhigh", Agent: "codex"}}
 	var r input.Router
+	if len(router) != 0 {
+		*router[0] = &r
+	}
 	var ops op.Ops
 	now := time.Now()
 	frame := func() {
@@ -72,9 +78,12 @@ var ctrlAlt = key.ModCtrl | key.ModAlt
 // TestFleetToggleKeys: Ctrl+Alt+F opens and closes Fleet; a bare F in a
 // pane is the pane's; F in Fleet closes it; Ctrl+Shift+F stays Find.
 func TestFleetToggleKeys(t *testing.T) {
-	u, _, keys, _, focused := fleetWindow(t)
-	if keys(press("F", 0)); u.fleet.on || !paneHasKeys(u, focused) {
-		t.Fatalf("bare F in a pane: fleet %v, pane has the keys %v", u.fleet.on, paneHasKeys(u, focused))
+	var r *input.Router
+	u, _, keys, frame, focused := fleetWindow(t, &r)
+	r.Queue(press("F", 0), key.EditEvent{Text: "f"})
+	frame()
+	if got := keys(); got != "f" || u.fleet.on || !paneHasKeys(u, focused) {
+		t.Fatalf("bare F in a pane: typed %q, fleet %v, pane has the keys %v", got, u.fleet.on, paneHasKeys(u, focused))
 	}
 	keys(press("F", ctrlAlt))
 	if !u.fleet.on {
@@ -91,6 +100,77 @@ func TestFleetToggleKeys(t *testing.T) {
 	keys(press("F", key.ModCtrl|key.ModShift))
 	if u.fleet.on || u.find.pane == "" {
 		t.Fatalf("Ctrl+Shift+F: fleet %v, find on %q", u.fleet.on, u.find.pane)
+	}
+}
+
+func TestFleetSecondSpaceClosesPeek(t *testing.T) {
+	var r *input.Router
+	u, _, keys, frame, _ := fleetWindow(t, &r)
+	u.fleet.view.Selected = "w3"
+	keys(press("F", ctrlAlt), press(key.NameSpace, 0))
+	if u.nav.peek != "pw3" {
+		t.Fatalf("first Space peeked at %q", u.nav.peek)
+	}
+	r.Queue(press(key.NameSpace, 0), key.EditEvent{Text: " "})
+	frame()
+	r.Queue(key.Event{Name: key.NameSpace, State: key.Release})
+	frame()
+	if got := keys(); u.nav.peek != "" || !u.fleet.on || got != "" {
+		t.Fatalf("second Space: peek %q, fleet %v, typed %q", u.nav.peek, u.fleet.on, got)
+	}
+}
+
+func TestFleetFindTakesFocus(t *testing.T) {
+	for _, closeFirst := range []bool{false, true} {
+		u, _, keys, frame, focused := fleetWindow(t)
+		u.nav.panelOpen = true
+		for range 20 {
+			frame()
+		}
+		u.panel.view.FocusCrew()
+		frame()
+		frame()
+		keys(press("F", 0))
+		if !u.fleet.on || u.fleet.back != "crew" {
+			t.Fatal("Fleet did not open from Crew")
+		}
+		if closeFirst {
+			keys(press(key.NameEscape, 0))
+		}
+		keys(press("F", key.ModCtrl|key.ModShift))
+		for range 20 {
+			frame()
+		}
+		if u.fleet.on || u.find.pane != "porch" || !focused(&u.find.ed) || u.panel.view.CrewFocused() {
+			t.Fatalf("close first %v: fleet %v, find %q focused %v, Crew focused %v",
+				closeFirst, u.fleet.on, u.find.pane, focused(&u.find.ed), u.panel.view.CrewFocused())
+		}
+	}
+}
+
+func TestFleetApprovalShortcuts(t *testing.T) {
+	u, b, keys, _, _ := fleetWindow(t)
+	for i := range b.st.Activities {
+		a := &b.st.Activities[i]
+		if a.WorkspaceID == "orch" || a.WorkspaceID == "w3" {
+			a.State, a.Detail, a.Options = model.StatePendingApproval, "Allow bash?", nil
+		}
+	}
+	keys(press("F", ctrlAlt), press("Y", key.ModCtrl|key.ModShift))
+	u.fleet.view.Selected = "w3"
+	keys(press("D", key.ModCtrl|key.ModShift)) // The inspector has not drawn the selection yet.
+	keys(press("Y", key.ModCtrl|key.ModShift), press("D", key.ModCtrl|key.ModShift))
+	if got := keys(press(key.NameSpace, 0), press("Y", key.ModCtrl|key.ModShift)); got != "" {
+		t.Fatalf("approval shortcut typed %q into Peek", got)
+	}
+	var answers []proto.Answer
+	for _, m := range b.Sent() {
+		if a, ok := m.(proto.Answer); ok {
+			answers = append(answers, a)
+		}
+	}
+	if len(answers) != 2 || answers[0].Pane != "pw3" || answers[1].Pane != "pw3" || !answers[0].Allow || answers[1].Allow {
+		t.Fatalf("approval shortcuts sent %+v", answers)
 	}
 }
 
@@ -172,13 +252,26 @@ func TestFleetHidesSidePanelAndPanes(t *testing.T) {
 // TestFleetFromCrew: Crew's expand opens Fleet; with Crew holding the
 // keyboard a bare F opens it, and closing it gives Crew the keyboard back.
 func TestFleetFromCrew(t *testing.T) {
-	u, _, keys, frame, _ := fleetWindow(t)
+	var r *input.Router
+	u, _, keys, frame, _ := fleetWindow(t, &r)
 	u.nav.panelOpen = true
 	for range 20 {
 		frame() // the panel slides in and switches to Crew
 	}
 	if !u.panel.view.HasCrew() {
 		t.Fatal("the orchestrator's panel shows no Crew")
+	}
+	at := f32.Pt(1384, 22)
+	r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+	frame()
+	if !u.fleet.on {
+		t.Fatal("clicking Crew Expand left Fleet closed")
+	}
+	frame()
+	keys(press(key.NameEscape, 0))
+	for range 20 {
+		frame()
 	}
 	u.panel.view.FocusCrew()
 	frame()
@@ -224,8 +317,8 @@ func TestFleetInspectorActs(t *testing.T) {
 	if !answered {
 		t.Fatalf("the answer did not reach w3's agent: %+v", b.Sent())
 	}
-	u.fleetAct(&st, fleet.Act{Kind: fleet.ActRespawn, Lane: "w3", Preset: "Opus high"}, workers["w3"], f.Inspect)
-	if !slices.Contains(b.Sent(), any(proto.RespawnAs{Workspace: "w3", Preset: "Opus high"})) {
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActRespawn, Lane: "w3", Preset: "Opus high", Pane: f.Inspect.RespawnPane}, workers["w3"], f.Inspect)
+	if !slices.Contains(b.Sent(), any(proto.RespawnAs{Workspace: "w3", Pane: "pw3", Preset: "Opus high"})) {
 		t.Fatal("Respawn as sent no RespawnAs")
 	}
 }

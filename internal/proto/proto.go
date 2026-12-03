@@ -314,7 +314,9 @@ const Version = 18
 // and the selected orchestrator in a session.
 //
 // Level 122 added RespawnAs and FleetMessages for the fleet view.
-const Level = 122
+//
+// Level 123 added the confirmed pane for RespawnAs and paged FleetMessages.
+const Level = 123
 
 const FleetRoutingLevel = 117
 const FleetLaunchPathsLevel = 119
@@ -632,7 +634,14 @@ func Since(msg any) int {
 	switch m := msg.(type) {
 	case SyncRemoteDev:
 		return RemoteDevProxyLevel
-	case RespawnAs, FleetMessages, FleetMessagesResult:
+	case RespawnAs:
+		return FleetViewActionsLevel
+	case FleetMessages:
+		if m.Session != "" || m.AfterID != "" || m.AfterSeq != 0 {
+			return FleetViewActionsLevel
+		}
+		return FleetViewLevel
+	case FleetMessagesResult:
 		return FleetViewLevel
 	case HostCheck, HostCheckResult:
 		return HostCheckLevel

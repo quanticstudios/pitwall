@@ -776,6 +776,7 @@ func (u *ui) layout(gtx gl.Context) {
 		}
 	}
 	u.applyJump(&st)
+	u.pollCrewSendResults()
 	if OpenBoard && !u.boardOn && u.nav.workspace != "" {
 		OpenBoard = false
 		u.toggleBoard()
@@ -823,6 +824,9 @@ func (u *ui) layout(gtx gl.Context) {
 	for u.modal.kind == modalNone {
 		u.nav.paneChatKey, u.nav.chatTextKey = u.paneChatKey(&st), u.chatTextKeys(&st)
 		filters := append(u.nav.keyFilters(&st), u.popupFilters()...)
+		if u.fleet.on && u.nav.peek != "" {
+			filters = append(filters, key.Filter{Name: key.NameSpace})
+		}
 		if u.sw.open || u.pal.open || u.hints.on || u.browser.open || u.sidebar.Focused() && !u.sidebar.Editing() {
 			all := key.ModAlt | key.ModShift | key.ModCtrl | key.ModSuper | key.ModCommand
 			filters = append(filters, key.Filter{Optional: all}, key.Filter{Name: key.NameTab, Optional: all})
@@ -858,7 +862,7 @@ func (u *ui) layout(gtx gl.Context) {
 		if u.hints.on && u.hintKey(gtx, &st, ev.(key.Event)) {
 			continue
 		}
-		if u.settingsShortcut(ev.(key.Event)) || u.sidebarKey(&st, ev.(key.Event)) {
+		if u.settingsShortcut(ev.(key.Event)) || u.fleetKey(&st, ev.(key.Event)) || u.sidebarKey(&st, ev.(key.Event)) {
 			continue
 		}
 		if u.popupKey(&st, ev.(key.Event)) || u.boardKey(&st, ev.(key.Event), gtx.Now) {
@@ -869,6 +873,9 @@ func (u *ui) layout(gtx gl.Context) {
 			// monitor no longer covers.
 			if _, in := msg.(proto.Input); in && u.mon.on && u.nav.workspace == u.mon.ws && u.nav.peek == "" {
 				continue // a prefix key pressed twice, for a pane the monitor hides
+			}
+			if _, in := msg.(proto.Input); in && u.fleet.on && u.nav.peek == "" {
+				continue
 			}
 			u.sendOrAsk(&st, msg)
 			// Keys queued behind this one act on the state it produced.

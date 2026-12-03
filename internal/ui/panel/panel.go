@@ -148,12 +148,19 @@ func (p *Panel) Hide() {
 // SetSendFeedback records a delivery note ("delivered", "queued: ...", or an
 // error) on the worker lane matching workspaceID.
 func (p *Panel) SetSendFeedback(workspaceID, note string, isErr bool) {
-	if workspaceID == "" || p.crew == nil {
+	if workspaceID == "" {
 		return
 	}
+	lu := p.laneState("w:" + workspaceID)
+	lu.feedback, lu.feedbackErr, lu.feedbackAt = note, isErr, time.Now()
+}
+
+// SendFeedback returns the worker lane's latest delivery note.
+func (p *Panel) SendFeedback(workspaceID string) (string, bool) {
 	if lu := p.crew["w:"+workspaceID]; lu != nil {
-		lu.feedback, lu.feedbackErr, lu.feedbackAt = note, isErr, time.Now()
+		return lu.feedback, lu.feedbackErr
 	}
+	return "", false
 }
 
 // View returns the currently active panel view.

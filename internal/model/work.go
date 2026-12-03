@@ -44,7 +44,7 @@ func (s *State) WorkRail(parent string, host func(Workspace) string) []Worker {
 		if w.Parent != parent || parent == "" || w.Detached {
 			continue
 		}
-		r := s.worker(w)
+		r := s.WorkerRow(w)
 		if host != nil {
 			r.Host = host(w)
 		}
@@ -56,9 +56,9 @@ func (s *State) WorkRail(parent string, host func(Workspace) string) []Worker {
 	return out
 }
 
-// worker is w's row: its most urgent agent activity, overlaid with its
+// WorkerRow is w's row: its most urgent agent activity, overlaid with its
 // pull request.
-func (s *State) worker(w Workspace) Worker {
+func (s *State) WorkerRow(w Workspace) Worker {
 	r := Worker{ID: w.ID, Name: cmp.Or(w.Label, w.Name)}
 	if w.NameSet {
 		r.Name = w.Name

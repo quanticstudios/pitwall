@@ -33,6 +33,7 @@ type Inspect struct {
 	FeedbackErr bool
 	Messages    []Post   // newest first
 	Presets     []string // Respawn as choices; none hides it
+	RespawnPane string
 }
 
 // ActKind is what the inspector or a key asked for.
@@ -52,6 +53,7 @@ type Act struct {
 	Lane   string // the worker's lane id
 	Option int
 	Preset string
+	Pane   string // the pane that the user confirmed for Respawn as
 }
 
 // Inspector widths in dp: the mockup's 300, 252 in a window under 1400.
@@ -68,7 +70,7 @@ type inspector struct {
 	opts                []widget.Clickable
 	rows                []widget.Clickable
 	open                bool   // the Respawn as list is open
-	pick                string // the preset waiting for Respawn or Cancel
+	pick, pane          string // the preset and pane waiting for Respawn or Cancel
 	lane                string // the lane the pick is for
 	dd                  kit.Dropdown
 	list                layout.List
@@ -83,11 +85,12 @@ func InspectorWidth(gtx layout.Context, w int) int {
 }
 
 // drawInspector draws lane l's inspector in r and returns what was asked.
-func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *graph.Lane, base string, r image.Rectangle) Act {
+func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *graph.Lane, base string, r image.Rectangle) (Act, bool) {
 	in := &v.insp
 	act := Act{Lane: l.ID}
 	if in.lane != l.ID {
 		in.lane, in.pick, in.open = l.ID, "", false
+		in.list.Position = layout.Position{}
 	}
 	for in.show.Clicked(gtx) {
 		act.Kind = ActShow
@@ -108,7 +111,7 @@ func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *gr
 	}
 	for in.yes.Clicked(gtx) {
 		if in.pick != "" {
-			act.Kind, act.Preset = ActRespawn, in.pick
+			act.Kind, act.Preset, act.Pane = ActRespawn, in.pick, in.pane
 			in.pick = ""
 		}
 	}
@@ -168,13 +171,21 @@ func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *gr
 		at := image.Pt(min(respawnAt.Min.X, g.Constraints.Max.X-w), respawnAt.Max.Y+gtx.Dp(4))
 		picked, done := in.dd.Layout(gtx, th, at, w, items, -1, dropdownStyle(th))
 		if picked >= 0 {
-			in.pick = f.Inspect.Presets[picked]
+			in.pick, in.pane = f.Inspect.Presets[picked], f.Inspect.RespawnPane
 		}
 		if done {
 			in.open = false
 		}
 	}
-	return act
+	row := 2
+	if l.Title != "" {
+		row++
+	}
+	pos := in.list.Position
+	end := pos.First + pos.Count - 1
+	visible := len(f.Inspect.Options) > 0 && !f.Covered && pos.First <= row && row <= end &&
+		(row > pos.First || pos.Offset <= 0) && (row < end || pos.OffsetLast >= 0)
+	return act, visible
 }
 
 // inspSections are the inspector's blocks top to bottom, as the mockup's
@@ -200,7 +211,7 @@ func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *insp
 		out = append(out, txt(th, semi(th.UIFont), theme.Large, th.Fg, l.Title, 3))
 	}
 	out = append(out, func(gtx layout.Context) layout.Dimensions { return meter(gtx, th, l, f.Now) })
-	if f.Inspect.Question != "" || len(f.Inspect.Options) > 0 {
+	if f.Inspect.Question != "" || len(f.Inspect.Options) > 0 || f.Inspect.Feedback != "" {
 		out = append(out, func(gtx layout.Context) layout.Dimensions { return question(gtx, th, f.Inspect, in.opts) })
 	}
 	out = append(out, section(th, "Messages"), func(gtx layout.Context) layout.Dimensions {
@@ -354,7 +365,10 @@ func MeterText(l *graph.Lane, now time.Time) (string, string) {
 func question(gtx layout.Context, th *theme.Theme, q Inspect, btns []widget.Clickable) layout.Dimensions {
 	m := op.Record(gtx.Ops)
 	d := layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		ws := []layout.FlexChild{layout.Rigid(txt(th, th.UIFont, theme.Body, th.Fg, cmpStr(q.Question, "Waiting for your answer."), 6))}
+		var ws []layout.FlexChild
+		if q.Question != "" || len(q.Options) > 0 {
+			ws = append(ws, layout.Rigid(txt(th, th.UIFont, theme.Body, th.Fg, cmpStr(q.Question, "Waiting for your answer."), 6)))
+		}
 		if len(q.Options) > 0 {
 			ws = append(ws, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

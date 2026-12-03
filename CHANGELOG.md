@@ -26,6 +26,10 @@ takes `--dry-run`.
 
 - The fleet map accepts hover and clicks beyond a stacked pull request's ring only while its CI hatch is visible.
 - Settings, Fleet edits each lane as an ordered list of presets (add, move up or down, remove) and sets routing, the limit threshold and per-agent concurrency caps, with config errors shown under the setting they affect. A new Outcomes table shows, per preset, the current repository's first-try merges, CI bounces, respawns and median time to the first pull request over 30 days, and says when timing.jsonl no longer covers the whole window. Renaming or deleting a preset updates the lanes' fallback lists too.
+- Fleet's Respawn as replaces only the confirmed agent pane and starts the replacement with a fresh CI retry count.
+- Fleet can show one orchestrator or the whole session. Today's messages stay within the session and include all retained pages.
+- Fleet's approval shortcuts use the visible inspector. The inspector shows delivery results, subagents and each PR's actual base. Space closes a Fleet peek, and Find closes Fleet and takes focus.
+
 - Settings updates lane references in config.toml when you rename or delete a preset. Editing fallbacks leaves lanes without a primary off.
 - Fleet caps and the limit threshold accept the same numbers as config.toml. Their fields show the saved value after a step or reset.
 - Settings dropdowns stay within the page when opened with the keyboard. Mouse wheel scrolling keeps its position after arrow-key navigation.

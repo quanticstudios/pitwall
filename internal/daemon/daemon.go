@@ -1120,7 +1120,13 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 	var sendWaits sync.WaitGroup
 	defer sendWaits.Wait()
 	connCtx, connCancel := context.WithCancel(ctx)
-	defer connCancel()
+	var journalReads chan proto.FleetMessages
+	defer func() {
+		connCancel()
+		if journalReads != nil {
+			close(journalReads)
+		}
+	}()
 
 	for {
 		var m any
@@ -1151,8 +1157,7 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			}
 		}
 		if _, ok := m.(proto.Sync); ok {
-			// Every earlier request on this connection is handled: replies
-			// are synchronous.
+			// Synchronous requests on this connection are handled in order.
 			d.mu.Lock()
 			s := d.snapshot()
 			d.mu.Unlock()
@@ -1184,12 +1189,22 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			continue
 		}
 		if q, ok := m.(proto.FleetMessages); ok {
-			r := proto.FleetMessagesResult{ID: q.ID}
-			var err error
-			if r.Messages, err = d.NewestFleetMessages(q.Since, q.Workspace, q.Limit); err != nil {
-				r.Err = err.Error()
+			if journalReads == nil {
+				journalReads = make(chan proto.FleetMessages, 1)
+				go func() {
+					for q := range journalReads {
+						if connCtx.Err() != nil {
+							return
+						}
+						c.queue(d.readFleetMessages(q, hello.Level))
+					}
+				}()
 			}
-			c.queue(r) // a reply to this client alone
+			select {
+			case journalReads <- q:
+			default:
+				c.queue(proto.FleetMessagesResult{ID: q.ID, Err: "fleet journal read queue is full"})
+			}
 			continue
 		}
 		if s, ok := m.(proto.Search); ok {
@@ -1355,6 +1370,10 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			if err := d.sessionShow(c, show.SessionID); err != nil {
 				c.queue(proto.Error{Message: err.Error()})
 			}
+			continue
+		}
+		if _, ok := m.(proto.RespawnAs); ok && hello.Kind != "gui" {
+			c.queue(proto.Error{Message: "Respawn as needs a GUI connection"})
 			continue
 		}
 		if hello.Kind == "gui" {

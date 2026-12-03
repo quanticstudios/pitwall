@@ -450,8 +450,6 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 		in.WaitFeed = !read
 	}
 
-	u.pollCrewSendResults()
-
 	hasCrew := len(in.Workers) > 0
 	if !hasCrew {
 		if chatSub != nil {
@@ -492,6 +490,7 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	}
 	if u.panel.view.ExpandFleet() && !u.fleet.on {
 		u.toggleFleet()
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	if f, ok := u.panel.view.Diff(); ok && dir != "" && in.Base != "" {
 		if curHost() == "" {
@@ -534,92 +533,96 @@ func (u *ui) crewWorkers(st *model.State, ws model.Workspace) []panel.Worker {
 		if w == nil {
 			continue
 		}
-		var acts []model.Activity
-		for _, a := range st.Activities {
-			if a.WorkspaceID == w.ID {
-				acts = append(acts, st.AwaitPR(a))
-			}
+		out = append(out, u.crewWorker(st, w, row, wantPeek[w.ID]))
+	}
+	return out
+}
+
+func (u *ui) crewWorker(st *model.State, w *model.Workspace, row model.Worker, wantPeek bool) panel.Worker {
+	var acts []model.Activity
+	for _, a := range st.Activities {
+		if a.WorkspaceID == w.ID {
+			acts = append(acts, st.AwaitPR(a))
 		}
-		act := model.Aggregate(acts)
-		var wf *model.Form
-		for i := range st.Forms {
-			if st.Forms[i].Waits && st.Forms[i].WorkspaceID == w.ID {
-				wf = &st.Forms[i]
-				break
-			}
+	}
+	act := model.Aggregate(acts)
+	var wf *model.Form
+	for i := range st.Forms {
+		if st.Forms[i].Waits && st.Forms[i].WorkspaceID == w.ID {
+			wf = &st.Forms[i]
+			break
 		}
-		var paneID, chatID string
-		if w.Chat != "" {
-			chatID = w.Chat
-		} else {
-			switch {
-			case act != nil && act.PaneID != "":
-				paneID = act.PaneID
-			case wf != nil && wf.PaneID != "":
-				paneID = wf.PaneID
-			default:
-				if p := agentPane(st, w); p != nil {
-					paneID = p.ID
-				} else {
-					for _, p := range st.Panes {
-						if p.WorkspaceID == w.ID {
-							paneID = p.ID
-							break
-						}
+	}
+	var paneID, chatID string
+	if w.Chat != "" {
+		chatID = w.Chat
+	} else {
+		switch {
+		case act != nil && act.PaneID != "":
+			paneID = act.PaneID
+		case wf != nil && wf.PaneID != "":
+			paneID = wf.PaneID
+		default:
+			if p := agentPane(st, w); p != nil {
+				paneID = p.ID
+			} else {
+				for _, p := range st.Panes {
+					if p.WorkspaceID == w.ID {
+						paneID = p.ID
+						break
 					}
 				}
 			}
 		}
-		var pr *model.PR
-		if p, ok := st.PRs[w.ID]; ok {
-			pc := p
-			pr = &pc
-		}
-		queued := 0
-		if w.Chat != "" {
-			queued += st.ChatQueues[w.Chat].N
-		}
-		for _, p := range st.Panes {
-			if p.WorkspaceID == w.ID {
-				queued += st.Queued[p.ID] + st.ChatQueues[p.ID].N
-			}
-		}
-		var formID, formTitle string
-		var formBtns []panel.FormButton
-		if wf != nil {
-			formID, formTitle = wf.ID, wf.Title
-			if pf, err := form.Parse([]byte(wf.Spec)); err == nil && !formHasFields(pf) {
-				for _, b := range pf.Buttons() {
-					formBtns = append(formBtns, panel.FormButton{ID: b.ID, Label: b.Text, Cancel: b.Cancel})
-				}
-			}
-		}
-		laneState := st.WorkerLaneState(*w)
-		var screen []panel.ScreenLine
-		if wantPeek[w.ID] {
-			screen = u.workerPeek(st, paneID, chatID, act, 6)
-		}
-		started := w.Lane.Start
-		if started.IsZero() {
-			started = w.UpdatedAt
-		}
-		out = append(out, panel.Worker{
-			Worker:      row,
-			PaneID:      paneID,
-			ChatID:      chatID,
-			State:       laneState,
-			Activity:    act,
-			PR:          pr,
-			Queued:      queued,
-			History:     st.WorkerHistory[w.ID],
-			Screen:      screen,
-			StartedAt:   started,
-			FormID:      formID,
-			FormTitle:   formTitle,
-			FormButtons: formBtns,
-		})
 	}
-	return out
+	var pr *model.PR
+	if p, ok := st.PRs[w.ID]; ok {
+		pc := p
+		pr = &pc
+	}
+	queued := 0
+	if w.Chat != "" {
+		queued += st.ChatQueues[w.Chat].N
+	}
+	for _, p := range st.Panes {
+		if p.WorkspaceID == w.ID {
+			queued += st.Queued[p.ID] + st.ChatQueues[p.ID].N
+		}
+	}
+	var formID, formTitle string
+	var formBtns []panel.FormButton
+	if wf != nil {
+		formID, formTitle = wf.ID, wf.Title
+		if pf, err := form.Parse([]byte(wf.Spec)); err == nil && !formHasFields(pf) {
+			for _, b := range pf.Buttons() {
+				formBtns = append(formBtns, panel.FormButton{ID: b.ID, Label: b.Text, Cancel: b.Cancel})
+			}
+		}
+	}
+	laneState := st.WorkerLaneState(*w)
+	var screen []panel.ScreenLine
+	if wantPeek {
+		screen = u.workerPeek(st, paneID, chatID, act, 6)
+	}
+	started := w.Lane.Start
+	if started.IsZero() {
+		started = w.UpdatedAt
+	}
+	return panel.Worker{
+		Worker:      row,
+		PaneID:      paneID,
+		ChatID:      chatID,
+		State:       laneState,
+		Activity:    act,
+		PR:          pr,
+		Queued:      queued,
+		History:     st.WorkerHistory[w.ID],
+		Screen:      screen,
+		StartedAt:   started,
+		FormID:      formID,
+		FormTitle:   formTitle,
+		FormButtons: formBtns,
+	}
 }
 
 func formHasFields(f *form.Form) bool {
@@ -642,6 +645,7 @@ func (u *ui) crewAction(st *model.State, act panel.CrewAction) {
 		if act.FormID == "" {
 			return
 		}
+		u.panel.view.SetSendFeedback(act.WorkspaceID, "", false)
 		msg := proto.FormAnswer{ID: act.FormID, Cancel: act.FormCancel}
 		if !act.FormCancel {
 			b, _ := json.Marshal(map[string]string{"button": act.FormButtonID})
@@ -653,6 +657,7 @@ func (u *ui) crewAction(st *model.State, act panel.CrewAction) {
 		}
 		u.trackPaneSend(act.PaneID, act.WorkspaceID)
 	case panel.CrewAnswer:
+		u.panel.view.SetSendFeedback(act.WorkspaceID, "", false)
 		switch {
 		case act.Approval:
 			// Never fall through to typed text for a permission prompt.
@@ -661,6 +666,7 @@ func (u *ui) crewAction(st *model.State, act panel.CrewAction) {
 			}
 			i := slices.IndexFunc(st.Activities, func(a model.Activity) bool { return a.PaneID == act.PaneID })
 			if i < 0 || !remote.Answerable(st.Activities[i]) {
+				u.panel.view.SetSendFeedback(act.WorkspaceID, "the approval is no longer available", true)
 				return
 			}
 			if !u.send(proto.Answer{Pane: act.PaneID, At: act.At, Allow: act.Allow}) {

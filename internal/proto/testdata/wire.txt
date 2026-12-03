@@ -1,4 +1,4 @@
-18.122
+18.123
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -114,7 +114,7 @@ proto.Error{Message string}
 proto.Favicon{Dir string}
 proto.FaviconFile{Name string; Data []uint8}
 proto.FaviconResult{Dir string; Root string; Files []proto.FaviconFile}
-proto.FleetMessages{ID uint64; Since time.Time; Workspace string; Limit int}
+proto.FleetMessages{ID uint64; Since time.Time; AfterSeq uint64; AfterID string; Session string; Workspace string; Limit int}
 proto.FleetMessagesResult{ID uint64; Messages []model.FleetMessage; Err string}
 proto.FocusDir{Pane string; Dir layout.Direction}
 proto.FocusSession{WorkspaceID string; TabID string; SessionID string; Pane string}
@@ -160,7 +160,7 @@ proto.RenameWorkspace{WorkspaceID string; Name string}
 proto.ReopenTab{ID string; AtRoot bool}
 proto.Reparent{WorkspaceID string; ParentTab string; Origin model.Origin}
 proto.Resize{Pane string; Cols int; Rows int; CellW int; CellH int}
-proto.RespawnAs{Workspace string; Preset string}
+proto.RespawnAs{Workspace string; Pane string; Preset string}
 proto.RewindFile{Path string; From string; Status string}
 proto.Scroll{Pane string; Lines int; Prompts int}
 proto.Scrollback{Pane string; Lines int}

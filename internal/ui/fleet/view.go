@@ -30,13 +30,14 @@ import (
 
 // Frame is what the map draws.
 type Frame struct {
-	Graph    graph.Graph
-	Messages []graph.Message
-	Last     *Post // the latest message, for the ticker; nil for none
-	Now      time.Time
-	Paths    map[string]string         // lane id to its worktree, for the hover card
-	Crew     map[string][]crew.Item    // lane id to its own crew, for the hover card
-	Agents   map[string]model.Provider // a crew tab's agent, by tab id
+	Graph         graph.Graph
+	Orchestrators []graph.Orchestrator // all scope choices, even when the graph shows one
+	Messages      []graph.Message
+	Last          *Post // the latest message, for the ticker; nil for none
+	Now           time.Time
+	Paths         map[string]string         // lane id to its worktree, for the hover card
+	Crew          map[string][]crew.Item    // lane id to its own crew, for the hover card
+	Agents        map[string]model.Provider // a crew tab's agent, by tab id
 	// Inspect is the selected worker's question, messages and presets
 	// for the inspector.
 	Inspect Inspect
@@ -53,10 +54,11 @@ type Post struct {
 
 // Result is what happened in a frame.
 type Result struct {
-	Hover  graph.Hit // what is under the pointer
-	Picked string    // the lane a click or Up/Down selected this frame, "" for none
-	Act    Act       // what the inspector, Enter or Space asked of the selected worker
-	Close  bool      // Esc, F or the Close button
+	Hover          graph.Hit // what is under the pointer
+	Picked         string    // the lane a click or Up/Down selected this frame, "" for none
+	Act            Act       // what the inspector, Enter or Space asked of the selected worker
+	Close          bool      // Esc, F or the Close button
+	AnswersVisible bool      // the inspector's question and options are in view
 }
 
 // Sizes in dp.
@@ -76,6 +78,7 @@ var MessageLabels = [...]string{"Off", "Live, last 15 min", "Today"}
 type View struct {
 	Messages graph.Messages
 	Selected string // the selected lane's id
+	Scope    string // the orchestrator's id, or "" for all
 
 	scroll  float32 // dp
 	panX    float32 // dp scrolled right when the map is wider than the view
@@ -90,13 +93,17 @@ type View struct {
 	inside  bool
 	hover   sidebar.HoverTimer
 
-	ddOpen bool
-	close  widget.Clickable
-	insp   inspector
-	ddBtn  widget.Clickable
-	ddRect image.Rectangle // the trigger, for tests
-	ddRows [len(MessageLabels)]widget.Clickable
-	dd     kit.Dropdown
+	ddOpen    bool
+	close     widget.Clickable
+	insp      inspector
+	ddBtn     widget.Clickable
+	ddRect    image.Rectangle // the trigger, for tests
+	ddRows    [len(MessageLabels)]widget.Clickable
+	dd        kit.Dropdown
+	scopeOpen bool
+	scopeBtn  widget.Clickable
+	scopeRows []*widget.Clickable
+	scopeMenu kit.Dropdown
 
 	// widths holds this frame's label measurements and oldWidths the last
 	// frame's, so the cache keeps only the labels on the map.
@@ -209,7 +216,9 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 
 	v.drawTicker(gtx, th, f, image.Rect(0, size.Y-tick, mapW, size.Y))
 	if inspecting {
-		if a := v.drawInspector(gtx, th, f, sel, base, image.Rect(mapW, bar, size.X, size.Y)); a.Kind != ActNone {
+		a, visible := v.drawInspector(gtx, th, f, sel, base, image.Rect(mapW, bar, size.X, size.Y))
+		res.AnswersVisible = visible
+		if a.Kind != ActNone {
 			res.Act = a
 		}
 	}
@@ -363,6 +372,9 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act ActKind, c
 		case key.NameEscape:
 			// The open menu first, then the confirm row, then the view.
 			switch {
+			case v.scopeOpen:
+				v.scopeOpen = false
+				v.scopeMenu.Close(gtx)
 			case v.ddOpen:
 				v.ddOpen = false
 				v.dd.Close(gtx)
@@ -391,6 +403,8 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act ActKind, c
 	for v.ddBtn.Clicked(gtx) {
 		v.ddOpen = !v.ddOpen
 		if v.ddOpen {
+			v.scopeOpen = false
+			v.scopeMenu.Close(gtx)
 			v.dd.Open(gtx.Now)
 		} else {
 			v.dd.Close(gtx)

@@ -83,6 +83,7 @@ func TestFleetEscOrder(t *testing.T) {
 // a disabled one for nothing; Respawn as asks before it acts.
 func TestInspectorAnswerAndRespawn(t *testing.T) {
 	h := inspected()
+	h.f.Inspect.RespawnPane = "confirmed-pane"
 	h.frame(0)
 	h.v.insp.opts[1].Click()
 	h.frame(time.Millisecond)
@@ -111,11 +112,32 @@ func TestInspectorAnswerAndRespawn(t *testing.T) {
 	if h.v.insp.pick != "" || h.res.Act.Kind != ActNone {
 		t.Fatalf("Cancel: pick %q act %+v", h.v.insp.pick, h.res.Act)
 	}
-	h.v.insp.pick = "Sol xhigh"
+	h.v.insp.respawn.Click()
+	h.frame(time.Millisecond)
+	h.frame(time.Second)
+	h.v.insp.rows[1].Click()
+	h.frame(time.Millisecond)
+	h.f.Inspect.RespawnPane = "replacement-pane"
 	h.v.insp.yes.Click()
 	h.frame(time.Millisecond)
-	if a := h.res.Act; a.Kind != ActRespawn || a.Preset != "Sol xhigh" || a.Lane != "w3" {
+	if a := h.res.Act; a.Kind != ActRespawn || a.Preset != "Sol xhigh" || a.Lane != "w3" || a.Pane != "confirmed-pane" {
 		t.Fatalf("Respawn confirmed: %+v", a)
+	}
+}
+
+func TestLandsUsesPRBase(t *testing.T) {
+	r := &graph.Ring{PR: 23, Base: "release"}
+	l := &graph.Lane{Ring: r, Land: graph.LandOwn}
+	if got := Lands(l, "main"); got != "PR #23 into release" {
+		t.Errorf("own PR: %q", got)
+	}
+	l.Land = graph.LandGroup
+	if got := Lands(l, "main"); got != "In group PR #23 into release" {
+		t.Errorf("group PR: %q", got)
+	}
+	l.Land, r.Under = graph.LandOwn, &graph.Ring{PR: 22}
+	if got := Lands(l, "main"); got != "PR #23, stacked on #22" {
+		t.Errorf("stacked PR: %q", got)
 	}
 }
 

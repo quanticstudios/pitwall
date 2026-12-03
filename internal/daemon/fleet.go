@@ -246,7 +246,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 
 	d.mu.Lock()
 	w := d.workspace(e.ws)
-	if w == nil || d.panes[e.pane] != old {
+	if w == nil || d.panes[e.pane] != old || e.asked && !d.hasLiveAgentPane(*w, e.pane) {
 		d.mu.Unlock()
 		return fmt.Errorf("the worker's tab or pane closed")
 	}
@@ -330,11 +330,13 @@ func (d *Daemon) respawnAs(ctx context.Context, m proto.RespawnAs) error {
 			d.mu.Unlock()
 			return fmt.Errorf("no tab %s", m.Workspace)
 		}
-		e := escalation{ws: w.ID, dir: d.st.LivePath(*w), pane: d.agentPane(*w), pr: d.st.PRs[w.ID], asked: true}
-		d.mu.Unlock()
-		if e.pane == "" {
-			return fmt.Errorf("tab %s runs no agent", m.Workspace)
+		if !d.hasLiveAgentPane(*w, m.Pane) {
+			d.mu.Unlock()
+			return fmt.Errorf("tab %s no longer runs an agent in pane %s", m.Workspace, m.Pane)
 		}
+		dir := d.st.LivePath(*w)
+		e := escalation{ws: w.ID, dir: dir, pane: m.Pane, key: prKey(dir, w.Branch), pr: d.st.PRs[w.ID], asked: true}
+		d.mu.Unlock()
 		return d.respawn(ctx, s, e, preset)
 	}()
 	d.mu.Lock()

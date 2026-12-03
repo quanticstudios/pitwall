@@ -58,6 +58,40 @@ func (h *harness) click(p f32.Point) {
 	)
 }
 
+func TestFleetScopeDropdown(t *testing.T) {
+	h := newHarness(Fake(shotNow))
+	h.f.Orchestrators = []graph.Orchestrator{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}}
+	h.frame(0)
+	h.frame(0)
+	h.click(f32.Pt(137, 26))
+	h.frame(time.Millisecond)
+	h.frame(time.Second)
+	if h.v.Scope != "" || !h.v.scopeOpen {
+		t.Fatalf("opened scope %q, dropdown open %v", h.v.Scope, h.v.scopeOpen)
+	}
+	h.key(key.NameDownArrow)
+	h.frame(time.Millisecond)
+	h.key(key.NameDownArrow)
+	h.frame(time.Millisecond)
+	h.key(key.NameReturn)
+	h.frame(time.Millisecond)
+	if h.v.Scope != "two" || h.v.scopeOpen {
+		t.Fatalf("picked scope %q, dropdown open %v", h.v.Scope, h.v.scopeOpen)
+	}
+	h.frame(time.Millisecond)
+	h.click(f32.Pt(137, 26))
+	h.frame(time.Millisecond)
+	h.frame(time.Second)
+	if !h.v.scopeOpen {
+		t.Fatal("the scope dropdown did not reopen")
+	}
+	h.key(key.NameEscape)
+	h.frame(time.Millisecond)
+	if h.v.scopeOpen || h.res.Close {
+		t.Fatalf("after Esc, dropdown open %v, close Fleet %v", h.v.scopeOpen, h.res.Close)
+	}
+}
+
 // lanePt is the view point on lane id's line, past its start.
 func (h *harness) lanePt(t *testing.T, id string) f32.Point {
 	t.Helper()

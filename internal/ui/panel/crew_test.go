@@ -15,10 +15,34 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
+
+func TestAnswerAction(t *testing.T) {
+	now := time.Now()
+	w := &Worker{Worker: model.Worker{ID: "worker"}, PaneID: "pane", Activity: &model.Activity{UpdatedAt: now}}
+	base := CrewAction{Kind: CrewAnswer, WorkspaceID: w.ID, PaneID: w.PaneID, At: now.UnixNano()}
+	approval := base
+	approval.Approval, approval.Allow = true, true
+	menu := base
+	menu.Menu, menu.Text = true, "Continue"
+	form := CrewAction{Kind: CrewFormAnswer, WorkspaceID: w.ID, PaneID: w.PaneID, FormID: "form", FormButtonID: "cancel", FormCancel: true}
+	for _, tc := range []struct {
+		option crew.Option
+		want   CrewAction
+	}{
+		{crew.Option{Approval: true, Allow: true}, approval},
+		{crew.Option{Menu: true, SendText: "Continue"}, menu},
+		{crew.Option{FormID: "form", FormButtonID: "cancel", FormCancel: true}, form},
+	} {
+		if got := AnswerAction(w, tc.option); got != tc.want {
+			t.Errorf("option %+v produced %+v, want %+v", tc.option, got, tc.want)
+		}
+	}
+}
 
 // TestBuildLaneSegments verifies lane segments and merged end ticks built from
 // a worker's state history across a shared time axis.

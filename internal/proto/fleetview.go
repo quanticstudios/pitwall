@@ -9,6 +9,7 @@ import (
 // FleetViewLevel is the level that added RespawnAs and FleetMessages for
 // the fleet view.
 const FleetViewLevel = 122
+const FleetViewActionsLevel = 123
 
 // RespawnAs starts Preset in place of the agent of worker tab Workspace,
 // as the fleet view's Respawn as asks: the new agent starts before the old
@@ -16,16 +17,20 @@ const FleetViewLevel = 122
 // State.Notice.
 type RespawnAs struct {
 	Workspace string
+	Pane      string
 	Preset    string
 }
 
-// FleetMessages asks for the newest fleet messages at or after Since,
-// newest first, up to Limit (0 for all), to or from Workspace ("" for
-// every tab). The answer is a FleetMessagesResult with the same ID, to
-// this client alone.
+// FleetMessages reads the journal oldest first at or after Since, or
+// strictly after (Since, AfterSeq, AfterID) when AfterID is set. Session
+// and Workspace filter by either message endpoint before applying Limit
+// (0 for all). Level 122 clients get newest first without pagination.
 type FleetMessages struct {
 	ID        uint64
 	Since     time.Time
+	AfterSeq  uint64
+	AfterID   string
+	Session   string
 	Workspace string
 	Limit     int
 }

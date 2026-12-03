@@ -1,6 +1,8 @@
 package app
 
 import (
+	"cmp"
+	"slices"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/layout"
@@ -162,7 +164,23 @@ func NewFakeFleet() *FakeFleet {
 func (f *FakeFleet) Send(msg any) error {
 	if q, ok := msg.(proto.FleetMessages); ok {
 		f.mu.Lock()
-		f.res = append(f.res, proto.FleetMessagesResult{ID: q.ID, Messages: f.msgs})
+		r := proto.FleetMessagesResult{ID: q.ID}
+		if q.Session == "s1" {
+			for _, m := range slices.Backward(f.msgs) {
+				if q.AfterID != "" && cmp.Or(m.At.Compare(q.Since), cmp.Compare(m.Seq, q.AfterSeq), cmp.Compare(m.ID, q.AfterID)) <= 0 {
+					continue
+				}
+				r.Messages = append(r.Messages, m)
+				if q.Limit > 0 && len(r.Messages) == q.Limit {
+					break
+				}
+			}
+		}
+		f.res = append(f.res, r)
+		select {
+		case f.changed <- struct{}{}:
+		default:
+		}
 		f.mu.Unlock()
 	}
 	return f.FakeBackend.Send(msg)
