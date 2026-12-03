@@ -249,6 +249,7 @@ func (s *Sidebar) boardKeys(gtx layout.Context, st *model.State) {
 			switch {
 			case bd.open:
 				bd.open = false
+				bd.menu.Close(gtx)
 			case bd.scope != board.Scope{}:
 				bd.scope, bd.cur = board.Scope{}, ""
 			default:
@@ -316,7 +317,11 @@ func (s *Sidebar) boardHeader(gtx layout.Context, th *theme.Theme, st *model.Sta
 	bd := &s.bd
 	for bd.scopeBt.Clicked(gtx) {
 		bd.open = !bd.open
-		bd.menu.Open(gtx.Now)
+		if bd.open {
+			bd.menu.Open(gtx.Now)
+		} else {
+			bd.menu.Close(gtx)
+		}
 	}
 	for bd.shellBt.Clicked(gtx) {
 		bd.shells = !bd.shells
@@ -494,6 +499,8 @@ func (s *Sidebar) scopeMenu(gtx layout.Context, th *theme.Theme, st *model.State
 		}
 	}
 	at := image.Pt(gtx.Dp(16)+gtx.Dp(54), gtx.Dp(12)+gtx.Dp(28)+gtx.Dp(4))
+	// A press outside the menu still reaches the sidebar, but never the cards under it.
+	bd.menu.Block = image.Rectangle{Max: gtx.Constraints.Max}
 	i, done := bd.menu.Layout(gtx, th, at, gtx.Dp(240), rows, sel, kit.DropdownStyle{
 		Level: 2, Fill: th.SurfaceSecondary, Hover: th.Hover, Pad: 4, Radius: theme.RadiusControl, Rise: 4,
 	})
@@ -502,7 +509,7 @@ func (s *Sidebar) scopeMenu(gtx layout.Context, th *theme.Theme, st *model.State
 		bd.x, bd.colY = 0, [board.Columns]int{}
 	}
 	if done {
-		bd.open, bd.focus = false, true
+		bd.open = false
 	}
 }
 

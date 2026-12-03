@@ -12,7 +12,9 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	lay "github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -135,5 +137,64 @@ func TestScopeMenuBlocksClickThrough(t *testing.T) {
 	}
 	if len(evs) > 0 {
 		t.Fatalf("click passed through scope menu and emitted %+v", evs)
+	}
+}
+
+// TestScopeMenuEscKeepsBoardKeys: Esc closes the scope menu and gives the
+// keyboard back to the board, so Down still moves the cursor.
+func TestScopeMenuEscKeepsBoardKeys(t *testing.T) {
+	h := newBoardHarness(2)
+	h.s.bd.cur = "a00"
+	h.frame()
+	h.s.bd.open = true
+	h.s.bd.menu.Open(h.now)
+	h.frame()
+	h.key(key.NameEscape)
+	if h.s.bd.open {
+		t.Fatal("Esc left the scope menu open")
+	}
+	h.key(key.NameDownArrow)
+	if h.s.bd.cur != "a01" {
+		t.Fatalf("Down after Esc: cursor on %q, want a01", h.s.bd.cur)
+	}
+}
+
+// TestScopeMenuPressOutsideBoard: a press beside the board closes its
+// scope menu and still reaches what is there, such as the sidebar.
+func TestScopeMenuPressOutsideBoard(t *testing.T) {
+	h := newBoardHarness(2)
+	var side widget.Clickable
+	clicks := 0
+	frame := func() {
+		h.ops.Reset()
+		gtx := layout.Context{Ops: &h.ops, Source: h.r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1000, 600)), Now: h.now}
+		for side.Clicked(gtx) {
+			clicks++
+		}
+		g := gtx
+		g.Constraints = layout.Exact(image.Pt(200, 600))
+		side.Layout(g, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: gtx.Constraints.Max} })
+		o := op.Offset(image.Pt(200, 0)).Push(gtx.Ops)
+		g.Constraints = layout.Exact(image.Pt(800, 600))
+		c := clip.Rect{Max: g.Constraints.Max}.Push(gtx.Ops)
+		h.s.Board(g, theme.Dark(), &h.st, BoardOptions{})
+		c.Pop()
+		o.Pop()
+		h.r.Frame(&h.ops)
+	}
+	frame()
+	h.s.bd.open = true
+	h.s.bd.menu.Open(h.now)
+	frame()
+	pt := f32.Pt(100, 300)
+	h.r.Queue(
+		pointer.Event{Kind: pointer.Press, Position: pt, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse},
+		pointer.Event{Kind: pointer.Release, Position: pt, Source: pointer.Mouse},
+	)
+	frame()
+	frame()
+	if h.s.bd.open || clicks != 1 {
+		t.Fatalf("press beside the board: menu open %v, sidebar clicks %d; want closed, 1", h.s.bd.open, clicks)
 	}
 }
