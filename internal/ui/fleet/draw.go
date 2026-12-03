@@ -257,27 +257,30 @@ func TrainX(d *graph.Diagram, lb graph.LaneBox) (float32, bool) {
 	return min(x, end), true
 }
 
-// solidX is where a lane's solid line ends: at its train, at the stage a
-// finished lane reached when nothing of it was pushed, else at the end of
-// its path. The rest of the route is dashed.
+// solidX is where a lane's solid line ends: at its train, at the end of
+// its path once merged or once a group lane's push is in its group's PR,
+// else at the stage a finished lane reached. The rest of the route is
+// dashed.
 func solidX(d *graph.Diagram, lb graph.LaneBox) float32 {
 	if x, ok := TrainX(d, lb); ok {
 		return x
 	}
 	end := lb.Path[len(lb.Path)-1].X
-	if l := lb.Lane; l.Stage < graph.StagePushed {
-		return min(d.StageX(l.Stage), end)
+	if l := lb.Lane; l.Stage == graph.StageMerged || l.Land == graph.LandGroup && l.Stage >= graph.StagePushed {
+		return end
 	}
-	return end
+	return min(d.StageX(lb.Lane.Stage), end)
 }
 
-// pendingFrom is where a lane's own pull request starts its hatched CI run,
-// as Crew draws CI, and whether it has one.
-func pendingFrom(d *graph.Diagram, l *graph.Lane) (float32, bool) {
+// pendingRun is the x range of a lane's own pull request's hatched CI run,
+// as Crew draws CI, and whether it has one: PR to its train, or PR to CI
+// beside a stacked ring, whose route stops at the ring.
+func pendingRun(d *graph.Diagram, lb graph.LaneBox) (from, to float32, ok bool) {
+	l := lb.Lane
 	if l.Land != graph.LandOwn || l.Ring == nil || l.Ring.CI != model.CheckPending || l.Stage != graph.StageCI || l.Attention != graph.AttentionNone {
-		return 0, false
+		return 0, 0, false
 	}
-	return d.StageX(graph.StagePR), true
+	return d.StageX(graph.StagePR), max(solidX(d, lb), d.StageX(graph.StageCI)), true
 }
 
 // split cuts path at x into the part before and the part after.
@@ -384,17 +387,6 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		p.line([]graph.Point{{X: r.X, Y: r.Y0}, {X: r.X, Y: r.Y1}}, 8, th.Green, nil)
 		p.textC(r.Label.X, r.Label.Y-12, semi(th.UIFont), theme.Large, th.Fg, r.Base)
 	}
-	for _, h := range d.Headers {
-		f := mono(th)
-		if h.Text == graph.OwnGroup {
-			f = th.UIFont
-		}
-		w := p.text(graph.Point{X: h.Box.Min.X, Y: h.Box.Min.Y - 1}, f, theme.Large, th.Fg, h.Text)
-		if h.PR > 0 {
-			p.text(graph.Point{X: h.Box.Min.X + w + 6, Y: h.Box.Min.Y - 1}, th.UIFont, theme.Large, th.Muted, "#"+strconv.Itoa(h.PR))
-		}
-	}
-
 	// Lines first, so rings, trains and labels sit on top of them.
 	for _, rb := range d.Rings {
 		v.drawTrunk(p, pc, rb)
@@ -416,10 +408,10 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		}
 		reach := solidX(d, lb)
 		before, after := split(lb.Path, reach)
-		if from, ok := pendingFrom(d, l); ok && from < reach {
-			solid, run := split(before, from)
+		if from, to, ok := pendingRun(d, lb); ok {
+			solid, _ := split(before, from)
 			p.line(solid, w, col, nil)
-			p.hatch(run, pc.bg)
+			p.hatch([]graph.Point{{X: from, Y: lb.Y}, {X: to, Y: lb.Y}}, pc.bg)
 		} else {
 			p.line(before, w, col, nil)
 		}
@@ -433,6 +425,17 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 	// Arrows go between the lines and the labels, as A+ layers them.
 	if v.Messages != graph.MessagesOff {
 		v.drawEdges(p, pc, f, trains)
+	}
+	// Group headers mask the arrows under them, as lane labels do.
+	for _, h := range d.Headers {
+		f := mono(th)
+		if h.Text == graph.OwnGroup {
+			f = th.UIFont
+		}
+		w := p.halo(graph.Point{X: h.Box.Min.X, Y: h.Box.Min.Y - 1}, f, theme.Large, th.Fg, h.Text, 1<<14)
+		if h.PR > 0 {
+			p.halo(graph.Point{X: h.Box.Min.X + w + 6, Y: h.Box.Min.Y - 1}, th.UIFont, theme.Large, th.Muted, "#"+strconv.Itoa(h.PR), 1<<14)
+		}
 	}
 	for _, rb := range d.Rings {
 		v.drawRing(p, pc, rb)
@@ -602,7 +605,7 @@ func DriverText(l *graph.Lane) string {
 
 // edgeColor is an arrow's color: the kind's color while fresh, grey after.
 func edgeColor(th *theme.Theme, e graph.Edge, now time.Time) color.NRGBA {
-	if now.Sub(e.Last) > 10*time.Minute || e.Dim {
+	if now.Sub(e.Last) >= 10*time.Minute || e.Dim { // grey when nextChange's wakeup lands
 		return theme.Mix(th.Bg, th.Fg, 0.35)
 	}
 	switch e.Kind {

@@ -126,6 +126,14 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 			if lb.Lane.ID == v.Selected {
 				// The label sits above the line, the train's text below it.
 				v.scroll = max(min(v.scroll, lb.Y-graph.Pitch), lb.Y+graph.Pitch-viewH)
+				// Pan back to the label when neither it nor the train shows.
+				// The map only pans when it is wider than the view, so it
+				// starts at x 0.
+				x0, x1 := v.panX, v.panX+viewW
+				train := solidX(&full, lb)
+				if (lb.Label.Box.Max.X <= x0 || lb.Label.Box.Min.X >= x1) && (train < x0 || train > x1) {
+					v.panX = lb.Label.Box.Min.X - 20
+				}
 			}
 		}
 	}
@@ -277,7 +285,8 @@ func (v *View) input(gtx layout.Context, g graph.Graph) string {
 				v.down = v.workerAt(p)
 			}
 		case pointer.Release:
-			if id := v.workerAt(p); id != "" && id == v.down {
+			// The map keeps a press's release outside it, over the bar or ticker.
+			if id := v.workerAt(p); id != "" && id == v.down && p.In(v.mapRect) {
 				v.Selected, picked = id, id
 			}
 			v.down = ""

@@ -383,21 +383,120 @@ func TestLongTitleKeepsFewWidths(t *testing.T) {
 	}
 }
 
+// laneBox is lane l's box in d.
+func laneBox(t *testing.T, d *graph.Diagram, l *graph.Lane) graph.LaneBox {
+	t.Helper()
+	for _, lb := range d.Lanes {
+		if lb.Lane == l {
+			return lb
+		}
+	}
+	t.Fatalf("%s not laid out", l.ID)
+	return graph.LaneBox{}
+}
+
 func TestOwnPendingPRIsHatched(t *testing.T) {
 	f := Fake(shotNow)
 	l := laneOf(t, f, "w6")
 	l.Ring.CI = model.CheckPending
+	// w4's own PR stacks on #651: its route stops at its ring at PR.
+	w4 := laneOf(t, f, "w4")
+	w4.Ring.PR, w4.Ring.State, w4.Ring.CI = 655, model.PROpen, model.CheckPending
+	w4.Stage, w4.State = graph.StageCI, model.LaneCI
 	d := graph.Layout(f.Graph, graph.Options{Width: 1000})
-	for _, lb := range d.Lanes {
-		if lb.Lane == l {
-			from, ok := pendingFrom(&d, l)
-			if !ok || from != d.StageX(graph.StagePR) || solidX(&d, lb) <= from {
-				t.Fatalf("pending own PR: hatch from %v %v, solid to %v; want PR to the train", from, ok, solidX(&d, lb))
-			}
+	for _, l := range []*graph.Lane{l, w4} {
+		from, to, ok := pendingRun(&d, laneBox(t, &d, l))
+		if !ok || from != d.StageX(graph.StagePR) || to < d.StageX(graph.StageCI) {
+			t.Errorf("%s pending own PR: hatch %v to %v %v, want PR to CI", l.ID, from, to, ok)
 		}
 	}
-	if _, ok := pendingFrom(&d, laneOf(t, Fake(shotNow), "w6")); ok {
+	g := Fake(shotNow)
+	gd := graph.Layout(g.Graph, graph.Options{Width: 1000})
+	if _, _, ok := pendingRun(&gd, laneBox(t, &gd, laneOf(t, g, "w6"))); ok {
 		t.Error("green checks are hatched")
+	}
+}
+
+func TestDonePushedWithoutPRStopsAtPushed(t *testing.T) {
+	f := Fake(shotNow)
+	l := laneOf(t, f, "w6")
+	l.Stage, l.State, l.Land, l.Ring = graph.StagePushed, model.LaneDone, graph.LandRail, nil
+	d := graph.Layout(f.Graph, graph.Options{Width: 1000})
+	if x := solidX(&d, laneBox(t, &d, l)); x != d.StageX(graph.StagePushed) {
+		t.Fatalf("a finished pushed lane with no PR is solid to %v, want Pushed %v", x, d.StageX(graph.StagePushed))
+	}
+	// A group lane's push is in its group's PR: solid to the ring, as A+.
+	w1 := laneOf(t, f, "w1")
+	lb := laneBox(t, &d, w1)
+	if x := solidX(&d, lb); x != lb.Path[len(lb.Path)-1].X {
+		t.Errorf("a pushed group lane is solid to %v, want its ring", x)
+	}
+}
+
+func TestLabelBeatsNearbyDiagonal(t *testing.T) {
+	f := Fake(shotNow)
+	// w2 rides straight into #652 between w1's and w3's diagonals; a long
+	// title runs its label up to w1's.
+	laneOf(t, f, "w2").Title = strings.Repeat("Copy a table as Markdown ", 6)
+	d := graph.Layout(f.Graph, graph.Options{Width: 1000})
+	lb := laneBox(t, &d, laneOf(t, f, "w2"))
+	// The label's top right corner, about 7 dp from w1's diagonal.
+	p := graph.Point{X: lb.Label.Box.Max.X - 1, Y: lb.Label.Box.Min.Y + 1}
+	if h := d.Hit(p); h.Kind != graph.HitLane || h.Lane.ID != "w2" {
+		got := ""
+		if h.Lane != nil {
+			got = h.Lane.ID
+		}
+		t.Fatalf("a click on the end of w2's label hit %v %q", h.Kind, got)
+	}
+}
+
+func TestReleaseOutsideMapDoesNotSelect(t *testing.T) {
+	h := newHarness(Fake(shotNow))
+	h.size = image.Pt(1440, 400) // short enough to scroll
+	h.frame(0)
+	lb, _, _ := h.v.lane(h.f.Graph, "w1")
+	// Scroll w1's line to 2 px under the map's top edge.
+	h.v.scroll = lb.Y - 2
+	h.frame(time.Millisecond)
+	press := f32.Pt(h.lanePt(t, "w1").X, float32(h.v.mapRect.Min.Y)+2)
+	release := f32.Pt(press.X, float32(h.v.mapRect.Min.Y)-2)
+	if h.v.workerAt(press.Round()) != "w1" || h.v.workerAt(release.Round()) != "w1" {
+		t.Fatalf("w1 not under both the press and the release")
+	}
+	h.r.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: press},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: release},
+	)
+	h.frame(time.Millisecond)
+	if h.v.Selected != "" {
+		t.Fatalf("a release over the bar selected %q", h.v.Selected)
+	}
+}
+
+func TestStepRevealsAcross(t *testing.T) {
+	f := Fake(shotNow)
+	// w1 is newly claimed with a short label: its train and text sit at Claimed.
+	w1 := laneOf(t, f, "w1")
+	w1.Stage, w1.State, w1.Title, w1.Driver = graph.StageClaimed, model.LaneWorking, "", graph.Driver{}
+	h := newHarness(f)
+	h.size = image.Pt(640, 860)
+	h.v.Messages = graph.MessagesLive
+	h.frame(0)
+	// Pan right to the rail, then step to w1.
+	h.v.panX = 1e6
+	h.v.Selected = ""
+	h.frame(time.Millisecond)
+	h.r.Queue(key.Event{Name: key.NameDownArrow, State: key.Press})
+	h.frame(time.Millisecond)
+	h.frame(time.Millisecond)
+	lb, _, ok := h.v.lane(f.Graph, "w1")
+	if h.v.Selected != "w1" || !ok {
+		t.Fatalf("Down selected %q", h.v.Selected)
+	}
+	x0, x1 := float32(h.v.origin.X)+lb.Label.Box.Min.X, float32(h.v.origin.X)+lb.Label.Box.Max.X
+	if x1 <= 0 || x0 >= float32(h.size.X) {
+		t.Fatalf("w1's label at %v..%v, outside the %d wide view", x0, x1, h.size.X)
 	}
 }
 
@@ -410,6 +509,19 @@ func TestLiveExpiryWakes(t *testing.T) {
 	at, ok := h.r.WakeupTime()
 	if !ok || at.After(h.now.Add(time.Second)) {
 		t.Fatalf("wakeup %v %v, want by %v when the arrow leaves Live", at, ok, h.now.Add(time.Second))
+	}
+	// The wakeup lands on the window's edge: that idle frame drops the
+	// arrow and asks for no wakeup at 0.
+	edge := f.Messages[0].At.Add(graph.LiveWindow)
+	if e := graph.Edges(f.Messages, graph.MessagesLive, edge, ""); len(e) != 0 {
+		t.Errorf("at the window's edge Live keeps %+v", e)
+	}
+	if d := nextChange(f.Messages, graph.MessagesLive, edge); d != 0 {
+		t.Errorf("at the window's edge the next change is %v, want none", d)
+	}
+	grey := f.Messages[0].At.Add(10 * time.Minute)
+	if e := graph.Edges(f.Messages, graph.MessagesLive, grey, ""); len(e) != 1 || edgeColor(h.th, e[0], grey) != theme.Mix(h.th.Bg, h.th.Fg, 0.35) {
+		t.Errorf("at its grey wakeup the arrow is not grey: %+v", e)
 	}
 	if d := nextChange(f.Messages, graph.MessagesToday, shotNow); d != 0 {
 		t.Errorf("Today waits %v for a long grey arrow, want nothing", d)

@@ -105,7 +105,7 @@ func TestFleetShotLight(t *testing.T) {
 }
 
 // TestArrowsStayOffLabels draws Live with and without messages: every lane
-// label's pixels match, so no arrow paints over a label.
+// label's and group header's pixels match, so no arrow paints over them.
 func TestArrowsStayOffLabels(t *testing.T) {
 	size := image.Pt(1440, 860)
 	f := Fake(shotNow)
@@ -114,8 +114,19 @@ func TestArrowsStayOffLabels(t *testing.T) {
 	quiet := f
 	quiet.Messages = nil
 	b := render(t, theme.Dark(), size, &View{Messages: graph.MessagesLive, Selected: "w3"}, quiet, nil)
+	type named struct {
+		name string
+		box  graph.Rect
+	}
+	var texts []named
 	for _, lb := range with.d.Lanes {
-		box := lb.Label.Box
+		texts = append(texts, named{lb.Lane.ID, lb.Label.Box})
+	}
+	for _, h := range with.d.Headers {
+		texts = append(texts, named{"header " + h.Text, h.Box})
+	}
+	for _, n := range texts {
+		box := n.box
 		r := image.Rect(with.origin.X+int(box.Min.X), with.origin.Y+int(box.Min.Y), with.origin.X+int(box.Max.X), with.origin.Y+int(box.Max.Y))
 		diff := 0
 		for y := r.Min.Y; y < r.Max.Y; y++ {
@@ -127,7 +138,7 @@ func TestArrowsStayOffLabels(t *testing.T) {
 			}
 		}
 		if diff > 0 {
-			t.Errorf("%s: %d label pixels change with the arrows drawn", lb.Lane.ID, diff)
+			t.Errorf("%s: %d text pixels change with the arrows drawn", n.name, diff)
 		}
 	}
 }

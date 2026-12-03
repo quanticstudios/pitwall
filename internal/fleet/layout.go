@@ -347,7 +347,8 @@ type Hit struct {
 	Node string
 }
 
-// Hit returns what is at p: a ring before the lane it sits on.
+// Hit returns what is at p: a ring before the lane it sits on, a label
+// before a line.
 func (d *Diagram) Hit(p Point) Hit {
 	for _, n := range d.Nodes {
 		if n.Box.Contains(p) {
@@ -357,6 +358,12 @@ func (d *Diagram) Hit(p Point) Hit {
 	for _, r := range d.Rings {
 		if r.Hit.Contains(p) {
 			return Hit{Kind: HitRing, Ring: r.Ring}
+		}
+	}
+	// A label wins over a line passing within reach of its end.
+	for _, l := range d.Lanes {
+		if l.Label.Box.Contains(p) {
+			return Hit{Kind: HitLane, Lane: l.Lane}
 		}
 	}
 	var closest *Lane

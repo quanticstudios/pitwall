@@ -58,7 +58,7 @@ func Edges(msgs []Message, mode Messages, now time.Time, selected string) []Edge
 		if !m.Delivered || m.At.After(now) {
 			continue
 		}
-		fresh := !m.At.Before(since)
+		fresh := m.At.After(since) // gone at the window's edge, when the view's wakeup lands
 		mine := selected != "" && (m.From == selected || m.To == selected)
 		if !fresh && !(mode == MessagesLive && mine) {
 			continue
