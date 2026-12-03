@@ -1,0 +1,572 @@
+package mobile
+
+import (
+	"context"
+	"image"
+	"slices"
+	"strconv"
+	"time"
+
+	"gioui.org/font"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/widget"
+
+	"github.com/quanticstudios/pitwall/internal/crew"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/phone"
+	"github.com/quanticstudios/pitwall/internal/remote"
+	uifleet "github.com/quanticstudios/pitwall/internal/ui/fleet"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
+)
+
+// The message windows the sheet's dropdown offers, as the API names them.
+var fleetWindows = [...]struct{ label, api string }{{"Off", ""}, {"Live, last 15 min", "live"}, {"Today", "today"}}
+
+// fleetPage is how many messages one read asks for.
+const fleetPage = 20
+
+// fleetSheet is a worker's detail sheet on the Fleet screen.
+type fleetSheet struct {
+	lane     string
+	scrim    widget.Clickable
+	body     widget.Clickable
+	closeBtn widget.Clickable
+	list     layout.List
+	// cv holds the Crew drawer's state for the worker's answers, peek,
+	// message box, Open chat and Kill, which the sheet reuses.
+	cv      chatView
+	openBtn widget.Clickable // Open chat, when the orchestrator's Crew lacks the worker
+
+	winBtn  widget.Clickable // the messages dropdown
+	winOpen bool
+	winRows [len(fleetWindows)]widget.Clickable
+	win     int // index into fleetWindows; 0 is Off
+	msgs    []model.FleetMessage
+	next    string
+	loading bool
+	msgErr  string
+	more    widget.Clickable
+	gen     int // a page read before the window changed is dropped
+
+	crewBtns map[string]*widget.Clickable
+}
+
+func (s *fleetSheet) crewBtn(id string) *widget.Clickable {
+	if s.crewBtns == nil {
+		s.crewBtns = map[string]*widget.Clickable{}
+	}
+	c := s.crewBtns[id]
+	if c == nil {
+		c = new(widget.Clickable)
+		s.crewBtns[id] = c
+	}
+	return c
+}
+
+// fleetFetch reads a page of workspace's messages on machine, through the
+// test's fetch when set.
+func (a *App) fleetFetch(machine, window, workspace, cursor string, done func(remote.FleetPage, error)) {
+	if f := a.fleetUI.fetch; f != nil {
+		f(machine, window, workspace, cursor, done)
+		return
+	}
+	var page remote.FleetPage
+	a.do(machine, func(ctx context.Context, c *phone.Client) error {
+		var err error
+		page, err = c.FleetMessages(ctx, window, workspace, cursor, fleetPage)
+		return err
+	}, func(err error) { done(page, err) })
+}
+
+// loadMessages reads the window's first page, or the next one with more.
+func (a *App) loadMessages(machine string, l *graph.Lane, more bool) {
+	s := &a.fleetUI.sheet
+	if s.win == 0 || l.Workspace == "" {
+		return
+	}
+	cursor := ""
+	if more {
+		cursor = s.next
+	} else {
+		s.msgs, s.next = nil, ""
+	}
+	s.gen++
+	gen, lane := s.gen, s.lane
+	s.loading, s.msgErr = true, ""
+	a.fleetFetch(machine, fleetWindows[s.win].api, localID(machine, l.Workspace), cursor, func(p remote.FleetPage, err error) {
+		s := &a.fleetUI.sheet
+		if s.gen != gen || s.lane != lane {
+			return
+		}
+		s.loading = false
+		if err != nil {
+			s.msgErr = sentence(err.Error())
+			return
+		}
+		for _, m := range p.Messages {
+			s.add(m)
+		}
+		s.next = p.Next
+	})
+}
+
+// add puts m in the list, or updates its delivery state, in send order.
+func (s *fleetSheet) add(m model.FleetMessage) {
+	if i := slices.IndexFunc(s.msgs, func(o model.FleetMessage) bool { return o.ID == m.ID }); i >= 0 {
+		s.msgs[i] = m
+		return
+	}
+	s.msgs = append(s.msgs, m)
+	slices.SortStableFunc(s.msgs, func(a, b model.FleetMessage) int {
+		if c := a.At.Compare(b.At); c != 0 {
+			return c
+		}
+		return int(a.Seq) - int(b.Seq)
+	})
+}
+
+// fleetMessage takes a message off machine's stream into the open sheet
+// when it is about its worker and its window shows messages.
+func (a *App) fleetMessage(machine string, m model.FleetMessage) {
+	v := &a.fleetUI
+	if v.sel == "" || v.sheet.win == 0 {
+		return
+	}
+	lm, l, _ := findLane(a.fleetSnaps, v.sel)
+	if l == nil || lm != machine || l.Workspace == "" || (m.From.Workspace != l.Workspace && m.To.Workspace != l.Workspace) {
+		return
+	}
+	v.sheet.add(m)
+}
+
+// shownMessages are the messages the window shows at now: Live keeps the
+// last 15 minutes.
+func (s *fleetSheet) shownMessages(now time.Time) []model.FleetMessage {
+	if fleetWindows[s.win].api != "live" {
+		return s.msgs
+	}
+	return slices.DeleteFunc(slices.Clone(s.msgs), func(m model.FleetMessage) bool { return now.Sub(m.At) > 15*time.Minute })
+}
+
+// fleetWorker is the open worker's Crew item and raw row in its
+// orchestrator's tab, the chat env for that tab's machine, and whether
+// the orchestrator's Crew has it.
+func (a *App) fleetWorker(gtx C, machine string, l *graph.Lane, now time.Time) (crew.Item, chatEnv, bool) {
+	s := &a.fleetUI.sheet
+	lk := a.links[machine]
+	_, t, ok := a.fleet.Tab(l.Owner)
+	if lk == nil || !ok || l.Workspace == "" {
+		return crew.Item{}, chatEnv{}, false
+	}
+	env := a.envFor(lk, t, true)
+	if a.fleetUI.do != nil {
+		env.Do = a.fleetUI.do
+	}
+	env.Now = gtx.Now
+	if env.Now.IsZero() {
+		env.Now = now
+	}
+	s.cv.refreshCrew(gtx, env)
+	id := localID(machine, l.Workspace)
+	for _, it := range s.cv.crewItems {
+		if it.Worker != nil && it.Worker.ID == id {
+			return it, env, true
+		}
+	}
+	return crew.Item{}, env, false
+}
+
+// fleetSheetLayout draws the open worker's sheet over the Fleet screen.
+func (a *App) fleetSheetLayout(gtx C, now time.Time) {
+	th, v := a.th, &a.fleetUI
+	s := &v.sheet
+	machine, l, base := findLane(a.fleetSnaps, v.sel)
+	if l == nil || s.scrim.Clicked(gtx) || s.closeBtn.Clicked(gtx) {
+		v.sel = ""
+		return
+	}
+	it, env, found := a.fleetWorker(gtx, machine, l, now)
+	var lu *crewLaneUI
+	if found {
+		lu = s.cv.sheet.lane(it.Key)
+		lu.open = true
+		if it.State == model.LaneNeedsYou {
+			if sig := crewAskSignature(it.Worker, s.cv.rawWorker(it.Worker.ID)); lu.askSig != sig {
+				lu.askSig, lu.feedback, lu.feedbackErr = sig, "", false
+			}
+		}
+		s.cv.handleCrewLaneClicks(gtx, env, it, lu)
+		if it.State != model.LaneNeedsYou {
+			s.cv.maybeFetchPeek(env, it, lu, now)
+		}
+	} else if s.openBtn.Clicked(gtx) && l.Workspace != "" {
+		a.openWorker(machine, localID(machine, l.Workspace))
+	}
+	if s.winBtn.Clicked(gtx) {
+		s.winOpen = !s.winOpen
+	}
+	for i := range s.winRows {
+		if s.winRows[i].Clicked(gtx) {
+			s.winOpen = false
+			if i != s.win {
+				s.win = i
+				s.msgs, s.next, s.msgErr, s.loading = nil, "", "", false
+				s.gen++
+				a.loadMessages(machine, l, false)
+			}
+		}
+	}
+	if s.more.Clicked(gtx) && s.next != "" && !s.loading {
+		a.loadMessages(machine, l, true)
+	}
+	for _, c := range l.Crew {
+		if !c.Subagent && s.crewBtn(c.ID).Clicked(gtx) {
+			a.openWorker(machine, localID(machine, c.ID))
+		}
+	}
+
+	rows := a.fleetSheetRows(machine, l, base, it, env, lu, found, now)
+	size := gtx.Constraints.Max
+	s.scrim.Layout(gtx, func(gtx C) D {
+		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: size}.Op())
+		return D{Size: size}
+	})
+	s.list.Axis = layout.Vertical
+	gtx.Constraints = layout.Constraints{Min: image.Pt(size.X, 0), Max: image.Pt(size.X, size.Y*91/100)}
+	m := op.Record(gtx.Ops)
+	d := s.body.Layout(gtx, func(gtx C) D {
+		return layout.Inset{Left: 14, Right: 14, Bottom: 12}.Layout(gtx, func(gtx C) D {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx C) D {
+					return layout.Inset{Top: 6, Bottom: 2}.Layout(gtx, func(gtx C) D {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return layout.Center.Layout(gtx, func(gtx C) D {
+							g := image.Pt(gtx.Dp(38), gtx.Dp(4))
+							paint.FillShape(gtx.Ops, theme.Mix(th.SurfaceElevated, th.Fg, 0.25), clip.UniformRRect(image.Rectangle{Max: g}, g.Y/2).Op(gtx.Ops))
+							return D{Size: g}
+						})
+					})
+				}),
+				layout.Rigid(func(gtx C) D {
+					gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(crewHit))
+					return midFlex(gtx,
+						layout.Rigid(func(gtx C) D {
+							return label(gtx, th, weight(th.MonoFont, font.SemiBold), 14, th.Fg, 1, l.Ticket)
+						}),
+						layout.Rigid(layout.Spacer{Width: 8}.Layout),
+						layout.Flexed(1, func(gtx C) D {
+							return label(gtx, th, th.UIFont, 13, th.Muted, 1, uifleet.StateText(l))
+						}),
+						layout.Rigid(func(gtx C) D { return crewIconButton(gtx, th, &s.closeBtn, "x", 18, th.Muted) }),
+					)
+				}),
+				layout.Rigid(func(gtx C) D {
+					return s.list.Layout(gtx, len(rows), func(gtx C, i int) D { return rows[i](gtx) })
+				}),
+			)
+		})
+	})
+	call := m.Stop()
+	defer op.Offset(image.Pt(0, size.Y-d.Size.Y)).Push(gtx.Ops).Pop()
+	r := gtx.Dp(18)
+	rect := image.Rectangle{Max: image.Pt(d.Size.X, d.Size.Y+r)}
+	paint.FillShape(gtx.Ops, th.BorderStrong, clip.UniformRRect(rect, r).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.UniformRRect(image.Rect(0, 1, rect.Max.X, rect.Max.Y), r).Op(gtx.Ops))
+	call.Add(gtx.Ops)
+}
+
+// fleetSection names the sheet's sections, so tests can find them.
+const (
+	secTitle    = "title"
+	secStage    = "stage"
+	secWaits    = "waits"
+	secQuestion = "question"
+	secWorker   = "worker"
+	secMessages = "messages"
+	secCrew     = "crew"
+	secDriver   = "driver"
+	secBranch   = "branch"
+	secLands    = "lands"
+)
+
+// fleetSections are the sheet's sections for l, in order.
+func fleetSections(l *graph.Lane, needs bool) []string {
+	out := []string{secTitle, secStage}
+	switch {
+	case l.Queued:
+		out = append(out, secWaits)
+	case needs:
+		out = append(out, secQuestion)
+	default:
+		out = append(out, secWorker)
+	}
+	if !l.Queued {
+		out = append(out, secMessages)
+	}
+	if len(l.Crew) > 0 {
+		out = append(out, secCrew)
+	}
+	return append(out, secDriver, secBranch, secLands)
+}
+
+func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew.Item, env chatEnv, lu *crewLaneUI, found bool, now time.Time) []layout.Widget {
+	th, s := a.th, &a.fleetUI.sheet
+	bg := th.SurfaceElevated
+	plain := func(str string) layout.Widget {
+		return func(gtx C) D { return label(gtx, th, th.UIFont, 14, th.Fg, 3, str) }
+	}
+	quiet := func(str string) layout.Widget {
+		return func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 3, str) }
+	}
+	needs := !l.Queued && l.Attention == graph.AttentionNeedsYou
+	var rows []layout.Widget
+	for _, sec := range fleetSections(l, needs) {
+		switch sec {
+		case secTitle:
+			rows = append(rows, func(gtx C) D {
+				return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx C) D {
+					return label(gtx, th, weight(th.UIFont, font.SemiBold), 16, th.Fg, 3, l.Title)
+				})
+			})
+		case secStage:
+			if l.Queued {
+				break
+			}
+			cur, mark := fleetStep(l)
+			meter, over := fleetMeter(l, now)
+			line := fleetState(l)
+			if cur >= 0 {
+				line += " · step " + strconv.Itoa(cur+1) + " of " + strconv.Itoa(len(fleetSteps))
+			}
+			mt := ""
+			if meter != "" {
+				e := int(fleetElapsed(l, now).Minutes())
+				mt = strconv.Itoa(e) + " min"
+				if l.Timebox > 0 {
+					mt = strconv.Itoa(e) + " of " + strconv.Itoa(int(l.Timebox.Minutes())) + " min"
+				}
+				if l.Lane != "" {
+					mt += ", " + l.Lane + " lane"
+				}
+				if over {
+					mt += ", over its timebox"
+				}
+			}
+			rows = append(rows, func(gtx C) D {
+				return layout.Inset{Top: 4, Bottom: 6}.Layout(gtx, func(gtx C) D {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx C) D {
+							return midFlex(gtx,
+								layout.Rigid(func(gtx C) D { return stepper(gtx, th, cur, mark, bg) }),
+								layout.Rigid(layout.Spacer{Width: 10}.Layout),
+								layout.Flexed(1, func(gtx C) D {
+									return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, stateColor(th, l, bg), 1, line)
+								}),
+							)
+						}),
+						layout.Rigid(func(gtx C) D {
+							if mt == "" {
+								return D{}
+							}
+							col := th.Muted
+							if over {
+								col = th.Readable(th.Yellow, bg)
+							}
+							return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 13, col, 1, mt) })
+						}),
+					)
+				})
+			})
+		case secWaits:
+			rows = append(rows, sheetHead(th, "Queued"), plain(fleetWaits(l)))
+			if l.Onto != "" {
+				rows = append(rows, quiet("Starts on "+l.Onto))
+			}
+		case secQuestion, secWorker:
+			title := "Worker"
+			if sec == secQuestion {
+				title = "Needs you"
+			}
+			rows = append(rows, sheetHead(th, title))
+			if found {
+				rows = append(rows, func(gtx C) D {
+					return box(gtx, th.Surface, th.BorderSubtle, 12, layout.Inset{}, func(gtx C) D {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return s.cv.crewLaneDrawer(gtx, th, env, it, lu, now)
+					})
+				})
+			} else {
+				rows = append(rows, quiet("Its orchestrator's Crew does not list it. Answer in its chat."), func(gtx C) D {
+					return layout.Inset{Top: 6}.Layout(gtx, func(gtx C) D {
+						return crewActionButton(gtx, th, &s.openBtn, "Open chat", crewBtnPlain, false)
+					})
+				})
+			}
+		case secMessages:
+			rows = append(rows, func(gtx C) D { return a.messagesHead(gtx) })
+			if s.winOpen {
+				for i := range fleetWindows {
+					rows = append(rows, func(gtx C) D {
+						return menuRow(gtx, th, &s.winRows[i], i == s.win, func(gtx C) D {
+							gtx.Constraints.Min.Y = gtx.Dp(crewHit - 10)
+							return layout.W.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 14, th.Fg, 1, fleetWindows[i].label) })
+						})
+					})
+				}
+			}
+			rows = append(rows, a.messageRows(l, now)...)
+		case secCrew:
+			rows = append(rows, sheetHead(th, "Its crew · "+strconv.Itoa(len(l.Crew))))
+			for _, c := range l.Crew {
+				rows = append(rows, a.crewRow(c))
+			}
+		case secDriver:
+			rows = append(rows, sheetHead(th, "Driver"), plain(uifleet.DriverText(l)))
+			if l.Driver.Preset != "" {
+				rows = append(rows, quiet("Preset "+l.Driver.Preset))
+			}
+			if l.Driver.Reason != "" {
+				rows = append(rows, quiet("Why: "+l.Driver.Reason))
+			}
+			if l.Driver.PrevModel != "" || l.Driver.PrevPreset != "" {
+				was := "Respawned from " + uifleet.DriverText(&graph.Lane{Driver: graph.Driver{Model: l.Driver.PrevModel, Effort: l.Driver.PrevEffort, Preset: l.Driver.PrevPreset}})
+				if l.Escalated {
+					was += " after repeat red checks"
+				}
+				rows = append(rows, quiet(was))
+			}
+		case secBranch:
+			br := l.Branch
+			if br == "" {
+				br = "No branch yet"
+			}
+			rows = append(rows, sheetHead(th, "Branch"), func(gtx C) D { return label(gtx, th, th.MonoFont, 13, th.Fg, 2, br) })
+			if l.Additions+l.Deletions > 0 {
+				rows = append(rows, quiet("+"+strconv.Itoa(l.Additions)+" −"+strconv.Itoa(l.Deletions)))
+			}
+		case secLands:
+			rows = append(rows, sheetHead(th, "Where it lands"), plain(uifleet.Lands(l, base)))
+		}
+	}
+	return append(rows, layout.Spacer{Height: 8}.Layout)
+}
+
+// sheetHead is a section's small title.
+func sheetHead(th *theme.Theme, s string) layout.Widget {
+	return func(gtx C) D {
+		return layout.Inset{Top: 14, Bottom: 6}.Layout(gtx, func(gtx C) D {
+			return label(gtx, th, weight(th.UIFont, font.SemiBold), 12.5, th.Readable(th.Muted, th.SurfaceElevated), 1, s)
+		})
+	}
+}
+
+// messagesHead is the Messages title with its window dropdown.
+func (a *App) messagesHead(gtx C) D {
+	th, s := a.th, &a.fleetUI.sheet
+	return layout.Inset{Top: 8}.Layout(gtx, func(gtx C) D {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return midFlex(gtx,
+			layout.Flexed(1, func(gtx C) D { return sheetHead(th, "Messages")(gtx) }),
+			layout.Rigid(func(gtx C) D {
+				return s.winBtn.Layout(gtx, func(gtx C) D {
+					pointer.CursorPointer.Add(gtx.Ops)
+					fill := th.Surface
+					if s.winBtn.Pressed() {
+						fill = th.Pressed
+					}
+					return box(gtx, fill, th.BorderStrong, 10, layout.Inset{Left: 12, Right: 8}, func(gtx C) D {
+						gtx.Constraints.Min.Y = gtx.Dp(crewHit)
+						return midFlex(gtx,
+							layout.Rigid(func(gtx C) D {
+								return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, th.Fg, 1, fleetWindows[s.win].label)
+							}),
+							layout.Rigid(layout.Spacer{Width: 4}.Layout),
+							layout.Rigid(func(gtx C) D { return glyph(gtx, icDown, 15, th.Muted) }),
+						)
+					})
+				})
+			}),
+		)
+	})
+}
+
+func (a *App) messageRows(l *graph.Lane, now time.Time) []layout.Widget {
+	th, s := a.th, &a.fleetUI.sheet
+	if s.win == 0 {
+		return nil
+	}
+	msgs := s.shownMessages(now)
+	var rows []layout.Widget
+	for _, m := range msgs {
+		head, ex := fleetMessageText(m, l.Workspace)
+		rows = append(rows, func(gtx C) D {
+			return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx C) D {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx C) D { return label(gtx, th, th.MonoFont, 12, th.TextQuiet, 1, head) }),
+					layout.Rigid(func(gtx C) D {
+						if ex == "" {
+							return D{}
+						}
+						return label(gtx, th, th.UIFont, 13.5, th.Fg, 3, ex)
+					}),
+				)
+			})
+		})
+	}
+	switch {
+	case s.msgErr != "":
+		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Readable(th.Red, th.SurfaceElevated), 2, s.msgErr) })
+	case s.loading:
+		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 1, "Loading…") })
+	case len(msgs) == 0 && fleetWindows[s.win].api == "live":
+		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 1, "No messages in the last 15 min.") })
+	case len(msgs) == 0:
+		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 1, "No messages today.") })
+	}
+	if s.next != "" && !s.loading {
+		rows = append(rows, func(gtx C) D { return crewActionButton(gtx, th, &s.more, "Load older", crewBtnPlain, false) })
+	}
+	return rows
+}
+
+// crewRow is one of the worker's own crew: a child tab opens on a tap, a
+// subagent only shows.
+func (a *App) crewRow(c graph.Crew) layout.Widget {
+	th := a.th
+	draw := func(gtx C) D {
+		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(crewHit))
+		return midFlex(gtx,
+			layout.Rigid(func(gtx C) D { return circle(gtx, crewLaneColor(th, c.State), 8) }),
+			layout.Rigid(layout.Spacer{Width: 10}.Layout),
+			layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 14, th.Fg, 1, c.Name) }),
+			layout.Rigid(func(gtx C) D {
+				st := string(c.State)
+				if c.Subagent {
+					st = "subagent · " + st
+				}
+				return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, st)
+			}),
+			layout.Rigid(func(gtx C) D {
+				if c.Subagent {
+					return D{}
+				}
+				return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D { return glyph(gtx, icRight, 14, th.Muted) })
+			}),
+		)
+	}
+	if c.Subagent {
+		return draw
+	}
+	btn := a.fleetUI.sheet.crewBtn(c.ID)
+	return func(gtx C) D {
+		return btn.Layout(gtx, func(gtx C) D {
+			pointer.CursorPointer.Add(gtx.Ops)
+			return draw(gtx)
+		})
+	}
+}

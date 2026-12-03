@@ -24,6 +24,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
@@ -101,6 +102,11 @@ type chatEnv struct {
 	// OpenTab opens a worker's tab (a report card's or a Crew lane's) by
 	// its id on the tab's machine, false when that tab is gone.
 	OpenTab func(tab string) bool
+	// OpenFleet opens the Fleet screen, with a lane's sheet when its State
+	// id is not ""; nil while the machine has no fleet. FleetLane is a
+	// worker tab's fleet lane by its id on the tab's machine, nil for none.
+	OpenFleet func(lane string)
+	FleetLane func(tab string) *graph.Lane
 }
 
 func (e *chatEnv) now() time.Time {

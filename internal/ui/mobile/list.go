@@ -43,6 +43,7 @@ type listView struct {
 	// feed shows the Agents feed (triage.go) in place of the tree; the
 	// bottom navigation bar switches it.
 	feed            bool
+	fleet           widget.Clickable // the Fleet bar
 	tabsTab, agents widget.Clickable
 }
 
@@ -121,6 +122,7 @@ func (a *App) listLayout(gtx C) {
 		layout.Rigid(a.updateLine),
 		layout.Rigid(a.updateProgress),
 		layout.Rigid(a.offlineLine),
+		layout.Rigid(a.fleetBar),
 		layout.Rigid(func(gtx C) D {
 			if l.feed {
 				return D{} // the feed puts what waits first

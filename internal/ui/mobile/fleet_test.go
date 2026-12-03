@@ -1,0 +1,434 @@
+package mobile
+
+import (
+	"context"
+	"image"
+	"slices"
+	"testing"
+	"time"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/phone"
+	"github.com/quanticstudios/pitwall/internal/remote"
+	uifleet "github.com/quanticstudios/pitwall/internal/ui/fleet"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
+)
+
+var fleetNow = time.Date(2026, 12, 3, 14, 40, 0, 0, time.UTC)
+
+// fakeSnaps is the desktop's fake fleet as machine m1's stream sends it:
+// ids with the machine in front, as the phone client namespaces them.
+func fakeSnaps(now time.Time) map[string][]graph.Snapshot {
+	g := uifleet.Fake(now).Graph
+	ns := func(id string) string { return phone.NS("m1", id) }
+	for i := range g.Orchestrators {
+		g.Orchestrators[i].ID = ns(g.Orchestrators[i].ID)
+	}
+	for _, l := range g.Lanes() {
+		l.ID, l.Owner = ns(l.ID), ns(l.Owner)
+		if l.Workspace != "" {
+			l.Workspace = ns(l.Workspace)
+		}
+	}
+	return map[string][]graph.Snapshot{"m1": {{Session: &graph.SessionRef{ID: ns("s1"), Name: "main"}, Graph: g}}}
+}
+
+// fleetApp is an app paired with one machine, m1, that serves fleets and
+// runs the fake fleet; its orchestrator tab lists w3 asking for an approval.
+func fleetApp(th *theme.Theme, now time.Time) *App {
+	ms := []phone.Machine{{ID: "m1", Name: "desktop"}}
+	a := &App{th: th, fleet: phone.NewFleet(ms), links: map[string]*link{"m1": {m: ms[0], online: true,
+		hello: phone.Hello{Fleet: true, Press: true, Form: true, Peek: true, Close: true}}}}
+	a.sb.TreeOnly, a.sb.Fill, a.sb.Touch, a.sb.ExpandAll, a.sb.Answers = true, true, true, true, true
+	a.sb.AllHosts, a.sb.SeparateWorkers, a.sb.Rev = true, true, 1
+	a.sb.Restartable = a.restartable
+	a.fleet.Set("m1", []remote.Tab{
+		{Item: remote.Item{Pane: "p-orch", Tab: "orchestrator", Agent: "claude", Session: "main"}, ID: uifleet.FakeOrchestrator, Send: true,
+			Workers: []remote.Worker{{
+				Worker:        model.Worker{ID: "w3", Name: "eng-3533-wide-tables", Group: model.WorkNeedsYou, Chip: "1 for you", Since: now.Add(-3 * time.Minute)},
+				Pane:          "p-w3",
+				Agent:         "claude",
+				State:         model.LaneNeedsYou,
+				At:            now.Add(-3 * time.Minute).UnixNano(),
+				ActivityState: string(model.StatePendingApproval),
+				Command:       "go test ./internal/ui/mobile",
+				Answer:        true,
+			}}},
+		{Item: remote.Item{Pane: "p-w3", Tab: "eng-3533-wide-tables", Agent: "claude", Session: "main"}, ID: "w3", Parent: uifleet.FakeOrchestrator},
+	})
+	a.refresh()
+	a.fleetSnaps = fakeSnaps(now)
+	return a
+}
+
+func fleetFrame(a *App, w int, now time.Time) {
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Exact(image.Pt(w, 780)), Now: now}
+	a.fleetLayout(gtx)
+}
+
+func laneIDs(rows []fleetRow) []string {
+	var out []string
+	for _, r := range rows {
+		switch r.kind {
+		case fleetWork:
+			out = append(out, r.lane.Ticket)
+		default:
+			out = append(out, "["+r.title+"]")
+		}
+	}
+	return out
+}
+
+func TestFleetRowsGroupByStackAndPinNeedsYou(t *testing.T) {
+	ms := []phone.Machine{{ID: "m1", Name: "desktop"}}
+	rows := fleetRows(ms, fakeSnaps(fleetNow))
+	want := []string{"[Needs you]", "ENG-3533",
+		"[pitwall]",
+		"[fleet/chat-tables]", "ENG-3531", "ENG-3532", "ENG-3538",
+		"[fleet/browser-pane]", "ENG-3534", "ENG-3530", "ENG-3539",
+		"[On their own]", "ENG-3536", "ENG-3529"}
+	if got := laneIDs(rows); !slices.Equal(got, want) {
+		t.Fatalf("rows = %v\nwant %v", got, want)
+	}
+	if !rows[1].pinned || rows[1].title != "fleet/chat-tables" {
+		t.Fatalf("pinned row = %+v, want w3 pinned with its stack's name", rows[1])
+	}
+	if rows[2].sub != "into main" || rows[3].sub != "#652 · CI running" || rows[7].sub != "#651 · CI failed" {
+		t.Fatalf("heads = %q %q %q", rows[2].sub, rows[3].sub, rows[7].sub)
+	}
+
+	// Two machines: each repo head names its machine, and nothing waits:
+	// no Needs you section.
+	snaps := fakeSnaps(fleetNow)
+	_, w3, _ := findLane(snaps, "m1/w3")
+	w3.Attention = graph.AttentionNone
+	snaps["m2"] = nil
+	rows = fleetRows([]phone.Machine{{ID: "m1", Name: "desktop"}, {ID: "m2", Name: "box"}}, snaps)
+	if rows[0].kind != fleetHead || rows[0].title != "pitwall · desktop" {
+		t.Fatalf("first row = %+v, want the repo head with its machine", rows[0])
+	}
+	if got := laneIDs(rows)[2:5]; !slices.Equal(got, []string{"ENG-3531", "ENG-3532", "ENG-3533"}) {
+		t.Fatalf("unpinned w3 not back in its stack: %v", laneIDs(rows))
+	}
+}
+
+func TestFleetStepperPerStage(t *testing.T) {
+	cases := []struct {
+		stage graph.Stage
+		att   graph.Attention
+		queue bool
+		cur   int
+		mark  stepMark
+		word  string
+	}{
+		{graph.StageClaimed, 0, false, 0, stepOn, "Claimed"},
+		{graph.StageWorking, 0, false, 1, stepOn, "Working"},
+		{graph.StagePushed, 0, false, 2, stepOn, "Pushed"},
+		{graph.StagePR, 0, false, 3, stepOn, "PR"},
+		{graph.StageCI, 0, false, 4, stepOn, "CI"},
+		{graph.StageMerged, 0, false, 5, stepOn, "Merged"},
+		{graph.StageWorking, graph.AttentionNeedsYou, false, 1, stepNeeds, "Needs you"},
+		{graph.StageWorking, graph.AttentionFailed, false, 1, stepFailed, "Failed"},
+		{graph.StageQueued, 0, true, -1, stepOn, "Queued"},
+	}
+	for _, c := range cases {
+		l := &graph.Lane{Stage: c.stage, Attention: c.att, Queued: c.queue}
+		cur, mark := fleetStep(l)
+		if cur != c.cur || mark != c.mark || fleetState(l) != c.word {
+			t.Errorf("stage %d att %d: step %d mark %d %q, want %d %d %q", c.stage, c.att, cur, mark, fleetState(l), c.cur, c.mark, c.word)
+		}
+	}
+	red := &graph.Lane{Stage: graph.StageCI, Attention: graph.AttentionFailed, Ring: &graph.Ring{PR: 1, CI: model.CheckFail}}
+	if cur, mark := fleetStep(red); cur != 4 || mark != stepFailed || fleetState(red) != "CI failed" {
+		t.Errorf("red CI: %d %d %q", cur, mark, fleetState(red))
+	}
+	// Every mark draws without color alone: a different shape and word.
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	for _, m := range []stepMark{stepOn, stepNeeds, stepFailed} {
+		if d := stepper(gtx, Theme(), 2, m, Theme().Surface); d.Size.X < 6*int(stepperGap)-int(stepperGap) {
+			t.Errorf("stepper width %d too small for six steps", d.Size.X)
+		}
+	}
+}
+
+func TestFleetMeterAndQueuedRows(t *testing.T) {
+	snaps := fakeSnaps(fleetNow)
+	_, w3, _ := findLane(snaps, "m1/w3")
+	if m, over := fleetMeter(w3, fleetNow); m != "38/30m" || !over {
+		t.Fatalf("w3 meter = %q over=%v, want 38/30m over", m, over)
+	}
+	// A running lane off the wire carries its start, not its elapsed time.
+	run := &graph.Lane{Start: fleetNow.Add(-12 * time.Minute), Timebox: time.Hour, State: model.LaneWorking}
+	if m, over := fleetMeter(run, fleetNow); m != "12/60m" || over {
+		t.Fatalf("running meter = %q %v, want 12/60m", m, over)
+	}
+	_, q1, _ := findLane(snaps, "m1/orch/q1")
+	_, q2, _ := findLane(snaps, "m1/orch/q2")
+	if q1 == nil || !q1.Queued || q2 == nil {
+		t.Fatal("queued lanes not found")
+	}
+	if m, _ := fleetMeter(q1, fleetNow); m != "" {
+		t.Fatalf("queued meter = %q, want none", m)
+	}
+	if got := fleetWaits(q1); got != "Waits for ENG-3533 to merge" {
+		t.Fatalf("q1 waits = %q", got)
+	}
+	if got := fleetWaits(q2); got != "Waits for ENG-3530 to open its PR" {
+		t.Fatalf("q2 waits = %q", got)
+	}
+	if got := fleetWaits(&graph.Lane{Queued: true, WaitsFor: []graph.Wait{{Task: "o/t9", Until: model.WaitCI}}}); got != "Waits for t9 to pass CI" {
+		t.Fatalf("untitled wait = %q", got)
+	}
+}
+
+func TestFleetSheetSectionsFromFixture(t *testing.T) {
+	snaps := fakeSnaps(fleetNow)
+	_, w3, _ := findLane(snaps, "m1/w3")
+	_, q1, _ := findLane(snaps, "m1/orch/q1")
+	_, w5, _ := findLane(snaps, "m1/w5")
+	w5.Crew = []graph.Crew{{ID: "m1/w5c", Name: "ENG-3534a", State: model.LaneWorking}, {ID: "sub", Name: "Explore", Subagent: true}}
+	for _, c := range []struct {
+		l     *graph.Lane
+		needs bool
+		want  []string
+	}{
+		{w3, true, []string{secTitle, secStage, secQuestion, secMessages, secDriver, secBranch, secLands}},
+		{q1, false, []string{secTitle, secStage, secWaits, secDriver, secBranch, secLands}},
+		{w5, false, []string{secTitle, secStage, secWorker, secMessages, secCrew, secDriver, secBranch, secLands}},
+	} {
+		if got := fleetSections(c.l, c.needs); !slices.Equal(got, c.want) {
+			t.Errorf("%s sections = %v, want %v", c.l.Ticket, got, c.want)
+		}
+	}
+	if got := uifleet.Lands(q1, "main"); got != "Next PR, stacked on #652" {
+		t.Errorf("q1 lands = %q", got)
+	}
+	if got := uifleet.DriverText(w5); got != "Sol xhigh → Opus high" {
+		t.Errorf("w5 driver = %q", got)
+	}
+
+	// Drawn: the worker's Crew lane is found in its orchestrator's tab and
+	// its drawer opens with the approval's two answers.
+	a := fleetApp(Theme(), fleetNow)
+	a.openFleet("m1/w3")
+	fleetFrame(a, 390, fleetNow)
+	if a.fleetUI.sel != "m1/w3" {
+		t.Fatal("sheet closed on its first frame")
+	}
+	lu := a.fleetUI.sheet.cv.sheet.lane("w:w3")
+	if !lu.open || len(lu.optBtn) < 2 {
+		t.Fatalf("w3 drawer open=%v answers=%d, want open with Allow and Deny", lu.open, len(lu.optBtn))
+	}
+}
+
+func TestFleetAnswerReachesClient(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	spy := &crewSpyAPI{}
+	a.fleetUI.do = func(call func(context.Context, chatAPI) error, done func(error)) { done(call(context.Background(), spy)) }
+	a.openFleet("m1/w3")
+	fleetFrame(a, 390, fleetNow)
+	lu := a.fleetUI.sheet.cv.sheet.lane("w:w3")
+	lu.optBtn[0].Click()
+	fleetFrame(a, 390, fleetNow)
+	at := fleetNow.Add(-3 * time.Minute).UnixNano()
+	if len(spy.answers) != 1 || spy.answers[0].pane != "p-w3" || spy.answers[0].at != at || !spy.answers[0].allow {
+		t.Fatalf("answers = %+v, want Answer(p-w3, at, allow)", spy.answers)
+	}
+	if len(spy.sends) != 0 {
+		t.Fatalf("an approval sent text: %+v", spy.sends)
+	}
+	if lu.feedback != "Delivered" {
+		t.Fatalf("feedback = %q", lu.feedback)
+	}
+	// Offline, the answers disable.
+	a.links["m1"].online = false
+	lu.optBtn[1].Click()
+	fleetFrame(a, 390, fleetNow)
+	if len(spy.answers) != 1 {
+		t.Fatalf("an offline tap answered: %+v", spy.answers)
+	}
+}
+
+func TestFleetMessagesDropdownPages(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	type call struct{ machine, window, ws, cursor string }
+	var calls []call
+	msg := func(id string, ago time.Duration) model.FleetMessage {
+		return model.FleetMessage{ID: id, At: fleetNow.Add(-ago), From: model.FleetActor{Kind: model.FleetOrchestrator, Workspace: "m1/orch"},
+			To: model.FleetActor{Kind: model.FleetPane, Workspace: "m1/w3"}, Kind: model.FleetSend, State: model.FleetDelivered, Excerpt: "msg " + id}
+	}
+	pages := map[string]remote.FleetPage{
+		"":   {Messages: []model.FleetMessage{msg("a", 10*time.Minute), msg("b", 8*time.Minute)}, Next: "c1"},
+		"c1": {Messages: []model.FleetMessage{msg("c", 5*time.Minute)}},
+	}
+	a.fleetUI.fetch = func(machine, window, ws, cursor string, done func(remote.FleetPage, error)) {
+		calls = append(calls, call{machine, window, ws, cursor})
+		done(pages[cursor], nil)
+	}
+	a.openFleet("m1/w3")
+	fleetFrame(a, 390, fleetNow)
+	s := &a.fleetUI.sheet
+	if s.win != 0 || len(calls) != 0 {
+		t.Fatalf("messages start Off: win %d, %d reads", s.win, len(calls))
+	}
+	s.winBtn.Click()
+	fleetFrame(a, 390, fleetNow)
+	if !s.winOpen {
+		t.Fatal("dropdown did not open")
+	}
+	s.winRows[1].Click() // Live, last 15 min
+	fleetFrame(a, 390, fleetNow)
+	if s.winOpen || len(calls) != 1 || calls[0] != (call{"m1", "live", "w3", ""}) {
+		t.Fatalf("Live read = %+v open=%v", calls, s.winOpen)
+	}
+	if len(s.msgs) != 2 || s.next != "c1" {
+		t.Fatalf("page 1 = %d messages, next %q", len(s.msgs), s.next)
+	}
+	s.more.Click()
+	fleetFrame(a, 390, fleetNow)
+	if len(calls) != 2 || calls[1].cursor != "c1" || len(s.msgs) != 3 || s.next != "" {
+		t.Fatalf("page 2: calls %+v, %d messages, next %q", calls, len(s.msgs), s.next)
+	}
+	// A message off the stream about this worker joins; one about another
+	// worker or machine does not.
+	a.fleetMessage("m1", msg("d", time.Minute))
+	other := msg("e", time.Minute)
+	other.To.Workspace = "m1/w4"
+	a.fleetMessage("m1", other)
+	a.fleetMessage("m2", msg("f", time.Minute))
+	if len(s.msgs) != 4 || s.msgs[3].ID != "d" {
+		t.Fatalf("stream messages = %v", s.msgs)
+	}
+	// Live drops what is older than 15 minutes.
+	if n := len(s.shownMessages(fleetNow.Add(6 * time.Minute))); n != 3 {
+		t.Fatalf("live after 6 min shows %d, want 3", n)
+	}
+	// Today reads again from the start; Off clears.
+	s.winBtn.Click()
+	fleetFrame(a, 390, fleetNow)
+	s.winRows[2].Click()
+	fleetFrame(a, 390, fleetNow)
+	if len(calls) != 3 || calls[2] != (call{"m1", "today", "w3", ""}) {
+		t.Fatalf("Today read = %+v", calls)
+	}
+	s.winBtn.Click()
+	fleetFrame(a, 390, fleetNow)
+	s.winRows[0].Click()
+	fleetFrame(a, 390, fleetNow)
+	if len(s.msgs) != 0 || len(calls) != 3 {
+		t.Fatalf("Off kept %d messages or read again (%d reads)", len(s.msgs), len(calls))
+	}
+}
+
+func TestFleetBarVisibility(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	if !a.fleetBarShown() {
+		t.Fatal("bar hidden with a fleet on a machine that serves fleets")
+	}
+	a.links["m1"].hello.Fleet = false
+	if a.fleetBarShown() {
+		t.Fatal("bar shown for an older daemon")
+	}
+	// An older daemon's hello drops what a newer one sent before.
+	a.links["m1"].hello.Fleet = true
+	a.event(a.fleet, a.links["m1"], phone.Event{Name: "hello"})
+	if a.fleetBarShown() || a.fleetSnaps["m1"] != nil {
+		t.Fatal("old server's hello kept the fleet")
+	}
+	a.event(a.fleet, a.links["m1"], phone.Event{Name: "hello", Hello: phone.Hello{Fleet: true}})
+	a.event(a.fleet, a.links["m1"], phone.Event{Name: "fleet-plan", Fleet: []graph.Snapshot{{Graph: graph.Graph{}}}})
+	if a.fleetBarShown() {
+		t.Fatal("bar shown for a fleet with no lanes")
+	}
+	a.event(a.fleet, a.links["m1"], phone.Event{Name: "fleet-lanes", Fleet: fakeSnaps(fleetNow)["m1"]})
+	if !a.fleetBarShown() {
+		t.Fatal("fleet-lanes event did not show the bar")
+	}
+	if n := countFleet(a.fleet.Machines, a.fleetSnaps); n != (fleetCount{workers: 7, queued: 2, needs: 1, failed: 1}) {
+		t.Fatalf("counts = %+v", n)
+	}
+}
+
+func TestCrewSheetFleetBadgesAndEntry(t *testing.T) {
+	snaps := fakeSnaps(fleetNow)
+	_, w3, _ := findLane(snaps, "m1/w3")
+	b := crewBadges(w3, fleetNow)
+	if b.driver != "Sonnet 5.5" || b.meter != "38/30m" || !b.over {
+		t.Fatalf("badges = %+v", b)
+	}
+	if crewBadges(nil, fleetNow) != (laneBadges{}) {
+		t.Fatal("a worker outside a fleet got badges")
+	}
+
+	th := Theme()
+	c := newChat("p-orch")
+	c.sheet.open = true
+	var opened []string
+	env := chatEnv{Open: true, Online: true, Now: fleetNow,
+		Tab: remote.Tab{Item: remote.Item{Pane: "p-orch", Tab: "orchestrator", Agent: "claude"}, ID: "orch",
+			Workers: []remote.Worker{{Worker: model.Worker{ID: "w3", Name: "w3", Group: model.WorkMoving}, State: model.LaneWorking, StartedAt: fleetNow.Add(-time.Minute)}}},
+		FleetLane: func(tab string) *graph.Lane { _, l, _ := findLane(snaps, phone.NS("m1", tab)); return l },
+		OpenFleet: func(id string) { opened = append(opened, id) },
+	}
+	runCrewFrame(&c, th, env)
+	c.sheet.fleetBtn.Click()
+	runCrewFrame(&c, th, env)
+	if len(opened) != 1 || c.sheet.open {
+		t.Fatalf("Fleet button: opened %v, sheet open %v", opened, c.sheet.open)
+	}
+	// Without a fleet the header has no Fleet button to tap.
+	env.OpenFleet = nil
+	c.sheet.open = true
+	runCrewFrame(&c, th, env)
+	c.sheet.fleetBtn.Click()
+	runCrewFrame(&c, th, env)
+	if !c.sheet.open {
+		t.Fatal("a hidden Fleet button closed the sheet")
+	}
+}
+
+func TestFleetTouchTargets(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	th := a.th
+	measure := func(w layout.Widget) image.Point {
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(336, 800)}, Now: fleetNow}
+		return w(gtx).Size
+	}
+	for _, r := range fleetRows(a.fleet.Machines, a.fleetSnaps) {
+		if r.kind != fleetWork {
+			continue
+		}
+		if sz := measure(func(gtx C) D { return a.fleetLaneRow(gtx, r, fleetNow) }); sz.Y-6 < 56 {
+			t.Errorf("%s row is %ddp tall, want >= 56", r.lane.Ticket, sz.Y-6)
+		}
+	}
+	a.openFleet("m1/w3")
+	if sz := measure(a.messagesHead); sz.Y < 44 {
+		t.Errorf("messages dropdown %ddp, want >= 44", sz.Y)
+	}
+	if sz := measure(a.crewRow(graph.Crew{ID: "m1/c", Name: "child", State: model.LaneWorking})); sz.Y < 44 {
+		t.Errorf("crew row %ddp, want >= 44", sz.Y)
+	}
+	if sz := measure(func(gtx C) D {
+		return menuRow(gtx, th, &a.fleetUI.sheet.winRows[0], false, func(gtx C) D {
+			gtx.Constraints.Min.Y = gtx.Dp(crewHit - 10)
+			return D{Size: gtx.Constraints.Min}
+		})
+	}); sz.Y < 44 {
+		t.Errorf("dropdown row %ddp, want >= 44", sz.Y)
+	}
+	// The Fleet bar sits in the zoomed list: its row height is 44dp or more on screen.
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Constraints{Max: image.Pt(360, 800)}, Now: fleetNow}
+	if d := a.fleetBar(gtx); float32(d.Size.Y)-8*zoom < 44 {
+		t.Errorf("Fleet bar %.0fdp, want >= 44", float32(d.Size.Y)-8*zoom)
+	}
+}

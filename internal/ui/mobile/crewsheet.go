@@ -23,9 +23,11 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	uifleet "github.com/quanticstudios/pitwall/internal/ui/fleet"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -45,6 +47,7 @@ type crewSheet struct {
 	scrim    widget.Clickable
 	body     widget.Clickable // absorbs taps between controls on the sheet
 	closeBtn widget.Clickable
+	fleetBtn widget.Clickable // opens the Fleet screen, while the machine has a fleet
 	list     layout.List
 	lanes    map[string]*crewLaneUI
 }
@@ -198,6 +201,11 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 		s.open = false
 		return
 	}
+	if s.fleetBtn.Clicked(gtx) && env.OpenFleet != nil {
+		s.open = false
+		env.OpenFleet("")
+		return
+	}
 	now := env.now()
 
 	// Sync auto-open state for needs-you lanes and collect banner items.
@@ -310,6 +318,12 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 						return midFlex(gtx,
 							layout.Flexed(1, func(gtx C) D {
 								return label(gtx, th, weight(th.UIFont, font.SemiBold), 16.5, th.Fg, 1, "Crew · "+strconv.Itoa(len(items)))
+							}),
+							layout.Rigid(func(gtx C) D {
+								if env.OpenFleet == nil {
+									return D{}
+								}
+								return crewIconButton(gtx, th, &s.fleetBtn, "maximize-2", 17, th.Muted)
 							}),
 							layout.Rigid(func(gtx C) D {
 								return crewIconButton(gtx, th, &s.closeBtn, "x", 18, th.Muted)
@@ -887,9 +901,13 @@ func (c *chatView) crewLaneCard(gtx C, th *theme.Theme, env chatEnv, it crew.Ite
 	return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx C) D {
 		return box(gtx, cardFill, ring, 12, layout.Inset{}, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			var fl *graph.Lane
+			if env.FleetLane != nil && it.Worker != nil {
+				fl = env.FleetLane(it.Worker.ID)
+			}
 			children := []layout.FlexChild{
 				layout.Rigid(func(gtx C) D {
-					return crewLaneBar(gtx, th, it, lu, cardFill, segs, mergedPos, hasMerged)
+					return crewLaneBar(gtx, th, it, lu, cardFill, segs, mergedPos, hasMerged, crewBadges(fl, now))
 				}),
 			}
 			if lu.open {
@@ -906,7 +924,7 @@ func (c *chatView) crewLaneCard(gtx C, th *theme.Theme, env chatEnv, it crew.Ite
 // crewLaneBar draws the two-tier phone lane row: full-width status mark + name
 // on line 1 (so names are never cut by a marker) and the full-width shared time
 // track on line 2. Hit target is at least 50dp tall.
-func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill color.NRGBA, segs []crew.Seg, mergedPos float32, hasMerged bool) D {
+func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill color.NRGBA, segs []crew.Seg, mergedPos float32, hasMerged bool, badges laneBadges) D {
 	spinning := crew.IsWorkingLane(it)
 	return lu.btn.Layout(gtx, func(gtx C) D {
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -929,6 +947,7 @@ func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill 
 						layout.Flexed(1, func(gtx C) D {
 							return label(gtx, th, weight(th.UIFont, font.Medium), 14.5, nameCol, 1, it.Name)
 						}),
+						layout.Rigid(func(gtx C) D { return badges.layout(gtx, th, cardFill) }),
 						layout.Rigid(func(gtx C) D {
 							if it.Subagent == nil {
 								return D{}
@@ -1780,4 +1799,39 @@ func crewLegendSwatch(gtx C, th *theme.Theme, st model.LaneState) D {
 	w, h := gtx.Dp(14), gtx.Dp(7)
 	drawCrewSegment(gtx, th, image.Rect(0, 0, w, h), gtx.Dp(2), th.SurfaceElevated, st)
 	return D{Size: image.Pt(w, h)}
+}
+
+// laneBadges are a fleet worker's driver and timebox meter on its Crew
+// lane; empty for a worker outside a fleet.
+type laneBadges struct {
+	driver, meter string
+	over          bool // past its timebox
+}
+
+func crewBadges(l *graph.Lane, now time.Time) laneBadges {
+	if l == nil {
+		return laneBadges{}
+	}
+	m, over := fleetMeter(l, now)
+	return laneBadges{driver: uifleet.DriverText(l), meter: m, over: over}
+}
+
+func (b laneBadges) layout(gtx C, th *theme.Theme, bg color.NRGBA) D {
+	pill := func(s string, col color.NRGBA) layout.FlexChild {
+		return layout.Rigid(func(gtx C) D {
+			if s == "" {
+				return D{}
+			}
+			return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
+				return box(gtx, color.NRGBA{}, th.BorderStrong, 4, layout.Inset{Left: 5, Right: 5, Top: 1, Bottom: 1}, func(gtx C) D {
+					return label(gtx, th, weight(th.UIFont, font.Medium), 10.5, col, 1, s)
+				})
+			})
+		})
+	}
+	meter := th.TextQuiet
+	if b.over {
+		meter = th.Readable(th.Yellow, bg)
+	}
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx, pill(b.driver, th.TextQuiet), pill(b.meter, meter))
 }
