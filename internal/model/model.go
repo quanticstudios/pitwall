@@ -448,7 +448,7 @@ type BranchStats struct {
 	Compare string
 	// DefaultBranch is the name in origin/HEAD, or "" when unknown.
 	DefaultBranch string
-	// Pushed reports that the observed remote branch tip matches local HEAD.
+	// Pushed reports that the last observed origin branch contains local HEAD.
 	Pushed bool
 }
 

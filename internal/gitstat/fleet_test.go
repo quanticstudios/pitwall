@@ -46,4 +46,7 @@ func TestPushed(t *testing.T) {
 	writeFile(t, dir, "file.txt", "local work\n")
 	commit(t, dir)
 	check(false)
+	runGit(t, dir, "push", "origin", "fleet/worker")
+	runGit(t, dir, "reset", "--keep", "HEAD^")
+	check(true)
 }

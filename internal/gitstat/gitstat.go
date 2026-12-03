@@ -586,7 +586,7 @@ func originDefaultBranchWith(ctx context.Context, r runner, dir string) string {
 	return branch
 }
 
-// Pushed reports whether local HEAD matches the observed tip of its branch on origin.
+// Pushed reports whether the last observed origin branch contains local HEAD.
 func Pushed(ctx context.Context, dir string) bool {
 	return pushedWith(ctx, newRunner(ctx, dir), dir)
 }
@@ -597,12 +597,8 @@ func pushedWith(ctx context.Context, r runner, dir string) bool {
 	if err != nil || !ok || branch == "" || branch == "HEAD" {
 		return false
 	}
-	out, err = r.git(ctx, dir, "rev-parse", "HEAD^{commit}", "refs/remotes/origin/"+branch+"^{commit}")
-	if err != nil {
-		return false
-	}
-	local, remote, ok := strings.Cut(strings.TrimSpace(out), "\n")
-	return ok && local == remote
+	_, err = r.git(ctx, dir, "merge-base", "--is-ancestor", "--", "HEAD", "refs/remotes/origin/"+branch)
+	return err == nil
 }
 
 func defaultRefWith(ctx context.Context, r runner, dir string) (string, error) {
