@@ -68,7 +68,7 @@ type parser interface {
 }
 
 func newSession(provider model.Provider, path string, child bool, since time.Time) *session {
-	s := &session{provider: provider, path: path, child: child, since: since, t: tail{path: path}}
+	s := &session{provider: provider, path: path, child: child, since: since, t: tail{path: path, full: provider == model.ProviderAntigravity}}
 	s.reset()
 	return s
 }
@@ -151,6 +151,7 @@ func (s *session) parse(line []byte) {
 // tail reads a growing file from where it last stopped.
 type tail struct {
 	path string
+	full bool        // reparse from the start on any change (for files rewritten in place)
 	info os.FileInfo // nil before the first read and after a reset
 	off  int64
 	part []byte // a last line without its newline yet
@@ -174,7 +175,7 @@ func (t *tail) read() (lines [][]byte, reset bool) {
 		return nil, t.forget()
 	}
 	defer f.Close()
-	if t.info != nil && (!os.SameFile(t.info, fi) || fi.Size() < t.off) {
+	if t.info != nil && (t.full || !os.SameFile(t.info, fi) || fi.Size() < t.off) {
 		reset = t.forget()
 	}
 	start := t.off
@@ -213,7 +214,7 @@ func (t *tail) read() (lines [][]byte, reset bool) {
 // forget drops what t read and reports whether it had read anything.
 func (t *tail) forget() bool {
 	had := t.info != nil
-	*t = tail{path: t.path}
+	*t = tail{path: t.path, full: t.full}
 	return had
 }
 

@@ -179,8 +179,9 @@ func TestScanAntigravity(t *testing.T) {
 
 	// Conversation A: rewritten step_index (consecutive and non-consecutive),
 	// input_tokens smaller than cache_read_tokens (proving uncached input),
-	// a user prompt quoting "input_tokens", a CHECKPOINT without a model, and
-	// a partial trailing line without its newline yet.
+	// a user prompt quoting "input_tokens", a CHECKPOINT without a model
+	// (counted under "unknown model", unpriced), and a partial trailing line
+	// without its newline yet.
 	step5 := step(5, 8, "gemini-4-neon-high", 400, 1200, 30)
 	half := step5[:len(step5)/2]
 	writeFile(t, filepath.Join(convA, "transcript_full.jsonl"),
@@ -219,6 +220,7 @@ func TestScanAntigravity(t *testing.T) {
 	want := map[string]Tokens{
 		"gemini-4-neon":    {Input: 2159, Output: 114, CacheRead: 6884},
 		"gemini-3.8-flash": {Input: 100, Output: 10, CacheRead: 200},
+		"unknown model":    {Input: 9000, Output: 500, CacheRead: 50000},
 		"claude-opus-5-5":  {Input: 1_000_000, Output: 100_000, CacheRead: 500_000},
 	}
 	if got := sum(recs); !reflect.DeepEqual(got, want) {
@@ -234,16 +236,19 @@ func TestScanAntigravity(t *testing.T) {
 		}
 		sessions[r.Session]++
 	}
-	if !reflect.DeepEqual(sessions, map[string]int{"conv-alpha": 2, "conv-beta": 1}) {
-		t.Errorf("sessions = %v, want conv-alpha:2 conv-beta:1", sessions)
+	if !reflect.DeepEqual(sessions, map[string]int{"conv-alpha": 3, "conv-beta": 1}) {
+		t.Errorf("sessions = %v, want conv-alpha:3 conv-beta:1", sessions)
 	}
 
-	// Verify pricing: Claude via agy prices as Claude; Gemini stays unpriced.
+	// Verify pricing: Claude via agy prices as Claude; Gemini and unknown compaction model stay unpriced.
 	if _, ok := PriceOf("claude-opus-5-5"); !ok {
 		t.Error("claude-opus-5-5 should be priced")
 	}
 	if _, ok := PriceOf("gemini-4-neon"); ok {
 		t.Error("gemini-4-neon should remain unpriced")
+	}
+	if _, ok := PriceOf("unknown model"); ok {
+		t.Error("unknown model should remain unpriced")
 	}
 
 	// Complete the partial line and append a non-consecutive rewrite of step 1.
@@ -260,10 +265,65 @@ func TestScanAntigravity(t *testing.T) {
 	wantAfter := map[string]Tokens{
 		"gemini-4-neon":    {Input: 2159 + 400, Output: 200 + 30, CacheRead: 6884 + 1200},
 		"gemini-3.8-flash": {Input: 100, Output: 10, CacheRead: 200},
+		"unknown model":    {Input: 9000, Output: 500, CacheRead: 50000},
 		"claude-opus-5-5":  {Input: 1_000_000, Output: 100_000, CacheRead: 500_000},
 	}
 	if got := sum(recs); !reflect.DeepEqual(got, wantAfter) {
 		t.Errorf("after append:\n got %+v\nwant %+v", got, wantAfter)
+	}
+}
+
+// TestScanAntigravityInPlaceRewrite verifies that same-inode rewrites of an
+// earlier step (both same-size and growing) reparse accurately instead of
+// keeping stale token counts.
+func TestScanAntigravityInPlaceRewrite(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	ts := now.Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	path := filepath.Join(dir, "brain", "conv-rw", ".system_generated", "logs", "transcript_full.jsonl")
+	step := func(idx int, out int64) string {
+		return fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"model":"gemini-4-neon-high","input_tokens":100,"cache_read_tokens":0,"output_tokens":%d}`+"\n",
+			idx, ts, out)
+	}
+	rewrite := func(data string, mtime time.Time) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(data); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeFile(t, path, step(1, 10))
+	t0 := now.Add(-10 * time.Second)
+	if err := os.Chtimes(path, t0, t0); err != nil {
+		t.Fatal(err)
+	}
+	var s Scanner
+	src := []Source{{model.ProviderAntigravity, dir}}
+	since := now.Add(-24 * time.Hour)
+
+	if got := sum(s.Scan(src, since))["gemini-4-neon"].Output; got != 10 {
+		t.Fatalf("initial output = %d, want 10", got)
+	}
+	// Same-inode, same-size rewrite: 10 -> 20.
+	rewrite(step(1, 20), t0.Add(time.Second))
+	if got := sum(s.Scan(src, since))["gemini-4-neon"].Output; got != 20 {
+		t.Fatalf("same-size rewrite output = %d, want 20", got)
+	}
+	// Same-inode rewrite with growth: step 1 changes 20 -> 30 and step 2 adds 5.
+	rewrite(step(1, 30)+step(2, 5), t0.Add(2*time.Second))
+	if got := sum(s.Scan(src, since))["gemini-4-neon"].Output; got != 35 {
+		t.Fatalf("growing rewrite output = %d, want 35", got)
 	}
 }
 

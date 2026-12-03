@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // SplitAntigravityModel splits agy's model id at a trailing effort suffix, as
@@ -42,13 +43,11 @@ type agyStep struct {
 }
 
 // usage extracts the normalized model and token counts from a PLANNER_RESPONSE
-// step. Both historical scanning and live flow use it.
+// or CHECKPOINT step. Both historical scanning and live flow use it.
+// CHECKPOINT compaction steps omit model, so they count under "unknown model"
+// (unpriced) rather than being dropped.
 func (s agyStep) usage() (string, Tokens, bool) {
-	if s.Type != "PLANNER_RESPONSE" {
-		return "", Tokens{}, false
-	}
-	mdl, _ := SplitAntigravityModel(s.Model)
-	if mdl == "" {
+	if s.Type != "PLANNER_RESPONSE" && s.Type != "CHECKPOINT" {
 		return "", Tokens{}, false
 	}
 	t := Tokens{
@@ -58,6 +57,13 @@ func (s agyStep) usage() (string, Tokens, bool) {
 	}
 	if t.Total() == 0 {
 		return "", Tokens{}, false
+	}
+	mdl, _ := SplitAntigravityModel(s.Model)
+	if mdl == "" {
+		if s.Type != "CHECKPOINT" {
+			return "", Tokens{}, false
+		}
+		mdl = "unknown model"
 	}
 	return mdl, t, true
 }
@@ -94,6 +100,7 @@ func agySessionID(p string) string {
 type antigravity struct {
 	path    string
 	steps   map[int]agySeen // step_index -> usage already counted
+	called  map[string]bool // tool call ids already added to builder/pending
 	pending []agyPending    // tool calls waiting for their GENERIC result
 	seq     int             // fallback call id counter when step_index is absent
 }
@@ -131,56 +138,37 @@ func (a *antigravity) line(b *builder, line []byte) {
 			b.prompt(ts, text)
 		}
 	case "PLANNER_RESPONSE":
-		seen := false
-		if s.Index != nil {
-			if a.steps == nil {
-				a.steps = map[int]agySeen{}
-			}
-			_, seen = a.steps[*s.Index]
-		}
-		if mdl, toks, ok := s.usage(); ok {
-			ctx := toks.Input + toks.CacheRead
-			if seen {
-				prev := a.steps[*s.Index]
-				if prev.model == mdl {
-					b.use(ts, mdl, toks.minus(prev.tokens), ctx, 0)
-				} else {
-					b.use(ts, prev.model, (Tokens{}).minus(prev.tokens), 0, 0)
-					b.use(ts, mdl, toks, ctx, 0)
-				}
-			} else {
-				b.use(ts, mdl, toks, ctx, 0)
-			}
-			if s.Index != nil {
-				a.steps[*s.Index] = agySeen{model: mdl, tokens: toks}
-			}
-		} else if s.Index != nil && !seen {
-			a.steps[*s.Index] = agySeen{}
-		}
+		a.recordUsage(b, ts, s, true)
 		if s.Content != "" {
 			b.reply(ts, s.Content)
 		}
-		if !seen {
-			stepKey := a.seq
-			if s.Index != nil {
-				stepKey = *s.Index
-			}
+		stepKey := a.seq
+		if s.Index != nil {
+			stepKey = *s.Index
+		} else {
 			a.seq++
-			for i, c := range s.ToolCalls {
-				id := "step-" + strconv.Itoa(stepKey) + "#" + strconv.Itoa(i)
-				b.call(ts, id, c.Name, agyArg(c.Name, c.Args))
-				var sa *sub
-				if c.Name == "invoke_subagent" {
-					var in struct {
-						Role     string `json:"Role"`
-						TypeName string `json:"TypeName"`
-						Prompt   string `json:"Prompt"`
-					}
-					_ = json.Unmarshal(c.Args, &in)
-					sa = b.spawn(ts, id, in.Role, in.TypeName, in.Prompt)
-				}
-				a.pending = append(a.pending, agyPending{callID: id, sub: sa})
+		}
+		if len(s.ToolCalls) > 0 && a.called == nil {
+			a.called = map[string]bool{}
+		}
+		for i, c := range s.ToolCalls {
+			id := "step-" + strconv.Itoa(stepKey) + "#" + strconv.Itoa(i)
+			if a.called[id] {
+				continue
 			}
+			a.called[id] = true
+			b.call(ts, id, c.Name, agyArg(c.Name, c.Args))
+			var sa *sub
+			if c.Name == "invoke_subagent" {
+				var in struct {
+					Role     string `json:"Role"`
+					TypeName string `json:"TypeName"`
+					Prompt   string `json:"Prompt"`
+				}
+				_ = json.Unmarshal(c.Args, &in)
+				sa = b.spawn(ts, id, in.Role, in.TypeName, in.Prompt)
+			}
+			a.pending = append(a.pending, agyPending{callID: id, sub: sa})
 		}
 		if len(s.ToolCalls) == 0 {
 			switch s.Status {
@@ -229,11 +217,57 @@ func (a *antigravity) line(b *builder, line []byte) {
 				if !b.pending() && !a.hasRunningSub(b) {
 					b.end(ts, false)
 				}
+			} else if sender == "system" && strings.Contains(body, "All your subagents and background tasks have been stopped") {
+				for _, sa := range b.subs {
+					if sa.view().Running() {
+						endAt := ts
+						if endAt.IsZero() {
+							endAt = sa.Start
+						}
+						if endAt.IsZero() {
+							endAt = time.Unix(1, 0)
+						}
+						sa.End, sa.Failed, sa.final = endAt, true, true
+					}
+				}
+				if !b.pending() {
+					b.end(ts, false)
+				}
 			}
 		}
 	case "CHECKPOINT":
+		a.recordUsage(b, ts, s, false)
 		b.usage.Context = 0
 	}
+}
+
+func (a *antigravity) recordUsage(b *builder, ts time.Time, s agyStep, setContext bool) {
+	mdl, toks, ok := s.usage()
+	if !ok {
+		return
+	}
+	ctx := int64(0)
+	if setContext {
+		ctx = toks.Input + toks.CacheRead
+	}
+	if s.Index != nil {
+		if a.steps == nil {
+			a.steps = map[int]agySeen{}
+		}
+		if prev, seen := a.steps[*s.Index]; seen {
+			if prev.model == mdl {
+				b.use(ts, mdl, toks.minus(prev.tokens), ctx, 0)
+			} else {
+				b.use(ts, prev.model, (Tokens{}).minus(prev.tokens), 0, 0)
+				b.use(ts, mdl, toks, ctx, 0)
+			}
+		} else {
+			b.use(ts, mdl, toks, ctx, 0)
+		}
+		a.steps[*s.Index] = agySeen{model: mdl, tokens: toks}
+		return
+	}
+	b.use(ts, mdl, toks, ctx, 0)
 }
 
 func (a *antigravity) hasRunningSub(b *builder) bool {

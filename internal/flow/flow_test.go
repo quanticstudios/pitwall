@@ -227,6 +227,108 @@ func TestAntigravity(t *testing.T) {
 	if b.usage.Context != 0 {
 		t.Errorf("context after CHECKPOINT = %d, want 0", b.usage.Context)
 	}
+	if got := b.usage.Models["unknown model"]; got != (Tokens{Input: 100, Output: 50, CacheRead: 900}) {
+		t.Errorf("CHECKPOINT tokens = %+v, want {Input:100 Output:50 CacheRead:900}", got)
+	}
+	if b.usage.Model != "claude-opus-5-5" {
+		t.Errorf("active model after CHECKPOINT = %q, want claude-opus-5-5", b.usage.Model)
+	}
+}
+
+// TestAntigravityWatchRewrite verifies that live Watch reparses same-inode
+// rewrites with and without file growth.
+func TestAntigravityWatchRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "brain", "conv-w", ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	step := func(idx int, out int64) string {
+		return `{"step_index":` + strconv.Itoa(idx) + `,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-05T10:00:01Z","model":"gemini-4-neon-high","input_tokens":100,"cache_read_tokens":0,"output_tokens":` + strconv.FormatInt(out, 10) + `}` + "\n"
+	}
+	t0 := time.Now().Add(-10 * time.Second)
+	write(t, path, step(1, 10))
+	if err := os.Chtimes(path, t0, t0); err != nil {
+		t.Fatal(err)
+	}
+	s := newSession(model.ProviderAntigravity, path, false, time.Time{})
+	s.poll()
+	if got := s.b.feed().Usage.Tokens().Output; got != 10 {
+		t.Fatalf("initial output = %d, want 10", got)
+	}
+	rewrite := func(data string, mtime time.Time) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(data); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Same-inode, same-size rewrite: 10 -> 20.
+	rewrite(step(1, 20), t0.Add(time.Second))
+	s.poll()
+	if got := s.b.feed().Usage.Tokens().Output; got != 20 {
+		t.Fatalf("same-size rewrite output = %d, want 20", got)
+	}
+	// Same-inode rewrite with growth: step 1 changes 20 -> 30 and step 2 adds 5.
+	rewrite(step(1, 30)+step(2, 5), t0.Add(2*time.Second))
+	s.poll()
+	if got := s.b.feed().Usage.Tokens().Output; got != 35 {
+		t.Fatalf("growing rewrite output = %d, want 35", got)
+	}
+}
+
+// TestAntigravityRevisionAddsToolCall verifies that an appended revision of an
+// existing step_index that introduces tool calls records them and matches
+// subsequent GENERIC results, while deduping already-recorded call IDs.
+func TestAntigravityRevisionAddsToolCall(t *testing.T) {
+	b := newBuilder(model.ProviderAntigravity)
+	var ag antigravity
+	ag.line(b, []byte(`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-10-05T10:00:00Z","content":"Read a.go"}`))
+	// First write of step 1 has no tool calls yet.
+	ag.line(b, []byte(`{"step_index":1,"type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-10-05T10:00:01Z","model":"gemini-4-neon-high","input_tokens":100,"output_tokens":5}`))
+	// Revision of step 1 supplies the first tool call.
+	ag.line(b, []byte(`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-05T10:00:02Z","model":"gemini-4-neon-high","input_tokens":100,"output_tokens":15,"tool_calls":[{"name":"read_file","args":{"Path":"/repo/a.go"}}]}`))
+	// Second revision repeats call 0 and appends call 1.
+	ag.line(b, []byte(`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-05T10:00:02Z","model":"gemini-4-neon-high","input_tokens":100,"output_tokens":20,"tool_calls":[{"name":"read_file","args":{"Path":"/repo/a.go"}},{"name":"run_command","args":{"CommandLine":"go test"}}]}`))
+	// GENERIC results for call 0 (ok) and call 1 (exit 1).
+	ag.line(b, []byte(`{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-10-05T10:00:03Z","content":"package a"}`))
+	ag.line(b, []byte(`{"step_index":3,"type":"GENERIC","status":"DONE","created_at":"2026-10-05T10:00:04Z","content":"Command exited with code 1."}`))
+
+	f := b.feed()
+	if len(f.Turns) != 1 {
+		t.Fatalf("turns = %+v", f.Turns)
+	}
+	checkCalls(t, "revised step", f.Turns[0].Calls, []Call{
+		{Tool: "read_file", Arg: "a.go", Running: false, Failed: false},
+		{Tool: "run_command", Arg: "go test", Running: false, Failed: true},
+	})
+}
+
+// TestAntigravitySubagentCancellation verifies that agy's system cancellation
+// message ends running subagents as failed even without a child final event.
+func TestAntigravitySubagentCancellation(t *testing.T) {
+	b := newBuilder(model.ProviderAntigravity)
+	var ag antigravity
+	ag.line(b, []byte(`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-10-05T10:00:00Z","content":"Run worker"}`))
+	ag.line(b, []byte(`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-05T10:00:01Z","model":"gemini-4-neon-high","input_tokens":100,"output_tokens":10,"tool_calls":[{"name":"invoke_subagent","args":{"Role":"Worker","TypeName":"research","Prompt":"Look up x"}}]}`))
+	ag.line(b, []byte(`{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-10-05T10:00:02Z","content":"Created the following subagent:\n{\"conversationId\":\"conv-child\"}"}`))
+	if f := b.feed(); len(f.Subagents) != 1 || !f.Subagents[0].Running() {
+		t.Fatalf("before cancel: subagents = %+v", f.Subagents)
+	}
+	ag.line(b, []byte(`{"step_index":3,"type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-10-05T10:00:05Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-10-05T10:00:05Z sender=system content=All your subagents and background tasks have been stopped.\n</SYSTEM_MESSAGE>"}`))
+	f := b.feed()
+	if len(f.Subagents) != 1 || f.Subagents[0].Running() || !f.Subagents[0].Failed || !f.Subagents[0].End.Equal(at(0, 5)) {
+		t.Fatalf("after cancel: subagents = %+v", f.Subagents)
+	}
 }
 
 func TestArg(t *testing.T) {

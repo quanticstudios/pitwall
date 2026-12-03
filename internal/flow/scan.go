@@ -197,12 +197,10 @@ func (s *Scanner) file(path string, p model.Provider, fi os.FileInfo, prev *scan
 		return prev
 	}
 	f := &scanned{provider: p, info: fi}
-	if prev != nil && prev.provider == p && os.SameFile(prev.info, fi) && fi.Size() > prev.info.Size() {
-		recs := prev.recs
-		if p == model.ProviderAntigravity {
-			recs = slices.Clone(prev.recs)
-		}
-		f.off, f.codex, f.recs, f.limits, f.agySteps = prev.off, prev.codex, recs, maps.Clone(prev.limits), maps.Clone(prev.agySteps)
+	// agy can rewrite earlier lines in place on the same inode, so changed agy
+	// files reparse from 0 rather than resuming from prev.off.
+	if prev != nil && prev.provider == p && p != model.ProviderAntigravity && os.SameFile(prev.info, fi) && fi.Size() > prev.info.Size() {
+		f.off, f.codex, f.recs, f.limits = prev.off, prev.codex, prev.recs, maps.Clone(prev.limits)
 	}
 	fd, err := os.Open(path)
 	if err != nil {
@@ -354,8 +352,9 @@ func (f *scanned) gemini(line []byte, file string) {
 	f.add(r)
 }
 
-// antigravity adds one PLANNER_RESPONSE step's call. A step rewritten with the
-// same step_index replaces its earlier record in place rather than double-counting.
+// antigravity adds one PLANNER_RESPONSE or CHECKPOINT step's call. A step
+// rewritten with the same step_index replaces its earlier record in place
+// rather than double-counting.
 func (f *scanned) antigravity(line []byte, session string) {
 	var s agyStep
 	if json.Unmarshal(line, &s) != nil {
