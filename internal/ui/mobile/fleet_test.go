@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,7 +109,7 @@ func TestFleetRowsGroupByStackAndPinNeedsYou(t *testing.T) {
 	want := []string{"[Needs you]", "ENG-3533",
 		"[pitwall]",
 		"[fleet/chat-tables]", "ENG-3531", "ENG-3532", "ENG-3538",
-		"[fleet/browser-pane]", "ENG-3534", "ENG-3530", "ENG-3539",
+		"[fleet/browser-pane · eng-3534-cdp-endpoint]", "ENG-3534", "ENG-3530", "ENG-3539",
 		"[On their own]", "ENG-3536", "ENG-3529"}
 	if got := laneIDs(rows); !slices.Equal(got, want) {
 		t.Fatalf("rows = %v\nwant %v", got, want)
@@ -132,6 +133,36 @@ func TestFleetRowsGroupByStackAndPinNeedsYou(t *testing.T) {
 	}
 	if got := laneIDs(rows)[2:5]; !slices.Equal(got, []string{"ENG-3531", "ENG-3532", "ENG-3533"}) {
 		t.Fatalf("unpinned w3 not back in its stack: %v", laneIDs(rows))
+	}
+}
+
+func TestFleetNamedStackShowsBranch(t *testing.T) {
+	snaps := fakeSnaps(fleetNow)
+	g := &snaps["m1"][0].Graph.Repos[0].Groups[0]
+	g.Name = "chat-tables"
+	rows := fleetRows([]phone.Machine{{ID: "m1", Name: "desktop"}}, snaps)
+	if !slices.Contains(laneIDs(rows), "[chat-tables · fleet/chat-tables]") {
+		t.Fatalf("named stack lost its branch: %v", laneIDs(rows))
+	}
+}
+
+func TestFleetPinnedRowsAndSheetNameTheirMachine(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	m := phone.Machine{ID: "m2", Name: "laptop"}
+	a.fleet.Machines = append(a.fleet.Machines, m)
+	a.links[m.ID] = &link{m: m}
+	a.fleetSnaps[m.ID] = fakeSnaps(fleetNow)["m1"]
+	_, lane, _ := findLane(map[string][]graph.Snapshot{m.ID: a.fleetSnaps[m.ID]}, "m1/w3")
+	lane.ID = "m2/w3"
+	labels := fleetLabels(a, 390)
+	for _, name := range []string{"desktop · fleet/chat-tables", "laptop · fleet/chat-tables"} {
+		if !slices.Contains(labels, name) {
+			t.Errorf("pinned row lacks %q: %q", name, labels)
+		}
+	}
+	a.openFleet("m2/w3")
+	if labels := fleetLabels(a, 390); !slices.Contains(labels, "laptop") {
+		t.Fatalf("sheet lacks its machine: %q", labels)
 	}
 }
 
@@ -306,17 +337,60 @@ func TestFleetAnswerIgnoresReplacedRequest(t *testing.T) {
 	}
 }
 
+type fleetQuestionSpy struct {
+	crewSpyAPI
+	pane, id string
+	opt      int
+}
+
+func (s *fleetQuestionSpy) Question(_ context.Context, pane, id string, opt int, _ string) error {
+	s.pane, s.id, s.opt = pane, id, opt
+	return nil
+}
+
 func TestFleetQuestionWithThreeChoicesUsesDropdown(t *testing.T) {
 	a := fleetApp(Theme(), fleetNow)
 	tabs := a.fleet.TabsOf("m1")
 	tabs[0].Workers[0].Question = &agent.Question{ID: "q1", Prompt: "Which approach?",
 		Options: []agent.QuestionOption{{Label: "First"}, {Label: "Second"}, {Label: "Third"}}}
 	a.fleet.Set("m1", tabs)
+	spy := &fleetQuestionSpy{}
+	a.fleetUI.do = func(call func(context.Context, chatAPI) error, done func(error)) {
+		done(call(context.Background(), spy))
+	}
 	a.openFleet("m1/w3")
 	fleetFrame(a, 360, fleetNow)
 	lu := a.fleetUI.sheet.cv.sheet.lane("w:w3")
 	if len(lu.optBtn) != 0 {
 		t.Fatalf("closed dropdown rendered %d choices", len(lu.optBtn))
+	}
+	lu.answerBtn.Click()
+	fleetFrame(a, 360, fleetNow)
+	if !lu.answersOpen || len(lu.optBtn) != 3 {
+		t.Fatalf("dropdown open=%v, choices=%d", lu.answersOpen, len(lu.optBtn))
+	}
+	lu.optBtn[2].Click()
+	fleetFrame(a, 360, fleetNow)
+	if spy.pane != "p-w3" || spy.id != "q1" || spy.opt != 2 || lu.answersOpen {
+		t.Fatalf("choice sent %q %q %d, dropdown open=%v", spy.pane, spy.id, spy.opt, lu.answersOpen)
+	}
+}
+
+func TestFleetQuestionDoesNotRepeatNeedsYouOrWait(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	a.openFleet("m1/w3")
+	needs, waits := 0, 0
+	for _, label := range fleetLabels(a, 360) {
+		if strings.Contains(strings.ToLower(label), "needs you") {
+			needs++
+		}
+		if strings.Contains(strings.ToLower(label), "waiting ") {
+			waits++
+		}
+	}
+	// The list behind the sheet contributes its section header and row state.
+	if needs != 3 || waits != 1 {
+		t.Fatalf("needs-you labels = %d, waiting labels = %d", needs, waits)
 	}
 }
 
@@ -388,6 +462,22 @@ func TestFleetMessagesDropdownPages(t *testing.T) {
 	fleetFrame(a, 390, fleetNow)
 	if len(s.msgs) != 0 || len(calls) != 3 {
 		t.Fatalf("Off kept %d messages or read again (%d reads)", len(s.msgs), len(calls))
+	}
+}
+
+func TestFleetNarrowMessageShowsDeliveryAndLoadMore(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	a.openFleet("m1/w5")
+	s := &a.fleetUI.sheet
+	s.win, s.next = 2, "next"
+	_, l, _ := findLane(a.fleetSnaps, "m1/w5")
+	s.msgs = []model.FleetMessage{{At: fleetNow, Kind: model.FleetPrompt, State: model.FleetQueued,
+		From: model.FleetActor{Kind: model.FleetOrchestrator}, To: model.FleetActor{Workspace: l.Workspace}}}
+	labels := fleetLabels(a, 360)
+	for _, label := range []string{"Queued", "Load more"} {
+		if !slices.Contains(labels, label) {
+			t.Errorf("360 dp sheet lacks %q: %q", label, labels)
+		}
 	}
 }
 
@@ -485,6 +575,9 @@ func TestFleetHistoryRefreshesOnReopenAndReconnect(t *testing.T) {
 
 func TestFleetBarVisibility(t *testing.T) {
 	a := fleetApp(Theme(), fleetNow)
+	if _, n := a.fleetList(); n.workers != 7 {
+		t.Fatalf("initial projection counts = %+v", n)
+	}
 	if !a.fleetBarShown() {
 		t.Fatal("bar hidden with a fleet on a machine that serves fleets")
 	}
@@ -498,6 +591,9 @@ func TestFleetBarVisibility(t *testing.T) {
 	if a.fleetBarShown() || a.fleetSnaps["m1"] != nil {
 		t.Fatal("old server's hello kept the fleet")
 	}
+	if rows, n := a.fleetList(); len(rows) != 0 || n != (fleetCount{}) {
+		t.Fatalf("old server's hello kept %d rows and counts %+v", len(rows), n)
+	}
 	a.event(a.fleet, a.links["m1"], phone.Event{Name: "hello", Hello: phone.Hello{Fleet: true}})
 	a.event(a.fleet, a.links["m1"], phone.Event{Name: "fleet-plan", Fleet: []graph.Snapshot{{Graph: graph.Graph{}}}})
 	if a.fleetBarShown() {
@@ -507,8 +603,8 @@ func TestFleetBarVisibility(t *testing.T) {
 	if !a.fleetBarShown() {
 		t.Fatal("fleet-lanes event did not show the bar")
 	}
-	if n := countFleet(a.fleet.Machines, a.fleetSnaps); n != (fleetCount{workers: 7, queued: 2, needs: 1, failed: 1}) {
-		t.Fatalf("counts = %+v", n)
+	if rows, n := a.fleetList(); len(rows) != 14 || n != (fleetCount{workers: 7, queued: 2, needs: 1, failed: 1}) {
+		t.Fatalf("fleet-lanes gave %d rows and counts %+v", len(rows), n)
 	}
 }
 

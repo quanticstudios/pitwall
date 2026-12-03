@@ -550,10 +550,9 @@ form buttons disabled.
 
 #### Fleet
 
-When a paired computer runs a fleet, a Fleet bar sits above Tabs and Agents
-with the count of workers, and pills for workers that need you or failed. The
-expand button in the Crew sheet's header opens the same screen. A computer
-whose daemon predates fleets shows no bar and keeps Crew as it was.
+When any paired computer runs a fleet, a Fleet bar sits above Tabs and Agents
+with the count of workers and pills for workers that need you or failed. A
+computer running a fleet also shows a Fleet button in its Crew sheet.
 
 The Fleet screen lists each repository and its stacks, with the stack's pull
 request and its checks. Workers that wait on you are pinned on top. Each row
@@ -562,11 +561,15 @@ Claimed, Working, Pushed, PR, CI and Merged: the current step is a dot, a ring
 when it waits on you and a cross when it failed, and the word next to it says
 the same. Queued tickets sit in their stack and say what they wait for.
 
-Tap a worker for its sheet: the question with Crew's answer buttons (or its
-peek, send box, Open chat and Kill), its messages with a dropdown of Off,
-Live (last 15 minutes) and Today plus Load older, its own crew, its driver
-with the reason and any respawn, its branch and where it lands. Back closes
-the dropdown, then the sheet, then the screen.
+Tap a worker for its sheet. Questions use Crew's answer actions and show a
+dropdown when there are more than two choices. The worker drawer offers peek,
+send, Open chat and Kill where available. The sheet also shows the worker's
+crew, driver, routing reason, respawn history, branch and where it lands.
+
+Choose Off, Live (last 15 minutes) or Today to set the message window. Pages
+run from oldest to newest within the window. Tap Load more for the next page.
+Back closes the dropdown, then the sheet, then the screen. If you opened
+Fleet from Crew, Back returns to your chat and draft.
 
 #### Fleet API
 

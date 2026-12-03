@@ -34,6 +34,14 @@ func lightTheme(t *testing.T) *theme.Theme {
 	return th
 }
 
+func TestFleetSheetSecondaryTextContrast(t *testing.T) {
+	for _, th := range []*theme.Theme{theme.Dark(), lightTheme(t)} {
+		if ratio := theme.Contrast(fleetSheetMuted(th), th.SurfaceElevated); ratio < theme.MinContrast {
+			t.Errorf("secondary text contrast %.2f:1, want at least %.1f:1", ratio, theme.MinContrast)
+		}
+	}
+}
+
 // fleetShot renders a as the window does (zoomed) at w dp wide, 780 tall,
 // at scale 2, to path.
 func fleetShot(t *testing.T, a *App, w int, path string) {

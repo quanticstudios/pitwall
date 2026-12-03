@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"image"
+	"image/color"
 	"slices"
 	"strconv"
 	"time"
@@ -156,7 +157,7 @@ func (s *fleetSheet) add(m model.FleetMessage) {
 	})
 	if !found {
 		s.msgs = slices.Insert(s.msgs, i, m)
-	} else if m.State != model.FleetQueued || s.msgs[i].State == model.FleetQueued {
+	} else if s.msgs[i].State != model.FleetDelivered && s.msgs[i].State != model.FleetDropped {
 		s.msgs[i] = m
 	}
 }
@@ -178,10 +179,17 @@ func (a *App) fleetMessage(machine string, m model.FleetMessage) {
 // shownMessages are the messages the window shows at now: Live keeps the
 // last 15 minutes.
 func (s *fleetSheet) shownMessages(now time.Time) []model.FleetMessage {
-	if fleetWindows[s.win].api != "live" {
+	switch fleetWindows[s.win].api {
+	case "":
+		return nil
+	case "live":
+		first, _ := slices.BinarySearchFunc(s.msgs, now.Add(-15*time.Minute), func(m model.FleetMessage, since time.Time) int {
+			return m.At.Compare(since)
+		})
+		return s.msgs[first:]
+	default:
 		return s.msgs
 	}
-	return slices.DeleteFunc(slices.Clone(s.msgs), func(m model.FleetMessage) bool { return now.Sub(m.At) > 15*time.Minute })
 }
 
 // fleetFeedPane is the selected worker's pane on its paired machine.
@@ -291,7 +299,8 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 	}
 
 	ownCrew := a.fleetCrew(gtx, l, now)
-	rows := a.fleetSheetRows(l, base, it, env, lu, found, now, ownCrew)
+	msgs := s.shownMessages(now)
+	rows, msgAt := a.fleetSheetRows(l, base, it, env, lu, found, now, ownCrew, len(msgs))
 	size := gtx.Constraints.Max
 	s.scrim.Layout(gtx, func(gtx C) D {
 		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: size}.Op())
@@ -321,13 +330,22 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 						}),
 						layout.Rigid(layout.Spacer{Width: 8}.Layout),
 						layout.Flexed(1, func(gtx C) D {
-							return label(gtx, th, th.UIFont, 13, th.Readable(th.Muted, th.SurfaceElevated), 1, a.machineName(machine))
+							return label(gtx, th, th.UIFont, 13, fleetSheetMuted(th), 1, a.machineName(machine))
 						}),
-						layout.Rigid(func(gtx C) D { return crewIconButton(gtx, th, &s.closeBtn, "x", 18, th.Muted) }),
+						layout.Rigid(func(gtx C) D { return crewIconButton(gtx, th, &s.closeBtn, "x", 18, fleetSheetMuted(th)) }),
 					)
 				}),
 				layout.Rigid(func(gtx C) D {
-					return s.list.Layout(gtx, len(rows), func(gtx C, i int) D { return rows[i](gtx) })
+					return s.list.Layout(gtx, len(rows)+len(msgs), func(gtx C, i int) D {
+						switch {
+						case i < msgAt:
+							return rows[i](gtx)
+						case i < msgAt+len(msgs):
+							return fleetMessageRow(gtx, th, msgs[i-msgAt], l.Workspace)
+						default:
+							return rows[i-len(msgs)](gtx)
+						}
+					})
 				}),
 			)
 		})
@@ -375,17 +393,16 @@ func fleetSections(l *graph.Lane, needs, hasCrew bool) []string {
 	return append(out, secDriver, secBranch, secLands)
 }
 
-func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatEnv, lu *crewLaneUI, found bool, now time.Time, ownCrew []graph.Crew) []layout.Widget {
+func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatEnv, lu *crewLaneUI, found bool, now time.Time, ownCrew []graph.Crew, messageCount int) (rows []layout.Widget, messageAt int) {
 	th, s := a.th, &a.fleetUI.sheet
 	bg := th.SurfaceElevated
 	plain := func(str string) layout.Widget {
 		return func(gtx C) D { return label(gtx, th, th.UIFont, 14, th.Fg, 3, str) }
 	}
 	quiet := func(str string) layout.Widget {
-		return func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 3, str) }
+		return func(gtx C) D { return label(gtx, th, th.UIFont, 13, fleetSheetMuted(th), 3, str) }
 	}
 	needs := !l.Queued && l.Attention == graph.AttentionNeedsYou
-	var rows []layout.Widget
 	for _, sec := range fleetSections(l, needs, len(ownCrew) > 0) {
 		switch sec {
 		case secTitle:
@@ -434,7 +451,7 @@ func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatE
 							if mt == "" {
 								return D{}
 							}
-							col := th.Muted
+							col := fleetSheetMuted(th)
 							if over {
 								col = th.Readable(th.Yellow, bg)
 							}
@@ -480,7 +497,8 @@ func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatE
 					})
 				}
 			}
-			rows = append(rows, a.messageRows(l, now)...)
+			messageAt = len(rows)
+			rows = a.messageFooter(rows, messageCount)
 		case secCrew:
 			rows = append(rows, sheetHead(th, "Its crew · "+strconv.Itoa(len(ownCrew))))
 			for _, c := range ownCrew {
@@ -514,14 +532,18 @@ func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatE
 			rows = append(rows, sheetHead(th, "Where it lands"), plain(uifleet.Lands(l, base)))
 		}
 	}
-	return append(rows, layout.Spacer{Height: 8}.Layout)
+	return append(rows, layout.Spacer{Height: 8}.Layout), messageAt
+}
+
+func fleetSheetMuted(th *theme.Theme) color.NRGBA {
+	return th.Readable(th.Muted, th.SurfaceElevated)
 }
 
 // sheetHead is a section's small title.
 func sheetHead(th *theme.Theme, s string) layout.Widget {
 	return func(gtx C) D {
 		return layout.Inset{Top: 14, Bottom: 6}.Layout(gtx, func(gtx C) D {
-			return label(gtx, th, weight(th.UIFont, font.SemiBold), 12.5, th.Readable(th.Muted, th.SurfaceElevated), 1, s)
+			return label(gtx, th, weight(th.UIFont, font.SemiBold), 12.5, fleetSheetMuted(th), 1, s)
 		})
 	}
 }
@@ -556,43 +578,55 @@ func (a *App) messagesHead(gtx C) D {
 	})
 }
 
-func (a *App) messageRows(l *graph.Lane, now time.Time) []layout.Widget {
+func fleetMessageRow(gtx C, th *theme.Theme, m model.FleetMessage, workspace string) D {
+	head, excerpt := fleetMessageText(m, workspace)
+	var delivery string
+	switch m.State {
+	case model.FleetQueued:
+		delivery = "Queued"
+	case model.FleetDropped:
+		delivery = "Dropped"
+	}
+	muted := fleetSheetMuted(th)
+	return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx C) D {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx C) D { return label(gtx, th, th.MonoFont, 12, muted, 2, head) }),
+			layout.Rigid(func(gtx C) D {
+				if delivery == "" {
+					return D{}
+				}
+				return label(gtx, th, th.UIFont, 12, muted, 1, delivery)
+			}),
+			layout.Rigid(func(gtx C) D {
+				if excerpt == "" {
+					return D{}
+				}
+				return label(gtx, th, th.UIFont, 13.5, th.Fg, 3, excerpt)
+			}),
+		)
+	})
+}
+
+func (a *App) messageFooter(rows []layout.Widget, count int) []layout.Widget {
 	th, s := a.th, &a.fleetUI.sheet
 	if s.win == 0 {
-		return nil
+		return rows
 	}
-	msgs := s.shownMessages(now)
-	var rows []layout.Widget
-	for _, m := range msgs {
-		head, ex := fleetMessageText(m, l.Workspace)
-		rows = append(rows, func(gtx C) D {
-			return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx C) D {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx C) D { return label(gtx, th, th.MonoFont, 12, th.TextQuiet, 1, head) }),
-					layout.Rigid(func(gtx C) D {
-						if ex == "" {
-							return D{}
-						}
-						return label(gtx, th, th.UIFont, 13.5, th.Fg, 3, ex)
-					}),
-				)
-			})
-		})
-	}
+	muted := fleetSheetMuted(th)
 	switch {
 	case s.msgErr != "":
 		rows = append(rows, func(gtx C) D {
 			return label(gtx, th, th.UIFont, 13, th.Readable(th.Red, th.SurfaceElevated), 2, s.msgErr)
 		})
 	case s.loading:
-		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 1, "Loading…") })
-	case len(msgs) == 0 && fleetWindows[s.win].api == "live":
-		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 1, "No messages in the last 15 min.") })
-	case len(msgs) == 0:
-		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 1, "No messages today.") })
+		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, muted, 1, "Loading…") })
+	case count == 0 && fleetWindows[s.win].api == "live":
+		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, muted, 1, "No messages in the last 15 min.") })
+	case count == 0:
+		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, muted, 1, "No messages today.") })
 	}
 	if s.next != "" && !s.loading {
-		rows = append(rows, func(gtx C) D { return crewActionButton(gtx, th, &s.more, "Load older", crewBtnPlain, false) })
+		rows = append(rows, func(gtx C) D { return crewActionButton(gtx, th, &s.more, "Load more", crewBtnPlain, false) })
 	}
 	return rows
 }
@@ -612,13 +646,13 @@ func (a *App) crewRow(c graph.Crew) layout.Widget {
 				if c.Subagent {
 					st = "subagent · " + st
 				}
-				return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, st)
+				return label(gtx, th, th.UIFont, 12.5, fleetSheetMuted(th), 1, st)
 			}),
 			layout.Rigid(func(gtx C) D {
 				if c.Subagent {
 					return D{}
 				}
-				return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D { return glyph(gtx, icRight, 14, th.Muted) })
+				return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D { return glyph(gtx, icRight, 14, fleetSheetMuted(th)) })
 			}),
 		)
 	}

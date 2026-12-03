@@ -28,15 +28,20 @@ import (
 // fleetView is the Fleet screen: the paired machines' fleets as a list
 // grouped by stack, and a worker's detail sheet over it.
 type fleetView struct {
-	open    bool
-	back    widget.Clickable
-	list    layout.List
-	rows    map[string]*widget.Clickable // by lane id
-	sel     string                       // the lane whose sheet shows; "" for none
-	ret     *chatView                    // the chat Back returns to when Crew opened Fleet
-	retM    string
-	sheet   fleetSheet
-	request uint64
+	open       bool
+	back       widget.Clickable
+	list       layout.List
+	rows       map[string]*widget.Clickable // by lane id
+	sel        string                       // the lane whose sheet shows; "" for none
+	ret        *chatView                    // the chat Back returns to when Crew opened Fleet
+	retM       string
+	sheet      fleetSheet
+	request    uint64
+	projection struct {
+		valid bool
+		rows  []fleetRow
+		count fleetCount
+	}
 	// fetch reads a page of a workspace's messages; nil reads it from the
 	// machine's client. Tests set it.
 	fetch func(machine, window, workspace, cursor string, done func(remote.FleetPage, error))
@@ -56,7 +61,7 @@ func (v *fleetView) row(id string) *widget.Clickable {
 	return c
 }
 
-// pick opens id's sheet, fresh when it is another lane.
+// pickFleetLane opens id's sheet, fresh when it is another lane.
 func (a *App) pickFleetLane(id string) {
 	v := &a.fleetUI
 	if v.sheet.lane != id {
@@ -75,6 +80,12 @@ func (a *App) fleetBack() {
 	case v.sel != "" && v.sheet.winOpen:
 		v.sheet.winOpen = false
 	case v.sel != "":
+		for _, lane := range v.sheet.cv.sheet.lanes {
+			if lane.answersOpen {
+				lane.answersOpen = false
+				return
+			}
+		}
 		a.closeFleetSheet()
 	default:
 		v.open = false
@@ -118,11 +129,25 @@ func (a *App) machineHasFleet(machine string) bool {
 	}
 	ss := a.fleetSnaps[machine]
 	for _, s := range ss {
-		if len(s.Graph.Lanes()) > 0 {
-			return true
+		for _, r := range s.Graph.Repos {
+			for _, g := range r.Groups {
+				if len(g.Lanes) > 0 {
+					return true
+				}
+			}
 		}
 	}
 	return false
+}
+
+func (a *App) fleetList() ([]fleetRow, fleetCount) {
+	p := &a.fleetUI.projection
+	if !p.valid {
+		p.rows = fleetRows(a.fleet.Machines, a.fleetSnaps)
+		p.count = countFleet(a.fleet.Machines, a.fleetSnaps)
+		p.valid = true
+	}
+	return p.rows, p.count
 }
 
 // openFleet shows the Fleet screen, with id's sheet open unless id is "".
@@ -130,6 +155,8 @@ func (a *App) openFleet(id string) {
 	a.fleetUI.open = true
 	if id != "" {
 		a.pickFleetLane(id)
+	} else if a.fleetUI.sel != "" {
+		a.closeFleetSheet()
 	} else {
 		a.syncWatches()
 	}
@@ -145,7 +172,7 @@ func (a *App) fleetBar(gtx C) D {
 	if a.list.fleet.Clicked(gtx) {
 		a.openFleet("")
 	}
-	n := countFleet(a.fleet.Machines, a.fleetSnaps)
+	_, n := a.fleetList()
 	text := plural(n.workers, "worker")
 	if n.queued > 0 {
 		text += " · " + strconv.Itoa(n.queued) + " queued"
@@ -210,13 +237,7 @@ func (a *App) fleetLayout(gtx C) {
 		now = time.Now()
 	}
 	fleetMinuteTick(gtx, now)
-	rows := fleetRows(a.fleet.Machines, a.fleetSnaps)
-	for _, r := range rows {
-		if r.kind == fleetWork && v.row(r.lane.ID).Clicked(gtx) {
-			a.pickFleetLane(r.lane.ID)
-		}
-	}
-	n := countFleet(a.fleet.Machines, a.fleetSnaps)
+	rows, n := a.fleetList()
 	sub := plural(n.workers, "worker")
 	if n.queued > 0 {
 		sub += " · " + strconv.Itoa(n.queued) + " queued"
@@ -248,7 +269,11 @@ func (a *App) fleetLayout(gtx C) {
 					if i == len(rows) {
 						return layout.Spacer{Height: 16}.Layout(gtx)
 					}
-					return a.fleetRow(gtx, rows[i], now)
+					r := rows[i]
+					if v.sel == "" && r.kind == fleetWork && v.row(r.lane.ID).Clicked(gtx) {
+						a.pickFleetLane(r.lane.ID)
+					}
+					return a.fleetRow(gtx, r, now)
 				})
 			})
 		}),
@@ -287,7 +312,7 @@ func (a *App) fleetRow(gtx C, r fleetRow, now time.Time) D {
 						layout.Rigid(func(gtx C) D { return ringMark(gtx, th, r.ring) }),
 						layout.Rigid(layout.Spacer{Width: 8}.Layout),
 						layout.Flexed(1, func(gtx C) D {
-							return label(gtx, th, weight(th.MonoFont, font.SemiBold), 13, th.Fg, 1, r.title)
+							return label(gtx, th, weight(th.MonoFont, font.SemiBold), 13, th.Fg, 2, r.title)
 						}),
 					)
 				}),
@@ -387,6 +412,14 @@ func (a *App) fleetLaneRow(gtx C, r fleetRow, now time.Time) D {
 								return label(gtx, th, th.UIFont, 14, col, 1, l.Title)
 							}),
 						)
+					}),
+					layout.Rigid(func(gtx C) D {
+						if !r.pinned {
+							return D{}
+						}
+						return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D {
+							return label(gtx, th, th.UIFont, 12.5, th.Readable(th.Muted, f), 2, r.sub)
+						})
 					}),
 					layout.Rigid(layout.Spacer{Height: 6}.Layout),
 					layout.Rigid(func(gtx C) D {

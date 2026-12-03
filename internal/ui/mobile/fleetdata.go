@@ -25,7 +25,7 @@ type fleetRow struct {
 	kind    fleetRowKind
 	machine string
 	title   string // a head's or a stack's name
-	sub     string // a head's base, a stack's PR and target
+	sub     string // a base, PR target, or pinned worker context
 	lane    *graph.Lane
 	ring    *graph.Ring // a stack's PR, nil for none
 	pinned  bool        // a needs-you worker on top
@@ -177,6 +177,9 @@ func fleetRows(ms []phone.Machine, snaps map[string][]graph.Snapshot) []fleetRow
 				for _, g := range r.Groups {
 					stack := fleetRow{kind: fleetStack, machine: m.ID, title: g.Name, ring: g.Ring}
 					if g.Ring != nil {
+						if branch := g.Ring.Branch; branch != "" && branch != g.Name {
+							stack.title += " · " + branch
+						}
 						stack.sub = ringText(g.Ring)
 						if g.Ring.Under != nil {
 							stack.sub += " · stacked on " + ringText(g.Ring.Under)
@@ -187,6 +190,7 @@ func fleetRows(ms []phone.Machine, snaps map[string][]graph.Snapshot) []fleetRow
 						row := fleetRow{kind: fleetWork, machine: m.ID, lane: l, title: g.Name}
 						if !l.Queued && l.Attention == graph.AttentionNeedsYou {
 							row.pinned = true
+							row.sub = m.Name + " · " + stack.title
 							pinned = append(pinned, row)
 							continue
 						}
@@ -277,8 +281,5 @@ func fleetMessageText(m model.FleetMessage, self string) (head, excerpt string) 
 		return "a tab"
 	}
 	head = m.At.Local().Format("15:04") + " " + who(m.From) + " → " + who(m.To) + " · " + string(m.Kind)
-	if m.State == model.FleetQueued || m.State == model.FleetDropped {
-		head += " · " + string(m.State)
-	}
 	return head, m.Excerpt
 }

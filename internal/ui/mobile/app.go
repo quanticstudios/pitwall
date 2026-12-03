@@ -263,6 +263,7 @@ func (a *App) setMachines(ms []phone.Machine) {
 		}
 	}
 	a.fleetSnaps = snaps
+	a.fleetUI.projection.valid = false
 	a.fleet = f
 	a.refresh()
 	for _, m := range ms {
@@ -350,6 +351,7 @@ func (a *App) renameMachine(id, name string) {
 	}
 	a.fleet.Machines = ms
 	a.links[id].m = ms[i]
+	a.fleetUI.projection.valid = false
 }
 
 // refresh takes the fleet's merged list and keeps the session shown.
@@ -379,6 +381,7 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 		l.hello = e.Hello
 		if !e.Hello.Fleet {
 			delete(a.fleetSnaps, l.m.ID) // a daemon older than fleets: Crew only
+			a.fleetUI.projection.valid = false
 		} else {
 			a.refreshFleetMessages(l.m.ID)
 		}
@@ -387,6 +390,7 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 			a.fleetSnaps = map[string][]graph.Snapshot{}
 		}
 		a.fleetSnaps[l.m.ID] = e.Fleet
+		a.fleetUI.projection.valid = false
 		a.syncWatches()
 	case "fleet-message":
 		a.fleetMessage(l.m.ID, e.Message)
