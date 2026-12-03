@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -96,7 +97,7 @@ func (s *Server) changeFleet(f fleetControl, typ string, msg []byte) error {
 		}
 		return f.ChooseFleet(sess.ID, owner)
 	}
-	w, err := resolveTab(st, r.Session, r.Tab)
+	w, err := resolveFleetPlanTab(st, r.Session, r.Tab)
 	if err != nil {
 		return err
 	}
@@ -117,6 +118,20 @@ func (s *Server) changeFleet(f fleetControl, typ string, msg []byte) error {
 	}
 	f.ClearFleet(w.ID)
 	return nil
+}
+
+func resolveFleetPlanTab(st model.State, session, addr string) (model.Workspace, error) {
+	if id, exact := strings.CutPrefix(addr, "@"); exact && id != "" && st.Workspace(id) == nil {
+		for _, c := range st.Closed {
+			if c.Tab.ID == id {
+				return c.Tab, nil
+			}
+		}
+		if _, ok := st.Fleet[id]; ok {
+			return model.Workspace{ID: id}, nil
+		}
+	}
+	return resolveTab(st, session, addr)
 }
 
 // fleetData reports one session's plans and selected orchestrator.

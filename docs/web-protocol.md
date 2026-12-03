@@ -877,6 +877,8 @@ an empty string to show all orchestrators for that session.
 ```
 
 `fleetClear` drops `tab`'s plan and leaves its workers running.
+`fleetSet` and `fleetClear` accept the `@id` of a closed tab or a
+retained plan.
 Each mutation replies with an ordinary `result`.
 
 ```json

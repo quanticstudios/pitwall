@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -42,7 +43,9 @@ func (d *Daemon) patchFleetPlan(owner string, patch model.FleetPatch) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	old, ok := d.st.Fleet[owner]
-	if !ok && d.workspace(owner) == nil {
+	if !ok && d.workspace(owner) == nil && !slices.ContainsFunc(d.st.Closed, func(c model.ClosedTab) bool {
+		return c.Tab.ID == owner && !c.Tab.Monitor
+	}) {
 		return fmt.Errorf("no tab %s", owner)
 	}
 	if err := patch.Validate(); err != nil {

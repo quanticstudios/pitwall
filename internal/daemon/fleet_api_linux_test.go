@@ -78,6 +78,42 @@ func TestFleetSocketRejectsUnknownTaskRouting(t *testing.T) {
 	}
 }
 
+func TestFleetSocketMutatesClosedPlans(t *testing.T) {
+	d, _, sock := controlDaemon(t, func(*Options) {})
+	c := dialJSON(t, sock)
+	c.hello(t)
+	call := func(msg string) {
+		t.Helper()
+		if r := c.call(t, msg); r["ok"] != true {
+			t.Fatalf("%s: %v", msg, r)
+		}
+	}
+	const set = `{"type":"fleetSet","id":"set","tab":"@w1","patch":{"Tasks":[{"ID":"DEMO-1"}]}}`
+	const clear = `{"type":"fleetClear","id":"clear","tab":"@w1"}`
+	call(set)
+	call(`{"type":"killTab","id":"kill","tab":"@w1"}`)
+	r := c.call(t, `{"type":"readFleet","id":"read","session":"work"}`)
+	if _, ok := dataOf(r)["plans"].(map[string]any)["w1"]; !ok {
+		t.Fatalf("closed tab's plan is missing: %v", r)
+	}
+	call(clear)
+	call(set) // The archive can own a plan even after clear.
+	if r := c.call(t, `{"type":"fleetChoose","id":"choose","tab":"@w1"}`); r["ok"] != false {
+		t.Fatalf("selected a closed orchestrator: %v", r)
+	}
+	d.mu.Lock()
+	d.st.Closed = nil
+	d.mu.Unlock()
+	call(`{"type":"fleetSet","id":"patch","tab":"@w1","patch":{"Tasks":[{"ID":"DEMO-2"}]}}`)
+	if p := snapshot(d).Fleet["w1"]; p.Task("DEMO-2") == nil {
+		t.Fatalf("plan with no archived tab: %+v", p)
+	}
+	call(clear)
+	if _, ok := snapshot(d).Fleet["w1"]; ok {
+		t.Fatal("plan still exists after clear")
+	}
+}
+
 func TestFleetSocketTaskStartAndRouting(t *testing.T) {
 	settings := fleetRoutingSettings(config.RoutingStatic)
 	now := time.Now()
