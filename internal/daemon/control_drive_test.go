@@ -44,8 +44,6 @@ func has(d *Daemon, id string, test func(model.Workspace) bool) bool {
 	return w != nil && (test == nil || test(*w))
 }
 
-func dataOf(r map[string]any) map[string]any { d, _ := r["data"].(map[string]any); return d }
-
 // tabsWith counts d's tabs with id.
 func tabsWith(d *Daemon, id string) int {
 	n := 0

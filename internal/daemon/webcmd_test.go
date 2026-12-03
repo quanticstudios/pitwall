@@ -67,6 +67,20 @@ func webOn(t *testing.T, d *Daemon) string {
 
 func dialWeb(t *testing.T, addr, name string) *wsClient {
 	t.Helper()
+	c, welcome := dialWebHello(t, addr, name, webToken)
+	if welcome == nil {
+		t.Fatal("no welcome")
+	}
+	return c
+}
+
+func dialWebToken(t *testing.T, addr, token string) (*wsClient, map[string]any) {
+	t.Helper()
+	return dialWebHello(t, addr, "script", token)
+}
+
+func dialWebHello(t *testing.T, addr, name, token string) (*wsClient, map[string]any) {
+	t.Helper()
 	nc, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -80,13 +94,12 @@ func dialWeb(t *testing.T, addr, name string) *wsClient {
 		t.Fatalf("upgrade: %v %v", resp, err)
 	}
 	c := &wsClient{t: t, nc: nc, results: map[string]map[string]any{}, changed: make(chan struct{}, 1)}
-	c.send(map[string]any{"type": "hello", "protocol": web.Protocol, "token": webToken, "client": map[string]string{"name": name, "version": "1"}})
+	c.send(map[string]any{"type": "hello", "protocol": web.Protocol, "token": token, "client": map[string]string{"name": name, "version": "1"}})
 	go c.read(br)
-	if w := c.wait(map[string]any{"type": "welcome"}); w == nil {
-		t.Fatal("no welcome")
-	}
-	return c
+	return c, c.wait(map[string]any{"type": "welcome"})
 }
+
+func dataOf(r map[string]any) map[string]any { d, _ := r["data"].(map[string]any); return d }
 
 func (c *wsClient) send(v any) {
 	p, _ := json.Marshal(v)

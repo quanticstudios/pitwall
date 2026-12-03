@@ -199,28 +199,6 @@ func TestControlReadFlood(t *testing.T) {
 	answers(t, sock)
 }
 
-// dialWebToken is dialWeb with the token hello carries; it returns the
-// welcome too.
-func dialWebToken(t *testing.T, addr, token string) (*wsClient, map[string]any) {
-	t.Helper()
-	nc, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { nc.Close() })
-	io.WriteString(nc, "GET /ws HTTP/1.1\r\nHost: "+addr+"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
-		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
-	br := bufio.NewReader(nc)
-	resp, err := http.ReadResponse(br, nil)
-	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
-		t.Fatalf("upgrade: %v %v", resp, err)
-	}
-	c := &wsClient{t: t, nc: nc, results: map[string]map[string]any{}, changed: make(chan struct{}, 1)}
-	c.send(map[string]any{"type": "hello", "protocol": web.Protocol, "token": token, "client": map[string]string{"name": "script", "version": "1"}})
-	go c.read(br)
-	return c, c.wait(map[string]any{"type": "welcome"})
-}
-
 // noControl checks that a connection that said a valid hello was offered
 // no control command and gets unsupported for each.
 func noControl(t *testing.T, listener string, c *wsClient, welcome map[string]any) {
