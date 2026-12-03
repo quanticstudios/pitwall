@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -22,9 +23,13 @@ func (c *Client) FleetSnapshots(ctx context.Context) ([]fleet.Snapshot, error) {
 	return out, err
 }
 
-// FleetMessages reads retained messages for a daemon-local workspace ID,
-// or all workspaces when it is empty. Pass page.Next to read the next page.
+// FleetMessages reads retained messages for a workspace ID from this phone
+// client or the daemon. An empty ID reads all workspaces. Pass page.Next to
+// read the next page.
 func (c *Client) FleetMessages(ctx context.Context, window, workspace, cursor string, limit int) (remote.FleetPage, error) {
+	if c.machine != "" {
+		workspace = strings.TrimPrefix(workspace, NS(c.machine, ""))
+	}
 	q := url.Values{"window": {window}, "workspace": {workspace}, "cursor": {cursor}}
 	if limit != 0 {
 		q.Set("limit", strconv.Itoa(limit))

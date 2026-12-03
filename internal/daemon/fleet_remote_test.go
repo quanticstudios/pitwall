@@ -213,6 +213,54 @@ func TestFleetMessagePageAfterRotation(t *testing.T) {
 	}
 }
 
+func TestFleetMessagePagesByPhoneOwner(t *testing.T) {
+	d := &Daemon{o: Options{RemoteDir: t.TempDir()}, st: model.State{
+		Sessions:   []model.Session{{ID: "s", Name: "work", FleetOwner: "open"}},
+		Workspaces: []model.Workspace{{ID: "open", SessionID: "s"}},
+		Closed:     []model.ClosedTab{{Tab: model.Workspace{ID: "closed", SessionID: "s"}}},
+		Fleet:      map[string]model.FleetPlan{"open": {}, "closed": {}},
+	}}
+	d.fleetJournal.open(filepath.Join(t.TempDir(), "fleet-messages.jsonl"))
+	at := time.Now().UTC()
+	for i, row := range []struct{ id, owner string }{
+		{"open1", "open"}, {"closed1", "closed"}, {"open2", "open"}, {"closed2", "closed"},
+	} {
+		d.fleetJournal.add(model.FleetMessage{
+			ID: row.id, At: at, Seq: uint64(i + 1),
+			To: model.FleetActor{Workspace: "worker", Orchestrator: row.owner},
+		}, model.FleetDelivered)
+	}
+	d.fleetJournal.close()
+
+	f := phoneclient.NewFleet([]phoneclient.Machine{{ID: "m1", Creds: fleetPhoneCreds(t, d)}})
+	c := f.Client("m1")
+	ctx := t.Context()
+	ss, err := c.FleetSnapshots(ctx)
+	must(t, err)
+	if len(ss) != 1 || ss[0].Owner != "m1/open" {
+		t.Fatalf("snapshots = %+v", ss)
+	}
+	if _, ok := ss[0].Plans["m1/closed"]; !ok {
+		t.Fatal("snapshot omitted the closed orchestrator")
+	}
+	for _, tc := range []struct{ filter, owner string }{
+		{ss[0].Owner, "open"}, {"m1/closed", "closed"}, {"open", "open"},
+	} {
+		t.Run(tc.filter, func(t *testing.T) {
+			first, err := c.FleetMessages(ctx, "live", tc.filter, "", 1)
+			must(t, err)
+			if len(first.Messages) != 1 || first.Messages[0].ID != "m1/"+tc.owner+"1" || first.Next == "" {
+				t.Fatalf("first page = %+v", first)
+			}
+			last, err := c.FleetMessages(ctx, "live", tc.filter, first.Next, 1)
+			must(t, err)
+			if len(last.Messages) != 1 || last.Messages[0].ID != "m1/"+tc.owner+"2" || last.Next != "" {
+				t.Fatalf("last page = %+v", last)
+			}
+		})
+	}
+}
+
 func TestFleetMessageWatchOverflow(t *testing.T) {
 	d := &Daemon{}
 	ch, stop := d.watchFleetMessages()
@@ -237,13 +285,18 @@ func TestFleetMessageWatchOverflow(t *testing.T) {
 
 func fleetPhone(t *testing.T, d *Daemon) *phoneclient.Client {
 	t.Helper()
+	return phoneclient.NewClient(fleetPhoneCreds(t, d))
+}
+
+func fleetPhoneCreds(t *testing.T, d *Daemon) phoneclient.Creds {
+	t.Helper()
 	srv := httptest.NewServer(d.remoteServer().Handler())
 	t.Cleanup(srv.Close)
 	code, err := remote.Pair(d.o.RemoteDir, "phone", time.Now())
 	must(t, err)
 	creds, err := phoneclient.Pair(t.Context(), srv.URL+"/", code, "")
 	must(t, err)
-	return phoneclient.NewClient(creds)
+	return creds
 }
 
 func fleetPhoneEvents(t *testing.T, c *phoneclient.Client) func(string) phoneclient.Event {
