@@ -44,8 +44,11 @@ func TestReport(t *testing.T) {
 	if cl.Provider != model.ProviderClaude || cl.Sessions != 2 || !near(cl.Cost, 24.2) || !near(cl.Daily[0], 4.2) || !near(cl.Daily[2], 20) {
 		t.Errorf("claude = %+v", cl)
 	}
-	if cx.Provider != model.ProviderCodex || cx.Sessions != 1 || !near(cx.Cost, 2) || cx.Daily[1] != 0 {
+	if cx.Provider != model.ProviderCodex || cx.Sessions != 1 || !near(cx.Cost, 2) || cx.Daily[1] != 0 || cx.Unpriced != 1000 || cx.DailyTokens[1] != 1000 {
 		t.Errorf("codex = %+v", cx)
+	}
+	if r.Daily[1].Unpriced != 1000 || r.Daily[0].Unpriced != 0 {
+		t.Errorf("daily unpriced = %+v", r.Daily)
 	}
 	if len(r.Models) != 3 || r.Models[0].Model != "claude-opus-5-5" || r.Models[1].Model != "gpt-6.1-sol" ||
 		r.Models[2].Model != "gpt-mystery" || r.Models[2].Priced || !r.Models[0].Priced {

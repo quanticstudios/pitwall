@@ -174,6 +174,61 @@ func TestGemini(t *testing.T) {
 	}
 }
 
+func TestAntigravity(t *testing.T) {
+	if !Reads(model.ProviderAntigravity) {
+		t.Fatal("Reads(ProviderAntigravity) = false, want true")
+	}
+	f := read(t, model.ProviderAntigravity, "testdata/antigravity/brain/conv-main/.system_generated/logs/transcript_full.jsonl")
+	if len(f.Turns) != 1 {
+		t.Fatalf("turns = %+v", f.Turns)
+	}
+	t0 := f.Turns[0]
+	if t0.Prompt != "Check notes.txt and run the check script." || !t0.Start.Equal(at(0, 0)) || !t0.End.Equal(at(0, 10)) ||
+		t0.Reply != "Checked notes.txt and helper.go; check.sh exited 2." || t0.Errors() != 1 {
+		t.Errorf("turn 0 = %+v", t0)
+	}
+	checkCalls(t, "turn 0", t0.Calls, []Call{
+		{Tool: "read_file", Arg: "notes.txt"},
+		{Tool: "run_command", Arg: "./check.sh", Failed: true},
+		{Tool: "invoke_subagent"},
+	})
+	if len(f.Subagents) != 1 {
+		t.Fatalf("subagents = %+v", f.Subagents)
+	}
+	sa := f.Subagents[0]
+	if sa.Name != "Helper reader" || sa.Type != "research" || sa.Latest != "Helper looks fine." || sa.Running() {
+		t.Errorf("subagent = %+v", sa)
+	}
+	checkCalls(t, "subagent", sa.Calls, []Call{{Tool: "read_file", Arg: "helper.go"}})
+	wantModels := map[string]Tokens{
+		"gemini-4-neon":    {Input: 2159, Output: 110, CacheRead: 6884},
+		"claude-opus-5-5":  {Input: 1100, Output: 90, CacheRead: 18500},
+		"gemini-3.8-flash": {Input: 400, Output: 35, CacheRead: 320},
+	}
+	if !reflect.DeepEqual(f.Usage.Models, wantModels) {
+		t.Errorf("usage models:\n got %+v\nwant %+v", f.Usage.Models, wantModels)
+	}
+	if f.Usage.Model != "claude-opus-5-5" || f.Usage.Context != 10100 {
+		t.Errorf("usage = %+v", f.Usage)
+	}
+	if _, ok := f.Usage.Cost(); ok {
+		t.Error("Usage.Cost() = ok with unpriced gemini models, want false")
+	}
+
+	// Rewritten step dedupes in live Watch and CHECKPOINT clears context.
+	b := newBuilder(model.ProviderAntigravity)
+	var ag antigravity
+	ag.line(b, []byte(`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-05T10:00:01Z","model":"claude-opus-5-5-high","input_tokens":100,"cache_read_tokens":900,"output_tokens":10}`))
+	ag.line(b, []byte(`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-05T10:00:02Z","model":"claude-opus-5-5-high","input_tokens":100,"cache_read_tokens":900,"output_tokens":40}`))
+	if got := b.usage.Models["claude-opus-5-5"]; got != (Tokens{Input: 100, Output: 40, CacheRead: 900}) || b.usage.Context != 1000 {
+		t.Errorf("after rewritten step: %+v", b.usage)
+	}
+	ag.line(b, []byte(`{"step_index":2,"type":"CHECKPOINT","status":"DONE","created_at":"2026-10-05T10:00:03Z","input_tokens":100,"cache_read_tokens":900,"output_tokens":50}`))
+	if b.usage.Context != 0 {
+		t.Errorf("context after CHECKPOINT = %d, want 0", b.usage.Context)
+	}
+}
+
 func TestArg(t *testing.T) {
 	for _, c := range []struct{ tool, input, want string }{
 		{"Bash", `{"command":"  make\nsecond"}`, "make"},

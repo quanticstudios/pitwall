@@ -30,11 +30,13 @@ type Report struct {
 
 // ProviderUse is one agent's part of a Report.
 type ProviderUse struct {
-	Provider model.Provider
-	Sessions int
-	Cost     float64
-	Tokens   Tokens
-	Daily    []float64 // cost by day of Report.Days
+	Provider    model.Provider
+	Sessions    int
+	Cost        float64
+	Tokens      Tokens
+	Unpriced    int64
+	Daily       []float64 // cost by day of Report.Days
+	DailyTokens []int64   // total tokens by day of Report.Days
 }
 
 // ModelUse is one model's part of a Report.
@@ -57,8 +59,9 @@ type SessionUse struct {
 
 // DayUse is one day's part of a Report.
 type DayUse struct {
-	Cost   float64
-	Tokens Tokens
+	Cost     float64
+	Tokens   Tokens
+	Unpriced int64
 }
 
 // Since is the local midnight that starts a window of days ending today.
@@ -93,20 +96,23 @@ func NewReport(recs []Record, now time.Time, days int) Report {
 		}
 		price, priced := PriceOf(rec.Model)
 		cost := 0.0
+		unpriced := int64(0)
 		if priced {
 			cost = price.cost(rec.Tokens)
 			r.Savings += float64(rec.CacheRead) * (price.Input - price.CacheRead) / 1e6
 		} else {
-			r.Unpriced += rec.Total()
+			unpriced = rec.Total()
+			r.Unpriced += unpriced
 		}
 		r.Cost += cost
 		r.Tokens = r.Tokens.plus(rec.Tokens)
 		r.Daily[i].Cost += cost
 		r.Daily[i].Tokens = r.Daily[i].Tokens.plus(rec.Tokens)
+		r.Daily[i].Unpriced += unpriced
 
 		pu := provs[rec.Provider]
 		if pu == nil {
-			pu = &ProviderUse{Provider: rec.Provider, Daily: make([]float64, days)}
+			pu = &ProviderUse{Provider: rec.Provider, Daily: make([]float64, days), DailyTokens: make([]int64, days)}
 			provs[rec.Provider] = pu
 		}
 		su := sessions[session{rec.Provider, rec.Session}]
@@ -123,7 +129,9 @@ func NewReport(recs []Record, now time.Time, days int) Report {
 		}
 		pu.Cost += cost
 		pu.Tokens = pu.Tokens.plus(rec.Tokens)
+		pu.Unpriced += unpriced
 		pu.Daily[i] += cost
+		pu.DailyTokens[i] += rec.Total()
 
 		mu := models[rec.Model]
 		if mu == nil {

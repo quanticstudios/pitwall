@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,9 +36,9 @@ type Source struct {
 	Dir      string
 }
 
-// Sources are where Claude Code, Codex, pi and Gemini CLI keep their
-// sessions under home. pi's moves with $PI_CODING_AGENT_DIR, Gemini's with
-// $GEMINI_CLI_HOME.
+// Sources are where Claude Code, Codex, pi, Gemini CLI and Antigravity keep
+// their sessions under home. pi's moves with $PI_CODING_AGENT_DIR, Gemini's
+// with $GEMINI_CLI_HOME.
 func Sources(home string) []Source {
 	gemini := home
 	if h := os.Getenv("GEMINI_CLI_HOME"); h != "" {
@@ -55,6 +56,7 @@ func Sources(home string) []Source {
 		{model.ProviderCodex, filepath.Join(home, ".codex", "sessions")},
 		{model.ProviderPi, filepath.Join(pi, "sessions")},
 		{model.ProviderGemini, filepath.Join(gemini, ".gemini", "tmp")},
+		{model.ProviderAntigravity, filepath.Join(home, ".gemini", "antigravity-cli")},
 	}
 }
 
@@ -79,6 +81,7 @@ type scanned struct {
 	recs     []Record
 	codex    codexScan
 	limits   map[string]Limit // a Codex rollout's latest of each limit, by limit id
+	agySteps map[int]int      // an agy transcript's step_index -> index in recs
 }
 
 // codexScan carries what a Codex rollout's earlier lines set, and the
@@ -105,7 +108,24 @@ func (s *Scanner) Scan(srcs []Source, since time.Time) []Record {
 	walked := map[string]bool{}
 	for _, src := range srcs {
 		_ = filepath.WalkDir(src.Dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if src.Provider == model.ProviderAntigravity {
+					parent := filepath.Base(filepath.Dir(path))
+					// Inside .system_generated only logs/ holds transcript_full.jsonl;
+					// chunks/ under logs/ duplicates the same steps.
+					if parent == ".system_generated" && d.Name() != "logs" || parent == "logs" {
+						return filepath.SkipDir
+					}
+				}
+				return nil
+			}
+			if !strings.HasSuffix(path, ".jsonl") {
+				return nil
+			}
+			if src.Provider == model.ProviderAntigravity && !agyTranscriptPath(path) {
 				return nil
 			}
 			fi, err := os.Stat(path) // follows a link, as openRegular does
@@ -178,7 +198,11 @@ func (s *Scanner) file(path string, p model.Provider, fi os.FileInfo, prev *scan
 	}
 	f := &scanned{provider: p, info: fi}
 	if prev != nil && prev.provider == p && os.SameFile(prev.info, fi) && fi.Size() > prev.info.Size() {
-		f.off, f.codex, f.recs, f.limits = prev.off, prev.codex, prev.recs, maps.Clone(prev.limits)
+		recs := prev.recs
+		if p == model.ProviderAntigravity {
+			recs = slices.Clone(prev.recs)
+		}
+		f.off, f.codex, f.recs, f.limits, f.agySteps = prev.off, prev.codex, recs, maps.Clone(prev.limits), maps.Clone(prev.agySteps)
 	}
 	fd, err := os.Open(path)
 	if err != nil {
@@ -189,6 +213,9 @@ func (s *Scanner) file(path string, p model.Provider, fi os.FileInfo, prev *scan
 		return orEmpty(prev, f)
 	}
 	session := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	if p == model.ProviderAntigravity {
+		session = agySessionID(path)
+	}
 	err = lines(io.LimitReader(fd, fi.Size()-f.off), buf, func(line []byte, end int64) {
 		f.line(line, session)
 		f.off += end
@@ -255,13 +282,16 @@ func lines(r io.Reader, buf *[]byte, fn func(line []byte, n int64), read *atomic
 }
 
 var (
-	hasUsage      = []byte(`"usage"`)
-	hasTokenCount = []byte(`"token_count"`)
-	hasContext    = []byte(`"turn_context"`)
-	hasMeta       = []byte(`"session_meta"`)
-	hasTokens     = []byte(`"tokens"`)
-	hasSessionID  = []byte(`"sessionId"`)
-	keySeed       = maphash.MakeSeed()
+	hasUsage           = []byte(`"usage"`)
+	hasTokenCount      = []byte(`"token_count"`)
+	hasContext         = []byte(`"turn_context"`)
+	hasMeta            = []byte(`"session_meta"`)
+	hasTokens          = []byte(`"tokens"`)
+	hasSessionID       = []byte(`"sessionId"`)
+	hasInputTokens     = []byte(`"input_tokens"`)
+	hasOutputTokens    = []byte(`"output_tokens"`)
+	hasCacheReadTokens = []byte(`"cache_read_tokens"`)
+	keySeed            = maphash.MakeSeed()
 )
 
 // line adds the call a line logs, if it logs one. A substring test skips
@@ -279,6 +309,10 @@ func (f *scanned) line(line []byte, session string) {
 	case model.ProviderGemini:
 		if bytes.Contains(line, hasTokens) || bytes.Contains(line, hasSessionID) {
 			f.gemini(line, session)
+		}
+	case model.ProviderAntigravity:
+		if bytes.Contains(line, hasInputTokens) || bytes.Contains(line, hasOutputTokens) || bytes.Contains(line, hasCacheReadTokens) {
+			f.antigravity(line, session)
 		}
 	default:
 		if bytes.Contains(line, hasUsage) {
@@ -316,6 +350,33 @@ func (f *scanned) gemini(line []byte, file string) {
 	if n := len(f.recs); n > 0 && f.recs[n-1].key == r.key {
 		f.recs[n-1].Tokens = r.Tokens
 		return
+	}
+	f.add(r)
+}
+
+// antigravity adds one PLANNER_RESPONSE step's call. A step rewritten with the
+// same step_index replaces its earlier record in place rather than double-counting.
+func (f *scanned) antigravity(line []byte, session string) {
+	var s agyStep
+	if json.Unmarshal(line, &s) != nil {
+		return
+	}
+	mdl, toks, ok := s.usage()
+	ts := parseTime(s.CreatedAt)
+	if !ok || ts.IsZero() {
+		return
+	}
+	r := Record{Time: ts, Provider: model.ProviderAntigravity, Model: mdl, Session: session, Tokens: toks}
+	if s.Index != nil {
+		r.key = maphash.String(keySeed, session+":"+strconv.Itoa(*s.Index)) | 1
+		if f.agySteps == nil {
+			f.agySteps = map[int]int{}
+		}
+		if idx, exists := f.agySteps[*s.Index]; exists {
+			f.recs[idx] = r
+			return
+		}
+		f.agySteps[*s.Index] = len(f.recs)
 	}
 	f.add(r)
 }

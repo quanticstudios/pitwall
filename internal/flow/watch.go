@@ -83,6 +83,8 @@ func (s *session) reset() {
 		s.p = &codex{path: s.path}
 	case model.ProviderGemini:
 		s.p = &gemini{}
+	case model.ProviderAntigravity:
+		s.p = &antigravity{path: s.path}
 	default:
 		s.p = pi{}
 	}
