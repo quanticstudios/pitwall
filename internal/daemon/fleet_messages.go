@@ -24,6 +24,8 @@ const fleetRecentLimit = 256
 type fleetJournal struct {
 	path   string
 	recent map[string][]model.FleetMessage
+	now    func() time.Time
+	seq    uint64
 	disk   sync.Mutex
 	writer *logs.Writer
 }
@@ -44,6 +46,7 @@ func (j *fleetJournal) open(path string) {
 		return
 	}
 	j.path = path
+	j.now = time.Now
 	j.recent = make(map[string][]model.FleetMessage)
 	if rows, err := j.read(model.FleetMessage{}, ""); err == nil {
 		for _, m := range rows {
@@ -88,6 +91,7 @@ func (d *Daemon) closeFleetJournal() {
 
 // keep changes a message in place, even when it completes after newer sends.
 func (j *fleetJournal) keep(m model.FleetMessage) bool {
+	j.seq = max(j.seq, m.Seq)
 	a, b := m.From.Orchestrator, m.To.Orchestrator
 	changed := j.keepFor(b, m)
 	if a != "" && a != b {
@@ -120,6 +124,9 @@ func (j *fleetJournal) keepFor(owner string, m model.FleetMessage) bool {
 
 func compareFleetMessages(a, b model.FleetMessage) int {
 	if n := a.At.Compare(b.At); n != 0 {
+		return n
+	}
+	if n := cmp.Compare(a.Seq, b.Seq); n != 0 {
 		return n
 	}
 	return cmp.Compare(a.ID, b.ID)
@@ -171,10 +178,12 @@ func (d *Daemon) fleetActor(id string) model.FleetActor {
 
 // newFleetMessage captures the routing before it can change. Callers hold d.mu.
 func (d *Daemon) newFleetMessage(from model.FleetActor, to string, kind model.FleetMessageKind, text string) model.FleetMessage {
-	if d.fleetJournal.path == "" {
+	j := &d.fleetJournal
+	if j.path == "" || d.closing {
 		return model.FleetMessage{}
 	}
-	return model.FleetMessage{ID: newUUID(), At: time.Now().UTC(), From: from, To: d.fleetActor(to), Kind: kind, Excerpt: fleetExcerpt(text)}
+	j.seq++
+	return model.FleetMessage{ID: newUUID(), At: j.now().UTC(), Seq: j.seq, From: from, To: d.fleetActor(to), Kind: kind, Excerpt: fleetExcerpt(text)}
 }
 
 func (d *Daemon) fleetAnswer(to, text string, err error) error {
@@ -205,7 +214,8 @@ func (j *fleetJournal) read(after model.FleetMessage, workspace string) ([]model
 }
 
 func fleetMessageIn(m model.FleetMessage, after model.FleetMessage, workspace string) bool {
-	return m.ID != "" && compareFleetMessages(m, after) > 0 && (workspace == "" ||
+	return m.ID != "" && !m.At.Before(after.At) && (workspace == "" ||
+		m.ID == after.ID && m.At.Equal(after.At) ||
 		m.From.Workspace == workspace || m.To.Workspace == workspace ||
 		m.From.Orchestrator == workspace || m.To.Orchestrator == workspace)
 }
@@ -217,8 +227,8 @@ func (d *Daemon) FleetMessages(since time.Time, workspace string, limit int) ([]
 	return d.FleetMessagesAfter(since, "", workspace, limit)
 }
 
-// FleetMessagesAfter returns messages ordered by (At, ID), starting strictly
-// after the cursor. Pass the last message's At and ID to get the next page.
+// FleetMessagesAfter orders messages by time and send sequence. Pass the last
+// retained message's At and ID to get the next page.
 func (d *Daemon) FleetMessagesAfter(at time.Time, id, workspace string, limit int) ([]model.FleetMessage, error) {
 	return d.fleetMessages(model.FleetMessage{At: at, ID: id}, workspace, limit, false)
 }
@@ -246,9 +256,14 @@ func (d *Daemon) fleetMessages(after model.FleetMessage, workspace string, limit
 			byID[m.ID] = m
 		}
 	}
+	if cursor, ok := byID[after.ID]; ok && cursor.At.Equal(after.At) {
+		after.Seq = cursor.Seq
+	}
 	out := make([]model.FleetMessage, 0, len(byID))
 	for _, m := range byID {
-		out = append(out, m)
+		if compareFleetMessages(m, after) > 0 {
+			out = append(out, m)
+		}
 	}
 	slices.SortFunc(out, compareFleetMessages)
 	if newest {

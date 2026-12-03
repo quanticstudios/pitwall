@@ -35,10 +35,6 @@ func expectFleetMessage(t *testing.T, m model.FleetMessage, kind model.FleetMess
 	}
 }
 
-func compareFleetRecipientPanes(a, b model.FleetMessage) int {
-	return strings.Compare(a.To.Pane, b.To.Pane)
-}
-
 func TestFleetMessageSendTransitions(t *testing.T) {
 	s := fleetSettings()
 	d, _ := fleetDaemon(t, time.Now(), &s)
@@ -88,7 +84,6 @@ func TestFleetMessagePrompt(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("prompt history = %+v", got)
 	}
-	slices.SortFunc(got, compareFleetRecipientPanes)
 	expectFleetMessage(t, got[0], model.FleetPrompt, model.FleetDelivered, model.FleetOrchestrator, "a")
 	expectFleetMessage(t, got[1], model.FleetPrompt, model.FleetDelivered, model.FleetUnknown, "b")
 	if got[0].From.Pane != "b" || got[0].Excerpt != "review" || gotAfter(t, f.pane(0), 0, len("review\r")) != "review\r" {
@@ -107,13 +102,10 @@ func TestFleetMessageBroadcastRecipients(t *testing.T) {
 	must(t, d.handle(t.Context(), proto.ClosePane{Pane: "b"}))
 	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"done"}`)
 	waitUntil(t, "broadcast delivery", func() bool {
-		return slices.ContainsFunc(d.RecentFleetMessages("w"), func(m model.FleetMessage) bool {
-			return m.To.Pane == "a" && m.State == model.FleetDelivered
-		})
+		return d.RecentFleetMessages("w")[0].State == model.FleetDelivered
 	})
 	got, err := d.FleetMessages(time.Time{}, "w", 0)
 	must(t, err)
-	slices.SortFunc(got, compareFleetRecipientPanes)
 	if len(got) != 2 || got[0].Broadcast == "" || got[0].Broadcast != got[1].Broadcast || got[0].ID == got[1].ID {
 		t.Fatalf("broadcast = %+v", got)
 	}
@@ -252,6 +244,60 @@ func TestFleetMessageWindowAndRetention(t *testing.T) {
 	}
 	if recent := d.RecentFleetMessages("owner"); len(recent) != fleetRecentLimit || recent[len(recent)-1].ID != last.ID {
 		t.Fatalf("live history has %d rows, want %d", len(recent), fleetRecentLimit)
+	}
+}
+
+func TestFleetMessageSameTimestamp(t *testing.T) {
+	at := time.Unix(10, 0).UTC()
+	path := filepath.Join(t.TempDir(), "fleet-messages.jsonl")
+	open := func() *Daemon {
+		d, _ := talkDaemonWith(t, func(o *Options) { o.FleetMessages = path })
+		d.fleetJournal.now = func() time.Time { return at }
+		t.Cleanup(d.closeFleetJournal)
+		return d
+	}
+	send := func(d *Daemon, id string) model.FleetMessage {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		m := d.newFleetMessage(model.FleetActor{Kind: model.FleetYou}, "a", model.FleetSend, id)
+		m.ID = id
+		d.fleetJournal.add(m, model.FleetQueued)
+		return m
+	}
+	d := open()
+	first, second := send(d, "z"), send(d, "a")
+	if got := d.RecentFleetMessages("w"); len(got) != 2 || got[0].ID != first.ID || got[1].ID != second.ID {
+		t.Fatalf("recent history = %+v, want z then a", got)
+	}
+	page, err := d.FleetMessages(at, "w", 1)
+	must(t, err)
+	if len(page) != 1 || page[0].ID != first.ID {
+		t.Fatalf("first page = %+v, want z", page)
+	}
+	cursor := page[0]
+	d.mu.Lock()
+	d.fleetJournal.add(first, model.FleetDelivered)
+	d.mu.Unlock()
+	d.closeFleetJournal()
+
+	d = open()
+	third := send(d, "m")
+	if first.Seq == 0 || second.Seq != first.Seq+1 || third.Seq != second.Seq+1 {
+		t.Fatalf("sequences = %d, %d, %d", first.Seq, second.Seq, third.Seq)
+	}
+	for _, want := range []model.FleetMessage{second, third} {
+		page, err = d.FleetMessagesAfter(cursor.At, cursor.ID, "w", 1)
+		must(t, err)
+		want.State = model.FleetQueued
+		if len(page) != 1 || page[0] != want {
+			t.Fatalf("page after %s = %+v, want %+v", cursor.ID, page, want)
+		}
+		cursor = page[0]
+	}
+	page, err = d.FleetMessagesAfter(cursor.At, cursor.ID, "w", 1)
+	must(t, err)
+	if len(page) != 0 {
+		t.Fatalf("extra page = %+v", page)
 	}
 }
 

@@ -92,7 +92,7 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 		err = fault("old:freeze")
 	}
 	if err == nil {
-		err = f.send(uc, conn, d.fleetJournal.close)
+		err = f.send(uc, conn, d.fleetJournal.seq, d.fleetJournal.close)
 	}
 	if err != nil {
 		d.fleetJournal.openWriter()
@@ -227,8 +227,8 @@ func (f *frozen) thaw() {
 }
 
 // send runs the handoff from the old side's send step to Started.
-func (f *frozen) send(uc *net.UnixConn, conn *proto.Conn, flush func()) error {
-	b := handoffBundle{Version: handoffVersion, State: f.state, Panes: len(f.out), FDs: len(f.files)}
+func (f *frozen) send(uc *net.UnixConn, conn *proto.Conn, fleetSeq uint64, flush func()) error {
+	b := handoffBundle{Version: handoffVersion, State: f.state, Panes: len(f.out), FDs: len(f.files), FleetSeq: fleetSeq}
 	if err := conn.Send(b); err != nil {
 		return err
 	}
@@ -469,6 +469,7 @@ func takeover(uc *net.UnixConn, conn *proto.Conn, o Options) (*Daemon, *net.Unix
 	}
 	// Committed: nothing below fails.
 	d.fleetJournal.open(o.FleetMessages)
+	d.fleetJournal.seq = max(d.fleetJournal.seq, b.FleetSeq)
 	d.mu.Lock()
 	for i := range d.st.Panes {
 		d.st.Panes[i].History = nil

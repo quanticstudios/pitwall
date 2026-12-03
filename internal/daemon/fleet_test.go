@@ -94,12 +94,11 @@ func TestFleetTimebox(t *testing.T) {
 	check(d, t0.Add(61*time.Minute), s.Fleet.Nudge, parent)
 	check(d, t0.Add(90*time.Minute), s.Fleet.Nudge, parent)
 	got := d.RecentFleetMessages("p")
-	slices.SortFunc(got, compareFleetRecipientPanes)
-	if len(got) != 2 || got[0].Excerpt != parent || got[1].Excerpt != s.Fleet.Nudge {
+	if len(got) != 2 || got[0].Excerpt != s.Fleet.Nudge || got[1].Excerpt != parent {
 		t.Fatalf("timebox history = %+v", got)
 	}
-	expectFleetMessage(t, got[0], model.FleetNudge, model.FleetQueued, model.FleetPitwall, "pa")
-	expectFleetMessage(t, got[1], model.FleetNudge, model.FleetQueued, model.FleetPitwall, "wa")
+	expectFleetMessage(t, got[0], model.FleetNudge, model.FleetQueued, model.FleetPitwall, "wa")
+	expectFleetMessage(t, got[1], model.FleetNudge, model.FleetQueued, model.FleetPitwall, "pa")
 	if l := snapshot(d).Workspaces[1].Lane; !l.Nudged || !l.Told || !l.NudgedAt.Equal(t0.Add(31*time.Minute)) || !l.ToldAt.Equal(t0.Add(61*time.Minute)) {
 		t.Fatalf("lane %+v: want Nudged and Told kept for a restart", l)
 	}

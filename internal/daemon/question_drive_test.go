@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -755,7 +754,6 @@ func TestPaneAnswerClaudeLiveSteps(t *testing.T) {
 		t.Fatalf("final claude: page %d ans %q", tui.page, tui.ans)
 	}
 	got := d.RecentFleetMessages("w")
-	slices.SortFunc(got, func(a, b model.FleetMessage) int { return strings.Compare(a.Excerpt, b.Excerpt) })
 	want := []string{"Blue", "Cheese\nOnion", "Medium", "Submit"}
 	if len(got) != len(want) {
 		t.Fatalf("desktop answer history = %+v", got)

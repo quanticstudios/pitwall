@@ -42,10 +42,11 @@ type FleetActor struct {
 }
 
 // FleetMessage is one delivery. Broadcast deliveries share Broadcast but
-// each has its own ID and state. At stays fixed as the state changes.
+// each has its own ID and state. At and Seq stay fixed as the state changes.
 type FleetMessage struct {
 	ID        string            `json:"id"`
 	At        time.Time         `json:"at"`
+	Seq       uint64            `json:"seq,omitempty"`
 	From      FleetActor        `json:"from"`
 	To        FleetActor        `json:"to"`
 	Kind      FleetMessageKind  `json:"kind"`
