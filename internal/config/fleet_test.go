@@ -77,7 +77,7 @@ func TestFleetRoutingExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, fleet, found := strings.Cut(string(doc), "### Fleet mode\n")
+	_, fleet, found := strings.Cut(strings.ReplaceAll(string(doc), "\r\n", "\n"), "### Fleet mode\n")
 	_, block, opened := strings.Cut(fleet, "```toml\n")
 	toml, _, closed := strings.Cut(block, "\n```")
 	if !found || !opened || !closed {
