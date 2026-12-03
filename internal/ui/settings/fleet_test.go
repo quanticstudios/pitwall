@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"gioui.org/gpu/headless"
+	"gioui.org/io/input"
+	"gioui.org/io/key"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -195,6 +197,69 @@ func TestFleetLaneMissingPreset(t *testing.T) {
 		if p.clicks[fmt.Sprint("fleet.small:rm:", i)] == nil {
 			t.Errorf("no remove button for entry %d", i)
 		}
+	}
+}
+
+// uiDriver lays out a widget through a router, as the window does, and
+// clicks the page's buttons from the keyboard.
+type uiDriver struct {
+	t    *testing.T
+	p    *Page
+	r    input.Router
+	ops  op.Ops
+	size image.Point
+	w    func() gl.Widget // the widget, rebuilt each frame from the page
+}
+
+func (d *uiDriver) frame(before ...func(gl.Context)) {
+	d.ops.Reset()
+	gtx := gl.Context{Ops: &d.ops, Source: d.r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: gl.Exact(d.size), Now: time.Now()}
+	for _, f := range before {
+		f(gtx)
+	}
+	d.w()(gtx)
+	d.r.Frame(&d.ops)
+}
+
+// click focuses the button id and presses Return on it.
+func (d *uiDriver) click(id string) {
+	d.t.Helper()
+	d.frame()
+	c := d.p.clicks[id]
+	if c == nil {
+		d.t.Fatalf("no button %q", id)
+	}
+	d.frame(func(gtx gl.Context) { gtx.Execute(key.FocusCmd{Tag: c}) })
+	d.frame()
+	d.r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+	d.frame()
+	d.r.Queue(key.Event{Name: key.NameReturn, State: key.Release})
+	d.frame()
+}
+
+// A preset named as the Add preset prompt is added like any other.
+func TestFleetAddPresetNamedAsPrompt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := strings.Replace(fleetPresets, `name = "Deep"`, `name = "Add preset"`, 1)
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{th: theme.Dark()}
+	p.s.Path = path
+	loadFleetPage(t, p, path)
+	d := &uiDriver{t: t, p: p, size: image.Pt(700, 500), w: func() gl.Widget { return p.laneEditor("fleet.small", smallLane(t, p)) }}
+	d.click("dd:pick:fleet.small.add")
+	if p.dd != "pick:fleet.small.add" {
+		t.Fatalf("the menu did not open: dd %q", p.dd)
+	}
+	d.click("pick:fleet.small.add:Add preset")
+	if p.err != "" {
+		t.Fatal(p.err)
+	}
+	loadFleetPage(t, p, path)
+	if got := smallLane(t, p); !slices.Equal(got, []string{"Quick", "Standard", "Add preset"}) {
+		t.Fatalf("lane %v, dd %q", got, p.dd)
 	}
 }
 

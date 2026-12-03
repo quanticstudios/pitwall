@@ -242,7 +242,7 @@ func (p *Page) laneEditor(table string, list []string) gl.Widget {
 		}
 		if len(add) > 0 {
 			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-				return gl.Inset{Top: 4}.Layout(gtx, p.dropdownOf("pick:"+table+".add", add, add, "Add preset", func(o string) {
+				return gl.Inset{Top: 4}.Layout(gtx, p.promptDropdown("pick:"+table+".add", add, add, "Add preset", func(o string) {
 					p.saveLane(table, append(slices.Clone(list), o))
 				}))
 			}))

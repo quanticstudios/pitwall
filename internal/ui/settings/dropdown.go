@@ -22,9 +22,19 @@ func (p *Page) dropdown(table, k string, opts, labels []string, cur string) gl.W
 }
 
 // dropdownOf is a dropdown keyed ddKey that runs pick with the option
-// chosen when it is not cur. A cur that is no option shows as it is, as a
-// prompt such as "Add preset".
+// chosen when it is not cur. A cur that is no option shows as it is.
 func (p *Page) dropdownOf(ddKey string, opts, labels []string, cur string, pick func(string)) gl.Widget {
+	return p.dropdownWith(ddKey, opts, labels, cur, "", pick)
+}
+
+// promptDropdown is a dropdown that shows prompt, such as "Add preset",
+// and runs pick with whichever option is chosen, one labeled as the
+// prompt included.
+func (p *Page) promptDropdown(ddKey string, opts, labels []string, prompt string, pick func(string)) gl.Widget {
+	return p.dropdownWith(ddKey, opts, labels, "", prompt, pick)
+}
+
+func (p *Page) dropdownWith(ddKey string, opts, labels []string, cur, prompt string, pick func(string)) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		th := p.th
 		c := p.btn("dd:" + ddKey)
@@ -38,10 +48,13 @@ func (p *Page) dropdownOf(ddKey string, opts, labels []string, cur string, pick 
 			}
 		}
 		label, sel := cur, -1
+		if prompt != "" {
+			label = prompt
+		}
 		items := make([]kit.DropdownItem, len(opts))
 		for i, o := range opts {
 			items[i] = kit.DropdownItem{Btn: p.btn(ddKey + ":" + o), Label: labels[i]}
-			if o == cur {
+			if prompt == "" && o == cur {
 				label, sel = labels[i], i
 			}
 		}
@@ -75,7 +88,7 @@ func (p *Page) dropdownOf(ddKey string, opts, labels []string, cur string, pick 
 			if done {
 				p.dd = ""
 			}
-			if i >= 0 && opts[i] != cur {
+			if i >= 0 && (prompt != "" || opts[i] != cur) {
 				pick(opts[i])
 			}
 		}
