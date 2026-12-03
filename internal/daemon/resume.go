@@ -133,12 +133,10 @@ func (d *Daemon) checkLimits() {
 		}
 	}
 	type look struct {
-		id     string
+		sp     model.Pane
 		p      Pane
-		prov   model.Provider
 		turn   time.Time
-		seq    uint64
-		hasSeq bool
+		worker bool
 	}
 	var looks []look
 	d.mu.Lock()
@@ -149,7 +147,10 @@ func (d *Daemon) checkLimits() {
 	}
 	for _, sp := range d.st.Panes {
 		p := d.panes[sp.ID]
-		if p == nil || sp.Exited || sp.Provider == "" || (!routing && sp.Provider != model.ProviderClaude && sp.Provider != model.ProviderCodex) || d.pendingResume(sp.ID) != nil {
+		w := d.workspace(sp.WorkspaceID)
+		worker := routing && w != nil && w.Lane.Name != ""
+		resume := resumeOn && (sp.Provider == model.ProviderClaude || sp.Provider == model.ProviderCodex)
+		if p == nil || sp.Exited || sp.Provider == "" || (!worker && !resume) || d.pendingResume(sp.ID) != nil {
 			continue
 		}
 		var turn time.Time
@@ -165,20 +166,21 @@ func (d *Daemon) checkLimits() {
 				continue
 			}
 		}
-		looks = append(looks, look{sp.ID, p, sp.Provider, turn, seq, hasSeq})
+		looks = append(looks, look{sp, p, turn, worker})
 	}
 	d.mu.Unlock()
 	for _, l := range looks {
+		id, prov := l.sp.ID, l.sp.Provider
 		seq, hasSeq := paneWriteSeq(l.p)
 		g := l.p.Snapshot()
-		if agent.ReadScreenOf(l.prov, g) != agent.ScreenNone {
+		if agent.ReadScreenOf(prov, g) != agent.ScreenNone {
 			if hasSeq {
 				d.mu.Lock()
-				if d.panes[l.id] == l.p {
+				if d.panes[id] == l.p {
 					if d.lim.checked == nil {
 						d.lim.checked = map[string]limitChecked{}
 					}
-					d.lim.checked[l.id] = limitChecked{p: l.p, seq: seq, turn: l.turn}
+					d.lim.checked[id] = limitChecked{p: l.p, seq: seq, turn: l.turn}
 				}
 				d.mu.Unlock()
 			}
@@ -188,28 +190,28 @@ func (d *Daemon) checkLimits() {
 		screen := agent.ScreenText(g, 12)
 		msg, resets, usage := agent.UsageLimit(screen, now)
 		ok := usage
-		if routing && !ok {
+		if l.worker && !ok {
 			msg, resets, ok = fleetLimit(screen, now)
 		}
 		d.mu.Lock()
-		fresh := d.panes[l.id] == l.p && ok && d.lim.seen[l.id] != msg && !d.actedOnLimit(l.id, l.turn, msg)
+		fresh := d.panes[id] == l.p && ok && d.lim.seen[id] != msg && !d.actedOnLimit(id, l.turn, msg)
 		switch {
-		case d.panes[l.id] != l.p:
+		case d.panes[id] != l.p:
 		case !ok:
-			delete(d.lim.seen, l.id)
+			delete(d.lim.seen, id)
 		case fresh:
-			d.lim.seenMsg(l.id, msg)
-			d.fleetCooldown(l.prov, now, resets)
+			d.lim.seenMsg(id, msg)
+			d.fleetCooldown(l.sp, prov, now, resets)
 		}
-		if hasSeq && d.panes[l.id] == l.p {
+		if hasSeq && d.panes[id] == l.p {
 			if d.lim.checked == nil {
 				d.lim.checked = map[string]limitChecked{}
 			}
-			d.lim.checked[l.id] = limitChecked{p: l.p, seq: seq, turn: l.turn}
+			d.lim.checked[id] = limitChecked{p: l.p, seq: seq, turn: l.turn}
 		}
 		d.mu.Unlock()
-		if fresh && usage && resumeOn && (l.prov == model.ProviderClaude || l.prov == model.ProviderCodex) {
-			d.limitStopped(l.id, l.turn, msg, resets)
+		if fresh && usage && resumeOn && (prov == model.ProviderClaude || prov == model.ProviderCodex) {
+			d.limitStopped(id, l.turn, msg, resets)
 		}
 	}
 }

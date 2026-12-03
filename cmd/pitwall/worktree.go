@@ -113,14 +113,16 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		return errors.New(worktreeUsage)
 	}
 	var laneBrief string
+	var fleetConfig config.Settings
+	var fleetLane config.LaneSettings
 	if lane != "" {
-		s, _ := config.Load()
-		l, err := control.LaneRequest(s, lane, preset, cmd)
+		fleetConfig, _ = config.Load()
+		fleetLane, err = control.LaneRequest(fleetConfig, lane, preset, cmd)
 		if err != nil {
 			return err
 		}
 		laneBrief = strings.Join(cmd, " ")
-		host = cmp.Or(host, l.Host)
+		host = cmp.Or(host, fleetLane.Host)
 	}
 	if host == "local" { // this machine, over a lane's host
 		host = ""
@@ -181,11 +183,10 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		}
 		// Keep a prepared command for old daemons and hosts without local fleet settings.
 		if lane != "" && (host != "" || level < proto.FleetRoutingLevel) {
-			s, _ := config.Load()
-			if preset, cmd, _, err = control.Lane(s, lane, preset, cmd); err != nil {
+			if preset, cmd, _, err = control.Lane(fleetConfig, lane, preset, cmd); err != nil {
 				return err
 			}
-			guarded = guarded || control.WorkerGuard(s, envCaller(""), cmd, preset)
+			guarded = guarded || control.WorkerGuard(fleetConfig, envCaller(""), cmd, preset)
 			if cmd, vars, err = launch(preset, guarded, cmd, host == ""); err != nil {
 				return err
 			}
@@ -207,6 +208,26 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 			req.Driver = preset
 			if level >= proto.FleetRoutingLevel {
 				req.LaneBrief, req.Guard = laneBrief, guarded
+			}
+			if level >= proto.FleetLaunchPathsLevel {
+				if contract := fleetConfig.Fleet.Contract; contract != "" {
+					if req.LaneContract, err = filepath.Abs(contract); err != nil {
+						return err
+					}
+				}
+				for _, name := range slices.Concat([]string{fleetLane.Preset}, fleetLane.Fallbacks) {
+					p, ok := fleetConfig.FindPreset(name)
+					if !ok || req.LanePrograms[p.Agent] != "" {
+						continue
+					}
+					program := []string{p.Agent}
+					if absCmd(program) == nil {
+						if req.LanePrograms == nil {
+							req.LanePrograms = make(map[string]string)
+						}
+						req.LanePrograms[p.Agent] = program[0]
+					}
+				}
 			}
 		}
 		return newWorktree(conn, out, state, level, root, req)

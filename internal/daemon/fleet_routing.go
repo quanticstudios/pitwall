@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +21,7 @@ import (
 
 type fleetRouting struct {
 	limits    []flow.Limit
-	cooldowns map[model.Provider]time.Time
+	cooldowns map[string]map[model.Provider]time.Time
 }
 
 // fleetLimitsLoop reads limits off the launch path. Limit.Seen is the time
@@ -49,27 +51,40 @@ func (d *Daemon) refreshFleetLimits() {
 	d.mu.Unlock()
 }
 
-// routeWorkspace selects and builds the command immediately before launch.
-// Callers hold d.mu, so concurrent starts see panes already started.
-func (d *Daemon) routeWorkspace(s config.Settings, m *proto.NewWorkspace, now time.Time) (string, *model.FleetRoute, error) {
+// workspaceBrief reads the contract outside the daemon lock. An empty
+// result means that the client supplied a command or requested a shell.
+func workspaceBrief(s config.Settings, m proto.NewWorkspace) (string, error) {
 	if m.LaneBrief == "" && m.DriverOverride == "" && m.DriverReason == "" && !m.Guard {
-		return "", nil, nil // a client already provided the command
+		return "", nil
 	}
-	brief := strings.TrimSpace(m.LaneBrief)
-	lane, valid := s.Fleet.Lane(m.Lane)
+	_, valid := s.Fleet.Lane(m.Lane)
 	// Remote static workers can bring a preset from the source machine.
 	if m.Driver != "" && len(m.Cmd) > 0 && m.DriverOverride == "" && m.DriverReason == "" &&
 		(!s.Fleet.On || !valid || s.Fleet.Routing != config.RoutingAuto) {
+		return "", nil
+	}
+	if !valid || strings.TrimSpace(m.LaneBrief) == "" {
+		return "", fmt.Errorf("fleet routing needs an enabled lane and a brief")
+	}
+	if m.LaneContract != "" {
+		if !filepath.IsAbs(m.LaneContract) {
+			return "", fmt.Errorf("the caller's fleet contract path must be absolute")
+		}
+		s.Fleet.Contract = m.LaneContract
+	}
+	return s.Fleet.Brief(m.LaneBrief)
+}
+
+// routeWorkspace selects and builds the command immediately before launch.
+// Callers hold d.mu, so concurrent starts see panes already started.
+func (d *Daemon) routeWorkspace(s config.Settings, m *proto.NewWorkspace, brief string, now time.Time) (string, *model.FleetRoute, error) {
+	if brief == "" {
 		return "", nil, nil
 	}
-	if !s.Fleet.On || !valid || brief == "" {
-		return "", nil, fmt.Errorf("fleet routing needs an enabled lane and a brief")
-	}
-	state := fleet.RouteState{Now: now, Limits: d.routing.limits, Cooldowns: d.routing.cooldowns}
-	for _, entry := range m.Env {
-		if value, ok := strings.CutPrefix(entry, "PITWALL_PROFILE="); ok {
-			state.Profile = value
-		}
+	lane, _ := s.Fleet.Lane(m.Lane)
+	state := fleet.RouteState{Now: now, Limits: d.routing.limits, ProfileCooldowns: d.routing.cooldowns, Env: m.Env}
+	if m.Driver != "" && len(m.Cmd) > 0 {
+		state.Env = nil // the source command's preset can belong to another provider
 	}
 	if m.DriverOverride != "" || m.DriverReason != "" {
 		if strings.TrimSpace(m.DriverOverride) == "" || strings.TrimSpace(m.DriverReason) == "" {
@@ -90,19 +105,18 @@ func (d *Daemon) routeWorkspace(s config.Settings, m *proto.NewWorkspace, now ti
 		}
 		return "", nil, fmt.Errorf("no eligible preset on the %s lane: %s", m.Lane, strings.Join(reasons, "; "))
 	}
-	brief, err = s.Fleet.Brief(m.LaneBrief)
-	if err != nil {
-		return "", nil, err
-	}
 	guarded := m.Guard || s.GuardWorkers && (m.ParentPane != "" || m.ParentTab != "")
 	cmd, vars, err := control.Launch(s, decision.Preset.Name, guarded, []string{brief})
 	if err != nil {
 		return "", nil, err
 	}
-	if m.Driver != "" && len(m.Cmd) > 0 {
-		m.Env = nil // the source command's preset can belong to another provider
+	if program := m.LanePrograms[cmd[0]]; program != "" {
+		if !filepath.IsAbs(program) {
+			return "", nil, fmt.Errorf("the caller's fleet executable path must be absolute")
+		}
+		cmd[0] = program
 	}
-	m.Cmd, m.Env, m.Driver = cmd, slices.Concat(vars, m.Env), decision.Preset.Name
+	m.Cmd, m.Env, m.Driver = cmd, slices.Concat(vars, state.Env), decision.Preset.Name
 	route := &model.FleetRoute{UsageUnknown: decision.UsageUnknown}
 	for _, r := range decision.Rejected {
 		route.Rejected = append(route.Rejected, model.FleetRejection{Preset: r.Preset, Reason: r.Reason, UsageUnknown: r.UsageUnknown})
@@ -135,20 +149,30 @@ func (d *Daemon) runningFleetWorkers() map[model.Provider]int {
 }
 
 // fleetCooldown records a freshly reported limit. Callers hold d.mu.
-func (d *Daemon) fleetCooldown(provider model.Provider, now, reset time.Time) {
-	if provider == "" {
+func (d *Daemon) fleetCooldown(p model.Pane, provider model.Provider, now, reset time.Time) {
+	w := d.workspace(p.WorkspaceID)
+	if provider == "" || w == nil || w.Lane.Name == "" {
 		return
+	}
+	profile := w.Profile
+	if value, ok := config.EnvProfile(p.Env); ok {
+		profile = value
 	}
 	if reset.IsZero() {
 		reset = now.Add(15 * time.Minute)
 	}
-	if reset.After(d.routing.cooldowns[provider]) && reset.After(now) {
+	if reset.After(d.routing.cooldowns[profile][provider]) && reset.After(now) {
 		if d.routing.cooldowns == nil {
-			d.routing.cooldowns = make(map[model.Provider]time.Time)
+			d.routing.cooldowns = make(map[string]map[model.Provider]time.Time)
 		}
-		d.routing.cooldowns[provider] = reset
+		if d.routing.cooldowns[profile] == nil {
+			d.routing.cooldowns[profile] = make(map[model.Provider]time.Time)
+		}
+		d.routing.cooldowns[profile][provider] = reset
 	}
 }
+
+var fleetLimitError = regexp.MustCompile(`(?i)^(?:api error:\s*(?:429|rate limit)|rate_limit_error|resource_exhausted)\b`)
 
 // fleetLimit also accepts rate-limit errors reported by an agent hook or
 // shown on an API error line.
@@ -158,11 +182,8 @@ func fleetLimit(text string, now time.Time) (string, time.Time, bool) {
 	}
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimLeft(line, " \t⎿⏺●■│")
-		lower := strings.ToLower(line)
-		for _, prefix := range []string{"rate limit", "429 ", "api error: rate limit", "api error: 429", "resource_exhausted"} {
-			if strings.HasPrefix(lower, prefix) {
-				return line, time.Time{}, true
-			}
+		if fleetLimitError.MatchString(line) {
+			return line, time.Time{}, true
 		}
 	}
 	return "", time.Time{}, false

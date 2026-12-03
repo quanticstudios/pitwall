@@ -130,7 +130,7 @@ func TestWorktreeLane(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("PITWALL_PANE", "")
-	contract := filepath.Join(cfg, "contract.md")
+	contract := filepath.Join(repo, "contract.md")
 	os.WriteFile(contract, []byte("Commit on the branch.\n"), 0o644)
 	os.MkdirAll(filepath.Join(cfg, "pitwall"), 0o755)
 	write := func(on bool) {
@@ -141,7 +141,7 @@ args = ["-c", "true"]
 
 [fleet]
 enabled = `+map[bool]string{true: "true", false: "false"}[on]+`
-contract = "`+filepath.ToSlash(contract)+`"
+contract = "contract.md"
 
 [fleet.small]
 preset = "Quick"
@@ -160,7 +160,8 @@ timebox = 15
 		level int
 		msg   proto.NewWorkspace
 	}{
-		{proto.Level, proto.NewWorkspace{LaneBrief: "Fix the login redirect."}},
+		{proto.Level, proto.NewWorkspace{LaneBrief: "Fix the login redirect.", LaneContract: contract, LanePrograms: map[string]string{"sh": sh}}},
+		{proto.FleetLaunchPathsLevel - 1, proto.NewWorkspace{LaneBrief: "Fix the login redirect."}},
 		{proto.FleetRoutingLevel - 1, proto.NewWorkspace{Cmd: []string{sh, "-c", "true", "Commit on the branch.\n\nFix the login redirect."}, Driver: "Quick"}},
 	} {
 		tc.msg.ProjectID, tc.msg.Name, tc.msg.Lane = "g", "fix", "small"

@@ -173,6 +173,7 @@ func TestSelectNamedLimits(t *testing.T) {
 			Windows: []flow.Window{{Minutes: 300, Used: used, Resets: now.Add(time.Hour)}}}
 	}
 	main := limit(model.ProviderCodex, "", 10)
+	mainFull := limit(model.ProviderCodex, "", 100)
 	spark := limit(model.ProviderCodex, "GPT-Spark", 100)
 	spark.ID = "codex_spark"
 	codexLimits := []flow.Limit{spark, main}
@@ -193,7 +194,9 @@ func TestSelectNamedLimits(t *testing.T) {
 		{name: "Codex Spark matches the id after a label change", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{renamed, main}, reject: true},
 		{name: "Codex Spark matches the label alone", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{limit(model.ProviderCodex, "GPT-Spark", 100), main}, reject: true},
 		{name: "Codex Spark matches its specific version", agent: "codex", model: "gpt-5.3_codex spark", limits: []flow.Limit{versioned, main}, reject: true},
-		{name: "Codex Spark skips another version's limit", agent: "codex", model: "gpt-5.4-codex-spark", limits: []flow.Limit{versioned, main}},
+		{name: "Codex Spark skips another version's limit", agent: "codex", model: "gpt-5.4-codex-spark", limits: []flow.Limit{versioned, main}, unknown: true},
+		{name: "Codex Spark with only main usage is unknown", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{main}, unknown: true},
+		{name: "Codex Spark ignores a full main bucket", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{limit(model.ProviderCodex, "GPT-Spark", 10), mainFull}},
 		{name: "agy Neon uses the Gemini group", agent: "agy", model: "gemini-4-neon", limits: agyLimits, reject: true},
 		{name: "agy Claude uses the Claude and GPT group", agent: "agy", model: "Claude Opus 5.5", limits: agyLimits},
 		{name: "agy GPT uses the Claude and GPT group", agent: "agy", model: "gpt-5.6-sol", limits: agyLimits},

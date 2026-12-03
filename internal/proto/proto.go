@@ -305,9 +305,12 @@ const Version = 18
 // Level 117 added daemon fleet routing.
 //
 // Level 118 added FleetOutcome to lanes and fleet tasks.
-const Level = 118
+//
+// Level 119 added caller-resolved paths for local fleet launches.
+const Level = 119
 
 const FleetRoutingLevel = 117
+const FleetLaunchPathsLevel = 119
 
 // FleetPlanLevel is the level that added State.Fleet and NewWorkspace.Task.
 const FleetPlanLevel = 115
@@ -623,6 +626,9 @@ func Since(msg any) int {
 	case RemoteWorkers, Reparent:
 		return RemoteWorkerLevel
 	case NewWorkspace:
+		if m.LaneContract != "" || len(m.LanePrograms) > 0 {
+			return FleetLaunchPathsLevel
+		}
 		if m.LaneBrief != "" || m.DriverOverride != "" || m.DriverReason != "" || m.Guard {
 			return FleetRoutingLevel
 		}
@@ -905,6 +911,10 @@ type NewWorkspace struct {
 	// DriverOverride selects a preset directly. DriverReason records why.
 	DriverOverride, DriverReason string
 	Guard                        bool
+	// LaneContract and LanePrograms carry absolute paths from a local CLI.
+	// LanePrograms maps a preset's agent command to the executable on the caller's PATH.
+	LaneContract string
+	LanePrograms map[string]string
 }
 
 type RenameWorkspace struct {

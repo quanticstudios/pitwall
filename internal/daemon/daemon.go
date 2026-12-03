@@ -1774,6 +1774,14 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	if started || startErr != nil {
 		return startErr
 	}
+	var settings config.Settings
+	if m.Lane != "" {
+		settings, _ = d.fleetOn()
+	}
+	brief, err := workspaceBrief(settings, m)
+	if err != nil {
+		return err
+	}
 	named := m.Name != ""
 	if !named {
 		m.Name = cmp.Or(m.From.Name(), d.nextWorkspaceName(p.ID))
@@ -1791,10 +1799,6 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	}
 	root := d.repoRoot(ctx, path)
 
-	var settings config.Settings
-	if m.Lane != "" {
-		settings, _ = d.fleetOn()
-	}
 	failedStart := false
 	d.mu.Lock()
 	defer func() {
@@ -1844,7 +1848,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 			return err
 		}
 	}
-	reason, route, err := d.routeWorkspace(settings, &m, time.Now())
+	reason, route, err := d.routeWorkspace(settings, &m, brief, time.Now())
 	if err != nil {
 		failedStart = true
 		return err
@@ -2478,7 +2482,7 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 				limitNow := resumeNow()
 				if msg, resets, ok := agent.UsageLimit(agent.LastMessage(m.Payload), limitNow); ok {
 					if d.lim.seen[p.ID] != msg {
-						d.fleetCooldown(m.Provider, limitNow, resets)
+						d.fleetCooldown(*p, m.Provider, limitNow, resets)
 					}
 					if d.resumeOn() {
 						id, turn := p.ID, next.UpdatedAt
@@ -2487,7 +2491,7 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 					}
 				} else if next.State == model.StateError && (prev == nil || prev.State != next.State || prev.Detail != next.Detail) {
 					if _, resets, ok := fleetLimit(next.Detail, limitNow); ok {
-						d.fleetCooldown(m.Provider, limitNow, resets)
+						d.fleetCooldown(*p, m.Provider, limitNow, resets)
 					}
 				}
 			}
