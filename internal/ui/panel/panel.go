@@ -12,6 +12,7 @@ import (
 
 	"gioui.org/font"
 	gioevent "gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -48,6 +49,11 @@ type Panel struct {
 	url     string
 
 	moreBtn      widget.Clickable
+	expandBtn    widget.Clickable // Crew's expand: opens the fleet view
+	expand       bool             // asked to open the fleet view, until ExpandFleet
+	crewTag      int              // Crew's keyboard focus, for bare F
+	crewKeys     bool             // Crew holds the keyboard
+	wantKeys     bool             // take the keyboard on the next frame
 	timelineBtn  widget.Clickable
 	menuOpen     bool
 	menuBackdrop int
@@ -104,8 +110,33 @@ func (p *Panel) HasCrew() bool { return p.hasCrew }
 // Editing reports whether a Crew send or answer input box holds keyboard focus.
 func (p *Panel) Editing() bool { return p.editing }
 
-// Blur clears the Crew editing state (for example when the panel hides).
+// ExpandFleet reports, once, whether Crew's expand button or a bare F
+// while Crew has the keys asked for the fleet view.
+func (p *Panel) ExpandFleet() bool {
+	e := p.expand
+	p.expand = false
+	return e
+}
+
+// CrewFocused reports whether Crew holds the keyboard, after a click on
+// it: a bare F then opens the fleet view.
+func (p *Panel) CrewFocused() bool { return p.crewKeys }
+
+// FocusCrew gives Crew the keyboard on its next frame, as when the fleet
+// view it opened closes.
+func (p *Panel) FocusCrew() { p.wantKeys = true }
+
+// Blur clears the Crew editing state and the keyboard Crew holds or was
+// to take, as when a pane is clicked.
 func (p *Panel) Blur() {
+	p.wantKeys = false
+	p.Hide()
+}
+
+// Hide clears the Crew editing state while the panel is hidden; a FocusCrew
+// waiting for the panel to show again stays.
+func (p *Panel) Hide() {
+	p.crewKeys = false
 	p.editing = false
 	p.menuOpen = false
 	p.tipKey = ""
@@ -177,6 +208,10 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	if !hasTimeline {
 		p.menuOpen = false
 	}
+	for p.expandBtn.Clicked(gtx) {
+		p.expand = true
+	}
+	p.crewKeysUpdate(gtx)
 	for p.moreBtn.Clicked(gtx) {
 		if hasTimeline {
 			p.menuOpen = !p.menuOpen
@@ -228,6 +263,13 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	size := gtx.Constraints.Max
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: size}.Op())
+	if p.view == ViewCrew {
+		// Under the content, so a press on Crew's background gives it the
+		// keyboard and a press on a control stays the control's.
+		gioevent.Op(gtx.Ops, &p.crewTag)
+	} else {
+		p.crewKeys = false
+	}
 	sec := gtx.Now.Sub(p.epoch).Seconds()
 	if anim.Reduced() {
 		sec = 0
@@ -349,11 +391,30 @@ func (d *drawer) tabs(gtx layout.Context, tabs []tab, hasTimeline bool) layout.D
 			})
 		}})
 	}
+	if hasTimeline || d.p.hasCrew {
+		parts = append(parts, part{flex: true, w: func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
+		}})
+	}
+	if d.p.hasCrew {
+		parts = append(parts, part{w: func(gtx layout.Context) layout.Dimensions {
+			col := d.c.muted
+			if d.p.expandBtn.Hovered() {
+				col = d.c.fg
+			}
+			return clickable(gtx, &d.p.expandBtn, func(gtx layout.Context) layout.Dimensions {
+				return boxed(gtx, layout.Inset{Top: 5, Bottom: 5, Left: 7, Right: 7}, func(gtx layout.Context) layout.Dimensions {
+					return sidebar.Icon(gtx, "maximize-2", gtx.Dp(15), col)
+				}, func(sz image.Point) {
+					if d.p.expandBtn.Hovered() {
+						rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.SurfaceSecondary, theme.Transparent)
+					}
+				})
+			})
+		}})
+	}
 	if hasTimeline {
 		parts = append(parts,
-			part{flex: true, w: func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
-			}},
 			part{w: func(gtx layout.Context) layout.Dimensions {
 				on := d.p.menuOpen || d.p.view == ViewTimeline
 				col := d.c.muted
@@ -591,4 +652,57 @@ func (d *drawer) timeline() []layout.Widget {
 		out = append(out, d.event(e.at.Local().Format("15:04"), e.text, e.bad))
 	}
 	return out
+}
+
+// crewKeysUpdate gives Crew the keyboard on a press on its background or
+// when asked, takes it back when Esc or another control takes it, and
+// asks for the fleet view on a bare F while Crew has it.
+func (p *Panel) crewKeysUpdate(gtx layout.Context) {
+	if p.view != ViewCrew {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &p.crewTag, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if _, ok := ev.(pointer.Event); ok {
+			p.wantKeys = true
+		}
+	}
+	if p.wantKeys {
+		// Kept until Crew holds the keyboard: the panel can hide for a
+		// frame as it slides back in.
+		if !gtx.Focused(&p.crewTag) {
+			gtx.Execute(key.FocusCmd{Tag: &p.crewTag})
+		}
+		p.crewKeys = true
+	}
+	for {
+		ev, ok := gtx.Event(key.FocusFilter{Target: &p.crewTag}, key.Filter{Focus: &p.crewTag, Name: "F"},
+			key.Filter{Focus: &p.crewTag, Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		switch e := ev.(type) {
+		case key.FocusEvent:
+			// A loss from before a pending FocusCrew is stale.
+			if e.Focus || !p.wantKeys {
+				p.crewKeys = e.Focus
+			}
+			if e.Focus {
+				p.wantKeys = false
+			}
+		case key.Event:
+			if e.State != key.Press || e.Modifiers != 0 {
+				continue
+			}
+			if e.Name == "F" {
+				p.expand = true
+			} else {
+				p.crewKeys, p.wantKeys = false, false
+				gtx.Execute(key.FocusCmd{Tag: nil})
+			}
+		}
+	}
 }

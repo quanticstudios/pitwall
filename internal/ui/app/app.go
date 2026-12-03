@@ -440,6 +440,8 @@ type ui struct {
 	boardWS string
 	sends   agentSends // Send failures and Send review comments, fetching
 	pastes  hostPastes // a --host window's image pastes
+	// fleet is the fleet view over the panes and the agent panel.
+	fleet fleetUI
 
 	replyImg *replyImage // the reply sheet's image on its way, see reply.go
 
@@ -637,6 +639,10 @@ func (u *ui) openRequested(st *model.State, now time.Time) {
 		u.nav.board = false
 		u.toggleBoard()
 	}
+	if u.nav.fleet {
+		u.nav.fleet = false
+		u.toggleFleet()
+	}
 	if u.nav.skillshare {
 		u.nav.skillshare = false
 		u.toggleSkillshare(st)
@@ -773,6 +779,10 @@ func (u *ui) layout(gtx gl.Context) {
 	if OpenBoard && !u.boardOn && u.nav.workspace != "" {
 		OpenBoard = false
 		u.toggleBoard()
+	}
+	if OpenFleet != "" && !u.fleet.on && u.nav.workspace != "" {
+		u.fleet.view.Selected, OpenFleet = OpenFleet, ""
+		u.toggleFleet()
 	}
 	if OpenPanel && u.nav.workspace != "" {
 		OpenPanel = false
@@ -919,7 +929,7 @@ func (u *ui) layout(gtx gl.Context) {
 	// slides in from the right edge (aide's 200ms ease-out).
 	u.syncCrewAutoOpen(&st)
 	shown := u.slide(gtx, u.slideAt, !u.nav.sidebarHidden) // how much of the sidebar shows
-	sideOpen := u.nav.panelOpen && !u.settings.Shown() && !u.review.on
+	sideOpen := u.nav.panelOpen && !u.settings.Shown() && !u.review.on && !u.fleet.on
 	if sideOpen != u.panelShown {
 		u.panelShown, u.panelAt = sideOpen, gtx.Now
 	}
@@ -953,7 +963,7 @@ func (u *ui) layout(gtx gl.Context) {
 	fade := anim.At(gtx, u.switchAt, anim.Long)
 	fo := paint.PushOpacity(gtx.Ops, 0.25+0.75*fade)
 	u.keepFind(&st)
-	if u.settings.Shown() || u.reader.On() || u.review.on || u.boardOn || u.mon.on {
+	if u.settings.Shown() || u.reader.On() || u.review.on || u.boardOn || u.fleet.on || u.mon.on {
 		u.paneMenu.close()
 		if u.nav.peek != "" {
 			u.showPanes(map[string]bool{u.nav.peek: true}) // no pane under the page or the board
@@ -965,6 +975,8 @@ func (u *ui) layout(gtx gl.Context) {
 		u.layoutReader(pgtx, &st)
 	} else if u.review.on {
 		u.layoutReview(pgtx, &st)
+	} else if u.fleet.on {
+		u.layoutFleet(pgtx, &st)
 	} else if u.boardOn {
 		u.layoutBoard(pgtx, &st)
 	} else if u.mon.on {
@@ -1158,6 +1170,7 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.review.hide()
 		u.reader.Close()
 		u.boardOn, u.mon.on = false, false
+		u.closeFleet()
 		u.nav.selectWorkspace(st, e.WorkspaceID, e.PaneID)
 	case sidebar.ForkPane:
 		u.send(proto.ForkPane{Pane: e.Pane})

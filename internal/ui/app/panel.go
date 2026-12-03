@@ -383,7 +383,7 @@ func (u *ui) saveTabView(wsID string, hasCrew bool) {
 func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	if r.Empty() {
 		u.panel.stop()
-		u.panel.view.Blur()
+		u.panel.view.Hide()
 		return
 	}
 	in := panel.Input{
@@ -489,6 +489,9 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	off.Pop()
 	for _, act := range u.panel.view.Actions() {
 		u.crewAction(st, act)
+	}
+	if u.panel.view.ExpandFleet() && !u.fleet.on {
+		u.toggleFleet()
 	}
 	if f, ok := u.panel.view.Diff(); ok && dir != "" && in.Base != "" {
 		if curHost() == "" {

@@ -18,6 +18,7 @@ import (
 func main() {
 	size := flag.String("size", "1280x800", "window size WxH in dp")
 	boardDemo := flag.String("board", "", "open the board on a fake state: 17 or 31 agents")
+	fleetDemo := flag.String("fleet", "", "open the fleet view on twelve workers with this one selected, such as w3; - for none")
 	crewDemo := flag.Bool("crew", false, "open the Crew tab on an orchestrator with a question, working+CI, merged workers and a subagent")
 	peek := flag.String("peek", "", "peek at this tab id at start, such as w1b")
 	remote := flag.String("remote", "", "put this tab id on a host named box, in a shared session")
@@ -34,6 +35,12 @@ func main() {
 	} = app.NewFakeBackend()
 	if *boardDemo != "" {
 		b, app.OpenBoard = app.NewFakeBoard(*boardDemo == "31"), true
+	}
+	if *fleetDemo != "" {
+		b, app.OpenFleet = app.NewFakeFleet(), *fleetDemo
+		if *fleetDemo == "-" {
+			app.OpenFleet = " " // open with no worker selected
+		}
 	}
 	if *crewDemo {
 		b, app.OpenPanel = app.NewFakeCrew(), true

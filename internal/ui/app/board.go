@@ -20,6 +20,7 @@ func (u *ui) toggleBoard() {
 	u.review.hide()
 	u.reader.Close()
 	u.mon.on = false
+	u.closeFleet()
 	u.boardOn, u.boardWS = true, u.nav.workspace
 	u.sidebar.BoardFocus()
 }
