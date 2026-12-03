@@ -40,7 +40,7 @@ func TestLoadV0326State(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(st.Workspaces) != 1 || len(st.Panes) != 1 || st.Version != 42 {
+	if len(st.Workspaces) != 1 || len(st.Panes) != 1 || st.Version != 42 || st.Fleet != nil {
 		t.Fatalf("legacy state: %+v", st)
 	}
 	l := st.Workspaces[0].Lane
@@ -80,6 +80,13 @@ func TestSaveLoad(t *testing.T) {
 		Closed: []model.ClosedTab{{ID: "closed", Tab: model.Workspace{ID: "worker", ClientID: true},
 			Origin: model.Origin{Daemon: "other", Session: "origin"}, ClosedAt: time.Now().UTC().Round(0)}},
 		Starts: map[string]model.TabStart{"0123456789abcdef": {SessionID: "part", SessionName: "shared", Parent: "parent", ParentPane: "pane"}},
+		Fleet: map[string]model.FleetPlan{"workspace": {
+			Stacks: []model.FleetStack{{Name: "data", Branch: "fleet/data", Base: "main", PR: 652}},
+			Tasks: []model.FleetTask{
+				{ID: "t1", Ticket: "ENG-1", Title: "facts", Stack: "data", Lane: "big", Driver: "Opus", Workspace: "worker"},
+				{ID: "t2", Stack: "data", Onto: "fleet/data", WaitsFor: []model.FleetWait{{Task: "t1", Until: model.WaitCI}, {Task: "t1"}}},
+			},
+		}},
 	}
 	// Overwrite an existing snapshot as well as creating the first one.
 	for _, state := range []model.State{{}, want} {

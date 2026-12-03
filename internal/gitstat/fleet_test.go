@@ -50,3 +50,56 @@ func TestPushed(t *testing.T) {
 	runGit(t, dir, "reset", "--keep", "HEAD^")
 	check(true)
 }
+
+func TestStatsFrom(t *testing.T) {
+	dir := repo(t)
+	runGit(t, dir, "switch", "-c", "fleet/data")
+	writeFile(t, dir, "data.txt", "one\ntwo\n")
+	commit(t, dir)
+	runGit(t, dir, "switch", "-c", "fleet/ui")
+	writeFile(t, dir, "ui.txt", "three\n")
+	commit(t, dir)
+	for _, c := range []struct {
+		onto, base string
+		add, ahead int
+	}{
+		{"", "refs/heads/main", 3, 2},
+		{"fleet/data", "refs/heads/fleet/data", 1, 1},
+		{"gone", "refs/heads/main", 3, 2},
+	} {
+		got, err := StatsFrom(t.Context(), dir, c.onto)
+		if err != nil || got.Base != c.base || got.Additions != c.add || got.Ahead != c.ahead {
+			t.Errorf("StatsFrom(%q) = %+v, %v; want base %s, %d added", c.onto, got, err, c.base, c.add)
+		}
+	}
+	runGit(t, dir, "update-ref", "refs/remotes/origin/fleet/data", "fleet/data")
+	if got, _ := StatsFrom(t.Context(), dir, "fleet/data"); got.Base != "refs/remotes/origin/fleet/data" {
+		t.Errorf("origin's copy not preferred: base %s", got.Base)
+	}
+	for _, onto := range []string{"origin/fleet/data", "refs/heads/fleet/data"} {
+		if got, _ := StatsFrom(t.Context(), dir, onto); got.Additions != 1 {
+			t.Errorf("qualified onto %q: base %s, %d added", onto, got.Base, got.Additions)
+		}
+	}
+	// A branch made with worktree new --from counts against that branch
+	// before it has a PR or a task.
+	runGit(t, dir, "config", "branch.fleet/ui."+fromKey, "fleet/data")
+	for _, onto := range []string{"", "gone"} {
+		if got, _ := StatsFrom(t.Context(), dir, onto); got.Base != "refs/remotes/origin/fleet/data" || got.Additions != 1 {
+			t.Errorf("recorded base, onto %q: base %s, %d added", onto, got.Base, got.Additions)
+		}
+	}
+}
+
+func TestCommonDir(t *testing.T) {
+	dir := repo(t)
+	wt := t.TempDir() + "/linked"
+	runGit(t, dir, "worktree", "add", "-b", "linked", wt)
+	main, linked := CommonDir(t.Context(), dir), CommonDir(t.Context(), wt)
+	if main == "" || main != linked {
+		t.Fatalf("CommonDir = %q and %q, want one directory", main, linked)
+	}
+	if got := CommonDir(t.Context(), t.TempDir()); got != "" {
+		t.Fatalf("outside a repo: %q", got)
+	}
+}

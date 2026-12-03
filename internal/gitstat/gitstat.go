@@ -65,6 +65,14 @@ func storeMergeTree(k mergeTreeKey, v model.MergeStatus) {
 // branch to the work tree, committed, staged and unstaged, untracked files
 // left out, and how far the branch is ahead and behind.
 func Stats(ctx context.Context, worktree string) (model.BranchStats, error) {
+	return StatsFrom(ctx, worktree, "")
+}
+
+// StatsFrom is Stats counted against branch onto, such as a stacked pull
+// request's base, origin's copy first. When onto is "" or names no branch
+// here it counts against the branch pitwall made this one from
+// (CreatedFrom), else the default branch.
+func StatsFrom(ctx context.Context, worktree, onto string) (model.BranchStats, error) {
 	var stats model.BranchStats
 	r := newRunner(ctx, worktree)
 	commonOut, err := r.git(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -74,9 +82,15 @@ func Stats(ctx context.Context, worktree string) (model.BranchStats, error) {
 	commonDir := strings.TrimSpace(commonOut)
 	stats.DefaultBranch = originDefaultBranchWith(ctx, r, worktree)
 	stats.Pushed = pushedWith(ctx, r, worktree)
-	base, err := defaultRefWith(ctx, r, worktree)
-	if err != nil || base == "" {
-		return stats, err
+	base := ontoRefWith(ctx, r, worktree, onto)
+	if base == "" {
+		base = ontoRefWith(ctx, r, worktree, createdFromWith(ctx, r, worktree))
+	}
+	if base == "" {
+		base, err = defaultRefWith(ctx, r, worktree)
+		if err != nil || base == "" {
+			return stats, err
+		}
 	}
 	stats.Base = base
 	mb, err := mergeBaseWith(ctx, r, worktree, base)
@@ -572,6 +586,25 @@ func defaultRef(ctx context.Context, dir string) (string, error) {
 	return defaultRefWith(ctx, runner{}, dir)
 }
 
+// ontoRefWith is the ref of branch onto, origin's before the local one, or
+// "" when onto is "" or no such branch exists. onto may be qualified, as
+// "origin/stack" or a full ref.
+func ontoRefWith(ctx context.Context, r runner, dir, onto string) string {
+	if onto == "" || strings.HasPrefix(onto, "-") {
+		return ""
+	}
+	cands := []string{"refs/remotes/origin/" + onto, "refs/heads/" + onto, "refs/remotes/" + onto}
+	if strings.HasPrefix(onto, "refs/") {
+		cands = []string{onto}
+	}
+	for _, ref := range cands {
+		if _, err := r.git(ctx, dir, "rev-parse", "--verify", "--quiet", ref); err == nil {
+			return ref
+		}
+	}
+	return ""
+}
+
 // OriginDefaultBranch returns the branch named by origin/HEAD, or "" if unknown.
 func OriginDefaultBranch(ctx context.Context, dir string) string {
 	return originDefaultBranchWith(ctx, runner{}, dir)
@@ -697,6 +730,16 @@ func Qualify(ctx context.Context, dir, name string) string {
 	return ""
 }
 
+// CommonDir is the git common directory of the repository at dir, which
+// all its worktrees share; "" outside a repository.
+func CommonDir(ctx context.Context, dir string) string {
+	out, err := git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // fromKey is the git config key under branch.<name> that AddWorktree
 // records a new branch's --from in.
 const fromKey = "pitwall-base"
@@ -705,12 +748,18 @@ const fromKey = "pitwall-base"
 // made from by pitwall worktree new --from, "" when pitwall did not record
 // one or that branch is gone.
 func CreatedFrom(ctx context.Context, worktree string) string {
-	b, err := git(ctx, worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
+	return Qualify(ctx, worktree, createdFromWith(ctx, runner{}, worktree))
+}
+
+// createdFromWith is the branch name pitwall recorded worktree's branch was
+// made from, unresolved; "" for none.
+func createdFromWith(ctx context.Context, r runner, worktree string) string {
+	b, err := r.git(ctx, worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
 		return ""
 	}
-	out, _ := git(ctx, worktree, "config", "--get", "branch."+strings.TrimSpace(b)+"."+fromKey)
-	return Qualify(ctx, worktree, strings.TrimSpace(out))
+	out, _ := r.git(ctx, worktree, "config", "--get", "branch."+strings.TrimSpace(b)+"."+fromKey)
+	return strings.TrimSpace(out)
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {

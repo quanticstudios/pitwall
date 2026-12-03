@@ -1,0 +1,228 @@
+package daemon
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"maps"
+
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+)
+
+// setFleetPlan replaces orchestrator tab owner's plan with p. Tasks and
+// stacks that p leaves without a tab or a polled PR keep the ones they had.
+// An invalid plan changes nothing.
+func (d *Daemon) setFleetPlan(owner string, p model.FleetPlan) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.workspace(owner) == nil {
+		return fmt.Errorf("no tab %s", owner)
+	}
+	p = p.Clone()
+	old := d.st.Fleet[owner]
+	for i := range p.Tasks {
+		if t := old.Task(p.Tasks[i].ID); t != nil && p.Tasks[i].Workspace == "" {
+			p.Tasks[i].Workspace = t.Workspace
+		}
+	}
+	for i := range p.Stacks {
+		for _, o := range old.Stacks {
+			if s := &p.Stacks[i]; o.Name == s.Name && o.Branch == s.Branch {
+				s.Pull = o.Pull
+			}
+		}
+	}
+	return d.putFleetPlan(owner, p)
+}
+
+// patchFleetPlan applies patch to owner's plan, all of it or, when the
+// result is invalid, none of it.
+func (d *Daemon) patchFleetPlan(owner string, patch model.FleetPatch) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	old, ok := d.st.Fleet[owner]
+	if !ok && d.workspace(owner) == nil {
+		return fmt.Errorf("no tab %s", owner)
+	}
+	if err := patch.Validate(); err != nil {
+		return err
+	}
+	return d.putFleetPlan(owner, old.Apply(patch))
+}
+
+// clearFleetPlan removes owner's plan, the only thing that does.
+func (d *Daemon) clearFleetPlan(owner string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, ok := d.st.Fleet[owner]; !ok {
+		return
+	}
+	m := maps.Clone(d.st.Fleet) // replaced whole: snapshots share the old map
+	delete(m, owner)
+	d.st.Fleet = m
+	d.changed()
+}
+
+// attachFleetTask links tab ws to task in owner's plan. Linking it again is
+// a no-op; a task another open tab runs, or a tab on another task, is an
+// error.
+func (d *Daemon) attachFleetTask(owner, task, ws string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.workspace(ws) == nil {
+		return fmt.Errorf("no tab %s", ws)
+	}
+	return d.linkFleetTask(owner, task, ws)
+}
+
+// linkFleetTask is attachFleetTask with d.mu held.
+func (d *Daemon) linkFleetTask(owner, task, ws string) error {
+	if err := d.canLinkFleetTask(owner, task, ws); err != nil {
+		return err
+	}
+	p := d.st.Fleet[owner].Clone()
+	if t := p.Task(task); t.Workspace != ws {
+		t.Workspace = ws
+		return d.putFleetPlan(owner, p)
+	}
+	return nil
+}
+
+// canLinkFleetTask reports why tab ws cannot run task in owner's plan.
+// Callers hold d.mu.
+func (d *Daemon) canLinkFleetTask(owner, task, ws string) error {
+	p, ok := d.st.Fleet[owner]
+	if !ok {
+		return fmt.Errorf("tab %s has no fleet plan", owner)
+	}
+	t := p.Task(task)
+	if t == nil {
+		return fmt.Errorf("no fleet task %q", task)
+	}
+	if t.Workspace != "" && t.Workspace != ws && d.workspace(t.Workspace) != nil {
+		return fmt.Errorf("fleet task %q already runs in tab %s", task, t.Workspace)
+	}
+	return d.boundElsewhere(owner, task, ws)
+}
+
+// boundElsewhere reports tab ws running a fleet task other than task in
+// owner's plan, in any plan: a tab runs one task. Callers hold d.mu.
+func (d *Daemon) boundElsewhere(owner, task, ws string) error {
+	for o, p := range d.st.Fleet {
+		for _, t := range p.Tasks {
+			if t.Workspace == ws && (o != owner || t.ID != task) {
+				return fmt.Errorf("tab %s already runs fleet task %q", ws, t.ID)
+			}
+		}
+	}
+	return nil
+}
+
+// putFleetPlan validates p and makes it owner's plan. A tab that two tasks
+// name, in p or in p and another plan, is an error. Callers hold d.mu.
+func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	bound := map[string]string{}
+	for _, t := range p.Tasks {
+		if t.Workspace == "" {
+			continue
+		}
+		if other, ok := bound[t.Workspace]; ok {
+			return fmt.Errorf("tab %s runs fleet tasks %q and %q", t.Workspace, other, t.ID)
+		}
+		bound[t.Workspace] = t.ID
+	}
+	for o, q := range d.st.Fleet {
+		for _, t := range q.Tasks {
+			if _, ok := bound[t.Workspace]; ok && o != owner {
+				return fmt.Errorf("tab %s already runs fleet task %q of tab %s", t.Workspace, t.ID, o)
+			}
+		}
+	}
+	m := maps.Clone(d.st.Fleet)
+	if m == nil {
+		m = map[string]model.FleetPlan{}
+	}
+	m[owner] = p
+	d.st.Fleet = m
+	d.changed()
+	return nil
+}
+
+// fleetTaskStart fills in m's plan owner and, when it has none, its tab id
+// from its Task, and checks the task can start. replay is true when the
+// binding resolves to a live tab or a recorded start. Callers hold d.mu.
+func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) (replay bool, err error) {
+	if m.ParentTab == "" {
+		if t := d.paneTab(m.ParentPane); t != nil {
+			m.ParentTab = t.ID
+		}
+	}
+	p := d.st.Fleet[m.ParentTab]
+	if t := p.Task(m.Task); t != nil && t.Workspace != "" && (m.ID == "" || m.ID == t.Workspace) {
+		if _, started := d.st.Starts[t.Workspace]; started || d.workspace(t.Workspace) != nil {
+			return true, nil
+		}
+		return false, fmt.Errorf("fleet task %q is bound to missing tab %s", m.Task, t.Workspace)
+	}
+	if m.ID == "" {
+		m.ID = taskStartID(m.ParentTab, m.Task)
+	}
+	return false, d.canLinkFleetTask(m.ParentTab, m.Task, m.ID)
+}
+
+// replayFleetTask links task in owner's plan to tab id, which an earlier
+// start with the same id made, or reports why it cannot: a start that
+// returns no error has its task linked. Callers hold d.mu.
+func (d *Daemon) replayFleetTask(owner, task, id string) error {
+	if p := d.st.Fleet[owner]; p.Task(task) != nil && p.Task(task).Workspace == id {
+		return nil
+	}
+	if d.workspace(id) == nil {
+		return fmt.Errorf("tab %s started without fleet task %q and is closed", id, task)
+	}
+	return d.linkFleetTask(owner, task, id)
+}
+
+// taskStartID is the tab id of task in owner's plan: the same for every
+// retry, so d.st.Starts makes a retried start the first one.
+func taskStartID(owner, task string) string {
+	sum := sha256.Sum256([]byte("fleet\x00" + owner + "\x00" + task))
+	return hex.EncodeToString(sum[:8])
+}
+
+// repointFleet moves plans and task links from tab old to id, which
+// reopened it. Callers hold d.mu.
+func (d *Daemon) repointFleet(old, id string) {
+	if old == id || len(d.st.Fleet) == 0 {
+		return
+	}
+	m := make(map[string]model.FleetPlan, len(d.st.Fleet))
+	for owner, p := range d.st.Fleet {
+		p = p.Clone()
+		for i := range p.Tasks {
+			if p.Tasks[i].Workspace == old {
+				p.Tasks[i].Workspace = id
+			}
+		}
+		if owner == old {
+			owner = id
+		}
+		m[owner] = p
+	}
+	d.st.Fleet = m
+}
+
+// statsOnto is the branch tab w's diff stats count against: its pull
+// request's base, else the branch its fleet task starts from, else ""
+// for the default branch. Callers hold d.mu.
+func (d *Daemon) statsOnto(w model.Workspace) string {
+	if pr, ok := d.st.PRs[w.ID]; ok && pr.Base != "" {
+		return pr.Base
+	}
+	_, t, _ := d.st.FleetTaskOf(w.ID)
+	return t.Onto
+}

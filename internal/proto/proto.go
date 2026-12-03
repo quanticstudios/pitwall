@@ -297,7 +297,12 @@ const Version = 18
 // Level is the count of additive changes within Version; see Version.
 // Level 114 added PR bases, branch push and default branch data, pane model
 // and effort, and worker attempt and driver fields.
-const Level = 114
+//
+// Level 115 added State.Fleet and NewWorkspace.Task.
+const Level = 115
+
+// FleetPlanLevel is the level that added State.Fleet and NewWorkspace.Task.
+const FleetPlanLevel = 115
 
 // MachineLoadDetailLevel is the level that added MachineLoad.Seq and
 // MachineLoad.Detail for the machine load hover card.
@@ -880,6 +885,10 @@ type NewWorkspace struct {
 	Nudge   string
 	// Driver names the preset selected by the caller.
 	Driver string
+	// Task is the id of the fleet task in the parent tab's plan this worker
+	// runs. With no ID, the tab's id derives from it, so a retried start
+	// makes no second tab.
+	Task string
 }
 
 type RenameWorkspace struct {

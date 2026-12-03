@@ -106,14 +106,17 @@ type Options struct {
 	// leaves the active rules alone without reading a cache or using the network.
 	UpdateScreenPatterns func(ctx context.Context)
 	// Profiles reads account profiles for new tabs; nil has none.
-	Profiles          func() map[string]config.Profile
-	StartPane         func(pane.Config) (Pane, error)
-	NewVT             vt.NewFunc
-	Derive            func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
-	SessionID         func(provider model.Provider, payload []byte) string
-	RepoRoot          func(ctx context.Context, path string) (string, bool)
-	Branch            func(ctx context.Context, path string) (branch string, inRepo bool)
-	Stats             func(ctx context.Context, worktree string) (model.BranchStats, error)
+	Profiles  func() map[string]config.Profile
+	StartPane func(pane.Config) (Pane, error)
+	NewVT     vt.NewFunc
+	Derive    func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
+	SessionID func(provider model.Provider, payload []byte) string
+	RepoRoot  func(ctx context.Context, path string) (string, bool)
+	Branch    func(ctx context.Context, path string) (branch string, inRepo bool)
+	Stats     func(ctx context.Context, worktree string) (model.BranchStats, error)
+	// StatsFrom is Stats against branch onto (gitstat.StatsFrom), for a
+	// stacked worker; nil uses Stats.
+	StatsFrom         func(ctx context.Context, worktree, onto string) (model.BranchStats, error)
 	AddWorktree       func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom) (path, branch string, err error)
 	AddSparseWorktree func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom, sparse []string) (path, branch string, err error)
 	RemoveWorktree    func(ctx context.Context, repoRoot, path string, deleteBranch, force bool) error
@@ -161,9 +164,16 @@ type Options struct {
 	// archive_on_merge; nil means off.
 	PR func(ctx context.Context, dir string) (*model.PR, error)
 	// PRs batches timer reads by GitHub remote. PRWait reserves REST headroom.
-	PRs            func(context.Context, []string) map[string]forge.Result
-	PRWait         func(time.Time, time.Duration) time.Duration
-	PRInvalidate   func(string)
+	PRs          func(context.Context, []string) map[string]forge.Result
+	PRWait       func(time.Time, time.Duration) time.Duration
+	PRInvalidate func(string)
+	// CommonDir is the git common directory of a repository
+	// (gitstat.CommonDir), so linked worktrees of one repository match; nil
+	// matches by toplevel.
+	CommonDir func(ctx context.Context, dir string) string
+	// GroupPR is pull request ref, a number or a head branch, of the
+	// repository at dir (forge.ViewRef), for fleet stacks no tab is on.
+	GroupPR        func(ctx context.Context, dir, ref string) (*model.PR, error)
 	ArchiveOnMerge func() bool
 	// Settle reads [sidebar]: settle_after_days for settleLoop and
 	// settle_on_merge for pollPRs. nil settles nothing on its own.
@@ -447,6 +457,7 @@ func Defaults() Options {
 		RepoRoot:          gitstat.RepoRoot,
 		Branch:            gitBranch,
 		Stats:             gitstat.Stats,
+		StatsFrom:         gitstat.StatsFrom,
 		AddWorktree:       gitstat.AddWorktree,
 		AddSparseWorktree: gitstat.AddSparseWorktree,
 		RemoveWorktree:    gitstat.RemoveWorktree,
@@ -454,6 +465,8 @@ func Defaults() Options {
 		PRs:               prs.Poll,
 		PRWait:            prs.Wait,
 		PRInvalidate:      prs.Invalidate,
+		GroupPR:           forge.ViewRef,
+		CommonDir:         gitstat.CommonDir,
 		ArchiveOnMerge:    func() bool { s, _ := config.Load(); return s.ArchiveOnMerge },
 		Settle:            func() config.SidebarSettings { s, _ := config.Load(); return s.Sidebar },
 		AutoSendFailures:  func() bool { s, _ := config.Load(); return s.AutoSendFailures },
@@ -720,6 +733,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	var wg sync.WaitGroup
 	wg.Go(func() { d.statsLoop(ctx) })
 	wg.Go(func() { d.prLoop(ctx) })
+	wg.Go(func() { d.groupPRLoop(ctx) })
 	wg.Go(func() { d.settleLoop(ctx) })
 	wg.Go(func() { d.noteOrphans(ctx) })
 	if d.o.UpdateScreenPatterns != nil {
@@ -1702,6 +1716,14 @@ func (d *Daemon) addProject(ctx context.Context, m proto.AddProject) error {
 }
 
 func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result error) {
+	if m.Task != "" {
+		d.mu.Lock()
+		replay, err := d.fleetTaskStart(&m)
+		d.mu.Unlock()
+		if replay || err != nil {
+			return err
+		}
+	}
 	unlock, err := d.lockTabStart(ctx, m.ID)
 	if err != nil {
 		return err
@@ -1732,6 +1754,9 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	var startErr error
 	if ok && m.ID != "" {
 		started, startErr = d.startedTab(m.ID, p.SessionID, m.ParentTab)
+		if started && m.Task != "" {
+			startErr = d.replayFleetTask(m.ParentTab, m.Task, m.ID)
+		}
 	}
 	d.mu.Unlock()
 	if !ok {
@@ -1798,6 +1823,16 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	if m.ID != "" {
 		// why: the same id may have started while the worktree was made.
 		if started, err := d.startedTab(m.ID, p.SessionID, m.ParentTab); started || err != nil {
+			if started && m.Task != "" {
+				err = d.replayFleetTask(m.ParentTab, m.Task, m.ID)
+			}
+			return err
+		}
+	}
+	if m.Task != "" {
+		// why: another tab may have taken the task while the worktree was made.
+		if err := d.canLinkFleetTask(m.ParentTab, m.Task, m.ID); err != nil {
+			failedStart = true
 			return err
 		}
 	}
@@ -1866,6 +1901,9 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 		}
 	}
 	d.rememberStart(w, m.ParentPane)
+	if m.Task != "" {
+		err = errors.Join(err, d.linkFleetTask(m.ParentTab, m.Task, w.ID))
+	}
 	d.changed()
 	if err != nil {
 		return err
@@ -2672,7 +2710,9 @@ func (d *Daemon) refreshStats(ctx context.Context, only string) {
 	paths := map[string]string{}
 	for _, w := range d.st.Workspaces {
 		if only == "" || w.ID == only {
-			paths[w.ID] = d.st.LivePath(w) // branch and stats follow the shell's cd
+			// Branch and stats follow the shell's cd; a stacked worker
+			// counts against its base, keyed after a NUL.
+			paths[w.ID] = d.st.LivePath(w) + "\x00" + d.statsOnto(w)
 		}
 	}
 	d.mu.Unlock()
@@ -2703,11 +2743,15 @@ func (d *Daemon) refreshStats(ctx context.Context, only string) {
 					if i >= len(uniq) || ctx.Err() != nil {
 						return
 					}
-					path := uniq[i]
+					path, onto, _ := strings.Cut(uniq[i], "\x00")
 					var g git
 					g.branch, g.repo = d.o.Branch(ctx, path)
 					if g.repo {
-						if s, err := d.o.Stats(ctx, path); err == nil {
+						stats := d.o.Stats
+						if onto != "" && d.o.StatsFrom != nil {
+							stats = func(ctx context.Context, dir string) (model.BranchStats, error) { return d.o.StatsFrom(ctx, dir, onto) }
+						}
+						if s, err := stats(ctx, path); err == nil {
 							g.stats = &s
 						}
 					}
@@ -3473,6 +3517,7 @@ func (d *Daemon) snapshot() model.State {
 	s.Away = maps.Clone(s.Away) // cards are replaced, never changed in place
 	s.Reports = maps.Clone(s.Reports)
 	s.WorkerHistory = maps.Clone(s.WorkerHistory)
+	s.Fleet = maps.Clone(s.Fleet) // plans are replaced whole, never changed in place
 	s.DraftHeld = maps.Clone(d.mail.held)
 	s.Delivered = maps.Clone(d.mail.delivered)
 	s.Skillshare = d.o.Skillshare.Installed != nil && d.o.Skillshare.Installed()

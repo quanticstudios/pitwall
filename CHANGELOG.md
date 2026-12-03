@@ -24,10 +24,13 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Starting a fleet task reports an error when its bound tab is missing and has no recorded start.
+- Fleet stack pull requests use the plan's repository. Group polls share a deadline and retry Git lookups that fail.
 - Fleet workers keep their original task start and freeze each attempt's timebox. When a new agent takes over after repeated CI failures, pitwall keeps the previous preset and model.
 - Worktree lanes started through the control API record the preset that started the worker.
 - Settings preserves the model and effort when saving agent presets that use `.exe` commands.
 - Fleet shows a branch as pushed when the observed origin branch contains the local commit, even if origin has newer commits.
+- A tab whose pull request targets another branch, such as a stacked fleet worker, counts its diff against that branch instead of the default one, so the sidebar shows only its own changes. Before it has a pull request, a worker counts against its fleet task's branch, and a worktree made with `pitwall worktree new --from` against the branch it came from.
 
 ## v0.3.26
 
