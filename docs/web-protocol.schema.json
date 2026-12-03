@@ -185,6 +185,24 @@
         },
         {
           "$ref": "#/$defs/adopt"
+        },
+        {
+          "$ref": "#/$defs/readFleet"
+        },
+        {
+          "$ref": "#/$defs/subscribeFleet"
+        },
+        {
+          "$ref": "#/$defs/unsubscribeFleet"
+        },
+        {
+          "$ref": "#/$defs/fleetSet"
+        },
+        {
+          "$ref": "#/$defs/fleetChoose"
+        },
+        {
+          "$ref": "#/$defs/fleetClear"
         }
       ]
     },
@@ -220,6 +238,9 @@
         },
         {
           "$ref": "#/$defs/event"
+        },
+        {
+          "$ref": "#/$defs/fleet"
         }
       ]
     },
@@ -1449,6 +1470,16 @@
                 "type": "string"
               },
               "description": "adopt: the ids of the tabs it adopted."
+            },
+            "owner": {
+              "type": "string",
+              "description": "Selected orchestrator tab ID. Empty shows all."
+            },
+            "plans": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/fleetPlan"
+              }
             }
           },
           "additionalProperties": false
@@ -4555,6 +4586,34 @@
         "guard": {
           "type": "boolean",
           "description": "Run the agent under the guard, as --guard. Refused when the agent's hooks cannot deny."
+        },
+        "driver": {
+          "type": "string",
+          "description": "A preset name. Requires lane and reason."
+        },
+        "reason": {
+          "type": "string",
+          "description": "The reason for the driver override."
+        },
+        "routing": {
+          "enum": [
+            "static",
+            "auto"
+          ],
+          "description": "Override the fleet routing policy for this start."
+        },
+        "ticket": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "stack": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string",
+          "description": "Task ID from the plan of parentPane's tab. Retries reuse the task's tab."
         }
       },
       "additionalProperties": false
@@ -4736,6 +4795,333 @@
         "all": {
           "type": "boolean",
           "description": "Every orphan of the session. Remote while one is a worker on another host."
+        }
+      },
+      "additionalProperties": false
+    },
+    "readFleet": {
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "readFleet"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "subscribeFleet": {
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "subscribeFleet"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "unsubscribeFleet": {
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "unsubscribeFleet"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetSet": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab",
+        "patch"
+      ],
+      "properties": {
+        "type": {
+          "const": "fleetSet"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        },
+        "patch": {
+          "$ref": "#/$defs/fleetPatch"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetChoose": {
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "fleetChoose"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetClear": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab"
+      ],
+      "properties": {
+        "type": {
+          "const": "fleetClear"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleet": {
+      "type": "object",
+      "required": [
+        "type",
+        "session",
+        "owner",
+        "plans"
+      ],
+      "properties": {
+        "type": {
+          "const": "fleet"
+        },
+        "session": {
+          "$ref": "#/$defs/tabSession"
+        },
+        "owner": {
+          "type": "string",
+          "description": "Selected orchestrator tab ID. Empty shows all."
+        },
+        "plans": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/fleetPlan"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetPlan": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "Stacks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fleetStack"
+          }
+        },
+        "Tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fleetTask"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetPatch": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "Stacks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fleetStack"
+          }
+        },
+        "Tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fleetTask"
+          }
+        },
+        "RemoveStacks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "RemoveTasks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetStack": {
+      "type": "object",
+      "required": [
+        "Name"
+      ],
+      "properties": {
+        "Name": {
+          "type": "string"
+        },
+        "Branch": {
+          "type": "string"
+        },
+        "Base": {
+          "type": "string"
+        },
+        "PR": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetTask": {
+      "type": "object",
+      "required": [
+        "ID"
+      ],
+      "properties": {
+        "ID": {
+          "type": "string"
+        },
+        "Ticket": {
+          "type": "string"
+        },
+        "Title": {
+          "type": "string"
+        },
+        "Stack": {
+          "type": "string"
+        },
+        "Lane": {
+          "type": "string"
+        },
+        "Driver": {
+          "type": "string"
+        },
+        "Branch": {
+          "type": "string"
+        },
+        "Onto": {
+          "type": "string"
+        },
+        "Workspace": {
+          "type": "string"
+        },
+        "WaitsFor": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fleetWait"
+          }
+        },
+        "Outcome": {
+          "$ref": "#/$defs/fleetOutcome"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetWait": {
+      "type": "object",
+      "required": [
+        "Task"
+      ],
+      "properties": {
+        "Task": {
+          "type": "string"
+        },
+        "Until": {
+          "enum": [
+            "",
+            "pr",
+            "ci",
+            "merged"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetOutcome": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "Started": {
+          "type": "string"
+        },
+        "FirstPR": {
+          "type": "string"
+        },
+        "FailingHeads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Drivers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Respawns": {
+          "type": "integer"
+        },
+        "Result": {
+          "type": "string"
+        },
+        "Escalated": {
+          "type": "boolean"
+        },
+        "UnknownCI": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

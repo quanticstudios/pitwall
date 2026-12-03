@@ -46,6 +46,8 @@ type Server struct {
 	// Control serves the control commands (control.go); nil serves none.
 	// Only the daemon's own socket sets it.
 	Control Control
+	// Fleet reads plans on both transports. Only Control on the socket can change them.
+	Fleet FleetReader
 
 	mu     sync.Mutex
 	conns  map[*conn]bool
@@ -252,7 +254,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	err = s.send(c, map[string]any{
 		"type": "welcome", "protocol": Protocol, "deltaVersion": DeltaVersion,
 		"server":       map[string]string{"name": "pitwall", "version": s.Version},
-		"capabilities": s.capabilities(),
+		"capabilities": s.capabilities(c.lines),
 	})
 	return h.Client.Name, err
 }
@@ -273,7 +275,7 @@ func (s *Server) check(token string) bool {
 }
 
 // capabilities are the commands this server accepts.
-func (s *Server) capabilities() []string {
+func (s *Server) capabilities(lines bool) []string {
 	out := []string{}
 	if s.Chats != nil {
 		out = append([]string{"subscribeSessions", "unsubscribeSessions", "subscribe", "unsubscribe"}, commands...)
@@ -284,8 +286,14 @@ func (s *Server) capabilities() []string {
 	if _, ok := s.Chats.(Forge); ok {
 		out = append(out, forgeCommands...)
 	}
-	if s.Control != nil {
+	if s.Fleet != nil {
+		out = append(out, fleetReads...)
+	}
+	if lines && s.Control != nil {
 		out = append(out, controlCommands...)
+		if _, ok := s.Control.(fleetControl); ok {
+			out = append(out, fleetWrites...)
+		}
 	}
 	return out
 }
@@ -316,7 +324,7 @@ func (s *Server) serve(c *conn) error {
 		case f.ID == "":
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame has no id"})
 		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg)):
-		case s.usage(c, f.Type, f.ID, msg), s.control(c, f.Type, f.ID, msg):
+		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
 		default:
 			c.reply(result(f.ID, "unsupported", fmt.Sprintf("pitwall does not serve %q yet", f.Type)))
 		}

@@ -22,7 +22,7 @@ import (
 // pushed anywhere reach it too. The tab joins the current session's part
 // on host, under the calling agent's tab, as new --host does, and carries
 // this machine's timebox and nudge for lane.
-func newWorktreeOnHost(ctx context.Context, conn *cliConn, out, errOut io.Writer, m proto.StateMsg, root, host, repo, id, name string, from model.WorktreeFrom, cmd, vars []string, lane, preset, brief string, guarded bool) error {
+func newWorktreeOnHost(ctx context.Context, conn *cliConn, out, errOut io.Writer, m proto.StateMsg, root, host, repo, id string, worker proto.NewWorkspace) error {
 	session, err := currentSession(m.State, "")
 	if err := sharesHere(m, err); err != nil {
 		return err
@@ -31,26 +31,25 @@ func newWorktreeOnHost(ctx context.Context, conn *cliConn, out, errOut io.Writer
 	if err != nil {
 		return err
 	}
-	wt := &hostWorktree{msg: proto.NewWorkspace{Root: dir, From: from, Lane: lane}}
+	worker.Root = dir
+	wt := &hostWorktree{msg: worker}
 	if url, err := gitstat.Command(ctx, root, "remote", "get-url", "origin").Output(); err == nil {
 		wt.clone = string(bytes.TrimSpace(url))
 	}
-	if from.Kind == model.FromNew {
-		sha, err := gitstat.Commit(ctx, root, from.Ref)
+	if worker.From.Kind == model.FromNew {
+		sha, err := gitstat.Commit(ctx, root, worker.From.Ref)
 		if err != nil {
 			return err
 		}
 		wt.msg.From = model.WorktreeFrom{Ref: sha}
 		wt.push = func(id string) error { return pushBase(ctx, host, root, dir, sha, id) }
 	}
-	if lane != "" {
+	if worker.Lane != "" {
 		s, _ := config.Load()
-		wt.msg.Timebox, wt.msg.Nudge = s.Fleet.Timebox(lane), s.Fleet.Nudge
-		wt.msg.Driver = preset
-		wt.msg.LaneBrief, wt.msg.Guard = brief, guarded
+		wt.msg.Timebox, wt.msg.Nudge = s.Fleet.Timebox(worker.Lane), s.Fleet.Nudge
 	}
 	parent := parentHere(m.State, session.ID)
-	num, err := startOnHost(conn, m.State.Daemon, &session, host, proto.NewSession{Name: name, Cwd: dir, Cmd: cmd, Env: vars, ID: id, ParentTab: parent}, false, wt)
+	num, err := startOnHost(conn, m.State.Daemon, &session, host, proto.NewSession{Name: worker.Name, Cwd: dir, Cmd: worker.Cmd, Env: worker.Env, ID: id, ParentTab: parent}, false, wt)
 	if num == "" {
 		return err
 	}

@@ -724,7 +724,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	defer cancel()
 	d.mu.Lock()
 	d.ln, d.stop, d.served = ln, cancel, ctx
-	d.lines = &web.Server{Version: Build, Control: ctlHub{d}}
+	d.lines = &web.Server{Version: Build, Control: ctlHub{d}, Fleet: ctlHub{d}, Usage: d.o.Usage}
 	d.awakeWake = make(chan struct{}, 1)
 	d.mu.Unlock()
 	context.AfterFunc(ctx, func() {
@@ -1778,6 +1778,18 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	if m.Lane != "" {
 		settings, _ = d.fleetOn()
 	}
+	switch m.Routing {
+	case config.RoutingAuto:
+		if settings.Fleet.Routing != config.RoutingAuto && d.o.Limits != nil {
+			d.refreshFleetLimits()
+		}
+		settings.Fleet.Routing = config.RoutingAuto
+	case config.RoutingStatic:
+		settings.Fleet.Routing = config.RoutingStatic
+	case "":
+	default:
+		return fmt.Errorf("unknown fleet routing %q: use static or auto", m.Routing)
+	}
 	brief, err := workspaceBrief(settings, m)
 	if err != nil {
 		return err
@@ -1857,6 +1869,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 		ID: cmp.Or(m.ID, newID()), SessionID: p.SessionID, ProjectID: p.ID, Name: m.Name, NameSet: named, Branch: branch, Path: path, UpdatedAt: time.Now(),
 		ClientID:     m.ID != "",
 		WorktreeRoot: owned, RepoRoot: root,
+		FleetMeta: m.FleetMeta,
 	}
 	w.Parent = d.parentTab(m.ParentPane, w.SessionID)
 	if parent := d.workspace(w.Parent); parent != nil {

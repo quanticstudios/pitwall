@@ -1,10 +1,18 @@
 package model
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
 )
+
+// FleetMeta records what work a tab runs, even without a fleet plan.
+type FleetMeta struct {
+	Ticket string `json:",omitempty"`
+	Title  string `json:",omitempty"`
+	Stack  string `json:",omitempty"`
+}
 
 // FleetPlan is an orchestrator's declared work: the stacks its workers'
 // branches land in and the tasks it means to run, launched or queued. The
@@ -50,6 +58,7 @@ type FleetTask struct {
 	Stack    string      `json:",omitempty"`
 	Lane     string      `json:",omitempty"`
 	Driver   string      `json:",omitempty"` // the preset asked for
+	Branch   string      `json:",omitempty"` // the worker branch
 	Onto     string      `json:",omitempty"` // the branch it starts from and diffs against
 	WaitsFor []FleetWait `json:",omitempty"`
 	// Workspace is the worker tab's id once launched, kept after it closes.
@@ -173,11 +182,19 @@ func (patch FleetPatch) Validate() error {
 }
 
 // Apply returns p with patch applied. An upserted task without a Workspace
-// keeps the one it had.
+// keeps the one it had. A stack on the same branch keeps its base and PR
+// when the patch omits them.
 func (p FleetPlan) Apply(patch FleetPatch) FleetPlan {
 	p = p.Clone()
 	for _, s := range patch.Stacks {
 		if i := slices.IndexFunc(p.Stacks, func(o FleetStack) bool { return o.Name == s.Name }); i >= 0 {
+			if old := p.Stacks[i]; old.Branch == s.Branch {
+				s.PR = cmp.Or(s.PR, old.PR)
+				s.Base = cmp.Or(s.Base, old.Base)
+				if s.PR == old.PR {
+					s.Pull = old.Pull
+				}
+			}
 			p.Stacks[i] = s
 		} else {
 			p.Stacks = append(p.Stacks, s)
@@ -220,6 +237,9 @@ func (s State) FleetTaskOf(id string) (owner string, t FleetTask, ok bool) {
 func (s State) Ticket(w Workspace) string {
 	if _, t, ok := s.FleetTaskOf(w.ID); ok && t.Ticket != "" {
 		return t.Ticket
+	}
+	if w.FleetMeta.Ticket != "" {
+		return w.FleetMeta.Ticket
 	}
 	if t := ParseTicket(w.Name); t != "" {
 		return t

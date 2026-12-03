@@ -32,6 +32,7 @@ takes `--dry-run`.
 - The fleet map layout groups worker lanes by repository and pull request stack. It includes queued dependencies and message counts for the desktop and phone.
 - Fleet keeps linked worktrees on one rail, retains pull request connections, and shows queued tasks from the current session.
 - Fleet view: a transit map of every worker from Claimed through Working, Pushed, PR and CI into the repo's default branch, with each agent's mark and model, group and stacked pull requests, queued tickets and what they wait for, a hover card with the worker's crew, and message arrows between agents (off by default; the Messages menu or M shows the last 15 minutes or today). Up and Down step through the workers, and a window narrower than the map scrolls sideways.
+- `pitwall fleet` manages plans and selects an orchestrator. WebSocket clients can read and subscribe to plans, and local scripts can read usage. Worktree starts accept ticket details and per-launch routing or preset overrides.
 - Fleet workers keep their original task start and freeze each attempt's timebox. When a new agent takes over after repeated CI failures, pitwall keeps the previous preset and model.
 - Worktree lanes started through the control API record the preset that started the worker.
 - Settings preserves the model and effort when saving agent presets that use `.exe` commands.

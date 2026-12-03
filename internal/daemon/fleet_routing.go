@@ -54,12 +54,12 @@ func (d *Daemon) refreshFleetLimits() {
 // workspaceBrief reads the contract outside the daemon lock. An empty
 // result means that the client supplied a command or requested a shell.
 func workspaceBrief(s config.Settings, m proto.NewWorkspace) (string, error) {
-	if m.LaneBrief == "" && m.DriverOverride == "" && m.DriverReason == "" && !m.Guard {
+	if m.LaneBrief == "" && m.DriverOverride == "" && m.DriverReason == "" && m.Routing == "" && !m.Guard {
 		return "", nil
 	}
 	_, valid := s.Fleet.Lane(m.Lane)
 	// Remote static workers can bring a preset from the source machine.
-	if m.Driver != "" && len(m.Cmd) > 0 && m.DriverOverride == "" && m.DriverReason == "" &&
+	if m.Driver != "" && len(m.Cmd) > 0 && m.DriverOverride == "" && m.DriverReason == "" && m.Routing == "" &&
 		(!s.Fleet.On || !valid || s.Fleet.Routing != config.RoutingAuto) {
 		return "", nil
 	}

@@ -296,6 +296,13 @@ func startOnHost(local *cliConn, daemon string, session *model.Session, host str
 		if wt != nil && level < proto.WorktreeHostLevel {
 			return errors.New("the pitwall daemon running there is older than this pitwall and cannot make a worktree for a worker started from another machine; update pitwall there or restart its daemon")
 		}
+		if wt != nil {
+			req := wt.msg
+			req.LaneBrief, req.Guard = "", false // older hosts get the prepared lane command
+			if level < proto.Since(req) {
+				return errors.New("the pitwall daemon running there is older than these fleet flags; update pitwall there or restart its daemon")
+			}
+		}
 		return nil
 	}
 	if err := check(m.Level); err != nil {

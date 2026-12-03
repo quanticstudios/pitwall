@@ -31,6 +31,8 @@ const worktreeUsage = `usage:
                                 repo pitwall has a group for)
   pitwall worktree new <name> [--from <ref> | --branch <branch> | --pr <n>]
                        [--preset <name> | --lane <lane>] [--guard]
+                       [--ticket <id>] [--title <text>] [--stack <name>]
+                       [--routing static|auto] [--driver <preset> --reason <text>]
                        [--host <name> [--repo <path>] [--id <id>]] [-- cmd args...]
                                 open a tab in a new worktree, <repo>/.worktrees/<name>:
                                 a new branch <name> off ref (default: the default
@@ -41,6 +43,9 @@ const worktreeUsage = `usage:
                                 pushes and merges. --lane (fleet mode) runs the lane's
                                 preset with the words after -- as one brief, the worker
                                 contract before it, on the lane's host if it has one.
+                                --routing overrides the lane's routing for this start.
+                                --driver picks a preset by name and records --reason.
+                                --ticket links a matching task in the calling tab's plan.
                                 --host starts it on that [[hosts]] machine, in the repo
                                 at the same path under its home folder or at --repo,
                                 from this machine's commit, and prints #<host>:N;
@@ -79,6 +84,7 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 	flags.SetOutput(io.Discard)
 	var all, force, guarded, approve bool
 	var from, branch, preset, lane, host, tabID, repo string
+	var worker proto.NewWorkspace
 	var pr int
 	switch command {
 	case "ls":
@@ -93,6 +99,12 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		flags.StringVar(&host, "host", "", "")
 		flags.StringVar(&tabID, "id", "", "")
 		flags.StringVar(&repo, "repo", "", "")
+		flags.StringVar(&worker.FleetMeta.Ticket, "ticket", "", "")
+		flags.StringVar(&worker.FleetMeta.Title, "title", "", "")
+		flags.StringVar(&worker.FleetMeta.Stack, "stack", "", "")
+		flags.StringVar(&worker.Routing, "routing", "", "")
+		flags.StringVar(&worker.DriverOverride, "driver", "", "")
+		flags.StringVar(&worker.DriverReason, "reason", "", "")
 	case "rm":
 		flags.BoolVar(&force, "force", false, "")
 		flags.BoolVar(&approve, "teardown", false, "")
@@ -117,6 +129,11 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 	var fleetLane config.LaneSettings
 	if lane != "" {
 		fleetConfig, _ = config.Load()
+	}
+	if err := control.WorktreeRouting(fleetConfig, lane, worker.Routing, worker.DriverOverride, worker.DriverReason); err != nil {
+		return err
+	}
+	if lane != "" {
 		fleetLane, err = control.LaneRequest(fleetConfig, lane, preset, cmd)
 		if err != nil {
 			return err
@@ -177,6 +194,10 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		}
 		return listWorktrees(ctx, out, state, roots)
 	case "new":
+		fleetLevel := proto.Since(worker)
+		if host == "" && level < fleetLevel {
+			return errors.New("the pitwall daemon running is older than these fleet flags; restart or update pitwall")
+		}
 		f, err := control.WorktreeFrom(ctx, root, from, branch, pr)
 		if err != nil {
 			return err
@@ -196,41 +217,45 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		if err := varsLevel(vars, level); err != nil {
 			return err
 		}
+		worker.Name, worker.From, worker.Cmd, worker.Env, worker.Lane = args[0], f, cmd, vars, lane
+		if lane != "" {
+			worker.Driver = preset
+		}
 		if host != "" {
 			m := proto.StateMsg{State: state, Level: level}
-			return newWorktreeOnHost(ctx, conn, out, errOut, m, root, host, repo, tabID, args[0], f, cmd, vars, lane, preset, laneBrief, guarded)
+			worker.LaneBrief, worker.Guard = laneBrief, lane != "" && guarded
+			return newWorktreeOnHost(ctx, conn, out, errOut, m, root, host, repo, tabID, worker)
 		}
 		if lane != "" && level < proto.LaneLevel {
 			return errors.New("the pitwall daemon running is older than this pitwall and would not keep the lane's timebox; it works once the daemon restarts")
 		}
-		req := proto.NewWorkspace{Name: args[0], From: f, Cmd: cmd, Env: vars, ParentPane: os.Getenv("PITWALL_PANE"), Lane: lane}
+		worker.ParentPane = os.Getenv("PITWALL_PANE")
 		if lane != "" {
-			req.Driver = preset
 			if level >= proto.FleetRoutingLevel {
-				req.LaneBrief, req.Guard = laneBrief, guarded
+				worker.LaneBrief, worker.Guard = laneBrief, guarded
 			}
 			if level >= proto.FleetLaunchPathsLevel {
 				if contract := fleetConfig.Fleet.Contract; contract != "" {
-					if req.LaneContract, err = filepath.Abs(contract); err != nil {
+					if worker.LaneContract, err = filepath.Abs(contract); err != nil {
 						return err
 					}
 				}
-				for _, name := range slices.Concat([]string{fleetLane.Preset}, fleetLane.Fallbacks) {
+				for _, name := range slices.Concat([]string{worker.DriverOverride, fleetLane.Preset}, fleetLane.Fallbacks) {
 					p, ok := fleetConfig.FindPreset(name)
-					if !ok || req.LanePrograms[p.Agent] != "" {
+					if !ok || worker.LanePrograms[p.Agent] != "" {
 						continue
 					}
 					program := []string{p.Agent}
 					if absCmd(program) == nil {
-						if req.LanePrograms == nil {
-							req.LanePrograms = make(map[string]string)
+						if worker.LanePrograms == nil {
+							worker.LanePrograms = make(map[string]string)
 						}
-						req.LanePrograms[p.Agent] = program[0]
+						worker.LanePrograms[p.Agent] = program[0]
 					}
 				}
 			}
 		}
-		return newWorktree(conn, out, state, level, root, req)
+		return newWorktree(conn, out, state, level, root, worker)
 	case "rm":
 		return removeWorktree(ctx, conn, in, errOut, state, root, args[0], force, approve, level)
 	}
@@ -342,6 +367,9 @@ func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, roo
 	session, _ := currentSession(state, "")
 	if parent, err := resolveTab(state, "", ""); err == nil && level >= proto.WorkspaceRootLevel {
 		session.ID, msg.Root = parent.SessionID, root
+		if plan := state.Fleet[parent.ID]; msg.FleetMeta.Ticket != "" && plan.Task(msg.FleetMeta.Ticket) != nil {
+			msg.Task, msg.ParentTab = msg.FleetMeta.Ticket, parent.ID
+		}
 	} else {
 		group := func(st model.State) *model.Project {
 			for i, p := range st.Projects {
@@ -364,6 +392,17 @@ func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, roo
 		session.ID, msg.ProjectID = p.SessionID, p.ID
 	}
 	after, err := syncCLI(conn, msg)
+	if msg.Task != "" {
+		if plan := after.Fleet[msg.ParentTab]; plan.Task(msg.Task) != nil {
+			if n := slices.IndexFunc(numbered(after, session.ID), func(w model.Workspace) bool {
+				return w.ID == plan.Task(msg.Task).Workspace
+			}); n >= 0 {
+				_, printErr := fmt.Fprintf(out, "#%d\n", n+1)
+				return cmp.Or(printErr, err)
+			}
+		}
+		return cmp.Or(err, fmt.Errorf("fleet task %q has no open tab", msg.Task))
+	}
 	var added *model.Workspace
 	for i, w := range after.Workspaces {
 		if !slices.ContainsFunc(state.Workspaces, func(old model.Workspace) bool { return old.ID == w.ID }) {

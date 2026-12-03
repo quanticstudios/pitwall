@@ -69,6 +69,23 @@ func (d *Daemon) clearFleetPlan(owner string) {
 	d.changed()
 }
 
+func (d *Daemon) chooseFleet(session, owner string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s := d.st.Session(session)
+	if s == nil {
+		return fmt.Errorf("no session %s", session)
+	}
+	if w := d.workspace(owner); owner != "" && (w == nil || w.SessionID != session || w.Monitor) {
+		return fmt.Errorf("no orchestrator tab %s in session %s", owner, session)
+	}
+	if s.FleetOwner != owner {
+		s.FleetOwner = owner
+		d.changed()
+	}
+	return nil
+}
+
 // attachFleetTask links tab ws to task in owner's plan. Linking it again is
 // a no-op; a task another open tab runs, or a tab on another task, is an
 // error.
@@ -220,7 +237,15 @@ func taskStartID(owner, task string) string {
 // repointFleet moves plans and task links from tab old to id, which
 // reopened it. Callers hold d.mu.
 func (d *Daemon) repointFleet(old, id string) {
-	if old == id || len(d.st.Fleet) == 0 {
+	if old == id {
+		return
+	}
+	for i := range d.st.Sessions {
+		if s := &d.st.Sessions[i]; s.FleetOwner == old {
+			s.FleetOwner = id
+		}
+	}
+	if len(d.st.Fleet) == 0 {
 		return
 	}
 	m := make(map[string]model.FleetPlan, len(d.st.Fleet))

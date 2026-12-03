@@ -1,0 +1,262 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/model"
+)
+
+const fleetUsage = `usage:
+  pitwall fleet set [--session <name>] [--tab <tab>] [<file>|-]
+                          add or update tasks from a fleet map on stdin or in a file
+  pitwall fleet ls [--session <name>] [--json]
+                          list the session's fleet plans and selected orchestrator
+  pitwall fleet choose [--session <name>] <tab>|all
+                          select an orchestrator, or show all in the session
+  pitwall fleet clear [--session <name>] [--tab <tab>]
+                          drop a plan without closing its workers
+  Set and clear use the calling tab when --tab is omitted.`
+
+func runFleet(args []string, in io.Reader, out, errOut io.Writer) int {
+	if err := fleetCommand(args, in, out); err != nil {
+		fmt.Fprintln(errOut, "pitwall:", err)
+		return 1
+	}
+	return 0
+}
+
+func fleetCommand(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(fleetUsage)
+	}
+	if slices.Contains([]string{"-h", "--help", "help"}, args[0]) {
+		_, err := fmt.Fprintln(out, fleetUsage)
+		return err
+	}
+	command := args[0]
+	flags := flag.NewFlagSet("fleet "+command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	session := flags.String("session", "", "")
+	var tab string
+	var jsonOut bool
+	switch command {
+	case "set", "clear":
+		flags.StringVar(&tab, "tab", "", "")
+	case "ls":
+		flags.BoolVar(&jsonOut, "json", false, "")
+	case "choose":
+	default:
+		return fmt.Errorf("unknown command %q\n%s", command, fleetUsage)
+	}
+	pos, err := parseFlags(flags, args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		_, err := fmt.Fprintln(out, fleetUsage)
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, fleetUsage)
+	}
+	if len(pos) > 1 || (command == "ls" || command == "clear") && len(pos) != 0 || command == "choose" && len(pos) != 1 {
+		return errors.New(fleetUsage)
+	}
+	req := map[string]any{}
+	switch command {
+	case "set":
+		if len(pos) == 1 && pos[0] != "-" {
+			fd, err := os.Open(pos[0])
+			if err != nil {
+				return err
+			}
+			defer fd.Close()
+			in = fd
+		}
+		patch, err := readFleetMap(in)
+		if err != nil {
+			return fmt.Errorf("fleet map: %w", err)
+		}
+		req["type"], req["patch"] = "fleetSet", patch
+	case "clear":
+		req["type"] = "fleetClear"
+	case "ls":
+		req["type"] = "readFleet"
+	case "choose":
+		req["type"] = "fleetChoose"
+		if pos[0] != "all" {
+			tab = pos[0]
+		}
+	}
+	if tab == "" && (command == "set" || command == "clear") {
+		pane := os.Getenv("PITWALL_PANE")
+		if pane == "" {
+			return errors.New("specify --tab outside a pitwall pane")
+		}
+		tab = "@" + pane
+	}
+	if tab != "" {
+		req["tab"] = tab
+	}
+	if sess := callerSessionForJSON(*session, tab); sess != "" {
+		req["session"] = sess
+	}
+	client, _, err := dialJSON("pitwall-fleet")
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	data, err := client.call(req, 30*time.Second)
+	if err != nil || command != "ls" {
+		return err
+	}
+	if jsonOut {
+		return json.NewEncoder(out).Encode(data)
+	}
+	return printFleet(out, data)
+}
+
+type fleetMapRow struct {
+	Ticket    string            `json:"ticket"`
+	Title     string            `json:"title"`
+	Stack     string            `json:"stack"`
+	Branch    string            `json:"branch"`
+	Base      string            `json:"base_branch"`
+	Lane      string            `json:"lane"`
+	Driver    string            `json:"driver"`
+	WaitsFor  []json.RawMessage `json:"waits_for"`
+	WaitUntil model.WaitUntil   `json:"wait_until"`
+}
+
+// readFleetMap accepts the fleet skill's rows as a list, a single ticket,
+// or an object keyed by ticket ID.
+func readFleetMap(in io.Reader) (model.FleetPatch, error) {
+	raw, err := io.ReadAll(io.LimitReader(in, maxJSONLine+1))
+	if err != nil {
+		return model.FleetPatch{}, err
+	}
+	if len(raw) > maxJSONLine {
+		return model.FleetPatch{}, errors.New("input exceeds 16 MiB")
+	}
+	raw = bytes.TrimSpace(raw)
+	var rows []fleetMapRow
+	if len(raw) > 0 && raw[0] == '{' {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return model.FleetPatch{}, err
+		}
+		if fields["ticket"] != nil {
+			rows = make([]fleetMapRow, 1)
+			err = json.Unmarshal(raw, &rows[0])
+		} else {
+			for _, id := range slices.Sorted(maps.Keys(fields)) {
+				row := fleetMapRow{Ticket: id}
+				if err := json.Unmarshal(fields[id], &row); err != nil {
+					return model.FleetPatch{}, err
+				}
+				if row.Ticket != id || bytes.Equal(fields[id], []byte("null")) {
+					return model.FleetPatch{}, fmt.Errorf("invalid ticket row %q", id)
+				}
+				rows = append(rows, row)
+			}
+		}
+	} else {
+		err = json.Unmarshal(raw, &rows)
+	}
+	if err != nil {
+		return model.FleetPatch{}, err
+	}
+	if len(rows) == 0 {
+		return model.FleetPatch{}, errors.New("input has no tickets")
+	}
+	var patch model.FleetPatch
+	stacks := make(map[string]bool)
+	for _, row := range rows {
+		if strings.TrimSpace(row.Ticket) == "" {
+			return model.FleetPatch{}, errors.New("ticket is required")
+		}
+		t := model.FleetTask{ID: row.Ticket, Ticket: row.Ticket, Title: row.Title, Stack: row.Stack, Branch: row.Branch, Onto: row.Base, Lane: row.Lane, Driver: row.Driver}
+		for _, raw := range row.WaitsFor {
+			wait := model.FleetWait{Until: row.WaitUntil}
+			if raw[0] == '"' {
+				err = json.Unmarshal(raw, &wait.Task)
+			} else {
+				err = json.Unmarshal(raw, &wait)
+			}
+			if err != nil || wait.Task == "" {
+				return model.FleetPatch{}, fmt.Errorf("%s: invalid waits_for entry %s", row.Ticket, raw)
+			}
+			t.WaitsFor = append(t.WaitsFor, wait)
+		}
+		patch.Tasks = append(patch.Tasks, t)
+		if row.Stack != "" && !stacks[row.Stack] {
+			stacks[row.Stack] = true
+			patch.Stacks = append(patch.Stacks, model.FleetStack{Name: row.Stack, Branch: row.Stack})
+		}
+	}
+	return patch, patch.Validate()
+}
+
+func printFleet(out io.Writer, data map[string]any) error {
+	raw, err := json.Marshal(data["plans"])
+	if err != nil {
+		return err
+	}
+	var plans map[string]model.FleetPlan
+	if err := json.Unmarshal(raw, &plans); err != nil {
+		return err
+	}
+	owner, _ := data["owner"].(string)
+	if owner == "" {
+		owner = "all"
+	} else {
+		owner = "@" + owner
+	}
+	if _, err := fmt.Fprintln(out, "Scope:", owner); err != nil {
+		return err
+	}
+	if len(plans) == 0 {
+		_, err := fmt.Fprintln(out, "No fleet plans.")
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	for _, id := range slices.Sorted(maps.Keys(plans)) {
+		p := plans[id]
+		fmt.Fprintf(w, "@%s\n", id)
+		for _, s := range p.Stacks {
+			fmt.Fprintf(w, "  Stack %s\t%s\t%s", s.Name, s.Branch, s.Base)
+			if s.PR > 0 {
+				fmt.Fprintf(w, "\tPR #%d", s.PR)
+			}
+			fmt.Fprintln(w)
+		}
+		if len(p.Tasks) == 0 {
+			continue
+		}
+		fmt.Fprintln(w, "  TASK\tSTACK\tBRANCH\tBASE\tLANE\tDRIVER\tTAB\tWAITS FOR\tTITLE")
+		for _, t := range p.Tasks {
+			var waits []string
+			for _, wait := range t.WaitsFor {
+				until := wait.Until
+				if until == "" {
+					until = model.WaitMerged
+				}
+				waits = append(waits, wait.Task+" ("+string(until)+")")
+			}
+			tab := "queued"
+			if t.Workspace != "" {
+				tab = "@" + t.Workspace
+			}
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stack, t.Branch, t.Onto, t.Lane, t.Driver, tab, strings.Join(waits, ", "), t.Title)
+		}
+	}
+	return w.Flush()
+}

@@ -84,6 +84,7 @@ type ctl struct {
 	waits      int                // pending waitPane
 	stopTabs   context.CancelFunc // ends the tabs subscription, nil without one
 	stopEvents context.CancelFunc // ends the events subscription, nil without one
+	stopFleet  context.CancelFunc // used by the reader goroutine
 }
 
 // ctlOf is c's control state, made on first use.
@@ -610,7 +611,7 @@ func (s *Server) subscribeTabs(c *conn, id, name string) {
 	x.stopTabs = func() {
 		stop()
 		c.mu.Lock()
-		c.dropTabs()
+		c.dropControl("tabs")
 		c.mu.Unlock()
 	}
 	s.mu.Unlock()
@@ -649,7 +650,7 @@ func (s *Server) subscribeTabs(c *conn, id, name string) {
 				log.Printf("web: %q: a tabs list of %d bytes not sent", c.name, len(frame))
 				continue
 			}
-			if !c.queueControl(ctx, frame, true) {
+			if !c.queueControl(ctx, frame, "tabs") {
 				return
 			}
 			last = frame
@@ -657,10 +658,10 @@ func (s *Server) subscribeTabs(c *conn, id, name string) {
 	}()
 }
 
-// dropTabs removes the previous pending list. Callers hold c.mu.
-func (c *conn) dropTabs() {
+// dropControl removes a pending replaceable frame. Callers hold c.mu.
+func (c *conn) dropControl(kind string) {
 	c.q = slices.DeleteFunc(c.q, func(o out) bool {
-		if !o.tabs {
+		if o.replace != kind {
 			return false
 		}
 		c.frames--
@@ -672,25 +673,25 @@ func (c *conn) dropTabs() {
 
 func (c *conn) replyControl(ctx context.Context, v any) {
 	if frame := c.replyFrame(v); frame != nil {
-		c.queueControl(ctx, frame, false)
+		c.queueControl(ctx, frame, "")
 	}
 }
 
 // queueControl waits for capacity only while this wait or subscription
-// is active. A tabs list replaces the pending list. Cancellation is
+// is active. A replaceable frame supersedes one of the same kind. Cancellation is
 // checked under the queue lock, so stopped commands admit no old frames.
-func (c *conn) queueControl(ctx context.Context, frame []byte, tabs bool) bool {
+func (c *conn) queueControl(ctx context.Context, frame []byte, replace string) bool {
 	for {
 		c.mu.Lock()
 		if ctx.Err() != nil || c.overloaded {
 			c.mu.Unlock()
 			return false
 		}
-		if tabs {
-			c.dropTabs()
+		if replace != "" {
+			c.dropControl(replace)
 		}
 		if c.room(len(frame)) {
-			c.push(out{frame: frame, tabs: tabs})
+			c.push(out{frame: frame, replace: replace})
 			c.mu.Unlock()
 			return true
 		}
@@ -744,6 +745,9 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 		Lane       string   `json:"lane"`
 		Driver     string   `json:"driver"`
 		Reason     string   `json:"reason"`
+		Routing    string   `json:"routing"`
+		Ticket     string   `json:"ticket"`
+		Stack      string   `json:"stack"`
 		Clone      string   `json:"clone"`
 		At         string   `json:"at"`
 		Every      string   `json:"every"`
@@ -764,7 +768,12 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 	note := "" // a problem with a tab that did open
 	switch typ {
 	case "worktreeNew":
-		data, note, err = s.worktreeNew(ctx, st, r.Repo, r.Name, r.Session, r.ParentPane, r.Preset, r.Lane, r.Cmd, r.Guard, r.From, r.Branch, r.PR, r.Driver, r.Reason)
+		msg := proto.NewWorkspace{
+			Name: r.Name, ParentPane: r.ParentPane, Lane: r.Lane, Task: r.Task,
+			DriverOverride: r.Driver, DriverReason: r.Reason, Routing: r.Routing,
+			FleetMeta: model.FleetMeta{Ticket: r.Ticket, Title: r.Title, Stack: r.Stack},
+		}
+		data, note, err = s.worktreeNew(ctx, st, msg, r.Repo, r.Session, r.Preset, r.Cmd, r.Guard, r.From, r.Branch, r.PR)
 	case "queueAdd":
 		err = s.queueAdd(ctx, st, r.Session, r.Dir, r.Preset, r.Model, r.At, r.Every, r.Worktree, r.Cmd)
 	case "queueList":
@@ -927,7 +936,7 @@ var driveFields = map[string][]string{
 	"tabNew":      {"pane", "session"},
 	"tabClose":    {"pane", "session"},
 	"setStatus":   {"pane", "session", "text", "state", "app", "progress", "message"},
-	"worktreeNew": {"repo", "name", "session", "parentPane", "from", "branch", "pr", "preset", "lane", "cmd", "guard", "driver", "reason"},
+	"worktreeNew": {"repo", "name", "session", "parentPane", "from", "branch", "pr", "preset", "lane", "cmd", "guard", "driver", "reason", "routing", "ticket", "title", "stack", "task"},
 	"queueAdd":    {"session", "dir", "cmd", "preset", "model", "at", "every", "worktree"},
 	"queueList":   {"session"},
 	"queueDrop":   {"session", "task"},
@@ -1004,14 +1013,14 @@ func StartTab(ctx context.Context, c Control, dir, session, preset string, cmd [
 // the control command worktreeNew does; note is a setup problem of a tab
 // that opened.
 func StartWorktree(ctx context.Context, c Control, repo, name, session, preset string, cmd []string) (tab, pane, note string, err error) {
-	data, note, err := (&Server{Control: c}).worktreeNew(ctx, c.State(), repo, name, session, "", preset, "", cmd, false, "", "", 0, "", "")
+	data, note, err := (&Server{Control: c}).worktreeNew(ctx, c.State(), proto.NewWorkspace{Name: name}, repo, session, preset, cmd, false, "", "", 0)
 	tab, pane = startIDs(data)
 	return tab, pane, note, err
 }
 
 // StartWorktreeLane asks the daemon to launch a worker in a new worktree.
 func StartWorktreeLane(ctx context.Context, c Control, repo, name, session, lane, brief string) (tab, pane, note string, err error) {
-	data, note, err := (&Server{Control: c}).worktreeNew(ctx, c.State(), repo, name, session, "", "", lane, []string{brief}, false, "", "", 0, "", "")
+	data, note, err := (&Server{Control: c}).worktreeNew(ctx, c.State(), proto.NewWorkspace{Name: name, Lane: lane}, repo, session, "", []string{brief}, false, "", "", 0)
 	tab, pane = startIDs(data)
 	return tab, pane, note, err
 }
@@ -1217,19 +1226,32 @@ func (s *Server) promptPane(ctx context.Context, c *conn, id, pane, text string,
 // pitwall worktree new run there does, and answers its ids. A lane whose
 // workers start on another host is remote: this daemon starts nothing
 // elsewhere. note is a setup problem of a tab that opened.
-func (s *Server) worktreeNew(ctx context.Context, st model.State, repo, name, session, parentPane, preset, lane string, cmd []string, guarded bool, from, branch string, pr int, driver, reason string) (data map[string]any, note string, err error) {
+func (s *Server) worktreeNew(ctx context.Context, st model.State, msg proto.NewWorkspace, repo, session, preset string, cmd []string, guarded bool, from, branch string, pr int) (data map[string]any, note string, err error) {
+	parentPane, lane := msg.ParentPane, msg.Lane
 	switch {
 	case !filepath.IsAbs(repo):
 		return nil, "", ctlErr{"invalid", "repo must be an absolute path"}
-	case strings.TrimSpace(name) == "":
+	case strings.TrimSpace(msg.Name) == "":
 		return nil, "", ctlErr{"invalid", "name is required: the worktree's folder and branch"}
 	case parentPane != "" && !slices.ContainsFunc(st.Panes, func(p model.Pane) bool { return p.ID == parentPane }):
 		return nil, "", ctlErr{"not-found", fmt.Sprintf("no pane %s", parentPane)}
-	case lane == "" && (driver != "" || reason != ""):
-		return nil, "", ctlErr{"invalid", "driver and reason require a lane"}
+	case msg.Task != "" && parentPane == "":
+		return nil, "", ctlErr{"invalid", "task requires the orchestrator's parentPane"}
 	}
 	settings := s.Control.Settings()
-	msg := proto.NewWorkspace{Name: name, ParentPane: parentPane, Lane: lane, ID: newStartID()}
+	if err := control.WorktreeRouting(settings, lane, msg.Routing, msg.DriverOverride, msg.DriverReason); err != nil {
+		return nil, "", ctlErr{"invalid", err.Error()}
+	}
+	if msg.Task == "" {
+		msg.ID = newStartID()
+	} else {
+		for _, p := range st.Panes {
+			if p.ID == parentPane {
+				msg.ParentTab = p.WorkspaceID
+				break
+			}
+		}
+	}
 	if lane != "" {
 		l, err := control.LaneRequest(settings, lane, preset, cmd)
 		if err != nil {
@@ -1239,7 +1261,6 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, repo, name, se
 			return nil, "", ctlErr{"remote", fmt.Sprintf("lane %s starts its workers on %s: run pitwall worktree new --lane %s, or connect to that host's socket", lane, l.Host, lane)}
 		}
 		msg.LaneBrief, msg.Guard = strings.Join(cmd, " "), guarded
-		msg.DriverOverride, msg.DriverReason = driver, reason
 	} else {
 		caller := control.Caller{Pane: parentPane}
 		msg.Cmd, msg.Env, err = control.Launch(settings, preset, guarded || control.WorkerGuard(settings, caller, cmd, preset), cmd)
@@ -1284,8 +1305,17 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, repo, name, se
 	}
 	err = s.Control.Do(ctx, msg)
 	st = s.Control.State()
-	w := st.Workspace(msg.ID)
+	id := msg.ID
+	if msg.Task != "" {
+		if plan := st.Fleet[msg.ParentTab]; plan.Task(msg.Task) != nil {
+			id = plan.Task(msg.Task).Workspace
+		}
+	}
+	w := st.Workspace(id)
 	if w == nil {
+		if err == nil && id != "" && msg.Task != "" {
+			return map[string]any{"tab": id}, "", nil // a retry of a task whose tab closed
+		}
 		if err == nil {
 			err = ctlErr{"conflict", "the worktree's tab did not open"}
 		}

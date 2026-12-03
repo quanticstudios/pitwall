@@ -63,6 +63,19 @@ func TestFleetPlanApply(t *testing.T) {
 	}
 }
 
+func TestFleetPatchKeepsStackPR(t *testing.T) {
+	pull := &PR{Number: 12}
+	plan := FleetPlan{Stacks: []FleetStack{{Name: "ui", Branch: "fleet/ui", Base: "main", PR: 12, Pull: pull}}}
+	stack := FleetStack{Name: "ui", Branch: "fleet/ui"}
+	if got := plan.Apply(FleetPatch{Stacks: []FleetStack{stack}}).Stacks[0]; got.Pull != pull || got.PR != 12 || got.Base != "main" {
+		t.Fatalf("refreshed stack lost its PR: %+v", got)
+	}
+	stack.PR = 13
+	if got := plan.Apply(FleetPatch{Stacks: []FleetStack{stack}}).Stacks[0]; got.Pull != nil || got.PR != 13 {
+		t.Fatalf("stack kept the wrong PR: %+v", got)
+	}
+}
+
 func TestTicket(t *testing.T) {
 	for in, want := range map[string]string{
 		"eng-3564-fleet-plan":       "",
@@ -84,6 +97,7 @@ func TestTicket(t *testing.T) {
 		{Workspace{ID: "w2", Name: "ENG-5 named", Branch: "ENG-6-branch"}, "ENG-5"},
 		{Workspace{ID: "w3", Name: "worker", Branch: "fleet/ENG-6-branch"}, "ENG-6"},
 		{Workspace{ID: "w4", Name: "worker", Branch: "main"}, ""},
+		{Workspace{ID: "w5", Name: "ENG-7 named", FleetMeta: FleetMeta{Ticket: "EXPLICIT-1"}}, "EXPLICIT-1"},
 	} {
 		if got := st.Ticket(c.w); got != c.want {
 			t.Errorf("Ticket(%+v) = %q, want %q", c.w, got, c.want)

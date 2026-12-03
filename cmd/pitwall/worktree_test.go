@@ -173,10 +173,30 @@ timebox = 15
 	if code, out, _ := worktreeOutput("lanes"); code != 0 || !strings.Contains(out, "small   Quick") || !strings.Contains(out, "15m") || !strings.Contains(out, "(none: lane off)") {
 		t.Fatalf("lanes %d %q", code, out)
 	}
+	fakeCLI(t, cliExchange{state: before, level: proto.Level}, cliExchange{
+		request: proto.NewWorkspace{
+			ProjectID: "g", Name: "fix", Lane: "small", LaneBrief: "Fix login.",
+			LaneContract: contract, LanePrograms: map[string]string{"sh": sh},
+			FleetMeta: model.FleetMeta{Ticket: "DEMO-1", Title: "Fix login", Stack: "fleet/cli"},
+			Routing:   "auto", DriverOverride: "Quick", DriverReason: "Compare presets",
+		}, state: after,
+	})
+	if code, out, stderr := worktreeOutput("new", "fix", "--lane", "small", "--ticket", "DEMO-1", "--title", "Fix login", "--stack", "fleet/cli", "--routing", "auto", "--driver", "Quick", "--reason", "Compare presets", "--", "Fix login."); code != 0 || out != "#1\n" {
+		t.Fatalf("fleet launch flags: %d %q %s", code, out, stderr)
+	}
+	fakeCLI(t, cliExchange{state: before, level: proto.FleetLaunchOptionsLevel - 1})
+	if code, _, stderr := worktreeOutput("new", "fix", "--ticket", "DEMO-1"); code == 0 || !strings.Contains(stderr, "older than these fleet flags") {
+		t.Fatalf("old daemon: %d %q", code, stderr)
+	}
 	for args, want := range map[string]string{
-		"new x --lane big -- go":                  `no lane "big"`,
-		"new x --lane small":                      "--lane needs a brief",
-		"new x --lane small --preset Quick -- go": "one of --preset and --lane",
+		"new x --lane big -- go":                                 `no lane "big"`,
+		"new x --lane small":                                     "--lane needs a brief",
+		"new x --lane small --preset Quick -- go":                "one of --preset and --lane",
+		"new x --lane small --routing random -- go":              "use static or auto",
+		"new x --routing auto":                                   "require --lane",
+		"new x --lane small --driver Quick -- go":                "--driver requires --reason",
+		"new x --lane small --reason why -- go":                  "--reason requires --driver",
+		"new x --lane small --driver Missing --reason why -- go": "unknown preset",
 	} {
 		if code, _, stderr := worktreeOutput(strings.Fields(args)...); code == 0 || !strings.Contains(stderr, want) {
 			t.Errorf("%s: %d %q, want %q", args, code, stderr, want)

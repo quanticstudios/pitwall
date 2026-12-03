@@ -86,7 +86,7 @@ func answers(t *testing.T, sock string) {
 }
 
 // TestJSONSocket: the socket answers a JSON hello with welcome and the
-// control commands alone, refuses a bad protocol with a close line, serves
+// socket commands, refuses a bad protocol with a close line, serves
 // no chat command, and gob clients on it work as before.
 func TestJSONSocket(t *testing.T) {
 	sock, stop := run(t, &fakes{statsCalls: map[string]int{}})
@@ -102,8 +102,9 @@ func TestJSONSocket(t *testing.T) {
 		}
 	}
 	c := dialJSON(t, sock)
-	if caps := fmt.Sprint(c.hello(t)["capabilities"]); caps != fmt.Sprint(controlCommands) {
-		t.Fatalf("capabilities %v, want %v", caps, controlCommands)
+	wantCaps := append([]string{"readFleet", "subscribeFleet", "unsubscribeFleet"}, controlCommands...)
+	if caps := fmt.Sprint(c.hello(t)["capabilities"]); caps != fmt.Sprint(wantCaps) {
+		t.Fatalf("capabilities %v, want %v", caps, wantCaps)
 	}
 	for i, typ := range []string{"subscribeSessions", "listSessions", "start", "mergePR", "readUsage"} {
 		c.line(t, fmt.Sprintf(`{"type":%q,"id":"%d"}`, typ, i))
