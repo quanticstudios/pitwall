@@ -104,8 +104,9 @@ type Lane struct {
 	Additions int
 	Deletions int
 	Crew      []Crew
-	// Escalated is set once pitwall has respawned the lane on a stronger
-	// model after repeat red checks.
+	// Escalated is set once pitwall has started a replacement agent on the
+	// lane after repeat red checks: the outcome counts a respawn. Telling
+	// the parent, or a respawn that failed to start, leaves it false.
 	Escalated bool
 
 	Land Land
@@ -274,12 +275,15 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	l := &Lane{
 		ID: w.ID, Workspace: w.ID, Owner: owner, Branch: w.Branch,
 		Ticket: st.Ticket(w), Title: name(w), Lane: w.Lane.Name,
-		State: st.WorkerLaneState(w), Timebox: w.Lane.Timebox, Escalated: w.Lane.Escalated,
+		State: st.WorkerLaneState(w), Timebox: w.Lane.Timebox,
 	}
+	outcome := w.Lane.Outcome
 	if t != nil {
+		outcome = cmp.Or(t.Outcome, outcome)
 		l.Task, l.Onto, l.Title = t.ID, t.Onto, cmp.Or(t.Title, l.Title)
 		l.Lane = cmp.Or(l.Lane, t.Lane)
 	}
+	l.Escalated = outcome != nil && outcome.Respawns > 0
 	l.Driver = Driver{
 		Provider: provider(st, w.ID), Preset: w.Lane.Driver, Model: w.Lane.Model, Effort: w.Lane.Effort,
 		PrevPreset: w.Lane.PrevDriver, PrevModel: w.Lane.PrevModel, Reason: w.Lane.RouteReason,
