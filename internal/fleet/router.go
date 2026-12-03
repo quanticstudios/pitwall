@@ -36,7 +36,7 @@ type Decision struct {
 	Reason       string
 	Rejected     []Rejection
 	UsageUnknown bool      // any missing or stale usage for Preset
-	NextReset    time.Time // earliest known blocking reset when all candidates are rejected
+	NextReset    time.Time // earliest known time all blocking usage windows reset for a candidate
 }
 
 // Rejection explains why auto routing skipped a candidate.
@@ -104,7 +104,7 @@ func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Deci
 }
 
 func checkUsage(state RouteState, provider model.Provider, threshold float64) (reason string, reset time.Time, unknown bool) {
-	var known bool
+	var known, resetUnknown bool
 	var highest float64
 	for _, limit := range state.Limits {
 		if limit.Provider != provider || limit.Profile != state.Profile {
@@ -124,7 +124,9 @@ func checkUsage(state RouteState, provider model.Provider, threshold float64) (r
 			if w.Used < threshold {
 				continue
 			}
-			if !w.Resets.IsZero() && (reset.IsZero() || w.Resets.Before(reset)) {
+			if w.Resets.IsZero() {
+				resetUnknown = true
+			} else if w.Resets.After(reset) {
 				reset = w.Resets
 			}
 			if w.Used > highest {
@@ -146,6 +148,9 @@ func checkUsage(state RouteState, provider model.Provider, threshold float64) (r
 				reason = fmt.Sprintf("%s %s at %g%% (limit %g%%)", label, window, w.Used, threshold)
 			}
 		}
+	}
+	if resetUnknown {
+		reset = time.Time{}
 	}
 	return reason, reset, unknown || !known
 }

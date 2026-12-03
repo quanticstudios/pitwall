@@ -16,6 +16,7 @@ func TestSelect(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	soon := now.Add(time.Hour)
 	later := now.Add(2 * time.Hour)
+	weekly := now.Add(72 * time.Hour)
 	claude, codex, agy := model.ProviderClaude, model.ProviderCodex, model.ProviderAntigravity
 	op, sol, neon := "Opus high", "Sol high", "Neon high"
 	lane := config.LaneSettings{Name: "small", Preset: op, Fallbacks: []string{sol, neon}}
@@ -29,7 +30,15 @@ func TestSelect(t *testing.T) {
 		{Minutes: 10080, Used: 91, Resets: later},
 	}}
 	solLimit := flow.Limit{Provider: codex, Seen: now, Windows: []flow.Window{{Minutes: 300, Used: 85, Resets: soon}}}
+	multipleBlocks := flow.Limit{Provider: claude, Seen: now, Windows: []flow.Window{
+		{Minutes: 300, Used: 90, Resets: soon},
+		{Minutes: 10080, Used: 95, Resets: weekly},
+	}}
+	unknownReset := multipleBlocks
+	unknownReset.Windows = slices.Clone(multipleBlocks.Windows)
+	unknownReset.Windows[1].Resets = time.Time{}
 	opusSkip := "skipped Opus high: Claude weekly at 91% (limit 85%)"
+	multipleSkip := "skipped Opus high: Claude weekly at 95% (limit 85%)"
 	solSkip := "skipped Sol high: Codex 5h at 85% (limit 85%)"
 	for _, tc := range []struct {
 		name, policy, pick, reason string
@@ -68,6 +77,12 @@ func TestSelect(t *testing.T) {
 			reason: "all candidates over their limit", fallbacks: []string{sol}, reset: soon,
 			state:    RouteState{Limits: []flow.Limit{solLimit, opusLimit}},
 			rejected: []Rejection{{op, opusSkip, false}, {sol, solSkip, false}}},
+		{name: "candidate waits for both blocking windows", policy: config.RoutingAuto, pick: op,
+			fallbacks: []string{}, reset: weekly, state: RouteState{Limits: []flow.Limit{multipleBlocks}},
+			rejected: []Rejection{{op, multipleSkip, false}}},
+		{name: "any blocking window without a reset makes the candidate reset unknown", policy: config.RoutingAuto, pick: op,
+			fallbacks: []string{}, state: RouteState{Limits: []flow.Limit{unknownReset}},
+			rejected: []Rejection{{op, multipleSkip, false}}},
 		{name: "all capped returns preferred with unknown reset", policy: config.RoutingAuto, pick: op, unknown: true,
 			reason: "all candidates over their limit", fallbacks: []string{}, caps: map[model.Provider]int{claude: 1},
 			state:    RouteState{Running: map[model.Provider]int{claude: 2}},
