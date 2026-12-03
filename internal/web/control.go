@@ -1241,6 +1241,9 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, repo, name, se
 		return nil, "", ctlErr{"invalid", err.Error()}
 	}
 	msg := proto.NewWorkspace{Name: name, From: f, Cmd: cmd, Env: vars, ParentPane: parentPane, Lane: lane, ID: newStartID()}
+	if lane != "" {
+		msg.Driver = preset
+	}
 	if parentPane != "" {
 		msg.Root = root // the worktree joins the parent's group, as from that pane
 	} else {

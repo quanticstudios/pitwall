@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Fleet workers keep their original task start and freeze each attempt's timebox. When a new agent takes over after repeated CI failures, pitwall keeps the previous preset and model.
+- Worktree lanes started through the control API record the preset that started the worker.
 
 ## v0.3.26
 
