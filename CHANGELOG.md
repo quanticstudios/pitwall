@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Starting a fleet task reports an error when its bound tab is missing and has no recorded start.
 - Fleet workers keep their original task start and freeze each attempt's timebox. When a new agent takes over after repeated CI failures, pitwall keeps the previous preset and model.
 - Worktree lanes started through the control API record the preset that started the worker.
 - Settings preserves the model and effort when saving agent presets that use `.exe` commands.

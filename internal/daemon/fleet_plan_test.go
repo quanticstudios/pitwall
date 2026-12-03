@@ -370,6 +370,25 @@ func TestFleetTaskRetryAfterReopen(t *testing.T) {
 	}
 }
 
+func TestFleetTaskStartStaleBinding(t *testing.T) {
+	d, f, orch := closedDaemon(t, t.TempDir())
+	const missing = "00000000000000a1"
+	p := fleetPlan()
+	p.Tasks[0].Workspace = missing
+	must(t, d.setFleetPlan(orch, p))
+	start := proto.NewWorkspace{ProjectID: d.st.Workspaces[0].ProjectID, ParentPane: d.st.Panes[0].ID, Task: "t1", Cmd: []string{"claude"}}
+	panes := len(f.panes)
+	for _, id := range []string{"", missing} {
+		start.ID = id
+		if err := d.newWorkspace(t.Context(), start); err == nil || !strings.Contains(err.Error(), missing) {
+			t.Errorf("start with id %q and missing tab %s: %v", id, missing, err)
+		}
+	}
+	if got, _ := plan(d, orch); got.Task("t1").Workspace != missing || len(f.panes) != panes {
+		t.Fatalf("refused start changed the binding or started a pane: %+v", got.Task("t1"))
+	}
+}
+
 // TestGroupPRsApart keeps group polls off the ordinary PR poller's rate
 // limit pause and inside their own time budget.
 func TestGroupPRsApart(t *testing.T) {

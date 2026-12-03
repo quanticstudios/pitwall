@@ -154,9 +154,7 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 
 // fleetTaskStart fills in m's plan owner and, when it has none, its tab id
 // from its Task, and checks the task can start. replay is true when the
-// task already has a tab from a start without an id, or from one with m's:
-// a retry, which must not start another worker even when the orchestrator
-// reopened under another id. Callers hold d.mu.
+// binding resolves to a live tab or a recorded start. Callers hold d.mu.
 func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) (replay bool, err error) {
 	if m.ParentTab == "" {
 		if t := d.paneTab(m.ParentPane); t != nil {
@@ -165,7 +163,10 @@ func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) (replay bool, err error) 
 	}
 	p := d.st.Fleet[m.ParentTab]
 	if t := p.Task(m.Task); t != nil && t.Workspace != "" && (m.ID == "" || m.ID == t.Workspace) {
-		return true, nil
+		if _, started := d.st.Starts[t.Workspace]; started || d.workspace(t.Workspace) != nil {
+			return true, nil
+		}
+		return false, fmt.Errorf("fleet task %q is bound to missing tab %s", m.Task, t.Workspace)
 	}
 	if m.ID == "" {
 		m.ID = taskStartID(m.ParentTab, m.Task)
