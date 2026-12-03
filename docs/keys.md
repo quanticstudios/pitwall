@@ -100,6 +100,7 @@ conventional:
 | Ctrl+Shift+U                            | Go to the tab that needs you, newest first, in any session |
 | Ctrl+Alt+U                             | Jump to the pane you last sent an agent prompt, across sessions |
 | Ctrl+Shift+M                            | Show or hide the board: every agent tab as a card, by what it needs |
+| Ctrl+Alt+F                              | Show or hide the fleet view: every worker as a transit map, with an inspector |
 | Ctrl+Alt+M                              | Show or hide the monitor: the machine's CPU, memory, drives, network and processes |
 | Ctrl+Alt+S                              | Show or hide skillshare, while its CLI is on PATH         |
 | Ctrl+Shift+Y / Ctrl+Shift+D             | Allow / Deny the permission prompt of the focused pane, else of the shown tab |
@@ -154,6 +155,7 @@ aide:
 | Alt+U                             | Go to the tab that needs you, newest first, in any session |
 | Ctrl+Alt+U                             | Jump to the pane you last sent an agent prompt, across sessions |
 | Ctrl+Shift+M                      | Show or hide the board                         |
+| Ctrl+Alt+F                        | Show or hide the fleet view                    |
 | Ctrl+Alt+M                        | Show or hide the monitor                       |
 | Ctrl+Alt+S                        | Show or hide skillshare                        |
 | Ctrl+Shift+Y / Ctrl+Shift+D       | Allow / Deny the permission prompt of the focused pane, else of the shown tab |
@@ -354,6 +356,23 @@ the board (see [the board](usage.md#the-board)):
 
 Allow and Deny act on the card with the focus ring, never on a pane behind
 the board.
+
+`toggle_fleet` shows the fleet view in place of the panes and the agent
+panel, or hides it. Its default is Ctrl+Alt+F in conventional and aide,
+Cmd+Option+F in mac. Crew's expand button opens it too, and so does a bare
+F while Crew has the keys (click Crew first). Find keeps Ctrl+Shift+F. In
+the fleet view:
+
+| Keys      | Action                                                              |
+| --------- | ------------------------------------------------------------------- |
+| Up / Down | The worker above / below on the map                                |
+| Enter     | Show the selected worker's tab and close the fleet view             |
+| Space     | Peek at the selected worker's tab over the map                      |
+| M         | Messages between Off and the last mode you picked, Live at first    |
+| F         | Close the fleet view                                                |
+| Esc       | Close the open menu, then the peek, then the fleet view             |
+
+Closing the fleet view gives the keys back to what had them before.
 
 Peek shows another tab's focused pane in a card over the tab you are on.
 Alt+click a sidebar row, an agent under a row or a board card, press Space

@@ -827,6 +827,19 @@ func (v *View) drawBar(gtx layout.Context, th *theme.Theme, f Frame, r image.Rec
 		x += p.text(graph.Point{X: x, Y: mid - 9}, th.UIFont, theme.Body, th.Muted, txt) + 14
 	}
 	right := float32(r.Dx())/p.px - 18
+	// Close [Esc] ends the bar, as the mockup's.
+	{
+		m := op.Record(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(r.Dx(), r.Dy())}
+		d := kit.ButtonHint(g, th, &v.close, kit.Secondary, kit.Small, "Close", "Esc")
+		call := m.Stop()
+		right -= float32(d.Size.X) / p.px
+		co := op.Offset(image.Pt(int(right*p.px), (r.Dy()-d.Size.Y)/2)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		co.Pop()
+		right -= 12
+	}
 	ddX := right - float32(ddW)
 	for _, c := range chips(th, f.Graph) {
 		txt := strconv.Itoa(c.n) + " " + c.word
@@ -855,6 +868,7 @@ func (v *View) drawBar(gtx layout.Context, th *theme.Theme, f Frame, r image.Rec
 	p.textC(ddX-98+lw+17, mid-8, mono(th), theme.Small, th.Muted, "M")
 
 	tr := image.Rectangle{Min: p.pt(graph.Point{X: ddX, Y: mid - 14}).Round(), Max: p.pt(graph.Point{X: right, Y: mid + 14}).Round()}
+	v.ddRect = tr.Add(r.Min)
 	to := op.Offset(tr.Min).Push(gtx.Ops)
 	g := gtx
 	g.Constraints = layout.Exact(tr.Size())

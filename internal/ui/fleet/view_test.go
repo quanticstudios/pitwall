@@ -136,7 +136,7 @@ func TestMKeyTogglesOffAndLive(t *testing.T) {
 func TestDropdownPicksToday(t *testing.T) {
 	h := newHarness(Fake(shotNow))
 	h.frame(0)
-	trigger := f32.Pt(float32(h.size.X)-18-float32(ddW)/2, float32(barH)/2)
+	trigger := f32.Pt(float32(h.v.ddRect.Min.X+h.v.ddRect.Max.X)/2, float32(barH)/2)
 	h.click(trigger)
 	h.frame(time.Millisecond)
 	if !h.v.ddOpen {

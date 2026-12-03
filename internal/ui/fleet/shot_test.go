@@ -173,3 +173,20 @@ func TestFleetShotHover(t *testing.T) {
 	l.Ticket = "ENG-35330000"
 	shot(t, "fleet-long-label", image.Pt(1280, 860), &View{}, long, nil)
 }
+
+// TestFleetShotInspector draws Fleet at 1440 with the inspector on the
+// worker with a question, in dark and light, and on the respawned worker
+// and the one with a crew.
+func TestFleetShotInspector(t *testing.T) {
+	lc, _ := config.Builtin("aide-light")
+	light, err := theme.New(lc, config.Font{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := inspected().f
+	shotIn(t, "fleet-inspector-dark-1440", theme.Dark(), image.Pt(1440, 860), &View{Selected: "w3"}, f, nil)
+	shotIn(t, "fleet-inspector-light-1440", light, image.Pt(1440, 860), &View{Selected: "w3"}, f, nil)
+	f.Inspect.Question, f.Inspect.Options = "", nil
+	shot(t, "fleet-inspector-respawned-1440", image.Pt(1440, 860), &View{Selected: "w5"}, f, nil)
+	shot(t, "fleet-inspector-crew-1280", image.Pt(1280, 860), &View{Selected: "w4", Messages: graph.MessagesLive}, f, nil)
+}

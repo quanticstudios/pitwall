@@ -37,6 +37,12 @@ type Frame struct {
 	Paths    map[string]string         // lane id to its worktree, for the hover card
 	Crew     map[string][]crew.Item    // lane id to its own crew, for the hover card
 	Agents   map[string]model.Provider // a crew tab's agent, by tab id
+	// Inspect is the selected worker's question, messages and presets
+	// for the inspector.
+	Inspect Inspect
+	// Covered is set while something over the view, a peek, holds the
+	// keys: the view takes none, Esc included.
+	Covered bool
 }
 
 // Post is a message as the ticker shows it, From and To by name.
@@ -49,6 +55,8 @@ type Post struct {
 type Result struct {
 	Hover  graph.Hit // what is under the pointer
 	Picked string    // the lane a click or Up/Down selected this frame, "" for none
+	Act    Act       // what the inspector, Enter or Space asked of the selected worker
+	Close  bool      // Esc, F or the Close button
 }
 
 // Sizes in dp.
@@ -83,7 +91,10 @@ type View struct {
 	hover   sidebar.HoverTimer
 
 	ddOpen bool
+	close  widget.Clickable
+	insp   inspector
 	ddBtn  widget.Clickable
+	ddRect image.Rectangle // the trigger, for tests
 	ddRows [len(MessageLabels)]widget.Clickable
 	dd     kit.Dropdown
 
@@ -92,6 +103,10 @@ type View struct {
 	widths, oldWidths map[string]float32
 	widthKey          [2]float32
 }
+
+// Focus has the view take the keyboard again on its next frame, as when
+// it opens: after a peek over it closes, say.
+func (v *View) Focus() { v.focused = false }
 
 // Toggle flips Messages between Off and Live, as the M key does.
 func (v *View) Toggle() {
@@ -109,11 +124,22 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	px := gtx.Metric.PxPerDp
 	v.px = px
 	bar, tick := gtx.Dp(barH), gtx.Dp(tickerH)
-	v.mapRect = image.Rect(0, bar, size.X, max(bar, size.Y-tick))
+	sel, base, inspecting := v.selected(f.Graph)
+	mapW := size.X
+	if inspecting {
+		mapW = max(0, size.X-InspectorWidth(gtx, size.X))
+	}
+	v.mapRect = image.Rect(0, bar, mapW, max(bar, size.Y-tick))
 
-	res.Picked = v.input(gtx, f.Graph)
+	res.Picked, res.Act.Kind, res.Close = v.input(gtx, f)
+	for v.close.Clicked(gtx) {
+		res.Close = true
+	}
+	if res.Act.Kind != ActNone {
+		res.Act.Lane = v.Selected
+	}
 
-	viewW, viewH := float32(size.X)/px, float32(v.mapRect.Dy())/px
+	viewW, viewH := float32(mapW)/px, float32(v.mapRect.Dy())/px
 	o := graph.Options{
 		Width:    min(viewW, mapMaxW),
 		Messages: v.Messages != graph.MessagesOff,
@@ -181,7 +207,12 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	off.Pop()
 	cl.Pop()
 
-	v.drawTicker(gtx, th, f, image.Rect(0, size.Y-tick, size.X, size.Y))
+	v.drawTicker(gtx, th, f, image.Rect(0, size.Y-tick, mapW, size.Y))
+	if inspecting {
+		if a := v.drawInspector(gtx, th, f, sel, base, image.Rect(mapW, bar, size.X, size.Y)); a.Kind != ActNone {
+			res.Act = a
+		}
+	}
 	v.drawBar(gtx, th, f, image.Rect(0, 0, size.X, bar))
 	if id := v.hover.Shown(); id != "" {
 		v.drawCard(gtx, th, f, id)
@@ -242,10 +273,13 @@ func (v *View) Step(g graph.Graph, dir int) string {
 }
 
 // input reads the frame's pointer and key events and returns the lane a
-// click or Up/Down selected.
-func (v *View) input(gtx layout.Context, g graph.Graph) string {
-	picked := ""
-	if !v.focused {
+// click or Up/Down selected, what Enter or Space asked of the selected
+// worker, and whether Esc or F closes the view.
+func (v *View) input(gtx layout.Context, f Frame) (picked string, act ActKind, closing bool) {
+	g := f.Graph
+	if f.Covered {
+		v.focused = false // take the keyboard back once the cover goes
+	} else if !v.focused {
 		// Fleet takes the keyboard when it opens, so its first M is its own.
 		v.focused = true
 		gtx.Execute(key.FocusCmd{Tag: v})
@@ -303,9 +337,17 @@ func (v *View) input(gtx layout.Context, g graph.Graph) string {
 			gtx.Execute(key.FocusCmd{Tag: v})
 		}
 	}
+	filters := []event.Filter{key.FocusFilter{Target: v}, key.Filter{Focus: v, Name: "M"}, key.Filter{Focus: v, Name: "F"},
+		key.Filter{Focus: v, Name: key.NameUpArrow}, key.Filter{Focus: v, Name: key.NameDownArrow},
+		key.Filter{Focus: v, Name: key.NameReturn}, key.Filter{Focus: v, Name: key.NameEnter}, key.Filter{Focus: v, Name: key.NameSpace}}
+	if f.Covered {
+		filters = filters[:1]
+	} else {
+		// Esc reaches the view wherever the keyboard is, as the board's.
+		filters = append(filters, key.Filter{Name: key.NameEscape})
+	}
 	for {
-		ev, ok := gtx.Event(key.FocusFilter{Target: v}, key.Filter{Focus: v, Name: "M"},
-			key.Filter{Focus: v, Name: key.NameUpArrow}, key.Filter{Focus: v, Name: key.NameDownArrow})
+		ev, ok := gtx.Event(filters...)
 		if !ok {
 			break
 		}
@@ -316,10 +358,34 @@ func (v *View) input(gtx layout.Context, g graph.Graph) string {
 		switch e.Name {
 		case "M":
 			v.Toggle()
+		case "F":
+			closing = true
+		case key.NameEscape:
+			// The open menu first, then the confirm row, then the view.
+			switch {
+			case v.ddOpen:
+				v.ddOpen = false
+				v.dd.Close(gtx)
+			case v.insp.open:
+				v.insp.open = false
+				v.insp.dd.Close(gtx)
+			case v.insp.pick != "":
+				v.insp.pick = ""
+			default:
+				closing = true
+			}
 		case key.NameUpArrow:
 			picked = v.Step(g, -1)
 		case key.NameDownArrow:
 			picked = v.Step(g, 1)
+		case key.NameReturn, key.NameEnter:
+			if _, _, ok := v.selected(g); ok {
+				act = ActShow
+			}
+		case key.NameSpace:
+			if _, _, ok := v.selected(g); ok {
+				act = ActPeek
+			}
 		}
 	}
 	for v.ddBtn.Clicked(gtx) {
@@ -330,7 +396,25 @@ func (v *View) input(gtx layout.Context, g graph.Graph) string {
 			v.dd.Close(gtx)
 		}
 	}
-	return picked
+	return picked, act, closing
+}
+
+// selected is the selected lane, a worker on the map, with its repo's
+// base; false when none is.
+func (v *View) selected(g graph.Graph) (*graph.Lane, string, bool) {
+	if v.Selected == "" {
+		return nil, "", false
+	}
+	for _, r := range g.Repos {
+		for _, gr := range r.Groups {
+			for _, l := range gr.Lanes {
+				if l.ID == v.Selected && !l.Queued {
+					return l, r.Base, true
+				}
+			}
+		}
+	}
+	return nil, "", false
 }
 
 // workerAt is the worker lane under view pixel p, "" for none or a queued
