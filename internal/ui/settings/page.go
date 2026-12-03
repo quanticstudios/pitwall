@@ -926,6 +926,12 @@ func chatWidthName(dp int) string {
 // stepper is aide-styled − value + with a reset arrow once the value is
 // not the default. The default is written by removing the key.
 func (p *Page) stepper(table, k string, v, lo, hi, step, def float64) gl.Widget {
+	return p.stepperOf(table, k, v, lo, hi, step, def, nil)
+}
+
+// stepperOf is stepper with value drawing the value between the buttons,
+// given the setter the buttons use; nil draws it as text.
+func (p *Page) stepperOf(table, k string, v, lo, hi, step, def float64, value func(gtx gl.Context, set func(float64)) gl.Dimensions) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		th := p.th
 		id := table + "." + k
@@ -953,6 +959,9 @@ func (p *Page) stepper(table, k string, v, lo, hi, step, def float64) gl.Widget 
 					return hstack(gtx, 0,
 						func(gtx gl.Context) gl.Dimensions { return p.iconButton(gtx, p.btn(id+"-"), minusGlyph) },
 						func(gtx gl.Context) gl.Dimensions {
+							if value != nil {
+								return value(gtx, set)
+							}
 							w := gtx.Dp(52)
 							m := op.Record(gtx.Ops)
 							d := p.text(gtx, th.UIFont, p.th.Sp(theme.Body), th.Fg, config.Number(v))

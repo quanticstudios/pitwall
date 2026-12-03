@@ -263,6 +263,99 @@ func TestFleetAddPresetNamedAsPrompt(t *testing.T) {
 	}
 }
 
+// fleetControl is the control of the Fleet row labeled label.
+func fleetControl(t *testing.T, p *Page, label string) gl.Widget {
+	t.Helper()
+	for _, sec := range p.fleet() {
+		for _, r := range sec.rows {
+			if r.label == label {
+				return r.control
+			}
+		}
+	}
+	t.Fatalf("no Fleet row %q", label)
+	return nil
+}
+
+// The routing dropdown, the threshold and the caps save through their
+// controls: a cap above 64 steps up, a typed threshold off the 5 point
+// steps sticks, a value out of range is refused, and reset removes the
+// key. Comments and other keys stay.
+func TestFleetControlsSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := fleetPresets + "\n# my caps\n[fleet.concurrency]\nclaude = 80 # many\ncodex = 2\n"
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{th: theme.Dark()}
+	p.s.Path = path
+	loadFleetPage(t, p, path)
+	label := "Claude"
+	d := &uiDriver{t: t, p: p, size: image.Pt(700, 300), w: func() gl.Widget { return fleetControl(t, p, label) }}
+	reload := func() {
+		t.Helper()
+		if p.err != "" {
+			t.Fatal(p.err)
+		}
+		loadFleetPage(t, p, path)
+	}
+
+	d.click("fleet.concurrency.claude+")
+	reload()
+	if got := p.s.Fleet.Concurrency[model.ProviderClaude]; got != 81 {
+		t.Fatalf("claude cap after plus %d", got)
+	}
+
+	label = "Limit threshold"
+	typeNum := func(id, v string) {
+		t.Helper()
+		d.frame()
+		f := p.fl.nums[id]
+		d.frame(func(gtx gl.Context) { gtx.Execute(key.FocusCmd{Tag: &f.e}) })
+		f.e.SetText(v)
+		d.frame()
+		d.r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+		d.frame()
+		d.r.Queue(key.Event{Name: key.NameReturn, State: key.Release})
+		d.frame()
+	}
+	typeNum("fleet.limit_fallback_at", "87")
+	reload()
+	if got := p.s.Fleet.LimitFallbackAt; got != 87 {
+		t.Fatalf("typed threshold %g", got)
+	}
+	typeNum("fleet.limit_fallback_at", "120")
+	if p.err == "" {
+		t.Fatal("a threshold of 120 saved")
+	}
+	p.err = ""
+	reload()
+	if got := p.s.Fleet.LimitFallbackAt; got != 87 {
+		t.Fatalf("threshold after 120 %g", got)
+	}
+
+	label = "Codex"
+	d.click("fleet.concurrency.codexreset")
+	reload()
+	if _, ok := p.s.Fleet.Concurrency[model.ProviderCodex]; ok {
+		t.Fatalf("codex cap after reset %v", p.s.Fleet.Concurrency)
+	}
+
+	label = "Routing"
+	d.click("dd:pick:fleet.routing")
+	d.click("pick:fleet.routing:auto")
+	reload()
+	if p.s.Fleet.Routing != config.RoutingAuto {
+		t.Fatalf("routing %q", p.s.Fleet.Routing)
+	}
+	b, _ := os.ReadFile(path)
+	for _, want := range []string{"# my caps", "claude = 81 # many", "limit_fallback_at = 87", `routing = "auto"`, "enabled = true"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("config lacks %q:\n%s", want, b)
+		}
+	}
+}
+
 // A bad threshold, cap or routing shows under its own row and no other.
 func TestFleetProblemsInline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")

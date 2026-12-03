@@ -3,8 +3,10 @@ package settings
 import (
 	"fmt"
 	"image"
+	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +15,7 @@ import (
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -26,6 +29,7 @@ import (
 // outcomes, read from timing.jsonl off the UI goroutine.
 type fleetPage struct {
 	contract, nudge textField
+	nums            map[string]*numField // the typed steppers, by table.key
 
 	path string // timing.jsonl; tests set it
 	read bool   // a read has started since the page opened
@@ -76,6 +80,76 @@ func (f *textField) layout(p *Page, gtx gl.Context, table, k, cur, def, placehol
 	return p.field(gtx, e, placeholder, false)
 }
 
+// numField is a stepper's value as an editor, saved on Enter or when it
+// loses focus.
+type numField struct {
+	e       widget.Editor
+	focused bool
+}
+
+// maxCap is the highest concurrency cap the field takes: the largest
+// whole number a float64 holds exactly. Config takes any below MaxInt.
+const maxCap = 1 << 53
+
+// numStepper is stepper with a value that can be typed as well: Enter or
+// leaving the field saves a number from lo to hi, a whole one when whole,
+// and anything else shows an error and goes back to the saved value.
+func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, whole bool) gl.Widget {
+	id := table + "." + k
+	if p.fl.nums == nil {
+		p.fl.nums = map[string]*numField{}
+	}
+	f := p.fl.nums[id]
+	if f == nil {
+		f = &numField{}
+		p.fl.nums[id] = f
+	}
+	return p.stepperOf(table, k, v, lo, hi, step, def, func(gtx gl.Context, set func(float64)) gl.Dimensions {
+		th, e := p.th, &f.e
+		e.SingleLine, e.Submit, e.Alignment, e.Filter = true, true, text.Middle, "0123456789."
+		submit := false
+		for {
+			ev, ok := e.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, ok := ev.(widget.SubmitEvent); ok {
+				submit = true
+			}
+		}
+		focused, cur := gtx.Focused(e), config.Number(v)
+		if t := strings.TrimSpace(e.Text()); (submit || f.focused && !focused) && t != cur {
+			n, err := strconv.ParseFloat(t, 64)
+			if err != nil || n < lo || n > hi || whole && n != math.Trunc(n) {
+				p.err = numRange(name, lo, hi, whole)
+				e.SetText(cur)
+			} else {
+				set(n)
+			}
+		} else if !focused && e.Text() != cur {
+			e.SetText(cur)
+		}
+		f.focused = focused
+		g := gtx
+		g.Constraints = gl.Exact(image.Pt(gtx.Dp(56), gtx.Dp(28)))
+		return gl.Center.Layout(g, func(gtx gl.Context) gl.Dimensions {
+			return e.Layout(gtx, th.Shaper, th.UIFont, th.Sp(theme.Body), colorOp(gtx, th.Fg), colorOp(gtx, theme.Mix(th.SurfaceElevated, th.Primary, 0.35)))
+		})
+	})
+}
+
+// numRange is the error for a typed value outside what name takes.
+func numRange(name string, lo, hi float64, whole bool) string {
+	kind := "a number"
+	if whole {
+		kind = "a whole number"
+	}
+	if hi >= maxCap {
+		return fmt.Sprintf("%s takes %s from %s up.", name, kind, config.Number(lo))
+	}
+	return fmt.Sprintf("%s takes %s from %s to %s.", name, kind, config.Number(lo), config.Number(hi))
+}
+
 // fleetCaps are [fleet.concurrency]'s keys, their agents and names.
 var fleetCaps = []struct {
 	key      string
@@ -119,7 +193,7 @@ func (p *Page) fleet() []section {
 	for _, c := range fleetCaps {
 		caps = append(caps, row{label: c.name, desc: "Most " + c.name + " workers running at once in auto routing. 0 is no cap.",
 			extra:   "fleet concurrency cap workers " + c.key,
-			control: p.stepper("fleet.concurrency", c.key, float64(f.Concurrency[c.provider]), 0, 64, 1, 0),
+			control: p.numStepper("fleet.concurrency", c.key, c.name+" cap", float64(f.Concurrency[c.provider]), 0, maxCap, 1, 0, true),
 			below:   p.problemsAt("fleet.concurrency." + c.key)})
 	}
 	return []section{
@@ -134,7 +208,7 @@ func (p *Page) fleet() []section {
 				below:   p.problemsAt("fleet.routing")},
 			{label: "Limit threshold", desc: "In auto routing, skip a preset while any usage window of its agent is at or past this percent.",
 				extra:   "fleet limit_fallback_at usage limit percent threshold fallback",
-				control: p.stepper("fleet", "limit_fallback_at", f.LimitFallbackAt, 1, 100, 5, config.DefaultLimitFallbackAt),
+				control: p.numStepper("fleet", "limit_fallback_at", "Limit threshold", f.LimitFallbackAt, 1, 100, 5, config.DefaultLimitFallbackAt, false),
 				below:   p.problemsAt("fleet.limit_fallback_at")},
 		}},
 		{title: "Lanes", desc: "Each lane lists your presets (Settings, Agents) in the order to try them. An orchestrator agent sends one worker per task, by its size; pitwall worktree lanes lists them.", rows: lanes},
