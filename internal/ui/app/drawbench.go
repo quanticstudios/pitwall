@@ -19,12 +19,13 @@ func newDrawBench() (*frameBench, error) {
 	if err != nil || seconds <= 0 {
 		return nil, fmt.Errorf("invalid drawing benchmark duration")
 	}
-	return &frameBench{path: path, duration: seconds}, nil
+	return &frameBench{path: path, duration: seconds, fleet: os.Getenv("PITWALL_DRAW_BENCH_FLEET")}, nil
 }
 
 type frameBench struct {
 	path      string
 	duration  time.Duration
+	fleet     string // lane to inspect from the first frame, or "" for a terminal workload
 	start     time.Time
 	samples   []time.Duration
 	waits     []time.Duration

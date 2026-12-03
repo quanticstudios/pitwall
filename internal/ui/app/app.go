@@ -30,6 +30,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/logs"
@@ -102,6 +103,11 @@ func Run(b Backend) error {
 	}
 	w.Option(app.Title("pitwall"), app.Size(unit.Dp(WindowSize.X), unit.Dp(WindowSize.Y)), app.MinSize(640, 360))
 	u := &ui{b: b, panes: map[string]*paneUI{}, invalidate: w.Invalidate}
+	if bench != nil && bench.fleet != "" {
+		OpenFleet = bench.fleet
+		u.fleet.view.Messages = graph.MessagesToday
+		w.Option(app.Size(1440, 860))
+	}
 	u.reader.Invalidate, u.reader.OpenURL = w.Invalidate, openLink
 	defer u.panel.stop()
 	defer u.usage.prune(nil)
@@ -209,6 +215,14 @@ func Run(b Backend) error {
 			start := time.Now()
 			gtx := app.NewContext(&ops, e)
 			u.layout(gtx)
+			if bench != nil && bench.fleet != "" {
+				if bench.start.IsZero() && (!u.fleet.on || u.fleet.shownWorker == nil || u.fleet.shownWorker.ID != bench.fleet) {
+					return fmt.Errorf("drawing benchmark did not open the Fleet inspector for %s", bench.fleet)
+				}
+				if bench.start.IsZero() || gtx.Now.Sub(bench.start) < bench.duration {
+					gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+				}
+			}
 			laid := time.Now()
 			// Layout and e.Frame are timed apart.
 			e.Frame(gtx.Ops)

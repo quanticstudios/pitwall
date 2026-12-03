@@ -52,7 +52,7 @@ func run(args []string, out io.Writer) error {
 		return w.Flush()
 	}
 	f := flag.NewFlagSet("pwbench", flag.ContinueOnError)
-	workload := f.String("workload", "spinners", "spinners, titles, flood or scroll")
+	workload := f.String("workload", "spinners", "spinners, titles, flood, scroll or fleet24")
 	seconds := f.Float64("seconds", 10, "seconds measured from the first window frame")
 	binary := f.String("pitwall", "./pitwall", "pitwall build to measure")
 	if err := f.Parse(args); err != nil {
@@ -72,7 +72,7 @@ func run(args []string, out io.Writer) error {
 }
 
 func validWorkload(s string) bool {
-	return s == "spinners" || s == "titles" || s == "flood" || s == "scroll"
+	return s == "spinners" || s == "titles" || s == "flood" || s == "scroll" || s == "fleet24"
 }
 
 func readJSON(path string, v any) error {
@@ -144,6 +144,15 @@ func benchmark(binary, workload string, duration time.Duration, out io.Writer) e
 	if err := os.WriteFile(filepath.Join(private, "state/pitwall/gui.json"), []byte("{}\n"), 0o600); err != nil {
 		return err
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if workload == "fleet24" {
+		if err := seedFleet(private, exe, time.Now()); err != nil {
+			return err
+		}
+	}
 	log, err := os.Create(filepath.Join(results, "process.log"))
 	if err != nil {
 		return err
@@ -178,8 +187,10 @@ func benchmark(binary, workload string, duration time.Duration, out io.Writer) e
 		if err := nc.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 			return model.State{}, err
 		}
-		if err := c.Send(msg); err != nil {
-			return model.State{}, err
+		if msg != nil {
+			if err := c.Send(msg); err != nil {
+				return model.State{}, err
+			}
 		}
 		if err := c.Send(proto.Sync{}); err != nil {
 			return model.State{}, err
@@ -197,25 +208,29 @@ func benchmark(binary, workload string, duration time.Duration, out io.Writer) e
 			}
 		}
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
 	panes := 1
 	if workload == "titles" {
 		panes = 8
 	}
 	var state model.State
-	for i := 0; i < panes; i++ {
-		state, err = request(proto.NewSession{Cwd: private, Cmd: []string{exe, "fixture", workload, fmt.Sprintf("Implement parser %d", i+1)}})
+	if workload == "fleet24" {
+		panes = fleetWorkers + 1
+		state, err = request(nil)
 		if err != nil {
 			return err
+		}
+	} else {
+		for i := range panes {
+			state, err = request(proto.NewSession{Cwd: private, Cmd: []string{exe, "fixture", workload, fmt.Sprintf("Implement parser %d", i+1)}})
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if len(state.Panes) != panes {
 		return fmt.Errorf("got %d panes, want %d", len(state.Panes), panes)
 	}
-	if workload == "titles" {
+	if workload == "titles" || workload == "fleet24" {
 		for i, p := range state.Panes {
 			provider := []model.Provider{model.ProviderClaude, model.ProviderCodex}[i%2]
 			payload, _ := json.Marshal(map[string]string{"hook_event_name": "UserPromptSubmit", "prompt": fmt.Sprintf("Implement parser %d", i+1)})
@@ -226,6 +241,9 @@ func benchmark(binary, workload string, duration time.Duration, out io.Writer) e
 	}
 	metrics := filepath.Join(results, "frames.json")
 	guiEnv := append(append([]string{}, env...), "PITWALL_DRAW_BENCH="+metrics, "PITWALL_DRAW_BENCH_DURATION="+duration.String(), "vblank_mode=0", "__GL_SYNC_TO_VBLANK=0")
+	if workload == "fleet24" {
+		guiEnv = append(guiEnv, "PITWALL_DRAW_BENCH_FLEET="+fleetInspect)
+	}
 	g, err := start(binary, nil, private, guiEnv, log)
 	if err != nil {
 		return err

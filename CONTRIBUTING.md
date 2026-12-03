@@ -146,6 +146,10 @@ at 10 Hz. `flood` redraws a colored terminal dashboard at 60 Hz. `scroll`
 fills 10,000 lines and moves the view three lines at 60 Hz, reversing every
 120 steps. The fixtures need no agent installation or network access.
 
+`fleet24` measures the full 1440×860 window with the Fleet inspector open
+and Messages set to Today. The daemon loads 24 workers in four stacks,
+six queued tasks and 128 messages. The window requests frames at 30 Hz.
+
 The command prints a fresh results directory containing `result.json`,
 `frames.json` and `process.log`. It uses temporary HOME and XDG directories,
 then closes its panes, window and daemon and removes those directories.
