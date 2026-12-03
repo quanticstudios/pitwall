@@ -60,7 +60,7 @@ func (d *Daemon) liveStatusline(id string) (statuslineRec, bool) {
 }
 
 // settingsOf is the model and effort of pane id: what its screen showed
-// (keepClaudeSettings), replaced by what its statusline says. Callers hold d.mu.
+// (keepPaneSettings), replaced by what its statusline says. Callers hold d.mu.
 func (d *Daemon) settingsOf(id string) phoneSettings {
 	s := d.phoneSettings[id]
 	if rec, ok := d.liveStatusline(id); ok {

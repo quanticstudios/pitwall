@@ -295,7 +295,9 @@ import (
 const Version = 18
 
 // Level is the count of additive changes within Version; see Version.
-const Level = 113
+// Level 114 added PR bases, branch push and default branch data, pane model
+// and effort, and worker attempt and driver fields.
+const Level = 114
 
 // MachineLoadDetailLevel is the level that added MachineLoad.Seq and
 // MachineLoad.Detail for the machine load hover card.
@@ -876,6 +878,8 @@ type NewWorkspace struct {
 	// uses this daemon's lane.
 	Timebox time.Duration
 	Nudge   string
+	// Driver names the preset selected by the caller.
+	Driver string
 }
 
 type RenameWorkspace struct {

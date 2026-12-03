@@ -139,7 +139,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 			}
 			d.mu.Lock()
 			tabs[i].Spinner = logs.Redact(d.phoneSpinner(tabs[i].Pane, status, time.Now()))
-			d.keepClaudeSettings(tabs[i].Pane, p, m, e)
+			d.keepPaneSettings(tabs[i].Pane, p, model.ProviderClaude, m, e)
 			_, hasSL := d.liveStatusline(tabs[i].Pane)
 			set := d.settingsOf(tabs[i].Pane)
 			d.mu.Unlock()
@@ -777,9 +777,9 @@ var menuWait = newTiming(3 * time.Second)
 // them, and the Codex permission pitwall last set (codexMode).
 type phoneSettings struct{ model, effort, mode string }
 
-// keepClaudeSettings updates the phone's settings cache. Callers hold d.mu.
-func (d *Daemon) keepClaudeSettings(id string, p Pane, m, e string) {
-	if d.panes[id] != p || d.paneProvider(id) != model.ProviderClaude {
+// keepPaneSettings records model and effort from the pane's screen. Callers hold d.mu.
+func (d *Daemon) keepPaneSettings(id string, p Pane, prov model.Provider, m, e string) {
+	if d.panes[id] != p || d.paneProvider(id) != prov {
 		return
 	}
 	settings := d.phoneSettings[id]

@@ -1757,6 +1757,11 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	}
 	root := d.repoRoot(ctx, path)
 
+	var fleet config.FleetSettings
+	if m.Lane != "" && m.Nudge == "" && m.Timebox == 0 {
+		s, _ := d.fleetOn()
+		fleet = s.Fleet
+	}
 	failedStart := false
 	d.mu.Lock()
 	defer func() {
@@ -1807,9 +1812,6 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	} else if m.ParentTab != "" && m.ParentPane == "" {
 		w.Parent, w.RemoteParent = m.ParentTab, true
 	}
-	if m.Lane != "" && len(m.Cmd) > 0 {
-		w.Lane = model.Lane{Name: m.Lane, Start: time.Now(), Timebox: m.Timebox, Nudge: m.Nudge}
-	}
 	if owned != "" {
 		w.Ports = portBlock(d.st.Workspaces, wt.PortBase, wt.PortStep)
 		if _, statErr := os.Stat(filepath.Join(path, ".git")); statErr == nil {
@@ -1842,7 +1844,19 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 			d.changed()
 			return errors.Join(err, aerr)
 		} else {
-			id := d.st.Panes[len(d.st.Panes)-1].ID
+			sp := d.st.Panes[len(d.st.Panes)-1]
+			id := sp.ID
+			if m.Lane != "" && len(m.Cmd) > 0 {
+				now := time.Now()
+				nw.Lane = model.Lane{
+					Name: m.Lane, Driver: m.Driver, Model: sp.Model, Effort: sp.Effort,
+					Start: now, OrigStart: now, AttemptStart: now,
+					Timebox: cmp.Or(m.Timebox, fleet.Timebox(m.Lane)), Nudge: m.Nudge,
+				}
+				if m.Driver != "" {
+					nw.Lane.RouteReason = "lane preset"
+				}
+			}
 			if typed != nil {
 				d.inputs[id] <- typed
 			}
@@ -2029,7 +2043,9 @@ func (d *Daemon) openPaneEnv(m proto.OpenPane, path string, extra []string) (str
 	if path != "" {
 		d.cleanScrollback(id, d.panes[id], path)
 	}
-	d.st.Panes = append(d.st.Panes, model.Pane{ID: id, WorkspaceID: w.ID, Cmd: m.Cmd, Cwd: cwd, Env: env, ScrollbackFile: path})
+	sp := paneRecord(id, w.ID, cwd, m.Cmd, env)
+	sp.ScrollbackFile = path
+	d.st.Panes = append(d.st.Panes, sp)
 	leaf := &layout.Node{Pane: id}
 	switch {
 	case t == nil: // a project's workspace gets its first tab with its first pane
@@ -2774,8 +2790,15 @@ func (d *Daemon) startVT(id string, cmd []string, cwd string, ports model.PortBl
 		program = filepath.Base(cmd[0]) // never its arguments
 	}
 	if i := slices.IndexFunc(d.st.Panes, func(sp model.Pane) bool { return sp.ID == id }); i >= 0 {
-		provider = d.st.Panes[i].Provider
-		d.st.Panes[i].History = nil
+		sp := &d.st.Panes[i]
+		provider = sp.Provider
+		sp.History = nil
+		if len(cmd) == 0 {
+			sp.Model, sp.Effort = "", ""
+		} else {
+			m, e, _ := config.SplitArgs(cmd[0], cmd[1:])
+			sp.Model, sp.Effort = cmp.Or(sp.Model, m), cmp.Or(sp.Effort, e)
+		}
 	}
 	log.Printf("pane %s: started %q, provider %q, %dx%d", id, program, provider, size[0], size[1])
 	d.run(id, p, size, nil)
@@ -2879,7 +2902,8 @@ func (d *Daemon) watch(id string, p Pane) {
 			}
 			if titleDue == nil {
 				d.mu.Lock()
-				if !shown || d.paneProvider(id) == model.ProviderClaude {
+				prov := d.paneProvider(id)
+				if !shown || hasModelFooter(prov) {
 					titleDue = time.After(titlePoll)
 				}
 				d.mu.Unlock()
@@ -2887,15 +2911,22 @@ func (d *Daemon) watch(id string, p Pane) {
 		case <-titleDue:
 			titleDue = nil
 			d.mu.Lock()
-			claude := d.paneProvider(id) == model.ProviderClaude
+			prov := d.paneProvider(id)
 			d.mu.Unlock()
-			if claude {
+			if hasModelFooter(prov) {
 				g := p.Snapshot()
 				d.setTitle(id, p, g.Title)
-				// Keep settings while the phone is closed, outside the frame lock.
-				m, e := agent.ClaudeSettings(g)
+				var m, e string
+				switch prov {
+				case model.ProviderClaude:
+					m, e = agent.ClaudeSettings(g)
+				case model.ProviderCodex:
+					m, e, _ = agent.CodexFooter(g)
+				case model.ProviderAntigravity:
+					_, m, e, _ = agent.AgyFooter(g)
+				}
 				d.mu.Lock()
-				d.keepClaudeSettings(id, p, m, e)
+				d.keepPaneSettings(id, p, prov, m, e)
 				d.mu.Unlock()
 			} else {
 				d.setTitle(id, p, paneTitle(p))
@@ -2906,6 +2937,10 @@ func (d *Daemon) watch(id string, p Pane) {
 			return
 		}
 	}
+}
+
+func hasModelFooter(p model.Provider) bool {
+	return p == model.ProviderClaude || p == model.ProviderCodex || p == model.ProviderAntigravity
 }
 
 // pushFrame sends GUIs a frame of id and returns its title, or reports false
@@ -3405,7 +3440,10 @@ func (d *Daemon) snapshot() model.State {
 	}
 	s.Panes = slices.Clone(s.Panes)
 	for i := range s.Panes {
-		s.Panes[i].History = nil
+		p := &s.Panes[i]
+		set := d.settingsOf(p.ID)
+		p.Model, p.Effort = cmp.Or(set.model, p.Model), cmp.Or(set.effort, p.Effort)
+		p.History = nil
 	}
 	s.Activities = d.attended()
 	for i, a := range s.Activities {

@@ -155,7 +155,7 @@ func (s Settings) FindPreset(name string) (AgentPreset, bool) {
 // Efforts are the effort levels agent takes in a preset, nil when pitwall
 // does not set its model and effort.
 func Efforts(agent string) []string {
-	switch filepath.Base(agent) {
+	switch strings.TrimSuffix(filepath.Base(agent), ".exe") {
 	case "claude", "agy":
 		return []string{"low", "medium", "high", "xhigh", "max"}
 	case "codex", "opencode":
@@ -173,7 +173,7 @@ var promptFlags = map[string][]string{"gemini": {"-i"}, "opencode": {"--prompt"}
 // PromptArgs are the arguments that give agent, a program, prompt as its
 // first turn: the flag it needs before it, if any, and prompt.
 func PromptArgs(agent, prompt string) []string {
-	return append(slices.Clone(promptFlags[filepath.Base(agent)]), prompt)
+	return append(slices.Clone(promptFlags[strings.TrimSuffix(filepath.Base(agent), ".exe")]), prompt)
 }
 
 const codexEffort = "model_reasoning_effort="
@@ -181,7 +181,8 @@ const codexEffort = "model_reasoning_effort="
 // SplitArgs reads a preset's args as the model, the effort and the rest,
 // as PresetArgs writes them. Args it does not know stay in rest.
 func SplitArgs(agent string, args []string) (model, effort string, rest []string) {
-	efforts := Efforts(agent)
+	base := strings.TrimSuffix(filepath.Base(agent), ".exe")
+	efforts := Efforts(base)
 	if efforts == nil {
 		return "", "", args
 	}
@@ -197,19 +198,29 @@ func SplitArgs(agent string, args []string) (model, effort string, rest []string
 		if i+1 < len(args) {
 			next = args[i+1]
 		}
-		switch base := filepath.Base(agent); {
-		case model == "" && next != "" && (a == "--model" || base != "claude" && base != "pi" && a == "-m"):
-			model = next
+		flag, value, assigned := strings.Cut(a, "=")
+		if !assigned {
+			value = next
+		}
+		switch {
+		case a == "--":
+			return model, effort, append(rest, args[i:]...)
+		case model == "" && value != "" && (flag == "--model" || base != "claude" && base != "pi" && flag == "-m"):
+			model = value
 			switch base {
 			case "pi":
 				model, effort = suffix(model, ":")
 			case "opencode":
 				model, effort = suffix(model, "#")
 			}
-			i++
-		case effort == "" && (base == "claude" || base == "agy") && a == "--effort" && slices.Contains(efforts, next):
-			effort = next
-			i++
+			if !assigned {
+				i++
+			}
+		case effort == "" && (base == "claude" || base == "agy") && flag == "--effort" && slices.Contains(efforts, value):
+			effort = value
+			if !assigned {
+				i++
+			}
 		case effort == "" && base == "codex" && a == "-c" && strings.HasPrefix(next, codexEffort) && slices.Contains(efforts, strings.Trim(next[len(codexEffort):], `"'`)):
 			effort = strings.Trim(next[len(codexEffort):], `"'`)
 			i++
@@ -224,7 +235,8 @@ func SplitArgs(agent string, args []string) (model, effort string, rest []string
 // own flags, then rest. Either may be "".
 func PresetArgs(agent, model, effort string, rest []string) []string {
 	var out []string
-	switch filepath.Base(agent) {
+	base := strings.TrimSuffix(filepath.Base(agent), ".exe")
+	switch base {
 	case "claude", "agy":
 		if model != "" {
 			out = append(out, "--model", model)
@@ -241,7 +253,7 @@ func PresetArgs(agent, model, effort string, rest []string) []string {
 		}
 	case "pi", "opencode":
 		sep := ":"
-		if filepath.Base(agent) == "opencode" {
+		if base == "opencode" {
 			sep = "#"
 		}
 		if model != "" && effort != "" {

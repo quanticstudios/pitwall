@@ -126,7 +126,7 @@ func (d *Daemon) secondOpinion(m proto.SecondOpinion) error {
 	if err := d.start(id, cmd, cmp.Or(sp.Cwd, w.Path), w.Ports, nil); err != nil {
 		return err
 	}
-	d.st.Panes = append(d.st.Panes, model.Pane{ID: id, WorkspaceID: w.ID, Cmd: cmd, Cwd: cmp.Or(sp.Cwd, w.Path)})
+	d.st.Panes = append(d.st.Panes, paneRecord(id, w.ID, cmp.Or(sp.Cwd, w.Path), cmd, nil))
 	w.Tabs[t].Layout = d.o.Split(w.Tabs[t].Layout, m.Pane, id, layout.Horizontal)
 	if d.reviews == nil {
 		d.reviews = map[string]string{}

@@ -157,7 +157,7 @@ timebox = 15
 	after := before
 	after.Workspaces = []model.Workspace{{ID: "w", SessionID: "s", ProjectID: "g", Name: "fix"}}
 	fakeCLI(t, cliExchange{state: before, level: proto.Level},
-		cliExchange{request: proto.NewWorkspace{ProjectID: "g", Name: "fix", Cmd: []string{sh, "-c", "true", "Commit on the branch.\n\nFix the login redirect."}, Lane: "small"}, state: after})
+		cliExchange{request: proto.NewWorkspace{ProjectID: "g", Name: "fix", Cmd: []string{sh, "-c", "true", "Commit on the branch.\n\nFix the login redirect."}, Lane: "small", Driver: "Quick"}, state: after})
 	if code, out, stderr := worktreeOutput("new", "fix", "--lane", "small", "--", "Fix the login", "redirect."); code != 0 || out != "#1\n" {
 		t.Fatalf("%d %q %s", code, out, stderr)
 	}

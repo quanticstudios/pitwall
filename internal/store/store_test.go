@@ -35,6 +35,24 @@ func TestPath(t *testing.T) {
 	}
 }
 
+func TestLoadV0326State(t *testing.T) {
+	st, err := Load(filepath.Join("testdata", "state-v0.3.26.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Workspaces) != 1 || len(st.Panes) != 1 || st.Version != 42 {
+		t.Fatalf("legacy state: %+v", st)
+	}
+	l := st.Workspaces[0].Lane
+	if l.Name != "small" || !l.Nudged || !l.Start.Equal(time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)) || !l.AttemptStart.IsZero() {
+		t.Fatalf("legacy lane: %+v", l)
+	}
+	p := st.Panes[0]
+	if p.ID != "pane" || p.SessionID != "agent-session" || p.Model != "" || !slices.Equal(p.Cmd, []string{"claude", "--model", "sonnet"}) {
+		t.Fatalf("legacy pane: %+v", p)
+	}
+}
+
 func TestSaveLoad(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)

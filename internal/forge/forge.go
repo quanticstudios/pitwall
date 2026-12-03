@@ -199,7 +199,7 @@ func parse(g ghPR) model.PR {
 			}
 		}
 	}
-	pr.Head = g.Head
+	pr.Head, pr.Base = g.Head, g.Base
 	pr.Reason, pr.Detail = readiness(g, pr)
 	return pr
 }
