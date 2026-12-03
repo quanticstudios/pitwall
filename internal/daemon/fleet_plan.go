@@ -153,17 +153,37 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 }
 
 // fleetTaskStart fills in m's plan owner and, when it has none, its tab id
-// from its Task, and checks the task can start. Callers hold d.mu.
-func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) error {
+// from its Task, and checks the task can start. replay is true when the
+// task already has a tab from a start without an id, or from one with m's:
+// a retry, which must not start another worker even when the orchestrator
+// reopened under another id. Callers hold d.mu.
+func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) (replay bool, err error) {
 	if m.ParentTab == "" {
 		if t := d.paneTab(m.ParentPane); t != nil {
 			m.ParentTab = t.ID
 		}
 	}
+	p := d.st.Fleet[m.ParentTab]
+	if t := p.Task(m.Task); t != nil && t.Workspace != "" && (m.ID == "" || m.ID == t.Workspace) {
+		return true, nil
+	}
 	if m.ID == "" {
 		m.ID = taskStartID(m.ParentTab, m.Task)
 	}
-	return d.canLinkFleetTask(m.ParentTab, m.Task, m.ID)
+	return false, d.canLinkFleetTask(m.ParentTab, m.Task, m.ID)
+}
+
+// replayFleetTask links task in owner's plan to tab id, which an earlier
+// start with the same id made, or reports why it cannot: a start that
+// returns no error has its task linked. Callers hold d.mu.
+func (d *Daemon) replayFleetTask(owner, task, id string) error {
+	if p := d.st.Fleet[owner]; p.Task(task) != nil && p.Task(task).Workspace == id {
+		return nil
+	}
+	if d.workspace(id) == nil {
+		return fmt.Errorf("tab %s started without fleet task %q and is closed", id, task)
+	}
+	return d.linkFleetTask(owner, task, id)
 }
 
 // taskStartID is the tab id of task in owner's plan: the same for every

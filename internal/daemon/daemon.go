@@ -1712,9 +1712,9 @@ func (d *Daemon) addProject(ctx context.Context, m proto.AddProject) error {
 func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result error) {
 	if m.Task != "" {
 		d.mu.Lock()
-		err := d.fleetTaskStart(&m)
+		replay, err := d.fleetTaskStart(&m)
 		d.mu.Unlock()
-		if err != nil {
+		if replay || err != nil {
 			return err
 		}
 	}
@@ -1748,6 +1748,9 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	var startErr error
 	if ok && m.ID != "" {
 		started, startErr = d.startedTab(m.ID, p.SessionID, m.ParentTab)
+		if started && m.Task != "" {
+			startErr = d.replayFleetTask(m.ParentTab, m.Task, m.ID)
+		}
 	}
 	d.mu.Unlock()
 	if !ok {
@@ -1814,6 +1817,16 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	if m.ID != "" {
 		// why: the same id may have started while the worktree was made.
 		if started, err := d.startedTab(m.ID, p.SessionID, m.ParentTab); started || err != nil {
+			if started && m.Task != "" {
+				err = d.replayFleetTask(m.ParentTab, m.Task, m.ID)
+			}
+			return err
+		}
+	}
+	if m.Task != "" {
+		// why: another tab may have taken the task while the worktree was made.
+		if err := d.canLinkFleetTask(m.ParentTab, m.Task, m.ID); err != nil {
+			failedStart = true
 			return err
 		}
 	}

@@ -265,3 +265,99 @@ func TestFleetTaskOneBinding(t *testing.T) {
 		t.Fatalf("worker runs %s in %s", task.ID, owner)
 	}
 }
+
+// TestFleetTaskTakenDuringStart fails a task start whose task another tab
+// took while its worktree was made, before any pane runs.
+func TestFleetTaskTakenDuringStart(t *testing.T) {
+	d, f, orch := closedDaemon(t, t.TempDir())
+	ctx := context.Background()
+	lead := d.st.Panes[0].ID
+	must(t, d.setFleetPlan(orch, fleetPlan()))
+	must(t, d.newSession(ctx, proto.NewSession{Name: "other", Cwd: t.TempDir()}))
+	other := snapshot(d).Workspaces[len(snapshot(d).Workspaces)-1].ID
+	add := d.o.AddWorktree
+	entered, release := make(chan struct{}), make(chan struct{})
+	d.o.AddWorktree = func(ctx context.Context, root, name string, from model.WorktreeFrom) (string, string, error) {
+		close(entered)
+		<-release
+		return add(ctx, root, name, from)
+	}
+	panes, tabs := len(f.panes), len(snapshot(d).Workspaces)
+	done := make(chan error)
+	go func() {
+		done <- d.newWorkspace(ctx, proto.NewWorkspace{Root: t.TempDir(), ParentPane: lead, Task: "t1", Cmd: []string{"claude"}})
+	}()
+	<-entered
+	must(t, d.attachFleetTask(orch, "t1", other))
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("started a task another tab took")
+	}
+	if len(f.panes) != panes || len(snapshot(d).Workspaces) != tabs {
+		t.Fatalf("%d panes, %d tabs after a refused start; want %d, %d", len(f.panes), len(snapshot(d).Workspaces), panes, tabs)
+	}
+	if p, _ := plan(d, orch); p.Task("t1").Workspace != other {
+		t.Fatalf("t1 runs in %q, want %q", p.Task("t1").Workspace, other)
+	}
+}
+
+// TestFleetTaskStartReplay links a task to the worker an earlier start
+// with the same id made, and refuses one that cannot run it.
+func TestFleetTaskStartReplay(t *testing.T) {
+	d, f, orch := closedDaemon(t, t.TempDir())
+	ctx := context.Background()
+	lead := d.st.Panes[0].ID
+	project := d.st.Workspaces[0].ProjectID
+	must(t, d.setFleetPlan(orch, fleetPlan()))
+	const id = "00000000000000a1"
+	start := proto.NewWorkspace{ID: id, ProjectID: project, ParentPane: lead, Cmd: []string{"claude"}}
+	must(t, d.newWorkspace(ctx, start)) // an unplanned worker
+	panes := len(f.panes)
+	start.Task = "t1"
+	must(t, d.newWorkspace(ctx, start))
+	if p, _ := plan(d, orch); p.Task("t1").Workspace != id || len(f.panes) != panes {
+		t.Fatalf("replay: t1 runs in %q, %d panes, want %s, %d", p.Task("t1").Workspace, len(f.panes), id, panes)
+	}
+	start.Task = "t2" // the worker runs t1
+	if err := d.newWorkspace(ctx, start); err == nil {
+		t.Fatal("a replay bound a second task to the worker")
+	}
+	if p, _ := plan(d, orch); !p.Task("t2").Queued() {
+		t.Fatalf("t2 runs in %q", p.Task("t2").Workspace)
+	}
+}
+
+// TestFleetTaskRetryAfterReopen retries a task start after its worker
+// closed and its orchestrator reopened under another id, and starts no
+// second worker.
+func TestFleetTaskRetryAfterReopen(t *testing.T) {
+	d, f, orch := closedDaemon(t, t.TempDir())
+	ctx := context.Background()
+	lead := d.st.Panes[0].ID
+	must(t, d.setFleetPlan(orch, fleetPlan()))
+	start := proto.NewWorkspace{ProjectID: d.st.Workspaces[0].ProjectID, ParentPane: lead, Task: "t1", Cmd: []string{"claude"}}
+	must(t, d.newWorkspace(ctx, start))
+	p, _ := plan(d, orch)
+	worker := p.Task("t1").Workspace
+	for _, ws := range []string{worker, orch} {
+		pane := snapshot(d).Panes[slices.IndexFunc(snapshot(d).Panes, func(p model.Pane) bool { return p.WorkspaceID == ws })].ID
+		must(t, d.handle(ctx, proto.ClosePane{Pane: pane}))
+	}
+	closed := snapshot(d).Closed
+	c := closed[slices.IndexFunc(closed, func(c model.ClosedTab) bool { return c.Tab.ID == orch })]
+	must(t, d.handle(ctx, proto.ReopenTab{ID: c.ID}))
+	if c.ID == orch {
+		t.Fatal("the orchestrator reopened under its old id")
+	}
+	st := snapshot(d)
+	o := st.Workspaces[slices.IndexFunc(st.Workspaces, func(w model.Workspace) bool { return w.ID == c.ID })]
+	start.ProjectID, start.ParentPane = o.ProjectID, st.Panes[slices.IndexFunc(st.Panes, func(p model.Pane) bool { return p.WorkspaceID == c.ID })].ID
+	panes := len(f.panes)
+	must(t, d.newWorkspace(ctx, start))
+	if len(f.panes) != panes {
+		t.Fatal("a retry after the orchestrator reopened started a second worker")
+	}
+	if p, _ := plan(d, c.ID); p.Task("t1").Workspace != worker {
+		t.Fatalf("t1 runs in %q, want %q", p.Task("t1").Workspace, worker)
+	}
+}
