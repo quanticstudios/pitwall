@@ -109,7 +109,8 @@ func TestUsagePage(t *testing.T) {
 func TestUsagePageUnpricedProvider(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
-	ts := now.Add(-time.Hour).UTC().Format(time.RFC3339)
+	fixtureAt := now.Add(-time.Hour)
+	ts := fixtureAt.UTC().Format(time.RFC3339)
 	convDir := filepath.Join(dir, "brain", "conv-unpriced", ".system_generated", "logs")
 	if err := os.MkdirAll(convDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -158,8 +159,18 @@ func TestUsagePageUnpricedProvider(t *testing.T) {
 	if right, sub, unpriced := providerSummaryText(r.Providers[0], r.Cost); !unpriced || right != "Unpriced" || sub != "10.5K tokens" {
 		t.Errorf("providerSummaryText = (%q, %q, %v), want (Unpriced, 10.5K tokens, true)", right, sub, unpriced)
 	}
-	if !dayUnpriced(r.Daily[len(r.Daily)-1]) {
-		t.Errorf("active day should be marked unpriced: %+v", r.Daily[len(r.Daily)-1])
+	// Match the report day containing fixtureAt so the test passes even in the
+	// first local hour after midnight when fixtureAt falls on yesterday.
+	dayIdx := -1
+	fy, fm, fd := fixtureAt.In(r.Days[0].Location()).Date()
+	for i, d := range r.Days {
+		if y, m, day := d.Date(); y == fy && m == fm && day == fd {
+			dayIdx = i
+			break
+		}
+	}
+	if dayIdx < 0 || !dayUnpriced(r.Daily[dayIdx]) {
+		t.Errorf("fixture day (idx=%d) should be marked unpriced: %+v", dayIdx, r.Daily)
 	}
 	// Render Model breakdown, Day breakdown, and narrow stacked layout.
 	draw(1000)
@@ -183,9 +194,38 @@ func TestUsagePageUnpricedProvider(t *testing.T) {
 		{Time: now, Provider: model.ProviderAntigravity, Model: "claude-opus-5-5", Session: "a2", Tokens: flow.Tokens{Input: 1_000_000}},
 		{Time: now, Provider: model.ProviderAntigravity, Model: "gemini-4-neon", Session: "a2", Tokens: flow.Tokens{Input: 2_000, CacheRead: 8_000}},
 	}, now, 7)
-	if right, sub, unpriced := providerSummaryText(agyMixed.Providers[0], agyMixed.Cost); unpriced || right != "$4.00" || sub != "100.0% of cost · 1.01M tokens · 10K unpriced" {
-		t.Errorf("mixed single provider = (%q, %q, %v)", right, sub, unpriced)
+	right, detail, unpriced := providerSummaryText(agyMixed.Providers[0], agyMixed.Cost)
+	if unpriced || right != "$4.00" || detail != "100.0% of cost · 1.01M tokens · 10K unpriced" {
+		t.Errorf("mixed single provider = (%q, %q, %v)", right, detail, unpriced)
 	}
+	// At the 220dp summary column width, the mixed detail wraps onto multiple
+	// lines so the trailing "unpriced" note is never clipped.
+	ops.Reset()
+	col220 := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Constraints{Min: image.Pt(220, 0), Max: image.Pt(220, 700)}, Now: time.Now()}
+	col400 := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Constraints{Min: image.Pt(400, 0), Max: image.Pt(400, 700)}, Now: time.Now()}
+	sum220 := p.summary(col220, &agyMixed)
+	sum400 := p.summary(col400, &agyMixed)
+	if sum220.Size.X > 220 {
+		t.Errorf("summary width = %d, exceeds 220dp column", sum220.Size.X)
+	}
+	if sum220.Size.Y <= sum400.Size.Y {
+		t.Errorf("mixed agy summary did not wrap at 220dp: height at 220dp (%d) <= height at 400dp (%d)", sum220.Size.Y, sum400.Size.Y)
+	}
+	// Shared Claude model under Claude Code and Antigravity stays two rows.
+	shared := flow.NewReport([]flow.Record{
+		{Time: now, Provider: model.ProviderClaude, Model: "claude-opus-5-5", Session: "c1", Tokens: flow.Tokens{Input: 2_000_000}},
+		{Time: now, Provider: model.ProviderAntigravity, Model: "claude-opus-5-5", Session: "a1", Tokens: flow.Tokens{Input: 1_000_000}},
+	}, now, 7)
+	if len(shared.Models) != 2 || shared.Models[0].Provider != model.ProviderClaude || shared.Models[1].Provider != model.ProviderAntigravity {
+		t.Errorf("shared models = %+v", shared.Models)
+	}
+	p.us.mu.Lock()
+	p.us.report = &shared
+	p.us.days = 7
+	p.us.of = [2]int{p.us.gen, 7}
+	p.us.mu.Unlock()
+	p.us.byDay = false
+	draw(1000)
 	p.us.mu.Lock()
 	p.us.report = &mixed
 	p.us.days = 7

@@ -227,7 +227,7 @@ func (p *Page) summary(gtx gl.Context, r *flow.Report) gl.Dimensions {
 				}),
 				gl.Rigid(gl.Spacer{Height: 2}.Layout),
 				gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-					return p.text(gtx, th.UIFont, p.th.Sp(theme.Small), th.Muted, detail)
+					return p.para(gtx, th.UIFont, p.th.Sp(theme.Small), th.Muted, detail)
 				}),
 			)
 		}))

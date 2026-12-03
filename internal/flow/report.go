@@ -39,9 +39,9 @@ type ProviderUse struct {
 	DailyTokens []int64   // total tokens by day of Report.Days
 }
 
-// ModelUse is one model's part of a Report.
+// ModelUse is one provider and model pair's part of a Report.
 type ModelUse struct {
-	Provider model.Provider // the first agent seen calling it
+	Provider model.Provider
 	Model    string
 	Priced   bool
 	Cost     float64
@@ -83,9 +83,13 @@ func NewReport(recs []Record, now time.Time, days int) Report {
 		p  model.Provider
 		id string
 	}
+	type modelKey struct {
+		p model.Provider
+		m string
+	}
 	sessions := map[session]*SessionUse{}
 	provs := map[model.Provider]*ProviderUse{}
-	models := map[string]*ModelUse{}
+	models := map[modelKey]*ModelUse{}
 	for _, rec := range recs {
 		t := rec.Time.In(since.Location())
 		y, m, d := t.Date()
@@ -133,10 +137,11 @@ func NewReport(recs []Record, now time.Time, days int) Report {
 		pu.Daily[i] += cost
 		pu.DailyTokens[i] += rec.Total()
 
-		mu := models[rec.Model]
+		mk := modelKey{rec.Provider, rec.Model}
+		mu := models[mk]
 		if mu == nil {
 			mu = &ModelUse{Provider: rec.Provider, Model: rec.Model, Priced: priced}
-			models[rec.Model] = mu
+			models[mk] = mu
 		}
 		mu.Cost += cost
 		mu.Tokens = mu.Tokens.plus(rec.Tokens)
@@ -151,7 +156,7 @@ func NewReport(recs []Record, now time.Time, days int) Report {
 		r.Models = append(r.Models, *mu)
 	}
 	slices.SortFunc(r.Models, func(a, b ModelUse) int {
-		return cmp.Or(cmp.Compare(b.Cost, a.Cost), cmp.Compare(b.Tokens.Total(), a.Tokens.Total()), strings.Compare(a.Model, b.Model))
+		return cmp.Or(cmp.Compare(b.Cost, a.Cost), cmp.Compare(b.Tokens.Total(), a.Tokens.Total()), strings.Compare(a.Model, b.Model), strings.Compare(string(a.Provider), string(b.Provider)))
 	})
 	for _, su := range sessions {
 		r.BySession = append(r.BySession, *su)

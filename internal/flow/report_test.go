@@ -69,3 +69,23 @@ func TestReport(t *testing.T) {
 		t.Errorf("third = %+v", s2)
 	}
 }
+
+// TestReportSharedModelByProvider verifies that calling the same model under
+// two providers produces separate ModelUse rows keyed by (provider, model).
+func TestReportSharedModelByProvider(t *testing.T) {
+	now := time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC)
+	recs := []Record{
+		{Time: now, Provider: model.ProviderClaude, Model: "claude-opus-5-5", Session: "c1", Tokens: Tokens{Input: 2_000_000}},
+		{Time: now, Provider: model.ProviderAntigravity, Model: "claude-opus-5-5", Session: "a1", Tokens: Tokens{Input: 1_000_000}},
+	}
+	r := NewReport(recs, now, 7)
+	if len(r.Models) != 2 {
+		t.Fatalf("models = %+v, want 2 rows grouped by provider and model", r.Models)
+	}
+	if r.Models[0].Provider != model.ProviderClaude || r.Models[0].Model != "claude-opus-5-5" || !near(r.Models[0].Cost, 8) || r.Models[0].Tokens.Input != 2_000_000 {
+		t.Errorf("first model row = %+v", r.Models[0])
+	}
+	if r.Models[1].Provider != model.ProviderAntigravity || r.Models[1].Model != "claude-opus-5-5" || !near(r.Models[1].Cost, 4) || r.Models[1].Tokens.Input != 1_000_000 {
+		t.Errorf("second model row = %+v", r.Models[1])
+	}
+}
