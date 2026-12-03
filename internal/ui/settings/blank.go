@@ -35,7 +35,7 @@ func usageBlank(r *flow.Report) (wait bool, line string, ok bool) {
 	case r == nil:
 		return true, "Reading your agents' session files…", true
 	case r.Tokens.Total() == 0:
-		return false, fmt.Sprintf("No Claude Code, Codex or pi sessions in the last %d days.", len(r.Days)), true
+		return false, fmt.Sprintf("No Claude Code, Codex, Antigravity, Gemini or pi sessions in the last %d days.", len(r.Days)), true
 	}
 	return false, "", false
 }

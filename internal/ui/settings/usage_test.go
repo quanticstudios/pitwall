@@ -102,3 +102,110 @@ func TestUsagePage(t *testing.T) {
 		t.Error("reopening did not scan again")
 	}
 }
+
+// TestUsagePageUnpricedProvider verifies that an unpriced Antigravity provider
+// renders tokens and marks cost as Unpriced (never $0.00), mixed priced and
+// unpriced providers render together, and Limits includes the Antigravity row.
+func TestUsagePageUnpricedProvider(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	ts := now.Add(-time.Hour).UTC().Format(time.RFC3339)
+	convDir := filepath.Join(dir, "brain", "conv-unpriced", ".system_generated", "logs")
+	if err := os.MkdirAll(convDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agyLine := fmt.Sprintf(`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"model":"gemini-4-neon-high","input_tokens":3000,"cache_read_tokens":7000,"output_tokens":500}`+"\n", ts)
+	if err := os.WriteFile(filepath.Join(convDir, "transcript_full.jsonl"), []byte(agyLine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate transcript.jsonl next to it must not be counted.
+	if err := os.WriteFile(filepath.Join(convDir, "transcript.jsonl"), []byte(agyLine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prev := usageSources
+	usageSources = func() []flow.Source { return []flow.Source{{Provider: model.ProviderAntigravity, Dir: dir}} }
+	defer func() { usageSources = prev }()
+
+	var p Page
+	p.Show(filepath.Join(t.TempDir(), "config.toml"))
+	p.cat = catUsage
+	var ops op.Ops
+	draw := func(w int) {
+		ops.Reset()
+		gtx := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(w, 700)), Now: time.Now()}
+		p.Layout(gtx, theme.Dark(), p.s, nil)
+	}
+	draw(1000)
+	var r *flow.Report
+	for range 200 {
+		if r = p.us.shown(); r != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r == nil || r.Sessions != 1 || r.Cost != 0 || r.Tokens.Total() != 10_500 || r.Unpriced != 10_500 {
+		t.Fatalf("report = %+v", r)
+	}
+	if len(r.Providers) != 1 || r.Providers[0].Provider != model.ProviderAntigravity {
+		t.Fatalf("providers = %+v", r.Providers)
+	}
+	if len(r.Models) != 1 || r.Models[0].Model != "gemini-4-neon" || r.Models[0].Priced {
+		t.Fatalf("models = %+v", r.Models)
+	}
+	if head, unpriced := reportHeadline(r); !unpriced || head != "Unpriced" {
+		t.Errorf("reportHeadline = %q, %v; want Unpriced, true", head, unpriced)
+	}
+	if right, sub, unpriced := providerSummaryText(r.Providers[0], r.Cost); !unpriced || right != "Unpriced" || sub != "10.5K tokens" {
+		t.Errorf("providerSummaryText = (%q, %q, %v), want (Unpriced, 10.5K tokens, true)", right, sub, unpriced)
+	}
+	if !dayUnpriced(r.Daily[len(r.Daily)-1]) {
+		t.Errorf("active day should be marked unpriced: %+v", r.Daily[len(r.Daily)-1])
+	}
+	// Render Model breakdown, Day breakdown, and narrow stacked layout.
+	draw(1000)
+	p.us.byDay = true
+	draw(1000)
+	draw(520)
+
+	// Mixed report: priced Claude alongside unpriced Antigravity (Gemini) and
+	// mixed Antigravity (Claude + Gemini).
+	mixed := flow.NewReport([]flow.Record{
+		{Time: now, Provider: model.ProviderClaude, Model: "claude-opus-5-5", Session: "c1", Tokens: flow.Tokens{Input: 1_000_000}},
+		{Time: now, Provider: model.ProviderAntigravity, Model: "gemini-4-neon", Session: "a1", Tokens: flow.Tokens{Input: 2_000, CacheRead: 8_000}},
+	}, now, 7)
+	if head, unpriced := reportHeadline(&mixed); unpriced || head != "$4.00" {
+		t.Errorf("mixed headline = %q, %v; want $4.00, false", head, unpriced)
+	}
+	if right, sub, unpriced := providerSummaryText(mixed.Providers[1], mixed.Cost); !unpriced || right != "Unpriced" || sub != "10K tokens" {
+		t.Errorf("unpriced provider beside priced = (%q, %q, %v)", right, sub, unpriced)
+	}
+	agyMixed := flow.NewReport([]flow.Record{
+		{Time: now, Provider: model.ProviderAntigravity, Model: "claude-opus-5-5", Session: "a2", Tokens: flow.Tokens{Input: 1_000_000}},
+		{Time: now, Provider: model.ProviderAntigravity, Model: "gemini-4-neon", Session: "a2", Tokens: flow.Tokens{Input: 2_000, CacheRead: 8_000}},
+	}, now, 7)
+	if right, sub, unpriced := providerSummaryText(agyMixed.Providers[0], agyMixed.Cost); unpriced || right != "$4.00" || sub != "100.0% of cost · 1.01M tokens · 10K unpriced" {
+		t.Errorf("mixed single provider = (%q, %q, %v)", right, sub, unpriced)
+	}
+	p.us.mu.Lock()
+	p.us.report = &mixed
+	p.us.days = 7
+	p.us.of = [2]int{p.us.gen, 7}
+	p.us.mu.Unlock()
+	p.us.byDay = false
+	draw(1000)
+
+	// Limits section includes an Antigravity row explaining quota is unknown.
+	lim := p.limits()
+	var foundAgy bool
+	for _, row := range lim.rows {
+		if row.label == "Antigravity" {
+			foundAgy = true
+			if row.desc == "" {
+				t.Error("Antigravity limits row has empty description")
+			}
+		}
+	}
+	if !foundAgy {
+		t.Errorf("Limits section missing Antigravity row: %+v", lim.rows)
+	}
+}

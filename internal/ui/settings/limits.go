@@ -53,6 +53,12 @@ func (p *Page) limits() section {
 				return p.text(gtx, th.UIFont, p.th.Sp(theme.Body), th.Muted, "Not seen")
 			}})
 	}
+	if !seen[model.ProviderAntigravity] {
+		rows = append(rows, row{label: "Antigravity", desc: "Antigravity reports no plan quota on disk.",
+			extra: "limits plan rate quota antigravity agy", control: func(gtx gl.Context) gl.Dimensions {
+				return p.text(gtx, th.UIFont, p.th.Sp(theme.Body), th.Muted, "Quota unknown")
+			}})
+	}
 	rows = append(rows, row{label: "Show in sidebar", desc: "The fullest window of each agent at the bottom of the sidebar, yellow from 80% and red from 95%.",
 		extra: "limits sidebar meter limits_in_sidebar", control: p.toggle("usage", "limits_in_sidebar", p.s.LimitsInSidebar)})
 	return section{title: "Limits", desc: "How much of each plan limit the agents used, as they last reported it. A window at 90% shows a notice once.", rows: rows}

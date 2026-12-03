@@ -73,6 +73,7 @@ takes `--dry-run`.
 - Fleet workers get one fresh agent on the same preset if escalation reaches the end of the preset list. Closing a worker tab leaves its pull request outcome as last observed.
 - The settings dropdowns and the board's Scope menu take the keyboard when they open: Up and Down move through the choices, Enter picks one, Esc closes the list.
 - Hovering a tab that started workers shows its crew on the hover card: a mini lane per worker tab and subagent, drawn as Crew draws them, under a "Crew · 4 workers, 1 subagent" line. When the orchestrator is a chat, the card also names its model and effort beside its state, such as "Opus medium". Subagents show for a chat, and for a terminal agent while its tab is the one the side panel follows.
+- Settings, Usage and the live side panel now include Antigravity (agy) sessions, reading per-step tokens from `transcript_full.jsonl`. Models with effort suffixes normalize to their base name so Claude models run through agy price as Claude, while models without a verified list price show tokens and mark cost as unpriced instead of $0. Settings, Limits adds an Antigravity row noting that quota is unknown.
 
 ## v0.3.26
 

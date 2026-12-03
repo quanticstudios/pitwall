@@ -89,7 +89,7 @@ func TestUsageBlank(t *testing.T) {
 		t.Errorf("scanning: %v %q %v", wait, line, ok)
 	}
 	empty := &flow.Report{Days: make([]time.Time, 7)}
-	if wait, line, ok := usageBlank(empty); wait || !ok || line != "No Claude Code, Codex or pi sessions in the last 7 days." {
+	if wait, line, ok := usageBlank(empty); wait || !ok || line != "No Claude Code, Codex, Antigravity, Gemini or pi sessions in the last 7 days." {
 		t.Errorf("empty: %v %q %v", wait, line, ok)
 	}
 	full := &flow.Report{Days: make([]time.Time, 7)}
