@@ -170,8 +170,12 @@ func (p *Page) fleet() []section {
 	for i, l := range f.Lanes {
 		table := "fleet." + l.Name
 		title := strings.ToUpper(l.Name[:1]) + l.Name[1:]
+		desc := config.LaneDescs[i] + " The primary preset starts. Auto routing and escalation try the fallbacks in order. A lane without a primary is off."
+		if !l.ListedPrimary && len(l.Listed) > 0 {
+			desc += " This lane has fallbacks and no primary preset."
+		}
 		lanes = append(lanes,
-			row{label: title + " lane", desc: config.LaneDescs[i] + " The first preset starts; auto routing and escalation try the rest in order. An empty list turns the lane off.",
+			row{label: title + " lane", desc: desc,
 				extra: "fleet lane preset fallbacks order " + l.Name, wide: true, control: p.laneEditor(table, l.Listed),
 				below: p.problemsAt(table+".preset", table+".fallbacks")},
 			row{label: title + " timebox", desc: "Minutes a " + l.Name + " worker may run with no pull request open before pitwall nudges it once. 0 turns it off.",
@@ -267,30 +271,11 @@ func moved(list []string, i, d int) []string {
 
 // saveLane writes list as table's preset and fallbacks in one write.
 func (p *Page) saveLane(table string, list []string) {
-	if err := config.SetKeys(p.path(), laneEdits(table, list)...); err != nil {
+	if err := config.SetFleetLanePresets(p.path(), strings.TrimPrefix(table, "fleet."), list); err != nil {
 		p.err = err.Error()
 		return
 	}
 	p.err, p.result = "", Saved
-}
-
-// laneEdits set list as table's preset and fallbacks, removing the keys
-// it leaves empty.
-func laneEdits(table string, list []string) []config.KeyEdit {
-	var preset, fallbacks *string
-	if len(list) > 0 {
-		v := config.Quote(list[0])
-		preset = &v
-	}
-	if len(list) > 1 {
-		q := make([]string, len(list)-1)
-		for i, s := range list[1:] {
-			q[i] = config.Quote(s)
-		}
-		v := "[" + strings.Join(q, ", ") + "]"
-		fallbacks = &v
-	}
-	return []config.KeyEdit{{Table: table, Key: "preset", Value: preset}, {Table: table, Key: "fallbacks", Value: fallbacks}}
 }
 
 // laneEditor lists table's presets in order, each with up, down and

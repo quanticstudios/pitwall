@@ -87,7 +87,8 @@ type LaneSettings struct {
 	// Listed is the preset and fallbacks as config.toml names them, in
 	// order, those that name no preset included; routing uses Preset and
 	// Fallbacks.
-	Listed []string
+	Listed        []string
+	ListedPrimary bool // the first entry is an authored primary, even if missing
 }
 
 // Lane is the lane named name, if fleet mode is on and the lane has a
@@ -189,6 +190,7 @@ func resolveFleet(c Fleet, presets []AgentPreset) (FleetSettings, []issue) {
 		ls := LaneSettings{Name: name, Preset: strings.TrimSpace(l.Preset), Timebox: time.Duration(DefaultTimeboxes[i] * float64(time.Minute)), Host: strings.TrimSpace(l.Host)}
 		if ls.Preset != "" {
 			ls.Listed = append(ls.Listed, ls.Preset)
+			ls.ListedPrimary = true
 		}
 		if _, ok := settings.FindPreset(ls.Preset); ls.Preset != "" && !ok {
 			issues = append(issues, issue{"fleet." + name + ".preset", fmt.Sprintf("no [[agents.preset]] named %q", ls.Preset)})

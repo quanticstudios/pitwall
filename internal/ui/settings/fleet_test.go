@@ -137,12 +137,93 @@ func TestFleetPresetRenameDeleteLanes(t *testing.T) {
 	}
 }
 
+func TestFleetPresetReferencesOnDisk(t *testing.T) {
+	const tables = "[fleet.small]\npreset = \"Quick\"\nfallbacks = [\"Standard\"]\n"
+	for _, tc := range []struct {
+		name, before, after, rename string
+		want                        []string
+	}{
+		{"delete dotted primary", "small.preset = 'Standard'\n", "", "", nil},
+		{"rename with new fallback on disk", tables, strings.Replace(tables, `["Standard"]`, `["Standard", "Deep"]`, 1), "Careful", []string{"Quick", "Careful", "Deep"}},
+		{"rename inline references", `small = { preset = "Standard", fallbacks = ["Standard", "Deep", "Standard"], timebox = 40 }` + "\n", "", "Careful", []string{"Careful", "Careful", "Deep", "Careful"}},
+		{"delete inline primary and fallback", `small = { preset = "Standard", fallbacks = ["Standard", "Deep"] }` + "\n", "", "", []string{"Deep"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			write := func(lane string) {
+				t.Helper()
+				cfg := strings.TrimSuffix(fleetPresets, tables) + lane
+				if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(tc.before)
+			p := &Page{}
+			loadFleetPage(t, p, path)
+			ps, _ := p.s.FindPreset("Standard")
+			p.editPreset(&ps)
+			if tc.after != "" {
+				write(tc.after)
+			}
+			if tc.rename != "" {
+				p.pr.name.SetText(tc.rename)
+				p.savePreset()
+			} else {
+				p.deletePreset()
+			}
+			loadFleetPage(t, p, path)
+			if got := smallLane(t, p); p.pr.open || p.result != Saved || !slices.Equal(got, tc.want) {
+				t.Fatalf("lane %q, want %q, editor open %v, error %q", got, tc.want, p.pr.open, p.pr.err)
+			}
+			if _, ok := p.s.FindPreset("Standard"); ok {
+				t.Fatal("Standard remains defined")
+			}
+		})
+	}
+}
+
+func TestFleetDeleteDuplicatedPrimary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := strings.Replace(fleetPresets, `["Standard"]`, `["Quick", "Standard"]`, 1)
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{}
+	loadFleetPage(t, p, path)
+	ps, _ := p.s.FindPreset("Quick")
+	p.editPreset(&ps)
+	p.deletePreset()
+	loadFleetPage(t, p, path)
+	if l, ok := p.s.Fleet.Lane("small"); p.pr.open || !ok || l.Preset != "Standard" || len(l.Fallbacks) != 0 {
+		t.Fatalf("lane %+v, enabled %v, editor error %q", l, ok, p.pr.err)
+	}
+}
+
+func TestFleetRemoveFallbackWithoutPrimary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := strings.Replace(fleetPresets, `preset = "Quick"`+"\n"+`fallbacks = ["Standard"]`, `fallbacks = ["Standard", "Deep"]`, 1)
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{th: theme.Dark()}
+	loadFleetPage(t, p, path)
+	d := &uiDriver{t: t, p: p, size: image.Pt(351, 360), w: func() gl.Widget { return fleetControl(t, p, "Small lane") }}
+	d.click("fleet.small:rm:1")
+	loadFleetPage(t, p, path)
+	if got := smallLane(t, p); p.err != "" || !slices.Equal(got, []string{"Standard"}) {
+		t.Fatalf("lane %q, error %q", got, p.err)
+	}
+	b, err := os.ReadFile(path)
+	if _, on := p.s.Fleet.Lane("small"); err != nil || on || !strings.Contains(string(b), `fallbacks = ["Standard"]`) {
+		t.Fatalf("lane enabled %v, error %v, config:\n%s", on, err, b)
+	}
+}
+
 // A rename whose lane edit cannot be written changes neither the preset
 // nor the lanes, and the editor stays open with the error.
 func TestFleetPresetRenameWriteFails(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	// A dotted key: setting [fleet.small] preset would define the table twice.
-	cfg := strings.Replace(fleetPresets, "[fleet.small]\npreset = \"Quick\"\nfallbacks = [\"Standard\"]\n", "small.preset = \"Standard\"\n", 1)
+	cfg := strings.Replace(fleetPresets, `preset = "Quick"`+"\n"+`fallbacks = ["Standard"]`, `preset = "Standard"`+"\n"+`fallbacks = ["Standard", 2]`, 1)
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -156,8 +237,8 @@ func TestFleetPresetRenameWriteFails(t *testing.T) {
 	p.editPreset(&ps)
 	p.pr.name.SetText("Careful")
 	p.savePreset()
-	if !p.pr.open || p.pr.err == "" {
-		t.Fatalf("editor open %v, error %q", p.pr.open, p.pr.err)
+	if !p.pr.open || !strings.Contains(p.pr.err, "fleet.small.fallbacks") || p.result == Saved {
+		t.Fatalf("editor open %v, error %q, result %v", p.pr.open, p.pr.err, p.result)
 	}
 	if b, _ := os.ReadFile(path); string(b) != cfg {
 		t.Fatalf("config changed:\n%s", b)

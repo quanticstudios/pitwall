@@ -96,31 +96,6 @@ func (p *Page) editPreset(ps *config.AgentPreset) {
 	e.extra.SetText(config.JoinShell(rest))
 }
 
-// replaceInLanes puts preset to in place of from in every lane's list,
-// or drops from for "". It returns the edits that write those lists and
-// the lanes they leave with no preset.
-func (p *Page) replaceInLanes(from, to string) ([]config.KeyEdit, []string) {
-	var edits []config.KeyEdit
-	var off []string
-	for _, l := range p.s.Fleet.Lanes {
-		list := slices.Clone(l.Listed)
-		i := slices.Index(list, from)
-		if i < 0 {
-			continue
-		}
-		if to == "" || slices.Contains(list, to) {
-			list = slices.Delete(list, i, i+1)
-		} else {
-			list[i] = to
-		}
-		edits = append(edits, laneEdits("fleet."+l.Name, list)...)
-		if len(list) == 0 {
-			off = append(off, l.Name)
-		}
-	}
-	return edits, off
-}
-
 // lanesOf are the lanes that start the preset named name.
 func (p *Page) lanesOf(name string) []string {
 	var out []string
@@ -132,8 +107,7 @@ func (p *Page) lanesOf(name string) []string {
 	return out
 }
 
-// savePreset writes the editor's preset, and renames it in the lanes
-// that start it.
+// savePreset writes the editor's preset and updates its lane references.
 func (p *Page) savePreset() {
 	e := &p.pr
 	rest, err := config.SplitShell(e.extra.Text())
@@ -147,11 +121,7 @@ func (p *Page) savePreset() {
 	}
 	ps := config.AgentPreset{Name: strings.TrimSpace(e.name.Text()), Agent: e.agent,
 		Args: config.PresetArgs(e.agent, model, e.effort, rest), Env: e.env, Guard: e.guard}
-	var lanes []config.KeyEdit
-	if e.old != "" && e.old != ps.Name {
-		lanes, _ = p.replaceInLanes(e.old, ps.Name)
-	}
-	if err := config.SetPresetKeys(p.path(), e.old, &ps, lanes...); err != nil {
+	if _, err := config.SetFleetPreset(p.path(), e.old, &ps); err != nil {
 		e.err = err.Error()
 		return
 	}
@@ -162,8 +132,8 @@ func (p *Page) savePreset() {
 // lists, which turns off a lane it was the only preset of.
 func (p *Page) deletePreset() {
 	e := &p.pr
-	edits, lanes := p.replaceInLanes(e.old, "")
-	if err := config.SetPresetKeys(p.path(), e.old, nil, edits...); err != nil {
+	lanes, err := config.SetFleetPreset(p.path(), e.old, nil)
+	if err != nil {
 		e.err = err.Error()
 		return
 	}

@@ -299,18 +299,26 @@ func editValue(src, table, key string, change func(string) *string) string {
 // valueEnd is the index just past the TOML value starting at i: through
 // strings and nested arrays or inline tables, which may span lines, and
 // before a trailing comment and the spaces in front of it.
-func valueEnd(s string, i int) int {
+func valueEnd(s string, i int) int { return scanValue(s, i, false) }
+
+func scanValue(s string, i int, inline bool) int {
 	depth, last := 0, i
 	for i < len(s) {
 		c := s[i]
 		switch {
 		case strings.HasPrefix(s[i:], `"""`) || strings.HasPrefix(s[i:], `'''`):
 			q := s[i : i+3]
-			j := strings.Index(s[i+3:], q)
-			if j < 0 {
+			i += 3
+			for i < len(s) && !strings.HasPrefix(s[i:], q) {
+				if q[0] == '"' && s[i] == '\\' {
+					i++
+				}
+				i++
+			}
+			if i >= len(s) {
 				return len(s)
 			}
-			i += 6 + j
+			i += 3
 			for i < len(s) && s[i] == q[0] { // """a""""" ends on the last quotes
 				i++
 			}
@@ -339,6 +347,8 @@ func valueEnd(s string, i int) int {
 			if depth <= 0 {
 				return last
 			}
+		case inline && depth == 0 && (c == ',' || c == '}'):
+			return last
 		case c == '[' || c == '{':
 			depth++
 		case c == ']' || c == '}':
