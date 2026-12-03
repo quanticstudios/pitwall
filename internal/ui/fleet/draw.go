@@ -444,6 +444,7 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		if h.Text == graph.OwnGroup {
 			f = th.UIFont
 		}
+		p := p.above(h.Floor)
 		w := p.halo(graph.Point{X: h.Box.Min.X, Y: h.Box.Min.Y - 1}, f, theme.Large, th.Fg, h.Text, 1<<14)
 		if h.PR > 0 {
 			p.halo(graph.Point{X: h.Box.Min.X + w + 6, Y: h.Box.Min.Y - 1}, th.UIFont, theme.Large, th.Muted, "#"+strconv.Itoa(h.PR), 1<<14)

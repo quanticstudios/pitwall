@@ -78,6 +78,8 @@ type Header struct {
 	PR   int
 	At   Point // baseline start
 	Box  Rect
+	// Floor is the top of its first row's line, where its mask stops.
+	Floor float32
 }
 
 // Label is a lane's text above its line, fitted to the room it has.
@@ -174,7 +176,7 @@ func Layout(g Graph, o Options) Diagram {
 		}
 		r := Rail{Root: repo.Root, Base: repo.Base, X: baseX, Y0: y - 10, Label: Point{baseX, y - 30}}
 		for _, gr := range repo.Groups {
-			h := Header{Text: gr.Name, At: Point{cx, y}}
+			h := Header{Text: gr.Name, At: Point{cx, y}, Floor: y + laneDrop - 5}
 			if gr.Ring != nil {
 				h.PR = gr.Ring.PR
 			}

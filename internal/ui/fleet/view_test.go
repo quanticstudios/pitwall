@@ -681,3 +681,28 @@ func TestLabelInkReadsOnLight(t *testing.T) {
 		}
 	}
 }
+
+// TestLargeHeaderKeepsFirstRoute renders 40 sp text at 1440 dp: the
+// group header's mask stops above w1's line under it.
+func TestLargeHeaderKeepsFirstRoute(t *testing.T) {
+	th := theme.Dark()
+	th.TextSize = 40
+	f := Fake(shotNow)
+	v := &View{Messages: graph.MessagesOff}
+	img := render(t, th, image.Pt(1440, 860), v, f, nil)
+	w1 := laneOf(t, f, "w1")
+	lb := laneBox(t, &v.d, w1)
+	col := laneColor(th, w1)
+	x0, y := v.origin.X+int(lb.Path[0].X)+20, v.origin.Y+int(lb.Y)
+	n := 0
+	for x := x0; x < x0+190; x++ {
+		for dy := -1; dy <= 1; dy++ {
+			if near(img.RGBAAt(x, y+dy), col) {
+				n++
+			}
+		}
+	}
+	if n < 190 {
+		t.Errorf("%d of %d pixels of w1's line under its header show", n, 190*3)
+	}
+}
