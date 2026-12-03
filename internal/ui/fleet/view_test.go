@@ -395,6 +395,34 @@ func laneBox(t *testing.T, d *graph.Diagram, l *graph.Lane) graph.LaneBox {
 	return graph.LaneBox{}
 }
 
+// stackedPending is the fake fleet with w4's own PR #655 stacked on #651,
+// its CI running.
+func stackedPending(t *testing.T) Frame {
+	t.Helper()
+	f := Fake(shotNow)
+	w4 := laneOf(t, f, "w4")
+	w4.Ring.PR, w4.Ring.State, w4.Ring.CI = 655, model.PROpen, model.CheckPending
+	w4.Stage, w4.State = graph.StageCI, model.LaneCI
+	return f
+}
+
+func TestStackedHatchHits(t *testing.T) {
+	for _, w := range []float32{640, 1440} {
+		f := stackedPending(t)
+		d := graph.Layout(f.Graph, graph.Options{Width: w})
+		lb := laneBox(t, &d, laneOf(t, f, "w4"))
+		if _, to, ok := pendingRun(&d, lb); !ok || to < d.StageX(graph.StageCI) {
+			t.Fatalf("%v: w4 has no hatch to CI", w)
+		}
+		if h := d.Hit(graph.Point{X: d.StageX(graph.StageCI) - 25, Y: lb.Y}); h.Kind != graph.HitLane || h.Lane.ID != "w4" {
+			t.Errorf("%v: the hatch 25 dp left of CI hit %v %v, want w4", w, h.Kind, h.Lane)
+		}
+		if end := lb.Path[len(lb.Path)-1].X; end != d.StageX(graph.StagePR) {
+			t.Errorf("%v: w4's route ends at %v, want its ring at PR", w, end)
+		}
+	}
+}
+
 func TestOwnPendingPRIsHatched(t *testing.T) {
 	f := Fake(shotNow)
 	l := laneOf(t, f, "w6")

@@ -266,8 +266,13 @@ func Layout(g Graph, o Options) Diagram {
 			for i, l := range gr.Lanes {
 				ly := ys[l]
 				end := paths[i][len(paths[i])-1]
+				hitX := maxX(paths[i])
+				if l.Land == LandOwn && l.Ring.Under != nil {
+					// A stacked lane's own CI runs right of its ring, off its route.
+					hitX = max(hitX, d.stageX[StageCI])
+				}
 				lb := LaneBox{Lane: l, Y: ly, Path: paths[i],
-					Hit: Rect{Point{cx - 12, ly - hitHalf}, Point{maxX(paths[i]) + 12, ly + hitHalf}}}
+					Hit: Rect{Point{cx - 12, ly - hitHalf}, Point{hitX + 12, ly + hitHalf}}}
 				d.anchor[l.ID] = Point{min(d.StageX(l.Stage), end.X), ly}
 				switch l.Stage {
 				case StageMerged:
