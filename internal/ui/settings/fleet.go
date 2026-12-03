@@ -358,10 +358,15 @@ func (p *Page) laneEntry(gtx gl.Context, table string, i, n int, name string) gl
 			d.Size.X = max(d.Size.X, gtx.Dp(24))
 			return d
 		}),
-		gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.text(gtx, f, th.Sp(theme.Body), th.Fg, name) }),
-		gl.Rigid(gl.Spacer{Width: 8}.Layout),
+		// The buttons are rigid, so Flex sizes them first; a long name
+		// shortens inside what they leave.
 		gl.Flexed(1, func(gtx gl.Context) gl.Dimensions {
-			return fill(gtx, p.text(gtx, th.UIFont, th.Sp(theme.Small), sc, summary))
+			return fill(gtx, gl.Flex{Alignment: gl.Baseline}.Layout(gtx,
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.text(gtx, f, th.Sp(theme.Body), th.Fg, name) }),
+				gl.Rigid(gl.Spacer{Width: 8}.Layout),
+				gl.Flexed(1, func(gtx gl.Context) gl.Dimensions {
+					return fill(gtx, p.text(gtx, th.UIFont, th.Sp(theme.Small), sc, summary))
+				})))
 		}),
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 			return hstack(gtx, 2,
@@ -466,12 +471,21 @@ func (p *Page) outcomes(gtx gl.Context) gl.Dimensions {
 		}))
 		return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
 	}
-	kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-		return p.outcomeLine(gtx, true, outcomeHead)
-	}))
-	for _, o := range sum.Presets {
+	narrow := gtx.Constraints.Max.X < gtx.Dp(outcomeColumns)
+	if !narrow {
+		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.outcomeLine(gtx, true, outcomeHead)
+		}))
+	}
+	for i, o := range sum.Presets {
 		cells := outcomeCells(o)
-		kids = append(kids, gl.Rigid(gl.Spacer{Height: 8}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+		if i > 0 || !narrow {
+			kids = append(kids, gl.Rigid(gl.Spacer{Height: 8}.Layout))
+		}
+		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			if narrow {
+				return p.outcomeStack(gtx, cells)
+			}
 			return p.outcomeLine(gtx, false, cells)
 		}))
 	}
@@ -512,6 +526,27 @@ func fmtSpan(d time.Duration) string {
 		return fmt.Sprint(m/60, "h")
 	}
 	return fmt.Sprintf("%dh %dm", m/60, m%60)
+}
+
+// outcomeColumns is the narrowest the outcomes table keeps its five
+// columns; narrower, each preset stacks its counts under its name.
+const outcomeColumns unit.Dp = 560
+
+// outcomeStack is a preset's outcomes for a narrow page: its name, then
+// its counts as a line that wraps.
+func (p *Page) outcomeStack(gtx gl.Context, cells [5]string) gl.Dimensions {
+	th := p.th
+	var parts []string
+	for i, c := range cells[1:] {
+		parts = append(parts, outcomeHead[i+1]+" "+c)
+	}
+	return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.text(gtx, weight(th.UIFont, font.Medium), th.Sp(theme.Body), th.Fg, cells[0])
+		}),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.para(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, strings.Join(parts, " · "))
+		}))
 }
 
 func (p *Page) outcomeLine(gtx gl.Context, head bool, cells [5]string) gl.Dimensions {

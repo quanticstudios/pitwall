@@ -440,6 +440,33 @@ func TestDropdownStaysOnPage(t *testing.T) {
 	}
 }
 
+// At the narrowest window with the sidebar open, a lane's long preset
+// name gives way to its buttons: remove stays at the line's right edge.
+func TestFleetLaneNarrowLongName(t *testing.T) {
+	long := "A preset with a very long name that runs past a narrow page"
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := strings.Replace(fleetPresets, `name = "Quick"`, "name = \""+long+"\"", 1)
+	cfg = strings.Replace(cfg, `preset = "Quick"`, "preset = \""+long+"\"", 1)
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{th: theme.Dark()}
+	p.s.Path = path
+	loadFleetPage(t, p, path)
+	w := 300 // what a 640 dp window leaves the lane editor beside the sidebar
+	d := &uiDriver{t: t, p: p, size: image.Pt(w, 200), w: func() gl.Widget { return p.laneEditor("fleet.small", smallLane(t, p)) }}
+	d.frame()
+	pos := f32.Pt(float32(w-14), 14) // the middle of the first line's last button
+	d.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos})
+	d.frame()
+	d.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos})
+	d.frame()
+	loadFleetPage(t, p, path)
+	if got := smallLane(t, p); !slices.Equal(got, []string{"Standard"}) {
+		t.Fatalf("lane after pressing remove at the right edge: %v", got)
+	}
+}
+
 // A bad threshold, cap or routing shows under its own row and no other.
 func TestFleetProblemsInline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -574,12 +601,23 @@ func TestFleetShots(t *testing.T) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"aide-dark", "aide-light"} {
+	for _, shot := range []struct {
+		name, file string
+		width      int
+	}{
+		{"aide-dark", "dark", 1100}, {"aide-light", "light", 1100},
+		// A 640 dp window with the sidebar open leaves Settings 351 dp.
+		{"aide-dark", "narrow-dark", 351}, {"aide-light", "narrow-light", 351},
+	} {
+		name := shot.name
 		dir := t.TempDir()
 		repo := filepath.Join(dir, "repo")
 		path := filepath.Join(dir, "config.toml")
 		cfg := "[theme]\nname = \"" + name + "\"\n\n" + strings.Replace(fleetPresets, "enabled = true\n", "enabled = true\nrouting = \"auto\"\n", 1) +
 			"\n[fleet.normal]\npreset = \"Standard\"\nfallbacks = [\"Deep\"]\n\n[fleet.concurrency]\nclaude = 3\ngemini = 1.5\n"
+		if shot.width < 600 {
+			cfg = strings.ReplaceAll(cfg, `"Standard"`, `"Standard with a long name for a narrow page"`)
+		}
 		if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -596,7 +634,7 @@ func TestFleetShots(t *testing.T) {
 		p.th = th
 		waitOutcomes(t, &p)
 
-		sz := image.Pt(1100, 2600)
+		sz := image.Pt(shot.width, 4000)
 		w, err := headless.NewWindow(sz.X, sz.Y)
 		if err != nil {
 			t.Fatalf("headless.NewWindow: %v", err)
@@ -615,7 +653,7 @@ func TestFleetShots(t *testing.T) {
 			t.Fatalf("Screenshot: %v", err)
 		}
 		w.Release()
-		f, err := os.Create(filepath.Join(outDir, "settings-fleet-"+strings.TrimPrefix(name, "aide-")+".png"))
+		f, err := os.Create(filepath.Join(outDir, "settings-fleet-"+shot.file+".png"))
 		if err != nil {
 			t.Fatal(err)
 		}
