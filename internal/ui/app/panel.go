@@ -86,6 +86,12 @@ type sidePanel struct {
 	drawnPanes   map[string]bool
 	lastWS       string
 	lastHadCrew  bool
+	// crewHover is the hovered orchestrator chat's feed, read for its card.
+	crewHover struct {
+		chat string
+		sig  chatSnapSig
+		feed flow.Feed
+	}
 }
 
 type chatSnapSig struct {
@@ -282,22 +288,32 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 }
 
 // crewFeed is the feed whose subagents tab id's hover card lists: its
-// chat's, as last read, or the transcript the panel follows when id is
-// the panel's tab. Nil for any other, so a hover opens no watcher.
-func (s *sidePanel) crewFeed(st *model.State, id string) *flow.Feed {
-	if w := findWorkspace(st, id); w != nil && w.Chat != "" {
-		if cs := s.chatSubs[w.Chat]; cs != nil {
-			f := cs.feed
-			return &f
-		}
+// chat's, read through the backend whether or not the window shows it, or
+// its agent pane's transcript, followed by the hover cards' watcher. It
+// leaves the panel's chat cache alone, so only the active tab auto-opens
+// the panel. Nil while none has been read.
+func (u *ui) crewFeed(st *model.State, id string, invalidate func()) *flow.Feed {
+	w := findWorkspace(st, id)
+	if w == nil {
 		return nil
 	}
-	if s.lastWS != id {
+	if w.Chat == "" {
+		return u.usage.feed(st, id, invalidate)
+	}
+	ch, ok := u.b.(Chatter)
+	if !ok {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.feed
+	snap, read := ch.Chat(w.Chat)
+	if !read {
+		return nil
+	}
+	sig, hc := sigOfSnap(snap), &u.panel.crewHover
+	if hc.chat != w.Chat || hc.sig != sig {
+		hc.chat, hc.sig, hc.feed = w.Chat, sig, flow.Chat(snap)
+	}
+	f := hc.feed
+	return &f
 }
 
 // syncChatFeed updates the cached flow.Feed for chatID only when snap changes.
