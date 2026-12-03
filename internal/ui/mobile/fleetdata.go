@@ -82,7 +82,7 @@ func fleetElapsed(l *graph.Lane, now time.Time) time.Duration {
 	if l.Queued || l.Start.IsZero() {
 		return 0
 	}
-	if l.State == model.LaneDone || l.State == model.LaneMerged || l.Stage == graph.StageMerged || l.Elapsed > 0 {
+	if l.State == model.LaneDone || l.State == model.LaneMerged || l.Stage == graph.StageMerged {
 		return l.Elapsed
 	}
 	return max(0, now.Sub(l.Start))

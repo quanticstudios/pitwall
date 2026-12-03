@@ -378,6 +378,8 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 		l.hello = e.Hello
 		if !e.Hello.Fleet {
 			delete(a.fleetSnaps, l.m.ID) // a daemon older than fleets: Crew only
+		} else {
+			a.refreshFleetMessages(l.m.ID)
 		}
 	case "fleet-plan", "fleet-lanes":
 		if a.fleetSnaps == nil {

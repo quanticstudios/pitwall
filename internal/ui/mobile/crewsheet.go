@@ -59,6 +59,8 @@ type crewAskSig struct {
 	formID string
 	qID    string
 	reqID  string
+	pane   string
+	chat   string
 }
 
 // crewPeekSig keys on-demand worker peek refreshes to changes on that worker
@@ -76,6 +78,8 @@ type crewLaneUI struct {
 	autoOpened  bool
 	askSig      crewAskSig
 	optBtn      []widget.Clickable
+	answerBtn   widget.Clickable
+	answersOpen bool
 	qSubmitBtn  widget.Clickable
 	qBackBtn    widget.Clickable
 	qNextBtn    widget.Clickable
@@ -110,6 +114,22 @@ func (s *crewSheet) lane(key string) *crewLaneUI {
 		lu.ed.SingleLine = true
 		lu.ed.Submit = true
 		s.lanes[key] = lu
+	}
+	return lu
+}
+
+// syncAsk replaces the input targets so Gio cannot apply an old tap to a new request.
+func (s *crewSheet) syncAsk(it crew.Item, raw *remote.Worker) *crewLaneUI {
+	lu := s.lane(it.Key)
+	needs := it.Worker != nil && it.State == model.LaneNeedsYou
+	var sig crewAskSig
+	if needs {
+		sig = crewAskSignature(it.Worker, raw)
+	}
+	if lu.autoOpened != needs || lu.askSig != sig {
+		delete(s.lanes, it.Key)
+		lu = s.lane(it.Key)
+		lu.open, lu.autoOpened, lu.askSig = needs, needs, sig
 	}
 	return lu
 }
@@ -207,36 +227,26 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 		return
 	}
 	now := env.now()
+	if env.FleetLane != nil {
+		fleetMinuteTick(gtx, now)
+	}
 
 	// Sync auto-open state for needs-you lanes and collect banner items.
 	var needs []*crew.Worker
 	for _, it := range items {
-		lu := s.lane(it.Key)
-		isNeeds := it.Worker != nil && it.State == model.LaneNeedsYou
-		if isNeeds {
+		var raw *remote.Worker
+		if it.Worker != nil {
+			raw = c.rawWorker(it.Worker.ID)
+		}
+		lu := s.syncAsk(it, raw)
+		if lu.autoOpened {
 			needs = append(needs, it.Worker)
-			sig := crewAskSignature(it.Worker, c.rawWorker(it.Worker.ID))
-			if !lu.autoOpened || lu.askSig != sig {
-				lu.open = true
-				lu.autoOpened = true
-				lu.askSig = sig
-				lu.feedback, lu.feedbackErr = "", false
-			}
-		} else if lu.autoOpened {
-			lu.open = false
-			lu.autoOpened = false
-			lu.askSig = crewAskSig{}
-			lu.confirmKill = false
-			lu.feedback, lu.feedbackErr = "", false
 		}
 
 		if lu.btn.Clicked(gtx) {
 			lu.open = !lu.open
 			if !lu.open {
 				lu.confirmKill = false
-			}
-			if !isNeeds {
-				lu.autoOpened = false
 			}
 		}
 		if lu.open && it.Worker != nil {
@@ -497,8 +507,20 @@ func crewAllowsFreeText(w *crew.Worker, rw *remote.Worker) bool {
 	return true
 }
 
+func (lu *crewLaneUI) answerClicked(gtx C, i, count int) bool {
+	if count > 2 && !lu.answersOpen || i >= len(lu.optBtn) || !lu.optBtn[i].Clicked(gtx) {
+		return false
+	}
+	lu.answersOpen = false
+	return true
+}
+
 func (c *chatView) handleNeedsYouClicks(gtx C, env chatEnv, w *crew.Worker, rw *remote.Worker, target string, lu *crewLaneUI) {
 	if lu.busy || !env.Online || env.Do == nil {
+		return
+	}
+	if lu.answerBtn.Clicked(gtx) {
+		lu.answersOpen = !lu.answersOpen
 		return
 	}
 	// 1. Terminal interactive question page (POST /api/question).
@@ -520,7 +542,7 @@ func (c *chatView) handleNeedsYouClicks(gtx C, env chatEnv, w *crew.Worker, rw *
 			})
 		}
 		for i := range q.Options {
-			if i < len(lu.optBtn) && lu.optBtn[i].Clicked(gtx) {
+			if lu.answerClicked(gtx, i, len(q.Options)) {
 				answerQ(i)
 				return
 			}
@@ -571,7 +593,7 @@ func (c *chatView) handleNeedsYouClicks(gtx C, env chatEnv, w *crew.Worker, rw *
 		if req.Kind == "input" && len(req.Questions) > 0 {
 			q := req.Questions[0]
 			for i, o := range q.Options {
-				if i < len(lu.optBtn) && lu.optBtn[i].Clicked(gtx) {
+				if lu.answerClicked(gtx, i, len(q.Options)) {
 					lu.busy = true
 					lu.feedback, lu.feedbackErr = "Sending…", false
 					chatID, reqID, qid, lbl := rw.Chat, req.ID, q.ID, o.Label
@@ -594,7 +616,7 @@ func (c *chatView) handleNeedsYouClicks(gtx C, env chatEnv, w *crew.Worker, rw *
 	// 3. Structured daemon Crew options (FormAnswer, Answer, Press, or 1-based digit).
 	opts := workerOptions(w, rw, env)
 	for i, opt := range opts {
-		if i >= len(lu.optBtn) || !lu.optBtn[i].Clicked(gtx) {
+		if !lu.answerClicked(gtx, i, len(opts)) {
 			continue
 		}
 		if opt.Disabled {
@@ -682,6 +704,7 @@ func crewAskSignature(w *crew.Worker, rw *remote.Worker) crewAskSig {
 		}
 	}
 	if rw != nil {
+		sig.pane, sig.chat = rw.Pane, rw.Chat
 		if rw.At != 0 {
 			sig.at = rw.At
 		}
@@ -913,7 +936,7 @@ func (c *chatView) crewLaneCard(gtx C, th *theme.Theme, env chatEnv, it crew.Ite
 			if lu.open {
 				children = append(children,
 					layout.Rigid(func(gtx C) D { return divider(gtx, th.BorderSubtle) }),
-					layout.Rigid(func(gtx C) D { return c.crewLaneDrawer(gtx, th, env, it, lu, now) }),
+					layout.Rigid(func(gtx C) D { return c.crewLaneDrawer(gtx, th, env, it, lu, now, true) }),
 				)
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -1103,8 +1126,11 @@ func drawCrewSegment(gtx C, th *theme.Theme, r image.Rectangle, rad int, bg colo
 	paint.FillShape(gtx.Ops, col, clip.UniformRRect(r, rad).Op(gtx.Ops))
 }
 
-func (c *chatView) crewLaneDrawer(gtx C, th *theme.Theme, env chatEnv, it crew.Item, lu *crewLaneUI, now time.Time) D {
-	summary := lu.summaryCache.Get(it, now)
+func (c *chatView) crewLaneDrawer(gtx C, th *theme.Theme, env chatEnv, it crew.Item, lu *crewLaneUI, now time.Time, showStatus bool) D {
+	var summary string
+	if showStatus || it.State != model.LaneNeedsYou {
+		summary = lu.summaryCache.Get(it, now)
+	}
 	return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 10}.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		var children []layout.FlexChild
@@ -1112,7 +1138,7 @@ func (c *chatView) crewLaneDrawer(gtx C, th *theme.Theme, env chatEnv, it crew.I
 		case it.Subagent != nil:
 			children = crewSubagentDrawer(th, it.Subagent, now)
 		case it.State == model.LaneNeedsYou:
-			children = c.crewNeedsYouDrawer(th, env, it.Worker, lu, summary, now)
+			children = c.crewNeedsYouDrawer(th, env, it.Worker, lu, summary, now, showStatus)
 		default:
 			children = c.crewWorkerDrawer(th, env, it.Worker, lu, summary, now)
 		}
@@ -1120,12 +1146,16 @@ func (c *chatView) crewLaneDrawer(gtx C, th *theme.Theme, env chatEnv, it crew.I
 	})
 }
 
-func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Worker, lu *crewLaneUI, summary string, now time.Time) []layout.FlexChild {
+func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Worker, lu *crewLaneUI, summary string, now time.Time, showStatus bool) []layout.FlexChild {
 	rw := c.rawWorker(w.ID)
 	since := crewWorkerSince(w, now, true)
 	rows := []layout.FlexChild{
 		layout.Rigid(func(gtx C) D {
-			return crewMetaRow(gtx, th, model.LaneNeedsYou, w.PR, since, false)
+			var state model.LaneState
+			if showStatus {
+				state = model.LaneNeedsYou
+			}
+			return crewMetaRow(gtx, th, state, w.PR, since, false)
 		}),
 	}
 	if summary != "" {
@@ -1164,15 +1194,12 @@ func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Work
 		}))
 	}
 
-	// Answer buttons (one per structured answer the daemon reports).
 	switch {
 	case rw != nil && rw.Question != nil:
 		q := rw.Question
-		for len(lu.optBtn) < len(q.Options) {
-			lu.optBtn = append(lu.optBtn, widget.Clickable{})
-		}
 		rows = append(rows, layout.Rigid(layout.Spacer{Height: 10}.Layout))
-		for i, o := range q.Options {
+		for i := range lu.answerChoices(th, env, len(q.Options), &rows) {
+			o := q.Options[i]
 			btn := &lu.optBtn[i]
 			lbl := o.Label
 			if q.Multi {
@@ -1237,13 +1264,10 @@ func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Work
 			}))
 		} else if req.Kind == "input" && len(req.Questions) > 0 && len(req.Questions[0].Options) > 0 {
 			opts := req.Questions[0].Options
-			for len(lu.optBtn) < len(opts) {
-				lu.optBtn = append(lu.optBtn, widget.Clickable{})
-			}
 			rows = append(rows, layout.Rigid(layout.Spacer{Height: 10}.Layout))
-			for i, o := range opts {
+			for i := range lu.answerChoices(th, env, len(opts), &rows) {
 				btn := &lu.optBtn[i]
-				lbl := o.Label
+				lbl := opts[i].Label
 				disabled := lu.busy || !env.Online
 				rows = append(rows, layout.Rigid(func(gtx C) D {
 					return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx C) D {
@@ -1254,11 +1278,9 @@ func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Work
 		}
 	default:
 		opts := workerOptions(w, rw, env)
-		for len(lu.optBtn) < len(opts) {
-			lu.optBtn = append(lu.optBtn, widget.Clickable{})
-		}
 		if len(opts) > 0 {
 			rows = append(rows, layout.Rigid(layout.Spacer{Height: 8}.Layout))
+			n := lu.answerChoices(th, env, len(opts), &rows)
 			if len(opts) == 2 && opts[0].Approval && opts[1].Approval {
 				rows = append(rows, layout.Rigid(func(gtx C) D {
 					return layout.Flex{}.Layout(gtx,
@@ -1284,9 +1306,8 @@ func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Work
 					)
 				}))
 			} else {
-				for i, opt := range opts {
+				for i, opt := range opts[:n] {
 					btn := &lu.optBtn[i]
-					opt := opt
 					idx := strconv.Itoa(i + 1)
 					rows = append(rows, layout.Rigid(func(gtx C) D {
 						return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx C) D {
@@ -1319,6 +1340,23 @@ func (c *chatView) crewNeedsYouDrawer(th *theme.Theme, env chatEnv, w *crew.Work
 		return crewWorkerFooter(gtx, th, env, lu)
 	}))
 	return rows
+}
+
+func (lu *crewLaneUI) answerChoices(th *theme.Theme, env chatEnv, n int, rows *[]layout.FlexChild) int {
+	if n > 2 {
+		*rows = append(*rows, layout.Rigid(func(gtx C) D {
+			return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx C) D {
+				return crewActionButton(gtx, th, &lu.answerBtn, "Choose an answer ⌄", crewBtnPlain, lu.busy || !env.Online)
+			})
+		}))
+		if !lu.answersOpen {
+			return 0
+		}
+	}
+	if len(lu.optBtn) < n {
+		lu.optBtn = make([]widget.Clickable, n)
+	}
+	return n
 }
 
 func (c *chatView) crewWorkerDrawer(th *theme.Theme, env chatEnv, w *crew.Worker, lu *crewLaneUI, summary string, now time.Time) []layout.FlexChild {
@@ -1429,7 +1467,12 @@ func crewSubagentDrawer(th *theme.Theme, s *flow.Subagent, now time.Time) []layo
 
 func crewMetaRow(gtx C, th *theme.Theme, st model.LaneState, pr *model.PR, since string, spinning bool) D {
 	return midFlex(gtx,
-		layout.Rigid(func(gtx C) D { return crewStatusPill(gtx, th, st, spinning) }),
+		layout.Rigid(func(gtx C) D {
+			if st == "" {
+				return D{}
+			}
+			return crewStatusPill(gtx, th, st, spinning)
+		}),
 		layout.Rigid(func(gtx C) D {
 			if pr == nil {
 				return D{}

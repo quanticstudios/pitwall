@@ -28,13 +28,14 @@ import (
 // fleetView is the Fleet screen: the paired machines' fleets as a list
 // grouped by stack, and a worker's detail sheet over it.
 type fleetView struct {
-	open  bool
-	back  widget.Clickable
-	list  layout.List
-	rows  map[string]*widget.Clickable // by lane id
-	sel   string                       // the lane whose sheet shows; "" for none
-	ret   string                       // the chat Back returns to, when Crew opened the screen
-	sheet fleetSheet
+	open    bool
+	back    widget.Clickable
+	list    layout.List
+	rows    map[string]*widget.Clickable // by lane id
+	sel     string                       // the lane whose sheet shows; "" for none
+	ret     string                       // the chat Back returns to, when Crew opened the screen
+	sheet   fleetSheet
+	request uint64
 	// fetch reads a page of a workspace's messages; nil reads it from the
 	// machine's client. Tests set it.
 	fetch func(machine, window, workspace, cursor string, done func(remote.FleetPage, error))
@@ -55,11 +56,13 @@ func (v *fleetView) row(id string) *widget.Clickable {
 }
 
 // pick opens id's sheet, fresh when it is another lane.
-func (v *fleetView) pick(id string) {
+func (a *App) pickFleetLane(id string) {
+	v := &a.fleetUI
 	if v.sheet.lane != id {
 		v.sheet = fleetSheet{lane: id}
 	}
 	v.sel = id
+	a.refreshFleetMessages("")
 }
 
 // fleetBack steps back once: the messages dropdown, then the sheet, then
@@ -70,7 +73,7 @@ func (a *App) fleetBack() {
 	case v.sel != "" && v.sheet.winOpen:
 		v.sheet.winOpen = false
 	case v.sel != "":
-		v.sel = ""
+		a.closeFleetSheet()
 	default:
 		v.open = false
 		if v.ret != "" {
@@ -78,6 +81,14 @@ func (a *App) fleetBack() {
 			v.ret = ""
 		}
 	}
+}
+
+func (a *App) closeFleetSheet() {
+	v := &a.fleetUI
+	v.sel = ""
+	v.request++
+	v.sheet.winOpen, v.sheet.loading = false, false
+	v.sheet.cv = chatView{}
 }
 
 // fleetBarShown reports whether the Tabs and Agents screens show the Fleet
@@ -108,7 +119,7 @@ func hasLanes(ss []graph.Snapshot) bool {
 func (a *App) openFleet(id string) {
 	a.fleetUI.open = true
 	if id != "" {
-		a.fleetUI.pick(id)
+		a.pickFleetLane(id)
 	}
 }
 
@@ -178,7 +189,7 @@ func (a *App) fleetLayout(gtx C) {
 	gtx.Metric.PxPerSp /= zoom
 	th, v := a.th, &a.fleetUI
 	if v.back.Clicked(gtx) {
-		v.sel = ""
+		a.closeFleetSheet()
 		a.fleetBack()
 		return
 	}
@@ -186,11 +197,11 @@ func (a *App) fleetLayout(gtx C) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	gtx.Execute(op.InvalidateCmd{At: now.Truncate(time.Minute).Add(time.Minute)}) // the meters count minutes
+	fleetMinuteTick(gtx, now)
 	rows := fleetRows(a.fleet.Machines, a.fleetSnaps)
 	for _, r := range rows {
 		if r.kind == fleetWork && v.row(r.lane.ID).Clicked(gtx) {
-			v.pick(r.lane.ID)
+			a.pickFleetLane(r.lane.ID)
 		}
 	}
 	n := countFleet(a.fleet.Machines, a.fleetSnaps)
@@ -233,6 +244,10 @@ func (a *App) fleetLayout(gtx C) {
 	if v.sel != "" {
 		a.fleetSheetLayout(gtx, now)
 	}
+}
+
+func fleetMinuteTick(gtx C, now time.Time) {
+	gtx.Execute(op.InvalidateCmd{At: now.Truncate(time.Minute).Add(time.Minute)})
 }
 
 func (a *App) fleetRow(gtx C, r fleetRow, now time.Time) D {

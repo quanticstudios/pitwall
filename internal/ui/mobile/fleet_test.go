@@ -11,6 +11,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
@@ -164,10 +165,17 @@ func TestFleetMeterAndQueuedRows(t *testing.T) {
 	if m, over := fleetMeter(w3, fleetNow); m != "38/30m" || !over {
 		t.Fatalf("w3 meter = %q over=%v, want 38/30m over", m, over)
 	}
-	// A running lane off the wire carries its start, not its elapsed time.
-	run := &graph.Lane{Start: fleetNow.Add(-12 * time.Minute), Timebox: time.Hour, State: model.LaneWorking}
-	if m, over := fleetMeter(run, fleetNow); m != "12/60m" || over {
-		t.Fatalf("running meter = %q %v, want 12/60m", m, over)
+	run := &graph.Lane{Start: fleetNow.Add(-29 * time.Minute), Timebox: 30 * time.Minute, State: model.LaneWorking, Elapsed: 29 * time.Minute}
+	later := fleetNow.Add(2 * time.Minute)
+	if m, over := fleetMeter(run, later); m != "31/30m" || !over {
+		t.Errorf("running meter = %q %v, want 31/30m over", m, over)
+	}
+	if b := crewBadges(run, later); b.meter != "31/30m" || !b.over {
+		t.Errorf("running Crew badge = %+v, want 31/30m over", b)
+	}
+	run.State = model.LaneDone
+	if m, over := fleetMeter(run, later); m != "29/30m" || over {
+		t.Errorf("finished meter = %q %v, want recorded 29/30m", m, over)
 	}
 	_, q1, _ := findLane(snaps, "m1/orch/q1")
 	_, q2, _ := findLane(snaps, "m1/orch/q2")
@@ -258,6 +266,44 @@ func TestFleetAnswerReachesClient(t *testing.T) {
 	}
 }
 
+func TestFleetAnswerIgnoresReplacedRequest(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	spy := &crewSpyAPI{}
+	a.fleetUI.do = func(call func(context.Context, chatAPI) error, done func(error)) {
+		done(call(context.Background(), spy))
+	}
+	a.openFleet("m1/w3")
+	fleetFrame(a, 390, fleetNow)
+	a.fleetUI.sheet.cv.sheet.lane("w:w3").optBtn[0].Click()
+	tabs := a.fleet.TabsOf("m1")
+	w := &tabs[0].Workers[0]
+	w.At++
+	a.fleet.Set("m1", tabs)
+	fleetFrame(a, 390, fleetNow)
+	if len(spy.answers) != 0 {
+		t.Fatalf("old tap answered replacement: %+v", spy.answers)
+	}
+	a.fleetUI.sheet.cv.sheet.lane("w:w3").optBtn[0].Click()
+	fleetFrame(a, 390, fleetNow)
+	if len(spy.answers) != 1 || spy.answers[0].at != w.At {
+		t.Fatalf("tap on replacement sent %+v", spy.answers)
+	}
+}
+
+func TestFleetQuestionWithThreeChoicesUsesDropdown(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	tabs := a.fleet.TabsOf("m1")
+	tabs[0].Workers[0].Question = &agent.Question{ID: "q1", Prompt: "Which approach?",
+		Options: []agent.QuestionOption{{Label: "First"}, {Label: "Second"}, {Label: "Third"}}}
+	a.fleet.Set("m1", tabs)
+	a.openFleet("m1/w3")
+	fleetFrame(a, 360, fleetNow)
+	lu := a.fleetUI.sheet.cv.sheet.lane("w:w3")
+	if len(lu.optBtn) != 0 {
+		t.Fatalf("closed dropdown rendered %d choices", len(lu.optBtn))
+	}
+}
+
 func TestFleetMessagesDropdownPages(t *testing.T) {
 	a := fleetApp(Theme(), fleetNow)
 	type call struct{ machine, window, ws, cursor string }
@@ -326,6 +372,98 @@ func TestFleetMessagesDropdownPages(t *testing.T) {
 	fleetFrame(a, 390, fleetNow)
 	if len(s.msgs) != 0 || len(calls) != 3 {
 		t.Fatalf("Off kept %d messages or read again (%d reads)", len(s.msgs), len(calls))
+	}
+}
+
+func TestFleetHistoryIgnoresClosedAndReplacedSheets(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	var replies []func(remote.FleetPage, error)
+	a.fleetUI.fetch = func(_, _, _, _ string, done func(remote.FleetPage, error)) {
+		replies = append(replies, done)
+	}
+	a.openFleet("m1/w3")
+	s := &a.fleetUI.sheet
+	s.win = 1
+	_, lane, _ := findLane(a.fleetSnaps, "m1/w3")
+	a.loadMessages("m1", lane, false)
+	a.fleetBack()
+	replies[0](remote.FleetPage{Next: "closed"}, nil)
+	if s.next != "" {
+		t.Errorf("closed sheet accepted cursor %q", s.next)
+	}
+
+	a.openFleet("m1/w5")
+	a.openFleet("m1/w3")
+	s.win = 2
+	a.loadMessages("m1", lane, false)
+	replies[0](remote.FleetPage{Next: "live"}, nil)
+	if s.next != "" || !s.loading {
+		t.Errorf("old Live reply changed Today: next %q, loading %v", s.next, s.loading)
+	}
+	replies[1](remote.FleetPage{Next: "today"}, nil)
+	if s.next != "today" || s.loading {
+		t.Errorf("Today did not complete: next %q, loading %v", s.next, s.loading)
+	}
+}
+
+func TestFleetHistoryKeepsStreamDelivery(t *testing.T) {
+	for _, state := range []model.FleetMessageState{model.FleetDelivered, model.FleetDropped} {
+		t.Run(string(state), func(t *testing.T) {
+			a := fleetApp(Theme(), fleetNow)
+			var reply func(remote.FleetPage, error)
+			a.fleetUI.fetch = func(_, _, _, _ string, done func(remote.FleetPage, error)) { reply = done }
+			a.openFleet("m1/w3")
+			a.fleetUI.sheet.win = 1
+			_, lane, _ := findLane(a.fleetSnaps, "m1/w3")
+			a.loadMessages("m1", lane, false)
+			m := model.FleetMessage{ID: "message", At: fleetNow, To: model.FleetActor{Workspace: lane.Workspace}, State: state}
+			a.fleetMessage("m1", m)
+			m.State = model.FleetQueued
+			reply(remote.FleetPage{Messages: []model.FleetMessage{m}}, nil)
+			if got := a.fleetUI.sheet.msgs; len(got) != 1 || got[0].State != state {
+				t.Fatalf("history replaced stream delivery: %+v", got)
+			}
+		})
+	}
+}
+
+func TestFleetHistoryRefreshesOnReopenAndReconnect(t *testing.T) {
+	for _, win := range []int{1, 2} {
+		t.Run(fleetWindows[win].api, func(t *testing.T) {
+			a := fleetApp(Theme(), fleetNow)
+			msg := func(id string, seq uint64) model.FleetMessage {
+				return model.FleetMessage{ID: id, At: fleetNow, Seq: seq}
+			}
+			first := msg("first", 1)
+			journal := []model.FleetMessage{first}
+			a.fleetUI.fetch = func(_, window, _, cursor string, done func(remote.FleetPage, error)) {
+				if window != fleetWindows[win].api {
+					t.Fatalf("requested window %q", window)
+				}
+				if cursor == "" && len(journal) > 1 {
+					done(remote.FleetPage{Messages: journal[:1], Next: "after-first"}, nil)
+				} else if cursor == "after-first" {
+					done(remote.FleetPage{Messages: journal[1:]}, nil)
+				} else {
+					done(remote.FleetPage{Messages: journal}, nil)
+				}
+			}
+			a.openFleet("m1/w3")
+			_, lane, _ := findLane(a.fleetSnaps, "m1/w3")
+			a.fleetUI.sheet.win = win
+			a.loadMessages("m1", lane, false)
+			a.fleetBack()
+			journal = append(journal, msg("while closed", 2))
+			a.openFleet("m1/w3")
+			if got := a.fleetUI.sheet.msgs; !slices.Equal(got, journal) {
+				t.Errorf("reopen shows %v, want %v", got, journal)
+			}
+			journal = append(journal, msg("while disconnected", 3))
+			a.event(a.fleet, a.links["m1"], phone.Event{Name: "hello", Hello: phone.Hello{Fleet: true}})
+			if got := a.fleetUI.sheet.msgs; !slices.Equal(got, journal) {
+				t.Errorf("reconnect shows %v, want %v", got, journal)
+			}
+		})
 	}
 }
 

@@ -706,6 +706,7 @@ func TestCrewNeedsYouReopensOnNewAskAndClearsFeedback(t *testing.T) {
 	env.Tab.Workers[0].At = at2
 	env.Tab.Workers[0].Detail = "Second question?"
 	runCrewFrame(&c, th, env)
+	lu = c.sheet.lane("w:w1")
 	if !lu.open {
 		t.Fatal("new askAt did not re-open needs-you lane")
 	}

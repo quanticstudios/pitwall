@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"cmp"
 	"context"
 	"image"
 	"slices"
@@ -51,7 +52,7 @@ type fleetSheet struct {
 	loading bool
 	msgErr  string
 	more    widget.Clickable
-	gen     int // a page read before the window changed is dropped
+	pages   int // how far the reader paged in this window
 
 	crewBtns map[string]*widget.Clickable
 }
@@ -83,24 +84,44 @@ func (a *App) fleetFetch(machine, window, workspace, cursor string, done func(re
 	}, func(err error) { done(page, err) })
 }
 
-// loadMessages reads the window's first page, or the next one with more.
+// loadMessages reads the window's first page, or Load more's next page.
 func (a *App) loadMessages(machine string, l *graph.Lane, more bool) {
 	s := &a.fleetUI.sheet
 	if s.win == 0 || l.Workspace == "" {
 		return
 	}
-	cursor := ""
 	if more {
-		cursor = s.next
+		a.readFleetMessages(machine, l.Workspace, s.next, s.pages+1, 1)
 	} else {
-		s.msgs, s.next = nil, ""
+		a.readFleetMessages(machine, l.Workspace, "", 1, 1)
 	}
-	s.gen++
-	gen, lane := s.gen, s.lane
+}
+
+// refreshFleetMessages rereads the pages the reader had opened. If the reader
+// reached the end, keep paging to the new end to recover missed messages.
+func (a *App) refreshFleetMessages(machine string) {
+	v := &a.fleetUI
+	if v.sel == "" || v.sheet.win == 0 {
+		return
+	}
+	lm, l, _ := findLane(a.fleetSnaps, v.sel)
+	if l == nil || l.Workspace == "" || (machine != "" && lm != machine) {
+		return
+	}
+	pages := max(1, v.sheet.pages)
+	if v.sheet.pages > 0 && v.sheet.next == "" {
+		pages = -1
+	}
+	a.readFleetMessages(lm, l.Workspace, "", 1, pages)
+}
+
+func (a *App) readFleetMessages(machine, workspace, cursor string, page, remaining int) {
+	v, s := &a.fleetUI, &a.fleetUI.sheet
+	v.request++
+	request, lane := v.request, v.sel
 	s.loading, s.msgErr = true, ""
-	a.fleetFetch(machine, fleetWindows[s.win].api, l.Workspace, cursor, func(p remote.FleetPage, err error) {
-		s := &a.fleetUI.sheet
-		if s.gen != gen || s.lane != lane {
+	a.fleetFetch(machine, fleetWindows[s.win].api, workspace, cursor, func(p remote.FleetPage, err error) {
+		if v.sel != lane || v.request != request {
 			return
 		}
 		s.loading = false
@@ -111,23 +132,30 @@ func (a *App) loadMessages(machine string, l *graph.Lane, more bool) {
 		for _, m := range p.Messages {
 			s.add(m)
 		}
-		s.next = p.Next
+		if p.Next != "" && remaining != 1 {
+			a.readFleetMessages(machine, workspace, p.Next, page+1, remaining-1)
+			return
+		}
+		s.next, s.pages = p.Next, page
 	})
 }
 
-// add puts m in the list, or updates its delivery state, in send order.
+// add puts m in send order and keeps completed deliveries over queued snapshots.
 func (s *fleetSheet) add(m model.FleetMessage) {
-	if i := slices.IndexFunc(s.msgs, func(o model.FleetMessage) bool { return o.ID == m.ID }); i >= 0 {
-		s.msgs[i] = m
-		return
-	}
-	s.msgs = append(s.msgs, m)
-	slices.SortStableFunc(s.msgs, func(a, b model.FleetMessage) int {
+	i, found := slices.BinarySearchFunc(s.msgs, m, func(a, b model.FleetMessage) int {
 		if c := a.At.Compare(b.At); c != 0 {
 			return c
 		}
-		return int(a.Seq) - int(b.Seq)
+		if c := cmp.Compare(a.Seq, b.Seq); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
 	})
+	if !found {
+		s.msgs = slices.Insert(s.msgs, i, m)
+	} else if m.State != model.FleetQueued || s.msgs[i].State == model.FleetQueued {
+		s.msgs[i] = m
+	}
 }
 
 // fleetMessage takes a message off machine's stream into the open sheet
@@ -187,19 +215,14 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 	s := &v.sheet
 	machine, l, base := findLane(a.fleetSnaps, v.sel)
 	if l == nil || s.scrim.Clicked(gtx) || s.closeBtn.Clicked(gtx) {
-		v.sel = ""
+		a.closeFleetSheet()
 		return
 	}
 	it, env, found := a.fleetWorker(gtx, machine, l, now)
 	var lu *crewLaneUI
 	if found {
-		lu = s.cv.sheet.lane(it.Key)
+		lu = s.cv.sheet.syncAsk(it, s.cv.rawWorker(it.Worker.ID))
 		lu.open = true
-		if it.State == model.LaneNeedsYou {
-			if sig := crewAskSignature(it.Worker, s.cv.rawWorker(it.Worker.ID)); lu.askSig != sig {
-				lu.askSig, lu.feedback, lu.feedbackErr = sig, "", false
-			}
-		}
 		s.cv.handleCrewLaneClicks(gtx, env, it, lu)
 		if it.State != model.LaneNeedsYou {
 			s.cv.maybeFetchPeek(env, it, lu, now)
@@ -216,7 +239,8 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 			if i != s.win {
 				s.win = i
 				s.msgs, s.next, s.msgErr, s.loading = nil, "", "", false
-				s.gen++
+				s.pages = 0
+				v.request++
 				a.loadMessages(machine, l, false)
 			}
 		}
@@ -260,7 +284,7 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 						}),
 						layout.Rigid(layout.Spacer{Width: 8}.Layout),
 						layout.Flexed(1, func(gtx C) D {
-							return label(gtx, th, th.UIFont, 13, th.Muted, 1, uifleet.StateText(l))
+							return label(gtx, th, th.UIFont, 13, th.Readable(th.Muted, th.SurfaceElevated), 1, a.machineName(machine))
 						}),
 						layout.Rigid(func(gtx C) D { return crewIconButton(gtx, th, &s.closeBtn, "x", 18, th.Muted) }),
 					)
@@ -397,7 +421,7 @@ func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew
 				rows = append(rows, func(gtx C) D {
 					return box(gtx, th.Surface, th.BorderSubtle, 12, layout.Inset{}, func(gtx C) D {
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						return s.cv.crewLaneDrawer(gtx, th, env, it, lu, now)
+						return s.cv.crewLaneDrawer(gtx, th, env, it, lu, now, false)
 					})
 				})
 			} else {
