@@ -18,11 +18,13 @@ type Limit struct {
 	ProfileLabel string         `json:"profile_label,omitempty"`
 	Provider     model.Provider `json:"provider"`
 	ID           string         `json:"id,omitempty"` // Codex's id for a named limit
-	// Name is Codex's name for a limit of a model's own, "" for the
-	// agent's main limit.
-	Name    string    `json:"name,omitempty"`
-	Seen    time.Time `json:"seen"` // when the agent reported it
-	Windows []Window  `json:"windows"`
+	// Name is Codex's or Antigravity's name for a model-group limit, "" for the
+	// agent's main limit. Description is optional detail such as the models in
+	// the group.
+	Name        string    `json:"name,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Seen        time.Time `json:"seen"` // when the agent reported it
+	Windows     []Window  `json:"windows"`
 }
 
 // Window is one window of a limit.
