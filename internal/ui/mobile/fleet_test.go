@@ -231,7 +231,9 @@ func TestFleetSheetSectionsFromFixture(t *testing.T) {
 func TestFleetAnswerReachesClient(t *testing.T) {
 	a := fleetApp(Theme(), fleetNow)
 	spy := &crewSpyAPI{}
-	a.fleetUI.do = func(call func(context.Context, chatAPI) error, done func(error)) { done(call(context.Background(), spy)) }
+	a.fleetUI.do = func(call func(context.Context, chatAPI) error, done func(error)) {
+		done(call(context.Background(), spy))
+	}
 	a.openFleet("m1/w3")
 	fleetFrame(a, 390, fleetNow)
 	lu := a.fleetUI.sheet.cv.sheet.lane("w:w3")

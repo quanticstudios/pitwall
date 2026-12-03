@@ -520,7 +520,9 @@ func (a *App) messageRows(l *graph.Lane, now time.Time) []layout.Widget {
 	}
 	switch {
 	case s.msgErr != "":
-		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Readable(th.Red, th.SurfaceElevated), 2, s.msgErr) })
+		rows = append(rows, func(gtx C) D {
+			return label(gtx, th, th.UIFont, 13, th.Readable(th.Red, th.SurfaceElevated), 2, s.msgErr)
+		})
 	case s.loading:
 		rows = append(rows, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 1, "Loading…") })
 	case len(msgs) == 0 && fleetWindows[s.win].api == "live":
