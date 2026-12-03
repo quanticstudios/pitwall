@@ -190,3 +190,12 @@ env = ["missing-equals"]
 		t.Fatal("ACP is absent from generated config documentation")
 	}
 }
+
+func TestEffortsAndPromptArgsTakeExe(t *testing.T) {
+	if Efforts("codex.exe") == nil || !slices.Equal(Efforts("codex.exe"), Efforts("codex")) {
+		t.Fatalf("Efforts(codex.exe) = %v, want %v", Efforts("codex.exe"), Efforts("codex"))
+	}
+	if got := PromptArgs("agy.exe", "go"); !slices.Equal(got, []string{"-i", "go"}) {
+		t.Fatalf("PromptArgs(agy.exe) = %v", got)
+	}
+}

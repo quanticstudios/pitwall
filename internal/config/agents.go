@@ -155,7 +155,7 @@ func (s Settings) FindPreset(name string) (AgentPreset, bool) {
 // Efforts are the effort levels agent takes in a preset, nil when pitwall
 // does not set its model and effort.
 func Efforts(agent string) []string {
-	switch filepath.Base(agent) {
+	switch strings.TrimSuffix(filepath.Base(agent), ".exe") {
 	case "claude", "agy":
 		return []string{"low", "medium", "high", "xhigh", "max"}
 	case "codex", "opencode":
@@ -173,7 +173,7 @@ var promptFlags = map[string][]string{"gemini": {"-i"}, "opencode": {"--prompt"}
 // PromptArgs are the arguments that give agent, a program, prompt as its
 // first turn: the flag it needs before it, if any, and prompt.
 func PromptArgs(agent, prompt string) []string {
-	return append(slices.Clone(promptFlags[filepath.Base(agent)]), prompt)
+	return append(slices.Clone(promptFlags[strings.TrimSuffix(filepath.Base(agent), ".exe")]), prompt)
 }
 
 const codexEffort = "model_reasoning_effort="
