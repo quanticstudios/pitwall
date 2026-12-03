@@ -106,7 +106,7 @@ func (v *View) drawCard(gtx layout.Context, th *theme.Theme, f Frame, id string)
 	w := gtx.Dp(cardW)
 	bg := th.SurfaceElevated
 	m := op.Record(gtx.Ops)
-	h := cardBody(gtx, th, bg, f, l, base, w)
+	h := cardBody(gtx, th, bg, f, l, base, w, v.mapRect.Dy()-2*gtx.Dp(8))
 	body := m.Stop()
 
 	lab := lb.Label.Box
@@ -126,8 +126,9 @@ func (v *View) drawCard(gtx layout.Context, th *theme.Theme, f Frame, id string)
 }
 
 // cardBody draws a lane's card at the origin, w px wide, and returns its
-// height in px.
-func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *graph.Lane, base string, w int) int {
+// height in px. A crew too tall for maxH px shows the lanes that fit and
+// how many more there are.
+func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *graph.Lane, base string, w, maxH int) int {
 	p := pen{gtx: gtx, th: th, px: gtx.Metric.PxPerDp}
 	W := float32(w) / p.px
 	pad := float32(12)
@@ -190,9 +191,11 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 		row(glyph("pr"), func(x float32) {
 			p.textW(graph.Point{X: x, Y: y}, th.UIFont, theme.Body, muted, Lands(l, base), W-pad-x)
 		})
-		row(glyph("clock"), func(x float32) {
-			p.textW(graph.Point{X: x, Y: y}, th.UIFont, theme.Body, muted, "W"+l.WaitText()[1:], W-pad-x)
-		})
+		if len(l.WaitsFor) > 0 {
+			row(glyph("clock"), func(x float32) {
+				p.textW(graph.Point{X: x, Y: y}, th.UIFont, theme.Body, muted, "W"+l.WaitText()[1:], W-pad-x)
+			})
+		}
 		drv := DriverText(l)
 		if l.Lane != "" {
 			drv += ", " + l.Lane + " lane"
@@ -230,6 +233,12 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 		y += 7
 		p.text(graph.Point{X: pad, Y: y}, th.UIFont, theme.Small, th.TextQuiet, "Crew · "+strconv.Itoa(len(items)))
 		y += 20
+		lane := float32(sidebar.MiniLaneH)
+		more := 0
+		if fit := int((float32(maxH)/p.px - y - 10) / lane); fit < len(items) {
+			more = len(items) - max(0, fit-1) // the last row that fits says how many more
+			items = items[:len(items)-more]
+		}
 		g := gtx
 		g.Constraints = layout.Constraints{Max: image.Pt(int(p.dp(inner)), 1<<16)}
 		o := op.Offset(p.pt(graph.Point{X: pad, Y: y}).Round()).Push(gtx.Ops)
@@ -241,6 +250,10 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 		}, f.Now)
 		o.Pop()
 		y += float32(d.Size.Y) / p.px
+		if more > 0 {
+			p.text(graph.Point{X: pad, Y: y + 2}, th.UIFont, theme.Small, th.TextQuiet, "and "+strconv.Itoa(more)+" more")
+			y += lane
+		}
 	}
 	return int((y + 10) * p.px)
 }
