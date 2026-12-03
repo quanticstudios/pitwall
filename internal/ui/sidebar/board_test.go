@@ -198,3 +198,19 @@ func TestScopeMenuPressOutsideBoard(t *testing.T) {
 		t.Fatalf("press beside the board: menu open %v, sidebar clicks %d; want closed, 1", h.s.bd.open, clicks)
 	}
 }
+
+// TestScopeMenuStaysInBoard: a scope menu with more groups than fit stays
+// inside the board and scrolls.
+func TestScopeMenuStaysInBoard(t *testing.T) {
+	h := newBoardHarness(1)
+	for i := range 30 {
+		h.st.Projects = append(h.st.Projects, model.Project{ID: fmt.Sprintf("g%02d", i), Name: fmt.Sprintf("Group %02d", i)})
+	}
+	h.s.bd.open = true
+	h.s.bd.menu.Open(h.now)
+	h.frame()
+	h.frame()
+	if r := h.s.bd.menu.Rect(); !h.s.bd.open || !r.In(image.Rect(0, 0, 800, 600)) {
+		t.Fatalf("menu %v open %v, board 800x600", r, h.s.bd.open)
+	}
+}
