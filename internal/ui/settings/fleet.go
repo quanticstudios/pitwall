@@ -222,21 +222,28 @@ func (p *Page) fleet() []section {
 				extra: "fleet nudge timebox message", wide: true, control: func(gtx gl.Context) gl.Dimensions {
 					return p.fl.nudge.layout(p, gtx, "fleet", "nudge", f.Nudge, config.DefaultNudge, config.DefaultNudge, 800)
 				}},
-			{label: "Escalate repeat red", desc: "When CI fails again after pitwall sent a worker its failures twice (auto_send_failures under [git], which must be on): tell the tab that started it, or start one fresh agent on the lane's next preset in the same worktree.",
-				extra: "fleet escalate respawn parent ci red failures", control: p.labeled("fleet.escalate", []string{"parent", "respawn", "off"}, []string{"Tell parent", "Respawn", "Off"}, f.Escalate,
+			{label: "Escalate repeat red", desc: escalateDesc,
+				extra: "fleet escalate respawn parent ci red failures ladder", control: p.dropdownOf("pick:fleet.escalate", []string{"parent", "respawn", "off"}, []string{"Tell parent", "Respawn", "Off"}, f.Escalate,
 					func(o string) {
 						if o == "parent" {
 							p.save("fleet", "escalate", nil)
 						} else {
 							p.saveValue("fleet", "escalate", config.Quote(o))
 						}
-					})},
+					}),
+				below: p.problemsAt("fleet.escalate")},
 		}},
 		{title: "Outcomes", desc: p.outcomesDesc(), rows: []row{
 			{extra: "fleet outcomes first try merges ci bounces respawns median time pull request preset", control: p.outcomes},
 		}},
 	}
 }
+
+// escalateDesc is Escalate repeat red's description: Respawn's whole
+// ladder, as the daemon climbs it.
+const escalateDesc = "When CI fails again after pitwall sent a worker its failures twice (auto_send_failures under [git], which must be on). " +
+	"Tell parent sends a line to the tab that started it. Respawn starts one fresh agent in the same worktree, once per task: " +
+	"on the next preset in the worker's lane, else the big lane's first preset, else the same preset again. Off does nothing."
 
 // moved is list with its item at i moved d places, or list as it is when
 // that would leave the list.

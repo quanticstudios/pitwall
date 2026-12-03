@@ -356,6 +356,30 @@ func TestFleetControlsSave(t *testing.T) {
 	}
 }
 
+// Escalate repeat red is a dropdown whose description names Respawn's
+// whole ladder.
+func TestFleetEscalateDropdown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(fleetPresets), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{th: theme.Dark()}
+	p.s.Path = path
+	loadFleetPage(t, p, path)
+	d := &uiDriver{t: t, p: p, size: image.Pt(700, 300), w: func() gl.Widget { return fleetControl(t, p, "Escalate repeat red") }}
+	d.click("dd:pick:fleet.escalate")
+	d.click("pick:fleet.escalate:respawn")
+	loadFleetPage(t, p, path)
+	if p.err != "" || p.s.Fleet.Escalate != "respawn" {
+		t.Fatalf("escalate %q, error %q", p.s.Fleet.Escalate, p.err)
+	}
+	for _, want := range []string{"next preset in the worker's lane", "big lane's first preset", "same preset again", "once per task"} {
+		if !strings.Contains(escalateDesc, want) {
+			t.Errorf("description lacks %q", want)
+		}
+	}
+}
+
 // A bad threshold, cap or routing shows under its own row and no other.
 func TestFleetProblemsInline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
