@@ -862,6 +862,8 @@ stacks by `Name` and tasks by `ID`, and applies `RemoveStacks` and
 `RemoveTasks` if supplied. An existing task keeps its worker when the
 patch omits `Workspace`. A wait's `Until` is `pr`, `ci` or `merged`.
 Omitting `Until` means `merged`.
+When supplied, a task's `Driver` names a configured preset and `Lane`
+names an enabled fleet lane. An unavailable preset or lane returns `invalid`.
 
 ```json
 {"type": "fleetSet", "id": "f4", "tab": "@w1", "patch": {"Stacks": [{"Name": "fleet/cli", "Branch": "fleet/cli", "Base": "main"}], "Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Stack": "fleet/cli", "Branch": "demo-1", "Onto": "main"}, {"ID": "DEMO-2", "Ticket": "DEMO-2", "Branch": "demo-2", "Onto": "demo-1", "WaitsFor": [{"Task": "DEMO-1", "Until": "ci"}]}]}}

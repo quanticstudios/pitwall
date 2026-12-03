@@ -54,6 +54,30 @@ func TestFleetSocket(t *testing.T) {
 	}
 }
 
+func TestFleetSocketRejectsUnknownTaskRouting(t *testing.T) {
+	_, _, sock := controlDaemon(t, func(o *Options) {
+		o.Fleet = func() config.Settings { return fleetRoutingSettings(config.RoutingStatic) }
+	})
+	c := dialJSON(t, sock)
+	c.hello(t)
+	if r := c.call(t, `{"type":"fleetSet","id":"valid","tab":"@w1","patch":{"Tasks":[{"ID":"DEMO-1","Lane":"small","Driver":"Sol"}]}}`); r["ok"] != true {
+		t.Fatal(r)
+	}
+	for _, field := range []string{"Lane", "Driver"} {
+		t.Run(field, func(t *testing.T) {
+			req := fmt.Sprintf(`{"type":"fleetSet","id":"bad","tab":"@w1","patch":{"RemoveTasks":["DEMO-1"],"Tasks":[{"ID":"DEMO-2",%q:"unknown"}]}}`, field)
+			if r := c.call(t, req); r["code"] != "invalid" {
+				t.Fatalf("unknown %s: %v", field, r)
+			}
+		})
+	}
+	r := c.call(t, `{"type":"readFleet","id":"read","session":"work"}`)
+	tasks := dataOf(r)["plans"].(map[string]any)["w1"].(map[string]any)["Tasks"].([]any)
+	if len(tasks) != 1 || tasks[0].(map[string]any)["ID"] != "DEMO-1" {
+		t.Fatalf("invalid patches changed the plan: %v", tasks)
+	}
+}
+
 func TestFleetSocketTaskStartAndRouting(t *testing.T) {
 	settings := fleetRoutingSettings(config.RoutingStatic)
 	now := time.Now()

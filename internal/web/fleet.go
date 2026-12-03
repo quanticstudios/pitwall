@@ -104,6 +104,15 @@ func (s *Server) changeFleet(f fleetControl, typ string, msg []byte) error {
 		return ctlErr{"invalid", "a Monitor tab cannot own a fleet plan"}
 	}
 	if typ == "fleetSet" {
+		settings := s.Control.Settings()
+		for _, task := range r.Patch.Tasks {
+			if _, ok := settings.FindPreset(task.Driver); task.Driver != "" && !ok {
+				return ctlErr{"invalid", fmt.Sprintf("fleet task %q names unknown driver preset %q", task.ID, task.Driver)}
+			}
+			if _, ok := settings.Fleet.Lane(task.Lane); task.Lane != "" && !ok {
+				return ctlErr{"invalid", fmt.Sprintf("fleet task %q names unavailable lane %q", task.ID, task.Lane)}
+			}
+		}
 		return f.PatchFleet(w.ID, *r.Patch)
 	}
 	f.ClearFleet(w.ID)

@@ -9,10 +9,28 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/quanticstudios/pitwall/internal/config"
 )
 
 func TestFleetCLI(t *testing.T) {
 	startRealDaemon(t)
+	cfg := config.Path()
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte(`[[agents.preset]]
+name = "Quick"
+agent = "sh"
+
+[fleet]
+enabled = true
+
+[fleet.small]
+preset = "Quick"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	repo := gitRepo(t)
 	code, started, stderr := cliOutput("new", "--json", "-n", "lead", repo, "--", "/bin/sh", "-c", "sleep 30")
 	if code != 0 {
