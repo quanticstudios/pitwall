@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -119,6 +120,7 @@ func (e *chatEnv) now() time.Time {
 // chatView is an open tab's chat.
 type chatView struct {
 	pane       string
+	resuming   bool // the stream watched a Fleet worker while this chat sat behind Fleet
 	data       phone.Chat
 	tab        remote.Tab
 	tabUpdates uint64
@@ -191,6 +193,19 @@ func newChat(pane string) chatView {
 
 // reset starts the chat over with a "reset" event.
 func (c *chatView) reset(e phone.Entries) {
+	if c.resuming {
+		c.resuming = false
+		if len(e.Entries) > 0 {
+			first := e.Entries[0]
+			i, ok := slices.BinarySearchFunc(c.data.Entries, first, func(a, b flow.Entry) int {
+				return cmp.Compare(a.Seq, b.Seq)
+			})
+			if ok && c.data.Entries[i].At == first.At && c.data.Entries[i].Kind == first.Kind {
+				c.add(e)
+				return
+			}
+		}
+	}
 	c.data.Reset(e)
 	c.feed = nil
 	c.gen++

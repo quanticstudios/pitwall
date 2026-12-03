@@ -7,12 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/app"
+	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -71,6 +74,19 @@ func fleetFrame(a *App, w int, now time.Time) {
 	var ops op.Ops
 	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Exact(image.Pt(w, 780)), Now: now}
 	a.fleetLayout(gtx)
+}
+
+func fleetLabels(a *App, w int) []string {
+	var r input.Router
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Exact(image.Pt(w, 780)), Now: fleetNow}
+	a.fleetLayout(gtx)
+	r.Frame(&ops)
+	var labels []string
+	for _, n := range r.AppendSemantics(nil) {
+		labels = append(labels, n.Desc.Label)
+	}
+	return labels
 }
 
 func laneIDs(rows []fleetRow) []string {
@@ -211,7 +227,7 @@ func TestFleetSheetSectionsFromFixture(t *testing.T) {
 		{q1, false, []string{secTitle, secStage, secWaits, secDriver, secBranch, secLands}},
 		{w5, false, []string{secTitle, secStage, secWorker, secMessages, secCrew, secDriver, secBranch, secLands}},
 	} {
-		if got := fleetSections(c.l, c.needs); !slices.Equal(got, c.want) {
+		if got := fleetSections(c.l, c.needs, len(c.l.Crew) > 0); !slices.Equal(got, c.want) {
 			t.Errorf("%s sections = %v, want %v", c.l.Ticket, got, c.want)
 		}
 	}
@@ -531,6 +547,85 @@ func TestCrewSheetFleetBadgesAndEntry(t *testing.T) {
 	runCrewFrame(&c, th, env)
 	if !c.sheet.open {
 		t.Fatal("a hidden Fleet button closed the sheet")
+	}
+}
+
+func TestFleetBackFromCrewPreservesDraftAndScroll(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	a.w, a.ui = new(app.Window), make(chan func(), 16)
+	a.links["m1"].conn = new(phone.Conn)
+	a.openChat("m1/p-orch")
+	a.chat.cmp.ed.SetText("Draft from Crew")
+	a.chat.sheet.open = true
+	a.chat.sheet.fleetBtn.Click()
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Exact(image.Pt(390, 780)), Now: fleetNow}
+	a.chatLayout(gtx)
+	pos := layout.Position{First: 3, Offset: 11, BeforeEnd: true}
+	a.chat.list.Position = pos
+	a.drain()
+	if !a.fleetUI.open {
+		t.Fatal("Crew did not open Fleet")
+	}
+	origin := a.fleetUI.ret
+	older := flow.Entry{Seq: 1, Kind: flow.EntryUser, Text: "An older message"}
+	last := flow.Entry{Seq: 2, Kind: flow.EntryAssistant, Text: "An answer"}
+	origin.data.Add([]flow.Entry{older, last})
+	a.pickFleetLane("m1/w3")
+	a.openChat("m1/p-w3")
+	a.closeChat()
+	a.fleetBack()
+	a.fleetBack()
+	if a.chat == nil {
+		t.Fatal("Back did not return to chat")
+	}
+	if a.chat.pane != "p-orch" || a.chat.cmp.ed.Text() != "Draft from Crew" || a.chat.list.Position != pos {
+		t.Fatalf("Back returned pane %q, draft %q, position %+v", a.chat.pane, a.chat.cmp.ed.Text(), a.chat.list.Position)
+	}
+	a.event(a.fleet, a.links["m1"], phone.Event{Name: "reset", Pane: "p-orch", Entries: phone.Entries{Entries: []flow.Entry{last}}})
+	if a.chat.list.Position != pos || a.chat.data.First() != older.Seq {
+		t.Fatalf("stream replay lost scroll position or older messages: %+v, first %d", a.chat.list.Position, a.chat.data.First())
+	}
+}
+
+func TestFleetCrewUsesWatchedWorkerFeed(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	a.openFleet("m1/w3")
+	l := a.links["m1"]
+	if l.watching != "p-w3" {
+		t.Fatalf("watching %q, want selected worker pane", l.watching)
+	}
+	f := remote.FeedFromFlowAt(flow.Feed{Subagents: []flow.Subagent{{ID: "review", Name: "Review", Start: fleetNow.Add(-time.Minute)}}}, fleetNow)
+	a.event(a.fleet, l, phone.Event{Name: "feed", Pane: "p-orch", Feed: f})
+	if slices.Contains(fleetLabels(a, 390), "Its crew · 1") {
+		t.Fatal("the orchestrator's feed appeared in the worker's crew")
+	}
+	a.event(a.fleet, l, phone.Event{Name: "feed", Pane: "p-w3", Feed: f})
+	if labels := fleetLabels(a, 390); !slices.Contains(labels, "Its crew · 1") || !slices.Contains(labels, "Review") {
+		t.Fatalf("worker's subagent missing from labels: %q", labels)
+	}
+	a.fleetBack()
+	if l.watching != "" {
+		t.Fatalf("closing the sheet kept watching %q", l.watching)
+	}
+}
+
+func TestOlderMachineCrewHidesFleetEntry(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	a.w, a.ui = new(app.Window), make(chan func(), 16)
+	old := phone.Machine{ID: "old", Name: "old machine"}
+	a.fleet.Machines = append(a.fleet.Machines, old)
+	a.fleet.Set(old.ID, a.fleet.TabsOf("m1"))
+	a.links[old.ID] = &link{m: old, conn: new(phone.Conn)}
+	a.openChat("old/p-orch")
+	a.chat.sheet.open = true
+	a.chat.sheet.fleetBtn.Click()
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Exact(image.Pt(390, 780)), Now: fleetNow}
+	a.chatLayout(gtx)
+	a.drain()
+	if !a.fleetBarShown() || a.chat == nil || !a.chat.sheet.open || a.fleetUI.open {
+		t.Fatal("the newer machine's fleet enabled Fleet in the older machine's Crew")
 	}
 }
 

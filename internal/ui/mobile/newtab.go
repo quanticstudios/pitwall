@@ -209,10 +209,8 @@ func (a *App) startNew() {
 		if r.Session != "" {
 			a.session, a.picked = "s:"+r.Session, true
 		}
-		if l := a.links[machine]; l != nil && pane != "" {
-			a.chat, a.chatM = newChat(pane), machine
-			a.chatN++
-			l.conn.Watch(pane)
+		if a.links[machine] != nil && pane != "" {
+			a.showChat(machine, pane)
 		}
 	})
 }

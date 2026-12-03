@@ -33,7 +33,8 @@ type fleetView struct {
 	list    layout.List
 	rows    map[string]*widget.Clickable // by lane id
 	sel     string                       // the lane whose sheet shows; "" for none
-	ret     string                       // the chat Back returns to, when Crew opened the screen
+	ret     *chatView                    // the chat Back returns to when Crew opened Fleet
+	retM    string
 	sheet   fleetSheet
 	request uint64
 	// fetch reads a page of a workspace's messages; nil reads it from the
@@ -63,6 +64,7 @@ func (a *App) pickFleetLane(id string) {
 	}
 	v.sel = id
 	a.refreshFleetMessages("")
+	a.syncWatches()
 }
 
 // fleetBack steps back once: the messages dropdown, then the sheet, then
@@ -76,10 +78,11 @@ func (a *App) fleetBack() {
 		a.closeFleetSheet()
 	default:
 		v.open = false
-		if v.ret != "" {
-			a.openChat(v.ret)
-			v.ret = ""
+		if v.ret != nil {
+			a.chat, a.chatM = v.ret, v.retM
+			v.ret, v.retM = nil, ""
 		}
+		a.syncWatches()
 	}
 }
 
@@ -89,6 +92,8 @@ func (a *App) closeFleetSheet() {
 	v.request++
 	v.sheet.winOpen, v.sheet.loading = false, false
 	v.sheet.cv = chatView{}
+	v.sheet.feed, v.sheet.feedPane = nil, ""
+	a.syncWatches()
 }
 
 // fleetBarShown reports whether the Tabs and Agents screens show the Fleet
@@ -99,14 +104,19 @@ func (a *App) fleetBarShown() bool {
 		return false
 	}
 	for _, m := range a.fleet.Machines {
-		if l := a.links[m.ID]; l != nil && l.hello.Fleet && hasLanes(a.fleetSnaps[m.ID]) {
+		if a.machineHasFleet(m.ID) {
 			return true
 		}
 	}
 	return false
 }
 
-func hasLanes(ss []graph.Snapshot) bool {
+func (a *App) machineHasFleet(machine string) bool {
+	l := a.links[machine]
+	if l == nil || !l.hello.Fleet {
+		return false
+	}
+	ss := a.fleetSnaps[machine]
 	for _, s := range ss {
 		if len(s.Graph.Lanes()) > 0 {
 			return true
@@ -120,6 +130,8 @@ func (a *App) openFleet(id string) {
 	a.fleetUI.open = true
 	if id != "" {
 		a.pickFleetLane(id)
+	} else {
+		a.syncWatches()
 	}
 }
 

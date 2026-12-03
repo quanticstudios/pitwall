@@ -18,6 +18,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -55,6 +56,8 @@ type fleetSheet struct {
 	pages   int // how far the reader paged in this window
 
 	crewBtns map[string]*widget.Clickable
+	feed     *flow.Feed
+	feedPane string
 }
 
 func (s *fleetSheet) crewBtn(id string) *widget.Clickable {
@@ -181,6 +184,36 @@ func (s *fleetSheet) shownMessages(now time.Time) []model.FleetMessage {
 	return slices.DeleteFunc(slices.Clone(s.msgs), func(m model.FleetMessage) bool { return now.Sub(m.At) > 15*time.Minute })
 }
 
+// fleetFeedPane is the selected worker's pane on its paired machine.
+func (a *App) fleetFeedPane() (machine, pane string) {
+	if a.fleet == nil || a.fleetUI.sel == "" {
+		return "", ""
+	}
+	machine, l, _ := findLane(a.fleetSnaps, a.fleetUI.sel)
+	if l == nil || l.Workspace == "" {
+		return "", ""
+	}
+	_, tab, _ := a.fleet.Tab(l.Workspace)
+	return machine, tab.Pane
+}
+
+func (a *App) fleetCrew(gtx C, l *graph.Lane, now time.Time) []graph.Crew {
+	_, pane := a.fleetFeedPane()
+	s := &a.fleetUI.sheet
+	if pane == "" || pane != s.feedPane || s.feed == nil {
+		return l.Crew
+	}
+	items := crew.BuildItems(nil, s.feed, now)
+	if exp := crew.NextExpiry(items, now); !exp.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: exp})
+	}
+	out := slices.Clone(l.Crew)
+	for _, it := range items {
+		out = append(out, graph.Crew{ID: it.Key, Name: it.Name, State: it.State, Subagent: true})
+	}
+	return out
+}
+
 // fleetWorker is the open worker's Crew item and raw row in its
 // orchestrator's tab, the chat env for that tab's machine, and whether
 // the orchestrator's Crew has it.
@@ -227,8 +260,11 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 		if it.State != model.LaneNeedsYou {
 			s.cv.maybeFetchPeek(env, it, lu, now)
 		}
-	} else if s.openBtn.Clicked(gtx) && l.Workspace != "" {
-		a.openWorker(machine, localID(machine, l.Workspace))
+	} else {
+		s.cv.sheet.lanes = nil
+		if s.openBtn.Clicked(gtx) && l.Workspace != "" {
+			a.openWorker(machine, localID(machine, l.Workspace))
+		}
 	}
 	if s.winBtn.Clicked(gtx) {
 		s.winOpen = !s.winOpen
@@ -254,7 +290,8 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 		}
 	}
 
-	rows := a.fleetSheetRows(machine, l, base, it, env, lu, found, now)
+	ownCrew := a.fleetCrew(gtx, l, now)
+	rows := a.fleetSheetRows(l, base, it, env, lu, found, now, ownCrew)
 	size := gtx.Constraints.Max
 	s.scrim.Layout(gtx, func(gtx C) D {
 		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: size}.Op())
@@ -319,7 +356,7 @@ const (
 )
 
 // fleetSections are the sheet's sections for l, in order.
-func fleetSections(l *graph.Lane, needs bool) []string {
+func fleetSections(l *graph.Lane, needs, hasCrew bool) []string {
 	out := []string{secTitle, secStage}
 	switch {
 	case l.Queued:
@@ -332,13 +369,13 @@ func fleetSections(l *graph.Lane, needs bool) []string {
 	if !l.Queued {
 		out = append(out, secMessages)
 	}
-	if len(l.Crew) > 0 {
+	if hasCrew {
 		out = append(out, secCrew)
 	}
 	return append(out, secDriver, secBranch, secLands)
 }
 
-func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew.Item, env chatEnv, lu *crewLaneUI, found bool, now time.Time) []layout.Widget {
+func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatEnv, lu *crewLaneUI, found bool, now time.Time, ownCrew []graph.Crew) []layout.Widget {
 	th, s := a.th, &a.fleetUI.sheet
 	bg := th.SurfaceElevated
 	plain := func(str string) layout.Widget {
@@ -349,7 +386,7 @@ func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew
 	}
 	needs := !l.Queued && l.Attention == graph.AttentionNeedsYou
 	var rows []layout.Widget
-	for _, sec := range fleetSections(l, needs) {
+	for _, sec := range fleetSections(l, needs, len(ownCrew) > 0) {
 		switch sec {
 		case secTitle:
 			rows = append(rows, func(gtx C) D {
@@ -445,8 +482,8 @@ func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew
 			}
 			rows = append(rows, a.messageRows(l, now)...)
 		case secCrew:
-			rows = append(rows, sheetHead(th, "Its crew · "+strconv.Itoa(len(l.Crew))))
-			for _, c := range l.Crew {
+			rows = append(rows, sheetHead(th, "Its crew · "+strconv.Itoa(len(ownCrew))))
+			for _, c := range ownCrew {
 				rows = append(rows, a.crewRow(c))
 			}
 		case secDriver:
