@@ -96,6 +96,29 @@ func (p *Page) editPreset(ps *config.AgentPreset) {
 	e.extra.SetText(config.JoinShell(rest))
 }
 
+// replaceInLanes puts preset to in place of from in every lane's list,
+// or drops from for "". It returns the lanes it left with no preset.
+func (p *Page) replaceInLanes(from, to string) []string {
+	var off []string
+	for _, l := range p.s.Fleet.Lanes {
+		list := lanePresets(l)
+		i := slices.Index(list, from)
+		if i < 0 {
+			continue
+		}
+		if to == "" || slices.Contains(list, to) {
+			list = slices.Delete(list, i, i+1)
+		} else {
+			list[i] = to
+		}
+		p.saveLane("fleet."+l.Name, list)
+		if len(list) == 0 {
+			off = append(off, l.Name)
+		}
+	}
+	return off
+}
+
 // lanesOf are the lanes that start the preset named name.
 func (p *Page) lanesOf(name string) []string {
 	var out []string
@@ -127,25 +150,20 @@ func (p *Page) savePreset() {
 		return
 	}
 	if e.old != "" && e.old != ps.Name {
-		for _, l := range p.lanesOf(e.old) {
-			p.saveValue("fleet."+l, "preset", config.Quote(ps.Name))
-		}
+		p.replaceInLanes(e.old, ps.Name)
 	}
 	e.open, p.result = false, Saved
 }
 
-// deletePreset removes the editor's preset and turns off the lanes that
-// started it.
+// deletePreset removes the editor's preset and drops it from the lanes'
+// lists, which turns off a lane it was the only preset of.
 func (p *Page) deletePreset() {
 	e := &p.pr
 	if err := config.SetPreset(p.path(), e.old, nil); err != nil {
 		e.err = err.Error()
 		return
 	}
-	lanes := p.lanesOf(e.old)
-	for _, l := range lanes {
-		p.save("fleet."+l, "preset", nil)
-	}
+	lanes := p.replaceInLanes(e.old, "")
 	e.open, p.result = false, Saved
 	if len(lanes) > 0 {
 		e.note = fmt.Sprintf("Deleted %s. The %s %s off now. Pick another preset in Settings, Fleet.", e.old, laneList(lanes), pick(lanes, "is", "are"))
@@ -276,7 +294,7 @@ func (p *Page) presetForm(btn func(id, label string, kind btnKind, click func())
 	}
 	del := ""
 	if ls := p.lanesOf(e.old); e.old != "" && len(ls) > 0 {
-		del = fmt.Sprintf("The %s %s it. Renaming it renames it there, and deleting it turns %s off.", laneList(ls), pick(ls, "runs", "run"), pick(ls, "the lane", "them"))
+		del = fmt.Sprintf("The %s %s it. Renaming it renames it there, and deleting it drops it from %s.", laneList(ls), pick(ls, "runs", "run"), pick(ls, "the lane", "them"))
 	}
 	rows = append(rows, row{label: "", control: func(gtx gl.Context) gl.Dimensions {
 		return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
