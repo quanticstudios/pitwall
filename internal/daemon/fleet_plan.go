@@ -45,6 +45,9 @@ func (d *Daemon) patchFleetPlan(owner string, patch model.FleetPatch) error {
 	if !ok && d.workspace(owner) == nil {
 		return fmt.Errorf("no tab %s", owner)
 	}
+	if err := patch.Validate(); err != nil {
+		return err
+	}
 	return d.putFleetPlan(owner, old.Apply(patch))
 }
 

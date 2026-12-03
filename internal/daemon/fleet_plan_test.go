@@ -41,13 +41,15 @@ func TestFleetPlanAtomic(t *testing.T) {
 	bad := fleetPlan()
 	bad.Tasks[0].WaitsFor = []model.FleetWait{{Task: "t2"}}
 	for name, err := range map[string]error{
-		"cycle":           d.setFleetPlan(orch, bad),
-		"unknown stack":   d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t3", Stack: "ui"}}}),
-		"duplicate":       d.setFleetPlan(orch, model.FleetPlan{Tasks: []model.FleetTask{{ID: "x"}, {ID: "x"}}}),
-		"dangling wait":   d.patchFleetPlan(orch, model.FleetPatch{RemoveTasks: []string{"t1"}}),
-		"orphaned stack":  d.patchFleetPlan(orch, model.FleetPatch{RemoveStacks: []string{"data"}}),
-		"wait condition":  d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t3", WaitsFor: []model.FleetWait{{Task: "t1", Until: "later"}}}}}),
-		"self dependency": d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t1", WaitsFor: []model.FleetWait{{Task: "t1"}}}}}),
+		"cycle":            d.setFleetPlan(orch, bad),
+		"unknown stack":    d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t3", Stack: "ui"}}}),
+		"duplicate":        d.setFleetPlan(orch, model.FleetPlan{Tasks: []model.FleetTask{{ID: "x"}, {ID: "x"}}}),
+		"duplicate upsert": d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t3", Ticket: "ENG-3"}, {ID: "t3", Ticket: "ENG-4"}}}),
+		"duplicate stack":  d.patchFleetPlan(orch, model.FleetPatch{Stacks: []model.FleetStack{{Name: "ui"}, {Name: "ui", Branch: "fleet/ui"}}}),
+		"dangling wait":    d.patchFleetPlan(orch, model.FleetPatch{RemoveTasks: []string{"t1"}}),
+		"orphaned stack":   d.patchFleetPlan(orch, model.FleetPatch{RemoveStacks: []string{"data"}}),
+		"wait condition":   d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t3", WaitsFor: []model.FleetWait{{Task: "t1", Until: "later"}}}}}),
+		"self dependency":  d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t1", WaitsFor: []model.FleetWait{{Task: "t1"}}}}}),
 	} {
 		if err == nil {
 			t.Errorf("%s: no error", name)

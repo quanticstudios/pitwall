@@ -90,3 +90,17 @@ func TestTicket(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetPatchValidate(t *testing.T) {
+	if err := (FleetPatch{Tasks: []FleetTask{{ID: "a"}, {ID: "b"}}, Stacks: []FleetStack{{Name: "s"}}}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []FleetPatch{
+		{Tasks: []FleetTask{{ID: "a"}, {ID: "a"}}},
+		{Stacks: []FleetStack{{Name: "s"}, {Name: "s"}}},
+	} {
+		if p.Validate() == nil {
+			t.Errorf("%+v: no error", p)
+		}
+	}
+}

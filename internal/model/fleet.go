@@ -152,6 +152,25 @@ type FleetPatch struct {
 	RemoveTasks  []string     `json:",omitempty"`
 }
 
+// Validate reports a stack or task that patch upserts twice, which Apply
+// would merge into one without a trace.
+func (patch FleetPatch) Validate() error {
+	stacks, tasks := map[string]bool{}, map[string]bool{}
+	for _, s := range patch.Stacks {
+		if stacks[s.Name] {
+			return fmt.Errorf("patch upserts stack %q twice", s.Name)
+		}
+		stacks[s.Name] = true
+	}
+	for _, t := range patch.Tasks {
+		if tasks[t.ID] {
+			return fmt.Errorf("patch upserts task %q twice", t.ID)
+		}
+		tasks[t.ID] = true
+	}
+	return nil
+}
+
 // Apply returns p with patch applied. An upserted task without a Workspace
 // keeps the one it had.
 func (p FleetPlan) Apply(patch FleetPatch) FleetPlan {
