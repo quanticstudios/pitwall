@@ -307,10 +307,15 @@ const Version = 18
 // Level 118 added FleetOutcome to lanes and fleet tasks.
 //
 // Level 119 added caller-resolved paths for local fleet launches.
-const Level = 119
+//
+// Level 120 added Workspace.RepoCommonDir for grouping linked worktrees.
+const Level = 120
 
 const FleetRoutingLevel = 117
 const FleetLaunchPathsLevel = 119
+
+// RepoCommonDirLevel is the level that added Workspace.RepoCommonDir.
+const RepoCommonDirLevel = 120
 
 // FleetPlanLevel is the level that added State.Fleet and NewWorkspace.Task.
 const FleetPlanLevel = 115

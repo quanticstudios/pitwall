@@ -85,7 +85,9 @@ type Workspace struct {
 	// RepoRoot is the git toplevel of Path, or Path outside a repo. Group by
 	// folder uses it.
 	RepoRoot string
-	Detached bool // running but hidden from the sidebar until attached
+	// RepoCommonDir identifies the Git repository shared by its worktrees.
+	RepoCommonDir string `json:",omitempty"`
+	Detached      bool   // running but hidden from the sidebar until attached
 	// Pinned keeps the tab from closing: the daemon refuses CloseTab and
 	// KillSession for it, and an automatic archive skips it, until it is
 	// unpinned.
@@ -810,7 +812,7 @@ func (s *State) SessionOf(id string) string {
 }
 
 // View is the state with only session's groups, tabs, panes, activities,
-// stats, PRs, overlaps and listening ports; Sessions stays whole.
+// stats, PRs, overlaps, listening ports and fleet plans; Sessions stays whole.
 func (s *State) View(session string) State {
 	v := *s
 	v.Projects = slices.DeleteFunc(slices.Clone(s.Projects), func(p Project) bool { return p.SessionID != session })
@@ -850,6 +852,25 @@ func (s *State) View(session string) State {
 		for id, h := range s.WorkerHistory {
 			if in[id] {
 				v.WorkerHistory[id] = h
+			}
+		}
+	}
+	if len(s.Fleet) > 0 {
+		owners := make(map[string]string, len(s.Fleet))
+		for _, c := range s.Closed {
+			if _, ok := s.Fleet[c.Tab.ID]; ok {
+				owners[c.Tab.ID] = c.Tab.SessionID
+			}
+		}
+		for _, w := range s.Workspaces {
+			if _, ok := s.Fleet[w.ID]; ok {
+				owners[w.ID] = w.SessionID
+			}
+		}
+		v.Fleet = make(map[string]FleetPlan)
+		for id, ownerSession := range owners {
+			if ownerSession == session {
+				v.Fleet[id] = s.Fleet[id]
 			}
 		}
 	}
