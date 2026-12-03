@@ -466,6 +466,9 @@ func (p *Page) outcomes(gtx gl.Context) gl.Dimensions {
 		}))
 	}
 	if len(sum.Presets) == 0 {
+		if sum.ObservedFrom.IsZero() {
+			return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...) // the note says there is no history
+		}
 		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 			return p.para(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, outcomesEmpty)
 		}))
@@ -496,11 +499,18 @@ const outcomesEmpty = "No fleet worker in this repository opened a pull request,
 
 var outcomeHead = [5]string{"Preset", "First-try merges", "CI bounces", "Respawns", "Median to first PR"}
 
+// outcomesNone is the note for a timing.jsonl with no line that can hold
+// an outcome: an empty log, or one written only by an older pitwall.
+const outcomesNone = "No outcome history yet: timing.jsonl has no lines from a pitwall that records fleet outcomes."
+
 // partialNote says how much of the 30 days timing.jsonl still holds, ""
-// when it holds them all or nothing at all.
+// when it holds them all.
 func partialNote(s timelog.FleetSummary) string {
-	if !s.Partial || s.ObservedFrom.IsZero() {
+	switch {
+	case !s.Partial:
 		return ""
+	case s.ObservedFrom.IsZero():
+		return outcomesNone
 	}
 	return "timing.jsonl reaches back only to " + s.ObservedFrom.Local().Format("Jan 2") + ", so these counts cover part of the 30 days."
 }

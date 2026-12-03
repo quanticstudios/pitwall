@@ -583,6 +583,16 @@ func TestFleetOutcomesTable(t *testing.T) {
 		t.Errorf("empty: %+v", sum)
 	}
 
+	// Only lines from before fleet outcomes: no history, not an empty month.
+	legacy, _ := json.Marshal(timelog.Event{V: 2, T: now.Add(-time.Hour), Kind: timelog.Turn, Tab: "a"})
+	if err := os.WriteFile(p.fl.path, append(legacy, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.Repo, p.fl.read = repo, false
+	if sum = waitOutcomes(t, p); partialNote(*sum) != outcomesNone {
+		t.Errorf("legacy-only log: %+v, note %q", sum, partialNote(*sum))
+	}
+
 	for d, want := range map[time.Duration]string{20 * time.Second: "under 1m", 42 * time.Minute: "42m", 2 * time.Hour: "2h", 185 * time.Minute: "3h 5m"} {
 		if got := fmtSpan(d); got != want {
 			t.Errorf("fmtSpan(%s) = %q, want %q", d, got, want)
