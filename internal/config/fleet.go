@@ -18,7 +18,7 @@ type Fleet struct {
 	Enabled  *bool  `toml:"enabled" doc:"Fleet mode: pitwall worktree new --lane starts a lane's preset, prepends the worker contract, nudges a worker past its timebox and escalates repeat red checks. Off by default"`
 	Contract string `toml:"contract" doc:"A text file whose contents go before every brief pitwall worktree new --lane starts, such as how to commit and when to stop. Empty prepends nothing"`
 	Nudge    string `toml:"nudge" doc:"What pitwall sends, once, to a worker past its lane's timebox with no pull request open. It types it at the worker's prompt, as pitwall send does"`
-	Escalate string `toml:"escalate" enum:"parent,respawn,off" doc:"When CI fails again after auto_send_failures sent a worker its failures twice: parent tells the tab that started it, respawn closes the worker's agent and starts the big lane in the same worktree with the diff stat, the failure and the old agent's last screen as its brief, off does nothing"`
+	Escalate string `toml:"escalate" enum:"parent,respawn,off" doc:"When CI fails again after auto_send_failures sent a worker its failures twice, parent tells the tab that started it. Respawn starts one fresh agent per task in the same worktree. It tries the lane's next preset, then the big lane's first preset, then the current preset if the ladder ends. Off does nothing"`
 	Small    Lane   `toml:"small" doc:"One clear pull request, mechanical work included."`
 	Normal   Lane   `toml:"normal" doc:"Normal work."`
 	Big      Lane   `toml:"big" doc:"Whole features, investigations and risky changes."`

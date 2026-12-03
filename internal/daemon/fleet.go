@@ -177,7 +177,8 @@ func (d *Daemon) escalate(ctx context.Context, s config.Settings, e escalation) 
 		d.mu.Lock()
 		if w := d.workspace(e.ws); w != nil {
 			lane, _ := s.Fleet.Lane(w.Lane.Name)
-			next = fleet.NextPreset(lane, big, w.Lane.Driver)
+			current := cmp.Or(w.Lane.Driver, lane.Preset)
+			next = cmp.Or(fleet.NextPreset(lane, big, current), current)
 		}
 		d.mu.Unlock()
 		if preset, ok := s.FindPreset(next); ok && next != "" {
@@ -269,17 +270,22 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		now := time.Now()
 		name, timebox, nudge := "big", s.Fleet.Timebox("big"), ""
 		lane, _ := s.Fleet.Lane(l.Name)
-		if fleet.NextPreset(lane, config.LaneSettings{}, l.Driver) == preset.Name {
+		same := cmp.Or(l.Driver, lane.Preset) == preset.Name
+		if same || fleet.NextPreset(lane, config.LaneSettings{}, l.Driver) == preset.Name {
 			name, timebox, nudge = l.Name, l.Timebox, l.Nudge
 			if l.AttemptStart.IsZero() && l.Timebox == 0 && l.Nudge == "" {
 				timebox = s.Fleet.Timebox(l.Name)
 			}
 		}
 		failed := max(autoSendMax+1, len(d.fleetOutcome(*w).FailingHeads))
+		reason := fmt.Sprintf("CI failed %d times on %s. Next in the %s lane is %s.", failed, cmp.Or(l.Driver, l.Model, "the previous worker"), name, preset.Name)
+		if same {
+			reason = fmt.Sprintf("CI failed %d times on %s. Started a fresh agent on the same preset.", failed, preset.Name)
+		}
 		w.Lane = model.Lane{
 			Name: name, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
 			PrevDriver: l.Driver, PrevModel: cmp.Or(prevModel, l.Model), Outcome: l.Outcome,
-			RouteReason: fmt.Sprintf("CI failed %d times on %s. Next in the %s lane is %s.", failed, cmp.Or(l.Driver, l.Model, "the previous worker"), name, preset.Name),
+			RouteReason: reason,
 			Start:       now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,
 			Timebox: timebox, Nudge: nudge, Escalated: true, EscalatedAt: cmp.Or(l.EscalatedAt, now),
 		}

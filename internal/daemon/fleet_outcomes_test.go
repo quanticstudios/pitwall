@@ -35,9 +35,10 @@ func restartFleet(t *testing.T, d *Daemon) *Daemon {
 }
 
 func TestFleetEscalationLadderOnceAfterRestart(t *testing.T) {
-	for _, tc := range []struct{ from, preset, lane string }{
-		{"Quick", "Fallback", "small"},
-		{"Fallback", "Deep", "big"},
+	for _, tc := range []struct{ from, preset, lane, startLane string }{
+		{"Quick", "Fallback", "small", "small"},
+		{"Fallback", "Deep", "big", "small"},
+		{"Deep", "Deep", "big", "big"},
 	} {
 		t.Run(tc.from, func(t *testing.T) {
 			now := time.Now()
@@ -54,6 +55,7 @@ func TestFleetEscalationLadderOnceAfterRestart(t *testing.T) {
 			d.mu.Lock()
 			w := d.workspace("w")
 			w.Lane.Driver, w.Lane.Model = tc.from, "sonnet"
+			w.Lane.Name = tc.startLane
 			d.fleetAttempt(w, nil, now)
 			d.mu.Unlock()
 			check := func(d *Daemon, head string) []escalation {
@@ -71,7 +73,7 @@ func TestFleetEscalationLadderOnceAfterRestart(t *testing.T) {
 			d.escalate(t.Context(), s, escalations[0])
 			st := snapshot(d)
 			l := st.Workspace("w").Lane
-			if l.Name != tc.lane || l.Driver != tc.preset || l.PrevDriver != tc.from || l.PrevModel != "sonnet" ||
+			if slices.ContainsFunc(st.Panes, func(p model.Pane) bool { return p.ID == "wa" }) || l.Name != tc.lane || l.Driver != tc.preset || l.PrevDriver != tc.from || l.PrevModel != "sonnet" ||
 				!strings.Contains(l.RouteReason, "CI failed 3 times") || !strings.Contains(l.RouteReason, tc.preset) {
 				t.Fatalf("after escalation: %+v", l)
 			}
@@ -188,8 +190,31 @@ func TestFleetUnplannedOutcomeStaysOnLane(t *testing.T) {
 	panes := restored.removeWorkspace(w.ID)
 	restored.mu.Unlock()
 	closeAll(panes)
-	if got := snapshot(restored).Closed; len(got) != 1 || got[0].Tab.Lane.Outcome == nil || got[0].Tab.Lane.Outcome.Result != model.PRClosed {
+	if got := snapshot(restored).Closed; len(got) != 1 || got[0].Tab.Lane.Outcome == nil || got[0].Tab.Lane.Outcome.Result != "" {
 		t.Fatalf("closed lane %+v", got)
+	}
+}
+
+func TestFleetTabCloseKeepsPullRequestOutcome(t *testing.T) {
+	for _, state := range []model.PRState{model.PROpen, model.PRClosed, model.PRMerged} {
+		t.Run(string(state), func(t *testing.T) {
+			now := time.Now()
+			s := fleetSettings()
+			d, _ := fleetDaemon(t, now, &s)
+			must(t, d.setFleetPlan("p", model.FleetPlan{Tasks: []model.FleetTask{{ID: "task", Workspace: "w"}}}))
+			d.mu.Lock()
+			w := d.workspace("w")
+			d.fleetAttempt(w, nil, now)
+			d.prMilestones(*w, model.PR{}, false, model.PR{Number: 7, State: state}, now)
+			before := d.fleetOutcome(*w)
+			panes := d.removeWorkspace(w.ID)
+			d.mu.Unlock()
+			closeAll(panes)
+			_, task, _ := snapshot(d).FleetTaskOf("w")
+			if task.Outcome == nil || task.Outcome.Result != before.Result {
+				t.Fatalf("closing the tab changed %q to %+v", before.Result, task.Outcome)
+			}
+		})
 	}
 }
 

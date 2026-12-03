@@ -132,13 +132,6 @@ func (d *Daemon) prMilestones(w model.Workspace, old model.PR, had bool, pr mode
 // tabClosed logs that tab w closed. Callers hold d.mu.
 func (d *Daemon) tabClosed(w model.Workspace) {
 	e := d.fleetTiming(w, time.Now())
-	if e.Task != "" {
-		out := d.fleetOutcome(w)
-		if out.Result != model.PRMerged {
-			out.Result = model.PRClosed
-			d.storeFleetOutcome(d.workspace(w.ID), out)
-		}
-	}
 	e.Kind = timelog.Closed
 	d.o.Timing.Add(e)
 	d.turns.Forget(w.ID)

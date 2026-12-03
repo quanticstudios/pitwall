@@ -39,6 +39,7 @@ takes `--dry-run`.
 - Fleet auto routing applies the Codex Spark quota to versioned Spark models.
 - Fleet workers pick their preset at launch. Auto routing skips agents at their usage threshold, at their worker cap, or cooling down after a rate-limit error.
 - Fleet respawns use the lane's next preset before trying the big lane. Pitwall records first pull requests, distinct failing commits, driver changes, and merge or closure for each task.
+- Fleet workers get one fresh agent on the same preset if escalation reaches the end of the preset list. Closing a worker tab leaves its pull request outcome as last observed.
 
 ## v0.3.26
 
