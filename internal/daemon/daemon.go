@@ -167,6 +167,10 @@ type Options struct {
 	PRs          func(context.Context, []string) map[string]forge.Result
 	PRWait       func(time.Time, time.Duration) time.Duration
 	PRInvalidate func(string)
+	// CommonDir is the git common directory of a repository
+	// (gitstat.CommonDir), so linked worktrees of one repository match; nil
+	// matches by toplevel.
+	CommonDir func(ctx context.Context, dir string) string
 	// GroupPR is pull request ref, a number or a head branch, of the
 	// repository at dir (forge.ViewRef), for fleet stacks no tab is on.
 	GroupPR        func(ctx context.Context, dir, ref string) (*model.PR, error)
@@ -462,6 +466,7 @@ func Defaults() Options {
 		PRWait:            prs.Wait,
 		PRInvalidate:      prs.Invalidate,
 		GroupPR:           forge.ViewRef,
+		CommonDir:         gitstat.CommonDir,
 		ArchiveOnMerge:    func() bool { s, _ := config.Load(); return s.ArchiveOnMerge },
 		Settle:            func() config.SidebarSettings { s, _ := config.Load(); return s.Sidebar },
 		AutoSendFailures:  func() bool { s, _ := config.Load(); return s.AutoSendFailures },
@@ -728,6 +733,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	var wg sync.WaitGroup
 	wg.Go(func() { d.statsLoop(ctx) })
 	wg.Go(func() { d.prLoop(ctx) })
+	wg.Go(func() { d.groupPRLoop(ctx) })
 	wg.Go(func() { d.settleLoop(ctx) })
 	wg.Go(func() { d.noteOrphans(ctx) })
 	if d.o.UpdateScreenPatterns != nil {

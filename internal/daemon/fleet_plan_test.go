@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
@@ -149,16 +150,23 @@ func TestPollGroupPRs(t *testing.T) {
 		calls = append(calls, dir+" "+ref)
 		return &model.PR{Number: 652, State: model.PROpen, Base: "main", Checks: []model.Check{{Name: "test", State: model.CheckFail}}}, nil
 	}
+	o.CommonDir = func(_ context.Context, dir string) string {
+		return map[string]string{"/r": "/r/.git", "/wt/ui": "/r/.git", "/wt/data": "/r/.git"}[dir]
+	}
 	d, err := NewWith(o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.st.Sessions = []model.Session{{ID: "s", Name: "s"}}
 	d.st.Workspaces = []model.Workspace{
-		{ID: "orch", SessionID: "s", Branch: "main", Path: "/r", RepoRoot: "/r"},
-		{ID: "w", SessionID: "s", Branch: "fleet/ui", Path: "/r/.worktrees/ui", RepoRoot: "/r"},
+		// The orchestrator's shell may cd elsewhere: gh still runs in /r.
+		{ID: "orch", SessionID: "s", Branch: "main", Path: "/r/sub", RepoRoot: "/r"},
+		// Linked worktrees of /r, toplevels of their own.
+		{ID: "w", SessionID: "s", Branch: "fleet/ui", Path: "/wt/ui", RepoRoot: "/wt/ui"},
+		{ID: "x", SessionID: "s", Branch: "fleet/data", Path: "/wt/data", RepoRoot: "/wt/data"},
 	}
 	d.st.PRs["w"] = model.PR{Number: 653, State: model.PROpen, Base: "fleet/data"}
+	d.st.PRs["x"] = model.PR{Number: 999, State: model.PROpen} // not the stack's group PR
 	must(t, d.setFleetPlan("orch", model.FleetPlan{Stacks: []model.FleetStack{
 		{Name: "data", Branch: "fleet/data", PR: 652},
 		{Name: "ui", Branch: "fleet/ui"},
@@ -359,5 +367,49 @@ func TestFleetTaskRetryAfterReopen(t *testing.T) {
 	}
 	if p, _ := plan(d, c.ID); p.Task("t1").Workspace != worker {
 		t.Fatalf("t1 runs in %q, want %q", p.Task("t1").Workspace, worker)
+	}
+}
+
+// TestGroupPRsApart keeps group polls off the ordinary PR poller's rate
+// limit pause and inside their own time budget.
+func TestGroupPRsApart(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	o := f.options()
+	var calls int
+	o.GroupPR = func(context.Context, string, string) (*model.PR, error) {
+		calls++
+		time.Sleep(2 * time.Millisecond)
+		return nil, forge.ErrRateLimited
+	}
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.st.Sessions = []model.Session{{ID: "s", Name: "s"}}
+	d.st.Workspaces = []model.Workspace{{ID: "orch", SessionID: "s", Path: "/r", RepoRoot: "/r"}}
+	must(t, d.setFleetPlan("orch", model.FleetPlan{Stacks: []model.FleetStack{{Name: "a", Branch: "a"}, {Name: "b", Branch: "b"}}}))
+	t0 := time.Now()
+	d.pollGroupPRs(t.Context(), t0)
+	if !d.prs.pause.IsZero() || !d.prs.groupPause.After(t0) {
+		t.Fatalf("a group rate limit paused pause %v, group pause %v", d.prs.pause, d.prs.groupPause)
+	}
+	o.GroupPR = func(context.Context, string, string) (*model.PR, error) {
+		calls++
+		time.Sleep(2 * time.Millisecond)
+		return nil, nil
+	}
+	d.o.GroupPR = o.GroupPR
+	defer func(b time.Duration) { groupBudget = b }(groupBudget)
+	groupBudget = time.Millisecond
+	calls = 0
+	later := t0.Add(24 * time.Hour) // both stacks due
+	d.pollGroupPRs(t.Context(), later)
+	if calls != 1 {
+		t.Fatalf("%d group calls past the budget, want 1", calls)
+	}
+	calls = 0
+	d.pollGroupPRs(t.Context(), later.Add(time.Second))
+	if calls != 1 {
+		t.Fatalf("the stack the budget left was not due: %d calls", calls)
 	}
 }

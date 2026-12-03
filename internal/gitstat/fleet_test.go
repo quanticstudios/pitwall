@@ -90,3 +90,16 @@ func TestStatsFrom(t *testing.T) {
 		}
 	}
 }
+
+func TestCommonDir(t *testing.T) {
+	dir := repo(t)
+	wt := t.TempDir() + "/linked"
+	runGit(t, dir, "worktree", "add", "-b", "linked", wt)
+	main, linked := CommonDir(t.Context(), dir), CommonDir(t.Context(), wt)
+	if main == "" || main != linked {
+		t.Fatalf("CommonDir = %q and %q, want one directory", main, linked)
+	}
+	if got := CommonDir(t.Context(), t.TempDir()); got != "" {
+		t.Fatalf("outside a repo: %q", got)
+	}
+}

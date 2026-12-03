@@ -730,6 +730,16 @@ func Qualify(ctx context.Context, dir, name string) string {
 	return ""
 }
 
+// CommonDir is the git common directory of the repository at dir, which
+// all its worktrees share; "" outside a repository.
+func CommonDir(ctx context.Context, dir string) string {
+	out, err := git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // fromKey is the git config key under branch.<name> that AddWorktree
 // records a new branch's --from in.
 const fromKey = "pitwall-base"
