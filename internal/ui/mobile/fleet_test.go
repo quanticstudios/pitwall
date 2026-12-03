@@ -287,7 +287,7 @@ func TestFleetMessagesDropdownPages(t *testing.T) {
 	}
 	s.winRows[1].Click() // Live, last 15 min
 	fleetFrame(a, 390, fleetNow)
-	if s.winOpen || len(calls) != 1 || calls[0] != (call{"m1", "live", "w3", ""}) {
+	if s.winOpen || len(calls) != 1 || calls[0] != (call{"m1", "live", "m1/w3", ""}) {
 		t.Fatalf("Live read = %+v open=%v", calls, s.winOpen)
 	}
 	if len(s.msgs) != 2 || s.next != "c1" {
@@ -317,7 +317,7 @@ func TestFleetMessagesDropdownPages(t *testing.T) {
 	fleetFrame(a, 390, fleetNow)
 	s.winRows[2].Click()
 	fleetFrame(a, 390, fleetNow)
-	if len(calls) != 3 || calls[2] != (call{"m1", "today", "w3", ""}) {
+	if len(calls) != 3 || calls[2] != (call{"m1", "today", "m1/w3", ""}) {
 		t.Fatalf("Today read = %+v", calls)
 	}
 	s.winBtn.Click()

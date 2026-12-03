@@ -98,7 +98,7 @@ func (a *App) loadMessages(machine string, l *graph.Lane, more bool) {
 	s.gen++
 	gen, lane := s.gen, s.lane
 	s.loading, s.msgErr = true, ""
-	a.fleetFetch(machine, fleetWindows[s.win].api, localID(machine, l.Workspace), cursor, func(p remote.FleetPage, err error) {
+	a.fleetFetch(machine, fleetWindows[s.win].api, l.Workspace, cursor, func(p remote.FleetPage, err error) {
 		s := &a.fleetUI.sheet
 		if s.gen != gen || s.lane != lane {
 			return
