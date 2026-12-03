@@ -1,0 +1,527 @@
+package fleet
+
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/model"
+)
+
+// Stage is how far a lane's work has verifiably got, Claimed to Merged.
+// Attention (a question, a failure) is kept apart from it.
+type Stage int
+
+const (
+	StageQueued Stage = iota // planned, no tab yet
+	StageClaimed
+	StageWorking
+	StagePushed // the remote branch holds the local head
+	StagePR
+	StageCI // its pull request has checks
+	StageMerged
+)
+
+// Attention is what a lane wants from the user, apart from its stage.
+type Attention int
+
+const (
+	AttentionNone Attention = iota
+	AttentionNeedsYou
+	AttentionFailed
+)
+
+// UnknownBase labels a repo's rail when origin/HEAD names no branch.
+const UnknownBase = "unknown"
+
+// OwnGroup names the group of lanes that belong to no stack.
+const OwnGroup = "On their own"
+
+// Input is what Graph reads.
+type Input struct {
+	State model.State // one session's view
+	Now   time.Time
+	// Orchestrator limits the graph to one orchestrator tab; "" takes all.
+	Orchestrator string
+	// Subagents is, per worker tab id, its in-process subagents, which the
+	// state does not hold.
+	Subagents map[string][]Crew
+}
+
+// Driver is the agent running a lane and the one it replaced.
+type Driver struct {
+	Provider              model.Provider
+	Preset, Model, Effort string
+	PrevPreset, PrevModel string // set after a respawn: "old -> new"
+	Reason                string
+}
+
+// Crew is one of a worker's own helpers: a child tab or a subagent.
+type Crew struct {
+	ID       string
+	Name     string
+	Provider model.Provider
+	State    model.LaneState
+	Subagent bool // in-process, not a tab
+}
+
+// Wait is a queued lane's dependency, with the ticket it names.
+type Wait struct {
+	Task, Ticket string
+	Until        model.WaitUntil // "" means merged
+}
+
+// Land says where a lane's work goes.
+type Land int
+
+const (
+	LandRail  Land = iota // straight to the repo's base rail, no PR yet
+	LandGroup             // into its group's pull request ring
+	LandOwn               // its own pull request ring
+)
+
+// Lane is one worker or queued task.
+type Lane struct {
+	ID        string // the worker tab id, or owner + "/" + task id when queued
+	Workspace string // "" when queued
+	Owner     string // the orchestrator tab
+	Task      string // the fleet task id, "" for a worker with none
+	Ticket    string
+	Title     string
+	Branch    string
+	Onto      string
+	Queued    bool
+	WaitsFor  []Wait
+	Stage     Stage
+	Attention Attention
+	State     model.LaneState // the Crew phase, "" when queued
+	Driver    Driver
+	Lane      string // small, normal or big
+	Start     time.Time
+	Timebox   time.Duration
+	Elapsed   time.Duration // to now, or to its last phase change once done
+	Additions int
+	Deletions int
+	Crew      []Crew
+
+	Land Land
+	// Ring is the lane's own pull request ring with LandOwn, or its group's
+	// with LandGroup.
+	Ring *Ring
+}
+
+// Ring is a pull request station: a group PR several lanes merge into, or
+// one lane's own.
+type Ring struct {
+	Branch string // its head branch
+	Base   string // the branch it targets, "" when unknown
+	PR     int    // 0 while planned
+	State  model.PRState
+	CI     model.CheckState
+	Group  bool
+	// Under is the ring this one is stacked on; nil when it targets the
+	// rail. Only the bottom ring of a stack reaches the rail.
+	Under *Ring
+}
+
+// Planned reports whether the ring's pull request is not open yet.
+func (r *Ring) Planned() bool { return r.PR == 0 }
+
+// Group is one stack's lanes under a header.
+type Group struct {
+	Name  string // the stack's name, its bottom branch, or OwnGroup
+	Ring  *Ring  // the group PR or the bottom PR of a chain; nil for OwnGroup
+	Lanes []*Lane
+}
+
+// Repo is the lanes landing in one repository, with one base rail.
+type Repo struct {
+	Root   string
+	Base   string // the default branch, or UnknownBase
+	Groups []Group
+}
+
+// Orchestrator is a tab with workers or a plan, for the map's nodes.
+type Orchestrator struct {
+	ID, Name string
+	Provider model.Provider
+	Workers  int
+	Queued   int
+}
+
+// Graph is the fleet as the map and the phone draw it.
+type Graph struct {
+	Orchestrators []Orchestrator
+	Repos         []Repo
+}
+
+// Lanes returns every lane in drawing order.
+func (g Graph) Lanes() []*Lane {
+	var out []*Lane
+	for _, r := range g.Repos {
+		for _, gr := range r.Groups {
+			out = append(out, gr.Lanes...)
+		}
+	}
+	return out
+}
+
+// Build projects in.State into the fleet graph. Lanes keep their order when
+// activity changes: by stack, then task order, then start time.
+func Build(in Input) Graph {
+	st := in.State
+	byID := map[string]model.Workspace{}
+	order := map[string]int{}
+	for i, w := range st.Workspaces {
+		byID[w.ID] = w
+		order[w.ID] = i
+	}
+	var g Graph
+	var lanes []*Lane
+	for _, o := range orchestrators(st, in.Orchestrator) {
+		ow := byID[o]
+		plan := st.Fleet[o]
+		orch := Orchestrator{ID: o, Name: name(ow), Provider: provider(st, o)}
+		taken := map[string]bool{}
+		for _, t := range plan.Tasks {
+			if !t.Queued() {
+				w, ok := byID[t.Workspace]
+				if !ok {
+					continue // closed
+				}
+				taken[w.ID] = true
+				lanes = append(lanes, worker(in, w, o, &t))
+				orch.Workers++
+				continue
+			}
+			lanes = append(lanes, queued(st, plan, o, t))
+			orch.Queued++
+		}
+		for _, w := range st.Workspaces {
+			if w.Parent == o && !w.Detached && !taken[w.ID] {
+				lanes = append(lanes, worker(in, w, o, nil))
+				orch.Workers++
+			}
+		}
+		g.Orchestrators = append(g.Orchestrators, orch)
+	}
+	g.Repos = group(st, lanes, byID, order)
+	return g
+}
+
+// orchestrators are the tabs with a plan or a direct worker, in tab order.
+func orchestrators(st model.State, only string) []string {
+	var out []string
+	has := map[string]bool{}
+	for o := range st.Fleet {
+		has[o] = true
+	}
+	for _, w := range st.Workspaces {
+		if w.Parent != "" && !w.Detached {
+			has[w.Parent] = true
+		}
+	}
+	for _, w := range st.Workspaces {
+		if has[w.ID] && model.Orchestrator(w) && (only == "" || w.ID == only) {
+			out = append(out, w.ID)
+			delete(has, w.ID)
+		}
+	}
+	// Plans whose orchestrator tab closed, by id so the order is stable.
+	var rest []string
+	for o := range has {
+		if _, ok := st.Fleet[o]; ok && (only == "" || o == only) && !slices.ContainsFunc(st.Workspaces, func(w model.Workspace) bool { return w.ID == o }) {
+			rest = append(rest, o)
+		}
+	}
+	slices.Sort(rest)
+	return append(out, rest...)
+}
+
+func name(w model.Workspace) string {
+	if w.NameSet {
+		return w.Name
+	}
+	return cmp.Or(w.Label, w.Name, w.ID)
+}
+
+func provider(st model.State, ws string) model.Provider {
+	for _, p := range st.Panes {
+		if p.WorkspaceID == ws && p.Provider != "" {
+			return p.Provider
+		}
+	}
+	for _, a := range st.Activities {
+		if a.WorkspaceID == ws && a.Provider != "" {
+			return a.Provider
+		}
+	}
+	return ""
+}
+
+func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane {
+	st := in.State
+	l := &Lane{
+		ID: w.ID, Workspace: w.ID, Owner: owner, Branch: w.Branch,
+		Ticket: st.Ticket(w), Title: name(w), Lane: w.Lane.Name,
+		State: st.WorkerLaneState(w), Timebox: w.Lane.Timebox,
+	}
+	if t != nil {
+		l.Task, l.Onto, l.Title = t.ID, t.Onto, cmp.Or(t.Title, l.Title)
+		l.Lane = cmp.Or(l.Lane, t.Lane)
+	}
+	l.Driver = Driver{
+		Provider: provider(st, w.ID), Preset: w.Lane.Driver, Model: w.Lane.Model, Effort: w.Lane.Effort,
+		PrevPreset: w.Lane.PrevDriver, PrevModel: w.Lane.PrevModel, Reason: w.Lane.RouteReason,
+	}
+	for _, p := range st.Panes {
+		if p.WorkspaceID == w.ID && l.Driver.Model == "" {
+			l.Driver.Model, l.Driver.Effort = p.Model, cmp.Or(l.Driver.Effort, p.Effort)
+		}
+	}
+	l.Start = cmp.Or(w.Lane.AttemptStart, w.Lane.Start)
+	if !l.Start.IsZero() {
+		end := in.Now
+		if h := st.WorkerHistory[w.ID]; (l.State == model.LaneDone || l.State == model.LaneMerged) && len(h) > 0 {
+			end = h[len(h)-1].At
+		}
+		l.Elapsed = max(0, end.Sub(l.Start))
+	}
+	stats := st.Stats[w.ID]
+	l.Additions, l.Deletions = stats.Additions, stats.Deletions
+	switch l.State {
+	case model.LaneNeedsYou:
+		l.Attention = AttentionNeedsYou
+	case model.LaneFailed:
+		l.Attention = AttentionFailed
+	}
+	l.Stage = StageWorking
+	hasAct := slices.ContainsFunc(st.Activities, func(a model.Activity) bool { return a.WorkspaceID == w.ID })
+	if l.State == model.LaneIdle && !hasAct {
+		l.Stage = StageClaimed
+	}
+	if stats.Pushed {
+		l.Stage = StagePushed
+	}
+	if pr, ok := st.PRs[w.ID]; ok {
+		l.Stage = StagePR
+		if pr.CI() != model.CheckNone {
+			l.Stage = StageCI
+		}
+		if pr.State == model.PRMerged {
+			l.Stage = StageMerged
+		}
+		if pr.State == model.PROpen && pr.CI() == model.CheckFail && l.Attention == AttentionNone {
+			l.Attention = AttentionFailed // red checks while the agent works on a fix
+		}
+	}
+	for _, c := range st.Workspaces {
+		if c.Parent == w.ID && !c.Detached {
+			l.Crew = append(l.Crew, Crew{ID: c.ID, Name: name(c), Provider: provider(st, c.ID), State: st.WorkerLaneState(c)})
+		}
+	}
+	for _, c := range in.Subagents[w.ID] {
+		c.Subagent = true
+		l.Crew = append(l.Crew, c)
+	}
+	return l
+}
+
+func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTask) *Lane {
+	l := &Lane{
+		ID: owner + "/" + t.ID, Owner: owner, Task: t.ID, Ticket: t.Ticket, Title: t.Title,
+		Onto: t.Onto, Queued: true, Lane: t.Lane, Driver: Driver{Preset: t.Driver},
+	}
+	for _, w := range t.WaitsFor {
+		dep := Wait{Task: w.Task, Until: w.Until}
+		if d := plan.Task(w.Task); d != nil {
+			dep.Ticket = d.Ticket
+			if w := st.Workspace(d.Workspace); w != nil && d.Ticket == "" {
+				dep.Ticket = st.Ticket(*w)
+			}
+		}
+		l.WaitsFor = append(l.WaitsFor, dep)
+	}
+	return l
+}
+
+// group sorts lanes into repos, stacks and rings. A plan stack with a
+// branch is a group PR its lanes fan into; one without is a chain of the
+// lanes' own pull requests. A queued lane, or one with Onto, gets a planned
+// ring until its pull request opens.
+func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order map[string]int) []Repo {
+	repoOf := func(l *Lane) string {
+		if w, ok := byID[l.Workspace]; ok {
+			return w.RepoRoot
+		}
+		return byID[l.Owner].RepoRoot
+	}
+	stackOf := map[*Lane]model.FleetStack{}
+	taskOrder := map[*Lane]int{}
+	for _, l := range lanes {
+		plan := st.Fleet[l.Owner]
+		taskOrder[l] = len(plan.Tasks)
+		if l.Task == "" {
+			continue
+		}
+		if i := slices.IndexFunc(plan.Tasks, func(t model.FleetTask) bool { return t.ID == l.Task }); i >= 0 {
+			taskOrder[l] = i
+			if j := slices.IndexFunc(plan.Stacks, func(s model.FleetStack) bool { return s.Name == plan.Tasks[i].Stack }); j >= 0 {
+				stackOf[l] = plan.Stacks[j]
+			}
+		}
+	}
+
+	// Rings by head branch, per repo.
+	rings := map[string]map[string]*Ring{}
+	register := func(repo string, r *Ring) {
+		if rings[repo] == nil {
+			rings[repo] = map[string]*Ring{}
+		}
+		if r.Branch != "" {
+			rings[repo][r.Branch] = r
+		}
+	}
+	type stackKey struct{ owner, name string }
+	groupRing := map[stackKey]*Ring{}
+	for _, l := range lanes {
+		s, ok := stackOf[l]
+		k := stackKey{l.Owner, s.Name}
+		if !ok || s.Branch == "" || groupRing[k] != nil {
+			continue
+		}
+		r := &Ring{Branch: s.Branch, Base: s.Base, PR: s.PR, Group: true}
+		if s.Pull != nil {
+			r.State, r.CI, r.Base = s.Pull.State, s.Pull.CI(), cmp.Or(s.Pull.Base, r.Base)
+		}
+		groupRing[k] = r
+		register(repoOf(l), r)
+	}
+	// A lane another stacks onto needs a ring for it to sit under.
+	onto := map[string]bool{}
+	for _, l := range lanes {
+		onto[l.Onto] = true
+	}
+	for _, l := range lanes {
+		s, inStack := stackOf[l]
+		pr, hasPR := st.PRs[l.Workspace]
+		switch {
+		case hasPR:
+			l.Ring = &Ring{Branch: l.Branch, Base: cmp.Or(pr.Base, l.Onto), PR: pr.Number, State: pr.State, CI: pr.CI()}
+		case inStack && s.Branch != "":
+			l.Ring, l.Land = groupRing[stackKey{l.Owner, s.Name}], LandGroup
+			continue
+		case inStack || l.Queued || l.Onto != "" || l.Branch != "" && onto[l.Branch]:
+			l.Ring = &Ring{Branch: l.Branch, Base: l.Onto}
+		default:
+			continue // LandRail
+		}
+		l.Land = LandOwn
+		register(repoOf(l), l.Ring)
+	}
+	for repo, rs := range rings {
+		for _, r := range rs {
+			if u := rs[r.Base]; u != r {
+				r.Under = u
+			}
+		}
+		// Queued lanes have no branch, so they are not in rs.
+		for _, l := range lanes {
+			if l.Land == LandOwn && l.Ring.Branch == "" && repoOf(l) == repo {
+				l.Ring.Under = rs[l.Ring.Base]
+			}
+		}
+	}
+
+	// A lane's group is its chain's bottom ring when it is a group PR or
+	// holds more than one lane; else OwnGroup.
+	held := map[*Ring]int{}
+	for _, l := range lanes {
+		if l.Land == LandOwn {
+			held[bottom(l.Ring)]++
+		}
+	}
+	var repos []Repo
+	repoIdx := map[string]int{}
+	type key struct {
+		repo string
+		ring *Ring
+	}
+	groups := map[key]*Group{}
+	var keys []key
+	for _, l := range lanes {
+		root := repoOf(l)
+		if _, ok := repoIdx[root]; !ok {
+			repoIdx[root] = len(repos)
+			repos = append(repos, Repo{Root: root, Base: UnknownBase})
+		}
+		k := key{repo: root}
+		if b := bottom(l.Ring); b != nil && (b.Group || held[b] > 1) {
+			k.ring = b
+		}
+		gr := groups[k]
+		if gr == nil {
+			gr = &Group{Name: OwnGroup, Ring: k.ring}
+			if k.ring != nil {
+				gr.Name = cmp.Or(k.ring.Branch, "stack")
+			}
+			groups[k] = gr
+			keys = append(keys, k)
+		}
+		if s, ok := stackOf[l]; ok && k.ring != nil && gr.Name == cmp.Or(k.ring.Branch, "stack") {
+			gr.Name = s.Name
+		}
+		gr.Lanes = append(gr.Lanes, l)
+		if b := st.Stats[l.Workspace].DefaultBranch; b != "" && repos[repoIdx[root]].Base == UnknownBase {
+			repos[repoIdx[root]].Base = b
+		}
+	}
+	for _, gr := range groups {
+		// Fan-in members first, then up the stack; task order, then start.
+		rank := func(l *Lane) int {
+			if l.Land == LandGroup || gr.Ring == nil {
+				return 0
+			}
+			return 1 + depth(l.Ring)
+		}
+		slices.SortStableFunc(gr.Lanes, func(a, b *Lane) int {
+			return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(taskOrder[a], taskOrder[b]),
+				a.Start.Compare(b.Start), cmp.Compare(order[a.Workspace], order[b.Workspace]))
+		})
+	}
+	// Stacks in the order their first lane came, OwnGroup last.
+	for _, own := range []bool{false, true} {
+		for _, k := range keys {
+			if (k.ring == nil) == own {
+				r := &repos[repoIdx[k.repo]]
+				r.Groups = append(r.Groups, *groups[k])
+			}
+		}
+	}
+	for i := range repos {
+		for _, o := range repos[i].Groups {
+			for _, l := range o.Lanes {
+				if b := st.Stats[l.Owner].DefaultBranch; b != "" && repos[i].Base == UnknownBase {
+					repos[i].Base = b
+				}
+			}
+		}
+	}
+	return repos
+}
+
+// bottom is the ring at the foot of r's stack, the one that reaches the rail.
+func bottom(r *Ring) *Ring {
+	for i := 0; r != nil && r.Under != nil && i < 64; i++ { // 64 stops a cycle of bases
+		r = r.Under
+	}
+	return r
+}
+
+func depth(r *Ring) int {
+	n := 0
+	for ; r != nil && r.Under != nil && n < 64; r = r.Under {
+		n++
+	}
+	return n
+}
