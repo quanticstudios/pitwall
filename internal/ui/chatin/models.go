@@ -58,6 +58,28 @@ func ModelName(id string) string {
 	return strings.ToUpper(m[1][:1]) + m[1][1:] + " " + version + wide
 }
 
+// DriverLabel is the short name of model id run at effort, as a fleet
+// lane labels its driver: the model's own name without its version and
+// the effort ("Sol high", "Neon high", "Opus medium"), or with no effort
+// ModelName's "Sonnet 5.5". A 1M context mark is left out.
+func DriverLabel(id, effort string) string {
+	name := strings.TrimSuffix(ModelName(id), " 1M")
+	if effort == "" || name == "" {
+		return name
+	}
+	words := strings.Fields(name)
+	rest := words[min(1, len(words)):] // after "Opus", "GPT-6.2" or "Gemini"
+	if len(rest) > 0 && strings.Trim(rest[0], "0123456789.") == "" {
+		rest = rest[1:] // "5.5", "4"
+	}
+	if len(rest) > 0 {
+		name = strings.Join(rest, " ")
+	} else if len(words) > 0 {
+		name = words[0]
+	}
+	return name + " " + strings.ToLower(effort)
+}
+
 // The permission modes the composer's pill cycles through, in order
 // (Claude Code's --permission-mode).
 const (

@@ -122,6 +122,7 @@ type Page struct {
 	ddFilter widget.Editor
 	ddList   widget.List
 	ddTag    int
+	ddKit    kit.Dropdown // the open fixed-value dropdown's list
 	ddPanel  int
 	ddFocus  bool
 
@@ -267,6 +268,7 @@ func (p *Page) Keys(gtx gl.Context) Result {
 			switch {
 			case p.dd != "":
 				p.dd = ""
+				p.ddKit.Close(gtx)
 			case p.im.open:
 				p.im.open = false
 			case p.conflict != nil:

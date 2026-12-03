@@ -75,7 +75,6 @@ type boardState struct {
 	cards   map[string]*boardCard
 	b       board.Board
 	open    bool // the scope menu shows
-	opened  time.Time
 
 	x       int // sideways scroll
 	colY    [board.Columns]int
@@ -89,7 +88,7 @@ type boardState struct {
 	chips   [board.Columns]widget.Clickable
 	scopes  []boardScope
 	foot    [3]widget.Clickable
-	menuTag int
+	menu    kit.Dropdown // the scope menu
 
 	// Motion: where each card was drawn last frame, in content, and its
 	// column; the moves and fades in flight.
@@ -250,6 +249,7 @@ func (s *Sidebar) boardKeys(gtx layout.Context, st *model.State) {
 			switch {
 			case bd.open:
 				bd.open = false
+				bd.menu.Close(gtx)
 			case bd.scope != board.Scope{}:
 				bd.scope, bd.cur = board.Scope{}, ""
 			default:
@@ -317,7 +317,11 @@ func (s *Sidebar) boardHeader(gtx layout.Context, th *theme.Theme, st *model.Sta
 	bd := &s.bd
 	for bd.scopeBt.Clicked(gtx) {
 		bd.open = !bd.open
-		bd.opened = gtx.Now
+		if bd.open {
+			bd.menu.Open(gtx.Now)
+		} else {
+			bd.menu.Close(gtx)
+		}
 	}
 	for bd.shellBt.Clicked(gtx) {
 		bd.shells = !bd.shells
@@ -487,63 +491,25 @@ func (s *Sidebar) scopeMenu(gtx layout.Context, th *theme.Theme, st *model.State
 		bd.scopes[i].scope, bd.scopes[i].label, bd.scopes[i].n = sc, scopeLabel(st, sc), n
 	}
 	items := bd.scopes[:len(want)]
+	rows, sel := make([]kit.DropdownItem, len(items)), -1
 	for i := range items {
-		for items[i].btn.Clicked(gtx) {
-			bd.scope, bd.open, bd.cur = items[i].scope, false, ""
-			bd.x, bd.colY = 0, [board.Columns]int{}
+		rows[i] = kit.DropdownItem{Btn: &items[i].btn, Label: items[i].label, Detail: strconv.Itoa(items[i].n)}
+		if items[i].scope == bd.scope {
+			sel = i
 		}
 	}
-	rowH, w, pad := gtx.Dp(30), gtx.Dp(240), gtx.Dp(4)
 	at := image.Pt(gtx.Dp(16)+gtx.Dp(54), gtx.Dp(12)+gtx.Dp(28)+gtx.Dp(4))
-	rect := image.Rectangle{Min: at, Max: at.Add(image.Pt(w, len(items)*rowH+2*pad))}
-	// A press outside closes the menu.
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &bd.menuTag, Kinds: pointer.Press})
-		if !ok {
-			break
-		}
-		if e, ok := ev.(pointer.Event); ok && !e.Position.Round().In(rect) {
-			bd.open = false
-		}
+	// A press outside the menu still reaches the sidebar, but never the cards under it.
+	bd.menu.Block = image.Rectangle{Max: gtx.Constraints.Max}
+	i, done := bd.menu.Layout(gtx, th, at, gtx.Dp(240), rows, sel, kit.DropdownStyle{
+		Level: 2, Fill: th.SurfaceSecondary, Hover: th.Hover, Pad: 4, Radius: theme.RadiusControl, Rise: 4,
+	})
+	if i >= 0 {
+		bd.scope, bd.cur = items[i].scope, ""
+		bd.x, bd.colY = 0, [board.Columns]int{}
 	}
-	// Block presses outside the menu so dismissing it never clicks cards underneath.
-	cl := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
-	event.Op(gtx.Ops, &bd.menuTag)
-	cl.Pop()
-	t := anim.At(gtx, bd.opened, anim.Menu)
-	defer kit.PopIn(gtx, t, rect, 4)()
-	r := gtx.Dp(theme.RadiusPopover)
-	kit.Surface(gtx, rect, r, 2, th.BorderStrong, th.SurfaceSecondary)
-	for i := range items {
-		it := &items[i]
-		ir := image.Rect(rect.Min.X+pad, rect.Min.Y+pad+i*rowH, rect.Max.X-pad, rect.Min.Y+pad+(i+1)*rowH)
-		off := op.Offset(ir.Min).Push(gtx.Ops)
-		g := gtx
-		g.Constraints = layout.Exact(ir.Size())
-		clickable(g, &it.btn, func(gtx layout.Context) layout.Dimensions {
-			sel := it.scope == bd.scope
-			if sel || it.btn.Hovered() {
-				fill := th.Hover
-				if sel {
-					fill = th.SelectedBg
-				}
-				paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: ir.Size()}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
-			}
-			o := op.Offset(image.Pt(gtx.Dp(8), 0)).Push(gtx.Ops)
-			g := gtx
-			g.Constraints = layout.Exact(image.Pt(ir.Dx()-gtx.Dp(16), ir.Dy()))
-			hrow(g, ir.Dy(), gtx.Dp(8),
-				item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
-					return label(gtx, th, th.UIFont, th.Sp(theme.Body), th.Fg, it.label)
-				}},
-				item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-					return label(gtx, th, th.UIFont, th.Sp(theme.Small), th.TextQuiet, strconv.Itoa(it.n))
-				}},
-			)
-			o.Pop()
-			return layout.Dimensions{Size: ir.Size()}
-		})
-		off.Pop()
+	if done {
+		bd.open = false
 	}
 }
 

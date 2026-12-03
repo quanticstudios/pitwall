@@ -44,6 +44,8 @@ takes `--dry-run`.
 - Local fleet launches resolve agent executables and relative contract paths in the calling shell. Reading the contract leaves the daemon free to respond to other requests.
 - Fleet respawns use the lane's next preset before trying the big lane. Pitwall records first pull requests, distinct failing commits, driver changes, and merge or closure for each task.
 - Fleet workers get one fresh agent on the same preset if escalation reaches the end of the preset list. Closing a worker tab leaves its pull request outcome as last observed.
+- The settings dropdowns and the board's Scope menu take the keyboard when they open: Up and Down move through the choices, Enter picks one, Esc closes the list.
+- Hovering a tab that started workers shows its crew on the hover card: a mini lane per worker tab and subagent, drawn as Crew draws them, under a "Crew · 4 workers, 1 subagent" line. When the orchestrator is a chat, the card also names its model and effort beside its state, such as "Opus medium". Subagents show for a chat, and for a terminal agent while its tab is the one the side panel follows.
 
 ## v0.3.26
 

@@ -206,6 +206,14 @@ func (s Source) Focused(tag event.Tag) bool {
 	return s.r.state().keyState.focus == tag
 }
 
+// pitwall: Focus is the focused tag, or nil, as Focused sees it.
+func (s Source) Focus() event.Tag {
+	if !s.Enabled() {
+		return nil
+	}
+	return s.r.state().keyState.focus
+}
+
 // pitwall: Transform is the transform from tag's pointer area to the
 // window, as the last frame drew it, and false for a tag the last frame
 // gave no area. A disabled source has none.

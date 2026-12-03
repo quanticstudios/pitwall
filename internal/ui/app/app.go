@@ -1036,13 +1036,13 @@ func (u *ui) layout(gtx gl.Context) {
 		}
 		u.sidebar.Hints = u.sidebarHints()
 		u.usage.prune(&st)
-		u.sidebar.Usage = func(ws string) *flow.Usage {
-			invalidate := u.invalidate
-			if invalidate == nil {
-				invalidate = func() {}
-			}
-			return u.usage.of(&st, ws, invalidate)
+		invalidate := u.invalidate
+		if invalidate == nil {
+			invalidate = func() {}
 		}
+		u.sidebar.Usage = func(ws string) *flow.Usage { return u.usage.of(&st, ws, invalidate) }
+		u.sidebar.DriverLabel = chatin.DriverLabel
+		u.sidebar.CrewFeed = func(ws string) *flow.Feed { return u.crewFeed(&st, ws, invalidate) }
 		for _, ev := range drawSidebar(sgtx, &u.sidebar, u.th, &st, u.nav.session, u.nav.workspace) {
 			u.sidebarPointer(&st, ev)
 		}
