@@ -286,6 +286,37 @@ func TestAntigravityWatchRewrite(t *testing.T) {
 	}
 }
 
+func TestAntigravityWatchAcrossReadLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "transcript_full.jsonl")
+	first := "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"output_tokens\":123}\n"
+	last := "{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"output_tokens\":5}\n"
+	write(t, path, first)
+	s := newSession(model.ProviderAntigravity, path, false, time.Time{})
+	check := func(want int64) {
+		t.Helper()
+		s.poll()
+		if u := s.b.feed().Usage; u.Tokens().Output != want || u.Partial {
+			t.Fatalf("output = %d, partial = %v, want %d and false", u.Tokens().Output, u.Partial, want)
+		}
+	}
+	check(123)
+	before := s.b
+	padding := strings.Repeat(strings.Repeat(" ", 1023)+"\n", maxRead/1024)
+	appendFile(t, path, padding+last)
+	check(128)
+	if s.b != before {
+		t.Fatal("append replaced the builder")
+	}
+
+	first = strings.Replace(first, "123", "456", 1)
+	write(t, path, first+padding+last)
+	mtime := s.t.info.ModTime().Add(time.Second)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	check(461)
+}
+
 // TestAntigravityRevisionAddsToolCall verifies that an appended revision of an
 // existing step_index that introduces tool calls records them and matches
 // subsequent GENERIC results, while deduping already-recorded call IDs.
@@ -329,6 +360,24 @@ func TestAntigravitySubagentCancellation(t *testing.T) {
 	if len(f.Subagents) != 1 || f.Subagents[0].Running() || !f.Subagents[0].Failed || !f.Subagents[0].End.Equal(at(0, 5)) {
 		t.Fatalf("after cancel: subagents = %+v", f.Subagents)
 	}
+}
+
+func TestAntigravitySubagentCancellationBeforeResult(t *testing.T) {
+	b := newBuilder(model.ProviderAntigravity)
+	var ag antigravity
+	ag.line(b, []byte(`{"step_index":0,"type":"USER_INPUT","created_at":"2026-10-05T10:00:00Z","content":"Run worker"}`))
+	ag.line(b, []byte(`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-10-05T10:00:01Z","tool_calls":[{"name":"invoke_subagent","args":{"Role":"Worker"}}]}`))
+	ag.line(b, []byte(`{"step_index":2,"type":"SYSTEM_MESSAGE","created_at":"2026-10-05T10:00:02Z","content":"<SYSTEM_MESSAGE>\n[Message] sender=system content=All your subagents and background tasks have been stopped.\n</SYSTEM_MESSAGE>"}`))
+	ag.line(b, []byte(`{"step_index":3,"type":"USER_INPUT","created_at":"2026-10-05T10:00:03Z","content":"Read a.go"}`))
+	ag.line(b, []byte(`{"step_index":4,"type":"PLANNER_RESPONSE","created_at":"2026-10-05T10:00:04Z","tool_calls":[{"name":"read_file","args":{"Path":"/repo/a.go"}}]}`))
+	ag.line(b, []byte(`{"step_index":5,"type":"GENERIC","status":"DONE","created_at":"2026-10-05T10:00:05Z","content":"package a"}`))
+
+	f := b.feed()
+	if len(f.Turns) != 2 || !f.Turns[0].End.Equal(at(0, 2)) {
+		t.Fatalf("turns = %+v", f.Turns)
+	}
+	checkCalls(t, "canceled call", f.Turns[0].Calls, []Call{{Tool: "invoke_subagent", Failed: true}})
+	checkCalls(t, "next call", f.Turns[1].Calls, []Call{{Tool: "read_file", Arg: "a.go"}})
 }
 
 func TestArg(t *testing.T) {

@@ -73,15 +73,11 @@ func NewLog(provider model.Provider, path string) *Log {
 
 // Poll reads what was appended to the file since the last Poll.
 func (l *Log) Poll() {
-	lines, reset := l.t.read()
-	if reset {
+	l.t.read(func() {
 		l.entries, l.calls, l.Model = nil, map[string]int64{}, ""
 		l.Gen++
 		l.Rev++
-	}
-	for _, line := range lines {
-		l.parse(line)
-	}
+	}, l.parse)
 }
 
 func (l *Log) parse(line []byte) {

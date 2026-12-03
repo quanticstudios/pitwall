@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -218,6 +219,13 @@ func (a *antigravity) line(b *builder, line []byte) {
 					b.end(ts, false)
 				}
 			} else if sender == "system" && strings.Contains(body, "All your subagents and background tasks have been stopped") {
+				a.pending = slices.DeleteFunc(a.pending, func(p agyPending) bool {
+					if p.sub == nil {
+						return false
+					}
+					b.result(p.callID, true)
+					return true
+				})
 				for _, sa := range b.subs {
 					if sa.view().Running() {
 						endAt := ts
