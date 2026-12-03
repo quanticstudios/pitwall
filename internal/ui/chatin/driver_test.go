@@ -1,0 +1,25 @@
+package chatin
+
+import "testing"
+
+func TestDriverLabel(t *testing.T) {
+	for _, tc := range []struct{ id, effort, want string }{
+		{"gpt-6-2-sol", "high", "Sol high"},
+		{"gpt-6-2-sol", "xhigh", "Sol xhigh"},
+		{"gpt-6-luna", "low", "Luna low"},
+		{"claude-opus-5-5", "medium", "Opus medium"},
+		{"claude-opus-5-5[1m]", "High", "Opus high"},
+		{"opus", "high", "Opus high"},
+		{"gemini-4-neon", "high", "Neon high"},
+		{"gemini-3.8-flash", "low", "Flash low"},
+		{"claude-sonnet-5-5", "", "Sonnet 5.5"},
+		{"claude-sonnet-5-5[1m]", "", "Sonnet 5.5"},
+		{"gpt-6", "high", "GPT-6 high"},
+		{"some-local-model", "high", "some-local-model high"},
+		{"", "high", ""},
+	} {
+		if got := DriverLabel(tc.id, tc.effort); got != tc.want {
+			t.Errorf("DriverLabel(%q, %q) = %q, want %q", tc.id, tc.effort, got, tc.want)
+		}
+	}
+}
