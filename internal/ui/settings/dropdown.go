@@ -18,7 +18,13 @@ import (
 // naming opts, with cur picked; picking one saves it, as themePicker's
 // list does.
 func (p *Page) dropdown(table, k string, opts, labels []string, cur string) gl.Widget {
-	ddKey := "pick:" + table + "." + k
+	return p.dropdownOf("pick:"+table+"."+k, opts, labels, cur, func(o string) { p.saveValue(table, k, config.Quote(o)) })
+}
+
+// dropdownOf is a dropdown keyed ddKey that runs pick with the option
+// chosen when it is not cur. A cur that is no option shows as it is, as a
+// prompt such as "Add preset".
+func (p *Page) dropdownOf(ddKey string, opts, labels []string, cur string, pick func(string)) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		th := p.th
 		c := p.btn("dd:" + ddKey)
@@ -70,7 +76,7 @@ func (p *Page) dropdown(table, k string, opts, labels []string, cur string) gl.W
 				p.dd = ""
 			}
 			if i >= 0 && opts[i] != cur {
-				p.saveValue(table, k, config.Quote(opts[i]))
+				pick(opts[i])
 			}
 		}
 		return d

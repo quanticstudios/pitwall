@@ -1,20 +1,41 @@
 package settings
 
 import (
+	"fmt"
+	"image"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
+	"gioui.org/font"
 	gl "gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/timelog"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// fleetPage is the Fleet category's state: the two text fields.
+// fleetPage is the Fleet category's state: the two text fields and the
+// outcomes, read from timing.jsonl off the UI goroutine.
 type fleetPage struct {
 	contract, nudge textField
+
+	path string // timing.jsonl; tests set it
+	read bool   // a read has started since the page opened
+	repo string // the repository the last read was for
+
+	mu      sync.Mutex
+	gen     int // the latest read; an older one's result is dropped
+	loading bool
+	sum     *timelog.FleetSummary
+	err     string
 }
 
 // textField is a single-line editor for a string key, saved on Enter or
@@ -55,38 +76,33 @@ func (f *textField) layout(p *Page, gtx gl.Context, table, k, cur, def, placehol
 	return p.field(gtx, e, placeholder, false)
 }
 
+// fleetCaps are [fleet.concurrency]'s keys, their agents and names.
+var fleetCaps = []struct {
+	key      string
+	provider model.Provider
+	name     string
+}{
+	{"claude", model.ProviderClaude, "Claude"},
+	{"codex", model.ProviderCodex, "Codex"},
+	{"agy", model.ProviderAntigravity, "Antigravity"},
+	{"gemini", model.ProviderGemini, "Gemini"},
+	{"pi", model.ProviderPi, "Pi"},
+	{"opencode", model.ProviderOpenCode, "OpenCode"},
+}
+
 func (p *Page) fleet() []section {
 	f := p.s.Fleet
-	var names, labels []string
-	for _, ps := range p.s.Presets {
-		names, labels = append(names, ps.Name), append(labels, ps.Name)
-	}
-	names, labels = append([]string{""}, names...), append([]string{"None"}, labels...)
 	lanes := []row{}
 	for i, l := range f.Lanes {
 		table := "fleet." + l.Name
 		title := strings.ToUpper(l.Name[:1]) + l.Name[1:]
-		pick := func(gtx gl.Context) gl.Dimensions {
-			return p.text(gtx, p.th.UIFont, p.th.Sp(theme.Body), p.th.Muted, "No presets yet")
-		}
-		if len(p.s.Presets) > 0 {
-			pick = p.labeled(table+".preset", names, labels, l.Preset, func(o string) {
-				if o == "" {
-					p.save(table, "preset", nil)
-				} else {
-					p.saveValue(table, "preset", config.Quote(o))
-				}
-			})
-		}
-		desc := config.LaneDescs[i] + " Off until you pick a preset."
-		if ps, ok := p.s.FindPreset(l.Preset); ok {
-			desc = config.LaneDescs[i] + " Runs " + presetSummary(ps) + "."
-		}
 		lanes = append(lanes,
-			row{label: title + " lane", desc: desc,
-				extra: "fleet lane preset " + l.Name, control: pick},
+			row{label: title + " lane", desc: config.LaneDescs[i] + " The first preset starts; auto routing and escalation try the rest in order. An empty list turns the lane off.",
+				extra: "fleet lane preset fallbacks order " + l.Name, wide: true, control: p.laneEditor(table, lanePresets(l)),
+				below: p.problemsAt(table+".preset", table+".fallbacks")},
 			row{label: title + " timebox", desc: "Minutes a " + l.Name + " worker may run with no pull request open before pitwall nudges it once. 0 turns it off.",
-				extra: "fleet lane timebox nudge minutes " + l.Name, control: p.stepper(table, "timebox", l.Timebox.Minutes(), 0, 1440, 5, config.DefaultTimeboxes[i])})
+				extra: "fleet lane timebox nudge minutes " + l.Name, control: p.stepper(table, "timebox", l.Timebox.Minutes(), 0, 1440, 5, config.DefaultTimeboxes[i]),
+				below: p.problemsAt(table + ".timebox")})
 	}
 	lanes = append(lanes, row{label: "New preset", desc: "For a model or effort no preset runs yet. Opens the preset editor in Settings, Agents.",
 		extra: "fleet lane preset new model effort", control: func(gtx gl.Context) gl.Dimensions {
@@ -99,12 +115,30 @@ func (p *Page) fleet() []section {
 			}
 			return p.button(gtx, c, secondary, "New preset")
 		}})
+	var caps []row
+	for _, c := range fleetCaps {
+		caps = append(caps, row{label: c.name, desc: "Most " + c.name + " workers running at once in auto routing. 0 is no cap.",
+			extra:   "fleet concurrency cap workers " + c.key,
+			control: p.stepper("fleet.concurrency", c.key, float64(f.Concurrency[c.provider]), 0, 64, 1, 0),
+			below:   p.problemsAt("fleet.concurrency." + c.key)})
+	}
 	return []section{
 		{rows: []row{
 			{label: "Fleet mode", desc: "Lanes start a preset by a task's size, the worker contract goes before each brief, workers past their timebox get a nudge, and repeat red checks escalate. Off by default.",
 				extra: "fleet orchestrator worker lane enabled", control: p.toggle("fleet", "enabled", f.On)},
 		}},
-		{title: "Lanes", desc: "Each lane names one of your presets (Settings, Agents). An orchestrator agent sends one worker per task, by its size; pitwall worktree lanes lists them.", rows: lanes},
+		{title: "Routing", rows: []row{
+			{label: "Routing", desc: "Static always starts a lane's first preset. Auto starts the first preset in the lane's list whose agent is under the limit threshold and its concurrency cap.",
+				extra:   "fleet routing static auto driver pick",
+				control: p.dropdown("fleet", "routing", []string{config.RoutingStatic, config.RoutingAuto}, []string{"Static", "Auto"}, f.Routing),
+				below:   p.problemsAt("fleet.routing")},
+			{label: "Limit threshold", desc: "In auto routing, skip a preset while any usage window of its agent is at or past this percent.",
+				extra:   "fleet limit_fallback_at usage limit percent threshold fallback",
+				control: p.stepper("fleet", "limit_fallback_at", f.LimitFallbackAt, 1, 100, 5, config.DefaultLimitFallbackAt),
+				below:   p.problemsAt("fleet.limit_fallback_at")},
+		}},
+		{title: "Lanes", desc: "Each lane lists your presets (Settings, Agents) in the order to try them. An orchestrator agent sends one worker per task, by its size; pitwall worktree lanes lists them.", rows: lanes},
+		{title: "Concurrency", desc: "Caps for agents whose quota pitwall cannot read, or any agent you want to hold back.", rows: caps},
 		{title: "Workers", rows: []row{
 			{label: "Worker contract", desc: "A text file whose contents go before every --lane brief, such as how to commit and when to stop. Empty for none.",
 				extra: "fleet contract brief file path", control: func(gtx gl.Context) gl.Dimensions {
@@ -114,8 +148,8 @@ func (p *Page) fleet() []section {
 				extra: "fleet nudge timebox message", wide: true, control: func(gtx gl.Context) gl.Dimensions {
 					return p.fl.nudge.layout(p, gtx, "fleet", "nudge", f.Nudge, config.DefaultNudge, config.DefaultNudge, 800)
 				}},
-			{label: "Escalate repeat red", desc: "When CI fails again after pitwall sent a worker its failures twice (auto_send_failures under [git], which must be on): tell the tab that started it, or close the worker's agent and start the big lane in the same worktree.",
-				extra: "fleet escalate respawn parent ci red failures", control: p.labeled("fleet.escalate", []string{"parent", "respawn", "off"}, []string{"Tell parent", "Respawn on big", "Off"}, f.Escalate,
+			{label: "Escalate repeat red", desc: "When CI fails again after pitwall sent a worker its failures twice (auto_send_failures under [git], which must be on): tell the tab that started it, or start one fresh agent on the lane's next preset in the same worktree.",
+				extra: "fleet escalate respawn parent ci red failures", control: p.labeled("fleet.escalate", []string{"parent", "respawn", "off"}, []string{"Tell parent", "Respawn", "Off"}, f.Escalate,
 					func(o string) {
 						if o == "parent" {
 							p.save("fleet", "escalate", nil)
@@ -124,5 +158,304 @@ func (p *Page) fleet() []section {
 						}
 					})},
 		}},
+		{title: "Outcomes", desc: p.outcomesDesc(), rows: []row{
+			{extra: "fleet outcomes first try merges ci bounces respawns median time pull request preset", control: p.outcomes},
+		}},
 	}
+}
+
+// lanePresets is l's presets in the order routing tries them.
+func lanePresets(l config.LaneSettings) []string {
+	if l.Preset == "" {
+		return slices.Clone(l.Fallbacks)
+	}
+	return append([]string{l.Preset}, l.Fallbacks...)
+}
+
+// moved is list with its item at i moved d places, or list as it is when
+// that would leave the list.
+func moved(list []string, i, d int) []string {
+	j := i + d
+	if i < 0 || j < 0 || i >= len(list) || j >= len(list) {
+		return list
+	}
+	out := slices.Clone(list)
+	out[i], out[j] = out[j], out[i]
+	return out
+}
+
+// saveLane writes list as table's preset and fallbacks.
+func (p *Page) saveLane(table string, list []string) {
+	if len(list) == 0 {
+		p.save(table, "preset", nil)
+	} else {
+		p.saveValue(table, "preset", config.Quote(list[0]))
+	}
+	if p.err != "" {
+		return
+	}
+	if len(list) < 2 {
+		p.save(table, "fallbacks", nil)
+		return
+	}
+	q := make([]string, len(list)-1)
+	for i, s := range list[1:] {
+		q[i] = config.Quote(s)
+	}
+	p.saveValue(table, "fallbacks", "["+strings.Join(q, ", ")+"]")
+}
+
+// laneEditor lists table's presets in order, each with up, down and
+// remove, and a dropdown that adds a preset not yet in the list.
+func (p *Page) laneEditor(table string, list []string) gl.Widget {
+	return func(gtx gl.Context) gl.Dimensions {
+		th := p.th
+		if len(p.s.Presets) == 0 {
+			return p.text(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, "No presets yet")
+		}
+		for i := range list {
+			for p.btn(fmt.Sprint(table, ":up:", i)).Clicked(gtx) {
+				p.saveLane(table, moved(list, i, -1))
+			}
+			for p.btn(fmt.Sprint(table, ":down:", i)).Clicked(gtx) {
+				p.saveLane(table, moved(list, i, 1))
+			}
+			for p.btn(fmt.Sprint(table, ":rm:", i)).Clicked(gtx) {
+				p.saveLane(table, slices.Delete(slices.Clone(list), i, i+1))
+			}
+		}
+		var add []string
+		for _, ps := range p.s.Presets {
+			if !slices.Contains(list, ps.Name) {
+				add = append(add, ps.Name)
+			}
+		}
+		var kids []gl.FlexChild
+		for i, name := range list {
+			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.laneEntry(gtx, table, i, len(list), name) }))
+		}
+		if len(list) == 0 {
+			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+				return gl.Inset{Bottom: 8}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
+					return p.text(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, "Off. Add a preset to turn the lane on.")
+				})
+			}))
+		}
+		if len(add) > 0 {
+			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+				return gl.Inset{Top: 4}.Layout(gtx, p.dropdownOf("pick:"+table+".add", add, add, "Add preset", func(o string) {
+					p.saveLane(table, append(slices.Clone(list), o))
+				}))
+			}))
+		}
+		return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
+	}
+}
+
+// laneEntry is the list's line for preset name at i of n: its place, its
+// name and what it runs, and the buttons that move and remove it.
+func (p *Page) laneEntry(gtx gl.Context, table string, i, n int, name string) gl.Dimensions {
+	th := p.th
+	summary := "missing"
+	if ps, ok := p.s.FindPreset(name); ok {
+		summary = presetSummary(ps)
+	}
+	slot := func(id string, shown bool, glyph func(*clip.Path, float32)) gl.Widget {
+		return func(gtx gl.Context) gl.Dimensions {
+			if !shown {
+				return gl.Dimensions{Size: image.Pt(gtx.Dp(28), gtx.Dp(28))}
+			}
+			return p.iconButton(gtx, p.btn(id), glyph)
+		}
+	}
+	f := th.UIFont
+	if i == 0 {
+		f = weight(f, font.Medium)
+	}
+	return gl.Flex{Alignment: gl.Middle}.Layout(gtx,
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			d := p.text(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, fmt.Sprint(i+1))
+			d.Size.X = max(d.Size.X, gtx.Dp(24))
+			return d
+		}),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.text(gtx, f, th.Sp(theme.Body), th.Fg, name) }),
+		gl.Rigid(gl.Spacer{Width: 8}.Layout),
+		gl.Flexed(1, func(gtx gl.Context) gl.Dimensions {
+			return fill(gtx, p.text(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, summary))
+		}),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return hstack(gtx, 2,
+				slot(fmt.Sprint(table, ":up:", i), i > 0, upGlyph),
+				slot(fmt.Sprint(table, ":down:", i), i < n-1, downGlyph),
+				slot(fmt.Sprint(table, ":rm:", i), true, crossGlyph))
+		}),
+	)
+}
+
+// problemsAt lists the config problems about the keys at prefixes, in
+// red under their row; nil when there are none.
+func (p *Page) problemsAt(prefixes ...string) gl.Widget {
+	var lines []string
+	for _, pr := range p.probs {
+		for _, k := range prefixes {
+			if _, rest, ok := strings.Cut(pr, " "+k); ok && (rest == "" || rest[0] == ':' || rest[0] == '.') {
+				lines = append(lines, pr)
+				break
+			}
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return func(gtx gl.Context) gl.Dimensions {
+		return p.para(gtx, p.th.UIFont, p.th.Sp(theme.Small), p.th.Red, strings.Join(lines, "\n"))
+	}
+}
+
+func (p *Page) outcomesPath() string {
+	if p.fl.path == "" {
+		p.fl.path = filepath.Join(config.StateDir(), "timing.jsonl")
+	}
+	return p.fl.path
+}
+
+// readOutcomes reads p.Repo's outcomes in the background. Frames poll for
+// the result while it runs.
+func (p *Page) readOutcomes() {
+	p.fl.read, p.fl.repo = true, p.Repo
+	path, repo := p.outcomesPath(), p.Repo
+	p.fl.mu.Lock()
+	p.fl.gen++
+	gen := p.fl.gen
+	p.fl.loading, p.fl.sum, p.fl.err = true, nil, ""
+	p.fl.mu.Unlock()
+	go func() {
+		s, err := timelog.ReadFleetOutcomes(path, repo, time.Now())
+		p.fl.mu.Lock()
+		defer p.fl.mu.Unlock()
+		if gen == p.fl.gen {
+			p.fl.sum, p.fl.loading = &s, false
+			if err != nil {
+				p.fl.err = err.Error()
+			}
+		}
+	}()
+}
+
+func (p *Page) outcomesDesc() string {
+	where := ""
+	if p.Repo != "" {
+		where = " in " + model.ShortPath(p.Repo)
+	}
+	return "Per preset, how its fleet workers" + where + " did over the last 30 days, from timing.jsonl. Shown only; routing does not use them."
+}
+
+// outcomes is the table of p.Repo's outcomes per preset, or a line on
+// why there is none.
+func (p *Page) outcomes(gtx gl.Context) gl.Dimensions {
+	th := p.th
+	if p.Repo == "" {
+		return p.para(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, "Open Settings over a tab in a repository to see its outcomes.")
+	}
+	if !p.fl.read || p.fl.repo != p.Repo {
+		p.readOutcomes()
+	}
+	p.fl.mu.Lock()
+	sum, loading, err := p.fl.sum, p.fl.loading, p.fl.err
+	p.fl.mu.Unlock()
+	if loading {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(100 * time.Millisecond)})
+	}
+	switch {
+	case err != "":
+		return p.para(gtx, th.UIFont, th.Sp(theme.Small), th.Red, err)
+	case sum == nil:
+		return p.para(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, timingLoading)
+	}
+	var kids []gl.FlexChild
+	if note := partialNote(*sum); note != "" {
+		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return gl.Inset{Bottom: 12}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
+				return p.para(gtx, th.UIFont, th.Sp(theme.Small), th.Yellow, note)
+			})
+		}))
+	}
+	if len(sum.Presets) == 0 {
+		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.para(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, outcomesEmpty)
+		}))
+		return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
+	}
+	kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+		return p.outcomeLine(gtx, true, outcomeHead)
+	}))
+	for _, o := range sum.Presets {
+		cells := outcomeCells(o)
+		kids = append(kids, gl.Rigid(gl.Spacer{Height: 8}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.outcomeLine(gtx, false, cells)
+		}))
+	}
+	return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
+}
+
+const outcomesEmpty = "No fleet worker in this repository opened a pull request, merged or was respawned in the last 30 days."
+
+var outcomeHead = [5]string{"Preset", "First-try merges", "CI bounces", "Respawns", "Median to first PR"}
+
+// partialNote says how much of the 30 days timing.jsonl still holds, ""
+// when it holds them all or nothing at all.
+func partialNote(s timelog.FleetSummary) string {
+	if !s.Partial || s.ObservedFrom.IsZero() {
+		return ""
+	}
+	return "timing.jsonl reaches back only to " + s.ObservedFrom.Local().Format("Jan 2") + ", so these counts cover part of the 30 days."
+}
+
+// outcomeCells is o's line of the table.
+func outcomeCells(o timelog.PresetOutcome) [5]string {
+	median := "no PR yet"
+	if o.FirstPRs > 0 {
+		median = fmtSpan(o.MedianFirstPR)
+	}
+	return [5]string{o.Preset, fmt.Sprint(o.FirstTryMerges), fmt.Sprint(o.CIBounces), fmt.Sprint(o.Respawns), median}
+}
+
+// fmtSpan is d to the minute: "under 1m", "42m", "3h", "3h 5m".
+func fmtSpan(d time.Duration) string {
+	m := int(d / time.Minute)
+	switch {
+	case m < 1:
+		return "under 1m"
+	case m < 60:
+		return fmt.Sprint(m, "m")
+	case m%60 == 0:
+		return fmt.Sprint(m/60, "h")
+	}
+	return fmt.Sprintf("%dh %dm", m/60, m%60)
+}
+
+func (p *Page) outcomeLine(gtx gl.Context, head bool, cells [5]string) gl.Dimensions {
+	th := p.th
+	fg, size := th.Fg, th.Sp(theme.Body)
+	if head {
+		fg, size = th.Muted, th.Sp(theme.Small)
+	}
+	var kids []gl.FlexChild
+	for i, c := range cells {
+		w := float32(1)
+		if i == 0 {
+			w = 1.6
+		}
+		kids = append(kids, gl.Flexed(w, func(gtx gl.Context) gl.Dimensions {
+			return fill(gtx, p.text(gtx, th.UIFont, size, fg, c))
+		}))
+	}
+	return gl.Flex{Alignment: gl.Baseline}.Layout(gtx, kids...)
+}
+
+// fill is d as wide as a Flexed child's share, which Flex places by the
+// size it reports.
+func fill(gtx gl.Context, d gl.Dimensions) gl.Dimensions {
+	d.Size.X = gtx.Constraints.Max.X
+	return d
 }

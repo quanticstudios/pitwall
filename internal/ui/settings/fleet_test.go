@@ -1,0 +1,324 @@
+package settings
+
+import (
+	"encoding/json"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"gioui.org/gpu/headless"
+	gl "gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/timelog"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
+)
+
+const fleetPresets = `[[agents.preset]]
+name = "Quick"
+agent = "codex"
+args = ["-m", "gpt-x", "-c", "model_reasoning_effort=low"]
+
+[[agents.preset]]
+name = "Standard"
+agent = "claude"
+args = ["--model", "sonnet", "--effort", "high"]
+
+[[agents.preset]]
+name = "Deep"
+agent = "claude"
+args = ["--model", "opus", "--effort", "xhigh"]
+
+[fleet]
+enabled = true
+
+[fleet.small]
+preset = "Quick"
+fallbacks = ["Standard"]
+`
+
+// fleetPage loads cfg into a page as the window would, problems included.
+func loadFleetPage(t *testing.T, p *Page, path string) {
+	t.Helper()
+	s, probs := config.LoadFile(path)
+	p.s, p.probs = s, nil
+	for _, pr := range probs {
+		p.probs = append(p.probs, pr.String())
+	}
+}
+
+func smallLane(t *testing.T, p *Page) []string {
+	t.Helper()
+	l, _ := p.s.Fleet.Lane("small")
+	return lanePresets(l)
+}
+
+// The lane editor adds, reorders and removes presets, and each change
+// reads back from config.toml as the list it wrote.
+func TestFleetLaneEditing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(fleetPresets), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{}
+	p.s.Path = path
+	loadFleetPage(t, p, path)
+	steps := []struct {
+		name string
+		edit func([]string) []string
+		want []string
+	}{
+		{"add", func(l []string) []string { return append(l, "Deep") }, []string{"Quick", "Standard", "Deep"}},
+		{"up", func(l []string) []string { return moved(l, 2, -1) }, []string{"Quick", "Deep", "Standard"}},
+		{"first up stays", func(l []string) []string { return moved(l, 0, -1) }, []string{"Quick", "Deep", "Standard"}},
+		{"down to the top", func(l []string) []string { return moved(moved(l, 0, 1), 1, 1) }, []string{"Deep", "Standard", "Quick"}},
+		{"last down stays", func(l []string) []string { return moved(l, 2, 1) }, []string{"Deep", "Standard", "Quick"}},
+		{"remove first", func(l []string) []string { return slices.Delete(slices.Clone(l), 0, 1) }, []string{"Standard", "Quick"}},
+		{"remove to one", func(l []string) []string { return l[:1] }, []string{"Standard"}},
+		{"remove all", func([]string) []string { return nil }, nil},
+	}
+	for _, st := range steps {
+		p.saveLane("fleet.small", st.edit(smallLane(t, p)))
+		if p.err != "" {
+			t.Fatalf("%s: %s", st.name, p.err)
+		}
+		loadFleetPage(t, p, path)
+		if len(p.probs) != 0 {
+			t.Fatalf("%s: problems %v", st.name, p.probs)
+		}
+		if got := smallLane(t, p); !slices.Equal(got, st.want) {
+			t.Fatalf("%s: lane %v, want %v", st.name, got, st.want)
+		}
+	}
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "fallbacks") || strings.Contains(string(b), `preset = "`) {
+		t.Errorf("an empty lane keeps keys:\n%s", b)
+	}
+}
+
+// Renaming a preset renames it in every lane list; deleting it drops it,
+// and only a lane it was the last preset of goes off.
+func TestFleetPresetRenameDeleteLanes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := fleetPresets + "\n[fleet.big]\npreset = \"Standard\"\n"
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{}
+	p.s.Path = path
+	loadFleetPage(t, p, path)
+	if err := config.SetPreset(path, "Standard", &config.AgentPreset{Name: "Careful", Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	p.replaceInLanes("Standard", "Careful")
+	loadFleetPage(t, p, path)
+	big, _ := p.s.Fleet.Lane("big")
+	if got := smallLane(t, p); len(p.probs) != 0 || !slices.Equal(got, []string{"Quick", "Careful"}) || big.Preset != "Careful" {
+		t.Fatalf("rename: small %v, big %+v, problems %v", got, big, p.probs)
+	}
+	if err := config.SetPreset(path, "Careful", nil); err != nil {
+		t.Fatal(err)
+	}
+	off := p.replaceInLanes("Careful", "")
+	loadFleetPage(t, p, path)
+	if got := smallLane(t, p); len(p.probs) != 0 || !slices.Equal(got, []string{"Quick"}) || !slices.Equal(off, []string{"big"}) {
+		t.Fatalf("delete: small %v, off %v, problems %v", got, off, p.probs)
+	}
+}
+
+// A bad threshold, cap or routing shows under its own row and no other.
+func TestFleetProblemsInline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := strings.Replace(fleetPresets, "enabled = true\n", "enabled = true\nrouting = \"fastest\"\nlimit_fallback_at = 0\n", 1) +
+		"fallbacks = [\"Nope\"]\n\n[fleet.concurrency]\npi = 1.5\nclaude = 2\n"
+	cfg = strings.Replace(cfg, "fallbacks = [\"Standard\"]\n", "", 1)
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{}
+	loadFleetPage(t, p, path)
+	for _, k := range []string{"fleet.routing", "fleet.limit_fallback_at", "fleet.concurrency.pi", "fleet.small.fallbacks"} {
+		if p.problemsAt(k) == nil {
+			t.Errorf("%s: no inline problem in %v", k, p.probs)
+		}
+	}
+	for _, k := range []string{"fleet.concurrency.claude", "fleet.concurrency.p", "fleet.small.preset", "fleet.normal.fallbacks"} {
+		if p.problemsAt(k) != nil {
+			t.Errorf("%s: shows a problem it does not have", k)
+		}
+	}
+	if f := p.s.Fleet; f.LimitFallbackAt != config.DefaultLimitFallbackAt || f.Concurrency[model.ProviderClaude] != 2 || f.Routing != config.RoutingStatic {
+		t.Errorf("resolved %+v", f)
+	}
+}
+
+func writeTiming(t *testing.T, path string, evs ...timelog.Event) {
+	t.Helper()
+	var b strings.Builder
+	for _, e := range evs {
+		e.V = timelog.Version
+		j, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(append(j, '\n'))
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fleetEvents are a repo's 30 days: Quick merged first try in 20m, Deep
+// bounced CI twice on one head and once on another, was respawned, and
+// opened its PR in 1h 30m.
+func fleetEvents(repo string, now time.Time) []timelog.Event {
+	day := 24 * time.Hour
+	at := func(d time.Duration) time.Time { return now.Add(-d) }
+	return []timelog.Event{
+		{T: at(40 * day), Kind: timelog.Turn, Tab: "old"},
+		{T: at(3 * day), Kind: timelog.PR, Repo: repo, Task: "t1", Tab: "a", Preset: "Quick", Start: at(3*day + 20*time.Minute)},
+		{T: at(2 * day), Kind: timelog.Merged, Repo: repo, Task: "t1", Tab: "a", Preset: "Quick", FirstTry: true},
+		{T: at(2 * day), Kind: timelog.PR, Repo: repo, Task: "t2", Tab: "b", Preset: "Deep", Start: at(2*day + 90*time.Minute)},
+		{T: at(day), Kind: timelog.Checks, CI: "fail", Head: "h1", Repo: repo, Task: "t2", Tab: "b", Preset: "Deep"},
+		{T: at(day), Kind: timelog.Checks, CI: "fail", Head: "h1", Repo: repo, Task: "t2", Tab: "b", Preset: "Deep"},
+		{T: at(day), Kind: timelog.Checks, CI: "fail", Head: "h2", Repo: repo, Task: "t2", Tab: "b", Preset: "Deep"},
+		{T: at(day), Kind: timelog.Respawn, Repo: repo, Task: "t2", Tab: "b", Preset: "Standard", PrevPreset: "Deep"},
+		{T: at(day), Kind: timelog.PR, Repo: "/elsewhere", Task: "t9", Tab: "z", Preset: "Quick", Start: at(day + time.Minute)},
+	}
+}
+
+// waitOutcomes lays the table out until the background read lands.
+func waitOutcomes(t *testing.T, p *Page) *timelog.FleetSummary {
+	t.Helper()
+	var ops op.Ops
+	for range 200 {
+		ops.Reset()
+		p.outcomes(gl.Context{Ops: &ops, Constraints: gl.Exact(image.Pt(800, 600)), Now: time.Now()})
+		p.fl.mu.Lock()
+		sum := p.fl.sum
+		p.fl.mu.Unlock()
+		if sum != nil {
+			return sum
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("outcomes never read")
+	return nil
+}
+
+// The table has a line per preset with its counts, says when the log no
+// longer covers the 30 days, and says when the repo has none.
+func TestFleetOutcomesTable(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	now := time.Now()
+	p := &Page{th: theme.Dark(), Repo: repo}
+	p.fl.path = filepath.Join(dir, "timing.jsonl")
+	writeTiming(t, p.fl.path, fleetEvents(repo, now)...)
+
+	sum := waitOutcomes(t, p)
+	var got [][5]string
+	for _, o := range sum.Presets {
+		got = append(got, outcomeCells(o))
+	}
+	want := [][5]string{
+		{"Deep", "0", "2", "1", "1h 30m"},
+		{"Quick", "1", "0", "0", "20m"},
+	}
+	if !slices.Equal(got, want) || partialNote(*sum) != "" {
+		t.Errorf("full window: %v, note %q", got, partialNote(*sum))
+	}
+
+	// The log rotated: its oldest line is 3 days old.
+	writeTiming(t, p.fl.path, fleetEvents(repo, now)[1:]...)
+	p.fl.read = false
+	if sum = waitOutcomes(t, p); !sum.Partial || !strings.Contains(partialNote(*sum), "reaches back only to "+now.Add(-72*time.Hour).Format("Jan 2")) {
+		t.Errorf("partial: %+v, note %q", sum, partialNote(*sum))
+	}
+
+	// Another repo, with no outcomes in this one.
+	p.Repo = filepath.Join(dir, "other")
+	if sum = waitOutcomes(t, p); len(sum.Presets) != 0 {
+		t.Errorf("empty: %+v", sum)
+	}
+
+	for d, want := range map[time.Duration]string{20 * time.Second: "under 1m", 42 * time.Minute: "42m", 2 * time.Hour: "2h", 185 * time.Minute: "3h 5m"} {
+		if got := fmtSpan(d); got != want {
+			t.Errorf("fmtSpan(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// TestFleetShots renders Settings, Fleet in dark and light to
+// $PITWALL_SETTINGS_SHOTS: lanes with fallbacks, a bad cap shown inline
+// and the outcomes table over a rotated log.
+func TestFleetShots(t *testing.T) {
+	outDir := os.Getenv("PITWALL_SETTINGS_SHOTS")
+	if outDir == "" {
+		t.Skip("PITWALL_SETTINGS_SHOTS is not set")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"aide-dark", "aide-light"} {
+		dir := t.TempDir()
+		repo := filepath.Join(dir, "repo")
+		path := filepath.Join(dir, "config.toml")
+		cfg := "[theme]\nname = \"" + name + "\"\n\n" + strings.Replace(fleetPresets, "enabled = true\n", "enabled = true\nrouting = \"auto\"\n", 1) +
+			"\n[fleet.normal]\npreset = \"Standard\"\nfallbacks = [\"Deep\"]\n\n[fleet.concurrency]\nclaude = 3\ngemini = 1.5\n"
+		if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var p Page
+		p.Show(path)
+		loadFleetPage(t, &p, path)
+		p.cat, p.Repo = catFleet, repo
+		p.fl.path = filepath.Join(dir, "timing.jsonl")
+		writeTiming(t, p.fl.path, fleetEvents(repo, time.Now())[1:]...)
+		th, err := theme.New(p.s.Theme, p.s.Font)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.th = th
+		waitOutcomes(t, &p)
+
+		sz := image.Pt(1100, 2600)
+		w, err := headless.NewWindow(sz.X, sz.Y)
+		if err != nil {
+			t.Fatalf("headless.NewWindow: %v", err)
+		}
+		var ops op.Ops
+		for range 2 {
+			ops.Reset()
+			gtx := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(sz), Now: time.Now()}
+			p.Layout(gtx, th, p.s, p.probs)
+			if err := w.Frame(&ops); err != nil {
+				t.Fatalf("Frame: %v", err)
+			}
+		}
+		img := image.NewRGBA(image.Rectangle{Max: sz})
+		if err := w.Screenshot(img); err != nil {
+			t.Fatalf("Screenshot: %v", err)
+		}
+		w.Release()
+		f, err := os.Create(filepath.Join(outDir, "settings-fleet-"+strings.TrimPrefix(name, "aide-")+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

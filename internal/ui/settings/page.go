@@ -91,6 +91,9 @@ type Page struct {
 	// Skillshare shows skillshare's key: the window sets it while the CLI
 	// is on the focused tab's machine.
 	Skillshare bool
+	// Repo is the repository of the tab the page opened over, whose fleet
+	// outcomes Fleet shows; "" for none.
+	Repo string
 
 	shown  bool
 	cat    int
@@ -177,6 +180,7 @@ func (p *Page) Show(configPath string) {
 	// Agent errors and Timing read their logs again when they show.
 	p.er.read = false
 	p.tm.read = false
+	p.fl.read = false
 	families(nil) // start the font scan
 }
 
