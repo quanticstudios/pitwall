@@ -423,6 +423,48 @@ func TestStackedHatchHits(t *testing.T) {
 	}
 }
 
+// near reports colors within the GPU's antialiasing noise.
+func near(a color.RGBA, b color.NRGBA) bool {
+	return !far(a.R, b.R) && !far(a.G, b.G) && !far(a.B, b.B)
+}
+
+// TestLargeTextKeepsStackedHatch renders w4's hatch at 640 dp with 32 sp
+// text in both themes: the status text's halo leaves the hatch's fill
+// showing between PR and CI, where the halos of its own text and of the
+// row above once erased it.
+func TestLargeTextKeepsStackedHatch(t *testing.T) {
+	lc, _ := config.Builtin("aide-light")
+	light, err := theme.New(lc, config.Font{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range []*theme.Theme{theme.Dark(), light} {
+		th.TextSize = 32
+		f := stackedPending(t)
+		v := &View{}
+		img := render(t, th, image.Pt(640, 860), v, f, nil)
+		lb := laneBox(t, &v.d, laneOf(t, f, "w4"))
+		fill := theme.Mix(th.Bg, th.Blue, 0.30)
+		x0 := max(v.origin.X+int(v.d.StageX(graph.StagePR))+16, 0)
+		x1 := min(v.origin.X+int(v.d.StageX(graph.StageCI))-12, 640)
+		y := v.origin.Y + int(lb.Y)
+		if x1-x0 < 20 {
+			t.Fatalf("the hatch is off screen: %d to %d", x0, x1)
+		}
+		n := 0
+		for x := x0; x < x1; x++ {
+			for dy := -2; dy <= 2; dy++ {
+				if near(img.RGBAAt(x, y+dy), fill) {
+					n++
+				}
+			}
+		}
+		if n < (x1-x0)*5/8 { // the fill shows between the stripes, about a sixth
+			t.Errorf("bg %v: %d of %d hatch pixels show its fill", th.Bg, n, (x1-x0)*5)
+		}
+	}
+}
+
 func TestOwnPendingPRIsHatched(t *testing.T) {
 	f := Fake(shotNow)
 	l := laneOf(t, f, "w6")

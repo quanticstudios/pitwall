@@ -40,7 +40,16 @@ type pen struct {
 	gtx layout.Context
 	th  *theme.Theme
 	px  float32
+	// floor, when set, is where a halo's mask stops in dp: the top of the
+	// next row's line, which large text would otherwise erase.
+	floor float32
 }
+
+// above is p with its halos' masks stopping at y.
+func (p pen) above(y float32) pen { p.floor = y; return p }
+
+// nextLine is the top of the line a row below y carries.
+func nextLine(y float32) float32 { return y + graph.Pitch - 5 }
 
 func (p pen) pt(q graph.Point) f32.Point { return f32.Pt(q.X*p.px, q.Y*p.px) }
 func (p pen) dp(v float32) float32       { return v * p.px }
@@ -147,8 +156,11 @@ func (p pen) halo(at graph.Point, f font.Font, size theme.Step, c color.NRGBA, s
 	m := op.Record(p.gtx.Ops)
 	tw := p.textW(graph.Point{}, f, size, c, s, w)
 	call := m.Stop()
-	h := float32(p.th.Sp(size)) * 1.4
-	r := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 3, Y: at.Y + 1}).Round(), Max: p.pt(graph.Point{X: at.X + tw + 3, Y: at.Y + h - 1}).Round()}
+	bottom := at.Y + float32(p.th.Sp(size))*1.4 - 1
+	if p.floor > 0 {
+		bottom = min(bottom, p.floor)
+	}
+	r := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 3, Y: at.Y + 1}).Round(), Max: p.pt(graph.Point{X: at.X + tw + 3, Y: bottom}).Round()}
 	paint.FillShape(p.gtx.Ops, p.th.Bg, clip.UniformRRect(r, int(p.dp(3))).Op(p.gtx.Ops))
 	o := op.Offset(p.pt(at).Round()).Push(p.gtx.Ops)
 	call.Add(p.gtx.Ops)
@@ -461,7 +473,7 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 			if !l.Start.IsZero() {
 				txt += " " + l.Start.Add(l.Elapsed).Local().Format("15:04")
 			}
-			p.textC(d.StageX(graph.StageCI), lb.Y+12, th.UIFont, theme.Body, ink(th, th.Green), txt)
+			p.above(nextLine(lb.Y)).textC(d.StageX(graph.StageCI), lb.Y+12, th.UIFont, theme.Body, ink(th, th.Green), txt)
 			continue
 		}
 		x, ok := trains[l]
@@ -470,10 +482,17 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		}
 		at := graph.Point{X: x, Y: lb.Y}
 		p.train(at, col, trainGlyph(l))
-		if x < d.StageX(graph.StageCI)-40 {
+		if _, _, ok := pendingRun(d, lb); ok && x < d.StageX(graph.StageCI)-40 {
+			// A stacked lane's train sits at its ring: its text follows the
+			// ring's "#PR" under the line, clear of the hatch.
+			m := op.Record(p.gtx.Ops)
+			w := p.text(graph.Point{}, th.UIFont, theme.Large, th.Fg, "#"+strconv.Itoa(l.Ring.PR))
+			m.Stop()
+			p.above(nextLine(lb.Y)).halo(graph.Point{X: x + 7 + w + 8, Y: lb.Y + 13}, th.UIFont, theme.Body, ink(th, col), meta(l), 1<<14)
+		} else if x < d.StageX(graph.StageCI)-40 {
 			p.halo(graph.Point{X: x + 17, Y: lb.Y - 9}, th.UIFont, theme.Body, ink(th, col), meta(l), 1<<14)
 		} else {
-			p.textC(x, lb.Y+15, th.UIFont, theme.Body, ink(th, col), meta(l))
+			p.above(nextLine(lb.Y)).textC(x, lb.Y+15, th.UIFont, theme.Body, ink(th, col), meta(l))
 		}
 	}
 	if v.Messages != graph.MessagesOff {
@@ -547,12 +566,12 @@ func (v *View) drawRing(p pen, pc palette, rb graph.RingBox) {
 	default:
 		p.ring(rb.At, 6, 2.5, theme.Mix(th.Bg, th.Fg, 0.6), pc.bg)
 	}
-	p.halo(graph.Point{X: rb.At.X + 7, Y: rb.Label.Min.Y}, th.UIFont, theme.Large, th.Fg, label, 1<<14)
+	p.above(nextLine(rb.At.Y)).halo(graph.Point{X: rb.At.X + 7, Y: rb.Label.Min.Y}, th.UIFont, theme.Large, th.Fg, label, 1<<14)
 	if r.Group && len(rb.Tail) > 1 && r.State != model.PRMerged {
 		if txt, col, g := ringMeta(th, r); txt != "" {
 			at := graph.Point{X: v.d.StageX(graph.StageCI), Y: rb.At.Y}
 			p.train(at, col, g)
-			p.textC(at.X, at.Y+15, th.UIFont, theme.Body, ink(th, col), txt)
+			p.above(nextLine(at.Y)).textC(at.X, at.Y+15, th.UIFont, theme.Body, ink(th, col), txt)
 		}
 	}
 }
