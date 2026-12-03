@@ -502,18 +502,26 @@ func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label 
 	return lb
 }
 
-// shorten cuts s and adds an ellipsis so it fits w, or returns "".
+// shorten cuts s and adds an ellipsis so it fits w, or returns "". It
+// measures O(log n) prefixes, so a long title stays cheap.
 func shorten(s string, w float32, measure func(string) float32) string {
 	if measure(s) <= w {
 		return s
 	}
 	r := []rune(s)
-	for n := len(r) - 1; n > 0; n-- {
-		if t := string(r[:n]) + "…"; measure(t) <= w {
-			return t
+	lo, hi := 0, len(r)-1 // the longest prefix that fits is in [lo, hi]
+	for lo < hi {
+		n := (lo + hi + 1) / 2
+		if measure(string(r[:n])+"…") <= w {
+			lo = n
+		} else {
+			hi = n - 1
 		}
 	}
-	return ""
+	if lo == 0 {
+		return ""
+	}
+	return string(r[:lo]) + "…"
 }
 
 func abs(v float32) float32 { return float32(math.Abs(float64(v))) }

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 )
@@ -255,5 +256,24 @@ func TestVirtualRows(t *testing.T) {
 				t.Errorf("%s laid out differently in a window", l.Lane.ID)
 			}
 		}
+	}
+}
+
+func TestShortenMeasuresFewPrefixes(t *testing.T) {
+	s := strings.Repeat("Wide tables scroll sideways ", 36) // about 1000 bytes
+	calls := 0
+	measure := func(s string) float32 { calls++; return 7 * float32(utf8.RuneCountInString(s)) }
+	got := shorten(s, 300, measure)
+	if measure(got) > 300 || !strings.HasSuffix(got, "…") {
+		t.Errorf("shorten = %q (%v dp), want a cut that fits", got, measure(got))
+	}
+	if n := utf8.RuneCountInString(got); n != 42 {
+		t.Errorf("kept %d runes, want 42 (41 and the ellipsis)", n)
+	}
+	if calls > 20 {
+		t.Errorf("shorten measured %d prefixes, want O(log n)", calls)
+	}
+	if got := shorten("abc", 5, measure); got != "" {
+		t.Errorf("shorten into no room = %q, want empty", got)
 	}
 }
