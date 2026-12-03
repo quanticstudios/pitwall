@@ -231,9 +231,20 @@ func TestSplit(t *testing.T) {
 }
 
 // BenchmarkFrame24 draws a 24-worker frame with Messages on Today.
-func BenchmarkFrame24(b *testing.B) {
+func BenchmarkFrame24(b *testing.B) { benchFrame24(b, false) }
+
+// BenchmarkFrame24Inspector is BenchmarkFrame24 with a worker selected and
+// the inspector beside the map.
+func BenchmarkFrame24Inspector(b *testing.B) { benchFrame24(b, true) }
+
+func benchFrame24(b *testing.B, inspect bool) {
 	f := FakeMany(shotNow, 24)
 	v := &View{Messages: graph.MessagesToday}
+	if inspect {
+		v.Selected = f.Graph.Lanes()[0].ID
+		f.Inspect = Inspect{Question: "Scroll or wrap?", Options: []crew.Option{{Label: "Scroll"}, {Label: "Wrap"}},
+			Messages: []Post{{At: shotNow, From: "pitwall", To: "ENG-1", Text: "Past the timebox."}}, Presets: []string{"Opus high", "Sol xhigh"}}
+	}
 	th := theme.Dark()
 	var r input.Router
 	var ops op.Ops
