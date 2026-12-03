@@ -308,6 +308,9 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 	}
 	d.mu.Unlock()
 
+	if len(escs) > 0 {
+		d.save()
+	}
 	for _, a := range sends {
 		d.sendAgent(ctx, a)
 	}

@@ -92,6 +92,9 @@ func (d *Daemon) where(p *model.Pane) timelog.Where {
 	w := timelog.Where{Pane: p.ID, Tab: p.WorkspaceID, Provider: string(p.Provider), Cwd: cmp.Or(d.turnCwd[p.ID], p.Cwd)}
 	if ws := d.workspace(p.WorkspaceID); ws != nil {
 		w.Project, w.Name, w.Branch = ws.ProjectID, ws.Name, ws.Branch
+		e := d.fleetTiming(*ws, time.Time{})
+		w.Repo, w.Preset, w.Task, w.Attempt = e.Repo, e.Preset, e.Task, e.Attempt
+		w.ModelName, w.Effort = cmp.Or(p.Model, e.ModelName), cmp.Or(p.Effort, e.Effort)
 	}
 	return w
 }
@@ -102,6 +105,9 @@ func (d *Daemon) where(p *model.Pane) timelog.Where {
 // Callers hold d.mu.
 func (d *Daemon) prMilestones(w model.Workspace, old model.PR, had bool, pr model.PR, now time.Time) {
 	same := had && old.Number == pr.Number
+	if d.fleetPRMilestones(w, old, same, pr, now) {
+		return
+	}
 	e := timelog.Event{T: now, Tab: w.ID, Project: w.ProjectID, Name: w.Name, Branch: w.Branch, PR: pr.Number}
 	add := func(kind string) {
 		e.Kind = kind
@@ -112,8 +118,11 @@ func (d *Daemon) prMilestones(w model.Workspace, old model.PR, had bool, pr mode
 	}
 	if ci := pr.CI(); same && ci != old.CI() && (ci == model.CheckPass || ci == model.CheckFail) {
 		e.CI = string(ci)
+		if ci == model.CheckFail {
+			e.Head = pr.Head
+		}
 		add(timelog.Checks)
-		e.CI = ""
+		e.CI, e.Head = "", ""
 	}
 	if same && old.State == model.PROpen && pr.State == model.PRMerged {
 		add(timelog.Merged)
@@ -122,6 +131,15 @@ func (d *Daemon) prMilestones(w model.Workspace, old model.PR, had bool, pr mode
 
 // tabClosed logs that tab w closed. Callers hold d.mu.
 func (d *Daemon) tabClosed(w model.Workspace) {
-	d.o.Timing.Add(timelog.Event{T: time.Now(), Kind: timelog.Closed, Tab: w.ID, Project: w.ProjectID, Name: w.Name, Branch: w.Branch})
+	e := d.fleetTiming(w, time.Now())
+	if e.Task != "" {
+		out := d.fleetOutcome(w)
+		if out.Result != model.PRMerged {
+			out.Result = model.PRClosed
+			d.storeFleetOutcome(d.workspace(w.ID), out)
+		}
+	}
+	e.Kind = timelog.Closed
+	d.o.Timing.Add(e)
 	d.turns.Forget(w.ID)
 }

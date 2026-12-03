@@ -18,22 +18,25 @@ import (
 )
 
 // Version is the schema version every line carries as "v".
-const Version = 2
+const Version = 3
 
 // MaxSize is the size at which the log moves to <name>.1.
 const MaxSize = 10 << 20
 
 // Kinds of line: a turn, and a tab's milestones.
 const (
-	Turn    = "turn"
-	Prompt  = "prompt" // the tab's first prompt the daemon saw
-	PR      = "pr"     // its pull request opened
-	Checks  = "ci"     // its checks finished, CI says pass or fail
-	Merged  = "merged"
-	Closed  = "closed" // the tab closed
-	maxSlow = 5        // commands a turn keeps
-	slowMin = 1000     // ms a command must run to be kept
-	cmdLen  = 200      // runes a kept command keeps
+	Turn     = "turn"
+	Prompt   = "prompt" // the tab's first prompt the daemon saw
+	PR       = "pr"     // its pull request opened
+	Checks   = "ci"     // its checks finished, CI says pass or fail
+	Merged   = "merged"
+	Closed   = "closed" // the tab closed
+	PRClosed = "pr_closed"
+	Spawn    = "spawn"
+	Respawn  = "respawn"
+	maxSlow  = 5    // commands a turn keeps
+	slowMin  = 1000 // ms a command must run to be kept
+	cmdLen   = 200  // runes a kept command keeps
 )
 
 // How a turn ended.
@@ -72,6 +75,16 @@ type Event struct {
 	// A milestone.
 	PR int    `json:"pr,omitempty"`
 	CI string `json:"ci,omitempty"` // pass or fail
+
+	Repo       string `json:"repo,omitempty"`
+	Preset     string `json:"preset,omitempty"`
+	ModelName  string `json:"model_name,omitempty"` // Model holds milliseconds
+	Effort     string `json:"effort,omitempty"`
+	Task       string `json:"task,omitempty"`
+	Attempt    int    `json:"attempt,omitempty"`
+	Head       string `json:"head,omitempty"` // failed CI head
+	PrevPreset string `json:"prev_preset,omitempty"`
+	FirstTry   bool   `json:"first_try,omitempty"`
 }
 
 // Cmd is one of a turn's slowest commands.
@@ -86,7 +99,10 @@ func (e Event) Agent() int64 { return e.Ms - e.Wait }
 
 // Log appends events to the file without blocking the caller. A nil Log
 // drops them.
-type Log struct{ w *logs.Writer }
+type Log struct {
+	w    *logs.Writer
+	path string
+}
 
 // Open opens path for appending, 0600 in a 0700 directory.
 func Open(path string) (*Log, error) {
@@ -94,7 +110,7 @@ func Open(path string) (*Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Log{w: logs.NewWriter("timelog ", r, r)}, nil
+	return &Log{w: logs.NewWriter("timelog ", r, r), path: path}, nil
 }
 
 // Add queues e with its commands redacted and cut to cmdLen runes.

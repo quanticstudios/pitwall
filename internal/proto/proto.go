@@ -303,7 +303,9 @@ const Version = 18
 // Level 116 added Prompt.From.
 //
 // Level 117 added daemon fleet routing.
-const Level = 117
+//
+// Level 118 added FleetOutcome to lanes and fleet tasks.
+const Level = 118
 
 const FleetRoutingLevel = 117
 

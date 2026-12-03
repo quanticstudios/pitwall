@@ -131,7 +131,6 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 	if host != "" && branch != "" {
 		return errors.New("--branch cannot be used with --host: the branch may differ on the two machines. Use --from <branch> for a new branch off it")
 	}
-	explicitGuard := guarded
 	var vars []string
 	if lane == "" {
 		s, _ := config.Load()
@@ -186,7 +185,8 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 			if preset, cmd, _, err = control.Lane(s, lane, preset, cmd); err != nil {
 				return err
 			}
-			if cmd, vars, err = launch(preset, guarded || control.WorkerGuard(s, envCaller(""), cmd, preset), cmd, host == ""); err != nil {
+			guarded = guarded || control.WorkerGuard(s, envCaller(""), cmd, preset)
+			if cmd, vars, err = launch(preset, guarded, cmd, host == ""); err != nil {
 				return err
 			}
 		} else if lane != "" {
@@ -197,7 +197,7 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		}
 		if host != "" {
 			m := proto.StateMsg{State: state, Level: level}
-			return newWorktreeOnHost(ctx, conn, out, errOut, m, root, host, repo, tabID, args[0], f, cmd, vars, lane, preset, laneBrief, explicitGuard)
+			return newWorktreeOnHost(ctx, conn, out, errOut, m, root, host, repo, tabID, args[0], f, cmd, vars, lane, preset, laneBrief, guarded)
 		}
 		if lane != "" && level < proto.LaneLevel {
 			return errors.New("the pitwall daemon running is older than this pitwall and would not keep the lane's timebox; it works once the daemon restarts")
@@ -206,7 +206,7 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		if lane != "" {
 			req.Driver = preset
 			if level >= proto.FleetRoutingLevel {
-				req.LaneBrief, req.Guard = laneBrief, explicitGuard
+				req.LaneBrief, req.Guard = laneBrief, guarded
 			}
 		}
 		return newWorktree(conn, out, state, level, root, req)

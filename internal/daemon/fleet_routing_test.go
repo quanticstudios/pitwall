@@ -164,3 +164,37 @@ func TestFleetRoutingDoesNotWaitForLimits(t *testing.T) {
 		t.Fatalf("launch during the limit read: %v, tab %+v", r, w)
 	}
 }
+
+func TestFleetRoutingScreenCooldownExpires(t *testing.T) {
+	s := fleetRoutingSettings(config.RoutingAuto)
+	s.Presets[0].Agent = "agy"
+	s.Presets[0].Args = []string{"--model", "gemini-4-neon"}
+	d, f := fleetDaemon(t, time.Now(), &s)
+	d.mu.Lock()
+	for i := range d.st.Panes {
+		if d.st.Panes[i].ID == "wa" {
+			d.st.Panes[i].Provider = model.ProviderAntigravity
+		}
+	}
+	if i := d.activityIndex("wa"); i >= 0 {
+		d.st.Activities[i].State = model.StateError
+	}
+	d.mu.Unlock()
+	f.paneNamed("wa").draw("API Error: Rate limit reached")
+	d.checkLimits()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	until := d.routing.cooldowns[model.ProviderAntigravity]
+	if until.IsZero() {
+		t.Fatal("rate-limit screen set no cooldown")
+	}
+	for _, tc := range []struct {
+		at   time.Time
+		want string
+	}{{until.Add(-time.Second), "Opus"}, {until, "Sol"}} {
+		m := proto.NewWorkspace{Lane: "small", LaneBrief: "fix CI"}
+		if _, _, err := d.routeWorkspace(s, &m, tc.at); err != nil || m.Driver != tc.want {
+			t.Fatalf("route at %v: got %q, %v, want %s", tc.at, m.Driver, err, tc.want)
+		}
+	}
+}

@@ -53,7 +53,8 @@ type FleetTask struct {
 	Onto     string      `json:",omitempty"` // the branch it starts from and diffs against
 	WaitsFor []FleetWait `json:",omitempty"`
 	// Workspace is the worker tab's id once launched, kept after it closes.
-	Workspace string `json:",omitempty"`
+	Workspace string        `json:",omitempty"`
+	Outcome   *FleetOutcome `json:",omitempty"`
 }
 
 // Queued reports whether t has no tab yet.

@@ -58,6 +58,11 @@ func (d *Daemon) clearFleetPlan(owner string) {
 	if _, ok := d.st.Fleet[owner]; !ok {
 		return
 	}
+	for _, t := range d.st.Fleet[owner].Tasks {
+		if w := d.workspace(t.Workspace); w != nil {
+			w.Lane.Outcome = t.Outcome
+		}
+	}
 	m := maps.Clone(d.st.Fleet) // replaced whole: snapshots share the old map
 	delete(m, owner)
 	d.st.Fleet = m
@@ -140,6 +145,24 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 			if _, ok := bound[t.Workspace]; ok && o != owner {
 				return fmt.Errorf("tab %s already runs fleet task %q of tab %s", t.Workspace, t.ID, o)
 			}
+		}
+	}
+	old := d.st.Fleet[owner]
+	for _, t := range old.Tasks {
+		if bound[t.Workspace] == "" {
+			if w := d.workspace(t.Workspace); w != nil && t.Outcome != nil {
+				w.Lane.Outcome = t.Outcome
+			}
+		}
+	}
+	for i := range p.Tasks {
+		t := &p.Tasks[i]
+		t.Outcome = nil
+		if previous := old.Task(t.ID); previous != nil {
+			t.Outcome = previous.Outcome
+		}
+		if w := d.workspace(t.Workspace); w != nil && t.Outcome == nil {
+			t.Outcome, w.Lane.Outcome = w.Lane.Outcome, nil
 		}
 	}
 	m := maps.Clone(d.st.Fleet)

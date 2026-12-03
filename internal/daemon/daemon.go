@@ -1920,6 +1920,9 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	if m.Task != "" {
 		err = errors.Join(err, d.linkFleetTask(m.ParentTab, m.Task, w.ID))
 	}
+	if len(m.Cmd) > 0 {
+		d.fleetAttempt(d.workspace(w.ID), nil, time.Now())
+	}
 	d.changed()
 	if err != nil {
 		return err

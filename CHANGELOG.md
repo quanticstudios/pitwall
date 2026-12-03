@@ -37,6 +37,7 @@ takes `--dry-run`.
 - Fleet auto routing reports when all blocking usage windows for a preset will have reset.
 - Fleet auto routing applies named usage limits only to the models they cover.
 - Fleet workers pick their preset at launch. Auto routing skips agents at their usage threshold, at their worker cap, or cooling down after a rate-limit error.
+- Fleet respawns use the lane's next preset before trying the big lane. Pitwall records first pull requests, distinct failing commits, driver changes, and merge or closure for each task.
 
 ## v0.3.26
 

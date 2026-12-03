@@ -132,8 +132,8 @@ func (d *Daemon) removeWorkspace(id string, gone ...model.Pane) []Pane {
 		log.Printf("tab %s: remove pasted images: %v", id, err)
 	}
 	if w := d.workspace(id); w != nil {
-		d.recordClosed(*w, gone)
 		d.tabClosed(*w)
+		d.recordClosed(*w, gone)
 		if w.Chat != "" {
 			d.dropChat(w.Chat)
 		}
