@@ -1043,6 +1043,8 @@ func (u *ui) layout(gtx gl.Context) {
 			}
 			return u.usage.of(&st, ws, invalidate)
 		}
+		u.sidebar.DriverLabel = chatin.DriverLabel
+		u.sidebar.CrewFeed = func(ws string) *flow.Feed { return u.panel.crewFeed(&st, ws) }
 		for _, ev := range drawSidebar(sgtx, &u.sidebar, u.th, &st, u.nav.session, u.nav.workspace) {
 			u.sidebarPointer(&st, ev)
 		}

@@ -79,6 +79,12 @@ type Sidebar struct {
 	// when unknown. ShowCost adds what the tokens cost.
 	Usage    func(workspace string) *flow.Usage
 	ShowCost bool
+	// CrewFeed is the transcript feed whose subagents an orchestrator's
+	// hover card lists beside its child tabs, nil when none is read.
+	// DriverLabel names a chat's model at its effort on the card, as
+	// chatin.DriverLabel does; nil shows the model id.
+	CrewFeed    func(workspace string) *flow.Feed
+	DriverLabel func(model, effort string) string
 	// Limits are the plan limits the footer's meter shows; nil hides it.
 	Limits []flow.Limit
 	// Answers shows Allow and Deny on a row whose permission prompt they

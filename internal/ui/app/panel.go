@@ -281,6 +281,25 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 	}
 }
 
+// crewFeed is the feed whose subagents tab id's hover card lists: its
+// chat's, as last read, or the transcript the panel follows when id is
+// the panel's tab. Nil for any other, so a hover opens no watcher.
+func (s *sidePanel) crewFeed(st *model.State, id string) *flow.Feed {
+	if w := findWorkspace(st, id); w != nil && w.Chat != "" {
+		if cs := s.chatSubs[w.Chat]; cs != nil {
+			f := cs.feed
+			return &f
+		}
+		return nil
+	}
+	if s.lastWS != id {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.feed
+}
+
 // syncChatFeed updates the cached flow.Feed for chatID only when snap changes.
 // newSubagent is true only when a visible Crew subagent appears after chatID's
 // initial snapshot was already known (so past subagents after a GUI restart do

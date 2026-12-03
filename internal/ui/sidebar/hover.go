@@ -19,6 +19,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/crew"
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
@@ -166,6 +168,10 @@ type card struct {
 	agents       []model.AgentPane // with two or more, each one
 	usage        string            // UsageText of the tab's agents
 	panes        int
+	driver       string      // its chat's model at its effort, "Opus medium"
+	crew         []crew.Item // an orchestrator's child tabs and subagents
+	now          time.Time   // the crew's axis ends here
+	agentOf      func(crew.Item) model.Provider
 }
 
 func (c card) lines() string {
@@ -217,6 +223,9 @@ func (c card) lines() string {
 	}
 	if c.panes > 1 {
 		out += "p"
+	}
+	if len(c.crew) > 0 {
+		out += "w"
 	}
 	return out
 }
@@ -533,6 +542,11 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 						return label(gtx, th, th.UIFont, th.Sp(theme.Small), muted, c.quiet)
 					}})
 				}
+				if c.driver != "" {
+					items = append(items, item{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
+						return label(gtx, th, th.UIFont, th.Sp(theme.Small), muted, "· "+c.driver)
+					}})
+				}
 				return hrowFit(gtx, gtx.Sp(th.Sp(theme.Body)*1.5), gtx.Dp(6), items...)
 			})
 		case 'd':
@@ -569,6 +583,21 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 					return label(gtx, th, th.UIFont, th.Sp(theme.Small), theme.Mix(bg, th.Fg, 0.8), c.usage)
 				}})
 			})
+		case 'w':
+			// The crew spans the card under a hairline, as in Crew.
+			y += gap / 2
+			paint.FillShape(gtx.Ops, th.Border, clip.Rect(image.Rect(padX, y, w-padX, y+max(1, gtx.Dp(1)))).Op())
+			y += gap + gtx.Dp(1)
+			g := gtx
+			g.Constraints = layout.Constraints{Max: image.Pt(w-2*padX, 1<<16)}
+			o := op.Offset(image.Pt(padX, y)).Push(gtx.Ops)
+			d := label(g, th, th.UIFont, th.Sp(theme.Caption), muted, crewTitle(c.crew))
+			o.Pop()
+			y += d.Size.Y + gap/2
+			o = op.Offset(image.Pt(padX, y)).Push(gtx.Ops)
+			d = drawMiniCrew(g, th, bg, c.crew, c.agentOf, c.now)
+			o.Pop()
+			y += d.Size.Y + gap
 		case 'p':
 			line(iconOf(projectIcon("layers"), muted), func(gtx layout.Context) layout.Dimensions {
 				return hrowFit(gtx, gtx.Sp(th.Sp(theme.Body)*1.5), 0, item{w: func(gtx layout.Context) layout.Dimensions {
@@ -637,6 +666,7 @@ func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 		}
 	}
 	c.fileBtn = s.fileButton
+	s.cardCrew(v, *ws, &c)
 	if failures, review := SendBlocked(v.st, *ws, s.GH); c.pr != nil {
 		if failures == "" {
 			c.sendFails = &s.cardFails
@@ -659,4 +689,32 @@ func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 	row := image.Rect(0, s.cardY, w, s.cardY+rowHeight(gtx, v.th))
 	defer op.Offset(kit.Place(row, size, s.bounds(), kit.Beside, gtx.Dp(6), gtx.Dp(8))).Push(gtx.Ops).Pop()
 	op.Defer(gtx.Ops, call)
+}
+
+// cardCrew fills an orchestrator's crew and its chat's model into c:
+// the tabs ws started, and the subagents of the feed CrewFeed gives. A
+// tab that started none gets neither.
+func (s *Sidebar) cardCrew(v *view, ws model.Workspace, c *card) {
+	var feed *flow.Feed
+	if s.CrewFeed != nil {
+		feed = s.CrewFeed(ws.ID)
+	}
+	if c.crew = crewOf(v.st, ws, feed, v.now); len(c.crew) == 0 {
+		return
+	}
+	c.now = v.now
+	c.agentOf = func(it crew.Item) model.Provider {
+		if it.Worker == nil {
+			return "" // a subagent: its state's dot
+		}
+		return v.agent[it.Worker.ID]
+	}
+	for _, ch := range v.st.Chats {
+		if ws.Chat != "" && ch.ID == ws.Chat && ch.Model != "" {
+			c.driver = ch.Model
+			if s.DriverLabel != nil {
+				c.driver = s.DriverLabel(ch.Model, ch.Effort)
+			}
+		}
+	}
 }

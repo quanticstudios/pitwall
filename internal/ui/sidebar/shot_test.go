@@ -20,7 +20,7 @@ import (
 
 // shot draws frames of draw at size dp, scale times, and writes the last
 // as name.png into $PITWALL_RENDER_DIR; it skips without it or a GPU.
-func shot(t *testing.T, name string, size image.Point, scale float32, frames int, now func(i int) time.Time, draw func(gtx layout.Context, r *input.Router)) {
+func shot(t *testing.T, name string, size image.Point, scale float32, frames int, now func(i int) time.Time, draw func(gtx layout.Context, r *input.Router, i int)) {
 	t.Helper()
 	dir := os.Getenv("PITWALL_RENDER_DIR")
 	if dir == "" {
@@ -39,7 +39,7 @@ func shot(t *testing.T, name string, size image.Point, scale float32, frames int
 		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale},
 			Constraints: layout.Exact(px), Now: now(i)}
 		paint.Fill(gtx.Ops, theme.Dark().Sidebar)
-		draw(gtx, &r)
+		draw(gtx, &r, i)
 		r.Frame(&ops)
 	}
 	if err := win.Frame(&ops); err != nil {
@@ -63,7 +63,7 @@ func shot(t *testing.T, name string, size image.Point, scale float32, frames int
 func TestScopeMenuShot(t *testing.T) {
 	h := newBoardHarness(3)
 	h.s.bd.open = true
-	shot(t, "board-scope-menu", image.Pt(800, 600), 1, 3, func(int) time.Time { return h.now.Add(time.Second) }, func(gtx layout.Context, _ *input.Router) {
+	shot(t, "board-scope-menu", image.Pt(800, 600), 1, 3, func(int) time.Time { return h.now.Add(time.Second) }, func(gtx layout.Context, _ *input.Router, _ int) {
 		h.s.Board(gtx, theme.Dark(), &h.st, BoardOptions{})
 	})
 }
