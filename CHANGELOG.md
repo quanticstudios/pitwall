@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - The fleet map accepts hover and clicks beyond a stacked pull request's ring only while its CI hatch is visible.
+- Settings, Fleet edits each lane as an ordered list of presets (add, move up or down, remove) and sets routing, the limit threshold and per-agent concurrency caps, with config errors shown under the setting they affect. A new Outcomes table shows, per preset, the current repository's first-try merges, CI bounces, respawns and median time to the first pull request over 30 days, and says when timing.jsonl no longer covers the whole window. Renaming or deleting a preset updates the lanes' fallback lists too.
 - Starting a fleet task reports an error when its bound tab is missing and has no recorded start.
 - Fleet stack pull requests use the plan's repository. Group polls share a deadline and retry Git lookups that fail.
 - Fleet history keeps messages sent at the same time in send order, including across pages and daemon restarts.
