@@ -120,6 +120,91 @@ func TestThreeDeepStack(t *testing.T) {
 	}
 }
 
+func TestLinkedWorktreesShareStack(t *testing.T) {
+	f := stack3()
+	for i := range f.st.Workspaces {
+		w := &f.st.Workspaces[i]
+		w.RepoCommonDir = "/r/.git"
+		if w.Parent != "" {
+			w.RepoRoot = "/worktrees/" + w.ID
+		}
+	}
+	f.st.Fleet["o"] = model.FleetPlan{Tasks: []model.FleetTask{{ID: "next", Onto: "eng-c"}}}
+	g := f.build()
+	d := Layout(g, Options{})
+	if len(d.Rails) != 1 || !slices.Equal(ids(g.Lanes()), []string{"a", "b", "c", "o/next"}) {
+		t.Fatalf("rails %+v, lanes %v", d.Rails, ids(g.Lanes()))
+	}
+	for i := 1; i < len(d.Lanes); i++ {
+		if d.Lanes[i].Lane.Ring.Under != d.Lanes[i-1].Lane.Ring {
+			t.Errorf("lane %s lost its base ring", d.Lanes[i].Lane.ID)
+		}
+	}
+}
+
+func TestFleetPlansFollowSession(t *testing.T) {
+	f := newFx()
+	f.tab("live", "", "/r", "main")
+	f.tab("other", "", "/r", "main")
+	f.st.Workspaces[1].SessionID = "other-session"
+	f.st.Closed = []model.ClosedTab{
+		{Tab: model.Workspace{ID: "closed", SessionID: "s", RepoRoot: "/r"}},
+		{Tab: model.Workspace{ID: "closed-other", SessionID: "other-session", RepoRoot: "/r"}},
+	}
+	for _, id := range []string{"live", "other", "closed", "closed-other"} {
+		f.st.Fleet[id] = model.FleetPlan{Tasks: []model.FleetTask{{ID: "next"}}}
+	}
+	g := Build(Input{State: f.st.View("s"), Now: t0})
+	if got := ids(g.Lanes()); !slices.Equal(got, []string{"live/next", "closed/next"}) {
+		t.Fatalf("session lanes %v", got)
+	}
+	if len(g.Repos) != 1 || g.Repos[0].Root != "/r" || len(f.st.Fleet) != 4 {
+		t.Fatalf("repos %+v, source plans %d", g.Repos, len(f.st.Fleet))
+	}
+}
+
+func TestGroupPRDeclarations(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		stack model.FleetStack
+	}{
+		{"branch", model.FleetStack{Name: "data", Branch: "fleet/data"}},
+		{"number", model.FleetStack{Name: "data", PR: 123}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFx()
+			f.tab("o", "", "/r", "main")
+			f.tab("w", "o", "/r", "worker")
+			f.st.Fleet["o"] = model.FleetPlan{
+				Stacks: []model.FleetStack{tc.stack},
+				Tasks:  []model.FleetTask{{ID: "task", Stack: "data", Workspace: "w"}},
+			}
+			if l := f.build().Lanes()[0]; l.Land != LandGroup || l.Ring == nil || l.Ring.PR != tc.stack.PR {
+				t.Errorf("declared ring %+v", l.Ring)
+			}
+			f.st.Fleet["o"].Stacks[0].Pull = &model.PR{Number: 123, Base: "trunk", State: model.PROpen, Checks: []model.Check{{State: model.CheckPass}}}
+			if l := f.build().Lanes()[0]; l.Land != LandGroup || l.Ring == nil || l.Ring.Planned() ||
+				l.Ring.PR != 123 || l.Ring.Base != "trunk" || l.Ring.State != model.PROpen || l.Ring.CI != model.CheckPass {
+				t.Errorf("polled ring %+v", l.Ring)
+			}
+		})
+	}
+}
+
+func TestExplicitAssignmentTakesPrecedence(t *testing.T) {
+	f := newFx()
+	f.tab("a", "", "/r", "main")
+	f.tab("b", "", "/r", "main")
+	f.tab("w", "a", "/r", "worker")
+	f.st.Fleet["b"] = model.FleetPlan{Tasks: []model.FleetTask{{ID: "task", Workspace: "w"}}}
+	if ls := f.build().Lanes(); len(ls) != 1 || ls[0].Owner != "b" || ls[0].Task != "task" {
+		t.Errorf("lanes %v, want one assigned to b", ids(ls))
+	}
+	if ls := Build(Input{State: f.st, Orchestrator: "a"}).Lanes(); len(ls) != 0 {
+		t.Errorf("A's lanes %v, want none", ids(ls))
+	}
+}
+
 func TestStandalonePRs(t *testing.T) {
 	f := newFx()
 	f.tab("o", "", "/r", "main")
@@ -154,7 +239,7 @@ func queuedFx() *fx {
 		Stacks: []model.FleetStack{{Name: "tables", Branch: "fleet/tables", PR: 652}},
 		Tasks: []model.FleetTask{
 			{ID: "t4", Ticket: "ENG-3530", Workspace: "w4"},
-			{ID: "q1", Ticket: "ENG-3538", Title: "Copy as CSV", Onto: "fleet/tables", WaitsFor: []model.FleetWait{{Task: "t4", Until: model.WaitPR}}},
+			{ID: "q1", Ticket: "ENG-3538", Title: "Copy as CSV", Stack: "tables", Onto: "fleet/tables", WaitsFor: []model.FleetWait{{Task: "t4", Until: model.WaitPR}}},
 			{ID: "q2", Ticket: "ENG-3539", Onto: "eng-3530", WaitsFor: []model.FleetWait{{Task: "t4"}}},
 			{ID: "q3", Ticket: "ENG-3540", Stack: "tables", WaitsFor: []model.FleetWait{{Task: "t4", Until: model.WaitCI}, {Task: "q1"}}},
 		},
@@ -208,6 +293,7 @@ func TestTwoReposAndUnknownBase(t *testing.T) {
 	f.tab("w1", "o", "/one", "x")
 	f.tab("w2", "o", "/two", "y")
 	f.st.Stats["w1"] = model.BranchStats{DefaultBranch: "trunk", Additions: 12, Deletions: 3}
+	f.st.Stats["o"] = model.BranchStats{DefaultBranch: "trunk"}
 	g := f.build()
 	if len(g.Repos) != 2 {
 		t.Fatalf("repos %+v", g.Repos)
@@ -217,6 +303,34 @@ func TestTwoReposAndUnknownBase(t *testing.T) {
 	}
 	if l := g.Repos[0].Groups[0].Lanes[0]; l.Additions != 12 || l.Deletions != 3 {
 		t.Errorf("diff %+v", l)
+	}
+	delete(f.st.Stats, "w1")
+	if repos := f.build().Repos; repos[0].Base != "trunk" || repos[1].Base != UnknownBase {
+		t.Errorf("owner fallback changed both rails: %+v", repos)
+	}
+}
+
+func TestRespawnKeepsLaneOrder(t *testing.T) {
+	f := newFx()
+	f.tab("o", "", "/r", "main")
+	f.tab("newer", "o", "/r", "newer")
+	f.tab("older", "o", "/r", "older")
+	f.st.Workspaces[1].Lane.Start = t0.Add(-30 * time.Minute)
+	older := &f.st.Workspaces[2].Lane
+	older.Start = t0.Add(-50 * time.Minute)
+	want := []string{"older", "newer"}
+	if got := ids(f.build().Lanes()); !slices.Equal(got, want) {
+		t.Fatalf("original order %v", got)
+	}
+	older.OrigStart = older.Start
+	older.Start = t0.Add(-10 * time.Minute)
+	older.AttemptStart = older.Start
+	ls := f.build().Lanes()
+	if got := ids(ls); !slices.Equal(got, want) {
+		t.Fatalf("order after respawn %v", got)
+	}
+	if ls[0].Elapsed != 10*time.Minute {
+		t.Errorf("elapsed after respawn %v", ls[0].Elapsed)
 	}
 }
 

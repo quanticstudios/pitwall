@@ -172,9 +172,18 @@ func Build(in Input) Graph {
 	st := in.State
 	byID := map[string]model.Workspace{}
 	order := map[string]int{}
+	for _, c := range st.Closed {
+		byID[c.Tab.ID] = c.Tab
+	}
 	for i, w := range st.Workspaces {
 		byID[w.ID] = w
 		order[w.ID] = i
+	}
+	assigned := map[string]bool{}
+	for _, plan := range st.Fleet {
+		for _, t := range plan.Tasks {
+			assigned[t.Workspace] = true
+		}
 	}
 	var g Graph
 	var lanes []*Lane
@@ -182,15 +191,12 @@ func Build(in Input) Graph {
 		ow := byID[o]
 		plan := st.Fleet[o]
 		orch := Orchestrator{ID: o, Name: name(ow), Provider: provider(st, o)}
-		taken := map[string]bool{}
 		for _, t := range plan.Tasks {
 			if !t.Queued() {
-				w, ok := byID[t.Workspace]
-				if !ok {
+				if _, live := order[t.Workspace]; !live {
 					continue // closed
 				}
-				taken[w.ID] = true
-				lanes = append(lanes, worker(in, w, o, &t))
+				lanes = append(lanes, worker(in, byID[t.Workspace], o, &t))
 				orch.Workers++
 				continue
 			}
@@ -198,7 +204,7 @@ func Build(in Input) Graph {
 			orch.Queued++
 		}
 		for _, w := range st.Workspaces {
-			if w.Parent == o && !w.Detached && !taken[w.ID] {
+			if w.Parent == o && !w.Detached && !assigned[w.ID] {
 				lanes = append(lanes, worker(in, w, o, nil))
 				orch.Workers++
 			}
@@ -350,11 +356,24 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 // lanes' own pull requests. A queued lane, or one with Onto, gets a planned
 // ring until its pull request opens.
 func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order map[string]int) []Repo {
-	repoOf := func(l *Lane) string {
-		if w, ok := byID[l.Workspace]; ok {
-			return w.RepoRoot
+	checkoutOf := func(l *Lane) model.Workspace {
+		if !l.Queued {
+			return byID[l.Workspace]
 		}
-		return byID[l.Owner].RepoRoot
+		return byID[l.Owner]
+	}
+	commonDirs := map[string]string{}
+	for _, w := range st.Workspaces {
+		if w.RepoCommonDir != "" {
+			commonDirs[w.RepoRoot] = w.RepoCommonDir
+		}
+	}
+	repoID := func(w model.Workspace) string {
+		root := cmp.Or(w.WorktreeRoot, w.RepoRoot)
+		return cmp.Or(w.RepoCommonDir, commonDirs[w.RepoRoot], commonDirs[root], root)
+	}
+	repoOf := func(l *Lane) string {
+		return repoID(checkoutOf(l))
 	}
 	stackOf := map[*Lane]model.FleetStack{}
 	taskOrder := map[*Lane]int{}
@@ -374,7 +393,13 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 
 	// Rings by head branch, per repo.
 	rings := map[string]map[string]*Ring{}
+	type repoRing struct {
+		repo string
+		ring *Ring
+	}
+	var allRings []repoRing
 	register := func(repo string, r *Ring) {
+		allRings = append(allRings, repoRing{repo, r})
 		if rings[repo] == nil {
 			rings[repo] = map[string]*Ring{}
 		}
@@ -382,20 +407,21 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 			rings[repo][r.Branch] = r
 		}
 	}
-	type stackKey struct{ owner, name string }
+	type stackKey struct{ repo, owner, name string }
 	groupRing := map[stackKey]*Ring{}
 	for _, l := range lanes {
 		s, ok := stackOf[l]
-		k := stackKey{l.Owner, s.Name}
-		if !ok || s.Branch == "" || groupRing[k] != nil {
+		k := stackKey{repoOf(l), l.Owner, s.Name}
+		if !ok || s.Branch == "" && s.PR == 0 && s.Pull == nil || groupRing[k] != nil {
 			continue
 		}
 		r := &Ring{Branch: s.Branch, Base: s.Base, PR: s.PR, Group: true}
 		if s.Pull != nil {
+			r.PR = cmp.Or(s.Pull.Number, r.PR)
 			r.State, r.CI, r.Base = s.Pull.State, s.Pull.CI(), cmp.Or(s.Pull.Base, r.Base)
 		}
 		groupRing[k] = r
-		register(repoOf(l), r)
+		register(k.repo, r)
 	}
 	// A lane another stacks onto needs a ring for it to sit under.
 	onto := map[string]bool{}
@@ -404,12 +430,13 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 	}
 	for _, l := range lanes {
 		s, inStack := stackOf[l]
+		g := groupRing[stackKey{repoOf(l), l.Owner, s.Name}]
 		pr, hasPR := st.PRs[l.Workspace]
 		switch {
 		case hasPR:
 			l.Ring = &Ring{Branch: l.Branch, Base: cmp.Or(pr.Base, l.Onto), PR: pr.Number, State: pr.State, CI: pr.CI()}
-		case inStack && s.Branch != "":
-			l.Ring, l.Land = groupRing[stackKey{l.Owner, s.Name}], LandGroup
+		case g != nil && !(l.Queued && l.Onto != ""):
+			l.Ring, l.Land = g, LandGroup
 			continue
 		case inStack || l.Queued || l.Onto != "" || l.Branch != "" && onto[l.Branch]:
 			l.Ring = &Ring{Branch: l.Branch, Base: l.Onto}
@@ -419,17 +446,9 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 		l.Land = LandOwn
 		register(repoOf(l), l.Ring)
 	}
-	for repo, rs := range rings {
-		for _, r := range rs {
-			if u := rs[r.Base]; u != r {
-				r.Under = u
-			}
-		}
-		// Queued lanes have no branch, so they are not in rs.
-		for _, l := range lanes {
-			if l.Land == LandOwn && l.Ring.Branch == "" && repoOf(l) == repo {
-				l.Ring.Under = rs[l.Ring.Base]
-			}
+	for _, rr := range allRings {
+		if u := rings[rr.repo][rr.ring.Base]; u != rr.ring {
+			rr.ring.Under = u
 		}
 	}
 
@@ -443,19 +462,19 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 	}
 	var repos []Repo
 	repoIdx := map[string]int{}
-	type key struct {
-		repo string
-		ring *Ring
-	}
-	groups := map[key]*Group{}
-	var keys []key
+	groups := map[repoRing]*Group{}
+	var keys []repoRing
 	for _, l := range lanes {
 		root := repoOf(l)
 		if _, ok := repoIdx[root]; !ok {
 			repoIdx[root] = len(repos)
-			repos = append(repos, Repo{Root: root, Base: UnknownBase})
+			w := checkoutOf(l)
+			if owner := byID[l.Owner]; repoID(owner) == root {
+				w = owner
+			}
+			repos = append(repos, Repo{Root: cmp.Or(w.WorktreeRoot, w.RepoRoot), Base: UnknownBase})
 		}
-		k := key{repo: root}
+		k := repoRing{repo: root}
 		if b := bottom(l.Ring); b != nil && (b.Group || held[b] > 1) {
 			k.ring = b
 		}
@@ -484,9 +503,13 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 			}
 			return 1 + depth(l.Ring)
 		}
+		start := func(l *Lane) time.Time {
+			lane := byID[l.Workspace].Lane
+			return cmp.Or(lane.OrigStart, lane.Start)
+		}
 		slices.SortStableFunc(gr.Lanes, func(a, b *Lane) int {
 			return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(taskOrder[a], taskOrder[b]),
-				a.Start.Compare(b.Start), cmp.Compare(order[a.Workspace], order[b.Workspace]))
+				start(a).Compare(start(b)), cmp.Compare(order[a.Workspace], order[b.Workspace]))
 		})
 	}
 	// Stacks in the order their first lane came, OwnGroup last.
@@ -501,7 +524,7 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 	for i := range repos {
 		for _, o := range repos[i].Groups {
 			for _, l := range o.Lanes {
-				if b := st.Stats[l.Owner].DefaultBranch; b != "" && repos[i].Base == UnknownBase {
+				if b := st.Stats[l.Owner].DefaultBranch; b != "" && repos[i].Base == UnknownBase && repoOf(l) == repoID(byID[l.Owner]) {
 					repos[i].Base = b
 				}
 			}

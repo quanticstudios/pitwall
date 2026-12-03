@@ -29,6 +29,7 @@ takes `--dry-run`.
 - Fleet history keeps messages sent at the same time in send order, including across pages and daemon restarts.
 - Pitwall keeps a local history of redacted fleet messages, including queued sends, answers, and CI notices. Fleet history pages from oldest to newest. Automatic review and pull request notices show Pitwall as the sender.
 - The fleet map layout groups worker lanes by repository and pull request stack. It includes queued dependencies and message counts for the desktop and phone.
+- Fleet keeps linked worktrees on one rail, retains pull request connections, and shows queued tasks from the current session.
 - Fleet workers keep their original task start and freeze each attempt's timebox. When a new agent takes over after repeated CI failures, pitwall keeps the previous preset and model.
 - Worktree lanes started through the control API record the preset that started the worker.
 - Settings preserves the model and effort when saving agent presets that use `.exe` commands.

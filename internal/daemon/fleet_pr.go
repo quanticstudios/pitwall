@@ -143,15 +143,17 @@ type commonDirSeen struct {
 	retry time.Time
 }
 
-// learnCommonDirs resolves uncached repository roots outside d.mu.
-// An empty result delays the next lookup.
+// learnCommonDirs resolves uncached repository identities outside d.mu and
+// publishes them on tabs. An empty result delays the next lookup.
 func (d *Daemon) learnCommonDirs(ctx context.Context, now time.Time) {
 	if d.o.CommonDir == nil {
 		return
 	}
 	d.mu.Lock()
 	var roots []string
-	if len(d.st.Fleet) > 0 {
+	if len(d.st.Fleet) > 0 || slices.ContainsFunc(d.st.Workspaces, func(w model.Workspace) bool {
+		return w.Parent != "" && !w.Detached
+	}) {
 		for _, w := range d.st.Workspaces {
 			root := planRepo(w)
 			seen := d.prs.common[root]
@@ -161,9 +163,6 @@ func (d *Daemon) learnCommonDirs(ctx context.Context, now time.Time) {
 		}
 	}
 	d.mu.Unlock()
-	if len(roots) == 0 {
-		return
-	}
 	found := map[string]commonDirSeen{}
 	for _, r := range roots {
 		if ctx.Err() != nil {
@@ -181,6 +180,17 @@ func (d *Daemon) learnCommonDirs(ctx context.Context, now time.Time) {
 		d.prs.common = map[string]commonDirSeen{}
 	}
 	maps.Copy(d.prs.common, found)
+	changed := false
+	for i := range d.st.Workspaces {
+		w := &d.st.Workspaces[i]
+		if seen, ok := d.prs.common[planRepo(*w)]; ok && w.RepoCommonDir != seen.dir {
+			w.RepoCommonDir = seen.dir
+			changed = true
+		}
+	}
+	if changed {
+		d.changed()
+	}
 	d.mu.Unlock()
 }
 

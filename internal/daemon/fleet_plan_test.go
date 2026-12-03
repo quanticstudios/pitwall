@@ -168,15 +168,21 @@ func TestPollGroupPRs(t *testing.T) {
 		// The orchestrator's shell may cd elsewhere: gh still runs in /r.
 		{ID: "orch", SessionID: "s", Branch: "main", Path: "/r/sub", RepoRoot: "/r"},
 		// Linked worktrees of /r, toplevels of their own.
-		{ID: "w", SessionID: "s", Branch: "fleet/ui", Path: "/wt/ui", RepoRoot: "/wt/ui"},
+		{ID: "w", SessionID: "s", Parent: "orch", Branch: "fleet/ui", Path: "/wt/ui", RepoRoot: "/wt/ui"},
 		{ID: "x", SessionID: "s", Branch: "fleet/data", Path: "/wt/data", RepoRoot: "/wt/data"},
+	}
+	t0 := time.Now()
+	d.pollGroupPRs(t.Context(), t0)
+	for _, w := range snapshot(d).Workspaces {
+		if w.RepoCommonDir != "/r/.git" {
+			t.Errorf("%s common directory without a plan: %q", w.ID, w.RepoCommonDir)
+		}
 	}
 	must(t, d.setFleetPlan("orch", model.FleetPlan{Stacks: []model.FleetStack{
 		{Name: "data", Branch: "fleet/data", PR: 652},
 		{Name: "ui", Branch: "fleet/ui"},
 		{Name: "later", Branch: "fleet/later"},
 	}}))
-	t0 := time.Now()
 	d.pollPRs(t.Context(), t0)
 	d.pollGroupPRs(t.Context(), t0)
 	if want := []string{"/r 652", "/r fleet/later"}; !slices.Equal(sorted(calls), want) {
