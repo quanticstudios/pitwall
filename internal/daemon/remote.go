@@ -190,6 +190,11 @@ func (d *Daemon) remoteServer() *remote.Server {
 		AnswerInput: d.remoteInput,
 		Tabs:        d.phoneTabs,
 		Changed:     d.phoneChanged,
+		Fleet: &remote.FleetSource{
+			State:    ctlHub{d}.FleetState,
+			Messages: d.phoneFleetMessages,
+			Watch:    d.watchFleetMessages,
+		},
 		ChatEntries: d.phoneChatEntries,
 		ChatFeed:    d.phoneChatFeed,
 		ChatMenu:    d.phoneChatMenu,

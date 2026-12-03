@@ -54,11 +54,32 @@ func (h ctlHub) State() model.State {
 func (h ctlHub) FleetState() model.State {
 	h.d.mu.Lock()
 	defer h.d.mu.Unlock()
+	panes := slices.Clone(h.d.st.Panes)
+	for i := range panes {
+		p := &panes[i]
+		set := h.d.settingsOf(p.ID)
+		if set.model != "" {
+			p.Model = set.model
+		}
+		if set.effort != "" {
+			p.Effort = set.effort
+		}
+	}
+	activities := h.d.attended()
+	for i, a := range activities {
+		activities[i] = h.d.st.AwaitPR(a)
+	}
 	return model.State{
-		Sessions:   slices.Clone(h.d.st.Sessions),
-		Workspaces: slices.Clone(h.d.st.Workspaces),
-		Closed:     slices.Clone(h.d.st.Closed),
-		Fleet:      maps.Clone(h.d.st.Fleet),
+		Sessions:      slices.Clone(h.d.st.Sessions),
+		Workspaces:    slices.Clone(h.d.st.Workspaces),
+		Panes:         panes,
+		Activities:    activities,
+		Forms:         slices.Clone(h.d.st.Forms),
+		Stats:         maps.Clone(h.d.st.Stats),
+		PRs:           maps.Clone(h.d.st.PRs),
+		WorkerHistory: maps.Clone(h.d.st.WorkerHistory),
+		Closed:        slices.Clone(h.d.st.Closed),
+		Fleet:         maps.Clone(h.d.st.Fleet),
 	}
 }
 

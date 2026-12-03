@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/logs"
@@ -296,21 +297,31 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	send := func(event string, v any) bool {
-		b, _ := json.Marshal(v)
+		b, err := json.Marshal(v)
+		if err != nil {
+			return false
+		}
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b); err != nil {
 			return false
 		}
 		fl.Flush()
 		return true
 	}
+	var fleetWake <-chan model.FleetMessage
+	if s.Fleet != nil && r.URL.Query().Get("fleet") == "1" {
+		var stop func()
+		fleetWake, stop = s.Fleet.Watch()
+		defer stop()
+	}
 	if !send("hello", map[string]any{"device": d.Name, "version": s.Version, "web": s.Web != nil, "models": Models, "efforts": Efforts, "upload": s.Upload != nil, "files": s.Folder != nil,
 		"start": s.Start != nil, "close": s.CloseTab != nil, "restart": s.Restart != nil,
 		"screen": s.Screen != nil, "key": s.Key != nil, "stop": s.Stop != nil,
-		"press": s.Press != nil, "form": s.FormAnswer != nil, "peek": s.Peek != nil}) {
+		"press": s.Press != nil, "form": s.FormAnswer != nil, "peek": s.Peek != nil, "fleet": s.Fleet != nil}) {
 		return
 	}
 	log.Printf("remote: %q opened the stream", d.Name)
 	var lastTabs []byte
+	var lastFleet []fleet.Snapshot
 	view := chatView{}
 	poll := time.NewTicker(pollEvery)
 	defer poll.Stop()
@@ -330,7 +341,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 	}()
 	watch()
 	var tabs []Tab
-	fresh, chat := true, true
+	fresh, chat, fleetChanged := true, true, true
 	for {
 		// why: revoking a device or removing a Tailscale allow rule stops its stream at once.
 		if !s.deviceLive(d) {
@@ -351,15 +362,22 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 		if pane != "" && chat && !s.chatEvents(&view, tabs, pane, send) {
 			return
 		}
-		fresh, chat = false, false
+		if fleetWake != nil && fleetChanged && !s.Fleet.fleetEvent(&lastFleet, send) {
+			return
+		}
+		fresh, chat, fleetChanged = false, false, false
 		select {
 		case <-r.Context().Done():
 			return
 		case <-changed:
 			// why: a turn changes the state in bursts; one list for each burst.
 			time.Sleep(tabsSettle)
-			fresh = true
+			fresh, fleetChanged = true, true
 			watch() // a pane whose agent named its transcript since
+		case m, ok := <-fleetWake:
+			if !ok || !s.deviceLive(d) || !send("fleet-message", m) {
+				return
+			}
 		case <-wake:
 			chat = true
 		case <-poll.C:

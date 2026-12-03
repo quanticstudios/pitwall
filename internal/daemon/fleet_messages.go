@@ -22,12 +22,13 @@ const fleetRecentLimit = 256
 // fleetJournal holds the newest messages for each orchestrator under d.mu.
 // Disk reads and rotation share a lock that the send path never takes.
 type fleetJournal struct {
-	path   string
-	recent map[string][]model.FleetMessage
-	now    func() time.Time
-	seq    uint64
-	disk   sync.Mutex
-	writer *logs.Writer
+	path     string
+	recent   map[string][]model.FleetMessage
+	now      func() time.Time
+	seq      uint64
+	disk     sync.Mutex
+	writer   *logs.Writer
+	watchers map[chan model.FleetMessage]struct{}
 }
 
 type fleetLogFile struct {
@@ -137,7 +138,11 @@ func (j *fleetJournal) add(m model.FleetMessage, state model.FleetMessageState) 
 		return
 	}
 	m.State = state
-	if j.keep(m) && j.writer != nil {
+	if !j.keep(m) {
+		return
+	}
+	j.publish(m)
+	if j.writer != nil {
 		if b, err := json.Marshal(m); err == nil {
 			j.writer.Write(b)
 		}

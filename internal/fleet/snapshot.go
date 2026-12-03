@@ -1,0 +1,91 @@
+package fleet
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"path/filepath"
+	"slices"
+
+	"github.com/quanticstudios/pitwall/internal/model"
+)
+
+// SessionRef identifies the session a fleet snapshot belongs to.
+type SessionRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Snapshot is the read-only fleet data shared by the network transports.
+type Snapshot struct {
+	Session *SessionRef                `json:"session"`
+	Owner   string                     `json:"owner"`
+	Plans   map[string]model.FleetPlan `json:"plans"`
+	Graph   Graph                      `json:"graph"`
+}
+
+// SnapshotOf projects the plans and lane facts for a session. Clients use
+// the start time to advance elapsed time for a running lane.
+func SnapshotOf(st model.State, session string) Snapshot {
+	out := Snapshot{Plans: make(map[string]model.FleetPlan)}
+	s := st.Session(session)
+	if s == nil {
+		return out
+	}
+	out.Session = &SessionRef{ID: s.ID, Name: s.Name}
+	view := st.View(session)
+	view.Closed = slices.DeleteFunc(slices.Clone(view.Closed), func(c model.ClosedTab) bool {
+		return c.Tab.SessionID != session || c.Tab.Monitor
+	})
+	add := func(w model.Workspace) {
+		if p, ok := st.Fleet[w.ID]; ok && !w.Monitor {
+			out.Plans[w.ID] = p
+		}
+	}
+	for _, w := range view.Workspaces {
+		add(w)
+	}
+	for _, c := range view.Closed {
+		add(c.Tab)
+	}
+	if view.Workspace(s.FleetOwner) != nil {
+		out.Owner = s.FleetOwner
+	}
+	view.Fleet = out.Plans
+	out.Graph = Build(Input{State: view})
+	for owner, plan := range out.Plans {
+		plan.Stacks = slices.Clone(plan.Stacks)
+		for i := range plan.Stacks {
+			plan.Stacks[i].Pull = nil // the graph carries observed checks and PR state
+		}
+		out.Plans[owner] = plan
+	}
+	// The phone's tab list exposes repo names, so keep the absolute paths off the wire.
+	rings := make(map[*Ring]bool)
+	for i := range out.Graph.Repos {
+		r := &out.Graph.Repos[i]
+		if r.Root != "" {
+			sum := sha256.Sum256([]byte(r.Root))
+			r.Root = fmt.Sprintf("%x/%s", sum[:8], filepath.Base(r.Root))
+		}
+		for _, g := range r.Groups {
+			cutRingCycle(g.Ring, rings)
+			for _, l := range g.Lanes {
+				cutRingCycle(l.Ring, rings)
+			}
+		}
+	}
+	return out
+}
+
+// Forge bases can form a cycle. JSON needs a finite chain.
+func cutRingCycle(r *Ring, seen map[*Ring]bool) {
+	if r == nil || seen[r] {
+		return
+	}
+	seen[r] = false
+	if done, found := seen[r.Under]; found && !done {
+		r.Under = nil
+	}
+	cutRingCycle(r.Under, seen)
+	seen[r] = true
+}

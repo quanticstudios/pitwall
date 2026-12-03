@@ -818,7 +818,7 @@ of `capabilities`.
 
 ## Fleet
 
-`readFleet` reads one pitwall session's fleet plans. Pass `session` as an
+`readFleet` reads one pitwall session's fleet plans and graph. Pass `session` as an
 ID, name or unique name prefix. The default is the most recently used
 session. With no open session, the default read returns a null session
 and an empty plan map.
@@ -834,6 +834,11 @@ and an empty plan map.
 `plans` maps orchestrator tab IDs to their plans, including retained plans
 for closed tabs of the session. `owner` is the selected orchestrator tab ID.
 An empty `owner` shows all orchestrators. A task with no `Workspace` is queued.
+
+`graph` has `Orchestrators` and `Repos`. Repositories contain stack groups and
+lanes. Lanes carry their stage, attention, driver, crew and pull request
+stack. A repository's `Root` is an opaque ID followed by its display name.
+Clients can derive a running lane's elapsed time from its `Start`.
 
 `subscribeFleet` acknowledges the request, then sends a `fleet` snapshot
 for that session. It sends a replacement when the data changes.
