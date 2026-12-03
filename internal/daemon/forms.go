@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -78,13 +79,43 @@ func (d *Daemon) answerForm(m proto.FormAnswer) error {
 	if i < 0 {
 		return fmt.Errorf("no form %s is open", m.ID)
 	}
+	f := d.st.Forms[i]
 	d.st.Forms = slices.Delete(d.st.Forms, i, i+1)
 	if c := d.formOwner[m.ID]; c != nil {
 		c.queue(m)
+		if f.Waits && !m.Closed && d.fleetJournal.path != "" {
+			if text := formAnswerExcerpt(f.Spec, m); text != "" {
+				fm := d.newFleetMessage(model.FleetActor{Kind: model.FleetYou}, f.PaneID, model.FleetForm, text)
+				d.fleetJournal.add(fm, model.FleetDelivered)
+			}
+		}
 	}
 	delete(d.formOwner, m.ID)
 	d.changed()
 	return nil
+}
+
+// Form inputs have no secret marker, so retain only the declared button.
+func formAnswerExcerpt(spec string, m proto.FormAnswer) string {
+	if m.Cancel {
+		return "Cancel"
+	}
+	var selected struct {
+		Button string `json:"button"`
+	}
+	if json.Unmarshal([]byte(m.Answers), &selected) != nil {
+		return ""
+	}
+	f, err := form.Parse([]byte(spec))
+	if err != nil {
+		return ""
+	}
+	for _, b := range f.Buttons() {
+		if b.ID == selected.Button {
+			return b.Text
+		}
+	}
+	return ""
 }
 
 // dropForms ends the forms client c opened, as it disconnects.

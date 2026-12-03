@@ -39,6 +39,7 @@ func TestAutoSendFailures(t *testing.T) {
 	oldSettle := sendSettle.set(10 * time.Millisecond)
 	t.Cleanup(func() { sendSettle.set(oldSettle) })
 	d, f := autoSendDaemon(t)
+	enableFleetHistory(t, d)
 	failing := []model.Check{{Name: "test", State: model.CheckFail}}
 	answer := model.PR{Number: 7, State: model.PROpen, Checks: failing, Head: "h1"}
 	on, local, fetches := false, "h1", 0
@@ -76,6 +77,11 @@ func TestAutoSendFailures(t *testing.T) {
 		t.Fatalf("typed %q, want %q", got, want)
 	}
 	poll(1) // that head went
+	waitUntil(t, "first CI message journaled", func() bool {
+		history := d.RecentFleetMessages("w")
+		return len(history) == 1 && history[0].State == model.FleetDelivered
+	})
+	expectFleetMessage(t, d.RecentFleetMessages("w")[0], model.FleetCI, model.FleetDelivered, model.FleetPitwall, "a")
 	waitUntil(t, "first failure Enter", func() bool { return strings.HasSuffix(f.pane(0).got(), "\r") })
 	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"ok"}`)
 	n := len(f.pane(0).got())

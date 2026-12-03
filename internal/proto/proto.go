@@ -299,7 +299,9 @@ const Version = 18
 // and effort, and worker attempt and driver fields.
 //
 // Level 115 added State.Fleet and NewWorkspace.Task.
-const Level = 115
+//
+// Level 116 added Prompt.From.
+const Level = 116
 
 // FleetPlanLevel is the level that added State.Fleet and NewWorkspace.Task.
 const FleetPlanLevel = 115
@@ -1394,6 +1396,7 @@ type Press struct {
 type Prompt struct {
 	Pane string
 	Text string
+	From string // sending pane, or "" when unknown
 }
 
 // Read asks for the full last message of the latest turn Pane's agent

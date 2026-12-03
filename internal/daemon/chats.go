@@ -1976,6 +1976,7 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 	if err := c.deliver(func() error { return c.drv.Approve(ctx, id, dec) }); err != nil {
 		return err
 	}
+	d.fleetAnswer(c.id, m.Decision, nil)
 	// Implement: the plan is approved, so the chat leaves plan mode. The
 	// answer stands either way.
 	if plan && dec.Allow && c.snap.PermissionMode == "plan" {
@@ -1995,8 +1996,10 @@ func (d *Daemon) chatAnswer(ctx context.Context, c *chat, m proto.ChatAnswer) er
 	if err != nil {
 		return err
 	}
+	i := slices.Index(ids, id)
+	text := fleetQuestionText(c.snap.PendingUserInputs[i].Questions, m.Answers)
 	c.reduce(session.Event{Type: session.EventInputResolved, RequestID: id})
-	return c.deliver(func() error { return c.drv.Answer(ctx, id, m.Answers) })
+	return d.fleetAnswer(c.id, text, c.deliver(func() error { return c.drv.Answer(ctx, id, m.Answers) }))
 }
 
 // pendingID is want when it is pending, or the only pending id for "".

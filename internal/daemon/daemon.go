@@ -134,6 +134,8 @@ type Options struct {
 	Errors *errlog.Log
 	// Timing is timing.jsonl; nil logs nothing.
 	Timing *timelog.Log
+	// FleetMessages gives the journal path. An empty path disables the journal.
+	FleetMessages string
 	// Remote reads [remote]; nil never serves the phone page. RemoteDir
 	// holds its pairings, devices and certificate.
 	Remote    func() config.RemoteSettings
@@ -293,6 +295,8 @@ type Daemon struct {
 
 	pathPopups map[string]time.Time // file viewer pane: when it opened; guarded by mu
 
+	fleetJournal fleetJournal
+
 	mu          sync.Mutex
 	st          model.State
 	panes       map[string]Pane
@@ -432,6 +436,7 @@ func Defaults() Options {
 		loadSample = ls.sample
 	}
 	return Options{
+		FleetMessages: filepath.Join(filepath.Dir(path), "fleet-messages.jsonl"),
 		KeepAwake: func() (bool, time.Duration) {
 			s := awake()
 			return s.KeepAwake, s.KeepAwakeGrace
@@ -556,6 +561,7 @@ func NewWith(o Options) (*Daemon, error) {
 	st.Activities = nil
 	st.PRs = map[string]model.PR{}
 	d := fromState(o, st)
+	d.fleetJournal.open(o.FleetMessages)
 	d.loadHistory()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	for i := range d.st.Workspaces {
@@ -773,6 +779,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 }
 
 func (d *Daemon) shutdown() {
+	defer d.closeFleetJournal()
 	if d.devProxyStop != nil {
 		d.devProxyStop()
 	}

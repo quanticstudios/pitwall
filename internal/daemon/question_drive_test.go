@@ -687,6 +687,7 @@ func TestPhoneQuestionNavAndAgy(t *testing.T) {
 // verifying live snapshot sync at every step.
 func TestPaneAnswerClaudeLiveSteps(t *testing.T) {
 	d, f, _ := remoteDaemon(t)
+	enableFleetHistory(t, d)
 	d.mu.Lock()
 	d.st.Panes[0].Provider = model.ProviderClaude
 	d.st.Activities = []model.Activity{{PaneID: "a", Provider: model.ProviderClaude, State: model.StateAwaitingInput, UpdatedAt: time.Now()}}
@@ -751,6 +752,17 @@ func TestPaneAnswerClaudeLiveSteps(t *testing.T) {
 	}
 	if tui.page != -1 || !reflect.DeepEqual(tui.ans, []string{"Blue", "Cheese, Onion", "Medium"}) {
 		t.Fatalf("final claude: page %d ans %q", tui.page, tui.ans)
+	}
+	got := d.RecentFleetMessages("w")
+	want := []string{"Blue", "Cheese\nOnion", "Medium", "Submit"}
+	if len(got) != len(want) {
+		t.Fatalf("desktop answer history = %+v", got)
+	}
+	for i, m := range got {
+		expectFleetMessage(t, m, model.FleetAnswer, model.FleetDelivered, model.FleetYou, "a")
+		if m.Excerpt != want[i] {
+			t.Fatalf("desktop answer %d = %q, want %q", i, m.Excerpt, want[i])
+		}
 	}
 	_ = context.Background
 }

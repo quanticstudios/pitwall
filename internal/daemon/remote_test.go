@@ -235,6 +235,7 @@ func TestRemoteReply(t *testing.T) {
 // the prompt whose UpdatedAt it names, and only while the screen shows it.
 func TestGUIAnswer(t *testing.T) {
 	d, f, _ := remoteDaemon(t)
+	enableFleetHistory(t, d)
 	at := func(pane string) int64 {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -259,6 +260,12 @@ func TestGUIAnswer(t *testing.T) {
 	if got := gotAfter(t, f.pane(1), 0, 1); got != "\x1b" {
 		t.Fatalf("deny sent %q", got)
 	}
+	got := d.RecentFleetMessages("w")
+	if len(got) != 2 || got[0].Excerpt != "Allow" || got[1].Excerpt != "Deny" {
+		t.Fatalf("approval history = %+v", got)
+	}
+	expectFleetMessage(t, got[0], model.FleetAnswer, model.FleetDelivered, model.FleetYou, "a")
+	expectFleetMessage(t, got[1], model.FleetAnswer, model.FleetDelivered, model.FleetYou, "b")
 }
 
 // setForm shows lines on pane i and gives its activity a's fields, as if a

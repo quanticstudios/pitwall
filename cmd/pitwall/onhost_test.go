@@ -97,7 +97,7 @@ func TestHostFlagAddresses(t *testing.T) {
 				case "send":
 					want = proto.Send{Pane: pane, Text: "hello --host box"}
 				case "prompt":
-					want = proto.Prompt{Pane: pane, Text: "hello --host box"}
+					want = proto.Prompt{Pane: pane, Text: "hello --host box", From: "p"}
 				case "kill":
 					want = proto.KillSession{WorkspaceID: "w"}
 				}

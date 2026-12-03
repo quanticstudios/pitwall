@@ -130,10 +130,13 @@ func (d *Daemon) sendAgent(ctx context.Context, a autoSend) {
 		return
 	}
 	what := "CI failures"
+	kind := model.FleetCI
 	if a.act == "send_review" {
 		what = "review comments"
+		kind = model.FleetSend
 	}
-	if err := d.sendMessage(proto.Send{Pane: a.pane, Text: text}, "Sent "+what+" to ", true); err != nil {
+	m := proto.Send{Pane: a.pane, Text: text}
+	if _, err := d.enqueueFleetSend(m, "Sent "+what+" to ", true, 0, nil, false, kind, ""); err != nil {
 		log.Printf("%s: pane %s: %q", a.act, a.pane, err)
 		return
 	}

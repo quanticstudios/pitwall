@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -996,7 +997,7 @@ func promptPane(args []string, in io.Reader, out io.Writer) (int, error) {
 	}
 	defer conn.Close()
 	sent := time.Now()
-	if _, err := syncCLI(conn, proto.Prompt{Pane: pane, Text: msg}); err != nil {
+	if _, err := syncCLI(conn, proto.Prompt{Pane: pane, Text: msg, From: os.Getenv("PITWALL_PANE")}); err != nil {
 		return waitError, err
 	}
 	if !*wait {

@@ -1,4 +1,4 @@
-18.115
+18.116
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -140,7 +140,7 @@ proto.PaneExited{Pane string; ExitCode int}
 proto.PasteImage{Pane string; Data []uint8}
 proto.PasteImageResult{Pane string; Path string; Err string}
 proto.Press{Pane string; At int64; Label string}
-proto.Prompt{Pane string; Text string}
+proto.Prompt{Pane string; Text string; From string}
 proto.Read{Pane string; Screen bool}
 proto.ReadResult{Pane string; Text string; Err string}
 proto.RemoteDevHost{Host string; SSH string; Tabs []proto.RemoteDevTab; Ports []int}

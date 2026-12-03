@@ -76,7 +76,7 @@ func (d *Daemon) phoneQuestion(pane, id string, option int, text string) error {
 			return errors.New("type an answer for Other")
 		}
 		if q.Chat {
-			return d.answerByChat(pane, q, text)
+			return d.fleetAnswer(pane, text, d.answerByChat(pane, q, text))
 		}
 		target = q.OtherIndex
 	default:
@@ -126,5 +126,14 @@ func (d *Daemon) phoneQuestion(pane, id string, option int, text string) error {
 	if q.Multi && option >= 0 {
 		k = key.NameSpace
 	}
-	return send(press(k, p.Modes()))
+	var answer string
+	switch option {
+	case -1:
+		answer = "Submit"
+	case -2:
+		answer = text
+	default:
+		answer = q.Options[option].Label
+	}
+	return d.fleetAnswer(pane, answer, send(press(k, p.Modes())))
 }

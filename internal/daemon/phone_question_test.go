@@ -77,6 +77,7 @@ func TestPhoneQuestion(t *testing.T) {
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			d, f, _ := remoteDaemon(t)
+			enableFleetHistory(t, d)
 			questionScreen(t, f, tc.file)
 			prov := model.ProviderClaude
 			if strings.HasPrefix(tc.file, "codex-") {
@@ -102,6 +103,20 @@ func TestPhoneQuestion(t *testing.T) {
 			}
 			if f.pane(0).got()[before:] != "" {
 				t.Fatal("stale answer typed")
+			}
+			got := d.RecentFleetMessages("w")
+			if len(got) != 1 {
+				t.Fatalf("phone answer history = %+v", got)
+			}
+			expectFleetMessage(t, got[0], model.FleetAnswer, model.FleetDelivered, model.FleetYou, "a")
+			want := tc.text
+			if tc.option == -1 {
+				want = "Submit"
+			} else if tc.option >= 0 {
+				want = q.Options[tc.option].Label
+			}
+			if got[0].Excerpt != want {
+				t.Fatalf("phone answer excerpt = %q, want %q", got[0].Excerpt, want)
 			}
 		})
 	}

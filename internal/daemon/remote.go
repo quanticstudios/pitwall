@@ -362,18 +362,21 @@ func (d *Daemon) remoteAnswer(pane string, at int64, allow bool) error {
 	if err := d.handle(context.Background(), proto.Input{Pane: pane, Data: press(k, p.Modes())}); err != nil {
 		return err
 	}
-	// why: a prompt drawn in a layout pitwall misreads ignores the key; say so
-	// rather than report an answer that never landed.
+	answer := "Deny"
+	if allow {
+		answer = "Allow"
+	}
+	// why: a prompt drawn in a layout pitwall misreads ignores the key.
 	wait := answerWait.get()
 	for end := time.Now().Add(wait); wait > 0; time.Sleep(20 * time.Millisecond) {
 		if screenText(p.Snapshot()) != before {
-			return nil
+			return d.fleetAnswer(pane, answer, nil)
 		}
 		if time.Now().After(end) {
 			return errors.New("the prompt did not change after the key; answer it in its tab")
 		}
 	}
-	return nil
+	return d.fleetAnswer(pane, answer, nil)
 }
 
 // answerWait is how long an answer waits for the prompt to take its key; 0
@@ -415,7 +418,7 @@ func (d *Daemon) pressOffer(pane string, at int64, label string) error {
 	for _, o := range agent.Offers(a, g) {
 		if o.Label == label {
 			if pp, ok := waitingPopup(a, g); ok && pp.Find(label) >= 0 {
-				return d.pressPopup(pane, p, a, label)
+				return d.fleetAnswer(pane, label, d.pressPopup(pane, p, a, label))
 			}
 			if a.Provider == model.ProviderAntigravity && a.State == model.StateAwaitingInput {
 				if q := agent.ReadQuestion(model.ProviderAntigravity, g); q != nil {
@@ -425,7 +428,7 @@ func (d *Daemon) pressOffer(pane string, at int64, label string) error {
 				}
 			}
 			d.noteUserKey(pane, nil)
-			return d.handle(context.Background(), proto.Input{Pane: pane, Data: press(key.Name(o.Key), p.Modes())})
+			return d.fleetAnswer(pane, label, d.handle(context.Background(), proto.Input{Pane: pane, Data: press(key.Name(o.Key), p.Modes())}))
 		}
 	}
 	return errors.New("the pane no longer offers " + label + "; answer it in its tab")
