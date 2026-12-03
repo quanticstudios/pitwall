@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/quanticstudios/pitwall/internal/model"
 )
 
 // boxes are every text box Layout placed, named for failure messages.
@@ -72,9 +74,20 @@ func TestLayoutManyWorkersNoOverlap(t *testing.T) {
 }
 
 func TestLongLabelShortens(t *testing.T) {
-	d := Layout(many(10).build(), Options{})
+	f := many(10)
+	p := f.st.Fleet["o"]
+	p.Tasks = append(p.Tasks, model.FleetTask{ID: "title-only", Title: "A queued title with no ticket or branch", Driver: "normal"})
+	f.st.Fleet["o"] = p
+	d := Layout(f.build(), Options{})
 	var cut int
 	for _, l := range d.Lanes {
+		if l.Lane.Task == "title-only" {
+			label := l.Label
+			want := float32(iconW + labelGap + 7*len(label.Title) + 10 + 7*len(label.Driver))
+			if label.Title == "" || label.Driver == "" || label.Ticket != "" || label.Box.Max.X-label.Box.Min.X < want {
+				t.Errorf("title-only label %+v, want width at least %v", label, want)
+			}
+		}
 		if strings.HasSuffix(l.Label.Title, "…") {
 			cut++
 		}
@@ -122,6 +135,69 @@ func TestLayoutGeometry(t *testing.T) {
 	}
 	if !reflect.DeepEqual(d, Layout(g, Options{})) {
 		t.Error("the same graph laid out twice differs")
+	}
+}
+
+func TestLayoutDrawsGroupWithoutDirectMembers(t *testing.T) {
+	f := queuedFx()
+	p := f.st.Fleet["o"]
+	p.Tasks = p.Tasks[:2]
+	p.Tasks[0].Stack = "tables"
+	p.Tasks[1].Stack = ""
+	f.st.Fleet["o"] = p
+	f.pr("w4", 653, "fleet/tables", model.CheckNone)
+	d := Layout(f.build(), Options{})
+	if len(d.Rings) != 3 {
+		t.Fatalf("rings %+v, want group, worker and queued rings", d.Rings)
+	}
+	group := d.Rings[0]
+	if !group.Ring.Group || len(group.Tail) < 2 || group.Tail[len(group.Tail)-1].X != d.Rails[0].X {
+		t.Fatalf("group ring %+v, want a path to its rail", group)
+	}
+	for _, child := range d.Rings[1:] {
+		if child.Ring.Under != group.Ring || !child.HasBar || child.Bar[0].Y != group.At.Y+ringR ||
+			child.Bar[1].Y <= child.Bar[0].Y || len(child.Tail) != 0 {
+			t.Errorf("child ring %+v, want a bar to the group and no rail tail", child)
+		}
+	}
+	if part := Layout(f.build(), Options{Top: group.At.Y - joinRise - 2, Bottom: group.At.Y - joinRise + 2}); len(part.Rings) != 1 || !part.Rings[0].Ring.Group {
+		t.Errorf("rings visible at the group tail %+v", part.Rings)
+	}
+}
+
+func TestDiagonalJoinsScrollAndHit(t *testing.T) {
+	f := newFx()
+	f.tab("o", "", "/r", "main")
+	f.tab("a", "o", "/r", "a")
+	f.tab("b", "o", "/r", "b")
+	g := f.build()
+	all := Layout(g, Options{})
+	for _, lane := range all.Lanes {
+		end := lane.Path[len(lane.Path)-1]
+		top, bottom := end.Y-2, end.Y+2
+		for _, d := range []Diagram{all, Layout(g, Options{Top: top, Bottom: bottom})} {
+			h := d.Hit(end)
+			if h.Kind != HitLane || h.Lane != lane.Lane {
+				t.Errorf("join for %s at %+v hit %+v", lane.Lane.ID, end, h)
+			}
+		}
+	}
+}
+
+func TestMessageActorsFitDiagram(t *testing.T) {
+	f := many(1)
+	plan := f.st.Fleet["o"]
+	plan.Tasks = plan.Tasks[:1]
+	f.st.Fleet["o"] = plan
+	for _, g := range []Graph{{}, f.build()} {
+		d := Layout(g, Options{Messages: true})
+		last := d.Nodes[len(d.Nodes)-1]
+		if last.ID != NodePitwall || last.Box.Max.Y > d.Height {
+			t.Errorf("last node %+v exceeds diagram height %v", last, d.Height)
+		}
+		if part := Layout(g, Options{Messages: true, Top: last.Box.Min.Y, Bottom: d.Height}); len(part.Nodes) != 1 || part.Nodes[0] != last {
+			t.Errorf("viewport at the bottom of the diagram has nodes %+v", part.Nodes)
+		}
 	}
 }
 

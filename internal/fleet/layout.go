@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -155,6 +156,15 @@ func Layout(g Graph, o Options) Diagram {
 	}
 	cx, prX, baseX := d.stageX[StageClaimed], d.stageX[StagePR], d.stageX[StageMerged]
 	visible := func(y0, y1 float32) bool { return o.Bottom == 0 || y1 > o.Top && y0 < o.Bottom }
+	pathVisible := func(path []Point) bool {
+		for i := 1; i < len(path); i++ {
+			a, b := path[i-1].Y, path[i].Y
+			if visible(min(a, b), max(a, b)) {
+				return true
+			}
+		}
+		return false
+	}
 	rail := func(y float32) []Point { return []Point{{baseX - joinRise, y}, {baseX, y - joinRise}} }
 
 	y := float32(headerTop)
@@ -172,16 +182,34 @@ func Layout(g Graph, o Options) Diagram {
 			if visible(h.Box.Min.Y, h.Box.Max.Y) {
 				d.Headers = append(d.Headers, h)
 			}
-			// Rows first, so rings know where their lanes sit.
+			// A ring without a direct lane needs its own row before its children.
 			ys := map[*Lane]float32{}
 			ringY := map[*Ring]float32{}
 			members := map[*Ring][]*Lane{}
+			direct, seen := map[*Ring]bool{}, map[*Ring]bool{}
+			var ringOrder []*Ring
 			for _, l := range gr.Lanes {
-				y += laneDrop
-				if l != gr.Lanes[0] {
-					y += Pitch - laneDrop
+				direct[l.Ring] = true
+			}
+			nextY := y + laneDrop
+			row := func() float32 {
+				y = nextY
+				nextY += Pitch
+				return y
+			}
+			for _, l := range gr.Lanes {
+				var chain []*Ring
+				for rg := l.Ring; rg != nil && !seen[rg]; rg = rg.Under {
+					seen[rg] = true
+					chain = append(chain, rg)
 				}
-				ys[l] = y
+				for _, rg := range slices.Backward(chain) {
+					ringOrder = append(ringOrder, rg)
+					if !direct[rg] {
+						ringY[rg] = row()
+					}
+				}
+				ys[l] = row()
 				if l.Land == LandGroup {
 					members[l.Ring] = append(members[l.Ring], l)
 				} else if l.Land == LandOwn {
@@ -210,24 +238,17 @@ func Layout(g Graph, o Options) Diagram {
 				}
 				paths = append(paths, p)
 			}
-			// Rings, in the order their lanes come.
 			var obstacles []Rect
-			seen := map[*Ring]bool{}
-			for _, l := range gr.Lanes {
-				rg := l.Ring
-				if rg == nil || seen[rg] {
-					continue
-				}
-				seen[rg] = true
+			for _, rg := range ringOrder {
 				at := Point{prX, ringY[rg]}
 				rb := RingBox{Ring: rg, At: at, Label: Rect{Point{prX - 16, at.Y + 13}, Point{prX + 44, at.Y + 29}},
 					Hit: Rect{Point{prX - 14, at.Y - 14}, Point{prX + 14, at.Y + 14}}}
 				if rg.Under == nil {
-					if rg.Group {
+					if rg.Group || !direct[rg] {
 						rb.Tail = append([]Point{at}, rail(at.Y)...)
 					}
 				} else if uy, ok := ringY[rg.Under]; ok {
-					rb.Bar, rb.HasBar = [2]Point{{prX, uy + ringR}, {prX, at.Y - 9}}, true
+					rb.Bar, rb.HasBar = [2]Point{{prX, min(uy, at.Y) + ringR}, {prX, max(uy, at.Y) - 9}}, true
 				}
 				obstacles = append(obstacles, Rect{Point{prX - ringR, at.Y - ringR}, Point{prX + ringR, at.Y + ringR}})
 				if rb.HasBar {
@@ -237,7 +258,8 @@ func Layout(g Graph, o Options) Diagram {
 					paths = append(paths, rb.Tail)
 				}
 				d.anchor["ring:"+rg.Branch] = at
-				if visible(at.Y-hitHalf, at.Y+hitHalf) || rb.HasBar && visible(rb.Bar[0].Y, rb.Bar[1].Y) {
+				if visible(at.Y-hitHalf, rb.Label.Max.Y) || pathVisible(rb.Tail) ||
+					rb.HasBar && visible(rb.Bar[0].Y, rb.Bar[1].Y) {
 					d.Rings = append(d.Rings, rb)
 				}
 			}
@@ -253,7 +275,7 @@ func Layout(g Graph, o Options) Diagram {
 				case StageQueued:
 					d.anchor[l.ID] = Point{cx, ly}
 				}
-				if !visible(lb.Hit.Min.Y, lb.Hit.Max.Y) {
+				if !visible(lb.Hit.Min.Y, lb.Hit.Max.Y) && !pathVisible(lb.Path) {
 					continue
 				}
 				band := Rect{Point{cx, ly - 27}, Point{d.Width, ly - 9}}
@@ -266,7 +288,7 @@ func Layout(g Graph, o Options) Diagram {
 				}
 				d.Lanes = append(d.Lanes, lb)
 			}
-			y = ys[gr.Lanes[len(gr.Lanes)-1]] + groupGap
+			y += groupGap
 		}
 		r.Y1 = y - groupGap + 20
 		d.Rails = append(d.Rails, r)
@@ -279,6 +301,7 @@ func Layout(g Graph, o Options) Diagram {
 		}
 		ids, names = append(ids, NodeYou, NodePitwall), append(names, NodeYou, NodePitwall)
 		span := max(d.Height-headerTop, float32(len(ids))*48)
+		d.Height = headerTop + span
 		for i, id := range ids {
 			at := Point{72, headerTop + span*(float32(i)+0.5)/float32(len(ids))}
 			n := Node{ID: id, Name: names[i], At: at, Box: Rect{Point{2, at.Y - 17}, Point{142, at.Y + 17}}}
@@ -336,12 +359,34 @@ func (d *Diagram) Hit(p Point) Hit {
 			return Hit{Kind: HitRing, Ring: r.Ring}
 		}
 	}
+	var closest *Lane
+	best := float32(13 * 13)
+	for _, l := range d.Lanes {
+		for i := 1; i < len(l.Path); i++ {
+			if dist := segmentDistanceSquared(p, l.Path[i-1], l.Path[i]); dist < best {
+				best, closest = dist, l.Lane
+			}
+		}
+	}
+	if closest != nil {
+		return Hit{Kind: HitLane, Lane: closest}
+	}
 	for _, l := range d.Lanes {
 		if l.Hit.Contains(p) {
 			return Hit{Kind: HitLane, Lane: l.Lane}
 		}
 	}
 	return Hit{}
+}
+
+func segmentDistanceSquared(p, a, b Point) float32 {
+	dx, dy := b.X-a.X, b.Y-a.Y
+	t := float32(0)
+	if length := dx*dx + dy*dy; length > 0 {
+		t = min(1, max(0, ((p.X-a.X)*dx+(p.Y-a.Y)*dy)/length))
+	}
+	x, y := p.X-(a.X+t*dx), p.Y-(a.Y+t*dy)
+	return x*x + y*y
 }
 
 // DriverText is the lane's driver for its label, "old -> new" after a
@@ -451,7 +496,7 @@ func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label 
 		lb.Ticket = shorten(lb.Ticket, room, measure)
 	}
 	lb.Box = Rect{band.Min, Point{band.Min.X + iconW + width(lb), band.Max.Y}}
-	if lb.Ticket == "" {
+	if lb.Ticket == "" && lb.Title == "" && lb.Driver == "" {
 		lb.Box.Max.X = band.Min.X + min(iconW, max(0, right-band.Min.X))
 	}
 	return lb
