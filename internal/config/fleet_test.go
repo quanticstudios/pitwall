@@ -1,11 +1,15 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/quanticstudios/pitwall/internal/model"
 )
 
 // [fleet] resolves its lanes against the presets, reports a lane naming
@@ -37,6 +41,9 @@ timebox = 2000
 	if !f.On || f.Escalate != "parent" || f.Nudge != DefaultNudge {
 		t.Errorf("fleet %+v", f)
 	}
+	if f.Routing != RoutingStatic || f.LimitFallbackAt != 85 || len(f.Concurrency) != 0 {
+		t.Errorf("legacy routing defaults: %+v", f)
+	}
 	if l, ok := f.Lane("small"); !ok || l.Preset != "Quick" || l.Timebox != 15*time.Minute || l.Host != "box" {
 		t.Errorf("small %+v %v", l, ok)
 	}
@@ -62,5 +69,92 @@ timebox = 2000
 	f.On = false
 	if _, ok := f.Lane("small"); ok {
 		t.Error("a lane with fleet mode off")
+	}
+}
+
+func TestFleetRoutingExample(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/usage.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fleet, found := strings.Cut(string(doc), "### Fleet mode\n")
+	_, block, opened := strings.Cut(fleet, "```toml\n")
+	toml, _, closed := strings.Cut(block, "\n```")
+	if !found || !opened || !closed {
+		t.Fatal("fleet mode TOML example is missing")
+	}
+	s, probs := LoadFile(write(t, t.TempDir(), "config.toml", toml))
+	if len(probs) != 0 {
+		t.Fatalf("example: %v", probs)
+	}
+	if l, ok := s.Fleet.Lane("small"); !ok || l.Preset != "Quick" || !slices.Equal(l.Fallbacks, []string{"Standard", "Deep"}) {
+		t.Errorf("small lane: %+v, enabled %t", l, ok)
+	}
+	want := map[model.Provider]int{model.ProviderClaude: 3, model.ProviderCodex: 4, model.ProviderAntigravity: 2}
+	if s.Fleet.Routing != RoutingStatic || s.Fleet.LimitFallbackAt != 85 || !maps.Equal(s.Fleet.Concurrency, want) {
+		t.Errorf("example routing: %+v", s.Fleet)
+	}
+}
+
+func TestFleetRoutingValidation(t *testing.T) {
+	const presets = `[[agents.preset]]
+name = "Quick"
+agent = "codex"
+
+[[agents.preset]]
+name = "Deep"
+agent = "claude"
+
+[fleet]
+enabled = true
+`
+	for _, tc := range []struct {
+		name, cfg, wantProblem string
+		wantRouting            string
+		wantLimit              float64
+	}{
+		{"auto and minimum", "routing = \"auto\"\nlimit_fallback_at = 1", "", RoutingAuto, 1},
+		{"maximum", "limit_fallback_at = 100", "", RoutingStatic, 100},
+		{"invalid routing", "routing = \"dynamic\"", "fleet.routing:", RoutingStatic, 85},
+		{"empty routing", "routing = \"\"", "fleet.routing:", RoutingStatic, 85},
+		{"below minimum", "limit_fallback_at = 0", "fleet.limit_fallback_at:", RoutingStatic, 85},
+		{"above maximum", "limit_fallback_at = 101", "fleet.limit_fallback_at:", RoutingStatic, 85},
+		{"negative cap", "[fleet.concurrency]\npi = -1", "fleet.concurrency.pi:", RoutingStatic, 85},
+		{"fractional cap", "[fleet.concurrency]\ngemini = 1.5", "fleet.concurrency.gemini:", RoutingStatic, 85},
+		{"unknown cap", "[fleet.concurrency]\nother = 1", "fleet.concurrency.other:", RoutingStatic, 85},
+		{"zero cap", "[fleet.concurrency]\nopencode = 0", "", RoutingStatic, 85},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, probs := LoadFile(write(t, t.TempDir(), "config.toml", presets+tc.cfg+"\n"))
+			if tc.wantProblem == "" && len(probs) != 0 ||
+				tc.wantProblem != "" && (len(probs) != 1 || !strings.HasPrefix(probs[0].Msg, tc.wantProblem)) {
+				t.Errorf("problems %v, want %q", probs, tc.wantProblem)
+			}
+			if f := s.Fleet; f.Routing != tc.wantRouting || f.LimitFallbackAt != tc.wantLimit || len(f.Concurrency) != 0 {
+				t.Errorf("routing: %+v", f)
+			}
+		})
+	}
+	s, probs := LoadFile(write(t, t.TempDir(), "config.toml", presets+`
+[fleet.small]
+preset = "Quick"
+fallbacks = [" Deep ", "Missing", "Deep", "Quick"]
+
+[fleet.normal]
+fallbacks = ["Quick"]
+`))
+	if len(probs) != 3 {
+		t.Fatalf("fallbacks: %v", probs)
+	}
+	for i, name := range []string{"Missing", "Deep", "Quick"} {
+		if p := probs[i]; !strings.HasPrefix(p.Msg, "fleet.small.fallbacks:") || !strings.Contains(p.Msg, name) {
+			t.Errorf("fallback error %d: %v", i, p)
+		}
+	}
+	if l, ok := s.Fleet.Lane("small"); !ok || !slices.Equal(l.Fallbacks, []string{"Deep"}) {
+		t.Errorf("small lane: %+v, enabled %t", l, ok)
+	}
+	if _, ok := s.Fleet.Lane("normal"); ok {
+		t.Error("fallbacks turned on a lane without a primary preset")
 	}
 }
