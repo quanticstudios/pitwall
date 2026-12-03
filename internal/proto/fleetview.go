@@ -21,6 +21,9 @@ type RespawnAs struct {
 	Preset    string
 }
 
+// RespawnRefusedPrefix starts the State.Notice for a refused RespawnAs.
+const RespawnRefusedPrefix = "Not respawned: "
+
 // FleetMessages reads the journal oldest first at or after Since, or
 // strictly after (Since, AfterSeq, AfterID) when AfterID is set. Session
 // and Workspace filter by either message endpoint before applying Limit

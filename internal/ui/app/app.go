@@ -791,6 +791,7 @@ func (u *ui) layout(gtx gl.Context) {
 	}
 	u.applyJump(&st)
 	u.pollCrewSendResults()
+	u.syncFleetRespawn(&st)
 	if OpenBoard && !u.boardOn && u.nav.workspace != "" {
 		OpenBoard = false
 		u.toggleBoard()
@@ -835,6 +836,8 @@ func (u *ui) layout(gtx gl.Context) {
 		u.focusClicks(gtx, p, id)
 	}
 	palEdChanged := u.paletteEdUpdate(gtx, &st)
+	now := gtx.Now
+	u.nav.onKeyAction = func(st *model.State, a config.Action) any { return u.windowOp(st, a, now) }
 	for u.modal.kind == modalNone {
 		u.nav.paneChatKey, u.nav.chatTextKey = u.paneChatKey(&st), u.chatTextKeys(&st)
 		filters := append(u.nav.keyFilters(&st), u.popupFilters()...)
@@ -876,19 +879,18 @@ func (u *ui) layout(gtx gl.Context) {
 		if u.hints.on && u.hintKey(gtx, &st, ev.(key.Event)) {
 			continue
 		}
-		if u.settingsShortcut(ev.(key.Event)) || u.fleetKey(&st, ev.(key.Event)) || u.sidebarKey(&st, ev.(key.Event)) {
+		if u.settingsShortcut(ev.(key.Event)) || u.fleetKey(ev.(key.Event)) || u.sidebarKey(&st, ev.(key.Event)) {
 			continue
 		}
-		if u.popupKey(&st, ev.(key.Event)) || u.boardKey(&st, ev.(key.Event), gtx.Now) {
+		if u.popupKey(&st, ev.(key.Event)) {
 			continue
 		}
 		if msg := u.nav.key(&st, ev.(key.Event)); msg != nil {
 			// A key queued after a tab switch is for the new tab, which the
 			// monitor no longer covers.
-			if _, in := msg.(proto.Input); in && u.mon.on && u.nav.workspace == u.mon.ws && u.nav.peek == "" {
-				continue // a prefix key pressed twice, for a pane the monitor hides
-			}
-			if _, in := msg.(proto.Input); in && u.fleet.on && u.nav.peek == "" {
+			if _, in := msg.(proto.Input); in && u.nav.peek == "" &&
+				(u.mon.on && u.nav.workspace == u.mon.ws || u.fleet.on && u.nav.workspace == u.fleet.ws ||
+					u.boardOn && u.nav.workspace == u.boardWS) {
 				continue
 			}
 			u.sendOrAsk(&st, msg)
@@ -898,6 +900,7 @@ func (u *ui) layout(gtx gl.Context) {
 		}
 		u.openRequested(&st, gtx.Now) // the keys after this one are the switcher's or the palette's
 	}
+	u.nav.onKeyAction = nil
 	if prev := u.showSent; prev != "" && prev != u.nav.session && st.Session(prev) == nil {
 		log.Printf("session %s ended; the window shows %s", prev, u.nav.session)
 	}
@@ -936,6 +939,9 @@ func (u *ui) layout(gtx gl.Context) {
 		}
 	}
 	event.Op(gtx.Ops, &u.modeTag)
+	if u.pal.open {
+		u.panel.view.Blur()
+	}
 	if u.paletteEditable() {
 		if !gtx.Focused(&u.pal.ed) {
 			gtx.Execute(key.FocusCmd{Tag: &u.pal.ed})

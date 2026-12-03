@@ -75,6 +75,9 @@ func (u *ui) sidebarKey(st *model.State, e key.Event) bool {
 	}
 	act := u.nav.bind().Action(e)
 	if act == "allow_prompt" || act == "deny_prompt" {
+		if u.fleet.on {
+			return false // Fleet owns approval commands while it covers the panes.
+		}
 		a := u.sidebar.Asking(st, u.nav.session, u.nav.workspace)
 		if a != nil && e.State == key.Press {
 			u.send(proto.Answer{Pane: a.PaneID, At: a.UpdatedAt.UnixNano(), Allow: act == "allow_prompt"})

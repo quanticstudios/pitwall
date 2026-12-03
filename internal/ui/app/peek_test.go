@@ -14,6 +14,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -176,16 +177,13 @@ func TestPeekAnswersOverBoard(t *testing.T) {
 	u := &ui{b: b, nav: nav{keys: conventional}}
 	u.nav.sync(&st)
 	u.boardOn = true
-	allow := press("Y", key.ModCtrl|key.ModShift)
+	allow := config.Action{Name: "allow_prompt"}
 	u.nav.peekTab(&st, "w2", "")
-	if u.boardKey(&st, allow, time.Now()) {
-		t.Fatal("the board took allow_prompt over a peek")
-	}
-	if msg := u.nav.key(&st, allow); msg != nil {
+	if msg := u.windowOp(&st, allow, time.Now()); msg != nil {
 		t.Fatalf("peek at a pane with no prompt answered %v", msg)
 	}
 	u.nav.peekTab(&st, "w4", "")
-	if msg, ok := u.nav.key(&st, allow).(proto.Answer); !ok || msg.Pane != "g" || !msg.Allow {
+	if msg, ok := u.windowOp(&st, allow, time.Now()).(proto.Answer); !ok || msg.Pane != "g" || !msg.Allow || !u.boardOn {
 		t.Fatalf("peek at g's approval sent %v", msg)
 	}
 }

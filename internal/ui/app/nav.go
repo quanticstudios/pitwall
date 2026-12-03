@@ -19,6 +19,8 @@ import (
 // windows so it can be tested on its own. A tab is a workspace: the user
 // moves between workspaces, each holding one model.Tab of panes.
 type nav struct {
+	onKeyAction func(*model.State, config.Action) any
+
 	session string            // the session the window shows
 	lastWS  map[string]string // session -> the tab it last showed
 	shown   bool              // the last sync had a visible tab in session
@@ -794,7 +796,7 @@ func (n *nav) tabKey(st *model.State, e key.Event) any {
 	if a == "" && e.Modifiers != 0 {
 		a = b.TabAction(key.Event{Name: e.Name})
 	}
-	return n.tabOp(st, a)
+	return n.keyAction(st, config.Action{Name: a, Tab: true})
 }
 
 // paneKey runs one pane-mode key from [keys.pane] and reports whether it
@@ -812,7 +814,7 @@ func (n *nav) paneKey(st *model.State, e key.Event) (any, bool) {
 	if a == "" {
 		return nil, false
 	}
-	return n.paneOp(st, a), true
+	return n.keyAction(st, config.Action{Name: a, Pane: true}), true
 }
 
 // paneOp runs a [keys.pane] action.
@@ -1057,7 +1059,25 @@ func (n *nav) key(st *model.State, e key.Event) any {
 			return nil
 		}
 	}
-	return n.globalOp(st, b.Action(e))
+	return n.keyAction(st, config.Action{Name: b.Action(e)})
+}
+
+func (n *nav) keyAction(st *model.State, a config.Action) any {
+	if n.onKeyAction != nil {
+		return n.onKeyAction(st, a)
+	}
+	return n.actionOp(st, a)
+}
+
+func (n *nav) actionOp(st *model.State, a config.Action) any {
+	switch {
+	case a.Tab:
+		return n.tabOp(st, a.Name)
+	case a.Pane:
+		return n.paneOp(st, a.Name)
+	default:
+		return n.globalOp(st, a.Name)
+	}
 }
 
 // globalOp runs a [keys] action the window owns. The prefixes enter their

@@ -342,16 +342,14 @@ func (d *Daemon) respawnAs(ctx context.Context, m proto.RespawnAs) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err != nil {
-		d.st.Notice = respawnRefused + err.Error()
+		d.st.Notice = proto.RespawnRefusedPrefix + err.Error()
 		d.changed()
-	} else if strings.HasPrefix(d.st.Notice, respawnRefused) {
+	} else if strings.HasPrefix(d.st.Notice, proto.RespawnRefusedPrefix) {
 		d.st.Notice = ""
 		d.changed()
 	}
 	return err
 }
-
-const respawnRefused = "Not respawned: "
 
 // askedBrief is the brief of the agent the user put in place of another.
 func askedBrief(stat, screen string) string {

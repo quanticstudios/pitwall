@@ -460,26 +460,76 @@ func (u *ui) runEntry(st *model.State, e paletteEntry) {
 // runAction runs a as its key would; the palette's Enter and click come
 // here. Copy, paste and scrolling go to the focused pane's view.
 func (u *ui) runAction(st *model.State, a config.Action) {
-	var msg any
-	switch {
-	case a.Tab:
-		msg = u.nav.tabOp(st, a.Name)
-	case a.Pane:
-		msg = u.nav.paneOp(st, a.Name)
-	case config.PaneAction(a.Name):
-		if p := u.panes[u.nav.focused()]; p != nil {
-			p.view.Run(a.Name)
+	if msg := u.windowOp(st, a, time.Now()); msg != nil {
+		u.sendOrAsk(st, msg)
+	}
+}
+
+// windowOp routes both keys and palette actions before nav picks a target.
+func (u *ui) windowOp(st *model.State, a config.Action, now time.Time) any {
+	action := a.Name
+	if action == "allow_prompt" || action == "deny_prompt" {
+		allow := action == "allow_prompt"
+		switch {
+		case u.fleet.on:
+			u.fleetAnswer(st, allow)
+			return nil
+		case u.boardOn && u.nav.peek == "":
+			if u.boardShown() {
+				if ev, ok := u.sidebar.BoardAnswer(allow, now); ok {
+					u.sidebarEvent(st, ev)
+				}
+			}
+			return nil
+		case u.mon.on && u.nav.peek == "":
+			u.revealActionTarget()
 		}
-	case a.Name == "open_settings":
+	} else if targetsShownTab(a) {
+		u.revealActionTarget()
+	}
+	switch {
+	case config.PaneAction(action):
+		if p := u.panes[u.nav.focused()]; p != nil {
+			p.view.Run(action)
+		}
+	case action == "open_settings":
 		u.toggleSettings()
-	case a.Name == "show_machine_load":
+	case action == "show_machine_load":
 		u.setMachineLoad(config.MachineLoadAlways)
-	case a.Name == "hide_machine_load":
+	case action == "hide_machine_load":
 		u.setMachineLoad(config.MachineLoadOff)
 	default:
-		msg = u.nav.globalOp(st, a.Name)
+		return u.nav.actionOp(st, a)
 	}
-	if msg != nil {
-		u.sendOrAsk(st, msg)
+	return nil
+}
+
+func targetsShownTab(a config.Action) bool {
+	if a.Tab {
+		switch a.Name {
+		case "new", "new_in_group", "close", "rename":
+			return true
+		}
+		return false
+	}
+	switch a.Name {
+	case "new_tab", "close_tab", "next_pane", "prev_pane",
+		"split_right", "split_down", "edit_scrollback", "clear_pane", "close_pane",
+		"find", "scrollback_browser", "insert_path", "hints", "hints_all", "picture_in_picture",
+		"chat_terminal", "view_diff", "diff_pager", "create_pr", "stage_terminal",
+		"open_pr", "merge_pr", "rerun_checks", "send_failures", "send_review", "second_opinion":
+		return true
+	}
+	return a.Pane || config.PaneAction(a.Name) || config.Navigate(a.Name) || config.ChatText(a.Name)
+}
+
+func (u *ui) revealActionTarget() {
+	if u.fleet.on {
+		u.fleet.back = "" // The action is for the pane, so Crew does not take focus back.
+		u.closeFleet()
+	}
+	if u.boardOn || u.mon.on {
+		u.boardOn, u.mon.on = false, false
+		u.nav.peek = ""
 	}
 }

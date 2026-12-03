@@ -33,7 +33,7 @@ func TestRespawnAs(t *testing.T) {
 		t.Fatal("an unknown preset respawned")
 	}
 	st := snapshot(d)
-	if !slices.ContainsFunc(st.Panes, func(p model.Pane) bool { return p.ID == "wa" }) || !strings.HasPrefix(st.Notice, respawnRefused) {
+	if !slices.ContainsFunc(st.Panes, func(p model.Pane) bool { return p.ID == "wa" }) || !strings.HasPrefix(st.Notice, proto.RespawnRefusedPrefix) {
 		t.Fatalf("after a refused respawn: notice %q, panes %+v", st.Notice, st.Panes)
 	}
 
@@ -128,7 +128,7 @@ func TestRespawnAsSocketKinds(t *testing.T) {
 						if gui := kind == "gui"; strings.Contains(e.Message, "GUI connection") == gui {
 							t.Fatalf("%q received %q", kind, e.Message)
 						}
-						if got := strings.HasPrefix(snapshot(d).Notice, respawnRefused); got != (kind == "gui") {
+						if got := strings.HasPrefix(snapshot(d).Notice, proto.RespawnRefusedPrefix); got != (kind == "gui") {
 							t.Fatalf("%q reached the handler: %v", kind, got)
 						}
 						return

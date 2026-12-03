@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"gioui.org/io/key"
@@ -30,15 +31,16 @@ type fleetUI struct {
 	shownInspect   fleet.Inspect
 	answersVisible bool
 
-	msgID      uint64
-	msgSession string
-	askedAt    time.Time
-	waiting    bool
-	page       []model.FleetMessage // pages in progress, oldest first
-	msgs       []model.FleetMessage // today's messages, newest first
-	note       string               // what happened to the last respawn
-	noteErr    bool
-	noteFor    string // the lane the note is about
+	msgID       uint64
+	msgSession  string
+	askedAt     time.Time
+	waiting     bool
+	page        []model.FleetMessage // pages in progress, oldest first
+	msgs        []model.FleetMessage // today's messages, newest first
+	note        string               // what happened to the last respawn
+	noteErr     bool
+	noteFor     string // the lane the note is about
+	respawnPane string // the pane a respawn is replacing
 }
 
 // FleetReader is a backend that hands over FleetMessagesResult replies.
@@ -95,30 +97,27 @@ func (u *ui) closeFleet() {
 	u.fleet.back = ""
 }
 
-func (u *ui) fleetKey(st *model.State, e key.Event) bool {
-	if !u.fleet.on {
-		return false
-	}
-	if u.nav.peek != "" && e.State == key.Press && e.Name == key.NameSpace && e.Modifiers == 0 {
+func (u *ui) fleetKey(e key.Event) bool {
+	if u.fleet.on && u.nav.peek != "" && e.State == key.Press && e.Name == key.NameSpace && e.Modifiers == 0 {
 		u.nav.peek, u.nav.swallow = "", e.Name
 		u.fleet.view.Focus()
 		return true
 	}
-	action := u.nav.bind().Action(e)
-	if action != "allow_prompt" && action != "deny_prompt" {
-		return false
-	}
+	return false
+}
+
+func (u *ui) fleetAnswer(st *model.State, allow bool) {
 	w := u.fleet.shownWorker
-	if e.State == key.Press && u.nav.peek == "" && u.nav.workspace == u.fleet.ws &&
-		u.fleet.answersVisible && w != nil && w.ID == u.fleet.view.Selected {
-		for i, o := range u.fleet.shownInspect.Options {
-			if o.Approval && !o.Disabled && o.Allow == (action == "allow_prompt") {
-				u.fleetAct(st, fleet.Act{Kind: fleet.ActAnswer, Lane: w.ID, Option: i}, w, u.fleet.shownInspect)
-				break
-			}
+	if u.nav.peek != "" || u.nav.workspace != u.fleet.ws || u.settings.Shown() || u.review.on || u.reader.On() ||
+		!u.fleet.answersVisible || w == nil || w.ID != u.fleet.view.Selected {
+		return
+	}
+	for i, o := range u.fleet.shownInspect.Options {
+		if o.Approval && !o.Disabled && o.Allow == allow {
+			u.fleetAct(st, fleet.Act{Kind: fleet.ActAnswer, Lane: w.ID, Option: i}, w, u.fleet.shownInspect)
+			return
 		}
 	}
-	return true
 }
 
 // layoutFleet draws the fleet view, or the panes again once another tab
@@ -174,7 +173,7 @@ func (u *ui) fleetAct(st *model.State, a fleet.Act, w *panel.Worker, in fleet.In
 			return
 		}
 		if u.fleet.noteFor == w.ID {
-			u.fleet.noteFor = ""
+			u.fleet.noteFor, u.fleet.respawnPane = "", ""
 		}
 		u.crewAction(st, panel.AnswerAction(w, in.Options[a.Option]))
 	case fleet.ActRespawn:
@@ -187,11 +186,23 @@ func (u *ui) fleetAct(st *model.State, a fleet.Act, w *panel.Worker, in fleet.In
 			return
 		}
 		u.fleetNote(w.ID, "Respawning as "+a.Preset+"…", false)
+		u.fleet.respawnPane = a.Pane
 	}
 }
 
 func (u *ui) fleetNote(lane, note string, isErr bool) {
 	u.fleet.note, u.fleet.noteErr, u.fleet.noteFor = note, isErr, lane
+	u.fleet.respawnPane = ""
+}
+
+func (u *ui) syncFleetRespawn(st *model.State) {
+	if id := u.fleet.respawnPane; id != "" {
+		p := findPane(st, id)
+		// The window already shows the daemon's refusal in its notice.
+		if p == nil || p.Exited || strings.HasPrefix(st.Notice, proto.RespawnRefusedPrefix) {
+			u.fleet.noteFor, u.fleet.respawnPane = "", ""
+		}
+	}
 }
 
 // fleetMessages asks for today's messages when the view opens and every
