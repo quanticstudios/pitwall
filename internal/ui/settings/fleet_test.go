@@ -115,22 +115,48 @@ func TestFleetPresetRenameDeleteLanes(t *testing.T) {
 	p := &Page{}
 	p.s.Path = path
 	loadFleetPage(t, p, path)
-	if err := config.SetPreset(path, "Standard", &config.AgentPreset{Name: "Careful", Agent: "claude"}); err != nil {
-		t.Fatal(err)
-	}
-	p.replaceInLanes("Standard", "Careful")
+	ps, _ := p.s.FindPreset("Standard")
+	p.editPreset(&ps)
+	p.pr.name.SetText("Careful")
+	p.savePreset()
 	loadFleetPage(t, p, path)
 	big, _ := p.s.Fleet.Lane("big")
-	if got := smallLane(t, p); len(p.probs) != 0 || !slices.Equal(got, []string{"Quick", "Careful"}) || big.Preset != "Careful" {
-		t.Fatalf("rename: small %v, big %+v, problems %v", got, big, p.probs)
+	if got := smallLane(t, p); p.pr.open || len(p.probs) != 0 || !slices.Equal(got, []string{"Quick", "Careful"}) || big.Preset != "Careful" {
+		t.Fatalf("rename: small %v, big %+v, problems %v, editor error %q", got, big, p.probs, p.pr.err)
 	}
-	if err := config.SetPreset(path, "Careful", nil); err != nil {
+	ps, _ = p.s.FindPreset("Careful")
+	p.editPreset(&ps)
+	p.deletePreset()
+	loadFleetPage(t, p, path)
+	if got := smallLane(t, p); len(p.probs) != 0 || !slices.Equal(got, []string{"Quick"}) || !strings.Contains(p.pr.note, "big lane is off") {
+		t.Fatalf("delete: small %v, note %q, problems %v", got, p.pr.note, p.probs)
+	}
+}
+
+// A rename whose lane edit cannot be written changes neither the preset
+// nor the lanes, and the editor stays open with the error.
+func TestFleetPresetRenameWriteFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	// A dotted key: setting [fleet.small] preset would define the table twice.
+	cfg := strings.Replace(fleetPresets, "[fleet.small]\npreset = \"Quick\"\nfallbacks = [\"Standard\"]\n", "small.preset = \"Standard\"\n", 1)
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	off := p.replaceInLanes("Careful", "")
+	p := &Page{}
+	p.s.Path = path
 	loadFleetPage(t, p, path)
-	if got := smallLane(t, p); len(p.probs) != 0 || !slices.Equal(got, []string{"Quick"}) || !slices.Equal(off, []string{"big"}) {
-		t.Fatalf("delete: small %v, off %v, problems %v", got, off, p.probs)
+	if got := smallLane(t, p); !slices.Equal(got, []string{"Standard"}) {
+		t.Fatalf("setup: lane %v, problems %v", got, p.probs)
+	}
+	ps, _ := p.s.FindPreset("Standard")
+	p.editPreset(&ps)
+	p.pr.name.SetText("Careful")
+	p.savePreset()
+	if !p.pr.open || p.pr.err == "" {
+		t.Fatalf("editor open %v, error %q", p.pr.open, p.pr.err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != cfg {
+		t.Fatalf("config changed:\n%s", b)
 	}
 }
 

@@ -501,3 +501,41 @@ func editPreset(src, old string, p *AgentPreset) (string, error) {
 	}
 	return head + t + src[end:], nil
 }
+
+// KeyEdit sets Key in [Table] to the TOML literal Value, or removes the
+// key for a nil Value.
+type KeyEdit struct {
+	Table, Key string
+	Value      *string
+}
+
+// SetKeys applies edits in order to the TOML file at path and replaces
+// the file once, so either every edit lands or none does.
+func SetKeys(path string, edits ...KeyEdit) error {
+	if len(edits) == 0 {
+		return nil
+	}
+	return changeFile(path, edits[0].Table, edits[0].Key, func(src string) (string, error) {
+		return applyKeys(src, edits), nil
+	})
+}
+
+// SetPresetKeys is SetPreset and SetKeys in one write: it replaces the
+// preset named old with p (nil removes it, old "" adds it), then applies
+// edits, such as the lane lists that name the preset.
+func SetPresetKeys(path, old string, p *AgentPreset, edits ...KeyEdit) error {
+	return changeFile(path, "agents", "preset", func(src string) (string, error) {
+		out, err := editPreset(src, old, p)
+		if err != nil {
+			return "", err
+		}
+		return applyKeys(out, edits), nil
+	})
+}
+
+func applyKeys(src string, edits []KeyEdit) string {
+	for _, e := range edits {
+		src = editTOML(src, e.Table, e.Key, e.Value)
+	}
+	return src
+}

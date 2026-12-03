@@ -97,8 +97,10 @@ func (p *Page) editPreset(ps *config.AgentPreset) {
 }
 
 // replaceInLanes puts preset to in place of from in every lane's list,
-// or drops from for "". It returns the lanes it left with no preset.
-func (p *Page) replaceInLanes(from, to string) []string {
+// or drops from for "". It returns the edits that write those lists and
+// the lanes they leave with no preset.
+func (p *Page) replaceInLanes(from, to string) ([]config.KeyEdit, []string) {
+	var edits []config.KeyEdit
 	var off []string
 	for _, l := range p.s.Fleet.Lanes {
 		list := lanePresets(l)
@@ -111,12 +113,12 @@ func (p *Page) replaceInLanes(from, to string) []string {
 		} else {
 			list[i] = to
 		}
-		p.saveLane("fleet."+l.Name, list)
+		edits = append(edits, laneEdits("fleet."+l.Name, list)...)
 		if len(list) == 0 {
 			off = append(off, l.Name)
 		}
 	}
-	return off
+	return edits, off
 }
 
 // lanesOf are the lanes that start the preset named name.
@@ -145,12 +147,13 @@ func (p *Page) savePreset() {
 	}
 	ps := config.AgentPreset{Name: strings.TrimSpace(e.name.Text()), Agent: e.agent,
 		Args: config.PresetArgs(e.agent, model, e.effort, rest), Env: e.env, Guard: e.guard}
-	if err := config.SetPreset(p.path(), e.old, &ps); err != nil {
+	var lanes []config.KeyEdit
+	if e.old != "" && e.old != ps.Name {
+		lanes, _ = p.replaceInLanes(e.old, ps.Name)
+	}
+	if err := config.SetPresetKeys(p.path(), e.old, &ps, lanes...); err != nil {
 		e.err = err.Error()
 		return
-	}
-	if e.old != "" && e.old != ps.Name {
-		p.replaceInLanes(e.old, ps.Name)
 	}
 	e.open, p.result = false, Saved
 }
@@ -159,11 +162,11 @@ func (p *Page) savePreset() {
 // lists, which turns off a lane it was the only preset of.
 func (p *Page) deletePreset() {
 	e := &p.pr
-	if err := config.SetPreset(p.path(), e.old, nil); err != nil {
+	edits, lanes := p.replaceInLanes(e.old, "")
+	if err := config.SetPresetKeys(p.path(), e.old, nil, edits...); err != nil {
 		e.err = err.Error()
 		return
 	}
-	lanes := p.replaceInLanes(e.old, "")
 	e.open, p.result = false, Saved
 	if len(lanes) > 0 {
 		e.note = fmt.Sprintf("Deleted %s. The %s %s off now. Pick another preset in Settings, Fleet.", e.old, laneList(lanes), pick(lanes, "is", "are"))

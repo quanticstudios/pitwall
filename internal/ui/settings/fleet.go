@@ -184,25 +184,32 @@ func moved(list []string, i, d int) []string {
 	return out
 }
 
-// saveLane writes list as table's preset and fallbacks.
+// saveLane writes list as table's preset and fallbacks in one write.
 func (p *Page) saveLane(table string, list []string) {
-	if len(list) == 0 {
-		p.save(table, "preset", nil)
-	} else {
-		p.saveValue(table, "preset", config.Quote(list[0]))
-	}
-	if p.err != "" {
+	if err := config.SetKeys(p.path(), laneEdits(table, list)...); err != nil {
+		p.err = err.Error()
 		return
 	}
-	if len(list) < 2 {
-		p.save(table, "fallbacks", nil)
-		return
+	p.err, p.result = "", Saved
+}
+
+// laneEdits set list as table's preset and fallbacks, removing the keys
+// it leaves empty.
+func laneEdits(table string, list []string) []config.KeyEdit {
+	var preset, fallbacks *string
+	if len(list) > 0 {
+		v := config.Quote(list[0])
+		preset = &v
 	}
-	q := make([]string, len(list)-1)
-	for i, s := range list[1:] {
-		q[i] = config.Quote(s)
+	if len(list) > 1 {
+		q := make([]string, len(list)-1)
+		for i, s := range list[1:] {
+			q[i] = config.Quote(s)
+		}
+		v := "[" + strings.Join(q, ", ") + "]"
+		fallbacks = &v
 	}
-	p.saveValue(table, "fallbacks", "["+strings.Join(q, ", ")+"]")
+	return []config.KeyEdit{{Table: table, Key: "preset", Value: preset}, {Table: table, Key: "fallbacks", Value: fallbacks}}
 }
 
 // laneEditor lists table's presets in order, each with up, down and
