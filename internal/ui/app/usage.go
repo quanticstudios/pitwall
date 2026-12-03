@@ -28,7 +28,7 @@ type paneUsage struct {
 // invalidate is called when one's usage lands.
 func (w *usageWatch) of(st *model.State, ws string, invalidate func()) *flow.Usage {
 	var sum *flow.Usage
-	w.each(st, ws, invalidate, func(f *flow.Feed) {
+	w.each(st, ws, invalidate, func(_ string, f *flow.Feed) {
 		if sum == nil {
 			sum = &flow.Usage{}
 		}
@@ -37,21 +37,30 @@ func (w *usageWatch) of(st *model.State, ws string, invalidate func()) *flow.Usa
 	return sum
 }
 
-// feed is the feed of tab ws's first agent pane read so far, nil while
-// none has been, following the panes as of does.
-func (w *usageWatch) feed(st *model.State, ws string, invalidate func()) *flow.Feed {
-	var out *flow.Feed
-	w.each(st, ws, invalidate, func(f *flow.Feed) {
-		if out == nil {
+// feed is the feed of tab ws's agent pane prefer, else of its first one
+// read so far, nil while none has been, following the panes as of does.
+// When that feed has no subagents, it takes another pane's that has.
+func (w *usageWatch) feed(st *model.State, ws, prefer string, invalidate func()) *flow.Feed {
+	var out, subs *flow.Feed
+	w.each(st, ws, invalidate, func(id string, f *flow.Feed) {
+		if out == nil || id == prefer {
 			out = f
 		}
+		if subs == nil && len(f.Subagents) > 0 {
+			subs = f
+		}
 	})
+	if out != nil && len(out.Subagents) == 0 && subs != nil {
+		f := *out
+		f.Subagents = subs.Subagents
+		out = &f
+	}
 	return out
 }
 
-// each calls read with the feed of each of tab ws's agent panes that has
-// one, in pane order, and starts following those it does not follow yet.
-func (w *usageWatch) each(st *model.State, ws string, invalidate func(), read func(*flow.Feed)) {
+// each calls read with the id and feed of each of tab ws's agent panes
+// that has one, in pane order, and starts following those it does not follow yet.
+func (w *usageWatch) each(st *model.State, ws string, invalidate func(), read func(id string, f *flow.Feed)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.panes == nil {
@@ -80,7 +89,7 @@ func (w *usageWatch) each(st *model.State, ws string, invalidate func(), read fu
 			})
 		}
 		if pu.feed != nil {
-			read(pu.feed)
+			read(p.ID, pu.feed)
 		}
 	}
 }

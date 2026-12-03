@@ -289,7 +289,7 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 
 // crewFeed is the feed whose subagents tab id's hover card lists: its
 // chat's, read through the backend whether or not the window shows it, or
-// its agent pane's transcript, followed by the hover cards' watcher. It
+// its focused agent pane's transcript, followed by the hover cards' watcher. It
 // leaves the panel's chat cache alone, so only the active tab auto-opens
 // the panel. Nil while none has been read.
 func (u *ui) crewFeed(st *model.State, id string, invalidate func()) *flow.Feed {
@@ -298,7 +298,7 @@ func (u *ui) crewFeed(st *model.State, id string, invalidate func()) *flow.Feed 
 		return nil
 	}
 	if w.Chat == "" {
-		return u.usage.feed(st, id, invalidate)
+		return u.usage.feed(st, id, u.nav.focusIn(st, id), invalidate)
 	}
 	ch, ok := u.b.(Chatter)
 	if !ok {
