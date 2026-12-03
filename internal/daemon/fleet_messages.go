@@ -45,7 +45,7 @@ func (j *fleetJournal) open(path string) {
 	}
 	j.path = path
 	j.recent = make(map[string][]model.FleetMessage)
-	if rows, err := j.read(time.Time{}, ""); err == nil {
+	if rows, err := j.read(model.FleetMessage{}, ""); err == nil {
 		for _, m := range rows {
 			j.keep(m)
 		}
@@ -195,36 +195,51 @@ func fleetQuestionText(questions []session.Question, answers map[string][]string
 	return strings.Join(text, "\n")
 }
 
-func (j *fleetJournal) read(since time.Time, workspace string) ([]model.FleetMessage, error) {
+func (j *fleetJournal) read(after model.FleetMessage, workspace string) ([]model.FleetMessage, error) {
 	if j.path == "" {
 		return nil, nil
 	}
 	j.disk.Lock()
 	defer j.disk.Unlock()
-	return logs.ReadJSONL(j.path, func(m model.FleetMessage) bool { return fleetMessageIn(m, since, workspace) })
+	return logs.ReadJSONL(j.path, func(m model.FleetMessage) bool { return fleetMessageIn(m, after, workspace) })
 }
 
-func fleetMessageIn(m model.FleetMessage, since time.Time, workspace string) bool {
-	return m.ID != "" && !m.At.Before(since) && (workspace == "" ||
+func fleetMessageIn(m model.FleetMessage, after model.FleetMessage, workspace string) bool {
+	return m.ID != "" && compareFleetMessages(m, after) > 0 && (workspace == "" ||
 		m.From.Workspace == workspace || m.To.Workspace == workspace ||
 		m.From.Orchestrator == workspace || m.To.Orchestrator == workspace)
 }
 
-// FleetMessages returns the newest messages at or after since. A workspace
-// filter includes its own messages and those of the fleet it owns. A limit
-// of zero or less returns the retained window.
+// FleetMessages returns messages at or after since, oldest first. A workspace
+// filter includes its own messages and those of the fleet it owns. A limit of
+// zero or less returns the retained window.
 func (d *Daemon) FleetMessages(since time.Time, workspace string, limit int) ([]model.FleetMessage, error) {
+	return d.FleetMessagesAfter(since, "", workspace, limit)
+}
+
+// FleetMessagesAfter returns messages ordered by (At, ID), starting strictly
+// after the cursor. Pass the last message's At and ID to get the next page.
+func (d *Daemon) FleetMessagesAfter(at time.Time, id, workspace string, limit int) ([]model.FleetMessage, error) {
+	return d.fleetMessages(model.FleetMessage{At: at, ID: id}, workspace, limit, false)
+}
+
+// NewestFleetMessages returns the newest messages at or after since, newest first.
+func (d *Daemon) NewestFleetMessages(since time.Time, workspace string, limit int) ([]model.FleetMessage, error) {
+	return d.fleetMessages(model.FleetMessage{At: since}, workspace, limit, true)
+}
+
+func (d *Daemon) fleetMessages(after model.FleetMessage, workspace string, limit int, newest bool) ([]model.FleetMessage, error) {
 	d.mu.Lock()
 	byID := make(map[string]model.FleetMessage)
 	for _, rows := range d.fleetJournal.recent {
 		for _, m := range rows {
-			if fleetMessageIn(m, since, workspace) {
+			if fleetMessageIn(m, after, workspace) {
 				byID[m.ID] = m
 			}
 		}
 	}
 	d.mu.Unlock()
-	disk, err := d.fleetJournal.read(since, workspace)
+	disk, err := d.fleetJournal.read(after, workspace)
 	for _, m := range disk {
 		// A completed record wins over a queued copy in either source.
 		if cur, ok := byID[m.ID]; !ok || cur.State == model.FleetQueued {
@@ -235,7 +250,10 @@ func (d *Daemon) FleetMessages(since time.Time, workspace string, limit int) ([]
 	for _, m := range byID {
 		out = append(out, m)
 	}
-	slices.SortFunc(out, func(a, b model.FleetMessage) int { return compareFleetMessages(b, a) })
+	slices.SortFunc(out, compareFleetMessages)
+	if newest {
+		slices.Reverse(out)
+	}
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}

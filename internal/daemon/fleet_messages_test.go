@@ -109,8 +109,8 @@ func TestFleetMessageBroadcastRecipients(t *testing.T) {
 	if len(got) != 2 || got[0].Broadcast == "" || got[0].Broadcast != got[1].Broadcast || got[0].ID == got[1].ID {
 		t.Fatalf("broadcast = %+v", got)
 	}
-	expectFleetMessage(t, got[0], model.FleetBroadcast, model.FleetDropped, model.FleetUnknown, "b")
-	expectFleetMessage(t, got[1], model.FleetBroadcast, model.FleetDelivered, model.FleetUnknown, "a")
+	expectFleetMessage(t, got[0], model.FleetBroadcast, model.FleetDelivered, model.FleetUnknown, "a")
+	expectFleetMessage(t, got[1], model.FleetBroadcast, model.FleetDropped, model.FleetUnknown, "b")
 	if f.pane(2).got() != "" {
 		t.Fatalf("new pane received %q", f.pane(2).got())
 	}
@@ -192,7 +192,7 @@ func TestFleetMessageRedactionAndClamp(t *testing.T) {
 func TestFleetMessageWindowAndRetention(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fleet-messages.jsonl")
 	now := time.Now().In(time.Local)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UTC()
 	write := func(path string, messages []model.FleetMessage) {
 		t.Helper()
 		f, err := os.Create(path)
@@ -203,26 +203,44 @@ func TestFleetMessageWindowAndRetention(t *testing.T) {
 		}
 		must(t, f.Close())
 	}
+	const pageSize = 64
 	messages := make([]model.FleetMessage, fleetRecentLimit+2)
 	for i := range messages {
-		messages[i] = model.FleetMessage{ID: fmt.Sprint(i), At: today.Add(time.Duration(i-1) * time.Nanosecond),
+		offset := i - 1
+		if pageSize <= i && i <= pageSize+2 {
+			offset = pageSize - 1
+		}
+		messages[i] = model.FleetMessage{ID: fmt.Sprintf("%03d", i), At: today.Add(time.Duration(offset) * time.Nanosecond),
 			To: model.FleetActor{Workspace: "worker", Orchestrator: "owner"}, State: model.FleetDelivered}
 	}
 	last := messages[len(messages)-1]
 	messages[len(messages)-1].State = model.FleetQueued
+	slices.Reverse(messages)
 	write(path+".1", messages)
+	slices.Reverse(messages)
+	messages[len(messages)-1] = last
 	write(path, []model.FleetMessage{last, {ID: "other", At: today, To: model.FleetActor{Workspace: "unrelated"}}})
 	d, _ := talkDaemonWith(t, func(o *Options) { o.FleetMessages = path })
 	t.Cleanup(d.closeFleetJournal)
-	got, err := d.FleetMessages(today, "owner", 0)
+	page, err := d.FleetMessages(today, "owner", pageSize)
 	must(t, err)
-	if len(got) != fleetRecentLimit+1 || got[0].ID != last.ID || got[0].State != model.FleetDelivered || !got[len(got)-1].At.Equal(today) {
-		t.Fatalf("page = %d messages, first %+v", len(got), got[0])
+	want := messages[1:]
+	for start := 0; start < len(want); start += pageSize {
+		end := min(start+pageSize, len(want))
+		if !slices.Equal(page, want[start:end]) {
+			t.Fatalf("page starting at %d = %+v", start, page)
+		}
+		cursor := page[len(page)-1]
+		page, err = d.FleetMessagesAfter(cursor.At, cursor.ID, "owner", pageSize)
+		must(t, err)
 	}
-	short, err := d.FleetMessages(today, "worker", 2)
+	if len(page) != 0 {
+		t.Fatalf("extra page = %+v", page)
+	}
+	short, err := d.NewestFleetMessages(today, "worker", 2)
 	must(t, err)
-	if !slices.Equal(short, got[:2]) {
-		t.Fatalf("limited page = %+v", short)
+	if !slices.Equal(short, []model.FleetMessage{last, messages[len(messages)-2]}) {
+		t.Fatalf("newest messages = %+v", short)
 	}
 	if recent := d.RecentFleetMessages("owner"); len(recent) != fleetRecentLimit || recent[len(recent)-1].ID != last.ID {
 		t.Fatalf("live history has %d rows, want %d", len(recent), fleetRecentLimit)
