@@ -1473,7 +1473,7 @@
             },
             "owner": {
               "type": "string",
-              "description": "Selected orchestrator tab ID. Empty shows all."
+              "description": "Selected orchestrator tab ID. Empty shows all. Plans and graph cover the whole session either way."
             },
             "plans": {
               "type": "object",
@@ -4945,11 +4945,12 @@
           "const": "fleet"
         },
         "session": {
-          "$ref": "#/$defs/tabSession"
+          "$ref": "#/$defs/tabSession",
+          "description": "Null after the subscribed session is deleted."
         },
         "owner": {
           "type": "string",
-          "description": "Selected orchestrator tab ID. Empty shows all."
+          "description": "Selected orchestrator tab ID. Empty shows all. Plans and graph cover the whole session either way."
         },
         "plans": {
           "type": "object",

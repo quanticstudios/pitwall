@@ -822,37 +822,68 @@ of `capabilities`.
 
 `readFleet` reads one pitwall session's fleet plans and graph. Pass `session` as an
 ID, name or unique name prefix. The default is the most recently used
-session. With no open session, the default read returns a null session
-and an empty plan map.
+session. With no open session, the default read returns a null session,
+an empty plan map and a graph whose two lists are `null`.
 
 ```json
 {"type": "readFleet", "id": "f1", "session": "work"}
 ```
 
+The examples in this section are frames the daemon builds for a session
+with one orchestrator, `w1`, and one queued task.
+
 ```json
-{"type": "result", "id": "f1", "ok": true, "data": {"session": {"id": "s1", "name": "work"}, "owner": "", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Branch": "demo-1"}]}}, "graph": {"Orchestrators": [], "Repos": []}}}
+{"type": "result", "id": "f1", "ok": true, "data": {"session": {"id": "s1", "name": "work"}, "owner": "", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Title": "Fix login", "Lane": "normal", "Branch": "demo-1"}]}}, "graph": {"Orchestrators": [{"ID": "w1", "Name": "lead", "Provider": "", "Workers": 0, "Queued": 1}], "Repos": [{"Root": "3cb8c763ca500a39/shop", "Base": "main", "Groups": [{"Name": "On their own", "Ring": null, "Lanes": [{"ID": "w1/DEMO-1", "Workspace": "", "Owner": "w1", "Task": "DEMO-1", "Ticket": "DEMO-1", "Title": "Fix login", "Branch": "", "Onto": "", "Queued": true, "WaitsFor": null, "Stage": 0, "Attention": 0, "State": "", "Driver": {"Provider": "", "Preset": "", "Model": "", "Effort": "", "PrevPreset": "", "PrevModel": "", "PrevEffort": "", "Reason": ""}, "Lane": "normal", "Start": "0001-01-01T00:00:00Z", "Timebox": 0, "Elapsed": 0, "Additions": 0, "Deletions": 0, "Crew": null, "Escalated": false, "Land": 2, "Ring": {"Branch": "", "Base": "", "PR": 0, "State": "", "CI": "", "Group": false, "Under": null}}]}]}]}}}
 ```
 
 `plans` maps orchestrator tab IDs to their plans, including retained plans
-for closed tabs of the session. `owner` is the selected orchestrator tab ID.
-An empty `owner` shows all orchestrators. A task with no `Workspace` is queued.
+for closed tabs of the session. A task with no `Workspace` is queued.
+`owner` is the orchestrator `pitwall fleet choose` saved for the session,
+or empty when none is saved or its tab has closed. Empty means all
+orchestrators. A nonempty `owner` does not narrow the frame. `plans` and
+`graph` still cover the whole session, and a client that shows one
+orchestrator filters lanes by their `Owner`. The desktop's Scope dropdown
+follows `owner` whenever it changes, and the phone lists every lane.
 
-`graph` has `Orchestrators` and `Repos`. Repositories contain stack groups and
-lanes. Lanes carry their stage, attention, driver, crew and pull request
-stack. A repository's `Root` is an opaque ID followed by its display name.
-Clients can derive a running lane's elapsed time from its `Start`.
+`graph` has `Orchestrators` and `Repos`. Repositories contain stack groups
+and lanes. A repository's `Root` is an opaque ID followed by its display
+name, and its `Base` is the default branch or `unknown`. Each lane carries
+these values:
+
+| Field | Values |
+| --- | --- |
+| `ID` | The worker tab ID, or the owner ID, a slash and the task ID while queued |
+| `Stage` | 0 Queued, 1 Claimed, 2 Working, 3 Pushed, 4 PR, 5 CI, 6 Merged |
+| `Attention` | 0 none, 1 needs you, 2 failed |
+| `Land` | 0 the repository's base branch, 1 its group's pull request, 2 its own pull request |
+| `Start` | RFC 3339 time; `0001-01-01T00:00:00Z` while queued |
+| `Timebox`, `Elapsed` | Durations in nanoseconds; 0 means none |
+| `Ring` | The pull request it lands in: `PR` is 0 while planned, `State` is `open`, `merged`, `closed` or empty, `CI` is `pending`, `pass`, `fail`, `skip` or empty, and `Under` is the ring it is stacked on |
+
+Clients can derive a running lane's elapsed time from its `Start`. Empty
+lists encode as `null`. The graph has no messages; read the fleet message
+journal over the phone's [Fleet API](phone.md#fleet-api).
 
 `subscribeFleet` acknowledges the request, then sends a `fleet` snapshot
 for that session. It sends a replacement when the data changes.
 An unread snapshot may be replaced by a newer one. One subscription per
-connection is active. `unsubscribeFleet` ends it.
+connection is active. `unsubscribeFleet` ends it. Unlike `readFleet`,
+`subscribeFleet` fails with `not-found` when no session is open.
 
 ```json
 {"type": "subscribeFleet", "id": "f2", "session": "work"}
 ```
 
 ```json
-{"type": "fleet", "session": {"id": "s1", "name": "work"}, "owner": "w1", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Branch": "demo-1"}]}}, "graph": {"Orchestrators": [], "Repos": []}}
+{"type": "fleet", "session": {"id": "s1", "name": "work"}, "owner": "w1", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Title": "Fix login", "Lane": "normal", "Branch": "demo-1"}]}}, "graph": {"Orchestrators": [{"ID": "w1", "Name": "lead", "Provider": "", "Workers": 0, "Queued": 1}], "Repos": [{"Root": "3cb8c763ca500a39/shop", "Base": "main", "Groups": [{"Name": "On their own", "Ring": null, "Lanes": [{"ID": "w1/DEMO-1", "Workspace": "", "Owner": "w1", "Task": "DEMO-1", "Ticket": "DEMO-1", "Title": "Fix login", "Branch": "", "Onto": "", "Queued": true, "WaitsFor": null, "Stage": 0, "Attention": 0, "State": "", "Driver": {"Provider": "", "Preset": "", "Model": "", "Effort": "", "PrevPreset": "", "PrevModel": "", "PrevEffort": "", "Reason": ""}, "Lane": "normal", "Start": "0001-01-01T00:00:00Z", "Timebox": 0, "Elapsed": 0, "Additions": 0, "Deletions": 0, "Crew": null, "Escalated": false, "Land": 2, "Ring": {"Branch": "", "Base": "", "PR": 0, "State": "", "CI": "", "Group": false, "Under": null}}]}]}]}}
+```
+
+When the subscribed session is deleted, the subscription sends one last
+frame with a null `session`, empty `plans` and `null` graph lists, then
+stays quiet. Unsubscribe and subscribe to another session.
+
+```json
+{"type": "fleet", "session": null, "owner": "", "plans": {}, "graph": {"Orchestrators": null, "Repos": null}}
 ```
 
 ```json

@@ -551,25 +551,35 @@ form buttons disabled.
 
 #### Fleet
 
-When any paired computer runs a fleet, a Fleet bar sits above Tabs and Agents.
-It counts workers and queued tickets, or, when any worker needs you or failed,
-shows pills with those counts instead. A
-computer running a fleet also shows a Fleet button in its Crew sheet.
+A Fleet bar sits above Tabs and Agents when a paired computer serves Fleet
+and its fleet has at least one lane. A queued ticket is enough. The bar
+counts workers and queued tickets, or, when any worker needs you or failed,
+shows pills with those counts instead. A computer running a fleet also
+shows a Fleet button in its Crew sheet.
 
-The Fleet screen lists each repository and its stacks, with the stack's pull
-request and its checks. Workers that wait on you are pinned on top. Each row
-has the ticket, title, driver and timebox meter, and a stepper through
-Claimed, Working, Pushed, PR, CI and Merged: the current step is a dot, a ring
-when it waits on you and a cross when it failed, and the word next to it says
-the same. Queued tickets sit in their stack and say what they wait for.
+The Fleet screen lists every lane of every orchestrator. The orchestrator
+`pitwall fleet choose` saves steers the desktop's Scope dropdown, not the
+phone. The screen lists each repository and its stacks, with the stack's
+pull request and its checks. With several paired machines, a repository's
+header also names its machine. Workers that wait on you are pinned on top,
+with their machine and stack, and are not listed again in their stack.
+Each row has the ticket, title, driver and timebox meter, and a stepper
+through Claimed, Working, Pushed, PR, CI and Merged: the current step is a
+dot, a ring when it waits on you and a cross when it failed, and the word
+next to it says the same. Queued tickets sit in their stack and say what
+they wait for.
 
 Tap a worker for its sheet. Questions use Crew's answer actions and show a
 dropdown when there are more than two choices. The worker drawer offers peek,
 send, Open chat and Kill where available. The sheet also shows the worker's
-crew, driver, routing reason, respawn history, branch and where it lands.
+crew, with the subagents running in it now, its driver and routing reason,
+the preset and model it replaced if it was respawned, its branch and where
+it lands.
 
-Choose Off, Live (last 15 minutes) or Today to set the message window. Pages
-run from oldest to newest within the window. Tap Load more for the next page.
+Choose Off, Live (last 15 minutes) or Today to set the message window. The
+sheet reads the messages of a worker whose tab is open, and reads them again
+when you reopen the sheet and when its machine reconnects. Pages run from
+oldest to newest within the window. Tap Load more for the next page.
 Back closes the dropdown, then the sheet, then the screen. If you opened
 Fleet from Crew, Back returns to your chat and draft.
 
@@ -577,30 +587,46 @@ Fleet from Crew, Back returns to your chat and draft.
 
 The `hello` event on `GET /api/stream` advertises `fleet: true` when the
 daemon serves Fleet. When the field is absent or false, the app shows Crew.
-`GET /api/fleet` returns the fleet snapshots for this machine's sessions.
-Each snapshot has the session, selected orchestrator, plans and graph
-described in the [WebSocket protocol](web-protocol.md#fleet).
+`GET /api/fleet` returns the fleet snapshots for this machine's sessions,
+leaving out sessions with neither a plan nor an orchestrator. Each snapshot
+has the session, selected orchestrator, plans and graph described in the
+[WebSocket protocol](web-protocol.md#fleet).
 
 Use `GET /api/stream?fleet=1` to subscribe to fleet events. The stream
 sends `fleet-plan` on connect and when a plan, its session or the
 selected orchestrator changes. `fleet-lanes` reports changes to the graph.
 Both events carry the full snapshot array. An empty array clears the fleet.
 `fleet-message` carries one journal row when a send is recorded or its
-delivery state changes. Use its ID to replace an existing row. The phone
-prefixes IDs for fleet messages, workspaces, tasks and panes with the paired
-machine's ID. Fleet snapshots use the sidebar's session ID, formed by adding
-`s:` before the session name. Machines with the same session name share that
-session ID.
+delivery state changes. Use its ID to replace an existing row.
 
-`GET /api/fleet/messages?window=live` reads the last 15 minutes.
-`window=today` starts at midnight in the daemon's time zone. Both return
-retained messages in send order, oldest first. An optional `workspace` ID
-filters to the tab's own messages and those of the fleet it owns. The
-default page size is 50. Use `limit` from 1 to 200 to change it. Pass the
-response's opaque `next` value as `cursor` with the same filters to continue
-after the last row, even if rotation has removed that row. A response
-without `next` has reached the end of the retained messages. The journal
-redacts excerpts and limits them to 240 runes.
+Snapshots and messages carry the daemon's own IDs: its session ID, tab IDs
+and plan task IDs. Pass one of those tab IDs back as `workspace`, including
+a closed orchestrator's ID from `plans`. The phone app rewrites IDs after
+it reads them. It sets a snapshot's session ID to `s:` and the session
+name, as the sidebar does, so machines with the same session name share
+it, and it prefixes message, workspace, task and pane IDs with the paired
+machine's ID. It strips that prefix again before it sends `workspace`.
+
+`GET /api/fleet/messages` reads retained messages in send order, oldest
+first. `window=live`, the default, reads the last 15 minutes.
+`window=today` starts at midnight in the daemon's time zone. An optional
+`workspace` ID filters to the tab's own messages and those of the fleet it
+owns. The default page size is 50. Use `limit` from 1 to 200 to change it.
+The response is an object with a `messages` list, empty when nothing
+matches, and a `next` cursor. Pass `next` as `cursor` with the same filters
+to continue after the last row, even if rotation has removed that row. A
+response without `next` has reached the end of the retained messages. The
+journal redacts excerpts and limits them to 240 runes.
+
+This reads one message at a time from the fleet of `w4`, an orchestrator
+whose tab has closed:
+
+```
+GET /api/fleet/messages?window=live&workspace=w4&limit=1
+{"messages": [{"id": "m1", ...}], "next": "eyJhdCI6..."}
+GET /api/fleet/messages?window=live&workspace=w4&limit=1&cursor=eyJhdCI6...
+{"messages": [{"id": "m2", ...}]}
+```
 
 The fleet reads and stream use the paired device's Bearer token.
 Use the existing answer and send routes for human actions. Plan and
