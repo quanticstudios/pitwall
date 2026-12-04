@@ -13,7 +13,10 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/quanticstudios/pitwall/internal/control"
+	lay "github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/board"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -99,7 +102,7 @@ func TestCardLines(t *testing.T) {
 		t.Errorf("agent tab lines %q, want tfbosdp", got)
 	}
 	if c.group != "web-app" || c.ports != "3010-3019" || c.open != "3010 3012" || c.agent != model.ProviderClaude || c.add != 12 || c.del != 3 || c.panes != 2 ||
-		c.detail != "Which database should the tests use?" || stateText(c.state) != "Waiting for input" {
+		c.detail != "Which database should the tests use?" || c.act == nil || markOf(theme.Dark(), *c.act).word != "Input" {
 		t.Errorf("agent card %+v", c)
 	}
 	c = cardFor(v, st.Workspaces[1])
@@ -282,6 +285,213 @@ func TestHoverCardHostListOffset(t *testing.T) {
 				if row.Empty() || s.rowAt.Y != row.Min.Y {
 					t.Fatalf("group anchor y %d, want drawn header %v", s.rowAt.Y, row)
 				}
+			}
+		})
+	}
+}
+
+func cardLabels(th *theme.Theme, c card) []string {
+	var r input.Router
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      r.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(400, 800)),
+		Now:         time.Unix(1e9, 0),
+	}
+	drawCard(gtx, th, c, 1)
+	r.Frame(&ops)
+	var out []string
+	var walk func(input.SemanticNode)
+	walk = func(n input.SemanticNode) {
+		if n.Desc.Label != "" {
+			out = append(out, n.Desc.Label)
+		}
+		for _, ch := range n.Children {
+			walk(ch)
+		}
+	}
+	for _, n := range r.AppendSemantics(nil) {
+		walk(n)
+	}
+	return out
+}
+
+// TestHoverMatchesRowState checks that for every model.AgentState (plus
+// Background, Resumes, TerminalRunning detail and multi-pane tabs), the hover
+// card draws the exact same state label as the sidebar row, and agrees with
+// the board card and pitwall ls --json.
+func TestHoverMatchesRowState(t *testing.T) {
+	th := theme.Dark()
+	now := time.Unix(1e9, 0)
+	resumes := now.Add(time.Hour)
+
+	type tc struct {
+		name      string
+		setup     func() model.State
+		wantLS    string
+		wantBoard board.Kind
+	}
+	single := func(a model.Activity, pr *model.PR) func() model.State {
+		return func() model.State {
+			a.PaneID, a.WorkspaceID = "p1", "w1"
+			if a.Provider == "" {
+				a.Provider = model.ProviderAntigravity
+			}
+			a.UpdatedAt = now
+			st := model.State{
+				Sessions:   []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
+				Workspaces: []model.Workspace{{ID: "w1", SessionID: "s1", Name: "worker", NameSet: true, Tabs: []model.Tab{{ID: "t1", Layout: &lay.Node{Pane: "p1"}}}, ActiveTab: "t1"}},
+				Panes:      []model.Pane{{ID: "p1", WorkspaceID: "w1", Provider: a.Provider}},
+				Activities: []model.Activity{a},
+			}
+			if pr != nil {
+				st.Workspaces[0].Branch = "feat/x"
+				st.PRs = map[string]model.PR{"w1": *pr}
+			}
+			return st
+		}
+	}
+
+	cases := []tc{
+		{"pending-approval", single(model.Activity{State: model.StatePendingApproval, Detail: "Run make?"}, nil), "blocked", board.KindApproval},
+		{"awaiting-input", single(model.Activity{State: model.StateAwaitingInput, Detail: "Pick one"}, nil), "blocked", board.KindInput},
+		{"working", single(model.Activity{State: model.StateWorking}, nil), "working", board.KindWorking},
+		{"working-background", single(model.Activity{State: model.StateWorking, Background: true, Detail: "Finished; waiting on subagent"}, nil), "working", board.KindWorking},
+		{"connecting", single(model.Activity{State: model.StateConnecting}, nil), "working", board.KindWorking},
+		{"plan-ready", single(model.Activity{State: model.StatePlanReady, Detail: "Approve plan"}, nil), "blocked", board.KindPlan},
+		{"completed", single(model.Activity{State: model.StateCompleted, Detail: "All done"}, nil), "done", board.KindDone},
+		{"completed-resumes", single(model.Activity{State: model.StateCompleted, Resumes: resumes}, nil), "done", board.KindLimit},
+		{"error", single(model.Activity{State: model.StateError, Detail: "API error"}, nil), "done", board.KindError},
+		{"terminal-running", single(model.Activity{State: model.StateTerminalRunning, Detail: "btop", Provider: model.ProviderClaude}, nil), "working", board.KindRunning},
+		{"pr-open", single(model.Activity{State: model.StateCompleted}, &model.PR{State: model.PROpen}), "pr-open", board.KindPR},
+		{"parked", single(model.Activity{State: model.StateParked}, nil), "parked", board.KindDone},
+		{"watching", func() model.State {
+			return model.State{
+				Sessions: []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
+				Workspaces: []model.Workspace{
+					{ID: "w1", SessionID: "s1", Name: "orch", NameSet: true, Tabs: []model.Tab{{ID: "t1", Layout: &lay.Node{Pane: "p1"}}}, ActiveTab: "t1"},
+					{ID: "w2", SessionID: "s1", Name: "kid", NameSet: true, Parent: "w1", Tabs: []model.Tab{{ID: "t2", Layout: &lay.Node{Pane: "p2"}}}, ActiveTab: "t2"},
+				},
+				Panes: []model.Pane{
+					{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+					{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderAntigravity},
+				},
+				Activities: []model.Activity{
+					{PaneID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: now},
+					{PaneID: "p2", WorkspaceID: "w2", Provider: model.ProviderAntigravity, State: model.StateWorking, UpdatedAt: now},
+				},
+			}
+		}, "working", board.KindWatching},
+		{"multi-pane-done-and-working", func() model.State {
+			return model.State{
+				Sessions: []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
+				Workspaces: []model.Workspace{
+					{ID: "w1", SessionID: "s1", Name: "split", NameSet: true, Tabs: []model.Tab{{ID: "t1", Layout: &lay.Node{Children: []*lay.Node{{Pane: "p1"}, {Pane: "p2"}}}}}, ActiveTab: "t1"},
+				},
+				Panes: []model.Pane{
+					{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+					{ID: "p2", WorkspaceID: "w1", Provider: model.ProviderCodex},
+				},
+				Activities: []model.Activity{
+					{PaneID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: now},
+					{PaneID: "p2", WorkspaceID: "w1", Provider: model.ProviderCodex, State: model.StateWorking, UpdatedAt: now},
+				},
+			}
+		}, "working", board.KindWorking},
+		{"multi-pane-done-and-background", func() model.State {
+			return model.State{
+				Sessions: []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
+				Workspaces: []model.Workspace{
+					{ID: "w1", SessionID: "s1", Name: "split", NameSet: true, Tabs: []model.Tab{{ID: "t1", Layout: &lay.Node{Children: []*lay.Node{{Pane: "p1"}, {Pane: "p2"}}}}}, ActiveTab: "t1"},
+				},
+				Panes: []model.Pane{
+					{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+					{ID: "p2", WorkspaceID: "w1", Provider: model.ProviderAntigravity},
+				},
+				Activities: []model.Activity{
+					{PaneID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: now},
+					{PaneID: "p2", WorkspaceID: "w1", Provider: model.ProviderAntigravity, State: model.StateWorking, Background: true, UpdatedAt: now},
+				},
+			}
+		}, "working", board.KindWorking},
+		{"multi-pane-error-beats-approval", func() model.State {
+			return model.State{
+				Sessions: []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
+				Workspaces: []model.Workspace{
+					{ID: "w1", SessionID: "s1", Name: "split", NameSet: true, Tabs: []model.Tab{{ID: "t1", Layout: &lay.Node{Children: []*lay.Node{{Pane: "p1"}, {Pane: "p2"}}}}}, ActiveTab: "t1"},
+				},
+				Panes: []model.Pane{
+					{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+					{ID: "p2", WorkspaceID: "w1", Provider: model.ProviderCodex},
+				},
+				Activities: []model.Activity{
+					{PaneID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude, State: model.StateError, Detail: "boom", UpdatedAt: now},
+					{PaneID: "p2", WorkspaceID: "w1", Provider: model.ProviderCodex, State: model.StatePendingApproval, Detail: "Run make?", UpdatedAt: now},
+				},
+			}
+		}, "done", board.KindError},
+		{"multi-pane-asking-subrow", func() model.State {
+			return model.State{
+				Sessions: []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
+				Workspaces: []model.Workspace{
+					{ID: "w1", SessionID: "s1", Name: "split", NameSet: true, Tabs: []model.Tab{{ID: "t1", Layout: &lay.Node{Children: []*lay.Node{{Pane: "p1"}, {Pane: "p2"}}}}}, ActiveTab: "t1"},
+				},
+				Panes: []model.Pane{
+					{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+					{ID: "p2", WorkspaceID: "w1", Provider: model.ProviderCodex},
+				},
+				Activities: []model.Activity{
+					{PaneID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
+					{PaneID: "p2", WorkspaceID: "w1", Provider: model.ProviderCodex, State: model.StatePendingApproval, Detail: "Run make?", UpdatedAt: now},
+				},
+			}
+		}, "blocked", board.KindApproval},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st := c.setup()
+			v := newView(layout.Context{Now: now}, th, &st, "s1", "")
+			rowAct := v.rowActivity("w1")
+			if rowAct == nil {
+				t.Fatalf("rowActivity(w1) is nil")
+			}
+			rowMark := markOf(th, *rowAct)
+			card := cardFor(v, st.Workspaces[0])
+			if card.act == nil {
+				t.Fatalf("card.act is nil, row has %+v", rowAct)
+			}
+			cardMark := markOf(th, *card.act)
+			if cardMark.word != rowMark.word || cardMark.dot != rowMark.dot || cardMark.ring != rowMark.ring {
+				t.Errorf("hover mark (%q, dot=%v, ring=%v) != row mark (%q, dot=%v, ring=%v)",
+					cardMark.word, cardMark.dot, cardMark.ring, rowMark.word, rowMark.dot, rowMark.ring)
+			}
+			labels := cardLabels(th, card)
+			// Verify the rendered state label itself matches rowMark.word (not
+			// merely a detail or sub-pane label further down the card).
+			stateIdx := 1 // after title when there is no folder/branch/PR
+			if st.PRs["w1"].State != "" {
+				stateIdx = 3 // title, branch, PR summary, then state
+			}
+			if len(labels) <= stateIdx || labels[stateIdx] != rowMark.word {
+				t.Errorf("hover card state label at [%d] = %q (all %q), want row state %q", stateIdx, labels[min(stateIdx, len(labels)-1)], labels, rowMark.word)
+			}
+
+			bd := board.Derive(&st, board.Options{Session: "s1", Now: now})
+			if got := bd.All["w1"].Kind; got != c.wantBoard {
+				t.Errorf("board kind = %v, want %v", got, c.wantBoard)
+			}
+			lsRows := control.Tabs(st, "s1", nil)
+			var gotLS string
+			for _, r := range lsRows {
+				if r.ID == "w1" {
+					gotLS = r.State
+				}
+			}
+			if gotLS != c.wantLS {
+				t.Errorf("ls --json state = %q, want %q", gotLS, c.wantLS)
 			}
 		})
 	}

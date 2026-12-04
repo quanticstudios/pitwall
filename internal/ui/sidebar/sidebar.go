@@ -686,8 +686,10 @@ func buildView(gtx layout.Context, th *theme.Theme, st *model.State, session, ac
 	if v.now.IsZero() {
 		v.now = time.Now()
 	}
+	tabActs := st.TabActivities()
 	acts, unseen := map[string][]model.Activity{}, map[string][]model.Activity{}
 	for _, a := range st.Activities {
+		a = st.AwaitPR(a)
 		acts[a.WorkspaceID] = append(acts[a.WorkspaceID], a)
 		if a.Unseen {
 			unseen[a.WorkspaceID] = append(unseen[a.WorkspaceID], a)
@@ -729,11 +731,11 @@ func buildView(gtx layout.Context, th *theme.Theme, st *model.State, session, ac
 		} else {
 			v.byProject[g] = append(v.byProject[g], ws)
 		}
-		v.activity[ws.ID] = model.Aggregate(acts[ws.ID])
+		v.activity[ws.ID] = tabActs[ws.ID]
 		if ws.Status != "" {
 			v.status[ws.ID] = ws.Status
 		}
-		if u := model.Aggregate(unseen[ws.ID]); u != nil {
+		if u := model.Aggregate(unseen[ws.ID]); u != nil && (v.activity[ws.ID] == nil || v.activity[ws.ID].State != model.StateWatching) {
 			v.unseen[ws.ID] = u
 		}
 		if p := AgentOf(st, ws); p != "" {
@@ -768,18 +770,10 @@ func buildView(gtx layout.Context, th *theme.Theme, st *model.State, session, ac
 		}
 	}
 	v.own = map[string]*model.Activity{}
-	watching := st.Watching()
 	for r, kids := range v.kids {
-		// An orchestrator whose own turn ended reads as Watching while a
-		// worker works, not as a green Done above blue workers.
-		a := v.activity[r]
-		v.own[r] = a
-		if watching[r] {
-			w := *a
-			w.State, w.Unseen = model.StateWatching, false
-			v.activity[r] = &w
-			delete(v.unseen, r)
-		}
+		// TabActivities already promoted finished roots with working children
+		// to StateWatching; keep that as v.own[r] before asking workers fold in.
+		v.own[r] = v.activity[r]
 		// Folded, the row then shows the most urgent of it and its
 		// workers that ask, so a worker that asks shows on it folded or
 		// not; a tie stays its own. Separate, each worker's row shows its own.

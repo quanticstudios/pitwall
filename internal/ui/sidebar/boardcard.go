@@ -273,7 +273,8 @@ func (s *Sidebar) cardPill(card board.Card) func(gtx layout.Context, th *theme.T
 		}
 	}
 	return func(gtx layout.Context, th *theme.Theme, base color.NRGBA) layout.Dimensions {
-		return statePill(gtx, th, t, a, PillText(a), StateColor(th, a.State), base)
+		m := markOf(th, a)
+		return statePill(gtx, th, t, a, m.word, m.dot, base)
 	}
 }
 

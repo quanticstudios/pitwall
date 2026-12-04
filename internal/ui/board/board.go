@@ -241,23 +241,20 @@ type Board struct {
 // Count is how many cards column c shows.
 func (b *Board) Count(c Column) int { return len(b.Cols[c]) }
 
-// stateIndex pre-indexes activities, agent panes and programs per workspace
-// in one linear pass over st, avoiding O(W*P) and O(W^2) scans in Derive and NeedCount.
+// stateIndex pre-indexes agent panes and programs per workspace
+// in one linear pass over st, avoiding O(W*P) scans in Derive and NeedCount.
 type stateIndex struct {
-	acts     map[string][]model.Activity
 	agentTab map[string]bool
 	prog     map[string]*model.Program
 }
 
 func indexState(st *model.State) stateIndex {
 	idx := stateIndex{
-		acts:     make(map[string][]model.Activity, len(st.Workspaces)),
 		agentTab: make(map[string]bool, len(st.Workspaces)),
 		prog:     make(map[string]*model.Program),
 	}
 	paneAct := make(map[string]model.Provider, len(st.Activities))
 	for _, a := range st.Activities {
-		idx.acts[a.WorkspaceID] = append(idx.acts[a.WorkspaceID], a)
 		if _, seen := paneAct[a.PaneID]; !seen {
 			paneAct[a.PaneID] = a.Provider
 		}
@@ -294,7 +291,7 @@ func rootOf(byID map[string]*model.Workspace, w model.Workspace) string {
 func Derive(st *model.State, o Options) Board {
 	b := Board{All: make(map[string]Card, len(st.Workspaces))}
 	idx := indexState(st)
-	watching := st.Watching()
+	tabActs := st.TabActivities()
 	wsByID := make(map[string]*model.Workspace, len(st.Workspaces))
 	for i := range st.Workspaces {
 		wsByID[st.Workspaces[i].ID] = &st.Workspaces[i]
@@ -314,7 +311,7 @@ func Derive(st *model.State, o Options) Board {
 			b.Settled++
 			continue
 		}
-		c := cardOfIndexed(w, idx.acts[w.ID], idx.agentTab[w.ID], idx.prog[w.ID], watching[w.ID], o.Now)
+		c := cardOfIndexed(w, tabActs[w.ID], idx.agentTab[w.ID], idx.prog[w.ID], o.Now)
 		c.Host, c.GuardDeny = host, o.GuardDeny
 		if c.Kind == KindApproval && c.Tab.Chat == "" {
 			c.ans, c.ansSet = c.computeAnswers(), true
@@ -397,29 +394,12 @@ func taskInScope(st *model.State, t model.Task, o Options) bool {
 	return true
 }
 
-// rank orders the kinds a tab's panes may have: the card shows its most
-// pressing one.
-var rank = map[Kind]int{
-	KindApproval: 10, KindInput: 9, KindPlan: 8, KindError: 7, KindLimit: 6,
-	KindWorking: 5, KindWatching: 5, KindRunning: 4, KindPR: 3, KindDone: 2,
-}
-
-// cardOfIndexed is tab w's card using pre-indexed activities, agent status and program.
-func cardOfIndexed(w model.Workspace, acts []model.Activity, agentTab bool, prog *model.Program, watching bool, now time.Time) Card {
-	c := Card{ID: w.ID, Tab: w, Kind: -1}
-	for _, a := range acts {
-		if !agentTab && a.State == model.StateTerminalRunning {
-			continue // a plain shell's command, unless it reports its status
-		}
-		k := kindOf(a, now)
-		if watching && k == KindDone {
-			k = KindWatching
-		}
-		if c.Kind < 0 || rank[k] > rank[c.Kind] || rank[k] == rank[c.Kind] && a.UpdatedAt.After(c.Act.UpdatedAt) {
-			c.Kind, c.Act = k, a
-		}
-	}
-	if c.Kind >= 0 {
+// cardOfIndexed is tab w's card using its canonical tab activity, agent status
+// and program.
+func cardOfIndexed(w model.Workspace, act *model.Activity, agentTab bool, prog *model.Program, now time.Time) Card {
+	c := Card{ID: w.ID, Tab: w}
+	if act != nil && (agentTab || act.State != model.StateTerminalRunning) {
+		c.Kind, c.Act = kindOf(*act, now), *act
 		return c
 	}
 	if prog != nil {
@@ -521,32 +501,21 @@ func sortColumn(col Column, cs []Card) {
 // button's badge.
 func NeedCount(st *model.State, hosts map[string]string, now time.Time) int {
 	idx := indexState(st)
+	tabActs := st.TabActivities()
 	n := 0
 	for _, w := range st.Workspaces {
 		if w.Detached || w.SnoozedUntil.After(now) || !w.Settled.IsZero() {
 			continue
 		}
-		agentTab := idx.agentTab[w.ID]
-		hasAct, needs := false, false
-		for _, a := range idx.acts[w.ID] {
-			if !agentTab && a.State == model.StateTerminalRunning {
-				continue
+		if act := tabActs[w.ID]; act != nil && (idx.agentTab[w.ID] || act.State != model.StateTerminalRunning) {
+			if ColumnOf(kindOf(*act, now)) == NeedsYou {
+				n++
 			}
-			hasAct = true
-			if ColumnOf(kindOf(a, now)) == NeedsYou {
-				needs = true
-				break
-			}
-		}
-		if needs {
-			n++
 			continue
 		}
-		if !hasAct {
-			if p := idx.prog[w.ID]; p != nil {
-				if k, ok := programKind(*p); ok && ColumnOf(k) == NeedsYou {
-					n++
-				}
+		if p := idx.prog[w.ID]; p != nil {
+			if k, ok := programKind(*p); ok && ColumnOf(k) == NeedsYou {
+				n++
 			}
 		}
 	}

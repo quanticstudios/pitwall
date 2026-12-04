@@ -1172,6 +1172,7 @@ func listTabs(out io.Writer, state model.State, session string, only map[string]
 			}
 		}
 	}
+	tabActs := state.TabActivities()
 	var chats []model.Chat
 	for _, i := range rows {
 		tab := tabs[i]
@@ -1182,13 +1183,7 @@ func listTabs(out io.Writer, state model.State, session string, only map[string]
 			continue // listed under chats
 		}
 		label, since := "idle", "-"
-		var activities []model.Activity
-		for _, a := range state.Activities {
-			if a.WorkspaceID == tab.ID {
-				activities = append(activities, a)
-			}
-		}
-		if a := model.Aggregate(activities); a != nil {
+		if a := tabActs[tab.ID]; a != nil {
 			label = model.PillLabel(*a)
 			if !a.UpdatedAt.IsZero() {
 				since = ago(time.Since(a.UpdatedAt))
