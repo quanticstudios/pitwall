@@ -127,6 +127,10 @@ func (u *ui) openFind() {
 	if id == "" {
 		return
 	}
+	u.closeFleet()
+	u.panel.view.Blur()
+	u.nav.sidebarKeys = false
+	u.leaveSidebar()
 	if u.find.pane != id {
 		u.find = findBar{pane: id}
 		u.find.ed.SingleLine = true

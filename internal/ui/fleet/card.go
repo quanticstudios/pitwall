@@ -57,6 +57,9 @@ func Lands(l *graph.Lane, base string) string {
 		}
 		return "the planned PR"
 	}
+	if l.Ring != nil && l.Ring.Base != "" {
+		base = l.Ring.Base
+	}
 	switch {
 	case l.Ring == nil:
 		return "Into " + base + ", no PR yet"

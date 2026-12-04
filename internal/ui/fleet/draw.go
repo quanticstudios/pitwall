@@ -1,7 +1,6 @@
 package fleet
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -815,19 +814,26 @@ func (v *View) drawBar(gtx layout.Context, th *theme.Theme, f Frame, r image.Rec
 	mid := h / 2
 	x := float32(18)
 	x += p.text(graph.Point{X: x, Y: mid - 10}, semi(th.UIFont), theme.Large, th.Fg, "Fleet") + 14
-	var names []string
-	for _, o := range f.Graph.Orchestrators {
-		names = append(names, o.Name)
-	}
-	if len(names) > 0 {
-		txt := names[0]
-		if len(names) > 1 {
-			txt = fmt.Sprintf("%d orchestrators", len(names))
-		}
-		x += p.text(graph.Point{X: x, Y: mid - 9}, th.UIFont, theme.Body, th.Muted, txt) + 14
-	}
 	right := float32(r.Dx())/p.px - 18
+	// Close [Esc] ends the bar, as the mockup's.
+	{
+		m := op.Record(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(r.Dx(), r.Dy())}
+		d := kit.ButtonHint(g, th, &v.close, kit.Secondary, kit.Small, "Close", "Esc")
+		call := m.Stop()
+		right -= float32(d.Size.X) / p.px
+		co := op.Offset(image.Pt(int(right*p.px), (r.Dy()-d.Size.Y)/2)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		co.Pop()
+		right -= 12
+	}
 	ddX := right - float32(ddW)
+	if room := min(float32(180), ddX-110-x); room >= 80 {
+		tr := image.Rectangle{Min: p.pt(graph.Point{X: x, Y: mid - 14}).Round(), Max: p.pt(graph.Point{X: x + room, Y: mid + 14}).Round()}
+		v.drawScope(gtx, th, f, tr)
+		x += room + 12
+	}
 	for _, c := range chips(th, f.Graph) {
 		txt := strconv.Itoa(c.n) + " " + c.word
 		m := op.Record(gtx.Ops)
@@ -855,26 +861,8 @@ func (v *View) drawBar(gtx layout.Context, th *theme.Theme, f Frame, r image.Rec
 	p.textC(ddX-98+lw+17, mid-8, mono(th), theme.Small, th.Muted, "M")
 
 	tr := image.Rectangle{Min: p.pt(graph.Point{X: ddX, Y: mid - 14}).Round(), Max: p.pt(graph.Point{X: right, Y: mid + 14}).Round()}
-	to := op.Offset(tr.Min).Push(gtx.Ops)
-	g := gtx
-	g.Constraints = layout.Exact(tr.Size())
-	kit.Clickable(g, &v.ddBtn, func(gtx layout.Context) layout.Dimensions {
-		sz := gtx.Constraints.Max
-		ring := th.BorderStrong
-		if v.ddBtn.Hovered() || v.ddOpen {
-			ring = theme.Mix(th.Bg, th.Fg, 0.45)
-		}
-		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(image.Rectangle{Max: sz}.Inset(1), gtx.Dp(theme.RadiusControl)-1).Op(gtx.Ops))
-		q := pen{gtx: gtx, th: th, px: p.px}
-		hh := float32(sz.Y) / p.px
-		q.textW(graph.Point{X: 10, Y: hh/2 - 9}, th.UIFont, theme.Body, th.Fg, MessageLabels[v.Messages], float32(sz.X)/p.px-34)
-		o := op.Offset(image.Pt(sz.X-gtx.Dp(22), (sz.Y-gtx.Dp(14))/2)).Push(gtx.Ops)
-		sidebar.Icon(gtx, "chevron-down", gtx.Dp(14), th.Muted)
-		o.Pop()
-		return layout.Dimensions{Size: sz}
-	})
-	to.Pop()
+	v.ddRect = tr.Add(r.Min)
+	drawDropdownTrigger(gtx, th, tr, &v.ddBtn, MessageLabels[v.Messages], v.ddOpen)
 	if v.ddOpen {
 		items := make([]kit.DropdownItem, len(MessageLabels))
 		for i := range items {
@@ -889,6 +877,77 @@ func (v *View) drawBar(gtx layout.Context, th *theme.Theme, f Frame, r image.Rec
 			v.ddOpen = false
 		}
 	}
+}
+
+func (v *View) drawScope(gtx layout.Context, th *theme.Theme, f Frame, tr image.Rectangle) {
+	for v.scopeBtn.Clicked(gtx) {
+		v.scopeOpen = !v.scopeOpen
+		if v.scopeOpen {
+			v.ddOpen = false
+			v.dd.Close(gtx)
+			v.scopeMenu.Open(gtx.Now)
+		} else {
+			v.scopeMenu.Close(gtx)
+		}
+	}
+	choices := f.Orchestrators
+	if choices == nil {
+		choices = f.Graph.Orchestrators
+	}
+	const all = "All orchestrators"
+	sel, label := 0, all
+	for i, o := range choices {
+		if o.ID == v.Scope {
+			sel, label = i+1, o.Name
+		}
+	}
+	drawDropdownTrigger(gtx, th, tr, &v.scopeBtn, label, v.scopeOpen)
+	if !v.scopeOpen {
+		return
+	}
+	items := make([]kit.DropdownItem, len(choices)+1)
+	for len(v.scopeRows) < len(items) {
+		v.scopeRows = append(v.scopeRows, new(widget.Clickable))
+	}
+	items[0] = kit.DropdownItem{Btn: v.scopeRows[0], Label: all}
+	for i, o := range choices {
+		items[i+1] = kit.DropdownItem{Btn: v.scopeRows[i+1], Label: o.Name}
+	}
+	v.scopeMenu.Anchor, v.scopeMenu.Bounds = tr, image.Rectangle{Max: gtx.Constraints.Max}
+	at := image.Pt(tr.Min.X, tr.Max.Y+gtx.Dp(4))
+	picked, done := v.scopeMenu.Layout(gtx, th, at, max(tr.Dx(), gtx.Dp(180)), items, sel, dropdownStyle(th))
+	if picked >= 0 && picked != sel {
+		v.Scope, v.Selected, v.scroll, v.panX = "", "", 0, 0
+		if picked > 0 {
+			v.Scope = choices[picked-1].ID
+		}
+	}
+	if done {
+		v.scopeOpen = false
+	}
+}
+
+func drawDropdownTrigger(gtx layout.Context, th *theme.Theme, tr image.Rectangle, btn *widget.Clickable, label string, open bool) {
+	to := op.Offset(tr.Min).Push(gtx.Ops)
+	g := gtx
+	g.Constraints = layout.Exact(tr.Size())
+	kit.Clickable(g, btn, func(gtx layout.Context) layout.Dimensions {
+		sz := gtx.Constraints.Max
+		ring := th.BorderStrong
+		if btn.Hovered() || open {
+			ring = theme.Mix(th.Bg, th.Fg, 0.45)
+		}
+		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(image.Rectangle{Max: sz}.Inset(1), gtx.Dp(theme.RadiusControl)-1).Op(gtx.Ops))
+		q := pen{gtx: gtx, th: th, px: gtx.Metric.PxPerDp}
+		hh := float32(sz.Y) / q.px
+		q.textW(graph.Point{X: 10, Y: hh/2 - 9}, th.UIFont, theme.Body, th.Fg, label, float32(sz.X)/q.px-34)
+		o := op.Offset(image.Pt(sz.X-gtx.Dp(22), (sz.Y-gtx.Dp(14))/2)).Push(gtx.Ops)
+		sidebar.Icon(gtx, "chevron-down", gtx.Dp(14), th.Muted)
+		o.Pop()
+		return layout.Dimensions{Size: sz}
+	})
+	to.Pop()
 }
 
 func (v *View) drawTicker(gtx layout.Context, th *theme.Theme, f Frame, r image.Rectangle) {

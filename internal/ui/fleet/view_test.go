@@ -58,6 +58,40 @@ func (h *harness) click(p f32.Point) {
 	)
 }
 
+func TestFleetScopeDropdown(t *testing.T) {
+	h := newHarness(Fake(shotNow))
+	h.f.Orchestrators = []graph.Orchestrator{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}}
+	h.frame(0)
+	h.frame(0)
+	h.click(f32.Pt(137, 26))
+	h.frame(time.Millisecond)
+	h.frame(time.Second)
+	if h.v.Scope != "" || !h.v.scopeOpen {
+		t.Fatalf("opened scope %q, dropdown open %v", h.v.Scope, h.v.scopeOpen)
+	}
+	h.key(key.NameDownArrow)
+	h.frame(time.Millisecond)
+	h.key(key.NameDownArrow)
+	h.frame(time.Millisecond)
+	h.key(key.NameReturn)
+	h.frame(time.Millisecond)
+	if h.v.Scope != "two" || h.v.scopeOpen {
+		t.Fatalf("picked scope %q, dropdown open %v", h.v.Scope, h.v.scopeOpen)
+	}
+	h.frame(time.Millisecond)
+	h.click(f32.Pt(137, 26))
+	h.frame(time.Millisecond)
+	h.frame(time.Second)
+	if !h.v.scopeOpen {
+		t.Fatal("the scope dropdown did not reopen")
+	}
+	h.key(key.NameEscape)
+	h.frame(time.Millisecond)
+	if h.v.scopeOpen || h.res.Close {
+		t.Fatalf("after Esc, dropdown open %v, close Fleet %v", h.v.scopeOpen, h.res.Close)
+	}
+}
+
 // lanePt is the view point on lane id's line, past its start.
 func (h *harness) lanePt(t *testing.T, id string) f32.Point {
 	t.Helper()
@@ -136,7 +170,7 @@ func TestMKeyTogglesOffAndLive(t *testing.T) {
 func TestDropdownPicksToday(t *testing.T) {
 	h := newHarness(Fake(shotNow))
 	h.frame(0)
-	trigger := f32.Pt(float32(h.size.X)-18-float32(ddW)/2, float32(barH)/2)
+	trigger := f32.Pt(float32(h.v.ddRect.Min.X+h.v.ddRect.Max.X)/2, float32(barH)/2)
 	h.click(trigger)
 	h.frame(time.Millisecond)
 	if !h.v.ddOpen {
@@ -231,9 +265,20 @@ func TestSplit(t *testing.T) {
 }
 
 // BenchmarkFrame24 draws a 24-worker frame with Messages on Today.
-func BenchmarkFrame24(b *testing.B) {
+func BenchmarkFrame24(b *testing.B) { benchFrame24(b, false) }
+
+// BenchmarkFrame24Inspector is BenchmarkFrame24 with a worker selected and
+// the inspector beside the map.
+func BenchmarkFrame24Inspector(b *testing.B) { benchFrame24(b, true) }
+
+func benchFrame24(b *testing.B, inspect bool) {
 	f := FakeMany(shotNow, 24)
 	v := &View{Messages: graph.MessagesToday}
+	if inspect {
+		v.Selected = f.Graph.Lanes()[0].ID
+		f.Inspect = Inspect{Question: "Scroll or wrap?", Options: []crew.Option{{Label: "Scroll"}, {Label: "Wrap"}},
+			Messages: []Post{{At: shotNow, From: "pitwall", To: "ENG-1", Text: "Past the timebox."}}, Presets: []string{"Opus high", "Sol xhigh"}}
+	}
 	th := theme.Dark()
 	var r input.Router
 	var ops op.Ops

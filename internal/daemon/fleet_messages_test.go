@@ -28,6 +28,58 @@ func enableFleetHistory(t *testing.T, d *Daemon) {
 	t.Cleanup(d.closeFleetJournal)
 }
 
+func TestFleetMessagesSocketPages(t *testing.T) {
+	f := &fakes{}
+	f.saved.Sessions = []model.Session{{ID: "s", Name: "work"}, {ID: "other", Name: "other"}}
+	f.saved.Workspaces = []model.Workspace{{ID: "worker", SessionID: "s"}, {ID: "outside", SessionID: "other"}}
+	path := filepath.Join(t.TempDir(), "fleet.jsonl")
+	at := time.Now().UTC()
+	file, err := os.Create(path)
+	must(t, err)
+	enc := json.NewEncoder(file)
+	for _, m := range []model.FleetMessage{
+		{ID: "z", At: at, Seq: 1, To: model.FleetActor{Workspace: "worker"}},
+		{ID: "a", At: at, Seq: 2, To: model.FleetActor{Workspace: "worker"}},
+		{ID: "next", At: at.Add(time.Second), Seq: 3, To: model.FleetActor{Workspace: "worker"}},
+		{ID: "outside", At: at.Add(2 * time.Second), Seq: 4, To: model.FleetActor{Workspace: "outside"}},
+	} {
+		must(t, enc.Encode(m))
+	}
+	must(t, file.Close())
+	d, sock, stop := runDaemon(t, f, func(o *Options) { o.FleetMessages = path })
+	defer stop()
+	c := dialHello(t, sock, proto.Hello{Kind: "cli", Version: proto.Version, Level: proto.Level})
+	query := proto.FleetMessages{ID: 1, Since: at, Session: "s", Limit: 1}
+	read := func(want string) {
+		t.Helper()
+		r := c.waitFor("fleet page", func(m any) bool { _, ok := m.(proto.FleetMessagesResult); return ok }).(proto.FleetMessagesResult)
+		if r.Err != "" || r.ID != query.ID || len(r.Messages) != 1 || r.Messages[0].ID != want {
+			t.Fatalf("page for %+v: %+v, want %s", query, r, want)
+		}
+	}
+	func() {
+		d.fleetJournal.disk.Lock()
+		defer d.fleetJournal.disk.Unlock()
+		c.send(query)
+		c.send(proto.Sync{})
+		c.waitFor("sync during a blocked journal read", func(m any) bool { _, ok := m.(proto.StateMsg); return ok })
+	}()
+	read("z")
+	query.ID++
+	query.AfterSeq, query.AfterID = 1, "z"
+	c.send(query)
+	read("a")
+	query.ID++
+	query.AfterSeq, query.AfterID = 2, "gone-from-the-journal"
+	c.send(query)
+	read("next")
+	query.ID++
+	query.AfterSeq, query.AfterID = 0, ""
+	query.Since = at.Add(time.Second)
+	c.send(query)
+	read("next")
+}
+
 func expectFleetMessage(t *testing.T, m model.FleetMessage, kind model.FleetMessageKind, state model.FleetMessageState, from model.FleetActorKind, pane string) {
 	t.Helper()
 	if m.ID == "" || m.At.IsZero() || m.Kind != kind || m.State != state || m.From.Kind != from || m.To.Pane != pane {

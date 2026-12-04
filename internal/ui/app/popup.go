@@ -113,6 +113,7 @@ func (u *ui) popupKey(st *model.State, e key.Event) bool {
 	if ws == nil || ws.Chat != "" || u.nav.popup() != "" || shownTab(ws) == nil {
 		return true
 	}
+	u.revealActionTarget()
 	u.send(openPopup(ws.ID, pp))
 	return true
 }

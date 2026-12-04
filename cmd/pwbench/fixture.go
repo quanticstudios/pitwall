@@ -25,6 +25,9 @@ func fixture(args []string) error {
 		return err
 	}
 	rate := 250 * time.Millisecond
+	if workload == "fleet24" {
+		rate = time.Hour
+	}
 	if workload == "titles" {
 		rate = 100 * time.Millisecond
 	}

@@ -21,15 +21,15 @@ import (
 // activity. Clearing it here too keeps the ring and the sidebar from
 // flashing during the round trip. It also tells the daemon whenever the
 // pane shown that way changes, "" for none, so a bell there stays quiet.
-// The settings page, the board and the monitor (covered or not), the
-// review view and the reader hide the panes; a peek's pane shows over
+// The settings page, the board, the fleet view and the monitor (covered
+// or not), the review view and the reader hide the panes; a peek's pane shows over
 // all of them.
 func (u *ui) markSeen(st *model.State) {
 	f := u.nav.focused()
 	if w := findWorkspace(st, u.nav.workspace); f == "" && w != nil && w.Chat != "" {
 		f = w.Chat // a chat tab shows its chat, whose activity has the chat's id
 	}
-	if !u.winFocused || u.settings.Shown() || u.boardOn || u.mon.on || u.review.on || u.reader.On() {
+	if !u.winFocused || u.settings.Shown() || u.boardOn || u.fleet.on || u.mon.on || u.review.on || u.reader.On() {
 		f = ""
 	}
 	if u.nav.peek != "" && u.winFocused {

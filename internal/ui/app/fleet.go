@@ -1,0 +1,441 @@
+package app
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	"gioui.org/io/key"
+	gl "gioui.org/layout"
+	"gioui.org/op"
+
+	"github.com/quanticstudios/pitwall/internal/crew"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/fleet"
+	"github.com/quanticstudios/pitwall/internal/ui/panel"
+)
+
+// fleetUI is the fleet view over the panes, opened over tab ws.
+type fleetUI struct {
+	on   bool
+	ws   string
+	view fleet.View
+	// back is what had the keyboard when it opened, for its close: a pane
+	// takes it back by itself, Crew and the sidebar are given it.
+	back string // "", "crew" or "sidebar"
+
+	shownWorker    *panel.Worker
+	shownInspect   fleet.Inspect
+	answersVisible bool
+
+	msgID       uint64
+	msgSession  string
+	askedAt     time.Time
+	waiting     bool
+	page        []model.FleetMessage // pages in progress, oldest first
+	msgs        []model.FleetMessage // today's messages, newest first
+	note        string               // what happened to the last respawn
+	noteErr     bool
+	noteFor     string // the lane the note is about
+	respawnPane string // the pane a respawn is replacing
+	oldRefusal  string // the notice dismissed before the current respawn
+}
+
+// FleetReader is a backend that hands over FleetMessagesResult replies.
+type FleetReader interface {
+	FleetMessageResults() []proto.FleetMessagesResult
+}
+
+// fleetPoll is how often an open fleet view asks for today's messages.
+const fleetPoll = 10 * time.Second
+
+// toggleFleet opens the fleet view in place of the panes and the agent
+// panel, or closes it.
+func (u *ui) toggleFleet() {
+	if u.fleet.on {
+		u.closeFleet()
+		return
+	}
+	u.fleet.back = ""
+	switch {
+	case u.panel.view.CrewFocused():
+		u.fleet.back = "crew"
+	case u.sidebar.Focused():
+		u.fleet.back = "sidebar"
+		u.leaveSidebar() // its mode would keep the keyboard from the view
+	}
+	u.settings.Hide()
+	u.review.hide()
+	u.reader.Close()
+	u.boardOn, u.mon.on = false, false
+	u.nav.peek = ""
+	u.fleet.on, u.fleet.ws = true, u.nav.workspace
+	u.fleet.view.Focus()
+	u.fleet.msgID++
+	u.fleet.askedAt, u.fleet.waiting, u.fleet.page = time.Time{}, false, nil
+}
+
+// closeFleet closes the fleet view and gives the keyboard back to what
+// had it when it opened.
+func (u *ui) closeFleet() {
+	if !u.fleet.on {
+		return
+	}
+	u.fleet.on = false
+	u.nav.peek = ""
+	u.fleet.shownWorker = nil
+	switch u.fleet.back {
+	case "crew":
+		u.panel.view.FocusCrew()
+	case "sidebar":
+		if !u.sidebar.Focused() {
+			u.nav.sidebarKeys = true
+		}
+	}
+	u.fleet.back = ""
+}
+
+func (u *ui) fleetKey(e key.Event) bool {
+	if u.fleet.on && u.nav.peek != "" && e.State == key.Press && e.Name == key.NameSpace && e.Modifiers == 0 {
+		u.nav.peek, u.nav.swallow = "", e.Name
+		u.fleet.view.Focus()
+		return true
+	}
+	return false
+}
+
+func (u *ui) fleetAnswer(st *model.State, allow bool) {
+	w := u.fleet.shownWorker
+	if u.nav.workspace != u.fleet.ws || u.settings.Shown() || u.review.on || u.reader.On() ||
+		!u.fleet.answersVisible || w == nil || w.ID != u.fleet.view.Selected {
+		return
+	}
+	for i, o := range u.fleet.shownInspect.Options {
+		if o.Approval && !o.Disabled && o.Allow == allow {
+			u.fleetAct(st, fleet.Act{Kind: fleet.ActAnswer, Lane: w.ID, Option: i}, w, u.fleet.shownInspect)
+			return
+		}
+	}
+}
+
+// layoutFleet draws the fleet view, or the panes again once another tab
+// is shown (from the keyboard or the sidebar, say).
+func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
+	if u.nav.workspace != u.fleet.ws {
+		u.fleet.on, u.fleet.back = false, ""
+		u.nav.peek = ""
+		u.fleet.shownWorker = nil
+		u.layoutPanes(gtx, st)
+		return
+	}
+	u.fleetMessages(gtx)
+	f, workers := u.fleetFrame(st, gtx.Now)
+	selected, scope := u.fleet.view.Selected, u.fleet.view.Scope
+	res := u.fleet.view.Layout(gtx, u.th, f)
+	previousWorker, previousInspect := u.fleet.shownWorker, u.fleet.shownInspect
+	u.fleet.shownWorker, u.fleet.shownInspect = workers[selected], f.Inspect
+	u.fleet.answersVisible = res.AnswersVisible
+	if selected != u.fleet.view.Selected || scope != u.fleet.view.Scope {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	if res.Close {
+		u.closeFleet()
+		gtx.Execute(op.InvalidateCmd{})
+		return
+	}
+	if res.Act.Kind != fleet.ActNone {
+		if res.Act.Kind == fleet.ActAnswer {
+			if previousWorker != nil && previousWorker.ID == res.Act.Lane {
+				u.fleetAct(st, res.Act, previousWorker, previousInspect)
+			}
+		} else {
+			u.fleetAct(st, res.Act, workers[res.Act.Lane], f.Inspect)
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
+}
+
+// fleetAct does what the inspector or a key asked of worker w.
+func (u *ui) fleetAct(st *model.State, a fleet.Act, w *panel.Worker, in fleet.Inspect) {
+	if w == nil {
+		return
+	}
+	switch a.Kind {
+	case fleet.ActShow:
+		u.closeFleet()
+		u.crewAction(st, panel.CrewAction{Kind: panel.CrewOpen, WorkspaceID: w.ID, PaneID: w.PaneID, ChatID: w.ChatID})
+	case fleet.ActPeek:
+		u.openPeek(st, w.ID, w.PaneID)
+	case fleet.ActAnswer:
+		if a.Option < 0 || a.Option >= len(in.Options) || in.Options[a.Option].Disabled {
+			return
+		}
+		if u.fleet.noteFor == w.ID {
+			u.fleet.noteFor, u.fleet.respawnPane = "", ""
+		}
+		u.crewAction(st, panel.AnswerAction(w, in.Options[a.Option]))
+	case fleet.ActRespawn:
+		if u.link().Level < proto.Since(proto.RespawnAs{}) {
+			u.fleetNote(w.ID, "The daemon runs an older pitwall; update it to respawn from here", true)
+			return
+		}
+		oldRefusal := ""
+		if strings.HasPrefix(st.Notice, proto.RespawnRefusedPrefix) {
+			oldRefusal = st.Notice
+			u.send(proto.DismissNotice{Notice: oldRefusal})
+		}
+		if !u.send(proto.RespawnAs{Workspace: w.ID, Pane: a.Pane, Preset: a.Preset}) {
+			u.fleetNote(w.ID, "Not connected to the daemon", true)
+			return
+		}
+		u.fleetNote(w.ID, "Respawning as "+a.Preset+"…", false)
+		u.fleet.respawnPane, u.fleet.oldRefusal = a.Pane, oldRefusal
+	}
+}
+
+func (u *ui) fleetNote(lane, note string, isErr bool) {
+	u.fleet.note, u.fleet.noteErr, u.fleet.noteFor = note, isErr, lane
+	u.fleet.respawnPane = ""
+}
+
+func (u *ui) syncFleetRespawn(st *model.State) {
+	if id := u.fleet.respawnPane; id != "" {
+		p := findPane(st, id)
+		// shortcut: identical refusals share notice text; use a request ID if a retry needs its own result.
+		refused := st.Notice != u.fleet.oldRefusal && strings.HasPrefix(st.Notice, proto.RespawnRefusedPrefix)
+		if st.Notice == "" {
+			u.fleet.oldRefusal = ""
+		}
+		if p == nil || p.Exited || refused {
+			u.fleet.noteFor, u.fleet.respawnPane = "", ""
+		}
+	}
+}
+
+// fleetMessages asks for today's messages when the view opens and every
+// fleetPoll while it stays open, and takes the replies.
+func (u *ui) fleetMessages(gtx gl.Context) {
+	const limit = 512
+	f := &u.fleet
+	if f.msgSession != u.nav.session {
+		f.msgSession = u.nav.session
+		f.msgID++
+		f.askedAt, f.waiting, f.page, f.msgs = time.Time{}, false, nil, nil
+	}
+	link := u.link()
+	if link.State != LinkUp || link.Level < proto.FleetViewActionsLevel || f.msgSession == "" {
+		return
+	}
+	request := func(at time.Time, seq uint64, id string) {
+		f.msgID++
+		f.askedAt = gtx.Now
+		f.waiting = u.send(proto.FleetMessages{ID: f.msgID, Since: at, AfterSeq: seq, AfterID: id, Session: f.msgSession, Limit: limit})
+	}
+	if r, ok := u.b.(FleetReader); ok {
+		for _, res := range r.FleetMessageResults() {
+			if !f.waiting || res.ID != f.msgID {
+				continue
+			}
+			f.waiting = false
+			f.page = append(f.page, res.Messages...)
+			if res.Err == "" && len(res.Messages) == limit {
+				last := f.page[len(f.page)-1]
+				request(last.At, last.Seq, last.ID)
+				continue
+			}
+			if res.Err == "" || f.msgs == nil {
+				slices.Reverse(f.page)
+				f.msgs = f.page
+			}
+			f.page = nil
+		}
+	}
+	if gtx.Now.Sub(f.askedAt) >= fleetPoll {
+		f.page = nil
+		y, m, d := gtx.Now.Local().Date()
+		request(time.Date(y, m, d, 0, 0, 0, 0, time.Local), 0, "")
+	}
+	gtx.Execute(op.InvalidateCmd{At: f.askedAt.Add(fleetPoll)})
+}
+
+// fleetState is st cut to the shown session: its tabs, closed tabs and
+// the plans of its orchestrators.
+func fleetState(st *model.State, session string) model.State {
+	in := map[string]bool{}
+	out := *st
+	out.Workspaces = nil
+	for _, w := range st.Workspaces {
+		if w.SessionID == session {
+			out.Workspaces = append(out.Workspaces, w)
+			in[w.ID] = true
+		}
+	}
+	out.Closed = nil
+	for _, c := range st.Closed {
+		if c.Tab.SessionID == session {
+			out.Closed = append(out.Closed, c)
+			in[c.Tab.ID] = true
+		}
+	}
+	out.Fleet = map[string]model.FleetPlan{}
+	for o, p := range st.Fleet {
+		if in[o] {
+			out.Fleet[o] = p
+		}
+	}
+	return out
+}
+
+// fleetFrame is what the fleet view draws of st at now, and the Crew row
+// of each worker on it, by lane id.
+func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string]*panel.Worker) {
+	fs := fleetState(st, u.nav.session)
+	g := graph.Build(graph.Input{State: fs, Now: now})
+	orchestrators := g.Orchestrators
+	scope := u.fleet.view.Scope
+	if scope != "" {
+		if slices.ContainsFunc(orchestrators, func(o graph.Orchestrator) bool { return o.ID == scope }) {
+			g = graph.Build(graph.Input{State: fs, Orchestrator: scope, Now: now})
+		} else {
+			u.fleet.view.Scope = ""
+		}
+	}
+	f := fleet.Frame{Graph: g, Now: now, Covered: u.nav.peek != "",
+		Orchestrators: orchestrators,
+		Paths:         map[string]string{}, Crew: map[string][]crew.Item{}, Agents: map[string]model.Provider{}}
+	workers := map[string]*panel.Worker{}
+	for _, l := range g.Lanes() {
+		w := findWorkspace(&fs, l.Workspace)
+		if w == nil {
+			continue
+		}
+		id := l.ID
+		row := u.crewWorker(&fs, w, fs.WorkerRow(*w), false)
+		workers[id] = &row
+		f.Paths[id] = fs.LivePath(*w)
+		own := u.crewWorkers(&fs, *w)
+		if id == u.fleet.view.Selected {
+			invalidate := u.invalidate
+			if invalidate == nil {
+				invalidate = func() {}
+			}
+			f.Crew[id] = crew.BuildItems(own, u.crewFeed(&fs, id, invalidate), now)
+			f.Inspect = u.inspect(&row, l, g, fs)
+		} else if len(own) > 0 {
+			f.Crew[id] = crew.BuildItems(own, nil, now)
+		}
+		for _, c := range own {
+			if p := agentPane(&fs, findWorkspace(&fs, c.ID)); p != nil {
+				f.Agents[c.ID] = p.Provider
+			}
+		}
+	}
+	msgs := u.fleet.msgs
+	if scope := u.fleet.view.Scope; scope != "" {
+		inScope := func(a model.FleetActor) bool {
+			return a.Workspace == scope || a.Orchestrator == scope || workers[a.Workspace] != nil
+		}
+		msgs = nil
+		for _, m := range u.fleet.msgs {
+			if inScope(m.From) || inScope(m.To) {
+				msgs = append(msgs, m)
+			}
+		}
+	}
+	f.Messages, f.Last = fleetPosts(msgs, g, fs)
+	return f, workers
+}
+
+// inspect is the inspector's question, messages and presets for lane l,
+// worker w.
+func (u *ui) inspect(w *panel.Worker, l *graph.Lane, g graph.Graph, fs model.State) fleet.Inspect {
+	var in fleet.Inspect
+	if w != nil && w.State == model.LaneNeedsYou {
+		in.Question = crew.QuestionText(w)
+		in.Options = crew.QuestionOptions(w, u.canAnswer(), u.link().Level >= proto.Since(proto.Press{}), remote.Answerable)
+	}
+	in.Feedback, in.FeedbackErr = u.panel.view.SendFeedback(l.ID)
+	if u.fleet.noteFor == l.ID {
+		in.Feedback, in.FeedbackErr = u.fleet.note, u.fleet.noteErr
+	}
+	for _, m := range u.fleet.msgs { // newest first
+		if m.From.Workspace == l.ID || m.To.Workspace == l.ID {
+			in.Messages = append(in.Messages, post(m, g, fs))
+			if len(in.Messages) == 4 {
+				break
+			}
+		}
+	}
+	if w != nil && w.ChatID == "" && u.link().Level >= proto.Since(proto.RespawnAs{}) {
+		if ws := fs.Workspace(w.ID); ws != nil {
+			for _, p := range fs.AgentPanes(*ws) {
+				if !p.Pane.Exited && (in.RespawnPane == "" || p.Pane.ID == w.PaneID) {
+					in.RespawnPane = p.Pane.ID
+				}
+			}
+			if in.RespawnPane != "" {
+				for _, p := range u.cfg.Presets {
+					in.Presets = append(in.Presets, p.Name)
+				}
+			}
+		}
+	}
+	return in
+}
+
+// fleetPosts turns the journal's messages, newest first, into the map's
+// arrows and the ticker's latest line.
+func fleetPosts(msgs []model.FleetMessage, g graph.Graph, fs model.State) ([]graph.Message, *fleet.Post) {
+	var out []graph.Message
+	for _, m := range slices.Backward(msgs) {
+		from, to := actorID(m.From), actorID(m.To)
+		if from == "" || to == "" {
+			continue
+		}
+		out = append(out, graph.Message{From: from, To: to, At: m.At, Kind: string(m.Kind),
+			Delivered: m.State == model.FleetDelivered, All: m.Broadcast != ""})
+	}
+	var last *fleet.Post
+	if len(msgs) > 0 {
+		p := post(msgs[0], g, fs)
+		last = &p
+	}
+	return out, last
+}
+
+// actorID is a message end as the map names its nodes.
+func actorID(a model.FleetActor) string {
+	switch a.Kind {
+	case model.FleetYou:
+		return graph.NodeYou
+	case model.FleetPitwall:
+		return graph.NodePitwall
+	}
+	return a.Workspace
+}
+
+// post is m as the ticker and the inspector word it: a worker by its
+// ticket, another tab by its name.
+func post(m model.FleetMessage, g graph.Graph, fs model.State) fleet.Post {
+	name := func(a model.FleetActor) string {
+		switch a.Kind {
+		case model.FleetYou:
+			return "you"
+		case model.FleetPitwall:
+			return "pitwall"
+		}
+		for _, l := range g.Lanes() {
+			if l.ID == a.Workspace && l.Ticket != "" {
+				return l.Ticket
+			}
+		}
+		if w := findWorkspace(&fs, a.Workspace); w != nil {
+			return tabTitle(*w)
+		}
+		return "a closed tab"
+	}
+	return fleet.Post{At: m.At, From: name(m.From), To: name(m.To), Text: m.Excerpt}
+}

@@ -114,7 +114,7 @@ func (u *ui) doneView(st *model.State) string {
 		}
 		return ""
 	}
-	if u.settings.Shown() || u.reader.On() || u.review.on || u.boardOn || u.mon.on {
+	if u.settings.Shown() || u.reader.On() || u.review.on || u.boardOn || u.fleet.on || u.mon.on {
 		return ""
 	}
 	return u.nav.workspace

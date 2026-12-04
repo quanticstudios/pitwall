@@ -36,26 +36,27 @@ type backend struct {
 	// pick the window's session, which this machine's backend does.
 	guest bool
 
-	mu      sync.Mutex
-	session string // the session the window shows, from SessionShow
-	state   model.State
-	frames  map[string]proto.Frame
-	cmds    []proto.CommandResult
-	found   map[string]proto.SearchResult // per pane, the reply to its last Search
-	allID   uint64
-	all     []proto.SearchAllResult           // unconsumed batches of the current session search
-	tree    proto.WorktreeInfo                // the reply to the last WorktreeQuery, cleared when one is sent
-	texts   map[string]proto.TextResult       // per pane, a Text reply not yet taken
-	icons   map[string]*proto.FaviconResult   // per folder, the daemon's FaviconResult, nil while it is out
-	pastes  map[string]proto.PasteImageResult // per pane, a PasteImage reply not yet taken
-	sends   map[string]proto.SendResult       // per pane, a SendResult not yet taken
-	imgs    images                            // the images frames place
-	moves   []proto.FocusDir                  // not yet taken by the window
-	ssID    uint64                            // the last Skillshare's ID
-	ssWaits map[uint64]*ssWait                // Skillshare calls waiting for their replies
-	chats   map[string]*chatCache             // the transcripts of the chats on screen, by id
-	chatReq map[string][]any                  // per chat, the Chat* requests waiting for their replies, oldest first
-	chatOut map[string][]chatin.Result        // per chat, the answers to the window's requests, not yet taken
+	mu        sync.Mutex
+	session   string // the session the window shows, from SessionShow
+	state     model.State
+	frames    map[string]proto.Frame
+	cmds      []proto.CommandResult
+	fleetMsgs []proto.FleetMessagesResult
+	found     map[string]proto.SearchResult // per pane, the reply to its last Search
+	allID     uint64
+	all       []proto.SearchAllResult           // unconsumed batches of the current session search
+	tree      proto.WorktreeInfo                // the reply to the last WorktreeQuery, cleared when one is sent
+	texts     map[string]proto.TextResult       // per pane, a Text reply not yet taken
+	icons     map[string]*proto.FaviconResult   // per folder, the daemon's FaviconResult, nil while it is out
+	pastes    map[string]proto.PasteImageResult // per pane, a PasteImage reply not yet taken
+	sends     map[string]proto.SendResult       // per pane, a SendResult not yet taken
+	imgs      images                            // the images frames place
+	moves     []proto.FocusDir                  // not yet taken by the window
+	ssID      uint64                            // the last Skillshare's ID
+	ssWaits   map[uint64]*ssWait                // Skillshare calls waiting for their replies
+	chats     map[string]*chatCache             // the transcripts of the chats on screen, by id
+	chatReq   map[string][]any                  // per chat, the Chat* requests waiting for their replies, oldest first
+	chatOut   map[string][]chatin.Result        // per chat, the answers to the window's requests, not yet taken
 	// asides are, per chat, the side questions answered and not yet taken.
 	asides map[string][]proto.ChatAsideResult
 	// rewinds is the daemon's answers to ChatRewindCheck, per chat, not
@@ -646,6 +647,8 @@ func (b *backend) recvLoop() {
 			b.moves = append(b.moves, m)
 		case proto.CommandResult:
 			b.cmds = append(b.cmds, m)
+		case proto.FleetMessagesResult:
+			b.fleetMsgs = append(b.fleetMsgs, m)
 		case proto.SearchResult:
 			b.found[m.Pane] = m
 		case proto.SearchAllResult:

@@ -1120,7 +1120,13 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 	var sendWaits sync.WaitGroup
 	defer sendWaits.Wait()
 	connCtx, connCancel := context.WithCancel(ctx)
-	defer connCancel()
+	var journalReads chan proto.FleetMessages
+	defer func() {
+		connCancel()
+		if journalReads != nil {
+			close(journalReads)
+		}
+	}()
 
 	for {
 		var m any
@@ -1151,8 +1157,7 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			}
 		}
 		if _, ok := m.(proto.Sync); ok {
-			// Every earlier request on this connection is handled: replies
-			// are synchronous.
+			// Synchronous requests on this connection are handled in order.
 			d.mu.Lock()
 			s := d.snapshot()
 			d.mu.Unlock()
@@ -1181,6 +1186,25 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if q, ok := m.(proto.Commands); ok {
 			c.queue(d.commands(q))
+			continue
+		}
+		if q, ok := m.(proto.FleetMessages); ok {
+			if journalReads == nil {
+				journalReads = make(chan proto.FleetMessages, 1)
+				go func() {
+					for q := range journalReads {
+						if connCtx.Err() != nil {
+							return
+						}
+						c.queue(d.readFleetMessages(q, hello.Level))
+					}
+				}()
+			}
+			select {
+			case journalReads <- q:
+			default:
+				c.queue(proto.FleetMessagesResult{ID: q.ID, Err: "fleet journal read queue is full"})
+			}
 			continue
 		}
 		if s, ok := m.(proto.Search); ok {
@@ -1348,9 +1372,13 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			}
 			continue
 		}
+		if _, ok := m.(proto.RespawnAs); ok && hello.Kind != "gui" {
+			c.queue(proto.Error{Message: "Respawn as needs a GUI connection"})
+			continue
+		}
 		if hello.Kind == "gui" {
 			switch request := m.(type) {
-			case proto.DeleteWorkspace, proto.DeleteWorktree:
+			case proto.DeleteWorkspace, proto.DeleteWorktree, proto.RespawnAs:
 				d.worktreeJobs.Go(func() {
 					if err := d.handle(ctx, request); err != nil {
 						c.queue(proto.Error{Message: err.Error()})
@@ -1611,6 +1639,8 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.agentEvent(ctx, m)
 	case proto.SeePane:
 		return d.seePane(m.Pane)
+	case proto.RespawnAs:
+		return d.respawnAs(ctx, m)
 	case proto.Answer:
 		return d.answerNotice(d.remoteAnswer(m.Pane, m.At, m.Allow))
 	case proto.Press:

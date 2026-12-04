@@ -26,10 +26,18 @@ takes `--dry-run`.
 
 - The fleet map accepts hover and clicks beyond a stacked pull request's ring only while its CI hatch is visible.
 - Settings, Fleet edits each lane as an ordered list of presets (add, move up or down, remove) and sets routing, the limit threshold and per-agent concurrency caps, with config errors shown under the setting they affect. A new Outcomes table shows, per preset, the current repository's first-try merges, CI bounces, respawns and median time to the first pull request over 30 days, and says when timing.jsonl no longer covers the whole window. Renaming or deleting a preset updates the lanes' fallback lists too.
+- Fleet approval shortcuts and palette actions answer the pane in Peek. Retrying Respawn as clears the old refusal.
+- Fleet's palette approvals use the selected worker. Commands for the active pane reveal it before they run over Fleet, Board or Monitor. A refused respawn clears the inspector's progress note, and the palette keeps focus while Crew returns.
+- Fleet's Respawn as replaces only the confirmed agent pane and starts the replacement with a fresh CI retry count.
+- Fleet can show one orchestrator or the whole session. Today's messages stay within the session and include all retained pages.
+- Fleet's approval shortcuts use the visible inspector. The inspector shows delivery results, subagents and each PR's actual base. Space closes a Fleet peek, and Find closes Fleet and takes focus.
+
 - Settings updates lane references in config.toml when you rename or delete a preset. Editing fallbacks leaves lanes without a primary off.
 - Fleet caps and the limit threshold accept the same numbers as config.toml. Their fields show the saved value after a step or reset.
 - Settings dropdowns stay within the page when opened with the keyboard. Mouse wheel scrolling keeps its position after arrow-key navigation.
 
+- Crew's expand button opens the fleet view over the panes and the agent panel. So do `toggle_fleet` (Ctrl+Alt+F, Cmd+Option+F in mac) and a bare F once you click Crew. Esc closes the open menu, then a peek, then the view, and the keyboard goes back to what had it. The panes behind it stay unseen.
+- The fleet view's inspector shows the selected worker's timebox meter, its question with Crew's answer buttons, its last messages, its own crew, its driver with why it was picked and the one it replaced, its branch and where it lands. Enter shows its tab, Space peeks at it, and Respawn as starts another preset on its branch after you confirm, leaving the old agent running if that fails.
 - Settings, Fleet edits each lane as an ordered list of presets (add, move up or down, remove) and sets routing, the limit threshold and per-agent concurrency caps, with config errors shown under the setting they affect. A new Outcomes table shows, per preset, the current repository's first-try merges, CI bounces, respawns and median time to the first pull request over 30 days, and says when timing.jsonl no longer covers the whole window. Renaming or deleting a preset updates the lanes' lists in the same write, and a lane that names a missing preset lists it in place, marked, with its remove button. Caps and the threshold take typed values as well as the plus and minus buttons, Escalate repeat red is a dropdown that describes the whole respawn ladder, and Settings dropdowns stay inside the window and scroll.
 - Starting a fleet task reports an error when its bound tab is missing and has no recorded start.
 - Fleet stack pull requests use the plan's repository. Group polls share a deadline and retry Git lookups that fail.

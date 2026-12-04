@@ -46,6 +46,7 @@ func (u *ui) openReader(gtx gl.Context, st *model.State, pane, link string, r im
 		u.settings.Hide()
 		u.review.hide()
 		u.boardOn, u.mon.on = false, false
+		u.closeFleet()
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	return true

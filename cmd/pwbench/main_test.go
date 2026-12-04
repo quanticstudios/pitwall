@@ -11,6 +11,10 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/drawbench"
+	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/logs"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/store"
 )
 
 func TestIsolation(t *testing.T) {
@@ -61,6 +65,47 @@ func TestCompareCommand(t *testing.T) {
 		if err := run(args, &out); err == nil {
 			t.Fatal(args)
 		}
+	}
+}
+
+func TestFleet24Fixture(t *testing.T) {
+	if !validWorkload("fleet24") {
+		t.Fatal("fleet24 is unavailable")
+	}
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "state", "pitwall")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := seedFleet(dir, "/benchmark/pwbench", now); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Load(filepath.Join(stateDir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := st.Fleet[fleetParent]
+	if err := plan.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	g := fleet.Build(fleet.Input{State: st, Now: now})
+	workers, queued := 0, 0
+	for _, lane := range g.Lanes() {
+		if lane.Queued {
+			queued++
+		} else {
+			workers++
+		}
+	}
+	if workers != 24 || queued != 6 || len(plan.Stacks) != 4 || st.Workspace(fleetInspect) == nil {
+		t.Fatalf("fixture has %d workers, %d queued, %d stacks", workers, queued, len(plan.Stacks))
+	}
+	messages, err := logs.ReadJSONL(filepath.Join(stateDir, "fleet-messages.jsonl"), func(m model.FleetMessage) bool {
+		return st.Workspace(m.To.Workspace) != nil
+	})
+	if err != nil || len(messages) != 128 {
+		t.Fatalf("journal has %d messages: %v", len(messages), err)
 	}
 }
 

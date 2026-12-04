@@ -312,7 +312,11 @@ const Version = 18
 //
 // Level 121 added per-launch fleet metadata and routing, task branches,
 // and the selected orchestrator in a session.
-const Level = 121
+//
+// Level 122 added RespawnAs and FleetMessages for the fleet view.
+//
+// Level 123 added the confirmed pane for RespawnAs and paged FleetMessages.
+const Level = 123
 
 const FleetRoutingLevel = 117
 const FleetLaunchPathsLevel = 119
@@ -630,6 +634,15 @@ func Since(msg any) int {
 	switch m := msg.(type) {
 	case SyncRemoteDev:
 		return RemoteDevProxyLevel
+	case RespawnAs:
+		return FleetViewActionsLevel
+	case FleetMessages:
+		if m.Session != "" || m.AfterID != "" || m.AfterSeq != 0 {
+			return FleetViewActionsLevel
+		}
+		return FleetViewLevel
+	case FleetMessagesResult:
+		return FleetViewLevel
 	case HostCheck, HostCheckResult:
 		return HostCheckLevel
 	case RemoteWorkers, Reparent:
@@ -1561,6 +1574,7 @@ var Messages = []any{
 	DismissNotice{},
 	Search{}, SearchResult{},
 	Commands{}, CommandResult{},
+	RespawnAs{}, FleetMessages{}, FleetMessagesResult{},
 	Answer{},
 	WorktreeQuery{}, WorktreeInfo{}, DeleteWorktree{},
 	Text{}, TextResult{},

@@ -262,6 +262,7 @@ func (u *ui) toggleMonitor() {
 	u.review.hide()
 	u.reader.Close()
 	u.boardOn = false
+	u.closeFleet()
 	u.mon.on, u.mon.ws, u.mon.focus = true, u.nav.workspace, true
 }
 

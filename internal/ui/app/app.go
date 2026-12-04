@@ -30,6 +30,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/logs"
@@ -102,6 +103,11 @@ func Run(b Backend) error {
 	}
 	w.Option(app.Title("pitwall"), app.Size(unit.Dp(WindowSize.X), unit.Dp(WindowSize.Y)), app.MinSize(640, 360))
 	u := &ui{b: b, panes: map[string]*paneUI{}, invalidate: w.Invalidate}
+	if bench != nil && bench.fleet != "" {
+		OpenFleet = bench.fleet
+		u.fleet.view.Messages = graph.MessagesToday
+		w.Option(app.Size(1440, 860))
+	}
 	u.reader.Invalidate, u.reader.OpenURL = w.Invalidate, openLink
 	defer u.panel.stop()
 	defer u.usage.prune(nil)
@@ -209,6 +215,14 @@ func Run(b Backend) error {
 			start := time.Now()
 			gtx := app.NewContext(&ops, e)
 			u.layout(gtx)
+			if bench != nil && bench.fleet != "" {
+				if bench.start.IsZero() && (!u.fleet.on || u.fleet.shownWorker == nil || u.fleet.shownWorker.ID != bench.fleet) {
+					return fmt.Errorf("drawing benchmark did not open the Fleet inspector for %s", bench.fleet)
+				}
+				if bench.start.IsZero() || gtx.Now.Sub(bench.start) < bench.duration {
+					gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+				}
+			}
 			laid := time.Now()
 			// Layout and e.Frame are timed apart.
 			e.Frame(gtx.Ops)
@@ -440,6 +454,8 @@ type ui struct {
 	boardWS string
 	sends   agentSends // Send failures and Send review comments, fetching
 	pastes  hostPastes // a --host window's image pastes
+	// fleet is the fleet view over the panes and the agent panel.
+	fleet fleetUI
 
 	replyImg *replyImage // the reply sheet's image on its way, see reply.go
 
@@ -637,6 +653,10 @@ func (u *ui) openRequested(st *model.State, now time.Time) {
 		u.nav.board = false
 		u.toggleBoard()
 	}
+	if u.nav.fleet {
+		u.nav.fleet = false
+		u.toggleFleet()
+	}
 	if u.nav.skillshare {
 		u.nav.skillshare = false
 		u.toggleSkillshare(st)
@@ -770,9 +790,15 @@ func (u *ui) layout(gtx gl.Context) {
 		}
 	}
 	u.applyJump(&st)
+	u.pollCrewSendResults()
+	u.syncFleetRespawn(&st)
 	if OpenBoard && !u.boardOn && u.nav.workspace != "" {
 		OpenBoard = false
 		u.toggleBoard()
+	}
+	if OpenFleet != "" && !u.fleet.on && u.nav.workspace != "" {
+		u.fleet.view.Selected, OpenFleet = OpenFleet, ""
+		u.toggleFleet()
 	}
 	if OpenPanel && u.nav.workspace != "" {
 		OpenPanel = false
@@ -810,9 +836,14 @@ func (u *ui) layout(gtx gl.Context) {
 		u.focusClicks(gtx, p, id)
 	}
 	palEdChanged := u.paletteEdUpdate(gtx, &st)
+	now := gtx.Now
+	u.nav.onKeyAction = func(st *model.State, a config.Action) any { return u.windowOp(st, a, now) }
 	for u.modal.kind == modalNone {
 		u.nav.paneChatKey, u.nav.chatTextKey = u.paneChatKey(&st), u.chatTextKeys(&st)
 		filters := append(u.nav.keyFilters(&st), u.popupFilters()...)
+		if u.fleet.on && u.nav.peek != "" {
+			filters = append(filters, key.Filter{Name: key.NameSpace})
+		}
 		if u.sw.open || u.pal.open || u.hints.on || u.browser.open || u.sidebar.Focused() && !u.sidebar.Editing() {
 			all := key.ModAlt | key.ModShift | key.ModCtrl | key.ModSuper | key.ModCommand
 			filters = append(filters, key.Filter{Optional: all}, key.Filter{Name: key.NameTab, Optional: all})
@@ -848,17 +879,19 @@ func (u *ui) layout(gtx gl.Context) {
 		if u.hints.on && u.hintKey(gtx, &st, ev.(key.Event)) {
 			continue
 		}
-		if u.settingsShortcut(ev.(key.Event)) || u.sidebarKey(&st, ev.(key.Event)) {
+		if u.settingsShortcut(ev.(key.Event)) || u.fleetKey(ev.(key.Event)) || u.sidebarKey(&st, ev.(key.Event)) {
 			continue
 		}
-		if u.popupKey(&st, ev.(key.Event)) || u.boardKey(&st, ev.(key.Event), gtx.Now) {
+		if u.popupKey(&st, ev.(key.Event)) {
 			continue
 		}
 		if msg := u.nav.key(&st, ev.(key.Event)); msg != nil {
 			// A key queued after a tab switch is for the new tab, which the
 			// monitor no longer covers.
-			if _, in := msg.(proto.Input); in && u.mon.on && u.nav.workspace == u.mon.ws && u.nav.peek == "" {
-				continue // a prefix key pressed twice, for a pane the monitor hides
+			if _, in := msg.(proto.Input); in && u.nav.peek == "" &&
+				(u.mon.on && u.nav.workspace == u.mon.ws || u.fleet.on && u.nav.workspace == u.fleet.ws ||
+					u.boardOn && u.nav.workspace == u.boardWS) {
+				continue
 			}
 			u.sendOrAsk(&st, msg)
 			// Keys queued behind this one act on the state it produced.
@@ -867,6 +900,7 @@ func (u *ui) layout(gtx gl.Context) {
 		}
 		u.openRequested(&st, gtx.Now) // the keys after this one are the switcher's or the palette's
 	}
+	u.nav.onKeyAction = nil
 	if prev := u.showSent; prev != "" && prev != u.nav.session && st.Session(prev) == nil {
 		log.Printf("session %s ended; the window shows %s", prev, u.nav.session)
 	}
@@ -905,6 +939,9 @@ func (u *ui) layout(gtx gl.Context) {
 		}
 	}
 	event.Op(gtx.Ops, &u.modeTag)
+	if u.pal.open {
+		u.panel.view.Blur()
+	}
 	if u.paletteEditable() {
 		if !gtx.Focused(&u.pal.ed) {
 			gtx.Execute(key.FocusCmd{Tag: &u.pal.ed})
@@ -919,7 +956,7 @@ func (u *ui) layout(gtx gl.Context) {
 	// slides in from the right edge (aide's 200ms ease-out).
 	u.syncCrewAutoOpen(&st)
 	shown := u.slide(gtx, u.slideAt, !u.nav.sidebarHidden) // how much of the sidebar shows
-	sideOpen := u.nav.panelOpen && !u.settings.Shown() && !u.review.on
+	sideOpen := u.nav.panelOpen && !u.settings.Shown() && !u.review.on && !u.fleet.on
 	if sideOpen != u.panelShown {
 		u.panelShown, u.panelAt = sideOpen, gtx.Now
 	}
@@ -953,7 +990,7 @@ func (u *ui) layout(gtx gl.Context) {
 	fade := anim.At(gtx, u.switchAt, anim.Long)
 	fo := paint.PushOpacity(gtx.Ops, 0.25+0.75*fade)
 	u.keepFind(&st)
-	if u.settings.Shown() || u.reader.On() || u.review.on || u.boardOn || u.mon.on {
+	if u.settings.Shown() || u.reader.On() || u.review.on || u.boardOn || u.fleet.on || u.mon.on {
 		u.paneMenu.close()
 		if u.nav.peek != "" {
 			u.showPanes(map[string]bool{u.nav.peek: true}) // no pane under the page or the board
@@ -965,6 +1002,8 @@ func (u *ui) layout(gtx gl.Context) {
 		u.layoutReader(pgtx, &st)
 	} else if u.review.on {
 		u.layoutReview(pgtx, &st)
+	} else if u.fleet.on {
+		u.layoutFleet(pgtx, &st)
 	} else if u.boardOn {
 		u.layoutBoard(pgtx, &st)
 	} else if u.mon.on {
@@ -1158,6 +1197,7 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.review.hide()
 		u.reader.Close()
 		u.boardOn, u.mon.on = false, false
+		u.closeFleet()
 		u.nav.selectWorkspace(st, e.WorkspaceID, e.PaneID)
 	case sidebar.ForkPane:
 		u.send(proto.ForkPane{Pane: e.Pane})
