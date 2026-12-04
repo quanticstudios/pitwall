@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"math"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -64,7 +65,7 @@ func AntigravityUsage(data []byte, now time.Time) ([]Limit, bool) {
 				continue
 			}
 			rem := max(0.0, min(1.0, *b.RemainingFraction))
-			w := Window{Minutes: mins, Used: (1 - rem) * 100}
+			w := Window{Minutes: mins, Used: math.Round((1-rem)*1e4) / 100}
 			if b.ResetTime != "" {
 				if ts, err := time.Parse(time.RFC3339Nano, b.ResetTime); err == nil && ts.Unix() > 0 {
 					w.Resets = ts

@@ -207,9 +207,10 @@ func limitApplies(limit flow.Limit, modelName string) bool {
 		return modelName == name
 	}
 	if models, ok := strings.CutPrefix(limit.Description, "Models within this group:"); ok {
+		modelName = normalizeModelName(strings.ReplaceAll(modelName, ".", " "))
 		for name := range strings.SplitSeq(models, ",") {
 			name = strings.ReplaceAll(strings.ReplaceAll(name, "(", " "), ")", " ")
-			if normalizeModelName(name) == modelName {
+			if normalizeModelName(strings.ReplaceAll(name, ".", " ")) == modelName {
 				return true
 			}
 		}
