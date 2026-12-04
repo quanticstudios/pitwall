@@ -6,7 +6,7 @@ import (
 )
 
 func (d *Daemon) phoneFleetMessages(after remote.FleetCursor, workspace string, limit int) ([]model.FleetMessage, error) {
-	return d.fleetMessages(model.FleetMessage{At: after.At, Seq: after.Seq, ID: after.ID}, workspace, limit, false)
+	return d.fleetMessagesAfter(model.FleetMessage{At: after.At, Seq: after.Seq, ID: after.ID}, "", workspace, limit, false)
 }
 
 func (d *Daemon) watchFleetMessages() (<-chan model.FleetMessage, func()) {
