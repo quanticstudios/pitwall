@@ -954,15 +954,18 @@ tokens and no cost.
 
 <img src="media/cost.webp" alt="Settings, Usage, Cost: the 30-day total split between Claude Code and Codex, and a daily cost chart" width="640">
 
-Settings, Usage adds up every Claude Code, Codex and pi session on the
+Settings, Usage adds up every Claude Code, Codex, pi and Antigravity (agy) session on the
 machine over the last 7, 30 or 90 days: the total cost and each agent's
 share, a daily cost chart, cached and uncached input, output, what cache
 reads saved against the full input price, and a table by model or by day.
-It reads `~/.claude/projects`, `~/.codex/sessions` and pi's `sessions`
-directory, opens only files written in the window, and on a reopen reads
+It reads `~/.claude/projects`, `~/.codex/sessions`, pi's `sessions`
+directory and agy's `transcript_full.jsonl` files under
+`~/.gemini/antigravity-cli`, opens only files written in the window, and on a reopen reads
 only what the agents appended since. A call that Claude Code repeats in a
 subagent's or a resumed session's file counts once. Models without a list
-price show as Unpriced and add tokens but no cost.
+price show as Unpriced and add tokens but no cost. An agy model id with an
+effort suffix, such as `claude-opus-5-5-high`, prices as its base model, so
+Claude models run through agy price as Claude.
 
 Above the costs, Limits shows how much of each plan limit Claude Code and
 Codex last reported using: a bar per window (5-hour and weekly), when it
@@ -973,7 +976,11 @@ logs its limits in its session files; pitwall reads the last 8 days of them
 every minute. Claude Code reports its limits only to its status line, so
 the Set up button there opens the hooks dialog with pitwall's status line
 ticked (see [Hooks](hooks.md#plan-limits)). pitwall never asks Anthropic or
-OpenAI for them. When a window reaches 90%, a notice at the top of the
+OpenAI for them. Antigravity's quota groups come from `agy usage --json`,
+which pitwall runs every 5 minutes and when Usage opens: a row per group,
+with the models that share it, and a bar per window. A failed read keeps
+the last good result, and without `agy` on `PATH` the Antigravity row says
+Quota unknown. When a window reaches 90%, a notice at the top of the
 panes says so once, such as "Claude 5-hour window at 90%, resets 16:40".
 Set `limits_in_sidebar = true` under `[usage]`, or use the switch under
 Limits, to show each agent's fullest window at the bottom of the sidebar,
