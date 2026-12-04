@@ -107,6 +107,14 @@ func TestFleetScrollAllocationsIgnoreOffscreenRows(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			allocs := func(n int) (float64, uint64) {
 				a := fleetApp(Theme(), fleetNow)
+				// Claude aliases avoid regexp's sync.Pool, which randomly drops buffers under -race.
+				for _, lane := range a.fleetSnaps["m1"][0].Graph.Lanes() {
+					lane.Driver.Provider = model.ProviderClaude
+					lane.Driver.Model = "opus"
+					if lane.Driver.PrevModel != "" {
+						lane.Driver.PrevModel = "sonnet"
+					}
+				}
 				test.fill(a, n)
 				var ops op.Ops
 				gtx := C{Ops: &ops, Now: fleetNow, Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Exact(image.Pt(360, 780))}
