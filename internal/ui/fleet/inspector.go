@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"strconv"
+	"strings"
 	"time"
 
 	"gioui.org/font"
@@ -234,12 +235,20 @@ func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *insp
 	return out
 }
 
-// inspFacts is the inspector's key-value block: the driver, why it was
-// picked and the one it replaced, the branch, where the work lands.
+// inspFacts is the inspector's key-value block: the named agent, driver, why
+// it was picked, loaded skills, the one it replaced, the branch, and where the
+// work lands.
 func inspFacts(l *graph.Lane, base string) [][2]string {
-	kv := [][2]string{{"Driver", cmpStr(DriverText(l), "unknown")}}
+	var kv [][2]string
+	if l.Agent != "" {
+		kv = append(kv, [2]string{"Agent", l.Agent})
+	}
+	kv = append(kv, [2]string{"Driver", cmpStr(DriverText(l), "unknown")})
 	if l.Driver.Reason != "" {
 		kv = append(kv, [2]string{"Why", l.Driver.Reason})
+	}
+	if len(l.Skills) > 0 {
+		kv = append(kv, [2]string{"Skills", strings.Join(l.Skills, ", ")})
 	}
 	if l.Driver.PrevPreset != "" || l.Driver.PrevModel != "" {
 		kv = append(kv, [2]string{"Before", cmpStr(l.Driver.PrevPreset, l.Driver.PrevModel)})
