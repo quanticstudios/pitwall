@@ -364,7 +364,8 @@ only when the session has a fleet (workers or a fleet plan) or the fleet
 view is already open; otherwise the key goes to the focused pane unchanged,
 so Alt+F keeps moving forward a word in the shell. Crew's expand button
 opens it too, and so does a bare F while Crew has the keys (click Crew
-first). Find keeps Ctrl+Shift+F. In the fleet view:
+first). Both need a worker tab in Crew: a Crew of subagents alone has no
+expand button. Find keeps Ctrl+Shift+F. In the fleet view:
 
 | Keys      | Action                                                                           |
 | --------- | -------------------------------------------------------------------------------- |

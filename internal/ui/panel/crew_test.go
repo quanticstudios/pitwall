@@ -889,6 +889,29 @@ func TestCrewSectionHeadersOnlyWhenBothPresent(t *testing.T) {
 	}
 }
 
+func TestCrewExpandNeedsAWorkerTab(t *testing.T) {
+	now := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
+	workers := []Worker{{Worker: model.Worker{ID: "w1", Name: "working", Group: model.WorkMoving}, State: model.LaneWorking, StartedAt: now.Add(-5 * time.Minute)}}
+	feed := &flow.Feed{Subagents: []flow.Subagent{{ID: "s1", Name: "audit", Start: now.Add(-time.Minute)}}}
+	for _, c := range []struct {
+		name string
+		in   Input
+		want bool
+	}{
+		{"subagents only", Input{Feed: feed, Now: now}, false},
+		{"a worker tab", Input{Workers: workers, Now: now}, true},
+		{"both", Input{Workers: workers, Feed: feed, Now: now}, true},
+	} {
+		items := buildCrewItems(&c.in)
+		if len(items) == 0 {
+			t.Fatalf("%s: no crew lanes", c.name)
+		}
+		if got := hasWorkerLane(items); got != c.want {
+			t.Errorf("%s: hasWorkerLane = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestHitCrewTrackMinWidthAndGaps(t *testing.T) {
 	now := time.Date(2026, 12, 1, 14, 42, 0, 0, time.UTC)
 	at := func(h, m int) time.Time { return time.Date(2026, 12, 1, h, m, 0, 0, time.UTC) }

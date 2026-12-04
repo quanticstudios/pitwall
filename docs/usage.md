@@ -2917,8 +2917,10 @@ expand button, `toggle_fleet` (Ctrl+Alt+F, also Alt+F in aide, Cmd+Option+F
 in mac) or a bare F while Crew has the keys; the [keys page](keys.md) lists
 the rest. The window takes `toggle_fleet` only when the session has workers
 or a fleet plan, or the fleet view is open; otherwise the key goes to the
-focused pane so Alt+F keeps its shell word movement. It takes the place of
-the panes and the agent panel until you close it.
+focused pane so Alt+F keeps its shell word movement. Crew shows the expand
+button only when it lists a worker tab, since the map draws worker tabs and
+not subagents. The view takes the place of the panes and the agent panel
+until you close it.
 
 Each worker is a lane from Claimed through Working, Pushed, PR and CI into
 its repository's default branch, read from `origin/HEAD` (the rail says

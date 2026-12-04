@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1451,4 +1452,10 @@ func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 		}
 		return layout.Dimensions{Size: image.Pt(maxW, y+rowH)}
 	})
+}
+
+// hasWorkerLane reports whether items hold a worker tab. The fleet view
+// draws only worker tabs, so a Crew of subagents alone has nothing to open.
+func hasWorkerLane(items []crew.Item) bool {
+	return slices.ContainsFunc(items, func(it crew.Item) bool { return it.Worker != nil })
 }
