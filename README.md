@@ -265,8 +265,8 @@ Set it up in three steps:
 
 1. In **Settings, Agents**, add a preset for each model: pick the agent, type
    the model, pick the effort.
-2. In **Settings, Fleet**, pick a preset for the small, normal and big lanes,
-   and turn fleet mode on.
+2. In **Settings, Fleet**, add presets to the small, normal and big lanes in
+   the order to try them, and turn fleet mode on.
 3. Ask your orchestrator agent to split the work. It starts each worker on a
    lane:
 
@@ -274,7 +274,7 @@ Set it up in three steps:
 pitwall worktree new login-fix --lane small -- "Fix the login redirect"
 ```
 
-<img src="docs/media/fleet-settings.webp" alt="Settings, Fleet with fleet mode on: the small lane runs the Quick preset (Codex, gpt-x-mini, low), the normal lane Standard (Codex, gpt-x, high) and the big lane Deep (Claude Code, opus, xhigh), each with its timebox, and a New preset button" width="560">
+<img src="docs/media/fleet-settings.webp" alt="Settings, Fleet: routing set to Auto with an 85 percent limit threshold, the small lane listing Quick (Codex, gpt-x, low) then Standard (Claude Code, sonnet, high), and the normal lane listing Standard then Deep (Claude Code, opus, xhigh), each with Add preset" width="560">
 
 ### Review what the agent changed
 
