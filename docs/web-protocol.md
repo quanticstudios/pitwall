@@ -856,11 +856,11 @@ these values:
 | `Stage` | 0 Queued, 1 Claimed, 2 Working, 3 Pushed, 4 PR, 5 CI, 6 Merged |
 | `Attention` | 0 none, 1 needs you, 2 failed |
 | `Land` | 0 the repository's base branch, 1 its group's pull request, 2 its own pull request |
-| `Start` | RFC 3339 time; `0001-01-01T00:00:00Z` while queued |
-| `Timebox`, `Elapsed` | Durations in nanoseconds; 0 means none |
-| `Ring` | The pull request it lands in: `PR` is 0 while planned, `State` is `open`, `merged`, `closed` or empty, `CI` is `pending`, `pass`, `fail`, `skip` or empty, and `Under` is the ring it is stacked on |
+| `Start` | RFC 3339 time; `0001-01-01T00:00:00Z` while queued or for a worker with no recorded start |
+| `Timebox`, `Elapsed` | Durations in nanoseconds; 0 means none. A snapshot has no current time, so `Elapsed` is 0 for a running lane |
+| `Ring` | `null` for a lane on the base rail, else the pull request it lands in: `PR` is 0 while planned, `State` is `open`, `merged`, `closed` or empty, `CI` rolls the checks up to `fail`, `pending`, `pass` or empty, and `Under` is the ring it is stacked on |
 
-Clients can derive a running lane's elapsed time from its `Start`. Empty
+Clients track a running lane's elapsed time from its `Start`. Empty
 lists encode as `null`. The graph has no messages; read the fleet message
 journal over the phone's [Fleet API](phone.md#fleet-api).
 
@@ -902,6 +902,15 @@ patch omits `Workspace`. A wait's `Until` is `pr`, `ci` or `merged`.
 Omitting `Until` means `merged`.
 When supplied, a task's `Driver` names a configured preset and `Lane`
 names an enabled fleet lane. An unavailable preset or lane returns `invalid`.
+The patched plan must be valid, so a patch that removes a task others wait
+for must change those waits too, or it returns `invalid`.
+
+A task bound to a closed worker tab refuses a new start from
+`pitwall worktree new`. So does a task bound to a missing tab with no
+recorded start: the start fails when it names no tab ID or that same ID,
+and only a start over the local socket with a different, unused ID gets
+past this check to rebind it. To start such a task from the CLI, remove it
+with `RemoveTasks` and add it again.
 
 ```json
 {"type": "fleetSet", "id": "f4", "tab": "@w1", "patch": {"Stacks": [{"Name": "fleet/cli", "Branch": "fleet/cli", "Base": "main"}], "Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Stack": "fleet/cli", "Branch": "demo-1", "Onto": "main"}, {"ID": "DEMO-2", "Ticket": "DEMO-2", "Branch": "demo-2", "Onto": "demo-1", "WaitsFor": [{"Task": "DEMO-1", "Until": "ci"}]}]}}

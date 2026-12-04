@@ -619,12 +619,13 @@ response without `next` has reached the end of the retained messages. The
 journal redacts excerpts and limits them to 240 runes.
 
 This reads one message at a time from the fleet of `w4`, an orchestrator
-whose tab has closed:
+whose tab has closed. The responses are abbreviated, and `<next>` stands
+for the whole `next` string from the first one:
 
 ```
 GET /api/fleet/messages?window=live&workspace=w4&limit=1
-{"messages": [{"id": "m1", ...}], "next": "eyJhdCI6..."}
-GET /api/fleet/messages?window=live&workspace=w4&limit=1&cursor=eyJhdCI6...
+{"messages": [{"id": "m1", ...}], "next": "<next>"}
+GET /api/fleet/messages?window=live&workspace=w4&limit=1&cursor=<next>
 {"messages": [{"id": "m2", ...}]}
 ```
 

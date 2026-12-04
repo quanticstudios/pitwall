@@ -88,14 +88,15 @@ merges or closes; use `--until idle` to review it before then.
 
 Before starting workers, write the plan down. Pipe a JSON list of rows to
 `pitwall fleet set` from your own pane; each row needs a `ticket`. Then
-start each worker from the same pane with its `--ticket`, so its task
-leaves the queue and the user's fleet view follows it:
+start each worker from the same pane with its `--ticket` and
+`--host local`, so its task leaves the queue and the user's fleet view
+follows it even when the lane names a host:
 
 ```sh
 pitwall fleet set <<'EOF'
 [{"ticket": "FEAT-12", "title": "Fix login", "lane": "small"}]
 EOF
-pitwall worktree new feat-12 --lane small --ticket FEAT-12 -- "<brief>"
+pitwall worktree new feat-12 --lane small --host local --ticket FEAT-12 -- "<brief>"
 ```
 
 The plan does not start or route anything. Pass `--lane` yourself, and

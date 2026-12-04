@@ -254,8 +254,9 @@ On top of the lanes, pitwall keeps watch over the workers:
   quotas; a preset whose usage pitwall cannot read still qualifies. Other
   agents, such as Gemini CLI, have only the cap and the cooldown. The fleet
   view shows which preset each worker got and why.
-- When a worker's checks fail again after pitwall sent it the failures twice
-  (`auto_send_failures` under `[git]`), pitwall tells the orchestrator, or
+- When a worker's pull request fails on a new commit after pitwall sent it
+  the failures of two commits (`auto_send_failures` under `[git]`), pitwall
+  tells the orchestrator, or
   starts the task's next preset in the same worktree.
   [Fleet mode](docs/usage.md#fleet-mode) has the details.
 - A finished worker reads **PR open** until its pull request merges or

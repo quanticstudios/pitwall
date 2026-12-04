@@ -412,10 +412,14 @@ the brief as its prompt, and puts the user's worker contract, if any,
 before it. A worker past its lane's timebox with no pull request open or
 merged gets one nudge; past twice the timebox, your pane gets a line from
 pitwall saying so. Both happen once per attempt, and a respawned worker
-starts a new timebox. pitwall sends a worker its failed checks for two
-different commits; when a third commit fails, it does what the user set
-in `[fleet] escalate`. With `parent` your pane gets a line, and with `off`
-nothing happens. With `respawn` pitwall starts one fresh agent in the same
+starts a new timebox. When the user turns on automatic failure sends
+under `[git]`, pitwall sends a worker its failed checks for up to two
+different commits. Once it has sent two, an open pull request that fails
+on a commit it has not sent escalates the worker, as the user set in
+`[fleet] escalate`. A failed fetch or a busy pane can leave a commit
+uncounted. With `parent` your pane gets a line. With `off` nothing
+escalates and the two-send cap is lifted, so failure sends go on for every
+new failing commit. With `respawn` pitwall starts one fresh agent in the same
 worktree on one preset: the lane's next one, else the big lane's first,
 else the same preset again. If that start fails, your pane gets the line
 and the old agent keeps running. Each task escalates once. A worker whose
@@ -430,7 +434,9 @@ Claude's and Codex's usage windows (a Codex Spark model checks the Spark
 quota) and the Antigravity quota group of an agy preset's model. Other
 agents, and a model whose usage is unknown, pass the usage check. If no
 preset qualifies, nothing starts, and the error gives each preset's
-reason and, for usage, when the earliest blocking window resets. When a
+reason and, when known, the earliest time a usage-blocked preset has all
+its blocking windows reset. A cap or cooldown can still refuse a retry
+then. When a
 task needs a particular preset, name it and say why; a named preset skips
 all three checks:
 
@@ -480,12 +486,14 @@ pull request against it:
 
 ```sh
 git push origin origin/main:refs/heads/auth
-pitwall worktree new feat-12 --lane small --ticket FEAT-12 --from origin/auth -- "<brief> Open the pull request against auth."
+pitwall worktree new feat-12 --lane small --host local --ticket FEAT-12 --from origin/auth -- "<brief> Open the pull request against auth."
 ```
 
 `--ticket` takes the task out of the queue only when you start the worker
-locally from the pane whose tab owns the plan. From elsewhere, or with
-`--host`, the worker records the ticket but no task binds to it.
+on this machine from the pane whose tab owns the plan. `--host local` keeps
+the start here even when the lane names a host. From another pane, or for
+a start sent to another host, the worker records the ticket but no task
+binds to it.
 
 `waits_for` lists tickets, or objects such as
 `{"Task": "FEAT-12", "Until": "ci"}` whose `Until` overrides the row's
@@ -497,12 +505,14 @@ way.
 
 `pitwall fleet ls` (and `--json`) lists the session's plans and which
 tasks are still queued. `pitwall fleet clear` drops your plan without
-closing workers. Starting a task again returns its open worker; once that
-tab has closed, the start is a conflict until you remove the task with
-`pitwall api` (`fleetSet` with `RemoveTasks`) and add it back.
+closing workers. Starting a task again returns its open worker. Once that
+tab has closed, or when the task points at a missing tab with no recorded
+start, the start is refused until you remove the task with `pitwall api`
+(`fleetSet` with `RemoveTasks`) and add it back. That patch must leave a
+valid plan, so change other tasks' waits on it in the same patch.
 `pitwall fleet choose <tab>|all` saves whose plan the fleet view shows:
-each desktop window's Scope menu switches to it when the choice changes,
-and the user can still pick another scope there. The phone lists every
+each desktop window showing this session switches its Scope menu to it
+when the choice changes, and the user can still pick another scope there. The phone lists every
 lane. The plan stays when your tab closes and reopens.
 
 The fleet view draws each worker from Claimed through Working, Pushed, PR

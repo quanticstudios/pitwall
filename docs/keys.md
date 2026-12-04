@@ -370,7 +370,7 @@ the fleet view:
 | Space     | Peek at the selected worker's tab over the map; Space again closes the peek      |
 | M         | Messages from Off to Live, or from any other mode to Off                         |
 | F         | Close the fleet view                                                             |
-| Esc       | Close the peek or the open menu, then cancel a pending Respawn as, then the view |
+| Esc       | Close the peek first, then an open Fleet menu, then cancel a pending Respawn as, then close the view |
 
 M never picks Today; choose it in the Messages menu. From Today, M turns
 messages off and a second M turns on Live.

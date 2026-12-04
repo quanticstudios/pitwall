@@ -255,12 +255,15 @@ files because cmd.exe can read file names as commands.
 window of its quota is at or past `limit_fallback_at`. Its agent runs fewer
 fleet workers than its `[fleet.concurrency]` cap. Its agent and account
 profile are not cooling down after a rate-limit error. Pitwall reads Claude,
-Codex and Antigravity quotas; an agy preset's model maps to its quota group
-from `agy usage --json`. A preset whose usage pitwall cannot read, such as a
+Codex and Antigravity quotas; an agy preset's model is matched against each quota
+group's model list from `agy usage --json`. pitwall runs `agy` with the
+daemon's environment, so that quota applies only to presets on the
+default account profile. A preset whose usage pitwall cannot read, such as a
 model with no matching group, still qualifies. Gemini CLI and other agents
 without a quota reader get only the cap and the cooldown. When no preset
-qualifies, the launch fails with each preset's reason and the time the
-earliest blocking usage window resets. A preset named for one launch, as
+qualifies, the launch fails with each preset's reason and, when known, the
+earliest time a usage-blocked preset has all its blocking windows reset.
+A cap or a cooldown can still refuse a retry then. A preset named for one launch, as
 with `pitwall worktree new --driver`, skips all three checks.
 
 `limit_fallback_at` takes a percent from 1 to 100 and defaults to 85.
@@ -273,8 +276,8 @@ a config error and the lane leaves it out, as it does a preset listed a
 second time; a lane whose `preset` is unknown is off. `timebox` takes
 minutes from 0 to 1440, and 0 turns that lane's nudges off.
 
-`[fleet] escalate` decides what happens when a worker's checks fail again
-after `[git]` sent it the failures twice. `parent`, the default, tells the
+`[fleet] escalate` decides what happens when a worker's open pull request
+fails on a new commit after `[git]` sent it the failures of two commits. `parent`, the default, tells the
 tab that started it. `respawn` starts another preset in the same worktree;
 see usage.md, Fleet mode, for which. `off` turns escalation off and lifts
 the two-send limit, so failure sends go to the worker for every new failing
