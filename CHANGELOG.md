@@ -30,6 +30,7 @@ takes `--dry-run`.
 - `timing.jsonl` rows and fleet outcome records accept an optional `agent` field for the named agent a worker played, and Settings, Timing and Settings, Fleet show a per-agent-and-model results table with runs, merged share, first-try merges, CI bounces, respawns and median time to pull request.
 - Multi-host windows (`[[hosts]]` with `window = true`) now keep fleet plans, turn headlines and chat queues from every host and route messages naming their IDs back to the owning daemon.
 - `pitwall form` now renders over its tab when `[[hosts]]` with `window = true` is configured, routes answers back to the owning daemon, accepts forms opened from managed chat tabs, and opens the tab and form when Reply is clicked on the sidebar card.
+- Settings, Models: tune per-model axis scores (intelligence, UI taste, writing taste and cost), agent ranking weights, agent CLI providers (Use or Skip) and per-agent role skills with live auto-cast, stacked breakdown bars, board source disclosures and a config.toml preview.
 
 ## v0.4.0
 
