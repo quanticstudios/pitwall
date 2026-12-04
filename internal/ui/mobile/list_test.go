@@ -281,7 +281,7 @@ func TestBottomNavNothingDrawnOrHitUnderBar(t *testing.T) {
 	if !a.list.feed {
 		t.Fatal("tap in bottom bar did not switch to Agents")
 	}
-	if a.chat.pane != "" {
+	if a.chat != nil {
 		t.Fatalf("tap in bottom bar leaked to tab row underneath (opened %q)", a.chat.pane)
 	}
 
@@ -291,7 +291,7 @@ func TestBottomNavNothingDrawnOrHitUnderBar(t *testing.T) {
 	if a.list.feed {
 		t.Fatal("tap in bottom bar did not switch back to Tabs")
 	}
-	if a.chat.pane != "" {
+	if a.chat != nil {
 		t.Fatalf("tap in bottom bar leaked to agent card underneath (opened %q)", a.chat.pane)
 	}
 }

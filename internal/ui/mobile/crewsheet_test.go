@@ -544,7 +544,7 @@ func TestCrewPhoneSizingAxisAndHitTargets(t *testing.T) {
 	lu := &crewLaneUI{}
 	it := crew.Item{Key: "w:1", Name: "eng-3473-very-long-worker-name", State: model.LaneWorking}
 	if sz := measure(func(gtx C) D {
-		return crewLaneBar(gtx, th, it, lu, th.Surface, []crew.Seg{{Start: 0.2, End: 1, State: model.LaneWorking}}, 0, false)
+		return crewLaneBar(gtx, th, it, lu, th.Surface, []crew.Seg{{Start: 0.2, End: 1, State: model.LaneWorking}}, 0, false, laneBadges{})
 	}); sz.Y < 44 {
 		t.Errorf("crewLaneBar height = %ddp, want >= 44dp", sz.Y)
 	}
@@ -706,6 +706,7 @@ func TestCrewNeedsYouReopensOnNewAskAndClearsFeedback(t *testing.T) {
 	env.Tab.Workers[0].At = at2
 	env.Tab.Workers[0].Detail = "Second question?"
 	runCrewFrame(&c, th, env)
+	lu = c.sheet.lane("w:w1")
 	if !lu.open {
 		t.Fatal("new askAt did not re-open needs-you lane")
 	}

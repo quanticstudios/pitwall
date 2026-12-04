@@ -3,6 +3,7 @@ package mobile
 import (
 	"fmt"
 	"image"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,9 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 )
 
@@ -72,6 +75,69 @@ func TestReplyCacheTracksTextAndWidth(t *testing.T) {
 	changed := c.entry(gtx, th, c.data.Entries[0])
 	if changed.Size.Y <= narrow.Size.Y || &r.doc.Blocks()[0] == blocks {
 		t.Fatal("changed entry reused stale markdown or layout")
+	}
+}
+
+func TestFleetScrollAllocationsIgnoreOffscreenRows(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		fill func(*App, int)
+	}{
+		{"lanes", func(a *App, n int) {
+			g := &a.fleetSnaps["m1"][0].Graph.Repos[0].Groups[0]
+			lanes := make([]*graph.Lane, n)
+			for i := range lanes {
+				one := *g.Lanes[0]
+				one.ID = fmt.Sprint("worker-", i)
+				lanes[i] = &one
+			}
+			g.Lanes = lanes
+			a.openFleet("")
+		}},
+		{"messages", func(a *App, n int) {
+			a.openFleet("m1/w5")
+			s := &a.fleetUI.sheet
+			s.win = 1
+			s.msgs = make([]model.FleetMessage, n)
+			for i := range s.msgs {
+				s.msgs[i] = model.FleetMessage{At: fleetNow, Kind: model.FleetPrompt, State: model.FleetQueued, Excerpt: "A prompt"}
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			allocs := func(n int) (float64, uint64) {
+				a := fleetApp(Theme(), fleetNow)
+				// Claude aliases avoid regexp's sync.Pool, which randomly drops buffers under -race.
+				for _, lane := range a.fleetSnaps["m1"][0].Graph.Lanes() {
+					lane.Driver.Provider = model.ProviderClaude
+					lane.Driver.Model = "opus"
+					if lane.Driver.PrevModel != "" {
+						lane.Driver.PrevModel = "sonnet"
+					}
+				}
+				test.fill(a, n)
+				var ops op.Ops
+				gtx := C{Ops: &ops, Now: fleetNow, Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Exact(image.Pt(360, 780))}
+				draw := func() {
+					ops.Reset()
+					a.fleetLayout(gtx)
+				}
+				nAllocs := testing.AllocsPerRun(10, draw)
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				for range 20 {
+					draw()
+				}
+				runtime.ReadMemStats(&after)
+				return nAllocs, (after.TotalAlloc - before.TotalAlloc) / 20
+			}
+			small, smallBytes := allocs(200)
+			large, largeBytes := allocs(2000)
+			t.Logf("allocations per frame: 200 = %.0f (%d bytes), 2000 = %.0f (%d bytes)", small, smallBytes, large, largeBytes)
+			if large > small+4 || largeBytes > smallBytes+4096 {
+				t.Fatal("offscreen rows add allocations per frame")
+			}
+		})
 	}
 }
 

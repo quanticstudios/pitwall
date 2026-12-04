@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -24,6 +25,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
@@ -101,6 +103,11 @@ type chatEnv struct {
 	// OpenTab opens a worker's tab (a report card's or a Crew lane's) by
 	// its id on the tab's machine, false when that tab is gone.
 	OpenTab func(tab string) bool
+	// OpenFleet opens the Fleet screen, with a lane's sheet when its State
+	// id is not ""; nil while the machine has no fleet. FleetLane is a
+	// worker tab's fleet lane by its id on the tab's machine, nil for none.
+	OpenFleet func(lane string)
+	FleetLane func(tab string) *graph.Lane
 }
 
 func (e *chatEnv) now() time.Time {
@@ -113,6 +120,7 @@ func (e *chatEnv) now() time.Time {
 // chatView is an open tab's chat.
 type chatView struct {
 	pane       string
+	resuming   bool // the stream watched a Fleet worker while this chat sat behind Fleet
 	data       phone.Chat
 	tab        remote.Tab
 	tabUpdates uint64
@@ -185,6 +193,19 @@ func newChat(pane string) chatView {
 
 // reset starts the chat over with a "reset" event.
 func (c *chatView) reset(e phone.Entries) {
+	if c.resuming {
+		c.resuming = false
+		if len(e.Entries) > 0 {
+			first := e.Entries[0]
+			i, ok := slices.BinarySearchFunc(c.data.Entries, first, func(a, b flow.Entry) int {
+				return cmp.Compare(a.Seq, b.Seq)
+			})
+			if ok && c.data.Entries[i].At == first.At && c.data.Entries[i].Kind == first.Kind {
+				c.add(e)
+				return
+			}
+		}
+	}
 	c.data.Reset(e)
 	c.feed = nil
 	c.gen++

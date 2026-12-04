@@ -114,18 +114,18 @@ func TestTriageSwipeLater(t *testing.T) {
 	// px down at 1 px per dp zoomed.
 	at := f32.Pt(250, 160)
 	drag(r, frame, at, -60)
-	if len(a.triage.later) != 0 || a.chat.pane != "" {
-		t.Fatalf("a short swipe acted: later %v, chat %q", a.triage.later, a.chat.pane)
+	if len(a.triage.later) != 0 || a.chat != nil {
+		t.Fatalf("a short swipe acted: later %v", a.triage.later)
 	}
 	drag(r, frame, at, -200)
-	if _, ok := a.triage.later[phone.NS("b", "p-arke")]; !ok || a.chat.pane != "" {
-		t.Fatalf("a swipe left did not defer arke: later %v, chat %q", a.triage.later, a.chat.pane)
+	if _, ok := a.triage.later[phone.NS("b", "p-arke")]; !ok || a.chat != nil {
+		t.Fatalf("a swipe left did not defer arke: later %v", a.triage.later)
 	}
 	a.triage.later = nil
 	frame()
 	drag(r, frame, f32.Pt(100, 160), 200)
-	if a.chat.pane != "p-arke" {
-		t.Fatalf("a swipe right on a question opened %q, want p-arke", a.chat.pane)
+	if a.chat == nil || a.chat.pane != "p-arke" {
+		t.Fatal("a swipe right on a question did not open p-arke")
 	}
 }
 
@@ -153,7 +153,7 @@ func TestTriageAllowTapStays(t *testing.T) {
 	r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: allowAt},
 		pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: allowAt})
 	frame()
-	if a.chat.pane != "" {
+	if a.chat != nil {
 		t.Fatalf("a tap on Allow opened chat %q", a.chat.pane)
 	}
 	if c.sentAt == 0 {
