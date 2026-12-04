@@ -383,14 +383,26 @@ func TestWorktreeTeardownRequest(t *testing.T) {
 }
 
 func TestWorktreeNewAs(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
 	repo := gitRepo(t)
 	cfg := t.TempDir()
 	binDir := t.TempDir()
-	claudeBin := filepath.Join(binDir, "claude")
+	claudeBin := filepath.Join(binDir, exeName("claude"))
 	if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", binDir)
+	// Keep git on PATH while exposing only claude among agent CLIs.
+	if runtime.GOOS == "windows" {
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+filepath.Dir(gitPath))
+	} else {
+		if err := os.Symlink(gitPath, filepath.Join(binDir, "git")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", binDir)
+	}
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("PITWALL_PANE", "")
 	if err := os.MkdirAll(filepath.Join(cfg, "pitwall"), 0o755); err != nil {
@@ -404,23 +416,6 @@ func TestWorktreeNewAs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(repo)
-	// Restore git on PATH while keeping only claude among agent CLIs.
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		// git was not on binDir; copy/symlink git into binDir from standard locations.
-		for _, d := range []string{"/usr/bin", "/usr/local/bin", "/bin"} {
-			if _, serr := os.Stat(filepath.Join(d, "git")); serr == nil {
-				gitPath = filepath.Join(d, "git")
-				break
-			}
-		}
-	}
-	if gitPath == "" {
-		t.Skip("no git")
-	}
-	if err := os.Symlink(gitPath, filepath.Join(binDir, "git")); err != nil {
-		t.Fatal(err)
-	}
 
 	before := model.State{
 		Sessions: []model.Session{{ID: "s", Name: "main"}},

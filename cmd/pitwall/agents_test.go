@@ -19,7 +19,7 @@ func setupAgentsTestEnv(t *testing.T) (repo, cfgDir string) {
 	stateDir := t.TempDir()
 	binDir := t.TempDir()
 	for _, cli := range []string{"claude", "codex", "agy"} {
-		p := filepath.Join(binDir, cli)
+		p := filepath.Join(binDir, exeName(cli))
 		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -66,7 +66,7 @@ func TestAgentsLSAndJSON(t *testing.T) {
 		t.Fatalf("agents ls exit %d: %s", code, &errOut)
 	}
 	text := out.String()
-	for _, want := range []string{"AGENT", "PICK", "REASON", "SKILLS", "SOURCE", "engineer", "neon", "cast", "custom-eng", "orchestrator", "fable", "pinned", ".pitwall/agents/designer.md"} {
+	for _, want := range []string{"AGENT", "PICK", "REASON", "SKILLS", "SOURCE", "engineer", "neon", "cast", "custom-eng", "orchestrator", "fable", "pinned", filepath.Join(".pitwall", "agents", "designer.md")} {
 		if !strings.Contains(text, want) {
 			t.Errorf("agents ls missing %q:\n%s", want, text)
 		}
@@ -152,6 +152,11 @@ func TestModelsAndSources(t *testing.T) {
 	for _, want := range []string{"MODEL", "INTEL", "UI_TASTE", "WRITING", "COST", "opus", "9.5*", "gemini (off)", "user override"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("models missing %q:\n%s", want, got)
+		}
+	}
+	for _, off := range []string{"claude (off)", "gpt (off)"} {
+		if strings.Contains(got, off) {
+			t.Errorf("models unexpectedly marked %q:\n%s", off, got)
 		}
 	}
 
