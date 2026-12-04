@@ -17,6 +17,8 @@ type Tokens struct {
 	Scrim                         color.NRGBA // the backdrop under a dialog or overlay
 	PaneVeil                      color.NRGBA // subtle veil over unfocused panes in a split
 	SelectedBg                    color.NRGBA // a picked option's fill
+	// Fleet and Crew state line fills derived from the theme palette.
+	StateWorking, StatePROpen, StateNeedsYou, StateFailed, StateDone, StateMerged, StateIdle, StateStalled color.NRGBA
 }
 
 // Transparent is no color: a fill or ring left out.
@@ -42,10 +44,25 @@ func (t *Theme) derive() {
 	t.Scrim = color.NRGBA{A: ScrimAlpha}
 	if luminance(t.Bg) < 0.5 {
 		t.PaneVeil = color.NRGBA{R: t.Bg.R, G: t.Bg.G, B: t.Bg.B, A: 0x6c}
+		t.StateWorking = Mix(t.Bg, t.Blue, 0.55)
+		t.StatePROpen = Mix(t.Bg, t.Purple, 0.63)
+		t.StateNeedsYou = Mix(t.Bg, t.Yellow, 0.87)
+		t.StateFailed = Mix(t.Bg, t.Red, 0.78)
+		t.StateDone = Mix(t.Bg, t.Green, 0.55)
+		t.StateIdle = Mix(t.Bg, t.Muted, 0.53)
+		t.StateStalled = Mix(t.Bg, Mix(t.Yellow, t.Red, 0.50), 0.85)
 	} else {
 		// Gio blends in linear light, so a lower alpha softens light panes without washing them out.
 		t.PaneVeil = color.NRGBA{R: t.SurfaceSecondary.R, G: t.SurfaceSecondary.G, B: t.SurfaceSecondary.B, A: 0x38}
+		t.StateWorking = Mix(t.Bg, t.Blue, 0.78)
+		t.StatePROpen = Mix(t.Bg, t.Purple, 0.78)
+		t.StateNeedsYou = Mix(t.Bg, t.Yellow, 0.87)
+		t.StateFailed = Mix(t.Bg, t.Red, 0.78)
+		t.StateDone = Mix(t.Bg, t.Green, 0.58)
+		t.StateIdle = Mix(t.Bg, t.Muted, 0.72)
+		t.StateStalled = Mix(t.Bg, Mix(t.Yellow, t.Red, 0.50), 0.85)
 	}
+	t.StateMerged = t.Green
 	t.SelectedBg = Mix(t.SurfaceSecondary, t.Primary, 0.15)
 }
 

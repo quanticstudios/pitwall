@@ -277,3 +277,22 @@ func TestCardBusyFits(t *testing.T) {
 		t.Fatalf("height %d of %d, port %v; want the whole card scrolling %d", size.Y, c.maxH, port, full.Y-c.maxH)
 	}
 }
+
+func TestLaneColorDoneGreenIdleGrey(t *testing.T) {
+	th := theme.Dark()
+	done := LaneColor(th, model.LaneDone, model.WorkDone)
+	merged := LaneColor(th, model.LaneMerged, model.WorkDone)
+	idle := LaneColor(th, model.LaneIdle, model.WorkDone)
+	if done != th.StateDone {
+		t.Fatalf("LaneDone color = %v, want StateDone %v", done, th.StateDone)
+	}
+	if done.G <= done.R || done.G <= done.B {
+		t.Fatalf("LaneDone color %v is not green", done)
+	}
+	if merged != th.Green || done == merged {
+		t.Fatalf("LaneMerged = %v (want %v) and must differ from LaneDone %v", merged, th.Green, done)
+	}
+	if idle != th.Muted || idle == done {
+		t.Fatalf("LaneIdle = %v (want Muted %v) and must be the grey state distinct from LaneDone %v", idle, th.Muted, done)
+	}
+}
