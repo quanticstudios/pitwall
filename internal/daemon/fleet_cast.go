@@ -92,6 +92,9 @@ func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot string, m 
 		author = fleet.AuthorModelFromState(d.st, settings, owner, m.Task, m.FleetMeta.Ticket, cmp.Or(m.From.Ref, m.Name), m.From.PR)
 	}
 	d.mu.Unlock()
+	if len(limits) == 0 && d.o.Limits != nil {
+		limits = d.o.Limits()
+	}
 
 	var preset config.AgentPreset
 	var args []string

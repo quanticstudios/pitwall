@@ -30,7 +30,7 @@ const worktreeUsage = `usage:
                                 ahead of and behind the default branch (--all: every
                                 repo pitwall has a group for)
   pitwall worktree new <name> [--from <ref> | --branch <branch> | --pr <n>]
-                       [--preset <name> | --lane <lane>] [--guard]
+                       [--as <agent>] [--preset <name> | --lane <lane>] [--guard]
                        [--ticket <id>] [--title <text>] [--stack <name>]
                        [--routing static|auto] [--driver <preset> --reason <text>]
                        [--host <name> [--repo <path>] [--id <id>]] [-- cmd args...]
@@ -38,19 +38,23 @@ const worktreeUsage = `usage:
                                 a new branch <name> off ref (default: the default
                                 branch), an existing local or remote branch, or GitHub
                                 pull request n as branch pr-<n>; cmd runs in it, else
-                                the tab opens empty. --preset runs a [[agents.preset]]
-                                with cmd's args after its own; --guard denies the agent
-                                pushes and merges. --lane (fleet mode) runs the lane's
-                                preset with the words after -- as one brief, the worker
-                                contract before it, on the lane's host if it has one.
-                                --routing overrides the lane's routing for this start.
-                                --driver picks a preset by name and records --reason.
-                                --ticket links a matching task in the calling tab's plan.
-                                --host starts it on that [[hosts]] machine, in the repo
-                                at the same path under its home folder or at --repo,
-                                from this machine's commit, and prints #<host>:N;
-                                --host local keeps a lane's worker here. --id finishes
-                                a start that lost its connection. Prints the tab's #
+                                the tab opens empty. --as starts a named agent (see
+                                pitwall agents ls), casting its model, loading its
+                                skills and ordering skills, fleet contract, role brief
+                                and optional task after --. --preset runs a
+                                [[agents.preset]] with cmd's args after its own; --guard
+                                denies the agent pushes and merges. --lane (fleet mode)
+                                runs the lane's preset with the words after -- as one
+                                brief, the worker contract before it, on the lane's host
+                                if it has one. --routing overrides the lane's routing
+                                for this start. --driver picks a preset by name and
+                                records --reason. --ticket links a matching task in the
+                                calling tab's plan. --host starts it on that [[hosts]]
+                                machine, in the repo at the same path under its home
+                                folder or at --repo, from this machine's commit, and
+                                prints #<host>:N; --host local keeps a lane's worker
+                                here. --id finishes a start that lost its connection.
+                                Prints the tab's #
   pitwall worktree lanes        the fleet lanes: small, normal and big, each with its
                                 preset and timebox
   pitwall worktree rm <name> [--force] [--teardown]
@@ -93,6 +97,7 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		flags.StringVar(&from, "from", "", "")
 		flags.StringVar(&branch, "branch", "", "")
 		flags.IntVar(&pr, "pr", 0, "")
+		flags.StringVar(&worker.Agent, "as", "", "")
 		flags.StringVar(&preset, "preset", "", "")
 		flags.StringVar(&lane, "lane", "", "")
 		flags.BoolVar(&guarded, "guard", false, "")
@@ -121,25 +126,53 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, worktreeUsage)
 	}
-	if (command == "ls" || command == "prune") != (len(args) == 0) || len(args) > 1 || dashes && len(cmd) == 0 && preset == "" {
+	if (command == "ls" || command == "prune") != (len(args) == 0) || len(args) > 1 || dashes && len(cmd) == 0 && preset == "" && worker.Agent == "" {
 		return errors.New(worktreeUsage)
 	}
 	var laneBrief string
 	var fleetConfig config.Settings
 	var fleetLane config.LaneSettings
-	if lane != "" {
+	if worker.Agent != "" {
+		if preset != "" {
+			return errors.New("use one of --as and --preset")
+		}
+		if host != "" {
+			return errors.New("--as cannot be used with --host")
+		}
+		if worker.Routing != "" {
+			return errors.New("--routing cannot be used with --as")
+		}
+		if lane != "" && !slices.Contains(config.LaneNames, lane) {
+			return fmt.Errorf("unknown lane %q: use small, normal or big", lane)
+		}
 		fleetConfig, _ = config.Load()
-	}
-	if err := control.WorktreeRouting(fleetConfig, lane, worker.Routing, worker.DriverOverride, worker.DriverReason); err != nil {
-		return err
-	}
-	if lane != "" {
-		fleetLane, err = control.LaneRequest(fleetConfig, lane, preset, cmd)
-		if err != nil {
-			return err
+		switch {
+		case worker.DriverOverride != "" && strings.TrimSpace(worker.DriverReason) == "":
+			return errors.New("--driver requires --reason")
+		case worker.DriverOverride == "" && worker.DriverReason != "":
+			return errors.New("--reason requires --driver")
+		case worker.DriverOverride != "":
+			if _, ok := fleetConfig.FindPreset(worker.DriverOverride); !ok {
+				return fmt.Errorf("unknown preset %q", worker.DriverOverride)
+			}
 		}
 		laneBrief = strings.Join(cmd, " ")
-		host = cmp.Or(host, fleetLane.Host)
+		cmd = nil
+	} else {
+		if lane != "" {
+			fleetConfig, _ = config.Load()
+		}
+		if err := control.WorktreeRouting(fleetConfig, lane, worker.Routing, worker.DriverOverride, worker.DriverReason); err != nil {
+			return err
+		}
+		if lane != "" {
+			fleetLane, err = control.LaneRequest(fleetConfig, lane, preset, cmd)
+			if err != nil {
+				return err
+			}
+			laneBrief = strings.Join(cmd, " ")
+			host = cmp.Or(host, fleetLane.Host)
+		}
 	}
 	if host == "local" { // this machine, over a lane's host
 		host = ""
@@ -151,7 +184,7 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		return errors.New("--branch cannot be used with --host: the branch may differ on the two machines. Use --from <branch> for a new branch off it")
 	}
 	var vars []string
-	if lane == "" {
+	if lane == "" && worker.Agent == "" {
 		s, _ := config.Load()
 		if cmd, vars, err = launch(preset, guarded || control.WorkerGuard(s, envCaller(""), cmd, preset), cmd, host == ""); err != nil {
 			return err
@@ -203,7 +236,7 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 			return err
 		}
 		// Keep a prepared command for old daemons and hosts without local fleet settings.
-		if lane != "" && (host != "" || level < proto.FleetRoutingLevel) {
+		if worker.Agent == "" && lane != "" && (host != "" || level < proto.FleetRoutingLevel) {
 			if preset, cmd, _, err = control.Lane(fleetConfig, lane, preset, cmd); err != nil {
 				return err
 			}
@@ -211,14 +244,14 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 			if cmd, vars, err = launch(preset, guarded, cmd, host == ""); err != nil {
 				return err
 			}
-		} else if lane != "" {
+		} else if worker.Agent == "" && lane != "" {
 			cmd = nil
 		}
 		if err := varsLevel(vars, level); err != nil {
 			return err
 		}
 		worker.Name, worker.From, worker.Cmd, worker.Env, worker.Lane = args[0], f, cmd, vars, lane
-		if lane != "" {
+		if worker.Agent == "" && lane != "" {
 			worker.Driver = preset
 		}
 		if host != "" {
@@ -230,7 +263,7 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 			return errors.New("the pitwall daemon running is older than this pitwall and would not keep the lane's timebox; it works once the daemon restarts")
 		}
 		worker.ParentPane = os.Getenv("PITWALL_PANE")
-		if lane != "" {
+		if lane != "" || worker.Agent != "" {
 			if level >= proto.FleetRoutingLevel {
 				worker.LaneBrief, worker.Guard = laneBrief, guarded
 			}
@@ -240,22 +273,34 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 						return err
 					}
 				}
-				for _, name := range slices.Concat([]string{worker.DriverOverride, fleetLane.Preset}, fleetLane.Fallbacks) {
-					p, ok := fleetConfig.FindPreset(name)
-					if !ok || worker.LanePrograms[p.Agent] != "" {
+				var programs []string
+				if worker.Agent != "" {
+					programs = append(programs, "claude", "codex", "agy")
+					for _, p := range fleetConfig.Presets {
+						programs = append(programs, p.Agent)
+					}
+				} else {
+					for _, name := range slices.Concat([]string{worker.DriverOverride, fleetLane.Preset}, fleetLane.Fallbacks) {
+						if p, ok := fleetConfig.FindPreset(name); ok {
+							programs = append(programs, p.Agent)
+						}
+					}
+				}
+				for _, prog := range programs {
+					if prog == "" || worker.LanePrograms[prog] != "" {
 						continue
 					}
-					program := []string{p.Agent}
+					program := []string{prog}
 					if absCmd(program) == nil {
 						if worker.LanePrograms == nil {
 							worker.LanePrograms = make(map[string]string)
 						}
-						worker.LanePrograms[p.Agent] = program[0]
+						worker.LanePrograms[prog] = program[0]
 					}
 				}
 			}
 		}
-		return newWorktree(conn, out, state, level, root, worker)
+		return newWorktree(conn, out, errOut, state, level, root, worker)
 	case "rm":
 		return removeWorktree(ctx, conn, in, errOut, state, root, args[0], force, approve, level)
 	}
@@ -363,7 +408,7 @@ func listWorktrees(ctx context.Context, out io.Writer, state model.State, roots 
 // Run from an agent's pane, the tab joins the agent's group instead, and
 // no group is made. With no session the daemon makes one, as pitwall new
 // does.
-func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, root string, msg proto.NewWorkspace) error {
+func newWorktree(conn *cliConn, out, errOut io.Writer, state model.State, level int, root string, msg proto.NewWorkspace) error {
 	session, _ := currentSession(state, "")
 	if parent, err := resolveTab(state, "", ""); err == nil && level >= proto.WorkspaceRootLevel {
 		session.ID, msg.Root = parent.SessionID, root
@@ -398,6 +443,11 @@ func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, roo
 			if n := slices.IndexFunc(numbered(after, session.ID), func(w model.Workspace) bool {
 				return w.ID == task.Workspace
 			}); n >= 0 {
+				if ws := after.Workspace(task.Workspace); ws != nil {
+					for _, warn := range ws.Lane.SkillWarnings {
+						fmt.Fprintln(errOut, "pitwall: warning:", warn)
+					}
+				}
 				_, printErr := fmt.Fprintf(out, "#%d\n", n+1)
 				return cmp.Or(printErr, err)
 			}
@@ -415,6 +465,9 @@ func newWorktree(conn *cliConn, out io.Writer, state model.State, level int, roo
 	}
 	if added == nil {
 		return cmp.Or(err, errors.New("cannot identify the new tab from daemon state"))
+	}
+	for _, warn := range added.Lane.SkillWarnings {
+		fmt.Fprintln(errOut, "pitwall: warning:", warn)
 	}
 	n := slices.IndexFunc(numbered(after, session.ID), func(w model.Workspace) bool { return w.ID == added.ID })
 	if _, perr := fmt.Fprintf(out, "#%d\n", n+1); perr != nil {

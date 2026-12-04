@@ -79,6 +79,14 @@ preset = "Quick"
 	if out := run("", "ls"); !strings.Contains(out, "Scope: @"+data.Owner) || !strings.Contains(out, "Second task") {
 		t.Fatalf("ls: %s", out)
 	}
+	run("", "cast", "engineer=neon", "designer=opus")
+	if out := run("", "ls"); !strings.Contains(out, "Cast: designer=opus, engineer=neon") {
+		t.Fatalf("ls after cast: %s", out)
+	}
+	run("", "cast", "--clear")
+	if out := run("", "ls"); strings.Contains(out, "Cast:") {
+		t.Fatalf("ls after cast --clear: %s", out)
+	}
 	t.Chdir(repo)
 	for range 2 {
 		if code, out, stderr := worktreeOutput("new", "demo-1", "--ticket", "DEMO-1"); code != 0 || out != "#2\n" {
