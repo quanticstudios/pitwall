@@ -385,9 +385,10 @@ type ui struct {
 	clipAsk       clipAsk         // another host's write waiting for the clipboard dialog
 	rings         map[string]ring // pane: its attention ring, see attentionRing
 
-	settings   settings.Page // shown in place of the panes
-	settingsWS string        // the tab it was opened over; leaving it closes the page
-	probs      []string      // the loaded config's problems, for the settings page
+	settings           settings.Page // shown in place of the panes
+	settingsWS         string        // the tab it was opened over; leaving it closes the page
+	settingsModelsRepo string        // repo root currently loaded in settings.Models
+	probs              []string      // the loaded config's problems, for the settings page
 
 	updates    updater    // the sidebar's update button
 	limits     limitWatch // plan limits for Settings, the sidebar's meter and their notice

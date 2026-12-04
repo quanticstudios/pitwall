@@ -28,7 +28,6 @@ import (
 
 // modelsPage holds transient UI state for Settings > Models.
 type modelsPage struct {
-	demo        *ModelsView
 	mainList    widget.List
 	sideList    widget.List
 	selAgent    string
@@ -117,19 +116,15 @@ func (m *modelsPage) skillHitTag(rowID string) *int {
 	return t
 }
 
-// modelsView returns Page.Models when wired, else the lazily initialized demo
-// view model so the page renders and interacts before ENG-3617 connects roster.
+// modelsView returns Page.Models when wired, or nil when no roster is loaded.
 func (p *Page) modelsView() *ModelsView {
-	if p.Models != nil {
-		if len(p.Models.Cast) == 0 && len(p.Models.Agents) > 0 {
-			p.Models.Recompute()
-		}
-		return p.Models
+	if p.Models == nil {
+		return nil
 	}
-	if p.md.demo == nil {
-		p.md.demo = DemoModelsView()
+	if len(p.Models.Cast) == 0 && len(p.Models.Agents) > 0 {
+		p.Models.Recompute()
 	}
-	return p.md.demo
+	return p.Models
 }
 
 // emitModelsEdits delivers config edits to ModelsView.OnEdit, or writes them
@@ -199,6 +194,9 @@ func parseHexColor(s string, fallback color.NRGBA) color.NRGBA {
 // "models", "scores", "weights", "skills", "claude" or a model name find them.
 func (p *Page) modelsSearchSections() []section {
 	mv := p.modelsView()
+	if mv == nil {
+		return nil
+	}
 	var provRows []row
 	for _, pr := range mv.Providers {
 		pr := pr
@@ -268,6 +266,9 @@ func (p *Page) modelsHeaderDesc(mv *ModelsView) string {
 func (p *Page) modelsContent(gtx gl.Context) gl.Dimensions {
 	p.md.skOpenedNow = false
 	mv := p.modelsView()
+	if mv == nil {
+		return p.modelsEmpty(gtx)
+	}
 	if p.md.selAgent == "" || mv.findAgent(p.md.selAgent) == nil {
 		if mv.findAgent("designer") != nil {
 			p.md.selAgent = "designer"
@@ -323,6 +324,31 @@ func (p *Page) modelsContent(gtx gl.Context) gl.Dimensions {
 	pass.Pop()
 	bg.Pop()
 
+	return gl.Dimensions{Size: size}
+}
+
+func (p *Page) modelsEmpty(gtx gl.Context) gl.Dimensions {
+	size := gtx.Constraints.Max
+	padX := gtx.Dp(24)
+	if size.X < gtx.Dp(640) {
+		padX = gtx.Dp(16)
+	}
+	inner := min(gtx.Dp(720), max(0, size.X-2*padX))
+	x0 := (size.X - inner) / 2
+	topPad := gtx.Dp(24)
+	g := gtx
+	g.Constraints = gl.Constraints{Min: image.Pt(inner, 0), Max: image.Pt(inner, size.Y)}
+	o := op.Offset(image.Pt(x0, topPad)).Push(gtx.Ops)
+	gl.Flex{Axis: gl.Vertical}.Layout(g,
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.header(gtx, "Models", "Auto casting scores, agent weights, providers and role skills.")
+		}),
+		gl.Rigid(gl.Spacer{Height: 20}.Layout),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.para(gtx, p.th.UIFont, p.th.Sp(theme.Body), p.th.Muted, "No model roster is loaded.")
+		}),
+	)
+	o.Pop()
 	return gl.Dimensions{Size: size}
 }
 
@@ -1600,7 +1626,7 @@ func (p *Page) whyCard(gtx gl.Context, mv *ModelsView) gl.Dimensions {
 				famLabel = mv.providerLabel(pm.Family)
 			}
 			var desc string
-			if cast.Reason == "pin-fallback" || cast.Reason == "fallback" {
+			if cast.Reason == "pin-fallback" || cast.Reason == "fallback" || cast.Model == "" {
 				if cast.Model != "" {
 					desc = fmt.Sprintf("Pinned to %s, but %s is off, so it takes the best thinker you have: %s. It plans and decides; workers do the rest.", pinLabel, famLabel, mv.modelShort(cast.Model))
 				} else {

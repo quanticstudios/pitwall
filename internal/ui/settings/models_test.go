@@ -2,6 +2,7 @@ package settings
 
 import (
 	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -17,11 +19,62 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/skills"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
+func testModelsSkillEnv(t *testing.T) skills.Env {
+	t.Helper()
+	home := t.TempDir()
+	agentsSkills := filepath.Join(home, ".agents", "skills")
+	writeSkill := func(name, desc string) {
+		dir := filepath.Join(agentsSkills, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "---\nname: " + name + "\ndescription: " + desc + "\n---\n# " + name + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, desc := range map[string]string{
+		"agent-desktop":       "Run, see, and drive GUI apps on a private display.",
+		"code-review":         "Review changes since a base commit.",
+		"codebase-design":     "Shared vocabulary for designing deep modules with clean seams.",
+		"diagnosing-bugs":     "Diagnosis loop for hard bugs and performance regressions.",
+		"fleet":               "Run a batch of tickets in parallel worktrees.",
+		"impeccable":          "Design, critique, audit, and polish frontend interfaces and design systems.",
+		"investigate-first":   "Diagnose ambiguous failures before editing.",
+		"modern-web-guidance": "Look up modern web platform patterns.",
+		"pitwall":             "Message other coding agents in pitwall panes.",
+		"pro-design":          "Design and implement responsive interfaces.",
+		"prototype":           "Build a throwaway prototype to answer a design question.",
+		"reviewing-design":    "Review visual design across typography and spacing.",
+		"surgical-patch":      "Fix bugs at the narrowest responsible layer.",
+		"tdd":                 "Test-driven development: failing test first.",
+		"unslop":              "Cut filler from user-facing writing.",
+		"ux-ui":               "Frontend design workflow covering visual direction and polish.",
+		"verify-and-stop":     "Prove existing work meets acceptance conditions.",
+	} {
+		writeSkill(name, desc)
+	}
+	return skills.Env{
+		Home:            home,
+		ConfigHome:      filepath.Join(home, ".config"),
+		ClaudeConfigDir: filepath.Join(home, ".claude"),
+		CodexHome:       filepath.Join(home, ".codex"),
+	}
+}
+
+func testModelsView(t *testing.T) *ModelsView {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	return LoadModelsView(config.Settings{}, "", testModelsSkillEnv(t))
+}
+
 func TestModelsViewAutoCastAndReasons(t *testing.T) {
-	mv := DemoModelsView()
+	mv := testModelsView(t)
 
 	wantInitial := map[string]struct {
 		model, reason, author string
@@ -78,13 +131,14 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		t.Errorf("after sol cost=5, reviewer = %+v, want opus checking neon", rc)
 	}
 
-	// Skip Claude: orchestrator falls back to best thinker (astra), and Claude models list "Claude Code off".
+	// Skip Claude: orchestrator falls back to best thinker (carbon: 45.5 vs astra: 44),
+	// and Claude models list "Claude Code off".
 	edits = mv.SetProvider("claude", false)
 	if len(edits) != 1 || edits[0].Table != "models" || edits[0].Key != "providers_off" || edits[0].Value == nil || *edits[0].Value != `["claude"]` {
 		t.Fatalf("SetProvider(claude, false) edits = %+v", edits)
 	}
-	if oc := mv.Cast["orchestrator"]; oc.Model != "astra" || oc.Reason != "pin-fallback" {
-		t.Errorf("with claude off, orchestrator = %+v, want astra pin-fallback", oc)
+	if oc := mv.Cast["orchestrator"]; oc.Model != "carbon" || oc.Reason != "pin-fallback" {
+		t.Errorf("with claude off, orchestrator = %+v, want carbon pin-fallback", oc)
 	}
 	foundClaudeOff := false
 	for _, r := range mv.Cast["designer"].Ranked {
@@ -121,7 +175,7 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 }
 
 func TestModelsViewConfigEditsOnlyDefaults(t *testing.T) {
-	mv := DemoModelsView()
+	mv := testModelsView(t)
 	if got := mv.ConfigPreview(); got != "# Nothing changed. Auto uses the board scores." {
 		t.Fatalf("clean ConfigPreview = %q", got)
 	}
@@ -227,9 +281,9 @@ func TestModelsViewConfigEditsOnlyDefaults(t *testing.T) {
 }
 
 func TestModelsViewSkillSearchAndNoBoard(t *testing.T) {
-	mv := DemoModelsView()
+	mv := testModelsView(t)
 
-	// No-board flags on DemoModelsView and slider caption text.
+	// No-board flags from real boards and slider caption text.
 	luna := mv.findModel("luna")
 	if !luna.Scores[AxisUITaste].NoBoard || !luna.Scores[AxisWriting].NoBoard {
 		t.Fatalf("expected luna ui_taste and writing to be NoBoard: %+v", luna.Scores)
@@ -282,7 +336,7 @@ func TestModelsViewSkillSearchAndNoBoard(t *testing.T) {
 }
 
 func TestModelsPageUIInteractions(t *testing.T) {
-	mv := DemoModelsView()
+	mv := testModelsView(t)
 	var emitted []ModelsEdit
 	mv.OnEdit = func(es []ModelsEdit) { emitted = append(emitted, es...) }
 
@@ -553,7 +607,7 @@ func TestModelsPageUIInteractions(t *testing.T) {
 }
 
 func TestModelsViewCustomRecastHook(t *testing.T) {
-	mv := DemoModelsView()
+	mv := testModelsView(t)
 	calls := 0
 	mv.Recast = func(v *ModelsView) {
 		calls++
@@ -569,7 +623,7 @@ func TestModelsViewCustomRecastHook(t *testing.T) {
 
 func TestModelsPageDefaultSavesToConfigFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	mv := DemoModelsView() // OnEdit nil -> Page.Models wired -> writes through Page.save
+	mv := testModelsView(t) // OnEdit nil -> Page.Models wired -> writes through Page.save
 	var p Page
 	p.Models = mv
 	p.Show(path)
@@ -585,5 +639,155 @@ func TestModelsPageDefaultSavesToConfigFile(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "[models.sol]\ncost = 5\n") {
 		t.Fatalf("config.toml content = %q", string(data))
+	}
+}
+
+func TestModelsPageNilShowsEmptyState(t *testing.T) {
+	var p Page
+	p.Show(filepath.Join(t.TempDir(), "config.toml"))
+	p.cat = catModels
+	p.th = theme.Dark()
+	if p.modelsView() != nil {
+		t.Fatal("nil Page.Models must not fall back to fake data")
+	}
+	if secs := p.modelsSearchSections(); len(secs) != 0 {
+		t.Fatalf("nil Page.Models search sections = %d, want 0", len(secs))
+	}
+	var ops op.Ops
+	gtx := gl.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: gl.Exact(image.Pt(1200, 800)),
+		Now:         time.Unix(1e9, 0),
+	}
+	p.Layout(gtx, p.th, p.s, nil)
+}
+
+func TestLoadModelsViewAppliesConfigOverridesAndSkills(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	cfgPath := filepath.Join(cfgDir, "pitwall", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`
+[models]
+providers_off = ["gemini"]
+
+[models.sol]
+cost = 5
+
+[agents]
+skills = ["pitwall", "tdd"]
+
+[agents.designer]
+skills = ["ux-ui"]
+
+[agents.designer.ranks_by]
+cost = 2
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, probs := config.LoadFile(cfgPath)
+	if len(probs) != 0 {
+		t.Fatalf("LoadFile probs: %v", probs)
+	}
+	mv := LoadModelsView(s, "", testModelsSkillEnv(t))
+	if mv.providerUse("gemini") || !mv.providerUse("claude") || !mv.providerUse("gpt") {
+		t.Fatalf("providers = %+v", mv.Providers)
+	}
+	if sc := mv.findModel("sol").Scores[AxisCost]; sc.Value != 5 || sc.Default != 9 {
+		t.Fatalf("sol cost score = %+v, want Value=5 Default=9", sc)
+	}
+	des := mv.findAgent("designer")
+	if des.Weights[AxisIntel] != 1 || des.Weights[AxisUITaste] != 3 || des.Weights[AxisCost] != 2 {
+		t.Fatalf("designer merged weights = %+v, want intel=1 ui_taste=3 cost=2", des.Weights)
+	}
+	if !slices.Equal(des.Skills, []string{"ux-ui"}) || !slices.Equal(des.DefaultSkills, []string{"ux-ui", "agent-desktop"}) {
+		t.Fatalf("designer skills = %v default = %v", des.Skills, des.DefaultSkills)
+	}
+	if !slices.Equal(mv.EveryAgentSkills, []string{"pitwall", "tdd"}) {
+		t.Fatalf("EveryAgentSkills = %v", mv.EveryAgentSkills)
+	}
+	if _, ok := mv.FindInstalledSkill("pro-design"); !ok {
+		t.Fatalf("installed skills missing pro-design: %+v", mv.InstalledSkills)
+	}
+	// With gemini off and sol cost=5, engineer picks opus over sol (opus: 9.5*2+6*3=37, sol: 8*2+5*3=31).
+	if got := mv.Cast["engineer"]; got.Model != "opus" || got.DefaultModel != "sol" {
+		t.Fatalf("engineer cast = %+v, want opus (default sol)", got)
+	}
+}
+
+// TestModelsShots renders Settings, Models in aide-dark and aide-light at 1440
+// wide to $PITWALL_SETTINGS_SHOTS using the real roster and discovered skills.
+func TestModelsShots(t *testing.T) {
+	outDir := os.Getenv("PITWALL_SETTINGS_SHOTS")
+	if outDir == "" {
+		t.Skip("PITWALL_SETTINGS_SHOTS is not set")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skillEnv := testModelsSkillEnv(t)
+	for _, shot := range []struct {
+		themeName, file string
+		width, height   int
+	}{
+		{"aide-dark", "dark", 1440, 3300},
+		{"aide-light", "light", 1440, 3300},
+	} {
+		dir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", dir)
+		path := filepath.Join(dir, "config.toml")
+		cfg := "[theme]\nname = \"" + shot.themeName + "\"\n\n[models.sol]\ncost = 5\n"
+		if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, probs := config.LoadFile(path)
+		if len(probs) != 0 {
+			t.Fatalf("LoadFile probs: %v", probs)
+		}
+		th, err := theme.New(s.Theme, s.Font)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p Page
+		p.Show(path)
+		p.s, p.probs, p.th = s, nil, th
+		p.cat = catModels
+		p.Models = LoadModelsView(s, "", skillEnv)
+		p.md.selAgent = "engineer"
+
+		sz := image.Pt(shot.width, shot.height)
+		w, err := headless.NewWindow(sz.X, sz.Y)
+		if err != nil {
+			t.Fatalf("headless.NewWindow: %v", err)
+		}
+		var ops op.Ops
+		for range 2 {
+			ops.Reset()
+			gtx := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(sz), Now: time.Now()}
+			p.Layout(gtx, th, s, nil)
+			if err := w.Frame(&ops); err != nil {
+				t.Fatalf("Frame: %v", err)
+			}
+		}
+		img := image.NewRGBA(image.Rectangle{Max: sz})
+		if err := w.Screenshot(img); err != nil {
+			t.Fatalf("Screenshot: %v", err)
+		}
+		w.Release()
+		outPath := filepath.Join(outDir, "settings-models-"+shot.file+".png")
+		f, err := os.Create(outPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -136,8 +136,8 @@ type ModelsEdit struct {
 }
 
 // ModelsView is the view model owned by Settings > Models.
-// Callers (tests or ENG-3617's roster wiring) populate it directly; when
-// Page.Models is nil, the page falls back to DemoModelsView.
+// Callers populate it from internal/roster and internal/skills via
+// LoadModelsView; when Page.Models is nil, the page shows an empty state.
 type ModelsView struct {
 	BoardCount int    // e.g. 14, for the header description
 	BoardDate  string // e.g. "4 December 2026"
@@ -154,10 +154,10 @@ type ModelsView struct {
 	InstalledSkills []InstalledSkill
 
 	// Cast holds the auto-cast result per agent, keyed by agent name.
-	// Recompute fills it from Providers, Models and Agents when Recast is nil.
+	// Recompute fills it through Recast (backed by roster.Cast).
 	Cast map[string]CastEntry
 
-	// Recast, when set, replaces the built-in cast computation after an edit.
+	// Recast recomputes Cast after an edit.
 	Recast func(*ModelsView)
 
 	// OnEdit receives config.toml edits whenever a control changes.
@@ -573,189 +573,13 @@ func (v *ModelsView) SearchSkills(rowID, query string) []InstalledSkill {
 	return out
 }
 
-// Recompute updates Cast for every agent from Providers, Models and Agents.
-// When Recast is set, Recompute delegates to it instead.
+// Recompute updates Cast for every agent via Recast.
 func (v *ModelsView) Recompute() {
 	if v.Recast != nil {
 		v.Recast(v)
 		return
 	}
-	if v.Cast == nil {
-		v.Cast = make(map[string]CastEntry, len(v.Agents))
-	}
 	clear(v.Cast)
-	for i := range v.Agents {
-		a := &v.Agents[i]
-		v.Cast[a.Name] = v.computeCast(a)
-	}
-}
-
-func (v *ModelsView) misfit(a *ModelAgent, m *ModelEntry) string {
-	if m.Thinker == a.Thinks {
-		return ""
-	}
-	if m.Thinker {
-		return "thinker, decides only"
-	}
-	return "not a thinker"
-}
-
-func (v *ModelsView) agentWeights(a *ModelAgent, own bool) map[ModelAxis]int {
-	if a.Pinned != "" {
-		if len(a.FallbackWeights) > 0 {
-			return a.FallbackWeights
-		}
-		return map[ModelAxis]int{AxisIntel: 3, AxisUITaste: 1}
-	}
-	if own {
-		return a.Weights
-	}
-	return a.DefaultWeights
-}
-
-func (v *ModelsView) scoreVal(m *ModelEntry, ax ModelAxis, own bool) float64 {
-	sc := m.Scores[ax]
-	if own {
-		return sc.Value
-	}
-	return sc.Default
-}
-
-func (v *ModelsView) totalScore(a *ModelAgent, m *ModelEntry, own bool) (float64, map[ModelAxis]float64) {
-	w := v.agentWeights(a, own)
-	parts := make(map[ModelAxis]float64, len(ModelAxes))
-	var sum float64
-	for _, ax := range ModelAxes {
-		if wt := w[ax]; wt > 0 {
-			p := float64(wt) * v.scoreVal(m, ax, own)
-			parts[ax] = p
-			sum += p
-		}
-	}
-	return sum, parts
-}
-
-func (v *ModelsView) rankedModels(a *ModelAgent, own bool, excludeFamily string) []CastRanked {
-	type cand struct {
-		idx int
-		r   CastRanked
-	}
-	var pool []cand
-	for i := range v.Models {
-		m := &v.Models[i]
-		if !v.providerUse(m.Family) || v.misfit(a, m) != "" {
-			continue
-		}
-		if excludeFamily != "" && m.Family == excludeFamily {
-			continue
-		}
-		tot, parts := v.totalScore(a, m, own)
-		pool = append(pool, cand{idx: i, r: CastRanked{Model: m.ID, Total: tot, Parts: parts}})
-	}
-	slices.SortStableFunc(pool, func(x, y cand) int {
-		if x.r.Total != y.r.Total {
-			return cmp.Compare(y.r.Total, x.r.Total)
-		}
-		return cmp.Compare(x.idx, y.idx)
-	})
-	out := make([]CastRanked, len(pool))
-	for i, c := range pool {
-		out[i] = c.r
-	}
-	return out
-}
-
-type simplePick struct {
-	model, reason, author string
-}
-
-func (v *ModelsView) pickAgent(a *ModelAgent, own bool, depth int) simplePick {
-	if a.Pinned != "" {
-		if pm := v.findModel(a.Pinned); pm != nil && v.providerUse(pm.Family) {
-			return simplePick{model: pm.ID, reason: "pinned"}
-		}
-		if r := v.rankedModels(a, own, ""); len(r) > 0 {
-			return simplePick{model: r[0].Model, reason: "pin-fallback"}
-		}
-		return simplePick{reason: "pin-fallback"}
-	}
-	if a.OtherFamily && depth < 4 {
-		authorName := cmp.Or(a.AuthorAgent, "engineer")
-		var auth simplePick
-		if aa := v.findAgent(authorName); aa != nil && aa.Name != a.Name {
-			auth = v.pickAgent(aa, own, depth+1)
-		}
-		if auth.model != "" {
-			authorFam := ""
-			if am := v.findModel(auth.model); am != nil {
-				authorFam = am.Family
-			}
-			if r := v.rankedModels(a, own, authorFam); len(r) > 0 {
-				return simplePick{model: r[0].Model, reason: "other-family", author: auth.model}
-			}
-			if r := v.rankedModels(a, own, ""); len(r) > 0 {
-				return simplePick{model: r[0].Model, reason: "same-family", author: auth.model}
-			}
-			return simplePick{author: auth.model}
-		}
-	}
-	if r := v.rankedModels(a, own, ""); len(r) > 0 {
-		return simplePick{model: r[0].Model, reason: "auto"}
-	}
-	return simplePick{}
-}
-
-func (v *ModelsView) computeCast(a *ModelAgent) CastEntry {
-	cur := v.pickAgent(a, true, 0)
-	def := v.pickAgent(a, false, 0)
-	e := CastEntry{
-		Agent:        a.Name,
-		Model:        cur.model,
-		Reason:       cur.reason,
-		Author:       cur.author,
-		DefaultModel: def.model,
-	}
-	if a.Pinned != "" {
-		return e
-	}
-	if cur.model != "" {
-		if cm := v.findModel(cur.model); cm != nil {
-			e.PickTotal, _ = v.totalScore(a, cm, true)
-		}
-	}
-	if def.model != "" {
-		if dm := v.findModel(def.model); dm != nil {
-			e.DefaultTotal, _ = v.totalScore(a, dm, true)
-		}
-	}
-	excludeFam := ""
-	if a.OtherFamily && cur.author != "" && cur.reason == "other-family" {
-		if am := v.findModel(cur.author); am != nil {
-			excludeFam = am.Family
-		}
-	}
-	ranked := v.rankedModels(a, true, excludeFam)
-	inPool := make(map[string]bool, len(ranked))
-	for _, r := range ranked {
-		inPool[r.Model] = true
-	}
-	for i := range v.Models {
-		m := &v.Models[i]
-		if inPool[m.ID] {
-			continue
-		}
-		reason := v.misfit(a, m)
-		if reason == "" {
-			if !v.providerUse(m.Family) {
-				reason = v.providerLabel(m.Family) + " off"
-			} else {
-				reason = "author's family"
-			}
-		}
-		ranked = append(ranked, CastRanked{Model: m.ID, Out: reason})
-	}
-	e.Ranked = ranked
-	return e
 }
 
 // tomlLine is one line in the config.toml preview card.
@@ -860,133 +684,4 @@ func (v *ModelsView) ConfigPreview() string {
 		}
 	}
 	return b.String()
-}
-
-// DemoModelsView returns a ModelsView populated with fake data matching the
-// approved Settings > Models design, for tests and until ENG-3617 wires
-// internal/roster in.
-func DemoModelsView() *ModelsView {
-	type boardDef struct {
-		name   string
-		models []string
-	}
-	boards := map[ModelAxis][]boardDef{
-		AxisIntel: {
-			{"AA index", []string{"opus", "fable", "sonnet", "haiku", "sol", "astra", "luna", "neon", "carbon", "hydrogen"}},
-			{"AA coding agent", []string{"opus", "fable", "sol", "neon", "carbon"}},
-			{"Vals index", []string{"opus", "fable", "sonnet", "sol", "neon", "carbon"}},
-			{"Epoch ECI", []string{"opus", "fable", "sonnet", "sol", "neon"}},
-			{"MergeReady", []string{"opus", "sonnet", "sol"}},
-		},
-		AxisUITaste: {
-			{"Arena WebDev", []string{"opus", "fable", "sonnet", "haiku", "sol", "astra", "neon", "carbon", "hydrogen"}},
-			{"Design Arena web", []string{"opus", "fable", "sol", "neon"}},
-			{"Design Arena HII", []string{"opus", "fable", "sonnet"}},
-		},
-		AxisWriting: {
-			{"Arena Text", []string{"opus", "fable", "sol", "astra", "neon", "carbon"}},
-			{"AA-Briefcase", []string{"neon", "sonnet"}},
-			{"Your verdict", []string{"opus", "fable", "sonnet", "neon"}},
-		},
-		AxisCost: {
-			{"Your plan", []string{"opus", "fable"}},
-			{"AA $ per task", []string{"opus", "fable", "sonnet", "haiku", "sol", "astra", "luna", "neon", "carbon", "hydrogen"}},
-			{"Vals $ per test", []string{"opus", "fable", "sonnet", "sol", "neon"}},
-			{"List price", []string{"opus", "fable", "sonnet", "haiku", "sol", "astra", "luna", "neon", "carbon", "hydrogen"}},
-		},
-	}
-	scoresFor := func(id string, intel, taste, write, cost float64) map[ModelAxis]ModelScore {
-		vals := map[ModelAxis]float64{
-			AxisIntel: intel, AxisUITaste: taste, AxisWriting: write, AxisCost: cost,
-		}
-		out := make(map[ModelAxis]ModelScore, len(ModelAxes))
-		for _, ax := range ModelAxes {
-			var srcs []string
-			for _, bd := range boards[ax] {
-				if slices.Contains(bd.models, id) {
-					srcs = append(srcs, bd.name)
-				}
-			}
-			out[ax] = ModelScore{
-				Value:   vals[ax],
-				Default: vals[ax],
-				Sources: srcs,
-				NoBoard: len(srcs) == 0,
-			}
-		}
-		return out
-	}
-	weights := func(intel, taste, write, cost int) map[ModelAxis]int {
-		return map[ModelAxis]int{
-			AxisIntel: intel, AxisUITaste: taste, AxisWriting: write, AxisCost: cost,
-		}
-	}
-
-	mv := &ModelsView{
-		BoardCount: 14,
-		BoardDate:  "4 December 2026",
-		Providers: []ModelProvider{
-			{Family: "claude", Label: "Claude Code", Desc: "Opus, Fable, Sonnet and Haiku, through your Claude plan.", Use: true},
-			{Family: "gpt", Label: "Codex", Desc: "Sol, Astra and Luna, through your ChatGPT plan.", Use: true},
-			{Family: "gemini", Label: "Antigravity", Desc: "Neon, Carbon and Hydrogen, through your Google plan.", Use: true},
-		},
-		Models: []ModelEntry{
-			{ID: "opus", Label: "Opus 5.5", Short: "Opus 5.5", Family: "claude", Scores: scoresFor("opus", 9.5, 9.5, 5, 6)},
-			{ID: "fable", Label: "Fable 5.2", Short: "Fable 5.2", Family: "claude", Thinker: true, Scores: scoresFor("fable", 10, 10, 5, 1.5)},
-			{ID: "sonnet", Label: "Sonnet 5.5", Short: "Sonnet 5.5", Family: "claude", Scores: scoresFor("sonnet", 6.5, 8, 5, 6.5)},
-			{ID: "haiku", Label: "Haiku 5.5", Short: "Haiku 5.5", Family: "claude", Scores: scoresFor("haiku", 3, 4.5, 5, 10)},
-			{ID: "sol", Label: "GPT-6.2 Sol", Short: "Sol", Family: "gpt", Scores: scoresFor("sol", 8, 9, 8, 9)},
-			{ID: "astra", Label: "GPT-6.2 Astra", Short: "Astra", Family: "gpt", Thinker: true, Scores: scoresFor("astra", 9, 8.5, 8.5, 5)},
-			{ID: "luna", Label: "GPT-6 Luna", Short: "Luna", Family: "gpt", Scores: scoresFor("luna", 1, 5, 5, 10)},
-			{ID: "neon", Label: "Gemini 4 Neon", Short: "Neon", Family: "gemini", Scores: scoresFor("neon", 9.5, 9, 10, 7.5)},
-			{ID: "carbon", Label: "Gemini 4 Carbon", Short: "Carbon", Family: "gemini", Thinker: true, Scores: scoresFor("carbon", 9, 8.5, 10, 6.5)},
-			{ID: "hydrogen", Label: "Gemini 4 Hydrogen", Short: "Hydrogen", Family: "gemini", Scores: scoresFor("hydrogen", 6.5, 7, 5, 8.5)},
-		},
-		Agents: []ModelAgent{
-			{Name: "orchestrator", Color: "#efe6d4", Effort: "high", Pinned: "fable", Thinks: true, FallbackWeights: weights(3, 1, 0, 0), Skills: []string{"fleet"}, DefaultSkills: []string{"fleet"}},
-			{Name: "designer", Color: "#CF8A28", Effort: "high", Weights: weights(1, 3, 0, 1), DefaultWeights: weights(1, 3, 0, 1), Skills: []string{"ux-ui", "agent-desktop"}, DefaultSkills: []string{"ux-ui", "agent-desktop"}},
-			{Name: "frontend", Color: "#2BB3B1", Effort: "high", Weights: weights(1, 2, 0, 2), DefaultWeights: weights(1, 2, 0, 2), Skills: []string{"modern-web-guidance", "agent-desktop"}, DefaultSkills: []string{"modern-web-guidance", "agent-desktop"}},
-			{Name: "engineer", Color: "#6B95F2", Effort: "high", Weights: weights(2, 0, 0, 3), DefaultWeights: weights(2, 0, 0, 3), Skills: []string{"tdd"}, DefaultSkills: []string{"tdd"}},
-			{Name: "mechanic", Color: "#8FA626", Effort: "medium", Weights: weights(0, 0, 0, 3), DefaultWeights: weights(0, 0, 0, 3), Skills: []string{"surgical-patch"}, DefaultSkills: []string{"surgical-patch"}},
-			{Name: "reviewer", Color: "#C273D3", Effort: "high", OtherFamily: true, AuthorAgent: "engineer", Weights: weights(2, 1, 0, 1), DefaultWeights: weights(2, 1, 0, 1), Skills: []string{"code-review"}, DefaultSkills: []string{"code-review"}},
-			{Name: "qa", Color: "#46B07C", Effort: "medium", Weights: weights(1, 0, 0, 2), DefaultWeights: weights(1, 0, 0, 2), Skills: []string{"agent-desktop", "verify-and-stop"}, DefaultSkills: []string{"agent-desktop", "verify-and-stop"}},
-			{Name: "docs", Color: "#EA6A67", Effort: "medium", Weights: weights(1, 0, 3, 1), DefaultWeights: weights(1, 0, 3, 1), Skills: []string{"unslop"}, DefaultSkills: []string{"unslop"}},
-			{Name: "investigator", Color: "#9A86F7", Effort: "xhigh", Weights: weights(3, 0, 0, 1), DefaultWeights: weights(3, 0, 0, 1), Skills: []string{"investigate-first", "diagnosing-bugs"}, DefaultSkills: []string{"investigate-first", "diagnosing-bugs"}},
-		},
-		EveryAgentSkills:        []string{"pitwall"},
-		DefaultEveryAgentSkills: []string{"pitwall"},
-		InstalledSkills: []InstalledSkill{
-			{Name: "agent-desktop", Source: "skillshare", Desc: "Run, see, and drive GUI apps on a private display without touching the main workspace."},
-			{Name: "archify", Source: "skillshare", Desc: "Create validated architecture, workflow, sequence, and state diagrams."},
-			{Name: "code-review", Source: "skillshare", Desc: "Review changes since a base commit along coding standards and specification axes."},
-			{Name: "codebase-design", Source: "skillshare", Desc: "Shared vocabulary for designing deep modules with clean seams."},
-			{Name: "contract-first", Source: "skillshare", Desc: "Draft and lock a short scope contract before implementing a non-trivial change."},
-			{Name: "diagnosing-bugs", Source: "skillshare", Desc: "Diagnosis loop for hard bugs and performance regressions."},
-			{Name: "domain-modeling", Source: "skillshare", Desc: "Build and sharpen a project's domain model, glossary, and ADRs."},
-			{Name: "fleet", Source: "skillshare", Desc: "Run a batch of tickets in parallel worktrees and stack related pull requests."},
-			{Name: "grilling", Source: "skillshare", Desc: "Stress-test a plan, decision, or idea with focused questions."},
-			{Name: "impeccable", Source: "skillshare", Desc: "Design, critique, audit, and polish frontend interfaces and design systems."},
-			{Name: "investigate-first", Source: "~/.agents/skills", Desc: "Diagnose ambiguous failures before editing, ranking hypotheses by evidence."},
-			{Name: "lean-build", Source: "~/.agents/skills", Desc: "Build feature slices with strict scope and repository reuse."},
-			{Name: "migration", Source: "~/.agents/skills", Desc: "Implement reversible compatibility-safe schema, data, or API transitions."},
-			{Name: "modern-web-guidance", Source: "Plugins", Desc: "Look up modern web platform patterns and browser compatibility guidance."},
-			{Name: "pitwall", Source: "skillshare", Desc: "Message other coding agents in pitwall panes or start workers in worktrees."},
-			{Name: "pr", Source: "skillshare", Desc: "Write a clear pull request summary with verification evidence."},
-			{Name: "pro-design", Source: "skillshare", Desc: "Design and implement responsive interfaces with spacing, type, and contrast discipline."},
-			{Name: "prototype", Source: "skillshare", Desc: "Build a throwaway prototype to answer a design or state-model question."},
-			{Name: "research", Source: "skillshare", Desc: "Investigate a question against primary sources and capture findings in Markdown."},
-			{Name: "reviewing-design", Source: "skillshare", Desc: "Review visual design across typography, hierarchy, spacing, contrast, and polish."},
-			{Name: "safe-refactor", Source: "~/.agents/skills", Desc: "Restructure code while preserving behavior with bracketing verification."},
-			{Name: "surgical-patch", Source: "~/.agents/skills", Desc: "Fix bugs and small behavior changes at the narrowest responsible layer."},
-			{Name: "tdd", Source: "skillshare", Desc: "Test-driven development: failing test first, minimal fix, then refactor."},
-			{Name: "unslop", Source: "skillshare", Desc: "Cut filler and formulaic phrasing from user-facing writing."},
-			{Name: "ux-ui", Source: "skillshare", Desc: "Frontend design workflow covering visual direction, layout craft, and polish."},
-			{Name: "verify-and-stop", Source: "~/.agents/skills", Desc: "Prove existing work meets acceptance conditions without expanding scope."},
-			{Name: "web-perf", Source: "skillshare", Desc: "Audit and optimize loading performance, layout shift, and interaction latency."},
-			{Name: "wizard", Source: "skillshare", Desc: "Generate an interactive bash wizard for steps only a human can perform."},
-			{Name: "writing-for-agents", Source: "skillshare", Desc: "Write concise instructions and reference skills for coding agents."},
-		},
-	}
-	mv.Recompute()
-	return mv
 }

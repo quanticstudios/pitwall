@@ -99,8 +99,8 @@ type Page struct {
 	// Repo is the repository of the tab the page opened over, whose fleet
 	// outcomes Fleet shows; "" for none.
 	Repo string
-	// Models is the view model for Settings > Models. When nil, the page
-	// uses DemoModelsView until the roster is wired in.
+	// Models is the view model for Settings > Models. When nil, the page shows
+	// an empty state.
 	Models *ModelsView
 
 	shown  bool
@@ -353,6 +353,16 @@ func (p *Page) path() string {
 }
 
 // save sets table.key to the TOML literal v, or removes it for nil.
+// SetError sets or clears the page's save error banner (used by callbacks such
+// as ModelsView.OnEdit).
+func (p *Page) SetError(err error) {
+	if err == nil {
+		p.err = ""
+		return
+	}
+	p.err = err.Error()
+}
+
 func (p *Page) save(table, k string, v *string) {
 	path := p.path()
 	var err error
