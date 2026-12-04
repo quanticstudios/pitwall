@@ -43,7 +43,7 @@ func searchFile(ctx context.Context, provider model.Provider, path, query string
 	r := bufio.NewReaderSize(io.NewSectionReader(f, 0, fi.Size()), 64<<10)
 	// Use the panel's own discovery for the child transcripts it follows.
 	var parent *session
-	if !child && (provider == model.ProviderClaude || provider == model.ProviderCodex) {
+	if !child && (provider == model.ProviderClaude || provider == model.ProviderCodex || provider == model.ProviderAntigravity) {
 		parent = newSession(provider, path, false, time.Time{})
 	}
 	fold := !strings.ContainsFunc(query, unicode.IsUpper)
@@ -156,6 +156,15 @@ func searchText(provider model.Provider, line []byte) (string, time.Time) {
 				parts = append(parts, searchJSONText(c.Args))
 			}
 			return strings.Join(parts, "\n"), parseTime(e.Timestamp)
+		}
+	case model.ProviderAntigravity:
+		var e agyStep
+		if json.Unmarshal(line, &e) == nil && (e.Type == "USER_INPUT" || e.Type == "PLANNER_RESPONSE" || e.Type == "GENERIC") {
+			parts := []string{e.Content}
+			for _, c := range e.ToolCalls {
+				parts = append(parts, searchJSONText(c.Args))
+			}
+			return strings.Join(parts, "\n"), parseTime(e.CreatedAt)
 		}
 	}
 	return "", time.Time{}

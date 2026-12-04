@@ -29,10 +29,11 @@ type usagePage struct {
 	byDay bool // Breakdown lists days rather than models
 	gen   int  // Show counts opens: each one scans again
 
-	mu       sync.Mutex
-	scanning bool
-	report   *flow.Report // nil before the first scan lands
-	of       [2]int       // the gen and days report was scanned for
+	mu        sync.Mutex
+	scanning  bool
+	limitsGen int          // the gen RefreshLimits was last triggered for
+	report    *flow.Report // nil before the first scan lands
+	of        [2]int       // the gen and days report was scanned for
 }
 
 var (
@@ -63,6 +64,22 @@ func (u *usagePage) shown() *flow.Report {
 	return u.report
 }
 
+// refreshLimits fires RefreshLimits once per open or visit to Settings > Usage,
+// outside u.mu.
+func (p *Page) refreshLimits() {
+	u := &p.us
+	u.mu.Lock()
+	var refresh func()
+	if u.limitsGen != u.gen {
+		u.limitsGen = u.gen
+		refresh = p.RefreshLimits
+	}
+	u.mu.Unlock()
+	if refresh != nil {
+		refresh()
+	}
+}
+
 // scan starts a scan in the background when the page was reopened or the
 // window changed, and asks for frames until it lands.
 func (p *Page) scan(gtx gl.Context) {
@@ -91,7 +108,7 @@ func (p *Page) usage() []section {
 	r := u.shown()
 	windows := []string{"7 days", "30 days", "90 days"}
 	sections := []section{p.limits(), {title: "Cost", rows: []row{
-		{label: "Window", desc: "What Claude Code, Codex and pi cost on this machine, read from their session files and priced at the API's list prices of " + flow.PricesAsOf + ". A subscription bills differently.",
+		{label: "Window", desc: "What Claude Code, Codex, Antigravity, Gemini and pi cost on this machine, read from their session files and priced at the API's list prices of " + flow.PricesAsOf + ". A subscription bills differently.",
 			extra: "usage cost spend tokens price dollars models sessions",
 			control: p.segmented("uwin", windows, fmt.Sprint(u.window(), " days"), func(o string) {
 				fmt.Sscan(o, &u.days)
@@ -117,11 +134,15 @@ func (p *Page) overview(gtx gl.Context, r *flow.Report) gl.Dimensions {
 		return p.blank(gtx, wait, "zap", line, nil)
 	}
 	summary := func(gtx gl.Context) gl.Dimensions { return p.summary(gtx, r) }
+	chartTitle := "Daily cost"
+	if allUnpriced(r) {
+		chartTitle = "Daily tokens"
+	}
 	chart := func(gtx gl.Context) gl.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
 			gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-				return p.text(gtx, weight(th.UIFont, font.Medium), p.th.Sp(theme.Body), th.Fg, "Daily cost")
+				return p.text(gtx, weight(th.UIFont, font.Medium), p.th.Sp(theme.Body), th.Fg, chartTitle)
 			}),
 			gl.Rigid(gl.Spacer{Height: 12}.Layout),
 			gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.chart(gtx, r) }),
@@ -141,6 +162,40 @@ func (p *Page) overview(gtx gl.Context, r *flow.Report) gl.Dimensions {
 	)
 }
 
+func allUnpriced(r *flow.Report) bool {
+	return r != nil && r.Tokens.Total() > 0 && r.Unpriced >= r.Tokens.Total()
+}
+
+func providerUnpriced(pu flow.ProviderUse) bool {
+	return pu.Tokens.Total() > 0 && pu.Unpriced >= pu.Tokens.Total()
+}
+
+func dayUnpriced(d flow.DayUse) bool {
+	return d.Tokens.Total() > 0 && d.Unpriced >= d.Tokens.Total()
+}
+
+func reportHeadline(r *flow.Report) (string, bool) {
+	if allUnpriced(r) {
+		return "Unpriced", true
+	}
+	return money(r.Cost), false
+}
+
+func providerSummaryText(pu flow.ProviderUse, totalCost float64) (right, sub string, unpriced bool) {
+	if providerUnpriced(pu) {
+		return "Unpriced", compact(pu.Tokens.Total()) + " tokens", true
+	}
+	share := 0.0
+	if totalCost > 0 {
+		share = pu.Cost / totalCost
+	}
+	sub = percent(share) + " of cost · " + compact(pu.Tokens.Total()) + " tokens"
+	if pu.Unpriced > 0 {
+		sub += " · " + compact(pu.Unpriced) + " unpriced"
+	}
+	return money(pu.Cost), sub, false
+}
+
 // summary is the total cost, the sessions, then a line per agent.
 func (p *Page) summary(gtx gl.Context, r *flow.Report) gl.Dimensions {
 	th := p.th
@@ -148,16 +203,22 @@ func (p *Page) summary(gtx gl.Context, r *flow.Report) gl.Dimensions {
 	if r.Unpriced > 0 {
 		sub += " · " + percent(float64(r.Unpriced)/float64(r.Tokens.Total())) + " of tokens unpriced"
 	}
+	head, headUnpriced := reportHeadline(r)
+	headCol := th.Fg
+	if headUnpriced {
+		headCol = th.Muted
+	}
 	kids := []gl.FlexChild{
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-			return p.text(gtx, weight(th.UIFont, font.SemiBold), p.sp(30), th.Fg, money(r.Cost))
+			return p.text(gtx, weight(th.UIFont, font.SemiBold), p.sp(30), headCol, head)
 		}),
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.para(gtx, th.UIFont, p.th.Sp(theme.Small), th.Muted, sub) }),
 	}
 	for _, pu := range r.Providers {
-		share := 0.0
-		if r.Cost > 0 {
-			share = pu.Cost / r.Cost
+		right, detail, unpriced := providerSummaryText(pu, r.Cost)
+		rightCol := th.Fg
+		if unpriced {
+			rightCol = th.Muted
 		}
 		kids = append(kids, gl.Rigid(gl.Spacer{Height: 16}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -177,13 +238,13 @@ func (p *Page) summary(gtx gl.Context, r *flow.Report) gl.Dimensions {
 							)
 						}),
 						gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-							return p.text(gtx, weight(th.UIFont, font.Medium), p.th.Sp(theme.Body), th.Fg, money(pu.Cost))
+							return p.text(gtx, weight(th.UIFont, font.Medium), p.th.Sp(theme.Body), rightCol, right)
 						}),
 					)
 				}),
 				gl.Rigid(gl.Spacer{Height: 2}.Layout),
 				gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-					return p.text(gtx, th.UIFont, p.th.Sp(theme.Small), th.Muted, percent(share)+" of cost · "+compact(pu.Tokens.Total())+" tokens")
+					return p.para(gtx, th.UIFont, p.th.Sp(theme.Small), th.Muted, detail)
 				}),
 			)
 		}))
@@ -203,15 +264,33 @@ func dot(gtx gl.Context, c color.NRGBA, d int) gl.Dimensions {
 	return gl.Dimensions{Size: image.Pt(d, d)}
 }
 
-// chart draws each agent's daily cost as a smoothed line over a faded
-// area, each from zero, on dollar gridlines, with the first, middle and
-// last day under it.
+// chart draws each agent's daily cost (or daily tokens when every model is
+// unpriced) as a smoothed line over a faded area, each from zero, with the
+// first, middle and last day under it.
 func (p *Page) chart(gtx gl.Context, r *flow.Report) gl.Dimensions {
 	th := p.th
 	w, h := gtx.Constraints.Max.X, gtx.Dp(180)
+	byTokens := allUnpriced(r)
+	series := func(pu flow.ProviderUse) ([]float64, bool) {
+		if byTokens {
+			vals := make([]float64, len(r.Days))
+			for i := 0; i < len(vals) && i < len(pu.DailyTokens); i++ {
+				vals[i] = float64(pu.DailyTokens[i])
+			}
+			return vals, true
+		}
+		if providerUnpriced(pu) {
+			return nil, false
+		}
+		return pu.Daily, true
+	}
 	peak := 0.0
 	for _, pu := range r.Providers {
-		for _, c := range pu.Daily {
+		vals, ok := series(pu)
+		if !ok {
+			continue
+		}
+		for _, c := range vals {
 			peak = max(peak, c)
 		}
 	}
@@ -230,7 +309,11 @@ func (p *Page) chart(gtx gl.Context, r *flow.Report) gl.Dimensions {
 	var ticks []tick
 	gutter := 0
 	for v := 0.0; v <= top+step/2; v += step {
-		c, sz := label(axisMoney(v, step))
+		txt := axisMoney(v, step)
+		if byTokens {
+			txt = compact(int64(math.Round(v)))
+		}
+		c, sz := label(txt)
 		ticks = append(ticks, tick{v, c, sz})
 		gutter = max(gutter, sz.X)
 	}
@@ -265,9 +348,13 @@ func (p *Page) chart(gtx gl.Context, r *flow.Report) gl.Dimensions {
 	}
 	// The biggest agent first, so smaller ones draw over it.
 	for _, pu := range r.Providers {
+		vals, ok := series(pu)
+		if !ok {
+			continue
+		}
 		col := sidebar.AgentColor(pu.Provider, th.Fg)
 		pts := make([]f32.Point, n)
-		for i, c := range pu.Daily {
+		for i, c := range vals {
 			pts[i] = f32.Pt(xs(i), ys(c))
 		}
 		curve := func(path *clip.Path) {
@@ -359,12 +446,16 @@ func smooth(path *clip.Path, pts []f32.Point) {
 func (p *Page) totals(gtx gl.Context, r *flow.Report) gl.Dimensions {
 	th := p.th
 	t := r.Tokens
+	savings := money(r.Savings)
+	if allUnpriced(r) {
+		savings = "—"
+	}
 	cells := []struct{ k, v string }{
 		{"Processed tokens", compact(t.Total())},
 		{"Cached input", compact(t.CacheRead)},
 		{"Uncached input", compact(t.Input + t.CacheWrite)},
 		{"Output", compact(t.Output)},
-		{"Cache savings", money(r.Savings)},
+		{"Cache savings", savings},
 	}
 	cols := len(cells)
 	if gtx.Constraints.Max.X < gtx.Dp(560) {
@@ -419,7 +510,11 @@ func (p *Page) breakdown(gtx gl.Context, r *flow.Report) gl.Dimensions {
 	if u.byDay {
 		for i := len(r.Days) - 1; i >= 0; i-- {
 			d := r.Daily[i]
-			lines = append(lines, line{name: r.Days[i].Format("Mon, Jan 2"), cost: money(d.Cost), share: share(d.Cost), tokens: d.Tokens.Total(), dim: d.Tokens.Total() == 0})
+			l := line{name: r.Days[i].Format("Mon, Jan 2"), cost: money(d.Cost), share: share(d.Cost), tokens: d.Tokens.Total(), dim: d.Tokens.Total() == 0}
+			if dayUnpriced(d) {
+				l.cost, l.share = "Unpriced", -1
+			}
+			lines = append(lines, l)
 		}
 	} else {
 		for _, m := range r.Models {

@@ -22,8 +22,12 @@ func TestReadUsage(t *testing.T) {
 	s.Usage = func(t time.Time) Usage {
 		sinces <- t
 		return Usage{
-			Limits: []flow.Limit{{Provider: model.ProviderClaude, Seen: now, Windows: []flow.Window{
-				{Minutes: 300, Used: 42, Resets: resets}, {Minutes: 10080, Used: 18.5}}}},
+			Limits: []flow.Limit{
+				{Provider: model.ProviderClaude, Seen: now, Windows: []flow.Window{
+					{Minutes: 300, Used: 42, Resets: resets}, {Minutes: 10080, Used: 18.5}}},
+				{Provider: model.ProviderAntigravity, Name: "Gemini Models", Description: "Gemini Flash and Pro", Seen: now,
+					Windows: []flow.Window{{Minutes: 300, Used: 25}}},
+			},
 			Records: []flow.Record{
 				{Time: now, Provider: model.ProviderClaude, Model: "claude-opus-5-5", Session: "a", Tokens: flow.Tokens{Output: 1e6}},
 				{Time: now, Provider: model.ProviderCodex, Model: "gpt-mystery", Session: "b", Tokens: flow.Tokens{Input: 500}},
@@ -55,7 +59,16 @@ func TestReadUsage(t *testing.T) {
 	if ss := u["sessions"].([]any); len(ss) != 2 || ss[0].(map[string]any)["sessionId"] != "a" || ss[0].(map[string]any)["cost"] != 20.0 {
 		t.Errorf("sessions %v", ss)
 	}
-	ws := u["limits"].([]any)[0].(map[string]any)["windows"].([]any)
+	limits := u["limits"].([]any)
+	claude := limits[0].(map[string]any)
+	if _, ok := claude["description"]; ok {
+		t.Errorf("empty description sent: %v", claude)
+	}
+	agy := limits[1].(map[string]any)
+	if agy["name"] != "Gemini Models" || agy["description"] != "Gemini Flash and Pro" {
+		t.Errorf("Antigravity quota group = %v", agy)
+	}
+	ws := claude["windows"].([]any)
 	if r := ws[0].(map[string]any)["resets"]; r != resets.UTC().Format(time.RFC3339) {
 		t.Errorf("resets %v, want %v", r, resets.UTC().Format(time.RFC3339))
 	}

@@ -149,6 +149,184 @@ func TestScanGemini(t *testing.T) {
 	}
 }
 
+// TestScanAntigravity: scans only transcript_full.jsonl (ignoring transcript.jsonl
+// and chunks/), derives Session from the conversation directory, dedupes rewritten
+// step_index lines (including across an incremental append), leaves partial last
+// lines until completed, treats input_tokens as uncached input separate from
+// cache_read_tokens, and normalizes model names with SplitAntigravityModel.
+func TestScanAntigravity(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	stamp := func(s int) string { return now.Add(time.Duration(s-3600) * time.Second).UTC().Format(time.RFC3339Nano) }
+	step := func(idx, s int, mdl string, in, read, out int64) string {
+		return fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"model":%q,"input_tokens":%d,"cache_read_tokens":%d,"output_tokens":%d}`+"\n",
+			idx, stamp(s), mdl, in, read, out)
+	}
+
+	// Sources includes Antigravity under ~/.gemini/antigravity-cli.
+	var hasAgySource bool
+	for _, src := range Sources("/home/demo") {
+		if src.Provider == model.ProviderAntigravity && src.Dir == filepath.Join("/home/demo", ".gemini", "antigravity-cli") {
+			hasAgySource = true
+		}
+	}
+	if !hasAgySource {
+		t.Fatalf("Sources missing Antigravity source: %+v", Sources("/home/demo"))
+	}
+
+	convA := filepath.Join(dir, "brain", "conv-alpha", ".system_generated", "logs")
+	convB := filepath.Join(dir, "brain", "conv-beta", ".system_generated", "logs")
+
+	// Conversation A: rewritten step_index (consecutive and non-consecutive),
+	// input_tokens smaller than cache_read_tokens (proving uncached input),
+	// a user prompt quoting "input_tokens", a CHECKPOINT without a model
+	// (counted under "unknown model", unpriced), and a partial trailing line
+	// without its newline yet.
+	step5 := step(5, 8, "gemini-4-neon-high", 400, 1200, 30)
+	half := step5[:len(step5)/2]
+	writeFile(t, filepath.Join(convA, "transcript_full.jsonl"),
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"`+stamp(0)+`","content":"count \"input_tokens\""}`+"\n",
+		step(1, 1, "gemini-4-neon-high", 2159, 6884, 50),
+		step(1, 2, "gemini-4-neon-high", 2159, 6884, 114), // consecutive rewrite
+		step(3, 4, "gemini-3.8-flash-low", 100, 200, 10),
+		`{"step_index":4,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"`+stamp(5)+`","input_tokens":9000,"cache_read_tokens":50000,"output_tokens":500}`+"\n",
+		half,
+	)
+	// Duplicate transcript.jsonl and chunks/ files beside conv-alpha must be ignored.
+	writeFile(t, filepath.Join(convA, "transcript.jsonl"),
+		step(1, 2, "gemini-4-neon-high", 2159, 6884, 114),
+		step(3, 4, "gemini-3.8-flash-low", 100, 200, 10),
+	)
+	writeFile(t, filepath.Join(convA, "chunks", "transcript_full", "00000000.jsonl"),
+		step(1, 2, "gemini-4-neon-high", 2159, 6884, 114),
+	)
+	writeFile(t, filepath.Join(convA, "chunks", "transcript_full", "transcript_full.jsonl"),
+		step(1, 2, "gemini-4-neon-high", 2159, 6884, 114),
+	)
+
+	// Conversation B: Claude model run through agy (effort stripped -> priced as Claude).
+	writeFile(t, filepath.Join(convB, "transcript_full.jsonl"),
+		step(1, 6, "claude-opus-5-5-high", 1_000_000, 500_000, 100_000),
+	)
+	writeFile(t, filepath.Join(convB, "transcript.jsonl"),
+		step(1, 6, "claude-opus-5-5-high", 1_000_000, 500_000, 100_000),
+	)
+
+	var s Scanner
+	src := []Source{{model.ProviderAntigravity, dir}}
+	since := now.Add(-24 * time.Hour)
+	recs := s.Scan(src, since)
+
+	want := map[string]Tokens{
+		"gemini-4-neon":    {Input: 2159, Output: 114, CacheRead: 6884},
+		"gemini-3.8-flash": {Input: 100, Output: 10, CacheRead: 200},
+		"unknown model":    {Input: 9000, Output: 500, CacheRead: 50000},
+		"claude-opus-5-5":  {Input: 1_000_000, Output: 100_000, CacheRead: 500_000},
+	}
+	if got := sum(recs); !reflect.DeepEqual(got, want) {
+		t.Fatalf("first scan:\n got %+v\nwant %+v", got, want)
+	}
+	sessions := map[string]int{}
+	for _, r := range recs {
+		if r.Provider != model.ProviderAntigravity {
+			t.Errorf("unexpected provider %q", r.Provider)
+		}
+		if r.Session == "transcript_full" {
+			t.Fatalf("Session fell back to filename: %+v", r)
+		}
+		sessions[r.Session]++
+	}
+	if !reflect.DeepEqual(sessions, map[string]int{"conv-alpha": 3, "conv-beta": 1}) {
+		t.Errorf("sessions = %v, want conv-alpha:3 conv-beta:1", sessions)
+	}
+
+	// Verify pricing: Claude via agy prices as Claude; Gemini and unknown compaction model stay unpriced.
+	if _, ok := PriceOf("claude-opus-5-5"); !ok {
+		t.Error("claude-opus-5-5 should be priced")
+	}
+	if _, ok := PriceOf("gemini-4-neon"); ok {
+		t.Error("gemini-4-neon should remain unpriced")
+	}
+	if _, ok := PriceOf("unknown model"); ok {
+		t.Error("unknown model should remain unpriced")
+	}
+
+	// Complete the partial line and append a non-consecutive rewrite of step 1.
+	f, err := os.OpenFile(filepath.Join(convA, "transcript_full.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(step5[len(half):] + step(1, 9, "gemini-4-neon-high", 2159, 6884, 200)); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	recs = s.Scan(src, since)
+	wantAfter := map[string]Tokens{
+		"gemini-4-neon":    {Input: 2159 + 400, Output: 200 + 30, CacheRead: 6884 + 1200},
+		"gemini-3.8-flash": {Input: 100, Output: 10, CacheRead: 200},
+		"unknown model":    {Input: 9000, Output: 500, CacheRead: 50000},
+		"claude-opus-5-5":  {Input: 1_000_000, Output: 100_000, CacheRead: 500_000},
+	}
+	if got := sum(recs); !reflect.DeepEqual(got, wantAfter) {
+		t.Errorf("after append:\n got %+v\nwant %+v", got, wantAfter)
+	}
+}
+
+// TestScanAntigravityInPlaceRewrite verifies that same-inode rewrites of an
+// earlier step (both same-size and growing) reparse accurately instead of
+// keeping stale token counts.
+func TestScanAntigravityInPlaceRewrite(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	ts := now.Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	path := filepath.Join(dir, "brain", "conv-rw", ".system_generated", "logs", "transcript_full.jsonl")
+	step := func(idx int, out int64) string {
+		return fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"model":"gemini-4-neon-high","input_tokens":100,"cache_read_tokens":0,"output_tokens":%d}`+"\n",
+			idx, ts, out)
+	}
+	rewrite := func(data string, mtime time.Time) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(data); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeFile(t, path, step(1, 10))
+	t0 := now.Add(-10 * time.Second)
+	if err := os.Chtimes(path, t0, t0); err != nil {
+		t.Fatal(err)
+	}
+	var s Scanner
+	src := []Source{{model.ProviderAntigravity, dir}}
+	since := now.Add(-24 * time.Hour)
+
+	if got := sum(s.Scan(src, since))["gemini-4-neon"].Output; got != 10 {
+		t.Fatalf("initial output = %d, want 10", got)
+	}
+	// Same-inode, same-size rewrite: 10 -> 20.
+	rewrite(step(1, 20), t0.Add(time.Second))
+	if got := sum(s.Scan(src, since))["gemini-4-neon"].Output; got != 20 {
+		t.Fatalf("same-size rewrite output = %d, want 20", got)
+	}
+	// Same-inode rewrite with growth: step 1 changes 20 -> 30 and step 2 adds 5.
+	rewrite(step(1, 30)+step(2, 5), t0.Add(2*time.Second))
+	if got := sum(s.Scan(src, since))["gemini-4-neon"].Output; got != 35 {
+		t.Fatalf("growing rewrite output = %d, want 35", got)
+	}
+}
+
 // TestScanMtime: a file last written well before the window is not
 // opened, even though its lines claim times inside it; calls before the
 // window are left out of a file that is read.

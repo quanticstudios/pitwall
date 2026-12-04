@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/claude"
 )
@@ -308,12 +309,7 @@ func (t *Transcript) Settings() (model, effort string) { return t.model, t.effor
 // /model command and ACP option take and the effort; an id with no effort
 // suffix is the model alone.
 func splitModel(id string) (model, effort string) {
-	for _, e := range []string{"low", "medium", "high", "xhigh", "max"} {
-		if m, ok := strings.CutSuffix(id, "-"+e); ok && m != "" {
-			return m, e
-		}
-	}
-	return id, ""
+	return flow.SplitAntigravityModel(id)
 }
 
 // End completes the running turn as state, with the calls still waiting

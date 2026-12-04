@@ -30,16 +30,18 @@ type Report struct {
 
 // ProviderUse is one agent's part of a Report.
 type ProviderUse struct {
-	Provider model.Provider
-	Sessions int
-	Cost     float64
-	Tokens   Tokens
-	Daily    []float64 // cost by day of Report.Days
+	Provider    model.Provider
+	Sessions    int
+	Cost        float64
+	Tokens      Tokens
+	Unpriced    int64
+	Daily       []float64 // cost by day of Report.Days
+	DailyTokens []int64   // total tokens by day of Report.Days
 }
 
-// ModelUse is one model's part of a Report.
+// ModelUse is one provider and model pair's part of a Report.
 type ModelUse struct {
-	Provider model.Provider // the first agent seen calling it
+	Provider model.Provider
 	Model    string
 	Priced   bool
 	Cost     float64
@@ -57,8 +59,9 @@ type SessionUse struct {
 
 // DayUse is one day's part of a Report.
 type DayUse struct {
-	Cost   float64
-	Tokens Tokens
+	Cost     float64
+	Tokens   Tokens
+	Unpriced int64
 }
 
 // Since is the local midnight that starts a window of days ending today.
@@ -80,9 +83,13 @@ func NewReport(recs []Record, now time.Time, days int) Report {
 		p  model.Provider
 		id string
 	}
+	type modelKey struct {
+		p model.Provider
+		m string
+	}
 	sessions := map[session]*SessionUse{}
 	provs := map[model.Provider]*ProviderUse{}
-	models := map[string]*ModelUse{}
+	models := map[modelKey]*ModelUse{}
 	for _, rec := range recs {
 		t := rec.Time.In(since.Location())
 		y, m, d := t.Date()
@@ -93,20 +100,23 @@ func NewReport(recs []Record, now time.Time, days int) Report {
 		}
 		price, priced := PriceOf(rec.Model)
 		cost := 0.0
+		unpriced := int64(0)
 		if priced {
 			cost = price.cost(rec.Tokens)
 			r.Savings += float64(rec.CacheRead) * (price.Input - price.CacheRead) / 1e6
 		} else {
-			r.Unpriced += rec.Total()
+			unpriced = rec.Total()
+			r.Unpriced += unpriced
 		}
 		r.Cost += cost
 		r.Tokens = r.Tokens.plus(rec.Tokens)
 		r.Daily[i].Cost += cost
 		r.Daily[i].Tokens = r.Daily[i].Tokens.plus(rec.Tokens)
+		r.Daily[i].Unpriced += unpriced
 
 		pu := provs[rec.Provider]
 		if pu == nil {
-			pu = &ProviderUse{Provider: rec.Provider, Daily: make([]float64, days)}
+			pu = &ProviderUse{Provider: rec.Provider, Daily: make([]float64, days), DailyTokens: make([]int64, days)}
 			provs[rec.Provider] = pu
 		}
 		su := sessions[session{rec.Provider, rec.Session}]
@@ -123,12 +133,15 @@ func NewReport(recs []Record, now time.Time, days int) Report {
 		}
 		pu.Cost += cost
 		pu.Tokens = pu.Tokens.plus(rec.Tokens)
+		pu.Unpriced += unpriced
 		pu.Daily[i] += cost
+		pu.DailyTokens[i] += rec.Total()
 
-		mu := models[rec.Model]
+		mk := modelKey{rec.Provider, rec.Model}
+		mu := models[mk]
 		if mu == nil {
 			mu = &ModelUse{Provider: rec.Provider, Model: rec.Model, Priced: priced}
-			models[rec.Model] = mu
+			models[mk] = mu
 		}
 		mu.Cost += cost
 		mu.Tokens = mu.Tokens.plus(rec.Tokens)
@@ -143,7 +156,7 @@ func NewReport(recs []Record, now time.Time, days int) Report {
 		r.Models = append(r.Models, *mu)
 	}
 	slices.SortFunc(r.Models, func(a, b ModelUse) int {
-		return cmp.Or(cmp.Compare(b.Cost, a.Cost), cmp.Compare(b.Tokens.Total(), a.Tokens.Total()), strings.Compare(a.Model, b.Model))
+		return cmp.Or(cmp.Compare(b.Cost, a.Cost), cmp.Compare(b.Tokens.Total(), a.Tokens.Total()), strings.Compare(a.Model, b.Model), strings.Compare(string(a.Provider), string(b.Provider)))
 	})
 	for _, su := range sessions {
 		r.BySession = append(r.BySession, *su)

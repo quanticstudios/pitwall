@@ -1,6 +1,10 @@
 package app
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -45,5 +49,92 @@ func TestLimitNotice(t *testing.T) {
 	lw.set(read(90, next), resets.Add(4*time.Hour))
 	if lw.shown() == "" {
 		t.Fatal("the next cycle did not notify")
+	}
+}
+
+func TestLimitWatchRefreshCoalesces(t *testing.T) {
+	var lw limitWatch
+	lw.refresh()
+	lw.refresh() // must not block when already queued
+	select {
+	case <-lw.pokeChan():
+	default:
+		t.Fatal("refresh did not signal poke channel")
+	}
+	select {
+	case <-lw.pokeChan():
+		t.Fatal("poke channel should coalesce multiple refreshes")
+	default:
+	}
+}
+
+func TestLimitWatchRetriesRefreshAfterFailedRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake agy uses a shell script")
+	}
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_STATE_HOME", dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AGY_TEST_DIR", dir)
+	script := `#!/bin/sh
+if [ ! -e "$AGY_TEST_DIR/started" ]; then
+    touch "$AGY_TEST_DIR/started"
+    while [ ! -e "$AGY_TEST_DIR/release" ]; do sleep 0.01; done
+    exit 1
+fi
+printf '%s\n' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.75}]}]}}}'
+`
+	if err := os.WriteFile(filepath.Join(dir, "agy"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var lw limitWatch
+	stop, done := make(chan struct{}), make(chan struct{})
+	updated := make(chan struct{}, 1)
+	go func() {
+		defer close(done)
+		lw.watch(stop, func() {
+			select {
+			case updated <- struct{}{}:
+			default:
+			}
+		})
+	}()
+	defer func() {
+		close(stop)
+		<-done
+	}()
+	deadline := time.After(3 * time.Second)
+	for {
+		_, err := os.Stat(filepath.Join(dir, "started"))
+		if !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("background agy read did not start")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	lw.refresh()
+	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		for _, l := range lw.get() {
+			if l.Provider == model.ProviderAntigravity && l.Name == "Gemini Models" {
+				return
+			}
+		}
+		select {
+		case <-deadline:
+			t.Fatal("queued refresh did not retry the failed agy read")
+		case <-updated:
+		}
 	}
 }

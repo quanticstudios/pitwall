@@ -24,6 +24,7 @@ func TestSearchTranscripts(t *testing.T) {
 		{model.ProviderPi, `{"type":"message","timestamp":"` + stamp + `","message":{"role":"assistant","content":[{"type":"text","text":"before NEEDLE after"}]}}`},
 		{model.ProviderOmp, `{"type":"message","timestamp":"` + stamp + `","message":{"role":"user","content":"before NEEDLE after"}}`},
 		{model.ProviderGemini, `{"type":"gemini","id":"m1","timestamp":"` + stamp + `","content":"before NEEDLE after"}`},
+		{model.ProviderAntigravity, `{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"` + stamp + `","content":"before NEEDLE after"}`},
 	} {
 		t.Run(string(tc.provider)+tc.record[:16], func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "session.jsonl")

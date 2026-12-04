@@ -3,7 +3,9 @@ package flow
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"hash"
 	"io"
 	"os"
 	"reflect"
@@ -13,8 +15,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
-// maxRead is how much of a file's end the first read takes, and the most
-// any one read takes.
+// maxRead limits the first read and the size of each subsequent chunk.
 const maxRead = 8 << 20
 
 // maxLine is the longest partial line read holds; a longer one is dropped.
@@ -68,7 +69,7 @@ type parser interface {
 }
 
 func newSession(provider model.Provider, path string, child bool, since time.Time) *session {
-	s := &session{provider: provider, path: path, child: child, since: since, t: tail{path: path}}
+	s := &session{provider: provider, path: path, child: child, since: since, t: tail{path: path, rewrites: provider == model.ProviderAntigravity}}
 	s.reset()
 	return s
 }
@@ -83,6 +84,8 @@ func (s *session) reset() {
 		s.p = &codex{path: s.path}
 	case model.ProviderGemini:
 		s.p = &gemini{}
+	case model.ProviderAntigravity:
+		s.p = &antigravity{path: s.path}
 	default:
 		s.p = pi{}
 	}
@@ -91,15 +94,8 @@ func (s *session) reset() {
 // poll reads what was appended to the session's file and its running
 // subagents' files, and reports whether anything was.
 func (s *session) poll() bool {
-	lines, reset := s.t.read()
-	if reset {
-		s.reset()
-	}
-	for _, l := range lines {
-		s.parse(l)
-	}
+	changed := s.t.read(s.reset, s.parse)
 	s.b.usage.Partial = s.t.cut && s.provider != model.ProviderCodex
-	changed := reset || len(lines) > 0
 	if s.child {
 		return changed
 	}
@@ -148,49 +144,97 @@ func (s *session) parse(line []byte) {
 
 // tail reads a growing file from where it last stopped.
 type tail struct {
-	path string
-	info os.FileInfo // nil before the first read and after a reset
-	off  int64
-	part []byte // a last line without its newline yet
-	skip bool   // drop bytes up to the next newline
-	cut  bool   // the first read started past the file's start
+	path     string
+	rewrites bool        // check for edits to bytes already read
+	info     os.FileInfo // nil before the first read and after a reset
+	start    int64       // offset of the first read, even after a rewrite
+	off      int64
+	digest   [sha256.Size]byte // hash of bytes from start to off
+	part     []byte            // a last line without its newline yet
+	skip     bool              // drop bytes up to the next newline
+	cut      bool              // the first read started past the file's start
 }
 
-// read returns the complete lines appended since the last read, at most
-// maxRead bytes of them. The first read starts maxRead bytes before the end,
-// at the first line that starts there. A partial line longer than maxLine is
-// dropped up to its newline. reset is true when the file was replaced,
-// truncated, removed, or can no longer be opened as a regular file: what was
-// read before is void, and the lines start over.
-func (t *tail) read() (lines [][]byte, reset bool) {
+// read delivers complete lines and reports whether it reset or delivered any.
+// The first read starts at most maxRead bytes from the end. Transcripts that
+// support rewrites replay from that offset in chunks when their prefix changes.
+func (t *tail) read(reset func(), line func([]byte)) (changed bool) {
 	if fi, err := os.Stat(t.path); err == nil && t.info != nil && os.SameFile(t.info, fi) &&
 		fi.Size() == t.off && fi.ModTime().Equal(t.info.ModTime()) {
-		return nil, false
+		return false
+	}
+	clear := func() {
+		if t.info != nil {
+			*t = tail{path: t.path, rewrites: t.rewrites}
+			reset()
+			changed = true
+		}
 	}
 	f, fi, err := openRegular(t.path)
 	if err != nil {
-		return nil, t.forget()
+		clear()
+		return changed
 	}
 	defer f.Close()
-	if t.info != nil && (!os.SameFile(t.info, fi) || fi.Size() < t.off) {
-		reset = t.forget()
+	if t.info != nil && !os.SameFile(t.info, fi) {
+		clear()
 	}
-	start := t.off
-	if t.info == nil && fi.Size() > maxRead {
-		start, t.skip, t.cut = fi.Size()-maxRead, true, true
+	var prefix hash.Hash
+	if t.rewrites {
+		prefix = sha256.New()
 	}
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return nil, t.forget() || reset
+	start := max(0, fi.Size()-maxRead)
+	if t.info != nil {
+		rewind := fi.Size() < t.off
+		if prefix != nil {
+			start = t.start
+			if start >= fi.Size() {
+				start = 0
+			}
+			if !rewind {
+				n := t.off - t.start
+				_, err := io.CopyN(prefix, io.NewSectionReader(f, t.start, n), n)
+				rewind = err != nil || !bytes.Equal(prefix.Sum(nil), t.digest[:])
+			}
+			if rewind {
+				prefix.Reset()
+			}
+		}
+		if rewind {
+			clear()
+		}
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxRead))
-	if err != nil {
-		return nil, t.forget() || reset
+	if t.info == nil {
+		t.start, t.off = start, start
+		t.skip, t.cut = start > 0, start > 0
 	}
-	t.info, t.off = fi, start+int64(len(data))
+	r := io.NewSectionReader(f, t.off, fi.Size()-t.off)
+	for {
+		data, err := io.ReadAll(io.LimitReader(r, maxRead))
+		if err != nil {
+			clear()
+			return changed
+		}
+		t.info, t.off = fi, t.off+int64(len(data))
+		if prefix != nil {
+			_, _ = prefix.Write(data)
+		}
+		changed = t.lines(data, line) || changed
+		if prefix == nil || t.off >= fi.Size() || len(data) == 0 {
+			break
+		}
+	}
+	if prefix != nil {
+		prefix.Sum(t.digest[:0])
+	}
+	return changed
+}
+
+func (t *tail) lines(data []byte, line func([]byte)) (changed bool) {
 	if t.skip {
 		i := bytes.IndexByte(data, '\n')
 		if i < 0 {
-			return nil, reset
+			return false
 		}
 		data, t.skip = data[i+1:], false
 	}
@@ -202,17 +246,11 @@ func (t *tail) read() (lines [][]byte, reset bool) {
 	}
 	for l := range bytes.SplitSeq(data[:end+1], []byte("\n")) {
 		if len(bytes.TrimSpace(l)) > 0 {
-			lines = append(lines, l)
+			line(l)
+			changed = true
 		}
 	}
-	return lines, reset
-}
-
-// forget drops what t read and reports whether it had read anything.
-func (t *tail) forget() bool {
-	had := t.info != nil
-	*t = tail{path: t.path}
-	return had
+	return changed
 }
 
 var errNotRegular = errors.New("not a regular file")
