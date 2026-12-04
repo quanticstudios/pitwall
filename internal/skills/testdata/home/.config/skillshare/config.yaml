@@ -1,0 +1,12 @@
+sources:
+  skills: ~/.config/skillshare/skills
+targets:
+  claude:
+    skills:
+      path: ~/.claude/skills
+  codex:
+    skills:
+      path: ~/.codex/skills
+  universal:
+    skills:
+      path: ~/.agents/skills
