@@ -27,6 +27,8 @@ type fleetUI struct {
 	// takes it back by itself, Crew and the sidebar are given it.
 	back string // "", "crew" or "sidebar"
 
+	scopeSession, savedOwner string
+
 	shownWorker    *panel.Worker
 	shownInspect   fleet.Inspect
 	answersVisible bool
@@ -42,6 +44,20 @@ type fleetUI struct {
 	noteFor     string // the lane the note is about
 	respawnPane string // the pane a respawn is replacing
 	oldRefusal  string // the notice dismissed before the current respawn
+}
+
+func (u *ui) syncFleetScope(st *model.State) {
+	session := u.nav.session
+	var owner string
+	if s := st.Session(session); s != nil {
+		if w := st.Workspace(s.FleetOwner); w != nil && w.SessionID == session {
+			owner = s.FleetOwner
+		}
+	}
+	if session != u.fleet.scopeSession || owner != u.fleet.savedOwner {
+		u.fleet.scopeSession, u.fleet.savedOwner = session, owner
+		u.fleet.view.Scope = owner
+	}
 }
 
 // FleetReader is a backend that hands over FleetMessagesResult replies.
@@ -295,6 +311,11 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 	fs := fleetState(st, u.nav.session)
 	g := graph.Build(graph.Input{State: fs, Now: now})
 	orchestrators := g.Orchestrators
+	if owner := u.fleet.savedOwner; owner != "" && !slices.ContainsFunc(orchestrators, func(o graph.Orchestrator) bool { return o.ID == owner }) {
+		if w := fs.Workspace(owner); w != nil {
+			orchestrators = append(slices.Clone(orchestrators), graph.Orchestrator{ID: owner, Name: tabTitle(*w)})
+		}
+	}
 	scope := u.fleet.view.Scope
 	if scope != "" {
 		if slices.ContainsFunc(orchestrators, func(o graph.Orchestrator) bool { return o.ID == scope }) {

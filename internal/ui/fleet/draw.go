@@ -327,7 +327,7 @@ func meta(l *graph.Lane) string {
 		// A lane past PR holds its own PR's ring, so its CI is the lane's.
 		if l.Stage >= graph.StagePR && l.Ring != nil && l.Ring.CI == model.CheckFail {
 			if l.Escalated {
-				return "2nd red · respawn"
+				return "Respawned"
 			}
 			return "CI failed"
 		}

@@ -169,6 +169,8 @@ type Options struct {
 	PRs          func(context.Context, []string) map[string]forge.Result
 	PRWait       func(time.Time, time.Duration) time.Duration
 	PRInvalidate func(string)
+	// PRTick is how often the pull request loop wakes; 0 means prTick.
+	PRTick time.Duration
 	// CommonDir is the git common directory of a repository
 	// (gitstat.CommonDir), so linked worktrees of one repository match; nil
 	// matches by toplevel.
@@ -1811,7 +1813,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	switch m.Routing {
 	case config.RoutingAuto:
 		if settings.Fleet.Routing != config.RoutingAuto && d.o.Limits != nil {
-			d.refreshFleetLimits()
+			d.refreshFleetLimits(ctx, settings)
 		}
 		settings.Fleet.Routing = config.RoutingAuto
 	case config.RoutingStatic:

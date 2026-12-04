@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -66,7 +67,7 @@ func (d *Daemon) prLoop(ctx context.Context) {
 	if d.o.PR == nil {
 		return
 	}
-	t := time.NewTicker(prTick)
+	t := time.NewTicker(cmp.Or(d.o.PRTick, prTick))
 	defer t.Stop()
 	for {
 		d.pollPRs(ctx, time.Now())

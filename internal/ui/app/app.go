@@ -783,6 +783,7 @@ func (u *ui) layout(gtx gl.Context) {
 	u.syncLink(link)
 	u.offline = link.State != LinkUp
 	u.nav.sync(&st)
+	u.syncFleetScope(&st)
 	u.applyFocus(&st)
 	if m, ok := u.b.(Mover); ok {
 		for _, f := range m.TakeMoves() {

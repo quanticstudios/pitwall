@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -167,7 +168,7 @@ func TestSelectUsageFreshness(t *testing.T) {
 }
 
 func TestSelectNamedLimits(t *testing.T) {
-	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC)
 	limit := func(provider model.Provider, name string, used float64) flow.Limit {
 		return flow.Limit{Provider: provider, Name: name, Seen: now,
 			Windows: []flow.Window{{Minutes: 300, Used: used, Resets: now.Add(time.Hour)}}}
@@ -184,9 +185,28 @@ func TestSelectNamedLimits(t *testing.T) {
 		limit(model.ProviderAntigravity, "Gemini Models", 90),
 		limit(model.ProviderAntigravity, "Claude and GPT models", 10),
 	}
+	agyLimits[0].Description = "Models within this group: Gemini 4 Neon, Orchestrator (Neon)"
+	data, err := os.ReadFile("../flow/testdata/antigravity/usage.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportedLimits, ok := flow.AntigravityUsage(data, now)
+	if !ok {
+		t.Fatal("could not parse Antigravity usage fixture")
+	}
+	for _, limit := range reportedLimits {
+		for i := range limit.Windows {
+			limit.Windows[i].Used = 95
+		}
+	}
+	atThreshold, ok := flow.AntigravityUsage([]byte(`{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.80}]}]}}}`), now)
+	if !ok {
+		t.Fatal("could not parse Antigravity usage at threshold")
+	}
 	for _, tc := range []struct {
 		name, agent, model string
 		limits             []flow.Limit
+		threshold          float64
 		reject, unknown    bool
 	}{
 		{name: "Codex Sol uses the main limit", agent: "codex", model: "gpt-5.6-sol", limits: codexLimits},
@@ -198,15 +218,26 @@ func TestSelectNamedLimits(t *testing.T) {
 		{name: "Codex Spark with only main usage is unknown", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{main}, unknown: true},
 		{name: "Codex Spark ignores a full main bucket", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{limit(model.ProviderCodex, "GPT-Spark", 10), mainFull}},
 		{name: "agy Neon uses the Gemini group", agent: "agy", model: "gemini-4-neon", limits: agyLimits, reject: true},
+		{name: "agy Orchestrator Neon uses its reported group", agent: "agy", model: "orchestrator-neon-high", limits: agyLimits, reject: true},
+		{name: "agy model absent from the group description", agent: "agy", model: "gemini-custom", limits: agyLimits, unknown: true},
 		{name: "agy Claude uses the Claude and GPT group", agent: "agy", model: "Claude Opus 5.5", limits: agyLimits},
 		{name: "agy GPT uses the Claude and GPT group", agent: "agy", model: "gpt-5.6-sol", limits: agyLimits},
 		{name: "agy preset without a known group", agent: "agy", model: "custom", limits: agyLimits, unknown: true},
 		{name: "agy preset without a model", agent: "agy", limits: agyLimits, unknown: true},
+		{name: "agy reported Opus", agent: "agy", model: "claude-opus-5-5", limits: reportedLimits, reject: true},
+		{name: "agy reported Opus with effort", agent: "agy", model: "claude-opus-5-5-medium", limits: reportedLimits, reject: true},
+		{name: "agy reported Sonnet", agent: "agy", model: "claude-sonnet-5-5", limits: reportedLimits, reject: true},
+		{name: "agy reported Gemini", agent: "agy", model: "gemini-4-neon", limits: reportedLimits, reject: true},
+		{name: "agy unlisted Gemini", agent: "agy", model: "gemini-3.8-flash", limits: reportedLimits, unknown: true},
+		{name: "agy at threshold", agent: "agy", model: "gemini-4-neon", limits: atThreshold, threshold: 20, reject: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			preset := config.AgentPreset{Name: "Primary", Agent: tc.agent, Args: config.PresetArgs(tc.agent, tc.model, "", nil)}
 			fallback := config.AgentPreset{Name: "Fallback", Agent: "claude"}
-			settings := config.Settings{Fleet: config.FleetSettings{Routing: config.RoutingAuto}, Presets: []config.AgentPreset{preset, fallback}}
+			settings := config.Settings{
+				Fleet:   config.FleetSettings{Routing: config.RoutingAuto, LimitFallbackAt: tc.threshold},
+				Presets: []config.AgentPreset{preset, fallback},
+			}
 			lane := config.LaneSettings{Name: "small", Preset: preset.Name, Fallbacks: []string{fallback.Name}}
 			d, err := Select(settings, lane, RouteState{Now: now, Limits: tc.limits})
 			if err != nil {

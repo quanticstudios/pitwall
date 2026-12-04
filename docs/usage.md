@@ -904,8 +904,10 @@ one CI failure or review prompt until it waits for input. A delivery notice
 says "Sent CI failures to <agent>" or "Sent review comments to <agent>".
 Failed or empty fetches can retry at the next poll. These sends also work
 with the window closed. The daemon keeps its deduplication history in
-memory, so a restart allows another send. Fleet workers with escalation
-enabled still escalate after two failing commits, as described below.
+memory, so a restart allows another send. A fleet worker with escalation
+on gets failures for at most two distinct failing commits. After that, an
+open pull request that fails on a new commit escalates it, as described
+under [Fleet mode](#fleet-mode).
 <img src="media/conflict.webp" alt="The hover card of the Retry failed webhooks tab: pull request #217 open with review required, build passed and test running, a red warning that it conflicts with the rate limiting tab in src/server/router.ts and which to merge first, its ports and the command it asks to run" width="600">
 
 Agents in worktrees of one repository can edit the same files without
@@ -942,7 +944,12 @@ output, cache read and cache write, by model when the session used several,
 subagents included. A tab's hover card shows the same line for its agents.
 The counts come from the agent's session file: Claude Code's message usage,
 each message counted once, Codex's token counts, pi's and Gemini CLI's
-message usage. A file over 8 MiB is read from its last 8 MiB, so its counts
+message usage, and agy's per-step tokens from `transcript_full.jsonl`.
+pitwall skips agy's `transcript.jsonl` and `chunks/` copies, which repeat
+the same steps. When agy writes a step again under the same
+`step_index`, the live reader updates that step's tokens instead of adding
+them twice. When agy's Stop all ends its subagents, the live panel
+ends their pending calls too. A file over 8 MiB is read from its last 8 MiB, so its counts
 end in "+". Cost in dollars is off, since a subscription does not bill per
 token; set `show_cost = true` under `[usage]` or use the switch under Agents
 in the settings page to add an estimate of what the tokens would cost at the
@@ -954,15 +961,24 @@ tokens and no cost.
 
 <img src="media/cost.webp" alt="Settings, Usage, Cost: the 30-day total split between Claude Code and Codex, and a daily cost chart" width="640">
 
-Settings, Usage adds up every Claude Code, Codex and pi session on the
-machine over the last 7, 30 or 90 days: the total cost and each agent's
+Settings, Usage adds up every Claude Code, Codex, pi, Gemini CLI and Antigravity (agy)
+session on the machine over the last 7, 30 or 90 days: the total cost and each agent's
 share, a daily cost chart, cached and uncached input, output, what cache
 reads saved against the full input price, and a table by model or by day.
-It reads `~/.claude/projects`, `~/.codex/sessions` and pi's `sessions`
-directory, opens only files written in the window, and on a reopen reads
-only what the agents appended since. A call that Claude Code repeats in a
+It reads `~/.claude/projects`, `~/.codex/sessions`, pi's `sessions`
+directory, Gemini CLI's `~/.gemini/tmp` and agy's `transcript_full.jsonl`
+files under `~/.gemini/antigravity-cli`. It skips files last written more
+than 36 hours before the window starts, and counts only records inside the
+window. A file that is still the same file (same inode, same agent) and
+whose size and modification time have not changed keeps its cached counts.
+If that same file only grew, the scan reads on from where it last stopped,
+except agy's: agy can rewrite earlier steps, so a changed agy transcript is
+read again from the start. A replaced or truncated file is read again
+whole. A call that Claude Code repeats in a
 subagent's or a resumed session's file counts once. Models without a list
-price show as Unpriced and add tokens but no cost.
+price show as Unpriced and add tokens but no cost. An agy model id with an
+effort suffix, such as `claude-opus-5-5-high`, prices as its base model, so
+Claude models run through agy price as Claude.
 
 Above the costs, Limits shows how much of each plan limit Claude Code and
 Codex last reported using: a bar per window (5-hour and weekly), when it
@@ -973,7 +989,12 @@ logs its limits in its session files; pitwall reads the last 8 days of them
 every minute. Claude Code reports its limits only to its status line, so
 the Set up button there opens the hooks dialog with pitwall's status line
 ticked (see [Hooks](hooks.md#plan-limits)). pitwall never asks Anthropic or
-OpenAI for them. When a window reaches 90%, a notice at the top of the
+OpenAI for them. Antigravity's quota groups come from `agy usage --json`,
+which pitwall runs every 5 minutes and when Usage opens: a row per group,
+with the group's description when agy gives one, and a bar per window. A
+failed read keeps the last good result, and so does a read that finds no
+`agy` on `PATH`. Until one read succeeds, the Antigravity row says Quota
+unknown. When a window reaches 90%, a notice at the top of the
 panes says so once, such as "Claude 5-hour window at 90%, resets 16:40".
 Set `limits_in_sidebar = true` under `[usage]`, or use the switch under
 Limits, to show each agent's fullest window at the bottom of the sidebar,
@@ -2636,17 +2657,47 @@ timebox = 120
 
 Each lane names a primary [preset](#agent-presets). Lanes ship empty, and a
 lane without a primary preset is off. Use `fallbacks` to list other presets
-in order. Static routing uses the primary preset. Auto routing tries the
-primary preset first, then the fallbacks. It skips agents at the usage
-threshold, at their worker cap, or on cooldown. A missing or stale usage
-report leaves usage unknown and lets the agent remain eligible.
+in order. Static routing, the default, always starts the primary preset.
+Auto routing starts the first preset in the list that passes three checks:
+its agent's usage is under `limit_fallback_at` (85 by default), the agent
+has fewer running fleet workers than its `[fleet.concurrency]` cap, and
+the agent is not cooling down.
 
-**Settings, Fleet**
-shows what each lane runs, such as "Codex, gpt-x, high", and its **New
-preset** button opens the preset editor. `pitwall worktree lanes` lists
-them, and
-the pitwall skill tells an orchestrator agent to route by size, one worker
-per task:
+Usage means the limit windows Settings, Usage shows under Limits: Claude
+Code's and Codex's windows and Antigravity's quota groups. Any window at
+or past the threshold makes the preset ineligible. A Codex Spark model,
+versioned or not, checks the Spark quota instead of the general Codex
+window. An agy preset checks the quota group whose model list has its
+model; when agy lists no models for a group, the group's name is matched
+against the model's vendor, such as Claude or Gemini.
+pitwall reads agy's quota with the daemon's own environment, so it applies
+to presets on the default account profile only: an agy preset with another
+profile has unknown usage, even when its model is in a group Settings
+shows. A missing or stale report, or an agy model no group covers, leaves usage
+unknown: the preset stays eligible and its route records usage as unknown.
+Agents with no quota to read, such as Gemini, Pi or OpenCode, are held back
+only by their cap and cooldowns. A lane worker that reports a rate-limit
+error, through its usage-limit message or an API error line such as
+`API Error: 429`, puts its agent on cooldown for that account profile
+until the reset it names, or for 15 minutes. Ordinary replies and user
+tabs start no cooldown. When no preset passes, the launch fails with each
+preset's reason. When usage blocked a preset, the error adds the earliest
+known time one such preset has all of its blocking windows reset. A preset
+blocked by several windows counts its latest reset, and one with a
+blocking window whose reset is unknown does not count. A cap or a cooldown
+can still refuse a retry at that time; a cooldown's end shows in that
+preset's reason. Static routing and `--driver` skip
+all three checks.
+
+**Settings, Fleet** sets the same things. Each lane lists its presets in
+the order to try them, primary first: **Add preset** appends one, the
+arrows move one up or down, and × removes it. A lane that names a missing
+preset lists it, marked, with its × to remove it. **Routing** picks Static
+or Auto, the limit threshold and caps take typed values as well as their
+step buttons, each lane's timebox moves 5 minutes per step button, and **Escalate repeat red** picks Tell parent,
+Respawn or Off. **New preset** opens the preset editor in Settings, Agents.
+`pitwall worktree lanes` lists the lanes, and the pitwall skill tells an
+orchestrator agent to route by size, one worker per task:
 
 ```sh
 pitwall worktree new login-fix --lane small -- "Fix the login redirect. FEAT-123 has the steps."
@@ -2656,13 +2707,23 @@ A lane with `host = "box"`, a `[[hosts]]` name, starts its workers on box,
 as `pitwall worktree new --host box` does; `--host local` keeps one here.
 The worker takes this machine's timebox and `nudge` with it, and box's
 daemon nudges it once past that timebox whether fleet mode is on there or
-not. The line past twice the timebox does not reach the parent tab here,
-and escalation follows box's own `[fleet]`, which needs fleet mode and a
-`big` preset there.
+not. The line past twice the timebox does not reach the parent tab here.
+This machine prepares the launch from its own lane. Box routes the worker
+again with its own `[fleet]` lanes, limits and caps when fleet mode is on
+there, it has the lane and its routing is auto; `--routing` or `--driver`
+make box route it too, and then box needs the lane. Otherwise box runs the
+command prepared here. Escalation follows box's own `[fleet]` and needs
+fleet mode there. It picks from box's lane of the same name and box's
+`big` lane, and with neither it retries the worker's current preset, as
+long as box has a preset of that name.
 
 The words after `--` are the brief. pitwall starts the lane's preset with
 the brief as its prompt, and puts the contents of the `contract` file
-before it. A contract holds what every worker should do, for example:
+before it. Run on this machine, `pitwall worktree new` sends the daemon
+the absolute path your shell's `PATH` finds for each agent the lane could
+pick, and resolves a relative `contract` path from your current folder. An
+agent your `PATH` does not find is left to the daemon's own lookup. A contract holds what every worker should
+do, for example:
 
 ```markdown
 Work only in this worktree. Commit on its branch with a message that says
@@ -2671,26 +2732,168 @@ tests pass, and stop there: the orchestrator reviews and merges.
 ```
 
 A worker on a lane that runs past the lane's `timebox` (minutes) with no
-pull request open gets one nudge, typed at its prompt as `pitwall send`
-does. Set its words with `nudge`. Past twice the timebox, still with no
-pull request, the tab that started it gets a line from pitwall. Each
-happens once per worker, and a daemon restart keeps track of what was
-sent.
+pull request open or merged gets one nudge, typed at its prompt as
+`pitwall send` does. Set its words with `nudge`. Past twice the timebox,
+still with no such pull request, the tab that started it gets a line from
+pitwall. A closed pull request does not count. Each happens once per
+attempt: a respawned worker starts a new timebox, with its own nudge and
+line. A daemon restart keeps track of what was sent, and `timebox = 0`
+turns both off for that lane.
 
 With `send_failures_on_fail` or its older name `auto_send_failures` under
-`[git]` on and fleet escalation enabled, pitwall sends a lane worker's
-failed checks to its agent at most twice. When a lane worker's checks
-fail again after that, `escalate` decides what happens: `parent` (the
-default) tells the tab that started it, `respawn` closes the worker's
-agent and starts the `big` lane in the same worktree, with the branch's
-diff stat, the failed checks and the old agent's last screen as its brief,
-and `off` does nothing. Without a `big` preset, `respawn` tells the parent
-instead.
+`[git]` on and `escalate` not `off`, pitwall sends a lane worker's failed
+checks to its agent for at most two distinct failing commits. Once pitwall has
+queued failure prompts for two, an open pull request that fails on a
+commit it has not sent escalates the worker. A failed fetch or a busy pane
+can leave a commit uncounted. `escalate` decides what happens:
+`parent` (the default) tells the tab that started it. `respawn` picks one
+preset: the next one in the worker's lane list, else the `big` lane's
+primary, else the worker's current preset. It starts that preset as a
+fresh agent in the same worktree, with the branch's diff stat, the failed
+checks and the old agent's last screen as its brief, then closes the old
+agent. The new agent gets its own two sends, and a worker that moved to
+the `big` lane's preset takes the big lane's timebox. Each task escalates
+once, and a daemon restart keeps that. When the new agent fails to start,
+the old one keeps running and the parent tab gets the line instead. `off`
+turns escalation and its two-send limit off, so a worker gets every
+failing commit's checks as any tab does.
+
+When a worker starts, pitwall records the preset it picked and why, and
+the presets auto routing skipped, each with its reason. Routing happens
+only at launch: pitwall never switches a running worker's preset because
+of usage. A worker that stops on a usage limit follows
+[Resume after a usage limit](#resume-after-a-usage-limit), which types
+`continue` only for Claude Code and Codex, after a limit message it
+recognizes, with resume on. Another agent's rate-limit error, such as a
+generic agy error, only starts the cooldown above.
+
+For each task pitwall keeps the time to its first pull request, the
+distinct commits whose checks failed, its respawns, each attempt's preset,
+model and effort, and whether it merged. **Settings, Fleet** sums them per
+preset for the current repository over 30 days: first-try merges, CI
+bounces, respawns and the median time to a first pull request. They are
+for you to read; routing does not use them.
 
 A finished turn reads **PR open** in place of Done while its branch has an
 open pull request, fleet mode or not. `pitwall wait --until done` and
 `wait --children --until done` keep waiting until the pull request merges
 or closes; `--until idle` returns at once.
+
+#### Fleet plans
+
+An orchestrator agent can write its plan down, so pitwall can show tasks
+before they start and what each one waits for. `pitwall fleet set` takes
+the plan as JSON on stdin or in a file and stores it under the calling
+tab:
+
+```sh
+pitwall fleet set <<'EOF'
+[
+  {"ticket": "FEAT-12", "title": "Fix login", "lane": "small"},
+  {"ticket": "FEAT-13", "title": "Add logout", "lane": "small",
+   "base_branch": "feat-12", "waits_for": ["FEAT-12"], "wait_until": "pr"}
+]
+EOF
+pitwall worktree new feat-12 --lane small --host local --ticket FEAT-12 -- "Fix the login redirect."
+# once FEAT-12's pull request is open, stack FEAT-13 on its branch:
+pitwall worktree new feat-13 --from feat-12 --lane small --host local --ticket FEAT-13 -- \
+  "Add logout. Open the pull request with gh pr create --base feat-12."
+```
+
+The plan describes the work; it launches nothing. `pitwall worktree new`
+starts each worker, and its own flags choose what runs: `--lane`,
+`--routing` and `--driver` pick the preset, and `--from` the branch the
+worktree starts from. A row's `lane`, `driver`, `branch` and `stack` do
+not change the launch, and pitwall never sets a pull request's base: the
+worker or you set it when opening the pull request, as the brief above
+asks. A row's `base_branch` is the base you intend. Until the worker has a
+pull request, its diff stats count against that branch when it exists, and
+from then on against the base the forge reports.
+
+`--ticket` takes a task out of the queue only when the worker starts on
+this machine, from a pane of the tab that owns the plan, and that plan has
+a task with the ticket. `--host local` keeps the start here when the lane
+names a host. Otherwise, as for a start sent to another host or an unknown
+ticket, the ticket is only recorded on the tab, and the map shows it
+there. Starting a task again returns its open worker tab. Once that tab
+closes, or when the task points at a missing tab with no recorded start,
+starting the task again is refused: remove the task and add it again to
+start another worker. The removal must leave a valid plan, so change other
+tasks' waits on it in the same `fleetSet` patch.
+
+`waits_for` names tasks by ticket, each a string or an object such as
+`{"task": "FEAT-12", "until": "ci"}` whose `until` overrides the row's
+`wait_until`. `wait_until` is `pr` (its pull request is open), `ci` (its
+checks pass) or `merged` (its pull request merged), the default. pitwall
+checks that each named task exists and that the waits form no cycle, and
+the map shows what a queued task waits for. pitwall does not hold the
+launch back: the orchestrator decides when to start the next task.
+
+A row can name a `stack`, a branch several tasks land on through one group
+pull request. While the orchestrator's tab is open, pitwall reuses the
+pull request lookup of a tab on the stack's branch in the same repository,
+when that lookup found the stack's pull request number (or, for a stack
+with no number, looked it up by the stack's branch). Otherwise it polls the group pull request by number,
+else by branch, in the orchestrator's repository. Closing the orchestrator
+stops that polling, though the plan stays. Setting a row
+again with a known ticket replaces that task's plan fields and keeps its
+worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet
+clear` drops one without closing its workers, and the plan survives
+closing and reopening its orchestrator. Plans change only over the local
+socket; the browser and the phone can read them.
+
+#### Fleet view
+
+The fleet view draws every worker as a transit map. Open it with Crew's
+expand button, `toggle_fleet` (Ctrl+Alt+F, Cmd+Option+F in mac) or a bare
+F while Crew has the keys; the [keys page](keys.md) lists the rest. It
+takes the place of the panes and the agent panel until you close it.
+
+Each worker is a lane from Claimed through Working, Pushed, PR and CI into
+its repository's default branch, read from `origin/HEAD` (the rail says
+unknown when that is missing). Its station moves to Pushed only when the
+remote branch holds its commit. The lane carries the agent's mark and
+model, group and stacked pull requests ring their workers, and queued
+tasks hang off the task they wait for. An attached tab an orchestrator
+started directly shows as its worker, with a lane or without. A tab bound
+to one of its plan's tasks shows too, detached or not. A worker's ticket comes from its task, else from
+`--ticket`, else from a ticket id such as FEAT-12 in its tab name or
+branch. Worktrees of one repository, linked worktrees included, share one
+base rail. A failed worker with red checks on its own pull request
+and a recorded respawn reads Respawned; one that needs an answer reads
+asks instead. Hovering a worker shows its crew.
+
+The **Scope** menu shows one orchestrator or All orchestrators.
+`pitwall fleet choose <tab>` saves a choice in the session and
+`pitwall fleet choose all` clears it. Desktop windows showing that
+session follow each change to its saved choice, and with no saved choice a
+window starts on All orchestrators. Picking another scope in the menu
+changes only that window, until the saved choice changes again or the
+window switches session, which sets Scope from the new session's choice. The phone always lists
+every lane.
+
+**Messages** draws one arrow per sender and recipient for the delivered
+messages between agents, pitwall and you: Off, the default, Live for the
+last 15 minutes, or Today since midnight. In Live, an arrow that touches
+the selected worker stays, dimmed, when all its messages are older. The
+desktop reads only today's journal rows, so those arrows reach back to
+midnight at most. M switches
+between Off and Live; Today is in the menu. The arrows come from a local
+journal, `fleet-messages.jsonl` in pitwall's state folder, which keeps
+each message's redacted excerpt, at most 240 characters, and its delivery
+state: queued, delivered or dropped. It moves to `.1` past 5 MiB.
+
+Clicking a worker opens the inspector: its timebox meter, its question
+with Crew's answer buttons, its last messages and their delivery, its own
+crew and subagents, its driver with why it was picked and the preset it
+replaced, its branch and the base its pull request targets. **Respawn as**
+asks you to confirm, then starts the preset you picked as a fresh agent on
+the worker's branch in place of its agent pane. The worker keeps its lane
+and timebox, and the new agent starts with a fresh count of CI sends.
+When the start fails, the old agent keeps running with its retry state,
+and a notice says why.
+
+<img src="media/fleet-view.webp" alt="The fleet view: worker lanes from Claimed to the default branch, with a worker's inspector open" width="720">
 
 ### Resume after a usage limit
 
@@ -2830,7 +3033,7 @@ screen-scraping. All of these commands talk to the daemon's local JSON-lines
 control protocol on `$PITWALL_SOCKET` (on Linux, macOS, and Windows wherever the
 daemon socket exists):
 
-- **`pitwall events [--json] [--session S] [--pane P]`**: streams live changes —
+- **`pitwall events [--json] [--session S] [--pane P]`**: streams live changes:
   agent states (`working`, `pending-approval`, `awaiting-input`, `plan-ready`,
   `done`, `error`, with `detail`), title changes, tabs opened or closed, worker
   PR state, queued messages sent, dropped or failed, turn ends, and pane exits. Prints one readable

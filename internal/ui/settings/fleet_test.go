@@ -819,10 +819,12 @@ func TestFleetShots(t *testing.T) {
 	for _, shot := range []struct {
 		name, file string
 		width      int
+		clean      bool // no config errors, every lane on: README's docs/media/fleet-settings.webp
 	}{
-		{"aide-dark", "dark", 1100}, {"aide-light", "light", 1100},
+		{"aide-dark", "dark", 1100, false}, {"aide-light", "light", 1100, false},
 		// A 640 dp window with the sidebar open leaves Settings 351 dp.
-		{"aide-dark", "narrow-dark", 351}, {"aide-light", "narrow-light", 351},
+		{"aide-dark", "narrow-dark", 351, false}, {"aide-light", "narrow-light", 351, false},
+		{"aide-dark", "readme-dark", 1002, true},
 	} {
 		name := shot.name
 		dir := t.TempDir()
@@ -830,6 +832,10 @@ func TestFleetShots(t *testing.T) {
 		path := filepath.Join(dir, "config.toml")
 		cfg := "[theme]\nname = \"" + name + "\"\n\n" + strings.Replace(fleetPresets, "enabled = true\n", "enabled = true\nrouting = \"auto\"\n", 1) +
 			"\n[fleet.normal]\npreset = \"Standard\"\nfallbacks = [\"Deep\"]\n\n[fleet.concurrency]\nclaude = 3\ngemini = 1.5\nantigravity = 2\n"
+		if shot.clean {
+			cfg = "[theme]\nname = \"" + name + "\"\n\n" + strings.Replace(fleetPresets, "enabled = true\n", "enabled = true\nrouting = \"auto\"\n", 1) +
+				"\n[fleet.normal]\npreset = \"Standard\"\nfallbacks = [\"Deep\"]\n\n[fleet.big]\npreset = \"Deep\"\n\n[fleet.concurrency]\nclaude = 3\n"
+		}
 		if shot.width < 600 {
 			cfg = strings.ReplaceAll(cfg, `"Standard"`, `"Standard with a long name for a narrow page"`)
 		}

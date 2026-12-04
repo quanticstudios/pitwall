@@ -357,6 +357,12 @@ func isolate(t *testing.T) {
 
 func startDaemon(t *testing.T) func() {
 	t.Helper()
+	return startDaemonWith(t, daemon.Defaults())
+}
+
+// startDaemonWith serves a daemon made from o on the test's socket.
+func startDaemonWith(t *testing.T, o daemon.Options) func() {
+	t.Helper()
 	path, err := proto.SocketPath()
 	if err != nil {
 		t.Fatal(err)
@@ -365,7 +371,7 @@ func startDaemon(t *testing.T) func() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := daemon.New()
+	d, err := daemon.NewWith(o)
 	if err != nil {
 		ln.Close()
 		t.Fatal(err)
