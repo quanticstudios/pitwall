@@ -135,7 +135,7 @@ contract = ""                           # a file that goes before every --lane b
 nudge = ""                              # the one line past the timebox; empty uses pitwall's
 escalate = "parent"                     # or "respawn", "off": CI red after two sends
 routing = "static"                      # or "auto": the first eligible preset in lane order
-limit_fallback_at = 85                  # auto skips an agent with a usage window at this percent
+limit_fallback_at = 85                  # 1 to 100: auto skips a preset with a usage window at or past it
 
 [fleet.concurrency]                     # running fleet workers per agent in auto; 0 is no cap
 claude = 0                              # also codex, agy, gemini, pi and opencode
@@ -143,7 +143,7 @@ claude = 0                              # also codex, agy, gemini, pi and openco
 [fleet.small]                           # also [fleet.normal] and [fleet.big]
 preset = ""                             # an [[agents.preset]] name; empty is off
 fallbacks = []                          # more preset names, tried in order by auto and respawn
-timebox = 30                            # minutes before one nudge; 60 and 120 for the others
+timebox = 30                            # minutes before one nudge; 60 and 120 for the others; 0 is off
 host = ""                               # a [[hosts]] name its workers start on; empty is here
 ```
 
@@ -248,6 +248,39 @@ This needs daemon Level 60 or newer. Omit `open_path` or set it to `[]` to
 use the desktop opener. Web links keep opening in the browser. Windows
 viewers must resolve to executables; path popups refuse `.bat` and `.cmd`
 files because cmd.exe can read file names as commands.
+
+`[fleet] routing` is `static` by default, which always starts a lane's
+`preset`. With `auto`, a launch walks the lane's `preset` and then its
+`fallbacks` and starts the first one that passes three checks. No usage
+window of its quota is at or past `limit_fallback_at`. Its agent runs fewer
+fleet workers than its `[fleet.concurrency]` cap. Its agent and account
+profile are not cooling down after a rate-limit error. Pitwall reads Claude,
+Codex and Antigravity quotas; an agy preset's model maps to its quota group
+from `agy usage --json`. A preset whose usage pitwall cannot read, such as a
+model with no matching group, still qualifies. Gemini CLI and other agents
+without a quota reader get only the cap and the cooldown. When no preset
+qualifies, the launch fails with each preset's reason and the time the
+earliest blocking usage window resets. A preset named for one launch, as
+with `pitwall worktree new --driver`, skips all three checks.
+
+`limit_fallback_at` takes a percent from 1 to 100 and defaults to 85.
+`[fleet.concurrency]` takes a nonnegative whole number per agent key
+(`claude`, `codex`, `agy`, `gemini`, `pi`, `opencode`); 0 or a missing key
+is no cap. A cap counts the fleet workers running on this daemon, so a
+remote host's workers count against that host's caps. Each lane's `preset`
+and `fallbacks` must name an `[[agents.preset]]`. An unknown name shows as
+a config error and the lane leaves it out, as it does a preset listed a
+second time; a lane whose `preset` is unknown is off. `timebox` takes
+minutes from 0 to 1440, and 0 turns that lane's nudges off.
+
+`[fleet] escalate` decides what happens when a worker's checks fail again
+after `[git]` sent it the failures twice. `parent`, the default, tells the
+tab that started it. `respawn` starts another preset in the same worktree;
+see usage.md, Fleet mode, for which. `off` turns escalation off and lifts
+the two-send limit, so failure sends go to the worker for every new failing
+commit, as they do for a tab outside the fleet. Unknown `escalate` and
+`routing` values fall back to `parent` and `static`, and
+`pitwall config check` names them.
 
 ## Timing and agent errors
 

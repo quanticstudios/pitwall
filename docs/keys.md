@@ -363,16 +363,24 @@ Cmd+Option+F in mac. Crew's expand button opens it too, and so does a bare
 F while Crew has the keys (click Crew first). Find keeps Ctrl+Shift+F. In
 the fleet view:
 
-| Keys      | Action                                                              |
-| --------- | ------------------------------------------------------------------- |
-| Up / Down | The worker above / below on the map                                |
-| Enter     | Show the selected worker's tab and close the fleet view             |
-| Space     | Peek at the selected worker's tab over the map                      |
-| M         | Messages between Off and the last mode you picked, Live at first    |
-| F         | Close the fleet view                                                |
-| Esc       | Close the open menu, then the peek, then the fleet view             |
+| Keys      | Action                                                                           |
+| --------- | -------------------------------------------------------------------------------- |
+| Up / Down | The worker above / below on the map                                              |
+| Enter     | Show the selected worker's tab and close the fleet view                          |
+| Space     | Peek at the selected worker's tab over the map; Space again closes the peek      |
+| M         | Messages from Off to Live, or from any other mode to Off                         |
+| F         | Close the fleet view                                                             |
+| Esc       | Close the peek or the open menu, then cancel a pending Respawn as, then the view |
 
-Closing the fleet view gives the keys back to what had them before.
+M never picks Today; choose it in the Messages menu. From Today, M turns
+messages off and a second M turns on Live.
+
+Allow and Deny, and their palette entries, answer the worker in the
+inspector while its answer buttons show, or the peeked pane while a peek is
+open. Find and the other commands that act on the active pane close the
+fleet view first, so you see the pane they act on. The panes behind the
+fleet view stay unseen until you go back to them. Closing the fleet view
+gives the keys back to what had them before.
 
 Peek shows another tab's focused pane in a card over the tab you are on.
 Alt+click a sidebar row, an agent under a row or a board card, press Space

@@ -249,8 +249,11 @@ On top of the lanes, pitwall keeps watch over the workers:
 - A worker with no pull request open at its lane's timebox gets one nudge.
   At twice the timebox, the orchestrator hears about it.
 - With auto routing, a lane lists presets in order and each worker gets the
-  first one whose agent is under your usage threshold and worker cap. The
-  fleet view shows which preset each worker got and why.
+  first one under your usage threshold and worker cap and not cooling down
+  after a rate-limit error. The threshold reads Claude, Codex and Antigravity
+  quotas; a preset whose usage pitwall cannot read still qualifies. Other
+  agents, such as Gemini CLI, have only the cap and the cooldown. The fleet
+  view shows which preset each worker got and why.
 - When a worker's checks fail again after pitwall sent it the failures twice
   (`auto_send_failures` under `[git]`), pitwall tells the orchestrator, or
   starts the task's next preset in the same worktree.
@@ -266,7 +269,8 @@ Set it up in three steps:
 1. In **Settings, Agents**, add a preset for each model: pick the agent, type
    the model, pick the effort.
 2. In **Settings, Fleet**, add presets to the small, normal and big lanes in
-   the order to try them, and turn fleet mode on.
+   the order to try them, set Routing to Auto, and turn fleet mode on.
+   Routing starts as Static, which always runs a lane's first preset.
 3. Ask your orchestrator agent to split the work. It starts each worker on a
    lane:
 
