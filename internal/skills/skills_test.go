@@ -300,6 +300,16 @@ func TestCheck(t *testing.T) {
 }
 
 func TestStartPromptAndResumePrompt(t *testing.T) {
+	if got := MethodFor(model.ProviderClaude); got != MethodSlashFirst {
+		t.Errorf("MethodFor(Claude) = %q, want %q", got, MethodSlashFirst)
+	}
+	if got := MethodFor(model.ProviderAntigravity); got != MethodSlash {
+		t.Errorf("MethodFor(Antigravity) = %q, want %q", got, MethodSlash)
+	}
+	if got := MethodFor(model.ProviderCodex); got != MethodPaste {
+		t.Errorf("MethodFor(Codex) = %q, want %q", got, MethodPaste)
+	}
+
 	cat := Discover(testEnv(t, false))
 
 	// Claude: one skill slashes it directly; multiple skills slash the first and paste the rest.

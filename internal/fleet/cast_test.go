@@ -330,4 +330,41 @@ func TestAuthorModelFromState(t *testing.T) {
 	if got := AuthorModelFromState(st, s, "orch", "", "", "feat-30", 0); got != "neon" {
 		t.Errorf("from closed tab = %q, want neon", got)
 	}
+
+	// Custom preset with unrecognized model string resolves family from the preset's CLI.
+	s.Presets = append(s.Presets, config.AgentPreset{Name: "Claude Next", Agent: "claude", Args: []string{"--model", "claude-next-preview"}})
+	st.Workspaces = append(st.Workspaces,
+		model.Workspace{ID: "w5", Branch: "feat-40", Lane: model.Lane{Agent: "engineer", Driver: "Claude Next", Model: "claude-next-preview"}},
+		model.Workspace{ID: "w6", Branch: "feat-50", Lane: model.Lane{Agent: "engineer", Model: "gemini-future-1"}},
+	)
+	if got := AuthorModelFromState(st, s, "orch", "", "", "feat-40", 0); got != "claude" {
+		t.Errorf("from custom claude preset = %q, want claude", got)
+	}
+	if got := AuthorModelFromState(st, s, "orch", "", "", "feat-50", 0); got != "gemini" {
+		t.Errorf("from raw gemini model string = %q, want gemini", got)
+	}
+}
+
+func TestLoadRosterMergesRanksByPerAxis(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := config.Settings{
+		AgentOverrides: map[string]config.AgentOverrideSettings{
+			"designer": {
+				RanksBy: map[roster.Axis]int{roster.AxisCost: 0},
+			},
+		},
+	}
+	agents, errs := LoadRoster(s, "")
+	if len(errs) != 0 {
+		t.Fatalf("LoadRoster errs: %v", errs)
+	}
+	des, ok := FindAgent(agents, "designer")
+	if !ok {
+		t.Fatal("designer missing")
+	}
+	// Built-in designer has {intel: 1, ui_taste: 3, writing: 0, cost: 1}.
+	// Overriding only cost=0 must keep intel=1 and ui_taste=3.
+	if des.RanksBy[roster.AxisIntel] != 1 || des.RanksBy[roster.AxisUITaste] != 3 || des.RanksBy[roster.AxisWriting] != 0 || des.RanksBy[roster.AxisCost] != 0 {
+		t.Fatalf("merged designer RanksBy = %v, want intel=1 ui_taste=3 writing=0 cost=0", des.RanksBy)
+	}
 }

@@ -108,7 +108,14 @@ func LoadRoster(s config.Settings, repoRoot string) ([]roster.Agent, []error) {
 			agents[i].Skills = slices.Clone(ov.Skills)
 		}
 		if len(ov.RanksBy) > 0 {
-			agents[i].RanksBy = maps.Clone(ov.RanksBy)
+			merged := maps.Clone(agents[i].RanksBy)
+			if merged == nil {
+				merged = make(map[roster.Axis]int, len(ov.RanksBy))
+			}
+			for ax, w := range ov.RanksBy {
+				merged[ax] = w
+			}
+			agents[i].RanksBy = merged
 		}
 	}
 	return agents, errs
@@ -473,6 +480,9 @@ func AuthorModelFromState(st model.State, s config.Settings, owner, taskID, tick
 				return fam
 			}
 		}
+		if fam := familyFromModelString(cmp.Or(w.Lane.Model, w.Lane.PrevModel)); fam != "" {
+			return fam
+		}
 		return ""
 	}
 	findWorkspace := func(id string) (model.Workspace, []model.Pane, bool) {
@@ -552,6 +562,20 @@ func AuthorModelFromState(st model.State, s config.Settings, owner, taskID, tick
 		}
 	}
 	return ""
+}
+
+func familyFromModelString(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.Contains(s, "claude"):
+		return "claude"
+	case strings.Contains(s, "gemini"):
+		return "gemini"
+	case strings.Contains(s, "gpt"), strings.Contains(s, "codex"):
+		return "gpt"
+	default:
+		return ""
+	}
 }
 
 func stripOriginPrefix(ref string) string {

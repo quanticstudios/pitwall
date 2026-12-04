@@ -16,7 +16,7 @@ type Ranked struct {
 // Pick is the model Cast chose for an agent, with the reasoning behind it.
 type Pick struct {
 	Model  string
-	Reason string // "pinned", "pin-fallback", "cast", "auto", "other-family", "same-family"
+	Reason string // "pinned", "pin-fallback", "cast", "auto", "other-family", "same-family", "author-unknown"
 	Author string // for the reviewer
 	Ranked []Ranked
 }
@@ -143,8 +143,16 @@ func Cast(a Agent, env Env) Pick {
 		}
 	}
 
-	// 3. Other-family reviewer with same-family fallback.
-	if a.OtherFamily && authorFamily != "" {
+	// 3. Other-family reviewer with same-family fallback or explicit unknown-author reason.
+	if a.OtherFamily && env.Author != "" {
+		if authorFamily == "" {
+			for _, r := range ranked {
+				if r.Out == "" {
+					return Pick{Model: r.Model, Reason: "author-unknown", Author: env.Author, Ranked: ranked}
+				}
+			}
+			return Pick{Reason: "author-unknown", Author: env.Author, Ranked: ranked}
+		}
 		var bestOther string
 		for i, e := range entries {
 			if ranked[i].Out == "" && e.model.Family != authorFamily {

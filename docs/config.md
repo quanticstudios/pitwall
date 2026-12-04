@@ -116,7 +116,7 @@ skills = ["pitwall"]                    # skills loaded for every company agent;
 [agents.designer]                       # optional per-agent overrides by agent name
 skills = ["ux-ui", "agent-desktop"]     # replaces the agent file's skills list
 
-[agents.designer.ranks_by]              # axis weights from 0 to 3; replaces the agent file's weights
+[agents.designer.ranks_by]              # axis weights from 0 to 3; merges per axis over the agent file's weights
 intel = 1
 ui_taste = 3
 writing = 0
@@ -316,9 +316,9 @@ shipped board defaults need to be set.
 `[agents] skills` lists skills loaded when any company agent starts. It
 defaults to `["pitwall"]`; set `skills = []` to load none globally. Each
 agent file's own `skills` list adds to it. `[agents.<name>] skills` overrides
-that agent file's role skills, and `[agents.<name>.ranks_by]` overrides the
-agent's axis weights (`intel`, `ui_taste`, `writing`, `cost`), each a whole
-number from 0 to 3.
+that agent file's role skills, and `[agents.<name>.ranks_by]` merges per axis
+over the agent file's weights (`intel`, `ui_taste`, `writing`, `cost`), each a
+whole number from 0 to 3; omitted axes keep the agent file's values.
 
 ## Timing and agent errors
 

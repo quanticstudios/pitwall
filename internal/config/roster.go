@@ -29,7 +29,7 @@ type ModelScoreOverride struct {
 // AgentOverride is [agents.<name>].
 type AgentOverride struct {
 	Skills  []string `toml:"skills" doc:"Role skills this agent loads on top of [agents] skills, replacing the agent file's skills list"`
-	RanksBy *RanksBy `toml:"ranks_by" doc:"Axis weights for this agent, 0 to 3, replacing the agent file's ranks_by"`
+	RanksBy *RanksBy `toml:"ranks_by" doc:"Axis weights for this agent, 0 to 3, merged per axis over the agent file's ranks_by"`
 }
 
 // RanksBy is [agents.<name>.ranks_by].

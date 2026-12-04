@@ -164,6 +164,23 @@ func TestCastReviewerSameFamilyFallback(t *testing.T) {
 	}
 }
 
+// TestCastReviewerUnknownAuthor checks that an unrecognized Author string
+// (such as a raw preset model id that was not resolved to a roster id or family)
+// reports "author-unknown" rather than quietly falling through to "auto".
+func TestCastReviewerUnknownAuthor(t *testing.T) {
+	scores := ComputeScores(Boards(), nil, nil)
+	rev := builtinByName(t, "reviewer")
+
+	p := Cast(rev, Env{
+		Scores:     scores,
+		FamiliesOn: FamiliesOn(nil),
+		Author:     "claude-opus-5-5",
+	})
+	if p.Model != "neon" || p.Reason != "author-unknown" || p.Author != "claude-opus-5-5" {
+		t.Fatalf("unknown author pick = (%q, %q, author=%q); want (neon, author-unknown, claude-opus-5-5)", p.Model, p.Reason, p.Author)
+	}
+}
+
 // TestCastOverQuotaSkip checks that models at or above the 85% usage threshold
 // are marked "over quota" and skipped in favor of the next best model.
 func TestCastOverQuotaSkip(t *testing.T) {

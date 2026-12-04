@@ -34,6 +34,8 @@ type Method string
 const (
 	// MethodSlash prepends one /skill command per skill to the initial prompt.
 	MethodSlash Method = "slash"
+	// MethodSlashFirst slashes only the first skill and pastes the SKILL.md of the rest.
+	MethodSlashFirst Method = "slash-first"
 	// MethodPaste pastes each SKILL.md body under a clear heading before the task.
 	MethodPaste Method = "paste"
 )
@@ -112,11 +114,14 @@ func CLIName(p model.Provider) string {
 }
 
 // MethodFor returns how cli loads role skills at start.
-// Claude and agy expand leading /skill tokens natively; Codex and other CLIs
-// receive pasted SKILL.md sections so loading does not depend on tool calls.
+// Claude expands only the first leading /skill natively and gets the rest pasted;
+// agy expands every leading /skill natively; Codex and other CLIs receive pasted
+// SKILL.md sections so loading does not depend on tool calls.
 func MethodFor(cli model.Provider) Method {
 	switch cli {
-	case model.ProviderClaude, model.ProviderAntigravity:
+	case model.ProviderClaude:
+		return MethodSlashFirst
+	case model.ProviderAntigravity:
 		return MethodSlash
 	default:
 		return MethodPaste
@@ -286,7 +291,8 @@ func StartPrompt(cli model.Provider, resolved []Resolved, task string) (string, 
 	if len(resolved) == 0 {
 		return task, nil
 	}
-	if cli == model.ProviderClaude {
+	switch MethodFor(cli) {
+	case MethodSlashFirst:
 		first := "/" + cmp.Or(resolved[0].InvokeName, resolved[0].Name)
 		if len(resolved) == 1 {
 			if task == "" {
@@ -302,8 +308,6 @@ func StartPrompt(cli model.Provider, resolved []Resolved, task string) (string, 
 			return first + " " + pasted, nil
 		}
 		return first + " " + pasted + "\n\n---\n\n" + task, nil
-	}
-	switch MethodFor(cli) {
 	case MethodSlash:
 		cmds := make([]string, len(resolved))
 		for i, r := range resolved {
