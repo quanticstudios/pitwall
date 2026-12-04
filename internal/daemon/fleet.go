@@ -294,7 +294,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			escalated, escalatedAt = l.Escalated, l.EscalatedAt
 		}
 		w.Lane = model.Lane{
-			Name: name, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
+			Name: name, Agent: l.Agent, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
 			PrevDriver: l.Driver, PrevModel: cmp.Or(prevModel, l.Model), Outcome: l.Outcome,
 			RouteReason: reason,
 			Start:       now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,

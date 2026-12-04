@@ -28,6 +28,7 @@ type Summary struct {
 	Sinks            []Sink
 	Polls            []Sink // CI's kept commands by Poll name, the most time first
 	Tabs             []Tab
+	Agents           []AgentOutcome
 }
 
 // Day is the parts of the turns that ended on Date, local time.
@@ -221,6 +222,7 @@ func Summarize(evs []Event, from, to time.Time, loc *time.Location) Summary {
 		s.Tabs = append(s.Tabs, *t)
 	}
 	slices.SortFunc(s.Tabs, func(a, b Tab) int { return cmp.Or(b.Last.Compare(a.Last), strings.Compare(a.ID, b.ID)) })
+	s.Agents = AgentOutcomes(evs, from, to)
 	return s
 }
 

@@ -243,6 +243,7 @@ type Lane struct {
 	Timebox time.Duration
 	Nudge   string
 
+	Agent                 string `json:",omitempty"` // named agent role, such as "designer"
 	Driver, Model, Effort string // preset name and launch settings
 	PrevDriver, PrevModel string
 	RouteReason           string

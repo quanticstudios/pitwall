@@ -9,6 +9,7 @@ type FleetOutcome struct {
 	FirstPR      time.Time `json:",omitzero"`
 	FailingHeads []string  `json:",omitempty"`
 	Drivers      []string  `json:",omitempty"` // one preset name per attempt
+	Agent        string    `json:",omitempty"` // named agent role, such as "designer"
 	Respawns     int       `json:",omitempty"`
 	Result       PRState   `json:",omitempty"`
 	Escalated    bool      `json:",omitempty"`
