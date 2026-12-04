@@ -41,6 +41,7 @@ type fleetUI struct {
 	noteErr     bool
 	noteFor     string // the lane the note is about
 	respawnPane string // the pane a respawn is replacing
+	oldRefusal  string // the notice dismissed before the current respawn
 }
 
 // FleetReader is a backend that hands over FleetMessagesResult replies.
@@ -108,7 +109,7 @@ func (u *ui) fleetKey(e key.Event) bool {
 
 func (u *ui) fleetAnswer(st *model.State, allow bool) {
 	w := u.fleet.shownWorker
-	if u.nav.peek != "" || u.nav.workspace != u.fleet.ws || u.settings.Shown() || u.review.on || u.reader.On() ||
+	if u.nav.workspace != u.fleet.ws || u.settings.Shown() || u.review.on || u.reader.On() ||
 		!u.fleet.answersVisible || w == nil || w.ID != u.fleet.view.Selected {
 		return
 	}
@@ -181,12 +182,17 @@ func (u *ui) fleetAct(st *model.State, a fleet.Act, w *panel.Worker, in fleet.In
 			u.fleetNote(w.ID, "The daemon runs an older pitwall; update it to respawn from here", true)
 			return
 		}
+		oldRefusal := ""
+		if strings.HasPrefix(st.Notice, proto.RespawnRefusedPrefix) {
+			oldRefusal = st.Notice
+			u.send(proto.DismissNotice{Notice: oldRefusal})
+		}
 		if !u.send(proto.RespawnAs{Workspace: w.ID, Pane: a.Pane, Preset: a.Preset}) {
 			u.fleetNote(w.ID, "Not connected to the daemon", true)
 			return
 		}
 		u.fleetNote(w.ID, "Respawning as "+a.Preset+"…", false)
-		u.fleet.respawnPane = a.Pane
+		u.fleet.respawnPane, u.fleet.oldRefusal = a.Pane, oldRefusal
 	}
 }
 
@@ -198,8 +204,12 @@ func (u *ui) fleetNote(lane, note string, isErr bool) {
 func (u *ui) syncFleetRespawn(st *model.State) {
 	if id := u.fleet.respawnPane; id != "" {
 		p := findPane(st, id)
-		// The window already shows the daemon's refusal in its notice.
-		if p == nil || p.Exited || strings.HasPrefix(st.Notice, proto.RespawnRefusedPrefix) {
+		// shortcut: identical refusals share notice text; use a request ID if a retry needs its own result.
+		refused := st.Notice != u.fleet.oldRefusal && strings.HasPrefix(st.Notice, proto.RespawnRefusedPrefix)
+		if st.Notice == "" {
+			u.fleet.oldRefusal = ""
+		}
+		if p == nil || p.Exited || refused {
 			u.fleet.noteFor, u.fleet.respawnPane = "", ""
 		}
 	}

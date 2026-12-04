@@ -160,9 +160,6 @@ func TestFleetApprovalShortcuts(t *testing.T) {
 	u.fleet.view.Selected = "w3"
 	keys(press("D", key.ModCtrl|key.ModShift)) // The inspector has not drawn the selection yet.
 	keys(press("Y", key.ModCtrl|key.ModShift), press("D", key.ModCtrl|key.ModShift))
-	if got := keys(press(key.NameSpace, 0), press("Y", key.ModCtrl|key.ModShift)); got != "" {
-		t.Fatalf("approval shortcut typed %q into Peek", got)
-	}
 	var answers []proto.Answer
 	for _, m := range b.Sent() {
 		if a, ok := m.(proto.Answer); ok {

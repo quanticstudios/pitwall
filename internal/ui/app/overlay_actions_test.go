@@ -14,6 +14,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/board"
+	"github.com/quanticstudios/pitwall/internal/ui/fleet"
 )
 
 func TestFleetPaletteApproval(t *testing.T) {
@@ -38,6 +39,51 @@ func TestFleetPaletteApproval(t *testing.T) {
 	}
 	if len(answers) != 1 || answers[0].Pane != "pw3" || !answers[0].Allow || !u.fleet.on {
 		t.Fatalf("palette sent %+v, Fleet open %v; want Allow on pw3 and Fleet open", answers, u.fleet.on)
+	}
+}
+
+func TestPeekAnswersOverFleet(t *testing.T) {
+	for _, via := range []string{"key", "palette"} {
+		t.Run(via, func(t *testing.T) {
+			u, b, keys, _, _ := fleetWindow(t)
+			var want proto.Answer
+			for i := range b.st.Activities {
+				a := &b.st.Activities[i]
+				if a.WorkspaceID == "orch" || a.WorkspaceID == "w3" {
+					a.State, a.Detail, a.Options = model.StatePendingApproval, "Allow bash?", nil
+				}
+				if a.PaneID == "pw3" {
+					want = proto.Answer{Pane: a.PaneID, At: a.UpdatedAt.UnixNano(), Allow: true}
+				}
+			}
+			u.fleet.view.Selected = "w3"
+			keys(press("F", ctrlAlt), press(key.NameSpace, 0))
+			if u.nav.peek != "pw3" {
+				t.Fatalf("Space peeked at %q, want pw3", u.nav.peek)
+			}
+			cs := key.ModCtrl | key.ModShift
+			if via == "key" {
+				keys(press("Y", cs))
+			} else {
+				keys(press("P", cs), press("A", 0), press("L", 0), press("L", 0), press("O", 0), press("W", 0))
+				if !u.pal.open || u.pal.query != "allow" {
+					t.Fatalf("palette open %v, query %q", u.pal.open, u.pal.query)
+				}
+				keys(press(key.NameReturn, 0))
+			}
+			var answers []proto.Answer
+			for _, m := range b.Sent() {
+				switch m := m.(type) {
+				case proto.Answer:
+					answers = append(answers, m)
+				case proto.Input:
+					t.Errorf("approval typed %q into %s", m.Data, m.Pane)
+				}
+			}
+			if !slices.Equal(answers, []proto.Answer{want}) || u.nav.peek != "pw3" || !u.fleet.on {
+				t.Fatalf("answers %+v, want %+v; peek %q, Fleet open %v", answers, want, u.nav.peek, u.fleet.on)
+			}
+		})
 	}
 }
 
@@ -153,6 +199,34 @@ func TestFleetRespawnRefusalClearsProgress(t *testing.T) {
 	frame()
 	if got := u.fleet.shownInspect.Feedback; got != "" {
 		t.Fatalf("feedback after refusal = %q, want progress cleared", got)
+	}
+}
+
+func TestFleetRespawnClearsOldRefusal(t *testing.T) {
+	u, b, keys, frame, _ := fleetWindow(t)
+	u.fleet.view.Selected = "w3"
+	keys(press("F", ctrlAlt))
+	stale := proto.RespawnRefusedPrefix + "no preset \"Opus high\""
+	b.st.Notice = stale
+	st := b.State()
+	f, workers := u.fleetFrame(&st, time.Now())
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActRespawn, Lane: "w3", Pane: "pw3", Preset: "Opus high"}, workers["w3"], f.Inspect)
+	frame()
+	if got := u.fleet.shownInspect.Feedback; got != "Respawning as Opus high…" {
+		t.Fatalf("feedback while the old refusal is still in state = %q", got)
+	}
+	sent := b.Sent()
+	dismiss := slices.Index(sent, any(proto.DismissNotice{Notice: stale}))
+	respawn := slices.Index(sent, any(proto.RespawnAs{Workspace: "w3", Pane: "pw3", Preset: "Opus high"}))
+	if dismiss < 0 || respawn <= dismiss {
+		t.Fatal("expected the old refusal to be dismissed before sending RespawnAs")
+	}
+	b.st.Notice = ""
+	frame()
+	b.st.Notice = stale
+	frame()
+	if got := u.fleet.shownInspect.Feedback; got != "" {
+		t.Fatalf("feedback after the retry was refused = %q, want progress cleared", got)
 	}
 }
 

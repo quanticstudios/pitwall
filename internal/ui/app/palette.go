@@ -471,7 +471,7 @@ func (u *ui) windowOp(st *model.State, a config.Action, now time.Time) any {
 	if action == "allow_prompt" || action == "deny_prompt" {
 		allow := action == "allow_prompt"
 		switch {
-		case u.fleet.on:
+		case u.fleet.on && u.nav.peek == "":
 			u.fleetAnswer(st, allow)
 			return nil
 		case u.boardOn && u.nav.peek == "":
