@@ -13,12 +13,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/daemon"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -50,18 +50,33 @@ func (f *fakeForge) view(dir string) *model.PR {
 	return &pr
 }
 
-// fakeAgents puts claude and codex scripts first on PATH. Each prints
-// its name and then echoes what pitwall types into it.
-func fakeAgents(t *testing.T) {
+// fakeAgents puts claude and codex scripts first on PATH. The scripts
+// acknowledge a CI prompt after Return. Pitwall flattens the paste because
+// the fake leaves bracketed paste off.
+func fakeAgents(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()
+	acks := filepath.Join(t.TempDir(), "ci-acks")
+	t.Setenv("PITWALL_TEST_CI_ACKS", acks)
 	for _, name := range []string{"claude", "codex"} {
-		script := fmt.Sprintf("#!/bin/sh\necho fake-%s ready\nexec cat >/dev/null\n", name)
+		script := "#!/bin/sh\nstty icanon icrnl -igncr -echo -echonl || exit 1\nprintf 'fake-" + name + " ready\\n'\n" + `
+while IFS= read -r prompt; do
+	case "$prompt" in
+		*"FAIL h"*)
+			head="${prompt#*"FAIL "}"
+			head="${head%% *}"
+			printf '%s\n' "$head" >> "$PITWALL_TEST_CI_ACKS"
+			printf 'submitted %s\n' "$head"
+			;;
+	esac
+done
+`
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return acks
 }
 
 // lineConn speaks the JSON line protocol that scripts and the CLI use.
@@ -132,33 +147,33 @@ func workerPane(s model.State, id string) string {
 
 // TestFleetScenario runs one fleet task end to end against a temp daemon,
 // fake agents and a fake forge: a plan with a queued follow-up, a launch
-// that auto routing moves off a preset past its usage limit, a pull
+// that auto routing moves off a preset at its usage limit, a pull
 // request, CI that fails three times, a respawn on the next preset, the
 // merge and the recorded outcome.
 func TestFleetScenario(t *testing.T) {
 	isolate(t)
 	t.Setenv("HOME", t.TempDir()) // the fake agents' launches touch no real config
-	fakeAgents(t)
+	acks := fakeAgents(t)
 	now := time.Now()
 	settings := config.Settings{
-		Fleet: config.FleetSettings{On: true, Routing: config.RoutingAuto, Escalate: "respawn", LimitFallbackAt: 85, Lanes: []config.LaneSettings{
+		Fleet: config.FleetSettings{On: true, Routing: config.RoutingStatic, Escalate: "respawn", LimitFallbackAt: 85, Lanes: []config.LaneSettings{
 			{Name: "small", Preset: "Sol", Fallbacks: []string{"Opus", "Deep"}, Timebox: 30 * time.Minute},
-			{Name: "big", Preset: "Deep", Timebox: 2 * time.Hour},
+			{Name: "big", Preset: "Big", Timebox: 2 * time.Hour},
 		}},
 		Presets: []config.AgentPreset{
 			{Name: "Sol", Agent: "codex", Args: []string{"--model", "sol"}},
 			{Name: "Opus", Agent: "claude", Args: []string{"--model", "opus"}},
 			{Name: "Deep", Agent: "claude", Args: []string{"--model", "opus", "--effort", "max"}},
+			{Name: "Big", Agent: "codex", Args: []string{"--model", "sol", "-c", "model_reasoning_effort=high"}},
 		},
 	}
 	f := &fakeForge{}
-	var limitsRead atomic.Bool
 	o := daemon.Defaults()
+	o.DevProxy.Enabled = false
 	o.UpdateScreenPatterns = nil
 	o.Fleet = func() config.Settings { return settings }
 	o.Limits = func() []flow.Limit {
-		limitsRead.Store(true)
-		return []flow.Limit{{Provider: model.ProviderCodex, Seen: now, Windows: []flow.Window{{Minutes: 300, Used: 90, Resets: now.Add(time.Hour)}}}}
+		return []flow.Limit{{Provider: model.ProviderCodex, Seen: now, Windows: []flow.Window{{Minutes: 300, Used: 85, Resets: now.Add(time.Hour)}}}}
 	}
 	o.PR = func(_ context.Context, dir string) (*model.PR, error) { return f.view(dir), nil }
 	o.PRs = func(_ context.Context, dirs []string) map[string]forge.Result {
@@ -194,34 +209,40 @@ func TestFleetScenario(t *testing.T) {
 	orchPane := openPane(t, gui, orch.ID, []string{"sh"}).ID
 	c := dialLines(t)
 
-	// The plan: DEMO-1 now, DEMO-2 queued until DEMO-1 merges.
+	// DEMO-2 declares passing checks on DEMO-1 as its wait condition.
 	c.ok(t, fmt.Sprintf(`{"type":"fleetSet","id":"set","tab":"@%s","patch":{"Tasks":[`+
 		`{"ID":"DEMO-1","Ticket":"DEMO-1","Title":"Fix login","Lane":"small"},`+
-		`{"ID":"DEMO-2","Ticket":"DEMO-2","Title":"Add logout","Lane":"small","WaitsFor":[{"Task":"DEMO-1"}]}]}}`, orch.ID))
+		`{"ID":"DEMO-2","Ticket":"DEMO-2","Title":"Add logout","Lane":"small","WaitsFor":[{"Task":"DEMO-1","Until":"ci"}]}]}}`, orch.ID))
 	plan := waitState(t, gui, func(s model.State) bool { return len(s.Fleet[orch.ID].Tasks) == 2 }).Fleet[orch.ID]
 	if !plan.Task("DEMO-1").Queued() || !plan.Task("DEMO-2").Queued() {
 		t.Fatalf("plan before launch: %+v", plan)
 	}
 
-	// Launch: Codex is at 90% of its 5h window, past the 85% line, so auto
-	// routing skips Sol for the lane's next preset.
-	for deadline := time.Now().Add(timeout); !limitsRead.Load(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the daemon never read usage limits")
-		}
-	}
+	// An explicit auto launch reads limits synchronously in a static fleet.
 	repo := gitRepo(t)
-	worker := c.ok(t, fmt.Sprintf(`{"type":"worktreeNew","id":"start","repo":%q,"name":"demo-1","parentPane":%q,"task":"DEMO-1","lane":"small","ticket":"DEMO-1","title":"Fix login","cmd":["fix the login form"]}`, repo, orchPane))["tab"].(string)
+	worker := c.ok(t, fmt.Sprintf(`{"type":"worktreeNew","id":"start","repo":%q,"name":"demo-1","parentPane":%q,"task":"DEMO-1","lane":"small","routing":"auto","ticket":"DEMO-1","title":"Fix login","cmd":["fix the login form"]}`, repo, orchPane))["tab"].(string)
 	st := waitState(t, gui, func(s model.State) bool {
 		return s.Workspace(worker) != nil && slices.ContainsFunc(s.Panes, func(p model.Pane) bool { return p.WorkspaceID == worker })
 	})
 	w := *st.Workspace(worker)
 	if w.Lane.Driver != "Opus" || w.Lane.Route == nil || len(w.Lane.Route.Rejected) != 1 ||
-		w.Lane.Route.Rejected[0].Preset != "Sol" || !strings.Contains(w.Lane.Route.Rejected[0].Reason, "90%") {
+		w.Lane.Route.Rejected[0].Preset != "Sol" || !strings.Contains(w.Lane.Route.Rejected[0].Reason, "85%") {
 		t.Fatalf("auto routing: lane %+v, route %+v", w.Lane, w.Lane.Route)
 	}
 	if plan = st.Fleet[orch.ID]; plan.Task("DEMO-1").Workspace != worker || !plan.Task("DEMO-2").Queued() {
 		t.Fatalf("plan after launch: %+v", plan)
+	}
+	g := fleet.SnapshotOf(st, orch.SessionID).Graph
+	var followUp *fleet.Lane
+	for _, l := range g.Lanes() {
+		if l.ID == orch.ID+"/DEMO-2" {
+			followUp = l
+		}
+	}
+	if followUp == nil || !followUp.Queued || !slices.Equal(followUp.WaitsFor, []fleet.Wait{
+		{Task: "DEMO-1", Ticket: "DEMO-1", Until: model.WaitCI},
+	}) {
+		t.Fatalf("follow-up in graph: %+v", followUp)
 	}
 	agentPane := workerPane(st, worker)
 	gui.waitFor(t, timeout, frameContains(agentPane, "fake-claude ready"))
@@ -241,7 +262,17 @@ func TestFleetScenario(t *testing.T) {
 	for _, head := range []string{"h1", "h2"} {
 		pr.Head, pr.Checks = head, []model.Check{{Name: "test", State: model.CheckFail}}
 		f.set(w.Path, pr)
-		gui.waitFor(t, timeout, frameContains(agentPane, "FAIL "+head))
+		var screen string
+		match := frameContains(agentPane, "submitted "+head)
+		if !gui.waitUntil(timeout, func(msg any) bool {
+			if f, ok := msg.(proto.Frame); ok && f.Pane == agentPane {
+				screen = gridText(f.Grid)
+			}
+			return match(msg)
+		}) {
+			b, _ := os.ReadFile(o.FleetMessages)
+			t.Fatalf("fake agent did not submit CI prompt for %s\n%s\njournal %s", head, screen, b)
+		}
 		claude(agentPane, `{"hook_event_name":"UserPromptSubmit"}`)
 		claude(agentPane, stop)
 	}
@@ -255,15 +286,36 @@ func TestFleetScenario(t *testing.T) {
 	})
 	w = *st.Workspace(worker)
 	if w.Lane.PrevDriver != "Opus" || !w.Lane.Escalated || !strings.Contains(w.Lane.RouteReason, "Deep") ||
+		w.Lane.Name != "small" || w.Lane.Timebox != 30*time.Minute || st.PRs[worker].Head != "h3" ||
 		slices.ContainsFunc(st.Panes, func(p model.Pane) bool { return p.ID == agentPane }) {
 		t.Fatalf("after escalation: lane %+v", w.Lane)
 	}
 	respawned := workerPane(st, worker)
 	gui.waitFor(t, timeout, frameContains(respawned, "fake-claude ready"))
 
+	if got, err := os.ReadFile(acks); err != nil || string(got) != "h1\nh2\n" {
+		t.Fatalf("submitted CI prompts: %q, %v", got, err)
+	}
+	gui.send(t, proto.FleetMessages{ID: 1, Workspace: worker})
+	journal := gui.waitFor(t, timeout, func(msg any) bool {
+		r, ok := msg.(proto.FleetMessagesResult)
+		return ok && r.ID == 1
+	}).(proto.FleetMessagesResult)
+	deliveries := slices.DeleteFunc(journal.Messages, func(m model.FleetMessage) bool {
+		return m.Kind != model.FleetCI || m.To.Pane != agentPane
+	})
+	if journal.Err != "" || len(deliveries) != 2 ||
+		deliveries[0].State != model.FleetDelivered || deliveries[1].State != model.FleetDelivered {
+		t.Fatalf("CI deliveries to original pane: %+v, journal error %q", deliveries, journal.Err)
+	}
+
 	// The new agent's fix passes and the pull request merges.
 	pr.Head, pr.Checks = "h4", []model.Check{{Name: "test", State: model.CheckPass}}
 	f.set(w.Path, pr)
+	waitState(t, gui, func(s model.State) bool {
+		p := s.PRs[worker]
+		return p.Head == "h4" && p.State == model.PROpen && p.CI() == model.CheckPass
+	})
 	pr.State = model.PRMerged
 	f.set(w.Path, pr)
 	st = waitState(t, gui, func(s model.State) bool {
@@ -279,16 +331,31 @@ func TestFleetScenario(t *testing.T) {
 
 	// timing.jsonl keeps the outcome for Settings, Fleet.
 	path := filepath.Join(filepath.Dir(store.Path()), "timing.jsonl")
-	var sum timelog.FleetSummary
 	for deadline := time.Now().Add(timeout); ; time.Sleep(20 * time.Millisecond) {
-		var err error
-		if sum, err = timelog.ReadFleetOutcomes(path, repo, time.Now()); err == nil && len(sum.Presets) == 2 {
+		events, err := timelog.Read(path, now)
+		if err == nil && slices.ContainsFunc(events, func(e timelog.Event) bool {
+			return e.Kind == timelog.Merged && e.Task == "DEMO-1" && e.Tab == worker &&
+				e.Preset == "Deep" && e.PR == 7 && !e.FirstTry
+		}) {
+			thirdFailure := slices.IndexFunc(events, func(e timelog.Event) bool {
+				return e.Tab == worker && e.Kind == timelog.Checks && e.Head == "h3" && e.CI == "fail"
+			})
+			respawn := slices.IndexFunc(events, func(e timelog.Event) bool {
+				return e.Tab == worker && e.Kind == timelog.Respawn && e.Preset == "Deep"
+			})
+			if thirdFailure < 0 || respawn <= thirdFailure {
+				t.Fatalf("third failing head at %d, respawn at %d", thirdFailure, respawn)
+			}
 			break
 		}
 		if time.Now().After(deadline) {
 			b, _ := os.ReadFile(path)
-			t.Fatalf("timing outcomes: %+v, %v\n%s", sum, err, b)
+			t.Fatalf("timing log lacks the task's Deep merge: %v\n%s", err, b)
 		}
+	}
+	sum, err := timelog.ReadFleetOutcomes(path, repo, time.Now())
+	if err != nil || len(sum.Presets) != 2 {
+		t.Fatalf("timing outcomes: %+v, %v", sum, err)
 	}
 	opus, deep := sum.Presets[1], sum.Presets[0]
 	if opus.Preset != "Opus" || opus.FirstPRs != 1 || opus.Respawns != 1 || opus.CIBounces != 3 || deep.Preset != "Deep" || deep.FirstTryMerges != 0 {
