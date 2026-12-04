@@ -189,7 +189,7 @@ func TestModelsViewConfigEditsOnlyDefaults(t *testing.T) {
 		t.Fatalf("score back to default = %+v, want nil removal", got)
 	}
 
-	// Weights write all four axes with ui_taste/writing keys when any differs, and remove all four when back to default.
+	// Weights write only axes that differ from defaults (nil removes unchanged keys).
 	if got := mv.SetWeight("orchestrator", AxisIntel, 2); got != nil {
 		t.Fatalf("pinned orchestrator accepted weight edit: %+v", got)
 	}
@@ -197,10 +197,16 @@ func TestModelsViewConfigEditsOnlyDefaults(t *testing.T) {
 	if len(wEdits) != 4 {
 		t.Fatalf("weight edits count = %d, want 4", len(wEdits))
 	}
-	wantW := map[string]string{"intel": "1", "ui_taste": "2", "writing": "0", "cost": "1"}
 	for _, e := range wEdits {
-		if e.Table != "agents.designer.ranks_by" || e.Value == nil || *e.Value != wantW[e.Key] {
-			t.Errorf("unexpected weight edit: %+v", e)
+		if e.Table != "agents.designer.ranks_by" {
+			t.Errorf("unexpected weight edit table: %+v", e)
+		}
+		if e.Key == "ui_taste" {
+			if e.Value == nil || *e.Value != "2" {
+				t.Errorf("changed axis ui_taste = %+v, want \"2\"", e)
+			}
+		} else if e.Value != nil {
+			t.Errorf("unchanged axis %s should emit nil removal, got %+v", e.Key, e)
 		}
 	}
 	// Reset weight back to default removes all 4 keys.
@@ -246,17 +252,27 @@ func TestModelsViewConfigEditsOnlyDefaults(t *testing.T) {
 		"# keep me",
 		"[models]\nproviders_off = [\"gpt\"]",
 		"[models.opus]\nui_taste = 8.5",
-		"[agents.designer.ranks_by]\nintel = 1\nui_taste = 3\nwriting = 0\ncost = 2",
+		"[agents.designer.ranks_by]\ncost = 2",
 		"[agents.designer]\nskills = [\"ux-ui\", \"agent-desktop\", \"impeccable\"]",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("config.toml missing %q:\n%s", want, got)
 		}
 	}
+	for _, unwanted := range []string{"intel = 1", "ui_taste = 3", "writing = 0"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("config.toml wrote unchanged default weight %q:\n%s", unwanted, got)
+		}
+	}
 	preview := mv.ConfigPreview()
-	for _, want := range []string{"[models]", "[models.opus]", "ui_taste = 8.5  # boards: 9.5", "[agents.designer.ranks_by]", "[agents.designer]"} {
+	for _, want := range []string{"[models]", "[models.opus]", "ui_taste = 8.5  # boards: 9.5", "[agents.designer.ranks_by]", "cost = 2", "[agents.designer]"} {
 		if !strings.Contains(preview, want) {
 			t.Errorf("ConfigPreview missing %q:\n%s", want, preview)
+		}
+	}
+	for _, unwanted := range []string{"intel = 1", "ui_taste = 3", "writing = 0"} {
+		if strings.Contains(preview, unwanted) {
+			t.Errorf("ConfigPreview included unchanged weight %q:\n%s", unwanted, preview)
 		}
 	}
 

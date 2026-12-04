@@ -115,6 +115,22 @@ func TestResolvePreset(t *testing.T) {
 			t.Errorf("missing preset error %q does not mention %q", err.Error(), want)
 		}
 	}
+
+	// Preset without --model / -m cannot be cast; error explains why and names it.
+	sUnmodeled := config.Settings{
+		Presets: []config.AgentPreset{
+			{Name: "Codex default", Agent: "codex", Args: []string{"--no-daemon"}},
+		},
+	}
+	_, _, err = ResolvePreset(sUnmodeled, "sol", "high")
+	if err == nil {
+		t.Fatal("expected error when only unmodeled codex preset exists")
+	}
+	for _, want := range []string{"GPT-6.2 Sol", "Codex default", "-m / --model", "cannot be cast"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("unmodeled preset error %q does not mention %q", err.Error(), want)
+		}
+	}
 }
 
 func TestBuildFirstPromptOrderAndPerCLI(t *testing.T) {
@@ -298,6 +314,47 @@ func TestFamiliesOnAndOverQuota(t *testing.T) {
 	}
 	if ModelOverQuota(s, state, "sol") {
 		t.Error("sol should not be over quota with no codex limit")
+	}
+}
+
+func TestCycleCastFromState(t *testing.T) {
+	st := model.State{
+		Sessions: []model.Session{
+			{ID: "s1", Name: "work", FleetOwner: "owner"},
+			{ID: "s2", Name: "empty"},
+		},
+		Workspaces: []model.Workspace{
+			{ID: "owner", SessionID: "s1"},
+			{ID: "parent", SessionID: "s1"},
+			{ID: "child", SessionID: "s1", Parent: "parent"},
+			{ID: "sibling", SessionID: "s1"},
+			{ID: "alone", SessionID: "s2"},
+		},
+		Fleet: map[string]model.FleetPlan{
+			"owner":  {Cast: map[string]string{"engineer": "opus"}},
+			"parent": {Cast: map[string]string{"engineer": "neon"}},
+		},
+	}
+
+	// Direct tab cast wins.
+	if got := CycleCastFromState(st, "parent", "s1"); got["engineer"] != "neon" {
+		t.Fatalf("direct cast = %v, want neon", got)
+	}
+	// Child tab falls back to tab.Parent's cast.
+	if got := CycleCastFromState(st, "child", "s1"); got["engineer"] != "neon" {
+		t.Fatalf("parent fallback cast = %v, want neon", got)
+	}
+	// Unparented tab in s1 falls back to session's FleetOwner.
+	if got := CycleCastFromState(st, "sibling", ""); got["engineer"] != "opus" {
+		t.Fatalf("session FleetOwner fallback cast = %v, want opus", got)
+	}
+	// Session ID alone falls back to FleetOwner.
+	if got := CycleCastFromState(st, "", "s1"); got["engineer"] != "opus" {
+		t.Fatalf("session-only FleetOwner cast = %v, want opus", got)
+	}
+	// Session without FleetOwner or cast returns nil.
+	if got := CycleCastFromState(st, "alone", "s2"); got != nil {
+		t.Fatalf("empty session cast = %v, want nil", got)
 	}
 }
 

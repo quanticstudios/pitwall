@@ -345,7 +345,7 @@ func (d *Daemon) unparkErr(id string) (bool, error) {
 	if ai := d.activityIndex(id); ai >= 0 && d.st.Activities[ai].State == model.StateParked {
 		d.st.Activities = slices.Delete(d.st.Activities, ai, ai+1)
 	}
-	d.queueResumeSkills(sp)
+	d.markResumeSkills(sp)
 	d.changed()
 	return true, nil
 }

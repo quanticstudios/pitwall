@@ -163,22 +163,17 @@ func liveCycleCast(ctx context.Context) map[string]string {
 		return nil
 	}
 	st := m.State
+	var tabID, sessionID string
 	if tab, err := resolveTab(st, "", ""); err == nil {
-		if plan := st.Fleet[tab.ID]; len(plan.Cast) > 0 {
-			return plan.Cast
-		}
-		if tab.Parent != "" {
-			if plan := st.Fleet[tab.Parent]; len(plan.Cast) > 0 {
-				return plan.Cast
-			}
+		tabID = tab.ID
+		sessionID = tab.SessionID
+	}
+	if sessionID == "" {
+		if sess, err := currentSession(st, ""); err == nil {
+			sessionID = sess.ID
 		}
 	}
-	if sess, err := currentSession(st, ""); err == nil && sess.FleetOwner != "" {
-		if plan := st.Fleet[sess.FleetOwner]; len(plan.Cast) > 0 {
-			return plan.Cast
-		}
-	}
-	return nil
+	return fleet.CycleCastFromState(st, tabID, sessionID)
 }
 
 type agentLSRow struct {

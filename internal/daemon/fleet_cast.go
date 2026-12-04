@@ -31,6 +31,7 @@ type preparedAgent struct {
 	cli      model.Provider
 	lane     string
 	contract string
+	prompt   string
 	reason   string
 	skills   []string
 	warnings []string
@@ -64,7 +65,7 @@ func cloneCooldowns(in map[string]map[model.Provider]time.Time) map[string]map[m
 // prepareNamedAgent loads the roster, casts m.Agent, resolves the preset at the
 // agent's effort, and reads the fleet contract. It runs outside d.mu except for
 // a brief state snapshot.
-func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot string, m proto.NewWorkspace) (*preparedAgent, error) {
+func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot, sessionID string, m proto.NewWorkspace) (*preparedAgent, error) {
 	if m.Lane != "" && !slices.Contains(config.LaneNames, m.Lane) {
 		return nil, fmt.Errorf("unknown lane %q: use small, normal or big", m.Lane)
 	}
@@ -84,7 +85,7 @@ func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot string, m 
 			owner = t.ID
 		}
 	}
-	cycle := maps.Clone(d.st.Fleet[owner].Cast)
+	cycle := fleet.CycleCastFromState(d.st, owner, sessionID)
 	limits := slices.Clone(d.routing.limits)
 	cooldowns := cloneCooldowns(d.routing.cooldowns)
 	var author string
@@ -141,6 +142,9 @@ func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot string, m 
 			return nil, err
 		}
 		reason = pick.Reason
+		if ag.OtherFamily && author == "" && reason == "auto" {
+			reason = "author-unknown"
+		}
 	}
 
 	fleetCfg := settings.Fleet
@@ -217,6 +221,7 @@ func (d *Daemon) finalizeNamedAgent(pa *preparedAgent, workDir string, m *proto.
 	for i, r := range checkRes.Resolved {
 		loaded[i] = r.Name
 	}
+	pa.prompt = prompt
 	pa.skills = loaded
 	pa.warnings = checkRes.Warnings
 
@@ -227,9 +232,18 @@ func (d *Daemon) finalizeNamedAgent(pa *preparedAgent, workDir string, m *proto.
 	return nil
 }
 
-// queueResumeSkills pastes loaded skills back after a session resume for CLIs
-// that do not retain them across resume (such as Codex). Callers hold d.mu.
-func (d *Daemon) queueResumeSkills(p model.Pane) {
+type resumeSkillSpec struct {
+	paneID   string
+	provider model.Provider
+	workDir  string
+	env      []string
+	skills   []string
+}
+
+// markResumeSkills remembers that pane p resumed on a CLI that does not retain
+// loaded skills across resume (such as Codex), so the skills are pasted once
+// with the restart nudge or the next message sent to p. Callers hold d.mu.
+func (d *Daemon) markResumeSkills(p model.Pane) {
 	if skills.KeepsOnResume(p.Provider) {
 		return
 	}
@@ -237,30 +251,81 @@ func (d *Daemon) queueResumeSkills(p model.Pane) {
 	if w == nil || len(w.Lane.Skills) == 0 {
 		return
 	}
-	cat := skills.Discover(d.skillsEnv(cmp.Or(w.Path, p.Cwd), p.Env))
+	if d.mail.resumeSkills == nil {
+		d.mail.resumeSkills = map[string]bool{}
+	}
+	d.mail.resumeSkills[p.ID] = true
+}
+
+// restoreResumeSkillsLocked re-marks pane after a failed send so the next
+// retry or message still carries its skills. Callers hold d.mu.
+func (d *Daemon) restoreResumeSkillsLocked(pane string) {
+	if d.panes[pane] == nil {
+		return
+	}
+	if d.mail.resumeSkills == nil {
+		d.mail.resumeSkills = map[string]bool{}
+	}
+	d.mail.resumeSkills[pane] = true
+}
+
+// takeResumeSkillsLocked consumes any pending resume-skill paste for pane and
+// returns the snapshot needed to discover and read SKILL.md files outside d.mu.
+// Callers hold d.mu.
+func (d *Daemon) takeResumeSkillsLocked(pane string) (resumeSkillSpec, bool) {
+	if !d.mail.resumeSkills[pane] {
+		return resumeSkillSpec{}, false
+	}
+	delete(d.mail.resumeSkills, pane)
+	i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == pane })
+	if i < 0 {
+		return resumeSkillSpec{}, false
+	}
+	p := d.st.Panes[i]
+	if skills.KeepsOnResume(p.Provider) {
+		return resumeSkillSpec{}, false
+	}
+	w := d.workspace(p.WorkspaceID)
+	if w == nil || len(w.Lane.Skills) == 0 {
+		return resumeSkillSpec{}, false
+	}
+	return resumeSkillSpec{
+		paneID:   p.ID,
+		provider: p.Provider,
+		workDir:  cmp.Or(w.Path, p.Cwd),
+		env:      slices.Clone(p.Env),
+		skills:   slices.Clone(w.Lane.Skills),
+	}, true
+}
+
+// buildResumeSkillsPrompt discovers and pastes the skills in spec.
+// Callers must not hold d.mu.
+func (d *Daemon) buildResumeSkillsPrompt(spec resumeSkillSpec) string {
+	cat := skills.Discover(d.skillsEnv(spec.workDir, spec.env))
 	var resolved []skills.Resolved
-	for _, name := range w.Lane.Skills {
-		if r, ok := cat.Resolve(name, p.Provider); ok {
+	for _, name := range spec.skills {
+		if r, ok := cat.Resolve(name, spec.provider); ok {
 			resolved = append(resolved, r)
 		} else {
-			log.Printf("pane %s: resume skill %q not found for %s; skipping", p.ID, name, skills.CLIName(p.Provider))
+			log.Printf("pane %s: resume skill %q not found for %s; skipping", spec.paneID, name, skills.CLIName(spec.provider))
 		}
 	}
-	prompt, err := skills.ResumePrompt(p.Provider, resolved)
+	prompt, err := skills.ResumePrompt(spec.provider, resolved)
 	if err != nil {
-		log.Printf("pane %s: resume skills: %v", p.ID, err)
-		return
+		log.Printf("pane %s: resume skills: %v", spec.paneID, err)
+		return ""
 	}
-	if prompt == "" {
-		return
+	return prompt
+}
+
+func prependResumeSkills(skillsPrompt, text string) string {
+	if skillsPrompt == "" {
+		return text
 	}
-	q := d.mail.queue[p.ID]
-	if len(q) > 0 && q[0].plain && q[0].text == restartLine {
-		q[0].text = prompt + "\n\n" + restartLine
-		d.mail.queue[p.ID] = q
-		return
+	if text == "" {
+		return skillsPrompt
 	}
-	d.mail.queue[p.ID] = slices.Insert(q, 0, letter{text: prompt, plain: true})
+	return skillsPrompt + "\n\n" + text
 }
 
 // castFleetPlan updates or clears this cycle's model cast on owner's fleet plan.

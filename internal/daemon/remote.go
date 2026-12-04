@@ -650,7 +650,19 @@ func (d *Daemon) remoteReply(pane string, at int64, text string) error {
 		return errors.New("that pane shows a form; answer it in its tab")
 	}
 	d.noteUserKey(pane, nil)
-	if err := d.typeLine(pane, p, text, "the reply is empty"); err != nil {
+	d.mu.Lock()
+	resumeSpec, hasResumeSkills := d.takeResumeSkillsLocked(pane)
+	d.mu.Unlock()
+	replyText := text
+	if hasResumeSkills {
+		replyText = prependResumeSkills(d.buildResumeSkillsPrompt(resumeSpec), replyText)
+	}
+	if err := d.typeLine(pane, p, replyText, "the reply is empty"); err != nil {
+		if hasResumeSkills {
+			d.mu.Lock()
+			d.restoreResumeSkillsLocked(pane)
+			d.mu.Unlock()
+		}
 		return err
 	}
 	d.recordPrompt(pane)

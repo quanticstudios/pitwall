@@ -419,10 +419,9 @@ func agentWeightsChanged(a *ModelAgent) bool {
 
 func weightEdits(a *ModelAgent) []ModelsEdit {
 	table := "agents." + a.Name + ".ranks_by"
-	changed := agentWeightsChanged(a)
 	edits := make([]ModelsEdit, 0, len(ModelAxes))
 	for _, ax := range ModelAxes {
-		if !changed {
+		if a.Weights[ax] == a.DefaultWeights[ax] {
 			edits = append(edits, ModelsEdit{Table: table, Key: string(ax), Value: nil})
 		} else {
 			edits = append(edits, ModelsEdit{Table: table, Key: string(ax), Value: strPtr(strconv.Itoa(a.Weights[ax]))})
@@ -629,7 +628,13 @@ func (v *ModelsView) configPreviewLines() [][]tomlLine {
 		}
 		rows := []tomlLine{{header: "agents." + a.Name + ".ranks_by"}}
 		for _, ax := range ModelAxes {
-			rows = append(rows, tomlLine{key: string(ax), val: strconv.Itoa(a.Weights[ax])})
+			if a.Weights[ax] != a.DefaultWeights[ax] {
+				rows = append(rows, tomlLine{
+					key:     string(ax),
+					val:     strconv.Itoa(a.Weights[ax]),
+					comment: "# default: " + strconv.Itoa(a.DefaultWeights[ax]),
+				})
+			}
 		}
 		blocks = append(blocks, rows)
 	}

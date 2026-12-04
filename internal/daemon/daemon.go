@@ -1835,7 +1835,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	var namedAgent *preparedAgent
 	var brief string
 	if m.Agent != "" {
-		namedAgent, err = d.prepareNamedAgent(settings, p.Root, m)
+		namedAgent, err = d.prepareNamedAgent(settings, p.Root, p.SessionID, m)
 		if err != nil {
 			return err
 		}
@@ -2298,6 +2298,7 @@ func (d *Daemon) dropPane(id string) Pane {
 	delete(d.mail.daemonPrompt, id)
 	delete(d.mail.held, id)
 	delete(d.mail.resumedReady, id)
+	delete(d.mail.resumeSkills, id)
 	d.dropResume(id)
 	delete(d.lim.seen, id)
 	d.st.Activities = slices.DeleteFunc(d.st.Activities, func(a model.Activity) bool { return a.PaneID == id })
@@ -3365,6 +3366,7 @@ func (d *Daemon) exited(id string, p Pane) {
 		delete(d.live.resumeSeen, id)
 		delete(d.live.endedAt, id)
 		delete(d.mail.resumedReady, id)
+		delete(d.mail.resumeSkills, id)
 		d.dropQueuedMail(id, fmt.Sprintf("pane %s exited with code %d", id, code), true)
 		d.programExited(id)
 		d.st.Activities = slices.DeleteFunc(d.st.Activities, func(a model.Activity) bool { return a.PaneID == id && !ended(a.State) })

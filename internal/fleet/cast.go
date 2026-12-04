@@ -287,11 +287,16 @@ func ResolvePreset(s config.Settings, modelID, effort string) (config.AgentPrese
 		style  agyEffortStyle
 	}
 	var best *match
+	var unmodeled []string
 	for _, p := range s.Presets {
 		if agent.Identify("", p.Agent) != wantProv {
 			continue
 		}
 		mdl, base, eff, rest, style := presetModelEffort(p)
+		if mdl == "" {
+			unmodeled = append(unmodeled, p.Name)
+			continue
+		}
 		if MatchModelID(m.Family, mdl) != m.ID {
 			continue
 		}
@@ -315,6 +320,14 @@ func ResolvePreset(s config.Settings, modelID, effort string) (config.AgentPrese
 		need := m.Label
 		if effort != "" {
 			need += " " + effort
+		}
+		if len(unmodeled) > 0 {
+			flag := "--model"
+			if wantProv == model.ProviderCodex {
+				flag = "-m / --model"
+			}
+			return config.AgentPreset{}, nil, fmt.Errorf("no [[agents.preset]] matches %s (%s, model %s); %s preset(s) without %s (%s) cannot be cast: add %s or a preset such as %q with agent = %q in %s",
+				m.Label, cli, m.ID, cli, flag, strings.Join(unmodeled, ", "), flag, need, cli, config.Path())
 		}
 		return config.AgentPreset{}, nil, fmt.Errorf("no [[agents.preset]] matches %s (%s, model %s): add a preset such as %q with agent = %q and model %q in %s",
 			m.Label, cli, m.ID, need, cli, m.ID, config.Path())
@@ -427,6 +440,34 @@ func SkillsEnvWithOverrides(workDir string, env []string) skills.Env {
 		e.ConfigHome = filepath.Join(e.Home, ".config")
 	}
 	return e
+}
+
+// CycleCastFromState returns a copy of the cycle cast in st for tabID,
+// falling back to tabID's parent tab and then the session's FleetOwner.
+func CycleCastFromState(st model.State, tabID, sessionID string) map[string]string {
+	if tabID != "" {
+		if plan := st.Fleet[tabID]; len(plan.Cast) > 0 {
+			return maps.Clone(plan.Cast)
+		}
+		if tab := st.Workspace(tabID); tab != nil {
+			if tab.Parent != "" {
+				if plan := st.Fleet[tab.Parent]; len(plan.Cast) > 0 {
+					return maps.Clone(plan.Cast)
+				}
+			}
+			if sessionID == "" {
+				sessionID = tab.SessionID
+			}
+		}
+	}
+	if sessionID != "" {
+		if sess := st.Session(sessionID); sess != nil && sess.FleetOwner != "" {
+			if plan := st.Fleet[sess.FleetOwner]; len(plan.Cast) > 0 {
+				return maps.Clone(plan.Cast)
+			}
+		}
+	}
+	return nil
 }
 
 // AuthorModelFromState reads the author's model ID (or family name) from the

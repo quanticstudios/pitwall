@@ -352,7 +352,6 @@ func (p *Page) path() string {
 	return config.Path()
 }
 
-// save sets table.key to the TOML literal v, or removes it for nil.
 // SetError sets or clears the page's save error banner (used by callbacks such
 // as ModelsView.OnEdit).
 func (p *Page) SetError(err error) {
@@ -363,6 +362,7 @@ func (p *Page) SetError(err error) {
 	p.err = err.Error()
 }
 
+// save sets table.key to the TOML literal v, or removes it for nil.
 func (p *Page) save(table, k string, v *string) {
 	path := p.path()
 	var err error

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/forge"
@@ -214,6 +215,14 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == e.pane }); i >= 0 {
 		guarded = slices.ContainsFunc(d.st.Panes[i].Env, guard.EnvOn)
 	}
+	var agentName, workDir, repoRoot string
+	var profEnv []string
+	if w := d.workspace(e.ws); w != nil {
+		agentName = w.Lane.Agent
+		workDir = cmp.Or(w.Path, e.dir)
+		repoRoot = cmp.Or(w.WorktreeRoot, w.RepoRoot)
+		profEnv = d.profileEnv(w)
+	}
 	d.mu.Unlock()
 	if old == nil {
 		return fmt.Errorf("no pane %s", e.pane)
@@ -234,14 +243,47 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	if e.asked {
 		text = askedBrief(stat, screen)
 	}
-	brief, err := s.Fleet.Brief(text)
-	if err != nil {
-		return err
-	}
-	cmd := store.AgyInteractive(append(append([]string{preset.Agent}, preset.Args...), brief))
-	env := slices.Clone(preset.Env)
-	if preset.Guard || s.GuardWorkers || guarded {
-		env = append(env, guard.Env+"=1")
+	var brief string
+	var cmd, env []string
+	var skillsLoaded, skillWarnings []string
+	if agentName != "" {
+		agents, loadErrs := fleet.LoadRoster(s, repoRoot)
+		for _, err := range loadErrs {
+			log.Printf("fleet: roster load: %v", err)
+		}
+		ag, ok := fleet.FindAgent(agents, agentName)
+		if !ok {
+			return fmt.Errorf("unknown agent %q (see pitwall agents ls)", agentName)
+		}
+		contract, err := s.Fleet.ReadContract()
+		if err != nil {
+			return err
+		}
+		pa := &preparedAgent{
+			agent:    ag,
+			settings: s,
+			preset:   preset,
+			args:     slices.Clone(preset.Args),
+			cli:      agent.Identify("", preset.Agent),
+			contract: contract,
+		}
+		nw := proto.NewWorkspace{LaneBrief: text, Guard: guarded || s.GuardWorkers, Env: profEnv}
+		if err := d.finalizeNamedAgent(pa, cmp.Or(workDir, e.dir), &nw); err != nil {
+			return err
+		}
+		brief, cmd, env = pa.prompt, nw.Cmd, nw.Env
+		skillsLoaded, skillWarnings = pa.skills, pa.warnings
+	} else {
+		var err error
+		brief, err = s.Fleet.Brief(text)
+		if err != nil {
+			return err
+		}
+		cmd = store.AgyInteractive(append(append([]string{preset.Agent}, preset.Args...), brief))
+		env = slices.Clone(preset.Env)
+		if preset.Guard || s.GuardWorkers || guarded {
+			env = append(env, guard.Env+"=1")
+		}
 	}
 
 	d.mu.Lock()
@@ -256,7 +298,9 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		return fmt.Errorf("pane %s is in no tab", e.pane)
 	}
 	id := newID()
-	env = append(env, d.profileEnv(w)...)
+	if agentName == "" {
+		env = append(env, d.profileEnv(w)...)
+	}
 	if err := d.start(id, cmd, w.Path, w.Ports, env); err != nil {
 		d.mu.Unlock()
 		return err
@@ -293,8 +337,12 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			reason = fmt.Sprintf("Respawned as %s from the fleet view.", preset.Name)
 			escalated, escalatedAt = l.Escalated, l.EscalatedAt
 		}
+		laneSkills, laneWarnings := l.Skills, l.SkillWarnings
+		if agentName != "" {
+			laneSkills, laneWarnings = skillsLoaded, skillWarnings
+		}
 		w.Lane = model.Lane{
-			Name: name, Agent: l.Agent, Skills: l.Skills, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
+			Name: name, Agent: l.Agent, Skills: laneSkills, SkillWarnings: laneWarnings, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
 			PrevDriver: l.Driver, PrevModel: cmp.Or(prevModel, l.Model), Outcome: l.Outcome,
 			RouteReason: reason,
 			Start:       now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,

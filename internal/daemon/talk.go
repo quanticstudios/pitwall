@@ -78,12 +78,20 @@ func (d *Daemon) prompt(m proto.Prompt) error {
 	delete(d.replies, m.Pane)
 	d.mail.typed[m.Pane] = time.Now() // a queued message waits for this turn
 	d.fleetJournal.add(fm, model.FleetQueued)
+	resumeSpec, hasResumeSkills := d.takeResumeSkillsLocked(m.Pane)
 	d.mu.Unlock()
-	err = d.typeLine(m.Pane, p, m.Text, "the prompt is empty")
+	promptText := m.Text
+	if hasResumeSkills {
+		promptText = prependResumeSkills(d.buildResumeSkillsPrompt(resumeSpec), promptText)
+	}
+	err = d.typeLine(m.Pane, p, promptText, "the prompt is empty")
 	d.mu.Lock()
 	state := model.FleetDelivered
 	if err != nil {
 		state = model.FleetDropped
+		if hasResumeSkills {
+			d.restoreResumeSkillsLocked(m.Pane)
+		}
 	}
 	d.fleetJournal.add(fm, state)
 	d.mu.Unlock()
@@ -232,12 +240,15 @@ type mail struct {
 	// resumedReady marks a pane resumed after restart or unpark whose agent
 	// has reached its input box once, so send no longer holds for restartWait.
 	resumedReady map[string]bool
+	// resumeSkills marks a resumed pane whose CLI drops loaded skills across
+	// resume, so the skills are pasted once with the restart nudge or next send.
+	resumeSkills map[string]bool
 	// typing is the notify channel of the letter deliver is currently pasting.
 	typing map[string]chan sendOutcome
 }
 
 func newMail() mail {
-	return mail{queue: map[string][]letter{}, typed: map[string]time.Time{}, keyAt: map[string]time.Time{}, sent: map[string]int{}, wake: map[string]*time.Timer{}, drafting: map[string]bool{}, returnAt: map[string]time.Time{}, held: map[string]bool{}, chat: map[string]*chatQueue{}, delivered: map[string]uint64{}, daemonPrompt: map[string]bool{}, resumedReady: map[string]bool{}, typing: map[string]chan sendOutcome{}}
+	return mail{queue: map[string][]letter{}, typed: map[string]time.Time{}, keyAt: map[string]time.Time{}, sent: map[string]int{}, wake: map[string]*time.Timer{}, drafting: map[string]bool{}, returnAt: map[string]time.Time{}, held: map[string]bool{}, chat: map[string]*chatQueue{}, delivered: map[string]uint64{}, daemonPrompt: map[string]bool{}, resumedReady: map[string]bool{}, resumeSkills: map[string]bool{}, typing: map[string]chan sendOutcome{}}
 }
 
 type sendOutcome struct {
@@ -940,10 +951,14 @@ func (d *Daemon) deliver(pane string) {
 	if l.seq > d.mail.delivered[pane] {
 		d.mail.delivered[pane] = l.seq
 	}
+	resumeSpec, hasResumeSkills := d.takeResumeSkillsLocked(pane)
 	d.changed()
 	d.mu.Unlock()
 	if isChat {
 		d.saveQueues() // why: the rows are marked as being typed before they are
+	}
+	if hasResumeSkills {
+		text = prependResumeSkills(d.buildResumeSkillsPrompt(resumeSpec), text)
 	}
 	err = d.typeLetter(pane, p, l.images, text, l.quoted)
 	if err != nil {
@@ -952,6 +967,9 @@ func (d *Daemon) deliver(pane string) {
 		var qGen uint64
 		var closingNotify chan sendOutcome
 		d.mu.Lock()
+		if hasResumeSkills {
+			d.restoreResumeSkillsLocked(pane)
+		}
 		if l.notify != nil && d.mail.typing[pane] == l.notify {
 			delete(d.mail.typing, pane)
 		}
