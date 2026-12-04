@@ -248,12 +248,18 @@ On top of the lanes, pitwall keeps watch over the workers:
   before every brief.
 - A worker with no pull request open at its lane's timebox gets one nudge.
   At twice the timebox, the orchestrator hears about it.
+- With auto routing, a lane lists presets in order and each worker gets the
+  first one whose agent is under your usage threshold and worker cap. The
+  fleet view shows which preset each worker got and why.
 - When a worker's checks fail again after pitwall sent it the failures twice
   (`auto_send_failures` under `[git]`), pitwall tells the orchestrator, or
-  restarts the task on the big lane. [Fleet mode](docs/usage.md#fleet-mode)
-  has the details.
+  starts the task's next preset in the same worktree.
+  [Fleet mode](docs/usage.md#fleet-mode) has the details.
 - A finished worker reads **PR open** until its pull request merges or
   closes, and `pitwall wait --until done` keeps waiting for that.
+- Ctrl+Alt+F opens the fleet view: every worker on a transit map from
+  claimed to merged, with queued tasks, pull request stacks and the
+  messages between agents.
 
 Set it up in three steps:
 

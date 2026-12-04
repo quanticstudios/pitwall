@@ -86,6 +86,12 @@ the lane's preset on the brief. A worker whose pull request is open reads
 `pr-open`, which `wait --until done` waits past until the pull request
 merges or closes; use `--until idle` to review it before then.
 
+Before starting workers, write the plan down: pipe a JSON list of
+`{"ticket", "title", "lane", "stack", "waits_for"}` rows to
+`pitwall fleet set`, then start each with `--ticket <id>` so the user's
+fleet view follows it. `pitwall fleet ls` shows what is still queued. To
+choose a preset yourself, add `--driver <preset> --reason "<why>"`.
+
 Give each worker one self-contained task: the goal, the files, how to
 check it, and to commit on its branch. End every brief with:
 

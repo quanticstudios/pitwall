@@ -412,9 +412,63 @@ the brief as its prompt, and puts the user's worker contract, if any,
 before it. A worker past its lane's timebox with no pull request open gets
 one nudge; past twice the timebox, your pane gets a line from pitwall
 saying so. When its checks fail again after pitwall sent it the failures
-twice, your pane gets a line, or pitwall replaces the worker with the big
-lane, as the user set. A worker whose pull request is open reads
-`pr-open`; wait with `--until idle` to review it before it merges.
+twice, your pane gets a line, or pitwall replaces the worker's agent with
+the next preset in its lane's list, as the user set. A worker whose pull
+request is open reads `pr-open`; wait with `--until idle` to review it
+before it merges.
+
+The user picks how a lane chooses its preset. With `routing = "static"`
+it runs the lane's first preset. With `"auto"` it runs the first one in
+the lane's list whose agent is under the user's usage threshold, under its
+worker cap and not cooling down after a rate-limit error. When a task
+needs a particular preset, name it and say why:
+
+```sh
+pitwall worktree new schema-fix --lane normal --driver Deep --reason "migration touches billing" -- "<brief>"
+```
+
+`--routing static|auto` overrides the user's routing for one start.
+pitwall records the pick and the reason; the user sees both in the fleet
+view.
+
+### Fleet plans
+
+Write your plan down before you start workers, so the user's fleet view
+shows every task, queued ones included, and what each waits for. Send a
+JSON list of tickets to `pitwall fleet set` from your own pane; it
+updates tasks by ticket and keeps the rest:
+
+```sh
+pitwall fleet set <<'EOF'
+[
+  {"ticket": "FEAT-12", "title": "Fix login", "lane": "small", "stack": "auth"},
+  {"ticket": "FEAT-13", "title": "Add logout", "lane": "small", "stack": "auth",
+   "waits_for": ["FEAT-12"], "wait_until": "merged"}
+]
+EOF
+```
+
+A row takes `ticket` (required), `title`, `lane`, `driver` (a preset
+name), `stack` (a branch several tasks land on, with one group pull
+request), `branch`, `base_branch` (where the worker starts and what its
+diff counts against), `waits_for` and `wait_until` (`pr`, `ci` or
+`merged`, the default). pitwall refuses a row whose lane or preset does
+not exist. Start each task's worker with its ticket, so the task leaves
+the queue and the map follows it:
+
+```sh
+pitwall worktree new feat-12 --lane small --ticket FEAT-12 --title "Fix login" --stack auth -- "<brief>"
+```
+
+`pitwall fleet ls` (and `--json`) lists the session's plans and which
+tasks are still queued. `pitwall fleet clear` drops your plan without
+closing workers, and `pitwall fleet choose <tab>|all` sets whose plan the
+fleet view shows. The plan stays when your tab closes and reopens.
+
+The fleet view draws each worker from Claimed through Working, Pushed, PR
+and CI to the default branch, with its preset and model, its pull
+requests, the queued tasks behind it and, when the user turns them on,
+the messages you and pitwall sent it.
 
 `pitwall ls --children` (and `--json`) lists only your workers. Each
 worktree has its own branch and ports, and the sidebar warns when two

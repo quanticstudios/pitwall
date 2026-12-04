@@ -132,10 +132,17 @@ command = ["yazi"]                      # a file tree in a popup, in the tab's f
 [fleet]                                 # see usage.md, Fleet mode
 enabled = false                         # pitwall worktree new --lane and the timeboxes
 contract = ""                           # a file that goes before every --lane brief
+nudge = ""                              # the one line past the timebox; empty uses pitwall's
 escalate = "parent"                     # or "respawn", "off": CI red after two sends
+routing = "static"                      # or "auto": the first eligible preset in lane order
+limit_fallback_at = 85                  # auto skips an agent with a usage window at this percent
+
+[fleet.concurrency]                     # running fleet workers per agent in auto; 0 is no cap
+claude = 0                              # also codex, agy, gemini, pi and opencode
 
 [fleet.small]                           # also [fleet.normal] and [fleet.big]
 preset = ""                             # an [[agents.preset]] name; empty is off
+fallbacks = []                          # more preset names, tried in order by auto and respawn
 timebox = 30                            # minutes before one nudge; 60 and 120 for the others
 host = ""                               # a [[hosts]] name its workers start on; empty is here
 ```

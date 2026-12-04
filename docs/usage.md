@@ -2681,16 +2681,86 @@ With `send_failures_on_fail` or its older name `auto_send_failures` under
 `[git]` on and fleet escalation enabled, pitwall sends a lane worker's
 failed checks to its agent at most twice. When a lane worker's checks
 fail again after that, `escalate` decides what happens: `parent` (the
-default) tells the tab that started it, `respawn` closes the worker's
-agent and starts the `big` lane in the same worktree, with the branch's
-diff stat, the failed checks and the old agent's last screen as its brief,
-and `off` does nothing. Without a `big` preset, `respawn` tells the parent
-instead.
+default) tells the tab that started it, and `off` does nothing. `respawn`
+starts a fresh agent in the same worktree, with the branch's diff stat,
+the failed checks and the old agent's last screen as its brief, then
+closes the old agent. It takes the next preset in the worker's lane list,
+then the `big` lane's first preset, and starts the same preset again once
+the list runs out. Each task escalates once, and a daemon restart keeps
+that. When the new agent fails to start, the old one keeps running and the
+parent tab gets the line instead.
+
+When a worker starts, pitwall records the preset it picked and why, and
+the presets auto routing skipped, each with its reason: a usage window at
+`limit_fallback_at` or past it, a worker cap, or a cooldown. An agent that
+reports no usage, such as Gemini, Pi or OpenCode, stays eligible, bounded
+by its `[fleet.concurrency]` cap and a cooldown after it reports a
+rate-limit error: until the reset it names, or 15 minutes. A running
+worker that hits its usage limit waits for the reset, as any tab does.
+
+For each task pitwall keeps the time to its first pull request, the
+distinct commits whose checks failed, its respawns, each attempt's preset,
+model and effort, and whether it merged. **Settings, Fleet** sums them per
+preset for the current repository over 30 days: first-try merges, CI
+bounces, respawns and the median time to a first pull request. They are
+for you to read; routing does not use them.
 
 A finished turn reads **PR open** in place of Done while its branch has an
 open pull request, fleet mode or not. `pitwall wait --until done` and
 `wait --children --until done` keep waiting until the pull request merges
 or closes; `--until idle` returns at once.
+
+#### Fleet plans
+
+An orchestrator agent can write its plan down, so pitwall can show tasks
+before they start and what each one waits for. `pitwall fleet set` takes
+the plan as JSON on stdin or in a file and stores it under the calling
+tab:
+
+```sh
+pitwall fleet set <<'EOF'
+[
+  {"ticket": "FEAT-12", "title": "Fix login", "lane": "small"},
+  {"ticket": "FEAT-13", "title": "Add logout", "lane": "small",
+   "stack": "auth", "waits_for": ["FEAT-12"], "wait_until": "merged"}
+]
+EOF
+pitwall worktree new feat-12 --lane small --ticket FEAT-12 -- "Fix the login redirect."
+```
+
+A task stays queued until a worker starts with its `--ticket`. A row can
+name a `stack`, a branch several tasks land on, and a `base_branch` it
+starts from and diffs against. `wait_until` is `pr`, `ci` or `merged`, the
+default. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops
+one without closing its workers, and the plan survives closing and
+reopening its orchestrator. Plans change only over the local socket; the
+browser and the phone can read them.
+
+#### Fleet view
+
+The fleet view draws every worker as a transit map. Open it with Crew's
+expand button, `toggle_fleet` (Ctrl+Alt+F, Cmd+Option+F in mac) or a bare
+F while Crew has the keys; the [keys page](keys.md) lists the rest. It
+takes the place of the panes and the agent panel until you close it.
+
+Each worker is a lane from Claimed through Working, Pushed, PR and CI into
+its repository's default branch, read from `origin/HEAD` (the rail says
+unknown when that is missing). Its station moves to Pushed only when the
+remote branch holds its commit. The lane carries the agent's mark and
+model, group and stacked pull requests ring their workers, and queued
+tasks hang off the task they wait for. By default the map shows every
+orchestrator in the session, one base rail per repository; the scope menu
+or `pitwall fleet choose` picks one. Hovering a worker shows its crew.
+**Messages** (or M) draws arrows for the messages agents and pitwall sent
+in the last 15 minutes or today; it starts Off.
+
+Clicking a worker opens the inspector: its timebox meter, its question
+with Crew's answer buttons, its last messages, its own crew, its driver
+with why it was picked and the preset it replaced, its branch and where it
+lands. **Respawn as** starts another preset on the worker's branch after
+you confirm, and leaves the old agent running when that fails.
+
+<img src="media/fleet-view.webp" alt="The fleet view: worker lanes from Claimed to the default branch, with a worker's inspector open" width="720">
 
 ### Resume after a usage limit
 
