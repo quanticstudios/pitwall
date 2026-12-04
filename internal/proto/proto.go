@@ -650,13 +650,6 @@ func Since(msg any) int {
 		return RemoteDevProxyLevel
 	case ReopenSignOff:
 		return StagesLevel
-	case model.FleetPatch:
-		for _, t := range m.Tasks {
-			if len(t.Stages) > 0 {
-				return StagesLevel
-			}
-		}
-		return FleetPlanLevel
 	case RespawnAs:
 		return FleetViewActionsLevel
 	case FleetMessages:

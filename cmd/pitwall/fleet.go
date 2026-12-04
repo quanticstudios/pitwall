@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
 const fleetUsage = `usage:
@@ -80,6 +81,7 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		return errors.New(fleetUsage)
 	}
 	req := map[string]any{}
+	var hasStages bool
 	switch command {
 	case "set":
 		if len(pos) == 1 && pos[0] != "-" {
@@ -94,6 +96,7 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("fleet map: %w", err)
 		}
+		hasStages = slices.ContainsFunc(patch.Tasks, func(t model.FleetTask) bool { return len(t.Stages) > 0 })
 		req["type"], req["patch"] = "fleetSet", patch
 	case "clear":
 		req["type"] = "fleetClear"
@@ -131,7 +134,31 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 	if tab != "" {
 		req["tab"] = tab
 	}
-	if sess := callerSessionForJSON(*session, tab); sess != "" {
+	var sess string
+	if hasStages {
+		conn, err := dialCLI()
+		if err != nil {
+			return err
+		}
+		m, err := syncMsg(conn)
+		conn.Close()
+		if err != nil {
+			return err
+		}
+		if m.Level < proto.StagesLevel {
+			return errors.New("this daemon is older than pitwall's stages; restart it to use stages")
+		}
+		if *session != "" {
+			sess = *session
+		} else if !strings.HasPrefix(tab, "@") && envCaller("").Pane != "" {
+			if s, err := currentSession(m.State, ""); err == nil {
+				sess = s.ID
+			}
+		}
+	} else {
+		sess = callerSessionForJSON(*session, tab)
+	}
+	if sess != "" {
 		req["session"] = sess
 	}
 	client, _, err := dialJSON("pitwall-fleet")
