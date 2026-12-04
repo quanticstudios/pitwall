@@ -51,6 +51,29 @@ func (h ctlHub) State() model.State {
 	return s
 }
 
+func (h ctlHub) FleetState() model.State {
+	h.d.mu.Lock()
+	defer h.d.mu.Unlock()
+	return model.State{
+		Sessions:   slices.Clone(h.d.st.Sessions),
+		Workspaces: slices.Clone(h.d.st.Workspaces),
+		Closed:     slices.Clone(h.d.st.Closed),
+		Fleet:      maps.Clone(h.d.st.Fleet),
+	}
+}
+
+func (h ctlHub) PatchFleet(owner string, patch model.FleetPatch) error {
+	return ctlFail(h.d.patchFleetPlan(owner, patch))
+}
+
+func (h ctlHub) ClearFleet(owner string) {
+	h.d.clearFleetPlan(owner)
+}
+
+func (h ctlHub) ChooseFleet(session, owner string) error {
+	return ctlFail(h.d.chooseFleet(session, owner))
+}
+
 func (h ctlHub) Read(pane string, screen bool) (string, error) {
 	r := h.d.read(proto.Read{Pane: pane, Screen: screen})
 	if r.Err != "" {

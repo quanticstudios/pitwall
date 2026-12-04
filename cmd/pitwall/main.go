@@ -192,6 +192,7 @@ const usage = `usage:
   pitwall fork [tab|pane] [--worktree name] [-n name]
                             fork Claude Code or Codex into a new tab
   pitwall worktree <cmd>     ls, new, lanes, rm, prune: this repo's git worktrees and the fleet lanes (see pitwall worktree)
+  pitwall fleet <cmd>        set, ls, choose, clear: manage fleet plans (see pitwall fleet --help)
   pitwall completion <shell>  bash, zsh, fish: print the shell's completion script, e.g.
                              source <(pitwall completion bash)
   pitwall notify <text>      ring the calling pane, e.g. npm test && pitwall notify "tests passed"
@@ -284,6 +285,8 @@ func main() {
 		os.Exit(runWeb(os.Args[2:], os.Stdout, os.Stderr))
 	case "worktree":
 		os.Exit(runWorktree(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	case "fleet":
+		os.Exit(runFleet(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "completion":
 		err = runCompletion(os.Args[2:], os.Stdout)
 	case "tmux-shim":

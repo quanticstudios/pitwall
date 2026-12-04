@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"slices"
 
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
@@ -42,7 +44,9 @@ func (d *Daemon) patchFleetPlan(owner string, patch model.FleetPatch) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	old, ok := d.st.Fleet[owner]
-	if !ok && d.workspace(owner) == nil {
+	if !ok && d.workspace(owner) == nil && !slices.ContainsFunc(d.st.Closed, func(c model.ClosedTab) bool {
+		return c.Tab.ID == owner && !c.Tab.Monitor
+	}) {
 		return fmt.Errorf("no tab %s", owner)
 	}
 	if err := patch.Validate(); err != nil {
@@ -67,6 +71,23 @@ func (d *Daemon) clearFleetPlan(owner string) {
 	delete(m, owner)
 	d.st.Fleet = m
 	d.changed()
+}
+
+func (d *Daemon) chooseFleet(session, owner string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s := d.st.Session(session)
+	if s == nil {
+		return fmt.Errorf("no session %s", session)
+	}
+	if w := d.workspace(owner); owner != "" && (w == nil || w.SessionID != session || w.Monitor) {
+		return fmt.Errorf("no orchestrator tab %s in session %s", owner, session)
+	}
+	if s.FleetOwner != owner {
+		s.FleetOwner = owner
+		d.changed()
+	}
+	return nil
 }
 
 // attachFleetTask links tab ws to task in owner's plan. Linking it again is
@@ -177,7 +198,7 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 
 // fleetTaskStart fills in m's plan owner and, when it has none, its tab id
 // from its Task, and checks the task can start. replay is true when the
-// binding resolves to a live tab or a recorded start. Callers hold d.mu.
+// binding resolves to an open tab. Callers hold d.mu.
 func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) (replay bool, err error) {
 	if m.ParentTab == "" {
 		if t := d.paneTab(m.ParentPane); t != nil {
@@ -185,23 +206,42 @@ func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) (replay bool, err error) 
 		}
 	}
 	p := d.st.Fleet[m.ParentTab]
-	if t := p.Task(m.Task); t != nil && t.Workspace != "" && (m.ID == "" || m.ID == t.Workspace) {
-		if _, started := d.st.Starts[t.Workspace]; started || d.workspace(t.Workspace) != nil {
-			return true, nil
+	if t := p.Task(m.Task); t != nil && t.Workspace != "" {
+		open := d.workspace(t.Workspace) != nil
+		if !open && d.recordedTabStart(t.Workspace) {
+			return false, control.ClosedFleetTask(m.Task)
 		}
-		return false, fmt.Errorf("fleet task %q is bound to missing tab %s", m.Task, t.Workspace)
+		if m.ID == "" || m.ID == t.Workspace {
+			if open {
+				return true, nil
+			}
+			return false, fmt.Errorf("fleet task %q is bound to missing tab %s", m.Task, t.Workspace)
+		}
 	}
 	if m.ID == "" {
 		m.ID = taskStartID(m.ParentTab, m.Task)
+		// An unbound task can start again after its old worker closes.
+		for d.workspace(m.ID) == nil && d.recordedTabStart(m.ID) {
+			m.ID = taskStartID(m.ID, m.Task)
+		}
 	}
 	return false, d.canLinkFleetTask(m.ParentTab, m.Task, m.ID)
+}
+
+func (d *Daemon) recordedTabStart(id string) bool {
+	_, started := d.st.Starts[id]
+	return started || slices.ContainsFunc(d.st.Closed, func(c model.ClosedTab) bool { return c.Tab.ID == id })
 }
 
 // replayFleetTask links task in owner's plan to tab id, which an earlier
 // start with the same id made, or reports why it cannot: a start that
 // returns no error has its task linked. Callers hold d.mu.
 func (d *Daemon) replayFleetTask(owner, task, id string) error {
-	if p := d.st.Fleet[owner]; p.Task(task) != nil && p.Task(task).Workspace == id {
+	p := d.st.Fleet[owner]
+	if t := p.Task(task); t != nil && t.Workspace == id {
+		if d.workspace(id) == nil {
+			return control.ClosedFleetTask(task)
+		}
 		return nil
 	}
 	if d.workspace(id) == nil {
@@ -210,17 +250,24 @@ func (d *Daemon) replayFleetTask(owner, task, id string) error {
 	return d.linkFleetTask(owner, task, id)
 }
 
-// taskStartID is the tab id of task in owner's plan: the same for every
-// retry, so d.st.Starts makes a retried start the first one.
-func taskStartID(owner, task string) string {
-	sum := sha256.Sum256([]byte("fleet\x00" + owner + "\x00" + task))
+// taskStartID derives a stable id from the plan owner or the previous start.
+func taskStartID(seed, task string) string {
+	sum := sha256.Sum256([]byte("fleet\x00" + seed + "\x00" + task))
 	return hex.EncodeToString(sum[:8])
 }
 
 // repointFleet moves plans and task links from tab old to id, which
 // reopened it. Callers hold d.mu.
 func (d *Daemon) repointFleet(old, id string) {
-	if old == id || len(d.st.Fleet) == 0 {
+	if old == id {
+		return
+	}
+	for i := range d.st.Sessions {
+		if s := &d.st.Sessions[i]; s.FleetOwner == old {
+			s.FleetOwner = id
+		}
+	}
+	if len(d.st.Fleet) == 0 {
 		return
 	}
 	m := make(map[string]model.FleetPlan, len(d.st.Fleet))

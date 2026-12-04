@@ -68,9 +68,10 @@ type Workspace struct {
 	// Label is the title of the session's tab (see Tab.Title), so it follows
 	// the work and is never empty. A GUI shows Label first and keeps a
 	// generated Name as the quiet secondary the CLI addresses.
-	Label  string
-	Branch string // git branch of Path, "" outside a repo
-	Path   string // directory the session started in
+	Label     string
+	Branch    string    // git branch of Path, "" outside a repo
+	Path      string    // directory the session started in
+	FleetMeta FleetMeta `json:",omitzero"`
 	// WorktreeRoot is the repo root when pitwall created Path as a git
 	// worktree for this session. Only then does deleting the session remove
 	// the directory.
@@ -487,6 +488,8 @@ type Session struct {
 	// recorded before the start, so a start the connection lost is known.
 	// They outlive the part they run in, which ends with its last tab.
 	Workers []RemoteWorker `json:",omitempty"`
+	// FleetOwner selects one orchestrator tab in Fleet. Empty shows all.
+	FleetOwner string `json:",omitempty"`
 }
 
 // RemoteWorker is a tab a session's tab started on another machine.

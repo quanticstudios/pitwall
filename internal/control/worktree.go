@@ -13,6 +13,11 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
+// ClosedFleetTask reports why a start cannot reuse a closed worker.
+func ClosedFleetTask(task string) error {
+	return fmt.Errorf("fleet task %q's tab is closed; remove the task to start it again", task)
+}
+
 // MainRoot is the main worktree of the repo at dir, also from inside a
 // linked worktree.
 func MainRoot(ctx context.Context, dir string) (string, error) {
@@ -86,6 +91,25 @@ func LaneRequest(s config.Settings, lane, preset string, brief []string) (config
 		return config.LaneSettings{}, errors.New(`--lane needs a brief: pitwall worktree new <name> --lane small -- "<brief>"`)
 	}
 	return l, nil
+}
+
+// WorktreeRouting validates the routing options before a worktree starts.
+func WorktreeRouting(s config.Settings, lane, routing, driver, reason string) error {
+	switch {
+	case routing != "" && routing != config.RoutingStatic && routing != config.RoutingAuto:
+		return fmt.Errorf("unknown fleet routing %q: use static or auto", routing)
+	case lane == "" && (routing != "" || driver != "" || reason != ""):
+		return errors.New("--routing, --driver and --reason require --lane")
+	case driver != "" && strings.TrimSpace(reason) == "":
+		return errors.New("--driver requires --reason")
+	case driver == "" && reason != "":
+		return errors.New("--reason requires --driver")
+	case driver != "":
+		if _, ok := s.FindPreset(driver); !ok {
+			return fmt.Errorf("unknown preset %q", driver)
+		}
+	}
+	return nil
 }
 
 // Orphans are the tabs of session on this machine whose parent tab is

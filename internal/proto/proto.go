@@ -309,10 +309,14 @@ const Version = 18
 // Level 119 added caller-resolved paths for local fleet launches.
 //
 // Level 120 added Workspace.RepoCommonDir for grouping linked worktrees.
-const Level = 120
+//
+// Level 121 added per-launch fleet metadata and routing, task branches,
+// and the selected orchestrator in a session.
+const Level = 121
 
 const FleetRoutingLevel = 117
 const FleetLaunchPathsLevel = 119
+const FleetLaunchOptionsLevel = 121
 
 // RepoCommonDirLevel is the level that added Workspace.RepoCommonDir.
 const RepoCommonDirLevel = 120
@@ -631,11 +635,17 @@ func Since(msg any) int {
 	case RemoteWorkers, Reparent:
 		return RemoteWorkerLevel
 	case NewWorkspace:
+		if m.FleetMeta != (model.FleetMeta{}) || m.Routing != "" {
+			return FleetLaunchOptionsLevel
+		}
 		if m.LaneContract != "" || len(m.LanePrograms) > 0 {
 			return FleetLaunchPathsLevel
 		}
 		if m.LaneBrief != "" || m.DriverOverride != "" || m.DriverReason != "" || m.Guard {
 			return FleetRoutingLevel
+		}
+		if m.Task != "" {
+			return FleetPlanLevel
 		}
 		if m.ID != "" || m.ParentTab != "" || m.SessionID != "" {
 			return RemoteWorkerLevel
@@ -915,7 +925,10 @@ type NewWorkspace struct {
 	LaneBrief string
 	// DriverOverride selects a preset directly. DriverReason records why.
 	DriverOverride, DriverReason string
-	Guard                        bool
+	// Routing overrides the daemon's fleet routing policy for this launch.
+	Routing   string
+	FleetMeta model.FleetMeta
+	Guard     bool
 	// LaneContract and LanePrograms carry absolute paths from a local CLI.
 	// LanePrograms maps a preset's agent command to the executable on the caller's PATH.
 	LaneContract string

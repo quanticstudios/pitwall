@@ -95,11 +95,11 @@ func TestControlWaitTimeoutBounds(t *testing.T) {
 	}
 }
 
-// Each advertised control command must have exactly one client schema.
+// Each advertised control and fleet command must have exactly one client schema.
 func TestControlCommandSchema(t *testing.T) {
 	root := loadSchema(t)
 	defs := root["$defs"].(schema)
-	for _, command := range controlCommands {
+	for _, command := range slices.Concat(controlCommands, fleetReads, fleetWrites) {
 		matches := 0
 		for _, alternative := range defs["client"].(schema)["oneOf"].([]any) {
 			ref := alternative.(schema)["$ref"].(string)
@@ -157,7 +157,7 @@ func TestControlAdmissionWakesAll(t *testing.T) {
 	done := make(chan bool, 3)
 	go func() { done <- c.wait() }()
 	for range 2 {
-		go func() { done <- c.queueControl(ctx, []byte(`{"type":"result"}`), false) }()
+		go func() { done <- c.queueControl(ctx, []byte(`{"type":"result"}`), "") }()
 	}
 	select {
 	case <-done:
@@ -191,7 +191,7 @@ func TestControlTabsCoalesceAndCancel(t *testing.T) {
 		defer c.mu.Unlock()
 		var frame []byte
 		for _, o := range c.q {
-			if o.tabs {
+			if o.replace == "tabs" {
 				if frame != nil {
 					t.Fatal("more than one tabs list queued")
 				}
@@ -255,7 +255,7 @@ func TestControlTabsCancelAdmission(t *testing.T) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, o := range c.q {
-		if o.tabs {
+		if o.replace == "tabs" {
 			t.Fatal("a canceled subscription admitted a tabs frame")
 		}
 	}

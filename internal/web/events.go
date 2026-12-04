@@ -210,7 +210,7 @@ func (s *Server) subscribeEvents(c *conn, id, sessionName, paneAddr string) {
 			log.Printf("web: %q: an event of %d bytes not sent", c.name, len(frame))
 			return true
 		}
-		return c.queueControl(ctx, frame, false)
+		return c.queueControl(ctx, frame, "")
 	}
 
 	go func() {

@@ -74,13 +74,13 @@ var (
 
 // out is one entry of a connection's queue.
 type out struct {
-	frame []byte           // result, error, removed: never dropped
-	tabs  bool             // a replaceable control tabs list in frame
-	batch proto.ChatDeltas // pushed deltas of batch.Chat
-	size  int              // batch's bytes
-	base  string           // a chat whose deltas after `after`, or snapshot, the writer reads
-	after int64
-	list  bool // the session list, whole or what changed
+	frame   []byte           // result, error, removed: never dropped
+	replace string           // the kind of replaceable control frame
+	batch   proto.ChatDeltas // pushed deltas of batch.Chat
+	size    int              // batch's bytes
+	base    string           // a chat whose deltas after `after`, or snapshot, the writer reads
+	after   int64
+	list    bool // the session list, whole or what changed
 }
 
 func (o out) dropped() bool { return o.frame == nil }

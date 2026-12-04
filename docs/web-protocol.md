@@ -142,9 +142,9 @@ before.
 {"type": "close", "code": 4002, "reason": "pitwall speaks protocol 1, client sent 2: update aide or pitwall"}
 ```
 
-- It serves no chats and no pull request commands. `welcome` lists the
-  [control](#control) commands, and every other command gets
-  `unsupported`. Neither TCP listener serves the control commands.
+- The socket serves [control](#control), [fleet](#fleet) and
+  [usage](#readusage). `welcome` lists the commands it accepts.
+  Neither TCP listener serves the control commands.
 - A daemon from before the JSON socket closes the connection on the first
   line, so a client that reads EOF right after its `hello` has an older
   pitwall.
@@ -816,6 +816,82 @@ are sent either way: `showCost` is `[usage] show_cost`, and a client shows
 them only when it is on. A server without the scan leaves `readUsage` out
 of `capabilities`.
 
+## Fleet
+
+`readFleet` reads one pitwall session's fleet plans. Pass `session` as an
+ID, name or unique name prefix. The default is the most recently used
+session. With no open session, the default read returns a null session
+and an empty plan map.
+
+```json
+{"type": "readFleet", "id": "f1", "session": "work"}
+```
+
+```json
+{"type": "result", "id": "f1", "ok": true, "data": {"session": {"id": "s1", "name": "work"}, "owner": "", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Branch": "demo-1"}]}}}}
+```
+
+`plans` maps orchestrator tab IDs to their plans, including retained plans
+for closed tabs of the session. `owner` is the selected orchestrator tab ID.
+An empty `owner` shows all orchestrators. A task with no `Workspace` is queued.
+
+`subscribeFleet` acknowledges the request, then sends a `fleet` snapshot
+for that session. It sends a replacement when the data changes.
+An unread snapshot may be replaced by a newer one. One subscription per
+connection is active. `unsubscribeFleet` ends it.
+
+```json
+{"type": "subscribeFleet", "id": "f2", "session": "work"}
+```
+
+```json
+{"type": "fleet", "session": {"id": "s1", "name": "work"}, "owner": "w1", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Branch": "demo-1"}]}}}
+```
+
+```json
+{"type": "unsubscribeFleet", "id": "f3"}
+```
+
+Reads and subscriptions are available on WebSocket and on the local socket.
+The following commands are available on the local socket.
+
+### fleetSet, fleetChoose and fleetClear
+
+`fleetSet` applies one atomic patch to the plan of `tab`. It upserts
+stacks by `Name` and tasks by `ID`, and applies `RemoveStacks` and
+`RemoveTasks` if supplied. An existing task keeps its worker when the
+patch omits `Workspace`. A wait's `Until` is `pr`, `ci` or `merged`.
+Omitting `Until` means `merged`.
+When supplied, a task's `Driver` names a configured preset and `Lane`
+names an enabled fleet lane. An unavailable preset or lane returns `invalid`.
+
+```json
+{"type": "fleetSet", "id": "f4", "tab": "@w1", "patch": {"Stacks": [{"Name": "fleet/cli", "Branch": "fleet/cli", "Base": "main"}], "Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Stack": "fleet/cli", "Branch": "demo-1", "Onto": "main"}, {"ID": "DEMO-2", "Ticket": "DEMO-2", "Branch": "demo-2", "Onto": "demo-1", "WaitsFor": [{"Task": "DEMO-1", "Until": "ci"}]}]}}
+```
+
+`fleetChoose` sets the session's selected orchestrator. Omit `tab` or send
+an empty string to show all orchestrators for that session.
+
+```json
+{"type": "fleetChoose", "id": "f5", "session": "work", "tab": "@w1"}
+```
+
+`fleetClear` drops `tab`'s plan and leaves its workers running.
+`fleetSet` and `fleetClear` accept the `@id` of a closed tab or a
+retained plan.
+Each mutation replies with an ordinary `result`.
+
+```json
+{"type": "fleetClear", "id": "f6", "tab": "@w1"}
+```
+
+`pitwall fleet set` takes one ticket object, a list of ticket objects, or
+an object keyed by ticket ID. It reads stdin by default, or a file when
+named. Each row supplies `ticket`, `title`, `stack` (the landing branch),
+`branch`, `base_branch`, `lane`, `driver` and `waits_for` as applicable.
+`waits_for` takes ticket IDs or objects with `task` and `until`. For ticket
+IDs, `wait_until` sets the condition for that row.
+
 <a id="pull-requests"></a>
 ## Pull requests
 
@@ -1232,11 +1308,22 @@ on another host is `remote`. `guard` and `parentPane` work as for
 `parentPane` it joins the repository's group in `session`, which the
 daemon makes when missing.
 
+`ticket`, `title` and `stack` name the worker's planned work. A lane may
+set `routing` to `static` or `auto` for this launch. `driver` selects a
+preset and requires `reason`. Pass `task` to link the new tab to a task
+in the plan of `parentPane`'s tab. Retrying the same task returns its open
+worker's tab ID. If the worker's tab closed, the retry returns `conflict`.
+Remove the task with `fleetSet` and add it again to start a fresh worker.
+
 A worktree that opened but whose setup had a problem answers `ok` with
 the problem in `message`, as the CLI prints `#N` and then the problem.
 
 ```json
 {"type": "worktreeNew", "id": "c20", "repo": "/home/me/src/pitwall", "name": "fix-login", "parentPane": "p7c1", "preset": "safe", "cmd": ["fix the login loop"]}
+```
+
+```json
+{"type": "worktreeNew", "id": "f7", "repo": "/repo", "name": "demo-1", "parentPane": "p7c1", "lane": "normal", "task": "DEMO-1", "ticket": "DEMO-1", "title": "Fix login", "stack": "fleet/cli", "routing": "auto", "driver": "review", "reason": "Use the review preset for login", "cmd": ["Fix the login loop"]}
 ```
 
 ```json
