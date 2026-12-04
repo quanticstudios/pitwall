@@ -566,18 +566,13 @@ func TestStateDurationIdleAndStalled(t *testing.T) {
 	f.tab("w-idle", "o", "/r", "eng-idle")
 	f.tab("w-stalled", "o", "/r", "eng-stalled")
 	f.tab("w-pr", "o", "/r", "eng-pr")
+	f.tab("w-blocked", "o", "/r", "eng-blocked")
 
 	f.st.Activities = []model.Activity{
-		{PaneID: "p-idle", WorkspaceID: "w-idle", State: model.StateCompleted, UpdatedAt: t0.Add(-4 * time.Minute)},
-		{PaneID: "p-stalled", WorkspaceID: "w-stalled", State: model.StateCompleted, UpdatedAt: t0.Add(-12 * time.Minute)},
-		{PaneID: "p-pr", WorkspaceID: "w-pr", State: model.StateCompleted, UpdatedAt: t0.Add(-20 * time.Minute)},
-	}
-	f.st.Reports = map[string][]model.Report{
-		"o": {
-			{Tab: "w-idle", Pane: "p-idle", Status: model.ReportProgress, Turn: 1, At: t0.Add(-4 * time.Minute)},
-			{Tab: "w-stalled", Pane: "p-stalled", Status: model.ReportProgress, Turn: 1, At: t0.Add(-12 * time.Minute)},
-			{Tab: "w-pr", Pane: "p-pr", Status: model.ReportProgress, Turn: 1, At: t0.Add(-20 * time.Minute)},
-		},
+		{PaneID: "p-idle", WorkspaceID: "w-idle", State: model.StateCompleted, ReportStatus: model.ReportProgress, UpdatedAt: t0.Add(-4 * time.Minute)},
+		{PaneID: "p-stalled", WorkspaceID: "w-stalled", State: model.StateCompleted, ReportStatus: model.ReportProgress, UpdatedAt: t0.Add(-12 * time.Minute)},
+		{PaneID: "p-pr", WorkspaceID: "w-pr", State: model.StateCompleted, ReportStatus: model.ReportProgress, UpdatedAt: t0.Add(-20 * time.Minute)},
+		{PaneID: "p-blocked", WorkspaceID: "w-blocked", State: model.StateCompleted, ReportStatus: model.ReportBlocked, UpdatedAt: t0.Add(-3 * time.Minute)},
 	}
 	f.st.WorkerHistory = map[string][]model.WorkerEvent{
 		"w-idle":    {{State: model.LaneWorking, At: t0.Add(-25 * time.Minute)}, {State: model.LaneIdle, At: t0.Add(-4 * time.Minute)}},
@@ -609,5 +604,23 @@ func TestStateDurationIdleAndStalled(t *testing.T) {
 	pr := byID["w-pr"]
 	if pr.Stage != StagePR || pr.Stalled(t0) {
 		t.Fatalf("w-pr should not be stalled past PR: stage=%v stalled=%v", pr.Stage, pr.Stalled(t0))
+	}
+
+	blk := byID["w-blocked"]
+	if blk.State != model.LaneNeedsYou || blk.Attention != AttentionNeedsYou || blk.StateFor != 3*time.Minute {
+		t.Fatalf("w-blocked = state:%v att:%v stateFor:%v, want needs-you/AttentionNeedsYou/3m", blk.State, blk.Attention, blk.StateFor)
+	}
+}
+
+func TestUnknownDefaultBranchDoesNotShowFeatureBase(t *testing.T) {
+	f := newFx()
+	f.tab("o", "", "/r", "feature")
+	f.tab("w1", "o", "/r", "worker-1")
+	f.act("w1", model.StateWorking)
+	f.st.Stats["w1"] = model.BranchStats{Base: "refs/heads/feature"}
+	f.st.Stats["o"] = model.BranchStats{Base: "refs/heads/feature"}
+	g := f.build()
+	if len(g.Repos) != 1 || g.Repos[0].Base != UnknownBase {
+		t.Fatalf("repo base = %+v, want %q", g.Repos, UnknownBase)
 	}
 }

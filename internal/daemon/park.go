@@ -272,6 +272,7 @@ func (d *Daemon) setParked(id string, sp model.Pane, note string) {
 	a := model.Activity{PaneID: id, WorkspaceID: sp.WorkspaceID, Provider: sp.Provider, SessionID: sp.SessionID,
 		State: model.StateParked, Detail: note, UpdatedAt: time.Now()}
 	if i := d.activityIndex(id); i >= 0 {
+		a.ReportStatus = d.st.Activities[i].ReportStatus
 		d.st.Activities[i] = a
 	} else {
 		d.st.Activities = append(d.st.Activities, a)

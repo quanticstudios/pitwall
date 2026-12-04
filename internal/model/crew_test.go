@@ -117,21 +117,46 @@ func TestWorkerLaneState(t *testing.T) {
 		{
 			name: "turn ended without DONE is idle",
 			st: State{
-				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted}},
-				Reports:    map[string][]Report{"orch": {{Tab: "w1", Pane: "p1", Status: ReportProgress, Turn: 1}}},
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted, ReportStatus: ReportProgress}},
 			},
 			want: LaneIdle,
 		},
 		{
 			name: "turn ended with DONE is done",
 			st: State{
-				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted}},
-				Reports: map[string][]Report{"orch": {
-					{Tab: "w1", Pane: "p1", Status: ReportProgress, Turn: 1},
-					{Tab: "w1", Pane: "p1", Status: ReportDone, Turn: 2},
-				}},
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted, ReportStatus: ReportDone}},
 			},
 			want: LaneDone,
+		},
+		{
+			name: "BLOCKED turn needs you",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted, ReportStatus: ReportBlocked}},
+			},
+			want: LaneNeedsYou,
+		},
+		{
+			name: "BLOCKED turn with open PR still needs you",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StatePROpen, ReportStatus: ReportBlocked}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PROpen, Checks: []Check{{State: CheckPass}}}},
+			},
+			want: LaneNeedsYou,
+		},
+		{
+			name: "merged PR beats stale BLOCKED status",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted, ReportStatus: ReportBlocked}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PRMerged}},
+			},
+			want: LaneMerged,
+		},
+		{
+			name: "background progress turn stays idle",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateWorking, Background: true, ReportStatus: ReportProgress}},
+			},
+			want: LaneIdle,
 		},
 		{
 			name: "exited non-zero without activity",

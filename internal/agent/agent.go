@@ -220,6 +220,7 @@ func Derive(prev *model.Activity, provider model.Provider, payload []byte, now t
 	next.State = state
 	next.Detail = detail
 	next.UpdatedAt = now
+	next.ReportStatus = ""
 	next.Options, next.OptionNotes = questionOptions(p)
 	// why: the hook fires before its form is drawn, and a reply in between would land on it.
 	next.Buttons, next.Menu = nil, state == model.StateAwaitingInput && p.ToolName == "AskUserQuestion"

@@ -94,9 +94,6 @@ func StatsFrom(ctx context.Context, worktree, onto string) (model.BranchStats, e
 		if err != nil || base == "" {
 			return stats, err
 		}
-		if stats.DefaultBranch == "" {
-			stats.DefaultBranch = BranchName(base)
-		}
 	}
 	stats.Base = base
 	mb, err := mergeBaseWith(ctx, r, worktree, base)
@@ -641,24 +638,45 @@ func pushedWith(ctx context.Context, r runner, dir string) bool {
 }
 
 // localDefaultBranchWith resolves the repository's local default branch when
-// origin/HEAD is absent: main or master first, else the main checkout's HEAD
-// (via commonDir so a linked worker worktree does not report its own branch).
+// origin/HEAD is absent: main or master first, then init.defaultBranch from
+// git config when that branch exists, then commonDir's HEAD only for bare
+// repositories. Returns "" when none apply so callers show "unknown".
 func localDefaultBranchWith(ctx context.Context, r runner, dir, commonDir string) string {
-	for _, name := range []string{"main", "master"} {
+	branchExists := func(name string) (bool, bool) {
 		for _, ref := range []string{"refs/remotes/origin/" + name, "refs/heads/" + name} {
 			if _, err := r.git(ctx, dir, "rev-parse", "--verify", "--quiet", ref); err == nil {
-				return name
+				return true, true
 			} else if exitCode(err) != 1 || ctx.Err() != nil {
-				return ""
+				return false, false
+			}
+		}
+		return false, true
+	}
+	for _, name := range []string{"main", "master"} {
+		found, ok := branchExists(name)
+		if !ok {
+			return ""
+		}
+		if found {
+			return name
+		}
+	}
+	if out, err := r.git(ctx, dir, "config", "--get", "init.defaultBranch"); err == nil {
+		name := strings.TrimSpace(out)
+		if name != "" && name != "HEAD" && !strings.HasPrefix(name, "-") {
+			if found, ok := branchExists(name); ok && found {
+				return name
 			}
 		}
 	}
 	if commonDir != "" {
-		out, err := r.git(ctx, dir, "--git-dir="+commonDir, "symbolic-ref", "--quiet", "HEAD")
-		if err == nil {
-			if ref := strings.TrimSpace(out); ref != "" {
-				if _, verr := r.git(ctx, dir, "rev-parse", "--verify", "--quiet", ref); verr == nil {
-					return BranchName(ref)
+		if bare, err := r.git(ctx, dir, "--git-dir="+commonDir, "rev-parse", "--is-bare-repository"); err == nil && strings.TrimSpace(bare) == "true" {
+			out, err := r.git(ctx, dir, "--git-dir="+commonDir, "symbolic-ref", "--quiet", "HEAD")
+			if err == nil {
+				if ref := strings.TrimSpace(out); strings.HasPrefix(ref, "refs/heads/") {
+					if _, verr := r.git(ctx, dir, "rev-parse", "--verify", "--quiet", ref); verr == nil {
+						return BranchName(ref)
+					}
 				}
 			}
 		}

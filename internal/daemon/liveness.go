@@ -191,6 +191,7 @@ func (d *Daemon) settle(id string, at time.Time) {
 		prev := a.State
 		now := time.Now()
 		a.Background = false
+		a.ReportStatus = ""
 		a.State, a.Detail, a.UpdatedAt = model.StateWorking, "", now
 		d.noteWorkState(id, prev, model.StateWorking, now)
 		d.changed()

@@ -24,8 +24,10 @@ type WorkerEvent struct {
 }
 
 // WorkerLaneState derives w's current Crew lane phase from st: questions and
-// approvals first, then errors, pending CI on an open PR, active work, merged
-// or failing or open PRs, non-zero pane exits, and completed turns. Anything
+// approvals first, then errors, blocked turns, pending CI on an open PR,
+// active work, merged or failing or open PRs, non-zero pane exits, and
+// completed turns. A turn that ended without DONE and with no question
+// (ReportProgress) is idle; a BLOCKED turn (ReportBlocked) needs you. Anything
 // else (an idle agent, or a tab with no activity yet) is idle, as the sidebar
 // shows it.
 func (s *State) WorkerLaneState(w Workspace) LaneState {
@@ -49,6 +51,9 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 		return LaneFailed
 	}
 	pr, hasPR := s.PRs[w.ID]
+	if isEndedTurn(act) && act.ReportStatus == ReportBlocked && (!hasPR || pr.State != PRMerged) {
+		return LaneNeedsYou
+	}
 	if hasPR && pr.State == PROpen && pr.CI() == CheckPending {
 		return LaneCI
 	}
@@ -88,23 +93,11 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 	if hasPanes && allExited && anyFailed {
 		return LaneFailed
 	}
-	if act != nil {
-		switch act.State {
-		case StateCompleted:
-			// A worker that ended its turn without DONE and with no question
-			// (recorded as ReportProgress) is idle rather than done.
-			if r, ok := s.latestReport(w.ID); ok && r.Status == ReportProgress &&
-				(act.UpdatedAt.IsZero() || r.At.IsZero() || !r.At.Before(act.UpdatedAt.Add(-time.Second))) {
-				return LaneIdle
-			}
-			return LaneDone
-		case StatePROpen, StateParked:
-			return LaneDone
-		case StateWorking:
-			if act.Background {
-				return LaneDone
-			}
+	if isEndedTurn(act) {
+		if act.ReportStatus == ReportProgress {
+			return LaneIdle
 		}
+		return LaneDone
 	}
 	if hasPanes && allExited {
 		return LaneDone
@@ -112,18 +105,9 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 	return LaneIdle
 }
 
-func (s *State) latestReport(wsID string) (Report, bool) {
-	var best Report
-	var found bool
-	for _, rs := range s.Reports {
-		for _, r := range rs {
-			if r.Tab != wsID {
-				continue
-			}
-			if !found || r.At.After(best.At) || (r.At.Equal(best.At) && r.Turn > best.Turn) {
-				best, found = r, true
-			}
-		}
+func isEndedTurn(a *Activity) bool {
+	if a == nil {
+		return false
 	}
-	return best, found
+	return a.State == StateCompleted || a.State == StatePROpen || a.State == StateParked || (a.State == StateWorking && a.Background)
 }

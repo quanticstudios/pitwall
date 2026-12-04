@@ -630,6 +630,14 @@ func stateSince(st model.State, id string, state model.LaneState, fallback time.
 			if a.UpdatedAt.After(waiting) {
 				waiting = a.UpdatedAt
 			}
+		case model.StateCompleted, model.StatePROpen, model.StateParked:
+			if a.ReportStatus == model.ReportBlocked && a.UpdatedAt.After(waiting) {
+				waiting = a.UpdatedAt
+			}
+		case model.StateWorking:
+			if a.Background && a.ReportStatus == model.ReportBlocked && a.UpdatedAt.After(waiting) {
+				waiting = a.UpdatedAt
+			}
 		}
 	}
 	if state == model.LaneNeedsYou && !waiting.IsZero() {
@@ -655,5 +663,8 @@ func repoBase(s model.BranchStats, stacked bool) string {
 	if stacked || s.Base == "" {
 		return ""
 	}
-	return strings.TrimPrefix(strings.TrimPrefix(s.Base, "refs/remotes/origin/"), "refs/heads/")
+	if b := strings.TrimPrefix(strings.TrimPrefix(s.Base, "refs/remotes/origin/"), "refs/heads/"); b == "main" || b == "master" {
+		return b
+	}
+	return ""
 }
