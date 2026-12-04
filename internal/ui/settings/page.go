@@ -55,6 +55,7 @@ const (
 	catKeys
 	catTerminal
 	catAgents
+	catModels
 	catFleet
 	catNotify
 	catUsage
@@ -69,6 +70,7 @@ var categories = []struct{ name, desc string }{
 	{"Keyboard shortcuts", "Click a shortcut to record a new one."},
 	{"Terminal", "How every pane behaves."},
 	{"Agents", "The sidebar learns what each agent is doing from hooks in its config."},
+	{"Models", "Auto casting scores, agent weights, providers and role skills."},
 	{"Fleet", "An orchestrator agent starts workers in lanes by task size; pitwall times them and escalates CI that keeps failing."},
 	{"Notifications", "Desktop notifications for a pane that needs you while you are looking elsewhere."},
 	{"Usage", "Your plan limits and what your coding agents cost, from their own files."},
@@ -97,6 +99,9 @@ type Page struct {
 	// Repo is the repository of the tab the page opened over, whose fleet
 	// outcomes Fleet shows; "" for none.
 	Repo string
+	// Models is the view model for Settings > Models. When nil, the page
+	// uses DemoModelsView until the roster is wired in.
+	Models *ModelsView
 
 	shown  bool
 	cat    int
@@ -148,6 +153,7 @@ type Page struct {
 	park         durationField
 	closeWorkers durationField
 	fl           fleetPage
+	md           modelsPage
 	pr           presetsPage
 	us           usagePage
 	ch           charts // hover and focus in the Timing and Agent errors charts
@@ -202,6 +208,7 @@ func (p *Page) ReloadHooks() {
 // Hide closes the page, dropping a recording or open dropdown.
 func (p *Page) Hide() {
 	p.shown, p.rec, p.keyRec, p.conflict, p.dd, p.pr.open, p.im.open = false, slot{}, false, nil, "", false, false
+	p.md.closeSkillPop()
 }
 
 // TaskPrompt is the prompt for the New task dialog after AskAgent.
@@ -277,6 +284,7 @@ func (p *Page) Keys(gtx gl.Context) Result {
 			case p.dd != "":
 				p.dd = ""
 				p.ddKit.Close(gtx)
+			case p.modelsEscape(gtx):
 			case p.im.open:
 				p.im.open = false
 			case p.conflict != nil:
@@ -595,6 +603,9 @@ func (p *Page) content(gtx gl.Context, q string) gl.Dimensions {
 	} else if q == "" {
 		p.refreshLimits()
 	}
+	if q == "" && p.cat == catModels {
+		return p.modelsContent(gtx)
+	}
 	if q == "" && p.cat == catKeys {
 		space(24)
 		items = append(items, p.keyBar)
@@ -792,6 +803,8 @@ func (p *Page) sections(cat int) []section {
 		return p.terminal()
 	case catAgents:
 		return p.agents()
+	case catModels:
+		return p.modelsSearchSections()
 	case catFleet:
 		return p.fleet()
 	case catNotify:
