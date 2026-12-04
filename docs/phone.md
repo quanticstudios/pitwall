@@ -551,8 +551,9 @@ form buttons disabled.
 
 #### Fleet
 
-When any paired computer runs a fleet, a Fleet bar sits above Tabs and Agents
-with the count of workers and pills for workers that need you or failed. A
+When any paired computer runs a fleet, a Fleet bar sits above Tabs and Agents.
+It counts workers and queued tickets, or, when any worker needs you or failed,
+shows pills with those counts instead. A
 computer running a fleet also shows a Fleet button in its Crew sheet.
 
 The Fleet screen lists each repository and its stacks, with the stack's pull
