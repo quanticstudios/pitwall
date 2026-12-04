@@ -3,6 +3,7 @@ package fleet
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -31,11 +32,16 @@ const (
 	AttentionFailed
 )
 
-// UnknownBase labels a repo's rail when origin/HEAD names no branch.
+// UnknownBase labels a repo's rail when neither origin/HEAD nor a local
+// default branch is known.
 const UnknownBase = "unknown"
 
 // OwnGroup names the group of lanes that belong to no stack.
 const OwnGroup = "On their own"
+
+// StallAfter is how long an idle worker before PR may sit before it reads
+// as stalled.
+const StallAfter = 10 * time.Minute
 
 // Input is what Graph reads.
 type Input struct {
@@ -83,27 +89,29 @@ const (
 
 // Lane is one worker or queued task.
 type Lane struct {
-	ID        string // the worker tab id, or owner + "/" + task id when queued
-	Workspace string // "" when queued
-	Owner     string // the orchestrator tab
-	Task      string // the fleet task id, "" for a worker with none
-	Ticket    string
-	Title     string
-	Branch    string
-	Onto      string
-	Queued    bool
-	WaitsFor  []Wait
-	Stage     Stage
-	Attention Attention
-	State     model.LaneState // the Crew phase, "" when queued
-	Driver    Driver
-	Lane      string // small, normal or big
-	Start     time.Time
-	Timebox   time.Duration
-	Elapsed   time.Duration // to now, or to its last phase change once done
-	Additions int
-	Deletions int
-	Crew      []Crew
+	ID         string // the worker tab id, or owner + "/" + task id when queued
+	Workspace  string // "" when queued
+	Owner      string // the orchestrator tab
+	Task       string // the fleet task id, "" for a worker with none
+	Ticket     string
+	Title      string
+	Branch     string
+	Onto       string
+	Queued     bool
+	WaitsFor   []Wait
+	Stage      Stage
+	Attention  Attention
+	State      model.LaneState // the Crew phase, "" when queued
+	Driver     Driver
+	Lane       string // small, normal or big
+	Start      time.Time
+	Timebox    time.Duration
+	Elapsed    time.Duration // to now, or to its last phase change once done
+	StateSince time.Time     `json:",omitempty"` // when l entered its current state
+	StateFor   time.Duration `json:",omitempty"` // time spent in the current state at build time
+	Additions  int
+	Deletions  int
+	Crew       []Crew
 	// Escalated is set once pitwall has started a replacement agent on the
 	// lane after repeat red checks: the outcome counts a respawn. Telling
 	// the parent, or a respawn that failed to start, leaves it false.
@@ -293,13 +301,17 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 			l.Driver.Model, l.Driver.Effort = p.Model, cmp.Or(l.Driver.Effort, p.Effort)
 		}
 	}
-	l.Start = cmp.Or(w.Lane.AttemptStart, w.Lane.Start)
+	l.Start = cmp.Or(w.Lane.AttemptStart, w.Lane.Start, historyStart(st, w.ID))
 	if !l.Start.IsZero() {
 		end := in.Now
 		if h := st.WorkerHistory[w.ID]; (l.State == model.LaneDone || l.State == model.LaneMerged) && len(h) > 0 {
 			end = h[len(h)-1].At
 		}
 		l.Elapsed = max(0, end.Sub(l.Start))
+	}
+	l.StateSince = stateSince(st, w.ID, l.State, l.Start)
+	if !l.StateSince.IsZero() {
+		l.StateFor = max(0, in.Now.Sub(l.StateSince))
 	}
 	stats := st.Stats[w.ID]
 	l.Additions, l.Deletions = stats.Additions, stats.Deletions
@@ -317,7 +329,7 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	if stats.Pushed {
 		l.Stage = StagePushed
 	}
-	if pr, ok := st.PRs[w.ID]; ok {
+	if pr, ok := st.PRs[w.ID]; ok && pr.State != model.PRClosed {
 		l.Stage = StagePR
 		if pr.CI() != model.CheckNone {
 			l.Stage = StageCI
@@ -440,6 +452,7 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 		s, inStack := stackOf[l]
 		g := groupRing[stackKey{repoOf(l), l.Owner, s.Name}]
 		pr, hasPR := st.PRs[l.Workspace]
+		hasPR = hasPR && pr.State != model.PRClosed
 		switch {
 		case hasPR:
 			l.Ring = &Ring{Branch: l.Branch, Base: cmp.Or(pr.Base, l.Onto), PR: pr.Number, State: pr.State, CI: pr.CI()}
@@ -499,12 +512,21 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 			gr.Name = s.Name
 		}
 		gr.Lanes = append(gr.Lanes, l)
-		if b := st.Stats[l.Workspace].DefaultBranch; b != "" && repos[repoIdx[root]].Base == UnknownBase {
+		stacked := l.Onto != "" || l.Ring != nil && l.Ring.Under != nil
+		if b := repoBase(st.Stats[l.Workspace], stacked); b != "" && repos[repoIdx[root]].Base == UnknownBase {
 			repos[repoIdx[root]].Base = b
 		}
 	}
+	// Orchestrator order keeps each orchestrator's rows contiguous in All view.
+	orchOrder := map[string]int{}
+	for _, l := range lanes {
+		if _, ok := orchOrder[l.Owner]; !ok {
+			orchOrder[l.Owner] = len(orchOrder)
+		}
+	}
 	for _, gr := range groups {
-		// Fan-in members first, then up the stack; task order, then start.
+		// Fan-in members first, then up the stack; by orchestrator in OwnGroup,
+		// then task order, then start.
 		rank := func(l *Lane) int {
 			if l.Land == LandGroup || gr.Ring == nil {
 				return 0
@@ -513,10 +535,14 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 		}
 		start := func(l *Lane) time.Time {
 			lane := byID[l.Workspace].Lane
-			return cmp.Or(lane.OrigStart, lane.Start)
+			return cmp.Or(lane.OrigStart, lane.Start, historyStart(st, l.Workspace))
 		}
 		slices.SortStableFunc(gr.Lanes, func(a, b *Lane) int {
-			return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(taskOrder[a], taskOrder[b]),
+			ownerCmp := 0
+			if gr.Ring == nil {
+				ownerCmp = cmp.Compare(orchOrder[a.Owner], orchOrder[b.Owner])
+			}
+			return cmp.Or(ownerCmp, cmp.Compare(rank(a), rank(b)), cmp.Compare(taskOrder[a], taskOrder[b]),
 				start(a).Compare(start(b)), cmp.Compare(order[a.Workspace], order[b.Workspace]))
 		})
 	}
@@ -532,7 +558,7 @@ func group(st model.State, lanes []*Lane, byID map[string]model.Workspace, order
 	for i := range repos {
 		for _, o := range repos[i].Groups {
 			for _, l := range o.Lanes {
-				if b := st.Stats[l.Owner].DefaultBranch; b != "" && repos[i].Base == UnknownBase && repoOf(l) == repoID(byID[l.Owner]) {
+				if b := repoBase(st.Stats[l.Owner], false); b != "" && repos[i].Base == UnknownBase && repoOf(l) == repoID(byID[l.Owner]) {
 					repos[i].Base = b
 				}
 			}
@@ -555,4 +581,79 @@ func depth(r *Ring) int {
 		n++
 	}
 	return n
+}
+
+// StateDuration is how long l has been in its current state at now, falling
+// back to total elapsed time when no per-state timestamp was recorded.
+func (l *Lane) StateDuration(now time.Time) time.Duration {
+	if l.Queued || l.Stage == StageMerged {
+		return 0
+	}
+	if !l.StateSince.IsZero() && !now.IsZero() {
+		if l.State == model.LaneDone || l.State == model.LaneMerged {
+			return l.StateFor
+		}
+		return max(0, now.Sub(l.StateSince))
+	}
+	if l.StateFor > 0 {
+		return l.StateFor
+	}
+	return l.Elapsed
+}
+
+// Stalled reports whether l is idle before PR past StallAfter at now.
+func (l *Lane) Stalled(now time.Time) bool {
+	return !l.Queued && l.State == model.LaneIdle && l.Stage < StagePR &&
+		l.Attention == AttentionNone && l.StateDuration(now) >= StallAfter
+}
+
+func stateSince(st model.State, id string, state model.LaneState, fallback time.Time) time.Time {
+	if h := st.WorkerHistory[id]; len(h) > 0 && h[len(h)-1].State == state {
+		i := len(h) - 1
+		for i > 0 && h[i-1].State == state {
+			i--
+		}
+		if !h[i].At.IsZero() {
+			return h[i].At
+		}
+	}
+	var latest, waiting time.Time
+	for _, a := range st.Activities {
+		if a.WorkspaceID != id || a.UpdatedAt.IsZero() {
+			continue
+		}
+		if a.UpdatedAt.After(latest) {
+			latest = a.UpdatedAt
+		}
+		switch a.State {
+		case model.StateAwaitingInput, model.StatePendingApproval, model.StatePlanReady:
+			if a.UpdatedAt.After(waiting) {
+				waiting = a.UpdatedAt
+			}
+		}
+	}
+	if state == model.LaneNeedsYou && !waiting.IsZero() {
+		return waiting
+	}
+	if !latest.IsZero() {
+		return latest
+	}
+	return fallback
+}
+
+func historyStart(st model.State, id string) time.Time {
+	if h := st.WorkerHistory[id]; len(h) > 0 {
+		return h[0].At
+	}
+	return time.Time{}
+}
+
+func repoBase(s model.BranchStats, stacked bool) string {
+	if s.DefaultBranch != "" {
+		return s.DefaultBranch
+	}
+	if stacked || s.Base == "" {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(s.Base, "refs/remotes/origin/"), "refs/heads/")
 }

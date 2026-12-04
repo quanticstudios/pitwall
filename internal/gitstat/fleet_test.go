@@ -21,6 +21,45 @@ func TestOriginDefaultBranch(t *testing.T) {
 	}
 }
 
+func TestDefaultBranchWithoutRemote(t *testing.T) {
+	dir := repo(t)
+	runGit(t, dir, "branch", "-m", "main", "master")
+	st, err := Stats(t.Context(), dir)
+	if err != nil || st.DefaultBranch != "master" {
+		t.Fatalf("no remote on master: %+v, %v; want DefaultBranch master", st, err)
+	}
+	runGit(t, dir, "switch", "-c", "feature")
+	writeFile(t, dir, "a.txt", "hi\n")
+	commit(t, dir)
+	st, err = Stats(t.Context(), dir)
+	if err != nil || st.DefaultBranch != "master" || st.Pushed {
+		t.Fatalf("no remote on feature: %+v, %v; want DefaultBranch master, Pushed false", st, err)
+	}
+	runGit(t, dir, "switch", "-c", "stacked")
+	writeFile(t, dir, "b.txt", "next\n")
+	commit(t, dir)
+	st, err = StatsFrom(t.Context(), dir, "feature")
+	if err != nil || st.DefaultBranch != "master" || st.Base != "refs/heads/feature" {
+		t.Fatalf("no remote stacked: %+v, %v; want DefaultBranch master, Base refs/heads/feature", st, err)
+	}
+	// A repo with no main/master falls back to its main checkout's local branch,
+	// even when StatsFrom runs inside a linked worker worktree on another branch.
+	runGit(t, dir, "branch", "-D", "master")
+	runGit(t, dir, "switch", "-c", "trunk")
+	st, err = Stats(t.Context(), dir)
+	if err != nil || st.DefaultBranch != "trunk" {
+		t.Fatalf("no remote on custom branch: %+v, %v; want DefaultBranch trunk", st, err)
+	}
+	wt := t.TempDir() + "/worker-feature"
+	runGit(t, dir, "worktree", "add", "-b", "worker-feature", wt, "trunk")
+	writeFile(t, wt, "c.txt", "wt\n")
+	commit(t, wt)
+	st, err = StatsFrom(t.Context(), wt, "trunk")
+	if err != nil || st.DefaultBranch != "trunk" || st.Base != "refs/heads/trunk" {
+		t.Fatalf("linked worktree on custom default: %+v, %v; want DefaultBranch trunk, Base refs/heads/trunk", st, err)
+	}
+}
+
 func TestPushed(t *testing.T) {
 	dir := repo(t)
 	remote := t.TempDir()

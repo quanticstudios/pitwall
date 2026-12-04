@@ -391,6 +391,116 @@ func TestStageAndAttention(t *testing.T) {
 	}
 }
 
+func TestNoPlanStageElapsedAndLocalBase(t *testing.T) {
+	f := newFx()
+	f.st.WorkerHistory = map[string][]model.WorkerEvent{}
+	f.tab("o", "", "/local", "master")
+	f.tab("trust", "o", "/local", "master")
+	f.tab("work", "o", "/remote", "eng-3617-wire")
+	f.tab("done", "o", "/remote", "fix-669-review")
+	f.tab("form", "o", "/remote", "form-wait")
+	f.tab("closedpr", "o", "/remote", "old-pr")
+
+	f.act("trust", model.StateAwaitingInput)
+	f.act("work", model.StateWorking)
+	f.act("done", model.StateCompleted)
+	f.act("closedpr", model.StateWorking)
+	f.st.Forms = []model.Form{{ID: "f1", WorkspaceID: "form", Waits: true}}
+	f.st.PRs["closedpr"] = model.PR{Number: 99, State: model.PRClosed, Base: "main"}
+
+	f.st.Stats["trust"] = model.BranchStats{Base: "refs/heads/master"}
+	f.st.Stats["work"] = model.BranchStats{DefaultBranch: "main", Additions: 14}
+	f.st.Stats["done"] = model.BranchStats{DefaultBranch: "main"}
+
+	f.st.WorkerHistory["trust"] = []model.WorkerEvent{{State: model.LaneNeedsYou, At: t0.Add(-42 * time.Minute)}}
+	f.st.WorkerHistory["work"] = []model.WorkerEvent{{State: model.LaneWorking, At: t0.Add(-28 * time.Minute)}}
+	f.st.WorkerHistory["done"] = []model.WorkerEvent{
+		{State: model.LaneWorking, At: t0.Add(-15 * time.Minute)},
+		{State: model.LaneDone, At: t0.Add(-5 * time.Minute)},
+	}
+	f.st.WorkerHistory["form"] = []model.WorkerEvent{{State: model.LaneNeedsYou, At: t0.Add(-12 * time.Minute)}}
+
+	g := f.build()
+	if len(g.Repos) != 2 || g.Repos[0].Base != "master" || g.Repos[1].Base != "main" {
+		t.Fatalf("repos = %+v, want bases master and main", g.Repos)
+	}
+	byID := map[string]*Lane{}
+	for _, l := range g.Lanes() {
+		byID[l.ID] = l
+	}
+	if l := byID["trust"]; l.Stage != StageWorking || l.State != model.LaneNeedsYou || l.Attention != AttentionNeedsYou || l.Elapsed != 42*time.Minute {
+		t.Errorf("trust: stage=%v state=%v att=%v elapsed=%v", l.Stage, l.State, l.Attention, l.Elapsed)
+	}
+	if l := byID["work"]; l.Stage != StageWorking || l.Attention != AttentionNone || l.Elapsed != 28*time.Minute {
+		t.Errorf("work: stage=%v att=%v elapsed=%v", l.Stage, l.Attention, l.Elapsed)
+	}
+	if l := byID["done"]; l.Stage != StageWorking || l.Elapsed != 10*time.Minute {
+		t.Errorf("done: stage=%v elapsed=%v, want Working and frozen 10m", l.Stage, l.Elapsed)
+	}
+	if l := byID["form"]; l.Stage != StageWorking || l.State != model.LaneNeedsYou || l.Attention != AttentionNeedsYou || l.Elapsed != 12*time.Minute {
+		t.Errorf("form: stage=%v state=%v att=%v elapsed=%v", l.Stage, l.State, l.Attention, l.Elapsed)
+	}
+	if l := byID["closedpr"]; l.Stage != StageWorking || l.Ring != nil {
+		t.Errorf("closed PR: stage=%v ring=%+v, want Working and no ring", l.Stage, l.Ring)
+	}
+}
+
+func TestPlanWithoutLaneUsesHistoryStart(t *testing.T) {
+	f := newFx()
+	f.st.WorkerHistory = map[string][]model.WorkerEvent{
+		"w1": {{State: model.LaneWorking, At: t0.Add(-19 * time.Minute)}},
+	}
+	f.tab("o", "", "/r", "main")
+	f.tab("w1", "o", "/r", "eng-1")
+	f.act("w1", model.StateWorking)
+	f.st.Fleet["o"] = model.FleetPlan{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-1", Workspace: "w1"}}}
+	l := f.build().Lanes()[0]
+	if l.Elapsed != 19*time.Minute || l.Start != t0.Add(-19*time.Minute) {
+		t.Fatalf("planned worker without --lane: start=%v elapsed=%v, want 19m", l.Start, l.Elapsed)
+	}
+}
+
+func TestElapsedAdvancesWithClock(t *testing.T) {
+	f := newFx()
+	f.tab("o", "", "/r", "main")
+	f.tab("planned", "o", "/r", "eng-1")
+	f.tab("noplan", "o", "/r", "eng-2")
+	f.tab("done", "o", "/r", "eng-3")
+	f.act("planned", model.StateWorking)
+	f.act("noplan", model.StateWorking)
+	f.act("done", model.StateCompleted)
+	f.st.Workspaces[1].Lane.Start = t0.Add(-10 * time.Minute)
+	f.st.WorkerHistory = map[string][]model.WorkerEvent{
+		"noplan": {{State: model.LaneWorking, At: t0.Add(-7 * time.Minute)}},
+		"done": {
+			{State: model.LaneWorking, At: t0.Add(-20 * time.Minute)},
+			{State: model.LaneDone, At: t0.Add(-12 * time.Minute)},
+		},
+	}
+
+	elapsedOf := func(now time.Time) map[string]time.Duration {
+		g := Build(Input{State: f.st, Now: now})
+		out := map[string]time.Duration{}
+		for _, l := range g.Lanes() {
+			out[l.ID] = l.Elapsed
+		}
+		return out
+	}
+
+	at0 := elapsedOf(t0)
+	at1 := elapsedOf(t0.Add(time.Minute))
+	at5 := elapsedOf(t0.Add(5 * time.Minute))
+	if at0["planned"] != 10*time.Minute || at1["planned"] != 11*time.Minute || at5["planned"] != 15*time.Minute {
+		t.Errorf("planned elapsed: t0=%v t1=%v t5=%v", at0["planned"], at1["planned"], at5["planned"])
+	}
+	if at0["noplan"] != 7*time.Minute || at1["noplan"] != 8*time.Minute || at5["noplan"] != 12*time.Minute {
+		t.Errorf("no-plan elapsed: t0=%v t1=%v t5=%v", at0["noplan"], at1["noplan"], at5["noplan"])
+	}
+	if at0["done"] != 8*time.Minute || at5["done"] != 8*time.Minute {
+		t.Errorf("done elapsed must stay frozen: t0=%v t5=%v", at0["done"], at5["done"])
+	}
+}
+
 func TestCrew(t *testing.T) {
 	f := newFx()
 	f.tab("o", "", "/r", "main")
@@ -448,4 +558,56 @@ func many(n int) *fx {
 	plan.Tasks = append(plan.Tasks, model.FleetTask{ID: "q", Ticket: "ENG-5000", Title: "Queued with a title long enough to need cutting short on the map", Onto: "eng-w07", WaitsFor: []model.FleetWait{{Task: "tw07"}}})
 	f.st.Fleet["o"] = plan
 	return f
+}
+
+func TestStateDurationIdleAndStalled(t *testing.T) {
+	f := newFx()
+	f.tab("o", "", "/r", "main")
+	f.tab("w-idle", "o", "/r", "eng-idle")
+	f.tab("w-stalled", "o", "/r", "eng-stalled")
+	f.tab("w-pr", "o", "/r", "eng-pr")
+
+	f.st.Activities = []model.Activity{
+		{PaneID: "p-idle", WorkspaceID: "w-idle", State: model.StateCompleted, UpdatedAt: t0.Add(-4 * time.Minute)},
+		{PaneID: "p-stalled", WorkspaceID: "w-stalled", State: model.StateCompleted, UpdatedAt: t0.Add(-12 * time.Minute)},
+		{PaneID: "p-pr", WorkspaceID: "w-pr", State: model.StateCompleted, UpdatedAt: t0.Add(-20 * time.Minute)},
+	}
+	f.st.Reports = map[string][]model.Report{
+		"o": {
+			{Tab: "w-idle", Pane: "p-idle", Status: model.ReportProgress, Turn: 1, At: t0.Add(-4 * time.Minute)},
+			{Tab: "w-stalled", Pane: "p-stalled", Status: model.ReportProgress, Turn: 1, At: t0.Add(-12 * time.Minute)},
+			{Tab: "w-pr", Pane: "p-pr", Status: model.ReportProgress, Turn: 1, At: t0.Add(-20 * time.Minute)},
+		},
+	}
+	f.st.WorkerHistory = map[string][]model.WorkerEvent{
+		"w-idle":    {{State: model.LaneWorking, At: t0.Add(-25 * time.Minute)}, {State: model.LaneIdle, At: t0.Add(-4 * time.Minute)}},
+		"w-stalled": {{State: model.LaneWorking, At: t0.Add(-30 * time.Minute)}, {State: model.LaneIdle, At: t0.Add(-12 * time.Minute)}},
+		"w-pr":      {{State: model.LaneWorking, At: t0.Add(-40 * time.Minute)}, {State: model.LanePROpen, At: t0.Add(-20 * time.Minute)}},
+	}
+	f.st.Stats["w-stalled"] = model.BranchStats{Pushed: true, DefaultBranch: "main"}
+	f.pr("w-pr", 42, "main", model.CheckNone)
+
+	g := f.build()
+	byID := map[string]*Lane{}
+	for _, l := range g.Lanes() {
+		byID[l.ID] = l
+	}
+
+	idle := byID["w-idle"]
+	if idle.State != model.LaneIdle || idle.StateFor != 4*time.Minute || idle.Elapsed != 25*time.Minute || idle.Stalled(t0) {
+		t.Fatalf("w-idle = state:%v stateFor:%v elapsed:%v stalled:%v", idle.State, idle.StateFor, idle.Elapsed, idle.Stalled(t0))
+	}
+	if !idle.Stalled(t0.Add(6 * time.Minute)) {
+		t.Fatal("w-idle should become stalled once clock crosses StallAfter")
+	}
+
+	st := byID["w-stalled"]
+	if st.State != model.LaneIdle || st.Stage != StagePushed || st.StateFor != 12*time.Minute || !st.Stalled(t0) {
+		t.Fatalf("w-stalled = state:%v stage:%v stateFor:%v stalled:%v", st.State, st.Stage, st.StateFor, st.Stalled(t0))
+	}
+
+	pr := byID["w-pr"]
+	if pr.Stage != StagePR || pr.Stalled(t0) {
+		t.Fatalf("w-pr should not be stalled past PR: stage=%v stalled=%v", pr.Stage, pr.Stalled(t0))
+	}
 }

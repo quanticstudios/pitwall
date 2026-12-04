@@ -37,17 +37,16 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 	var acts []Activity
 	for _, a := range s.Activities {
 		if a.WorkspaceID == w.ID {
+			switch a.State {
+			case StateAwaitingInput, StatePendingApproval, StatePlanReady:
+				return LaneNeedsYou
+			}
 			acts = append(acts, a)
 		}
 	}
 	act := Aggregate(acts)
-	if act != nil {
-		switch act.State {
-		case StateAwaitingInput, StatePendingApproval, StatePlanReady:
-			return LaneNeedsYou
-		case StateError:
-			return LaneFailed
-		}
+	if act != nil && act.State == StateError {
+		return LaneFailed
 	}
 	pr, hasPR := s.PRs[w.ID]
 	if hasPR && pr.State == PROpen && pr.CI() == CheckPending {
@@ -91,7 +90,15 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 	}
 	if act != nil {
 		switch act.State {
-		case StateCompleted, StatePROpen, StateParked:
+		case StateCompleted:
+			// A worker that ended its turn without DONE and with no question
+			// (recorded as ReportProgress) is idle rather than done.
+			if r, ok := s.latestReport(w.ID); ok && r.Status == ReportProgress &&
+				(act.UpdatedAt.IsZero() || r.At.IsZero() || !r.At.Before(act.UpdatedAt.Add(-time.Second))) {
+				return LaneIdle
+			}
+			return LaneDone
+		case StatePROpen, StateParked:
 			return LaneDone
 		case StateWorking:
 			if act.Background {
@@ -103,4 +110,20 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 		return LaneDone
 	}
 	return LaneIdle
+}
+
+func (s *State) latestReport(wsID string) (Report, bool) {
+	var best Report
+	var found bool
+	for _, rs := range s.Reports {
+		for _, r := range rs {
+			if r.Tab != wsID {
+				continue
+			}
+			if !found || r.At.After(best.At) || (r.At.Equal(best.At) && r.Turn > best.Turn) {
+				best, found = r, true
+			}
+		}
+	}
+	return best, found
 }

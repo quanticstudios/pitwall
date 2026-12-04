@@ -18,6 +18,8 @@ func (d *Daemon) recordWorkerHistory(now time.Time) {
 	for _, w := range d.st.Workspaces {
 		if w.Parent != "" {
 			workers = append(workers, w)
+		} else if _, _, ok := d.st.FleetTaskOf(w.ID); ok {
+			workers = append(workers, w)
 		}
 	}
 	if len(workers) == 0 {

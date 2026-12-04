@@ -46,6 +46,22 @@ func TestWorkerLaneState(t *testing.T) {
 			want: LaneNeedsYou,
 		},
 		{
+			name: "plan ready beats working in another pane",
+			st: State{Activities: []Activity{
+				{PaneID: "p1", WorkspaceID: "w1", State: StateWorking},
+				{PaneID: "p2", WorkspaceID: "w1", State: StatePlanReady},
+			}},
+			want: LaneNeedsYou,
+		},
+		{
+			name: "awaiting input beats error in another pane",
+			st: State{Activities: []Activity{
+				{PaneID: "p1", WorkspaceID: "w1", State: StateError},
+				{PaneID: "p2", WorkspaceID: "w1", State: StateAwaitingInput},
+			}},
+			want: LaneNeedsYou,
+		},
+		{
 			name: "error overrides PR open",
 			st: State{
 				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateError}},
@@ -96,6 +112,25 @@ func TestWorkerLaneState(t *testing.T) {
 		{
 			name: "completed without PR",
 			st:   State{Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted}}},
+			want: LaneDone,
+		},
+		{
+			name: "turn ended without DONE is idle",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted}},
+				Reports:    map[string][]Report{"orch": {{Tab: "w1", Pane: "p1", Status: ReportProgress, Turn: 1}}},
+			},
+			want: LaneIdle,
+		},
+		{
+			name: "turn ended with DONE is done",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted}},
+				Reports: map[string][]Report{"orch": {
+					{Tab: "w1", Pane: "p1", Status: ReportProgress, Turn: 1},
+					{Tab: "w1", Pane: "p1", Status: ReportDone, Turn: 2},
+				}},
+			},
 			want: LaneDone,
 		},
 		{

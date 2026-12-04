@@ -86,10 +86,16 @@ func StatsFrom(ctx context.Context, worktree, onto string) (model.BranchStats, e
 	if base == "" {
 		base = ontoRefWith(ctx, r, worktree, createdFromWith(ctx, r, worktree))
 	}
+	if stats.DefaultBranch == "" {
+		stats.DefaultBranch = localDefaultBranchWith(ctx, r, worktree, commonDir)
+	}
 	if base == "" {
 		base, err = defaultRefWith(ctx, r, worktree)
 		if err != nil || base == "" {
 			return stats, err
+		}
+		if stats.DefaultBranch == "" {
+			stats.DefaultBranch = BranchName(base)
 		}
 	}
 	stats.Base = base
@@ -632,6 +638,32 @@ func pushedWith(ctx context.Context, r runner, dir string) bool {
 	}
 	_, err = r.git(ctx, dir, "merge-base", "--is-ancestor", "--", "HEAD", "refs/remotes/origin/"+branch)
 	return err == nil
+}
+
+// localDefaultBranchWith resolves the repository's local default branch when
+// origin/HEAD is absent: main or master first, else the main checkout's HEAD
+// (via commonDir so a linked worker worktree does not report its own branch).
+func localDefaultBranchWith(ctx context.Context, r runner, dir, commonDir string) string {
+	for _, name := range []string{"main", "master"} {
+		for _, ref := range []string{"refs/remotes/origin/" + name, "refs/heads/" + name} {
+			if _, err := r.git(ctx, dir, "rev-parse", "--verify", "--quiet", ref); err == nil {
+				return name
+			} else if exitCode(err) != 1 || ctx.Err() != nil {
+				return ""
+			}
+		}
+	}
+	if commonDir != "" {
+		out, err := r.git(ctx, dir, "--git-dir="+commonDir, "symbolic-ref", "--quiet", "HEAD")
+		if err == nil {
+			if ref := strings.TrimSpace(out); ref != "" {
+				if _, verr := r.git(ctx, dir, "rev-parse", "--verify", "--quiet", ref); verr == nil {
+					return BranchName(ref)
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func defaultRefWith(ctx context.Context, r runner, dir string) (string, error) {
