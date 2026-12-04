@@ -830,7 +830,7 @@ and an empty plan map.
 ```
 
 ```json
-{"type": "result", "id": "f1", "ok": true, "data": {"session": {"id": "s1", "name": "work"}, "owner": "", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Branch": "demo-1"}]}}}}
+{"type": "result", "id": "f1", "ok": true, "data": {"session": {"id": "s1", "name": "work"}, "owner": "", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Branch": "demo-1"}]}}, "graph": {"Orchestrators": [], "Repos": []}}}
 ```
 
 `plans` maps orchestrator tab IDs to their plans, including retained plans
@@ -852,7 +852,7 @@ connection is active. `unsubscribeFleet` ends it.
 ```
 
 ```json
-{"type": "fleet", "session": {"id": "s1", "name": "work"}, "owner": "w1", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Branch": "demo-1"}]}}}
+{"type": "fleet", "session": {"id": "s1", "name": "work"}, "owner": "w1", "plans": {"w1": {"Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Branch": "demo-1"}]}}, "graph": {"Orchestrators": [], "Repos": []}}
 ```
 
 ```json

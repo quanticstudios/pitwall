@@ -525,7 +525,8 @@ working, CI running (striped), PR open, needs you, failed, merged (green tick),
 idle, and done. Finished subagents from an ended turn drop out after 5 minutes
 (subagents in an active turn stay while it runs, and inactive running subagents
 age out after 2 hours), and the legend lists only states present in the drawn
-lanes.
+lanes. A lane for a fleet worker also shows its driver and its timebox
+meter, yellow once the worker runs past its timebox.
 
 When workers need you, a top banner reads "N needs you · <worker> ..." and each
 needs-you lane opens automatically at the top with the question, one button per
