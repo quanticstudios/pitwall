@@ -121,6 +121,9 @@ func (state RouteState) forPreset(preset config.AgentPreset) RouteState {
 
 func checkUsage(state RouteState, preset config.AgentPreset, provider model.Provider, threshold float64) (reason string, reset time.Time, unknown bool) {
 	modelName, _, _ := config.SplitArgs(preset.Agent, preset.Args)
+	if provider == model.ProviderAntigravity {
+		modelName, _ = flow.SplitAntigravityModel(modelName)
+	}
 	modelName = normalizeModelName(modelName)
 	_, family := codexModelKeys(modelName)
 	named := provider == model.ProviderCodex && family == "spark" || slices.ContainsFunc(state.Limits, func(limit flow.Limit) bool {
@@ -185,7 +188,7 @@ func normalizeModelName(name string) string {
 
 func limitApplies(limit flow.Limit, modelName string) bool {
 	if limit.Name == "" && limit.ID == "" {
-		return true
+		return limit.Provider != model.ProviderAntigravity
 	}
 	if modelName == "" {
 		return false
@@ -203,7 +206,16 @@ func limitApplies(limit flow.Limit, modelName string) bool {
 	if limit.Provider != model.ProviderAntigravity {
 		return modelName == name
 	}
-	// shortcut: Match agy groups by vendor until #650 supplies the model lists.
+	if models, ok := strings.CutPrefix(limit.Description, "Models within this group:"); ok {
+		for name := range strings.SplitSeq(models, ",") {
+			name = strings.ReplaceAll(strings.ReplaceAll(name, "(", " "), ")", " ")
+			if normalizeModelName(name) == modelName {
+				return true
+			}
+		}
+		return false
+	}
+	// shortcut: Use the vendor in the group name when agy omits the model list.
 	vendor, _, _ := strings.Cut(modelName, " ")
 	switch vendor {
 	case "gemini", "claude", "gpt":

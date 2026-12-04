@@ -184,6 +184,7 @@ func TestSelectNamedLimits(t *testing.T) {
 		limit(model.ProviderAntigravity, "Gemini Models", 90),
 		limit(model.ProviderAntigravity, "Claude and GPT models", 10),
 	}
+	agyLimits[0].Description = "Models within this group: Gemini 4 Neon, Orchestrator (Neon)"
 	for _, tc := range []struct {
 		name, agent, model string
 		limits             []flow.Limit
@@ -198,6 +199,8 @@ func TestSelectNamedLimits(t *testing.T) {
 		{name: "Codex Spark with only main usage is unknown", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{main}, unknown: true},
 		{name: "Codex Spark ignores a full main bucket", agent: "codex", model: "gpt-5.3-codex-spark", limits: []flow.Limit{limit(model.ProviderCodex, "GPT-Spark", 10), mainFull}},
 		{name: "agy Neon uses the Gemini group", agent: "agy", model: "gemini-4-neon", limits: agyLimits, reject: true},
+		{name: "agy Orchestrator Neon uses its reported group", agent: "agy", model: "orchestrator-neon-high", limits: agyLimits, reject: true},
+		{name: "agy model absent from the group description", agent: "agy", model: "gemini-custom", limits: agyLimits, unknown: true},
 		{name: "agy Claude uses the Claude and GPT group", agent: "agy", model: "Claude Opus 5.5", limits: agyLimits},
 		{name: "agy GPT uses the Claude and GPT group", agent: "agy", model: "gpt-5.6-sol", limits: agyLimits},
 		{name: "agy preset without a known group", agent: "agy", model: "custom", limits: agyLimits, unknown: true},

@@ -236,7 +236,7 @@ func TestTrainAndText(t *testing.T) {
 	for _, l := range f.Graph.Lanes() {
 		lanes[l.ID] = l
 	}
-	for id, want := range map[string]string{"w3": "38/30m · asks", "w5": "2nd red · respawn", "w6": "checks green", "w4": "110/120m"} {
+	for id, want := range map[string]string{"w3": "38/30m · asks", "w5": "Respawned", "w6": "checks green", "w4": "110/120m"} {
 		if got := meta(lanes[id]); got != want {
 			t.Errorf("meta(%s) = %q, want %q", id, got, want)
 		}

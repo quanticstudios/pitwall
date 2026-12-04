@@ -14,6 +14,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -60,6 +61,45 @@ func TestFleetScopeFiltersGraph(t *testing.T) {
 	f, _ = u.fleetFrame(&st, time.Now())
 	if u.fleet.view.Scope != "" || len(f.Graph.Orchestrators) != 1 || f.Graph.Orchestrators[0].ID != "orch" {
 		t.Fatalf("scope after the orchestrator left: %q, %+v", u.fleet.view.Scope, f.Graph.Orchestrators)
+	}
+}
+
+func TestFleetScopeFollowsSavedChoice(t *testing.T) {
+	u, b, keys, frame, _ := fleetWindow(t)
+	b.st.Workspaces = append(b.st.Workspaces, model.Workspace{ID: "other", SessionID: "s1", Name: "Other"})
+	b.st.Fleet["other"] = model.FleetPlan{Tasks: []model.FleetTask{{ID: "next", Ticket: "T-200"}}}
+	s := b.st.Session("s1")
+	s.FleetOwner = "other"
+	frame()
+	keys(press("F", ctrlAlt))
+	check := func(want string, count int) {
+		t.Helper()
+		st := b.State()
+		f, _ := u.fleetFrame(&st, time.Now())
+		if u.fleet.view.Scope != want || len(f.Graph.Orchestrators) != count ||
+			want != "" && f.Graph.Orchestrators[0].ID != want {
+			t.Fatalf("scope %q, graph %+v, want %q with %d orchestrators", u.fleet.view.Scope, f.Graph.Orchestrators, want, count)
+		}
+	}
+	check("other", 1)
+	u.fleet.view.Scope = ""
+	frame()
+	check("", 2)
+	s.FleetOwner = "orch"
+	frame()
+	check("orch", 1)
+	s.FleetOwner = ""
+	frame()
+	check("", 2)
+
+	delete(b.st.Fleet, "other")
+	s.FleetOwner = "other"
+	frame()
+	st := b.State()
+	f, _ := u.fleetFrame(&st, time.Now())
+	if u.fleet.view.Scope != "other" || len(f.Graph.Lanes()) != 0 ||
+		!slices.ContainsFunc(f.Orchestrators, func(o graph.Orchestrator) bool { return o.ID == "other" }) {
+		t.Fatalf("saved scope with no workers: %q, graph %+v, choices %+v", u.fleet.view.Scope, f.Graph, f.Orchestrators)
 	}
 }
 

@@ -1813,7 +1813,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	switch m.Routing {
 	case config.RoutingAuto:
 		if settings.Fleet.Routing != config.RoutingAuto && d.o.Limits != nil {
-			d.refreshFleetLimits()
+			d.refreshFleetLimits(ctx, settings)
 		}
 		settings.Fleet.Routing = config.RoutingAuto
 	case config.RoutingStatic:

@@ -22,6 +22,7 @@ import (
 type fleetRouting struct {
 	limits    []flow.Limit
 	cooldowns map[string]map[model.Provider]time.Time
+	agy       flow.AntigravityLimits
 }
 
 // fleetLimitsLoop reads limits off the launch path. Limit.Seen is the time
@@ -34,7 +35,7 @@ func (d *Daemon) fleetLimitsLoop(ctx context.Context) {
 	defer t.Stop()
 	for {
 		if s, on := d.fleetOn(); on && s.Fleet.Routing == config.RoutingAuto {
-			d.refreshFleetLimits()
+			d.refreshFleetLimits(ctx, s)
 		}
 		select {
 		case <-ctx.Done():
@@ -44,8 +45,13 @@ func (d *Daemon) fleetLimitsLoop(ctx context.Context) {
 	}
 }
 
-func (d *Daemon) refreshFleetLimits() {
+func (d *Daemon) refreshFleetLimits(ctx context.Context, s config.Settings) {
 	limits := d.o.Limits()
+	if slices.ContainsFunc(s.Presets, func(p config.AgentPreset) bool {
+		return agent.Identify("", p.Agent) == model.ProviderAntigravity
+	}) {
+		limits = slices.Concat(limits, d.routing.agy.Read(ctx, false))
+	}
 	d.mu.Lock()
 	d.routing.limits = limits
 	d.mu.Unlock()
@@ -102,6 +108,9 @@ func (d *Daemon) routeWorkspace(s config.Settings, m *proto.NewWorkspace, brief 
 		var reasons []string
 		for _, r := range decision.Rejected {
 			reasons = append(reasons, r.Reason)
+		}
+		if !decision.NextReset.IsZero() {
+			reasons = append(reasons, "usage resets at "+decision.NextReset.UTC().Format(time.RFC3339))
 		}
 		return "", nil, fmt.Errorf("no eligible preset on the %s lane: %s", m.Lane, strings.Join(reasons, "; "))
 	}
