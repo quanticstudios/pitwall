@@ -192,7 +192,7 @@ func (s *State) tabActivities() (map[string]*Activity, map[string]bool) {
 	}
 	acts := map[string][]Activity{}
 	for _, a := range s.Activities {
-		if a.PaneID != "" && exited[a.PaneID] {
+		if a.PaneID != "" && exited[a.PaneID] && a.State != StateError {
 			continue
 		}
 		acts[a.WorkspaceID] = append(acts[a.WorkspaceID], s.AwaitPR(a))
@@ -220,9 +220,9 @@ func (s *State) tabActivities() (map[string]*Activity, map[string]bool) {
 }
 
 // TabActivities returns each tab's effective activity keyed by workspace ID:
-// its live panes' activities with AwaitPR applied, aggregated by state
-// priority, and promoted to StateWatching when a finished root tab has live
-// workers still working.
+// its live panes' activities (plus exited panes' errors) with AwaitPR applied,
+// aggregated by state priority, and promoted to StateWatching when a finished
+// root tab has live workers still working.
 func (s *State) TabActivities() map[string]*Activity {
 	acts, _ := s.tabActivities()
 	return acts

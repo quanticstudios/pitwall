@@ -106,7 +106,6 @@ func Tabs(state model.State, session string, only map[string]bool) []Tab {
 // a tab's machine and its number there ("" for this one); nil numbers
 // every tab here.
 func Rows(state model.State, session string, only map[string]bool, where func(model.Workspace) (string, int)) []Tab {
-	tabActs := state.TabActivities()
 	out := []Tab{}
 	for i, w := range state.Numbered(session) {
 		if only != nil && !only[w.ID] {
@@ -137,18 +136,6 @@ func Rows(state model.State, session string, only map[string]bool, where func(mo
 			for _, a := range state.Activities {
 				if a.PaneID == p.ID && !a.QuietSince.IsZero() {
 					t.QuietSince = &a.QuietSince
-				}
-			}
-			if !p.Exited {
-				if act := tabActs[w.ID]; act != nil {
-					st, q := activityState(*act)
-					if st == "blocked" || act.Provider != "" || p.Provider != "" || t.Agent == "" {
-						t.State, t.Question = st, q
-						if !act.UpdatedAt.IsZero() {
-							since := act.UpdatedAt
-							t.Since = &since
-						}
-					}
 				}
 			}
 		}
@@ -252,21 +239,6 @@ func AgentOf(p model.Pane) string {
 //	""       an agent the pane was started with has not been seen running yet
 //
 // question is the blocked agent's question or approval detail.
-// activityState maps a live activity to ls --json and wait's state and question.
-func activityState(a model.Activity) (st, question string) {
-	switch a.State {
-	case model.StatePendingApproval, model.StateAwaitingInput, model.StatePlanReady:
-		return "blocked", a.Detail
-	case model.StateCompleted, model.StateError:
-		return "done", ""
-	case model.StateParked:
-		return "parked", ""
-	case model.StatePROpen:
-		return "pr-open", ""
-	}
-	return "working", ""
-}
-
 func PaneState(state model.State, p model.Pane) (agent, st, question string) {
 	agent = AgentOf(p)
 	if p.Exited {
@@ -275,14 +247,22 @@ func PaneState(state model.State, p model.Pane) (agent, st, question string) {
 	i := slices.IndexFunc(state.Activities, func(a model.Activity) bool { return a.PaneID == p.ID })
 	if i >= 0 {
 		a := state.AwaitPR(state.Activities[i])
-		st, q := activityState(a)
-		if st == "blocked" {
-			return agent, st, q // an OSC notice blocks before pitwall knows the agent
+		switch a.State {
+		case model.StatePendingApproval, model.StateAwaitingInput, model.StatePlanReady:
+			return agent, "blocked", a.Detail // an OSC notice blocks before pitwall knows the agent
 		}
 		if agent != "" && p.Provider == "" {
 			return agent, "", ""
 		}
-		return agent, st, q
+		switch a.State {
+		case model.StateCompleted, model.StateError:
+			return agent, "done", ""
+		case model.StateParked:
+			return agent, "parked", ""
+		case model.StatePROpen:
+			return agent, "pr-open", ""
+		}
+		return agent, "working", ""
 	}
 	switch {
 	case agent != "" && p.Provider == "":

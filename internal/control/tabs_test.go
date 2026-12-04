@@ -94,3 +94,58 @@ func TestRepeatingSplitPane(t *testing.T) {
 		t.Errorf("secondary pane's repeat marker: %+v", rows[0])
 	}
 }
+
+// TestRowsKeepMainPaneState checks that ls --json keeps the main pane's state
+// (matching pitwall wait and docs/agent-skill.md), rather than adopting the
+// sidebar's Watching or multi-pane aggregate state.
+func TestRowsKeepMainPaneState(t *testing.T) {
+	t.Run("finished orchestrator with working worker", func(t *testing.T) {
+		st := model.State{
+			Sessions: []model.Session{{ID: "m", Name: "main", Order: []string{"orch", "kid"}}},
+			Workspaces: []model.Workspace{
+				{ID: "orch", SessionID: "m", Name: "orch", NameSet: true, Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}}, ActiveTab: "t1"},
+				{ID: "kid", SessionID: "m", Name: "kid", NameSet: true, Parent: "orch", Tabs: []model.Tab{{ID: "t2", Layout: &layout.Node{Pane: "p2"}}}, ActiveTab: "t2"},
+			},
+			Panes: []model.Pane{
+				{ID: "p1", WorkspaceID: "orch", Provider: model.ProviderClaude},
+				{ID: "p2", WorkspaceID: "kid", Provider: model.ProviderCodex},
+			},
+			Activities: []model.Activity{
+				{PaneID: "p1", WorkspaceID: "orch", Provider: model.ProviderClaude, State: model.StateCompleted},
+				{PaneID: "p2", WorkspaceID: "kid", Provider: model.ProviderCodex, State: model.StateWorking},
+			},
+		}
+		rows := Tabs(st, "m", nil)
+		if len(rows) != 2 {
+			t.Fatalf("got %d rows, want 2: %+v", len(rows), rows)
+		}
+		if rows[0].State != "done" || rows[1].State != "working" {
+			t.Fatalf("got states [%q, %q], want [done, working]", rows[0].State, rows[1].State)
+		}
+	})
+
+	t.Run("multi-pane main done with secondary working", func(t *testing.T) {
+		st := driveState(model.ProviderClaude, model.StateCompleted, false, 0)
+		st.Workspaces[0].Tabs[0].Layout = &layout.Node{Children: []*layout.Node{{Pane: "p"}, {Pane: "q"}}}
+		st.Panes = append(st.Panes, model.Pane{ID: "q", WorkspaceID: "w", Provider: model.ProviderCodex})
+		st.Activities = append(st.Activities, model.Activity{PaneID: "q", WorkspaceID: "w", Provider: model.ProviderCodex, State: model.StateWorking})
+		rows := Tabs(st, "m", nil)
+		if len(rows) != 1 || rows[0].State != "done" {
+			t.Fatalf("got rows %+v, want 1 row with state done", rows)
+		}
+	})
+
+	t.Run("multi-pane main working with secondary blocked", func(t *testing.T) {
+		st := driveState(model.ProviderClaude, model.StateWorking, false, 0)
+		st.Workspaces[0].Tabs[0].Layout = &layout.Node{Children: []*layout.Node{{Pane: "p"}, {Pane: "q"}}}
+		st.Panes = append(st.Panes, model.Pane{ID: "q", WorkspaceID: "w", Provider: model.ProviderCodex})
+		st.Activities = append(st.Activities, model.Activity{PaneID: "q", WorkspaceID: "w", Provider: model.ProviderCodex, State: model.StatePendingApproval, Detail: "Run make?"})
+		rows := Tabs(st, "m", nil)
+		if len(rows) != 1 || rows[0].State != "working" || rows[0].Question != "" {
+			t.Fatalf("got rows %+v, want 1 row with state working and empty question", rows)
+		}
+		if len(rows[0].PaneList) != 2 || rows[0].PaneList[1].State != "blocked" {
+			t.Fatalf("secondary pane = %+v, want blocked", rows[0].PaneList)
+		}
+	})
+}

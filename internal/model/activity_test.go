@@ -87,3 +87,15 @@ func TestTabActivity(t *testing.T) {
 		t.Errorf("dead = %+v, want nil for exited pane", a)
 	}
 }
+
+func TestTabActivityExitedError(t *testing.T) {
+	st := State{
+		Workspaces: []Workspace{{ID: "failed", SessionID: "s"}},
+		Panes:      []Pane{{ID: "p1", WorkspaceID: "failed", Provider: ProviderClaude, Exited: true, ExitCode: 1}},
+		Activities: []Activity{{PaneID: "p1", WorkspaceID: "failed", Provider: ProviderClaude, State: StateError, Detail: "crashed"}},
+	}
+	a := st.TabActivity("failed")
+	if a == nil || a.State != StateError || a.Detail != "crashed" {
+		t.Fatalf("TabActivity(failed) = %+v, want StateError", a)
+	}
+}

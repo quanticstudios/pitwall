@@ -320,8 +320,8 @@ func cardLabels(th *theme.Theme, c card) []string {
 
 // TestHoverMatchesRowState checks that for every model.AgentState (plus
 // Background, Resumes, TerminalRunning detail and multi-pane tabs), the hover
-// card draws the exact same state label as the sidebar row, and agrees with
-// the board card and pitwall ls --json.
+// card draws the exact same state label as the sidebar row, and checks the
+// board card kind and pitwall ls --json state (which tracks the main pane).
 func TestHoverMatchesRowState(t *testing.T) {
 	th := theme.Dark()
 	now := time.Unix(1e9, 0)
@@ -383,7 +383,7 @@ func TestHoverMatchesRowState(t *testing.T) {
 					{PaneID: "p2", WorkspaceID: "w2", Provider: model.ProviderAntigravity, State: model.StateWorking, UpdatedAt: now},
 				},
 			}
-		}, "working", board.KindWatching},
+		}, "done", board.KindWatching},
 		{"multi-pane-done-and-working", func() model.State {
 			return model.State{
 				Sessions: []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
@@ -399,7 +399,7 @@ func TestHoverMatchesRowState(t *testing.T) {
 					{PaneID: "p2", WorkspaceID: "w1", Provider: model.ProviderCodex, State: model.StateWorking, UpdatedAt: now},
 				},
 			}
-		}, "working", board.KindWorking},
+		}, "done", board.KindWorking},
 		{"multi-pane-done-and-background", func() model.State {
 			return model.State{
 				Sessions: []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
@@ -415,7 +415,7 @@ func TestHoverMatchesRowState(t *testing.T) {
 					{PaneID: "p2", WorkspaceID: "w1", Provider: model.ProviderAntigravity, State: model.StateWorking, Background: true, UpdatedAt: now},
 				},
 			}
-		}, "working", board.KindWorking},
+		}, "done", board.KindWorking},
 		{"multi-pane-error-beats-approval", func() model.State {
 			return model.State{
 				Sessions: []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
@@ -431,7 +431,7 @@ func TestHoverMatchesRowState(t *testing.T) {
 					{PaneID: "p2", WorkspaceID: "w1", Provider: model.ProviderCodex, State: model.StatePendingApproval, Detail: "Run make?", UpdatedAt: now},
 				},
 			}
-		}, "done", board.KindError},
+		}, "done", board.KindApproval},
 		{"multi-pane-asking-subrow", func() model.State {
 			return model.State{
 				Sessions: []model.Session{{ID: "s1", Name: "main", Order: []string{"w1"}}},
@@ -447,7 +447,7 @@ func TestHoverMatchesRowState(t *testing.T) {
 					{PaneID: "p2", WorkspaceID: "w1", Provider: model.ProviderCodex, State: model.StatePendingApproval, Detail: "Run make?", UpdatedAt: now},
 				},
 			}
-		}, "blocked", board.KindApproval},
+		}, "working", board.KindApproval},
 	}
 
 	for _, c := range cases {

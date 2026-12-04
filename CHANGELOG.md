@@ -24,7 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
-- The sidebar row, its hover card, the board card and `pitwall ls --json` now derive a tab's state from one shared model function, and the hover card uses the row's state mark and label so Background, Watching, PR open and multi-pane tabs always match.
+- The sidebar row and its hover card now derive a tab's state from one shared model function, and the hover card uses the row's state mark and label so Background, Watching, PR open and multi-pane tabs always match.
 
 ## v0.4.0
 
