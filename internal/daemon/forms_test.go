@@ -200,3 +200,36 @@ func TestFormWakesWorkerParent(t *testing.T) {
 		t.Fatal("worker form woke an unrelated tab")
 	}
 }
+
+func TestFormOnManagedChat(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	d, err := NewWith(f.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.st.Workspaces = []model.Workspace{{ID: "wc", Chat: "c1"}}
+	d.st.Chats = []model.Chat{{ID: "c1", WorkspaceID: "wc", Provider: model.ProviderClaude}}
+	owner := &client{wake: make(chan struct{}, 1)}
+	if err := d.openForm(owner, proto.OpenForm{ID: "fc", Pane: "c1", Spec: askSpec}); err != nil {
+		t.Fatalf("openForm on managed chat: %v", err)
+	}
+	if fm := formOf(d.st, "fc"); fm == nil || fm.WorkspaceID != "wc" {
+		t.Fatalf("form %+v", fm)
+	}
+	acts := d.formActivities(nil)
+	if len(acts) != 1 || acts[0].PaneID != "c1" || acts[0].WorkspaceID != "wc" || acts[0].Provider != model.ProviderClaude || acts[0].State != model.StateAwaitingInput {
+		t.Fatalf("formActivities = %+v", acts)
+	}
+	// Closing the chat closes the form as Closed.
+	d.st.Chats = nil
+	d.dropOrphanForms()
+	if len(d.st.Forms) != 0 {
+		t.Fatalf("orphan form stayed: %+v", d.st.Forms)
+	}
+	if len(owner.msgs) != 1 {
+		t.Fatalf("owner msgs = %#v, want 1 closed FormAnswer", owner.msgs)
+	}
+	if ans, ok := owner.msgs[0].(proto.FormAnswer); !ok || !ans.Closed || ans.ID != "fc" {
+		t.Fatalf("owner got %#v, want closed FormAnswer", owner.msgs[0])
+	}
+}

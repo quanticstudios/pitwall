@@ -44,11 +44,10 @@ func (d *Daemon) openForm(c *client, m proto.OpenForm) error {
 	if i >= 0 {
 		return fmt.Errorf("form %s is open already; update it with pitwall form --id %s --update", m.ID, m.ID)
 	}
-	pi := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == m.Pane })
-	if pi < 0 {
+	ws, _, ok := d.formTarget(m.Pane)
+	if !ok {
 		return fmt.Errorf("no pane %s", m.Pane)
 	}
-	ws := d.st.Panes[pi].WorkspaceID
 	nf := model.Form{ID: m.ID, WorkspaceID: ws, PaneID: m.Pane, Spec: m.Spec, Title: f.Title, Waits: f.Waits(), OpenedAt: time.Now()}
 	d.st.Forms = append(d.st.Forms, nf)
 	if d.formOwner == nil {
@@ -134,11 +133,26 @@ func (d *Daemon) dropForms(c *client) {
 	}
 }
 
+// formTarget is the tab and provider of pane or managed chat id. Callers hold d.mu.
+func (d *Daemon) formTarget(id string) (string, model.Provider, bool) {
+	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == id }); i >= 0 {
+		prov := d.st.Panes[i].Provider
+		if prov == "" {
+			prov = model.ProviderTerminal
+		}
+		return d.st.Panes[i].WorkspaceID, prov, true
+	}
+	if i := slices.IndexFunc(d.st.Chats, func(c model.Chat) bool { return c.ID == id }); i >= 0 {
+		return d.st.Chats[i].WorkspaceID, d.st.Chats[i].Provider, true
+	}
+	return "", "", false
+}
+
 // dropOrphanForms ends each form whose pane is gone, telling its owner
 // Closed: nobody can answer it any more. Callers hold d.mu.
 func (d *Daemon) dropOrphanForms() {
 	d.st.Forms = slices.DeleteFunc(d.st.Forms, func(f model.Form) bool {
-		if slices.ContainsFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == f.PaneID }) {
+		if _, _, ok := d.formTarget(f.PaneID); ok {
 			return false
 		}
 		if c := d.formOwner[f.ID]; c != nil {
@@ -166,13 +180,9 @@ func (d *Daemon) formActivities(acts []model.Activity) []model.Activity {
 		if !f.Waits {
 			continue
 		}
-		pi := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == f.PaneID })
-		if pi < 0 {
+		_, prov, ok := d.formTarget(f.PaneID)
+		if !ok {
 			continue
-		}
-		prov := d.st.Panes[pi].Provider
-		if prov == "" {
-			prov = model.ProviderTerminal
 		}
 		a := formActivity(f, prov)
 		if i := slices.IndexFunc(acts, func(x model.Activity) bool { return x.PaneID == f.PaneID }); i >= 0 {

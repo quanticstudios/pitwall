@@ -321,11 +321,17 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 			s.closeMenus()
 		}
 		if s.menuItem[actReply].Clicked(gtx) {
-			pane := ""
-			if a := v.ownActivity(id); a != nil {
-				pane = a.PaneID
+			if asksForm(v.st, id) {
+				s.closeReply()
+				s.click(v, id, 0)
+				s.closeMenus()
+			} else {
+				pane := ""
+				if a := v.ownActivity(id); a != nil {
+					pane = a.PaneID
+				}
+				s.openReply(id, pane)
 			}
-			s.openReply(id, pane)
 		}
 		if s.menuItem[actPiP].Clicked(gtx) {
 			s.events = append(s.events, PictureInPicture{WorkspaceID: id})

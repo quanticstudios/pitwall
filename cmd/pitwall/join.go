@@ -37,6 +37,7 @@ func foldIn(s model.State, to map[string]string, forget map[string]bool) model.S
 			s.Workspaces[i].SessionID = id
 		}
 	}
+	s.Forms = slices.DeleteFunc(slices.Clone(s.Forms), func(f model.Form) bool { return forget[f.WorkspaceID] })
 	s.Tasks = slices.Clone(s.Tasks)
 	for i := range s.Tasks {
 		if id := to[s.Tasks[i].SessionID]; id != "" {
@@ -89,6 +90,9 @@ func eachID(s model.State, f func(id string)) {
 		own(x.ID)
 		own(x.Tab.ID)
 		own(x.Pane.ID)
+	}
+	for _, x := range s.Forms {
+		own(x.ID)
 	}
 }
 

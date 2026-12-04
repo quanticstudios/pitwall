@@ -311,6 +311,7 @@ func (m *multi) merge() {
 		st.Tasks = append(st.Tasks, s.Tasks...)
 		st.Chats = append(st.Chats, s.Chats...)
 		st.Closed = append(st.Closed, s.Closed...)
+		st.Forms = append(st.Forms, s.Forms...)
 		st.Stats = join(st.Stats, s.Stats)
 		st.PRs = join(st.PRs, s.PRs)
 		st.Overlaps = join(st.Overlaps, s.Overlaps)

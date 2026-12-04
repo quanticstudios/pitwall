@@ -243,6 +243,50 @@ func TestMultiClipboardFollowsWriter(t *testing.T) {
 	}
 }
 
+// Multi-host state keeps every host's open forms and routes FormAnswer back to
+// the daemon that owns the form, even when another host's session is shown.
+func TestMultiForms(t *testing.T) {
+	lst := hostState("ls", "lw", "lp")
+	lst.Forms = []model.Form{{ID: "lf", WorkspaceID: "lw", PaneID: "lp", Title: "Local form", Waits: true}}
+	local, ld := localBackend(t, lst)
+	rst := hostState("rs", "rw", "rp")
+	rst.Forms = []model.Form{{ID: "rf", WorkspaceID: "rw", PaneID: "rp", Title: "Remote form", Waits: true}}
+	conns := make(chan end, 1)
+	m := newMulti(local, []hostDial{{name: "box", dial: fakeDaemon(rst, conns)}})
+	rd := <-conns
+	t.Cleanup(func() { rd.nc.Close() })
+	waitFor(t, "both forms merged", func() bool {
+		st := m.State()
+		return len(st.Forms) == 2
+	})
+	st := m.State()
+	has := func(id string) bool {
+		return slices.ContainsFunc(st.Forms, func(f model.Form) bool { return f.ID == id })
+	}
+	if !has("lf") || !has("rf") {
+		t.Fatalf("merged forms %+v, want lf and rf", st.Forms)
+	}
+
+	// Local session is shown, yet answering box's form reaches box.
+	m.Send(proto.FormAnswer{ID: "rf", Answers: `{"button":"ok"}`})
+	if got, ok := recv(rd).(proto.FormAnswer); !ok || got.ID != "rf" {
+		t.Fatalf("box got %#v, want FormAnswer for rf", got)
+	}
+	// Switching to box's session still routes local form's answer locally.
+	m.Send(proto.SessionShow{SessionID: "rs"})
+	recv(rd)
+	m.Send(proto.FormAnswer{ID: "lf", Cancel: true})
+	if got, ok := recv(ld).(proto.FormAnswer); !ok || got.ID != "lf" || !got.Cancel {
+		t.Fatalf("local got %#v, want cancel FormAnswer for lf", got)
+	}
+
+	// foldIn drops forms belonging to a forgotten tab.
+	folded := foldIn(rst, map[string]string{"rs": "ls"}, map[string]bool{"rw": true})
+	if len(folded.Forms) != 0 {
+		t.Fatalf("foldIn kept forgotten tab's form: %+v", folded.Forms)
+	}
+}
+
 func TestWindowHosts(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	hosts, closeAll := windowHosts([]config.Host{{Name: "box", Window: true}, {Name: "gpu"}, {Name: "web", SSH: "me@web", Window: true}})

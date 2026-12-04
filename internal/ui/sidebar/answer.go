@@ -50,7 +50,8 @@ func (s *Sidebar) planning(v *view, id string, ghost bool, a *model.Activity) bo
 func (s *Sidebar) answerClicks(gtx layout.Context, v *view, ws string, r *rowState) {
 	for r.reply.Clicked(gtx) {
 		if a := v.ownActivity(ws); s.replyable(v, ws, false, a) {
-			if a.Menu || s.Touch {
+			if a.Menu || s.Touch || asksForm(v.st, ws) {
+				s.closeReply()
 				s.click(v, ws, 0)
 			} else {
 				s.openReply(ws, a.PaneID)
