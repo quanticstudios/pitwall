@@ -169,6 +169,8 @@ type Options struct {
 	PRs          func(context.Context, []string) map[string]forge.Result
 	PRWait       func(time.Time, time.Duration) time.Duration
 	PRInvalidate func(string)
+	// PRTick is how often the pull request loop wakes; 0 means prTick.
+	PRTick time.Duration
 	// CommonDir is the git common directory of a repository
 	// (gitstat.CommonDir), so linked worktrees of one repository match; nil
 	// matches by toplevel.
