@@ -78,6 +78,8 @@ type Header struct {
 	PR   int
 	At   Point // baseline start
 	Box  Rect
+	// Floor is the top of its first row's line, where its mask stops.
+	Floor float32
 }
 
 // Label is a lane's text above its line, fitted to the room it has.
@@ -134,6 +136,12 @@ const (
 	NodePitwall = "pitwall"
 )
 
+// HasCIHatch reports whether the map draws a hatch for the lane's own CI.
+func (l *Lane) HasCIHatch() bool {
+	return !l.Queued && l.Land == LandOwn && l.Ring != nil && l.Ring.CI == model.CheckPending &&
+		l.Stage == StageCI && l.Attention == AttentionNone
+}
+
 // Layout places g. The same graph and options give the same diagram.
 func Layout(g Graph, o Options) Diagram {
 	measure := o.Measure
@@ -174,7 +182,7 @@ func Layout(g Graph, o Options) Diagram {
 		}
 		r := Rail{Root: repo.Root, Base: repo.Base, X: baseX, Y0: y - 10, Label: Point{baseX, y - 30}}
 		for _, gr := range repo.Groups {
-			h := Header{Text: gr.Name, At: Point{cx, y}}
+			h := Header{Text: gr.Name, At: Point{cx, y}, Floor: y + laneDrop - 5}
 			if gr.Ring != nil {
 				h.PR = gr.Ring.PR
 			}
@@ -266,8 +274,13 @@ func Layout(g Graph, o Options) Diagram {
 			for i, l := range gr.Lanes {
 				ly := ys[l]
 				end := paths[i][len(paths[i])-1]
+				hitX := maxX(paths[i])
+				if l.HasCIHatch() && l.Ring.Under != nil {
+					// The hatch extends beyond the route of a stacked lane.
+					hitX = max(hitX, d.stageX[StageCI])
+				}
 				lb := LaneBox{Lane: l, Y: ly, Path: paths[i],
-					Hit: Rect{Point{cx - 12, ly - hitHalf}, Point{maxX(paths[i]) + 12, ly + hitHalf}}}
+					Hit: Rect{Point{cx - 12, ly - hitHalf}, Point{hitX + 12, ly + hitHalf}}}
 				d.anchor[l.ID] = Point{min(d.StageX(l.Stage), end.X), ly}
 				switch l.Stage {
 				case StageMerged:
@@ -347,7 +360,8 @@ type Hit struct {
 	Node string
 }
 
-// Hit returns what is at p: a ring before the lane it sits on.
+// Hit returns what is at p: a ring before the lane it sits on, a label
+// before a line.
 func (d *Diagram) Hit(p Point) Hit {
 	for _, n := range d.Nodes {
 		if n.Box.Contains(p) {
@@ -357,6 +371,12 @@ func (d *Diagram) Hit(p Point) Hit {
 	for _, r := range d.Rings {
 		if r.Hit.Contains(p) {
 			return Hit{Kind: HitRing, Ring: r.Ring}
+		}
+	}
+	// A label wins over a line passing within reach of its end.
+	for _, l := range d.Lanes {
+		if l.Label.Box.Contains(p) {
+			return Hit{Kind: HitLane, Lane: l.Lane}
 		}
 	}
 	var closest *Lane
@@ -502,18 +522,26 @@ func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label 
 	return lb
 }
 
-// shorten cuts s and adds an ellipsis so it fits w, or returns "".
+// shorten cuts s and adds an ellipsis so it fits w, or returns "". It
+// measures O(log n) prefixes, so a long title stays cheap.
 func shorten(s string, w float32, measure func(string) float32) string {
 	if measure(s) <= w {
 		return s
 	}
 	r := []rune(s)
-	for n := len(r) - 1; n > 0; n-- {
-		if t := string(r[:n]) + "…"; measure(t) <= w {
-			return t
+	lo, hi := 0, len(r)-1 // the longest prefix that fits is in [lo, hi]
+	for lo < hi {
+		n := (lo + hi + 1) / 2
+		if measure(string(r[:n])+"…") <= w {
+			lo = n
+		} else {
+			hi = n - 1
 		}
 	}
-	return ""
+	if lo == 0 {
+		return ""
+	}
+	return string(r[:lo]) + "…"
 }
 
 func abs(v float32) float32 { return float32(math.Abs(float64(v))) }

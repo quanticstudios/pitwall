@@ -351,6 +351,20 @@ func TestRespawnedDriver(t *testing.T) {
 	if l.Stage != StageClaimed {
 		t.Errorf("stage %v, want Claimed before any activity", l.Stage)
 	}
+	if l.Escalated {
+		t.Error("a lane pitwall has not escalated reads as escalated")
+	}
+	// The daemon marks Escalated before it tells the parent or tries a
+	// respawn; only a respawn that started counts one in the outcome.
+	w.Lane.Escalated = true
+	w.Lane.Outcome = &model.FleetOutcome{Escalated: true}
+	if f.build().Lanes()[0].Escalated {
+		t.Error("a parent told, or a failed respawn, reads as a respawn")
+	}
+	w.Lane.Outcome = &model.FleetOutcome{Escalated: true, Respawns: 1}
+	if !f.build().Lanes()[0].Escalated {
+		t.Error("a started respawn is lost")
+	}
 	w.Lane = model.Lane{Driver: "sol"}
 	f.st.Panes[1].Model = "Sol 6.2"
 	if got := f.build().Lanes()[0].DriverText(); got != "Sol 6.2" {
