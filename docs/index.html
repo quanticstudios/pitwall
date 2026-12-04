@@ -342,14 +342,29 @@ pitwall wait --children \
         <div class="text">
           <h3>Fleet mode</h3>
           <p><strong>Fleet mode sends each worker to a lane by the size of its task, and each lane runs the model you picked for it.</strong> A fast, cheap model takes the small fixes and your strongest model takes the whole features. A lane runs one of your presets, which holds the agent, model and effort.</p>
-          <p>Every brief starts with your worker contract. A worker with no pull request at its lane's timebox gets one nudge, and the orchestrator hears about it at twice the timebox. Checks that keep failing go back to the orchestrator, or restart the task on the big lane. A finished worker reads PR open until its pull request merges.</p>
-          <p>To set it up, add a preset per model in Settings, Agents, pick one per lane in Settings, Fleet and turn fleet mode on. Then ask your agent to split the work.</p>
+          <p>With Routing set to Auto, a lane lists presets in order and each worker gets the first one under your usage threshold (85% by default) and worker cap, and not cooling down after a rate-limit error. The threshold reads Claude, Codex and Antigravity quotas.</p>
+          <p>Every brief starts with your worker contract. A worker with no pull request at its lane's timebox gets one nudge, and the orchestrator hears about it at twice the timebox. When checks keep failing, pitwall tells the orchestrator, or starts the lane's next preset in the same worktree. A finished worker reads PR open until its pull request merges.</p>
+          <p>To set it up, add a preset per model in Settings, Agents, list them per lane in Settings, Fleet, set Routing to Auto and turn fleet mode on. Then ask your agent to split the work.</p>
           <pre class="term"><code>pitwall worktree new login-fix \
   --lane small -- \
   "Fix the login redirect"</code></pre>
         </div>
         <div class="media">
-          <div class="shot"><img src="media/fleet-settings.webp" width="734" height="672" loading="lazy" alt="Settings, Fleet with fleet mode on: the small lane runs the Quick preset (Codex, gpt-x-mini, low), the normal lane Standard (Codex, gpt-x, high) and the big lane Deep (Claude Code, opus, xhigh), each with its timebox, and a New preset button"></div>
+          <div class="shot"><img src="media/fleet-settings.webp" width="734" height="672" loading="lazy" alt="Settings, Fleet: routing set to Auto with an 85 percent limit threshold, the small lane listing Quick (Codex, gpt-x, low) then Standard (Claude Code, sonnet, high), and the normal lane listing Standard then Deep (Claude Code, opus, xhigh), each with Add preset"></div>
+        </div>
+      </div>
+
+      <div class="feature">
+        <div class="text">
+          <h3>See the whole fleet</h3>
+          <p><strong><kbd>Ctrl+Alt+F</kbd>, or the expand button on Crew, opens the fleet view: every worker on a map from claimed to merged.</strong> Each worker is a line through Working, Pushed, PR and CI into its repository's main branch. Stacked pull requests share a ring, and queued tasks wait at the station they need. Each line names the agent and model that runs it, and a respawn shows as "Sol xhigh → Opus high".</p>
+          <p>Click a worker to open its inspector: its timebox meter, its question with the answer buttons, its last messages, why its model was picked, and where its branch lands. <kbd>Enter</kbd> shows its tab, <kbd>Space</kbd> peeks at it, <kbd>M</kbd> draws the messages between agents, and <kbd>Esc</kbd> closes the view. The Android app has the same fleet as a list, with the workers that need you on top.</p>
+          <pre class="term"><code>pitwall fleet set plan.json
+pitwall worktree new chat-tables \
+  --lane small --ticket ENG-3531</code></pre>
+        </div>
+        <div class="media">
+          <div class="shot"><img src="media/fleet-view.webp" width="1440" height="860" loading="lazy" alt="The fleet view: lanes from Claimed through Working, Pushed, PR and CI into main. Two stacks, fleet/chat-tables #652 and fleet/browser-pane #651, hold workers on Sol, Neon, Sonnet and Opus; one is past its 30 minute timebox and asks a question, one has respawned from Sol xhigh to Opus high, and two queued tasks wait for a merge or a PR. On their own, one pull request has green checks and one merged at 13:56. The inspector on the right shows the asking worker's timebox meter, its question with Scroll, Wrap and Off, the last message, its driver, branch and where it lands"></div>
         </div>
       </div>
 
@@ -404,7 +419,7 @@ pitwall wait --children \
       <div class="feature">
         <div class="text">
           <h3>Know what it costs</h3>
-          <p><strong>See how much of your Claude Code and Codex plan limits you have used, and when you will hit 100% at this pace.</strong> The sidebar's footer keeps each agent's fullest window in view.</p>
+          <p><strong>See how much of your Claude Code, Codex and Antigravity plan limits you have used, and when you will hit 100% at this pace.</strong> The sidebar's footer keeps each agent's fullest window in view.</p>
           <p>Settings, Usage also adds up what the last 7, 30 or 90 days would cost at API prices, per agent and per day. The agent panel shows each session's tokens and how full its context is, and lists every subagent, Claude Code workflow runs included, with what it was asked.</p>
         </div>
         <div class="media">

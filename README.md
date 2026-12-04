@@ -195,8 +195,9 @@ Phone and give it an address the phone can reach, as
 (arm64, Android 9 or later) and scan the QR code `pitwall remote pair`
 shows. The app lists every tab from every computer you pair. Tap one to read
 its agent's chat, send a message even mid-turn, or answer an approval or a
-question. [The guide](docs/phone.md#android-app) covers pictures, markdown,
-updates and model controls.
+question. Its Fleet screen lists your workers by stack, with the ones that
+need you on top. [The guide](docs/phone.md#android-app) covers pictures,
+markdown, updates and model controls.
 
 On an iPhone, or with no app, the same pairing opens
 [a web page](docs/phone.md) with the tab list and chats. Either way the
@@ -261,9 +262,6 @@ On top of the lanes, pitwall keeps watch over the workers:
   [Fleet mode](docs/usage.md#fleet-mode) has the details.
 - A finished worker reads **PR open** until its pull request merges or
   closes, and `pitwall wait --until done` keeps waiting for that.
-- Ctrl+Alt+F opens the fleet view: every worker on a transit map from
-  claimed to merged, with queued tasks, pull request stacks and the
-  messages between agents.
 
 Set it up in three steps:
 
@@ -280,6 +278,24 @@ pitwall worktree new login-fix --lane small -- "Fix the login redirect"
 ```
 
 <img src="docs/media/fleet-settings.webp" alt="Settings, Fleet: routing set to Auto with an 85 percent limit threshold, the small lane listing Quick (Codex, gpt-x, low) then Standard (Claude Code, sonnet, high), and the normal lane listing Standard then Deep (Claude Code, opus, xhigh), each with Add preset" width="560">
+
+### See the whole fleet
+
+**Ctrl+Alt+F, or the expand button on Crew, opens the fleet view: every
+worker on a map from claimed to merged.** Each worker is a line through
+Working, Pushed, PR and CI into its repository's main branch. Stacked pull
+requests share a ring, and queued tasks wait at the station they need, such
+as "waits for ENG-3533 to merge". Each line names the agent and model that
+runs it, and a respawn shows as "Sol xhigh → Opus high".
+
+Click a worker to open its inspector: its timebox meter, its question with
+the answer buttons, its last messages, why its model was picked, and where
+its branch lands. Enter shows its tab, Space peeks at it, and Esc closes the
+view. M draws the messages between agents on the map. The orchestrator
+plans the queue with `pitwall fleet set`, and the Android app has the same
+fleet as a list.
+
+<img src="docs/media/fleet-view.webp" alt="The fleet view: lanes from Claimed through Working, Pushed, PR and CI into main. Two stacks, fleet/chat-tables #652 and fleet/browser-pane #651, hold workers on Sol, Neon, Sonnet and Opus; one is past its 30 minute timebox and asks a question, one has respawned from Sol xhigh to Opus high, and two queued tasks wait for a merge or a PR. On their own, one pull request has green checks and one merged at 13:56. The inspector on the right shows the asking worker's timebox meter, its question with Scroll, Wrap and Off, the last message, its driver, branch and where it lands" width="800">
 
 ### Review what the agent changed
 
@@ -369,8 +385,8 @@ secrets redacted; the timing log holds no prompts or output.
 
 ### Know what it costs
 
-**See how much of your Claude Code and Codex plan limits you have used, and
-when you will hit 100% at this pace.** The sidebar's footer keeps each
+**See how much of your Claude Code, Codex and Antigravity plan limits you
+have used, and when you will hit 100% at this pace.** The sidebar's footer keeps each
 agent's fullest window in view. Settings, Usage also adds up what
 the last 7, 30 or 90 days would cost at API prices, per agent and per day.
 The agent panel shows each session's tokens and how full its context is,
