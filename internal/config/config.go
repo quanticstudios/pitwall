@@ -397,6 +397,8 @@ type Settings struct {
 	GuardDeny []string
 	// AgentSkills is [agents] skills: skills loaded for every company agent.
 	AgentSkills []string
+	// AgentSkillsSet reports whether [agents] skills was explicitly written in config.toml.
+	AgentSkillsSet bool
 	// AgentOverrides is [agents.<name>] resolved: per-agent skills and ranks_by overrides.
 	AgentOverrides map[string]AgentOverrideSettings
 	// Models is [models] resolved: disabled families and per-model score overrides.
@@ -768,6 +770,7 @@ func LoadFile(path string) (Settings, []Problem) {
 	s.ChatContinue = c.Agents.ChatContinue != nil && *c.Agents.ChatContinue
 	fi = append(fi, ai...)
 	s.AgentSkills, ai = resolveAgentSkills(c.Agents.Skills)
+	s.AgentSkillsSet = c.Agents.Skills != nil
 	fi = append(fi, ai...)
 	s.AgentOverrides, ai = resolveAgentOverrides(c.Agents.Overrides)
 	fi = append(fi, ai...)

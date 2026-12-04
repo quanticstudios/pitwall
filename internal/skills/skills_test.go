@@ -302,7 +302,19 @@ func TestCheck(t *testing.T) {
 func TestStartPromptAndResumePrompt(t *testing.T) {
 	cat := Discover(testEnv(t, false))
 
-	// Claude: leading slash commands with plugin:skill invoke name.
+	// Claude: one skill slashes it directly; multiple skills slash the first and paste the rest.
+	claudeOne, err := cat.Check(model.ProviderClaude, []Spec{{Name: "web-kit"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := StartPrompt(model.ProviderClaude, claudeOne.Resolved, "Build the widget.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/web-kit:web-kit Build the widget."; got != want {
+		t.Errorf("Claude single StartPrompt = %q, want %q", got, want)
+	}
+
 	claudeCheck, err := cat.Check(model.ProviderClaude, []Spec{
 		{Name: "pitwall"},
 		{Name: "web-kit"},
@@ -310,12 +322,21 @@ func TestStartPromptAndResumePrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := StartPrompt(model.ProviderClaude, claudeCheck.Resolved, "Build the widget.")
+	got, err = StartPrompt(model.ProviderClaude, claudeCheck.Resolved, "Build the widget.")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "/pitwall /web-kit:web-kit Build the widget."; got != want {
-		t.Errorf("Claude StartPrompt = %q, want %q", got, want)
+	if !strings.HasPrefix(got, "/pitwall ## Skill: web-kit\nBase directory: ") {
+		t.Errorf("Claude multi StartPrompt should slash first and paste rest:\n%s", got)
+	}
+	if !strings.Contains(got, "\n\n---\n\nBuild the widget.") {
+		t.Errorf("Claude multi StartPrompt missing task separator:\n%s", got)
+	}
+	if !strings.Contains(got, "Check modern web platform specs before implementing.") {
+		t.Errorf("Claude multi StartPrompt missing pasted body of second skill:\n%s", got)
+	}
+	if strings.Contains(got, "/web-kit:web-kit") {
+		t.Errorf("Claude multi StartPrompt should paste second skill, not slash it:\n%s", got)
 	}
 	resume, err := ResumePrompt(model.ProviderClaude, claudeCheck.Resolved)
 	if err != nil || resume != "" {

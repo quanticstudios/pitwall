@@ -17,8 +17,8 @@ func TestRosterConfigDefaults(t *testing.T) {
 	if len(probs) > 0 {
 		t.Fatalf("unexpected problems: %s", msgs(probs))
 	}
-	if !reflect.DeepEqual(s.AgentSkills, []string{"pitwall"}) {
-		t.Errorf("AgentSkills = %v, want [pitwall]", s.AgentSkills)
+	if s.AgentSkillsSet || !reflect.DeepEqual(s.AgentSkills, []string{"pitwall"}) {
+		t.Errorf("AgentSkills = %v (set=%v), want [pitwall] (set=false)", s.AgentSkills, s.AgentSkillsSet)
 	}
 	if len(s.Models.ProvidersOff) != 0 || len(s.Models.Overrides) != 0 || len(s.AgentOverrides) != 0 {
 		t.Errorf("unexpected non-empty defaults: models=%+v agents=%+v", s.Models, s.AgentOverrides)
@@ -71,8 +71,8 @@ intel = 3
 	if !reflect.DeepEqual(s.Models.Overrides["opus"], wantOpus) {
 		t.Errorf("opus overrides = %v, want %v", s.Models.Overrides["opus"], wantOpus)
 	}
-	if !reflect.DeepEqual(s.AgentSkills, []string{"pitwall", "tdd"}) {
-		t.Errorf("AgentSkills = %v", s.AgentSkills)
+	if !s.AgentSkillsSet || !reflect.DeepEqual(s.AgentSkills, []string{"pitwall", "tdd"}) {
+		t.Errorf("AgentSkills = %v (set=%v)", s.AgentSkills, s.AgentSkillsSet)
 	}
 	des := s.AgentOverrides["designer"]
 	if !des.SkillsSet || !reflect.DeepEqual(des.Skills, []string{"ux-ui"}) {
@@ -92,8 +92,8 @@ intel = 3
 	if len(probs) > 0 {
 		t.Fatalf("empty tables: %s", msgs(probs))
 	}
-	if sEmpty.AgentSkills == nil || len(sEmpty.AgentSkills) != 0 {
-		t.Errorf("explicit empty skills = %#v, want empty non-nil slice", sEmpty.AgentSkills)
+	if !sEmpty.AgentSkillsSet || sEmpty.AgentSkills == nil || len(sEmpty.AgentSkills) != 0 {
+		t.Errorf("explicit empty skills = %#v (set=%v), want empty non-nil slice (set=true)", sEmpty.AgentSkills, sEmpty.AgentSkillsSet)
 	}
 	if len(sEmpty.Models.Overrides) != 0 || len(sEmpty.AgentOverrides) != 0 {
 		t.Errorf("empty subtables should not add overrides: models=%v agents=%v", sEmpty.Models.Overrides, sEmpty.AgentOverrides)

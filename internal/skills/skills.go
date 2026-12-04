@@ -278,10 +278,30 @@ func (c Catalog) Check(cli model.Provider, specs []Spec) (CheckResult, error) {
 }
 
 // StartPrompt builds the initial prompt for cli with resolved skills injected
-// in front of task.
+// in front of task:
+//   - Claude: slash the first skill and paste the SKILL.md of the rest.
+//   - agy: slash every skill at the start so agy expands them natively.
+//   - Codex and other CLIs: paste every SKILL.md.
 func StartPrompt(cli model.Provider, resolved []Resolved, task string) (string, error) {
 	if len(resolved) == 0 {
 		return task, nil
+	}
+	if cli == model.ProviderClaude {
+		first := "/" + cmp.Or(resolved[0].InvokeName, resolved[0].Name)
+		if len(resolved) == 1 {
+			if task == "" {
+				return first, nil
+			}
+			return first + " " + task, nil
+		}
+		pasted, err := Paste(resolved[1:])
+		if err != nil {
+			return "", err
+		}
+		if task == "" {
+			return first + " " + pasted, nil
+		}
+		return first + " " + pasted + "\n\n---\n\n" + task, nil
 	}
 	switch MethodFor(cli) {
 	case MethodSlash:
