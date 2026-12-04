@@ -707,3 +707,63 @@ func TestWorkspaceConfinementAndPasteSafety(t *testing.T) {
 		}
 	}
 }
+
+func TestPasteProjectSkillUsesResolvedRootWithoutGlobalState(t *testing.T) {
+	home := t.TempDir()
+	repo := t.TempDir()
+	outside := t.TempDir()
+
+	skillDir := filepath.Join(repo, ".agents", "skills", "proj-rule")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	if err := os.WriteFile(skillPath, []byte("---\nname: proj-rule\n---\nProject rule body.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cat := Discover(Env{Home: home, WorkDir: repo})
+	res, ok := cat.Resolve("proj-rule", model.ProviderCodex)
+	if !ok {
+		t.Fatal("Resolve(proj-rule, codex) failed")
+	}
+
+	// Simulate a fresh process state with a different HOME / XDG_CONFIG_HOME
+	// and an unrelated Discover: Paste must still succeed using res.root alone.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	_ = Discover(Env{Home: t.TempDir()})
+
+	pasted, err := Paste([]Resolved{res})
+	if err != nil {
+		t.Fatalf("Paste(res) failed in fresh state: %v", err)
+	}
+	if !strings.Contains(pasted, "Project rule body.") {
+		t.Fatalf("Paste(res) missing body:\n%s", pasted)
+	}
+
+	// Without the unexported root set by toResolved, a forged Resolved pointing
+	// to the same project file must be rejected outside DefaultEnv.
+	forged := Resolved{Name: res.Name, InvokeName: res.InvokeName, Path: res.Path, CLI: res.CLI}
+	if _, err := Paste([]Resolved{forged}); err == nil {
+		t.Fatalf("Paste(forged) succeeded without resolved root")
+	}
+
+	// If the project SKILL.md is later replaced by a symlink escaping the repo,
+	// Paste using res.root (confineSymlink=true) must still reject it.
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("SECRET_PAYLOAD\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(skillPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, skillPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Paste([]Resolved{res}); err == nil {
+		t.Fatalf("Paste(res) succeeded after SKILL.md symlink swap outside repo")
+	}
+}

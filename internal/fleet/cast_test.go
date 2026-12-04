@@ -118,21 +118,34 @@ func TestResolvePreset(t *testing.T) {
 }
 
 func TestBuildFirstPromptOrderAndPerCLI(t *testing.T) {
-	dir := t.TempDir()
-	writeSkill := func(name, body string) skills.Resolved {
-		p := filepath.Join(dir, name, "SKILL.md")
+	home := t.TempDir()
+	skillRoot := filepath.Join(home, ".agents", "skills")
+	writeSkill := func(name, body string) {
+		p := filepath.Join(skillRoot, name, "SKILL.md")
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(p, []byte("---\nname: "+name+"\n---\n"+body+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		return skills.Resolved{Name: name, InvokeName: name, Path: p}
 	}
-	res := []skills.Resolved{
-		writeSkill("pitwall", "PITWALL SKILL BODY"),
-		writeSkill("ux-ui", "UX UI SKILL BODY"),
-		writeSkill("agent-desktop", "DESKTOP SKILL BODY"),
+	writeSkill("pitwall", "PITWALL SKILL BODY")
+	writeSkill("ux-ui", "UX UI SKILL BODY")
+	writeSkill("agent-desktop", "DESKTOP SKILL BODY")
+
+	cat := skills.Discover(skills.Env{
+		Home:            home,
+		ConfigHome:      filepath.Join(home, ".config"),
+		ClaudeConfigDir: filepath.Join(home, ".claude"),
+		CodexHome:       filepath.Join(home, ".codex"),
+	})
+	var res []skills.Resolved
+	for _, name := range []string{"pitwall", "ux-ui", "agent-desktop"} {
+		r, ok := cat.Resolve(name, model.ProviderCodex)
+		if !ok {
+			t.Fatalf("Resolve(%q) failed", name)
+		}
+		res = append(res, r)
 	}
 
 	const (

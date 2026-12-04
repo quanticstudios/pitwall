@@ -48,6 +48,7 @@ type Skill struct {
 	Path        string                    // canonical SKILL.md path
 	CLIs        []model.Provider          // CLIs that can see this skill natively
 	Paths       map[model.Provider]string // per-CLI SKILL.md path
+	roots       map[model.Provider]allowedRoot
 }
 
 // VisibleTo reports whether cli can see s natively.
@@ -68,6 +69,7 @@ type Resolved struct {
 	Description string         // description from SKILL.md frontmatter
 	Path        string         // path to SKILL.md for cli
 	CLI         model.Provider // target CLI
+	root        allowedRoot    // confining root captured during Discover
 }
 
 // Spec is one requested skill before launch. Built-in defaults warn and skip
@@ -204,6 +206,7 @@ func toResolved(req string, s Skill, cli model.Provider) Resolved {
 		Description: s.Description,
 		Path:        s.Paths[cli],
 		CLI:         cli,
+		root:        s.roots[cli],
 	}
 }
 
@@ -351,7 +354,7 @@ func Paste(resolved []Resolved) (string, error) {
 	}
 	sections := make([]string, 0, len(resolved))
 	for _, r := range resolved {
-		raw, err := readAllowedSkillFile(r.Path)
+		raw, err := readAllowedSkillFile(r)
 		if err != nil {
 			return "", fmt.Errorf("read skill %q (%s): %w", r.Name, r.Path, err)
 		}
