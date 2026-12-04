@@ -1034,7 +1034,9 @@ func crewItemColor(th *theme.Theme, it crew.Item) color.NRGBA {
 		return th.Purple
 	case model.LaneMerged:
 		return th.Green
-	case model.LaneIdle, model.LaneDone:
+	case model.LaneDone:
+		return th.StateDone
+	case model.LaneIdle:
 		return th.Muted
 	case model.LaneFailed:
 		return th.Red
@@ -1120,6 +1122,10 @@ func drawCrewSegment(gtx C, th *theme.Theme, r image.Rectangle, rad int, bg colo
 		col = theme.Mix(bg, th.Yellow, 0.80)
 	case model.LaneFailed:
 		col = theme.Mix(bg, th.Red, 0.70)
+	case model.LaneDone:
+		col = theme.Mix(bg, th.Green, 0.55)
+	case model.LaneMerged:
+		col = th.Green
 	default:
 		col = theme.Mix(bg, th.Muted, 0.45)
 	}
@@ -1532,6 +1538,8 @@ func crewLaneColor(th *theme.Theme, st model.LaneState) color.NRGBA {
 		return th.Red
 	case model.LaneMerged:
 		return th.Green
+	case model.LaneDone:
+		return th.StateDone
 	default:
 		return th.Muted
 	}
@@ -1838,6 +1846,9 @@ func crewLegendSwatch(gtx C, th *theme.Theme, st model.LaneState) D {
 		w, h := gtx.Dp(2.5), gtx.Dp(10)
 		paint.FillShape(gtx.Ops, th.Green, clip.UniformRRect(image.Rect(0, 0, w, h), gtx.Dp(1)).Op(gtx.Ops))
 		return D{Size: image.Pt(w, h)}
+	}
+	if st == model.LaneDone {
+		return circleCheckIcon(gtx, 11, th.Readable(th.StateDone, th.SurfaceElevated))
 	}
 	w, h := gtx.Dp(14), gtx.Dp(7)
 	drawCrewSegment(gtx, th, image.Rect(0, 0, w, h), gtx.Dp(2), th.SurfaceElevated, st)

@@ -3,6 +3,7 @@ package mobile
 import (
 	"context"
 	"image"
+	"image/color"
 	"slices"
 	"strings"
 	"testing"
@@ -388,8 +389,9 @@ func TestFleetQuestionDoesNotRepeatNeedsYouOrWait(t *testing.T) {
 			waits++
 		}
 	}
-	// The list behind the sheet contributes its section header and row state.
-	if needs != 3 || waits != 1 {
+	// The list behind the sheet contributes its section header, row state, and
+	// compact legend entry; the sheet adds its own stage line.
+	if needs != 4 || waits != 1 {
 		t.Fatalf("needs-you labels = %d, waiting labels = %d", needs, waits)
 	}
 }
@@ -761,5 +763,211 @@ func TestFleetTouchTargets(t *testing.T) {
 	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Constraints{Max: image.Pt(360, 800)}, Now: fleetNow}
 	if d := a.fleetBar(gtx); float32(d.Size.Y)-8*zoom < 44 {
 		t.Errorf("Fleet bar %.0fdp, want >= 44", float32(d.Size.Y)-8*zoom)
+	}
+	// The Fleet scope button is at least 44dp tall.
+	if sz := measure(func(gtx C) D { return a.fleetScopeButton(gtx, "All (no tab open)") }); sz.Y-8 < 44 {
+		t.Errorf("scope button %ddp, want >= 44", sz.Y-8)
+	}
+}
+
+func multiFleetApp(th *theme.Theme, now time.Time) *App {
+	ms := []phone.Machine{{ID: "m1", Name: "desktop"}}
+	a := &App{th: th, fleet: phone.NewFleet(ms), links: map[string]*link{"m1": {m: ms[0], online: true,
+		hello: phone.Hello{Fleet: true, Press: true, Form: true, Peek: true, Close: true}}}}
+	a.fleet.Set("m1", []remote.Tab{
+		{Item: remote.Item{Pane: "p-oa", Tab: "pitwall", Agent: "claude", Session: "main"}, ID: "orch-a", Send: true},
+		{Item: remote.Item{Pane: "p-wa1", Tab: "eng-1-done", Agent: "codex", Session: "main"}, ID: "wa1", Parent: "orch-a"},
+		{Item: remote.Item{Pane: "p-wa2", Tab: "eng-2-idle", Agent: "claude", Session: "main"}, ID: "wa2", Parent: "orch-a"},
+		{Item: remote.Item{Pane: "p-wa2sub", Tab: "eng-2-sub", Agent: "claude", Session: "main"}, ID: "wa2sub", Parent: "wa2"},
+		{Item: remote.Item{Pane: "p-ob", Tab: "arke", Agent: "codex", Session: "main"}, ID: "orch-b", Send: true},
+		{Item: remote.Item{Pane: "p-wb1", Tab: "eng-9-other", Agent: "codex", Session: "main"}, ID: "wb1", Parent: "orch-b"},
+		{Item: remote.Item{Pane: "p-solo", Tab: "scratch", Agent: "claude", Session: "main"}, ID: "solo"},
+	})
+	a.refresh()
+	g := graph.Graph{
+		Orchestrators: []graph.Orchestrator{
+			{ID: "m1/orch-a", Name: "pitwall"},
+			{ID: "m1/orch-b", Name: "arke"},
+		},
+		Repos: []graph.Repo{
+			{
+				Root: "m1/pitwall", Base: "main",
+				Groups: []graph.Group{{
+					Name: graph.OwnGroup,
+					Lanes: []*graph.Lane{
+						{ID: "m1/wa1", Workspace: "m1/wa1", Owner: "m1/orch-a", Ticket: "ENG-1", Title: "Finished worker", State: model.LaneDone, Stage: graph.StageWorking, Start: now.Add(-15 * time.Minute), Elapsed: 12 * time.Minute},
+						{ID: "m1/wa2", Workspace: "m1/wa2", Owner: "m1/orch-a", Ticket: "ENG-2", Title: "Idle worker", State: model.LaneIdle, Stage: graph.StageWorking, Start: now.Add(-20 * time.Minute), Elapsed: 20 * time.Minute, StateSince: now.Add(-4 * time.Minute), StateFor: 4 * time.Minute},
+						{ID: "m1/wa6", Workspace: "m1/wa6", Owner: "m1/orch-a", Ticket: "ENG-6", Title: "Stalled worker", State: model.LaneIdle, Stage: graph.StagePushed, Start: now.Add(-25 * time.Minute), Elapsed: 25 * time.Minute, StateSince: now.Add(-12 * time.Minute), StateFor: 12 * time.Minute},
+						{ID: "m1/wa3", Workspace: "m1/wa3", Owner: "m1/orch-a", Ticket: "ENG-3", Title: "Merged worker", State: model.LaneMerged, Stage: graph.StageMerged, Start: now.Add(-40 * time.Minute), Elapsed: 35 * time.Minute},
+						{ID: "m1/wa4", Workspace: "m1/wa4", Owner: "m1/orch-a", Ticket: "ENG-4", Title: "Needs answer", State: model.LaneNeedsYou, Stage: graph.StageWorking, Attention: graph.AttentionNeedsYou, Start: now.Add(-8 * time.Minute), StateSince: now.Add(-3 * time.Minute), StateFor: 3 * time.Minute},
+						{ID: "m1/wa5", Workspace: "m1/wa5", Owner: "m1/orch-a", Ticket: "ENG-5", Title: "Open PR", State: model.LanePROpen, Stage: graph.StagePR, Start: now.Add(-18 * time.Minute), StateSince: now.Add(-6 * time.Minute), StateFor: 6 * time.Minute},
+					},
+				}},
+			},
+			{
+				Root: "m1/arke", Base: "main",
+				Groups: []graph.Group{{
+					Name: graph.OwnGroup,
+					Lanes: []*graph.Lane{
+						{ID: "m1/wb1", Workspace: "m1/wb1", Owner: "m1/orch-b", Ticket: "ENG-9", Title: "Other orchestrator work", State: model.LaneWorking, Stage: graph.StageWorking, Start: now.Add(-5 * time.Minute)},
+					},
+				}},
+			},
+		},
+	}
+	a.fleetSnaps = map[string][]graph.Snapshot{"m1": {{Session: &graph.SessionRef{ID: "m1/s1", Name: "main"}, Graph: g}}}
+	return a
+}
+
+func TestFleetDefaultScopeToOpenTab(t *testing.T) {
+	a := multiFleetApp(Theme(), fleetNow)
+
+	// No tab open: defaults to All and says so.
+	a.openFleet("")
+	if a.fleetUI.scope != "" || a.fleetUI.fallback != fleetFallbackNoTab {
+		t.Fatalf("no tab: scope=%q fb=%v, want empty/NoTab", a.fleetUI.scope, a.fleetUI.fallback)
+	}
+	labels := fleetLabels(a, 390)
+	if !slices.Contains(labels, "All (no tab open)") {
+		t.Fatalf("no-tab label missing: %q", labels)
+	}
+	if rows, n := a.fleetList(); n.workers != 7 || len(rows) == 0 {
+		t.Fatalf("no-tab counts = %+v, want all 7 workers", n)
+	}
+
+	// Open orchestrator tab: defaults to that orchestrator's own fleet.
+	a.showChat("m1", "p-oa")
+	a.fleetUI.ret, a.fleetUI.retM = a.chat, a.chatM
+	a.chat, a.chatM = nil, ""
+	a.openFleet("")
+	if a.fleetUI.scope != "m1/orch-a" || a.fleetUI.fallback != fleetFallbackNone {
+		t.Fatalf("orch tab: scope=%q fb=%v, want m1/orch-a/None", a.fleetUI.scope, a.fleetUI.fallback)
+	}
+	rows, n := a.fleetList()
+	if n.workers != 6 || slices.Contains(laneIDs(rows), "ENG-9") {
+		t.Fatalf("orch-a rows included other fleet: count=%+v ids=%v", n, laneIDs(rows))
+	}
+
+	// Open worker tab: defaults to the fleet of its orchestrator.
+	a.showChat("m1", "p-wb1")
+	a.openFleet("")
+	if a.fleetUI.scope != "m1/orch-b" {
+		t.Fatalf("worker tab: scope=%q, want m1/orch-b", a.fleetUI.scope)
+	}
+	rows, n = a.fleetList()
+	if n.workers != 1 || !slices.Contains(laneIDs(rows), "ENG-9") || slices.Contains(laneIDs(rows), "ENG-1") {
+		t.Fatalf("orch-b rows = %v (count %+v), want only ENG-9", laneIDs(rows), n)
+	}
+
+	// Open grandchild worker tab: walks up to its orchestrator's fleet.
+	a.showChat("m1", "p-wa2sub")
+	a.openFleet("")
+	if a.fleetUI.scope != "m1/orch-a" {
+		t.Fatalf("grandchild tab: scope=%q, want m1/orch-a", a.fleetUI.scope)
+	}
+
+	// Open tab with no workers: falls back to All and says so.
+	a.showChat("m1", "p-solo")
+	a.fleetUI.ret, a.fleetUI.retM = a.chat, a.chatM
+	a.chat, a.chatM = nil, ""
+	a.openFleet("")
+	if a.fleetUI.scope != "" || a.fleetUI.fallback != fleetFallbackNoWorkers {
+		t.Fatalf("solo tab: scope=%q fb=%v, want empty/NoWorkers", a.fleetUI.scope, a.fleetUI.fallback)
+	}
+	if labels := fleetLabels(a, 390); !slices.Contains(labels, "All (no workers here)") {
+		t.Fatalf("solo fallback label missing: %q", labels)
+	}
+
+	// Switching orchestrators and picking All orchestrators is one pick away.
+	a.fleetUI.scopeBtn.Click()
+	fleetFrame(a, 390, fleetNow)
+	if !a.fleetUI.scopeOpen {
+		t.Fatal("tapping scope button did not open menu")
+	}
+	a.fleetUI.scopeRow("m1/orch-b").Click()
+	fleetFrame(a, 390, fleetNow)
+	if a.fleetUI.scope != "m1/orch-b" || a.fleetUI.scopeOpen {
+		t.Fatalf("picked orch-b: scope=%q open=%v", a.fleetUI.scope, a.fleetUI.scopeOpen)
+	}
+	a.fleetUI.scopeBtn.Click()
+	fleetFrame(a, 390, fleetNow)
+	a.fleetUI.scopeRow("").Click()
+	fleetFrame(a, 390, fleetNow)
+	if a.fleetUI.scope != "" || a.fleetUI.fallback != fleetFallbackNone {
+		t.Fatalf("picked All: scope=%q fb=%v, want empty/None", a.fleetUI.scope, a.fleetUI.fallback)
+	}
+	if labels := fleetLabels(a, 390); !slices.Contains(labels, "All orchestrators") {
+		t.Fatalf("explicit All label missing: %q", labels)
+	}
+}
+
+func TestFleetStateColorsAndCompactLegend(t *testing.T) {
+	for _, th := range []*theme.Theme{theme.Dark(), lightTheme(t)} {
+		cases := []struct {
+			name string
+			lane *graph.Lane
+			tok  color.NRGBA
+			mark stepMark
+			word string
+		}{
+			{"working", &graph.Lane{State: model.LaneWorking, Stage: graph.StageWorking}, th.StateWorking, stepOn, "Working"},
+			{"pr-open", &graph.Lane{State: model.LanePROpen, Stage: graph.StagePR}, th.StatePROpen, stepPROpen, "PR"},
+			{"needs-you", &graph.Lane{State: model.LaneNeedsYou, Stage: graph.StageWorking, Attention: graph.AttentionNeedsYou}, th.StateNeedsYou, stepNeeds, "Needs you"},
+			{"failed", &graph.Lane{State: model.LaneFailed, Stage: graph.StageCI, Attention: graph.AttentionFailed}, th.StateFailed, stepFailed, "Failed"},
+			{"done", &graph.Lane{State: model.LaneDone, Stage: graph.StageWorking}, th.StateDone, stepDone, "Done"},
+			{"done-pushed", &graph.Lane{State: model.LaneDone, Stage: graph.StagePushed}, th.StateDone, stepDone, "Pushed"},
+			{"merged", &graph.Lane{State: model.LaneMerged, Stage: graph.StageMerged}, th.StateMerged, stepOn, "Merged"},
+			{"idle", &graph.Lane{State: model.LaneIdle, Stage: graph.StageWorking, StateFor: 4 * time.Minute}, th.StateIdle, stepIdle, "Idle"},
+			{"stalled", &graph.Lane{State: model.LaneIdle, Stage: graph.StagePushed, StateFor: 12 * time.Minute}, th.StateStalled, stepStalled, "Stalled"},
+		}
+		for _, tc := range cases {
+			if got := stateToken(th, tc.lane); got != tc.tok {
+				t.Errorf("%s token = %v, want %v", tc.name, got, tc.tok)
+			}
+			if _, mark := fleetStep(tc.lane); mark != tc.mark {
+				t.Errorf("%s mark = %v, want %v", tc.name, mark, tc.mark)
+			}
+			if word := fleetState(tc.lane); word != tc.word {
+				t.Errorf("%s word = %q, want %q", tc.name, word, tc.word)
+			}
+			if ratio := theme.Contrast(stateColor(th, tc.lane, th.Surface), th.Surface); ratio < theme.MinContrast {
+				t.Errorf("%s contrast on Surface = %.2f:1, want >= %.1f:1", tc.name, ratio, theme.MinContrast)
+			}
+		}
+		if th.StateDone.G <= th.StateDone.R || th.StateDone.G <= th.StateDone.B {
+			t.Errorf("StateDone %v is not green", th.StateDone)
+		}
+		if th.StateDone == th.StateMerged || th.StateDone == th.StateIdle {
+			t.Errorf("StateDone %v must differ from StateMerged %v and StateIdle %v", th.StateDone, th.StateMerged, th.StateIdle)
+		}
+	}
+
+	a := multiFleetApp(Theme(), fleetNow)
+	a.openFleet("")
+	rows, _ := a.fleetList()
+	items := fleetLegendItemsAt(a.th, rows, fleetNow)
+	byLabel := map[string]fleetLegendItem{}
+	for _, it := range items {
+		byLabel[it.label] = it
+	}
+	for _, want := range []string{"Working", "PR open", "Needs you", "Done", "Merged", "Idle", "Stalled"} {
+		if _, ok := byLabel[want]; !ok {
+			t.Errorf("legend missing %q; got %+v", want, items)
+		}
+	}
+	if _, ok := byLabel["Failed"]; ok {
+		t.Errorf("legend included absent Failed state: %+v", items)
+	}
+	if byLabel["Done"].kind != fleetLegendCheckRing || byLabel["Done"].col != a.th.StateDone {
+		t.Errorf("Done legend = %+v, want check-ring in StateDone", byLabel["Done"])
+	}
+	if byLabel["Merged"].kind != fleetLegendDot || byLabel["Merged"].col != a.th.StateMerged {
+		t.Errorf("Merged legend = %+v, want solid dot in StateMerged", byLabel["Merged"])
+	}
+	if byLabel["Idle"].kind != fleetLegendDot || byLabel["Idle"].col != a.th.StateIdle {
+		t.Errorf("Idle legend = %+v, want dot in StateIdle", byLabel["Idle"])
+	}
+	if byLabel["Stalled"].kind != fleetLegendRing || byLabel["Stalled"].col != a.th.StateStalled {
+		t.Errorf("Stalled legend = %+v, want amber ring in StateStalled", byLabel["Stalled"])
 	}
 }
