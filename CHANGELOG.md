@@ -34,6 +34,7 @@ takes `--dry-run`.
 - Multi-host windows (`[[hosts]]` with `window = true`) now keep fleet plans, turn headlines and chat queues from every host and route messages naming their IDs back to the owning daemon.
 - `pitwall form` now renders over its tab when `[[hosts]]` with `window = true` is configured, routes answers back to the owning daemon, accepts forms opened from managed chat tabs, and opens the tab and form when Reply is clicked on the sidebar card.
 - Settings, Models: tune per-model axis scores (intelligence, UI taste, writing taste and cost), agent ranking weights, agent CLI providers (Use or Skip) and per-agent role skills with live auto-cast, stacked breakdown bars, board source disclosures and a config.toml preview.
+- A message that names two skills, such as `/generate-html ... /ux-ui:ux-ui`, shows once in a Claude tab's chat. Claude Code writes a line per skill, and pitwall drew each one as its own message.
 
 ## v0.4.0
 

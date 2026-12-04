@@ -347,6 +347,34 @@ func TestTranscriptSlashCommand(t *testing.T) {
 	}
 }
 
+// TestTranscriptTwoSkillsOnePrompt: a message that names two skills, as
+// "/generate-html ... /ux-ui:ux-ui", is one prompt; Claude Code writes a
+// line per skill with the message's promptId, and only the first shows.
+func TestTranscriptTwoSkillsOnePrompt(t *testing.T) {
+	tr := NewTranscript()
+	snap := base()
+	for _, l := range []string{
+		`{"type":"user","uuid":"p1","promptId":"q1","timestamp":"2026-12-04T16:56:41Z","origin":{"kind":"human"},"message":{"role":"user","content":"<command-message>gen</command-message>\n<command-name>/gen</command-name>\n<command-args>a page using /ux</command-args>"}}`,
+		`{"type":"user","uuid":"p2","promptId":"q1","timestamp":"2026-12-04T16:56:41Z","origin":{"kind":"human"},"message":{"role":"user","content":"<command-message>ux</command-message>\n<command-name>/ux</command-name>\n<command-args>a page using /ux</command-args>"}}`,
+		`{"type":"assistant","uuid":"a1","timestamp":"2026-12-04T16:56:42Z","message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}]}}`,
+		`{"type":"user","uuid":"p3","promptId":"q2","timestamp":"2026-12-04T16:57:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"<command-message>gen</command-message>\n<command-name>/gen</command-name>\n<command-args>again</command-args>"}}`,
+	} {
+		snap = apply(t, snap, tr.Line([]byte(l)))
+	}
+	var prompts []string
+	for _, it := range snap.Content {
+		if it.Kind == session.KindUserPrompt {
+			prompts = append(prompts, it.Text)
+		}
+	}
+	if want := []string{"/gen a page using /ux", "/gen again"}; !slices.Equal(prompts, want) {
+		t.Fatalf("prompts %q, want %q", prompts, want)
+	}
+	if len(snap.Turns) != 2 || snap.Turns[0].State != session.TurnCompleted {
+		t.Errorf("turns %+v: want two, the first completed", snap.Turns)
+	}
+}
+
 // TestLocalCommands: the command lines of live Claude Code 2.1.328
 // sessions, built-ins all: none is a prompt or starts a turn, even when a
 // line says the human typed it; a skill's line still is a prompt.

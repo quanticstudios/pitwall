@@ -30,6 +30,7 @@ type Transcript struct {
 	// cmdID is its line's uuid.
 	cmd, cmdID string
 	compacted  bool              // a compaction since the last prompt: its /compact needs no chip
+	promptID   string            // the last prompt line's promptId
 	used       map[string]msgUse // the running turn's API messages' usage, by message id
 	usedOrder  []string
 	total      map[string]flow.Tokens // the ended turns' tokens, by model
@@ -63,6 +64,7 @@ type transcriptLine struct {
 	IsMeta           bool   `json:"isMeta"`
 	IsSidechain      bool   `json:"isSidechain"`
 	IsCompactSummary bool   `json:"isCompactSummary"`
+	PromptID         string `json:"promptId"`
 	Origin           *struct {
 		Kind string `json:"kind"`
 	} `json:"origin"`
@@ -129,6 +131,11 @@ func (t *Transcript) Line(b []byte) []session.Event {
 	switch l.Type {
 	case "user":
 		if text, atts, ok := promptText(l); ok {
+			// why: a message naming two skills writes a line per skill, all with the message's promptId.
+			if l.PromptID != "" && l.PromptID == t.promptID && strings.HasPrefix(text, "/") {
+				break
+			}
+			t.promptID = l.PromptID
 			out = t.prompt(l, text, atts)
 			break
 		}
