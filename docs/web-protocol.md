@@ -903,14 +903,17 @@ Omitting `Until` means `merged`.
 When supplied, a task's `Driver` names a configured preset and `Lane`
 names an enabled fleet lane. An unavailable preset or lane returns `invalid`.
 The patched plan must be valid, so a patch that removes a task others wait
-for must change those waits too, or it returns `invalid`.
+for must change those waits too, or it returns `conflict`.
 
 A task bound to a closed worker tab refuses a new start from
 `pitwall worktree new`. So does a task bound to a missing tab with no
-recorded start: the start fails when it names no tab ID or that same ID,
-and only a start over the local socket with a different, unused ID gets
-past this check to rebind it. To start such a task from the CLI, remove it
-with `RemoveTasks` and add it again.
+recorded start: the start fails when it names no tab ID or that same ID.
+Only the binary local protocol can name a different tab ID; that start goes
+on to validation, and if a live tab with that ID belongs to the same parent
+and session and is bound to no other task, the start replays onto it and
+binds it. JSON `worktreeNew` takes no tab ID for a task start. To start
+such a task from the CLI or JSON, remove it with `RemoveTasks` and add it
+again.
 
 ```json
 {"type": "fleetSet", "id": "f4", "tab": "@w1", "patch": {"Stacks": [{"Name": "fleet/cli", "Branch": "fleet/cli", "Base": "main"}], "Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Stack": "fleet/cli", "Branch": "demo-1", "Onto": "main"}, {"ID": "DEMO-2", "Ticket": "DEMO-2", "Branch": "demo-2", "Onto": "demo-1", "WaitsFor": [{"Task": "DEMO-1", "Until": "ci"}]}]}}

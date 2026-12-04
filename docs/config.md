@@ -256,7 +256,8 @@ window of its quota is at or past `limit_fallback_at`. Its agent runs fewer
 fleet workers than its `[fleet.concurrency]` cap. Its agent and account
 profile are not cooling down after a rate-limit error. Pitwall reads Claude,
 Codex and Antigravity quotas; an agy preset's model is matched against each quota
-group's model list from `agy usage --json`. pitwall runs `agy` with the
+group's model list from `agy usage --json`, or against the vendor in the
+group's name when agy lists no models. pitwall runs `agy` with the
 daemon's environment, so that quota applies only to presets on the
 default account profile. A preset whose usage pitwall cannot read, such as a
 model with no matching group, still qualifies. Gemini CLI and other agents

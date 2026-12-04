@@ -969,8 +969,9 @@ It reads `~/.claude/projects`, `~/.codex/sessions`, pi's `sessions`
 directory, Gemini CLI's `~/.gemini/tmp` and agy's `transcript_full.jsonl`
 files under `~/.gemini/antigravity-cli`. It skips files last written more
 than 36 hours before the window starts, and counts only records inside the
-window. A file whose size and modification time have not changed keeps its cached
-counts. A file that only grew is read on from where the last scan stopped,
+window. A file that is still the same file (same inode, same agent) and
+whose size and modification time have not changed keeps its cached counts.
+If that same file only grew, the scan reads on from where it last stopped,
 except agy's: agy can rewrite earlier steps, so a changed agy transcript is
 read again from the start. A replaced or truncated file is read again
 whole. A call that Claude Code repeats in a
@@ -2666,7 +2667,9 @@ Usage means the limit windows Settings, Usage shows under Limits: Claude
 Code's and Codex's windows and Antigravity's quota groups. Any window at
 or past the threshold makes the preset ineligible. A Codex Spark model,
 versioned or not, checks the Spark quota instead of the general Codex
-window. An agy preset checks the quota group whose model list has its model.
+window. An agy preset checks the quota group whose model list has its
+model; when agy lists no models for a group, the group's name is matched
+against the model's vendor, such as Claude or Gemini.
 pitwall reads agy's quota with the daemon's own environment, so it applies
 to presets on the default account profile only: an agy preset with another
 profile has unknown usage, even when its model is in a group Settings
@@ -2827,9 +2830,10 @@ the map shows what a queued task waits for. pitwall does not hold the
 launch back: the orchestrator decides when to start the next task.
 
 A row can name a `stack`, a branch several tasks land on through one group
-pull request. While the orchestrator's tab is open, pitwall reuses a tab's
-pull request lookup from the same repository when it matches the stack's
-branch or number. Otherwise it polls the group pull request by number,
+pull request. While the orchestrator's tab is open, pitwall reuses the
+pull request lookup of a tab on the stack's branch in the same repository,
+when that lookup found the stack's pull request number (or, for a stack
+with no number, looked it up by the stack's branch). Otherwise it polls the group pull request by number,
 else by branch, in the orchestrator's repository. Closing the orchestrator
 stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
@@ -3029,7 +3033,7 @@ screen-scraping. All of these commands talk to the daemon's local JSON-lines
 control protocol on `$PITWALL_SOCKET` (on Linux, macOS, and Windows wherever the
 daemon socket exists):
 
-- **`pitwall events [--json] [--session S] [--pane P]`**: streams live changes —
+- **`pitwall events [--json] [--session S] [--pane P]`**: streams live changes:
   agent states (`working`, `pending-approval`, `awaiting-input`, `plan-ready`,
   `done`, `error`, with `detail`), title changes, tabs opened or closed, worker
   PR state, queued messages sent, dropped or failed, turn ends, and pane exits. Prints one readable
