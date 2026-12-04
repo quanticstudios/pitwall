@@ -136,7 +136,7 @@ func (d *Daemon) routeWorkspace(s config.Settings, m *proto.NewWorkspace, brief 
 func (d *Daemon) runningFleetWorkers() map[model.Provider]int {
 	workers := make(map[string]bool)
 	for _, w := range d.st.Workspaces {
-		if w.Lane.Name != "" {
+		if w.Lane.Name != "" || w.Lane.Agent != "" {
 			workers[w.ID] = true
 		}
 	}
@@ -160,7 +160,7 @@ func (d *Daemon) runningFleetWorkers() map[model.Provider]int {
 // fleetCooldown records a freshly reported limit. Callers hold d.mu.
 func (d *Daemon) fleetCooldown(p model.Pane, provider model.Provider, now, reset time.Time) {
 	w := d.workspace(p.WorkspaceID)
-	if provider == "" || w == nil || w.Lane.Name == "" {
+	if provider == "" || w == nil || w.Lane.Name == "" && w.Lane.Agent == "" {
 		return
 	}
 	profile := w.Profile

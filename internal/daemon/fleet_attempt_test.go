@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -111,7 +112,7 @@ func TestFleetFailedRespawnKeepsWorker(t *testing.T) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	w := d.workspace("w")
-	if d.panes["wa"] != old || w.Lane != before || !slices.Equal(layout.Panes(w.Tabs[0].Layout), []string{"wa"}) {
+	if d.panes["wa"] != old || !reflect.DeepEqual(w.Lane, before) || !slices.Equal(layout.Panes(w.Tabs[0].Layout), []string{"wa"}) {
 		t.Fatalf("failed respawn changed lane or pane: %+v", w)
 	}
 	select {

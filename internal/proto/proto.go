@@ -321,8 +321,12 @@ const Version = 18
 // (done, blocked or progress) persists across restarts and report eviction.
 //
 // Level 125 added Agent to lanes and fleet outcomes.
-const Level = 125
+//
+// Level 126 added named agent casting: NewWorkspace.Agent, FleetPlan.Cast,
+// and Lane.Skills / Lane.SkillWarnings.
+const Level = 126
 
+const NamedAgentsLevel = 126
 const FleetRoutingLevel = 117
 const FleetLaunchPathsLevel = 119
 const FleetLaunchOptionsLevel = 121
@@ -653,6 +657,9 @@ func Since(msg any) int {
 	case RemoteWorkers, Reparent:
 		return RemoteWorkerLevel
 	case NewWorkspace:
+		if m.Agent != "" {
+			return NamedAgentsLevel
+		}
 		if m.FleetMeta != (model.FleetMeta{}) || m.Routing != "" {
 			return FleetLaunchOptionsLevel
 		}
@@ -947,6 +954,8 @@ type NewWorkspace struct {
 	Routing   string
 	FleetMeta model.FleetMeta
 	Guard     bool
+	// Agent names a company agent role (pitwall worktree new --as <agent>).
+	Agent string
 	// LaneContract and LanePrograms carry absolute paths from a local CLI.
 	// LanePrograms maps a preset's agent command to the executable on the caller's PATH.
 	LaneContract string

@@ -243,8 +243,10 @@ type Lane struct {
 	Timebox time.Duration
 	Nudge   string
 
-	Agent                 string `json:",omitempty"` // named agent role, such as "designer"
-	Driver, Model, Effort string // preset name and launch settings
+	Agent                 string   `json:",omitempty"` // named agent role, such as "designer"
+	Skills                []string `json:",omitempty"` // skills loaded when the worker started
+	SkillWarnings         []string `json:",omitempty"` // missing built-in skills skipped at start
+	Driver, Model, Effort string   // preset name and launch settings
 	PrevDriver, PrevModel string
 	RouteReason           string
 	Route                 *FleetRoute   `json:",omitempty"`

@@ -95,6 +95,10 @@ func (h ctlHub) ChooseFleet(session, owner string) error {
 	return ctlFail(h.d.chooseFleet(session, owner))
 }
 
+func (h ctlHub) CastFleet(owner string, cast map[string]string, clear bool) error {
+	return ctlFail(h.d.castFleetPlan(owner, cast, clear))
+}
+
 func (h ctlHub) Read(pane string, screen bool) (string, error) {
 	r := h.d.read(proto.Read{Pane: pane, Screen: screen})
 	if r.Err != "" {

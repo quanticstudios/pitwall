@@ -41,10 +41,20 @@ func TestFleetSocket(t *testing.T) {
 	if r := c.call(t, `{"type":"fleetChoose","id":"choose","tab":"@w1"}`); r["ok"] != true {
 		t.Fatal(r)
 	}
+	if r := c.call(t, `{"type":"fleetCast","id":"cast","tab":"@w1","cast":{"engineer":"neon"}}`); r["ok"] != true {
+		t.Fatal(r)
+	}
 	data := read()
 	plan := data["plans"].(map[string]any)["w1"].(map[string]any)
-	if data["owner"] != "w1" || plan["Tasks"].([]any)[0].(map[string]any)["Title"] != "Fix login" {
+	cast := plan["Cast"].(map[string]any)
+	if data["owner"] != "w1" || plan["Tasks"].([]any)[0].(map[string]any)["Title"] != "Fix login" || cast["engineer"] != "neon" {
 		t.Fatalf("readFleet: %v", data)
+	}
+	if r := c.call(t, `{"type":"fleetCast","id":"cast-clear","tab":"@w1","clear":true}`); r["ok"] != true {
+		t.Fatal(r)
+	}
+	if got := read()["plans"].(map[string]any)["w1"].(map[string]any)["Cast"]; got != nil {
+		t.Fatalf("cast not cleared: %v", got)
 	}
 	if r := c.call(t, `{"type":"fleetClear","id":"clear","tab":"@w1"}`); r["ok"] != true {
 		t.Fatal(r)
@@ -211,7 +221,7 @@ func TestFleetWebSocket(t *testing.T) {
 			t.Errorf("welcome lacks %s: %v", typ, caps)
 		}
 	}
-	for _, typ := range []string{"fleetSet", "fleetChoose", "fleetClear", "worktreeNew"} {
+	for _, typ := range []string{"fleetSet", "fleetChoose", "fleetCast", "fleetClear", "worktreeNew"} {
 		if r := client.call(map[string]any{"type": typ}); r["code"] != "unsupported" || slices.Contains(caps, any(typ)) {
 			t.Errorf("WebSocket accepted %s: %v, capabilities %v", typ, r, caps)
 		}

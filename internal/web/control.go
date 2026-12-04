@@ -743,6 +743,7 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 		Branch     string   `json:"branch"`
 		PR         int      `json:"pr"`
 		Lane       string   `json:"lane"`
+		Agent      string   `json:"agent"`
 		Driver     string   `json:"driver"`
 		Reason     string   `json:"reason"`
 		Routing    string   `json:"routing"`
@@ -769,7 +770,7 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 	switch typ {
 	case "worktreeNew":
 		msg := proto.NewWorkspace{
-			Name: r.Name, ParentPane: r.ParentPane, Lane: r.Lane, Task: r.Task,
+			Name: r.Name, ParentPane: r.ParentPane, Lane: r.Lane, Agent: r.Agent, Task: r.Task,
 			DriverOverride: r.Driver, DriverReason: r.Reason, Routing: r.Routing,
 			FleetMeta: model.FleetMeta{Ticket: r.Ticket, Title: r.Title, Stack: r.Stack},
 		}
@@ -936,7 +937,7 @@ var driveFields = map[string][]string{
 	"tabNew":      {"pane", "session"},
 	"tabClose":    {"pane", "session"},
 	"setStatus":   {"pane", "session", "text", "state", "app", "progress", "message"},
-	"worktreeNew": {"repo", "name", "session", "parentPane", "from", "branch", "pr", "preset", "lane", "cmd", "guard", "driver", "reason", "routing", "ticket", "title", "stack", "task"},
+	"worktreeNew": {"repo", "name", "session", "parentPane", "from", "branch", "pr", "preset", "lane", "agent", "cmd", "guard", "driver", "reason", "routing", "ticket", "title", "stack", "task"},
 	"queueAdd":    {"session", "dir", "cmd", "preset", "model", "at", "every", "worktree"},
 	"queueList":   {"session"},
 	"queueDrop":   {"session", "task"},
@@ -1239,7 +1240,17 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, msg proto.NewW
 		return nil, "", ctlErr{"invalid", "task requires the orchestrator's parentPane"}
 	}
 	settings := s.Control.Settings()
-	if err := control.WorktreeRouting(settings, lane, msg.Routing, msg.DriverOverride, msg.DriverReason); err != nil {
+	if msg.Agent != "" {
+		if preset != "" {
+			return nil, "", ctlErr{"invalid", "use one of agent and preset"}
+		}
+		if msg.DriverOverride != "" && strings.TrimSpace(msg.DriverReason) == "" {
+			return nil, "", ctlErr{"invalid", "driver requires reason"}
+		}
+		if msg.DriverOverride == "" && msg.DriverReason != "" {
+			return nil, "", ctlErr{"invalid", "reason requires driver"}
+		}
+	} else if err := control.WorktreeRouting(settings, lane, msg.Routing, msg.DriverOverride, msg.DriverReason); err != nil {
 		return nil, "", ctlErr{"invalid", err.Error()}
 	}
 	if msg.Task == "" {
@@ -1252,7 +1263,9 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, msg proto.NewW
 			}
 		}
 	}
-	if lane != "" {
+	if msg.Agent != "" {
+		msg.LaneBrief, msg.Guard = strings.Join(cmd, " "), guarded
+	} else if lane != "" {
 		l, err := control.LaneRequest(settings, lane, preset, cmd)
 		if err != nil {
 			return nil, "", ctlErr{"invalid", err.Error()}
