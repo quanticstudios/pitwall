@@ -3,6 +3,7 @@ package fleet
 import (
 	"image"
 	"image/color"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -1407,5 +1408,248 @@ func TestSameNamedStacksAndContiguousOwnerBrackets(t *testing.T) {
 	// so orch-a's bracket never wraps orch-b's row.
 	if runs := h.v.ownerSpan["orch-a"]; len(runs) != 2 {
 		t.Fatalf("orch-a bracket runs = %v, want 2 separate runs", runs)
+	}
+}
+
+func TestDoneStackWorkersRenderHeadLabelAndDistinctLineColor(t *testing.T) {
+	latteCfg, ok := config.Builtin("catppuccin-latte")
+	if !ok {
+		t.Fatal("missing catppuccin-latte builtin")
+	}
+	latte, err := theme.New(latteCfg, config.Font{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rgbDist := func(a, b color.RGBA) float64 {
+		dr := float64(a.R) - float64(b.R)
+		dg := float64(a.G) - float64(b.G)
+		db := float64(a.B) - float64(b.B)
+		return math.Sqrt(dr*dr + dg*dg + db*db)
+	}
+	for _, tc := range []struct {
+		name string
+		th   *theme.Theme
+	}{{"aide-dark", theme.Dark()}, {"catppuccin-latte", latte}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := Fake(shotNow)
+			// w1 is done at Working (like ENG-3531 in the 12-worker demo); w2 stays done at Pushed.
+			laneOf(t, f, "w1").Stage = graph.StageWorking
+			v := &View{}
+			img := render(t, tc.th, image.Pt(1440, 860), v, f, nil)
+
+			for _, id := range []string{"w1", "w2"} {
+				lb := laneBox(t, &v.d, laneOf(t, f, id))
+				hx := v.origin.X + int(v.d.StageX(lb.Lane.Stage))
+				hy := v.origin.Y + int(lb.Y)
+				// A done check ring extends to radius ~9.5 dp, past a bare 7 dp line (half-width 3.5).
+				ringPx := 0
+				for dx := -3; dx <= 3; dx++ {
+					for _, dy := range []int{-9, -8, 8, 9} {
+						if near(img.RGBAAt(hx+dx, hy+dy), tc.th.StateDone) {
+							ringPx++
+						}
+					}
+				}
+				if ringPx < 4 {
+					t.Errorf("%s (%v): missing done check-ring head at (%d,%d): %d ring pixels", id, lb.Lane.Stage, hx, hy, ringPx)
+				}
+				// Label text sits to the right of the check ring (x+17..x+65), drawn in ink(th, StateDone).
+				// Sample above/below the 7 dp horizontal line (|dy| >= 4) so a bare solid line cannot satisfy this.
+				wantInk := ink(tc.th, tc.th.StateDone)
+				labelPx := 0
+				for x := hx + 17; x <= hx+80; x++ {
+					for _, dy := range []int{-7, -6, -5, -4, 4, 5, 6, 7} {
+						if near(img.RGBAAt(x, hy+dy), wantInk) {
+							labelPx++
+						}
+					}
+				}
+				if labelPx < 8 {
+					t.Errorf("%s (%v): missing done label right of head: %d ink pixels outside line", id, lb.Lane.Stage, labelPx)
+				}
+			}
+
+			// Done line (w1) and merged line (w7) must differ visibly in both dark and latte.
+			w1 := laneBox(t, &v.d, laneOf(t, f, "w1"))
+			w7 := laneBox(t, &v.d, laneOf(t, f, "w7"))
+			midX := v.origin.X + int((v.d.StageX(graph.StageClaimed)+v.d.StageX(graph.StageWorking))/2)
+			donePx := img.RGBAAt(midX, v.origin.Y+int(w1.Y))
+			mergedPx := img.RGBAAt(midX, v.origin.Y+int(w7.Y))
+			if !near(donePx, tc.th.StateDone) {
+				t.Errorf("done line pixel = %v, want StateDone %v", donePx, tc.th.StateDone)
+			}
+			if !near(mergedPx, tc.th.StateMerged) {
+				t.Errorf("merged line pixel = %v, want StateMerged %v", mergedPx, tc.th.StateMerged)
+			}
+			if d := rgbDist(donePx, mergedPx); d < 50 {
+				t.Errorf("done pixel %v too close to merged pixel %v: RGB dist %.1f, want >= 50", donePx, mergedPx, d)
+			}
+		})
+	}
+}
+
+func TestEveryWorkerLaneHasHeadAndLabel(t *testing.T) {
+	assertEveryLane := func(t *testing.T, name string, g graph.Graph, width float32) {
+		t.Helper()
+		d := graph.Layout(g, graph.Options{Width: width})
+		if len(d.Lanes) == 0 {
+			t.Fatalf("%s: no lanes laid out", name)
+		}
+		for _, lb := range d.Lanes {
+			l := lb.Lane
+			tx, hasTrain := TrainX(&d, lb)
+			head := laneHead(&d, lb, tx, hasTrain, 0)
+			if l.Queued {
+				if head.kind != headNone {
+					t.Errorf("%s/%s: queued lane got head kind %v, want headNone", name, l.ID, head.kind)
+				}
+				continue
+			}
+			if head.kind == headNone {
+				t.Errorf("%s/%s (land=%v stage=%v state=%v): missing head", name, l.ID, l.Land, l.Stage, l.State)
+			}
+			if strings.TrimSpace(head.label) == "" {
+				t.Errorf("%s/%s (land=%v stage=%v state=%v): empty head label", name, l.ID, l.Land, l.Stage, l.State)
+			}
+			end := lb.Path[len(lb.Path)-1]
+			switch {
+			case l.Stage == graph.StageMerged:
+				if head.kind != headMerged || head.at != end || !strings.HasPrefix(head.label, "merged") {
+					t.Errorf("%s/%s: merged head = %+v, want headMerged at %v", name, l.ID, head, end)
+				}
+			case finished(l):
+				wantX := min(d.StageX(l.Stage), end.X)
+				wantAt := pathPoint(lb.Path, wantX)
+				wantLabel := map[graph.Stage]string{
+					graph.StageClaimed: "claimed · done",
+					graph.StageWorking: "done",
+					graph.StagePushed:  "pushed · done",
+				}[l.Stage]
+				if head.kind != headDone || head.at != wantAt || (wantLabel != "" && head.label != wantLabel) {
+					t.Errorf("%s/%s: done head = %+v, want headDone at %v with %q", name, l.ID, head, wantAt, wantLabel)
+				}
+			default:
+				wantAt := pathPoint(lb.Path, tx)
+				if (head.kind != headTrain && head.kind != headStalled) || head.at != wantAt {
+					t.Errorf("%s/%s: active head = %+v, want train/stalled at %v", name, l.ID, head, wantAt)
+				}
+			}
+		}
+	}
+
+	// 1. 3-worker fixture (no fleet plan).
+	assertEveryLane(t, "3-workers", fakeThreeNoPlan(shotNow).Graph, 1440)
+
+	// 2. 7-worker mockup fixture (includes LandGroup done workers at StagePushed, LandOwn before ring, merged, queued).
+	assertEveryLane(t, "7-workers-fake", Fake(shotNow).Graph, 1440)
+
+	// 3. 12-worker fixture as-is, plus with done stack members across Claimed/Working/Pushed and a started queued task.
+	twelve := FakeMany(shotNow, 12)
+	assertEveryLane(t, "12-workers", twelve.Graph, 1440)
+
+	twelveDone := FakeMany(shotNow, 12)
+	lanes12 := twelveDone.Graph.Lanes()
+	lanes12[0].State, lanes12[0].Stage = model.LaneDone, graph.StageWorking
+	lanes12[1].State, lanes12[1].Stage = model.LaneDone, graph.StagePushed
+	lanes12[3].State, lanes12[3].Stage = model.LaneDone, graph.StageClaimed
+	// Convert queued task q4 into a started worker before its stack ring, then test idle, working, and done.
+	for _, l := range lanes12 {
+		if l.Queued {
+			l.Queued = false
+			l.Workspace = l.ID
+			l.Stage = graph.StageClaimed
+			l.State = model.LaneIdle
+			break
+		}
+	}
+	assertEveryLane(t, "12-workers-done-and-started", twelveDone.Graph, 1440)
+
+	// 4. Built via graph.Build: stack members (done at Claimed/Working/Pushed, active, idle, stalled),
+	//    queued tasks that started (in stack and standalone), and workers before a planned stack ring.
+	now := shotNow
+	st := model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "fleet", UsedAt: now}},
+		Workspaces: []model.Workspace{
+			{ID: "orch", SessionID: "s1", Name: "orch", NameSet: true, RepoRoot: "/src/repo", Branch: "main"},
+			{ID: "g-done-work", SessionID: "s1", Parent: "orch", Name: "g-done-work", NameSet: true, RepoRoot: "/src/repo", Branch: "b1"},
+			{ID: "g-done-push", SessionID: "s1", Parent: "orch", Name: "g-done-push", NameSet: true, RepoRoot: "/src/repo", Branch: "b2"},
+			{ID: "g-started-idle", SessionID: "s1", Parent: "orch", Name: "g-started-idle", NameSet: true, RepoRoot: "/src/repo", Branch: "b3"},
+			{ID: "g-started-done", SessionID: "s1", Parent: "orch", Name: "g-started-done", NameSet: true, RepoRoot: "/src/repo", Branch: "b4"},
+			{ID: "own-base", SessionID: "s1", Parent: "orch", Name: "own-base", NameSet: true, RepoRoot: "/src/repo", Branch: "b5"},
+			{ID: "own-before-ring", SessionID: "s1", Parent: "orch", Name: "own-before-ring", NameSet: true, RepoRoot: "/src/repo", Branch: "b6"},
+			{ID: "solo-done", SessionID: "s1", Parent: "orch", Name: "solo-done", NameSet: true, RepoRoot: "/src/repo", Branch: "b7"},
+			{ID: "solo-merged", SessionID: "s1", Parent: "orch", Name: "solo-merged", NameSet: true, RepoRoot: "/src/repo", Branch: "b8"},
+		},
+		Panes: []model.Pane{
+			{ID: "porch", WorkspaceID: "orch", Provider: model.ProviderClaude},
+			{ID: "p1", WorkspaceID: "g-done-work", Provider: model.ProviderCodex},
+			{ID: "p2", WorkspaceID: "g-done-push", Provider: model.ProviderCodex},
+			{ID: "p3", WorkspaceID: "g-started-idle", Provider: model.ProviderClaude},
+			{ID: "p4", WorkspaceID: "g-started-done", Provider: model.ProviderClaude},
+			{ID: "p5", WorkspaceID: "own-base", Provider: model.ProviderClaude},
+			{ID: "p6", WorkspaceID: "own-before-ring", Provider: model.ProviderCodex},
+			{ID: "p7", WorkspaceID: "solo-done", Provider: model.ProviderCodex},
+			{ID: "p8", WorkspaceID: "solo-merged", Provider: model.ProviderCodex},
+		},
+		Activities: []model.Activity{
+			{PaneID: "porch", WorkspaceID: "orch", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
+			{PaneID: "p1", WorkspaceID: "g-done-work", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p2", WorkspaceID: "g-done-push", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			// g-started-idle has no activity yet (queued task just claimed).
+			{PaneID: "p4", WorkspaceID: "g-started-done", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p5", WorkspaceID: "own-base", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
+			{PaneID: "p6", WorkspaceID: "own-before-ring", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p7", WorkspaceID: "solo-done", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p8", WorkspaceID: "solo-merged", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+		},
+		Stats: map[string]model.BranchStats{
+			"g-done-push":     {Pushed: true, DefaultBranch: "main"},
+			"own-before-ring": {Pushed: true, DefaultBranch: "main"},
+			"solo-done":       {DefaultBranch: "main"},
+		},
+		PRs: map[string]model.PR{
+			"own-base":    {Number: 701, State: model.PROpen, Base: "main"},
+			"solo-merged": {Number: 702, State: model.PRMerged, Base: "main"},
+		},
+		Fleet: map[string]model.FleetPlan{
+			"orch": {
+				Stacks: []model.FleetStack{{Name: "chat-tables", Branch: "fleet/chat-tables", Base: "main", PR: 652,
+					Pull: &model.PR{Number: 652, State: model.PROpen, Base: "main"}}},
+				Tasks: []model.FleetTask{
+					{ID: "t1", Ticket: "ENG-1", Stack: "chat-tables", Workspace: "g-done-work"},
+					{ID: "t2", Ticket: "ENG-2", Stack: "chat-tables", Workspace: "g-done-push"},
+					{ID: "t3", Ticket: "ENG-3", Stack: "chat-tables", Workspace: "g-started-idle"},
+					{ID: "t4", Ticket: "ENG-4", Stack: "chat-tables", Onto: "b3", Workspace: "g-started-done"},
+					{ID: "t5", Ticket: "ENG-5", Workspace: "own-base"},
+					{ID: "t6", Ticket: "ENG-6", Onto: "b5", Workspace: "own-before-ring"},
+					{ID: "t7", Ticket: "ENG-7", Stack: "chat-tables", Onto: "b4"}, // still queued
+				},
+			},
+		},
+	}
+	built := graph.Build(graph.Input{State: st, Now: now})
+	assertEveryLane(t, "graph-build-matrix", built, 1440)
+
+	// 5. Tall group stack at MinWidth where StagePushed lies on the diagonal bend: head sits on lb.Path.
+	tallRing := &graph.Ring{Branch: "fleet/tall", Base: "main", PR: 800, State: model.PROpen, Group: true}
+	var tallLanes []*graph.Lane
+	for i := range 7 {
+		l := fakeLane{
+			id: "tw" + string(rune('0'+i)), ticket: "ENG-90" + string(rune('0'+i)), title: "Tall stack lane",
+			branch: "tall-" + string(rune('0'+i)), agent: model.ProviderCodex, model: "gpt-6-2-sol",
+			state: model.LaneDone, stage: graph.StagePushed,
+		}.lane(now)
+		l.Land, l.Ring = graph.LandGroup, tallRing
+		tallLanes = append(tallLanes, l)
+	}
+	tallGraph := graph.Graph{Repos: []graph.Repo{{Root: "/src/tall", Base: "main", Groups: []graph.Group{{
+		Name: "fleet/tall", Ring: tallRing, Lanes: tallLanes,
+	}}}}}
+	assertEveryLane(t, "tall-group-stack-narrow", tallGraph, graph.MinWidth)
+	tallDiag := graph.Layout(tallGraph, graph.Options{Width: graph.MinWidth})
+	outer := tallDiag.Lanes[6]
+	outerHead := laneHead(&tallDiag, outer, 0, false, 0)
+	if outerHead.at.Y == outer.Y {
+		t.Errorf("expected outer lane at MinWidth to place StagePushed head on diagonal bend, got flat Y=%v", outerHead.at.Y)
 	}
 }

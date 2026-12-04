@@ -2,6 +2,7 @@ package theme
 
 import (
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -208,8 +209,17 @@ func TestStateTokenContrast(t *testing.T) {
 				t.Errorf("%s: state %s (%v) on bg (%v) is %.2f:1, want >= 3.0:1", name, s.name, s.col, th.Bg, r)
 			}
 		}
-		if th.StateDone == th.StateMerged || th.StateDone == th.StateIdle {
-			t.Errorf("%s: StateDone (%v) collides with StateMerged (%v) or StateIdle (%v)", name, th.StateDone, th.StateMerged, th.StateIdle)
+		rgbDist := func(a, b color.NRGBA) float64 {
+			dr := float64(a.R) - float64(b.R)
+			dg := float64(a.G) - float64(b.G)
+			db := float64(a.B) - float64(b.B)
+			return math.Sqrt(dr*dr + dg*dg + db*db)
+		}
+		if d := rgbDist(th.StateDone, th.StateMerged); d < 50 {
+			t.Errorf("%s: StateDone (%v) too close to StateMerged (%v): RGB dist %.1f, want >= 50", name, th.StateDone, th.StateMerged, d)
+		}
+		if d := rgbDist(th.StateDone, th.StateIdle); d < 25 {
+			t.Errorf("%s: StateDone (%v) too close to StateIdle (%v): RGB dist %.1f, want >= 25", name, th.StateDone, th.StateIdle, d)
 		}
 		if (name == "aide-dark" || name == "aide-light" || name == "catppuccin-latte") && (th.StateDone.G <= th.StateDone.R || th.StateDone.G <= th.StateDone.B) {
 			t.Errorf("%s: StateDone (%v) should stay green", name, th.StateDone)

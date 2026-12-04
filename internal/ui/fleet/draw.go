@@ -340,6 +340,61 @@ func split(path []graph.Point, x float32) (before, after []graph.Point) {
 	return before, nil
 }
 
+// pathPoint returns the point on path at horizontal coordinate x.
+func pathPoint(path []graph.Point, x float32) graph.Point {
+	if len(path) == 0 {
+		return graph.Point{}
+	}
+	if x <= path[0].X {
+		return path[0]
+	}
+	before, _ := split(path, x)
+	return before[len(before)-1]
+}
+
+type headKind uint8
+
+const (
+	headNone headKind = iota // queued task, not started yet
+	headMerged
+	headDone
+	headStalled
+	headTrain
+)
+
+type laneHeadInfo struct {
+	kind  headKind
+	at    graph.Point
+	label string
+}
+
+// laneHead returns lb's head marker kind, position along lb.Path, and status
+// label. Only queued lanes have headNone; every started worker gets a head and
+// non-empty label at the stage it reached.
+func laneHead(d *graph.Diagram, lb graph.LaneBox, trainX float32, hasTrain bool, delta time.Duration) laneHeadInfo {
+	l := lb.Lane
+	if l.Queued {
+		return laneHeadInfo{}
+	}
+	end := lb.Path[len(lb.Path)-1]
+	if l.Stage == graph.StageMerged {
+		txt := "merged"
+		if !l.Start.IsZero() {
+			txt += " " + l.Start.Add(l.Elapsed).Local().Format("15:04")
+		}
+		return laneHeadInfo{kind: headMerged, at: end, label: txt}
+	}
+	if !hasTrain {
+		x := min(d.StageX(l.Stage), end.X)
+		return laneHeadInfo{kind: headDone, at: pathPoint(lb.Path, x), label: metaAt(l, delta)}
+	}
+	kind := headTrain
+	if stalled(l, delta) {
+		kind = headStalled
+	}
+	return laneHeadInfo{kind: kind, at: pathPoint(lb.Path, trainX), label: metaAt(l, delta)}
+}
+
 // meta is the text by a lane's head: stage (when beyond Working) plus current
 // agent state and time in that state, e.g. "working 8m", "pushed · idle 12m",
 // "needs you 3m".
@@ -504,7 +559,7 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		p.textC(s.X, 16, th.UIFont, theme.Large, th.Muted, s.Name)
 	}
 	for _, r := range d.Rails {
-		p.line([]graph.Point{{X: r.X, Y: r.Y0}, {X: r.X, Y: r.Y1}}, 8, th.Green, nil)
+		p.line([]graph.Point{{X: r.X, Y: r.Y0}, {X: r.X, Y: r.Y1}}, 8, th.StateMerged, nil)
 		p.textC(r.Label.X, r.Label.Y-12, semi(th.UIFont), theme.Large, th.Fg, r.Base)
 	}
 	// Lines first, so rings, trains and labels sit on top of them.
@@ -542,6 +597,9 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		p.line(after, 2.5, pc.future, []float32{5, 5})
 		for _, s := range d.Stations[1:] {
 			if s.Stage == graph.StagePR && l.Ring != nil {
+				continue
+			}
+			if finished(l) && l.Stage != graph.StageMerged && s.Stage == l.Stage {
 				continue
 			}
 			if s.X < reach-14 && s.X < lb.Path[len(lb.Path)-1].X-30 {
@@ -589,68 +647,52 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 			p.ring(start, 5, 3, col, pc.bg)
 		}
 		x, hasTrain := trains[l]
+		head := laneHead(d, lb, x, hasTrain, v.clock)
 		working := hasTrain && workingHead(l)
 		if working {
 			live = true
 			if pulseAlpha > 0 {
 				// Drawn before the lane label so label text stays crisp above the halo.
-				p.disc(graph.Point{X: x, Y: lb.Y}, 13, theme.Mix(pc.bg, col, pulseAlpha))
+				p.disc(head.at, 13, theme.Mix(pc.bg, col, pulseAlpha))
 			}
 		}
 		v.drawLabel(p, pc, lb)
-		if l.Queued {
+		switch head.kind {
+		case headNone:
 			p.halo(graph.Point{X: lb.Wait.Min.X, Y: lb.Wait.Min.Y - 2}, th.UIFont, theme.Body, th.Muted, l.WaitText(), lb.Wait.Max.X-lb.Wait.Min.X)
-			continue
-		}
-		if l.Stage == graph.StageMerged {
-			end := lb.Path[len(lb.Path)-1]
-			p.ring(end, 5, 3, th.StateMerged, pc.bg)
-			txt := "merged"
-			if !l.Start.IsZero() {
-				txt += " " + l.Start.Add(l.Elapsed).Local().Format("15:04")
+		case headMerged:
+			p.ring(head.at, 5, 3, th.StateMerged, pc.bg)
+			p.above(nextLine(lb.Y)).textC(d.StageX(graph.StageCI), lb.Y+12, th.UIFont, theme.Body, ink(th, th.StateMerged), head.label)
+		case headDone:
+			p.disc(head.at, 11, pc.bg)
+			p.ring(head.at, 8.5, 2.5, col, pc.bg)
+			p.icon(head.at, 11, glyphDone, ink(th, col))
+			p.above(nextLine(head.at.Y)).halo(graph.Point{X: head.at.X + 17, Y: head.at.Y - 9}, th.UIFont, theme.Body, ink(th, col), head.label, 1<<14)
+		case headStalled, headTrain:
+			if head.kind == headStalled {
+				p.disc(head.at, 11, pc.bg)
+				p.ring(head.at, 8.5, 2.5, col, pc.bg)
+				p.icon(head.at, 12, glyphIdle, ink(th, col))
+			} else {
+				glyph := trainGlyph(l)
+				rot := float32(0)
+				if working && glyph == glyphWorking {
+					rot = spinAngle
+				}
+				p.trainRot(head.at, col, glyph, rot)
 			}
-			p.above(nextLine(lb.Y)).textC(d.StageX(graph.StageCI), lb.Y+12, th.UIFont, theme.Body, ink(th, th.StateMerged), txt)
-			continue
-		}
-		if !hasTrain {
-			// A finished worker without a group PR ring gets a green
-			// check-mark ring and label so it reads as done, distinct from
-			// merged's solid bright green and idle's grey.
-			if l.State == model.LaneDone && l.Land != graph.LandGroup {
-				endX := solidX(d, lb)
-				at := graph.Point{X: endX, Y: lb.Y}
-				p.disc(at, 11, pc.bg)
-				p.ring(at, 8.5, 2.5, col, pc.bg)
-				p.icon(at, 11, glyphDone, ink(th, col))
-				p.halo(graph.Point{X: endX + 17, Y: lb.Y - 9}, th.UIFont, theme.Body, ink(th, col), metaAt(l, v.clock), 1<<14)
+			if _, _, ok := pendingRun(d, lb); ok && head.at.X < d.StageX(graph.StageCI)-40 {
+				// A stacked lane's train sits at its ring: its text follows the
+				// ring's "#PR" under the line, clear of the hatch.
+				m := op.Record(p.gtx.Ops)
+				w := p.text(graph.Point{}, th.UIFont, theme.Large, th.Fg, "#"+strconv.Itoa(l.Ring.PR))
+				m.Stop()
+				p.above(nextLine(head.at.Y)).halo(graph.Point{X: head.at.X + 7 + w + 8, Y: head.at.Y + 13}, th.UIFont, theme.Body, ink(th, col), head.label, 1<<14)
+			} else if head.at.X < d.StageX(graph.StageCI)-40 {
+				p.halo(graph.Point{X: head.at.X + 17, Y: head.at.Y - 9}, th.UIFont, theme.Body, ink(th, col), head.label, 1<<14)
+			} else {
+				p.above(nextLine(head.at.Y)).textC(head.at.X, head.at.Y+15, th.UIFont, theme.Body, ink(th, col), head.label)
 			}
-			continue
-		}
-		at := graph.Point{X: x, Y: lb.Y}
-		if stalled(l, v.clock) {
-			p.disc(at, 11, pc.bg)
-			p.ring(at, 8.5, 2.5, col, pc.bg)
-			p.icon(at, 12, glyphIdle, ink(th, col))
-		} else {
-			glyph := trainGlyph(l)
-			rot := float32(0)
-			if working && glyph == glyphWorking {
-				rot = spinAngle
-			}
-			p.trainRot(at, col, glyph, rot)
-		}
-		mt := metaAt(l, v.clock)
-		if _, _, ok := pendingRun(d, lb); ok && x < d.StageX(graph.StageCI)-40 {
-			// A stacked lane's train sits at its ring: its text follows the
-			// ring's "#PR" under the line, clear of the hatch.
-			m := op.Record(p.gtx.Ops)
-			w := p.text(graph.Point{}, th.UIFont, theme.Large, th.Fg, "#"+strconv.Itoa(l.Ring.PR))
-			m.Stop()
-			p.above(nextLine(lb.Y)).halo(graph.Point{X: x + 7 + w + 8, Y: lb.Y + 13}, th.UIFont, theme.Body, ink(th, col), mt, 1<<14)
-		} else if x < d.StageX(graph.StageCI)-40 {
-			p.halo(graph.Point{X: x + 17, Y: lb.Y - 9}, th.UIFont, theme.Body, ink(th, col), mt, 1<<14)
-		} else {
-			p.above(nextLine(lb.Y)).textC(x, lb.Y+15, th.UIFont, theme.Body, ink(th, col), mt)
 		}
 	}
 	if v.Messages != graph.MessagesOff {
@@ -844,7 +886,7 @@ func (v *View) drawEdges(p pen, pc palette, f Frame, now time.Time, trains map[*
 	}
 	for _, lb := range v.d.Lanes {
 		if x, ok := trains[lb.Lane]; ok {
-			at[lb.Lane.ID] = graph.Point{X: x, Y: lb.Y}
+			at[lb.Lane.ID] = pathPoint(lb.Path, x)
 		} else {
 			end := lb.Path[len(lb.Path)-1]
 			switch lb.Lane.Stage {
@@ -853,7 +895,7 @@ func (v *View) drawEdges(p pen, pc palette, f Frame, now time.Time, trains map[*
 			case graph.StageQueued:
 				at[lb.Lane.ID] = graph.Point{X: lb.Path[0].X, Y: lb.Y}
 			default:
-				at[lb.Lane.ID] = graph.Point{X: min(v.d.StageX(lb.Lane.Stage), end.X), Y: lb.Y}
+				at[lb.Lane.ID] = pathPoint(lb.Path, min(v.d.StageX(lb.Lane.Stage), end.X))
 			}
 		}
 	}

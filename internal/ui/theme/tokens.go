@@ -63,8 +63,9 @@ func (t *Theme) derive() {
 		t.StatePROpen = line(Mix(t.Bg, t.Purple, 0.78))
 		t.StateNeedsYou = line(Mix(t.Bg, t.Yellow, 0.87))
 		t.StateFailed = line(Mix(t.Bg, t.Red, 0.78))
-		// Mix toward ink on light themes so done stays calm green and distinct from merged while meeting 3:1.
-		t.StateDone = line(Mix(t.StateMerged, t.Fg, 0.18))
+		// Desaturate and lighten done toward bg and muted on light themes so it reads
+		// as calm sage green distinct from solid merged green while still meeting 3:1.
+		t.StateDone = line(Mix(Mix(t.Bg, t.StateMerged, 0.65), t.Muted, 0.35))
 		t.StateIdle = line(Mix(t.Bg, t.Muted, 0.72))
 		t.StateStalled = line(Mix(t.Bg, Mix(t.Yellow, t.Red, 0.50), 0.85))
 	}
