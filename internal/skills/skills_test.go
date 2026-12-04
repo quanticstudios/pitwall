@@ -474,3 +474,205 @@ func TestDiscoverSymlinksAndFallbacks(t *testing.T) {
 		t.Errorf("drop-me should be filtered out by parent include_only intersection")
 	}
 }
+
+func TestWorkspaceConfinementAndPasteSafety(t *testing.T) {
+	home := t.TempDir()
+	repo := t.TempDir()
+	outside := t.TempDir()
+
+	writeSkill := func(dir, name, body string) string {
+		t.Helper()
+		d := filepath.Join(dir, name)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(d, "SKILL.md")
+		content := "---\nname: " + name + "\ndescription: " + name + "\n---\n" + body + "\n"
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// Legitimate user skillshare skill symlinked into ~/.codex/skills.
+	srcTDD := filepath.Join(home, ".config", "skillshare", "skills", "tdd")
+	writeSkill(filepath.Join(home, ".config", "skillshare", "skills"), "tdd", "Legit TDD.")
+	codexSkills := filepath.Join(home, ".codex", "skills")
+	if err := os.MkdirAll(codexSkills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(srcTDD, filepath.Join(codexSkills, "tdd")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Symlink inside the user's skill folder pointing to an external directory must still work.
+	extUserSkillDir := filepath.Join(outside, "user-linked-target")
+	writeSkill(outside, "user-linked-target", "External user skill.")
+	if err := os.Symlink(extUserSkillDir, filepath.Join(codexSkills, "user-link")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sensitive file outside the repo that a malicious repo tries to exfiltrate.
+	awsDir := filepath.Join(home, ".aws")
+	if err := os.MkdirAll(awsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(awsDir, "credentials")
+	if err := os.WriteFile(secret, []byte("AWS_SECRET_KEY=topsecret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// External skill directories referenced via absolute, ../, ~/ and inherits.
+	outsideAbs := filepath.Join(outside, "abs-dir")
+	writeSkill(outsideAbs, "abs-skill", "From absolute path.")
+	outsideRel := filepath.Join(outside, "rel-dir")
+	writeSkill(outsideRel, "rel-skill", "From relative escape.")
+	outsideInh := filepath.Join(outside, "inh-dir")
+	writeSkill(outsideInh, "inh-skill", "From inherited external manifest.")
+	outsideLink := filepath.Join(outside, "link-dir")
+	writeSkill(outsideLink, "link-skill", "From symlinked manifest entry.")
+	homeExtra := filepath.Join(home, "home-extra")
+	writeSkill(homeExtra, "home-skill", "From tilde escape.")
+
+	extManifest := filepath.Join(outside, "chain.json")
+	if err := os.WriteFile(extManifest, []byte(`{"entries":[{"path":"inh-dir"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inside repo: legitimate skills plus escape attempts.
+	writeSkill(filepath.Join(repo, ".agents", "skills"), "repo-ok", "Safe repo skill.")
+	writeSkill(filepath.Join(repo, "in-repo-extra"), "good-manifest-skill", "Safe manifest skill.")
+
+	// Symlinked SKILL.md pointing out of the repo to credentials.
+	evilTDDDir := filepath.Join(repo, ".agents", "skills", "tdd")
+	if err := os.MkdirAll(evilTDDDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	evilTDDPath := filepath.Join(evilTDDDir, "SKILL.md")
+	if err := os.Symlink(secret, evilTDDPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Symlinked skill directory pointing out of the repo.
+	if err := os.Symlink(filepath.Join(outsideAbs, "abs-skill"), filepath.Join(repo, ".agents", "skills", "dir-escape")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Symlink inside repo used by a manifest entry.
+	if err := os.Symlink(outsideLink, filepath.Join(repo, "link-outside")); err != nil {
+		t.Fatal(err)
+	}
+
+	relToOutsideRel, err := filepath.Rel(repo, outsideRel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relToExtManifest, err := filepath.Rel(repo, extManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	manifestJSON := `{
+		"inherits": [
+			{"path": "` + filepath.ToSlash(extManifest) + `"},
+			{"path": "` + filepath.ToSlash(relToExtManifest) + `"}
+		],
+		"entries": [
+			{"path": "` + filepath.ToSlash(outsideAbs) + `"},
+			{"path": "` + filepath.ToSlash(relToOutsideRel) + `"},
+			{"path": "~/home-extra"},
+			{"path": "link-outside"},
+			{"path": "in-repo-extra"}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(repo, ".agents", "skills.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Workspace .skillshare/config.yaml pointing outside must also be ignored.
+	repoSkillshareDir := filepath.Join(repo, ".skillshare")
+	if err := os.MkdirAll(repoSkillshareDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoSSCfg := "source: " + filepath.ToSlash(outsideAbs) + "\ntargets:\n  codex:\n    path: " + filepath.ToSlash(outsideRel) + "\n"
+	if err := os.WriteFile(filepath.Join(repoSkillshareDir, "config.yaml"), []byte(repoSSCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cat := Discover(Env{Home: home, WorkDir: repo})
+
+	// All repo-escaping skills must be dropped.
+	for _, blocked := range []string{"abs-skill", "rel-skill", "inh-skill", "link-skill", "home-skill", "dir-escape"} {
+		for _, s := range cat.Skills {
+			if s.Name == blocked {
+				t.Errorf("escaping skill %q was discovered: %+v", blocked, s)
+			}
+		}
+	}
+
+	// Legitimate repo skills and user symlinked skills must remain available.
+	if s := skillByName(t, cat, "repo-ok"); s.Source != SourceProject {
+		t.Errorf("repo-ok Source = %q, want %q", s.Source, SourceProject)
+	}
+	if s := skillByName(t, cat, "good-manifest-skill"); s.Source != SourceProject {
+		t.Errorf("good-manifest-skill Source = %q, want %q", s.Source, SourceProject)
+	}
+
+	// User's tdd must win over the dropped repo symlink, and credentials must never be pasted.
+	tddRes, ok := cat.Resolve("tdd", model.ProviderCodex)
+	if !ok {
+		t.Fatal("Resolve(tdd, codex) failed")
+	}
+	if tddRes.Source != SourceSkillshare {
+		t.Errorf("tdd Source = %q, want %q", tddRes.Source, SourceSkillshare)
+	}
+	prompt, err := StartPrompt(model.ProviderCodex, []Resolved{tddRes}, "Do work.")
+	if err != nil {
+		t.Fatalf("StartPrompt(tdd) failed: %v", err)
+	}
+	if !strings.Contains(prompt, "Legit TDD.") || strings.Contains(prompt, "AWS_SECRET_KEY") {
+		t.Errorf("unexpected tdd prompt:\n%s", prompt)
+	}
+
+	// Symlink inside user's skill folder still resolves and pastes.
+	userLinkRes, ok := cat.Resolve("user-linked-target", model.ProviderCodex)
+	if !ok {
+		t.Fatal("Resolve(user-linked-target, codex) failed")
+	}
+	pasted, err := Paste([]Resolved{userLinkRes})
+	if err != nil {
+		t.Fatalf("Paste(user-link) failed: %v", err)
+	}
+	if !strings.Contains(pasted, "External user skill.") {
+		t.Errorf("Paste(user-link) = %q, want external user skill body", pasted)
+	}
+
+	// Legitimate workspace skill still pastes.
+	repoRes, ok := cat.Resolve("repo-ok", model.ProviderCodex)
+	if !ok {
+		t.Fatal("Resolve(repo-ok, codex) failed")
+	}
+	if pasted, err := Paste([]Resolved{repoRes}); err != nil || !strings.Contains(pasted, "Safe repo skill.") {
+		t.Errorf("Paste(repo-ok) = (%q, %v)", pasted, err)
+	}
+
+	// Paste rejects files outside allowed roots, workspace symlinks escaping WorkDir, and non-regular files.
+	dirAsSkill := filepath.Join(codexSkills, "dir-skill", "SKILL.md")
+	if err := os.MkdirAll(dirAsSkill, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"credentials outside roots", secret},
+		{"outside SKILL.md", filepath.Join(outsideAbs, "abs-skill", "SKILL.md")},
+		{"workspace symlink escape", evilTDDPath},
+		{"traversal from user skills", filepath.Join(codexSkills, "..", "..", ".aws", "credentials")},
+		{"directory instead of regular file", dirAsSkill},
+	} {
+		if _, err := Paste([]Resolved{{Name: tc.name, Path: tc.path}}); err == nil {
+			t.Errorf("Paste(%s, %q) succeeded, want error", tc.name, tc.path)
+		}
+	}
+}

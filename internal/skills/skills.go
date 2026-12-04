@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -328,7 +327,7 @@ func Paste(resolved []Resolved) (string, error) {
 	}
 	sections := make([]string, 0, len(resolved))
 	for _, r := range resolved {
-		raw, err := os.ReadFile(r.Path)
+		raw, err := readAllowedSkillFile(r.Path)
 		if err != nil {
 			return "", fmt.Errorf("read skill %q (%s): %w", r.Name, r.Path, err)
 		}

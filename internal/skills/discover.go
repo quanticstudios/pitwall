@@ -3,12 +3,15 @@ package skills
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -100,6 +103,7 @@ func Discover(env Env) Catalog {
 		env:    env,
 		byName: map[string]*Skill{},
 	}
+	d.registerBaseRoots()
 	d.scanSkillshare()
 	d.scanClaudePlugins()
 	d.scanCodexPlugins()
@@ -108,6 +112,207 @@ func Discover(env Env) Catalog {
 	d.scanAgyManifests()
 	d.scanWorkspace()
 	return d.catalog()
+}
+
+type allowedRootKey struct {
+	dir            string
+	confineSymlink bool
+}
+
+type allowedRoot struct {
+	dir            string
+	realDir        string
+	confineSymlink bool
+}
+
+var (
+	allowedRootsMu  sync.RWMutex
+	registeredRoots = map[allowedRootKey]allowedRoot{}
+)
+
+func makeAllowedRoot(dir string, confineSymlink bool) (allowedRoot, bool) {
+	if strings.TrimSpace(dir) == "" {
+		return allowedRoot{}, false
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return allowedRoot{}, false
+	}
+	clean := filepath.Clean(abs)
+	var realDir string
+	if r, err := filepath.EvalSymlinks(clean); err == nil {
+		realDir = filepath.Clean(r)
+	}
+	return allowedRoot{dir: clean, realDir: realDir, confineSymlink: confineSymlink}, true
+}
+
+func registerAllowedRoot(dir string, confineSymlink bool) {
+	r, ok := makeAllowedRoot(dir, confineSymlink)
+	if !ok {
+		return
+	}
+	key := allowedRootKey{dir: r.dir, confineSymlink: r.confineSymlink}
+	allowedRootsMu.Lock()
+	registeredRoots[key] = r
+	allowedRootsMu.Unlock()
+}
+
+func envBaseRoots(env Env) []allowedRoot {
+	var roots []allowedRoot
+	add := func(dir string) {
+		if r, ok := makeAllowedRoot(dir, false); ok {
+			roots = append(roots, r)
+		}
+	}
+	if ch := env.configHome(); ch != "" {
+		add(filepath.Join(ch, "skillshare"))
+	}
+	if cdir := env.claudeDir(); cdir != "" {
+		add(filepath.Join(cdir, "skills"))
+		add(filepath.Join(cdir, "plugins"))
+	}
+	if xdir := env.codexDir(); xdir != "" {
+		add(filepath.Join(xdir, "skills"))
+		add(filepath.Join(xdir, "plugins", "cache"))
+	}
+	if env.Home != "" {
+		add(filepath.Join(env.Home, ".agents", "skills"))
+		add(filepath.Join(env.Home, ".gemini", "config", "skills"))
+		add(filepath.Join(env.Home, ".gemini", "config", "plugins"))
+	}
+	return roots
+}
+
+func (d *discoverer) registerBaseRoots() {
+	for _, r := range envBaseRoots(d.env) {
+		registerAllowedRoot(r.dir, false)
+	}
+}
+
+func (d *discoverer) allowRoot(dir string, confineSymlink bool) {
+	registerAllowedRoot(dir, confineSymlink)
+}
+
+func isSubpath(path, root string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+func resolveRoot(dir string) (string, bool) {
+	if strings.TrimSpace(dir) == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", false
+	}
+	return filepath.Clean(real), true
+}
+
+func resolveWithin(path, realRoot string) (string, bool) {
+	if strings.TrimSpace(path) == "" || realRoot == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", false
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", false
+	}
+	real = filepath.Clean(real)
+	if !isSubpath(real, realRoot) {
+		return "", false
+	}
+	return real, true
+}
+
+func isExternalRef(p string) bool {
+	p = strings.TrimSpace(p)
+	return p == "~" || strings.HasPrefix(p, "~/") || filepath.IsAbs(p)
+}
+
+func matchesAllowedRoot(clean string, r allowedRoot) bool {
+	if !r.confineSymlink {
+		if isSubpath(clean, r.dir) {
+			return true
+		}
+		if r.realDir != "" && isSubpath(clean, r.realDir) {
+			return true
+		}
+		return false
+	}
+	realRoot := r.realDir
+	if realRoot == "" {
+		realRoot, _ = resolveRoot(r.dir)
+	}
+	if realRoot == "" {
+		return false
+	}
+	_, ok := resolveWithin(clean, realRoot)
+	return ok
+}
+
+func isAllowedSkillPath(clean string) bool {
+	for _, r := range envBaseRoots(DefaultEnv("")) {
+		if matchesAllowedRoot(clean, r) {
+			return true
+		}
+	}
+	allowedRootsMu.RLock()
+	defer allowedRootsMu.RUnlock()
+	for _, r := range registeredRoots {
+		if matchesAllowedRoot(clean, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func readAllowedSkillFile(path string) ([]byte, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("empty skill path")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	clean := filepath.Clean(abs)
+	if filepath.Base(clean) != "SKILL.md" {
+		return nil, errors.New("not a SKILL.md file")
+	}
+	if !isAllowedSkillPath(clean) {
+		return nil, errors.New("path is outside allowed skill roots")
+	}
+	// Stat before Open so a FIFO cannot block on open.
+	st, err := os.Stat(clean)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	f, err := os.Open(clean)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	return io.ReadAll(f)
 }
 
 type discoverer struct {
@@ -211,27 +416,35 @@ type skillshareConfig struct {
 }
 
 func (d *discoverer) scanSkillshare() {
-	var cfgPaths []string
-	if ch := d.env.configHome(); ch != "" {
-		cfgPaths = append(cfgPaths, filepath.Join(ch, "skillshare", "config.yaml"))
+	type cfgSpec struct {
+		path        string
+		confineRoot string
 	}
-	if d.env.WorkDir != "" {
+	var cfgPaths []cfgSpec
+	if ch := d.env.configHome(); ch != "" {
+		cfgPaths = append(cfgPaths, cfgSpec{path: filepath.Join(ch, "skillshare", "config.yaml")})
+	}
+	if workRoot, ok := resolveRoot(d.env.WorkDir); ok {
 		for _, rel := range []string{".skillshare/config.yaml", "skillshare/config.yaml"} {
 			p := filepath.Join(d.env.WorkDir, rel)
-			if isFile(p) {
-				cfgPaths = append(cfgPaths, p)
+			if realP, ok := resolveWithin(p, workRoot); ok && isFile(realP) {
+				cfgPaths = append(cfgPaths, cfgSpec{path: realP, confineRoot: workRoot})
 				break
 			}
 		}
 	}
 
 	var targets []struct {
-		dir  string
-		clis []model.Provider
+		dir         string
+		confineRoot string
+		clis        []model.Provider
 	}
 	foundSource := false
-	for _, cfgPath := range cfgPaths {
-		raw, err := os.ReadFile(cfgPath)
+	for _, spec := range cfgPaths {
+		if !isFile(spec.path) {
+			continue
+		}
+		raw, err := os.ReadFile(spec.path)
 		if err != nil {
 			continue
 		}
@@ -239,26 +452,50 @@ func (d *discoverer) scanSkillshare() {
 		if yaml.Unmarshal(raw, &cfg) != nil {
 			continue
 		}
-		base := filepath.Dir(cfgPath)
+		base := filepath.Dir(spec.path)
 		if srcDir := cmp.Or(cfg.Sources.Skills, cfg.Source); srcDir != "" {
-			resolved := d.env.expandPath(srcDir, base)
-			d.addSkillshareSource(resolved)
-			d.scanSkillTree(resolved, SourceSkillshare, 4)
-			foundSource = true
+			if spec.confineRoot == "" || !isExternalRef(srcDir) {
+				resolved := d.env.expandPath(srcDir, base)
+				ok := true
+				if spec.confineRoot != "" {
+					_, ok = resolveWithin(resolved, spec.confineRoot)
+				} else {
+					d.allowRoot(resolved, false)
+				}
+				if ok {
+					d.addSkillshareSource(resolved)
+					d.scanSkillTree(resolved, SourceSkillshare, spec.confineRoot, 4)
+					if spec.confineRoot == "" {
+						foundSource = true
+					}
+				}
+			}
 		}
 		for name, t := range cfg.Targets {
 			tpath := cmp.Or(t.Skills.Path, t.Path)
 			if tpath == "" {
 				continue
 			}
+			if spec.confineRoot != "" && isExternalRef(tpath) {
+				continue
+			}
 			clis := skillshareTargetCLIs(name)
 			if len(clis) == 0 {
 				continue
 			}
+			resolved := d.env.expandPath(tpath, base)
+			if spec.confineRoot != "" {
+				if _, ok := resolveWithin(resolved, spec.confineRoot); !ok {
+					continue
+				}
+			} else {
+				d.allowRoot(resolved, false)
+			}
 			targets = append(targets, struct {
-				dir  string
-				clis []model.Provider
-			}{d.env.expandPath(tpath, base), clis})
+				dir         string
+				confineRoot string
+				clis        []model.Provider
+			}{resolved, spec.confineRoot, clis})
 		}
 	}
 	// Default skillshare source location when config.yaml is absent or omits it.
@@ -266,13 +503,14 @@ func (d *discoverer) scanSkillshare() {
 		if ch := d.env.configHome(); ch != "" {
 			def := filepath.Join(ch, "skillshare", "skills")
 			if isDir(def) {
+				d.allowRoot(def, false)
 				d.addSkillshareSource(def)
-				d.scanSkillTree(def, SourceSkillshare, 4)
+				d.scanSkillTree(def, SourceSkillshare, "", 4)
 			}
 		}
 	}
 	for _, t := range targets {
-		d.scanSkillDir(t.dir, d.sourceForDir(t.dir, SourceSkillshare), nil, nil, t.clis...)
+		d.scanSkillDir(t.dir, d.sourceForDir(t.dir, SourceSkillshare), t.confineRoot, nil, nil, t.clis...)
 	}
 }
 
@@ -303,14 +541,14 @@ func skillshareTargetCLIs(target string) []model.Provider {
 
 func (d *discoverer) scanStandardDirs() {
 	if cdir := d.env.claudeDir(); cdir != "" {
-		d.scanSkillDir(filepath.Join(cdir, "skills"), SourceClaude, nil, nil, model.ProviderClaude)
+		d.scanSkillDir(filepath.Join(cdir, "skills"), SourceClaude, "", nil, nil, model.ProviderClaude)
 	}
 	if xdir := d.env.codexDir(); xdir != "" {
-		d.scanSkillDir(filepath.Join(xdir, "skills"), SourceCodex, nil, nil, model.ProviderCodex)
+		d.scanSkillDir(filepath.Join(xdir, "skills"), SourceCodex, "", nil, nil, model.ProviderCodex)
 	}
 	if d.env.Home != "" {
-		d.scanSkillDir(filepath.Join(d.env.Home, ".agents", "skills"), SourceAgents, nil, nil, model.ProviderCodex)
-		d.scanSkillDir(filepath.Join(d.env.Home, ".gemini", "config", "skills"), SourceAgy, nil, nil, model.ProviderAntigravity)
+		d.scanSkillDir(filepath.Join(d.env.Home, ".agents", "skills"), SourceAgents, "", nil, nil, model.ProviderCodex)
+		d.scanSkillDir(filepath.Join(d.env.Home, ".gemini", "config", "skills"), SourceAgy, "", nil, nil, model.ProviderAntigravity)
 	}
 }
 
@@ -332,15 +570,25 @@ func (d *discoverer) scanAgyManifests() {
 		return
 	}
 	manifest := filepath.Join(d.env.Home, ".gemini", "config", "skills.json")
-	d.scanAgyManifestFile(manifest, filepath.Dir(manifest), SourceAgy, map[string]bool{}, nil, nil)
+	d.scanAgyManifestFile(manifest, filepath.Dir(manifest), SourceAgy, "", map[string]bool{}, nil, nil)
 }
 
-func (d *discoverer) scanAgyManifestFile(path, relBase string, defaultSrc Source, visited map[string]bool, includeLayers [][]*regexp.Regexp, exclude []*regexp.Regexp) {
+func (d *discoverer) scanAgyManifestFile(path, relBase string, defaultSrc Source, confineRoot string, visited map[string]bool, includeLayers [][]*regexp.Regexp, exclude []*regexp.Regexp) {
 	clean := filepath.Clean(path)
+	if confineRoot != "" {
+		real, ok := resolveWithin(clean, confineRoot)
+		if !ok {
+			return
+		}
+		clean = real
+	}
 	if visited[clean] {
 		return
 	}
 	visited[clean] = true
+	if !isFile(clean) {
+		return
+	}
 	raw, err := os.ReadFile(clean)
 	if err != nil {
 		return
@@ -350,23 +598,41 @@ func (d *discoverer) scanAgyManifestFile(path, relBase string, defaultSrc Source
 		return
 	}
 	for _, inh := range m.Inherits {
+		if confineRoot != "" && isExternalRef(inh.Path) {
+			continue
+		}
 		next := d.env.expandPath(inh.Path, relBase)
 		if next == "" {
 			continue
 		}
+		if confineRoot != "" {
+			if _, ok := resolveWithin(next, confineRoot); !ok {
+				continue
+			}
+		}
 		inc := pushIncludeLayer(includeLayers, inh.IncludeOnly)
 		exc := appendPatterns(exclude, inh.Exclude)
-		d.scanAgyManifestFile(next, filepath.Dir(next), defaultSrc, visited, inc, exc)
+		d.scanAgyManifestFile(next, filepath.Dir(next), defaultSrc, confineRoot, visited, inc, exc)
 	}
 	for _, ent := range m.Entries {
+		if confineRoot != "" && isExternalRef(ent.Path) {
+			continue
+		}
 		dir := d.env.expandPath(ent.Path, relBase)
 		if dir == "" {
 			continue
 		}
+		if confineRoot != "" {
+			if _, ok := resolveWithin(dir, confineRoot); !ok {
+				continue
+			}
+		} else {
+			d.allowRoot(dir, false)
+		}
 		src := d.sourceForDir(dir, defaultSrc)
 		inc := pushIncludeLayer(includeLayers, ent.IncludeOnly)
 		exc := appendPatterns(exclude, ent.Exclude)
-		d.scanSkillDir(dir, src, inc, exc, model.ProviderAntigravity)
+		d.scanSkillDir(dir, src, confineRoot, inc, exc, model.ProviderAntigravity)
 	}
 }
 
@@ -458,6 +724,7 @@ func (d *discoverer) scanClaudePlugins() {
 				if chosen == "" {
 					continue
 				}
+				d.allowRoot(chosen, false)
 				pluginName := claudePluginName(chosen, key)
 				d.scanPluginSkills(filepath.Join(chosen, "skills"), pluginName+":", model.ProviderClaude)
 			}
@@ -619,15 +886,20 @@ func (d *discoverer) scanWorkspace() {
 	if d.env.WorkDir == "" {
 		return
 	}
-	d.scanSkillDir(filepath.Join(d.env.WorkDir, ".claude", "skills"), SourceProject, nil, nil, model.ProviderClaude)
-	d.scanSkillDir(filepath.Join(d.env.WorkDir, ".agents", "skills"), SourceProject, nil, nil, model.ProviderCodex, model.ProviderAntigravity)
+	workRoot, ok := resolveRoot(d.env.WorkDir)
+	if !ok {
+		return
+	}
+	d.allowRoot(d.env.WorkDir, true)
+	d.scanSkillDir(filepath.Join(d.env.WorkDir, ".claude", "skills"), SourceProject, workRoot, nil, nil, model.ProviderClaude)
+	d.scanSkillDir(filepath.Join(d.env.WorkDir, ".agents", "skills"), SourceProject, workRoot, nil, nil, model.ProviderCodex, model.ProviderAntigravity)
 	for _, dot := range []string{".agent", "_agents", "_agent"} {
-		d.scanSkillDir(filepath.Join(d.env.WorkDir, dot, "skills"), SourceProject, nil, nil, model.ProviderAntigravity)
+		d.scanSkillDir(filepath.Join(d.env.WorkDir, dot, "skills"), SourceProject, workRoot, nil, nil, model.ProviderAntigravity)
 	}
 	for _, dot := range []string{".agents", ".agent", "_agents", "_agent"} {
 		manifest := filepath.Join(d.env.WorkDir, dot, "skills.json")
 		if isFile(manifest) {
-			d.scanAgyManifestFile(manifest, d.env.WorkDir, SourceProject, map[string]bool{}, nil, nil)
+			d.scanAgyManifestFile(manifest, d.env.WorkDir, SourceProject, workRoot, map[string]bool{}, nil, nil)
 		}
 	}
 }
@@ -636,7 +908,14 @@ func (d *discoverer) scanWorkspace() {
 
 // scanSkillDir scans one level deep (<dir>/<skill>/SKILL.md), following
 // symlinks to skill directories and skipping broken symlinks or hidden entries.
-func (d *discoverer) scanSkillDir(dir string, src Source, includeLayers [][]*regexp.Regexp, exclude []*regexp.Regexp, clis ...model.Provider) {
+// When confineRoot is non-empty, every resolved directory and SKILL.md must
+// remain inside confineRoot after symlink evaluation.
+func (d *discoverer) scanSkillDir(dir string, src Source, confineRoot string, includeLayers [][]*regexp.Regexp, exclude []*regexp.Regexp, clis ...model.Provider) {
+	if confineRoot != "" {
+		if _, ok := resolveWithin(dir, confineRoot); !ok {
+			return
+		}
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -650,6 +929,11 @@ func (d *discoverer) scanSkillDir(dir string, src Source, includeLayers [][]*reg
 			continue
 		}
 		skillMD := filepath.Join(dir, entryName, "SKILL.md")
+		if confineRoot != "" {
+			if _, ok := resolveWithin(skillMD, confineRoot); !ok {
+				continue
+			}
+		}
 		if !isFile(skillMD) {
 			continue
 		}
@@ -660,12 +944,17 @@ func (d *discoverer) scanSkillDir(dir string, src Source, includeLayers [][]*reg
 
 // scanSkillTree walks up to maxDepth levels (for nested skillshare source trees),
 // stopping descent into any directory that contains a SKILL.md.
-func (d *discoverer) scanSkillTree(root string, src Source, maxDepth int, clis ...model.Provider) {
+func (d *discoverer) scanSkillTree(root string, src Source, confineRoot string, maxDepth int, clis ...model.Provider) {
 	visited := map[string]bool{}
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
 		if depth > maxDepth {
 			return
+		}
+		if confineRoot != "" {
+			if _, ok := resolveWithin(dir, confineRoot); !ok {
+				return
+			}
 		}
 		real := dir
 		if r, err := filepath.EvalSymlinks(dir); err == nil {
@@ -685,10 +974,21 @@ func (d *discoverer) scanSkillTree(root string, src Source, maxDepth int, clis .
 				continue
 			}
 			child := filepath.Join(dir, ent.Name())
+			if confineRoot != "" {
+				if _, ok := resolveWithin(child, confineRoot); !ok {
+					continue
+				}
+			}
 			if !isDir(child) {
 				continue
 			}
 			skillMD := filepath.Join(child, "SKILL.md")
+			if confineRoot != "" {
+				if _, ok := resolveWithin(skillMD, confineRoot); !ok {
+					walk(child, depth+1)
+					continue
+				}
+			}
 			if isFile(skillMD) {
 				name, desc := readSkillMeta(skillMD, ent.Name())
 				d.record(name, src, desc, skillMD, clis...)
@@ -727,7 +1027,7 @@ func collapseSpace(s string) string {
 
 func isFile(p string) bool {
 	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
+	return err == nil && st.Mode().IsRegular()
 }
 
 func isDir(p string) bool {
