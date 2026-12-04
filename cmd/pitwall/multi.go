@@ -318,12 +318,15 @@ func (m *multi) merge() {
 		st.Queued = join(st.Queued, s.Queued)
 		st.Drafting = join(st.Drafting, s.Drafting)
 		st.DraftHeld = join(st.DraftHeld, s.DraftHeld)
+		st.ChatQueues = join(st.ChatQueues, s.ChatQueues)
 		st.Delivered = join(st.Delivered, s.Delivered)
 		st.Listening = join(st.Listening, s.Listening)
 		st.Servers = join(st.Servers, s.Servers)
 		st.Away = join(st.Away, s.Away)
 		st.Reports = join(st.Reports, s.Reports)
+		st.Headlines = join(st.Headlines, s.Headlines)
 		st.WorkerHistory = join(st.WorkerHistory, s.WorkerHistory)
+		st.Fleet = join(st.Fleet, s.Fleet)
 		st.Inbox.Items = append(st.Inbox.Items, s.Inbox.Items...)
 		if st.Notice == "" {
 			st.Notice = s.Notice

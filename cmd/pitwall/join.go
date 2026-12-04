@@ -94,6 +94,18 @@ func eachID(s model.State, f func(id string)) {
 	for _, x := range s.Forms {
 		own(x.ID)
 	}
+	for id, p := range s.Fleet {
+		own(id)
+		for _, t := range p.Tasks {
+			own(t.Workspace)
+		}
+	}
+	for id := range s.Headlines {
+		own(id)
+	}
+	for id := range s.ChatQueues {
+		own(id)
+	}
 }
 
 // join adds b's entries to a, which it copies first when b has any.

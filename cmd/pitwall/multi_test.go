@@ -345,7 +345,8 @@ func originWindow(t *testing.T, ls, rs model.State) (*multi, end, end) {
 	m := &multi{hosts: []*hostLink{{b: local}, {name: "box", b: remote}},
 		focus: make(chan proto.FocusSession, 1), clipSeq: map[*hostLink]uint64{},
 		pending: map[[2]string]string{}, pendingHere: map[string][2]string{},
-		asked: map[[2]string]asked{}, told: map[string]told{}}
+		asked: map[[2]string]asked{}, told: map[string]told{},
+		devSync: map[string]proto.RemoteDevHost{}}
 	m.cur = m.hosts[0]
 	m.merge()
 	return m, ld, rd
@@ -1190,5 +1191,210 @@ func TestMultiMachineLoad(t *testing.T) {
 	waitFor(t, "box down", func() bool { return !m.Hosts()[1].Up })
 	if got := m.Hosts()[1].Load; got != nil {
 		t.Fatalf("down host load = %+v, want nil", got)
+	}
+}
+
+// Multi-host state keeps Fleet, Headlines and ChatQueues from every host and
+// routes messages naming their IDs back to the owning daemon.
+func TestMultiFleetHeadlinesChatQueues(t *testing.T) {
+	lst := hostState("ls", "lw", "lp")
+	lst.Fleet = map[string]model.FleetPlan{
+		"lo": {Tasks: []model.FleetTask{{ID: "L-1", Workspace: "lw-old"}}},
+	}
+	lst.Headlines = map[string][]model.Headline{
+		"lc": {{Turn: "t1", Text: "local turn"}},
+	}
+	lst.ChatQueues = map[string]model.ChatQueue{
+		"lq": {N: 1},
+	}
+	local, ld := localBackend(t, lst)
+
+	rst := hostState("rs", "rw", "rp")
+	rst.Fleet = map[string]model.FleetPlan{
+		"ro": {Tasks: []model.FleetTask{{ID: "R-1", Workspace: "rw-old"}}},
+	}
+	rst.Headlines = map[string][]model.Headline{
+		"rc": {{Turn: "t2", Text: "remote turn"}},
+	}
+	rst.ChatQueues = map[string]model.ChatQueue{
+		"rq": {N: 2, Held: "paused"},
+	}
+	conns := make(chan end, 1)
+	m := newMulti(local, []hostDial{{name: "box", dial: fakeDaemon(rst, conns)}})
+	rd := <-conns
+	t.Cleanup(func() { rd.nc.Close() })
+
+	waitFor(t, "box's state merged", func() bool {
+		st := m.State()
+		return st.Session("rs") != nil
+	})
+	st := m.State()
+	if _, ok := st.Fleet["lo"]; !ok {
+		t.Fatalf("merged Fleet missing local plan: %+v", st.Fleet)
+	}
+	if _, ok := st.Fleet["ro"]; !ok {
+		t.Fatalf("merged Fleet missing remote plan: %+v", st.Fleet)
+	}
+	if len(st.Headlines["lc"]) != 1 || len(st.Headlines["rc"]) != 1 {
+		t.Fatalf("merged Headlines = %+v, want lc and rc", st.Headlines)
+	}
+	if st.ChatQueues["lq"].N != 1 || st.ChatQueues["rq"].N != 2 || st.ChatQueues["rq"].Held != "paused" {
+		t.Fatalf("merged ChatQueues = %+v, want lq and rq", st.ChatQueues)
+	}
+
+	// Local session is shown, yet IDs owned only by box's Fleet, Headlines and
+	// ChatQueues route to box.
+	m.Send(proto.RespawnAs{Workspace: "ro", Preset: "Quick"})
+	if got, ok := next(rd).(proto.RespawnAs); !ok || got.Workspace != "ro" {
+		t.Fatalf("box got %#v, want RespawnAs for ro", got)
+	}
+	m.Send(proto.RespawnAs{Workspace: "rw-old", Preset: "Quick"})
+	if got, ok := next(rd).(proto.RespawnAs); !ok || got.Workspace != "rw-old" {
+		t.Fatalf("box got %#v, want RespawnAs for rw-old", got)
+	}
+	m.Send(proto.ChatQueue{Chat: "rq", Action: "resume"})
+	if got, ok := next(rd).(proto.ChatQueue); !ok || got.Chat != "rq" {
+		t.Fatalf("box got %#v, want ChatQueue for rq", got)
+	}
+	m.Send(proto.ChatSend{Chat: "rc", Text: "hi"})
+	if got, ok := next(rd).(proto.ChatSend); !ok || got.Chat != "rc" {
+		t.Fatalf("box got %#v, want ChatSend for rc", got)
+	}
+
+	// Switching to box's session still routes local Fleet, Headlines and
+	// ChatQueues IDs locally.
+	m.Send(proto.SessionShow{SessionID: "rs"})
+	next(rd)
+	m.Send(proto.RespawnAs{Workspace: "lo", Preset: "Quick"})
+	if got, ok := next(ld).(proto.RespawnAs); !ok || got.Workspace != "lo" {
+		t.Fatalf("local got %#v, want RespawnAs for lo", got)
+	}
+	m.Send(proto.RespawnAs{Workspace: "lw-old", Preset: "Quick"})
+	if got, ok := next(ld).(proto.RespawnAs); !ok || got.Workspace != "lw-old" {
+		t.Fatalf("local got %#v, want RespawnAs for lw-old", got)
+	}
+	m.Send(proto.ChatQueue{Chat: "lq", Action: "resume"})
+	if got, ok := next(ld).(proto.ChatQueue); !ok || got.Chat != "lq" {
+		t.Fatalf("local got %#v, want ChatQueue for lq", got)
+	}
+	m.Send(proto.ChatSend{Chat: "lc", Text: "hi"})
+	if got, ok := next(ld).(proto.ChatSend); !ok || got.Chat != "lc" {
+		t.Fatalf("local got %#v, want ChatSend for lc", got)
+	}
+}
+
+// TestMultiMergeCoversAllStateFields fails when a new model.State field is
+// dropped by multi.merge instead of being merged from every host or explicitly
+// listed as local-only.
+func TestMultiMergeCoversAllStateFields(t *testing.T) {
+	// Fields deliberately not merged from remote hosts, with the reason each
+	// stays local or per-host. Clipboard is not listed here because remote
+	// writes do merge through clipSeq/clipFrom.
+	localOnly := map[string]string{
+		"Daemon":       "identifies one daemon for Origin claims; multi reads each host's Daemon directly",
+		"DevProxyPort": "local machine's dev proxy port; remote hosts sync ports through syncRemoteDev",
+		"Skillshare":   "per-host capability read directly through multi.SkillshareOn",
+		"Starts":       "daemon-internal client start history, never sent to GUI clients",
+		"Load":         "local machine's CPU, memory and disk reading; per-host load is read via multi.Hosts",
+	}
+
+	stType := reflect.TypeFor[model.State]()
+	for name := range localOnly {
+		if _, ok := stType.FieldByName(name); !ok {
+			t.Fatalf("localOnly lists unknown model.State field %q", name)
+		}
+	}
+
+	local := model.State{Sessions: []model.Session{{ID: "ls"}}}
+	var remote model.State
+	rv := reflect.ValueOf(&remote).Elem()
+	for i := range stType.NumField() {
+		f := stType.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		if _, skip := localOnly[f.Name]; skip {
+			continue
+		}
+		rv.Field(i).Set(nonZeroValue(f.Type, "r-"+f.Name, 0))
+	}
+	remote.Sessions = []model.Session{{ID: "rs"}}
+
+	m, _, _ := originWindow(t, local, remote)
+	merged := m.State()
+
+	lv := reflect.ValueOf(local)
+	mv := reflect.ValueOf(merged)
+	for i := range stType.NumField() {
+		f := stType.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		if _, skip := localOnly[f.Name]; skip {
+			continue
+		}
+		if reflect.DeepEqual(mv.Field(i).Interface(), lv.Field(i).Interface()) {
+			t.Errorf("model.State.%s from remote host was dropped by multi.merge; merge it or add it to localOnly with a reason", f.Name)
+		}
+	}
+}
+
+// nonZeroValue builds a distinct non-zero reflect.Value of type t for testing
+// struct field propagation.
+func nonZeroValue(t reflect.Type, tag string, depth int) reflect.Value {
+	if t == reflect.TypeFor[time.Time]() {
+		return reflect.ValueOf(time.Unix(1700000000, 0).UTC())
+	}
+	switch t.Kind() {
+	case reflect.Bool:
+		v := reflect.New(t).Elem()
+		v.SetBool(true)
+		return v
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		v := reflect.New(t).Elem()
+		v.SetInt(1)
+		return v
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		v := reflect.New(t).Elem()
+		v.SetUint(1)
+		return v
+	case reflect.Float32, reflect.Float64:
+		v := reflect.New(t).Elem()
+		v.SetFloat(1)
+		return v
+	case reflect.String:
+		v := reflect.New(t).Elem()
+		v.SetString(tag)
+		return v
+	case reflect.Slice:
+		s := reflect.MakeSlice(t, 1, 1)
+		if depth < 4 {
+			s.Index(0).Set(nonZeroValue(t.Elem(), tag, depth+1))
+		}
+		return s
+	case reflect.Map:
+		m := reflect.MakeMap(t)
+		if depth < 4 {
+			m.SetMapIndex(nonZeroValue(t.Key(), tag+"-k", depth+1), nonZeroValue(t.Elem(), tag+"-v", depth+1))
+		}
+		return m
+	case reflect.Pointer:
+		p := reflect.New(t.Elem())
+		if depth < 4 {
+			p.Elem().Set(nonZeroValue(t.Elem(), tag, depth+1))
+		}
+		return p
+	case reflect.Struct:
+		s := reflect.New(t).Elem()
+		if depth < 4 {
+			for i := range t.NumField() {
+				if f := t.Field(i); f.IsExported() {
+					s.Field(i).Set(nonZeroValue(f.Type, tag+"-"+f.Name, depth+1))
+				}
+			}
+		}
+		return s
+	default:
+		return reflect.Zero(t)
 	}
 }
