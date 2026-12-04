@@ -30,6 +30,9 @@ const ScrimAlpha = 0xa6
 // MinContrast is WCAG AA for body text.
 const MinContrast = 4.5
 
+// MinGraphicContrast is WCAG AA for graphical objects and state lines.
+const MinGraphicContrast = 3.0
+
 func (t *Theme) derive() {
 	t.Hover = t.SurfaceElevated
 	t.HoverElevated = Mix(t.SurfaceElevated, t.Fg, 0.08)
@@ -42,38 +45,44 @@ func (t *Theme) derive() {
 		t.OnDanger = t.Bg
 	}
 	t.Scrim = color.NRGBA{A: ScrimAlpha}
+	line := func(c color.NRGBA) color.NRGBA { return readableAt(t.Fg, c, MinGraphicContrast, t.Bg) }
+	t.StateMerged = line(t.Green)
 	if luminance(t.Bg) < 0.5 {
 		t.PaneVeil = color.NRGBA{R: t.Bg.R, G: t.Bg.G, B: t.Bg.B, A: 0x6c}
-		t.StateWorking = Mix(t.Bg, t.Blue, 0.55)
-		t.StatePROpen = Mix(t.Bg, t.Purple, 0.63)
-		t.StateNeedsYou = Mix(t.Bg, t.Yellow, 0.87)
-		t.StateFailed = Mix(t.Bg, t.Red, 0.78)
-		t.StateDone = Mix(t.Bg, t.Green, 0.55)
-		t.StateIdle = Mix(t.Bg, t.Muted, 0.53)
-		t.StateStalled = Mix(t.Bg, Mix(t.Yellow, t.Red, 0.50), 0.85)
+		t.StateWorking = line(Mix(t.Bg, t.Blue, 0.55))
+		t.StatePROpen = line(Mix(t.Bg, t.Purple, 0.63))
+		t.StateNeedsYou = line(Mix(t.Bg, t.Yellow, 0.87))
+		t.StateFailed = line(Mix(t.Bg, t.Red, 0.78))
+		t.StateDone = line(Mix(t.Bg, t.Green, 0.55))
+		t.StateIdle = line(Mix(t.Bg, t.Muted, 0.53))
+		t.StateStalled = line(Mix(t.Bg, Mix(t.Yellow, t.Red, 0.50), 0.85))
 	} else {
 		// Gio blends in linear light, so a lower alpha softens light panes without washing them out.
 		t.PaneVeil = color.NRGBA{R: t.SurfaceSecondary.R, G: t.SurfaceSecondary.G, B: t.SurfaceSecondary.B, A: 0x38}
-		t.StateWorking = Mix(t.Bg, t.Blue, 0.78)
-		t.StatePROpen = Mix(t.Bg, t.Purple, 0.78)
-		t.StateNeedsYou = Mix(t.Bg, t.Yellow, 0.87)
-		t.StateFailed = Mix(t.Bg, t.Red, 0.78)
-		t.StateDone = Mix(t.Bg, t.Green, 0.58)
-		t.StateIdle = Mix(t.Bg, t.Muted, 0.72)
-		t.StateStalled = Mix(t.Bg, Mix(t.Yellow, t.Red, 0.50), 0.85)
+		t.StateWorking = line(Mix(t.Bg, t.Blue, 0.78))
+		t.StatePROpen = line(Mix(t.Bg, t.Purple, 0.78))
+		t.StateNeedsYou = line(Mix(t.Bg, t.Yellow, 0.87))
+		t.StateFailed = line(Mix(t.Bg, t.Red, 0.78))
+		// Mix toward ink on light themes so done stays calm green and distinct from merged while meeting 3:1.
+		t.StateDone = line(Mix(t.StateMerged, t.Fg, 0.18))
+		t.StateIdle = line(Mix(t.Bg, t.Muted, 0.72))
+		t.StateStalled = line(Mix(t.Bg, Mix(t.Yellow, t.Red, 0.50), 0.85))
 	}
-	t.StateMerged = t.Green
 	t.SelectedBg = Mix(t.SurfaceSecondary, t.Primary, 0.15)
 }
 
 // Readable is c moved toward toward, in 5% steps, until it reaches
 // MinContrast on every one of bgs; toward itself when no step does.
 func Readable(toward, c color.NRGBA, bgs ...color.NRGBA) color.NRGBA {
+	return readableAt(toward, c, MinContrast, bgs...)
+}
+
+func readableAt(toward, c color.NRGBA, floor float64, bgs ...color.NRGBA) color.NRGBA {
 	for i := 0; i <= 20; i++ {
 		m := Mix(c, toward, float32(i)/20)
 		ok := true
 		for _, bg := range bgs {
-			ok = ok && Contrast(m, bg) >= MinContrast
+			ok = ok && Contrast(m, bg) >= floor
 		}
 		if ok {
 			return m

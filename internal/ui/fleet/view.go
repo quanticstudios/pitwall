@@ -125,6 +125,10 @@ type View struct {
 // it opens: after a peek over it closes, say.
 func (v *View) Focus() { v.focused = false }
 
+// ResetMotion clears remembered row, head and centering positions so opening
+// the view places the map immediately instead of gliding from last positions.
+func (v *View) ResetMotion() { v.motion.reset() }
+
 // Toggle flips Messages between Off and Live, as the M key does.
 func (v *View) Toggle() {
 	if v.Messages == graph.MessagesOff {
@@ -235,7 +239,11 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(d)})
 	}
 	if v.Messages != graph.MessagesOff {
-		if d := nextChange(f.Messages, v.Messages, f.Now); d > 0 {
+		msgNow := f.Now
+		if gtx.Now.After(msgNow) {
+			msgNow = gtx.Now
+		}
+		if d := nextChange(f.Messages, v.Messages, msgNow); d > 0 {
 			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(d)})
 		}
 	}

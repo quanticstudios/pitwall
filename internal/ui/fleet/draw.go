@@ -40,9 +40,8 @@ const (
 	glyphUser        = "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8a4 4 0 1 0 0-8z"
 	glyphAuto        = "M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
 
-	workTick        = time.Second / 30
-	workSpinPeriod  = 2000 * time.Millisecond
-	workPulsePeriod = 2400 * time.Millisecond
+	workTick      = time.Second
+	workSpinSteps = 4 // 90 deg per 1s tick, one turn every 4s
 )
 
 // pen draws in diagram dp onto px.
@@ -403,33 +402,40 @@ func workingHead(l *graph.Lane) bool {
 		(l.State == model.LaneWorking || l.State == model.LaneCI)
 }
 
-// workSpinAngle is the clockwise spinner angle in radians at now, or 0 under
-// reduce_motion.
+// workSpinAngle is the clockwise spinner angle in radians at now, advancing
+// one 90-degree step per second, or 0 under reduce_motion.
 func workSpinAngle(now time.Time) float32 {
 	if anim.Reduced() {
 		return 0
 	}
-	p := workSpinPeriod.Milliseconds()
-	ms := now.UnixMilli() % p
-	if ms < 0 {
-		ms += p
+	step := now.Unix() % workSpinSteps
+	if step < 0 {
+		step += workSpinSteps
 	}
-	return float32(2 * math.Pi * float64(ms) / float64(p))
+	return float32(step) * (math.Pi / 2)
 }
 
-// workPulseAlpha is the quiet halo blend factor in [0.10, 0.28] at now, or 0
-// under reduce_motion.
+// workPulseAlpha is the quiet halo blend factor in [0.10, 0.28] at now,
+// driven by the same 1 s tick as the spinner, or 0 under reduce_motion.
 func workPulseAlpha(now time.Time) float32 {
 	if anim.Reduced() {
 		return 0
 	}
-	p := workPulsePeriod.Milliseconds()
-	ms := now.UnixMilli() % p
-	if ms < 0 {
-		ms += p
+	step := now.Unix() % workSpinSteps
+	if step < 0 {
+		step += workSpinSteps
 	}
-	wave := 0.5 - 0.5*math.Cos(2*math.Pi*float64(ms)/float64(p))
+	wave := 0.5 - 0.5*math.Cos(2*math.Pi*float64(step)/workSpinSteps)
 	return float32(0.10 + 0.18*wave)
+}
+
+// nextWorkTick is the next whole-second boundary after now, always in (0, workTick].
+func nextWorkTick(now time.Time) time.Time {
+	d := workTick - time.Duration(now.Nanosecond())
+	if d <= 0 {
+		d = workTick
+	}
+	return now.Add(d)
 }
 
 // trainGlyph is the icon in a lane's train.
@@ -544,10 +550,14 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		}
 	}
 	// Arrows go between the lines and the labels, as A+ layers them.
+	msgNow := f.Now
+	if gtx.Now.After(msgNow) {
+		msgNow = gtx.Now
+	}
 	var edges []graph.Edge
 	if v.Messages != graph.MessagesOff {
-		edges = graph.Edges(f.Messages, v.Messages, f.Now, v.Selected)
-		v.drawEdges(p, pc, f, trains, edges)
+		edges = graph.Edges(f.Messages, v.Messages, msgNow, v.Selected)
+		v.drawEdges(p, pc, f, msgNow, trains, edges)
 	}
 	// Group headers mask the arrows under them, as lane labels do.
 	for _, h := range d.Headers {
@@ -647,7 +657,7 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		v.drawNodes(p, pc, f, edges)
 	}
 	if live && !anim.Reduced() {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(workTick)})
+		gtx.Execute(op.InvalidateCmd{At: nextWorkTick(gtx.Now)})
 	}
 }
 
@@ -825,7 +835,7 @@ func edgeLabel(e graph.Edge) string {
 	return word
 }
 
-func (v *View) drawEdges(p pen, pc palette, f Frame, trains map[*graph.Lane]float32, edges []graph.Edge) {
+func (v *View) drawEdges(p pen, pc palette, f Frame, now time.Time, trains map[*graph.Lane]float32, edges []graph.Edge) {
 	th := p.th
 	// An arrow meets a lane at its train (or eased position), and a node at its right edge.
 	at := map[string]graph.Point{}
@@ -883,9 +893,9 @@ func (v *View) drawEdges(p pen, pc palette, f Frame, trains map[*graph.Lane]floa
 		if !isNode(e.To) && !v.isOrchNode(f.Graph, e.To) {
 			b = cut(c, b, 15)
 		}
-		rawCol := edgeColor(th, e, f.Now)
+		rawCol := edgeColor(th, e, now)
 		touch := v.Selected != "" && (e.From == v.Selected || e.To == v.Selected)
-		fresh := !e.Dim && f.Now.Sub(e.Last) < 10*time.Minute
+		fresh := !e.Dim && now.Sub(e.Last) < 10*time.Minute
 		col := rawCol
 		if !touch && v.Selected != "" {
 			col.A = uint8(float32(col.A) * 0.55)

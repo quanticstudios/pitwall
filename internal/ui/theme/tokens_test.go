@@ -186,3 +186,33 @@ func TestChipRows(t *testing.T) {
 		}
 	}
 }
+
+func TestStateTokenContrast(t *testing.T) {
+	for _, name := range config.Themes {
+		c, _ := config.Builtin(name)
+		th, _ := New(c, config.Font{})
+		for _, s := range []struct {
+			name string
+			col  color.NRGBA
+		}{
+			{"working", th.StateWorking},
+			{"pr-open", th.StatePROpen},
+			{"needs-you", th.StateNeedsYou},
+			{"failed", th.StateFailed},
+			{"done", th.StateDone},
+			{"merged", th.StateMerged},
+			{"idle", th.StateIdle},
+			{"stalled", th.StateStalled},
+		} {
+			if r := Contrast(s.col, th.Bg); r < 3.0 {
+				t.Errorf("%s: state %s (%v) on bg (%v) is %.2f:1, want >= 3.0:1", name, s.name, s.col, th.Bg, r)
+			}
+		}
+		if th.StateDone == th.StateMerged || th.StateDone == th.StateIdle {
+			t.Errorf("%s: StateDone (%v) collides with StateMerged (%v) or StateIdle (%v)", name, th.StateDone, th.StateMerged, th.StateIdle)
+		}
+		if (name == "aide-dark" || name == "aide-light" || name == "catppuccin-latte") && (th.StateDone.G <= th.StateDone.R || th.StateDone.G <= th.StateDone.B) {
+			t.Errorf("%s: StateDone (%v) should stay green", name, th.StateDone)
+		}
+	}
+}

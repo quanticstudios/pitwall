@@ -1073,14 +1073,14 @@ func TestWorkingHeadActivityAndReduceMotion(t *testing.T) {
 	if !ok || wake.IsZero() {
 		t.Fatalf("working head wakeup = %v %v, want timed future wakeup (never every frame)", wake, ok)
 	}
-	if got := wake.Sub(h.now); got != workTick {
-		t.Fatalf("working head wakeup delta = %v, want %v", got, workTick)
+	if got := wake.Sub(h.now); got < time.Second || got != workTick {
+		t.Fatalf("working head wakeup delta = %v, want %v (>= 1s)", got, workTick)
 	}
-	if workSpinAngle(shotNow) == workSpinAngle(shotNow.Add(500*time.Millisecond)) {
-		t.Error("spinner angle did not advance over 500ms")
+	if workSpinAngle(shotNow) == workSpinAngle(shotNow.Add(time.Second)) {
+		t.Error("spinner angle did not advance over 1s")
 	}
 
-	// Render two moments 500ms apart: working head (w2) changes pixels, needs-you head (w1) stays still.
+	// Render two moments 1s apart: working head (w2) changes pixels, needs-you head (w1) stays still.
 	headDiff := func(a, b *image.RGBA, f Frame, v *View, id string) int {
 		lb := laneBox(t, &v.d, laneOf(t, f, id))
 		tx, _ := TrainX(&v.d, lb)
@@ -1097,12 +1097,12 @@ func TestWorkingHeadActivityAndReduceMotion(t *testing.T) {
 		return diff
 	}
 	f0 := fakeThreeNoPlan(shotNow)
-	f1 := fakeThreeNoPlan(shotNow.Add(500 * time.Millisecond))
+	f1 := fakeThreeNoPlan(shotNow.Add(time.Second))
 	v0, v1 := &View{}, &View{}
 	img0 := render(t, theme.Dark(), image.Pt(1440, 900), v0, f0, nil)
 	img1 := render(t, theme.Dark(), image.Pt(1440, 900), v1, f1, nil)
 	if d := headDiff(img0, img1, f0, v0, "w2"); d == 0 {
-		t.Error("working head pixels did not change between t0 and t0+500ms")
+		t.Error("working head pixels did not change between t0 and t0+1s")
 	}
 	if d := headDiff(img0, img1, f0, v0, "w1"); d != 0 {
 		t.Errorf("needs-you head changed %d pixels, want static", d)
@@ -1110,7 +1110,7 @@ func TestWorkingHeadActivityAndReduceMotion(t *testing.T) {
 
 	// Under reduce_motion: no spinner/pulse wakeup, only the minute timer, and static working head pixels.
 	anim.SetReduced(true)
-	if workSpinAngle(shotNow.Add(500*time.Millisecond)) != 0 || workPulseAlpha(shotNow.Add(500*time.Millisecond)) != 0 {
+	if workSpinAngle(shotNow.Add(time.Second)) != 0 || workPulseAlpha(shotNow.Add(time.Second)) != 0 {
 		t.Error("reduce_motion did not zero spinner angle and pulse alpha")
 	}
 	hr := newHarness(fakeThreeNoPlan(shotNow))
