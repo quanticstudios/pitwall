@@ -70,6 +70,22 @@ func BindingValue(cs []Chord) string {
 // Number is the TOML literal for v.
 func Number(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
+// ParseNumber reads a TOML number the same way config fields do.
+func ParseNumber(literal string) (float64, bool) {
+	var m map[string]any
+	if _, err := toml.Decode("value = "+literal, &m); err != nil || len(m) != 1 {
+		return 0, false
+	}
+	switch n := m["value"].(type) {
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	default:
+		return 0, false
+	}
+}
+
 func editFile(path, table, key string, value *string) error {
 	return changeFile(path, table, key, func(src string) (string, error) {
 		return editTOML(src, table, key, value), nil
@@ -299,18 +315,26 @@ func editValue(src, table, key string, change func(string) *string) string {
 // valueEnd is the index just past the TOML value starting at i: through
 // strings and nested arrays or inline tables, which may span lines, and
 // before a trailing comment and the spaces in front of it.
-func valueEnd(s string, i int) int {
+func valueEnd(s string, i int) int { return scanValue(s, i, false) }
+
+func scanValue(s string, i int, inline bool) int {
 	depth, last := 0, i
 	for i < len(s) {
 		c := s[i]
 		switch {
 		case strings.HasPrefix(s[i:], `"""`) || strings.HasPrefix(s[i:], `'''`):
 			q := s[i : i+3]
-			j := strings.Index(s[i+3:], q)
-			if j < 0 {
+			i += 3
+			for i < len(s) && !strings.HasPrefix(s[i:], q) {
+				if q[0] == '"' && s[i] == '\\' {
+					i++
+				}
+				i++
+			}
+			if i >= len(s) {
 				return len(s)
 			}
-			i += 6 + j
+			i += 3
 			for i < len(s) && s[i] == q[0] { // """a""""" ends on the last quotes
 				i++
 			}
@@ -339,6 +363,8 @@ func valueEnd(s string, i int) int {
 			if depth <= 0 {
 				return last
 			}
+		case inline && depth == 0 && (c == ',' || c == '}'):
+			return last
 		case c == '[' || c == '{':
 			depth++
 		case c == ']' || c == '}':
@@ -500,4 +526,42 @@ func editPreset(src, old string, p *AgentPreset) (string, error) {
 		head += "\n"
 	}
 	return head + t + src[end:], nil
+}
+
+// KeyEdit sets Key in [Table] to the TOML literal Value, or removes the
+// key for a nil Value.
+type KeyEdit struct {
+	Table, Key string
+	Value      *string
+}
+
+// SetKeys applies edits in order to the TOML file at path and replaces
+// the file once, so either every edit lands or none does.
+func SetKeys(path string, edits ...KeyEdit) error {
+	if len(edits) == 0 {
+		return nil
+	}
+	return changeFile(path, edits[0].Table, edits[0].Key, func(src string) (string, error) {
+		return applyKeys(src, edits), nil
+	})
+}
+
+// SetPresetKeys is SetPreset and SetKeys in one write: it replaces the
+// preset named old with p (nil removes it, old "" adds it), then applies
+// edits, such as the lane lists that name the preset.
+func SetPresetKeys(path, old string, p *AgentPreset, edits ...KeyEdit) error {
+	return changeFile(path, "agents", "preset", func(src string) (string, error) {
+		out, err := editPreset(src, old, p)
+		if err != nil {
+			return "", err
+		}
+		return applyKeys(out, edits), nil
+	})
+}
+
+func applyKeys(src string, edits []KeyEdit) string {
+	for _, e := range edits {
+		src = editTOML(src, e.Table, e.Key, e.Value)
+	}
+	return src
 }

@@ -244,3 +244,27 @@ preset = "Quick"
 		t.Fatal(err)
 	}
 }
+
+// SetPresetKeys renames a preset and the lane that names it in one
+// write; a failing preset edit writes neither.
+func TestSetPresetKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	src := "[[agents.preset]]\nname = \"A\"\nagent = \"claude\"\n\n[fleet.small]\npreset = \"A\" # mine\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := `"B"`
+	if err := SetPresetKeys(path, "A", &AgentPreset{Name: "B", Agent: "claude"}, KeyEdit{Table: "fleet.small", Key: "preset", Value: &b}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if want := "[[agents.preset]]\nname = \"B\"\nagent = \"claude\"\n\n[fleet.small]\npreset = \"B\" # mine\n"; string(got) != want {
+		t.Fatalf("got\n%s", got)
+	}
+	if err := SetPresetKeys(path, "Gone", nil, KeyEdit{Table: "fleet.small", Key: "preset"}); err == nil {
+		t.Fatal("removing a missing preset succeeded")
+	}
+	if again, _ := os.ReadFile(path); string(again) != string(got) {
+		t.Fatalf("a failed edit wrote:\n%s", again)
+	}
+}

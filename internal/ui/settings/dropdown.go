@@ -4,6 +4,8 @@ import (
 	"image"
 	"image/color"
 
+	"gioui.org/f32"
+	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
@@ -18,7 +20,23 @@ import (
 // naming opts, with cur picked; picking one saves it, as themePicker's
 // list does.
 func (p *Page) dropdown(table, k string, opts, labels []string, cur string) gl.Widget {
-	ddKey := "pick:" + table + "." + k
+	return p.dropdownOf("pick:"+table+"."+k, opts, labels, cur, func(o string) { p.saveValue(table, k, config.Quote(o)) })
+}
+
+// dropdownOf is a dropdown keyed ddKey that runs pick with the option
+// chosen when it is not cur. A cur that is no option shows as it is.
+func (p *Page) dropdownOf(ddKey string, opts, labels []string, cur string, pick func(string)) gl.Widget {
+	return p.dropdownWith(ddKey, opts, labels, cur, "", pick)
+}
+
+// promptDropdown is a dropdown that shows prompt, such as "Add preset",
+// and runs pick with whichever option is chosen, one labeled as the
+// prompt included.
+func (p *Page) promptDropdown(ddKey string, opts, labels []string, prompt string, pick func(string)) gl.Widget {
+	return p.dropdownWith(ddKey, opts, labels, "", prompt, pick)
+}
+
+func (p *Page) dropdownWith(ddKey string, opts, labels []string, cur, prompt string, pick func(string)) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		th := p.th
 		c := p.btn("dd:" + ddKey)
@@ -29,13 +47,17 @@ func (p *Page) dropdown(table, k string, opts, labels []string, cur string) gl.W
 			} else {
 				p.dd, p.conflict, p.rec = ddKey, nil, slot{}
 				p.ddKit.Open(gtx.Now)
+				p.ddAt.scroll = p.list.Position
 			}
 		}
 		label, sel := cur, -1
+		if prompt != "" {
+			label = prompt
+		}
 		items := make([]kit.DropdownItem, len(opts))
 		for i, o := range opts {
 			items[i] = kit.DropdownItem{Btn: p.btn(ddKey + ":" + o), Label: labels[i]}
-			if o == cur {
+			if prompt == "" && o == cur {
 				label, sel = labels[i], i
 			}
 		}
@@ -64,17 +86,46 @@ func (p *Page) dropdown(table, k string, opts, labels []string, cur string) gl.W
 			pointer.CursorPointer.Add(gtx.Ops)
 			return gl.Dimensions{Size: image.Pt(w, h)}
 		})
+		if at := p.ddAt.scroll; p.dd == ddKey && (p.list.Position.First != at.First || p.list.Position.Offset != at.Offset) {
+			p.dd = "" // the page scrolled the trigger away from where the list would open
+			p.ddKit.Close(gtx)
+		}
 		if p.dd == ddKey {
+			p.ddKit.Anchor = image.Rect(0, 0, w, h)
+			p.ddKit.Bounds = p.ddAt.bounds(gtx, c)
 			i, done := p.ddKit.Layout(gtx, th, image.Pt(0, h+gtx.Dp(4)), w, items, sel, p.dropStyle())
 			if done {
 				p.dd = ""
 			}
-			if i >= 0 && opts[i] != cur {
-				p.saveValue(table, k, config.Quote(opts[i]))
+			if i >= 0 && (prompt != "" || opts[i] != cur) {
+				pick(opts[i])
 			}
 		}
 		return d
 	}
+}
+
+// dropAnchor locates a trigger relative to the page using the last frame.
+type dropAnchor struct {
+	page    image.Point
+	pageTag int
+	scroll  gl.Position
+}
+
+func (a *dropAnchor) layer(gtx gl.Context) {
+	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
+	defer clip.Rect{Max: a.page}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &a.pageTag)
+}
+
+func (a *dropAnchor) bounds(gtx gl.Context, trigger event.Tag) image.Rectangle {
+	page, pageOK := gtx.Source.Transform(&a.pageTag)
+	target, targetOK := gtx.Source.Transform(trigger)
+	if !pageOK || !targetOK {
+		return image.Rectangle{}
+	}
+	origin := page.Invert().Transform(target.Transform(f32.Point{})).Round()
+	return image.Rectangle{Max: a.page}.Sub(origin)
 }
 
 // dropStyle is how settings' dropdown lists draw.

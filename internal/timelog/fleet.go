@@ -27,12 +27,18 @@ type PresetOutcome struct {
 // FleetOutcomes reads both rotations of the timing log. A 30-day window
 // is partial when the oldest retained v3 line is newer than its cutoff.
 func (l *Log) FleetOutcomes(repo string, now time.Time) (FleetSummary, error) {
-	out := FleetSummary{Since: now.Add(-30 * 24 * time.Hour), Partial: true}
 	if l == nil {
-		return out, nil
+		return FleetSummary{Since: now.Add(-30 * 24 * time.Hour), Partial: true}, nil
 	}
+	return ReadFleetOutcomes(l.path, repo, now)
+}
+
+// ReadFleetOutcomes is FleetOutcomes for the log at path, for a reader
+// such as the settings page that does not write it.
+func ReadFleetOutcomes(path, repo string, now time.Time) (FleetSummary, error) {
+	out := FleetSummary{Since: now.Add(-30 * 24 * time.Hour), Partial: true}
 	repo = filepath.Clean(repo)
-	events, err := logs.ReadJSONL(l.path, func(e Event) bool {
+	events, err := logs.ReadJSONL(path, func(e Event) bool {
 		if e.V < 3 || e.T.IsZero() || e.T.After(now) {
 			return false
 		}

@@ -47,6 +47,9 @@ timebox = 2000
 	if l, ok := f.Lane("small"); !ok || l.Preset != "Quick" || l.Timebox != 15*time.Minute || l.Host != "box" {
 		t.Errorf("small %+v %v", l, ok)
 	}
+	if big := f.Lanes[2]; big.Preset != "" || !slices.Equal(big.Listed, []string{"Missing"}) {
+		t.Errorf("big lists %q for the editor, routes %q", big.Listed, big.Preset)
+	}
 	if _, ok := f.Lane("big"); ok || f.Timebox("big") != 2*time.Hour || f.Timebox("normal") != time.Hour {
 		t.Errorf("big should be off at its default timebox: %+v", f.Lanes)
 	}

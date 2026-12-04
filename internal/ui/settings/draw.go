@@ -165,6 +165,21 @@ func chevronGlyph(p *clip.Path, s float32) {
 	p.LineTo(f32.Pt(11.5*s, 6.5*s))
 }
 
+func upGlyph(p *clip.Path, s float32) {
+	p.MoveTo(f32.Pt(4.5*s, 9.5*s))
+	p.LineTo(f32.Pt(8*s, 6*s))
+	p.LineTo(f32.Pt(11.5*s, 9.5*s))
+}
+
+func downGlyph(p *clip.Path, s float32) { chevronGlyph(p, s) }
+
+func crossGlyph(p *clip.Path, s float32) {
+	p.MoveTo(f32.Pt(4.5*s, 4.5*s))
+	p.LineTo(f32.Pt(11.5*s, 11.5*s))
+	p.MoveTo(f32.Pt(11.5*s, 4.5*s))
+	p.LineTo(f32.Pt(4.5*s, 11.5*s))
+}
+
 func checkGlyph(p *clip.Path, s float32) {
 	p.MoveTo(f32.Pt(3.5*s, 8.5*s))
 	p.LineTo(f32.Pt(6.5*s, 11.5*s))

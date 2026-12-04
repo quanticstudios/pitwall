@@ -501,6 +501,7 @@ func (s *Sidebar) scopeMenu(gtx layout.Context, th *theme.Theme, st *model.State
 	at := image.Pt(gtx.Dp(16)+gtx.Dp(54), gtx.Dp(12)+gtx.Dp(28)+gtx.Dp(4))
 	// A press outside the menu still reaches the sidebar, but never the cards under it.
 	bd.menu.Block = image.Rectangle{Max: gtx.Constraints.Max}
+	bd.menu.Bounds = bd.menu.Block // many groups or machines scroll inside the sidebar
 	i, done := bd.menu.Layout(gtx, th, at, gtx.Dp(240), rows, sel, kit.DropdownStyle{
 		Level: 2, Fill: th.SurfaceSecondary, Hover: th.Hover, Pad: 4, Radius: theme.RadiusControl, Rise: 4,
 	})

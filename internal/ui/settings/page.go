@@ -91,6 +91,9 @@ type Page struct {
 	// Skillshare shows skillshare's key: the window sets it while the CLI
 	// is on the focused tab's machine.
 	Skillshare bool
+	// Repo is the repository of the tab the page opened over, whose fleet
+	// outcomes Fleet shows; "" for none.
+	Repo string
 
 	shown  bool
 	cat    int
@@ -125,6 +128,7 @@ type Page struct {
 	ddKit    kit.Dropdown // the open fixed-value dropdown's list
 	ddPanel  int
 	ddFocus  bool
+	ddAt     dropAnchor // where a dropdown trigger sits on the page
 
 	themes   []config.NamedTheme
 	im       themeImport
@@ -177,6 +181,7 @@ func (p *Page) Show(configPath string) {
 	// Agent errors and Timing read their logs again when they show.
 	p.er.read = false
 	p.tm.read = false
+	p.fl.read = false
 	families(nil) // start the font scan
 }
 
@@ -399,7 +404,9 @@ func (p *Page) Layout(gtx gl.Context, th *theme.Theme, s config.Settings, probs 
 	p.search.SingleLine = true
 	q := strings.TrimSpace(p.search.Text())
 
+	p.ddAt.page = size
 	p.columns(gtx, q)
+	p.ddAt.layer(gtx)
 
 	if p.focusSearch {
 		p.focusSearch = false
@@ -922,22 +929,27 @@ func chatWidthName(dp int) string {
 // stepper is aide-styled − value + with a reset arrow once the value is
 // not the default. The default is written by removing the key.
 func (p *Page) stepper(table, k string, v, lo, hi, step, def float64) gl.Widget {
+	return p.stepperOf(table, k, v, step, def, func(n float64) {
+		n = math.Round(min(hi, max(lo, n))*100) / 100
+		if n == def {
+			p.save(table, k, nil)
+		} else if n != v {
+			p.saveValue(table, k, config.Number(n))
+		}
+	}, nil)
+}
+
+// stepperOf lays out the buttons and the value they change. A nil value
+// widget displays the current number as text.
+func (p *Page) stepperOf(table, k string, v, step, def float64, set func(float64), value gl.Widget) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		th := p.th
 		id := table + "." + k
-		set := func(nv float64) {
-			nv = math.Round(min(hi, max(lo, nv))*100) / 100
-			if nv == def {
-				p.save(table, k, nil)
-			} else if nv != v {
-				p.saveValue(table, k, config.Number(nv))
-			}
-		}
 		for p.btn(id + "-").Clicked(gtx) {
-			set(v - step)
+			set(min(v-step, math.Nextafter(v, math.Inf(-1))))
 		}
 		for p.btn(id + "+").Clicked(gtx) {
-			set(v + step)
+			set(max(v+step, math.Nextafter(v, math.Inf(1))))
 		}
 		for p.btn(id + "reset").Clicked(gtx) {
 			set(def)
@@ -949,6 +961,9 @@ func (p *Page) stepper(table, k string, v, lo, hi, step, def float64) gl.Widget 
 					return hstack(gtx, 0,
 						func(gtx gl.Context) gl.Dimensions { return p.iconButton(gtx, p.btn(id+"-"), minusGlyph) },
 						func(gtx gl.Context) gl.Dimensions {
+							if value != nil {
+								return value(gtx)
+							}
 							w := gtx.Dp(52)
 							m := op.Record(gtx.Ops)
 							d := p.text(gtx, th.UIFont, p.th.Sp(theme.Body), th.Fg, config.Number(v))

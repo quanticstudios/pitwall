@@ -1,6 +1,8 @@
 package app
 
 import (
+	"cmp"
+
 	"gioui.org/io/key"
 	gl "gioui.org/layout"
 
@@ -59,6 +61,10 @@ func (u *ui) layoutSettings(gtx gl.Context, st *model.State) {
 	}
 	u.settings.Limits = u.limits.get()
 	u.settings.Skillshare = ssShown
+	u.settings.Repo = ""
+	if w := findWorkspace(st, u.settingsWS); w != nil {
+		u.settings.Repo = cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path) // as the daemon keys fleet outcomes
+	}
 	u.settingsResult(u.settings.Layout(gtx, u.th, u.cfg, u.probs))
 }
 
