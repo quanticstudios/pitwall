@@ -308,10 +308,23 @@ func (v *view) family(id string) ([]model.Activity, bool) {
 	return acts, isAgent
 }
 
-// asksForm reports whether a form from pitwall form waits on the user
-// over tab ws: a script asking from a shell tab sits with the agents.
-func asksForm(st *model.State, ws string) bool {
+// hasOpenForm reports whether a waiting form is currently open over tab ws.
+func hasOpenForm(st *model.State, ws string) bool {
 	return slices.ContainsFunc(st.Forms, func(f model.Form) bool { return f.WorkspaceID == ws && f.Waits })
+}
+
+// hasPendingSignOff reports whether tab ws has a pending designer sign-off
+// (whether its form is currently open or dismissed).
+func hasPendingSignOff(st *model.State, ws string) bool {
+	w := st.Workspace(ws)
+	return w != nil && w.Lane.SignOff != nil
+}
+
+// asksForm reports whether a form from pitwall form or a pending stage
+// sign-off waits on the user over tab ws: a script asking from a shell tab
+// sits with the agents.
+func asksForm(st *model.State, ws string) bool {
+	return hasOpenForm(st, ws) || hasPendingSignOff(st, ws)
 }
 
 // inboxOrder is the inbox's tabs top to bottom.

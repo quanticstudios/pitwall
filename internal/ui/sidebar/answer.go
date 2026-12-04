@@ -53,6 +53,9 @@ func (s *Sidebar) answerClicks(gtx layout.Context, v *view, ws string, r *rowSta
 			if a.Menu || s.Touch || asksForm(v.st, ws) {
 				s.closeReply()
 				s.click(v, ws, 0)
+				if hasPendingSignOff(v.st, ws) && !hasOpenForm(v.st, ws) {
+					s.events = append(s.events, OpenForm{WorkspaceID: ws})
+				}
 			} else {
 				s.openReply(ws, a.PaneID)
 			}

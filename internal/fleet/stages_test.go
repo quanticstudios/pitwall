@@ -69,15 +69,24 @@ func TestExtractDesignSpecAndImages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	absShot := filepath.Join(t.TempDir(), "shot.png")
-	if err := os.WriteFile(absShot, []byte("stub"), 0o644); err != nil {
+	outsideDir := t.TempDir()
+	absOutside := filepath.Join(outsideDir, "shot.png")
+	if err := os.WriteFile(absOutside, []byte("stub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	absInside := filepath.Join(designDir, "inside.png")
+	if err := os.WriteFile(absInside, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkOut := filepath.Join(designDir, "escape.png")
+	_ = os.Symlink(absOutside, linkOut)
 	report := strings.Join([]string{
 		"Built spec at `design/ENG-3600.md`.",
 		"Screenshots:",
 		"![Empty state](design/empty.png)",
-		"- " + absShot,
+		"![Inside](" + filepath.ToSlash(absInside) + ")",
+		"- " + filepath.ToSlash(absOutside),
+		"![Escape](design/escape.png)",
 		"- ../../etc/passwd.png",
 		"- https://example.com/remote.png",
 	}, "\n")
@@ -89,9 +98,12 @@ func TestExtractDesignSpecAndImages(t *testing.T) {
 	if spec := ExtractDesignSpec("Ready for review.", dir, "ENG-3600"); spec != "design/ENG-3600.md" {
 		t.Fatalf("ExtractDesignSpec fallback = %q, want design/ENG-3600.md", spec)
 	}
+	if got := cleanReportPath(absOutside, dir); got != "" {
+		t.Fatalf("cleanReportPath allowed outside path %q -> %q", absOutside, got)
+	}
 
 	imgs := ExtractDesignImages(report, dir)
-	want := []string{"design/empty.png", filepath.ToSlash(absShot), "design/extra.webp"}
+	want := []string{"design/empty.png", "design/inside.png", "design/extra.webp"}
 	if !slices.Equal(imgs, want) {
 		t.Fatalf("ExtractDesignImages = %v, want %v", imgs, want)
 	}
@@ -121,6 +133,17 @@ func TestExtractDesignSpecAndImages(t *testing.T) {
 	if len(btns) != 2 || btns[0].ID != "build" || btns[0].Text != "Build it" || btns[1].ID != "send-back" || btns[1].Text != "Send back" || btns[1].Cancel {
 		t.Fatalf("buttons = %+v, want Build it + Send back (non-cancel)", btns)
 	}
+
+	errSpec := BuildSignOffFormSpecWithError("ENG-3600", "Summary", "design/ENG-3600.md", imgs, "no eligible preset for frontend")
+	parsedErr, err := form.Parse([]byte(errSpec))
+	if err != nil {
+		t.Fatalf("BuildSignOffFormSpecWithError failed form.Parse: %v\n%s", err, errSpec)
+	}
+	if !strings.Contains(errSpec, "no eligible preset for frontend") || !slices.ContainsFunc(parsedErr.Items, func(it form.Item) bool {
+		return it.Kind == form.Status && it.State == form.StateFail
+	}) {
+		t.Fatalf("error sign-off form missing fail status or error text:\n%s", errSpec)
+	}
 }
 
 func TestStageAuthorModelUsesFrontendStage(t *testing.T) {
@@ -146,5 +169,41 @@ func TestStageAuthorModelUsesFrontendStage(t *testing.T) {
 	lane.Stages[1].Model = ""
 	if got := StageAuthorModel(lane, s, 2); got != "neon" {
 		t.Fatalf("StageAuthorModel(from driver) = %q, want neon", got)
+	}
+	if got := StageAuthorIndex(lane, 2); got != 1 {
+		t.Fatalf("StageAuthorIndex(reviewer) = %d, want 1", got)
+	}
+	if got := StageAuthorIndex(lane, 3); got != 1 {
+		t.Fatalf("StageAuthorIndex(qa) = %d, want 1", got)
+	}
+}
+
+func TestParseReviewVerdictStrict(t *testing.T) {
+	cases := []struct {
+		name   string
+		report string
+		want   string
+	}{
+		{"bare FIX", "FIX\n- foo.go:10: nil deref\nDONE", "FIX"},
+		{"FIX colon", "FIX: 2 findings\n- foo.go:10: bug\nDONE", "FIX"},
+		{"bold FIX colon", "**FIX:** missing guard\nDONE", "FIX"},
+		{"heading verdict FIX", "## Verdict: FIX\n1. foo.go:10\nDONE", "FIX"},
+		{"bold label verdict FIX", "**Verdict:** FIX\nDONE", "FIX"},
+		{"bold wrapped verdict FIX", "**Verdict: FIX**\nDONE", "FIX"},
+		{"verdict bold FIX", "Verdict: **FIX**\nDONE", "FIX"},
+		{"SHIP colon", "SHIP: looks clean.\nDONE", "SHIP"},
+		{"prose mention fix", "Looks good. A follow-up could fix the naming.\nDONE", ""},
+		{"prose uppercase FIX", "No FIX needed, everything passes.\nDONE", ""},
+		{"sentence starting FIX", "FIX the typo later if you want.\nDONE", ""},
+		{"bullet list FIX", "Findings:\n- FIX: not a verdict line\nDONE", ""},
+		{"lowercase fix colon", "fix: small nit\nDONE", ""},
+		{"code fence FIX", "```\nFIX\n```\nSHIP\nDONE", "SHIP"},
+		{"code fence only FIX", "```\nVerdict: FIX\n```\nAll clean.\nDONE", ""},
+		{"SHIP then prose FIX", "Verdict: SHIP\nNo FIX items remain.\nDONE", "SHIP"},
+	}
+	for _, tc := range cases {
+		if got := ParseReviewVerdict(tc.report); got != tc.want {
+			t.Errorf("%s: ParseReviewVerdict = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

@@ -64,7 +64,8 @@ type formUI struct {
 	back     int // tag: presses on the dim around it
 	shut     widget.Clickable
 	openedAt time.Time
-	sent     bool // answered here; hidden until the daemon drops it
+	formAt   time.Time // model.Form.OpenedAt when this UI instance was created
+	sent     bool      // answered here; hidden until the daemon drops or reopens it
 }
 
 func (fu *formUI) click(key string) *widget.Clickable {
@@ -144,13 +145,17 @@ func (fu *formUI) answer(button string) string {
 	return form.Answer(fu.f, button, text, fu.picked)
 }
 
+func (fu *formUI) stale(f *model.Form) bool {
+	return fu != nil && fu.sent && fu.formAt.Equal(f.OpenedAt) && fu.spec == f.Spec
+}
+
 // shownForm is the form drawn over tab ws: the oldest that asks
 // something, else the oldest dashboard; nil for none.
 func (u *ui) shownForm(st *model.State, ws string) *model.Form {
 	var dash *model.Form
 	for i := range st.Forms {
 		f := &st.Forms[i]
-		if f.WorkspaceID != ws || u.forms[f.ID] != nil && u.forms[f.ID].sent {
+		if f.WorkspaceID != ws || u.forms[f.ID].stale(f) {
 			continue
 		}
 		if f.Waits {
@@ -187,9 +192,12 @@ func (u *ui) layoutForm(gtx gl.Context, st *model.State) {
 		u.forms = map[string]*formUI{}
 	}
 	fu := u.forms[f.ID]
-	if fu == nil {
-		fu = &formUI{openedAt: gtx.Now}
+	if fu == nil || (fu.sent && !fu.stale(f)) {
+		fu = &formUI{openedAt: gtx.Now, formAt: f.OpenedAt}
 		u.forms[f.ID] = fu
+		if u.formFocus == f.ID {
+			u.formFocus = ""
+		}
 	}
 	if w := st.Workspace(f.WorkspaceID); w != nil {
 		fu.wsDir = cmp.Or(w.Path, st.LivePath(*w))

@@ -84,6 +84,9 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 	if len(d.st.Fleet) > 0 && level < proto.FleetPlanLevel {
 		return fmt.Errorf("the new daemon needs protocol level %d to keep fleet plans; keeping this daemon running", proto.FleetPlanLevel)
 	}
+	if d.hasStageState() && level < proto.StagesLevel {
+		return fmt.Errorf("the new daemon needs protocol level %d to keep agent stages; keeping this daemon running", proto.StagesLevel)
+	}
 	log.Printf("handoff: freezing %d panes", len(d.st.Panes))
 	f := &frozen{ln: ln}
 	d.gate.pause(ln)
@@ -499,6 +502,8 @@ func takeover(uc *net.UnixConn, conn *proto.Conn, o Options) (*Daemon, *net.Unix
 	for _, p := range d.st.Panes {
 		d.restoreLimitResume(p.ID, false)
 	}
+	d.restoreStageSignOffs()
+	d.resumeStageAdvances()
 	d.mu.Unlock()
 	ln.SetUnlinkOnClose(true)
 	uc.SetDeadline(time.Time{})

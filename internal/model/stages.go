@@ -16,14 +16,29 @@ type StageStep struct {
 	Spec       string    `json:",omitempty"` // design spec path handed off by this stage
 }
 
-// StageSignOff holds the pending user sign-off for the active stage while its
-// form is open, so a daemon restart can reopen the form.
+// StageSignOff holds the pending user sign-off for the active stage until a
+// hand-off succeeds or the designer is sent back, so Cancel, failed builds,
+// and daemon restarts never lose it.
 type StageSignOff struct {
-	NextAgent string   `json:",omitempty"`
-	Spec      string   `json:",omitempty"`
-	Summary   string   `json:",omitempty"`
-	Report    string   `json:",omitempty"`
-	Images    []string `json:",omitempty"`
+	NextAgent string    `json:",omitempty"`
+	Spec      string    `json:",omitempty"`
+	Summary   string    `json:",omitempty"`
+	Report    string    `json:",omitempty"`
+	Images    []string  `json:",omitempty"`
+	Error     string    `json:",omitempty"`
+	Dismissed bool      `json:",omitempty"`
+	OpenedAt  time.Time `json:",omitzero"`
+}
+
+// StageAdvance records an in-flight stage hand-off on the lane so a daemon
+// restart can resume it instead of leaving the previous stage idle.
+type StageAdvance struct {
+	FromIndex   int    `json:",omitempty"`
+	TargetIndex int    `json:",omitempty"`
+	Spec        string `json:",omitempty"`
+	Report      string `json:",omitempty"`
+	SignedOff   bool   `json:",omitempty"`
+	Fix         bool   `json:",omitempty"`
 }
 
 // CurrentStage returns the active stage's agent name, "done" once all stages

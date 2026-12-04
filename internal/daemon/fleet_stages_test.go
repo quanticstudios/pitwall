@@ -208,12 +208,11 @@ func TestStageDesignerSignOffBuildAndFullChain(t *testing.T) {
 	if err := d.handle(t.Context(), proto.FormAnswer{ID: fm.ID, Answers: `{"button":"build","note":""}`}); err != nil {
 		t.Fatalf("Build it answerForm: %v", err)
 	}
-
+	w = waitWorkspaceStage(t, d, "eng-3600-card", 1)
 	st = snapshot(d)
 	if formOf(st, fm.ID) != nil {
 		t.Fatal("sign-off form still open after Build it")
 	}
-	w, _ = workspaceByName(st, "eng-3600-card")
 	if w.Lane.Agent != "frontend" || w.Lane.StageIndex != 1 {
 		t.Fatalf("after Build it: lane = %+v, want frontend stage 1", w.Lane)
 	}
@@ -448,7 +447,7 @@ func TestStageSurvivesRestartAndOldStateLoads(t *testing.T) {
 	if err := restarted1.handle(t.Context(), proto.FormAnswer{ID: fm.ID, Answers: `{"button":"build","note":""}`}); err != nil {
 		t.Fatalf("Build it after restart: %v", err)
 	}
-	w1, _ := workspaceByName(snapshot(restarted1), "eng-3601-restart")
+	w1 := waitWorkspaceStage(t, restarted1, "eng-3601-restart", 1)
 	if w1.Lane.Agent != "frontend" || w1.Lane.StageIndex != 1 || w1.Lane.Stages[1].Model != "neon" {
 		t.Fatalf("frontend after restart = %+v", w1.Lane)
 	}
@@ -521,7 +520,7 @@ func TestStageReviewerFamilyMatchesFrontendAuthor(t *testing.T) {
 	if err := d.handle(t.Context(), proto.FormAnswer{ID: stageSignOffFormID(w.ID), Answers: `{"button":"build","note":""}`}); err != nil {
 		t.Fatal(err)
 	}
-	w, _ = workspaceByName(snapshot(d), "eng-fam-claude")
+	w = waitWorkspaceStage(t, d, "eng-fam-claude", 1)
 	sendStopHook(t, d, d.agentPane(w), model.ProviderClaude, "Frontend done.\nDONE")
 	w = waitWorkspaceStage(t, d, "eng-fam-claude", 2)
 	if fam := modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Stages[2].Model); fam == "claude" {
@@ -582,4 +581,403 @@ func newDaemonFromSavedState(t *testing.T, statePath string, s *config.Settings,
 		t.Fatalf("NewWith restored: %v", err)
 	}
 	return d
+}
+
+// Item 1: clicking Build it runs advanceStage asynchronously in worktreeJobs so
+// the GUI connection's request loop does not freeze during slow diff stat / cast.
+func TestStageBuildItRunsAsyncWithoutBlockingGUI(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	repo := t.TempDir()
+	diffStarted := make(chan struct{}, 1)
+	releaseDiff := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releaseDiff:
+		default:
+			close(releaseDiff)
+		}
+	})
+
+	f := &fakes{}
+	d, sock, stop := runDaemon(t, f, func(o *Options) {
+		o.Derive = agent.Derive
+		o.SessionID = agent.SessionID
+		o.Fleet = func() config.Settings { return s }
+		o.LookPath = func(name string) (string, error) { return "/fake/bin/" + name, nil }
+		o.SkillsEnv = func(workDir string, _ []string) skills.Env {
+			e := senv
+			e.WorkDir = workDir
+			return e
+		}
+		o.AddWorktree = func(_ context.Context, root, name string, _ model.WorktreeFrom) (string, string, error) {
+			dir := filepath.Join(root, ".worktrees", name)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return "", "", err
+			}
+			return dir, name, nil
+		}
+		o.DiffStat = func(ctx context.Context, _ string) (string, error) {
+			select {
+			case diffStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseDiff:
+				return "1 file changed", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+	})
+	defer stop()
+
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: repo})
+	initMsg := gui.waitFor("initial state", func(m any) bool { _, ok := m.(proto.StateMsg); return ok }).(proto.StateMsg)
+	parentPane := initMsg.State.Panes[0].ID
+
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: parentPane, Name: "async-build", Agent: "designer", LaneBrief: "Design card.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := workspaceByName(snapshot(d), "async-build")
+	sendStopHook(t, d, d.agentPane(w), model.ProviderClaude, "Ready.\nDONE")
+	fm := formOf(snapshot(d), stageSignOffFormID(w.ID))
+	if fm == nil {
+		t.Fatal("sign-off form did not open")
+	}
+
+	// Send Build it on the GUI connection, then Sync while DiffStat is still blocked.
+	gui.send(proto.FormAnswer{ID: fm.ID, Answers: `{"button":"build","note":""}`})
+	select {
+	case <-diffStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("advanceStage never reached DiffStat")
+	}
+	gui.send(proto.Sync{})
+	gotSync := false
+	deadline := time.After(1 * time.Second)
+	for !gotSync {
+		select {
+		case m, ok := <-gui.in:
+			if !ok {
+				t.Fatal("GUI socket closed")
+			}
+			if _, ok := m.(proto.StateMsg); ok {
+				gotSync = true
+			}
+		case <-deadline:
+			t.Fatal("GUI connection froze during Build it advanceStage")
+		}
+	}
+	close(releaseDiff)
+	w = waitWorkspaceStage(t, d, "async-build", 1)
+	if w.Lane.Agent != "frontend" {
+		t.Fatalf("after async build: agent = %q, want frontend", w.Lane.Agent)
+	}
+}
+
+// Item 2: Cancel keeps SignOff pending and reopenable via ReopenSignOff; a
+// failed build keeps SignOff, sets Notice, and reopens the form with the error;
+// windows below StagesLevel never receive the sign-off form.
+func TestStageSignOffCancelReopenBuildErrorAndOldWindow(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	clis := map[string]bool{"claude": true, "codex": true, "agy": true}
+	d, _, repo := newStageDaemon(t, &s, clis, senv)
+
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "eng-3618-so", Agent: "designer",
+		FleetMeta: model.FleetMeta{Ticket: "ENG-3618"},
+		LaneBrief: "Design settings.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := workspaceByName(snapshot(d), "eng-3618-so")
+	desPane := d.agentPane(w)
+	sendStopHook(t, d, desPane, model.ProviderClaude, "Spec ready.\nDONE")
+
+	st := snapshot(d)
+	fm := formOf(st, stageSignOffFormID(w.ID))
+	if fm == nil {
+		t.Fatal("sign-off form did not open")
+	}
+
+	// Older windows (< StagesLevel) cannot parse <image> and must not get the form.
+	if oldSt := forLevel(st, proto.StagesLevel-1); formOf(oldSt, fm.ID) != nil {
+		t.Fatalf("forLevel(%d) leaked sign-off form to older window", proto.StagesLevel-1)
+	}
+	if newSt := forLevel(st, proto.StagesLevel); formOf(newSt, fm.ID) == nil {
+		t.Fatalf("forLevel(%d) dropped sign-off form from current window", proto.StagesLevel)
+	}
+
+	// Esc / Cancel closes the form but keeps SignOff pending with waiting activity.
+	if err := d.handle(t.Context(), proto.FormAnswer{ID: fm.ID, Cancel: true}); err != nil {
+		t.Fatalf("Cancel form: %v", err)
+	}
+	st = snapshot(d)
+	if formOf(st, fm.ID) != nil {
+		t.Fatal("sign-off form still open after Cancel")
+	}
+	w, _ = workspaceByName(st, "eng-3618-so")
+	if w.Lane.SignOff == nil || !w.Lane.SignOff.Dismissed {
+		t.Fatalf("Cancel cleared SignOff instead of keeping it pending: %+v", w.Lane.SignOff)
+	}
+	if a := activityOf(st, desPane); a == nil || a.State != model.StateAwaitingInput {
+		t.Fatalf("activity after Cancel = %+v, want awaiting-input for Reply button", a)
+	}
+
+	// ReopenSignOff (sent by sidebar Reply) reopens the form.
+	if err := d.handle(t.Context(), proto.ReopenSignOff{WorkspaceID: w.ID}); err != nil {
+		t.Fatalf("ReopenSignOff: %v", err)
+	}
+	st = snapshot(d)
+	if reopened := formOf(st, fm.ID); reopened == nil || !reopened.Waits {
+		t.Fatalf("ReopenSignOff did not reopen sign-off form: forms=%+v", st.Forms)
+	}
+	w, _ = workspaceByName(st, "eng-3618-so")
+	if w.Lane.SignOff == nil || w.Lane.SignOff.Dismissed {
+		t.Fatalf("SignOff after reopen = %+v", w.Lane.SignOff)
+	}
+
+	// Fail casting during Build it -> Notice set, SignOff kept, form reopens with error.
+	delete(clis, "claude")
+	delete(clis, "codex")
+	delete(clis, "agy")
+	if err := d.handle(t.Context(), proto.FormAnswer{ID: fm.ID, Answers: `{"button":"build","note":""}`}); err != nil {
+		t.Fatalf("Build it dispatch: %v", err)
+	}
+	d.worktreeJobs.Wait()
+
+	st = snapshot(d)
+	w, _ = workspaceByName(st, "eng-3618-so")
+	if w.Lane.StageIndex != 0 || w.Lane.Agent != "designer" {
+		t.Fatalf("failed build moved stage: %+v", w.Lane)
+	}
+	if w.Lane.SignOff == nil || w.Lane.SignOff.Error == "" {
+		t.Fatalf("failed build lost SignOff or Error: %+v", w.Lane.SignOff)
+	}
+	if w.Lane.PendingAdvance != nil {
+		t.Fatalf("failed build left PendingAdvance set: %+v", w.Lane.PendingAdvance)
+	}
+	if !strings.Contains(st.Notice, "Stage hand-off to frontend failed") {
+		t.Fatalf("Notice = %q, want stage hand-off failure", st.Notice)
+	}
+	reopenedErr := formOf(st, fm.ID)
+	if reopenedErr == nil {
+		t.Fatal("sign-off form did not reopen after failed build")
+	}
+	parsedErr, err := form.Parse([]byte(reopenedErr.Spec))
+	if err != nil {
+		t.Fatalf("reopened error form failed to parse: %v\n%s", err, reopenedErr.Spec)
+	}
+	hasFail := slices.ContainsFunc(parsedErr.Items, func(it form.Item) bool { return it.Kind == form.Status && it.State == form.StateFail })
+	hasErrText := slices.ContainsFunc(parsedErr.Items, func(it form.Item) bool {
+		return it.Kind == form.Text && strings.Contains(it.Text, w.Lane.SignOff.Error)
+	})
+	if !hasFail || !hasErrText {
+		t.Fatalf("reopened form missing build error (fail=%v text=%v):\n%s", hasFail, hasErrText, reopenedErr.Spec)
+	}
+
+	// Restore CLIs and retry Build it -> succeeds and clears SignOff.
+	clis["claude"], clis["codex"], clis["agy"] = true, true, true
+	if err := d.handle(t.Context(), proto.FormAnswer{ID: fm.ID, Answers: `{"button":"build","note":""}`}); err != nil {
+		t.Fatalf("Build it retry: %v", err)
+	}
+	w = waitWorkspaceStage(t, d, "eng-3618-so", 1)
+	if w.Lane.Agent != "frontend" || w.Lane.SignOff != nil || w.Lane.PendingAdvance != nil {
+		t.Fatalf("after successful retry: lane = %+v", w.Lane)
+	}
+}
+
+// Item 3: CI escalation respawn in the middle of a chain (while reviewer is
+// active) targets the last code-authoring stage and moves StageIndex back to it.
+func TestStageCIRespawnTargetsAuthorMidChain(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	s.Fleet.Escalate = "respawn"
+	s.Fleet.Lanes = []config.LaneSettings{
+		{Name: "small", Preset: "Sol medium", Fallbacks: []string{"Neon medium"}},
+		{Name: "normal", Preset: "Sol high", Fallbacks: []string{"Opus high"}},
+		{Name: "big", Preset: "Opus high"},
+	}
+	d, f, repo := newStageDaemon(t, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "eng-ci-chain", Agent: "engineer", LaneBrief: "Fix parser.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := workspaceByName(snapshot(d), "eng-ci-chain")
+	engPane := d.agentPane(w)
+	engProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+
+	// Engineer reports DONE -> advances to reviewer (stage 1).
+	sendStopHook(t, d, engPane, engProv, "Implemented parser fix.\nDONE")
+	w = waitWorkspaceStage(t, d, "eng-ci-chain", 1)
+	if w.Lane.Agent != "reviewer" || w.Lane.StageIndex != 1 {
+		t.Fatalf("expected reviewer stage 1, got %+v", w.Lane)
+	}
+	revPane := d.agentPane(w)
+
+	// CI turns red and escalates while reviewer is running.
+	pr := model.PR{Number: 99, State: model.PROpen, Head: "deadbeef", Checks: []model.Check{{Name: "test", State: model.CheckFail}}}
+	e := escalation{ws: w.ID, key: prKey(w.Path, w.Branch), dir: w.Path, pane: revPane, pr: pr}
+	d.escalate(t.Context(), s, e)
+
+	st := snapshot(d)
+	w, _ = workspaceByName(st, "eng-ci-chain")
+	if w.Lane.Agent != "engineer" || w.Lane.StageIndex != 0 {
+		t.Fatalf("CI respawn on reviewer left lane at agent=%q stageIndex=%d, want engineer/0", w.Lane.Agent, w.Lane.StageIndex)
+	}
+	if got := w.Lane.StageChain(); got != "engineer ● → reviewer" {
+		t.Fatalf("StageChain after CI respawn = %q, want engineer ● → reviewer", got)
+	}
+	respawnedFake := f.panes[len(f.panes)-1]
+	respawnedPrompt := respawnedFake.cfg.Cmd[len(respawnedFake.cfg.Cmd)-1]
+	if !strings.Contains(respawnedPrompt, "You are the fleet's engineer.") {
+		t.Fatalf("respawned prompt missing engineer role:\n%s", respawnedPrompt)
+	}
+	if strings.Contains(respawnedPrompt, "Never edit code") {
+		t.Fatalf("CI respawn cast reviewer persona instead of author:\n%s", respawnedPrompt)
+	}
+
+	// When the respawned engineer finishes with DONE, it advances cleanly back to reviewer.
+	newEngPane := d.agentPane(w)
+	newEngProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+	sendStopHook(t, d, newEngPane, newEngProv, "Fixed CI failure.\nDONE")
+	w = waitWorkspaceStage(t, d, "eng-ci-chain", 1)
+	if w.Lane.Agent != "reviewer" || w.Lane.StageIndex != 1 {
+		t.Fatalf("after respawned engineer DONE: lane = %+v, want reviewer/1", w.Lane)
+	}
+}
+
+// Item 4: a reviewer returning a strict FIX verdict hands back to the author
+// stage with its findings instead of advancing to QA or ending the chain.
+func TestStageReviewerFixVerdictHandsBackToAuthor(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	d, f, repo := newStageDaemon(t, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+
+	// Case 1: engineer -> reviewer (reviewer is the last stage in the chain).
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "eng-fix-loop", Agent: "engineer", LaneBrief: "Add cache.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := workspaceByName(snapshot(d), "eng-fix-loop")
+	engProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+	sendStopHook(t, d, d.agentPane(w), engProv, "Added cache.\nDONE")
+	w = waitWorkspaceStage(t, d, "eng-fix-loop", 1)
+	revProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Stages[1].Model))
+
+	// Reviewer gives a FIX verdict -> must hand back to engineer (stage 0) with findings.
+	sendStopHook(t, d, d.agentPane(w), revProv, "FIX: 1 finding\n- cache.go:42: missing mutex around map write\nDONE")
+	w = waitWorkspaceStage(t, d, "eng-fix-loop", 0)
+	if w.Lane.Agent != "engineer" || w.Lane.StageChain() != "engineer ● → reviewer" {
+		t.Fatalf("after FIX verdict: lane = %+v", w.Lane)
+	}
+	engPrompt := f.panes[len(f.panes)-1].cfg.Cmd[len(f.panes[len(f.panes)-1].cfg.Cmd)-1]
+	if !strings.Contains(engPrompt, "cache.go:42: missing mutex around map write") {
+		t.Fatalf("author prompt missing reviewer findings:\n%s", engPrompt)
+	}
+
+	// Engineer fixes and reports DONE -> back to reviewer (stage 1).
+	engProv2 := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Stages[0].Model))
+	sendStopHook(t, d, d.agentPane(w), engProv2, "Added mutex in cache.go:42.\nDONE")
+	w = waitWorkspaceStage(t, d, "eng-fix-loop", 1)
+	revProv2 := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Stages[1].Model))
+
+	// Reviewer gives SHIP (with prose mentioning FIX) -> must NOT loop, ends chain.
+	sendStopHook(t, d, d.agentPane(w), revProv2, "SHIP: mutex looks right; no FIX items left.\nDONE")
+	w = waitWorkspaceStage(t, d, "eng-fix-loop", 2)
+	if w.Lane.CurrentStage() != "done" {
+		t.Fatalf("after SHIP verdict: stage = %q, want done", w.Lane.CurrentStage())
+	}
+
+	// Case 2: frontend -> reviewer -> qa (reviewer is NOT last stage): FIX goes back to frontend, not QA.
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "fe-fix-loop", Agent: "frontend", LaneBrief: "Build header.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wf, _ := workspaceByName(snapshot(d), "fe-fix-loop")
+	feProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, wf.Lane.Driver, wf.Lane.Model))
+	sendStopHook(t, d, d.agentPane(wf), feProv, "Header built.\nDONE")
+	wf = waitWorkspaceStage(t, d, "fe-fix-loop", 1)
+	feRevProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, wf.Lane.Driver, wf.Lane.Stages[1].Model))
+
+	sendStopHook(t, d, d.agentPane(wf), feRevProv, "Verdict: FIX\n- header.go:19: overlaps sidebar\nDONE")
+	wf = waitWorkspaceStage(t, d, "fe-fix-loop", 0)
+	if wf.Lane.Agent != "frontend" || wf.Lane.StageChain() != "frontend ● → reviewer → qa" {
+		t.Fatalf("frontend FIX hand-back = %+v", wf.Lane)
+	}
+	fePrompt := f.panes[len(f.panes)-1].cfg.Cmd[len(f.panes[len(f.panes)-1].cfg.Cmd)-1]
+	if !strings.Contains(fePrompt, "header.go:19: overlaps sidebar") {
+		t.Fatalf("frontend prompt missing findings:\n%s", fePrompt)
+	}
+}
+
+// Item 5: a daemon restart while a stage hand-off is in flight resumes the
+// persisted PendingAdvance in NewWith instead of stranding the previous stage.
+func TestStagePendingAdvanceResumesAfterRestart(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	d, _, repo := newStageDaemon(t, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+
+	diffStarted := make(chan struct{}, 1)
+	releaseDiff := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releaseDiff:
+		default:
+			close(releaseDiff)
+		}
+	})
+	d.o.DiffStat = func(ctx context.Context, _ string) (string, error) {
+		select {
+		case diffStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-releaseDiff:
+			return "", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "eng-mid-advance", Agent: "engineer", LaneBrief: "Refactor parser.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := workspaceByName(snapshot(d), "eng-mid-advance")
+	engProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+
+	// Engineer reports DONE -> PendingAdvance persists and advanceStage pauses in DiffStat.
+	sendStopHook(t, d, d.agentPane(w), engProv, "Refactored parser.\nDONE")
+	select {
+	case <-diffStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("hand-off never entered DiffStat")
+	}
+	midSnap := snapshot(d)
+	wMid, _ := workspaceByName(midSnap, "eng-mid-advance")
+	if wMid.Lane.StageIndex != 0 || wMid.Lane.PendingAdvance == nil || wMid.Lane.PendingAdvance.TargetIndex != 1 {
+		t.Fatalf("mid-advance state missing PendingAdvance: %+v", wMid.Lane)
+	}
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	if err := store.Save(statePath, midSnap); err != nil {
+		t.Fatal(err)
+	}
+	close(releaseDiff)
+
+	// New daemon starting from the saved state resumes the pending hand-off in NewWith.
+	restarted := newDaemonFromSavedState(t, statePath, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+	wResumed := waitWorkspaceStage(t, restarted, "eng-mid-advance", 1)
+	if wResumed.Lane.Agent != "reviewer" || wResumed.Lane.PendingAdvance != nil {
+		t.Fatalf("restarted daemon did not finish pending advance: %+v", wResumed.Lane)
+	}
 }

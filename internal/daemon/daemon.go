@@ -629,8 +629,10 @@ func NewWith(o Options) (*Daemon, error) {
 			continue
 		}
 		if d.restoring.delay > 0 && (resumes || model.IsAgent(p.Provider) && len(p.Cmd) > 0) {
-			d.restoring.pending = append(d.restoring.pending, p.ID)
-			continue
+			if w := d.workspace(p.WorkspaceID); w == nil || w.Lane.PendingAdvance == nil {
+				d.restoring.pending = append(d.restoring.pending, p.ID)
+				continue
+			}
 		}
 		if err := d.restorePane(*p, saved); err != nil {
 			log.Printf("restore pane %s: %q", p.ID, err)
@@ -652,6 +654,7 @@ func NewWith(o Options) (*Daemon, error) {
 	d.orderRestores()
 	d.restoreNext()
 	d.restoreStageSignOffs()
+	d.resumeStageAdvances()
 	return d, nil
 }
 
@@ -1673,6 +1676,8 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.setStatus(m)
 	case proto.FormAnswer:
 		return d.answerForm(ctx, m)
+	case proto.ReopenSignOff:
+		return d.reopenStageSignOff(m.WorkspaceID)
 	case proto.NewSession:
 		return d.newSession(ctx, m)
 	case proto.SessionNew:

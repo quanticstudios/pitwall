@@ -181,6 +181,9 @@ func (d *Daemon) escalate(ctx context.Context, s config.Settings, e escalation) 
 		if w := d.workspace(e.ws); w != nil {
 			lane, _ := s.Fleet.Lane(w.Lane.Name)
 			current := cmp.Or(w.Lane.Driver, lane.Preset)
+			if idx := fleet.StageAuthorIndex(w.Lane, w.Lane.StageIndex); idx >= 0 && idx < len(w.Lane.Stages) {
+				current = cmp.Or(w.Lane.Stages[idx].Driver, current)
+			}
 			next = cmp.Or(fleet.NextPreset(lane, big, current), current)
 		}
 		d.mu.Unlock()
@@ -217,8 +220,15 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	}
 	var agentName, workDir, repoRoot string
 	var profEnv []string
+	targetStageIdx := -1
 	if w := d.workspace(e.ws); w != nil {
 		agentName = w.Lane.Agent
+		if !e.asked {
+			if idx := fleet.StageAuthorIndex(w.Lane, w.Lane.StageIndex); idx >= 0 && idx < len(w.Lane.Stages) {
+				targetStageIdx = idx
+				agentName = w.Lane.Stages[idx].Agent
+			}
+		}
 		workDir = cmp.Or(w.Path, e.dir)
 		repoRoot = cmp.Or(w.WorktreeRoot, w.RepoRoot)
 		profEnv = d.profileEnv(w)
@@ -342,17 +352,31 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			laneSkills, laneWarnings = skillsLoaded, skillWarnings
 		}
 		stages := slices.Clone(l.Stages)
-		if l.StageIndex >= 0 && l.StageIndex < len(stages) {
-			stages[l.StageIndex].Driver = preset.Name
-			stages[l.StageIndex].Model = cmp.Or(p.Model, stages[l.StageIndex].Model)
+		stageIdx := l.StageIndex
+		laneAgent := l.Agent
+		signOff := l.SignOff
+		if targetStageIdx >= 0 && targetStageIdx < len(stages) && stages[targetStageIdx].Agent == agentName {
+			stageIdx = targetStageIdx
+			laneAgent = agentName
+			signOff = nil
+			stages[stageIdx].FinishedAt = time.Time{}
+			stages[stageIdx].Driver = preset.Name
+			stages[stageIdx].Model = p.Model
+			stages[stageIdx].StartedAt = now
+			for i := stageIdx + 1; i < len(stages); i++ {
+				stages[i] = model.StageStep{Agent: stages[i].Agent}
+			}
+		} else if stageIdx >= 0 && stageIdx < len(stages) {
+			stages[stageIdx].Driver = preset.Name
+			stages[stageIdx].Model = cmp.Or(p.Model, stages[stageIdx].Model)
 		}
 		w.Lane = model.Lane{
-			Name: name, Agent: l.Agent, Skills: laneSkills, SkillWarnings: laneWarnings, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
+			Name: name, Agent: laneAgent, Skills: laneSkills, SkillWarnings: laneWarnings, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
 			PrevDriver: l.Driver, PrevModel: cmp.Or(prevModel, l.Model), Outcome: l.Outcome,
 			RouteReason: reason,
 			Start:       now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,
 			Timebox: timebox, Nudge: nudge, Escalated: escalated, EscalatedAt: escalatedAt,
-			Stages: stages, StageIndex: l.StageIndex, SignOff: l.SignOff,
+			Stages: stages, StageIndex: stageIdx, SignOff: signOff,
 		}
 		d.fleetAttempt(w, &l, now)
 	}

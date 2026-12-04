@@ -324,6 +324,9 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 			if asksForm(v.st, id) {
 				s.closeReply()
 				s.click(v, id, 0)
+				if hasPendingSignOff(v.st, id) && !hasOpenForm(v.st, id) {
+					s.events = append(s.events, OpenForm{WorkspaceID: id})
+				}
 				s.closeMenus()
 			} else {
 				pane := ""

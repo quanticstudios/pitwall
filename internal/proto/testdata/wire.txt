@@ -26,7 +26,7 @@ model.Form{ID string; WorkspaceID string; PaneID string; Spec string; Title stri
 model.Headline{Turn string; Text string}
 model.Inbox{Items []model.InboxItem; Moving int}
 model.InboxItem{Kind model.InboxKind; WorkspaceID string; PaneID string; At int64; Tab string; Text string; Command string; Answers []string; Form string}
-model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string; Agent string; Skills []string; SkillWarnings []string; Driver string; Model string; Effort string; PrevDriver string; PrevModel string; RouteReason string; Route *model.FleetRoute; Outcome *model.FleetOutcome; OrigStart time.Time; AttemptStart time.Time; NudgedAt time.Time; ToldAt time.Time; EscalatedAt time.Time; Stages []model.StageStep; StageIndex int; SignOff *model.StageSignOff}
+model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string; Agent string; Skills []string; SkillWarnings []string; Driver string; Model string; Effort string; PrevDriver string; PrevModel string; RouteReason string; Route *model.FleetRoute; Outcome *model.FleetOutcome; OrigStart time.Time; AttemptStart time.Time; NudgedAt time.Time; ToldAt time.Time; EscalatedAt time.Time; Stages []model.StageStep; StageIndex int; SignOff *model.StageSignOff; PendingAdvance *model.StageAdvance}
 model.LimitResume{PaneID string; SessionID string; Provider model.Provider; Turn time.Time; Since time.Time; Resets time.Time; Message string; Pending bool; Drafting bool}
 model.LoadUser{Kind model.LoadUserKind; Name string; Agent string; WorkspaceID string; PaneID string; CPUPct float64; MemBytes uint64}
 model.MachineLoad{CPU int; Mem int; DiskFree int; CPUPegged bool; Seq uint64; Detail *model.MachineLoadDetail}
@@ -46,7 +46,8 @@ model.RemoteWorker{ID string; Host string; Parent string; Since time.Time; Lost 
 model.Report{Tab string; Pane string; Name string; PR int; Status model.ReportStatus; Line string; Body string; Turn uint64; At time.Time}
 model.Server{PID int; Name string; Ports []int; Agent bool}
 model.Session{ID string; Name string; Order []string; UsedAt time.Time; Windows int; Remotes []model.RemoteSession; Killing bool; Origin model.Origin; Workers []model.RemoteWorker; FleetOwner string}
-model.StageSignOff{NextAgent string; Spec string; Summary string; Report string; Images []string}
+model.StageAdvance{FromIndex int; TargetIndex int; Spec string; Report string; SignedOff bool; Fix bool}
+model.StageSignOff{NextAgent string; Spec string; Summary string; Report string; Images []string; Error string; Dismissed bool; OpenedAt time.Time}
 model.StageStep{Agent string; Model string; Driver string; StartedAt time.Time; FinishedAt time.Time; SignedOff time.Time; Spec string}
 model.State{Version uint64; Daemon string; Sessions []model.Session; Projects []model.Project; Workspaces []model.Workspace; Panes []model.Pane; Activities []model.Activity; Stats map[string]model.BranchStats; PRs map[string]model.PR; Notice string; Clipboard model.Clipboard; Overlaps map[string][]model.Overlap; Tasks []model.Task; Queued map[string]int; Drafting map[string]bool; DraftHeld map[string]bool; ChatQueues map[string]model.ChatQueue; Delivered map[string]uint64; Listening map[string][]int; Servers map[string][]model.Server; DevProxyPort int; Skillshare bool; Chats []model.Chat; Closed []model.ClosedTab; Starts map[string]model.TabStart; Forms []model.Form; Away map[string]model.Away; Reports map[string][]model.Report; Headlines map[string][]model.Headline; Inbox model.Inbox; Load *model.MachineLoad; WorkerHistory map[string][]model.WorkerEvent; Fleet map[string]model.FleetPlan}
 model.Tab{ID string; Name string; Title string; Layout *layout.Node}
@@ -159,6 +160,7 @@ proto.RemoteWorkers{SessionID string; Add []model.RemoteWorker; Set []model.Remo
 proto.RenameGroup{GroupID string; Name string}
 proto.RenameTab{WorkspaceID string; TabID string; Pane string; Name string}
 proto.RenameWorkspace{WorkspaceID string; Name string}
+proto.ReopenSignOff{WorkspaceID string}
 proto.ReopenTab{ID string; AtRoot bool}
 proto.Reparent{WorkspaceID string; ParentTab string; Origin model.Origin}
 proto.Resize{Pane string; Cols int; Rows int; CellW int; CellH int}

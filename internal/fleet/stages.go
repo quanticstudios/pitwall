@@ -81,6 +81,27 @@ func NeedsSignOff(fromAgent, toAgent string) bool {
 	return fromAgent == "designer" && toAgent == "frontend"
 }
 
+func isReviewOnlyStage(agentName string) bool {
+	return agentName == "reviewer" || agentName == "qa"
+}
+
+// StageAuthorIndex returns the index of the last code-authoring stage at or
+// before upTo in lane l, skipping review-only stages (reviewer, qa). It
+// returns -1 when no such stage exists.
+func StageAuthorIndex(l model.Lane, upTo int) int {
+	if len(l.Stages) == 0 || upTo < 0 {
+		return -1
+	}
+	top := min(upTo, len(l.Stages)-1)
+	for i := top; i >= 0; i-- {
+		if isReviewOnlyStage(l.Stages[i].Agent) {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+
 // StageAuthorModel returns the model ID (or family name) of the stage that
 // authored the code before stageIdx in lane l, for other_family roles such as
 // reviewer.
@@ -114,8 +135,7 @@ func StageAuthorModel(l model.Lane, s config.Settings, stageIdx int) string {
 	}
 	top := min(stageIdx-1, len(l.Stages)-1)
 	for i := top; i >= 0; i-- {
-		ag := l.Stages[i].Agent
-		if ag == "reviewer" || ag == "qa" {
+		if isReviewOnlyStage(l.Stages[i].Agent) {
 			continue
 		}
 		if id := modelFromStep(l.Stages[i]); id != "" {
@@ -123,6 +143,108 @@ func StageAuthorModel(l model.Lane, s config.Settings, stageIdx int) string {
 		}
 	}
 	return ""
+}
+
+// ParseReviewVerdict reads a strict verdict line ("SHIP" or "FIX", matching
+// reviewer.md) from report, ignoring fenced code blocks, list items, and
+// mentions in prose. It returns "SHIP", "FIX", or "".
+func ParseReviewVerdict(report string) string {
+	verdict := ""
+	inFence := false
+	for line := range strings.SplitSeq(report, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		if v := matchVerdictLine(trimmed); v != "" {
+			verdict = v
+		}
+	}
+	return verdict
+}
+
+func matchVerdictLine(line string) string {
+	if line == "" || isListLine(line) {
+		return ""
+	}
+	s := strings.TrimSpace(strings.TrimLeft(line, "#> \t"))
+	s = stripOuterEmphasis(s)
+	hasLabel := false
+	if label, rest, ok := strings.Cut(s, ":"); ok {
+		rawLabel := strings.TrimSpace(label)
+		if strings.EqualFold(strings.Trim(rawLabel, "*_`"), "verdict") {
+			// If emphasis opened before "Verdict" and closed right after ":",
+			// strip that closing marker without touching emphasis around the value.
+			if lead := rawLabel[:len(rawLabel)-len(strings.TrimLeft(rawLabel, "*_`"))]; lead != "" && !strings.HasSuffix(rawLabel, lead) {
+				rest = strings.TrimPrefix(rest, lead)
+			}
+			s = stripOuterEmphasis(strings.TrimSpace(rest))
+			hasLabel = true
+		}
+	}
+	if s == "" {
+		return ""
+	}
+	var token, tail string
+	if before, after, ok := strings.Cut(s, ":"); ok {
+		w := stripOuterEmphasis(strings.TrimSpace(before))
+		if w == "FIX" || w == "SHIP" {
+			return w
+		}
+		_ = after
+	}
+	if i := strings.IndexAny(s, " \t"); i >= 0 {
+		token, tail = s[:i], strings.TrimSpace(s[i:])
+	} else {
+		token = s
+	}
+	token = stripOuterEmphasis(token)
+	if strings.HasSuffix(token, ":") {
+		w := strings.TrimSuffix(token, ":")
+		if w == "FIX" || w == "SHIP" {
+			return w
+		}
+	}
+	bare := strings.TrimRight(token, ".!")
+	if bare != "FIX" && bare != "SHIP" {
+		return ""
+	}
+	if tail == "" {
+		return bare
+	}
+	if hasLabel && (strings.HasPrefix(tail, "-") || strings.HasPrefix(tail, "(") || strings.HasPrefix(tail, ":")) {
+		return bare
+	}
+	return ""
+}
+
+func isListLine(line string) bool {
+	if strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ") || strings.HasPrefix(line, "+ ") {
+		return true
+	}
+	i := 0
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	return i > 0 && i+1 < len(line) && (line[i] == '.' || line[i] == ')') && line[i+1] == ' '
+}
+
+func stripOuterEmphasis(s string) string {
+	for {
+		prev := s
+		for _, tok := range []string{"**", "__", "`", "*", "_"} {
+			if len(s) > 2*len(tok) && strings.HasPrefix(s, tok) && strings.HasSuffix(s, tok) {
+				s = strings.TrimSpace(s[len(tok) : len(s)-len(tok)])
+			}
+		}
+		if s == prev {
+			return s
+		}
+	}
 }
 
 // ExtractDesignSpec finds the designer's spec path (such as design/ENG-3600.md)
@@ -164,8 +286,16 @@ func ExtractDesignSpec(report, workDir, ticket string) string {
 }
 
 // ExtractDesignImages collects screenshot image paths mentioned in report plus
-// any image files under <workDir>/design/, deduplicated and capped.
+// any image files under <workDir>/design/, deduplicated and capped. Every path
+// must resolve inside workDir after filepath.EvalSymlinks.
 func ExtractDesignImages(report, workDir string) []string {
+	if workDir == "" {
+		return nil
+	}
+	realRoot, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		return nil
+	}
 	var out []string
 	seen := map[string]bool{}
 	add := func(p string) {
@@ -179,42 +309,55 @@ func ExtractDesignImages(report, workDir string) []string {
 		if !hasImageExt(cand) {
 			continue
 		}
-		p := cleanReportPath(cand, workDir)
-		if p == "" {
-			continue
+		if rel := resolveWorktreeImage(cand, workDir, realRoot); rel != "" {
+			add(rel)
 		}
-		if filepath.IsAbs(p) && workDir != "" && !isRegularFile(p) {
-			continue
-		}
-		add(filepath.ToSlash(p))
 	}
-	if workDir != "" && len(out) < maxSignOffImages {
+	if len(out) < maxSignOffImages {
 		designDir := filepath.Join(workDir, "design")
-		if realRoot, err := filepath.EvalSymlinks(workDir); err == nil {
-			visited := 0
-			_ = filepath.WalkDir(designDir, func(path string, d fs.DirEntry, err error) error {
-				if err != nil || len(out) >= maxSignOffImages || visited >= maxDesignWalk {
-					return filepath.SkipDir
-				}
-				visited++
-				if d.IsDir() {
-					return nil
-				}
-				if !hasImageExt(d.Name()) {
-					return nil
-				}
-				realPath, err := filepath.EvalSymlinks(path)
-				if err != nil || !isWithinRoot(realPath, realRoot) || !isRegularFile(realPath) {
-					return nil
-				}
-				if rel, err := filepath.Rel(workDir, path); err == nil {
-					add(filepath.ToSlash(rel))
-				}
+		visited := 0
+		_ = filepath.WalkDir(designDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || len(out) >= maxSignOffImages || visited >= maxDesignWalk {
+				return filepath.SkipDir
+			}
+			visited++
+			if d.IsDir() {
 				return nil
-			})
-		}
+			}
+			if !hasImageExt(d.Name()) {
+				return nil
+			}
+			realPath, err := filepath.EvalSymlinks(path)
+			if err != nil || !isWithinRoot(realPath, realRoot) || !isRegularFile(realPath) {
+				return nil
+			}
+			if rel, err := filepath.Rel(realRoot, realPath); err == nil {
+				add(filepath.ToSlash(rel))
+			}
+			return nil
+		})
 	}
 	return out
+}
+
+func resolveWorktreeImage(cand, workDir, realRoot string) string {
+	p := cleanReportPath(cand, workDir)
+	if p == "" {
+		return ""
+	}
+	abs := p
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(workDir, p)
+	}
+	realPath, err := filepath.EvalSymlinks(abs)
+	if err != nil || !isWithinRoot(realPath, realRoot) || !isRegularFile(realPath) {
+		return ""
+	}
+	rel, err := filepath.Rel(realRoot, realPath)
+	if err != nil {
+		return ""
+	}
+	return filepath.ToSlash(rel)
 }
 
 func reportPaths(report string) []string {
@@ -258,12 +401,20 @@ func cleanReportPath(cand, workDir string) string {
 		}
 		return p
 	}
-	if workDir != "" {
-		if rel, err := filepath.Rel(filepath.Clean(workDir), p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return rel
+	if workDir == "" {
+		return ""
+	}
+	if rel, err := filepath.Rel(filepath.Clean(workDir), p); err == nil && isWithinRel(rel) {
+		return rel
+	}
+	if realRoot, err := filepath.EvalSymlinks(workDir); err == nil {
+		if realPath, err := filepath.EvalSymlinks(p); err == nil && isWithinRoot(realPath, realRoot) {
+			if rel, err := filepath.Rel(realRoot, realPath); err == nil && isWithinRel(rel) {
+				return rel
+			}
 		}
 	}
-	return p
+	return ""
 }
 
 func hasImageExt(p string) bool {
@@ -278,21 +429,43 @@ func isRegularFile(path string) bool {
 
 func isWithinRoot(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return err == nil && isWithinRel(rel)
+}
+
+func isWithinRel(rel string) bool {
+	return rel != "" && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// SignOffFormTitle returns the title for a designer sign-off form.
+func SignOffFormTitle(ticket string) string {
+	title := "Design sign-off"
+	if ticket != "" {
+		title += ": " + ticket
+	}
+	return title
 }
 
 // BuildSignOffFormSpec builds the internal/form XML spec for the designer
 // sign-off form: summary, optional spec status line, screenshot images, a
 // note input for sending back, and "Build it" / "Send back" buttons.
 func BuildSignOffFormSpec(ticket, summary, specPath string, images []string) string {
-	title := "Design sign-off"
-	if ticket != "" {
-		title += ": " + ticket
-	}
+	return BuildSignOffFormSpecWithError(ticket, summary, specPath, images, "")
+}
+
+// BuildSignOffFormSpecWithError is BuildSignOffFormSpec with an optional error
+// banner shown at the top of the form when a previous build hand-off failed.
+func BuildSignOffFormSpecWithError(ticket, summary, specPath string, images []string, errMsg string) string {
+	title := SignOffFormTitle(ticket)
 	var b strings.Builder
 	b.WriteString(`<form title="`)
 	escapeXMLAttr(&b, title)
 	b.WriteString("\">\n")
+	if errMsg = strings.TrimSpace(errMsg); errMsg != "" {
+		b.WriteString(`  <status label="Build failed" state="fail"/>` + "\n")
+		b.WriteString("  <text>")
+		escapeXMLText(&b, errMsg)
+		b.WriteString("</text>\n")
+	}
 	if specPath != "" {
 		b.WriteString(`  <status label="Spec" state="ok">`)
 		escapeXMLText(&b, specPath)
@@ -348,6 +521,23 @@ func StageHandoffBrief(fromAgent, toAgent, specPath, lastReport, diffStat string
 	}
 	if rep := strings.TrimSpace(lastReport); rep != "" {
 		fmt.Fprintf(&b, "\nPrevious stage (%s) final report:\n%s\n", fromAgent, rep)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// StageFixBrief builds the task brief when a reviewer returns a FIX verdict
+// and hands back to the authoring stage with its findings.
+func StageFixBrief(fromAgent, toAgent, specPath, findings, diffStat string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Review findings from %s (FIX verdict) handed back to %s. Address the findings below in this worktree and branch, verify with tests, and end with DONE.\n", fromAgent, toAgent)
+	if specPath != "" {
+		fmt.Fprintf(&b, "\nDesign spec: %s\n", specPath)
+	}
+	if stat := strings.TrimSpace(diffStat); stat != "" {
+		fmt.Fprintf(&b, "\nThe branch's changes against the default branch:\n%s\n", stat)
+	}
+	if rep := strings.TrimSpace(findings); rep != "" {
+		fmt.Fprintf(&b, "\nReviewer (%s) findings:\n%s\n", fromAgent, rep)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

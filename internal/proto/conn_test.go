@@ -203,6 +203,7 @@ func allMessages() []any {
 			Merge: true,
 		},
 		SendResult{Pane: "a", Delivered: false, Queued: true, Reason: "claude is working on a turn", TimedOut: true, Err: ""},
+		ReopenSignOff{WorkspaceID: "w"},
 	}
 }
 

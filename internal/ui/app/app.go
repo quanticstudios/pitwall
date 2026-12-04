@@ -998,6 +998,7 @@ func (u *ui) layout(gtx gl.Context) {
 			u.showPanes(map[string]bool{u.nav.peek: true}) // no pane under the page or the board
 		}
 	}
+	inPanes := false
 	if u.settings.Shown() {
 		u.layoutSettings(pgtx, &st)
 	} else if u.reader.On() {
@@ -1014,7 +1015,7 @@ func (u *ui) layout(gtx gl.Context) {
 		u.layoutPanes(pgtx, &st)
 		u.drawWelcome(pgtx, &st)
 		u.drawPiP(pgtx, &st)
-		u.layoutForm(pgtx, &st)
+		inPanes = true
 	}
 	fo.Pop()
 	u.syncMonitors(&st)
@@ -1032,6 +1033,9 @@ func (u *ui) layout(gtx gl.Context) {
 	u.drawStaleNotice(pgtx, &st)
 	u.drawDone(pgtx)
 	u.drawStateNotice(pgtx, cmp.Or(st.Notice, u.limits.shown(), u.sends.err))
+	if inPanes {
+		u.layoutForm(pgtx, &st)
+	}
 	off.Pop()
 	pc.Pop()
 	u.layoutPanel(gtx, &st, side)
@@ -1201,6 +1205,8 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.boardOn, u.mon.on = false, false
 		u.closeFleet()
 		u.nav.selectWorkspace(st, e.WorkspaceID, e.PaneID)
+	case sidebar.OpenForm:
+		u.send(proto.ReopenSignOff{WorkspaceID: e.WorkspaceID})
 	case sidebar.ForkPane:
 		u.send(proto.ForkPane{Pane: e.Pane})
 	case sidebar.NewTabOnHost:

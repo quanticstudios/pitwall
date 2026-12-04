@@ -225,3 +225,17 @@ func TestSinceSendResult(t *testing.T) {
 		}
 	}
 }
+
+func TestSinceStages(t *testing.T) {
+	plain := model.FleetPatch{Tasks: []model.FleetTask{{ID: "t1", Title: "plain"}}}
+	if got := Since(plain); got != FleetPlanLevel {
+		t.Errorf("Since(plain FleetPatch) = %d, want %d", got, FleetPlanLevel)
+	}
+	staged := model.FleetPatch{Tasks: []model.FleetTask{{ID: "t1", Stages: []string{"designer", "frontend"}}}}
+	if got := Since(staged); got != StagesLevel {
+		t.Errorf("Since(staged FleetPatch) = %d, want %d", got, StagesLevel)
+	}
+	if got := Since(ReopenSignOff{WorkspaceID: "w"}); got != StagesLevel {
+		t.Errorf("Since(ReopenSignOff) = %d, want %d", got, StagesLevel)
+	}
+}

@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/form"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -207,6 +209,12 @@ func (d *Daemon) dropOrphanForms() {
 		}
 		return true
 	})
+	for i := range d.st.Workspaces {
+		w := &d.st.Workspaces[i]
+		if w.Lane.SignOff != nil && d.stagePaneLocked(*w) == "" {
+			w.Lane.SignOff = nil
+		}
+	}
 }
 
 // formActivity is the question activity form f puts on its pane.
@@ -232,6 +240,36 @@ func (d *Daemon) formActivities(acts []model.Activity) []model.Activity {
 		}
 		a := formActivity(f, prov)
 		if i := slices.IndexFunc(acts, func(x model.Activity) bool { return x.PaneID == f.PaneID }); i >= 0 {
+			a.SessionID = acts[i].SessionID
+			acts[i] = a
+		} else {
+			acts = append(acts, a)
+		}
+	}
+	for _, w := range d.st.Workspaces {
+		if w.Lane.SignOff == nil || w.Lane.PendingAdvance != nil {
+			continue
+		}
+		if slices.ContainsFunc(d.st.Forms, func(f model.Form) bool { return f.ID == stageSignOffFormID(w.ID) }) {
+			continue
+		}
+		paneID := d.stagePaneLocked(w)
+		if paneID == "" {
+			continue
+		}
+		_, prov, ok := d.formTarget(paneID)
+		if !ok {
+			continue
+		}
+		a := model.Activity{
+			PaneID:      paneID,
+			WorkspaceID: w.ID,
+			Provider:    prov,
+			State:       model.StateAwaitingInput,
+			Detail:      fleet.SignOffFormTitle(d.st.Ticket(w)),
+			UpdatedAt:   cmp.Or(w.Lane.SignOff.OpenedAt, w.UpdatedAt),
+		}
+		if i := slices.IndexFunc(acts, func(x model.Activity) bool { return x.PaneID == paneID }); i >= 0 {
 			a.SessionID = acts[i].SessionID
 			acts[i] = a
 		} else {
