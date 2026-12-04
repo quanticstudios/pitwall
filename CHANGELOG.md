@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.4.0
 
 - Fleet view: a transit map of every worker from Claimed through Working, Pushed, PR and CI into its repository's default branch, with each agent's mark and model, group and stacked pull requests, queued tickets and what they wait for, and a hover card with the worker's crew. Workers group by repository and pull request stack, and linked worktrees share one rail. Up and Down step through the workers, and a window narrower than the map scrolls sideways. A stacked pull request takes hover and clicks beyond its ring only while its CI hatch shows. A failed worker with a recorded respawn, automatic or with Respawn as, reads "Respawned" while its own pull request's checks are red, unless it needs an answer.
 - The fleet view shows one orchestrator or the whole session. `pitwall fleet choose` saves the choice for the session, and desktop windows showing that session follow it whenever it changes. With no saved choice a window starts on all orchestrators. Picking another scope in the menu holds for that window until the saved choice changes again or the window switches session. The phone always lists every lane.
