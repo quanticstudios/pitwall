@@ -548,6 +548,39 @@ daemons without `press`, `form`, or `peek` advertised in `hello` remain
 compatible: Crew infers lane state from `group` and `chip` and keeps menu or
 form buttons disabled.
 
+#### Fleet API
+
+The `hello` event on `GET /api/stream` advertises `fleet: true` when the
+daemon serves Fleet. When the field is absent or false, the app shows Crew.
+`GET /api/fleet` returns the fleet snapshots for this machine's sessions.
+Each snapshot has the session, selected orchestrator, plans and graph
+described in the [WebSocket protocol](web-protocol.md#fleet).
+
+Use `GET /api/stream?fleet=1` to subscribe to fleet events. The stream
+sends `fleet-plan` on connect and when a plan, its session or the
+selected orchestrator changes. `fleet-lanes` reports changes to the graph.
+Both events carry the full snapshot array. An empty array clears the fleet.
+`fleet-message` carries one journal row when a send is recorded or its
+delivery state changes. Use its ID to replace an existing row. The phone
+prefixes IDs for fleet messages, workspaces, tasks and panes with the paired
+machine's ID. Fleet snapshots use the sidebar's session ID, formed by adding
+`s:` before the session name. Machines with the same session name share that
+session ID.
+
+`GET /api/fleet/messages?window=live` reads the last 15 minutes.
+`window=today` starts at midnight in the daemon's time zone. Both return
+retained messages in send order, oldest first. An optional `workspace` ID
+filters to the tab's own messages and those of the fleet it owns. The
+default page size is 50. Use `limit` from 1 to 200 to change it. Pass the
+response's opaque `next` value as `cursor` with the same filters to continue
+after the last row, even if rotation has removed that row. A response
+without `next` has reached the end of the retained messages. The journal
+redacts excerpts and limits them to 240 runes.
+
+The fleet reads and stream use the paired device's Bearer token.
+Use the existing answer and send routes for human actions. Plan and
+dispatch commands are available only on the local socket.
+
 ### Start, close and restart tabs
 
 The + in the sidebar's header opens New tab for the session shown. When

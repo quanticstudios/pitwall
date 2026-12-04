@@ -185,6 +185,7 @@ type Server struct {
 	// itself (flow.Log) as it polls.
 	Tabs        func() []Tab
 	Changed     func() <-chan struct{}
+	Fleet       *FleetSource
 	ChatEntries func(chat string) (entries []flow.Entry, model string, ok bool)
 	ChatFeed    func(chat string) (*Feed, bool)
 	Watch       func(chat string) (wake <-chan struct{}, stop func())
@@ -291,6 +292,10 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /"+png, file(png, "image/png"))
 	}
 	mux.Handle("POST /api/pair", sameOrigin(http.HandlerFunc(s.pair)))
+	if s.Fleet != nil {
+		mux.Handle("GET /api/fleet", sameOrigin(s.authed(s.fleetSnapshot)))
+		mux.Handle("GET /api/fleet/messages", sameOrigin(s.authed(s.fleetMessages)))
+	}
 	if s.Tabs != nil {
 		mux.Handle("GET /api/stream", sameOrigin(s.authed(s.stream)))
 		mux.Handle("GET /api/chat", sameOrigin(s.authed(s.older)))

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/quanticstudios/pitwall/internal/control"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -134,28 +135,9 @@ func resolveFleetPlanTab(st model.State, session, addr string) (model.Workspace,
 	return resolveTab(st, session, addr)
 }
 
-// fleetData reports one session's plans and selected orchestrator.
 func fleetData(st model.State, session string) map[string]any {
-	plans := map[string]model.FleetPlan{}
-	sess := model.Session{}
-	if s := st.Session(session); s != nil {
-		sess = *s
-		for _, w := range st.Workspaces {
-			if p, ok := st.Fleet[w.ID]; ok && w.SessionID == session && !w.Monitor {
-				plans[w.ID] = p
-			}
-		}
-		for _, c := range st.Closed {
-			if p, ok := st.Fleet[c.Tab.ID]; ok && c.Tab.SessionID == session && !c.Tab.Monitor {
-				plans[c.Tab.ID] = p
-			}
-		}
-	}
-	owner := sess.FleetOwner
-	if w := st.Workspace(owner); w == nil || w.SessionID != session {
-		owner = ""
-	}
-	return map[string]any{"session": sessionData(sess), "owner": owner, "plans": plans}
+	v := fleet.SnapshotOf(st, session)
+	return map[string]any{"session": v.Session, "owner": v.Owner, "plans": v.Plans, "graph": v.Graph}
 }
 
 // The reader goroutine replaces or stops subscriptions. Cancel before

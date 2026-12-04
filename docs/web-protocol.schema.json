@@ -1480,6 +1480,9 @@
               "additionalProperties": {
                 "$ref": "#/$defs/fleetPlan"
               }
+            },
+            "graph": {
+              "$ref": "#/$defs/fleetGraph"
             }
           },
           "additionalProperties": false
@@ -4949,6 +4952,24 @@
           "additionalProperties": {
             "$ref": "#/$defs/fleetPlan"
           }
+        },
+        "graph": {
+          "$ref": "#/$defs/fleetGraph"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetGraph": {
+      "type": "object",
+      "required": ["Orchestrators", "Repos"],
+      "properties": {
+        "Orchestrators": {
+          "type": ["array", "null"],
+          "items": {"type": "object"}
+        },
+        "Repos": {
+          "type": ["array", "null"],
+          "items": {"type": "object"}
         }
       },
       "additionalProperties": false

@@ -29,7 +29,9 @@ type Fleet struct {
 func NewFleet(ms []Machine) *Fleet {
 	f := &Fleet{Machines: ms, clients: map[string]*Client{}, tabs: map[string][]remote.Tab{}}
 	for _, m := range ms {
-		f.clients[m.ID] = NewClient(m.Creds)
+		c := NewClient(m.Creds)
+		c.machine = m.ID
+		f.clients[m.ID] = c
 	}
 	f.merge()
 	return f
