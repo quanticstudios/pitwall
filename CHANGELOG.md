@@ -26,6 +26,7 @@ takes `--dry-run`.
 
 - The sidebar row and its hover card now derive a tab's state from one shared model function, and the hover card uses the row's state mark and label so Background, Watching, PR open and multi-pane tabs always match.
 - Fleet view: each worker's head sits on the stage it reached and shows its current state and time in it, such as "working 8m", "pushed · idle 4m" or "needs you 3m", ticking live. A turn that ends without DONE or a question reads idle, and after 10 minutes idle before PR it reads stalled, with an amber ring. BLOCKED reads needs you. Each turn's outcome is saved, so this survives restarts. Done is a lighter green with a check ring, merged is solid green, and idle is the only grey. A legend under the map lists the states and symbols, and every state line meets 3:1 contrast on the built-in themes. The map centers in the window and scrolls when it doesn't fit, orchestrator pills bracket their own rows, and a repo with no remote shows its local default branch. Desktop and phone open on the focused tab's own fleet, with All orchestrators one pick away. The Crew timeline uses the same colors.
+- Added `[models]` (`providers_off` and `[models.<id>]` score overrides for `intel`, `ui_taste`, `writing` and `cost`) and `[agents]` (`skills`, `[agents.<name>] skills` and `[agents.<name>.ranks_by]`) configuration keys for named agent casting.
 
 ## v0.4.0
 

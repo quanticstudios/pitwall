@@ -54,6 +54,8 @@ func defaults() Config {
 	c.Agents.StartupPerAgentDelayMS = &startup
 	quiet := float64(DefaultQuietAfter)
 	c.Agents.QuietAfter, c.Agents.ContinueWhenQuiet, c.Agents.ChatContinue = &quiet, &off, &off
+	c.Agents.Skills = []string{"pitwall"}
+	c.Models.ProvidersOff = []string{}
 	c.Fleet = defaultFleet()
 	return c
 }

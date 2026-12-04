@@ -23,9 +23,11 @@ type AgentLimits struct {
 	GuardDeny         []string      `toml:"guard_deny" doc:"Shell commands the guard denies on top of its own list (git push, gh pr merge, terraform apply and the like), as patterns: * is any run, ? one character, and a trailing \" *\" also matches the bare command, as in \"npm publish *\". It cannot lift a built-in one"`
 	Preset            []AgentPreset `toml:"preset" doc:"Named agent setups, each a [[agents.preset]] table, that the New task dialog lists after the plain agents and pitwall new --preset starts"`
 
-	CloseDoneWorkers       *string  `toml:"close_done_workers" doc:"Close worker tabs after every agent reads Done, with no open PR, focus or input for this duration. Default 10m; off disables it. Keeps worktrees and branches. Applies live"`
-	ParkIdleAfter          *string  `toml:"park_idle_after" doc:"End a Claude Code or Codex agent's process after it has sat idle at its prompt this long, as a duration such as 1h, and resume its session on the next key or message. 0s, the default, never parks"`
-	StartupPerAgentDelayMS *float64 `toml:"startup_per_agent_delay_ms" min:"0" max:"60000" doc:"Milliseconds between agent launches after a daemon restart. 100 by default; 0 starts all at once. Shells start immediately"`
+	CloseDoneWorkers       *string                  `toml:"close_done_workers" doc:"Close worker tabs after every agent reads Done, with no open PR, focus or input for this duration. Default 10m; off disables it. Keeps worktrees and branches. Applies live"`
+	ParkIdleAfter          *string                  `toml:"park_idle_after" doc:"End a Claude Code or Codex agent's process after it has sat idle at its prompt this long, as a duration such as 1h, and resume its session on the next key or message. 0s, the default, never parks"`
+	StartupPerAgentDelayMS *float64                 `toml:"startup_per_agent_delay_ms" min:"0" max:"60000" doc:"Milliseconds between agent launches after a daemon restart. 100 by default; 0 starts all at once. Shells start immediately"`
+	Skills                 []string                 `toml:"skills" doc:"Skills loaded for every company agent when it starts. Default [\"pitwall\"]"`
+	Overrides              map[string]AgentOverride `toml:",remain" doc:"Per-agent skills and ranks_by overrides, as [agents.<name>] and [agents.<name>.ranks_by] tables"`
 }
 
 // DefaultQuietAfter is [agents] quiet_after's default, in minutes.

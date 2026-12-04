@@ -92,7 +92,11 @@ func typeSchema(t reflect.Type) map[string]any {
 		for _, f := range fields(t) {
 			props[f.name] = fieldSchema(f)
 		}
-		return map[string]any{"type": "object", "additionalProperties": false, "properties": props}
+		var add any = false
+		if rf, ok := remainField(t); ok && rf.typ.Kind() == reflect.Map {
+			add = typeSchema(rf.typ.Elem())
+		}
+		return map[string]any{"type": "object", "additionalProperties": add, "properties": props}
 	case reflect.Pointer:
 		return typeSchema(t.Elem())
 	case reflect.Slice:
