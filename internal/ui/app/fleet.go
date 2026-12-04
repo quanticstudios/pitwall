@@ -28,6 +28,7 @@ type fleetUI struct {
 	back string // "", "crew" or "sidebar"
 
 	scopeSession, savedOwner string
+	initScope                bool
 
 	shownWorker    *panel.Worker
 	shownInspect   fleet.Inspect
@@ -57,6 +58,7 @@ func (u *ui) syncFleetScope(st *model.State) {
 	if session != u.fleet.scopeSession || owner != u.fleet.savedOwner {
 		u.fleet.scopeSession, u.fleet.savedOwner = session, owner
 		u.fleet.view.Scope = owner
+		u.fleet.view.FallbackAll = false
 	}
 }
 
@@ -88,7 +90,7 @@ func (u *ui) toggleFleet() {
 	u.reader.Close()
 	u.boardOn, u.mon.on = false, false
 	u.nav.peek = ""
-	u.fleet.on, u.fleet.ws = true, u.nav.workspace
+	u.fleet.on, u.fleet.ws, u.fleet.initScope = true, u.nav.workspace, true
 	u.fleet.view.Focus()
 	u.fleet.msgID++
 	u.fleet.askedAt, u.fleet.waiting, u.fleet.page = time.Time{}, false, nil
@@ -146,6 +148,16 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 		u.fleet.shownWorker = nil
 		u.layoutPanes(gtx, st)
 		return
+	}
+	if u.fleet.initScope {
+		u.fleet.initScope = false
+		if u.fleet.savedOwner == "" {
+			fs := fleetState(st, u.nav.session)
+			g := graph.Build(graph.Input{State: fs, Now: gtx.Now})
+			scope := defaultFleetScope(fs, g, u.nav.workspace)
+			u.fleet.view.Scope = scope
+			u.fleet.view.FallbackAll = scope == ""
+		}
 	}
 	u.fleetMessages(gtx)
 	f, workers := u.fleetFrame(st, gtx.Now)
@@ -275,6 +287,50 @@ func (u *ui) fleetMessages(gtx gl.Context) {
 		request(time.Date(y, m, d, 0, 0, 0, 0, time.Local), 0, "")
 	}
 	gtx.Execute(op.InvalidateCmd{At: f.askedAt.Add(fleetPoll)})
+}
+
+// defaultFleetScope returns the orchestrator id for the focused tab ws: ws
+// itself when it owns workers or queued tasks, or the orchestrator whose fleet
+// ws (or an ancestor tab) belongs to. Returns "" when ws belongs to no fleet.
+func defaultFleetScope(fs model.State, g graph.Graph, ws string) string {
+	if ws == "" {
+		return ""
+	}
+	hasFleet := map[string]bool{}
+	for _, o := range g.Orchestrators {
+		if o.Workers > 0 || o.Queued > 0 {
+			hasFleet[o.ID] = true
+		}
+	}
+	if hasFleet[ws] {
+		return ws
+	}
+	for _, l := range g.Lanes() {
+		if l.Workspace == ws && hasFleet[l.Owner] {
+			return l.Owner
+		}
+		for _, c := range l.Crew {
+			if !c.Subagent && c.ID == ws && hasFleet[l.Owner] {
+				return l.Owner
+			}
+		}
+	}
+	seen := map[string]bool{ws: true}
+	for cur := ws; cur != ""; {
+		if owner, _, ok := fs.FleetTaskOf(cur); ok && hasFleet[owner] {
+			return owner
+		}
+		w := fs.Workspace(cur)
+		if w == nil || w.Parent == "" || seen[w.Parent] {
+			break
+		}
+		cur = w.Parent
+		seen[cur] = true
+		if hasFleet[cur] {
+			return cur
+		}
+	}
+	return ""
 }
 
 // fleetState is st cut to the shown session: its tabs, closed tabs and

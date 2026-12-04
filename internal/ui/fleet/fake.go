@@ -49,6 +49,7 @@ func Fake(now time.Time) Frame {
 	w1 := fakeLane{"w1", "ENG-3531", "Select table cells on the phone", "eng-3531-phone-cells", model.ProviderCodex, sol, "high", model.LaneDone, graph.StagePushed, 0, m(87), m(26), m(30), 62, 7}.lane(now)
 	w2 := fakeLane{"w2", "ENG-3532", "Copy a table as Markdown", "eng-3532-copy-table", model.ProviderAntigravity, neon, "high", model.LaneDone, graph.StagePushed, 0, m(52), m(26), m(30), 83, 0}.lane(now)
 	w3 := fakeLane{"w3", "ENG-3533", "Wide tables scroll sideways", "eng-3533-wide-tables", model.ProviderClaude, sonnet, "", model.LaneNeedsYou, graph.StageWorking, graph.AttentionNeedsYou, m(38), m(38), m(30), 18, 3}.lane(now)
+	w3.StateSince, w3.StateFor = now.Add(-m(3)), m(3)
 	for _, l := range []*graph.Lane{w1, w2, w3} {
 		l.Land, l.Ring = graph.LandGroup, g652
 	}

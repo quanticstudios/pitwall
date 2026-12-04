@@ -6,7 +6,9 @@ package fleet
 
 import (
 	"image"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -66,6 +69,7 @@ const (
 	barH     unit.Dp = 52   // the top bar
 	tickerH  unit.Dp = 38   // the ticker line
 	mapMaxW          = 1200 // past this the map centers instead of stretching
+	mapPadX          = 32   // breathing room on each side when the map fits
 	cardW    unit.Dp = 300
 	ddW      unit.Dp = 150
 	scrollPx         = 40 // dp a wheel notch moves without precise deltas
@@ -76,22 +80,28 @@ var MessageLabels = [...]string{"Off", "Live, last 15 min", "Today"}
 
 // View is the fleet map's state between frames.
 type View struct {
-	Messages graph.Messages
-	Selected string // the selected lane's id
-	Scope    string // the orchestrator's id, or "" for all
+	Messages    graph.Messages
+	Selected    string // the selected lane's id
+	Scope       string // the orchestrator's id, or "" for all
+	FallbackAll bool   // true when Scope fell back to all because the focused tab had no workers
 
-	scroll  float32 // dp
-	panX    float32 // dp scrolled right when the map is wider than the view
-	reveal  bool    // scroll the selected lane into view on the next frame
-	focused bool    // the view has asked for the keyboard once
-	down    string  // the lane a primary press started on, for its click
-	px      float32 // the last frame's px per dp
-	d       graph.Diagram
-	origin  image.Point // the diagram's origin in the view, px, scroll included
-	mapRect image.Rectangle
-	pointer image.Point
-	inside  bool
-	hover   sidebar.HoverTimer
+	scroll    float32 // dp
+	panX      float32 // dp scrolled right when the map is wider than the view
+	reveal    bool    // scroll the selected lane into view on the next frame
+	focused   bool    // the view has asked for the keyboard once
+	down      string  // the lane a primary press started on, for its click
+	px        float32 // the last frame's px per dp
+	d         graph.Diagram
+	drawnH    float32                 // eased diagram height in dp, for stage guide lines
+	trainX    map[string]float32      // eased train X in dp while a worker changes stage
+	ownerSpan map[string][][2]float32 // contiguous eased [minY, maxY] runs per orchestrator, for brackets
+	clock     time.Duration           // elapsed advance past f.Now for live minute ticks
+	motion    mapMotion               // smooth row, stage-head and centering transitions
+	origin    image.Point             // the diagram's origin in the view, px, scroll included
+	mapRect   image.Rectangle
+	pointer   image.Point
+	inside    bool
+	hover     sidebar.HoverTimer
 
 	ddOpen    bool
 	close     widget.Clickable
@@ -136,7 +146,9 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	if inspecting {
 		mapW = max(0, size.X-InspectorWidth(gtx, size.X))
 	}
-	v.mapRect = image.Rect(0, bar, mapW, max(bar, size.Y-tick))
+	legendH := v.legendHeight(gtx, th, f, mapW)
+	mapBot := max(bar, size.Y-tick-legendH)
+	v.mapRect = image.Rect(0, bar, mapW, mapBot)
 
 	res.Picked, res.Act.Kind, res.Close = v.input(gtx, f)
 	for v.close.Clicked(gtx) {
@@ -147,8 +159,16 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	}
 
 	viewW, viewH := float32(mapW)/px, float32(v.mapRect.Dy())/px
+	minMap := float32(graph.MinWidth)
+	if v.Messages != graph.MessagesOff {
+		minMap += graph.NodeColumn
+	}
+	layW := min(viewW, mapMaxW)
+	if viewW > minMap {
+		layW = min(max(minMap, viewW-2*mapPadX), mapMaxW)
+	}
 	o := graph.Options{
-		Width:    min(viewW, mapMaxW),
+		Width:    layW,
 		Messages: v.Messages != graph.MessagesOff,
 		Measure:  v.measure(gtx, th),
 	}
@@ -165,20 +185,55 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 				x0, x1 := v.panX, v.panX+viewW
 				train := solidX(&full, lb)
 				if (lb.Label.Box.Max.X <= x0 || lb.Label.Box.Min.X >= x1) && (train < x0 || train > x1) {
-					v.panX = lb.Label.Box.Min.X - 20
+					if lb.Label.Box.Max.X <= viewW {
+						v.panX = 0
+					} else {
+						v.panX = lb.Label.Box.Min.X - 20
+					}
 				}
 			}
 		}
 	}
 	v.scroll = max(0, min(v.scroll, full.Height-viewH))
 	v.panX = max(0, min(v.panX, full.Width-viewW))
-	o.Top, o.Bottom = v.scroll, v.scroll+viewH
-	if o.Bottom == 0 {
-		o.Bottom = 1 // a zero-height view still culls
+	targetCenterY := max(0, (viewH-full.Height)/2)
+	frameMotion := v.motion.step(gtx, f.Graph, &full, viewW, viewH, v.Messages, targetCenterY)
+	if full.Height <= viewH && v.scroll == 0 && !frameMotion.moving {
+		v.d = full
+	} else {
+		visTop := max(0, v.scroll-frameMotion.centerY)
+		visBot := max(1, v.scroll-frameMotion.centerY+viewH)
+		if frameMotion.moving {
+			visTop = max(0, visTop-2*graph.Pitch)
+			visBot += 2 * graph.Pitch
+		}
+		o.Top, o.Bottom = visTop, visBot
+		v.d = graph.Layout(f.Graph, o)
 	}
-	v.d = graph.Layout(f.Graph, o)
-	ox := max(0, (viewW-v.d.Width)/2) - v.panX
-	v.origin = image.Pt(int(ox*px), v.mapRect.Min.Y-int(v.scroll*px))
+	frameMotion.apply(&v.d)
+	v.drawnH = frameMotion.height
+	v.trainX = frameMotion.trainX
+	v.ownerSpan = ownerSpans(&full, frameMotion.laneDY)
+	v.clock = clockDelta(gtx.Now, f.Now)
+	var ox float32
+	if v.d.Width <= viewW {
+		visLeft := float32(12)
+		if v.Messages == graph.MessagesOff {
+			visLeft = max(0, v.d.StageX(graph.StageClaimed)-26)
+		} else if len(v.d.Nodes) > 0 {
+			visLeft = v.d.Nodes[0].Box.Min.X
+		}
+		visRight := min(v.d.Width, v.d.StageX(graph.StageMerged)+24)
+		ox = viewW/2 - (visLeft+visRight)/2
+		ox = max(0, min(ox, viewW-visRight-12))
+	} else {
+		ox = -v.panX
+	}
+	oy := frameMotion.centerY - v.scroll
+	v.origin = image.Pt(int(math.Round(float64(ox*px))), v.mapRect.Min.Y+int(math.Round(float64(oy*px))))
+	if d := nextClockTick(f.Graph, v.clock); d > 0 {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(d)})
+	}
 	if v.Messages != graph.MessagesOff {
 		if d := nextChange(f.Messages, v.Messages, f.Now); d > 0 {
 			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(d)})
@@ -214,7 +269,8 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	off.Pop()
 	cl.Pop()
 
-	v.drawTicker(gtx, th, f, image.Rect(0, size.Y-tick, mapW, size.Y))
+	v.drawLegend(gtx, th, f, image.Rect(0, mapBot, mapW, max(mapBot, size.Y-tick)))
+	v.drawTicker(gtx, th, f, image.Rect(0, max(mapBot, size.Y-tick), mapW, size.Y))
 	if inspecting {
 		a, visible := v.drawInspector(gtx, th, f, sel, base, image.Rect(mapW, bar, size.X, size.Y))
 		res.AnswersVisible = visible
@@ -232,6 +288,113 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 // at is the diagram point under view pixel p.
 func (v *View) at(p image.Point) graph.Point {
 	return graph.Point{X: float32(p.X-v.origin.X) / v.px, Y: float32(p.Y-v.origin.Y) / v.px}
+}
+
+// ownerSpans returns the contiguous eased [minY, maxY] row runs for each
+// orchestrator in full (ordered by Y), so message-column brackets span only
+// that orchestrator's own rows and never enclose another orchestrator's rows.
+func ownerSpans(full *graph.Diagram, laneDY map[string]float32) map[string][][2]float32 {
+	if len(full.Lanes) == 0 {
+		return nil
+	}
+	type row struct {
+		owner string
+		y     float32
+	}
+	rows := make([]row, 0, len(full.Lanes))
+	for _, lb := range full.Lanes {
+		rows = append(rows, row{owner: lb.Lane.Owner, y: lb.Y + laneDY[lb.Lane.ID]})
+	}
+	slices.SortFunc(rows, func(a, b row) int {
+		if a.y < b.y {
+			return -1
+		}
+		if a.y > b.y {
+			return 1
+		}
+		return 0
+	})
+	spans := make(map[string][][2]float32, 4)
+	for i := 0; i < len(rows); {
+		j := i + 1
+		for j < len(rows) && rows[j].owner == rows[i].owner {
+			j++
+		}
+		if o := rows[i].owner; o != "" {
+			spans[o] = append(spans[o], [2]float32{rows[i].y, rows[j-1].y})
+		}
+		i = j
+	}
+	return spans
+}
+
+// clockDelta is how far now moved past frameNow, clamped at zero.
+func clockDelta(now, frameNow time.Time) time.Duration {
+	if now.IsZero() || frameNow.IsZero() || !now.After(frameNow) {
+		return 0
+	}
+	return now.Sub(frameNow)
+}
+
+// runningClock reports whether l's total elapsed minutes are still ticking.
+func runningClock(l *graph.Lane) bool {
+	return !l.Queued && !l.Start.IsZero() && l.Stage != graph.StageMerged &&
+		l.State != model.LaneDone && l.State != model.LaneMerged
+}
+
+// stateClockRunning reports whether l's time in its current state is ticking.
+func stateClockRunning(l *graph.Lane) bool {
+	return !l.Queued && l.Stage != graph.StageMerged &&
+		l.State != model.LaneDone && l.State != model.LaneMerged &&
+		(!l.StateSince.IsZero() || !l.Start.IsZero() || l.StateFor > 0)
+}
+
+// laneElapsed is l's total elapsed time with any clock advance past f.Now applied.
+func laneElapsed(l *graph.Lane, delta time.Duration) time.Duration {
+	if delta > 0 && runningClock(l) {
+		return l.Elapsed + delta
+	}
+	return l.Elapsed
+}
+
+// laneStateFor is how long l has been in its current state with delta applied.
+func laneStateFor(l *graph.Lane, delta time.Duration) time.Duration {
+	if l.Queued || l.Stage == graph.StageMerged {
+		return 0
+	}
+	base := l.StateFor
+	if base == 0 && l.StateSince.IsZero() && !l.Start.IsZero() {
+		base = l.Elapsed
+	}
+	if delta > 0 && stateClockRunning(l) {
+		return base + delta
+	}
+	return base
+}
+
+// nextClockTick is how long until any running lane's minute display advances
+// (either total elapsed or time in current state), always in (0, time.Minute],
+// or 0 when no lane's clock is running.
+func nextClockTick(g graph.Graph, delta time.Duration) time.Duration {
+	var next time.Duration
+	consider := func(d time.Duration) {
+		rem := time.Minute - d%time.Minute
+		if rem <= 0 {
+			rem = time.Minute
+		}
+		if next == 0 || rem < next {
+			next = rem
+		}
+	}
+	for _, l := range g.Lanes() {
+		if runningClock(l) {
+			consider(laneElapsed(l, delta))
+		}
+		if stateClockRunning(l) {
+			consider(laneStateFor(l, delta))
+		}
+	}
+	return next
 }
 
 // nextChange is how long until an arrow of msgs changes at now: it turns
@@ -471,5 +634,282 @@ func (v *View) measure(gtx layout.Context, th *theme.Theme) func(string) float32
 		w := float32(d.Size.X) / gtx.Metric.PxPerDp
 		v.widths[s] = w
 		return w
+	}
+}
+
+// mapMotion eases the map's vertical centering, each row's Y position, and
+// each worker head's X position on stage changes with anim.Slide, snapping on
+// the first frame, on a resize, or after a scope/messages switch.
+type mapMotion struct {
+	placed  bool
+	viewW   float32
+	viewH   float32
+	msgs    graph.Messages
+	centerY anim.Value
+	height  anim.Value
+	laneY   map[string]anim.Value
+	trainX  map[string]anim.Value
+	ringY   map[string]anim.Value
+	hdrY    map[string]anim.Value
+	railY0  map[string]anim.Value
+	railY1  map[string]anim.Value
+	nodeY   map[string]anim.Value
+}
+
+func (m *mapMotion) reset() {
+	*m = mapMotion{}
+}
+
+type motionFrame struct {
+	centerY float32
+	height  float32
+	moving  bool
+	laneDY  map[string]float32
+	trainX  map[string]float32
+	ringDY  map[*graph.Ring]float32
+	hdrDY   map[float32]float32
+	railDY0 []float32
+	railDY1 []float32
+	nodeDY  map[string]float32
+}
+
+func (m *mapMotion) step(gtx layout.Context, g graph.Graph, full *graph.Diagram, viewW, viewH float32, msgs graph.Messages, targetCenterY float32) motionFrame {
+	now := gtx.Now
+	snapCenter := !m.placed || m.viewH != viewH
+	snapRows := !m.placed
+	snapX := !m.placed || m.viewW != viewW || m.msgs != msgs
+	if snapCenter {
+		m.centerY = anim.Value{From: targetCenterY, To: targetCenterY, Start: now}
+		m.height = anim.Value{From: full.Height, To: full.Height, Start: now}
+	} else {
+		m.centerY.Set(now, targetCenterY, anim.Slide)
+		m.height.Set(now, full.Height, anim.Slide)
+	}
+	curCenterY, runCenter := m.centerY.Eval(now)
+	curHeight, runHeight := m.height.Eval(now)
+	moving := runCenter || runHeight
+
+	ease := func(prev map[string]anim.Value, k string, target float32) (anim.Value, float32) {
+		var av anim.Value
+		if old, ok := prev[k]; ok && !snapRows {
+			av = old
+			av.Set(now, target, anim.Slide)
+		} else {
+			av = anim.Value{From: target, To: target, Start: now}
+		}
+		v, r := av.Eval(now)
+		if r {
+			moving = true
+		}
+		return av, v - target
+	}
+
+	nextLane := make(map[string]anim.Value, len(full.Lanes))
+	laneDY := make(map[string]float32, len(full.Lanes))
+	nextTrain := make(map[string]anim.Value, len(full.Lanes))
+	var trainX map[string]float32
+	for _, lb := range full.Lanes {
+		av, dy := ease(m.laneY, lb.Lane.ID, lb.Y)
+		nextLane[lb.Lane.ID] = av
+		if dy != 0 {
+			laneDY[lb.Lane.ID] = dy
+		}
+		if tx, ok := TrainX(full, lb); ok {
+			var tv anim.Value
+			if old, ok := m.trainX[lb.Lane.ID]; ok && !snapX {
+				tv = old
+				tv.Set(now, tx, anim.Slide)
+			} else {
+				tv = anim.Value{From: tx, To: tx, Start: now}
+			}
+			curX, runX := tv.Eval(now)
+			if runX {
+				moving = true
+			}
+			if curX != tx {
+				if trainX == nil {
+					trainX = map[string]float32{}
+				}
+				trainX[lb.Lane.ID] = curX
+			}
+			nextTrain[lb.Lane.ID] = tv
+		}
+	}
+	m.laneY = nextLane
+	m.trainX = nextTrain
+
+	ringKeys := map[*graph.Ring]string{}
+	hdrKeys := make([]string, 0, len(full.Headers))
+	seenRepo := map[string]int{}
+	for _, r := range g.Repos {
+		rc := seenRepo[r.Root]
+		seenRepo[r.Root] = rc + 1
+		rp := r.Root
+		if rc > 0 {
+			rp += "\x00" + strconv.Itoa(rc)
+		}
+		seenGroup := map[string]int{}
+		for _, gr := range r.Groups {
+			gc := seenGroup[gr.Name]
+			seenGroup[gr.Name] = gc + 1
+			gk := rp + "\x00" + gr.Name
+			if gc > 0 {
+				gk += "\x00" + strconv.Itoa(gc)
+			}
+			hdrKeys = append(hdrKeys, gk)
+			if gr.Ring != nil && gr.Ring.Group {
+				ringKeys[gr.Ring] = gk + "\x00g"
+			}
+			for _, l := range gr.Lanes {
+				if l.Land == graph.LandOwn && l.Ring != nil {
+					ringKeys[l.Ring] = rp + "\x00l:" + l.ID
+				}
+			}
+		}
+	}
+	nextRing := make(map[string]anim.Value, len(full.Rings))
+	ringDY := make(map[*graph.Ring]float32, len(full.Rings))
+	for i, rb := range full.Rings {
+		k := ringKeys[rb.Ring]
+		if k == "" {
+			k = "r:" + rb.Ring.Branch + "\x00" + strconv.Itoa(i)
+		}
+		av, dy := ease(m.ringY, k, rb.At.Y)
+		nextRing[k] = av
+		if dy != 0 {
+			ringDY[rb.Ring] = dy
+		}
+	}
+	m.ringY = nextRing
+
+	nextHdr := make(map[string]anim.Value, len(full.Headers))
+	hdrDY := make(map[float32]float32, len(full.Headers))
+	for i, h := range full.Headers {
+		k := h.Text + "\x00" + strconv.Itoa(i)
+		if i < len(hdrKeys) {
+			k = hdrKeys[i]
+		}
+		av, dy := ease(m.hdrY, k, h.At.Y)
+		nextHdr[k] = av
+		if dy != 0 {
+			hdrDY[h.At.Y] = dy
+		}
+	}
+	m.hdrY = nextHdr
+
+	nextRailY0 := make(map[string]anim.Value, len(full.Rails))
+	nextRailY1 := make(map[string]anim.Value, len(full.Rails))
+	railDY0 := make([]float32, len(full.Rails))
+	railDY1 := make([]float32, len(full.Rails))
+	for i, r := range full.Rails {
+		k := r.Root
+		if k == "" {
+			k = strconv.Itoa(i)
+		}
+		av0, dy0 := ease(m.railY0, k, r.Y0)
+		av1, dy1 := ease(m.railY1, k, r.Y1)
+		nextRailY0[k], nextRailY1[k] = av0, av1
+		railDY0[i], railDY1[i] = dy0, dy1
+	}
+	m.railY0, m.railY1 = nextRailY0, nextRailY1
+
+	nextNode := make(map[string]anim.Value, len(full.Nodes))
+	nodeDY := make(map[string]float32, len(full.Nodes))
+	for _, n := range full.Nodes {
+		av, dy := ease(m.nodeY, n.ID, n.At.Y)
+		nextNode[n.ID] = av
+		if dy != 0 {
+			nodeDY[n.ID] = dy
+		}
+	}
+	m.nodeY = nextNode
+
+	m.placed, m.viewW, m.viewH, m.msgs = true, viewW, viewH, msgs
+	if moving {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	return motionFrame{
+		centerY: curCenterY, height: curHeight, moving: moving,
+		laneDY: laneDY, trainX: trainX, ringDY: ringDY, hdrDY: hdrDY,
+		railDY0: railDY0, railDY1: railDY1, nodeDY: nodeDY,
+	}
+}
+
+func (mf motionFrame) apply(d *graph.Diagram) {
+	if !mf.moving {
+		return
+	}
+	shiftRect := func(r *graph.Rect, dy float32) {
+		r.Min.Y += dy
+		r.Max.Y += dy
+	}
+	for i := range d.Lanes {
+		lb := &d.Lanes[i]
+		dy := mf.laneDY[lb.Lane.ID]
+		rdy := float32(0)
+		if lb.Lane.Land == graph.LandGroup && lb.Lane.Ring != nil {
+			rdy = mf.ringDY[lb.Lane.Ring]
+		}
+		if dy == 0 && rdy == 0 {
+			continue
+		}
+		lb.Y += dy
+		shiftRect(&lb.Label.Box, dy)
+		if lb.Lane.Queued {
+			shiftRect(&lb.Wait, dy)
+		}
+		shiftRect(&lb.Hit, dy)
+		for j := range lb.Path {
+			if lb.Lane.Land == graph.LandGroup && lb.Lane.Ring != nil && j == len(lb.Path)-1 {
+				lb.Path[j].Y += rdy
+			} else {
+				lb.Path[j].Y += dy
+			}
+		}
+	}
+	for i := range d.Rings {
+		rb := &d.Rings[i]
+		dy := mf.ringDY[rb.Ring]
+		udy := float32(0)
+		if rb.HasBar && rb.Ring.Under != nil {
+			udy = mf.ringDY[rb.Ring.Under]
+		}
+		if dy == 0 && udy == 0 {
+			continue
+		}
+		rb.At.Y += dy
+		shiftRect(&rb.Label, dy)
+		shiftRect(&rb.Hit, dy)
+		for j := range rb.Tail {
+			rb.Tail[j].Y += dy
+		}
+		if rb.HasBar {
+			rb.Bar[0].Y += udy
+			rb.Bar[1].Y += dy
+		}
+	}
+	for i := range d.Headers {
+		h := &d.Headers[i]
+		if dy := mf.hdrDY[h.At.Y]; dy != 0 {
+			h.At.Y += dy
+			shiftRect(&h.Box, dy)
+			h.Floor += dy
+		}
+	}
+	for i := range d.Rails {
+		if i < len(mf.railDY0) && mf.railDY0[i] != 0 {
+			d.Rails[i].Y0 += mf.railDY0[i]
+			d.Rails[i].Label.Y += mf.railDY0[i]
+		}
+		if i < len(mf.railDY1) && mf.railDY1[i] != 0 {
+			d.Rails[i].Y1 += mf.railDY1[i]
+		}
+	}
+	for i := range d.Nodes {
+		n := &d.Nodes[i]
+		if dy := mf.nodeDY[n.ID]; dy != 0 {
+			n.At.Y += dy
+			shiftRect(&n.Box, dy)
+		}
 	}
 }

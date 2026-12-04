@@ -19,6 +19,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -189,4 +190,91 @@ func TestFleetShotInspector(t *testing.T) {
 	f.Inspect.Question, f.Inspect.Options = "", nil
 	shot(t, "fleet-inspector-respawned-1440", image.Pt(1440, 860), &View{Selected: "w5"}, f, nil)
 	shot(t, "fleet-inspector-crew-1280", image.Pt(1280, 860), &View{Selected: "w4", Messages: graph.MessagesLive}, f, nil)
+}
+
+// fakeThreeNoPlan is three hand-started workers with no fleet plan: one
+// waiting on a prompt in a local-only master repo and two working on main.
+func fakeThreeNoPlan(now time.Time) Frame {
+	m := func(n int) time.Duration { return time.Duration(n) * time.Minute }
+	w1 := fakeLane{"w1", "", "eng-3620-promo", "master", model.ProviderClaude, "claude-opus-5-5", "high", model.LaneNeedsYou, graph.StageWorking, graph.AttentionNeedsYou, m(42), m(42), 0, 18, 4}.lane(now)
+	w2 := fakeLane{"w2", "", "eng-3617-wire", "eng-3617-wire", model.ProviderAntigravity, "gemini-4-neon", "xhigh", model.LaneWorking, graph.StageWorking, 0, m(28), m(28), 0, 94, 11}.lane(now)
+	w3 := fakeLane{"w3", "", "fix-669-review", "fix-669-review", model.ProviderAntigravity, "gemini-4-neon", "high", model.LaneWorking, graph.StageWorking, 0, m(15), m(15), 0, 32, 6}.lane(now)
+	g := graph.Graph{
+		Orchestrators: []graph.Orchestrator{{ID: FakeOrchestrator, Name: "pitwall", Provider: model.ProviderClaude, Workers: 3}},
+		Repos: []graph.Repo{
+			{Root: "/src/promo", Base: "master", Groups: []graph.Group{{Name: graph.OwnGroup, Lanes: []*graph.Lane{w1}}}},
+			{Root: "/src/pitwall", Base: "main", Groups: []graph.Group{{Name: graph.OwnGroup, Lanes: []*graph.Lane{w2, w3}}}},
+		},
+	}
+	msgs := []graph.Message{
+		{From: graph.NodeYou, To: "w2", At: now.Add(-m(4)), Kind: "answer", Delivered: true},
+	}
+	return Frame{
+		Graph:    g,
+		Messages: msgs,
+		Now:      now,
+		Last:     &Post{At: now.Add(-m(4)), From: "you", To: "eng-3617-wire", Text: "Yes, I trust this folder"},
+	}
+}
+
+// TestFleetShotSizes draws 3 workers (no plan, Off and Live) and 12 workers
+// at 1440x900, in dark and light.
+func TestFleetShotSizes(t *testing.T) {
+	lc, _ := config.Builtin("aide-light")
+	light, err := theme.New(lc, config.Font{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := image.Pt(1440, 900)
+	three := fakeThreeNoPlan(shotNow)
+	twelve := FakeMany(shotNow, 12)
+	for _, tc := range []struct {
+		name string
+		th   *theme.Theme
+	}{{"dark", theme.Dark()}, {"light", light}} {
+		shotIn(t, "fleet-3-workers-"+tc.name+"-1440x900", tc.th, size, &View{Messages: graph.MessagesOff}, three, nil)
+		shotIn(t, "fleet-3-workers-live-"+tc.name+"-1440x900", tc.th, size, &View{Messages: graph.MessagesLive}, three, nil)
+		shotIn(t, "fleet-12-workers-"+tc.name+"-1440x900", tc.th, size, &View{Messages: graph.MessagesOff}, twelve, nil)
+	}
+	shotIn(t, "fleet-3-workers-narrow-live-dark-1043x520", theme.Dark(), image.Pt(1043, 520), &View{Messages: graph.MessagesLive}, three, nil)
+
+	// Multi-orchestrator All view (like all-orchestrators.png, colors.png and current-state.png)
+	// showing aligned pills, brackets, fallback dropdown, done check-ring, idle, stalled amber ring,
+	// stage + state durations, and the map legend.
+	m := func(n int) time.Duration { return time.Duration(n) * time.Minute }
+	p1 := fakeLane{"p1", "", "eng-3620-promo", "master", model.ProviderClaude, "claude-opus-5-5", "high", model.LaneDone, graph.StageWorking, 0, m(42), m(18), 0, 18, 4}.lane(shotNow)
+	p2 := fakeLane{"p2", "", "eng-3617-wire", "eng-3617-wire", model.ProviderAntigravity, "gemini-4-neon", "xhigh", model.LaneWorking, graph.StageWorking, 0, m(28), m(28), 0, 94, 11}.lane(shotNow)
+	p2.StateSince, p2.StateFor = shotNow.Add(-m(8)), m(8)
+	p3 := fakeLane{"p3", "", "eng-3622-fleet-view", "eng-3622-fleet-view", model.ProviderAntigravity, "gemini-4-neon", "xhigh", model.LaneNeedsYou, graph.StageWorking, graph.AttentionNeedsYou, m(15), m(15), 0, 32, 6}.lane(shotNow)
+	p3.StateSince, p3.StateFor = shotNow.Add(-m(3)), m(3)
+	for _, l := range []*graph.Lane{p1, p2, p3} {
+		l.Owner = "orch-pitwall"
+	}
+	a1 := fakeLane{"a1", "", "eng-3624-agents-list", "eng-3624-agents-list", model.ProviderCodex, "gpt-6-2-sol", "high", model.LaneIdle, graph.StagePushed, 0, m(22), m(22), 0, 41, 3}.lane(shotNow)
+	a1.StateSince, a1.StateFor = shotNow.Add(-m(12)), m(12)
+	a2 := fakeLane{"a2", "", "eng-3625-harness-picker", "eng-3625-harness-picker", model.ProviderClaude, "claude-opus-5-5", "high", model.LaneWorking, graph.StagePushed, 0, m(19), m(19), 0, 64, 8}.lane(shotNow)
+	a2.StateSince, a2.StateFor = shotNow.Add(-m(5)), m(5)
+	a3 := fakeLane{"a3", "", "eng-3627-code-panel", "eng-3627-code-panel", model.ProviderCodex, "gpt-6-2-sol", "high", model.LaneIdle, graph.StageWorking, 0, m(35), m(35), 0, 12, 2}.lane(shotNow)
+	a3.StateSince, a3.StateFor = shotNow.Add(-m(4)), m(4)
+	a4 := fakeLane{"a4", "", "eng-3628-t3code-gaps", "eng-3628-t3code-gaps", model.ProviderClaude, "claude-opus-5-5", "high", model.LaneWorking, graph.StageWorking, 0, m(11), m(11), 0, 27, 5}.lane(shotNow)
+	a4.StateSince, a4.StateFor = shotNow.Add(-m(11)), m(11)
+	for _, l := range []*graph.Lane{a1, a2, a3, a4} {
+		l.Owner = "orch-arke"
+	}
+	multi := Frame{
+		Graph: graph.Graph{
+			Orchestrators: []graph.Orchestrator{
+				{ID: "orch-pitwall", Name: "pitwall", Provider: model.ProviderClaude, Workers: 3},
+				{ID: "orch-arke", Name: "arke", Provider: model.ProviderClaude, Workers: 4},
+			},
+			Repos: []graph.Repo{
+				{Root: "/src/promo", Base: "master", Groups: []graph.Group{{Name: graph.OwnGroup, Lanes: []*graph.Lane{p1}}}},
+				{Root: "/src/pitwall", Base: "main", Groups: []graph.Group{{Name: graph.OwnGroup, Lanes: []*graph.Lane{p2, p3}}}},
+				{Root: "/src/arke", Base: "main", Groups: []graph.Group{{Name: graph.OwnGroup, Lanes: []*graph.Lane{a1, a2, a3, a4}}}},
+			},
+		},
+		Now: shotNow,
+	}
+	shotIn(t, "fleet-multi-orch-live-dark-1440x900", theme.Dark(), size, &View{Messages: graph.MessagesLive, FallbackAll: true}, multi, nil)
+	shotIn(t, "fleet-multi-orch-live-light-1440x900", light, size, &View{Messages: graph.MessagesLive, FallbackAll: true}, multi, nil)
 }

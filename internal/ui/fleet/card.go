@@ -31,7 +31,7 @@ func StateText(l *graph.Lane) string {
 	switch {
 	case l.Queued:
 		return "Queued"
-	case l.Attention == graph.AttentionNeedsYou:
+	case needsYou(l):
 		return "Needs you"
 	case l.Attention == graph.AttentionFailed:
 		return "Failed"
@@ -151,7 +151,7 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 	case l.Stage == graph.StageMerged && !l.Start.IsZero():
 		ago = l.Start.Add(l.Elapsed).Local().Format("15:04")
 	case !l.Start.IsZero():
-		ago = strconv.Itoa(int(l.Elapsed.Minutes())) + " min"
+		ago = strconv.Itoa(int(laneElapsed(l, clockDelta(gtx.Now, f.Now)).Minutes())) + " min"
 	}
 	agoW := float32(0)
 	if ago != "" {
@@ -223,9 +223,16 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 	row(glyph("pr"), func(x float32) {
 		p.textW(graph.Point{X: x, Y: y}, th.UIFont, theme.Body, muted, Lands(l, base), W-pad-x)
 	})
-	col := laneColor(th, l)
-	row(func(at graph.Point) { p.disc(at, 4, col) }, func(x float32) {
-		x += p.text(graph.Point{X: x, Y: y}, th.UIFont, theme.Body, th.Readable(col, bg), StateText(l))
+	delta := clockDelta(gtx.Now, f.Now)
+	col := laneColorAt(th, l, delta)
+	row(func(at graph.Point) {
+		if stalled(l, delta) {
+			p.ring(at, 4, 1.5, col, bg)
+		} else {
+			p.disc(at, 4, col)
+		}
+	}, func(x float32) {
+		x += p.text(graph.Point{X: x, Y: y}, th.UIFont, theme.Body, th.Readable(col, bg), statePillText(l, delta))
 		if d := DriverText(l); d != "" {
 			p.textW(graph.Point{X: x, Y: y}, th.UIFont, theme.Body, muted, " · "+d, W-pad-x)
 		}
