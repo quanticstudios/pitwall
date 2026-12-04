@@ -86,6 +86,33 @@ func TestCastPinAndPinFallbackWhenClaudeOff(t *testing.T) {
 	}
 }
 
+func TestCastPinRespectsThinkerRule(t *testing.T) {
+	scores := ComputeScores(Boards(), nil, nil)
+
+	// Doer pinned to a thinker falls back to the top eligible doer.
+	doer := Agent{
+		Name:    "bad-doer",
+		Model:   "fable",
+		RanksBy: map[Axis]int{AxisIntel: 3},
+	}
+	pDoer := Cast(doer, Env{Scores: scores, FamiliesOn: FamiliesOn(nil)})
+	if pDoer.Model != "opus" || pDoer.Reason != "pin-fallback" {
+		t.Fatalf("doer pinned to thinker = (%q, %q); want (opus, pin-fallback)", pDoer.Model, pDoer.Reason)
+	}
+
+	// Thinker pinned to a doer falls back to the top eligible thinker.
+	thinker := Agent{
+		Name:    "bad-thinker",
+		Thinks:  true,
+		Model:   "opus",
+		RanksBy: map[Axis]int{AxisIntel: 3},
+	}
+	pThinker := Cast(thinker, Env{Scores: scores, FamiliesOn: FamiliesOn(nil)})
+	if pThinker.Model != "fable" || pThinker.Reason != "pin-fallback" {
+		t.Fatalf("thinker pinned to doer = (%q, %q); want (fable, pin-fallback)", pThinker.Model, pThinker.Reason)
+	}
+}
+
 // TestCastOtherFamilyReviewer checks that the reviewer picks the top model
 // from a family other than the author's and marks author-family models as
 // "same family as author".

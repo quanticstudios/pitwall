@@ -121,7 +121,7 @@ func Cast(a Agent, env Env) Pick {
 
 	// 1. Pin in the agent file.
 	if a.Model != "" {
-		if pm, ok := ModelByID(a.Model); ok && famOn(pm.Family) {
+		if pm, ok := ModelByID(a.Model); ok && famOn(pm.Family) && pm.Thinker == a.Thinks {
 			return Pick{Model: pm.ID, Reason: "pinned", Ranked: ranked}
 		}
 		for _, r := range ranked {

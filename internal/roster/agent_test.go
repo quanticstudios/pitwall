@@ -210,6 +210,8 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"bad-name.md", "---\nname: ../escape\n---\nHi\n", "name"},
 		{"bad-color.md", "---\nname: c1\ncolor: red\n---\nHi\n", "color"},
 		{"bad-model.md", "---\nname: m1\nmodel: unknown\n---\nHi\n", "model"},
+		{"doer-pins-thinker.md", "---\nname: m2\nmodel: fable\n---\nHi\n", "model"},
+		{"thinker-pins-doer.md", "---\nname: m3\nthinks: true\nmodel: opus\n---\nHi\n", "model"},
 		{"bad-prefer.md", "---\nname: p1\nprefer: [opus, bogus]\n---\nHi\n", "prefer"},
 		{"bare-taste.md", "---\nname: r1\nranks_by: {taste: 2}\n---\nHi\n", "ranks_by"},
 		{"weight-range.md", "---\nname: r2\nranks_by: {intel: 4}\n---\nHi\n", "ranks_by"},
@@ -246,6 +248,77 @@ func TestLoadValidationErrors(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: no error naming file and key %q; got %v", tc.file, tc.wantKey, errs)
+		}
+	}
+}
+
+func TestLoadPathConfinement(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+
+	secret := writeFile(t, outside, "secret.png", "secret")
+	extAgent := writeFile(t, outside, "ext.md", "---\nname: escaped\ntitle: Escaped\n---\nOutside.\n")
+
+	relSecret, err := filepath.Rel(dir, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, dir, "abs-avatar.md", "---\nname: absav\ntitle: Abs\navatar: "+filepath.ToSlash(secret)+"\n---\nHi\n")
+	writeFile(t, dir, "rel-avatar.md", "---\nname: relav\ntitle: Rel\navatar: "+filepath.ToSlash(relSecret)+"\n---\nHi\n")
+	if err := os.Symlink(secret, filepath.Join(dir, "link.png")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "sym-avatar.md", "---\nname: symav\ntitle: Sym\navatar: link.png\n---\nHi\n")
+
+	writeFile(t, dir, "auto-sym.md", "---\nname: autosym\ntitle: AutoSym\n---\nHi\n")
+	if err := os.Symlink(secret, filepath.Join(dir, "autosym.png")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Symlinked .md pointing outside dir must be skipped.
+	if err := os.Symlink(extAgent, filepath.Join(dir, "ext-link.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Valid avatar in a subfolder inside dir still resolves.
+	subDir := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	okAvatar := writeFile(t, subDir, "ok.png", "png")
+	writeFile(t, dir, "ok-avatar.md", "---\nname: okav\ntitle: Ok\navatar: sub/ok.png\n---\nHi\n")
+
+	agents, errs := Load(dir)
+	byName := make(map[string]Agent, len(agents))
+	for _, a := range agents {
+		byName[a.Name] = a
+	}
+
+	if _, ok := byName["escaped"]; ok {
+		t.Errorf("external symlinked agent was loaded: %+v", byName["escaped"])
+	}
+	for _, name := range []string{"absav", "relav", "symav", "autosym"} {
+		if a, ok := byName[name]; !ok {
+			t.Errorf("agent %q missing", name)
+		} else if a.Avatar != "" {
+			t.Errorf("%s.Avatar = %q, want empty", name, a.Avatar)
+		}
+	}
+	if byName["okav"].Avatar != okAvatar {
+		t.Errorf("okav.Avatar = %q, want %q", byName["okav"].Avatar, okAvatar)
+	}
+
+	for _, file := range []string{"abs-avatar.md", "rel-avatar.md", "sym-avatar.md"} {
+		found := false
+		for _, e := range errs {
+			if strings.Contains(e.Error(), file) && strings.Contains(e.Error(), "avatar") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s: expected error naming file and avatar key; got %v", file, errs)
 		}
 	}
 }

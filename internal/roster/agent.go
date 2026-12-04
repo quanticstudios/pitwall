@@ -103,11 +103,31 @@ func Load(dirs ...string) ([]Agent, []error) {
 			errs = append(errs, fmt.Errorf("%s: %w", dir, err))
 			continue
 		}
+		absDir, err := filepath.Abs(dir)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", dir, err))
+			continue
+		}
+		realDir, err := filepath.EvalSymlinks(absDir)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", dir, err))
+			continue
+		}
+		realDir = filepath.Clean(realDir)
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 				continue
 			}
 			path := filepath.Join(dir, e.Name())
+			if e.Type()&os.ModeSymlink != 0 {
+				realPath, err := filepath.EvalSymlinks(filepath.Join(absDir, e.Name()))
+				if err != nil || !isWithinDir(filepath.Clean(realPath), realDir) {
+					continue
+				}
+				if fi, err := os.Stat(realPath); err != nil || fi.IsDir() {
+					continue
+				}
+			}
 			data, err := os.ReadFile(path)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", path, err))
@@ -119,7 +139,7 @@ func Load(dirs ...string) ([]Agent, []error) {
 				continue
 			}
 			a.Source = path
-			if avErr := resolveAvatar(&a, dir, path); avErr != nil {
+			if avErr := resolveAvatar(&a, dir, realDir, path); avErr != nil {
 				errs = append(errs, avErr)
 			}
 			if pos, ok := index[a.Name]; ok {
@@ -135,15 +155,45 @@ func Load(dirs ...string) ([]Agent, []error) {
 
 var avatarExts = []string{".png", ".jpg", ".svg", ".jpeg", ".webp"}
 
-func resolveAvatar(a *Agent, dir, file string) error {
+func isWithinDir(path, root string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+func resolveAvatar(a *Agent, dir, realDir, file string) error {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		a.Avatar = ""
+		return fmt.Errorf("%s: avatar: %w", file, err)
+	}
+	absDir = filepath.Clean(absDir)
 	if a.Avatar != "" {
 		raw := a.Avatar
-		p := raw
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(dir, p)
+		if filepath.IsAbs(raw) {
+			a.Avatar = ""
+			return fmt.Errorf("%s: avatar: absolute path %q is not allowed", file, raw)
 		}
-		fi, err := os.Stat(p)
-		if err != nil || fi.IsDir() {
+		p := filepath.Join(dir, raw)
+		absP, err := filepath.Abs(p)
+		if err != nil || !isWithinDir(filepath.Clean(absP), absDir) {
+			a.Avatar = ""
+			return fmt.Errorf("%s: avatar: path %q must stay inside the agent folder", file, raw)
+		}
+		realP, err := filepath.EvalSymlinks(absP)
+		if err != nil {
+			a.Avatar = ""
+			return fmt.Errorf("%s: avatar: file %q not found", file, raw)
+		}
+		realP = filepath.Clean(realP)
+		if !isWithinDir(realP, realDir) {
+			a.Avatar = ""
+			return fmt.Errorf("%s: avatar: path %q must stay inside the agent folder", file, raw)
+		}
+		fi, err := os.Stat(realP)
+		if err != nil || !fi.Mode().IsRegular() {
 			a.Avatar = ""
 			return fmt.Errorf("%s: avatar: file %q not found", file, raw)
 		}
@@ -152,7 +202,15 @@ func resolveAvatar(a *Agent, dir, file string) error {
 	}
 	for _, ext := range avatarExts {
 		p := filepath.Join(dir, a.Name+ext)
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+		absP, err := filepath.Abs(p)
+		if err != nil || !isWithinDir(filepath.Clean(absP), absDir) {
+			continue
+		}
+		realP, err := filepath.EvalSymlinks(absP)
+		if err != nil || !isWithinDir(filepath.Clean(realP), realDir) {
+			continue
+		}
+		if fi, err := os.Stat(realP); err == nil && fi.Mode().IsRegular() {
 			a.Avatar = p
 			return nil
 		}
@@ -626,8 +684,15 @@ func validateAgent(a *Agent, addErr func(string, string)) {
 		addErr("color", fmt.Sprintf("want #rrggbb or #rrggbbaa, got %q", a.Color))
 	}
 	if a.Model != "" {
-		if _, ok := ModelByID(a.Model); !ok {
+		m, ok := ModelByID(a.Model)
+		if !ok {
 			addErr("model", fmt.Sprintf("unknown model %q", a.Model))
+		} else if m.Thinker != a.Thinks {
+			if m.Thinker {
+				addErr("model", fmt.Sprintf("model %s is a thinker; only an agent with thinks: true can pin it", a.Model))
+			} else {
+				addErr("model", fmt.Sprintf("model %s is not a thinker; an agent with thinks: true cannot pin it", a.Model))
+			}
 		}
 	}
 	for _, m := range a.Prefer {

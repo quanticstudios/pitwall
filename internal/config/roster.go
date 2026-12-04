@@ -94,8 +94,8 @@ func resolveModels(c Models) (ModelsSettings, []issue) {
 				continue
 			}
 			v := *pair.val
-			if !(v >= 1 && v <= 10) {
-				issues = append(issues, issue{"models." + id + "." + string(pair.axis), fmt.Sprintf("%g is not a score from 1 to 10", v)})
+			if !(v >= 1 && v <= 10 && v*2 == math.Trunc(v*2)) {
+				issues = append(issues, issue{"models." + id + "." + string(pair.axis), fmt.Sprintf("%g is not a score from 1 to 10 in steps of 0.5", v)})
 				continue
 			}
 			axes[pair.axis] = v

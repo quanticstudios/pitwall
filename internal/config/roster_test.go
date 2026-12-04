@@ -112,6 +112,8 @@ func TestRosterConfigValidation(t *testing.T) {
 		{"unknown model", "[models.opsu]\nintel = 9\n", `did you mean "opus"`},
 		{"score too low", "[models.sol]\ncost = 0.5\n", "models.sol.cost"},
 		{"score too high", "[models.sol]\nintel = 11\n", "models.sol.intel"},
+		{"score not half-step", "[models.sol]\nintel = 8.3\n", "models.sol.intel"},
+		{"score quarter-step", "[models.opus]\nui_taste = 7.25\n", "models.opus.ui_taste"},
 		{"bare taste axis", "[models.sol]\ntaste = 8\n", `unknown key "taste"`},
 		{"empty global skill", "[agents]\nskills = [\"\"]\n", "agents.skills"},
 		{"duplicate global skill", "[agents]\nskills = [\"pitwall\", \"pitwall\"]\n", "listed twice"},
