@@ -1702,6 +1702,7 @@ The markup is a small XML subset in the spirit of tuios's TML. The root is
 | `<button>` | `id`, `cancel` | A button; `cancel` makes it cancel |
 | `<progress>` | `label`, `value`, `max` | A progress bar (`max` 100 unless set); its text replaces the percent |
 | `<status>` | `label`, `state` | A status line with a dot: `idle`, `run`, `ok`, `warn` or `fail` |
+| `<image>` | `src`, `label` | A local screenshot image resolved relative to the tab's folder |
 
 A form without fields or buttons is a dashboard. It sits in the tab's top
 right corner and leaves the keys to the panes, and it never marks the tab
@@ -2885,6 +2886,29 @@ pitwall agents ls               # source file, pick, reason and skills (--json)
 pitwall agents why engineer     # per-axis score x weight, total and exclusions
 pitwall models --sources        # scores per model and axis, with boards
 ```
+
+##### Stages
+
+A named agent's `hands_off_to` field defines a multi-stage chain in one
+worktree and branch. For example, starting a worker with `--as designer` sets
+up the chain `designer -> frontend -> reviewer -> qa` (or the explicit
+`stages` list on a matching `pitwall fleet set` task).
+
+When `designer` ends its turn with `DONE`, pitwall opens a sign-off form over
+the tab through `pitwall form` with the designer's summary, design spec path
+and screenshots from the report or `design/`. Choose **Build it** to replace
+the designer pane with the next stage (`frontend`), cast through the roster
+with the spec path and designer's last report carried into its first prompt, or
+**Send back** with a note to keep the lane on `designer` and queue that note
+through `pitwall send`.
+
+All later hand-offs follow `hands_off_to` automatically on `DONE` (`frontend`
+to `reviewer`, `reviewer` to `qa`), casting `other_family` roles such as
+`reviewer` from a family other than the stage that wrote the code. When a stage
+has no next agent, `DONE` ends the chain and the lane reads `done`. Stage state
+persists across daemon restarts. `pitwall ls --json` reports `stage`, `stages`
+and `stage_chain`, and the fleet inspector shows the chain progress (for
+example `designer ✓ → frontend ● → reviewer → qa`).
 
 #### Fleet view
 

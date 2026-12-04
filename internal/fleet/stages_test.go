@@ -1,0 +1,150 @@
+package fleet
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/form"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/roster"
+)
+
+func TestStageChainFromBuiltins(t *testing.T) {
+	agents := roster.Builtin()
+	cases := []struct {
+		start string
+		want  []string
+	}{
+		{"designer", []string{"designer", "frontend", "reviewer", "qa"}},
+		{"frontend", []string{"frontend", "reviewer", "qa"}},
+		{"engineer", []string{"engineer", "reviewer"}},
+		{"mechanic", []string{"mechanic", "reviewer"}},
+		{"docs", []string{"docs", "reviewer"}},
+		{"investigator", []string{"investigator", "engineer", "reviewer"}},
+		{"reviewer", []string{"reviewer"}},
+		{"qa", []string{"qa"}},
+		{"orchestrator", []string{"orchestrator"}},
+	}
+	for _, tc := range cases {
+		got := StageChain(agents, tc.start)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("StageChain(%q) = %v, want %v", tc.start, got, tc.want)
+		}
+	}
+
+	// Custom agents: empty hands_off_to ends immediately; cycles do not loop.
+	custom := []roster.Agent{
+		{Name: "solo", HandsOffTo: ""},
+		{Name: "alpha", HandsOffTo: "beta"},
+		{Name: "beta", HandsOffTo: "alpha"},
+	}
+	if got := StageChain(custom, "solo"); !slices.Equal(got, []string{"solo"}) {
+		t.Errorf("solo chain = %v, want [solo]", got)
+	}
+	if got := StageChain(custom, "alpha"); !slices.Equal(got, []string{"alpha", "beta"}) {
+		t.Errorf("cycle chain = %v, want [alpha beta]", got)
+	}
+	if !NeedsSignOff("designer", "frontend") {
+		t.Error("designer -> frontend must need sign-off")
+	}
+	for _, pair := range [][2]string{{"frontend", "reviewer"}, {"reviewer", "qa"}, {"engineer", "reviewer"}, {"designer", "engineer"}} {
+		if NeedsSignOff(pair[0], pair[1]) {
+			t.Errorf("%s -> %s should not need sign-off", pair[0], pair[1])
+		}
+	}
+}
+
+func TestExtractDesignSpecAndImages(t *testing.T) {
+	dir := t.TempDir()
+	designDir := filepath.Join(dir, "design")
+	if err := os.MkdirAll(designDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ENG-3600.md", "empty.png", "extra.webp"} {
+		if err := os.WriteFile(filepath.Join(designDir, name), []byte("stub"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	absShot := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(absShot, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report := strings.Join([]string{
+		"Built spec at `design/ENG-3600.md`.",
+		"Screenshots:",
+		"![Empty state](design/empty.png)",
+		"- " + absShot,
+		"- ../../etc/passwd.png",
+		"- https://example.com/remote.png",
+	}, "\n")
+
+	if spec := ExtractDesignSpec(report, dir, "ENG-3600"); spec != "design/ENG-3600.md" {
+		t.Fatalf("ExtractDesignSpec = %q, want design/ENG-3600.md", spec)
+	}
+	// Falls back to design/<ticket>.md when report omits the path.
+	if spec := ExtractDesignSpec("Ready for review.", dir, "ENG-3600"); spec != "design/ENG-3600.md" {
+		t.Fatalf("ExtractDesignSpec fallback = %q, want design/ENG-3600.md", spec)
+	}
+
+	imgs := ExtractDesignImages(report, dir)
+	want := []string{"design/empty.png", filepath.ToSlash(absShot), "design/extra.webp"}
+	if !slices.Equal(imgs, want) {
+		t.Fatalf("ExtractDesignImages = %v, want %v", imgs, want)
+	}
+
+	xmlSpec := BuildSignOffFormSpec("ENG-3600", "Summary with <angle> & quotes.", "design/ENG-3600.md", imgs)
+	parsed, err := form.Parse([]byte(xmlSpec))
+	if err != nil {
+		t.Fatalf("BuildSignOffFormSpec failed form.Parse: %v\n%s", err, xmlSpec)
+	}
+	if !parsed.Waits() {
+		t.Fatal("sign-off form must wait")
+	}
+	var gotImgs []string
+	var hasNote bool
+	for _, it := range parsed.Items {
+		if it.Kind == form.Image {
+			gotImgs = append(gotImgs, it.Src)
+		}
+		if it.Kind == form.Input && it.ID == "note" {
+			hasNote = true
+		}
+	}
+	if !slices.Equal(gotImgs, want) || !hasNote {
+		t.Fatalf("parsed form imgs=%v hasNote=%v", gotImgs, hasNote)
+	}
+	btns := parsed.Buttons()
+	if len(btns) != 2 || btns[0].ID != "build" || btns[0].Text != "Build it" || btns[1].ID != "send-back" || btns[1].Text != "Send back" || btns[1].Cancel {
+		t.Fatalf("buttons = %+v, want Build it + Send back (non-cancel)", btns)
+	}
+}
+
+func TestStageAuthorModelUsesFrontendStage(t *testing.T) {
+	s := config.Settings{
+		Presets: []config.AgentPreset{
+			{Name: "Opus high", Agent: "claude", Args: []string{"--model", "claude-opus-5-5"}},
+			{Name: "Neon high", Agent: "agy", Args: []string{"--model", "gemini-4-neon"}},
+		},
+	}
+	lane := model.Lane{
+		Stages: []model.StageStep{
+			{Agent: "designer", Model: "opus", Driver: "Opus high"},
+			{Agent: "frontend", Model: "neon", Driver: "Neon high"},
+			{Agent: "reviewer"},
+			{Agent: "qa"},
+		},
+		StageIndex: 2,
+	}
+	if got := StageAuthorModel(lane, s, 2); got != "neon" {
+		t.Fatalf("StageAuthorModel(reviewer) = %q, want neon", got)
+	}
+	// Falls back to preset lookup when Model is empty.
+	lane.Stages[1].Model = ""
+	if got := StageAuthorModel(lane, s, 2); got != "neon" {
+		t.Fatalf("StageAuthorModel(from driver) = %q, want neon", got)
+	}
+}

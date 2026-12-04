@@ -491,6 +491,11 @@ func AuthorModelFromState(st model.State, s config.Settings, owner, taskID, tick
 		return fam
 	}
 	modelFromWorkspace := func(w model.Workspace, panes []model.Pane) string {
+		if len(w.Lane.Stages) > 0 {
+			if id := StageAuthorModel(w.Lane, s, len(w.Lane.Stages)); id != "" {
+				return id
+			}
+		}
 		if id := MatchModelID("", w.Lane.Model); id != "" {
 			return id
 		}

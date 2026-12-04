@@ -1,0 +1,88 @@
+package model
+
+import (
+	"strings"
+	"time"
+)
+
+// StageStep is one agent stage in a lane's hand-off chain.
+type StageStep struct {
+	Agent      string    `json:",omitempty"`
+	Model      string    `json:",omitempty"` // roster model id or raw model that ran this stage
+	Driver     string    `json:",omitempty"` // preset name that ran this stage
+	StartedAt  time.Time `json:",omitzero"`
+	FinishedAt time.Time `json:",omitzero"`
+	SignedOff  time.Time `json:",omitzero"`
+	Spec       string    `json:",omitempty"` // design spec path handed off by this stage
+}
+
+// StageSignOff holds the pending user sign-off for the active stage while its
+// form is open, so a daemon restart can reopen the form.
+type StageSignOff struct {
+	NextAgent string   `json:",omitempty"`
+	Spec      string   `json:",omitempty"`
+	Summary   string   `json:",omitempty"`
+	Report    string   `json:",omitempty"`
+	Images    []string `json:",omitempty"`
+}
+
+// CurrentStage returns the active stage's agent name, "done" once all stages
+// have finished, or "" when the lane has no stage chain.
+func (l Lane) CurrentStage() string {
+	if len(l.Stages) == 0 {
+		return ""
+	}
+	if l.StageIndex >= len(l.Stages) {
+		return "done"
+	}
+	if l.StageIndex < 0 {
+		return l.Stages[0].Agent
+	}
+	return l.Stages[l.StageIndex].Agent
+}
+
+// StageNames returns the ordered stage agent names, or nil when unstaged.
+func (l Lane) StageNames() []string {
+	if len(l.Stages) == 0 {
+		return nil
+	}
+	out := make([]string, len(l.Stages))
+	for i, s := range l.Stages {
+		out[i] = s.Agent
+	}
+	return out
+}
+
+// StageChain renders the lane's stage chain and progress, such as
+// "designer ✓ → frontend ● → reviewer → qa".
+func (l Lane) StageChain() string {
+	if len(l.Stages) == 0 {
+		return ""
+	}
+	parts := make([]string, len(l.Stages))
+	for i, s := range l.Stages {
+		switch {
+		case i < l.StageIndex:
+			parts[i] = s.Agent + " ✓"
+		case i == l.StageIndex:
+			parts[i] = s.Agent + " ●"
+		default:
+			parts[i] = s.Agent
+		}
+	}
+	return strings.Join(parts, " → ")
+}
+
+// SpecPath returns the latest design spec path recorded on the lane's stages
+// or pending sign-off, or "" for none.
+func (l Lane) SpecPath() string {
+	if l.SignOff != nil && l.SignOff.Spec != "" {
+		return l.SignOff.Spec
+	}
+	for i := len(l.Stages) - 1; i >= 0; i-- {
+		if l.Stages[i].Spec != "" {
+			return l.Stages[i].Spec
+		}
+	}
+	return ""
+}

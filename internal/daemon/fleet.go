@@ -341,12 +341,18 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		if agentName != "" {
 			laneSkills, laneWarnings = skillsLoaded, skillWarnings
 		}
+		stages := slices.Clone(l.Stages)
+		if l.StageIndex >= 0 && l.StageIndex < len(stages) {
+			stages[l.StageIndex].Driver = preset.Name
+			stages[l.StageIndex].Model = cmp.Or(p.Model, stages[l.StageIndex].Model)
+		}
 		w.Lane = model.Lane{
 			Name: name, Agent: l.Agent, Skills: laneSkills, SkillWarnings: laneWarnings, Driver: preset.Name, Model: p.Model, Effort: p.Effort,
 			PrevDriver: l.Driver, PrevModel: cmp.Or(prevModel, l.Model), Outcome: l.Outcome,
 			RouteReason: reason,
 			Start:       now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,
 			Timebox: timebox, Nudge: nudge, Escalated: escalated, EscalatedAt: escalatedAt,
+			Stages: stages, StageIndex: l.StageIndex, SignOff: l.SignOff,
 		}
 		d.fleetAttempt(w, &l, now)
 	}

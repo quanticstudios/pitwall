@@ -193,6 +193,26 @@ func TestInspectorFacts(t *testing.T) {
 	if !slices.Equal(namedKV, wantNamed) {
 		t.Errorf("named agent facts %q\nwant %q", namedKV, wantNamed)
 	}
+
+	staged := named
+	staged.Agent = "frontend"
+	staged.StageChain = "designer ✓ → frontend ● → reviewer → qa"
+	staged.Spec = "design/ENG-3600.md"
+	stagedKV := inspFacts(&staged, "main")
+	wantStaged := [][2]string{
+		{"Agent", "frontend"},
+		{"Stage", "designer ✓ → frontend ● → reviewer → qa"},
+		{"Driver", DriverText(&staged)},
+		{"Why", "second red CI run"},
+		{"Skills", "pitwall, ux-ui, agent-desktop"},
+		{"Before", "sol-xhigh"},
+		{"Branch", "eng-3534-cdp-endpoint"},
+		{"Spec", "design/ENG-3600.md"},
+		{"Lands", "PR #651 into main"},
+	}
+	if !slices.Equal(stagedKV, wantStaged) {
+		t.Errorf("staged facts %q\nwant %q", stagedKV, wantStaged)
+	}
 }
 
 // TestNoInspectorWithoutSelection: with no worker selected the map takes

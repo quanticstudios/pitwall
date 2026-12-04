@@ -243,6 +243,9 @@ func inspFacts(l *graph.Lane, base string) [][2]string {
 	if l.Agent != "" {
 		kv = append(kv, [2]string{"Agent", l.Agent})
 	}
+	if l.StageChain != "" {
+		kv = append(kv, [2]string{"Stage", l.StageChain})
+	}
 	kv = append(kv, [2]string{"Driver", cmpStr(DriverText(l), "unknown")})
 	if l.Driver.Reason != "" {
 		kv = append(kv, [2]string{"Why", l.Driver.Reason})
@@ -255,6 +258,9 @@ func inspFacts(l *graph.Lane, base string) [][2]string {
 	}
 	if l.Branch != "" {
 		kv = append(kv, [2]string{"Branch", l.Branch})
+	}
+	if l.Spec != "" {
+		kv = append(kv, [2]string{"Spec", l.Spec})
 	}
 	return append(kv, [2]string{"Lands", Lands(l, base)})
 }
@@ -484,7 +490,7 @@ func facts(gtx layout.Context, th *theme.Theme, kv [][2]string) layout.Dimension
 				top = 5
 			}
 			f := th.UIFont
-			if p[0] == "Branch" {
+			if p[0] == "Branch" || p[0] == "Spec" {
 				f = mono(th)
 			}
 			return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

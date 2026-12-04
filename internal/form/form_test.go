@@ -80,6 +80,26 @@ func TestParseDashboard(t *testing.T) {
 	}
 }
 
+func TestParseImage(t *testing.T) {
+	f, err := Parse([]byte(`<form title="Design sign-off">
+  <text>Card layout ready.</text>
+  <image src="design/card.png" label="Card"/>
+</form>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Waits() {
+		t.Fatal("an image-only form should not wait")
+	}
+	want := []Item{
+		{Kind: Text, Text: "Card layout ready."},
+		{Kind: Image, Src: "design/card.png", Label: "Card"},
+	}
+	if !reflect.DeepEqual(f.Items, want) {
+		t.Fatalf("got %+v, want %+v", f.Items, want)
+	}
+}
+
 func TestDefaultButtons(t *testing.T) {
 	f, err := Parse([]byte(`<form><input id="q"/></form>`))
 	if err != nil {
@@ -96,7 +116,7 @@ func TestParseErrors(t *testing.T) {
 		{``, "the spec is empty"},
 		{`<text>hi</text>`, "line 1: the spec must start with <form>, not <text>"},
 		{"<form>\n  <input label=\"x\"/>\n</form>", `line 2: <input> needs an id`},
-		{"<form>\n<frob/>\n</form>", "line 2: unknown element <frob>; use one of text, input, choice, button, progress, status"},
+		{"<form>\n<frob/>\n</form>", "line 2: unknown element <frob>; use one of text, input, choice, button, progress, status, image"},
 		{"<form>\n<input id=\"a\" nam=\"b\"/>\n</form>", `line 2: <input> has no attribute "nam"; it takes id, label, value, placeholder, lines`},
 		{"<form>\n<input id=\"a\"/>\n<choice id=\"a\"><option>x</option></choice>\n</form>", `line 3: id "a" is used on line 2 too`},
 		{"<form>\n<choice id=\"c\">\n</choice>\n</form>", "line 2: <choice> needs at least one <option>"},
@@ -113,6 +133,7 @@ func TestParseErrors(t *testing.T) {
 		{"<form><text><b>x</b></text></form>", "<b> inside <text>; <text> holds text only"},
 		{"<form></form><form></form>", "<form> after </form>"},
 		{"<form><input id=\"a\" lines=\"0\"/></form>", `lines="0" is not a number from 1 to 20`},
+		{"<form><image label=\"Shot\"/></form>", `<image> needs a src path`},
 		{"<form>" + strings.Repeat(" ", MaxSize) + "</form>", "the limit is 65536"},
 	} {
 		_, err := Parse([]byte(c.src))

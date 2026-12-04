@@ -60,6 +60,7 @@ type FleetTask struct {
 	Stack    string      `json:",omitempty"`
 	Lane     string      `json:",omitempty"`
 	Driver   string      `json:",omitempty"` // the preset asked for
+	Stages   []string    `json:",omitempty"` // explicit ordered agent stages
 	Branch   string      `json:",omitempty"` // the worker branch
 	Onto     string      `json:",omitempty"` // the branch it starts from and diffs against
 	WaitsFor []FleetWait `json:",omitempty"`
@@ -86,6 +87,7 @@ func (p FleetPlan) Clone() FleetPlan {
 	p.Cast = maps.Clone(p.Cast)
 	for i := range p.Tasks {
 		p.Tasks[i].WaitsFor = slices.Clone(p.Tasks[i].WaitsFor)
+		p.Tasks[i].Stages = slices.Clone(p.Tasks[i].Stages)
 	}
 	return p
 }
@@ -205,6 +207,7 @@ func (p FleetPlan) Apply(patch FleetPatch) FleetPlan {
 	}
 	for _, t := range patch.Tasks {
 		t.WaitsFor = slices.Clone(t.WaitsFor)
+		t.Stages = slices.Clone(t.Stages)
 		if old := p.Task(t.ID); old != nil {
 			if t.Workspace == "" {
 				t.Workspace = old.Workspace

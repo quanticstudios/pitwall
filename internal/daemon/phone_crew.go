@@ -252,7 +252,7 @@ func (d *Daemon) phoneFormAnswer(id, button string, cancel bool) error {
 		b, _ := json.Marshal(map[string]string{"button": button})
 		msg.Answers = string(b)
 	}
-	return d.answerForm(msg)
+	return d.answerForm(context.Background(), msg)
 }
 
 // phoneWorkerPeek returns a worker's redacted latest output lines on demand,

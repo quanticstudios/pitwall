@@ -43,6 +43,7 @@ const (
 	Button   Kind = "button"
 	Progress Kind = "progress"
 	Status   Kind = "status"
+	Image    Kind = "image"
 )
 
 // The states a status line takes.
@@ -72,6 +73,7 @@ type Item struct {
 	Options     []Option // choice
 	Value, Max  float64  // progress
 	State       string   // status
+	Src         string   // image: local file path
 	Cancel      bool     // button: pressing it cancels the form
 }
 
@@ -112,6 +114,7 @@ var attrs = map[string][]string{
 	"button":   {"id", "cancel"},
 	"progress": {"label", "value", "max"},
 	"status":   {"label", "state"},
+	"image":    {"src", "label"},
 }
 
 // Error is a problem with a spec, at Line (from 1, 0 for none).
@@ -280,7 +283,7 @@ func (p *parser) attrs(s xml.StartElement) (map[string]string, error) {
 	return out, nil
 }
 
-var elements = "text, input, choice, button, progress, status"
+var elements = "text, input, choice, button, progress, status, image"
 
 // item reads one element inside <form>, its start tag s already read.
 func (p *parser) item(s xml.StartElement) (Item, error) {
@@ -373,6 +376,12 @@ func (p *parser) item(s xml.StartElement) (Item, error) {
 		}
 		if it.Label == "" && it.Text == "" {
 			return Item{}, p.fail(`<status> needs a label or text: <status label="Tests" state="ok">passed</status>`)
+		}
+	case Image:
+		it.Src = strings.TrimSpace(a["src"])
+		it.Text = oneLine(it.Text)
+		if it.Src == "" {
+			return Item{}, p.fail(`<image> needs a src path, such as <image src="design/shot.png"/>`)
 		}
 	}
 	if it.Kind == Input || it.Kind == Choice || it.Kind == Button {

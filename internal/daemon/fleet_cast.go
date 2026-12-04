@@ -14,6 +14,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/guard"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -25,8 +26,10 @@ import (
 
 type preparedAgent struct {
 	agent    roster.Agent
+	roster   []roster.Agent
 	settings config.Settings
 	preset   config.AgentPreset
+	model    string // roster model id chosen by Cast (or matched from driver override)
 	args     []string
 	cli      model.Provider
 	lane     string
@@ -99,7 +102,7 @@ func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot, sessionID
 
 	var preset config.AgentPreset
 	var args []string
-	var reason string
+	var modelID, reason string
 
 	if m.DriverOverride != "" || m.DriverReason != "" {
 		if strings.TrimSpace(m.DriverOverride) == "" || strings.TrimSpace(m.DriverReason) == "" {
@@ -110,40 +113,14 @@ func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot, sessionID
 			return nil, fmt.Errorf("no [[agents.preset]] named %q", m.DriverOverride)
 		}
 		preset, args = p, slices.Clone(p.Args)
+		mdl, _, _ := config.SplitArgs(p.Agent, p.Args)
+		modelID = fleet.MatchModelID(fleet.ProviderFamily(agent.Identify("", p.Agent)), mdl)
 		reason = preset.Name + ": " + logs.Redact(strings.TrimSpace(m.DriverReason))
 	} else {
-		scores := roster.ComputeScores(roster.Boards(), nil, settings.Models.Overrides)
-		state := fleet.RouteState{
-			Now:              time.Now(),
-			Limits:           limits,
-			ProfileCooldowns: cooldowns,
-			Env:              m.Env,
-		}
-		env := roster.Env{
-			Scores:     scores,
-			FamiliesOn: fleet.FamiliesOn(settings, d.lookPath(), m.LanePrograms),
-			Cycle:      cycle,
-			OverQuota:  fleet.OverQuotaFunc(settings, state),
-			Author:     author,
-		}
-		pick := roster.Cast(ag, env)
-		if pick.Model == "" {
-			var outs []string
-			for _, r := range pick.Ranked {
-				if r.Out != "" {
-					outs = append(outs, fmt.Sprintf("%s (%s)", r.Model, r.Out))
-				}
-			}
-			return nil, fmt.Errorf("no eligible model for agent %q: %s", ag.Name, strings.Join(outs, ", "))
-		}
 		var err error
-		preset, args, err = fleet.ResolvePreset(settings, pick.Model, ag.Effort)
+		preset, args, modelID, reason, err = d.castNamedAgent(settings, ag, cycle, limits, cooldowns, author, m.Env, m.LanePrograms)
 		if err != nil {
 			return nil, err
-		}
-		reason = pick.Reason
-		if ag.OtherFamily && author == "" && reason == "auto" {
-			reason = "author-unknown"
 		}
 	}
 
@@ -166,14 +143,61 @@ func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot, sessionID
 
 	return &preparedAgent{
 		agent:    ag,
+		roster:   agents,
 		settings: settings,
 		preset:   preset,
+		model:    modelID,
 		args:     args,
 		cli:      agent.Identify("", preset.Agent),
 		lane:     lane,
 		contract: contract,
 		reason:   reason,
 	}, nil
+}
+
+func (d *Daemon) castNamedAgent(
+	settings config.Settings,
+	ag roster.Agent,
+	cycle map[string]string,
+	limits []flow.Limit,
+	cooldowns map[string]map[model.Provider]time.Time,
+	author string,
+	envVars []string,
+	extraPrograms map[string]string,
+) (preset config.AgentPreset, args []string, modelID, reason string, err error) {
+	scores := roster.ComputeScores(roster.Boards(), nil, settings.Models.Overrides)
+	state := fleet.RouteState{
+		Now:              time.Now(),
+		Limits:           limits,
+		ProfileCooldowns: cooldowns,
+		Env:              envVars,
+	}
+	env := roster.Env{
+		Scores:     scores,
+		FamiliesOn: fleet.FamiliesOn(settings, d.lookPath(), extraPrograms),
+		Cycle:      cycle,
+		OverQuota:  fleet.OverQuotaFunc(settings, state),
+		Author:     author,
+	}
+	pick := roster.Cast(ag, env)
+	if pick.Model == "" {
+		var outs []string
+		for _, r := range pick.Ranked {
+			if r.Out != "" {
+				outs = append(outs, fmt.Sprintf("%s (%s)", r.Model, r.Out))
+			}
+		}
+		return config.AgentPreset{}, nil, "", "", fmt.Errorf("no eligible model for agent %q: %s", ag.Name, strings.Join(outs, ", "))
+	}
+	preset, args, err = fleet.ResolvePreset(settings, pick.Model, ag.Effort)
+	if err != nil {
+		return config.AgentPreset{}, nil, "", "", err
+	}
+	reason = pick.Reason
+	if ag.OtherFamily && author == "" && reason == "auto" {
+		reason = "author-unknown"
+	}
+	return preset, args, pick.Model, reason, nil
 }
 
 // finalizeNamedAgent checks skills in workDir, builds the ordered first prompt,

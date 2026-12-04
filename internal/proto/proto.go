@@ -324,8 +324,12 @@ const Version = 18
 //
 // Level 126 added named agent casting: NewWorkspace.Agent, FleetPlan.Cast,
 // and Lane.Skills / Lane.SkillWarnings.
-const Level = 126
+//
+// Level 127 added agent stages on lanes and tasks: Lane.Stages,
+// Lane.StageIndex, Lane.SignOff and FleetTask.Stages.
+const Level = 127
 
+const StagesLevel = 127
 const NamedAgentsLevel = 126
 const FleetRoutingLevel = 117
 const FleetLaunchPathsLevel = 119

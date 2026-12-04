@@ -1,0 +1,481 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/guard"
+	"github.com/quanticstudios/pitwall/internal/layout"
+	"github.com/quanticstudios/pitwall/internal/logs"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+)
+
+const (
+	maxStageReport  = 6000
+	stageStatWait   = 15 * time.Second
+	defaultSendBack = "Please revise the design."
+)
+
+func stageSignOffFormID(wsID string) string { return "stage-signoff-" + wsID }
+
+func (d *Daemon) stageCtx() context.Context {
+	if d.served != nil {
+		return d.served
+	}
+	return context.Background()
+}
+
+// initLaneStages populates lane.Stages and lane.StageIndex for a newly launched
+// named-agent workspace. Explicit stages on a fleet task take precedence when
+// they include the launched agent; otherwise the chain follows hands_off_to.
+func initLaneStages(lane *model.Lane, pa *preparedAgent, paneModel, driver string, taskStages []string, now time.Time) {
+	if pa == nil {
+		return
+	}
+	var chain []string
+	idx := 0
+	if len(taskStages) > 0 {
+		if i := slices.Index(taskStages, pa.agent.Name); i >= 0 {
+			chain = slices.Clone(taskStages)
+			idx = i
+		}
+	}
+	if len(chain) == 0 {
+		chain = fleet.StageChain(pa.roster, pa.agent.Name)
+	}
+	if len(chain) == 0 {
+		return
+	}
+	steps := make([]model.StageStep, len(chain))
+	for i, name := range chain {
+		steps[i] = model.StageStep{Agent: name}
+	}
+	steps[idx].Model = cmp.Or(pa.model, paneModel)
+	steps[idx].Driver = driver
+	steps[idx].StartedAt = now
+	lane.Stages = steps
+	lane.StageIndex = idx
+}
+
+// onStageReplyLocked inspects a completed turn's final reply on pane p and
+// returns any post-unlock stage transition work: opening the designer sign-off
+// form, advancing automatically to the next stage, or ending the chain.
+// Callers hold d.mu.
+func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, now time.Time) func() {
+	if _, isReview := d.reviews[p.ID]; isReview {
+		return nil
+	}
+	w := d.workspace(p.WorkspaceID)
+	if w == nil || len(w.Lane.Stages) == 0 || w.Lane.StageIndex < 0 || w.Lane.StageIndex >= len(w.Lane.Stages) {
+		return nil
+	}
+	if w.Lane.SignOff != nil || d.stageAdvancing[w.ID] {
+		return nil
+	}
+	if d.agentPane(*w) != p.ID {
+		return nil
+	}
+	status, line, body := parseReport(reply)
+	if status != model.ReportDone {
+		return nil
+	}
+
+	fromIdx := w.Lane.StageIndex
+	if fromIdx+1 >= len(w.Lane.Stages) {
+		stages := slices.Clone(w.Lane.Stages)
+		stages[fromIdx].FinishedAt = now
+		w.Lane.Stages = stages
+		w.Lane.StageIndex = len(stages)
+		d.changed()
+		return nil
+	}
+
+	curAgent := w.Lane.Stages[fromIdx].Agent
+	nextAgent := w.Lane.Stages[fromIdx+1].Agent
+	wsID, paneID := w.ID, p.ID
+	workDir := cmp.Or(w.Path, d.st.LivePath(*w))
+	ticket := d.st.Ticket(*w)
+	cleanReport := cut(logs.Redact(reply), maxStageReport)
+	summary := logs.Redact(cmp.Or(body, line))
+
+	if d.stageAdvancing == nil {
+		d.stageAdvancing = map[string]bool{}
+	}
+	d.stageAdvancing[wsID] = true
+
+	if fleet.NeedsSignOff(curAgent, nextAgent) {
+		return func() {
+			spec := fleet.ExtractDesignSpec(cleanReport, workDir, ticket)
+			images := fleet.ExtractDesignImages(cleanReport, workDir)
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			delete(d.stageAdvancing, wsID)
+			w := d.workspace(wsID)
+			if w == nil || d.panes[paneID] == nil || w.Lane.StageIndex != fromIdx || w.Lane.SignOff != nil {
+				return
+			}
+			so := &model.StageSignOff{
+				NextAgent: nextAgent,
+				Spec:      spec,
+				Summary:   summary,
+				Report:    cleanReport,
+				Images:    images,
+			}
+			w.Lane.SignOff = so
+			if err := d.openStageSignOffLocked(w, paneID, ticket, so); err != nil {
+				log.Printf("fleet: tab %s: open sign-off form: %v", wsID, err)
+				w.Lane.SignOff = nil
+				return
+			}
+			d.changed()
+		}
+	}
+
+	return func() {
+		d.worktreeJobs.Go(func() {
+			if err := d.advanceStage(d.stageCtx(), wsID, paneID, fromIdx, "", cleanReport, false); err != nil {
+				log.Printf("fleet: tab %s: stage hand-off to %s: %v", wsID, nextAgent, err)
+			}
+		})
+	}
+}
+
+// openStageSignOffLocked opens the daemon-owned sign-off form over w's tab.
+// Callers hold d.mu.
+func (d *Daemon) openStageSignOffLocked(w *model.Workspace, paneID, ticket string, so *model.StageSignOff) error {
+	spec := fleet.BuildSignOffFormSpec(ticket, so.Summary, so.Spec, so.Images)
+	wsID := w.ID
+	fromIdx := w.Lane.StageIndex
+	copySO := *so
+	copySO.Images = slices.Clone(so.Images)
+	return d.openDaemonFormLocked(stageSignOffFormID(wsID), paneID, spec, func(ctx context.Context, m proto.FormAnswer) error {
+		return d.handleSignOffAnswer(ctx, wsID, paneID, fromIdx, copySO, m)
+	})
+}
+
+// restoreStageSignOffs reopens any sign-off forms that were waiting when the
+// daemon last saved state. Callers hold d.mu.
+func (d *Daemon) restoreStageSignOffs() {
+	for i := range d.st.Workspaces {
+		w := &d.st.Workspaces[i]
+		if w.Lane.SignOff == nil || w.Lane.StageIndex < 0 || w.Lane.StageIndex >= len(w.Lane.Stages) {
+			continue
+		}
+		paneID := d.agentPane(*w)
+		if paneID == "" {
+			if aps := d.st.AgentPanes(*w); len(aps) > 0 {
+				paneID = aps[0].Pane.ID
+			} else if len(w.Tabs) > 0 {
+				if ps := layout.Panes(w.Tabs[0].Layout); len(ps) > 0 {
+					paneID = ps[0]
+				}
+			}
+		}
+		if paneID == "" {
+			continue
+		}
+		if err := d.openStageSignOffLocked(w, paneID, d.st.Ticket(*w), w.Lane.SignOff); err != nil {
+			log.Printf("fleet: tab %s: restore sign-off form: %v", w.ID, err)
+		}
+	}
+}
+
+func (d *Daemon) handleSignOffAnswer(ctx context.Context, wsID, paneID string, fromIdx int, signOff model.StageSignOff, m proto.FormAnswer) error {
+	if m.Closed || m.Cancel {
+		d.mu.Lock()
+		if w := d.workspace(wsID); w != nil && w.Lane.SignOff != nil {
+			w.Lane.SignOff = nil
+			d.changed()
+		}
+		d.mu.Unlock()
+		return nil
+	}
+	var ans struct {
+		Button string `json:"button"`
+		Note   string `json:"note"`
+	}
+	if err := json.Unmarshal([]byte(m.Answers), &ans); err != nil {
+		return fmt.Errorf("invalid sign-off answer: %w", err)
+	}
+	switch strings.ToLower(strings.TrimSpace(ans.Button)) {
+	case "send-back", "send back":
+		d.mu.Lock()
+		if w := d.workspace(wsID); w != nil {
+			w.Lane.SignOff = nil
+			if w.Lane.StageIndex >= 0 && w.Lane.StageIndex < len(w.Lane.Stages) {
+				stages := slices.Clone(w.Lane.Stages)
+				stages[w.Lane.StageIndex].FinishedAt = time.Time{}
+				w.Lane.Stages = stages
+			}
+			d.changed()
+		}
+		d.mu.Unlock()
+		note := cmp.Or(strings.TrimSpace(ans.Note), defaultSendBack)
+		_, err := d.enqueueFleetSend(proto.Send{Pane: paneID, Text: note}, "", false, 0, nil, false, model.FleetYou, model.FleetSend, "")
+		return err
+	case "build", "build it":
+		d.mu.Lock()
+		if d.stageAdvancing[wsID] {
+			d.mu.Unlock()
+			return fmt.Errorf("stage hand-off is already in progress for tab %s", wsID)
+		}
+		if d.stageAdvancing == nil {
+			d.stageAdvancing = map[string]bool{}
+		}
+		d.stageAdvancing[wsID] = true
+		if w := d.workspace(wsID); w != nil {
+			w.Lane.SignOff = nil
+			d.changed()
+		}
+		d.mu.Unlock()
+		return d.advanceStage(ctx, wsID, paneID, fromIdx, signOff.Spec, signOff.Report, true)
+	default:
+		d.mu.Lock()
+		if w := d.workspace(wsID); w != nil && w.Lane.SignOff != nil {
+			w.Lane.SignOff = nil
+			d.changed()
+		}
+		d.mu.Unlock()
+		return fmt.Errorf("unknown sign-off button %q", ans.Button)
+	}
+}
+
+// advanceStage casts the next agent in wsID's stage chain, replaces oldPane in
+// the same worktree and branch, carries forward the spec path and previous
+// stage report, and records the stage transition on the lane.
+func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx int, specPath, lastReport string, signedOff bool) error {
+	defer func() {
+		d.mu.Lock()
+		delete(d.stageAdvancing, wsID)
+		d.mu.Unlock()
+	}()
+
+	var s config.Settings
+	if d.o.Fleet != nil {
+		s = d.o.Fleet()
+	}
+	if d.o.Limits != nil {
+		d.refreshFleetLimits(ctx, s)
+	}
+
+	d.mu.Lock()
+	w := d.workspace(wsID)
+	old := d.panes[oldPane]
+	if w == nil || old == nil {
+		d.mu.Unlock()
+		return fmt.Errorf("tab %s or pane %s closed", wsID, oldPane)
+	}
+	if w.Lane.StageIndex != fromIdx || fromIdx+1 >= len(w.Lane.Stages) {
+		d.mu.Unlock()
+		return fmt.Errorf("tab %s is no longer on stage %d", wsID, fromIdx)
+	}
+	var guarded bool
+	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == oldPane }); i >= 0 {
+		guarded = slices.ContainsFunc(d.st.Panes[i].Env, guard.EnvOn)
+	}
+	lane := w.Lane
+	fromAgent := lane.Stages[fromIdx].Agent
+	nextIdx := fromIdx + 1
+	nextAgent := lane.Stages[nextIdx].Agent
+	workDir := cmp.Or(w.Path, d.st.LivePath(*w))
+	repoRoot := cmp.Or(w.WorktreeRoot, w.RepoRoot)
+	profEnv := d.profileEnv(w)
+	owner, task, hasTask := d.st.FleetTaskOf(w.ID)
+	owner = cmp.Or(owner, w.Parent)
+	sessionID := w.SessionID
+	branch := w.Branch
+	ticket := d.st.Ticket(*w)
+	prNum := d.st.PRs[w.ID].Number
+	taskID := ""
+	if hasTask {
+		taskID = task.ID
+	}
+	existingSpec := lane.SpecPath()
+	cycle := fleet.CycleCastFromState(d.st, owner, sessionID)
+	limits := slices.Clone(d.routing.limits)
+	cooldowns := cloneCooldowns(d.routing.cooldowns)
+	stSnap := d.snapshot()
+	parentID := w.Parent
+	key := prKey(workDir, w.Branch)
+	d.mu.Unlock()
+
+	if len(limits) == 0 && d.o.Limits != nil {
+		limits = d.o.Limits()
+	}
+
+	fail := func(err error) error {
+		var notes []note
+		d.mu.Lock()
+		d.st.Notice = fmt.Sprintf("Stage hand-off to %s failed: %v", nextAgent, err)
+		if !signedOff && parentID != "" {
+			if cur := d.workspace(wsID); cur != nil {
+				if p := d.workspace(parentID); p != nil {
+					if to := d.agentPane(*p); to != "" {
+						notes = append(notes, note{
+							pane: to,
+							text: fmt.Sprintf("pitwall: worker %s: stage hand-off from %s to %s failed: %v", d.workerName(*cur, oldPane), fromAgent, nextAgent, err),
+							kind: model.FleetEscalation,
+						})
+					}
+				}
+			}
+		}
+		d.changed()
+		d.mu.Unlock()
+		d.sendNotes(notes)
+		return err
+	}
+
+	agents, loadErrs := fleet.LoadRoster(s, repoRoot)
+	for _, err := range loadErrs {
+		log.Printf("fleet: roster load: %v", err)
+	}
+	nextAg, ok := fleet.FindAgent(agents, nextAgent)
+	if !ok {
+		return fail(fmt.Errorf("unknown agent %q (see pitwall agents ls)", nextAgent))
+	}
+
+	var author string
+	if nextAg.OtherFamily {
+		author = fleet.StageAuthorModel(lane, s, nextIdx)
+		if author == "" {
+			author = fleet.AuthorModelFromState(stSnap, s, owner, taskID, ticket, branch, prNum)
+		}
+	}
+	preset, args, modelID, reason, err := d.castNamedAgent(s, nextAg, cycle, limits, cooldowns, author, profEnv, nil)
+	if err != nil {
+		return fail(err)
+	}
+	contract, err := s.Fleet.ReadContract()
+	if err != nil {
+		return fail(err)
+	}
+	var stat string
+	if d.o.DiffStat != nil {
+		sctx, cancel := context.WithTimeout(ctx, stageStatWait)
+		stat, _ = d.o.DiffStat(sctx, workDir)
+		cancel()
+	}
+	effectiveSpec := cmp.Or(specPath, existingSpec)
+	taskBrief := fleet.StageHandoffBrief(fromAgent, nextAgent, effectiveSpec, lastReport, stat, signedOff)
+
+	laneName := lane.Name
+	if slices.Contains(config.LaneNames, nextAg.Lane) {
+		laneName = nextAg.Lane
+	}
+	pa := &preparedAgent{
+		agent:    nextAg,
+		roster:   agents,
+		settings: s,
+		preset:   preset,
+		model:    modelID,
+		args:     args,
+		cli:      agent.Identify("", preset.Agent),
+		lane:     laneName,
+		contract: contract,
+		reason:   reason,
+	}
+	nw := proto.NewWorkspace{
+		LaneBrief: taskBrief,
+		Guard:     guarded || s.GuardWorkers && parentID != "",
+		Env:       profEnv,
+	}
+	if err := d.finalizeNamedAgent(pa, workDir, &nw); err != nil {
+		return fail(err)
+	}
+
+	d.mu.Lock()
+	w = d.workspace(wsID)
+	if w == nil || d.panes[oldPane] != old || w.Lane.StageIndex != fromIdx {
+		d.mu.Unlock()
+		return fmt.Errorf("the worker's tab or stage changed before hand-off")
+	}
+	ti := paneTab(w, oldPane)
+	if ti < 0 {
+		d.mu.Unlock()
+		return fmt.Errorf("pane %s is in no tab", oldPane)
+	}
+	id := newID()
+	if err := d.start(id, nw.Cmd, w.Path, w.Ports, nw.Env); err != nil {
+		d.mu.Unlock()
+		return fail(err)
+	}
+	p := paneRecord(id, w.ID, w.Path, nw.Cmd, nw.Env)
+	d.st.Panes = append(d.st.Panes, p)
+
+	handoffNote := fmt.Sprintf("Hand-off: %s → %s (%s)", fromAgent, nextAg.Name, preset.Name)
+	if effectiveSpec != "" {
+		handoffNote += " with " + effectiveSpec
+	}
+	fm := d.newFleetMessage(model.FleetActor{Kind: model.FleetPitwall}, id, model.FleetSend, handoffNote)
+	d.fleetJournal.add(fm, model.FleetDelivered)
+
+	l := w.Lane
+	prevModel := d.settingsOf(oldPane).model
+	if i := slices.IndexFunc(d.st.Panes, func(sp model.Pane) bool { return sp.ID == oldPane }); i >= 0 {
+		prevModel = cmp.Or(prevModel, d.st.Panes[i].Model)
+	}
+	w.Tabs[ti].Layout = d.o.Split(w.Tabs[ti].Layout, oldPane, id, layout.Horizontal)
+	closing := d.removePane(oldPane)
+	if w = d.workspace(wsID); w != nil {
+		now := time.Now()
+		stages := slices.Clone(l.Stages)
+		if stages[fromIdx].FinishedAt.IsZero() {
+			stages[fromIdx].FinishedAt = now
+		}
+		if signedOff {
+			stages[fromIdx].SignedOff = now
+		}
+		if specPath != "" && stages[fromIdx].Spec == "" {
+			stages[fromIdx].Spec = specPath
+		}
+		stages[nextIdx].Model = cmp.Or(pa.model, p.Model)
+		stages[nextIdx].Driver = preset.Name
+		stages[nextIdx].StartedAt = now
+
+		tb := s.Fleet.Timebox(pa.lane)
+		if tb == 0 {
+			tb = l.Timebox
+		}
+		w.Lane = model.Lane{
+			Name:          pa.lane,
+			Agent:         nextAg.Name,
+			Skills:        pa.skills,
+			SkillWarnings: pa.warnings,
+			Driver:        preset.Name,
+			Model:         cmp.Or(p.Model, pa.model),
+			Effort:        cmp.Or(p.Effort, nextAg.Effort),
+			PrevDriver:    l.Driver,
+			PrevModel:     cmp.Or(prevModel, l.Model),
+			RouteReason:   pa.reason,
+			Outcome:       l.Outcome,
+			Start:         now,
+			OrigStart:     cmp.Or(l.OrigStart, l.Start),
+			AttemptStart:  now,
+			Timebox:       tb,
+			Nudge:         l.Nudge,
+			Stages:        stages,
+			StageIndex:    nextIdx,
+			SignOff:       nil,
+		}
+		// Record a fresh attempt without incrementing CI respawn count.
+		d.fleetAttempt(w, nil, now)
+	}
+	delete(d.prs.sent, key)
+	delete(d.prs.red, key)
+	d.changed()
+	d.mu.Unlock()
+	closeAll(closing)
+	log.Printf("fleet: tab %s: stage %s -> %s (%s) in place of pane %s", wsID, fromAgent, nextAg.Name, preset.Name, oldPane)
+	return nil
+}

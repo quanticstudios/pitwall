@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -44,16 +45,45 @@ func (d *Daemon) openForm(c *client, m proto.OpenForm) error {
 	if i >= 0 {
 		return fmt.Errorf("form %s is open already; update it with pitwall form --id %s --update", m.ID, m.ID)
 	}
+	return d.insertFormLocked(c, m, f, nil)
+}
+
+// openDaemonFormLocked opens a daemon-owned form through the same state and
+// activity path as pitwall form, calling cb outside d.mu when answered.
+// Callers hold d.mu.
+func (d *Daemon) openDaemonFormLocked(id, pane, spec string, cb func(context.Context, proto.FormAnswer) error) error {
+	f, err := form.Parse([]byte(spec))
+	if err != nil {
+		return fmt.Errorf("form %s: %w", id, err)
+	}
+	if id == "" {
+		return fmt.Errorf("a form needs an id")
+	}
+	if slices.ContainsFunc(d.st.Forms, func(cur model.Form) bool { return cur.ID == id }) {
+		return fmt.Errorf("form %s is open already", id)
+	}
+	return d.insertFormLocked(nil, proto.OpenForm{ID: id, Pane: pane, Spec: spec}, f, cb)
+}
+
+func (d *Daemon) insertFormLocked(c *client, m proto.OpenForm, f *form.Form, cb func(context.Context, proto.FormAnswer) error) error {
 	ws, _, ok := d.formTarget(m.Pane)
 	if !ok {
 		return fmt.Errorf("no pane %s", m.Pane)
 	}
 	nf := model.Form{ID: m.ID, WorkspaceID: ws, PaneID: m.Pane, Spec: m.Spec, Title: f.Title, Waits: f.Waits(), OpenedAt: time.Now()}
 	d.st.Forms = append(d.st.Forms, nf)
-	if d.formOwner == nil {
-		d.formOwner = map[string]*client{}
+	if c != nil {
+		if d.formOwner == nil {
+			d.formOwner = map[string]*client{}
+		}
+		d.formOwner[m.ID] = c
 	}
-	d.formOwner[m.ID] = c
+	if cb != nil {
+		if d.formCallbacks == nil {
+			d.formCallbacks = map[string]func(context.Context, proto.FormAnswer) error{}
+		}
+		d.formCallbacks[m.ID] = cb
+	}
 	if w := d.workspace(ws); w != nil && nf.Waits {
 		w.UpdatedAt = nf.OpenedAt
 		// This new question wakes its family even when clock timestamps tie.
@@ -70,27 +100,34 @@ func (d *Daemon) openForm(c *client, m proto.OpenForm) error {
 }
 
 // answerForm is proto.FormAnswer: the first answer goes to the form's
-// owner and ends the form; later ones find it gone.
-func (d *Daemon) answerForm(m proto.FormAnswer) error {
+// owner (or daemon callback) and ends the form; later ones find it gone.
+func (d *Daemon) answerForm(ctx context.Context, m proto.FormAnswer) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	i := slices.IndexFunc(d.st.Forms, func(f model.Form) bool { return f.ID == m.ID })
 	if i < 0 {
+		d.mu.Unlock()
 		return fmt.Errorf("no form %s is open", m.ID)
 	}
 	f := d.st.Forms[i]
 	d.st.Forms = slices.Delete(d.st.Forms, i, i+1)
-	if c := d.formOwner[m.ID]; c != nil {
+	c := d.formOwner[m.ID]
+	cb := d.formCallbacks[m.ID]
+	delete(d.formOwner, m.ID)
+	delete(d.formCallbacks, m.ID)
+	if c != nil {
 		c.queue(m)
-		if f.Waits && !m.Closed && d.fleetJournal.path != "" {
-			if text := formAnswerExcerpt(f.Spec, m); text != "" {
-				fm := d.newFleetMessage(model.FleetActor{Kind: model.FleetYou}, f.PaneID, model.FleetForm, text)
-				d.fleetJournal.add(fm, model.FleetDelivered)
-			}
+	}
+	if (c != nil || cb != nil) && f.Waits && !m.Closed && d.fleetJournal.path != "" {
+		if text := formAnswerExcerpt(f.Spec, m); text != "" {
+			fm := d.newFleetMessage(model.FleetActor{Kind: model.FleetYou}, f.PaneID, model.FleetForm, text)
+			d.fleetJournal.add(fm, model.FleetDelivered)
 		}
 	}
-	delete(d.formOwner, m.ID)
 	d.changed()
+	d.mu.Unlock()
+	if cb != nil {
+		return cb(ctx, m)
+	}
 	return nil
 }
 
@@ -119,6 +156,9 @@ func formAnswerExcerpt(spec string, m proto.FormAnswer) string {
 
 // dropForms ends the forms client c opened, as it disconnects.
 func (d *Daemon) dropForms(c *client) {
+	if c == nil {
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	n := len(d.st.Forms)
@@ -159,6 +199,12 @@ func (d *Daemon) dropOrphanForms() {
 			c.queue(proto.FormAnswer{ID: f.ID, Closed: true})
 		}
 		delete(d.formOwner, f.ID)
+		if _, hasCB := d.formCallbacks[f.ID]; hasCB {
+			delete(d.formCallbacks, f.ID)
+			if w := d.workspace(f.WorkspaceID); w != nil && f.ID == stageSignOffFormID(w.ID) {
+				w.Lane.SignOff = nil
+			}
+		}
 		return true
 	})
 }

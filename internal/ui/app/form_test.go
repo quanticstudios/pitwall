@@ -1,7 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -150,5 +155,57 @@ func TestFormSyncKeepsInput(t *testing.T) {
 	fu.sync("<form><frob/></form>")
 	if fu.f != nil || fu.bad == "" || len(fu.buttons()) != 1 || !fu.buttons()[0].Cancel {
 		t.Fatalf("a spec that does not parse should offer Cancel alone: %+v", fu.buttons())
+	}
+}
+
+// A sign-off form renders local PNG screenshots, tolerates missing images, and
+// submits "Build it" or "Send back" with the typed note.
+func TestFormSignOffImageAndButtons(t *testing.T) {
+	b, u, frame, _ := formWindow(t)
+	dir := t.TempDir()
+	shot := filepath.Join(dir, "design", "card.png")
+	if err := os.MkdirAll(filepath.Dir(shot), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, 16, 12))
+	img.Set(0, 0, color.NRGBA{R: 200, G: 120, B: 40, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shot, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.st.Workspaces[0].Path = dir
+	spec := `<form title="Design sign-off">
+  <status label="Spec" state="ok">design/ENG-3600.md</status>
+  <text>Card ready.</text>
+  <image src="design/card.png" label="design/card.png"/>
+  <image src="design/missing.png" label="design/missing.png"/>
+  <input id="note" label="Note for designer" lines="3"/>
+  <button id="build">Build it</button>
+  <button id="send-back">Send back</button>
+</form>`
+	b.AddForm(model.Form{ID: "so1", WorkspaceID: u.nav.workspace, PaneID: u.nav.focused(), Spec: spec, Title: "Design sign-off", Waits: true})
+	frame()
+	frame()
+	fu := u.forms["so1"]
+	if fu == nil || fu.f == nil {
+		t.Fatal("sign-off form did not render")
+	}
+	fi := fu.imgs[shot]
+	if fi == nil || !fi.loaded || fi.size != image.Pt(16, 12) {
+		t.Fatalf("loaded screenshot = %+v, want 16x12", fi)
+	}
+	miss := fu.imgs[filepath.Join(dir, "design", "missing.png")]
+	if miss == nil || !miss.loaded || miss.err == "" {
+		t.Fatalf("missing screenshot should record an error fallback: %+v", miss)
+	}
+	fu.edit["note"].SetText("Wider margin")
+	fu.click("b1").Click() // Send back
+	frame()
+	got := sentOf[proto.FormAnswer](b)
+	if len(got) != 1 || got[0].Cancel || got[0].Answers != `{"button":"send-back","note":"Wider margin"}` {
+		t.Fatalf("Send back answers = %+v", got)
 	}
 }

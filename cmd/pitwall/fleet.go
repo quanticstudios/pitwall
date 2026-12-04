@@ -157,6 +157,7 @@ type fleetMapRow struct {
 	Base      string            `json:"base_branch"`
 	Lane      string            `json:"lane"`
 	Driver    string            `json:"driver"`
+	Stages    []string          `json:"stages"`
 	WaitsFor  []json.RawMessage `json:"waits_for"`
 	WaitUntil model.WaitUntil   `json:"wait_until"`
 }
@@ -208,7 +209,7 @@ func readFleetMap(in io.Reader) (model.FleetPatch, error) {
 		if strings.TrimSpace(row.Ticket) == "" {
 			return model.FleetPatch{}, errors.New("ticket is required")
 		}
-		t := model.FleetTask{ID: row.Ticket, Ticket: row.Ticket, Title: row.Title, Stack: row.Stack, Branch: row.Branch, Onto: row.Base, Lane: row.Lane, Driver: row.Driver}
+		t := model.FleetTask{ID: row.Ticket, Ticket: row.Ticket, Title: row.Title, Stack: row.Stack, Branch: row.Branch, Onto: row.Base, Lane: row.Lane, Driver: row.Driver, Stages: row.Stages}
 		for _, raw := range row.WaitsFor {
 			wait := model.FleetWait{Until: row.WaitUntil}
 			if raw[0] == '"' {

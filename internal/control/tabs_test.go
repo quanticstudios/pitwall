@@ -149,3 +149,24 @@ func TestRowsKeepMainPaneState(t *testing.T) {
 		}
 	})
 }
+
+func TestTabsStageFields(t *testing.T) {
+	st := driveState(model.ProviderClaude, model.StateWorking, false, 0)
+	if rows := Tabs(st, "m", nil); rows[0].Stage != "" || len(rows[0].Stages) != 0 || rows[0].StageChain != "" {
+		t.Fatalf("unstaged tab should omit stage fields: %+v", rows[0])
+	}
+	st.Workspaces[0].Lane = model.Lane{
+		Agent: "frontend",
+		Stages: []model.StageStep{
+			{Agent: "designer"},
+			{Agent: "frontend"},
+			{Agent: "reviewer"},
+			{Agent: "qa"},
+		},
+		StageIndex: 1,
+	}
+	rows := Tabs(st, "m", nil)
+	if rows[0].Stage != "frontend" || rows[0].StageChain != "designer ✓ → frontend ● → reviewer → qa" || len(rows[0].Stages) != 4 {
+		t.Fatalf("staged tab row = %+v", rows[0])
+	}
+}

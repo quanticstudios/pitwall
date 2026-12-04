@@ -89,31 +89,34 @@ const (
 
 // Lane is one worker or queued task.
 type Lane struct {
-	ID         string // the worker tab id, or owner + "/" + task id when queued
-	Workspace  string // "" when queued
-	Owner      string // the orchestrator tab
-	Task       string // the fleet task id, "" for a worker with none
-	Ticket     string
-	Title      string
-	Branch     string
-	Onto       string
-	Queued     bool
-	WaitsFor   []Wait
-	Stage      Stage
-	Attention  Attention
-	State      model.LaneState // the Crew phase, "" when queued
-	Driver     Driver
-	Agent      string   // named agent role, "" when unset
-	Skills     []string // loaded skill names
-	Lane       string   // small, normal or big
-	Start      time.Time
-	Timebox    time.Duration
-	Elapsed    time.Duration // to now, or to its last phase change once done
-	StateSince time.Time     `json:",omitempty"` // when l entered its current state
-	StateFor   time.Duration `json:",omitempty"` // time spent in the current state at build time
-	Additions  int
-	Deletions  int
-	Crew       []Crew
+	ID           string // the worker tab id, or owner + "/" + task id when queued
+	Workspace    string // "" when queued
+	Owner        string // the orchestrator tab
+	Task         string // the fleet task id, "" for a worker with none
+	Ticket       string
+	Title        string
+	Branch       string
+	Onto         string
+	Queued       bool
+	WaitsFor     []Wait
+	Stage        Stage
+	Attention    Attention
+	State        model.LaneState // the Crew phase, "" when queued
+	Driver       Driver
+	Agent        string   // named agent role, "" when unset
+	Skills       []string // loaded skill names
+	CurrentStage string   // active stage name (or "done"), "" when unstaged
+	StageChain   string   // e.g. "designer ✓ → frontend ● → reviewer → qa"
+	Spec         string   // design spec path from an earlier stage, if any
+	Lane         string   // small, normal or big
+	Start        time.Time
+	Timebox      time.Duration
+	Elapsed      time.Duration // to now, or to its last phase change once done
+	StateSince   time.Time     `json:",omitempty"` // when l entered its current state
+	StateFor     time.Duration `json:",omitempty"` // time spent in the current state at build time
+	Additions    int
+	Deletions    int
+	Crew         []Crew
 	// Escalated is set once pitwall has started a replacement agent on the
 	// lane after repeat red checks: the outcome counts a respawn. Telling
 	// the parent, or a respawn that failed to start, leaves it false.
@@ -288,7 +291,8 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	l := &Lane{
 		ID: w.ID, Workspace: w.ID, Owner: owner, Branch: w.Branch,
 		Ticket: st.Ticket(w), Title: name(w), Agent: w.Lane.Agent,
-		Skills: slices.Clone(w.Lane.Skills), Lane: w.Lane.Name,
+		Skills: slices.Clone(w.Lane.Skills), CurrentStage: w.Lane.CurrentStage(),
+		StageChain: w.Lane.StageChain(), Spec: w.Lane.SpecPath(), Lane: w.Lane.Name,
 		State: st.WorkerLaneState(w), Timebox: w.Lane.Timebox,
 	}
 	outcome := w.Lane.Outcome
@@ -363,6 +367,10 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 	l := &Lane{
 		ID: owner + "/" + t.ID, Owner: owner, Task: t.ID, Ticket: t.Ticket, Title: t.Title,
 		Onto: t.Onto, Queued: true, Lane: t.Lane, Driver: Driver{Preset: t.Driver},
+	}
+	if len(t.Stages) > 0 {
+		l.CurrentStage = t.Stages[0]
+		l.StageChain = strings.Join(t.Stages, " → ")
 	}
 	for _, w := range t.WaitsFor {
 		dep := Wait{Task: w.Task, Until: w.Until}
