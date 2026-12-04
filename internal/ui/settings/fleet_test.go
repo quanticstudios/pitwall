@@ -805,6 +805,28 @@ func TestFleetOutcomesTable(t *testing.T) {
 	}
 }
 
+func TestFleetAgentOutcomesTable(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	now := time.Now()
+	p := &Page{th: theme.Dark(), Repo: repo}
+	p.fl.path = filepath.Join(dir, "timing.jsonl")
+	writeTiming(t, p.fl.path,
+		timelog.Event{V: 3, T: now.Add(-31 * 24 * time.Hour), Kind: timelog.Turn},
+		timelog.Event{V: 3, T: now.Add(-2 * time.Hour), Kind: timelog.Spawn, Repo: repo, Task: "t1", Tab: "w1", Attempt: 1, AgentName: "designer", Preset: "Deep", ModelName: "opus"},
+		timelog.Event{V: 3, T: now.Add(-90 * time.Minute), Kind: timelog.PR, Repo: repo, Task: "t1", Tab: "w1", Attempt: 1, AgentName: "designer", Preset: "Deep", ModelName: "opus", Start: now.Add(-2 * time.Hour)},
+		timelog.Event{V: 3, T: now.Add(-80 * time.Minute), Kind: timelog.Merged, Repo: repo, Task: "t1", Tab: "w1", Attempt: 1, AgentName: "designer", Preset: "Deep", ModelName: "opus", FirstTry: true},
+	)
+	sum := waitOutcomes(t, p)
+	if len(sum.Agents) != 1 {
+		t.Fatalf("agents = %+v", sum.Agents)
+	}
+	want := [8]string{"designer", "opus", "1", "100%", "1", "0", "0", "30m"}
+	if got := agentOutcomeCells(sum.Agents[0]); got != want {
+		t.Fatalf("agentOutcomeCells = %v, want %v", got, want)
+	}
+}
+
 // TestFleetShots renders Settings, Fleet in dark and light to
 // $PITWALL_SETTINGS_SHOTS: lanes with fallbacks, a bad cap shown inline
 // and the outcomes table over a rotated log.

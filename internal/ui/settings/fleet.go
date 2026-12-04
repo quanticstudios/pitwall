@@ -15,6 +15,7 @@ import (
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -264,7 +265,7 @@ func (p *Page) fleet() []section {
 				below: p.problemsAt("fleet.escalate")},
 		}},
 		{title: "Outcomes", desc: p.outcomesDesc(), rows: []row{
-			{extra: "fleet outcomes first try merges ci bounces respawns median time pull request preset", control: p.outcomes},
+			{extra: "fleet outcomes first try merges ci bounces respawns median time pull request preset agent model runs merged share", control: p.outcomes},
 		}},
 	}
 }
@@ -494,7 +495,7 @@ func (p *Page) outcomes(gtx gl.Context) gl.Dimensions {
 			})
 		}))
 	}
-	if len(sum.Presets) == 0 {
+	if len(sum.Presets) == 0 && len(sum.Agents) == 0 {
 		if sum.ObservedFrom.IsZero() {
 			return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...) // the note says there is no history
 		}
@@ -503,24 +504,40 @@ func (p *Page) outcomes(gtx gl.Context) gl.Dimensions {
 		}))
 		return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
 	}
-	narrow := gtx.Constraints.Max.X < gtx.Dp(outcomeColumns)
-	if !narrow {
-		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-			return p.outcomeLine(gtx, true, outcomeHead)
-		}))
-	}
-	for i, o := range sum.Presets {
-		cells := outcomeCells(o)
-		if i > 0 || !narrow {
-			kids = append(kids, gl.Rigid(gl.Spacer{Height: 8}.Layout))
+	if len(sum.Presets) > 0 {
+		narrow := gtx.Constraints.Max.X < gtx.Dp(outcomeColumns)
+		if !narrow {
+			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+				return p.outcomeLine(gtx, true, outcomeHead)
+			}))
+		}
+		for i, o := range sum.Presets {
+			cells := outcomeCells(o)
+			if i > 0 || !narrow {
+				kids = append(kids, gl.Rigid(gl.Spacer{Height: 8}.Layout))
+			}
+			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+				if narrow {
+					return p.outcomeStack(gtx, cells)
+				}
+				return p.outcomeLine(gtx, false, cells)
+			}))
 		}
 		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-			if narrow {
-				return p.outcomeStack(gtx, cells)
-			}
-			return p.outcomeLine(gtx, false, cells)
+			w := gtx.Constraints.Max.X
+			y := gtx.Dp(14)
+			paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, y), Max: image.Pt(w, y+1)}.Op())
+			return gl.Dimensions{Size: image.Pt(w, 2*y+1)}
 		}))
 	}
+	kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+		return gl.Inset{Bottom: 8}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
+			return p.text(gtx, weight(th.UIFont, font.Medium), th.Sp(theme.Small), th.Muted, "Per agent and model")
+		})
+	}))
+	kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+		return p.agentOutcomeTable(gtx, sum.Agents)
+	}))
 	return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
 }
 

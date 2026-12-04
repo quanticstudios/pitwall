@@ -16,6 +16,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -109,7 +110,11 @@ func timingWindow(evs []timelog.Event, win string, now time.Time, stats config.S
 			kept = append(kept, e)
 		}
 	}
-	return timelog.Summarize(kept, from, now, time.Local), i >= 0, len(counted)
+	s := timelog.Summarize(kept, from, now, time.Local)
+	if win == ever {
+		s.Agents = timelog.AgentOutcomes(kept, time.Time{}, now)
+	}
+	return s, i >= 0, len(counted)
 }
 
 // timingNote is the line shown instead of charts, "" when there are some.
@@ -250,6 +255,11 @@ func (p *Page) timing() []section {
 			desc: "Commands by their total time, with numbers, paths and quoted text set aside. Each turn keeps its five slowest commands of a second or more, redacted.",
 			rows: []row{{bare: true, control: func(gtx gl.Context) gl.Dimensions {
 				return p.sinks(gtx, s.Sinks[:min(topSinks, len(s.Sinks))], "No command ran for a second or more in this window.")
+			}}}},
+		section{title: "Per agent and model",
+			desc: "How each named agent did with each model in this window, from timing.jsonl. Shown only; results do not change casting.",
+			rows: []row{{bare: true, extra: "agent model runs merged share first try ci bounces respawns median pr", control: func(gtx gl.Context) gl.Dimensions {
+				return p.agentResultsPanel(gtx, s.Agents)
 			}}}},
 		section{title: "Per task",
 			desc: "Recent tabs: the agents' time, the part of it in tools, your time in approvals and replies, and how long each step to a merged pull request took.",
@@ -564,4 +574,102 @@ func (p *Page) pollTiming(gtx gl.Context) {
 	if busy {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(100 * time.Millisecond)})
 	}
+}
+
+const agentOutcomesEmpty = "No agent runs yet"
+
+var agentOutcomeHead = [8]string{"Agent", "Model", "Runs", "Merged", "First-try", "CI bounces", "Respawns", "Median to PR"}
+
+// agentOutcomeColumns is the narrowest width that keeps all columns on one line.
+const agentOutcomeColumns unit.Dp = 640
+
+// agentOutcomeCells is o's line of the per-agent-and-model table.
+func agentOutcomeCells(o timelog.AgentOutcome) [8]string {
+	median := "no PR yet"
+	if o.FirstPRs > 0 {
+		median = fmtSpan(o.MedianFirstPR)
+	}
+	return [8]string{
+		o.Agent,
+		o.Model,
+		count(o.Runs),
+		timelog.Pct(int64(o.Merges), int64(o.Runs)),
+		fmt.Sprint(o.FirstTryMerges),
+		fmt.Sprint(o.CIBounces),
+		fmt.Sprint(o.Respawns),
+		median,
+	}
+}
+
+func (p *Page) agentResultsPanel(gtx gl.Context, rows []timelog.AgentOutcome) gl.Dimensions {
+	if len(rows) == 0 {
+		return p.chartEmpty(gtx, agentOutcomesEmpty)
+	}
+	return p.panel(gtx, func(gtx gl.Context) gl.Dimensions {
+		return p.agentOutcomeTable(gtx, rows)
+	})
+}
+
+func (p *Page) agentOutcomeTable(gtx gl.Context, rows []timelog.AgentOutcome) gl.Dimensions {
+	th := p.th
+	if len(rows) == 0 {
+		return p.para(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, agentOutcomesEmpty)
+	}
+	narrow := gtx.Constraints.Max.X < gtx.Dp(agentOutcomeColumns)
+	var kids []gl.FlexChild
+	if !narrow {
+		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.agentOutcomeLine(gtx, true, agentOutcomeHead)
+		}))
+	}
+	for i, o := range rows {
+		cells := agentOutcomeCells(o)
+		if i > 0 || !narrow {
+			kids = append(kids, gl.Rigid(gl.Spacer{Height: 8}.Layout))
+		}
+		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			if narrow {
+				return p.agentOutcomeStack(gtx, cells)
+			}
+			return p.agentOutcomeLine(gtx, false, cells)
+		}))
+	}
+	return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
+}
+
+func (p *Page) agentOutcomeStack(gtx gl.Context, cells [8]string) gl.Dimensions {
+	th := p.th
+	var parts []string
+	for i, c := range cells[2:] {
+		parts = append(parts, agentOutcomeHead[i+2]+" "+c)
+	}
+	return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.text(gtx, weight(th.UIFont, font.Medium), th.Sp(theme.Body), th.Fg, cells[0]+" · "+cells[1])
+		}),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.para(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, strings.Join(parts, " · "))
+		}))
+}
+
+func (p *Page) agentOutcomeLine(gtx gl.Context, head bool, cells [8]string) gl.Dimensions {
+	th := p.th
+	fg, size := th.Fg, th.Sp(theme.Body)
+	if head {
+		fg, size = th.Muted, th.Sp(theme.Small)
+	}
+	weights := [8]float32{1.3, 1.3, 0.7, 0.9, 0.9, 1.0, 0.9, 1.2}
+	var kids []gl.FlexChild
+	for i, c := range cells {
+		pad := unit.Dp(8)
+		if i == len(cells)-1 {
+			pad = 0
+		}
+		kids = append(kids, gl.Flexed(weights[i], func(gtx gl.Context) gl.Dimensions {
+			return gl.Inset{Right: pad}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
+				return fill(gtx, p.text(gtx, th.UIFont, size, fg, c))
+			})
+		}))
+	}
+	return gl.Flex{Alignment: gl.Baseline}.Layout(gtx, kids...)
 }
