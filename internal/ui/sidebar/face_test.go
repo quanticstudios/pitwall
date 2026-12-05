@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/png"
 	"testing"
+	"time"
 
 	"gioui.org/gpu/headless"
 	"gioui.org/layout"
@@ -76,9 +77,9 @@ func TestFacePortraitFormatsAndFallback(t *testing.T) {
 
 	// 1. Glyph fallback when Avatar is empty: amber disc pixels in center.
 	var c FaceCache
-	out, err := RenderFacePNG(&c, "", face, "", 32, color.NRGBA{A: 255})
-	if err != nil {
-		t.Fatalf("glyph RenderFacePNG: %v", err)
+	out, usedPortrait, err := RenderFacePNG(&c, "", face, "", 32, color.NRGBA{A: 255})
+	if err != nil || usedPortrait {
+		t.Fatalf("glyph RenderFacePNG: usedPortrait=%v err=%v", usedPortrait, err)
 	}
 	glyphImg, err := png.Decode(bytes.NewReader(out))
 	if err != nil {
@@ -93,9 +94,9 @@ func TestFacePortraitFormatsAndFallback(t *testing.T) {
 	blueFace := face
 	blueFace.Avatar = "hash-png"
 	c.PutBytes("", "hash-png", "designer.png", solidPNG(t, 40, 20, color.NRGBA{R: 20, G: 80, B: 230, A: 255}))
-	pngOut, err := RenderFacePNG(&c, "", blueFace, "", 32, color.NRGBA{A: 255})
-	if err != nil {
-		t.Fatalf("png portrait RenderFacePNG: %v", err)
+	pngOut, usedPortrait, err := RenderFacePNG(&c, "", blueFace, "", 32, color.NRGBA{A: 255})
+	if err != nil || !usedPortrait {
+		t.Fatalf("png portrait RenderFacePNG: usedPortrait=%v err=%v", usedPortrait, err)
 	}
 	pngImg, _ := png.Decode(bytes.NewReader(pngOut))
 	r, g, b, a := pngImg.At(16, 16).RGBA()
@@ -107,9 +108,9 @@ func TestFacePortraitFormatsAndFallback(t *testing.T) {
 	webpFace := face
 	webpFace.Avatar = "hash-webp"
 	c.PutBytes("", "hash-webp", "designer.webp", greenWebP)
-	webpOut, err := RenderFacePNG(&c, "", webpFace, "", 32, color.NRGBA{A: 255})
-	if err != nil {
-		t.Fatalf("webp portrait RenderFacePNG: %v", err)
+	webpOut, usedPortrait, err := RenderFacePNG(&c, "", webpFace, "", 32, color.NRGBA{A: 255})
+	if err != nil || !usedPortrait {
+		t.Fatalf("webp portrait RenderFacePNG: usedPortrait=%v err=%v", usedPortrait, err)
 	}
 	webpImg, _ := png.Decode(bytes.NewReader(webpOut))
 	r, g, b, a = webpImg.At(16, 16).RGBA()
@@ -122,9 +123,9 @@ func TestFacePortraitFormatsAndFallback(t *testing.T) {
 	svgFace.Avatar = "hash-svg"
 	redSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#d82030"/></svg>`)
 	c.PutBytes("", "hash-svg", "designer.svg", redSVG)
-	svgOut, err := RenderFacePNG(&c, "", svgFace, "", 32, color.NRGBA{A: 255})
-	if err != nil {
-		t.Fatalf("svg portrait RenderFacePNG: %v", err)
+	svgOut, usedPortrait, err := RenderFacePNG(&c, "", svgFace, "", 32, color.NRGBA{A: 255})
+	if err != nil || !usedPortrait {
+		t.Fatalf("svg portrait RenderFacePNG: usedPortrait=%v err=%v", usedPortrait, err)
 	}
 	svgImg, _ := png.Decode(bytes.NewReader(svgOut))
 	r, g, b, a = svgImg.At(16, 16).RGBA()
@@ -136,9 +137,9 @@ func TestFacePortraitFormatsAndFallback(t *testing.T) {
 	brokenFace := face
 	brokenFace.Avatar = "hash-broken"
 	c.PutBytes("", "hash-broken", "broken.png", []byte("not a png at all"))
-	brokenOut, err := RenderFacePNG(&c, "", brokenFace, "", 32, color.NRGBA{A: 255})
-	if err != nil {
-		t.Fatalf("broken portrait RenderFacePNG: %v", err)
+	brokenOut, usedPortrait, err := RenderFacePNG(&c, "", brokenFace, "", 32, color.NRGBA{A: 255})
+	if err != nil || usedPortrait {
+		t.Fatalf("broken portrait RenderFacePNG: usedPortrait=%v err=%v", usedPortrait, err)
 	}
 	if !bytes.Equal(brokenOut, out) {
 		t.Errorf("broken portrait did not fall back to exact glyph render")
@@ -148,17 +149,74 @@ func TestFacePortraitFormatsAndFallback(t *testing.T) {
 	unsafeFace := face
 	unsafeFace.Avatar = "hash-unsafe-svg"
 	c.PutBytes("", "hash-unsafe-svg", "bad.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><use href="#x"/></svg>`))
-	unsafeOut, err := RenderFacePNG(&c, "", unsafeFace, "", 32, color.NRGBA{A: 255})
-	if err != nil {
-		t.Fatalf("unsafe svg RenderFacePNG: %v", err)
+	unsafeOut, usedPortrait, err := RenderFacePNG(&c, "", unsafeFace, "", 32, color.NRGBA{A: 255})
+	if err != nil || usedPortrait {
+		t.Fatalf("unsafe svg RenderFacePNG: usedPortrait=%v err=%v", usedPortrait, err)
 	}
 	if !bytes.Equal(unsafeOut, out) {
 		t.Errorf("unsafe SVG did not fall back to exact glyph render")
 	}
 }
 
+func TestFaceCacheAsyncDecodeAndDownscale(t *testing.T) {
+	largeBytes := solidPNG(t, 512, 384, color.NRGBA{R: 25, G: 110, B: 230, A: 255})
+	fetches := 0
+	done := make(chan struct{}, 2)
+	cache := &FaceCache{
+		Fetch: func(host, hash string) (string, []byte, bool) {
+			fetches++
+			if hash == "big" {
+				return "big.png", largeBytes, true
+			}
+			return "", nil, true
+		},
+		Invalidate: func() {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		},
+	}
+	face := model.AgentFace{Name: "designer", Title: "Designer", Color: "#CF8A28", Glyph: "pen", Avatar: "big"}
+
+	// First resolve on the UI thread kicks off async decode and returns the glyph.
+	if _, portrait := cache.resolve("", face); portrait {
+		t.Fatal("first resolve returned portrait synchronously; want glyph while decoding off-thread")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for async portrait decode invalidation")
+	}
+
+	// Once decoded, resolve returns the portrait downscaled to <= maxCachedPortraitPx.
+	entry, portrait := cache.resolve("", face)
+	if !portrait || entry == nil || entry.src == nil {
+		t.Fatalf("post-decode resolve = (%v, %v), want decoded portrait", entry, portrait)
+	}
+	b := entry.src.Bounds()
+	if b.Dx() != maxCachedPortraitPx || b.Dy() != maxCachedPortraitPx {
+		t.Fatalf("cached portrait bounds = %dx%d, want %dx%d", b.Dx(), b.Dy(), maxCachedPortraitPx, maxCachedPortraitPx)
+	}
+
+	// Scaling every standard face size reuses the single decode and single fetch.
+	for _, sz := range []int{16, 20, 32, 48} {
+		img, _ := cache.imageAndOp(entry, sz, 1)
+		if img == nil || img.Bounds().Dx() != sz {
+			t.Fatalf("size %d render failed: %v", sz, img)
+		}
+	}
+	cache.mu.Lock()
+	decodes := cache.decodes
+	cache.mu.Unlock()
+	if fetches != 1 || decodes != 1 {
+		t.Errorf("fetches=%d decodes=%d, want 1 and 1", fetches, decodes)
+	}
+}
+
 func TestFaceCacheDecodesOnceAndDrawsBadge(t *testing.T) {
 	fetches := 0
+	done := make(chan struct{}, 2)
 	blueBytes := solidPNG(t, 24, 24, color.NRGBA{R: 30, G: 90, B: 220, A: 255})
 	cache := &FaceCache{
 		Fetch: func(host, hash string) (string, []byte, bool) {
@@ -167,6 +225,12 @@ func TestFaceCacheDecodesOnceAndDrawsBadge(t *testing.T) {
 				return "p.png", blueBytes, true
 			}
 			return "", nil, true
+		},
+		Invalidate: func() {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
 		},
 	}
 	face := model.AgentFace{Name: "engineer", Title: "Engineer", Color: "#6B95F2", Glyph: "gear", Avatar: "h1"}
@@ -197,15 +261,25 @@ func TestFaceCacheDecodesOnceAndDrawsBadge(t *testing.T) {
 		return img
 	}
 
+	_ = render("") // triggers async decode while drawing glyph
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for async portrait decode")
+	}
+
 	withoutBadge := render("")
 	withBadge := render(model.ProviderClaude)
-	_ = render(model.ProviderClaude) // third frame must reuse cached decode + op
+	_ = render(model.ProviderClaude) // fourth frame must reuse cached decode + op
 
 	if fetches != 1 {
-		t.Errorf("Fetch called %d times across 3 frames, want 1", fetches)
+		t.Errorf("Fetch called %d times across frames, want 1", fetches)
 	}
-	if cache.decodes != 1 {
-		t.Errorf("decodes = %d across 3 frames, want 1", cache.decodes)
+	cache.mu.Lock()
+	decodes := cache.decodes
+	cache.mu.Unlock()
+	if decodes != 1 {
+		t.Errorf("decodes = %d across frames, want 1", decodes)
 	}
 
 	// Compare lower-right badge region [20..34, 20..34]: Claude orange badge must differ.

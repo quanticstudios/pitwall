@@ -19,8 +19,9 @@ import (
 // a hash of its bytes, which GET /api/icon/{hash} serves. Only files
 // repoicon.Files lists, of PNG, ICO or SVG bytes, go in.
 type Icons struct {
-	mu     sync.Mutex
-	dirs   map[string]iconDir // by folder
+	mu   sync.Mutex
+	dirs map[string]iconDir // by folder
+	// shortcut: byHash grows without eviction for the daemon's lifetime, bound it with an LRU or refcount when long-lived daemons churn many repo icons or agent portraits.
 	byHash map[string]icon
 	now    func() time.Time
 }

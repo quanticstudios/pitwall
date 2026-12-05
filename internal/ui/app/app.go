@@ -109,6 +109,7 @@ func Run(b Backend) error {
 		w.Option(app.Size(1440, 860))
 	}
 	u.reader.Invalidate, u.reader.OpenURL = w.Invalidate, openLink
+	u.faces.Invalidate = w.Invalidate
 	defer u.panel.stop()
 	defer u.usage.prune(nil)
 	l := loadConfig()

@@ -27,9 +27,10 @@ type repoFaceCache struct {
 }
 
 type faceCache struct {
-	mu         sync.Mutex
-	global     map[string]model.AgentFace
-	globalAt   time.Time
+	mu       sync.Mutex
+	global   map[string]model.AgentFace
+	globalAt time.Time
+	// shortcut: byRepo and avatars grow without eviction for the daemon's lifetime, add an LRU or sweep unreferenced entries when long-lived daemons load many repos or churn portraits.
 	byRepo     map[string]repoFaceCache
 	avatars    map[string]avatarBlob
 	refreshing map[string]bool

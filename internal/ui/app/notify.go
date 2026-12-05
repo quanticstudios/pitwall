@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -325,30 +324,70 @@ func notificationTitle(st *model.State, w model.Workspace) string {
 }
 
 // notifyFaceIcon renders face at 48px with its family badge into a cached PNG
-// file under os.TempDir() so Linux notify-send can attach it with --icon=.
+// file under os.UserCacheDir()/pitwall/faces so Linux notify-send can attach
+// it with --icon=. Portraits and glyphs use distinct cache keys so a glyph
+// drawn while a portrait is still loading is never cached under the portrait
+// key.
 func notifyFaceIcon(cache *sidebar.FaceCache, host string, face *model.AgentFace, p model.Provider) string {
 	if face == nil {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(host + "\x00" + face.Name + "\x00" + face.Color + "\x00" + face.Glyph + "\x00" + face.Avatar + "\x00" + string(p)))
-	dir := filepath.Join(os.TempDir(), "pitwall-faces-"+strconv.Itoa(os.Getuid()))
-	path := filepath.Join(dir, hex.EncodeToString(sum[:12])+".png")
-	if _, err := os.Stat(path); err == nil {
-		return path
+	base, err := os.UserCacheDir()
+	if err != nil || base == "" {
+		return ""
 	}
-	pngBytes, err := sidebar.RenderFacePNG(cache, host, *face, p, int(sidebar.Face48), color.NRGBA{R: 0x16, G: 0x16, B: 0x18, A: 0xff})
+	dir := filepath.Join(base, "pitwall", "faces")
+	keyPath := func(kind string) string {
+		sum := sha256.Sum256([]byte(kind + "\x00" + host + "\x00" + face.Name + "\x00" + face.Color + "\x00" + face.Glyph + "\x00" + face.Avatar + "\x00" + string(p)))
+		return filepath.Join(dir, hex.EncodeToString(sum[:12])+".png")
+	}
+	isRegular := func(path string) bool {
+		info, err := os.Lstat(path)
+		return err == nil && info.Mode().IsRegular()
+	}
+
+	if face.Avatar != "" {
+		if pp := keyPath("portrait"); isRegular(pp) {
+			return pp
+		}
+	} else {
+		if gp := keyPath("glyph"); isRegular(gp) {
+			return gp
+		}
+	}
+
+	pngBytes, usedPortrait, err := sidebar.RenderFacePNG(cache, host, *face, p, int(sidebar.Face48), color.NRGBA{R: 0x16, G: 0x16, B: 0x18, A: 0xff})
 	if err != nil || len(pngBytes) == 0 {
 		return ""
+	}
+	kind := "glyph"
+	if usedPortrait {
+		kind = "portrait"
+	}
+	path := keyPath(kind)
+	if isRegular(path) {
+		return path
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return ""
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, pngBytes, 0o600); err != nil {
+	_ = os.Chmod(dir, 0o700)
+	tmp, err := os.CreateTemp(dir, ".face-*.tmp")
+	if err != nil {
 		return ""
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(pngBytes); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return ""
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return ""
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		os.Remove(tmpPath)
 		return ""
 	}
 	return path

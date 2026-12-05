@@ -45,9 +45,10 @@ const (
 )
 
 const (
-	maxAvatarDim    = 4096
-	maxAvatarPixels = 16_000_000
-	glyphRasterPx   = 128
+	maxAvatarDim        = 4096
+	maxAvatarPixels     = 16_000_000
+	maxCachedPortraitPx = 192
+	glyphRasterPx       = 128
 )
 
 var (
@@ -128,11 +129,14 @@ type FaceCache struct {
 	// Fetch asks the daemon or phone server for portrait bytes by host and
 	// content hash. ok is false while the request is in flight.
 	Fetch func(host, hash string) (name string, data []byte, ok bool)
+	// Invalidate wakes the window once a background portrait decode finishes.
+	Invalidate func()
 
-	mu      sync.Mutex
-	avatars map[string]*decodedFace // key: host + "\x00" + hash
-	glyphs  map[string]*decodedFace // key: color + "\x00" + glyph + "\x00" + label
-	decodes int                     // count of image decodes, for tests
+	mu       sync.Mutex
+	avatars  map[string]*decodedFace // key: host + "\x00" + hash
+	decoding map[string]bool         // key: host + "\x00" + hash while decoding off-thread
+	glyphs   map[string]*decodedFace // key: color + "\x00" + glyph + "\x00" + label
+	decodes  int                     // count of image decodes, for tests
 }
 
 // PutBytes seeds the cache with portrait bytes for host and hash (used by
@@ -152,38 +156,70 @@ func (c *FaceCache) PutBytes(host, hash, name string, data []byte) {
 }
 
 func (c *FaceCache) resolve(host string, face model.AgentFace) (*decodedFace, bool) {
+	if face.Avatar == "" {
+		return c.glyphEntry(face), false
+	}
+	key := host + "\x00" + face.Avatar
 	c.mu.Lock()
-	if face.Avatar != "" {
-		key := host + "\x00" + face.Avatar
-		if d, ok := c.avatars[key]; ok {
-			c.mu.Unlock()
-			if d.src != nil {
-				return d, true
-			}
-			// Portrait failed to decode or had empty bytes: fall back to glyph.
-			return c.glyphEntry(face), false
-		}
-		fetch := c.Fetch
+	if d, ok := c.avatars[key]; ok {
 		c.mu.Unlock()
-		if fetch != nil {
-			if name, data, ok := fetch(host, face.Avatar); ok {
-				img := decodeFaceImage(name, data)
-				d := &decodedFace{src: img, isPortrait: img != nil}
+		if d.src != nil {
+			return d, true
+		}
+		// Portrait failed to decode or had empty bytes: fall back to glyph.
+		return c.glyphEntry(face), false
+	}
+	if c.decoding[key] {
+		c.mu.Unlock()
+		return c.glyphEntry(face), false
+	}
+	fetch, inv := c.Fetch, c.Invalidate
+	c.mu.Unlock()
+
+	if fetch != nil {
+		if name, data, ok := fetch(host, face.Avatar); ok {
+			if len(data) == 0 {
 				c.mu.Lock()
 				if c.avatars == nil {
 					c.avatars = map[string]*decodedFace{}
 				}
-				c.decodes++
-				c.avatars[key] = d
+				c.avatars[key] = &decodedFace{}
+				c.mu.Unlock()
+				return c.glyphEntry(face), false
+			}
+			c.mu.Lock()
+			if d, exists := c.avatars[key]; exists {
 				c.mu.Unlock()
 				if d.src != nil {
 					return d, true
 				}
+				return c.glyphEntry(face), false
 			}
+			if !c.decoding[key] {
+				if c.decoding == nil {
+					c.decoding = map[string]bool{}
+				}
+				c.decoding[key] = true
+				raw := bytes.Clone(data)
+				go func() {
+					img := decodeFaceImage(name, raw)
+					d := &decodedFace{src: img, isPortrait: img != nil}
+					c.mu.Lock()
+					if c.avatars == nil {
+						c.avatars = map[string]*decodedFace{}
+					}
+					c.decodes++
+					c.avatars[key] = d
+					delete(c.decoding, key)
+					c.mu.Unlock()
+					if inv != nil {
+						inv()
+					}
+				}()
+			}
+			c.mu.Unlock()
 		}
-		return c.glyphEntry(face), false
 	}
-	c.mu.Unlock()
 	return c.glyphEntry(face), false
 }
 
@@ -333,18 +369,19 @@ func drawFaceBadge(gtx layout.Context, th *theme.Theme, provider model.Provider,
 }
 
 // RenderFacePNG renders face at sizePx (typically 48) as a circular PNG with
-// an optional family corner badge for desktop notifications.
-func RenderFacePNG(cache *FaceCache, host string, face model.AgentFace, provider model.Provider, sizePx int, base color.NRGBA) ([]byte, error) {
+// an optional family corner badge for desktop notifications. The boolean
+// reports whether a decoded portrait image was rendered (false means glyph).
+func RenderFacePNG(cache *FaceCache, host string, face model.AgentFace, provider model.Provider, sizePx int, base color.NRGBA) ([]byte, bool, error) {
 	if sizePx <= 0 {
 		sizePx = 48
 	}
 	if cache == nil {
 		cache = &defaultFaceCache
 	}
-	entry, _ := cache.resolve(host, face)
+	entry, usedPortrait := cache.resolve(host, face)
 	img, _ := cache.imageAndOp(entry, sizePx, 1)
 	if img == nil {
-		return nil, fmt.Errorf("sidebar: could not render face for %q", face.Name)
+		return nil, false, fmt.Errorf("sidebar: could not render face for %q", face.Name)
 	}
 	out := image.NewNRGBA(image.Rect(0, 0, sizePx, sizePx))
 	draw.Draw(out, out.Bounds(), img, image.Point{}, draw.Src)
@@ -353,9 +390,9 @@ func RenderFacePNG(cache *FaceCache, host string, face model.AgentFace, provider
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, out); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return buf.Bytes(), nil
+	return buf.Bytes(), usedPortrait, nil
 }
 
 // drawBadgeRaster composites the family corner badge inside out's bounds for
@@ -431,8 +468,10 @@ func rasterProviderMark(p model.Provider, size int) image.Image {
 	return dst
 }
 
-// decodeFaceImage decodes PNG, WebP, JPEG, or safe SVG portrait bytes. Returns
-// nil on empty, oversized, unsafe, or corrupt input so callers fall back cleanly.
+// decodeFaceImage decodes PNG, WebP, JPEG, or safe SVG portrait bytes and
+// immediately downscales large portraits to maxCachedPortraitPx so full-size
+// originals are never held in memory. Returns nil on empty, oversized, unsafe,
+// or corrupt input so callers fall back cleanly.
 func decodeFaceImage(name string, b []byte) image.Image {
 	if len(b) == 0 || len(b) > roster.MaxAvatarBytes {
 		return nil
@@ -447,7 +486,7 @@ func decodeFaceImage(name string, b []byte) image.Image {
 		if err != nil {
 			return nil
 		}
-		return img
+		return boundPortrait(img)
 	case len(b) >= 12 && bytes.Equal(b[:4], []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WEBP")):
 		cfg, err := webp.DecodeConfig(bytes.NewReader(b))
 		if err != nil || !validAvatarBounds(cfg.Width, cfg.Height) {
@@ -457,7 +496,7 @@ func decodeFaceImage(name string, b []byte) image.Image {
 		if err != nil {
 			return nil
 		}
-		return img
+		return boundPortrait(img)
 	case len(b) >= 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff:
 		cfg, err := jpeg.DecodeConfig(bytes.NewReader(b))
 		if err != nil || !validAvatarBounds(cfg.Width, cfg.Height) {
@@ -467,14 +506,38 @@ func decodeFaceImage(name string, b []byte) image.Image {
 		if err != nil {
 			return nil
 		}
-		return img
+		return boundPortrait(img)
 	case isAvatarSVG(name, b):
 		if err := repoicon.SVGSafe(b); err != nil {
 			return nil
 		}
-		return decodeSVGAt(b, glyphRasterPx)
+		return decodeSVGAt(b, maxCachedPortraitPx)
 	}
 	return nil
+}
+
+// boundPortrait center-crops img to a square and caps it at maxCachedPortraitPx
+// so every face size draws from one small image and the full-size decode is
+// dropped right away.
+func boundPortrait(img image.Image) image.Image {
+	if img == nil {
+		return nil
+	}
+	sb := img.Bounds()
+	side := min(sb.Dx(), sb.Dy())
+	if side <= 0 {
+		return nil
+	}
+	if sb.Dx() == sb.Dy() && side <= maxCachedPortraitPx {
+		return img
+	}
+	x0 := sb.Min.X + (sb.Dx()-side)/2
+	y0 := sb.Min.Y + (sb.Dy()-side)/2
+	crop := image.Rect(x0, y0, x0+side, y0+side)
+	dstSide := min(side, maxCachedPortraitPx)
+	dst := image.NewNRGBA(image.Rect(0, 0, dstSide, dstSide))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, crop, xdraw.Src, nil)
+	return dst
 }
 
 func validAvatarBounds(w, h int) bool {

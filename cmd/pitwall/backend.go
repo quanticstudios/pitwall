@@ -793,12 +793,17 @@ func (b *backend) Favicon(dir string) (proto.FaviconResult, bool) {
 }
 
 // AgentAvatar implements app.Avatarer: hash's AgentAvatarResult, asked for
-// once per connection until it arrives.
+// once per connection until it arrives. A daemon below proto.FacesLevel
+// answers immediately as empty so callers and multi-host fallback do not stall.
 func (b *backend) AgentAvatar(hash string) (proto.AgentAvatarResult, bool) {
 	if hash == "" {
 		return proto.AgentAvatarResult{}, false
 	}
 	b.mu.Lock()
+	if b.link.Level < proto.FacesLevel {
+		b.mu.Unlock()
+		return proto.AgentAvatarResult{}, true
+	}
 	if b.avatars == nil {
 		b.avatars = map[string]*proto.AgentAvatarResult{}
 	}
@@ -811,7 +816,16 @@ func (b *backend) AgentAvatar(hash string) (proto.AgentAvatarResult, bool) {
 		return *r, true
 	}
 	if !asked {
-		b.Send(proto.AgentAvatar{Hash: hash})
+		if err := b.Send(proto.AgentAvatar{Hash: hash}); err != nil {
+			b.mu.Lock()
+			if b.avatars[hash] == nil {
+				delete(b.avatars, hash)
+			}
+			b.mu.Unlock()
+			if errors.Is(err, errOlderDaemon) {
+				return proto.AgentAvatarResult{}, true
+			}
+		}
 	}
 	return proto.AgentAvatarResult{}, false
 }

@@ -312,7 +312,8 @@ function faceInk(hex) {
 function glyphFaceSVG(face) {
   const col = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(face.color || '') ? face.color : '#35505e';
   const ink = faceInk(col);
-  const fn = FACE_GLYPHS[(face.glyph || '').toLowerCase()];
+  const g = (face.glyph || '').toLowerCase();
+  const fn = Object.hasOwn(FACE_GLYPHS, g) ? FACE_GLYPHS[g] : null;
   const svg = svgEl('svg', { viewBox: '0 0 64 64', class: 'face-disc', 'aria-hidden': 'true' });
   svg.append(svgEl('circle', { cx: 32, cy: 32, r: 32, fill: col }));
   if (fn) {
@@ -359,7 +360,7 @@ function faceEl(face, provider) {
   } else {
     wrap.append(glyphFaceSVG(face));
   }
-  const fam = FAMILY_BADGE[provider];
+  const fam = Object.hasOwn(FAMILY_BADGE, provider) ? FAMILY_BADGE[provider] : null;
   if (fam) {
     const b = el('span', 'face-badge');
     b.append(svgEl('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, [svgEl('path', { d: fam.d, fill: fam.color })]));

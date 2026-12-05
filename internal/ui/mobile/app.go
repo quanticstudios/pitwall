@@ -126,6 +126,7 @@ func Run(w *app.Window, th *theme.Theme, dir string) error {
 	a.sb.AllHosts, a.sb.SeparateWorkers, a.sb.Rev = true, true, 1
 	a.sb.RepoIcons = a.repoIcon
 	a.faces.Fetch = a.agentAvatar
+	a.faces.Invalidate = a.w.Invalidate
 	a.sb.Faces = &a.faces
 	a.sb.Restartable = a.restartable
 	a.pair.init()
