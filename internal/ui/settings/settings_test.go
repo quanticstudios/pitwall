@@ -80,6 +80,24 @@ func TestRecord(t *testing.T) {
 	if got := replaceChord([]config.Chord{chord("Alt+N")}, 0, nil); got == nil || len(got) != 0 {
 		t.Errorf("remove: %v", got)
 	}
+	// toggle_fleet lists both Ctrl+Alt+F and Alt+F in aide and can be rebound.
+	var p Page
+	p.s.Keys = b
+	var fleetKeys []config.Chord
+	for _, sec := range p.shortcuts() {
+		for _, r := range sec.rows {
+			if r.desc == "toggle_fleet" {
+				fleetKeys = r.keys
+			}
+		}
+	}
+	if !reflect.DeepEqual(strs(fleetKeys), []string{"Ctrl+Alt+F", "Alt+F"}) {
+		t.Fatalf("aide toggle_fleet row keys = %v, want [Ctrl+Alt+F Alt+F]", strs(fleetKeys))
+	}
+	es = record(b, slot{"toggle_fleet", "keys", 1}, chord("Alt+G"), false)
+	if len(es) != 1 || !reflect.DeepEqual(strs(es[0].chords), []string{"Ctrl+Alt+F", "Alt+G"}) {
+		t.Fatalf("rebind toggle_fleet: %+v", es)
+	}
 }
 
 func TestMatches(t *testing.T) {

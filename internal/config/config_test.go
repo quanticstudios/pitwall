@@ -118,10 +118,18 @@ func TestPresets(t *testing.T) {
 		{aide, "view_diff", "Ctrl+Shift+R"},
 		{aide, "focus_sidebar", "Ctrl+Shift+B"},
 		{conv, "focus_sidebar", "Ctrl+Shift+H"},
+		{aide, "toggle_fleet", "Ctrl+Alt+F Alt+F"},
+		{conv, "toggle_fleet", "Ctrl+Alt+F"},
 	} {
 		if got := chords(tc.b, tc.action); got != tc.want {
 			t.Errorf("%s %s = %q, want %q", tc.b.Preset, tc.action, got, tc.want)
 		}
+	}
+	if !Sometimes("toggle_fleet") {
+		t.Error("toggle_fleet is not conditional (Sometimes)")
+	}
+	if a := Preset("mac").Action(key.Event{Name: "F", Modifiers: key.ModAlt}); a != "" {
+		t.Errorf("mac takes Alt+F for %s", a)
 	}
 	if aide.Hold != key.ModAlt || conv.Hold != 0 {
 		t.Errorf("hold: aide %v, conventional %v", aide.Hold, conv.Hold)

@@ -228,6 +228,9 @@ func Build(in Input) Graph {
 	return g
 }
 
+// HasFleet reports whether st has any orchestrator with workers or a fleet plan.
+func HasFleet(st model.State) bool { return len(orchestrators(st, "")) > 0 }
+
 // orchestrators are the tabs with a plan or a direct worker, in tab order.
 func orchestrators(st model.State, only string) []string {
 	var out []string

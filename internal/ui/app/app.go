@@ -840,7 +840,7 @@ func (u *ui) layout(gtx gl.Context) {
 	now := gtx.Now
 	u.nav.onKeyAction = func(st *model.State, a config.Action) any { return u.windowOp(st, a, now) }
 	for u.modal.kind == modalNone {
-		u.nav.paneChatKey, u.nav.chatTextKey = u.paneChatKey(&st), u.chatTextKeys(&st)
+		u.nav.paneChatKey, u.nav.chatTextKey, u.nav.fleetKey = u.paneChatKey(&st), u.chatTextKeys(&st), u.fleetKeys(&st)
 		filters := append(u.nav.keyFilters(&st), u.popupFilters()...)
 		if u.fleet.on && u.nav.peek != "" {
 			filters = append(filters, key.Filter{Name: key.NameSpace})

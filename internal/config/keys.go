@@ -188,7 +188,7 @@ var presets = map[string]struct {
 			"insert_path":      {"Ctrl+Shift+I"},
 			"jump_attention":   {"Alt+U"},
 			"jump_last_prompt": {"Ctrl+Alt+U"},
-			"toggle_board":     {"Ctrl+Shift+M"}, "toggle_fleet": {"Ctrl+Alt+F"},
+			"toggle_board":     {"Ctrl+Shift+M"}, "toggle_fleet": {"Ctrl+Alt+F", "Alt+F"},
 			"toggle_monitor": {"Ctrl+Alt+M"}, "toggle_skillshare": {"Ctrl+Alt+S"},
 			"keep_peek":        {"Ctrl+Shift+Enter"},
 			"new_task":         {"Ctrl+Shift+A"},
@@ -381,11 +381,12 @@ func Navigate(action string) bool { return strings.HasPrefix(action, "navigate_"
 
 // Sometimes reports whether the window takes action's chords only at
 // times, leaving them to the pane otherwise: a navigate_ action,
-// keep_peek, which the window takes only while a peek is open, and
-// chat_terminal, only on a chat tab or with a pane chat focused, and
-// the chat_text_ ones, only while a chat shows.
+// keep_peek, which the window takes only while a peek is open,
+// chat_terminal, only on a chat tab or with a pane chat focused,
+// the chat_text_ ones, only while a chat shows, and toggle_fleet,
+// only when the session has a fleet or the fleet view is open.
 func Sometimes(action string) bool {
-	return Navigate(action) || action == "keep_peek" || action == "chat_terminal" || ChatText(action)
+	return Navigate(action) || action == "keep_peek" || action == "chat_terminal" || action == "toggle_fleet" || ChatText(action)
 }
 
 // ChatText reports whether action steps the chat's text size.
