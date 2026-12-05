@@ -295,3 +295,21 @@ func TestFaceCacheDecodesOnceAndDrawsBadge(t *testing.T) {
 		t.Errorf("badge corner region only changed %d pixels; expected visible family corner badge", diffs)
 	}
 }
+
+func TestParseHexColor(t *testing.T) {
+	def := color.NRGBA{R: 0x35, G: 0x50, B: 0x5e, A: 0xff}
+	for _, tc := range []struct {
+		in   string
+		want color.NRGBA
+	}{
+		{"#CF8A28", color.NRGBA{R: 0xcf, G: 0x8a, B: 0x28, A: 0xff}},
+		{"2bb3b180", color.NRGBA{R: 0x2b, G: 0xb3, B: 0xb1, A: 0x80}},
+		{"#123", def},
+		{"#ZZZZZZ", def},
+		{"", def},
+	} {
+		if got := parseHexColor(tc.in); got != tc.want {
+			t.Errorf("parseHexColor(%q) = %+v, want %+v", tc.in, got, tc.want)
+		}
+	}
+}

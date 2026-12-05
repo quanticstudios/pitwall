@@ -3,6 +3,7 @@ package sidebar
 import (
 	"bytes"
 	"cmp"
+	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"image"
@@ -12,7 +13,6 @@ import (
 	"image/png"
 	"math"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -806,14 +806,14 @@ func parseHexColor(s string) color.NRGBA {
 	if len(s) != 6 && len(s) != 8 {
 		return color.NRGBA{R: 0x35, G: 0x50, B: 0x5e, A: 0xff}
 	}
-	v, err := strconv.ParseUint(s, 16, 32)
+	b, err := hex.DecodeString(s)
 	if err != nil {
 		return color.NRGBA{R: 0x35, G: 0x50, B: 0x5e, A: 0xff}
 	}
-	if len(s) == 6 {
-		return color.NRGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 0xff}
+	if len(b) == 3 {
+		return color.NRGBA{R: b[0], G: b[1], B: b[2], A: 0xff}
 	}
-	return color.NRGBA{R: uint8(v >> 24), G: uint8(v >> 16), B: uint8(v >> 8), A: uint8(v)}
+	return color.NRGBA{R: b[0], G: b[1], B: b[2], A: b[3]}
 }
 
 func faceInkColor(bg color.NRGBA) color.NRGBA {

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	imgpng "image/png"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/roster"
@@ -97,4 +99,14 @@ func TestDaemonFacesAndConfinedAvatar(t *testing.T) {
 	if st.Workspaces[2].Lane.Face != nil {
 		t.Fatalf("unnamed worker got face %+v", st.Workspaces[2].Lane.Face)
 	}
+
+	// fillFaces and refreshDueFaces must never touch o.Fleet settings hooks.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	d.o.Fleet = func() config.Settings {
+		t.Fatal("face refresh must not call o.Fleet")
+		return config.Settings{}
+	}
+	d.st = st
+	d.fillFaces(&st)
+	d.refreshDueFaces(context.Background())
 }

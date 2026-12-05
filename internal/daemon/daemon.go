@@ -759,6 +759,9 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	wg.Go(func() { d.prLoop(ctx) })
 	wg.Go(func() { d.groupPRLoop(ctx) })
 	wg.Go(func() { d.fleetLimitsLoop(ctx) })
+	if d.o.Fleet != nil {
+		wg.Go(func() { d.facesLoop(ctx) })
+	}
 	wg.Go(func() { d.settleLoop(ctx) })
 	wg.Go(func() { d.noteOrphans(ctx) })
 	if d.o.UpdateScreenPatterns != nil {

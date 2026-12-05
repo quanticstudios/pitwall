@@ -180,6 +180,7 @@ func TestFormWakesWorkerParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(d.shutdown)
 	snoozedAt := time.Now().Add(time.Minute)
 	d.st.Workspaces = []model.Workspace{
 		{ID: "parent", Settled: snoozedAt, SnoozedAt: snoozedAt, SnoozedUntil: time.Now().Add(time.Hour)},
@@ -190,6 +191,8 @@ func TestFormWakesWorkerParent(t *testing.T) {
 	if err := d.openForm(&client{}, proto.OpenForm{ID: "q", Pane: "p", Spec: askSpec}); err != nil {
 		t.Fatal(err)
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	for _, id := range []string{"parent", "worker"} {
 		if w := d.st.Workspace(id); !w.Settled.IsZero() || !w.SnoozedUntil.IsZero() {
 			t.Errorf("worker form left %s settled=%v snoozed=%v", id, !w.Settled.IsZero(), !w.SnoozedUntil.IsZero())
@@ -207,24 +210,30 @@ func TestFormOnManagedChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(d.shutdown)
 	d.st.Workspaces = []model.Workspace{{ID: "wc", Chat: "c1"}}
 	d.st.Chats = []model.Chat{{ID: "c1", WorkspaceID: "wc", Provider: model.ProviderClaude}}
 	owner := &client{wake: make(chan struct{}, 1)}
 	if err := d.openForm(owner, proto.OpenForm{ID: "fc", Pane: "c1", Spec: askSpec}); err != nil {
 		t.Fatalf("openForm on managed chat: %v", err)
 	}
+	d.mu.Lock()
 	if fm := formOf(d.st, "fc"); fm == nil || fm.WorkspaceID != "wc" {
+		d.mu.Unlock()
 		t.Fatalf("form %+v", fm)
 	}
 	acts := d.formActivities(nil)
 	if len(acts) != 1 || acts[0].PaneID != "c1" || acts[0].WorkspaceID != "wc" || acts[0].Provider != model.ProviderClaude || acts[0].State != model.StateAwaitingInput {
+		d.mu.Unlock()
 		t.Fatalf("formActivities = %+v", acts)
 	}
 	// Closing the chat closes the form as Closed.
 	d.st.Chats = nil
 	d.dropOrphanForms()
-	if len(d.st.Forms) != 0 {
-		t.Fatalf("orphan form stayed: %+v", d.st.Forms)
+	formsLeft := len(d.st.Forms)
+	d.mu.Unlock()
+	if formsLeft != 0 {
+		t.Fatalf("orphan form stayed: %d", formsLeft)
 	}
 	if len(owner.msgs) != 1 {
 		t.Fatalf("owner msgs = %#v, want 1 closed FormAnswer", owner.msgs)

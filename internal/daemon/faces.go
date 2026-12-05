@@ -2,12 +2,15 @@ package daemon
 
 import (
 	"cmp"
+	"context"
 	"maps"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -31,9 +34,8 @@ type faceCache struct {
 	global   map[string]model.AgentFace
 	globalAt time.Time
 	// shortcut: byRepo and avatars grow without eviction for the daemon's lifetime, add an LRU or sweep unreferenced entries when long-lived daemons load many repos or churn portraits.
-	byRepo     map[string]repoFaceCache
-	avatars    map[string]avatarBlob
-	refreshing map[string]bool
+	byRepo  map[string]repoFaceCache
+	avatars map[string]avatarBlob
 }
 
 var (
@@ -118,71 +120,113 @@ func (d *Daemon) ingestRoster(repoRoot string, agents []roster.Agent) bool {
 }
 
 // refreshFaces reloads the roster for repoRoot ("" for global user agents)
-// outside d.mu. Returns whether any face metadata changed.
+// outside d.mu without touching settings hooks, because faces come solely
+// from agent files and adjacent portraits. Returns whether any face changed.
 func (d *Daemon) refreshFaces(repoRoot string) bool {
-	if d.o.Fleet == nil {
-		return false
+	dirs := []string{filepath.Join(config.Dir(), "agents")}
+	if root := strings.TrimSpace(repoRoot); root != "" {
+		dirs = append(dirs, filepath.Join(root, ".pitwall", "agents"))
 	}
-	agents, _ := fleet.LoadRoster(d.o.Fleet(), repoRoot)
+	agents, _ := roster.Load(dirs...)
 	return d.ingestRoster(repoRoot, agents)
 }
 
-func (d *Daemon) triggerFaceRefresh(repoRoot string) {
-	if d.o.Fleet == nil {
-		return
-	}
-	now := time.Now()
+func (d *Daemon) faceStale(repoRoot string, now time.Time) bool {
 	d.faces.mu.Lock()
-	var stale bool
+	defer d.faces.mu.Unlock()
 	if repoRoot == "" {
-		stale = d.faces.globalAt.IsZero() || now.Sub(d.faces.globalAt) >= faceRecheck
-	} else {
-		c, ok := d.faces.byRepo[repoRoot]
-		stale = !ok || now.Sub(c.at) >= faceRecheck
+		return d.faces.globalAt.IsZero() || now.Sub(d.faces.globalAt) >= faceRecheck
 	}
-	if !stale || d.faces.refreshing[repoRoot] {
-		d.faces.mu.Unlock()
-		return
-	}
-	if d.faces.refreshing == nil {
-		d.faces.refreshing = map[string]bool{}
-	}
-	d.faces.refreshing[repoRoot] = true
-	d.faces.mu.Unlock()
-
-	go func() {
-		defer func() {
-			d.faces.mu.Lock()
-			delete(d.faces.refreshing, repoRoot)
-			d.faces.mu.Unlock()
-		}()
-		if !d.refreshFaces(repoRoot) {
-			return
-		}
-		d.mu.Lock()
-		if d.closing {
-			d.mu.Unlock()
-			return
-		}
-		if d.phoneTick != nil {
-			close(d.phoneTick)
-			d.phoneTick = nil
-		}
-		for c := range d.clients {
-			c.push(func() { c.state = true })
-		}
-		for c := range d.watchers {
-			c.push(func() { c.state = true })
-		}
-		for w := range d.ctlWatch {
-			w.changed()
-		}
-		d.mu.Unlock()
-	}()
+	c, ok := d.faces.byRepo[repoRoot]
+	return !ok || now.Sub(c.at) >= faceRecheck
 }
 
-// fillFaces attaches AgentFace metadata to s.Faces, workspace lanes, stages,
-// and closed tabs without doing disk I/O under d.mu.
+// facesLoop periodically refreshes cached agent faces and portraits in Serve's
+// WaitGroup so snapshot() never spawns background work or reads settings hooks.
+func (d *Daemon) facesLoop(ctx context.Context) {
+	t := time.NewTicker(faceRecheck)
+	defer t.Stop()
+	for {
+		d.refreshDueFaces(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (d *Daemon) refreshDueFaces(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	d.mu.Lock()
+	if d.closing {
+		d.mu.Unlock()
+		return
+	}
+	seen := map[string]bool{}
+	var roots []string
+	collect := func(w model.Workspace) {
+		if w.Lane.Agent == "" && len(w.Lane.Stages) == 0 {
+			return
+		}
+		root := cmp.Or(w.RepoRoot, w.Path)
+		if root == "" || seen[root] {
+			return
+		}
+		seen[root] = true
+		roots = append(roots, root)
+	}
+	for _, w := range d.st.Workspaces {
+		collect(w)
+	}
+	for _, c := range d.st.Closed {
+		collect(c.Tab)
+	}
+	d.mu.Unlock()
+
+	now := time.Now()
+	changed := false
+	if d.faceStale("", now) && ctx.Err() == nil {
+		if d.refreshFaces("") {
+			changed = true
+		}
+	}
+	for _, root := range roots {
+		if ctx.Err() != nil {
+			return
+		}
+		if d.faceStale(root, now) && d.refreshFaces(root) {
+			changed = true
+		}
+	}
+	if !changed || ctx.Err() != nil {
+		return
+	}
+	d.mu.Lock()
+	if d.closing {
+		d.mu.Unlock()
+		return
+	}
+	if d.phoneTick != nil {
+		close(d.phoneTick)
+		d.phoneTick = nil
+	}
+	for c := range d.clients {
+		c.push(func() { c.state = true })
+	}
+	for c := range d.watchers {
+		c.push(func() { c.state = true })
+	}
+	for w := range d.ctlWatch {
+		w.changed()
+	}
+	d.mu.Unlock()
+}
+
+// fillFaces attaches cached AgentFace metadata to s.Faces, workspace lanes,
+// stages, and closed tabs without doing disk I/O or starting background work.
 func (d *Daemon) fillFaces(s *model.State) {
 	d.faces.mu.Lock()
 	global := d.faces.global
@@ -191,7 +235,6 @@ func (d *Daemon) fillFaces(s *model.State) {
 	}
 	merged := maps.Clone(global)
 	repoMaps := map[string]map[string]model.AgentFace{}
-	var refreshRoots []string
 	collectRoot := func(root string) {
 		if root == "" {
 			return
@@ -204,7 +247,6 @@ func (d *Daemon) fillFaces(s *model.State) {
 		} else {
 			repoMaps[root] = nil
 		}
-		refreshRoots = append(refreshRoots, root)
 	}
 	for _, w := range s.Workspaces {
 		if w.Lane.Agent != "" || len(w.Lane.Stages) > 0 {
@@ -217,11 +259,6 @@ func (d *Daemon) fillFaces(s *model.State) {
 		}
 	}
 	d.faces.mu.Unlock()
-
-	d.triggerFaceRefresh("")
-	for _, root := range refreshRoots {
-		d.triggerFaceRefresh(root)
-	}
 
 	resolve := func(root, name string) *model.AgentFace {
 		if name == "" {
