@@ -63,6 +63,7 @@ type Panel struct {
 	openPanes   []string
 	openWorkers []string
 	hasCrew     bool
+	hasWorkers  bool // Crew has a worker tab, so the fleet view has a lane to draw
 	editing     bool
 	tipKey      string
 	tipSince    time.Time
@@ -203,6 +204,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	}
 	crewItems := buildCrewItems(&in)
 	p.hasCrew = len(crewItems) > 0
+	p.hasWorkers = hasWorkerLane(crewItems)
 	tabs := tabsForCrew(&in, crewItems)
 	hasTimeline := in.agent() != ""
 	for _, t := range tabs {
@@ -216,7 +218,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		p.menuOpen = false
 	}
 	for p.expandBtn.Clicked(gtx) {
-		p.expand = true
+		p.expand = p.hasWorkers
 	}
 	p.crewKeysUpdate(gtx)
 	for p.moreBtn.Clicked(gtx) {
@@ -403,7 +405,7 @@ func (d *drawer) tabs(gtx layout.Context, tabs []tab, hasTimeline bool) layout.D
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
 		}})
 	}
-	if d.p.hasCrew {
+	if d.p.hasWorkers {
 		parts = append(parts, part{w: func(gtx layout.Context) layout.Dimensions {
 			col := d.c.muted
 			if d.p.expandBtn.Hovered() {
@@ -705,7 +707,7 @@ func (p *Panel) crewKeysUpdate(gtx layout.Context) {
 				continue
 			}
 			if e.Name == "F" {
-				p.expand = true
+				p.expand = p.hasWorkers
 			} else {
 				p.crewKeys, p.wantKeys = false, false
 				gtx.Execute(key.FocusCmd{Tag: nil})
