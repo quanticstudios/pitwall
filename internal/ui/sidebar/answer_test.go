@@ -197,6 +197,25 @@ func TestReplyOnWaitingFormSelectsTab(t *testing.T) {
 	}
 }
 
+// Clicking Reply on a tab whose designer sign-off form was dismissed selects
+// the tab and emits OpenForm to reopen the form without opening the text sheet.
+func TestReplyOnDismissedSignOffEmitsOpenForm(t *testing.T) {
+	h := newReplyHarness(t)
+	h.st.Workspaces[0].Lane.SignOff = &model.StageSignOff{NextAgent: "frontend", Dismissed: true}
+	h.frame()
+	r := h.s.row("w")
+	evs := h.clickAt(h.findOn(func() bool { return r.reply.Hovered() }))
+	if h.s.reply.ws != "" {
+		t.Fatalf("dismissed sign-off Reply opened text sheet on %q", h.s.reply.ws)
+	}
+	if !slices.ContainsFunc(evs, func(e Event) bool { sel, ok := e.(SelectWorkspace); return ok && sel.WorkspaceID == "w" }) {
+		t.Fatalf("dismissed sign-off Reply did not select workspace: %v", evs)
+	}
+	if !slices.ContainsFunc(evs, func(e Event) bool { of, ok := e.(OpenForm); return ok && of.WorkspaceID == "w" }) {
+		t.Fatalf("dismissed sign-off Reply did not emit OpenForm: %v", evs)
+	}
+}
+
 // An exited tab's Restart sits on the answer line under the row's text,
 // as Reply does: the row grows by that line, the button sits as far into
 // its row as Reply does into its own (less the Input tab's reason line),

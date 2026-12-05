@@ -1,12 +1,16 @@
 package app
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -25,6 +29,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -37,6 +42,14 @@ import (
 // formUI is the window's copy of one open form: the parsed spec and what
 // the user typed and picked, which an update of the spec keeps for the
 // fields whose ids stay.
+type formImg struct {
+	mu     sync.Mutex
+	loaded bool
+	op     paint.ImageOp
+	size   image.Point
+	err    string
+}
+
 type formUI struct {
 	spec     string
 	f        *form.Form // nil when the spec does not parse here
@@ -44,12 +57,15 @@ type formUI struct {
 	edit     map[string]*widget.Editor
 	picked   map[string]map[string]bool // choice id: option value: picked
 	clicks   map[string]*widget.Clickable
+	imgs     map[string]*formImg // resolved path: decoded screenshot
+	wsDir    string              // tab directory for resolving relative <image src>
 	list     widget.List
 	card     int // tag: presses on the card, and its keys while no field has them
 	back     int // tag: presses on the dim around it
 	shut     widget.Clickable
 	openedAt time.Time
-	sent     bool // answered here; hidden until the daemon drops it
+	formAt   time.Time // model.Form.OpenedAt when this UI instance was created
+	sent     bool      // answered here; hidden until the daemon drops or reopens it
 }
 
 func (fu *formUI) click(key string) *widget.Clickable {
@@ -129,13 +145,17 @@ func (fu *formUI) answer(button string) string {
 	return form.Answer(fu.f, button, text, fu.picked)
 }
 
+func (fu *formUI) stale(f *model.Form) bool {
+	return fu != nil && fu.sent && fu.formAt.Equal(f.OpenedAt) && fu.spec == f.Spec
+}
+
 // shownForm is the form drawn over tab ws: the oldest that asks
 // something, else the oldest dashboard; nil for none.
 func (u *ui) shownForm(st *model.State, ws string) *model.Form {
 	var dash *model.Form
 	for i := range st.Forms {
 		f := &st.Forms[i]
-		if f.WorkspaceID != ws || u.forms[f.ID] != nil && u.forms[f.ID].sent {
+		if f.WorkspaceID != ws || u.forms[f.ID].stale(f) {
 			continue
 		}
 		if f.Waits {
@@ -172,9 +192,15 @@ func (u *ui) layoutForm(gtx gl.Context, st *model.State) {
 		u.forms = map[string]*formUI{}
 	}
 	fu := u.forms[f.ID]
-	if fu == nil {
-		fu = &formUI{openedAt: gtx.Now}
+	if fu == nil || (fu.sent && !fu.stale(f)) {
+		fu = &formUI{openedAt: gtx.Now, formAt: f.OpenedAt}
 		u.forms[f.ID] = fu
+		if u.formFocus == f.ID {
+			u.formFocus = ""
+		}
+	}
+	if w := st.Workspace(f.WorkspaceID); w != nil {
+		fu.wsDir = cmp.Or(w.Path, st.LivePath(*w))
 	}
 	fu.sync(f.Spec)
 	if f.Waits {
@@ -312,7 +338,11 @@ func (u *ui) layoutAsk(gtx gl.Context, f *model.Form, fu *formUI) {
 	u.focusForm(gtx, f, fu)
 
 	pad, margin := gtx.Dp(24), gtx.Dp(16)
-	w := min(gtx.Dp(448), size.X-2*margin)
+	cardW := gtx.Dp(448)
+	if formHasImages(fu.f) {
+		cardW = gtx.Dp(640)
+	}
+	w := min(cardW, size.X-2*margin)
 	inner := w - 2*pad
 	cg := gtx
 	cg.Constraints = gl.Constraints{Max: image.Pt(inner, size.Y)}
@@ -515,8 +545,102 @@ func (u *ui) formItem(gtx gl.Context, fu *formUI, it form.Item, dash bool) gl.Di
 			o.Pop()
 		}
 		y = h
+	case form.Image:
+		label()
+		stack(at(func(gtx gl.Context) gl.Dimensions { return u.formImage(gtx, fu, it) }), 0)
 	}
 	return gl.Dimensions{Size: image.Pt(w, y)}
+}
+
+func formHasImages(f *form.Form) bool {
+	return f != nil && slices.ContainsFunc(f.Items, func(it form.Item) bool { return it.Kind == form.Image })
+}
+
+func (u *ui) formImage(gtx gl.Context, fu *formUI, it form.Item) gl.Dimensions {
+	th := u.th
+	w := gtx.Constraints.Max.X
+	src := strings.TrimSpace(it.Src)
+	name := cmp.Or(it.Label, filepath.Base(src), src)
+	if strings.Contains(src, "://") {
+		return u.formImageChip(gtx, th, w, name)
+	}
+	path := mdview.Resolve(src, fu.wsDir)
+	if fu.imgs == nil {
+		fu.imgs = map[string]*formImg{}
+	}
+	fi := fu.imgs[path]
+	if fi == nil {
+		fi = &formImg{}
+		fu.imgs[path] = fi
+		load := func() {
+			img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 1280)
+			fi.mu.Lock()
+			if err != nil {
+				fi.err = err.Error()
+			} else {
+				fi.op = paint.NewImageOp(img)
+				fi.size = img.Bounds().Size()
+			}
+			fi.loaded = true
+			fi.mu.Unlock()
+			if u.invalidate != nil {
+				u.invalidate()
+			}
+		}
+		if u.invalidate != nil {
+			go load()
+		} else {
+			load()
+		}
+	}
+	fi.mu.Lock()
+	loaded, sz, imgOp := fi.loaded, fi.size, fi.op
+	fi.mu.Unlock()
+	if !loaded {
+		return u.formImageChip(gtx, th, w, "Loading "+name+"…")
+	}
+	if sz == (image.Point{}) {
+		return u.formImageChip(gtx, th, w, name)
+	}
+	maxH := gtx.Dp(260)
+	drawW, drawH := sz.X, sz.Y
+	if drawW > w {
+		drawH = max(1, drawH*w/drawW)
+		drawW = w
+	}
+	if drawH > maxH {
+		drawW = max(1, drawW*maxH/drawH)
+		drawH = maxH
+	}
+	drawSz := image.Pt(drawW, drawH)
+	rad := gtx.Dp(theme.RadiusPopover)
+	cl := clip.UniformRRect(image.Rectangle{Max: drawSz}, rad).Push(gtx.Ops)
+	sx, sy := float32(drawW)/float32(sz.X), float32(drawH)/float32(sz.Y)
+	sc := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(sx, sy))).Push(gtx.Ops)
+	imgOp.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+	sc.Pop()
+	cl.Pop()
+	rr := clip.UniformRRect(image.Rectangle{Max: drawSz}, rad)
+	paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	return gl.Dimensions{Size: drawSz}
+}
+
+func (u *ui) formImageChip(gtx gl.Context, th *theme.Theme, w int, label string) gl.Dimensions {
+	px, py := gtx.Dp(theme.SpaceM), gtx.Dp(theme.SpaceS)
+	is := gtx.Sp(th.Sp(theme.Small))
+	lg := gtx
+	lg.Constraints = gl.Constraints{Max: image.Pt(max(0, w-2*px-is-py), gtx.Constraints.Max.Y)}
+	lc, ls := textCall(lg, th, th.UIFont, th.Sp(theme.Small), th.Muted, label)
+	sz := image.Pt(min(w, ls.X+2*px+is+py), ls.Y+2*py)
+	paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
+	it := op.Offset(image.Pt(px, py+(ls.Y-is)/2)).Push(gtx.Ops)
+	sidebar.Icon(gtx, "image", is, th.Muted)
+	it.Pop()
+	lt := op.Offset(image.Pt(px+is+py, py)).Push(gtx.Ops)
+	lc.Add(gtx.Ops)
+	lt.Pop()
+	return gl.Dimensions{Size: sz}
 }
 
 // statusColor is a status line's dot: the sidebar's colors for working,

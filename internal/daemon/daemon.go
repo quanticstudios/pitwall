@@ -304,29 +304,31 @@ type Daemon struct {
 
 	fleetJournal fleetJournal
 
-	mu          sync.Mutex
-	st          model.State
-	panes       map[string]Pane
-	sizes       map[string][2]int           // per pane, the last size it took; a process started in the pane again starts at it
-	inputs      map[string]chan []byte      // per pane, drained by writeInput
-	holds       map[string]chan chan []byte // per pane, how a handoff takes writeInput's unwritten input
-	views       map[string]*view            // scroll positions, see scroll.go
-	clients     map[*client]struct{}        // gui clients only
-	watchers    map[*client]struct{}        // watch clients: StateMsg and PaneExited, no frames
-	formOwner   map[string]*client          // form id: the connection of its pitwall form, see forms.go
-	closing     bool
-	frozen      bool // see Freeze
-	savePending bool
-	live        liveness
-	turns       timelog.Tracker       // each pane's running turn, for timing.jsonl
-	heads       sync.Map              // chat+turn: a headline on its way, see headline.go
-	turnCwd     map[string]string     // a running turn's hook-reported folder
-	resumed     map[string]time.Time  // pane: when NewWith relaunched it with a resume command
-	restoring   startupRestores       // see restore.go
-	attn        map[string]*attention // pane: seen time and OSC notification, see attention.go
-	clip        model.Clipboard       // the latest OSC 52 write, see attention.go
-	clipAt      time.Time             // when it came
-	clipSeq     atomic.Uint64         // numbers OSC 52 writes as they arrive
+	mu             sync.Mutex
+	st             model.State
+	panes          map[string]Pane
+	sizes          map[string][2]int                                        // per pane, the last size it took; a process started in the pane again starts at it
+	inputs         map[string]chan []byte                                   // per pane, drained by writeInput
+	holds          map[string]chan chan []byte                              // per pane, how a handoff takes writeInput's unwritten input
+	views          map[string]*view                                         // scroll positions, see scroll.go
+	clients        map[*client]struct{}                                     // gui clients only
+	watchers       map[*client]struct{}                                     // watch clients: StateMsg and PaneExited, no frames
+	formOwner      map[string]*client                                       // form id: the connection of its pitwall form, see forms.go
+	formCallbacks  map[string]func(context.Context, proto.FormAnswer) error // daemon-owned forms, see forms.go
+	stageAdvancing map[string]bool                                          // workspace id: stage hand-off in flight, see fleet_stages.go
+	closing        bool
+	frozen         bool // see Freeze
+	savePending    bool
+	live           liveness
+	turns          timelog.Tracker       // each pane's running turn, for timing.jsonl
+	heads          sync.Map              // chat+turn: a headline on its way, see headline.go
+	turnCwd        map[string]string     // a running turn's hook-reported folder
+	resumed        map[string]time.Time  // pane: when NewWith relaunched it with a resume command
+	restoring      startupRestores       // see restore.go
+	attn           map[string]*attention // pane: seen time and OSC notification, see attention.go
+	clip           model.Clipboard       // the latest OSC 52 write, see attention.go
+	clipAt         time.Time             // when it came
+	clipSeq        atomic.Uint64         // numbers OSC 52 writes as they arrive
 	// olderNoticed is set once olderNotice was shown; see foreignHook.
 	olderNoticed  bool
 	pushWake      chan struct{} // wakes pushLoop, nil when it is not running
@@ -627,8 +629,10 @@ func NewWith(o Options) (*Daemon, error) {
 			continue
 		}
 		if d.restoring.delay > 0 && (resumes || model.IsAgent(p.Provider) && len(p.Cmd) > 0) {
-			d.restoring.pending = append(d.restoring.pending, p.ID)
-			continue
+			if w := d.workspace(p.WorkspaceID); w == nil || w.Lane.PendingAdvance == nil {
+				d.restoring.pending = append(d.restoring.pending, p.ID)
+				continue
+			}
 		}
 		if err := d.restorePane(*p, saved); err != nil {
 			log.Printf("restore pane %s: %q", p.ID, err)
@@ -649,6 +653,8 @@ func NewWith(o Options) (*Daemon, error) {
 	d.restoring.saved = saved
 	d.orderRestores()
 	d.restoreNext()
+	d.restoreStageSignOffs()
+	d.resumeStageAdvances()
 	return d, nil
 }
 
@@ -1669,7 +1675,9 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 	case proto.SetStatus:
 		return d.setStatus(m)
 	case proto.FormAnswer:
-		return d.answerForm(m)
+		return d.answerForm(ctx, m)
+	case proto.ReopenSignOff:
+		return d.reopenStageSignOff(m.WorkspaceID)
 	case proto.NewSession:
 		return d.newSession(ctx, m)
 	case proto.SessionNew:
@@ -1994,6 +2002,14 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 					nw.Lane.Skills = namedAgent.skills
 					nw.Lane.SkillWarnings = namedAgent.warnings
 					nw.Lane.RouteReason = namedAgent.reason
+					var taskStages []string
+					if m.Task != "" {
+						plan := d.st.Fleet[m.ParentTab]
+						if t := plan.Task(m.Task); t != nil {
+							taskStages = t.Stages
+						}
+					}
+					initLaneStages(&nw.Lane, namedAgent, sp.Model, m.Driver, taskStages, now)
 				} else if m.Driver != "" {
 					nw.Lane.RouteReason = cmp.Or(reason, "lane preset")
 				}
@@ -2528,6 +2544,7 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		}
 		d.live.lastHook[p.ID] = proto.AgentHook{Provider: m.Provider, State: next.State, At: now}
 	}
+	var stageDone func()
 	if derived && !keep {
 		d.recordExplanation(p.ID, m.Provider, next.State, "hook", agent.ScreenTrace{})
 		changed = true
@@ -2542,6 +2559,13 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		}
 		if next.State == model.StateCompleted && (bgEnded || msg != "") {
 			d.relayReview(p.ID)
+			reply := msg
+			if bgEnded {
+				reply = d.replies[p.ID]
+			}
+			if reply != "" || next.ReportStatus == model.ReportDone {
+				stageDone = d.onStageReplyLocked(*p, reply, next.ReportStatus, now)
+			}
 		}
 		if next.State == model.StateError {
 			d.logError(p.WorkspaceID, errlog.Event{T: now, Pane: p.ID, Provider: string(m.Provider), Kind: errlog.API, Output: next.Detail, Cwd: d.where(p).Cwd})
@@ -2709,6 +2733,9 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		d.save()
 	}
 	limit()
+	if stageDone != nil {
+		stageDone()
+	}
 	if turnWS != "" {
 		// The hook is answered once the snapshot is taken, so the turn's
 		// first edits stay out of it. pitwall hook waits a little longer

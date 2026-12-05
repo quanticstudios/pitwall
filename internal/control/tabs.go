@@ -64,6 +64,14 @@ type Tab struct {
 	// else its first pane's that has one), null otherwise; pitwall away
 	// prints them all.
 	Away *model.Away `json:"away"`
+	// Stage is the active named-agent stage on the tab's lane, or "done" once
+	// the chain finishes; "" when unstaged.
+	Stage string `json:"stage,omitempty"`
+	// Stages is the ordered stage chain for a multi-stage lane.
+	Stages []string `json:"stages,omitempty"`
+	// StageChain is the formatted chain progress, e.g.
+	// "designer ✓ → frontend ● → reviewer → qa".
+	StageChain string `json:"stage_chain,omitempty"`
 }
 
 // Pane is one pane in Tab.PaneList, a contract like it.
@@ -141,6 +149,11 @@ func Rows(state model.State, session string, only map[string]bool, where func(mo
 		}
 		if cards := TabAway(state, w); len(cards) > 0 {
 			t.Away = &cards[0]
+		}
+		if len(w.Lane.Stages) > 0 {
+			t.Stage = w.Lane.CurrentStage()
+			t.Stages = w.Lane.StageNames()
+			t.StageChain = w.Lane.StageChain()
 		}
 		t.PaneList = []Pane{}
 		for i, p := range panes {

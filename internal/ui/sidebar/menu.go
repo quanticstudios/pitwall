@@ -61,7 +61,7 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 	if resuming(v.st, ws.ID) {
 		entries = append(entries, menuEntry{c: &s.menuItem[actCancelResume], icon: icX, text: "Cancel resume"})
 	}
-	if v.agent[ws.ID] != "" {
+	if v.agent[ws.ID] != "" || asksForm(v.st, ws.ID) {
 		entries = append(entries, menuEntry{c: &s.menuItem[actReply], icon: icReply, text: "Reply…"})
 	}
 	if s.Forks && s.forkPane(v.st, ws) != "" {

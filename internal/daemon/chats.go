@@ -2312,10 +2312,14 @@ func (d *Daemon) chatContinue(c *chat) {
 	}
 }
 
-// forLevel is s as a client of level sees it: below proto.ChatLevel, with
-// no chat tabs and none of their activities, and below
-// proto.MonitorTabLevel with no Monitor tabs.
+// forLevel is s as a client of level sees it: below proto.StagesLevel, with
+// no sign-off forms (which use <image>), below proto.ChatLevel with no chat
+// tabs and none of their activities, and below proto.MonitorTabLevel with no
+// Monitor tabs.
 func forLevel(s model.State, level int) model.State {
+	if level < proto.StagesLevel && slices.ContainsFunc(s.Forms, isStageSignOffForm) {
+		s.Forms = slices.DeleteFunc(slices.Clone(s.Forms), isStageSignOffForm)
+	}
 	if level >= proto.MonitorTabLevel {
 		return s
 	}

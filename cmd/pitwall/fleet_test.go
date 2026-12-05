@@ -1,10 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
 	"io"
+	"net"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
 func TestFleetCLIRejectsBadInput(t *testing.T) {
@@ -49,4 +56,130 @@ func TestPrintFleetShowsCast(t *testing.T) {
 	if got := out.String(); !strings.Contains(got, "Cast: designer=opus, engineer=neon") {
 		t.Fatalf("printFleet missing Cast line:\n%s", got)
 	}
+}
+
+type firstByteConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c *firstByteConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+// fakeFleetDaemon serves both gob (reporting level) and JSON-lines (accepting
+// fleetSet like an older daemon that drops unknown fields) on one socket.
+func fakeFleetDaemon(t *testing.T, level int) func() []map[string]any {
+	t.Helper()
+	t.Setenv("PITWALL_PANE", "")
+	path := sockPath(t, "fleet.sock")
+	t.Setenv("PITWALL_SOCKET", path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu   sync.Mutex
+		reqs []map[string]any
+		wg   sync.WaitGroup
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			nc, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Add(1)
+			go func(nc net.Conn) {
+				defer wg.Done()
+				defer nc.Close()
+				_ = nc.SetDeadline(time.Now().Add(5 * time.Second))
+				var b [1]byte
+				if _, err := io.ReadFull(nc, b[:]); err != nil {
+					return
+				}
+				conn := &firstByteConn{Conn: nc, r: io.MultiReader(bytes.NewReader(b[:]), nc)}
+				if b[0] == '{' {
+					br := bufio.NewReader(conn)
+					if _, err := readJSONLine(br); err != nil {
+						return
+					}
+					_, _ = nc.Write([]byte(`{"type":"welcome","protocol":1,"deltaVersion":1,"server":{"name":"pitwall","version":"test"},"capabilities":["fleetSet"]}` + "\n"))
+					line, err := readJSONLine(br)
+					if err != nil {
+						return
+					}
+					var req map[string]any
+					if json.Unmarshal(line, &req) != nil {
+						return
+					}
+					mu.Lock()
+					reqs = append(reqs, req)
+					mu.Unlock()
+					reply, _ := json.Marshal(map[string]any{"type": "result", "id": req["id"], "ok": true})
+					_, _ = nc.Write(append(reply, '\n'))
+					return
+				}
+				c := proto.NewConn(conn)
+				if _, err := c.Recv(); err != nil {
+					return
+				}
+				if _, err := c.Recv(); err != nil {
+					return
+				}
+				_ = c.Send(proto.StateMsg{Level: level})
+			}(nc)
+		}
+	}()
+	t.Cleanup(func() {
+		ln.Close()
+		wg.Wait()
+	})
+	return func() []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]map[string]any(nil), reqs...)
+	}
+}
+
+func TestFleetSetStagesRequiresStagesLevel(t *testing.T) {
+	const staged = `[{"ticket":"DEMO-1","stages":["designer","frontend"]}]`
+	const plain = `[{"ticket":"DEMO-1","title":"Plain"}]`
+	const wantErr = "this daemon is older than pitwall's stages; restart it to use stages"
+
+	t.Run("old daemon refuses staged patch", func(t *testing.T) {
+		gotReqs := fakeFleetDaemon(t, proto.StagesLevel-1)
+		var out, stderr bytes.Buffer
+		code := runFleet([]string{"set", "--tab", "@w1"}, strings.NewReader(staged), &out, &stderr)
+		if code == 0 || !strings.Contains(stderr.String(), wantErr) {
+			t.Fatalf("staged on level %d: code=%d stderr=%q, want %q", proto.StagesLevel-1, code, stderr.String(), wantErr)
+		}
+		if reqs := gotReqs(); len(reqs) != 0 {
+			t.Fatalf("staged on old daemon sent %d JSON requests, want 0: %v", len(reqs), reqs)
+		}
+	})
+
+	t.Run("old daemon accepts plain patch", func(t *testing.T) {
+		gotReqs := fakeFleetDaemon(t, proto.StagesLevel-1)
+		var out, stderr bytes.Buffer
+		code := runFleet([]string{"set", "--tab", "@w1"}, strings.NewReader(plain), &out, &stderr)
+		if code != 0 {
+			t.Fatalf("plain on level %d: code=%d stderr=%q", proto.StagesLevel-1, code, stderr.String())
+		}
+		if reqs := gotReqs(); len(reqs) != 1 || reqs[0]["type"] != "fleetSet" {
+			t.Fatalf("plain on old daemon requests = %v, want 1 fleetSet", reqs)
+		}
+	})
+
+	t.Run("current daemon accepts staged patch", func(t *testing.T) {
+		gotReqs := fakeFleetDaemon(t, proto.StagesLevel)
+		var out, stderr bytes.Buffer
+		code := runFleet([]string{"set", "--tab", "@w1"}, strings.NewReader(staged), &out, &stderr)
+		if code != 0 {
+			t.Fatalf("staged on level %d: code=%d stderr=%q", proto.StagesLevel, code, stderr.String())
+		}
+		if reqs := gotReqs(); len(reqs) != 1 || reqs[0]["type"] != "fleetSet" {
+			t.Fatalf("staged on current daemon requests = %v, want 1 fleetSet", reqs)
+		}
+	})
 }

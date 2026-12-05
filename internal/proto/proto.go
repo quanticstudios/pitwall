@@ -324,8 +324,13 @@ const Version = 18
 //
 // Level 126 added named agent casting: NewWorkspace.Agent, FleetPlan.Cast,
 // and Lane.Skills / Lane.SkillWarnings.
-const Level = 126
+//
+// Level 127 added agent stages on lanes and tasks: Lane.Stages,
+// Lane.StageIndex, Lane.SignOff, Lane.PendingAdvance, FleetTask.Stages,
+// and ReopenSignOff.
+const Level = 127
 
+const StagesLevel = 127
 const NamedAgentsLevel = 126
 const FleetRoutingLevel = 117
 const FleetLaunchPathsLevel = 119
@@ -643,6 +648,8 @@ func Since(msg any) int {
 	switch m := msg.(type) {
 	case SyncRemoteDev:
 		return RemoteDevProxyLevel
+	case ReopenSignOff:
+		return StagesLevel
 	case RespawnAs:
 		return FleetViewActionsLevel
 	case FleetMessages:
@@ -1575,6 +1582,12 @@ type FormAnswer struct {
 	Closed  bool
 }
 
+// ReopenSignOff asks the daemon to reopen the pending stage sign-off form on
+// WorkspaceID after the user dismissed it.
+type ReopenSignOff struct {
+	WorkspaceID string
+}
+
 // Messages lists every type that crosses the socket, for gob registration.
 var Messages = []any{
 	Tmux{}, TmuxResult{},
@@ -1633,6 +1646,7 @@ var Messages = []any{
 	ClearPane{},
 	SyncRemoteDev{},
 	SendResult{},
+	ReopenSignOff{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon

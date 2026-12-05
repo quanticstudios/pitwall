@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
 const fleetUsage = `usage:
@@ -80,6 +81,7 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		return errors.New(fleetUsage)
 	}
 	req := map[string]any{}
+	var hasStages bool
 	switch command {
 	case "set":
 		if len(pos) == 1 && pos[0] != "-" {
@@ -94,6 +96,7 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("fleet map: %w", err)
 		}
+		hasStages = slices.ContainsFunc(patch.Tasks, func(t model.FleetTask) bool { return len(t.Stages) > 0 })
 		req["type"], req["patch"] = "fleetSet", patch
 	case "clear":
 		req["type"] = "fleetClear"
@@ -131,7 +134,31 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 	if tab != "" {
 		req["tab"] = tab
 	}
-	if sess := callerSessionForJSON(*session, tab); sess != "" {
+	var sess string
+	if hasStages {
+		conn, err := dialCLI()
+		if err != nil {
+			return err
+		}
+		m, err := syncMsg(conn)
+		conn.Close()
+		if err != nil {
+			return err
+		}
+		if m.Level < proto.StagesLevel {
+			return errors.New("this daemon is older than pitwall's stages; restart it to use stages")
+		}
+		if *session != "" {
+			sess = *session
+		} else if !strings.HasPrefix(tab, "@") && envCaller("").Pane != "" {
+			if s, err := currentSession(m.State, ""); err == nil {
+				sess = s.ID
+			}
+		}
+	} else {
+		sess = callerSessionForJSON(*session, tab)
+	}
+	if sess != "" {
 		req["session"] = sess
 	}
 	client, _, err := dialJSON("pitwall-fleet")
@@ -157,6 +184,7 @@ type fleetMapRow struct {
 	Base      string            `json:"base_branch"`
 	Lane      string            `json:"lane"`
 	Driver    string            `json:"driver"`
+	Stages    []string          `json:"stages"`
 	WaitsFor  []json.RawMessage `json:"waits_for"`
 	WaitUntil model.WaitUntil   `json:"wait_until"`
 }
@@ -208,7 +236,7 @@ func readFleetMap(in io.Reader) (model.FleetPatch, error) {
 		if strings.TrimSpace(row.Ticket) == "" {
 			return model.FleetPatch{}, errors.New("ticket is required")
 		}
-		t := model.FleetTask{ID: row.Ticket, Ticket: row.Ticket, Title: row.Title, Stack: row.Stack, Branch: row.Branch, Onto: row.Base, Lane: row.Lane, Driver: row.Driver}
+		t := model.FleetTask{ID: row.Ticket, Ticket: row.Ticket, Title: row.Title, Stack: row.Stack, Branch: row.Branch, Onto: row.Base, Lane: row.Lane, Driver: row.Driver, Stages: row.Stages}
 		for _, raw := range row.WaitsFor {
 			wait := model.FleetWait{Until: row.WaitUntil}
 			if raw[0] == '"' {

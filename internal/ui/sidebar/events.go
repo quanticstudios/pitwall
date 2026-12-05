@@ -22,6 +22,9 @@ type OpenSessions struct{}
 // SelectWorkspace shows a tab.
 type SelectWorkspace struct{ WorkspaceID, PaneID string }
 
+// OpenForm asks to reopen a dismissed pending sign-off form on WorkspaceID.
+type OpenForm struct{ WorkspaceID string }
+
 // Peek shows a tab's pane, PaneID or else the one it has focused, over
 // the shown tab without leaving it: an Alt+click on its row or card, or
 // Space on the board's cursor.

@@ -255,6 +255,10 @@ type Lane struct {
 	AttemptStart          time.Time
 	NudgedAt, ToldAt      time.Time
 	EscalatedAt           time.Time
+	Stages                []StageStep   `json:",omitempty"`
+	StageIndex            int           `json:",omitempty"`
+	SignOff               *StageSignOff `json:",omitempty"`
+	PendingAdvance        *StageAdvance `json:",omitempty"`
 }
 
 // PortBlock is the TCP ports First to Last; the zero value is none.
