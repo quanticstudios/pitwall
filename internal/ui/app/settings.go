@@ -8,6 +8,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/skills"
 	"github.com/quanticstudios/pitwall/internal/ui/settings"
 )
 
@@ -20,6 +21,25 @@ func (u *ui) openSettings() {
 	}
 	u.settings.Version = Version
 	u.settings.Show(path)
+	u.loadSettingsModels(u.settings.Repo)
+}
+
+func (u *ui) loadSettingsModels(repo string) {
+	path := u.cfg.Path
+	if path == "" {
+		path = config.Path()
+	}
+	mv := settings.LoadModelsView(u.cfg, repo, skills.DefaultEnv(repo))
+	mv.OnEdit = func(edits []settings.ModelsEdit) {
+		if err := settings.ApplyModelsEdits(path, edits); err != nil {
+			u.settings.SetError(err)
+			return
+		}
+		u.settings.SetError(nil)
+		u.reloadConfig()
+	}
+	u.settings.Models = mv
+	u.settingsModelsRepo = repo
 }
 
 // settingsKeys lets the page take its keys before the window's shortcuts:
@@ -65,6 +85,9 @@ func (u *ui) layoutSettings(gtx gl.Context, st *model.State) {
 	u.settings.Repo = ""
 	if w := findWorkspace(st, u.settingsWS); w != nil {
 		u.settings.Repo = cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path) // as the daemon keys fleet outcomes
+	}
+	if u.settings.Models == nil || u.settingsModelsRepo != u.settings.Repo {
+		u.loadSettingsModels(u.settings.Repo)
 	}
 	u.settingsResult(u.settings.Layout(gtx, u.th, u.cfg, u.probs))
 }

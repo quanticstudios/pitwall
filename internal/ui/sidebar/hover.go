@@ -139,7 +139,8 @@ func (s *Sidebar) hoverFrame(gtx layout.Context) {
 }
 
 // card is what a tab's hover card shows. Lines lists which lines, in
-// order: 't' title, 'f' folder, 'b' branch, 'r' its pull request, 'c'
+// order: 't' title, 'e' profile, 'k' named agent role and loaded skills,
+// 'f' folder, 'b' branch, 'r' its pull request, 'c'
 // the PR's checks, 'g' its buttons to the agent, 'x' the conflict radar,
 // 'o' the worktree's ports, 's' agent state, 'd' its detail, 'm' the
 // status line pitwall status set, 'l' Claude's own limit resume, 'a' each
@@ -147,6 +148,7 @@ func (s *Sidebar) hoverFrame(gtx layout.Context) {
 type card struct {
 	title, when  string
 	agent        model.Provider // its mark, or a terminal glyph for ""
+	role, skills string         // named agent role and loaded skills
 	group        string         // the group's name
 	groupColor   string         // its aide color id
 	path, branch string
@@ -190,6 +192,9 @@ func (c card) lines() string {
 	out := "t"
 	if c.profile != "" {
 		out += "e"
+	}
+	if c.role != "" || c.skills != "" {
+		out += "k"
 	}
 	if c.group != "" || c.path != "" {
 		out += "f"
@@ -247,6 +252,10 @@ func cardFor(v *view, ws model.Workspace) card {
 	c := card{title: Title(ws), when: relTime(v.now, ws.UpdatedAt), agent: v.agent[ws.ID],
 		path: model.ShortPath(v.st.LivePath(ws)), branch: ws.Branch, ports: ws.Ports.String(), open: strings.Trim(fmt.Sprint(v.st.Listening[ws.ID]), "[]")}
 	c.profile = ws.Profile
+	c.role = ws.Lane.Agent
+	if len(ws.Lane.Skills) > 0 {
+		c.skills = strings.Join(ws.Lane.Skills, ", ")
+	}
 	if g := v.groupOf(ws.ID); g != "" {
 		for _, p := range v.st.Projects {
 			if p.ID == g {
@@ -352,6 +361,17 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 		case 'e':
 			line(nil, func(gtx layout.Context) layout.Dimensions {
 				return label(gtx, th, th.UIFont, th.Sp(theme.Body), muted, "Profile: "+c.profile)
+			})
+		case 'k':
+			text := c.role
+			if c.skills != "" {
+				if text != "" {
+					text += " · "
+				}
+				text += "skills: " + c.skills
+			}
+			line(nil, func(gtx layout.Context) layout.Dimensions {
+				return wrapLabel(gtx, th, th.UIFont, th.Sp(theme.Small), muted, text, 2)
 			})
 		case 't':
 			mark := func(gtx layout.Context) layout.Dimensions {

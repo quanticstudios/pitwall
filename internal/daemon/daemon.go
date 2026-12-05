@@ -41,6 +41,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
+	"github.com/quanticstudios/pitwall/internal/skills"
 	"github.com/quanticstudios/pitwall/internal/skillshare"
 	"github.com/quanticstudios/pitwall/internal/store"
 	"github.com/quanticstudios/pitwall/internal/teardown"
@@ -136,6 +137,10 @@ type Options struct {
 	Timing *timelog.Log
 	// FleetMessages gives the journal path. An empty path disables the journal.
 	FleetMessages string
+	// LookPath overrides exec.LookPath for detecting installed agent CLIs; nil uses exec.LookPath.
+	LookPath func(string) (string, error)
+	// SkillsEnv overrides skill discovery roots for named agents; nil uses fleet.SkillsEnvWithOverrides.
+	SkillsEnv func(workDir string, env []string) skills.Env
 	// Remote reads [remote]; nil never serves the phone page. RemoteDir
 	// holds its pairings, devices and certificate.
 	Remote    func() config.RemoteSettings
@@ -1807,8 +1812,13 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 		return startErr
 	}
 	var settings config.Settings
-	if m.Lane != "" {
-		settings, _ = d.fleetOn()
+	if m.Lane != "" || m.Agent != "" {
+		if d.o.Fleet != nil {
+			settings = d.o.Fleet()
+		}
+	}
+	if m.Agent != "" && d.o.Limits != nil {
+		d.refreshFleetLimits(ctx, settings)
 	}
 	switch m.Routing {
 	case config.RoutingAuto:
@@ -1822,9 +1832,18 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	default:
 		return fmt.Errorf("unknown fleet routing %q: use static or auto", m.Routing)
 	}
-	brief, err := workspaceBrief(settings, m)
-	if err != nil {
-		return err
+	var namedAgent *preparedAgent
+	var brief string
+	if m.Agent != "" {
+		namedAgent, err = d.prepareNamedAgent(settings, p.Root, p.SessionID, m)
+		if err != nil {
+			return err
+		}
+	} else {
+		brief, err = workspaceBrief(settings, m)
+		if err != nil {
+			return err
+		}
 	}
 	named := m.Name != ""
 	if !named {
@@ -1842,6 +1861,22 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 		owned = p.Root
 	}
 	root := d.repoRoot(ctx, path)
+	if namedAgent != nil {
+		if err = d.finalizeNamedAgent(namedAgent, path, &m); err != nil {
+			if owned != "" {
+				d.mu.Lock()
+				users := d.st.WorktreeUsers(path, "")
+				d.mu.Unlock()
+				if len(users) == 0 {
+					fresh := m.From.Kind == model.FromNew || m.From.Kind == model.FromRemote
+					cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+					defer cancel()
+					err = errors.Join(err, d.removeWorktree(cleanup, owned, path, model.PortBlock{}, fresh, true, true, ""))
+				}
+			}
+			return err
+		}
+	}
 
 	failedStart := false
 	d.mu.Lock()
@@ -1892,10 +1927,14 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 			return err
 		}
 	}
-	reason, route, err := d.routeWorkspace(settings, &m, brief, time.Now())
-	if err != nil {
-		failedStart = true
-		return err
+	var reason string
+	var route *model.FleetRoute
+	if namedAgent == nil {
+		reason, route, err = d.routeWorkspace(settings, &m, brief, time.Now())
+		if err != nil {
+			failedStart = true
+			return err
+		}
 	}
 	w := model.Workspace{
 		ID: cmp.Or(m.ID, newID()), SessionID: p.SessionID, ProjectID: p.ID, Name: m.Name, NameSet: named, Branch: branch, Path: path, UpdatedAt: time.Now(),
@@ -1943,18 +1982,23 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 		} else {
 			sp := d.st.Panes[len(d.st.Panes)-1]
 			id := sp.ID
-			if m.Lane != "" && len(m.Cmd) > 0 {
+			if (m.Lane != "" || m.Agent != "") && len(m.Cmd) > 0 {
 				now := time.Now()
 				nw.Lane = model.Lane{
-					Name: m.Lane, Driver: m.Driver, Model: sp.Model, Effort: sp.Effort,
+					Name: m.Lane, Agent: m.Agent, Driver: m.Driver, Model: sp.Model, Effort: sp.Effort,
 					Start: now, OrigStart: now, AttemptStart: now,
 					Timebox: m.Timebox, Nudge: m.Nudge, Route: route,
 				}
-				if m.Nudge == "" && m.Timebox == 0 {
-					nw.Lane.Timebox = settings.Fleet.Timebox(m.Lane)
-				}
-				if m.Driver != "" {
+				if namedAgent != nil {
+					nw.Lane.Effort = cmp.Or(sp.Effort, namedAgent.agent.Effort)
+					nw.Lane.Skills = namedAgent.skills
+					nw.Lane.SkillWarnings = namedAgent.warnings
+					nw.Lane.RouteReason = namedAgent.reason
+				} else if m.Driver != "" {
 					nw.Lane.RouteReason = cmp.Or(reason, "lane preset")
+				}
+				if m.Nudge == "" && m.Timebox == 0 && m.Lane != "" {
+					nw.Lane.Timebox = settings.Fleet.Timebox(m.Lane)
 				}
 			}
 			if typed != nil {
@@ -2254,6 +2298,7 @@ func (d *Daemon) dropPane(id string) Pane {
 	delete(d.mail.daemonPrompt, id)
 	delete(d.mail.held, id)
 	delete(d.mail.resumedReady, id)
+	delete(d.mail.resumeSkills, id)
 	d.dropResume(id)
 	delete(d.lim.seen, id)
 	d.st.Activities = slices.DeleteFunc(d.st.Activities, func(a model.Activity) bool { return a.PaneID == id })
@@ -3321,6 +3366,7 @@ func (d *Daemon) exited(id string, p Pane) {
 		delete(d.live.resumeSeen, id)
 		delete(d.live.endedAt, id)
 		delete(d.mail.resumedReady, id)
+		delete(d.mail.resumeSkills, id)
 		d.dropQueuedMail(id, fmt.Sprintf("pane %s exited with code %d", id, code), true)
 		d.programExited(id)
 		d.st.Activities = slices.DeleteFunc(d.st.Activities, func(a model.Activity) bool { return a.PaneID == id && !ended(a.State) })

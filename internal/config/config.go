@@ -34,6 +34,7 @@ type Config struct {
 	Stats     Stats       `toml:"stats" doc:"Timing and agent error statistics in Settings."`
 	Usage     Usage       `toml:"usage" doc:"Each agent's token use, in the side panel and a tab's hover card."`
 	Agents    AgentLimits `toml:"agents" doc:"Agents started from the task queue, and agents a usage limit stopped."`
+	Models    Models      `toml:"models" doc:"Model families skipped by auto casting and per-model axis score overrides."`
 	Fleet     Fleet       `toml:"fleet" doc:"Fleet mode: lanes that start a preset by a task's size, a contract before every worker's brief, a timebox per lane, and what happens when a worker's CI keeps failing. See docs/usage.md."`
 	Worktrees Worktrees   `toml:"worktrees" doc:"Worktree tabs: the ports each one gets, and files to bring over from the main checkout when one is made. A repo can set the same keys in .pitwall/worktree.toml, which win over these."`
 	Notify    Notify      `toml:"notifications" doc:"Desktop notifications: which states send one, a sound, agents to leave out and quiet hours."`
@@ -394,6 +395,14 @@ type Settings struct {
 	GuardWorkers bool
 	// GuardDeny is [agents] guard_deny: patterns the guard denies too.
 	GuardDeny []string
+	// AgentSkills is [agents] skills: skills loaded for every company agent.
+	AgentSkills []string
+	// AgentSkillsSet reports whether [agents] skills was explicitly written in config.toml.
+	AgentSkillsSet bool
+	// AgentOverrides is [agents.<name>] resolved: per-agent skills and ranks_by overrides.
+	AgentOverrides map[string]AgentOverrideSettings
+	// Models is [models] resolved: disabled families and per-model score overrides.
+	Models ModelsSettings
 	// Fleet is [fleet] resolved.
 	Fleet FleetSettings
 	// Worktrees is [worktrees] resolved.
@@ -760,6 +769,13 @@ func LoadFile(path string) (Settings, []Problem) {
 	s.ContinueWhenQuiet = c.Agents.ContinueWhenQuiet != nil && *c.Agents.ContinueWhenQuiet
 	s.ChatContinue = c.Agents.ChatContinue != nil && *c.Agents.ChatContinue
 	fi = append(fi, ai...)
+	s.AgentSkills, ai = resolveAgentSkills(c.Agents.Skills)
+	s.AgentSkillsSet = c.Agents.Skills != nil
+	fi = append(fi, ai...)
+	s.AgentOverrides, ai = resolveAgentOverrides(c.Agents.Overrides)
+	fi = append(fi, ai...)
+	s.Models, ai = resolveModels(c.Models)
+	fi = append(fi, ai...)
 	s.Fleet, ai = resolveFleet(c.Fleet, s.Presets)
 	fi = append(fi, ai...)
 	var wi []issue
@@ -947,15 +963,26 @@ func fields(t reflect.Type) []field {
 	var out []field
 	for i := range t.NumField() {
 		f := t.Field(i)
-		if n := f.Tag.Get("toml"); n != "" && n != "-" {
+		if n := f.Tag.Get("toml"); n != "" && n != "-" && n != ",remain" {
 			out = append(out, field{n, f.Tag.Get("doc"), i, f.Type, f.Tag})
 		}
 	}
 	return out
 }
 
+func remainField(t reflect.Type) (field, bool) {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if f.Tag.Get("toml") == ",remain" {
+			return field{"", f.Tag.Get("doc"), i, f.Type, f.Tag}, true
+		}
+	}
+	return field{}, false
+}
+
 func decode(m map[string]any, v reflect.Value, path string, issues *[]issue) {
 	fs := fields(v.Type())
+	rf, hasRemain := remainField(v.Type())
 	var names []string
 	for _, f := range fs {
 		names = append(names, f.name)
@@ -964,6 +991,21 @@ func decode(m map[string]any, v reflect.Value, path string, issues *[]issue) {
 		p := path + k
 		i := slices.Index(names, k)
 		if i < 0 {
+			if hasRemain && rf.typ.Kind() == reflect.Map {
+				if _, isTable := m[k].(map[string]any); isTable {
+					dst := v.Field(rf.index)
+					if dst.IsNil() {
+						dst.Set(reflect.MakeMap(rf.typ))
+					}
+					entry := reflect.New(rf.typ.Elem()).Elem()
+					if msg := set(entry, m[k], p, issues); msg != "" {
+						*issues = append(*issues, issue{p, msg})
+						continue
+					}
+					dst.SetMapIndex(reflect.ValueOf(k), entry)
+					continue
+				}
+			}
 			where := "[" + strings.TrimSuffix(path, ".") + "]"
 			if path == "" {
 				where = "the top level"

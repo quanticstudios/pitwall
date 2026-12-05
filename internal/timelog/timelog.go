@@ -77,6 +77,7 @@ type Event struct {
 	CI string `json:"ci,omitempty"` // pass or fail
 
 	Repo       string `json:"repo,omitempty"`
+	AgentName  string `json:"agent,omitempty"` // named agent role, such as "designer"; Agent() is work ms
 	Preset     string `json:"preset,omitempty"`
 	ModelName  string `json:"model_name,omitempty"` // Model holds milliseconds
 	Effort     string `json:"effort,omitempty"`
@@ -84,6 +85,7 @@ type Event struct {
 	Attempt    int    `json:"attempt,omitempty"`
 	Head       string `json:"head,omitempty"` // failed CI head
 	PrevPreset string `json:"prev_preset,omitempty"`
+	PrevModel  string `json:"prev_model,omitempty"`
 	FirstTry   bool   `json:"first_try,omitempty"`
 }
 

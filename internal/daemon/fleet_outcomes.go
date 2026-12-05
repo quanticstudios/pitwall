@@ -33,7 +33,7 @@ func (d *Daemon) storeFleetOutcome(w *model.Workspace, out model.FleetOutcome) {
 
 func (d *Daemon) fleetAttempt(w *model.Workspace, previous *model.Lane, now time.Time) {
 	_, _, planned := d.st.FleetTaskOf(w.ID)
-	if w.Lane.Name == "" && !planned {
+	if w.Lane.Name == "" && w.Lane.Agent == "" && !planned {
 		return
 	}
 	out := d.fleetOutcome(*w)
@@ -48,20 +48,27 @@ func (d *Daemon) fleetAttempt(w *model.Workspace, previous *model.Lane, now time
 		out.Started = now
 	}
 	out.Drivers = append(slices.Clone(out.Drivers), w.Lane.Driver)
+	if w.Lane.Agent != "" {
+		out.Agent = w.Lane.Agent
+	}
 	d.storeFleetOutcome(w, out)
 	e := d.fleetTiming(*w, now)
 	e.Kind, e.PrevPreset = kind, w.Lane.PrevDriver
+	if previous != nil {
+		e.PrevModel = w.Lane.PrevModel
+	}
 	d.o.Timing.Add(e)
 }
 
 func (d *Daemon) fleetTiming(w model.Workspace, now time.Time) timelog.Event {
 	_, task, planned := d.st.FleetTaskOf(w.ID)
 	e := timelog.Event{T: now, Tab: w.ID, Project: w.ProjectID, Name: w.Name, Branch: w.Branch}
-	if w.Lane.Name != "" || planned {
+	if w.Lane.Name != "" || w.Lane.Agent != "" || planned {
 		out := d.fleetOutcome(w)
 		e.Repo = cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path)
 		e.Task = cmp.Or(task.ID, w.ID)
 		e.Attempt = max(1, len(out.Drivers))
+		e.AgentName = cmp.Or(w.Lane.Agent, out.Agent)
 		e.Preset, e.ModelName, e.Effort = w.Lane.Driver, w.Lane.Model, w.Lane.Effort
 	}
 	return e

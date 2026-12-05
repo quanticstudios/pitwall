@@ -176,6 +176,23 @@ func TestInspectorFacts(t *testing.T) {
 	if !strings.Contains(DriverText(w5), "→") && !strings.Contains(DriverText(w5), "->") {
 		t.Errorf("driver %q names no old -> new", DriverText(w5))
 	}
+
+	named := *w5
+	named.Agent = "designer"
+	named.Skills = []string{"pitwall", "ux-ui", "agent-desktop"}
+	namedKV := inspFacts(&named, "main")
+	wantNamed := [][2]string{
+		{"Agent", "designer"},
+		{"Driver", DriverText(&named)},
+		{"Why", "second red CI run"},
+		{"Skills", "pitwall, ux-ui, agent-desktop"},
+		{"Before", "sol-xhigh"},
+		{"Branch", "eng-3534-cdp-endpoint"},
+		{"Lands", "PR #651 into main"},
+	}
+	if !slices.Equal(namedKV, wantNamed) {
+		t.Errorf("named agent facts %q\nwant %q", namedKV, wantNamed)
+	}
 }
 
 // TestNoInspectorWithoutSelection: with no worker selected the map takes

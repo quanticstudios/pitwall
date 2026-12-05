@@ -381,3 +381,100 @@ func TestWorktreeTeardownRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestWorktreeNewAs(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	repo := gitRepo(t)
+	cfg := t.TempDir()
+	binDir := t.TempDir()
+	claudeBin := filepath.Join(binDir, exeName("claude"))
+	if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Keep git on PATH while exposing only claude among agent CLIs.
+	if runtime.GOOS == "windows" {
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+filepath.Dir(gitPath))
+	} else {
+		if err := os.Symlink(gitPath, filepath.Join(binDir, "git")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", binDir)
+	}
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("PITWALL_PANE", "")
+	if err := os.MkdirAll(filepath.Join(cfg, "pitwall"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	contract := filepath.Join(repo, "contract.md")
+	if err := os.WriteFile(contract, []byte("Contract.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "pitwall", "config.toml"), []byte("[[agents.preset]]\nname = \"Opus\"\nagent = \"claude\"\n\n[fleet]\ncontract = \"contract.md\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	before := model.State{
+		Sessions: []model.Session{{ID: "s", Name: "main"}},
+		Projects: []model.Project{{ID: "g", SessionID: "s", Root: repo, Kind: model.ProjectGit}},
+	}
+	after := before
+	after.Workspaces = []model.Workspace{{
+		ID: "w", SessionID: "s", ProjectID: "g", Name: "design-card",
+		Lane: model.Lane{Agent: "designer", SkillWarnings: []string{`built-in skill "ux-ui" is not installed for claude; skipping`}},
+	}}
+	fakeCLI(t, cliExchange{state: before, level: proto.Level}, cliExchange{
+		request: proto.NewWorkspace{
+			ProjectID:    "g",
+			Name:         "design-card",
+			Agent:        "designer",
+			LaneBrief:    "Design the card.",
+			LaneContract: contract,
+			LanePrograms: map[string]string{"claude": claudeBin},
+		},
+		state: after,
+	})
+	code, out, stderr := worktreeOutput("new", "design-card", "--as", "designer", "--", "Design the card.")
+	if code != 0 || out != "#1\n" || !strings.Contains(stderr, "ux-ui") {
+		t.Fatalf("worktree new --as: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+
+	// Task is optional with --as.
+	fakeCLI(t, cliExchange{state: before, level: proto.Level}, cliExchange{
+		request: proto.NewWorkspace{
+			ProjectID:    "g",
+			Name:         "design-empty",
+			Agent:        "designer",
+			LaneContract: contract,
+			LanePrograms: map[string]string{"claude": claudeBin},
+		},
+		state: after,
+	})
+	if code, out, stderr := worktreeOutput("new", "design-empty", "--as", "designer"); code != 0 || out != "#1\n" {
+		t.Fatalf("worktree new --as without task: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+
+	// Old daemon refuses --as cleanly.
+	fakeCLI(t, cliExchange{state: before, level: proto.NamedAgentsLevel - 1})
+	if code, _, stderr := worktreeOutput("new", "design-old", "--as", "designer"); code == 0 || !strings.Contains(stderr, "older than these fleet flags") {
+		t.Fatalf("old daemon --as: code=%d stderr=%q", code, stderr)
+	}
+
+	// Invalid flag combinations.
+	for args, want := range map[string]string{
+		"new x --as designer --preset Opus":            "one of --as and --preset",
+		"new x --as designer --host box":               "--as cannot be used with --host",
+		"new x --as designer --routing auto":           "--routing cannot be used with --as",
+		"new x --as designer --lane huge":              "unknown lane",
+		"new x --as designer --driver Opus":            "--driver requires --reason",
+		"new x --as designer --reason just":            "--reason requires --driver",
+		"new x --as designer --driver Nope --reason x": "unknown preset",
+	} {
+		if code, _, stderr := worktreeOutput(strings.Fields(args)...); code == 0 || !strings.Contains(stderr, want) {
+			t.Errorf("%s: code=%d stderr=%q, want %q", args, code, stderr, want)
+		}
+	}
+}

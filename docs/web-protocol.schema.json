@@ -202,6 +202,9 @@
           "$ref": "#/$defs/fleetChoose"
         },
         {
+          "$ref": "#/$defs/fleetCast"
+        },
+        {
           "$ref": "#/$defs/fleetClear"
         }
       ]
@@ -4583,6 +4586,10 @@
           "type": "string",
           "description": "A fleet lane, as --lane: its preset with cmd as one brief. A lane on another host is remote."
         },
+        "agent": {
+          "type": "string",
+          "description": "A named agent role, as --as: casts a model, checks and injects role skills, and prepends the fleet contract and role brief."
+        },
         "cmd": {
           "type": "array",
           "items": {
@@ -4909,6 +4916,38 @@
       },
       "additionalProperties": false
     },
+    "fleetCast": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab"
+      ],
+      "properties": {
+        "type": {
+          "const": "fleetCast"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        },
+        "cast": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "clear": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "fleetClear": {
       "type": "object",
       "required": [
@@ -4993,6 +5032,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/fleetTask"
+          }
+        },
+        "Cast": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
           }
         }
       },

@@ -111,11 +111,27 @@ keep_awake = false                      # block Linux sleep or macOS idle sleep 
 keep_awake_grace = "15m"                 # duration after no agent works; 0s releases at once
 close_done_workers = "10m"              # close Done workers without an open PR; "off" disables
 park_idle_after = "0s"                  # end an idle agent's process after this long; 0s is off
+skills = ["pitwall"]                    # skills loaded for every company agent; [] disables
+
+[agents.designer]                       # optional per-agent overrides by agent name
+skills = ["ux-ui", "agent-desktop"]     # replaces the agent file's skills list
+
+[agents.designer.ranks_by]              # axis weights from 0 to 3; merges per axis over the agent file's weights
+intel = 1
+ui_taste = 3
+writing = 0
+cost = 1
 
 [[agents.preset]]                       # Settings, Agents adds and edits these
 name = "Quick"
 agent = "codex"
 args = ["-m", "gpt-x", "-c", "model_reasoning_effort=low"]
+
+[models]                                # model families and score overrides for auto casting
+providers_off = []                      # families to skip: "claude", "gpt", "gemini"
+
+[models.sol]                            # optional per-model score overrides, 1 to 10
+cost = 5                                # axes: intel, ui_taste, writing, cost
 
 [[popups]]                              # see usage.md, Popups
 name = "lazygit"
@@ -285,6 +301,24 @@ the two-send limit, so failure sends go to the worker for every new failing
 commit, as they do for a tab outside the fleet. Unknown `escalate` and
 `routing` values fall back to `parent` and `static`, and
 `pitwall config check` names them.
+
+## Models and named agents
+
+`[models] providers_off` lists model families that auto casting skips:
+`claude`, `gpt` and `gemini`. It defaults to `[]`, so all three families
+qualify.
+
+`[models.<id>]` overrides a shipped model's board score on any of the four
+axes (`intel`, `ui_taste`, `writing`, `cost`), each from 1 to 10 where higher
+is better (higher `cost` means cheaper). Only axes that differ from the
+shipped board defaults need to be set.
+
+`[agents] skills` lists skills loaded when any company agent starts. It
+defaults to `["pitwall"]`; set `skills = []` to load none globally. Each
+agent file's own `skills` list adds to it. `[agents.<name>] skills` overrides
+that agent file's role skills, and `[agents.<name>.ranks_by]` merges per axis
+over the agent file's weights (`intel`, `ui_taste`, `writing`, `cost`), each a
+whole number from 0 to 3; omitted axes keep the agent file's values.
 
 ## Timing and agent errors
 

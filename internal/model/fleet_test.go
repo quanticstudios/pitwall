@@ -46,6 +46,7 @@ func TestFleetPlanValidate(t *testing.T) {
 
 func TestFleetPlanApply(t *testing.T) {
 	p := testPlan()
+	p.Cast = map[string]string{"engineer": "sol"}
 	p.Tasks[0].Workspace = "w1"
 	got := p.Apply(FleetPatch{
 		Tasks:       []FleetTask{{ID: "a1", Title: "renamed", Stack: "data"}, {ID: "c1"}},
@@ -57,6 +58,10 @@ func TestFleetPlanApply(t *testing.T) {
 	}
 	if len(got.Stacks) != 2 {
 		t.Fatalf("stacks after patch: %+v", got.Stacks)
+	}
+	got.Cast["engineer"] = "neon"
+	if p.Cast["engineer"] != "sol" {
+		t.Fatalf("Clone aliased Cast map: %+v", p.Cast)
 	}
 	if p.Tasks[0].Title != "" || len(p.Tasks) != 3 {
 		t.Fatalf("patch changed the original: %+v", p.Tasks)

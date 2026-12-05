@@ -2842,6 +2842,50 @@ clear` drops one without closing its workers, and the plan survives
 closing and reopening its orchestrator. Plans change only over the local
 socket; the browser and the phone can read them.
 
+#### Named agents
+
+Named agents let a fleet cast workers by role instead of naming a preset on every
+launch. Pitwall ships built-in roles (`orchestrator`, `designer`, `frontend`,
+`engineer`, `mechanic`, `reviewer`, `qa`, `docs`, `investigator`) and layers
+custom or overridden Markdown agent files from `~/.config/pitwall/agents/` (or
+`$XDG_CONFIG_HOME/pitwall/agents/`) and the repository's `.pitwall/agents/`.
+Start one in a new worktree with `--as`:
+
+```sh
+pitwall worktree new design-card --as designer -- "Design the settings card."
+```
+
+At start, pitwall computes each model's scores from the shipped boards plus any
+`[models.<id>]` overrides, filters out disabled `[models] providers_off`,
+missing CLIs and models at or past the fleet quota threshold, reads any cycle
+cast set on the calling tab's fleet plan with `pitwall fleet cast
+<agent>=<model>...` (`--clear` empties it, and new plans start empty), and for
+an `other_family` role such as `reviewer` resolves the lane's author family so
+another family reviews the work. The cast resolves to the matching
+`[[agents.preset]]` at the agent's effort; if no matching preset exists, the
+start fails with the model and preset needed. The worker records its agent name,
+loaded skills and cast reason (`pinned`, `cast`, `auto`, `other-family`,
+`same-family` or `author-unknown`), shown in the fleet inspector and on the
+sidebar hover card.
+
+The first prompt always puts parts in this order: skills first (so `agy` expands
+them at the start), then the `[fleet] contract`, then the agent file's body,
+then the task after `--`. Skills come from `[agents] skills` plus the agent's
+own skills. Claude Code slashes the first skill and pastes the `SKILL.md` body
+of the rest, Codex pastes every `SKILL.md`, and `agy` slashes every skill.
+Before starting, pitwall blocks if a user-picked skill is missing for the chosen
+CLI and warns and skips if a built-in default skill is missing. When a session
+resumes on a CLI that does not keep skills across resume (such as Codex),
+pitwall pastes the worker's loaded skills back into its first resumed turn.
+
+Inspect casting and scores at any time:
+
+```sh
+pitwall agents ls               # source file, pick, reason and skills (--json)
+pitwall agents why engineer     # per-axis score x weight, total and exclusions
+pitwall models --sources        # scores per model and axis, with boards
+```
+
 #### Fleet view
 
 The fleet view draws every worker as a transit map. Open it with Crew's

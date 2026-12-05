@@ -119,6 +119,13 @@ func TestCardLines(t *testing.T) {
 	if c := cardFor(v, st.Workspaces[0]); c.quiet != "quiet 25m" || c.status != "CI 3/7" || c.lines() != "tfbosdmp" {
 		t.Errorf("quiet card %q %q, lines %q", c.quiet, c.status, c.lines())
 	}
+	// A named agent tab shows its role and loaded skills on the card.
+	st.Workspaces[0].Lane.Agent = "designer"
+	st.Workspaces[0].Lane.Skills = []string{"pitwall", "ux-ui"}
+	v = newView(layout.Context{}, theme.Dark(), st, "", "")
+	if c := cardFor(v, st.Workspaces[0]); c.role != "designer" || c.skills != "pitwall, ux-ui" || c.lines() != "tkfbosdmp" {
+		t.Errorf("named agent card role=%q skills=%q lines=%q", c.role, c.skills, c.lines())
+	}
 }
 
 func TestCardClaudeAutoContinue(t *testing.T) {

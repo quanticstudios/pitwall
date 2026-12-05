@@ -251,3 +251,73 @@ func TestFleetFirstTryMergeExcludesGroupPR(t *testing.T) {
 		t.Fatalf("worker merge: %+v", report)
 	}
 }
+
+func TestFleetAgentRecordedAcrossRespawnAndRestart(t *testing.T) {
+	now := time.Now().Add(-time.Hour).Truncate(time.Second)
+	s := fleetSettings()
+	s.Fleet.Escalate = "respawn"
+	s.Fleet.Lanes[0].Fallbacks = []string{"Deep"}
+	s.Presets = []config.AgentPreset{
+		{Name: "Deep", Agent: "claude", Args: []string{"--model", "opus"}},
+	}
+	d, _ := fleetDaemon(t, now, &s)
+	path := filepath.Join(t.TempDir(), "timing.jsonl")
+	log, err := timelog.Open(path)
+	must(t, err)
+	t.Cleanup(func() { log.Close(time.Second) })
+	d.o.Timing = log
+	repo := t.TempDir()
+	must(t, d.setFleetPlan("p", model.FleetPlan{Tasks: []model.FleetTask{{ID: "task", Workspace: "w"}}}))
+
+	d.mu.Lock()
+	w := d.workspace("w")
+	w.WorktreeRoot = repo
+	w.Lane.Agent, w.Lane.Driver, w.Lane.Model, w.Lane.Effort = "designer", "Quick", "sonnet", "medium"
+	d.fleetAttempt(w, nil, now)
+	where := d.where(&d.st.Panes[1])
+	if where.AgentName != "designer" {
+		d.mu.Unlock()
+		t.Fatalf("where.AgentName = %q, want designer", where.AgentName)
+	}
+	const key = "worker"
+	d.st.PRs["w"] = model.PR{Number: 9, State: model.PROpen, Head: "h3", Checks: []model.Check{{Name: "ci", State: model.CheckFail}}}
+	d.prs.sent[key] = []string{"h1", "h2"}
+	es := d.escalations(map[string]bool{key: true}, map[string]string{"w": key}, "respawn", now.Add(time.Minute))
+	d.mu.Unlock()
+	if len(es) != 1 {
+		t.Fatalf("escalations = %+v", es)
+	}
+	d.escalate(t.Context(), s, es[0])
+
+	again := restartFleet(t, d)
+	again.mu.Lock()
+	w = again.workspace("w")
+	if w.Lane.Agent != "designer" {
+		again.mu.Unlock()
+		t.Fatalf("lane agent after respawn+restart = %q, want designer", w.Lane.Agent)
+	}
+	again.prMilestones(*w, model.PR{Number: 9, State: model.PROpen}, true, model.PR{Number: 9, State: model.PRMerged}, now.Add(5*time.Minute))
+	again.mu.Unlock()
+
+	_, task, _ := snapshot(again).FleetTaskOf("w")
+	if task.Outcome == nil || task.Outcome.Agent != "designer" {
+		t.Fatalf("outcome agent = %+v", task.Outcome)
+	}
+
+	log.Close(time.Second)
+	lines, err := timelog.Read(path, now)
+	must(t, err)
+	if len(lines) == 0 {
+		t.Fatal("no timing lines written")
+	}
+	for _, e := range lines {
+		if e.AgentName != "designer" {
+			t.Fatalf("line missing agent: %+v", e)
+		}
+	}
+	out, err := again.FleetOutcomes(repo)
+	must(t, err)
+	if len(out.Agents) != 2 {
+		t.Fatalf("expected 2 agent/model rows (sonnet + opus), got %+v", out.Agents)
+	}
+}

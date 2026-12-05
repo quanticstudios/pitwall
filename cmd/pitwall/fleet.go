@@ -24,9 +24,11 @@ const fleetUsage = `usage:
                           list the session's fleet plans and selected orchestrator
   pitwall fleet choose [--session <name>] <tab>|all
                           select an orchestrator, or show all in the session
+  pitwall fleet cast [--session <name>] [--tab <tab>] (<agent>=<model>... | --clear)
+                          set or clear this cycle's model cast on the fleet plan
   pitwall fleet clear [--session <name>] [--tab <tab>]
                           drop a plan without closing its workers
-  Set and clear use the calling tab when --tab is omitted.`
+  Set, cast and clear use the calling tab when --tab is omitted.`
 
 func runFleet(args []string, in io.Reader, out, errOut io.Writer) int {
 	if err := fleetCommand(args, in, out); err != nil {
@@ -49,10 +51,13 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	session := flags.String("session", "", "")
 	var tab string
-	var jsonOut bool
+	var jsonOut, clearCast bool
 	switch command {
 	case "set", "clear":
 		flags.StringVar(&tab, "tab", "", "")
+	case "cast":
+		flags.StringVar(&tab, "tab", "", "")
+		flags.BoolVar(&clearCast, "clear", false, "")
 	case "ls":
 		flags.BoolVar(&jsonOut, "json", false, "")
 	case "choose":
@@ -67,7 +72,11 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, fleetUsage)
 	}
-	if len(pos) > 1 || (command == "ls" || command == "clear") && len(pos) != 0 || command == "choose" && len(pos) != 1 {
+	if command == "cast" {
+		if clearCast && len(pos) > 0 || !clearCast && len(pos) == 0 {
+			return errors.New(fleetUsage)
+		}
+	} else if len(pos) > 1 || (command == "ls" || command == "clear") && len(pos) != 0 || command == "choose" && len(pos) != 1 {
 		return errors.New(fleetUsage)
 	}
 	req := map[string]any{}
@@ -88,6 +97,22 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		req["type"], req["patch"] = "fleetSet", patch
 	case "clear":
 		req["type"] = "fleetClear"
+	case "cast":
+		req["type"] = "fleetCast"
+		if clearCast {
+			req["clear"] = true
+		} else {
+			cast := make(map[string]string, len(pos))
+			for _, arg := range pos {
+				agentName, modelID, ok := strings.Cut(arg, "=")
+				agentName, modelID = strings.TrimSpace(agentName), strings.TrimSpace(modelID)
+				if !ok || agentName == "" || modelID == "" {
+					return fmt.Errorf("invalid cast %q: use <agent>=<model>", arg)
+				}
+				cast[agentName] = modelID
+			}
+			req["cast"] = cast
+		}
 	case "ls":
 		req["type"] = "readFleet"
 	case "choose":
@@ -96,7 +121,7 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 			tab = pos[0]
 		}
 	}
-	if tab == "" && (command == "set" || command == "clear") {
+	if tab == "" && (command == "set" || command == "clear" || command == "cast") {
 		pane := os.Getenv("PITWALL_PANE")
 		if pane == "" {
 			return errors.New("specify --tab outside a pitwall pane")
@@ -231,6 +256,13 @@ func printFleet(out io.Writer, data map[string]any) error {
 	for _, id := range slices.Sorted(maps.Keys(plans)) {
 		p := plans[id]
 		fmt.Fprintf(w, "@%s\n", id)
+		if len(p.Cast) > 0 {
+			var pairs []string
+			for _, ag := range slices.Sorted(maps.Keys(p.Cast)) {
+				pairs = append(pairs, ag+"="+p.Cast[ag])
+			}
+			fmt.Fprintf(w, "  Cast: %s\n", strings.Join(pairs, ", "))
+		}
 		for _, s := range p.Stacks {
 			fmt.Fprintf(w, "  Stack %s\t%s\t%s", s.Name, s.Branch, s.Base)
 			if s.PR > 0 {

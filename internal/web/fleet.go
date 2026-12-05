@@ -22,10 +22,11 @@ type fleetControl interface {
 	PatchFleet(owner string, patch model.FleetPatch) error
 	ClearFleet(owner string)
 	ChooseFleet(session, owner string) error
+	CastFleet(owner string, cast map[string]string, clear bool) error
 }
 
 var fleetReads = []string{"readFleet", "subscribeFleet", "unsubscribeFleet"}
-var fleetWrites = []string{"fleetSet", "fleetChoose", "fleetClear"}
+var fleetWrites = []string{"fleetSet", "fleetChoose", "fleetCast", "fleetClear"}
 
 func (s *Server) fleet(c *conn, typ, id string, msg []byte) bool {
 	if c.lines && slices.Contains(fleetWrites, typ) {
@@ -75,12 +76,20 @@ func (s *Server) changeFleet(f fleetControl, typ string, msg []byte) error {
 		Session string            `json:"session"`
 		Tab     string            `json:"tab"`
 		Patch   *model.FleetPatch `json:"patch"`
+		Cast    map[string]string `json:"cast"`
+		Clear   bool              `json:"clear"`
 	}
 	if err := decode(msg, &r); err != nil {
 		return ctlErr{"invalid", err.Error()}
 	}
 	if (r.Patch != nil) != (typ == "fleetSet") {
 		return ctlErr{"invalid", "fleetSet requires a patch and only fleetSet accepts one"}
+	}
+	if (len(r.Cast) > 0 || r.Clear) && typ != "fleetCast" {
+		return ctlErr{"invalid", "cast and clear are only accepted by fleetCast"}
+	}
+	if typ == "fleetCast" && r.Clear == (len(r.Cast) > 0) {
+		return ctlErr{"invalid", "fleetCast requires either cast entries or clear: true"}
 	}
 	st := s.Control.State()
 	if typ == "fleetChoose" {
@@ -116,6 +125,9 @@ func (s *Server) changeFleet(f fleetControl, typ string, msg []byte) error {
 			}
 		}
 		return f.PatchFleet(w.ID, *r.Patch)
+	}
+	if typ == "fleetCast" {
+		return f.CastFleet(w.ID, r.Cast, r.Clear)
 	}
 	f.ClearFleet(w.ID)
 	return nil

@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "plugins": {
+    "web-kit@example": [
+      {
+        "scope": "user",
+        "installPath": "cache/example/web-kit/1.0.0"
+      }
+    ],
+    "disabled-kit@example": [
+      {
+        "scope": "user",
+        "installPath": "cache/example/disabled-kit/1.0.0"
+      }
+    ],
+    "other-proj@example": [
+      {
+        "scope": "project",
+        "projectPath": "/nonexistent/other-repo",
+        "installPath": "cache/example/other-proj/1.0.0"
+      }
+    ]
+  }
+}

@@ -3,6 +3,7 @@ package model
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 )
@@ -18,8 +19,9 @@ type FleetMeta struct {
 // branches land in and the tasks it means to run, launched or queued. The
 // daemon keeps one per orchestrator tab in State.Fleet.
 type FleetPlan struct {
-	Stacks []FleetStack `json:",omitempty"`
-	Tasks  []FleetTask  `json:",omitempty"`
+	Stacks []FleetStack      `json:",omitempty"`
+	Tasks  []FleetTask       `json:",omitempty"`
+	Cast   map[string]string `json:",omitempty"` // agent name -> model id, this cycle's cast
 }
 
 // FleetStack is a branch that several tasks' work lands on, and its group
@@ -81,6 +83,7 @@ func (p *FleetPlan) Task(id string) *FleetTask {
 func (p FleetPlan) Clone() FleetPlan {
 	p.Stacks = slices.Clone(p.Stacks)
 	p.Tasks = slices.Clone(p.Tasks)
+	p.Cast = maps.Clone(p.Cast)
 	for i := range p.Tasks {
 		p.Tasks[i].WaitsFor = slices.Clone(p.Tasks[i].WaitsFor)
 	}

@@ -93,7 +93,7 @@ func (d *Daemon) where(p *model.Pane) timelog.Where {
 	if ws := d.workspace(p.WorkspaceID); ws != nil {
 		w.Project, w.Name, w.Branch = ws.ProjectID, ws.Name, ws.Branch
 		e := d.fleetTiming(*ws, time.Time{})
-		w.Repo, w.Preset, w.Task, w.Attempt = e.Repo, e.Preset, e.Task, e.Attempt
+		w.Repo, w.AgentName, w.Preset, w.Task, w.Attempt = e.Repo, e.AgentName, e.Preset, e.Task, e.Attempt
 		w.ModelName, w.Effort = cmp.Or(p.Model, e.ModelName), cmp.Or(p.Effort, e.Effort)
 	}
 	return w

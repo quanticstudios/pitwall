@@ -926,8 +926,16 @@ an empty string to show all orchestrators for that session.
 {"type": "fleetChoose", "id": "f5", "session": "work", "tab": "@w1"}
 ```
 
+`fleetCast` sets this cycle's per-agent model overrides (`cast`, mapping agent
+name to model ID) in `tab`'s fleet plan, or empties them with `"clear": true`.
+A new plan starts with an empty cast.
+
+```json
+{"type": "fleetCast", "id": "f5b", "tab": "@w1", "cast": {"designer": "neon", "engineer": "opus"}}
+```
+
 `fleetClear` drops `tab`'s plan and leaves its workers running.
-`fleetSet` and `fleetClear` accept the `@id` of a closed tab or a
+`fleetSet`, `fleetCast` and `fleetClear` accept the `@id` of a closed tab or a
 retained plan.
 Each mutation replies with an ordinary `result`.
 

@@ -1,0 +1,318 @@
+[
+  {
+    "id": "aa",
+    "axis": "intel",
+    "kind": "bench",
+    "dir": 1,
+    "name": "Artificial Analysis Intelligence Index",
+    "short": "AA index",
+    "unit": "",
+    "url": "https://artificialanalysis.ai/leaderboards/models",
+    "date": "read 2026-12-04",
+    "note": "v5.0.2, max effort; Neon and Hydrogen at xhigh. Luna's 37 is from third-party v5 readings; AA's older page showed 28",
+    "values": {
+      "opus": 59,
+      "fable": 65,
+      "sonnet": 55,
+      "sol": 57,
+      "neon": 62,
+      "carbon": 60,
+      "astra": 62,
+      "luna": 37,
+      "hydrogen": 54,
+      "haiku": 43
+    }
+  },
+  {
+    "id": "aacode",
+    "axis": "intel",
+    "kind": "bench",
+    "dir": 1,
+    "name": "AA Coding Agent Index, each vendor's own CLI",
+    "short": "AA coding agent",
+    "unit": "",
+    "url": "https://artificialanalysis.ai/agents/coding-agents",
+    "date": "Nov 2026",
+    "note": "Claude Code, Codex at xhigh, Antigravity CLI at xhigh; no Sonnet run",
+    "values": {
+      "opus": 58,
+      "fable": 58,
+      "sol": 50,
+      "neon": 59,
+      "carbon": 55
+    }
+  },
+  {
+    "id": "tb",
+    "axis": "intel",
+    "kind": "bench",
+    "dir": 1,
+    "off": true,
+    "name": "Terminal-Bench 4.1",
+    "short": "Terminal-Bench 4.1",
+    "unit": "%",
+    "url": "https://www.tbench.ai/leaderboard",
+    "date": "read 2026-12-04",
+    "note": "every gap at the top is inside its ±3 error bars, so it starts unticked. Hydrogen from Google's model card, Luna from its Codex run",
+    "values": {
+      "opus": 65.8,
+      "fable": 65.8,
+      "sonnet": 63.9,
+      "sol": 61.5,
+      "neon": 61.2,
+      "hydrogen": 57.0,
+      "luna": 15.2
+    }
+  },
+  {
+    "id": "vals",
+    "axis": "intel",
+    "kind": "bench",
+    "dir": 1,
+    "name": "Vals Index v2.2",
+    "short": "Vals index",
+    "unit": "%",
+    "url": "https://www.vals.ai/benchmarks/vals_index",
+    "date": "2026-12-03",
+    "note": "no effort labels",
+    "values": {
+      "opus": 68.7,
+      "fable": 70.06,
+      "sonnet": 69.45,
+      "sol": 65.07,
+      "neon": 69.23,
+      "carbon": 68.83
+    }
+  },
+  {
+    "id": "eci",
+    "axis": "intel",
+    "kind": "bench",
+    "dir": 1,
+    "name": "Epoch Capabilities Index",
+    "short": "Epoch ECI",
+    "unit": "",
+    "url": "https://epoch.ai/data/eci_scores.csv",
+    "date": "2026-12-04",
+    "note": "aggregate of many benchmarks",
+    "values": {
+      "opus": 168.27,
+      "fable": 172.87,
+      "sonnet": 166.15,
+      "sol": 168.08,
+      "neon": 171.58
+    }
+  },
+  {
+    "id": "merge",
+    "axis": "intel",
+    "kind": "bench",
+    "dir": 1,
+    "name": "MergeReady-Bench, PRs a maintainer would merge as is",
+    "short": "MergeReady",
+    "unit": "%",
+    "url": "https://arxiv.org/html/2612.02506",
+    "date": "2026-11-30",
+    "note": "20 real repos, ±8 points; code quality, not design, so it counts as intelligence. Fable and Neon not tested",
+    "values": {
+      "opus": 26,
+      "sonnet": 11,
+      "sol": 21
+    }
+  },
+  {
+    "id": "webdev",
+    "axis": "ui_taste",
+    "kind": "elo",
+    "dir": 1,
+    "name": "LMArena WebDev, human votes on built apps",
+    "short": "Arena WebDev",
+    "unit": " Elo",
+    "url": "https://arena.ai/leaderboard/code/webdev",
+    "date": "2026-12-03",
+    "note": "Opus and Fable 1 point apart. Astra, Haiku and Hydrogen via aggregator sites (respan.ai, GPTunneL), other snapshots",
+    "values": {
+      "opus": 1817,
+      "fable": 1816,
+      "sonnet": 1771,
+      "sol": 1751,
+      "neon": 1757,
+      "carbon": 1760,
+      "astra": 1761,
+      "haiku": 1594,
+      "hydrogen": 1704
+    }
+  },
+  {
+    "id": "daweb",
+    "axis": "ui_taste",
+    "kind": "elo",
+    "dir": 1,
+    "name": "Design Arena, websites",
+    "short": "Design Arena web",
+    "unit": " Elo",
+    "url": "https://www.designarena.ai/leaderboard/website",
+    "date": "2026-12-04",
+    "note": "Sonnet not in the top 15",
+    "values": {
+      "opus": 1321,
+      "fable": 1351,
+      "sol": 1353,
+      "neon": 1336
+    }
+  },
+  {
+    "id": "hii",
+    "axis": "ui_taste",
+    "kind": "winrate",
+    "dir": 1,
+    "name": "Design Arena HII, preference against Opus 5.5 = 50",
+    "short": "Design Arena HII",
+    "unit": "",
+    "url": "https://www.designarena.ai/leaderboard/agentic",
+    "date": "2026-12-04",
+    "note": "Sol and Neon not on this board",
+    "values": {
+      "opus": 50,
+      "fable": 54,
+      "sonnet": 42
+    }
+  },
+  {
+    "id": "text",
+    "axis": "writing",
+    "kind": "elo",
+    "dir": 1,
+    "name": "LMArena Text, human votes on answers",
+    "short": "Arena Text",
+    "unit": " Elo",
+    "url": "https://arena.ai/leaderboard/text",
+    "date": "2026-11-22",
+    "note": "Astra and Sol from the same 22 Nov board, via a DEV post and NanoGPT. Sonnet, Haiku, Luna and Hydrogen not found",
+    "values": {
+      "opus": 1507,
+      "fable": 1502,
+      "neon": 1512,
+      "carbon": 1527,
+      "astra": 1467,
+      "sol": 1464
+    }
+  },
+  {
+    "id": "brief",
+    "axis": "writing",
+    "kind": "elo",
+    "dir": 1,
+    "name": "AA-Briefcase, presentation quality",
+    "short": "AA-Briefcase",
+    "unit": " Elo",
+    "url": "https://artificialanalysis.ai/articles/gemini-4-neon-intelligence-gain",
+    "date": "2026-11-18",
+    "note": "documents and slides, only two of these models",
+    "values": {
+      "neon": 1771,
+      "sonnet": 1726
+    }
+  },
+  {
+    "id": "you",
+    "axis": "writing",
+    "kind": "bench",
+    "dir": 1,
+    "name": "Your verdict: Neon writes more like a person than Claude",
+    "short": "Your verdict",
+    "unit": "",
+    "url": "#calls",
+    "date": "you, 2026-12-04",
+    "note": "1 = Claude, 2 = Neon; untick to drop it",
+    "values": {
+      "neon": 2,
+      "opus": 1,
+      "sonnet": 1,
+      "fable": 1
+    }
+  },
+  {
+    "id": "plan",
+    "axis": "cost",
+    "kind": "bench",
+    "dir": -1,
+    "name": "Your plan: quota per token, Opus 5.5 = 1",
+    "short": "Your plan",
+    "unit": "x",
+    "url": "#calls",
+    "date": "you, 2026-12-04",
+    "note": "Fable burns subscription quota at twice Opus's rate. The boards below are API prices, which a plan doesn't charge",
+    "values": {
+      "opus": 1,
+      "fable": 2
+    }
+  },
+  {
+    "id": "aacost",
+    "axis": "cost",
+    "kind": "price",
+    "dir": -1,
+    "name": "AA cost to run its index, $ per task",
+    "short": "AA $/task",
+    "unit": "",
+    "url": "https://artificialanalysis.ai/leaderboards/models",
+    "date": "read 2026-12-04",
+    "note": "max effort; Neon and Hydrogen at xhigh. Fable at high: $9.08. Haiku and Luna via write-ups citing AA",
+    "values": {
+      "opus": 10.04,
+      "fable": 26.54,
+      "sonnet": 10.02,
+      "sol": 1.01,
+      "neon": 6.44,
+      "carbon": 7.76,
+      "astra": 4.0,
+      "haiku": 0.21,
+      "luna": 0.07,
+      "hydrogen": 3.16
+    }
+  },
+  {
+    "id": "valscost",
+    "axis": "cost",
+    "kind": "price",
+    "dir": -1,
+    "name": "Vals, $ per index test",
+    "short": "Vals $/test",
+    "unit": "",
+    "url": "https://www.vals.ai/benchmarks/vals_index",
+    "date": "2026-12-03",
+    "note": "",
+    "values": {
+      "opus": 24.77,
+      "fable": 17.94,
+      "sonnet": 16.18,
+      "sol": 3.18,
+      "neon": 7.4
+    }
+  },
+  {
+    "id": "price",
+    "axis": "cost",
+    "kind": "price",
+    "dir": -1,
+    "name": "List price, $ per 1M output tokens",
+    "short": "Output $/1M",
+    "unit": "",
+    "url": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "date": "2026-12-04",
+    "note": "Claude docs, OpenAI and Google pricing pages. Haiku 5.5 under 100K tokens a prompt, $2.50 above",
+    "values": {
+      "opus": 20,
+      "fable": 40,
+      "sonnet": 10,
+      "sol": 10,
+      "neon": 15,
+      "carbon": 20,
+      "astra": 40,
+      "haiku": 0.5,
+      "luna": 0.5,
+      "hydrogen": 7.5
+    }
+  }
+]

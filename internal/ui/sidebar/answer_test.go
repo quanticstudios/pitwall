@@ -174,6 +174,29 @@ func TestRowChoices(t *testing.T) {
 	}
 }
 
+// Clicking Reply on a tab with a waiting pitwall form brings up the tab and its
+// form instead of opening the sidebar text reply sheet, including on shell tabs.
+func TestReplyOnWaitingFormSelectsTab(t *testing.T) {
+	h := newReplyHarness(t)
+	h.st.Forms = []model.Form{{ID: "f1", WorkspaceID: "w", PaneID: "p", Title: "Pick skills", Waits: true}}
+	h.frame()
+	r := h.s.row("w")
+	evs := h.clickAt(h.findOn(func() bool { return r.reply.Hovered() }))
+	if h.s.reply.ws != "" || !slices.ContainsFunc(evs, func(e Event) bool {
+		sel, ok := e.(SelectWorkspace)
+		return ok && sel.WorkspaceID == "w"
+	}) {
+		t.Fatalf("Reply on a waiting form: sheet on %q, sent %v", h.s.reply.ws, evs)
+	}
+
+	// Shell tab with a waiting form also shows Reply and selects its tab.
+	h.st.Forms = append(h.st.Forms, model.Form{ID: "f2", WorkspaceID: "sh", PaneID: "ps", Title: "Shell form", Waits: true})
+	v := newView(layout.Context{}, theme.Dark(), &h.st, "", "x")
+	if !h.s.replyable(v, "sh", false, v.ownActivity("sh")) {
+		t.Fatal("shell tab with a waiting form should offer Reply")
+	}
+}
+
 // An exited tab's Restart sits on the answer line under the row's text,
 // as Reply does: the row grows by that line, the button sits as far into
 // its row as Reply does into its own (less the Input tab's reason line),
