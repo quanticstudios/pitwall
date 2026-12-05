@@ -19,6 +19,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/web"
 )
 
 func TestParseInvite(t *testing.T) {
@@ -114,6 +115,10 @@ func newServer(t *testing.T) (*server, *httptest.Server) {
 			return s.changed
 		},
 		Send: func(pane, text string) (uint64, error) { return 7, nil },
+		Usage: func(since time.Time) web.Usage {
+			return web.Usage{ShowCost: true, Records: []flow.Record{{Provider: model.ProviderClaude, Session: "s1", Model: "claude-sonnet-4-5", Time: time.Now(), Tokens: flow.Tokens{Input: 1000, Output: 500}}},
+				Limits: []flow.Limit{{Provider: model.ProviderClaude, Seen: time.Now(), Windows: []flow.Window{{Minutes: 300, Used: 42}}}}}
+		},
 	}
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "a.md"), []byte("# A"), 0o600)
@@ -177,7 +182,7 @@ func TestPairStreamSend(t *testing.T) {
 		}
 		return Event{}
 	}
-	if e := next(); e.Name != "hello" || e.Hello.Device != "pixel" || e.Hello.Version != "v9.9.9" || e.Hello.Latency < 15*time.Millisecond || len(e.Hello.Models) == 0 || !e.Hello.Files {
+	if e := next(); e.Name != "hello" || e.Hello.Device != "pixel" || e.Hello.Version != "v9.9.9" || e.Hello.Latency < 15*time.Millisecond || len(e.Hello.Models) == 0 || !e.Hello.Files || !e.Hello.Usage {
 		t.Fatalf("first event %+v", e)
 	}
 	if e := next(); e.Name != "tabs" || len(e.Tabs) != 1 || e.Tabs[0].Tab != "Fix the build" {
@@ -192,6 +197,13 @@ func TestPairStreamSend(t *testing.T) {
 	}
 	if _, err := c.File(ctx, "w1", "../x.md"); err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Fatalf("File outside: %v", err)
+	}
+	if u, err := c.Usage(ctx, 7); err != nil || !u.ShowCost || len(u.Limits) != 1 || u.Limits[0].Windows[0].Used != 42 ||
+		len(u.Models) != 1 || u.Models[0].Model != "claude-sonnet-4-5" || u.Models[0].Tokens != 1500 || !u.Models[0].Priced || u.Models[0].Cost <= 0 {
+		t.Fatalf("Usage = %+v %v", u, err)
+	}
+	if _, err := c.Usage(ctx, 91); err == nil || !strings.Contains(err.Error(), "1 to 90") {
+		t.Fatalf("Usage(91) = %v", err)
 	}
 	if id, err := c.Send(ctx, "p1", "run it again"); err != nil || id != 7 {
 		t.Fatalf("Send = %d %v", id, err)

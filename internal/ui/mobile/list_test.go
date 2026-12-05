@@ -158,27 +158,33 @@ func TestBottomNavSwitchingTouchHeightAndOnlyOnListScreen(t *testing.T) {
 	frame()
 
 	// Tapping where the old top segmented bar used to sit (~75dp down) does NOT switch views.
-	tapAt(&r, frame, f32.Pt(290, 75))
+	tapAt(&r, frame, f32.Pt(195, 75))
 	if a.list.feed {
 		t.Fatal("tap at old top segmented bar position switched to Agents")
 	}
 
-	// Tapping right half of bottom bar switches from Tabs -> Agents.
-	tapAt(&r, frame, f32.Pt(290, H-24))
+	// Tapping the middle third of the bottom bar switches from Tabs -> Agents.
+	tapAt(&r, frame, f32.Pt(195, H-24))
 	if !a.list.feed {
 		t.Fatal("tap on Agents in bottom bar did not switch to Agents")
 	}
 
-	// Tapping left half of bottom bar switches from Agents -> Tabs.
-	tapAt(&r, frame, f32.Pt(95, H-24))
-	if a.list.feed {
+	// The right third opens Usage.
+	tapAt(&r, frame, f32.Pt(325, H-24))
+	if a.list.feed || !a.list.usage {
+		t.Fatal("tap on Usage in bottom bar did not switch to Usage")
+	}
+
+	// Tapping the left third switches to Tabs.
+	tapAt(&r, frame, f32.Pt(65, H-24))
+	if a.list.feed || a.list.usage {
 		t.Fatal("tap on Tabs in bottom bar did not switch back to Tabs")
 	}
 
 	// While keyboard is open on the list screen, bottom bar is hidden and taps do not switch.
 	a.keyboardOpen = true
 	frame()
-	tapAt(&r, frame, f32.Pt(290, H-24))
+	tapAt(&r, frame, f32.Pt(195, H-24))
 	if a.list.feed {
 		t.Fatal("bottom bar switched while keyboard was open")
 	}
@@ -188,7 +194,7 @@ func TestBottomNavSwitchingTouchHeightAndOnlyOnListScreen(t *testing.T) {
 	// Not shown in Chat view.
 	a.openChat(phone.NS("m1", "w1"))
 	frame()
-	tapAt(&r, frame, f32.Pt(290, H-24))
+	tapAt(&r, frame, f32.Pt(195, H-24))
 	if a.list.feed {
 		t.Fatal("bottom bar active on chat screen")
 	}
@@ -196,7 +202,7 @@ func TestBottomNavSwitchingTouchHeightAndOnlyOnListScreen(t *testing.T) {
 	// Not shown in Screen view.
 	a.chat.scr.show()
 	frame()
-	tapAt(&r, frame, f32.Pt(290, H-24))
+	tapAt(&r, frame, f32.Pt(195, H-24))
 	if a.list.feed {
 		t.Fatal("bottom bar active on Screen view")
 	}
@@ -206,7 +212,7 @@ func TestBottomNavSwitchingTouchHeightAndOnlyOnListScreen(t *testing.T) {
 	// Not shown in Settings or New tab screens.
 	a.machines = true
 	frame()
-	tapAt(&r, frame, f32.Pt(290, H-24))
+	tapAt(&r, frame, f32.Pt(195, H-24))
 	if a.list.feed {
 		t.Fatal("bottom bar active on Settings screen")
 	}
@@ -214,7 +220,7 @@ func TestBottomNavSwitchingTouchHeightAndOnlyOnListScreen(t *testing.T) {
 
 	a.form.on = true
 	frame()
-	tapAt(&r, frame, f32.Pt(290, H-24))
+	tapAt(&r, frame, f32.Pt(195, H-24))
 	if a.list.feed {
 		t.Fatal("bottom bar active on New tab screen")
 	}
@@ -277,7 +283,7 @@ func TestBottomNavNothingDrawnOrHitUnderBar(t *testing.T) {
 	// Tabs view: tapping inside the bottom bar switches to Agents and NEVER opens a tab row underneath.
 	frame()
 	frame()
-	tapAt(&r, frame, f32.Pt(270, H-20))
+	tapAt(&r, frame, f32.Pt(180, H-20))
 	if !a.list.feed {
 		t.Fatal("tap in bottom bar did not switch to Agents")
 	}

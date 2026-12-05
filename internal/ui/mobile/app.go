@@ -94,6 +94,8 @@ type App struct {
 
 	// triage is the Agents feed, which the list shows while list.feed.
 	triage triageView
+	// usage is the Usage tab, which the list shows while list.usage.
+	usage usageView
 
 	// fleetSnaps are each machine's fleets as its stream sent them last;
 	// fleetUI is the Fleet screen.

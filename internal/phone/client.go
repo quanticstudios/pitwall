@@ -263,6 +263,14 @@ func (c *Client) Peek(ctx context.Context, tab, pane string) ([]remote.PeekLine,
 	return out.Lines, err
 }
 
+// Usage is the machine's limits and its models' use over the days days
+// ending today.
+func (c *Client) Usage(ctx context.Context, days int) (remote.UsageReport, error) {
+	var out remote.UsageReport
+	err := c.call(ctx, "GET", "api/usage?days="+strconv.Itoa(days), nil, &out)
+	return out, err
+}
+
 // Command picks a Claude Code pane's model or effort: what is "model" or
 // "effort".
 func (c *Client) Command(ctx context.Context, pane, what, value string) error {
@@ -352,6 +360,8 @@ type Hello struct {
 	Form  bool `json:"form"`
 	Peek  bool `json:"peek"`
 	Fleet bool `json:"fleet"`
+	// Usage is GET /api/usage; an older daemon serves none.
+	Usage bool `json:"usage"`
 	// Latency is how long the stream's request took to get its answer's
 	// first byte over an open connection: a round trip and the server's
 	// check of the token.

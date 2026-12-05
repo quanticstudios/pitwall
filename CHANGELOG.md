@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Phone: a Usage tab in the bottom bar shows the plan limits and the models' tokens and cost of every paired machine, a limit several machines report shown once.
+
 ## v0.5.1
 
 - Phone: the Since you left card steps aside while the composer has the keyboard, so a long draft and the send row stay above the keyboard instead of being cut off.

@@ -140,3 +140,13 @@ func ago(d time.Duration) string {
 }
 
 func capital(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
+// This page's wording and number formats, for the phone's Usage tab.
+var (
+	Money      = money
+	Compact    = compact
+	WindowNote = windowNote
+	LimitTitle = limitTitle
+	AgentName  = agentName
+	Ago        = ago
+)
