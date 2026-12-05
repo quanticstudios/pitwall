@@ -42,9 +42,11 @@ type listView struct {
 	restarting map[string]bool
 	// feed shows the Agents feed (triage.go) in place of the tree; the
 	// bottom navigation bar switches it.
-	feed            bool
-	fleet           widget.Clickable // the Fleet bar
-	tabsTab, agents widget.Clickable
+	feed bool
+	// usage shows the Usage tab (usage.go) in place of the tree.
+	usage                     bool
+	fleet                     widget.Clickable // the Fleet bar
+	tabsTab, agents, usageTab widget.Clickable
 }
 
 func (l *listView) btn(id string) *widget.Clickable {
@@ -85,10 +87,14 @@ func (a *App) listLayout(gtx C) {
 	}
 	if !a.keyboardOpen {
 		if l.tabsTab.Clicked(gtx) {
-			l.feed = false
+			l.feed, l.usage = false, false
 		}
 		if l.agents.Clicked(gtx) {
-			l.feed = true
+			l.feed, l.usage = true, false
+		}
+		if l.usageTab.Clicked(gtx) {
+			l.feed, l.usage = false, true
+			a.readUsage()
 		}
 	}
 	shown := a.shown()
@@ -124,13 +130,16 @@ func (a *App) listLayout(gtx C) {
 		layout.Rigid(a.offlineLine),
 		layout.Rigid(a.fleetBar),
 		layout.Rigid(func(gtx C) D {
-			if l.feed {
+			if l.feed || l.usage {
 				return D{} // the feed puts what waits first
 			}
 			return a.inbox(gtx)
 		}),
 		layout.Flexed(1, func(gtx C) D {
 			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+			if l.usage {
+				return a.usageLayout(gtx)
+			}
 			if l.feed {
 				return a.triageLayout(gtx)
 			}
@@ -191,7 +200,7 @@ func (a *App) needsYouCount() int {
 }
 
 // bottomNav is the list screen's bottom navigation bar switching between the
-// session's tree (Tabs) and the Agents feed (Agents), with the needs-you badge
+// session's tree (Tabs), the Agents feed (Agents) and Usage, with the needs-you badge
 // on Agents. Hidden while the soft keyboard is open. Android already sizes the
 // window inside the system gesture/nav bar (see layoutFrame), so no extra
 // bottom inset padding is added here.
@@ -252,8 +261,9 @@ func (a *App) bottomNav(gtx C) D {
 	}
 	paint.FillShape(gtx.Ops, th.Sidebar, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
 	d := layout.Flex{}.Layout(gtx,
-		tab(&l.tabsTab, !l.feed, "layers", "Tabs", 0),
+		tab(&l.tabsTab, !l.feed && !l.usage, "layers", "Tabs", 0),
 		tab(&l.agents, l.feed, "bot", "Agents", n),
+		tab(&l.usageTab, l.usage, "gauge", "Usage", 0),
 	)
 	paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Max: image.Pt(d.Size.X, 1)}.Op())
 	return d

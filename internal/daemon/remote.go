@@ -219,6 +219,7 @@ func (d *Daemon) remoteServer() *remote.Server {
 		Start:       d.phoneStart,
 		CloseTab:    d.phoneCloseTab,
 		Restart:     d.phoneRestart,
+		Usage:       d.o.Usage,
 	}
 }
 

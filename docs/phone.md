@@ -672,6 +672,33 @@ button nor Stop. Any other call it does not know says "Update pitwall on
 link, which an emulator reaches at `http://10.0.2.2:7792`; with `-demo 2`
 it serves box's.
 
+### Usage
+
+Usage, the third tab of the bottom bar, shows what Settings, Usage shows
+on the desktop, for every paired machine at once. It reads the machines
+when it opens, when the window changes and on the refresh button.
+
+- **Limits** has a card per agent, account profile and named limit, such as
+  Codex GPT-Spark. Each window has a bar, its percent used and when it
+  resets, as Settings words it. A limit several machines report, the same
+  agent, profile and name, shows once: the freshest reading, the machines
+  that report it, and how old it is when it is more than 15 minutes old.
+- **Models** lists each agent's models for Today, 7 days or 30 days, with
+  tokens and cost summed across machines, by cost and then tokens. A tap on
+  a model shows its machines' parts. A total row heads each agent, and a
+  Total row ends the list. A machine with `[usage] show_cost = false`
+  counts its tokens and no cost, and a model without a price reads
+  Unpriced, never $0.
+- A machine that is offline, or whose daemon is older than the app, gets
+  one line saying so, and none of its numbers count.
+
+The app reads `GET /api/usage?days=N`, N from 1 to 90 and 7 when left
+out. It answers `showCost`, the `limits` and the `models` with their
+`provider`, `model`, `priced`, `cost` and `tokens`. A daemon that serves it
+says `usage: true` in the stream's `hello`. Reading the session files can
+take seconds: after 20 seconds the route answers 503, and the read goes on,
+so the next request answers sooner.
+
 ### Pictures
 
 In a Claude Code or Codex terminal chat, tap the paperclip to choose a

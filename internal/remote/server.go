@@ -239,6 +239,10 @@ type Server struct {
 	CloseTab   func(tab string) error
 	Restart    func(pane string) error
 
+	// Usage reads what Settings, Usage shows from the calls since since;
+	// nil serves no GET /api/usage.
+	Usage func(since time.Time) web.Usage
+
 	// Authorize, when set (on the built-in Tailscale listener only),
 	// authenticates requests without a paired-device Bearer token using
 	// the connection's Tailscale identity. code == 0 allows the request
@@ -373,6 +377,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Icons != nil {
 		mux.Handle("GET /api/icon/{hash}", sameOrigin(s.authed(s.Icons.serve)))
+	}
+	if s.Usage != nil {
+		mux.Handle("GET /api/usage", sameOrigin(s.authed(s.usage)))
 	}
 	if s.Folder != nil {
 		mux.Handle("GET /api/file", sameOrigin(s.authed(s.file)))
