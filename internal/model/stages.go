@@ -7,13 +7,14 @@ import (
 
 // StageStep is one agent stage in a lane's hand-off chain.
 type StageStep struct {
-	Agent      string    `json:",omitempty"`
-	Model      string    `json:",omitempty"` // roster model id or raw model that ran this stage
-	Driver     string    `json:",omitempty"` // preset name that ran this stage
-	StartedAt  time.Time `json:",omitzero"`
-	FinishedAt time.Time `json:",omitzero"`
-	SignedOff  time.Time `json:",omitzero"`
-	Spec       string    `json:",omitempty"` // design spec path handed off by this stage
+	Agent      string     `json:",omitempty"`
+	Face       *AgentFace `json:"-"`          // visual identity filled by the daemon
+	Model      string     `json:",omitempty"` // roster model id or raw model that ran this stage
+	Driver     string     `json:",omitempty"` // preset name that ran this stage
+	StartedAt  time.Time  `json:",omitzero"`
+	FinishedAt time.Time  `json:",omitzero"`
+	SignedOff  time.Time  `json:",omitzero"`
+	Spec       string     `json:",omitempty"` // design spec path handed off by this stage
 }
 
 // StageSignOff holds the pending user sign-off for the active stage until a

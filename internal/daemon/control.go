@@ -69,7 +69,7 @@ func (h ctlHub) FleetState() model.State {
 	for i, a := range activities {
 		activities[i] = h.d.st.AwaitPR(a)
 	}
-	return model.State{
+	st := model.State{
 		Sessions:      slices.Clone(h.d.st.Sessions),
 		Workspaces:    slices.Clone(h.d.st.Workspaces),
 		Panes:         panes,
@@ -81,6 +81,8 @@ func (h ctlHub) FleetState() model.State {
 		Closed:        slices.Clone(h.d.st.Closed),
 		Fleet:         maps.Clone(h.d.st.Fleet),
 	}
+	h.d.fillFaces(&st)
+	return st
 }
 
 func (h ctlHub) PatchFleet(owner string, patch model.FleetPatch) error {

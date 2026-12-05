@@ -54,11 +54,12 @@ type PushKeys struct {
 // Notice is what one push shows: the tab, its state and a short line of
 // what it asks, as the page shows it; never the pane's screen.
 type Notice struct {
-	Title  string `json:"title"`
-	State  string `json:"state"`
-	Body   string `json:"body"`
-	Pane   string `json:"pane"` // the page opens on it
-	Urgent bool   `json:"-"`
+	Title  string           `json:"title"`
+	State  string           `json:"state"`
+	Body   string           `json:"body"`
+	Pane   string           `json:"pane"` // the page opens on it
+	Face   *model.AgentFace `json:"face,omitempty"`
+	Urgent bool             `json:"-"`
 }
 
 const (
@@ -388,8 +389,12 @@ func NoticeOf(st model.State, a model.Activity) Notice {
 	a = st.AwaitPR(a)
 	n := Notice{Title: "pitwall", State: string(a.State), Body: model.PillLabel(a), Pane: a.PaneID, Urgent: model.Urgent(a)}
 	for _, w := range st.Workspaces {
-		if w.ID == a.WorkspaceID && w.Label != "" {
-			n.Title = w.Label
+		if w.ID == a.WorkspaceID {
+			if w.Label != "" {
+				n.Title = w.Label
+			}
+			n.Face = tabFace(st, w)
+			break
 		}
 	}
 	if d := []rune(a.Detail); len(d) > 0 {

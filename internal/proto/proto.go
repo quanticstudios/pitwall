@@ -328,8 +328,12 @@ const Version = 18
 // Level 127 added agent stages on lanes and tasks: Lane.Stages,
 // Lane.StageIndex, Lane.SignOff, Lane.PendingAdvance, FleetTask.Stages,
 // and ReopenSignOff.
-const Level = 127
+//
+// Level 128 added agent faces: State.Faces, Lane.Face, StageStep.Face,
+// AgentAvatar, and AgentAvatarResult.
+const Level = 128
 
+const FacesLevel = 128
 const StagesLevel = 127
 const NamedAgentsLevel = 126
 const FleetRoutingLevel = 117
@@ -648,6 +652,8 @@ func Since(msg any) int {
 	switch m := msg.(type) {
 	case SyncRemoteDev:
 		return RemoteDevProxyLevel
+	case AgentAvatar, AgentAvatarResult:
+		return FacesLevel
 	case ReopenSignOff:
 		return StagesLevel
 	case RespawnAs:
@@ -1190,6 +1196,21 @@ type FaviconFile struct {
 	Data []byte
 }
 
+// AgentAvatar asks the daemon for a named agent's portrait bytes by content
+// hash (from model.AgentFace.Avatar). The daemon answers this client alone
+// with an AgentAvatarResult.
+type AgentAvatar struct {
+	Hash string
+}
+
+// AgentAvatarResult answers AgentAvatar with the portrait base filename (for
+// format detection) and its bytes, or empty Data when Hash is unknown.
+type AgentAvatarResult struct {
+	Hash string
+	Name string
+	Data []byte
+}
+
 // Image asks for the pixels of an image a frame of Pane places
 // (vt.Placement.Image). The daemon answers this client alone with an
 // ImageResult. A window asks once per key: keys never name other pixels.
@@ -1647,6 +1668,7 @@ var Messages = []any{
 	SyncRemoteDev{},
 	SendResult{},
 	ReopenSignOff{},
+	AgentAvatar{}, AgentAvatarResult{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon

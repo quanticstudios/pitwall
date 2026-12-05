@@ -322,3 +322,51 @@ func TestLoadPathConfinement(t *testing.T) {
 		}
 	}
 }
+
+func TestReadAvatarConfinement(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+
+	// Built-in or missing avatar returns empty without error.
+	if name, data, err := ReadAvatar(Agent{Name: "designer", Source: "builtin"}); err != nil || name != "" || len(data) != 0 {
+		t.Fatalf("builtin ReadAvatar = (%q, %d, %v), want empty nil", name, len(data), err)
+	}
+
+	// Valid portrait inside agent folder succeeds.
+	wantBytes := []byte("portrait-bytes")
+	avPath := writeFile(t, dir, "designer.png", string(wantBytes))
+	srcPath := writeFile(t, dir, "designer.md", "---\nname: designer\n---\nDesign.\n")
+	name, data, err := ReadAvatar(Agent{Name: "designer", Source: srcPath, Avatar: avPath})
+	if err != nil {
+		t.Fatalf("ReadAvatar valid: %v", err)
+	}
+	if name != "designer.png" || string(data) != string(wantBytes) {
+		t.Fatalf("ReadAvatar valid = (%q, %q), want (designer.png, %q)", name, data, wantBytes)
+	}
+
+	// Swapping avatar to a symlink pointing outside the folder is refused.
+	secret := writeFile(t, outside, "secret.png", "top-secret")
+	if err := os.Remove(avPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, avPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadAvatar(Agent{Name: "designer", Source: srcPath, Avatar: avPath}); err == nil {
+		t.Fatal("ReadAvatar followed symlink outside agent folder")
+	}
+
+	// Relative .. escape is refused.
+	if _, _, err := ReadAvatar(Agent{Name: "designer", Source: srcPath, Avatar: filepath.Join(dir, "..", filepath.Base(outside), "secret.png")}); err == nil {
+		t.Fatal("ReadAvatar followed .. path outside agent folder")
+	}
+
+	// Oversized file is refused.
+	bigPath := filepath.Join(dir, "huge.png")
+	if err := os.WriteFile(bigPath, make([]byte, MaxAvatarBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadAvatar(Agent{Name: "designer", Source: srcPath, Avatar: bigPath}); err == nil {
+		t.Fatal("ReadAvatar accepted file larger than MaxAvatarBytes")
+	}
+}

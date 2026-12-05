@@ -1,12 +1,17 @@
 package remote
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/quanticstudios/pitwall/internal/layout"
+	"github.com/quanticstudios/pitwall/internal/model"
 )
 
 // TestIcons serves a repo's icon by its hash to a paired device alone,
@@ -118,3 +123,78 @@ const svgIcon = `<?xml version="1.0" encoding="UTF-8"?>
 <!-- an icon -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><title>a&nbsp;b</title><circle cx="8" cy="8" r="7"/></svg>
 `
+
+func TestPutAvatarAndPhonePayload(t *testing.T) {
+	s, _ := newServer(t)
+	s.Icons = &Icons{}
+	h := s.Handler()
+	token := pairDevice(t, s, h, "pixel")
+
+	webpBytes := []byte("RIFF\x1e\x00\x00\x00WEBPVP8L\x11\x00\x00\x00/\x07\xc0\x01\x00\x07P\xe9R\x94\xa7\xff\x81\x88\xe8\x7f\x00\x00")
+	webpHash := s.Icons.PutAvatar("designer.webp", webpBytes)
+	if len(webpHash) != 24 {
+		t.Fatalf("PutAvatar webp = %q, want 24-hex hash", webpHash)
+	}
+	if bad := s.Icons.PutAvatar("bad.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><use href="#x"/></svg>`)); bad != "" {
+		t.Fatalf("PutAvatar accepted unsafe SVG with <use>: %q", bad)
+	}
+	if bad := s.Icons.PutAvatar("bad.png", []byte("not-a-png")); bad != "" {
+		t.Fatalf("PutAvatar accepted corrupt bytes: %q", bad)
+	}
+
+	// Requires bearer auth and serves image/webp with sandbox CSP.
+	if st, _ := call(t, h, "GET", "/api/icon/"+webpHash, "", ""); st != http.StatusUnauthorized {
+		t.Fatalf("unauthed avatar GET = %d, want 401", st)
+	}
+	r := httptest.NewRequest("GET", "/api/icon/"+webpHash, nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/webp" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("authed webp GET = %d %v", w.Code, w.Header())
+	}
+
+	// Phone tab and push notice payloads carry face metadata (with opaque hash, no paths).
+	st := model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "work", Order: []string{"w1", "w2"}}},
+		Workspaces: []model.Workspace{
+			{
+				ID: "w1", SessionID: "s1", Label: "eng-3619",
+				Lane: model.Lane{
+					Agent: "designer",
+					Face:  &model.AgentFace{Name: "designer", Title: "Designer", Color: "#CF8A28", Glyph: "pen", Avatar: webpHash},
+				},
+				Tabs: []model.Tab{{Layout: &layout.Node{Pane: "p1"}}},
+			},
+			{
+				ID: "w2", SessionID: "s1", Label: "plain",
+				Tabs: []model.Tab{{Layout: &layout.Node{Pane: "p2"}}},
+			},
+		},
+		Panes: []model.Pane{
+			{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+			{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderCodex},
+		},
+	}
+	tabs := Tabs(st, nil)
+	if len(tabs) != 2 {
+		t.Fatalf("len(Tabs) = %d, want 2", len(tabs))
+	}
+	if tabs[0].Face == nil || tabs[0].Face.Avatar != webpHash || tabs[0].Face.Color != "#CF8A28" || tabs[0].Role != "designer" {
+		t.Fatalf("named tab = %+v", tabs[0])
+	}
+	if tabs[1].Face != nil || tabs[1].Role != "" {
+		t.Fatalf("unnamed tab should have no face: %+v", tabs[1])
+	}
+	raw, err := json.Marshal(tabs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), webpHash) || strings.Contains(string(raw), ".webp") {
+		t.Fatalf("serialized tab leaked path or missed hash: %s", raw)
+	}
+	notice := NoticeOf(st, model.Activity{WorkspaceID: "w1", PaneID: "p1", Provider: model.ProviderClaude, State: model.StatePendingApproval, Detail: "Run tests"})
+	if notice.Face == nil || notice.Face.Avatar != webpHash || notice.Face.Glyph != "pen" {
+		t.Fatalf("NoticeOf face = %+v", notice.Face)
+	}
+}

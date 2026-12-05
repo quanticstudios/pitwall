@@ -210,7 +210,7 @@ func (c *Client) Icon(ctx context.Context, hash string) (data []byte, svg bool, 
 		return nil, false, err
 	}
 	switch resp.Header.Get("Content-Type") {
-	case "image/png", "image/x-icon":
+	case "image/png", "image/x-icon", "image/webp", "image/jpeg":
 	case "image/svg+xml":
 		svg = true
 	default:

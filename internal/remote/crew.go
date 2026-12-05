@@ -92,6 +92,8 @@ type Worker struct {
 	Pane          string             `json:"pane,omitempty"`
 	Chat          string             `json:"chat,omitempty"`
 	Agent         string             `json:"agent,omitempty"`
+	Role          string             `json:"role,omitempty"`
+	Face          *model.AgentFace   `json:"face,omitempty"`
 	State         model.LaneState    `json:"state,omitempty"`
 	StartedAt     time.Time          `json:"startedAt,omitzero"`
 	History       []WorkerEvent      `json:"history,omitempty"`

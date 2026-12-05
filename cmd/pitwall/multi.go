@@ -122,6 +122,9 @@ var (
 	_ app.Mover           = (*multi)(nil)
 	_ app.Scroller        = (*multi)(nil)
 	_ app.Iconer          = (*multi)(nil)
+	_ app.HostIconer      = (*multi)(nil)
+	_ app.Avatarer        = (*multi)(nil)
+	_ app.HostAvatarer    = (*multi)(nil)
 	_ app.Paster          = (*multi)(nil)
 	_ app.SessionSearcher = (*multi)(nil)
 	_ app.ClipboardHoster = (*multi)(nil)
@@ -327,6 +330,7 @@ func (m *multi) merge() {
 		st.Headlines = join(st.Headlines, s.Headlines)
 		st.WorkerHistory = join(st.WorkerHistory, s.WorkerHistory)
 		st.Fleet = join(st.Fleet, s.Fleet)
+		st.Faces = join(st.Faces, s.Faces)
 		st.Inbox.Items = append(st.Inbox.Items, s.Inbox.Items...)
 		if st.Notice == "" {
 			st.Notice = s.Notice
@@ -1423,6 +1427,48 @@ func (m *multi) FaviconOn(host, dir string) (proto.FaviconResult, bool) {
 		return h.b.Favicon(dir)
 	}
 	return proto.FaviconResult{}, false
+}
+
+// AgentAvatar implements app.Avatarer on the currently shown host, falling
+// back to other connected hosts if the current host does not hold hash.
+func (m *multi) AgentAvatar(hash string) (proto.AgentAvatarResult, bool) {
+	m.mu.Lock()
+	cur := m.cur
+	m.mu.Unlock()
+	r, ok := cur.b.AgentAvatar(hash)
+	if !ok || len(r.Data) > 0 || len(m.hosts) <= 1 {
+		return r, ok
+	}
+	allAnswered := true
+	for _, h := range m.hosts {
+		if h == cur || !up(h) {
+			continue
+		}
+		rr, rok := h.b.AgentAvatar(hash)
+		if !rok {
+			allAnswered = false
+			continue
+		}
+		if len(rr.Data) > 0 {
+			return rr, true
+		}
+	}
+	if !allAnswered {
+		return proto.AgentAvatarResult{}, false
+	}
+	return r, true
+}
+
+// AgentAvatarOn implements app.HostAvatarer: asks host's daemon for hash,
+// falling back across hosts when host is empty.
+func (m *multi) AgentAvatarOn(host, hash string) (proto.AgentAvatarResult, bool) {
+	if host == "" {
+		return m.AgentAvatar(hash)
+	}
+	if h := m.byName(host); h != nil {
+		return h.b.AgentAvatar(hash)
+	}
+	return proto.AgentAvatarResult{}, false
 }
 
 func (m *multi) TakeMoves() []proto.FocusDir {

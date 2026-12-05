@@ -1,10 +1,11 @@
-18.127
+18.128
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
 image.Rectangle{Min image.Point; Max image.Point}
 layout.Node{Pane string; Dir layout.Dir; Ratios []float64; Children []*layout.Node}
 model.Activity{PaneID string; WorkspaceID string; Provider model.Provider; SessionID string; State model.AgentState; Detail string; Command string; UpdatedAt time.Time; Notice bool; Unseen bool; Resumes time.Time; AutoContinues bool; QuietSince time.Time; Repeats int; Repeating string; Options []string; OptionNotes []string; Buttons []string; Menu bool; Background bool; ReportStatus model.ReportStatus}
+model.AgentFace{Name string; Title string; Color string; Glyph string; Avatar string}
 model.Away{Chat string; Since time.Time; At time.Time; Replies int; Turns int; Edited []string; EditedN int; Commands int; Failed string; Tests string; Item string; Seq int64; Status string; Needs string; Asking bool}
 model.BranchStats{Additions int; Deletions int; MergeStatus model.MergeStatus; Ahead int; Behind int; Base string; Compare string; DefaultBranch string; Pushed bool}
 model.Chat{ID string; WorkspaceID string; Provider model.Provider; Model string; Effort string; Mode string; Title string; RecentPrompt string; Pinned bool; State string; Pending int; Queued int; QueueHeld string; Turns int; Seq int64; UpdatedAt time.Time; Terminal string}
@@ -26,7 +27,7 @@ model.Form{ID string; WorkspaceID string; PaneID string; Spec string; Title stri
 model.Headline{Turn string; Text string}
 model.Inbox{Items []model.InboxItem; Moving int}
 model.InboxItem{Kind model.InboxKind; WorkspaceID string; PaneID string; At int64; Tab string; Text string; Command string; Answers []string; Form string}
-model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string; Agent string; Skills []string; SkillWarnings []string; Driver string; Model string; Effort string; PrevDriver string; PrevModel string; RouteReason string; Route *model.FleetRoute; Outcome *model.FleetOutcome; OrigStart time.Time; AttemptStart time.Time; NudgedAt time.Time; ToldAt time.Time; EscalatedAt time.Time; Stages []model.StageStep; StageIndex int; SignOff *model.StageSignOff; PendingAdvance *model.StageAdvance}
+model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string; Agent string; Face *model.AgentFace; Skills []string; SkillWarnings []string; Driver string; Model string; Effort string; PrevDriver string; PrevModel string; RouteReason string; Route *model.FleetRoute; Outcome *model.FleetOutcome; OrigStart time.Time; AttemptStart time.Time; NudgedAt time.Time; ToldAt time.Time; EscalatedAt time.Time; Stages []model.StageStep; StageIndex int; SignOff *model.StageSignOff; PendingAdvance *model.StageAdvance}
 model.LimitResume{PaneID string; SessionID string; Provider model.Provider; Turn time.Time; Since time.Time; Resets time.Time; Message string; Pending bool; Drafting bool}
 model.LoadUser{Kind model.LoadUserKind; Name string; Agent string; WorkspaceID string; PaneID string; CPUPct float64; MemBytes uint64}
 model.MachineLoad{CPU int; Mem int; DiskFree int; CPUPegged bool; Seq uint64; Detail *model.MachineLoadDetail}
@@ -48,8 +49,8 @@ model.Server{PID int; Name string; Ports []int; Agent bool}
 model.Session{ID string; Name string; Order []string; UsedAt time.Time; Windows int; Remotes []model.RemoteSession; Killing bool; Origin model.Origin; Workers []model.RemoteWorker; FleetOwner string}
 model.StageAdvance{FromIndex int; TargetIndex int; Spec string; Report string; SignedOff bool; Fix bool}
 model.StageSignOff{NextAgent string; Spec string; Summary string; Report string; Images []string; Error string; Dismissed bool; OpenedAt time.Time}
-model.StageStep{Agent string; Model string; Driver string; StartedAt time.Time; FinishedAt time.Time; SignedOff time.Time; Spec string}
-model.State{Version uint64; Daemon string; Sessions []model.Session; Projects []model.Project; Workspaces []model.Workspace; Panes []model.Pane; Activities []model.Activity; Stats map[string]model.BranchStats; PRs map[string]model.PR; Notice string; Clipboard model.Clipboard; Overlaps map[string][]model.Overlap; Tasks []model.Task; Queued map[string]int; Drafting map[string]bool; DraftHeld map[string]bool; ChatQueues map[string]model.ChatQueue; Delivered map[string]uint64; Listening map[string][]int; Servers map[string][]model.Server; DevProxyPort int; Skillshare bool; Chats []model.Chat; Closed []model.ClosedTab; Starts map[string]model.TabStart; Forms []model.Form; Away map[string]model.Away; Reports map[string][]model.Report; Headlines map[string][]model.Headline; Inbox model.Inbox; Load *model.MachineLoad; WorkerHistory map[string][]model.WorkerEvent; Fleet map[string]model.FleetPlan}
+model.StageStep{Agent string; Face *model.AgentFace; Model string; Driver string; StartedAt time.Time; FinishedAt time.Time; SignedOff time.Time; Spec string}
+model.State{Version uint64; Daemon string; Sessions []model.Session; Projects []model.Project; Workspaces []model.Workspace; Panes []model.Pane; Activities []model.Activity; Stats map[string]model.BranchStats; PRs map[string]model.PR; Notice string; Clipboard model.Clipboard; Overlaps map[string][]model.Overlap; Tasks []model.Task; Queued map[string]int; Drafting map[string]bool; DraftHeld map[string]bool; ChatQueues map[string]model.ChatQueue; Delivered map[string]uint64; Listening map[string][]int; Servers map[string][]model.Server; DevProxyPort int; Skillshare bool; Chats []model.Chat; Closed []model.ClosedTab; Starts map[string]model.TabStart; Forms []model.Form; Away map[string]model.Away; Reports map[string][]model.Report; Headlines map[string][]model.Headline; Inbox model.Inbox; Load *model.MachineLoad; WorkerHistory map[string][]model.WorkerEvent; Fleet map[string]model.FleetPlan; Faces map[string]model.AgentFace}
 model.Tab{ID string; Name string; Title string; Layout *layout.Node}
 model.TabStart{SessionID string; SessionName string; Parent string; ParentPane string}
 model.Task{FreshWorktree bool; NextStart time.Time; Repeat time.Duration; Profile string; ID string; SessionID string; GroupID string; Dir string; Worktree string; Base string; Branch string; Cmd []string; Env []string}
@@ -61,6 +62,8 @@ procs.Group{Key string; Kind procs.Kind; PID int; Name string; Agent string; Rep
 procs.Proc{PID int; PPID int; Comm string; State uint8; Cores float64; RSS uint64; Threads int; DiskBps float64}
 procs.Table{Groups []procs.Group; Procs int; Threads int}
 proto.AddProject{Path string; SessionID string}
+proto.AgentAvatar{Hash string}
+proto.AgentAvatarResult{Hash string; Name string; Data []uint8}
 proto.AgentEvent{Pane string; Provider model.Provider; Payload []uint8}
 proto.AgentExplain{Pane string; Provider model.Provider}
 proto.AgentExplanation{SchemaVersion int; Pane string; Provider model.Provider; State model.AgentState; Rule string; Screen agent.ScreenTrace; Process *proto.AgentProcess; Hook *proto.AgentHook}

@@ -243,10 +243,11 @@ type Lane struct {
 	Timebox time.Duration
 	Nudge   string
 
-	Agent                 string   `json:",omitempty"` // named agent role, such as "designer"
-	Skills                []string `json:",omitempty"` // skills loaded when the worker started
-	SkillWarnings         []string `json:",omitempty"` // missing built-in skills skipped at start
-	Driver, Model, Effort string   // preset name and launch settings
+	Agent                 string     `json:",omitempty"` // named agent role, such as "designer"
+	Face                  *AgentFace `json:"-"`          // visual identity filled by the daemon
+	Skills                []string   `json:",omitempty"` // skills loaded when the worker started
+	SkillWarnings         []string   `json:",omitempty"` // missing built-in skills skipped at start
+	Driver, Model, Effort string     // preset name and launch settings
 	PrevDriver, PrevModel string
 	RouteReason           string
 	Route                 *FleetRoute   `json:",omitempty"`
@@ -632,6 +633,9 @@ type State struct {
 	// tab closing; only an explicit clear removes it. The daemon replaces
 	// a plan whole.
 	Fleet map[string]FleetPlan `json:",omitempty"`
+	// Faces is the visual identity of each loaded named agent role, keyed by
+	// agent name. The daemon fills it in; it is not saved.
+	Faces map[string]AgentFace `json:"-"`
 }
 
 // Server is a process that listens on TCP ports, for a chat's Servers
