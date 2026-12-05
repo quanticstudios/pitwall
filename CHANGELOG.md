@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.5.0
 
 - The `aide` keymap preset binds Alt+F alongside Ctrl+Alt+F for `toggle_fleet`. The window takes `toggle_fleet` only when the session has a fleet or the fleet view is open; otherwise Alt+F passes through to the focused pane so shells keep forward-word. Settings › Shortcuts lists all chords for `toggle_fleet` and lets you rebind them.
 - Named agents now show their own face (a portrait image next to the agent file when present, else the agent's glyph on its color) with the model family mark in a lower-right corner badge across the sidebar, fleet lanes, a new Company row above the fleet map, the inspector Cast section, the native and web phone views, in-window notification toasts and Linux desktop notifications, while workers without a named agent keep the regular agent mark. Portraits support PNG, WebP, JPEG and safe SVG, stay confined to the agent's folder, are cached once per face and fall back to the glyph on any error.
