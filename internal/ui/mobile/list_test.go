@@ -3,6 +3,7 @@ package mobile
 import (
 	"image"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,6 +174,10 @@ func TestBottomNavSwitchingTouchHeightAndOnlyOnListScreen(t *testing.T) {
 	tapAt(&r, frame, f32.Pt(325, H-24))
 	if a.list.feed || !a.list.usage {
 		t.Fatal("tap on Usage in bottom bar did not switch to Usage")
+	}
+	// The test machines' daemons advertise no usage: a quiet line each, no call.
+	if u := a.usage; u.pending != 0 || len(u.notes) != len(a.fleet.Machines) || !strings.HasPrefix(u.notes[0], "Update pitwall on ") {
+		t.Fatalf("Usage on older daemons: pending %d, notes %q", u.pending, u.notes)
 	}
 
 	// Tapping the left third switches to Tabs.

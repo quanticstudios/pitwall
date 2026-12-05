@@ -248,6 +248,9 @@ func (a *App) stop() {
 // The lists the machines sent stay until their streams send new ones.
 func (a *App) setMachines(ms []phone.Machine) {
 	a.stop()
+	// Drops the answers on their way: a removed machine's must not count,
+	// and an unpaired one's never comes back.
+	defer a.resetUsage()
 	old := a.fleet
 	a.fleet, a.links = nil, map[string]*link{}
 	if len(ms) == 0 {
@@ -385,6 +388,9 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 			c.resuming = true
 		}
 		l.hello = e.Hello
+		if a.list.usage {
+			a.readUsage() // a machine came online: count it
+		}
 		if !e.Hello.Fleet {
 			delete(a.fleetSnaps, l.m.ID) // a daemon older than fleets: Crew only
 			a.fleetUI.projection.valid = false

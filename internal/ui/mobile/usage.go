@@ -90,7 +90,10 @@ func (a *App) readUsage() {
 	for i, m := range a.fleet.Machines {
 		l := a.links[m.ID]
 		switch {
-		case l == nil || !l.online:
+		case l == nil || !l.online && l.offline == "":
+			u.notes = append(u.notes, "Connecting to "+m.Name+"…")
+			continue
+		case !l.online:
 			u.notes = append(u.notes, m.Name+" is offline. Its usage is not counted.")
 			continue
 		case !l.hello.Usage:
@@ -121,6 +124,16 @@ func (a *App) readUsage() {
 			}
 			u.sum = phone.SumUsage(ms)
 		})
+	}
+}
+
+// resetUsage drops the numbers and the answers on their way, and reads
+// again when the tab shows.
+func (a *App) resetUsage() {
+	a.usage.gen++
+	a.usage.pending, a.usage.got, a.usage.sum, a.usage.notes = 0, nil, phone.UsageSum{}, nil
+	if a.list.usage {
+		a.readUsage()
 	}
 }
 
