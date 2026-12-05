@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Phone: the Since you left card steps aside while the composer has the keyboard, so a long draft and the send row stay above the keyboard instead of being cut off.
+
 ## v0.5.0
 
 - The `aide` keymap preset binds Alt+F alongside Ctrl+Alt+F for `toggle_fleet`. The window takes `toggle_fleet` only when the session has a fleet or the fleet view is open; otherwise Alt+F passes through to the focused pane so shells keep forward-word. Settings › Shortcuts lists all chords for `toggle_fleet` and lets you rebind them.

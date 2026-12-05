@@ -148,9 +148,11 @@ func (c *chatView) awayTrack(ce chatEnv) {
 // says the rest):
 // how long the reader was away, the summary once it came, what the log
 // shows, a tap to the first missed message, and the x that dismisses it.
+// It steps aside while the composer has the keyboard: the window is half
+// as tall then, and the card pushed a long draft under the keyboard.
 func (c *chatView) awayCard(gtx C, th *theme.Theme, ce chatEnv) D {
 	a := c.awayShown(ce)
-	if a == nil || !c.away.tall {
+	if a == nil || !c.away.tall || gtx.Focused(&c.cmp.ed) {
 		return D{}
 	}
 	if c.away.close.Clicked(gtx) {
