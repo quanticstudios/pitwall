@@ -2,6 +2,8 @@ package app
 
 import (
 	"image"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -317,5 +319,124 @@ func TestFleetInspectorActs(t *testing.T) {
 	u.fleetAct(&st, fleet.Act{Kind: fleet.ActRespawn, Lane: "w3", Preset: "Opus high", Pane: f.Inspect.RespawnPane}, workers["w3"], f.Inspect)
 	if !slices.Contains(b.Sent(), any(proto.RespawnAs{Workspace: "w3", Pane: "pw3", Preset: "Opus high"})) {
 		t.Fatal("Respawn as sent no RespawnAs")
+	}
+}
+
+// TestFleetAltF: in the aide preset, Alt+F opens and closes Fleet while the
+// session has a fleet or Fleet is open, reaches the pane as ESC f when there
+// is no fleet, and yields to a user rebinding of Alt+F.
+func TestFleetAltF(t *testing.T) {
+	runWindow := func(b Backend, ks *config.Bindings, ws, pane string) (*ui, func(...key.Event) string, func(), func(any) bool) {
+		t.Helper()
+		u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: ks}}
+		var r input.Router
+		var ops op.Ops
+		now := time.Now()
+		frame := func() {
+			now = now.Add(16 * time.Millisecond)
+			ops.Reset()
+			gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: gl.Exact(image.Pt(1440, 860)), Now: now}
+			u.layout(gtx)
+			r.Frame(&ops)
+		}
+		frame()
+		st := b.State()
+		u.nav.selectWorkspace(&st, ws, pane)
+		frame()
+		frame()
+		sent := func() []any {
+			switch x := b.(type) {
+			case *FakeFleet:
+				return x.Sent()
+			case *FakeBackend:
+				return x.Sent()
+			}
+			return nil
+		}
+		return u, func(es ...key.Event) string {
+			for _, e := range es {
+				r.Queue(e)
+				frame()
+				r.Queue(key.Event{Name: e.Name, Modifiers: e.Modifiers, State: key.Release})
+				frame()
+			}
+			var s string
+			for _, m := range sent() {
+				if in, ok := m.(proto.Input); ok {
+					s += string(in.Data)
+				}
+			}
+			return s
+		}, frame, func(tag any) bool { return r.Source().Focused(tag) }
+	}
+
+	// 1 & 2. With a fleet in aide, Alt+F opens Fleet and a second Alt+F closes it,
+	// without typing into the pane.
+	ff := NewFakeFleet()
+	u, keys, frame, focused := runWindow(ff, aide, "orch", "porch")
+	if got := keys(press("F", key.ModAlt)); !u.fleet.on || got != "" {
+		t.Fatalf("Alt+F with fleet: on=%v, typed=%q; want true, empty", u.fleet.on, got)
+	}
+	if got := keys(press("F", key.ModAlt)); u.fleet.on || got != "" || !paneHasKeys(u, focused) {
+		t.Fatalf("second Alt+F: on=%v, typed=%q, paneFocused=%v; want false, empty, true", u.fleet.on, got, paneHasKeys(u, focused))
+	}
+
+	// With Fleet open, Alt+F still closes it even if the fleet disappears while open.
+	keys(press("F", key.ModAlt))
+	ff.mu.Lock()
+	ff.st.Workspaces = ff.st.Workspaces[:1]
+	ff.st.Fleet = nil
+	ff.st.Version++
+	ff.mu.Unlock()
+	frame()
+	if got := keys(press("F", key.ModAlt)); u.fleet.on || got != "" {
+		t.Fatalf("Alt+F closing empty open Fleet: on=%v, typed=%q; want false, empty", u.fleet.on, got)
+	}
+
+	// 3. With no fleet in the shown session (even if another session has a fleet),
+	// Alt+F leaves Fleet closed and reaches the pane as ESC f.
+	fb := NewFakeBackend()
+	fb.mu.Lock()
+	fb.st.Sessions = append(fb.st.Sessions, model.Session{ID: "s2", Name: "other"})
+	fb.st.Workspaces = append(fb.st.Workspaces,
+		model.Workspace{ID: "s2o", SessionID: "s2", Name: "o"},
+		model.Workspace{ID: "s2w", SessionID: "s2", Parent: "s2o", Name: "w"},
+	)
+	fb.mu.Unlock()
+	uNoFleet, keysNoFleet, _, _ := runWindow(fb, aide, "w1", "a")
+	if got := keysNoFleet(press("F", key.ModAlt)); uNoFleet.fleet.on || got != "\x1bf" {
+		t.Fatalf("Alt+F without fleet: on=%v, typed=%q; want false, %q", uNoFleet.fleet.on, got, "\x1bf")
+	}
+
+	// A fleet plan alone (queued task, no live workers yet) counts as a fleet.
+	fbPlan := NewFakeBackend()
+	fbPlan.mu.Lock()
+	fbPlan.st.Fleet = map[string]model.FleetPlan{
+		"w1": {Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-1", Title: "queued"}}},
+	}
+	fbPlan.mu.Unlock()
+	uPlan, keysPlan, _, _ := runWindow(fbPlan, aide, "w1", "a")
+	if got := keysPlan(press("F", key.ModAlt)); !uPlan.fleet.on || got != "" {
+		t.Fatalf("Alt+F with fleet plan only: on=%v, typed=%q; want true, empty", uPlan.fleet.on, got)
+	}
+
+	// 4. A user rebinding of Alt+F to another action wins over toggle_fleet.
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("[keys]\npreset = \"aide\"\ntoggle_fleet = \"Ctrl+Alt+F\"\nfind = \"Alt+F\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, probs := config.LoadFile(cfgPath)
+	if len(probs) > 0 {
+		t.Fatalf("rebound config: %v", probs)
+	}
+	rebound := s.Keys
+	uRebound, keysRebound, _, _ := runWindow(NewFakeFleet(), rebound, "orch", "porch")
+	if got := keysRebound(press("F", key.ModAlt)); uRebound.fleet.on || uRebound.find.pane != "porch" || got != "" {
+		t.Fatalf("rebound Alt+F with fleet: fleet=%v, find=%q, typed=%q; want false, porch, empty", uRebound.fleet.on, uRebound.find.pane, got)
+	}
+	uReboundNoFleet, keysReboundNoFleet, _, _ := runWindow(NewFakeBackend(), rebound, "w1", "a")
+	if got := keysReboundNoFleet(press("F", key.ModAlt)); uReboundNoFleet.fleet.on || uReboundNoFleet.find.pane != "a" || got != "" {
+		t.Fatalf("rebound Alt+F without fleet: fleet=%v, find=%q, typed=%q; want false, a, empty", uReboundNoFleet.fleet.on, uReboundNoFleet.find.pane, got)
 	}
 }

@@ -155,7 +155,7 @@ aide:
 | Alt+U                             | Go to the tab that needs you, newest first, in any session |
 | Ctrl+Alt+U                             | Jump to the pane you last sent an agent prompt, across sessions |
 | Ctrl+Shift+M                      | Show or hide the board                         |
-| Ctrl+Alt+F                        | Show or hide the fleet view                    |
+| Ctrl+Alt+F, Alt+F                 | Show or hide the fleet view when the session has a fleet (otherwise passes to the pane) |
 | Ctrl+Alt+M                        | Show or hide the monitor                       |
 | Ctrl+Alt+S                        | Show or hide skillshare                        |
 | Ctrl+Shift+Y / Ctrl+Shift+D       | Allow / Deny the permission prompt of the focused pane, else of the shown tab |
@@ -358,10 +358,13 @@ Allow and Deny act on the card with the focus ring, never on a pane behind
 the board.
 
 `toggle_fleet` shows the fleet view in place of the panes and the agent
-panel, or hides it. Its default is Ctrl+Alt+F in conventional and aide,
-Cmd+Option+F in mac. Crew's expand button opens it too, and so does a bare
-F while Crew has the keys (click Crew first). Find keeps Ctrl+Shift+F. In
-the fleet view:
+panel, or hides it. Its default is Ctrl+Alt+F in conventional, Ctrl+Alt+F
+and Alt+F in aide, and Cmd+Option+F in mac. The window takes `toggle_fleet`
+only when the session has a fleet (workers or a fleet plan) or the fleet
+view is already open; otherwise the key goes to the focused pane unchanged,
+so Alt+F keeps moving forward a word in the shell. Crew's expand button
+opens it too, and so does a bare F while Crew has the keys (click Crew
+first). Find keeps Ctrl+Shift+F. In the fleet view:
 
 | Keys      | Action                                                                           |
 | --------- | -------------------------------------------------------------------------------- |

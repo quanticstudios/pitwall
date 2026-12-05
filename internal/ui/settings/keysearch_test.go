@@ -48,6 +48,7 @@ func TestShortcutSearch(t *testing.T) {
 		{"conventional", "deny", map[string][]string{"Shortcuts": {"deny_prompt"}}},
 		{"conventional", "review", map[string][]string{"Shortcuts": {"toggle_skillshare", "view_diff", "send_review", "second_opinion"}}},
 		{"conventional", "copy", map[string][]string{"Shortcuts": {"copy", "copy_mode", "hints"}}},
+		{"aide", "alt+f", map[string][]string{"Shortcuts": {"toggle_fleet"}}},
 	} {
 		p := Page{Skillshare: true}
 		p.s.Keys = config.Preset(tc.preset)

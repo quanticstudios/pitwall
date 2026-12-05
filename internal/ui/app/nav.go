@@ -81,6 +81,9 @@ type nav struct {
 	// set by the window each frame, is whether a chat shows to run it on.
 	chatText    string
 	chatTextKey bool
+	// fleetKey, set by the window each frame, is whether toggle_fleet's
+	// chords are the window's (Fleet is open or the session has a fleet).
+	fleetKey bool
 	// sidebarKeys asks the window to move the keyboard into the sidebar,
 	// or back to the pane (focus_sidebar).
 	sidebarKeys bool
@@ -747,6 +750,8 @@ func (n *nav) keyFilters(st *model.State) []key.Filter {
 			continue // the pane's outside a chat tab and a pane chat
 		} else if config.ChatText(a) && !n.chatTextKey {
 			continue // the pane's while no chat shows
+		} else if a == "toggle_fleet" && !n.fleetKey {
+			continue // the pane's while the session has no fleet
 		}
 		fs = append(fs, key.Filter{Name: c.Name, Required: c.Mods})
 	}

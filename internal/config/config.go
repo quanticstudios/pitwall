@@ -82,7 +82,7 @@ type Keys struct {
 	JumpLastPrompt  Binding `toml:"jump_last_prompt" group:"Agents" doc:"Jump to last prompt: focus the pane you last sent an agent prompt"`
 	JumpAttention   Binding `toml:"jump_attention" group:"Agents" doc:"Go to the tab that needs you, newest first"`
 	ToggleBoard     Binding `toml:"toggle_board" group:"Agents" doc:"Board: every agent tab as a card in columns by what it needs from you, to answer and open. Esc goes back to the panes"`
-	ToggleFleet     Binding `toml:"toggle_fleet" group:"Agents" doc:"Fleet: every worker of the session's orchestrators as a transit map from Claimed to merged, with the selected worker's question, messages and driver beside it. F opens it too while Crew has the keys. Esc goes back"`
+	ToggleFleet     Binding `toml:"toggle_fleet" group:"Agents" doc:"Fleet: every worker of the session's orchestrators as a transit map from Claimed to merged, with the selected worker's question, messages and driver beside it. F opens it too while Crew has the keys. Esc goes back. The window takes this key only when the session has a fleet or the fleet view is open"`
 	Skillshare      Binding `toml:"toggle_skillshare" group:"Agents" doc:"Show skillshare: what your skillshare source needs, to sync, update, install and preview skills, agents and MCP servers. Shown only while the skillshare CLI is on PATH. Esc closes it"`
 	AllowPrompt     Binding `toml:"allow_prompt" group:"Agents" doc:"Allow the permission prompt of the focused pane, else of the shown tab, as its Allow button does"`
 	DenyPrompt      Binding `toml:"deny_prompt" group:"Agents" doc:"Deny the permission prompt of the focused pane, else of the shown tab, as its Deny button does"`

@@ -163,6 +163,12 @@ func (u *ui) closeFleet() {
 	u.fleet.back = ""
 }
 
+// fleetKeys reports whether toggle_fleet's chords are the window's: the fleet
+// view is open on the shown tab, or the shown session has a fleet.
+func (u *ui) fleetKeys(st *model.State) bool {
+	return u.fleet.on && u.nav.workspace == u.fleet.ws || graph.HasFleet(fleetState(st, u.nav.session))
+}
+
 func (u *ui) fleetKey(e key.Event) bool {
 	if u.fleet.on && u.nav.peek != "" && e.State == key.Press && e.Name == key.NameSpace && e.Modifiers == 0 {
 		u.nav.peek, u.nav.swallow = "", e.Name
