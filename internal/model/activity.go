@@ -181,27 +181,62 @@ func Pulses(a *Activity) bool {
 	return a != nil && (a.State == StateWorking && !a.Background || a.State == StateConnecting)
 }
 
-// Watching identifies finished root tabs whose live workers still work.
-func (s *State) Watching() map[string]bool {
-	acts := map[string][]Activity{}
-	for _, a := range s.Activities {
-		acts[a.WorkspaceID] = append(acts[a.WorkspaceID], a)
-	}
-	activity := map[string]*Activity{}
-	live := map[string]bool{}
-	for _, ws := range s.Workspaces {
-		live[ws.ID] = !ws.Detached
-		activity[ws.ID] = Aggregate(acts[ws.ID])
-	}
-	out := map[string]bool{}
-	for _, ws := range s.Workspaces {
-		r := s.Root(ws)
-		worker := activity[ws.ID]
-		if a := activity[r]; live[ws.ID] && live[r] && a != nil && a.State == StateCompleted && worker != nil && (worker.State == StateWorking || worker.State == StateConnecting) {
-			out[r] = true
+// tabActivities computes each tab's effective activity keyed by workspace ID
+// and which finished root tabs are watching live workers.
+func (s *State) tabActivities() (map[string]*Activity, map[string]bool) {
+	exited := map[string]bool{}
+	for _, p := range s.Panes {
+		if p.Exited {
+			exited[p.ID] = true
 		}
 	}
-	return out
+	acts := map[string][]Activity{}
+	for _, a := range s.Activities {
+		if a.PaneID != "" && exited[a.PaneID] && a.State != StateError {
+			continue
+		}
+		acts[a.WorkspaceID] = append(acts[a.WorkspaceID], s.AwaitPR(a))
+	}
+	out := make(map[string]*Activity, len(acts))
+	for id, list := range acts {
+		out[id] = Aggregate(list)
+	}
+	live := make(map[string]bool, len(s.Workspaces))
+	for _, ws := range s.Workspaces {
+		live[ws.ID] = !ws.Detached
+	}
+	watching := map[string]bool{}
+	for _, ws := range s.Workspaces {
+		r := s.Root(ws)
+		worker := out[ws.ID]
+		if a := out[r]; live[ws.ID] && live[r] && a != nil && a.State == StateCompleted && worker != nil && (worker.State == StateWorking || worker.State == StateConnecting) {
+			watching[r] = true
+			w := *a
+			w.State, w.Unseen = StateWatching, false
+			out[r] = &w
+		}
+	}
+	return out, watching
+}
+
+// TabActivities returns each tab's effective activity keyed by workspace ID:
+// its live panes' activities (plus exited panes' errors) with AwaitPR applied,
+// aggregated by state priority, and promoted to StateWatching when a finished
+// root tab has live workers still working.
+func (s *State) TabActivities() map[string]*Activity {
+	acts, _ := s.tabActivities()
+	return acts
+}
+
+// TabActivity returns tab wsID's effective activity, or nil when it has none.
+func (s *State) TabActivity(wsID string) *Activity {
+	return s.TabActivities()[wsID]
+}
+
+// Watching identifies finished root tabs whose live workers still work.
+func (s *State) Watching() map[string]bool {
+	_, watching := s.tabActivities()
+	return watching
 }
 
 // PillLabel is a state's short label, "Working" or "Approval". It names

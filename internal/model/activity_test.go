@@ -43,3 +43,59 @@ func TestAwaitPR(t *testing.T) {
 		t.Error("PR open: want above Done, needs you, active, labeled PR open")
 	}
 }
+
+func TestTabActivity(t *testing.T) {
+	st := State{
+		Workspaces: []Workspace{
+			{ID: "orch", SessionID: "s"},
+			{ID: "w1", SessionID: "s", Parent: "orch"},
+			{ID: "pr", SessionID: "s"},
+			{ID: "split", SessionID: "s"},
+			{ID: "dead", SessionID: "s"},
+		},
+		Panes: []Pane{
+			{ID: "po", WorkspaceID: "orch"},
+			{ID: "pw", WorkspaceID: "w1"},
+			{ID: "ppr", WorkspaceID: "pr"},
+			{ID: "ps1", WorkspaceID: "split"},
+			{ID: "ps2", WorkspaceID: "split"},
+			{ID: "pd", WorkspaceID: "dead", Exited: true},
+		},
+		Activities: []Activity{
+			{PaneID: "po", WorkspaceID: "orch", State: StateCompleted, Unseen: true},
+			{PaneID: "pw", WorkspaceID: "w1", State: StateWorking, Background: true},
+			{PaneID: "ppr", WorkspaceID: "pr", State: StateCompleted},
+			{PaneID: "ps1", WorkspaceID: "split", State: StateCompleted},
+			{PaneID: "ps2", WorkspaceID: "split", State: StatePendingApproval, Detail: "Run?"},
+			{PaneID: "pd", WorkspaceID: "dead", State: StateWorking},
+		},
+		PRs: map[string]PR{"pr": {State: PROpen}},
+	}
+	if a := st.TabActivity("orch"); a == nil || a.State != StateWatching || a.Unseen {
+		t.Errorf("orch = %+v, want StateWatching with Unseen=false", a)
+	}
+	if a := st.TabActivity("w1"); a == nil || a.State != StateWorking || !a.Background {
+		t.Errorf("w1 = %+v, want StateWorking Background=true", a)
+	}
+	if a := st.TabActivity("pr"); a == nil || a.State != StatePROpen {
+		t.Errorf("pr = %+v, want StatePROpen", a)
+	}
+	if a := st.TabActivity("split"); a == nil || a.State != StatePendingApproval || a.PaneID != "ps2" {
+		t.Errorf("split = %+v, want StatePendingApproval from ps2", a)
+	}
+	if a := st.TabActivity("dead"); a != nil {
+		t.Errorf("dead = %+v, want nil for exited pane", a)
+	}
+}
+
+func TestTabActivityExitedError(t *testing.T) {
+	st := State{
+		Workspaces: []Workspace{{ID: "failed", SessionID: "s"}},
+		Panes:      []Pane{{ID: "p1", WorkspaceID: "failed", Provider: ProviderClaude, Exited: true, ExitCode: 1}},
+		Activities: []Activity{{PaneID: "p1", WorkspaceID: "failed", Provider: ProviderClaude, State: StateError, Detail: "crashed"}},
+	}
+	a := st.TabActivity("failed")
+	if a == nil || a.State != StateError || a.Detail != "crashed" {
+		t.Fatalf("TabActivity(failed) = %+v, want StateError", a)
+	}
+}

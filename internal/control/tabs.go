@@ -246,28 +246,32 @@ func PaneState(state model.State, p model.Pane) (agent, st, question string) {
 	}
 	i := slices.IndexFunc(state.Activities, func(a model.Activity) bool { return a.PaneID == p.ID })
 	if i >= 0 {
-		switch a := state.Activities[i]; a.State {
+		a := state.AwaitPR(state.Activities[i])
+		switch a.State {
 		case model.StatePendingApproval, model.StateAwaitingInput, model.StatePlanReady:
 			return agent, "blocked", a.Detail // an OSC notice blocks before pitwall knows the agent
 		}
+		if agent != "" && p.Provider == "" {
+			return agent, "", ""
+		}
+		switch a.State {
+		case model.StateCompleted, model.StateError:
+			return agent, "done", ""
+		case model.StateParked:
+			return agent, "parked", ""
+		case model.StatePROpen:
+			return agent, "pr-open", ""
+		}
+		return agent, "working", ""
 	}
 	switch {
 	case agent != "" && p.Provider == "":
 		return agent, "", ""
-	case i < 0 && agent == "":
+	case agent == "":
 		return agent, "running", ""
-	case i < 0:
+	default:
 		return agent, "idle", ""
 	}
-	switch state.Activities[i].State {
-	case model.StateCompleted, model.StateError:
-		return agent, "done", ""
-	case model.StateParked:
-		return agent, "parked", ""
-	case model.StatePROpen:
-		return agent, "pr-open", ""
-	}
-	return agent, "working", ""
 }
 
 // PromptReady reports whether pane p's agent sits at its prompt (or is parked

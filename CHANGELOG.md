@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- The sidebar row and its hover card now derive a tab's state from one shared model function, and the hover card uses the row's state mark and label so Background, Watching, PR open and multi-pane tabs always match.
+
 ## v0.4.0
 
 - Fleet view: a transit map of every worker from Claimed through Working, Pushed, PR and CI into its repository's default branch, with each agent's mark and model, group and stacked pull requests, queued tickets and what they wait for, and a hover card with the worker's crew. Workers group by repository and pull request stack, and linked worktrees share one rail. Up and Down step through the workers, and a window narrower than the map scrolls sideways. A stacked pull request takes hover and clicks beyond its ring only while its CI hatch shows. A failed worker with a recorded respawn, automatic or with Respawn as, reads "Respawned" while its own pull request's checks are red, unless it needs an answer.

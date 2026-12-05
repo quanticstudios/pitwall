@@ -255,12 +255,21 @@ func indexState(st *model.State) stateIndex {
 		agentTab: make(map[string]bool, len(st.Workspaces)),
 		prog:     make(map[string]*model.Program),
 	}
+	exited := make(map[string]bool)
+	for i := range st.Panes {
+		if st.Panes[i].Exited {
+			exited[st.Panes[i].ID] = true
+		}
+	}
 	paneAct := make(map[string]model.Provider, len(st.Activities))
 	for _, a := range st.Activities {
-		idx.acts[a.WorkspaceID] = append(idx.acts[a.WorkspaceID], a)
 		if _, seen := paneAct[a.PaneID]; !seen {
 			paneAct[a.PaneID] = a.Provider
 		}
+		if a.PaneID != "" && exited[a.PaneID] && a.State != model.StateError {
+			continue
+		}
+		idx.acts[a.WorkspaceID] = append(idx.acts[a.WorkspaceID], st.AwaitPR(a))
 	}
 	for i := range st.Panes {
 		p := &st.Panes[i]
@@ -414,6 +423,7 @@ func cardOfIndexed(w model.Workspace, acts []model.Activity, agentTab bool, prog
 		k := kindOf(a, now)
 		if watching && k == KindDone {
 			k = KindWatching
+			a.State, a.Unseen = model.StateWatching, false
 		}
 		if c.Kind < 0 || rank[k] > rank[c.Kind] || rank[k] == rank[c.Kind] && a.UpdatedAt.After(c.Act.UpdatedAt) {
 			c.Kind, c.Act = k, a

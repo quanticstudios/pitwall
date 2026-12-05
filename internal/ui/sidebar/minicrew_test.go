@@ -179,7 +179,7 @@ func TestCardCrewTerminalModel(t *testing.T) {
 	if drawCard(gtx, theme.Dark(), c, 1).Y <= drawCard(gtx, theme.Dark(), without, 1).Y {
 		t.Error("the model-only line drew nothing")
 	}
-	c.state = model.StatePendingApproval
+	c.act = &model.Activity{State: model.StatePendingApproval}
 	if strings.Count(c.lines(), "s") != 1 {
 		t.Errorf("lines %q: want one state line with the model", c.lines())
 	}

@@ -456,3 +456,48 @@ func TestNeedCount(t *testing.T) {
 		t.Fatalf("NeedCount = %d, Derive(ScopeAll).Count(NeedsYou) = %d, want 3", got, want)
 	}
 }
+
+// TestMultiPaneNeedsYouRanking checks that blocked panes (approval, input,
+// plan-ready) beat working and error on the board and in NeedCount.
+func TestMultiPaneNeedsYouRanking(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		a, b     model.AgentState
+		wantKind Kind
+	}{
+		{"plan-ready and working", model.StatePlanReady, model.StateWorking, KindPlan},
+		{"pending-approval and error", model.StatePendingApproval, model.StateError, KindApproval},
+		{"awaiting-input and error", model.StateAwaitingInput, model.StateError, KindInput},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var f fixture
+			f.tab("x", model.ProviderClaude, model.Workspace{})
+			f.st.Panes = append(f.st.Panes, model.Pane{ID: "q", WorkspaceID: "x", Provider: model.ProviderCodex})
+			f.act("x", model.Activity{State: tc.a})
+			f.st.Activities = append(f.st.Activities, model.Activity{
+				PaneID: "q", WorkspaceID: "x", Provider: model.ProviderCodex, State: tc.b, UpdatedAt: now,
+			})
+			b := Derive(&f.st, Options{Now: now, Session: "s1"})
+			if got := colOf(t, b, "x"); got != NeedsYou || b.All["x"].Kind != tc.wantKind {
+				t.Errorf("column %v kind %v, want %v %v; %s", got, b.All["x"].Kind, NeedsYou, tc.wantKind, where(b))
+			}
+			if got := NeedCount(&f.st, nil, now); got != 1 {
+				t.Errorf("NeedCount = %d, want 1", got)
+			}
+		})
+	}
+}
+
+// TestExitedErrorStaysFailed checks that a tab whose only agent pane exited
+// with an error still lands in Failed on the board.
+func TestExitedErrorStaysFailed(t *testing.T) {
+	var f fixture
+	f.tab("x", model.ProviderClaude, model.Workspace{})
+	f.st.Panes[0].Exited = true
+	f.st.Panes[0].ExitCode = 1
+	f.act("x", model.Activity{State: model.StateError, Detail: "crashed"})
+	b := Derive(&f.st, Options{Now: now, Session: "s1"})
+	if got := colOf(t, b, "x"); got != Failed || b.All["x"].Kind != KindError {
+		t.Fatalf("column %v kind %v, want Failed KindError; %s", got, b.All["x"].Kind, where(b))
+	}
+}

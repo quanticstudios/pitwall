@@ -161,7 +161,7 @@ type card struct {
 	pr           *model.PR         // the branch's pull request
 	sendFails    *widget.Clickable // Send failures to agent; nil draws none
 	sendNotes    *widget.Clickable // Send review comments to agent; nil draws none
-	state        model.AgentState
+	act          *model.Activity
 	quiet        string // QuietText of the activity
 	resume       string // who continues after a usage limit
 	detail       string
@@ -215,7 +215,7 @@ func (c card) lines() string {
 	if c.ports != "" {
 		out += "o"
 	}
-	if c.state != "" || c.driver != "" {
+	if c.act != nil || c.driver != "" {
 		out += "s"
 		if c.detail != "" {
 			out += "d"
@@ -258,7 +258,16 @@ func cardFor(v *view, ws model.Workspace) card {
 		c.add, c.del = st.Additions, st.Deletions
 		c.conflicts = st.MergeStatus == model.MergeConflicts
 	}
-	c.agents = v.agents[ws.ID]
+	if aps := v.agents[ws.ID]; len(aps) > 0 {
+		c.agents = make([]model.AgentPane, len(aps))
+		for i, ap := range aps {
+			if ap.Activity != nil {
+				a := v.st.AwaitPR(*ap.Activity)
+				ap.Activity = &a
+			}
+			c.agents[i] = ap
+		}
+	}
 	for _, ap := range v.st.AgentPanes(ws) {
 		if ap.Activity != nil && ap.Activity.AutoContinues {
 			c.resume = "Claude will continue on its own"
@@ -267,8 +276,8 @@ func cardFor(v *view, ws model.Workspace) card {
 	if pr, ok := v.st.PRs[ws.ID]; ok && c.branch != "" {
 		c.pr = &pr
 	}
-	if a := v.activity[ws.ID]; a != nil {
-		c.state, c.detail, c.quiet = a.State, clampDetail(cmp.Or(a.Repeating, a.Detail)), QuietText(v.now, a)
+	if a := v.rowActivity(ws.ID); a != nil {
+		c.act, c.detail, c.quiet = a, clampDetail(cmp.Or(a.Repeating, a.Detail)), QuietText(v.now, a)
 		// A pill on the row may cut its option short.
 		if a.State == model.StateAwaitingInput && len(a.Buttons) > 0 {
 			c.detail = clampDetail(a.Detail + " " + strings.Join(a.Buttons, " / "))
@@ -297,35 +306,6 @@ func clampDetail(s string) string {
 		s = string(r[:detailRunes-1]) + "…"
 	}
 	return s
-}
-
-// stateText is the card's sentence for an agent state.
-func stateText(s model.AgentState) string {
-	switch s {
-	case model.StateAwaitingInput:
-		return "Waiting for input"
-	case model.StatePendingApproval:
-		return "Asking for approval"
-	case model.StateWorking:
-		return "Working"
-	case model.StateConnecting:
-		return "Connecting"
-	case model.StateWatching:
-		return "Watching its workers"
-	case model.StatePROpen:
-		return "Finished; its pull request is open"
-	case model.StatePlanReady:
-		return "Plan ready"
-	case model.StateCompleted:
-		return "Finished"
-	case model.StateError:
-		return "Error"
-	case model.StateTerminalRunning:
-		return "Running"
-	case model.StateParked:
-		return "Parked"
-	}
-	return string(s)
 }
 
 // cardWidth is the hover card's width.
@@ -537,22 +517,24 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 				})
 			}
 		case 's':
-			col := StateColor(th, c.state)
-			dot := func(gtx layout.Context) layout.Dimensions {
-				d := gtx.Dp(6)
-				o := op.Offset(image.Pt((icon-d)/2, (icon-d)/2)).Push(gtx.Ops)
-				paint.FillShape(gtx.Ops, col, clip.Ellipse{Max: image.Pt(d, d)}.Op(gtx.Ops))
-				o.Pop()
-				return layout.Dimensions{Size: image.Pt(icon, icon)}
-			}
-			if c.state == "" {
-				dot = nil // only the model: a terminal orchestrator with no activity
+			var m stateMark
+			var dot layout.Widget
+			if c.act != nil {
+				m = markOf(th, *c.act)
+				m.pulses = false // static mark in the hover card
+				dot = func(gtx layout.Context) layout.Dimensions {
+					d := gtx.Dp(6)
+					o := op.Offset(image.Pt((icon-d)/2, (icon-d)/2)).Push(gtx.Ops)
+					stateDot(gtx, m, bg, 0)
+					o.Pop()
+					return layout.Dimensions{Size: image.Pt(icon, icon)}
+				}
 			}
 			line(dot, func(gtx layout.Context) layout.Dimensions {
 				var items []item
-				if c.state != "" {
+				if c.act != nil {
 					items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
-						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Small), col, stateText(c.state))
+						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Small), th.Readable(m.dot, bg), m.word)
 					}})
 				}
 				if c.quiet != "" {
@@ -592,8 +574,9 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 						return label(gtx, th, th.UIFont, th.Sp(theme.Small), theme.Mix(bg, th.Fg, 0.85), paneTitle(ap))
 					}}}
 					if a := ap.Activity; a != nil {
+						m := markOf(th, *a)
 						items = append(items, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
-							return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Readable(StateColor(th, a.State), bg), stateText(a.State))
+							return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Readable(m.dot, bg), m.word)
 						}})
 					}
 					return hrow(gtx, gtx.Sp(th.Sp(theme.Body)*1.5), gtx.Dp(8), items...)
