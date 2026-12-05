@@ -2910,6 +2910,28 @@ persists across daemon restarts. `pitwall ls --json` reports `stage`, `stages`
 and `stage_chain`, and the fleet inspector shows the chain progress (for
 example `designer ✓ → frontend ● → reviewer → qa`).
 
+##### Faces
+
+Every worker cast as a named agent shows its face in place of the agent mark,
+with the model family mark (Claude, Codex, Antigravity and so on) moved to a
+small lower-right corner badge. Workers without a named agent keep the regular
+agent mark unchanged.
+
+Faces appear at four sizes: 16 px in the sidebar, worker sub-rows, board cards
+and inspector header; 20 px on fleet lanes, working station heads, hover cards,
+crew items and the fleet **Company** row; 32 px in the inspector **Cast**
+section, in-window notification toasts and phone rows; and 48 px on phone sheet
+headers and Linux desktop notifications (`notify-send`). When named agents are
+active or have run today, the **Company** row above the fleet map counts who is
+on now and who ran today, dimming roles that are off.
+
+Each agent defaults to its glyph on its color. To give an agent a custom
+portrait, place a PNG, WebP, JPEG or SVG file next to its Markdown file (for
+example `designer.png` beside `designer.md`), or set `avatar:` in frontmatter to
+a filename in that same folder. Pitwall only reads portraits inside the agent's
+folder and never follows paths or symlinks outside it; missing, broken or unsafe
+images fall back to the agent's glyph on its color.
+
 #### Fleet view
 
 The fleet view draws every worker as a transit map. Open it with Crew's
