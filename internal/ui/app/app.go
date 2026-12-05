@@ -109,6 +109,7 @@ func Run(b Backend) error {
 		w.Option(app.Size(1440, 860))
 	}
 	u.reader.Invalidate, u.reader.OpenURL = w.Invalidate, openLink
+	u.faces.Invalidate = w.Invalidate
 	defer u.panel.stop()
 	defer u.usage.prune(nil)
 	l := loadConfig()
@@ -155,6 +156,12 @@ func Run(b Backend) error {
 	}, func(a model.Activity, title string) {
 		u.queueDone(a, title)
 		w.Invalidate()
+	})
+	u.notifications.setFaceIcon(func(host string, face *model.AgentFace, p model.Provider) string {
+		if u.faces.Fetch == nil {
+			u.faces.Fetch = u.agentAvatars()
+		}
+		return notifyFaceIcon(&u.faces, host, face, p)
 	})
 	defer u.notifications.close()
 	if f, ok := b.(Focuser); ok {
@@ -316,6 +323,7 @@ type ui struct {
 	// which its header names for a moment.
 	chatSizeAt time.Time
 	sidebar    sidebar.Sidebar
+	faces      sidebar.FaceCache
 	// sidebarRev tracks state and host changes for sidebar view & badge caching.
 	sidebarRev   uint64
 	lastStateVer uint64
@@ -736,6 +744,10 @@ func (u *ui) layout(gtx gl.Context) {
 		}
 	}
 	// The board draws with the sidebar's hosts too, sidebar shown or not.
+	if u.faces.Fetch == nil {
+		u.faces.Fetch = u.agentAvatars()
+	}
+	u.sidebar.Faces = &u.faces
 	u.sidebar.Hosts, u.sidebar.HostOf, u.sidebar.TabNumber = u.hosts, nil, nil
 	if len(u.hosts) > 1 {
 		u.sidebar.HostOf = u.hostOf

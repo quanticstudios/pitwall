@@ -269,6 +269,11 @@ func TestFleetSheetSectionsFromFixture(t *testing.T) {
 	if got := uifleet.DriverText(w5); got != "Sol xhigh → Opus high" {
 		t.Errorf("w5 driver = %q", got)
 	}
+	named := *w5
+	named.Agent = "frontend"
+	if got := fleetSections(&named, false, false); !slices.Contains(got, secCast) {
+		t.Errorf("named lane sections = %v, want %q", got, secCast)
+	}
 
 	// Drawn: the worker's Crew lane is found in its orchestrator's tab and
 	// its drawer opens with the approval's two answers.

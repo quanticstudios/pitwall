@@ -714,79 +714,97 @@ func (a *App) fleetLaneRow(gtx C, r fleetRow, now time.Time) D {
 			}
 			return box(gtx, f, ring, 12, layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}, func(gtx C) D {
 				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(38)) // 56dp with the padding
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				face := sidebar.FaceFor(nil, l.Agent, l.Face)
+				content := func(gtx C) D {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx C) D {
+							return midFlex(gtx,
+								layout.Rigid(func(gtx C) D {
+									if face != nil || l.Driver.Provider == "" {
+										return D{}
+									}
+									return layout.Inset{Right: 7}.Layout(gtx, func(gtx C) D {
+										return sidebar.AgentMark(gtx, l.Driver.Provider, gtx.Dp(14), th.Muted)
+									})
+								}),
+								layout.Rigid(func(gtx C) D {
+									col := th.Fg
+									if l.Queued {
+										col = th.Muted
+									}
+									return label(gtx, th, weight(th.MonoFont, font.SemiBold), 13, col, 1, l.Ticket)
+								}),
+								layout.Rigid(layout.Spacer{Width: 8}.Layout),
+								layout.Flexed(1, func(gtx C) D {
+									col := th.Fg
+									if l.Queued {
+										col = th.Muted
+									}
+									return label(gtx, th, th.UIFont, 14, col, 1, l.Title)
+								}),
+							)
+						}),
+						layout.Rigid(func(gtx C) D {
+							if !r.pinned {
+								return D{}
+							}
+							return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D {
+								return label(gtx, th, th.UIFont, 12.5, th.Readable(th.Muted, f), 2, r.sub)
+							})
+						}),
+						layout.Rigid(layout.Spacer{Height: 6}.Layout),
+						layout.Rigid(func(gtx C) D {
+							if l.Queued {
+								return midFlex(gtx,
+									layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 12.5, th.Muted, 2, fleetWaits(l)) }),
+									layout.Rigid(layout.Spacer{Width: 8}.Layout),
+									layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 12.5, th.TextQuiet, 1, drv) }),
+								)
+							}
+							cur, mark := fleetStepAt(l, now)
+							return midFlex(gtx,
+								layout.Rigid(func(gtx C) D { return stepper(gtx, th, cur, mark, f) }),
+								layout.Rigid(layout.Spacer{Width: 8}.Layout),
+								layout.Rigid(func(gtx C) D {
+									return label(gtx, th, weight(th.UIFont, font.Medium), 12.5, stateColorAt(th, l, now, f), 1, fleetStateAt(l, now))
+								}),
+								layout.Rigid(layout.Spacer{Width: 8}.Layout),
+								layout.Flexed(1, func(gtx C) D {
+									gtx.Constraints.Min.X = gtx.Constraints.Max.X
+									return layout.E.Layout(gtx, func(gtx C) D {
+										return label(gtx, th, th.UIFont, 12.5, th.TextQuiet, 1, drv)
+									})
+								}),
+								layout.Rigid(func(gtx C) D {
+									if meter == "" {
+										return D{}
+									}
+									col := th.Muted
+									if over {
+										col = th.Readable(th.Yellow, f)
+									}
+									return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
+										return label(gtx, th, th.MonoFont, 12.5, col, 1, meter)
+									})
+								}),
+							)
+						}),
+					)
+				}
+				if face == nil {
+					return content(gtx)
+				}
+				return midFlex(gtx,
 					layout.Rigid(func(gtx C) D {
-						return midFlex(gtx,
-							layout.Rigid(func(gtx C) D {
-								if l.Driver.Provider == "" {
-									return D{}
-								}
-								return layout.Inset{Right: 7}.Layout(gtx, func(gtx C) D {
-									return sidebar.AgentMark(gtx, l.Driver.Provider, gtx.Dp(14), th.Muted)
-								})
-							}),
-							layout.Rigid(func(gtx C) D {
-								col := th.Fg
-								if l.Queued {
-									col = th.Muted
-								}
-								return label(gtx, th, weight(th.MonoFont, font.SemiBold), 13, col, 1, l.Ticket)
-							}),
-							layout.Rigid(layout.Spacer{Width: 8}.Layout),
-							layout.Flexed(1, func(gtx C) D {
-								col := th.Fg
-								if l.Queued {
-									col = th.Muted
-								}
-								return label(gtx, th, th.UIFont, 14, col, 1, l.Title)
-							}),
-						)
-					}),
-					layout.Rigid(func(gtx C) D {
-						if !r.pinned {
-							return D{}
+						alpha := float32(1)
+						if l.Queued {
+							alpha = 0.55
 						}
-						return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D {
-							return label(gtx, th, th.UIFont, 12.5, th.Readable(th.Muted, f), 2, r.sub)
+						return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D {
+							return sidebar.DrawFace(gtx, th, &a.faces, r.machine, *face, l.Driver.Provider, gtx.Dp(sidebar.Face32), f, alpha)
 						})
 					}),
-					layout.Rigid(layout.Spacer{Height: 6}.Layout),
-					layout.Rigid(func(gtx C) D {
-						if l.Queued {
-							return midFlex(gtx,
-								layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 12.5, th.Muted, 2, fleetWaits(l)) }),
-								layout.Rigid(layout.Spacer{Width: 8}.Layout),
-								layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 12.5, th.TextQuiet, 1, drv) }),
-							)
-						}
-						cur, mark := fleetStepAt(l, now)
-						return midFlex(gtx,
-							layout.Rigid(func(gtx C) D { return stepper(gtx, th, cur, mark, f) }),
-							layout.Rigid(layout.Spacer{Width: 8}.Layout),
-							layout.Rigid(func(gtx C) D {
-								return label(gtx, th, weight(th.UIFont, font.Medium), 12.5, stateColorAt(th, l, now, f), 1, fleetStateAt(l, now))
-							}),
-							layout.Rigid(layout.Spacer{Width: 8}.Layout),
-							layout.Flexed(1, func(gtx C) D {
-								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return layout.E.Layout(gtx, func(gtx C) D {
-									return label(gtx, th, th.UIFont, 12.5, th.TextQuiet, 1, drv)
-								})
-							}),
-							layout.Rigid(func(gtx C) D {
-								if meter == "" {
-									return D{}
-								}
-								col := th.Muted
-								if over {
-									col = th.Readable(th.Yellow, f)
-								}
-								return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
-									return label(gtx, th, th.MonoFont, 12.5, col, 1, meter)
-								})
-							}),
-						)
-					}),
+					layout.Flexed(1, content),
 				)
 			})
 		})

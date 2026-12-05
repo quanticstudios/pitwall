@@ -19,8 +19,9 @@ import (
 // a hash of its bytes, which GET /api/icon/{hash} serves. Only files
 // repoicon.Files lists, of PNG, ICO or SVG bytes, go in.
 type Icons struct {
-	mu     sync.Mutex
-	dirs   map[string]iconDir // by folder
+	mu   sync.Mutex
+	dirs map[string]iconDir // by folder
+	// shortcut: byHash grows without eviction for the daemon's lifetime, bound it with an LRU or refcount when long-lived daemons churn many repo icons or agent portraits.
 	byHash map[string]icon
 	now    func() time.Time
 }
@@ -88,6 +89,44 @@ func (ic *Icons) Of(dir string) string {
 }
 
 var pngMagic = []byte("\x89PNG\r\n\x1a\n")
+
+// PutAvatar validates portrait bytes (PNG, WebP, JPEG or safe SVG within
+// repoicon.Max), stores them by content hash for GET /api/icon/{hash}, and
+// returns that hash, or "" if the bytes are unsupported or unsafe.
+func (ic *Icons) PutAvatar(name string, b []byte) string {
+	if len(b) == 0 || len(b) > repoicon.Max {
+		return ""
+	}
+	ctype := avatarType(name, b)
+	if ctype == "" {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	hash := hex.EncodeToString(sum[:12])
+	ic.mu.Lock()
+	if ic.byHash == nil {
+		ic.byHash = map[string]icon{}
+	}
+	ic.byHash[hash] = icon{data: b, ctype: ctype}
+	ic.mu.Unlock()
+	return hash
+}
+
+// avatarType is the media type of portrait bytes b for filename name, or ""
+// for anything other than PNG, WebP, JPEG or a safe SVG.
+func avatarType(name string, b []byte) string {
+	switch {
+	case bytes.HasPrefix(b, pngMagic):
+		return "image/png"
+	case len(b) >= 12 && bytes.Equal(b[:4], []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WEBP")):
+		return "image/webp"
+	case len(b) >= 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff:
+		return "image/jpeg"
+	case strings.EqualFold(filepath.Ext(name), ".svg") && isSVG(b) && repoicon.SVGSafe(b) == nil:
+		return "image/svg+xml"
+	}
+	return ""
+}
 
 // iconType is the media type of b, the bytes of icon file name, or "" for
 // anything but a PNG, an ICO or an SVG.

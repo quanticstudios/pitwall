@@ -1398,3 +1398,80 @@ func nonZeroValue(t reflect.Type, tag string, depth int) reflect.Value {
 		return reflect.Zero(t)
 	}
 }
+
+func fakeDaemonAt(st model.State, level int, conns chan<- end) func(string, bool) (*proto.Conn, proto.StateMsg, error) {
+	return func(string, bool) (*proto.Conn, proto.StateMsg, error) {
+		gui, daemon := net.Pipe()
+		conns <- end{daemon, proto.NewConn(daemon)}
+		return proto.NewConn(gui), proto.StateMsg{State: st, Level: level}, nil
+	}
+}
+
+// TestMultiAgentAvatarOlderDaemonFallback checks that a host below
+// proto.FacesLevel answers immediately as empty instead of stalling
+// multi.AgentAvatar fallback or spinning fetches on every frame.
+func TestMultiAgentAvatarOlderDaemonFallback(t *testing.T) {
+	// Case 1: current host is older (< FacesLevel); peer holds the portrait.
+	oldLocal, ld := localBackend(t, hostState("ls", "lw", "lp"))
+	oldLocal.mu.Lock()
+	oldLocal.link.Level = proto.FacesLevel - 1
+	oldLocal.mu.Unlock()
+
+	conns := make(chan end, 1)
+	m := newMulti(oldLocal, []hostDial{{name: "box", dial: fakeDaemonAt(hostState("rs", "rw", "rp"), proto.Level, conns)}})
+	rd := <-conns
+	t.Cleanup(func() { rd.nc.Close() })
+	waitFor(t, "box up", func() bool { st := m.State(); return st.Session("rs") != nil })
+
+	// Calling AgentAvatar on the older local backend alone answers (empty, true) immediately.
+	if r, ok := oldLocal.AgentAvatar("h1"); !ok || len(r.Data) != 0 {
+		t.Fatalf("oldLocal.AgentAvatar = (%+v, %v), want (empty, true)", r, ok)
+	}
+	oldLocal.mu.Lock()
+	_, marked := oldLocal.avatars["h1"]
+	oldLocal.mu.Unlock()
+	if marked {
+		t.Fatal("older backend marked hash as asked")
+	}
+
+	// Through multi, oldLocal answers empty so multi asks box instead.
+	if r, ok := m.AgentAvatar("h1"); ok || len(r.Data) != 0 {
+		t.Fatalf("first multi.AgentAvatar = (%+v, %v), want in-flight on box", r, ok)
+	}
+	got := recv(rd)
+	req, ok := got.(proto.AgentAvatar)
+	if !ok || req.Hash != "h1" {
+		t.Fatalf("box got %#v, want AgentAvatar{h1}", got)
+	}
+	wantBytes := []byte("portrait-bytes")
+	if err := rd.c.Send(proto.AgentAvatarResult{Hash: "h1", Name: "designer.png", Data: wantBytes}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "portrait from box", func() bool {
+		r, ok := m.AgentAvatar("h1")
+		return ok && string(r.Data) == string(wantBytes)
+	})
+	_ = ld
+
+	// Case 2: current host is at FacesLevel (answers empty) and peer is older (< FacesLevel).
+	newLocal, ld2 := localBackend(t, hostState("ls2", "lw2", "lp2"))
+	oldConns := make(chan end, 1)
+	m2 := newMulti(newLocal, []hostDial{{name: "oldbox", dial: fakeDaemonAt(hostState("rs2", "rw2", "rp2"), proto.FacesLevel-1, oldConns)}})
+	oldPeer := <-oldConns
+	t.Cleanup(func() { oldPeer.nc.Close() })
+	waitFor(t, "oldbox up", func() bool { st := m2.State(); return st.Session("rs2") != nil })
+
+	if _, ok := m2.AgentAvatar("missing"); ok {
+		t.Fatal("first call should wait for newLocal")
+	}
+	if req, ok := recv(ld2).(proto.AgentAvatar); !ok || req.Hash != "missing" {
+		t.Fatalf("newLocal got %#v, want AgentAvatar{missing}", req)
+	}
+	if err := ld2.c.Send(proto.AgentAvatarResult{Hash: "missing"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "empty settles without stalling on older peer", func() bool {
+		r, ok := m2.AgentAvatar("missing")
+		return ok && len(r.Data) == 0
+	})
+}

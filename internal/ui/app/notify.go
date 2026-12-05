@@ -2,8 +2,13 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"image/color"
 	"log"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -12,15 +17,18 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
 
 type notification struct {
 	activity  model.Activity
 	title     string
-	sound     string       // [notifications] sound to play, "" for none
-	soundOnly bool         // an in-window notice already supplies the visible notification
-	answer    bool         // Allow and Deny answer it
-	act       func(string) // runs a clicked action (see notifySendArgs); nil for none
+	icon      string           // cached 48px face PNG path for platforms that support it
+	face      *model.AgentFace // named agent face, nil for unnamed tabs
+	sound     string           // [notifications] sound to play, "" for none
+	soundOnly bool             // an in-window notice already supplies the visible notification
+	answer    bool             // Allow and Deny answer it
+	act       func(string)     // runs a clicked action (see notifySendArgs); nil for none
 }
 
 // notificationCommand shows n, with its actions when actions is set
@@ -36,9 +44,9 @@ func notificationCommand(ctx context.Context, n notification, actions bool) *exe
 		}
 	}
 	if actions {
-		return exec.CommandContext(ctx, "notify-send", notifySendArgs(urgent, true, n.answer, n.activity.WorkspaceID, n.title, body)...)
+		return exec.CommandContext(ctx, "notify-send", notifySendArgsWithIcon(urgent, true, n.answer, n.activity.WorkspaceID, n.icon, n.title, body)...)
 	}
-	return desktopCommand(ctx, urgent, n.activity.WorkspaceID, n.title, body)
+	return desktopCommand(ctx, urgent, n.activity.WorkspaceID, n.icon, n.title, body)
 }
 
 // desktopSender runs only on the notifier goroutine. A missing executable
@@ -92,9 +100,16 @@ type notifier struct {
 	rules    config.NotifySettings        // [notifications]
 	jump     func(model.Activity)         // shows a's pane and raises the window; nil for none
 	finished func(model.Activity, string) // shows a finished orchestrator tab in the window; nil for none
+	faceIcon func(host string, face *model.AgentFace, p model.Provider) string
 	wake     chan struct{}
 	cancel   context.CancelFunc
 	done     chan struct{}
+}
+
+func (n *notifier) setFaceIcon(fn func(host string, face *model.AgentFace, p model.Provider) string) {
+	n.mu.Lock()
+	n.faceIcon = fn
+	n.mu.Unlock()
 }
 
 func newNotifier(b Backend, rules config.NotifySettings, invalidate func(), send func(context.Context, notification), jump func(model.Activity), finished func(model.Activity, string)) *notifier {
@@ -230,6 +245,19 @@ func (n *notifier) run(ctx context.Context, b Backend, initial model.State, inva
 					}
 				}
 				nt := notification{activity: a, title: title, answer: remote.Answerable(a) && linkLevel(b) >= proto.Since(proto.Answer{})}
+				if face := sidebar.FaceFor(&st, ws.Lane.Agent, ws.Lane.Face); face != nil {
+					nt.face = face
+					n.mu.Lock()
+					iconFn := n.faceIcon
+					n.mu.Unlock()
+					if iconFn != nil {
+						host := Host
+						if h, ok := b.(Hoster); ok {
+							host = h.HostOf(ws.ID)
+						}
+						nt.icon = iconFn(host, face, a.Provider)
+					}
+				}
 				if sound {
 					nt.sound = rules.Sound
 				}
@@ -293,4 +321,74 @@ func notificationTitle(st *model.State, w model.Workspace) string {
 		t = s.Name + " · " + t
 	}
 	return t
+}
+
+// notifyFaceIcon renders face at 48px with its family badge into a cached PNG
+// file under os.UserCacheDir()/pitwall/faces so Linux notify-send can attach
+// it with --icon=. Portraits and glyphs use distinct cache keys so a glyph
+// drawn while a portrait is still loading is never cached under the portrait
+// key.
+func notifyFaceIcon(cache *sidebar.FaceCache, host string, face *model.AgentFace, p model.Provider) string {
+	if face == nil {
+		return ""
+	}
+	base, err := os.UserCacheDir()
+	if err != nil || base == "" {
+		return ""
+	}
+	dir := filepath.Join(base, "pitwall", "faces")
+	keyPath := func(kind string) string {
+		sum := sha256.Sum256([]byte(kind + "\x00" + host + "\x00" + face.Name + "\x00" + face.Color + "\x00" + face.Glyph + "\x00" + face.Avatar + "\x00" + string(p)))
+		return filepath.Join(dir, hex.EncodeToString(sum[:12])+".png")
+	}
+	isRegular := func(path string) bool {
+		info, err := os.Lstat(path)
+		return err == nil && info.Mode().IsRegular()
+	}
+
+	if face.Avatar != "" {
+		if pp := keyPath("portrait"); isRegular(pp) {
+			return pp
+		}
+	} else {
+		if gp := keyPath("glyph"); isRegular(gp) {
+			return gp
+		}
+	}
+
+	pngBytes, usedPortrait, err := sidebar.RenderFacePNG(cache, host, *face, p, int(sidebar.Face48), color.NRGBA{R: 0x16, G: 0x16, B: 0x18, A: 0xff})
+	if err != nil || len(pngBytes) == 0 {
+		return ""
+	}
+	kind := "glyph"
+	if usedPortrait {
+		kind = "portrait"
+	}
+	path := keyPath(kind)
+	if isRegular(path) {
+		return path
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	_ = os.Chmod(dir, 0o700)
+	tmp, err := os.CreateTemp(dir, ".face-*.tmp")
+	if err != nil {
+		return ""
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(pngBytes); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return ""
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return ""
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		os.Remove(tmpPath)
+		return ""
+	}
+	return path
 }

@@ -1,6 +1,7 @@
 package phone
 
 import (
+	"cmp"
 	"net/url"
 	"slices"
 	"strings"
@@ -66,6 +67,21 @@ func stateOf(machine string, tabs []remote.Tab) model.State {
 			// why: the sidebar then offers no Allow or Deny, which answer a terminal's
 			// prompt; a chat's approvals carry a request id, which its chat answers.
 			w.Chat = t.Pane
+		}
+		if t.Role != "" || t.Face != nil {
+			role := t.Role
+			if t.Face != nil {
+				role = cmp.Or(role, t.Face.Name)
+				fc := *t.Face
+				w.Lane.Face = &fc
+				if st.Faces == nil {
+					st.Faces = map[string]model.AgentFace{}
+				}
+				if role != "" {
+					st.Faces[role] = fc
+				}
+			}
+			w.Lane.Agent = role
 		}
 		pane := model.Pane{ID: t.Pane, WorkspaceID: t.ID, Provider: prov, Exited: t.Exited, ExitCode: t.ExitCode, ExitUnknown: t.ExitUnknown}
 		if t.Icon != "" {

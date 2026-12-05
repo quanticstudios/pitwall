@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -217,6 +218,54 @@ func TestPage(t *testing.T) {
 	}
 	if st, body := call(t, h, "GET", "/app.js", "", ""); st != 200 || !strings.Contains(body, "textContent") || strings.Contains(body, "innerHTML") {
 		t.Fatalf("app.js: %d", st)
+	} else if !strings.Contains(body, "Object.hasOwn(FACE_GLYPHS") || !strings.Contains(body, "Object.hasOwn(FAMILY_BADGE") {
+		t.Fatalf("app.js must guard FACE_GLYPHS and FAMILY_BADGE lookups with Object.hasOwn")
+	}
+}
+
+func TestAppJSGlyphPrototypeSafe(t *testing.T) {
+	_, h := newServer(t)
+	st, body := call(t, h, "GET", "/app.js", "", "")
+	if st != 200 {
+		t.Fatalf("GET /app.js = %d", st)
+	}
+	start := strings.Index(body, "const faceBlobs = new Map();")
+	end := strings.Index(body, "function pillOf(")
+	if start < 0 || end <= start {
+		t.Fatalf("could not locate face helpers in app.js")
+	}
+	snippet := body[start:end]
+	if !strings.Contains(snippet, "Object.hasOwn(FACE_GLYPHS") || !strings.Contains(snippet, "Object.hasOwn(FAMILY_BADGE") {
+		t.Fatal("face helpers missing Object.hasOwn guard")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		return // static Object.hasOwn check above already ran
+	}
+	script := `
+const mk = (tag) => ({
+  tag, attrs: {}, children: [], textContent: '',
+  setAttribute(k, v) { this.attrs[k] = v; },
+  append(...xs) { this.children.push(...xs); },
+});
+globalThis.document = { createElementNS: (_, tag) => mk(tag), createElement: (tag) => mk(tag) };
+globalThis.el = (tag, cls) => { const n = mk(tag); n.className = cls; return n; };
+globalThis.authHeaders = () => ({});
+globalThis.renderList = () => {};
+` + snippet + `
+for (const bad of ['__proto__', 'constructor', 'toString', 'valueOf']) {
+  const svg = glyphFaceSVG({ name: 'custom', color: '#2BB3B1', glyph: bad });
+  const textNode = svg.children.find((c) => c.tag === 'text');
+  if (!textNode || textNode.textContent !== 'CU') throw new Error('expected initials fallback for ' + bad);
+  const wrap = faceEl({ name: 'custom', color: '#2BB3B1', glyph: bad }, bad);
+  if (wrap.children.length !== 1) throw new Error('unexpected badge rendered for prototype key ' + bad);
+}
+const ok = faceEl({ name: 'designer', color: '#CF8A28', glyph: 'pen' }, 'claude');
+if (ok.children.length !== 2) throw new Error('expected face + claude badge');
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node prototype check failed: %v\n%s", err, out)
 	}
 }
 

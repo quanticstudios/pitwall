@@ -31,22 +31,40 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
+// CompanyMember is one named agent role in the Fleet Company row above the map.
+type CompanyMember struct {
+	Face  model.AgentFace
+	On    int // live active workers (or orchestrators) in this role now
+	Today int // total runs today (including completed stages and closed tabs)
+}
+
 // Frame is what the map draws.
 type Frame struct {
 	Graph         graph.Graph
 	Orchestrators []graph.Orchestrator // all scope choices, even when the graph shows one
+	Company       []CompanyMember      // named-agent summary above the map; empty hides the row
+	Faces         *sidebar.FaceCache   // shared decoded portrait and glyph cache
+	HostOf        func(id string) string
 	Messages      []graph.Message
 	Last          *Post // the latest message, for the ticker; nil for none
 	Now           time.Time
-	Paths         map[string]string         // lane id to its worktree, for the hover card
-	Crew          map[string][]crew.Item    // lane id to its own crew, for the hover card
-	Agents        map[string]model.Provider // a crew tab's agent, by tab id
+	Paths         map[string]string           // lane id to its worktree, for the hover card
+	Crew          map[string][]crew.Item      // lane id to its own crew, for the hover card
+	Agents        map[string]model.Provider   // a crew tab's agent, by tab id
+	CrewFaces     map[string]*model.AgentFace // a crew tab's named-agent face, by tab id
 	// Inspect is the selected worker's question, messages and presets
 	// for the inspector.
 	Inspect Inspect
 	// Covered is set while something over the view, a peek, holds the
 	// keys: the view takes none, Esc included.
 	Covered bool
+}
+
+func (f Frame) host(id string) string {
+	if f.HostOf != nil {
+		return f.HostOf(id)
+	}
+	return ""
 }
 
 // Post is a message as the ticker shows it, From and To by name.
@@ -67,6 +85,7 @@ type Result struct {
 // Sizes in dp.
 const (
 	barH     unit.Dp = 52   // the top bar
+	companyH unit.Dp = 42   // the Company row below the top bar when named agents exist
 	tickerH  unit.Dp = 38   // the ticker line
 	mapMaxW          = 1200 // past this the map centers instead of stretching
 	mapPadX          = 32   // breathing room on each side when the map fits
@@ -145,14 +164,19 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	px := gtx.Metric.PxPerDp
 	v.px = px
 	bar, tick := gtx.Dp(barH), gtx.Dp(tickerH)
+	compH := 0
+	if len(f.Company) > 0 {
+		compH = gtx.Dp(companyH)
+	}
+	top := bar + compH
 	sel, base, inspecting := v.selected(f.Graph)
 	mapW := size.X
 	if inspecting {
 		mapW = max(0, size.X-InspectorWidth(gtx, size.X))
 	}
 	legendH := v.legendHeight(gtx, th, f, mapW)
-	mapBot := max(bar, size.Y-tick-legendH)
-	v.mapRect = image.Rect(0, bar, mapW, mapBot)
+	mapBot := max(top, size.Y-tick-legendH)
+	v.mapRect = image.Rect(0, top, mapW, mapBot)
 
 	res.Picked, res.Act.Kind, res.Close = v.input(gtx, f)
 	for v.close.Clicked(gtx) {
@@ -280,11 +304,14 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	v.drawLegend(gtx, th, f, image.Rect(0, mapBot, mapW, max(mapBot, size.Y-tick)))
 	v.drawTicker(gtx, th, f, image.Rect(0, max(mapBot, size.Y-tick), mapW, size.Y))
 	if inspecting {
-		a, visible := v.drawInspector(gtx, th, f, sel, base, image.Rect(mapW, bar, size.X, size.Y))
+		a, visible := v.drawInspector(gtx, th, f, sel, base, image.Rect(mapW, top, size.X, size.Y))
 		res.AnswersVisible = visible
 		if a.Kind != ActNone {
 			res.Act = a
 		}
+	}
+	if compH > 0 {
+		v.drawCompanyRow(gtx, th, f, image.Rect(0, bar, size.X, top))
 	}
 	v.drawBar(gtx, th, f, image.Rect(0, 0, size.X, bar))
 	if id := v.hover.Shown(); id != "" {

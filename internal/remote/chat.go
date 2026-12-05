@@ -2,6 +2,7 @@ package remote
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
@@ -18,6 +20,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/roster"
 	"github.com/quanticstudios/pitwall/internal/session"
 )
 
@@ -76,6 +79,10 @@ type Tab struct {
 	// a repo without one, "" outside a repo; Dir is the folder it is in now.
 	Icon string `json:"icon,omitempty"`
 	Dir  string `json:"-"`
+	// Role and Face identify a worker cast as a named agent. Face.Avatar is
+	// a GET /api/icon/{hash} hash, never a filesystem path.
+	Role string           `json:"role,omitempty"`
+	Face *model.AgentFace `json:"face,omitempty"`
 	// Away is the tab's chat's Since you left card while it shows, which
 	// POST /api/away dismisses.
 	Away *model.Away `json:"away,omitempty"`
@@ -148,6 +155,10 @@ func Tabs(st model.State, queued map[string]int) []Tab {
 func tabOf(st model.State, s model.Session, w model.Workspace) (Tab, bool) {
 	t, exited := Tab{ID: w.ID, Branch: w.Branch, Parent: st.Root(w), Dir: st.LivePath(w)}, false
 	t.Tab, t.Session = w.Label, s.Name
+	if w.Lane.Agent != "" || w.Lane.Face != nil {
+		t.Role = w.Lane.Agent
+		t.Face = tabFace(st, w)
+	}
 	if w.RepoRoot != "" {
 		t.Repo = filepath.Base(w.RepoRoot)
 	}
@@ -215,6 +226,48 @@ func tabOf(st model.State, s model.Session, w model.Workspace) (Tab, bool) {
 		}
 	}
 	return t, true
+}
+
+var (
+	builtinTabFacesOnce sync.Once
+	builtinTabFaces     map[string]model.AgentFace
+)
+
+func tabFace(st model.State, w model.Workspace) *model.AgentFace {
+	if w.Lane.Agent == "" && w.Lane.Face == nil {
+		return nil
+	}
+	var f model.AgentFace
+	if w.Lane.Face != nil {
+		f = *w.Lane.Face
+	}
+	f.Name = cmp.Or(f.Name, w.Lane.Agent)
+	if f.Name == "" {
+		return nil
+	}
+	if st.Faces != nil {
+		if sf, ok := st.Faces[f.Name]; ok {
+			f.Title = cmp.Or(f.Title, sf.Title)
+			f.Color = cmp.Or(f.Color, sf.Color)
+			f.Glyph = cmp.Or(f.Glyph, sf.Glyph)
+			f.Avatar = cmp.Or(f.Avatar, sf.Avatar)
+		}
+	}
+	builtinTabFacesOnce.Do(func() {
+		agents := roster.Builtin()
+		builtinTabFaces = make(map[string]model.AgentFace, len(agents))
+		for _, a := range agents {
+			builtinTabFaces[a.Name] = model.AgentFace{
+				Name: a.Name, Title: a.Title, Color: a.Color, Glyph: a.Glyph,
+			}
+		}
+	})
+	if bf, ok := builtinTabFaces[f.Name]; ok {
+		f.Title = cmp.Or(f.Title, bf.Title)
+		f.Color = cmp.Or(f.Color, bf.Color)
+		f.Glyph = cmp.Or(f.Glyph, bf.Glyph)
+	}
+	return &f
 }
 
 // Chat paging and streaming.

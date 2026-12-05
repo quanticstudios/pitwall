@@ -440,3 +440,63 @@ func TestFleetAltF(t *testing.T) {
 		t.Fatalf("rebound Alt+F without fleet: fleet=%v, find=%q, typed=%q; want false, a, empty", uReboundNoFleet.fleet.on, uReboundNoFleet.find.pane, got)
 	}
 }
+
+func TestFleetCompanyCounts(t *testing.T) {
+	now := time.Date(2026, 12, 5, 14, 30, 0, 0, time.Local)
+	// Unnamed fleet yields no Company row.
+	plain := model.State{Workspaces: []model.Workspace{{ID: "w1", Parent: "o1"}}}
+	if got := fleetCompany(plain, "", now); len(got) != 0 {
+		t.Fatalf("unnamed fleet company = %+v, want empty", got)
+	}
+
+	// Named fleet counts active roles (On) and completed stages + closed tabs today (Today).
+	st := model.State{
+		Workspaces: []model.Workspace{
+			{
+				ID: "w1", Parent: "o1", UpdatedAt: now,
+				Lane: model.Lane{
+					Agent:      "frontend",
+					StageIndex: 1,
+					Stages: []model.StageStep{
+						{Agent: "designer", StartedAt: now.Add(-time.Hour), FinishedAt: now.Add(-20 * time.Minute)},
+						{Agent: "frontend", StartedAt: now.Add(-20 * time.Minute)},
+					},
+				},
+			},
+			{
+				ID: "w2", Parent: "o1", UpdatedAt: now,
+				Lane: model.Lane{Agent: "engineer"},
+			},
+		},
+		Activities: []model.Activity{
+			{WorkspaceID: "w1", PaneID: "p1", Provider: model.ProviderAntigravity, State: model.StateWorking, UpdatedAt: now},
+			{WorkspaceID: "w2", PaneID: "p2", Provider: model.ProviderCodex, State: model.StateWorking, UpdatedAt: now},
+		},
+		Closed: []model.ClosedTab{
+			{
+				Tab:      model.Workspace{ID: "c1", Parent: "o1", UpdatedAt: now.Add(-2 * time.Hour), Lane: model.Lane{Agent: "mechanic"}},
+				ClosedAt: now.Add(-time.Hour),
+			},
+		},
+	}
+	got := fleetCompany(st, "", now)
+	// Playbill order: designer (0 on, 1 today), frontend (1 on, 1 today), engineer (1 on, 1 today), mechanic (0 on, 1 today).
+	if len(got) != 4 {
+		t.Fatalf("len(company) = %d (%+v), want 4", len(got), got)
+	}
+	want := []struct {
+		name      string
+		on, today int
+	}{
+		{"designer", 0, 1},
+		{"frontend", 1, 1},
+		{"engineer", 1, 1},
+		{"mechanic", 0, 1},
+	}
+	for i, w := range want {
+		if got[i].Face.Name != w.name || got[i].On != w.on || got[i].Today != w.today {
+			t.Errorf("company[%d] = (%s, on=%d, today=%d), want (%s, on=%d, today=%d)",
+				i, got[i].Face.Name, got[i].On, got[i].Today, w.name, w.on, w.today)
+		}
+	}
+}

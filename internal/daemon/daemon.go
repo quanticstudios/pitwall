@@ -340,6 +340,7 @@ type Daemon struct {
 	phoneDropped  map[string][]uint64    // pane: phone messages its agent left before they went in
 	phoneSpin     map[string]*statusGate // pane: the spinner row its phone tab shows
 	phoneIcons    remote.Icons           // the repo icons the phone app's rows show
+	faces         faceCache              // named agent faces and validated portrait bytes
 	agyList       []string               // agy's models for the phone, nil until listed (phoneAgyModels)
 	agyListing    sync.Once
 	paneCmd       map[string]*sync.Mutex // pane: held while a phone slash command goes in
@@ -701,6 +702,9 @@ func fromState(o Options, st model.State) *Daemon {
 	}
 	d.prs = prPoll{seen: map[string]*prSeen{}, sent: map[string][]string{}, red: map[string]prRed{}, wake: make(chan struct{}, 1)}
 	d.mail = newMail()
+	if d.o.Fleet != nil {
+		d.refreshFaces("")
+	}
 	// A handoff preserves live background work. NewWith drops activities
 	// before calling fromState because it relaunches the saved processes.
 	for _, a := range st.Activities {
@@ -755,6 +759,9 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	wg.Go(func() { d.prLoop(ctx) })
 	wg.Go(func() { d.groupPRLoop(ctx) })
 	wg.Go(func() { d.fleetLimitsLoop(ctx) })
+	if d.o.Fleet != nil {
+		wg.Go(func() { d.facesLoop(ctx) })
+	}
 	wg.Go(func() { d.settleLoop(ctx) })
 	wg.Go(func() { d.noteOrphans(ctx) })
 	if d.o.UpdateScreenPatterns != nil {
@@ -1250,6 +1257,10 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if f, ok := m.(proto.Favicon); ok {
 			c.queue(favicon(f)) // a reply to this client alone
+			continue
+		}
+		if a, ok := m.(proto.AgentAvatar); ok {
+			c.queue(d.agentAvatar(a)) // a reply to this client alone
 			continue
 		}
 		if r, ok := m.(proto.Skillshare); ok {
@@ -3679,6 +3690,7 @@ func (d *Daemon) snapshot() model.State {
 	if time.Since(d.clipAt) > clipKeep {
 		s.Clipboard.Text = ""
 	}
+	d.fillFaces(&s)
 	return s
 }
 

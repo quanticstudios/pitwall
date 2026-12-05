@@ -53,7 +53,11 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 	for pane, q := range d.mail.queue {
 		queued[pane] = len(q)
 	}
-	tabs := remote.Tabs(d.st, queued)
+	st := d.st
+	st.Workspaces = slices.Clone(d.st.Workspaces)
+	st.Closed = slices.Clone(d.st.Closed)
+	d.fillFaces(&st)
+	tabs := remote.Tabs(st, queued)
 	chats := make([]*chat, len(tabs))
 	panes := make([]Pane, len(tabs))
 	pcs := make([]*paneChat, len(tabs))
@@ -82,7 +86,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 		}
 		tabs[i].Dropped = slices.Clone(d.phoneDropped[t.Pane])
 		tabs[i].Inbox = phoneInbox(d.st.Inbox, t.ID)
-		ws, chks := d.phoneWorkersLocked(i, t.ID)
+		ws, chks := d.phoneWorkersLocked(&st, i, t.ID)
 		tabs[i].Workers = ws
 		wchecks = append(wchecks, chks...)
 		if rows, held, reason := d.chatQueued(t.Pane); !t.Chat && len(rows) > 0 {

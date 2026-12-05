@@ -524,6 +524,14 @@ func (s *Sidebar) subMark(gtx layout.Context, v *view, e subEntry, base color.NR
 	if e.worker == nil {
 		return AgentMark(gtx, paneAgent(e.pane), gtx.Dp(12), th.Fg)
 	}
+	if face := FaceFor(v.st, e.worker.Lane.Agent, e.worker.Lane.Face); face != nil {
+		sz := gtx.Dp(12)
+		d := gtx.Dp(Face16)
+		off := op.Offset(image.Pt((sz-d)/2, (sz-d)/2)).Push(gtx.Ops)
+		DrawFace(gtx, th, s.faceCache(), s.faceHost(e.worker.ID), *face, v.agent[e.worker.ID], d, base, 1)
+		off.Pop()
+		return layout.Dimensions{Size: image.Pt(sz, sz)}
+	}
 	if ag := v.agent[e.worker.ID]; ag != "" {
 		return AgentMark(gtx, ag, gtx.Dp(12), th.Fg)
 	}

@@ -32,8 +32,8 @@ type workerCheck struct {
 
 // phoneWorkersLocked builds parentID's child workers for Tab.Workers under
 // d.mu, returning any screen/chat checks that must run after d.mu unlocks.
-func (d *Daemon) phoneWorkersLocked(tabIdx int, parentID string) ([]remote.Worker, []workerCheck) {
-	rows := d.st.WorkRail(parentID, nil)
+func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string) ([]remote.Worker, []workerCheck) {
+	rows := st.WorkRail(parentID, nil)
 	if len(rows) == 0 {
 		return nil, nil
 	}
@@ -41,12 +41,14 @@ func (d *Daemon) phoneWorkersLocked(tabIdx int, parentID string) ([]remote.Worke
 	var checks []workerCheck
 	for _, row := range rows {
 		rw := remote.Worker{Worker: row}
-		wi := slices.IndexFunc(d.st.Workspaces, func(w model.Workspace) bool { return w.ID == row.ID })
+		wi := slices.IndexFunc(st.Workspaces, func(w model.Workspace) bool { return w.ID == row.ID })
 		if wi < 0 {
 			out = append(out, rw)
 			continue
 		}
-		w := d.st.Workspaces[wi]
+		w := st.Workspaces[wi]
+		rw.Role = w.Lane.Agent
+		rw.Face = w.Lane.Face
 		var wf *model.Form
 		for i := range d.st.Forms {
 			if d.st.Forms[i].Waits && d.st.Forms[i].WorkspaceID == w.ID {

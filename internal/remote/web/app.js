@@ -235,6 +235,140 @@ document.addEventListener('visibilitychange', () => {
 
 const asking = ['pending-approval', 'awaiting-input', 'plan-ready', 'error'];
 
+const faceBlobs = new Map();
+const facePending = new Set();
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, children) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, String(v));
+  if (children) n.append(...children);
+  return n;
+}
+
+const FACE_GLYPHS = {
+  headset: (c, ink) => [
+    svgEl('path', { d: 'M15 35 A17 17 0 0 1 49 35', fill: 'none', stroke: ink, 'stroke-width': 5.5, 'stroke-linecap': 'round' }),
+    svgEl('rect', { x: 10.5, y: 31, width: 10, height: 15, rx: 4, fill: ink }),
+    svgEl('rect', { x: 43.5, y: 31, width: 10, height: 15, rx: 4, fill: ink }),
+    svgEl('path', { d: 'M15.5 45 Q17 53.5 29 52.5', fill: 'none', stroke: ink, 'stroke-width': 4.2, 'stroke-linecap': 'round' }),
+    svgEl('circle', { cx: 31, cy: 52.3, r: 4, fill: ink }),
+  ],
+  pen: (c, ink) => [
+    svgEl('rect', { x: 21, y: 9, width: 22, height: 6.5, rx: 2.4, fill: ink }),
+    svgEl('path', { d: 'M32 56 L19.5 35 L23 17.5 L41 17.5 L44.5 35 Z', fill: ink }),
+    svgEl('path', { d: 'M32 54 L32 37', stroke: c, 'stroke-width': 3.2, 'stroke-linecap': 'round' }),
+    svgEl('circle', { cx: 32, cy: 34, r: 4, fill: c }),
+  ],
+  code: (c, ink) => [
+    svgEl('path', { d: 'M23 18 L10 32 L23 46 M41 18 L54 32 L41 46 M36 13 L28 51', fill: 'none', stroke: ink, 'stroke-width': 6.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  ],
+  gear: (c, ink) => [
+    ...[0, 45, 90, 135, 180, 225, 270, 315].map((r) => svgEl('rect', { x: 27.8, y: 8.5, width: 8.4, height: 11, rx: 2, fill: ink, transform: `rotate(${r} 32 32)` })),
+    svgEl('circle', { cx: 32, cy: 32, r: 13.5, fill: ink }),
+    svgEl('circle', { cx: 32, cy: 32, r: 5.6, fill: c }),
+  ],
+  wrench: (c, ink) => [
+    svgEl('g', { transform: 'rotate(-45 32 32)' }, [
+      svgEl('rect', { x: 27.5, y: 27, width: 9, height: 30, rx: 4.5, fill: ink }),
+      svgEl('circle', { cx: 32, cy: 20, r: 12.5, fill: ink }),
+      svgEl('rect', { x: 27.8, y: 5, width: 8.4, height: 15, rx: 1.6, fill: c }),
+    ]),
+  ],
+  eye: (c, ink) => [
+    svgEl('path', { d: 'M6 32 Q32 8 58 32 Q32 56 6 32 Z', fill: ink }),
+    svgEl('circle', { cx: 32, cy: 32, r: 10.5, fill: c }),
+    svgEl('circle', { cx: 32, cy: 32, r: 5, fill: ink }),
+  ],
+  check: (c, ink) => [
+    svgEl('path', { d: 'M13 33.5 L26.5 47 L51.5 19', fill: 'none', stroke: ink, 'stroke-width': 8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  ],
+  doc: (c, ink) => [
+    svgEl('path', { d: 'M17 8.5 H38.5 L49 19 V55.5 H17 Z', fill: ink }),
+    svgEl('path', { d: 'M38.5 8.5 V19 H49', fill: c, opacity: 0.55 }),
+    svgEl('path', { d: 'M23.5 29 H42.5 M23.5 37 H42.5 M23.5 45 H35', stroke: c, 'stroke-width': 3.6, 'stroke-linecap': 'round' }),
+  ],
+  search: (c, ink) => [
+    svgEl('circle', { cx: 27, cy: 27, r: 13, fill: 'none', stroke: ink, 'stroke-width': 6.2 }),
+    svgEl('path', { d: 'M37 37 L51 51', stroke: ink, 'stroke-width': 8.5, 'stroke-linecap': 'round' }),
+  ],
+};
+
+const FAMILY_BADGE = {
+  claude: { color: '#d97757', d: 'M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z' },
+  codex: { color: '#f2f3f5', d: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zm0 4.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9z' },
+  gemini: { color: '#8e75b2', d: 'M12 1C12 7.1 16.9 12 23 12C16.9 12 12 16.9 12 23C12 16.9 7.1 12 1 12C7.1 12 12 7.1 12 1Z' },
+  antigravity: { color: '#3186ff', d: 'M12 3L4 21h4.2l3.8-8.8L15.8 21H20L12 3z' },
+};
+
+function faceInk(hex) {
+  const m = /^#?([0-9a-f]{6})/i.exec(hex || '');
+  if (!m) return '#f2f2f2';
+  const v = parseInt(m[1], 16);
+  const lum = (((v >> 16) & 255) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000;
+  return lum >= 110 ? '#16100f' : '#f2f2f2';
+}
+
+function glyphFaceSVG(face) {
+  const col = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(face.color || '') ? face.color : '#35505e';
+  const ink = faceInk(col);
+  const g = (face.glyph || '').toLowerCase();
+  const fn = Object.hasOwn(FACE_GLYPHS, g) ? FACE_GLYPHS[g] : null;
+  const svg = svgEl('svg', { viewBox: '0 0 64 64', class: 'face-disc', 'aria-hidden': 'true' });
+  svg.append(svgEl('circle', { cx: 32, cy: 32, r: 32, fill: col }));
+  if (fn) {
+    svg.append(...fn(col, ink));
+  } else {
+    const label = ((face.title || face.name || '?').trim().slice(0, 2) || '?').toUpperCase();
+    const txt = svgEl('text', { x: 32, y: 40, 'text-anchor': 'middle', 'font-size': 24, 'font-weight': 700, fill: ink });
+    txt.textContent = label;
+    svg.append(txt);
+  }
+  return svg;
+}
+
+function loadFaceAvatar(hash) {
+  if (!hash || faceBlobs.has(hash) || facePending.has(hash)) return;
+  facePending.add(hash);
+  fetch('/api/icon/' + encodeURIComponent(hash), { headers: authHeaders() })
+    .then((r) => (r.ok ? r.blob() : null))
+    .then((blob) => {
+      facePending.delete(hash);
+      faceBlobs.set(hash, blob ? URL.createObjectURL(blob) : '');
+      if (blob) renderList();
+    })
+    .catch(() => {
+      facePending.delete(hash);
+      faceBlobs.set(hash, '');
+    });
+}
+
+function faceEl(face, provider) {
+  const wrap = el('div', 'face-wrap');
+  const url = face.avatar ? faceBlobs.get(face.avatar) : '';
+  if (face.avatar && !faceBlobs.has(face.avatar)) loadFaceAvatar(face.avatar);
+  if (url) {
+    const img = document.createElement('img');
+    img.className = 'face-disc';
+    img.src = url;
+    img.alt = '';
+    img.onerror = () => {
+      faceBlobs.set(face.avatar, '');
+      img.replaceWith(glyphFaceSVG(face));
+    };
+    wrap.append(img);
+  } else {
+    wrap.append(glyphFaceSVG(face));
+  }
+  const fam = Object.hasOwn(FAMILY_BADGE, provider) ? FAMILY_BADGE[provider] : null;
+  if (fam) {
+    const b = el('span', 'face-badge');
+    b.append(svgEl('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, [svgEl('path', { d: fam.d, fill: fam.color })]));
+    wrap.append(b);
+  }
+  return wrap;
+}
+
 function pillOf(t) {
   if (t.label) return el('span', 'pill ' + t.state, t.label);
   return el('span', 'pill', t.send ? 'Idle' : 'Shell');
@@ -253,13 +387,16 @@ function renderList() {
       group = t.group || '';
       if (group) out.push(el('div', 'group', group));
     }
-    const row = el('button', 'row' + (asking.includes(t.state) ? ' needs' : ''));
+    const row = el('button', 'row' + (asking.includes(t.state) ? ' needs' : '') + (t.face ? ' has-face' : ''));
+    const body = t.face ? el('div', 'row-body') : row;
+    if (t.face) row.append(faceEl(t.face, t.agent), body);
     const l1 = el('div', 'line1');
     l1.append(pillOf(t), el('span', 'title', t.tab || 'Tab'));
     const waiting = (t.queue || []).length || t.queued;
     if (waiting) l1.append(el('span', 'badge', waiting + (t.queueHold ? ' held' : ' queued')));
-    row.append(l1, el('div', 'meta', [agentName(t.agent), t.branch || t.repo].filter(Boolean).join(' · ') || 'No agent'));
-    if (t.detail && t.state !== 'working') row.append(el('div', 'ask', t.detail));
+    const roleLabel = t.face && (t.face.title || t.face.name);
+    body.append(l1, el('div', 'meta', [roleLabel, agentName(t.agent), t.branch || t.repo].filter(Boolean).join(' · ') || 'No agent'));
+    if (t.detail && t.state !== 'working') body.append(el('div', 'ask', t.detail));
     row.onclick = () => openChat(t.pane, true);
     out.push(row);
   }

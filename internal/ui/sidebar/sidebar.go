@@ -111,6 +111,12 @@ type Sidebar struct {
 	// RepoIcons alone: a session preview's rows show no chips but take
 	// their icons from their own host.
 	IconHostOf func(id string) string
+	// Faces is the shared decoded portrait and glyph cache for named agents.
+	// If nil, the sidebar maintains its own cache.
+	Faces *FaceCache
+	// AgentAvatars fetches portrait bytes for a host and content hash.
+	AgentAvatars func(host, hash string) (name string, data []byte, ok bool)
+	ownFaces     *FaceCache
 	// TabNumber is a tab's number on its host ("box:3"), for a hover card;
 	// nil for none.
 	TabNumber func(id string) string

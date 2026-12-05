@@ -1,7 +1,9 @@
 package fleet
 
 import (
+	"bytes"
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -20,6 +22,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -277,4 +280,126 @@ func TestFleetShotSizes(t *testing.T) {
 	}
 	shotIn(t, "fleet-multi-orch-live-dark-1440x900", theme.Dark(), size, &View{Messages: graph.MessagesLive, FallbackAll: true}, multi, nil)
 	shotIn(t, "fleet-multi-orch-live-light-1440x900", light, size, &View{Messages: graph.MessagesLive, FallbackAll: true}, multi, nil)
+}
+
+func fleetPortraitPNG(t *testing.T) []byte {
+	t.Helper()
+	const sz = 64
+	img := image.NewNRGBA(image.Rect(0, 0, sz, sz))
+	for y := range sz {
+		for x := range sz {
+			c := color.NRGBA{R: uint8(28 + (y*24)/sz), G: uint8(96 + (x*42)/sz), B: uint8(152 + (y*48)/sz), A: 255}
+			dx, dy := x-32, y-58
+			if dx*dx*2+dy*dy*3 < 700 {
+				c = color.NRGBA{R: 224, G: 112, B: 62, A: 255}
+			}
+			hx, hy := x-32, y-26
+			if hx*hx+hy*hy < 196 {
+				c = color.NRGBA{R: 245, G: 214, B: 184, A: 255}
+				if y < 22 || (y < 26 && (x < 22 || x > 42)) {
+					c = color.NRGBA{R: 62, G: 38, B: 30, A: 255}
+				}
+				if (y >= 26 && y <= 29) && ((x >= 25 && x <= 28) || (x >= 36 && x <= 39)) {
+					c = color.NRGBA{R: 28, G: 24, B: 26, A: 255}
+				}
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// TestFleetFacesAndInspectorShot renders Fleet (with Company row) and the
+// Inspector at 1440x900 with three named workers (one with a portrait PNG)
+// plus one unnamed worker keeping today's agent mark.
+func TestFleetFacesAndInspectorShot(t *testing.T) {
+	lc, _ := config.Builtin("aide-light")
+	light, err := theme.New(lc, config.Font{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const portraitHash = "0123456789abcdef01234567"
+	faces := &sidebar.FaceCache{}
+	faces.PutBytes("", portraitHash, "designer.png", fleetPortraitPNG(t))
+
+	orchFace := &model.AgentFace{Name: "orchestrator", Title: "Orchestrator", Color: "#9A86F7", Glyph: "headset"}
+	designerFace := &model.AgentFace{Name: "designer", Title: "Designer", Color: "#CF8A28", Glyph: "pen", Avatar: portraitHash}
+	frontendFace := &model.AgentFace{Name: "frontend", Title: "Frontend engineer", Color: "#2BB3B1", Glyph: "code"}
+	investigatorFace := &model.AgentFace{Name: "investigator", Title: "Investigator", Color: "#EA6A67", Glyph: "search"}
+	reviewerFace := &model.AgentFace{Name: "reviewer", Title: "Reviewer", Color: "#C273D3", Glyph: "eye"}
+	qaFace := &model.AgentFace{Name: "qa", Title: "QA", Color: "#46B07C", Glyph: "check"}
+
+	m := func(n int) time.Duration { return time.Duration(n) * time.Minute }
+	w1 := fakeLane{"w1", "ENG-3600", "Empty state for a new chat", "eng-3600-empty-chat", model.ProviderAntigravity, "gemini-4-neon", "high", model.LaneWorking, graph.StageWorking, 0, m(24), m(60), 0, 84, 12}.lane(shotNow)
+	w1.Owner = "orch-1"
+	w1.Agent = "frontend"
+	w1.Face = frontendFace
+	w1.Spec = "design/ENG-3600.md"
+	w1.StageIndex = 1
+	w1.StageChain = "designer ✓ → frontend ●"
+	w1.Stages = []graph.StageInfo{
+		{
+			Agent: "designer", Face: designerFace, Provider: model.ProviderClaude, Driver: "Opus 5.5 high", Model: "claude-opus-5-5",
+			StartedAt: shotNow.Add(-m(80)), FinishedAt: shotNow.Add(-m(39)), SignedOff: shotNow.Add(-m(38)),
+		},
+		{
+			Agent: "frontend", Face: frontendFace, Provider: model.ProviderAntigravity, Driver: "Neon high", Model: "gemini-4-neon",
+			StartedAt: shotNow.Add(-m(37)),
+		},
+	}
+
+	w2 := fakeLane{"w2", "ENG-3601", "Roster portrait badge layout", "eng-3601-portrait", model.ProviderClaude, "claude-opus-5-5", "high", model.LaneDone, graph.StagePR, 0, m(31), m(60), 672, 118, 9}.lane(shotNow)
+	w2.Owner = "orch-1"
+	w2.Agent = "designer"
+	w2.Face = designerFace
+
+	w3 := fakeLane{"w3", "ENG-3598", "Sessions drop on wake", "eng-3598-wake", model.ProviderCodex, "gpt-6-2-sol", "xhigh", model.LaneNeedsYou, graph.StageWorking, graph.AttentionNeedsYou, m(19), m(30), 0, 27, 4}.lane(shotNow)
+	w3.Owner = "orch-1"
+	w3.Agent = "investigator"
+	w3.Face = investigatorFace
+
+	w4 := fakeLane{"w4", "ENG-3599", "Unnamed worker keeps agent mark", "eng-3599-unnamed", model.ProviderCodex, "gpt-6-2-sol", "high", model.LaneWorking, graph.StageWorking, 0, m(12), m(30), 0, 40, 6}.lane(shotNow)
+	w4.Owner = "orch-1"
+
+	f := Frame{
+		Graph: graph.Graph{
+			Orchestrators: []graph.Orchestrator{
+				{ID: "orch-1", Name: "pitwall", Provider: model.ProviderClaude, Agent: "orchestrator", Face: orchFace, Workers: 4},
+			},
+			Repos: []graph.Repo{{
+				Root: "/src/pitwall", Base: "main",
+				Groups: []graph.Group{{Name: graph.OwnGroup, Lanes: []*graph.Lane{w1, w2, w3, w4}}},
+			}},
+		},
+		Company: []CompanyMember{
+			{Face: *orchFace, On: 1, Today: 1},
+			{Face: *designerFace, On: 1, Today: 2},
+			{Face: *frontendFace, On: 1, Today: 1},
+			{Face: *investigatorFace, On: 1, Today: 1},
+			{Face: *reviewerFace, On: 0, Today: 1},
+			{Face: *qaFace, On: 0, Today: 1},
+		},
+		Faces: faces,
+		Now:   shotNow,
+		Last:  &Post{At: shotNow.Add(-m(3)), From: "pitwall", To: "ENG-3600", Text: "Hand-off: frontend starts in eng-3600-empty-chat with design/ENG-3600.md."},
+		Inspect: Inspect{
+			Messages: []Post{
+				{At: shotNow.Add(-m(37)), From: "designer", To: "frontend", Text: "Spec and 3 shots are in. Long titles wrap at 2 lines."},
+			},
+			Presets: []string{"Opus high", "Sol xhigh"},
+		},
+	}
+
+	f.Messages = []graph.Message{
+		{From: "orch-1", To: "w1", At: shotNow.Add(-m(3)), Kind: "handoff", Delivered: true},
+	}
+
+	size := image.Pt(1440, 900)
+	shotIn(t, "fleet-faces-map-dark-1440x900", theme.Dark(), size, &View{Messages: graph.MessagesLive}, f, nil)
+	shotIn(t, "fleet-faces-inspector-dark-1440x900", theme.Dark(), size, &View{Selected: "w1", Messages: graph.MessagesOff}, f, nil)
+	shotIn(t, "fleet-faces-inspector-light-1440x900", light, size, &View{Selected: "w1", Messages: graph.MessagesOff}, f, nil)
 }

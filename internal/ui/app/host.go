@@ -128,6 +128,18 @@ type HostIconer interface {
 	FaviconOn(host, dir string) (proto.FaviconResult, bool)
 }
 
+// Avatarer is optionally implemented by a Backend: the daemon's answer to a
+// proto.AgentAvatar for hash, asked for the first time it is wanted.
+type Avatarer interface {
+	AgentAvatar(hash string) (proto.AgentAvatarResult, bool)
+}
+
+// HostAvatarer is optionally implemented by a Hoster backend: host's
+// daemon's answer to a proto.AgentAvatar for hash, "" asking the window's.
+type HostAvatarer interface {
+	AgentAvatarOn(host, hash string) (proto.AgentAvatarResult, bool)
+}
+
 // repoIcons is the sidebar's RepoIcons: each host's lookup in a window of
 // several machines, the daemon's when the repos are on Host, nil when
 // they are all on this machine's disk.
@@ -137,6 +149,24 @@ func (u *ui) repoIcons() func(host, dir string) (proto.FaviconResult, bool) {
 	}
 	if ic, ok := u.b.(Iconer); ok && curHost() != "" {
 		return func(_, dir string) (proto.FaviconResult, bool) { return ic.Favicon(dir) }
+	}
+	return nil
+}
+
+// agentAvatars fetches named agent portrait bytes by content hash from the
+// owning daemon, never reading raw filesystem paths in the GUI process.
+func (u *ui) agentAvatars() func(host, hash string) (string, []byte, bool) {
+	if ha, ok := u.b.(HostAvatarer); ok {
+		return func(host, hash string) (string, []byte, bool) {
+			r, ok := ha.AgentAvatarOn(host, hash)
+			return r.Name, r.Data, ok
+		}
+	}
+	if av, ok := u.b.(Avatarer); ok {
+		return func(_, hash string) (string, []byte, bool) {
+			r, ok := av.AgentAvatar(hash)
+			return r.Name, r.Data, ok
+		}
 	}
 	return nil
 }

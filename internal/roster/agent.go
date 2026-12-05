@@ -4,6 +4,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -154,6 +155,57 @@ func Load(dirs ...string) ([]Agent, []error) {
 }
 
 var avatarExts = []string{".png", ".jpg", ".svg", ".jpeg", ".webp"}
+
+// MaxAvatarBytes caps a portrait image read from an agent folder.
+const MaxAvatarBytes = 1 << 20
+
+// ReadAvatar reads a's portrait image bytes confined to a's agent folder via
+// os.OpenRoot, refusing symlinks or relative paths that escape the folder,
+// non-regular files, and files larger than MaxAvatarBytes. It returns empty
+// values and a nil error when a has no avatar or is a built-in agent.
+func ReadAvatar(a Agent) (name string, data []byte, err error) {
+	if a.Avatar == "" || a.Source == "" || a.Source == "builtin" {
+		return "", nil, nil
+	}
+	dir, err := filepath.Abs(filepath.Dir(a.Source))
+	if err != nil {
+		return "", nil, err
+	}
+	avatarPath := a.Avatar
+	if !filepath.IsAbs(avatarPath) {
+		avatarPath = filepath.Join(dir, avatarPath)
+	}
+	absAvatar, err := filepath.Abs(avatarPath)
+	if err != nil {
+		return "", nil, err
+	}
+	rel, err := filepath.Rel(dir, absAvatar)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", nil, fmt.Errorf("roster: avatar %q escapes agent folder", a.Avatar)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("roster: avatar %q is not a regular file", a.Avatar)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, MaxAvatarBytes+1))
+	if err != nil {
+		return "", nil, err
+	}
+	if len(b) > MaxAvatarBytes {
+		return "", nil, fmt.Errorf("roster: avatar %q exceeds %d bytes", a.Avatar, MaxAvatarBytes)
+	}
+	return filepath.Base(rel), b, nil
+}
 
 func isWithinDir(path, root string) bool {
 	rel, err := filepath.Rel(root, path)

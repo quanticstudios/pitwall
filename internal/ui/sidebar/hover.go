@@ -148,9 +148,13 @@ func (s *Sidebar) hoverFrame(gtx layout.Context) {
 type card struct {
 	title, when  string
 	agent        model.Provider // its mark, or a terminal glyph for ""
-	role, skills string         // named agent role and loaded skills
-	group        string         // the group's name
-	groupColor   string         // its aide color id
+	face         *model.AgentFace
+	faceHost     string
+	faces        *FaceCache
+	faceOf       func(crew.Item) (*model.AgentFace, string)
+	role, skills string // named agent role and loaded skills
+	group        string // the group's name
+	groupColor   string // its aide color id
 	path, branch string
 	ports        string // the worktree's port block, "3010-3019"
 	open         string // the block's ports that accept a connection, "3010 3012"
@@ -253,6 +257,7 @@ func cardFor(v *view, ws model.Workspace) card {
 		path: model.ShortPath(v.st.LivePath(ws)), branch: ws.Branch, ports: ws.Ports.String(), open: strings.Trim(fmt.Sprint(v.st.Listening[ws.ID]), "[]")}
 	c.profile = ws.Profile
 	c.role = ws.Lane.Agent
+	c.face = FaceFor(v.st, ws.Lane.Agent, ws.Lane.Face)
 	if len(ws.Lane.Skills) > 0 {
 		c.skills = strings.Join(ws.Lane.Skills, ", ")
 	}
@@ -375,6 +380,13 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 			})
 		case 't':
 			mark := func(gtx layout.Context) layout.Dimensions {
+				if c.face != nil {
+					d := gtx.Dp(Face20)
+					off := op.Offset(image.Pt((icon-d)/2, (icon-d)/2)).Push(gtx.Ops)
+					DrawFace(gtx, th, c.faces, c.faceHost, *c.face, c.agent, d, bg, 1)
+					off.Pop()
+					return layout.Dimensions{Size: image.Pt(icon, icon)}
+				}
 				if c.agent != "" {
 					return AgentMark(gtx, c.agent, icon, th.Fg)
 				}
@@ -631,7 +643,7 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 			}
 			cl := clip.Rect(image.Rect(0, y, w, y+view)).Push(gtx.Ops)
 			o = op.Offset(image.Pt(padX, y-scroll)).Push(gtx.Ops)
-			drawMiniCrew(g, th, bg, c.crew, c.agentOf, c.now)
+			drawMiniCrewFaces(g, th, bg, c.crew, c.agentOf, c.faces, c.faceOf, c.now)
 			o.Pop()
 			cl.Pop()
 			y += view + gap
@@ -702,6 +714,17 @@ func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 	// Record once to learn the height, then place it.
 	m := op.Record(gtx.Ops)
 	c := cardFor(v, *ws)
+	c.faces = s.faceCache()
+	c.faceHost = s.faceHost(ws.ID)
+	c.faceOf = func(it crew.Item) (*model.AgentFace, string) {
+		if it.Worker == nil {
+			return nil, ""
+		}
+		if w := v.st.Workspace(it.Worker.ID); w != nil {
+			return FaceFor(v.st, w.Lane.Agent, w.Lane.Face), s.faceHost(w.ID)
+		}
+		return nil, ""
+	}
 	c.url, c.portBtn = s.devURL(*ws), &s.cardPort
 	s.cardURL = c.url
 	if n := s.tabNumber(ws.ID); n != "" && s.hostOf(ws.ID) != "" {

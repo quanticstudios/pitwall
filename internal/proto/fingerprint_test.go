@@ -237,3 +237,14 @@ func TestSinceStages(t *testing.T) {
 		t.Errorf("Since(ReopenSignOff) = %d, want %d", got, StagesLevel)
 	}
 }
+
+func TestSinceFaces(t *testing.T) {
+	if StagesLevel >= FacesLevel || FacesLevel > Level {
+		t.Errorf("levels out of order: StagesLevel=%d FacesLevel=%d Level=%d", StagesLevel, FacesLevel, Level)
+	}
+	for _, m := range []any{AgentAvatar{Hash: "abc"}, AgentAvatarResult{Hash: "abc"}} {
+		if got := Since(m); got != FacesLevel {
+			t.Errorf("Since(%#v) = %d, want %d", m, got, FacesLevel)
+		}
+	}
+}

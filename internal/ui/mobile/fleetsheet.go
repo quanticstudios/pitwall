@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"gioui.org/font"
@@ -23,7 +24,9 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	uifleet "github.com/quanticstudios/pitwall/internal/ui/fleet"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -300,7 +303,7 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 
 	ownCrew := a.fleetCrew(gtx, l, now)
 	msgs := s.shownMessages(now)
-	rows, msgAt := a.fleetSheetRows(l, base, it, env, lu, found, now, ownCrew, len(msgs))
+	rows, msgAt := a.fleetSheetRows(machine, l, base, it, env, lu, found, now, ownCrew, len(msgs))
 	size := gtx.Constraints.Max
 	s.scrim.Layout(gtx, func(gtx C) D {
 		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: size}.Op())
@@ -324,7 +327,16 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 				}),
 				layout.Rigid(func(gtx C) D {
 					gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(crewHit))
+					headFace := sidebar.FaceFor(nil, l.Agent, l.Face)
 					return midFlex(gtx,
+						layout.Rigid(func(gtx C) D {
+							if headFace == nil {
+								return D{}
+							}
+							return layout.Inset{Right: 10, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
+								return sidebar.DrawFace(gtx, th, &a.faces, machine, *headFace, l.Driver.Provider, gtx.Dp(sidebar.Face48), th.SurfaceElevated, 1)
+							})
+						}),
 						layout.Rigid(func(gtx C) D {
 							return label(gtx, th, weight(th.MonoFont, font.SemiBold), 14, th.Fg, 1, l.Ticket)
 						}),
@@ -363,6 +375,7 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 const (
 	secTitle    = "title"
 	secStage    = "stage"
+	secCast     = "cast"
 	secWaits    = "waits"
 	secQuestion = "question"
 	secWorker   = "worker"
@@ -376,6 +389,9 @@ const (
 // fleetSections are the sheet's sections for l, in order.
 func fleetSections(l *graph.Lane, needs, hasCrew bool) []string {
 	out := []string{secTitle, secStage}
+	if len(l.Stages) > 0 || l.Agent != "" || l.Face != nil {
+		out = append(out, secCast)
+	}
 	switch {
 	case l.Queued:
 		out = append(out, secWaits)
@@ -393,7 +409,7 @@ func fleetSections(l *graph.Lane, needs, hasCrew bool) []string {
 	return append(out, secDriver, secBranch, secLands)
 }
 
-func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatEnv, lu *crewLaneUI, found bool, now time.Time, ownCrew []graph.Crew, messageCount int) (rows []layout.Widget, messageAt int) {
+func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew.Item, env chatEnv, lu *crewLaneUI, found bool, now time.Time, ownCrew []graph.Crew, messageCount int) (rows []layout.Widget, messageAt int) {
 	th, s := a.th, &a.fleetUI.sheet
 	bg := th.SurfaceElevated
 	plain := func(str string) layout.Widget {
@@ -460,6 +476,9 @@ func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatE
 					)
 				})
 			})
+		case secCast:
+			rows = append(rows, sheetHead(th, "Cast"))
+			rows = append(rows, a.fleetCastRows(machine, l)...)
 		case secWaits:
 			rows = append(rows, sheetHead(th, "Queued"), plain(fleetWaits(l)))
 			if l.Onto != "" {
@@ -537,6 +556,117 @@ func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatE
 
 func fleetSheetMuted(th *theme.Theme) color.NRGBA {
 	return th.Readable(th.Muted, th.SurfaceElevated)
+}
+
+func (a *App) fleetCastRows(machine string, l *graph.Lane) []layout.Widget {
+	th := a.th
+	type entry struct {
+		face   model.AgentFace
+		prov   model.Provider
+		title  string
+		detail string
+		alpha  float32
+	}
+	var entries []entry
+	if len(l.Stages) > 0 {
+		for i, st := range l.Stages {
+			sf := sidebar.FaceFor(nil, st.Agent, st.Face)
+			if sf == nil {
+				continue
+			}
+			prov := st.Provider
+			if prov == "" && !l.Queued && i == l.StageIndex {
+				prov = l.Driver.Provider
+			}
+			var parts []string
+			if st.Model != "" {
+				parts = append(parts, chatin.DriverLabel(st.Model, ""))
+			} else if st.Driver != "" {
+				parts = append(parts, st.Driver)
+			} else if !l.Queued && i == l.StageIndex {
+				if d := uifleet.DriverText(l); d != "" {
+					parts = append(parts, d)
+				}
+			}
+			switch {
+			case !st.StartedAt.IsZero() && !st.FinishedAt.IsZero():
+				parts = append(parts, st.StartedAt.Local().Format("15:04")+" to "+st.FinishedAt.Local().Format("15:04"))
+			case !st.StartedAt.IsZero():
+				parts = append(parts, "since "+st.StartedAt.Local().Format("15:04"))
+			case l.Queued:
+				parts = append(parts, "queued")
+			case i > l.StageIndex:
+				parts = append(parts, "next")
+			}
+			if !st.SignedOff.IsZero() {
+				parts = append(parts, "signed off "+st.SignedOff.Local().Format("15:04"))
+			}
+			alpha := float32(1)
+			if l.Queued || i > l.StageIndex {
+				alpha = 0.6
+			}
+			entries = append(entries, entry{
+				face:   *sf,
+				prov:   prov,
+				title:  cmp.Or(sf.Title, st.Agent),
+				detail: strings.Join(parts, ", "),
+				alpha:  alpha,
+			})
+		}
+	} else if sf := sidebar.FaceFor(nil, l.Agent, l.Face); sf != nil {
+		var parts []string
+		if d := uifleet.DriverText(l); d != "" {
+			parts = append(parts, d)
+		}
+		if !l.Start.IsZero() {
+			parts = append(parts, "since "+l.Start.Local().Format("15:04"))
+		} else if l.Queued {
+			parts = append(parts, "queued")
+		}
+		alpha := float32(1)
+		if l.Queued {
+			alpha = 0.6
+		}
+		entries = append(entries, entry{
+			face:   *sf,
+			prov:   l.Driver.Provider,
+			title:  cmp.Or(sf.Title, l.Agent),
+			detail: strings.Join(parts, ", "),
+			alpha:  alpha,
+		})
+	}
+	rows := make([]layout.Widget, 0, len(entries))
+	for _, e := range entries {
+		e := e
+		rows = append(rows, func(gtx C) D {
+			return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
+				titleCol := th.Fg
+				detailCol := fleetSheetMuted(th)
+				if e.alpha < 1 {
+					titleCol = theme.Mix(th.SurfaceElevated, th.Fg, e.alpha)
+					detailCol = theme.Mix(th.SurfaceElevated, detailCol, e.alpha)
+				}
+				return midFlex(gtx,
+					layout.Rigid(func(gtx C) D {
+						return sidebar.DrawFace(gtx, th, &a.faces, machine, e.face, e.prov, gtx.Dp(sidebar.Face32), th.SurfaceElevated, e.alpha)
+					}),
+					layout.Rigid(layout.Spacer{Width: 10}.Layout),
+					layout.Flexed(1, func(gtx C) D {
+						if e.detail == "" {
+							return label(gtx, th, weight(th.UIFont, font.SemiBold), 14, titleCol, 1, e.title)
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.SemiBold), 14, titleCol, 1, e.title) }),
+							layout.Rigid(func(gtx C) D {
+								return layout.Inset{Top: 2}.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 12.5, detailCol, 2, e.detail) })
+							}),
+						)
+					}),
+				)
+			})
+		})
+	}
+	return rows
 }
 
 // sheetHead is a section's small title.
@@ -639,6 +769,9 @@ func (a *App) crewRow(c graph.Crew) layout.Widget {
 		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(crewHit))
 		return midFlex(gtx,
 			layout.Rigid(func(gtx C) D {
+				if face := sidebar.FaceFor(nil, c.Agent, c.Face); face != nil {
+					return sidebar.DrawFace(gtx, th, &a.faces, "", *face, c.Provider, gtx.Dp(sidebar.Face20), th.SurfaceElevated, 1)
+				}
 				if c.State == model.LaneDone {
 					return circleCheckIcon(gtx, 11, th.Readable(th.StateDone, th.SurfaceElevated))
 				}

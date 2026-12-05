@@ -76,6 +76,7 @@ func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot, sessionID
 	for _, err := range loadErrs {
 		log.Printf("fleet: roster load: %v", err)
 	}
+	d.ingestRoster(repoRoot, agents)
 	ag, ok := fleet.FindAgent(agents, m.Agent)
 	if !ok {
 		return nil, fmt.Errorf("unknown agent %q (see pitwall agents ls)", m.Agent)

@@ -15,8 +15,10 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/roster"
 	"github.com/quanticstudios/pitwall/internal/ui/fleet"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
 
 // fleetUI is the fleet view over the panes, opened over tab ws.
@@ -491,7 +493,11 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 	}
 	f := fleet.Frame{Graph: g, Now: now, Covered: u.nav.peek != "",
 		Orchestrators: orchestrators,
-		Paths:         map[string]string{}, Crew: map[string][]crew.Item{}, Agents: map[string]model.Provider{}}
+		Company:       fleetCompany(fs, scope, now),
+		Faces:         &u.faces,
+		HostOf:        u.hostOf,
+		Paths:         map[string]string{}, Crew: map[string][]crew.Item{}, Agents: map[string]model.Provider{},
+		CrewFaces: map[string]*model.AgentFace{}}
 	workers := map[string]*panel.Worker{}
 	for _, l := range g.Lanes() {
 		w := findWorkspace(&fs, l.Workspace)
@@ -510,8 +516,14 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 			f.Crew[id] = crew.BuildItems(own, nil, now)
 		}
 		for _, c := range own {
-			if p := agentPane(&fs, findWorkspace(&fs, c.ID)); p != nil {
+			cw := findWorkspace(&fs, c.ID)
+			if p := agentPane(&fs, cw); p != nil {
 				f.Agents[c.ID] = p.Provider
+			}
+			if cw != nil {
+				if cf := sidebar.FaceFor(&fs, cw.Lane.Agent, cw.Lane.Face); cf != nil {
+					f.CrewFaces[c.ID] = cf
+				}
 			}
 		}
 	}
@@ -626,4 +638,135 @@ func post(m model.FleetMessage, g graph.Graph, fs model.State) fleet.Post {
 		return "a closed tab"
 	}
 	return fleet.Post{At: m.At, From: name(m.From), To: name(m.To), Text: m.Excerpt}
+}
+
+// fleetCompany builds the Company row summary (who is on now and who ran today)
+// for named agents in fs, optionally scoped to one orchestrator. Returns nil
+// when no named agents are active or ran today.
+func fleetCompany(fs model.State, scope string, now time.Time) []fleet.CompanyMember {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	y, m, d := now.Local().Date()
+	dayStart := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	inScope := func(w model.Workspace) bool {
+		if scope == "" {
+			return true
+		}
+		if w.ID == scope || w.Parent == scope {
+			return true
+		}
+		if owner, _, ok := fs.FleetTaskOf(w.ID); ok && owner == scope {
+			return true
+		}
+		return false
+	}
+
+	on := map[string]int{}
+	today := map[string]int{}
+	faces := map[string]model.AgentFace{}
+	recordFace := func(name string, explicit *model.AgentFace) {
+		if name == "" {
+			return
+		}
+		if _, ok := faces[name]; !ok {
+			if f := sidebar.FaceFor(&fs, name, explicit); f != nil {
+				faces[name] = *f
+			}
+		}
+	}
+
+	for _, w := range fs.Workspaces {
+		if !inScope(w) {
+			continue
+		}
+		if w.Lane.Agent != "" {
+			recordFace(w.Lane.Agent, w.Lane.Face)
+			active := false
+			if !w.Detached {
+				if model.Orchestrator(w) {
+					active = true
+				} else {
+					st := fs.WorkerLaneState(w)
+					active = st != model.LaneDone && st != model.LaneMerged
+				}
+			}
+			if active {
+				on[w.Lane.Agent]++
+				today[w.Lane.Agent]++
+			} else if !w.UpdatedAt.Before(dayStart) || !w.Lane.Start.Before(dayStart) || w.UpdatedAt.IsZero() {
+				today[w.Lane.Agent]++
+			}
+		}
+		for i, st := range w.Lane.Stages {
+			if st.Agent == "" || i >= w.Lane.StageIndex {
+				continue
+			}
+			recordFace(st.Agent, st.Face)
+			if !st.FinishedAt.Before(dayStart) || !st.StartedAt.Before(dayStart) || (st.FinishedAt.IsZero() && st.StartedAt.IsZero()) {
+				today[st.Agent]++
+			}
+		}
+	}
+	for _, c := range fs.Closed {
+		w := c.Tab
+		if !inScope(w) {
+			continue
+		}
+		ranToday := !c.ClosedAt.Before(dayStart) || !w.UpdatedAt.Before(dayStart) || !w.Lane.Start.Before(dayStart)
+		if !ranToday {
+			continue
+		}
+		if len(w.Lane.Stages) > 0 {
+			for _, st := range w.Lane.Stages {
+				if st.Agent == "" {
+					continue
+				}
+				if !st.StartedAt.IsZero() || !st.FinishedAt.IsZero() || st.Agent == w.Lane.Agent {
+					recordFace(st.Agent, st.Face)
+					today[st.Agent]++
+				}
+			}
+		} else if w.Lane.Agent != "" {
+			recordFace(w.Lane.Agent, w.Lane.Face)
+			today[w.Lane.Agent]++
+		}
+	}
+	if len(on) == 0 && len(today) == 0 {
+		return nil
+	}
+
+	var out []fleet.CompanyMember
+	seen := map[string]bool{}
+	add := func(name string) {
+		if seen[name] {
+			return
+		}
+		onN, todayN := on[name], max(today[name], on[name])
+		if onN == 0 && todayN == 0 {
+			return
+		}
+		seen[name] = true
+		f, ok := faces[name]
+		if !ok {
+			if rf := sidebar.FaceFor(&fs, name, nil); rf != nil {
+				f = *rf
+			}
+		}
+		out = append(out, fleet.CompanyMember{Face: f, On: onN, Today: todayN})
+	}
+	for _, a := range roster.Builtin() {
+		add(a.Name)
+	}
+	var custom []string
+	for name := range faces {
+		if !seen[name] {
+			custom = append(custom, name)
+		}
+	}
+	slices.Sort(custom)
+	for _, name := range custom {
+		add(name)
+	}
+	return out
 }

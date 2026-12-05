@@ -44,19 +44,20 @@ type backend struct {
 	fleetMsgs []proto.FleetMessagesResult
 	found     map[string]proto.SearchResult // per pane, the reply to its last Search
 	allID     uint64
-	all       []proto.SearchAllResult           // unconsumed batches of the current session search
-	tree      proto.WorktreeInfo                // the reply to the last WorktreeQuery, cleared when one is sent
-	texts     map[string]proto.TextResult       // per pane, a Text reply not yet taken
-	icons     map[string]*proto.FaviconResult   // per folder, the daemon's FaviconResult, nil while it is out
-	pastes    map[string]proto.PasteImageResult // per pane, a PasteImage reply not yet taken
-	sends     map[string]proto.SendResult       // per pane, a SendResult not yet taken
-	imgs      images                            // the images frames place
-	moves     []proto.FocusDir                  // not yet taken by the window
-	ssID      uint64                            // the last Skillshare's ID
-	ssWaits   map[uint64]*ssWait                // Skillshare calls waiting for their replies
-	chats     map[string]*chatCache             // the transcripts of the chats on screen, by id
-	chatReq   map[string][]any                  // per chat, the Chat* requests waiting for their replies, oldest first
-	chatOut   map[string][]chatin.Result        // per chat, the answers to the window's requests, not yet taken
+	all       []proto.SearchAllResult             // unconsumed batches of the current session search
+	tree      proto.WorktreeInfo                  // the reply to the last WorktreeQuery, cleared when one is sent
+	texts     map[string]proto.TextResult         // per pane, a Text reply not yet taken
+	icons     map[string]*proto.FaviconResult     // per folder, the daemon's FaviconResult, nil while it is out
+	avatars   map[string]*proto.AgentAvatarResult // per avatar hash, the daemon's AgentAvatarResult, nil while it is out
+	pastes    map[string]proto.PasteImageResult   // per pane, a PasteImage reply not yet taken
+	sends     map[string]proto.SendResult         // per pane, a SendResult not yet taken
+	imgs      images                              // the images frames place
+	moves     []proto.FocusDir                    // not yet taken by the window
+	ssID      uint64                              // the last Skillshare's ID
+	ssWaits   map[uint64]*ssWait                  // Skillshare calls waiting for their replies
+	chats     map[string]*chatCache               // the transcripts of the chats on screen, by id
+	chatReq   map[string][]any                    // per chat, the Chat* requests waiting for their replies, oldest first
+	chatOut   map[string][]chatin.Result          // per chat, the answers to the window's requests, not yet taken
 	// asides are, per chat, the side questions answered and not yet taken.
 	asides map[string][]proto.ChatAsideResult
 	// rewinds is the daemon's answers to ChatRewindCheck, per chat, not
@@ -106,7 +107,7 @@ var errOlderDaemon = errors.New("the daemon is older than this window")
 // tab $PITWALL_ATTACH names. With c nil it starts disconnected.
 func newBackend(c *proto.Conn, session string) *backend {
 	b := &backend{conn: c, changed: make(chan struct{}, 1), focus: make(chan proto.FocusSession, 1), retry: make(chan struct{}, 1),
-		frames: map[string]proto.Frame{}, view: map[string]bool{}, waits: map[string]chan struct{}{}, found: map[string]proto.SearchResult{}, texts: map[string]proto.TextResult{}, icons: map[string]*proto.FaviconResult{}, pastes: map[string]proto.PasteImageResult{}, sends: map[string]proto.SendResult{}, chatReq: map[string][]any{}, chatOut: map[string][]chatin.Result{}, outWake: make(chan struct{}, 1), done: make(chan struct{})}
+		frames: map[string]proto.Frame{}, view: map[string]bool{}, waits: map[string]chan struct{}{}, found: map[string]proto.SearchResult{}, texts: map[string]proto.TextResult{}, icons: map[string]*proto.FaviconResult{}, avatars: map[string]*proto.AgentAvatarResult{}, pastes: map[string]proto.PasteImageResult{}, sends: map[string]proto.SendResult{}, chatReq: map[string][]any{}, chatOut: map[string][]chatin.Result{}, outWake: make(chan struct{}, 1), done: make(chan struct{})}
 	if c == nil {
 		b.outErr = errNotConnected
 		close(b.done)
@@ -129,6 +130,8 @@ var (
 	_ app.Chatter      = (*backend)(nil)
 	_ app.Monitorer    = (*backend)(nil)
 	_ app.Imager       = (*backend)(nil)
+	_ app.Iconer       = (*backend)(nil)
+	_ app.Avatarer     = (*backend)(nil)
 	_ app.SendReporter = (*backend)(nil)
 )
 
@@ -477,6 +480,7 @@ func (b *backend) attach(conn *proto.Conn, initial proto.StateMsg) {
 	b.view, b.waits = map[string]bool{}, map[string]chan struct{}{} // the new daemon sends no frames before a View
 	b.dialing = false
 	maps.DeleteFunc(b.icons, func(_ string, r *proto.FaviconResult) bool { return r == nil }) // asked of the old connection: ask again
+	maps.DeleteFunc(b.avatars, func(_ string, r *proto.AgentAvatarResult) bool { return r == nil })
 	b.imgs.forget()
 	b.link = app.Link{Epoch: b.link.Epoch + 1, Level: initial.Level, Build: initial.Build, RTT: b.link.RTT}
 	first := b.session == "" && !b.guest
@@ -708,6 +712,8 @@ func (b *backend) recvLoop() {
 			if m.Root != "" {
 				b.icons[m.Root] = &m // the root's own answer, too
 			}
+		case proto.AgentAvatarResult:
+			b.avatars[m.Hash] = &m
 		case proto.Frame:
 			b.frames[m.Pane] = m
 			if w := b.waits[m.Pane]; w != nil {
@@ -784,6 +790,44 @@ func (b *backend) Favicon(dir string) (proto.FaviconResult, bool) {
 		b.Send(proto.Favicon{Dir: dir})
 	}
 	return proto.FaviconResult{}, false
+}
+
+// AgentAvatar implements app.Avatarer: hash's AgentAvatarResult, asked for
+// once per connection until it arrives. A daemon below proto.FacesLevel
+// answers immediately as empty so callers and multi-host fallback do not stall.
+func (b *backend) AgentAvatar(hash string) (proto.AgentAvatarResult, bool) {
+	if hash == "" {
+		return proto.AgentAvatarResult{}, false
+	}
+	b.mu.Lock()
+	if b.link.Level < proto.FacesLevel {
+		b.mu.Unlock()
+		return proto.AgentAvatarResult{}, true
+	}
+	if b.avatars == nil {
+		b.avatars = map[string]*proto.AgentAvatarResult{}
+	}
+	r, asked := b.avatars[hash]
+	if !asked {
+		b.avatars[hash] = nil
+	}
+	b.mu.Unlock()
+	if r != nil {
+		return *r, true
+	}
+	if !asked {
+		if err := b.Send(proto.AgentAvatar{Hash: hash}); err != nil {
+			b.mu.Lock()
+			if b.avatars[hash] == nil {
+				delete(b.avatars, hash)
+			}
+			b.mu.Unlock()
+			if errors.Is(err, errOlderDaemon) {
+				return proto.AgentAvatarResult{}, true
+			}
+		}
+	}
+	return proto.AgentAvatarResult{}, false
 }
 
 // Monitor implements app.Monitorer: the daemon samples one machine, its

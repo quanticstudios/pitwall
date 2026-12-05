@@ -514,10 +514,27 @@ func segMinX(a, b Point, y0, y1 float32) (float32, bool) {
 	return min(at(lo), at(hi)), true
 }
 
+// LaneIconW is the dp width reserved ahead of a lane's label text for its
+// agent mark or named-agent face(s).
+func LaneIconW(l *Lane) float32 {
+	if l == nil || (l.Agent == "" && l.Face == nil) {
+		return iconW
+	}
+	n := len(l.Stages)
+	if n <= 1 {
+		return 27 // 20dp face + 7dp gap
+	}
+	if n > 3 {
+		n = 3
+	}
+	return 20 + float32(n-1)*14 + 7
+}
+
 // fit shortens the title, then drops the driver, then the title, then
 // shortens the ticket, until the label fits between band's left and right.
 func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label {
-	room := right - band.Min.X - iconW
+	iw := LaneIconW(l)
+	room := right - band.Min.X - iw
 	lb := Label{Ticket: l.Ticket, Title: l.Title, Driver: l.DriverText()}
 	if lb.Ticket == "" {
 		lb.Ticket = l.Branch
@@ -543,9 +560,9 @@ func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label 
 		lb.Title = ""
 		lb.Ticket = shorten(lb.Ticket, room, measure)
 	}
-	lb.Box = Rect{band.Min, Point{band.Min.X + iconW + width(lb), band.Max.Y}}
+	lb.Box = Rect{band.Min, Point{band.Min.X + iw + width(lb), band.Max.Y}}
 	if lb.Ticket == "" && lb.Title == "" && lb.Driver == "" {
-		lb.Box.Max.X = band.Min.X + min(iconW, max(0, right-band.Min.X))
+		lb.Box.Max.X = band.Min.X + min(iw, max(0, right-band.Min.X))
 	}
 	return lb
 }

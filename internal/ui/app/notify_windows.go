@@ -47,7 +47,7 @@ const toastLoop = `while ($null -ne ($line = [Console]::In.ReadLine())) {
 
 // desktopCommand shows one toast through a PowerShell of its own. Windows
 // has no urgency here.
-func desktopCommand(ctx context.Context, _ bool, group, title, body string) *exec.Cmd {
+func desktopCommand(ctx context.Context, _ bool, group, _, title, body string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", toastScript)
 	cmd.Env = append(os.Environ(), "PITWALL_TOAST_TITLE="+title, "PITWALL_TOAST_BODY="+body, "PITWALL_TOAST_TAG="+toastTag(group))
 	// A hidden console of its own: -WindowStyle Hidden would hide the
