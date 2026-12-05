@@ -106,8 +106,10 @@ func initLaneStages(lane *model.Lane, pa *preparedAgent, paneModel, driver strin
 // onStageReplyLocked inspects a completed turn's final reply on pane p and
 // returns any post-unlock stage transition work: opening the designer sign-off
 // form, advancing automatically to the next stage, or ending the chain.
+// status is the turn's ReportStatus already recorded on Activity, when set,
+// so stage DONE detection agrees with Activity.ReportStatus.
 // Callers hold d.mu.
-func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, now time.Time) func() {
+func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.ReportStatus, now time.Time) func() {
 	if _, isReview := d.reviews[p.ID]; isReview {
 		return nil
 	}
@@ -121,7 +123,10 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, now time.Time) f
 	if d.agentPane(*w) != p.ID {
 		return nil
 	}
-	status, line, body := parseReport(reply)
+	parsedStatus, line, body := parseReport(reply)
+	if status == "" {
+		status = parsedStatus
+	}
 	if status != model.ReportDone {
 		return nil
 	}

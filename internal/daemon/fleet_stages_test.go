@@ -981,3 +981,82 @@ func TestStagePendingAdvanceResumesAfterRestart(t *testing.T) {
 		t.Fatalf("restarted daemon did not finish pending advance: %+v", wResumed.Lane)
 	}
 }
+
+// TestStageDoneAgreesWithReportStatus checks that stage DONE detection agrees
+// with Activity.ReportStatus when a background task holds a turn until
+// SubagentStop: a subagent's own DONE must not advance a ReportProgress main
+// turn, and a long ReportDone main turn truncated in d.replies still advances.
+func TestStageDoneAgreesWithReportStatus(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	d, _, repo := newStageDaemon(t, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "eng-bg-sync", Agent: "engineer", LaneBrief: "Sync report status.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := workspaceByName(snapshot(d), "eng-bg-sync")
+	paneID := d.agentPane(w)
+	prov := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+
+	sendHook := func(body map[string]any) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.handle(t.Context(), proto.AgentEvent{Pane: paneID, Provider: prov, Payload: raw}); err != nil {
+			t.Fatalf("hook %v: %v", body["hook_event_name"], err)
+		}
+	}
+
+	// Case 1: main turn ends in ReportProgress with a running subagent;
+	// SubagentStop carries the subagent's own DONE and must not advance the stage.
+	sendHook(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "sess-bg", "prompt": "work"})
+	sendHook(map[string]any{
+		"hook_event_name":        "Stop",
+		"session_id":             "sess-bg",
+		"last_assistant_message": "Still waiting on subagent.",
+		"background_tasks":       []map[string]string{{"type": "subagent", "status": "running"}},
+	})
+	sendHook(map[string]any{
+		"hook_event_name":        "SubagentStop",
+		"session_id":             "sess-bg",
+		"agent_id":               "sub-1",
+		"last_assistant_message": "Subagent finished.\nDONE",
+		"background_tasks":       []map[string]string{},
+	})
+	d.worktreeJobs.Wait()
+	st := snapshot(d)
+	w, _ = workspaceByName(st, "eng-bg-sync")
+	if act := st.TabActivity(w.ID); act == nil || act.ReportStatus != model.ReportProgress {
+		t.Fatalf("after progress main turn + subagent DONE: activity = %+v, want ReportProgress", act)
+	}
+	if w.Lane.StageIndex != 0 || w.Lane.PendingAdvance != nil {
+		t.Fatalf("subagent DONE wrongly advanced stage: %+v", w.Lane)
+	}
+
+	// Case 2: main turn ends in ReportDone with a reply longer than maxReply
+	// (so d.replies truncates the trailing DONE); SubagentStop ends the hold
+	// and the stage must still advance because Activity.ReportStatus is ReportDone.
+	longDone := strings.Repeat("x", maxReply+50) + "\nDONE"
+	sendHook(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "sess-bg", "prompt": "finish"})
+	sendHook(map[string]any{
+		"hook_event_name":        "Stop",
+		"session_id":             "sess-bg",
+		"last_assistant_message": longDone,
+		"background_tasks":       []map[string]string{{"type": "subagent", "status": "running"}},
+	})
+	sendHook(map[string]any{
+		"hook_event_name":        "SubagentStop",
+		"session_id":             "sess-bg",
+		"agent_id":               "sub-2",
+		"last_assistant_message": "",
+		"background_tasks":       []map[string]string{},
+	})
+	w = waitWorkspaceStage(t, d, "eng-bg-sync", 1)
+	if w.Lane.Agent != "reviewer" {
+		t.Fatalf("after long ReportDone + SubagentStop: agent = %q, want reviewer", w.Lane.Agent)
+	}
+}

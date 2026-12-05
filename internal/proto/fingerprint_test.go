@@ -227,6 +227,12 @@ func TestSinceSendResult(t *testing.T) {
 }
 
 func TestSinceStages(t *testing.T) {
+	if NamedAgentsLevel >= StagesLevel || StagesLevel > Level {
+		t.Errorf("levels out of order: NamedAgentsLevel=%d StagesLevel=%d Level=%d", NamedAgentsLevel, StagesLevel, Level)
+	}
+	if got := Since(NewWorkspace{Agent: "designer"}); got != NamedAgentsLevel {
+		t.Errorf("Since(NewWorkspace{Agent}) = %d, want %d", got, NamedAgentsLevel)
+	}
 	if got := Since(ReopenSignOff{WorkspaceID: "w"}); got != StagesLevel {
 		t.Errorf("Since(ReopenSignOff) = %d, want %d", got, StagesLevel)
 	}

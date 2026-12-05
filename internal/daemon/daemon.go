@@ -2559,8 +2559,12 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		}
 		if next.State == model.StateCompleted && (bgEnded || msg != "") {
 			d.relayReview(p.ID)
-			if reply := cmp.Or(msg, d.replies[p.ID]); reply != "" {
-				stageDone = d.onStageReplyLocked(*p, reply, now)
+			reply := msg
+			if bgEnded {
+				reply = d.replies[p.ID]
+			}
+			if reply != "" || next.ReportStatus == model.ReportDone {
+				stageDone = d.onStageReplyLocked(*p, reply, next.ReportStatus, now)
 			}
 		}
 		if next.State == model.StateError {
