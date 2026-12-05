@@ -161,9 +161,16 @@ func (a *App) usageLayout(gtx C) D {
 		}
 	}
 	gap := func(h unit.Dp) layout.Widget { return layout.Spacer{Height: h}.Layout }
-	rows = append(rows, gap(theme.SpaceM), pad(a.usageBar), gap(theme.SpaceM))
-
-	rows = append(rows, pad(func(gtx C) D { return usageHead(gtx, th, "Limits") }))
+	// The refresh button heads the tab; the pick heads Models, the only
+	// section it changes, as limits are live windows.
+	rows = append(rows, gap(theme.SpaceS), pad(func(gtx C) D {
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx C) D {
+				return label(gtx, th, weight(th.UIFont, font.SemiBold), th.Sp(theme.Small), th.Muted, 1, "Limits")
+			}),
+			layout.Rigid(a.usageRefresh),
+		)
+	}), gap(theme.SpaceS))
 	if len(u.sum.Limits) == 0 {
 		rows = append(rows, pad(func(gtx C) D { return small(gtx, th, th.Muted, a.usageEmpty("No limits reported yet.")) }))
 	}
@@ -171,7 +178,8 @@ func (a *App) usageLayout(gtx C) D {
 		rows = append(rows, pad(func(gtx C) D { return usageLimit(gtx, th, l, now) }), gap(theme.SpaceS))
 	}
 
-	rows = append(rows, gap(theme.SpaceM), pad(func(gtx C) D { return usageHead(gtx, th, "Models") }))
+	rows = append(rows, gap(theme.SpaceM), pad(func(gtx C) D { return usageHead(gtx, th, "Models") }),
+		pad(a.usagePick), gap(theme.SpaceS))
 	if len(u.sum.Agents) == 0 {
 		rows = append(rows, pad(func(gtx C) D { return small(gtx, th, th.Muted, a.usageEmpty("No model use in this window.")) }))
 	}
@@ -222,52 +230,50 @@ func (a *App) usageEmpty(empty string) string {
 	return empty
 }
 
-// usageBar is the window's segmented pick and the refresh button.
-func (a *App) usageBar(gtx C) D {
+// usagePick is the Models window's segmented pick.
+func (a *App) usagePick(gtx C) D {
 	th, u := a.th, &a.usage
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx C) D {
-			h := gtx.Dp(touch)
-			return box(gtx, th.SurfaceSecondary, th.BorderSubtle, theme.RadiusControl, layout.UniformInset(2), func(gtx C) D {
-				var kids []layout.FlexChild
-				for i := range u.pick {
-					on := u.window() == usageDays[i].n
-					kids = append(kids, layout.Flexed(1, func(gtx C) D {
-						return u.pick[i].Layout(gtx, func(gtx C) D {
-							semantic.LabelOp(usageDays[i].name).Add(gtx.Ops)
-							pointer.CursorPointer.Add(gtx.Ops)
-							size := image.Pt(gtx.Constraints.Max.X, h-gtx.Dp(4))
-							col, f := th.Muted, weight(th.UIFont, font.Medium)
-							if on {
-								paint.FillShape(gtx.Ops, th.Bg, clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(theme.RadiusControl)-2).Op(gtx.Ops))
-								col, f = th.Fg, weight(th.UIFont, font.SemiBold)
-							}
-							g := gtx
-							g.Constraints = layout.Exact(size)
-							layout.Center.Layout(g, func(gtx C) D {
-								gtx.Constraints.Min = image.Point{}
-								return label(gtx, th, f, th.Sp(theme.Small), col, 1, usageDays[i].name)
-							})
-							return D{Size: size}
-						})
-					}))
-				}
-				return layout.Flex{}.Layout(gtx, kids...)
-			})
-		}),
-		layout.Rigid(layout.Spacer{Width: theme.SpaceS}.Layout),
-		layout.Rigid(func(gtx C) D {
-			if u.pending > 0 {
-				side := gtx.Dp(touch)
-				return layout.Center.Layout(gtx, func(gtx C) D {
-					gtx.Constraints = layout.Exact(image.Pt(side, side))
-					return layout.Center.Layout(gtx, func(gtx C) D { return spinner(gtx, 12, th.Readable(th.Blue, th.Sidebar)) })
+	h := gtx.Dp(touch)
+	return box(gtx, th.SurfaceSecondary, th.BorderSubtle, theme.RadiusControl, layout.UniformInset(2), func(gtx C) D {
+		var kids []layout.FlexChild
+		for i := range u.pick {
+			on := u.window() == usageDays[i].n
+			kids = append(kids, layout.Flexed(1, func(gtx C) D {
+				return u.pick[i].Layout(gtx, func(gtx C) D {
+					semantic.LabelOp(usageDays[i].name).Add(gtx.Ops)
+					pointer.CursorPointer.Add(gtx.Ops)
+					size := image.Pt(gtx.Constraints.Max.X, h-gtx.Dp(4))
+					col, f := th.Muted, weight(th.UIFont, font.Medium)
+					if on {
+						paint.FillShape(gtx.Ops, th.Bg, clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(theme.RadiusControl)-2).Op(gtx.Ops))
+						col, f = th.Fg, weight(th.UIFont, font.SemiBold)
+					}
+					g := gtx
+					g.Constraints = layout.Exact(size)
+					layout.Center.Layout(g, func(gtx C) D {
+						gtx.Constraints.Min = image.Point{}
+						return label(gtx, th, f, th.Sp(theme.Small), col, 1, usageDays[i].name)
+					})
+					return D{Size: size}
 				})
-			}
-			semantic.LabelOp("Refresh").Add(gtx.Ops)
-			return iconButton(gtx, th, &u.refresh, func(gtx C, col color.NRGBA, size int) { sidebar.Icon(gtx, "rotate-ccw", size, col) })
-		}),
-	)
+			}))
+		}
+		return layout.Flex{}.Layout(gtx, kids...)
+	})
+}
+
+// usageRefresh is the refresh button, a spinner while machines answer.
+func (a *App) usageRefresh(gtx C) D {
+	th, u := a.th, &a.usage
+	if u.pending > 0 {
+		side := gtx.Dp(touch)
+		return layout.Center.Layout(gtx, func(gtx C) D {
+			gtx.Constraints = layout.Exact(image.Pt(side, side))
+			return layout.Center.Layout(gtx, func(gtx C) D { return spinner(gtx, 12, th.Readable(th.Blue, th.Sidebar)) })
+		})
+	}
+	semantic.LabelOp("Refresh").Add(gtx.Ops)
+	return iconButton(gtx, th, &u.refresh, func(gtx C, col color.NRGBA, size int) { sidebar.Icon(gtx, "rotate-ccw", size, col) })
 }
 
 // usageHead is a section's title.
