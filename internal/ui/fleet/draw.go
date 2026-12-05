@@ -1,6 +1,8 @@
 package fleet
 
 import (
+	"cmp"
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -212,6 +214,15 @@ func (p pen) mark(at graph.Point, s float32, a model.Provider, alpha float32) {
 		defer paint.PushOpacity(g.Ops, alpha).Pop()
 	}
 	sidebar.AgentMark(g, a, int(p.dp(s)), p.th.Fg)
+	o.Pop()
+}
+
+// face draws a named agent's circular face at at (top-left in dp) of size s dp
+// with an optional family corner badge over base.
+func (p pen) face(at graph.Point, s float32, cache *sidebar.FaceCache, host string, face model.AgentFace, prov model.Provider, base color.NRGBA, alpha float32) {
+	g := p.gtx
+	o := op.Offset(p.pt(at).Round()).Push(g.Ops)
+	sidebar.DrawFace(g, p.th, cache, host, face, prov, int(math.Round(float64(p.dp(s)))), base, alpha)
 	o.Pop()
 }
 
@@ -656,7 +667,7 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 				p.disc(head.at, 13, theme.Mix(pc.bg, col, pulseAlpha))
 			}
 		}
-		v.drawLabel(p, pc, lb)
+		v.drawLabel(p, pc, f, lb)
 		switch head.kind {
 		case headNone:
 			p.halo(graph.Point{X: lb.Wait.Min.X, Y: lb.Wait.Min.Y - 2}, th.UIFont, theme.Body, th.Muted, l.WaitText(), lb.Wait.Max.X-lb.Wait.Min.X)
@@ -673,6 +684,9 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 				p.disc(head.at, 11, pc.bg)
 				p.ring(head.at, 8.5, 2.5, col, pc.bg)
 				p.icon(head.at, 12, glyphIdle, ink(th, col))
+			} else if face := sidebar.FaceFor(nil, l.Agent, l.Face); face != nil && !needsYou(l) && l.Attention != graph.AttentionFailed {
+				p.ring(head.at, 11.5, 2.5, col, pc.bg)
+				p.face(graph.Point{X: head.at.X - 10, Y: head.at.Y - 10}, float32(sidebar.Face20), f.Faces, f.host(l.Workspace), *face, l.Driver.Provider, pc.bg, 1)
 			} else {
 				glyph := trainGlyph(l)
 				rot := float32(0)
@@ -785,9 +799,9 @@ func (v *View) drawRing(p pen, pc palette, rb graph.RingBox, pulseAlpha float32)
 	return false
 }
 
-// drawLabel draws a lane's mark, ticket, title and driver as Layout fit
-// them.
-func (v *View) drawLabel(p pen, pc palette, lb graph.LaneBox) {
+// drawLabel draws a lane's mark (or named-agent face), ticket, title and
+// driver as Layout fit them.
+func (v *View) drawLabel(p pen, pc palette, f Frame, lb graph.LaneBox) {
 	th := p.th
 	l := lb.Lane
 	lab := lb.Label
@@ -798,10 +812,45 @@ func (v *View) drawLabel(p pen, pc palette, lb graph.LaneBox) {
 	at := lab.Box.Min
 	// Mask what runs under the label, arrows and station guides, as A+
 	// strokes its text with the background.
-	mask := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 3, Y: at.Y}).Round(), Max: p.pt(graph.Point{X: lab.Box.Max.X + 3, Y: lab.Box.Max.Y}).Round()}
+	mask := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 3, Y: at.Y - 4}).Round(), Max: p.pt(graph.Point{X: lab.Box.Max.X + 3, Y: lab.Box.Max.Y + 1}).Round()}
 	paint.FillShape(p.gtx.Ops, pc.bg, clip.UniformRRect(mask, int(p.dp(3))).Op(p.gtx.Ops))
-	p.mark(graph.Point{X: at.X, Y: at.Y + 1}, 16, l.Driver.Provider, alpha)
-	x := at.X + 23
+	iw := graph.LaneIconW(l)
+	if face := sidebar.FaceFor(nil, l.Agent, l.Face); face != nil {
+		host := f.host(l.Workspace)
+		fy := at.Y - 4
+		if len(l.Stages) > 1 {
+			shown, activePos := visibleStages(l.Stages, l.StageIndex)
+			for i, st := range shown {
+				sf := sidebar.FaceFor(nil, st.Agent, st.Face)
+				if sf == nil {
+					continue
+				}
+				fa := alpha
+				var prov model.Provider
+				if !l.Queued {
+					switch {
+					case i < activePos:
+						fa = 0.78
+					case i == activePos:
+						fa = 1
+						prov = cmp.Or(st.Provider, l.Driver.Provider)
+					default:
+						fa = 0.45
+					}
+				}
+				fx := at.X + float32(i)*14
+				if i > 0 {
+					p.disc(graph.Point{X: fx + 10, Y: fy + 10}, 11.5, pc.bg)
+				}
+				p.face(graph.Point{X: fx, Y: fy}, float32(sidebar.Face20), f.Faces, host, *sf, prov, pc.bg, fa)
+			}
+		} else {
+			p.face(graph.Point{X: at.X, Y: fy}, float32(sidebar.Face20), f.Faces, host, *face, l.Driver.Provider, pc.bg, alpha)
+		}
+	} else {
+		p.mark(graph.Point{X: at.X, Y: at.Y + 1}, 16, l.Driver.Provider, alpha)
+	}
+	x := at.X + iw
 	y := at.Y - 1
 	room := lab.Box.Max.X - x
 	if lab.Ticket != "" {
@@ -813,6 +862,16 @@ func (v *View) drawLabel(p pen, pc palette, lb graph.LaneBox) {
 	if lab.Driver != "" {
 		p.textW(graph.Point{X: x, Y: y}, th.UIFont, theme.Large, dc, DriverText(l), lab.Box.Max.X-x+40)
 	}
+}
+
+// visibleStages picks up to 3 stages to overlap in a lane label, keeping the
+// active stage visible.
+func visibleStages(stages []graph.StageInfo, idx int) ([]graph.StageInfo, int) {
+	if len(stages) <= 3 {
+		return stages, idx
+	}
+	start := max(0, min(idx-1, len(stages)-3))
+	return stages[start : start+3], idx - start
 }
 
 // DriverText is a lane's driver as the map labels it: the short model name
@@ -1112,8 +1171,12 @@ func (v *View) drawNodes(p pen, pc palette, f Frame, edges []graph.Edge) {
 		active[graph.NodeYou] = true
 	}
 	prov := map[string]model.Provider{}
+	orchFace := map[string]*model.AgentFace{}
 	for _, o := range f.Graph.Orchestrators {
 		prov[o.ID] = o.Provider
+		if of := sidebar.FaceFor(nil, o.Agent, o.Face); of != nil {
+			orchFace[o.ID] = of
+		}
 	}
 	bracketCol := theme.Mix(th.Bg, th.Fg, 0.24)
 	nodeAt := map[string]graph.Node{}
@@ -1208,6 +1271,8 @@ func (v *View) drawNodes(p pen, pc palette, f Frame, edges []graph.Edge) {
 			p.icon(graph.Point{X: ix, Y: n.At.Y}, 15, glyphUser, iconCol)
 		case n.ID == graph.NodePitwall:
 			p.icon(graph.Point{X: ix, Y: n.At.Y}, 15, glyphAuto, iconCol)
+		case orchFace[n.ID] != nil:
+			p.face(graph.Point{X: ix - 10, Y: n.At.Y - 10}, float32(sidebar.Face20), f.Faces, f.host(n.ID), *orchFace[n.ID], prov[n.ID], fill, markAlpha)
 		case prov[n.ID] != "":
 			p.mark(graph.Point{X: ix - 8, Y: n.At.Y - 8}, 16, prov[n.ID], markAlpha)
 		default:
@@ -1219,6 +1284,72 @@ func (v *View) drawNodes(p pen, pc palette, f Frame, edges []graph.Edge) {
 		tw := n.Box.Max.X - tx - 10
 		p.textW(graph.Point{X: tx, Y: n.At.Y - 16}, semi(th.UIFont), theme.Body, titleCol, title, tw)
 		p.textW(graph.Point{X: tx, Y: n.At.Y + 1}, th.UIFont, theme.Small, roleCol, role, tw)
+	}
+}
+
+// drawCompanyRow renders the named-agent Company bar directly under the top
+// bar, showing who is on now (full contrast) and who ran today (dimmed when
+// currently idle).
+func (v *View) drawCompanyRow(gtx layout.Context, th *theme.Theme, f Frame, r image.Rectangle) {
+	if r.Empty() || len(f.Company) == 0 {
+		return
+	}
+	bg := theme.Mix(th.Bg, th.Sidebar, 0.65)
+	paint.FillShape(gtx.Ops, bg, clip.Rect(r).Op())
+	paint.FillShape(gtx.Ops, th.Border, clip.Rect(image.Rect(r.Min.X, r.Max.Y-max(1, gtx.Dp(1)), r.Max.X, r.Max.Y)).Op())
+	defer clip.Rect(r).Push(gtx.Ops).Pop()
+	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
+
+	p := pen{gtx: gtx, th: th, px: gtx.Metric.PxPerDp}
+	h := float32(r.Dy()) / p.px
+	maxW := float32(r.Dx())/p.px - 16
+	x := float32(16)
+
+	// "Company" title on the left.
+	lblY := (h - float32(th.Sp(theme.Small))*1.35) / 2
+	x += p.text(graph.Point{X: x, Y: lblY}, semi(th.UIFont), theme.Small, th.Fg, "Company") + 16
+
+	faceSz := float32(sidebar.Face20)
+	faceY := (h - faceSz) / 2
+	line1H := float32(th.Sp(theme.Small)) * 1.2
+	line2H := float32(th.Sp(theme.Caption)) * 1.2
+	textTop := (h - (line1H + line2H + 1)) / 2
+
+	for i, m := range f.Company {
+		title := cmp.Or(m.Face.Title, m.Face.Name)
+		sub := fmt.Sprintf("%d today", m.Today)
+		if m.On > 0 {
+			sub = fmt.Sprintf("%d on, %d today", m.On, m.Today)
+		}
+		// Measure entry width to avoid half-clipped entries at narrow widths.
+		rec := op.Record(gtx.Ops)
+		tw1 := p.text(graph.Point{}, semi(th.UIFont), theme.Small, th.Fg, title)
+		tw2 := p.text(graph.Point{}, th.UIFont, theme.Caption, th.Muted, sub)
+		rec.Stop()
+		entryW := faceSz + 7 + max(tw1, tw2)
+		rem := len(f.Company) - i
+		reserve := float32(0)
+		if rem > 1 {
+			reserve = 32 // room for "+N" if later entries overflow
+		}
+		if x+entryW+reserve > maxW && i > 0 {
+			p.text(graph.Point{X: x, Y: lblY}, th.UIFont, theme.Small, th.Muted, fmt.Sprintf("+%d", rem))
+			break
+		}
+
+		alpha := float32(1)
+		titleCol := th.Fg
+		subCol := th.Muted
+		if m.On == 0 {
+			alpha = 0.55
+			titleCol = theme.Mix(bg, th.Fg, 0.55)
+			subCol = theme.Mix(bg, th.Muted, 0.55)
+		}
+		p.face(graph.Point{X: x, Y: faceY}, faceSz, f.Faces, "", m.Face, "", bg, alpha)
+		tx := x + faceSz + 7
+		p.text(graph.Point{X: tx, Y: textTop}, semi(th.UIFont), theme.Small, titleCol, title)
+		p.text(graph.Point{X: tx, Y: textTop + line1H + 1}, th.UIFont, theme.Caption, subCol, sub)
+		x += entryW + 18
 	}
 }
 

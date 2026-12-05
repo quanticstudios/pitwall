@@ -31,11 +31,20 @@ func urgentActivity(a model.Activity) bool {
 // Deny ("allow", "deny"), and notify-send waits for the notification to
 // close and prints the action taken.
 func notifySendArgs(urgent, actions, answer bool, group, title, body string) []string {
+	return notifySendArgsWithIcon(urgent, actions, answer, group, "", title, body)
+}
+
+// notifySendArgsWithIcon builds notify-send arguments, attaching --icon=icon
+// when icon is non-empty.
+func notifySendArgsWithIcon(urgent, actions, answer bool, group, icon, title, body string) []string {
 	urgency := "normal"
 	if urgent {
 		urgency = "critical"
 	}
 	args := []string{"--app-name=pitwall", "--urgency=" + urgency, "--hint=string:x-canonical-private-synchronous:pitwall-" + group}
+	if icon != "" {
+		args = append(args, "--icon="+icon)
+	}
 	if actions {
 		args = append(args, "--wait", "--action=default=Open")
 		if answer {

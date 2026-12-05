@@ -163,6 +163,10 @@ const miniLaneLabel unit.Dp = 124
 // axis ending now: the agent's mark (agentOf, "" for a subagent's dot),
 // its name and a track as Crew draws it. It returns the size.
 func drawMiniCrew(gtx layout.Context, th *theme.Theme, bg color.NRGBA, items []crew.Item, agentOf func(crew.Item) model.Provider, now time.Time) layout.Dimensions {
+	return drawMiniCrewFaces(gtx, th, bg, items, agentOf, nil, nil, now)
+}
+
+func drawMiniCrewFaces(gtx layout.Context, th *theme.Theme, bg color.NRGBA, items []crew.Item, agentOf func(crew.Item) model.Provider, faces *FaceCache, faceOf func(crew.Item) (*model.AgentFace, string), now time.Time) layout.Dimensions {
 	w, h := gtx.Constraints.Max.X, gtx.Dp(miniLaneH)
 	span, _ := crew.AxisSpan(crew.AxisEarliest(items, now), now)
 	axisStart := now.Add(-span)
@@ -171,16 +175,29 @@ func drawMiniCrew(gtx layout.Context, th *theme.Theme, bg color.NRGBA, items []c
 	trackBg := theme.Mix(bg, th.Fg, 0.06)
 	for i, it := range items {
 		o := op.Offset(image.Pt(0, i*h)).Push(gtx.Ops)
-		mo := op.Offset(image.Pt(0, (h-mark)/2)).Push(gtx.Ops)
-		if a := agentOf(it); a != "" {
-			AgentMark(gtx, a, mark, th.Fg)
-		} else if it.State == model.LaneDone {
-			drawIcon(gtx, icCircleCheck, gtx.Dp(11), th.Readable(th.StateDone, bg), 0)
-		} else {
-			d := gtx.Dp(6)
-			paint.FillShape(gtx.Ops, LaneColor(th, it.State, it.Group), clip.Ellipse{Min: image.Pt((mark-d)/2, (mark-d)/2), Max: image.Pt((mark+d)/2, (mark+d)/2)}.Op(gtx.Ops))
+		var face *model.AgentFace
+		var host string
+		if faceOf != nil {
+			face, host = faceOf(it)
 		}
-		mo.Pop()
+		a := agentOf(it)
+		if face != nil {
+			d := gtx.Dp(Face16)
+			mo := op.Offset(image.Pt((mark-d)/2, (h-d)/2)).Push(gtx.Ops)
+			DrawFace(gtx, th, faces, host, *face, a, d, bg, 1)
+			mo.Pop()
+		} else {
+			mo := op.Offset(image.Pt(0, (h-mark)/2)).Push(gtx.Ops)
+			if a != "" {
+				AgentMark(gtx, a, mark, th.Fg)
+			} else if it.State == model.LaneDone {
+				drawIcon(gtx, icCircleCheck, gtx.Dp(11), th.Readable(th.StateDone, bg), 0)
+			} else {
+				d := gtx.Dp(6)
+				paint.FillShape(gtx.Ops, LaneColor(th, it.State, it.Group), clip.Ellipse{Min: image.Pt((mark-d)/2, (mark-d)/2), Max: image.Pt((mark+d)/2, (mark+d)/2)}.Op(gtx.Ops))
+			}
+			mo.Pop()
+		}
 		g := gtx
 		g.Constraints = layout.Constraints{Max: image.Pt(lw-mark-gtx.Dp(14), h)}
 		m := op.Record(gtx.Ops)
@@ -199,6 +216,11 @@ func drawMiniCrew(gtx layout.Context, th *theme.Theme, bg color.NRGBA, items []c
 		o.Pop()
 	}
 	return layout.Dimensions{Size: image.Pt(w, len(items)*h)}
+}
+
+// DrawMiniCrewFaces draws mini crew lanes with named-agent faces where present.
+func DrawMiniCrewFaces(gtx layout.Context, th *theme.Theme, bg color.NRGBA, items []crew.Item, agentOf func(crew.Item) model.Provider, faces *FaceCache, faceOf func(crew.Item) (*model.AgentFace, string), now time.Time) layout.Dimensions {
+	return drawMiniCrewFaces(gtx, th, bg, items, agentOf, faces, faceOf, now)
 }
 
 // DrawMiniCrew draws items as the hover card's mini lanes, for cards

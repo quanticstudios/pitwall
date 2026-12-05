@@ -27,6 +27,8 @@ type doneItem struct {
 	ws    string
 	act   model.Activity
 	title string
+	face  *model.AgentFace
+	host  string
 	open  widget.Clickable
 	close widget.Clickable
 }
@@ -78,12 +80,24 @@ func (u *ui) applyDone(st *model.State) {
 	u.doneTabs.items = slices.DeleteFunc(u.doneTabs.items, func(it *doneItem) bool {
 		a, keep := noticeActivity(current, it.act)
 		it.act = a
+		if keep {
+			if ws := findWorkspace(current, it.ws); ws != nil {
+				it.face = sidebar.FaceFor(current, ws.Lane.Agent, ws.Lane.Face)
+				it.host = u.hostOf(ws.ID)
+			}
+		}
 		return !keep
 	})
 	// Answered requests must not consume a slot and evict a live card.
 	for _, n := range notes {
 		if a, keep := noticeActivity(current, n.act); keep {
 			u.doneTabs.add(a, n.title)
+			if it := u.doneTabs.items[len(u.doneTabs.items)-1]; it.ws == a.WorkspaceID {
+				if ws := findWorkspace(current, a.WorkspaceID); ws != nil {
+					it.face = sidebar.FaceFor(current, ws.Lane.Agent, ws.Lane.Face)
+					it.host = u.hostOf(ws.ID)
+				}
+			}
 		}
 	}
 	if ws := u.doneView(st); u.winFocused && ws != "" {
@@ -150,14 +164,13 @@ func noticeBody(gtx gl.Context, th *theme.Theme, s string) (op.CallOp, image.Poi
 
 func (u *ui) drawDone(gtx gl.Context) {
 	th := u.th
-	dot, gap := gtx.Dp(8), gtx.Dp(12)
+	dot, faceSz, gap := gtx.Dp(8), gtx.Dp(sidebar.Face32), gtx.Dp(12)
 	pad := image.Pt(gtx.Dp(16), gtx.Dp(12))
 	closeW := gtx.Dp(32)
 	margin := gtx.Dp(16)
 	right := gtx.Constraints.Max.X - margin
 	w := min(gtx.Dp(400), right-margin)
-	textWidth := w - (pad.X + dot + gap + closeW)
-	if textWidth <= gtx.Dp(80) {
+	if w-(pad.X+dot+gap+closeW) <= gtx.Dp(80) {
 		return
 	}
 	y := gtx.Constraints.Max.Y - gtx.Dp(24)
@@ -172,12 +185,24 @@ func (u *ui) drawDone(gtx gl.Context) {
 			u.doneTabs.drop(it.ws)
 			continue
 		}
+		lead := dot
+		if it.face != nil {
+			lead = faceSz
+		}
+		textWidth := w - (pad.X + lead + gap + closeW)
+		if textWidth <= gtx.Dp(80) {
+			continue
+		}
 		tgtx := gtx
 		tgtx.Constraints.Max.X = textWidth
 		head, hs := textCall(tgtx, th, semibold(th.UIFont), th.Sp(theme.Large), th.Fg, it.title)
 		body, bs := noticeBody(tgtx, th, model.NoticeBody(it.act))
 		lineGap := gtx.Dp(3)
-		h := pad.Y + hs.Y + lineGap + bs.Y + pad.Y
+		contentH := hs.Y + lineGap + bs.Y
+		if it.face != nil && faceSz > contentH {
+			contentH = faceSz
+		}
+		h := pad.Y + contentH + pad.Y
 		at := image.Pt(right-w, y-h)
 		if at.Y < 0 {
 			break // keep older notices queued until there is room to draw them
@@ -198,16 +223,26 @@ func (u *ui) drawDone(gtx gl.Context) {
 		g := gtx
 		g.Constraints = gl.Constraints{Min: openSz, Max: openSz}
 		kit.Clickable(g, &it.open, func(g gl.Context) gl.Dimensions {
+			base := th.Surface
 			if it.open.Hovered() {
-				paint.FillShape(g.Ops, theme.Mix(th.Surface, th.Fg, 0.05), clip.UniformRRect(image.Rect(1, 1, openSz.X, openSz.Y-1), rad-1).Op(g.Ops))
+				base = theme.Mix(th.Surface, th.Fg, 0.05)
+				paint.FillShape(g.Ops, base, clip.UniformRRect(image.Rect(1, 1, openSz.X, openSz.Y-1), rad-1).Op(g.Ops))
 			}
-			dy := pad.Y + (hs.Y-dot)/2
-			paint.FillShape(g.Ops, state, clip.Ellipse{Min: image.Pt(pad.X, dy), Max: image.Pt(pad.X+dot, dy+dot)}.Op(g.Ops))
-			x := pad.X + dot + gap
-			o := op.Offset(image.Pt(x, pad.Y)).Push(g.Ops)
+			if it.face != nil {
+				fy := pad.Y + (contentH-faceSz)/2
+				o := op.Offset(image.Pt(pad.X, fy)).Push(g.Ops)
+				sidebar.DrawFace(g, th, &u.faces, it.host, *it.face, it.act.Provider, faceSz, base, 1)
+				o.Pop()
+			} else {
+				dy := pad.Y + (hs.Y-dot)/2
+				paint.FillShape(g.Ops, state, clip.Ellipse{Min: image.Pt(pad.X, dy), Max: image.Pt(pad.X+dot, dy+dot)}.Op(g.Ops))
+			}
+			x := pad.X + lead + gap
+			ty := pad.Y + (contentH-(hs.Y+lineGap+bs.Y))/2
+			o := op.Offset(image.Pt(x, ty)).Push(g.Ops)
 			head.Add(g.Ops)
 			o.Pop()
-			o = op.Offset(image.Pt(x, pad.Y+hs.Y+lineGap)).Push(g.Ops)
+			o = op.Offset(image.Pt(x, ty+hs.Y+lineGap)).Push(g.Ops)
 			body.Add(g.Ops)
 			o.Pop()
 			return gl.Dimensions{Size: openSz}

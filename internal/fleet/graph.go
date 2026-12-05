@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/roster"
 )
 
 // Stage is how far a lane's work has verifiably got, Claimed to Merged.
@@ -68,8 +70,23 @@ type Crew struct {
 	ID       string
 	Name     string
 	Provider model.Provider
+	Agent    string           `json:",omitempty"`
+	Face     *model.AgentFace `json:",omitempty"`
 	State    model.LaneState
 	Subagent bool // in-process, not a tab
+}
+
+// StageInfo is one stage in a lane's cast, for the fleet map, inspector, and phone.
+type StageInfo struct {
+	Agent      string           `json:",omitempty"`
+	Face       *model.AgentFace `json:",omitempty"`
+	Model      string           `json:",omitempty"`
+	Driver     string           `json:",omitempty"`
+	Provider   model.Provider   `json:",omitempty"`
+	StartedAt  time.Time        `json:",omitzero"`
+	FinishedAt time.Time        `json:",omitzero"`
+	SignedOff  time.Time        `json:",omitzero"`
+	Spec       string           `json:",omitempty"`
 }
 
 // Wait is a queued lane's dependency, with the ticket it names.
@@ -103,12 +120,15 @@ type Lane struct {
 	Attention    Attention
 	State        model.LaneState // the Crew phase, "" when queued
 	Driver       Driver
-	Agent        string   // named agent role, "" when unset
-	Skills       []string // loaded skill names
-	CurrentStage string   // active stage name (or "done"), "" when unstaged
-	StageChain   string   // e.g. "designer ✓ → frontend ● → reviewer → qa"
-	Spec         string   // design spec path from an earlier stage, if any
-	Lane         string   // small, normal or big
+	Agent        string           // named agent role, "" when unset
+	Face         *model.AgentFace `json:",omitempty"`
+	Skills       []string         // loaded skill names
+	Stages       []StageInfo      `json:",omitempty"`
+	StageIndex   int              `json:",omitempty"`
+	CurrentStage string           // active stage name (or "done"), "" when unstaged
+	StageChain   string           // e.g. "designer ✓ → frontend ● → reviewer → qa"
+	Spec         string           // design spec path from an earlier stage, if any
+	Lane         string           // small, normal or big
 	Start        time.Time
 	Timebox      time.Duration
 	Elapsed      time.Duration // to now, or to its last phase change once done
@@ -163,6 +183,8 @@ type Repo struct {
 type Orchestrator struct {
 	ID, Name string
 	Provider model.Provider
+	Agent    string           `json:",omitempty"`
+	Face     *model.AgentFace `json:",omitempty"`
 	Workers  int
 	Queued   int
 }
@@ -208,7 +230,10 @@ func Build(in Input) Graph {
 	for _, o := range orchestrators(st, in.Orchestrator) {
 		ow := byID[o]
 		plan := st.Fleet[o]
-		orch := Orchestrator{ID: o, Name: name(ow), Provider: provider(st, o)}
+		orch := Orchestrator{
+			ID: o, Name: name(ow), Provider: provider(st, o),
+			Agent: ow.Lane.Agent, Face: faceFromState(st, ow.Lane.Agent, ow.Lane.Face),
+		}
 		for _, t := range plan.Tasks {
 			if !t.Queued() {
 				if _, live := order[t.Workspace]; !live {
@@ -286,13 +311,80 @@ func provider(st model.State, ws string) model.Provider {
 	return ""
 }
 
+var (
+	builtinFacesOnce sync.Once
+	builtinFacesMap  map[string]model.AgentFace
+)
+
+func builtinFace(name string) (model.AgentFace, bool) {
+	builtinFacesOnce.Do(func() {
+		agents := roster.Builtin()
+		builtinFacesMap = make(map[string]model.AgentFace, len(agents))
+		for _, a := range agents {
+			builtinFacesMap[a.Name] = model.AgentFace{
+				Name: a.Name, Title: a.Title, Color: a.Color, Glyph: a.Glyph,
+			}
+		}
+	})
+	f, ok := builtinFacesMap[name]
+	return f, ok
+}
+
+func faceFromState(st model.State, name string, explicit *model.AgentFace) *model.AgentFace {
+	var f model.AgentFace
+	if explicit != nil {
+		f = *explicit
+	}
+	f.Name = cmp.Or(f.Name, name)
+	if f.Name == "" {
+		return nil
+	}
+	if st.Faces != nil {
+		if sf, ok := st.Faces[f.Name]; ok {
+			f.Title = cmp.Or(f.Title, sf.Title)
+			f.Color = cmp.Or(f.Color, sf.Color)
+			f.Glyph = cmp.Or(f.Glyph, sf.Glyph)
+			f.Avatar = cmp.Or(f.Avatar, sf.Avatar)
+		}
+	}
+	if bf, ok := builtinFace(f.Name); ok {
+		f.Title = cmp.Or(f.Title, bf.Title)
+		f.Color = cmp.Or(f.Color, bf.Color)
+		f.Glyph = cmp.Or(f.Glyph, bf.Glyph)
+	}
+	return &f
+}
+
+func stageProvider(s model.StageStep, laneProv model.Provider, active bool) model.Provider {
+	if s.Model != "" {
+		if m, ok := roster.ModelByID(s.Model); ok {
+			if p := FamilyProvider(m.Family); p != "" {
+				return p
+			}
+		}
+		if id := MatchModelID("", s.Model); id != "" {
+			if m, ok := roster.ModelByID(id); ok {
+				if p := FamilyProvider(m.Family); p != "" {
+					return p
+				}
+			}
+		}
+	}
+	if active {
+		return laneProv
+	}
+	return ""
+}
+
 func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane {
 	st := in.State
 	l := &Lane{
 		ID: w.ID, Workspace: w.ID, Owner: owner, Branch: w.Branch,
 		Ticket: st.Ticket(w), Title: name(w), Agent: w.Lane.Agent,
-		Skills: slices.Clone(w.Lane.Skills), CurrentStage: w.Lane.CurrentStage(),
-		StageChain: w.Lane.StageChain(), Spec: w.Lane.SpecPath(), Lane: w.Lane.Name,
+		Face:   faceFromState(st, w.Lane.Agent, w.Lane.Face),
+		Skills: slices.Clone(w.Lane.Skills), StageIndex: w.Lane.StageIndex,
+		CurrentStage: w.Lane.CurrentStage(),
+		StageChain:   w.Lane.StageChain(), Spec: w.Lane.SpecPath(), Lane: w.Lane.Name,
 		State: st.WorkerLaneState(w), Timebox: w.Lane.Timebox,
 	}
 	outcome := w.Lane.Outcome
@@ -309,6 +401,23 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	for _, p := range st.Panes {
 		if p.WorkspaceID == w.ID && l.Driver.Model == "" {
 			l.Driver.Model, l.Driver.Effort = p.Model, cmp.Or(l.Driver.Effort, p.Effort)
+		}
+	}
+	if len(w.Lane.Stages) > 0 {
+		l.Stages = make([]StageInfo, len(w.Lane.Stages))
+		for i, s := range w.Lane.Stages {
+			prov := stageProvider(s, l.Driver.Provider, i == w.Lane.StageIndex)
+			l.Stages[i] = StageInfo{
+				Agent:      s.Agent,
+				Face:       faceFromState(st, s.Agent, s.Face),
+				Model:      s.Model,
+				Driver:     s.Driver,
+				Provider:   prov,
+				StartedAt:  s.StartedAt,
+				FinishedAt: s.FinishedAt,
+				SignedOff:  s.SignedOff,
+				Spec:       s.Spec,
+			}
 		}
 	}
 	l.Start = cmp.Or(w.Lane.AttemptStart, w.Lane.Start, historyStart(st, w.ID))
@@ -353,7 +462,11 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	}
 	for _, c := range st.Workspaces {
 		if c.Parent == w.ID && !c.Detached {
-			l.Crew = append(l.Crew, Crew{ID: c.ID, Name: name(c), Provider: provider(st, c.ID), State: st.WorkerLaneState(c)})
+			l.Crew = append(l.Crew, Crew{
+				ID: c.ID, Name: name(c), Provider: provider(st, c.ID),
+				Agent: c.Lane.Agent, Face: faceFromState(st, c.Lane.Agent, c.Lane.Face),
+				State: st.WorkerLaneState(c),
+			})
 		}
 	}
 	for _, c := range in.Subagents[w.ID] {
@@ -369,8 +482,14 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 		Onto: t.Onto, Queued: true, Lane: t.Lane, Driver: Driver{Preset: t.Driver},
 	}
 	if len(t.Stages) > 0 {
+		l.Agent = t.Stages[0]
+		l.Face = faceFromState(st, t.Stages[0], nil)
 		l.CurrentStage = t.Stages[0]
 		l.StageChain = strings.Join(t.Stages, " → ")
+		l.Stages = make([]StageInfo, len(t.Stages))
+		for i, name := range t.Stages {
+			l.Stages[i] = StageInfo{Agent: name, Face: faceFromState(st, name, nil)}
+		}
 	}
 	for _, w := range t.WaitsFor {
 		dep := Wait{Task: w.Task, Until: w.Until}

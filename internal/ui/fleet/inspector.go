@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
@@ -19,6 +20,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -135,12 +137,14 @@ func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *gr
 	defer clip.Rect{Max: g.Constraints.Max}.Push(gtx.Ops).Pop()
 	var btn image.Rectangle // the Respawn as button in the button row
 	var actsH int
+	questionRow := -1
 	pad := gtx.Dp(16)
 	layout.UniformInset(16).Layout(g, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				in.list.Axis = layout.Vertical
-				secs := inspSections(th, f, l, base, in)
+				var secs []layout.Widget
+				secs, questionRow = inspSections(th, f, l, base, in)
 				return in.list.Layout(gtx, len(secs), func(gtx layout.Context, i int) layout.Dimensions {
 					if i == 0 {
 						return secs[i](gtx)
@@ -178,26 +182,26 @@ func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *gr
 			in.open = false
 		}
 	}
-	row := 2
-	if l.Title != "" {
-		row++
-	}
 	pos := in.list.Position
 	end := pos.First + pos.Count - 1
-	visible := len(f.Inspect.Options) > 0 && !f.Covered && pos.First <= row && row <= end &&
-		(row > pos.First || pos.Offset <= 0) && (row < end || pos.OffsetLast >= 0)
+	visible := questionRow >= 0 && len(f.Inspect.Options) > 0 && !f.Covered && pos.First <= questionRow && questionRow <= end &&
+		(questionRow > pos.First || pos.Offset <= 0) && (questionRow < end || pos.OffsetLast >= 0)
 	return act, visible
 }
 
-// inspSections are the inspector's blocks top to bottom, as the mockup's
-// A+ inspector: the head, the title, the meter, the question, messages,
-// crew and the facts.
-func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *inspector) []layout.Widget {
+// inspSections are the inspector's blocks top to bottom: head, title, meter,
+// question (if open), cast (for named/staged lanes), messages, crew, and facts.
+// It also returns the section index of the question block, or -1 if absent.
+func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *inspector) ([]layout.Widget, int) {
 	var out []layout.Widget
+	questionRow := -1
 	out = append(out, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				s := gtx.Dp(16)
+				s := gtx.Dp(sidebar.Face16)
+				if face := sidebar.FaceFor(nil, l.Agent, l.Face); face != nil {
+					return sidebar.DrawFace(gtx, th, f.Faces, f.host(l.Workspace), *face, l.Driver.Provider, s, th.Sidebar, 1)
+				}
 				p := pen{gtx: gtx, th: th, px: gtx.Metric.PxPerDp}
 				p.mark(graph.Point{}, 16, l.Driver.Provider, 1)
 				return layout.Dimensions{Size: image.Pt(s, s)}
@@ -215,24 +219,157 @@ func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *insp
 	}
 	out = append(out, func(gtx layout.Context) layout.Dimensions { return meter(gtx, th, l, f.Now) })
 	if f.Inspect.Question != "" || len(f.Inspect.Options) > 0 || f.Inspect.Feedback != "" {
+		questionRow = len(out)
 		out = append(out, func(gtx layout.Context) layout.Dimensions { return question(gtx, th, f.Inspect, in.opts) })
+	}
+	if len(l.Stages) > 0 || l.Agent != "" || l.Face != nil {
+		out = append(out, section(th, "Cast"), func(gtx layout.Context) layout.Dimensions {
+			return inspCast(gtx, th, f, l)
+		})
 	}
 	out = append(out, section(th, "Messages"), func(gtx layout.Context) layout.Dimensions {
 		return posts(gtx, th, f.Inspect.Messages)
 	})
 	if items := f.Crew[l.ID]; len(items) > 0 {
 		out = append(out, section(th, "Crew · "+strconv.Itoa(len(items))), func(gtx layout.Context) layout.Dimensions {
-			return sidebar.DrawMiniCrew(gtx, th, th.Sidebar, items, func(it crew.Item) model.Provider {
+			return sidebar.DrawMiniCrewFaces(gtx, th, th.Sidebar, items, func(it crew.Item) model.Provider {
 				if it.Worker == nil {
 					return ""
 				}
 				return f.Agents[it.Worker.ID]
+			}, f.Faces, func(it crew.Item) (*model.AgentFace, string) {
+				if it.Worker == nil || f.CrewFaces == nil {
+					return nil, ""
+				}
+				return f.CrewFaces[it.Worker.ID], f.host(it.Worker.ID)
 			}, f.Now)
 		})
 	}
 	kv := inspFacts(l, base)
 	out = append(out, func(gtx layout.Context) layout.Dimensions { return facts(gtx, th, kv) })
-	return out
+	return out, questionRow
+}
+
+// inspCast draws the lane's named-agent cast with 32dp faces and family corner badges.
+func inspCast(gtx layout.Context, th *theme.Theme, f Frame, l *graph.Lane) layout.Dimensions {
+	type castEntry struct {
+		face   model.AgentFace
+		prov   model.Provider
+		title  string
+		detail string
+		alpha  float32
+	}
+	var entries []castEntry
+	if len(l.Stages) > 0 {
+		for i, st := range l.Stages {
+			sf := sidebar.FaceFor(nil, st.Agent, st.Face)
+			if sf == nil {
+				continue
+			}
+			prov := st.Provider
+			if prov == "" && !l.Queued && i == l.StageIndex {
+				prov = l.Driver.Provider
+			}
+			modelTxt := ""
+			if st.Model != "" {
+				modelTxt = chatin.DriverLabel(st.Model, "")
+			} else if st.Driver != "" {
+				modelTxt = st.Driver
+			} else if !l.Queued && i == l.StageIndex {
+				modelTxt = DriverText(l)
+			}
+			var parts []string
+			if modelTxt != "" {
+				parts = append(parts, modelTxt)
+			}
+			switch {
+			case !st.StartedAt.IsZero() && !st.FinishedAt.IsZero():
+				parts = append(parts, st.StartedAt.Local().Format("15:04")+" to "+st.FinishedAt.Local().Format("15:04"))
+			case !st.StartedAt.IsZero():
+				parts = append(parts, "since "+st.StartedAt.Local().Format("15:04"))
+			case l.Queued:
+				parts = append(parts, "queued")
+			case i > l.StageIndex:
+				parts = append(parts, "next")
+			}
+			if !st.SignedOff.IsZero() {
+				parts = append(parts, "signed off "+st.SignedOff.Local().Format("15:04"))
+			}
+			alpha := float32(1)
+			if l.Queued || i > l.StageIndex {
+				alpha = 0.6
+			}
+			entries = append(entries, castEntry{
+				face:   *sf,
+				prov:   prov,
+				title:  cmp.Or(sf.Title, st.Agent),
+				detail: strings.Join(parts, ", "),
+				alpha:  alpha,
+			})
+		}
+	} else if sf := sidebar.FaceFor(nil, l.Agent, l.Face); sf != nil {
+		var parts []string
+		if d := DriverText(l); d != "" {
+			parts = append(parts, d)
+		}
+		if !l.Start.IsZero() {
+			parts = append(parts, "since "+l.Start.Local().Format("15:04"))
+		} else if l.Queued {
+			parts = append(parts, "queued")
+		}
+		alpha := float32(1)
+		if l.Queued {
+			alpha = 0.6
+		}
+		entries = append(entries, castEntry{
+			face:   *sf,
+			prov:   l.Driver.Provider,
+			title:  cmp.Or(sf.Title, l.Agent),
+			detail: strings.Join(parts, ", "),
+			alpha:  alpha,
+		})
+	}
+	if len(entries) == 0 {
+		return layout.Dimensions{}
+	}
+	host := f.host(l.Workspace)
+	children := make([]layout.FlexChild, 0, len(entries))
+	for i, e := range entries {
+		topPad := unit.Dp(0)
+		if i > 0 {
+			topPad = 10
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: topPad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				titleCol := th.Fg
+				detailCol := th.Muted
+				if e.alpha < 1 {
+					titleCol = theme.Mix(th.Sidebar, th.Fg, e.alpha)
+					detailCol = theme.Mix(th.Sidebar, th.Muted, e.alpha)
+				}
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						sz := gtx.Dp(sidebar.Face32)
+						return sidebar.DrawFace(gtx, th, f.Faces, host, e.face, e.prov, sz, th.Sidebar, e.alpha)
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							if e.detail == "" {
+								return txt(th, semi(th.UIFont), theme.Body, titleCol, e.title, 1)(gtx)
+							}
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(txt(th, semi(th.UIFont), theme.Body, titleCol, e.title, 1)),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Top: 2}.Layout(gtx, txt(th, th.UIFont, theme.Small, detailCol, e.detail, 2))
+								}),
+							)
+						})
+					}),
+				)
+			})
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 // inspFacts is the inspector's key-value block: the named agent, driver, why

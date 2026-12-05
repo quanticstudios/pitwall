@@ -190,7 +190,7 @@ func (s *Sidebar) cardTitle(gtx layout.Context, th *theme.Theme, st *model.State
 		fg, f = theme.Mix(th.Fg, th.Muted, 0.28), th.UIFont
 	}
 	items := []item{
-		{w: func(gtx layout.Context) layout.Dimensions { return s.cardMark(gtx, th, st, card) }},
+		{w: func(gtx layout.Context) layout.Dimensions { return s.cardMark(gtx, th, st, card, base) }},
 		{shrink: true, w: func(gtx layout.Context) layout.Dimensions {
 			return label(gtx, th, f, th.Sp(theme.Body), fg, title)
 		}},
@@ -213,8 +213,8 @@ func (s *Sidebar) cardTitle(gtx layout.Context, th *theme.Theme, st *model.State
 	return hrow(gtx, gtx.Constraints.Max.Y, gtx.Dp(7), items...)
 }
 
-// cardMark is the agent's mark, or a terminal for a command or shell.
-func (s *Sidebar) cardMark(gtx layout.Context, th *theme.Theme, st *model.State, card board.Card) layout.Dimensions {
+// cardMark is the agent's mark (or named agent face), or a terminal for a command or shell.
+func (s *Sidebar) cardMark(gtx layout.Context, th *theme.Theme, st *model.State, card board.Card, base color.NRGBA) layout.Dimensions {
 	size := gtx.Dp(16)
 	p := card.Act.Provider
 	switch {
@@ -224,6 +224,15 @@ func (s *Sidebar) cardMark(gtx layout.Context, th *theme.Theme, st *model.State,
 		}
 	case !model.IsAgent(p):
 		p = AgentOf(st, card.Tab)
+	}
+	if card.Kind != board.KindTask {
+		if face := FaceFor(st, card.Tab.Lane.Agent, card.Tab.Lane.Face); face != nil {
+			var prov model.Provider
+			if model.IsAgent(p) {
+				prov = p
+			}
+			return DrawFace(gtx, th, s.faceCache(), card.Host, *face, prov, size, base, 1)
+		}
 	}
 	if !model.IsAgent(p) {
 		return drawCentered(gtx, size, func(gtx layout.Context) layout.Dimensions {

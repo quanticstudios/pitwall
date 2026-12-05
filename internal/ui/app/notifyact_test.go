@@ -1,13 +1,18 @@
 package app
 
 import (
+	"bytes"
+	"image/png"
+	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
 
 func TestNotifyRule(t *testing.T) {
@@ -72,6 +77,33 @@ func TestNotifySendArgs(t *testing.T) {
 	}
 	if got := notifySendArgs(false, false, false, "ws", "t", "b"); got[1] != "--urgency=normal" {
 		t.Errorf("not urgent: %q", got)
+	}
+}
+
+func TestNotifySendArgsWithIconAndPNG(t *testing.T) {
+	args := notifySendArgsWithIcon(false, true, false, "ws", "/tmp/face.png", "Designer", "Done")
+	idxIcon := slices.Index(args, "--icon=/tmp/face.png")
+	idxSep := slices.Index(args, "--")
+	if idxIcon < 0 || idxIcon >= idxSep {
+		t.Fatalf("expected --icon before -- in %q", args)
+	}
+
+	var cache sidebar.FaceCache
+	face := &model.AgentFace{Name: "designer", Title: "Designer", Color: "#CF8A28", Glyph: "pen"}
+	path := notifyFaceIcon(&cache, "", face, model.ProviderClaude)
+	if path == "" {
+		t.Fatal("notifyFaceIcon returned empty path")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read icon PNG: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatalf("decode icon PNG: %v", err)
+	}
+	if img.Bounds().Dx() != 48 || img.Bounds().Dy() != 48 {
+		t.Fatalf("icon bounds = %v, want 48x48", img.Bounds())
 	}
 }
 

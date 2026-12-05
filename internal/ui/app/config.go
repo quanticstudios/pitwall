@@ -66,7 +66,7 @@ func reportProblems(probs []string, last *string) {
 	if len(body) > 8 {
 		body = append(body[:8:8], fmt.Sprintf("… and %d more (pitwall config check)", len(probs)-8))
 	}
-	go desktopCommand(context.Background(), false, "config", "pitwall config has problems", strings.Join(body, "\n")).Run()
+	go desktopCommand(context.Background(), false, "config", "", "pitwall config has problems", strings.Join(body, "\n")).Run()
 }
 
 // refreshSchemas rewrites the schema files when they differ from this

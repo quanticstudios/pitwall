@@ -164,9 +164,13 @@ func TestInspectorFacts(t *testing.T) {
 	if h.v.mapRect.Dx() != 1440-int(inspW) {
 		t.Errorf("map %d wide beside the inspector, want %d", h.v.mapRect.Dx(), 1440-int(inspW))
 	}
-	secs := inspSections(h.th, f, w5, "main", &h.v.insp)
-	if len(secs) < 6 {
-		t.Fatalf("%d sections", len(secs))
+	secs, qRow := inspSections(h.th, f, w5, "main", &h.v.insp)
+	if len(secs) < 6 || qRow != -1 {
+		t.Fatalf("%d sections, qRow %d", len(secs), qRow)
+	}
+	namedSecs, _ := inspSections(h.th, f, &graph.Lane{ID: w5.ID, Ticket: w5.Ticket, Agent: "designer", Driver: w5.Driver}, "main", &h.v.insp)
+	if len(namedSecs) != len(secs)+1 {
+		t.Fatalf("named lane sections = %d, want %d (Cast added)", len(namedSecs), len(secs)+1)
 	}
 	kv := inspFacts(w5, "main")
 	want := [][2]string{{"Driver", DriverText(w5)}, {"Why", "second red CI run"}, {"Before", "sol-xhigh"}, {"Branch", "eng-3534-cdp-endpoint"}, {"Lands", "PR #651 into main"}}

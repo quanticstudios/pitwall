@@ -521,6 +521,15 @@ func (v *view) tabQueueLabel(ws model.Workspace) string {
 func (s *Sidebar) stateIcon(gtx layout.Context, v *view, ws model.Workspace, a *model.Activity, isActive bool, base color.NRGBA) layout.Dimensions {
 	th := v.th
 	sz := gtx.Dp(12)
+	if face := FaceFor(v.st, ws.Lane.Agent, ws.Lane.Face); face != nil {
+		// Draw the 16dp named-agent face centred on the 12dp slot so titles
+		// stay aligned, with the agent family mark as a corner badge.
+		d := gtx.Dp(Face16)
+		off := op.Offset(image.Pt((sz-d)/2, (sz-d)/2)).Push(gtx.Ops)
+		DrawFace(gtx, th, s.faceCache(), s.faceHost(ws.ID), *face, v.agent[ws.ID], d, base, 1)
+		off.Pop()
+		return layout.Dimensions{Size: image.Pt(sz, sz)}
+	}
 	if ag := v.agent[ws.ID]; ag != "" {
 		if f := s.tabFavicon(v, ws); f != nil {
 			return badged(gtx, f, func(gtx layout.Context, size int) { AgentMark(gtx, ag, size, th.Fg) }, base)

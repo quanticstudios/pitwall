@@ -89,7 +89,8 @@ type App struct {
 	inserts map[int]*chatView
 	reader  readerView
 
-	icons map[string]*iconFetch // by machine and hash, for the rows' repo icons
+	icons map[string]*iconFetch // by machine and hash, for the rows' repo icons and agent avatars
+	faces sidebar.FaceCache     // decoded named-agent portraits and glyphs
 
 	// triage is the Agents feed, which the list shows while list.feed.
 	triage triageView
@@ -124,6 +125,8 @@ func Run(w *app.Window, th *theme.Theme, dir string) error {
 	// why: no machine is the phone's own; a worker's state shows on its parent's strip, a tap opens its row.
 	a.sb.AllHosts, a.sb.SeparateWorkers, a.sb.Rev = true, true, 1
 	a.sb.RepoIcons = a.repoIcon
+	a.faces.Fetch = a.agentAvatar
+	a.sb.Faces = &a.faces
 	a.sb.Restartable = a.restartable
 	a.pair.init()
 	if ms, err := phone.LoadMachines(dir); err != nil {

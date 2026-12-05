@@ -76,3 +76,74 @@ func (a *App) repoIcon(_, dir string) (proto.FaviconResult, bool) {
 	})
 	return r, false
 }
+
+// machineIDForHost resolves a sidebar host label (machine ID, machine name, or
+// "" when showing one machine) back to its paired machine ID.
+func (a *App) machineIDForHost(host string) string {
+	if a.fleet == nil {
+		return host
+	}
+	if host == "" {
+		if l := a.shown(); l != nil {
+			return l.m.ID
+		}
+		if len(a.fleet.Machines) > 0 {
+			return a.fleet.Machines[0].ID
+		}
+		return ""
+	}
+	for _, m := range a.fleet.Machines {
+		if m.ID == host || m.Name == host {
+			return m.ID
+		}
+	}
+	return host
+}
+
+// agentAvatar is a.faces.Fetch: retrieves a named agent's portrait bytes by
+// content hash over GET /api/icon/{hash}, sharing the per-machine icon cache.
+func (a *App) agentAvatar(host, hash string) (name string, data []byte, ok bool) {
+	if hash == "" || hash == remote.NoIcon {
+		return "", nil, true
+	}
+	machine := a.machineIDForHost(host)
+	if machine == "" {
+		return "", nil, false
+	}
+	if a.icons == nil {
+		a.icons = map[string]*iconFetch{}
+	}
+	k := machine + "\x00" + hash
+	f := a.icons[k]
+	if f == nil {
+		f = &iconFetch{}
+		a.icons[k] = f
+	}
+	switch {
+	case f.done:
+		if f.svg {
+			return "avatar.svg", f.data, true
+		}
+		return "avatar", f.data, true
+	case f.busy || time.Now().Before(f.retry):
+		return "", nil, false
+	}
+	f.busy = true
+	var got []byte
+	var svg bool
+	a.do(machine, func(ctx context.Context, c *phone.Client) (err error) {
+		got, svg, err = c.Icon(ctx, hash)
+		return err
+	}, func(err error) {
+		f.busy = false
+		switch {
+		case err == nil:
+			f.data, f.svg, f.done = got, svg, true
+		case errors.Is(err, phone.ErrNoIcon):
+			f.done = true
+		default:
+			f.retry = time.Now().Add(iconRetry)
+		}
+	})
+	return "", nil, false
+}

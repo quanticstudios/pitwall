@@ -138,8 +138,14 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 	y := float32(11)
 	muted := th.Muted
 	inner := W - 2*pad
-	// Head: mark, ticket, and how long or when.
-	p.mark(graph.Point{X: pad, Y: y + 1}, 16, l.Driver.Provider, 1)
+	// Head: face (or mark), ticket, and how long or when.
+	ticketX := pad + 24
+	if face := sidebar.FaceFor(nil, l.Agent, l.Face); face != nil {
+		p.face(graph.Point{X: pad, Y: y - 1}, float32(sidebar.Face20), f.Faces, f.host(l.Workspace), *face, l.Driver.Provider, bg, 1)
+		ticketX = pad + 28
+	} else {
+		p.mark(graph.Point{X: pad, Y: y + 1}, 16, l.Driver.Provider, 1)
+	}
 	ticket := l.Ticket
 	if ticket == "" {
 		ticket = l.Branch
@@ -162,7 +168,7 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 		call.Add(gtx.Ops)
 		o.Pop()
 	}
-	p.textW(graph.Point{X: pad + 24, Y: y - 1}, semi(mono(th)), theme.Body, th.Fg, ticket, inner-24-agoW-8)
+	p.textW(graph.Point{X: ticketX, Y: y - 1}, semi(mono(th)), theme.Body, th.Fg, ticket, inner-(ticketX-pad)-agoW-8)
 	y += 24
 	if l.Title != "" {
 		p.textW(graph.Point{X: pad, Y: y}, th.UIFont, theme.Body, th.Fg, l.Title, inner)
@@ -252,11 +258,16 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 		g := gtx
 		g.Constraints = layout.Constraints{Max: image.Pt(int(p.dp(inner)), 1<<16)}
 		o := op.Offset(p.pt(graph.Point{X: pad, Y: y}).Round()).Push(gtx.Ops)
-		d := sidebar.DrawMiniCrew(g, th, bg, items, func(it crew.Item) model.Provider {
+		d := sidebar.DrawMiniCrewFaces(g, th, bg, items, func(it crew.Item) model.Provider {
 			if it.Worker == nil {
 				return "" // a subagent: its state's dot
 			}
 			return f.Agents[it.Worker.ID]
+		}, f.Faces, func(it crew.Item) (*model.AgentFace, string) {
+			if it.Worker == nil || f.CrewFaces == nil {
+				return nil, ""
+			}
+			return f.CrewFaces[it.Worker.ID], f.host(it.Worker.ID)
 		}, f.Now)
 		o.Pop()
 		y += float32(d.Size.Y) / p.px
