@@ -204,7 +204,9 @@ func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *insp
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 8, Right: 8}.Layout(gtx, txt(th, mono(th), theme.Small, th.Muted, cmpStr(l.Ticket, l.Branch), 1))
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return statePill(gtx, th, l) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return statePill(gtx, th, l, clockDelta(gtx.Now, f.Now))
+			}),
 		)
 	})
 	if l.Title != "" {
@@ -294,11 +296,33 @@ func (v *View) inspActs(gtx layout.Context, th *theme.Theme, f Frame, l *graph.L
 	return layout.Dimensions{Size: size}
 }
 
+// statePillText is a lane's current state word for the card and inspector
+// header (keeping total elapsed time in the card header and inspector meter).
+func statePillText(l *graph.Lane, delta time.Duration) string {
+	switch {
+	case l.Queued:
+		return "Queued"
+	case needsYou(l):
+		return "Needs you"
+	case l.Attention == graph.AttentionFailed:
+		return "Failed"
+	case l.Stage == graph.StageMerged:
+		return "Merged"
+	case stalled(l, delta):
+		return "Stalled"
+	case l.State == model.LaneIdle:
+		return "Idle"
+	case l.State == model.LaneDone && l.Stage < graph.StagePR:
+		return "Done"
+	}
+	return StateText(l)
+}
+
 // statePill is the lane's state in its color, as Crew's pills.
-func statePill(gtx layout.Context, th *theme.Theme, l *graph.Lane) layout.Dimensions {
-	col := laneColor(th, l)
+func statePill(gtx layout.Context, th *theme.Theme, l *graph.Lane, delta time.Duration) layout.Dimensions {
+	col := laneColorAt(th, l, delta)
 	m := op.Record(gtx.Ops)
-	d := layout.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, txt(th, th.UIFont, theme.Small, th.Readable(col, th.Sidebar), StateText(l), 1))
+	d := layout.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, txt(th, th.UIFont, theme.Small, th.Readable(col, th.Sidebar), statePillText(l, delta), 1))
 	call := m.Stop()
 	rr := gtx.Dp(theme.RadiusControl)
 	paint.FillShape(gtx.Ops, theme.Mix(th.Sidebar, col, 0.16), clip.UniformRRect(image.Rectangle{Max: d.Size}, rr).Op(gtx.Ops))
@@ -309,7 +333,11 @@ func statePill(gtx layout.Context, th *theme.Theme, l *graph.Lane) layout.Dimens
 // meter is the attempt's elapsed time against its timebox, on a bar to
 // twice the timebox, when its parent hears: the mockup's meter.
 func meter(gtx layout.Context, th *theme.Theme, l *graph.Lane, now time.Time) layout.Dimensions {
-	e, box := int(l.Elapsed.Minutes()), int(l.Timebox.Minutes())
+	if gtx.Now.After(now) {
+		now = gtx.Now
+	}
+	el := meterElapsed(l, now)
+	e, box := int(el.Minutes()), int(l.Timebox.Minutes())
 	left, right := MeterText(l, now)
 	if box <= 0 || l.Queued || finished(l) {
 		return txt(th, th.UIFont, theme.Body, th.Muted, left, 2)(gtx)
@@ -338,10 +366,20 @@ func meter(gtx layout.Context, th *theme.Theme, l *graph.Lane, now time.Time) la
 	)
 }
 
+func meterElapsed(l *graph.Lane, now time.Time) time.Duration {
+	el := l.Elapsed
+	if runningClock(l) && !now.IsZero() {
+		if d := now.Sub(l.Start); d > el {
+			el = d
+		}
+	}
+	return el
+}
+
 // MeterText is the meter's two labels: "38 of 30 min, small lane" and
 // "past timebox", or one line for a finished or queued lane.
 func MeterText(l *graph.Lane, now time.Time) (string, string) {
-	e, box := int(l.Elapsed.Minutes()), int(l.Timebox.Minutes())
+	e, box := int(meterElapsed(l, now).Minutes()), int(l.Timebox.Minutes())
 	switch {
 	case l.Queued:
 		return "Not started yet", ""

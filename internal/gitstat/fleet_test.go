@@ -1,6 +1,9 @@
 package gitstat
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestOriginDefaultBranch(t *testing.T) {
 	dir := repo(t)
@@ -18,6 +21,77 @@ func TestOriginDefaultBranch(t *testing.T) {
 	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/main")
 	if got := OriginDefaultBranch(t.Context(), dir); got != "" {
 		t.Fatalf("origin/HEAD pointing outside origin: %q, want unknown", got)
+	}
+}
+
+func TestDefaultBranchWithoutRemote(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "empty.gitconfig"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	dir := repo(t)
+	runGit(t, dir, "branch", "-m", "main", "master")
+	st, err := Stats(t.Context(), dir)
+	if err != nil || st.DefaultBranch != "master" {
+		t.Fatalf("no remote on master: %+v, %v; want DefaultBranch master", st, err)
+	}
+	runGit(t, dir, "switch", "-c", "feature")
+	writeFile(t, dir, "a.txt", "hi\n")
+	commit(t, dir)
+	st, err = Stats(t.Context(), dir)
+	if err != nil || st.DefaultBranch != "master" || st.Pushed {
+		t.Fatalf("no remote on feature: %+v, %v; want DefaultBranch master, Pushed false", st, err)
+	}
+	runGit(t, dir, "switch", "-c", "stacked")
+	writeFile(t, dir, "b.txt", "next\n")
+	commit(t, dir)
+	st, err = StatsFrom(t.Context(), dir, "feature")
+	if err != nil || st.DefaultBranch != "master" || st.Base != "refs/heads/feature" {
+		t.Fatalf("no remote stacked: %+v, %v; want DefaultBranch master, Base refs/heads/feature", st, err)
+	}
+
+	// With no main/master, no init.defaultBranch, and a non-bare repo, the
+	// main checkout's current feature branch must not be reported as default.
+	runGit(t, dir, "branch", "-D", "master")
+	wt := filepath.Join(t.TempDir(), "worker-feature")
+	runGit(t, dir, "worktree", "add", "-b", "worker-feature", wt, "feature")
+	writeFile(t, wt, "c.txt", "wt\n")
+	commit(t, wt)
+	st, err = Stats(t.Context(), dir)
+	if err != nil || st.DefaultBranch != "" {
+		t.Fatalf("non-bare without main/master: %+v, %v; want empty DefaultBranch", st, err)
+	}
+	st, err = StatsFrom(t.Context(), wt, "feature")
+	if err != nil || st.DefaultBranch != "" {
+		t.Fatalf("linked worktree without main/master: %+v, %v; want empty DefaultBranch", st, err)
+	}
+
+	// init.defaultBranch is used only when that branch exists in the repo.
+	runGit(t, dir, "config", "init.defaultBranch", "trunk")
+	st, err = Stats(t.Context(), dir)
+	if err != nil || st.DefaultBranch != "" {
+		t.Fatalf("missing init.defaultBranch target: %+v, %v; want empty DefaultBranch", st, err)
+	}
+	runGit(t, dir, "branch", "trunk", "feature")
+	st, err = Stats(t.Context(), dir)
+	if err != nil || st.DefaultBranch != "trunk" {
+		t.Fatalf("init.defaultBranch trunk: %+v, %v; want DefaultBranch trunk", st, err)
+	}
+	st, err = StatsFrom(t.Context(), wt, "trunk")
+	if err != nil || st.DefaultBranch != "trunk" || st.Base != "refs/heads/trunk" {
+		t.Fatalf("linked worktree with init.defaultBranch: %+v, %v; want DefaultBranch trunk, Base refs/heads/trunk", st, err)
+	}
+
+	// A bare repository's HEAD is a valid default-branch fallback for its worktrees.
+	bare := filepath.Join(t.TempDir(), "bare.git")
+	runGit(t, dir, "clone", "--bare", dir, bare)
+	runGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	bwt := filepath.Join(t.TempDir(), "bare-worker")
+	runGit(t, bare, "worktree", "add", "-b", "bare-worker", bwt, "trunk")
+	writeFile(t, bwt, "d.txt", "bare\n")
+	commit(t, bwt)
+	st, err = StatsFrom(t.Context(), bwt, "trunk")
+	if err != nil || st.DefaultBranch != "trunk" {
+		t.Fatalf("bare repo worktree: %+v, %v; want DefaultBranch trunk", st, err)
 	}
 }
 

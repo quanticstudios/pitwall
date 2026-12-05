@@ -22,14 +22,16 @@ import (
 
 // LaneColor is the mark color of a Crew lane in state st, its worker in
 // WorkRail group g: amber waits on you, red is stuck, blue moves, purple
-// has a PR open, green merged, muted is done.
+// has a PR open, green merged, soft green done, muted idle.
 func LaneColor(th *theme.Theme, st model.LaneState, g model.WorkGroup) color.NRGBA {
 	switch st {
 	case model.LanePROpen:
 		return th.Purple
 	case model.LaneMerged:
 		return th.Green
-	case model.LaneIdle, model.LaneDone:
+	case model.LaneDone:
+		return th.StateDone
+	case model.LaneIdle:
 		return th.Muted
 	case model.LaneFailed:
 		return th.Red
@@ -78,6 +80,10 @@ func LaneSegment(gtx layout.Context, th *theme.Theme, r image.Rectangle, rad int
 		col = theme.Mix(bg, th.Yellow, 0.80)
 	case model.LaneFailed:
 		col = theme.Mix(bg, th.Red, 0.70)
+	case model.LaneDone:
+		col = theme.Mix(bg, th.Green, 0.55)
+	case model.LaneMerged:
+		col = th.Green
 	default:
 		col = theme.Mix(bg, th.Muted, 0.45)
 	}
@@ -168,6 +174,8 @@ func drawMiniCrew(gtx layout.Context, th *theme.Theme, bg color.NRGBA, items []c
 		mo := op.Offset(image.Pt(0, (h-mark)/2)).Push(gtx.Ops)
 		if a := agentOf(it); a != "" {
 			AgentMark(gtx, a, mark, th.Fg)
+		} else if it.State == model.LaneDone {
+			drawIcon(gtx, icCircleCheck, gtx.Dp(11), th.Readable(th.StateDone, bg), 0)
 		} else {
 			d := gtx.Dp(6)
 			paint.FillShape(gtx.Ops, LaneColor(th, it.State, it.Group), clip.Ellipse{Min: image.Pt((mark-d)/2, (mark-d)/2), Max: image.Pt((mark+d)/2, (mark+d)/2)}.Op(gtx.Ops))

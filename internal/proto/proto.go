@@ -316,7 +316,10 @@ const Version = 18
 // Level 122 added RespawnAs and FleetMessages for the fleet view.
 //
 // Level 123 added the confirmed pane for RespawnAs and paged FleetMessages.
-const Level = 123
+//
+// Level 124 added Activity.ReportStatus so a completed turn's report status
+// (done, blocked or progress) persists across restarts and report eviction.
+const Level = 124
 
 const FleetRoutingLevel = 117
 const FleetLaunchPathsLevel = 119

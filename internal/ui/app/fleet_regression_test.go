@@ -18,6 +18,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/fleet"
 )
 
@@ -58,6 +59,7 @@ func TestFleetScopeFiltersGraph(t *testing.T) {
 		t.Fatalf("scoped graph: %+v", f.Graph)
 	}
 	delete(st.Fleet, "other")
+	st.Version++
 	f, _ = u.fleetFrame(&st, time.Now())
 	if u.fleet.view.Scope != "" || len(f.Graph.Orchestrators) != 1 || f.Graph.Orchestrators[0].ID != "orch" {
 		t.Fatalf("scope after the orchestrator left: %q, %+v", u.fleet.view.Scope, f.Graph.Orchestrators)
@@ -264,5 +266,249 @@ func TestFleetFailedJournalReadWaitsToRetry(t *testing.T) {
 	}
 	if got := len(b.Sent()); got != 1 {
 		t.Fatalf("sent %d requests in three frames, want one", got)
+	}
+}
+
+func TestFleetLiveClockAndStageUpdates(t *testing.T) {
+	u, b, _, _, _ := fleetWindow(t)
+	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	// Give w4 no Lane.Start and only WorkerHistory, so elapsed comes from the worker start.
+	for i := range b.st.Workspaces {
+		if b.st.Workspaces[i].ID == "w4" {
+			b.st.Workspaces[i].Lane.Start = time.Time{}
+			b.st.Workspaces[i].Lane.AttemptStart = time.Time{}
+		}
+	}
+	delete(b.st.PRs, "w4")
+	s := b.st.Stats["w4"]
+	s.Pushed = false
+	b.st.Stats["w4"] = s
+	b.st.WorkerHistory = map[string][]model.WorkerEvent{
+		"w4": {{State: model.LaneWorking, At: now.Add(-12 * time.Minute)}},
+	}
+	st := b.State()
+	f0, _ := u.fleetFrame(&st, now)
+	f1, _ := u.fleetFrame(&st, now.Add(2*time.Minute))
+	lane := func(f fleet.Frame) *graph.Lane {
+		for _, l := range f.Graph.Lanes() {
+			if l.ID == "w4" {
+				return l
+			}
+		}
+		t.Fatal("w4 missing from fleet frame")
+		return nil
+	}
+	if l0, l1 := lane(f0), lane(f1); l0.Elapsed != 12*time.Minute || l1.Elapsed != 14*time.Minute || l0.Stage != graph.StageWorking {
+		t.Fatalf("t0=%v(%v) t0+2m=%v, want 12m(Working) and 14m", l0.Elapsed, l0.Stage, l1.Elapsed)
+	}
+	// A state update marking w4's branch pushed moves its stage to Pushed on the next frame.
+	s.Pushed = true
+	b.st.Stats["w4"] = s
+	b.st.Version++
+	st = b.State()
+	f2, _ := u.fleetFrame(&st, now.Add(2*time.Minute))
+	if got := lane(f2).Stage; got != graph.StagePushed {
+		t.Fatalf("stage after push = %v, want Pushed", got)
+	}
+	// Opening a PR advances w4 to PR.
+	b.st.PRs["w4"] = model.PR{Number: 901, State: model.PROpen}
+	b.st.Version++
+	st = b.State()
+	f3, _ := u.fleetFrame(&st, now.Add(3*time.Minute))
+	if l3 := lane(f3); l3.Stage != graph.StagePR || l3.Elapsed != 15*time.Minute {
+		t.Fatalf("after PR open: stage=%v elapsed=%v, want PR and 15m", l3.Stage, l3.Elapsed)
+	}
+}
+
+func TestFleetDefaultScopeToFocusedTab(t *testing.T) {
+	u, b, keys, frame, _ := fleetWindow(t)
+	// Add a second orchestrator with a worker and grandchild crew tab, plus a standalone tab with no workers.
+	b.st.Workspaces = append(b.st.Workspaces,
+		model.Workspace{ID: "arke", SessionID: "s1", Name: "arke", NameSet: true, RepoRoot: "/src/arke", Branch: "main"},
+		model.Workspace{ID: "a1", SessionID: "s1", Parent: "arke", Name: "eng-3624", NameSet: true, RepoRoot: "/src/arke", Branch: "eng-3624"},
+		model.Workspace{ID: "a1kid", SessionID: "s1", Parent: "a1", Name: "sub", NameSet: true, RepoRoot: "/src/arke", Branch: "eng-3624"},
+		model.Workspace{ID: "notes", SessionID: "s1", Name: "notes", NameSet: true, RepoRoot: "/src/notes", Branch: "main"},
+	)
+	b.st.Panes = append(b.st.Panes,
+		model.Pane{ID: "parke", WorkspaceID: "arke", Provider: model.ProviderClaude},
+		model.Pane{ID: "pa1", WorkspaceID: "a1", Provider: model.ProviderCodex},
+		model.Pane{ID: "pa1kid", WorkspaceID: "a1kid", Provider: model.ProviderClaude},
+		model.Pane{ID: "pnotes", WorkspaceID: "notes"},
+	)
+	b.st.Activities = append(b.st.Activities, model.Activity{PaneID: "pa1", WorkspaceID: "a1", Provider: model.ProviderCodex, State: model.StateWorking})
+	frame()
+
+	openOn := func(ws, pane string) fleet.Frame {
+		t.Helper()
+		st := b.State()
+		u.nav.selectWorkspace(&st, ws, pane)
+		frame()
+		keys(press("F", ctrlAlt))
+		if !u.fleet.on {
+			t.Fatalf("Fleet did not open on %s", ws)
+		}
+		st = b.State()
+		f, _ := u.fleetFrame(&st, time.Now())
+		return f
+	}
+	closeFleet := func() {
+		keys(press(key.NameEscape, 0))
+		if u.fleet.on {
+			t.Fatal("Fleet did not close")
+		}
+	}
+
+	// 1. Focused on orchestrator tab "arke": shows only arke's fleet, All stays in dropdown choices.
+	f := openOn("arke", "parke")
+	if u.fleet.view.Scope != "arke" || u.fleet.view.FallbackAll {
+		t.Fatalf("on arke: scope=%q fallback=%v, want arke and false", u.fleet.view.Scope, u.fleet.view.FallbackAll)
+	}
+	if len(f.Orchestrators) != 2 || len(f.Graph.Orchestrators) != 1 || len(f.Graph.Lanes()) != 1 || f.Graph.Lanes()[0].ID != "a1" {
+		t.Fatalf("on arke: choices=%d graphOrchs=%d lanes=%d", len(f.Orchestrators), len(f.Graph.Orchestrators), len(f.Graph.Lanes()))
+	}
+	closeFleet()
+
+	// 2. Focused on worker tab "a1": defaults to its orchestrator's fleet ("arke").
+	f = openOn("a1", "pa1")
+	if u.fleet.view.Scope != "arke" || u.fleet.view.FallbackAll || len(f.Graph.Lanes()) != 1 {
+		t.Fatalf("on worker a1: scope=%q fallback=%v lanes=%d", u.fleet.view.Scope, u.fleet.view.FallbackAll, len(f.Graph.Lanes()))
+	}
+	closeFleet()
+
+	// 3. Focused on grandchild crew tab "a1kid": resolves up to "arke".
+	f = openOn("a1kid", "pa1kid")
+	if u.fleet.view.Scope != "arke" || u.fleet.view.FallbackAll {
+		t.Fatalf("on grandchild a1kid: scope=%q fallback=%v", u.fleet.view.Scope, u.fleet.view.FallbackAll)
+	}
+	closeFleet()
+
+	// 4. Focused on tab with no workers ("notes"): falls back to All and marks FallbackAll.
+	f = openOn("notes", "pnotes")
+	if u.fleet.view.Scope != "" || !u.fleet.view.FallbackAll {
+		t.Fatalf("on notes: scope=%q fallback=%v, want empty and true", u.fleet.view.Scope, u.fleet.view.FallbackAll)
+	}
+	if len(f.Graph.Orchestrators) != 2 {
+		t.Fatalf("on notes fallback: graphOrchs=%d, want 2", len(f.Graph.Orchestrators))
+	}
+	closeFleet()
+}
+
+func TestFleetFrameCachedWithinOneSecond(t *testing.T) {
+	u, b, _, _, _ := fleetWindow(t)
+	b.st.Version = 1
+	st := b.State()
+	t0 := time.Date(2026, 12, 4, 16, 0, 0, 0, time.UTC)
+
+	u.fleet.cacheBuilds = 0
+	for i := range 30 {
+		u.fleetFrame(&st, t0.Add(time.Duration(i)*33*time.Millisecond))
+	}
+	if u.fleet.cacheBuilds != 1 {
+		t.Fatalf("30 frames inside 1s rebuilt graph %d times, want 1", u.fleet.cacheBuilds)
+	}
+
+	// Advancing by 1s allows the next rebuild.
+	u.fleetFrame(&st, t0.Add(time.Second))
+	if u.fleet.cacheBuilds != 2 {
+		t.Fatalf("after +1s rebuilt %d times, want 2", u.fleet.cacheBuilds)
+	}
+
+	// A real state version bump rebuilds immediately within the same second.
+	st.Version = 2
+	u.fleetFrame(&st, t0.Add(time.Second+50*time.Millisecond))
+	if u.fleet.cacheBuilds != 3 {
+		t.Fatalf("after state version change rebuilt %d times, want 3", u.fleet.cacheBuilds)
+	}
+}
+
+func TestFleetSessionSwitchUpdatesScopeAndFallback(t *testing.T) {
+	u, b, keys, frame, _ := fleetWindow(t)
+	b.st.Sessions = append(b.st.Sessions,
+		model.Session{ID: "s2", Name: "second"},
+		model.Session{ID: "s3", Name: "third"},
+	)
+	b.st.Workspaces = append(b.st.Workspaces,
+		model.Workspace{ID: "s2notes", SessionID: "s2", Name: "notes", NameSet: true, RepoRoot: "/src/notes", Branch: "main"},
+		model.Workspace{ID: "s2orch", SessionID: "s2", Name: "s2orch", NameSet: true, RepoRoot: "/src/r2", Branch: "main"},
+		model.Workspace{ID: "s2w1", SessionID: "s2", Parent: "s2orch", Name: "s2w1", NameSet: true, RepoRoot: "/src/r2", Branch: "feat"},
+		model.Workspace{ID: "s3orch", SessionID: "s3", Name: "s3orch", NameSet: true, RepoRoot: "/src/r3", Branch: "main"},
+		model.Workspace{ID: "s3w1", SessionID: "s3", Parent: "s3orch", Name: "s3w1", NameSet: true, RepoRoot: "/src/r3", Branch: "feat"},
+	)
+	b.st.Panes = append(b.st.Panes,
+		model.Pane{ID: "ps2notes", WorkspaceID: "s2notes"},
+		model.Pane{ID: "ps2orch", WorkspaceID: "s2orch", Provider: model.ProviderClaude},
+		model.Pane{ID: "ps2w1", WorkspaceID: "s2w1", Provider: model.ProviderCodex},
+		model.Pane{ID: "ps3orch", WorkspaceID: "s3orch", Provider: model.ProviderClaude},
+		model.Pane{ID: "ps3w1", WorkspaceID: "s3w1", Provider: model.ProviderCodex},
+	)
+	b.st.Version++
+	frame()
+
+	// Open Fleet on s1's orchestrator.
+	keys(press("F", ctrlAlt))
+	if !u.fleet.on || u.fleet.view.Scope != "orch" || u.fleet.view.FallbackAll {
+		t.Fatalf("open on s1: on=%v scope=%q fallback=%v", u.fleet.on, u.fleet.view.Scope, u.fleet.view.FallbackAll)
+	}
+
+	// Switch to s2 focused on a tab with no workers while Fleet is open:
+	// scope falls back to All with FallbackAll set so the dropdown shows "All (no workers here)".
+	st := b.State()
+	u.nav.session, u.nav.workspace, u.fleet.ws = "s2", "s2notes", "s2notes"
+	u.syncFleetScope(&st)
+	if u.fleet.view.Scope != "" || !u.fleet.view.FallbackAll {
+		t.Fatalf("switch to s2notes while open: scope=%q fallback=%v, want empty and true", u.fleet.view.Scope, u.fleet.view.FallbackAll)
+	}
+
+	// Switch to s3 focused on an orchestrator tab while Fleet is open:
+	// scope follows s3orch with FallbackAll false.
+	u.nav.session, u.nav.workspace, u.fleet.ws = "s3", "s3orch", "s3orch"
+	u.syncFleetScope(&st)
+	if u.fleet.view.Scope != "s3orch" || u.fleet.view.FallbackAll {
+		t.Fatalf("switch to s3orch while open: scope=%q fallback=%v, want s3orch and false", u.fleet.view.Scope, u.fleet.view.FallbackAll)
+	}
+}
+
+func TestFleetReopenResetsMotion(t *testing.T) {
+	prev := anim.Reduced()
+	anim.SetReduced(false)
+	t.Cleanup(func() { anim.SetReduced(prev) })
+
+	u, b, _, _, _ := fleetWindow(t)
+	var r input.Router
+	var ops op.Ops
+	now := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
+	draw := func(st *model.State) {
+		ops.Reset()
+		u.layoutFleet(gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Now: now, Constraints: gl.Exact(image.Pt(1440, 900))}, st)
+		r.Frame(&ops)
+		now = now.Add(time.Millisecond)
+	}
+
+	st := b.State()
+	u.toggleFleet()
+	draw(&st)
+	draw(&st)
+	u.closeFleet()
+
+	// While closed, add another worker and advance a stage so rows and heads shift.
+	b.st.Workspaces = append(b.st.Workspaces, model.Workspace{
+		ID: "w-new", SessionID: "s1", Parent: "orch", Name: "new-worker", NameSet: true,
+		RepoRoot: fakeHome + "/src/pitwall", Branch: "new-worker",
+	})
+	b.st.Panes = append(b.st.Panes, model.Pane{ID: "pw-new", WorkspaceID: "w-new", Provider: model.ProviderCodex})
+	b.st.Activities = append(b.st.Activities, model.Activity{PaneID: "pw-new", WorkspaceID: "w-new", Provider: model.ProviderCodex, State: model.StateWorking})
+	s := b.st.Stats["w4"]
+	s.Pushed = true
+	b.st.Stats["w4"] = s
+	b.st.Version++
+	st = b.State()
+
+	// Reopening Fleet must snap rows/heads immediately (no zero-time immediate animation wakeup).
+	u.toggleFleet()
+	r.WakeupTime()
+	draw(&st)
+	if wake, ok := r.WakeupTime(); ok && wake.IsZero() {
+		t.Fatal("reopening Fleet scheduled an immediate animation frame; mapMotion was not reset")
 	}
 }

@@ -120,6 +120,27 @@ func TestFleetShots(t *testing.T) {
 			a = fleetApp(th, fleetNow)
 			a.links["m1"].hello.Fleet = false
 			shot("tabs-old-server", a)
+
+			// Multi-orchestrator shots: scoped to open tab (with Done, Idle, Merged,
+			// Needs you, PR open + compact legend), scope menu open, and solo fallback.
+			if w == 390 {
+				m := multiFleetApp(th, fleetNow)
+				m.showChat("m1", "p-oa")
+				m.fleetUI.ret, m.fleetUI.retM = m.chat, m.chatM
+				m.chat, m.chatM = nil, ""
+				m.openFleet("")
+				shot("fleet-tab-scoped", m)
+
+				m.fleetUI.scopeOpen = true
+				shot("fleet-scope-menu", m)
+
+				solo := multiFleetApp(th, fleetNow)
+				solo.showChat("m1", "p-solo")
+				solo.fleetUI.ret, solo.fleetUI.retM = solo.chat, solo.chatM
+				solo.chat, solo.chatM = nil, ""
+				solo.openFleet("")
+				shot("fleet-fallback-no-workers", solo)
+			}
 		}
 	}
 }

@@ -82,6 +82,7 @@ const (
 	finishedSubagentWindow = crew.FinishedSubagentWindow
 	finishedSubagentGrace  = crew.FinishedSubagentGrace
 	crewTrackTipDelay      = 250 * time.Millisecond
+	crewCircleCheck        = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M9 12l2 2 4-4"
 )
 
 // laneUI holds per-lane interactive widgets across frames, keyed by lane key.
@@ -868,10 +869,17 @@ func (d *drawer) laneMark(it crewItem, base color.NRGBA, spinning bool) layout.W
 	}
 	return func(gtx layout.Context) layout.Dimensions {
 		slot := gtx.Dp(11)
+		lh := gtx.Sp(unit.Sp(11.5) * 1.35)
+		if it.State == model.LaneDone {
+			y := max(0, (lh-slot)/2)
+			o := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+			sidebar.IconPath(gtx, crewCircleCheck, slot, d.th.Readable(d.th.StateDone, base))
+			o.Pop()
+			return layout.Dimensions{Size: image.Pt(slot, lh)}
+		}
 		sz := gtx.Dp(7)
 		halo := gtx.Dp(3)
 		col := d.itemColor(it)
-		lh := gtx.Sp(unit.Sp(11.5) * 1.35)
 		x := (slot - sz) / 2
 		y := max(0, (lh-sz)/2)
 		if it.State == model.LaneNeedsYou {
@@ -1107,6 +1115,9 @@ func (d *drawer) workerStatusChip(w *Worker, base color.NRGBA) layout.Widget {
 		case w.State == model.LaneMerged:
 			fg = d.th.Readable(d.th.Green, base)
 			ring = theme.Mix(d.th.BorderSubtle, d.th.Green, 0.45)
+		case w.State == model.LaneDone:
+			fg = d.th.Readable(d.th.StateDone, base)
+			ring = theme.Mix(d.th.BorderSubtle, d.th.StateDone, 0.45)
 		case w.State == model.LanePROpen:
 			fg = d.th.Readable(d.th.Purple, base)
 			ring = theme.Mix(d.th.BorderSubtle, d.th.Purple, 0.45)
@@ -1389,7 +1400,7 @@ func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 	return pad(10, 4, 4, 6, func(gtx layout.Context) layout.Dimensions {
 		const fontSize = unit.Sp(11)
 		sw, sh := gtx.Dp(12), gtx.Dp(7)
-		dot := gtx.Dp(7)
+		checkSz := gtx.Dp(11)
 		rad := gtx.Dp(2)
 		swatchGap := gtx.Dp(5)
 		entryGap := gtx.Dp(12)
@@ -1403,7 +1414,7 @@ func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 			lcall, ld := measure(g, d.ui(fontSize, d.c.muted, e.Label))
 			w := sw
 			if e.State == model.LaneDone {
-				w = dot
+				w = checkSz
 			}
 			itemW := w + swatchGap + ld.Size.X
 			if x > 0 && x+entryGap+itemW > gtx.Constraints.Max.X {
@@ -1416,8 +1427,10 @@ func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 			mid := base - int(math.Round(float64(em)*0.27))
 			o := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 			if e.State == model.LaneDone {
-				dy := max(0, (2*mid-dot)/2)
-				circle(gtx, image.Pt(0, dy), dot, d.th.Muted)
+				dy := max(0, (2*mid-checkSz)/2)
+				co := op.Offset(image.Pt(0, dy)).Push(gtx.Ops)
+				sidebar.IconPath(gtx, crewCircleCheck, checkSz, d.th.Readable(d.th.StateDone, d.c.bg))
+				co.Pop()
 			} else {
 				sy := max(0, (2*mid-sh)/2)
 				r := image.Rect(0, sy, sw, sy+sh)

@@ -40,10 +40,12 @@ func TestCrewShot(t *testing.T) {
 				History: []model.WorkerEvent{ev(model.LaneWorking, 110), ev(model.LaneNeedsYou, 5)}},
 			{Worker: model.Worker{ID: "w4", Name: "eng-3536-crew-timebox", Group: model.WorkMoving}, State: model.LanePROpen, StartedAt: ago(45),
 				History: []model.WorkerEvent{ev(model.LaneWorking, 45), ev(model.LaneCI, 21), ev(model.LanePROpen, 10)}},
+			{Worker: model.Worker{ID: "w5", Name: "eng-3537-idle-worker", Group: model.WorkDone}, State: model.LaneIdle, StartedAt: ago(30),
+				History: []model.WorkerEvent{ev(model.LaneWorking, 30), ev(model.LaneIdle, 15)}},
 		},
-		Feed: &flow.Feed{Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Type: "Explore", Start: ago(12), End: ago(8)}}},
+		Feed: &flow.Feed{Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Type: "Explore", Start: ago(12), End: ago(2)}}},
 	}
-	size := image.Pt(432, 420)
+	size := image.Pt(432, 580)
 	win, err := headless.NewWindow(size.X, size.Y)
 	if err != nil {
 		t.Skip("no headless GPU:", err)

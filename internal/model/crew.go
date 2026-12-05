@@ -24,8 +24,10 @@ type WorkerEvent struct {
 }
 
 // WorkerLaneState derives w's current Crew lane phase from st: questions and
-// approvals first, then errors, pending CI on an open PR, active work, merged
-// or failing or open PRs, non-zero pane exits, and completed turns. Anything
+// approvals first, then errors, blocked turns, pending CI on an open PR,
+// active work, merged or failing or open PRs, non-zero pane exits, and
+// completed turns. A turn that ended without DONE and with no question
+// (ReportProgress) is idle; a BLOCKED turn (ReportBlocked) needs you. Anything
 // else (an idle agent, or a tab with no activity yet) is idle, as the sidebar
 // shows it.
 func (s *State) WorkerLaneState(w Workspace) LaneState {
@@ -37,19 +39,21 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 	var acts []Activity
 	for _, a := range s.Activities {
 		if a.WorkspaceID == w.ID {
+			switch a.State {
+			case StateAwaitingInput, StatePendingApproval, StatePlanReady:
+				return LaneNeedsYou
+			}
 			acts = append(acts, a)
 		}
 	}
 	act := Aggregate(acts)
-	if act != nil {
-		switch act.State {
-		case StateAwaitingInput, StatePendingApproval, StatePlanReady:
-			return LaneNeedsYou
-		case StateError:
-			return LaneFailed
-		}
+	if act != nil && act.State == StateError {
+		return LaneFailed
 	}
 	pr, hasPR := s.PRs[w.ID]
+	if isEndedTurn(act) && act.ReportStatus == ReportBlocked && (!hasPR || pr.State != PRMerged) {
+		return LaneNeedsYou
+	}
 	if hasPR && pr.State == PROpen && pr.CI() == CheckPending {
 		return LaneCI
 	}
@@ -89,18 +93,21 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 	if hasPanes && allExited && anyFailed {
 		return LaneFailed
 	}
-	if act != nil {
-		switch act.State {
-		case StateCompleted, StatePROpen, StateParked:
-			return LaneDone
-		case StateWorking:
-			if act.Background {
-				return LaneDone
-			}
+	if isEndedTurn(act) {
+		if act.ReportStatus == ReportProgress {
+			return LaneIdle
 		}
+		return LaneDone
 	}
 	if hasPanes && allExited {
 		return LaneDone
 	}
 	return LaneIdle
+}
+
+func isEndedTurn(a *Activity) bool {
+	if a == nil {
+		return false
+	}
+	return a.State == StateCompleted || a.State == StatePROpen || a.State == StateParked || (a.State == StateWorking && a.Background)
 }

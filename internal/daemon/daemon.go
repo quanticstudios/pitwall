@@ -2489,8 +2489,11 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		// why: a later SubagentStop can end the hold without another main-turn reply.
 		msg := agent.LastMessage(m.Payload)
 		if !bgEnded && msg != "" && (next.State == model.StateCompleted || bgRunning) {
+			next.ReportStatus, _, _ = parseReport(msg)
 			d.keepReply(p.ID, msg)
 			d.noteReport(*p, msg, now)
+		} else if !bgEnded && next.State != model.StateCompleted && !bgRunning {
+			next.ReportStatus = ""
 		}
 		if next.State == model.StateCompleted && (bgEnded || msg != "") {
 			d.relayReview(p.ID)

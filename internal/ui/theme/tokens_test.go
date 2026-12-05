@@ -2,6 +2,7 @@ package theme
 
 import (
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -183,6 +184,45 @@ func TestChipRows(t *testing.T) {
 		}
 		if top > capTop-2 || bottom < base+2 {
 			t.Errorf("em %d: box %d..%d does not hold the capitals %d..%d with room", em, top, bottom, capTop, base)
+		}
+	}
+}
+
+func TestStateTokenContrast(t *testing.T) {
+	for _, name := range config.Themes {
+		c, _ := config.Builtin(name)
+		th, _ := New(c, config.Font{})
+		for _, s := range []struct {
+			name string
+			col  color.NRGBA
+		}{
+			{"working", th.StateWorking},
+			{"pr-open", th.StatePROpen},
+			{"needs-you", th.StateNeedsYou},
+			{"failed", th.StateFailed},
+			{"done", th.StateDone},
+			{"merged", th.StateMerged},
+			{"idle", th.StateIdle},
+			{"stalled", th.StateStalled},
+		} {
+			if r := Contrast(s.col, th.Bg); r < 3.0 {
+				t.Errorf("%s: state %s (%v) on bg (%v) is %.2f:1, want >= 3.0:1", name, s.name, s.col, th.Bg, r)
+			}
+		}
+		rgbDist := func(a, b color.NRGBA) float64 {
+			dr := float64(a.R) - float64(b.R)
+			dg := float64(a.G) - float64(b.G)
+			db := float64(a.B) - float64(b.B)
+			return math.Sqrt(dr*dr + dg*dg + db*db)
+		}
+		if d := rgbDist(th.StateDone, th.StateMerged); d < 50 {
+			t.Errorf("%s: StateDone (%v) too close to StateMerged (%v): RGB dist %.1f, want >= 50", name, th.StateDone, th.StateMerged, d)
+		}
+		if d := rgbDist(th.StateDone, th.StateIdle); d < 25 {
+			t.Errorf("%s: StateDone (%v) too close to StateIdle (%v): RGB dist %.1f, want >= 25", name, th.StateDone, th.StateIdle, d)
+		}
+		if (name == "aide-dark" || name == "aide-light" || name == "catppuccin-latte") && (th.StateDone.G <= th.StateDone.R || th.StateDone.G <= th.StateDone.B) {
+			t.Errorf("%s: StateDone (%v) should stay green", name, th.StateDone)
 		}
 	}
 }

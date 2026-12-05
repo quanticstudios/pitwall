@@ -277,3 +277,70 @@ func TestShortenMeasuresFewPrefixes(t *testing.T) {
 		t.Errorf("shorten into no room = %q, want empty", got)
 	}
 }
+
+func TestMessagePillsAlignWithOwnerGroups(t *testing.T) {
+	f := newFx()
+	f.tab("orch-pitwall", "", "/repo-a", "main")
+	f.tab("orch-arke", "", "/repo-b", "main")
+	// orch-pitwall owns 3 workers across two repos; orch-arke owns 2 workers in /repo-b plus 1 in /repo-a.
+	f.tab("p1", "orch-pitwall", "/repo-promo", "master")
+	f.tab("p2", "orch-pitwall", "/repo-a", "eng-1")
+	f.tab("a0", "orch-arke", "/repo-a", "eng-a0")
+	f.tab("p3", "orch-pitwall", "/repo-a", "eng-2")
+	f.tab("a1", "orch-arke", "/repo-b", "eng-3")
+	f.tab("a2", "orch-arke", "/repo-b", "eng-4")
+	for _, id := range []string{"p1", "p2", "p3", "a0", "a1", "a2"} {
+		f.act(id, model.StateWorking)
+	}
+	g := f.build()
+	d := Layout(g, Options{Messages: true})
+
+	// Lanes in the shared /repo-a OwnGroup stay grouped by orchestrator (orch-pitwall before orch-arke).
+	var sharedOwners []string
+	for _, r := range g.Repos {
+		if r.Root == "/repo-a" {
+			for _, l := range r.Groups[0].Lanes {
+				sharedOwners = append(sharedOwners, l.Owner)
+			}
+		}
+	}
+	wantOwners := []string{"orch-pitwall", "orch-pitwall", "orch-arke"}
+	if !reflect.DeepEqual(sharedOwners, wantOwners) {
+		t.Fatalf("shared repo owners = %v, want contiguous %v", sharedOwners, wantOwners)
+	}
+
+	span := map[string][2]float32{}
+	maxLaneY := float32(0)
+	for _, lb := range d.Lanes {
+		maxLaneY = max(maxLaneY, lb.Y)
+		if sp, ok := span[lb.Lane.Owner]; ok {
+			span[lb.Lane.Owner] = [2]float32{min(sp[0], lb.Y), max(sp[1], lb.Y)}
+		} else {
+			span[lb.Lane.Owner] = [2]float32{lb.Y, lb.Y}
+		}
+	}
+	nodes := map[string]Node{}
+	for _, n := range d.Nodes {
+		nodes[n.ID] = n
+	}
+	for _, id := range []string{"orch-pitwall", "orch-arke"} {
+		n, ok := nodes[id]
+		if !ok {
+			t.Fatalf("missing pill for orchestrator %s", id)
+		}
+		sp := span[id]
+		wantY := (sp[0] + sp[1]) / 2
+		if n.At.Y != wantY {
+			t.Errorf("%s pill at y=%v, want midpoint %v of rows [%v, %v]", id, n.At.Y, wantY, sp[0], sp[1])
+		}
+	}
+	if nodes["orch-pitwall"].Box.Max.Y >= nodes["orch-arke"].Box.Min.Y {
+		t.Errorf("orchestrator pills overlap: pitwall=%v arke=%v", nodes["orch-pitwall"].Box, nodes["orch-arke"].Box)
+	}
+	if nodes[NodeYou].Box.Min.Y <= maxLaneY {
+		t.Errorf("You pill top %v sits beside worker rows (last row y=%v)", nodes[NodeYou].Box.Min.Y, maxLaneY)
+	}
+	if nodes[NodePitwall].Box.Min.Y <= nodes[NodeYou].Box.Max.Y {
+		t.Errorf("Pitwall pill %v overlaps You pill %v", nodes[NodePitwall].Box, nodes[NodeYou].Box)
+	}
+}

@@ -2125,22 +2125,27 @@ func (d *Daemon) chatChanged(c *chat) {
 // agent pane's hooks do for its own, and returns what runs once d.mu is
 // free: the limit resume of a turn a plan limit refused. Callers hold d.mu.
 func (d *Daemon) chatActivity(c *chat) func() {
-	state, detail, ok := chatState(c.snap, c.resumed)
+	state, rawDetail, ok := chatState(c.snap, c.resumed)
 	if !ok {
 		return func() {}
 	}
+	var reportStatus model.ReportStatus
+	detail := rawDetail
 	if state == model.StateCompleted {
-		detail = agent.Summary(detail)
+		if rawDetail != "" {
+			reportStatus, _, _ = parseReport(rawDetail)
+		}
+		detail = agent.Summary(rawDetail)
 	} else {
-		detail = logs.Redact(detail)
+		detail = logs.Redact(rawDetail)
 	}
 	i := d.activityIndex(c.id)
 	// While a limit resume waits, the error limitStopped set stays, so the
 	// resume still finds the turn it stopped.
 	held := i >= 0 && d.lim.pending[c.id] != nil && !c.snap.Busy()
-	if i < 0 || !held && (d.st.Activities[i].State != state || d.st.Activities[i].Detail != detail) {
+	if i < 0 || !held && (d.st.Activities[i].State != state || d.st.Activities[i].Detail != detail || d.st.Activities[i].ReportStatus != reportStatus) {
 		now := time.Now()
-		a := model.Activity{PaneID: c.id, WorkspaceID: c.cfg.Workspace, Provider: c.cfg.Provider, SessionID: c.cfg.Resume, State: state, Detail: detail, UpdatedAt: now}
+		a := model.Activity{PaneID: c.id, WorkspaceID: c.cfg.Workspace, Provider: c.cfg.Provider, SessionID: c.cfg.Resume, State: state, Detail: detail, ReportStatus: reportStatus, UpdatedAt: now}
 		if i < 0 {
 			d.st.Activities = append(d.st.Activities, a)
 			i = len(d.st.Activities) - 1

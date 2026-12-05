@@ -402,7 +402,7 @@ func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatE
 	quiet := func(str string) layout.Widget {
 		return func(gtx C) D { return label(gtx, th, th.UIFont, 13, fleetSheetMuted(th), 3, str) }
 	}
-	needs := !l.Queued && l.Attention == graph.AttentionNeedsYou
+	needs := !l.Queued && fleetNeedsYou(l)
 	for _, sec := range fleetSections(l, needs, len(ownCrew) > 0) {
 		switch sec {
 		case secTitle:
@@ -415,9 +415,9 @@ func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatE
 			if l.Queued {
 				break
 			}
-			cur, mark := fleetStep(l)
+			cur, mark := fleetStepAt(l, now)
 			meter, over := fleetMeter(l, now)
-			line := fleetState(l)
+			line := fleetStateAt(l, now)
 			if cur >= 0 {
 				line += " · step " + strconv.Itoa(cur+1) + " of " + strconv.Itoa(len(fleetSteps))
 			}
@@ -443,7 +443,7 @@ func (a *App) fleetSheetRows(l *graph.Lane, base string, it crew.Item, env chatE
 								layout.Rigid(func(gtx C) D { return stepper(gtx, th, cur, mark, bg) }),
 								layout.Rigid(layout.Spacer{Width: 10}.Layout),
 								layout.Flexed(1, func(gtx C) D {
-									return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, stateColor(th, l, bg), 1, line)
+									return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, stateColorAt(th, l, now, bg), 1, line)
 								}),
 							)
 						}),
@@ -638,7 +638,12 @@ func (a *App) crewRow(c graph.Crew) layout.Widget {
 	draw := func(gtx C) D {
 		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(crewHit))
 		return midFlex(gtx,
-			layout.Rigid(func(gtx C) D { return circle(gtx, crewLaneColor(th, c.State), 8) }),
+			layout.Rigid(func(gtx C) D {
+				if c.State == model.LaneDone {
+					return circleCheckIcon(gtx, 11, th.Readable(th.StateDone, th.SurfaceElevated))
+				}
+				return circle(gtx, crewLaneColor(th, c.State), 8)
+			}),
 			layout.Rigid(layout.Spacer{Width: 10}.Layout),
 			layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 14, th.Fg, 1, c.Name) }),
 			layout.Rigid(func(gtx C) D {

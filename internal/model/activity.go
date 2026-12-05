@@ -79,6 +79,10 @@ type Activity struct {
 	// background shell or subagent still running: the agent is idle until
 	// that work ends and wakes it, which a long-lived shell never does.
 	Background bool
+	// ReportStatus records how a completed or background-held turn ended
+	// when its reply was parsed (done, blocked or progress), or "" when no
+	// reply was parsed or a new turn is running.
+	ReportStatus ReportStatus `json:",omitempty"`
 }
 
 // ResumedDetail is the Detail of a working activity whose agent the

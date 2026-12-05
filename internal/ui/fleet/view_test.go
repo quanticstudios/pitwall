@@ -3,6 +3,7 @@ package fleet
 import (
 	"image"
 	"image/color"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -221,22 +223,48 @@ func TestTrainAndText(t *testing.T) {
 			if ok {
 				t.Errorf("%s has a train at %v, want none", lb.Lane.ID, x)
 			}
-		case "w3": // 38 of 30 min: as far toward Pushed as it goes
-			want := d.StageX(graph.StageWorking) + 0.85*(d.StageX(graph.StagePushed)-d.StageX(graph.StageWorking))
+		case "w3", "w4":
+			want := d.StageX(graph.StageWorking)
 			if !ok || x != want {
-				t.Errorf("w3 train at %v %v, want %v", x, ok, want)
+				t.Errorf("%s train at %v %v, want Working %v", lb.Lane.ID, x, ok, want)
 			}
-		case "w5":
-			if !ok || x != d.StageX(graph.StageCI) {
-				t.Errorf("w5 train at %v, want CI %v", x, d.StageX(graph.StageCI))
+		case "w5", "w6":
+			want := d.StageX(graph.StageCI)
+			if !ok || x != want {
+				t.Errorf("%s train at %v %v, want CI %v", lb.Lane.ID, x, ok, want)
 			}
+		}
+	}
+	// Every active stage sits directly on its stage column and agrees with StateText.
+	for _, tc := range []struct {
+		stage graph.Stage
+		state model.LaneState
+		want  string
+	}{
+		{graph.StageClaimed, model.LaneIdle, "Claimed"},
+		{graph.StageWorking, model.LaneWorking, "Working"},
+		{graph.StagePushed, model.LaneWorking, "Pushed"},
+		{graph.StagePR, model.LanePROpen, "PR open"},
+		{graph.StageCI, model.LaneCI, "CI"},
+	} {
+		g := graph.Graph{Repos: []graph.Repo{{Root: "/r", Base: "main", Groups: []graph.Group{{
+			Name:  graph.OwnGroup,
+			Lanes: []*graph.Lane{{ID: "x", Workspace: "x", Stage: tc.stage, State: tc.state, Land: graph.LandRail}},
+		}}}}}
+		dd := graph.Layout(g, graph.Options{Width: 1000})
+		lb := dd.Lanes[0]
+		if x, ok := TrainX(&dd, lb); !ok || x != dd.StageX(tc.stage) {
+			t.Errorf("stage %v: train at %v %v, want column %v", tc.stage, x, ok, dd.StageX(tc.stage))
+		}
+		if got := StateText(lb.Lane); got != tc.want {
+			t.Errorf("stage %v: StateText = %q, want %q", tc.stage, got, tc.want)
 		}
 	}
 	lanes := map[string]*graph.Lane{}
 	for _, l := range f.Graph.Lanes() {
 		lanes[l.ID] = l
 	}
-	for id, want := range map[string]string{"w3": "38/30m · asks", "w5": "Respawned", "w6": "checks green", "w4": "110/120m"} {
+	for id, want := range map[string]string{"w3": "needs you 3m", "w5": "Respawned", "w6": "checks green", "w4": "working 110m"} {
 		if got := meta(lanes[id]); got != want {
 			t.Errorf("meta(%s) = %q, want %q", id, got, want)
 		}
@@ -382,7 +410,7 @@ func TestDoneWithoutPushStaysDashed(t *testing.T) {
 func TestAgentErrorIsNotCIFailed(t *testing.T) {
 	l := *laneOf(t, Fake(shotNow), "w6") // checks green
 	l.State, l.Attention = model.LaneFailed, graph.AttentionFailed
-	if got := meta(&l); got != "agent error" {
+	if got := meta(&l); got != "failed · agent error" {
 		t.Fatalf("an agent error on a green PR reads %q", got)
 	}
 }
@@ -731,16 +759,21 @@ func TestQueuedCardWithoutWaits(t *testing.T) {
 
 func TestLabelInkReadsOnLight(t *testing.T) {
 	lc, _ := config.Builtin("aide-light")
-	th, err := theme.New(lc, config.Font{})
+	light, err := theme.New(lc, config.Font{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		name string
-		c    color.NRGBA
-	}{{"yellow", th.Yellow}, {"red", th.Red}, {"green", th.Green}, {"purple", th.Purple}, {"blue", th.Blue}} {
-		if got := theme.Contrast(ink(th, c.c), th.Bg); got < theme.MinContrast {
-			t.Errorf("%s label at %.2f:1 on the light map", c.name, got)
+	for _, th := range []*theme.Theme{theme.Dark(), light} {
+		for _, c := range []struct {
+			name string
+			c    color.NRGBA
+		}{
+			{"working", th.StateWorking}, {"pr-open", th.StatePROpen}, {"needs-you", th.StateNeedsYou},
+			{"failed", th.StateFailed}, {"done", th.StateDone}, {"idle", th.StateIdle}, {"stalled", th.StateStalled}, {"merged", th.StateMerged},
+		} {
+			if got := theme.Contrast(ink(th, c.c), th.Bg); got < theme.MinContrast {
+				t.Errorf("%s label at %.2f:1 on bg %v", c.name, got, th.Bg)
+			}
 		}
 	}
 }
@@ -767,5 +800,856 @@ func TestLargeHeaderKeepsFirstRoute(t *testing.T) {
 	}
 	if n < 190 {
 		t.Errorf("%d of %d pixels of w1's line under its header show", n, 190*3)
+	}
+}
+
+func TestNeedsYouDrawsYellowLineAndHead(t *testing.T) {
+	th := theme.Dark()
+	f := fakeThreeNoPlan(shotNow)
+	v := &View{Messages: graph.MessagesOff}
+	img := render(t, th, image.Pt(1440, 900), v, f, nil)
+	need := laneOf(t, f, "w1")
+	work := laneOf(t, f, "w2")
+	if got := laneColor(th, need); got != th.StateNeedsYou {
+		t.Fatalf("needs-you laneColor = %v, want StateNeedsYou %v", got, th.StateNeedsYou)
+	}
+	if th.StateNeedsYou == th.StateWorking {
+		t.Fatal("needs-you and working state tokens must differ")
+	}
+	lb := laneBox(t, &v.d, need)
+	tx, ok := TrainX(&v.d, lb)
+	if !ok || tx != v.d.StageX(graph.StageWorking) {
+		t.Fatalf("needs-you head at %v %v, want Working %v", tx, ok, v.d.StageX(graph.StageWorking))
+	}
+	y := v.origin.Y + int(lb.Y)
+	midX := v.origin.X + int((lb.Path[0].X+tx)/2)
+	if p := img.RGBAAt(midX, y); !near(p, th.StateNeedsYou) {
+		t.Errorf("needs-you line pixel at (%d,%d) = %v, want yellow %v", midX, y, p, th.StateNeedsYou)
+	}
+	// Head ring perimeter sits 6dp right of the center (away from the centered ! glyph).
+	headX := v.origin.X + int(tx) + 6
+	if p := img.RGBAAt(headX, y); !near(p, th.StateNeedsYou) {
+		t.Errorf("needs-you head pixel at (%d,%d) = %v, want yellow %v", headX, y, p, th.StateNeedsYou)
+	}
+	// Working worker uses StateWorking, not bright neon Blue.
+	wlb := laneBox(t, &v.d, work)
+	wtx, _ := TrainX(&v.d, wlb)
+	wMidX := v.origin.X + int((wlb.Path[0].X+wtx)/2)
+	if p := img.RGBAAt(wMidX, v.origin.Y+int(wlb.Y)); !near(p, th.StateWorking) {
+		t.Errorf("working line pixel = %v, want StateWorking %v", p, th.StateWorking)
+	}
+}
+
+func TestCenteredAndScrollableLayout(t *testing.T) {
+	// 3 workers at 1440x900: centered horizontally and vertically, columns spread to mapMaxW.
+	h := newHarness(fakeThreeNoPlan(shotNow))
+	h.size = image.Pt(1440, 900)
+	h.frame(0)
+	if h.v.d.Width != mapMaxW {
+		t.Errorf("map width = %v, want %v", h.v.d.Width, mapMaxW)
+	}
+	leftVis := h.v.origin.X + int(h.v.d.StageX(graph.StageClaimed)-26)
+	rightVis := h.size.X - (h.v.origin.X + int(h.v.d.StageX(graph.StageMerged)+24))
+	if d := leftVis - rightVis; d < -3 || d > 3 {
+		t.Errorf("horizontal margins left=%d right=%d, want centered", leftVis, rightVis)
+	}
+	topGap := h.v.origin.Y - h.v.mapRect.Min.Y
+	botGap := h.v.mapRect.Max.Y - (h.v.origin.Y + int(h.v.d.Height))
+	if topGap <= 100 || topGap-botGap < -3 || topGap-botGap > 3 {
+		t.Errorf("vertical margins top=%d bottom=%d, want centered", topGap, botGap)
+	}
+
+	// 12 workers at 1440x900: taller than the viewport, starts at top and scrolls.
+	tall := newHarness(FakeMany(shotNow, 12))
+	tall.size = image.Pt(1440, 900)
+	tall.frame(0)
+	if tall.v.origin.Y != tall.v.mapRect.Min.Y {
+		t.Errorf("overflowing map starts at y=%d, want map top %d", tall.v.origin.Y, tall.v.mapRect.Min.Y)
+	}
+	tall.frame(0)
+	p := f32.Pt(400, 400)
+	tall.move(p)
+	tall.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: p, Scroll: f32.Pt(0, 200)})
+	tall.frame(time.Millisecond)
+	tall.frame(time.Millisecond)
+	if tall.v.scroll <= 0 || tall.v.origin.Y >= tall.v.mapRect.Min.Y {
+		t.Errorf("after scroll: scroll=%v origin.Y=%d mapTop=%d", tall.v.scroll, tall.v.origin.Y, tall.v.mapRect.Min.Y)
+	}
+}
+
+func TestWorkerAddRemoveAnimates(t *testing.T) {
+	prev := anim.Reduced()
+	anim.SetReduced(false)
+	t.Cleanup(func() { anim.SetReduced(prev) })
+
+	screenY := func(h *harness, id string) float32 {
+		lb := laneBox(t, &h.v.d, laneOf(t, h.f, id))
+		return float32(h.v.origin.Y) + lb.Y
+	}
+	h := newHarness(fakeThreeNoPlan(shotNow))
+	h.size = image.Pt(1440, 900)
+	h.frame(0)
+	yBefore := screenY(h, "w2")
+
+	// Add a worker at the top of the second repo so w2 shifts down while the map re-centers up.
+	added := fakeThreeNoPlan(shotNow)
+	extra := fakeLane{"w0", "ENG-3625", "Add worker smoothly", "eng-3625-smooth", model.ProviderCodex, "gpt-6-2-sol", "high", model.LaneWorking, graph.StageWorking, 0, 5 * time.Minute, 5 * time.Minute, 0, 3, 1}.lane(shotNow)
+	r1 := &added.Graph.Repos[1].Groups[0]
+	r1.Lanes = append([]*graph.Lane{extra}, r1.Lanes...)
+	h.f = added
+
+	h.frame(time.Millisecond)
+	yStart := screenY(h, "w2")
+	if d := yStart - yBefore; d < -1 || d > 1 {
+		t.Fatalf("w2 jumped immediately from %v to %v on add", yBefore, yStart)
+	}
+	if _, ok := h.r.WakeupTime(); !ok {
+		t.Fatal("adding a worker scheduled no animation frame")
+	}
+	h.frame(anim.Slide / 2)
+	yMid := screenY(h, "w2")
+	h.frame(anim.Slide)
+	yEnd := screenY(h, "w2")
+	if !(yMid > yBefore && yMid < yEnd) {
+		t.Fatalf("w2 motion not smooth: before=%v mid=%v end=%v", yBefore, yMid, yEnd)
+	}
+
+	// Remove the added worker: w2 glides back to yBefore without jumping.
+	h.f = fakeThreeNoPlan(shotNow)
+	h.frame(time.Millisecond)
+	if d := screenY(h, "w2") - yEnd; d < -1 || d > 1 {
+		t.Fatalf("w2 jumped immediately on remove: got %v, want near %v", screenY(h, "w2"), yEnd)
+	}
+	h.frame(anim.Slide)
+	if d := screenY(h, "w2") - yBefore; d < -1 || d > 1 {
+		t.Fatalf("w2 settled at %v after remove, want %v", screenY(h, "w2"), yBefore)
+	}
+
+	// Under reduce_motion, rows land at their target immediately.
+	anim.SetReduced(true)
+	h.f = added
+	h.frame(time.Millisecond)
+	if d := screenY(h, "w2") - yEnd; d < -1 || d > 1 {
+		t.Fatalf("reduce_motion: w2 at %v, want immediate %v", screenY(h, "w2"), yEnd)
+	}
+}
+
+func TestEdgeLabels(t *testing.T) {
+	for _, tc := range []struct {
+		e    graph.Edge
+		want string
+	}{
+		{graph.Edge{Kind: "answer", Count: 1}, "reply"},
+		{graph.Edge{Kind: "form", Count: 2}, "reply ×2"},
+		{graph.Edge{Kind: "ask", Count: 1}, "asks"},
+		{graph.Edge{Kind: "ci", Count: 2}, "CI ×2"},
+		{graph.Edge{Kind: "nudge", Count: 1}, "nudge"},
+		{graph.Edge{Kind: "escalation", Count: 1}, "respawn"},
+		{graph.Edge{Kind: "brief", Count: 1}, "brief"},
+		{graph.Edge{Kind: "status", Count: 1, All: true}, "to all"},
+		{graph.Edge{Kind: "send", Count: 1}, "sent"},
+	} {
+		if got := edgeLabel(tc.e); got != tc.want {
+			t.Errorf("edgeLabel(%+v) = %q, want %q", tc.e, got, tc.want)
+		}
+	}
+}
+
+func TestElapsedClockAdvancesAndSchedulesMinuteTimer(t *testing.T) {
+	prev := anim.Reduced()
+	anim.SetReduced(true) // isolate the minute timer from working-head ticks
+	t.Cleanup(func() { anim.SetReduced(prev) })
+
+	f := fakeThreeNoPlan(shotNow)
+	w2 := laneOf(t, f, "w2")
+	w2.Elapsed = 28*time.Minute + 15*time.Second
+	w2.Start = shotNow.Add(-w2.Elapsed)
+	h := newHarness(f)
+	h.frame(0)
+
+	wake, ok := h.r.WakeupTime()
+	if !ok || wake.IsZero() {
+		t.Fatalf("minute timer wakeup = %v %v, want non-zero future time (never every frame)", wake, ok)
+	}
+	if got, want := wake.Sub(h.now), 45*time.Second; got != want {
+		t.Fatalf("next minute tick in %v, want %v", got, want)
+	}
+	if got := metaAt(w2, h.v.clock); got != "working 28m" {
+		t.Fatalf("initial meta = %q, want working 28m", got)
+	}
+
+	// Advancing past the minute boundary advances the map text and inspector meter.
+	h.frame(45 * time.Second)
+	if got := metaAt(w2, h.v.clock); got != "working 29m" {
+		t.Errorf("after +45s meta = %q, want working 29m", got)
+	}
+	if left, _ := MeterText(w2, h.now); left != "29 min, no timebox" {
+		t.Errorf("after +45s MeterText = %q, want 29 min, no timebox", left)
+	}
+	h.frame(2 * time.Minute)
+	if got := metaAt(w2, h.v.clock); got != "working 31m" {
+		t.Errorf("after +2m45s meta = %q, want working 31m", got)
+	}
+	if wake, ok := h.r.WakeupTime(); !ok || wake.IsZero() || wake.Sub(h.now) > time.Minute {
+		t.Errorf("follow-up minute timer = %v %v (delta %v), want in (0, 1m]", wake, ok, wake.Sub(h.now))
+	}
+
+	// A finished worker stays frozen when the clock moves.
+	done := laneOf(t, Fake(shotNow), "w1")
+	if got := laneElapsed(done, 5*time.Minute); got != done.Elapsed {
+		t.Errorf("done worker elapsed moved to %v, want frozen %v", got, done.Elapsed)
+	}
+}
+
+func TestStageChangeMovesHead(t *testing.T) {
+	prev := anim.Reduced()
+	anim.SetReduced(false)
+	t.Cleanup(func() { anim.SetReduced(prev) })
+
+	f := fakeThreeNoPlan(shotNow)
+	h := newHarness(f)
+	h.size = image.Pt(1440, 900)
+	h.frame(0)
+	xWork := h.v.d.StageX(graph.StageWorking)
+	xPush := h.v.d.StageX(graph.StagePushed)
+	xPR := h.v.d.StageX(graph.StagePR)
+
+	headX := func() float32 {
+		lb := laneBox(t, &h.v.d, laneOf(t, h.f, "w2"))
+		x, ok := h.v.trainPos(&h.v.d, lb)
+		if !ok {
+			t.Fatal("w2 lost its head")
+		}
+		return x
+	}
+	if got := headX(); got != xWork {
+		t.Fatalf("initial head at %v, want Working %v", got, xWork)
+	}
+
+	laneOf(t, h.f, "w2").Stage = graph.StagePushed
+	h.frame(time.Millisecond)
+	if got := headX(); got != xWork {
+		t.Fatalf("head jumped immediately to %v on stage change, want start at %v", got, xWork)
+	}
+	h.frame(anim.Slide / 2)
+	mid := headX()
+	if !(mid > xWork && mid < xPush) {
+		t.Fatalf("mid-transition head at %v, want between %v and %v", mid, xWork, xPush)
+	}
+	h.frame(anim.Slide)
+	if got := headX(); got != xPush {
+		t.Fatalf("settled head at %v, want Pushed %v", got, xPush)
+	}
+	if len(h.v.trainX) != 0 {
+		t.Errorf("trainX not cleared after settling: %+v", h.v.trainX)
+	}
+
+	anim.SetReduced(true)
+	laneOf(t, h.f, "w2").Stage = graph.StagePR
+	h.frame(time.Millisecond)
+	if got := headX(); got != xPR {
+		t.Fatalf("reduce_motion head at %v, want immediate PR %v", got, xPR)
+	}
+}
+
+func TestWorkingHeadActivityAndReduceMotion(t *testing.T) {
+	prev := anim.Reduced()
+	t.Cleanup(func() { anim.SetReduced(prev) })
+
+	// Only actively working and pending-CI lanes show live head activity; idle/stalled lines differ.
+	idle := &graph.Lane{ID: "i", State: model.LaneIdle, Stage: graph.StageWorking}
+	work := &graph.Lane{ID: "w", State: model.LaneWorking, Stage: graph.StageWorking}
+	need := &graph.Lane{ID: "n", State: model.LaneNeedsYou, Stage: graph.StageWorking, Attention: graph.AttentionNeedsYou}
+	if !workingHead(work) || workingHead(idle) || workingHead(need) {
+		t.Fatalf("workingHead(work=%v, idle=%v, need=%v)", workingHead(work), workingHead(idle), workingHead(need))
+	}
+	if trainGlyph(idle) != glyphIdle || trainGlyph(work) != glyphWorking {
+		t.Fatalf("glyphs idle=%q work=%q, want distinct idle and working glyphs", trainGlyph(idle), trainGlyph(work))
+	}
+
+	anim.SetReduced(false)
+	h := newHarness(fakeThreeNoPlan(shotNow))
+	h.frame(0)
+	wake, ok := h.r.WakeupTime()
+	if !ok || wake.IsZero() {
+		t.Fatalf("working head wakeup = %v %v, want timed future wakeup (never every frame)", wake, ok)
+	}
+	if got := wake.Sub(h.now); got < time.Second || got != workTick {
+		t.Fatalf("working head wakeup delta = %v, want %v (>= 1s)", got, workTick)
+	}
+	if workSpinAngle(shotNow) == workSpinAngle(shotNow.Add(time.Second)) {
+		t.Error("spinner angle did not advance over 1s")
+	}
+
+	// Render two moments 1s apart: working head (w2) changes pixels, needs-you head (w1) stays still.
+	headDiff := func(a, b *image.RGBA, f Frame, v *View, id string) int {
+		lb := laneBox(t, &v.d, laneOf(t, f, id))
+		tx, _ := TrainX(&v.d, lb)
+		cx, cy := v.origin.X+int(tx), v.origin.Y+int(lb.Y)
+		diff := 0
+		for y := cy - 10; y <= cy+10; y++ {
+			for x := cx - 10; x <= cx+10; x++ {
+				p, q := a.RGBAAt(x, y), b.RGBAAt(x, y)
+				if far(p.R, q.R) || far(p.G, q.G) || far(p.B, q.B) {
+					diff++
+				}
+			}
+		}
+		return diff
+	}
+	f0 := fakeThreeNoPlan(shotNow)
+	f1 := fakeThreeNoPlan(shotNow.Add(time.Second))
+	v0, v1 := &View{}, &View{}
+	img0 := render(t, theme.Dark(), image.Pt(1440, 900), v0, f0, nil)
+	img1 := render(t, theme.Dark(), image.Pt(1440, 900), v1, f1, nil)
+	if d := headDiff(img0, img1, f0, v0, "w2"); d == 0 {
+		t.Error("working head pixels did not change between t0 and t0+1s")
+	}
+	if d := headDiff(img0, img1, f0, v0, "w1"); d != 0 {
+		t.Errorf("needs-you head changed %d pixels, want static", d)
+	}
+
+	// Under reduce_motion: no spinner/pulse wakeup, only the minute timer, and static working head pixels.
+	anim.SetReduced(true)
+	if workSpinAngle(shotNow.Add(time.Second)) != 0 || workPulseAlpha(shotNow.Add(time.Second)) != 0 {
+		t.Error("reduce_motion did not zero spinner angle and pulse alpha")
+	}
+	hr := newHarness(fakeThreeNoPlan(shotNow))
+	hr.frame(0)
+	if wake, ok := hr.r.WakeupTime(); !ok || wake.IsZero() || wake.Sub(hr.now) <= time.Second || wake.Sub(hr.now) > time.Minute {
+		t.Fatalf("reduce_motion wakeup = %v %v (delta %v), want minute timer only", wake, ok, wake.Sub(hr.now))
+	}
+	vr0, vr1 := &View{}, &View{}
+	rimg0 := render(t, theme.Dark(), image.Pt(1440, 900), vr0, f0, nil)
+	rimg1 := render(t, theme.Dark(), image.Pt(1440, 900), vr1, f1, nil)
+	if d := headDiff(rimg0, rimg1, f0, vr0, "w2"); d != 0 {
+		t.Errorf("reduce_motion working head changed %d pixels, want static", d)
+	}
+}
+
+func TestLeftPillsStayVisible(t *testing.T) {
+	for _, size := range []image.Point{
+		{1043, 386},
+		{991, 800},
+		{1028, 860},
+		{1151, 900},
+		{1440, 900},
+		{1920, 900},
+	} {
+		for _, mode := range []graph.Messages{graph.MessagesLive, graph.MessagesToday} {
+			h := newHarness(fakeThreeNoPlan(shotNow))
+			h.size = size
+			h.v.Messages = mode
+			h.frame(0)
+			if len(h.v.d.Nodes) == 0 {
+				t.Fatalf("%v mode %v: expected message pills", size, mode)
+			}
+			for _, n := range h.v.d.Nodes {
+				left := h.v.origin.X + int(n.Box.Min.X)
+				right := h.v.origin.X + int(n.Box.Max.X)
+				if left < 0 || right > h.v.mapRect.Dx() {
+					t.Errorf("%v mode %v: pill %s at x=%d..%d clipped outside 0..%d", size, mode, n.ID, left, right, h.v.mapRect.Dx())
+				}
+			}
+		}
+	}
+
+	// Revealing a lane near the left from a panned narrow view brings the pills back into view.
+	f := fakeThreeNoPlan(shotNow)
+	w1 := laneOf(t, f, "w1")
+	w1.Stage, w1.Title, w1.Driver = graph.StageClaimed, "", graph.Driver{}
+	h := newHarness(f)
+	h.size = image.Pt(640, 860)
+	h.v.Messages = graph.MessagesLive
+	h.frame(0)
+	h.v.panX = 1e6
+	h.frame(time.Millisecond)
+	h.r.Queue(key.Event{Name: key.NameDownArrow, State: key.Press})
+	h.frame(time.Millisecond)
+	h.frame(time.Millisecond)
+	for _, n := range h.v.d.Nodes {
+		if left := h.v.origin.X + int(n.Box.Min.X); left < 0 {
+			t.Errorf("after reveal, pill %s clipped at left=%d", n.ID, left)
+		}
+	}
+}
+
+func TestScopeFallbackLabelAndClear(t *testing.T) {
+	choices := []graph.Orchestrator{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}}
+	if sel, lab := scopeChoice("", true, choices); sel != 0 || lab != "All (no workers here)" {
+		t.Fatalf("fallback label = (%d, %q), want (0, All (no workers here))", sel, lab)
+	}
+	if sel, lab := scopeChoice("", false, choices); sel != 0 || lab != "All orchestrators" {
+		t.Fatalf("explicit all label = (%d, %q), want (0, All orchestrators)", sel, lab)
+	}
+	if sel, lab := scopeChoice("two", true, choices); sel != 2 || lab != "Two" {
+		t.Fatalf("scoped label = (%d, %q), want (2, Two)", sel, lab)
+	}
+
+	h := newHarness(Fake(shotNow))
+	h.f.Orchestrators = choices
+	h.v.Scope = ""
+	h.v.FallbackAll = true
+	h.frame(0)
+	h.frame(0)
+	// Opening the scope menu and picking All orchestrators clears FallbackAll.
+	h.click(f32.Pt(137, 26))
+	h.frame(time.Millisecond)
+	h.frame(time.Second)
+	h.key(key.NameReturn)
+	h.frame(time.Millisecond)
+	if h.v.Scope != "" || h.v.FallbackAll {
+		t.Fatalf("after picking All: scope=%q fallback=%v, want empty and false", h.v.Scope, h.v.FallbackAll)
+	}
+}
+
+func TestStatePaletteAndMapLegend(t *testing.T) {
+	th := theme.Dark()
+	// Every state maps to its distinct design-derived theme token.
+	for _, tc := range []struct {
+		name string
+		lane *graph.Lane
+		want color.NRGBA
+	}{
+		{"working", &graph.Lane{State: model.LaneWorking, Stage: graph.StageWorking}, th.StateWorking},
+		{"pr-open", &graph.Lane{State: model.LanePROpen, Stage: graph.StagePR}, th.StatePROpen},
+		{"needs-you", &graph.Lane{State: model.LaneNeedsYou, Stage: graph.StageWorking, Attention: graph.AttentionNeedsYou}, th.StateNeedsYou},
+		{"failed", &graph.Lane{State: model.LaneFailed, Stage: graph.StageCI, Attention: graph.AttentionFailed}, th.StateFailed},
+		{"done", &graph.Lane{State: model.LaneDone, Stage: graph.StageWorking}, th.StateDone},
+		{"idle", &graph.Lane{State: model.LaneIdle, Stage: graph.StageWorking, StateFor: 4 * time.Minute}, th.StateIdle},
+		{"stalled", &graph.Lane{State: model.LaneIdle, Stage: graph.StagePushed, StateFor: 12 * time.Minute}, th.StateStalled},
+		{"merged", &graph.Lane{State: model.LaneMerged, Stage: graph.StageMerged}, th.StateMerged},
+	} {
+		if got := laneColor(th, tc.lane); got != tc.want {
+			t.Errorf("%s laneColor = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if th.StateStalled == th.StateNeedsYou || th.StateStalled == th.StateIdle || th.StateStalled == th.StateFailed {
+		t.Fatalf("stalled token %v must differ from needs-you %v, idle %v, and failed %v", th.StateStalled, th.StateNeedsYou, th.StateIdle, th.StateFailed)
+	}
+	if th.StateDone == th.StateIdle || th.StateDone == th.StateMerged {
+		t.Fatalf("done token must differ from idle and merged: done=%v idle=%v merged=%v", th.StateDone, th.StateIdle, th.StateMerged)
+	}
+	if th.StateDone.G <= th.StateDone.R || th.StateDone.G <= th.StateDone.B {
+		t.Fatalf("done token %v should be green", th.StateDone)
+	}
+
+	// Map structure legend has all five design items.
+	syms := legendSymbols(th, Fake(shotNow).Graph)
+	var symLabels []string
+	for _, s := range syms {
+		symLabels = append(symLabels, s.label)
+	}
+	wantSyms := []string{"Travelled, in its state", "To go", "Stack PR", "Single PR", "main"}
+	if strings.Join(symLabels, "|") != strings.Join(wantSyms, "|") {
+		t.Fatalf("map legend symbols = %v, want %v", symLabels, wantSyms)
+	}
+
+	// Every active state shown on Fake(shotNow) appears in the state legend,
+	// with Pushed/Done using a green check ring distinct from Merged's solid green bar.
+	stItems := legendStates(th, Fake(shotNow).Graph)
+	stByLabel := map[string]legendItem{}
+	for _, it := range stItems {
+		stByLabel[it.label] = it
+	}
+	for _, want := range []string{"Working", "CI", "PR open", "Needs you", "Failed", "Pushed", "Merged", "Queued"} {
+		if _, ok := stByLabel[want]; !ok {
+			t.Errorf("Fake(shotNow) legend missing state %q; got %v", want, stItems)
+		}
+	}
+	if p := stByLabel["Pushed"]; p.kind != legendCheckRing || p.col != th.StateDone {
+		t.Errorf("Pushed legend item = %+v, want check-ring in StateDone", p)
+	}
+	if m := stByLabel["Merged"]; m.kind != legendSwatch || m.col != th.StateMerged {
+		t.Errorf("Merged legend item = %+v, want swatch in StateMerged", m)
+	}
+
+	// Done, Idle, and Stalled states appear when present on the map, and absent states do not.
+	g := graph.Graph{Repos: []graph.Repo{{Root: "/r", Base: "master", Groups: []graph.Group{{
+		Name: graph.OwnGroup,
+		Lanes: []*graph.Lane{
+			{ID: "d", State: model.LaneDone, Stage: graph.StageWorking},
+			{ID: "i", State: model.LaneIdle, Stage: graph.StageWorking, StateFor: 4 * time.Minute},
+			{ID: "s", State: model.LaneIdle, Stage: graph.StagePushed, StateFor: 12 * time.Minute},
+		},
+	}}}}}
+	doneIdle := legendStates(th, g)
+	var labels []string
+	for _, it := range doneIdle {
+		labels = append(labels, it.label)
+	}
+	if strings.Join(labels, "|") != "Done|Idle|Stalled" {
+		t.Errorf("Done+Idle+Stalled legend states = %v, want [Done Idle Stalled]", labels)
+	} else {
+		if doneIdle[0].kind != legendCheckRing || doneIdle[0].col != th.StateDone {
+			t.Errorf("Done legend item = %+v, want check-ring in StateDone", doneIdle[0])
+		}
+		if doneIdle[1].kind != legendSwatch || doneIdle[1].col != th.StateIdle {
+			t.Errorf("Idle legend item = %+v, want swatch in StateIdle", doneIdle[1])
+		}
+		if doneIdle[2].kind != legendRing || doneIdle[2].col != th.StateStalled {
+			t.Errorf("Stalled legend item = %+v, want amber ring in StateStalled", doneIdle[2])
+		}
+	}
+	if syms := legendSymbols(th, g); syms[len(syms)-1].label != "master" {
+		t.Errorf("single master repo legend rail = %q, want master", syms[len(syms)-1].label)
+	}
+}
+
+func TestHeadLabelsStateDurationAndStallTransition(t *testing.T) {
+	prev := anim.Reduced()
+	anim.SetReduced(true)
+	t.Cleanup(func() { anim.SetReduced(prev) })
+
+	for _, tc := range []struct {
+		name string
+		lane *graph.Lane
+		want string
+	}{
+		{"working", &graph.Lane{Stage: graph.StageWorking, State: model.LaneWorking, StateFor: 8 * time.Minute}, "working 8m"},
+		{"idle", &graph.Lane{Stage: graph.StageWorking, State: model.LaneIdle, StateFor: 4 * time.Minute}, "idle 4m"},
+		{"stalled", &graph.Lane{Stage: graph.StageWorking, State: model.LaneIdle, StateFor: 12 * time.Minute}, "stalled 12m"},
+		{"needs-you", &graph.Lane{Stage: graph.StageWorking, State: model.LaneNeedsYou, Attention: graph.AttentionNeedsYou, StateFor: 3 * time.Minute}, "needs you 3m"},
+		{"done", &graph.Lane{Stage: graph.StageWorking, State: model.LaneDone}, "done"},
+		{"pushed-idle", &graph.Lane{Stage: graph.StagePushed, State: model.LaneIdle, StateFor: 6 * time.Minute}, "pushed · idle 6m"},
+		{"pushed-stalled", &graph.Lane{Stage: graph.StagePushed, State: model.LaneIdle, StateFor: 12 * time.Minute}, "pushed · stalled 12m"},
+		{"pushed-working", &graph.Lane{Stage: graph.StagePushed, State: model.LaneWorking, StateFor: 5 * time.Minute}, "pushed · working 5m"},
+		{"pushed-done", &graph.Lane{Stage: graph.StagePushed, State: model.LaneDone}, "pushed · done"},
+		{"claimed-idle", &graph.Lane{Stage: graph.StageClaimed, State: model.LaneIdle, StateFor: 2 * time.Minute}, "claimed · idle 2m"},
+	} {
+		if got := meta(tc.lane); got != tc.want {
+			t.Errorf("%s: meta = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// An idle worker crossing StallAfter on the live minute timer flips from
+	// grey idle to amber stalled while total elapsed stays in MeterText.
+	f := fakeThreeNoPlan(shotNow)
+	w := laneOf(t, f, "w2")
+	w.Stage = graph.StagePushed
+	w.State = model.LaneIdle
+	w.Start, w.Elapsed = shotNow.Add(-25*time.Minute), 25*time.Minute
+	w.StateSince, w.StateFor = shotNow.Add(-9*time.Minute-30*time.Second), 9*time.Minute+30*time.Second
+	h := newHarness(f)
+	h.frame(0)
+	if got := metaAt(w, h.v.clock); got != "pushed · idle 9m" {
+		t.Fatalf("before stall: meta = %q, want pushed · idle 9m", got)
+	}
+	if got := laneColorAt(h.th, w, h.v.clock); got != h.th.StateIdle {
+		t.Fatalf("before stall: color = %v, want StateIdle %v", got, h.th.StateIdle)
+	}
+	if _, ok := TrainX(&h.v.d, laneBox(t, &h.v.d, w)); !ok {
+		t.Fatal("idle worker must have a head")
+	}
+
+	h.frame(30 * time.Second)
+	if got := metaAt(w, h.v.clock); got != "pushed · stalled 10m" {
+		t.Fatalf("after +30s: meta = %q, want pushed · stalled 10m", got)
+	}
+	if got := laneColorAt(h.th, w, h.v.clock); got != h.th.StateStalled {
+		t.Fatalf("after +30s: color = %v, want StateStalled %v", got, h.th.StateStalled)
+	}
+	if left, _ := MeterText(w, h.now); left != "25 min, no timebox" {
+		t.Errorf("total elapsed in inspector = %q, want 25 min, no timebox", left)
+	}
+
+	// An actively working worker at CI keeps its current state and duration visible.
+	ciWork := &graph.Lane{Stage: graph.StageCI, State: model.LaneWorking, StateFor: 6 * time.Minute, Ring: &graph.Ring{PR: 10, CI: model.CheckPass}}
+	if got := meta(ciWork); got != "checks green · working 6m" {
+		t.Errorf("working after green CI: meta = %q, want checks green · working 6m", got)
+	}
+	ciPend := &graph.Lane{Stage: graph.StageCI, State: model.LaneWorking, StateFor: 4 * time.Minute, Ring: &graph.Ring{PR: 10, CI: model.CheckPending}}
+	if got := meta(ciPend); got != "CI · working 4m" {
+		t.Errorf("working during pending CI: meta = %q, want CI · working 4m", got)
+	}
+}
+
+func TestSameNamedStacksAndContiguousOwnerBrackets(t *testing.T) {
+	prev := anim.Reduced()
+	anim.SetReduced(false)
+	t.Cleanup(func() { anim.SetReduced(prev) })
+
+	r1 := &graph.Ring{Branch: "fleet/shared", Base: "main", PR: 101, State: model.PROpen, Group: true}
+	r2 := &graph.Ring{Branch: "fleet/shared", Base: "main", PR: 102, State: model.PROpen, Group: true}
+	g := graph.Graph{
+		Orchestrators: []graph.Orchestrator{
+			{ID: "orch-a", Name: "alpha"},
+			{ID: "orch-b", Name: "beta"},
+		},
+		Repos: []graph.Repo{
+			{
+				Root: "/src/repo1", Base: "main",
+				Groups: []graph.Group{
+					{Name: "fleet/shared", Ring: r1, Lanes: []*graph.Lane{{ID: "a1", Workspace: "a1", Owner: "orch-a", Stage: graph.StageWorking, State: model.LaneWorking, Land: graph.LandGroup, Ring: r1}}},
+					{Name: "fleet/shared", Ring: r2, Lanes: []*graph.Lane{{ID: "b1", Workspace: "b1", Owner: "orch-b", Stage: graph.StageWorking, State: model.LaneWorking, Land: graph.LandGroup, Ring: r2}}},
+				},
+			},
+			{
+				Root: "/src/repo2", Base: "main",
+				Groups: []graph.Group{
+					{Name: graph.OwnGroup, Lanes: []*graph.Lane{{ID: "a2", Workspace: "a2", Owner: "orch-a", Stage: graph.StageWorking, State: model.LaneWorking, Land: graph.LandRail}}},
+				},
+			},
+		},
+	}
+	h := newHarness(Frame{Graph: g, Now: shotNow})
+	h.v.Messages = graph.MessagesLive
+	h.frame(0)
+	h.frame(time.Millisecond)
+	if len(h.v.motion.ringY) != 2 {
+		t.Fatalf("same-named stacks produced %d ring keys, want 2 distinct keys", len(h.v.motion.ringY))
+	}
+	for k, av := range h.v.motion.ringY {
+		if _, moving := av.Eval(h.now); moving {
+			t.Errorf("stable same-named stack ring %q restarted animation", k)
+		}
+	}
+	// Non-contiguous rows for orch-a (separated by orch-b) produce 2 bracket runs,
+	// so orch-a's bracket never wraps orch-b's row.
+	if runs := h.v.ownerSpan["orch-a"]; len(runs) != 2 {
+		t.Fatalf("orch-a bracket runs = %v, want 2 separate runs", runs)
+	}
+}
+
+func TestDoneStackWorkersRenderHeadLabelAndDistinctLineColor(t *testing.T) {
+	latteCfg, ok := config.Builtin("catppuccin-latte")
+	if !ok {
+		t.Fatal("missing catppuccin-latte builtin")
+	}
+	latte, err := theme.New(latteCfg, config.Font{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rgbDist := func(a, b color.RGBA) float64 {
+		dr := float64(a.R) - float64(b.R)
+		dg := float64(a.G) - float64(b.G)
+		db := float64(a.B) - float64(b.B)
+		return math.Sqrt(dr*dr + dg*dg + db*db)
+	}
+	for _, tc := range []struct {
+		name string
+		th   *theme.Theme
+	}{{"aide-dark", theme.Dark()}, {"catppuccin-latte", latte}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := Fake(shotNow)
+			// w1 is done at Working (like ENG-3531 in the 12-worker demo); w2 stays done at Pushed.
+			laneOf(t, f, "w1").Stage = graph.StageWorking
+			v := &View{}
+			img := render(t, tc.th, image.Pt(1440, 860), v, f, nil)
+
+			for _, id := range []string{"w1", "w2"} {
+				lb := laneBox(t, &v.d, laneOf(t, f, id))
+				hx := v.origin.X + int(v.d.StageX(lb.Lane.Stage))
+				hy := v.origin.Y + int(lb.Y)
+				// A done check ring extends to radius ~9.5 dp, past a bare 7 dp line (half-width 3.5).
+				ringPx := 0
+				for dx := -3; dx <= 3; dx++ {
+					for _, dy := range []int{-9, -8, 8, 9} {
+						if near(img.RGBAAt(hx+dx, hy+dy), tc.th.StateDone) {
+							ringPx++
+						}
+					}
+				}
+				if ringPx < 4 {
+					t.Errorf("%s (%v): missing done check-ring head at (%d,%d): %d ring pixels", id, lb.Lane.Stage, hx, hy, ringPx)
+				}
+				// Label text sits to the right of the check ring (x+17..x+65), drawn in ink(th, StateDone).
+				// Sample above/below the 7 dp horizontal line (|dy| >= 4) so a bare solid line cannot satisfy this.
+				wantInk := ink(tc.th, tc.th.StateDone)
+				labelPx := 0
+				for x := hx + 17; x <= hx+80; x++ {
+					for _, dy := range []int{-7, -6, -5, -4, 4, 5, 6, 7} {
+						if near(img.RGBAAt(x, hy+dy), wantInk) {
+							labelPx++
+						}
+					}
+				}
+				if labelPx < 8 {
+					t.Errorf("%s (%v): missing done label right of head: %d ink pixels outside line", id, lb.Lane.Stage, labelPx)
+				}
+			}
+
+			// Done line (w1) and merged line (w7) must differ visibly in both dark and latte.
+			w1 := laneBox(t, &v.d, laneOf(t, f, "w1"))
+			w7 := laneBox(t, &v.d, laneOf(t, f, "w7"))
+			midX := v.origin.X + int((v.d.StageX(graph.StageClaimed)+v.d.StageX(graph.StageWorking))/2)
+			donePx := img.RGBAAt(midX, v.origin.Y+int(w1.Y))
+			mergedPx := img.RGBAAt(midX, v.origin.Y+int(w7.Y))
+			if !near(donePx, tc.th.StateDone) {
+				t.Errorf("done line pixel = %v, want StateDone %v", donePx, tc.th.StateDone)
+			}
+			if !near(mergedPx, tc.th.StateMerged) {
+				t.Errorf("merged line pixel = %v, want StateMerged %v", mergedPx, tc.th.StateMerged)
+			}
+			if d := rgbDist(donePx, mergedPx); d < 50 {
+				t.Errorf("done pixel %v too close to merged pixel %v: RGB dist %.1f, want >= 50", donePx, mergedPx, d)
+			}
+		})
+	}
+}
+
+func TestEveryWorkerLaneHasHeadAndLabel(t *testing.T) {
+	assertEveryLane := func(t *testing.T, name string, g graph.Graph, width float32) {
+		t.Helper()
+		d := graph.Layout(g, graph.Options{Width: width})
+		if len(d.Lanes) == 0 {
+			t.Fatalf("%s: no lanes laid out", name)
+		}
+		for _, lb := range d.Lanes {
+			l := lb.Lane
+			tx, hasTrain := TrainX(&d, lb)
+			head := laneHead(&d, lb, tx, hasTrain, 0)
+			if l.Queued {
+				if head.kind != headNone {
+					t.Errorf("%s/%s: queued lane got head kind %v, want headNone", name, l.ID, head.kind)
+				}
+				continue
+			}
+			if head.kind == headNone {
+				t.Errorf("%s/%s (land=%v stage=%v state=%v): missing head", name, l.ID, l.Land, l.Stage, l.State)
+			}
+			if strings.TrimSpace(head.label) == "" {
+				t.Errorf("%s/%s (land=%v stage=%v state=%v): empty head label", name, l.ID, l.Land, l.Stage, l.State)
+			}
+			end := lb.Path[len(lb.Path)-1]
+			switch {
+			case l.Stage == graph.StageMerged:
+				if head.kind != headMerged || head.at != end || !strings.HasPrefix(head.label, "merged") {
+					t.Errorf("%s/%s: merged head = %+v, want headMerged at %v", name, l.ID, head, end)
+				}
+			case finished(l):
+				wantX := min(d.StageX(l.Stage), end.X)
+				wantAt := pathPoint(lb.Path, wantX)
+				wantLabel := map[graph.Stage]string{
+					graph.StageClaimed: "claimed · done",
+					graph.StageWorking: "done",
+					graph.StagePushed:  "pushed · done",
+				}[l.Stage]
+				if head.kind != headDone || head.at != wantAt || (wantLabel != "" && head.label != wantLabel) {
+					t.Errorf("%s/%s: done head = %+v, want headDone at %v with %q", name, l.ID, head, wantAt, wantLabel)
+				}
+			default:
+				wantAt := pathPoint(lb.Path, tx)
+				if (head.kind != headTrain && head.kind != headStalled) || head.at != wantAt {
+					t.Errorf("%s/%s: active head = %+v, want train/stalled at %v", name, l.ID, head, wantAt)
+				}
+			}
+		}
+	}
+
+	// 1. 3-worker fixture (no fleet plan).
+	assertEveryLane(t, "3-workers", fakeThreeNoPlan(shotNow).Graph, 1440)
+
+	// 2. 7-worker mockup fixture (includes LandGroup done workers at StagePushed, LandOwn before ring, merged, queued).
+	assertEveryLane(t, "7-workers-fake", Fake(shotNow).Graph, 1440)
+
+	// 3. 12-worker fixture as-is, plus with done stack members across Claimed/Working/Pushed and a started queued task.
+	twelve := FakeMany(shotNow, 12)
+	assertEveryLane(t, "12-workers", twelve.Graph, 1440)
+
+	twelveDone := FakeMany(shotNow, 12)
+	lanes12 := twelveDone.Graph.Lanes()
+	lanes12[0].State, lanes12[0].Stage = model.LaneDone, graph.StageWorking
+	lanes12[1].State, lanes12[1].Stage = model.LaneDone, graph.StagePushed
+	lanes12[3].State, lanes12[3].Stage = model.LaneDone, graph.StageClaimed
+	// Convert queued task q4 into a started worker before its stack ring, then test idle, working, and done.
+	for _, l := range lanes12 {
+		if l.Queued {
+			l.Queued = false
+			l.Workspace = l.ID
+			l.Stage = graph.StageClaimed
+			l.State = model.LaneIdle
+			break
+		}
+	}
+	assertEveryLane(t, "12-workers-done-and-started", twelveDone.Graph, 1440)
+
+	// 4. Built via graph.Build: stack members (done at Claimed/Working/Pushed, active, idle, stalled),
+	//    queued tasks that started (in stack and standalone), and workers before a planned stack ring.
+	now := shotNow
+	st := model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "fleet", UsedAt: now}},
+		Workspaces: []model.Workspace{
+			{ID: "orch", SessionID: "s1", Name: "orch", NameSet: true, RepoRoot: "/src/repo", Branch: "main"},
+			{ID: "g-done-work", SessionID: "s1", Parent: "orch", Name: "g-done-work", NameSet: true, RepoRoot: "/src/repo", Branch: "b1"},
+			{ID: "g-done-push", SessionID: "s1", Parent: "orch", Name: "g-done-push", NameSet: true, RepoRoot: "/src/repo", Branch: "b2"},
+			{ID: "g-started-idle", SessionID: "s1", Parent: "orch", Name: "g-started-idle", NameSet: true, RepoRoot: "/src/repo", Branch: "b3"},
+			{ID: "g-started-done", SessionID: "s1", Parent: "orch", Name: "g-started-done", NameSet: true, RepoRoot: "/src/repo", Branch: "b4"},
+			{ID: "own-base", SessionID: "s1", Parent: "orch", Name: "own-base", NameSet: true, RepoRoot: "/src/repo", Branch: "b5"},
+			{ID: "own-before-ring", SessionID: "s1", Parent: "orch", Name: "own-before-ring", NameSet: true, RepoRoot: "/src/repo", Branch: "b6"},
+			{ID: "solo-done", SessionID: "s1", Parent: "orch", Name: "solo-done", NameSet: true, RepoRoot: "/src/repo", Branch: "b7"},
+			{ID: "solo-merged", SessionID: "s1", Parent: "orch", Name: "solo-merged", NameSet: true, RepoRoot: "/src/repo", Branch: "b8"},
+		},
+		Panes: []model.Pane{
+			{ID: "porch", WorkspaceID: "orch", Provider: model.ProviderClaude},
+			{ID: "p1", WorkspaceID: "g-done-work", Provider: model.ProviderCodex},
+			{ID: "p2", WorkspaceID: "g-done-push", Provider: model.ProviderCodex},
+			{ID: "p3", WorkspaceID: "g-started-idle", Provider: model.ProviderClaude},
+			{ID: "p4", WorkspaceID: "g-started-done", Provider: model.ProviderClaude},
+			{ID: "p5", WorkspaceID: "own-base", Provider: model.ProviderClaude},
+			{ID: "p6", WorkspaceID: "own-before-ring", Provider: model.ProviderCodex},
+			{ID: "p7", WorkspaceID: "solo-done", Provider: model.ProviderCodex},
+			{ID: "p8", WorkspaceID: "solo-merged", Provider: model.ProviderCodex},
+		},
+		Activities: []model.Activity{
+			{PaneID: "porch", WorkspaceID: "orch", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
+			{PaneID: "p1", WorkspaceID: "g-done-work", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p2", WorkspaceID: "g-done-push", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			// g-started-idle has no activity yet (queued task just claimed).
+			{PaneID: "p4", WorkspaceID: "g-started-done", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p5", WorkspaceID: "own-base", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
+			{PaneID: "p6", WorkspaceID: "own-before-ring", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p7", WorkspaceID: "solo-done", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p8", WorkspaceID: "solo-merged", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+		},
+		Stats: map[string]model.BranchStats{
+			"g-done-push":     {Pushed: true, DefaultBranch: "main"},
+			"own-before-ring": {Pushed: true, DefaultBranch: "main"},
+			"solo-done":       {DefaultBranch: "main"},
+		},
+		PRs: map[string]model.PR{
+			"own-base":    {Number: 701, State: model.PROpen, Base: "main"},
+			"solo-merged": {Number: 702, State: model.PRMerged, Base: "main"},
+		},
+		Fleet: map[string]model.FleetPlan{
+			"orch": {
+				Stacks: []model.FleetStack{{Name: "chat-tables", Branch: "fleet/chat-tables", Base: "main", PR: 652,
+					Pull: &model.PR{Number: 652, State: model.PROpen, Base: "main"}}},
+				Tasks: []model.FleetTask{
+					{ID: "t1", Ticket: "ENG-1", Stack: "chat-tables", Workspace: "g-done-work"},
+					{ID: "t2", Ticket: "ENG-2", Stack: "chat-tables", Workspace: "g-done-push"},
+					{ID: "t3", Ticket: "ENG-3", Stack: "chat-tables", Workspace: "g-started-idle"},
+					{ID: "t4", Ticket: "ENG-4", Stack: "chat-tables", Onto: "b3", Workspace: "g-started-done"},
+					{ID: "t5", Ticket: "ENG-5", Workspace: "own-base"},
+					{ID: "t6", Ticket: "ENG-6", Onto: "b5", Workspace: "own-before-ring"},
+					{ID: "t7", Ticket: "ENG-7", Stack: "chat-tables", Onto: "b4"}, // still queued
+				},
+			},
+		},
+	}
+	built := graph.Build(graph.Input{State: st, Now: now})
+	assertEveryLane(t, "graph-build-matrix", built, 1440)
+
+	// 5. Tall group stack at MinWidth where StagePushed lies on the diagonal bend: head sits on lb.Path.
+	tallRing := &graph.Ring{Branch: "fleet/tall", Base: "main", PR: 800, State: model.PROpen, Group: true}
+	var tallLanes []*graph.Lane
+	for i := range 7 {
+		l := fakeLane{
+			id: "tw" + string(rune('0'+i)), ticket: "ENG-90" + string(rune('0'+i)), title: "Tall stack lane",
+			branch: "tall-" + string(rune('0'+i)), agent: model.ProviderCodex, model: "gpt-6-2-sol",
+			state: model.LaneDone, stage: graph.StagePushed,
+		}.lane(now)
+		l.Land, l.Ring = graph.LandGroup, tallRing
+		tallLanes = append(tallLanes, l)
+	}
+	tallGraph := graph.Graph{Repos: []graph.Repo{{Root: "/src/tall", Base: "main", Groups: []graph.Group{{
+		Name: "fleet/tall", Ring: tallRing, Lanes: tallLanes,
+	}}}}}
+	assertEveryLane(t, "tall-group-stack-narrow", tallGraph, graph.MinWidth)
+	tallDiag := graph.Layout(tallGraph, graph.Options{Width: graph.MinWidth})
+	outer := tallDiag.Lanes[6]
+	outerHead := laneHead(&tallDiag, outer, 0, false, 0)
+	if outerHead.at.Y == outer.Y {
+		t.Errorf("expected outer lane at MinWidth to place StagePushed head on diagonal bend, got flat Y=%v", outerHead.at.Y)
 	}
 }

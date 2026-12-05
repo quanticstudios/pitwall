@@ -11,6 +11,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -28,6 +29,7 @@ type fleetUI struct {
 	back string // "", "crew" or "sidebar"
 
 	scopeSession, savedOwner string
+	initScope                bool
 
 	shownWorker    *panel.Worker
 	shownInspect   fleet.Inspect
@@ -39,11 +41,41 @@ type fleetUI struct {
 	waiting     bool
 	page        []model.FleetMessage // pages in progress, oldest first
 	msgs        []model.FleetMessage // today's messages, newest first
-	note        string               // what happened to the last respawn
+	msgsRev     uint64
+	note        string // what happened to the last respawn
 	noteErr     bool
 	noteFor     string // the lane the note is about
 	respawnPane string // the pane a respawn is replacing
 	oldRefusal  string // the notice dismissed before the current respawn
+
+	cacheValid   bool
+	cacheAt      time.Time
+	cacheKey     fleetCacheKey
+	cacheFrame   fleet.Frame
+	cacheWorkers map[string]*panel.Worker
+	cacheBuilds  int
+}
+
+type fleetCacheKey struct {
+	version    uint64
+	hostSig    uint64
+	session    string
+	savedOwner string
+	scope      string
+	selected   string
+	covered    bool
+	msgsRev    uint64
+	note       string
+	noteErr    bool
+	noteFor    string
+	sendNote   string
+	sendErr    bool
+	linkLevel  int
+	canAnswer  bool
+	presets    string
+	feedTurns  int
+	feedSubs   int
+	feedLast   int64
 }
 
 func (u *ui) syncFleetScope(st *model.State) {
@@ -55,9 +87,25 @@ func (u *ui) syncFleetScope(st *model.State) {
 		}
 	}
 	if session != u.fleet.scopeSession || owner != u.fleet.savedOwner {
+		sessionChanged := session != u.fleet.scopeSession
 		u.fleet.scopeSession, u.fleet.savedOwner = session, owner
 		u.fleet.view.Scope = owner
+		u.fleet.view.FallbackAll = false
+		if sessionChanged && u.fleet.on {
+			u.fleet.view.ResetMotion()
+			if owner == "" {
+				u.applyDefaultFleetScope(st, time.Time{})
+			}
+		}
 	}
+}
+
+func (u *ui) applyDefaultFleetScope(st *model.State, now time.Time) {
+	fs := fleetState(st, u.nav.session)
+	g := graph.Build(graph.Input{State: fs, Now: now})
+	scope := defaultFleetScope(fs, g, u.nav.workspace)
+	u.fleet.view.Scope = scope
+	u.fleet.view.FallbackAll = scope == ""
 }
 
 // FleetReader is a backend that hands over FleetMessagesResult replies.
@@ -88,7 +136,8 @@ func (u *ui) toggleFleet() {
 	u.reader.Close()
 	u.boardOn, u.mon.on = false, false
 	u.nav.peek = ""
-	u.fleet.on, u.fleet.ws = true, u.nav.workspace
+	u.fleet.on, u.fleet.ws, u.fleet.initScope = true, u.nav.workspace, true
+	u.fleet.view.ResetMotion()
 	u.fleet.view.Focus()
 	u.fleet.msgID++
 	u.fleet.askedAt, u.fleet.waiting, u.fleet.page = time.Time{}, false, nil
@@ -146,6 +195,12 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 		u.fleet.shownWorker = nil
 		u.layoutPanes(gtx, st)
 		return
+	}
+	if u.fleet.initScope {
+		u.fleet.initScope = false
+		if u.fleet.savedOwner == "" {
+			u.applyDefaultFleetScope(st, gtx.Now)
+		}
 	}
 	u.fleetMessages(gtx)
 	f, workers := u.fleetFrame(st, gtx.Now)
@@ -240,6 +295,7 @@ func (u *ui) fleetMessages(gtx gl.Context) {
 		f.msgSession = u.nav.session
 		f.msgID++
 		f.askedAt, f.waiting, f.page, f.msgs = time.Time{}, false, nil, nil
+		f.msgsRev++
 	}
 	link := u.link()
 	if link.State != LinkUp || link.Level < proto.FleetViewActionsLevel || f.msgSession == "" {
@@ -265,6 +321,7 @@ func (u *ui) fleetMessages(gtx gl.Context) {
 			if res.Err == "" || f.msgs == nil {
 				slices.Reverse(f.page)
 				f.msgs = f.page
+				f.msgsRev++
 			}
 			f.page = nil
 		}
@@ -275,6 +332,50 @@ func (u *ui) fleetMessages(gtx gl.Context) {
 		request(time.Date(y, m, d, 0, 0, 0, 0, time.Local), 0, "")
 	}
 	gtx.Execute(op.InvalidateCmd{At: f.askedAt.Add(fleetPoll)})
+}
+
+// defaultFleetScope returns the orchestrator id for the focused tab ws: ws
+// itself when it owns workers or queued tasks, or the orchestrator whose fleet
+// ws (or an ancestor tab) belongs to. Returns "" when ws belongs to no fleet.
+func defaultFleetScope(fs model.State, g graph.Graph, ws string) string {
+	if ws == "" {
+		return ""
+	}
+	hasFleet := map[string]bool{}
+	for _, o := range g.Orchestrators {
+		if o.Workers > 0 || o.Queued > 0 {
+			hasFleet[o.ID] = true
+		}
+	}
+	if hasFleet[ws] {
+		return ws
+	}
+	for _, l := range g.Lanes() {
+		if l.Workspace == ws && hasFleet[l.Owner] {
+			return l.Owner
+		}
+		for _, c := range l.Crew {
+			if !c.Subagent && c.ID == ws && hasFleet[l.Owner] {
+				return l.Owner
+			}
+		}
+	}
+	seen := map[string]bool{ws: true}
+	for cur := ws; cur != ""; {
+		if owner, _, ok := fs.FleetTaskOf(cur); ok && hasFleet[owner] {
+			return owner
+		}
+		w := fs.Workspace(cur)
+		if w == nil || w.Parent == "" || seen[w.Parent] {
+			break
+		}
+		cur = w.Parent
+		seen[cur] = true
+		if hasFleet[cur] {
+			return cur
+		}
+	}
+	return ""
 }
 
 // fleetState is st cut to the shown session: its tabs, closed tabs and
@@ -305,9 +406,67 @@ func fleetState(st *model.State, session string) model.State {
 	return out
 }
 
+func crewFeedSig(f *flow.Feed) (turns, subs int, last int64) {
+	if f == nil {
+		return 0, 0, 0
+	}
+	turns, subs = len(f.Turns), len(f.Subagents)
+	if turns > 0 {
+		t := &f.Turns[turns-1]
+		last = max(last, t.Start.UnixNano(), t.End.UnixNano())
+	}
+	for i := range f.Subagents {
+		s := &f.Subagents[i]
+		last = max(last, s.Start.UnixNano(), s.End.UnixNano())
+	}
+	return turns, subs, last
+}
+
 // fleetFrame is what the fleet view draws of st at now, and the Crew row
 // of each worker on it, by lane id.
 func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string]*panel.Worker) {
+	var presets strings.Builder
+	for i, p := range u.cfg.Presets {
+		if i > 0 {
+			presets.WriteByte(0)
+		}
+		presets.WriteString(p.Name)
+	}
+	sendNote, sendErr := u.panel.view.SendFeedback(u.fleet.view.Selected)
+	var selFeed *flow.Feed
+	if sel := u.fleet.view.Selected; sel != "" {
+		invalidate := u.invalidate
+		if invalidate == nil {
+			invalidate = func() {}
+		}
+		selFeed = u.crewFeed(st, sel, invalidate)
+	}
+	feedTurns, feedSubs, feedLast := crewFeedSig(selFeed)
+	key := fleetCacheKey{
+		version:    st.Version,
+		hostSig:    hostsSig(u.hosts),
+		session:    u.nav.session,
+		savedOwner: u.fleet.savedOwner,
+		scope:      u.fleet.view.Scope,
+		selected:   u.fleet.view.Selected,
+		covered:    u.nav.peek != "",
+		msgsRev:    u.fleet.msgsRev,
+		note:       u.fleet.note,
+		noteErr:    u.fleet.noteErr,
+		noteFor:    u.fleet.noteFor,
+		sendNote:   sendNote,
+		sendErr:    sendErr,
+		linkLevel:  u.link().Level,
+		canAnswer:  u.canAnswer(),
+		presets:    presets.String(),
+		feedTurns:  feedTurns,
+		feedSubs:   feedSubs,
+		feedLast:   feedLast,
+	}
+	if st.Version != 0 && u.fleet.cacheValid && u.fleet.cacheKey == key && !now.IsZero() && now.Sub(u.fleet.cacheAt) >= 0 && now.Sub(u.fleet.cacheAt) < time.Second {
+		return u.fleet.cacheFrame, u.fleet.cacheWorkers
+	}
+	u.fleet.cacheBuilds++
 	fs := fleetState(st, u.nav.session)
 	g := graph.Build(graph.Input{State: fs, Now: now})
 	orchestrators := g.Orchestrators
@@ -339,11 +498,7 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		f.Paths[id] = fs.LivePath(*w)
 		own := u.crewWorkers(&fs, *w)
 		if id == u.fleet.view.Selected {
-			invalidate := u.invalidate
-			if invalidate == nil {
-				invalidate = func() {}
-			}
-			f.Crew[id] = crew.BuildItems(own, u.crewFeed(&fs, id, invalidate), now)
+			f.Crew[id] = crew.BuildItems(own, selFeed, now)
 			f.Inspect = u.inspect(&row, l, g, fs)
 		} else if len(own) > 0 {
 			f.Crew[id] = crew.BuildItems(own, nil, now)
@@ -367,6 +522,12 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		}
 	}
 	f.Messages, f.Last = fleetPosts(msgs, g, fs)
+	key.scope = u.fleet.view.Scope
+	u.fleet.cacheValid = st.Version != 0
+	u.fleet.cacheAt = now
+	u.fleet.cacheKey = key
+	u.fleet.cacheFrame = f
+	u.fleet.cacheWorkers = workers
 	return f, workers
 }
 

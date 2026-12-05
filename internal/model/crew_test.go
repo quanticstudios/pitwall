@@ -46,6 +46,22 @@ func TestWorkerLaneState(t *testing.T) {
 			want: LaneNeedsYou,
 		},
 		{
+			name: "plan ready beats working in another pane",
+			st: State{Activities: []Activity{
+				{PaneID: "p1", WorkspaceID: "w1", State: StateWorking},
+				{PaneID: "p2", WorkspaceID: "w1", State: StatePlanReady},
+			}},
+			want: LaneNeedsYou,
+		},
+		{
+			name: "awaiting input beats error in another pane",
+			st: State{Activities: []Activity{
+				{PaneID: "p1", WorkspaceID: "w1", State: StateError},
+				{PaneID: "p2", WorkspaceID: "w1", State: StateAwaitingInput},
+			}},
+			want: LaneNeedsYou,
+		},
+		{
 			name: "error overrides PR open",
 			st: State{
 				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateError}},
@@ -97,6 +113,50 @@ func TestWorkerLaneState(t *testing.T) {
 			name: "completed without PR",
 			st:   State{Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted}}},
 			want: LaneDone,
+		},
+		{
+			name: "turn ended without DONE is idle",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted, ReportStatus: ReportProgress}},
+			},
+			want: LaneIdle,
+		},
+		{
+			name: "turn ended with DONE is done",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted, ReportStatus: ReportDone}},
+			},
+			want: LaneDone,
+		},
+		{
+			name: "BLOCKED turn needs you",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted, ReportStatus: ReportBlocked}},
+			},
+			want: LaneNeedsYou,
+		},
+		{
+			name: "BLOCKED turn with open PR still needs you",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StatePROpen, ReportStatus: ReportBlocked}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PROpen, Checks: []Check{{State: CheckPass}}}},
+			},
+			want: LaneNeedsYou,
+		},
+		{
+			name: "merged PR beats stale BLOCKED status",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted, ReportStatus: ReportBlocked}},
+				PRs:        map[string]PR{"w1": {Number: 12, State: PRMerged}},
+			},
+			want: LaneMerged,
+		},
+		{
+			name: "background progress turn stays idle",
+			st: State{
+				Activities: []Activity{{PaneID: "p1", WorkspaceID: "w1", State: StateWorking, Background: true, ReportStatus: ReportProgress}},
+			},
+			want: LaneIdle,
 		},
 		{
 			name: "exited non-zero without activity",

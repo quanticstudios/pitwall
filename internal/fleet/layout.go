@@ -176,6 +176,8 @@ func Layout(g Graph, o Options) Diagram {
 	rail := func(y float32) []Point { return []Point{{baseX - joinRise, y}, {baseX, y - joinRise}} }
 
 	y := float32(headerTop)
+	ownerSpan := map[string][2]float32{}
+	rowsBottom := float32(0)
 	for ri, repo := range g.Repos {
 		if ri > 0 {
 			y += repoGap
@@ -273,6 +275,12 @@ func Layout(g Graph, o Options) Diagram {
 			}
 			for i, l := range gr.Lanes {
 				ly := ys[l]
+				if sp, ok := ownerSpan[l.Owner]; ok {
+					ownerSpan[l.Owner] = [2]float32{min(sp[0], ly), max(sp[1], ly)}
+				} else {
+					ownerSpan[l.Owner] = [2]float32{ly, ly}
+				}
+				rowsBottom = max(rowsBottom, ly)
 				end := paths[i][len(paths[i])-1]
 				hitX := maxX(paths[i])
 				if l.HasCIHatch() && l.Ring.Under != nil {
@@ -308,21 +316,41 @@ func Layout(g Graph, o Options) Diagram {
 	}
 	d.Height = y - groupGap + 40
 	if o.Messages {
-		var ids, names []string
-		for _, or := range g.Orchestrators {
-			ids, names = append(ids, or.ID), append(names, or.Name)
-		}
-		ids, names = append(ids, NodeYou, NodePitwall), append(names, NodeYou, NodePitwall)
-		span := max(d.Height-headerTop, float32(len(ids))*48)
-		d.Height = headerTop + span
-		for i, id := range ids {
-			at := Point{72, headerTop + span*(float32(i)+0.5)/float32(len(ids))}
-			n := Node{ID: id, Name: names[i], At: at, Box: Rect{Point{2, at.Y - 17}, Point{142, at.Y + 17}}}
-			d.anchor[id] = Point{142, at.Y}
+		const (
+			nodeHalfH = float32(21)
+			nodeGap   = float32(10)
+		)
+		place := func(id, name string, atY float32) {
+			at := Point{84, atY}
+			n := Node{ID: id, Name: name, At: at, Box: Rect{Point{12, atY - nodeHalfH}, Point{156, atY + nodeHalfH}}}
+			d.anchor[id] = Point{156, atY}
 			if visible(n.Box.Min.Y, n.Box.Max.Y) {
 				d.Nodes = append(d.Nodes, n)
 			}
 		}
+		// Place each orchestrator pill centered on its own rows so pills align
+		// with their groups, then place You and Pitwall below all worker rows.
+		prevBottom := float32(headerTop - 16)
+		for _, or := range g.Orchestrators {
+			var atY float32
+			if sp, ok := ownerSpan[or.ID]; ok {
+				atY = (sp[0] + sp[1]) / 2
+			} else {
+				atY = max(float32(headerTop+laneDrop), prevBottom+nodeGap+nodeHalfH)
+			}
+			atY = max(atY, prevBottom+nodeGap+nodeHalfH)
+			place(or.ID, or.Name, atY)
+			prevBottom = atY + nodeHalfH
+		}
+		sepY := float32(headerTop)
+		if rowsBottom > 0 || len(g.Orchestrators) > 0 {
+			sepY = max(rowsBottom+20, prevBottom+16)
+		}
+		youY := sepY + 26
+		pitY := youY + 2*nodeHalfH + nodeGap
+		place(NodeYou, NodeYou, youY)
+		place(NodePitwall, NodePitwall, pitY)
+		d.Height = max(d.Height, pitY+nodeHalfH+14)
 	}
 	return d
 }

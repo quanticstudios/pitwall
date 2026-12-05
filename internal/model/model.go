@@ -451,7 +451,8 @@ type BranchStats struct {
 	// Compare is the web page to open a pull request on, for a branch
 	// with commits pushed to an origin that is not GitHub; else "".
 	Compare string
-	// DefaultBranch is the name in origin/HEAD, or "" when unknown.
+	// DefaultBranch is the repo's default branch (origin/HEAD, else the
+	// local default), or "" when unknown.
 	DefaultBranch string
 	// Pushed reports that the last observed origin branch contains local HEAD.
 	Pushed bool
