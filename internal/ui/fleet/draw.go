@@ -736,7 +736,7 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		v.drawNodes(p, pc, f, edges)
 	}
 	if hasTip {
-		drawHandoffTip(p, tipLane, tip)
+		drawHandoffTip(p, v.mapRect.Sub(v.origin), tipLane, tip)
 	}
 	if live && !anim.Reduced() {
 		gtx.Execute(op.InvalidateCmd{At: nextWorkTick(gtx.Now)})
@@ -881,10 +881,14 @@ type handoff struct {
 
 // Name is the hand-off as hover reads it: "Engineer · Neon, done".
 func (h handoff) Name() string {
+	state := "now"
 	if h.Done {
-		return h.Text + ", done"
+		state = "done"
 	}
-	return h.Text + ", now"
+	if h.Text == "" {
+		return state
+	}
+	return h.Text + ", " + state
 }
 
 // shortModel is a model's short name, "Neon" for gemini-4-neon, or
@@ -937,7 +941,8 @@ func handoffText(l *graph.Lane, i int) string {
 }
 
 // handoffs places lb's hand-offs under its line: each stage begun so far
-// at the station where it began, the first at Claimed. Faces never
+// at the station where it began, the first at Claimed. A finished lane's
+// are all done. Faces never
 // overlap; two whose labels would touch, or a label that would run into
 // the pull request ring or the rail, keep only their faces. measure gives
 // a text's width at the label size. A queued lane has none.
@@ -963,16 +968,23 @@ func handoffs(d *graph.Diagram, lb graph.LaneBox, measure func(string) float32) 
 			starts = append(starts, start{i, at})
 		}
 	}
-	prX := d.StageX(graph.StagePR)
+	// A hand-off at PR or later starts past the ring's "#PR" label.
+	pastRing := float32(0)
+	for _, rb := range d.Rings {
+		if l.Ring != nil && rb.Ring == l.Ring {
+			pastRing = rb.Label.Max.X + 6
+		}
+	}
+	end := finished(l)
 	row := func(x float32) float32 {
 		return d.FreeRight(graph.Rect{Min: graph.Point{X: x, Y: lb.Y + hoDrop}, Max: graph.Point{X: d.Width, Y: lb.Y + hoDrop + hoFace}})
 	}
 	out := make([]handoff, len(starts))
 	for k, s := range starts {
-		h := handoff{Stage: s.i, Text: handoffText(l, s.i), X: d.StageX(s.at) - 6}
+		h := handoff{Stage: s.i, Text: handoffText(l, s.i), X: d.StageX(s.at) - 6, Done: end}
 		if s.i >= 0 {
-			h.Done = s.i < l.StageIndex
-			if s.i == l.StageIndex {
+			h.Done = end || s.i < l.StageIndex
+			if !h.Done {
 				switch rest := len(l.Stages) - 1 - s.i; {
 				case rest == 1:
 					h.More = "+" + l.Stages[s.i+1].Agent
@@ -981,8 +993,8 @@ func handoffs(d *graph.Diagram, lb graph.LaneBox, measure func(string) float32) 
 				}
 			}
 		}
-		if s.at >= graph.StagePR && l.Ring != nil {
-			h.X = max(h.X, prX+50) // past the ring's "#PR"
+		if s.at >= graph.StagePR {
+			h.X = max(h.X, pastRing)
 		}
 		if k > 0 {
 			h.X = max(h.X, out[k-1].X+hoFace+hoGap)
@@ -1028,8 +1040,6 @@ func (v *View) drawHandoffs(p pen, pc palette, f Frame, lb graph.LaneBox, hs []h
 	th := p.th
 	l := lb.Lane
 	y := lb.Y + hoDrop
-	var hit handoff
-	var found bool
 	for _, h := range hs {
 		alpha, col, ft := float32(1), th.Fg, semi(th.UIFont)
 		if h.Done {
@@ -1054,9 +1064,6 @@ func (v *View) drawHandoffs(p pen, pc palette, f Frame, lb graph.LaneBox, hs []h
 			p.mark(graph.Point{X: x, Y: y}, hoFace, prov, alpha)
 		}
 		x += hoFace + hoGap
-		if over && pt.X >= h.X && pt.X < h.X+hoFace && pt.Y >= y && pt.Y < y+hoFace {
-			hit, found = h, true
-		}
 		switch {
 		case !h.Compact:
 			x += p.halo(graph.Point{X: x, Y: y - 1}, ft, theme.Small, col, h.Text, 1<<14)
@@ -1074,17 +1081,34 @@ func (v *View) drawHandoffs(p pen, pc palette, f Frame, lb graph.LaneBox, hs []h
 			p.halo(graph.Point{X: x + hoGap, Y: y - 1}, th.UIFont, theme.Small, th.Muted, h.More, 1<<14)
 		}
 	}
-	return hit, found
+	if !over {
+		return handoff{}, false
+	}
+	return handoffAt(hs, y, pt)
 }
 
-// drawHandoffTip names a hand-off whose label was dropped, under its face.
-func drawHandoffTip(p pen, lb graph.LaneBox, h handoff) {
+// handoffAt is the hand-off in a row at y whose face covers pt.
+func handoffAt(hs []handoff, y float32, pt graph.Point) (handoff, bool) {
+	for _, h := range slices.Backward(hs) {
+		if pt.X >= h.X && pt.X < h.X+hoFace && pt.Y >= y && pt.Y < y+hoFace {
+			return h, true
+		}
+	}
+	return handoff{}, false
+}
+
+// drawHandoffTip names a hand-off whose label was dropped, under its face,
+// kept inside bounds, the map in p's px.
+func drawHandoffTip(p pen, bounds image.Rectangle, lb graph.LaneBox, h handoff) {
 	th := p.th
-	at := graph.Point{X: h.X - 6, Y: lb.Y + hoDrop + hoFace + 4}
 	m := op.Record(p.gtx.Ops)
 	w := p.text(graph.Point{X: 8, Y: 3}, semi(th.UIFont), theme.Small, th.Fg, h.Name())
 	call := m.Stop()
-	r := image.Rectangle{Min: p.pt(at).Round(), Max: p.pt(graph.Point{X: at.X + w + 16, Y: at.Y + 22}).Round()}
+	y := lb.Y + hoDrop
+	face := image.Rectangle{Min: p.pt(graph.Point{X: h.X - 6, Y: y}).Round(), Max: p.pt(graph.Point{X: h.X + hoFace, Y: y + hoFace}).Round()}
+	size := image.Pt(int(p.dp(w+16)), int(p.dp(6+float32(th.Sp(theme.Small))*1.3)))
+	at := kit.Place(face, size, bounds, kit.BelowStart, int(p.dp(4)), int(p.dp(4)))
+	r := image.Rectangle{Min: at, Max: at.Add(size)}
 	m = op.Record(p.gtx.Ops)
 	kit.Surface(p.gtx, r, int(p.dp(float32(theme.RadiusPopover))), kit.Raised, theme.Mix(th.Border, th.Fg, 0.08), th.SurfaceElevated)
 	o := op.Offset(r.Min).Push(p.gtx.Ops)

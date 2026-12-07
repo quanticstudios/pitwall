@@ -381,6 +381,8 @@ func TestBranchWords(t *testing.T) {
 		{"fix_login-redirect", "", "Fix login redirect"},
 		{"eng-3600-élan", "ENG-3600", "Élan"},
 		{"eng-36", "ENG-3600", "Eng 36"},
+		{"eng-36000-foo", "ENG-3600", "Eng 36000 foo"},
+		{"eng-3600_foo", "ENG-3600", "Foo"},
 	} {
 		if got := branchWords(tc.branch, tc.ticket); got != tc.want {
 			t.Errorf("branchWords(%q, %q) = %q, want %q", tc.branch, tc.ticket, got, tc.want)

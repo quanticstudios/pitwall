@@ -597,8 +597,9 @@ func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label 
 // spaces, the first letter upper case. "" when only the ticket was there.
 func branchWords(branch, ticket string) string {
 	s := branch
-	if ticket != "" && len(s) >= len(ticket) && strings.EqualFold(s[:len(ticket)], ticket) {
-		s = s[len(ticket):]
+	// The ticket is a whole word: "eng-36000-x" keeps its digits.
+	if n := len(ticket); n > 0 && len(s) >= n && strings.EqualFold(s[:n], ticket) && (len(s) == n || s[n] == '-' || s[n] == '_') {
+		s = s[n:]
 	}
 	s = strings.TrimSpace(strings.NewReplacer("-", " ", "_", " ").Replace(s))
 	if s == "" {

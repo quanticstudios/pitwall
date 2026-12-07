@@ -348,3 +348,53 @@ func TestCompactHandoffKeepsItsMore(t *testing.T) {
 		t.Errorf("engineer %+v, want a lone done face", hs[0])
 	}
 }
+
+func TestLandedHandoffsAreDone(t *testing.T) {
+	for _, id := range []string{"t10", "t11"} {
+		_, _, hs := tlHandoffs(t, 1000, id)
+		if len(hs) == 0 {
+			t.Fatalf("%s: no hand-offs", id)
+		}
+		for _, h := range hs {
+			if !h.Done || h.More != "" {
+				t.Errorf("%s: %+v, want done with no +more on a landed lane", id, h)
+			}
+		}
+	}
+}
+
+func TestHandoffName(t *testing.T) {
+	for _, tc := range []struct {
+		h    handoff
+		want string
+	}{
+		{handoff{Text: "Engineer · Neon", Done: true}, "Engineer · Neon, done"},
+		{handoff{Text: "Reviewer · Opus"}, "Reviewer · Opus, now"},
+		{handoff{}, "now"},
+		{handoff{Done: true}, "done"},
+	} {
+		if got := tc.h.Name(); got != tc.want {
+			t.Errorf("Name(%+v) = %q, want %q", tc.h, got, tc.want)
+		}
+	}
+}
+
+func TestHandoffAt(t *testing.T) {
+	const y = 100
+	hs := []handoff{{Text: "a", X: 10}, {Text: "b", X: 20}}
+	for _, tc := range []struct {
+		pt   graph.Point
+		want string
+	}{
+		{graph.Point{X: 12, Y: y + 2}, "a"},
+		{graph.Point{X: 22, Y: y + hoFace - 1}, "b"}, // over both faces: the later one, drawn on top
+		{graph.Point{X: 9, Y: y + 2}, ""},
+		{graph.Point{X: 12, Y: y + hoFace}, ""},
+		{graph.Point{X: 20 + hoFace, Y: y + 2}, ""},
+	} {
+		h, ok := handoffAt(hs, y, tc.pt)
+		if got := map[bool]string{true: h.Text}[ok]; got != tc.want {
+			t.Errorf("handoffAt(%v) = %q, want %q", tc.pt, got, tc.want)
+		}
+	}
+}
