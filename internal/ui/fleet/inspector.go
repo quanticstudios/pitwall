@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,17 +38,38 @@ type Inspect struct {
 	Messages    []Post   // newest first
 	Presets     []string // Respawn as choices; none hides it
 	RespawnPane string
+	SignOff     *SignOff // a designer's pending sign-off; nil for none
+}
+
+// SignOff is a designer stage's pending sign-off as the inspector shows it.
+type SignOff struct {
+	Next    string // the stage Build it starts, "" when unknown
+	Summary string
+	Spec    string // the spec's path
+	Thumbs  []Thumb
+	Open    bool // its form is open, so Build it and Send back answer it
+}
+
+// Thumb is a sign-off screenshot: decoded, or only its name while it
+// loads or when it cannot.
+type Thumb struct {
+	Name string
+	Img  paint.ImageOp
+	Size image.Point // zero while it has no picture
 }
 
 // ActKind is what the inspector or a key asked for.
 type ActKind int
 
 const (
-	ActNone    ActKind = iota
-	ActAnswer          // Option of Inspect.Options was clicked
-	ActShow            // show the worker's tab and close Fleet
-	ActPeek            // peek at the worker's tab over the map
-	ActRespawn         // respawn the worker as Preset, confirmed
+	ActNone     ActKind = iota
+	ActAnswer           // Option of Inspect.Options was clicked
+	ActShow             // show the worker's tab and close Fleet
+	ActPeek             // peek at the worker's tab over the map
+	ActRespawn          // respawn the worker as Preset, confirmed
+	ActBuild            // sign off the design: Build it
+	ActSendBack         // send the design back to the designer
+	ActSpec             // open the sign-off's spec in the reader
 )
 
 // Act is one thing the user asked of the selected worker in a frame.
@@ -90,7 +112,8 @@ func InspectorWidth(gtx layout.Context, w int) int {
 // drawInspector draws lane l's inspector in r and returns what was asked.
 func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *graph.Lane, base string, r image.Rectangle) (Act, bool) {
 	in := &v.insp
-	act := Act{Lane: l.ID}
+	act := v.triageClicks(gtx, f, l)
+	act.Lane = l.ID
 	if in.lane != l.ID {
 		in.lane, in.pick, in.open = l.ID, "", false
 		in.list.Position = layout.Position{}
@@ -145,6 +168,16 @@ func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *gr
 				in.list.Axis = layout.Vertical
 				var secs []layout.Widget
 				secs, questionRow = inspSections(th, f, l, base, in)
+				if b := v.triageBlock(th, f, l); b != nil {
+					at := 2
+					if l.Title != "" {
+						at = 3
+					}
+					secs = slices.Insert(secs, at, b)
+					if questionRow >= at {
+						questionRow++
+					}
+				}
 				return in.list.Layout(gtx, len(secs), func(gtx layout.Context, i int) layout.Dimensions {
 					if i == 0 {
 						return secs[i](gtx)
@@ -218,7 +251,7 @@ func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *insp
 		out = append(out, txt(th, semi(th.UIFont), theme.Large, th.Fg, l.Title, 3))
 	}
 	out = append(out, func(gtx layout.Context) layout.Dimensions { return meter(gtx, th, l, f.Now) })
-	if f.Inspect.Question != "" || len(f.Inspect.Options) > 0 || f.Inspect.Feedback != "" {
+	if f.Inspect.SignOff == nil && (f.Inspect.Question != "" || len(f.Inspect.Options) > 0 || f.Inspect.Feedback != "") {
 		questionRow = len(out)
 		out = append(out, func(gtx layout.Context) layout.Dimensions { return question(gtx, th, f.Inspect, in.opts) })
 	}

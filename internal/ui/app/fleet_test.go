@@ -18,6 +18,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -867,5 +868,89 @@ func TestFleetClosingTabDropsView(t *testing.T) {
 		if u.fleet.on || u.fleet.ws != "" {
 			t.Fatalf("whileOnOther=%v: closing orch left fleet on=%v ws=%q", whileOnOther, u.fleet.on, u.fleet.ws)
 		}
+	}
+}
+
+// TestFleetModeDefaultAndMemory: the fleet opens on Triage while a worker
+// needs you, else on the view its tab last showed, else on the one any
+// tab showed last.
+func TestFleetModeDefaultAndMemory(t *testing.T) {
+	asking := graph.Graph{Repos: []graph.Repo{{Groups: []graph.Group{{Lanes: []*graph.Lane{{ID: "a", Attention: graph.AttentionNeedsYou}}}}}}}
+	quiet := graph.Graph{Repos: []graph.Repo{{Groups: []graph.Group{{Lanes: []*graph.Lane{{ID: "a", Stage: graph.StageWorking}}}}}}}
+	var f fleetUI
+	f.ws = "A"
+	if got := f.openMode(quiet); got != fleet.ModeTriage {
+		t.Fatalf("first open: %v, want Triage", got)
+	}
+	f.modes = map[string]fleet.Mode{"A": fleet.ModeTimeline}
+	f.lastMode = fleet.ModeTimeline
+	if got := f.openMode(quiet); got != fleet.ModeTimeline {
+		t.Fatalf("A's last view: %v, want Timeline", got)
+	}
+	if got := f.openMode(asking); got != fleet.ModeTriage {
+		t.Fatalf("a worker asking: %v, want Triage", got)
+	}
+	f.ws = "B"
+	if got := f.openMode(quiet); got != fleet.ModeTimeline {
+		t.Fatalf("B without its own: %v, want the last choice, Timeline", got)
+	}
+	f.modes["B"] = fleet.ModeTriage
+	if got := f.openMode(quiet); got != fleet.ModeTriage {
+		t.Fatalf("B's own: %v, want Triage", got)
+	}
+}
+
+// TestFleetSwitchKeepsSelectionAndTab: v switches the view and keeps the
+// selected worker, the tab remembers the view, and leaving the tab and
+// coming back keeps it.
+func TestFleetSwitchKeepsSelectionAndTab(t *testing.T) {
+	u, b, keys, frame, _ := fleetWindow(t)
+	keys(press("F", ctrlAlt))
+	if !u.fleet.on {
+		t.Fatal("Fleet did not open")
+	}
+	start := u.fleet.view.Mode
+	u.fleet.view.Selected = "w3"
+	frame()
+	keys(press("V", 0))
+	other := fleet.ModeTriage + fleet.ModeTimeline - start
+	if u.fleet.view.Mode != other || u.fleet.view.Selected != "w3" {
+		t.Fatalf("v: mode %v selected %q; want %v and w3", u.fleet.view.Mode, u.fleet.view.Selected, other)
+	}
+	if u.fleet.modes["orch"] != other {
+		t.Fatalf("orch's view: %v, want %v", u.fleet.modes["orch"], other)
+	}
+	st := b.State()
+	u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "w5", PaneID: "pw5"})
+	frame()
+	st = b.State()
+	u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "orch", PaneID: "porch"})
+	frame()
+	frame()
+	if !u.fleet.on || u.fleet.view.Mode != other || u.fleet.view.Selected != "w3" {
+		t.Fatalf("back on orch: on %v mode %v selected %q", u.fleet.on, u.fleet.view.Mode, u.fleet.view.Selected)
+	}
+}
+
+// TestFleetRow: a row words what its worker asks and counts today's
+// failed-check sends.
+func TestFleetRow(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.Local)
+	to := func(ws string, at time.Time) model.FleetMessage {
+		return model.FleetMessage{Kind: model.FleetCI, At: at, To: model.FleetActor{Workspace: ws}}
+	}
+	msgs := []model.FleetMessage{to("w1", now.Add(-time.Minute)), to("w2", now.Add(-2*time.Minute)), to("w1", now.Add(-time.Hour)), to("w1", now.Add(-24*time.Hour))}
+	w := &panel.Worker{Worker: model.Worker{ID: "w1"}, State: model.LaneFailed}
+	if r := fleetRow(w, msgs, now); r.CISent != 2 || r.Ask != "" {
+		t.Fatalf("failed worker: %+v", r)
+	}
+	w.State = model.LaneNeedsYou
+	w.Activity = &model.Activity{State: model.StatePendingApproval, Command: "journalctl --user\n-u pitwall"}
+	if r := fleetRow(w, nil, now); r.Ask != "asks to run a command" || r.Detail != "journalctl --user" {
+		t.Fatalf("approval: %+v", r)
+	}
+	w.FormID = signOffForm("w1")
+	if r := fleetRow(w, nil, now); r.Ask != "design ready to sign off" {
+		t.Fatalf("sign-off: %+v", r)
 	}
 }

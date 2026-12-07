@@ -1,0 +1,234 @@
+package fleet
+
+import (
+	"image"
+	"image/color"
+	"strconv"
+
+	"gioui.org/f32"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/kit"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
+)
+
+// triageClicks takes the clicks on the inspector's sign-off, spec and
+// blocker buttons for lane l.
+func (v *View) triageClicks(gtx layout.Context, f Frame, l *graph.Lane) Act {
+	t := &v.tri
+	var a Act
+	so := f.Inspect.SignOff
+	for t.build.Clicked(gtx) {
+		if so != nil && so.Open {
+			a.Kind = ActBuild
+		}
+	}
+	for t.back.Clicked(gtx) {
+		if so != nil && so.Open {
+			a.Kind = ActSendBack
+		}
+	}
+	for t.spec.Clicked(gtx) {
+		if so != nil && so.Spec != "" {
+			a.Kind = ActSpec
+		}
+	}
+	for t.blocker.Clicked(gtx) {
+		if b, _ := blocker(f.Graph, l); b != nil {
+			v.Selected, v.picked = b.ID, b.ID
+			v.reveal, t.reveal = true, true
+		}
+	}
+	if a.Kind != ActNone {
+		a.Lane = l.ID
+	}
+	return a
+}
+
+// triageBlock is the inspector's block for what the selected lane needs:
+// the designer's sign-off, a CI failure, the wait of a queued task, or
+// the host a worker runs on. Nil when none applies.
+func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widget {
+	t := &v.tri
+	delta := v.clock
+	switch {
+	case f.Inspect.SignOff != nil && !l.Queued:
+		so := f.Inspect.SignOff
+		return func(gtx layout.Context) layout.Dimensions {
+			title := "Designer is done. Sign off to start the next stage."
+			if so.Next != "" {
+				title = "Designer is done. Sign off to start " + so.Next + "."
+			}
+			ws := []layout.Widget{txt(th, semi(th.UIFont), theme.Body, th.Readable(th.Yellow, th.Sidebar), title, 3)}
+			if so.Summary != "" {
+				ws = append(ws, txt(th, th.UIFont, theme.Small, th.Fg, so.Summary, 8))
+			}
+			if len(so.Thumbs) > 0 {
+				ws = append(ws, func(gtx layout.Context) layout.Dimensions { return thumbs(gtx, th, so.Thumbs) })
+			}
+			if so.Spec != "" {
+				ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(txt(th, th.UIFont, theme.Small, th.Muted, "Spec: ", 1)),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return t.spec.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								pointer.CursorPointer.Add(gtx.Ops)
+								d := txt(th, mono(th), theme.Small, th.Primary, so.Spec, 2)(gtx)
+								y := d.Size.Y - gtx.Dp(1)
+								paint.FillShape(gtx.Ops, theme.Mix(th.Sidebar, th.Primary, 0.6), clip.Rect(image.Rect(0, y, d.Size.X, y+max(1, gtx.Dp(1)))).Op())
+								return d
+							})
+						}),
+					)
+				})
+			}
+			ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return kit.ButtonHint(gtx, th, &t.build, kit.Primary.When(so.Open), kit.Small, "Build it", "b")
+					}),
+					layout.Rigid(layout.Spacer{Width: 6}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return kit.ButtonHint(gtx, th, &t.back, kit.Secondary.When(so.Open), kit.Small, "Send back", "s")
+					}),
+				)
+			})
+			note, noteC := "", th.Muted
+			switch {
+			case f.Inspect.Feedback != "":
+				note = f.Inspect.Feedback
+				if f.Inspect.FeedbackErr {
+					noteC = th.Red
+				}
+			case !so.Open:
+				note = "The sign-off form is closed. Reply on the worker's tab opens it again."
+			}
+			if note != "" {
+				ws = append(ws, txt(th, th.UIFont, theme.Small, noteC, note, 3))
+			}
+			return callout(gtx, th, th.Yellow, ws...)
+		}
+	case l.Queued:
+		return func(gtx layout.Context) layout.Dimensions {
+			b, w := blocker(f.Graph, l)
+			head := "Starts when the orchestrator starts it."
+			if len(l.WaitsFor) > 0 {
+				head = "Starts once " + UntilText(l)[len("until "):] + "."
+			}
+			ws := []layout.Widget{txt(th, semi(th.UIFont), theme.Body, th.Fg, head, 3)}
+			if b != nil && !b.Queued {
+				live := b.Ticket + " is " + StateText(b)
+				if s := metaAt(b, delta); s != "" {
+					live = cmpStr(b.Ticket, w.Task) + " is " + s
+				}
+				if box := int(b.Timebox.Minutes()); box > 0 {
+					live += ", " + strconv.Itoa(int(laneElapsed(b, delta).Minutes())) + " of " + strconv.Itoa(box) + " min"
+				}
+				ws = append(ws, txt(th, th.UIFont, theme.Small, th.Fg, live+".", 3))
+			} else if s := BlockerText(f.Graph, l, delta); s != "" {
+				ws = append(ws, txt(th, th.UIFont, theme.Small, th.Fg, s+".", 3))
+			}
+			ws = append(ws, txt(th, th.UIFont, theme.Small, th.Muted, "pitwall does not start it. The orchestrator does, once the wait clears.", 3))
+			if b != nil {
+				ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+					return kit.Button(gtx, th, &t.blocker, kit.Secondary, kit.Small, "Select "+cmpStr(b.Ticket, b.Title))
+				})
+			}
+			return callout(gtx, th, th.Border, ws...)
+		}
+	case l.Attention == graph.AttentionFailed && l.Ring != nil && l.Ring.CI == model.CheckFail:
+		return func(gtx layout.Context) layout.Dimensions {
+			head := "CI failed"
+			if pr := prText(l); pr != "" {
+				head += " on " + pr
+			}
+			body := "pitwall has not sent the failures yet."
+			if n := f.Rows[l.ID].CISent; n > 0 {
+				body = "pitwall sent the failures to the agent, " + strconv.Itoa(min(n, CISends)) + " of " + strconv.Itoa(CISends) + "."
+				if n >= CISends {
+					body += " Another red commit goes to fleet.escalate."
+				}
+			}
+			if l.Escalated {
+				body = "pitwall started a fresh agent on this branch after the second red run."
+			}
+			return callout(gtx, th, th.Red,
+				txt(th, semi(th.UIFont), theme.Body, th.Readable(th.Red, th.Sidebar), head, 2),
+				txt(th, th.UIFont, theme.Small, th.Fg, body, 4))
+		}
+	case f.host(l.Workspace) != "":
+		host := f.host(l.Workspace)
+		return func(gtx layout.Context) layout.Dimensions {
+			return callout(gtx, th, th.Purple,
+				txt(th, semi(th.UIFont), theme.Body, th.Readable(th.Purple, th.Sidebar), "Runs on "+host, 1),
+				txt(th, th.UIFont, theme.Small, th.Fg, "Peek and Show tab read "+host+"'s daemon; answers go through it.", 4))
+		}
+	}
+	return nil
+}
+
+// callout lays ws in a bordered box tinted with edge, 8dp apart.
+func callout(gtx layout.Context, th *theme.Theme, edge color.NRGBA, ws ...layout.Widget) layout.Dimensions {
+	m := op.Record(gtx.Ops)
+	d := layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		children := make([]layout.FlexChild, len(ws))
+		for i, w := range ws {
+			children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if i == 0 {
+					return w(gtx)
+				}
+				return layout.Inset{Top: 8}.Layout(gtx, w)
+			})
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})
+	call := m.Stop()
+	r := image.Rectangle{Max: d.Size}
+	rr := gtx.Dp(theme.RadiusCard)
+	paint.FillShape(gtx.Ops, theme.Mix(th.Sidebar, edge, 0.4), clip.UniformRRect(r, rr).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, theme.Mix(th.Sidebar, edge, 0.07), clip.UniformRRect(r.Inset(1), rr-1).Op(gtx.Ops))
+	call.Add(gtx.Ops)
+	return d
+}
+
+// thumbs lays up to three sign-off screenshots side by side, each with
+// its name under it.
+func thumbs(gtx layout.Context, th *theme.Theme, ts []Thumb) layout.Dimensions {
+	const n, gap = 3, 6
+	ts = ts[:min(len(ts), n)]
+	w := (gtx.Constraints.Max.X - gtx.Dp(gap)*(n-1)) / n
+	h := w * 10 / 16
+	rr := gtx.Dp(theme.RadiusControl)
+	maxY := 0
+	for i, t := range ts {
+		x := i * (w + gtx.Dp(gap))
+		o := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+		box := image.Rect(0, 0, w, h)
+		paint.FillShape(gtx.Ops, th.Border, clip.UniformRRect(box, rr).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(box.Inset(1), rr-1).Op(gtx.Ops))
+		if t.Size.X > 0 && t.Size.Y > 0 {
+			// Cover the box, cropping the overflow.
+			s := max(float32(w)/float32(t.Size.X), float32(h)/float32(t.Size.Y))
+			cl := clip.UniformRRect(box.Inset(1), rr-1).Push(gtx.Ops)
+			sc := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(s, s))).Push(gtx.Ops)
+			t.Img.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+			sc.Pop()
+			cl.Pop()
+		}
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(w, gtx.Dp(20))}
+		lo := op.Offset(image.Pt(0, h+gtx.Dp(4))).Push(gtx.Ops)
+		d := txt(th, th.UIFont, theme.Caption, th.Muted, t.Name, 1)(g)
+		lo.Pop()
+		maxY = max(maxY, h+gtx.Dp(4)+d.Size.Y)
+		o.Pop()
+	}
+	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, maxY)}
+}

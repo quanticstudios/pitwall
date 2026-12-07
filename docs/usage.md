@@ -2944,7 +2944,9 @@ images fall back to the agent's glyph on its color.
 
 #### Fleet view
 
-The fleet view draws every worker as a transit map. Open it with Crew's
+The fleet view has two views behind the **Triage | Timeline** switch in its
+header, and `v` switches between them. Triage lists the workers by what they
+need from you; Timeline draws them as a transit map. Open it with Crew's
 expand button, `toggle_fleet` (Ctrl+Alt+F, also Alt+F in aide, Cmd+Option+F
 in mac) or a bare F while Crew has the keys; the [keys page](keys.md) lists
 the rest. The window takes `toggle_fleet` only when the session has workers
@@ -2961,7 +2963,31 @@ worker and scroll kept. Opening it in another tab moves it there. Board, Monitor
 the reader and Settings take over while open and return to the fleet view
 when they close.
 
-Each worker is a lane from Claimed through Working, Pushed, PR and CI into
+The view opens on Triage when any worker needs you, and otherwise on the
+view its tab showed last (or, for a tab that never had it open, the view you
+used last). Each tab keeps its own choice, and switching views keeps the
+selected worker selected.
+
+Triage groups the rows as Needs you, In flight, Queued from the plan and
+Landed today, each with its count, Needs you first. In flight puts failed
+workers first, then stalled ones. A row has the worker's title, ticket, role
+and model, a compact track from Claim to the base branch in a fixed column,
+and a state line that says what to do or what is happening: "asks to run a
+command" with the command under the title, "design ready to sign off", "CI
+failed, sent 2/2" (how many times `auto_send_failures` sent the failed
+checks), "green, ready to merge" or "working 22m". A worker on another host
+carries a chip with the host's name. A queued task says what it waits for,
+such as "until ENG-3704 opens its PR", and its state column shows that
+worker's live state. `y` and `d` allow or deny the selected worker's approval
+from the list. A designer's sign-off shows in the inspector with its summary,
+screenshots and a link to its spec; **Build it** (`b`) hands the work to the
+next stage and **Send back** (`s`) returns it to the designer. `n` jumps to
+the next worker that needs you, and `/` filters both views by ticket, title,
+branch or role. An empty fleet shows the two commands that start one, and a
+fleet whose workers all merged says so above the Landed group. A status line
+at the foot of both views carries the last message and the keys.
+
+In Timeline, each worker is a lane from Claimed through Working, Pushed, PR and CI into
 its repository's default branch, read from `origin/HEAD` (the rail says
 unknown when that is missing). Its station moves to Pushed only when the
 remote branch holds its commit. The lane carries the agent's mark and
