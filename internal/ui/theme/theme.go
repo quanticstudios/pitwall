@@ -173,7 +173,8 @@ func (t *Theme) ProjectColor(id string) color.NRGBA {
 }
 
 // Geist is aide's UI font from github.com/vercel/geist-font v1.9.2 (OFL 1.1,
-// Geist/variable/Geist[wght].ttf), shipped as the full variable TTF so Latin
+// Geist/variable/Geist[wght].ttf in the geist-font-v1.9.2.zip release
+// asset; the repo's tag holds an older build), shipped as the full variable TTF so Latin
 // Extended letters and arrows draw at every UI weight without system fallback.
 //
 //go:embed fonts/Geist.ttf

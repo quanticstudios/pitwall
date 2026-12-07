@@ -287,7 +287,8 @@ SOFTWARE.
 
 <https://github.com/vercel/geist-font>, SIL Open Font License 1.1, Copyright
 2026 The Geist Project Authors. `internal/ui/theme/fonts/Geist.ttf` is the
-variable TTF (`Geist/variable/Geist[wght].ttf`) from Geist v1.9.2; the full
+variable TTF (`Geist/variable/Geist[wght].ttf`) from the Geist v1.9.2
+release asset `geist-font-v1.9.2.zip`, not the repository tag; the full
 license is in `internal/ui/theme/fonts/OFL.txt`.
 
 ### Noto Sans Symbols 2
