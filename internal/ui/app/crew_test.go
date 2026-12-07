@@ -103,9 +103,6 @@ func gridFromLines(lines ...string) vt.Grid {
 	return vt.Grid{Cols: cols, Rows: rows, Cells: cells}
 }
 
-// TestCrewAutoOpenOnFirstWorker verifies the right panel auto-opens on Crew
-// the first time a tab starts a worker, stays closed after the user dismisses
-// it, and waits until a background tab is focused before opening.
 func TestCrewWorkerRoleFollowsStage(t *testing.T) {
 	worker := model.Workspace{ID: "w"}
 	st := model.State{}
@@ -127,6 +124,9 @@ func TestCrewWorkerRoleFollowsStage(t *testing.T) {
 	}
 }
 
+// TestCrewAutoOpenOnFirstWorker verifies the right panel auto-opens on Crew
+// the first time a tab starts a worker, stays closed after the user dismisses
+// it, and waits until a background tab is focused before opening.
 func TestCrewAutoOpenOnFirstWorker(t *testing.T) {
 	now := time.Now()
 	fb := NewFakeBackend()

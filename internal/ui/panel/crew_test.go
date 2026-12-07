@@ -18,7 +18,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
-	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -1038,7 +1037,6 @@ func TestCrewRoleLayoutAndNameTooltip(t *testing.T) {
 	}
 
 	in.Workers[0].Agent = "engineer"
-	in.Workers[0].Face = sidebar.FaceFor(nil, in.Workers[0].Agent, nil)
 	named := frame(tipDelay)
 	if !slices.ContainsFunc(named, func(s string) bool { return strings.Contains(s, "Engineer") }) {
 		t.Fatalf("named worker lacks Engineer: %v", named)

@@ -546,14 +546,14 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 				var role string
 				if it.Worker != nil {
 					role = it.Worker.Agent
-					if face := it.Worker.Face; face != nil {
+					if face := sidebar.FaceFor(nil, it.Worker.Agent, it.Worker.Face); face != nil {
 						role = cmp.Or(face.Title, face.Name, role)
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							var host string
 							if d.in.HostOf != nil {
 								host = d.in.HostOf(it.Worker.ID)
 							}
-							return sidebar.DrawFace(gtx, d.th, d.in.Faces, host, *face, "", min(gtx.Dp(16), gtx.Constraints.Max.X), rowBg, 1)
+							return sidebar.DrawFace(gtx, d.th, d.in.Faces, host, *face, "", min(gtx.Dp(sidebar.Face16), gtx.Constraints.Max.X), rowBg, 1)
 						}))
 					}
 				} else if it.Subagent != nil {
