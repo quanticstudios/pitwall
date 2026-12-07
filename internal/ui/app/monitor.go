@@ -262,7 +262,7 @@ func (u *ui) toggleMonitor() {
 	u.review.hide()
 	u.reader.Close()
 	u.boardOn = false
-	u.closeFleet()
+	u.nav.peek = ""
 	u.mon.on, u.mon.ws, u.mon.focus = true, u.nav.workspace, true
 }
 
@@ -272,7 +272,7 @@ func (u *ui) layoutMonitorView(gtx gl.Context, st *model.State) {
 	ws := findWorkspace(st, u.mon.ws)
 	if ws == nil || u.nav.workspace != u.mon.ws {
 		u.mon.on = false
-		u.layoutPanes(gtx, st)
+		u.layoutUnderlying(gtx, st)
 		return
 	}
 	// why: Gio gives key focus only to a tag with a FocusFilter.
@@ -290,7 +290,7 @@ func (u *ui) layoutMonitorView(gtx gl.Context, st *model.State) {
 		}
 	}
 	if !u.mon.on {
-		u.layoutPanes(gtx, st) // Esc: the panes on this frame
+		u.layoutUnderlying(gtx, st) // Esc: what sits under the monitor on this frame
 		return
 	}
 	size := gtx.Constraints.Max

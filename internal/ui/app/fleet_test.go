@@ -18,9 +18,12 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/fleet"
+	"github.com/quanticstudios/pitwall/internal/ui/panel"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -143,9 +146,22 @@ func TestFleetFindTakesFocus(t *testing.T) {
 		for range 20 {
 			frame()
 		}
-		if u.fleet.on || u.find.pane != "porch" || !focused(&u.find.ed) || u.panel.view.CrewFocused() {
-			t.Fatalf("close first %v: fleet %v, find %q focused %v, Crew focused %v",
-				closeFirst, u.fleet.on, u.find.pane, focused(&u.find.ed), u.panel.view.CrewFocused())
+		if u.find.pane != "porch" || !focused(&u.find.ed) || u.panel.view.CrewFocused() {
+			t.Fatalf("close first %v: find %q focused %v, Crew focused %v",
+				closeFirst, u.find.pane, focused(&u.find.ed), u.panel.view.CrewFocused())
+		}
+		if closeFirst {
+			if u.fleet.on {
+				t.Fatal("close first true: Fleet unexpectedly open")
+			}
+		} else {
+			if !u.fleet.on || u.fleet.ws != "orch" {
+				t.Fatalf("close first false: fleet on=%v ws=%q; want open on orch behind Find", u.fleet.on, u.fleet.ws)
+			}
+			keys(press(key.NameEscape, 0))
+			if u.find.pane != "" || !u.fleet.on || !focused(&u.fleet.view) {
+				t.Fatalf("Esc Find: find %q, fleet %v, fleet focused %v; want Find closed and Fleet back", u.find.pane, u.fleet.on, focused(&u.fleet.view))
+			}
 		}
 	}
 }
@@ -196,14 +212,24 @@ func TestFleetEscPeekThenFleet(t *testing.T) {
 	}
 }
 
-// TestFleetShowTab: Enter shows the selected worker's tab and closes
-// Fleet.
+// TestFleetShowTab: Enter shows the selected worker's tab, gives its pane
+// the keyboard, and leaves Fleet open in the tab it was opened in.
 func TestFleetShowTab(t *testing.T) {
-	u, _, keys, _, _ := fleetWindow(t)
+	u, b, keys, frame, focused := fleetWindow(t)
 	u.fleet.view.Selected = "w5"
 	keys(press("F", ctrlAlt), press(key.NameReturn, 0))
-	if u.fleet.on || u.nav.workspace != "w5" {
-		t.Fatalf("Enter: fleet %v, shown tab %q", u.fleet.on, u.nav.workspace)
+	if !u.fleet.on || u.fleet.ws != "orch" || u.nav.workspace != "w5" {
+		t.Fatalf("Enter: fleet %v on %q, shown tab %q; want open on orch while showing w5", u.fleet.on, u.fleet.ws, u.nav.workspace)
+	}
+	if !paneHasKeys(u, focused) || u.panes["pw5"] == nil || u.panes["pw5"].rect.Empty() {
+		t.Fatalf("on w5: paneHasKeys=%v, rect=%v; want w5 pane drawn and focused", paneHasKeys(u, focused), u.panes["pw5"])
+	}
+	st := b.State()
+	u.nav.selectWorkspace(&st, "orch", "porch")
+	frame()
+	frame()
+	if !u.fleet.on || u.fleet.ws != "orch" || !focused(&u.fleet.view) || u.fleet.view.Selected != "w5" {
+		t.Fatalf("back to orch: fleet %v on %q, focused %v, selected %q", u.fleet.on, u.fleet.ws, focused(&u.fleet.view), u.fleet.view.Selected)
 	}
 }
 
@@ -497,6 +523,349 @@ func TestFleetCompanyCounts(t *testing.T) {
 		if got[i].Face.Name != w.name || got[i].On != w.on || got[i].Today != w.today {
 			t.Errorf("company[%d] = (%s, on=%d, today=%d), want (%s, on=%d, today=%d)",
 				i, got[i].Face.Name, got[i].On, got[i].Today, w.name, w.on, w.today)
+		}
+	}
+}
+
+// TestFleetStaysOpenAcrossTabSwitches: opening Fleet in tab A and switching
+// to tab B by sidebar, keyboard shortcut, switcher, notification, or Crew
+// open shows B's panes with the keyboard; switching back to A restores A's
+// fleet view with its scope, selection and keyboard focus kept.
+func TestFleetStaysOpenAcrossTabSwitches(t *testing.T) {
+	routes := []string{"sidebar", "shortcut", "switcher", "notification", "crew"}
+	for _, route := range routes {
+		t.Run(route, func(t *testing.T) {
+			var r *input.Router
+			u, b, keys, frame, focused := fleetWindow(t, &r)
+			u.winFocused = true
+			u.nav.panelOpen = true
+			// Open Fleet in orch, set explicit scope (All) and selection (w3).
+			keys(press("F", ctrlAlt))
+			if !u.fleet.on || u.fleet.ws != "orch" {
+				t.Fatalf("open Fleet: on=%v ws=%q", u.fleet.on, u.fleet.ws)
+			}
+			u.fleet.view.Scope = ""
+			u.fleet.view.Selected = "w3"
+			frame()
+
+			// Switch from orch to another tab via the route under test.
+			switch route {
+			case "sidebar":
+				st := b.State()
+				u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "w5", PaneID: "pw5"})
+				frame()
+				frame()
+			case "shortcut":
+				keys(press(key.NameTab, key.ModCtrl))
+			case "switcher":
+				keys(press(key.NameSpace, key.ModCtrl|key.ModShift), press("J", 0), press(key.NameReturn, 0))
+			case "notification":
+				u.queueJump(model.Activity{WorkspaceID: "w5", PaneID: "pw5"})
+				frame()
+				frame()
+			case "crew":
+				st := b.State()
+				u.crewAction(&st, panel.CrewAction{Kind: panel.CrewOpen, WorkspaceID: "w5", PaneID: "pw5"})
+				frame()
+				frame()
+			}
+
+			otherWS, otherPane := u.nav.workspace, u.nav.focused()
+			if otherWS == "" || otherWS == "orch" || otherPane == "" {
+				t.Fatalf("%s did not switch away from orch (at ws=%q pane=%q)", route, otherWS, otherPane)
+			}
+			if !u.fleet.on || u.fleet.ws != "orch" {
+				t.Fatalf("%s closed Fleet: on=%v ws=%q", route, u.fleet.on, u.fleet.ws)
+			}
+			if u.panes[otherPane] == nil || u.panes[otherPane].rect.Empty() || !paneHasKeys(u, focused) {
+				t.Fatalf("on %s after %s: pane drawn=%v, paneHasKeys=%v",
+					otherWS, route, u.panes[otherPane] != nil && !u.panes[otherPane].rect.Empty(), paneHasKeys(u, focused))
+			}
+			if !u.panelShown {
+				t.Fatalf("on %s after %s: side panel stayed hidden behind orch's Fleet", otherWS, route)
+			}
+			st := b.State()
+			if got := u.doneView(&st); got != otherWS {
+				t.Fatalf("on %s after %s: doneView=%q, want %s", otherWS, route, got, otherWS)
+			}
+			// Typed keys go to the other tab's pane, not orch's Fleet.
+			r.Queue(press("X", 0), key.EditEvent{Text: "x"})
+			frame()
+			r.Queue(key.Event{Name: "X", State: key.Release})
+			frame()
+			typedOther := false
+			for _, m := range b.Sent() {
+				if in, ok := m.(proto.Input); ok && in.Pane == otherPane && string(in.Data) == "x" {
+					typedOther = true
+				}
+			}
+			if !typedOther {
+				t.Fatalf("on %s after %s: typed x did not reach %s", otherWS, route, otherPane)
+			}
+
+			// Switch back to orch via sidebar: Fleet is back with scope, selection, and focus kept.
+			st = b.State()
+			u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "orch", PaneID: "porch"})
+			frame()
+			frame()
+			if !u.fleet.on || u.fleet.ws != "orch" {
+				t.Fatalf("back to orch: on=%v ws=%q", u.fleet.on, u.fleet.ws)
+			}
+			if u.fleet.view.Scope != "" || u.fleet.view.Selected != "w3" {
+				t.Fatalf("back to orch: scope=%q selected=%q; want empty and w3", u.fleet.view.Scope, u.fleet.view.Selected)
+			}
+			if !focused(&u.fleet.view) || paneHasKeys(u, focused) {
+				t.Fatalf("back to orch: fleet focused=%v, pane focused=%v", focused(&u.fleet.view), paneHasKeys(u, focused))
+			}
+			if u.panelShown {
+				t.Fatal("back to orch: side panel still shown under Fleet")
+			}
+		})
+	}
+}
+
+// TestFleetEscStaysClosedAcrossSwitch: Esc closes Fleet, and switching away
+// and back keeps it closed.
+func TestFleetEscStaysClosedAcrossSwitch(t *testing.T) {
+	u, b, keys, frame, focused := fleetWindow(t)
+	keys(press("F", ctrlAlt))
+	if !u.fleet.on {
+		t.Fatal("Fleet did not open")
+	}
+	keys(press(key.NameEscape, 0))
+	if u.fleet.on {
+		t.Fatal("Esc left Fleet open")
+	}
+	st := b.State()
+	u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "w5", PaneID: "pw5"})
+	frame()
+	u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "orch", PaneID: "porch"})
+	frame()
+	frame()
+	if u.fleet.on || !paneHasKeys(u, focused) {
+		t.Fatalf("after Esc and round-trip: fleet=%v, paneHasKeys=%v; want false, true", u.fleet.on, paneHasKeys(u, focused))
+	}
+}
+
+// TestFleetOtherTabKeysAndMove: while on another tab, approvals answer that
+// tab's pane, Space in a peek types Space, Alt+F in a tab with a fleet moves
+// Fleet to that tab, and Alt+F in a session with no fleet reaches the pane.
+func TestFleetOtherTabKeysAndMove(t *testing.T) {
+	var r *input.Router
+	u, b, keys, frame, focused := fleetWindow(t, &r)
+	u.nav.keys = aide
+	for i := range b.st.Activities {
+		a := &b.st.Activities[i]
+		if a.WorkspaceID == "w3" || a.WorkspaceID == "w5" {
+			a.State, a.Detail, a.Options = model.StatePendingApproval, "Allow bash?", nil
+		}
+	}
+	b.st.Sessions = append(b.st.Sessions, model.Session{ID: "s2", Name: "plain"})
+	b.st.Workspaces = append(b.st.Workspaces, model.Workspace{
+		ID: "plain1", SessionID: "s2", Name: "plain1", NameSet: true,
+		ActiveTab: "tplain1", Tabs: []model.Tab{{ID: "tplain1", Layout: layout.Leaf("pplain1")}},
+	})
+	b.st.Panes = append(b.st.Panes, model.Pane{ID: "pplain1", WorkspaceID: "plain1"})
+	b.st.Version++
+	frame()
+
+	// Open Fleet in orch with w3 selected (which has a pending approval) and explicit scope All.
+	u.fleet.view.Selected = "w3"
+	keys(press("F", key.ModAlt))
+	if !u.fleet.on || u.fleet.ws != "orch" {
+		t.Fatalf("open in orch: on=%v ws=%q", u.fleet.on, u.fleet.ws)
+	}
+	u.fleet.view.Scope = ""
+	frame()
+
+	// Switch to w5: approval shortcut must answer pw5, not w3 in orch's hidden Fleet.
+	st := b.State()
+	u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "w5", PaneID: "pw5"})
+	frame()
+	frame()
+	keys(press("Y", key.ModCtrl|key.ModShift))
+	var answers []proto.Answer
+	for _, m := range b.Sent() {
+		if a, ok := m.(proto.Answer); ok {
+			answers = append(answers, a)
+		}
+	}
+	if len(answers) != 1 || answers[0].Pane != "pw5" || !answers[0].Allow {
+		t.Fatalf("approval on w5 sent %+v, want Allow on pw5", answers)
+	}
+
+	// Space in a peek opened from w5 must type Space into the peeked pane,
+	// not trigger Fleet's Space-closes-peek shortcut.
+	st = b.State()
+	u.openPeek(&st, "w3", "pw3")
+	frame()
+	r.Queue(press(key.NameSpace, 0), key.EditEvent{Text: " "})
+	frame()
+	r.Queue(key.Event{Name: key.NameSpace, State: key.Release})
+	frame()
+	peekSpaced := false
+	for _, m := range b.Sent() {
+		if in, ok := m.(proto.Input); ok && in.Pane == "pw3" && string(in.Data) == " " {
+			peekSpaced = true
+		}
+	}
+	if u.nav.peek != "pw3" || !peekSpaced {
+		t.Fatalf("Space in peek on w5: peek=%q spaced=%v; want pw3 and true", u.nav.peek, peekSpaced)
+	}
+	keys(press(key.NameEscape, 0))
+
+	// Switch to plain1 in session s2 (no fleet): Alt+F reaches plain1's pane as ESC f,
+	// and orch's Fleet stays open with its scope kept when returning to orch.
+	st = b.State()
+	u.nav.selectWorkspace(&st, "plain1", "pplain1")
+	frame()
+	frame()
+	keys(press("F", key.ModAlt))
+	sentEscF := false
+	for _, m := range b.Sent() {
+		if in, ok := m.(proto.Input); ok && in.Pane == "pplain1" && string(in.Data) == "\x1bf" {
+			sentEscF = true
+		}
+	}
+	if !sentEscF || !u.fleet.on || u.fleet.ws != "orch" {
+		t.Fatalf("Alt+F on plain1: sentEscF=%v, fleet on=%v ws=%q", sentEscF, u.fleet.on, u.fleet.ws)
+	}
+	// Returning to orch keeps its All scope across the session round-trip.
+	st = b.State()
+	u.nav.selectWorkspace(&st, "orch", "porch")
+	frame()
+	if !u.fleet.on || u.fleet.ws != "orch" || u.fleet.view.Scope != "" {
+		t.Fatalf("back from s2 to orch: on=%v ws=%q scope=%q; want true, orch, empty", u.fleet.on, u.fleet.ws, u.fleet.view.Scope)
+	}
+
+	// Switch to w5 (in s1, which has a fleet) and press Alt+F: moves Fleet to w5.
+	st = b.State()
+	u.nav.selectWorkspace(&st, "w5", "pw5")
+	frame()
+	frame()
+	keys(press("F", key.ModAlt))
+	if !u.fleet.on || u.fleet.ws != "w5" || !focused(&u.fleet.view) {
+		t.Fatalf("Alt+F on w5: on=%v ws=%q focused=%v; want true, w5, true", u.fleet.on, u.fleet.ws, focused(&u.fleet.view))
+	}
+	// Now switching back to orch shows orch's panes (Fleet moved to w5).
+	st = b.State()
+	u.nav.selectWorkspace(&st, "orch", "porch")
+	frame()
+	frame()
+	if !paneHasKeys(u, focused) || !u.fleet.on || u.fleet.ws != "w5" {
+		t.Fatalf("back to orch after move: paneHasKeys=%v, fleet on=%v ws=%q", paneHasKeys(u, focused), u.fleet.on, u.fleet.ws)
+	}
+}
+
+// TestFleetSurvivesCoveringViews: Board, Monitor, Find, Reader, and Settings
+// take over while open on A; when they close, A's fleet view is back.
+func TestFleetSurvivesCoveringViews(t *testing.T) {
+	views := []string{"board", "monitor", "find", "reader", "settings"}
+	for _, kind := range views {
+		t.Run(kind, func(t *testing.T) {
+			u, b, keys, frame, focused := fleetWindow(t)
+			u.cfg.Path = filepath.Join(t.TempDir(), "config.toml")
+			keys(press("F", ctrlAlt))
+			u.fleet.view.Scope = ""
+			u.fleet.view.Selected = "w3"
+			frame()
+
+			switch kind {
+			case "board":
+				u.toggleBoard()
+				frame()
+				if !u.boardOn || !u.fleet.on {
+					t.Fatalf("board open: board=%v fleet=%v", u.boardOn, u.fleet.on)
+				}
+				keys(press(key.NameEscape, 0))
+				frame()
+				if u.boardOn {
+					t.Fatal("Esc did not close board")
+				}
+			case "monitor":
+				u.toggleMonitor()
+				frame()
+				if !u.mon.on || !u.fleet.on {
+					t.Fatalf("monitor open: mon=%v fleet=%v", u.mon.on, u.fleet.on)
+				}
+				keys(press(key.NameEscape, 0))
+				frame()
+				if u.mon.on {
+					t.Fatal("Esc did not close monitor")
+				}
+			case "find":
+				keys(press("F", key.ModCtrl|key.ModShift))
+				frame()
+				if u.find.pane != "porch" || !focused(&u.find.ed) || !u.fleet.on {
+					t.Fatalf("find open: find=%q focused=%v fleet=%v", u.find.pane, focused(&u.find.ed), u.fleet.on)
+				}
+				keys(press(key.NameEscape, 0))
+				frame()
+				if u.find.pane != "" {
+					t.Fatal("Esc did not close find")
+				}
+			case "reader":
+				md := filepath.Join(t.TempDir(), "note.md")
+				if err := os.WriteFile(md, []byte("# Hello\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				st := b.State()
+				var ops op.Ops
+				gtx := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+				if !u.openReader(gtx, &st, "porch", md, image.Rect(0, 0, 100, 100)) {
+					t.Fatal("openReader returned false")
+				}
+				frame()
+				if !u.reader.On() || !u.fleet.on {
+					t.Fatalf("reader open: reader=%v fleet=%v", u.reader.On(), u.fleet.on)
+				}
+				keys(press(key.NameEscape, 0))
+				frame()
+				if u.reader.On() {
+					t.Fatal("Esc did not close reader")
+				}
+			case "settings":
+				u.openSettings()
+				frame()
+				if !u.settings.Shown() || !u.fleet.on {
+					t.Fatalf("settings open: settings=%v fleet=%v", u.settings.Shown(), u.fleet.on)
+				}
+				keys(press(key.NameEscape, 0))
+				frame()
+				if u.settings.Shown() {
+					t.Fatal("Esc did not close settings")
+				}
+			}
+
+			if !u.fleet.on || u.fleet.ws != "orch" || u.fleet.view.Scope != "" || u.fleet.view.Selected != "w3" || !focused(&u.fleet.view) {
+				t.Fatalf("after closing %s: on=%v ws=%q scope=%q selected=%q focused=%v",
+					kind, u.fleet.on, u.fleet.ws, u.fleet.view.Scope, u.fleet.view.Selected, focused(&u.fleet.view))
+			}
+		})
+	}
+}
+
+// TestFleetClosingTabDropsView: closing tab A drops its fleet view whether
+// A is shown or another tab is shown.
+func TestFleetClosingTabDropsView(t *testing.T) {
+	for _, whileOnOther := range []bool{false, true} {
+		u, b, keys, frame, _ := fleetWindow(t)
+		keys(press("F", ctrlAlt))
+		if !u.fleet.on || u.fleet.ws != "orch" {
+			t.Fatal("Fleet did not open on orch")
+		}
+		if whileOnOther {
+			st := b.State()
+			u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "w5", PaneID: "pw5"})
+			frame()
+		}
+		b.mu.Lock()
+		b.st.Workspaces = slices.DeleteFunc(b.st.Workspaces, func(w model.Workspace) bool { return w.ID == "orch" })
+		b.st.Version++
+		b.mu.Unlock()
+		frame()
+		if u.fleet.on || u.fleet.ws != "" {
+			t.Fatalf("whileOnOther=%v: closing orch left fleet on=%v ws=%q", whileOnOther, u.fleet.on, u.fleet.ws)
 		}
 	}
 }

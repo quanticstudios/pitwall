@@ -2,6 +2,7 @@ package app
 
 import (
 	gl "gioui.org/layout"
+	"gioui.org/op"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
@@ -17,7 +18,7 @@ func (u *ui) toggleBoard() {
 	u.review.hide()
 	u.reader.Close()
 	u.mon.on = false
-	u.closeFleet()
+	u.nav.peek = ""
 	u.boardOn, u.boardWS = true, u.nav.workspace
 	u.sidebar.BoardFocus()
 }
@@ -27,12 +28,15 @@ func (u *ui) toggleBoard() {
 func (u *ui) layoutBoard(gtx gl.Context, st *model.State) {
 	if u.nav.workspace != u.boardWS {
 		u.boardOn = false
-		u.layoutPanes(gtx, st)
+		u.layoutUnderlying(gtx, st)
 		return
 	}
 	o := sidebar.BoardOptions{Hosts: u.boardHosts(st), GuardDeny: u.cfg.GuardDeny, AllowKey: u.chordName("allow_prompt"), DenyKey: u.chordName("deny_prompt")}
 	for _, ev := range u.sidebar.Board(gtx, u.th, st, o) {
 		u.sidebarPointer(st, ev)
+	}
+	if !u.boardOn {
+		gtx.Execute(op.InvalidateCmd{})
 	}
 }
 

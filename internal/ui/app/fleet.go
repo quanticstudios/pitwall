@@ -23,9 +23,10 @@ import (
 
 // fleetUI is the fleet view over the panes, opened over tab ws.
 type fleetUI struct {
-	on   bool
-	ws   string
-	view fleet.View
+	on    bool
+	ws    string
+	shown bool // drawn on the previous frame; leaving resets focus and motion
+	view  fleet.View
 	// back is what had the keyboard when it opened, for its close: a pane
 	// takes it back by itself, Crew and the sidebar are given it.
 	back string // "", "crew" or "sidebar"
@@ -80,8 +81,58 @@ type fleetCacheKey struct {
 	feedLast   int64
 }
 
+// fleetOnTab reports whether the fleet view is open in the shown tab.
+func (u *ui) fleetOnTab() bool {
+	return u.fleet.on && u.nav.workspace == u.fleet.ws
+}
+
+// fleetShown reports whether the fleet view currently covers the shown tab's
+// panes (not hidden behind another tab or covering view).
+func (u *ui) fleetShown() bool {
+	return u.fleetOnTab() && !u.settings.Shown() && !u.reader.On() && !u.review.on &&
+		!u.boardOn && !u.mon.on && u.find.pane == ""
+}
+
+// syncCovering closes transient tab-scoped overlays once another tab is shown,
+// leaving a tab's fleet view intact.
+func (u *ui) syncCovering() {
+	if u.settings.Shown() && u.settingsWS != "" && u.nav.workspace != u.settingsWS {
+		u.settings.Hide()
+	}
+	if u.reader.On() && u.readerWS != "" && u.nav.workspace != u.readerWS {
+		u.reader.Close()
+	}
+	if u.review.on && u.review.ws != "" && u.nav.workspace != u.review.ws {
+		u.review.hide()
+	}
+	if u.boardOn && u.boardWS != "" && u.nav.workspace != u.boardWS {
+		u.boardOn = false
+	}
+	if u.mon.on && u.mon.ws != "" && u.nav.workspace != u.mon.ws {
+		u.mon.on = false
+	}
+}
+
+// layoutUnderlying draws what sits beneath a closing covering view on the
+// shown tab: its fleet view if open, else its panes.
+func (u *ui) layoutUnderlying(gtx gl.Context, st *model.State) {
+	if u.fleetShown() {
+		u.layoutFleet(gtx, st)
+	} else {
+		u.layoutPanes(gtx, st)
+	}
+}
+
 func (u *ui) syncFleetScope(st *model.State) {
 	session := u.nav.session
+	if u.fleet.on {
+		if w := findWorkspace(st, u.fleet.ws); w == nil {
+			u.fleet.back = ""
+			u.closeFleet()
+		} else {
+			session = w.SessionID
+		}
+	}
 	var owner string
 	if s := st.Session(session); s != nil {
 		if w := st.Workspace(s.FleetOwner); w != nil && w.SessionID == session {
@@ -119,10 +170,25 @@ type FleetReader interface {
 const fleetPoll = 10 * time.Second
 
 // toggleFleet opens the fleet view in place of the panes and the agent
-// panel, or closes it.
+// panel, brings it to the front when covered on the shown tab, moves it to
+// the shown tab when open on another, or closes it when currently shown.
 func (u *ui) toggleFleet() {
-	if u.fleet.on {
+	if u.fleetShown() {
 		u.closeFleet()
+		return
+	}
+	u.settings.Hide()
+	u.review.hide()
+	u.reader.Close()
+	u.boardOn, u.mon.on = false, false
+	if u.find.pane != "" {
+		u.closeFind(!u.find.keep)
+	}
+	u.nav.peek = ""
+	if u.fleetOnTab() {
+		u.leaveSidebar()
+		u.fleet.view.ResetMotion()
+		u.fleet.view.Focus()
 		return
 	}
 	u.fleet.back = ""
@@ -133,11 +199,8 @@ func (u *ui) toggleFleet() {
 		u.fleet.back = "sidebar"
 		u.leaveSidebar() // its mode would keep the keyboard from the view
 	}
-	u.settings.Hide()
-	u.review.hide()
-	u.reader.Close()
-	u.boardOn, u.mon.on = false, false
-	u.nav.peek = ""
+	u.fleet.shownWorker = nil
+	u.fleet.shown = false
 	u.fleet.on, u.fleet.ws, u.fleet.initScope = true, u.nav.workspace, true
 	u.fleet.view.ResetMotion()
 	u.fleet.view.Focus()
@@ -151,8 +214,11 @@ func (u *ui) closeFleet() {
 	if !u.fleet.on {
 		return
 	}
-	u.fleet.on = false
-	u.nav.peek = ""
+	onTab := u.fleetOnTab()
+	u.fleet.on, u.fleet.ws, u.fleet.shown = false, "", false
+	if onTab {
+		u.nav.peek = ""
+	}
 	u.fleet.shownWorker = nil
 	switch u.fleet.back {
 	case "crew":
@@ -168,11 +234,11 @@ func (u *ui) closeFleet() {
 // fleetKeys reports whether toggle_fleet's chords are the window's: the fleet
 // view is open on the shown tab, or the shown session has a fleet.
 func (u *ui) fleetKeys(st *model.State) bool {
-	return u.fleet.on && u.nav.workspace == u.fleet.ws || graph.HasFleet(fleetState(st, u.nav.session))
+	return u.fleetOnTab() || graph.HasFleet(fleetState(st, u.nav.session))
 }
 
 func (u *ui) fleetKey(e key.Event) bool {
-	if u.fleet.on && u.nav.peek != "" && e.State == key.Press && e.Name == key.NameSpace && e.Modifiers == 0 {
+	if u.fleetShown() && u.nav.peek != "" && e.State == key.Press && e.Name == key.NameSpace && e.Modifiers == 0 {
 		u.nav.peek, u.nav.swallow = "", e.Name
 		u.fleet.view.Focus()
 		return true
@@ -182,8 +248,7 @@ func (u *ui) fleetKey(e key.Event) bool {
 
 func (u *ui) fleetAnswer(st *model.State, allow bool) {
 	w := u.fleet.shownWorker
-	if u.nav.workspace != u.fleet.ws || u.settings.Shown() || u.review.on || u.reader.On() ||
-		!u.fleet.answersVisible || w == nil || w.ID != u.fleet.view.Selected {
+	if !u.fleetShown() || !u.fleet.answersVisible || w == nil || w.ID != u.fleet.view.Selected {
 		return
 	}
 	for i, o := range u.fleet.shownInspect.Options {
@@ -194,16 +259,15 @@ func (u *ui) fleetAnswer(st *model.State, allow bool) {
 	}
 }
 
-// layoutFleet draws the fleet view, or the panes again once another tab
-// is shown (from the keyboard or the sidebar, say).
+// layoutFleet draws the fleet view for its owning tab, or the shown tab's
+// panes while another tab is shown.
 func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 	if u.nav.workspace != u.fleet.ws {
-		u.fleet.on, u.fleet.back = false, ""
-		u.nav.peek = ""
-		u.fleet.shownWorker = nil
 		u.layoutPanes(gtx, st)
 		return
 	}
+	u.fleet.shown = true
+	u.syncFleetScope(st)
 	if u.fleet.initScope {
 		u.fleet.initScope = false
 		if u.fleet.savedOwner == "" {
@@ -244,7 +308,6 @@ func (u *ui) fleetAct(st *model.State, a fleet.Act, w *panel.Worker, in fleet.In
 	}
 	switch a.Kind {
 	case fleet.ActShow:
-		u.closeFleet()
 		u.crewAction(st, panel.CrewAction{Kind: panel.CrewOpen, WorkspaceID: w.ID, PaneID: w.PaneID, ChatID: w.ChatID})
 	case fleet.ActPeek:
 		u.openPeek(st, w.ID, w.PaneID)

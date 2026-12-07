@@ -127,7 +127,7 @@ func (u *ui) openFind() {
 	if id == "" {
 		return
 	}
-	u.closeFleet()
+	u.nav.peek = ""
 	u.panel.view.Blur()
 	u.nav.sidebarKeys = false
 	u.leaveSidebar()

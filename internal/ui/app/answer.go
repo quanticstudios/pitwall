@@ -59,7 +59,6 @@ func (u *ui) applyJump(st *model.State) {
 	u.review.hide()
 	u.reader.Close()
 	u.boardOn, u.mon.on = false, false
-	u.closeFleet()
 	u.nav.peek = ""
 	u.nav.tabMode, u.nav.paneMode = false, false
 	u.nav.selectWorkspace(st, a.WorkspaceID, a.PaneID)

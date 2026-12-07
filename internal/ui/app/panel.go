@@ -488,7 +488,7 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	for _, act := range u.panel.view.Actions() {
 		u.crewAction(st, act)
 	}
-	if u.panel.view.ExpandFleet() && !u.fleet.on {
+	if u.panel.view.ExpandFleet() && !u.fleetShown() {
 		u.toggleFleet()
 		gtx.Execute(op.InvalidateCmd{})
 	}

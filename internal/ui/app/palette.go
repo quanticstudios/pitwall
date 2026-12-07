@@ -471,21 +471,28 @@ func (u *ui) windowOp(st *model.State, a config.Action, now time.Time) any {
 	if action == "allow_prompt" || action == "deny_prompt" {
 		allow := action == "allow_prompt"
 		switch {
-		case u.fleet.on && u.nav.peek == "":
-			u.fleetAnswer(st, allow)
-			return nil
-		case u.boardOn && u.nav.peek == "":
+		case u.boardOn && (u.boardWS == "" || u.nav.workspace == u.boardWS) && u.nav.peek == "":
 			if u.boardShown() {
 				if ev, ok := u.sidebar.BoardAnswer(allow, now); ok {
 					u.sidebarEvent(st, ev)
 				}
 			}
 			return nil
-		case u.mon.on && u.nav.peek == "":
+		case u.mon.on && (u.mon.ws == "" || u.nav.workspace == u.mon.ws) && u.nav.peek == "":
 			u.revealActionTarget()
+		case u.fleetOnTab() && u.find.pane == "" && u.nav.peek == "":
+			u.fleetAnswer(st, allow)
+			return nil
 		}
 	} else if targetsShownTab(a) {
-		u.revealActionTarget()
+		if keepsFleet(a) {
+			if u.boardOn || u.mon.on {
+				u.boardOn, u.mon.on = false, false
+				u.nav.peek = ""
+			}
+		} else {
+			u.revealActionTarget()
+		}
 	}
 	switch {
 	case config.PaneAction(action):
@@ -523,8 +530,23 @@ func targetsShownTab(a config.Action) bool {
 	return a.Pane || config.PaneAction(a.Name) || config.Navigate(a.Name) || config.ChatText(a.Name)
 }
 
+func keepsFleet(a config.Action) bool {
+	if a.Tab {
+		switch a.Name {
+		case "new", "new_in_group", "close", "rename":
+			return true
+		}
+		return false
+	}
+	switch a.Name {
+	case "find", "view_diff", "new_tab", "close_tab", "create_pr":
+		return true
+	}
+	return false
+}
+
 func (u *ui) revealActionTarget() {
-	if u.fleet.on {
+	if u.fleetShown() {
 		u.fleet.back = "" // The action is for the pane, so Crew does not take focus back.
 		u.closeFleet()
 	}
