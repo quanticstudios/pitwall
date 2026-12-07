@@ -2944,10 +2944,10 @@ the expand button only when it lists a worker tab, since the map draws worker
 tabs and not subagents. The view belongs to the tab you opened it in and takes
 the place of its panes and agent panel until you close it with Esc,
 `toggle_fleet`, F or its Close button (or close that tab). Switching to
-another tab — from the sidebar, a shortcut, the switcher, a notification,
-Crew's open or the inspector's **Show** — shows that tab's panes, and
-switching back brings the fleet view back with its scope, selected worker and
-scroll kept. Opening it in another tab moves it there. Board, Monitor, Find,
+another tab shows that tab's panes, whether you switch from the sidebar, a
+shortcut, the switcher, a notification, Crew's open or the inspector's
+**Show**. Switching back brings the fleet view back with its scope, selected
+worker and scroll kept. Opening it in another tab moves it there. Board, Monitor, Find,
 the reader and Settings take over while open and return to the fleet view
 when they close.
 
