@@ -281,21 +281,31 @@ pitwall worktree new login-fix --lane small -- "Fix the login redirect"
 
 ### See the whole fleet
 
-**Ctrl+Alt+F, or the expand button on Crew, opens the fleet view: every
-worker on a map from claimed to merged.** Each worker is a line through
-Working, Pushed, PR and CI into its repository's main branch. Stacked pull
-requests share a ring, and queued tasks wait at the station they need, such
-as "waits for ENG-3533 to merge". Each line names the agent and model that
-runs it, and a respawn shows as "Sol xhigh → Opus high".
+**Ctrl+Alt+F (Alt+F in aide), or the expand button on Crew, opens the fleet
+view.** It has two views behind a **Triage | Timeline** switch, and `v`
+switches between them. It opens on Triage when a worker needs you.
+
+Triage lists the workers by what they need from you: Needs you, In flight,
+Queued from the plan and Landed today. Each row names the role and model,
+draws a compact track, and says what to do, such as "asks to run a command"
+or "CI failed, sent 2/2". `y` and `d` answer an approval from the list, and
+a designer's sign-off has **Build it** and **Send back** in the inspector.
+
+<img src="docs/media/fleet-view.webp" alt="The fleet view on Triage: Needs you holds an investigator asking to run journalctl and a designer whose design is ready to sign off; In flight lists a CI failure sent 2 of 2 times, two workers in progress, CI running and a pull request ready to merge; two queued tasks say what they wait for, and Landed today lists two merges. The inspector shows the asking worker's timebox and its command with Allow and Deny" width="800">
+
+Timeline draws each worker as a lane from Claimed through Working, Pushed,
+PR and CI into main. Stacked pull requests share a ring, and queued tasks
+wait at the station they need. A lane's header shows the agent working on
+it now, and each hand-off sits below the line where it happened, such as
+"Engineer · Neon ✓" then "Reviewer · Opus +qa".
+
+<img src="docs/media/fleet-timeline.webp" alt="The fleet view on Timeline: lanes from Claimed into main, each headed by its current agent's face, with hand-offs such as Engineer · Neon and Reviewer · Opus +qa drawn below the line, a merged lane, a CI failure and two workers needing you; the inspector shows a reviewer's cast of Engineer, Reviewer and QA" width="800">
 
 Click a worker to open its inspector: its timebox meter, its question with
-the answer buttons, its last messages, why its model was picked, and where
-its branch lands. Enter shows its tab, Space peeks at it, and Esc closes the
-view. M draws the messages between agents on the map. The orchestrator
-plans the queue with `pitwall fleet set`, and the Android app has the same
-fleet as a list.
-
-<img src="docs/media/fleet-view.webp" alt="The fleet view: lanes from Claimed through Working, Pushed, PR and CI into main. Two stacks, fleet/chat-tables #652 and fleet/browser-pane #651, hold workers on Sol, Neon, Sonnet and Opus; one is past its 30 minute timebox and asks a question, one has respawned from Sol xhigh to Opus high, and two queued tasks wait for a merge or a PR. On their own, one pull request has green checks and one merged at 13:56. The inspector on the right shows the asking worker's timebox meter, its question with Scroll, Wrap and Off, the last message, its driver, branch and where it lands" width="800">
+the answer buttons, its cast, its last messages and where its branch lands.
+Enter shows its tab, Space peeks at it, and Esc closes the view. The view
+stays with the tab you opened it in. The orchestrator plans the queue with
+`pitwall fleet set`, and the Android app has the same fleet as a list.
 
 ### Review what the agent changed
 
