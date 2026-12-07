@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.5.5
 
 - The bundled Geist UI font now ships upstream v1.9.2's full variable TTF (covering Latin Extended letters such as č, š, ž, ć, đ and arrows at every UI weight on desktop and phone) alongside a small Noto Sans Symbols 2 fallback subset for checkmarks, checkboxes and disclosure triangles.
 - Stage chains now keep each handed-off stage pane's last reply for `pitwall read @<pane-id>` until daemon restart or closed-tab history eviction, and `pitwall wait --children` lists each finished stage's pane id on the worker's line. Pitwall also adds a stage prompt line so only the last stage (or a standalone named agent) is told to push and open the pull request unless the brief says otherwise, while earlier stages commit without pushing; `engineer` and `frontend` no longer tell themselves to open a pull request.
