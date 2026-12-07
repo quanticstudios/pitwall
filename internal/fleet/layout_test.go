@@ -79,13 +79,13 @@ func TestLongLabelShortens(t *testing.T) {
 	p := f.st.Fleet["o"]
 	p.Tasks = append(p.Tasks, model.FleetTask{ID: "title-only", Title: "A queued title with no ticket or branch", Driver: "normal"})
 	f.st.Fleet["o"] = p
-	d := Layout(f.build(), Options{})
+	d := Layout(f.build(), Options{Width: 840})
 	var cut int
 	for _, l := range d.Lanes {
 		if l.Lane.Task == "title-only" {
 			label := l.Label
-			want := float32(iconW + labelGap + 7*len(label.Title) + 10 + 7*len(label.Driver))
-			if label.Title == "" || label.Driver == "" || label.Ticket != "" || label.Box.Max.X-label.Box.Min.X < want {
+			want := float32(iconW + labelGap + 7*len(label.Title))
+			if label.Title == "" || label.Ticket != "" || label.Box.Max.X-label.Box.Min.X < want {
 				t.Errorf("title-only label %+v, want width at least %v", label, want)
 			}
 		}
@@ -104,8 +104,8 @@ func TestLongLabelShortens(t *testing.T) {
 func TestLayoutGeometry(t *testing.T) {
 	g := many(9).build()
 	d := Layout(g, Options{})
-	if d.Width != MinWidth || d.StageX(StageClaimed) != 30 || d.StageX(StagePR) != 490 || d.StageX(StageMerged) != 770 {
-		t.Errorf("width %v stations %v %v %v, want the mockup's 840 map", d.Width, d.StageX(StageClaimed), d.StageX(StagePR), d.StageX(StageMerged))
+	if d.Width != MinWidth || d.StageX(StageClaimed) != 30 || abs(d.StageX(StagePR)-(30+460.0/740*(MinWidth-100))) > 0.01 || d.StageX(StageMerged) != MinWidth-rightPad {
+		t.Errorf("width %v stations %v %v %v, want the %v map", d.Width, d.StageX(StageClaimed), d.StageX(StagePR), d.StageX(StageMerged), MinWidth)
 	}
 	m := Layout(g, Options{Messages: true})
 	if m.StageX(StageClaimed) != NodeColumn+30 || len(m.Nodes) != 3 || len(d.Nodes) != 0 {
@@ -342,5 +342,54 @@ func TestMessagePillsAlignWithOwnerGroups(t *testing.T) {
 	}
 	if nodes[NodePitwall].Box.Min.Y <= nodes[NodeYou].Box.Max.Y {
 		t.Errorf("Pitwall pill %v overlaps You pill %v", nodes[NodePitwall].Box, nodes[NodeYou].Box)
+	}
+}
+
+func TestFreeRight(t *testing.T) {
+	d := Diagram{Width: 500,
+		Lanes: []LaneBox{{Path: []Point{{100, 0}, {100, 100}}}},
+		Rings: []RingBox{
+			{At: Point{300, 45}, Label: Rect{Point{284, 58}, Point{344, 74}}},
+			{At: Point{200, 120}, Bar: [2]Point{{200, 20}, {200, 111}}, HasBar: true},
+		},
+		Rails: []Rail{{X: 450, Y0: 0, Y1: 200}, {X: 250, Y0: 300, Y1: 400}},
+	}
+	band := func(x float32) Rect { return Rect{Point{x, 40}, Point{d.Width, 50}} }
+	for _, tc := range []struct {
+		x, want float32
+	}{
+		{10, 100 - labelGap},          // a lane's line
+		{110, 198 - labelGap},         // the bar down to a stacked ring
+		{210, 300 - ringR - labelGap}, // a ring; the rail at 250 ends above
+		{320, 446 - labelGap},         // the rail
+		{460, 500},                    // nothing: the map's edge
+	} {
+		if got := d.FreeRight(band(tc.x)); got != tc.want {
+			t.Errorf("from %v: %v, want %v", tc.x, got, tc.want)
+		}
+	}
+	// The ring's "#PR" sits under it, so a band there stops at the label.
+	if got := d.FreeRight(Rect{Point{210, 60}, Point{500, 70}}); got != 284-labelGap {
+		t.Errorf("under the ring: %v, want %v", got, 284-labelGap)
+	}
+	// A band that starts inside the label has no room at all.
+	if got := d.FreeRight(Rect{Point{290, 60}, Point{500, 70}}); got != 284-labelGap {
+		t.Errorf("inside the label: %v, want %v", got, 284-labelGap)
+	}
+}
+
+func TestBranchWords(t *testing.T) {
+	for _, tc := range []struct{ branch, ticket, want string }{
+		{"eng-3600-empty-chat", "ENG-3600", "Empty chat"},
+		{"eng-3600", "ENG-3600", ""},
+		{"fix_login-redirect", "", "Fix login redirect"},
+		{"eng-3600-élan", "ENG-3600", "Élan"},
+		{"eng-36", "ENG-3600", "Eng 36"},
+		{"eng-36000-foo", "ENG-3600", "Eng 36000 foo"},
+		{"eng-3600_foo", "ENG-3600", "Foo"},
+	} {
+		if got := branchWords(tc.branch, tc.ticket); got != tc.want {
+			t.Errorf("branchWords(%q, %q) = %q, want %q", tc.branch, tc.ticket, got, tc.want)
+		}
 	}
 }

@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,10 +20,12 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/fleet"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -867,5 +871,236 @@ func TestFleetClosingTabDropsView(t *testing.T) {
 		if u.fleet.on || u.fleet.ws != "" {
 			t.Fatalf("whileOnOther=%v: closing orch left fleet on=%v ws=%q", whileOnOther, u.fleet.on, u.fleet.ws)
 		}
+	}
+}
+
+// TestFleetModeDefaultAndMemory: the fleet opens on Triage while a worker
+// needs you, else on the view its tab last showed, else on the one any
+// tab showed last.
+func TestFleetModeDefaultAndMemory(t *testing.T) {
+	asking := graph.Graph{Repos: []graph.Repo{{Groups: []graph.Group{{Lanes: []*graph.Lane{{ID: "a", Attention: graph.AttentionNeedsYou}}}}}}}
+	quiet := graph.Graph{Repos: []graph.Repo{{Groups: []graph.Group{{Lanes: []*graph.Lane{{ID: "a", Stage: graph.StageWorking}}}}}}}
+	var f fleetUI
+	f.ws = "A"
+	if got := f.openMode(quiet); got != fleet.ModeTriage {
+		t.Fatalf("first open: %v, want Triage", got)
+	}
+	f.modes = map[string]fleet.Mode{"A": fleet.ModeTimeline}
+	f.lastMode = fleet.ModeTimeline
+	if got := f.openMode(quiet); got != fleet.ModeTimeline {
+		t.Fatalf("A's last view: %v, want Timeline", got)
+	}
+	if got := f.openMode(asking); got != fleet.ModeTriage {
+		t.Fatalf("a worker asking: %v, want Triage", got)
+	}
+	f.ws = "B"
+	if got := f.openMode(quiet); got != fleet.ModeTimeline {
+		t.Fatalf("B without its own: %v, want the last choice, Timeline", got)
+	}
+	f.modes["B"] = fleet.ModeTriage
+	if got := f.openMode(quiet); got != fleet.ModeTriage {
+		t.Fatalf("B's own: %v, want Triage", got)
+	}
+}
+
+// TestFleetSwitchKeepsSelectionAndTab: v switches the view and keeps the
+// selected worker, the tab remembers the view, and leaving the tab and
+// coming back keeps it.
+func TestFleetSwitchKeepsSelectionAndTab(t *testing.T) {
+	u, b, keys, frame, _ := fleetWindow(t)
+	keys(press("F", ctrlAlt))
+	if !u.fleet.on {
+		t.Fatal("Fleet did not open")
+	}
+	start := u.fleet.view.Mode
+	u.fleet.view.Selected = "w3"
+	frame()
+	keys(press("V", 0))
+	other := fleet.ModeTriage + fleet.ModeTimeline - start
+	if u.fleet.view.Mode != other || u.fleet.view.Selected != "w3" {
+		t.Fatalf("v: mode %v selected %q; want %v and w3", u.fleet.view.Mode, u.fleet.view.Selected, other)
+	}
+	if u.fleet.modes["orch"] != other {
+		t.Fatalf("orch's view: %v, want %v", u.fleet.modes["orch"], other)
+	}
+	st := b.State()
+	u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "w5", PaneID: "pw5"})
+	frame()
+	st = b.State()
+	u.sidebarEvent(&st, sidebar.SelectWorkspace{WorkspaceID: "orch", PaneID: "porch"})
+	frame()
+	frame()
+	if !u.fleet.on || u.fleet.view.Mode != other || u.fleet.view.Selected != "w3" {
+		t.Fatalf("back on orch: on %v mode %v selected %q", u.fleet.on, u.fleet.view.Mode, u.fleet.view.Selected)
+	}
+}
+
+// TestFleetRow: a row words what its worker asks and counts today's
+// failed-check sends.
+func TestFleetRow(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.Local)
+	to := func(ws string, at time.Time) model.FleetMessage {
+		return model.FleetMessage{Kind: model.FleetCI, At: at, To: model.FleetActor{Workspace: ws}}
+	}
+	msgs := []model.FleetMessage{to("w1", now.Add(-time.Minute)), to("w2", now.Add(-2*time.Minute)), to("w1", now.Add(-time.Hour)), to("w1", now.Add(-24*time.Hour))}
+	w := &panel.Worker{Worker: model.Worker{ID: "w1"}, State: model.LaneFailed}
+	if r := fleetRow(w, msgs, now); r.CISent != 2 || r.Ask != "" {
+		t.Fatalf("failed worker: %+v", r)
+	}
+	w.State = model.LaneNeedsYou
+	w.Activity = &model.Activity{State: model.StatePendingApproval, Command: "journalctl --user\n-u pitwall"}
+	if r := fleetRow(w, nil, now); r.Ask != "asks to run a command" || r.Detail != "journalctl --user" {
+		t.Fatalf("approval: %+v", r)
+	}
+	w.FormID = signOffForm("w1")
+	if r := fleetRow(w, nil, now); r.Ask != "design ready to sign off" {
+		t.Fatalf("sign-off: %+v", r)
+	}
+}
+
+// TestFleetForcedTriageKeepsTabView: Triage forced open by a worker that
+// needs you does not overwrite the view the tab chose.
+func TestFleetForcedTriageKeepsTabView(t *testing.T) {
+	u, b, keys, _, _ := fleetWindow(t)
+	u.fleet.modes, u.fleet.lastMode = map[string]fleet.Mode{"orch": fleet.ModeTimeline}, fleet.ModeTimeline
+	for i := range b.st.Activities {
+		if a := &b.st.Activities[i]; a.WorkspaceID == "w3" {
+			a.State, a.Detail, a.Options = model.StatePendingApproval, "Allow bash?", nil
+		}
+	}
+	b.st.Version++
+	keys(press("F", ctrlAlt))
+	if u.fleet.view.Mode != fleet.ModeTriage {
+		t.Fatalf("a worker asking: mode %v, want Triage", u.fleet.view.Mode)
+	}
+	if u.fleet.modes["orch"] != fleet.ModeTimeline || u.fleet.lastMode != fleet.ModeTimeline {
+		t.Fatalf("forced Triage overwrote orch's view: %v, last %v", u.fleet.modes["orch"], u.fleet.lastMode)
+	}
+}
+
+// TestFleetSwitchRedraws: v asks for another frame, so the new view shows
+// without waiting for some other event.
+func TestFleetSwitchRedraws(t *testing.T) {
+	var r *input.Router
+	u, _, keys, frame, _ := fleetWindow(t, &r)
+	keys(press("F", ctrlAlt))
+	for range 3 {
+		frame()
+	}
+	r.WakeupTime()
+	start := u.fleet.view.Mode
+	r.Queue(press("V", 0))
+	frame()
+	if u.fleet.view.Mode == start {
+		t.Fatal("v did not switch the view")
+	}
+	if at, ok := r.WakeupTime(); !ok || !at.IsZero() {
+		t.Fatalf("v asked for no frame now: wakeup %v at %v", ok, at)
+	}
+}
+
+// TestFleetKeyAnswersNewSelection: y and d answer a worker selected the
+// frame before, against the options of the frame they arrive in.
+func TestFleetKeyAnswersNewSelection(t *testing.T) {
+	u, b, keys, _, _ := fleetWindow(t)
+	for i := range b.st.Activities {
+		if a := &b.st.Activities[i]; a.WorkspaceID == "w3" || a.WorkspaceID == "w5" {
+			a.State, a.Detail, a.Options = model.StatePendingApproval, "Allow bash?", nil
+		}
+	}
+	b.st.Version++
+	keys(press("F", ctrlAlt))
+	if u.fleet.view.Mode != fleet.ModeTriage {
+		t.Fatalf("mode %v, want Triage", u.fleet.view.Mode)
+	}
+	u.fleet.view.Selected = "w3"
+	keys(press("Y", 0))
+	u.fleet.view.Selected = "w5"
+	keys(press("D", 0))
+	var answers []proto.Answer
+	for _, m := range b.Sent() {
+		if a, ok := m.(proto.Answer); ok {
+			answers = append(answers, a)
+		}
+	}
+	if len(answers) != 2 || answers[0].Pane != "pw3" || !answers[0].Allow || answers[1].Pane != "pw5" || answers[1].Allow {
+		t.Fatalf("y on w3 then d on w5 sent %+v", answers)
+	}
+}
+
+// TestFleetSignOffAct: Build it and Send back answer the worker's sign-off
+// form with their button, and only while it is open.
+func TestFleetSignOffAct(t *testing.T) {
+	u, b, _, _, _ := fleetWindow(t)
+	st := b.State()
+	w := &panel.Worker{Worker: model.Worker{ID: "w3"}, PaneID: "pw3"}
+	in := fleet.Inspect{SignOff: &fleet.SignOff{}}
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActBuild, Lane: "w3"}, w, in)
+	in.SignOff.Open = true
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActBuild, Lane: "w3"}, w, in)
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActSendBack, Lane: "w3"}, w, in)
+	var got []string
+	for _, m := range b.Sent() {
+		if a, ok := m.(proto.FormAnswer); ok {
+			if a.ID != "stage-signoff-w3" {
+				t.Fatalf("answered form %q", a.ID)
+			}
+			got = append(got, a.Answers)
+		}
+	}
+	if want := []string{`{"button":"build"}`, `{"button":"send-back"}`}; !slices.Equal(got, want) {
+		t.Fatalf("sign-off answers %q, want %q", got, want)
+	}
+}
+
+// TestFleetSignOffFiles: the inspector reads a sign-off's screenshots and
+// spec from the worktree wherever its pane went, decodes a screenshot
+// again once it is overwritten, and forgets them and the filter on close.
+func TestFleetSignOffFiles(t *testing.T) {
+	dir := t.TempDir()
+	writePNG := func(w, h int, at time.Time) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, w, h))); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, "working.png")
+		if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "design", "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "design", "ENG-1.md"), []byte("# Spec\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-time.Hour)
+	writePNG(4, 3, at)
+	fs := model.State{Panes: []model.Pane{{ID: "p", Cwd: filepath.Join(dir, "design", "sub")}}}
+	w := &model.Workspace{ID: "w", Path: dir, ActiveTab: "t", Tabs: []model.Tab{{ID: "t", Layout: layout.Leaf("p")}}}
+	w.Lane.SignOff = &model.StageSignOff{Spec: "design/ENG-1.md", Images: []string{"working.png"}}
+	u := &ui{b: NewFakeBackend()}
+	so := u.signOff(&fs, w)
+	if so == nil || len(so.Thumbs) != 1 || so.Thumbs[0].Size != image.Pt(4, 3) {
+		t.Fatalf("first sign-off: %+v", so)
+	}
+	writePNG(6, 5, at.Add(time.Minute))
+	if so = u.signOff(&fs, w); so.Thumbs[0].Size != image.Pt(6, 5) {
+		t.Fatalf("overwritten screenshot drawn at %v, want 6x5", so.Thumbs[0].Size)
+	}
+	// The pane that wrote it is gone: the spec opens from the worktree.
+	spec := mdview.Resolve(so.Spec, signOffDir(&fs, w))
+	var ops op.Ops
+	if !u.openReader(gl.Context{Ops: &ops}, &fs, "gone", spec, image.Rect(0, 0, 100, 100)) || u.reader.Path() != filepath.Join(dir, "design", "ENG-1.md") {
+		t.Fatalf("spec opened at %q, notice %q", u.reader.Path(), u.notice)
+	}
+	u.fleet.on, u.fleet.view.Filter = true, "phone"
+	u.closeFleet()
+	if u.fleet.thumbs != nil || u.fleet.view.Filter != "" {
+		t.Fatalf("close kept thumbs %v, filter %q", u.fleet.thumbs, u.fleet.view.Filter)
 	}
 }

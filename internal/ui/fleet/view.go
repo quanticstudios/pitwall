@@ -55,6 +55,9 @@ type Frame struct {
 	// Inspect is the selected worker's question, messages and presets
 	// for the inspector.
 	Inspect Inspect
+	// Rows is what the Triage list says of each worker beyond the graph,
+	// by lane id.
+	Rows map[string]Row
 	// Covered is set while something over the view, a peek, holds the
 	// keys: the view takes none, Esc included.
 	Covered bool
@@ -86,7 +89,6 @@ type Result struct {
 const (
 	barH     unit.Dp = 52   // the top bar
 	companyH unit.Dp = 42   // the Company row below the top bar when named agents exist
-	tickerH  unit.Dp = 38   // the ticker line
 	mapMaxW          = 1200 // past this the map centers instead of stretching
 	mapPadX          = 32   // breathing room on each side when the map fits
 	cardW    unit.Dp = 300
@@ -97,10 +99,12 @@ const (
 // MessageLabels name the Messages dropdown's choices in graph.Messages order.
 var MessageLabels = [...]string{"Off", "Live, last 15 min", "Today"}
 
-// View is the fleet map's state between frames.
+// View is the fleet view's state between frames.
 type View struct {
+	Mode        Mode // Triage or Timeline
 	Messages    graph.Messages
 	Selected    string // the selected lane's id
+	Filter      string // the / filter: only lanes whose ticket, title, branch or role hold it
 	Scope       string // the orchestrator's id, or "" for all
 	FallbackAll bool   // true when Scope fell back to all because the focused tab had no workers
 
@@ -125,6 +129,10 @@ type View struct {
 	ddOpen    bool
 	close     widget.Clickable
 	insp      inspector
+	tri       triageUI
+	picked    string      // a row a click selected this frame
+	full      graph.Graph // the frame's graph before the filter, for a queued task's blocker
+	answers   bool        // the last frame showed the selected worker's question
 	ddBtn     widget.Clickable
 	ddRect    image.Rectangle // the trigger, for tests
 	ddRows    [len(MessageLabels)]widget.Clickable
@@ -144,6 +152,12 @@ type View struct {
 // it opens: after a peek over it closes, say.
 func (v *View) Focus() { v.focused = false }
 
+// ClearFilter drops the / filter and takes the keyboard from its field.
+func (v *View) ClearFilter() {
+	v.Filter, v.tri.filtering = "", false
+	v.tri.filter.SetText("")
+}
+
 // ResetMotion clears remembered row, head and centering positions so opening
 // the view places the map immediately instead of gliding from last positions.
 func (v *View) ResetMotion() { v.motion.reset() }
@@ -159,11 +173,24 @@ func (v *View) Toggle() {
 
 // Layout draws f in gtx's constraints.
 func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
+	v.full = f.Graph
+	f.Graph = filterGraph(f.Graph, v.Filter)
+	// why: input changes the filter after this frame filtered the graph.
+	defer func(filter string) {
+		if v.Filter != filter {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}(v.Filter)
+	if v.Mode == ModeTriage {
+		res := v.layoutTriageView(gtx, th, f)
+		v.answers = res.AnswersVisible
+		return res
+	}
 	var res Result
 	size := gtx.Constraints.Max
 	px := gtx.Metric.PxPerDp
 	v.px = px
-	bar, tick := gtx.Dp(barH), gtx.Dp(tickerH)
+	bar, tick := gtx.Dp(barH), gtx.Dp(statusH)
 	compH := 0
 	if len(f.Company) > 0 {
 		compH = gtx.Dp(companyH)
@@ -178,12 +205,9 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	mapBot := max(top, size.Y-tick-legendH)
 	v.mapRect = image.Rect(0, top, mapW, mapBot)
 
-	res.Picked, res.Act.Kind, res.Close = v.input(gtx, f)
+	res.Picked, res.Act, res.Close = v.input(gtx, f)
 	for v.close.Clicked(gtx) {
 		res.Close = true
-	}
-	if res.Act.Kind != ActNone {
-		res.Act.Lane = v.Selected
 	}
 
 	viewW, viewH := float32(mapW)/px, float32(v.mapRect.Dy())/px
@@ -302,7 +326,7 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	cl.Pop()
 
 	v.drawLegend(gtx, th, f, image.Rect(0, mapBot, mapW, max(mapBot, size.Y-tick)))
-	v.drawTicker(gtx, th, f, image.Rect(0, max(mapBot, size.Y-tick), mapW, size.Y))
+	v.drawStatus(gtx, th, f, image.Rect(0, max(mapBot, size.Y-tick), mapW, size.Y))
 	if inspecting {
 		a, visible := v.drawInspector(gtx, th, f, sel, base, image.Rect(mapW, top, size.X, size.Y))
 		res.AnswersVisible = visible
@@ -313,10 +337,11 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	if compH > 0 {
 		v.drawCompanyRow(gtx, th, f, image.Rect(0, bar, size.X, top))
 	}
-	v.drawBar(gtx, th, f, image.Rect(0, 0, size.X, bar))
+	v.drawHeader(gtx, th, f, image.Rect(0, 0, size.X, bar))
 	if id := v.hover.Shown(); id != "" {
 		v.drawCard(gtx, th, f, id)
 	}
+	v.answers = res.AnswersVisible
 	return res
 }
 
@@ -453,16 +478,12 @@ func nextChange(msgs []graph.Message, mode graph.Messages, now time.Time) time.D
 	return next
 }
 
-// Step moves the selection to the next worker in map order (dir 1) or the
-// one before (dir -1), skipping queued lanes, scrolls it into view on the
-// next frame and returns it; "" when the map has no worker.
+// Step moves the selection to the next worker (dir 1) or the one before
+// (dir -1), scrolls it into view on the next frame and returns it; ""
+// when there is none. Timeline goes in map order and skips queued lanes;
+// Triage goes in list order, queued tasks included.
 func (v *View) Step(g graph.Graph, dir int) string {
-	var ids []string
-	for _, l := range g.Lanes() {
-		if !l.Queued {
-			ids = append(ids, l.ID)
-		}
-	}
+	ids := v.order(g)
 	if len(ids) == 0 {
 		return ""
 	}
@@ -475,15 +496,31 @@ func (v *View) Step(g graph.Graph, dir int) string {
 	default:
 		i = max(0, min(len(ids)-1, i+dir))
 	}
-	v.Selected, v.reveal = ids[i], true
+	v.Selected, v.reveal, v.tri.reveal = ids[i], true, true
 	return ids[i]
 }
 
+// order is the lane ids j and k step through in the shown view.
+func (v *View) order(g graph.Graph) []string {
+	if v.Mode == ModeTriage {
+		return triageOrder(g, v.clock)
+	}
+	var ids []string
+	for _, l := range g.Lanes() {
+		if !l.Queued {
+			ids = append(ids, l.ID)
+		}
+	}
+	return ids
+}
+
 // input reads the frame's pointer and key events and returns the lane a
-// click or Up/Down selected, what Enter or Space asked of the selected
-// worker, and whether Esc or F closes the view.
-func (v *View) input(gtx layout.Context, f Frame) (picked string, act ActKind, closing bool) {
+// click or a key selected, what a key asked of the selected worker, and
+// whether Esc or F closes the view.
+func (v *View) input(gtx layout.Context, f Frame) (picked string, act Act, closing bool) {
 	g := f.Graph
+	sel0 := v.Selected
+	v.filterKeys(gtx)
 	if f.Covered {
 		v.focused = false // take the keyboard back once the cover goes
 	} else if !v.focused {
@@ -547,6 +584,9 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act ActKind, c
 	filters := []event.Filter{key.FocusFilter{Target: v}, key.Filter{Focus: v, Name: "M"}, key.Filter{Focus: v, Name: "F"},
 		key.Filter{Focus: v, Name: key.NameUpArrow}, key.Filter{Focus: v, Name: key.NameDownArrow},
 		key.Filter{Focus: v, Name: key.NameReturn}, key.Filter{Focus: v, Name: key.NameEnter}, key.Filter{Focus: v, Name: key.NameSpace}}
+	for _, k := range []key.Name{"J", "K", "V", "N", "Y", "D", "B", "S", "/"} {
+		filters = append(filters, key.Filter{Focus: v, Name: k})
+	}
 	if f.Covered {
 		filters = filters[:1]
 	} else {
@@ -558,6 +598,11 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act ActKind, c
 		if !ok {
 			break
 		}
+		if fe, ok := ev.(key.FocusEvent); ok && fe.Focus {
+			// A click on a row, the map or the background took the
+			// keyboard from the filter field.
+			v.tri.filtering = false
+		}
 		e, ok := ev.(key.Event)
 		if !ok || e.State != key.Press || e.Modifiers != 0 {
 			continue
@@ -567,8 +612,34 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act ActKind, c
 			v.Toggle()
 		case "F":
 			closing = true
+		case "V":
+			v.SetMode(ModeTriage + ModeTimeline - v.Mode)
+		case "N":
+			if id := nextAsking(g, v.order(g), v.Selected); id != "" {
+				v.Selected, picked = id, id
+				v.reveal, v.tri.reveal = true, true
+			}
+		case "/":
+			v.openFilter(gtx)
+		case "Y", "D":
+			if v.Selected == sel0 && v.canAnswer(g) {
+				for i, o := range f.Inspect.Options {
+					if o.Approval && !o.Disabled && o.Allow == (e.Name == "Y") {
+						act = Act{Kind: ActAnswer, Option: i, Keyed: true}
+						break
+					}
+				}
+			}
+		case "B", "S":
+			if so := f.Inspect.SignOff; v.Selected == sel0 && so != nil && so.Open {
+				act.Kind = ActBuild
+				if e.Name == "S" {
+					act.Kind = ActSendBack
+				}
+			}
 		case key.NameEscape:
-			// The open menu first, then the confirm row, then the view.
+			// The open menu first, then the confirm row, then the filter,
+			// then the view.
 			switch {
 			case v.scopeOpen:
 				v.scopeOpen = false
@@ -581,22 +652,27 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act ActKind, c
 				v.insp.dd.Close(gtx)
 			case v.insp.pick != "":
 				v.insp.pick = ""
+			case v.tri.filtering || strings.TrimSpace(v.Filter) != "":
+				v.closeFilter(gtx)
 			default:
 				closing = true
 			}
-		case key.NameUpArrow:
+		case key.NameUpArrow, "K":
 			picked = v.Step(g, -1)
-		case key.NameDownArrow:
+		case key.NameDownArrow, "J":
 			picked = v.Step(g, 1)
 		case key.NameReturn, key.NameEnter:
-			if _, _, ok := v.selected(g); ok {
-				act = ActShow
+			if l, _, ok := v.selected(g); ok && l.Workspace != "" {
+				act.Kind = ActShow
 			}
 		case key.NameSpace:
-			if _, _, ok := v.selected(g); ok {
-				act = ActPeek
+			if l, _, ok := v.selected(g); ok && l.Workspace != "" {
+				act.Kind = ActPeek
 			}
 		}
+	}
+	if act.Kind != ActNone {
+		act.Lane = v.Selected
 	}
 	for v.ddBtn.Clicked(gtx) {
 		v.ddOpen = !v.ddOpen
@@ -611,11 +687,15 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act ActKind, c
 	return picked, act, closing
 }
 
-// selected is the selected lane, a worker on the map, with its repo's
-// base; false when none is.
+// selected is the selected lane, a worker on the map or, in Triage, a
+// queued task too, with its repo's base; false when none is.
 func (v *View) selected(g graph.Graph) (*graph.Lane, string, bool) {
 	if v.Selected == "" {
 		return nil, "", false
+	}
+	if v.Mode == ModeTriage {
+		l, base := findLane(g, v.Selected)
+		return l, base, l != nil
 	}
 	for _, r := range g.Repos {
 		for _, gr := range r.Groups {

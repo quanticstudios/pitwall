@@ -87,6 +87,9 @@ type StageInfo struct {
 	FinishedAt time.Time        `json:",omitzero"`
 	SignedOff  time.Time        `json:",omitzero"`
 	Spec       string           `json:",omitempty"`
+	// At is the station the lane had reached when this stage began: the
+	// map draws its hand-off there.
+	At Stage `json:",omitempty"`
 }
 
 // Wait is a queued lane's dependency, with the ticket it names.
@@ -417,6 +420,7 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 				FinishedAt: s.FinishedAt,
 				SignedOff:  s.SignedOff,
 				Spec:       s.Spec,
+				At:         stageAt(st.WorkerHistory[w.ID], i, s.StartedAt),
 			}
 		}
 	}
@@ -780,6 +784,28 @@ func stateSince(st model.State, id string, state model.LaneState, fallback time.
 		return latest
 	}
 	return fallback
+}
+
+// stageAt is where stage i began: Claimed for the first, else Working, or
+// PR or CI when the history shows the lane had got there by started.
+// Pushed leaves no history, so a hand-off after a push still reads Working.
+func stageAt(h []model.WorkerEvent, i int, started time.Time) Stage {
+	if i == 0 {
+		return StageClaimed
+	}
+	at := StageWorking
+	for _, e := range h {
+		if started.IsZero() || e.At.After(started) {
+			break
+		}
+		switch e.State {
+		case model.LanePROpen:
+			at = max(at, StagePR)
+		case model.LaneCI:
+			at = max(at, StageCI)
+		}
+	}
+	return at
 }
 
 func historyStart(st model.State, id string) time.Time {

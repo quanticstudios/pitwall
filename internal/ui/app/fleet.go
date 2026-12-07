@@ -1,13 +1,20 @@
 package app
 
 import (
+	"cmp"
+	"context"
+	"image"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/io/key"
 	gl "gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/paint"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
@@ -17,6 +24,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/roster"
 	"github.com/quanticstudios/pitwall/internal/ui/fleet"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
@@ -33,6 +41,17 @@ type fleetUI struct {
 
 	scopeSession, savedOwner string
 	initScope                bool
+
+	// modes is the view each tab last showed the fleet in, by tab id, and
+	// lastMode the one shown last in any tab; initMode picks one on open.
+	modes    map[string]fleet.Mode
+	lastMode fleet.Mode
+	initMode bool
+	// thumbs are the sign-off screenshots by path, while the view is
+	// open; thumbsLoaded counts the decoded ones, so the frame cache sees
+	// them arrive.
+	thumbs       map[string]thumb
+	thumbsLoaded atomic.Int64
 
 	shownWorker    *panel.Worker
 	shownInspect   fleet.Inspect
@@ -79,6 +98,7 @@ type fleetCacheKey struct {
 	feedTurns  int
 	feedSubs   int
 	feedLast   int64
+	thumbs     int64
 }
 
 // fleetOnTab reports whether the fleet view is open in the shown tab.
@@ -201,7 +221,7 @@ func (u *ui) toggleFleet() {
 	}
 	u.fleet.shownWorker = nil
 	u.fleet.shown = false
-	u.fleet.on, u.fleet.ws, u.fleet.initScope = true, u.nav.workspace, true
+	u.fleet.on, u.fleet.ws, u.fleet.initScope, u.fleet.initMode = true, u.nav.workspace, true, true
 	u.fleet.view.ResetMotion()
 	u.fleet.view.Focus()
 	u.fleet.msgID++
@@ -219,7 +239,8 @@ func (u *ui) closeFleet() {
 	if onTab {
 		u.nav.peek = ""
 	}
-	u.fleet.shownWorker = nil
+	u.fleet.shownWorker, u.fleet.thumbs = nil, nil
+	u.fleet.view.ClearFilter()
 	switch u.fleet.back {
 	case "crew":
 		u.panel.view.FocusCrew()
@@ -276,12 +297,24 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 	}
 	u.fleetMessages(gtx)
 	f, workers := u.fleetFrame(st, gtx.Now)
-	selected, scope := u.fleet.view.Selected, u.fleet.view.Scope
+	if u.fleet.initMode {
+		u.fleet.initMode = false
+		u.fleet.view.SetMode(u.fleet.openMode(f.Graph))
+	}
+	selected, scope, mode := u.fleet.view.Selected, u.fleet.view.Scope, u.fleet.view.Mode
 	res := u.fleet.view.Layout(gtx, u.th, f)
+	// Only a switch is remembered: Triage forced open by a worker that
+	// needs you leaves the tab's own choice alone.
+	if m := u.fleet.view.Mode; m != mode {
+		if u.fleet.modes == nil {
+			u.fleet.modes = map[string]fleet.Mode{}
+		}
+		u.fleet.modes[u.fleet.ws], u.fleet.lastMode = m, m
+	}
 	previousWorker, previousInspect := u.fleet.shownWorker, u.fleet.shownInspect
 	u.fleet.shownWorker, u.fleet.shownInspect = workers[selected], f.Inspect
 	u.fleet.answersVisible = res.AnswersVisible
-	if selected != u.fleet.view.Selected || scope != u.fleet.view.Scope {
+	if selected != u.fleet.view.Selected || scope != u.fleet.view.Scope || mode != u.fleet.view.Mode {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	if res.Close {
@@ -289,8 +322,19 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 		gtx.Execute(op.InvalidateCmd{})
 		return
 	}
+	if res.Act.Kind == fleet.ActSpec {
+		if w := workers[res.Act.Lane]; w != nil && f.Inspect.SignOff != nil {
+			spec := f.Inspect.SignOff.Spec
+			fs := fleetState(st, u.nav.session)
+			if ws := findWorkspace(&fs, w.ID); ws != nil {
+				spec = mdview.Resolve(spec, signOffDir(&fs, ws))
+			}
+			u.openReader(gtx, st, w.PaneID, spec, image.Rectangle{Max: gtx.Constraints.Max})
+		}
+		return
+	}
 	if res.Act.Kind != fleet.ActNone {
-		if res.Act.Kind == fleet.ActAnswer {
+		if res.Act.Kind == fleet.ActAnswer && !res.Act.Keyed {
 			if previousWorker != nil && previousWorker.ID == res.Act.Lane {
 				u.fleetAct(st, res.Act, previousWorker, previousInspect)
 			}
@@ -300,6 +344,26 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 }
+
+// openMode is the view the fleet opens in on its tab: Triage while a
+// worker in g needs you, else the view the tab last used, else the one
+// any tab used last, Triage at first.
+func (f *fleetUI) openMode(g graph.Graph) fleet.Mode {
+	if fleet.AnyNeedsYou(g) {
+		return fleet.ModeTriage
+	}
+	if m, ok := f.modes[f.ws]; ok {
+		return m
+	}
+	if len(f.modes) > 0 {
+		return f.lastMode
+	}
+	return fleet.ModeTriage
+}
+
+// signOffForm is the daemon's id for tab ws's sign-off form, as
+// internal/daemon/fleet_stages.go names it.
+func signOffForm(ws string) string { return "stage-signoff-" + ws }
 
 // fleetAct does what the inspector or a key asked of worker w.
 func (u *ui) fleetAct(st *model.State, a fleet.Act, w *panel.Worker, in fleet.Inspect) {
@@ -319,6 +383,15 @@ func (u *ui) fleetAct(st *model.State, a fleet.Act, w *panel.Worker, in fleet.In
 			u.fleet.noteFor, u.fleet.respawnPane = "", ""
 		}
 		u.crewAction(st, panel.AnswerAction(w, in.Options[a.Option]))
+	case fleet.ActBuild, fleet.ActSendBack:
+		if in.SignOff == nil || !in.SignOff.Open {
+			return
+		}
+		button := "build"
+		if a.Kind == fleet.ActSendBack {
+			button = "send-back"
+		}
+		u.crewAction(st, panel.CrewAction{Kind: panel.CrewFormAnswer, WorkspaceID: w.ID, PaneID: w.PaneID, FormID: signOffForm(w.ID), FormButtonID: button})
 	case fleet.ActRespawn:
 		if u.link().Level < proto.Since(proto.RespawnAs{}) {
 			u.fleetNote(w.ID, "The daemon runs an older pitwall; update it to respawn from here", true)
@@ -533,6 +606,7 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		feedTurns:  feedTurns,
 		feedSubs:   feedSubs,
 		feedLast:   feedLast,
+		thumbs:     u.fleet.thumbsLoaded.Load(),
 	}
 	if st.Version != 0 && u.fleet.cacheValid && u.fleet.cacheKey == key && !now.IsZero() && now.Sub(u.fleet.cacheAt) >= 0 && now.Sub(u.fleet.cacheAt) < time.Second {
 		return u.fleet.cacheFrame, u.fleet.cacheWorkers
@@ -560,7 +634,7 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		Faces:         &u.faces,
 		HostOf:        u.hostOf,
 		Paths:         map[string]string{}, Crew: map[string][]crew.Item{}, Agents: map[string]model.Provider{},
-		CrewFaces: map[string]*model.AgentFace{}}
+		CrewFaces: map[string]*model.AgentFace{}, Rows: map[string]fleet.Row{}}
 	workers := map[string]*panel.Worker{}
 	for _, l := range g.Lanes() {
 		w := findWorkspace(&fs, l.Workspace)
@@ -570,11 +644,13 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		id := l.ID
 		row := u.crewWorker(&fs, w, fs.WorkerRow(*w), false)
 		workers[id] = &row
+		f.Rows[id] = fleetRow(&row, u.fleet.msgs, now)
 		f.Paths[id] = fs.LivePath(*w)
 		own := u.crewWorkers(&fs, *w)
 		if id == u.fleet.view.Selected {
 			f.Crew[id] = crew.BuildItems(own, selFeed, now)
 			f.Inspect = u.inspect(&row, l, g, fs)
+			f.Inspect.SignOff = u.signOff(&fs, w)
 		} else if len(own) > 0 {
 			f.Crew[id] = crew.BuildItems(own, nil, now)
 		}
@@ -610,6 +686,125 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 	u.fleet.cacheFrame = f
 	u.fleet.cacheWorkers = workers
 	return f, workers
+}
+
+// fleetRow is what worker w's Triage row says beyond the graph: what it
+// asks while it needs you, and how often pitwall sent it failed checks
+// today (msgs newest first).
+func fleetRow(w *panel.Worker, msgs []model.FleetMessage, now time.Time) fleet.Row {
+	var r fleet.Row
+	y, m, d := now.Local().Date()
+	day := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	for _, msg := range msgs {
+		if msg.At.Before(day) {
+			break
+		}
+		if msg.Kind == model.FleetCI && msg.To.Workspace == w.ID {
+			r.CISent++
+		}
+	}
+	if w.State != model.LaneNeedsYou {
+		return r
+	}
+	act := w.Activity
+	switch {
+	case strings.HasPrefix(w.FormID, signOffForm("")):
+		r.Ask = "design ready to sign off"
+	case w.FormID != "":
+		r.Ask, r.Detail = "waiting on a form", w.FormTitle
+	case act != nil && act.State == model.StatePendingApproval && act.Command != "":
+		r.Ask, r.Detail = "asks to run a command", firstLine(act.Command)
+	case act != nil && act.State == model.StatePendingApproval:
+		r.Ask, r.Detail = "asks for approval", firstLine(act.Detail)
+	case act != nil && act.State == model.StatePlanReady:
+		r.Ask, r.Detail = "plan ready to review", firstLine(act.Detail)
+	default:
+		r.Ask, r.Detail = "asks a question", firstLine(crew.QuestionText(w))
+	}
+	return r
+}
+
+// firstLine is s up to its first line break, trimmed.
+func firstLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(s)
+}
+
+// signOff is tab w's pending designer sign-off for the inspector, its
+// screenshots loading in the background; nil for none.
+func (u *ui) signOff(fs *model.State, w *model.Workspace) *fleet.SignOff {
+	so := w.Lane.SignOff
+	if so == nil || w.Lane.PendingAdvance != nil {
+		return nil
+	}
+	out := &fleet.SignOff{Next: so.NextAgent, Summary: so.Summary, Spec: so.Spec,
+		Open: slices.ContainsFunc(fs.Forms, func(f model.Form) bool { return f.ID == signOffForm(w.ID) })}
+	dir := signOffDir(fs, w)
+	for _, src := range so.Images {
+		out.Thumbs = append(out.Thumbs, u.signOffThumb(mdview.Resolve(src, dir), u.hostOf(w.ID) != "" || Host != ""))
+	}
+	return out
+}
+
+// signOffDir is the folder tab w's sign-off paths are relative to, as its
+// form reads them: the worktree, not where the pane has gone since.
+func signOffDir(fs *model.State, w *model.Workspace) string {
+	return cmp.Or(w.Path, fs.LivePath(*w))
+}
+
+// thumb is a sign-off screenshot as decoded from its file at mod.
+type thumb struct {
+	mod time.Time
+	img *formImg
+}
+
+// signOffThumb is the screenshot at path, decoded in the background once
+// per change to the file; only its name until then, when it cannot be
+// read, or when it is on a remote machine.
+func (u *ui) signOffThumb(path string, remote bool) fleet.Thumb {
+	t := fleet.Thumb{Name: filepath.Base(path)}
+	if remote || !filepath.IsAbs(path) {
+		return t // shortcut: the files are on another machine; show names until the daemon serves pictures
+	}
+	if u.fleet.thumbs == nil {
+		u.fleet.thumbs = map[string]thumb{}
+	}
+	var mod time.Time
+	if st, err := os.Stat(path); err == nil {
+		mod = st.ModTime()
+	}
+	c, ok := u.fleet.thumbs[path]
+	fi := c.img
+	if !ok || !c.mod.Equal(mod) {
+		fi = &formImg{}
+		u.fleet.thumbs[path] = thumb{mod: mod, img: fi}
+		load := func() {
+			img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 480)
+			fi.mu.Lock()
+			if err != nil {
+				fi.err = err.Error()
+			} else {
+				fi.op, fi.size = paint.NewImageOp(img), img.Bounds().Size()
+			}
+			fi.loaded = true
+			fi.mu.Unlock()
+			u.fleet.thumbsLoaded.Add(1)
+			if u.invalidate != nil {
+				u.invalidate()
+			}
+		}
+		if u.invalidate != nil {
+			go load()
+		} else {
+			load()
+		}
+	}
+	fi.mu.Lock()
+	defer fi.mu.Unlock()
+	if fi.loaded && fi.err == "" {
+		t.Img, t.Size = fi.op, fi.size
+	}
+	return t
 }
 
 // inspect is the inspector's question, messages and presets for lane l,

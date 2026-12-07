@@ -624,3 +624,23 @@ func TestUnknownDefaultBranchDoesNotShowFeatureBase(t *testing.T) {
 		t.Fatalf("repo base = %+v, want %q", g.Repos, UnknownBase)
 	}
 }
+
+func TestStageAt(t *testing.T) {
+	at := func(n int) time.Time { return t0.Add(time.Duration(n) * time.Minute) }
+	h := []model.WorkerEvent{{State: model.LaneWorking, At: at(0)}, {State: model.LanePROpen, At: at(20)}, {State: model.LaneCI, At: at(30)}}
+	for _, tc := range []struct {
+		i       int
+		started time.Time
+		want    Stage
+	}{
+		{0, at(25), StageClaimed},      // the first stage starts the lane
+		{1, at(10), StageWorking},      // before the PR
+		{1, at(25), StagePR},           // the review began on an open PR
+		{2, at(40), StageCI},           // after checks started
+		{1, time.Time{}, StageWorking}, // not started yet
+	} {
+		if got := stageAt(h, tc.i, tc.started); got != tc.want {
+			t.Errorf("stage %d started %v: %v, want %v", tc.i, tc.started, got, tc.want)
+		}
+	}
+}

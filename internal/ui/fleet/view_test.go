@@ -363,13 +363,13 @@ func TestClickOnGroupJoinSelectsItsLane(t *testing.T) {
 
 func TestNarrowMapPansToRail(t *testing.T) {
 	h := newHarness(Fake(shotNow))
-	h.size = image.Pt(800, 860)
+	h.size = image.Pt(640, 860)
 	h.v.Messages = graph.MessagesLive
 	h.frame(0)
 	h.frame(time.Millisecond)
 	railX := func() int { return h.v.origin.X + int(h.v.d.Rails[0].X) }
 	if x := railX(); x < h.size.X {
-		t.Fatalf("rail at %d is already in an 800 wide view", x)
+		t.Fatalf("rail at %d is already in a 640 wide view", x)
 	}
 	p := f32.Pt(400, 400)
 	h.move(p)
@@ -1159,7 +1159,7 @@ func TestLeftPillsStayVisible(t *testing.T) {
 	w1 := laneOf(t, f, "w1")
 	w1.Stage, w1.Title, w1.Driver = graph.StageClaimed, "", graph.Driver{}
 	h := newHarness(f)
-	h.size = image.Pt(640, 860)
+	h.size = image.Pt(400, 860) // narrow enough that w1's label leaves the view when panned
 	h.v.Messages = graph.MessagesLive
 	h.frame(0)
 	h.v.panX = 1e6

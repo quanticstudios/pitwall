@@ -100,7 +100,7 @@ conventional:
 | Ctrl+Shift+U                            | Go to the tab that needs you, newest first, in any session |
 | Ctrl+Alt+U                             | Jump to the pane you last sent an agent prompt, across sessions |
 | Ctrl+Shift+M                            | Show or hide the board: every agent tab as a card, by what it needs |
-| Ctrl+Alt+F                              | Show or hide the fleet view: every worker as a transit map, with an inspector |
+| Ctrl+Alt+F                              | Show or hide the fleet view: workers by what they need, or as a transit map, with an inspector |
 | Ctrl+Alt+M                              | Show or hide the monitor: the machine's CPU, memory, drives, network and processes |
 | Ctrl+Alt+S                              | Show or hide skillshare, while its CLI is on PATH         |
 | Ctrl+Shift+Y / Ctrl+Shift+D             | Allow / Deny the permission prompt of the focused pane, else of the shown tab |
@@ -367,14 +367,19 @@ button opens it too, and so does a bare F while Crew has the keys (click Crew
 first). Both need a worker tab in Crew: a Crew of subagents alone has no
 expand button. Find keeps Ctrl+Shift+F. In the fleet view:
 
-| Keys      | Action                                                                                               |
-| --------- | ---------------------------------------------------------------------------------------------------- |
-| Up / Down | The worker above / below on the map                                                                  |
-| Enter     | Show the selected worker's tab, keeping the fleet view open in its tab                               |
-| Space     | Peek at the selected worker's tab over the map; Space again closes the peek                          |
-| M         | Messages from Off to Live, or from any other mode to Off                                             |
-| F         | Close the fleet view                                                                                 |
-| Esc       | Close the peek first, then an open Fleet menu, then cancel a pending Respawn as, then close the view |
+| Keys             | Action                                                                                                                      |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| J / K, Down / Up | The next / previous worker: in the list's order in Triage, queued tasks included; on the map in Timeline                    |
+| V                | Switch between Triage and Timeline, keeping the selected worker                                                             |
+| N                | Jump to the next worker that needs you                                                                                      |
+| Enter            | Show the selected worker's tab, keeping the fleet view open in its tab                                                      |
+| Space            | Peek at the selected worker's tab over the view; Space again closes the peek                                                |
+| Y / D            | Allow / Deny the selected worker's approval: from its row in Triage, while the inspector shows it in Timeline               |
+| B / S            | Build it / Send back on the selected designer's sign-off                                                                    |
+| /                | Filter by ticket, title, branch or role; Enter keeps the filter, Esc clears it                                              |
+| M                | Messages from Off to Live, or from any other mode to Off                                                                    |
+| F                | Close the fleet view                                                                                                        |
+| Esc              | Close the peek first, then an open Fleet menu, then cancel a pending Respawn as, then clear the filter, then close the view |
 
 M never picks Today; choose it in the Messages menu. From Today, M turns
 messages off and a second M turns on Live.
