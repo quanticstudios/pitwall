@@ -1,13 +1,23 @@
 package theme
 
 import (
+	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"image/color"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"gioui.org/font"
 	"gioui.org/text"
+	fontapi "github.com/go-text/typesetting/font"
+	ot "github.com/go-text/typesetting/font/opentype"
 	"golang.org/x/image/math/fixed"
 
 	"github.com/quanticstudios/pitwall/internal/vt"
@@ -89,5 +99,165 @@ func TestSpaceAfterEmoji(t *testing.T) {
 	plain, emoji := adv("a b"), adv("🚀 b")
 	if len(plain) != 3 || len(emoji) != 3 || emoji[1] != plain[1] {
 		t.Errorf("space after an emoji %v, after a letter %v", emoji, plain)
+	}
+}
+
+// Upstream Geist v1.9.2 covers 117 of the 128 Latin Extended-A codepoints;
+// these 11 archaic/rare codepoints are not designed in Geist upstream.
+var geistOmittedLatinExtA = map[rune]bool{
+	0x0114: true, 0x0115: true, // Ĕ ĕ
+	0x012C: true, 0x012D: true, // Ĭ ĭ
+	0x0138: true,               // ĸ
+	0x013F: true, 0x0140: true, // Ŀ ŀ
+	0x0149: true,               // ŉ
+	0x014E: true, 0x014F: true, // Ŏ ŏ
+	0x017F: true, // ſ
+}
+
+func TestGeistLatinExtendedACoverage(t *testing.T) {
+	ld, err := ot.NewLoader(bytes.NewReader(geistTTF))
+	if err != nil {
+		t.Fatalf("ot.NewLoader(geistTTF): %v", err)
+	}
+	f, err := fontapi.NewFont(ld)
+	if err != nil {
+		t.Fatalf("fontapi.NewFont(geistTTF): %v", err)
+	}
+	var missing []rune
+	for r := rune(0x0100); r <= 0x017F; r++ {
+		if geistOmittedLatinExtA[r] {
+			continue
+		}
+		if gid, ok := f.NominalGlyph(r); !ok || gid == 0 {
+			missing = append(missing, r)
+		}
+	}
+	if len(missing) > 0 {
+		t.Errorf("embedded Geist is missing %d Latin Extended-A runes (first: %q U+%04X): %q", len(missing), missing[0], missing[0], string(missing))
+	}
+
+	// Verify all four UI weights shape Latin Extended-A without .notdef and
+	// that Bold actually widens glyphs relative to Regular.
+	weights := []font.Weight{font.Normal, font.Medium, font.SemiBold, font.Bold}
+	var faces []font.FontFace
+	for _, w := range weights {
+		wld, err := ot.NewLoader(bytes.NewReader(geistTTF))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wf, err := fontapi.NewFont(wld)
+		if err != nil {
+			t.Fatal(err)
+		}
+		faces = append(faces, font.FontFace{
+			Font: font.Font{Typeface: uiFamily, Weight: w},
+			Face: varFace{f: wf, wght: float32(400 + w)},
+		})
+	}
+	shaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(faces), text.WithTabularFigures())
+	const sample = "Preskočite, šanse, sadržaj, plaćenog, prođete ČŠŽĆĐ"
+	advances := map[font.Weight]fixed.Int26_6{}
+	for _, w := range weights {
+		shaper.LayoutString(text.Parameters{
+			Font:     font.Font{Typeface: uiFamily, Weight: w},
+			PxPerEm:  fixed.I(24),
+			MaxWidth: 10000,
+		}, sample)
+		var total fixed.Int26_6
+		for g, ok := shaper.NextGlyph(); ok; g, ok = shaper.NextGlyph() {
+			if g.ID&(1<<32-1) == 0 {
+				t.Errorf("weight %v shaped a .notdef glyph in %q", w, sample)
+			}
+			total += g.Advance
+		}
+		advances[w] = total
+	}
+	if advances[font.Bold] <= advances[font.Normal] {
+		t.Errorf("expected Bold advance (%v) > Normal advance (%v) for %q", advances[font.Bold], advances[font.Normal], sample)
+	}
+}
+
+func TestEmbeddedUISymbolCoverage(t *testing.T) {
+	// Build a shaper using ONLY embedded UI faces (no system fonts, no
+	// JetBrains Mono, no emoji), matching the phone where no fallback exists.
+	faces := append(embeddedGeistFaces(), embeddedSymbolFaces()...)
+	ui := font.Font{Typeface: uiFamily + ", " + symbolFamily}
+	shaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(faces), text.WithTabularFigures())
+
+	// Baseline UI symbols plus every non-ASCII rune found in non-test Go
+	// source strings under internal/ui, internal/model and internal/remote.
+	need := map[rune]string{}
+	for _, r := range []rune{
+		'\u00a0', '·', '×', '–', '—', '“', '”', '•', '…',
+		'‹', '›', '«', '»', '←', '↑', '→', '↓', '−', '●',
+		'✓', '□', '■', '▾', '❯',
+	} {
+		need[r] = "baseline"
+	}
+
+	// Non-UI files: terminal fixtures and terminal output parsers.
+	skipFiles := map[string]bool{
+		filepath.FromSlash("ui/app/fakecrew.go"):        true,
+		filepath.FromSlash("ui/mobile/demo.go"):         true,
+		filepath.FromSlash("ui/panel/cmdcard_parse.go"): true,
+		filepath.FromSlash("ui/term/events.go"):         true,
+	}
+	internalDir := filepath.Join("..", "..")
+	fset := token.NewFileSet()
+	for _, sub := range []string{"ui", "model", "remote"} {
+		root := filepath.Join(internalDir, sub)
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+				return nil
+			}
+			rel, err := filepath.Rel(internalDir, path)
+			if err != nil {
+				return err
+			}
+			if skipFiles[rel] {
+				return nil
+			}
+			file, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				return err
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || (lit.Kind != token.STRING && lit.Kind != token.CHAR) {
+					return true
+				}
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil || !utf8.ValidString(s) {
+					return true
+				}
+				for _, r := range s {
+					if r > 0x7f {
+						if _, exists := need[r]; !exists {
+							need[r] = rel
+						}
+					}
+				}
+				return true
+			})
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", root, err)
+		}
+	}
+
+	for _, w := range []font.Weight{font.Normal, font.Medium, font.SemiBold, font.Bold} {
+		f := ui
+		f.Weight = w
+		for r, src := range need {
+			shaper.LayoutString(text.Parameters{Font: f, PxPerEm: fixed.I(16), MaxWidth: 1000}, string(r))
+			g, ok := shaper.NextGlyph()
+			if !ok || g.ID&(1<<32-1) == 0 {
+				t.Errorf("rune %q (U+%04X, from %s) shapes to .notdef at weight %v with embedded UI fonts only", r, r, src, w)
+			}
+		}
 	}
 }

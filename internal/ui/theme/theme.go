@@ -172,16 +172,26 @@ func (t *Theme) ProjectColor(id string) color.NRGBA {
 	return t.Muted
 }
 
-// Geist is aide's UI font (@fontsource-variable/geist, OFL). It is not a
-// system font here, so the latin subset ships converted from woff2 to TTF.
+// Geist is aide's UI font from github.com/vercel/geist-font v1.9.2 (OFL 1.1,
+// Geist/variable/Geist[wght].ttf in the geist-font-v1.9.2.zip release
+// asset; the repo's tag holds an older build), shipped as the full variable TTF so Latin
+// Extended letters and arrows draw at every UI weight without system fallback.
 //
 //go:embed fonts/Geist.ttf
 var geistTTF []byte
 
+// Symbols is a small subset of Noto Sans Symbols 2 from
+// github.com/notofonts/symbols NotoSansSymbols2-v2.008 (OFL 1.1), covering
+// pitwall UI symbols absent from Geist (■ □ ▴ ▸ ▾ ◂ ✓ ✗ ❮ ❯).
+//
+//go:embed fonts/Symbols.ttf
+var symbolsTTF []byte
+
 const (
-	uiFamily   = "Geist"
-	monoFamily = "JetBrainsMono Nerd Font"
-	monoDir    = "/usr/share/fonts/TTF/"
+	uiFamily     = "Geist"
+	symbolFamily = "Symbols"
+	monoFamily   = "JetBrainsMono Nerd Font"
+	monoDir      = "/usr/share/fonts/TTF/"
 	// emojiFamily is the color emoji face, listed after the mono family in
 	// MonoFont.Typeface so the shaper falls back to it per glyph.
 	emojiFamily = "emoji"
@@ -316,22 +326,9 @@ func systemFaces(family string, weights ...font.Weight) []font.FontFace {
 
 func abs(x float32) float32 { return max(x, -x) }
 
-func loadFonts(uiFam, monoFam string, fallback []string) fontSet {
+func embeddedGeistFaces() []font.FontFace {
 	var faces []font.FontFace
-	var errs []error
-	ui := font.Font{Typeface: uiFamily}
-	if !strings.EqualFold(uiFam, uiFamily) {
-		faces = systemFaces(uiFam, font.Normal, font.Medium, font.SemiBold, font.Bold)
-		if len(faces) > 0 {
-			ui = font.Font{Typeface: font.Typeface(uiFam)}
-		} else {
-			errs = append(errs, fmt.Errorf("font.ui_family: %q is not installed; using %s", uiFam, uiFamily))
-		}
-	}
 	for _, w := range []font.Weight{font.Normal, font.Medium, font.SemiBold, font.Bold} {
-		if ui.Typeface != uiFamily {
-			break
-		}
 		ld, err := ot.NewLoader(bytes.NewReader(geistTTF))
 		if err != nil {
 			log.Printf("theme: geist: %q", err)
@@ -347,10 +344,46 @@ func loadFonts(uiFam, monoFam string, fallback []string) fontSet {
 			Face: varFace{f: f, wght: float32(400 + w)},
 		})
 	}
+	return faces
+}
+
+func embeddedSymbolFaces() []font.FontFace {
+	f, err := opentype.Parse(symbolsTTF)
+	if err != nil {
+		log.Printf("theme: symbols: %q", err)
+		return nil
+	}
+	var faces []font.FontFace
+	for _, w := range []font.Weight{font.Normal, font.Medium, font.SemiBold, font.Bold} {
+		faces = append(faces, font.FontFace{
+			Font: font.Font{Typeface: symbolFamily, Weight: w},
+			Face: f,
+		})
+	}
+	return faces
+}
+
+func loadFonts(uiFam, monoFam string, fallback []string) fontSet {
+	var faces []font.FontFace
+	var errs []error
+	ui := font.Font{Typeface: uiFamily}
+	if !strings.EqualFold(uiFam, uiFamily) {
+		faces = systemFaces(uiFam, font.Normal, font.Medium, font.SemiBold, font.Bold)
+		if len(faces) > 0 {
+			ui = font.Font{Typeface: font.Typeface(uiFam)}
+		} else {
+			errs = append(errs, fmt.Errorf("font.ui_family: %q is not installed; using %s", uiFam, uiFamily))
+		}
+	}
+	if ui.Typeface == uiFamily {
+		faces = append(faces, embeddedGeistFaces()...)
+	}
 	if len(faces) == 0 {
 		ui = font.Font{Typeface: "Go"}
 		faces = append(faces, gofont.Collection()...)
 	}
+	symFaces := embeddedSymbolFaces()
+	faces = append(faces, symFaces...)
 
 	mono := font.Font{Typeface: monoFamily}
 	var monoFaces []font.FontFace
@@ -438,6 +471,9 @@ func loadFonts(uiFam, monoFam string, fallback []string) fontSet {
 	}
 	for _, k := range order {
 		faces = append(faces, font.FontFace{Font: k, Face: best[k].Face})
+	}
+	if len(symFaces) > 0 {
+		ui.Typeface += ", " + symbolFamily
 	}
 	return fontSet{faces, ui, mono, errors.Join(errs...)}
 }

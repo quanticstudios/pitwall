@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- The bundled Geist UI font now ships upstream v1.9.2's full variable TTF (covering Latin Extended letters such as č, š, ž, ć, đ and arrows at every UI weight on desktop and phone) alongside a small Noto Sans Symbols 2 fallback subset for checkmarks, checkboxes and disclosure triangles.
 - The pitwall skill teaches orchestrators named agents: start a worker by role with `--as`, check picks with `pitwall agents ls` and `why`, pin a model with `pitwall fleet cast`, and leave a designer chain's sign-off form to the user. The skill also lists v0.4.0 to v0.5.2's copy as released, so installing over that copy updates it.
 - Fleet view: stays open in the tab it was opened in instead of closing when you switch tabs or click Show in the inspector; switching back restores its scope, selected worker and scroll, covering views (Board, Monitor, Find, the reader and Settings) return to it when they close, opening it in another tab moves it there, and closing its tab drops it.
 - Crew rows show the worker's current agent role on desktop and phone. Desktop rows also show the agent's face and the subagent type when available.
