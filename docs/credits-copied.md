@@ -285,10 +285,18 @@ SOFTWARE.
 
 ### Geist font
 
-<https://vercel.com/font>, SIL Open Font License 1.1, Copyright 2024 The Geist
-Project Authors. `internal/ui/theme/fonts/Geist.ttf` is converted from the
-latin Geist variable woff2; the full license is in
-`internal/ui/theme/fonts/OFL.txt`.
+<https://github.com/vercel/geist-font>, SIL Open Font License 1.1, Copyright
+2026 The Geist Project Authors. `internal/ui/theme/fonts/Geist.ttf` is the
+variable TTF (`Geist/variable/Geist[wght].ttf`) from Geist v1.9.2; the full
+license is in `internal/ui/theme/fonts/OFL.txt`.
+
+### Noto Sans Symbols 2
+
+<https://github.com/notofonts/symbols>, SIL Open Font License 1.1, Copyright
+2022 The Noto Project Authors. `internal/ui/theme/fonts/Symbols.ttf` is a
+subset of `NotoSansSymbols2-Regular.ttf` from `NotoSansSymbols2-v2.008`
+covering UI symbols absent from Geist (`■ □ ▴ ▸ ▾ ◂ ✓ ✗ ❮ ❯`); the full
+license is in `internal/ui/theme/fonts/OFL-NotoSansSymbols2.txt`.
 
 ### Theme palettes
 

@@ -1352,7 +1352,7 @@ func (lu *crewLaneUI) answerChoices(th *theme.Theme, env chatEnv, n int, rows *[
 	if n > 2 {
 		*rows = append(*rows, layout.Rigid(func(gtx C) D {
 			return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx C) D {
-				return crewActionButton(gtx, th, &lu.answerBtn, "Choose an answer ⌄", crewBtnPlain, lu.busy || !env.Online)
+				return crewActionButton(gtx, th, &lu.answerBtn, "Choose an answer ▾", crewBtnPlain, lu.busy || !env.Online)
 			})
 		}))
 		if !lu.answersOpen {
