@@ -536,6 +536,51 @@ If the daemon restarts while workers run, it resumes them, and each one
 that was mid-turn is told to continue (see `pitwall new` above). Run the
 same `wait` again.
 
+### Named agents
+
+`pitwall worktree new <name> --as <agent> -- "<brief>"` starts a worker
+by role. Pitwall then:
+- casts a model to the role from the boards and the user's Settings ›
+  Models,
+- starts the user's `[[agents.preset]]` for that model at the role's
+  effort,
+- loads the role's skills,
+- puts the role's brief between the fleet contract and your brief.
+
+The built-in roles:
+
+| Role           | Use it for                                       |
+| -------------- | ------------------------------------------------ |
+| `designer`     | UI and visual design                             |
+| `frontend`     | building UI                                      |
+| `engineer`     | other code                                       |
+| `mechanic`     | small mechanical fixes                           |
+| `reviewer`     | review by a model family other than the author's |
+| `qa`           | checking a change in the running app             |
+| `docs`         | writing                                          |
+| `investigator` | a bug whose cause is unknown                     |
+
+Files in `~/.config/pitwall/agents/` and in the repository's
+`.pitwall/agents/` add roles or override these.
+
+```sh
+pitwall agents ls                         # each role's pick, reason and skills
+pitwall agents why reviewer               # the scores behind a pick
+pitwall fleet cast engineer=opus          # pin a model for this plan's cycle; --clear drops it
+pitwall worktree new feat-12 --as engineer --ticket FEAT-12 -- "<brief>"
+```
+
+`--as` refuses `--host`, `--routing` and `--preset`. When no preset runs
+the cast model, the start fails and names the model and the preset
+needed. Pass that on to the user, and don't switch models yourself.
+
+`--as designer` starts a chain of stages in one worktree: designer, then
+frontend, reviewer and qa. When the designer ends with `DONE`, the user
+gets a sign-off form over its tab. Never answer it for them. After
+**Build it**, each later stage starts on the previous one's `DONE`. A wait
+can return between stages, so read `stage` and `stage_chain` in
+`pitwall ls --children --json` before you treat the tab as finished.
+
 ### Workers on another machine
 
 When the user lists another machine under `[[hosts]]` in pitwall's

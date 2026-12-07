@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- The pitwall skill teaches orchestrators named agents: start a worker by role with `--as`, check picks with `pitwall agents ls` and `why`, pin a model with `pitwall fleet cast`, and leave a designer chain's sign-off form to the user. The skill also lists v0.4.0 to v0.5.2's copy as released, so installing over that copy updates it.
+
 ## v0.5.2
 
 - Phone: a Usage tab in the bottom bar shows the plan limits and the models' tokens and cost of every paired machine, a limit several machines report shown once.
