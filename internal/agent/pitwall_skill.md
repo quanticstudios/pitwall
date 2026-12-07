@@ -104,6 +104,42 @@ start the next task when what it waits for is done. `pitwall fleet ls`
 shows what is still queued. To choose a preset yourself, add
 `--driver <preset> --reason "<why>"`.
 
+### Named agents
+
+Start a worker by role, not by model, with `--as <agent>`. Pitwall casts
+a model to the role, starts the user's preset for that model at the
+role's effort, loads the role's skills and puts the role's brief before
+yours:
+
+```sh
+pitwall agents ls                 # the roles, each one's pick and why
+pitwall worktree new feat-12 --as engineer --ticket FEAT-12 -- "<brief>"
+```
+
+The built-in roles: `designer` for UI and visual design, `frontend` to
+build UI, `engineer` for other code, `mechanic` for small mechanical
+fixes, `reviewer` for review by another model family than the author's,
+`qa` to check a change in the running app, `docs` for writing, and
+`investigator` for a bug whose cause is unknown. The user's
+`~/.config/pitwall/agents/` and the repository's `.pitwall/agents/` can
+add roles or override these. Use `--lane` only when no role fits.
+
+- `--as` refuses `--host`, `--routing` and `--preset`, so a role worker
+  always starts on this machine.
+- If the start fails because no preset runs the cast model, tell the user
+  which model and preset it named. Don't pick another model yourself.
+- `pitwall agents why <agent>` shows the score behind a pick.
+- To pin a role's model for this cycle of your plan, run
+  `pitwall fleet cast engineer=<model>`. `--clear` drops the casts.
+
+`--as designer` starts a chain in one worktree: designer, then frontend,
+reviewer and qa. When the designer ends with `DONE`, pitwall shows the
+user a sign-off form over its tab. Never answer that form for the user.
+After **Build it**, each later stage starts on the previous one's `DONE`
+without you. A wait can return between stages, so read the tab's `stage`
+and `stage_chain` in `pitwall ls --children --json` before treating it as
+finished. The chain is done when the last stage reported `DONE`.
+
 Give each worker one self-contained task: the goal, the files, how to
 check it, and to commit on its branch. End every brief with:
 
