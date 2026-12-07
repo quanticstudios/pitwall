@@ -520,7 +520,7 @@ func freeRight(band Rect, paths [][]Point, obstacles []Rect) float32 {
 		}
 	}
 	for _, r := range obstacles {
-		if r.Max.Y > band.Min.Y && r.Min.Y < band.Max.Y && r.Min.X > band.Min.X {
+		if r.Max.Y > band.Min.Y && r.Min.Y < band.Max.Y && r.Max.X > band.Min.X {
 			right = min(right, r.Min.X-labelGap)
 		}
 	}

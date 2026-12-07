@@ -442,7 +442,7 @@ func metaAt(l *graph.Lane, delta time.Duration) string {
 		state = "stalled" + dur
 	case l.State == model.LaneIdle:
 		state = "idle" + dur
-	case dur == "":
+	case dur == "" && l.Elapsed+delta < time.Minute:
 		state = "just started"
 	default:
 		state = "working" + dur
@@ -976,7 +976,7 @@ func handoffs(d *graph.Diagram, lb graph.LaneBox, measure func(string) float32) 
 		}
 	}
 	end := finished(l)
-	row := func(x float32) float32 {
+	freeAt := func(x float32) float32 {
 		return d.FreeRight(graph.Rect{Min: graph.Point{X: x, Y: lb.Y + hoDrop}, Max: graph.Point{X: d.Width, Y: lb.Y + hoDrop + hoFace}})
 	}
 	out := make([]handoff, len(starts))
@@ -986,8 +986,10 @@ func handoffs(d *graph.Diagram, lb graph.LaneBox, measure func(string) float32) 
 			h.Done = end || s.i < l.StageIndex
 			if !h.Done {
 				switch rest := len(l.Stages) - 1 - s.i; {
-				case rest == 1:
+				case rest == 1 && l.Stages[s.i+1].Agent != "":
 					h.More = "+" + l.Stages[s.i+1].Agent
+				case rest == 1:
+					h.More = "+1"
 				case rest > 1:
 					h.More = "+" + strconv.Itoa(rest)
 				}
@@ -1009,7 +1011,7 @@ func handoffs(d *graph.Diagram, lb graph.LaneBox, measure func(string) float32) 
 		out[k] = h
 	}
 	for k := range out {
-		if out[k].X+out[k].W > row(out[k].X) {
+		if out[k].X+out[k].W > freeAt(out[k].X) {
 			out[k].Compact = true
 		}
 		if k+1 < len(out) && out[k+1].X-out[k].X < out[k].W+2*hoGap {
@@ -1024,7 +1026,7 @@ func handoffs(d *graph.Diagram, lb graph.LaneBox, measure func(string) float32) 
 		// Hover names a compact face; a "+qa" stays while it has room.
 		h.W = hoFace
 		if h.More != "" {
-			if w := hoFace + 2*hoGap + measure(h.More); h.X+w <= row(h.X) {
+			if w := hoFace + 2*hoGap + measure(h.More); h.X+w <= freeAt(h.X) {
 				h.W = w
 			} else {
 				h.More = ""
@@ -1040,6 +1042,7 @@ func (v *View) drawHandoffs(p pen, pc palette, f Frame, lb graph.LaneBox, hs []h
 	th := p.th
 	l := lb.Lane
 	y := lb.Y + hoDrop
+	lp := p.above(nextLine(lb.Y))
 	for _, h := range hs {
 		alpha, col, ft := float32(1), th.Fg, semi(th.UIFont)
 		if h.Done {
@@ -1066,7 +1069,7 @@ func (v *View) drawHandoffs(p pen, pc palette, f Frame, lb graph.LaneBox, hs []h
 		x += hoFace + hoGap
 		switch {
 		case !h.Compact:
-			x += p.halo(graph.Point{X: x, Y: y - 1}, ft, theme.Small, col, h.Text, 1<<14)
+			x += lp.halo(graph.Point{X: x, Y: y - 1}, ft, theme.Small, col, h.Text, 1<<14)
 			if h.Done {
 				p.icon(graph.Point{X: x + 2 + 4.5, Y: y + hoFace/2}, 9, glyphDone, th.Muted)
 				x += hoChk
@@ -1078,7 +1081,7 @@ func (v *View) drawHandoffs(p pen, pc palette, f Frame, lb graph.LaneBox, hs []h
 			p.icon(c, 7, glyphDone, th.Muted)
 		}
 		if h.More != "" {
-			p.halo(graph.Point{X: x + hoGap, Y: y - 1}, th.UIFont, theme.Small, th.Muted, h.More, 1<<14)
+			lp.halo(graph.Point{X: x + hoGap, Y: y - 1}, th.UIFont, theme.Small, th.Muted, h.More, 1<<14)
 		}
 	}
 	if !over {

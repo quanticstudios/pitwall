@@ -372,6 +372,10 @@ func TestFreeRight(t *testing.T) {
 	if got := d.FreeRight(Rect{Point{210, 60}, Point{500, 70}}); got != 284-labelGap {
 		t.Errorf("under the ring: %v, want %v", got, 284-labelGap)
 	}
+	// A band that starts inside the label has no room at all.
+	if got := d.FreeRight(Rect{Point{290, 60}, Point{500, 70}}); got != 284-labelGap {
+		t.Errorf("inside the label: %v, want %v", got, 284-labelGap)
+	}
 }
 
 func TestBranchWords(t *testing.T) {

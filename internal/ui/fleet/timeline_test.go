@@ -160,6 +160,12 @@ func TestHandoffsThreeStageChain(t *testing.T) {
 	if rev.X < d.StageX(graph.StagePR) || rev.X > d.StageX(graph.StageCI) {
 		t.Errorf("reviewer at %v, want where review began, past PR %v", rev.X, d.StageX(graph.StagePR))
 	}
+	// A next stage with no agent name still counts as one.
+	d, lb, _ := tlHandoffs(t, 1000, "t1")
+	lb.Lane.Stages[len(lb.Lane.Stages)-1].Agent = ""
+	if hs := handoffs(&d, lb, runes); hs[1].More != "+1" {
+		t.Errorf("unnamed next stage reads %q, want +1", hs[1].More)
+	}
 	// Further stages wait: a chain at its first stage of four reads +3.
 	_, _, hs = tlHandoffs(t, 1000, "t4")
 	if len(hs) != 1 || hs[0].Text != "Designer · Opus" || hs[0].More != "+3" || hs[0].Done {
@@ -253,6 +259,12 @@ func TestLaneLabelText(t *testing.T) {
 	}
 	if got := meta(laneOf(t, f, "t8")); got != "claimed · just started" {
 		t.Errorf("meta %q, want no 0m", got)
+	}
+	// An old lane back at work under a minute ago is not just started.
+	old := *laneOf(t, f, "t8")
+	old.Elapsed, old.StateFor, old.StateSince = 40*time.Minute, 0, shotNow
+	if got := meta(&old); got != "claimed · working" {
+		t.Errorf("resumed meta %q, want claimed · working", got)
 	}
 	for _, l := range f.Graph.Lanes() {
 		if strings.Contains(meta(l), " 0m") {
