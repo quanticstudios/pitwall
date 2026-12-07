@@ -14,6 +14,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
@@ -277,6 +278,54 @@ func TestTriageFilterKey(t *testing.T) {
 	// Esc clears the filter before it closes the view.
 	if res := h.key(f, key.NameEscape); res.Close || h.v.Filter != "" || h.v.tri.filtering {
 		t.Fatalf("Esc: close %v, filter %q", res.Close, h.v.Filter)
+	}
+}
+
+// TestTriageFilterEscRedraws: Esc after Enter clears the filter from the
+// list's keyboard and asks for the frame that draws every worker again.
+func TestTriageFilterEscRedraws(t *testing.T) {
+	h, f := newTriageHarness(t)
+	h.key(f, "/")
+	h.r.Queue(key.EditEvent{Text: "phone"})
+	h.frame(f)
+	h.key(f, key.NameReturn)
+	if h.v.tri.filtering || h.v.Filter != "phone" {
+		t.Fatalf("Enter: filtering %v, filter %q", h.v.tri.filtering, h.v.Filter)
+	}
+	h.r.WakeupTime()
+	h.key(f, key.NameEscape)
+	if h.v.Filter != "" {
+		t.Fatalf("Esc kept filter %q", h.v.Filter)
+	}
+	if at, ok := h.r.WakeupTime(); !ok || !at.IsZero() {
+		t.Fatalf("Esc asked for no frame now: %v at %v", ok, at)
+	}
+	h.v.Filter = "phone"
+	h.v.ClearFilter()
+	if h.v.Filter != "" || h.v.tri.filtering || h.v.tri.filter.Text() != "" {
+		t.Fatal("ClearFilter left the filter")
+	}
+}
+
+// TestTriageStaleSignOffClick: a click on Build it, Send back or Spec
+// queued while a key moves the selection is the last lane's, so it does
+// nothing to the new one.
+func TestTriageStaleSignOffClick(t *testing.T) {
+	h, f := newTriageHarness(t)
+	h.v.Selected = "w06"
+	fs := inspectFor(f, "w06")
+	h.frame(fs)
+	h.v.tri.spec.Click()
+	if res := h.frame(fs); res.Act.Kind != ActSpec || res.Act.Lane != "w06" {
+		t.Fatalf("spec: %+v", res.Act)
+	}
+	for _, c := range []*widget.Clickable{&h.v.tri.build, &h.v.tri.back, &h.v.tri.spec} {
+		h.v.Selected = "w06"
+		h.frame(fs)
+		c.Click()
+		if res := h.key(fs, "J"); res.Act.Kind != ActNone || h.v.Selected == "w06" {
+			t.Fatalf("click with j: act %+v, selected %q", res.Act, h.v.Selected)
+		}
 	}
 }
 

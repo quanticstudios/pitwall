@@ -115,7 +115,8 @@ func InspectorWidth(gtx layout.Context, w int) int {
 // drawInspector draws lane l's inspector in r and returns what was asked.
 func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *graph.Lane, base string, r image.Rectangle) (Act, bool) {
 	in := &v.insp
-	act := v.triageClicks(gtx, f, l)
+	// The buttons clicked were drawn for the lane shown last frame.
+	act := v.triageClicks(gtx, f, l, in.lane != l.ID)
 	act.Lane = l.ID
 	if in.lane != l.ID {
 		in.lane, in.pick, in.open = l.ID, "", false

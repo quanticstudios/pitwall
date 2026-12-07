@@ -11,6 +11,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/widget"
 
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -19,27 +20,29 @@ import (
 )
 
 // triageClicks takes the clicks on the inspector's sign-off, spec and
-// blocker buttons for lane l.
-func (v *View) triageClicks(gtx layout.Context, f Frame, l *graph.Lane) Act {
+// blocker buttons for lane l; stale drops them, as clicks on another
+// lane's buttons.
+func (v *View) triageClicks(gtx layout.Context, f Frame, l *graph.Lane, stale bool) Act {
 	t := &v.tri
+	clicked := func(c *widget.Clickable) bool {
+		n := false
+		for c.Clicked(gtx) {
+			n = true
+		}
+		return n && !stale
+	}
 	var a Act
 	so := f.Inspect.SignOff
-	for t.build.Clicked(gtx) {
-		if so != nil && so.Open {
-			a.Kind = ActBuild
-		}
+	if clicked(&t.build) && so != nil && so.Open {
+		a.Kind = ActBuild
 	}
-	for t.back.Clicked(gtx) {
-		if so != nil && so.Open {
-			a.Kind = ActSendBack
-		}
+	if clicked(&t.back) && so != nil && so.Open {
+		a.Kind = ActSendBack
 	}
-	for t.spec.Clicked(gtx) {
-		if so != nil && so.Spec != "" {
-			a.Kind = ActSpec
-		}
+	if clicked(&t.spec) && so != nil && so.Spec != "" {
+		a.Kind = ActSpec
 	}
-	for t.blocker.Clicked(gtx) {
+	if clicked(&t.blocker) {
 		if b, _ := blocker(v.full, l); b != nil {
 			if !Matches(b, v.Filter) {
 				v.closeFilter(gtx)

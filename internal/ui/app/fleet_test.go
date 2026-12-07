@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +25,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/fleet"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -1047,5 +1050,57 @@ func TestFleetSignOffAct(t *testing.T) {
 	}
 	if want := []string{`{"button":"build"}`, `{"button":"send-back"}`}; !slices.Equal(got, want) {
 		t.Fatalf("sign-off answers %q, want %q", got, want)
+	}
+}
+
+// TestFleetSignOffFiles: the inspector reads a sign-off's screenshots and
+// spec from the worktree wherever its pane went, decodes a screenshot
+// again once it is overwritten, and forgets them and the filter on close.
+func TestFleetSignOffFiles(t *testing.T) {
+	dir := t.TempDir()
+	writePNG := func(w, h int, at time.Time) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, w, h))); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, "working.png")
+		if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "design", "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "design", "ENG-1.md"), []byte("# Spec\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-time.Hour)
+	writePNG(4, 3, at)
+	fs := model.State{Panes: []model.Pane{{ID: "p", Cwd: filepath.Join(dir, "design", "sub")}}}
+	w := &model.Workspace{ID: "w", Path: dir, ActiveTab: "t", Tabs: []model.Tab{{ID: "t", Layout: layout.Leaf("p")}}}
+	w.Lane.SignOff = &model.StageSignOff{Spec: "design/ENG-1.md", Images: []string{"working.png"}}
+	u := &ui{b: NewFakeBackend()}
+	so := u.signOff(&fs, w)
+	if so == nil || len(so.Thumbs) != 1 || so.Thumbs[0].Size != image.Pt(4, 3) {
+		t.Fatalf("first sign-off: %+v", so)
+	}
+	writePNG(6, 5, at.Add(time.Minute))
+	if so = u.signOff(&fs, w); so.Thumbs[0].Size != image.Pt(6, 5) {
+		t.Fatalf("overwritten screenshot drawn at %v, want 6x5", so.Thumbs[0].Size)
+	}
+	// The pane that wrote it is gone: the spec opens from the worktree.
+	spec := mdview.Resolve(so.Spec, signOffDir(&fs, w))
+	var ops op.Ops
+	if !u.openReader(gl.Context{Ops: &ops}, &fs, "gone", spec, image.Rect(0, 0, 100, 100)) || u.reader.Path() != filepath.Join(dir, "design", "ENG-1.md") {
+		t.Fatalf("spec opened at %q, notice %q", u.reader.Path(), u.notice)
+	}
+	u.fleet.on, u.fleet.view.Filter = true, "phone"
+	u.closeFleet()
+	if u.fleet.thumbs != nil || u.fleet.view.Filter != "" {
+		t.Fatalf("close kept thumbs %v, filter %q", u.fleet.thumbs, u.fleet.view.Filter)
 	}
 }

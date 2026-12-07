@@ -1,8 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"image"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,9 +47,10 @@ type fleetUI struct {
 	modes    map[string]fleet.Mode
 	lastMode fleet.Mode
 	initMode bool
-	// thumbs are the sign-off screenshots by path; thumbsLoaded counts
-	// the decoded ones, so the frame cache sees them arrive.
-	thumbs       map[string]*formImg
+	// thumbs are the sign-off screenshots by path, while the view is
+	// open; thumbsLoaded counts the decoded ones, so the frame cache sees
+	// them arrive.
+	thumbs       map[string]thumb
 	thumbsLoaded atomic.Int64
 
 	shownWorker    *panel.Worker
@@ -236,7 +239,8 @@ func (u *ui) closeFleet() {
 	if onTab {
 		u.nav.peek = ""
 	}
-	u.fleet.shownWorker = nil
+	u.fleet.shownWorker, u.fleet.thumbs = nil, nil
+	u.fleet.view.ClearFilter()
 	switch u.fleet.back {
 	case "crew":
 		u.panel.view.FocusCrew()
@@ -320,7 +324,12 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 	}
 	if res.Act.Kind == fleet.ActSpec {
 		if w := workers[res.Act.Lane]; w != nil && f.Inspect.SignOff != nil {
-			u.openReader(gtx, st, w.PaneID, f.Inspect.SignOff.Spec, image.Rectangle{Max: gtx.Constraints.Max})
+			spec := f.Inspect.SignOff.Spec
+			fs := fleetState(st, u.nav.session)
+			if ws := findWorkspace(&fs, w.ID); ws != nil {
+				spec = mdview.Resolve(spec, signOffDir(&fs, ws))
+			}
+			u.openReader(gtx, st, w.PaneID, spec, image.Rectangle{Max: gtx.Constraints.Max})
 		}
 		return
 	}
@@ -730,28 +739,45 @@ func (u *ui) signOff(fs *model.State, w *model.Workspace) *fleet.SignOff {
 	}
 	out := &fleet.SignOff{Next: so.NextAgent, Summary: so.Summary, Spec: so.Spec,
 		Open: slices.ContainsFunc(fs.Forms, func(f model.Form) bool { return f.ID == signOffForm(w.ID) })}
-	dir := fs.LivePath(*w)
+	dir := signOffDir(fs, w)
 	for _, src := range so.Images {
 		out.Thumbs = append(out.Thumbs, u.signOffThumb(mdview.Resolve(src, dir), u.hostOf(w.ID) != "" || Host != ""))
 	}
 	return out
 }
 
-// signOffThumb is the screenshot at path, decoded once in the background;
-// only its name until then, when it cannot be read, or when it is on a
-// remote machine.
+// signOffDir is the folder tab w's sign-off paths are relative to, as its
+// form reads them: the worktree, not where the pane has gone since.
+func signOffDir(fs *model.State, w *model.Workspace) string {
+	return cmp.Or(w.Path, fs.LivePath(*w))
+}
+
+// thumb is a sign-off screenshot as decoded from its file at mod.
+type thumb struct {
+	mod time.Time
+	img *formImg
+}
+
+// signOffThumb is the screenshot at path, decoded in the background once
+// per change to the file; only its name until then, when it cannot be
+// read, or when it is on a remote machine.
 func (u *ui) signOffThumb(path string, remote bool) fleet.Thumb {
 	t := fleet.Thumb{Name: filepath.Base(path)}
 	if remote || !filepath.IsAbs(path) {
 		return t // shortcut: the files are on another machine; show names until the daemon serves pictures
 	}
 	if u.fleet.thumbs == nil {
-		u.fleet.thumbs = map[string]*formImg{}
+		u.fleet.thumbs = map[string]thumb{}
 	}
-	fi := u.fleet.thumbs[path]
-	if fi == nil {
+	var mod time.Time
+	if st, err := os.Stat(path); err == nil {
+		mod = st.ModTime()
+	}
+	c, ok := u.fleet.thumbs[path]
+	fi := c.img
+	if !ok || !c.mod.Equal(mod) {
 		fi = &formImg{}
-		u.fleet.thumbs[path] = fi
+		u.fleet.thumbs[path] = thumb{mod: mod, img: fi}
 		load := func() {
 			img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 480)
 			fi.mu.Lock()

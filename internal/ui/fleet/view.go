@@ -152,6 +152,12 @@ type View struct {
 // it opens: after a peek over it closes, say.
 func (v *View) Focus() { v.focused = false }
 
+// ClearFilter drops the / filter and takes the keyboard from its field.
+func (v *View) ClearFilter() {
+	v.Filter, v.tri.filtering = "", false
+	v.tri.filter.SetText("")
+}
+
 // ResetMotion clears remembered row, head and centering positions so opening
 // the view places the map immediately instead of gliding from last positions.
 func (v *View) ResetMotion() { v.motion.reset() }
@@ -169,6 +175,12 @@ func (v *View) Toggle() {
 func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	v.full = f.Graph
 	f.Graph = filterGraph(f.Graph, v.Filter)
+	// why: input changes the filter after this frame filtered the graph.
+	defer func(filter string) {
+		if v.Filter != filter {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}(v.Filter)
 	if v.Mode == ModeTriage {
 		res := v.layoutTriageView(gtx, th, f)
 		v.answers = res.AnswersVisible
