@@ -170,6 +170,8 @@ func (w Worker) ToCrew() crew.Worker {
 	}
 	return crew.Worker{
 		Worker:       w.Worker,
+		Agent:        w.Role,
+		Face:         w.Face,
 		PaneID:       w.Pane,
 		ChatID:       w.Chat,
 		State:        st,

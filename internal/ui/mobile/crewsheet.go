@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -968,7 +969,23 @@ func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill 
 						layout.Rigid(func(gtx C) D { return crewLaneMark(gtx, th, it, cardFill, spinning) }),
 						layout.Rigid(layout.Spacer{Width: 8}.Layout),
 						layout.Flexed(1, func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, font.Medium), 14.5, nameCol, 1, it.Name)
+							name := func(gtx C) D {
+								return label(gtx, th, weight(th.UIFont, font.Medium), 14.5, nameCol, 1, it.Name)
+							}
+							if it.Worker == nil {
+								return name(gtx)
+							}
+							face := sidebar.FaceFor(nil, it.Worker.Agent, it.Worker.Face)
+							if face == nil {
+								return name(gtx)
+							}
+							return layout.Flex{Alignment: layout.Middle, Gap: gtx.Dp(6)}.Layout(gtx,
+								layout.Flexed(1, name),
+								layout.Rigid(func(gtx C) D {
+									gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-gtx.Dp(14))
+									return label(gtx, th, th.UIFont, 11.5, th.Readable(th.TextQuiet, cardFill), 1, cmp.Or(face.Title, face.Name))
+								}),
+							)
 						}),
 						layout.Rigid(func(gtx C) D { return badges.layout(gtx, th, cardFill) }),
 						layout.Rigid(func(gtx C) D {

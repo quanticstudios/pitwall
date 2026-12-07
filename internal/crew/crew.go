@@ -81,6 +81,8 @@ type FormButton struct {
 // adds the lane history, PR, queue and peek needed by Crew.
 type Worker struct {
 	model.Worker
+	Agent        string // named agent role
+	Face         *model.AgentFace
 	PaneID       string
 	ChatID       string // non-empty when the worker runs a managed chat (no PTY pane)
 	State        model.LaneState

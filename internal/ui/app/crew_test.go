@@ -103,6 +103,27 @@ func gridFromLines(lines ...string) vt.Grid {
 	return vt.Grid{Cols: cols, Rows: rows, Cells: cells}
 }
 
+func TestCrewWorkerRoleFollowsStage(t *testing.T) {
+	worker := model.Workspace{ID: "w"}
+	st := model.State{}
+	u := ui{}
+	got := u.crewWorker(&st, &worker, model.Worker{ID: worker.ID}, false)
+	if got.Agent != "" || got.Face != nil {
+		t.Fatalf("unnamed worker = %q, %+v", got.Agent, got.Face)
+	}
+	worker.Lane = model.Lane{
+		Stages: []model.StageStep{{Agent: "engineer"}, {Agent: "reviewer"}},
+	}
+	for index, title := range []string{"Engineer", "Reviewer"} {
+		worker.Lane.StageIndex = index
+		worker.Lane.Agent = worker.Lane.CurrentStage()
+		got = u.crewWorker(&st, &worker, model.Worker{ID: worker.ID}, false)
+		if got.Agent != worker.Lane.Agent || got.Face == nil || got.Face.Title != title {
+			t.Errorf("stage %d has role %q, face %+v, want %q", index, got.Agent, got.Face, title)
+		}
+	}
+}
+
 // TestCrewAutoOpenOnFirstWorker verifies the right panel auto-opens on Crew
 // the first time a tab starts a worker, stays closed after the user dismisses
 // it, and waits until a background tab is focused before opening.
