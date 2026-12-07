@@ -42,6 +42,7 @@ func (d *Daemon) recordClosed(w model.Workspace, gone []model.Pane) {
 	w.Tabs, w.ActiveTab = nil, ""
 	c.Tab = w
 	d.keepWorkerResult(&c, panes)
+	d.moveStageReplies(w.ID, c.ID)
 	if s := d.st.Session(w.SessionID); s != nil {
 		c.Session = s.Name
 		c.Origin = s.Origin

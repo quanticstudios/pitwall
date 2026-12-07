@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -158,8 +159,52 @@ func (d *Daemon) keepWorkerResult(c *model.ClosedTab, panes []model.Pane) {
 	d.workerReplies[c.ID] = replies
 }
 
+// keepStageReply preserves a handed-off stage pane's last reply under its live
+// workspace id until the tab closes and moves its replies onto the closed record.
+// Callers hold d.mu, before the old pane is dropped.
+func (d *Daemon) keepStageReply(wsID, paneID, fallback string) {
+	reply, ok := d.replies[paneID]
+	if !ok {
+		if fallback != "" {
+			d.keepReply(paneID, fallback)
+			reply, ok = d.replies[paneID]
+		} else if h := d.panes[paneID]; h != nil {
+			d.keepReply(paneID, screenText(h.Snapshot()))
+			reply, ok = d.replies[paneID]
+		}
+	}
+	if !ok {
+		return
+	}
+	if d.workerReplies == nil {
+		d.workerReplies = map[string]map[string]string{}
+	}
+	if d.workerReplies[wsID] == nil {
+		d.workerReplies[wsID] = map[string]string{}
+	}
+	d.workerReplies[wsID][paneID] = reply
+}
+
+// moveStageReplies transfers any retained stage replies from a closing tab onto
+// its closed-tab record so closed history bounds their lifetime. Callers hold d.mu.
+func (d *Daemon) moveStageReplies(wsID, closedID string) {
+	kept := d.workerReplies[wsID]
+	if len(kept) == 0 {
+		return
+	}
+	delete(d.workerReplies, wsID)
+	if d.workerReplies[closedID] == nil {
+		d.workerReplies[closedID] = kept
+		return
+	}
+	maps.Copy(d.workerReplies[closedID], kept)
+}
+
 func (d *Daemon) pruneWorkerReplies() {
 	for id := range d.workerReplies {
+		if d.workspace(id) != nil {
+			continue
+		}
 		if !slices.ContainsFunc(d.st.Closed, func(c model.ClosedTab) bool { return c.ID == id }) {
 			delete(d.workerReplies, id)
 		}

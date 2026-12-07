@@ -398,6 +398,7 @@ func waitChildren(watch *watcher, state model.State, session, until string, done
 			if !open && until == "exit" {
 				st = "exited" // its process ended with the tab
 			}
+			stages := stagePanesSuffix(host, w.Lane)
 			saw[w.ID] = saw[w.ID] || st == "working" || st == "blocked"
 			finished := st == "done" || st == "parked" || st == "idle" && saw[w.ID]
 			switch {
@@ -407,9 +408,9 @@ func waitChildren(watch *watcher, state model.State, session, until string, done
 				reached++
 				switch {
 				case code == nil:
-					lines = append(lines, head+" exit unknown")
+					lines = append(lines, head+" exit unknown"+stages)
 				default:
-					lines = append(lines, fmt.Sprintf("%s exit %d", head, *code))
+					lines = append(lines, fmt.Sprintf("%s exit %d%s", head, *code, stages))
 					failed = failed || *code != 0
 				}
 			case until == "done" && finished && queued > 0:
@@ -425,12 +426,12 @@ func waitChildren(watch *watcher, state model.State, session, until string, done
 				switch {
 				case line == "DONE":
 					reached++
-					lines = append(lines, head+" done")
+					lines = append(lines, head+" done"+stages)
 				case line != "":
 					blocked = append(blocked, head+" "+line)
 				case ok:
 					reached++
-					lines = append(lines, head+" no-done-line")
+					lines = append(lines, head+" no-done-line"+stages)
 				default:
 					nudged[w.ID] = time.Now()
 					conn, err := connTo(host)
@@ -440,13 +441,13 @@ func waitChildren(watch *watcher, state model.State, session, until string, done
 					if err != nil {
 						nudged[w.ID] = time.Time{} // pitwall cannot type into it: no turn to wait for
 						reached++
-						lines = append(lines, head+" no-done-line")
+						lines = append(lines, head+" no-done-line"+stages)
 					}
 				}
 			case until == "done" && finished,
 				until == "idle" && (st == "idle" || st == "done" || st == "pr-open" || st == "parked"):
 				reached++
-				lines = append(lines, head+" "+st)
+				lines = append(lines, head+" "+st+stages)
 			}
 			return nil
 		}
@@ -594,6 +595,30 @@ func readDoneLine(conn *cliConn, pane string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// stagePanesSuffix formats each finished stage's agent and pane id for wait
+// --children so an orchestrator can read every stage's retained report.
+func stagePanesSuffix(host string, l model.Lane) string {
+	var parts []string
+	for _, s := range l.Stages {
+		if s.FinishedAt.IsZero() || s.Pane == "" {
+			continue
+		}
+		ref := "@" + s.Pane
+		if host != "" {
+			ref = host + ":" + ref
+		}
+		if s.Agent != "" {
+			parts = append(parts, s.Agent+" "+ref)
+		} else {
+			parts = append(parts, ref)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
 }
 
 // withFinishedWorkers makes retained results visible only to wait --children.

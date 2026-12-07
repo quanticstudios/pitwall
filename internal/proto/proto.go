@@ -331,7 +331,10 @@ const Version = 18
 //
 // Level 128 added agent faces: State.Faces, Lane.Face, StageStep.Face,
 // AgentAvatar, and AgentAvatarResult.
-const Level = 128
+//
+// Level 129 added StageStep.Pane so wait --children can list each finished
+// stage's pane id while the daemon retains its reply.
+const Level = 129
 
 const FacesLevel = 128
 const StagesLevel = 127

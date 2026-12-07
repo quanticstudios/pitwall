@@ -9,6 +9,7 @@ import (
 type StageStep struct {
 	Agent      string     `json:",omitempty"`
 	Face       *AgentFace `json:"-"`          // visual identity filled by the daemon
+	Pane       string     `json:"-"`          // pane id that ran this stage while its reply is still kept in this daemon
 	Model      string     `json:",omitempty"` // roster model id or raw model that ran this stage
 	Driver     string     `json:",omitempty"` // preset name that ran this stage
 	StartedAt  time.Time  `json:",omitzero"`

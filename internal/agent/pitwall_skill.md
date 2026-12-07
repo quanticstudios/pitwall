@@ -138,7 +138,13 @@ user a sign-off form over its tab. Never answer that form for the user.
 After **Build it**, each later stage starts on the previous one's `DONE`
 without you. A wait can return between stages, so read the tab's `stage`
 and `stage_chain` in `pitwall ls --children --json` before treating it as
-finished. The chain is done when the last stage reported `DONE`.
+finished. The chain is done when the last stage reported `DONE`. Pitwall
+tells middle stages to commit without pushing or opening a pull request,
+and tells only the last stage (or a standalone named agent) to push and
+open the pull request unless your brief says otherwise. Each handed-off
+stage's last reply stays readable with `pitwall read @<pane-id>` until
+daemon restart or closed history eviction, and `pitwall wait --children`
+lists each finished stage's pane id (such as `(engineer @<id>, reviewer @<id>)`).
 
 Give each worker one self-contained task: the goal, the files, how to
 check it, and to commit on its branch. End every brief with:

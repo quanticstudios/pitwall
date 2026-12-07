@@ -2910,6 +2910,16 @@ persists across daemon restarts. `pitwall ls --json` reports `stage`, `stages`
 and `stage_chain`, and the fleet inspector shows the chain progress (for
 example `designer ✓ → frontend ● → reviewer → qa`).
 
+Each stage's first prompt tells it whether a later stage follows: stages with a
+next stage are told to commit on the branch without pushing or opening a pull
+request, while the last stage (or a named-agent worker with no next stage) is
+told to push the branch and open the pull request unless its brief says
+otherwise. When a stage hands off, pitwall keeps the replaced pane's last reply
+for `pitwall read @<pane-id>` until the daemon restarts or closed-tab history
+evicts it, and `pitwall wait --children` lists each finished stage's pane id on
+the worker's line (for example `(engineer @<id>, reviewer @<id>)`) so an
+orchestrator can read every stage's report.
+
 ##### Faces
 
 Every worker cast as a named agent shows its face in place of the agent mark,

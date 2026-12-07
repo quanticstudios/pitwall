@@ -551,3 +551,69 @@ func TestCLIWaitClosedWorkerNumbers(t *testing.T) {
 		})
 	}
 }
+
+func TestCLIWaitStagePanes(t *testing.T) {
+	now := time.Now()
+	t.Run("open staged and unstaged", func(t *testing.T) {
+		st := fleetState(model.StateCompleted, model.StateCompleted)
+		st.State.Workspaces[2].Lane = model.Lane{
+			Agent:      "reviewer",
+			StageIndex: 2,
+			Stages: []model.StageStep{
+				{Agent: "engineer", Pane: "pe1", StartedAt: now.Add(-2 * time.Minute), FinishedAt: now.Add(-time.Minute)},
+				{Agent: "reviewer", Pane: "pw1", StartedAt: now.Add(-time.Minute), FinishedAt: now},
+			},
+		}
+		fakeWatch(t, st)
+		t.Setenv("PITWALL_PANE", "po")
+		code, out, stderr := cliOutput("wait", "--children", "--until", "done", "--timeout", "2s")
+		want := "#2 w1 done (engineer @pe1, reviewer @pw1)\n#3 w2 done\n"
+		if code != 0 || out != want {
+			t.Fatalf("code %d out %q stderr %q; want %q", code, out, stderr, want)
+		}
+	})
+
+	t.Run("closed staged worker keeps stage panes", func(t *testing.T) {
+		st := fleetState(model.StateCompleted, model.StateCompleted)
+		w1, p1 := st.State.Workspaces[2], st.State.Panes[2]
+		w1.Tabs = nil
+		w1.Lane = model.Lane{
+			Agent:      "reviewer",
+			StageIndex: 2,
+			Stages: []model.StageStep{
+				{Agent: "engineer", Pane: "pe1", StartedAt: now.Add(-2 * time.Minute), FinishedAt: now.Add(-time.Minute)},
+				{Agent: "reviewer", Pane: p1.ID, StartedAt: now.Add(-time.Minute), FinishedAt: now},
+			},
+		}
+		st.State.Closed = []model.ClosedTab{{ID: "c1", Tab: w1, Pane: p1, FinishedWorker: true, ClosedAt: now}}
+		st.State.Workspaces = append(st.State.Workspaces[:2], st.State.Workspaces[3])
+		st.State.Panes = append(st.State.Panes[:2], st.State.Panes[3])
+		st.State.Activities = st.State.Activities[1:]
+		fakeWatch(t, st)
+		t.Setenv("PITWALL_PANE", "po")
+		code, out, stderr := cliOutput("wait", "--children", "--until", "done", "--timeout", "2s")
+		want := "#2 w2 done\n@pw1 w1 done (engineer @pe1, reviewer @pw1)\n"
+		if code != 0 || out != want {
+			t.Fatalf("code %d out %q stderr %q; want %q", code, out, stderr, want)
+		}
+	})
+
+	t.Run("only finished stages listed", func(t *testing.T) {
+		st := fleetState("", "")
+		st.State.Workspaces[2].Lane = model.Lane{
+			Agent:      "reviewer",
+			StageIndex: 1,
+			Stages: []model.StageStep{
+				{Agent: "engineer", Pane: "pe1", StartedAt: now.Add(-2 * time.Minute), FinishedAt: now.Add(-time.Minute)},
+				{Agent: "reviewer", Pane: "pw1", StartedAt: now.Add(-time.Minute)},
+			},
+		}
+		fakeWatch(t, st)
+		t.Setenv("PITWALL_PANE", "po")
+		code, out, stderr := cliOutput("wait", "--children", "--until", "idle", "--timeout", "2s")
+		want := "#2 w1 idle (engineer @pe1)\n#3 w2 idle\n"
+		if code != 0 || out != want {
+			t.Fatalf("code %d out %q stderr %q; want %q", code, out, stderr, want)
+		}
+	})
+}

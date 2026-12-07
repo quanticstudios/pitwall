@@ -366,7 +366,7 @@ type Daemon struct {
 	replies       map[string]string
 	doneWorkers   map[string]workerClock
 	turnCount     map[string]uint64            // finished turns per pane, so a new one shows even when the clock has not moved
-	workerReplies map[string]map[string]string // closed-tab record id: pane replies
+	workerReplies map[string]map[string]string // closed-tab record id or live workspace id: pane replies
 	mail          mail                         // see talk.go
 	reviews       map[string]string            // second opinions: reviewer pane to the pane it reviews; see opinion.go
 	chats         map[string]*chat             // live chats by id; see chats.go
@@ -2015,12 +2015,14 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 					nw.Lane.RouteReason = namedAgent.reason
 					var taskStages []string
 					if m.Task != "" {
-						plan := d.st.Fleet[m.ParentTab]
-						if t := plan.Task(m.Task); t != nil {
-							taskStages = t.Stages
+						if owner := cmp.Or(m.ParentTab, nw.Parent); owner != "" {
+							plan := d.st.Fleet[owner]
+							if t := plan.Task(m.Task); t != nil {
+								taskStages = t.Stages
+							}
 						}
 					}
-					initLaneStages(&nw.Lane, namedAgent, sp.Model, m.Driver, taskStages, now)
+					initLaneStages(&nw.Lane, namedAgent, sp.ID, sp.Model, m.Driver, taskStages, now)
 				} else if m.Driver != "" {
 					nw.Lane.RouteReason = cmp.Or(reason, "lane preset")
 				}

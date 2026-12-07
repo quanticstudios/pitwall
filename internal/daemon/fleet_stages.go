@@ -18,6 +18,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/roster"
 )
 
 const (
@@ -71,24 +72,26 @@ func (d *Daemon) stageCtx() context.Context {
 	return context.Background()
 }
 
+// resolveStageChain resolves the ordered stage chain and current index for
+// agentName: explicit stages on a fleet task take precedence when they include
+// agentName; otherwise the chain follows hands_off_to.
+func resolveStageChain(agents []roster.Agent, agentName string, taskStages []string) ([]string, int) {
+	if len(taskStages) > 0 {
+		if i := slices.Index(taskStages, agentName); i >= 0 {
+			return slices.Clone(taskStages), i
+		}
+	}
+	return fleet.StageChain(agents, agentName), 0
+}
+
 // initLaneStages populates lane.Stages and lane.StageIndex for a newly launched
 // named-agent workspace. Explicit stages on a fleet task take precedence when
 // they include the launched agent; otherwise the chain follows hands_off_to.
-func initLaneStages(lane *model.Lane, pa *preparedAgent, paneModel, driver string, taskStages []string, now time.Time) {
+func initLaneStages(lane *model.Lane, pa *preparedAgent, paneID, paneModel, driver string, taskStages []string, now time.Time) {
 	if pa == nil {
 		return
 	}
-	var chain []string
-	idx := 0
-	if len(taskStages) > 0 {
-		if i := slices.Index(taskStages, pa.agent.Name); i >= 0 {
-			chain = slices.Clone(taskStages)
-			idx = i
-		}
-	}
-	if len(chain) == 0 {
-		chain = fleet.StageChain(pa.roster, pa.agent.Name)
-	}
+	chain, idx := resolveStageChain(pa.roster, pa.agent.Name, taskStages)
 	if len(chain) == 0 {
 		return
 	}
@@ -96,6 +99,7 @@ func initLaneStages(lane *model.Lane, pa *preparedAgent, paneModel, driver strin
 	for i, name := range chain {
 		steps[i] = model.StageStep{Agent: name}
 	}
+	steps[idx].Pane = paneID
 	steps[idx].Model = cmp.Or(pa.model, paneModel)
 	steps[idx].Driver = driver
 	steps[idx].StartedAt = now
@@ -143,6 +147,7 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 	}
 	if !isFix && targetIdx >= len(w.Lane.Stages) {
 		stages := slices.Clone(w.Lane.Stages)
+		stages[fromIdx].Pane = cmp.Or(stages[fromIdx].Pane, p.ID)
 		stages[fromIdx].FinishedAt = now
 		w.Lane.Stages = stages
 		w.Lane.StageIndex = len(stages)
@@ -559,16 +564,17 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		laneName = nextAg.Lane
 	}
 	pa := &preparedAgent{
-		agent:    nextAg,
-		roster:   agents,
-		settings: s,
-		preset:   preset,
-		model:    modelID,
-		args:     args,
-		cli:      agent.Identify("", preset.Agent),
-		lane:     laneName,
-		contract: contract,
-		reason:   reason,
+		agent:        nextAg,
+		roster:       agents,
+		settings:     s,
+		preset:       preset,
+		model:        modelID,
+		args:         args,
+		cli:          agent.Identify("", preset.Agent),
+		lane:         laneName,
+		contract:     contract,
+		reason:       reason,
+		hasNextStage: targetIdx >= 0 && targetIdx+1 < len(lane.Stages),
 	}
 	nw := proto.NewWorkspace{
 		LaneBrief: taskBrief,
@@ -614,11 +620,13 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		prevModel = cmp.Or(prevModel, d.st.Panes[i].Model)
 	}
 	w.Tabs[ti].Layout = d.o.Split(w.Tabs[ti].Layout, oldPane, id, layout.Horizontal)
+	d.keepStageReply(wsID, oldPane, lastReport)
 	closing := d.removePane(oldPane)
 	if w = d.workspace(wsID); w != nil {
 		now := time.Now()
 		stages := slices.Clone(l.Stages)
 		if targetIdx > fromIdx {
+			stages[fromIdx].Pane = cmp.Or(stages[fromIdx].Pane, oldPane)
 			if stages[fromIdx].FinishedAt.IsZero() {
 				stages[fromIdx].FinishedAt = now
 			}
@@ -634,6 +642,7 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 				stages[i] = model.StageStep{Agent: stages[i].Agent}
 			}
 		}
+		stages[targetIdx].Pane = id
 		stages[targetIdx].Model = cmp.Or(pa.model, p.Model)
 		stages[targetIdx].Driver = preset.Name
 		stages[targetIdx].StartedAt = now
