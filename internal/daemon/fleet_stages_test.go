@@ -1211,3 +1211,20 @@ func TestStagePromptPushLine(t *testing.T) {
 		t.Errorf("frontend middle prompt should not say open the pull request:\n%s", fePrompt)
 	}
 }
+
+func TestRespawnBriefPushMatchesStage(t *testing.T) {
+	pr := model.PR{Number: 7}
+	for _, push := range []bool{true, false} {
+		for name, text := range map[string]string{
+			"respawn": respawnBrief(pr, "", "", "", push),
+			"asked":   askedBrief("", "", push),
+		} {
+			if strings.Contains(text, " push.") != push {
+				t.Errorf("%s brief, push=%v: %q", name, push, text)
+			}
+			if !push && !strings.Contains(text, "commit on the branch") {
+				t.Errorf("%s brief for a middle stage should only commit: %q", name, text)
+			}
+		}
+	}
+}

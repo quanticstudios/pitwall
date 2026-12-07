@@ -253,9 +253,9 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		}
 		cancel()
 	}
-	text := respawnBrief(e.pr, stat, failures, screen)
+	text := respawnBrief(e.pr, stat, failures, screen, !hasNextStage)
 	if e.asked {
-		text = askedBrief(stat, screen)
+		text = askedBrief(stat, screen, !hasNextStage)
 	}
 	var brief string
 	var cmd, env []string
@@ -436,10 +436,20 @@ func (d *Daemon) respawnAs(ctx context.Context, m proto.RespawnAs) error {
 	return err
 }
 
+// shipVerb is how a respawn brief ends: push, or only commit when a later
+// stage follows and pushes.
+func shipVerb(push bool) string {
+	if push {
+		return "push"
+	}
+	return "commit on the branch"
+}
+
 // askedBrief is the brief of the agent the user put in place of another.
-func askedBrief(stat, screen string) string {
+// push is false for a stage that a later stage follows, which only commits.
+func askedBrief(stat, screen string, push bool) string {
 	var b strings.Builder
-	b.WriteString("You take over this branch from another agent, at the user's request. Read what is done, finish the task and push.\n")
+	b.WriteString("You take over this branch from another agent, at the user's request. Read what is done, finish the task and " + shipVerb(push) + ".\n")
 	if stat != "" {
 		b.WriteString("\nThe branch's changes against the default branch:\n" + stat + "\n")
 	}
@@ -450,10 +460,10 @@ func askedBrief(stat, screen string) string {
 }
 
 // respawnBrief is the brief of the agent that takes over a branch whose
-// checks kept failing.
-func respawnBrief(pr model.PR, stat, failures, screen string) string {
+// checks kept failing. push is false for a stage that a later stage follows.
+func respawnBrief(pr model.PR, stat, failures, screen string, push bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You take over this branch from an agent that could not get its checks to pass: pull request #%d failed again after that agent got its failures twice. Fix the branch and push.\n", pr.Number)
+	fmt.Fprintf(&b, "You take over this branch from an agent that could not get its checks to pass: pull request #%d failed again after that agent got its failures twice. Fix the branch and %s.\n", pr.Number, shipVerb(push))
 	if stat != "" {
 		b.WriteString("\nThe branch's changes against the default branch:\n" + stat + "\n")
 	}
