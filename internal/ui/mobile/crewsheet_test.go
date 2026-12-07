@@ -4,9 +4,11 @@ import (
 	"context"
 	"image"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -483,6 +485,36 @@ func TestCrewWorkerHistoryTapPeekSendOpenKill(t *testing.T) {
 	runCrewFrame(&c, th, env)
 	if openedTab != "w-ci" || c.sheet.open {
 		t.Fatalf("Open chat: openedTab=%q sheet.open=%v", openedTab, c.sheet.open)
+	}
+}
+
+func TestCrewPhoneWorkerRole(t *testing.T) {
+	th := Theme()
+	for _, tc := range []struct {
+		role string
+		want bool
+	}{
+		{role: "reviewer", want: true},
+		{role: "", want: false},
+	} {
+		w := remote.Worker{Role: tc.role, Agent: "claude", State: model.LaneWorking}.ToCrew()
+		it := crew.Item{Key: "w:1", Name: "eng-3705-crew-roles", State: w.State, Worker: &w}
+		var r input.Router
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(362, 100)},
+		}
+		crewLaneBar(gtx, th, it, &crewLaneUI{}, th.Surface, nil, 0, false, laneBadges{})
+		r.Frame(&ops)
+		got := slices.ContainsFunc(r.AppendSemantics(nil), func(n input.SemanticNode) bool {
+			return strings.Contains(n.Desc.Label, "Reviewer")
+		})
+		if got != tc.want {
+			t.Errorf("worker role %q shows Reviewer = %t, want %t", tc.role, got, tc.want)
+		}
 	}
 }
 

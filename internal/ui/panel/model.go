@@ -11,6 +11,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
 
 // ScreenTone tints one line of a worker's screen peek.
@@ -42,6 +43,8 @@ type Input struct {
 	Activity *model.Activity // the pane's activity, nil when idle
 	Feed     *flow.Feed      // nil until the agent's session file has been read
 	Workers  []Worker        // child worker tabs of the focused tab, in creation order
+	Faces    *sidebar.FaceCache
+	HostOf   func(workspaceID string) string
 	Branch   model.BranchStats
 	// Base and Files are gitstat.Files for the pane's live directory; Git
 	// is false until a call succeeded there.

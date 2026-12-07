@@ -24,6 +24,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
@@ -388,6 +389,8 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	}
 	in := panel.Input{
 		Pane:      findPane(st, u.nav.focused()),
+		Faces:     &u.faces,
+		HostOf:    u.hostOf,
 		Now:       gtx.Now,
 		ShowCost:  u.cfg.ShowCost,
 		CanAnswer: u.canAnswer(),
@@ -610,6 +613,8 @@ func (u *ui) crewWorker(st *model.State, w *model.Workspace, row model.Worker, w
 	}
 	return panel.Worker{
 		Worker:      row,
+		Agent:       w.Lane.Agent,
+		Face:        sidebar.FaceFor(st, w.Lane.Agent, w.Lane.Face),
 		PaneID:      paneID,
 		ChatID:      chatID,
 		State:       laneState,

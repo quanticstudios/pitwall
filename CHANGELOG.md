@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Crew rows show the worker's current agent role on desktop and phone. Desktop rows also show the agent's face and the subagent type when available.
+
 ## v0.5.2
 
 - Phone: a Usage tab in the bottom bar shows the plan limits and the models' tokens and cost of every paired machine, a limit several machines report shown once.
