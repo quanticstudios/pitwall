@@ -1,4 +1,4 @@
-18.128
+18.129
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -49,7 +49,7 @@ model.Server{PID int; Name string; Ports []int; Agent bool}
 model.Session{ID string; Name string; Order []string; UsedAt time.Time; Windows int; Remotes []model.RemoteSession; Killing bool; Origin model.Origin; Workers []model.RemoteWorker; FleetOwner string}
 model.StageAdvance{FromIndex int; TargetIndex int; Spec string; Report string; SignedOff bool; Fix bool}
 model.StageSignOff{NextAgent string; Spec string; Summary string; Report string; Images []string; Error string; Dismissed bool; OpenedAt time.Time}
-model.StageStep{Agent string; Face *model.AgentFace; Model string; Driver string; StartedAt time.Time; FinishedAt time.Time; SignedOff time.Time; Spec string}
+model.StageStep{Agent string; Face *model.AgentFace; Pane string; Model string; Driver string; StartedAt time.Time; FinishedAt time.Time; SignedOff time.Time; Spec string}
 model.State{Version uint64; Daemon string; Sessions []model.Session; Projects []model.Project; Workspaces []model.Workspace; Panes []model.Pane; Activities []model.Activity; Stats map[string]model.BranchStats; PRs map[string]model.PR; Notice string; Clipboard model.Clipboard; Overlaps map[string][]model.Overlap; Tasks []model.Task; Queued map[string]int; Drafting map[string]bool; DraftHeld map[string]bool; ChatQueues map[string]model.ChatQueue; Delivered map[string]uint64; Listening map[string][]int; Servers map[string][]model.Server; DevProxyPort int; Skillshare bool; Chats []model.Chat; Closed []model.ClosedTab; Starts map[string]model.TabStart; Forms []model.Form; Away map[string]model.Away; Reports map[string][]model.Report; Headlines map[string][]model.Headline; Inbox model.Inbox; Load *model.MachineLoad; WorkerHistory map[string][]model.WorkerEvent; Fleet map[string]model.FleetPlan; Faces map[string]model.AgentFace}
 model.Tab{ID string; Name string; Title string; Layout *layout.Node}
 model.TabStart{SessionID string; SessionName string; Parent string; ParentPane string}

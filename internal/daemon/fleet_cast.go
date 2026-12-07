@@ -24,20 +24,26 @@ import (
 	"github.com/quanticstudios/pitwall/internal/store"
 )
 
+const (
+	stageMiddleLine = "A later stage follows you: commit on the branch, and don't push or open a pull request."
+	stageLastLine   = "You are the last stage: push the branch and open the pull request, unless your brief says otherwise."
+)
+
 type preparedAgent struct {
-	agent    roster.Agent
-	roster   []roster.Agent
-	settings config.Settings
-	preset   config.AgentPreset
-	model    string // roster model id chosen by Cast (or matched from driver override)
-	args     []string
-	cli      model.Provider
-	lane     string
-	contract string
-	prompt   string
-	reason   string
-	skills   []string
-	warnings []string
+	agent        roster.Agent
+	roster       []roster.Agent
+	settings     config.Settings
+	preset       config.AgentPreset
+	model        string // roster model id chosen by Cast (or matched from driver override)
+	args         []string
+	cli          model.Provider
+	lane         string
+	contract     string
+	prompt       string
+	reason       string
+	skills       []string
+	warnings     []string
+	hasNextStage bool
 }
 
 func (d *Daemon) lookPath() func(string) (string, error) {
@@ -92,6 +98,13 @@ func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot, sessionID
 	cycle := fleet.CycleCastFromState(d.st, owner, sessionID)
 	limits := slices.Clone(d.routing.limits)
 	cooldowns := cloneCooldowns(d.routing.cooldowns)
+	var taskStages []string
+	if m.Task != "" && owner != "" {
+		plan := d.st.Fleet[owner]
+		if t := plan.Task(m.Task); t != nil {
+			taskStages = slices.Clone(t.Stages)
+		}
+	}
 	var author string
 	if ag.OtherFamily {
 		author = fleet.AuthorModelFromState(d.st, settings, owner, m.Task, m.FleetMeta.Ticket, cmp.Or(m.From.Ref, m.Name), m.From.PR)
@@ -142,17 +155,19 @@ func (d *Daemon) prepareNamedAgent(settings config.Settings, repoRoot, sessionID
 		lane = ag.Lane
 	}
 
+	chain, stageIdx := resolveStageChain(agents, ag.Name, taskStages)
 	return &preparedAgent{
-		agent:    ag,
-		roster:   agents,
-		settings: settings,
-		preset:   preset,
-		model:    modelID,
-		args:     args,
-		cli:      agent.Identify("", preset.Agent),
-		lane:     lane,
-		contract: contract,
-		reason:   reason,
+		agent:        ag,
+		roster:       agents,
+		settings:     settings,
+		preset:       preset,
+		model:        modelID,
+		args:         args,
+		cli:          agent.Identify("", preset.Agent),
+		lane:         lane,
+		contract:     contract,
+		reason:       reason,
+		hasNextStage: stageIdx >= 0 && stageIdx+1 < len(chain),
 	}, nil
 }
 
@@ -214,7 +229,17 @@ func (d *Daemon) finalizeNamedAgent(pa *preparedAgent, workDir string, m *proto.
 	for _, w := range checkRes.Warnings {
 		log.Printf("fleet: agent %s: %s", pa.agent.Name, w)
 	}
-	prompt, err := fleet.BuildFirstPrompt(pa.cli, checkRes.Resolved, pa.contract, pa.agent.Brief, m.LaneBrief)
+	stageLine := stageLastLine
+	if pa.hasNextStage {
+		stageLine = stageMiddleLine
+	}
+	roleBrief := strings.TrimSpace(pa.agent.Brief)
+	if roleBrief != "" {
+		roleBrief += "\n\n" + stageLine
+	} else {
+		roleBrief = stageLine
+	}
+	prompt, err := fleet.BuildFirstPrompt(pa.cli, checkRes.Resolved, pa.contract, roleBrief, m.LaneBrief)
 	if err != nil {
 		return fmt.Errorf("agent %q prompt: %w", pa.agent.Name, err)
 	}

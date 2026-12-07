@@ -221,14 +221,18 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	var agentName, workDir, repoRoot string
 	var profEnv []string
 	targetStageIdx := -1
+	var hasNextStage bool
 	if w := d.workspace(e.ws); w != nil {
 		agentName = w.Lane.Agent
+		stageIdx := w.Lane.StageIndex
 		if !e.asked {
 			if idx := fleet.StageAuthorIndex(w.Lane, w.Lane.StageIndex); idx >= 0 && idx < len(w.Lane.Stages) {
 				targetStageIdx = idx
+				stageIdx = idx
 				agentName = w.Lane.Stages[idx].Agent
 			}
 		}
+		hasNextStage = stageIdx >= 0 && stageIdx+1 < len(w.Lane.Stages)
 		workDir = cmp.Or(w.Path, e.dir)
 		repoRoot = cmp.Or(w.WorktreeRoot, w.RepoRoot)
 		profEnv = d.profileEnv(w)
@@ -270,12 +274,13 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			return err
 		}
 		pa := &preparedAgent{
-			agent:    ag,
-			settings: s,
-			preset:   preset,
-			args:     slices.Clone(preset.Args),
-			cli:      agent.Identify("", preset.Agent),
-			contract: contract,
+			agent:        ag,
+			settings:     s,
+			preset:       preset,
+			args:         slices.Clone(preset.Args),
+			cli:          agent.Identify("", preset.Agent),
+			contract:     contract,
+			hasNextStage: hasNextStage,
 		}
 		nw := proto.NewWorkspace{LaneBrief: text, Guard: guarded || s.GuardWorkers, Env: profEnv}
 		if err := d.finalizeNamedAgent(pa, cmp.Or(workDir, e.dir), &nw); err != nil {
@@ -360,6 +365,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			laneAgent = agentName
 			signOff = nil
 			stages[stageIdx].FinishedAt = time.Time{}
+			stages[stageIdx].Pane = id
 			stages[stageIdx].Driver = preset.Name
 			stages[stageIdx].Model = p.Model
 			stages[stageIdx].StartedAt = now
@@ -367,6 +373,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 				stages[i] = model.StageStep{Agent: stages[i].Agent}
 			}
 		} else if stageIdx >= 0 && stageIdx < len(stages) {
+			stages[stageIdx].Pane = id
 			stages[stageIdx].Driver = preset.Name
 			stages[stageIdx].Model = cmp.Or(p.Model, stages[stageIdx].Model)
 		}

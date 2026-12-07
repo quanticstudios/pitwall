@@ -76,6 +76,9 @@ func eachID(s model.State, f func(id string)) {
 		for _, t := range x.Tabs {
 			own(t.ID)
 		}
+		for _, st := range x.Lane.Stages {
+			own(st.Pane)
+		}
 	}
 	for _, x := range s.Panes {
 		own(x.ID)
@@ -90,6 +93,9 @@ func eachID(s model.State, f func(id string)) {
 		own(x.ID)
 		own(x.Tab.ID)
 		own(x.Pane.ID)
+		for _, st := range x.Tab.Lane.Stages {
+			own(st.Pane)
+		}
 	}
 	for _, x := range s.Forms {
 		own(x.ID)

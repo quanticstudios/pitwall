@@ -580,6 +580,13 @@ gets a sign-off form over its tab. Never answer it for them. After
 **Build it**, each later stage starts on the previous one's `DONE`. A wait
 can return between stages, so read `stage` and `stage_chain` in
 `pitwall ls --children --json` before you treat the tab as finished.
+Pitwall tells any stage with a later stage to commit on the branch without
+pushing or opening a pull request, and tells the last stage (or a standalone
+named agent) to push and open the pull request unless your brief says
+otherwise. When a stage hands off, its last reply stays readable with
+`pitwall read @<pane-id>` until daemon restart or closed-tab history
+eviction, and `pitwall wait --children` lists each finished stage's pane id
+on the worker's line (for example `#2 feat-12 done (engineer @<id>, reviewer @<id>)`).
 
 ### Workers on another machine
 

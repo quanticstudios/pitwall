@@ -1060,3 +1060,154 @@ func TestStageDoneAgreesWithReportStatus(t *testing.T) {
 		t.Fatalf("after long ReportDone + SubagentStop: agent = %q, want reviewer", w.Lane.Agent)
 	}
 }
+
+func TestStageHandoffKeepsOldPaneReply(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	d, _, repo := newStageDaemon(t, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "eng-stage-keep", Agent: "engineer", LaneBrief: "Keep stage reports.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := workspaceByName(snapshot(d), "eng-stage-keep")
+	engPane := d.agentPane(w)
+	engProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+
+	// Engineer finishes -> hands off to reviewer.
+	engReply := "Implemented fix and ran tests.\nDONE"
+	sendStopHook(t, d, engPane, engProv, engReply)
+	w = waitWorkspaceStage(t, d, "eng-stage-keep", 1)
+	revPane := d.agentPane(w)
+	if revPane == "" || revPane == engPane {
+		t.Fatalf("reviewer pane = %q, want replacement of %q", revPane, engPane)
+	}
+	if w.Lane.Stages[0].Pane != engPane || w.Lane.Stages[1].Pane != revPane {
+		t.Fatalf("stage panes after hand-off = [%q %q], want [%q %q]", w.Lane.Stages[0].Pane, w.Lane.Stages[1].Pane, engPane, revPane)
+	}
+
+	// Old stage pane's reply is readable, while its screen is gone.
+	if r := d.read(proto.Read{Pane: engPane}); r.Err != "" || r.Text != engReply {
+		t.Fatalf("read old engineer pane = %+v, want %q", r, engReply)
+	}
+	if r := d.read(proto.Read{Pane: engPane, Screen: true}); r.Err == "" {
+		t.Fatalf("old engineer pane screen still exists: %+v", r)
+	}
+
+	// Pruning closed history while the worker tab is still live must keep the
+	// handed-off stage's reply.
+	d.mu.Lock()
+	d.pruneWorkerReplies()
+	d.mu.Unlock()
+	if r := d.read(proto.Read{Pane: engPane}); r.Err != "" || r.Text != engReply {
+		t.Fatalf("read old engineer pane after prune while live = %+v, want %q", r, engReply)
+	}
+
+	// Reviewer finishes -> chain ends. Both stage replies stay readable after
+	// the worker tab closes, and are evicted together with closed history.
+	revProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Stages[1].Model))
+	revReply := "SHIP: looks good.\nDONE"
+	sendStopHook(t, d, revPane, revProv, revReply)
+	w = waitWorkspaceStage(t, d, "eng-stage-keep", 2)
+
+	if err := d.handle(t.Context(), proto.CloseDoneWorkers{WorkspaceID: "orch"}); err != nil {
+		t.Fatalf("closeDoneWorkers: %v", err)
+	}
+	if r := d.read(proto.Read{Pane: engPane}); r.Err != "" || r.Text != engReply {
+		t.Fatalf("read engineer pane after tab close = %+v, want %q", r, engReply)
+	}
+	if r := d.read(proto.Read{Pane: revPane}); r.Err != "" || r.Text != revReply {
+		t.Fatalf("read reviewer pane after tab close = %+v, want %q", r, revReply)
+	}
+
+	d.mu.Lock()
+	d.st.Closed = nil
+	d.pruneWorkerReplies()
+	kept := len(d.workerReplies)
+	d.mu.Unlock()
+	if kept != 0 {
+		t.Fatalf("workerReplies = %d after closed history evicted, want 0", kept)
+	}
+	if r := d.read(proto.Read{Pane: engPane}); r.Err == "" {
+		t.Fatalf("engineer reply outlived closed history: %+v", r)
+	}
+}
+
+func TestStagePromptPushLine(t *testing.T) {
+	const (
+		wantMiddle = "A later stage follows you: commit on the branch, and don't push or open a pull request."
+		wantLast   = "You are the last stage: push the branch and open the pull request, unless your brief says otherwise."
+	)
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	d, f, repo := newStageDaemon(t, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+
+	// 1. Middle stage at launch (engineer -> reviewer).
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "eng-mid", Agent: "engineer", LaneBrief: "Build widget.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	engPrompt := f.panes[len(f.panes)-1].cfg.Cmd[len(f.panes[len(f.panes)-1].cfg.Cmd)-1]
+	if !strings.Contains(engPrompt, wantMiddle) {
+		t.Errorf("middle engineer prompt missing %q:\n%s", wantMiddle, engPrompt)
+	}
+	if strings.Contains(engPrompt, wantLast) || strings.Contains(engPrompt, "and open the pull request") {
+		t.Errorf("middle engineer prompt should not tell it to open a PR:\n%s", engPrompt)
+	}
+
+	// 2. Hand-off to last stage (reviewer in engineer -> reviewer).
+	w, _ := workspaceByName(snapshot(d), "eng-mid")
+	engProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+	sendStopHook(t, d, d.agentPane(w), engProv, "Built widget.\nDONE")
+	w = waitWorkspaceStage(t, d, "eng-mid", 1)
+	revPrompt := f.panes[len(f.panes)-1].cfg.Cmd[len(f.panes[len(f.panes)-1].cfg.Cmd)-1]
+	if !strings.Contains(revPrompt, wantLast) {
+		t.Errorf("last reviewer prompt missing %q:\n%s", wantLast, revPrompt)
+	}
+	if strings.Contains(revPrompt, wantMiddle) {
+		t.Errorf("last reviewer prompt has middle-stage line:\n%s", revPrompt)
+	}
+
+	// 3. Standalone named agent with no next stage (reviewer alone).
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "rev-solo", Agent: "reviewer", LaneBrief: "Review PR.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	soloPrompt := f.panes[len(f.panes)-1].cfg.Cmd[len(f.panes[len(f.panes)-1].cfg.Cmd)-1]
+	if !strings.Contains(soloPrompt, wantLast) || strings.Contains(soloPrompt, wantMiddle) {
+		t.Errorf("standalone reviewer prompt = \n%s\nwant %q only", soloPrompt, wantLast)
+	}
+
+	// 4. Plan task overriding stages to a single stage (["engineer"]) makes engineer the last stage.
+	if err := d.putFleetPlan("orch", model.FleetPlan{
+		Tasks: []model.FleetTask{{ID: "T-1", Ticket: "T-1", Title: "Solo eng", Stages: []string{"engineer"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", ParentTab: "orch", Task: "T-1", Name: "eng-solo-task", Agent: "engineer", LaneBrief: "Solo task.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	taskSoloPrompt := f.panes[len(f.panes)-1].cfg.Cmd[len(f.panes[len(f.panes)-1].cfg.Cmd)-1]
+	if !strings.Contains(taskSoloPrompt, wantLast) || strings.Contains(taskSoloPrompt, wantMiddle) {
+		t.Errorf("single-stage task engineer prompt = \n%s\nwant %q only", taskSoloPrompt, wantLast)
+	}
+
+	// 5. Frontend middle stage does not tell itself to open a pull request.
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "fe-mid", Agent: "frontend", LaneBrief: "Build card.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fePrompt := f.panes[len(f.panes)-1].cfg.Cmd[len(f.panes[len(f.panes)-1].cfg.Cmd)-1]
+	if !strings.Contains(fePrompt, wantMiddle) {
+		t.Errorf("frontend prompt missing %q:\n%s", wantMiddle, fePrompt)
+	}
+	if strings.Contains(fePrompt, wantLast) || strings.Contains(strings.ToLower(fePrompt), "open the pull request") {
+		t.Errorf("frontend middle prompt should not say open the pull request:\n%s", fePrompt)
+	}
+}
