@@ -18,6 +18,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -1002,6 +1003,64 @@ func collectPanelSemantics(r *input.Router) []string {
 	}
 	walk(r.AppendSemantics(nil))
 	return out
+}
+
+func TestCrewRoleLayoutAndNameTooltip(t *testing.T) {
+	const name = "eng-3705-crew-roles"
+	th := theme.Dark()
+	now := time.Date(2026, 12, 1, 14, 42, 0, 0, time.UTC)
+	in := Input{
+		Workers: []Worker{{Worker: model.Worker{ID: "w1", Name: name}, State: model.LaneWorking, StartedAt: now}},
+	}
+	var p Panel
+	var r input.Router
+	var ops op.Ops
+	frame := func(dt time.Duration) []string {
+		ops.Reset()
+		in.Now = now.Add(dt)
+		p.Layout(layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(432, 400)),
+			Now:         in.Now,
+		}, th, in)
+		r.Frame(&ops)
+		return collectPanelSemantics(&r)
+	}
+
+	frame(0)
+	r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(55, 92)})
+	frame(0)
+	before := frame(tipDelay)
+	if slices.ContainsFunc(before, func(s string) bool { return strings.Contains(s, "Engineer") }) {
+		t.Fatalf("unnamed worker shows Engineer: %v", before)
+	}
+
+	in.Workers[0].Agent = "engineer"
+	in.Workers[0].Face = sidebar.FaceFor(nil, in.Workers[0].Agent, nil)
+	named := frame(tipDelay)
+	if !slices.ContainsFunc(named, func(s string) bool { return strings.Contains(s, "Engineer") }) {
+		t.Fatalf("named worker lacks Engineer: %v", named)
+	}
+	after := frame(2 * tipDelay)
+	countName := func(labels []string) int {
+		n := 0
+		for _, s := range labels {
+			if s == name {
+				n++
+			}
+		}
+		return n
+	}
+	if countName(after) <= countName(named) {
+		t.Fatalf("full-name tooltip should appear after the delay: before %v, after %v", named, after)
+	}
+
+	in.Feed = &flow.Feed{Subagents: []flow.Subagent{{ID: "s1", Name: "Look up the Crew layout", Type: "explore-sonnet-5-5", Start: now}}}
+	if labels := frame(3 * tipDelay); !slices.ContainsFunc(labels, func(s string) bool { return strings.Contains(s, "explore-sonnet-5-5") }) {
+		t.Fatalf("subagent type is missing: %v", labels)
+	}
 }
 
 func TestCrewTrackHoverTooltipAndClickThrough(t *testing.T) {

@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
@@ -514,6 +515,7 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 			}
 		}
 		gtx.Constraints = layout.Exact(image.Pt(w, h))
+		var nameWidth int
 		dims := clickable(gtx, &lu.btn, func(gtx layout.Context) layout.Dimensions {
 			rad := gtx.Dp(6)
 			rowBg := d.c.bg
@@ -538,17 +540,38 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 			if it.State == model.LaneNeedsYou {
 				nameCol = d.th.Readable(d.th.Yellow, rowBg)
 			}
-			// Left column: blue spinner while working (from WorkRail) or group dot,
-			// followed by the full label width for the worker or subagent name.
 			leftBox := func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints = layout.Constraints{Max: image.Pt(lw, h)}
-				ps := []part{
-					{w: d.laneMark(it, rowBg, spinning)},
-					{gap: gtx.Dp(6), flex: true, w: d.text(medium(d.th.UIFont), unit.Sp(11.5), nameCol, it.Name, 1)},
+				children := []layout.FlexChild{layout.Rigid(d.laneMark(it, rowBg, spinning))}
+				var role string
+				if it.Worker != nil {
+					role = it.Worker.Agent
+					if face := it.Worker.Face; face != nil {
+						role = cmp.Or(face.Title, face.Name, role)
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							var host string
+							if d.in.HostOf != nil {
+								host = d.in.HostOf(it.Worker.ID)
+							}
+							return sidebar.DrawFace(gtx, d.th, d.in.Faces, host, *face, "", min(gtx.Dp(16), gtx.Constraints.Max.X), rowBg, 1)
+						}))
+					}
+				} else if it.Subagent != nil {
+					role = it.Subagent.Type
+				}
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					nameWidth = gtx.Constraints.Max.X
+					return label(gtx, d.th, medium(d.th.UIFont), unit.Sp(11.5), nameCol, it.Name, 1)
+				}))
+				if role != "" {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-gtx.Dp(11))
+						return label(gtx, d.th, d.th.UIFont, 10.5, d.th.Readable(d.th.TextQuiet, rowBg), role, 1)
+					}))
 				}
 				return layout.Inset{Left: 6, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					m := op.Record(gtx.Ops)
-					dm := rowMid(gtx, ps...)
+					dm := layout.Flex{Alignment: layout.Middle, Gap: gtx.Dp(6)}.Layout(gtx, children...)
 					call := m.Stop()
 					o := op.Offset(image.Pt(0, max(0, (h-dm.Size.Y)/2))).Push(gtx.Ops)
 					call.Add(gtx.Ops)
@@ -591,7 +614,7 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 				return dims
 			}
 		}
-		d.crewNameTip(gtx, it, lu, lw, w, h, listIdx)
+		d.crewNameTip(gtx, it, lu, nameWidth, w, h, listIdx)
 		return dims
 	}
 }
@@ -810,17 +833,16 @@ func (d *drawer) armCrewTip(gtx layout.Context, key, tip string, delay time.Dura
 // crewNameTip arms and records the floating full-name tooltip when hovering a
 // row whose name does not fit inside the label column. Panel.Layout draws it
 // after the list settles so kit.Place keeps even wrapped names inside bounds.
-func (d *drawer) crewNameTip(gtx layout.Context, it crewItem, lu *laneUI, lw, w, h, listIdx int) {
+func (d *drawer) crewNameTip(gtx layout.Context, it crewItem, lu *laneUI, nameWidth, w, h, listIdx int) {
 	if !lu.btn.Hovered() || d.p.menuOpen || it.Name == "" {
 		return
 	}
-	nameAvail := max(0, lw-gtx.Dp(6)-gtx.Dp(8)-gtx.Dp(11)-gtx.Dp(6))
 	mg := gtx
 	mg.Constraints = layout.Constraints{Max: image.Pt(1<<20, h)}
 	mm := op.Record(gtx.Ops)
 	full := label(mg, d.th, medium(d.th.UIFont), unit.Sp(11.5), d.c.fg, it.Name, 1)
 	mm.Stop()
-	if full.Size.X <= nameAvail {
+	if full.Size.X <= nameWidth {
 		return
 	}
 	d.armCrewTip(gtx, it.Key, it.Name, tipDelay, listIdx, image.Rect(gtx.Dp(6), 0, w, h), kit.AboveStart)
