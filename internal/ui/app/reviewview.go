@@ -1112,7 +1112,7 @@ func (u *ui) reviewKeys(gtx gl.Context, st *model.State) {
 func (u *ui) layoutReview(gtx gl.Context, st *model.State) {
 	if u.nav.workspace != u.review.ws {
 		u.review.hide()
-		u.layoutPanes(gtx, st)
+		u.layoutUnderlying(gtx, st)
 		return
 	}
 	if s := agentStateOf(st, findWorkspace(st, u.review.ws)); s != u.review.agentState {

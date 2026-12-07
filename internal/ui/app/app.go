@@ -855,7 +855,7 @@ func (u *ui) layout(gtx gl.Context) {
 	for u.modal.kind == modalNone {
 		u.nav.paneChatKey, u.nav.chatTextKey, u.nav.fleetKey = u.paneChatKey(&st), u.chatTextKeys(&st), u.fleetKeys(&st)
 		filters := append(u.nav.keyFilters(&st), u.popupFilters()...)
-		if u.fleet.on && u.nav.peek != "" {
+		if u.fleetShown() && u.nav.peek != "" {
 			filters = append(filters, key.Filter{Name: key.NameSpace})
 		}
 		if u.sw.open || u.pal.open || u.hints.on || u.browser.open || u.sidebar.Focused() && !u.sidebar.Editing() {
@@ -903,7 +903,7 @@ func (u *ui) layout(gtx gl.Context) {
 			// A key queued after a tab switch is for the new tab, which the
 			// monitor no longer covers.
 			if _, in := msg.(proto.Input); in && u.nav.peek == "" &&
-				(u.mon.on && u.nav.workspace == u.mon.ws || u.fleet.on && u.nav.workspace == u.fleet.ws ||
+				(u.mon.on && u.nav.workspace == u.mon.ws || u.fleetShown() ||
 					u.boardOn && u.nav.workspace == u.boardWS) {
 				continue
 			}
@@ -915,6 +915,7 @@ func (u *ui) layout(gtx gl.Context) {
 		u.openRequested(&st, gtx.Now) // the keys after this one are the switcher's or the palette's
 	}
 	u.nav.onKeyAction = nil
+	u.syncCovering()
 	if prev := u.showSent; prev != "" && prev != u.nav.session && st.Session(prev) == nil {
 		log.Printf("session %s ended; the window shows %s", prev, u.nav.session)
 	}
@@ -970,7 +971,7 @@ func (u *ui) layout(gtx gl.Context) {
 	// slides in from the right edge (aide's 200ms ease-out).
 	u.syncCrewAutoOpen(&st)
 	shown := u.slide(gtx, u.slideAt, !u.nav.sidebarHidden) // how much of the sidebar shows
-	sideOpen := u.nav.panelOpen && !u.settings.Shown() && !u.review.on && !u.fleet.on
+	sideOpen := u.nav.panelOpen && !u.settings.Shown() && !u.review.on && !u.fleetShown()
 	if sideOpen != u.panelShown {
 		u.panelShown, u.panelAt = sideOpen, gtx.Now
 	}
@@ -1004,7 +1005,7 @@ func (u *ui) layout(gtx gl.Context) {
 	fade := anim.At(gtx, u.switchAt, anim.Long)
 	fo := paint.PushOpacity(gtx.Ops, 0.25+0.75*fade)
 	u.keepFind(&st)
-	if u.settings.Shown() || u.reader.On() || u.review.on || u.boardOn || u.fleet.on || u.mon.on {
+	if u.settings.Shown() || u.reader.On() || u.review.on || u.boardOn || u.fleetShown() || u.mon.on {
 		u.paneMenu.close()
 		if u.nav.peek != "" {
 			u.showPanes(map[string]bool{u.nav.peek: true}) // no pane under the page or the board
@@ -1017,17 +1018,22 @@ func (u *ui) layout(gtx gl.Context) {
 		u.layoutReader(pgtx, &st)
 	} else if u.review.on {
 		u.layoutReview(pgtx, &st)
-	} else if u.fleet.on {
-		u.layoutFleet(pgtx, &st)
 	} else if u.boardOn {
 		u.layoutBoard(pgtx, &st)
 	} else if u.mon.on {
 		u.layoutMonitorView(pgtx, &st)
+	} else if u.fleetShown() {
+		u.layoutFleet(pgtx, &st)
 	} else {
 		u.layoutPanes(pgtx, &st)
 		u.drawWelcome(pgtx, &st)
 		u.drawPiP(pgtx, &st)
 		inPanes = true
+	}
+	if !u.fleetShown() && u.fleet.shown {
+		u.fleet.shown = false
+		u.fleet.view.Focus()
+		u.fleet.view.ResetMotion()
 	}
 	fo.Pop()
 	u.syncMonitors(&st)
@@ -1215,7 +1221,6 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.review.hide()
 		u.reader.Close()
 		u.boardOn, u.mon.on = false, false
-		u.closeFleet()
 		u.nav.selectWorkspace(st, e.WorkspaceID, e.PaneID)
 	case sidebar.OpenForm:
 		u.send(proto.ReopenSignOff{WorkspaceID: e.WorkspaceID})

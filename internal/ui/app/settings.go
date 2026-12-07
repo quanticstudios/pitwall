@@ -5,6 +5,7 @@ import (
 
 	"gioui.org/io/key"
 	gl "gioui.org/layout"
+	"gioui.org/op"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -76,7 +77,7 @@ func (u *ui) toggleSettings() {
 func (u *ui) layoutSettings(gtx gl.Context, st *model.State) {
 	if u.nav.workspace != u.settingsWS {
 		u.settings.Hide()
-		u.layoutPanes(gtx, st)
+		u.layoutUnderlying(gtx, st)
 		return
 	}
 	u.settings.Limits = u.limits.get()
@@ -90,6 +91,9 @@ func (u *ui) layoutSettings(gtx gl.Context, st *model.State) {
 		u.loadSettingsModels(u.settings.Repo)
 	}
 	u.settingsResult(u.settings.Layout(gtx, u.th, u.cfg, u.probs))
+	if !u.settings.Shown() {
+		gtx.Execute(op.InvalidateCmd{})
+	}
 }
 
 func (u *ui) settingsResult(r settings.Result) {

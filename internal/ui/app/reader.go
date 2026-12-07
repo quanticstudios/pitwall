@@ -46,7 +46,7 @@ func (u *ui) openReader(gtx gl.Context, st *model.State, pane, link string, r im
 		u.settings.Hide()
 		u.review.hide()
 		u.boardOn, u.mon.on = false, false
-		u.closeFleet()
+		u.nav.peek = ""
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	return true
@@ -57,7 +57,7 @@ func (u *ui) openReader(gtx gl.Context, st *model.State, pane, link string, r im
 func (u *ui) layoutReader(gtx gl.Context, st *model.State) {
 	if u.nav.workspace != u.readerWS {
 		u.reader.Close()
-		u.layoutPanes(gtx, st)
+		u.layoutUnderlying(gtx, st)
 		return
 	}
 	u.reader.Layout(gtx, u.th)

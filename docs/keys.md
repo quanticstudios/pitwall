@@ -358,33 +358,40 @@ Allow and Deny act on the card with the focus ring, never on a pane behind
 the board.
 
 `toggle_fleet` shows the fleet view in place of the panes and the agent
-panel, or hides it. Its default is Ctrl+Alt+F in conventional, Ctrl+Alt+F
+panel, or closes it. Its default is Ctrl+Alt+F in conventional, Ctrl+Alt+F
 and Alt+F in aide, and Cmd+Option+F in mac. The window takes `toggle_fleet`
 only when the session has a fleet (workers or a fleet plan) or the fleet
-view is already open; otherwise the key goes to the focused pane unchanged,
-so Alt+F keeps moving forward a word in the shell. Crew's expand button
-opens it too, and so does a bare F while Crew has the keys (click Crew
+view is open on the shown tab; otherwise the key goes to the focused pane
+unchanged, so Alt+F keeps moving forward a word in the shell. Crew's expand
+button opens it too, and so does a bare F while Crew has the keys (click Crew
 first). Both need a worker tab in Crew: a Crew of subagents alone has no
 expand button. Find keeps Ctrl+Shift+F. In the fleet view:
 
-| Keys      | Action                                                                           |
-| --------- | -------------------------------------------------------------------------------- |
-| Up / Down | The worker above / below on the map                                              |
-| Enter     | Show the selected worker's tab and close the fleet view                          |
-| Space     | Peek at the selected worker's tab over the map; Space again closes the peek      |
-| M         | Messages from Off to Live, or from any other mode to Off                         |
-| F         | Close the fleet view                                                             |
+| Keys      | Action                                                                                               |
+| --------- | ---------------------------------------------------------------------------------------------------- |
+| Up / Down | The worker above / below on the map                                                                  |
+| Enter     | Show the selected worker's tab, keeping the fleet view open in its tab                               |
+| Space     | Peek at the selected worker's tab over the map; Space again closes the peek                          |
+| M         | Messages from Off to Live, or from any other mode to Off                                             |
+| F         | Close the fleet view                                                                                 |
 | Esc       | Close the peek first, then an open Fleet menu, then cancel a pending Respawn as, then close the view |
 
 M never picks Today; choose it in the Messages menu. From Today, M turns
 messages off and a second M turns on Live.
 
+The fleet view stays open in the tab it was opened in: switching to another
+tab shows that tab's panes and routes keys there, and switching back returns
+to the fleet view as it was left. Pressing `toggle_fleet` in another tab moves
+the fleet view to that tab, and closing its tab drops it. Board, Monitor,
+Find, the reader and Settings take over while open and return to the fleet
+view when they close.
+
 Allow and Deny, and their palette entries, answer the worker in the
 inspector while its answer buttons show, or the peeked pane while a peek is
-open. Find and the other commands that act on the active pane close the
-fleet view first, so you see the pane they act on. The panes behind the
-fleet view stay unseen until you go back to them. Closing the fleet view
-gives the keys back to what had them before.
+open. Other commands that act on the active pane (split, clear, close,
+popups) close the fleet view first when it is shown, so you see the pane they
+act on. The panes behind the fleet view stay unseen until you go back to
+them. Closing the fleet view gives the keys back to what had them before.
 
 Peek shows another tab's focused pane in a card over the tab you are on.
 Alt+click a sidebar row, an agent under a row or a board card, press Space
