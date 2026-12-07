@@ -10,11 +10,17 @@ import (
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
+// takesPictures reports whether prov's agent reads pictures sent to its
+// pane. Antigravity does: pitwall types "(image)" after a picture alone.
+func takesPictures(prov model.Provider) bool {
+	return prov == model.ProviderClaude || prov == model.ProviderCodex || prov == model.ProviderAntigravity
+}
+
 func (d *Daemon) phoneUpload(pane string, data []byte) (string, error) {
 	d.mu.Lock()
 	prov := d.paneProvider(pane)
 	d.mu.Unlock()
-	if prov != model.ProviderClaude && prov != model.ProviderCodex {
+	if !takesPictures(prov) {
 		return "", errors.New("this agent does not take pictures")
 	}
 	if d.paneExited(pane) {
@@ -33,7 +39,7 @@ func (d *Daemon) phoneSendImage(pane, text, image string) (uint64, error) {
 	}
 	d.mu.Lock()
 	prov := d.paneProvider(pane)
-	if prov != model.ProviderClaude && prov != model.ProviderCodex {
+	if !takesPictures(prov) {
 		d.mu.Unlock()
 		return 0, errors.New("this agent does not take pictures")
 	}

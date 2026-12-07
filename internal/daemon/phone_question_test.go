@@ -166,3 +166,20 @@ func TestPhoneUploadAndSendImage(t *testing.T) {
 	}
 	_ = f
 }
+
+func TestTakesPictures(t *testing.T) {
+	for _, c := range []struct {
+		prov model.Provider
+		want bool
+	}{
+		{model.ProviderClaude, true},
+		{model.ProviderCodex, true},
+		{model.ProviderAntigravity, true},
+		{model.ProviderTerminal, false},
+		{"", false},
+	} {
+		if got := takesPictures(c.prov); got != c.want {
+			t.Errorf("takesPictures(%q) = %v, want %v", c.prov, got, c.want)
+		}
+	}
+}
