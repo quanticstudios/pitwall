@@ -130,8 +130,9 @@ type View struct {
 	close     widget.Clickable
 	insp      inspector
 	tri       triageUI
-	picked    string // a row a click selected this frame
-	answers   bool   // the last frame showed the selected worker's question
+	picked    string      // a row a click selected this frame
+	full      graph.Graph // the frame's graph before the filter, for a queued task's blocker
+	answers   bool        // the last frame showed the selected worker's question
 	ddBtn     widget.Clickable
 	ddRect    image.Rectangle // the trigger, for tests
 	ddRows    [len(MessageLabels)]widget.Clickable
@@ -166,6 +167,7 @@ func (v *View) Toggle() {
 
 // Layout draws f in gtx's constraints.
 func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
+	v.full = f.Graph
 	f.Graph = filterGraph(f.Graph, v.Filter)
 	if v.Mode == ModeTriage {
 		res := v.layoutTriageView(gtx, th, f)
@@ -584,6 +586,11 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act Act, closi
 		if !ok {
 			break
 		}
+		if fe, ok := ev.(key.FocusEvent); ok && fe.Focus {
+			// A click on a row, the map or the background took the
+			// keyboard from the filter field.
+			v.tri.filtering = false
+		}
 		e, ok := ev.(key.Event)
 		if !ok || e.State != key.Press || e.Modifiers != 0 {
 			continue
@@ -606,7 +613,7 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act Act, closi
 			if v.Selected == sel0 && v.canAnswer(g) {
 				for i, o := range f.Inspect.Options {
 					if o.Approval && !o.Disabled && o.Allow == (e.Name == "Y") {
-						act = Act{Kind: ActAnswer, Option: i}
+						act = Act{Kind: ActAnswer, Option: i, Keyed: true}
 						break
 					}
 				}
@@ -622,8 +629,6 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act Act, closi
 			// The open menu first, then the confirm row, then the filter,
 			// then the view.
 			switch {
-			case v.tri.filtering:
-				v.closeFilter(gtx)
 			case v.scopeOpen:
 				v.scopeOpen = false
 				v.scopeMenu.Close(gtx)
@@ -635,7 +640,7 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act Act, closi
 				v.insp.dd.Close(gtx)
 			case v.insp.pick != "":
 				v.insp.pick = ""
-			case strings.TrimSpace(v.Filter) != "":
+			case v.tri.filtering || strings.TrimSpace(v.Filter) != "":
 				v.closeFilter(gtx)
 			default:
 				closing = true

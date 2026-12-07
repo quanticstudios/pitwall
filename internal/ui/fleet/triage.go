@@ -578,7 +578,7 @@ func (v *View) drawRow(gtx layout.Context, th *theme.Theme, f Frame, l *graph.La
 		}
 	}
 	drawTrack(p, x0, mid, l, col, bg)
-	s1, s2 := StateLine(l, r, f.Graph, delta)
+	s1, s2 := StateLine(l, r, v.full, delta)
 	c1 := th.Readable(col, bg)
 	if l.Queued {
 		c1 = th.Muted
@@ -909,6 +909,9 @@ func (v *View) layoutTriageView(gtx layout.Context, th *theme.Theme, f Frame) Re
 		}
 	}
 	v.drawHeader(gtx, th, f, image.Rect(0, 0, size.X, bar))
+	if d := nextClockTick(f.Graph, v.clock); d > 0 {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(d)})
+	}
 	if v.picked != "" {
 		res.Picked = v.picked
 	}

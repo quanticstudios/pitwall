@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -275,6 +277,54 @@ func TestTriageFilterKey(t *testing.T) {
 	// Esc clears the filter before it closes the view.
 	if res := h.key(f, key.NameEscape); res.Close || h.v.Filter != "" || h.v.tri.filtering {
 		t.Fatalf("Esc: close %v, filter %q", res.Close, h.v.Filter)
+	}
+}
+
+// TestTriageFilterClickAway: a click in the list takes the keyboard from
+// an empty filter, so the status line shows messages again and Esc
+// closes the view.
+func TestTriageFilterClickAway(t *testing.T) {
+	h, f := newTriageHarness(t)
+	h.key(f, "/")
+	at := f32.Pt(300, 400)
+	h.r.Queue(pointer.Event{Kind: pointer.Press, Position: at, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse},
+		pointer.Event{Kind: pointer.Release, Position: at, Source: pointer.Mouse})
+	h.frame(f)
+	h.frame(f)
+	if h.v.tri.filtering {
+		t.Fatal("the filter kept the keyboard after a click in the list")
+	}
+	if res := h.key(f, key.NameEscape); !res.Close {
+		t.Fatal("Esc after the click should close the view")
+	}
+}
+
+// TestTriageFilterKeepsBlocker: a filter that hides a queued task's
+// blocker still names it and selects it, clearing the filter.
+func TestTriageFilterKeepsBlocker(t *testing.T) {
+	h, f := newTriageHarness(t)
+	q5 := FakeOrchestrator + "/q5"
+	h.v.Filter, h.v.Selected = "3705", q5
+	h.frame(f)
+	l, _ := findLane(h.v.full, q5)
+	if _, s := StateLine(l, Row{}, h.v.full, 0); s != "ENG-3704 working 22m" {
+		t.Fatalf("queued row under a filter: %q", s)
+	}
+	h.v.tri.blocker.Click()
+	h.frame(f)
+	if h.v.Selected != "w04" || h.v.Filter != "" {
+		t.Fatalf("Select blocker: selected %q, filter %q; want w04 and none", h.v.Selected, h.v.Filter)
+	}
+}
+
+// TestTriageClockTick: Triage asks for a frame when a minute display
+// next changes, as Timeline does.
+func TestTriageClockTick(t *testing.T) {
+	h, f := newTriageHarness(t)
+	h.r.WakeupTime()
+	h.frame(f)
+	if at, ok := h.r.WakeupTime(); !ok || !at.After(f.Now) {
+		t.Fatalf("no clock wakeup: %v at %v", ok, at)
 	}
 }
 

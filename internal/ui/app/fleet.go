@@ -299,7 +299,9 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 	}
 	selected, scope, mode := u.fleet.view.Selected, u.fleet.view.Scope, u.fleet.view.Mode
 	res := u.fleet.view.Layout(gtx, u.th, f)
-	if m := u.fleet.view.Mode; m != mode || u.fleet.modes[u.fleet.ws] != m {
+	// Only a switch is remembered: Triage forced open by a worker that
+	// needs you leaves the tab's own choice alone.
+	if m := u.fleet.view.Mode; m != mode {
 		if u.fleet.modes == nil {
 			u.fleet.modes = map[string]fleet.Mode{}
 		}
@@ -308,7 +310,7 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 	previousWorker, previousInspect := u.fleet.shownWorker, u.fleet.shownInspect
 	u.fleet.shownWorker, u.fleet.shownInspect = workers[selected], f.Inspect
 	u.fleet.answersVisible = res.AnswersVisible
-	if selected != u.fleet.view.Selected || scope != u.fleet.view.Scope {
+	if selected != u.fleet.view.Selected || scope != u.fleet.view.Scope || mode != u.fleet.view.Mode {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	if res.Close {
@@ -323,7 +325,7 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 		return
 	}
 	if res.Act.Kind != fleet.ActNone {
-		if res.Act.Kind == fleet.ActAnswer {
+		if res.Act.Kind == fleet.ActAnswer && !res.Act.Keyed {
 			if previousWorker != nil && previousWorker.ID == res.Act.Lane {
 				u.fleetAct(st, res.Act, previousWorker, previousInspect)
 			}

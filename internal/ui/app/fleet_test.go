@@ -954,3 +954,98 @@ func TestFleetRow(t *testing.T) {
 		t.Fatalf("sign-off: %+v", r)
 	}
 }
+
+// TestFleetForcedTriageKeepsTabView: Triage forced open by a worker that
+// needs you does not overwrite the view the tab chose.
+func TestFleetForcedTriageKeepsTabView(t *testing.T) {
+	u, b, keys, _, _ := fleetWindow(t)
+	u.fleet.modes, u.fleet.lastMode = map[string]fleet.Mode{"orch": fleet.ModeTimeline}, fleet.ModeTimeline
+	for i := range b.st.Activities {
+		if a := &b.st.Activities[i]; a.WorkspaceID == "w3" {
+			a.State, a.Detail, a.Options = model.StatePendingApproval, "Allow bash?", nil
+		}
+	}
+	b.st.Version++
+	keys(press("F", ctrlAlt))
+	if u.fleet.view.Mode != fleet.ModeTriage {
+		t.Fatalf("a worker asking: mode %v, want Triage", u.fleet.view.Mode)
+	}
+	if u.fleet.modes["orch"] != fleet.ModeTimeline || u.fleet.lastMode != fleet.ModeTimeline {
+		t.Fatalf("forced Triage overwrote orch's view: %v, last %v", u.fleet.modes["orch"], u.fleet.lastMode)
+	}
+}
+
+// TestFleetSwitchRedraws: v asks for another frame, so the new view shows
+// without waiting for some other event.
+func TestFleetSwitchRedraws(t *testing.T) {
+	var r *input.Router
+	u, _, keys, frame, _ := fleetWindow(t, &r)
+	keys(press("F", ctrlAlt))
+	for range 3 {
+		frame()
+	}
+	r.WakeupTime()
+	start := u.fleet.view.Mode
+	r.Queue(press("V", 0))
+	frame()
+	if u.fleet.view.Mode == start {
+		t.Fatal("v did not switch the view")
+	}
+	if at, ok := r.WakeupTime(); !ok || !at.IsZero() {
+		t.Fatalf("v asked for no frame now: wakeup %v at %v", ok, at)
+	}
+}
+
+// TestFleetKeyAnswersNewSelection: y and d answer a worker selected the
+// frame before, against the options of the frame they arrive in.
+func TestFleetKeyAnswersNewSelection(t *testing.T) {
+	u, b, keys, _, _ := fleetWindow(t)
+	for i := range b.st.Activities {
+		if a := &b.st.Activities[i]; a.WorkspaceID == "w3" || a.WorkspaceID == "w5" {
+			a.State, a.Detail, a.Options = model.StatePendingApproval, "Allow bash?", nil
+		}
+	}
+	b.st.Version++
+	keys(press("F", ctrlAlt))
+	if u.fleet.view.Mode != fleet.ModeTriage {
+		t.Fatalf("mode %v, want Triage", u.fleet.view.Mode)
+	}
+	u.fleet.view.Selected = "w3"
+	keys(press("Y", 0))
+	u.fleet.view.Selected = "w5"
+	keys(press("D", 0))
+	var answers []proto.Answer
+	for _, m := range b.Sent() {
+		if a, ok := m.(proto.Answer); ok {
+			answers = append(answers, a)
+		}
+	}
+	if len(answers) != 2 || answers[0].Pane != "pw3" || !answers[0].Allow || answers[1].Pane != "pw5" || answers[1].Allow {
+		t.Fatalf("y on w3 then d on w5 sent %+v", answers)
+	}
+}
+
+// TestFleetSignOffAct: Build it and Send back answer the worker's sign-off
+// form with their button, and only while it is open.
+func TestFleetSignOffAct(t *testing.T) {
+	u, b, _, _, _ := fleetWindow(t)
+	st := b.State()
+	w := &panel.Worker{Worker: model.Worker{ID: "w3"}, PaneID: "pw3"}
+	in := fleet.Inspect{SignOff: &fleet.SignOff{}}
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActBuild, Lane: "w3"}, w, in)
+	in.SignOff.Open = true
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActBuild, Lane: "w3"}, w, in)
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActSendBack, Lane: "w3"}, w, in)
+	var got []string
+	for _, m := range b.Sent() {
+		if a, ok := m.(proto.FormAnswer); ok {
+			if a.ID != "stage-signoff-w3" {
+				t.Fatalf("answered form %q", a.ID)
+			}
+			got = append(got, a.Answers)
+		}
+	}
+	if want := []string{`{"button":"build"}`, `{"button":"send-back"}`}; !slices.Equal(got, want) {
+		t.Fatalf("sign-off answers %q, want %q", got, want)
+	}
+}

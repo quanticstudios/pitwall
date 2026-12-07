@@ -40,7 +40,10 @@ func (v *View) triageClicks(gtx layout.Context, f Frame, l *graph.Lane) Act {
 		}
 	}
 	for t.blocker.Clicked(gtx) {
-		if b, _ := blocker(f.Graph, l); b != nil {
+		if b, _ := blocker(v.full, l); b != nil {
+			if !Matches(b, v.Filter) {
+				v.closeFilter(gtx)
+			}
 			v.Selected, v.picked = b.ID, b.ID
 			v.reveal, t.reveal = true, true
 		}
@@ -116,7 +119,7 @@ func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widge
 		}
 	case l.Queued:
 		return func(gtx layout.Context) layout.Dimensions {
-			b, w := blocker(f.Graph, l)
+			b, w := blocker(v.full, l)
 			head := "Starts when the orchestrator starts it."
 			if len(l.WaitsFor) > 0 {
 				head = "Starts once " + UntilText(l)[len("until "):] + "."
@@ -131,7 +134,7 @@ func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widge
 					live += ", " + strconv.Itoa(int(laneElapsed(b, delta).Minutes())) + " of " + strconv.Itoa(box) + " min"
 				}
 				ws = append(ws, txt(th, th.UIFont, theme.Small, th.Fg, live+".", 3))
-			} else if s := BlockerText(f.Graph, l, delta); s != "" {
+			} else if s := BlockerText(v.full, l, delta); s != "" {
 				ws = append(ws, txt(th, th.UIFont, theme.Small, th.Fg, s+".", 3))
 			}
 			ws = append(ws, txt(th, th.UIFont, theme.Small, th.Muted, "pitwall does not start it. The orchestrator does, once the wait clears.", 3))

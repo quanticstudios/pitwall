@@ -77,6 +77,9 @@ type Act struct {
 	Kind   ActKind
 	Lane   string // the worker's lane id
 	Option int
+	// Keyed is set when a key answered: Option indexes this frame's
+	// Inspect. A click's Option indexes the one drawn last frame.
+	Keyed  bool
 	Preset string
 	Pane   string // the pane that the user confirmed for Respawn as
 }
