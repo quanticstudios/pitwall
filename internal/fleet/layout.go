@@ -11,9 +11,9 @@ import (
 
 // Map geometry in dp, from the approved A+ mockup.
 const (
-	MinWidth   = 840 // the map without the node column
+	MinWidth   = 560 // the map without the node column; fits a 692 dp pane
 	NodeColumn = 190 // the message nodes' column, left of the map when Messages is on
-	Pitch      = 56  // lane to lane
+	Pitch      = 60  // lane to lane: the label above the line, hand-offs below
 	headerTop  = 60  // first group header's baseline
 	laneDrop   = 36  // header baseline to its first lane
 	groupGap   = 54  // last lane to the next header's baseline
@@ -82,10 +82,11 @@ type Header struct {
 	Floor float32
 }
 
-// Label is a lane's text above its line, fitted to the room it has.
+// Label is a lane's text above its line, fitted to the room it has. The
+// driver and every stage's agent sit under the line, as hand-offs.
 type Label struct {
-	Box                   Rect // the agent mark included
-	Ticket, Title, Driver string
+	Box           Rect // the agent mark included
+	Ticket, Title string
 }
 
 // LaneBox is a laid out lane.
@@ -437,25 +438,6 @@ func segmentDistanceSquared(p, a, b Point) float32 {
 	return x*x + y*y
 }
 
-// DriverText is the lane's driver for its label, "old -> new" after a
-// respawn.
-func (l *Lane) DriverText() string {
-	cur := l.Driver.Model
-	if cur == "" {
-		cur = l.Driver.Preset
-	} else if l.Driver.Effort != "" {
-		cur += " " + l.Driver.Effort
-	}
-	if l.Driver.PrevModel != "" || l.Driver.PrevPreset != "" {
-		prev := l.Driver.PrevModel
-		if prev == "" {
-			prev = l.Driver.PrevPreset
-		}
-		return prev + " -> " + cur
-	}
-	return cur
-}
-
 // WaitText says what a queued lane waits for: "waits for ENG-3533 to merge".
 func (l *Lane) WaitText() string {
 	if len(l.WaitsFor) == 0 {
@@ -477,6 +459,29 @@ func (l *Lane) WaitText() string {
 		}
 	}
 	return "waits for " + strings.Join(parts, ", ")
+}
+
+// FreeRight is how far right text in band can reach before another
+// lane's line, a ring, a ring's "#PR" or the base rail crosses it.
+func (d *Diagram) FreeRight(band Rect) float32 {
+	var paths [][]Point
+	var obstacles []Rect
+	for _, l := range d.Lanes {
+		paths = append(paths, l.Path)
+	}
+	for _, r := range d.Rings {
+		paths = append(paths, r.Tail)
+		obstacles = append(obstacles, Rect{Point{r.At.X - ringR, r.At.Y - ringR}, Point{r.At.X + ringR, r.At.Y + ringR}}, r.Label)
+		if r.HasBar {
+			obstacles = append(obstacles, Rect{Point{r.At.X - 2, r.Bar[0].Y}, Point{r.At.X + 2, r.Bar[1].Y}})
+		}
+	}
+	for _, r := range d.Rails {
+		if r.Y1 > band.Min.Y && r.Y0 < band.Max.Y {
+			obstacles = append(obstacles, Rect{Point{r.X - 4, r.Y0}, Point{r.X + 4, r.Y1}})
+		}
+	}
+	return freeRight(band, paths, obstacles)
 }
 
 // freeRight is how far right a label in band can reach before a line or
@@ -515,56 +520,68 @@ func segMinX(a, b Point, y0, y1 float32) (float32, bool) {
 }
 
 // LaneIconW is the dp width reserved ahead of a lane's label text for its
-// agent mark or named-agent face(s).
+// agent mark or the current stage's face.
 func LaneIconW(l *Lane) float32 {
 	if l == nil || (l.Agent == "" && l.Face == nil) {
 		return iconW
 	}
-	n := len(l.Stages)
-	if n <= 1 {
-		return 27 // 20dp face + 7dp gap
-	}
-	if n > 3 {
-		n = 3
-	}
-	return 20 + float32(n-1)*14 + 7
+	return 27 // 20dp face + 7dp gap
 }
 
-// fit shortens the title, then drops the driver, then the title, then
-// shortens the ticket, until the label fits between band's left and right.
+// fit shortens the title, then drops it, then shortens the ticket, until
+// the label fits between band's left and right. A title that only repeats
+// the branch reads as words, "Empty chat" for eng-3600-empty-chat.
 func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label {
 	iw := LaneIconW(l)
 	room := right - band.Min.X - iw
-	lb := Label{Ticket: l.Ticket, Title: l.Title, Driver: l.DriverText()}
+	lb := Label{Ticket: l.Ticket, Title: l.Title}
 	if lb.Ticket == "" {
 		lb.Ticket = l.Branch
 	}
+	if l.Branch != "" && strings.EqualFold(lb.Title, l.Branch) {
+		lb.Title = "" // with no ticket the branch is already the label's ticket
+		if l.Ticket != "" {
+			lb.Title = branchWords(l.Branch, l.Ticket)
+		}
+	}
+	if strings.EqualFold(lb.Title, lb.Ticket) {
+		lb.Title = ""
+	}
+	full := lb.Title
 	width := func(lb Label) float32 {
 		w := measure(lb.Ticket)
 		if lb.Title != "" {
 			w += labelGap + measure(lb.Title)
 		}
-		if lb.Driver != "" {
-			w += 10 + measure(lb.Driver)
-		}
 		return w
 	}
 	if width(lb) > room {
-		lb.Title = shorten(lb.Title, room-(width(Label{Ticket: lb.Ticket, Driver: lb.Driver})+labelGap), measure)
-	}
-	if width(lb) > room {
-		lb.Driver = ""
-		lb.Title = shorten(l.Title, room-(width(Label{Ticket: lb.Ticket})+labelGap), measure)
+		lb.Title = shorten(full, room-(width(Label{Ticket: lb.Ticket})+labelGap), measure)
 	}
 	if width(lb) > room {
 		lb.Title = ""
 		lb.Ticket = shorten(lb.Ticket, room, measure)
 	}
 	lb.Box = Rect{band.Min, Point{band.Min.X + iw + width(lb), band.Max.Y}}
-	if lb.Ticket == "" && lb.Title == "" && lb.Driver == "" {
+	if lb.Ticket == "" && lb.Title == "" {
 		lb.Box.Max.X = band.Min.X + min(iw, max(0, right-band.Min.X))
 	}
 	return lb
+}
+
+// branchWords is branch as a title: the ticket prefix dropped, dashes as
+// spaces, the first letter upper case. "" when only the ticket was there.
+func branchWords(branch, ticket string) string {
+	s := branch
+	if ticket != "" && len(s) >= len(ticket) && strings.EqualFold(s[:len(ticket)], ticket) {
+		s = s[len(ticket):]
+	}
+	s = strings.TrimSpace(strings.NewReplacer("-", " ", "_", " ").Replace(s))
+	if s == "" {
+		return ""
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return strings.ToUpper(string(r)) + s[n:]
 }
 
 // shorten cuts s and adds an ellipsis so it fits w, or returns "". It

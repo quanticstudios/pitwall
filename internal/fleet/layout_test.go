@@ -79,13 +79,13 @@ func TestLongLabelShortens(t *testing.T) {
 	p := f.st.Fleet["o"]
 	p.Tasks = append(p.Tasks, model.FleetTask{ID: "title-only", Title: "A queued title with no ticket or branch", Driver: "normal"})
 	f.st.Fleet["o"] = p
-	d := Layout(f.build(), Options{})
+	d := Layout(f.build(), Options{Width: 840})
 	var cut int
 	for _, l := range d.Lanes {
 		if l.Lane.Task == "title-only" {
 			label := l.Label
-			want := float32(iconW + labelGap + 7*len(label.Title) + 10 + 7*len(label.Driver))
-			if label.Title == "" || label.Driver == "" || label.Ticket != "" || label.Box.Max.X-label.Box.Min.X < want {
+			want := float32(iconW + labelGap + 7*len(label.Title))
+			if label.Title == "" || label.Ticket != "" || label.Box.Max.X-label.Box.Min.X < want {
 				t.Errorf("title-only label %+v, want width at least %v", label, want)
 			}
 		}
@@ -104,8 +104,8 @@ func TestLongLabelShortens(t *testing.T) {
 func TestLayoutGeometry(t *testing.T) {
 	g := many(9).build()
 	d := Layout(g, Options{})
-	if d.Width != MinWidth || d.StageX(StageClaimed) != 30 || d.StageX(StagePR) != 490 || d.StageX(StageMerged) != 770 {
-		t.Errorf("width %v stations %v %v %v, want the mockup's 840 map", d.Width, d.StageX(StageClaimed), d.StageX(StagePR), d.StageX(StageMerged))
+	if d.Width != MinWidth || d.StageX(StageClaimed) != 30 || abs(d.StageX(StagePR)-(30+460.0/740*(MinWidth-100))) > 0.01 || d.StageX(StageMerged) != MinWidth-rightPad {
+		t.Errorf("width %v stations %v %v %v, want the %v map", d.Width, d.StageX(StageClaimed), d.StageX(StagePR), d.StageX(StageMerged), MinWidth)
 	}
 	m := Layout(g, Options{Messages: true})
 	if m.StageX(StageClaimed) != NodeColumn+30 || len(m.Nodes) != 3 || len(d.Nodes) != 0 {

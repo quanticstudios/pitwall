@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Fleet view: a Triage view next to the lane map, now called Timeline, behind a Triage | Timeline switch in the header (`v`). Triage lists workers in four groups: Needs you, In flight, Queued from the plan and Landed today. Each row has its ticket, role and model, a compact track to the base branch and a state line that says what to do, such as "asks to run a command" or "CI failed, sent 2/2". `y` and `d` answer an approval from the list, `b` and `s` sign off a designer's work from the inspector, `n` jumps to the next worker asking and `/` filters. The view opens on Triage when a worker needs you, else on the view the tab used last. One status line with the last event and the keys replaces the ticker.
+- Fleet Timeline: a lane's header keeps only its current stage's face, the ticket and the title. Each hand-off sits under the line where it began, as a small face and "Reviewer · Opus"; finished stages are dimmed with a check, and stages still to come read "+qa" or "+2". Hand-offs too close for their labels keep their faces, and hover names them. The map fits a 560 dp pane, so the inspector no longer cuts off the base rail. A title that only repeats the branch reads as words, a lane under a minute old says "just started", and passed stations show as notches instead of white ticks. (ENG-3711)
 
 ## v0.5.5
 

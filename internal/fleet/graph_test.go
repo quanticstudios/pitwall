@@ -342,8 +342,8 @@ func TestRespawnedDriver(t *testing.T) {
 	w.Lane = model.Lane{Name: "normal", Driver: "opus", Model: "Opus 5.5", Effort: "high", PrevDriver: "sol", PrevModel: "Sol 6.2 xhigh", RouteReason: "2nd red CI",
 		Timebox: time.Hour, Start: t0.Add(-50 * time.Minute), AttemptStart: t0.Add(-10 * time.Minute)}
 	l := f.build().Lanes()[0]
-	if l.DriverText() != "Sol 6.2 xhigh -> Opus 5.5 high" || l.Driver.Reason != "2nd red CI" {
-		t.Errorf("driver %q %+v", l.DriverText(), l.Driver)
+	if d := l.Driver; d.PrevModel != "Sol 6.2 xhigh" || d.Model != "Opus 5.5" || d.Effort != "high" || d.Reason != "2nd red CI" {
+		t.Errorf("driver %+v", d)
 	}
 	if l.Elapsed != 10*time.Minute || l.Timebox != time.Hour {
 		t.Errorf("elapsed %v of %v, want the attempt's", l.Elapsed, l.Timebox)
@@ -367,7 +367,7 @@ func TestRespawnedDriver(t *testing.T) {
 	}
 	w.Lane = model.Lane{Driver: "sol"}
 	f.st.Panes[1].Model = "Sol 6.2"
-	if got := f.build().Lanes()[0].DriverText(); got != "Sol 6.2" {
+	if got := f.build().Lanes()[0].Driver.Model; got != "Sol 6.2" {
 		t.Errorf("pane model fallback %q", got)
 	}
 }
@@ -622,5 +622,25 @@ func TestUnknownDefaultBranchDoesNotShowFeatureBase(t *testing.T) {
 	g := f.build()
 	if len(g.Repos) != 1 || g.Repos[0].Base != UnknownBase {
 		t.Fatalf("repo base = %+v, want %q", g.Repos, UnknownBase)
+	}
+}
+
+func TestStageAt(t *testing.T) {
+	at := func(n int) time.Time { return t0.Add(time.Duration(n) * time.Minute) }
+	h := []model.WorkerEvent{{State: model.LaneWorking, At: at(0)}, {State: model.LanePROpen, At: at(20)}, {State: model.LaneCI, At: at(30)}}
+	for _, tc := range []struct {
+		i       int
+		started time.Time
+		want    Stage
+	}{
+		{0, at(25), StageClaimed},      // the first stage starts the lane
+		{1, at(10), StageWorking},      // before the PR
+		{1, at(25), StagePR},           // the review began on an open PR
+		{2, at(40), StageCI},           // after checks started
+		{1, time.Time{}, StageWorking}, // not started yet
+	} {
+		if got := stageAt(h, tc.i, tc.started); got != tc.want {
+			t.Errorf("stage %d started %v: %v, want %v", tc.i, tc.started, got, tc.want)
+		}
 	}
 }
