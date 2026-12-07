@@ -83,10 +83,11 @@ type Header struct {
 }
 
 // Label is a lane's text above its line, fitted to the room it has. The
-// driver and every stage's agent sit under the line, as hand-offs.
+// map draws the driver and every stage's agent under the line, as
+// hand-offs, so Driver is the lane's DriverText and takes no room in Box.
 type Label struct {
-	Box           Rect // the agent mark included
-	Ticket, Title string
+	Box                   Rect // the agent mark included
+	Ticket, Title, Driver string
 }
 
 // LaneBox is a laid out lane.
@@ -261,10 +262,7 @@ func Layout(g Graph, o Options) Diagram {
 				} else if uy, ok := ringY[rg.Under]; ok {
 					rb.Bar, rb.HasBar = [2]Point{{prX, min(uy, at.Y) + ringR}, {prX, max(uy, at.Y) - 9}}, true
 				}
-				obstacles = append(obstacles, Rect{Point{prX - ringR, at.Y - ringR}, Point{prX + ringR, at.Y + ringR}})
-				if rb.HasBar {
-					obstacles = append(obstacles, Rect{Point{prX - 2, rb.Bar[0].Y}, Point{prX + 2, rb.Bar[1].Y}})
-				}
+				obstacles = append(obstacles, rb.obstacles()...)
 				if len(rb.Tail) > 0 {
 					paths = append(paths, rb.Tail)
 				}
@@ -438,6 +436,25 @@ func segmentDistanceSquared(p, a, b Point) float32 {
 	return x*x + y*y
 }
 
+// DriverText is the lane's driver for its label, "old -> new" after a
+// respawn.
+func (l *Lane) DriverText() string {
+	cur := l.Driver.Model
+	if cur == "" {
+		cur = l.Driver.Preset
+	} else if l.Driver.Effort != "" {
+		cur += " " + l.Driver.Effort
+	}
+	if l.Driver.PrevModel != "" || l.Driver.PrevPreset != "" {
+		prev := l.Driver.PrevModel
+		if prev == "" {
+			prev = l.Driver.PrevPreset
+		}
+		return prev + " -> " + cur
+	}
+	return cur
+}
+
 // WaitText says what a queued lane waits for: "waits for ENG-3533 to merge".
 func (l *Lane) WaitText() string {
 	if len(l.WaitsFor) == 0 {
@@ -471,10 +488,7 @@ func (d *Diagram) FreeRight(band Rect) float32 {
 	}
 	for _, r := range d.Rings {
 		paths = append(paths, r.Tail)
-		obstacles = append(obstacles, Rect{Point{r.At.X - ringR, r.At.Y - ringR}, Point{r.At.X + ringR, r.At.Y + ringR}}, r.Label)
-		if r.HasBar {
-			obstacles = append(obstacles, Rect{Point{r.At.X - 2, r.Bar[0].Y}, Point{r.At.X + 2, r.Bar[1].Y}})
-		}
+		obstacles = append(append(obstacles, r.Label), r.obstacles()...)
 	}
 	for _, r := range d.Rails {
 		if r.Y1 > band.Min.Y && r.Y0 < band.Max.Y {
@@ -482,6 +496,16 @@ func (d *Diagram) FreeRight(band Rect) float32 {
 		}
 	}
 	return freeRight(band, paths, obstacles)
+}
+
+// obstacles are what a label must stop short of at r: the ring and the
+// bar to the ring it stacks on.
+func (r RingBox) obstacles() []Rect {
+	o := []Rect{{Point{r.At.X - ringR, r.At.Y - ringR}, Point{r.At.X + ringR, r.At.Y + ringR}}}
+	if r.HasBar {
+		o = append(o, Rect{Point{r.At.X - 2, r.Bar[0].Y}, Point{r.At.X + 2, r.Bar[1].Y}})
+	}
+	return o
 }
 
 // freeRight is how far right a label in band can reach before a line or
@@ -534,7 +558,7 @@ func LaneIconW(l *Lane) float32 {
 func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label {
 	iw := LaneIconW(l)
 	room := right - band.Min.X - iw
-	lb := Label{Ticket: l.Ticket, Title: l.Title}
+	lb := Label{Ticket: l.Ticket, Title: l.Title, Driver: l.DriverText()}
 	if lb.Ticket == "" {
 		lb.Ticket = l.Branch
 	}

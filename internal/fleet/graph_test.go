@@ -342,8 +342,8 @@ func TestRespawnedDriver(t *testing.T) {
 	w.Lane = model.Lane{Name: "normal", Driver: "opus", Model: "Opus 5.5", Effort: "high", PrevDriver: "sol", PrevModel: "Sol 6.2 xhigh", RouteReason: "2nd red CI",
 		Timebox: time.Hour, Start: t0.Add(-50 * time.Minute), AttemptStart: t0.Add(-10 * time.Minute)}
 	l := f.build().Lanes()[0]
-	if d := l.Driver; d.PrevModel != "Sol 6.2 xhigh" || d.Model != "Opus 5.5" || d.Effort != "high" || d.Reason != "2nd red CI" {
-		t.Errorf("driver %+v", d)
+	if l.DriverText() != "Sol 6.2 xhigh -> Opus 5.5 high" || l.Driver.Reason != "2nd red CI" {
+		t.Errorf("driver %q %+v", l.DriverText(), l.Driver)
 	}
 	if l.Elapsed != 10*time.Minute || l.Timebox != time.Hour {
 		t.Errorf("elapsed %v of %v, want the attempt's", l.Elapsed, l.Timebox)
@@ -367,7 +367,7 @@ func TestRespawnedDriver(t *testing.T) {
 	}
 	w.Lane = model.Lane{Driver: "sol"}
 	f.st.Panes[1].Model = "Sol 6.2"
-	if got := f.build().Lanes()[0].Driver.Model; got != "Sol 6.2" {
+	if got := f.build().Lanes()[0].DriverText(); got != "Sol 6.2" {
 		t.Errorf("pane model fallback %q", got)
 	}
 }

@@ -344,3 +344,46 @@ func TestMessagePillsAlignWithOwnerGroups(t *testing.T) {
 		t.Errorf("Pitwall pill %v overlaps You pill %v", nodes[NodePitwall].Box, nodes[NodeYou].Box)
 	}
 }
+
+func TestFreeRight(t *testing.T) {
+	d := Diagram{Width: 500,
+		Lanes: []LaneBox{{Path: []Point{{100, 0}, {100, 100}}}},
+		Rings: []RingBox{
+			{At: Point{300, 45}, Label: Rect{Point{284, 58}, Point{344, 74}}},
+			{At: Point{200, 120}, Bar: [2]Point{{200, 20}, {200, 111}}, HasBar: true},
+		},
+		Rails: []Rail{{X: 450, Y0: 0, Y1: 200}, {X: 250, Y0: 300, Y1: 400}},
+	}
+	band := func(x float32) Rect { return Rect{Point{x, 40}, Point{d.Width, 50}} }
+	for _, tc := range []struct {
+		x, want float32
+	}{
+		{10, 100 - labelGap},          // a lane's line
+		{110, 198 - labelGap},         // the bar down to a stacked ring
+		{210, 300 - ringR - labelGap}, // a ring; the rail at 250 ends above
+		{320, 446 - labelGap},         // the rail
+		{460, 500},                    // nothing: the map's edge
+	} {
+		if got := d.FreeRight(band(tc.x)); got != tc.want {
+			t.Errorf("from %v: %v, want %v", tc.x, got, tc.want)
+		}
+	}
+	// The ring's "#PR" sits under it, so a band there stops at the label.
+	if got := d.FreeRight(Rect{Point{210, 60}, Point{500, 70}}); got != 284-labelGap {
+		t.Errorf("under the ring: %v, want %v", got, 284-labelGap)
+	}
+}
+
+func TestBranchWords(t *testing.T) {
+	for _, tc := range []struct{ branch, ticket, want string }{
+		{"eng-3600-empty-chat", "ENG-3600", "Empty chat"},
+		{"eng-3600", "ENG-3600", ""},
+		{"fix_login-redirect", "", "Fix login redirect"},
+		{"eng-3600-élan", "ENG-3600", "Élan"},
+		{"eng-36", "ENG-3600", "Eng 36"},
+	} {
+		if got := branchWords(tc.branch, tc.ticket); got != tc.want {
+			t.Errorf("branchWords(%q, %q) = %q, want %q", tc.branch, tc.ticket, got, tc.want)
+		}
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -861,7 +863,7 @@ func (v *View) drawLabel(p pen, pc palette, f Frame, lb graph.LaneBox) {
 const (
 	hoFace = 14 // the small face
 	hoGap  = 4  // face to text, and the least space between two hand-offs
-	hoDrop = 11 // the line's y to the row's top
+	hoDrop = 14 // the line's y to the row's top, clear of a train's ring (11)
 	hoChk  = 11 // a finished stage's check, its gap included
 )
 
@@ -874,7 +876,7 @@ type handoff struct {
 	More    string  // after the current stage: "+qa", or "+2" for more
 	Done    bool    // a finished stage: dimmed, with a check
 	Compact bool    // too close to a neighbour: the face alone, hover names it
-	W       float32 // the full width, face and More included
+	W       float32 // the width drawn, face and More included
 }
 
 // Name is the hand-off as hover reads it: "Engineer · Neon, done".
@@ -885,18 +887,24 @@ func (h handoff) Name() string {
 	return h.Text + ", now"
 }
 
-// shortModel is a model's short name: "Neon" for gemini-4-neon.
+// shortModel is a model's short name, "Neon" for gemini-4-neon, or
+// preset when the id has none.
 func shortModel(id, preset string) string {
-	if id == "" {
-		return preset
+	return cmp.Or(chatin.ShortModel(id), preset)
+}
+
+// respawned is cur after a respawn from prev: "Sol → Opus".
+func respawned(prev, cur string) string {
+	if prev == "" {
+		return cur
 	}
-	w := strings.Fields(chatin.DriverLabel(id, "-"))
-	return strings.Join(w[:max(1, len(w)-1)], " ")
+	return prev + " → " + cur
 }
 
 // handoffText is "Role · model" for stage i of l, or for l itself when i
-// is -1. The current stage reads the lane's driver, "Sol → Opus" after a
-// respawn.
+// is -1. The current stage reads the lane's driver. A lane without stages
+// reads "Sol → Opus" after a respawn; on a staged lane the previous
+// driver is the last stage's, which has its own hand-off.
 func handoffText(l *graph.Lane, i int) string {
 	agent, face, model := l.Agent, l.Face, ""
 	if i >= 0 {
@@ -905,19 +913,24 @@ func handoffText(l *graph.Lane, i int) string {
 	}
 	if i < 0 || i == l.StageIndex {
 		model = cmp.Or(shortModel(l.Driver.Model, l.Driver.Preset), model)
-		if l.Driver.PrevModel != "" || l.Driver.PrevPreset != "" {
-			model = shortModel(l.Driver.PrevModel, l.Driver.PrevPreset) + " → " + model
-		}
 	}
-	if agent == "" {
-		return model
+	if len(l.Stages) == 0 {
+		model = respawned(shortModel(l.Driver.PrevModel, l.Driver.PrevPreset), model)
 	}
 	// The title's first word: "QA", "Frontend" for "Frontend engineer".
-	role := strings.ToUpper(agent[:1]) + agent[1:]
-	if face != nil && face.Title != "" {
-		role = strings.Fields(face.Title)[0]
+	role := ""
+	if face != nil {
+		if w := strings.Fields(face.Title); len(w) > 0 {
+			role = w[0]
+		}
 	}
-	if model == "" {
+	if r, n := utf8.DecodeRuneInString(agent); role == "" && n > 0 {
+		role = string(unicode.ToUpper(r)) + agent[n:]
+	}
+	switch {
+	case role == "":
+		return model
+	case model == "":
 		return role
 	}
 	return role + " · " + model
@@ -991,6 +1004,21 @@ func handoffs(d *graph.Diagram, lb graph.LaneBox, measure func(string) float32) 
 			out[k].Compact, out[k+1].Compact = true, true
 		}
 	}
+	for k := range out {
+		h := &out[k]
+		if !h.Compact {
+			continue
+		}
+		// Hover names a compact face; a "+qa" stays while it has room.
+		h.W = hoFace
+		if h.More != "" {
+			if w := hoFace + 2*hoGap + measure(h.More); h.X+w <= row(h.X) {
+				h.W = w
+			} else {
+				h.More = ""
+			}
+		}
+	}
 	return out
 }
 
@@ -1029,12 +1057,18 @@ func (v *View) drawHandoffs(p pen, pc palette, f Frame, lb graph.LaneBox, hs []h
 		if over && pt.X >= h.X && pt.X < h.X+hoFace && pt.Y >= y && pt.Y < y+hoFace {
 			hit, found = h, true
 		}
-		if !h.Compact {
+		switch {
+		case !h.Compact:
 			x += p.halo(graph.Point{X: x, Y: y - 1}, ft, theme.Small, col, h.Text, 1<<14)
 			if h.Done {
 				p.icon(graph.Point{X: x + 2 + 4.5, Y: y + hoFace/2}, 9, glyphDone, th.Muted)
 				x += hoChk
 			}
+		case h.Done:
+			// No room beside the face: the check sits on its corner.
+			c := graph.Point{X: h.X + hoFace - 1, Y: y + hoFace - 1}
+			p.disc(c, 4.5, pc.bg)
+			p.icon(c, 7, glyphDone, th.Muted)
 		}
 		if h.More != "" {
 			p.halo(graph.Point{X: x + hoGap, Y: y - 1}, th.UIFont, theme.Small, th.Muted, h.More, 1<<14)
@@ -1068,11 +1102,7 @@ func DriverText(l *graph.Lane) string {
 		}
 		return chatin.DriverLabel(id, effort)
 	}
-	cur := short(l.Driver.Model, l.Driver.Effort, l.Driver.Preset)
-	if l.Driver.PrevModel != "" || l.Driver.PrevPreset != "" {
-		return short(l.Driver.PrevModel, l.Driver.PrevEffort, l.Driver.PrevPreset) + " → " + cur
-	}
-	return cur
+	return respawned(short(l.Driver.PrevModel, l.Driver.PrevEffort, l.Driver.PrevPreset), short(l.Driver.Model, l.Driver.Effort, l.Driver.Preset))
 }
 
 // edgeColor is an arrow's color: the kind's color while fresh, grey after.

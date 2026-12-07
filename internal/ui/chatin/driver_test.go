@@ -23,3 +23,18 @@ func TestDriverLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestShortModel(t *testing.T) {
+	for _, tc := range []struct{ id, want string }{
+		{"gemini-4-neon", "Neon"},
+		{"claude-opus-5-5[1m]", "Opus"},
+		{"gpt-6-2-sol", "Sol"},
+		{"", ""},
+		{"[1m]", ""}, // only the 1M mark
+		{"claude-", ModelName("claude-")},
+	} {
+		if got := ShortModel(tc.id); got != tc.want {
+			t.Errorf("ShortModel(%q) = %q, want %q", tc.id, got, tc.want)
+		}
+	}
+}

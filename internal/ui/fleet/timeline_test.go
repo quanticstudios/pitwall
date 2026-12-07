@@ -52,13 +52,17 @@ func staged(l *graph.Lane, idx int, now time.Time, ss ...tlStage) *graph.Lane {
 	cur := ss[idx]
 	l.Agent, l.Face = cur.face.Name, cur.face
 	l.Driver.Model, l.Driver.Provider = cur.model, cur.prov
+	if idx > 0 {
+		l.Driver.PrevModel = ss[idx-1].model // as the daemon hands a stage off
+	}
 	return l
 }
 
 // fakeTimeline is the mock's Timeline: a three-stage chain under review,
 // a four-stage chain at frontend with a task queued behind it, a design
-// waiting for sign-off, a failed CI run, a question, and a chain whose
-// three hand-offs crowd Claimed and Working.
+// waiting for sign-off, a failed CI run, green checks waiting to merge, a
+// question with a task queued until it merges, a chain whose three
+// hand-offs crowd Claimed and Working, and two landed lanes.
 func fakeTimeline(now time.Time) Frame {
 	m := func(n int) time.Duration { return time.Duration(n) * time.Minute }
 	sol, opus, neon, sonnet := "gpt-6-2-sol", "claude-opus-5-5", "gemini-4-neon", "claude-sonnet-5-5"
@@ -101,10 +105,27 @@ func fakeTimeline(now time.Time) Frame {
 	fresh.Ticket = "ENG-3713"
 	fresh.StateSince, fresh.StateFor = now.Add(-20*time.Second), 20*time.Second
 
+	green := fakeLane{"t9", "ENG-3699", "Guard deny list in the usage docs", "eng-3699-guard-docs", claude, "claude-fable-5-2", "medium", model.LanePROpen, graph.StageCI, 0, m(26), m(26), m(30), 31, 2}.lane(now)
+	green.Agent, green.Face = "docs", &model.AgentFace{Name: "docs", Title: "Docs", Color: "#8A94A6", Glyph: "book"}
+	own(green, 685, model.CheckPass)
+
+	afterMerge := &graph.Lane{ID: FakeOrchestrator + "/q2", Owner: FakeOrchestrator, Task: "q2", Ticket: "ENG-3712", Title: "Log a line on daemon resume",
+		Queued: true, Lane: "small", Driver: graph.Driver{Provider: claude, Model: sonnet, Effort: "medium"},
+		WaitsFor: []graph.Wait{{Task: "t6", Ticket: "ENG-3711"}}, Land: graph.LandRail}
+
+	landed := func(id, ticket, title, branch string, prov model.Provider, mdl string, face *model.AgentFace, pr int, ago int) *graph.Lane {
+		l := fakeLane{id, ticket, title, branch, prov, mdl, "high", model.LaneMerged, graph.StageMerged, 0, m(ago + 30), m(30), m(30), 20, 3}.lane(now)
+		l.Agent, l.Face = face.Name, face
+		l.Land, l.Ring = graph.LandOwn, &graph.Ring{Branch: branch, Base: "main", PR: pr, State: model.PRMerged, CI: model.CheckPass}
+		return l
+	}
+	ticker := landed("t10", "ENG-3697", "Ticker wraps long hand-offs", "eng-3697-ticker-wrap", claude, opus, tlFrontend, 690, 18)
+	company := landed("t11", "ENG-3695", "Company row dims roles that are off", "eng-3695-company-dim", agy, neon, tlFrontend, 689, 60)
+
 	g := graph.Graph{
-		Orchestrators: []graph.Orchestrator{{ID: FakeOrchestrator, Name: "orchestrator", Provider: claude, Workers: 8, Queued: 1}},
+		Orchestrators: []graph.Orchestrator{{ID: FakeOrchestrator, Name: "orchestrator", Provider: claude, Workers: 9, Queued: 2}},
 		Repos: []graph.Repo{{Root: "/src/pitwall", Base: "main", Groups: []graph.Group{
-			{Name: graph.OwnGroup, Lanes: []*graph.Lane{chain, failed, front, queued, signoff, pushed, asks, crowd, fresh}},
+			{Name: graph.OwnGroup, Lanes: []*graph.Lane{chain, failed, front, queued, signoff, pushed, green, asks, afterMerge, crowd, fresh, ticker, company}},
 		}}},
 	}
 	return Frame{Graph: g, Now: now,
@@ -200,11 +221,12 @@ func TestNarrowPaneKeepsRail(t *testing.T) {
 		}
 		for _, lb := range d.Lanes {
 			for _, h := range handoffs(&d, lb, runes) {
-				end := h.X + hoFace
-				if !h.Compact {
-					end = h.X + h.W
+				end := h.X + h.W
+				if h.Compact && h.W > hoFace && h.More == "" {
+					t.Errorf("at %v %s %q is a face alone %v wide", w, lb.Lane.ID, h.Text, h.W)
 				}
-				if free := d.FreeRight(graph.Rect{Min: graph.Point{X: h.X, Y: lb.Y + hoDrop}, Max: graph.Point{X: d.Width, Y: lb.Y + hoDrop + hoFace}}); end > free && !h.Compact {
+				// A lone face has nowhere else to go; anything beside it must fit.
+				if free := d.FreeRight(graph.Rect{Min: graph.Point{X: h.X, Y: lb.Y + hoDrop}, Max: graph.Point{X: d.Width, Y: lb.Y + hoDrop + hoFace}}); end > free && h.W > hoFace {
 					t.Errorf("at %v %s %q ends at %v, past %v", w, lb.Lane.ID, h.Text, end, free)
 				}
 				if end > d.Rails[0].X-4 {
@@ -240,10 +262,11 @@ func TestLaneLabelText(t *testing.T) {
 }
 
 // TestTimelineShots draws the mock's Timeline states: the whole fleet,
-// the 692 dp pane beside the inspector, and hover on a crowded face.
+// tall enough for the landed lanes, the 692 dp pane beside the inspector,
+// and hover on a crowded face.
 func TestTimelineShots(t *testing.T) {
 	f := fakeTimeline(shotNow)
-	shot(t, "timeline-1010x800", image.Pt(1010, 800), &View{}, f, nil)
+	shot(t, "timeline-1010x1100", image.Pt(1010, 1100), &View{}, f, nil)
 	shot(t, "timeline-1440x800", image.Pt(1440, 800), &View{}, f, nil)
 	shot(t, "timeline-inspector-692-944x800", image.Pt(944, 800), &View{Selected: "t1"}, f, nil)
 	shot(t, "timeline-narrow-560x800", image.Pt(560, 800), &View{}, f, nil)
@@ -254,7 +277,7 @@ func TestTimelineShots(t *testing.T) {
 	}
 	shotIn(t, "timeline-light-1010x800", light, image.Pt(1010, 800), &View{}, f, nil)
 	v := &View{}
-	shot(t, "timeline-hover-crowded-1010x800", image.Pt(1010, 800), v, f, func(r *input.Router, i int) {
+	shot(t, "timeline-hover-crowded-1010x1100", image.Pt(1010, 1100), v, f, func(r *input.Router, i int) {
 		lb, _, ok := v.lane(f.Graph, "t7")
 		if !ok {
 			return
@@ -264,4 +287,64 @@ func TestTimelineShots(t *testing.T) {
 		p := f32.Pt(float32(v.origin.X)+h.X+hoFace/2+float32(i%2), float32(v.origin.Y)+lb.Y+hoDrop+hoFace/2)
 		r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p, Time: time.Duration(i+1) * time.Millisecond})
 	})
+}
+
+func TestHandoffText(t *testing.T) {
+	staged := &graph.Lane{Agent: "reviewer", Face: tlReviewer, StageIndex: 1,
+		Driver: graph.Driver{Model: "claude-opus-5-5", PrevModel: "gemini-4-neon"},
+		Stages: []graph.StageInfo{{Agent: "engineer", Face: tlEngineer, Model: "gemini-4-neon"}, {Agent: "reviewer", Face: tlReviewer}}}
+	for _, tc := range []struct {
+		name string
+		l    *graph.Lane
+		i    int
+		want string
+	}{
+		{"a stage hand-off is no respawn", staged, 1, "Reviewer · Opus"},
+		{"a finished stage keeps its model", staged, 0, "Engineer · Neon"},
+		{"a respawn without stages", &graph.Lane{Agent: "engineer", Face: tlEngineer, Driver: graph.Driver{Model: "claude-opus-5-5", PrevModel: "gpt-6-2-sol"}}, -1, "Engineer · Sol → Opus"},
+		{"a respawn known by preset", &graph.Lane{Driver: graph.Driver{Preset: "opus", PrevPreset: "sol-xhigh"}}, -1, "sol-xhigh → opus"},
+		{"no agent: the model alone", &graph.Lane{Driver: graph.Driver{Model: "gpt-6-2-sol"}}, -1, "Sol"},
+		{"no model: the preset", &graph.Lane{Agent: "qa", Face: tlQA, Driver: graph.Driver{Preset: "sonnet"}}, -1, "QA · sonnet"},
+		{"no face title: the agent's name", &graph.Lane{Agent: "émile", Face: &model.AgentFace{Title: "  "}, Driver: graph.Driver{Model: "claude-opus-5-5"}}, -1, "Émile · Opus"},
+		{"an id with no name", &graph.Lane{Agent: "qa", Driver: graph.Driver{Model: "[1m]", Preset: "p"}}, -1, "Qa · p"},
+		{"nothing", &graph.Lane{}, -1, ""},
+	} {
+		if got := handoffText(tc.l, tc.i); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	// The fixture's chain hands off as the daemon does, with PrevModel set.
+	if _, _, hs := tlHandoffs(t, 1000, "t1"); strings.Contains(hs[len(hs)-1].Text, "→") {
+		t.Errorf("staged lane's current hand-off %q joins models", hs[len(hs)-1].Text)
+	}
+}
+
+// TestHandoffsClearTheTrain: a lane's train, ring or done disc sits on its
+// line with an outer radius of 11 dp; a hand-off face and its halo start
+// below that.
+func TestHandoffsClearTheTrain(t *testing.T) {
+	const train = 9.5 + 3.0/2 // trainRot's ring and half its stroke
+	if top := float32(hoDrop) + hoFace/2 - (hoFace/2 + 1.5); top <= train {
+		t.Errorf("hand-off halo top %v dp under the line, inside the train's %v", top, train)
+	}
+}
+
+func TestCompactHandoffKeepsItsMore(t *testing.T) {
+	d, lb, _ := tlHandoffs(t, 1000, "t1")
+	lb.Lane.Stages = append(lb.Lane.Stages, graph.StageInfo{Agent: "docs"})
+	// Squeeze the reviewer's label: its face stays, with "+2" beside it.
+	narrow := func(s string) float32 {
+		if strings.Contains(s, "·") {
+			return 1000
+		}
+		return runes(s)
+	}
+	hs := handoffs(&d, lb, narrow)
+	rev := hs[len(hs)-1]
+	if !rev.Compact || rev.More != "+2" || rev.W != hoFace+2*hoGap+runes("+2") {
+		t.Errorf("reviewer %+v, want a compact face with +2", rev)
+	}
+	if !hs[0].Compact || !hs[0].Done || hs[0].W != hoFace {
+		t.Errorf("engineer %+v, want a lone done face", hs[0])
+	}
 }
