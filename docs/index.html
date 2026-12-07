@@ -357,14 +357,14 @@ pitwall wait --children \
       <div class="feature">
         <div class="text">
           <h3>See the whole fleet</h3>
-          <p><strong><kbd>Ctrl+Alt+F</kbd>, or the expand button on Crew, opens the fleet view: every worker on a map from claimed to merged.</strong> Each worker is a line through Working, Pushed, PR and CI into its repository's main branch. Stacked pull requests share a ring, and queued tasks wait at the station they need. Each line names the agent and model that runs it, and a respawn shows as "Sol xhigh → Opus high".</p>
-          <p>Click a worker to open its inspector: its timebox meter, its question with the answer buttons, its last messages, why its model was picked, and where its branch lands. <kbd>Enter</kbd> shows its tab, <kbd>Space</kbd> peeks at it, <kbd>M</kbd> draws the messages between agents, and <kbd>Esc</kbd> closes the view. The Android app has the same fleet as a list, with the workers that need you on top.</p>
+          <p><strong><kbd>Ctrl+Alt+F</kbd>, or the expand button on Crew, opens the fleet view.</strong> Triage lists the workers by what they need from you, and you answer approvals and sign-offs from the list. Timeline draws each worker as a lane into main, with every hand-off between agents below the line. <kbd>v</kbd> switches views.</p>
+          <p>Click a worker to open its inspector: its timebox, its question with the answer buttons, its cast and where its branch lands. <kbd>Enter</kbd> shows its tab, and <kbd>Esc</kbd> closes the view.</p>
           <pre class="term"><code>pitwall fleet set plan.json
 pitwall worktree new chat-tables \
   --lane small --ticket ENG-3531</code></pre>
         </div>
         <div class="media">
-          <div class="shot"><img src="media/fleet-view.webp" width="1440" height="860" loading="lazy" alt="The fleet view: lanes from Claimed through Working, Pushed, PR and CI into main. Two stacks, fleet/chat-tables #652 and fleet/browser-pane #651, hold workers on Sol, Neon, Sonnet and Opus; one is past its 30 minute timebox and asks a question, one has respawned from Sol xhigh to Opus high, and two queued tasks wait for a merge or a PR. On their own, one pull request has green checks and one merged at 13:56. The inspector on the right shows the asking worker's timebox meter, its question with Scroll, Wrap and Off, the last message, its driver, branch and where it lands"></div>
+          <div class="shot"><img src="media/fleet-view.webp" width="1090" height="800" loading="lazy" alt="The fleet view on Triage: workers grouped as Needs you, In flight, Queued and Landed today, with the asking worker's inspector open"></div>
         </div>
       </div>
 

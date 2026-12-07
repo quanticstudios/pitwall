@@ -3031,7 +3031,9 @@ and timebox, and the new agent starts with a fresh count of CI sends.
 When the start fails, the old agent keeps running with its retry state,
 and a notice says why.
 
-<img src="media/fleet-view.webp" alt="The fleet view: worker lanes from Claimed to the default branch, with a worker's inspector open" width="720">
+<img src="media/fleet-view.webp" alt="The fleet view on Triage: workers grouped as Needs you, In flight, Queued and Landed today, with the asking worker's inspector open" width="720">
+
+<img src="media/fleet-timeline.webp" alt="The fleet view on Timeline: worker lanes into main, with stage hand-offs drawn below each line" width="720">
 
 ### Resume after a usage limit
 
