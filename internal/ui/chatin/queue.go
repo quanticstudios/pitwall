@@ -315,6 +315,7 @@ func (c *Composer) head(gtx layout.Context, th *theme.Theme, env Env) layout.Dim
 		paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Rect{Min: image.Pt(0, y-hair), Max: image.Pt(w, y)}.Op())
 	}
 	put(func(gtx layout.Context) layout.Dimensions { return c.statusRow(gtx, th, env) })
+	put(func(gtx layout.Context) layout.Dimensions { return c.cacheRow(gtx, th, env) })
 	qs := c.stripQueue(env.Snap, gtx.Now)
 	if len(qs) == 0 {
 		return layout.Dimensions{Size: image.Pt(w, y)}

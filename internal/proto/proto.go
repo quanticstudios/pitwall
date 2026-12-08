@@ -336,7 +336,13 @@ const Version = 18
 // stage's pane id while the daemon retains its reply.
 //
 // Level 130 added AskStatus for asking a silent worker for its status.
-const Level = 130
+//
+// Level 131 added CacheRecap (CacheRecapLevel): restart a Claude Code
+// session from a recap once its prompt cache expired.
+const Level = 131
+
+// CacheRecapLevel is the level that added CacheRecap.
+const CacheRecapLevel = 131
 
 const FacesLevel = 128
 const StagesLevel = 127
@@ -659,6 +665,8 @@ func Since(msg any) int {
 		return RemoteDevProxyLevel
 	case AgentAvatar, AgentAvatarResult:
 		return FacesLevel
+	case CacheRecap:
+		return CacheRecapLevel
 	case ReopenSignOff:
 		return StagesLevel
 	case AskStatus:
@@ -1579,6 +1587,14 @@ type SecondOpinion struct {
 	Agent string
 }
 
+// CacheRecap restarts the Claude Code session in Pane from a recap the
+// daemon writes from its transcript, with no model call: /clear, then one
+// prompt that points at the recap. The daemon answers Error while the
+// agent works and for a pane that runs no Claude Code.
+type CacheRecap struct {
+	Pane string
+}
+
 // SetStatus sets the line of text under a tab's row, from `pitwall
 // status`; an empty Text clears it.
 type SetStatus struct {
@@ -1675,6 +1691,7 @@ var Messages = []any{
 	SyncRemoteDev{},
 	SendResult{},
 	ReopenSignOff{},
+	CacheRecap{},
 	AgentAvatar{}, AgentAvatarResult{},
 }
 

@@ -41,7 +41,9 @@ type Sidebar struct {
 	// Forks is whether the daemon supports terminal forks.
 	CloseDoneWorkers bool
 	Forks            bool
-	Profiles         map[string]config.Profile
+	// Recap is whether the daemon takes Restart from recap.
+	Recap    bool
+	Profiles map[string]config.Profile
 	// ExpandAll starts every group expanded, for a drawing of a session
 	// the window does not show (the session switcher's preview).
 	ExpandAll bool
@@ -370,6 +372,7 @@ const (
 	actWake
 	actReply
 	actPiP
+	actRecap
 	actCount
 )
 
@@ -603,6 +606,7 @@ type view struct {
 	agents        map[string][]model.AgentPane // a live tab's agent panes, when it has two or more
 	queued        map[string][]model.Task      // the session's queued tasks by the group they show under, "" for none
 	remote        map[string]bool              // a tab with an agent under remote control
+	cold          map[string]bool              // a tab whose idle Claude Code's prompt cache ran out
 	kids          map[string][]model.Workspace // a live tab's workers, its sub-rows after its agents' (model.State.Root)
 	own           map[string]*model.Activity   // a tab with workers: its own activity, which activity mixes theirs into
 	rootOf        map[string]string            // a live worker's root, the tab it hangs under
@@ -738,6 +742,12 @@ func buildView(gtx layout.Context, th *theme.Theme, st *model.State, session, ac
 			v.byProject[g] = append(v.byProject[g], ws)
 		}
 		v.activity[ws.ID] = tabActs[ws.ID]
+		if CacheCold(st, ws.ID, v.now) {
+			if v.cold == nil {
+				v.cold = map[string]bool{}
+			}
+			v.cold[ws.ID] = true
+		}
 		if ws.Status != "" {
 			v.status[ws.ID] = ws.Status
 		}

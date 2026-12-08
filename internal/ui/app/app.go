@@ -778,6 +778,7 @@ func (u *ui) layout(gtx gl.Context) {
 	u.sidebar.MachineLoad = u.cfg.Sidebar.MachineLoad
 	u.sidebar.CloseDoneWorkers = u.link().Level >= proto.CloseDoneWorkersLevel
 	u.sidebar.Forks = u.link().Level >= proto.ForkLevel
+	u.sidebar.Recap = u.link().Level >= proto.CacheRecapLevel
 	if u.sidebar.Slash == nil {
 		u.sidebar.Slash = new(chatin.SlashMenu)
 	}
@@ -1361,6 +1362,8 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.boardOn = false
 	case sidebar.AttachImage:
 		u.attachImage(st, e)
+	case sidebar.RestartRecap:
+		u.send(proto.CacheRecap{Pane: e.Pane})
 	case sidebar.CancelResume:
 		for _, a := range st.Activities {
 			if a.WorkspaceID == e.WorkspaceID && !a.Resumes.IsZero() {

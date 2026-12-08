@@ -8,12 +8,16 @@ import "github.com/quanticstudios/pitwall/internal/model"
 // Ungroup, NewWorktreeSession, MoveSession, MoveGroup, OpenSessions,
 // RunUpdate, ViewDiff, ViewFileDiff, CreatePR, Answer, OpenPR, MergePR,
 // RerunChecks, SendFailures, SendReview, Archive, NewTaskIn, DropTask,
-// OpenPort, OpenCompare, CancelResume, SecondOpinion, RequestChanges,
+// OpenPort, OpenCompare, CancelResume, RestartRecap, SecondOpinion, RequestChanges,
 // PictureInPicture, Peek.
 type Event any
 
 // CancelResume drops the resume after a usage limit of the tab's agents.
 type CancelResume struct{ WorkspaceID string }
+
+// RestartRecap restarts the Claude Code session in Pane from a recap
+// (proto.CacheRecap).
+type RestartRecap struct{ Pane string }
 
 // OpenSessions is a click on the session name in the header: show the
 // session switcher.

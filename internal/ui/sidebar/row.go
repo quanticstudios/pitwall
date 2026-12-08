@@ -218,6 +218,12 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 				return drawIcon(gtx, icPin, gtx.Dp(11), th.Readable(th.Muted, base), 0)
 			}})
 		}
+		if v.cold[ws.ID] {
+			// Quiet: the prompt cache ran out, so the next message re-reads the context.
+			items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
+				return drawIcon(gtx, icClock, gtx.Dp(11), th.Readable(th.TextQuiet, base), 0)
+			}})
+		}
 		if ws.Profile != "" {
 			items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
 				col := th.Primary

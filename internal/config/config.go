@@ -137,6 +137,7 @@ type Keys struct {
 	ChatSmaller     Binding `toml:"chat_text_smaller" group:"Agents" doc:"Make the desktop chat's text smaller by a point, as chat_text_bigger does"`
 	ChatReset       Binding `toml:"chat_text_reset" group:"Agents" doc:"Reset the desktop chat's text size to follow ui_size"`
 	ChatTerminal    Binding `toml:"chat_terminal" group:"Agents" doc:"Flip a Claude chat's tab between the chat and Claude Code's own TUI on the same conversation, for /config, /login and other screens the chat cannot draw; on a pane running Claude Code, flip it between the chat and its TUI. The window takes this key only on a chat tab or such a pane"`
+	RestartRecap    Binding `toml:"restart_recap" group:"Agents" doc:"Restart from recap: when the tab's Claude Code sits idle, /clear its session and start the new one from a recap pitwall writes from the transcript, with no model call, so the next message does not re-read an expired prompt cache. The old session stays resumable"`
 	ViewDiff        Binding `toml:"view_diff" group:"Review" doc:"View diff: the review view of the tab's changes since its default branch, committed or not, where you comment on lines and send the comments to the tab's agent"`
 	DiffPager       Binding `toml:"diff_pager" group:"Review" doc:"Open diff in pager: the same changes in your git pager in a new pane"`
 	StageTerminal   Binding `toml:"stage_terminal" group:"Review" doc:"Stage hunks in terminal: git add -p, then git reset -p to take hunks back, in a new pane in the tab's worktree, on the host for pitwall --host"`

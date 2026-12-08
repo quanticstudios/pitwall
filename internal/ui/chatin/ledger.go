@@ -314,6 +314,7 @@ func (c *Composer) ledgerBar(gtx layout.Context, th *theme.Theme, env Env) layou
 		}
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, chips),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.cacheLeft(gtx, th, env) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if metered {
 					return c.ledgerMeter(gtx, th, used, total)

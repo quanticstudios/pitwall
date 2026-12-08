@@ -205,6 +205,7 @@ func allMessages() []any {
 		},
 		SendResult{Pane: "a", Delivered: false, Queued: true, Reason: "claude is working on a turn", TimedOut: true, Err: ""},
 		ReopenSignOff{WorkspaceID: "w"},
+		CacheRecap{Pane: "a"},
 		AgentAvatar{Hash: "0123456789abcdef"},
 		AgentAvatarResult{Hash: "0123456789abcdef", Name: "designer.png", Data: []byte("png")},
 	}

@@ -358,6 +358,11 @@ type Pane struct {
 	// Claude's transcript, Codex's rollout or pi's session. "" until a hook
 	// names one. Not saved; the next hook after a restart names it again.
 	Transcript string `json:"-"`
+	// CacheExpires is when the prompt cache of a Claude Code session runs
+	// out, from its transcript's last main-thread reply; zero when unknown
+	// and for every other agent. CacheHour marks the one-hour cache.
+	CacheExpires time.Time `json:",omitzero"`
+	CacheHour    bool      `json:",omitempty"`
 	// HooksMissing marks a pane whose agent has hooks `pitwall hooks
 	// install` sets up, but none of them reported: the agent runs with a
 	// turn on its screen, or has run for a while, without one. The daemon
