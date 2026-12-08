@@ -647,6 +647,11 @@ func NewWith(o Options) (*Daemon, error) {
 	}
 	d.loadChats()
 	d.loadQueues()
+	for _, p := range d.st.Panes {
+		if p.CacheExpires.After(time.Now()) {
+			d.cacheTimer(p.ID, p.CacheExpires)
+		}
+	}
 	d.tidy()
 	d.st.Closed = model.PruneClosed(d.st.Closed, time.Now())
 	for i := range d.st.Closed {

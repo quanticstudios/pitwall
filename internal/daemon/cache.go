@@ -31,10 +31,11 @@ const (
 // shortcut: a last reply longer than this reads as no reply; read further back if one ever is.
 const cacheTailBytes = 2 << 20
 
-// cacheExpiry is when the prompt cache of a main-thread assistant line of
-// a Claude transcript runs out, and whether it is the one-hour cache;
-// ok false for any other line.
-func cacheExpiry(line []byte) (at time.Time, hour, ok bool) {
+// cacheLine is a main-thread assistant line of a Claude transcript: its
+// time, and the cache lifetime its writes say, 0 for a line that wrote
+// none (a pure cache read keeps the lifetime the entry had). ok false for
+// any other line.
+func cacheLine(line []byte) (at time.Time, ttl time.Duration, ok bool) {
 	var l struct {
 		Type        string `json:"type"`
 		IsSidechain bool   `json:"isSidechain"`
@@ -42,27 +43,33 @@ func cacheExpiry(line []byte) (at time.Time, hour, ok bool) {
 		Message     struct {
 			Usage *struct {
 				Creation *struct {
-					Hour int64 `json:"ephemeral_1h_input_tokens"`
+					Short int64 `json:"ephemeral_5m_input_tokens"`
+					Hour  int64 `json:"ephemeral_1h_input_tokens"`
 				} `json:"cache_creation"`
+				Written int64 `json:"cache_creation_input_tokens"`
 			} `json:"usage"`
 		} `json:"message"`
 	}
 	if !bytes.Contains(line, []byte(`"usage"`)) || json.Unmarshal(line, &l) != nil || l.Type != "assistant" || l.IsSidechain || l.Message.Usage == nil {
-		return time.Time{}, false, false
+		return time.Time{}, 0, false
 	}
 	t, err := time.Parse(time.RFC3339Nano, l.Timestamp)
 	if err != nil {
-		return time.Time{}, false, false
+		return time.Time{}, 0, false
 	}
-	hour = l.Message.Usage.Creation != nil && l.Message.Usage.Creation.Hour > 0
-	if hour {
-		return t.Add(cacheLong), true, true
+	switch u := l.Message.Usage; {
+	case u.Creation != nil && u.Creation.Hour > 0:
+		ttl = cacheLong
+	case u.Creation != nil && u.Creation.Short > 0 || u.Creation == nil && u.Written > 0:
+		ttl = cacheShort
 	}
-	return t.Add(cacheShort), false, true
+	return t, ttl, true
 }
 
-// lastCacheExpiry is cacheExpiry of the last main-thread assistant line
-// in the transcript at path.
+// lastCacheExpiry is when the prompt cache of the transcript at path runs
+// out, and whether it is the one-hour cache: its last main-thread reply's
+// time plus the lifetime the last reply that wrote to the cache gave,
+// five minutes when none did.
 func lastCacheExpiry(path string) (at time.Time, hour, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -80,18 +87,28 @@ func lastCacheExpiry(path string) (at time.Time, hour, ok bool) {
 	}
 	for len(b) > 0 {
 		i := bytes.LastIndexByte(b[:len(b)-1], '\n')
-		if at, hour, ok := cacheExpiry(b[i+1:]); ok {
-			return at, hour, true
-		}
+		t, ttl, ok := cacheLine(b[i+1:])
 		b = b[:i+1]
+		if !ok {
+			continue
+		}
+		if at.IsZero() {
+			at = t
+		}
+		if ttl > 0 {
+			return at.Add(ttl), ttl == cacheLong, true
+		}
 	}
-	return time.Time{}, false, false
+	if at.IsZero() {
+		return time.Time{}, false, false
+	}
+	return at.Add(cacheShort), false, true
 }
 
 // recapPromptRunes is the most of each prompt a recap keeps, and
 // recapReplyRunes of the last reply.
 const (
-	recapPromptRunes = 140
+	recapPromptRunes = 280
 	recapReplyRunes  = 4000
 	recapPrompts     = 30
 )
@@ -195,19 +212,25 @@ func (d *Daemon) cacheSoon(pane, path string) {
 		return
 	}
 	p.CacheExpires, p.CacheHour = at, hour
+	d.cacheTimer(pane, at)
+	d.changed()
+}
+
+// cacheTimer pushes the state when pane's prompt cache runs out at at:
+// nothing else changes then, and the push redraws the sidebar's marker.
+// Callers hold d.mu.
+func (d *Daemon) cacheTimer(pane string, at time.Time) {
 	if d.cacheTimers == nil {
 		d.cacheTimers = map[string]*time.Timer{}
 	}
 	if t := d.cacheTimers[pane]; t != nil {
 		t.Stop()
 	}
-	// why: nothing else changes when a cache runs out; the push redraws the sidebar's marker.
 	d.cacheTimers[pane] = time.AfterFunc(time.Until(at), func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.changed()
 	})
-	d.changed()
 }
 
 // recapWait is how long cacheRecapRun waits for /clear's new session.
@@ -252,16 +275,21 @@ func (d *Daemon) cacheRecapRun(m proto.CacheRecap) error {
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		return err
 	}
-	if err := d.send(proto.Send{Pane: m.Pane, Text: "/clear"}); err != nil {
+	// why: a plain prompt, as typed; a send's "message from a script" header would make /clear a message.
+	if err := d.prompt(proto.Prompt{Pane: m.Pane, Text: "/clear"}); err != nil {
 		return fmt.Errorf("restart from recap: %w", err)
 	}
 	go d.recapPrompt(m.Pane, sp.SessionID, file)
 	return nil
 }
 
-// recapPrompt sends pane the prompt that points at the recap in file once
-// a session other than old starts there, for recapWait at most.
+// recapPrompt types the prompt that points at the recap in file into
+// pane once a session other than old starts there and takes it, for
+// recapWait at most.
 func (d *Daemon) recapPrompt(pane, old, file string) {
+	text := "Your context was cleared so the next message does not re-read it uncached. " +
+		"A recap of the earlier session is in " + file + ": read it, then tell me in a few lines where things were left."
+	var err error
 	for end := time.Now().Add(recapWait); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
 		d.mu.Lock()
 		i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == pane })
@@ -273,14 +301,12 @@ func (d *Daemon) recapPrompt(pane, old, file string) {
 		if i < 0 {
 			return
 		}
-		if sid != "" && sid != old {
-			text := "Your context was cleared so the next message does not re-read it uncached. " +
-				"A recap of the earlier session is in " + file + ": read it, then tell me in a few lines where things were left."
-			if err := d.send(proto.Send{Pane: pane, Text: text}); err != nil {
-				log.Printf("restart from recap: pane %s: %v", pane, err)
-			}
+		if sid == "" || sid == old {
+			continue
+		}
+		if err = d.prompt(proto.Prompt{Pane: pane, Text: text}); err == nil {
 			return
 		}
 	}
-	log.Printf("restart from recap: pane %s started no new session after /clear", pane)
+	log.Printf("restart from recap: pane %s: no prompt after /clear: %v", pane, cmp.Or[error](err, errors.New("no new session")))
 }

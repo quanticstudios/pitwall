@@ -325,7 +325,8 @@ the last reply, the open tasks, the files changed, the branch and the old
 session's id. The recap goes to `recaps/<session id>.md` in pitwall's state
 directory. pitwall then sends `/clear`, waits for the new session to start,
 and sends one prompt that points at the recap and asks where things were
-left, in a few lines. The old session stays on disk: `claude --resume <id>`
+left, in a few lines. The recap sits outside the project, so Claude Code may ask
+to read it. The old session stays on disk: `claude --resume <id>`
 restores it whole.
 
 Codex, Antigravity and other agents show no timer: pitwall does not know

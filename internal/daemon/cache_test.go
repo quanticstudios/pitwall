@@ -18,8 +18,10 @@ func TestLastCacheExpiry(t *testing.T) {
 	}{
 		// A subagent's later reply keeps the main thread's cache.
 		{"hour.jsonl", at("2026-12-08T11:00:05Z"), true, true},
-		// The last reply wrote no 1h tokens: five minutes from it.
+		// The last reply wrote five-minute tokens: five minutes from it.
 		{"five.jsonl", at("2026-12-08T10:35:00.5Z"), false, true},
+		// The last reply only read the cache, which keeps the hour an earlier write gave it.
+		{"read.jsonl", at("2026-12-08T11:30:00.5Z"), true, true},
 		{"none.jsonl", time.Time{}, false, false},
 		{"missing.jsonl", time.Time{}, false, false},
 	} {
@@ -51,7 +53,7 @@ func TestCacheRecap(t *testing.T) {
 		"Branch: fix-login",
 		"claude --resume abc-123",
 		"- Fix the login bug in auth.go",
-		"- " + strings.Repeat("long ", 30)[:recapPromptRunes-1] + "…",
+		"- " + strings.Repeat("long ", 60)[:recapPromptRunes-1] + "…",
 		"Tests pass; CI next.",
 		"- [in_progress] Run CI",
 		"- [pending] Open the PR",
