@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -13,25 +14,35 @@ import (
 const (
 	MinWidth   = 560 // the map without the node column; fits a 692 dp pane
 	NodeColumn = 190 // the message nodes' column, left of the map when Messages is on
-	Pitch      = 60  // lane to lane: the label above the line, hand-offs below
-	headerTop  = 60  // first group header's baseline
-	laneDrop   = 36  // header baseline to its first lane
-	groupGap   = 54  // last lane to the next header's baseline
-	repoGap    = 40  // extra space above a repo after the first
-	leftPad    = 30  // map edge to the Claimed station
-	rightPad   = 70  // base rail to the map's right edge
-	joinRise   = 40  // the 45 degree join into the base rail
-	ringR      = 11
-	iconW      = 23 // the agent mark and its gap before a label's text
-	labelGap   = 8
-	hitHalf    = Pitch / 2
+	// A lane is one block: its title row, then its line TitleDrop below
+	// the row's top, then the earlier stages under the line when it has
+	// any. BlockGap separates two blocks.
+	BlockH       = 34
+	BlockStagesH = 52
+	BlockGap     = 16
+	TitleDrop    = 27
+	Pitch        = BlockH + BlockGap // lane to lane, when neither has earlier stages
+	headerTop    = 54                // first group header row's top
+	headerH      = 30                // a header row's top to its first lane's title row
+	groupGap     = 6                 // added after a group's last block
+	repoGap      = 40                // extra space above a repo after the first
+	leftPad      = 30                // map edge to the Claimed station
+	rightPad     = 70                // base rail to the map's right edge
+	joinRise     = 40                // the 45 degree join into the base rail
+	ringR        = 11
+	iconW        = 22  // the face, left of Claimed, and its gap before the ticket
+	faceLeft     = 9   // the face's left edge, left of Claimed
+	ticketMax    = 112 // the widest the ticket column gets
+	labelGap     = 8
+	hitHalf      = Pitch / 2
 )
 
-// stationFrac places each stage between Claimed (0) and the rail (1).
-var stationFrac = [...]float32{
-	StageClaimed: 0, StageWorking: 150.0 / 740, StagePushed: 310.0 / 740,
-	StagePR: 460.0 / 740, StageCI: 600.0 / 740, StageMerged: 1,
-}
+// stationFrac is each stage's share of Claimed to the rail, the mock's
+// Working, Pushed, PR, CI and rail: Working to Pushed takes 41%, room
+// for the timebox. Working is at least workingMin from Claimed.
+var stationFrac = [...]float32{StageWorking: .10, StagePushed: .41, StagePR: .14, StageCI: .165, StageMerged: .185}
+
+const workingMin = 92
 
 // Point and Rect are in dp, y down.
 type Point struct{ X, Y float32 }
@@ -80,6 +91,7 @@ type Header struct {
 	Box  Rect
 	// Floor is the top of its first row's line, where its mask stops.
 	Floor float32
+	Count int // the group's lanes, for the row's count
 }
 
 // Label is a lane's text above its line, fitted to the room it has. The
@@ -88,6 +100,7 @@ type Header struct {
 type Label struct {
 	Box                   Rect // the agent mark included
 	Ticket, Title, Driver string
+	TitleX                float32 // where the title starts, past the ticket column
 }
 
 // LaneBox is a laid out lane.
@@ -97,7 +110,7 @@ type LaneBox struct {
 	Path  []Point // Claimed to its ring, or into the rail
 	Label Label
 	Wait  Rect // a queued lane's "waits for" text, else zero
-	Hit   Rect
+	Hit   Rect // the whole block, which hover and selection fill
 }
 
 // RingBox is a laid out pull request ring.
@@ -156,8 +169,13 @@ func Layout(g Graph, o Options) Diagram {
 	}
 	mapW := max(MinWidth, o.Width-left)
 	d := Diagram{Width: left + mapW, anchor: map[string]Point{}}
-	for s := StageClaimed; s <= StageMerged; s++ {
-		d.stageX[s] = left + leftPad + stationFrac[s]*(mapW-leftPad-rightPad)
+	span := mapW - leftPad - rightPad
+	first := max(stationFrac[StageWorking]*span, workingMin)
+	k := (span - first) / (span * (1 - stationFrac[StageWorking]))
+	d.stageX[StageClaimed] = left + leftPad
+	d.stageX[StageWorking] = d.stageX[StageClaimed] + first
+	for s := StagePushed; s <= StageMerged; s++ {
+		d.stageX[s] = d.stageX[s-1] + stationFrac[s]*span*k
 	}
 	for s, n := range []string{StageClaimed: "Claimed", StageWorking: "Working", StagePushed: "Pushed", StagePR: "PR", StageCI: "CI"} {
 		if n != "" {
@@ -176,6 +194,12 @@ func Layout(g Graph, o Options) Diagram {
 		return false
 	}
 	rail := func(y float32) []Point { return []Point{{baseX - joinRise, y}, {baseX, y - joinRise}} }
+	// The ticket column is as wide as the widest ticket, so titles line up.
+	ticketW := float32(0)
+	for _, l := range g.Lanes() {
+		ticketW = max(ticketW, measure(cmp.Or(l.Ticket, l.Branch)))
+	}
+	ticketW = min(ticketW, ticketMax)
 
 	y := float32(headerTop)
 	ownerSpan := map[string][2]float32{}
@@ -184,13 +208,14 @@ func Layout(g Graph, o Options) Diagram {
 		if ri > 0 {
 			y += repoGap
 		}
-		r := Rail{Root: repo.Root, Base: repo.Base, X: baseX, Y0: y - 10, Label: Point{baseX, y - 30}}
+		r := Rail{Root: repo.Root, Base: repo.Base, X: baseX, Y0: y - 6, Label: Point{baseX, y - 24}}
 		for _, gr := range repo.Groups {
-			h := Header{Text: gr.Name, At: Point{cx, y}, Floor: y + laneDrop - 5}
+			hx := cx - faceLeft
+			h := Header{Text: gr.Name, At: Point{hx, y + 15}, Floor: y + headerH - 6, Count: len(gr.Lanes)}
 			if gr.Ring != nil {
 				h.PR = gr.Ring.PR
 			}
-			h.Box = Rect{Point{cx, y - 14}, Point{cx + measure(h.Text), y + 4}}
+			h.Box = Rect{Point{hx, y}, Point{hx + measure(h.Text), y + 18}}
 			if visible(h.Box.Min.Y, h.Box.Max.Y) {
 				d.Headers = append(d.Headers, h)
 			}
@@ -203,10 +228,11 @@ func Layout(g Graph, o Options) Diagram {
 			for _, l := range gr.Lanes {
 				direct[l.Ring] = true
 			}
-			nextY := y + laneDrop
-			row := func() float32 {
-				y = nextY
-				nextY += Pitch
+			// nextTop is the next block's title row; a row's y is its line.
+			nextTop := y + headerH
+			row := func(l *Lane) float32 {
+				y = nextTop + TitleDrop
+				nextTop += BlockHeight(l) + BlockGap
 				return y
 			}
 			for _, l := range gr.Lanes {
@@ -218,10 +244,10 @@ func Layout(g Graph, o Options) Diagram {
 				for _, rg := range slices.Backward(chain) {
 					ringOrder = append(ringOrder, rg)
 					if !direct[rg] {
-						ringY[rg] = row()
+						ringY[rg] = row(nil)
 					}
 				}
-				ys[l] = row()
+				ys[l] = row(l)
 				if l.Land == LandGroup {
 					members[l.Ring] = append(members[l.Ring], l)
 				} else if l.Land == LandOwn {
@@ -253,7 +279,12 @@ func Layout(g Graph, o Options) Diagram {
 			var obstacles []Rect
 			for _, rg := range ringOrder {
 				at := Point{prX, ringY[rg]}
-				rb := RingBox{Ring: rg, At: at, Label: Rect{Point{prX - 16, at.Y + 13}, Point{prX + 44, at.Y + 29}},
+				label := Rect{Point{prX - 16, at.Y + 13}, Point{prX + 44, at.Y + 29}}
+				if !rg.Group && direct[rg] {
+					// A lane's own PR names itself in the lane's title row.
+					label = Rect{Point{prX - 22, at.Y - TitleDrop - 2}, Point{prX + 22, at.Y - TitleDrop + 15}}
+				}
+				rb := RingBox{Ring: rg, At: at, Label: label,
 					Hit: Rect{Point{prX - 14, at.Y - 14}, Point{prX + 14, at.Y + 14}}}
 				if rg.Under == nil {
 					if rg.Group || !direct[rg] {
@@ -286,8 +317,9 @@ func Layout(g Graph, o Options) Diagram {
 					// The hatch extends beyond the route of a stacked lane.
 					hitX = max(hitX, d.stageX[StageCI])
 				}
+				top := ly - TitleDrop
 				lb := LaneBox{Lane: l, Y: ly, Path: paths[i],
-					Hit: Rect{Point{cx - 12, ly - hitHalf}, Point{hitX + 12, ly + hitHalf}}}
+					Hit: Rect{Point{cx - faceLeft - 12, top - 6}, Point{max(hitX, baseX) + 14, top + BlockHeight(l) + 4}}}
 				d.anchor[l.ID] = Point{min(d.StageX(l.Stage), end.X), ly}
 				switch l.Stage {
 				case StageMerged:
@@ -298,22 +330,23 @@ func Layout(g Graph, o Options) Diagram {
 				if !visible(lb.Hit.Min.Y, lb.Hit.Max.Y) && !pathVisible(lb.Path) {
 					continue
 				}
-				band := Rect{Point{cx, ly - 27}, Point{d.Width, ly - 9}}
-				// Past the PR station, trains' text runs under the lane above.
-				right := min(prX-ringR-labelGap, freeRight(band, paths, obstacles))
-				lb.Label = fit(l, band, right, measure)
+				band := Rect{Point{cx - faceLeft, top - 2}, Point{d.Width, top + 17}}
+				// The title row stops short of the "#PR" a lane's own PR
+				// writes at the PR station.
+				right := min(prX-24, freeRight(band, paths, obstacles))
+				lb.Label = fit(l, band, right, ticketW, measure)
 				if l.Queued {
 					w := measure(l.WaitText())
-					lb.Wait = Rect{Point{cx + 18, ly - 7}, Point{min(cx+18+w, prX-ringR-labelGap), ly + 9}}
+					lb.Wait = Rect{Point{cx + 12, ly - 8}, Point{min(cx+12+w, prX-ringR-labelGap), ly + 8}}
 				}
 				d.Lanes = append(d.Lanes, lb)
 			}
-			y += groupGap
+			y = nextTop + groupGap
 		}
-		r.Y1 = y - groupGap + 20
+		r.Y1 = y - 14
 		d.Rails = append(d.Rails, r)
 	}
-	d.Height = y - groupGap + 40
+	d.Height = y + 6
 	if o.Messages {
 		const (
 			nodeHalfH = float32(21)
@@ -335,7 +368,7 @@ func Layout(g Graph, o Options) Diagram {
 			if sp, ok := ownerSpan[or.ID]; ok {
 				atY = (sp[0] + sp[1]) / 2
 			} else {
-				atY = max(float32(headerTop+laneDrop), prevBottom+nodeGap+nodeHalfH)
+				atY = max(float32(headerTop+headerH+TitleDrop), prevBottom+nodeGap+nodeHalfH)
 			}
 			atY = max(atY, prevBottom+nodeGap+nodeHalfH)
 			place(or.ID, or.Name, atY)
@@ -543,26 +576,41 @@ func segMinX(a, b Point, y0, y1 float32) (float32, bool) {
 	return min(at(lo), at(hi)), true
 }
 
-// LaneIconW is the dp width reserved ahead of a lane's label text for its
-// agent mark or the current stage's face.
-func LaneIconW(l *Lane) float32 {
-	if l == nil || (l.Agent == "" && l.Face == nil) {
-		return iconW
+// LaneIconW is the dp width ahead of a lane's ticket: its face, or its
+// agent's mark, and the gap after it.
+func LaneIconW(*Lane) float32 { return iconW }
+
+// EarlierStages are the stages l finished before its current one, which
+// the map writes under its line; nil for a lane with one stage.
+func (l *Lane) EarlierStages() []StageInfo {
+	if l == nil || l.Queued || l.StageIndex <= 0 {
+		return nil
 	}
-	return 27 // 20dp face + 7dp gap
+	return l.Stages[:min(l.StageIndex, len(l.Stages))]
+}
+
+// BlockHeight is a lane's block from its title row's top: taller when it
+// has earlier stages to write under its line. A nil lane is a ring's row.
+func BlockHeight(l *Lane) float32 {
+	if len(l.EarlierStages()) > 0 {
+		return BlockStagesH
+	}
+	return BlockH
 }
 
 // fit shortens the title, then drops it, then shortens the ticket, until
-// the label fits between band's left and right. A title that only repeats
-// the branch reads as words, "Empty chat" for eng-3600-empty-chat.
-func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label {
+// the label fits between band's left and right. The ticket takes a column
+// ticketW wide, so titles line up. A worker with no title reads its
+// branch: in the ticket's place with no ticket, else as words, "Empty
+// chat" for eng-3600-empty-chat.
+func fit(l *Lane, band Rect, right, ticketW float32, measure func(string) float32) Label {
 	iw := LaneIconW(l)
 	room := right - band.Min.X - iw
 	lb := Label{Ticket: l.Ticket, Title: l.Title, Driver: l.DriverText()}
 	if lb.Ticket == "" {
 		lb.Ticket = l.Branch
 	}
-	if l.Branch != "" && strings.EqualFold(lb.Title, l.Branch) {
+	if l.Branch != "" && (lb.Title == "" || strings.EqualFold(lb.Title, l.Branch)) {
 		lb.Title = "" // with no ticket the branch is already the label's ticket
 		if l.Ticket != "" {
 			lb.Title = branchWords(l.Branch, l.Ticket)
@@ -571,22 +619,24 @@ func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label 
 	if strings.EqualFold(lb.Title, lb.Ticket) {
 		lb.Title = ""
 	}
-	full := lb.Title
-	width := func(lb Label) float32 {
-		w := measure(lb.Ticket)
-		if lb.Title != "" {
-			w += labelGap + measure(lb.Title)
-		}
-		return w
+	col := ticketW
+	if lb.Ticket == "" {
+		col = 0
 	}
-	if width(lb) > room {
-		lb.Title = shorten(full, room-(width(Label{Ticket: lb.Ticket})+labelGap), measure)
+	col = min(col, max(0, room))
+	if measure(lb.Ticket) > col {
+		lb.Ticket = shorten(lb.Ticket, col, measure)
 	}
-	if width(lb) > room {
-		lb.Title = ""
-		lb.Ticket = shorten(lb.Ticket, room, measure)
+	lb.TitleX = band.Min.X + iw
+	if col > 0 {
+		lb.TitleX += col + labelGap
 	}
-	lb.Box = Rect{band.Min, Point{band.Min.X + iw + width(lb), band.Max.Y}}
+	lb.Title = shorten(lb.Title, band.Min.X+iw+room-lb.TitleX, measure)
+	end := band.Min.X + iw + measure(lb.Ticket)
+	if lb.Title != "" {
+		end = lb.TitleX + measure(lb.Title)
+	}
+	lb.Box = Rect{band.Min, Point{end, band.Max.Y}}
 	if lb.Ticket == "" && lb.Title == "" {
 		lb.Box.Max.X = band.Min.X + min(iw, max(0, right-band.Min.X))
 	}

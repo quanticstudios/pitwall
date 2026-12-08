@@ -84,7 +84,10 @@ func TestLongLabelShortens(t *testing.T) {
 	for _, l := range d.Lanes {
 		if l.Lane.Task == "title-only" {
 			label := l.Label
-			want := float32(iconW + labelGap + 7*len(label.Title))
+			want := float32(iconW + 7*len(label.Title)) // no ticket, so no column
+			if label.TitleX != label.Box.Min.X+iconW {
+				t.Errorf("title-only label starts at %v, want right after its icon at %v", label.TitleX, label.Box.Min.X+iconW)
+			}
 			if label.Title == "" || label.Ticket != "" || label.Box.Max.X-label.Box.Min.X < want {
 				t.Errorf("title-only label %+v, want width at least %v", label, want)
 			}
@@ -104,15 +107,21 @@ func TestLongLabelShortens(t *testing.T) {
 func TestLayoutGeometry(t *testing.T) {
 	g := many(9).build()
 	d := Layout(g, Options{})
-	if d.Width != MinWidth || d.StageX(StageClaimed) != 30 || abs(d.StageX(StagePR)-(30+460.0/740*(MinWidth-100))) > 0.01 || d.StageX(StageMerged) != MinWidth-rightPad {
+	// Working sits workingMin past Claimed on a narrow map; the rest share
+	// what is left in the mock's proportions.
+	span := float32(MinWidth - leftPad - rightPad)
+	wantPR := 30 + workingMin + (stationFrac[StagePushed]+stationFrac[StagePR])*span*(span-workingMin)/(span*(1-stationFrac[StageWorking]))
+	if d.Width != MinWidth || d.StageX(StageClaimed) != 30 || d.StageX(StageWorking) != 30+workingMin || abs(d.StageX(StagePR)-wantPR) > 0.01 || abs(d.StageX(StageMerged)-(MinWidth-rightPad)) > 0.01 {
 		t.Errorf("width %v stations %v %v %v, want the %v map", d.Width, d.StageX(StageClaimed), d.StageX(StagePR), d.StageX(StageMerged), MinWidth)
 	}
 	m := Layout(g, Options{Messages: true})
 	if m.StageX(StageClaimed) != NodeColumn+30 || len(m.Nodes) != 3 || len(d.Nodes) != 0 {
 		t.Errorf("messages: claimed at %v, nodes %d / %d", m.StageX(StageClaimed), len(m.Nodes), len(d.Nodes))
 	}
-	if w := Layout(g, Options{Width: 1680}); w.StageX(StageMerged) != 1680-rightPad {
+	if w := Layout(g, Options{Width: 1680}); abs(w.StageX(StageMerged)-(1680-rightPad)) > 0.01 {
 		t.Errorf("wide: rail at %v", w.StageX(StageMerged))
+	} else if wp := (w.StageX(StagePushed) - w.StageX(StageWorking)) / (w.StageX(StageMerged) - w.StageX(StageClaimed)); abs(wp-0.41) > 0.001 {
+		t.Errorf("wide: Working to Pushed takes %v of the map, want 0.41", wp)
 	}
 	// The group ring sits on its middle member's row; only bottom rings
 	// have a tail into the rail, stacked ones a bar.
@@ -216,11 +225,15 @@ func TestTwoReposTwoRails(t *testing.T) {
 func TestHit(t *testing.T) {
 	d := Layout(stack3().build(), Options{Messages: true})
 	a, b := d.Lanes[0], d.Lanes[1]
-	if h := d.Hit(Point{d.StageX(StageWorking), a.Y + 20}); h.Kind != HitLane || h.Lane != a.Lane {
-		t.Errorf("row a: %+v", h)
+	// A lane's block runs from above its title row to just under its line.
+	if h := d.Hit(Point{d.StageX(StageWorking), a.Y + 9}); h.Kind != HitLane || h.Lane != a.Lane {
+		t.Errorf("under a's line: %+v", h)
 	}
 	if h := d.Hit(Point{d.StageX(StageWorking), b.Y - 20}); h.Kind != HitLane || h.Lane != b.Lane {
-		t.Errorf("row b: %+v", h)
+		t.Errorf("b's title row: %+v", h)
+	}
+	if h := d.Hit(Point{d.StageX(StageWorking), a.Y + 14}); h.Kind != HitNone {
+		t.Errorf("the gap between a and b: %+v", h)
 	}
 	if h := d.Hit(Point{d.StageX(StagePR) + 5, b.Y}); h.Kind != HitRing || h.Ring != b.Lane.Ring {
 		t.Errorf("b's ring: %+v", h)
@@ -391,5 +404,50 @@ func TestBranchWords(t *testing.T) {
 		if got := branchWords(tc.branch, tc.ticket); got != tc.want {
 			t.Errorf("branchWords(%q, %q) = %q, want %q", tc.branch, tc.ticket, got, tc.want)
 		}
+	}
+}
+
+// TestLaneBlocks checks that each lane is one block: its title row and
+// line inside it, 16 dp to the next block, taller with earlier stages to
+// write under its line, and a header row that counts the group.
+func TestLaneBlocks(t *testing.T) {
+	one := &Lane{ID: "one", Ticket: "ENG-1", Title: "One stage", Stage: StageWorking, State: model.LaneWorking}
+	two := &Lane{ID: "two", Ticket: "ENG-2", Title: "Two stages", Stage: StagePR, State: model.LaneWorking, StageIndex: 1,
+		Stages: []StageInfo{{Agent: "engineer"}, {Agent: "reviewer", At: StagePR}}}
+	last := &Lane{ID: "last", Branch: "n3-sidebar", Title: "Sidebar host sections", Stage: StageWorking, State: model.LaneWorking}
+	g := Graph{Repos: []Repo{{Root: "/r", Base: "main", Groups: []Group{{Name: OwnGroup, Lanes: []*Lane{one, two, last}}}}}}
+	d := Layout(g, Options{Width: 1000})
+	if len(d.Lanes) != 3 || len(d.Headers) != 1 {
+		t.Fatalf("%d lanes, %d headers", len(d.Lanes), len(d.Headers))
+	}
+	if h := d.Headers[0]; h.Count != 3 || h.Box.Max.Y > d.Lanes[0].Hit.Min.Y {
+		t.Errorf("header %+v, want a count of 3 in a row above the first block %v", h, d.Lanes[0].Hit)
+	}
+	if got := d.Lanes[1].Y - d.Lanes[0].Y; got != BlockH+BlockGap {
+		t.Errorf("one stage to the next lane: %v, want %v", got, BlockH+BlockGap)
+	}
+	if got := d.Lanes[2].Y - d.Lanes[1].Y; got != BlockStagesH+BlockGap {
+		t.Errorf("earlier stages to the next lane: %v, want %v", got, BlockStagesH+BlockGap)
+	}
+	if len(one.EarlierStages()) != 0 || len(two.EarlierStages()) != 1 {
+		t.Errorf("earlier stages: one %d, two %d; want 0 and 1", len(one.EarlierStages()), len(two.EarlierStages()))
+	}
+	for i, lb := range d.Lanes {
+		if top := lb.Y - TitleDrop; lb.Label.Box.Min.Y < lb.Hit.Min.Y || lb.Label.Box.Max.Y > lb.Y || lb.Hit.Min.Y > top-6 || lb.Hit.Max.Y < top+BlockHeight(lb.Lane) {
+			t.Errorf("%s: label %v, line %v, block %v; want the title row above the line, both in the block", lb.Lane.ID, lb.Label.Box, lb.Y, lb.Hit)
+		}
+		if i+1 < len(d.Lanes) {
+			next := d.Lanes[i+1]
+			if gap := next.Hit.Min.Y - lb.Hit.Max.Y; gap <= 0 {
+				t.Errorf("%s's block overlaps %s's by %v", lb.Lane.ID, next.Lane.ID, -gap)
+			}
+			if d := next.Label.Box.Min.Y - lb.Y; d < 2*TitleDrop-BlockH {
+				t.Errorf("%s's title is %v under %s's line, too close to read as its own", next.Lane.ID, d, lb.Lane.ID)
+			}
+		}
+	}
+	// Titles line up in a column past the widest ticket.
+	if a, b := d.Lanes[0].Label, d.Lanes[2].Label; a.TitleX != b.TitleX || b.Ticket != "n3-sidebar" || b.Title != "Sidebar host sections" {
+		t.Errorf("titles at %v and %v (%q %q), want one column", a.TitleX, b.TitleX, b.Ticket, b.Title)
 	}
 }

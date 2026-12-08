@@ -24,7 +24,6 @@ import (
 
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
-	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
@@ -43,9 +42,6 @@ const (
 	glyphCircleCheck = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M9 12l2 2 4-4"
 	glyphUser        = "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8a4 4 0 1 0 0-8z"
 	glyphAuto        = "M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
-
-	workTick      = time.Second
-	workSpinSteps = 4 // 90 deg per 1s tick, one turn every 4s
 )
 
 // pen draws in diagram dp onto px.
@@ -56,6 +52,17 @@ type pen struct {
 	// floor, when set, is where a halo's mask stops in dp: the top of the
 	// next row's line, which large text would otherwise erase.
 	floor float32
+	// mask, when set, is what a halo paints under its text in place of
+	// the background: a hovered or selected lane's fill.
+	mask color.NRGBA
+}
+
+// bgc is the color under p's text: its mask, else the background.
+func (p pen) bgc() color.NRGBA {
+	if p.mask.A > 0 {
+		return p.mask
+	}
+	return p.th.Bg
 }
 
 // above is p with its halos' masks stopping at y.
@@ -178,7 +185,7 @@ func (p pen) halo(at graph.Point, f font.Font, size theme.Step, c color.NRGBA, s
 		bottom = min(bottom, p.floor)
 	}
 	r := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 3, Y: at.Y + 1}).Round(), Max: p.pt(graph.Point{X: at.X + tw + 3, Y: bottom}).Round()}
-	paint.FillShape(p.gtx.Ops, p.th.Bg, clip.UniformRRect(r, int(p.dp(3))).Op(p.gtx.Ops))
+	paint.FillShape(p.gtx.Ops, p.bgc(), clip.UniformRRect(r, int(p.dp(3))).Op(p.gtx.Ops))
 	o := op.Offset(p.pt(at).Round()).Push(p.gtx.Ops)
 	call.Add(p.gtx.Ops)
 	o.Pop()
@@ -275,7 +282,7 @@ func laneColorAt(th *theme.Theme, l *graph.Lane, delta time.Duration) color.NRGB
 	switch {
 	case l.Queued:
 		return th.TextQuiet
-	case needsYou(l):
+	case needsYou(l), l.Silent:
 		return th.StateNeedsYou
 	case l.Attention == graph.AttentionFailed:
 		return th.StateFailed
@@ -299,17 +306,39 @@ func finished(l *graph.Lane) bool {
 	return l.Stage == graph.StageMerged || l.State == model.LaneDone && l.Stage < graph.StagePR && l.Attention == graph.AttentionNone
 }
 
+// timeboxOver is how far past the timebox mark, as a share of the way to
+// it, a marker runs before it stops.
+const timeboxOver = 1.14
+
+// TimeboxMark is the x of the timebox mark, 84% of the way from Working
+// to Pushed.
+func TimeboxMark(d *graph.Diagram) float32 {
+	w := d.StageX(graph.StageWorking)
+	return w + 0.84*(d.StageX(graph.StagePushed)-w)
+}
+
+// stageAt is where a lane's marker sits for the stage it reached: at its
+// station, or while at Working, Elapsed / Timebox of the way to the
+// timebox mark, a little past it once over.
+func stageAt(d *graph.Diagram, l *graph.Lane) float32 {
+	x := d.StageX(l.Stage)
+	if l.Stage != graph.StageWorking || l.Timebox <= 0 {
+		return x
+	}
+	f := min(float32(l.Elapsed)/float32(l.Timebox), timeboxOver)
+	return x + f*(TimeboxMark(d)-x)
+}
+
 // TrainX is where a lane's train sits on its line, in dp, and whether it
-// has one: on the column of the stage the lane reached, capped at the end
-// of its path. A finished or queued lane has none.
+// has one: where stageAt puts it, capped at the end of its path. A
+// finished or queued lane has none.
 func TrainX(d *graph.Diagram, lb graph.LaneBox) (float32, bool) {
 	l := lb.Lane
 	if l.Queued || finished(l) {
 		return 0, false
 	}
-	x := d.StageX(l.Stage)
 	end := lb.Path[len(lb.Path)-1].X
-	return min(x, end), true
+	return min(stageAt(d, l), end), true
 }
 
 // solidX is where a lane's solid line ends: at its train, at the end of
@@ -324,7 +353,7 @@ func solidX(d *graph.Diagram, lb graph.LaneBox) float32 {
 	if l := lb.Lane; l.Stage == graph.StageMerged || l.Land == graph.LandGroup && l.Stage >= graph.StagePushed {
 		return end
 	}
-	return min(d.StageX(lb.Lane.Stage), end)
+	return min(stageAt(d, lb.Lane), end)
 }
 
 // pendingRun is the x range of a lane's own pull request's hatched CI run,
@@ -402,19 +431,38 @@ func laneHead(d *graph.Diagram, lb graph.LaneBox, trainX float32, hasTrain bool,
 		return laneHeadInfo{kind: headMerged, at: end, label: txt}
 	}
 	if !hasTrain {
-		x := min(d.StageX(l.Stage), end.X)
+		x := min(stageAt(d, l), end.X)
 		return laneHeadInfo{kind: headDone, at: pathPoint(lb.Path, x), label: metaAt(l, delta)}
 	}
 	kind := headTrain
 	if stalled(l, delta) {
 		kind = headStalled
 	}
-	return laneHeadInfo{kind: kind, at: pathPoint(lb.Path, trainX), label: metaAt(l, delta)}
+	label := metaAt(l, delta)
+	if tb, ok := timeboxLabel(l, delta); ok {
+		label = tb
+	}
+	return laneHeadInfo{kind: kind, at: pathPoint(lb.Path, trainX), label: label}
+}
+
+// timeboxLabel is a working lane's text at Working, where its marker
+// runs through its timebox: "working 31m of 60m", then "over timebox,
+// 71m of 60m" past the mark. ok is false for any other lane.
+func timeboxLabel(l *graph.Lane, delta time.Duration) (string, bool) {
+	el := laneElapsed(l, delta)
+	if l.Stage != graph.StageWorking || l.Timebox <= 0 || markerKind(l) != markWorking || el < time.Minute {
+		return "", false
+	}
+	if el > l.Timebox {
+		return fmt.Sprintf("over timebox, %dm of %dm", int(el.Minutes()), int(l.Timebox.Minutes())), true
+	}
+	return fmt.Sprintf("working %dm of %dm", int(el.Minutes()), int(l.Timebox.Minutes())), true
 }
 
 // meta is the text by a lane's head: stage (when beyond Working) plus current
-// agent state and time in that state, e.g. "working 8m", "pushed · idle 12m",
-// "needs you 3m".
+// agent state and time in that state, e.g. "working 8m of 60m", "pushed ·
+// reported 12m: Tests pass", "needs you 3m". An idle worker says why it
+// stopped.
 func meta(l *graph.Lane) string { return metaAt(l, 0) }
 
 // metaAt is meta with delta added to a running lane's time in its current state.
@@ -433,9 +481,25 @@ func metaAt(l *graph.Lane, delta time.Duration) string {
 			if l.Escalated {
 				return "Respawned"
 			}
+			if len(l.FailedChecks) > 0 {
+				return l.FailedChecks[0] + " failed"
+			}
 			return "CI failed"
 		}
 		return "failed · agent error"
+	case l.Idle == graph.IdleReported:
+		state = "reported" + dur
+		if l.ReportLine != "" {
+			state += ": " + l.ReportLine
+		}
+	case l.Idle == graph.IdleSilent && dur == "":
+		state = "stopped just now, no report"
+	case l.Idle == graph.IdleSilent:
+		state = "stopped" + dur + ", no report"
+	case l.Idle == graph.IdleUnpushed:
+		state = "done" + dur + ", not pushed"
+	case l.Idle == graph.IdleShell:
+		state = "background shell" + dur
 	case l.State == model.LaneDone:
 		state = "done"
 	case stalled(l, delta):
@@ -477,42 +541,6 @@ func metaAt(l *graph.Lane, delta time.Duration) string {
 func workingHead(l *graph.Lane) bool {
 	return !l.Queued && !finished(l) && !needsYou(l) && l.Attention != graph.AttentionFailed &&
 		(l.State == model.LaneWorking || l.State == model.LaneCI)
-}
-
-// workSpinAngle is the clockwise spinner angle in radians at now, advancing
-// one 90-degree step per second, or 0 under reduce_motion.
-func workSpinAngle(now time.Time) float32 {
-	if anim.Reduced() {
-		return 0
-	}
-	step := now.Unix() % workSpinSteps
-	if step < 0 {
-		step += workSpinSteps
-	}
-	return float32(step) * (math.Pi / 2)
-}
-
-// workPulseAlpha is the quiet halo blend factor in [0.10, 0.28] at now,
-// driven by the same 1 s tick as the spinner, or 0 under reduce_motion.
-func workPulseAlpha(now time.Time) float32 {
-	if anim.Reduced() {
-		return 0
-	}
-	step := now.Unix() % workSpinSteps
-	if step < 0 {
-		step += workSpinSteps
-	}
-	wave := 0.5 - 0.5*math.Cos(2*math.Pi*float64(step)/workSpinSteps)
-	return float32(0.10 + 0.18*wave)
-}
-
-// nextWorkTick is the next whole-second boundary after now, always in (0, workTick].
-func nextWorkTick(now time.Time) time.Time {
-	d := workTick - time.Duration(now.Nanosecond())
-	if d <= 0 {
-		d = workTick
-	}
-	return now.Add(d)
 }
 
 // trainGlyph is the icon in a lane's train.
@@ -567,6 +595,54 @@ func (p pen) trainRot(at graph.Point, c color.NRGBA, glyph string, rot float32) 
 	p.iconRot(at, 14, glyph, p.th.Bg, rot)
 }
 
+// Lane line widths in dp, as the mock draws them.
+const (
+	laneW = 4
+	dashW = 2
+)
+
+// markKind is the marker a lane's head draws: what its worker is doing,
+// or why it stopped.
+type markKind uint8
+
+const (
+	markWorking markKind = iota // a still dot in a ring that breathes
+	markAsk                     // waits on you
+	markFailed
+	markPaused // reported, or idle with no reason known
+	markSilent // stopped with no report: a dotted ring
+	markShell  // its turn ended with a shell running
+	markDone   // done, not pushed: a green check
+)
+
+// markerKind is the marker for l's head.
+func markerKind(l *graph.Lane) markKind {
+	switch {
+	case needsYou(l):
+		return markAsk
+	case l.Attention == graph.AttentionFailed:
+		return markFailed
+	case l.Idle == graph.IdleSilent:
+		return markSilent
+	case l.Idle == graph.IdleShell:
+		return markShell
+	case l.Idle == graph.IdleUnpushed, l.State == model.LaneDone:
+		return markDone
+	case l.Idle == graph.IdleReported, l.State == model.LaneIdle:
+		return markPaused
+	}
+	return markWorking
+}
+
+// inView reports whether a mark r dp around q, in diagram dp, shows in
+// the map's visible area.
+func (v *View) inView(q graph.Point, r float32) bool {
+	x, y := float32(v.origin.X)+q.X*v.px, float32(v.origin.Y)+q.Y*v.px
+	rr := r * v.px
+	m := v.mapRect
+	return x+rr > float32(m.Min.X) && x-rr < float32(m.Max.X) && y+rr > float32(m.Min.Y) && y-rr < float32(m.Max.Y)
+}
+
 func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 	d := &v.d
 	p := pen{gtx: gtx, th: th, px: gtx.Metric.PxPerDp}
@@ -575,13 +651,43 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 	if v.drawnH > 0 {
 		bottom = v.drawnH
 	}
-	// Station guides and names.
+	// Station guides and names, and the timebox mark between Working and
+	// Pushed that a working lane's marker runs up to.
 	for _, s := range d.Stations {
 		p.line([]graph.Point{{X: s.X, Y: 44}, {X: s.X, Y: bottom - 20}}, 1, pc.guide, []float32{2, 5})
 		p.textC(s.X, 16, th.UIFont, theme.Large, th.Muted, s.Name)
 	}
+	tb := TimeboxMark(d)
+	p.line([]graph.Point{{X: tb, Y: 52}, {X: tb, Y: bottom - 20}}, 1, theme.Mix(th.Bg, th.Yellow, 0.16), []float32{2, 3})
+	p.textC(tb, 35, th.UIFont, theme.Caption, theme.Mix(th.Bg, th.Yellow, 0.62), "timebox")
+	// Hover and selection fill a lane's whole block, under all of it.
+	hovered := ""
+	if v.inside {
+		if h := d.Hit(v.at(v.pointer)); h.Kind == graph.HitLane && !h.Lane.Queued {
+			hovered = h.Lane.ID
+		}
+	}
+	fills := map[string]color.NRGBA{}
+	for _, lb := range d.Lanes {
+		id := lb.Lane.ID
+		r := image.Rectangle{Min: p.pt(lb.Hit.Min).Round(), Max: p.pt(lb.Hit.Max).Round()}
+		rad := int(p.dp(6))
+		switch {
+		case id == v.Selected && !lb.Lane.Queued:
+			edge := th.Primary
+			edge.A = uint8(float32(edge.A) * 0.45)
+			fill := theme.Mix(th.Bg, th.Primary, 0.14)
+			paint.FillShape(gtx.Ops, edge, clip.UniformRRect(r, rad).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, fill, clip.UniformRRect(r.Inset(max(1, gtx.Dp(1))), max(0, rad-1)).Op(gtx.Ops))
+			fills[id] = fill
+		case id == hovered:
+			fill := theme.Mix(th.Bg, th.Fg, 0.035)
+			paint.FillShape(gtx.Ops, fill, clip.UniformRRect(r, rad).Op(gtx.Ops))
+			fills[id] = fill
+		}
+	}
 	for _, r := range d.Rails {
-		p.line([]graph.Point{{X: r.X, Y: r.Y0}, {X: r.X, Y: r.Y1}}, 8, th.StateMerged, nil)
+		p.line([]graph.Point{{X: r.X, Y: r.Y0}, {X: r.X, Y: r.Y1}}, laneW, th.StateMerged, nil)
 		p.textC(r.Label.X, r.Label.Y-12, semi(th.UIFont), theme.Large, th.Fg, r.Base)
 	}
 	// Lines first, so rings, trains and labels sit on top of them.
@@ -592,12 +698,8 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 	for _, lb := range d.Lanes {
 		l := lb.Lane
 		col := laneColorAt(th, l, v.clock)
-		w := float32(7)
-		if l.ID == v.Selected {
-			w = 9
-		}
 		if l.Queued {
-			p.line(lb.Path, 2.5, pc.future, []float32{5, 5})
+			p.line(lb.Path, dashW, pc.future, []float32{5, 5})
 			continue
 		}
 		reach := solidX(d, lb)
@@ -611,12 +713,12 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 				to = max(tx, d.StageX(graph.StageCI))
 			}
 			solid, _ := split(before, from)
-			p.line(solid, w, col, nil)
+			p.line(solid, laneW, col, nil)
 			p.hatch([]graph.Point{{X: from, Y: lb.Y}, {X: to, Y: lb.Y}}, pc.bg)
 		} else {
-			p.line(before, w, col, nil)
+			p.line(before, laneW, col, nil)
 		}
-		p.line(after, 2.5, pc.future, []float32{5, 5})
+		p.line(after, dashW, pc.future, []float32{5, 5})
 		for _, s := range d.Stations[1:] {
 			if s.Stage == graph.StagePR && l.Ring != nil {
 				continue
@@ -626,7 +728,7 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 			}
 			if s.X < reach-14 && s.X < lb.Path[len(lb.Path)-1].X-30 {
 				// A station the lane has passed: a notch in its line.
-				p.disc(graph.Point{X: s.X, Y: lb.Y}, 2.2, pc.bg)
+				p.disc(graph.Point{X: s.X, Y: lb.Y}, 1.8, pc.bg)
 			}
 		}
 	}
@@ -640,107 +742,145 @@ func (v *View) drawMap(gtx layout.Context, th *theme.Theme, f Frame) {
 		edges = graph.Edges(f.Messages, v.Messages, msgNow, v.Selected)
 		v.drawEdges(p, pc, f, msgNow, trains, edges)
 	}
-	// Group headers mask the arrows under them, as lane labels do.
+	// A group header is a row: its name, its PR, how many lanes it has and
+	// a rule out to the rail. It masks the arrows under it, as lane labels do.
 	for _, h := range d.Headers {
-		f := mono(th)
+		ft := semi(mono(th))
 		if h.Text == graph.OwnGroup {
-			f = th.UIFont
+			ft = semi(th.UIFont)
 		}
-		p := p.above(h.Floor)
-		w := p.halo(graph.Point{X: h.Box.Min.X, Y: h.Box.Min.Y - 1}, f, theme.Large, th.Fg, h.Text, 1<<14)
+		x, y := h.Box.Min.X, h.Box.Min.Y+2
+		mr := image.Rectangle{Min: p.pt(graph.Point{X: x - 3, Y: h.Box.Min.Y}).Round(), Max: p.pt(graph.Point{X: h.Box.Max.X + 3, Y: h.Box.Max.Y}).Round()}
+		paint.FillShape(gtx.Ops, p.bgc(), clip.Rect(mr).Op())
+		x += p.halo(graph.Point{X: x, Y: y}, ft, theme.Small, th.Muted, h.Text, 1<<14) + 8
 		if h.PR > 0 {
-			p.halo(graph.Point{X: h.Box.Min.X + w + 6, Y: h.Box.Min.Y - 1}, th.UIFont, theme.Large, th.Muted, "#"+strconv.Itoa(h.PR), 1<<14)
+			x += p.halo(graph.Point{X: x, Y: y}, th.UIFont, theme.Small, th.TextQuiet, "#"+strconv.Itoa(h.PR), 1<<14) + 8
+		}
+		x += p.halo(graph.Point{X: x, Y: y}, th.UIFont, theme.Small, th.TextQuiet, strconv.Itoa(h.Count), 1<<14) + 10
+		if end := d.StageX(graph.StageMerged) - 14; x < end {
+			p.line([]graph.Point{{X: x, Y: h.Box.Min.Y + 10}, {X: end, Y: h.Box.Min.Y + 10}}, 1, theme.Mix(th.Bg, th.Fg, 0.09), nil)
 		}
 	}
 	measure := func(s string) float32 {
 		m := op.Record(gtx.Ops)
-		w := p.text(graph.Point{}, semi(th.UIFont), theme.Small, th.Fg, s)
+		w := p.text(graph.Point{}, th.UIFont, theme.Small, th.Fg, s)
 		m.Stop()
 		return w
 	}
-	pt := v.at(v.pointer)
-	var tip handoff
-	var tipLane graph.LaneBox
-	hasTip := false
-	live := false
-	spinAngle := workSpinAngle(gtx.Now)
-	pulseAlpha := workPulseAlpha(gtx.Now)
+	breathing := false
 	for _, rb := range d.Rings {
-		if v.drawRing(p, pc, rb, pulseAlpha) {
-			live = true
+		if at, live := v.drawRing(p, pc, rb, gtx.Now); live && v.inView(at, 13) {
+			breathing = true
 		}
 	}
 	for _, lb := range d.Lanes {
 		l := lb.Lane
+		lp := p
+		lp.mask = fills[l.ID]
 		col := laneColorAt(th, l, v.clock)
 		start := lb.Path[0]
 		if l.Queued {
-			p.dashedRing(start, 5, 2.5, pc.quiet, pc.bg)
+			p.dashedRing(start, 4.4, 2, pc.quiet, pc.bg)
 		} else {
-			p.ring(start, 5, 3, col, pc.bg)
+			p.ring(start, 4.4, 2, col, pc.bg)
 		}
 		x, hasTrain := trains[l]
 		head := laneHead(d, lb, x, hasTrain, v.clock)
-		working := hasTrain && workingHead(l)
-		if working {
-			live = true
-			if pulseAlpha > 0 {
-				// Drawn before the lane label so label text stays crisp above the halo.
-				p.disc(head.at, 13, theme.Mix(pc.bg, col, pulseAlpha))
-			}
-		}
-		v.drawLabel(p, pc, f, lb)
-		if h, ok := v.drawHandoffs(p, pc, f, lb, handoffs(d, lb, measure), pt, v.inside); ok && h.Compact {
-			tip, tipLane, hasTip = h, lb, true
-		}
+		v.drawLabel(lp, pc, f, lb)
+		drawHandoffs(lp, d, lb, handoffs(d, lb, measure))
 		switch head.kind {
 		case headNone:
-			p.halo(graph.Point{X: lb.Wait.Min.X, Y: lb.Wait.Min.Y - 2}, th.UIFont, theme.Body, th.Muted, l.WaitText(), lb.Wait.Max.X-lb.Wait.Min.X)
+			lp.halo(graph.Point{X: lb.Wait.Min.X, Y: lb.Wait.Min.Y}, th.UIFont, theme.Small, th.Muted, l.WaitText(), lb.Wait.Max.X-lb.Wait.Min.X)
 		case headMerged:
-			p.ring(head.at, 5, 3, th.StateMerged, pc.bg)
-			p.textC(d.StageX(graph.StageCI), overLine(th, lb.Y), th.UIFont, theme.Body, ink(th, th.StateMerged), head.label)
-		case headDone:
-			p.disc(head.at, 11, pc.bg)
-			p.ring(head.at, 8.5, 2.5, col, pc.bg)
-			p.icon(head.at, 11, glyphDone, ink(th, col))
-			p.above(nextLine(head.at.Y)).halo(graph.Point{X: head.at.X + 17, Y: head.at.Y - 9}, th.UIFont, theme.Body, ink(th, col), head.label, 1<<14)
-		case headStalled, headTrain:
-			if head.kind == headStalled {
-				p.disc(head.at, 11, pc.bg)
-				p.ring(head.at, 8.5, 2.5, col, pc.bg)
-				p.icon(head.at, 12, glyphIdle, ink(th, col))
-			} else if face := sidebar.FaceFor(nil, l.Agent, l.Face); face != nil && !needsYou(l) && l.Attention != graph.AttentionFailed {
-				p.ring(head.at, 11.5, 2.5, col, pc.bg)
-				p.face(graph.Point{X: head.at.X - 10, Y: head.at.Y - 10}, float32(sidebar.Face20), f.Faces, f.host(l.Workspace), *face, l.Driver.Provider, pc.bg, 1)
-			} else {
-				glyph := trainGlyph(l)
-				rot := float32(0)
-				if working && glyph == glyphWorking {
-					rot = spinAngle
-				}
-				p.trainRot(head.at, col, glyph, rot)
+			p.disc(head.at, 6.5, pc.bg)
+			p.disc(head.at, 4.5, th.StateMerged)
+			drawHeadLabel(lp, d, lb, head, th.StateMerged, measure)
+		default:
+			if drawMarker(p, pc, l, head, col, gtx.Now) && v.inView(head.at, 11) {
+				breathing = true
 			}
-			// Under the line belongs to the hand-offs and the ring's "#PR", so
-			// text that has no room beside the train goes above the line.
-			if _, _, ok := pendingRun(d, lb); ok && head.at.X < d.StageX(graph.StageCI)-40 {
-				// A stacked lane's train sits at its ring, clear of the hatch.
-				p.halo(graph.Point{X: head.at.X + 17, Y: overLine(th, head.at.Y)}, th.UIFont, theme.Body, ink(th, col), head.label, 1<<14)
-			} else if head.at.X < d.StageX(graph.StageCI)-40 {
-				p.halo(graph.Point{X: head.at.X + 17, Y: head.at.Y - 9}, th.UIFont, theme.Body, ink(th, col), head.label, 1<<14)
-			} else {
-				p.textC(head.at.X, overLine(th, head.at.Y), th.UIFont, theme.Body, ink(th, col), head.label)
-			}
+			drawHeadLabel(lp, d, lb, head, col, measure)
 		}
 	}
 	if v.Messages != graph.MessagesOff {
 		v.drawNodes(p, pc, f, edges)
 	}
-	if hasTip {
-		drawHandoffTip(p, v.mapRect.Sub(v.origin), tipLane, tip)
+	Breathe(gtx, breathing)
+}
+
+// drawMarker draws l's marker at head, and reports whether it is a
+// working marker, whose ring breathes.
+func drawMarker(p pen, pc palette, l *graph.Lane, head laneHeadInfo, col color.NRGBA, now time.Time) bool {
+	th := p.th
+	at, gc := head.at, ink(th, col)
+	kind := markerKind(l)
+	if head.kind == headDone {
+		kind = markDone
 	}
-	if live && !anim.Reduced() {
-		gtx.Execute(op.InvalidateCmd{At: nextWorkTick(gtx.Now)})
+	switch kind {
+	case markAsk:
+		p.disc(at, 7.4, col)
+		p.icon(at, 13, glyphAsk, pc.bg)
+	case markFailed:
+		p.disc(at, 7.4, col)
+		p.icon(at, 12, glyphFailed, pc.bg)
+	case markPaused:
+		p.ring(at, 6.6, 1.8, col, pc.bg)
+		p.icon(at, 12, glyphIdle, gc)
+	case markSilent:
+		p.dashedRing(at, 6.6, 1.8, col, pc.bg)
+		q, h := p.pt(at), p.dp(2.3)
+		sq := image.Rect(int(math.Round(float64(q.X-h))), int(math.Round(float64(q.Y-h))), int(math.Round(float64(q.X+h))), int(math.Round(float64(q.Y+h))))
+		paint.FillShape(p.gtx.Ops, col, clip.UniformRRect(sq, int(p.dp(0.8))).Op(p.gtx.Ops))
+	case markShell:
+		p.ring(at, 6.6, 1.8, col, pc.bg)
+		for _, dx := range []float32{-2.4, 0, 2.4} {
+			p.disc(graph.Point{X: at.X + dx, Y: at.Y}, 1, gc)
+		}
+	case markDone:
+		p.ring(at, 6.6, 1.8, col, theme.Mix(pc.bg, col, 0.2))
+		p.icon(at, 11, glyphDone, gc)
+	default:
+		live := workingHead(l)
+		if live {
+			p.breathRing(at, 10.6, col, now)
+		}
+		p.ring(at, 6.6, 2, col, pc.bg)
+		if g := trainGlyph(l); g == glyphWorking {
+			p.disc(at, 2.6, col)
+		} else {
+			p.icon(at, 10, g, gc)
+		}
+		return live
 	}
+	return false
+}
+
+// rowTop is the lowest top for Small text in the title row of a lane
+// whose line is at y: its bottom clears the line at any text size.
+func rowTop(th *theme.Theme, y float32) float32 { return y - 6 - float32(th.Sp(theme.Small))*1.3 }
+
+// drawHeadLabel writes a lane's state right of its marker, on its line,
+// where the dashed line gives way to it. Past Pushed, with no room before
+// the rail, or once merged, it moves up to the title row, against the rail
+// or the join into it.
+func drawHeadLabel(p pen, d *graph.Diagram, lb graph.LaneBox, head laneHeadInfo, col color.NRGBA, measure func(string) float32) {
+	th := p.th
+	c := ink(th, col)
+	rail := d.StageX(graph.StageMerged)
+	x := head.at.X + 15
+	if _, to, ok := pendingRun(d, lb); ok {
+		x = max(x, to+15) // past its own CI's hatch
+	}
+	if w := measure(head.label); head.kind == headMerged || w > rail-20-x && head.at.X > d.StageX(graph.StagePushed) {
+		end := rail - 12
+		if n := len(lb.Path); n >= 2 && lb.Path[n-1].Y != lb.Path[n-2].Y {
+			end = lb.Path[n-2].X - 6 // short of its join rising into the rail
+		}
+		p.textW(graph.Point{X: end - w, Y: min(lb.Y-graph.TitleDrop+1, rowTop(th, lb.Y))}, th.UIFont, theme.Small, c, head.label, w+1)
+		return
+	}
+	p.halo(graph.Point{X: x, Y: lb.Y - 8}, th.UIFont, theme.Small, c, head.label, rail-20-x)
 }
 
 // drawTrunk draws a group ring's line into the rail: hatched while its CI
@@ -786,7 +926,9 @@ func ringMeta(th *theme.Theme, r *graph.Ring) (string, color.NRGBA, string) {
 	return "", th.Muted, ""
 }
 
-func (v *View) drawRing(p pen, pc palette, rb graph.RingBox, pulseAlpha float32) bool {
+// drawRing draws a pull request ring and, on a group's bottom ring, its CI
+// marker; it returns that marker's point and whether it breathes.
+func (v *View) drawRing(p pen, pc palette, rb graph.RingBox, now time.Time) (graph.Point, bool) {
 	th := p.th
 	r := rb.Ring
 	if rb.HasBar {
@@ -803,92 +945,109 @@ func (v *View) drawRing(p pen, pc palette, rb graph.RingBox, pulseAlpha float32)
 			label = "next PR"
 		}
 		p.halo(graph.Point{X: rb.At.X + 18, Y: rb.At.Y - 9}, th.UIFont, theme.Large, th.Muted, label, 1<<14)
-		return false
+		return graph.Point{}, false
 	case r.Group:
 		p.ring(rb.At, 11, 3, th.Fg, pc.bg)
 	default:
 		p.ring(rb.At, 6, 2.5, theme.Mix(th.Bg, th.Fg, 0.6), pc.bg)
 	}
-	p.above(nextLine(rb.At.Y)).halo(graph.Point{X: rb.At.X + 7, Y: rb.Label.Min.Y}, th.UIFont, theme.Large, th.Fg, label, 1<<14)
+	if rb.Label.Max.Y < rb.At.Y {
+		// A lane's own PR names itself in the lane's title row.
+		p.above(rb.At.Y-6).textC(rb.At.X, min(rb.Label.Min.Y+2, rowTop(th, rb.At.Y)), mono(th), theme.Small, th.Muted, label)
+	} else {
+		p.above(nextLine(rb.At.Y)).halo(graph.Point{X: rb.At.X + 7, Y: rb.Label.Min.Y}, th.UIFont, theme.Large, th.Fg, label, 1<<14)
+	}
 	if r.Group && len(rb.Tail) > 1 && r.State != model.PRMerged {
 		if txt, col, g := ringMeta(th, r); txt != "" {
 			at := graph.Point{X: v.d.StageX(graph.StageCI), Y: rb.At.Y}
 			live := r.CI == model.CheckPending
-			if live && pulseAlpha > 0 {
-				p.disc(at, 13, theme.Mix(pc.bg, col, pulseAlpha))
+			if live {
+				p.breathRing(at, 13, col, now)
 			}
 			p.train(at, col, g)
 			p.above(nextLine(at.Y)).textC(at.X, at.Y+15, th.UIFont, theme.Body, ink(th, col), txt)
-			return live
+			return at, live
 		}
 	}
-	return false
+	return graph.Point{}, false
 }
 
-// drawLabel draws a lane's mark (or its current stage's face), ticket and
-// title as Layout fit them.
+// drawLabel draws a lane's title row as Layout fit it: its one face, its
+// ticket, its title, then its model in muted text while there is room
+// before the PR station.
 func (v *View) drawLabel(p pen, pc palette, f Frame, lb graph.LaneBox) {
 	th := p.th
 	l := lb.Lane
 	lab := lb.Label
-	alpha, tc, ic := float32(1), th.Fg, pc.text
+	alpha, tc, ic := float32(1), theme.Mix(th.Bg, th.Fg, 0.7), th.Fg
 	if l.Queued {
 		alpha, tc, ic = 0.5, pc.quiet, pc.quiet
 	}
 	at := lab.Box.Min
+	top := lb.Y - graph.TitleDrop
 	// Mask what runs under the label, arrows and station guides, as A+
 	// strokes its text with the background.
-	mask := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 3, Y: at.Y - 4}).Round(), Max: p.pt(graph.Point{X: lab.Box.Max.X + 3, Y: lab.Box.Max.Y + 1}).Round()}
-	paint.FillShape(p.gtx.Ops, pc.bg, clip.UniformRRect(mask, int(p.dp(3))).Op(p.gtx.Ops))
+	mask := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 3, Y: at.Y}).Round(), Max: p.pt(graph.Point{X: lab.Box.Max.X + 3, Y: lab.Box.Max.Y}).Round()}
+	paint.FillShape(p.gtx.Ops, p.bgc(), clip.UniformRRect(mask, int(p.dp(3))).Op(p.gtx.Ops))
 	if face := sidebar.FaceFor(nil, l.Agent, l.Face); face != nil {
 		prov := l.Driver.Provider
 		if l.StageIndex >= 0 && l.StageIndex < len(l.Stages) {
 			prov = cmp.Or(l.Stages[l.StageIndex].Provider, prov)
 		}
-		p.face(graph.Point{X: at.X, Y: at.Y - 4}, float32(sidebar.Face20), f.Faces, f.host(l.Workspace), *face, prov, pc.bg, alpha)
+		if l.Queued {
+			prov = ""
+		}
+		p.face(graph.Point{X: at.X, Y: top}, 16, f.Faces, f.host(l.Workspace), *face, prov, p.bgc(), alpha)
 	} else {
-		p.mark(graph.Point{X: at.X, Y: at.Y + 1}, 16, l.Driver.Provider, alpha)
+		p.mark(graph.Point{X: at.X, Y: top}, 16, l.Driver.Provider, alpha)
 	}
-	x := at.X + graph.LaneIconW(l)
-	y := at.Y - 1
 	if lab.Ticket != "" {
-		x += p.textW(graph.Point{X: x, Y: y}, mono(th), theme.Large, tc, lab.Ticket, lab.Box.Max.X-x) + 8
+		p.textW(graph.Point{X: at.X + graph.LaneIconW(l), Y: top + 1}, mono(th), theme.Small, tc, lab.Ticket, lab.Box.Max.X-at.X)
 	}
+	end := lab.Box.Max.X
 	if lab.Title != "" {
-		p.textW(graph.Point{X: x, Y: y}, th.UIFont, theme.Large, ic, lab.Title, lab.Box.Max.X-x)
+		med := th.UIFont
+		med.Weight = font.Medium
+		end = lab.TitleX + p.textW(graph.Point{X: lab.TitleX, Y: top}, med, theme.Body, ic, lab.Title, lab.Box.Max.X-lab.TitleX+1)
+	}
+	if l.Queued {
+		return
+	}
+	if drv := modelText(l); drv != "" {
+		m := op.Record(p.gtx.Ops)
+		w := p.text(graph.Point{}, th.UIFont, theme.Small, th.TextQuiet, drv)
+		m.Stop()
+		if x := end + 8; x+w < v.d.StageX(graph.StagePR)-16 {
+			p.text(graph.Point{X: x, Y: top + 1}, th.UIFont, theme.Small, th.TextQuiet, drv)
+		}
 	}
 }
 
-// Hand-off geometry under a lane's line, in dp.
-const (
-	hoFace = 14 // the small face
-	hoGap  = 4  // face to text, and the least space between two hand-offs
-	hoDrop = 14 // the line's y to the row's top, clear of a train's ring (11)
-	hoChk  = 11 // a finished stage's check, its gap included
-)
+// modelText is a lane's model as its title row reads it: "Opus high", or
+// "Sol → Opus" after a respawn. A staged lane's previous model is its
+// last stage's, which its earlier stages already name.
+func modelText(l *graph.Lane) string {
+	cur := shortModel(l.Driver.Model, l.Driver.Preset)
+	if cur != "" && l.Driver.Effort != "" {
+		cur += " " + l.Driver.Effort
+	}
+	if len(l.Stages) > 0 {
+		return cur
+	}
+	return respawned(shortModel(l.Driver.PrevModel, l.Driver.PrevPreset), cur)
+}
 
-// handoff is where one stage of a lane began, drawn under its line: a
-// small face and "Reviewer · Opus".
+// hoChk is a finished stage's check under the line, its gap included.
+const hoChk = 11
+
+// handoff is an earlier stage of a lane, written under its line from a
+// tick at the station where it began: "Engineer · Neon 34m" and a check.
 type handoff struct {
-	Stage   int     // index in Lane.Stages; -1 on a lane without stages
-	X       float32 // the face's left edge
-	Text    string  // "Reviewer · Opus"
-	More    string  // after the current stage: "+qa", or "+2" for more
-	Done    bool    // a finished stage: dimmed, with a check
-	Compact bool    // too close to a neighbour: the face alone, hover names it
-	W       float32 // the width drawn, face and More included
-}
-
-// Name is the hand-off as hover reads it: "Engineer · Neon, done".
-func (h handoff) Name() string {
-	state := "now"
-	if h.Done {
-		state = "done"
-	}
-	if h.Text == "" {
-		return state
-	}
-	return h.Text + ", " + state
+	Stage int     // index in Lane.Stages
+	Tick  float32 // the station where it began
+	X     float32 // where its text starts, pushed right of the one before
+	Text  string  // "Engineer · Neon"
+	Dur   string  // how long it ran, "34m"; "" when unknown
 }
 
 // shortModel is a model's short name, "Neon" for gemini-4-neon, or
@@ -940,184 +1099,52 @@ func handoffText(l *graph.Lane, i int) string {
 	return role + " · " + model
 }
 
-// handoffs places lb's hand-offs under its line: each stage begun so far
-// at the station where it began, the first at Claimed. A finished lane's
-// are all done. Faces never
-// overlap; two whose labels would touch, or a label that would run into
-// the pull request ring or the rail, keep only their faces. measure gives
-// a text's width at the label size. A queued lane has none.
+// handoffs places lb's earlier stages under its line, each from the
+// station where it began, the first at Claimed, and never over the one
+// before. measure gives a text's width at the label size. A lane with
+// one stage has none.
 func handoffs(d *graph.Diagram, lb graph.LaneBox, measure func(string) float32) []handoff {
 	l := lb.Lane
-	if l.Queued {
-		return nil
-	}
-	type start struct {
-		i  int
-		at graph.Stage
-	}
-	starts := []start{{-1, graph.StageClaimed}}
-	if len(l.Stages) > 0 {
-		starts = starts[:0]
-		for i := range min(l.StageIndex+1, len(l.Stages)) {
-			at := l.Stages[i].At
-			if i == 0 {
-				at = graph.StageClaimed
-			} else {
-				at = max(at, graph.StageWorking)
-			}
-			starts = append(starts, start{i, at})
+	var out []handoff
+	next := float32(0)
+	for i, st := range l.EarlierStages() {
+		at := graph.StageClaimed
+		if i > 0 {
+			at = max(st.At, graph.StageWorking)
 		}
-	}
-	// A hand-off at PR or later starts past the ring's "#PR" label.
-	pastRing := float32(0)
-	for _, rb := range d.Rings {
-		if l.Ring != nil && rb.Ring == l.Ring {
-			pastRing = rb.Label.Max.X + 6
+		h := handoff{Stage: i, Tick: d.StageX(at), Text: handoffText(l, i)}
+		if ran := st.FinishedAt.Sub(st.StartedAt); !st.StartedAt.IsZero() && !st.FinishedAt.IsZero() && ran >= time.Minute {
+			h.Dur = strconv.Itoa(int(ran.Minutes())) + "m"
 		}
-	}
-	end := finished(l)
-	freeAt := func(x float32) float32 {
-		return d.FreeRight(graph.Rect{Min: graph.Point{X: x, Y: lb.Y + hoDrop}, Max: graph.Point{X: d.Width, Y: lb.Y + hoDrop + hoFace}})
-	}
-	out := make([]handoff, len(starts))
-	for k, s := range starts {
-		h := handoff{Stage: s.i, Text: handoffText(l, s.i), X: d.StageX(s.at) - 6, Done: end}
-		if s.i >= 0 {
-			h.Done = end || s.i < l.StageIndex
-			if !h.Done {
-				switch rest := len(l.Stages) - 1 - s.i; {
-				case rest == 1 && l.Stages[s.i+1].Agent != "":
-					h.More = "+" + l.Stages[s.i+1].Agent
-				case rest == 1:
-					h.More = "+1"
-				case rest > 1:
-					h.More = "+" + strconv.Itoa(rest)
-				}
-			}
+		h.X = max(h.Tick-3, next)
+		w := measure(h.Text) + hoChk
+		if h.Dur != "" {
+			w += 6 + measure(h.Dur)
 		}
-		if s.at >= graph.StagePR {
-			h.X = max(h.X, pastRing)
-		}
-		if k > 0 {
-			h.X = max(h.X, out[k-1].X+hoFace+hoGap)
-		}
-		h.W = hoFace + hoGap + measure(h.Text)
-		if h.Done {
-			h.W += hoChk
-		}
-		if h.More != "" {
-			h.W += hoGap + measure(h.More)
-		}
-		out[k] = h
-	}
-	for k := range out {
-		if out[k].X+out[k].W > freeAt(out[k].X) {
-			out[k].Compact = true
-		}
-		if k+1 < len(out) && out[k+1].X-out[k].X < out[k].W+2*hoGap {
-			out[k].Compact, out[k+1].Compact = true, true
-		}
-	}
-	for k := range out {
-		h := &out[k]
-		if !h.Compact {
-			continue
-		}
-		// Hover names a compact face; a "+qa" stays while it has room.
-		h.W = hoFace
-		if h.More != "" {
-			if w := hoFace + 2*hoGap + measure(h.More); h.X+w <= freeAt(h.X) {
-				h.W = w
-			} else {
-				h.More = ""
-			}
-		}
+		next = h.X + w + 12
+		out = append(out, h)
 	}
 	return out
 }
 
-// drawHandoffs draws lb's hand-offs under its line, and returns the one
-// whose face the pointer at pt is over, if any, for its hover name.
-func (v *View) drawHandoffs(p pen, pc palette, f Frame, lb graph.LaneBox, hs []handoff, pt graph.Point, over bool) (handoff, bool) {
+// drawHandoffs writes lb's earlier stages under its line, dimmed: a tick
+// at the station, "Engineer · Neon", how long it ran and a check. Text
+// stops short of the rail.
+func drawHandoffs(p pen, d *graph.Diagram, lb graph.LaneBox, hs []handoff) {
 	th := p.th
-	l := lb.Lane
-	y := lb.Y + hoDrop
-	lp := p.above(nextLine(lb.Y))
+	y := lb.Y + 10
+	right := d.StageX(graph.StageMerged) - 20
 	for _, h := range hs {
-		alpha, col, ft := float32(1), th.Fg, semi(th.UIFont)
-		if h.Done {
-			alpha, col, ft = 0.55, th.Muted, th.UIFont
-		}
+		p.line([]graph.Point{{X: h.Tick, Y: lb.Y + 6}, {X: h.Tick, Y: lb.Y + 12}}, 1.5, theme.Mix(th.Bg, th.Fg, 0.3), nil)
 		x := h.X
-		face := sidebar.FaceFor(nil, l.Agent, l.Face)
-		prov := l.Driver.Provider
-		if h.Stage >= 0 {
-			st := l.Stages[h.Stage]
-			face = sidebar.FaceFor(nil, st.Agent, st.Face)
-			if h.Done {
-				prov = st.Provider
-			} else {
-				prov = cmp.Or(st.Provider, prov)
-			}
+		x += p.textW(graph.Point{X: x, Y: y}, th.UIFont, theme.Small, theme.Mix(th.Bg, th.Fg, 0.72), h.Text, right-x)
+		if h.Dur != "" && x+6 < right {
+			x += 6 + p.textW(graph.Point{X: x + 6, Y: y}, th.UIFont, theme.Small, th.TextQuiet, h.Dur, right-x-6)
 		}
-		p.disc(graph.Point{X: x + hoFace/2, Y: y + hoFace/2}, hoFace/2+1.5, pc.bg)
-		if face != nil {
-			p.face(graph.Point{X: x, Y: y}, hoFace, f.Faces, f.host(l.Workspace), *face, prov, pc.bg, alpha)
-		} else {
-			p.mark(graph.Point{X: x, Y: y}, hoFace, prov, alpha)
-		}
-		x += hoFace + hoGap
-		switch {
-		case !h.Compact:
-			x += lp.halo(graph.Point{X: x, Y: y - 1}, ft, theme.Small, col, h.Text, 1<<14)
-			if h.Done {
-				p.icon(graph.Point{X: x + 2 + 4.5, Y: y + hoFace/2}, 9, glyphDone, th.Muted)
-				x += hoChk
-			}
-		case h.Done:
-			// No room beside the face: the check sits on its corner.
-			c := graph.Point{X: h.X + hoFace - 1, Y: y + hoFace - 1}
-			p.disc(c, 4.5, pc.bg)
-			p.icon(c, 7, glyphDone, th.Muted)
-		}
-		if h.More != "" {
-			lp.halo(graph.Point{X: x + hoGap, Y: y - 1}, th.UIFont, theme.Small, th.Muted, h.More, 1<<14)
+		if x+hoChk <= right {
+			p.icon(graph.Point{X: x + 2 + 4.5, Y: y + 8}, 9, glyphDone, ink(th, th.StateDone))
 		}
 	}
-	if !over {
-		return handoff{}, false
-	}
-	return handoffAt(hs, y, pt)
-}
-
-// handoffAt is the hand-off in a row at y whose face covers pt.
-func handoffAt(hs []handoff, y float32, pt graph.Point) (handoff, bool) {
-	for _, h := range slices.Backward(hs) {
-		if pt.X >= h.X && pt.X < h.X+hoFace && pt.Y >= y && pt.Y < y+hoFace {
-			return h, true
-		}
-	}
-	return handoff{}, false
-}
-
-// drawHandoffTip names a hand-off whose label was dropped, under its face,
-// kept inside bounds, the map in p's px.
-func drawHandoffTip(p pen, bounds image.Rectangle, lb graph.LaneBox, h handoff) {
-	th := p.th
-	m := op.Record(p.gtx.Ops)
-	w := p.text(graph.Point{X: 8, Y: 3}, semi(th.UIFont), theme.Small, th.Fg, h.Name())
-	call := m.Stop()
-	y := lb.Y + hoDrop
-	face := image.Rectangle{Min: p.pt(graph.Point{X: h.X - 6, Y: y}).Round(), Max: p.pt(graph.Point{X: h.X + hoFace, Y: y + hoFace}).Round()}
-	size := image.Pt(int(p.dp(w+16)), int(p.dp(6+float32(th.Sp(theme.Small))*1.3)))
-	at := kit.Place(face, size, bounds, kit.BelowStart, int(p.dp(4)), int(p.dp(4)))
-	r := image.Rectangle{Min: at, Max: at.Add(size)}
-	m = op.Record(p.gtx.Ops)
-	kit.Surface(p.gtx, r, int(p.dp(float32(theme.RadiusPopover))), kit.Raised, theme.Mix(th.Border, th.Fg, 0.08), th.SurfaceElevated)
-	o := op.Offset(r.Min).Push(p.gtx.Ops)
-	call.Add(p.gtx.Ops)
-	o.Pop()
-	op.Defer(p.gtx.Ops, m.Stop())
 }
 
 // DriverText is a lane's driver as the map labels it: the short model name
@@ -1196,7 +1223,7 @@ func (v *View) drawEdges(p pen, pc palette, f Frame, now time.Time, trains map[*
 			case graph.StageQueued:
 				at[lb.Lane.ID] = graph.Point{X: lb.Path[0].X, Y: lb.Y}
 			default:
-				at[lb.Lane.ID] = pathPoint(lb.Path, min(v.d.StageX(lb.Lane.Stage), end.X))
+				at[lb.Lane.ID] = pathPoint(lb.Path, min(stageAt(&v.d, lb.Lane), end.X))
 			}
 		}
 	}
@@ -1420,44 +1447,9 @@ func (v *View) drawNodes(p pen, pc palette, f Frame, edges []graph.Edge) {
 			orchFace[o.ID] = of
 		}
 	}
-	bracketCol := theme.Mix(th.Bg, th.Fg, 0.24)
 	nodeAt := map[string]graph.Node{}
 	for _, n := range v.d.Nodes {
 		nodeAt[n.ID] = n
-	}
-	// Bracket each orchestrator's contiguous row runs on the right edge of its pill.
-	for _, o := range f.Graph.Orchestrators {
-		runs := v.ownerSpan[o.ID]
-		if len(runs) == 0 {
-			continue
-		}
-		const spineX, tipX = float32(166), float32(174)
-		n, vis := nodeAt[o.ID]
-		best := 0
-		if vis && len(runs) > 1 {
-			bestDist := float32(math.MaxFloat32)
-			for i, sp := range runs {
-				mid := (sp[0] + sp[1]) / 2
-				if d := float32(math.Abs(float64(mid - n.At.Y))); d < bestDist {
-					bestDist, best = d, i
-				}
-			}
-		}
-		for i, sp := range runs {
-			if sp[1]-sp[0] < 1 {
-				fromX := spineX
-				if vis && i == best && math.Abs(float64(n.At.Y-sp[0])) <= 12 {
-					fromX = n.Box.Max.X
-				}
-				p.line([]graph.Point{{X: fromX, Y: sp[0]}, {X: tipX, Y: sp[0]}}, 1.5, bracketCol, nil)
-				continue
-			}
-			y0, y1 := sp[0]-8, sp[1]+8
-			if vis && i == best && n.At.Y >= y0 && n.At.Y <= y1 {
-				p.line([]graph.Point{{X: n.Box.Max.X, Y: n.At.Y}, {X: spineX, Y: n.At.Y}}, 1.5, bracketCol, nil)
-			}
-			p.line([]graph.Point{{X: tipX, Y: y0}, {X: spineX, Y: y0}, {X: spineX, Y: y1}, {X: tipX, Y: y1}}, 1.5, bracketCol, nil)
-		}
 	}
 	if len(f.Graph.Orchestrators) > 0 {
 		if you, ok := nodeAt[graph.NodeYou]; ok {
