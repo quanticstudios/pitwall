@@ -145,76 +145,34 @@ func tlHandoffs(t *testing.T, width float32, id string) (graph.Diagram, graph.La
 	return d, lb, handoffs(&d, lb, runes)
 }
 
-func TestHandoffsThreeStageChain(t *testing.T) {
+func TestHandoffsEarlierStagesOnly(t *testing.T) {
 	d, _, hs := tlHandoffs(t, 1000, "t1")
-	if len(hs) != 2 {
-		t.Fatalf("%d hand-offs, want engineer and reviewer: %+v", len(hs), hs)
+	if len(hs) != 1 {
+		t.Fatalf("%d stages under the line, want the engineer before review: %+v", len(hs), hs)
 	}
-	eng, rev := hs[0], hs[1]
-	if eng.Text != "Engineer · Neon" || !eng.Done || eng.Compact || eng.More != "" || eng.X != d.StageX(graph.StageClaimed)-6 {
-		t.Errorf("engineer %+v, want a done label at Claimed", eng)
+	if eng := hs[0]; eng.Text != "Engineer · Neon" || eng.Dur != "5m" || eng.Tick != d.StageX(graph.StageClaimed) || eng.X != eng.Tick-3 {
+		t.Errorf("engineer %+v, want Engineer · Neon 5m from a tick at Claimed", eng)
 	}
-	if rev.Text != "Reviewer · Opus" || rev.Done || rev.Compact || rev.More != "+qa" {
-		t.Errorf("reviewer %+v, want the current label with +qa", rev)
-	}
-	if rev.X < d.StageX(graph.StagePR) || rev.X > d.StageX(graph.StageCI) {
-		t.Errorf("reviewer at %v, want where review began, past PR %v", rev.X, d.StageX(graph.StagePR))
-	}
-	// A next stage with no agent name still counts as one.
-	d, lb, _ := tlHandoffs(t, 1000, "t1")
-	lb.Lane.Stages[len(lb.Lane.Stages)-1].Agent = ""
-	if hs := handoffs(&d, lb, runes); hs[1].More != "+1" {
-		t.Errorf("unnamed next stage reads %q, want +1", hs[1].More)
-	}
-	// Further stages wait: a chain at its first stage of four reads +3.
-	_, _, hs = tlHandoffs(t, 1000, "t4")
-	if len(hs) != 1 || hs[0].Text != "Designer · Opus" || hs[0].More != "+3" || hs[0].Done {
-		t.Errorf("sign-off hand-offs %+v, want Designer · Opus +3", hs)
-	}
-	// A lane without stages has one hand-off, its agent and driver.
-	_, _, hs = tlHandoffs(t, 1000, "t2")
-	if len(hs) != 1 || hs[0].Text != "Engineer · Sol" || hs[0].Done || hs[0].Compact {
-		t.Errorf("unstaged hand-offs %+v, want Engineer · Sol", hs)
-	}
-	// A queued lane has none.
-	if _, _, hs := tlHandoffs(t, 1000, FakeOrchestrator+"/q1"); len(hs) != 0 {
-		t.Errorf("queued lane has hand-offs %+v", hs)
-	}
-}
-
-func TestHandoffsCollide(t *testing.T) {
-	_, _, hs := tlHandoffs(t, 1000, "t7")
-	if len(hs) != 3 {
-		t.Fatalf("%d hand-offs, want 3", len(hs))
-	}
-	for i, h := range hs {
-		if i > 0 && h.X < hs[i-1].X+hoFace+hoGap {
-			t.Errorf("face %d at %v overlaps face %d at %v", i, h.X, i-1, hs[i-1].X)
+	// One stage, at the first of four or with no stages at all, draws
+	// nothing under the line; nor does a queued lane.
+	for _, id := range []string{"t4", "t2", "t9", FakeOrchestrator + "/q1"} {
+		if _, _, hs := tlHandoffs(t, 1000, id); len(hs) != 0 {
+			t.Errorf("%s writes %+v under its line, want nothing", id, hs)
 		}
 	}
-	// Reviewer and QA both began at Working: their labels drop to faces,
-	// and hover names them.
-	if !hs[1].Compact || !hs[2].Compact {
-		t.Errorf("crowded reviewer and qa keep labels: %+v", hs)
+	// Two earlier stages: each from its own station, never over the other.
+	d, _, hs = tlHandoffs(t, 1000, "t7")
+	if len(hs) != 2 || hs[0].Text != "Engineer · Sol" || hs[1].Text != "Reviewer · Opus" {
+		t.Fatalf("crowded chain %+v, want engineer and reviewer", hs)
 	}
-	if hs[2].Name() != "QA · Sonnet, now" || hs[1].Name() != "Reviewer · Opus, done" {
-		t.Errorf("hover names %q, %q", hs[1].Name(), hs[2].Name())
-	}
-	if hs[0].Compact {
-		t.Errorf("engineer at Claimed has room, lost its label: %+v", hs[0])
-	}
-	// The same chain on a wide map has room for every label.
-	_, _, wide := tlHandoffs(t, 1000, "t3")
-	for _, h := range wide {
-		if h.Compact {
-			t.Errorf("%s lost its label at 1000 dp", h.Text)
-		}
+	if hs[1].Tick != d.StageX(graph.StageWorking) || hs[1].X < hs[0].X+runes(hs[0].Text)+hoChk {
+		t.Errorf("reviewer %+v runs into the engineer %+v", hs[1], hs[0])
 	}
 }
 
 // TestNarrowPaneKeepsRail lays the fleet out in the 692 dp pane the
 // inspector leaves at 944: the map fits, so nothing pans the rail away,
-// and no hand-off label runs into a ring, a line or the rail.
+// and no earlier stage's text starts at the rail.
 func TestNarrowPaneKeepsRail(t *testing.T) {
 	f := fakeTimeline(shotNow)
 	for _, w := range []float32{692, graph.MinWidth} {
@@ -227,16 +185,8 @@ func TestNarrowPaneKeepsRail(t *testing.T) {
 		}
 		for _, lb := range d.Lanes {
 			for _, h := range handoffs(&d, lb, runes) {
-				end := h.X + h.W
-				if h.Compact && h.W > hoFace && h.More == "" {
-					t.Errorf("at %v %s %q is a face alone %v wide", w, lb.Lane.ID, h.Text, h.W)
-				}
-				// A lone face has nowhere else to go; anything beside it must fit.
-				if free := d.FreeRight(graph.Rect{Min: graph.Point{X: h.X, Y: lb.Y + hoDrop}, Max: graph.Point{X: d.Width, Y: lb.Y + hoDrop + hoFace}}); end > free && h.W > hoFace {
-					t.Errorf("at %v %s %q ends at %v, past %v", w, lb.Lane.ID, h.Text, end, free)
-				}
-				if end > d.Rails[0].X-4 {
-					t.Errorf("at %v %s %q reaches the rail", w, lb.Lane.ID, h.Text)
+				if h.X >= d.Rails[0].X-20 {
+					t.Errorf("at %v %s %q starts at %v, at the rail", w, lb.Lane.ID, h.Text, h.X)
 				}
 			}
 		}
@@ -275,7 +225,7 @@ func TestLaneLabelText(t *testing.T) {
 
 // TestTimelineShots draws the mock's Timeline states: the whole fleet,
 // tall enough for the landed lanes, the 692 dp pane beside the inspector,
-// and hover on a crowded face.
+// and hover filling a lane's block.
 func TestTimelineShots(t *testing.T) {
 	f := fakeTimeline(shotNow)
 	shot(t, "timeline-1010x1100", image.Pt(1010, 1100), &View{}, f, nil)
@@ -289,14 +239,12 @@ func TestTimelineShots(t *testing.T) {
 	}
 	shotIn(t, "timeline-light-1010x800", light, image.Pt(1010, 800), &View{}, f, nil)
 	v := &View{}
-	shot(t, "timeline-hover-crowded-1010x1100", image.Pt(1010, 1100), v, f, func(r *input.Router, i int) {
+	shot(t, "timeline-hover-block-1010x1100", image.Pt(1010, 1100), v, f, func(r *input.Router, i int) {
 		lb, _, ok := v.lane(f.Graph, "t7")
 		if !ok {
 			return
 		}
-		hs := handoffs(&v.d, lb, runes)
-		h := hs[len(hs)-1]
-		p := f32.Pt(float32(v.origin.X)+h.X+hoFace/2+float32(i%2), float32(v.origin.Y)+lb.Y+hoDrop+hoFace/2)
+		p := f32.Pt(float32(v.origin.X)+lb.Label.TitleX+40+float32(i%2), float32(v.origin.Y)+lb.Y+8)
 		r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p, Time: time.Duration(i+1) * time.Millisecond})
 	})
 }
@@ -326,87 +274,7 @@ func TestHandoffText(t *testing.T) {
 		}
 	}
 	// The fixture's chain hands off as the daemon does, with PrevModel set.
-	if _, _, hs := tlHandoffs(t, 1000, "t1"); strings.Contains(hs[len(hs)-1].Text, "→") {
-		t.Errorf("staged lane's current hand-off %q joins models", hs[len(hs)-1].Text)
-	}
-}
-
-// TestHandoffsClearTheTrain: a lane's train, ring or done disc sits on its
-// line with an outer radius of 11 dp; a hand-off face and its halo start
-// below that.
-func TestHandoffsClearTheTrain(t *testing.T) {
-	const train = 9.5 + 3.0/2 // trainRot's ring and half its stroke
-	if top := float32(hoDrop) + hoFace/2 - (hoFace/2 + 1.5); top <= train {
-		t.Errorf("hand-off halo top %v dp under the line, inside the train's %v", top, train)
-	}
-}
-
-func TestCompactHandoffKeepsItsMore(t *testing.T) {
-	d, lb, _ := tlHandoffs(t, 1000, "t1")
-	lb.Lane.Stages = append(lb.Lane.Stages, graph.StageInfo{Agent: "docs"})
-	// Squeeze the reviewer's label: its face stays, with "+2" beside it.
-	narrow := func(s string) float32 {
-		if strings.Contains(s, "·") {
-			return 1000
-		}
-		return runes(s)
-	}
-	hs := handoffs(&d, lb, narrow)
-	rev := hs[len(hs)-1]
-	if !rev.Compact || rev.More != "+2" || rev.W != hoFace+2*hoGap+runes("+2") {
-		t.Errorf("reviewer %+v, want a compact face with +2", rev)
-	}
-	if !hs[0].Compact || !hs[0].Done || hs[0].W != hoFace {
-		t.Errorf("engineer %+v, want a lone done face", hs[0])
-	}
-}
-
-func TestLandedHandoffsAreDone(t *testing.T) {
-	for _, id := range []string{"t10", "t11"} {
-		_, _, hs := tlHandoffs(t, 1000, id)
-		if len(hs) == 0 {
-			t.Fatalf("%s: no hand-offs", id)
-		}
-		for _, h := range hs {
-			if !h.Done || h.More != "" {
-				t.Errorf("%s: %+v, want done with no +more on a landed lane", id, h)
-			}
-		}
-	}
-}
-
-func TestHandoffName(t *testing.T) {
-	for _, tc := range []struct {
-		h    handoff
-		want string
-	}{
-		{handoff{Text: "Engineer · Neon", Done: true}, "Engineer · Neon, done"},
-		{handoff{Text: "Reviewer · Opus"}, "Reviewer · Opus, now"},
-		{handoff{}, "now"},
-		{handoff{Done: true}, "done"},
-	} {
-		if got := tc.h.Name(); got != tc.want {
-			t.Errorf("Name(%+v) = %q, want %q", tc.h, got, tc.want)
-		}
-	}
-}
-
-func TestHandoffAt(t *testing.T) {
-	const y = 100
-	hs := []handoff{{Text: "a", X: 10}, {Text: "b", X: 20}}
-	for _, tc := range []struct {
-		pt   graph.Point
-		want string
-	}{
-		{graph.Point{X: 12, Y: y + 2}, "a"},
-		{graph.Point{X: 22, Y: y + hoFace - 1}, "b"}, // over both faces: the later one, drawn on top
-		{graph.Point{X: 9, Y: y + 2}, ""},
-		{graph.Point{X: 12, Y: y + hoFace}, ""},
-		{graph.Point{X: 20 + hoFace, Y: y + 2}, ""},
-	} {
-		h, ok := handoffAt(hs, y, tc.pt)
-		if got := map[bool]string{true: h.Text}[ok]; got != tc.want {
-			t.Errorf("handoffAt(%v) = %q, want %q", tc.pt, got, tc.want)
-		}
+	if l := laneOf(t, fakeTimeline(shotNow), "t1"); strings.Contains(handoffText(l, l.StageIndex), "→") {
+		t.Errorf("staged lane's current stage %q joins models", handoffText(l, l.StageIndex))
 	}
 }
