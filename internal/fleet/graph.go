@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"cmp"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -408,9 +409,11 @@ func stageProvider(s model.StageStep, laneProv model.Provider, active bool) mode
 
 func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane {
 	st := in.State
+	ticket := st.Ticket(w)
+	title, titleFrom := laneTitle(st, w, t, ticket)
 	l := &Lane{
 		ID: w.ID, Workspace: w.ID, Owner: owner, Branch: w.Branch,
-		Ticket: st.Ticket(w), Title: name(w), Agent: w.Lane.Agent,
+		Ticket: ticket, Title: title, TitleFrom: titleFrom, Agent: w.Lane.Agent,
 		Face:   faceFromState(st, w.Lane.Agent, w.Lane.Face),
 		Skills: slices.Clone(w.Lane.Skills), StageIndex: w.Lane.StageIndex,
 		CurrentStage: w.Lane.CurrentStage(),
@@ -420,7 +423,7 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	outcome := w.Lane.Outcome
 	if t != nil {
 		outcome = cmp.Or(t.Outcome, outcome)
-		l.Task, l.Onto, l.Title = t.ID, t.Onto, cmp.Or(t.Title, l.Title)
+		l.Task, l.Onto = t.ID, t.Onto
 		l.Lane = cmp.Or(l.Lane, t.Lane)
 	}
 	l.Escalated = outcome != nil && outcome.Respawns > 0
@@ -487,8 +490,18 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 		if pr.State == model.PRMerged {
 			l.Stage = StageMerged
 		}
-		if pr.State == model.PROpen && pr.CI() == model.CheckFail && l.Attention == AttentionNone {
-			l.Attention = AttentionFailed // red checks while the agent works on a fix
+		if pr.State == model.PROpen && pr.CI() == model.CheckFail {
+			l.FailedChecks = failedChecks(pr)
+			if l.Attention == AttentionNone {
+				l.Attention = AttentionFailed // red checks while the agent works on a fix
+			}
+		}
+	}
+	l.Idle, l.ReportLine = laneIdle(st, w, l, stats)
+	if l.Idle == IdleSilent && l.Stage < StagePR && !in.Now.IsZero() && l.StateDuration(in.Now) >= SilentAfter {
+		l.Silent = true
+		if l.Attention == AttentionNone {
+			l.Attention = AttentionNeedsYou
 		}
 	}
 	for _, c := range st.Workspaces {
@@ -508,8 +521,16 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 }
 
 func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTask) *Lane {
+	title, titleFrom := strings.TrimSpace(t.Title), ""
+	if title != "" {
+		titleFrom = "task"
+	} else if t.Branch != "" {
+		if bw := branchWords(t.Branch, t.Ticket); bw != "" {
+			title, titleFrom = bw, "branch"
+		}
+	}
 	l := &Lane{
-		ID: owner + "/" + t.ID, Owner: owner, Task: t.ID, Ticket: t.Ticket, Title: t.Title,
+		ID: owner + "/" + t.ID, Owner: owner, Task: t.ID, Ticket: t.Ticket, Title: title, TitleFrom: titleFrom,
 		Onto: t.Onto, Queued: true, Lane: t.Lane, Driver: Driver{Preset: t.Driver},
 	}
 	if len(t.Stages) > 0 {
@@ -754,7 +775,7 @@ func (l *Lane) StateDuration(now time.Time) time.Duration {
 		return 0
 	}
 	if !l.StateSince.IsZero() && !now.IsZero() {
-		if l.State == model.LaneDone || l.State == model.LaneMerged {
+		if (l.State == model.LaneDone && l.Idle != IdleSilent) || l.State == model.LaneMerged {
 			return l.StateFor
 		}
 		return max(0, now.Sub(l.StateSince))
@@ -767,8 +788,136 @@ func (l *Lane) StateDuration(now time.Time) time.Duration {
 
 // Stalled reports whether l is idle before PR past StallAfter at now.
 func (l *Lane) Stalled(now time.Time) bool {
-	return !l.Queued && l.State == model.LaneIdle && l.Stage < StagePR &&
-		l.Attention == AttentionNone && l.StateDuration(now) >= StallAfter
+	return !l.Queued && (l.State == model.LaneIdle || l.Idle == IdleSilent) && l.Stage < StagePR &&
+		(l.Attention == AttentionNone || l.Silent) && l.StateDuration(now) >= StallAfter
+}
+
+func laneTitle(st model.State, w model.Workspace, t *model.FleetTask, ticket string) (title, from string) {
+	if t != nil {
+		if s := strings.TrimSpace(t.Title); s != "" {
+			return s, "task"
+		}
+	}
+	if s := strings.TrimSpace(w.FleetMeta.Title); s != "" {
+		return s, "ticket"
+	}
+	if s := agentTitle(st, w); s != "" {
+		return s, "agent"
+	}
+	if w.Branch != "" {
+		if s := branchWords(w.Branch, ticket); s != "" {
+			return s, "branch"
+		}
+	}
+	return name(w), ""
+}
+
+func agentTitle(st model.State, w model.Workspace) string {
+	aps := st.AgentPanes(w)
+	for _, exited := range []bool{false, true} {
+		for _, ap := range aps {
+			if ap.Pane.Exited != exited {
+				continue
+			}
+			if s := strings.TrimSpace(ap.Pane.Title); !genericLaneTitle(w, s) {
+				return s
+			}
+		}
+	}
+	if w.Chat != "" {
+		for _, c := range st.Chats {
+			if c.ID == w.Chat {
+				if s := strings.TrimSpace(c.Title); !genericLaneTitle(w, s) {
+					return s
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func genericLaneTitle(w model.Workspace, title string) bool {
+	switch strings.ToLower(title) {
+	case "", "~", "claude", "claude code", "codex", "pi", "π", "omp",
+		"gemini", "opencode", "cursor", "amp", "aider", "antigravity":
+		return true
+	}
+	if strings.HasPrefix(title, "/") || strings.HasPrefix(title, "~/") || strings.HasPrefix(title, "./") || strings.HasPrefix(title, "../") || strings.HasPrefix(title, `\\`) ||
+		len(title) > 2 && title[1] == ':' && (title[2] == '\\' || title[2] == '/') {
+		return true
+	}
+	for _, s := range []string{filepath.Base(w.Path), filepath.Base(w.RepoRoot)} {
+		if s != "" && s != "." && s != "/" && strings.EqualFold(title, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func laneIdle(st model.State, w model.Workspace, l *Lane, stats model.BranchStats) (IdleKind, string) {
+	if l.State != model.LaneIdle && l.State != model.LaneDone {
+		return "", ""
+	}
+	var acts []model.Activity
+	for _, a := range st.Activities {
+		if a.WorkspaceID == w.ID {
+			acts = append(acts, a)
+		}
+	}
+	act := model.Aggregate(acts)
+	if act == nil {
+		return "", ""
+	}
+	if act.State == model.StateWorking && act.Background {
+		return IdleShell, ""
+	}
+	rep, hasRep := latestReport(st, w.ID)
+	if hasRep && !rep.At.IsZero() && !act.UpdatedAt.IsZero() && rep.At.Before(act.UpdatedAt) && act.ReportStatus == "" {
+		hasRep = false
+	}
+	line := ""
+	if hasRep {
+		line = strings.TrimSpace(rep.Line)
+	}
+	if act.ReportStatus == model.ReportDone {
+		if !stats.Pushed && stats.Ahead > 0 && l.Stage < StagePushed {
+			return IdleUnpushed, line
+		}
+		if line != "" {
+			return IdleReported, line
+		}
+		return "", ""
+	}
+	if line != "" {
+		return IdleReported, line
+	}
+	return IdleSilent, ""
+}
+
+func latestReport(st model.State, wsID string) (model.Report, bool) {
+	var best model.Report
+	found := false
+	for _, list := range st.Reports {
+		for _, r := range list {
+			if r.Tab != wsID {
+				continue
+			}
+			if !found || r.At.After(best.At) || (r.At.Equal(best.At) && r.Turn >= best.Turn) {
+				best, found = r, true
+			}
+		}
+	}
+	return best, found
+}
+
+func failedChecks(pr model.PR) []string {
+	var out []string
+	for _, name := range pr.Failed() {
+		if name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func stateSince(st model.State, id string, state model.LaneState, fallback time.Time) time.Time {

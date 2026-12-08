@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Agent panel: removed the Changes tab; the panel now shows Crew when the tab has child workers or subagents (with Timeline in the header's overflow menu) and Timeline otherwise. (ENG-3734)
+- Fleet: fill lane titles (task, ticket, agent terminal title, then branch without ticket), idle reasons (`reported` with report line, `silent`, `unpushed`, `shell`), 2-minute silence escalation to Needs you, failed CI check names, and **Ask for status** via the daemon, `pitwall fleet ask <worker>`, the fleet view and the phone API. (ENG-3731)
 
 ## v0.5.5
 

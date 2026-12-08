@@ -179,13 +179,16 @@ func (d *Daemon) serveRemote(s phone) (stop func()) {
 // remoteServer is the phone page over this daemon's state and panes.
 func (d *Daemon) remoteServer() *remote.Server {
 	return &remote.Server{
-		Dir:         d.o.RemoteDir,
-		Version:     Build,
-		Items:       d.remoteItems,
-		Answer:      d.remoteAnswer,
-		Reply:       d.remoteReply,
-		Press:       d.pressOffer,
-		FormAnswer:  d.phoneFormAnswer,
+		Dir:        d.o.RemoteDir,
+		Version:    Build,
+		Items:      d.remoteItems,
+		Answer:     d.remoteAnswer,
+		Reply:      d.remoteReply,
+		Press:      d.pressOffer,
+		FormAnswer: d.phoneFormAnswer,
+		AskStatus: func(tab, pane string) error {
+			return d.askStatus(context.Background(), proto.AskStatus{Workspace: tab, Pane: pane})
+		},
 		Approve:     d.remoteApprove,
 		AnswerInput: d.remoteInput,
 		Tabs:        d.phoneTabs,

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/layout"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
@@ -26,6 +28,8 @@ func TestFleetCLIRejectsBadInput(t *testing.T) {
 		{[]string{"set"}, `{"ticket":"DEMO-1"} {}`, "fleet map"},
 		{[]string{"ls", "extra"}, "", "usage:"},
 		{[]string{"choose"}, "", "usage:"},
+		{[]string{"ask"}, "", "usage:"},
+		{[]string{"ask", "#1", "#2"}, "", "usage:"},
 		{[]string{"clear", "--json"}, "", "flag provided"},
 		{[]string{"cast"}, "", "usage:"},
 		{[]string{"cast", "--clear", "engineer=sol"}, "", "usage:"},
@@ -182,4 +186,111 @@ func TestFleetSetStagesRequiresStagesLevel(t *testing.T) {
 			t.Fatalf("staged on current daemon requests = %v, want 1 fleetSet", reqs)
 		}
 	})
+}
+
+func TestFleetAskCLI(t *testing.T) {
+	st := model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "work", Order: []string{"w1", "w2"}}},
+		Workspaces: []model.Workspace{
+			{ID: "w1", SessionID: "s1", Name: "lead", NameSet: true, Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}}},
+			{ID: "w2", SessionID: "s1", Parent: "w1", Name: "eng-3725-issue-screen", NameSet: true, Branch: "eng-3725-issue-screen",
+				FleetMeta: model.FleetMeta{Ticket: "ENG-3725"},
+				Tabs:      []model.Tab{{ID: "t2", Layout: &layout.Node{Pane: "pw2"}}}},
+		},
+		Panes: []model.Pane{
+			{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+			{ID: "pw2", WorkspaceID: "w2", Provider: model.ProviderClaude},
+		},
+	}
+
+	serve := func(t *testing.T, level int) func() []proto.AskStatus {
+		t.Helper()
+		t.Setenv("PITWALL_PANE", "")
+		path := sockPath(t, "ask.sock")
+		t.Setenv("PITWALL_SOCKET", path)
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var (
+			mu   sync.Mutex
+			asks []proto.AskStatus
+			wg   sync.WaitGroup
+		)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				nc, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				wg.Add(1)
+				go func(nc net.Conn) {
+					defer wg.Done()
+					defer nc.Close()
+					_ = nc.SetDeadline(time.Now().Add(5 * time.Second))
+					c := proto.NewConn(nc)
+					if _, err := c.Recv(); err != nil {
+						return
+					}
+					for {
+						m, err := c.Recv()
+						if err != nil {
+							return
+						}
+						switch x := m.(type) {
+						case proto.Sync:
+							_ = c.Send(proto.StateMsg{State: st, Level: level})
+						case proto.AskStatus:
+							mu.Lock()
+							asks = append(asks, x)
+							mu.Unlock()
+						}
+					}
+				}(nc)
+			}
+		}()
+		t.Cleanup(func() {
+			ln.Close()
+			wg.Wait()
+		})
+		return func() []proto.AskStatus {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]proto.AskStatus(nil), asks...)
+		}
+	}
+
+	t.Run("old daemon refuses fleet ask", func(t *testing.T) {
+		got := serve(t, proto.AskStatusLevel-1)
+		var out, stderr bytes.Buffer
+		if code := runFleet([]string{"ask", "#2"}, strings.NewReader(""), &out, &stderr); code == 0 || !strings.Contains(stderr.String(), "older") {
+			t.Fatalf("old daemon: code=%d stderr=%q", code, stderr.String())
+		}
+		if len(got()) != 0 {
+			t.Fatalf("old daemon received %+v", got())
+		}
+	})
+
+	for _, tc := range []struct {
+		name, arg string
+		want      proto.AskStatus
+	}{
+		{"tab address", "#2", proto.AskStatus{Workspace: "w2"}},
+		{"pane id", "@pw2", proto.AskStatus{Workspace: "w2", Pane: "pw2"}},
+		{"ticket", "ENG-3725", proto.AskStatus{Workspace: "w2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := serve(t, proto.AskStatusLevel)
+			var out, stderr bytes.Buffer
+			if code := runFleet([]string{"ask", tc.arg}, strings.NewReader(""), &out, &stderr); code != 0 {
+				t.Fatalf("fleet ask %s: code=%d stderr=%q", tc.arg, code, stderr.String())
+			}
+			asks := got()
+			if len(asks) != 1 || asks[0] != tc.want {
+				t.Fatalf("asks = %+v, want [%+v]", asks, tc.want)
+			}
+		})
+	}
 }

@@ -248,3 +248,12 @@ func TestSinceFaces(t *testing.T) {
 		}
 	}
 }
+
+func TestSinceAskStatus(t *testing.T) {
+	if FacesLevel >= AskStatusLevel || AskStatusLevel > Level {
+		t.Errorf("levels out of order: FacesLevel=%d AskStatusLevel=%d Level=%d", FacesLevel, AskStatusLevel, Level)
+	}
+	if got := Since(AskStatus{Workspace: "w", Pane: "p"}); got != AskStatusLevel {
+		t.Errorf("Since(AskStatus) = %d, want %d", got, AskStatusLevel)
+	}
+}
