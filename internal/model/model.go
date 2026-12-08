@@ -135,6 +135,9 @@ type Workspace struct {
 	// Popup is the floating pane over the tab's splits that pitwall popup
 	// opened, nil for none. It is not saved: a restart drops it.
 	Popup *Popup `json:"-"`
+	// Council is the tab's council, sitting or the last one; nil for
+	// none. It is not saved: a restart drops it with its seats' panes.
+	Council *Council `json:"-"`
 }
 
 // Popup is a floating pane over a tab's splits. Its pane is in

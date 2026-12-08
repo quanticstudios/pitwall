@@ -339,10 +339,15 @@ const Version = 18
 //
 // Level 131 added CacheRecap (CacheRecapLevel): restart a Claude Code
 // session from a recap once its prompt cache expired.
-const Level = 131
+//
+// Level 132 added councils: Workspace.Council, CouncilStart, CouncilStop
+// and CouncilSend.
+const Level = 132
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
+
+const CouncilLevel = 132
 
 const FacesLevel = 128
 const StagesLevel = 127
@@ -661,6 +666,8 @@ const ProfileLevel = 35
 // knows. A client sends msg only to a daemon at that Level or above.
 func Since(msg any) int {
 	switch m := msg.(type) {
+	case CouncilStart, CouncilStop, CouncilSend:
+		return CouncilLevel
 	case SyncRemoteDev:
 		return RemoteDevProxyLevel
 	case AgentAvatar, AgentAvatarResult:
@@ -1595,6 +1602,36 @@ type CacheRecap struct {
 	Pane string
 }
 
+// CouncilStart convenes a council on Pane's tab, Pane being the tab's
+// agent: each [council] seat starts read only in a pane of the tab that no
+// layout shows, on a brief of Question and Context, and the chair's
+// verdict goes to Pane (see model.Council). The daemon answers Error when
+// fewer than two seats can start, with each seat's reason, when Pane runs
+// no agent, and when a council already sits on the tab.
+type CouncilStart struct {
+	Pane     string
+	Question string
+	Context  model.CouncilContext
+	Rounds   int // 1 or 2; 0 for [council] rounds
+	// Programs are seats' commands as the caller found them on its PATH,
+	// absolute, by command name, as NewWorkspace.LanePrograms; a command
+	// missing here is looked up on the daemon's PATH.
+	Programs map[string]string
+}
+
+// CouncilStop stops the council on tab WorkspaceID, if it sits, and
+// closes its seats' panes. Workspace.Council stays, to read.
+type CouncilStop struct {
+	WorkspaceID string
+}
+
+// CouncilSend queues the verdict of the council on tab WorkspaceID for the
+// tab's agent: one that Council.Hold kept back. The daemon answers Error
+// when there is no verdict or it went already.
+type CouncilSend struct {
+	WorkspaceID string
+}
+
 // SetStatus sets the line of text under a tab's row, from `pitwall
 // status`; an empty Text clears it.
 type SetStatus struct {
@@ -1693,6 +1730,7 @@ var Messages = []any{
 	ReopenSignOff{},
 	CacheRecap{},
 	AgentAvatar{}, AgentAvatarResult{},
+	CouncilStart{}, CouncilStop{}, CouncilSend{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon
