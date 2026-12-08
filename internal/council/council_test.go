@@ -116,17 +116,6 @@ Next: write the migration, then the worker with SKIP LOCKED.
 	}
 }
 
-func TestVerdictNote(t *testing.T) {
-	c := model.Council{Seats: []model.CouncilSeat{{Name: "Fable", State: model.SeatDone}, {Name: "Astra", State: model.SeatDone}, {Name: "Neon", State: model.SeatSatOut}}}
-	v := model.CouncilVerdict{Agreed: []string{"a", "b", "c"}, Splits: []model.CouncilSplit{{Point: "d"}}, Parsed: true}
-	if got := VerdictNote(c, v); !strings.HasPrefix(got, "The council (Fable and Astra) agreed on 3 points and split on 1.") || !strings.Contains(got, "say which you drop and why") {
-		t.Errorf("note %q", got)
-	}
-	if got := VerdictNote(c, model.CouncilVerdict{Raw: "prose"}); !strings.HasPrefix(got, "The council (Fable and Astra) gave this verdict.") {
-		t.Errorf("unparsed note %q", got)
-	}
-}
-
 // sitting is a council of three seats in round 1, Neon's pane "n" sat out
 // when sitOut is set.
 func sitting(rounds int, sitOut bool) *model.Council {

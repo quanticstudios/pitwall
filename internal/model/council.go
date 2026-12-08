@@ -1,7 +1,9 @@
 package model
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -184,4 +186,33 @@ func (c *Council) Clone() *Council {
 // State.Panes, but in no layout.
 func (s *State) IsCouncilSeat(pane string) bool {
 	return slices.ContainsFunc(s.Workspaces, func(w Workspace) bool { return w.Council.Seat(pane) != nil })
+}
+
+// Handoff is the message the daemon queues for the tab's agent with the
+// verdict: one line naming the seats and the agreed and split counts and
+// asking the agent to check each point first, then the chair's reply. ""
+// without a verdict.
+func (c Council) Handoff() string {
+	if c.Verdict == nil {
+		return ""
+	}
+	var seats []string
+	for _, s := range c.Seats {
+		if s.State != SeatSatOut {
+			seats = append(seats, s.Name)
+		}
+	}
+	who := strings.Join(seats, "")
+	if n := len(seats); n > 1 {
+		who = strings.Join(seats[:n-1], ", ") + " and " + seats[n-1]
+	}
+	head := fmt.Sprintf("The council (%s) gave this verdict.", who)
+	if v := c.Verdict; v.Parsed {
+		points := fmt.Sprintf("%d points", len(v.Agreed))
+		if len(v.Agreed) == 1 {
+			points = "1 point"
+		}
+		head = fmt.Sprintf("The council (%s) agreed on %s and split on %d.", who, points, len(v.Splits))
+	}
+	return head + " Check each point against the code before you change anything, and say which you drop and why.\n\n" + c.Verdict.Raw
 }

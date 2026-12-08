@@ -5,7 +5,6 @@
 package council
 
 import (
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -257,27 +256,4 @@ func ParseVerdict(raw, chair string, seats []string) model.CouncilVerdict {
 	}
 	v.Parsed = len(v.Agreed) > 0 || v.Next != ""
 	return v
-}
-
-// VerdictNote is the line above the verdict in the message to the tab's
-// agent.
-func VerdictNote(c model.Council, v model.CouncilVerdict) string {
-	var seats []string
-	for _, s := range c.Seats {
-		if s.State != model.SeatSatOut {
-			seats = append(seats, s.Name)
-		}
-	}
-	head := fmt.Sprintf("The council (%s) gave this verdict.", list(seats))
-	if v.Parsed {
-		head = fmt.Sprintf("The council (%s) agreed on %s and split on %d.", list(seats), plural(len(v.Agreed), "point"), len(v.Splits))
-	}
-	return head + " Check each point against the code before you change anything, and say which you drop and why."
-}
-
-func plural(n int, word string) string {
-	if n == 1 {
-		return "1 " + word
-	}
-	return fmt.Sprintf("%d %ss", n, word)
 }

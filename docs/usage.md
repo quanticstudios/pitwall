@@ -1157,7 +1157,8 @@ council needs two seats that can start, so it refuses with each seat's
 reason below that, and when the tab runs no agent or a council already
 sits there. A seat whose pane exits leaves the council; a chair that goes
 hands the verdict to the next seat. A daemon restart drops the council and
-its seats' panes.
+its seats' panes. Council has no key by default; set `council`
+under `[keys]` to give it one.
 
 ### Picture in picture
 

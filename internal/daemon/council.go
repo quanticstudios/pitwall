@@ -331,7 +331,7 @@ func (d *Daemon) relayVerdict(c *model.Council, now time.Time) {
 	if i := slices.IndexFunc(c.Seats, func(s model.CouncilSeat) bool { return s.Name == c.Chair }); i >= 0 {
 		from = cmp.Or(c.Seats[i].Pane, from)
 	}
-	d.mail.queue[c.Pane] = append(d.mail.queue[c.Pane], letter{from: from, text: council.VerdictNote(*c, *c.Verdict) + "\n\n" + c.Verdict.Raw})
+	d.mail.queue[c.Pane] = append(d.mail.queue[c.Pane], letter{from: from, text: c.Handoff()})
 	c.SentAt = now
 	d.queuesChanged()
 	d.wake(c.Pane, 0)
