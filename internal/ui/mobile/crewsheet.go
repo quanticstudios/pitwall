@@ -28,6 +28,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	uifleet "github.com/quanticstudios/pitwall/internal/ui/fleet"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -929,9 +930,10 @@ func (c *chatView) crewLaneCard(gtx C, th *theme.Theme, env chatEnv, it crew.Ite
 			if env.FleetLane != nil && it.Worker != nil {
 				fl = env.FleetLane(it.Worker.ID)
 			}
+			rowItem := mergeFleetCrewItem(it, fl)
 			children := []layout.FlexChild{
 				layout.Rigid(func(gtx C) D {
-					return crewLaneBar(gtx, th, it, lu, cardFill, segs, mergedPos, hasMerged, crewBadges(fl, now))
+					return crewLaneBarAt(gtx, th, rowItem, lu, cardFill, segs, mergedPos, hasMerged, crewBadges(fl, now), now)
 				}),
 			}
 			if lu.open {
@@ -945,10 +947,65 @@ func (c *chatView) crewLaneCard(gtx C, th *theme.Theme, env chatEnv, it crew.Ite
 	})
 }
 
-// crewLaneBar draws the two-tier phone lane row: full-width status mark + name
-// on line 1 (so names are never cut by a marker) and the full-width shared time
-// track on line 2. Hit target is at least 50dp tall.
+func mergeFleetCrewItem(it crew.Item, fl *graph.Lane) crew.Item {
+	if it.Worker == nil || fl == nil {
+		return it
+	}
+	w := *it.Worker
+	if w.Title == "" && fl.Title != "" {
+		w.Title = fl.Title
+		it.Name = fl.Title
+	}
+	if w.Ticket == "" {
+		w.Ticket = fl.Ticket
+	}
+	role := fl.Agent
+	if fl.CurrentStage != "" && fl.CurrentStage != "done" {
+		role = fl.CurrentStage
+	}
+	if w.Agent == "" {
+		w.Agent = role
+	}
+	if w.Face == nil && fl.Face != nil {
+		w.Face = fl.Face
+	}
+	w.Provider = cmp.Or(w.Provider, fl.Driver.Provider)
+	w.Model = cmp.Or(w.Model, fl.Driver.Model)
+	w.Effort = cmp.Or(w.Effort, fl.Driver.Effort)
+	w.Driver = cmp.Or(w.Driver, fl.Driver.Preset)
+	if w.Stage == graph.StageQueued && fl.Stage != graph.StageQueued {
+		w.Stage = fl.Stage
+	}
+	if w.Timebox == 0 {
+		w.Timebox = fl.Timebox
+	}
+	if w.Elapsed == 0 {
+		w.Elapsed = fl.Elapsed
+	}
+	if w.StateSince.IsZero() {
+		w.StateSince = fl.StateSince
+	}
+	if w.Idle == "" {
+		w.Idle = fl.Idle
+	}
+	if w.ReportLine == "" {
+		w.ReportLine = fl.ReportLine
+	}
+	w.Silent = w.Silent || fl.Silent
+	if len(w.FailedChecks) == 0 && len(fl.FailedChecks) > 0 {
+		w.FailedChecks = fl.FailedChecks
+	}
+	it.Worker = &w
+	return it
+}
+
+// crewLaneBar draws the phone lane row with role, model, state, time and idle
+// reason, plus the shared time track. Hit target is at least 50dp tall.
 func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill color.NRGBA, segs []crew.Seg, mergedPos float32, hasMerged bool, badges laneBadges) D {
+	return crewLaneBarAt(gtx, th, it, lu, cardFill, segs, mergedPos, hasMerged, badges, gtx.Now)
+}
+
+func crewLaneBarAt(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill color.NRGBA, segs []crew.Seg, mergedPos float32, hasMerged bool, badges laneBadges, now time.Time) D {
 	spinning := crew.IsWorkingLane(it)
 	return lu.btn.Layout(gtx, func(gtx C) D {
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -956,38 +1013,25 @@ func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill 
 		d := layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(34))
 			nameCol := th.Fg
-			if it.State == model.LaneNeedsYou {
+			if it.State == model.LaneNeedsYou || (it.Worker != nil && crew.WorkerSilent(it.Worker, now)) {
 				nameCol = th.Readable(th.Yellow, cardFill)
 			}
 			chev := "chevron-right"
 			if lu.open {
 				chev = icDown
 			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			rows := []layout.FlexChild{
 				layout.Rigid(func(gtx C) D {
 					return midFlex(gtx,
 						layout.Rigid(func(gtx C) D { return crewLaneMark(gtx, th, it, cardFill, spinning) }),
 						layout.Rigid(layout.Spacer{Width: 8}.Layout),
 						layout.Flexed(1, func(gtx C) D {
-							name := func(gtx C) D {
-								return label(gtx, th, weight(th.UIFont, font.Medium), 14.5, nameCol, 1, it.Name)
-							}
-							if it.Worker == nil {
-								return name(gtx)
-							}
-							face := sidebar.FaceFor(nil, it.Worker.Agent, it.Worker.Face)
-							if face == nil {
-								return name(gtx)
-							}
-							return layout.Flex{Alignment: layout.Middle, Gap: gtx.Dp(6)}.Layout(gtx,
-								layout.Flexed(1, name),
-								layout.Rigid(func(gtx C) D {
-									gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-gtx.Dp(14))
-									return label(gtx, th, th.UIFont, 11.5, th.Readable(th.TextQuiet, cardFill), 1, cmp.Or(face.Title, face.Name))
-								}),
-							)
+							return label(gtx, th, weight(th.UIFont, font.Medium), 14.5, nameCol, 1, it.Name)
 						}),
-						layout.Rigid(func(gtx C) D { return badges.layout(gtx, th, cardFill) }),
+						layout.Rigid(func(gtx C) D {
+							// Keep meter badge on line 1; role + model sit on line 2.
+							return laneBadges{meter: badges.meter, over: badges.over}.layout(gtx, th, cardFill)
+						}),
 						layout.Rigid(func(gtx C) D {
 							if it.Subagent == nil {
 								return D{}
@@ -1002,11 +1046,70 @@ func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill 
 						layout.Rigid(func(gtx C) D { return glyph(gtx, chev, 15, th.Muted) }),
 					)
 				}),
+			}
+			if it.Worker != nil {
+				w := it.Worker
+				face := sidebar.FaceFor(nil, w.Agent, w.Face)
+				role := crew.RoleTitle(w.Agent, face)
+				mdl := ""
+				if w.Model != "" {
+					mdl = chatin.DriverLabel(w.Model, w.Effort)
+				} else if w.Driver != "" {
+					mdl = w.Driver
+				} else if badges.driver != "" {
+					mdl = badges.driver
+				}
+				roleModel := crew.RoleModelText(role, mdl, w.Provider)
+				stateTxt := crew.StateSummary(w, now)
+				stateCol := th.Readable(crewStateColor(th, w, now), cardFill)
+				rows = append(rows,
+					layout.Rigid(layout.Spacer{Height: 4}.Layout),
+					layout.Rigid(func(gtx C) D {
+						return layout.Inset{Left: 22}.Layout(gtx, func(gtx C) D {
+							var ps []layout.FlexChild
+							if face != nil {
+								ps = append(ps, layout.Rigid(func(gtx C) D {
+									return sidebar.DrawFace(gtx, th, nil, "", *face, w.Provider, gtx.Dp(16), cardFill, 1)
+								}), layout.Rigid(layout.Spacer{Width: 6}.Layout))
+							} else if w.Provider != "" {
+								ps = append(ps, layout.Rigid(func(gtx C) D {
+									return sidebar.AgentMark(gtx, w.Provider, gtx.Dp(14), sidebar.AgentColor(w.Provider, th.Fg))
+								}), layout.Rigid(layout.Spacer{Width: 6}.Layout))
+							}
+							if roleModel != "" {
+								ps = append(ps, layout.Flexed(1, func(gtx C) D {
+									return label(gtx, th, th.UIFont, 12, th.Readable(th.Muted, cardFill), 1, roleModel)
+								}))
+							} else {
+								ps = append(ps, layout.Flexed(1, func(gtx C) D { return D{} }))
+							}
+							if stateTxt != "" && len(stateTxt) <= 28 {
+								ps = append(ps, layout.Rigid(layout.Spacer{Width: 8}.Layout), layout.Rigid(func(gtx C) D {
+									return label(gtx, th, weight(th.UIFont, font.Medium), 12, stateCol, 1, stateTxt)
+								}))
+							}
+							return midFlex(gtx, ps...)
+						})
+					}),
+				)
+				if len(stateTxt) > 28 {
+					rows = append(rows,
+						layout.Rigid(layout.Spacer{Height: 2}.Layout),
+						layout.Rigid(func(gtx C) D {
+							return layout.Inset{Left: 22}.Layout(gtx, func(gtx C) D {
+								return label(gtx, th, weight(th.UIFont, font.Medium), 12, stateCol, 2, stateTxt)
+							})
+						}),
+					)
+				}
+			}
+			rows = append(rows,
 				layout.Rigid(layout.Spacer{Height: 6}.Layout),
 				layout.Rigid(func(gtx C) D {
 					return crewTrack(gtx, th, cardFill, segs, mergedPos, hasMerged)
 				}),
 			)
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 		})
 		call := m.Stop()
 		if lu.btn.Pressed() {
@@ -1020,6 +1123,19 @@ func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill 
 		call.Add(gtx.Ops)
 		return d
 	})
+}
+
+func crewStateColor(th *theme.Theme, w *crew.Worker, now time.Time) color.NRGBA {
+	if w == nil {
+		return th.Muted
+	}
+	if w.State == model.LaneNeedsYou || crew.WorkerSilent(w, now) {
+		return th.Yellow
+	}
+	if crew.TimeboxOver(w, now) {
+		return th.Yellow
+	}
+	return crewLaneColor(th, w.State)
 }
 
 func crewLaneMark(gtx C, th *theme.Theme, it crew.Item, base color.NRGBA, spinning bool) D {

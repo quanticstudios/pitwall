@@ -524,6 +524,95 @@ func TestCrewPhoneWorkerRole(t *testing.T) {
 	}
 }
 
+func TestCrewPhoneRoleModelStateAndIdleReasons(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	ago := func(m int) time.Time { return now.Add(-time.Duration(m) * time.Minute) }
+
+	cases := []struct {
+		name      string
+		rw        remote.Worker
+		wantRole  string
+		wantState string
+	}{
+		{
+			name: "working with role and model",
+			rw: remote.Worker{
+				Worker: model.Worker{ID: "w1", Name: "Show model"}, Role: "engineer", Agent: "claude",
+				Model: "claude-opus-4-6", Effort: "high", State: model.LaneWorking, StateSince: ago(22),
+			},
+			wantRole: "Engineer · Opus high", wantState: "working 22m",
+		},
+		{
+			name: "reported idle",
+			rw: remote.Worker{
+				Worker: model.Worker{ID: "w2", Name: "Picker"}, Role: "frontend", Agent: "antigravity",
+				Model: "gemini-3-neon", Effort: "high", State: model.LaneIdle, Idle: "reported",
+				ReportLine: "Picker drawn, keys next", StateSince: ago(1),
+			},
+			wantRole: "Frontend engineer · Neon high", wantState: "reported 1m: Picker drawn, keys next",
+		},
+		{
+			name: "silent idle",
+			rw: remote.Worker{
+				Worker: model.Worker{ID: "w3", Name: "Fold"}, Role: "frontend", Agent: "claude",
+				Model: "claude-opus-4-6", Effort: "medium", State: model.LaneIdle, Idle: "silent", StateSince: ago(6),
+			},
+			wantRole: "Frontend engineer · Opus medium", wantState: "stopped 6m, no report",
+		},
+		{
+			name: "unpushed done",
+			rw: remote.Worker{
+				Worker: model.Worker{ID: "w4", Name: "Hold"}, Role: "engineer", Agent: "claude",
+				Model: "claude-opus-4-6", Effort: "high", State: model.LaneDone, Idle: "unpushed", StateSince: ago(4),
+			},
+			wantRole: "Engineer · Opus high", wantState: "done 4m, not pushed",
+		},
+		{
+			name: "background shell",
+			rw: remote.Worker{
+				Worker: model.Worker{ID: "w5", Name: "Shell"}, Role: "designer", Agent: "claude",
+				Model: "claude-opus-4-6", Effort: "high", State: model.LaneIdle, Idle: "shell", StateSince: ago(2),
+			},
+			wantRole: "Designer · Opus high", wantState: "background shell 2m",
+		},
+	}
+
+	for _, tc := range cases {
+		cw := tc.rw.ToCrew()
+		it := crew.Item{Key: "w:" + cw.ID, Name: cw.Name, State: cw.State, Worker: &cw}
+		var r input.Router
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Now:         now,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(362, 160)},
+		}
+		crewLaneBarAt(gtx, th, it, &crewLaneUI{}, th.Surface, nil, 0, false, laneBadges{}, now)
+		r.Frame(&ops)
+		var labels []string
+		var walk func([]input.SemanticNode)
+		walk = func(ns []input.SemanticNode) {
+			for _, n := range ns {
+				if n.Desc.Label != "" {
+					labels = append(labels, n.Desc.Label)
+				}
+				walk(n.Children)
+			}
+		}
+		walk(r.AppendSemantics(nil))
+		joined := strings.Join(labels, " | ")
+		if !strings.Contains(joined, tc.wantRole) {
+			t.Errorf("%s: missing role+model %q in %s", tc.name, tc.wantRole, joined)
+		}
+		if !strings.Contains(joined, tc.wantState) {
+			t.Errorf("%s: missing state+reason %q in %s", tc.name, tc.wantState, joined)
+		}
+	}
+}
+
 func TestCrewPhoneSizingAxisAndHitTargets(t *testing.T) {
 	th := Theme()
 	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)

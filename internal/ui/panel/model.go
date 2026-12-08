@@ -38,13 +38,14 @@ type Worker = crew.Worker
 
 // Input is everything one frame of the panel shows, for the focused pane.
 type Input struct {
-	Pane     *model.Pane     // the focused pane, nil when there is none
-	Activity *model.Activity // the pane's activity, nil when idle
-	Feed     *flow.Feed      // nil until the agent's session file has been read
-	Workers  []Worker        // child worker tabs of the focused tab, in creation order
-	Faces    *sidebar.FaceCache
-	HostOf   func(workspaceID string) string
-	Now      time.Time
+	WorkspaceID string          // focused tab id, for per-tab Crew view memory
+	Pane        *model.Pane     // the focused pane, nil when there is none
+	Activity    *model.Activity // the pane's activity, nil when idle
+	Feed        *flow.Feed      // nil until the agent's session file has been read
+	Workers     []Worker        // child worker tabs of the focused tab, in creation order
+	Faces       *sidebar.FaceCache
+	HostOf      func(workspaceID string) string
+	Now         time.Time
 	// ShowCost shows what the agent's tokens cost at list prices.
 	ShowCost bool
 	// CanAnswer and CanPress report whether the connected daemon supports

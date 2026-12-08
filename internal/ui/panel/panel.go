@@ -20,6 +20,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
@@ -31,6 +32,14 @@ import (
 const (
 	Width    unit.Dp = 432
 	MinWidth unit.Dp = 320
+)
+
+// CrewMode is which of Crew's two views shows.
+type CrewMode uint8
+
+const (
+	CrewTriage CrewMode = iota
+	CrewList
 )
 
 // Panel keeps the open view, per-lane state, overflow menu state and each
@@ -52,17 +61,26 @@ type Panel struct {
 	menuOpen     bool
 	menuBackdrop int
 
-	cn          councilUI
-	crew        map[string]*laneUI
-	actions     []CrewAction
-	openPanes   []string
-	openWorkers []string
-	hasCrew     bool
-	hasWorkers  bool // Crew has a worker tab, so the fleet view has a lane to draw
-	editing     bool
-	tipKey      string
-	tipSince    time.Time
-	tipShown    time.Time
+	cn councilUI
+
+	crewMode       CrewMode
+	crewModes      map[string]CrewMode // per-tab last Crew view choice
+	crewWS         string              // last laid-out WorkspaceID
+	crewOpened     bool                // false on first Layout or after Hide
+	crewWasCrew    bool                // previous frame showed ViewCrew
+	crewSeg        [2]widget.Clickable // Triage | List segmented switch
+	crewLandedBtn  widget.Clickable    // Landed today fold toggle in Triage
+	crewLandedOpen bool                // whether Landed today is unfolded
+	crew           map[string]*laneUI
+	actions        []CrewAction
+	openPanes      []string
+	openWorkers    []string
+	hasCrew        bool
+	hasWorkers     bool // Crew has a worker tab, so the fleet view has a lane to draw
+	editing        bool
+	tipKey         string
+	tipSince       time.Time
+	tipShown       time.Time
 
 	// Set while drawing: something pulses or spins, or a duration ticks.
 	live, tick bool
@@ -122,11 +140,27 @@ func (p *Panel) Hide() {
 	p.crewKeys = false
 	p.editing = false
 	p.menuOpen = false
+	p.crewOpened = false
 	p.tipKey = ""
 	p.cn.wantQ, p.cn.wantKeys, p.cn.keys = false, false, false
 	for _, lu := range p.crew {
 		lu.trackHover = false
+		lu.stageHover = false
 	}
+}
+
+// CrewMode returns the active Crew view (Triage or List).
+func (p *Panel) CrewMode() CrewMode { return p.crewMode }
+
+// SetCrewMode selects m for Crew and saves it for the current tab.
+func (p *Panel) SetCrewMode(m CrewMode) {
+	p.crewMode = m
+	p.crewOpened = true
+	p.crewWasCrew = true
+	if p.crewModes == nil {
+		p.crewModes = map[string]CrewMode{}
+	}
+	p.crewModes[p.crewWS] = m
 }
 
 // SetSendFeedback records a delivery note ("delivered", "queued: ...", or an
@@ -241,9 +275,50 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 
 	if p.view == ViewCrew {
 		p.cn.wantQ, p.cn.wantKeys, p.cn.keys = false, false, false
+		wsChanged := in.WorkspaceID != p.crewWS
+		if wsChanged && p.crewWS == "" && p.crewOpened {
+			// Adopt the first real WorkspaceID after an explicit SetCrewMode
+			// before the first Layout without discarding that mode.
+			p.crewWS = in.WorkspaceID
+			if p.crewModes == nil {
+				p.crewModes = map[string]CrewMode{}
+			}
+			p.crewModes[p.crewWS] = p.crewMode
+			wsChanged = false
+		}
+		entering := !p.crewOpened || !p.crewWasCrew || wsChanged
+		if wsChanged {
+			p.crewWS = in.WorkspaceID
+		}
+		if entering {
+			p.crewOpened = true
+			if crew.AnyNeedsYou(crewItems, in.Now) {
+				p.crewMode = CrewTriage
+			} else if saved, ok := p.crewModes[p.crewWS]; ok {
+				p.crewMode = saved
+			} else {
+				p.crewMode = CrewTriage
+			}
+		}
+		for i, mode := range [2]CrewMode{CrewTriage, CrewList} {
+			for p.crewSeg[i].Clicked(gtx) {
+				p.crewMode = mode
+				if p.crewModes == nil {
+					p.crewModes = map[string]CrewMode{}
+				}
+				p.crewModes[p.crewWS] = mode
+				p.list(string(ViewCrew)).Position = layout.Position{}
+			}
+		}
 		p.crewUpdate(gtx, &in, crewItems)
 	} else if p.view == ViewCouncil {
 		p.editing = false
+		p.openWorkers = p.openWorkers[:0]
+		p.tipKey = ""
+		for _, lu := range p.crew {
+			lu.trackHover = false
+			lu.stageHover = false
+		}
 		p.councilFocus(gtx, &in)
 		p.councilUpdate(gtx, &in)
 	} else {
@@ -254,8 +329,10 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		p.tipKey = ""
 		for _, lu := range p.crew {
 			lu.trackHover = false
+			lu.stageHover = false
 		}
 	}
+	p.crewWasCrew = p.view == ViewCrew
 
 	size := gtx.Constraints.Max
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
@@ -416,8 +493,11 @@ func (d *drawer) tabs(gtx layout.Context, tabs []tab, showOverflow bool) layout.
 				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
 			}})
 		}
+		if d.p.view == ViewCrew && d.p.hasCrew {
+			parts = append(parts, part{w: d.crewSwitch()})
+		}
 		if d.p.hasWorkers {
-			parts = append(parts, part{w: func(gtx layout.Context) layout.Dimensions {
+			parts = append(parts, part{gap: gapIf(d.p.view == ViewCrew && d.p.hasCrew, gtx.Dp(6)), w: func(gtx layout.Context) layout.Dimensions {
 				col := d.c.muted
 				if d.p.expandBtn.Hovered() {
 					col = d.c.fg
@@ -435,7 +515,7 @@ func (d *drawer) tabs(gtx layout.Context, tabs []tab, showOverflow bool) layout.
 		}
 		if showOverflow {
 			parts = append(parts,
-				part{w: func(gtx layout.Context) layout.Dimensions {
+				part{gap: gapIf(!d.p.hasWorkers && d.p.view == ViewCrew && d.p.hasCrew, gtx.Dp(6)), w: func(gtx layout.Context) layout.Dimensions {
 					on := d.p.menuOpen || d.p.view == ViewTimeline
 					col := d.c.muted
 					if on || d.p.moreBtn.Hovered() {
@@ -519,6 +599,49 @@ func (d *drawer) overflowMenu(gtx layout.Context, anchor image.Rectangle) {
 	o2.Pop()
 	o.Pop()
 	op.Defer(gtx.Ops, m.Stop())
+}
+
+// crewSwitch draws the segmented Triage | List control in the Crew header.
+func (d *drawer) crewSwitch() layout.Widget {
+	labels := [2]string{"Triage", "List"}
+	modes := [2]CrewMode{CrewTriage, CrewList}
+	return func(gtx layout.Context) layout.Dimensions {
+		return boxed(gtx, layout.Inset{Top: 2, Bottom: 2, Left: 2, Right: 2}, func(gtx layout.Context) layout.Dimensions {
+			var ps [2]part
+			for i, lbl := range labels {
+				btn := &d.p.crewSeg[i]
+				on := d.p.crewMode == modes[i]
+				ps[i] = part{gap: gapIf(i > 0, gtx.Dp(2)), w: func(gtx layout.Context) layout.Dimensions {
+					return clickable(gtx, btn, func(gtx layout.Context) layout.Dimensions {
+						f, col := d.th.UIFont, d.c.muted
+						if on {
+							f, col = semibold(d.th.UIFont), d.c.fg
+						} else if btn.Hovered() {
+							col = d.c.fg
+						}
+						return boxed(gtx, layout.Inset{Top: 3, Bottom: 3, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
+							return label(gtx, d.th, f, unit.Sp(11.5), col, lbl, 1)
+						}, func(sz image.Point) {
+							switch {
+							case on:
+								fill := d.th.SurfaceElevated
+								if fill == d.th.Surface {
+									fill = d.th.SurfaceSecondary
+								}
+								rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(4), fill, theme.Transparent)
+							case btn.Hovered():
+								rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(4), d.th.SurfaceSecondary, theme.Transparent)
+							}
+						})
+					})
+				}}
+			}
+			gtx.Constraints.Min = image.Point{}
+			return rowFit(gtx, ps[0], ps[1])
+		}, func(sz image.Point) {
+			rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(theme.RadiusControl), d.th.Surface, d.th.Border)
+		})
+	}
 }
 
 func gapIf(b bool, n int) int {

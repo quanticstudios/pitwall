@@ -16,6 +16,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -858,7 +859,7 @@ func TestCrewSectionHeadersOnlyWhenBothPresent(t *testing.T) {
 		},
 	}
 
-	countRows := func(in Input) (rows int, tabCount string, lanes int) {
+	countTriage := func(in Input) (rows int, tabCount string, lanes int) {
 		in.Now = now
 		items := buildCrewItems(&in)
 		var p Panel
@@ -867,23 +868,22 @@ func TestCrewSectionHeadersOnlyWhenBothPresent(t *testing.T) {
 		return len(d.crew()), tabs[0].count, len(items)
 	}
 
-	// Only workers: axis + 2 lanes + legend (working + merged) = 4, no section headers.
-	wRows, wCount, wLanes := countRows(Input{Workers: workers})
+	// Only workers: In flight header + 1 row + Landed today header + 1 folded line = 4.
+	wRows, wCount, wLanes := countTriage(Input{Workers: workers})
 	if wRows != 4 || wCount != "2" || wLanes != 2 {
 		t.Fatalf("workers-only = (rows=%d, count=%q, lanes=%d), want (4, 2, 2)", wRows, wCount, wLanes)
 	}
 
-	// Only subagent (working only -> legend hidden): axis + 1 lane = 2, no section headers.
-	sRows, sCount, sLanes := countRows(Input{Feed: feed})
+	// Only subagent: In flight header + 1 subagent row = 2.
+	sRows, sCount, sLanes := countTriage(Input{Feed: feed})
 	if sRows != 2 || sCount != "1" || sLanes != 1 {
 		t.Fatalf("subagents-only = (rows=%d, count=%q, lanes=%d), want (2, 1, 1)", sRows, sCount, sLanes)
 	}
 
-	// Both workers and subagents: axis + Workers header + 2 worker lanes + Subagents header + 1 subagent lane + legend = 7,
-	// while tab count stays equal to drawn lanes (3).
-	bRows, bCount, bLanes := countRows(Input{Workers: workers, Feed: feed})
-	if bRows != 7 || bCount != "3" || bLanes != 3 {
-		t.Fatalf("both sections = (rows=%d, count=%q, lanes=%d), want (7, 3, 3)", bRows, bCount, bLanes)
+	// Both workers and subagent: In flight header + 1 worker + 1 subagent + Landed header + 1 folded line = 5.
+	bRows, bCount, bLanes := countTriage(Input{Workers: workers, Feed: feed})
+	if bRows != 5 || bCount != "3" || bLanes != 3 {
+		t.Fatalf("both sections = (rows=%d, count=%q, lanes=%d), want (5, 3, 3)", bRows, bCount, bLanes)
 	}
 }
 
@@ -1003,7 +1003,7 @@ func collectPanelSemantics(r *input.Router) []string {
 }
 
 func TestCrewRoleLayoutAndNameTooltip(t *testing.T) {
-	const name = "eng-3705-crew-roles"
+	const name = "Fold long tool output in the chat view and keep each fold open across reloads and restarts"
 	th := theme.Dark()
 	now := time.Date(2026, 12, 1, 14, 42, 0, 0, time.UTC)
 	in := Input{
@@ -1027,19 +1027,20 @@ func TestCrewRoleLayoutAndNameTooltip(t *testing.T) {
 	}
 
 	frame(0)
-	r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(55, 92)})
-	frame(0)
-	before := frame(tipDelay)
-	if slices.ContainsFunc(before, func(s string) bool { return strings.Contains(s, "Engineer") }) {
-		t.Fatalf("unnamed worker shows Engineer: %v", before)
+	r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(100, 96)})
+	beforeHover := frame(0)
+	if slices.ContainsFunc(beforeHover, func(s string) bool { return strings.Contains(s, "Engineer") }) {
+		t.Fatalf("unnamed worker shows Engineer: %v", beforeHover)
 	}
 
 	in.Workers[0].Agent = "engineer"
-	named := frame(tipDelay)
-	if !slices.ContainsFunc(named, func(s string) bool { return strings.Contains(s, "Engineer") }) {
-		t.Fatalf("named worker lacks Engineer: %v", named)
+	in.Workers[0].Model = "claude-opus-4-6"
+	in.Workers[0].Effort = "high"
+	named := frame(0)
+	if !slices.ContainsFunc(named, func(s string) bool { return strings.Contains(s, "Engineer · Opus high") }) {
+		t.Fatalf("named worker lacks Engineer · Opus high: %v", named)
 	}
-	after := frame(2 * tipDelay)
+	after := frame(tipDelay)
 	countName := func(labels []string) int {
 		n := 0
 		for _, s := range labels {
@@ -1062,24 +1063,27 @@ func TestCrewRoleLayoutAndNameTooltip(t *testing.T) {
 func TestCrewTrackHoverTooltipAndClickThrough(t *testing.T) {
 	th := theme.Dark()
 	now := time.Date(2026, 12, 1, 14, 42, 0, 0, time.UTC)
-	at := func(h, m int) time.Time { return time.Date(2026, 12, 1, h, m, 0, 0, time.UTC) }
 
 	in := Input{
 		Now: now,
 		Workers: []Worker{
 			{
-				Worker: model.Worker{ID: "w1", Name: "ci-worker", Group: model.WorkMoving, Chip: "working"},
-				State:  model.LaneCI,
-				History: []model.WorkerEvent{
-					{State: model.LaneWorking, At: at(14, 2)},
-					{State: model.LaneCI, At: at(14, 38)},
-				},
-				StartedAt: at(14, 2),
+				Worker:     model.Worker{ID: "w1", Name: "ci-worker", Group: model.WorkMoving, Chip: "working"},
+				Ticket:     "ENG-3742",
+				Agent:      "engineer",
+				Model:      "gpt-5-sol",
+				Effort:     "high",
+				State:      model.LaneCI,
+				Stage:      fleet.StageCI,
+				StateSince: now.Add(-4 * time.Minute),
+				PR:         &model.PR{Number: 714, State: model.PROpen, Checks: []model.Check{{State: model.CheckPass}, {State: model.CheckPending}}},
+				StartedAt:  now.Add(-40 * time.Minute),
 			},
 		},
 	}
 
 	var p Panel
+	p.SetCrewMode(CrewList)
 	var r input.Router
 	var ops op.Ops
 	size := image.Pt(432, 400)
@@ -1100,44 +1104,301 @@ func TestCrewTrackHoverTooltipAndClickThrough(t *testing.T) {
 		return collectPanelSemantics(&r)
 	}
 
-	// Render initial frame to register hit areas.
 	t0 := now
 	frame(t0)
 
-	// Track on the first lane row: header (~45px) + space(12) + axis (~17px) + mid-lane (~17px) ≈ 92px.
-	// Inner inset Left=14, crewLabelWidth(404)=156 -> track starts at x=170, width=246.
-	// Axis span for 40m history is 1h (13:42..14:42):
-	// Working (14:02..14:38) spans [0.333..0.933] -> panel x [252..400].
-	// CI (14:38..14:42) spans [0.933..1.0] -> panel x [400..416].
-	laneY := float32(92)
-	workPt := f32.Pt(310, laneY)
-	ciPt := f32.Pt(408, laneY)
+	// Stage bar sits on Line 2 of the first List card (~92px Y); first segment near X=110, last segment near X=390.
+	stageY := float32(92)
+	claimedPt := f32.Pt(110, stageY)
+	mergedPt := f32.Pt(390, stageY)
 
-	// Move onto Working segment: tooltip waits for crewTrackTipDelay.
-	const wantWork = "Working · 14:02 to 14:38 · 36m"
-	if got := frame(t0, pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: workPt}); slices.Contains(got, wantWork) {
-		t.Fatalf("working tooltip showed before delay: %v", got)
+	const wantClaimed = "Claimed · passed"
+	if got := frame(t0, pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: claimedPt}); slices.Contains(got, wantClaimed) {
+		t.Fatalf("stage tooltip showed before delay: %v", got)
 	}
-	if got := frame(t0.Add(crewTrackTipDelay + 10*time.Millisecond)); !slices.Contains(got, wantWork) {
-		t.Fatalf("working hover tooltip missing from semantics %v, want %q", got, wantWork)
+	if got := frame(t0.Add(crewTrackTipDelay + 10*time.Millisecond)); !slices.Contains(got, wantClaimed) {
+		t.Fatalf("Claimed hover tooltip missing from semantics %v, want %q", got, wantClaimed)
 	}
 
-	// Glide immediately onto CI segment (chains without waiting for delay).
-	const wantCI = "CI · 14:38 to now · 4m"
+	// Gliding onto the Merged segment chains immediately.
+	const wantMerged = "Merged · upcoming"
 	t1 := t0.Add(crewTrackTipDelay + 50*time.Millisecond)
-	frame(t1, pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: ciPt})
-	if got := frame(t1.Add(10 * time.Millisecond)); !slices.Contains(got, wantCI) {
-		t.Fatalf("CI hover tooltip missing from semantics %v, want %q", got, wantCI)
+	frame(t1, pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: mergedPt})
+	if got := frame(t1.Add(10 * time.Millisecond)); !slices.Contains(got, wantMerged) {
+		t.Fatalf("Merged hover tooltip missing from semantics %v, want %q", got, wantMerged)
 	}
 
-	// Clicking on the track still passes through to toggle the lane open.
+	// Clicking on the stage bar still passes through to toggle the card open.
 	t2 := t1.Add(40 * time.Millisecond)
 	frame(t2,
-		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: workPt},
-		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: workPt},
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: claimedPt},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: claimedPt},
 	)
 	frame(t2.Add(10 * time.Millisecond))
 	if !p.laneState("w:w1").open {
-		t.Fatal("clicking a track segment did not toggle the lane open")
+		t.Fatal("clicking a stage segment did not toggle the lane open")
+	}
+}
+
+func TestCrewSwitchPerTabMemoryAndDefault(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	working := []Worker{
+		{Worker: model.Worker{ID: "w1", Name: "Show model"}, Agent: "frontend", Model: "gemini-3-neon", Effort: "high", State: model.LaneWorking, StateSince: now.Add(-22 * time.Minute)},
+	}
+	asking := []Worker{
+		{Worker: model.Worker{ID: "w2", Name: "Ask before closing"}, Agent: "engineer", Model: "claude-opus-4-6", Effort: "high", State: model.LaneNeedsYou, StateSince: now.Add(-3 * time.Minute)},
+	}
+	silent := []Worker{
+		{Worker: model.Worker{ID: "w3", Name: "Fold long output"}, Agent: "frontend", Model: "claude-opus-4-6", Effort: "medium", State: model.LaneIdle, Idle: fleet.IdleSilent, StateSince: now.Add(-6 * time.Minute)},
+	}
+
+	var p Panel
+	run := func(ws string, wsList []Worker) {
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Now: now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 600))}
+		p.Layout(gtx, th, Input{WorkspaceID: ws, Now: now, Workers: wsList})
+	}
+
+	// First visit defaults to Triage.
+	run("tab-a", working)
+	if p.CrewMode() != CrewTriage {
+		t.Fatalf("initial mode = %v, want CrewTriage", p.CrewMode())
+	}
+
+	// Segmented switch: clicking List picks List; clicking List again stays List (not a cycle toggle).
+	p.crewSeg[1].Click()
+	run("tab-a", working)
+	if p.CrewMode() != CrewList {
+		t.Fatalf("after clicking List = %v, want CrewList", p.CrewMode())
+	}
+	p.crewSeg[1].Click()
+	run("tab-a", working)
+	if p.CrewMode() != CrewList {
+		t.Fatalf("second click on List cycled to %v, want CrewList", p.CrewMode())
+	}
+
+	// Tab B keeps its own choice (Triage); switching back to Tab A restores List.
+	run("tab-b", working)
+	if p.CrewMode() != CrewTriage {
+		t.Fatalf("tab-b initial = %v, want CrewTriage", p.CrewMode())
+	}
+	run("tab-a", working)
+	if p.CrewMode() != CrewList {
+		t.Fatalf("returning to tab-a = %v, want saved CrewList", p.CrewMode())
+	}
+
+	// When a worker needs you on Tab A, opening/switching to Tab A opens on Triage.
+	run("tab-b", working)
+	run("tab-a", asking)
+	if p.CrewMode() != CrewTriage {
+		t.Fatalf("tab-a with asking worker = %v, want CrewTriage", p.CrewMode())
+	}
+	// A silent worker (>= 2m) also opens on Triage after Hide + reopen.
+	p.crewSeg[1].Click()
+	run("tab-a", working)
+	p.Hide()
+	run("tab-a", silent)
+	if p.CrewMode() != CrewTriage {
+		t.Fatalf("tab-a reopened with silent worker = %v, want CrewTriage", p.CrewMode())
+	}
+	// Once no worker needs you, reopening restores Tab A's saved List choice.
+	p.Hide()
+	run("tab-a", working)
+	if p.CrewMode() != CrewList {
+		t.Fatalf("tab-a reopened without needs-you = %v, want saved CrewList", p.CrewMode())
+	}
+}
+
+func TestCrewRowsAgentModelIdleReasonsAndAskStatus(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	ago := func(m int) time.Time { return now.Add(-time.Duration(m) * time.Minute) }
+
+	workers := []Worker{
+		{Worker: model.Worker{ID: "w-silent", Name: "Fold long tool output"}, PaneID: "p-silent", Agent: "frontend", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "medium", State: model.LaneIdle, Idle: fleet.IdleSilent, StateSince: ago(6)},
+		{Worker: model.Worker{ID: "w-work", Name: "Show model"}, Agent: "engineer", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high", State: model.LaneWorking, Timebox: 45 * time.Minute, Elapsed: 22 * time.Minute, StateSince: ago(22)},
+		{Worker: model.Worker{ID: "w-rep", Name: "Show unpushed"}, Agent: "engineer", Provider: model.ProviderAntigravity, Model: "gemini-3-neon", Effort: "high", State: model.LaneIdle, Idle: fleet.IdleReported, ReportLine: "Picker drawn, keys next", StateSince: ago(1)},
+		{Worker: model.Worker{ID: "w-unp", Name: "Hold shutdown"}, Agent: "engineer", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high", State: model.LaneDone, Idle: fleet.IdleUnpushed, StateSince: ago(4)},
+		{Worker: model.Worker{ID: "w-sh", Name: "Settings default"}, Agent: "designer", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high", State: model.LaneIdle, Idle: fleet.IdleShell, StateSince: ago(2)},
+		{Worker: model.Worker{ID: "w-land", Name: "Restore splits"}, Agent: "engineer", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high", State: model.LaneMerged, Stage: fleet.StageMerged, PR: &model.PR{Number: 709, State: model.PRMerged}, StateSince: ago(48)},
+	}
+	in := Input{WorkspaceID: "tab-1", Now: now, Workers: workers}
+
+	var p Panel
+	var r input.Router
+	var ops op.Ops
+	render := func() []string {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Now: now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 900))}
+		p.Layout(gtx, th, in)
+		r.Frame(&ops)
+		return collectPanelSemantics(&r)
+	}
+
+	// Triage shows agent+model, idle reasons, folded landed line, and Ask for status.
+	triageLabels := render()
+	joined := strings.Join(triageLabels, " | ")
+	for _, want := range []string{
+		"Needs you",
+		"In flight",
+		"Landed today",
+		"Engineer · Opus high",
+		"Frontend engineer · Opus medium",
+		"working 22m",
+		"reported 1m: Picker drawn, keys next",
+		"stopped 6m, no report",
+		"done 4m, not pushed",
+		"background shell 2m",
+		"1 landed today: #709",
+		"Ask for status",
+		"Open tab",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("Triage semantics missing %q in: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "Restore splits") {
+		t.Error("Landed row should be folded until clicked")
+	}
+
+	// Clicking the landed fold opens it.
+	p.crewLandedBtn.Click()
+	if opened := strings.Join(render(), " | "); !strings.Contains(opened, "Restore splits") {
+		t.Errorf("Landed row did not unfold after click: %s", opened)
+	}
+
+	// Clicking Ask for status emits CrewAskStatus for the silent worker.
+	lu := p.laneState("w:w-silent")
+	lu.askStatusBtn.Click()
+	render()
+	acts := p.Actions()
+	if len(acts) != 1 || acts[0].Kind != CrewAskStatus || acts[0].WorkspaceID != "w-silent" || acts[0].PaneID != "p-silent" {
+		t.Fatalf("Ask for status actions = %+v, want CrewAskStatus for w-silent/p-silent", acts)
+	}
+
+	// List view shows agent+model, idle reasons, and readable stage legend.
+	p.SetCrewMode(CrewList)
+	listJoined := strings.Join(render(), " | ")
+	for _, want := range []string{
+		"Engineer · Opus high",
+		"Frontend engineer · Opus medium",
+		"working 22m",
+		"stopped 6m, no report",
+		"done 4m, not pushed",
+		"background shell 2m",
+		"Stages: Claimed · Working · Pushed · PR · CI · Merged",
+	} {
+		if !strings.Contains(listJoined, want) {
+			t.Errorf("List semantics missing %q in: %s", want, listJoined)
+		}
+	}
+}
+
+func TestCrewAndCouncilTabCoexistence(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	working := []Worker{
+		{Worker: model.Worker{ID: "w1", Name: "Show model"}, PaneID: "pw1", Agent: "frontend", Provider: model.ProviderAntigravity, Model: "gemini-3-neon", Effort: "high", State: model.LaneWorking, StateSince: now.Add(-10 * time.Minute)},
+	}
+	asking := []Worker{
+		{Worker: model.Worker{ID: "w1", Name: "Show model"}, PaneID: "pw1", Agent: "frontend", Provider: model.ProviderAntigravity, Model: "gemini-3-neon", Effort: "high", State: model.LaneNeedsYou, StateSince: now.Add(-2 * time.Minute)},
+	}
+	convene := Convene{
+		Question: "Should due retries queue in Postgres?",
+		From:     "Claude's last reply",
+		Agent:    "Claude",
+		Rounds:   2,
+		Seats:    shotSeats(),
+	}
+	in := Input{
+		WorkspaceID: "tab-coexist",
+		Now:         now,
+		Pane:        &model.Pane{ID: "lead", Provider: model.ProviderClaude},
+		Workers:     working,
+		Convene:     convene,
+	}
+
+	var p Panel
+	var r input.Router
+	var ops op.Ops
+	frame := func() []string {
+		ops.Reset()
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Now:         now,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(432, 760)),
+		}
+		p.Layout(gtx, th, in)
+		r.Frame(&ops)
+		return collectPanelSemantics(&r)
+	}
+
+	// Opens on Crew with both Crew and Council tabs and the Triage | List switch.
+	labels := frame()
+	if p.View() != ViewCrew || p.CrewMode() != CrewTriage {
+		t.Fatalf("initial view/mode = (%v, %v), want (crew, triage)", p.View(), p.CrewMode())
+	}
+	joined := strings.Join(labels, " | ")
+	for _, want := range []string{"Crew", "Council", "Triage", "List"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("Crew header missing %q in: %s", want, joined)
+		}
+	}
+	if strings.Index(joined, "Crew") > strings.Index(joined, "Council") {
+		t.Fatalf("Council tab should appear after Crew in: %s", joined)
+	}
+
+	// Pick List and expand a worker lane so OpenWorkers is populated.
+	p.crewSeg[1].Click()
+	frame()
+	if p.CrewMode() != CrewList {
+		t.Fatalf("after List click = %v, want CrewList", p.CrewMode())
+	}
+	lu := p.laneState("w:w1")
+	lu.btn.Click()
+	lu.stageHover = true
+	frame()
+	if len(p.OpenWorkers()) != 1 || p.OpenWorkers()[0] != "w1" {
+		t.Fatalf("OpenWorkers = %v, want [w1]", p.OpenWorkers())
+	}
+
+	// Switch to Council: hides Triage | List switch, opens Convene, and clears Crew open/hover state.
+	p.tabBtn[ViewCouncil].Click()
+	councilLabels := frame()
+	if p.View() != ViewCouncil {
+		t.Fatalf("view after Council click = %v, want ViewCouncil", p.View())
+	}
+	if len(p.OpenWorkers()) != 0 {
+		t.Fatalf("OpenWorkers on Council = %v, want empty", p.OpenWorkers())
+	}
+	if lu.stageHover || lu.trackHover {
+		t.Fatalf("Crew hover state not cleared on Council: stage=%v track=%v", lu.stageHover, lu.trackHover)
+	}
+	cJoined := strings.Join(councilLabels, " | ")
+	if strings.Contains(cJoined, "Triage") {
+		t.Fatalf("Crew switch leaked onto Council tab: %s", cJoined)
+	}
+	if !strings.Contains(cJoined, "Convene") {
+		t.Fatalf("Council Convene view missing: %s", cJoined)
+	}
+
+	// Returning to Crew with no needs-you restores the tab's saved List choice.
+	p.tabBtn[ViewCrew].Click()
+	frame()
+	if p.View() != ViewCrew || p.CrewMode() != CrewList {
+		t.Fatalf("back on Crew without needs-you = (%v, %v), want (crew, list)", p.View(), p.CrewMode())
+	}
+
+	// Visiting Council then returning while a worker needs you opens Triage.
+	p.tabBtn[ViewCouncil].Click()
+	frame()
+	in.Workers = asking
+	p.tabBtn[ViewCrew].Click()
+	frame()
+	if p.View() != ViewCrew || p.CrewMode() != CrewTriage {
+		t.Fatalf("back on Crew with needs-you = (%v, %v), want (crew, triage)", p.View(), p.CrewMode())
 	}
 }

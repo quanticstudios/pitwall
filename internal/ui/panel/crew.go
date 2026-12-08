@@ -41,6 +41,7 @@ const (
 	CrewFormAnswer                       // click a button on a waiting pitwall form
 	CrewOpen                             // jump to the worker tab (or open a multi-field form)
 	CrewKill                             // kill the worker tab after confirmation
+	CrewAskStatus                        // ask a silent worker for its status (ActAskStatus)
 )
 
 // CrewAction is one action emitted by the Crew tab for the window to execute.
@@ -93,6 +94,9 @@ type laneUI struct {
 	trackTag     int
 	trackHover   bool
 	trackX       float32
+	stageTag     int
+	stageHover   bool
+	stageX       float32
 	hoverCache   trackHoverCache
 	summaryCache crew.SummaryCache
 	open         bool
@@ -102,6 +106,8 @@ type laneUI struct {
 	ed           widget.Editor
 	sendBtn      widget.Clickable
 	openBtn      widget.Clickable
+	askStatusBtn widget.Clickable
+	askedStatus  bool
 	killBtn      widget.Clickable
 	killYesBtn   widget.Clickable
 	killNoBtn    widget.Clickable
@@ -151,12 +157,22 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 	p.editing = false
 	p.openPanes = p.openPanes[:0]
 	p.openWorkers = p.openWorkers[:0]
+	for p.crewLandedBtn.Clicked(gtx) {
+		p.crewLandedOpen = !p.crewLandedOpen
+	}
 	live := make(map[string]bool, len(items))
 	for _, it := range items {
 		live[it.Key] = true
 		lu := p.laneState(it.Key)
 
-		if it.Worker != nil && it.State == model.LaneNeedsYou {
+		isWorker := it.Worker != nil && !it.Worker.QueuedTask
+		isNeeds := isWorker && it.State == model.LaneNeedsYou
+		isSilent := isWorker && crew.WorkerSilent(it.Worker, in.Now)
+		if !isSilent {
+			lu.askedStatus = false
+		}
+
+		if isNeeds {
 			var askAt int64
 			if it.Worker.Activity != nil {
 				askAt = it.Worker.Activity.UpdatedAt.UnixNano()
@@ -173,30 +189,57 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 		}
 
 		for lu.btn.Clicked(gtx) {
+			if it.Worker != nil && it.Worker.QueuedTask {
+				continue
+			}
 			lu.open = !lu.open
 			lu.confirmKill = false
-			if it.Worker == nil || it.State != model.LaneNeedsYou {
+			if !isNeeds {
 				lu.autoOpened = false
 			}
 		}
 
-		if it.Worker == nil {
+		if !isWorker {
 			continue
 		}
 		w := it.Worker
-		if lu.open || it.State == model.LaneNeedsYou {
+		if lu.open || isNeeds {
 			if w.PaneID != "" {
 				p.openPanes = append(p.openPanes, w.PaneID)
 			}
 		}
-		if lu.open && it.State != model.LaneNeedsYou {
+		if lu.open && !isNeeds {
 			p.openWorkers = append(p.openWorkers, w.ID)
 		}
-		if !lu.open {
+
+		// Silent workers in Triage expose Ask for status and Open tab directly
+		// on the card without requiring the drawer to be opened.
+		if lu.open || isSilent {
+			for lu.askStatusBtn.Clicked(gtx) {
+				lu.askedStatus = true
+				p.actions = append(p.actions, CrewAction{
+					Kind:        CrewAskStatus,
+					WorkspaceID: w.ID,
+					PaneID:      w.PaneID,
+					ChatID:      w.ChatID,
+				})
+			}
+			for lu.openBtn.Clicked(gtx) {
+				p.actions = append(p.actions, CrewAction{
+					Kind:        CrewOpen,
+					WorkspaceID: w.ID,
+					PaneID:      w.PaneID,
+					ChatID:      w.ChatID,
+				})
+			}
+		}
+
+		showNeeds := isNeeds && (lu.open || p.crewMode == CrewTriage)
+		if !lu.open && !showNeeds {
 			continue
 		}
 
-		if it.State == model.LaneNeedsYou {
+		if showNeeds {
 			opts := questionOptions(w, in.CanAnswer, in.CanPress)
 			for len(lu.optBtn) < len(opts) {
 				lu.optBtn = append(lu.optBtn, widget.Clickable{})
@@ -212,7 +255,7 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 		}
 
 		isApproval := w.Activity != nil && w.Activity.State == model.StatePendingApproval
-		if it.State != model.LaneNeedsYou || (w.FormID == "" && !isApproval) {
+		if !isNeeds || (w.FormID == "" && !isApproval) {
 			submit := false
 			for {
 				ev, ok := lu.ed.Update(gtx)
@@ -255,28 +298,22 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 			}
 		}
 
-		for lu.openBtn.Clicked(gtx) {
-			p.actions = append(p.actions, CrewAction{
-				Kind:        CrewOpen,
-				WorkspaceID: w.ID,
-				PaneID:      w.PaneID,
-				ChatID:      w.ChatID,
-			})
-		}
-		for lu.killBtn.Clicked(gtx) {
-			lu.confirmKill = true
-		}
-		for lu.killNoBtn.Clicked(gtx) {
-			lu.confirmKill = false
-		}
-		for lu.killYesBtn.Clicked(gtx) {
-			lu.confirmKill = false
-			p.actions = append(p.actions, CrewAction{
-				Kind:        CrewKill,
-				WorkspaceID: w.ID,
-				PaneID:      w.PaneID,
-				ChatID:      w.ChatID,
-			})
+		if lu.open {
+			for lu.killBtn.Clicked(gtx) {
+				lu.confirmKill = true
+			}
+			for lu.killNoBtn.Clicked(gtx) {
+				lu.confirmKill = false
+			}
+			for lu.killYesBtn.Clicked(gtx) {
+				lu.confirmKill = false
+				p.actions = append(p.actions, CrewAction{
+					Kind:        CrewKill,
+					WorkspaceID: w.ID,
+					PaneID:      w.PaneID,
+					ChatID:      w.ChatID,
+				})
+			}
 		}
 	}
 	for k := range p.crew {
@@ -293,47 +330,10 @@ func (d *drawer) crew() []layout.Widget {
 		b := crewEmptyBlank
 		return []layout.Widget{d.blank(&b)}
 	}
-	items := d.crewItems
-	now := d.in.Now
-
-	var needs []*Worker
-	for _, it := range items {
-		if it.Worker != nil && it.State == model.LaneNeedsYou {
-			needs = append(needs, it.Worker)
-		}
+	if d.p.crewMode == CrewList {
+		return d.crewList()
 	}
-	span, ticks := axisSpan(crewAxisEarliest(items, now), now)
-	axisStart := now.Add(-span)
-
-	var out []layout.Widget
-	if len(needs) > 0 {
-		out = append(out, d.needsBanner(needs))
-	}
-	out = append(out, d.crewAxis(ticks))
-	workers, subagents := crew.SplitSections(items)
-	showHeaders := len(workers) > 0 && len(subagents) > 0
-	segsByItem := make([][]laneSeg, len(items))
-	mergedByItem := make([]bool, len(items))
-	for i, it := range items {
-		if showHeaders {
-			switch i {
-			case 0:
-				out = append(out, d.crewSectionHeader("Workers", len(workers), false))
-			case len(workers):
-				out = append(out, d.crewSectionHeader("Subagents", len(subagents), true))
-			}
-		}
-		segs, mergedPos, hasMerged := buildLaneSegments(it.History, it.State, it.Start, axisStart, now)
-		segsByItem[i] = segs
-		mergedByItem[i] = hasMerged
-		// listIdx is this lane's index in d.items(), which prepends space(12).
-		listIdx := 1 + len(out)
-		out = append(out, d.crewLaneItem(it, segs, mergedPos, hasMerged, listIdx, now))
-	}
-	if entries := crewLegendEntries(items, segsByItem, mergedByItem); len(entries) > 0 {
-		out = append(out, d.crewLegend(entries))
-	}
-	return out
+	return d.crewTriage()
 }
 
 // crewSectionHeader draws a quiet section divider matching the sidebar's
@@ -1110,12 +1110,19 @@ func (d *drawer) workerDrawer(w *Worker, lu *laneUI, summary string, now time.Ti
 				}},
 			)
 		}
-		return rowFit(gtx,
-			part{w: func(gtx layout.Context) layout.Dimensions {
+		var btns []part
+		if crew.WorkerSilent(w, now) {
+			btns = append(btns, part{w: func(gtx layout.Context) layout.Dimensions {
+				return kit.Button(gtx, d.th, &lu.askStatusBtn, kit.Secondary, kit.Small, "Ask for status")
+			}})
+		}
+		btns = append(btns,
+			part{gap: gapIf(len(btns) > 0, gtx.Dp(6)), w: func(gtx layout.Context) layout.Dimensions {
 				return kit.Button(gtx, d.th, &lu.openBtn, kit.Secondary, kit.Small, "Open tab")
 			}},
 			part{gap: gtx.Dp(6), w: d.killButton(&lu.killBtn)},
 		)
+		return rowFit(gtx, btns...)
 	})))
 	return rows
 }
@@ -1479,5 +1486,5 @@ func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 // hasWorkerLane reports whether items hold a worker tab. The fleet view
 // draws only worker tabs, so a Crew of subagents alone has nothing to open.
 func hasWorkerLane(items []crew.Item) bool {
-	return slices.ContainsFunc(items, func(it crew.Item) bool { return it.Worker != nil })
+	return slices.ContainsFunc(items, func(it crew.Item) bool { return it.Worker != nil && !it.Worker.QueuedTask })
 }

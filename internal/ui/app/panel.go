@@ -1,9 +1,11 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"image"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -16,12 +18,14 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/form"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/ui/fleet"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/vt"
@@ -343,6 +347,7 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	chat := ""
 	shown := findWorkspace(st, u.nav.workspace)
 	if ws := shown; ws != nil {
+		in.WorkspaceID = ws.ID
 		if u.panel.lastWS != "" && u.panel.lastWS != ws.ID {
 			u.saveTabView(u.panel.lastWS, u.panel.lastHadCrew)
 			u.panel.view.SetView(u.panel.tabView[ws.ID])
@@ -362,7 +367,7 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 			// A chat has no pane; the panel follows it as one that runs its agent.
 			in.Pane, chat = &model.Pane{ID: c.ID, WorkspaceID: ws.ID, Provider: c.Provider, Prompt: c.Title, Cwd: ws.Path}, c.ID
 		}
-		in.Workers = u.crewWorkers(st, *ws)
+		in.Workers = u.crewWorkersAt(st, *ws, in.Now)
 	}
 	if in.Pane != nil {
 		for i := range st.Activities {
@@ -443,6 +448,10 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 }
 
 func (u *ui) crewWorkers(st *model.State, ws model.Workspace) []panel.Worker {
+	return u.crewWorkersAt(st, ws, time.Now())
+}
+
+func (u *ui) crewWorkersAt(st *model.State, ws model.Workspace, now time.Time) []panel.Worker {
 	var host func(model.Workspace) string
 	if h, ok := u.b.(Hoster); ok {
 		at := func(w model.Workspace) string {
@@ -460,22 +469,109 @@ func (u *ui) crewWorkers(st *model.State, ws model.Workspace) []panel.Worker {
 		}
 	}
 	rows := st.WorkRail(ws.ID, host)
-	if len(rows) == 0 {
+	g := graph.Build(graph.Input{State: *st, Now: now, Orchestrator: ws.ID})
+	lanesByWS := map[string]*graph.Lane{}
+	var queuedLanes []*graph.Lane
+	for _, l := range g.Lanes() {
+		if l.Queued {
+			queuedLanes = append(queuedLanes, l)
+			continue
+		}
+		if l.Workspace != "" {
+			lanesByWS[l.Workspace] = l
+		}
+	}
+	if len(rows) == 0 && len(queuedLanes) == 0 {
 		return nil
 	}
 	wantPeek := map[string]bool{}
 	for _, id := range u.panel.view.OpenWorkers() {
 		wantPeek[id] = true
 	}
-	out := make([]panel.Worker, 0, len(rows))
+	out := make([]panel.Worker, 0, len(rows)+len(queuedLanes))
 	for _, row := range rows {
 		w := st.Workspace(row.ID)
 		if w == nil {
 			continue
 		}
-		out = append(out, u.crewWorker(st, w, row, wantPeek[w.ID]))
+		pw := u.crewWorker(st, w, row, wantPeek[w.ID])
+		applyFleetLane(&pw, st, lanesByWS[w.ID])
+		out = append(out, pw)
+	}
+	for _, ql := range queuedLanes {
+		out = append(out, queuedCrewWorker(st, ql))
 	}
 	return out
+}
+
+func applyFleetLane(pw *panel.Worker, st *model.State, l *graph.Lane) {
+	if l == nil {
+		return
+	}
+	if l.Title != "" {
+		pw.Title = l.Title
+	}
+	if l.Ticket != "" {
+		pw.Ticket = l.Ticket
+	}
+	role := l.Agent
+	if l.CurrentStage != "" && l.CurrentStage != "done" {
+		role = l.CurrentStage
+	}
+	if role != "" {
+		pw.Agent = role
+		pw.Face = sidebar.FaceFor(st, role, cmp.Or(l.Face, pw.Face))
+	} else if l.Face != nil && pw.Face == nil {
+		pw.Face = sidebar.FaceFor(st, "", l.Face)
+	}
+	pw.Provider = cmp.Or(l.Driver.Provider, pw.Provider)
+	pw.Model = cmp.Or(l.Driver.Model, pw.Model)
+	pw.Effort = cmp.Or(l.Driver.Effort, pw.Effort)
+	pw.Driver = cmp.Or(l.Driver.Preset, pw.Driver)
+	if l.Stage != graph.StageQueued {
+		pw.Stage = l.Stage
+	}
+	if l.Timebox > 0 {
+		pw.Timebox = l.Timebox
+	}
+	if l.Elapsed > 0 {
+		pw.Elapsed = l.Elapsed
+	}
+	if !l.StateSince.IsZero() {
+		pw.StateSince = l.StateSince
+	}
+	pw.Idle = l.Idle
+	pw.ReportLine = l.ReportLine
+	pw.Silent = l.Silent
+	if len(l.FailedChecks) > 0 {
+		pw.FailedChecks = slices.Clone(l.FailedChecks)
+	}
+	pw.Additions, pw.Deletions = l.Additions, l.Deletions
+}
+
+func queuedCrewWorker(st *model.State, l *graph.Lane) panel.Worker {
+	var waits string
+	if len(l.WaitsFor) > 0 {
+		waits = cmp.Or(l.WaitsFor[0].Ticket, l.WaitsFor[0].Task)
+	}
+	return panel.Worker{
+		Worker: model.Worker{
+			ID:    l.ID,
+			Name:  cmp.Or(l.Title, l.Ticket, l.Task),
+			Group: model.WorkDone,
+		},
+		Title:      l.Title,
+		Ticket:     l.Ticket,
+		Agent:      l.Agent,
+		Face:       sidebar.FaceFor(st, l.Agent, l.Face),
+		Provider:   l.Driver.Provider,
+		Model:      l.Driver.Model,
+		Effort:     l.Driver.Effort,
+		Driver:     l.Driver.Preset,
+		Stage:      graph.StageQueued,
+		QueuedTask: true,
+		WaitsFor:   waits,
+	}
 }
 
 func (u *ui) crewWorker(st *model.State, w *model.Workspace, row model.Worker, wantPeek bool) panel.Worker {
@@ -548,22 +644,63 @@ func (u *ui) crewWorker(st *model.State, w *model.Workspace, row model.Worker, w
 	if started.IsZero() {
 		started = w.UpdatedAt
 	}
+	var prov model.Provider
+	mdl, eff := w.Lane.Model, w.Lane.Effort
+	if paneID != "" {
+		if p := findPane(st, paneID); p != nil {
+			prov = p.Provider
+			if mdl == "" {
+				mdl = p.Model
+			}
+			if eff == "" {
+				eff = p.Effort
+			}
+		}
+	}
+	if prov == "" && chatID != "" {
+		if c := findChat(st, chatID); c != nil {
+			prov = c.Provider
+		}
+	}
+	if prov == "" && act != nil {
+		prov = act.Provider
+	}
+	repo := ""
+	if root := cmp.Or(w.RepoRoot, w.Path); root != "" {
+		repo = filepath.Base(root)
+	}
+	stats := st.Stats[w.ID]
+	var failedChecks []string
+	if pr != nil && pr.CI() == model.CheckFail {
+		failedChecks = pr.Failed()
+	}
 	return panel.Worker{
-		Worker:      row,
-		Agent:       w.Lane.Agent,
-		Face:        sidebar.FaceFor(st, w.Lane.Agent, w.Lane.Face),
-		PaneID:      paneID,
-		ChatID:      chatID,
-		State:       laneState,
-		Activity:    act,
-		PR:          pr,
-		Queued:      queued,
-		History:     st.WorkerHistory[w.ID],
-		Screen:      screen,
-		StartedAt:   started,
-		FormID:      formID,
-		FormTitle:   formTitle,
-		FormButtons: formBtns,
+		Worker:       row,
+		Title:        cmp.Or(w.FleetMeta.Title, row.Name),
+		Ticket:       st.Ticket(*w),
+		Repo:         repo,
+		Agent:        w.Lane.Agent,
+		Face:         sidebar.FaceFor(st, w.Lane.Agent, w.Lane.Face),
+		Provider:     prov,
+		Model:        mdl,
+		Effort:       eff,
+		Driver:       w.Lane.Driver,
+		Timebox:      w.Lane.Timebox,
+		Additions:    stats.Additions,
+		Deletions:    stats.Deletions,
+		FailedChecks: failedChecks,
+		PaneID:       paneID,
+		ChatID:       chatID,
+		State:        laneState,
+		Activity:     act,
+		PR:           pr,
+		Queued:       queued,
+		History:      st.WorkerHistory[w.ID],
+		Screen:       screen,
+		StartedAt:    started,
+		FormID:       formID,
+		FormTitle:    formTitle,
+		FormButtons:  formBtns,
 	}
 }
 
@@ -631,6 +768,12 @@ func (u *ui) crewAction(st *model.State, act panel.CrewAction) {
 		}
 	case panel.CrewSend:
 		u.sendCrewText(st, act.WorkspaceID, act.PaneID, act.ChatID, act.Text)
+	case panel.CrewAskStatus:
+		w := &panel.Worker{Worker: model.Worker{ID: act.WorkspaceID}, PaneID: act.PaneID, ChatID: act.ChatID}
+		u.fleetAct(st, fleet.Act{Kind: fleet.ActAskStatus, Pane: act.PaneID}, w, fleet.Inspect{})
+		if u.fleet.noteFor == act.WorkspaceID && u.fleet.note != "" {
+			u.panel.view.SetSendFeedback(act.WorkspaceID, u.fleet.note, u.fleet.noteErr)
+		}
 	}
 }
 
