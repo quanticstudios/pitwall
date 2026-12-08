@@ -1362,3 +1362,58 @@ func TestAnswerChecksTheMenu(t *testing.T) {
 		t.Fatalf("a key the prompt took: %v", err)
 	}
 }
+
+// TestPhonePressAlwaysAllow verifies the phone's POST /api/press reuses
+// pressOffer for Claude, Codex and Antigravity always-allow prompts, exposes
+// the button on phoneTabs, and refuses when the prompt no longer offers it.
+func TestPhonePressAlwaysAllow(t *testing.T) {
+	d, f, do := remoteDaemon(t)
+	d.mu.Lock()
+	d.st.Panes[2].Provider = model.ProviderAntigravity
+	d.st.Activities[d.activityIndex("c")].Provider = model.ProviderAntigravity
+	d.mu.Unlock()
+
+	// Claude with curly-quote "don’t ask again", Codex with "(a)", agy with conversation always.
+	claudeAt := setForm(t, d, f, 0, "a", model.Activity{Provider: model.ProviderClaude, State: model.StatePendingApproval, Detail: "Bash"},
+		" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and don’t ask again for: python3 *", "   3. No", " Esc to cancel · Tab to amend")
+	codexAt := setForm(t, d, f, 1, "b", model.Activity{Provider: model.ProviderCodex, State: model.StatePendingApproval, Detail: "Bash"},
+		"Would you like to run the following command?", "› 1. Yes, proceed (y)", "  2. Yes, and don't ask again for this command (a)", "  3. No, and tell Codex what to do differently (esc)", "Press enter to confirm or esc to cancel")
+	agyAt := setForm(t, d, f, 2, "c", model.Activity{Provider: model.ProviderAntigravity, State: model.StatePendingApproval, Detail: "Approve Bash"},
+		"Requesting permission for:", "   rm -rf ./junk", "Run this command?", "> 1. Yes, run command",
+		"  2. Yes, and always allow in this conversation for commands that start with 'rm -rf ./junk'",
+		"  3. No, cancel")
+	d.checkForms()
+
+	tabs := d.phoneTabs()
+	if len(tabs) != 1 || !tabs[0].Answer || !slices.Equal(tabs[0].Buttons, []string{agent.AllowAlways}) {
+		t.Fatalf("phoneTabs = %+v, want Answer=true and Buttons=[Allow always]", tabs)
+	}
+
+	for _, tc := range []struct {
+		name string
+		pane string
+		idx  int
+		at   int64
+		want string
+	}{
+		{"claude", "a", 0, claudeAt, "2"},
+		{"codex", "b", 1, codexAt, "a"},
+		{"agy", "c", 2, agyAt, "2"},
+	} {
+		code, body := do("POST", "/api/press", fmt.Sprintf(`{"pane":%q,"at":"%d","label":%q}`, tc.pane, tc.at, agent.AllowAlways))
+		if code != 200 {
+			t.Fatalf("%s POST /api/press: %d %s", tc.name, code, body)
+		}
+		if got := gotAfter(t, f.pane(tc.idx), 0, 1); got != tc.want {
+			t.Fatalf("%s always sent %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// A prompt with no always option refuses POST /api/press Allow always.
+	noAlwaysAt := setForm(t, d, f, 0, "a", model.Activity{Provider: model.ProviderClaude, State: model.StatePendingApproval, Detail: "Bash"},
+		" Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel")
+	code, _ := do("POST", "/api/press", fmt.Sprintf(`{"pane":"a","at":"%d","label":%q}`, noAlwaysAt, agent.AllowAlways))
+	if code != http.StatusConflict || f.pane(0).got() != "" {
+		t.Fatalf("no-always press: status %d, sent %q, want 409 and nothing sent", code, f.pane(0).got())
+	}
+}

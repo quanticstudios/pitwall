@@ -70,6 +70,7 @@ func TestOffers(t *testing.T) {
 	plan := model.Activity{Provider: model.ProviderClaude, State: model.StatePlanReady}
 	perm := model.Activity{Provider: model.ProviderClaude, State: model.StatePendingApproval}
 	codex := model.Activity{Provider: model.ProviderCodex, State: model.StatePendingApproval}
+	agy := model.Activity{Provider: model.ProviderAntigravity, State: model.StatePendingApproval}
 	gemini := model.Activity{Provider: model.ProviderGemini, State: model.StatePendingApproval}
 	for _, tc := range []struct {
 		name string
@@ -86,11 +87,18 @@ func TestOffers(t *testing.T) {
 		{"plan", plan, "claude-plan.txt", []Offer{{ApprovePlan, "3"}, {"Yes, and use auto mode", "1"}, {"Yes, auto-accept edits", "2"}}},
 		{"plan on a permission screen", plan, "claude-permission.txt", nil},
 		{"permission", perm, "claude-permission.txt", []Offer{{AllowAlways, "2"}}},
+		{"permission don't ask again curly quote", perm, "popups/claude-perm-bash-prefix.txt", []Offer{{AllowAlways, "2"}}},
+		{"permission during this session", perm, "popups/claude-perm-read-outside.txt", []Offer{{AllowAlways, "2"}}},
+		{"permission bash always allow", perm, "popups/claude-perm-bash.txt", []Offer{{AllowAlways, "2"}}},
+		{"permission without always", perm, "command_screens/claude-command-two-line.txt", nil},
 		{"edit permission", perm, "claude-permission-accept-edits.txt", []Offer{{AllowAlways, "2"}}},
 		{"permission on a plan screen", perm, "claude-plan.txt", nil},
 		{"permission on an idle screen", perm, "claude-idle.txt", nil},
 		{"codex permission", codex, "tuios-codex-approval.txt", []Offer{{AllowAlways, "A"}}},
+		{"codex permission wrapped", codex, "command_screens/codex-command-wrapped.txt", []Offer{{AllowAlways, "P"}}},
+		{"codex permission without always", codex, "command_screens/codex-command-two-line.txt", nil},
 		{"codex trust dialog", codex, "codex-trust.txt", nil},
+		{"agy permission", agy, "antigravity-approval.txt", []Offer{{AllowAlways, "2"}}},
 		{"no keys for gemini", gemini, "claude-permission.txt", nil},
 	} {
 		if got := Offers(tc.a, screenFixture(t, tc.file)); !slices.Equal(got, tc.want) {

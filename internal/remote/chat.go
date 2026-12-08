@@ -197,7 +197,7 @@ func tabOf(st model.State, s model.Session, w model.Workspace) (Tab, bool) {
 		}
 		t.At, t.State, t.Label, t.Detail = a.UpdatedAt.UnixNano(), string(a.State), model.PillLabel(a), a.Detail
 		if !t.Chat {
-			t.Answer, t.Reply = Answerable(a), TakesReply(a)
+			t.Answer, t.Reply, t.Buttons = Answerable(a), TakesReply(a), redactStrings(a.Buttons)
 		}
 	}
 	if exited {
@@ -205,7 +205,7 @@ func tabOf(st model.State, s model.Session, w model.Workspace) (Tab, bool) {
 		if t.ExitUnknown {
 			t.Label = "Exited, code unknown"
 		}
-		t.Answer, t.Reply, t.Mode = false, false, ""
+		t.Answer, t.Reply, t.Buttons, t.Mode = false, false, nil, ""
 	}
 	if a, ok := st.Away[t.Pane]; ok {
 		t.Away = &a
@@ -304,6 +304,17 @@ func (s *Server) logOf(pane string, provider model.Provider, path string) *flow.
 	}
 	pl.used = now
 	return pl.log
+}
+
+func redactStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = logs.Redact(s)
+	}
+	return out
 }
 
 // redacted is es with every text an agent wrote passed through logs.Redact.

@@ -28,15 +28,16 @@ type Item struct {
 	Pane string `json:"pane"`
 	// At is the activity's UpdatedAt, which an answer names. JSON carries
 	// it as a string: a JavaScript number cannot hold it exactly.
-	At      int64  `json:"at,string"`
-	Tab     string `json:"tab"`
-	Session string `json:"session"`
-	Agent   string `json:"agent"`
-	State   string `json:"state"`
-	Label   string `json:"label"`  // "Approval", "Input", "Done"
-	Detail  string `json:"detail"` // the question, approval or error
-	Answer  bool   `json:"answer"` // Allow and Deny work
-	Reply   bool   `json:"reply"`  // a reply works
+	At      int64    `json:"at,string"`
+	Tab     string   `json:"tab"`
+	Session string   `json:"session"`
+	Agent   string   `json:"agent"`
+	State   string   `json:"state"`
+	Label   string   `json:"label"`             // "Approval", "Input", "Done"
+	Detail  string   `json:"detail"`            // the question, approval or error
+	Answer  bool     `json:"answer"`            // Allow and Deny work
+	Reply   bool     `json:"reply"`             // a reply works
+	Buttons []string `json:"buttons,omitempty"` // structured menu buttons (proto.Press), such as Allow always
 	// Requests are a chat's pending approvals and input requests, which
 	// the page answers by id; the daemon fills them from the snapshot.
 	Requests []Request       `json:"requests,omitempty"`
@@ -127,8 +128,9 @@ func Items(st model.State) []Item {
 		it := Item{Pane: a.PaneID, At: a.UpdatedAt.UnixNano(), Agent: string(a.Provider), State: string(a.State),
 			Label: model.PillLabel(a), Detail: a.Detail, Reply: TakesReply(a)}
 		it.Answer = Answerable(a)
+		it.Buttons = redactStrings(a.Buttons)
 		if slices.ContainsFunc(st.Chats, func(c model.Chat) bool { return c.ID == a.PaneID }) {
-			it.Answer, it.Reply = false, false // a chat is answered through its Requests
+			it.Answer, it.Reply, it.Buttons = false, false, nil // a chat is answered through its Requests
 		}
 		for _, w := range st.Workspaces {
 			if w.ID == a.WorkspaceID {

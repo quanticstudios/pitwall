@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -298,5 +301,58 @@ func TestFeedResendsAfterMidStreamReset(t *testing.T) {
 	}
 	if len(events) != 2 || events[0] != "reset" || events[1] != "feed" {
 		t.Fatalf("mid-stream reset events = %v, want [reset feed]", events)
+	}
+}
+
+func TestTabButtonsAndAlwaysAllowPress(t *testing.T) {
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	st := model.State{
+		Sessions: []model.Session{{ID: "s", Name: "work"}},
+		Workspaces: []model.Workspace{
+			{ID: "w1", SessionID: "s", Label: "worker", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}}, ActiveTab: "t1"},
+			{ID: "w2", SessionID: "s", Label: "exited", Tabs: []model.Tab{{ID: "t2", Layout: &layout.Node{Pane: "p2"}}}, ActiveTab: "t2"},
+		},
+		Panes: []model.Pane{
+			{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+			{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderClaude, Exited: true},
+		},
+		Activities: []model.Activity{
+			{PaneID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude, State: model.StatePendingApproval, Detail: "Bash: go test", Buttons: []string{agent.AllowAlways}, UpdatedAt: now},
+			{PaneID: "p2", WorkspaceID: "w2", Provider: model.ProviderClaude, State: model.StatePendingApproval, Buttons: []string{agent.AllowAlways}, UpdatedAt: now},
+		},
+	}
+
+	tabs := Tabs(st, nil)
+	if len(tabs) != 2 {
+		t.Fatalf("tabs = %d, want 2", len(tabs))
+	}
+	if !tabs[0].Answer || !slices.Equal(tabs[0].Buttons, []string{agent.AllowAlways}) {
+		t.Fatalf("live tab = %+v, want Answer=true and Buttons=[Allow always]", tabs[0])
+	}
+	if tabs[1].Answer || len(tabs[1].Buttons) != 0 {
+		t.Fatalf("exited tab = %+v, want Answer=false and no Buttons", tabs[1])
+	}
+	items := Items(st)
+	if len(items) == 0 || !slices.Equal(items[0].Buttons, []string{agent.AllowAlways}) {
+		t.Fatalf("items = %+v, want Buttons=[Allow always]", items)
+	}
+
+	// Phone crew worker converts to QuestionOptions with Always allow third,
+	// whose SendText routes through POST /api/press.
+	rw := Worker{
+		Worker:        model.Worker{ID: "w1", Name: "worker", Group: model.WorkNeedsYou},
+		Pane:          "p1",
+		Agent:         string(model.ProviderClaude),
+		State:         model.LaneNeedsYou,
+		At:            now.UnixNano(),
+		ActivityState: string(model.StatePendingApproval),
+		Command:       "go test ./...",
+		Answer:        true,
+		Buttons:       []string{agent.AllowAlways},
+	}
+	cw := rw.ToCrew()
+	opts := crew.QuestionOptions(&cw, true, true, Answerable)
+	if len(opts) != 3 || opts[2].Label != "Always allow" || opts[2].SendText != agent.AllowAlways || !opts[2].Menu || opts[2].Disabled {
+		t.Fatalf("phone crew options = %+v, want Always allow third via Menu", opts)
 	}
 }

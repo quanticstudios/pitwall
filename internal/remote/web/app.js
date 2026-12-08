@@ -829,10 +829,25 @@ function boxAnswers(body, image) {
   return !!answerCard && !image && !!b && body !== answerCard.draft && !/^\/[^\s/]+(\s|$)/.test(b);
 }
 
+function alwaysButton(buttons) {
+  if (!buttons || !buttons.length) return '';
+  for (const b of buttons) {
+    const low = String(b || '').trim().toLowerCase().replace(/\u2019/g, "'");
+    if (!low) continue;
+    if (low === 'allow always' || low === 'always allow' || low === 'always') return b;
+    if ((low.startsWith('yes') || low.startsWith('allow')) && (
+      low.includes("don't ask again") || low.includes('always') || low.includes('allow all') ||
+      low.includes('accept edits') || low.includes('for this session') ||
+      low.includes('during this session') || low.includes('in this conversation')
+    )) return b;
+  }
+  return '';
+}
+
 function renderAsks(t) {
   const want = [];
   if (t && (t.question || t.answer || (t.requests && t.requests.length) || ['pending-approval', 'plan-ready', 'awaiting-input'].includes(t.state))) {
-    const k = [t.pane, t.at, t.allowBlocked, t.question && t.question.id, (t.requests || []).map((r) => r.id)].join('|');
+    const k = [t.pane, t.at, t.allowBlocked, hello.press ? alwaysButton(t.buttons) : '', t.question && t.question.id, (t.requests || []).map((r) => r.id)].join('|');
     const c = cards.get(k) || askCard(t);
     if (c.syncRequests && t.requests) c.syncRequests(t.requests);
     cards.clear();
@@ -1015,16 +1030,33 @@ function askCard(t) {
       const row = el('div', 'opts');
       const allow = el('button', 'btn primary', t.allowBlocked ? 'Open on desktop' : 'Allow');
       const deny = el('button', 'btn', 'Deny');
+      const alwaysLbl = hello.press ? alwaysButton(t.buttons) : '';
+      const always = alwaysLbl ? el('button', 'btn', 'Always allow') : null;
+      const btns = always ? [allow, deny, always] : [allow, deny];
+      const lock = (on) => {
+        btns.forEach((b) => { b.disabled = on; });
+        if (!on && always && t.allowBlocked) always.disabled = true;
+      };
       const send = (yes) => {
-        allow.disabled = deny.disabled = true;
+        lock(true);
         api('/api/answer', { pane: t.pane, at: t.at, allow: yes })
           .then(() => done(yes ? 'Allowed.' : 'Denied.'))
-          .catch((e) => { allow.disabled = deny.disabled = false; failed(e); });
+          .catch((e) => { lock(false); failed(e); });
       };
       allow.onclick = () => t.allowBlocked ? api('/api/open', { pane: t.pane }).then(() => done('Opened on desktop.')).catch(failed) : send(true);
       if (t.allowBlocked) c.append(el('p', 'note', t.allowBlocked));
       deny.onclick = () => send(false);
-      row.append(allow, deny);
+      if (always) {
+        if (t.allowBlocked) always.disabled = true;
+        always.onclick = () => {
+          if (t.allowBlocked) return;
+          lock(true);
+          api('/api/press', { pane: t.pane, at: t.at, label: alwaysLbl })
+            .then(() => done('Allowed always.'))
+            .catch((e) => { lock(false); failed(e); });
+        };
+      }
+      row.append(...btns);
       c.append(row);
     } else if (t.state === 'awaiting-input' && t.reply) {
       done('Type your answer below.');
