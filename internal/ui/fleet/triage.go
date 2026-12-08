@@ -41,7 +41,7 @@ type Row struct {
 	Ask    string // what a worker that needs you asks, in a few words: "asks to run a command"
 	Detail string // the ask's detail for the row's second line: the command or the question
 	CISent int    // how many times today pitwall sent the worker its failed checks
-	Ahead  int    // commits a done worker's branch has that origin lacks, 0 when unknown
+	Ahead  int    // commits a done worker's branch has past its base on origin, 0 when unknown
 }
 
 // CISends is how many times auto_send_failures sends a worker its failed

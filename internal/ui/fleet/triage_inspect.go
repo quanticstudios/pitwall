@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"strconv"
@@ -198,7 +199,7 @@ func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widge
 			return callout(gtx, th, edge, ws...)
 		}
 	case l.Idle == graph.IdleReported:
-		return idleCallout(th, th.Border, th.Fg, "Reported "+idleMins(l, delta)+" ago", cmpStr(quoted(l.ReportLine), "The report has no line."))
+		return idleCallout(th, th.Border, th.Fg, "Reported "+idleMins(l, delta)+" ago", cmp.Or(quoted(l.ReportLine), "The report has no line."))
 	case l.Idle == graph.IdleUnpushed:
 		body := "Its branch is not on origin. Nothing has opened a pull request."
 		if a := aheadText(f.Rows[l.ID].Ahead); a != "" {

@@ -543,7 +543,7 @@ func meter(gtx layout.Context, th *theme.Theme, l *graph.Lane, now time.Time) la
 	el := meterElapsed(l, now)
 	e, box := int(el.Minutes()), int(l.Timebox.Minutes())
 	left, right := MeterText(l, now)
-	if box <= 0 || l.Queued || finished(l) {
+	if box <= 0 || l.Queued || stoppedClock(l) {
 		return txt(th, th.UIFont, theme.Body, th.Muted, left, 2)(gtx)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -580,6 +580,12 @@ func meterElapsed(l *graph.Lane, now time.Time) time.Duration {
 	return el
 }
 
+// stoppedClock is a finished lane whose timebox no longer counts; an
+// unpushed one keeps its meter, as nothing has shipped yet.
+func stoppedClock(l *graph.Lane) bool {
+	return finished(l) && l.Idle != graph.IdleUnpushed
+}
+
 // MeterText is the meter's two labels: "38 of 30 min, small lane" and
 // "past timebox", or one line for a finished or queued lane.
 func MeterText(l *graph.Lane, now time.Time) (string, string) {
@@ -587,7 +593,7 @@ func MeterText(l *graph.Lane, now time.Time) (string, string) {
 	switch {
 	case l.Queued:
 		return "Not started yet", ""
-	case finished(l):
+	case stoppedClock(l):
 		return fmt.Sprintf("%s after %d min", StateText(l), e), ""
 	case box <= 0:
 		return fmt.Sprintf("%d min, no timebox", e), ""

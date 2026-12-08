@@ -183,3 +183,15 @@ func TestTriageIdleShots(t *testing.T) {
 	}
 	shot(t, "triage-idle-wide", image.Pt(1440, 860), &View{Mode: ModeTriage, Selected: "w25"}, f, nil)
 }
+
+func TestUnpushedKeepsMeter(t *testing.T) {
+	f := fakeIdle(shotNow)
+	unp, _ := findLane(f.Graph, "w26")
+	if l, r := MeterText(unp, shotNow); l != "41 of 60 min, normal lane" || r != "19 min left" {
+		t.Fatalf("unpushed meter = %q, %q", l, r)
+	}
+	unp.Idle = ""
+	if l, _ := MeterText(unp, shotNow); l != StateText(unp)+" after 41 min" {
+		t.Fatalf("finished meter = %q", l)
+	}
+}
