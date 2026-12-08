@@ -800,7 +800,7 @@ func (s *Sidebar) fleetBox(th *theme.Theme, st *model.State, card board.Card) la
 func tabProgramOf(st *model.State, ws model.Workspace) *model.Program {
 	var out *model.Program
 	for i := range st.Panes {
-		if p := st.Panes[i].Program; st.Panes[i].WorkspaceID == ws.ID && p != nil && (out == nil || p.UpdatedAt.After(out.UpdatedAt)) {
+		if p := st.Panes[i].Program; st.Panes[i].WorkspaceID == ws.ID && ws.Council.Seat(st.Panes[i].ID) == nil && p != nil && (out == nil || p.UpdatedAt.After(out.UpdatedAt)) {
 			out = p
 		}
 	}

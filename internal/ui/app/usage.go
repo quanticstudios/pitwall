@@ -66,8 +66,12 @@ func (w *usageWatch) each(st *model.State, ws string, invalidate func(), read fu
 	if w.panes == nil {
 		w.panes = map[string]*paneUsage{}
 	}
+	var council *model.Council
+	if w := st.Workspace(ws); w != nil {
+		council = w.Council
+	}
 	for _, p := range st.Panes {
-		if p.WorkspaceID != ws || !flow.Reads(p.Provider) || p.Transcript == "" {
+		if p.WorkspaceID != ws || !flow.Reads(p.Provider) || p.Transcript == "" || council.Seat(p.ID) != nil {
 			continue
 		}
 		key := string(p.Provider) + "\x00" + p.Transcript

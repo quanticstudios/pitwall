@@ -702,7 +702,7 @@ func buildView(gtx layout.Context, th *theme.Theme, st *model.State, session, ac
 	}
 	tabActs := st.TabActivities()
 	acts, unseen := map[string][]model.Activity{}, map[string][]model.Activity{}
-	for _, a := range st.Activities {
+	for _, a := range st.TabShared(st.Activities) {
 		a = st.AwaitPR(a)
 		acts[a.WorkspaceID] = append(acts[a.WorkspaceID], a)
 		if a.Unseen {

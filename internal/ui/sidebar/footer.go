@@ -210,7 +210,7 @@ func (s *Sidebar) detachedMenu(gtx layout.Context, v *view, anchor image.Rectang
 		}
 	}
 	acts := map[string][]model.Activity{}
-	for _, a := range v.st.Activities {
+	for _, a := range v.st.TabShared(v.st.Activities) {
 		acts[a.WorkspaceID] = append(acts[a.WorkspaceID], a)
 	}
 	w, p, rowH, headH := gtx.Dp(300), gtx.Dp(4), gtx.Dp(44), gtx.Dp(30)
