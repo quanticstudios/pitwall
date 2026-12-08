@@ -30,7 +30,7 @@ func tabProgram(st *model.State, ws model.Workspace, subs []model.AgentPane) *mo
 	var best *model.Program
 	for i := range st.Panes {
 		p := st.Panes[i].Program
-		if p == nil || st.Panes[i].WorkspaceID != ws.ID || slices.ContainsFunc(subs, func(ap model.AgentPane) bool { return ap.Pane.ID == st.Panes[i].ID }) {
+		if p == nil || st.Panes[i].WorkspaceID != ws.ID || ws.Council.Seat(st.Panes[i].ID) != nil || slices.ContainsFunc(subs, func(ap model.AgentPane) bool { return ap.Pane.ID == st.Panes[i].ID }) {
 			continue
 		}
 		if agentReport(st, st.Panes[i]) {

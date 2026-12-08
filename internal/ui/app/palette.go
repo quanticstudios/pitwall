@@ -524,7 +524,7 @@ func targetsShownTab(a config.Action) bool {
 		"split_right", "split_down", "edit_scrollback", "clear_pane", "close_pane",
 		"find", "scrollback_browser", "insert_path", "hints", "hints_all", "picture_in_picture",
 		"chat_terminal", "restart_recap", "view_diff", "diff_pager", "create_pr", "stage_terminal",
-		"open_pr", "merge_pr", "rerun_checks", "send_failures", "send_review", "second_opinion":
+		"open_pr", "merge_pr", "rerun_checks", "send_failures", "send_review", "second_opinion", "council":
 		return true
 	}
 	return a.Pane || config.PaneAction(a.Name) || config.Navigate(a.Name) || config.ChatText(a.Name)

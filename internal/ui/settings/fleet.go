@@ -300,6 +300,12 @@ func (p *Page) saveLane(table string, list []string) {
 // laneEditor lists table's presets in order, each with up, down and
 // remove, and a dropdown that adds a preset not yet in the list.
 func (p *Page) laneEditor(table string, list []string) gl.Widget {
+	return p.presetList(table, list, "Off. Add a preset to turn the lane on.", func(l []string) { p.saveLane(table, l) })
+}
+
+// presetList is laneEditor for any list of presets: empty is its line
+// while it has none, and save writes a new list.
+func (p *Page) presetList(table string, list []string, empty string, save func([]string)) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		th := p.th
 		if len(p.s.Presets) == 0 && len(list) == 0 {
@@ -307,13 +313,13 @@ func (p *Page) laneEditor(table string, list []string) gl.Widget {
 		}
 		for i := range list {
 			for p.btn(fmt.Sprint(table, ":up:", i)).Clicked(gtx) {
-				p.saveLane(table, moved(list, i, -1))
+				save(moved(list, i, -1))
 			}
 			for p.btn(fmt.Sprint(table, ":down:", i)).Clicked(gtx) {
-				p.saveLane(table, moved(list, i, 1))
+				save(moved(list, i, 1))
 			}
 			for p.btn(fmt.Sprint(table, ":rm:", i)).Clicked(gtx) {
-				p.saveLane(table, slices.Delete(slices.Clone(list), i, i+1))
+				save(slices.Delete(slices.Clone(list), i, i+1))
 			}
 		}
 		var add []string
@@ -329,14 +335,14 @@ func (p *Page) laneEditor(table string, list []string) gl.Widget {
 		if len(list) == 0 {
 			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 				return gl.Inset{Bottom: 8}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
-					return p.text(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, "Off. Add a preset to turn the lane on.")
+					return p.text(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, empty)
 				})
 			}))
 		}
 		if len(add) > 0 {
 			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 				return gl.Inset{Top: 4}.Layout(gtx, p.promptDropdown("pick:"+table+".add", add, add, "Add preset", func(o string) {
-					p.saveLane(table, append(slices.Clone(list), o))
+					save(append(slices.Clone(list), o))
 				}))
 			}))
 		}

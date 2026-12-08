@@ -103,7 +103,7 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		lineGap = gtx.Dp(2)
 	}
 
-	animating := model.Pulses(a) && !ghost && !anim.Reduced()
+	animating := (model.Pulses(a) || ws.Council.Sitting()) && !ghost && !anim.Reduced()
 	hovered := !ghost && r.hovered()
 	selected := s.selected[ws.ID] && !ghost
 	base := tileStyle(th, a, selected || isActive && !ghost)
@@ -241,6 +241,11 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		quiet := th.Readable(th.TextQuiet, base)
 		host, down := s.hostOf(ws.ID), s.hostDown(ws.ID)
 		inRepo := ws.Branch != ""
+		if c := ws.Council; c.Sitting() {
+			items = append(items, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
+				return councilChip(gtx, th, v.t(s), c, base)
+			}})
+		}
 		// The right column's line 1: compact timestamp or status text.
 		if txt, col := s.timeText(v, ws, a, inRepo && merged, down, host, muted, quiet); txt != "" {
 			items = append(items, item{right: true, w: func(gtx layout.Context) layout.Dimensions {

@@ -85,6 +85,31 @@ func TestCiteToolbar(t *testing.T) {
 	}
 }
 
+// With Council on, the toolbar's last button asks the council: the
+// selection is the question, with its reply as the source, and the
+// selection goes. Off, the toolbar has no such button.
+func TestCiteAskCouncil(t *testing.T) {
+	g := newSelRig(t, chatFixture())
+	g.tr.CopyOnSelect = false
+	b := g.box("a1/0")
+	g.drag(left(b).Add(image.Pt(4, 0)), right(b))
+	off := g.tr.cite.r.Dx()
+	g.tr.Council = true
+	g.frame()
+	r := g.tr.cite.r
+	if r.Dx() <= off {
+		t.Fatalf("toolbar %d wide with Council, %d without", r.Dx(), off)
+	}
+	g.click(image.Pt(r.Max.X-10, (r.Min.Y+r.Max.Y)/2))
+	asks := g.tr.CouncilAsks()
+	if len(asks) != 1 || asks[0].Src.Item != "a1" || asks[0].Text == "" || len(g.copies) != 0 {
+		t.Fatalf("asks %+v, copies %q", asks, g.copies)
+	}
+	if g.tr.span.has() || len(g.tr.CouncilAsks()) != 0 || len(g.tr.Cites()) != 0 {
+		t.Fatal("the selection or the ask stayed")
+	}
+}
+
 // A selection longer than a quote takes shows the toolbar's Cite dim and
 // inert.
 func TestCiteTooLong(t *testing.T) {

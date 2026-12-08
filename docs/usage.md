@@ -1161,6 +1161,31 @@ hands the verdict to the next seat. A daemon restart drops the council and
 its seats' panes. Council has no key by default; set `council`
 under `[keys]` to give it one.
 
+In the window, the side panel's Council tab, after Crew while a council
+sits or once you open it, has
+three views. Convene fills the question from the last sentence of the
+agent's reply that asks something, lets you edit it, and lists the context chips, the seats with
+each one's weekly limit, and the rounds. Deliberate shows each seat's
+position by round, marks a seat that moved, and streams the rebuttals as
+they come; Space peeks at a seat's own pane. Verdict lists the points the
+seats agreed on, each split with every seat's vote, and the text the tab's
+agent gets, with Follow up, Copy and Send. The tab's "…" menu has Ask the
+council under Second opinion, greyed out with the reason when no council
+can start, and so does a selection in a chat reply. While a council sits,
+the tab's row shows a Council chip with how many seats have answered the
+round, and the chat shows one line about it.
+
+Settings, Council picks the seats from your agent presets, the chair, the
+rounds, whether the verdict goes to the agent by itself, and the usage
+percent at which a seat sits out.
+
+<img src="media/council-dark.webp" alt="The Council tab's three views from a real council, dark theme: Convene with the question, context chips, three seats with their weekly limits, Sol at 90 percent and sitting out, and the rounds; Deliberate in round 2, Sage's rebuttal in and Quill still writing; Verdict, 2 of 2 agree with one split, sent to Claude" width="900">
+<img src="media/council-light.webp" alt="The same three Council views from a second real council, light theme" width="900">
+
+<img src="media/council-sitting-dark.webp" alt="The window while a council sits: the tab's row shows a Council 0/2 chip and the chat shows The council is sitting, round 1 of 2" width="900">
+
+<img src="media/council-settings-dark.webp" alt="Settings, Council: three seats in order, the chair, rounds, send the verdict and sit out at 85 percent" width="640">
+
 ### Picture in picture
 
 Picture in picture keeps one pane in view while you work in another tab.

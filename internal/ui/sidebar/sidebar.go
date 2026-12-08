@@ -77,6 +77,9 @@ type Sidebar struct {
 	// Installed is whether Claude Code's and Codex's CLIs are on PATH, for
 	// Second opinion.
 	Installed map[model.Provider]bool
+	// Council is why no council can start on tab ws, "" when one can;
+	// nil leaves Ask the council out of the tab's menu.
+	Council func(ws model.Workspace) string
 	// Usage is the token use of a tab's agents for its hover card, nil
 	// when unknown. ShowCost adds what the tokens cost.
 	Usage    func(workspace string) *flow.Usage
@@ -366,6 +369,7 @@ const (
 	actCancelResume
 	actOpinionClaude
 	actOpinionCodex
+	actCouncil
 	actCompare
 	actSettle
 	actSnooze
@@ -698,7 +702,7 @@ func buildView(gtx layout.Context, th *theme.Theme, st *model.State, session, ac
 	}
 	tabActs := st.TabActivities()
 	acts, unseen := map[string][]model.Activity{}, map[string][]model.Activity{}
-	for _, a := range st.Activities {
+	for _, a := range st.TabShared(st.Activities) {
 		a = st.AwaitPR(a)
 		acts[a.WorkspaceID] = append(acts[a.WorkspaceID], a)
 		if a.Unseen {

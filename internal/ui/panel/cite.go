@@ -35,8 +35,10 @@ type Cite struct {
 // citeState is the toolbar, the quotes it made, and a reveal on its way.
 type citeState struct {
 	citeB, copyB widget.Clickable
+	councilB     widget.Clickable
 	r            image.Rectangle // the toolbar, in the transcript, as last drawn; empty while hidden
 	cites        []Cite          // not taken by Cites yet
+	asks         []Cite          // Ask the council's, not taken by CouncilAsks yet
 	content      []session.Item  // the last frame's items, for Reveal
 	goTo         *chatin.Source  // a source to bring into view
 	moved        bool            // goTo's row is in view: next its text goes a third down
@@ -55,6 +57,14 @@ func (t *Transcript) Cites() []Cite {
 	c := t.cite.cites
 	t.cite.cites = nil
 	return c
+}
+
+// CouncilAsks returns the passages Ask the council took since the last
+// call, once each: the question, and the reply it came from as context.
+func (t *Transcript) CouncilAsks() []Cite {
+	a := t.cite.asks
+	t.cite.asks = nil
+	return a
 }
 
 // Reveal brings src, a quote's source, into view and flashes it; false
@@ -146,6 +156,14 @@ func (t *Transcript) drawCite(gtx layout.Context, d *cdraw, s *session.Snapshot,
 	if c.copyB.Clicked(gtx) && ok {
 		t.copySel(gtx)
 	}
+	if c.councilB.Clicked(gtx) && ok && t.Council {
+		if txt := strings.TrimSpace(t.selJoined("\n\n")); txt != "" {
+			c.asks = append(c.asks, Cite{Text: txt, Src: src})
+			t.ClearSelection()
+			c.r = image.Rectangle{}
+			return
+		}
+	}
 	c.r = image.Rectangle{}
 	if !ok {
 		return
@@ -167,6 +185,14 @@ func (t *Transcript) drawCite(gtx layout.Context, d *cdraw, s *session.Snapshot,
 		return d.labelButton(gtx, &c.copyB, icClip, "Copy", true)
 	})
 	w := citeD.Size.X + gap + copyD.Size.X + 2*pad
+	var askCall op.CallOp
+	var askD layout.Dimensions
+	if t.Council {
+		askCall, askD = measure(gtx, func(gtx layout.Context) layout.Dimensions {
+			return d.labelButton(gtx, &c.councilB, icCouncil, "Ask the council", true)
+		})
+		w += gap + askD.Size.X
+	}
 	bh := h + 2*pad
 	x := min(max(0, end.Max.X-w/2), size.X-w)
 	y := end.Max.Y + gtx.Dp(theme.SpaceS)
@@ -179,6 +205,9 @@ func (t *Transcript) drawCite(gtx layout.Context, d *cdraw, s *session.Snapshot,
 	kit.Surface(gtx, r, gtx.Dp(theme.RadiusPopover), kit.Floating, th.BorderStrong, th.SurfaceElevated)
 	at(gtx, r.Min.Add(image.Pt(pad, pad)), func(gtx layout.Context) layout.Dimensions { citeCall.Add(gtx.Ops); return citeD })
 	at(gtx, r.Min.Add(image.Pt(pad+citeD.Size.X+gap, pad)), func(gtx layout.Context) layout.Dimensions { copyCall.Add(gtx.Ops); return copyD })
+	if t.Council {
+		at(gtx, r.Min.Add(image.Pt(pad+citeD.Size.X+gap+copyD.Size.X+gap, pad)), func(gtx layout.Context) layout.Dimensions { askCall.Add(gtx.Ops); return askD })
+	}
 	// The toolbar takes presses so they do not reach the text under it.
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	pointer.CursorDefault.Add(gtx.Ops)
@@ -286,3 +315,6 @@ func (t *Transcript) flashMark(gtx layout.Context, d *cdraw, sl *widget.Selectab
 	}
 	gtx.Execute(op.InvalidateCmd{})
 }
+
+// Lucide's messages-square, for Ask the council.
+const icCouncil = "M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"

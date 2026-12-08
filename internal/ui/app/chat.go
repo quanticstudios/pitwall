@@ -127,6 +127,7 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 		t.Reports = st.Reports[id]
 		t.OpenReport = func(r model.Report) bool { return u.openReport(st, r) }
 		t.CopyOnSelect = u.cfg.CopyOnSelect
+		t.Council = u.councilBlocked(st, ws) == ""
 		t.Copied = func(gtx gl.Context, s string, r image.Rectangle) {
 			u.showNotice(gtx, copiedText(s), r.Sub(u.contentOrigin))
 		}
@@ -191,6 +192,7 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 			gl.Flexed(1, func(gtx gl.Context) gl.Dimensions { return t.Layout(gtx, u.th, &s, false) }),
 			gl.Rigid(func(gtx gl.Context) gl.Dimensions { return t.AwayCard(gtx, u.th, &s) }),
 			gl.Rigid(func(gtx gl.Context) gl.Dimensions { return t.TodoStrip(gtx, u.th, &s) }),
+			gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.councilLine(gtx, st, ws) }),
 			gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.dockLayout(gtx, st, ws.ID, env) }),
 			gl.Rigid(func(gtx gl.Context) gl.Dimensions { return cmp.Layout(gtx, u.th, env) }),
 		)
@@ -200,6 +202,9 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 		for _, c := range t.Cites() {
 			cmp.AddQuote(c.Text, c.Src)
 			gtx.Execute(op.InvalidateCmd{}) // the composer laid out before the quote came
+		}
+		for _, c := range t.CouncilAsks() {
+			u.askCouncil(st, ws.ID, c.Text)
 		}
 		if list, ok := cmp.StashChanged(); ok {
 			u.stashes.save(stashKey(id), list)

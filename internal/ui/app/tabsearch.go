@@ -153,7 +153,7 @@ func tabText(st *model.State, w model.Workspace) (title, rest string) {
 		}
 	}
 	for _, p := range st.Panes {
-		if p.WorkspaceID == w.ID {
+		if p.WorkspaceID == w.ID && w.Council.Seat(p.ID) == nil {
 			parts = append(parts, p.Prompt)
 		}
 	}
@@ -188,7 +188,7 @@ func folderWords(w model.Workspace) []string {
 func tabUsed(st *model.State, w model.Workspace) time.Time {
 	at := w.UpdatedAt
 	for _, a := range st.Activities {
-		if a.WorkspaceID == w.ID && a.UpdatedAt.After(at) {
+		if a.WorkspaceID == w.ID && w.Council.Seat(a.PaneID) == nil && a.UpdatedAt.After(at) {
 			at = a.UpdatedAt
 		}
 	}

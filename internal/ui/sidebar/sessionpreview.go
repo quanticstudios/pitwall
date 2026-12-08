@@ -43,7 +43,7 @@ func sessionPreviewTabs(st *model.State, session string) []sessionTab {
 	live := sessionState(st)
 	st = &live
 	acts := map[string][]model.Activity{}
-	for _, a := range st.Activities {
+	for _, a := range st.TabShared(st.Activities) {
 		acts[a.WorkspaceID] = append(acts[a.WorkspaceID], a)
 	}
 	var tabs []sessionTab

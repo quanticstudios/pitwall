@@ -27,6 +27,7 @@ func (n *nav) answer(st *model.State, allow bool) any {
 			tab = append(tab, a)
 		}
 	}
+	tab = st.TabShared(tab) // a council seat counts only while it waits on you
 	i := slices.IndexFunc(tab, func(a model.Activity) bool { return a.PaneID == pane })
 	a := model.Aggregate(tab)
 	if i >= 0 && remote.Answerable(tab[i]) {
