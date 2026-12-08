@@ -1,13 +1,12 @@
-// Package panel is the side panel: the tab's Crew worker lanes, Changes, and
-// an overflow Timeline, with a compact Plan progress line in the header. It
-// also draws a chat's transcript, for the main area, with the same rows.
+// Package panel is the side panel: the tab's Crew worker lanes and Timeline,
+// with compact usage and Plan progress lines in the header. It also draws a
+// chat's transcript, for the main area, with the same rows.
 package panel
 
 import (
 	"fmt"
 	"image"
 	"image/color"
-	"strings"
 	"time"
 
 	"gioui.org/font"
@@ -21,7 +20,6 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
@@ -41,12 +39,8 @@ type Panel struct {
 	view  View
 	epoch time.Time
 
-	lists   map[string]*layout.List
-	tabBtn  map[View]*widget.Clickable
-	fileBtn []widget.Clickable // one per changed file
-	diff    *gitstat.FileStat  // the file clicked in Changes, until Diff takes it
-	port    widget.Clickable
-	url     string
+	lists  map[string]*layout.List
+	tabBtn map[View]*widget.Clickable
 
 	moreBtn      widget.Clickable
 	expandBtn    widget.Clickable // Crew's expand: opens the fleet view
@@ -71,23 +65,6 @@ type Panel struct {
 
 	// Set while drawing: something pulses or spins, or a duration ticks.
 	live, tick bool
-}
-
-// Diff returns the file last clicked in Changes, once.
-func (p *Panel) Diff() (gitstat.FileStat, bool) {
-	f := p.diff
-	p.diff = nil
-	if f == nil {
-		return gitstat.FileStat{}, false
-	}
-	return *f, true
-}
-
-// OpenURL returns the dev server link last clicked in Changes, once.
-func (p *Panel) OpenURL() string {
-	u := p.url
-	p.url = ""
-	return u
 }
 
 // Actions returns and clears the Crew actions triggered this frame.
@@ -199,14 +176,12 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		in.Now = gtx.Now
 	}
 	p.live, p.tick = false, false
-	if p.port.Clicked(gtx) {
-		p.url = in.DevURL
-	}
 	crewItems := buildCrewItems(&in)
 	p.hasCrew = len(crewItems) > 0
 	p.hasWorkers = hasWorkerLane(crewItems)
-	tabs := tabsForCrew(&in, crewItems)
+	tabs := tabsForCrew(crewItems)
 	hasTimeline := in.agent() != ""
+	showOverflow := len(tabs) > 0 && hasTimeline
 	for _, t := range tabs {
 		if b := p.tabBtn[t.view]; b != nil && b.Clicked(gtx) {
 			p.view = t.view
@@ -214,7 +189,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 			p.list(string(t.view)).Position = layout.Position{}
 		}
 	}
-	if !hasTimeline {
+	if !showOverflow {
 		p.menuOpen = false
 	}
 	for p.expandBtn.Clicked(gtx) {
@@ -222,7 +197,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	}
 	p.crewKeysUpdate(gtx)
 	for p.moreBtn.Clicked(gtx) {
-		if hasTimeline {
+		if showOverflow {
 			p.menuOpen = !p.menuOpen
 		}
 	}
@@ -240,21 +215,16 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		}
 	}
 
-	for len(p.fileBtn) < len(in.Files) {
-		p.fileBtn = append(p.fileBtn, widget.Clickable{})
-	}
-	for i, f := range in.Files {
-		if p.fileBtn[i].Clicked(gtx) {
-			p.diff = &f
+	if len(tabs) == 0 {
+		p.view = ViewTimeline
+	} else {
+		shown := p.view == ViewTimeline && hasTimeline
+		for _, t := range tabs {
+			shown = shown || t.view == p.view
 		}
-	}
-
-	shown := p.view == ViewTimeline && hasTimeline
-	for _, t := range tabs {
-		shown = shown || t.view == p.view
-	}
-	if !shown {
-		p.view = tabs[0].view
+		if !shown {
+			p.view = tabs[0].view
+		}
 	}
 
 	if p.view == ViewCrew {
@@ -288,7 +258,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	hm := op.Record(gtx.Ops)
 	hgtx := gtx
 	hgtx.Constraints = layout.Constraints{Max: size}
-	hd := d.tabs(hgtx, tabs, hasTimeline)
+	hd := d.tabs(hgtx, tabs, showOverflow)
 	header := hm.Stop()
 
 	off := op.Offset(image.Pt(0, hd.Size.Y)).Push(gtx.Ops)
@@ -357,101 +327,109 @@ func (d *drawer) text(f font.Font, size unit.Sp, col color.NRGBA, s string, line
 	return func(gtx layout.Context) layout.Dimensions { return label(gtx, d.th, f, size, col, s, lines) }
 }
 
-// tabs is the sticky tab row, optional overflow menu button, usage line, plan
-// line, and the bottom hairline.
-func (d *drawer) tabs(gtx layout.Context, tabs []tab, hasTimeline bool) layout.Dimensions {
-	var parts []part
-	for i, t := range tabs {
-		btn := d.p.tabBtn[t.view]
-		if btn == nil {
-			btn = new(widget.Clickable)
-			d.p.tabBtn[t.view] = btn
-		}
-		on := t.view == d.p.view
-		parts = append(parts, part{gap: gapIf(i > 0, gtx.Dp(2)), w: func(gtx layout.Context) layout.Dimensions {
-			return clickable(gtx, btn, func(gtx layout.Context) layout.Dimensions {
-				col := d.c.muted
-				if on || btn.Hovered() {
-					col = d.c.fg
-				}
-				in := layout.Inset{Top: 5, Bottom: 5, Left: 9, Right: 9}
-				return boxed(gtx, in, func(gtx layout.Context) layout.Dimensions {
-					ps := []part{{w: d.ui(12.5, col, t.label)}}
-					if t.live {
-						ps = append(ps, part{gap: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
-							d.p.live = true
-							s := gtx.Dp(6)
-							off := op.Offset(image.Pt(0, gtx.Dp(5.5))).Push(gtx.Ops)
-							circle(gtx, image.Point{}, s, theme.Mix(d.c.bg, d.c.blue, pulse(d.t)))
-							off.Pop()
-							return layout.Dimensions{Size: image.Pt(s, s)}
-						}})
-					}
-					if t.count != "" {
-						ps = append(ps, part{gap: gtx.Dp(gapF(t.live, 4, 6)), w: pad(2, 0, 0, 0, d.text(d.th.MonoFont, d.th.Sp(theme.Caption), d.c.quiet, t.count, 1))})
-					}
-					gtx.Constraints.Min = image.Point{}
-					return rowFit(gtx, ps...)
-				}, func(sz image.Point) {
-					if on {
-						rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.SurfaceSecondary, theme.Transparent)
-					}
-				})
-			})
-		}})
+// tabs is the sticky tab row (omitted when there are no tabs), optional
+// overflow menu button, usage line, plan line, and the bottom hairline.
+func (d *drawer) tabs(gtx layout.Context, tabs []tab, showOverflow bool) layout.Dimensions {
+	hasUsage := d.in.usage() != nil
+	hasPlan := d.in.Feed != nil && len(d.in.Feed.Plan) > 0
+	if len(tabs) == 0 && !hasUsage && !hasPlan {
+		return layout.Dimensions{}
 	}
-	if hasTimeline || d.p.hasCrew {
-		parts = append(parts, part{flex: true, w: func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
-		}})
-	}
-	if d.p.hasWorkers {
-		parts = append(parts, part{w: func(gtx layout.Context) layout.Dimensions {
-			col := d.c.muted
-			if d.p.expandBtn.Hovered() {
-				col = d.c.fg
+	var children []layout.FlexChild
+	if len(tabs) > 0 {
+		var parts []part
+		for i, t := range tabs {
+			btn := d.p.tabBtn[t.view]
+			if btn == nil {
+				btn = new(widget.Clickable)
+				d.p.tabBtn[t.view] = btn
 			}
-			return clickable(gtx, &d.p.expandBtn, func(gtx layout.Context) layout.Dimensions {
-				return boxed(gtx, layout.Inset{Top: 5, Bottom: 5, Left: 7, Right: 7}, func(gtx layout.Context) layout.Dimensions {
-					return sidebar.Icon(gtx, "maximize-2", gtx.Dp(15), col)
-				}, func(sz image.Point) {
-					if d.p.expandBtn.Hovered() {
-						rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.SurfaceSecondary, theme.Transparent)
+			on := t.view == d.p.view
+			parts = append(parts, part{gap: gapIf(i > 0, gtx.Dp(2)), w: func(gtx layout.Context) layout.Dimensions {
+				return clickable(gtx, btn, func(gtx layout.Context) layout.Dimensions {
+					col := d.c.muted
+					if on || btn.Hovered() {
+						col = d.c.fg
 					}
-				})
-			})
-		}})
-	}
-	if hasTimeline {
-		parts = append(parts,
-			part{w: func(gtx layout.Context) layout.Dimensions {
-				on := d.p.menuOpen || d.p.view == ViewTimeline
-				col := d.c.muted
-				if on || d.p.moreBtn.Hovered() {
-					col = d.c.fg
-				}
-				return clickable(gtx, &d.p.moreBtn, func(gtx layout.Context) layout.Dimensions {
-					return boxed(gtx, layout.Inset{Top: 5, Bottom: 5, Left: 7, Right: 7}, func(gtx layout.Context) layout.Dimensions {
-						return sidebar.Icon(gtx, "ellipsis", gtx.Dp(15), col)
+					in := layout.Inset{Top: 5, Bottom: 5, Left: 9, Right: 9}
+					return boxed(gtx, in, func(gtx layout.Context) layout.Dimensions {
+						ps := []part{{w: d.ui(12.5, col, t.label)}}
+						if t.live {
+							ps = append(ps, part{gap: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
+								d.p.live = true
+								s := gtx.Dp(6)
+								off := op.Offset(image.Pt(0, gtx.Dp(5.5))).Push(gtx.Ops)
+								circle(gtx, image.Point{}, s, theme.Mix(d.c.bg, d.c.blue, pulse(d.t)))
+								off.Pop()
+								return layout.Dimensions{Size: image.Pt(s, s)}
+							}})
+						}
+						if t.count != "" {
+							ps = append(ps, part{gap: gtx.Dp(gapF(t.live, 4, 6)), w: pad(2, 0, 0, 0, d.text(d.th.MonoFont, d.th.Sp(theme.Caption), d.c.quiet, t.count, 1))})
+						}
+						gtx.Constraints.Min = image.Point{}
+						return rowFit(gtx, ps...)
 					}, func(sz image.Point) {
-						if on || d.p.moreBtn.Hovered() {
+						if on {
 							rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.SurfaceSecondary, theme.Transparent)
 						}
 					})
 				})
-			}},
-		)
-	}
-	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			}})
+		}
+		if showOverflow || d.p.hasCrew {
+			parts = append(parts, part{flex: true, w: func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
+			}})
+		}
+		if d.p.hasWorkers {
+			parts = append(parts, part{w: func(gtx layout.Context) layout.Dimensions {
+				col := d.c.muted
+				if d.p.expandBtn.Hovered() {
+					col = d.c.fg
+				}
+				return clickable(gtx, &d.p.expandBtn, func(gtx layout.Context) layout.Dimensions {
+					return boxed(gtx, layout.Inset{Top: 5, Bottom: 5, Left: 7, Right: 7}, func(gtx layout.Context) layout.Dimensions {
+						return sidebar.Icon(gtx, "maximize-2", gtx.Dp(15), col)
+					}, func(sz image.Point) {
+						if d.p.expandBtn.Hovered() {
+							rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.SurfaceSecondary, theme.Transparent)
+						}
+					})
+				})
+			}})
+		}
+		if showOverflow {
+			parts = append(parts,
+				part{w: func(gtx layout.Context) layout.Dimensions {
+					on := d.p.menuOpen || d.p.view == ViewTimeline
+					col := d.c.muted
+					if on || d.p.moreBtn.Hovered() {
+						col = d.c.fg
+					}
+					return clickable(gtx, &d.p.moreBtn, func(gtx layout.Context) layout.Dimensions {
+						return boxed(gtx, layout.Inset{Top: 5, Bottom: 5, Left: 7, Right: 7}, func(gtx layout.Context) layout.Dimensions {
+							return sidebar.Icon(gtx, "ellipsis", gtx.Dp(15), col)
+						}, func(sz image.Point) {
+							if on || d.p.moreBtn.Hovered() {
+								rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.SurfaceSecondary, theme.Transparent)
+							}
+						})
+					})
+				}},
+			)
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return row(gtx, parts...)
 			})
-		}),
-		layout.Rigid(d.usageLine),
-		layout.Rigid(d.planLine),
-	)
-	if d.p.menuOpen && hasTimeline {
+		}))
+	} else {
+		children = append(children, layout.Rigid(space(10)))
+	}
+	children = append(children, layout.Rigid(d.usageLine), layout.Rigid(d.planLine))
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	if d.p.menuOpen && showOverflow {
 		moreAnchor := image.Rect(
 			gtx.Constraints.Max.X-gtx.Dp(12)-gtx.Dp(29),
 			gtx.Dp(10),
@@ -548,10 +526,8 @@ func (d *drawer) items() []layout.Widget {
 	switch d.p.view {
 	case ViewCrew:
 		out = d.crew()
-	case ViewTimeline:
-		out = d.timeline()
 	default:
-		out = d.changes()
+		out = d.timeline()
 	}
 	return append(append([]layout.Widget{space(12)}, out...), space(28))
 }
@@ -572,80 +548,6 @@ func (d *drawer) event(at, txt string, bad bool) layout.Widget {
 		paint.FillShape(gtx.Ops, d.c.soft, clip.Rect{Min: image.Pt(0, dims.Size.Y-gtx.Dp(1)), Max: dims.Size}.Op())
 		return dims
 	}
-}
-
-// --- Changes ---
-
-func (d *drawer) changes() []layout.Widget {
-	in := d.in
-	b := blankFor(in, ViewChanges)
-	if !in.Git {
-		return []layout.Widget{d.blank(b)}
-	}
-	add, del := 0, 0
-	for _, f := range in.Files {
-		add, del = add+f.Add, del+f.Del
-	}
-	base := in.baseName()
-	sb := semibold(d.th.UIFont)
-	out := []layout.Widget{pad(0, 2, 4, 2, func(gtx layout.Context) layout.Dimensions {
-		parts := []part{
-			{w: d.ui(12, d.c.quiet, "Worktree vs "+base+" · ")},
-			{w: d.text(sb, d.th.Sp(theme.Small), d.c.green, fmt.Sprintf("+%d", add), 1)},
-			{gap: gtx.Dp(4), w: d.text(sb, d.th.Sp(theme.Small), d.c.red, fmt.Sprintf("-%d", del), 1)},
-		}
-		if p := in.Ports.First; p != 0 {
-			// A worktree tab's first port, at the right, then the open ones.
-			right := []part{{w: d.text(d.th.MonoFont, d.th.Sp(theme.Caption), d.c.quiet, fmt.Sprint("PORT ", p), 1)}}
-			if len(in.Listening) > 0 {
-				right = append(right, part{gap: gtx.Dp(6), w: d.text(d.th.MonoFont, d.th.Sp(theme.Caption), d.c.green, "open "+strings.Trim(fmt.Sprint(in.Listening), "[]"), 1)})
-			}
-			parts = append(parts, part{flex: true, gap: gtx.Dp(8), w: func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return rowFit(gtx, right...) })
-			}})
-			return row(gtx, parts...)
-		}
-		return rowFit(gtx, parts...)
-	})}
-	if in.DevURL != "" {
-		out = append(out, pad(0, 2, 4, 2, func(gtx layout.Context) layout.Dimensions {
-			return clickable(gtx, &d.p.port, d.text(d.th.UIFont, d.th.Sp(theme.Caption), d.c.green, strings.TrimPrefix(in.DevURL, "http://"), 1))
-		}))
-	}
-	if b != nil {
-		return append(out, d.blank(b))
-	}
-	// A click on a file opens its diff.
-	for i, f := range in.Files {
-		btn := &d.p.fileBtn[i]
-		out = append(out, func(gtx layout.Context) layout.Dimensions {
-			dir, name := splitPath(f.Path)
-			stCol := map[byte]color.NRGBA{'A': d.c.green, 'D': d.c.red, 'M': d.c.yellow, 'R': d.c.purple}[f.Status]
-			if stCol.A == 0 {
-				stCol = d.c.quiet
-			}
-			mono := d.th.MonoFont
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return clickable(gtx, btn, func(gtx layout.Context) layout.Dimensions {
-				return boxed(gtx, layout.Inset{Top: 4, Bottom: 4, Left: 4, Right: 4}, func(gtx layout.Context) layout.Dimensions {
-					return row(gtx,
-						part{w: fixed(gtx.Dp(14), d.text(mono, d.th.Sp(theme.Caption), stCol, string(f.Status), 1))},
-						part{gap: gtx.Dp(4), flex: true, w: func(gtx layout.Context) layout.Dimensions {
-							return row(gtx, part{w: d.text(mono, d.th.Sp(theme.Small), d.c.quiet, dir, 1)}, part{flex: true, w: d.text(mono, d.th.Sp(theme.Small), theme.Mix(d.c.muted, d.c.fg, 0.7), name, 1)})
-						}},
-						part{gap: gtx.Dp(8), w: d.text(mono, d.th.Sp(theme.Caption), d.c.green, fmt.Sprintf("+%d", f.Add), 1)},
-						part{gap: gtx.Dp(6), w: d.text(mono, d.th.Sp(theme.Caption), d.c.red, fmt.Sprintf("-%d", f.Del), 1)},
-					)
-				}, func(sz image.Point) {
-					if btn.Hovered() {
-						rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.SurfaceSecondary, theme.Transparent)
-					}
-				})
-			})
-		})
-	}
-	return out
 }
 
 // --- Timeline ---

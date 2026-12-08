@@ -6,7 +6,6 @@ import (
 	"gioui.org/layout"
 
 	"github.com/quanticstudios/pitwall/internal/flow"
-	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
@@ -19,14 +18,6 @@ type blank struct {
 	text string
 }
 
-// baseName is the branch Changes compares against.
-func (in *Input) baseName() string {
-	if b := gitstat.BranchName(in.Base); b != "" {
-		return b
-	}
-	return "base"
-}
-
 var crewEmptyBlank = blank{
 	icon: "bot",
 	text: "No workers yet. Child tabs and subagents started here appear as lanes.",
@@ -34,18 +25,6 @@ var crewEmptyBlank = blank{
 
 // blankFor is what view v shows instead of its rows, nil when it has rows.
 func blankFor(in *Input, v View) *blank {
-	switch v {
-	case ViewChanges:
-		switch {
-		case in.Git && len(in.Files) == 0:
-			return &blank{icon: "check", text: "No changes from " + in.baseName() + "."}
-		case in.Git:
-			return nil
-		case in.WaitGit:
-			return &blank{wait: true, text: "Reading git…"}
-		}
-		return &blank{icon: "git-branch", text: "Not in a git repository."}
-	}
 	ag := in.agent()
 	name := sidebar.AgentName(ag)
 	switch {
@@ -54,7 +33,7 @@ func blankFor(in *Input, v View) *blank {
 	case ag == "":
 		return &blank{icon: "bot", text: "No agent in this pane. Start Claude Code, Codex, Gemini CLI or pi here and the panel follows it."}
 	case !flow.Reads(ag):
-		return &blank{icon: "book-open", text: name + " keeps no session file pitwall reads. Changes shows this folder's work."}
+		return &blank{icon: "book-open", text: name + " keeps no session file pitwall reads."}
 	case in.Feed == nil && in.WaitFeed:
 		return &blank{wait: true, text: "Reading the session file…"}
 	case in.Feed == nil:

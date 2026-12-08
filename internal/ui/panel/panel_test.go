@@ -12,39 +12,21 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/flow"
-	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-func TestChangesDevURL(t *testing.T) {
-	var p Panel
-	p.SetView(ViewChanges)
-	var ops op.Ops
-	gtx := layout.Context{Ops: &ops, Now: time.Now(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800))}
-	in := Input{Pane: &model.Pane{}, Git: true, Base: "main", Ports: model.PortBlock{First: 3010, Last: 3019}, DevURL: "http://fix.web-app.localhost:7778"}
-	p.Layout(gtx, theme.Dark(), in)
-	p.port.Click()
-	p.Layout(gtx, theme.Dark(), in)
-	if got := p.OpenURL(); got != in.DevURL {
-		t.Fatalf("clicked %q", got)
-	}
-	if p.OpenURL() != "" {
-		t.Fatal("link returned twice")
-	}
-}
-
 func views(in *Input) string {
 	var out []string
-	for _, t := range tabsForCrew(in, buildCrewItems(in)) {
+	for _, t := range tabsForCrew(buildCrewItems(in)) {
 		out = append(out, string(t.view)+":"+t.count)
 	}
 	return strings.Join(out, " ")
 }
 
-// TestTabs: Flow, Plan and Subagents are gone as top-level tabs; Timeline lives
-// behind the overflow menu; Crew is first whenever the tab has child workers or
-// subagents; Changes stays second (or sole tab without workers).
+// TestTabs: Crew is the only top-level tab and appears only when the tab has
+// child workers or subagents; Timeline opens from the overflow menu when Crew
+// is shown and is the panel's view otherwise.
 func TestTabs(t *testing.T) {
 	now := time.Now()
 	subs := &flow.Feed{
@@ -60,21 +42,21 @@ func TestTabs(t *testing.T) {
 		in   Input
 		want string
 	}{
-		{"shell without workers", Input{Pane: &model.Pane{}, Git: true, Files: make([]gitstat.FileStat, 2)}, "changes:2"},
-		{"claude without workers or subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}}, "changes:"},
-		{"claude with plan only", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: &flow.Feed{Plan: subs.Plan}}, "changes:"},
-		{"claude with subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: subs, Git: true, Files: make([]gitstat.FileStat, 1)}, "crew:2 changes:1"},
-		{"tab with child workers", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers, Git: true, Files: make([]gitstat.FileStat, 1)}, "crew:2 changes:1"},
-		{"tab with child workers and subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers, Feed: subs, Git: true, Files: make([]gitstat.FileStat, 3)}, "crew:4 changes:3"},
-		{"codex empty", Input{Pane: &model.Pane{Provider: model.ProviderCodex}, Feed: &flow.Feed{}}, "changes:"},
-		{"pi", Input{Activity: &model.Activity{Provider: model.ProviderPi}, Feed: &flow.Feed{}}, "changes:"},
+		{"shell without workers", Input{Pane: &model.Pane{}}, ""},
+		{"claude without workers or subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}}, ""},
+		{"claude with plan only", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: &flow.Feed{Plan: subs.Plan}}, ""},
+		{"claude with subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: subs}, "crew:2"},
+		{"tab with child workers", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers}, "crew:2"},
+		{"tab with child workers and subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers, Feed: subs}, "crew:4"},
+		{"codex empty", Input{Pane: &model.Pane{Provider: model.ProviderCodex}, Feed: &flow.Feed{}}, ""},
+		{"pi", Input{Activity: &model.Activity{Provider: model.ProviderPi}, Feed: &flow.Feed{}}, ""},
 	} {
 		if got := views(&c.in); got != c.want {
 			t.Errorf("%s: tabs %q, want %q", c.name, got, c.want)
 		}
 	}
 	in := Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: subs}
-	if !tabsForCrew(&in, buildCrewItems(&in))[0].live {
+	if !tabsForCrew(buildCrewItems(&in))[0].live {
 		t.Error("Crew has no live dot while a subagent runs")
 	}
 	summary, active := planHeaderText(subs.Plan)
@@ -132,15 +114,16 @@ func TestTimeline(t *testing.T) {
 	}
 }
 
-// TestOverflowTimeline opens Timeline from the header's overflow menu.
+// TestOverflowTimeline opens Timeline from the header's overflow menu while
+// Crew is present, and returns to Crew when the Crew tab is clicked.
 func TestOverflowTimeline(t *testing.T) {
 	th := theme.Dark()
 	now := time.Now()
 	in := Input{
-		Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude},
-		Feed: &flow.Feed{Turns: []flow.Turn{{Prompt: "go", Start: now.Add(-time.Minute)}}},
-		Git:  true,
-		Now:  now,
+		Pane:    &model.Pane{ID: "p", Provider: model.ProviderClaude},
+		Workers: []Worker{{Worker: model.Worker{ID: "w1", Name: "worker-1", Group: model.WorkMoving}, State: model.LaneWorking, StartedAt: now.Add(-time.Minute)}},
+		Feed:    &flow.Feed{Turns: []flow.Turn{{Prompt: "go", Start: now.Add(-time.Minute)}}},
+		Now:     now,
 	}
 	var p Panel
 	var ops op.Ops
@@ -150,8 +133,8 @@ func TestOverflowTimeline(t *testing.T) {
 		p.Layout(gtx, th, in)
 	}
 	frame()
-	if p.view != ViewChanges {
-		t.Fatalf("initial view = %q, want changes", p.view)
+	if p.view != ViewCrew {
+		t.Fatalf("initial view = %q, want crew", p.view)
 	}
 	p.moreBtn.Click()
 	frame()
@@ -162,6 +145,81 @@ func TestOverflowTimeline(t *testing.T) {
 	frame()
 	if p.view != ViewTimeline || p.menuOpen {
 		t.Fatalf("after clicking Timeline: view = %q, menuOpen = %v", p.view, p.menuOpen)
+	}
+	p.tabBtn[ViewCrew].Click()
+	frame()
+	if p.view != ViewCrew {
+		t.Fatalf("after clicking Crew: view = %q, want crew", p.view)
+	}
+}
+
+// TestNoCrewShowsTimelineWithoutEmptyTabBar verifies that when there is no
+// crew, the panel defaults to Timeline (or its empty state for a shell/no
+// pane), never draws an empty tab bar, and keeps the header only when usage or
+// plan metadata is present.
+func TestNoCrewShowsTimelineWithoutEmptyTabBar(t *testing.T) {
+	th := theme.Dark()
+	now := time.Now()
+	headerHeight := func(in Input) int {
+		var p Panel
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(432, 800)}, Now: now}
+		p.Layout(gtx, th, in)
+		d := &drawer{p: &p, th: th, c: palette(th), in: &in, crewItems: buildCrewItems(&in)}
+		tabs := tabsForCrew(d.crewItems)
+		return d.tabs(gtx, tabs, len(tabs) > 0 && in.agent() != "").Size.Y
+	}
+
+	// Shell pane with no crew: defaults to Timeline (empty state), zero header height.
+	var p Panel
+	var ops op.Ops
+	shellIn := Input{Pane: &model.Pane{ID: "p"}, Now: now}
+	p.Layout(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}, th, shellIn)
+	if p.View() != ViewTimeline {
+		t.Fatalf("shell without crew view = %q, want timeline", p.View())
+	}
+	if h := headerHeight(shellIn); h != 0 {
+		t.Fatalf("shell without crew header height = %d, want 0", h)
+	}
+
+	// Agent pane with timeline and no usage/plan: defaults to Timeline, zero header height, overflow menu stays closed.
+	agentPlain := Input{
+		Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude},
+		Feed: &flow.Feed{Turns: []flow.Turn{{Prompt: "go", Start: now.Add(-time.Minute)}}},
+		Now:  now,
+	}
+	p = Panel{}
+	ops.Reset()
+	p.Layout(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}, th, agentPlain)
+	if p.View() != ViewTimeline {
+		t.Fatalf("agent without crew view = %q, want timeline", p.View())
+	}
+	p.moreBtn.Click()
+	ops.Reset()
+	p.Layout(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}, th, agentPlain)
+	if p.menuOpen {
+		t.Fatal("overflow menu opened without Crew")
+	}
+	if h := headerHeight(agentPlain); h != 0 {
+		t.Fatalf("agent without crew or usage/plan header height = %d, want 0", h)
+	}
+
+	// Agent pane with usage and no crew: shows usage header (smaller than a tab bar + usage) and Timeline body.
+	agentUsage := Input{
+		Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude},
+		Feed: &flow.Feed{
+			Turns: []flow.Turn{{Prompt: "go", Start: now.Add(-time.Minute)}},
+			Usage: flow.Usage{Model: "claude-opus-4-6", Models: map[string]flow.Tokens{"claude-opus-4-6": {Input: 1000, Output: 500}}},
+		},
+		Now: now,
+	}
+	if h := headerHeight(agentUsage); h == 0 {
+		t.Fatal("agent with usage and no crew had zero header height")
+	}
+	agentUsageWithCrew := agentUsage
+	agentUsageWithCrew.Workers = []Worker{{Worker: model.Worker{ID: "w1", Name: "w1", Group: model.WorkMoving}, State: model.LaneWorking, StartedAt: now.Add(-time.Minute)}}
+	if hNoCrew, hWithCrew := headerHeight(agentUsage), headerHeight(agentUsageWithCrew); hNoCrew >= hWithCrew {
+		t.Fatalf("header without crew (%d) should be shorter than with Crew tab bar (%d)", hNoCrew, hWithCrew)
 	}
 }
 
@@ -205,7 +263,6 @@ func TestLayoutViews(t *testing.T) {
 			Plan:      []flow.Step{{Text: "a", State: flow.StepDone}, {Text: "b", State: flow.StepActive}, {Text: "c"}},
 			Subagents: []flow.Subagent{{ID: "s", Name: "recon", Type: "Explore", Prompt: strings.Repeat("long prompt ", 20), Start: now.Add(-2 * time.Minute), Calls: []flow.Call{{Time: now, Tool: "Read", Arg: "x", Running: true}}}},
 		},
-		Git: true, Base: "main", Files: []gitstat.FileStat{{Path: "a/b.go", Add: 1, Status: 'M'}, {Path: "new.txt", Add: 3, Status: '?'}},
 		Now: now,
 	}
 	empty := []Input{{}, {Pane: &model.Pane{}}, {Pane: &model.Pane{Provider: model.ProviderPi}}, {Pane: &model.Pane{Provider: model.ProviderCodex}, Feed: &flow.Feed{}}}
@@ -215,7 +272,7 @@ func TestLayoutViews(t *testing.T) {
 		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(w, 800)), Now: now}
 		p.Layout(gtx, th, in)
 	}
-	for _, v := range []View{ViewCrew, ViewChanges, ViewTimeline} {
+	for _, v := range []View{ViewCrew, ViewTimeline} {
 		var p Panel
 		p.SetView(v)
 		frame(&p, full, 432)
@@ -231,8 +288,7 @@ func TestLayoutViews(t *testing.T) {
 		}
 	}
 	var p Panel
-	p.SetView(ViewChanges)
-	frame(&p, Input{Pane: &model.Pane{}, Git: true}, 432)
+	frame(&p, Input{Pane: &model.Pane{}}, 432)
 	if p.live || p.tick {
 		t.Error("a still panel asks for frames")
 	}

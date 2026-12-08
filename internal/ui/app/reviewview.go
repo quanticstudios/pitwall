@@ -31,6 +31,9 @@ const (
 	// hugeLines is how many changed lines a file may have before the view
 	// shows a line about it instead, until asked.
 	hugeLines = 3000
+	// filesEvery is how often the review view asks git for the changed files.
+	filesEvery = 3 * time.Second
+	filesWait  = 10 * time.Second
 )
 
 // readDiff, discardFiles, the turn and the staging functions are what the

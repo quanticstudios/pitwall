@@ -77,12 +77,6 @@ func TestChatTab(t *testing.T) {
 	if n := len(asked); n < 2 || slices.ContainsFunc(asked, func(id string) bool { return id != "c1" }) {
 		t.Fatalf("asked for %v, want c1 by the transcript and the panel", asked)
 	}
-	u.panel.mu.Lock()
-	listed := u.panel.filesDir
-	u.panel.mu.Unlock()
-	if listed != dir {
-		t.Fatalf("panel lists %q, want the chat's folder %q", listed, dir)
-	}
 	// The composer's draft survives a switch to another tab and back.
 	cmp := u.composers["c1"]
 	if cmp == nil {
