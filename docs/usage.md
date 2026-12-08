@@ -1161,7 +1161,8 @@ hands the verdict to the next seat. A daemon restart drops the council and
 its seats' panes. Council has no key by default; set `council`
 under `[keys]` to give it one.
 
-In the window, the side panel's Council tab, after Crew and Changes, has
+In the window, the side panel's Council tab, after Crew while a council
+sits or once you open it, has
 three views. Convene fills the question from the last sentence of the
 agent's reply that asks something, lets you edit it, and lists the context chips, the seats with
 each one's weekly limit, and the rounds. Deliberate shows each seat's

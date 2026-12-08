@@ -18,7 +18,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
-	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -86,16 +85,20 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 	if p := sidebar.Reviewed(st, *ws); p != nil {
 		cv.Agent = sidebar.AgentName(p.Provider)
 	}
+	var snap *session.Snapshot // the tab agent's chat, nil for a terminal agent
+	if p := sidebar.Reviewed(st, *ws); p != nil {
+		if ch, ok := u.b.(Chatter); ok {
+			if s, ok := ch.Chat(p.ID); ok {
+				snap = &s
+			}
+		}
+	}
 	if in.Feed != nil && len(in.Feed.Turns) > 0 {
 		last := in.Feed.Turns[len(in.Feed.Turns)-1]
 		reply := last.Reply // its first 600 runes; a chat has the whole reply, whose question is often last
-		if p := sidebar.Reviewed(st, *ws); p != nil {
-			if ch, ok := u.b.(Chatter); ok {
-				if snap, ok := ch.Chat(p.ID); ok {
-					if r := lastAssistantText(snap); r != "" {
-						reply = r
-					}
-				}
+		if snap != nil {
+			if r := lastAssistantText(*snap); r != "" {
+				reply = r
 			}
 		}
 		cv.Question, cv.From = lastQuestion(reply), cv.Agent+"'s last reply"
@@ -104,8 +107,8 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 	if s, ok := st.Stats[ws.ID]; ok {
 		cv.Context = append(cv.Context, panel.CouncilChip{Key: "diff", Label: "Branch diff", Add: s.Additions, Del: s.Deletions})
 	}
-	if in.Feed != nil && len(in.Feed.Turns) > 0 {
-		for _, f := range editedFiles(in.Feed.Turns[len(in.Feed.Turns)-1], in.Files) {
+	if snap != nil {
+		for _, f := range editedFiles(*snap) {
 			cv.Context = append(cv.Context, panel.CouncilChip{Key: "file:" + f, Label: path.Base(f), Mono: true})
 		}
 	}
@@ -195,30 +198,24 @@ func lastQuestion(reply string) string {
 	return strings.Trim(q, "*_ ")
 }
 
-// editedFiles are the changed files turn t edited, as paths from the
-// repo root, at most three, newest first. A call names only a base name,
-// so one that matches no changed file, or several, is left out.
-func editedFiles(t flow.Turn, changed []gitstat.FileStat) []string {
+// editedFiles are the files the chat's last turn changed, as its tool
+// calls name them (absolute, or from the tab's folder), at most three,
+// newest first. A terminal agent's calls name only a base name, so its tab
+// gets none.
+func editedFiles(snap session.Snapshot) []string {
 	var out []string
-	for i := len(t.Calls) - 1; i >= 0 && len(out) < 3; i-- {
-		c := t.Calls[i]
-		switch c.Tool {
-		case "Edit", "Write", "MultiEdit", "apply_patch", "edit", "write":
-		default:
+	for i := len(snap.Content) - 1; i >= 0 && len(out) < 3; i-- {
+		it := snap.Content[i]
+		if it.Kind == session.KindUserPrompt {
+			break
+		}
+		if it.Kind != session.KindToolCall || it.Tool == nil {
 			continue
 		}
-		name, match := strings.TrimSpace(c.Arg), ""
-		for _, f := range changed {
-			if path.Base(f.Path) == name {
-				if match != "" {
-					match = ""
-					break
-				}
-				match = f.Path
+		for j := len(it.Tool.Files) - 1; j >= 0 && len(out) < 3; j-- {
+			if f := it.Tool.Files[j].Path; f != "" && !slices.Contains(out, f) {
+				out = append(out, f)
 			}
-		}
-		if match != "" && !slices.Contains(out, match) {
-			out = append(out, match)
 		}
 	}
 	return out

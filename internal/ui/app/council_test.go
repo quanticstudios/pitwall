@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/flow"
-	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/session"
 )
 
 func TestCouncilHelpers(t *testing.T) {
@@ -26,11 +26,15 @@ func TestCouncilHelpers(t *testing.T) {
 		t.Errorf("a file name split the question: %q", got)
 	}
 
-	// A call names a base name: it takes the one changed file of that name,
-	// and none for a name two changed files share.
-	turn := flow.Turn{Calls: []flow.Call{{Tool: "Edit", Arg: "a.go"}, {Tool: "Bash", Arg: "go test"}, {Tool: "Write", Arg: "b.go"}, {Tool: "Edit", Arg: "a.go"}, {Tool: "Edit", Arg: "c.go"}}}
-	changed := []gitstat.FileStat{{Path: "internal/x/a.go"}, {Path: "b.go"}, {Path: "p/c.go"}, {Path: "q/c.go"}}
-	if got := editedFiles(turn, changed); !slices.Equal(got, []string{"internal/x/a.go", "b.go"}) {
+	// The last turn's changed files, newest first, from its tool calls.
+	snap := session.Snapshot{Content: []session.Item{
+		{Kind: session.KindToolCall, Tool: &session.ToolCall{Files: []session.ToolFile{{Path: "old.go"}}}},
+		{Kind: session.KindUserPrompt},
+		{Kind: session.KindToolCall, Tool: &session.ToolCall{Files: []session.ToolFile{{Path: "/r/internal/x/a.go"}}}},
+		{Kind: session.KindToolCall, Tool: &session.ToolCall{}},
+		{Kind: session.KindToolCall, Tool: &session.ToolCall{Files: []session.ToolFile{{Path: "b.go"}, {Path: "/r/internal/x/a.go"}}}},
+	}}
+	if got := editedFiles(snap); !slices.Equal(got, []string{"/r/internal/x/a.go", "b.go"}) {
 		t.Errorf("editedFiles = %v", got)
 	}
 
