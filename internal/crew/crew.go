@@ -1002,7 +1002,18 @@ func QuestionOptions(w *Worker, canAnswer, canPress bool, answerable func(model.
 			{Label: "Allow", SendText: "Allow", Approval: true, Allow: true, Disabled: !canAnswer || w.AllowBlocked != ""},
 			{Label: "Deny", SendText: "Deny", Approval: true, Allow: false, Disabled: !canAnswer},
 		}
+		if always := alwaysButton(act.Buttons); always != "" {
+			out = append(out, Option{
+				Label:    "Always allow",
+				SendText: always,
+				Menu:     true,
+				Disabled: !canAnswer || !canPress || w.AllowBlocked != "",
+			})
+		}
 		for _, b := range act.Buttons {
+			if isAlwaysButton(b) {
+				continue
+			}
 			lb := strings.ToLower(strings.TrimSpace(b))
 			if lb == "" || lb == "allow" || lb == "deny" || lb == "yes" || lb == "no" {
 				continue
@@ -1037,6 +1048,40 @@ func QuestionOptions(w *Worker, canAnswer, canPress bool, answerable func(model.
 		return out
 	}
 	return nil
+}
+
+// alwaysButton returns the first button in buttons that represents an
+// always-allow option on a pending approval, or "" when none does.
+func alwaysButton(buttons []string) string {
+	for _, b := range buttons {
+		if isAlwaysButton(b) {
+			return b
+		}
+	}
+	return ""
+}
+
+// isAlwaysButton reports whether b is a prompt's always-allow offer, either
+// pitwall's normalized "Allow always" or the wording from Claude, Codex or
+// Antigravity.
+func isAlwaysButton(b string) bool {
+	low := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(b)), "’", "'")
+	switch low {
+	case "":
+		return false
+	case "allow always", "always allow", "always":
+		return true
+	}
+	if !strings.HasPrefix(low, "yes") && !strings.HasPrefix(low, "allow") {
+		return false
+	}
+	return strings.Contains(low, "don't ask again") ||
+		strings.Contains(low, "always") ||
+		strings.Contains(low, "allow all") ||
+		strings.Contains(low, "accept edits") ||
+		strings.Contains(low, "for this session") ||
+		strings.Contains(low, "during this session") ||
+		strings.Contains(low, "in this conversation")
 }
 
 // QuestionText returns the question or prompt displayed in a needs-you drawer.

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -66,6 +67,131 @@ func TestQuestionOptionsAllowBlockedAndForms(t *testing.T) {
 	if len(opts) != 2 || opts[0].FormID != "f1" || opts[0].FormButtonID != "ship" || !opts[1].FormCancel {
 		t.Fatalf("form options = %+v, want Ship + Cancel form buttons", opts)
 	}
+}
+
+func TestQuestionOptionsAlwaysAllow(t *testing.T) {
+	answerable := func(a model.Activity) bool {
+		return a.State == model.StatePendingApproval && (a.Provider == model.ProviderClaude || a.Provider == model.ProviderCodex || a.Provider == model.ProviderAntigravity)
+	}
+
+	// Each agent's always option appears third as "Always allow", sends the
+	// prompt's menu button via proto.Press, and is not duplicated in leftovers.
+	cases := []struct {
+		name     string
+		provider model.Provider
+		buttons  []string
+		wantSend string
+		wantRest []string
+	}{
+		{"claude normalized", model.ProviderClaude, []string{agent.AllowAlways}, agent.AllowAlways, nil},
+		{"claude don't ask again", model.ProviderClaude, []string{"Yes, and don’t ask again for: python3 *"}, "Yes, and don’t ask again for: python3 *", nil},
+		{"claude accept edits", model.ProviderClaude, []string{"Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)"}, "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)", nil},
+		{"codex normalized", model.ProviderCodex, []string{agent.AllowAlways}, agent.AllowAlways, nil},
+		{"codex always", model.ProviderCodex, []string{"Yes, and don't ask again for this command (a)"}, "Yes, and don't ask again for this command (a)", nil},
+		{"codex session", model.ProviderCodex, []string{"Yes, for this session (a)"}, "Yes, for this session (a)", nil},
+		{"agy normalized", model.ProviderAntigravity, []string{agent.AllowAlways}, agent.AllowAlways, nil},
+		{"agy conversation", model.ProviderAntigravity, []string{"Yes, and always allow in this conversation for commands that start with 'rm -rf ./junk'"}, "Yes, and always allow in this conversation for commands that start with 'rm -rf ./junk'", nil},
+		{"always moves before leftover menu buttons", model.ProviderClaude, []string{"Amend", agent.AllowAlways}, agent.AllowAlways, []string{"Amend"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &Worker{
+				Worker: model.Worker{ID: "w1", Name: "worker"},
+				PaneID: "p1",
+				State:  model.LaneNeedsYou,
+				Activity: &model.Activity{
+					PaneID:   "p1",
+					Provider: tc.provider,
+					State:    model.StatePendingApproval,
+					Command:  "go test ./...",
+					Buttons:  tc.buttons,
+				},
+			}
+			opts := QuestionOptions(w, true, true, answerable)
+			wantLen := 3 + len(tc.wantRest)
+			if len(opts) != wantLen {
+				t.Fatalf("len(opts) = %d (%+v), want %d", len(opts), opts, wantLen)
+			}
+			if opts[0].Label != "Allow" || !opts[0].Approval || !opts[0].Allow || opts[0].Disabled {
+				t.Fatalf("opts[0] = %+v, want enabled Allow", opts[0])
+			}
+			if opts[1].Label != "Deny" || !opts[1].Approval || opts[1].Allow || opts[1].Disabled {
+				t.Fatalf("opts[1] = %+v, want enabled Deny", opts[1])
+			}
+			if opts[2].Label != "Always allow" || opts[2].SendText != tc.wantSend || !opts[2].Menu || opts[2].Approval || opts[2].Disabled {
+				t.Fatalf("opts[2] = %+v, want enabled Always allow sending %q via Menu", opts[2], tc.wantSend)
+			}
+			for i, rest := range tc.wantRest {
+				if opts[3+i].Label != rest || !opts[3+i].Menu {
+					t.Fatalf("opts[%d] = %+v, want leftover %q", 3+i, opts[3+i], rest)
+				}
+			}
+		})
+	}
+
+	// No always option shows only Allow and Deny.
+	t.Run("no always option", func(t *testing.T) {
+		w := &Worker{
+			Worker: model.Worker{ID: "w1", Name: "worker"},
+			PaneID: "p1",
+			State:  model.LaneNeedsYou,
+			Activity: &model.Activity{
+				PaneID:   "p1",
+				Provider: model.ProviderClaude,
+				State:    model.StatePendingApproval,
+				Command:  "go test ./...",
+			},
+		}
+		opts := QuestionOptions(w, true, true, answerable)
+		if len(opts) != 2 || opts[0].Label != "Allow" || opts[1].Label != "Deny" {
+			t.Fatalf("no-always opts = %+v, want only Allow and Deny", opts)
+		}
+	})
+
+	// Guarded/blocked tab disables Always allow along with Allow, keeping Deny enabled.
+	t.Run("guarded tab disables always", func(t *testing.T) {
+		w := &Worker{
+			Worker:       model.Worker{ID: "w1", Name: "worker"},
+			PaneID:       "p1",
+			State:        model.LaneNeedsYou,
+			AllowBlocked: "blocked by guard",
+			Activity: &model.Activity{
+				PaneID:   "p1",
+				Provider: model.ProviderClaude,
+				State:    model.StatePendingApproval,
+				Command:  "git push --force",
+				Buttons:  []string{agent.AllowAlways},
+			},
+		}
+		opts := QuestionOptions(w, true, true, answerable)
+		if len(opts) != 3 {
+			t.Fatalf("len(opts) = %d (%+v), want 3", len(opts), opts)
+		}
+		if !opts[0].Disabled || opts[1].Disabled || !opts[2].Disabled || opts[2].Label != "Always allow" {
+			t.Fatalf("guarded opts = %+v, want Allow and Always allow disabled, Deny enabled", opts)
+		}
+	})
+
+	// Missing answer or press capability disables Always allow.
+	t.Run("capability gating", func(t *testing.T) {
+		w := &Worker{
+			Worker: model.Worker{ID: "w1", Name: "worker"},
+			PaneID: "p1",
+			State:  model.LaneNeedsYou,
+			Activity: &model.Activity{
+				PaneID:   "p1",
+				Provider: model.ProviderClaude,
+				State:    model.StatePendingApproval,
+				Buttons:  []string{agent.AllowAlways},
+			},
+		}
+		if opts := QuestionOptions(w, true, false, answerable); len(opts) != 3 || opts[0].Disabled || opts[1].Disabled || !opts[2].Disabled {
+			t.Fatalf("canPress=false opts = %+v, want Always allow disabled", opts)
+		}
+		if opts := QuestionOptions(w, false, true, answerable); len(opts) != 3 || !opts[0].Disabled || !opts[1].Disabled || !opts[2].Disabled {
+			t.Fatalf("canAnswer=false opts = %+v, want all disabled", opts)
+		}
+	})
 }
 
 func TestPRBadge(t *testing.T) {

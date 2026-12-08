@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Agent panel: removed the Changes tab; the panel now shows Crew when the tab has child workers or subagents (with Timeline in the header's overflow menu) and Timeline otherwise. (ENG-3734)
+- Crew, Fleet view and Phone: pending approvals whose agent prompt offers an always/session option now show **Always allow** as the third option after Allow and Deny (and stay disabled alongside Allow when `AllowBlocked` is set), sending the prompt's always option through the same press path as the sidebar. (ENG-3737)
 
 ## v0.5.5
 

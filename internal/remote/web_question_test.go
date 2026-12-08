@@ -99,14 +99,14 @@ func newWebPage(t *testing.T, path string) *webPage {
 	}
 	mux.HandleFunc("GET /api/stream", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, "event: hello\ndata: {\"models\":[],\"efforts\":[]}\n\n")
+		io.WriteString(w, "event: hello\ndata: {\"models\":[],\"efforts\":[],\"press\":true}\n\n")
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	})
 	mux.HandleFunc("POST /api/", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		p.mu.Lock()
-		if r.URL.Path == "/api/input" || r.URL.Path == "/api/send" || r.URL.Path == "/api/away" || r.URL.Path == "/api/view" && p.views {
+		if r.URL.Path == "/api/input" || r.URL.Path == "/api/send" || r.URL.Path == "/api/away" || r.URL.Path == "/api/answer" || r.URL.Path == "/api/press" || r.URL.Path == "/api/view" && p.views {
 			p.calls = append(p.calls, r.URL.Path+" "+strings.TrimSpace(string(b)))
 		}
 		p.mu.Unlock()

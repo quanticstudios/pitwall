@@ -108,6 +108,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 			g := p.Snapshot()
 			if tabs[i].Answer && !agent.AnswersYes(tabs[i].Provider, g) {
 				tabs[i].Answer = false
+				tabs[i].Buttons = nil
 			}
 			if tabs[i].Answer {
 				a := model.Activity{Provider: tabs[i].Provider, State: model.AgentState(tabs[i].State)}
@@ -128,6 +129,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 				tabs[i].Detail = q.Prompt
 				tabs[i].Answer = false
 				tabs[i].Reply = false
+				tabs[i].Buttons = nil
 			}
 			tabs[i].Attach = tabs[i].Send
 			if mode := agent.ClaudeMode(g); mode != "" && tabs[i].Provider == model.ProviderClaude && tabs[i].Modes != nil { // the footer moves with Shift+Tab, which fires no hook

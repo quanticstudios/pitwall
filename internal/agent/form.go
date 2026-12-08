@@ -246,12 +246,13 @@ func offers(a model.Activity, g vt.Grid) []Offer {
 	}
 	switch a.State {
 	case model.StatePendingApproval:
-		return pickOption(a.Provider, opts, AllowAlways, func(low string) bool {
+		return pickOption(a.Provider, rows, opts, AllowAlways, func(low string) bool {
 			if a.Provider == model.ProviderCodex {
-				return strings.Contains(low, "don't ask again") || strings.Contains(low, "for this session")
+				return strings.Contains(low, "don't ask again") || strings.Contains(low, "for this session") || strings.Contains(low, "during this session") || strings.Contains(low, "always")
 			}
-			// why: a file edit's prompt offers the session's edits as "switch to accept edits".
-			return strings.Contains(low, "don't ask again") || strings.Contains(low, "always") || strings.Contains(low, "allow all") || strings.Contains(low, "accept edits")
+			// why: a file edit's prompt offers the session's edits as "switch to accept edits",
+			// and outside-project reads offer "during this session".
+			return strings.Contains(low, "don't ask again") || strings.Contains(low, "always") || strings.Contains(low, "allow all") || strings.Contains(low, "accept edits") || strings.Contains(low, "during this session") || strings.Contains(low, "for this session")
 		})
 	case model.StatePlanReady:
 		if textRow.MatchString(opts[cursor].label) {
@@ -259,10 +260,10 @@ func offers(a model.Activity, g vt.Grid) []Offer {
 		}
 		// why: the other yeses also raise the permission mode, which a button
 		// named Approve plan does not say.
-		out := pickOption(a.Provider, opts, ApprovePlan, func(low string) bool {
+		out := pickOption(a.Provider, rows, opts, ApprovePlan, func(low string) bool {
 			return strings.Contains(low, "manually approve")
 		})
-		return append(out, planModes(a.Provider, opts)...)
+		return append(out, planModes(a.Provider, rows, opts)...)
 	case model.StateAwaitingInput:
 		return questionOffers(a, rows, opts, cursor)
 	}
@@ -272,14 +273,14 @@ func offers(a model.Activity, g vt.Grid) []Offer {
 // pickOption offers the one option starting with Yes that match accepts,
 // under label. Two that do are no offer: which one the button means would be
 // a guess.
-func pickOption(p model.Provider, opts []formOption, label string, match func(low string) bool) []Offer {
+func pickOption(p model.Provider, rows []string, opts []formOption, label string, match func(low string) bool) []Offer {
 	var out []Offer
 	for i, o := range opts {
-		low := strings.ToLower(o.label)
+		low := strings.ReplaceAll(strings.ToLower(o.label), "’", "'")
 		if !strings.HasPrefix(low, "yes") || !match(low) {
 			continue
 		}
-		k := optionKey(p, i, o)
+		k := optionKey(p, rows, opts, i)
 		if k == "" {
 			return nil
 		}
@@ -293,14 +294,14 @@ func pickOption(p model.Provider, opts []formOption, label string, match func(lo
 
 // planModes are a Claude Code plan's other yeses, each under its own
 // label, as it says the mode it switches to: "Yes, and use auto mode".
-func planModes(p model.Provider, opts []formOption) []Offer {
+func planModes(p model.Provider, rows []string, opts []formOption) []Offer {
 	if p != model.ProviderClaude {
 		return nil
 	}
 	var out []Offer
 	for i, o := range opts {
 		if low := strings.ToLower(o.label); strings.HasPrefix(low, "yes") && !strings.Contains(low, "manually approve") {
-			out = append(out, Offer{o.label, optionKey(p, i, o)})
+			out = append(out, Offer{o.label, optionKey(p, rows, opts, i)})
 		}
 	}
 	return out
@@ -308,13 +309,23 @@ func planModes(p model.Provider, opts []formOption) []Offer {
 
 // optionKey is the key that picks opts[i]. Claude Code picks an option by its
 // number. Codex's numbers are not shortcuts, so it takes the letter after the
-// text, and an option without one has no key.
-func optionKey(p model.Provider, i int, o formOption) string {
+// text (on its first or last wrapped row), and an option without one has no key.
+func optionKey(p model.Provider, rows []string, opts []formOption, i int) string {
 	if p == model.ProviderClaude {
 		return strconv.Itoa(i + 1)
 	}
-	if m := codexLetter.FindStringSubmatch(o.label); m != nil {
+	if m := codexLetter.FindStringSubmatch(opts[i].label); m != nil {
 		return strings.ToUpper(m[1])
+	}
+	if i+1 < len(opts) {
+		for y := opts[i+1].row - 1; y > opts[i].row; y-- {
+			if s := strings.TrimSpace(rows[y]); s != "" {
+				if m := codexLetter.FindStringSubmatch(s); m != nil {
+					return strings.ToUpper(m[1])
+				}
+				break
+			}
+		}
 	}
 	return ""
 }
