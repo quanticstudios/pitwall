@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"image"
 	"sync"
 	"testing"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
-	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -40,6 +38,11 @@ func TestPanelWidth(t *testing.T) {
 func TestPanelToggle(t *testing.T) {
 	for _, b := range []*config.Bindings{aide, conventional} {
 		u, keys := keyWindow(t, b)
+		fb := u.b.(*FakeBackend)
+		fb.mu.Lock()
+		fb.st.Panes[0].Provider = model.ProviderClaude
+		fb.st.Panes[0].Transcript = "/t/1.jsonl"
+		fb.mu.Unlock()
 		if got := keys(press("L", key.ModCtrl|key.ModShift)); got != "" || !u.nav.panelOpen {
 			t.Fatalf("%s: Ctrl+Shift+L: open %v, pane got %q", b.Preset, u.nav.panelOpen, got)
 		}
@@ -50,7 +53,7 @@ func TestPanelToggle(t *testing.T) {
 			t.Fatalf("%s: Ctrl+L: open %v, pane got %q, want the clear-screen byte", b.Preset, u.nav.panelOpen, got)
 		}
 		u.panel.mu.Lock()
-		sliding := u.panel.filesDir != ""
+		sliding := u.panel.watching != ""
 		u.panel.mu.Unlock()
 		if !sliding {
 			t.Fatalf("%s: the panel stopped before it slid out", b.Preset)
@@ -59,18 +62,17 @@ func TestPanelToggle(t *testing.T) {
 		u.layout(gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			Constraints: gl.Exact(image.Pt(1280, 800)), Now: u.panelAt.Add(time.Second)})
 		u.panel.mu.Lock()
-		dir := u.panel.filesDir
+		watching := u.panel.watching
 		u.panel.mu.Unlock()
-		if dir != "" {
-			t.Fatalf("%s: closing the panel left the file listing on %q", b.Preset, dir)
+		if watching != "" {
+			t.Fatalf("%s: closing the panel left the watch on %q", b.Preset, watching)
 		}
 	}
 }
 
 // TestPanelFollow: Watch starts for a pane with a transcript, keeps
 // running while nothing changes, restarts on a new transcript, drops a
-// stale feed, and stops with the panel; the file listing follows the
-// directory the same way.
+// stale feed, and stops with the panel.
 func TestPanelFollow(t *testing.T) {
 	type watch struct {
 		ctx     context.Context
@@ -79,19 +81,12 @@ func TestPanelFollow(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var watches []watch
-	var dirs []string
-	oldW, oldF := watchFeed, listFiles
-	t.Cleanup(func() { watchFeed, listFiles = oldW, oldF })
+	oldW := watchFeed
+	t.Cleanup(func() { watchFeed = oldW })
 	watchFeed = func(ctx context.Context, _ model.Provider, path string, changed func(flow.Feed)) {
 		mu.Lock()
 		watches = append(watches, watch{ctx, path, changed})
 		mu.Unlock()
-	}
-	listFiles = func(_ context.Context, dir string) (string, []gitstat.FileStat, error) {
-		mu.Lock()
-		dirs = append(dirs, dir)
-		mu.Unlock()
-		return "main", []gitstat.FileStat{{Path: "a.go", Add: 1, Status: 'M'}}, nil
 	}
 	started := func(n int) []watch {
 		t.Helper()
@@ -111,9 +106,9 @@ func TestPanelFollow(t *testing.T) {
 
 	var s sidePanel
 	pane := &model.Pane{ID: "p1", Provider: model.ProviderClaude, Transcript: "/t/1.jsonl"}
-	s.follow(&model.Pane{ID: "p1", Provider: model.ProviderClaude}, "/repo", inv) // no transcript yet
-	s.follow(pane, "/repo", inv)
-	s.follow(pane, "/repo", inv)
+	s.follow(&model.Pane{ID: "p1", Provider: model.ProviderClaude}, inv) // no transcript yet
+	s.follow(pane, inv)
+	s.follow(pane, inv)
 	w := started(1)
 	w[0].changed(flow.Feed{Turns: []flow.Turn{{Prompt: "one"}}})
 	<-invalidated
@@ -126,7 +121,7 @@ func TestPanelFollow(t *testing.T) {
 
 	pane2 := *pane
 	pane2.Transcript = "/t/2.jsonl"
-	s.follow(&pane2, "/repo", inv)
+	s.follow(&pane2, inv)
 	w = started(2)
 	if w[0].ctx.Err() == nil || w[1].path != "/t/2.jsonl" {
 		t.Fatalf("a new transcript left the old watch running or did not start one: %v, %q", w[0].ctx.Err(), w[1].path)
@@ -146,16 +141,6 @@ func TestPanelFollow(t *testing.T) {
 	if len(started(0)) != 2 {
 		t.Fatal("follow restarted a watch for an unchanged transcript")
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, d := range dirs {
-		if d != "/repo" {
-			t.Fatalf("listed %q, want only /repo", d)
-		}
-	}
-	if len(dirs) == 0 {
-		t.Fatal("the file listing never ran")
-	}
 }
 
 // A hook can name the session file before the daemon sees the agent; the
@@ -163,18 +148,17 @@ func TestPanelFollow(t *testing.T) {
 func TestPanelWatchWaitsForProvider(t *testing.T) {
 	var mu sync.Mutex
 	var got []model.Provider
-	oldW, oldF := watchFeed, listFiles
-	t.Cleanup(func() { watchFeed, listFiles = oldW, oldF })
+	oldW := watchFeed
+	t.Cleanup(func() { watchFeed = oldW })
 	watchFeed = func(_ context.Context, p model.Provider, _ string, _ func(flow.Feed)) {
 		mu.Lock()
 		got = append(got, p)
 		mu.Unlock()
 	}
-	listFiles = func(context.Context, string) (string, []gitstat.FileStat, error) { return "", nil, nil }
 	var s sidePanel
 	defer s.stop()
-	s.follow(&model.Pane{ID: "p1", Transcript: "/t/1.jsonl"}, "", func() {})
-	s.follow(&model.Pane{ID: "p1", Provider: model.ProviderClaude, Transcript: "/t/1.jsonl"}, "", func() {})
+	s.follow(&model.Pane{ID: "p1", Transcript: "/t/1.jsonl"}, func() {})
+	s.follow(&model.Pane{ID: "p1", Provider: model.ProviderClaude, Transcript: "/t/1.jsonl"}, func() {})
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		mu.Lock()
 		n := len(got)
@@ -210,34 +194,5 @@ func TestSlide(t *testing.T) {
 	}
 	if got := u.slide(gl.Context{Ops: new(op.Ops), Now: at}, time.Time{}, false); got != 0 {
 		t.Errorf("no slide, closed = %v, want 0", got)
-	}
-}
-
-// TestPanelListed: Changes says it is reading until git first answers for
-// the directory, also when the answer is that it is not a repository.
-func TestPanelListed(t *testing.T) {
-	old := listFiles
-	t.Cleanup(func() { listFiles = old })
-	answer := make(chan struct{})
-	listFiles = func(context.Context, string) (string, []gitstat.FileStat, error) {
-		<-answer
-		return "", nil, errors.New("not a git repository")
-	}
-	invalidated := make(chan struct{}, 4)
-	var s sidePanel
-	defer s.stop()
-	s.follow(nil, "/tmp/plain", func() { invalidated <- struct{}{} })
-	state := func() (listed, git bool) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.listed, s.git
-	}
-	if listed, _ := state(); listed {
-		t.Fatal("listed before git answered")
-	}
-	close(answer)
-	<-invalidated
-	if listed, git := state(); !listed || git {
-		t.Fatalf("after a failed listing: listed %v, git %v", listed, git)
 	}
 }

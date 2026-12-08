@@ -14,27 +14,33 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 // On a Host the window names it and reads none of its paths here: the
-// panel lists no files and watches no transcript, the folder dialog
-// completes nothing and takes a full path on the host as typed.
+// panel watches no transcript, the folder dialog completes nothing and takes a
+// full path on the host as typed.
 func TestHostStaysOffLocalPaths(t *testing.T) {
 	Host = "box"
 	t.Cleanup(func() { Host = "" })
 	u, keys := keyWindow(t, conventional)
+	fb := u.b.(*FakeBackend)
+	fb.mu.Lock()
+	fb.st.Panes[0].Provider = model.ProviderClaude
+	fb.st.Panes[0].Transcript = "/t/1.jsonl"
+	fb.mu.Unlock()
 	if got := u.windowTitle(); !strings.HasSuffix(got, " · box · pitwall") {
 		t.Errorf("title %q", got)
 	}
 	keys(press("L", key.ModCtrl|key.ModShift))
 	u.panel.mu.Lock()
-	dir, watching := u.panel.filesDir, u.panel.watching
+	watching := u.panel.watching
 	u.panel.mu.Unlock()
-	if !u.nav.panelOpen || dir != "" || watching != "" {
-		t.Errorf("panel open %v, listing %q, watching %q", u.nav.panelOpen, dir, watching)
+	if !u.nav.panelOpen || watching != "" {
+		t.Errorf("panel open %v, watching %q", u.nav.panelOpen, watching)
 	}
 
 	local := t.TempDir()

@@ -474,7 +474,7 @@ func TestCrewActionsSendPressKillAndScreen(t *testing.T) {
 }
 
 // TestCrewPreservesViewPerTab verifies switching tabs preserves each tab's
-// chosen panel view (such as Changes or Timeline) instead of resetting it.
+// chosen panel view (such as Timeline) instead of resetting it.
 func TestCrewPreservesViewPerTab(t *testing.T) {
 	now := time.Now()
 	fb := NewFakeBackend()
@@ -504,11 +504,11 @@ func TestCrewPreservesViewPerTab(t *testing.T) {
 	}
 	frame()
 	frame()
-	// User picks Changes on tab a.
-	u.panel.view.SetView(panel.ViewChanges)
+	// User picks Timeline on tab a.
+	u.panel.view.SetView(panel.ViewTimeline)
 	frame()
-	if u.panel.view.View() != panel.ViewChanges {
-		t.Fatalf("tab a view = %q, want changes", u.panel.view.View())
+	if u.panel.view.View() != panel.ViewTimeline {
+		t.Fatalf("tab a view = %q, want timeline", u.panel.view.View())
 	}
 	// Switch to tab b: defaults to Crew (tab b has workers).
 	st := b.State()
@@ -517,11 +517,11 @@ func TestCrewPreservesViewPerTab(t *testing.T) {
 	if u.panel.view.View() != panel.ViewCrew {
 		t.Fatalf("tab b view = %q, want crew", u.panel.view.View())
 	}
-	// Switch back to tab a: restores Changes.
+	// Switch back to tab a: restores Timeline.
 	u.nav.selectWorkspace(&st, "a", "")
 	frame()
-	if u.panel.view.View() != panel.ViewChanges {
-		t.Fatalf("returned to tab a view = %q, want changes preserved", u.panel.view.View())
+	if u.panel.view.View() != panel.ViewTimeline {
+		t.Fatalf("returned to tab a view = %q, want timeline preserved", u.panel.view.View())
 	}
 }
 
@@ -530,11 +530,11 @@ func TestCrewPreservesViewPerTab(t *testing.T) {
 //     subagents does not auto-open on initial load, and DOES auto-open when a
 //     new subagent starts later.
 //  2. A pending auto-open for a background tab is dropped (without opening
-//     Changes or burning autoOpened) if its worker closes before the tab is
+//     Timeline or burning autoOpened) if its worker closes before the tab is
 //     focused.
 //  3. When Crew disappears on a tab viewing Crew, the panel falls back to
-//     Changes without pinning the tab to Changes; when Crew returns, Crew
-//     becomes active again unless the user had explicitly chosen Changes.
+//     Timeline without pinning the tab to Timeline; when Crew returns, Crew
+//     becomes active again unless the user had explicitly chosen Timeline.
 func TestCrewDisappearsAutoOpenAndTabView(t *testing.T) {
 	now := time.Now()
 	str := func(s string) *string { return &s }
@@ -630,13 +630,13 @@ func TestCrewDisappearsAutoOpenAndTabView(t *testing.T) {
 		t.Fatalf("bg after fresh worker: open=%v view=%q, want open+crew", u.nav.panelOpen, u.panel.view.View())
 	}
 
-	// When "bg" loses its worker while viewing Crew, it falls back to Changes;
-	// when a worker returns, Crew becomes active again (not pinned to Changes).
+	// When "bg" loses its worker while viewing Crew, it falls back to Timeline;
+	// when a worker returns, Crew becomes active again (not pinned to Timeline).
 	fb.st.Workspaces = fb.st.Workspaces[:len(fb.st.Workspaces)-1]
 	fb.st.Panes = fb.st.Panes[:len(fb.st.Panes)-1]
 	frame()
-	if u.panel.view.View() != panel.ViewChanges {
-		t.Fatalf("bg after Crew disappeared: view=%q, want changes", u.panel.view.View())
+	if u.panel.view.View() != panel.ViewTimeline {
+		t.Fatalf("bg after Crew disappeared: view=%q, want timeline", u.panel.view.View())
 	}
 	fb.st.Workspaces = append(fb.st.Workspaces, wbg)
 	fb.st.Panes = append(fb.st.Panes, model.Pane{ID: "pwbg", WorkspaceID: "wbg", Provider: model.ProviderClaude})
@@ -645,28 +645,28 @@ func TestCrewDisappearsAutoOpenAndTabView(t *testing.T) {
 		t.Fatalf("bg after Crew returned: view=%q, want crew", u.panel.view.View())
 	}
 
-	// On "pinned", the user explicitly chooses Changes while Crew exists; if
-	// Crew disappears and later returns, Changes stays preserved.
+	// On "pinned", the user explicitly chooses Timeline while Crew exists; if
+	// Crew disappears and later returns, Timeline stays preserved.
 	st = b.State()
 	u.nav.selectWorkspace(&st, "pinned", "")
 	frame()
-	u.panel.view.SetView(panel.ViewChanges)
+	u.panel.view.SetView(panel.ViewTimeline)
 	frame()
-	if u.panel.view.View() != panel.ViewChanges {
-		t.Fatalf("pinned explicit Changes: view=%q", u.panel.view.View())
+	if u.panel.view.View() != panel.ViewTimeline {
+		t.Fatalf("pinned explicit Timeline: view=%q", u.panel.view.View())
 	}
 	// Remove wp (index 3) so Crew disappears on "pinned".
 	wp := fb.st.Workspaces[3]
 	fb.st.Workspaces = slices.Delete(fb.st.Workspaces, 3, 4)
 	frame()
-	if u.panel.view.View() != panel.ViewChanges {
-		t.Fatalf("pinned without Crew: view=%q, want changes", u.panel.view.View())
+	if u.panel.view.View() != panel.ViewTimeline {
+		t.Fatalf("pinned without Crew: view=%q, want timeline", u.panel.view.View())
 	}
-	// Re-add wp: user's explicit Changes choice stays preserved.
+	// Re-add wp: user's explicit Timeline choice stays preserved.
 	fb.st.Workspaces = append(fb.st.Workspaces, wp)
 	frame()
-	if u.panel.view.View() != panel.ViewChanges {
-		t.Fatalf("pinned after Crew returned: view=%q, want explicit changes preserved", u.panel.view.View())
+	if u.panel.view.View() != panel.ViewTimeline {
+		t.Fatalf("pinned after Crew returned: view=%q, want explicit timeline preserved", u.panel.view.View())
 	}
 
 	// Switch back to "lead" (closed panel, only stale subagent so far), then a

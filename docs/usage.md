@@ -638,20 +638,18 @@ Ctrl+Shift+B (Ctrl+B in the aide preset) hides the sidebar; pitwall
 remembers that across restarts.
 
 Ctrl+Shift+L opens the agent panel on the right. It follows the focused pane and
-reads the agent's own session file: Flow shows the current turn from prompt
-to outcome, with a pending approval;
-Subagents lists what each spawned agent was asked and is doing; Plan is the
-agent's todo list; Changes lists the files changed from the default branch;
-Timeline lists prompts, tool calls and subagents with their times. The panel
-is 432dp wide (scaled with the display), narrows to 320dp in a small window,
-then hides. Each window keeps its own open state until it closes. Ctrl+L still
-reaches the shell, to clear the screen.
+reads the agent's own session file: Crew shows the tab's child workers and
+subagents as lanes; Timeline lists prompts, tool calls and subagents with their
+times (in the header's "…" menu when Crew is shown, or directly when there is no
+crew); the header shows token usage and the agent's todo plan progress. The
+panel is 432dp wide (scaled with the display), narrows to 320dp in a small
+window, then hides. Each window keeps its own open state until it closes. Ctrl+L
+still reaches the shell, to clear the screen.
 
 <img src="media/review.webp" alt="The review view: Branch, This turn and Staging scopes, three changed files on the left, the diff of rateLimit.ts on the right with two pending comments, and Second opinion and Send 2 comments to claude buttons" width="800">
 
-To review an agent's work, press Ctrl+Shift+R (Cmd+Shift+R in mac), pick
-View diff from the tab's "…" menu or the command palette, or click a file
-under Changes. The review
+To review an agent's work, press Ctrl+Shift+R (Cmd+Shift+R in mac), or pick
+View diff from the tab's "…" menu or the command palette. The review
 view takes the place of the tab's panes, as the settings page does, and Esc
 closes it. It shows the changes from the merge base with the base, the
 default branch unless you pick another, to what is on disk now: committed,
@@ -716,7 +714,7 @@ the stacked branch's own commits. The pick is per tab, kept in `gui.json`,
 and the Branch scope's diff and totals, Discard changes, Open in pager and
 Create pull request's `--base` all use it. Pick the default branch to go
 back. A pick holds while the tab stays on the branch it was made on, and the
-view drops it, with a line saying so, once that base branch is deleted. The sidebar's stats and the agent panel's Changes still count from the
+view drops it, with a line saying so, once that base branch is deleted. The sidebar's stats still count from the
 default branch. A new branch made from another, with `pitwall worktree new
 --from <branch>` or the New worktree tab dialog, records it in its git config
 as `branch.<name>.pitwall-base`; that is how the list knows it.
@@ -2184,7 +2182,7 @@ Every pane in the tab has:
 Tabs outside a pitwall worktree, the main checkout's included, get none of
 them. The block is saved with the tab, so it survives a restart, and no
 other tab gets it while this one exists. The tab's hover card shows the
-block, and the agent panel's Changes view shows `PORT 3010`. When a shell
+block. When a shell
 or command in the tab prints `EADDRINUSE` or "address already in use", the
 tab asks for you with "Port in use: this worktree's ports are 3010-3019".
 
@@ -2192,7 +2190,7 @@ Every 3 seconds the daemon checks which ports of each block accept a
 connection on localhost. When one does, the tab's row shows a chip with the
 first such port, `:3010`, before the PR chip. Click it to open the tab's
 named URL, such as `http://fix-login.web-app.localhost:7778`. The hover card
-and Changes view list every open port and have a link to the named URL.
+lists every open port and has a link to the named URL.
 
 <img src="media/dev-server-names.png" alt="The worktree's hover card and Changes view show its named dev server URL" width="1000">
 
@@ -2258,7 +2256,7 @@ When a remote tab prints an HTTP `localhost`, `127.0.0.1`, `[::1]` or
 port: a unique worktree port in a multi-host window uses
 `<n>.<folder>.<repo>.localhost:7778`, and any other port or a standalone
 `pitwall --host` window uses `http://p<port>.<host>.host.localhost:7778`. The
-sidebar port chip, hover card, Changes view and Servers view open remote
+sidebar port chip, hover card and Servers view open remote
 servers the same way. If two tabs on local and remote machines share the same
 `<folder>.<repo>.localhost` name, the proxy returns 409; clicking a `localhost`
 link in the remote tab falls back to its `p<port>.<host>.host.localhost` URL.

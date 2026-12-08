@@ -18,7 +18,6 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/flow"
-	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -32,12 +31,12 @@ var (
 
 func main() {
 	agent := flag.String("agent", "claude", "claude, codex or pi")
-	view := flag.String("view", "crew", "crew, changes or timeline")
+	view := flag.String("view", "crew", "crew or timeline")
 	crew := flag.String("crew", "", "crew scenario: all, idle, done, working, stale")
 	static := flag.Bool("static", false, "no simulated updates")
 	file := flag.String("file", "", "read this session file of -agent through flow.Watch instead of the fake feed")
 	flag.BoolVar(&showCost, "cost", false, "show token use in dollars, as [usage] show_cost does")
-	flag.StringVar(&blank, "blank", "", "loading: git and the session file not read yet; empty: read, with nothing in them")
+	flag.StringVar(&blank, "blank", "", "loading: session file not read yet; empty: read, with nothing in it")
 	flag.Parse()
 	go func() {
 		w := new(app.Window)
@@ -100,9 +99,9 @@ func run(w *app.Window, agent string, view panel.View, crew string, static bool,
 			in.CanAnswer, in.CanPress = true, true
 			switch blank {
 			case "loading":
-				in.Feed, in.Git, in.Files, in.WaitGit, in.WaitFeed = nil, false, nil, true, true
+				in.Feed, in.WaitFeed = nil, true
 			case "empty":
-				in.Feed, in.Files = &flow.Feed{Provider: in.Pane.Provider}, nil
+				in.Feed = &flow.Feed{Provider: in.Pane.Provider}
 			}
 			p.Layout(gtx, th, in)
 			for _, act := range p.Actions() {
@@ -269,13 +268,6 @@ func claude(start time.Time) *panel.Input {
 		Activity: &model.Activity{PaneID: "p1", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: start},
 		Feed:     feed,
 		Workers:  workers,
-		Branch:   model.BranchStats{Additions: 412, Deletions: 38},
-		Ports:    model.PortBlock{First: 3010, Last: 3019},
-		Git:      true, Base: "main",
-		Files: []gitstat.FileStat{
-			{Path: "internal/ratelimit/bucket.go", Add: 86, Status: 'A'}, {Path: "internal/ratelimit/bucket_test.go", Add: 112, Status: 'A'},
-			{Path: "internal/http/middleware.go", Add: 24, Del: 3, Status: 'M'}, {Path: "loadtest/orders_test.go", Add: 190, Del: 35, Status: '?'},
-		},
 	}
 }
 
@@ -305,9 +297,6 @@ func codex(start time.Time) *panel.Input {
 			Usage: flow.Usage{Model: "gpt-6.1-sol", Context: 221_700, Window: 258_400, Models: map[string]flow.Tokens{
 				"gpt-6.1-sol": {Input: 96_400, Output: 18_900, CacheRead: 1_402_000},
 			}}},
-		Branch: model.BranchStats{Additions: 128, Deletions: 21},
-		Git:    true, Base: "main",
-		Files: []gitstat.FileStat{{Path: "internal/orders/list.go", Add: 92, Del: 14, Status: 'M'}, {Path: "internal/orders/list_test.go", Add: 36, Del: 7, Status: 'M'}},
 	}
 }
 
@@ -333,9 +322,6 @@ func pi(start time.Time) *panel.Input {
 			{Prompt: "Port it and keep the tests green", Start: t0, End: end, Calls: calls,
 				Reply: "Ported the tokenizer and expression parser. All 41 tests pass."},
 		}},
-		Branch: model.BranchStats{Additions: 57, Deletions: 3},
-		Git:    true, Base: "main",
-		Files: []gitstat.FileStat{{Path: "src/parser/tokenizer.ts", Add: 41, Del: 2, Status: 'M'}, {Path: "src/parser/expr.ts", Add: 16, Del: 1, Status: 'M'}},
 	}
 }
 

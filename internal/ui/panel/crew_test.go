@@ -339,7 +339,7 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 		t.Fatalf("subagent lanes = %v, want r1 + latest 3 recent finished (rec2, rec3, rec4)", subIDs)
 	}
 	// Tab count must equal the exact number of drawn lanes (2 workers + 4 subagents = 6).
-	tabs := tabsForCrew(&in, items)
+	tabs := tabsForCrew(items)
 	if len(tabs) == 0 || tabs[0].view != ViewCrew || tabs[0].count != "6" || len(items) != 6 {
 		t.Fatalf("tabs = %+v, drawn items = %d, want Crew count 6", tabs, len(items))
 	}
@@ -509,13 +509,12 @@ func TestCrewIdleWorkerDoesNotStretchAxis(t *testing.T) {
 
 // TestCrewHidesWhenOnlyStaleSubagents verifies that when all finished
 // subagents are older than the recency window and there are no workers, no
-// lanes are built, the Crew tab disappears, and Panel falls back to Changes.
+// lanes are built, the Crew tab disappears, and Panel falls back to Timeline.
 func TestCrewHidesWhenOnlyStaleSubagents(t *testing.T) {
 	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
 	in := Input{
 		Now:  now,
 		Pane: &model.Pane{ID: "p1", Provider: model.ProviderClaude},
-		Git:  true,
 		Feed: &flow.Feed{
 			Turns: []flow.Turn{
 				{Prompt: "review PRs", Start: now.Add(-21 * time.Hour), End: now.Add(-20 * time.Hour), Subagents: []int{0, 1, 2}},
@@ -534,17 +533,17 @@ func TestCrewHidesWhenOnlyStaleSubagents(t *testing.T) {
 	if in.HasCrew() {
 		t.Fatal("HasCrew = true for stale subagents only, want false")
 	}
-	tabs := tabsForCrew(&in, items)
-	if len(tabs) != 1 || tabs[0].view != ViewChanges {
-		t.Fatalf("tabs = %+v, want only Changes", tabs)
+	tabs := tabsForCrew(items)
+	if len(tabs) != 0 {
+		t.Fatalf("tabs = %+v, want none", tabs)
 	}
 	var p Panel
 	p.SetView(ViewCrew)
 	var ops op.Ops
 	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}
 	p.Layout(gtx, theme.Dark(), in)
-	if p.View() != ViewChanges {
-		t.Fatalf("panel view = %q, want changes when Crew disappears", p.View())
+	if p.View() != ViewTimeline {
+		t.Fatalf("panel view = %q, want timeline when Crew disappears", p.View())
 	}
 }
 
@@ -736,7 +735,7 @@ func TestCrewDraftSurvivesNonCrewWorkspace(t *testing.T) {
 		Pane:    &model.Pane{ID: "lead", Provider: model.ProviderClaude},
 		Workers: []Worker{{Worker: model.Worker{ID: "w1", Name: "worker-1", Group: model.WorkMoving, Chip: "working"}, PaneID: "p1", State: model.LaneWorking, StartedAt: now.Add(-5 * time.Minute)}},
 	}
-	noCrew := Input{Now: now, Pane: &model.Pane{ID: "other"}, Git: true}
+	noCrew := Input{Now: now, Pane: &model.Pane{ID: "other"}}
 	var p Panel
 	var ops op.Ops
 	frame := func(in Input) {
@@ -769,7 +768,6 @@ func TestCrewExpirySchedulesRedraw(t *testing.T) {
 	idleFinished := Input{
 		Now:  now,
 		Pane: &model.Pane{ID: "p1", Provider: model.ProviderClaude},
-		Git:  true,
 		Feed: &flow.Feed{
 			Turns:     []flow.Turn{{Prompt: "done", Start: now.Add(-7 * time.Minute), End: endedAt, Subagents: []int{0}}},
 			Subagents: []flow.Subagent{{ID: "s1", Name: "recon", Start: now.Add(-6 * time.Minute), End: endedAt}},
@@ -865,7 +863,7 @@ func TestCrewSectionHeadersOnlyWhenBothPresent(t *testing.T) {
 		items := buildCrewItems(&in)
 		var p Panel
 		d := drawer{th: th, c: palette(th), p: &p, in: &in, crewItems: items}
-		tabs := tabsForCrew(&in, items)
+		tabs := tabsForCrew(items)
 		return len(d.crew()), tabs[0].count, len(items)
 	}
 

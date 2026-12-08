@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Agent panel: removed the Changes tab; the panel now shows Crew when the tab has child workers or subagents (with Timeline in the header's overflow menu) and Timeline otherwise. (ENG-3734)
+
 ## v0.5.5
 
 - Fleet view: a Triage view next to the lane map, now called Timeline, behind a Triage | Timeline switch in the header (`v`). Triage lists workers in four groups: Needs you, In flight, Queued from the plan and Landed today. Each row has its ticket, role and model, a compact track to the base branch and a state line that says what to do, such as "asks to run a command" or "CI failed, sent 2/2". `y` and `d` answer an approval from the list, `b` and `s` sign off a designer's work from the inspector, `n` jumps to the next worker asking and `/` filters. The view opens on Triage when a worker needs you, else on the view the tab used last. One status line with the last event and the keys replaces the ticker.

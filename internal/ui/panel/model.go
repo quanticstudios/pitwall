@@ -9,7 +9,6 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
-	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
@@ -45,37 +44,25 @@ type Input struct {
 	Workers  []Worker        // child worker tabs of the focused tab, in creation order
 	Faces    *sidebar.FaceCache
 	HostOf   func(workspaceID string) string
-	Branch   model.BranchStats
-	// Base and Files are gitstat.Files for the pane's live directory; Git
-	// is false until a call succeeded there.
-	Base  string
-	Files []gitstat.FileStat
-	Git   bool
-	// Ports is the tab's port block; Changes shows its first port, and
-	// Listening the ones of it that accept a connection.
-	Ports     model.PortBlock
-	Listening []int
-	DevURL    string
-	Now       time.Time
+	Now      time.Time
 	// ShowCost shows what the agent's tokens cost at list prices.
 	ShowCost bool
 	// CanAnswer and CanPress report whether the connected daemon supports
 	// proto.Answer and proto.Press; when false, those buttons stay disabled.
 	CanAnswer bool
 	CanPress  bool
-	// WaitGit and WaitFeed are set while git, or the session file, has
-	// been asked and not answered yet: the views show a loading line
-	// instead of their empty state.
-	WaitGit, WaitFeed bool
+	// WaitFeed is set while the session file has been asked and not answered
+	// yet: Timeline shows a loading line instead of its empty state.
+	WaitFeed bool
 }
 
-// View is one of the panel's views. Crew and Changes are top-level tabs;
-// Timeline opens from the header's overflow menu.
+// View is one of the panel's views. Crew is the top-level tab whenever crew
+// has lanes; Timeline opens from the header's overflow menu when Crew is shown
+// and is the panel's view otherwise.
 type View string
 
 const (
 	ViewCrew     View = "crew"
-	ViewChanges  View = "changes"
 	ViewTimeline View = "timeline"
 )
 
@@ -110,24 +97,17 @@ type tab struct {
 	live  bool // a pulsing dot before the count
 }
 
-// tabsForCrew lists the top-level tabs in order: Crew first whenever crew has
-// drawable lanes, followed by Changes. Timeline sits in the header's overflow
-// menu instead of the tab bar.
-func tabsForCrew(in *Input, items []crewItem) []tab {
-	var out []tab
+// tabsForCrew lists the top-level tabs: Crew whenever crew has drawable lanes.
+// Timeline sits in the header's overflow menu when Crew is shown.
+func tabsForCrew(items []crewItem) []tab {
 	if n := len(items); n > 0 {
 		t := tab{view: ViewCrew, label: "Crew", count: fmt.Sprint(n)}
 		t.live = slices.ContainsFunc(items, func(it crewItem) bool {
 			return it.State == model.LaneWorking || it.State == model.LaneCI || it.State == model.LaneNeedsYou
 		})
-		out = append(out, t)
+		return []tab{t}
 	}
-	ch := tab{view: ViewChanges, label: "Changes"}
-	if in.Git {
-		ch.count = fmt.Sprint(len(in.Files))
-	}
-	out = append(out, ch)
-	return out
+	return nil
 }
 
 // planCounts is how many steps are done, of how many.
@@ -269,10 +249,4 @@ func plural(n int, what string) string {
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return s
-}
-
-// splitPath is a file's directory with its slash, and its name.
-func splitPath(p string) (dir, name string) {
-	i := strings.LastIndexByte(p, '/')
-	return p[:i+1], p[i+1:]
 }

@@ -17,8 +17,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/form"
-	"github.com/quanticstudios/pitwall/internal/gitstat"
-	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -34,14 +32,9 @@ type SendReporter interface {
 	TakeSendResult(pane string) (proto.SendResult, bool)
 }
 
-const (
-	// minPaneArea is the width the panes keep before the side panel
-	// shrinks, then hides.
-	minPaneArea unit.Dp = 360
-	// filesEvery is how often the open panel asks git for the changed files.
-	filesEvery = 3 * time.Second
-	filesWait  = 10 * time.Second
-)
+// minPaneArea is the width the panes keep before the side panel shrinks, then
+// hides.
+const minPaneArea unit.Dp = 360
 
 // panelWidth is the side panel's width in a window with avail pixels right
 // of the sidebar: want, shrunk so the panes keep keep, and 0 when that
@@ -55,8 +48,8 @@ func panelWidth(avail, want, least, keep int) int {
 }
 
 // sidePanel is one window's side panel and what it reads: the agent's feed
-// from flow.Watch and the changed files from gitstat.Files, both filled in
-// from their own goroutines. The UI goroutine never waits on either.
+// from flow.Watch, filled in from its own goroutine so the UI goroutine never
+// waits on it.
 type sidePanel struct {
 	view panel.Panel
 
@@ -65,14 +58,6 @@ type sidePanel struct {
 	stopWatch context.CancelFunc
 	watchGen  int
 	feed      *flow.Feed
-
-	filesDir  string // the directory listed, "" for none
-	stopFiles context.CancelFunc
-	filesGen  int
-	base      string
-	files     []gitstat.FileStat
-	git       bool
-	listed    bool // git has answered once for filesDir
 
 	// Crew auto-open, per-tab view, chat feed cache, and delivery tracking;
 	// touched only on the UI goroutine.
@@ -119,11 +104,10 @@ func sigOfSnap(s session.Snapshot) chatSnapSig {
 	return sig
 }
 
-// follow points the panel at pane, whose live directory is dir: a pane,
-// provider or transcript change cancels the old Watch and starts a new one, a
-// directory change restarts the file listing. A nil pane and "" stop
-// both. invalidate is called after new data lands.
-func (s *sidePanel) follow(p *model.Pane, dir string, invalidate func()) {
+// follow points the panel at pane: a pane, provider or transcript change
+// cancels the old Watch and starts a new one. A nil pane stops it. invalidate
+// is called after new data lands.
+func (s *sidePanel) follow(p *model.Pane, invalidate func()) {
 	key := ""
 	if p != nil && p.Transcript != "" && flow.Reads(p.Provider) {
 		key = p.ID + "\x00" + string(p.Provider) + "\x00" + p.Transcript
@@ -151,53 +135,9 @@ func (s *sidePanel) follow(p *model.Pane, dir string, invalidate func()) {
 			})
 		}
 	}
-	if dir != s.filesDir {
-		if s.stopFiles != nil {
-			s.stopFiles()
-			s.stopFiles = nil
-		}
-		s.filesGen++
-		s.filesDir, s.base, s.files, s.git, s.listed = dir, "", nil, false, false
-		if dir != "" {
-			ctx, cancel := context.WithCancel(context.Background())
-			s.stopFiles = cancel
-			// why: read the swappable listFiles once here, so a test that swaps it
-			// never races this goroutine.
-			go s.listFiles(ctx, listFiles, s.filesGen, dir, invalidate)
-		}
-	}
 }
 
-// listFiles lists dir's changed files every filesEvery until ctx is done,
-// and invalidates when the list changed.
-func (s *sidePanel) listFiles(ctx context.Context, list func(context.Context, string) (string, []gitstat.FileStat, error), gen int, dir string, invalidate func()) {
-	t := time.NewTicker(filesEvery)
-	defer t.Stop()
-	for {
-		c, cancel := context.WithTimeout(ctx, filesWait)
-		base, files, err := list(c, dir)
-		cancel()
-		if ctx.Err() != nil {
-			return
-		}
-		s.mu.Lock()
-		changed := s.filesGen == gen && (!s.listed || s.base != base || s.git != (err == nil) || !slices.Equal(s.files, files))
-		if changed {
-			s.base, s.files, s.git, s.listed = base, files, err == nil, true
-		}
-		s.mu.Unlock()
-		if changed {
-			invalidate()
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
-}
-
-func (s *sidePanel) stop() { s.follow(nil, "", nil) }
+func (s *sidePanel) stop() { s.follow(nil, nil) }
 
 // syncCrewAutoOpen opens the right panel on Crew the first time a tab starts a
 // worker. Tabs that already had workers at window start do not pop open, and a
@@ -367,11 +307,11 @@ func (u *ui) saveTabView(wsID string, hasCrew bool) {
 		u.panel.tabView = map[string]panel.View{}
 	}
 	v := u.panel.view.View()
-	if v == panel.ViewChanges && !hasCrew {
-		// Changes is the sole fallback when Crew is absent: keep an explicit
-		// Changes choice made while Crew existed, otherwise leave the tab
+	if v == panel.ViewTimeline && !hasCrew {
+		// Timeline is the sole fallback when Crew is absent: keep an explicit
+		// Timeline choice made while Crew existed, otherwise leave the tab
 		// unpinned so Crew becomes the default again when it returns.
-		if u.panel.tabView[wsID] != panel.ViewChanges {
+		if u.panel.tabView[wsID] != panel.ViewTimeline {
 			delete(u.panel.tabView, wsID)
 		}
 		return
@@ -396,7 +336,7 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 		CanAnswer: u.canAnswer(),
 		CanPress:  u.link().Level >= proto.Since(proto.Press{}),
 	}
-	dir, chat := "", ""
+	chat := ""
 	if ws := findWorkspace(st, u.nav.workspace); ws != nil {
 		if u.panel.lastWS != "" && u.panel.lastWS != ws.ID {
 			u.saveTabView(u.panel.lastWS, u.panel.lastHadCrew)
@@ -404,14 +344,6 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 			u.panel.lastHadCrew = false
 		}
 		u.panel.lastWS = ws.ID
-		in.Branch = st.Stats[ws.ID]
-		in.Ports, in.Listening = ws.Ports, st.Listening[ws.ID]
-		if u.hostOf(ws.ID) == "" {
-			in.DevURL = ws.DevURL(st.DevProxyPort)
-		} else {
-			in.DevURL = ws.DevURL(u.remoteDevProxyPort())
-		}
-		dir = ws.Path
 		if c := findChat(st, ws.Chat); c != nil {
 			// A chat has no pane; the panel follows it as one that runs its agent.
 			in.Pane, chat = &model.Pane{ID: c.ID, WorkspaceID: ws.ID, Provider: c.Provider, Prompt: c.Title, Cwd: ws.Path}, c.ID
@@ -424,22 +356,18 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 				in.Activity = &st.Activities[i]
 			}
 		}
-		if in.Pane.Cwd != "" {
-			dir = in.Pane.Cwd
-		}
 	}
 	invalidate := u.invalidate
 	if invalidate == nil {
 		invalidate = func() {}
 	}
-	if curHost() != "" { // the transcript and the folder are on the host
-		u.panel.follow(nil, "", invalidate)
+	if curHost() != "" { // the transcript is on the host
+		u.panel.follow(nil, invalidate)
 	} else {
-		u.panel.follow(in.Pane, dir, invalidate)
+		u.panel.follow(in.Pane, invalidate)
 	}
 	u.panel.mu.Lock()
-	in.Feed, in.Base, in.Files, in.Git = u.panel.feed, u.panel.base, u.panel.files, u.panel.git
-	in.WaitGit = u.panel.filesDir != "" && !u.panel.listed
+	in.Feed = u.panel.feed
 	in.WaitFeed = u.panel.watching != "" && u.panel.feed == nil
 	u.panel.mu.Unlock()
 	var chatSub *chatSubState
@@ -484,9 +412,6 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 		u.saveTabView(u.panel.lastWS, hasCrew)
 		u.panel.lastHadCrew = hasCrew
 	}
-	if url := u.panel.view.OpenURL(); url != "" {
-		openLink(url)
-	}
 	off.Pop()
 	for _, act := range u.panel.view.Actions() {
 		u.crewAction(st, act)
@@ -494,14 +419,6 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	if u.panel.view.ExpandFleet() && !u.fleetShown() {
 		u.toggleFleet()
 		gtx.Execute(op.InvalidateCmd{})
-	}
-	if f, ok := u.panel.view.Diff(); ok && dir != "" && in.Base != "" {
-		if curHost() == "" {
-			u.openReview(st, u.nav.workspace, f.Path)
-		} else {
-			u.nav.expectPane(st)
-			u.send(proto.OpenPane{WorkspaceID: u.nav.workspace, Dir: layout.Horizontal, Cmd: diffCmd(dir, in.Base, &f)})
-		}
 	}
 }
 

@@ -515,8 +515,8 @@ Some things stay on the machine they belong to:
   "off"` ignores every write.
 - Open folder as group takes the folder's full path on the host, without
   completion.
-- The agent panel shows the agent's state, but not its transcript or the
-  changed files, which are on the host.
+- The agent panel shows the agent's state, but not its transcript, which is on
+  the host.
 - `pitwall ls`, `new`, `wait` and the other commands talk to the daemon of
   the machine they run on, unless you add `--host` (see
   [Tabs on another machine](#tabs-on-another-machine)), start a tab there
