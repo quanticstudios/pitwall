@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -780,20 +779,12 @@ func drawTrack(p pen, x0, y float32, l *graph.Lane, col, bg color.NRGBA) {
 		p.icon(at, 11, glyphDone, bg)
 	default:
 		if l.State == model.LaneWorking {
-			// shortcut: a still ring at the mock's reduce_motion alpha; call
-			// ENG-3732's breathing ring helper in breathe.go once it merges.
-			strokeCircle(p, at, 8.5, 2, theme.Mix(bg, col, 0.35))
+			p.breathRing(at, 8.5, col, p.gtx.Now)
+			Breathe(p.gtx, true)
 		}
 		p.ring(at, 5, 2, col, bg)
 		p.disc(at, 2, col)
 	}
-}
-
-// strokeCircle draws a circle's edge, w dp wide, leaving what is inside it.
-func strokeCircle(p pen, c graph.Point, r, w float32, col color.NRGBA) {
-	q, rr := p.pt(c), p.dp(r)
-	e := clip.Ellipse{Min: f32.Pt(q.X-rr, q.Y-rr).Round(), Max: f32.Pt(q.X+rr, q.Y+rr).Round()}
-	paint.FillShape(p.gtx.Ops, col, clip.Stroke{Path: e.Path(p.gtx.Ops), Width: p.dp(w)}.Op())
 }
 
 // drawFinished is the finished fleet's banner over its Landed group.

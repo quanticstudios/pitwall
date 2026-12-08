@@ -1570,14 +1570,14 @@ func TestEveryWorkerLaneHasHeadAndLabel(t *testing.T) {
 		},
 		Activities: []model.Activity{
 			{PaneID: "porch", WorkspaceID: "orch", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
-			{PaneID: "p1", WorkspaceID: "g-done-work", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
-			{PaneID: "p2", WorkspaceID: "g-done-push", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p1", WorkspaceID: "g-done-work", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
+			{PaneID: "p2", WorkspaceID: "g-done-push", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
 			// g-started-idle has no activity yet (queued task just claimed).
-			{PaneID: "p4", WorkspaceID: "g-started-done", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p4", WorkspaceID: "g-started-done", Provider: model.ProviderClaude, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
 			{PaneID: "p5", WorkspaceID: "own-base", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
-			{PaneID: "p6", WorkspaceID: "own-before-ring", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
-			{PaneID: "p7", WorkspaceID: "solo-done", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
-			{PaneID: "p8", WorkspaceID: "solo-merged", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p6", WorkspaceID: "own-before-ring", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
+			{PaneID: "p7", WorkspaceID: "solo-done", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
+			{PaneID: "p8", WorkspaceID: "solo-merged", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
 		},
 		Stats: map[string]model.BranchStats{
 			"g-done-push":     {Pushed: true, DefaultBranch: "main"},
