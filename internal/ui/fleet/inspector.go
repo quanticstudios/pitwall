@@ -62,14 +62,15 @@ type Thumb struct {
 type ActKind int
 
 const (
-	ActNone     ActKind = iota
-	ActAnswer           // Option of Inspect.Options was clicked
-	ActShow             // show the worker's tab and close Fleet
-	ActPeek             // peek at the worker's tab over the map
-	ActRespawn          // respawn the worker as Preset, confirmed
-	ActBuild            // sign off the design: Build it
-	ActSendBack         // send the design back to the designer
-	ActSpec             // open the sign-off's spec in the reader
+	ActNone      ActKind = iota
+	ActAnswer            // Option of Inspect.Options was clicked
+	ActShow              // show the worker's tab and close Fleet
+	ActPeek              // peek at the worker's tab over the map
+	ActRespawn           // respawn the worker as Preset, confirmed
+	ActBuild             // sign off the design: Build it
+	ActSendBack          // send the design back to the designer
+	ActSpec              // open the sign-off's spec in the reader
+	ActAskStatus         // ask a silent worker for its status
 )
 
 // Act is one thing the user asked of the selected worker in a frame.
