@@ -2,9 +2,11 @@ package panel
 
 import (
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -94,6 +97,154 @@ func TestSkillChipText(t *testing.T) {
 	}
 	if p := spansChipsAt([]mdview.Span{{Text: "/fleet "}, {Text: "bold", Bold: true}}, nil, [2]int{2, 1}, true); len(p.ct.chips) != 1 || !p.ct.chips[0].skill {
 		t.Errorf("/fleet **bold** chips = %+v, want 1 skill chip", p.ct.chips)
+	}
+}
+
+// TestSkillTokenizer checks that every skill/slash command in a sent
+// message becomes a skill chip wherever it sits (leading, mid-sentence,
+// adjacent, across newlines, with trailing punctuation), while slashes
+// inside words, paths, URLs, and styled markdown spans stay plain text,
+// and copying any result gives back the verbatim input.
+func TestSkillTokenizer(t *testing.T) {
+	skillNames := func(ct ctext) []string {
+		var out []string
+		for _, c := range ct.chips {
+			if c.skill {
+				out = append(out, c.name)
+			}
+		}
+		return out
+	}
+
+	for _, tc := range []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"leading", "/fleet go", []string{"/fleet"}},
+		{"mid-sentence", "ok, /ux-ui:ux-ui lets go", []string{"/ux-ui:ux-ui"}},
+		{"bug report prompt", "/ux-ui:ux-ui ok, /ux-ui:ux-ui /generate-html lets create view", []string{"/ux-ui:ux-ui", "/ux-ui:ux-ui", "/generate-html"}},
+		{"adjacent three", "/ux-ui:ux-ui /generate-html /tdd", []string{"/ux-ui:ux-ui", "/generate-html", "/tdd"}},
+		{"mid adjacent", "run /ux-ui:ux-ui /generate-html now", []string{"/ux-ui:ux-ui", "/generate-html"}},
+		{"trailing punctuation", "try /ux-ui:ux-ui, then /generate-html. also /tdd! and /caveman?", []string{"/ux-ui:ux-ui", "/generate-html", "/tdd", "/caveman"}},
+		{"trailing colon and parens", "see (use /ux-ui:ux-ui) and /generate-html: go;", []string{"/ux-ui:ux-ui", "/generate-html"}},
+		{"multiline", "/fleet\n/ship\nand /tdd", []string{"/fleet", "/ship", "/tdd"}},
+		{"slash in word", "choose a/b or yes/no", nil},
+		{"relative path", "read docs/usage.md and internal/ui/panel/chatdraw.go", nil},
+		{"url https", "open https://x/y and http://localhost:8080/api/v1", nil},
+		{"absolute path", "check /tmp/x and /etc/hosts and /usr/local/bin/go", nil},
+		{"digits and bare slash", "/ /123 // comment", nil},
+		{"mixed paths urls and skills", "check a/b, docs/usage.md, /tmp/x, https://x/y then /ux-ui:ux-ui /generate-html", []string{"/ux-ui:ux-ui", "/generate-html"}},
+		{"mixed with image tokens", "use /ux-ui:ux-ui on [Image #1] and /generate-html with [Image #2]", []string{"/ux-ui:ux-ui", "/generate-html"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ct := chipText(tc.in, 3, 1)
+			got := skillNames(ct)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("chipText(%q) skills = %q, want %q", tc.in, got, tc.want)
+			}
+			if back := ct.typed(0, len([]rune(ct.text))); back != tc.in {
+				t.Errorf("chipText(%q) copied back %q", tc.in, back)
+			}
+		})
+	}
+
+	// Markdown span boundaries: plain span after bold gets chipped only with
+	// intervening whitespace; styled spans stay plain text.
+	if p := spansChipsAt([]mdview.Span{{Text: "bold", Bold: true}, {Text: "/fleet"}}, nil, [2]int{2, 1}, true); len(p.ct.chips) != 0 {
+		t.Errorf("glued **bold**/fleet chipped: %+v", p.ct.chips)
+	}
+	if p := spansChipsAt([]mdview.Span{{Text: "bold", Bold: true}, {Text: " /fleet and /ship"}}, nil, [2]int{2, 1}, true); !slices.Equal(skillNames(p.ct), []string{"/fleet", "/ship"}) {
+		t.Errorf("**bold** /fleet and /ship skills = %q, want [/fleet /ship]", skillNames(p.ct))
+	}
+	if p := spansChipsAt([]mdview.Span{{Text: "run "}, {Text: "/fleet", Mono: true}, {Text: " and /ship"}}, nil, [2]int{2, 1}, true); !slices.Equal(skillNames(p.ct), []string{"/ship"}) {
+		t.Errorf("inline code `/fleet` and /ship skills = %q, want [/ship]", skillNames(p.ct))
+	}
+
+	// Multi-paragraph markdown user prompt chips skills in later paragraphs and list items too.
+	tr := Transcript{docs: map[string]*reply{}}
+	mdPrompt := "First paragraph with /ux-ui:ux-ui.\n\n- bullet with /generate-html\n- keep docs/usage.md and `/tdd` plain"
+	r := tr.promptDoc("mp1", mdPrompt, [2]int{2, 1})
+	if r.flat {
+		t.Fatal("expected markdown prompt")
+	}
+	var allSkills []string
+	for i := range r.blocks {
+		if p, ok := r.paras[i]; ok {
+			allSkills = append(allSkills, skillNames(p.ct)...)
+		}
+	}
+	if want := []string{"/ux-ui:ux-ui", "/generate-html"}; !slices.Equal(allSkills, want) {
+		t.Errorf("markdown prompt skills = %q, want %q", allSkills, want)
+	}
+}
+
+// TestSkillChipLineBreakWrap sweeps narrow-to-wide widths so hyphenated and
+// namespaced skills (/ux-ui:ux-ui, /generate-html) land mid-line and right
+// at a line break. Each chip's slot must stay on a single line (1 region)
+// so it never splits across a wrap boundary or disappears, and copying
+// gives back the exact original text.
+func TestSkillChipLineBreakWrap(t *testing.T) {
+	th := theme.Dark()
+	src := "/ux-ui:ux-ui ok, /ux-ui:ux-ui /generate-html lets create a clean view"
+	snap := &session.Snapshot{
+		SessionID:    "wrap-1",
+		Provider:     model.ProviderClaude,
+		SessionState: session.StateReady,
+		Content: []session.Item{
+			{ID: "p1", Kind: session.KindUserPrompt, Text: src},
+		},
+	}
+
+	for _, lay := range []string{LayoutColumn, LayoutLedger} {
+		for w := 240; w <= 520; w += 12 {
+			tr := Transcript{ChatLayout: lay, Width: unit.Dp(w)}
+			var r input.Router
+			var ops op.Ops
+			gtx := layout.Context{
+				Ops:         &ops,
+				Source:      r.Source(),
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: layout.Exact(image.Pt(w+120, 600)),
+				Now:         time.Now(),
+			}
+			tr.Layout(gtx, th, snap, false)
+			r.Frame(&ops)
+
+			sl := tr.sels["p1"]
+			if sl == nil {
+				t.Fatalf("%s w=%d: missing selectable p1", lay, w)
+			}
+			ct, ok := tr.span.typed["p1"]
+			if !ok {
+				t.Fatalf("%s w=%d: missing ctext for p1", lay, w)
+			}
+			if len(ct.chips) != 3 {
+				t.Fatalf("%s w=%d: chips = %d, want 3", lay, w, len(ct.chips))
+			}
+			for ci, c := range ct.chips {
+				rg := sl.Regions(c.slot[0], c.slot[1], nil)
+				if len(rg) != 1 {
+					t.Errorf("%s w=%d chip %d (%s): split into %d regions (slot %v), want 1 (unbroken chip)", lay, w, ci, c.name, len(rg), c.slot)
+					continue
+				}
+				lrg := sl.Regions(c.label[0], c.label[1], nil)
+				if len(lrg) != 1 {
+					t.Errorf("%s w=%d chip %d (%s): label split into %d regions", lay, w, ci, c.name, len(lrg))
+					continue
+				}
+				// Verify Word Joiners add no visible width (no tofu boxes).
+				var mops op.Ops
+				mg := layout.Context{Ops: &mops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(1<<20, 100)}}
+				wantW := widget.Label{MaxLines: 1}.Layout(mg, th.Shaper, th.UIFont, th.Sp(theme.Large), c.name, op.CallOp{}).Size.X
+				if diff := lrg[0].Bounds.Dx() - wantW; diff < -2 || diff > 2 {
+					t.Errorf("%s w=%d chip %d (%s): label region width %d, want %d±2", lay, w, ci, c.name, lrg[0].Bounds.Dx(), wantW)
+				}
+			}
+			if back := ct.typed(0, len([]rune(ct.text))); back != src {
+				t.Errorf("%s w=%d: copied = %q, want %q", lay, w, back, src)
+			}
+		}
 	}
 }
 
@@ -224,5 +375,143 @@ func TestSkillChipShots(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.Close()
+	}
+}
+
+// multiSkillChipSnap holds sent messages exercising leading, mid-sentence,
+// adjacent, and wrapping skill chips alongside paths and URLs that must stay
+// plain text.
+func multiSkillChipSnap() *session.Snapshot {
+	at := func(min int) string { return time.Date(2026, 12, 8, 21, min, 0, 0, time.UTC).Format(time.RFC3339Nano) }
+	t1, t2, t3 := "m1", "m2", "m3"
+	return &session.Snapshot{
+		SessionID:    "multi-skill-1",
+		Provider:     model.ProviderClaude,
+		SessionState: session.StateReady,
+		Content: []session.Item{
+			{ID: "p1", Kind: session.KindUserPrompt, Text: "/ux-ui:ux-ui ok, /ux-ui:ux-ui /generate-html lets create a clean view and polish every spacing detail", TurnID: &t1, CreatedAt: at(1), UpdatedAt: at(1)},
+			{ID: "a1", Kind: session.KindAssistantText, Text: "On it.", TurnID: &t1, CreatedAt: at(2), UpdatedAt: at(2)},
+			{ID: "p2", Kind: session.KindUserPrompt, Text: "Please check a/b, docs/usage.md, /tmp/x and https://x/y then run /ux-ui:ux-ui and /generate-html.", TurnID: &t2, CreatedAt: at(3), UpdatedAt: at(3)},
+			{ID: "a2", Kind: session.KindAssistantText, Text: "Checked.", TurnID: &t2, CreatedAt: at(4), UpdatedAt: at(4)},
+			{ID: "p3", Kind: session.KindUserPrompt, Text: "/pitwall /tdd /caveman wrap these chips cleanly:\n- first use /ux-ui:ux-ui on the card\n- keep docs/usage.md and `/tdd` plain", TurnID: &t3, CreatedAt: at(5), UpdatedAt: at(5)},
+		},
+	}
+}
+
+// countChipRects counts distinct horizontal purple chip segments in img
+// (connected runs of chipBg pixels at least 20px wide, grouped by row band).
+func countChipRects(img *image.RGBA, chipBg color.NRGBA) int {
+	b := img.Bounds()
+	type band struct{ y0, y1 int }
+	var bands []band
+	in := false
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		hit := false
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if near(img.RGBAAt(x, y), chipBg) {
+				hit = true
+				break
+			}
+		}
+		if hit && !in {
+			bands = append(bands, band{y0: y, y1: y})
+			in = true
+		} else if hit {
+			bands[len(bands)-1].y1 = y
+		} else {
+			in = false
+		}
+	}
+	total := 0
+	for _, bd := range bands {
+		// Check whether column x contains chipBg anywhere in the band's vertical
+		// span (avoiding glyph/icon pixels cutting the horizontal run at ymid).
+		run := 0
+		for x := b.Min.X; x < b.Max.X; x++ {
+			colHit := false
+			for y := bd.y0; y <= bd.y1; y++ {
+				if near(img.RGBAAt(x, y), chipBg) {
+					colHit = true
+					break
+				}
+			}
+			if colHit {
+				run++
+			} else {
+				if run >= 20 {
+					total++
+				}
+				run = 0
+			}
+		}
+		if run >= 20 {
+			total++
+		}
+	}
+	return total
+}
+
+// TestMultiSkillChipRender renders multi-skill prompts in dark and light
+// themes (Column and Ledger) and checks that all 9 skill chips paint as
+// distinct purple chips (not just the first per message) and writes PNGs
+// when PITWALL_RENDER_DIR is set.
+func TestMultiSkillChipRender(t *testing.T) {
+	lc, _ := config.Builtin("aide-light")
+	lt, err := theme.New(lc, config.Font{UISize: 13})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := os.Getenv("PITWALL_RENDER_DIR")
+	snap := multiSkillChipSnap()
+
+	for _, c := range []struct {
+		name, layout string
+		th           *theme.Theme
+	}{
+		{"multi-skill-column-dark.png", LayoutColumn, theme.Dark()},
+		{"multi-skill-column-light.png", LayoutColumn, lt},
+		{"multi-skill-ledger-dark.png", LayoutLedger, theme.Dark()},
+		{"multi-skill-ledger-light.png", LayoutLedger, lt},
+	} {
+		img, _ := ledgerFrame(t, c.th, snap, c.layout, 620, 620)
+		chipBg, _ := c.th.Chip(c.th.Purple, c.th.SurfaceSecondary)
+		// p1 has 3 chips, p2 has 2 chips, p3 has 4 chips = 9 total.
+		if got := countChipRects(img, chipBg); got != 9 {
+			t.Errorf("%s: saw %d distinct purple skill chips, want 9", c.name, got)
+		}
+		if dir != "" {
+			f, err := os.Create(filepath.Join(dir, c.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, img); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+		}
+	}
+}
+
+// TestSkillChipKeepsPathLinks checks that a /skill chip in a span leaves the
+// span's path links in place, on the right runes after the chip's padding.
+func TestSkillChipKeepsPathLinks(t *testing.T) {
+	href := func(link string, code bool) string { return "file:" + link }
+	for _, tc := range []struct{ src, path string }{
+		{"run /tdd on /home/dev/acme-api/main.go", "/home/dev/acme-api/main.go"},
+		{"run /tdd on ~/acme-api/main.go.", "~/acme-api/main.go"},
+		{"see ~/acme-api/main.go then /tdd", "~/acme-api/main.go"},
+	} {
+		p := spansChipsAt([]mdview.Span{{Text: tc.src}}, href, [2]int{2, 1}, true)
+		if len(p.ct.chips) != 1 || !p.ct.chips[0].skill || p.ct.chips[0].name != "/tdd" {
+			t.Errorf("%q: chips = %+v, want /tdd", tc.src, p.ct.chips)
+		}
+		r := []rune(p.text)
+		var got []string
+		for i, l := range p.links {
+			got = append(got, string(r[l[0]:l[1]])+" -> "+p.hrefs[i])
+		}
+		if want := []string{tc.path + " -> file:" + tc.path}; !slices.Equal(got, want) {
+			t.Errorf("%q: links = %q, want %q", tc.src, got, want)
+		}
 	}
 }

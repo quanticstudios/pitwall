@@ -216,11 +216,10 @@ func TestSlashMidDraft(t *testing.T) {
 	}
 }
 
-// Explicit mid-text /skill picks from the / menu are prepended on send
-// for agy and Claude while leaving the user's text intact; free-text
-// /words are never rewritten, leading /skills are unchanged, Claude -p
-// caps at one leading skill (second stays plain text), and Codex keeps
-// $skill as typed anywhere.
+// Explicit mid-text /skill picks from the / menu are sent verbatim as
+// written (never rewritten or prepended) for every provider while still
+// being tracked in ActivePicks and slashUsed; free-text /words and
+// leading /skills are unchanged too, and Codex keeps $skill anywhere.
 func TestMidTextSkillSend(t *testing.T) {
 	cmds := append(slices.Clone(midCommands),
 		session.Command{Name: "fleet", Description: "Run a fleet of workers", Source: "user"},
@@ -262,8 +261,8 @@ func TestMidTextSkillSend(t *testing.T) {
 		}
 	}
 
-	// agy: picking /fleet mid-text from the / menu activates it and
-	// prepends "/fleet " on send, leaving the user's sentence intact.
+	// agy: picking /fleet mid-text from the / menu tracks it in
+	// ActivePicks and slashUsed, and sends the text verbatim as written.
 	prefix := "I just want polish, keep stuff thats not yet in there, in there. we are testing this internaly. do not bother with 200% yet. fix everything else using "
 	h := newHarness(t)
 	h.snap.Provider = model.ProviderAntigravity
@@ -276,7 +275,7 @@ func TestMidTextSkillSend(t *testing.T) {
 	if got := h.c.slash.ActivePicks(h.snap.Provider, h.snap.Commands, singleLeadingSkill(&h.snap), h.c.Text()); !slices.Equal(got, []string{"fleet"}) {
 		t.Fatalf("agy active picks = %q, want [fleet]", got)
 	}
-	if m := h.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != "/fleet "+prefix+"/fleet " {
+	if m := h.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != prefix+"/fleet " {
 		t.Fatalf("agy send after pick: %+v", m)
 	}
 	if slashUsed["fleet"] == 0 {
@@ -292,7 +291,8 @@ func TestMidTextSkillSend(t *testing.T) {
 		t.Fatalf("agy leading /fleet sent %+v", m)
 	}
 
-	// Claude TUI (pane chat) stacks two picked mid-text skills.
+	// Claude TUI (pane chat) with two picked mid-text skills sends once,
+	// verbatim as written (never prepending stacked leading skills).
 	tui := newHarness(t)
 	tui.snap.Provider = model.ProviderClaude
 	tui.snap.PaneID = "p1"
@@ -304,13 +304,12 @@ func TestMidTextSkillSend(t *testing.T) {
 	if got := tui.c.slash.ActivePicks(tui.snap.Provider, tui.snap.Commands, singleLeadingSkill(&tui.snap), tui.c.Text()); !slices.Equal(got, []string{"fleet", "ship"}) {
 		t.Fatalf("claude TUI active picks = %q, want [fleet ship]", got)
 	}
-	if m := tui.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != "/fleet /ship polish with /fleet and /ship " {
+	if m := tui.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != "polish with /fleet and /ship " {
 		t.Fatalf("claude TUI two picks sent %+v", m)
 	}
 
-	// Claude -p (managed chat) expands only the first leading skill:
-	// picking two mid-text skills activates and prepends only the first,
-	// leaving the second as plain text (no chip).
+	// Claude -p (managed chat) with two picked mid-text skills also sends
+	// verbatim as written.
 	for _, snap := range []session.Snapshot{
 		{SessionID: "c1", PaneID: "c1", Managed: true, Provider: model.ProviderClaude, SessionState: session.StateReady, Commands: cmds},
 		{SessionID: "c1", Provider: model.ProviderClaude, SessionState: session.StateReady, Commands: cmds},
@@ -321,10 +320,10 @@ func TestMidTextSkillSend(t *testing.T) {
 		mp.press(key.NameTab, 0)
 		mp.typ("and /sh")
 		mp.press(key.NameTab, 0)
-		if got := mp.c.slash.ActivePicks(mp.snap.Provider, mp.snap.Commands, singleLeadingSkill(&mp.snap), mp.c.Text()); !slices.Equal(got, []string{"fleet"}) {
-			t.Fatalf("claude -p active picks = %q, want [fleet]", got)
+		if got := mp.c.slash.ActivePicks(mp.snap.Provider, mp.snap.Commands, singleLeadingSkill(&mp.snap), mp.c.Text()); !slices.Equal(got, []string{"fleet", "ship"}) {
+			t.Fatalf("claude -p active picks = %q, want [fleet ship]", got)
 		}
-		if m := mp.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != "/fleet polish with /fleet and /ship " {
+		if m := mp.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != "polish with /fleet and /ship " {
 			t.Fatalf("claude -p two picks sent %+v", m)
 		}
 	}
@@ -340,8 +339,7 @@ func TestMidTextSkillSend(t *testing.T) {
 		t.Fatalf("empty snapshot commands sent %+v", m)
 	}
 
-	// Removing the picked /fleet or prepending a leading /command disables
-	// the mid-text rewrite.
+	// Leading built-in after a mid-text pick is sent verbatim.
 	ed := newHarness(t)
 	ed.snap.Provider = model.ProviderAntigravity
 	ed.snap.Commands = cmds
@@ -352,8 +350,8 @@ func TestMidTextSkillSend(t *testing.T) {
 		t.Fatalf("leading built-in after pick sent %+v", m)
 	}
 
-	// Busy with follow_up = steer: an explicitly picked mid-text /fleet
-	// queues (ButtonQueue), whereas free-text /fleet steers (ButtonSteer).
+	// Busy with follow_up = steer: prose containing a mid-text /fleet
+	// steers as written; a leading /fleet queues.
 	busy := newHarness(t)
 	busy.snap.Provider = model.ProviderAntigravity
 	busy.snap.PaneID = "p1"
@@ -369,10 +367,7 @@ func TestMidTextSkillSend(t *testing.T) {
 	busy.typ("fix everything using /fl")
 	busy.press(key.NameTab, 0)
 	busy.frame()
-	if got := busy.c.button(busy.env()); got != ButtonQueue {
-		t.Errorf("busy button for picked mid-text /fleet = %v, want ButtonQueue", got)
-	}
-	if m := busy.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).How != "queue" || m[0].(proto.ChatSend).Text != "/fleet fix everything using /fleet " {
+	if m := busy.press(key.NameReturn, 0); len(m) != 1 || m[0].(proto.ChatSend).Text != "fix everything using /fleet " {
 		t.Fatalf("busy picked mid-text /fleet sent %+v", m)
 	}
 }

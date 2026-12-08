@@ -243,11 +243,11 @@ func TestPhoneMidTextSkillSend(t *testing.T) {
 		return api.sent[0]
 	}
 
-	// agy mid-text pick rewrites on send.
+	// agy mid-text pick sends verbatim as written.
 	if got := run("antigravity", false, func(c *chatView, draft func(string, int), tap func(string)) {
 		draft("please run /re and then push", 14)
 		tap("/code-review")
-	}); got != "/code-review please run /code-review and then push" {
+	}); got != "please run /code-review and then push" {
 		t.Errorf("agy pick sent %q", got)
 	}
 
@@ -258,14 +258,16 @@ func TestPhoneMidTextSkillSend(t *testing.T) {
 		t.Errorf("free text sent %q", got)
 	}
 
-	// Claude -p (Chat: true) caps two mid-text picks to the first skill.
-	if got := run("claude", true, func(c *chatView, draft func(string, int), tap func(string)) {
-		draft("run /re", 7)
-		tap("/release")
-		s := c.cmp.ed.Text() + "and /pd"
-		draft(s, len(s))
-		tap("/pdf")
-	}); got != "/release run /release and /pdf " {
-		t.Errorf("claude -p two picks sent %q", got)
+	// Claude with two mid-text picks sends verbatim as written.
+	for _, chat := range []bool{false, true} {
+		if got := run("claude", chat, func(c *chatView, draft func(string, int), tap func(string)) {
+			draft("run /re", 7)
+			tap("/release")
+			s := c.cmp.ed.Text() + "and /pd"
+			draft(s, len(s))
+			tap("/pdf")
+		}); got != "run /release and /pdf " {
+			t.Errorf("claude (chat=%v) two picks sent %q", chat, got)
+		}
 	}
 }

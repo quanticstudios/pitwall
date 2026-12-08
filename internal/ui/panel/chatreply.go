@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"gioui.org/f32"
@@ -108,8 +110,7 @@ func (t *Transcript) parse(text, src string, old *reply, pad [2]int) *reply {
 	for i, b := range r.blocks {
 		switch b.Kind {
 		case mdview.Para, mdview.Heading:
-			leadSlash := pad != noChips && i == 0 && b.Kind == mdview.Para && b.Marker == "" && b.Indent == 0 && b.Quote == 0
-			p := spansChipsAt(b.Spans, t.href, pad, leadSlash)
+			p := spansChipsAt(b.Spans, t.href, pad, pad != noChips)
 			r.paras[i] = p
 			plain = append(plain, b.Marker+sp(b.Marker)+p.plain)
 		case mdview.Code, mdview.Mermaid:
@@ -284,32 +285,98 @@ func spansChips(spans []mdview.Span, href func(link string, code bool) string, p
 	return spansChipsAt(spans, href, pad, false)
 }
 
-// slashHead is the leading /command token at the start of plain span t
-// when it ends at whitespace or the end of the paragraph, checking the
-// following spans if t holds only the token.
-func slashHead(t string, rest []mdview.Span) string {
-	cmd := slashToken.FindString(t)
-	if cmd == "" {
-		return ""
-	}
-	after := t[len(cmd):]
-	if after == "" {
-		for _, s := range rest {
-			if s.Text != "" {
-				after = s.Text
-				break
-			}
-		}
-	}
-	if after != "" && after[0] != ' ' && after[0] != '\t' && after[0] != '\n' && after[0] != '\r' {
-		return ""
-	}
-	return cmd
+// skillRef is a /skill or /command token inside a plain span.
+type skillRef struct {
+	start, end int // byte offsets in the span
+	name       string
 }
 
-// spansChipsAt is spansChips; when leadSlash is true, a leading /skill
-// token at the start of the first plain span also widens into a chip.
-func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string, pad [2]int, leadSlash bool) para {
+// isSkillTrail reports whether r is a valid right boundary for a /skill token:
+// whitespace or trailing sentence/closing punctuation.
+func isSkillTrail(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune(".,;:!?)]}", r)
+}
+
+// skillRefs returns every /skill or /command token in plain span t.
+// A token matches slashToken (/[A-Za-z][\w:.-]*), begins at the start of the
+// paragraph (when prevOK) or after whitespace, and ends at the end of the
+// paragraph, whitespace, or trailing sentence punctuation (checked against
+// nextText when the token reaches the end of t). Slashes inside words, paths
+// (a/b, docs/usage.md, /tmp/x) and URLs (https://x/y) do not match.
+func skillRefs(t string, prevOK bool, nextText string) []skillRef {
+	var out []skillRef
+	for pos := 0; pos < len(t); {
+		idx := strings.IndexByte(t[pos:], '/')
+		if idx < 0 {
+			break
+		}
+		at := pos + idx
+		leftOK := prevOK
+		if at > 0 {
+			prev, _ := utf8.DecodeLastRuneInString(t[:at])
+			leftOK = unicode.IsSpace(prev)
+		}
+		if !leftOK {
+			pos = at + 1
+			continue
+		}
+		raw := slashToken.FindString(t[at:])
+		if raw == "" {
+			pos = at + 1
+			continue
+		}
+		rawEnd := at + len(raw)
+		rightOK := true
+		if rawEnd < len(t) {
+			next, _ := utf8.DecodeRuneInString(t[rawEnd:])
+			rightOK = isSkillTrail(next)
+		} else if nextText != "" {
+			next, _ := utf8.DecodeRuneInString(nextText)
+			rightOK = isSkillTrail(next)
+		}
+		if !rightOK {
+			pos = at + 1
+			continue
+		}
+		cmd := strings.TrimRight(raw, ".:")
+		if len(cmd) < 2 {
+			pos = at + 1
+			continue
+		}
+		out = append(out, skillRef{start: at, end: at + len(cmd), name: cmd})
+		pos = at + len(cmd)
+	}
+	return out
+}
+
+// noBreak prevents UAX #14 line breaking inside a chip label (such as after /
+// or - in "/ux-ui:ux-ui" or "/generate-html") by inserting a Word Joiner
+// (U+2060) after characters that allow a break. The chip draws c.name cleanly
+// over the slot, and ctext maps the whole slot back to the original token.
+func noBreak(s string) string {
+	const wj = "\u2060"
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for i, r := range s {
+		b.WriteRune(r)
+		if i+utf8.RuneLen(r) < len(s) && (r == '/' || r == '-' || r == ':' || r == '.') {
+			b.WriteString(wj)
+		}
+	}
+	return b.String()
+}
+
+// inlineTok is a chip token inside a span: either a /skill or an [Image #N].
+type inlineTok struct {
+	start, end int
+	skill      bool
+	name       string
+	imgN       int
+}
+
+// spansChipsAt is spansChips; when skills is true, every /skill or /command
+// token in plain spans also widens into a chip.
+func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string, pad [2]int, skills bool) para {
 	var p para
 	var b, plain strings.Builder
 	n, at := 0, 0
@@ -327,6 +394,7 @@ func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string,
 			at++
 		}
 	}
+	prevOK := true
 	for i, s := range spans {
 		t := mdview.Detab(s.Text)
 		if s.Mono {
@@ -334,42 +402,60 @@ func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string,
 		}
 		lo := n
 		last := 0
-		if leadSlash && i == 0 && pad != noChips && !s.Bold && !s.Italic && !s.Mono && !s.Strike && s.Link == "" {
-			if cmd := slashHead(t, spans[1:]); cmd != "" {
-				tok := utf8.RuneCountInString(cmd)
-				slot := n
-				put(strings.Repeat(nbsp, pad[0]), at, at+tok)
-				start := n
-				put(cmd, at, at+tok)
-				label := [2]int{start, n}
-				put(strings.Repeat(nbsp, pad[1]), at, at+tok)
-				p.ct.chips = append(p.ct.chips, chip{label: label, slot: [2]int{slot, n}, name: cmd, skill: true})
-				at += tok
-				last = len(cmd)
+		var toks []inlineTok
+		if skills && pad != noChips && !s.Bold && !s.Italic && !s.Mono && !s.Strike && s.Link == "" {
+			nextText := ""
+			for _, ns := range spans[i+1:] {
+				if ns.Text != "" {
+					nextText = ns.Text
+					break
+				}
+			}
+			for _, sr := range skillRefs(t, prevOK, nextText) {
+				toks = append(toks, inlineTok{start: sr.start, end: sr.end, skill: true, name: sr.name})
 			}
 		}
-		offset := last
-		var refs []imageRef
 		if pad != noChips && !s.Mono {
-			refs = imageRefs(t[offset:])
+			for _, ir := range imageRefs(t) {
+				toks = append(toks, inlineTok{start: ir.start, end: ir.end, imgN: ir.n})
+			}
 		}
-		for _, r := range refs {
-			r.start += offset
-			r.end += offset
-			text(t[last:r.start])
-			tok := utf8.RuneCountInString(t[r.start:r.end])
-			name := "Image" + nbsp + "#" + strconv.Itoa(r.n)
+		slices.SortFunc(toks, func(a, b inlineTok) int { return a.start - b.start })
+		// seg writes plain text between chips, keeping the path links in it.
+		var segLinks []tokenLink
+		seg := func(str string) {
+			if href != nil && len(toks) > 0 && s.Link == "" && !s.Bold && !s.Italic && !s.Strike {
+				for _, tl := range tokenLinks(str, false, href) {
+					segLinks = append(segLinks, tokenLink{n + tl.lo, n + tl.hi, tl.href})
+				}
+			}
+			text(str)
+		}
+		for _, tk := range toks {
+			if tk.start < last {
+				continue
+			}
+			seg(t[last:tk.start])
+			tok := utf8.RuneCountInString(t[tk.start:tk.end])
 			slot := n
 			put(strings.Repeat(nbsp, pad[0]), at, at+tok)
 			start := n
-			put(name, at, at+tok)
-			label := [2]int{start, n}
-			put(strings.Repeat(nbsp, pad[1]), at, at+tok)
-			p.ct.chips = append(p.ct.chips, chip{label: label, slot: [2]int{slot, n}, name: strings.ReplaceAll(name, nbsp, " ")})
+			if tk.skill {
+				put(noBreak(tk.name), at, at+tok)
+				label := [2]int{start, n}
+				put(strings.Repeat(nbsp, pad[1]), at, at+tok)
+				p.ct.chips = append(p.ct.chips, chip{label: label, slot: [2]int{slot, n}, name: tk.name, skill: true})
+			} else {
+				name := "Image" + nbsp + "#" + strconv.Itoa(tk.imgN)
+				put(name, at, at+tok)
+				label := [2]int{start, n}
+				put(strings.Repeat(nbsp, pad[1]), at, at+tok)
+				p.ct.chips = append(p.ct.chips, chip{label: label, slot: [2]int{slot, n}, name: strings.ReplaceAll(name, nbsp, " ")})
+			}
 			at += tok
-			last = r.end
+			last = tk.end
 		}
-		text(t[last:])
+		seg(t[last:])
 		hi := n
 		if s.Mono {
 			p.code = append(p.code, [2]int{lo, hi})
@@ -387,14 +473,23 @@ func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string,
 		if s.Link != "" || link != "" {
 			p.links = append(p.links, [2]int{lo, hi})
 			p.hrefs = append(p.hrefs, link)
-		} else if href != nil && last == 0 && len(refs) == 0 && !s.Bold && !s.Italic && !s.Strike {
+		} else if href != nil && last == 0 && len(toks) == 0 && !s.Bold && !s.Italic && !s.Strike {
 			for _, tl := range tokenLinks(t, s.Mono, href) {
 				p.links = append(p.links, [2]int{lo + tl.lo, lo + tl.hi})
+				p.hrefs = append(p.hrefs, tl.href)
+			}
+		} else {
+			for _, tl := range segLinks {
+				p.links = append(p.links, [2]int{tl.lo, tl.hi})
 				p.hrefs = append(p.hrefs, tl.href)
 			}
 		}
 		if s.Mono && (i+1 == len(spans) || !strings.ContainsAny(spans[i+1].Text[:min(1, len(spans[i+1].Text))], ".,:;!?)")) {
 			put(nbsp, at, at)
+		}
+		if t != "" {
+			lastR, _ := utf8.DecodeLastRuneInString(t)
+			prevOK = unicode.IsSpace(lastR)
 		}
 		plain.WriteString(t)
 	}

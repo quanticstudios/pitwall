@@ -205,11 +205,18 @@ func TestSlashChipSpans(t *testing.T) {
 			[]chipSpan{{4, 10, "/fleet"}, {15, 20, "/ship"}},
 		},
 		{
-			"claude -p chips only first picked skill",
+			"claude -p chips all picked skills",
 			session.Snapshot{Provider: "claude", PaneID: "c", Managed: true, Commands: cmds},
 			[]string{"fleet", "ship"},
 			"use /fleet and /ship ",
-			[]chipSpan{{4, 10, "/fleet"}},
+			[]chipSpan{{4, 10, "/fleet"}, {15, 20, "/ship"}},
+		},
+		{
+			"leading skill plus picked mid-text skills chips all",
+			session.Snapshot{Provider: "claude", PaneID: "p", Commands: cmds},
+			[]string{"fleet", "ship"},
+			"/fleet ok, /fleet /ship go",
+			[]chipSpan{{0, 6, "/fleet"}, {11, 17, "/fleet"}, {18, 23, "/ship"}},
 		},
 		{
 			"claude -p leading stacked skills chips only first",
