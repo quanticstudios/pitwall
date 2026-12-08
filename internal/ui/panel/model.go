@@ -55,6 +55,9 @@ type Input struct {
 	// what the Council tab's Convene view starts from.
 	Council *Council
 	Convene Convene
+	// CouncilLive is the end of each writing seat's screen, by seat name:
+	// its words while the agent has not finished its reply.
+	CouncilLive map[string]string
 	// WaitFeed is set while the session file has been asked and not answered
 	// yet: Timeline shows a loading line instead of its empty state.
 	WaitFeed bool

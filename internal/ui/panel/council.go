@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
@@ -28,8 +29,12 @@ import (
 // their positions and rebuttals while they sit, Verdict the chair's answer
 // for the tab's agent.
 
-// CouncilSeat is one seat: a preset, with its agent's weekly usage.
-type CouncilSeat struct {
+// Council is the tab's council, sitting or the last one.
+type Council = model.Council
+
+// SeatInfo is a [council] seat as Convene shows it: a preset, with its
+// agent's weekly usage.
+type SeatInfo struct {
 	Name     string // the preset's name, "Fable"
 	Provider model.Provider
 	Summary  string // what it runs, "Claude Code, fable-5-2, high"
@@ -37,53 +42,44 @@ type CouncilSeat struct {
 	SitsOut  bool   // at or past [council] sit_out_at: it sits this one out
 }
 
-// CouncilTurn is one seat's turn in one round.
-type CouncilTurn struct {
+// roundTurn is one seat's turn in one round, as the views draw it.
+type roundTurn struct {
 	Seat     string
-	Position string   // its stance in a few words, "" until it has one
-	Text     string   // what it wrote so far
-	ReplyTo  []string // the seats a rebuttal answers
+	Provider model.Provider
+	Pane     string
+	Position string
+	Text     string // its reply, or while it writes the end of its screen
+	ReplyTo  []string
 	Start    time.Time
 	End      time.Time // zero while it writes
 }
 
-// CouncilVote is one seat's side on a split point.
-type CouncilVote struct {
-	Seat string
-	For  bool
-	Why  string
+// councilRounds is c's turns by round, 1 to Rounds, in seat order; live
+// is the end of each writing seat's screen, by seat name.
+func councilRoundsOf(c *Council, live map[string]string) [][]roundTurn {
+	var out [][]roundTurn
+	for r := 1; r <= c.Rounds; r++ {
+		var ts []roundTurn
+		for _, s := range c.Seats {
+			for _, t := range s.Turns {
+				if t.Round != r {
+					continue
+				}
+				txt := t.Text
+				if t.Ended.IsZero() && txt == "" {
+					txt = live[s.Name]
+				}
+				ts = append(ts, roundTurn{Seat: s.Name, Provider: s.Provider, Pane: s.Pane, Position: t.Position, Text: txt,
+					ReplyTo: t.RepliesTo, Start: t.Started, End: t.Ended})
+			}
+		}
+		if len(ts) == 0 {
+			break
+		}
+		out = append(out, ts)
+	}
+	return out
 }
-
-// CouncilSplit is a point the seats did not agree on.
-type CouncilSplit struct {
-	Point string
-	Votes []CouncilVote
-}
-
-// CouncilVerdict is the chair's answer.
-type CouncilVerdict struct {
-	Agreed  []string
-	Splits  []CouncilSplit
-	Handoff string // the text for the tab's agent
-	Sent    bool   // it went to the tab's agent
-	Tokens  int    // every seat's tokens, both rounds and the verdict
-}
-
-// Council is the tab's council, sitting or done.
-type Council struct {
-	Question string
-	Seats    []CouncilSeat
-	Chair    string
-	Rounds   int
-	Turns    [][]CouncilTurn // by round, in seat order
-	Start    time.Time
-	End      time.Time // zero while it sits
-	Verdict  *CouncilVerdict
-	Err      string // why it stopped short, "" when it did not
-}
-
-// Sitting reports whether c is still deliberating.
-func (c *Council) Sitting() bool { return c != nil && c.End.IsZero() }
 
 // CouncilChip is one piece of context Convene offers the seats.
 type CouncilChip struct {
@@ -97,7 +93,7 @@ type Convene struct {
 	Question string // from the agent's last reply
 	From     string // where Question came from, "Claude's last reply"
 	Context  []CouncilChip
-	Seats    []CouncilSeat
+	Seats    []SeatInfo
 	Rounds   int    // [council] rounds
 	Blocked  string // why no council can start here, "" when one can
 	Agent    string // the tab agent's name, "Claude"
@@ -109,7 +105,7 @@ type CouncilKind uint8
 const (
 	CouncilConvene  CouncilKind = iota // Question, Context and Rounds
 	CouncilStop                        // stop the sitting council
-	CouncilPeek                        // show Seat's hidden pane
+	CouncilPeek                        // show the seat pane Pane
 	CouncilSend                        // send the verdict to the tab's agent
 	CouncilSettings                    // open Settings on Council
 )
@@ -120,7 +116,7 @@ type CouncilAction struct {
 	Question string
 	Context  []string // the keys of the chips left on
 	Rounds   int
-	Seat     string
+	Pane     string
 }
 
 // councilUI is the Council tab's state between frames.
@@ -263,13 +259,15 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	}
 	for cn.peek.Clicked(gtx) {
 		if s := peekTarget(in.Council); s != "" {
-			act(CouncilAction{Kind: CouncilPeek, Seat: s})
+			act(CouncilAction{Kind: CouncilPeek, Pane: s})
 		}
 	}
 	if in.Council != nil {
 		for _, s := range in.Council.Seats {
 			for clickOf(&cn.peekSeat, s.Name).Clicked(gtx) {
-				act(CouncilAction{Kind: CouncilPeek, Seat: s.Name})
+				if s.Pane != "" {
+					act(CouncilAction{Kind: CouncilPeek, Pane: s.Pane})
+				}
 			}
 		}
 	}
@@ -291,7 +289,9 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 			cn.copied = gtx.Now
 		}
 		for cn.send.Clicked(gtx) {
-			act(CouncilAction{Kind: CouncilSend})
+			if v.SentAt.IsZero() {
+				act(CouncilAction{Kind: CouncilSend})
+			}
 		}
 	}
 	p.editing = p.editing || gtx.Focused(&cn.q)
@@ -333,33 +333,36 @@ func (p *Panel) councilFocus(gtx layout.Context, in *Input) {
 		switch stage := p.councilStage(in); {
 		case e.Name == key.NameSpace && stage == stageDeliberate:
 			if s := peekTarget(in.Council); s != "" {
-				p.cn.actions = append(p.cn.actions, CouncilAction{Kind: CouncilPeek, Seat: s})
+				p.cn.actions = append(p.cn.actions, CouncilAction{Kind: CouncilPeek, Pane: s})
 			}
-		case e.Name != key.NameSpace && stage == stageVerdict:
+		case e.Name != key.NameSpace && stage == stageVerdict && in.Council.SentAt.IsZero():
 			p.cn.actions = append(p.cn.actions, CouncilAction{Kind: CouncilSend})
 		}
 	}
 }
 
-// peekTarget is the seat Peek a seat shows: the first still writing, else
-// the first seat.
+// peekTarget is the pane Peek a seat shows: the first seat still
+// writing's, else the first seat's that has one.
 func peekTarget(c *Council) string {
-	if c == nil || len(c.Seats) == 0 {
+	if c == nil {
 		return ""
 	}
-	if n := len(c.Turns); n > 0 {
-		for _, t := range c.Turns[n-1] {
-			if t.End.IsZero() {
-				return t.Seat
-			}
+	for _, s := range c.Seats {
+		if s.Pane != "" && s.State == model.SeatWriting {
+			return s.Pane
 		}
 	}
-	return c.Seats[0].Name
+	for _, s := range c.Seats {
+		if s.Pane != "" {
+			return s.Pane
+		}
+	}
+	return ""
 }
 
 // leading is the position most turns hold, the first of a tie; "" when
 // none has one yet.
-func leading(turns []CouncilTurn) string {
+func leading(turns []roundTurn) string {
 	best, n := "", 0
 	for _, t := range turns {
 		if t.Position == "" {
@@ -372,7 +375,7 @@ func leading(turns []CouncilTurn) string {
 	return best
 }
 
-func holding(turns []CouncilTurn, pos string) int {
+func holding(turns []roundTurn, pos string) int {
 	n := 0
 	for _, t := range turns {
 		if t.Position != "" && strings.EqualFold(t.Position, pos) {
@@ -384,15 +387,15 @@ func holding(turns []CouncilTurn, pos string) int {
 
 // moved reports whether seat's position in round r differs from its last
 // round's.
-func moved(c *Council, r int, seat string) bool {
-	if r == 0 {
+func moved(rs [][]roundTurn, r int, seat string) bool {
+	if r == 0 || r >= len(rs) {
 		return false
 	}
-	a, b := seatTurn(c.Turns[r-1], seat), seatTurn(c.Turns[r], seat)
+	a, b := seatTurn(rs[r-1], seat), seatTurn(rs[r], seat)
 	return a != nil && b != nil && a.Position != "" && b.Position != "" && !strings.EqualFold(a.Position, b.Position)
 }
 
-func seatTurn(turns []CouncilTurn, seat string) *CouncilTurn {
+func seatTurn(turns []roundTurn, seat string) *roundTurn {
 	for i := range turns {
 		if turns[i].Seat == seat {
 			return &turns[i]
@@ -404,9 +407,9 @@ func seatTurn(turns []CouncilTurn, seat string) *CouncilTurn {
 // agreeLine is the positions card's foot: how many hold the leading
 // position after each round, "2 of 3 after round 1. 2 of 3 so far in
 // round 2, one seat still writing."
-func agreeLine(c *Council) string {
+func agreeLine(rs [][]roundTurn) string {
 	var out []string
-	for r, ts := range c.Turns {
+	for r, ts := range rs {
 		n := holding(ts, leading(ts))
 		writing := 0
 		for _, t := range ts {
@@ -436,31 +439,25 @@ func roundName(r int) string {
 
 // councilStatus is Deliberate's status line, "Round 2 of 2, rebuttals".
 func councilStatus(c *Council) string {
-	switch n := len(c.Turns); {
-	case c.Err != "":
-		return "Stopped: " + c.Err
-	case !c.End.IsZero():
-		return "Stopped"
-	case n == 0:
-		return "Starting the seats"
-	case n == c.Rounds && roundDone(c.Turns[n-1]):
+	switch c.Phase {
+	case model.CouncilAnswers, model.CouncilRebuttals:
+		r := c.Round()
+		return fmt.Sprintf("Round %d of %d, %s", r, c.Rounds, roundName(r-1))
+	case model.CouncilChairing:
 		return c.Chair + " is writing the verdict"
-	default:
-		return fmt.Sprintf("Round %d of %d, %s", n, c.Rounds, roundName(n-1))
-	}
-}
-
-func roundDone(ts []CouncilTurn) bool {
-	for _, t := range ts {
-		if t.End.IsZero() {
-			return false
+	case model.CouncilFailed:
+		if n := len(c.Errors); n > 0 {
+			return "Failed: " + c.Errors[n-1]
 		}
+		return "Failed"
+	case model.CouncilStopped:
+		return "Stopped"
 	}
-	return len(ts) > 0
+	return "Starting the seats"
 }
 
 // roundTook is how long round ts took, from its first start to its last end.
-func roundTook(ts []CouncilTurn) time.Duration {
+func roundTook(ts []roundTurn) time.Duration {
 	var a, b time.Time
 	for _, t := range ts {
 		if a.IsZero() || t.Start.Before(a) {
@@ -476,15 +473,40 @@ func roundTook(ts []CouncilTurn) time.Duration {
 	return b.Sub(a)
 }
 
-// seatTook is how long seat's turns took in all.
-func seatTook(c *Council, seat string) time.Duration {
+// seatTook is how long seat's turns took in all, and their tokens.
+func seatTook(s model.CouncilSeat) (time.Duration, int64) {
 	var d time.Duration
-	for _, ts := range c.Turns {
-		if t := seatTurn(ts, seat); t != nil && !t.End.IsZero() {
-			d += t.End.Sub(t.Start)
+	var n int64
+	for _, t := range s.Turns {
+		d += t.Duration()
+		n += t.Tokens
+	}
+	return d, n
+}
+
+// seatSummary is what seat s runs, "Claude Code, fable-5-2, high".
+func seatSummary(s model.CouncilSeat) string {
+	parts := []string{sidebar.AgentName(s.Provider)}
+	for _, p := range []string{s.Model, s.Effort} {
+		if p != "" {
+			parts = append(parts, p)
 		}
 	}
-	return d
+	return strings.Join(parts, ", ")
+}
+
+// handoff is what the tab's agent gets with the verdict, as Sent to
+// shows it.
+func handoff(c *Council) string {
+	v := c.Verdict
+	if !v.Parsed {
+		return v.Raw
+	}
+	h := fmt.Sprintf("The council agreed on %s and split on %d.", plural(len(v.Agreed), "point"), len(v.Splits))
+	if v.Next != "" {
+		h += " " + v.Next
+	}
+	return h
 }
 
 // verdictText is the verdict as Markdown, for Copy.
@@ -502,22 +524,25 @@ func verdictText(c *Council) string {
 			if vt.For {
 				side = "For"
 			}
-			fmt.Fprintf(&b, "- %s: %s, %s\n", vt.Seat, side, vt.Why)
+			fmt.Fprintf(&b, "- %s: %s, %s\n", vt.Seat, side, vt.Reason)
 		}
 	}
-	if v.Handoff != "" {
-		fmt.Fprintf(&b, "\n%s\n", v.Handoff)
+	if v.Next != "" {
+		fmt.Fprintf(&b, "\nNext: %s\n", v.Next)
+	}
+	if !v.Parsed {
+		b.WriteString(v.Raw)
 	}
 	return b.String()
 }
 
-func seatOf(c *Council, name string) CouncilSeat {
+func seatOf(c *Council, name string) model.CouncilSeat {
 	for _, s := range c.Seats {
 		if s.Name == name {
 			return s
 		}
 	}
-	return CouncilSeat{Name: name}
+	return model.CouncilSeat{Name: name}
 }
 
 // --- drawing ---
@@ -578,8 +603,12 @@ func (d *drawer) councilFoot(gtx layout.Context) layout.Dimensions {
 			copyLabel = "Copied"
 			gtx.Execute(op.InvalidateCmd{At: cn.copied.Add(1500 * time.Millisecond)})
 		}
+		sent := !d.in.Council.SentAt.IsZero()
 		right = append(right,
 			func(gtx layout.Context) layout.Dimensions {
+				if sent {
+					return kit.Button(gtx, th, &cn.send, kit.Primary.Disabled(), kit.Medium, "Sent to "+agent)
+				}
 				return kit.ButtonHint(gtx, th, &cn.send, kit.Primary, kit.Medium, "Send to "+agent, "Enter")
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -832,7 +861,7 @@ func (d *drawer) segButton(c *widget.Clickable, txt string, on bool) layout.Widg
 }
 
 // seatsCard lists the seats with their weekly limit meters.
-func (d *drawer) seatsCard(seats []CouncilSeat) layout.Widget {
+func (d *drawer) seatsCard(seats []SeatInfo) layout.Widget {
 	th := d.th
 	if len(seats) == 0 {
 		return d.card(pad(12, 12, 12, 12, d.ui(12.5, d.c.muted, "No seats yet. Pick two to five presets in Settings, Council.")))
@@ -865,7 +894,7 @@ func (d *drawer) seatsCard(seats []CouncilSeat) layout.Widget {
 }
 
 // seatMeter is a seat's 36x4 weekly usage bar and its percent.
-func (d *drawer) seatMeter(s CouncilSeat) layout.Widget {
+func (d *drawer) seatMeter(s SeatInfo) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		if s.Limit < 0 {
 			return d.ui(12, d.c.quiet, "no limit read")(gtx)
@@ -897,6 +926,7 @@ func (d *drawer) seatMeter(s CouncilSeat) layout.Widget {
 
 func (d *drawer) deliberate() []layout.Widget {
 	c, cn, th := d.in.Council, &d.p.cn, d.th
+	rs := councilRoundsOf(c, d.in.CouncilLive)
 	status := councilStatus(c)
 	head := stack(8, d.text(th.UIFont, th.Sp(theme.Body), d.c.fg, c.Question, 0), func(gtx layout.Context) layout.Dimensions {
 		col := d.c.blue
@@ -906,32 +936,30 @@ func (d *drawer) deliberate() []layout.Widget {
 		}
 		if !c.Sitting() {
 			col = d.c.muted
-			if c.Err != "" {
+			if c.Phase == model.CouncilFailed {
 				col = d.c.red
 			}
 			lead = func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, "circle-alert", gtx.Dp(14), col) }
 		}
-		end := c.End
-		if end.IsZero() {
-			end = d.in.Now
+		if c.Sitting() {
 			d.p.tick = true
 		}
 		return rowFitMid(gtx,
 			part{w: lead},
 			part{gap: gtx.Dp(8), w: d.text(medium(th.UIFont), th.Sp(theme.Small), col, status, 1)},
 			part{gap: gtx.Dp(8), w: d.ui(12, d.c.muted, "·")},
-			part{gap: gtx.Dp(8), w: d.ui(12, d.c.muted, duration(end.Sub(c.Start)))})
+			part{gap: gtx.Dp(8), w: d.ui(12, d.c.muted, duration(c.Elapsed(d.in.Now)))})
 	})
 	out := []layout.Widget{head}
-	if len(c.Turns) > 0 {
-		out = append(out, d.positions(c))
-		last := len(c.Turns) - 1
+	if len(rs) > 0 {
+		out = append(out, d.positions(c, rs))
+		last := len(rs) - 1
 		out = append(out, d.text(medium(th.UIFont), th.Sp(theme.Small), d.c.muted, fmt.Sprintf("Round %d, %s", last+1, roundName(last)), 1))
-		for _, t := range c.Turns[last] {
+		for _, t := range rs[last] {
 			out = append(out, d.turn(c, t))
 		}
 		for r := last - 1; r >= 0; r-- {
-			ts := c.Turns[r]
+			ts := rs[r]
 			out = append(out, d.fold(&cn.r1B, cn.r1, fmt.Sprintf("Round %d, %s", r+1, roundName(r)), fmt.Sprintf("%d done · %s", len(ts), duration(roundTook(ts)))))
 			if cn.r1 {
 				for _, t := range ts {
@@ -944,7 +972,7 @@ func (d *drawer) deliberate() []layout.Widget {
 }
 
 // positions is the seats-by-rounds grid of stances.
-func (d *drawer) positions(c *Council) layout.Widget {
+func (d *drawer) positions(c *Council, rs [][]roundTurn) layout.Widget {
 	th := d.th
 	return d.card(func(gtx layout.Context) layout.Dimensions {
 		first := gtx.Dp(92)
@@ -975,11 +1003,11 @@ func (d *drawer) positions(c *Council) layout.Widget {
 				})
 			})}}
 			for r := 0; r < c.Rounds; r++ {
-				ps = append(ps, part{w: cell(colW, 38, 8, 8, d.stance(c, r, s.Name))})
+				ps = append(ps, part{w: cell(colW, 38, 8, 8, d.stance(c, rs, r, s))})
 			}
 			rows = append(rows, d.hairline, func(gtx layout.Context) layout.Dimensions { return rowMid(gtx, ps...) })
 		}
-		rows = append(rows, d.hairline, pad(8, 12, 8, 12, d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, agreeLine(c), 0)))
+		rows = append(rows, d.hairline, pad(8, 12, 8, 12, d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, agreeLine(rs), 0)))
 		return stack(0, rows...)(gtx)
 	})
 }
@@ -987,32 +1015,36 @@ func (d *drawer) positions(c *Council) layout.Widget {
 // stance is seat's position chip in round r: green with the leading
 // position, red against it, "writing" with a spinner, and "moved" after
 // one that changed since the last round.
-func (d *drawer) stance(c *Council, r int, seat string) layout.Widget {
-	th := d.th
+func (d *drawer) stance(c *Council, rs [][]roundTurn, r int, s model.CouncilSeat) layout.Widget {
+	th, seat := d.th, s.Name
 	return func(gtx layout.Context) layout.Dimensions {
-		if r >= len(c.Turns) {
-			return layout.Dimensions{}
+		var t *roundTurn
+		if r < len(rs) {
+			t = seatTurn(rs[r], seat)
 		}
-		t := seatTurn(c.Turns[r], seat)
 		switch {
+		case t == nil && r == 0 && s.State == model.SeatSatOut:
+			return d.ui(12, d.c.quiet, "sat out")(gtx)
+		case t == nil && s.State == model.SeatFailed:
+			return d.ui(12, d.c.red, "failed")(gtx)
 		case t == nil:
 			return layout.Dimensions{}
 		case t.Position == "" && t.End.IsZero() && c.Sitting():
 			d.p.live = true
 			return rowFitMid(gtx,
 				part{w: func(gtx layout.Context) layout.Dimensions {
-					return spinner(gtx, gtx.Dp(12), d.c.bg, sidebar.AgentColor(seatOf(c, seat).Provider, d.c.fg), d.t)
+					return spinner(gtx, gtx.Dp(12), d.c.bg, sidebar.AgentColor(s.Provider, d.c.fg), d.t)
 				}},
 				part{gap: gtx.Dp(6), w: d.ui(12, d.c.muted, "writing")})
 		case t.Position == "":
 			return d.ui(12, d.c.quiet, "no position")(gtx)
 		}
 		accent := d.c.red
-		if strings.EqualFold(t.Position, leading(c.Turns[r])) {
+		if strings.EqualFold(t.Position, leading(rs[r])) {
 			accent = d.c.green
 		}
 		ws := []layout.Widget{d.tinted(accent, 22, "", t.Position)}
-		if moved(c, r, seat) {
+		if moved(rs, r, seat) {
 			ws = append(ws, pad(4, 0, 4, 0, func(gtx layout.Context) layout.Dimensions {
 				return rowFitMid(gtx,
 					part{w: func(gtx layout.Context) layout.Dimensions {
@@ -1027,7 +1059,7 @@ func (d *drawer) stance(c *Council, r int, seat string) layout.Widget {
 
 // turn is one seat's message: who, whom it answers, how long it took or
 // "writing", and its text indented under the mark.
-func (d *drawer) turn(c *Council, t CouncilTurn) layout.Widget {
+func (d *drawer) turn(c *Council, t roundTurn) layout.Widget {
 	th := d.th
 	s := seatOf(c, t.Seat)
 	return func(gtx layout.Context) layout.Dimensions {
@@ -1121,10 +1153,15 @@ func (d *drawer) fold(c *widget.Clickable, open bool, title, summary string) lay
 func (d *drawer) verdict() []layout.Widget {
 	c, cn, th := d.in.Council, &d.p.cn, d.th
 	v := c.Verdict
-	n := len(c.Seats)
-	agree := n
-	if k := len(c.Turns); k > 0 {
-		agree = holding(c.Turns[k-1], leading(c.Turns[k-1]))
+	rs := councilRoundsOf(c, nil)
+	n, agree := 0, 0
+	for _, s := range c.Seats {
+		if s.State != model.SeatSatOut {
+			n++
+		}
+	}
+	if k := len(rs); k > 0 {
+		agree = holding(rs[k-1], leading(rs[k-1]))
 	}
 	chips := []part{{w: d.h3("Verdict")}}
 	chips = append(chips, part{w: pad(0, 0, 0, 10, d.tinted(d.c.green, 22, "check", fmt.Sprintf("%d of %d agree", agree, n)))})
@@ -1132,11 +1169,11 @@ func (d *drawer) verdict() []layout.Widget {
 		chips = append(chips, part{w: pad(0, 0, 0, 10, d.tinted(d.c.yellow, 22, "", plural(k, "split")))})
 	}
 	from := "from round 1"
-	if len(c.Turns) > 1 {
+	if len(rs) > 1 {
 		from = "from both rounds"
 	}
 	head := stack(4, func(gtx layout.Context) layout.Dimensions { return rowFitMid(gtx, chips...) },
-		d.ui(12, d.c.muted, fmt.Sprintf("%s chaired, %s · %s", c.Chair, from, duration(c.End.Sub(c.Start)))))
+		d.ui(12, d.c.muted, fmt.Sprintf("%s chaired, %s · %s", cmp.Or(v.Chair, c.Chair), from, duration(c.Elapsed(d.in.Now)))))
 	out := []layout.Widget{head}
 	if len(v.Agreed) > 0 {
 		var pts []layout.Widget
@@ -1156,45 +1193,56 @@ func (d *drawer) verdict() []layout.Widget {
 	if agent == "" {
 		agent = "the agent"
 	}
-	if v.Handoff != "" {
+	if h := handoff(c); h != "" {
 		lbl := "For " + agent
-		if v.Sent {
+		if !c.SentAt.IsZero() {
 			lbl = "Sent to " + agent
 		}
-		chair := seatOf(c, c.Chair)
+		chair := seatOf(c, cmp.Or(v.Chair, c.Chair))
 		out = append(out, stack(0, d.lbl(lbl), func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return boxed(gtx, layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}, stack(4,
 				func(gtx layout.Context) layout.Dimensions {
 					return rowFitMid(gtx, part{w: d.seatMark(chair.Provider)}, part{gap: gtx.Dp(6), w: d.text(th.MonoFont, th.Sp(theme.Small), d.c.muted, "council → "+agent, 1)})
 				},
-				d.text(th.UIFont, th.Sp(theme.Small), theme.Mix(d.c.muted, d.c.fg, 0.75), v.Handoff, 0)),
+				d.text(th.UIFont, th.Sp(theme.Small), theme.Mix(d.c.muted, d.c.fg, 0.75), h, 0)),
 				func(sz image.Point) {
 					rrect(gtx, image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, sz.Y)}, gtx.Dp(theme.RadiusPopover), th.SurfaceSecondary, theme.Transparent)
 				})
 		}))
 	}
 	var times []string
+	var all int64
 	for _, s := range c.Seats {
-		times = append(times, duration(seatTook(c, s.Name)))
+		if s.State == model.SeatSatOut {
+			continue
+		}
+		took, n := seatTook(s)
+		times = append(times, duration(took))
+		all += n
 	}
-	if v.Tokens > 0 {
-		times = append(times, tokens(int64(v.Tokens)))
+	if all > 0 {
+		times = append(times, tokens(all))
 	}
 	out = append(out, d.fold(&cn.seatsB, cn.seat, "Seats", strings.Join(times, " · ")))
 	if cn.seat {
 		for _, s := range c.Seats {
 			var per []string
-			for r, ts := range c.Turns {
-				if t := seatTurn(ts, s.Name); t != nil && !t.End.IsZero() {
-					per = append(per, fmt.Sprintf("round %d %s", r+1, duration(t.End.Sub(t.Start))))
+			for _, t := range s.Turns {
+				what := fmt.Sprintf("round %d", t.Round)
+				if t.Round > c.Rounds {
+					what = "verdict"
 				}
+				per = append(per, what+" "+duration(t.Duration()))
+			}
+			if s.Reason != "" {
+				per = append(per, s.Reason)
 			}
 			out = append(out, pad(0, 12, 0, 12, func(gtx layout.Context) layout.Dimensions {
 				return rowMid(gtx,
 					part{w: d.seatMark(s.Provider)},
 					part{gap: gtx.Dp(8), w: d.text(semibold(th.UIFont), th.Sp(theme.Small), d.c.fg, s.Name, 1)},
-					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, s.Summary)},
+					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, seatSummary(s))},
 					part{gap: gtx.Dp(8), w: d.ui(12, d.c.muted, strings.Join(per, " · "))})
 			}))
 		}
@@ -1203,7 +1251,7 @@ func (d *drawer) verdict() []layout.Widget {
 }
 
 // splitCard is one split point and each seat's vote.
-func (d *drawer) splitCard(c *Council, s CouncilSplit) layout.Widget {
+func (d *drawer) splitCard(c *Council, s model.CouncilSplit) layout.Widget {
 	th := d.th
 	return d.card(func(gtx layout.Context) layout.Dimensions {
 		ws := []layout.Widget{pad(10, 12, 4, 12, d.text(semibold(th.UIFont), th.Sp(theme.Body), d.c.fg, s.Point, 0))}
@@ -1223,7 +1271,7 @@ func (d *drawer) splitCard(c *Council, s CouncilSplit) layout.Widget {
 						return rowFitMid(gtx, part{w: d.seatMark(seat.Provider)}, part{gap: gtx.Dp(6), w: d.text(semibold(th.UIFont), th.Sp(theme.Small), d.c.fg, v.Seat, 1)})
 					})},
 					part{gap: gtx.Dp(8), w: fixed(gtx.Dp(64), d.text(th.UIFont, th.Sp(theme.Small), col, side, 1))},
-					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, v.Why)})
+					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, v.Reason)})
 			}))
 		}
 		return stack(0, ws...)(gtx)

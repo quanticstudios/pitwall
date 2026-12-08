@@ -20,8 +20,8 @@ import (
 
 var shotNow = time.Date(2026, 12, 8, 16, 22, 0, 0, time.UTC)
 
-func shotSeats() []CouncilSeat {
-	return []CouncilSeat{
+func shotSeats() []SeatInfo {
+	return []SeatInfo{
 		{Name: "Fable", Provider: model.ProviderClaude, Summary: "Claude Code, fable-5-2, high", Limit: 34},
 		{Name: "Astra", Provider: model.ProviderCodex, Summary: "Codex, gpt-6-astra, high", Limit: 58},
 		{Name: "Neon", Provider: model.ProviderAntigravity, Summary: "Antigravity, Gemini 4 Neon, high", Limit: 81},
@@ -44,42 +44,53 @@ func shotConvene() Convene {
 // shotSitting is a council in round 2: Astra moved, Neon still writing.
 func shotSitting() *Council {
 	at := func(s int) time.Time { return shotNow.Add(time.Duration(s-108) * time.Second) }
+	turn := func(r int, pos, text string, from, to int, replies ...string) model.CouncilTurn {
+		t := model.CouncilTurn{Round: r, Position: pos, Text: text, RepliesTo: replies, Started: at(from), Tokens: 16_000}
+		if to > 0 {
+			t.Ended = at(to)
+		}
+		return t
+	}
 	return &Council{
-		Question: shotQuestion, Seats: shotSeats(), Chair: "Fable", Rounds: 2, Start: at(0),
-		Turns: [][]CouncilTurn{
-			{
-				{Seat: "Fable", Position: "Postgres row", Text: "Keep it on the delivery row.", Start: at(0), End: at(55)},
-				{Seat: "Astra", Position: "Redis stream", Text: "A stream redelivers for free.", Start: at(0), End: at(62)},
-				{Seat: "Neon", Position: "Postgres row", Text: "Partial index on next_attempt_at.", Start: at(0), End: at(49)},
-			},
-			{
-				{Seat: "Fable", Position: "Postgres row", ReplyTo: []string{"Astra"}, Text: "Six attempts are a few rows a minute.", Start: at(63), End: at(90)},
-				{Seat: "Astra", Position: "Postgres row", ReplyTo: []string{"Fable"}, Text: "Fair. Six attempts over 2 h 50 min is a few rows a minute, so a stream's redelivery buys nothing here. I move to the delivery row, with Neon's partial index.", Start: at(63), End: at(94)},
-				{Seat: "Neon", ReplyTo: []string{"Fable", "Astra"}, Text: "Agree with both. One addition: wake the worker with NOTIFY on the first attempt only, since later retries are minutes apart", Start: at(63)},
-			},
+		Pane: "p", Question: shotQuestion, Chair: "Fable", Rounds: 2, Phase: model.CouncilRebuttals, Started: at(0),
+		Seats: []model.CouncilSeat{
+			{Name: "Fable", Model: "fable-5-2", Effort: "high", Provider: model.ProviderClaude, Pane: "s1", State: model.SeatDone, Turns: []model.CouncilTurn{
+				turn(1, "Postgres row", "Keep it on the delivery row.", 0, 55),
+				turn(2, "Postgres row", "Six attempts are a few rows a minute.", 63, 90, "Astra")}},
+			{Name: "Astra", Model: "gpt-6-astra", Effort: "high", Provider: model.ProviderCodex, Pane: "s2", State: model.SeatDone, Turns: []model.CouncilTurn{
+				turn(1, "Redis stream", "A stream redelivers for free.", 0, 62),
+				turn(2, "Postgres row", "Fair. Six attempts over 2 h 50 min is a few rows a minute, so a stream's redelivery buys nothing here. I move to the delivery row, with Neon's partial index.", 63, 94, "Fable")}},
+			{Name: "Neon", Model: "Gemini 4 Neon", Effort: "high", Provider: model.ProviderAntigravity, Pane: "s3", State: model.SeatWriting, Turns: []model.CouncilTurn{
+				turn(1, "Postgres row", "Partial index on next_attempt_at.", 0, 49),
+				turn(2, "", "", 63, 0, "Fable", "Astra")}},
 		},
 	}
 }
 
+func shotLive() map[string]string {
+	return map[string]string{"Neon": "Agree with both. One addition: wake the worker with NOTIFY on the first attempt only, since later retries are minutes apart"}
+}
+
 func shotDone() *Council {
 	c := shotSitting()
-	n := &c.Turns[1][2]
-	n.Position, n.End = "Postgres row", n.Start.Add(40*time.Second)
-	c.End = c.Start.Add(151 * time.Second)
-	c.Verdict = &CouncilVerdict{
+	n := &c.Seats[2]
+	n.State = model.SeatDone
+	n.Turns[1].Position, n.Turns[1].Text, n.Turns[1].Ended = "Postgres row", "Agree with both.", n.Turns[1].Started.Add(40*time.Second)
+	c.Seats[0].Turns = append(c.Seats[0].Turns, model.CouncilTurn{Round: 3, Started: c.Started.Add(135 * time.Second), Ended: c.Started.Add(151 * time.Second), Tokens: 1500})
+	c.Phase, c.Ended, c.SentAt = model.CouncilDone, c.Started.Add(151*time.Second), c.Started.Add(151*time.Second)
+	c.Verdict = &model.CouncilVerdict{
+		Chair: "Fable", Parsed: true,
 		Agreed: []string{
 			"Keep the queue on the delivery row in Postgres. No second store.",
 			"Claim due rows with FOR UPDATE SKIP LOCKED, so two workers never take one delivery.",
 			"Add a partial index on next_attempt_at where the status is pending.",
 		},
-		Splits: []CouncilSplit{{Point: "Wake the worker with LISTEN/NOTIFY", Votes: []CouncilVote{
-			{Seat: "Neon", For: true, Why: "first attempt only"},
-			{Seat: "Astra", For: true, Why: "cheap to add"},
-			{Seat: "Fable", Why: "a 1 s poll is fine here"},
+		Splits: []model.CouncilSplit{{Point: "Wake the worker with LISTEN/NOTIFY", Votes: []model.CouncilVote{
+			{Seat: "Neon", For: true, Reason: "first attempt only"},
+			{Seat: "Astra", For: true, Reason: "cheap to add"},
+			{Seat: "Fable", Reason: "a 1 s poll is fine here"},
 		}}},
-		Handoff: "The council agreed on 3 points and split on 1. Check each point against deliver.ts before you change anything, and say which you drop and why.",
-		Sent:    true,
-		Tokens:  145_500,
+		Next: "Check each point against deliver.ts before you change anything, and say which you drop and why.",
 	}
 	return c
 }
@@ -103,7 +114,7 @@ func TestCouncilShots(t *testing.T) {
 	for tn, th := range themes {
 		for vn, c := range views {
 			in := Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude},
-				Council: c, Convene: shotConvene()}
+				Council: c, Convene: shotConvene(), CouncilLive: shotLive()}
 			var p Panel
 			p.SetView(ViewCouncil)
 			shotPanel(t, &p, th, in, filepath.Join(dir, "council-"+vn+"-"+tn+".png"), image.Pt(432, 760), 2)
