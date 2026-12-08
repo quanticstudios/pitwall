@@ -370,6 +370,7 @@ type Daemon struct {
 	mail          mail                         // see talk.go
 	reviews       map[string]string            // second opinions: reviewer pane to the pane it reviews; see opinion.go
 	cacheTimers   map[string]*time.Timer       // by pane: a state push when its prompt cache runs out; see cache.go
+	convening     map[string]bool              // tabs a council is starting on; see council.go
 	chats         map[string]*chat             // live chats by id; see chats.go
 	suggests      suggestJobs                  // each chat's latest suggested-prompt run; see chatsuggest.go
 	away          awayState                    // when chats were last seen and their Since you left cards; see away.go
@@ -2599,6 +2600,7 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		}
 		if next.State == model.StateError {
 			d.logError(p.WorkspaceID, errlog.Event{T: now, Pane: p.ID, Provider: string(m.Provider), Kind: errlog.API, Output: next.Detail, Cwd: d.where(p).Cwd})
+			d.councilFailed(p.ID, next.Detail)
 		}
 		switch {
 		case next.State == "" && ai >= 0:

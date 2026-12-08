@@ -66,14 +66,23 @@ func (d *Daemon) startCouncil(ctx context.Context, m proto.CouncilStart) error {
 
 	d.mu.Lock()
 	sp, w, err := d.councilTab(m.Pane)
-	var base string
+	var base, tab string
 	if err == nil {
-		base = d.st.Stats[w.ID].Base
+		base, tab = d.st.Stats[w.ID].Base, w.ID
+		if d.convening == nil {
+			d.convening = map[string]bool{}
+		}
+		d.convening[tab] = true // why: a second start would rewrite the brief the first one's seats read
 	}
 	d.mu.Unlock()
 	if err != nil {
 		return err
 	}
+	defer func() {
+		d.mu.Lock()
+		delete(d.convening, tab)
+		d.mu.Unlock()
+	}()
 	var why []string
 	for _, st := range seats {
 		if st.State == model.SeatSatOut {
@@ -100,10 +109,21 @@ func (d *Daemon) startCouncil(ctx context.Context, m proto.CouncilStart) error {
 	pointer := "You sit on a council. Your full instructions are in " + brief + ": read the whole file now and follow it exactly."
 
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	sp, w, err = d.councilTab(m.Pane) // again: it may have closed, or another council started
+	var closing []Pane
+	defer func() {
+		d.mu.Unlock()
+		closeAll(closing)
+	}()
+	delete(d.convening, tab)
+	sp, w, err = d.councilTab(m.Pane) // again: it may have closed meanwhile
 	if err != nil {
 		return err
+	}
+	if w.Council != nil { // the last council's seats go with it
+		closing = d.closeSeats(w.Council)
+		if w = d.workspace(tab); w == nil {
+			return fmt.Errorf("no tab for pane %s", m.Pane)
+		}
 	}
 	cwd := cmp.Or(sp.Cwd, w.Path)
 	c := &model.Council{Pane: m.Pane, Question: question, Context: m.Context, Chair: cs.Chair, Rounds: rounds,
@@ -154,7 +174,7 @@ func (d *Daemon) councilTab(pane string) (model.Pane, *model.Workspace, error) {
 		return sp, nil, errors.New("the tab runs no agent to give the verdict to")
 	case d.st.IsCouncilSeat(pane):
 		return sp, nil, errors.New("a council's seat cannot convene a council")
-	case w.Council.Sitting():
+	case w.Council.Sitting() || d.convening[w.ID]:
 		return sp, nil, errors.New("a council sits on this tab already; stop it first")
 	}
 	return sp, w, nil
@@ -236,6 +256,15 @@ func (d *Daemon) councilTurn(pane, reply string, now time.Time) {
 func (d *Daemon) councilGone(w *model.Workspace, pane string) {
 	if w.Council.Seat(pane) != nil {
 		d.councilStep(w, council.SeatGone(w.Council, pane, "its pane closed", time.Now()), time.Now())
+	}
+}
+
+// councilFailed fails the seat in pane, whose turn ended on an error
+// such as an API failure: its pane stays open to read. Callers hold d.mu.
+func (d *Daemon) councilFailed(pane, detail string) {
+	if w := d.councilOf(pane); w != nil {
+		now := time.Now()
+		d.councilStep(w, council.SeatGone(w.Council, pane, "its turn failed: "+cmp.Or(detail, "an error"), now), now)
 	}
 }
 
@@ -341,16 +370,23 @@ func (d *Daemon) stopCouncil(m proto.CouncilStop) error {
 	if c.Sitting() {
 		c.Phase, c.Ended = model.CouncilStopped, time.Now()
 	}
+	closing := d.closeSeats(c)
+	d.changed()
+	d.mu.Unlock()
+	closeAll(closing)
+	return nil
+}
+
+// closeSeats takes c's seats' panes out of the state and returns their
+// handles for the caller to close outside d.mu, which it holds.
+func (d *Daemon) closeSeats(c *model.Council) []Pane {
 	var closing []Pane
 	for _, s := range c.Seats {
 		if s.Pane != "" {
 			closing = append(closing, d.removePane(s.Pane)...)
 		}
 	}
-	d.changed()
-	d.mu.Unlock()
-	closeAll(closing)
-	return nil
+	return closing
 }
 
 // withoutCouncils is s as the store keeps it: a restart drops councils,

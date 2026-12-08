@@ -49,6 +49,15 @@ func TestCouncil(t *testing.T) {
 		t.Fatalf("a runs nothing yet: %v", err)
 	}
 	claudeHook(t, d, "a", `{"hook_event_name":"SessionStart","source":"startup"}`)
+	d.mu.Lock()
+	d.convening = map[string]bool{"w": true} // another start between its two locks
+	d.mu.Unlock()
+	if err := start(); err == nil || !strings.Contains(err.Error(), "sits on this tab already") {
+		t.Fatalf("a start while another convenes: %v", err)
+	}
+	d.mu.Lock()
+	delete(d.convening, "w")
+	d.mu.Unlock()
 	if err := start(); err != nil {
 		t.Fatal(err)
 	}
@@ -145,14 +154,36 @@ func TestCouncil(t *testing.T) {
 		t.Error("the verdict went twice")
 	}
 
+	// The next council on the tab closes the last one's seats.
+	has := func(ids ...string) bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return slices.ContainsFunc(d.st.Panes, func(p model.Pane) bool { return slices.Contains(ids, p.ID) })
+	}
+	if err := start(); err != nil {
+		t.Fatal(err)
+	}
+	c = council()
+	if has(fable, opus) || c.Phase != model.CouncilAnswers {
+		t.Fatalf("a new council: old seats left %v, phase %s", has(fable, opus), c.Phase)
+	}
+	fable, opus = c.Seats[0].Pane, c.Seats[1].Pane
+
+	// A seat whose turn fails leaves the council; its pane stays to read.
+	claudeHook(t, d, opus, `{"hook_event_name":"StopFailure","error":"server_error","last_assistant_message":"API Error: 500"}`)
+	if c := council(); c.Seats[1].State != model.SeatFailed || !strings.Contains(c.Seats[1].Reason, "its turn failed: API Error: 500") || !has(opus) {
+		t.Fatalf("failed turn: %+v", c.Seats[1])
+	}
+	claudeHook(t, d, fable, `{"hook_event_name":"Stop","last_assistant_message":"Position: row"}`)
+	if c := council(); c.Phase != model.CouncilChairing {
+		t.Fatalf("one seat left chairs: %s", c.Phase)
+	}
+
 	if err := d.stopCouncil(proto.CouncilStop{WorkspaceID: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	d.mu.Lock()
-	left := slices.ContainsFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == fable || p.ID == opus })
-	d.mu.Unlock()
-	if c := council(); left || c.Phase != model.CouncilDone {
-		t.Errorf("stopped: seats left %v, phase %s", left, c.Phase)
+	if c := council(); has(fable, opus) || c.Phase != model.CouncilStopped || c.Ended.IsZero() {
+		t.Errorf("stopped: seats left %v, phase %s", has(fable, opus), c.Phase)
 	}
 }
 
