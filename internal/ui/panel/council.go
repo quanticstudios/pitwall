@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gioui.org/io/clipboard"
+	gioevent "gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -69,7 +70,7 @@ func councilRoundsOf(c *Council, live map[string]string) [][]roundTurn {
 				if t.Ended.IsZero() && txt == "" {
 					txt = live[s.Name]
 				}
-				ts = append(ts, roundTurn{Seat: s.Name, Provider: s.Provider, Pane: s.Pane, Position: t.Position, Text: txt,
+				ts = append(ts, roundTurn{Seat: s.Name, Provider: s.Provider, Pane: s.Pane, Position: t.Position, Text: turnText(txt),
 					ReplyTo: t.RepliesTo, Start: t.Started, End: t.Ended})
 			}
 		}
@@ -124,6 +125,9 @@ type councilUI struct {
 	q        widget.Editor
 	seeded   string          // the question q was filled from
 	pinned   bool            // q is a selection Ask the council brought, which no reply replaces
+	qBox     int             // the question box's tag, whose press focuses q
+	wantQ    bool            // a press asked for q's focus, not yet given
+	wantKeys bool            // a press asked for tag's focus, not yet given
 	off      map[string]bool // context chips turned off, by key
 	rounds   int             // the pick, 0 for Convene.Rounds
 	follow   bool            // Follow up: Convene over a finished council
@@ -208,6 +212,14 @@ func (p *Panel) councilRounds(in *Input) int {
 // councilUpdate takes the Council tab's clicks and keys.
 func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	cn := &p.cn
+	// The editor takes its clicks and keys now, before focus and its text
+	// are read: the chat, drawn before the panel, takes the keys back from a
+	// field the panel only reports as edited next frame.
+	for {
+		if _, ok := cn.q.Update(gtx); !ok {
+			break
+		}
+	}
 	if in.Council != nil && in.Council.Sitting() {
 		cn.follow = false
 	}
@@ -301,7 +313,22 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 			}
 		}
 	}
-	p.editing = p.editing || gtx.Focused(&cn.q)
+	for {
+		if _, ok := gtx.Event(pointer.Filter{Target: &cn.qBox, Kinds: pointer.Press}); !ok {
+			break
+		}
+		cn.wantQ, cn.wantKeys = true, false // the background under the box saw the press too
+	}
+	if cn.wantQ {
+		// Kept until the field holds the keyboard: the chat's composer
+		// takes focus back before the panel reports it is editing.
+		if gtx.Focused(&cn.q) {
+			cn.wantQ = false
+		} else {
+			gtx.Execute(key.FocusCmd{Tag: &cn.q})
+		}
+	}
+	p.editing = p.editing || cn.wantQ || gtx.Focused(&cn.q)
 	// The writing seats' screens keep coming, for their words so far.
 	p.openPanes = p.openPanes[:0]
 	if c := in.Council; c.Sitting() {
@@ -324,8 +351,16 @@ func (p *Panel) councilFocus(gtx layout.Context, in *Input) {
 			break
 		}
 		if _, ok := ev.(pointer.Event); ok {
+			p.cn.wantKeys = true
+		}
+	}
+	if p.cn.wantKeys {
+		// Kept until the tag holds the keyboard, as Crew's: the chat's
+		// composer takes focus back before the FocusEvent arrives.
+		if !gtx.Focused(tag) {
 			gtx.Execute(key.FocusCmd{Tag: tag})
 		}
+		p.cn.keys = true
 	}
 	for {
 		ev, ok := gtx.Event(key.FocusFilter{Target: tag}, key.Filter{Focus: tag, Name: key.NameSpace},
@@ -335,7 +370,12 @@ func (p *Panel) councilFocus(gtx layout.Context, in *Input) {
 			break
 		}
 		if f, ok := ev.(key.FocusEvent); ok {
-			p.cn.keys = f.Focus
+			if f.Focus || !p.cn.wantKeys {
+				p.cn.keys = f.Focus
+			}
+			if f.Focus {
+				p.cn.wantKeys = false
+			}
 			continue
 		}
 		e, ok := ev.(key.Event)
@@ -343,6 +383,7 @@ func (p *Panel) councilFocus(gtx layout.Context, in *Input) {
 			continue
 		}
 		if e.Name == key.NameEscape {
+			p.cn.keys, p.cn.wantKeys = false, false
 			gtx.Execute(key.FocusCmd{Tag: nil})
 			continue
 		}
@@ -394,7 +435,7 @@ func leading(turns []roundTurn) string {
 func holding(turns []roundTurn, pos string) int {
 	n := 0
 	for _, t := range turns {
-		if t.Position != "" && strings.EqualFold(t.Position, pos) {
+		if t.Position != "" && samePosition(t.Position, pos) {
 			n++
 		}
 	}
@@ -408,7 +449,57 @@ func moved(rs [][]roundTurn, r int, seat string) bool {
 		return false
 	}
 	a, b := seatTurn(rs[r-1], seat), seatTurn(rs[r], seat)
-	return a != nil && b != nil && a.Position != "" && b.Position != "" && !strings.EqualFold(a.Position, b.Position)
+	return a != nil && b != nil && a.Position != "" && b.Position != "" && !samePosition(a.Position, b.Position)
+}
+
+// turnText is a seat's reply as a turn shows it: without its Replying to:
+// and Position: lines, which the turn's header and the grid show, and
+// without Markdown's bold and code marks.
+func turnText(t string) string {
+	var keep []string
+	for _, ln := range strings.Split(t, "\n") {
+		l := strings.ToLower(strings.TrimLeft(ln, " *_"))
+		if strings.HasPrefix(l, "replying to:") || strings.HasPrefix(l, "position:") {
+			continue
+		}
+		keep = append(keep, ln)
+	}
+	return strings.TrimSpace(plainMarks(strings.Join(keep, "\n")))
+}
+
+// plainMarks drops Markdown's bold and code marks, which a chip or line
+// would show as they are.
+var plainMarks = strings.NewReplacer("**", "", "__", "", "`", "").Replace
+
+// positionHead is a Position: line's claim, the words before its first
+// bracket, comma, semicolon or stop: "Queue due retries in Postgres on
+// the delivery row (claimed with …), not in a Redis stream" is "Queue due
+// retries in Postgres on the delivery row".
+// shortcut: seats word one claim freely; samePosition matches a claim one
+// head holds in the other's words. Upgrade when the brief asks for short
+// positions in a shared wording, or to the chair's parsed votes.
+func positionHead(p string) string {
+	if i := strings.IndexAny(p, "(,;."); i > 0 {
+		p = p[:i]
+	}
+	return strings.TrimSpace(p)
+}
+
+// samePosition reports whether a and b make the same claim: one's head
+// holds the other's as whole words, so "Postgres" and "Queue due retries
+// in Postgres on the delivery row" agree. A head that starts with a "not"
+// or "no" only matches another that does.
+func samePosition(a, b string) bool {
+	x := " " + strings.ToLower(strings.Join(strings.Fields(positionHead(a)), " ")) + " "
+	y := " " + strings.ToLower(strings.Join(strings.Fields(positionHead(b)), " ")) + " "
+	if x == "  " || y == "  " {
+		return false
+	}
+	neg := func(h string) bool { return strings.HasPrefix(h, " not ") || strings.HasPrefix(h, " no ") }
+	if neg(x) != neg(y) {
+		return false
+	}
+	return strings.Contains(x, y) || strings.Contains(y, x)
 }
 
 func seatTurn(turns []roundTurn, seat string) *roundTurn {
@@ -695,7 +786,9 @@ func (d *drawer) seatMark(p model.Provider) layout.Widget {
 // chipBox is a 6dp-radius chip h dp tall with w inside, 8dp in.
 func chipBox(gtx layout.Context, h unit.Dp, fill, ring color.NRGBA, w layout.Widget) layout.Dimensions {
 	gtx.Constraints.Min = image.Point{}
-	call, dm := measure(gtx, w)
+	inner := gtx
+	inner.Constraints.Max.X = max(0, gtx.Constraints.Max.X-gtx.Dp(16)) // a long label ends in an ellipsis inside the chip
+	call, dm := measure(inner, w)
 	size := image.Pt(dm.Size.X+gtx.Dp(16), gtx.Dp(h))
 	rrect(gtx, image.Rectangle{Max: size}, gtx.Dp(theme.RadiusControl), fill, ring)
 	o := op.Offset(image.Pt(gtx.Dp(8), (size.Y-dm.Size.Y)/2)).Push(gtx.Ops)
@@ -727,6 +820,10 @@ func (d *drawer) convene() []layout.Widget {
 	if from == "" {
 		from = "the chat"
 	}
+	hint := "From " + from + ". Edit it before you convene."
+	if cv.Question == "" {
+		hint = "No question in " + from + ". Write the one the seats answer."
+	}
 	question := stack(0, d.lbl("Question"), func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		px, py := gtx.Dp(12), gtx.Dp(10)
@@ -741,7 +838,7 @@ func (d *drawer) convene() []layout.Widget {
 				label(gtx, th, th.UIFont, th.Sp(theme.Body), d.c.quiet, "What should the seats answer?", 0)
 			}
 			return ed
-		}, d.ui(12, th.TextQuiet, "From "+from+". Edit it before you convene."))(inner)
+		}, d.ui(12, th.TextQuiet, hint))(inner)
 		call := m.Stop()
 		size := image.Pt(gtx.Constraints.Max.X, dm.Size.Y+2*py)
 		ring := d.c.border2
@@ -749,9 +846,14 @@ func (d *drawer) convene() []layout.Widget {
 			ring = d.c.primary
 		}
 		rrect(gtx, image.Rectangle{Max: size}, gtx.Dp(theme.RadiusPopover), th.Surface, ring)
+		// A press anywhere in the box, the editor's lines too, edits the question.
+		area := clip.Rect{Max: size}.Push(gtx.Ops)
+		gioevent.Op(gtx.Ops, &cn.qBox)
+		pointer.CursorText.Add(gtx.Ops)
 		o := op.Offset(image.Pt(px, py)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
 		o.Pop()
+		area.Pop()
 		return layout.Dimensions{Size: size}
 	})
 	out := []layout.Widget{d.h3("Ask the council"), question}
@@ -1019,10 +1121,10 @@ func (d *drawer) stance(c *Council, rs [][]roundTurn, r int, s model.CouncilSeat
 			return d.ui(12, d.c.quiet, "no position")(gtx)
 		}
 		accent := d.c.red
-		if strings.EqualFold(t.Position, leading(rs[r])) {
+		if samePosition(t.Position, leading(rs[r])) {
 			accent = d.c.green
 		}
-		ws := []layout.Widget{d.tinted(accent, 22, "", t.Position)}
+		ws := []layout.Widget{d.tinted(accent, 22, "", positionHead(t.Position))}
 		if moved(rs, r, seat) {
 			ws = append(ws, pad(4, 0, 4, 0, func(gtx layout.Context) layout.Dimensions {
 				return rowFitMid(gtx,
@@ -1160,7 +1262,7 @@ func (d *drawer) verdict() []layout.Widget {
 			pts = append(pts, func(gtx layout.Context) layout.Dimensions {
 				return row(gtx,
 					part{w: pad(2, 0, 0, 0, func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, "check", gtx.Dp(14), d.c.green) })},
-					part{gap: gtx.Dp(10), flex: true, w: d.text(th.UIFont, th.Sp(theme.Body), theme.Mix(d.c.muted, d.c.fg, 0.75), a, 0)})
+					part{gap: gtx.Dp(10), flex: true, w: d.text(th.UIFont, th.Sp(theme.Body), theme.Mix(d.c.muted, d.c.fg, 0.75), plainMarks(a), 0)})
 			})
 		}
 		out = append(out, stack(8, pts...))
@@ -1234,7 +1336,7 @@ func (d *drawer) verdict() []layout.Widget {
 func (d *drawer) splitCard(c *Council, s model.CouncilSplit) layout.Widget {
 	th := d.th
 	return d.card(func(gtx layout.Context) layout.Dimensions {
-		ws := []layout.Widget{pad(10, 12, 4, 12, d.text(semibold(th.UIFont), th.Sp(theme.Body), d.c.fg, s.Point, 0))}
+		ws := []layout.Widget{pad(10, 12, 4, 12, d.text(semibold(th.UIFont), th.Sp(theme.Body), d.c.fg, plainMarks(s.Point), 0))}
 		for i, v := range s.Votes {
 			seat := seatOf(c, v.Seat)
 			bottom := unit.Dp(6)
@@ -1251,7 +1353,7 @@ func (d *drawer) splitCard(c *Council, s model.CouncilSplit) layout.Widget {
 						return rowFitMid(gtx, part{w: d.seatMark(seat.Provider)}, part{gap: gtx.Dp(6), w: d.text(semibold(th.UIFont), th.Sp(theme.Small), d.c.fg, v.Seat, 1)})
 					})},
 					part{gap: gtx.Dp(8), w: fixed(gtx.Dp(64), d.text(th.UIFont, th.Sp(theme.Small), col, side, 1))},
-					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, v.Reason)})
+					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, plainMarks(v.Reason))})
 			}))
 		}
 		return stack(0, ws...)(gtx)

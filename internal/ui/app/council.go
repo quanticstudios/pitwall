@@ -21,6 +21,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
@@ -87,7 +88,17 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 	}
 	if in.Feed != nil && len(in.Feed.Turns) > 0 {
 		last := in.Feed.Turns[len(in.Feed.Turns)-1]
-		cv.Question, cv.From = lastQuestion(last.Reply), cv.Agent+"'s last reply"
+		reply := last.Reply // its first 600 runes; a chat has the whole reply, whose question is often last
+		if p := sidebar.Reviewed(st, *ws); p != nil {
+			if ch, ok := u.b.(Chatter); ok {
+				if snap, ok := ch.Chat(p.ID); ok {
+					if r := lastAssistantText(snap); r != "" {
+						reply = r
+					}
+				}
+			}
+		}
+		cv.Question, cv.From = lastQuestion(reply), cv.Agent+"'s last reply"
 		cv.Context = append(cv.Context, panel.CouncilChip{Key: "chat", Label: "This chat since " + in.Feed.Turns[0].Start.Local().Format("15:04")})
 	}
 	if s, ok := st.Stats[ws.ID]; ok {
@@ -117,11 +128,11 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 			if s.State != model.SeatWriting || s.Pane == "" {
 				continue
 			}
-			var lines []string
-			for _, l := range u.workerPeek(st, s.Pane, "", nil, 6) {
-				lines = append(lines, l.Text)
+			// Only the reply's rows: a seat's spinner, tools and status line are no words of its answer.
+			if g, _, ok := u.b.Frame(s.Pane); ok {
+				rows := agent.LiveScreen(s.Provider, g).Rows
+				in.CouncilLive[s.Name] = strings.Join(rows[max(0, len(rows)-6):], " ")
 			}
-			in.CouncilLive[s.Name] = strings.Join(lines, " ")
 		}
 	}
 }
@@ -149,6 +160,19 @@ func seatUsage(limits []flow.Limit, provider model.Provider, now time.Time) (wee
 		}
 	}
 	return weekly, peak
+}
+
+// lastAssistantText is the text of snap's last reply, "" for none.
+func lastAssistantText(snap session.Snapshot) string {
+	for i := len(snap.Content) - 1; i >= 0; i-- {
+		switch it := snap.Content[i]; it.Kind {
+		case session.KindAssistantText:
+			return it.Text
+		case session.KindUserPrompt:
+			return ""
+		}
+	}
+	return ""
 }
 
 // lastQuestion is the last sentence of reply that asks something, "" for

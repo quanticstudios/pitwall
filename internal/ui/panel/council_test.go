@@ -35,6 +35,29 @@ func TestCouncilPositions(t *testing.T) {
 	if got := peekTarget(d); got != "s1" {
 		t.Fatalf("peek when all are done %q", got)
 	}
+	// Live positions are sentences: the same claim with more detail is no move.
+	same := "Queue due retries in Postgres on the delivery row (`next_attempt_at`, claimed with a lease), not in a Redis stream."
+	more := "Queue due retries in postgres on the delivery row, claimed with a lease, with the final UPDATE guarded."
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{same, more, true},
+		{same, "Postgres, with a next_attempt_at column, and no Redis stream.", true},
+		{same, "Queue due retries in a Redis stream, not Postgres.", false},
+		{"Not in Postgres", "Postgres", false},
+		{"Redis stream", "Postgres", false},
+	} {
+		if got := samePosition(c.a, c.b); got != c.want {
+			t.Errorf("samePosition(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+	if got := turnText("Replying to: Quill\n\n**Where Quill is right**\nUse `next_attempt_at`.\nPosition: Postgres."); got != "Where Quill is right\nUse next_attempt_at." {
+		t.Errorf("turnText %q", got)
+	}
+	if positionHead(same) != "Queue due retries in Postgres on the delivery row" {
+		t.Fatalf("positionHead %q", positionHead(same))
+	}
 	if rs := councilRoundsOf(d, nil); len(rs) != 2 {
 		t.Fatalf("the chair's turn counted as a round: %d rounds", len(rs))
 	}
