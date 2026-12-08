@@ -152,3 +152,36 @@ type CouncilVote struct {
 	For    bool
 	Reason string
 }
+
+// Clone is a deep copy of c, nil for nil.
+func (c *Council) Clone() *Council {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.Context.Files = slices.Clone(c.Context.Files)
+	out.Errors = slices.Clone(c.Errors)
+	out.Seats = slices.Clone(c.Seats)
+	for i := range out.Seats {
+		out.Seats[i].Turns = slices.Clone(out.Seats[i].Turns)
+		for j := range out.Seats[i].Turns {
+			out.Seats[i].Turns[j].RepliesTo = slices.Clone(out.Seats[i].Turns[j].RepliesTo)
+		}
+	}
+	if c.Verdict != nil {
+		v := *c.Verdict
+		v.Agreed = slices.Clone(v.Agreed)
+		v.Splits = slices.Clone(v.Splits)
+		for i := range v.Splits {
+			v.Splits[i].Votes = slices.Clone(v.Splits[i].Votes)
+		}
+		out.Verdict = &v
+	}
+	return &out
+}
+
+// IsCouncilSeat reports whether pane is a seat of a tab's council: in
+// State.Panes, but in no layout.
+func (s *State) IsCouncilSeat(pane string) bool {
+	return slices.ContainsFunc(s.Workspaces, func(w Workspace) bool { return w.Council.Seat(pane) != nil })
+}

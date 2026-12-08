@@ -161,6 +161,13 @@ preset = ""                             # an [[agents.preset]] name; empty is of
 fallbacks = []                          # more preset names, tried in order by auto and respawn
 timebox = 30                            # minutes before one nudge; 60 and 120 for the others; 0 is off
 host = ""                               # a [[hosts]] name its workers start on; empty is here
+
+[council]                               # see usage.md, Council
+seats = []                              # 2 to 5 [[agents.preset]] names
+chair = ""                              # the seat that writes the verdict; empty is the first
+rounds = 2                              # 1 answers only, 2 adds one rebuttal
+send_verdict = true                     # queue the verdict for the tab's agent; false holds it
+sit_out_at = 85                         # a seat at or past this usage percent sits out; 0 is off
 ```
 
 Chords are modifiers (`Ctrl`, `Alt`, `Shift`, `Super`) and a key joined by
@@ -301,6 +308,17 @@ the two-send limit, so failure sends go to the worker for every new failing
 commit, as they do for a tab outside the fleet. Unknown `escalate` and
 `routing` values fall back to `parent` and `static`, and
 `pitwall config check` names them.
+
+### Council
+
+`[council] seats` names two to five `[[agents.preset]]` entries. An unknown
+name or one listed twice is a config error and the council leaves it out,
+and fewer than two or more than five seats is one too; pitwall keeps the
+first five. `chair` must be one of the seats, else the first seat chairs.
+`rounds` is 1 or 2, `sit_out_at` a percent from 0 to 100, where 0 never
+sits a seat out. Bad values fall back to the defaults, 2 and 85, and
+`pitwall config check` names them. A seat runs its preset's agent, arguments and
+environment, plus the agent's read-only flags; see usage.md, Council.
 
 ## Models and named agents
 

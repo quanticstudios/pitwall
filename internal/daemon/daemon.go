@@ -1693,6 +1693,12 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.secondOpinion(m)
 	case proto.CacheRecap:
 		return d.cacheRecapRun(m)
+	case proto.CouncilStart:
+		return d.startCouncil(ctx, m)
+	case proto.CouncilStop:
+		return d.stopCouncil(m)
+	case proto.CouncilSend:
+		return d.sendCouncil(m)
 	case proto.SetStatus:
 		return d.setStatus(m)
 	case proto.FormAnswer:
@@ -2586,6 +2592,7 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 			if bgEnded {
 				reply = d.replies[p.ID]
 			}
+			d.councilTurn(p.ID, reply, now)
 			if reply != "" || next.ReportStatus == model.ReportDone {
 				stageDone = d.onStageReplyLocked(*p, reply, next.ReportStatus, now)
 			}
@@ -3598,7 +3605,7 @@ func (d *Daemon) storedState() model.State {
 
 func (d *Daemon) storedStateNoCwd() (model.State, map[string]Pane) {
 	s, live := d.saveSnapshotNoCwd()
-	return withoutChatTerminals(withoutPopups(s)), live
+	return withoutChatTerminals(withoutCouncils(withoutPopups(s))), live
 }
 
 // saveSnapshot is snapshot with the start history and each live pane's
@@ -3662,6 +3669,7 @@ func (d *Daemon) snapshot() model.State {
 			tabs[j].Layout = cloneNode(tabs[j].Layout)
 		}
 		s.Workspaces[i].Tabs = tabs
+		s.Workspaces[i].Council = s.Workspaces[i].Council.Clone()
 	}
 	s.Panes = slices.Clone(s.Panes)
 	for i := range s.Panes {

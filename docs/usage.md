@@ -1109,6 +1109,56 @@ other marks on their rows too. The keys are `prev_prompt` and
 `next_prompt` in config.toml. Without prompt marks, a jump opens the
 [browser's shell integration help](#command-scrollback-browser).
 
+### Council
+
+A council puts one question from an agent tab to several agents at once.
+The seats are the `[[agents.preset]]` names in `[council] seats`, two to
+five (see [config.md](config.md#council)). Each seat answers on its own,
+then reads the other answers and rebuts once, and the chair writes one
+verdict that goes back to the tab's agent, as Second opinion's review does.
+`pitwall council [tab] "question"` convenes one; `--diff` gives the seats
+the branch's changes, `--file path` a file (repeat it for more), and
+`--since 30m` the tab agent's conversation from that long ago.
+
+pitwall writes the brief to `council/<pane>.md` in the state directory:
+the question, the context you picked and the rules. Seats change nothing,
+start no other agents and end their reply with a one-line `Position:`.
+Each seat starts in its own pane of the tab, in the tab's folder, read
+only: Claude Code with `--permission-mode plan`, Codex with `-s read-only`,
+Antigravity with `--mode plan`. No layout shows these panes; `pitwall council [tab] --json` prints each
+seat's pane id for `pitwall read @<id> --screen`. Antigravity's plan mode asks before each
+file read and command, so an Antigravity seat waits on you more often than
+the others; it shows Approval like any agent, and pitwall never answers
+it.
+
+When every seat's first turn has ended, pitwall writes all the answers to
+`council/<pane>.round2.md` and sends each seat a line pointing at it. Each
+seat starts its rebuttal with `Replying to:` and the seats it answers, and
+ends with its final `Position:`. With `[council] rounds = 1` or
+`--rounds 1` there is no rebuttal. Then the chair, `[council] chair` or the
+first seat, reads both rounds from `council/<pane>.verdict.md` and writes
+the verdict: `Agreed:` points, a `Split:` point per disagreement with each
+seat's vote and reason, and `Next:` one line. pitwall parses it and keeps the
+chair's whole reply; a reply in another form keeps only the text.
+
+With `[council] send_verdict` on, the default, pitwall queues the verdict
+for the tab's agent under one line naming the agreed and split counts and
+asking it to check each point against the code first and say which it
+drops and why. Off, the verdict waits until
+`pitwall council [tab] --send` sends it. The tab's agent keeps working while
+the council sits. `pitwall council [tab] --stop` stops a council that still
+sits and closes the seats' panes; the last council stays readable with
+`--json` until the next one on that tab.
+
+A seat sits out when a usage window of its agent is at or past
+`[council] sit_out_at`, 85% by default, the check auto routing makes, or
+when its CLI is not on PATH or has no read-only mode pitwall knows. A
+council needs two seats that can start, so it refuses with each seat's
+reason below that, and when the tab runs no agent or a council already
+sits there. A seat whose pane exits leaves the council; a chair that goes
+hands the verdict to the next seat. A daemon restart drops the council and
+its seats' panes.
+
 ### Picture in picture
 
 Picture in picture keeps one pane in view while you work in another tab.

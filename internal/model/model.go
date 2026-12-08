@@ -1194,7 +1194,7 @@ func (s *State) PaneCount(id string) int {
 		popup = w.Popup.Pane
 	}
 	for _, p := range s.Panes {
-		if p.WorkspaceID == id && p.ID != popup {
+		if p.WorkspaceID == id && p.ID != popup && !s.IsCouncilSeat(p.ID) {
 			n++
 		}
 	}

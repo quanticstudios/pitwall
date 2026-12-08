@@ -107,6 +107,14 @@ func Select(s config.Settings, lane config.LaneSettings, state RouteState) (Deci
 	return d, nil
 }
 
+// OverLimit is why preset is at or past threshold percent on one of its
+// usage windows in limits, as auto routing skips it; "" when it is not or
+// its usage is unknown.
+func OverLimit(limits []flow.Limit, preset config.AgentPreset, threshold float64, now time.Time) string {
+	reason, _, _ := checkUsage(RouteState{Now: now, Limits: limits}.forPreset(preset), preset, agent.Identify("", preset.Agent), threshold)
+	return reason
+}
+
 func (state RouteState) forPreset(preset config.AgentPreset) RouteState {
 	if profile, ok := config.EnvProfile(state.Env); ok {
 		state.Profile = profile
