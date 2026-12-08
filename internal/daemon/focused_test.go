@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -42,5 +43,16 @@ func TestSeePaneStampsFocusedAt(t *testing.T) {
 	d.seePane("") // no pane focused: nothing changes
 	if at("w2").FocusedAt != b {
 		t.Fatal("SeePane \"\" moved FocusedAt")
+	}
+
+	// A stamp the clock has not passed, as when Windows' coarse clock gives
+	// two quick focus changes the same time: the newer focus still sorts first.
+	ahead := time.Now().Add(time.Hour)
+	d.mu.Lock()
+	d.workspace("w2").FocusedAt = ahead
+	d.mu.Unlock()
+	d.seePane("a")
+	if got := at("w1").FocusedAt; !got.After(ahead) {
+		t.Fatalf("FocusedAt w1 %v, not after w2's %v", got, ahead)
 	}
 }

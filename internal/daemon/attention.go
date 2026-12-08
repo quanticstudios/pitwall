@@ -237,7 +237,16 @@ func (d *Daemon) seePane(id string) error {
 	}
 	d.touchWorker(id)
 	if ws, _, _, _ := d.agentOf(id); d.workspace(ws) != nil {
-		d.workspace(ws).FocusedAt = time.Now()
+		// Strictly after every other stamp: Windows' clock ticks coarsely, and
+		// a tie would put two quick focus changes in the agent switcher's
+		// order by chance.
+		at := time.Now()
+		for _, w := range d.st.Workspaces {
+			if !at.After(w.FocusedAt) {
+				at = w.FocusedAt.Add(time.Nanosecond)
+			}
+		}
+		d.workspace(ws).FocusedAt = at
 	}
 	a := d.attnOf(id)
 	a.seen, a.notice = time.Now(), nil
