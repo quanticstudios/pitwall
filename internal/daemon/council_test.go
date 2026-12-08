@@ -202,6 +202,9 @@ func TestCouncilRefused(t *testing.T) {
 
 	// A seat at sit_out_at on its usage window sits out, with the reason.
 	codex := filepath.Join(t.TempDir(), "codex")
+	if runtime.GOOS == "windows" {
+		codex += ".exe" // LookPath finds only a name with an executable extension
+	}
 	if err := os.WriteFile(codex, nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
