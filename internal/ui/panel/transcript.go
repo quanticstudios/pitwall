@@ -75,6 +75,9 @@ type Transcript struct {
 	// Invalidate asks for a frame from another goroutine: the side panel's
 	// markdown file and its pictures, read in the background.
 	Invalidate func()
+	// Council shows Ask the council on a selection's toolbar, for a tab
+	// whose agent a council can answer.
+	Council bool
 	// CopyOnSelect copies a mouse selection once the button comes up, as
 	// a terminal pane's [term] copy_on_select does.
 	CopyOnSelect bool
