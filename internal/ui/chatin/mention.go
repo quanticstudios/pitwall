@@ -322,44 +322,47 @@ func (c *Composer) chipSpans(env Env, txt string) []chipSpan {
 	}
 
 	single := singleLeadingSkill(env.Snap)
+	hasSpan := func(s, e int) bool {
+		return slices.ContainsFunc(out, func(sp chipSpan) bool { return sp.start == s && sp.end == e })
+	}
 	if s, e, tok, ok := leadingSlash(txt); ok {
-		cmd, found := matchCommand(tok[1:], cmds)
-		if !found {
-			return nil
+		if cmd, found := matchCommand(tok[1:], cmds); found {
+			out = append(out, chipSpan{s, e, tok})
+			if isSkill(cmd) && !single {
+				// Contiguous leading /skills.
+				r := []rune(txt)
+				for pos := e; pos < len(r); {
+					for pos < len(r) && unicode.IsSpace(r[pos]) {
+						pos++
+					}
+					if pos >= len(r) || r[pos] != '/' {
+						break
+					}
+					ws := pos
+					for pos < len(r) && !unicode.IsSpace(r[pos]) {
+						pos++
+					}
+					w := string(r[ws:pos])
+					if len(w) <= 1 || strings.ContainsAny(w[1:], "/\\") {
+						break
+					}
+					sc, ok := matchCommand(w[1:], cmds)
+					if !ok || !isSkill(sc) {
+						break
+					}
+					out = append(out, chipSpan{ws, pos, w})
+				}
+			}
 		}
-		out = append(out, chipSpan{s, e, tok})
-		if !isSkill(cmd) || single {
-			return out
-		}
-		// Both agy and Claude Code's TUI stack contiguous leading /skills.
-		r := []rune(txt)
-		for pos := e; pos < len(r); {
-			for pos < len(r) && unicode.IsSpace(r[pos]) {
-				pos++
-			}
-			if pos >= len(r) || r[pos] != '/' {
-				break
-			}
-			ws := pos
-			for pos < len(r) && !unicode.IsSpace(r[pos]) {
-				pos++
-			}
-			w := string(r[ws:pos])
-			if len(w) <= 1 || strings.ContainsAny(w[1:], "/\\") {
-				break
-			}
-			sc, ok := matchCommand(w[1:], cmds)
-			if !ok || !isSkill(sc) {
-				break
-			}
-			out = append(out, chipSpan{ws, pos, w})
-		}
-		return out
 	}
 
 	for _, name := range c.slash.ActivePicks(p, cmds, single, txt) {
 		tok := "/" + name
-		skillSpans(txt, tok, func(s, e int) { out = append(out, chipSpan{s, e, tok}) })
+		skillSpans(txt, tok, func(s, e int) {
+			if !hasSpan(s, e) {
+				out = append(out, chipSpan{s, e, tok})
+			}
+		})
 	}
 	return out
 }

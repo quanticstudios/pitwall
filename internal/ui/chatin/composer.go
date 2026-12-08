@@ -451,9 +451,8 @@ func (c *Composer) button(env Env) Button {
 	return b
 }
 
-// sendText prepends explicitly picked mid-text /skills for leading-only
-// providers (Antigravity and Claude Code), using only the snapshot's own
-// command list.
+// sendText returns text for sending (via SlashMenu.Apply, which keeps
+// the user's text verbatim).
 func (c *Composer) sendText(env Env, text string) string {
 	if env.Snap == nil || len(env.Snap.Commands) == 0 {
 		return text
@@ -572,9 +571,6 @@ func (c *Composer) recordUsed(env Env, text string) {
 	if _, _, tok, ok := leadingSlash(text); ok {
 		if cmd, found := matchCommand(tok[1:], cmds); found && (p != model.ProviderCodex || !isSkill(cmd)) {
 			bump(cmd.Name)
-		}
-		if p != model.ProviderCodex {
-			return
 		}
 	}
 	if p == model.ProviderCodex {

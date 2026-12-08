@@ -237,8 +237,7 @@ func (s *SlashMenu) update(txt string, caret int, cmds []session.Command, p mode
 }
 
 // midPrompt reports whether provider p offers /skill picks past the
-// prompt's first word (Antigravity and Claude Code rewrite explicit
-// mid-text picks to leading form on send; Codex uses $skill).
+// prompt's first word (Codex uses $skill).
 func midPrompt(p model.Provider) bool {
 	return p == "" || p == model.ProviderClaude || p == model.ProviderAntigravity
 }
@@ -262,16 +261,10 @@ func MidCommands(cmds []session.Command) []session.Command {
 func (s *SlashMenu) ResetPicks() { s.picks = nil }
 
 // ActivePicks returns the explicitly picked mid-text /skill names that
-// still appear in text and exist in cmds, and will be prepended on send
-// for provider p. Free-text /words that were not picked from the menu
-// are never included, and prompts that already start with a /command
-// return nil. When singleSkill is true (Claude -p managed chats, which
-// expand only the first leading skill), at most one pick is returned.
+// still appear in text and exist in cmds, for provider p. Free-text
+// /words that were not picked from the menu are never included.
 func (s *SlashMenu) ActivePicks(p model.Provider, cmds []session.Command, singleSkill bool, text string) []string {
 	if len(s.picks) == 0 || len(cmds) == 0 || !midPrompt(p) {
-		return nil
-	}
-	if _, _, _, ok := leadingSlash(text); ok {
 		return nil
 	}
 	var out []string
@@ -284,30 +277,17 @@ func (s *SlashMenu) ActivePicks(p model.Provider, cmds []session.Command, single
 		skillSpans(text, "/"+name, func(int, int) { found = true })
 		if found {
 			out = append(out, name)
-			if singleSkill {
-				break
-			}
 		}
 	}
 	return out
 }
 
-// Apply prepends each active picked mid-text skill as "/name " ahead of
-// text, leaving text otherwise unchanged. Free-text /words are never
-// rewritten.
+// Apply returns text verbatim as written. Mid-text /skill picks are
+// never prepended onto the prompt: prepending two or more leading
+// skills makes Claude Code expand each leading skill into its own
+// prompt, sending and running the task more than once.
 func (s *SlashMenu) Apply(p model.Provider, cmds []session.Command, singleSkill bool, text string) string {
-	picks := s.ActivePicks(p, cmds, singleSkill, text)
-	if len(picks) == 0 {
-		return text
-	}
-	var b strings.Builder
-	for _, name := range picks {
-		b.WriteByte('/')
-		b.WriteString(name)
-		b.WriteByte(' ')
-	}
-	b.WriteString(text)
-	return b.String()
+	return text
 }
 
 // key runs key e on the open menu of ed, whose text is txt: Up and

@@ -1370,34 +1370,11 @@ function slashPick(text, start, name, mark = '/') {
   return { text: text.slice(0, start) + put + text.slice(end), caret: start + put.length };
 }
 
-// slashApply ports chatin.SlashMenu.Apply: prepends each explicitly picked
-// mid-text /skill that still appears in text and exists in cmds. Free-text
-// /words that were not picked are never rewritten.
-function slashApply(text, picks, p, cmds, singleSkill) {
-  if (!picks || !picks.length || !cmds || !cmds.length || !midPrompt(p)) return text;
-  const first = text.trimStart().split(/\s+/)[0] || '';
-  if (first.length > 1 && first[0] === '/' && !/[/\\]/.test(first.slice(1))) return text;
-  const skills = midCommands(cmds);
-  const active = [];
-  for (const name of picks) {
-    const lower = name.toLowerCase();
-    if (!skills.some((c) => c.name.toLowerCase() === lower || (c.aliases || []).some((a) => a.toLowerCase() === lower))) continue;
-    const tok = '/' + name;
-    let at = 0, found = false;
-    while ((at = text.indexOf(tok, at)) >= 0) {
-      const leftOK = at === 0 || /\s/.test(text[at - 1]);
-      const end = at + tok.length;
-      const rightOK = end === text.length || /[\s.,;:!?)\]}]/.test(text[end]);
-      if (leftOK && rightOK) { found = true; break; }
-      at++;
-    }
-    if (found) {
-      active.push(name);
-      if (singleSkill) break;
-    }
-  }
-  if (!active.length) return text;
-  return active.map((n) => '/' + n + ' ').join('') + text;
+// slashApply ports chatin.SlashMenu.Apply: returns text verbatim as written.
+// Prepending mid-text /skill picks onto the prompt splits multi-skill messages
+// into multiple prompts in Claude Code.
+function slashApply(text) {
+  return text;
 }
 
 // slashNote is the quiet note at a row's right, as chatin.RowNote.
