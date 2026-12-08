@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.5.6
 
 - Chat: messages with several `/skill` or slash commands now send once verbatim as written instead of prepending picked mid-text skills (which made Claude Code split stacked leading skills into two prompts and run the task twice), across desktop and phone; every skill or slash command in a sent message now draws as a chip wherever it sits (start, mid-sentence or adjacent) without breaking across line wraps, while slashes inside words, paths and URLs stay plain text. (ENG-3751)
 - Agent switcher: hold Ctrl and tap Tab to list every agent tab of every session and host, most recently used first, and let go of Ctrl to switch; a quick tap goes back to the agent before, and Ctrl+Shift+Tab opens it on the least recent. The background service keeps the order. Ctrl+Tab and Ctrl+Shift+Tab no longer change tabs (Ctrl+PageDown and Ctrl+PageUp still do; see docs/usage.md, Agent switcher, to bind them back). (ENG-3745)
