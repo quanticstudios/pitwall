@@ -1497,7 +1497,7 @@ func (u *ui) layoutPanes(gtx gl.Context, st *model.State) {
 
 	unseen := map[string]model.Activity{}
 	for _, a := range st.Activities {
-		if a.Unseen && a.WorkspaceID == ws.ID {
+		if a.Unseen && a.WorkspaceID == ws.ID && ws.Council.Seat(a.PaneID) == nil {
 			unseen[a.PaneID] = a
 		}
 	}

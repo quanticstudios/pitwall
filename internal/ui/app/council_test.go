@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,5 +63,23 @@ func TestCouncilHelpers(t *testing.T) {
 	}
 	if councilNotice(nil) != "" || joinAnd([]string{"a", "b", "c"}) != "a, b and c" {
 		t.Error("no council or joinAnd")
+	}
+}
+
+// A council seat's pane is no part of its tab: tab search doesn't read its
+// prompt and its activity doesn't make the tab recently used.
+func TestCouncilSeatsLeaveTab(t *testing.T) {
+	old, now := time.Now().Add(-time.Hour), time.Now()
+	w := model.Workspace{ID: "w", UpdatedAt: old, Council: &model.Council{Seats: []model.CouncilSeat{{Name: "Sage", Pane: "seat"}}}}
+	st := &model.State{
+		Workspaces: []model.Workspace{w},
+		Panes:      []model.Pane{{ID: "main", WorkspaceID: "w", Prompt: "fix retries"}, {ID: "seat", WorkspaceID: "w", Prompt: "council brief"}},
+		Activities: []model.Activity{{PaneID: "seat", WorkspaceID: "w", UpdatedAt: now}},
+	}
+	if _, rest := tabText(st, w); !strings.Contains(rest, "fix retries") || strings.Contains(rest, "council brief") {
+		t.Errorf("tab search text %q", rest)
+	}
+	if got := tabUsed(st, w); !got.Equal(old) {
+		t.Errorf("a seat's activity made the tab used at %v", got)
 	}
 }

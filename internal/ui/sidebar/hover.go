@@ -300,7 +300,7 @@ func cardFor(v *view, ws model.Workspace) card {
 	c.status = ws.Status
 	c.radar = radarEntries(v, ws)
 	for _, p := range v.st.Panes {
-		if p.WorkspaceID == ws.ID {
+		if p.WorkspaceID == ws.ID && ws.Council.Seat(p.ID) == nil {
 			c.panes++
 		}
 	}

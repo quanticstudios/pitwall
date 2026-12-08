@@ -485,7 +485,7 @@ func (u *ui) crewWorker(st *model.State, w *model.Workspace, row model.Worker, w
 			acts = append(acts, st.AwaitPR(a))
 		}
 	}
-	act := model.Aggregate(acts)
+	act := model.Aggregate(st.TabShared(acts))
 	var wf *model.Form
 	for i := range st.Forms {
 		if st.Forms[i].Waits && st.Forms[i].WorkspaceID == w.ID {
@@ -507,7 +507,7 @@ func (u *ui) crewWorker(st *model.State, w *model.Workspace, row model.Worker, w
 				paneID = p.ID
 			} else {
 				for _, p := range st.Panes {
-					if p.WorkspaceID == w.ID {
+					if p.WorkspaceID == w.ID && w.Council.Seat(p.ID) == nil {
 						paneID = p.ID
 						break
 					}

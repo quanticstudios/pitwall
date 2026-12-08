@@ -22,7 +22,7 @@ func ReviewerName(reviewer model.Provider) string { return reviewerNames[reviewe
 // It is nil when the tab runs no agent.
 func Reviewed(st *model.State, ws model.Workspace) *model.Pane {
 	for i, p := range st.Panes {
-		if p.WorkspaceID == ws.ID && !p.Exited && isAgent(p.Provider) {
+		if p.WorkspaceID == ws.ID && !p.Exited && isAgent(p.Provider) && ws.Council.Seat(p.ID) == nil {
 			return &st.Panes[i]
 		}
 	}
