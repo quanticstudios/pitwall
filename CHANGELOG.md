@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Fleet Timeline: each lane is a block, its title row reading ticket, title and model, with the line under it; hover and selection fill the whole block, and a group opens on a header row with its count ("On their own 6") and a rule to the base branch, where the left bracket was. A working marker breathes one shared 2.4 s ring at 10 fps, only while a working marker is on screen, and holds still under reduce_motion. Working to Pushed now carries the timebox: the marker moves toward a "timebox" mark and reads "working 31m of 60m", then "over timebox". An idle worker says why: "reported 1m: Picker drawn, keys next", "stopped 3m, no report" on a dotted ring in the needs-you color, "done 4m, not pushed" with a check, or "background shell 2m". Only earlier stages hang under the line, from where that agent started, as "Engineer · Neon 5m" with a check. (ENG-3732)
+
 ## v0.5.5
 
 - Fleet view: a Triage view next to the lane map, now called Timeline, behind a Triage | Timeline switch in the header (`v`). Triage lists workers in four groups: Needs you, In flight, Queued from the plan and Landed today. Each row has its ticket, role and model, a compact track to the base branch and a state line that says what to do, such as "asks to run a command" or "CI failed, sent 2/2". `y` and `d` answer an approval from the list, `b` and `s` sign off a designer's work from the inspector, `n` jumps to the next worker asking and `/` filters. The view opens on Triage when a worker needs you, else on the view the tab used last. One status line with the last event and the keys replaces the ticker.

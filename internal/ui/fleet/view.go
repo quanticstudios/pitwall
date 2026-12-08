@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -108,23 +109,22 @@ type View struct {
 	Scope       string // the orchestrator's id, or "" for all
 	FallbackAll bool   // true when Scope fell back to all because the focused tab had no workers
 
-	scroll    float32 // dp
-	panX      float32 // dp scrolled right when the map is wider than the view
-	reveal    bool    // scroll the selected lane into view on the next frame
-	focused   bool    // the view has asked for the keyboard once
-	down      string  // the lane a primary press started on, for its click
-	px        float32 // the last frame's px per dp
-	d         graph.Diagram
-	drawnH    float32                 // eased diagram height in dp, for stage guide lines
-	trainX    map[string]float32      // eased train X in dp while a worker changes stage
-	ownerSpan map[string][][2]float32 // contiguous eased [minY, maxY] runs per orchestrator, for brackets
-	clock     time.Duration           // elapsed advance past f.Now for live minute ticks
-	motion    mapMotion               // smooth row, stage-head and centering transitions
-	origin    image.Point             // the diagram's origin in the view, px, scroll included
-	mapRect   image.Rectangle
-	pointer   image.Point
-	inside    bool
-	hover     sidebar.HoverTimer
+	scroll  float32 // dp
+	panX    float32 // dp scrolled right when the map is wider than the view
+	reveal  bool    // scroll the selected lane into view on the next frame
+	focused bool    // the view has asked for the keyboard once
+	down    string  // the lane a primary press started on, for its click
+	px      float32 // the last frame's px per dp
+	d       graph.Diagram
+	drawnH  float32            // eased diagram height in dp, for stage guide lines
+	trainX  map[string]float32 // eased train X in dp while a worker changes stage
+	clock   time.Duration      // elapsed advance past f.Now for live minute ticks
+	motion  mapMotion          // smooth row, stage-head and centering transitions
+	origin  image.Point        // the diagram's origin in the view, px, scroll included
+	mapRect image.Rectangle
+	pointer image.Point
+	inside  bool
+	hover   sidebar.HoverTimer
 
 	ddOpen    bool
 	close     widget.Clickable
@@ -265,7 +265,6 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	frameMotion.apply(&v.d)
 	v.drawnH = frameMotion.height
 	v.trainX = frameMotion.trainX
-	v.ownerSpan = ownerSpans(&full, frameMotion.laneDY)
 	v.clock = clockDelta(gtx.Now, f.Now)
 	var ox float32
 	if v.d.Width <= viewW {
@@ -348,44 +347,6 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 // at is the diagram point under view pixel p.
 func (v *View) at(p image.Point) graph.Point {
 	return graph.Point{X: float32(p.X-v.origin.X) / v.px, Y: float32(p.Y-v.origin.Y) / v.px}
-}
-
-// ownerSpans returns the contiguous eased [minY, maxY] row runs for each
-// orchestrator in full (ordered by Y), so message-column brackets span only
-// that orchestrator's own rows and never enclose another orchestrator's rows.
-func ownerSpans(full *graph.Diagram, laneDY map[string]float32) map[string][][2]float32 {
-	if len(full.Lanes) == 0 {
-		return nil
-	}
-	type row struct {
-		owner string
-		y     float32
-	}
-	rows := make([]row, 0, len(full.Lanes))
-	for _, lb := range full.Lanes {
-		rows = append(rows, row{owner: lb.Lane.Owner, y: lb.Y + laneDY[lb.Lane.ID]})
-	}
-	slices.SortFunc(rows, func(a, b row) int {
-		if a.y < b.y {
-			return -1
-		}
-		if a.y > b.y {
-			return 1
-		}
-		return 0
-	})
-	spans := make(map[string][][2]float32, 4)
-	for i := 0; i < len(rows); {
-		j := i + 1
-		for j < len(rows) && rows[j].owner == rows[i].owner {
-			j++
-		}
-		if o := rows[i].owner; o != "" {
-			spans[o] = append(spans[o], [2]float32{rows[i].y, rows[j-1].y})
-		}
-		i = j
-	}
-	return spans
 }
 
 // clockDelta is how far now moved past frameNow, clamped at zero.
@@ -718,9 +679,9 @@ func (v *View) workerAt(p image.Point) string {
 	return ""
 }
 
-// measure returns the width in dp of a label's part as drawn at Large: a
-// part with no space (a ticket, a branch) in the mono face, which is the
-// wider, the rest in the UI face. Widths are kept until the scale or the
+// measure returns the width in dp of a label's part as drawn: a part with
+// no space (a ticket, a branch) in the mono face at Small, the rest in the
+// UI face at Body, medium, as titles are drawn. Widths are kept until the scale or the
 // text size changes, and dropped a frame after the map stops showing them.
 func (v *View) measure(gtx layout.Context, th *theme.Theme) func(string) float32 {
 	key := [2]float32{gtx.Metric.PxPerDp, float32(th.TextSize)}
@@ -737,15 +698,16 @@ func (v *View) measure(gtx layout.Context, th *theme.Theme) func(string) float32
 			v.widths[s] = w
 			return w
 		}
-		f := th.UIFont
+		f, size := th.UIFont, theme.Body
+		f.Weight = font.Medium
 		if !strings.ContainsRune(s, ' ') {
-			f = th.MonoFont
+			f, size = th.MonoFont, theme.Small
 		}
 		var ops op.Ops
 		g := gtx
 		g.Ops = &ops
 		g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
-		d := widget.Label{MaxLines: 1}.Layout(g, th.Shaper, f, th.Sp(theme.Large), s, op.CallOp{})
+		d := widget.Label{MaxLines: 1}.Layout(g, th.Shaper, f, th.Sp(size), s, op.CallOp{})
 		w := float32(d.Size.X) / gtx.Metric.PxPerDp
 		v.widths[s] = w
 		return w
