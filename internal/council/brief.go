@@ -22,6 +22,12 @@ const rules = `Change nothing: no edits, no commits, no commands that change fil
 git state. Do this yourself; start no other agents. In plan mode, answer
 with your reply; do not leave plan mode.`
 
+// positionRule ends each seat's reply with words the window can compare
+// across seats, to count who agrees.
+const positionRule = `End with one line "Position: <a few words naming your answer>". If
+you agree with another seat, reuse its Position words exactly.
+`
+
 // Brief is council/<pane>.md: the question, the picked context and the
 // rules every seat gets in round 1.
 func Brief(in BriefInput) string {
@@ -69,10 +75,7 @@ The branch's changes against its base, uncommitted ones included:
 ## Your answer
 
 Answer the question directly: what you would do, the reasons that decide
-it, and what you checked. End your reply with your answer in one line:
-
-    Position: <your answer>
-`)
+it, and what you checked. ` + positionRule)
 	return b.String()
 }
 
@@ -104,10 +107,7 @@ Start your reply with one line naming the seats you answer:
 
     Replying to: <seats>
 
-End it with your final answer in one line:
-
-    Position: <your answer>
-`, rules)
+`+positionRule, rules)
 	return b.String()
 }
 

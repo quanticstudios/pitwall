@@ -25,7 +25,8 @@ func TestBrief(t *testing.T) {
 		"/home/u/.claude/projects/x/s.jsonl", "2026-12-08 16:00",
 		"git diff --merge-base origin/main",
 		"- deliver.ts", "- /abs/schema.sql",
-		"Change nothing", "Position:", "Fable, Astra and Neon",
+		"Change nothing", "Fable, Astra and Neon",
+		`End with one line "Position: <a few words naming your answer>".`, "reuse its Position words exactly",
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("brief lacks %q:\n%s", want, b)
@@ -239,7 +240,8 @@ func TestRoundBriefs(t *testing.T) {
 	TurnEnded(c, "f", "Row answer.\nPosition: row", t0)
 	TurnEnded(c, "a", "Stream answer.\nPosition: stream", t0)
 	r := RebuttalBrief(*c)
-	for _, want := range []string{"Q?", "## Fable\n\nRow answer.", "## Astra\n\nStream answer.", "Replying to:", "Position:", "Change nothing"} {
+	for _, want := range []string{"Q?", "## Fable\n\nRow answer.", "## Astra\n\nStream answer.", "Replying to:", "Change nothing",
+		`End with one line "Position: <a few words naming your answer>".`, "If\nyou agree with another seat, reuse its Position words exactly."} {
 		if !strings.Contains(r, want) {
 			t.Errorf("round 2 lacks %q:\n%s", want, r)
 		}

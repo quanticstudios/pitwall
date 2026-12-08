@@ -1122,7 +1122,8 @@ the branch's changes, `--file path` a file (repeat it for more), and
 
 pitwall writes the brief to `council/<pane>.md` in the state directory:
 the question, the context you picked and the rules. Seats change nothing,
-start no other agents and end their reply with a one-line `Position:`.
+start no other agents and end their reply with `Position:` and a few words
+naming their answer, the same words as another seat's when they agree.
 Each seat starts in its own pane of the tab, in the tab's folder, read
 only: Claude Code with `--permission-mode plan`, Codex with `-s read-only`,
 Antigravity with `--mode plan`. No layout shows these panes; `pitwall council [tab] --json` prints each
