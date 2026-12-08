@@ -101,6 +101,10 @@ func (p *Panel) ExpandFleet() bool {
 // it: a bare F then opens the fleet view.
 func (p *Panel) CrewFocused() bool { return p.crewKeys }
 
+// CouncilFocused reports whether the Council tab holds the keys, for
+// Space and Enter.
+func (p *Panel) CouncilFocused() bool { return p.cn.keys && p.view == ViewCouncil }
+
 // FocusCrew gives Crew the keyboard on its next frame, as when the fleet
 // view it opened closes.
 func (p *Panel) FocusCrew() { p.wantKeys = true }

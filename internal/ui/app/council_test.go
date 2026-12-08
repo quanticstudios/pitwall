@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -20,8 +21,15 @@ func TestCouncilHelpers(t *testing.T) {
 		}
 	}
 
-	turn := flow.Turn{Calls: []flow.Call{{Tool: "Edit", Arg: "a.go"}, {Tool: "Bash", Arg: "go test"}, {Tool: "Write", Arg: "b.go"}, {Tool: "Edit", Arg: "a.go"}}}
-	if got := editedFiles(turn); !slices.Equal(got, []string{"a.go", "b.go"}) {
+	if got := lastQuestion("Done. Should we change config.go? Say."); got != "Should we change config.go?" {
+		t.Errorf("a file name split the question: %q", got)
+	}
+
+	// A call names a base name: it takes the one changed file of that name,
+	// and none for a name two changed files share.
+	turn := flow.Turn{Calls: []flow.Call{{Tool: "Edit", Arg: "a.go"}, {Tool: "Bash", Arg: "go test"}, {Tool: "Write", Arg: "b.go"}, {Tool: "Edit", Arg: "a.go"}, {Tool: "Edit", Arg: "c.go"}}}
+	changed := []gitstat.FileStat{{Path: "internal/x/a.go"}, {Path: "b.go"}, {Path: "p/c.go"}, {Path: "q/c.go"}}
+	if got := editedFiles(turn, changed); !slices.Equal(got, []string{"internal/x/a.go", "b.go"}) {
 		t.Errorf("editedFiles = %v", got)
 	}
 
@@ -30,10 +38,14 @@ func TestCouncilHelpers(t *testing.T) {
 		{Provider: model.ProviderCodex, Seen: now, Windows: []flow.Window{{Minutes: 300, Used: 90}, {Minutes: 10080, Used: 58.4}}},
 		{Provider: model.ProviderCodex, Name: "spark", Windows: []flow.Window{{Minutes: 10080, Used: 99}}},
 	}
-	if w, peak := seatUsage(limits, model.ProviderCodex); w != 58 || peak != 90 {
+	if w, peak := seatUsage(limits, model.ProviderCodex, now); w != 58 || peak != 90 {
 		t.Errorf("seatUsage codex = %d, %v", w, peak)
 	}
-	if w, _ := seatUsage(limits, model.ProviderClaude); w != -1 {
+	limits[0].Windows[0].Resets = now.Add(-time.Minute) // the 5 h window reset: no reading of the new one
+	if _, peak := seatUsage(limits, model.ProviderCodex, now); peak != 58.4 {
+		t.Errorf("an expired window still counts: peak %v", peak)
+	}
+	if w, _ := seatUsage(limits, model.ProviderClaude, now); w != -1 {
 		t.Errorf("seatUsage with no limit = %d, want -1", w)
 	}
 

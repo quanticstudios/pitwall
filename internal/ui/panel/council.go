@@ -123,6 +123,7 @@ type CouncilAction struct {
 type councilUI struct {
 	q        widget.Editor
 	seeded   string          // the question q was filled from
+	pinned   bool            // q is a selection Ask the council brought, which no reply replaces
 	off      map[string]bool // context chips turned off, by key
 	rounds   int             // the pick, 0 for Convene.Rounds
 	follow   bool            // Follow up: Convene over a finished council
@@ -150,12 +151,19 @@ func (p *Panel) CouncilActions() []CouncilAction {
 // Convene's own when question is "".
 func (p *Panel) AskCouncil(question string) {
 	p.SetView(ViewCouncil)
-	p.cn.follow = true
+	p.cn.follow, p.cn.pinned = true, question != ""
 	p.cn.seeded = "\x00" // fill again on the next frame
 	if question != "" {
 		p.cn.q.SetText(question)
-		p.cn.seeded = question
 	}
+}
+
+// ResetCouncil drops the Convene draft: the question, the context left
+// out, the rounds picked and a follow-up, as for another tab.
+func (p *Panel) ResetCouncil() {
+	cn := &p.cn
+	cn.q.SetText("")
+	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.follow, cn.r1, cn.seat, cn.keys = "\x00", false, nil, 0, false, false, false, false
 }
 
 type councilStage uint8
@@ -204,7 +212,7 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 		cn.follow = false
 	}
 	cv := &in.Convene
-	if cn.seeded != cv.Question && (cn.seeded == "\x00" || cn.q.Text() == cn.seeded || cn.q.Len() == 0) {
+	if !cn.pinned && cn.seeded != cv.Question && (cn.seeded == "\x00" || cn.q.Text() == cn.seeded || cn.q.Len() == 0) {
 		cn.q.SetText(cv.Question)
 		cn.seeded = cv.Question
 	}
@@ -251,7 +259,7 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 				}
 			}
 			act(CouncilAction{Kind: CouncilConvene, Question: q, Context: ctx, Rounds: p.councilRounds(in)})
-			cn.follow, cn.r1, cn.seat = false, false, false
+			cn.follow, cn.r1, cn.seat, cn.pinned = false, false, false, false
 		}
 	}
 	for cn.stop.Clicked(gtx) {
@@ -278,9 +286,8 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 		cn.seat = !cn.seat
 	}
 	for cn.followB.Clicked(gtx) {
-		cn.follow = true
+		cn.follow, cn.pinned = true, true // an empty question, for a new one
 		cn.q.SetText("")
-		cn.seeded = ""
 		gtx.Execute(key.FocusCmd{Tag: &cn.q})
 	}
 	if v := in.Council; v != nil && v.Verdict != nil {

@@ -58,7 +58,7 @@ func (u *ui) keysHeld(st *model.State) bool {
 func (u *ui) keysHeldAboveWelcome(st *model.State) bool {
 	return u.modal.kind != modalNone || u.sidebar.Editing() || u.sidebar.Focused() || u.nav.tabMode || u.nav.paneMode || u.pal.open ||
 		u.offline || u.formHoldsKeys(st) || u.hints.on || u.paneMenu.pane != "" || u.browser.open || u.picker.open || u.panel.view.Editing() ||
-		u.panel.view.CrewFocused()
+		u.panel.view.CrewFocused() || u.panel.view.CouncilFocused()
 }
 
 // drawPeek draws nav.peek's pane in a card over the dimmed window, as the

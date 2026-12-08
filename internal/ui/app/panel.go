@@ -55,6 +55,7 @@ type sidePanel struct {
 	view panel.Panel
 
 	councilLine widget.Clickable // the chat's council notice, which opens the Council tab
+	ask         *councilAsk      // an Ask the council waiting for the panel to show its tab
 
 	mu        sync.Mutex
 	watching  string // pane id, provider and transcript Watch follows, "" for none
@@ -345,7 +346,16 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 		if u.panel.lastWS != "" && u.panel.lastWS != ws.ID {
 			u.saveTabView(u.panel.lastWS, u.panel.lastHadCrew)
 			u.panel.view.SetView(u.panel.tabView[ws.ID])
+			u.panel.view.ResetCouncil() // a draft belongs to the tab it was written in
 			u.panel.lastHadCrew = false
+		}
+		if a := u.panel.ask; a != nil && a.ws == ws.ID {
+			u.panel.ask = nil
+			if a.convene {
+				u.panel.view.AskCouncil(a.question)
+			} else {
+				u.panel.view.SetView(panel.ViewCouncil)
+			}
 		}
 		u.panel.lastWS = ws.ID
 		if c := findChat(st, ws.Chat); c != nil {

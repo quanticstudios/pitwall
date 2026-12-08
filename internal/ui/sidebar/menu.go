@@ -111,7 +111,8 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 		entries = append(entries, menuEntry{c: &s.menuItem[actGroupFolder], icon: projectIcon("folder"),
 			text: "Group tabs in " + baseName(ws.RepoRoot), hint: fmt.Sprint(n)})
 	}
-	if _, git := v.st.Stats[ws.ID]; git {
+	_, git := v.st.Stats[ws.ID]
+	if git {
 		diff, pr := ReviewBlocked(v.st, ws, s.GH)
 		entries = append(entries, menuEntry{c: &s.menuItem[actDiff], icon: icFileDiff, text: "View diff", sep: true, off: diff != "", hint: diff})
 		if p, ok := v.st.PRs[ws.ID]; ok && p.State != model.PRClosed {
@@ -122,6 +123,9 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 			entries = append(entries, menuEntry{c: &s.menuItem[actPR], icon: icGitPullRequest, text: "Create pull request", off: pr != "", hint: pr})
 		}
 		entries = append(entries, s.opinionEntries(v, ws)...)
+	}
+	if e, ok := s.councilEntry(ws, !git); ok {
+		entries = append(entries, e)
 	}
 	if s.CloseDoneWorkers && hasFinishedWorkers(v.st, ws.ID) {
 		entries = append(entries, menuEntry{c: &s.menuItem[actCloseDoneWorkers], icon: icCheck, text: "Close finished workers", sep: true})

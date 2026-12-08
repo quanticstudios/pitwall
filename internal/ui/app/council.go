@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
@@ -48,13 +50,30 @@ func (u *ui) councilBlocked(st *model.State, ws *model.Workspace) string {
 }
 
 // askCouncil opens tab ws's Council tab on Convene with question, ""
-// for the one from its agent's last reply.
+// for the one from its agent's last reply. The panel takes it once it
+// shows ws, after it has put that tab's own view back.
 func (u *ui) askCouncil(st *model.State, ws, question string) {
+	u.openCouncil(st, ws)
+	u.panel.ask = &councilAsk{ws: ws, question: question, convene: true}
+}
+
+// openCouncil shows tab ws's Council tab as it stands.
+func (u *ui) openCouncil(st *model.State, ws string) {
 	if ws != u.nav.workspace {
 		u.nav.selectWorkspace(st, ws, "")
 	}
 	u.nav.panelOpen = true
-	u.panel.view.AskCouncil(question)
+	u.panel.ask = &councilAsk{ws: ws}
+	if u.invalidate != nil {
+		u.invalidate()
+	}
+}
+
+// councilAsk is an Ask the council for tab ws that waits for the panel to
+// show ws; convene opens Convene with question, else Council as it stands.
+type councilAsk struct {
+	ws, question string
+	convene      bool
 }
 
 // councilInput fills in's Council, Convene and CouncilLive for tab ws.
@@ -75,11 +94,12 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 		cv.Context = append(cv.Context, panel.CouncilChip{Key: "diff", Label: "Branch diff", Add: s.Additions, Del: s.Deletions})
 	}
 	if in.Feed != nil && len(in.Feed.Turns) > 0 {
-		for _, f := range editedFiles(in.Feed.Turns[len(in.Feed.Turns)-1]) {
-			cv.Context = append(cv.Context, panel.CouncilChip{Key: "file:" + f, Label: filepath.Base(f), Mono: true})
+		for _, f := range editedFiles(in.Feed.Turns[len(in.Feed.Turns)-1], in.Files) {
+			cv.Context = append(cv.Context, panel.CouncilChip{Key: "file:" + f, Label: path.Base(f), Mono: true})
 		}
 	}
 	limits := u.limits.get()
+	now := time.Now()
 	for _, name := range u.cfg.Council.Seats {
 		ps, ok := u.cfg.FindPreset(name)
 		if !ok {
@@ -87,7 +107,7 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 		}
 		prov := agent.Identify("", ps.Agent)
 		m, e, _ := config.SplitArgs(ps.Agent, ps.Args)
-		used, peak := seatUsage(limits, prov)
+		used, peak := seatUsage(limits, prov, now)
 		cv.Seats = append(cv.Seats, panel.SeatInfo{Name: name, Provider: prov, Summary: panel.SeatSummary(prov, m, e), Limit: used,
 			SitsOut: u.cfg.Council.SitOutAt > 0 && peak >= u.cfg.Council.SitOutAt})
 	}
@@ -111,14 +131,15 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 // shortcut: reads the agent's main limits only, as the meter's label says
 // "weekly"; a model-group limit (Codex spark, Antigravity) shows its
 // agent's main one. Upgrade with fleet's checkUsage if that misleads.
-func seatUsage(limits []flow.Limit, provider model.Provider) (weekly int, peak float64) {
+func seatUsage(limits []flow.Limit, provider model.Provider, now time.Time) (weekly int, peak float64) {
 	weekly = -1
 	for _, l := range limits {
 		if l.Provider != provider || l.Name != "" || l.ID != "" || l.Profile != "" {
 			continue
 		}
 		for _, w := range l.Windows {
-			if w.Used < 0 {
+			// A window past its reset has no reading of the new one.
+			if w.Used < 0 || !w.Resets.IsZero() && !now.Before(w.Resets) {
 				continue
 			}
 			peak = max(peak, w.Used)
@@ -138,13 +159,22 @@ func lastQuestion(reply string) string {
 	if end < 0 {
 		return ""
 	}
-	start := strings.LastIndexAny(reply[:end], ".!?:\n") + 1
+	// A sentence ends at a stop and a space, so config.go stays whole.
+	start := 0
+	for i := end - 1; i > 0; i-- {
+		if reply[i] == ' ' && strings.ContainsRune(".!?:", rune(reply[i-1])) {
+			start = i + 1
+			break
+		}
+	}
 	q := strings.TrimSpace(reply[start : end+1])
 	return strings.Trim(q, "*_ ")
 }
 
-// editedFiles are the files turn t edited, at most three, newest first.
-func editedFiles(t flow.Turn) []string {
+// editedFiles are the changed files turn t edited, as paths from the
+// repo root, at most three, newest first. A call names only a base name,
+// so one that matches no changed file, or several, is left out.
+func editedFiles(t flow.Turn, changed []gitstat.FileStat) []string {
 	var out []string
 	for i := len(t.Calls) - 1; i >= 0 && len(out) < 3; i-- {
 		c := t.Calls[i]
@@ -153,8 +183,18 @@ func editedFiles(t flow.Turn) []string {
 		default:
 			continue
 		}
-		if f := strings.TrimSpace(c.Arg); f != "" && !strings.Contains(f, " ") && !slices.Contains(out, f) {
-			out = append(out, f)
+		name, match := strings.TrimSpace(c.Arg), ""
+		for _, f := range changed {
+			if path.Base(f.Path) == name {
+				if match != "" {
+					match = ""
+					break
+				}
+				match = f.Path
+			}
+		}
+		if match != "" && !slices.Contains(out, match) {
+			out = append(out, match)
 		}
 	}
 	return out
@@ -281,8 +321,7 @@ func (u *ui) councilLine(gtx gl.Context, st *model.State, ws *model.Workspace) g
 	}
 	th, btn := u.th, &u.panel.councilLine
 	for btn.Clicked(gtx) {
-		u.askCouncil(st, ws.ID, "")
-		u.panel.view.SetView(panel.ViewCouncil)
+		u.openCouncil(st, ws.ID)
 	}
 	icon := "check"
 	if ws.Council.Sitting() {

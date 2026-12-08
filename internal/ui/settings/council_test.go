@@ -45,6 +45,11 @@ func TestCouncilSettingsSave(t *testing.T) {
 	if strings.Contains(string(b), "seats") {
 		t.Errorf("no seats keeps the key:\n%s", b)
 	}
+	p.saveSeats([]string{"Quick", "Deep", "Standard", "Quick", "Deep", "Standard"})
+	if p.err == "" {
+		t.Error("a sixth seat saved")
+	}
+	p.err = ""
 	p.saveSeats([]string{"Quick", "Deep"})
 	p.saveValue("council", "chair", `"Deep"`)
 	loadFleetPage(t, p, path)

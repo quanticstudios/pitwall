@@ -67,11 +67,17 @@ func (s *Sidebar) opinionEntries(v *view, ws model.Workspace) []menuEntry {
 		why := OpinionBlocked(v.st, ws, s.Installed[r])
 		out = append(out, menuEntry{c: &s.menuItem[opinionAct[r]], icon: icEye, text: "Second opinion from " + ReviewerName(r), off: why != "", hint: why})
 	}
-	if s.Council != nil {
-		why := s.Council(ws)
-		out = append(out, menuEntry{c: &s.menuItem[actCouncil], icon: icCouncil, text: "Ask the council", off: why != "", hint: why})
-	}
 	return out
+}
+
+// councilEntry is the tab menu's Ask the council, greyed with the reason
+// when no council can start; ok is false without a Council callback.
+func (s *Sidebar) councilEntry(ws model.Workspace, sep bool) (e menuEntry, ok bool) {
+	if s.Council == nil {
+		return menuEntry{}, false
+	}
+	why := s.Council(ws)
+	return menuEntry{c: &s.menuItem[actCouncil], icon: icCouncil, text: "Ask the council", off: why != "", hint: why, sep: sep}, true
 }
 
 // Lucide's messages-square, for Ask the council.

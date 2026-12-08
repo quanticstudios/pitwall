@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"fmt"
 	"strings"
 
 	gl "gioui.org/layout"
@@ -21,6 +22,10 @@ func (p *Page) ShowCategory(name string) {
 
 // saveSeats writes list as [council] seats, removing the key when empty.
 func (p *Page) saveSeats(list []string) {
+	if len(list) > config.MaxCouncilSeats {
+		p.err = fmt.Sprintf("A council has at most %d seats. Remove one first.", config.MaxCouncilSeats)
+		return
+	}
 	if len(list) == 0 {
 		p.save("council", "seats", nil)
 		return
