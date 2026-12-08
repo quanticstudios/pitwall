@@ -292,7 +292,7 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	}
 	if v := in.Council; v != nil && v.Verdict != nil {
 		for cn.copyB.Clicked(gtx) {
-			gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(verdictText(v)))})
+			gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(v.Handoff()))})
 			cn.copied = gtx.Now
 		}
 		for cn.send.Clicked(gtx) {
@@ -513,47 +513,6 @@ func SeatSummary(p model.Provider, modelName, effort string) string {
 		}
 	}
 	return strings.Join(parts, ", ")
-}
-
-// handoff is what the tab's agent gets with the verdict, as Sent to
-// shows it.
-func handoff(c *Council) string {
-	v := c.Verdict
-	if !v.Parsed {
-		return v.Raw
-	}
-	h := fmt.Sprintf("The council agreed on %s and split on %d.", plural(len(v.Agreed), "point"), len(v.Splits))
-	if v.Next != "" {
-		h += " " + v.Next
-	}
-	return h
-}
-
-// verdictText is the verdict as Markdown, for Copy.
-func verdictText(c *Council) string {
-	v := c.Verdict
-	var b strings.Builder
-	fmt.Fprintf(&b, "Council verdict: %s\n\n", c.Question)
-	for _, a := range v.Agreed {
-		fmt.Fprintf(&b, "- %s\n", a)
-	}
-	for _, s := range v.Splits {
-		fmt.Fprintf(&b, "\nSplit: %s\n", s.Point)
-		for _, vt := range s.Votes {
-			side := "Against"
-			if vt.For {
-				side = "For"
-			}
-			fmt.Fprintf(&b, "- %s: %s, %s\n", vt.Seat, side, vt.Reason)
-		}
-	}
-	if v.Next != "" {
-		fmt.Fprintf(&b, "\nNext: %s\n", v.Next)
-	}
-	if !v.Parsed {
-		b.WriteString(v.Raw)
-	}
-	return b.String()
 }
 
 func seatOf(c *Council, name string) model.CouncilSeat {
@@ -1213,7 +1172,7 @@ func (d *drawer) verdict() []layout.Widget {
 	if agent == "" {
 		agent = "the agent"
 	}
-	if h := handoff(c); h != "" {
+	if h := c.Handoff(); h != "" {
 		lbl := "For " + agent
 		if !c.SentAt.IsZero() {
 			lbl = "Sent to " + agent
@@ -1225,7 +1184,8 @@ func (d *drawer) verdict() []layout.Widget {
 				func(gtx layout.Context) layout.Dimensions {
 					return rowFitMid(gtx, part{w: d.seatMark(chair.Provider)}, part{gap: gtx.Dp(6), w: d.text(th.MonoFont, th.Sp(theme.Small), d.c.muted, "council → "+agent, 1)})
 				},
-				d.text(th.UIFont, th.Sp(theme.Small), theme.Mix(d.c.muted, d.c.fg, 0.75), h, 0)),
+				// The chair's whole reply follows the note; Copy has all of it.
+				d.text(th.UIFont, th.Sp(theme.Small), theme.Mix(d.c.muted, d.c.fg, 0.75), h, 8)),
 				func(sz image.Point) {
 					rrect(gtx, image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, sz.Y)}, gtx.Dp(theme.RadiusPopover), th.SurfaceSecondary, theme.Transparent)
 				})

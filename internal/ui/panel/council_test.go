@@ -41,9 +41,6 @@ func TestCouncilPositions(t *testing.T) {
 	if took, n := seatTook(d.Seats[0]); took != (55+27+16)*time.Second || n != 2*16_000+1500 {
 		t.Fatalf("seatTook %v %d", took, n)
 	}
-	if got := handoff(d); got != "The council agreed on 3 points and split on 1. "+d.Verdict.Next {
-		t.Fatalf("handoff %q", got)
-	}
 	c.Phase = model.CouncilChairing
 	if got := councilStatus(c); got != "Fable is writing the verdict" {
 		t.Fatalf("status while chairing %q", got)

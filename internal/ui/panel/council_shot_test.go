@@ -91,6 +91,7 @@ func shotDone() *Council {
 			{Seat: "Fable", Reason: "a 1 s poll is fine here"},
 		}}},
 		Next: "Check each point against deliver.ts before you change anything, and say which you drop and why.",
+		Raw:  "Agreed: keep the queue on the delivery row in Postgres, claim due rows with FOR UPDATE SKIP LOCKED, add a partial index on next_attempt_at.\nSplit: wake the worker with LISTEN/NOTIFY. Neon and Astra for, Fable against.\nNext: check each point against deliver.ts first.",
 	}
 	return c
 }
