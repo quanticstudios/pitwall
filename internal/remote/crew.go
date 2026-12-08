@@ -502,6 +502,28 @@ func (s *Server) formAnswer(w http.ResponseWriter, r *http.Request, d Device) {
 	writeJSON200(w, map[string]any{})
 }
 
+// askStatus sends the status prompt to a worker's agent pane (proto.AskStatus).
+func (s *Server) askStatus(w http.ResponseWriter, r *http.Request, d Device) {
+	var req struct {
+		Tab  string `json:"tab"`
+		Pane string `json:"pane"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Tab == "" && req.Pane == "" {
+		http.Error(w, "name the tab or pane", http.StatusBadRequest)
+		return
+	}
+	if err := s.AskStatus(req.Tab, req.Pane); err != nil {
+		log.Printf("remote: %q: ask-status tab=%s pane=%s refused: %q", d.Name, req.Tab, req.Pane, err)
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	log.Printf("remote: %q: asked status for tab=%s pane=%s", d.Name, req.Tab, req.Pane)
+	writeJSON200(w, map[string]any{})
+}
+
 // peek serves a worker's redacted latest output peek on demand.
 func (s *Server) peek(w http.ResponseWriter, r *http.Request, _ Device) {
 	tab := r.URL.Query().Get("tab")

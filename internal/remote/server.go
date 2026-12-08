@@ -163,6 +163,7 @@ type Server struct {
 	Reply      func(pane string, at int64, text string) error
 	Press      func(pane string, at int64, label string) error
 	FormAnswer func(id, button string, cancel bool) error
+	AskStatus  func(tab, pane string) error
 	// Approve answers chat's pending approval request with allow,
 	// allow-session or deny, and AnswerInput its input request, through
 	// the chat's loop as the GUI's answers go.
@@ -446,6 +447,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.FormAnswer != nil {
 		mux.Handle("POST /api/form", sameOrigin(s.authed(s.formAnswer)))
+	}
+	if s.AskStatus != nil {
+		mux.Handle("POST /api/ask-status", sameOrigin(s.authed(s.askStatus)))
 	}
 	mux.Handle("POST /api/reply", sameOrigin(s.authed(func(w http.ResponseWriter, r *http.Request, d Device) {
 		var req struct {

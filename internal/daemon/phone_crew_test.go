@@ -216,4 +216,21 @@ func TestPhoneCrewWorkersHistoryPRPeekAndForms(t *testing.T) {
 	if !delivRes.Delivered || delivRes.Queued {
 		t.Fatalf("send to ready pane = %+v, want delivered=true queued=false", delivRes)
 	}
+
+	// POST /api/ask-status queues proto.AskStatusPrompt into the worker's delivery queue.
+	code, body = call("POST", "/api/ask-status", `{"tab":"w-ask","pane":"p-ask"}`)
+	if code != 200 {
+		t.Fatalf("POST /api/ask-status = %d %q", code, body)
+	}
+	d.mu.Lock()
+	var sawAsk bool
+	for _, l := range d.mail.queue["p-ask"] {
+		if l.text == proto.AskStatusPrompt {
+			sawAsk = true
+		}
+	}
+	d.mu.Unlock()
+	if !sawAsk {
+		t.Fatal("POST /api/ask-status did not queue AskStatusPrompt")
+	}
 }

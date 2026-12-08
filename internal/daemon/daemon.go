@@ -1665,6 +1665,8 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.seePane(m.Pane)
 	case proto.RespawnAs:
 		return d.respawnAs(ctx, m)
+	case proto.AskStatus:
+		return d.askStatus(ctx, m)
 	case proto.Answer:
 		return d.answerNotice(d.remoteAnswer(m.Pane, m.At, m.Allow))
 	case proto.Press:

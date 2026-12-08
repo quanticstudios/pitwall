@@ -121,6 +121,9 @@ func TestCrewHTTPRoutesAndFeedStream(t *testing.T) {
 		id, button string
 		cancel     bool
 	}
+	var asked struct {
+		tab, pane string
+	}
 	ch := make(chan struct{})
 	srv := &Server{
 		Dir:   dir,
@@ -149,6 +152,10 @@ func TestCrewHTTPRoutesAndFeedStream(t *testing.T) {
 		},
 		FormAnswer: func(id, button string, cancel bool) error {
 			formed.id, formed.button, formed.cancel = id, button, cancel
+			return nil
+		},
+		AskStatus: func(tab, pane string) error {
+			asked.tab, asked.pane = tab, pane
 			return nil
 		},
 		Peek: func(tab, pane string) ([]PeekLine, error) {
@@ -195,6 +202,18 @@ func TestCrewHTTPRoutesAndFeedStream(t *testing.T) {
 	r.Body.Close()
 	if r.StatusCode != 200 || formed.id != "f1" || formed.button != "ship" || formed.cancel {
 		t.Fatalf("form = status %d, got %+v", r.StatusCode, formed)
+	}
+
+	// POST /api/ask-status
+	r = do("POST", "/api/ask-status", `{"tab":"w1","pane":"p1"}`)
+	r.Body.Close()
+	if r.StatusCode != 200 || asked.tab != "w1" || asked.pane != "p1" {
+		t.Fatalf("ask-status = status %d, got %+v", r.StatusCode, asked)
+	}
+	r = do("POST", "/api/ask-status", `{}`)
+	r.Body.Close()
+	if r.StatusCode != 400 {
+		t.Fatalf("empty ask-status = status %d, want 400", r.StatusCode)
 	}
 
 	// GET /api/peek

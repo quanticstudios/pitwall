@@ -597,9 +597,13 @@ func fit(l *Lane, band Rect, right float32, measure func(string) float32) Label 
 // spaces, the first letter upper case. "" when only the ticket was there.
 func branchWords(branch, ticket string) string {
 	s := branch
-	// The ticket is a whole word: "eng-36000-x" keeps its digits.
-	if n := len(ticket); n > 0 && len(s) >= n && strings.EqualFold(s[:n], ticket) && (len(s) == n || s[n] == '-' || s[n] == '_') {
-		s = s[n:]
+	if ticket != "" {
+		// The ticket is a whole word: "eng-36000-x" keeps its digits.
+		if n := len(ticket); len(s) >= n && strings.EqualFold(s[:n], ticket) && (len(s) == n || s[n] == '-' || s[n] == '_') {
+			s = s[n:]
+		}
+	} else if rest, ok := cutBranchTicket(s); ok {
+		s = rest
 	}
 	s = strings.TrimSpace(strings.NewReplacer("-", " ", "_", " ").Replace(s))
 	if s == "" {
@@ -607,6 +611,35 @@ func branchWords(branch, ticket string) string {
 	}
 	r, n := utf8.DecodeRuneInString(s)
 	return strings.ToUpper(string(r)) + s[n:]
+}
+
+// cutBranchTicket strips a leading "<letters><alnum>-<digits>" ticket prefix
+// when followed by a separator (e.g. "eng-3722-turn-nav" -> "turn-nav").
+func cutBranchTicket(s string) (string, bool) {
+	dash := strings.IndexByte(s, '-')
+	if dash < 2 {
+		return "", false
+	}
+	if c := s[0]; !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+		return "", false
+	}
+	for i := 1; i < dash; i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+			return "", false
+		}
+	}
+	i := dash + 1
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == dash+1 {
+		return "", false
+	}
+	if i < len(s) && (s[i] == '-' || s[i] == '_') {
+		return s[i+1:], true
+	}
+	return "", false
 }
 
 // shorten cuts s and adds an ellipsis so it fits w, or returns "". It
