@@ -45,8 +45,12 @@ type fleetSheet struct {
 	list     layout.List
 	// cv holds the Crew drawer's state for the worker's answers, peek,
 	// message box, Open chat and Kill, which the sheet reuses.
-	cv      chatView
-	openBtn widget.Clickable // Open chat, when the orchestrator's Crew lacks the worker
+	cv          chatView
+	openBtn     widget.Clickable // Open chat, when the orchestrator's Crew lacks the worker
+	askBtn      widget.Clickable // Ask for status on a silent worker
+	askBusy     bool
+	askFeedback string
+	askErr      bool
 
 	winBtn  widget.Clickable // the messages dropdown
 	winOpen bool
@@ -277,6 +281,29 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 			a.openWorker(machine, localID(machine, l.Workspace))
 		}
 	}
+	lk := a.links[machine]
+	canAsk := l.Silent && l.Workspace != "" && lk != nil && lk.online && lk.hello.AskStatus
+	if s.askBtn.Clicked(gtx) && canAsk && !s.askBusy {
+		s.askBusy, s.askFeedback, s.askErr = true, "Sending…", false
+		laneID, tabID := l.ID, localID(machine, l.Workspace)
+		call := func(ctx context.Context, api chatAPI) error { return api.AskStatus(ctx, tabID, "") }
+		done := func(err error) {
+			if a.fleetUI.sheet.lane != laneID {
+				return
+			}
+			s.askBusy = false
+			if err != nil {
+				s.askFeedback, s.askErr = sentence(err.Error()), true
+				return
+			}
+			s.askFeedback, s.askErr = "Asked for status", false
+		}
+		if a.fleetUI.do != nil {
+			a.fleetUI.do(call, done)
+		} else {
+			a.do(machine, func(ctx context.Context, c *phone.Client) error { return call(ctx, c) }, done)
+		}
+	}
 	if s.winBtn.Clicked(gtx) {
 		s.winOpen = !s.winOpen
 	}
@@ -303,7 +330,7 @@ func (a *App) fleetSheetLayout(gtx C, now time.Time) {
 
 	ownCrew := a.fleetCrew(gtx, l, now)
 	msgs := s.shownMessages(now)
-	rows, msgAt := a.fleetSheetRows(machine, l, base, it, env, lu, found, now, ownCrew, len(msgs))
+	rows, msgAt := a.fleetSheetRows(machine, l, base, it, env, lu, found, canAsk, now, ownCrew, len(msgs))
 	size := gtx.Constraints.Max
 	s.scrim.Layout(gtx, func(gtx C) D {
 		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: size}.Op())
@@ -409,7 +436,7 @@ func fleetSections(l *graph.Lane, needs, hasCrew bool) []string {
 	return append(out, secDriver, secBranch, secLands)
 }
 
-func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew.Item, env chatEnv, lu *crewLaneUI, found bool, now time.Time, ownCrew []graph.Crew, messageCount int) (rows []layout.Widget, messageAt int) {
+func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew.Item, env chatEnv, lu *crewLaneUI, found, canAsk bool, now time.Time, ownCrew []graph.Crew, messageCount int) (rows []layout.Widget, messageAt int) {
 	th, s := a.th, &a.fleetUI.sheet
 	bg := th.SurfaceElevated
 	plain := func(str string) layout.Widget {
@@ -488,8 +515,32 @@ func (a *App) fleetSheetRows(machine string, l *graph.Lane, base string, it crew
 			title := "Worker"
 			if sec == secQuestion {
 				title = "Question"
+				if l.Silent && (!found || it.State != model.LaneNeedsYou) {
+					title = "Silent"
+				}
 			}
 			rows = append(rows, sheetHead(th, title))
+			if l.Silent && l.Workspace != "" {
+				rows = append(rows, func(gtx C) D {
+					return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx C) D {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								return crewActionButton(gtx, th, &s.askBtn, "Ask for status", crewBtnAccent, !canAsk || s.askBusy)
+							}),
+							layout.Rigid(func(gtx C) D {
+								if s.askFeedback == "" {
+									return D{}
+								}
+								col := fleetSheetMuted(th)
+								if s.askErr {
+									col = th.Readable(th.Red, bg)
+								}
+								return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 13, col, 2, s.askFeedback) })
+							}),
+						)
+					})
+				})
+			}
 			if found {
 				rows = append(rows, func(gtx C) D {
 					return box(gtx, th.Surface, th.BorderSubtle, 12, layout.Inset{}, func(gtx C) D {

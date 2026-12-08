@@ -2836,10 +2836,7 @@ with no number, looked it up by the stack's branch). Otherwise it polls the grou
 else by branch, in the orchestrator's repository. Closing the orchestrator
 stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
-worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet
-clear` drops one without closing its workers, and the plan survives
-closing and reopening its orchestrator. Plans change only over the local
-socket; the browser and the phone can read them.
+worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. Plans change only over the local socket; the browser and the phone can read them.
 
 #### Named agents
 
@@ -2994,7 +2991,16 @@ tasks hang off the task they wait for. An attached tab an orchestrator
 started directly shows as its worker, with a lane or without. A tab bound
 to one of its plan's tasks shows too, detached or not. A worker's ticket comes from its task, else from
 `--ticket`, else from a ticket id such as FEAT-12 in its tab name or
-branch. Worktrees of one repository, linked worktrees included, share one
+branch. Its title falls back from its task title, to its `--title` ticket
+title, to the agent's own terminal title, to the branch with the ticket
+split off. An idle worker records why it stopped — `reported` (with the
+newest line of its report), `silent` (no report), `unpushed` (said `DONE`
+with commits not yet pushed) or `shell` (a background shell still running) —
+and a silent worker past two minutes joins Needs you with **Ask for status**
+(also available from the CLI as `pitwall fleet ask <worker>` and from the phone), which queues
+`"Where are you? End with DONE, BLOCKED or what is next."` on its agent
+pane. Lanes with failing CI also carry the failed check names from the
+newest run. Worktrees of one repository, linked worktrees included, share one
 base rail. A failed worker with red checks on its own pull request
 and a recorded respawn reads Respawned; one that needs an answer reads
 asks instead. Hovering a worker shows its crew.

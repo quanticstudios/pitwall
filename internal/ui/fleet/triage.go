@@ -22,6 +22,7 @@ import (
 
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -39,6 +40,7 @@ type Row struct {
 	Ask    string // what a worker that needs you asks, in a few words: "asks to run a command"
 	Detail string // the ask's detail for the row's second line: the command or the question
 	CISent int    // how many times today pitwall sent the worker its failed checks
+	Ahead  int    // commits a done worker's branch has past its base on origin, 0 when unknown
 }
 
 // CISends is how many times auto_send_failures sends a worker its failed
@@ -69,7 +71,7 @@ func bucketOf(l *graph.Lane) Bucket {
 	switch {
 	case l.Queued:
 		return BucketQueued
-	case needsYou(l):
+	case inNeedsYou(l):
 		return BucketNeedsYou
 	case l.Stage == graph.StageMerged:
 		return BucketLanded
@@ -77,9 +79,27 @@ func bucketOf(l *graph.Lane) Bucket {
 	return BucketInFlight
 }
 
+// inNeedsYou reports whether l sits in Needs you: it asks, or it went silent.
+func inNeedsYou(l *graph.Lane) bool { return needsYou(l) || l.Silent }
+
+// stopped reports whether l's last turn ended without a report.
+func stopped(l *graph.Lane) bool { return l.Silent || l.Idle == graph.IdleSilent }
+
+// aheadText is "3 commits ahead", "" when unknown.
+func aheadText(n int) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n == 1:
+		return "1 commit ahead"
+	}
+	return strconv.Itoa(n) + " commits ahead"
+}
+
 // TriageGroups sorts g's lanes into the Triage groups, Needs you first,
-// leaving out empty groups. In flight puts failed workers first, then
-// stalled ones; every group keeps the map's order otherwise.
+// leaving out empty groups. Needs you puts silent workers below the ones
+// asking; In flight puts failed workers first, then stalled or stopped
+// ones; every group keeps the map's order otherwise.
 func TriageGroups(g graph.Graph, delta time.Duration) []TriageGroup {
 	var by [len(BucketNames)][]*graph.Lane
 	for _, l := range g.Lanes() {
@@ -90,12 +110,19 @@ func TriageGroups(g graph.Graph, delta time.Duration) []TriageGroup {
 		switch {
 		case l.Attention == graph.AttentionFailed:
 			return 0
-		case stalled(l, delta):
+		case stalled(l, delta), stopped(l):
 			return 1
 		}
 		return 2
 	}
 	slices.SortStableFunc(by[BucketInFlight], func(a, b *graph.Lane) int { return urgency(a) - urgency(b) })
+	quiet := func(l *graph.Lane) int {
+		if needsYou(l) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(by[BucketNeedsYou], func(a, b *graph.Lane) int { return quiet(a) - quiet(b) })
 	var out []TriageGroup
 	for b, ls := range by {
 		if len(ls) > 0 {
@@ -256,7 +283,7 @@ func prText(l *graph.Lane) string {
 // StateLine is a Triage row's state column: what to do or what is
 // happening, then a quieter second line.
 func StateLine(l *graph.Lane, r Row, g graph.Graph, delta time.Duration) (string, string) {
-	mins := strconv.Itoa(int(laneStateFor(l, delta).Minutes())) + "m"
+	mins := idleMins(l, delta)
 	box := ""
 	if l.Timebox > 0 {
 		box = strconv.Itoa(int(laneElapsed(l, delta).Minutes())) + " of " + strconv.Itoa(int(l.Timebox.Minutes())) + " min"
@@ -277,15 +304,29 @@ func StateLine(l *graph.Lane, r Row, g graph.Graph, delta time.Duration) (string
 		return cmp.Or(r.Ask, "asks you something"), "waiting " + mins
 	case l.Attention == graph.AttentionFailed && l.Ring != nil && l.Ring.CI == model.CheckFail:
 		s := "CI failed"
+		if n := len(l.FailedChecks); n > 0 {
+			s = l.FailedChecks[0]
+			if n > 1 {
+				s += " +" + strconv.Itoa(n-1)
+			}
+			s += " failed"
+		}
+		sent := ""
 		switch {
 		case l.Escalated:
-			s = "CI failed, respawned"
+			sent = "respawned"
 		case r.CISent > 0:
-			s += ", sent " + strconv.Itoa(min(r.CISent, CISends)) + "/" + strconv.Itoa(CISends)
+			sent = "sent " + strconv.Itoa(min(r.CISent, CISends)) + "/" + strconv.Itoa(CISends)
 		}
-		return s, join(prText(l), box)
+		return s, join(prText(l), sent, box)
 	case l.Attention == graph.AttentionFailed:
 		return "agent error", join(prText(l), box)
+	case stopped(l):
+		ended := "last turn ended without DONE"
+		if !l.StateSince.IsZero() {
+			ended = "last turn ended " + l.StateSince.Local().Format("15:04") + " without DONE"
+		}
+		return "stopped " + mins + ", no report", ended
 	case l.Stage == graph.StageMerged:
 		return strings.TrimSpace("merged " + prText(l)), ""
 	case l.Stage == graph.StageCI && l.Ring != nil && l.Ring.CI == model.CheckPass:
@@ -294,6 +335,12 @@ func StateLine(l *graph.Lane, r Row, g graph.Graph, delta time.Duration) (string
 		return "CI running", join(prText(l), box)
 	case l.Stage == graph.StagePR:
 		return "PR open", join(prText(l), box)
+	case l.Idle == graph.IdleReported:
+		return "reported " + mins, cmp.Or(quoted(l.ReportLine), box)
+	case l.Idle == graph.IdleUnpushed:
+		return "done " + mins + ", not pushed", join(aheadText(r.Ahead), box)
+	case l.Idle == graph.IdleShell:
+		return "background shell " + mins, "its turn ended with a shell still running"
 	case stalled(l, delta):
 		return "stalled " + mins, box
 	case l.State == model.LaneDone:
@@ -306,15 +353,17 @@ func StateLine(l *graph.Lane, r Row, g graph.Graph, delta time.Duration) (string
 	return "working " + mins, box
 }
 
-// Triage sizes in dp: the mock's 56 px rows and 208 px track column.
+// Triage sizes in dp: the mock's 56 px rows, 80 px with a button, and its
+// 236 px track and 248 px state columns.
 const (
 	triColH    unit.Dp = 28
 	triGroupH  unit.Dp = 30
 	triRowH    unit.Dp = 56
+	triAskH    unit.Dp = 80
 	triLandedH unit.Dp = 40
 	statusH    unit.Dp = 30
-	trackW             = 208
-	stateW             = 168
+	trackW             = 236
+	stateW             = 248
 	textX              = 52
 )
 
@@ -322,7 +371,10 @@ const (
 type triageUI struct {
 	list      layout.List
 	rows      map[string]*widget.Clickable
-	seg       [2]widget.Clickable // the switch: Triage, Timeline
+	asks      map[string]*widget.Clickable // each silent row's Ask for status
+	ask       widget.Clickable             // the inspector's Ask for status
+	act       Act                          // what a row's button asked this frame
+	seg       [2]widget.Clickable          // the switch: Triage, Timeline
 	filter    widget.Editor
 	filtering bool // the filter field has the keyboard
 	reveal    bool // scroll the selected row into view on the next frame
@@ -340,7 +392,7 @@ func selFill(th *theme.Theme) color.NRGBA { return theme.Mix(th.Surface, th.Prim
 func (v *View) layoutTriage(gtx layout.Context, th *theme.Theme, f Frame, r image.Rectangle) {
 	t := &v.tri
 	if t.rows == nil {
-		t.rows = map[string]*widget.Clickable{}
+		t.rows, t.asks = map[string]*widget.Clickable{}, map[string]*widget.Clickable{}
 	}
 	delta := clockDelta(gtx.Now, f.Now)
 	groups := TriageGroups(f.Graph, delta)
@@ -510,10 +562,26 @@ func (v *View) drawRow(gtx layout.Context, th *theme.Theme, f Frame, l *graph.La
 		v.picked = l.ID
 		gtx.Execute(key.FocusCmd{Tag: v})
 	}
+	ask := t.asks[l.ID]
+	if l.Silent && ask == nil {
+		ask = new(widget.Clickable)
+		t.asks[l.ID] = ask
+	}
+	if ask != nil {
+		for ask.Clicked(gtx) {
+			v.Selected, v.picked = l.ID, l.ID
+			if l.Silent {
+				t.act = Act{Kind: ActAskStatus, Lane: l.ID}
+			}
+		}
+	}
 	landed := bucketOf(l) == BucketLanded
 	w, h := gtx.Constraints.Max.X, gtx.Dp(triRowH)
-	if landed {
+	switch {
+	case landed:
 		h = gtx.Dp(triLandedH)
+	case l.Silent:
+		h = gtx.Dp(triAskH)
 	}
 	sz := image.Pt(w, h)
 	selected := l.ID == v.Selected
@@ -557,8 +625,9 @@ func (v *View) drawRow(gtx layout.Context, th *theme.Theme, f Frame, l *graph.La
 		title := cmp.Or(l.Title, l.Ticket, l.Branch)
 		p.textW(graph.Point{X: textX, Y: line1}, semi(th.UIFont), theme.Body, theme.Mix(bg, th.Fg, alpha), title, textW)
 		x := float32(textX)
-		if l.Ticket != "" && l.Ticket != title {
-			x += p.text(graph.Point{X: x, Y: line2}, mono(th), theme.Small, th.TextQuiet, l.Ticket) + 8
+		// With no ticket, the branch takes its slot.
+		if tk := cmp.Or(l.Ticket, l.Branch); tk != "" && tk != title {
+			x += p.textW(graph.Point{X: x, Y: line2}, mono(th), theme.Small, th.TextQuiet, tk, textW/2) + 8
 		}
 		sub, subF, subC := RoleText(l), th.UIFont, th.Muted
 		switch {
@@ -583,16 +652,31 @@ func (v *View) drawRow(gtx layout.Context, th *theme.Theme, f Frame, l *graph.La
 	if l.Queued {
 		c1 = th.Muted
 	}
+	top := mid - float32(th.Sp(theme.Body))*1.3
+	if l.Silent {
+		top = 8
+	}
 	if s2 == "" || landed {
 		rtext(p, W-16, line1, th.UIFont, theme.Body, c1, s1, stateW)
 	} else {
-		rtext(p, W-16, mid-float32(th.Sp(theme.Body))*1.3, th.UIFont, theme.Body, c1, s1, stateW)
-		rtext(p, W-16, mid+2, th.UIFont, theme.Small, th.Muted, s2, stateW)
+		rtext(p, W-16, top, th.UIFont, theme.Body, c1, s1, stateW)
+		rtext(p, W-16, top+float32(th.Sp(theme.Body))*1.3+2, th.UIFont, theme.Small, th.Muted, s2, stateW)
 	}
 	d := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		pointer.CursorPointer.Add(gtx.Ops)
 		return layout.Dimensions{Size: sz}
 	})
+	if l.Silent {
+		// Drawn over the row's own clickable so it takes the press.
+		g := gtx
+		g.Constraints.Min = image.Point{}
+		m := op.Record(gtx.Ops)
+		bd := kit.Button(g, th, ask, kit.Secondary, kit.Small, "Ask for status")
+		call := m.Stop()
+		o := op.Offset(image.Pt(w-gtx.Dp(16)-bd.Size.X, h-gtx.Dp(8)-bd.Size.Y)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		o.Pop()
+	}
 	return d
 }
 
@@ -671,10 +755,33 @@ func drawTrack(p pen, x0, y float32, l *graph.Lane, col, bg color.NRGBA) {
 	case l.Attention == graph.AttentionFailed:
 		p.disc(at, 6.5, col)
 		p.icon(at, 11, glyphFailed, bg)
+	case stopped(l):
+		// A dashed ring round a stop square.
+		p.dashedRing(at, 5.2, 1.6, col, bg)
+		sq := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 1.8, Y: at.Y - 1.8}).Round(), Max: p.pt(graph.Point{X: at.X + 1.8, Y: at.Y + 1.8}).Round()}
+		paint.FillShape(p.gtx.Ops, col, clip.UniformRRect(sq, int(p.dp(0.8))).Op(p.gtx.Ops))
+	case l.Idle == graph.IdleReported:
+		p.ring(at, 5.2, 1.8, col, bg)
+		// glyphIdle's bars blur together this small.
+		for _, dx := range []float32{-1.5, 1.5} {
+			p.line([]graph.Point{{X: at.X + dx, Y: at.Y - 2.2}, {X: at.X + dx, Y: at.Y + 2.2}}, 1.4, col, nil)
+		}
+	case l.Idle == graph.IdleShell:
+		p.ring(at, 5.2, 1.8, col, bg)
+		for _, dx := range []float32{-2.6, 0, 2.6} {
+			p.line([]graph.Point{{X: at.X + dx - 0.6, Y: at.Y}, {X: at.X + dx + 0.6, Y: at.Y}}, 1.4, col, nil)
+		}
+	case l.Idle == graph.IdleUnpushed:
+		p.ring(at, 5.2, 1.8, col, theme.Mix(bg, col, 0.2))
+		p.icon(at, 9, glyphDone, col)
 	case finished(l), l.Stage == graph.StageCI && l.Ring != nil && l.Ring.CI == model.CheckPass:
 		p.disc(at, 6.5, col)
 		p.icon(at, 11, glyphDone, bg)
 	default:
+		if l.State == model.LaneWorking {
+			p.breathRing(at, 8.5, col, p.gtx.Now)
+			Breathe(p.gtx, true)
+		}
 		p.ring(at, 5, 2, col, bg)
 		p.disc(at, 2, col)
 	}
@@ -764,7 +871,7 @@ func (v *View) drawStatus(gtx layout.Context, th *theme.Theme, f Frame, r image.
 	mid := float32(r.Dy()) / p.px / 2
 	ty := mid - float32(th.Sp(theme.Small))*0.68
 	right := W - 14
-	hints := [][2]string{{"/", "filter"}, {"n", "next asking"}, {"v", "view"}, {"j k", "move"}}
+	hints := [][2]string{{"/", "filter"}, {"y d", "answer"}, {"n", "next asking"}, {"v", "view"}, {"j k", "move"}}
 	for _, h := range hints {
 		if right < W*0.45 {
 			break
@@ -858,7 +965,7 @@ func (v *View) closeFilter(gtx layout.Context) {
 func nextAsking(g graph.Graph, order []string, selected string) string {
 	needs := map[string]bool{}
 	for _, l := range g.Lanes() {
-		if !l.Queued && needsYou(l) {
+		if !l.Queued && inNeedsYou(l) {
 			needs[l.ID] = true
 		}
 	}
@@ -872,9 +979,10 @@ func nextAsking(g graph.Graph, order []string, selected string) string {
 	return ""
 }
 
-// AnyNeedsYou reports whether a worker in g waits on the user.
+// AnyNeedsYou reports whether a worker in g waits on the user, or went
+// silent.
 func AnyNeedsYou(g graph.Graph) bool {
-	return slices.ContainsFunc(g.Lanes(), func(l *graph.Lane) bool { return !l.Queued && needsYou(l) })
+	return slices.ContainsFunc(g.Lanes(), func(l *graph.Lane) bool { return !l.Queued && inNeedsYou(l) })
 }
 
 // layoutTriageView is Layout in Triage: the header, the list, the status
@@ -900,6 +1008,9 @@ func (v *View) layoutTriageView(gtx layout.Context, th *theme.Theme, f Frame) Re
 	event.Op(gtx.Ops, v)
 	a.Pop()
 	v.layoutTriage(gtx, th, f, image.Rect(0, bar, listW, max(bar, size.Y-status)))
+	if a := v.tri.act; a.Kind != ActNone {
+		res.Act, v.tri.act = a, Act{}
+	}
 	v.drawStatus(gtx, th, f, image.Rect(0, max(bar, size.Y-status), listW, size.Y))
 	if l != nil {
 		ia, visible := v.drawInspector(gtx, th, f, l, base, image.Rect(listW, bar, size.X, size.Y))

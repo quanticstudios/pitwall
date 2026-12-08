@@ -224,9 +224,11 @@ func TestTrainAndText(t *testing.T) {
 				t.Errorf("%s has a train at %v, want none", lb.Lane.ID, x)
 			}
 		case "w3", "w4":
-			want := d.StageX(graph.StageWorking)
-			if !ok || x != want {
-				t.Errorf("%s train at %v %v, want Working %v", lb.Lane.ID, x, ok, want)
+			// Through Working to Pushed by its timebox, at most a little past the mark.
+			w := d.StageX(graph.StageWorking)
+			f := min(float32(lb.Lane.Elapsed)/float32(lb.Lane.Timebox), timeboxOver)
+			if want := w + f*(TimeboxMark(&d)-w); !ok || x != want || x <= w || x > d.StageX(graph.StagePushed) {
+				t.Errorf("%s train at %v %v, want %v of the way to the timebox at %v", lb.Lane.ID, x, ok, f, want)
 			}
 		case "w5", "w6":
 			want := d.StageX(graph.StageCI)
@@ -399,8 +401,8 @@ func TestDoneWithoutPushStaysDashed(t *testing.T) {
 		if lb.Lane != l {
 			continue
 		}
-		if x, end := solidX(&d, lb), lb.Path[len(lb.Path)-1].X; x != d.StageX(graph.StageWorking) || x >= end {
-			t.Fatalf("a finished turn with no push is solid to %v (rail %v), want Working %v", x, end, d.StageX(graph.StageWorking))
+		if x, end := solidX(&d, lb), lb.Path[len(lb.Path)-1].X; x != stageAt(&d, l) || x >= end || x >= d.StageX(graph.StagePushed) {
+			t.Fatalf("a finished turn with no push is solid to %v (rail %v), want its timebox progress %v", x, end, stageAt(&d, l))
 		}
 		return
 	}
@@ -493,24 +495,6 @@ func TestStackedHatchHits(t *testing.T) {
 		if end := lb.Path[len(lb.Path)-1].X; end != d.StageX(graph.StagePR) {
 			t.Errorf("%v: w4's route ends at %v, want its ring at PR", w, end)
 		}
-	}
-}
-
-func TestPlannedStackedHatchDoesNotHit(t *testing.T) {
-	h := newHarness(Fake(shotNow))
-	h.frame(0)
-	d := &h.v.d
-	lb := laneBox(t, d, laneOf(t, h.f, "w4"))
-	p := f32.Pt(float32(h.v.origin.X)+d.StageX(graph.StageCI)-25, float32(h.v.origin.Y)+lb.Y)
-	h.move(p)
-	h.frame(time.Millisecond)
-	if h.res.Hover.Kind != graph.HitNone {
-		t.Errorf("hover beside planned PR = %+v, want no hit", h.res.Hover)
-	}
-	h.click(p)
-	h.frame(time.Millisecond)
-	if h.res.Picked != "" {
-		t.Errorf("click beside planned PR picked %q, want no pick", h.res.Picked)
 	}
 }
 
@@ -1071,24 +1055,21 @@ func TestWorkingHeadActivityAndReduceMotion(t *testing.T) {
 	h := newHarness(fakeThreeNoPlan(shotNow))
 	h.frame(0)
 	wake, ok := h.r.WakeupTime()
-	if !ok || wake.IsZero() {
-		t.Fatalf("working head wakeup = %v %v, want timed future wakeup (never every frame)", wake, ok)
-	}
-	if got := wake.Sub(h.now); got < time.Second || got != workTick {
-		t.Fatalf("working head wakeup delta = %v, want %v (>= 1s)", got, workTick)
-	}
-	if workSpinAngle(shotNow) == workSpinAngle(shotNow.Add(time.Second)) {
-		t.Error("spinner angle did not advance over 1s")
+	if want := nextBreath(h.now); !ok || !wake.Equal(want) {
+		t.Fatalf("working head wakeup = %v %v, want the next breath at %v", wake, ok, want)
 	}
 
-	// Render two moments 1s apart: working head (w2) changes pixels, needs-you head (w1) stays still.
+	// Render two moments half a breath apart, at its low and its high:
+	// the working head (w2) changes pixels, the needs-you head (w1) stays
+	// still. render's last frame is 3 s past the frame's Now.
+	low := time.UnixMilli(shotNow.UnixMilli() / breathPeriod.Milliseconds() * breathPeriod.Milliseconds())
 	headDiff := func(a, b *image.RGBA, f Frame, v *View, id string) int {
 		lb := laneBox(t, &v.d, laneOf(t, f, id))
 		tx, _ := TrainX(&v.d, lb)
 		cx, cy := v.origin.X+int(tx), v.origin.Y+int(lb.Y)
 		diff := 0
-		for y := cy - 10; y <= cy+10; y++ {
-			for x := cx - 10; x <= cx+10; x++ {
+		for y := cy - 12; y <= cy+12; y++ {
+			for x := cx - 12; x <= cx+12; x++ {
 				p, q := a.RGBAAt(x, y), b.RGBAAt(x, y)
 				if far(p.R, q.R) || far(p.G, q.G) || far(p.B, q.B) {
 					diff++
@@ -1097,22 +1078,23 @@ func TestWorkingHeadActivityAndReduceMotion(t *testing.T) {
 		}
 		return diff
 	}
-	f0 := fakeThreeNoPlan(shotNow)
-	f1 := fakeThreeNoPlan(shotNow.Add(time.Second))
+	f0 := fakeThreeNoPlan(low.Add(-3 * time.Second))
+	f1 := fakeThreeNoPlan(low.Add(breathPeriod/2 - 3*time.Second))
 	v0, v1 := &View{}, &View{}
 	img0 := render(t, theme.Dark(), image.Pt(1440, 900), v0, f0, nil)
 	img1 := render(t, theme.Dark(), image.Pt(1440, 900), v1, f1, nil)
 	if d := headDiff(img0, img1, f0, v0, "w2"); d == 0 {
-		t.Error("working head pixels did not change between t0 and t0+1s")
+		t.Error("working head pixels did not change between the breath's low and high")
 	}
 	if d := headDiff(img0, img1, f0, v0, "w1"); d != 0 {
 		t.Errorf("needs-you head changed %d pixels, want static", d)
 	}
 
-	// Under reduce_motion: no spinner/pulse wakeup, only the minute timer, and static working head pixels.
+	// Under reduce_motion: the ring sits still, no breath wakeup, only the
+	// minute timer.
 	anim.SetReduced(true)
-	if workSpinAngle(shotNow.Add(time.Second)) != 0 || workPulseAlpha(shotNow.Add(time.Second)) != 0 {
-		t.Error("reduce_motion did not zero spinner angle and pulse alpha")
+	if BreathAlpha(low) != BreathStill || BreathAlpha(low.Add(breathPeriod/2)) != BreathStill {
+		t.Error("reduce_motion did not hold the ring still")
 	}
 	hr := newHarness(fakeThreeNoPlan(shotNow))
 	hr.frame(0)
@@ -1364,7 +1346,7 @@ func TestHeadLabelsStateDurationAndStallTransition(t *testing.T) {
 	}
 }
 
-func TestSameNamedStacksAndContiguousOwnerBrackets(t *testing.T) {
+func TestSameNamedStacks(t *testing.T) {
 	prev := anim.Reduced()
 	anim.SetReduced(false)
 	t.Cleanup(func() { anim.SetReduced(prev) })
@@ -1404,11 +1386,6 @@ func TestSameNamedStacksAndContiguousOwnerBrackets(t *testing.T) {
 			t.Errorf("stable same-named stack ring %q restarted animation", k)
 		}
 	}
-	// Non-contiguous rows for orch-a (separated by orch-b) produce 2 bracket runs,
-	// so orch-a's bracket never wraps orch-b's row.
-	if runs := h.v.ownerSpan["orch-a"]; len(runs) != 2 {
-		t.Fatalf("orch-a bracket runs = %v, want 2 separate runs", runs)
-	}
 }
 
 func TestDoneStackWorkersRenderHeadLabelAndDistinctLineColor(t *testing.T) {
@@ -1439,12 +1416,12 @@ func TestDoneStackWorkersRenderHeadLabelAndDistinctLineColor(t *testing.T) {
 
 			for _, id := range []string{"w1", "w2"} {
 				lb := laneBox(t, &v.d, laneOf(t, f, id))
-				hx := v.origin.X + int(v.d.StageX(lb.Lane.Stage))
+				hx := v.origin.X + int(stageAt(&v.d, lb.Lane))
 				hy := v.origin.Y + int(lb.Y)
-				// A done check ring extends to radius ~9.5 dp, past a bare 7 dp line (half-width 3.5).
+				// A done check ring extends to radius ~7.5 dp, past a bare 4 dp line (half-width 2).
 				ringPx := 0
 				for dx := -3; dx <= 3; dx++ {
-					for _, dy := range []int{-9, -8, 8, 9} {
+					for _, dy := range []int{-7, -6, 6, 7} {
 						if near(img.RGBAAt(hx+dx, hy+dy), tc.th.StateDone) {
 							ringPx++
 						}
@@ -1453,8 +1430,8 @@ func TestDoneStackWorkersRenderHeadLabelAndDistinctLineColor(t *testing.T) {
 				if ringPx < 4 {
 					t.Errorf("%s (%v): missing done check-ring head at (%d,%d): %d ring pixels", id, lb.Lane.Stage, hx, hy, ringPx)
 				}
-				// Label text sits to the right of the check ring (x+17..x+65), drawn in ink(th, StateDone).
-				// Sample above/below the 7 dp horizontal line (|dy| >= 4) so a bare solid line cannot satisfy this.
+				// Label text sits to the right of the check ring (x+15..x+80), drawn in ink(th, StateDone).
+				// Sample above/below the 4 dp horizontal line (|dy| >= 4) so a bare solid line cannot satisfy this.
 				wantInk := ink(tc.th, tc.th.StateDone)
 				labelPx := 0
 				for x := hx + 17; x <= hx+80; x++ {
@@ -1518,7 +1495,7 @@ func TestEveryWorkerLaneHasHeadAndLabel(t *testing.T) {
 					t.Errorf("%s/%s: merged head = %+v, want headMerged at %v", name, l.ID, head, end)
 				}
 			case finished(l):
-				wantX := min(d.StageX(l.Stage), end.X)
+				wantX := min(stageAt(&d, l), end.X)
 				wantAt := pathPoint(lb.Path, wantX)
 				wantLabel := map[graph.Stage]string{
 					graph.StageClaimed: "claimed · done",
@@ -1593,14 +1570,14 @@ func TestEveryWorkerLaneHasHeadAndLabel(t *testing.T) {
 		},
 		Activities: []model.Activity{
 			{PaneID: "porch", WorkspaceID: "orch", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
-			{PaneID: "p1", WorkspaceID: "g-done-work", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
-			{PaneID: "p2", WorkspaceID: "g-done-push", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p1", WorkspaceID: "g-done-work", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
+			{PaneID: "p2", WorkspaceID: "g-done-push", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
 			// g-started-idle has no activity yet (queued task just claimed).
-			{PaneID: "p4", WorkspaceID: "g-started-done", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p4", WorkspaceID: "g-started-done", Provider: model.ProviderClaude, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
 			{PaneID: "p5", WorkspaceID: "own-base", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
-			{PaneID: "p6", WorkspaceID: "own-before-ring", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
-			{PaneID: "p7", WorkspaceID: "solo-done", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
-			{PaneID: "p8", WorkspaceID: "solo-merged", Provider: model.ProviderCodex, State: model.StateCompleted, UpdatedAt: now},
+			{PaneID: "p6", WorkspaceID: "own-before-ring", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
+			{PaneID: "p7", WorkspaceID: "solo-done", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
+			{PaneID: "p8", WorkspaceID: "solo-merged", Provider: model.ProviderCodex, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: now},
 		},
 		Stats: map[string]model.BranchStats{
 			"g-done-push":     {Pushed: true, DefaultBranch: "main"},

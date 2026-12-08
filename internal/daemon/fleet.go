@@ -436,6 +436,75 @@ func (d *Daemon) respawnAs(ctx context.Context, m proto.RespawnAs) error {
 	return err
 }
 
+// askStatus sends proto.AskStatusPrompt to the worker's agent pane through the
+// normal delivery queue, the same path pitwall send uses.
+func (d *Daemon) askStatus(ctx context.Context, m proto.AskStatus) error {
+	d.mu.Lock()
+	var pane, chatID string
+	switch {
+	case m.Pane != "":
+		if c := d.chats[m.Pane]; c != nil {
+			if m.Workspace != "" && c.cfg.Workspace != m.Workspace {
+				d.mu.Unlock()
+				return fmt.Errorf("chat %s is not in tab %s", m.Pane, m.Workspace)
+			}
+			chatID = m.Pane
+		} else {
+			i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == m.Pane })
+			if i < 0 {
+				d.mu.Unlock()
+				return fmt.Errorf("no pane %s", m.Pane)
+			}
+			p := d.st.Panes[i]
+			if m.Workspace != "" && p.WorkspaceID != m.Workspace {
+				d.mu.Unlock()
+				return fmt.Errorf("pane %s is not in tab %s", m.Pane, m.Workspace)
+			}
+			if p.Exited {
+				d.mu.Unlock()
+				return fmt.Errorf("pane %s has exited", m.Pane)
+			}
+			if !model.IsAgent(d.paneProvider(p.ID)) {
+				d.mu.Unlock()
+				return fmt.Errorf("pane %s runs no agent", m.Pane)
+			}
+			pane = p.ID
+		}
+	case m.Workspace != "":
+		w := d.workspace(m.Workspace)
+		if w == nil {
+			d.mu.Unlock()
+			return fmt.Errorf("no tab %s", m.Workspace)
+		}
+		if w.Chat != "" && d.chats[w.Chat] != nil {
+			chatID = w.Chat
+		} else {
+			for _, ap := range d.st.AgentPanes(*w) {
+				if !ap.Pane.Exited {
+					pane = ap.Pane.ID
+					break
+				}
+			}
+			if pane == "" {
+				d.mu.Unlock()
+				return fmt.Errorf("tab %s has no running agent", m.Workspace)
+			}
+		}
+	default:
+		d.mu.Unlock()
+		return fmt.Errorf("ask status needs a worker tab or pane")
+	}
+	d.mu.Unlock()
+	if chatID != "" {
+		return chatRefusal(d.chatRequest(ctx, proto.ChatSend{Chat: chatID, Text: proto.AskStatusPrompt}))
+	}
+	if err := d.send(proto.Send{Pane: pane, Text: proto.AskStatusPrompt}); err != nil {
+		return err
+	}
+	d.recordPrompt(pane)
+	return nil
+}
+
 // shipVerb is how a respawn brief ends: push, or only commit when a later
 // stage follows and pushes.
 func shipVerb(push bool) string {

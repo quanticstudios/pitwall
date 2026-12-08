@@ -350,6 +350,16 @@ func TestFleetInspectorActs(t *testing.T) {
 	if !slices.Contains(b.Sent(), any(proto.RespawnAs{Workspace: "w3", Pane: "pw3", Preset: "Opus high"})) {
 		t.Fatal("Respawn as sent no RespawnAs")
 	}
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActAskStatus, Lane: "w3"}, workers["w3"], f.Inspect)
+	if !slices.Contains(b.Sent(), any(proto.AskStatus{Workspace: "w3", Pane: "pw3"})) {
+		t.Fatalf("Ask for status sent no AskStatus: %+v", b.Sent())
+	}
+	u.b = &levelBackend{FakeBackend: b.FakeBackend, level: proto.AskStatusLevel - 1}
+	before := len(b.Sent())
+	u.fleetAct(&st, fleet.Act{Kind: fleet.ActAskStatus, Lane: "w3"}, workers["w3"], f.Inspect)
+	if len(b.Sent()) != before || !u.fleet.noteErr {
+		t.Fatalf("older daemon should refuse ActAskStatus: sent %d -> %d, noteErr=%v", before, len(b.Sent()), u.fleet.noteErr)
+	}
 }
 
 // TestFleetAltF: in the aide preset, Alt+F opens and closes Fleet while the

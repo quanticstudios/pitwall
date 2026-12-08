@@ -11,6 +11,20 @@ import (
 const FleetViewLevel = 122
 const FleetViewActionsLevel = 123
 
+// AskStatusLevel is the level that added AskStatus.
+const AskStatusLevel = 130
+
+// AskStatusPrompt is the exact message AskStatus queues for a worker's agent.
+const AskStatusPrompt = "Where are you? End with DONE, BLOCKED or what is next."
+
+// AskStatus sends AskStatusPrompt to a worker's agent pane through the normal
+// delivery queue. Workspace names the worker's tab; Pane may also name a
+// specific agent pane inside Workspace.
+type AskStatus struct {
+	Workspace string
+	Pane      string
+}
+
 // RespawnAs starts Preset in place of the agent of worker tab Workspace,
 // as the fleet view's Respawn as asks: the new agent starts before the old
 // one closes, and a failure leaves the old one running and says why in

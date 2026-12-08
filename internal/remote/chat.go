@@ -380,7 +380,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 	if !send("hello", map[string]any{"device": d.Name, "version": s.Version, "web": s.Web != nil, "models": Models, "efforts": Efforts, "upload": s.Upload != nil, "files": s.Folder != nil,
 		"start": s.Start != nil, "close": s.CloseTab != nil, "restart": s.Restart != nil,
 		"screen": s.Screen != nil, "key": s.Key != nil, "stop": s.Stop != nil,
-		"press": s.Press != nil, "form": s.FormAnswer != nil, "peek": s.Peek != nil, "fleet": s.Fleet != nil, "usage": s.Usage != nil}) {
+		"press": s.Press != nil, "form": s.FormAnswer != nil, "peek": s.Peek != nil, "fleet": s.Fleet != nil, "usage": s.Usage != nil, "askStatus": s.AskStatus != nil}) {
 		return
 	}
 	log.Printf("remote: %q opened the stream", d.Name)
@@ -426,7 +426,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 		if pane != "" && chat && !s.chatEvents(&view, tabs, pane, send) {
 			return
 		}
-		if fleetWake != nil && fleetChanged && !s.Fleet.fleetEvent(&lastFleet, send) {
+		if fleetWake != nil && fleetChanged && !s.Fleet.fleetEvent(s.now(), &lastFleet, send) {
 			return
 		}
 		fresh, chat, fleetChanged = false, false, false
@@ -447,6 +447,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 		case <-poll.C:
 			fresh = true // question pages can change without another activity hook
 			chat = wake == nil || view.log != nil
+			fleetChanged = true // silence crosses SilentAfter without another activity hook
 		case <-ping.C:
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return

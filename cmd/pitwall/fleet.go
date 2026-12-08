@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
@@ -29,6 +30,8 @@ const fleetUsage = `usage:
                           set or clear this cycle's model cast on the fleet plan
   pitwall fleet clear [--session <name>] [--tab <tab>]
                           drop a plan without closing its workers
+  pitwall fleet ask [--session <name>] <worker>
+                          ask a worker for its status (tab address, @pane or ticket)
   Set, cast and clear use the calling tab when --tab is omitted.`
 
 func runFleet(args []string, in io.Reader, out, errOut io.Writer) int {
@@ -61,7 +64,7 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		flags.BoolVar(&clearCast, "clear", false, "")
 	case "ls":
 		flags.BoolVar(&jsonOut, "json", false, "")
-	case "choose":
+	case "choose", "ask":
 	default:
 		return fmt.Errorf("unknown command %q\n%s", command, fleetUsage)
 	}
@@ -77,8 +80,11 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		if clearCast && len(pos) > 0 || !clearCast && len(pos) == 0 {
 			return errors.New(fleetUsage)
 		}
-	} else if len(pos) > 1 || (command == "ls" || command == "clear") && len(pos) != 0 || command == "choose" && len(pos) != 1 {
+	} else if len(pos) > 1 || (command == "ls" || command == "clear") && len(pos) != 0 || (command == "choose" || command == "ask") && len(pos) != 1 {
 		return errors.New(fleetUsage)
+	}
+	if command == "ask" {
+		return fleetAsk(*session, pos[0])
 	}
 	req := map[string]any{}
 	var hasStages bool
@@ -174,6 +180,27 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(data)
 	}
 	return printFleet(out, data)
+}
+
+func fleetAsk(session, target string) error {
+	conn, err := dialCLI()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	m, err := syncMsg(conn)
+	if err != nil {
+		return err
+	}
+	if m.Level < proto.AskStatusLevel {
+		return errors.New("this daemon is older than pitwall fleet ask; restart it to ask a worker for its status")
+	}
+	wsID, paneID, err := control.ResolveFleetWorker(m.State, envCaller(session), target)
+	if err != nil {
+		return err
+	}
+	_, err = syncMsg(conn, proto.AskStatus{Workspace: wsID, Pane: paneID})
+	return err
 }
 
 type fleetMapRow struct {

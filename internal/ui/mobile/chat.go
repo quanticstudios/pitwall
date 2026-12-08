@@ -49,6 +49,7 @@ type chatAPI interface {
 	Answer(ctx context.Context, pane string, at int64, allow bool) error
 	Press(ctx context.Context, pane string, at int64, label string) error
 	FormAnswer(ctx context.Context, id, button string, cancel bool) error
+	AskStatus(ctx context.Context, tab, pane string) error
 	Question(ctx context.Context, pane, id string, option int, text string) error
 	Approve(ctx context.Context, chat, request, decision, reason string) error
 	Input(ctx context.Context, chat, request string, answers map[string][]string) error
@@ -82,9 +83,9 @@ type chatEnv struct {
 	// CanScreen, CanKey and CanStop are the machine serving the Screen
 	// view, its keys and Stop; an older daemon serves none.
 	CanScreen, CanKey, CanStop bool
-	// CanPress, CanForm and CanPeek are the machine serving Crew's menu
-	// press, button-only form answer and on-demand worker peek routes.
-	CanPress, CanForm, CanPeek bool
+	// CanPress, CanForm, CanPeek and CanAskStatus are the machine serving
+	// Crew's menu press, button-only form answer, worker peek and ask-status routes.
+	CanPress, CanForm, CanPeek, CanAskStatus bool
 	// Host is the machine the tab runs on, "" for the paired computer
 	// itself; Hosts are the machines, for the tag's color and up state.
 	Host  string

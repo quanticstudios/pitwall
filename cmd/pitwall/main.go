@@ -192,7 +192,7 @@ const usage = `usage:
   pitwall fork [tab|pane] [--worktree name] [-n name]
                             fork Claude Code or Codex into a new tab
   pitwall worktree <cmd>     ls, new, lanes, rm, prune: this repo's git worktrees and the fleet lanes (see pitwall worktree)
-  pitwall fleet <cmd>        set, ls, choose, cast, clear: manage fleet plans (see pitwall fleet --help)
+  pitwall fleet <cmd>        set, ls, choose, cast, clear, ask: manage fleet plans (see pitwall fleet --help)
   pitwall agents <cmd>       ls, why: list named agents and explain model casting (see pitwall agents --help)
   pitwall models [--sources] print model scores per axis (--sources: boards behind each score)
   pitwall completion <shell>  bash, zsh, fish: print the shell's completion script, e.g.

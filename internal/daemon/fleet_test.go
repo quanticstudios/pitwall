@@ -14,6 +14,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
 // fleetDaemon has a parent tab "p" with pane "pa" and its worker "w",
@@ -326,4 +327,44 @@ func TestFleetRespawnKeepsGuard(t *testing.T) {
 		}
 	}
 	t.Fatal("no respawned pane")
+}
+
+func TestAskStatusQueuesPrompt(t *testing.T) {
+	s := fleetSettings()
+	d, _ := fleetDaemon(t, time.Now(), &s)
+	// Mark the worker busy so the queued letter stays in d.mail.queue for inspection.
+	d.mu.Lock()
+	d.st.Activities = append(d.st.Activities, model.Activity{
+		PaneID: "wa", WorkspaceID: "w", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: time.Now(),
+	})
+	d.mu.Unlock()
+
+	if err := d.handle(t.Context(), proto.AskStatus{Workspace: "w"}); err != nil {
+		t.Fatalf("AskStatus by workspace: %v", err)
+	}
+	d.mu.Lock()
+	q := slices.Clone(d.mail.queue["wa"])
+	d.mail.queue["wa"] = nil
+	d.mu.Unlock()
+	if len(q) != 1 || q[0].text != proto.AskStatusPrompt {
+		t.Fatalf("queue after AskStatus(workspace) = %+v, want 1 letter %q", q, proto.AskStatusPrompt)
+	}
+
+	if err := d.handle(t.Context(), proto.AskStatus{Workspace: "w", Pane: "wa"}); err != nil {
+		t.Fatalf("AskStatus by pane: %v", err)
+	}
+	d.mu.Lock()
+	q = slices.Clone(d.mail.queue["wa"])
+	d.mail.queue["wa"] = nil
+	d.mu.Unlock()
+	if len(q) != 1 || q[0].text != proto.AskStatusPrompt {
+		t.Fatalf("queue after AskStatus(pane) = %+v, want 1 letter %q", q, proto.AskStatusPrompt)
+	}
+
+	if err := d.handle(t.Context(), proto.AskStatus{Workspace: "missing"}); err == nil {
+		t.Fatal("AskStatus accepted missing workspace")
+	}
+	if err := d.handle(t.Context(), proto.AskStatus{Workspace: "w", Pane: "pa"}); err == nil {
+		t.Fatal("AskStatus accepted pane belonging to another workspace")
+	}
 }

@@ -644,3 +644,195 @@ func TestStageAt(t *testing.T) {
 		}
 	}
 }
+
+func TestLaneTitleFallback(t *testing.T) {
+	f := newFx()
+	f.tab("o", "", "/r", "main")
+	f.tab("w-task", "o", "/r", "eng-3720-task-branch")
+	f.tab("w-ticket", "o", "/r", "eng-3721-ticket-branch")
+	f.tab("w-agent", "o", "/r", "eng-3722-turn-nav")
+	f.tab("w-generic", "o", "/r", "eng-3723-code-picker")
+	f.tab("w-branch", "o", "/r", "eng-3725-issue-screen")
+	f.tab("w-noticket", "o", "/r", "eng-3722-turn-nav")
+
+	// Set FleetMeta.Title on w-task and w-ticket (task title must win over ticket title).
+	f.st.Workspaces[1].FleetMeta = model.FleetMeta{Ticket: "ENG-3720", Title: "Ticket fallback"}
+	f.st.Workspaces[2].FleetMeta = model.FleetMeta{Ticket: "ENG-3721", Title: "Attachment previews"}
+	f.st.Workspaces[3].FleetMeta = model.FleetMeta{Ticket: "ENG-3722"}
+	f.st.Workspaces[4].FleetMeta = model.FleetMeta{Ticket: "ENG-3723"}
+	f.st.Workspaces[5].FleetMeta = model.FleetMeta{Ticket: "ENG-3725"}
+
+	// Agent terminal titles: real on w-task, w-ticket, w-agent; generic on w-generic.
+	f.st.Panes[1].Title = "Agent title should lose to task"
+	f.st.Panes[2].Title = "Agent title should lose to ticket"
+	f.st.Panes[3].Title = "Turn navigation in chat"
+	f.st.Panes[4].Title = "Claude Code"
+
+	f.st.Fleet["o"] = model.FleetPlan{
+		Tasks: []model.FleetTask{
+			{ID: "t1", Ticket: "ENG-3720", Title: "Task title wins", Workspace: "w-task"},
+			{ID: "q1", Ticket: "ENG-3729", Title: "Queued task title"},
+		},
+	}
+
+	g := f.build()
+	byID := map[string]*Lane{}
+	for _, l := range g.Lanes() {
+		byID[l.ID] = l
+	}
+	for _, tc := range []struct {
+		id, title, from string
+	}{
+		{"w-task", "Task title wins", "task"},
+		{"w-ticket", "Attachment previews", "ticket"},
+		{"w-agent", "Turn navigation in chat", "agent"},
+		{"w-generic", "Code picker", "branch"},
+		{"w-branch", "Issue screen", "branch"},
+		{"w-noticket", "Turn nav", "branch"},
+		{"o/q1", "Queued task title", "task"},
+	} {
+		l := byID[tc.id]
+		if l == nil {
+			t.Fatalf("missing lane %s", tc.id)
+		}
+		if l.Title != tc.title || l.TitleFrom != tc.from {
+			t.Errorf("%s: Title=%q TitleFrom=%q, want %q %q", tc.id, l.Title, l.TitleFrom, tc.title, tc.from)
+		}
+	}
+}
+
+func TestLaneIdleKinds(t *testing.T) {
+	f := newFx()
+	f.tab("o", "", "/r", "main")
+	f.tab("w-work", "o", "/r", "eng-1-work")
+	f.tab("w-rep", "o", "/r", "eng-2-rep")
+	f.tab("w-silent", "o", "/r", "eng-3-silent")
+	f.tab("w-unpushed", "o", "/r", "eng-4-unpushed")
+	f.tab("w-pushed", "o", "/r", "eng-5-pushed")
+	f.tab("w-shell", "o", "/r", "eng-6-shell")
+
+	f.st.Activities = []model.Activity{
+		{PaneID: "pw-work", WorkspaceID: "w-work", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: t0.Add(-1 * time.Minute)},
+		{PaneID: "pw-rep", WorkspaceID: "w-rep", Provider: model.ProviderClaude, State: model.StateCompleted, ReportStatus: model.ReportProgress, UpdatedAt: t0.Add(-1 * time.Minute)},
+		{PaneID: "pw-silent", WorkspaceID: "w-silent", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: t0.Add(-1 * time.Minute)},
+		{PaneID: "pw-unpushed", WorkspaceID: "w-unpushed", Provider: model.ProviderClaude, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: t0.Add(-4 * time.Minute)},
+		{PaneID: "pw-pushed", WorkspaceID: "w-pushed", Provider: model.ProviderClaude, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: t0.Add(-4 * time.Minute)},
+		{PaneID: "pw-shell", WorkspaceID: "w-shell", Provider: model.ProviderClaude, State: model.StateWorking, Background: true, UpdatedAt: t0.Add(-3 * time.Minute)},
+	}
+	f.st.Reports = map[string][]model.Report{
+		"po": {
+			{Tab: "w-rep", Pane: "pw-rep", Status: model.ReportProgress, Line: "Older report", Turn: 1, At: t0.Add(-5 * time.Minute)},
+			{Tab: "w-rep", Pane: "pw-rep", Status: model.ReportProgress, Line: "Picker drawn, keys next", Turn: 2, At: t0.Add(-1 * time.Minute)},
+			// Stale report from an earlier turn on w-silent must not hide the new silent turn.
+			{Tab: "w-silent", Pane: "pw-silent", Status: model.ReportProgress, Line: "Old turn", Turn: 1, At: t0.Add(-10 * time.Minute)},
+			{Tab: "w-pushed", Pane: "pw-pushed", Status: model.ReportDone, Line: "All pushed", Turn: 1, At: t0.Add(-4 * time.Minute)},
+		},
+	}
+	f.st.Stats["w-unpushed"] = model.BranchStats{Ahead: 2, Pushed: false, DefaultBranch: "main"}
+	f.st.Stats["w-pushed"] = model.BranchStats{Ahead: 2, Pushed: true, DefaultBranch: "main"}
+
+	g := f.build()
+	byID := map[string]*Lane{}
+	for _, l := range g.Lanes() {
+		byID[l.ID] = l
+	}
+
+	if l := byID["w-work"]; l.Idle != "" || l.ReportLine != "" || l.Silent {
+		t.Errorf("w-work: idle=%q line=%q silent=%v", l.Idle, l.ReportLine, l.Silent)
+	}
+	if l := byID["w-rep"]; l.Idle != IdleReported || l.ReportLine != "Picker drawn, keys next" || l.Silent {
+		t.Errorf("w-rep: idle=%q line=%q silent=%v", l.Idle, l.ReportLine, l.Silent)
+	}
+	if l := byID["w-silent"]; l.Idle != IdleSilent || l.ReportLine != "" || l.Silent {
+		t.Errorf("w-silent (1m): idle=%q line=%q silent=%v", l.Idle, l.ReportLine, l.Silent)
+	}
+	if l := byID["w-unpushed"]; l.Idle != IdleUnpushed || l.Silent {
+		t.Errorf("w-unpushed: idle=%q silent=%v", l.Idle, l.Silent)
+	}
+	if l := byID["w-pushed"]; l.Idle == IdleUnpushed || l.Silent {
+		t.Errorf("w-pushed: idle=%q silent=%v, must not be unpushed or silent", l.Idle, l.Silent)
+	}
+	if l := byID["w-shell"]; l.Idle != IdleShell || l.Silent {
+		t.Errorf("w-shell: idle=%q silent=%v", l.Idle, l.Silent)
+	}
+}
+
+func TestLaneSilentRuleCrossAndClear(t *testing.T) {
+	f := newFx()
+	f.tab("o", "", "/r", "main")
+	f.tab("w", "o", "/r", "eng-3725-issue-screen")
+	ended := t0
+	f.st.Activities = []model.Activity{
+		{PaneID: "pw", WorkspaceID: "w", Provider: model.ProviderClaude, State: model.StateCompleted, ReportStatus: model.ReportProgress, UpdatedAt: ended},
+	}
+
+	// Before SilentAfter (1m59s): idle silent, not yet Silent or NeedsYou.
+	l := Build(Input{State: f.st, Now: ended.Add(SilentAfter - time.Second)}).Lanes()[0]
+	if l.Idle != IdleSilent || l.Silent || l.Attention != AttentionNone {
+		t.Fatalf("before SilentAfter: idle=%q silent=%v att=%v", l.Idle, l.Silent, l.Attention)
+	}
+
+	// Crossing SilentAfter (2m): Silent=true and AttentionNeedsYou, not yet Stalled.
+	l = Build(Input{State: f.st, Now: ended.Add(SilentAfter)}).Lanes()[0]
+	if l.Idle != IdleSilent || !l.Silent || l.Attention != AttentionNeedsYou || l.Stalled(ended.Add(SilentAfter)) {
+		t.Fatalf("at SilentAfter: idle=%q silent=%v att=%v stalled=%v", l.Idle, l.Silent, l.Attention, l.Stalled(ended.Add(SilentAfter)))
+	}
+
+	// Crossing StallAfter (10m): stays Silent + NeedsYou AND Stalled stays true.
+	atStall := ended.Add(StallAfter)
+	l = Build(Input{State: f.st, Now: atStall}).Lanes()[0]
+	if !l.Silent || l.Attention != AttentionNeedsYou || !l.Stalled(atStall) {
+		t.Fatalf("at StallAfter: silent=%v att=%v stalled=%v", l.Silent, l.Attention, l.Stalled(atStall))
+	}
+
+	// Later gets a report: clears Silent and Attention, becomes IdleReported with ReportLine.
+	f.st.Reports = map[string][]model.Report{
+		"po": {{Tab: "w", Pane: "pw", Status: model.ReportProgress, Line: "Drawing the empty state", Turn: 1, At: ended.Add(3 * time.Minute)}},
+	}
+	l = Build(Input{State: f.st, Now: ended.Add(4 * time.Minute)}).Lanes()[0]
+	if l.Idle != IdleReported || l.ReportLine != "Drawing the empty state" || l.Silent || l.Attention != AttentionNone {
+		t.Fatalf("after report: idle=%q line=%q silent=%v att=%v", l.Idle, l.ReportLine, l.Silent, l.Attention)
+	}
+
+	// Later starts working: clears Idle, Silent, ReportLine, and Attention.
+	f.st.Reports = nil
+	f.st.Activities[0] = model.Activity{PaneID: "pw", WorkspaceID: "w", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: ended.Add(5 * time.Minute)}
+	l = Build(Input{State: f.st, Now: ended.Add(6 * time.Minute)}).Lanes()[0]
+	if l.Idle != "" || l.ReportLine != "" || l.Silent || l.Attention != AttentionNone {
+		t.Fatalf("after starting work: idle=%q line=%q silent=%v att=%v", l.Idle, l.ReportLine, l.Silent, l.Attention)
+	}
+}
+
+func TestLaneFailedChecks(t *testing.T) {
+	f := newFx()
+	f.tab("o", "", "/r", "main")
+	f.tab("w-fail", "o", "/r", "eng-3702-ci")
+	f.tab("w-pass", "o", "/r", "eng-3703-ci")
+	f.act("w-fail", model.StateWorking)
+	f.act("w-pass", model.StateWorking)
+	f.st.PRs["w-fail"] = model.PR{
+		Number: 688, State: model.PROpen, Base: "main",
+		Checks: []model.Check{
+			{Name: "build", State: model.CheckPass},
+			{Name: "test (ubuntu-latest)", State: model.CheckFail},
+			{Name: "vet", State: model.CheckPass},
+			{Name: "race", State: model.CheckFail},
+		},
+	}
+	f.st.PRs["w-pass"] = model.PR{
+		Number: 689, State: model.PROpen, Base: "main",
+		Checks: []model.Check{{Name: "build", State: model.CheckPass}},
+	}
+	g := f.build()
+	byID := map[string]*Lane{}
+	for _, l := range g.Lanes() {
+		byID[l.ID] = l
+	}
+	want := []string{"test (ubuntu-latest)", "race"}
+	if got := byID["w-fail"].FailedChecks; !slices.Equal(got, want) {
+		t.Errorf("w-fail FailedChecks = %v, want %v", got, want)
+	}
+	if got := byID["w-pass"].FailedChecks; len(got) != 0 {
+		t.Errorf("w-pass FailedChecks = %v, want empty", got)
+	}
+}

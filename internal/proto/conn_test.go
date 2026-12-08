@@ -104,6 +104,7 @@ func allMessages() []any {
 		Commands{Pane: "a", ID: 12},
 		CommandResult{Pane: "a", ID: 12, Integrated: true, More: true, Blocks: []vt.CommandBlock{{Command: "false", Output: "failed\n", ExitCode: 1, Finished: true, StatusKnown: true}}},
 		RespawnAs{Workspace: "w", Pane: "p", Preset: "Deep"},
+		AskStatus{Workspace: "w", Pane: "p"},
 		FleetMessages{ID: 3, Since: time.Unix(1700000000, 0).UTC(), AfterSeq: 2, AfterID: "m2", Session: "s", Workspace: "w", Limit: 4},
 		FleetMessagesResult{ID: 3, Messages: []model.FleetMessage{{ID: "m1", At: time.Unix(1700000000, 0).UTC(), Kind: model.FleetNudge, Excerpt: "hi"}}, Err: "partial"},
 		SearchAll{ID: 123, Query: "Error"},

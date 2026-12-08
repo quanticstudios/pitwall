@@ -58,6 +58,7 @@ func (demoAPI) Press(ctx context.Context, pane string, at int64, label string) e
 	return nil
 }
 func (demoAPI) FormAnswer(ctx context.Context, id, button string, cancel bool) error { return nil }
+func (demoAPI) AskStatus(ctx context.Context, tab, pane string) error                { return nil }
 func (demoAPI) Question(ctx context.Context, pane, id string, option int, text string) error {
 	return nil
 }
@@ -278,7 +279,7 @@ func demoChat(state string) (*chatView, chatEnv, bool) {
 		}
 		env.Tab.Workers = workers
 		env.Attach = true
-		env.CanClose, env.CanPress, env.CanForm, env.CanPeek = true, true, true, true
+		env.CanClose, env.CanPress, env.CanForm, env.CanPeek, env.CanAskStatus = true, true, true, true, true
 		env.OpenTab = func(string) bool { return true }
 		if state != "crew-idle" {
 			c.feed = &flow.Feed{

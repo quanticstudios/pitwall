@@ -62,14 +62,15 @@ type Thumb struct {
 type ActKind int
 
 const (
-	ActNone     ActKind = iota
-	ActAnswer           // Option of Inspect.Options was clicked
-	ActShow             // show the worker's tab and close Fleet
-	ActPeek             // peek at the worker's tab over the map
-	ActRespawn          // respawn the worker as Preset, confirmed
-	ActBuild            // sign off the design: Build it
-	ActSendBack         // send the design back to the designer
-	ActSpec             // open the sign-off's spec in the reader
+	ActNone      ActKind = iota
+	ActAnswer            // Option of Inspect.Options was clicked
+	ActShow              // show the worker's tab and close Fleet
+	ActPeek              // peek at the worker's tab over the map
+	ActRespawn           // respawn the worker as Preset, confirmed
+	ActBuild             // sign off the design: Build it
+	ActSendBack          // send the design back to the designer
+	ActSpec              // open the sign-off's spec in the reader
+	ActAskStatus         // ask a silent worker for its status
 )
 
 // Act is one thing the user asked of the selected worker in a frame.
@@ -409,9 +410,12 @@ func inspCast(gtx layout.Context, th *theme.Theme, f Frame, l *graph.Lane) layou
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
+// titleFrom says where a lane's title came from, by Lane.TitleFrom.
+var titleFrom = map[string]string{"task": "from the plan", "ticket": "from its ticket", "agent": "from the agent", "branch": "from the branch"}
+
 // inspFacts is the inspector's key-value block: the named agent, driver, why
-// it was picked, loaded skills, the one it replaced, the branch, and where the
-// work lands.
+// it was picked, loaded skills, the one it replaced, the branch, where the
+// title came from, and where the work lands.
 func inspFacts(l *graph.Lane, base string) [][2]string {
 	var kv [][2]string
 	if l.Agent != "" {
@@ -432,6 +436,9 @@ func inspFacts(l *graph.Lane, base string) [][2]string {
 	}
 	if l.Branch != "" {
 		kv = append(kv, [2]string{"Branch", l.Branch})
+	}
+	if s := titleFrom[l.TitleFrom]; s != "" {
+		kv = append(kv, [2]string{"Title", s})
 	}
 	if l.Spec != "" {
 		kv = append(kv, [2]string{"Spec", l.Spec})
@@ -497,6 +504,14 @@ func statePillText(l *graph.Lane, delta time.Duration) string {
 		return "Failed"
 	case l.Stage == graph.StageMerged:
 		return "Merged"
+	case stopped(l):
+		return "Stopped"
+	case l.Idle == graph.IdleReported:
+		return "Reported"
+	case l.Idle == graph.IdleShell:
+		return "Background"
+	case l.Idle == graph.IdleUnpushed:
+		return "Done"
 	case stalled(l, delta):
 		return "Stalled"
 	case l.State == model.LaneIdle:
@@ -528,7 +543,7 @@ func meter(gtx layout.Context, th *theme.Theme, l *graph.Lane, now time.Time) la
 	el := meterElapsed(l, now)
 	e, box := int(el.Minutes()), int(l.Timebox.Minutes())
 	left, right := MeterText(l, now)
-	if box <= 0 || l.Queued || finished(l) {
+	if box <= 0 || l.Queued || stoppedClock(l) {
 		return txt(th, th.UIFont, theme.Body, th.Muted, left, 2)(gtx)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -565,6 +580,12 @@ func meterElapsed(l *graph.Lane, now time.Time) time.Duration {
 	return el
 }
 
+// stoppedClock is a finished lane whose timebox no longer counts; an
+// unpushed one keeps its meter, as nothing has shipped yet.
+func stoppedClock(l *graph.Lane) bool {
+	return finished(l) && l.Idle != graph.IdleUnpushed
+}
+
 // MeterText is the meter's two labels: "38 of 30 min, small lane" and
 // "past timebox", or one line for a finished or queued lane.
 func MeterText(l *graph.Lane, now time.Time) (string, string) {
@@ -572,7 +593,7 @@ func MeterText(l *graph.Lane, now time.Time) (string, string) {
 	switch {
 	case l.Queued:
 		return "Not started yet", ""
-	case finished(l):
+	case stoppedClock(l):
 		return fmt.Sprintf("%s after %d min", StateText(l), e), ""
 	case box <= 0:
 		return fmt.Sprintf("%d min, no timebox", e), ""

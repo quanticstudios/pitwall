@@ -408,6 +408,17 @@ func (u *ui) fleetAct(st *model.State, a fleet.Act, w *panel.Worker, in fleet.In
 		}
 		u.fleetNote(w.ID, "Respawning as "+a.Preset+"…", false)
 		u.fleet.respawnPane, u.fleet.oldRefusal = a.Pane, oldRefusal
+	case fleet.ActAskStatus:
+		if u.link().Level < proto.Since(proto.AskStatus{}) {
+			u.fleetNote(w.ID, "The daemon runs an older pitwall; update it to ask for status from here", true)
+			return
+		}
+		pane := cmp.Or(a.Pane, w.PaneID)
+		if !u.send(proto.AskStatus{Workspace: w.ID, Pane: pane}) {
+			u.fleetNote(w.ID, "Not connected to the daemon", true)
+			return
+		}
+		u.fleetNote(w.ID, "Asked for status", false)
 	}
 }
 
@@ -644,7 +655,9 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		id := l.ID
 		row := u.crewWorker(&fs, w, fs.WorkerRow(*w), false)
 		workers[id] = &row
-		f.Rows[id] = fleetRow(&row, u.fleet.msgs, now)
+		r := fleetRow(&row, u.fleet.msgs, now)
+		r.Ahead = fs.Stats[w.ID].Ahead
+		f.Rows[id] = r
 		f.Paths[id] = fs.LivePath(*w)
 		own := u.crewWorkers(&fs, *w)
 		if id == u.fleet.view.Selected {

@@ -334,7 +334,9 @@ const Version = 18
 //
 // Level 129 added StageStep.Pane so wait --children can list each finished
 // stage's pane id while the daemon retains its reply.
-const Level = 129
+//
+// Level 130 added AskStatus for asking a silent worker for its status.
+const Level = 130
 
 const FacesLevel = 128
 const StagesLevel = 127
@@ -659,6 +661,8 @@ func Since(msg any) int {
 		return FacesLevel
 	case ReopenSignOff:
 		return StagesLevel
+	case AskStatus:
+		return AskStatusLevel
 	case RespawnAs:
 		return FleetViewActionsLevel
 	case FleetMessages:
@@ -1625,7 +1629,7 @@ var Messages = []any{
 	DismissNotice{},
 	Search{}, SearchResult{},
 	Commands{}, CommandResult{},
-	RespawnAs{}, FleetMessages{}, FleetMessagesResult{},
+	RespawnAs{}, AskStatus{}, FleetMessages{}, FleetMessagesResult{},
 	Answer{},
 	WorktreeQuery{}, WorktreeInfo{}, DeleteWorktree{},
 	Text{}, TextResult{},

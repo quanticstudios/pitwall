@@ -658,7 +658,7 @@ func (a *App) chatLayout(gtx C) {
 func (a *App) envFor(l *link, t remote.Tab, open bool) chatEnv {
 	env := chatEnv{Tab: t, Open: open, Online: l.online, Models: l.hello.Models, Efforts: l.hello.Efforts,
 		CanClose: l.hello.Close, CanRestart: l.hello.Restart, CanScreen: l.hello.Screen, CanKey: l.hello.Key, CanStop: l.hello.Stop,
-		CanPress: l.hello.Press, CanForm: l.hello.Form, CanPeek: l.hello.Peek,
+		CanPress: l.hello.Press, CanForm: l.hello.Form, CanPeek: l.hello.Peek, CanAskStatus: l.hello.AskStatus,
 		Attach: l.hello.Upload && t.Attach && canPickImage,
 		PickImage: func(clip bool, done func([]byte, error)) {
 			pickImage(clip, func(b []byte, err error) { a.post(func() { done(b, err) }) })

@@ -134,7 +134,7 @@ func TestStateLines(t *testing.T) {
 	for id, want := range map[string][2]string{
 		"w11":      {"asks to run a command", "waiting 6m"},
 		"w06":      {"design ready to sign off", "waiting 3m"},
-		"w02":      {"CI failed, sent 2/2", "#688 · 71 of 60 min"},
+		"w02":      {"CI failed", "#688 · sent 2/2 · 71 of 60 min"},
 		"w00":      {"CI running", "#686 · 48 of 60 min"},
 		"w99":      {"green, ready to merge", "#685 · 9 of 30 min"},
 		"w04":      {"working 22m", "22 of 60 min"},

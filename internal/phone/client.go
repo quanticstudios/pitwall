@@ -247,6 +247,11 @@ func (c *Client) FormAnswer(ctx context.Context, id, button string, cancel bool)
 	return c.call(ctx, "POST", "api/form", map[string]any{"id": id, "button": button, "cancel": cancel}, nil)
 }
 
+// AskStatus queues the status check prompt on a worker's agent pane (proto.AskStatus).
+func (c *Client) AskStatus(ctx context.Context, tab, pane string) error {
+	return c.call(ctx, "POST", "api/ask-status", map[string]string{"tab": tab, "pane": pane}, nil)
+}
+
 // Peek returns a worker's redacted latest output lines on demand.
 func (c *Client) Peek(ctx context.Context, tab, pane string) ([]remote.PeekLine, error) {
 	var out struct {
@@ -356,10 +361,11 @@ type Hello struct {
 	Stop   bool `json:"stop"`
 	// Press, Form and Peek are Crew's structured menu press, button-only form
 	// answer and on-demand worker peek routes; an older daemon serves none.
-	Press bool `json:"press"`
-	Form  bool `json:"form"`
-	Peek  bool `json:"peek"`
-	Fleet bool `json:"fleet"`
+	Press     bool `json:"press"`
+	Form      bool `json:"form"`
+	Peek      bool `json:"peek"`
+	Fleet     bool `json:"fleet"`
+	AskStatus bool `json:"askStatus"`
 	// Usage is GET /api/usage; an older daemon serves none.
 	Usage bool `json:"usage"`
 	// Latency is how long the stream's request took to get its answer's
