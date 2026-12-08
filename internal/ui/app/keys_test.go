@@ -57,14 +57,12 @@ func TestConventional(t *testing.T) {
 		e             key.Event
 		ws, tab, pane string
 	}{
-		{press(key.NameTab, key.ModCtrl), "w1b", "t2", "i"},
-		{press(key.NameTab, cs), "w1", "t1", "a"},
 		{press(key.NamePageDown, key.ModCtrl), "w1b", "t2", "i"},
 		{press(key.NamePageUp, key.ModCtrl), "w1", "t1", "a"},
 		{press("3", key.ModAlt), "w1c", "t3", "j"},
 		{press("5", key.ModAlt), "w3", "t6", "e"},
-		{press(key.NameTab, key.ModCtrl), "w4", "t4", "g"}, // across groups
-		{press(key.NameTab, cs), "w3", "t6", "e"},
+		{press(key.NamePageDown, key.ModCtrl), "w4", "t4", "g"}, // across groups
+		{press(key.NamePageUp, key.ModCtrl), "w3", "t6", "e"},
 		{press("1", key.ModAlt), "w1", "t1", "a"},
 		{press(key.NameRightArrow, key.ModCtrl|key.ModAlt), "w1", "t1", "b"},
 		{press(key.NameDownArrow, key.ModCtrl|key.ModAlt), "w1", "t1", "c"},

@@ -168,7 +168,7 @@ var presets = map[string]struct {
 	"aide": {
 		hold: "Alt",
 		global: map[string][]string{
-			"next_tab": {"Alt+J", "Alt+Down"}, "prev_tab": {"Alt+K", "Alt+Up"},
+			"next_tab": {"Alt+J", "Alt+Down"}, "prev_tab": {"Alt+K", "Alt+Up"}, "agent_switcher": {"Ctrl+Tab"},
 			"next_pane": {"Alt+L", "Alt+Right"}, "prev_pane": {"Alt+H", "Alt+Left"},
 			"split_right": {"Alt+N"}, "split_down": {"Alt+Shift+N"}, "close_pane": {"Alt+Shift+W"},
 			"new_tab": {"Alt+Shift+T"}, "pin_switcher": {"Alt+Space"},
@@ -199,7 +199,7 @@ var presets = map[string]struct {
 	"conventional": {
 		hold: "",
 		global: map[string][]string{
-			"next_tab": {"Ctrl+Tab", "Ctrl+PageDown"}, "prev_tab": {"Ctrl+Shift+Tab", "Ctrl+PageUp"},
+			"next_tab": {"Ctrl+PageDown"}, "prev_tab": {"Ctrl+PageUp"}, "agent_switcher": {"Ctrl+Tab"},
 			"next_group": {"Ctrl+Shift+PageDown"}, "prev_group": {"Ctrl+Shift+PageUp"},
 			"next_pane": {"Ctrl+Alt+Right", "Ctrl+Alt+Down"}, "prev_pane": {"Ctrl+Alt+Left", "Ctrl+Alt+Up"},
 			"split_right": {"Ctrl+Shift+O"}, "split_down": {"Ctrl+Shift+E"}, "close_pane": {"Ctrl+Shift+W"},
@@ -235,8 +235,9 @@ var presets = map[string]struct {
 	"mac": {
 		hold: "",
 		global: map[string][]string{
-			"next_tab": {"Ctrl+Tab", "Super+Shift+]"}, "prev_tab": {"Ctrl+Shift+Tab", "Super+Shift+["},
-			"next_group": {"Super+Shift+PageDown"}, "prev_group": {"Super+Shift+PageUp"},
+			"next_tab": {"Super+Shift+]"}, "prev_tab": {"Super+Shift+["},
+			"agent_switcher": {"Ctrl+Tab"}, // Cmd+Tab is macOS's app switcher
+			"next_group":     {"Super+Shift+PageDown"}, "prev_group": {"Super+Shift+PageUp"},
 			"next_pane": {"Super+Alt+Right", "Super+Alt+Down"}, "prev_pane": {"Super+Alt+Left", "Super+Alt+Up"},
 			"split_right": {"Super+D"}, "split_down": {"Super+Shift+D"}, "close_pane": {"Super+W"},
 			"new_tab":  {"Super+T"},

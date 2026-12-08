@@ -84,7 +84,7 @@ conventional:
 | --------------------------------------- | --------------------------------------------------------- |
 | Ctrl+Shift+T                            | New tab below this one, in its folder                     |
 | Ctrl+Shift+W                            | Close the pane (the tab with its last one), or the tab's [popup](usage.md#popups) |
-| Ctrl+Tab / Ctrl+Shift+Tab               | Next / previous tab, across groups                        |
+| Ctrl+Tab / Ctrl+Shift+Tab               | [Agent switcher](usage.md#agent-switcher): agent tabs of every session and host, most recently used first; a quick Ctrl+Tab goes back to the agent before, Ctrl+Shift+Tab opens it on the last |
 | Ctrl+PageDown / Ctrl+PageUp             | Next / previous tab, across groups                        |
 | Ctrl+Shift+PageDown / Ctrl+Shift+PageUp | First tab of the next / previous group                    |
 | Alt+1-9                                 | Go to the Nth tab the sidebar shows; hold Alt to number them |
@@ -139,6 +139,7 @@ aide:
 | Keys                              | Action                                         |
 | --------------------------------- | ---------------------------------------------- |
 | Alt+J / Alt+K                     | Next / previous tab, across groups             |
+| Ctrl+Tab / Ctrl+Shift+Tab         | [Agent switcher](usage.md#agent-switcher)      |
 | Alt+H / Alt+L                     | Previous / next pane                           |
 | Alt+Arrows                        | Same as J / K / H / L                          |
 | Alt+1-9                           | Go to the Nth tab the sidebar shows; hold Alt to number them |
@@ -201,7 +202,8 @@ mac:
 | --------------------------------------- | --------------------------------------------------------- |
 | Cmd+T                                   | New tab below this one, in its folder                     |
 | Cmd+W                                   | Close the pane (the tab with its last one)                |
-| Cmd+Shift+] / Cmd+Shift+[               | Next / previous tab (also Ctrl+Tab / Ctrl+Shift+Tab)      |
+| Cmd+Shift+] / Cmd+Shift+[               | Next / previous tab                                       |
+| Ctrl+Tab / Ctrl+Shift+Tab               | [Agent switcher](usage.md#agent-switcher), as in conventional; Cmd+Tab is macOS's own |
 | Cmd+Shift+PageDown / Cmd+Shift+PageUp   | First tab of the next / previous group                    |
 | Cmd+1-9                                 | Go to the Nth tab the sidebar shows                       |
 | Cmd+D / Cmd+Shift+D                     | Split the pane to the right / below                       |
@@ -242,8 +244,8 @@ Ctrl+P d j x splits, moves down and closes in one go; it ends on Esc, Enter,
 Ctrl+P or any key it does not know. A pill at the bottom left shows the
 mode and its keys. A fullscreen pane ends when focus leaves it or it closes.
 
-next_tab and prev_tab (Ctrl+Tab and Ctrl+Shift+Tab, Alt+J and Alt+K in
-aide), Alt+1-9 and the jump key change tabs without leaving the pane. To
+next_tab and prev_tab (Ctrl+PageDown and Ctrl+PageUp, Alt+J and Alt+K in
+aide), agent_switcher (Ctrl+Tab, and Ctrl+Shift+Tab to start from the last, in every preset), Alt+1-9 and the jump key change tabs without leaving the pane. To
 reach the rest of the sidebar from the keyboard, press focus_sidebar:
 Ctrl+Shift+H in conventional, Ctrl+Shift+B in aide, Cmd+Shift+B in mac.
 "Focus sidebar" in the command palette does the same. A ring marks one

@@ -342,7 +342,10 @@ const Version = 18
 //
 // Level 132 added councils: Workspace.Council, CouncilStart, CouncilStop
 // and CouncilSend.
-const Level = 132
+//
+// Level 133 added Workspace.FocusedAt: when a window last showed the tab's
+// agent focused, which the agent switcher orders by.
+const Level = 133
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131

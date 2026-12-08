@@ -269,6 +269,7 @@ func Run(b Backend) error {
 // to another window.
 func (u *ui) blur() {
 	u.nav.altHeld, u.nav.pinned, u.nav.swallow = false, false, ""
+	u.nav.agents.close() // Ctrl's release went to another window
 	u.hint = gotoHint{}
 	u.sidebar.HideHover()
 }
@@ -369,8 +370,9 @@ type ui struct {
 	dragTab   string
 	dragUntil uint64 // keep drawing drag until the state passes this version
 
-	shownAt time.Time // switcher fade-in start
-	hint    gotoHint  // the goto_tab modifiers, for the sidebar's digits
+	shownAt   time.Time // switcher fade-in start
+	agentDraw agentDraw
+	hint      gotoHint // the goto_tab modifiers, for the sidebar's digits
 
 	// paths is the path picker, drawn in the palette's card.
 	paths pathPick
@@ -894,10 +896,11 @@ func (u *ui) layout(gtx gl.Context) {
 		if u.hints.on && u.hintKey(gtx, &st, ev.(key.Event)) {
 			continue
 		}
-		if u.settingsShortcut(ev.(key.Event)) || u.fleetKey(ev.(key.Event)) || u.sidebarKey(&st, ev.(key.Event)) {
+		// The open agent switcher takes its keys first: Ctrl's release, Shift+Tab.
+		if !u.nav.agents.isOpen() && (u.settingsShortcut(ev.(key.Event)) || u.fleetKey(ev.(key.Event)) || u.sidebarKey(&st, ev.(key.Event))) {
 			continue
 		}
-		if u.popupKey(&st, ev.(key.Event)) {
+		if !u.nav.agents.isOpen() && u.popupKey(&st, ev.(key.Event)) {
 			continue
 		}
 		if msg := u.nav.key(&st, ev.(key.Event)); msg != nil {
@@ -1123,6 +1126,7 @@ func (u *ui) layout(gtx gl.Context) {
 	u.drawSessions(gtx, &st)
 	u.drawPalette(gtx, &st)
 	u.drawCommandBrowser(gtx, &st)
+	u.drawAgentSwitcher(gtx, &st)
 	if u.nav.switcherVisible() {
 		u.drawSwitcher(gtx, &st)
 		if u.nav.pinned {

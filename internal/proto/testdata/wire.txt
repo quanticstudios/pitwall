@@ -1,4 +1,4 @@
-18.132
+18.133
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -63,7 +63,7 @@ model.TabStart{SessionID string; SessionName string; Parent string; ParentPane s
 model.Task{FreshWorktree bool; NextStart time.Time; Repeat time.Duration; Profile string; ID string; SessionID string; GroupID string; Dir string; Worktree string; Base string; Branch string; Cmd []string; Env []string}
 model.TaskRun{Pane string; Base string}
 model.WorkerEvent{State model.LaneState; At time.Time}
-model.Workspace{Profile string; ID string; SessionID string; ProjectID string; Name string; NameSet bool; Label string; Branch string; Path string; FleetMeta model.FleetMeta; WorktreeRoot string; TaskRun *model.TaskRun; Ports model.PortBlock; RepoRoot string; RepoCommonDir string; Detached bool; Pinned bool; Settled time.Time; SnoozedUntil time.Time; SnoozedAt time.Time; Color string; Parent string; RemoteParent bool; ClientID bool; Status string; Lane model.Lane; UpdatedAt time.Time; Tabs []model.Tab; ActiveTab string; Chat string; Monitor bool; Popup *model.Popup; Council *model.Council}
+model.Workspace{Profile string; ID string; SessionID string; ProjectID string; Name string; NameSet bool; Label string; Branch string; Path string; FleetMeta model.FleetMeta; WorktreeRoot string; TaskRun *model.TaskRun; Ports model.PortBlock; RepoRoot string; RepoCommonDir string; Detached bool; Pinned bool; Settled time.Time; SnoozedUntil time.Time; SnoozedAt time.Time; FocusedAt time.Time; Color string; Parent string; RemoteParent bool; ClientID bool; Status string; Lane model.Lane; UpdatedAt time.Time; Tabs []model.Tab; ActiveTab string; Chat string; Monitor bool; Popup *model.Popup; Council *model.Council}
 model.WorktreeFrom{Kind model.WorktreeKind; Ref string; PR int}
 procs.Group{Key string; Kind procs.Kind; PID int; Name string; Agent string; Repo string; Branch string; Cores float64; RSS uint64; DiskBps float64; Threads int; Procs []procs.Proc; Folded int}
 procs.Proc{PID int; PPID int; Comm string; State uint8; Cores float64; RSS uint64; Threads int; DiskBps float64}

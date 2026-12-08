@@ -542,11 +542,11 @@ func TestFleetCompanyCounts(t *testing.T) {
 }
 
 // TestFleetStaysOpenAcrossTabSwitches: opening Fleet in tab A and switching
-// to tab B by sidebar, keyboard shortcut, switcher, notification, or Crew
+// to tab B by sidebar, keyboard shortcut, agent switcher, switcher, notification, or Crew
 // open shows B's panes with the keyboard; switching back to A restores A's
 // fleet view with its scope, selection and keyboard focus kept.
 func TestFleetStaysOpenAcrossTabSwitches(t *testing.T) {
-	routes := []string{"sidebar", "shortcut", "switcher", "notification", "crew"}
+	routes := []string{"sidebar", "shortcut", "agent switcher", "switcher", "notification", "crew"}
 	for _, route := range routes {
 		t.Run(route, func(t *testing.T) {
 			var r *input.Router
@@ -570,7 +570,13 @@ func TestFleetStaysOpenAcrossTabSwitches(t *testing.T) {
 				frame()
 				frame()
 			case "shortcut":
-				keys(press(key.NameTab, key.ModCtrl))
+				keys(press(key.NamePageDown, key.ModCtrl))
+			case "agent switcher":
+				r.Queue(press(key.NameTab, key.ModCtrl))
+				frame()
+				r.Queue(key.Event{Name: key.NameCtrl, State: key.Release})
+				frame()
+				frame()
 			case "switcher":
 				keys(press(key.NameSpace, key.ModCtrl|key.ModShift), press("J", 0), press(key.NameReturn, 0))
 			case "notification":

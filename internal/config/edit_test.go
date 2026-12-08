@@ -127,7 +127,7 @@ func TestSetKeyDefaultFile(t *testing.T) {
 	want := Default()
 	for _, r := range [][2]string{
 		{`preset = "conventional"`, `preset = "aide"`},
-		{`# next_tab = ["Ctrl+Tab", "Ctrl+PageDown"]`, `next_tab = "Ctrl+J"`},
+		{`# next_tab = "Ctrl+PageDown"`, `next_tab = "Ctrl+J"`},
 		{`# new = "N"`, `new = "M"`},
 		{`# ui_size = 13`, `ui_size = 15`},
 		{`# pane_gap = 4`, `pane_gap = 0`},
