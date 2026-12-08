@@ -181,7 +181,7 @@ func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widge
 			}
 			return callout(gtx, th, th.Red, append(ws, txt(th, th.UIFont, theme.Small, th.Fg, body, 4))...)
 		}
-	case l.Silent || l.Idle == graph.IdleSilent:
+	case stopped(l):
 		return func(gtx layout.Context) layout.Dimensions {
 			edge := th.StateStalled
 			head := "Stopped " + idleMins(l, delta) + " ago, no report"
@@ -201,8 +201,8 @@ func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widge
 		return idleCallout(th, th.Border, th.Fg, "Reported "+idleMins(l, delta)+" ago", cmpStr(quoted(l.ReportLine), "The report has no line."))
 	case l.Idle == graph.IdleUnpushed:
 		body := "Its branch is not on origin. Nothing has opened a pull request."
-		if n := f.Rows[l.ID].Ahead; n > 0 {
-			body = "The branch is " + strconv.Itoa(n) + " commits ahead of origin. Nothing has opened a pull request."
+		if a := aheadText(f.Rows[l.ID].Ahead); a != "" {
+			body = "The branch is " + a + " of origin. Nothing has opened a pull request."
 		}
 		return idleCallout(th, th.StateDone, th.Readable(th.StateDone, th.Sidebar), "Done "+idleMins(l, delta)+" ago, not pushed", body)
 	case l.Idle == graph.IdleShell:

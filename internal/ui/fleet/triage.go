@@ -72,7 +72,7 @@ func bucketOf(l *graph.Lane) Bucket {
 	switch {
 	case l.Queued:
 		return BucketQueued
-	case asksYou(l):
+	case inNeedsYou(l):
 		return BucketNeedsYou
 	case l.Stage == graph.StageMerged:
 		return BucketLanded
@@ -80,8 +80,22 @@ func bucketOf(l *graph.Lane) Bucket {
 	return BucketInFlight
 }
 
-// asksYou reports whether l sits in Needs you: it asks, or it went silent.
-func asksYou(l *graph.Lane) bool { return needsYou(l) || l.Silent }
+// inNeedsYou reports whether l sits in Needs you: it asks, or it went silent.
+func inNeedsYou(l *graph.Lane) bool { return needsYou(l) || l.Silent }
+
+// stopped reports whether l's last turn ended without a report.
+func stopped(l *graph.Lane) bool { return l.Silent || l.Idle == graph.IdleSilent }
+
+// aheadText is "3 commits ahead", "" when unknown.
+func aheadText(n int) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n == 1:
+		return "1 commit ahead"
+	}
+	return strconv.Itoa(n) + " commits ahead"
+}
 
 // TriageGroups sorts g's lanes into the Triage groups, Needs you first,
 // leaving out empty groups. Needs you puts silent workers below the ones
@@ -97,7 +111,7 @@ func TriageGroups(g graph.Graph, delta time.Duration) []TriageGroup {
 		switch {
 		case l.Attention == graph.AttentionFailed:
 			return 0
-		case stalled(l, delta), l.Idle == graph.IdleSilent:
+		case stalled(l, delta), stopped(l):
 			return 1
 		}
 		return 2
@@ -270,7 +284,7 @@ func prText(l *graph.Lane) string {
 // StateLine is a Triage row's state column: what to do or what is
 // happening, then a quieter second line.
 func StateLine(l *graph.Lane, r Row, g graph.Graph, delta time.Duration) (string, string) {
-	mins := strconv.Itoa(int(laneStateFor(l, delta).Minutes())) + "m"
+	mins := idleMins(l, delta)
 	box := ""
 	if l.Timebox > 0 {
 		box = strconv.Itoa(int(laneElapsed(l, delta).Minutes())) + " of " + strconv.Itoa(int(l.Timebox.Minutes())) + " min"
@@ -289,12 +303,6 @@ func StateLine(l *graph.Lane, r Row, g graph.Graph, delta time.Duration) (string
 		return "queued", cmp.Or(BlockerText(g, l, delta), cmp.Or(l.Lane, "no")+" lane")
 	case needsYou(l):
 		return cmp.Or(r.Ask, "asks you something"), "waiting " + mins
-	case l.Silent || l.Idle == graph.IdleSilent:
-		ended := "last turn ended without DONE"
-		if !l.StateSince.IsZero() {
-			ended = "last turn ended " + l.StateSince.Local().Format("15:04") + " without DONE"
-		}
-		return "stopped " + mins + ", no report", ended
 	case l.Attention == graph.AttentionFailed && l.Ring != nil && l.Ring.CI == model.CheckFail:
 		s := "CI failed"
 		if n := len(l.FailedChecks); n > 0 {
@@ -314,6 +322,12 @@ func StateLine(l *graph.Lane, r Row, g graph.Graph, delta time.Duration) (string
 		return s, join(prText(l), sent, box)
 	case l.Attention == graph.AttentionFailed:
 		return "agent error", join(prText(l), box)
+	case stopped(l):
+		ended := "last turn ended without DONE"
+		if !l.StateSince.IsZero() {
+			ended = "last turn ended " + l.StateSince.Local().Format("15:04") + " without DONE"
+		}
+		return "stopped " + mins + ", no report", ended
 	case l.Stage == graph.StageMerged:
 		return strings.TrimSpace("merged " + prText(l)), ""
 	case l.Stage == graph.StageCI && l.Ring != nil && l.Ring.CI == model.CheckPass:
@@ -325,14 +339,7 @@ func StateLine(l *graph.Lane, r Row, g graph.Graph, delta time.Duration) (string
 	case l.Idle == graph.IdleReported:
 		return "reported " + mins, cmp.Or(quoted(l.ReportLine), box)
 	case l.Idle == graph.IdleUnpushed:
-		ahead := ""
-		if r.Ahead > 0 {
-			ahead = strconv.Itoa(r.Ahead) + " commits ahead"
-			if r.Ahead == 1 {
-				ahead = "1 commit ahead"
-			}
-		}
-		return "done " + mins + ", not pushed", join(ahead, box)
+		return "done " + mins + ", not pushed", join(aheadText(r.Ahead), box)
 	case l.Idle == graph.IdleShell:
 		return "background shell " + mins, "its turn ended with a shell still running"
 	case stalled(l, delta):
@@ -749,7 +756,7 @@ func drawTrack(p pen, x0, y float32, l *graph.Lane, col, bg color.NRGBA) {
 	case l.Attention == graph.AttentionFailed:
 		p.disc(at, 6.5, col)
 		p.icon(at, 11, glyphFailed, bg)
-	case l.Idle == graph.IdleSilent:
+	case stopped(l):
 		// A dashed ring round a stop square.
 		p.dashedRing(at, 5.2, 1.6, col, bg)
 		sq := image.Rectangle{Min: p.pt(graph.Point{X: at.X - 1.8, Y: at.Y - 1.8}).Round(), Max: p.pt(graph.Point{X: at.X + 1.8, Y: at.Y + 1.8}).Round()}
@@ -967,7 +974,7 @@ func (v *View) closeFilter(gtx layout.Context) {
 func nextAsking(g graph.Graph, order []string, selected string) string {
 	needs := map[string]bool{}
 	for _, l := range g.Lanes() {
-		if !l.Queued && asksYou(l) {
+		if !l.Queued && inNeedsYou(l) {
 			needs[l.ID] = true
 		}
 	}
@@ -984,7 +991,7 @@ func nextAsking(g graph.Graph, order []string, selected string) string {
 // AnyNeedsYou reports whether a worker in g waits on the user, or went
 // silent.
 func AnyNeedsYou(g graph.Graph) bool {
-	return slices.ContainsFunc(g.Lanes(), func(l *graph.Lane) bool { return !l.Queued && asksYou(l) })
+	return slices.ContainsFunc(g.Lanes(), func(l *graph.Lane) bool { return !l.Queued && inNeedsYou(l) })
 }
 
 // layoutTriageView is Layout in Triage: the header, the list, the status

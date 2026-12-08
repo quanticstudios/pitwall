@@ -504,12 +504,14 @@ func statePillText(l *graph.Lane, delta time.Duration) string {
 		return "Failed"
 	case l.Stage == graph.StageMerged:
 		return "Merged"
-	case l.Silent || l.Idle == graph.IdleSilent:
+	case stopped(l):
 		return "Stopped"
 	case l.Idle == graph.IdleReported:
 		return "Reported"
 	case l.Idle == graph.IdleShell:
 		return "Background"
+	case l.Idle == graph.IdleUnpushed:
+		return "Done"
 	case stalled(l, delta):
 		return "Stalled"
 	case l.State == model.LaneIdle:

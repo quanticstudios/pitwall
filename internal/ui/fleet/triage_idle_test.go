@@ -94,6 +94,18 @@ func TestIdleStateLines(t *testing.T) {
 	if _, b := StateLine(unp, Row{}, f.Graph, 0); b != "41 of 60 min" {
 		t.Errorf("no ahead count: %q", b)
 	}
+	if _, b := StateLine(unp, Row{Ahead: 1}, f.Graph, 0); b != "1 commit ahead · 41 of 60 min" {
+		t.Errorf("one ahead: %q", b)
+	}
+	// A failed worker that also went silent reads as failed, as its track,
+	// pill and inspector do.
+	ci.Silent, ci.Idle = true, graph.IdleSilent
+	if a, _ := StateLine(ci, f.Rows["w02"], f.Graph, 0); a != "test (ubuntu-latest) +2 failed" {
+		t.Errorf("failed and silent: %q", a)
+	}
+	if got := statePillText(ci, 0); got != "Failed" {
+		t.Errorf("failed and silent pill: %q", got)
+	}
 }
 
 func TestInspectorTitleAndChecks(t *testing.T) {
@@ -115,6 +127,12 @@ func TestInspectorTitleAndChecks(t *testing.T) {
 		if got := statePillText(l, 0); got != want {
 			t.Errorf("%s: pill %q, want %q", id, got, want)
 		}
+	}
+	// Unpushed reads Done whatever the agent's state says.
+	unp, _ := findLane(f.Graph, "w26")
+	unp.State = model.LaneIdle
+	if got := statePillText(unp, 0); got != "Done" {
+		t.Errorf("unpushed idle pill: %q", got)
 	}
 	l, _ := findLane(f.Graph, "w02")
 	l.FailedChecks = []string{"test (ubuntu-latest)", "vet"}
