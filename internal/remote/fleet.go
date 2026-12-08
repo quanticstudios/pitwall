@@ -33,11 +33,11 @@ type FleetSource struct {
 	Watch    func() (<-chan model.FleetMessage, func())
 }
 
-func (f *FleetSource) snapshots() []fleet.Snapshot {
+func (f *FleetSource) snapshots(now time.Time) []fleet.Snapshot {
 	st := f.State()
 	out := make([]fleet.Snapshot, 0, len(st.Sessions))
 	for _, s := range st.Sessions {
-		v := fleet.SnapshotOf(st, s.ID)
+		v := fleet.SnapshotOfAt(st, s.ID, now)
 		if len(v.Plans) > 0 || len(v.Graph.Orchestrators) > 0 {
 			out = append(out, v)
 		}
@@ -46,7 +46,7 @@ func (f *FleetSource) snapshots() []fleet.Snapshot {
 }
 
 func (s *Server) fleetSnapshot(w http.ResponseWriter, _ *http.Request, _ Device) {
-	writeJSON200(w, s.Fleet.snapshots())
+	writeJSON200(w, s.Fleet.snapshots(s.now()))
 }
 
 func (s *Server) fleetMessages(w http.ResponseWriter, r *http.Request, _ Device) {
@@ -99,8 +99,8 @@ func (s *Server) fleetMessages(w http.ResponseWriter, r *http.Request, _ Device)
 
 // fleetEvent sends a replacement snapshot once on connect, and when the
 // plans or their lane facts change.
-func (f *FleetSource) fleetEvent(last *[]fleet.Snapshot, send func(string, any) bool) bool {
-	now := f.snapshots()
+func (f *FleetSource) fleetEvent(at time.Time, last *[]fleet.Snapshot, send func(string, any) bool) bool {
+	now := f.snapshots(at)
 	event := "fleet-lanes"
 	if *last == nil || !slices.EqualFunc(*last, now, func(a, b fleet.Snapshot) bool {
 		return *a.Session == *b.Session && a.Owner == b.Owner && reflect.DeepEqual(a.Plans, b.Plans)

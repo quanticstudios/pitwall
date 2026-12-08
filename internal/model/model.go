@@ -1192,3 +1192,24 @@ func (s *State) PaneCount(id string) int {
 	}
 	return n
 }
+
+// GenericTitle reports a terminal or chat title that says nothing about the
+// work: empty, an agent's own name, a directory or program path, the name of
+// w's directory or repo, or any extra names (such as the OS login name).
+func GenericTitle(w Workspace, title string, extra ...string) bool {
+	switch strings.ToLower(title) {
+	case "", "~", "claude", "claude code", "codex", "pi", "π", "omp",
+		"gemini", "opencode", "cursor", "amp", "aider", "antigravity":
+		return true
+	}
+	if strings.HasPrefix(title, "/") || strings.HasPrefix(title, "~/") || strings.HasPrefix(title, "./") || strings.HasPrefix(title, "../") || strings.HasPrefix(title, `\\`) ||
+		len(title) > 2 && title[1] == ':' && (title[2] == '\\' || title[2] == '/') {
+		return true
+	}
+	for _, s := range append([]string{filepath.Base(w.Path), filepath.Base(w.RepoRoot)}, extra...) {
+		if s != "" && s != "." && s != "/" && strings.EqualFold(title, s) {
+			return true
+		}
+	}
+	return false
+}

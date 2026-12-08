@@ -195,3 +195,59 @@ func ChildTabs(state model.State, c Caller) (map[string]bool, error) {
 	}
 	return out, nil
 }
+
+// ResolveFleetWorker finds a worker tab (and optional pane) by @pane or @tab
+// id in any session, tab or pane address in the resolved session, or ticket id.
+func ResolveFleetWorker(state model.State, c Caller, target string) (wsID, paneID string, err error) {
+	if strings.HasPrefix(target, "@") {
+		if w, p, err := ResolvePane(state, c, "", target); err == nil {
+			return w.ID, p.ID, nil
+		}
+		if w, err := ResolveTab(state, c, "", target); err == nil {
+			return w.ID, "", nil
+		}
+		return "", "", fmt.Errorf("no worker %s (see pitwall ls --json)", target)
+	}
+	var sessID string
+	if c.Session != "" {
+		s, err := ResolveSession(state, c.Session)
+		if err != nil {
+			return "", "", err
+		}
+		sessID = s.ID
+	} else if s, err := CurrentSession(state, c); err == nil {
+		sessID = s.ID
+	}
+	if w, err := ResolveTab(state, c, sessID, target); err == nil {
+		return w.ID, "", nil
+	}
+	if w, p, err := ResolvePane(state, c, sessID, target); err == nil {
+		return w.ID, p.ID, nil
+	}
+	matchTicket := func(list []model.Workspace) (model.Workspace, int) {
+		var hit model.Workspace
+		var n int
+		for _, w := range list {
+			if t := state.Ticket(w); t != "" && strings.EqualFold(t, target) {
+				hit = w
+				n++
+			}
+		}
+		return hit, n
+	}
+	if sessID != "" {
+		if w, n := matchTicket(state.Numbered(sessID)); n == 1 {
+			return w.ID, "", nil
+		} else if n > 1 {
+			return "", "", fmt.Errorf("ticket %q matches %d tabs; pass a tab address or @pane", target, n)
+		}
+	}
+	if c.Session == "" {
+		if w, n := matchTicket(state.Workspaces); n == 1 {
+			return w.ID, "", nil
+		} else if n > 1 {
+			return "", "", fmt.Errorf("ticket %q matches %d tabs; pass --session, a tab address or @pane", target, n)
+		}
+	}
+	return "", "", fmt.Errorf("no worker %q (pass a tab address, @pane or ticket)", target)
+}

@@ -2997,7 +2997,7 @@ split off. An idle worker records why it stopped — `reported` (with the
 newest line of its report), `silent` (no report), `unpushed` (said `DONE`
 with commits not yet pushed) or `shell` (a background shell still running) —
 and a silent worker past two minutes joins Needs you with **Ask for status**
-(also available from the CLI as `pitwall fleet ask <worker>`), which queues
+(also available from the CLI as `pitwall fleet ask <worker>` and from the phone), which queues
 `"Where are you? End with DONE, BLOCKED or what is next."` on its agent
 pane. Lanes with failing CI also carry the failed check names from the
 newest run. Worktrees of one repository, linked worktrees included, share one

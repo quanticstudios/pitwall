@@ -519,20 +519,7 @@ func dirName(dir string) string {
 // agent's own name, a directory path, the name of the session's directory,
 // repo or user, or the program path ConPTY uses until it sets a title.
 func genericTitle(w *model.Workspace, title string) bool {
-	switch strings.ToLower(title) {
-	case "", "~", "claude", "claude code", "codex", "pi", "π", "omp":
-		return true
-	}
-	if strings.HasPrefix(title, "/") || strings.HasPrefix(title, "~/") || strings.HasPrefix(title, "./") || strings.HasPrefix(title, "../") || strings.HasPrefix(title, `\\`) ||
-		len(title) > 2 && title[1] == ':' && (title[2] == '\\' || title[2] == '/') {
-		return true
-	}
-	for _, s := range []string{filepath.Base(w.Path), filepath.Base(w.RepoRoot), loginName()} {
-		if s != "" && s != "." && s != "/" && strings.EqualFold(title, s) {
-			return true
-		}
-	}
-	return false
+	return model.GenericTitle(*w, title, loginName())
 }
 
 var loginName = sync.OnceValue(func() string {

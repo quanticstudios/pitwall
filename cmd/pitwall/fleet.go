@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
@@ -194,66 +195,12 @@ func fleetAsk(session, target string) error {
 	if m.Level < proto.AskStatusLevel {
 		return errors.New("this daemon is older than pitwall fleet ask; restart it to ask a worker for its status")
 	}
-	wsID, paneID, err := resolveFleetWorker(m.State, session, target)
+	wsID, paneID, err := control.ResolveFleetWorker(m.State, envCaller(session), target)
 	if err != nil {
 		return err
 	}
 	_, err = syncMsg(conn, proto.AskStatus{Workspace: wsID, Pane: paneID})
 	return err
-}
-
-func resolveFleetWorker(st model.State, session, target string) (wsID, paneID string, err error) {
-	if id, ok := strings.CutPrefix(target, "@"); ok {
-		if i := slices.IndexFunc(st.Panes, func(p model.Pane) bool { return p.ID == id }); i >= 0 {
-			return st.Panes[i].WorkspaceID, st.Panes[i].ID, nil
-		}
-		if w := st.Workspace(id); w != nil {
-			return w.ID, "", nil
-		}
-		return "", "", fmt.Errorf("no worker %s (see pitwall ls --json)", target)
-	}
-	var sessID string
-	if session != "" {
-		s, err := resolveSession(st, session)
-		if err != nil {
-			return "", "", err
-		}
-		sessID = s.ID
-	} else if s, err := currentSession(st, ""); err == nil {
-		sessID = s.ID
-	}
-	if w, err := resolveTab(st, sessID, target); err == nil {
-		return w.ID, "", nil
-	}
-	if w, p, err := resolvePane(st, sessID, target); err == nil {
-		return w.ID, p.ID, nil
-	}
-	matchTicket := func(list []model.Workspace) (model.Workspace, int) {
-		var hit model.Workspace
-		var n int
-		for _, w := range list {
-			if t := st.Ticket(w); t != "" && strings.EqualFold(t, target) {
-				hit = w
-				n++
-			}
-		}
-		return hit, n
-	}
-	if sessID != "" {
-		if w, n := matchTicket(st.Numbered(sessID)); n == 1 {
-			return w.ID, "", nil
-		} else if n > 1 {
-			return "", "", fmt.Errorf("ticket %q matches %d tabs; pass a tab address or @pane", target, n)
-		}
-	}
-	if session == "" {
-		if w, n := matchTicket(st.Workspaces); n == 1 {
-			return w.ID, "", nil
-		} else if n > 1 {
-			return "", "", fmt.Errorf("ticket %q matches %d tabs; pass --session, a tab address or @pane", target, n)
-		}
-	}
-	return "", "", fmt.Errorf("no worker %q (pass a tab address, @pane or ticket)", target)
 }
 
 type fleetMapRow struct {

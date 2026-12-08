@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 )
@@ -23,9 +24,16 @@ type Snapshot struct {
 	Graph   Graph                      `json:"graph"`
 }
 
-// SnapshotOf projects the plans and lane facts for a session. Clients use
-// the start time to advance elapsed time for a running lane.
+// SnapshotOf projects the plans and lane facts for a session at the current
+// time. Clients use the start time to advance elapsed time for a running lane.
 func SnapshotOf(st model.State, session string) Snapshot {
+	return SnapshotOfAt(st, session, time.Now())
+}
+
+// SnapshotOfAt projects the plans and lane facts for a session, evaluating
+// SilentAfter against now while keeping Elapsed and StateFor stable across
+// polls so transport diffing only fires when a lane's state changes.
+func SnapshotOfAt(st model.State, session string, now time.Time) Snapshot {
 	out := Snapshot{Plans: make(map[string]model.FleetPlan)}
 	s := st.Session(session)
 	if s == nil {
@@ -52,6 +60,9 @@ func SnapshotOf(st model.State, session string) Snapshot {
 	}
 	view.Fleet = out.Plans
 	out.Graph = Build(Input{State: view})
+	for _, l := range out.Graph.Lanes() {
+		applySilence(l, now)
+	}
 	for owner, plan := range out.Plans {
 		plan.Stacks = slices.Clone(plan.Stacks)
 		for i := range plan.Stacks {

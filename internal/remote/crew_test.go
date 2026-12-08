@@ -259,7 +259,7 @@ func TestCrewHTTPRoutesAndFeedStream(t *testing.T) {
 			}
 		}
 	}
-	if gotHello["press"] != true || gotHello["form"] != true || gotHello["peek"] != true {
+	if gotHello["press"] != true || gotHello["form"] != true || gotHello["peek"] != true || gotHello["askStatus"] != true {
 		t.Fatalf("hello capabilities = %+v", gotHello)
 	}
 	if len(gotFeed.Subagents) != 1 || gotFeed.Subagents[0].ID != "s1" {

@@ -319,6 +319,53 @@ func TestFleetAnswerReachesClient(t *testing.T) {
 	}
 }
 
+func TestFleetSilentWorkerAskStatusReachesClient(t *testing.T) {
+	a := fleetApp(Theme(), fleetNow)
+	a.links["m1"].hello.AskStatus = true
+	_, w3, _ := findLane(a.fleetSnaps, "m1/w3")
+	w3.State = model.LaneIdle
+	w3.Idle = graph.IdleSilent
+	w3.Silent = true
+	w3.Attention = graph.AttentionNeedsYou
+	tabs := a.fleet.TabsOf("m1")
+	tabs[0].Workers[0].State = model.LaneIdle
+	tabs[0].Workers[0].ActivityState = string(model.StateCompleted)
+	tabs[0].Workers[0].Answer = false
+	a.fleet.Set("m1", tabs)
+
+	spy := &crewSpyAPI{}
+	a.fleetUI.do = func(call func(context.Context, chatAPI) error, done func(error)) {
+		done(call(context.Background(), spy))
+	}
+	a.openFleet("m1/w3")
+	if !slices.Contains(fleetLabels(a, 390), "Ask for status") {
+		t.Fatalf("silent worker sheet missing Ask for status button")
+	}
+	a.fleetUI.sheet.askBtn.Click()
+	fleetFrame(a, 390, fleetNow)
+	if len(spy.asked) != 1 || spy.asked[0].tab != "w3" || spy.asked[0].pane != "" {
+		t.Fatalf("AskStatus = %+v, want [{w3 \"\"}]", spy.asked)
+	}
+	if a.fleetUI.sheet.askFeedback != "Asked for status" {
+		t.Fatalf("askFeedback = %q", a.fleetUI.sheet.askFeedback)
+	}
+	// Older daemon without AskStatus capability ignores tap.
+	a.links["m1"].hello.AskStatus = false
+	a.fleetUI.sheet.askBtn.Click()
+	fleetFrame(a, 390, fleetNow)
+	if len(spy.asked) != 1 {
+		t.Fatalf("older daemon accepted AskStatus: %+v", spy.asked)
+	}
+	// Offline machine ignores tap even when capability is advertised.
+	a.links["m1"].hello.AskStatus = true
+	a.links["m1"].online = false
+	a.fleetUI.sheet.askBtn.Click()
+	fleetFrame(a, 390, fleetNow)
+	if len(spy.asked) != 1 {
+		t.Fatalf("offline tap sent AskStatus: %+v", spy.asked)
+	}
+}
+
 func TestFleetAnswerIgnoresReplacedRequest(t *testing.T) {
 	a := fleetApp(Theme(), fleetNow)
 	spy := &crewSpyAPI{}
