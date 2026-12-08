@@ -37,7 +37,7 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 		}
 	}
 	var acts []Activity
-	for _, a := range s.Activities {
+	for _, a := range s.TabShared(s.Activities) {
 		if a.WorkspaceID == w.ID {
 			switch a.State {
 			case StateAwaitingInput, StatePendingApproval, StatePlanReady:

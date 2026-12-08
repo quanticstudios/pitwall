@@ -73,9 +73,10 @@ func wakeTab(w *model.Workspace, acts []model.Activity, workers map[string]bool)
 // wakeTabs runs wakeTab on every tab. Callers hold d.mu.
 func (d *Daemon) wakeTabs() {
 	workers := d.workers()
+	acts := d.st.TabShared(d.st.Activities)
 	for i := range d.st.Workspaces {
 		if w := &d.st.Workspaces[i]; !w.SnoozedUntil.IsZero() || !w.Settled.IsZero() {
-			wakeTab(w, d.st.Activities, workers[w.ID])
+			wakeTab(w, acts, workers[w.ID])
 		}
 	}
 }

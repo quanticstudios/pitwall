@@ -16,7 +16,7 @@ func (d *Daemon) pushLoop(ctx context.Context, p *remote.Pusher) {
 	wake := make(chan struct{}, 1)
 	d.mu.Lock()
 	d.pushWake = wake
-	h, _ := model.DecideNotifications(model.Notifications{}, d.attended(), false, "", time.Now())
+	h, _ := model.DecideNotifications(model.Notifications{}, d.st.TabShared(d.attended()), false, "", time.Now())
 	version := d.st.Version
 	d.mu.Unlock()
 	defer func() {
@@ -46,7 +46,7 @@ func (d *Daemon) pushLoop(ctx context.Context, p *remote.Pusher) {
 		}
 		version = d.st.Version
 		var out []model.Activity
-		h, out = model.DecideNotifications(h, d.attended(), false, "", time.Now())
+		h, out = model.DecideNotifications(h, d.st.TabShared(d.attended()), false, "", time.Now())
 		var notices []remote.Notice
 		for _, a := range out {
 			if w := d.workspace(a.WorkspaceID); w != nil && !w.Detached && model.ForUser(*w, a) {

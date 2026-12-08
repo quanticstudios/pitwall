@@ -216,3 +216,34 @@ func (c Council) Handoff() string {
 	}
 	return head + " Check each point against the code before you change anything, and say which you drop and why.\n\n" + c.Verdict.Raw
 }
+
+// councilSeats are the panes of every tab's council seats, nil for none.
+func (s *State) councilSeats() map[string]bool {
+	var out map[string]bool
+	for _, w := range s.Workspaces {
+		if w.Council == nil {
+			continue
+		}
+		for _, seat := range w.Council.Seats {
+			if seat.Pane != "" {
+				if out == nil {
+					out = map[string]bool{}
+				}
+				out[seat.Pane] = true
+			}
+		}
+	}
+	return out
+}
+
+// TabShared is acts without the council seats' activities that are no
+// business of their tab: a seat's activity counts for its tab, its row,
+// lane and notifications, only while it waits on the user, since no
+// layout shows the seat's pane.
+func (s *State) TabShared(acts []Activity) []Activity {
+	seats := s.councilSeats()
+	if seats == nil {
+		return acts
+	}
+	return slices.DeleteFunc(slices.Clone(acts), func(a Activity) bool { return seats[a.PaneID] && !AwaitingAnswer(a.State) })
+}

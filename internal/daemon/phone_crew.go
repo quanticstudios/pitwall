@@ -58,7 +58,7 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string
 			}
 		}
 		var acts []model.Activity
-		for _, a := range d.st.Activities {
+		for _, a := range d.st.TabShared(d.st.Activities) {
 			if a.WorkspaceID == w.ID {
 				acts = append(acts, a)
 			}

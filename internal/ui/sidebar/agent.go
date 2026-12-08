@@ -84,7 +84,7 @@ func isAgent(p model.Provider) bool { return model.IsAgent(p) }
 // first pane's agent, else "".
 func AgentOf(st *model.State, ws model.Workspace) model.Provider {
 	var acts []model.Activity
-	for _, a := range st.Activities {
+	for _, a := range st.TabShared(st.Activities) {
 		if a.WorkspaceID == ws.ID && isAgent(a.Provider) {
 			acts = append(acts, a)
 		}
@@ -98,7 +98,7 @@ func AgentOf(st *model.State, ws model.Workspace) model.Provider {
 		}
 	}
 	for _, p := range st.Panes {
-		if p.WorkspaceID == ws.ID && isAgent(p.Provider) {
+		if p.WorkspaceID == ws.ID && isAgent(p.Provider) && ws.Council.Seat(p.ID) == nil {
 			return p.Provider
 		}
 	}
