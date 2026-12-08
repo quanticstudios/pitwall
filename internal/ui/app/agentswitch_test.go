@@ -122,6 +122,18 @@ func TestAgentSwitcherKeys(t *testing.T) {
 		t.Fatalf("from a shell: at %s, want d", n.workspace)
 	}
 
+	// Ctrl+Shift+Tab opens it one up from the top: on the least recent.
+	n, st = start()
+	n.key(&st, press(key.NameTab, ctrl|key.ModShift))
+	if !n.agents.isOpen() || n.agents.ids[n.agents.sel] != "chat" {
+		t.Fatalf("Ctrl+Shift+Tab: open %v, highlight %v", n.agents.isOpen(), n.agents.ids)
+	}
+	n.key(&st, press(key.NameTab, ctrl|key.ModShift))
+	n.key(&st, ctrlUp)
+	if n.workspace != "b" {
+		t.Fatalf("Ctrl+Shift+Tab twice: at %s, want b", n.workspace)
+	}
+
 	// Run from the palette, with no modifier to let go of, it goes straight
 	// to the agent before.
 	n, st = start()
@@ -144,5 +156,8 @@ func TestAgentSwitcherKeepsKeysFromPane(t *testing.T) {
 	u.blur()
 	if u.nav.agents.isOpen() {
 		t.Fatal("blur left the switcher open")
+	}
+	if got := keys(press(key.NameTab, key.ModCtrl|key.ModShift)); got != "" || !u.nav.agents.isOpen() {
+		t.Fatalf("Ctrl+Shift+Tab: typed %q, open %v", got, u.nav.agents.isOpen())
 	}
 }

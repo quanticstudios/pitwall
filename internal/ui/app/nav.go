@@ -755,7 +755,11 @@ func (n *nav) keyFilters(st *model.State) []key.Filter {
 		} else if a == "toggle_fleet" && !n.fleetKey {
 			continue // the pane's while the session has no fleet
 		}
-		fs = append(fs, key.Filter{Name: c.Name, Required: c.Mods})
+		f := key.Filter{Name: c.Name, Required: c.Mods}
+		if b.Action(key.Event{Name: c.Name, Modifiers: c.Mods}) == "agent_switcher" {
+			f.Optional = key.ModShift // Ctrl+Shift+Tab opens it one up
+		}
+		fs = append(fs, f)
 	}
 	if n.switcherVisible() || n.peek != "" {
 		fs = append(fs, key.Filter{Name: key.NameEscape})
@@ -1079,7 +1083,7 @@ func (n *nav) key(st *model.State, e key.Event) any {
 			return nil
 		}
 	}
-	if b.Action(e) == "agent_switcher" {
+	if agentChord(b, e) {
 		n.agentSwitch(st, e.Modifiers)
 		return nil
 	}

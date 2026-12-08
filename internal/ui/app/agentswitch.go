@@ -6,6 +6,7 @@ import (
 
 	"gioui.org/io/key"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -55,7 +56,7 @@ func (s *agentSwitcher) visible(now time.Time) bool {
 }
 
 // open highlights the agent tab before current: the most recent one that
-// is not current. It returns that tab when mods has nothing to let go of,
+// is not current, or with Shift the least recent. It returns that tab when mods has nothing to let go of,
 // and the switcher stays closed.
 func (s *agentSwitcher) open(st *model.State, current string, mods key.Modifiers, now time.Time) string {
 	ids := agentOrder(st)
@@ -63,7 +64,11 @@ func (s *agentSwitcher) open(st *model.State, current string, mods key.Modifiers
 		return ""
 	}
 	sel := 0
-	if ids[0] == current && len(ids) > 1 {
+	switch {
+	case len(ids) == 1:
+	case mods&key.ModShift != 0:
+		sel = len(ids) - 1 // Shift opens one up from the top: the last
+	case ids[0] == current:
 		sel = 1
 	}
 	if mods&^key.ModShift == 0 {
@@ -128,6 +133,16 @@ func (n *nav) agentKey(st *model.State, e key.Event) bool {
 		n.swallow = e.Name // its release must not reach the pane
 	}
 	return true
+}
+
+// agentChord reports whether e is the agent switcher's chord, with or
+// without a Shift that no other action takes.
+func agentChord(b *config.Bindings, e key.Event) bool {
+	if a := b.Action(e); a != "" || e.Modifiers&key.ModShift == 0 {
+		return a == "agent_switcher"
+	}
+	e.Modifiers &^= key.ModShift
+	return b.Action(e) == "agent_switcher"
 }
 
 // agentSwitch opens the agent switcher on the chord's modifiers mods, or

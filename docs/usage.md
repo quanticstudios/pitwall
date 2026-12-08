@@ -1618,13 +1618,16 @@ host when it is elsewhere. Esc or a click outside the list cancels.
 A quick tap, Ctrl+Tab and let go, goes straight back to the agent you were
 in before without drawing the list, so Ctrl+Tab flips between two agents.
 The list shows once Ctrl is held for a moment or Tab is pressed again.
+Ctrl+Shift+Tab opens it one up from the top instead, on the least recently
+used agent, and a quick tap of it goes there.
 
 The order is when a window last showed each tab's agent focused. The
 background service keeps it in its saved state, so it survives closing the
 window and a restart. Detached tabs and tabs without an agent are left out.
 
 The key is `agent_switcher` under `[keys]`, Ctrl+Tab in every preset. On
-macOS too: Cmd+Tab belongs to the system's app switcher. Bound to a key
+macOS too: Cmd+Tab belongs to the system's app switcher. The same key with
+Shift opens the list from the bottom, unless another action takes it. Bound to a key
 without a modifier, or run from the command palette, it goes straight to
 the agent before. Before this, Ctrl+Tab and Ctrl+Shift+Tab were next_tab
 and prev_tab; Ctrl+PageDown and Ctrl+PageUp still are, or bind them back
