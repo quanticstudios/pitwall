@@ -410,9 +410,12 @@ func inspCast(gtx layout.Context, th *theme.Theme, f Frame, l *graph.Lane) layou
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
+// titleFrom says where a lane's title came from, by Lane.TitleFrom.
+var titleFrom = map[string]string{"task": "from the plan", "ticket": "from its ticket", "agent": "from the agent", "branch": "from the branch"}
+
 // inspFacts is the inspector's key-value block: the named agent, driver, why
-// it was picked, loaded skills, the one it replaced, the branch, and where the
-// work lands.
+// it was picked, loaded skills, the one it replaced, the branch, where the
+// title came from, and where the work lands.
 func inspFacts(l *graph.Lane, base string) [][2]string {
 	var kv [][2]string
 	if l.Agent != "" {
@@ -433,6 +436,9 @@ func inspFacts(l *graph.Lane, base string) [][2]string {
 	}
 	if l.Branch != "" {
 		kv = append(kv, [2]string{"Branch", l.Branch})
+	}
+	if s := titleFrom[l.TitleFrom]; s != "" {
+		kv = append(kv, [2]string{"Title", s})
 	}
 	if l.Spec != "" {
 		kv = append(kv, [2]string{"Spec", l.Spec})
@@ -498,6 +504,12 @@ func statePillText(l *graph.Lane, delta time.Duration) string {
 		return "Failed"
 	case l.Stage == graph.StageMerged:
 		return "Merged"
+	case l.Silent || l.Idle == graph.IdleSilent:
+		return "Stopped"
+	case l.Idle == graph.IdleReported:
+		return "Reported"
+	case l.Idle == graph.IdleShell:
+		return "Background"
 	case stalled(l, delta):
 		return "Stalled"
 	case l.State == model.LaneIdle:

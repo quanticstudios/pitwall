@@ -4,6 +4,8 @@ import (
 	"image"
 	"image/color"
 	"strconv"
+	"strings"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/pointer"
@@ -42,6 +44,9 @@ func (v *View) triageClicks(gtx layout.Context, f Frame, l *graph.Lane, stale bo
 	if clicked(&t.spec) && so != nil && so.Spec != "" {
 		a.Kind = ActSpec
 	}
+	if clicked(&t.ask) && l.Silent {
+		a.Kind = ActAskStatus
+	}
 	if clicked(&t.blocker) {
 		if b, _ := blocker(v.full, l); b != nil {
 			if !Matches(b, v.Filter) {
@@ -57,9 +62,15 @@ func (v *View) triageClicks(gtx layout.Context, f Frame, l *graph.Lane, stale bo
 	return a
 }
 
+// checksText lists a lane's failed checks: "Failed: test (ubuntu-latest), vet."
+func checksText(l *graph.Lane) string {
+	return "Failed: " + strings.Join(l.FailedChecks, ", ") + "."
+}
+
 // triageBlock is the inspector's block for what the selected lane needs:
-// the designer's sign-off, a CI failure, the wait of a queued task, or
-// the host a worker runs on. Nil when none applies.
+// the designer's sign-off, a CI failure, the wait of a queued task, why
+// an idle worker stopped, or the host a worker runs on. Nil when none
+// applies.
 func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widget {
 	t := &v.tri
 	delta := v.clock
@@ -164,10 +175,38 @@ func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widge
 			if l.Escalated {
 				body = "pitwall started a fresh agent on this branch after the second red run."
 			}
-			return callout(gtx, th, th.Red,
-				txt(th, semi(th.UIFont), theme.Body, th.Readable(th.Red, th.Sidebar), head, 2),
-				txt(th, th.UIFont, theme.Small, th.Fg, body, 4))
+			ws := []layout.Widget{txt(th, semi(th.UIFont), theme.Body, th.Readable(th.Red, th.Sidebar), head, 2)}
+			if len(l.FailedChecks) > 0 {
+				ws = append(ws, txt(th, th.UIFont, theme.Small, th.Fg, checksText(l), 6))
+			}
+			return callout(gtx, th, th.Red, append(ws, txt(th, th.UIFont, theme.Small, th.Fg, body, 4))...)
 		}
+	case l.Silent || l.Idle == graph.IdleSilent:
+		return func(gtx layout.Context) layout.Dimensions {
+			edge := th.StateStalled
+			head := "Stopped " + idleMins(l, delta) + " ago, no report"
+			body := "Its last turn ended without DONE or BLOCKED, and no shell is running."
+			if !l.StateSince.IsZero() {
+				body = "Its last turn ended at " + l.StateSince.Local().Format("15:04") + " without DONE or BLOCKED, and no shell is running."
+			}
+			ws := []layout.Widget{txt(th, semi(th.UIFont), theme.Body, th.Readable(edge, th.Sidebar), head, 2), txt(th, th.UIFont, theme.Small, th.Fg, body, 4)}
+			if l.Silent {
+				ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+					return kit.Button(gtx, th, &t.ask, kit.Secondary, kit.Small, "Ask for status")
+				})
+			}
+			return callout(gtx, th, edge, ws...)
+		}
+	case l.Idle == graph.IdleReported:
+		return idleCallout(th, th.Border, th.Fg, "Reported "+idleMins(l, delta)+" ago", cmpStr(quoted(l.ReportLine), "The report has no line."))
+	case l.Idle == graph.IdleUnpushed:
+		body := "Its branch is not on origin. Nothing has opened a pull request."
+		if n := f.Rows[l.ID].Ahead; n > 0 {
+			body = "The branch is " + strconv.Itoa(n) + " commits ahead of origin. Nothing has opened a pull request."
+		}
+		return idleCallout(th, th.StateDone, th.Readable(th.StateDone, th.Sidebar), "Done "+idleMins(l, delta)+" ago, not pushed", body)
+	case l.Idle == graph.IdleShell:
+		return idleCallout(th, th.Border, th.Fg, "Waiting on a background shell, "+idleMins(l, delta), "Its turn ended with a shell still running. The agent wakes when it exits.")
 	case f.host(l.Workspace) != "":
 		host := f.host(l.Workspace)
 		return func(gtx layout.Context) layout.Dimensions {
@@ -177,6 +216,26 @@ func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widge
 		}
 	}
 	return nil
+}
+
+// idleMins is how long l has been idle: "3m".
+func idleMins(l *graph.Lane, delta time.Duration) string {
+	return strconv.Itoa(int(laneStateFor(l, delta).Minutes())) + "m"
+}
+
+// quoted is s in double quotes, "" for none.
+func quoted(s string) string {
+	if s == "" {
+		return ""
+	}
+	return `"` + s + `"`
+}
+
+// idleCallout is a callout with head over body.
+func idleCallout(th *theme.Theme, edge, headC color.NRGBA, head, body string) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return callout(gtx, th, edge, txt(th, semi(th.UIFont), theme.Body, headC, head, 2), txt(th, th.UIFont, theme.Small, th.Fg, body, 4))
+	}
 }
 
 // callout lays ws in a bordered box tinted with edge, 8dp apart.
