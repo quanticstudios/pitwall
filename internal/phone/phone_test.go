@@ -96,6 +96,7 @@ type server struct {
 	mu      sync.Mutex
 	tabs    []remote.Tab
 	changed chan struct{}
+	asked   []struct{ tab, pane string }
 }
 
 func newServer(t *testing.T) (*server, *httptest.Server) {
@@ -115,6 +116,12 @@ func newServer(t *testing.T) (*server, *httptest.Server) {
 			return s.changed
 		},
 		Send: func(pane, text string) (uint64, error) { return 7, nil },
+		AskStatus: func(tab, pane string) error {
+			s.mu.Lock()
+			s.asked = append(s.asked, struct{ tab, pane string }{tab, pane})
+			s.mu.Unlock()
+			return nil
+		},
 		Usage: func(since time.Time) web.Usage {
 			return web.Usage{ShowCost: true, Records: []flow.Record{{Provider: model.ProviderClaude, Session: "s1", Model: "claude-sonnet-4-5", Time: time.Now(), Tokens: flow.Tokens{Input: 1000, Output: 500}}},
 				Limits: []flow.Limit{{Provider: model.ProviderClaude, Seen: time.Now(), Windows: []flow.Window{{Minutes: 300, Used: 42}}}}}
@@ -182,7 +189,7 @@ func TestPairStreamSend(t *testing.T) {
 		}
 		return Event{}
 	}
-	if e := next(); e.Name != "hello" || e.Hello.Device != "pixel" || e.Hello.Version != "v9.9.9" || e.Hello.Latency < 15*time.Millisecond || len(e.Hello.Models) == 0 || !e.Hello.Files || !e.Hello.Usage {
+	if e := next(); e.Name != "hello" || e.Hello.Device != "pixel" || e.Hello.Version != "v9.9.9" || e.Hello.Latency < 15*time.Millisecond || len(e.Hello.Models) == 0 || !e.Hello.Files || !e.Hello.Usage || !e.Hello.AskStatus {
 		t.Fatalf("first event %+v", e)
 	}
 	if e := next(); e.Name != "tabs" || len(e.Tabs) != 1 || e.Tabs[0].Tab != "Fix the build" {
@@ -207,6 +214,15 @@ func TestPairStreamSend(t *testing.T) {
 	}
 	if id, err := c.Send(ctx, "p1", "run it again"); err != nil || id != 7 {
 		t.Fatalf("Send = %d %v", id, err)
+	}
+	if err := c.AskStatus(ctx, "w1", "p1"); err != nil {
+		t.Fatalf("AskStatus = %v", err)
+	}
+	s.mu.Lock()
+	asked := slices.Clone(s.asked)
+	s.mu.Unlock()
+	if len(asked) != 1 || asked[0].tab != "w1" || asked[0].pane != "p1" {
+		t.Fatalf("AskStatus recorded %+v, want [{w1 p1}]", asked)
 	}
 	if _, err := remote.Revoke(s.Dir, "pixel"); err != nil {
 		t.Fatal(err)

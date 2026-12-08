@@ -214,3 +214,43 @@ func TestChildTabs(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveFleetWorker(t *testing.T) {
+	state := cliState()
+	state.Workspaces[0].Tabs = []model.Tab{{ID: "ta", Layout: &layout.Node{Children: []*layout.Node{{Pane: "pa"}, {Pane: "pa2"}}}}}
+	state.Panes = append(state.Panes, model.Pane{ID: "pa2", WorkspaceID: "a"})
+	state.Workspaces[0].FleetMeta = model.FleetMeta{Ticket: "ENG-100"}
+	state.Workspaces[3].FleetMeta = model.FleetMeta{Ticket: "ENG-200"}
+
+	for _, tc := range []struct {
+		name     string
+		caller   Caller
+		target   string
+		wantWS   string
+		wantPane string
+		wantErr  string
+	}{
+		{"pane id", Caller{}, "@pa2", "a", "pa2", ""},
+		{"workspace id", Caller{}, "@a", "a", "", ""},
+		{"missing @id", Caller{}, "@missing", "", "", "no worker @missing"},
+		{"tab number", Caller{}, "#1", "a", "", ""},
+		{"pane addr", Caller{}, "#1.2", "a", "pa2", ""},
+		{"ticket in current session", Caller{}, "eng-100", "a", "", ""},
+		{"ticket in other session", Caller{}, "ENG-200", "z", "", ""},
+		{"ticket scoped to session", Caller{Session: "main"}, "ENG-200", "", "", "no worker"},
+		{"unknown session", Caller{Session: "nope"}, "ENG-100", "", "", "no session matches"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws, pane, err := ResolveFleetWorker(state, tc.caller, tc.target)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got (%q, %q, %v), want error containing %q", ws, pane, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || ws != tc.wantWS || pane != tc.wantPane {
+				t.Fatalf("got (%q, %q, %v), want (%q, %q, nil)", ws, pane, err, tc.wantWS, tc.wantPane)
+			}
+		})
+	}
+}

@@ -504,9 +504,7 @@ starts nothing. When FEAT-12 merges into `auth`, start FEAT-13 the same
 way.
 
 `pitwall fleet ls` (and `--json`) lists the session's plans and which
-tasks are still queued. `pitwall fleet ask <worker>` (tab address, `@pane`
-or ticket) queues `"Where are you? End with DONE, BLOCKED or what is next."`
-on a worker's agent pane. `pitwall fleet clear` drops your plan without
+tasks are still queued. `pitwall fleet clear` drops your plan without
 closing workers. Starting a task again returns its open worker. Once that
 tab has closed, or when the task points at a missing tab with no recorded
 start, the start is refused until you remove the task with `pitwall api`

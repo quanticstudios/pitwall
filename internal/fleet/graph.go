@@ -2,7 +2,6 @@ package fleet
 
 import (
 	"cmp"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -498,12 +497,7 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 		}
 	}
 	l.Idle, l.ReportLine = laneIdle(st, w, l, stats)
-	if l.Idle == IdleSilent && l.Stage < StagePR && !in.Now.IsZero() && l.StateDuration(in.Now) >= SilentAfter {
-		l.Silent = true
-		if l.Attention == AttentionNone {
-			l.Attention = AttentionNeedsYou
-		}
-	}
+	applySilence(l, in.Now)
 	for _, c := range st.Workspaces {
 		if c.Parent == w.ID && !c.Detached {
 			l.Crew = append(l.Crew, Crew{
@@ -792,6 +786,15 @@ func (l *Lane) Stalled(now time.Time) bool {
 		(l.Attention == AttentionNone || l.Silent) && l.StateDuration(now) >= StallAfter
 }
 
+func applySilence(l *Lane, now time.Time) {
+	if l.Idle == IdleSilent && l.Stage < StagePR && !now.IsZero() && l.StateDuration(now) >= SilentAfter {
+		l.Silent = true
+		if l.Attention == AttentionNone {
+			l.Attention = AttentionNeedsYou
+		}
+	}
+}
+
 func laneTitle(st model.State, w model.Workspace, t *model.FleetTask, ticket string) (title, from string) {
 	if t != nil {
 		if s := strings.TrimSpace(t.Title); s != "" {
@@ -819,7 +822,7 @@ func agentTitle(st model.State, w model.Workspace) string {
 			if ap.Pane.Exited != exited {
 				continue
 			}
-			if s := strings.TrimSpace(ap.Pane.Title); !genericLaneTitle(w, s) {
+			if s := strings.TrimSpace(ap.Pane.Title); !model.GenericTitle(w, s) {
 				return s
 			}
 		}
@@ -827,31 +830,13 @@ func agentTitle(st model.State, w model.Workspace) string {
 	if w.Chat != "" {
 		for _, c := range st.Chats {
 			if c.ID == w.Chat {
-				if s := strings.TrimSpace(c.Title); !genericLaneTitle(w, s) {
+				if s := strings.TrimSpace(c.Title); !model.GenericTitle(w, s) {
 					return s
 				}
 			}
 		}
 	}
 	return ""
-}
-
-func genericLaneTitle(w model.Workspace, title string) bool {
-	switch strings.ToLower(title) {
-	case "", "~", "claude", "claude code", "codex", "pi", "π", "omp",
-		"gemini", "opencode", "cursor", "amp", "aider", "antigravity":
-		return true
-	}
-	if strings.HasPrefix(title, "/") || strings.HasPrefix(title, "~/") || strings.HasPrefix(title, "./") || strings.HasPrefix(title, "../") || strings.HasPrefix(title, `\\`) ||
-		len(title) > 2 && title[1] == ':' && (title[2] == '\\' || title[2] == '/') {
-		return true
-	}
-	for _, s := range []string{filepath.Base(w.Path), filepath.Base(w.RepoRoot)} {
-		if s != "" && s != "." && s != "/" && strings.EqualFold(title, s) {
-			return true
-		}
-	}
-	return false
 }
 
 func laneIdle(st model.State, w model.Workspace, l *Lane, stats model.BranchStats) (IdleKind, string) {

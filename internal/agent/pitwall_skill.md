@@ -101,9 +101,8 @@ pitwall worktree new feat-12 --lane small --host local --ticket FEAT-12 -- "<bri
 
 The plan does not start or route anything. Pass `--lane` yourself, and
 start the next task when what it waits for is done. `pitwall fleet ls`
-shows what is still queued, and `pitwall fleet ask <worker>` (tab address,
-`@pane` or ticket) asks a silent worker for its status. To choose a preset
-yourself, add `--driver <preset> --reason "<why>"`.
+shows what is still queued. To choose a preset yourself, add
+`--driver <preset> --reason "<why>"`.
 
 ### Named agents
 
