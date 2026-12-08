@@ -491,3 +491,27 @@ func TestMultiSkillChipRender(t *testing.T) {
 		}
 	}
 }
+
+// TestSkillChipKeepsPathLinks checks that a /skill chip in a span leaves the
+// span's path links in place, on the right runes after the chip's padding.
+func TestSkillChipKeepsPathLinks(t *testing.T) {
+	href := func(link string, code bool) string { return "file:" + link }
+	for _, tc := range []struct{ src, path string }{
+		{"run /tdd on /home/dev/acme-api/main.go", "/home/dev/acme-api/main.go"},
+		{"run /tdd on ~/acme-api/main.go.", "~/acme-api/main.go"},
+		{"see ~/acme-api/main.go then /tdd", "~/acme-api/main.go"},
+	} {
+		p := spansChipsAt([]mdview.Span{{Text: tc.src}}, href, [2]int{2, 1}, true)
+		if len(p.ct.chips) != 1 || !p.ct.chips[0].skill || p.ct.chips[0].name != "/tdd" {
+			t.Errorf("%q: chips = %+v, want /tdd", tc.src, p.ct.chips)
+		}
+		r := []rune(p.text)
+		var got []string
+		for i, l := range p.links {
+			got = append(got, string(r[l[0]:l[1]])+" -> "+p.hrefs[i])
+		}
+		if want := []string{tc.path + " -> file:" + tc.path}; !slices.Equal(got, want) {
+			t.Errorf("%q: links = %q, want %q", tc.src, got, want)
+		}
+	}
+}

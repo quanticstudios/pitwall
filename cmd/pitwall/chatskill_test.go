@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"net"
 	"os"
@@ -131,6 +132,10 @@ func TestComposerMultiSkillSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer nc.Close()
+	// A missed state fails the test instead of hanging the package.
+	if err := nc.SetDeadline(time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	conn := proto.NewConn(nc)
 	if err := conn.Send(proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: dir}); err != nil {
 		t.Fatal(err)
@@ -145,7 +150,13 @@ func TestComposerMultiSkillSend(t *testing.T) {
 			paneID = st.State.Panes[0].ID
 		}
 	}
-	hookPayload := []byte(`{"hook_event_name":"Stop","session_id":"s1","transcript_path":"` + filepath.ToSlash(claudeLog) + `"}`)
+	// why: json.Marshal keeps the native path (backslashes on Windows) so the
+	// daemon's pane Transcript compares equal to claudeLog below.
+	logJSON, err := json.Marshal(claudeLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hookPayload := []byte(`{"hook_event_name":"Stop","session_id":"s1","transcript_path":` + string(logJSON) + `}`)
 	if err := conn.Send(proto.AgentEvent{Pane: paneID, Provider: model.ProviderClaude, Payload: hookPayload}); err != nil {
 		t.Fatal(err)
 	}

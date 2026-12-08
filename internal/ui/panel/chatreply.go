@@ -421,11 +421,21 @@ func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string,
 			}
 		}
 		slices.SortFunc(toks, func(a, b inlineTok) int { return a.start - b.start })
+		// seg writes plain text between chips, keeping the path links in it.
+		var segLinks []tokenLink
+		seg := func(str string) {
+			if href != nil && len(toks) > 0 && s.Link == "" && !s.Bold && !s.Italic && !s.Strike {
+				for _, tl := range tokenLinks(str, false, href) {
+					segLinks = append(segLinks, tokenLink{n + tl.lo, n + tl.hi, tl.href})
+				}
+			}
+			text(str)
+		}
 		for _, tk := range toks {
 			if tk.start < last {
 				continue
 			}
-			text(t[last:tk.start])
+			seg(t[last:tk.start])
 			tok := utf8.RuneCountInString(t[tk.start:tk.end])
 			slot := n
 			put(strings.Repeat(nbsp, pad[0]), at, at+tok)
@@ -445,7 +455,7 @@ func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string,
 			at += tok
 			last = tk.end
 		}
-		text(t[last:])
+		seg(t[last:])
 		hi := n
 		if s.Mono {
 			p.code = append(p.code, [2]int{lo, hi})
@@ -466,6 +476,11 @@ func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string,
 		} else if href != nil && last == 0 && len(toks) == 0 && !s.Bold && !s.Italic && !s.Strike {
 			for _, tl := range tokenLinks(t, s.Mono, href) {
 				p.links = append(p.links, [2]int{lo + tl.lo, lo + tl.hi})
+				p.hrefs = append(p.hrefs, tl.href)
+			}
+		} else {
+			for _, tl := range segLinks {
+				p.links = append(p.links, [2]int{tl.lo, tl.hi})
 				p.hrefs = append(p.hrefs, tl.href)
 			}
 		}
