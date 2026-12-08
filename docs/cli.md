@@ -31,6 +31,7 @@ optional name act on the pane's own tab.
 | `pitwall away --dismiss <tab\|@pane>` | Clear a tab's or pane's card in every window, the phone and `pitwall away` |
 | `pitwall agent explain <pane> [--provider name] [--json]` | Explain the daemon's agent state, screen rules, foreground process and last hook; `--file path` instead of a pane reads a saved screen locally |
 | `pitwall review [tab] [--agent claude\|codex]` | Second opinion: open the other agent read only beside the tab's agent to review its changes, and print its address; its first reply goes to the tab's agent |
+| `pitwall council [tab] [--rounds 1\|2] [--diff] [--file path]... [--since dur] "question"` | Put the question to the `[council]` seats: each answers read only, rebuts the others once, and the chair's verdict goes to the tab's agent (see [Council](usage.md#council)). `--stop` stops it and closes the seats, `--send` sends a verdict `send_verdict = false` held, `--json` prints the council: seats, panes, turns and verdict |
 | `pitwall attach [name]`               | Show a tab in the window, opening the window if needed        |
 | `pitwall detach [name]`               | Hide a tab; its processes keep running                        |
 | `pitwall rename [old] <new>`          | Rename a tab                                                  |

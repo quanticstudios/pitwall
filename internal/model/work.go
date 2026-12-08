@@ -64,7 +64,7 @@ func (s *State) WorkerRow(w Workspace) Worker {
 		r.Name = w.Name
 	}
 	var acts []Activity
-	for _, a := range s.Activities {
+	for _, a := range s.TabShared(s.Activities) {
 		if a.WorkspaceID == w.ID {
 			acts = append(acts, s.AwaitPR(a))
 		}

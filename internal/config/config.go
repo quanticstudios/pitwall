@@ -36,6 +36,7 @@ type Config struct {
 	Agents    AgentLimits `toml:"agents" doc:"Agents started from the task queue, and agents a usage limit stopped."`
 	Models    Models      `toml:"models" doc:"Model families skipped by auto casting and per-model axis score overrides."`
 	Fleet     Fleet       `toml:"fleet" doc:"Fleet mode: lanes that start a preset by a task's size, a contract before every worker's brief, a timebox per lane, and what happens when a worker's CI keeps failing. See docs/usage.md."`
+	Council   Council     `toml:"council" doc:"Council: the presets that answer one question from an agent tab, rebut each other once, and the chair's verdict for that tab's agent. See docs/usage.md."`
 	Worktrees Worktrees   `toml:"worktrees" doc:"Worktree tabs: the ports each one gets, and files to bring over from the main checkout when one is made. A repo can set the same keys in .pitwall/worktree.toml, which win over these."`
 	Notify    Notify      `toml:"notifications" doc:"Desktop notifications: which states send one, a sound, agents to leave out and quiet hours."`
 	Sidebar   Sidebar     `toml:"sidebar" doc:"The sidebar's tree or inbox, and when the inbox settles a tab."`
@@ -148,6 +149,7 @@ type Keys struct {
 	SendFailures    Binding `toml:"send_failures" group:"Review" doc:"Send failures to agent: the failed checks of the tab's pull request, with the end of each GitHub Actions job's log, as a prompt to its agent"`
 	SendReview      Binding `toml:"send_review" group:"Review" doc:"Send review comments to agent: the unresolved review threads and change requests of the tab's pull request, as a prompt to its agent"`
 	SecondOpinion   Binding `toml:"second_opinion" group:"Review" doc:"Second opinion: the other agent, Codex for Claude Code and Claude Code for the rest, reviews the tab's changes read only in a split, and its reply goes to the tab's agent"`
+	Council         Binding `toml:"council" group:"Review" doc:"Ask the council: the [council] seats answer a question from the tab's agent read only, rebut each other once, and the chair's verdict goes to that agent"`
 	PiP             Binding `toml:"picture_in_picture" group:"Panes" doc:"Picture in picture: show the focused pane small in a corner over the other tabs, or hide it when it shows already. Drag it to another corner, click it to go to its tab"`
 	CleanWorktrees  Binding `toml:"cleanup_worktrees" group:"Review" doc:"Clean up worktrees: forget deleted ones and list those under .worktrees that no tab uses, to open or delete"`
 	OpenSettings    Binding `toml:"open_settings" group:"Window" doc:"Show or hide the settings page"`
@@ -406,6 +408,8 @@ type Settings struct {
 	Models ModelsSettings
 	// Fleet is [fleet] resolved.
 	Fleet FleetSettings
+	// Council is [council] resolved.
+	Council CouncilSettings
 	// Worktrees is [worktrees] resolved.
 	Worktrees WorktreeSettings
 	// Remote is [remote] resolved.
@@ -778,6 +782,8 @@ func LoadFile(path string) (Settings, []Problem) {
 	s.Models, ai = resolveModels(c.Models)
 	fi = append(fi, ai...)
 	s.Fleet, ai = resolveFleet(c.Fleet, s.Presets)
+	fi = append(fi, ai...)
+	s.Council, ai = resolveCouncil(c.Council, s.Presets)
 	fi = append(fi, ai...)
 	var wi []issue
 	s.Worktrees, wi = resolveWorktrees(c.Worktrees, WorktreeSettings{PortBase: DefaultPortBase, PortStep: DefaultPortStep}, "worktrees.")

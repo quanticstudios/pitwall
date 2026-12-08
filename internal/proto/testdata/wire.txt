@@ -1,4 +1,4 @@
-18.131
+18.132
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -13,6 +13,13 @@ model.ChatQueue{N int; Held string}
 model.Check{Name string; State model.CheckState}
 model.Clipboard{Seq uint64; Text string}
 model.ClosedTab{ID string; Tab model.Workspace; Pane model.Pane; Session string; Origin model.Origin; Group model.Project; PR int; ClosedAt time.Time; Gone bool; FinishedWorker bool}
+model.Council{Pane string; Question string; Context model.CouncilContext; Seats []model.CouncilSeat; Chair string; Rounds int; Phase model.CouncilPhase; Started time.Time; Ended time.Time; Verdict *model.CouncilVerdict; Hold bool; SentAt time.Time; Errors []string}
+model.CouncilContext{ChatSince time.Time; Diff bool; Files []string}
+model.CouncilSeat{Name string; Model string; Effort string; Provider model.Provider; Pane string; State model.CouncilSeatState; Reason string; Turns []model.CouncilTurn}
+model.CouncilSplit{Point string; Votes []model.CouncilVote}
+model.CouncilTurn{Round int; Text string; Position string; RepliesTo []string; Started time.Time; Ended time.Time; Tokens int64}
+model.CouncilVerdict{Chair string; Agreed []string; Splits []model.CouncilSplit; Next string; Raw string; Parsed bool}
+model.CouncilVote{Seat string; For bool; Reason string}
 model.FleetActor{Kind model.FleetActorKind; Workspace string; Pane string; Orchestrator string}
 model.FleetMessage{ID string; At time.Time; Seq uint64; From model.FleetActor; To model.FleetActor; Kind model.FleetMessageKind; State model.FleetMessageState; Excerpt string; Broadcast string}
 model.FleetMeta{Ticket string; Title string; Stack string}
@@ -56,7 +63,7 @@ model.TabStart{SessionID string; SessionName string; Parent string; ParentPane s
 model.Task{FreshWorktree bool; NextStart time.Time; Repeat time.Duration; Profile string; ID string; SessionID string; GroupID string; Dir string; Worktree string; Base string; Branch string; Cmd []string; Env []string}
 model.TaskRun{Pane string; Base string}
 model.WorkerEvent{State model.LaneState; At time.Time}
-model.Workspace{Profile string; ID string; SessionID string; ProjectID string; Name string; NameSet bool; Label string; Branch string; Path string; FleetMeta model.FleetMeta; WorktreeRoot string; TaskRun *model.TaskRun; Ports model.PortBlock; RepoRoot string; RepoCommonDir string; Detached bool; Pinned bool; Settled time.Time; SnoozedUntil time.Time; SnoozedAt time.Time; Color string; Parent string; RemoteParent bool; ClientID bool; Status string; Lane model.Lane; UpdatedAt time.Time; Tabs []model.Tab; ActiveTab string; Chat string; Monitor bool; Popup *model.Popup}
+model.Workspace{Profile string; ID string; SessionID string; ProjectID string; Name string; NameSet bool; Label string; Branch string; Path string; FleetMeta model.FleetMeta; WorktreeRoot string; TaskRun *model.TaskRun; Ports model.PortBlock; RepoRoot string; RepoCommonDir string; Detached bool; Pinned bool; Settled time.Time; SnoozedUntil time.Time; SnoozedAt time.Time; Color string; Parent string; RemoteParent bool; ClientID bool; Status string; Lane model.Lane; UpdatedAt time.Time; Tabs []model.Tab; ActiveTab string; Chat string; Monitor bool; Popup *model.Popup; Council *model.Council}
 model.WorktreeFrom{Kind model.WorktreeKind; Ref string; PR int}
 procs.Group{Key string; Kind procs.Kind; PID int; Name string; Agent string; Repo string; Branch string; Cores float64; RSS uint64; DiskBps float64; Threads int; Procs []procs.Proc; Folded int}
 procs.Proc{PID int; PPID int; Comm string; State uint8; Cores float64; RSS uint64; Threads int; DiskBps float64}
@@ -110,6 +117,9 @@ proto.ClosePane{Pane string}
 proto.CloseTab{WorkspaceID string; TabID string}
 proto.CommandResult{Pane string; ID uint64; Blocks []vt.CommandBlock; Integrated bool; More bool}
 proto.Commands{Pane string; ID uint64}
+proto.CouncilSend{WorkspaceID string}
+proto.CouncilStart{Pane string; Question string; Context model.CouncilContext; Rounds int; Programs map[string]string}
+proto.CouncilStop{WorkspaceID string}
 proto.DeleteGroup{GroupID string}
 proto.DeleteWorkspace{WorkspaceID string; RemoveBranch bool; Force bool; Teardown string; SkipTeardown bool}
 proto.DeleteWorktree{Root string; Path string; Force bool; Teardown string; SkipTeardown bool}

@@ -77,7 +77,7 @@ func (d *Daemon) checkDoneWorkers(now time.Time) {
 				turns += d.turnCount[p.ID]
 			}
 		}
-		for _, a := range st.Activities {
+		for _, a := range st.TabShared(st.Activities) {
 			if a.WorkspaceID == w.ID && a.UpdatedAt.After(turn) {
 				turn = a.UpdatedAt
 			}

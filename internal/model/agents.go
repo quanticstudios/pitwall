@@ -23,7 +23,7 @@ func (s *State) AgentPanes(ws Workspace) []AgentPane {
 		order = append(order, layout.Panes(t.Layout)...)
 	}
 	for _, p := range s.Panes {
-		if p.WorkspaceID == ws.ID && !slices.Contains(order, p.ID) {
+		if p.WorkspaceID == ws.ID && !slices.Contains(order, p.ID) && ws.Council.Seat(p.ID) == nil {
 			order = append(order, p.ID)
 		}
 	}

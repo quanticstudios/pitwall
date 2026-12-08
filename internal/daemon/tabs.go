@@ -83,6 +83,7 @@ func (d *Daemon) removePane(id string) []Pane {
 	if w.Popup != nil && w.Popup.Pane == id {
 		w.Popup = nil
 	}
+	d.councilGone(w, id)
 	if ti := paneTab(w, id); ti >= 0 {
 		if w.Tabs[ti].Layout = d.o.Remove(w.Tabs[ti].Layout, id); w.Tabs[ti].Layout == nil {
 			out = append(out, d.removeTab(w, ti, gone)...)

@@ -180,7 +180,7 @@ func (n *notifier) run(ctx context.Context, b Backend, initial model.State, inva
 	version := initial.Version
 	ready := initial.Version != 0 || len(initial.Projects) > 0 || len(initial.Activities) > 0
 	if ready {
-		h, _ = model.DecideNotifications(h, initial.Activities, false, "", time.Now())
+		h, _ = model.DecideNotifications(h, initial.TabShared(initial.Activities), false, "", time.Now())
 		if due := h.Next(); !due.IsZero() {
 			timer.Reset(time.Until(due))
 		}
@@ -217,7 +217,7 @@ func (n *notifier) run(ctx context.Context, b Backend, initial model.State, inva
 		n.mu.Unlock()
 		now := time.Now()
 		var deliveries []model.Activity
-		h, deliveries = model.DecideNotifications(h, st.Activities, focused, active, now)
+		h, deliveries = model.DecideNotifications(h, st.TabShared(st.Activities), focused, active, now)
 		deliveries = append(deliveries, resumedAt(resumed, st.Activities)...)
 		for _, a := range deliveries {
 			n.mu.Lock()

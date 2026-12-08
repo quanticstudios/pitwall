@@ -147,6 +147,12 @@ const usage = `usage:
                              only, beside the tab's agent to review the
                              branch and uncommitted changes; prints its
                              address. Its first reply goes to the tab's agent
+  pitwall council [tab] [--diff] [--file path] [--since dur] "question"
+                             put the question to the [council] seats: each
+                             answers read only, rebuts the others once, and
+                             the chair's verdict goes to the tab's agent.
+                             --stop closes the seats, --send sends a held
+                             verdict
   pitwall status [pane] [-- text]
                              show text under the tab's row, such as "CI
                              3/7"; no text or --clear clears it
@@ -297,7 +303,7 @@ func main() {
 		err = runCompletion(os.Args[2:], os.Stdout)
 	case "tmux-shim":
 		os.Exit(runTmuxShim(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	case "ls", "adopt", "new", "fork", "wait", "split", "popup", "prompt", "send", "send-key", "events", "api", "read", "scrollback", "review", "attach", "detach", "kill", "rename", "tab", "session", "queue", "status", "away", "chat", "agent", "form":
+	case "ls", "adopt", "new", "fork", "wait", "split", "popup", "prompt", "send", "send-key", "events", "api", "read", "scrollback", "review", "council", "attach", "detach", "kill", "rename", "tab", "session", "queue", "status", "away", "chat", "agent", "form":
 		os.Exit(runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	default:
 		fmt.Fprint(os.Stderr, usage)

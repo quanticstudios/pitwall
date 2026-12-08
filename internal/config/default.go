@@ -57,6 +57,8 @@ func defaults() Config {
 	c.Agents.Skills = []string{"pitwall"}
 	c.Models.ProvidersOff = []string{}
 	c.Fleet = defaultFleet()
+	rounds, on, sitOut := float64(DefaultCouncilRounds), true, float64(DefaultCouncilSitOutAt)
+	c.Council = Council{Seats: []string{}, Rounds: &rounds, SendVerdict: &on, SitOutAt: &sitOut}
 	return c
 }
 

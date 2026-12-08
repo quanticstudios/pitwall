@@ -195,7 +195,7 @@ func (s *State) tabActivities() (map[string]*Activity, map[string]bool) {
 		}
 	}
 	acts := map[string][]Activity{}
-	for _, a := range s.Activities {
+	for _, a := range s.TabShared(s.Activities) {
 		if a.PaneID != "" && exited[a.PaneID] && a.State != StateError {
 			continue
 		}

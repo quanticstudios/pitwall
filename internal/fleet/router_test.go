@@ -287,3 +287,20 @@ func TestNextPreset(t *testing.T) {
 		})
 	}
 }
+
+// OverLimit is the reason auto routing would skip a preset, "" under the
+// threshold.
+func TestOverLimit(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	limits := []flow.Limit{{Provider: model.ProviderCodex, Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 91, Resets: now.Add(time.Hour)}}}}
+	astra := config.AgentPreset{Name: "Astra", Agent: "codex"}
+	if got := OverLimit(limits, astra, 85, now); got != "Codex weekly at 91% (limit 85%)" {
+		t.Errorf("over: %q", got)
+	}
+	if got := OverLimit(limits, astra, 95, now); got != "" {
+		t.Errorf("under: %q", got)
+	}
+	if got := OverLimit(limits, config.AgentPreset{Name: "Fable", Agent: "claude"}, 85, now); got != "" {
+		t.Errorf("unknown usage: %q", got)
+	}
+}

@@ -208,6 +208,10 @@ func allMessages() []any {
 		CacheRecap{Pane: "a"},
 		AgentAvatar{Hash: "0123456789abcdef"},
 		AgentAvatarResult{Hash: "0123456789abcdef", Name: "designer.png", Data: []byte("png")},
+		CouncilStart{Pane: "a", Question: "Postgres or Redis?", Context: model.CouncilContext{ChatSince: time.Unix(1700000000, 0).UTC(), Diff: true, Files: []string{"deliver.ts"}},
+			Rounds: 2, Programs: map[string]string{"claude": "/usr/bin/claude"}},
+		CouncilStop{WorkspaceID: "w"},
+		CouncilSend{WorkspaceID: "w"},
 	}
 }
 
