@@ -148,6 +148,11 @@ type SecondOpinion struct {
 	Agent       model.Provider
 }
 
+// AskCouncil opens the tab's Council tab on Convene.
+type AskCouncil struct {
+	WorkspaceID string
+}
+
 // Archive asks to archive a tab whose pull request merged: close its
 // panes, remove its worktree and delete its branch, after a confirm.
 type Archive struct{ WorkspaceID string }

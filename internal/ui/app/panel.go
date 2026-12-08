@@ -13,6 +13,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/flow"
@@ -52,6 +53,8 @@ func panelWidth(avail, want, least, keep int) int {
 // waits on it.
 type sidePanel struct {
 	view panel.Panel
+
+	councilLine widget.Clickable // the chat's council notice, which opens the Council tab
 
 	mu        sync.Mutex
 	watching  string // pane id, provider and transcript Watch follows, "" for none
@@ -337,7 +340,8 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 		CanPress:  u.link().Level >= proto.Since(proto.Press{}),
 	}
 	chat := ""
-	if ws := findWorkspace(st, u.nav.workspace); ws != nil {
+	shown := findWorkspace(st, u.nav.workspace)
+	if ws := shown; ws != nil {
 		if u.panel.lastWS != "" && u.panel.lastWS != ws.ID {
 			u.saveTabView(u.panel.lastWS, u.panel.lastHadCrew)
 			u.panel.view.SetView(u.panel.tabView[ws.ID])
@@ -381,6 +385,9 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 		in.WaitFeed = !read
 	}
 
+	if shown != nil {
+		u.councilInput(st, shown, &in)
+	}
 	hasCrew := len(in.Workers) > 0
 	if !hasCrew {
 		if chatSub != nil {
@@ -415,6 +422,9 @@ func (u *ui) layoutPanel(gtx gl.Context, st *model.State, r image.Rectangle) {
 	off.Pop()
 	for _, act := range u.panel.view.Actions() {
 		u.crewAction(st, act)
+	}
+	for _, act := range u.panel.view.CouncilActions() {
+		u.councilAction(st, act)
 	}
 	if u.panel.view.ExpandFleet() && !u.fleetShown() {
 		u.toggleFleet()

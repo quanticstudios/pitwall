@@ -57,6 +57,7 @@ const (
 	catAgents
 	catModels
 	catFleet
+	catCouncil
 	catNotify
 	catUsage
 	catErrors
@@ -72,6 +73,7 @@ var categories = []struct{ name, desc string }{
 	{"Agents", "The sidebar learns what each agent is doing from hooks in its config."},
 	{"Models", "Auto casting scores, agent weights, providers and role skills."},
 	{"Fleet", "An orchestrator agent starts workers in lanes by task size; pitwall times them and escalates CI that keeps failing."},
+	{"Council", "Seats answer a question from an agent tab, read each other, and the chair writes one verdict for that tab's agent."},
 	{"Notifications", "Desktop notifications for a pane that needs you while you are looking elsewhere."},
 	{"Usage", "Your plan limits and what your coding agents cost, from their own files."},
 	{"Agent errors", "Commands, tool calls and turns of your agents that failed, grouped so the ones that repeat stand out. Copy the report into an agent to fix the causes."},
@@ -817,6 +819,8 @@ func (p *Page) sections(cat int) []section {
 		return p.modelsSearchSections()
 	case catFleet:
 		return p.fleet()
+	case catCouncil:
+		return p.council()
 	case catNotify:
 		return p.notifications()
 	case catUsage:

@@ -53,7 +53,7 @@ type nav struct {
 	// pane, "hints_all" on every pane the tab shows.
 	hints string
 	// prAct asks the window to run open_pr, merge_pr, rerun_checks,
-	// send_failures, send_review or second_opinion on the open tab: a
+	// send_failures, send_review, second_opinion or council on the open tab: a
 	// browser, a dialog, a fetch or a CLI lookup, which nav has no hold of.
 	prAct string
 	// cleanup asks the window to open the Clean up worktrees dialog.
@@ -425,12 +425,19 @@ func (n *nav) peekTab(st *model.State, ws, pane string) {
 	n.peek = cmp.Or(pane, n.focusIn(st, ws))
 }
 
+// seatPane reports whether pn is a council seat's pane, which no layout
+// shows and only a peek draws.
+func seatPane(st *model.State, pn *model.Pane) bool {
+	w := findWorkspace(st, pn.WorkspaceID)
+	return w != nil && w.Council.Seat(pn.ID) != nil
+}
+
 // keepPeek closes the peek and shows its tab with its pane focused, as a
 // click on the tab's row does; a detached tab is attached first.
 func (n *nav) keepPeek(st *model.State) any {
 	pn := findPane(st, n.peek)
 	n.peek = ""
-	if pn == nil {
+	if pn == nil || seatPane(st, pn) { // a council seat's pane has no place in a layout to show
 		return nil
 	}
 	if w := findWorkspace(st, pn.WorkspaceID); w != nil && w.Detached {
@@ -452,7 +459,7 @@ func (n *nav) sync(st *model.State) {
 		n.focus, n.attach = map[string]string{}, map[string]bool{}
 	}
 	defer func() {
-		if pn := findPane(st, n.peek); pn == nil || pn.WorkspaceID == n.workspace || findWorkspace(st, pn.WorkspaceID) == nil {
+		if pn := findPane(st, n.peek); pn == nil || pn.WorkspaceID == n.workspace && !seatPane(st, pn) || findWorkspace(st, pn.WorkspaceID) == nil {
 			n.peek = ""
 		}
 	}()
@@ -1238,7 +1245,7 @@ func (n *nav) globalOp(st *model.State, act string) any {
 		n.diff = true
 	case "diff_pager", "create_pr", "stage_terminal":
 		return n.review(st, ws, act)
-	case "open_pr", "merge_pr", "rerun_checks", "send_failures", "send_review", "second_opinion":
+	case "open_pr", "merge_pr", "rerun_checks", "send_failures", "send_review", "second_opinion", "council":
 		n.prAct = act
 	case "close_tab", "next_tab", "prev_tab":
 		return n.tabOp(st, strings.TrimSuffix(act, "_tab"))

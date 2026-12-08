@@ -295,6 +295,15 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 		}
 	}
 	p.editing = p.editing || gtx.Focused(&cn.q)
+	// The writing seats' screens keep coming, for their words so far.
+	p.openPanes = p.openPanes[:0]
+	if c := in.Council; c.Sitting() {
+		for _, s := range c.Seats {
+			if s.State == model.SeatWriting && s.Pane != "" {
+				p.openPanes = append(p.openPanes, s.Pane)
+			}
+		}
+	}
 }
 
 // councilFocus gives the Council tab the keyboard on a press on its
@@ -484,10 +493,14 @@ func seatTook(s model.CouncilSeat) (time.Duration, int64) {
 	return d, n
 }
 
-// seatSummary is what seat s runs, "Claude Code, fable-5-2, high".
-func seatSummary(s model.CouncilSeat) string {
-	parts := []string{sidebar.AgentName(s.Provider)}
-	for _, p := range []string{s.Model, s.Effort} {
+// SeatSummary is what a seat runs, "Claude Code, fable-5-2, high".
+func SeatSummary(p model.Provider, modelName, effort string) string {
+	name := sidebar.AgentName(p)
+	if p == model.ProviderClaude {
+		name = "Claude Code"
+	}
+	parts := []string{name}
+	for _, p := range []string{modelName, effort} {
 		if p != "" {
 			parts = append(parts, p)
 		}
@@ -1242,7 +1255,7 @@ func (d *drawer) verdict() []layout.Widget {
 				return rowMid(gtx,
 					part{w: d.seatMark(s.Provider)},
 					part{gap: gtx.Dp(8), w: d.text(semibold(th.UIFont), th.Sp(theme.Small), d.c.fg, s.Name, 1)},
-					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, seatSummary(s))},
+					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, SeatSummary(s.Provider, s.Model, s.Effort))},
 					part{gap: gtx.Dp(8), w: d.ui(12, d.c.muted, strings.Join(per, " · "))})
 			}))
 		}

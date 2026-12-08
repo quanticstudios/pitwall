@@ -640,6 +640,11 @@ func (u *ui) openRequested(st *model.State, now time.Time) {
 	if a := u.nav.prAct; a == "second_opinion" {
 		u.nav.prAct = ""
 		u.secondOpinion(st, u.nav.workspace, "")
+	} else if a == "council" {
+		u.nav.prAct = ""
+		if ws := findWorkspace(st, u.nav.workspace); ws != nil && u.councilBlocked(st, ws) == "" {
+			u.askCouncil(st, ws.ID, "")
+		}
 	} else if a != "" {
 		u.nav.prAct = ""
 		u.prAction(st, u.nav.workspace, a)
@@ -1086,6 +1091,7 @@ func (u *ui) layout(gtx gl.Context) {
 		u.sidebar.Numbers = digits
 		u.sidebar.GH = ghInstalled()
 		u.sidebar.Installed = reviewersInstalled()
+		u.sidebar.Council = func(ws model.Workspace) string { return u.councilBlocked(&st, &ws) }
 		u.sidebar.ShowCost = u.cfg.ShowCost
 		u.sidebar.Profiles = u.cfg.Profiles
 		u.sidebar.Limits = nil
@@ -1407,6 +1413,8 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.prAction(st, e.WorkspaceID, "send_review")
 	case sidebar.SecondOpinion:
 		u.secondOpinion(st, e.WorkspaceID, e.Agent)
+	case sidebar.AskCouncil:
+		u.askCouncil(st, e.WorkspaceID, "")
 	case sidebar.Archive:
 		u.modal.open(modalDelete, e.WorkspaceID)
 		u.modal.archive, u.modal.removeBranch = true, true

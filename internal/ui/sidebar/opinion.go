@@ -1,10 +1,14 @@
 package sidebar
 
 import (
+	"fmt"
+	"image/color"
+
 	"gioui.org/layout"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 // reviewerNames are the agents that give a second opinion, by name.
@@ -63,10 +67,17 @@ func (s *Sidebar) opinionEntries(v *view, ws model.Workspace) []menuEntry {
 		why := OpinionBlocked(v.st, ws, s.Installed[r])
 		out = append(out, menuEntry{c: &s.menuItem[opinionAct[r]], icon: icEye, text: "Second opinion from " + ReviewerName(r), off: why != "", hint: why})
 	}
+	if s.Council != nil {
+		why := s.Council(ws)
+		out = append(out, menuEntry{c: &s.menuItem[actCouncil], icon: icCouncil, text: "Ask the council", off: why != "", hint: why})
+	}
 	return out
 }
 
-// opinionClick is the SecondOpinion event of a click on one of tab ws's
+// Lucide's messages-square, for Ask the council.
+const icCouncil = "M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"
+
+// opinionClick is the SecondOpinion or AskCouncil event of a click on one of tab ws's
 // Second opinion entries this frame, nil for none or an off entry.
 func (s *Sidebar) opinionClick(gtx layout.Context, v *view, ws model.Workspace) Event {
 	for r, act := range opinionAct {
@@ -74,5 +85,29 @@ func (s *Sidebar) opinionClick(gtx layout.Context, v *view, ws model.Workspace) 
 			return SecondOpinion{WorkspaceID: ws.ID, Agent: r}
 		}
 	}
+	if s.menuItem[actCouncil].Clicked(gtx) && s.Council != nil && s.Council(ws) == "" {
+		return AskCouncil{WorkspaceID: ws.ID}
+	}
 	return nil
+}
+
+// councilChip is a sitting council's chip on its tab's row: a pulsing dot,
+// Council, and how many seats have answered this round of those taking
+// part, "2/3".
+func councilChip(gtx layout.Context, th *theme.Theme, t float64, c *model.Council, base color.NRGBA) layout.Dimensions {
+	done, n := 0, 0
+	for _, s := range c.Seats {
+		if !s.Active() {
+			continue
+		}
+		n++
+		if s.State == model.SeatDone {
+			done++
+		}
+	}
+	text := "Council"
+	if c.Phase != model.CouncilChairing {
+		text += fmt.Sprintf(" %d/%d", done, n)
+	}
+	return statePill(gtx, th, t, model.Activity{State: model.StateWorking}, text, th.Purple, base)
 }
