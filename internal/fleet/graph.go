@@ -34,6 +34,20 @@ const (
 	AttentionFailed
 )
 
+// IdleKind is why a worker that is not working stopped.
+type IdleKind string
+
+const (
+	IdleReported IdleKind = "reported" // its turn ended with a report
+	IdleSilent   IdleKind = "silent"   // its turn ended with no report
+	IdleUnpushed IdleKind = "unpushed" // it said done, but its branch is not pushed
+	IdleShell    IdleKind = "shell"    // its turn ended with a background shell running
+)
+
+// SilentAfter is how long an idle worker with no report waits before its
+// lane needs you.
+const SilentAfter = 2 * time.Minute
+
 // UnknownBase labels a repo's rail when neither origin/HEAD nor a local
 // default branch is known.
 const UnknownBase = "unknown"
@@ -144,6 +158,19 @@ type Lane struct {
 	// lane after repeat red checks: the outcome counts a respawn. Telling
 	// the parent, or a respawn that failed to start, leaves it false.
 	Escalated bool
+
+	// TitleFrom says where Title came from: "task", "ticket", "agent" (the
+	// title the agent gave its terminal) or "branch".
+	TitleFrom string `json:",omitempty"`
+	// Idle says why a worker that is not working stopped, "" while it works.
+	Idle IdleKind `json:",omitempty"`
+	// ReportLine is the newest line of the worker's last report.
+	ReportLine string `json:",omitempty"`
+	// Silent is set once an idle worker has gone SilentAfter without a
+	// report; the lane then needs you.
+	Silent bool `json:",omitempty"`
+	// FailedChecks names the lane's failed CI checks, newest run.
+	FailedChecks []string `json:",omitempty"`
 
 	Land Land
 	// Ring is the lane's own pull request ring with LandOwn, or its group's
