@@ -369,6 +369,7 @@ type Daemon struct {
 	workerReplies map[string]map[string]string // closed-tab record id or live workspace id: pane replies
 	mail          mail                         // see talk.go
 	reviews       map[string]string            // second opinions: reviewer pane to the pane it reviews; see opinion.go
+	cacheTimers   map[string]*time.Timer       // by pane: a state push when its prompt cache runs out; see cache.go
 	chats         map[string]*chat             // live chats by id; see chats.go
 	suggests      suggestJobs                  // each chat's latest suggested-prompt run; see chatsuggest.go
 	away          awayState                    // when chats were last seen and their Since you left cards; see away.go
@@ -1685,6 +1686,8 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.cancelResume(m)
 	case proto.SecondOpinion:
 		return d.secondOpinion(m)
+	case proto.CacheRecap:
+		return d.cacheRecapRun(m)
 	case proto.SetStatus:
 		return d.setStatus(m)
 	case proto.FormAnswer:
@@ -2658,6 +2661,7 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		delete(d.phoneSettings, p.ID)
 		delete(d.statuslines, p.ID)
 		p.SessionID, p.Prompt, p.Transcript, changed = sid, "", "", true // a new session reports its own file
+		p.CacheExpires, p.CacheHour = time.Time{}, false
 		if !keepMode {
 			p.AgentMode = "" // and its own mode
 		}
@@ -2716,6 +2720,9 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 	}
 	if !subagent && agent.Stopped(m.Payload) {
 		go d.headlineSoon(p.ID)
+		if p.Provider == model.ProviderClaude && p.Transcript != "" {
+			go d.cacheSoon(p.ID, p.Transcript)
+		}
 	}
 	if !subagent && agent.PromptSubmitted(m.Payload) {
 		if d.mail.resumedReady == nil {

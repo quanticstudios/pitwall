@@ -67,6 +67,13 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 	if s.Forks && s.forkPane(v.st, ws) != "" {
 		entries = append(entries, menuEntry{c: &s.menuItem[actFork], icon: icGitBranch, text: "Fork"})
 	}
+	if pane, busy := RecapPane(v.st, ws.ID); s.Recap && pane != "" {
+		e := menuEntry{c: &s.menuItem[actRecap], icon: icClock, text: "Restart from recap", off: busy}
+		if busy {
+			e.hint = "working"
+		}
+		entries = append(entries, e)
+	}
 	entries = append(entries, menuEntry{c: &s.menuItem[actNewBelow], icon: icPlus, text: "New tab below"}, menuEntry{c: &s.menuItem[actRename], icon: icPencil, text: "Rename tab"})
 	pin := menuEntry{c: &s.menuItem[actPin], icon: icPin, text: "Pin tab"}
 	if ws.Pinned {

@@ -13,6 +13,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
 
 // nav is the window's selection and the Alt-hold switcher, kept free of Gio
@@ -1160,6 +1161,10 @@ func (n *nav) globalOp(st *model.State, act string) any {
 		n.monitorView = true
 	case "chat_terminal":
 		n.chatTerminal = true
+	case "restart_recap":
+		if p, busy := sidebar.RecapPane(st, n.workspace); p != "" && !busy {
+			return proto.CacheRecap{Pane: p}
+		}
 	case "chat_text_bigger", "chat_text_smaller", "chat_text_reset":
 		n.chatText = act
 	case "allow_prompt", "deny_prompt":

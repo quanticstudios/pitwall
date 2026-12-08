@@ -100,6 +100,7 @@ type Composer struct {
 	stashDirty bool    // changed since StashChanged
 	stashSel   int     // the menu's highlighted row
 	stashBtn   widget.Clickable
+	recapBtn   widget.Clickable // the cache line's Restart from recap
 
 	mode, model, effort held
 	bypass              bool // the chat has run in bypass permissions, so Shift+Tab may go back to it
@@ -181,6 +182,12 @@ type Env struct {
 	Suggest string
 	// Ledger draws the floating composer card and quiet status line under it.
 	Ledger bool
+	// CacheExpires is when a Claude Code chat's prompt cache runs out,
+	// zero when unknown; CacheHour marks the one-hour cache. Recap offers
+	// Restart from recap (proto.CacheRecap) once it ran out.
+	CacheExpires time.Time
+	CacheHour    bool
+	Recap        bool
 }
 
 type imageRead struct {
@@ -1387,6 +1394,7 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 		}
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, chips),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.cacheLeft(gtx, th, env) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if metered {
 					return c.meter(gtx, th, used, total)

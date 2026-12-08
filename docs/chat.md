@@ -297,6 +297,40 @@ replaced by `logs.Redact`:
 
 No tool calls, command output, file contents or earlier turns go with it.
 
+## Prompt cache
+
+Claude's API caches a chat's context between messages for five minutes, or
+an hour when Claude Code wrote to the one-hour cache. A message sent after
+that pays to write the whole context to the cache again. For a Claude Code
+tab, pitwall reads when the cache runs out from the transcript's last
+main-thread reply: its time plus an hour when its usage wrote one-hour
+tokens (`cache_creation.ephemeral_1h_input_tokens`), else plus five
+minutes. It reads it again after each turn.
+
+- Beside the context meter, an idle chat counts down, as "cache 3m", then
+  says "cache expired".
+- In the sidebar, the tab's row shows a quiet clock while its agent is idle
+  and the cache has run out.
+- Above the composer, an idle chat whose cache ran out with 50k tokens or
+  more in context says what the next message re-reads and what that costs
+  at the list price of a cache write (the same price table as Usage), as
+  "Cache expired: the next message re-reads 412k tokens, about $2.06", with
+  **Restart from recap**.
+
+**Restart from recap** is also in the tab's … menu and the command palette
+(`restart_recap`, no key by default). It runs only when you pick it, and
+never while the agent works or waits on you. pitwall writes a recap from the
+transcript it already reads, with no model call: your prompts, shortened,
+the last reply, the open tasks, the files changed, the branch and the old
+session's id. The recap goes to `recaps/<session id>.md` in pitwall's state
+directory. pitwall then sends `/clear`, waits for the new session to start,
+and sends one prompt that points at the recap and asks where things were
+left, in a few lines. The old session stays on disk: `claude --resume <id>`
+restores it whole.
+
+Codex, Antigravity and other agents show no timer: pitwall does not know
+how long their caches live.
+
 ## Worker reports
 
 A tab an agent started with `pitwall new` or `pitwall worktree new` is a

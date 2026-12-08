@@ -340,6 +340,12 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 			s.events = append(s.events, PictureInPicture{WorkspaceID: id})
 			s.closeMenus()
 		}
+		if s.menuItem[actRecap].Clicked(gtx) {
+			if pane, busy := RecapPane(v.st, id); pane != "" && !busy {
+				s.events = append(s.events, RestartRecap{Pane: pane})
+			}
+			s.closeMenus()
+		}
 		if s.menuItem[actCancelResume].Clicked(gtx) {
 			s.events = append(s.events, CancelResume{WorkspaceID: id})
 			s.closeMenus()

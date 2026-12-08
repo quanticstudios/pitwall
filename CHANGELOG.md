@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Claude Code tabs show when their prompt cache runs out: "cache 3m" beside the context meter, then "cache expired", and a quiet clock on the sidebar row while the agent is idle. An expired chat with a large context says what the next message re-reads and costs, with **Restart from recap**, also in the tab's … menu and the command palette (`restart_recap`): pitwall writes a recap from the transcript with no model call, sends `/clear`, then one prompt pointing at the recap. The old session stays resumable. Other agents show no timer. (ENG-3744)
 - Agent panel: removed the Changes tab; the panel now shows Crew when the tab has child workers or subagents (with Timeline in the header's overflow menu) and Timeline otherwise. (ENG-3734)
 - Crew, Fleet view and Phone: pending approvals whose agent prompt offers an always/session option now show **Always allow** as the third option after Allow and Deny (and stay disabled alongside Allow when `AllowBlocked` is set), sending the prompt's always option through the same press path as the sidebar. (ENG-3737)
 - Fleet: fill lane titles (task, ticket, agent terminal title, then branch without ticket), idle reasons (`reported` with report line, `silent`, `unpushed`, `shell`), 2-minute silence escalation to Needs you, failed CI check names, and **Ask for status** via the daemon, `pitwall fleet ask <worker>`, the fleet view and the phone API. (ENG-3731)
