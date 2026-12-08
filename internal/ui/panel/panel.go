@@ -52,6 +52,7 @@ type Panel struct {
 	menuOpen     bool
 	menuBackdrop int
 
+	cn          councilUI
 	crew        map[string]*laneUI
 	actions     []CrewAction
 	openPanes   []string
@@ -179,7 +180,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	crewItems := buildCrewItems(&in)
 	p.hasCrew = len(crewItems) > 0
 	p.hasWorkers = hasWorkerLane(crewItems)
-	tabs := tabsForCrew(crewItems)
+	tabs := append(tabsForCrew(crewItems), councilTabs(&in, p.view == ViewCouncil)...)
 	hasTimeline := in.agent() != ""
 	showOverflow := len(tabs) > 0 && hasTimeline
 	for _, t := range tabs {
@@ -224,11 +225,18 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		}
 		if !shown {
 			p.view = tabs[0].view
+			if p.view == ViewCouncil && hasTimeline {
+				p.view = ViewTimeline // Council is opened, never fallen back to
+			}
 		}
 	}
 
 	if p.view == ViewCrew {
 		p.crewUpdate(gtx, &in, crewItems)
+	} else if p.view == ViewCouncil {
+		p.editing = false
+		p.councilFocus(gtx, &in)
+		p.councilUpdate(gtx, &in)
 	} else {
 		p.editing = false
 		p.openPanes = p.openPanes[:0]
@@ -246,6 +254,9 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		// Under the content, so a press on Crew's background gives it the
 		// keyboard and a press on a control stays the control's.
 		gioevent.Op(gtx.Ops, &p.crewTag)
+	} else if p.view == ViewCouncil {
+		gioevent.Op(gtx.Ops, &p.cn.tag)
+		p.crewKeys = false
 	} else {
 		p.crewKeys = false
 	}
@@ -261,9 +272,22 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	hd := d.tabs(hgtx, tabs, showOverflow)
 	header := hm.Stop()
 
+	footH := 0
+	if p.view == ViewCouncil {
+		fm := op.Record(gtx.Ops)
+		fgtx := gtx
+		fgtx.Constraints = layout.Constraints{Max: size}
+		fd := d.councilFoot(fgtx)
+		foot := fm.Stop()
+		footH = fd.Size.Y
+		fo := op.Offset(image.Pt(0, size.Y-footH)).Push(gtx.Ops)
+		foot.Add(gtx.Ops)
+		fo.Pop()
+	}
+
 	off := op.Offset(image.Pt(0, hd.Size.Y)).Push(gtx.Ops)
 	bgtx := gtx
-	bgtx.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-hd.Size.Y)))
+	bgtx.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-hd.Size.Y-footH)))
 	items := d.items()
 	key := string(p.view)
 	inset := layout.Inset{Left: 14, Right: 14}
@@ -526,6 +550,8 @@ func (d *drawer) items() []layout.Widget {
 	switch d.p.view {
 	case ViewCrew:
 		out = d.crew()
+	case ViewCouncil:
+		return append(append([]layout.Widget{space(16)}, d.council()...), space(16))
 	default:
 		out = d.timeline()
 	}

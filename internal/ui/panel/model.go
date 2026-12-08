@@ -51,6 +51,10 @@ type Input struct {
 	// proto.Answer and proto.Press; when false, those buttons stay disabled.
 	CanAnswer bool
 	CanPress  bool
+	// Council is the tab's council, nil when none has sat; Convene is
+	// what the Council tab's Convene view starts from.
+	Council *Council
+	Convene Convene
 	// WaitFeed is set while the session file has been asked and not answered
 	// yet: Timeline shows a loading line instead of its empty state.
 	WaitFeed bool
@@ -64,6 +68,7 @@ type View string
 const (
 	ViewCrew     View = "crew"
 	ViewTimeline View = "timeline"
+	ViewCouncil  View = "council"
 )
 
 // agent is the pane's coding agent, "" for a shell or no pane.
@@ -108,6 +113,16 @@ func tabsForCrew(items []crewItem) []tab {
 		return []tab{t}
 	}
 	return nil
+}
+
+// councilTabs is the Council tab, after Crew's, while a council has sat
+// on the tab or the view is open: an entry point opens it, so an agent's
+// tab without one keeps Timeline and no tab bar.
+func councilTabs(in *Input, open bool) []tab {
+	if in.Council == nil && !(open && in.agent() != "") {
+		return nil
+	}
+	return []tab{{view: ViewCouncil, label: "Council", live: in.Council.Sitting()}}
 }
 
 // planCounts is how many steps are done, of how many.
