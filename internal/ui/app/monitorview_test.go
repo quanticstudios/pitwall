@@ -99,7 +99,7 @@ func TestMonitorBoardSwap(t *testing.T) {
 func TestMonitorViewClosesOnTabSwitch(t *testing.T) {
 	u, keys := keyWindow(t, conventional)
 	keys(press("M", key.ModCtrl|key.ModAlt))
-	keys(press(key.NameTab, key.ModCtrl)) // next_tab
+	keys(press(key.NamePageDown, key.ModCtrl)) // next_tab
 	if u.mon.on {
 		t.Fatal("next_tab left the monitor shown")
 	}
@@ -121,7 +121,7 @@ func TestMonitorViewPerMachine(t *testing.T) {
 	if v == nil || v.pushed.IsZero() {
 		t.Fatalf("views %v; want this machine's view with a sample", u.mon.tabs)
 	}
-	keys(press("M", key.ModCtrl|key.ModAlt), press(key.NameTab, key.ModCtrl)) // hide, next_tab
+	keys(press("M", key.ModCtrl|key.ModAlt), press(key.NamePageDown, key.ModCtrl)) // hide, next_tab
 	second := u.nav.workspace
 	if second == first {
 		t.Fatal("next_tab stayed on the tab")

@@ -103,6 +103,10 @@ type Workspace struct {
 	// or failure from its agent after SnoozedAt clears both. Zero for none.
 	SnoozedUntil time.Time `json:",omitzero"`
 	SnoozedAt    time.Time `json:",omitzero"`
+	// FocusedAt is when a window last showed one of the tab's panes or its
+	// chat focused (proto.SeePane). The agent switcher lists tabs by it,
+	// most recent first. Zero for never.
+	FocusedAt time.Time `json:",omitzero"`
 	// Color is the tab's color id ("red", "sky", see theme.ProjectColor),
 	// "" for none.
 	Color string

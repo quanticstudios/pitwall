@@ -30,6 +30,8 @@ import (
 // The sidebar inbox adds optional Workspace.Settled, SnoozedUntil and
 // SnoozedAt to version 10; files without them load as neither settled nor
 // snoozed, and an older pitwall ignores them.
+// The agent switcher adds an optional Workspace.FocusedAt to version 10;
+// files without it list tabs as never focused.
 // Queue schedules add optional Task.NextStart and Task.Repeat fields.
 // Missing fields decode to zero for immediate, one-shot tasks.
 // Fresh task worktrees add optional Task.FreshWorktree and Workspace.TaskRun fields.

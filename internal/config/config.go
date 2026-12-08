@@ -70,6 +70,7 @@ type Keys struct {
 
 	NextTab         Binding `toml:"next_tab" group:"Tabs" doc:"Next tab in sidebar order. With a switcher_modifier it stays in the tab's group until the switcher shows"`
 	PrevTab         Binding `toml:"prev_tab" group:"Tabs" doc:"Previous tab in sidebar order. With a switcher_modifier it stays in the tab's group until the switcher shows"`
+	AgentSwitcher   Binding `toml:"agent_switcher" group:"Tabs" doc:"Agent switcher: hold the modifier and tap the key to list every agent tab of every session and host, most recently used first; Tab moves down, Shift+Tab up, and letting go of the modifier shows the highlighted one. A quick tap goes back to the agent you were in before. Esc cancels"`
 	NextGroup       Binding `toml:"next_group" group:"Tabs" doc:"First tab of the next group"`
 	PrevGroup       Binding `toml:"prev_group" group:"Tabs" doc:"First tab of the previous group"`
 	GotoTab1        Binding `toml:"goto_tab_1" group:"Tabs" doc:"Go to tab 1"`

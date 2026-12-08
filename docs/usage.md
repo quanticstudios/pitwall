@@ -1606,6 +1606,30 @@ again. When its folder is gone, as after Archive removed its worktree, the
 row says so and Enter opens it in the repository instead. Delete forgets
 the highlighted closed tab, and reopening one takes it off the list.
 
+### Agent switcher
+
+Hold Ctrl and tap Tab to switch agents the way you switch apps. A list
+shows every agent tab of every session, on every host the window shows,
+most recently used first: each row has the agent's mark, the tab's title,
+its session and host, and its state on the right. Tab moves down, Shift+Tab
+up, and letting go of Ctrl shows the highlighted tab, switching session or
+host when it is elsewhere. Esc or a click outside the list cancels.
+
+A quick tap, Ctrl+Tab and let go, goes straight back to the agent you were
+in before without drawing the list, so Ctrl+Tab flips between two agents.
+The list shows once Ctrl is held for a moment or Tab is pressed again.
+
+The order is when a window last showed each tab's agent focused. The
+background service keeps it in its saved state, so it survives closing the
+window and a restart. Detached tabs and tabs without an agent are left out.
+
+The key is `agent_switcher` under `[keys]`, Ctrl+Tab in every preset. On
+macOS too: Cmd+Tab belongs to the system's app switcher. Bound to a key
+without a modifier, or run from the command palette, it goes straight to
+the agent before. Before this, Ctrl+Tab and Ctrl+Shift+Tab were next_tab
+and prev_tab; Ctrl+PageDown and Ctrl+PageUp still are, or bind them back
+with `next_tab = ["Ctrl+Tab", "Ctrl+PageDown"]` and `agent_switcher = []`.
+
 ### Insert a path
 
 Ctrl+Shift+I (Cmd+Shift+I in the mac preset) types file paths into the

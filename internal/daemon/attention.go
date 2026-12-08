@@ -236,6 +236,9 @@ func (d *Daemon) seePane(id string) error {
 		return nil // closed while the GUI looked at it
 	}
 	d.touchWorker(id)
+	if ws, _, _, _ := d.agentOf(id); d.workspace(ws) != nil {
+		d.workspace(ws).FocusedAt = time.Now()
+	}
 	a := d.attnOf(id)
 	a.seen, a.notice = time.Now(), nil
 	d.changed()

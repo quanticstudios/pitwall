@@ -100,6 +100,7 @@ type nav struct {
 	keys      *config.Bindings  // nil: the default preset
 	altHeld   bool              // the hold modifier is down on its own: the switcher shows
 	pinned    bool              // the switcher stays open without the hold
+	agents    agentSwitcher     // the agent switcher, open while its chord's modifier is held
 
 	// rows are the tab ids the sidebar lists in st, top to bottom, which
 	// goto_N counts; nil counts every tab (n.ordered).
@@ -764,6 +765,16 @@ func (n *nav) keyFilters(st *model.State) []key.Filter {
 			}
 		}
 	}
+	if n.agents.isOpen() {
+		// It takes every key, so Ctrl+C never reaches the pane under it; Tab
+		// is a system key and needs its name, and the modifiers' releases switch.
+		fs = append(fs, key.Filter{Optional: all}, key.Filter{Name: key.NameTab, Optional: all})
+		for _, k := range []key.Name{key.NameCtrl, key.NameAlt, key.NameSuper, key.NameCommand} {
+			if n.agents.released(k) {
+				fs = append(fs, key.Filter{Name: k, Optional: all})
+			}
+		}
+	}
 	if n.tabMode || n.paneMode {
 		// Tab mode takes every key; Tab is a system key and needs its name.
 		fs = append(fs, key.Filter{Optional: all}, key.Filter{Name: key.NameTab, Optional: all})
@@ -984,6 +995,9 @@ func (n *nav) key(st *model.State, e key.Event) any {
 		}
 		return nil // the rest of a key tab mode used
 	}
+	if n.agents.isOpen() && n.agentKey(st, e) {
+		return nil
+	}
 	if b.Is("tab_prefix", e) {
 		if e.State != key.Press {
 			return nil
@@ -1065,6 +1079,10 @@ func (n *nav) key(st *model.State, e key.Event) any {
 			return nil
 		}
 	}
+	if b.Action(e) == "agent_switcher" {
+		n.agentSwitch(st, e.Modifiers)
+		return nil
+	}
 	return n.keyAction(st, config.Action{Name: b.Action(e)})
 }
 
@@ -1117,6 +1135,8 @@ func (n *nav) globalOp(st *model.State, act string) any {
 		}
 	case "pin_switcher":
 		n.pinned = !n.pinned
+	case "agent_switcher":
+		n.agentSwitch(st, 0) // from the palette: no modifier to let go of
 	case "toggle_sidebar":
 		n.sidebarHidden = !n.sidebarHidden
 	case "focus_sidebar":

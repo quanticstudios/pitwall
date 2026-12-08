@@ -81,8 +81,10 @@ func TestPresets(t *testing.T) {
 		{aide, "next_group", ""},
 		{conv, "new_tab", "Ctrl+Shift+T"},
 		{conv, "close_pane", "Ctrl+Shift+W"},
-		{conv, "next_tab", "Ctrl+Tab Ctrl+PageDown"},
-		{conv, "prev_tab", "Ctrl+Shift+Tab Ctrl+PageUp"},
+		{conv, "next_tab", "Ctrl+PageDown"},
+		{conv, "prev_tab", "Ctrl+PageUp"},
+		{conv, "agent_switcher", "Ctrl+Tab"},
+		{aide, "agent_switcher", "Ctrl+Tab"},
 		{conv, "goto_tab_9", "Alt+9"},
 		{conv, "next_group", "Ctrl+Shift+PageDown"},
 		{conv, "split_right", "Ctrl+Shift+O"},
@@ -285,7 +287,7 @@ func TestMacPreset(t *testing.T) {
 		"copy": "Super+C", "paste": "Super+V", "new_tab": "Super+T", "close_pane": "Super+W",
 		"command_palette": "Shift+Super+P", "find": "Super+F", "open_settings": "Super+,",
 		"split_right": "Super+D", "copy_mode": "Shift+Super+X", "goto_tab_2": "Super+2",
-		"next_tab": "Ctrl+Tab Shift+Super+]", "allow_prompt": "Shift+Super+Y", "deny_prompt": "Shift+Super+N",
+		"next_tab": "Shift+Super+]", "agent_switcher": "Ctrl+Tab", "allow_prompt": "Shift+Super+Y", "deny_prompt": "Shift+Super+N",
 		"new_task": "Shift+Super+A", "view_diff": "Shift+Super+R", "focus_sidebar": "Shift+Super+B",
 	} {
 		if got := chords(mac, action); got != want {
@@ -342,7 +344,7 @@ func TestLoadOverridesAndProblems(t *testing.T) {
 	p := write(t, dir, "config.toml", `[keys]
 preset = "aide"
 switcher_modifier = ""
-next_tab = "Ctrl+Tab"
+next_tab = "Ctrl+J"
 new_tab = ["ctrl+shift+t", "Ctrl+Shift+T"]
 split_right = []
 next_tabb = "Alt+X"
@@ -379,7 +381,7 @@ mono_size = 99
 		t.Fatalf("problems:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
 	}
 	b := s.Keys
-	if b.Hold != 0 || chords(b, "next_tab") != "Ctrl+Tab" || chords(b, "new_tab") != "Ctrl+Shift+T" ||
+	if b.Hold != 0 || chords(b, "next_tab") != "Ctrl+J" || chords(b, "new_tab") != "Ctrl+Shift+T" ||
 		chords(b, "split_right") != "" || chords(b, "close_tab") != "" || chords(b, "prev_tab") != "Alt+K Alt+Up" ||
 		chords(b, "find") != "Super+F" {
 		t.Fatalf("bindings: %v", b.Global)
