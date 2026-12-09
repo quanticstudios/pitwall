@@ -6,9 +6,13 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"math"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
+	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	gioevent "gioui.org/io/event"
 	"gioui.org/io/key"
@@ -17,11 +21,16 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	mathfixed "golang.org/x/image/math/fixed"
 
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -48,14 +57,16 @@ type roundTurn struct {
 	Seat     string
 	Provider model.Provider
 	Pane     string
+	Round    int // 0-based round index
 	Position string
-	Text     string // its reply, or while it writes the end of its screen
+	Text     string // its reply without metadata or markdown marks, or live screen text
+	Raw      string // its reply with markdown kept and metadata stripped
 	ReplyTo  []string
 	Start    time.Time
 	End      time.Time // zero while it writes
 }
 
-// councilRounds is c's turns by round, 1 to Rounds, in seat order; live
+// councilRoundsOf is c's turns by round, 1 to Rounds, in seat order; live
 // is the end of each writing seat's screen, by seat name.
 func councilRoundsOf(c *Council, live map[string]string) [][]roundTurn {
 	var out [][]roundTurn
@@ -70,8 +81,11 @@ func councilRoundsOf(c *Council, live map[string]string) [][]roundTurn {
 				if t.Ended.IsZero() && txt == "" {
 					txt = live[s.Name]
 				}
-				ts = append(ts, roundTurn{Seat: s.Name, Provider: s.Provider, Pane: s.Pane, Position: t.Position, Text: turnText(txt),
-					ReplyTo: t.RepliesTo, Start: t.Started, End: t.Ended})
+				ts = append(ts, roundTurn{
+					Seat: s.Name, Provider: s.Provider, Pane: s.Pane, Round: r - 1,
+					Position: t.Position, Text: turnText(txt), Raw: turnMarkdown(txt),
+					ReplyTo: t.RepliesTo, Start: t.Started, End: t.Ended,
+				})
 			}
 		}
 		if len(ts) == 0 {
@@ -120,6 +134,11 @@ type CouncilAction struct {
 	Pane     string
 }
 
+type councilDoc struct {
+	src string
+	doc mdview.Doc
+}
+
 // councilUI is the Council tab's state between frames.
 type councilUI struct {
 	q        widget.Editor
@@ -131,19 +150,30 @@ type councilUI struct {
 	off      map[string]bool // context chips turned off, by key
 	rounds   int             // the pick, 0 for Convene.Rounds
 	follow   bool            // Follow up: Convene over a finished council
-	r1, seat bool            // Round 1's and the Seats fold are open
 
-	chips                             map[string]*widget.Clickable
-	answers, rebut, settings          widget.Clickable
-	setupSeats                        widget.Clickable
-	convene, stop, peek               widget.Clickable
-	followB, copyB, send, r1B, seatsB widget.Clickable
-	peekSeat                          map[string]*widget.Clickable
-	copied                            time.Time
-	tag                               int  // the tab's keyboard focus, for Space and Enter
-	keys                              bool // the tab holds the keyboard
-	actions                           []CouncilAction
+	open        map[string]bool        // expanded sections: "q", "V", or seatCellKey(seat, r)
+	docs        map[string]*councilDoc // cached mdview.Doc by open key
+	seenCouncil time.Time              // Started of the council tracked by seen/open
+	seen        map[string]time.Time   // first frame a chip ("p:"+k) or reply ("f:"+k) landed; zero = settled
+	flashKey    string
+	flashAt     time.Time
+	scrollTo    string
+
+	chips                          map[string]*widget.Clickable
+	answers, rebut, settings       widget.Clickable
+	setupSeats                     widget.Clickable
+	convene, stop, peek            widget.Clickable
+	followB, askAgain, copyB, send widget.Clickable
+	peekSeat                       map[string]*widget.Clickable
+	cells                          map[string]*widget.Clickable
+	more                           map[string]*widget.Clickable
+	copied                         time.Time
+	tag                            int  // the tab's keyboard focus, for Space and Enter
+	keys                           bool // the tab holds the keyboard
+	actions                        []CouncilAction
 }
+
+func seatCellKey(seat string, r int) string { return fmt.Sprintf("%s:%d", seat, r) }
 
 // CouncilActions returns and clears the Council tab's actions this frame.
 func (p *Panel) CouncilActions() []CouncilAction {
@@ -180,7 +210,8 @@ func (p *Panel) AskCouncil(question string) {
 func (p *Panel) ResetCouncil() {
 	cn := &p.cn
 	cn.q.SetText("")
-	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.follow, cn.r1, cn.seat, cn.keys, cn.wantQ, cn.wantKeys = "\x00", false, nil, 0, false, false, false, false, false, false
+	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.follow, cn.keys, cn.wantQ, cn.wantKeys = "\x00", false, nil, 0, false, false, false, false
+	cn.open, cn.docs, cn.seen, cn.seenCouncil, cn.flashKey, cn.flashAt, cn.scrollTo = nil, nil, nil, time.Time{}, "", time.Time{}, ""
 }
 
 type councilStage uint8
@@ -298,7 +329,21 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 				}
 			}
 			act(CouncilAction{Kind: CouncilConvene, Question: q, Context: ctx, Rounds: p.councilRounds(in)})
-			cn.follow, cn.r1, cn.seat, cn.pinned = false, false, false, false
+			cn.follow, cn.pinned = false, false
+		}
+	}
+	if c := in.Council; c != nil && !cn.seenCouncil.Equal(c.Started) {
+		cn.seenCouncil = c.Started
+		cn.open, cn.docs, cn.flashKey, cn.flashAt, cn.scrollTo = nil, nil, "", time.Time{}, ""
+		cn.seen = map[string]time.Time{}
+		for _, s := range c.Seats {
+			for _, t := range s.Turns {
+				if t.Round >= 1 && t.Round <= c.Rounds && !t.Ended.IsZero() {
+					k := seatCellKey(s.Name, t.Round-1)
+					cn.seen["p:"+k] = time.Time{}
+					cn.seen["f:"+k] = time.Time{}
+				}
+			}
 		}
 	}
 	for cn.stop.Clicked(gtx) {
@@ -309,22 +354,40 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 			act(CouncilAction{Kind: CouncilPeek, Pane: s})
 		}
 	}
-	if in.Council != nil {
-		for _, s := range in.Council.Seats {
+	if c := in.Council; c != nil {
+		for _, s := range c.Seats {
 			for clickOf(&cn.peekSeat, s.Name).Clicked(gtx) {
 				if s.Pane != "" {
 					act(CouncilAction{Kind: CouncilPeek, Pane: s.Pane})
 				}
 			}
+			for r := 0; r < c.Rounds; r++ {
+				k := seatCellKey(s.Name, r)
+				for clickOf(&cn.cells, k).Clicked(gtx) {
+					t := seatRoundTurn(s, r+1)
+					switch {
+					case t != nil && !t.Ended.IsZero():
+						if cn.open == nil {
+							cn.open = map[string]bool{}
+						}
+						cn.open[k] = true
+						cn.flashKey, cn.flashAt, cn.scrollTo = k, gtx.Now, k
+					case s.Pane != "" && c.Sitting() && s.State == model.SeatWriting:
+						act(CouncilAction{Kind: CouncilPeek, Pane: s.Pane})
+					}
+				}
+			}
+		}
+		for k, btn := range cn.more {
+			for btn.Clicked(gtx) {
+				if cn.open == nil {
+					cn.open = map[string]bool{}
+				}
+				cn.open[k] = !cn.open[k]
+			}
 		}
 	}
-	for cn.r1B.Clicked(gtx) {
-		cn.r1 = !cn.r1
-	}
-	for cn.seatsB.Clicked(gtx) {
-		cn.seat = !cn.seat
-	}
-	for cn.followB.Clicked(gtx) {
+	for cn.followB.Clicked(gtx) || cn.askAgain.Clicked(gtx) {
 		cn.follow, cn.pinned = true, true // an empty question, for a new one
 		cn.q.SetText("")
 		cn.wantQ, cn.wantKeys = true, false
@@ -419,7 +482,7 @@ func (p *Panel) councilFocus(gtx layout.Context, in *Input) {
 			continue
 		}
 		switch stage := p.councilStage(in); {
-		case e.Name == key.NameSpace && stage == stageDeliberate:
+		case e.Name == key.NameSpace && stage != stageConvene:
 			if s := peekTarget(in.Council); s != "" {
 				p.cn.actions = append(p.cn.actions, CouncilAction{Kind: CouncilPeek, Pane: s})
 			}
@@ -483,10 +546,9 @@ func moved(rs [][]roundTurn, r int, seat string) bool {
 	return a != nil && b != nil && a.Position != "" && b.Position != "" && !samePosition(a.Position, b.Position)
 }
 
-// turnText is a seat's reply as a turn shows it: without its Replying to:
-// and Position: lines, which the turn's header and the grid show, and
-// without Markdown's bold and code marks.
-func turnText(t string) string {
+// turnMarkdown drops a seat's Replying to: and Position: lines, keeping
+// Markdown intact for mdview.
+func turnMarkdown(t string) string {
 	var keep []string
 	for _, ln := range strings.Split(t, "\n") {
 		l := strings.ToLower(strings.TrimLeft(ln, " *_"))
@@ -495,11 +557,59 @@ func turnText(t string) string {
 		}
 		keep = append(keep, ln)
 	}
-	return strings.TrimSpace(plainMarks(strings.Join(keep, "\n")))
+	return strings.TrimSpace(strings.Join(keep, "\n"))
 }
 
-// plainMarks drops Markdown's bold and code marks, which a chip or line
-// would show as they are.
+// turnText is a seat's reply without its Replying to: and Position: lines
+// and without Markdown's bold and code marks.
+func turnText(t string) string {
+	return strings.TrimSpace(plainMarks(turnMarkdown(t)))
+}
+
+// plainBody flattens markdown into one paragraph for a 1-line collapsed reply
+// or 3-line verdict preview: heading lines drop, list bullets drop, inline
+// bold and code marks stay for mdview.Inline.
+func plainBody(src string) string {
+	var lines []string
+	var heading string
+	for _, ln := range strings.Split(turnMarkdown(src), "\n") {
+		s := strings.TrimSpace(ln)
+		if s == "" {
+			continue
+		}
+		if strings.HasPrefix(s, "#") {
+			if heading == "" {
+				heading = strings.TrimSpace(strings.TrimLeft(s, "#"))
+			}
+			continue
+		}
+		s = strings.TrimPrefix(s, "- ")
+		s = strings.TrimPrefix(s, "* ")
+		lines = append(lines, s)
+	}
+	if len(lines) == 0 {
+		return heading
+	}
+	return strings.Join(lines, " ")
+}
+
+// tailWords keeps at most the newest n words of a writing seat's live text,
+// without metadata or Markdown marks; ell reports whether earlier words were
+// dropped. Empty live text returns ("", false).
+func tailWords(src string, n int) (string, bool) {
+	clean := plainMarks(plainBody(src))
+	words := strings.Fields(clean)
+	if len(words) == 0 {
+		return "", false
+	}
+	if n > 0 && len(words) > n {
+		return strings.Join(words[len(words)-n:], " "), true
+	}
+	return strings.Join(words, " "), false
+}
+
+// plainMarks drops Markdown's bold and code marks, which a chip or live
+// stream would show as they are.
 var plainMarks = strings.NewReplacer("**", "", "__", "", "`", "").Replace
 
 // positionHead is a Position: line's claim, the words before its first
@@ -542,73 +652,422 @@ func seatTurn(turns []roundTurn, seat string) *roundTurn {
 	return nil
 }
 
-// agreeLine is the positions card's foot: how many hold the leading
-// position after each round, "2 of 3 after round 1. 2 of 3 so far in
-// round 2, one seat still writing."
-func agreeLine(rs [][]roundTurn) string {
-	var out []string
-	for r, ts := range rs {
-		n := holding(ts, leading(ts))
-		writing := 0
-		for _, t := range ts {
-			if t.End.IsZero() {
-				writing++
+// seatRoundTurn returns seat s's turn for 1-based round r, or nil.
+func seatRoundTurn(s model.CouncilSeat, r int) *model.CouncilTurn {
+	for i := range s.Turns {
+		if s.Turns[i].Round == r {
+			return &s.Turns[i]
+		}
+	}
+	return nil
+}
+
+// seatVerdictTurn returns the chair's verdict turn (Round > c.Rounds), or nil.
+func seatVerdictTurn(c *Council) *model.CouncilTurn {
+	chair := seatOf(c, c.Chair)
+	for i := range chair.Turns {
+		if chair.Turns[i].Round > c.Rounds {
+			return &chair.Turns[i]
+		}
+	}
+	return nil
+}
+
+type cellKind uint8
+
+const (
+	cellQueued cellKind = iota
+	cellWorking
+	cellDone
+	cellFailed
+	cellSkipped
+	cellStopped
+)
+
+type cellState struct {
+	kind  cellKind
+	label string // board cell label: "Starting", "Reading schema.sql", "Searching", "Thinking", "Writing", "Skipped", "Stopped", position, or failure reason
+	word  string // lowercase state word for chat bar: "starting", "reading", "searching", "thinking", "writing", "done", "failed", "skipped", "stopped"
+	tip   string // full hover tooltip, "" when label is complete
+	dur   time.Duration
+}
+
+// callFresh is how long a finished tool call stays on the board before the
+// seat reads as Thinking (Read/Grep often complete between 500 ms polls).
+const callFresh = 6 * time.Second
+
+// startWindow is how long a new round-1 seat with no tool call or live text
+// yet reads as Starting.
+const startWindow = 5 * time.Second
+
+// workingCell turns a working seat's live text, latest tool call and elapsed
+// time into the board cell's label, the chat bar's lowercase word, and hover
+// tooltip.
+func workingCell(r int, live string, call flow.Call, elapsed time.Duration, now time.Time) (lbl, word, tip string) {
+	if body, _ := tailWords(live, 16); body != "" {
+		return "Writing", "writing", ""
+	}
+	if call.Tool != "" && (call.Running || call.Time.IsZero() || now.IsZero() || now.Sub(call.Time) < callFresh) {
+		full := strings.TrimSpace(call.Tool + " " + call.Arg)
+		switch call.Tool {
+		case "Grep", "Glob", "grep", "glob", "find", "search_file_content", "grep_search",
+			"WebSearch", "web_search", "google_web_search":
+			return "Searching", "searching", full
+		case "Read", "read", "read_file", "view_file":
+			arg := strings.TrimSpace(call.Arg)
+			if arg == "" {
+				return "Reading", "reading", full
+			}
+			if strings.Contains(arg, " ") && !strings.ContainsAny(arg, `/\`) {
+				arg = strings.TrimPrefix(arg, "round 1 ")
+				arg = strings.TrimPrefix(arg, "round 2 ")
+				return "Reading the " + arg, "reading", full
+			}
+			return "Reading " + path.Base(strings.ReplaceAll(arg, `\`, "/")), "reading", full
+		case "Bash", "bash", "exec", "exec_command", "shell", "shell_command", "run_shell_command", "run_command":
+			if f := strings.Fields(call.Arg); len(f) > 0 {
+				switch f[0] {
+				case "rg", "grep", "ag", "ack", "fd", "find":
+					return "Searching", "searching", full
+				case "cat", "head", "tail", "nl", "bat":
+					for _, a := range f[1:] {
+						if !strings.HasPrefix(a, "-") {
+							return "Reading " + path.Base(strings.ReplaceAll(a, `\`, "/")), "reading", full
+						}
+					}
+				}
+			}
+			return "Thinking", "thinking", full
+		default:
+			return "Thinking", "thinking", full
+		}
+	}
+	if r == 0 && elapsed < startWindow {
+		return "Starting", "starting", ""
+	}
+	return "Thinking", "thinking", ""
+}
+
+// chairFailed reports whether the council failed while the chair was writing
+// the verdict (after the rounds completed, with no verdict produced).
+func chairFailed(c *Council) bool {
+	if c == nil || c.Phase != model.CouncilFailed || c.Verdict != nil {
+		return false
+	}
+	chair := seatOf(c, c.Chair)
+	if chair.State != model.SeatFailed {
+		return false
+	}
+	if vt := seatVerdictTurn(c); vt != nil && vt.Ended.IsZero() {
+		return true
+	}
+	// Also true when the chair already finished its last round turn before failing.
+	t := seatRoundTurn(chair, c.Rounds)
+	return t != nil && !t.Ended.IsZero()
+}
+
+// phaseStart returns when 0-based round r began, for deciding whether a cell's
+// own timer matches the step clock.
+func phaseStart(c *Council, r int) time.Time {
+	if r == 0 {
+		return c.Started
+	}
+	var earliest time.Time
+	for _, s := range c.Seats {
+		if t := seatRoundTurn(s, r+1); t != nil && !t.Started.IsZero() {
+			if earliest.IsZero() || t.Started.Before(earliest) {
+				earliest = t.Started
 			}
 		}
+	}
+	if !earliest.IsZero() {
+		return earliest
+	}
+	return c.Started
+}
+
+// cellStateFor computes what seat s's cell in 0-based round r shows.
+func cellStateFor(c *Council, s model.CouncilSeat, r int, live string, call flow.Call, now time.Time) cellState {
+	t := seatRoundTurn(s, r+1)
+	if t != nil && !t.Ended.IsZero() {
+		lbl := positionHead(t.Position)
+		if lbl == "" {
+			lbl = "No position"
+		}
+		return cellState{kind: cellDone, label: lbl, word: "done", tip: strings.TrimSpace(t.Position), dur: t.Duration()}
+	}
+	if s.State == model.SeatFailed {
+		// Show the failure in the round where the seat failed (its unfinished
+		// turn, or round 1 if it never started a turn); later rounds say Skipped.
+		if t != nil || (r == 0 && len(s.Turns) == 0) {
+			reason := strings.TrimSpace(s.Reason)
+			if reason == "" {
+				reason = "Failed"
+			}
+			return cellState{kind: cellFailed, label: reason, word: "failed", tip: reason}
+		}
+		return cellState{kind: cellSkipped, label: "Skipped", word: "skipped"}
+	}
+	if c.Phase == model.CouncilStopped {
+		if t != nil {
+			return cellState{kind: cellStopped, label: "Stopped", word: "stopped"}
+		}
+		return cellState{kind: cellSkipped, label: "Skipped", word: "skipped"}
+	}
+	if t == nil {
+		return cellState{kind: cellQueued}
+	}
+	if !c.Sitting() {
+		return cellState{kind: cellQueued}
+	}
+	elapsed := max(0, now.Sub(t.Started))
+	lbl, word, tip := workingCell(r, live, call, elapsed, now)
+	return cellState{kind: cellWorking, label: lbl, word: word, tip: tip, dur: elapsed}
+}
+
+// positionHues assigns each distinct position (by samePosition) a neutral hue
+// index 0..2 (blue, violet, sand) in order of first appearance across rounds.
+func positionHues(rs [][]roundTurn) []string {
+	var seen []string
+	for _, ts := range rs {
+		for _, t := range ts {
+			if t.End.IsZero() || t.Position == "" {
+				continue
+			}
+			if !slices.ContainsFunc(seen, func(p string) bool { return samePosition(p, t.Position) }) {
+				seen = append(seen, t.Position)
+			}
+		}
+	}
+	return seen
+}
+
+func hueIndex(seen []string, pos string) int {
+	for i, p := range seen {
+		if samePosition(p, pos) {
+			return i % 3
+		}
+	}
+	return 0
+}
+
+type posCount struct {
+	label string
+	n     int
+}
+
+func countPositions(turns []roundTurn) []posCount {
+	var out []posCount
+	for _, t := range turns {
+		if t.End.IsZero() || t.Position == "" {
+			continue
+		}
+		idx := slices.IndexFunc(out, func(pc posCount) bool { return samePosition(pc.label, t.Position) })
+		if idx < 0 {
+			out = append(out, posCount{label: positionHead(t.Position), n: 1})
+		} else {
+			out[idx].n++
+		}
+	}
+	slices.SortStableFunc(out, func(a, b posCount) int { return cmp.Compare(b.n, a.n) })
+	return out
+}
+
+func formatCounts(pcs []posCount) string {
+	parts := make([]string, len(pcs))
+	for i, pc := range pcs {
+		parts[i] = fmt.Sprintf("%d for %s", pc.n, pc.label)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func joinAnd(s []string) string {
+	if len(s) < 2 {
+		return strings.Join(s, "")
+	}
+	return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
+}
+
+// councilTally formats the one-line summary under the positions board.
+func councilTally(c *Council, rs [][]roundTurn) string {
+	chFailed := chairFailed(c)
+	var active []model.CouncilSeat
+	var fails []string
+	for _, s := range c.Seats {
 		switch {
-		case writing == 0:
-			out = append(out, fmt.Sprintf("%d of %d after round %d.", n, len(ts), r+1))
-		case writing == 1:
-			out = append(out, fmt.Sprintf("%d of %d so far in round %d, one seat still writing.", n, len(ts), r+1))
+		case s.State == model.SeatSatOut:
+		case s.State == model.SeatFailed && !(chFailed && s.Name == c.Chair):
+			fails = append(fails, s.Name)
 		default:
-			out = append(out, fmt.Sprintf("%d of %d so far in round %d, %d seats still writing.", n, len(ts), r+1, writing))
+			active = append(active, s)
 		}
 	}
-	return strings.Join(out, " ")
+	roundDone := func(ri int) ([]roundTurn, int) {
+		var done []roundTurn
+		if ri < len(rs) {
+			for _, t := range rs[ri] {
+				if !t.End.IsZero() {
+					done = append(done, t)
+				}
+			}
+		}
+		return done, len(active)
+	}
+	r1Done, n := roundDone(0)
+	var tally string
+	switch {
+	case c.Phase == model.CouncilStopped:
+		if len(r1Done) == 0 {
+			tally = fmt.Sprintf("Stopped with 0 of %d answers.", n)
+		} else {
+			tally = fmt.Sprintf("Stopped with %d of %d answers: %s.", len(r1Done), n, formatCounts(countPositions(r1Done)))
+		}
+	case c.Phase == model.CouncilAnswers || (c.Rounds == 1 && len(r1Done) < n):
+		if len(r1Done) == 0 {
+			tally = "No answers yet. Each cell shows what that seat is doing."
+		} else {
+			tally = fmt.Sprintf("%d of %d answered so far: %s.", len(r1Done), n, formatCounts(countPositions(r1Done)))
+		}
+	case c.Rounds == 1:
+		pcs := countPositions(r1Done)
+		if len(r1Done) > 1 && len(pcs) == 1 {
+			tally = fmt.Sprintf("After round 1: all %d for %s.", len(r1Done), pcs[0].label)
+		} else if len(pcs) > 0 {
+			tally = fmt.Sprintf("After round 1: %s.", formatCounts(pcs))
+		} else {
+			tally = "No answers yet. Each cell shows what that seat is doing."
+		}
+	default:
+		r2Done, _ := roundDone(1)
+		if c.Phase == model.CouncilRebuttals || len(r2Done) < n {
+			tally = fmt.Sprintf("After round 1: %s. %d of %d rebuttals in.", formatCounts(countPositions(r1Done)), len(r2Done), n)
+		} else {
+			pcs := countPositions(r2Done)
+			var movedSeats []string
+			for _, s := range active {
+				if moved(rs, 1, s.Name) {
+					movedSeats = append(movedSeats, s.Name)
+				}
+			}
+			var sum string
+			if len(r2Done) > 1 && len(pcs) == 1 {
+				sum = fmt.Sprintf("all %d for %s", len(r2Done), pcs[0].label)
+			} else {
+				sum = formatCounts(pcs)
+			}
+			tally = fmt.Sprintf("After round 2: %s.", sum)
+			if len(movedSeats) > 0 {
+				tally += " " + joinAnd(movedSeats) + " moved."
+			}
+		}
+	}
+	if len(fails) > 0 {
+		tally += " " + strings.Join(fails, ", ") + " left the council."
+	}
+	return tally
 }
 
-// roundName is round r's name, 0-based: "answers", then "rebuttals".
-func roundName(r int) string {
-	if r == 0 {
-		return "answers"
+// CouncilNotice formats the chat bar's one-line summary for council c using
+// the board's own state words, and reports whether c is still sitting.
+func CouncilNotice(c *Council, agent string, live map[string]string, calls map[string]flow.Call, now time.Time) (string, bool) {
+	if c == nil {
+		return "", false
 	}
-	return "rebuttals"
+	if c.Verdict != nil {
+		who := cmp.Or(agent, "agent")
+		rs := councilRoundsOf(c, nil)
+		summary := ""
+		if k := len(rs); k > 0 {
+			var done []roundTurn
+			for _, t := range rs[k-1] {
+				if !t.End.IsZero() {
+					done = append(done, t)
+				}
+			}
+			if n := len(done); n > 0 {
+				agree := holding(done, leading(done))
+				if n > 1 && agree == n {
+					summary = fmt.Sprintf(" · all %d agree", n)
+				} else if agree > 0 {
+					summary = fmt.Sprintf(" · %d of %d agree", agree, n)
+				}
+			}
+		}
+		if !c.SentAt.IsZero() {
+			return fmt.Sprintf("Verdict queued for %s%s", who, summary), false
+		}
+		return fmt.Sprintf("Verdict ready for %s%s", who, summary), false
+	}
+	if !c.Sitting() {
+		return "", false
+	}
+	el := clock(c.Elapsed(now))
+	if c.Phase == model.CouncilChairing {
+		chair := cmp.Or(c.Chair, "Chair")
+		var turnEl time.Duration
+		if vt := seatVerdictTurn(c); vt != nil && !vt.Started.IsZero() {
+			turnEl = max(0, now.Sub(vt.Started))
+		}
+		_, word, _ := workingCell(c.Rounds, live[chair], calls[chair], turnEl, now)
+		return fmt.Sprintf("Verdict · %s is %s · %s", chair, word, el), true
+	}
+	r := c.Round() - 1
+	phase := "Answers"
+	if r > 0 {
+		phase = "Rebuttals"
+	}
+	var parts []string
+	for _, s := range c.Seats {
+		if s.State == model.SeatSatOut {
+			continue
+		}
+		st := cellStateFor(c, s, r, live[s.Name], calls[s.Name], now)
+		word := st.word
+		if word == "" {
+			word = "waiting"
+		}
+		parts = append(parts, s.Name+" "+word)
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("%s · %s", phase, el), true
+	}
+	return fmt.Sprintf("%s · %s · %s", phase, strings.Join(parts, ", "), el), true
 }
 
-// councilStatus is Deliberate's status line, "Round 2 of 2, rebuttals".
-func councilStatus(c *Council) string {
-	switch c.Phase {
-	case model.CouncilAnswers, model.CouncilRebuttals:
-		r := c.Round()
-		return fmt.Sprintf("Round %d of %d, %s", r, c.Rounds, roundName(r-1))
-	case model.CouncilChairing:
-		return c.Chair + " is writing the verdict"
-	case model.CouncilFailed:
-		if n := len(c.Errors); n > 0 {
-			return "Failed: " + c.Errors[n-1]
-		}
-		return "Failed"
-	case model.CouncilStopped:
-		return "Stopped"
+// verdictMarkdown returns the markdown body for the Verdict card, falling back
+// to structured fields when Raw is empty.
+func verdictMarkdown(v *model.CouncilVerdict) string {
+	if v == nil {
+		return ""
 	}
-	return "Starting the seats"
-}
-
-// roundTook is how long round ts took, from its first start to its last end.
-func roundTook(ts []roundTurn) time.Duration {
-	var a, b time.Time
-	for _, t := range ts {
-		if a.IsZero() || t.Start.Before(a) {
-			a = t.Start
-		}
-		if t.End.After(b) {
-			b = t.End
+	if s := strings.TrimSpace(v.Raw); s != "" {
+		return s
+	}
+	var b strings.Builder
+	if len(v.Agreed) > 0 {
+		b.WriteString("## Points\n\n")
+		for _, a := range v.Agreed {
+			b.WriteString("- " + a + "\n")
 		}
 	}
-	if a.IsZero() || b.IsZero() {
-		return 0
+	for _, sp := range v.Splits {
+		b.WriteString("\n## " + sp.Point + "\n\n")
+		for _, vt := range sp.Votes {
+			side := "Against"
+			if vt.For {
+				side = "For"
+			}
+			line := fmt.Sprintf("- **%s** (%s)", vt.Seat, side)
+			if vt.Reason != "" {
+				line += ": " + vt.Reason
+			}
+			b.WriteString(line + "\n")
+		}
 	}
-	return b.Sub(a)
+	if v.Next != "" {
+		b.WriteString("\n## Check against the code\n\n- " + v.Next + "\n")
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // seatTook is how long seat's turns took in all, and their tokens.
@@ -652,13 +1111,10 @@ func seatOf(c *Council, name string) model.CouncilSeat {
 const meterWarn = 75
 
 func (d *drawer) council() []layout.Widget {
-	switch d.p.councilStage(d.in) {
-	case stageDeliberate:
-		return d.deliberate()
-	case stageVerdict:
-		return d.verdict()
+	if d.p.councilStage(d.in) == stageConvene {
+		return d.convene()
 	}
-	return d.convene()
+	return d.boardView()
 }
 
 // councilBlockedText turns councilBlocked's short menu reason into plain words
@@ -716,44 +1172,27 @@ func (d *drawer) councilFoot(gtx layout.Context) layout.Dimensions {
 		right = append(right, func(gtx layout.Context) layout.Dimensions {
 			return kit.ButtonHint(gtx, th, &cn.convene, kit.Primary.When(ok), kit.Medium, "Convene", "Ctrl+Enter")
 		})
-	case stageDeliberate:
+	case stageDeliberate, stageVerdict:
 		c := d.in.Council
-		if c.Sitting() {
+		switch {
+		case c.Sitting():
 			left = append(left, func(gtx layout.Context) layout.Dimensions {
 				return kit.Button(gtx, th, &cn.stop, kit.Ghost, kit.Medium, "Stop")
 			})
-		} else {
+		case c.Verdict != nil:
+			left = append(left, func(gtx layout.Context) layout.Dimensions {
+				return kit.Button(gtx, th, &cn.followB, kit.Ghost, kit.Medium, "Follow up")
+			})
+		default:
 			left = append(left, func(gtx layout.Context) layout.Dimensions {
 				return kit.Button(gtx, th, &cn.followB, kit.Ghost, kit.Medium, "New question")
 			})
 		}
-		right = append(right, func(gtx layout.Context) layout.Dimensions {
-			return kit.ButtonHint(gtx, th, &cn.peek, kit.Secondary, kit.Medium, "Peek a seat", "Space")
-		})
-	case stageVerdict:
-		agent := d.in.Convene.Agent
-		if agent == "" {
-			agent = "agent"
-		}
-		left = append(left, func(gtx layout.Context) layout.Dimensions {
-			return kit.Button(gtx, th, &cn.followB, kit.Ghost, kit.Medium, "Follow up")
-		})
-		copyLabel := "Copy"
-		if !cn.copied.IsZero() && gtx.Now.Sub(cn.copied) < 1500*time.Millisecond {
-			copyLabel = "Copied"
-			gtx.Execute(op.InvalidateCmd{At: cn.copied.Add(1500 * time.Millisecond)})
-		}
-		sent := !d.in.Council.SentAt.IsZero()
-		right = append(right,
-			func(gtx layout.Context) layout.Dimensions {
-				if sent {
-					return kit.Button(gtx, th, &cn.send, kit.Primary.Disabled(), kit.Medium, "Sent to "+agent)
-				}
-				return kit.ButtonHint(gtx, th, &cn.send, kit.Primary, kit.Medium, "Send to "+agent, "Enter")
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return kit.Button(gtx, th, &cn.copyB, kit.Secondary, kit.Medium, copyLabel)
+		if peekTarget(c) != "" {
+			right = append(right, func(gtx layout.Context) layout.Dimensions {
+				return kit.ButtonHint(gtx, th, &cn.peek, kit.Secondary, kit.Medium, "Peek a seat", "Space")
 			})
+		}
 	}
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, d.c.border, clip.Rect{Max: image.Pt(w, gtx.Dp(1))}.Op())
@@ -857,21 +1296,6 @@ func chipBox(gtx layout.Context, h unit.Dp, fill, ring color.NRGBA, w layout.Wid
 	call.Add(gtx.Ops)
 	o.Pop()
 	return layout.Dimensions{Size: size, Baseline: size.Y - (size.Y-dm.Size.Y)/2 - dm.Size.Y + dm.Baseline}
-}
-
-// tinted is a status chip in accent c: its 14% fill and readable text.
-func (d *drawer) tinted(c color.NRGBA, h unit.Dp, ic string, txt string) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		bg, fg := d.th.Chip(c, d.th.Surface)
-		return chipBox(gtx, h, bg, theme.Transparent, func(gtx layout.Context) layout.Dimensions {
-			var ps []part
-			if ic != "" {
-				ps = append(ps, part{w: func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, ic, gtx.Dp(13), fg) }})
-			}
-			ps = append(ps, part{gap: gapIf(ic != "", gtx.Dp(6)), w: d.text(medium(d.th.UIFont), d.th.Sp(theme.Small), fg, txt, 1)})
-			return rowFitMid(gtx, ps...)
-		})
-	}
 }
 
 // --- Convene ---
@@ -1065,366 +1489,935 @@ func (d *drawer) seatMeter(s SeatInfo) layout.Widget {
 	}
 }
 
-// --- Deliberate ---
+// --- Board-first Deliberate & Verdict ---
 
-func (d *drawer) deliberate() []layout.Widget {
-	c, cn, th := d.in.Council, &d.p.cn, d.th
+// sandHue is the warm neutral sand accent for the third distinct position.
+var sandHue = color.NRGBA{R: 0xd4, G: 0x9b, B: 0x6a, A: 0xff}
+
+func (d *drawer) boardView() []layout.Widget {
+	c, cn := d.in.Council, &d.p.cn
+	if c.Sitting() {
+		d.p.tick = true
+	}
 	rs := councilRoundsOf(c, d.in.CouncilLive)
-	status := councilStatus(c)
-	head := stack(8, d.text(th.UIFont, th.Sp(theme.Body), d.c.fg, c.Question, 0), func(gtx layout.Context) layout.Dimensions {
-		col := d.c.blue
-		lead := func(gtx layout.Context) layout.Dimensions {
-			d.p.live = true
-			return spinner(gtx, gtx.Dp(14), d.c.bg, col, d.t)
-		}
-		if !c.Sitting() {
-			col = d.c.muted
-			if c.Phase == model.CouncilFailed {
-				col = d.c.red
+	hues := positionHues(rs)
+	showVerdict := c.Phase == model.CouncilChairing || c.Verdict != nil || chairFailed(c)
+	verdictFirst := c.Verdict != nil
+	boardIdx := 3
+	if verdictFirst {
+		boardIdx = 4
+	}
+
+	items := []layout.Widget{
+		pad(0, 0, 12, 0, d.councilQuestion(c)),
+		pad(0, 0, 12, 0, d.councilSteps(c)),
+	}
+	if verdictFirst {
+		items = append(items, pad(0, 0, 16, 0, d.verdictCard(c)))
+	}
+	items = append(items,
+		pad(0, 0, 6, 0, d.councilBoard(c, rs, hues, boardIdx)),
+		pad(0, 2, 14, 2, d.prose(d.th.UIFont, d.th.Sp(theme.Small), d.c.muted, councilTally(c, rs), 0)),
+	)
+	if showVerdict && !verdictFirst {
+		items = append(items, pad(0, 0, 16, 0, d.verdictCard(c)))
+	}
+	items = append(items, pad(4, 0, 8, 0, d.ui(d.th.Sp(theme.Small), d.c.quiet, "Replies, newest first")))
+
+	replies := d.councilReplies(c, rs)
+	if len(replies) == 0 {
+		items = append(items, pad(4, 2, 4, 2, d.ui(d.th.Sp(theme.Small), d.c.quiet, "Replies show here as seats finish.")))
+	} else {
+		for i, t := range replies {
+			k := seatCellKey(t.Seat, t.Round)
+			if cn.scrollTo == k {
+				// +1 accounts for the leading space(16) in Panel.items().
+				d.p.list(string(ViewCouncil)).Position = layout.Position{First: len(items) + 1, Offset: 0, BeforeEnd: true}
+				cn.scrollTo = ""
 			}
-			lead = func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, "circle-alert", gtx.Dp(14), col) }
-		}
-		if c.Sitting() {
-			d.p.tick = true
-		}
-		return rowFitMid(gtx,
-			part{w: lead},
-			part{gap: gtx.Dp(8), w: d.text(medium(th.UIFont), th.Sp(theme.Small), col, status, 1)},
-			part{gap: gtx.Dp(8), w: d.ui(12, d.c.muted, "·")},
-			part{gap: gtx.Dp(8), w: d.ui(12, d.c.muted, duration(c.Elapsed(d.in.Now)))})
-	})
-	out := []layout.Widget{head}
-	if len(rs) > 0 {
-		out = append(out, d.positions(c, rs))
-		last := len(rs) - 1
-		out = append(out, d.text(medium(th.UIFont), th.Sp(theme.Small), d.c.muted, fmt.Sprintf("Round %d, %s", last+1, roundName(last)), 1))
-		for _, t := range rs[last] {
-			out = append(out, d.turn(c, t))
-		}
-		for r := last - 1; r >= 0; r-- {
-			ts := rs[r]
-			out = append(out, d.fold(&cn.r1B, cn.r1, fmt.Sprintf("Round %d, %s", r+1, roundName(r)), fmt.Sprintf("%d done · %s", len(ts), duration(roundTook(ts)))))
-			if cn.r1 {
-				for _, t := range ts {
-					out = append(out, d.turn(c, t))
-				}
-			}
+			items = append(items, d.replyItem(c, t, i > 0))
 		}
 	}
-	return []layout.Widget{stack(14, out...)}
+	return items
 }
 
-// positions is the seats-by-rounds grid of stances.
-func (d *drawer) positions(c *Council, rs [][]roundTurn) layout.Widget {
+// prose draws body text with a 1.42 line height and ellipsis truncation.
+func (d *drawer) prose(f font.Font, size unit.Sp, col color.NRGBA, txt string, lines int) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Point{}
+		l := widget.Label{MaxLines: lines, LineHeightScale: 1.42, Truncator: "…"}
+		return l.Layout(gtx, d.th.Shaper, f, size, txt, material(gtx, col))
+	}
+}
+
+// inlineProse draws one-paragraph markdown (code spans and bold preserved)
+// capped to lines lines.
+func (d *drawer) inlineProse(size unit.Sp, col color.NRGBA, src string, lines int) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Point{}
+		txt, styles := mdview.Inline(d.th, d.th.UIFont, src)
+		l := widget.Label{MaxLines: lines, LineHeightScale: 1.42, Truncator: "…", Styles: styles}
+		return l.Layout(gtx, d.th.Shaper, d.th.UIFont, size, txt, material(gtx, col))
+	}
+}
+
+// moreLink draws the "Show all" / "Show less" text button.
+func (d *drawer) moreLink(key string, open bool) layout.Widget {
+	return pad(3, 0, 0, 0, d.moreLinkInline(key, open))
+}
+
+func (d *drawer) moreLinkInline(key string, open bool) layout.Widget {
+	btn := clickOf(&d.p.cn.more, key)
+	txt := "Show all"
+	if open {
+		txt = "Show less"
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		col := d.th.Readable(d.c.primary, d.c.bg)
+		if btn.Hovered() {
+			col = theme.Mix(col, d.c.fg, 0.25)
+		}
+		return clickable(gtx, btn, d.ui(d.th.Sp(theme.Small), col, txt))
+	}
+}
+
+// councilQuestion draws the council's question, capped to 2 lines until
+// expanded with Show all.
+func (d *drawer) councilQuestion(c *Council) layout.Widget {
+	cn, th := &d.p.cn, d.th
+	return func(gtx layout.Context) layout.Dimensions {
+		q := strings.TrimSpace(c.Question)
+		if q == "" {
+			return layout.Dimensions{}
+		}
+		paras := splitParas(q)
+		flat := strings.Join(strings.Fields(q), " ")
+		size := th.Sp(theme.Large)
+		open := cn.open["q"]
+		overflow := len(paras) > 1
+		if !overflow {
+			_, capD := measure(gtx, d.prose(th.UIFont, size, d.c.fg, flat, 2))
+			_, fullD := measure(gtx, d.prose(th.UIFont, size, d.c.fg, flat, 0))
+			overflow = fullD.Size.Y > capD.Size.Y
+		}
+		if open {
+			var ws []layout.Widget
+			for i, p := range paras {
+				col := d.c.fg
+				if i > 0 {
+					col = theme.Mix(d.c.muted, d.c.fg, 0.84)
+				}
+				ws = append(ws, d.prose(th.UIFont, size, col, p, 0))
+			}
+			if overflow {
+				ws = append(ws, d.moreLink("q", true))
+			}
+			return stack(6, ws...)(gtx)
+		}
+		ws := []layout.Widget{d.prose(th.UIFont, size, d.c.fg, flat, 2)}
+		if overflow {
+			ws = append(ws, d.moreLink("q", false))
+		}
+		return stack(0, ws...)(gtx)
+	}
+}
+
+func splitParas(s string) []string {
+	var out []string
+	for _, ln := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(ln); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// councilStepInfo returns the step labels, how many leading steps are done,
+// the active 0-based step (-1 when stopped or failed), and the descriptive
+// line for the current phase.
+func councilStepInfo(c *Council, agent string, now time.Time) (labels []string, doneCount, active int, nowText string, emphasis bool) {
+	if c.Rounds == 1 {
+		labels = []string{"Answers", "Verdict", "Queued"}
+	} else {
+		labels = []string{"Answers", "Rebuttals", "Verdict", "Queued"}
+	}
+	who := cmp.Or(agent, "the agent")
+	chair := cmp.Or(c.Chair, "Chair")
+	switch c.Phase {
+	case model.CouncilAnswers:
+		return labels, 0, 0, "Each seat answers on its own. None sees the others yet.", false
+	case model.CouncilRebuttals:
+		return labels, 1, min(1, len(labels)-1), "Each seat reads the others' answers and replies once.", false
+	case model.CouncilChairing:
+		idx := len(labels) - 2
+		return labels, idx, idx, chair + " reads every round and writes one verdict.", false
+	case model.CouncilDone:
+		if !c.SentAt.IsZero() {
+			return labels, len(labels), -1, fmt.Sprintf("Queued for %s, the tab's agent, to check against the code.", who), false
+		}
+		idx := len(labels) - 1
+		return labels, idx, idx, fmt.Sprintf("Held. It goes to %s when you send it.", who), false
+	case model.CouncilStopped:
+		done := completedRounds(c)
+		return labels, done, -1, fmt.Sprintf("You stopped the council at %s. The seats' panes closed.", clock(c.Elapsed(now))), true
+	case model.CouncilFailed:
+		if chairFailed(c) {
+			reason := strings.ToLower(seatOf(c, c.Chair).Reason)
+			msg := fmt.Sprintf("No verdict: %s failed while chairing.", chair)
+			if strings.Contains(reason, "exit") {
+				msg = fmt.Sprintf("No verdict: %s's pane exited while chairing.", chair)
+			}
+			return labels, len(labels) - 2, -1, msg, true
+		}
+		msg := "Failed before the verdict."
+		if n := len(c.Errors); n > 0 {
+			msg = "Failed: " + c.Errors[n-1]
+		}
+		return labels, completedRounds(c), -1, msg, true
+	}
+	return labels, 0, 0, "Starting the seats.", false
+}
+
+// completedRounds counts how many rounds (1..c.Rounds) all active seats finished.
+func completedRounds(c *Council) int {
+	done := 0
+	for r := 1; r <= c.Rounds; r++ {
+		have, allDone := false, true
+		for _, s := range c.Seats {
+			if s.State == model.SeatSatOut {
+				continue
+			}
+			t := seatRoundTurn(s, r)
+			if t == nil || t.Ended.IsZero() {
+				allDone = false
+				break
+			}
+			have = true
+		}
+		if have && allDone {
+			done++
+		} else {
+			break
+		}
+	}
+	return done
+}
+
+// councilSteps draws the 4-step progress strip and the current-step summary
+// line with elapsed clock.
+func (d *drawer) councilSteps(c *Council) layout.Widget {
 	th := d.th
-	return d.card(func(gtx layout.Context) layout.Dimensions {
-		first := gtx.Dp(92)
-		colW := (gtx.Constraints.Max.X - first) / max(1, c.Rounds)
-		cell := func(w int, minH unit.Dp, top, bottom unit.Dp, wd layout.Widget) layout.Widget {
-			return fixed(w, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.Y = gtx.Dp(minH)
-				return layout.Inset{Top: top, Bottom: bottom, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = max(0, gtx.Constraints.Min.Y-gtx.Dp(top+bottom))
-					return layout.W.Layout(gtx, wd)
-				})
+	return func(gtx layout.Context) layout.Dimensions {
+		labels, doneCount, active, nowText, emphasis := councilStepInfo(c, d.in.Convene.Agent, d.in.Now)
+		gap := gtx.Dp(4)
+		n := len(labels)
+		colW := (gtx.Constraints.Max.X - gap*(n-1)) / max(1, n)
+		var cols []part
+		for i, lbl := range labels {
+			w := colW
+			if i == n-1 {
+				w = gtx.Constraints.Max.X - colW*(n-1) - gap*(n-1)
+			}
+			barCol, txtCol := d.c.border2, d.c.quiet
+			switch {
+			case i < doneCount:
+				barCol, txtCol = d.c.green, d.c.muted
+			case i == active:
+				barCol, txtCol = d.c.primary, d.c.fg
+			}
+			bar := func(gtx layout.Context) layout.Dimensions {
+				sz := image.Pt(w, gtx.Dp(3))
+				rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(2), barCol, theme.Transparent)
+				return layout.Dimensions{Size: sz}
+			}
+			cols = append(cols, part{
+				gap: gapIf(i > 0, gap),
+				w:   fixed(w, stack(6, bar, d.text(th.UIFont, th.Sp(theme.Small), txtCol, lbl, 1))),
 			})
 		}
-		hd := []part{{w: cell(first, 32, 10, 4, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })}}
-		for r := 0; r < c.Rounds; r++ {
-			hd = append(hd, part{w: cell(colW, 32, 10, 4, d.text(medium(th.UIFont), th.Sp(theme.Small), d.c.muted, fmt.Sprintf("Round %d", r+1), 1))})
+		nowCol := d.c.muted
+		if emphasis {
+			nowCol = d.c.fg
 		}
-		rows := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return row(gtx, hd...) }}
-		for _, s := range c.Seats {
-			btn := clickOf(&d.p.cn.peekSeat, s.Name)
-			ps := []part{{w: cell(first, 38, 8, 8, func(gtx layout.Context) layout.Dimensions {
-				return clickable(gtx, btn, func(gtx layout.Context) layout.Dimensions {
-					col := d.c.fg
-					if btn.Hovered() {
-						col = d.c.primary
-					}
-					return rowFitMid(gtx, part{w: d.seatMark(s.Provider)}, part{gap: gtx.Dp(6), w: d.text(semibold(th.UIFont), th.Sp(theme.Body), col, s.Name, 1)})
-				})
-			})}}
-			for r := 0; r < c.Rounds; r++ {
-				ps = append(ps, part{w: cell(colW, 38, 8, 8, d.stance(c, rs, r, s))})
+		nowRow := func(gtx layout.Context) layout.Dimensions {
+			return row(gtx,
+				part{flex: true, w: d.prose(th.UIFont, th.Sp(theme.Small), nowCol, nowText, 0)},
+				part{gap: gtx.Dp(10), w: d.text(th.MonoFont, th.Sp(theme.Small), d.c.quiet, clock(c.Elapsed(d.in.Now)), 1)},
+			)
+		}
+		return stack(8, func(gtx layout.Context) layout.Dimensions { return row(gtx, cols...) }, nowRow)(gtx)
+	}
+}
+
+// boardHue returns the neutral chip (bg, fg) for hue index 0..2: blue, violet, sand.
+func (d *drawer) boardHue(idx int) (bg, fg color.NRGBA) {
+	var accent color.NRGBA
+	switch idx % 3 {
+	case 0:
+		accent = theme.Mix(d.c.blue, d.c.primary, 0.5)
+	case 1:
+		accent = d.c.purple
+	default:
+		accent = sandHue
+	}
+	return d.th.Chip(accent, d.th.Surface)
+}
+
+// settle tracks first appearance of key k and returns (progress 0..1, risePx).
+func (d *drawer) settle(gtx layout.Context, k string) (float32, int) {
+	cn := &d.p.cn
+	if cn.seen == nil {
+		cn.seen = map[string]time.Time{}
+	}
+	at, ok := cn.seen[k]
+	if !ok {
+		at = gtx.Now
+		cn.seen[k] = at
+	}
+	if at.IsZero() {
+		return 1, 0
+	}
+	t := anim.At(gtx, at, anim.Long)
+	return t, int(float32(gtx.Dp(4)) * (1 - t))
+}
+
+// councilBoard draws the seats-by-rounds status and positions table.
+func (d *drawer) councilBoard(c *Council, rs [][]roundTurn, hues []string, listIdx int) layout.Widget {
+	th := d.th
+	return d.card(func(gtx layout.Context) layout.Dimensions {
+		totalW := gtx.Constraints.Max.X
+		first := gtx.Dp(94)
+		rounds := max(1, c.Rounds)
+		colW := (totalW - first) / rounds
+		colWidth := func(r int) int {
+			if r == rounds-1 {
+				return totalW - first - colW*(rounds-1)
 			}
-			rows = append(rows, d.hairline, func(gtx layout.Context) layout.Dimensions { return rowMid(gtx, ps...) })
+			return colW
 		}
-		rows = append(rows, d.hairline, pad(8, 12, 8, 12, d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, agreeLine(rs), 0)))
+
+		var rows []layout.Widget
+		// Header row: Seat | Round 1 | Round 2
+		hd := []part{{w: fixed(first, pad(8, 6, 8, 10, d.text(th.UIFont, th.Sp(theme.Small), d.c.quiet, "Seat", 1)))}}
+		for r := 0; r < rounds; r++ {
+			hd = append(hd, part{w: fixed(colWidth(r), pad(8, 8, 8, 8, d.text(th.UIFont, th.Sp(theme.Small), d.c.quiet, fmt.Sprintf("Round %d", r+1), 1)))})
+		}
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions { return row(gtx, hd...) })
+
+		rowY := gtx.Dp(32)
+		for _, s := range c.Seats {
+			seat := s
+			rows = append(rows, d.hairline)
+			curRowY := rowY
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				satOut := seat.State == model.SeatSatOut
+				whoCell := fixed(first, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = gtx.Dp(44)
+					return layout.Inset{Top: 6, Bottom: 6, Left: 10, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.Y = max(0, gtx.Constraints.Min.Y-gtx.Dp(12))
+						return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							mark := func(gtx layout.Context) layout.Dimensions {
+								fg := d.c.fg
+								if satOut {
+									fg = d.c.quiet
+								}
+								dm := sidebar.AgentMark(gtx, seat.Provider, gtx.Dp(16), fg)
+								if satOut {
+									veil := d.th.Surface
+									veil.A = 0x8c
+									paint.FillShape(gtx.Ops, veil, clip.Rect{Max: dm.Size}.Op())
+								}
+								return dm
+							}
+							nameFont := semibold(th.UIFont)
+							nameCol := d.c.fg
+							if satOut {
+								nameFont = th.UIFont
+								nameCol = d.c.quiet
+							}
+							btn := clickOf(&d.p.cn.peekSeat, seat.Name)
+							if !satOut && seat.Pane != "" && btn.Hovered() {
+								nameCol = d.c.primary
+							}
+							nm := d.text(nameFont, th.Sp(theme.Body), nameCol, seat.Name, 1)
+							if seat.Name == c.Chair {
+								nm = stack(0, nm, d.text(th.UIFont, th.Sp(theme.Caption), d.c.quiet, "chair", 1))
+							}
+							content := func(gtx layout.Context) layout.Dimensions {
+								return rowFitMid(gtx, part{w: mark}, part{gap: gtx.Dp(7), w: nm})
+							}
+							if !satOut && seat.Pane != "" {
+								return clickable(gtx, btn, content)
+							}
+							return content(gtx)
+						})
+					})
+				})
+
+				if satOut {
+					spanW := totalW - first
+					reason := "Sat out"
+					if seat.Reason != "" {
+						reason = "Sat out: " + seat.Reason
+					}
+					outCell := fixed(spanW, func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.Y = gtx.Dp(44)
+						return layout.Inset{Top: 6, Bottom: 6, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.Y = max(0, gtx.Constraints.Min.Y-gtx.Dp(12))
+							return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return rowMid(gtx,
+									part{w: func(gtx layout.Context) layout.Dimensions {
+										return sidebar.Icon(gtx, "gauge", gtx.Dp(13), d.c.quiet)
+									}},
+									part{gap: gtx.Dp(6), flex: true, w: d.text(th.UIFont, th.Sp(theme.Small), d.c.quiet, reason, 1)},
+								)
+							})
+						})
+					})
+					return rowMid(gtx, part{w: whoCell}, part{w: outCell})
+				}
+
+				ps := []part{{w: whoCell}}
+				cellX := first
+				for r := 0; r < rounds; r++ {
+					w := colWidth(r)
+					x0 := cellX
+					cellX += w
+					ps = append(ps, part{w: fixed(w, d.boardCell(c, rs, hues, seat, r, x0, curRowY, listIdx))})
+				}
+				return rowMid(gtx, ps...)
+			})
+			rowY += gtx.Dp(45)
+		}
 		return stack(0, rows...)(gtx)
 	})
 }
 
-// stance is seat's position chip in round r: green with the leading
-// position, red against it, "writing" with a spinner, and "moved" after
-// one that changed since the last round.
-func (d *drawer) stance(c *Council, rs [][]roundTurn, r int, s model.CouncilSeat) layout.Widget {
-	th, seat := d.th, s.Name
-	return func(gtx layout.Context) layout.Dimensions {
-		var t *roundTurn
-		if r < len(rs) {
-			t = seatTurn(rs[r], seat)
-		}
-		switch {
-		case t == nil && r == 0 && s.State == model.SeatSatOut:
-			return d.ui(12, d.c.quiet, "sat out")(gtx)
-		case t == nil && s.State == model.SeatFailed:
-			return d.ui(12, d.c.red, "failed")(gtx)
-		case t == nil:
-			return layout.Dimensions{}
-		case t.Position == "" && t.End.IsZero() && c.Sitting():
-			d.p.live = true
-			return rowFitMid(gtx,
-				part{w: func(gtx layout.Context) layout.Dimensions {
-					return spinner(gtx, gtx.Dp(12), d.c.bg, sidebar.AgentColor(s.Provider, d.c.fg), d.t)
-				}},
-				part{gap: gtx.Dp(6), w: d.ui(12, d.c.muted, "writing")})
-		case t.Position == "":
-			return d.ui(12, d.c.quiet, "no position")(gtx)
-		}
-		accent := d.c.red
-		if samePosition(t.Position, leading(rs[r])) {
-			accent = d.c.green
-		}
-		ws := []layout.Widget{d.tinted(accent, 22, "", positionHead(t.Position))}
-		if moved(rs, r, seat) {
-			ws = append(ws, pad(4, 0, 4, 0, func(gtx layout.Context) layout.Dimensions {
-				return rowFitMid(gtx,
-					part{w: func(gtx layout.Context) layout.Dimensions {
-						return sidebar.IconPath(gtx, icArrowRight, gtx.Dp(14), d.c.yellow)
-					}},
-					part{gap: gtx.Dp(4), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.yellow, "moved", 1)})
-			}))
-		}
-		return wrapRow(gtx, gtx.Dp(4), ws...)
-	}
-}
-
-// turn is one seat's message: who, whom it answers, how long it took or
-// "writing", and its text indented under the mark.
-func (d *drawer) turn(c *Council, t roundTurn) layout.Widget {
+// boardCell draws one seat's cell in 0-based round r.
+func (d *drawer) boardCell(c *Council, rs [][]roundTurn, hues []string, s model.CouncilSeat, r, cellX, cellY, listIdx int) layout.Widget {
 	th := d.th
-	s := seatOf(c, t.Seat)
 	return func(gtx layout.Context) layout.Dimensions {
-		writing := t.End.IsZero() && c.Sitting()
-		top := []part{{w: d.seatMark(s.Provider)}, {gap: gtx.Dp(8), w: d.text(semibold(th.UIFont), th.Sp(theme.Body), d.c.fg, t.Seat, 1)}}
-		if len(t.ReplyTo) > 0 {
-			top = append(top, part{gap: gtx.Dp(8), w: func(gtx layout.Context) layout.Dimensions {
-				return rowFitMid(gtx,
-					part{w: func(gtx layout.Context) layout.Dimensions {
-						return sidebar.IconPath(gtx, icReply, gtx.Dp(14), d.c.muted)
-					}},
-					part{gap: gtx.Dp(4), w: d.ui(12, d.c.muted, strings.Join(t.ReplyTo, ", "))})
-			}})
+		k := seatCellKey(s.Name, r)
+		st := cellStateFor(c, s, r, d.in.CouncilLive[s.Name], d.in.CouncilCalls[s.Name], d.in.Now)
+		w := gtx.Constraints.Max.X
+		btn := clickOf(&d.p.cn.cells, k)
+
+		inner := func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(44)
+			return layout.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = max(0, gtx.Constraints.Min.Y-gtx.Dp(12))
+				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					switch st.kind {
+					case cellQueued:
+						sz := image.Pt(gtx.Dp(14), gtx.Dp(2))
+						rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(1), d.c.border2, theme.Transparent)
+						return layout.Dimensions{Size: sz}
+					case cellSkipped:
+						return d.text(th.UIFont, th.Sp(theme.Small), d.c.quiet, st.label, 1)(gtx)
+					case cellStopped:
+						return rowMid(gtx,
+							part{w: func(gtx layout.Context) layout.Dimensions {
+								sz := image.Pt(gtx.Dp(9), gtx.Dp(9))
+								rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(2), d.c.quiet, theme.Transparent)
+								return layout.Dimensions{Size: sz}
+							}},
+							part{gap: gtx.Dp(5), flex: true, w: d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, st.label, 1)},
+						)
+					case cellFailed:
+						return rowMid(gtx,
+							part{w: func(gtx layout.Context) layout.Dimensions {
+								return sidebar.Icon(gtx, "circle-alert", gtx.Dp(13), d.c.red)
+							}},
+							part{gap: gtx.Dp(5), flex: true, w: d.text(th.UIFont, th.Sp(theme.Small), d.c.red, st.label, 1)},
+						)
+					case cellWorking:
+						d.p.live = true
+						sc := sidebar.AgentColor(s.Provider, d.c.fg)
+						ps := []part{
+							{w: func(gtx layout.Context) layout.Dimensions {
+								return Spinner(gtx, gtx.Dp(13), d.th.Surface, sc, d.t)
+							}},
+							{gap: gtx.Dp(5), flex: true, w: d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, st.label, 1)},
+						}
+						// Hide the cell's timer when it equals the current phase's clock.
+						stepEl := max(0, d.in.Now.Sub(phaseStart(c, r)))
+						diff := stepEl - st.dur
+						if diff < 0 {
+							diff = -diff
+						}
+						if diff >= 1500*time.Millisecond {
+							ps = append(ps, part{gap: gtx.Dp(4), w: d.text(th.MonoFont, th.Sp(theme.Small), d.c.quiet, clock(st.dur), 1)})
+						}
+						return rowMid(gtx, ps...)
+					default: // cellDone
+						prog, dy := d.settle(gtx, "p:"+k)
+						var chip layout.Widget
+						t := seatRoundTurn(s, r+1)
+						if t == nil || t.Position == "" {
+							chip = d.ui(th.Sp(theme.Small), theme.Mix(d.th.Surface, d.c.quiet, prog), "No position")
+						} else {
+							bg, fg := d.boardHue(hueIndex(hues, t.Position))
+							bg = theme.Mix(d.th.Surface, bg, prog)
+							fg = theme.Mix(d.th.Surface, fg, prog)
+							chip = func(gtx layout.Context) layout.Dimensions {
+								return chipBox(gtx, 22, bg, theme.Transparent, d.text(medium(th.UIFont), th.Sp(theme.Small), fg, st.label, 1))
+							}
+						}
+						ws := []layout.Widget{chip}
+						if r > 0 && moved(rs, r, s.Name) {
+							mc := theme.Mix(d.th.Surface, d.c.yellow, prog)
+							ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+								return rowFitMid(gtx,
+									part{w: func(gtx layout.Context) layout.Dimensions {
+										return sidebar.IconPath(gtx, icArrowRight, gtx.Dp(12), mc)
+									}},
+									part{gap: gtx.Dp(3), w: d.text(th.UIFont, th.Sp(theme.Small), mc, "moved", 1)},
+								)
+							})
+						}
+						o := op.Offset(image.Pt(0, dy)).Push(gtx.Ops)
+						dm := stack(3, ws...)(gtx)
+						o.Pop()
+						return dm
+					}
+				})
+			})
 		}
-		var right layout.Widget
-		switch {
-		case writing:
-			right = d.ui(12, d.c.muted, "writing")
-		case !t.End.IsZero():
-			right = func(gtx layout.Context) layout.Dimensions {
-				return rowFitMid(gtx,
-					part{w: func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, "check", gtx.Dp(14), d.c.green) }},
-					part{gap: gtx.Dp(6), w: d.ui(12, d.c.muted, duration(t.End.Sub(t.Start)))})
-			}
+
+		isClickable := st.kind == cellDone || (st.kind == cellWorking && s.Pane != "")
+		if !isClickable {
+			dm := inner(gtx)
+			return dm
 		}
-		if right != nil {
-			top = append(top, part{flex: true, gap: gtx.Dp(8), w: func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.E.Layout(gtx, right)
-			}})
-		}
-		text := t.Text
-		if text == "" && writing {
-			text = "…"
-		}
-		body := pad(0, 0, 0, 24, func(gtx layout.Context) layout.Dimensions {
-			call, dm := measure(gtx, d.text(th.UIFont, th.Sp(theme.Body), theme.Mix(d.c.muted, d.c.fg, 0.75), text, 0))
-			call.Add(gtx.Ops)
-			if writing {
-				// The mock's block caret after the last word: under it, at
-				// the text's end corner.
-				d.p.live = true
-				h := gtx.Dp(14)
-				x, y := dm.Size.X+gtx.Dp(2), dm.Size.Y-h-gtx.Dp(2)
-				if x+gtx.Dp(7) > gtx.Constraints.Max.X {
-					x, y = 0, dm.Size.Y+gtx.Dp(2)
+		return clickable(gtx, btn, func(gtx layout.Context) layout.Dimensions {
+			m := op.Record(gtx.Ops)
+			dm := inner(gtx)
+			call := m.Stop()
+			dm.Size.X = max(dm.Size.X, w)
+			if btn.Hovered() {
+				paint.FillShape(gtx.Ops, theme.Mix(d.th.Surface, d.th.Fg, 0.04), clip.Rect{Max: dm.Size}.Op())
+				if st.tip != "" && st.tip != st.label {
+					d.armCrewTip(gtx, "council:"+k, st.tip, tipDelay, listIdx, image.Rect(cellX, cellY, cellX+dm.Size.X, cellY+dm.Size.Y), kit.AboveStart)
 				}
-				col := sidebar.AgentColor(s.Provider, d.c.fg)
-				col.A = uint8(float32(col.A) * pulse(d.t))
-				rrect(gtx, image.Rect(x, max(0, y), x+gtx.Dp(7), max(0, y)+h), gtx.Dp(1), col, theme.Transparent)
 			}
+			call.Add(gtx.Ops)
 			return dm
 		})
-		return stack(4, func(gtx layout.Context) layout.Dimensions { return rowMid(gtx, top...) }, body)(gtx)
 	}
 }
 
-// fold is a folded section's 36dp card row: a chevron, a title and a
-// quiet summary at the right.
-func (d *drawer) fold(c *widget.Clickable, open bool, title, summary string) layout.Widget {
-	th := d.th
-	return func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return clickable(gtx, c, d.card(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(36)
-			return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				ic := "chevron-right"
-				if open {
-					ic = "chevron-down"
-				}
-				col := d.c.muted
-				if c.Hovered() {
-					col = d.c.fg
-				}
-				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return rowMid(gtx,
-						part{w: func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, ic, gtx.Dp(14), col) }},
-						part{gap: gtx.Dp(8), w: d.text(semibold(th.UIFont), th.Sp(theme.Body), d.c.fg, title, 1)},
-						part{gap: gtx.Dp(8), flex: true, w: func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return layout.E.Layout(gtx, d.ui(12, d.c.muted, summary))
-						}})
-				})
-			})
-		}))
+// verdictCard draws the Verdict card while the chair writes and once the
+// verdict is ready.
+func (d *drawer) verdictCard(c *Council) layout.Widget {
+	cn, th := &d.p.cn, d.th
+	chairName := cmp.Or(c.Chair, "Chair")
+	if c.Verdict != nil && c.Verdict.Chair != "" {
+		chairName = c.Verdict.Chair
 	}
-}
+	chair := seatOf(c, chairName)
+	chairCol := sidebar.AgentColor(chair.Provider, d.c.fg)
+	vt := seatVerdictTurn(c)
 
-// --- Verdict ---
-
-func (d *drawer) verdict() []layout.Widget {
-	c, cn, th := d.in.Council, &d.p.cn, d.th
-	v := c.Verdict
-	rs := councilRoundsOf(c, nil)
-	n, agree := 0, 0
-	for _, s := range c.Seats {
-		if s.State != model.SeatSatOut {
-			n++
-		}
-	}
-	if k := len(rs); k > 0 {
-		agree = holding(rs[k-1], leading(rs[k-1]))
-	}
-	chips := []part{{w: d.h3("Verdict")}}
-	chips = append(chips, part{w: pad(0, 0, 0, 10, d.tinted(d.c.green, 22, "check", fmt.Sprintf("%d of %d agree", agree, n)))})
-	if k := len(v.Splits); k > 0 {
-		chips = append(chips, part{w: pad(0, 0, 0, 10, d.tinted(d.c.yellow, 22, "", plural(k, "split")))})
-	}
-	from := "from round 1"
-	if len(rs) > 1 {
-		from = "from both rounds"
-	}
-	head := stack(4, func(gtx layout.Context) layout.Dimensions { return rowFitMid(gtx, chips...) },
-		d.ui(12, d.c.muted, fmt.Sprintf("%s chaired, %s · %s", cmp.Or(v.Chair, c.Chair), from, duration(c.Elapsed(d.in.Now)))))
-	out := []layout.Widget{head}
-	if len(v.Agreed) > 0 {
-		var pts []layout.Widget
-		for _, a := range v.Agreed {
-			pts = append(pts, func(gtx layout.Context) layout.Dimensions {
-				return row(gtx,
-					part{w: pad(2, 0, 0, 0, func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, "check", gtx.Dp(14), d.c.green) })},
-					part{gap: gtx.Dp(10), flex: true, w: d.text(th.UIFont, th.Sp(theme.Body), theme.Mix(d.c.muted, d.c.fg, 0.75), plainMarks(a), 0)})
-			})
-		}
-		out = append(out, stack(8, pts...))
-	}
-	for _, s := range v.Splits {
-		out = append(out, d.splitCard(c, s))
-	}
-	agent := d.in.Convene.Agent
-	if agent == "" {
-		agent = "the agent"
-	}
-	if h := c.Handoff(); h != "" {
-		lbl := "For " + agent
-		if !c.SentAt.IsZero() {
-			lbl = "Sent to " + agent
-		}
-		chair := seatOf(c, cmp.Or(v.Chair, c.Chair))
-		out = append(out, stack(0, d.lbl(lbl), func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return boxed(gtx, layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}, stack(4,
-				func(gtx layout.Context) layout.Dimensions {
-					return rowFitMid(gtx, part{w: d.seatMark(chair.Provider)}, part{gap: gtx.Dp(6), w: d.text(th.MonoFont, th.Sp(theme.Small), d.c.muted, "council → "+agent, 1)})
-				},
-				// The chair's whole reply follows the note; Copy has all of it.
-				d.text(th.UIFont, th.Sp(theme.Small), theme.Mix(d.c.muted, d.c.fg, 0.75), h, 8)),
-				func(sz image.Point) {
-					rrect(gtx, image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, sz.Y)}, gtx.Dp(theme.RadiusPopover), th.SurfaceSecondary, theme.Transparent)
-				})
-		}))
-	}
-	var times []string
-	var all int64
-	for _, s := range c.Seats {
-		if s.State == model.SeatSatOut {
-			continue
-		}
-		took, n := seatTook(s)
-		times = append(times, duration(took))
-		all += n
-	}
-	if all > 0 {
-		times = append(times, tokens(all))
-	}
-	out = append(out, d.fold(&cn.seatsB, cn.seat, "Seats", strings.Join(times, " · ")))
-	if cn.seat {
-		for _, s := range c.Seats {
-			var per []string
-			for _, t := range s.Turns {
-				what := fmt.Sprintf("round %d", t.Round)
-				if t.Round > c.Rounds {
-					what = "verdict"
-				}
-				per = append(per, what+" "+duration(t.Duration()))
-			}
-			if s.Reason != "" {
-				per = append(per, s.Reason)
-			}
-			out = append(out, pad(0, 12, 0, 12, func(gtx layout.Context) layout.Dimensions {
-				return rowMid(gtx,
-					part{w: d.seatMark(s.Provider)},
-					part{gap: gtx.Dp(8), w: d.text(semibold(th.UIFont), th.Sp(theme.Small), d.c.fg, s.Name, 1)},
-					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, SeatSummary(s.Provider, s.Model, s.Effort))},
-					part{gap: gtx.Dp(8), w: d.ui(12, d.c.muted, strings.Join(per, " · "))})
-			}))
-		}
-	}
-	return []layout.Widget{stack(14, out...)}
-}
-
-// splitCard is one split point and each seat's vote.
-func (d *drawer) splitCard(c *Council, s model.CouncilSplit) layout.Widget {
-	th := d.th
 	return d.card(func(gtx layout.Context) layout.Dimensions {
-		ws := []layout.Widget{pad(10, 12, 4, 12, d.text(semibold(th.UIFont), th.Sp(theme.Body), d.c.fg, plainMarks(s.Point), 0))}
-		for i, v := range s.Votes {
-			seat := seatOf(c, v.Seat)
-			bottom := unit.Dp(6)
-			if i == len(s.Votes)-1 {
-				bottom = 12
+		return layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			var right layout.Widget
+			var body layout.Widget
+
+			if chairFailed(c) {
+				reason := strings.TrimSpace(chair.Reason)
+				if reason == "" {
+					reason = "Failed"
+				}
+				right = func(gtx layout.Context) layout.Dimensions {
+					return rowFitMid(gtx,
+						part{w: func(gtx layout.Context) layout.Dimensions {
+							return sidebar.Icon(gtx, "circle-alert", gtx.Dp(13), d.c.red)
+						}},
+						part{gap: gtx.Dp(6), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.red, reason, 1)},
+					)
+				}
+				askBtn := func(gtx layout.Context) layout.Dimensions {
+					return clickable(gtx, &cn.askAgain, func(gtx layout.Context) layout.Dimensions {
+						fill := th.SurfaceSecondary
+						if cn.askAgain.Hovered() {
+							fill = th.Hover
+						}
+						return chipBox(gtx, 28, fill, d.c.border2, d.text(medium(th.UIFont), th.Sp(theme.Small), d.c.fg, "Ask again", 1))
+					})
+				}
+				body = pad(6, 0, 0, 0, stack(10,
+					d.prose(th.UIFont, th.Sp(theme.Body), d.c.muted, "The rounds are kept. Ask again to seat a new chair, or copy the replies.", 0),
+					askBtn,
+				))
+			} else if c.Verdict != nil {
+				var dur time.Duration
+				if vt != nil && !vt.Ended.IsZero() {
+					dur = vt.Duration()
+				} else {
+					dur = c.Elapsed(d.in.Now)
+				}
+				right = func(gtx layout.Context) layout.Dimensions {
+					return rowFitMid(gtx,
+						part{w: func(gtx layout.Context) layout.Dimensions {
+							return sidebar.Icon(gtx, "check", gtx.Dp(13), d.c.green)
+						}},
+						part{gap: gtx.Dp(6), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, "took ", 1)},
+						part{w: d.text(th.MonoFont, th.Sp(theme.Small), d.c.muted, clock(dur), 1)},
+					)
+				}
+				src := verdictMarkdown(c.Verdict)
+				open := cn.open["V"]
+				var content layout.Widget
+				if open {
+					content = d.markdown("V", src)
+				} else {
+					content = d.inlineProse(th.Sp(theme.Body), theme.Mix(d.c.muted, d.c.fg, 0.8), plainBody(src), 3)
+				}
+				copyLabel := "Copy"
+				if !cn.copied.IsZero() && gtx.Now.Sub(cn.copied) < 1500*time.Millisecond {
+					copyLabel = "Copied"
+					gtx.Execute(op.InvalidateCmd{At: cn.copied.Add(1500 * time.Millisecond)})
+				}
+				agent := cmp.Or(d.in.Convene.Agent, "agent")
+				copyBtn := func(gtx layout.Context) layout.Dimensions {
+					return clickable(gtx, &cn.copyB, func(gtx layout.Context) layout.Dimensions {
+						fill := th.SurfaceSecondary
+						if cn.copyB.Hovered() {
+							fill = th.Hover
+						}
+						return chipBox(gtx, 28, fill, d.c.border2, func(gtx layout.Context) layout.Dimensions {
+							return rowFitMid(gtx,
+								part{w: func(gtx layout.Context) layout.Dimensions {
+									return sidebar.IconPath(gtx, icCopy, gtx.Dp(13), d.c.fg)
+								}},
+								part{gap: gtx.Dp(6), w: d.text(medium(th.UIFont), th.Sp(theme.Small), d.c.fg, copyLabel, 1)},
+							)
+						})
+					})
+				}
+				var actRow layout.Widget
+				if !c.SentAt.IsZero() {
+					at := c.SentAt.Local().Format("15:04")
+					if !c.Started.IsZero() && !c.SentAt.Before(c.Started) {
+						at = clock(c.SentAt.Sub(c.Started))
+					}
+					statusPart := func(gtx layout.Context) layout.Dimensions {
+						return rowFitMid(gtx,
+							part{w: func(gtx layout.Context) layout.Dimensions {
+								return sidebar.Icon(gtx, "check", gtx.Dp(13), d.c.green)
+							}},
+							part{gap: gtx.Dp(6), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, fmt.Sprintf("Queued for %s at %s", agent, at), 1)},
+						)
+					}
+					actRow = pad(10, 0, 0, 0, func(gtx layout.Context) layout.Dimensions {
+						return rowFitMid(gtx, part{w: copyBtn}, part{gap: gtx.Dp(8), w: statusPart})
+					})
+				} else {
+					sendBtn := func(gtx layout.Context) layout.Dimensions {
+						return kit.Button(gtx, th, &cn.send, kit.Primary, kit.Small, "Send to "+agent)
+					}
+					actRow = pad(10, 0, 0, 0, func(gtx layout.Context) layout.Dimensions {
+						return rowFitMid(gtx,
+							part{w: sendBtn},
+							part{gap: gtx.Dp(8), w: copyBtn},
+							part{gap: gtx.Dp(8), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, "Held until you send it", 1)},
+						)
+					})
+				}
+				body = pad(6, 0, 0, 0, stack(0, content, d.moreLink("V", open), actRow))
+			} else {
+				d.p.live = true
+				var el time.Duration
+				if vt != nil && !vt.Started.IsZero() {
+					el = max(0, d.in.Now.Sub(vt.Started))
+				}
+				liveTxt := d.in.CouncilLive[chairName]
+				call := d.in.CouncilCalls[chairName]
+				lbl, word, _ := workingCell(c.Rounds, liveTxt, call, el, d.in.Now)
+				if word == "reading" {
+					lbl = "Reading the rebuttals"
+					if c.Rounds == 1 {
+						lbl = "Reading round 1"
+					}
+				}
+				right = func(gtx layout.Context) layout.Dimensions {
+					return rowFitMid(gtx,
+						part{w: func(gtx layout.Context) layout.Dimensions {
+							return Spinner(gtx, gtx.Dp(13), d.th.Surface, chairCol, d.t)
+						}},
+						part{gap: gtx.Dp(6), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, lbl, 1)},
+					)
+				}
+				if tail, _ := tailWords(liveTxt, 16); tail != "" {
+					body = pad(6, 0, 0, 0, d.liveTail(liveTxt, chairCol, 0))
+				}
 			}
-			side, col := "Against", d.c.red
-			if v.For {
-				side, col = "For", d.c.green
-			}
-			ws = append(ws, pad(6, 12, bottom, 12, func(gtx layout.Context) layout.Dimensions {
+
+			top := func(gtx layout.Context) layout.Dimensions {
 				return rowMid(gtx,
-					part{w: fixed(gtx.Dp(72), func(gtx layout.Context) layout.Dimensions {
-						return rowFitMid(gtx, part{w: d.seatMark(seat.Provider)}, part{gap: gtx.Dp(6), w: d.text(semibold(th.UIFont), th.Sp(theme.Small), d.c.fg, v.Seat, 1)})
-					})},
-					part{gap: gtx.Dp(8), w: fixed(gtx.Dp(64), d.text(th.UIFont, th.Sp(theme.Small), col, side, 1))},
-					part{gap: gtx.Dp(8), flex: true, w: d.ui(12, d.c.muted, plainMarks(v.Reason))})
-			}))
-		}
-		return stack(0, ws...)(gtx)
+					part{w: func(gtx layout.Context) layout.Dimensions {
+						return sidebar.AgentMark(gtx, chair.Provider, gtx.Dp(15), d.c.fg)
+					}},
+					part{gap: gtx.Dp(8), w: d.text(semibold(th.UIFont), th.Sp(theme.Body), d.c.fg, "Verdict", 1)},
+					part{gap: gtx.Dp(8), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.quiet, chairName+", chair", 1)},
+					part{flex: true, gap: gtx.Dp(8), w: func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return layout.E.Layout(gtx, right)
+					}},
+				)
+			}
+			if body == nil {
+				return top(gtx)
+			}
+			return stack(0, top, body)(gtx)
+		})
 	})
+}
+
+// councilReplies returns the turns shown in the Replies list: writing turns
+// that already have real words first, then finished turns newest first.
+func (d *drawer) councilReplies(c *Council, rs [][]roundTurn) []roundTurn {
+	var out []roundTurn
+	for r := len(rs) - 1; r >= 0; r-- {
+		for _, t := range rs[r] {
+			if !t.End.IsZero() {
+				out = append(out, t)
+				continue
+			}
+			if c.Sitting() {
+				if body, _ := tailWords(t.Raw, 16); body != "" {
+					out = append(out, t)
+				}
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b roundTurn) int {
+		aw, bw := a.End.IsZero(), b.End.IsZero()
+		if aw != bw {
+			if aw {
+				return -1
+			}
+			return 1
+		}
+		if !aw {
+			if cmpEnd := b.End.Compare(a.End); cmpEnd != 0 {
+				return cmpEnd
+			}
+		}
+		return cmp.Compare(b.Round, a.Round)
+	})
+	return out
+}
+
+// replyItem draws one row of the Replies list.
+func (d *drawer) replyItem(c *Council, t roundTurn, sep bool) layout.Widget {
+	cn, th := &d.p.cn, d.th
+	s := seatOf(c, t.Seat)
+	k := seatCellKey(t.Seat, t.Round)
+	writing := t.End.IsZero() && c.Sitting()
+	seatCol := sidebar.AgentColor(s.Provider, d.c.fg)
+
+	return func(gtx layout.Context) layout.Dimensions {
+		prog, dy := float32(1), 0
+		if !writing {
+			prog, dy = d.settle(gtx, "f:"+k)
+		}
+		var flashProg float32
+		if cn.flashKey == k && !cn.flashAt.IsZero() {
+			const flashDur = 600 * time.Millisecond
+			if anim.Reduced() {
+				cn.flashKey = ""
+			} else if el := gtx.Now.Sub(cn.flashAt); el < flashDur {
+				flashProg = 1 - anim.Ease(float32(el)/float32(flashDur))
+				gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+			} else {
+				cn.flashKey = ""
+			}
+		}
+
+		if sep {
+			paint.FillShape(gtx.Ops, theme.Mix(d.c.bg, d.c.border, 0.7), clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(1))}.Op())
+		}
+
+		inner := func(gtx layout.Context) layout.Dimensions {
+			to := fmt.Sprintf("Round %d", t.Round+1)
+			if len(t.ReplyTo) > 0 {
+				to += ", to " + strings.Join(t.ReplyTo, ", ")
+			}
+			var right layout.Widget
+			if writing {
+				d.p.live = true
+				right = func(gtx layout.Context) layout.Dimensions {
+					return rowFitMid(gtx,
+						part{w: d.text(th.UIFont, th.Sp(theme.Small), d.c.quiet, to+" · ", 1)},
+						part{w: func(gtx layout.Context) layout.Dimensions {
+							return Spinner(gtx, gtx.Dp(12), d.c.bg, seatCol, d.t)
+						}},
+						part{gap: gtx.Dp(5), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.quiet, "writing", 1)},
+					)
+				}
+			} else {
+				mc := theme.Mix(d.c.bg, d.c.quiet, prog)
+				right = func(gtx layout.Context) layout.Dimensions {
+					return rowFitMid(gtx,
+						part{w: d.text(th.UIFont, th.Sp(theme.Small), mc, to+" · took ", 1)},
+						part{w: d.text(th.MonoFont, th.Sp(theme.Small), mc, clock(t.End.Sub(t.Start)), 1)},
+					)
+				}
+			}
+
+			nameCol := theme.Mix(d.c.bg, d.c.fg, prog)
+			head := func(gtx layout.Context) layout.Dimensions {
+				return rowMid(gtx,
+					part{w: func(gtx layout.Context) layout.Dimensions {
+						return sidebar.AgentMark(gtx, s.Provider, gtx.Dp(14), nameCol)
+					}},
+					part{gap: gtx.Dp(7), w: d.text(semibold(th.UIFont), th.Sp(theme.Body), nameCol, t.Seat, 1)},
+					part{flex: true, gap: gtx.Dp(8), w: func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return layout.E.Layout(gtx, right)
+					}},
+				)
+			}
+
+			var body layout.Widget
+			if writing {
+				body = pad(3, 0, 0, 21, d.liveTail(t.Raw, seatCol, 2))
+			} else {
+				open := cn.open[k]
+				bodyCol := theme.Mix(d.c.bg, theme.Mix(d.c.muted, d.c.fg, 0.8), prog)
+				if open {
+					body = pad(3, 0, 0, 21, stack(0, d.markdown(k, t.Raw), d.moreLink(k, true)))
+				} else {
+					body = pad(3, 0, 0, 21, func(gtx layout.Context) layout.Dimensions {
+						return rowMid(gtx,
+							part{flex: true, w: d.inlineProse(th.Sp(theme.Body), bodyCol, plainBody(t.Raw), 1)},
+							part{gap: gtx.Dp(8), w: d.moreLinkInline(k, false)},
+						)
+					})
+				}
+			}
+
+			o := op.Offset(image.Pt(0, dy)).Push(gtx.Ops)
+			dm := layout.Inset{Top: 8, Bottom: 8, Left: 2, Right: 2}.Layout(gtx, stack(0, head, body))
+			o.Pop()
+			return dm
+		}
+
+		if flashProg <= 0 {
+			return inner(gtx)
+		}
+		m := op.Record(gtx.Ops)
+		dm := inner(gtx)
+		call := m.Stop()
+		rrect(gtx, image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, dm.Size.Y)}, gtx.Dp(theme.RadiusPopover),
+			theme.Mix(d.c.bg, d.c.primary, 0.16*flashProg), theme.Transparent)
+		call.Add(gtx.Ops)
+		return dm
+	}
+}
+
+// liveTail renders a writing seat's newest words (up to 16) with a leading
+// ellipsis when earlier words were dropped and a blinking block cursor in
+// seatCol after the last glyph. It renders nothing before real words arrive.
+func (d *drawer) liveTail(src string, seatCol color.NRGBA, maxLines int) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		body, ell := tailWords(src, 16)
+		if body == "" {
+			return layout.Dimensions{}
+		}
+		display := body
+		if ell {
+			display = "… " + body
+		}
+		th := d.th
+		size := th.Sp(theme.Body)
+		col := theme.Mix(d.c.muted, d.c.fg, 0.8)
+		l := widget.Label{MaxLines: maxLines, LineHeightScale: 1.42, Truncator: "…"}
+		gtx.Constraints.Min = image.Point{}
+		dm := l.Layout(gtx, th.Shaper, th.UIFont, size, display, material(gtx, col))
+
+		// Caret sits right after the last shaped glyph, blinking unless reduce_motion is on.
+		visible := true
+		if !anim.Reduced() {
+			d.p.live = true
+			visible = math.Mod(d.t, 1.1) < 0.55
+		}
+		if visible {
+			caretW, caretH := gtx.Dp(7), gtx.Dp(13)
+			x := dm.Size.X + gtx.Dp(2)
+			if gx, ok := lastGlyphX(gtx, th, th.UIFont, size, 1.42, maxLines, display); ok {
+				x = gx + gtx.Dp(2)
+			}
+			y := max(0, dm.Size.Y-caretH-gtx.Dp(3))
+			if x+caretW > gtx.Constraints.Max.X {
+				x = max(0, gtx.Constraints.Max.X-caretW)
+			}
+			rrect(gtx, image.Rect(x, y, x+caretW, y+caretH), gtx.Dp(1), seatCol, theme.Transparent)
+		}
+		return dm
+	}
+}
+
+func lastGlyphX(gtx layout.Context, th *theme.Theme, f font.Font, size unit.Sp, lineScale float32, maxLines int, s string) (int, bool) {
+	th.Shaper.LayoutString(text.Parameters{
+		Font: f, PxPerEm: mathfixed.I(gtx.Sp(size)), MaxWidth: gtx.Constraints.Max.X,
+		MaxLines: maxLines, Truncator: "…", LineHeightScale: lineScale, Locale: gtx.Locale,
+	}, s)
+	var last text.Glyph
+	ok := false
+	for {
+		g, more := th.Shaper.NextGlyph()
+		if !more {
+			break
+		}
+		last, ok = g, true
+	}
+	if !ok {
+		return 0, false
+	}
+	return (last.X + last.Advance).Ceil(), true
+}
+
+// markdown renders src with a cached mdview.Doc, clamping headings to compact
+// card-sized level 4 so they fit the side panel.
+func (d *drawer) markdown(key, src string) layout.Widget {
+	cn, th := &d.p.cn, d.th
+	if cn.docs == nil {
+		cn.docs = map[string]*councilDoc{}
+	}
+	cd := cn.docs[key]
+	if cd == nil || cd.src != src {
+		blocks := mdview.Parse([]byte(src))
+		for i := range blocks {
+			if blocks[i].Kind == mdview.Heading && blocks[i].Level < 4 {
+				blocks[i].Level = 4
+			}
+		}
+		cd = &councilDoc{
+			src: src,
+			doc: mdview.Doc{
+				Size:     th.Sp(theme.Body),
+				Code:     d.c.fg,
+				CodeFill: th.SurfaceElevated,
+				Leading:  1.35,
+			},
+		}
+		cd.doc.Set(blocks)
+		cn.docs[key] = cd
+	} else {
+		cd.doc.Size = th.Sp(theme.Body)
+		cd.doc.Code = d.c.fg
+		cd.doc.CodeFill = th.SurfaceElevated
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return cd.doc.Layout(gtx, th)
+	}
 }
 
 // Lucide paths the sidebar's icon set lacks.
 const (
 	icLock       = "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4"
 	icArrowRight = "M5 12h14M12 5l7 7-7 7"
-	icReply      = "M9 17l-5-5 5-5M20 18v-2a4 4 0 0 0-4-4H4"
+	icCopy       = "M9 9h11a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
 )

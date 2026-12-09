@@ -58,8 +58,11 @@ func panelWidth(avail, want, least, keep int) int {
 type sidePanel struct {
 	view panel.Panel
 
-	councilLine widget.Clickable // the chat's council notice, which opens the Council tab
-	ask         *councilAsk      // an Ask the council waiting for the panel to show its tab
+	councilLine       widget.Clickable       // the chat's council notice, which opens the Council tab
+	councilDismiss    widget.Clickable       // the × on a finished council notice
+	councilDismissTip time.Time              // when the pointer started hovering councilDismiss
+	councilDismissed  map[councilBarKey]bool // dismissed verdict notices, by tab and council Started
+	ask               *councilAsk            // an Ask the council waiting for the panel to show its tab
 
 	mu        sync.Mutex
 	watching  string // pane id, provider and transcript Watch follows, "" for none

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"image"
 	"os/exec"
 	"path"
@@ -21,6 +20,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
@@ -129,18 +129,84 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 			SitsOut: u.cfg.Council.SitOutAt > 0 && peak >= u.cfg.Council.SitOutAt})
 	}
 	if c := ws.Council; c.Sitting() {
-		in.CouncilLive = map[string]string{}
-		for _, s := range c.Seats {
-			if s.State != model.SeatWriting || s.Pane == "" {
-				continue
-			}
-			// Only the reply's rows: a seat's spinner, tools and status line are no words of its answer.
-			if g, _, ok := u.b.Frame(s.Pane); ok {
-				rows := agent.LiveScreen(s.Provider, g).Rows
-				in.CouncilLive[s.Name] = strings.Join(rows[max(0, len(rows)-6):], " ")
-			}
+		in.CouncilLive = u.councilLive(c)
+		in.CouncilCalls = u.councilCalls(st, c)
+	}
+}
+
+// councilLive reads the end of each writing seat's terminal screen.
+func (u *ui) councilLive(c *model.Council) map[string]string {
+	if !c.Sitting() {
+		return nil
+	}
+	live := map[string]string{}
+	for _, s := range c.Seats {
+		if s.State != model.SeatWriting || s.Pane == "" {
+			continue
+		}
+		// Only the reply's rows: a seat's spinner, tools and status line are no words of its answer.
+		if g, _, ok := u.b.Frame(s.Pane); ok {
+			rows := agent.LiveScreen(s.Provider, g).Rows
+			live[s.Name] = strings.Join(rows[max(0, len(rows)-6):], " ")
 		}
 	}
+	return live
+}
+
+// councilCalls reads each writing seat's latest tool call from its session file
+// without blocking the frame; seats whose file has not been found are omitted.
+func (u *ui) councilCalls(st *model.State, c *model.Council) map[string]flow.Call {
+	if !c.Sitting() || curHost() != "" {
+		return nil
+	}
+	invalidate := u.invalidate
+	if invalidate == nil {
+		invalidate = func() {}
+	}
+	var calls map[string]flow.Call
+	for _, s := range c.Seats {
+		if s.State != model.SeatWriting || s.Pane == "" {
+			continue
+		}
+		p := findPane(st, s.Pane)
+		if p == nil {
+			continue
+		}
+		f := u.usage.paneFeed(p, invalidate)
+		var since time.Time
+		if n := len(s.Turns); n > 0 && s.Turns[n-1].Ended.IsZero() {
+			since = s.Turns[n-1].Started
+		}
+		if call, ok := latestSeatCall(f, since); ok {
+			if calls == nil {
+				calls = map[string]flow.Call{}
+			}
+			calls[s.Name] = call
+		}
+	}
+	return calls
+}
+
+// latestSeatCall returns the newest tool call from feed f's active turn,
+// ignoring calls from turns that ended or started before since.
+func latestSeatCall(f *flow.Feed, since time.Time) (flow.Call, bool) {
+	if f == nil || len(f.Turns) == 0 {
+		return flow.Call{}, false
+	}
+	t := f.Turns[len(f.Turns)-1]
+	if !t.End.IsZero() || len(t.Calls) == 0 {
+		return flow.Call{}, false
+	}
+	for i := len(t.Calls) - 1; i >= 0; i-- {
+		c := t.Calls[i]
+		if !since.IsZero() && !c.Time.IsZero() && c.Time.Before(since.Add(-2*time.Second)) {
+			break
+		}
+		if c.Tool != "" {
+			return c, true
+		}
+	}
+	return flow.Call{}, false
 }
 
 // seatUsage is provider's weekly usage percent, -1 when no window is
@@ -276,86 +342,153 @@ func (u *ui) seatPrograms() map[string]string {
 
 // councilNotice is the chat's one line about tab ws's council: while it
 // sits, and once its verdict is in; "" for none.
-func councilNotice(c *model.Council) string {
-	switch {
-	case c == nil:
-		return ""
-	case c.Sitting() && c.Phase == model.CouncilChairing:
-		return fmt.Sprintf("The council is sitting: %s is writing the verdict.", c.Chair)
-	case c.Sitting():
-		var done, writing []string
-		for _, s := range c.Seats {
-			switch s.State {
-			case model.SeatDone:
-				done = append(done, s.Name)
-			case model.SeatWriting:
-				writing = append(writing, s.Name)
-			}
-		}
-		line := fmt.Sprintf("The council is sitting, round %d of %d", c.Round(), c.Rounds)
-		if len(done) > 0 {
-			line += ": " + joinAnd(done) + " answered"
-			if len(writing) > 0 {
-				line += ", " + joinAnd(writing) + " writing"
-			}
-		}
-		return line + "."
-	case c.Verdict != nil:
-		if c.SentAt.IsZero() {
-			return "The council's verdict is ready to send."
-		}
-		return "The council's verdict is ready and went to the agent."
-	}
-	return ""
+func councilNotice(c *model.Council, agent string, live map[string]string, calls map[string]flow.Call, now time.Time) string {
+	txt, _ := panel.CouncilNotice(c, agent, live, calls, now)
+	return txt
 }
 
-// joinAnd is "a", "a and b", "a, b and c".
-func joinAnd(s []string) string {
-	if len(s) < 2 {
-		return strings.Join(s, "")
-	}
-	return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
+type councilBarKey struct {
+	ws      string
+	started time.Time
 }
 
 // councilLine draws the chat's one council notice over the composer, in
-// the purple of the Council chip; a click opens the Council tab.
+// the purple of the Council chip; a click opens the Council tab. Once the
+// verdict is in, an × at the right end dismisses the bar for that council.
 func (u *ui) councilLine(gtx gl.Context, st *model.State, ws *model.Workspace) gl.Dimensions {
-	txt := councilNotice(ws.Council)
+	if ws.Council == nil {
+		return gl.Dimensions{}
+	}
+	var agentName string
+	if p := sidebar.Reviewed(st, *ws); p != nil {
+		agentName = sidebar.AgentName(p.Provider)
+	}
+	var live map[string]string
+	var calls map[string]flow.Call
+	if ws.Council.Sitting() {
+		live = u.councilLive(ws.Council)
+		calls = u.councilCalls(st, ws.Council)
+	}
+	txt, sitting := panel.CouncilNotice(ws.Council, agentName, live, calls, gtx.Now)
 	if txt == "" {
 		return gl.Dimensions{}
 	}
-	th, btn := u.th, &u.panel.councilLine
+	dismissable := !sitting && ws.Council.Verdict != nil
+	key := councilBarKey{ws: ws.ID, started: ws.Council.Started}
+	if dismissable && u.panel.councilDismissed[key] {
+		return gl.Dimensions{}
+	}
+	th, btn, xBtn := u.th, &u.panel.councilLine, &u.panel.councilDismiss
+	if dismissable {
+		for xBtn.Clicked(gtx) {
+			if u.panel.councilDismissed == nil {
+				u.panel.councilDismissed = map[councilBarKey]bool{}
+			}
+			u.panel.councilDismissed[key] = true
+			return gl.Dimensions{}
+		}
+	}
 	for btn.Clicked(gtx) {
 		u.openCouncil(st, ws.ID)
 	}
-	icon := "check"
-	if ws.Council.Sitting() {
-		icon = "loader"
-	}
 	bg, fg := th.Chip(th.Purple, th.Bg)
+	if sitting {
+		if anim.Reduced() {
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Truncate(time.Second).Add(time.Second)})
+		} else {
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+		}
+	}
 	return gl.Inset{Left: 16, Right: 16, Bottom: 8}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
-		return kit.Clickable(gtx, btn, func(gtx gl.Context) gl.Dimensions {
-			w, h := gtx.Constraints.Max.X, gtx.Dp(36)
-			paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rect(0, 0, w, h), gtx.Dp(theme.RadiusPopover)).Op(gtx.Ops))
-			is, px := gtx.Dp(14), gtx.Dp(12)
+		w, h := gtx.Constraints.Max.X, gtx.Dp(36)
+		paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rect(0, 0, w, h), gtx.Dp(theme.RadiusPopover)).Op(gtx.Ops))
+		is, px := gtx.Dp(14), gtx.Dp(12)
+		xPad := gtx.Dp(6)
+		xBox := gtx.Dp(24)
+		mainW := w
+		if dismissable {
+			mainW = max(0, w-xBox-xPad)
+		}
+
+		// Main clickable area: icon, status text, and "Council tab".
+		mg := gtx
+		mg.Constraints = gl.Exact(image.Pt(mainW, h))
+		kit.Clickable(mg, btn, func(gtx gl.Context) gl.Dimensions {
 			o := op.Offset(image.Pt(px, (h-is)/2)).Push(gtx.Ops)
-			sidebar.Icon(gtx, icon, is, fg)
+			if sitting {
+				sec := float64(gtx.Now.UnixMilli()%3_600_000) / 1000
+				if anim.Reduced() {
+					sec = 0
+				}
+				panel.Spinner(gtx, is, bg, fg, sec)
+			} else {
+				sidebar.Icon(gtx, "check", is, th.Readable(th.Green, bg))
+			}
 			o.Pop()
 			m := op.Record(gtx.Ops)
 			rd := label(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, "Council tab")
 			right := m.Stop()
-			o = op.Offset(image.Pt(w-px-rd.Size.X, (h-rd.Size.Y)/2)).Push(gtx.Ops)
+			rightPad := px
+			if dismissable {
+				rightPad = gtx.Dp(6)
+			}
+			o = op.Offset(image.Pt(max(0, mainW-rightPad-rd.Size.X), (h-rd.Size.Y)/2)).Push(gtx.Ops)
 			right.Add(gtx.Ops)
 			o.Pop()
 			g := gtx
-			g.Constraints = gl.Constraints{Max: image.Pt(max(0, w-2*px-is-gtx.Dp(10)-rd.Size.X-gtx.Dp(12)), h)}
+			g.Constraints = gl.Constraints{Max: image.Pt(max(0, mainW-px-is-gtx.Dp(10)-rd.Size.X-rightPad-gtx.Dp(12)), h)}
 			m = op.Record(gtx.Ops)
 			td := label(g, th, th.UIFont, th.Sp(theme.Small), th.Fg, txt)
 			call := m.Stop()
 			o = op.Offset(image.Pt(px+is+gtx.Dp(10), (h-td.Size.Y)/2)).Push(gtx.Ops)
 			call.Add(gtx.Ops)
 			o.Pop()
-			return gl.Dimensions{Size: image.Pt(w, h)}
+			return gl.Dimensions{Size: image.Pt(mainW, h)}
 		})
+
+		if dismissable {
+			xOff := image.Pt(w-xPad-xBox, (h-xBox)/2)
+			xo := op.Offset(xOff).Push(gtx.Ops)
+			xg := gtx
+			xg.Constraints = gl.Exact(image.Pt(xBox, xBox))
+			kit.Clickable(xg, xBtn, func(gtx gl.Context) gl.Dimensions {
+				col := th.Muted
+				if xBtn.Hovered() {
+					col = th.Fg
+				}
+				xis := gtx.Dp(13)
+				io := op.Offset(image.Pt((xBox-xis)/2, (xBox-xis)/2)).Push(gtx.Ops)
+				sidebar.Icon(gtx, "x", xis, col)
+				io.Pop()
+				return gl.Dimensions{Size: image.Pt(xBox, xBox)}
+			})
+			if xBtn.Hovered() {
+				if u.panel.councilDismissTip.IsZero() {
+					u.panel.councilDismissTip = gtx.Now
+				}
+				if gtx.Now.Sub(u.panel.councilDismissTip) >= tipDelay {
+					call, sz := textCall(gtx, th, th.UIFont, th.Sp(theme.Small), th.Fg, "Dismiss")
+					tp := image.Pt(gtx.Dp(theme.SpaceS), gtx.Dp(theme.SpaceXS))
+					box := sz.Add(tp.Mul(2))
+					at := image.Pt(xBox-box.X, -box.Y-gtx.Dp(theme.SpaceXS))
+					m := op.Record(gtx.Ops)
+					to := op.Offset(at).Push(gtx.Ops)
+					kit.Surface(gtx, image.Rectangle{Max: box}, gtx.Dp(theme.RadiusControl), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+					tpo := op.Offset(tp).Push(gtx.Ops)
+					call.Add(gtx.Ops)
+					tpo.Pop()
+					to.Pop()
+					op.Defer(gtx.Ops, m.Stop())
+				} else {
+					gtx.Execute(op.InvalidateCmd{At: u.panel.councilDismissTip.Add(tipDelay)})
+				}
+			} else {
+				u.panel.councilDismissTip = time.Time{}
+			}
+			xo.Pop()
+		} else {
+			u.panel.councilDismissTip = time.Time{}
+		}
+		return gl.Dimensions{Size: image.Pt(w, h)}
 	})
 }

@@ -32,6 +32,181 @@ func shotSeats() []SeatInfo {
 
 const shotQuestion = "Should due retries queue in Postgres on the delivery row, or in a Redis stream?"
 
+const shotLongQuestion = "Should due retries queue in Postgres on the delivery row, or in a Redis stream?\nWe send about 40k webhooks a day and retry six times over 2 h 50 min with backoff. The worker pool scales to four replicas, and Redis is already deployed for sessions. Losing a retry when a worker dies matters most; keeping the deploy simple comes second."
+
+const shotVerdictMD = "Queue retries on the delivery row. All three seats agree after round 2; Sol moved from a Redis stream.\n\n## Points\n\n- Add `next_attempt_at` and `attempts` to the delivery row, with a partial index.\n- Workers take due rows with `SKIP LOCKED`.\n- `NOTIFY` wakes a worker on the first attempt only.\n\n## Check against the code\n\n- `src/deliver.ts` writes the row and the retry in one transaction."
+
+func shotBoardBase(elSec int) *Council {
+	start := shotNow.Add(-time.Duration(elSec) * time.Second)
+	return &Council{
+		Pane: "p", Question: shotLongQuestion, Chair: "Fable", Rounds: 2, Phase: model.CouncilAnswers, Started: start,
+		Seats: []model.CouncilSeat{
+			{Name: "Fable", Model: "fable-5-2", Effort: "high", Provider: model.ProviderClaude, Pane: "s1", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: start}}},
+			{Name: "Sol", Model: "gpt-6-sol", Effort: "high", Provider: model.ProviderCodex, Pane: "s2", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: start}}},
+			{Name: "Neon", Model: "Gemini 4 Neon", Effort: "high", Provider: model.ProviderAntigravity, Pane: "s3", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: start}}},
+		},
+	}
+}
+
+func shotFirstPosition() (*Council, map[string]string) {
+	c := shotBoardBase(66)
+	at := func(s int) time.Time { return c.Started.Add(time.Duration(s) * time.Second) }
+	c.Seats[0].State = model.SeatDone
+	c.Seats[0].Turns[0].Position = "Postgres row"
+	c.Seats[0].Turns[0].Ended = at(62)
+	c.Seats[0].Turns[0].Text = "## Postgres row\n\nPut `next_attempt_at` and `attempts` on the delivery row, with a partial index on `next_attempt_at` where status is retrying."
+	live := map[string]string{
+		"Sol":  "A consumer group gives redelivery through XAUTOCLAIM and keeps polling off the",
+		"Neon": "The volume is small, and keeping retries next to the delivery avoids a dual write.",
+	}
+	return c, live
+}
+
+func shotRebuttalsMock() (*Council, map[string]string) {
+	c := shotBoardBase(118)
+	at := func(s int) time.Time { return c.Started.Add(time.Duration(s) * time.Second) }
+	c.Phase = model.CouncilRebuttals
+	c.Seats[0].State = model.SeatDone
+	c.Seats[0].Turns = []model.CouncilTurn{
+		{Round: 1, Position: "Postgres row", Started: at(0), Ended: at(62), Text: "Put `next_attempt_at` and `attempts` on the delivery row, with a partial index."},
+		{Round: 2, Position: "Postgres row", RepliesTo: []string{"Sol"}, Started: at(82), Ended: at(109), Text: "A worker that dies mid-attempt needs its row back. **SKIP LOCKED covers it**."},
+	}
+	c.Seats[1].State = model.SeatDone
+	c.Seats[1].Turns = []model.CouncilTurn{
+		{Round: 1, Position: "Redis stream", Started: at(0), Ended: at(80), Text: "A consumer group gives redelivery through `XAUTOCLAIM` and keeps polling off the primary."},
+		{Round: 2, Position: "Postgres row", RepliesTo: []string{"Fable"}, Started: at(82), Ended: at(113), Text: "Six attempts over 2 h 50 min is a few rows a minute, so a stream's redelivery buys nothing here. I take the delivery row, with Neon's partial index."},
+	}
+	c.Seats[2].State = model.SeatWriting
+	c.Seats[2].Turns = []model.CouncilTurn{
+		{Round: 1, Position: "Postgres row", Started: at(0), Ended: at(72), Text: "The volume is small, and keeping retries next to the delivery avoids a dual write."},
+		{Round: 2, RepliesTo: []string{"Fable", "Sol"}, Started: at(82)},
+	}
+	live := map[string]string{
+		"Neon": "The delivery row wins on volume and on the dual write. Wake the worker with NOTIFY on the first attempt",
+	}
+	return c, live
+}
+
+func shotChairWriting() (*Council, map[string]string) {
+	c, _ := shotRebuttalsMock()
+	c.Started = shotNow.Add(-150 * time.Second)
+	at := func(s int) time.Time { return c.Started.Add(time.Duration(s) * time.Second) }
+	c.Phase = model.CouncilChairing
+	c.Seats[0].Turns[0].Started, c.Seats[0].Turns[0].Ended = at(0), at(62)
+	c.Seats[0].Turns[1].Started, c.Seats[0].Turns[1].Ended = at(82), at(109)
+	c.Seats[0].Turns = append(c.Seats[0].Turns, model.CouncilTurn{Round: 3, Started: at(128)})
+	c.Seats[0].State = model.SeatWriting
+	c.Seats[1].Turns[0].Started, c.Seats[1].Turns[0].Ended = at(0), at(80)
+	c.Seats[1].Turns[1].Started, c.Seats[1].Turns[1].Ended = at(82), at(113)
+	c.Seats[2].State = model.SeatDone
+	c.Seats[2].Turns[0].Started, c.Seats[2].Turns[0].Ended = at(0), at(72)
+	c.Seats[2].Turns[1].Started, c.Seats[2].Turns[1].Ended = at(82), at(126)
+	c.Seats[2].Turns[1].Position = "Postgres row"
+	c.Seats[2].Turns[1].Text = "The delivery row wins on volume and on the dual write. Wake the worker with `NOTIFY` on the **first attempt only**."
+	live := map[string]string{
+		"Fable": "Queue retries on the delivery row. All three seats agree",
+	}
+	return c, live
+}
+
+func shotVerdictMock() *Council {
+	c, _ := shotChairWriting()
+	c.Started = shotNow.Add(-175 * time.Second)
+	at := func(s int) time.Time { return c.Started.Add(time.Duration(s) * time.Second) }
+	c.Phase = model.CouncilDone
+	c.Ended = at(175)
+	c.SentAt = at(170)
+	c.Seats[0].State = model.SeatDone
+	c.Seats[0].Turns[0].Started, c.Seats[0].Turns[0].Ended = at(0), at(62)
+	c.Seats[0].Turns[1].Started, c.Seats[0].Turns[1].Ended = at(82), at(109)
+	c.Seats[0].Turns[2].Started, c.Seats[0].Turns[2].Ended = at(128), at(170)
+	c.Seats[1].Turns[0].Started, c.Seats[1].Turns[0].Ended = at(0), at(80)
+	c.Seats[1].Turns[1].Started, c.Seats[1].Turns[1].Ended = at(82), at(113)
+	c.Seats[2].Turns[0].Started, c.Seats[2].Turns[0].Ended = at(0), at(72)
+	c.Seats[2].Turns[1].Started, c.Seats[2].Turns[1].Ended = at(82), at(126)
+	c.Verdict = &model.CouncilVerdict{
+		Chair: "Fable", Parsed: true, Raw: shotVerdictMD,
+		Agreed: []string{
+			"Add `next_attempt_at` and `attempts` to the delivery row, with a partial index.",
+			"Workers take due rows with `SKIP LOCKED`.",
+			"`NOTIFY` wakes a worker on the first attempt only.",
+		},
+		Next: "`src/deliver.ts` writes the row and the retry in one transaction.",
+	}
+	return c
+}
+
+func shotSatOut() (*Council, map[string]string) {
+	c := shotBoardBase(40)
+	c.Seats[1].State = model.SeatSatOut
+	c.Seats[1].Pane = ""
+	c.Seats[1].Reason = "weekly usage 91%, over the 85% line"
+	c.Seats[1].Turns = nil
+	return c, map[string]string{"Fable": "Put"}
+}
+
+func shotFailed() (*Council, map[string]string) {
+	c := shotBoardBase(60)
+	c.Seats[2].State = model.SeatFailed
+	c.Seats[2].Reason = "Pane exited"
+	return c, map[string]string{
+		"Fable": "Put next_attempt_at and attempts on the delivery row, with a partial index",
+		"Sol":   "A consumer group gives redelivery through XAUTOCLAIM",
+	}
+}
+
+func shotVerdictHeld() *Council {
+	c := shotVerdictMock()
+	c.Hold = true
+	c.SentAt = time.Time{}
+	return c
+}
+
+func shotChairFailed() *Council {
+	c, _ := shotChairWriting()
+	c.Started = shotNow.Add(-160 * time.Second)
+	at := func(s int) time.Time { return c.Started.Add(time.Duration(s) * time.Second) }
+	c.Phase = model.CouncilFailed
+	c.Ended = at(160)
+	c.Seats[0].State = model.SeatFailed
+	c.Seats[0].Reason = "Pane exited"
+	c.Seats[0].Turns[0].Started, c.Seats[0].Turns[0].Ended = at(0), at(62)
+	c.Seats[0].Turns[1].Started, c.Seats[0].Turns[1].Ended = at(82), at(109)
+	c.Seats[0].Turns[2].Started, c.Seats[0].Turns[2].Ended = at(128), time.Time{}
+	c.Seats[1].Turns[0].Started, c.Seats[1].Turns[0].Ended = at(0), at(80)
+	c.Seats[1].Turns[1].Started, c.Seats[1].Turns[1].Ended = at(82), at(113)
+	c.Seats[2].Turns[0].Started, c.Seats[2].Turns[0].Ended = at(0), at(72)
+	c.Seats[2].Turns[1].Started, c.Seats[2].Turns[1].Ended = at(82), at(126)
+	return c
+}
+
+func shotStopped() *Council {
+	c := shotBoardBase(80)
+	at := func(s int) time.Time { return c.Started.Add(time.Duration(s) * time.Second) }
+	c.Phase = model.CouncilStopped
+	c.Ended = at(70)
+	c.Seats[0].State = model.SeatDone
+	c.Seats[0].Turns[0].Position = "Postgres row"
+	c.Seats[0].Turns[0].Ended = at(62)
+	c.Seats[0].Turns[0].Text = "Put `next_attempt_at` and `attempts` on the delivery row, with a partial index."
+	return c
+}
+
+func shotFourSeats() (*Council, map[string]string) {
+	c, live := shotFirstPosition()
+	c.Started = shotNow.Add(-70 * time.Second)
+	at := func(s int) time.Time { return c.Started.Add(time.Duration(s) * time.Second) }
+	c.Seats[0].Turns[0].Started, c.Seats[0].Turns[0].Ended = at(0), at(62)
+	c.Seats[1].Turns[0].Started = at(0)
+	c.Seats[2].Turns[0].Started = at(0)
+	c.Seats = append(c.Seats, model.CouncilSeat{
+		Name: "Opus", Model: "opus-4-6", Effort: "high", Provider: model.ProviderClaude, Pane: "s4", State: model.SeatWriting,
+		Turns: []model.CouncilTurn{{Round: 1, Started: at(0)}},
+	})
+	live["Opus"] = "Four replicas polling with SKIP LOCKED never take the same row, so the pool"
+	return c, live
+}
+
 func shotConvene() Convene {
 	return Convene{
 		Question: shotQuestion, From: "Claude's last reply", Agent: "Claude", Rounds: 2, Seats: shotSeats(),
@@ -131,27 +306,58 @@ func TestCouncilShots(t *testing.T) {
 		name    string
 		view    View
 		clickCn bool
+		open    []string
+		width   int
 		in      Input
 	}
+	firstPos, firstLive := shotFirstPosition()
+	rebutC, rebutLive := shotRebuttalsMock()
+	chairC, chairLive := shotChairWriting()
+	satC, satLive := shotSatOut()
+	failC, failLive := shotFailed()
+	fourC, fourLive := shotFourSeats()
+	readCalls := map[string]flow.Call{
+		"Fable": {Tool: "Read", Arg: "db/schema.sql", Running: true},
+		"Sol":   {Tool: "Read", Arg: "src/queue/redis.ts", Running: true},
+	}
+	pane := &model.Pane{ID: "p", Provider: model.ProviderClaude}
+	cv := shotConvene()
 	cases := []shotCase{
-		{name: "timeline", view: ViewTimeline, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Feed: feed, Convene: shotConvene()}},
-		{name: "convene", view: ViewTimeline, clickCn: true, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Convene: shotConvene()}},
-		{name: "convene-noseats", view: ViewCouncil, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Convene: noSeats}},
-		{name: "convene-nohooks", view: ViewCouncil, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Convene: noHooks}},
-		{name: "deliberate", view: ViewCouncil, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Council: shotSitting(), Convene: shotConvene(), CouncilLive: shotLive()}},
-		{name: "verdict", view: ViewCouncil, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Council: shotDone(), Convene: shotConvene(), CouncilLive: shotLive()}},
+		{name: "timeline", view: ViewTimeline, in: Input{Now: shotNow, Pane: pane, Feed: feed, Convene: cv}},
+		{name: "convene", view: ViewTimeline, clickCn: true, in: Input{Now: shotNow, Pane: pane, Convene: cv}},
+		{name: "convene-noseats", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Convene: noSeats}},
+		{name: "convene-nohooks", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Convene: noHooks}},
+		// All 13 board-first states from the approved mock (plus opened markdown verdict).
+		{name: "01-starting", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: shotBoardBase(3), Convene: cv}},
+		{name: "02-reading-thinking", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: shotBoardBase(16), Convene: cv, CouncilCalls: readCalls}},
+		{name: "03-first-position", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: firstPos, Convene: cv, CouncilLive: firstLive}},
+		{name: "04-rebuttals", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: rebutC, Convene: cv, CouncilLive: rebutLive}},
+		{name: "05-chair-writing", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: chairC, Convene: cv, CouncilLive: chairLive}},
+		{name: "06-verdict-queued", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: shotVerdictMock(), Convene: cv}},
+		{name: "06b-verdict-open", view: ViewCouncil, open: []string{"V"}, in: Input{Now: shotNow, Pane: pane, Council: shotVerdictMock(), Convene: cv}},
+		{name: "07-verdict-held", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: shotVerdictHeld(), Convene: cv}},
+		{name: "08-sat-out", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: satC, Convene: cv, CouncilLive: satLive}},
+		{name: "09-seat-fails", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: failC, Convene: cv, CouncilLive: failLive}},
+		{name: "10-chair-fails", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: shotChairFailed(), Convene: cv}},
+		{name: "11-stopped", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: shotStopped(), Convene: cv}},
+		{name: "12-four-seats", view: ViewCouncil, width: 392, in: Input{Now: shotNow, Pane: pane, Council: fourC, Convene: cv, CouncilLive: fourLive}},
+		{name: "13-long-question", view: ViewCouncil, open: []string{"q"}, in: Input{Now: shotNow, Pane: pane, Council: shotBoardBase(16), Convene: cv, CouncilCalls: readCalls}},
 	}
 	for tn, th := range themes {
 		for _, sc := range cases {
 			var p Panel
 			p.SetView(sc.view)
-			shotPanel(t, &p, th, sc.in, sc.clickCn, filepath.Join(dir, "council-"+sc.name+"-"+tn+".png"), image.Pt(432, 760), 2)
+			w := sc.width
+			if w == 0 {
+				w = 432
+			}
+			shotPanel(t, &p, th, sc.in, sc.clickCn, sc.open, filepath.Join(dir, "council-"+sc.name+"-"+tn+".png"), image.Pt(w, 760), 2)
 		}
 	}
 }
 
 // shotPanel draws p at scale into a PNG at path.
-func shotPanel(t *testing.T, p *Panel, th *theme.Theme, in Input, clickCouncil bool, path string, dp image.Point, scale float32) {
+func shotPanel(t *testing.T, p *Panel, th *theme.Theme, in Input, clickCouncil bool, openKeys []string, path string, dp image.Point, scale float32) {
 	t.Helper()
 	size := image.Pt(int(float32(dp.X)*scale), int(float32(dp.Y)*scale))
 	win, err := headless.NewWindow(size.X, size.Y)
@@ -170,6 +376,14 @@ func shotPanel(t *testing.T, p *Panel, th *theme.Theme, in Input, clickCouncil b
 	run()
 	if clickCouncil && p.tabBtn[ViewCouncil] != nil {
 		p.tabBtn[ViewCouncil].Click()
+	}
+	if len(openKeys) > 0 {
+		if p.cn.open == nil {
+			p.cn.open = map[string]bool{}
+		}
+		for _, k := range openKeys {
+			p.cn.open[k] = true
+		}
 	}
 	for range 3 {
 		run()

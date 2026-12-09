@@ -1,16 +1,23 @@
 package app
 
 import (
+	"context"
 	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	gl "gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
@@ -66,19 +73,91 @@ func TestCouncilHelpers(t *testing.T) {
 		t.Errorf("seatUsage with no limit = %d, want -1", w)
 	}
 
-	c := &model.Council{Rounds: 2, Phase: model.CouncilAnswers, Seats: []model.CouncilSeat{
-		{Name: "Fable", State: model.SeatDone, Turns: []model.CouncilTurn{{Round: 1}}},
-		{Name: "Astra", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1}}},
+	c := &model.Council{Rounds: 2, Phase: model.CouncilAnswers, Started: now.Add(-42 * time.Second), Seats: []model.CouncilSeat{
+		{Name: "Fable", State: model.SeatDone, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-42 * time.Second), Ended: now.Add(-10 * time.Second), Position: "Postgres row"}}},
+		{Name: "Astra", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-42 * time.Second)}}},
 	}}
-	if got := councilNotice(c); got != "The council is sitting, round 1 of 2: Fable answered, Astra writing." {
+	if got := councilNotice(c, "Claude", map[string]string{"Astra": "A stream"}, nil, now); got != "Answers · Fable done, Astra writing · 0:42" {
 		t.Errorf("sitting notice %q", got)
 	}
 	c.Phase, c.Verdict = model.CouncilDone, &model.CouncilVerdict{}
-	if got := councilNotice(c); got != "The council's verdict is ready to send." {
+	if got := councilNotice(c, "Claude", nil, nil, now); got != "Verdict ready for Claude · 1 of 1 agree" {
 		t.Errorf("verdict notice %q", got)
 	}
-	if councilNotice(nil) != "" || joinAnd([]string{"a", "b", "c"}) != "a, b and c" {
-		t.Error("no council or joinAnd")
+	if councilNotice(nil, "Claude", nil, nil, now) != "" {
+		t.Error("nil council should produce empty notice")
+	}
+}
+
+// latestSeatCall and councilCalls extract each writing seat's latest tool call
+// from its session feed without blocking when a seat's transcript is missing.
+func TestCouncilLatestSeatCall(t *testing.T) {
+	now := time.Now()
+	since := now.Add(-30 * time.Second)
+	feed := &flow.Feed{
+		Provider: model.ProviderClaude,
+		Turns: []flow.Turn{
+			{Start: now.Add(-2 * time.Minute), End: now.Add(-time.Minute), Calls: []flow.Call{{Time: now.Add(-90 * time.Second), Tool: "Read", Arg: "old.go"}}},
+			{Start: since, Calls: []flow.Call{
+				{Time: now.Add(-20 * time.Second), Tool: "Read", Arg: "src/deliver.ts"},
+				{Time: now.Add(-2 * time.Second), Tool: "Grep", Arg: "XAUTOCLAIM", Running: true},
+			}},
+		},
+	}
+	got, ok := latestSeatCall(feed, since)
+	if !ok || got.Tool != "Grep" || got.Arg != "XAUTOCLAIM" {
+		t.Fatalf("latestSeatCall = (%+v, %v), want Grep XAUTOCLAIM", got, ok)
+	}
+	// Finished turn yields no active call.
+	feed.Turns[1].End = now
+	if _, ok := latestSeatCall(feed, since); ok {
+		t.Fatal("ended turn returned a call")
+	}
+	// Call before the current council turn's start is ignored.
+	feed.Turns[1].End = time.Time{}
+	if _, ok := latestSeatCall(feed, now.Add(time.Second)); ok {
+		t.Fatal("call before since was returned")
+	}
+
+	// councilCalls watches available seat transcripts and skips missing ones.
+	oldW := watchFeed
+	t.Cleanup(func() { watchFeed = oldW })
+	ready := make(chan struct{}, 1)
+	watchFeed = func(_ context.Context, _ model.Provider, path string, changed func(flow.Feed)) {
+		if path == "/tmp/fable.jsonl" {
+			changed(flow.Feed{
+				Provider: model.ProviderClaude,
+				Turns:    []flow.Turn{{Start: since, Calls: []flow.Call{{Time: now, Tool: "Read", Arg: "db/schema.sql", Running: true}}}},
+			})
+			select {
+			case ready <- struct{}{}:
+			default:
+			}
+		}
+	}
+	u := &ui{}
+	defer u.usage.prune(nil)
+	st := &model.State{
+		Panes: []model.Pane{
+			{ID: "s1", Provider: model.ProviderClaude, Transcript: "/tmp/fable.jsonl"},
+			{ID: "s2", Provider: model.ProviderCodex, Transcript: ""}, // missing transcript: must not block
+		},
+	}
+	c := &model.Council{
+		Phase: model.CouncilAnswers, Rounds: 2, Started: since,
+		Seats: []model.CouncilSeat{
+			{Name: "Fable", Provider: model.ProviderClaude, Pane: "s1", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: since}}},
+			{Name: "Sol", Provider: model.ProviderCodex, Pane: "s2", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: since}}},
+		},
+	}
+	_ = u.councilCalls(st, c)
+	<-ready
+	calls := u.councilCalls(st, c)
+	if calls["Fable"].Tool != "Read" || calls["Fable"].Arg != "db/schema.sql" {
+		t.Fatalf("Fable call = %+v, want Read db/schema.sql", calls["Fable"])
+	}
+	if _, ok := calls["Sol"]; ok {
+		t.Fatalf("Sol without transcript should be omitted, got %+v", calls["Sol"])
 	}
 }
 
@@ -157,5 +236,180 @@ func TestCouncilConveneCtrlEnterInWindow(t *testing.T) {
 	}
 	if got == nil || got.Pane != "p1" || got.Question != "Should retries live in Postgres?" || got.Rounds != 2 {
 		t.Fatalf("sent CouncilStart = %+v, all sent = %+v", got, fb.Sent())
+	}
+}
+
+// Once a council's verdict is in, clicking the × dismisses the chat bar for
+// that council without opening the Council tab, while a new council on the
+// same tab shows the bar again.
+func TestCouncilLineDismiss(t *testing.T) {
+	now := time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC)
+	started1 := now.Add(-2 * time.Minute)
+	fb := NewFakeBackend()
+	ws := model.Workspace{
+		ID: "w1", SessionID: "s1", Name: "app",
+		ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}},
+		Council: &model.Council{
+			Phase: model.CouncilDone, Rounds: 2, Started: started1, Ended: now, SentAt: now,
+			Seats: []model.CouncilSeat{
+				{Name: "Fable", State: model.SeatDone, Turns: []model.CouncilTurn{{Round: 1, Position: "Postgres row", Started: started1, Ended: now}}},
+			},
+			Verdict: &model.CouncilVerdict{Chair: "Fable", Raw: "Use Postgres."},
+		},
+	}
+	st := &model.State{
+		Workspaces: []model.Workspace{ws},
+		Panes:      []model.Pane{{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude}},
+	}
+	u := &ui{b: fb, th: theme.Dark(), nav: nav{workspace: "w1"}}
+	var r input.Router
+	var ops op.Ops
+	draw := func(w *model.Workspace) gl.Dimensions {
+		ops.Reset()
+		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(640, 80)), Now: now}
+		dm := u.councilLine(gtx, st, w)
+		r.Frame(&ops)
+		return dm
+	}
+
+	if dm := draw(&ws); dm.Size.Y == 0 {
+		t.Fatal("verdict council bar should be visible before dismissal")
+	}
+	// Clicking the main bar opens the Council tab.
+	u.panel.councilLine.Click()
+	_ = draw(&ws)
+	if !u.nav.panelOpen || u.panel.ask == nil {
+		t.Fatal("clicking the council bar did not open the Council tab")
+	}
+	u.nav.panelOpen, u.panel.ask = false, nil
+
+	// Clicking × dismisses the bar for this council without opening the Council tab.
+	u.panel.councilDismiss.Click()
+	if dm := draw(&ws); dm.Size != (image.Point{}) {
+		t.Fatalf("bar still drew %v on dismiss click", dm.Size)
+	}
+	if u.nav.panelOpen || u.panel.ask != nil {
+		t.Fatal("clicking × opened the Council tab")
+	}
+	// Stays hidden on subsequent frames for the same council.
+	if dm := draw(&ws); dm.Size != (image.Point{}) {
+		t.Fatalf("dismissed verdict bar reappeared: %v", dm.Size)
+	}
+
+	// Another tab with the same Started time is unaffected.
+	other := ws
+	other.ID = "w2"
+	if dm := draw(&other); dm.Size.Y == 0 {
+		t.Fatal("dismissing w1 hid w2's bar")
+	}
+
+	// A new council on the same tab (new Started time) shows the bar again.
+	ws.Council = &model.Council{
+		Phase: model.CouncilDone, Rounds: 2, Started: now.Add(time.Minute), Ended: now.Add(2 * time.Minute),
+		Seats:   []model.CouncilSeat{{Name: "Fable", State: model.SeatDone, Turns: []model.CouncilTurn{{Round: 1, Position: "Redis", Started: now.Add(time.Minute), Ended: now.Add(2 * time.Minute)}}}},
+		Verdict: &model.CouncilVerdict{Chair: "Fable", Raw: "Use Redis."},
+	}
+	if dm := draw(&ws); dm.Size.Y == 0 {
+		t.Fatal("new council on same tab did not show bar again")
+	}
+}
+
+// TestCouncilLineShots renders the chat's council bar (sitting with animated
+// spinner and verdict ready with the × dismiss button) in dark and light themes
+// into $PITWALL_RENDER_DIR.
+func TestCouncilLineShots(t *testing.T) {
+	dir := os.Getenv("PITWALL_RENDER_DIR")
+	if dir == "" {
+		t.Skip("PITWALL_RENDER_DIR is not set")
+	}
+	themes := map[string]*theme.Theme{"dark": theme.Dark()}
+	if lc, ok := config.Builtin("aide-light"); ok {
+		lt, err := theme.New(lc, config.Font{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		themes["light"] = lt
+	}
+	now := time.Date(2026, 12, 9, 16, 22, 0, 0, time.UTC)
+	started := now.Add(-118 * time.Second)
+	sittingWS := model.Workspace{
+		ID: "w1", SessionID: "s1", ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}},
+		Council: &model.Council{
+			Phase: model.CouncilRebuttals, Rounds: 2, Chair: "Fable", Started: started,
+			Seats: []model.CouncilSeat{
+				{Name: "Fable", State: model.SeatDone, Turns: []model.CouncilTurn{{Round: 2, Position: "Postgres row", Started: started.Add(82 * time.Second), Ended: started.Add(109 * time.Second)}}},
+				{Name: "Sol", State: model.SeatDone, Turns: []model.CouncilTurn{{Round: 2, Position: "Postgres row", Started: started.Add(82 * time.Second), Ended: started.Add(113 * time.Second)}}},
+				{Name: "Neon", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 2, Started: started.Add(82 * time.Second)}}},
+			},
+		},
+	}
+	doneWS := model.Workspace{
+		ID: "w2", SessionID: "s1", ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}},
+		Council: &model.Council{
+			Phase: model.CouncilDone, Rounds: 2, Chair: "Fable", Started: started, Ended: now, SentAt: now,
+			Seats: []model.CouncilSeat{
+				{Name: "Fable", State: model.SeatDone, Turns: []model.CouncilTurn{
+					{Round: 1, Position: "Postgres row", Started: started, Ended: started.Add(40 * time.Second)},
+					{Round: 2, Position: "Postgres row", Started: started.Add(45 * time.Second), Ended: now},
+				}},
+				{Name: "Sol", State: model.SeatDone, Turns: []model.CouncilTurn{
+					{Round: 1, Position: "Postgres row", Started: started, Ended: started.Add(42 * time.Second)},
+					{Round: 2, Position: "Postgres row", Started: started.Add(45 * time.Second), Ended: now},
+				}},
+				{Name: "Neon", State: model.SeatDone, Turns: []model.CouncilTurn{
+					{Round: 1, Position: "Redis stream", Started: started, Ended: started.Add(44 * time.Second)},
+					{Round: 2, Position: "Postgres row", Started: started.Add(45 * time.Second), Ended: now},
+				}},
+			},
+			Verdict: &model.CouncilVerdict{Chair: "Fable", Raw: "Use Postgres."},
+		},
+	}
+	st := &model.State{
+		Workspaces: []model.Workspace{sittingWS, doneWS},
+		Panes:      []model.Pane{{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude}},
+	}
+	// Give w2 its own agent pane so Reviewed resolves "Claude".
+	st.Panes = append(st.Panes, model.Pane{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderClaude})
+	doneWS.Tabs = []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p2"}}}
+
+	scale := float32(2)
+	dp := image.Pt(640, 112)
+	size := image.Pt(int(float32(dp.X)*scale), int(float32(dp.Y)*scale))
+	for tn, th := range themes {
+		win, err := headless.NewWindow(size.X, size.Y)
+		if err != nil {
+			t.Skip("no headless GPU:", err)
+		}
+		u := &ui{b: NewFakeBackend(), th: th}
+		var r input.Router
+		var ops op.Ops
+		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}, Constraints: gl.Exact(size), Now: now}
+		paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: size}.Op())
+		gl.Inset{Top: 12}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
+			return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.councilLine(gtx, st, &sittingWS) }),
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.councilLine(gtx, st, &doneWS) }),
+			)
+		})
+		if err := win.Frame(&ops); err != nil {
+			win.Release()
+			t.Fatal(err)
+		}
+		img := image.NewRGBA(image.Rectangle{Max: size})
+		if err := win.Screenshot(img); err != nil {
+			win.Release()
+			t.Fatal(err)
+		}
+		win.Release()
+		out := filepath.Join(dir, "council-bar-"+tn+".png")
+		f, err := os.Create(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
 	}
 }

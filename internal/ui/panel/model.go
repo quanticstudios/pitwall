@@ -59,6 +59,9 @@ type Input struct {
 	// CouncilLive is the end of each writing seat's screen, by seat name:
 	// its words while the agent has not finished its reply.
 	CouncilLive map[string]string
+	// CouncilCalls is each writing seat's latest tool call from its session
+	// file, by seat name; absent when none has been read or the turn has none.
+	CouncilCalls map[string]flow.Call
 	// WaitFeed is set while the session file has been asked and not answered
 	// yet: Timeline shows a loading line instead of its empty state.
 	WaitFeed bool
