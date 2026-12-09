@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Council: the side panel now always lists the Council tab after Crew on every agent tab, opens Convene with the question prefilled and focused so typing and Ctrl+Enter work right away, and explains why a council cannot start in place of the Convene button (with a Set up seats button to open Settings, Council when fewer than two seats are set). (ENG-3754)
+- Settings, Council: redesigned with a live summary strip at the top (showing round 1 seats with sit-out marks, rebuttal state, chair, verdict handling, and a warning when fewer than two seats can start), seat rows with agent icons, Chair and Sits out badges, per-seat usage bars marked at `sit_out_at`, a crown button to pick the chair, remove disabled at two seats with a tooltip, a searchable agent-grouped Add seat picker (hidden at five seats), dropdowns for Chair, Rounds and Verdict, and the sit-out stepper reading "Off" at 0. (ENG-3753)
 
 ## v0.5.6
 

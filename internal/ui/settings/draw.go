@@ -186,6 +186,36 @@ func checkGlyph(p *clip.Path, s float32) {
 	p.LineTo(f32.Pt(12.5*s, 4.5*s))
 }
 
+func crownGlyph(p *clip.Path, s float32) {
+	p.MoveTo(f32.Pt(2.3*s, 12*s))
+	p.LineTo(f32.Pt(1.7*s, 4.6*s))
+	p.LineTo(f32.Pt(5.4*s, 7.6*s))
+	p.LineTo(f32.Pt(8*s, 2.9*s))
+	p.LineTo(f32.Pt(10.6*s, 7.6*s))
+	p.LineTo(f32.Pt(14.3*s, 4.6*s))
+	p.LineTo(f32.Pt(13.7*s, 12*s))
+	p.Close()
+}
+
+func arrowRightGlyph(p *clip.Path, s float32) {
+	p.MoveTo(f32.Pt(2*s, 8*s))
+	p.LineTo(f32.Pt(14*s, 8*s))
+	p.MoveTo(f32.Pt(10.5*s, 4.5*s))
+	p.LineTo(f32.Pt(14*s, 8*s))
+	p.LineTo(f32.Pt(10.5*s, 11.5*s))
+}
+
+func warnGlyph(p *clip.Path, s float32) {
+	p.MoveTo(f32.Pt(8*s, 2.2*s))
+	p.LineTo(f32.Pt(14.6*s, 13.5*s))
+	p.LineTo(f32.Pt(1.4*s, 13.5*s))
+	p.Close()
+	p.MoveTo(f32.Pt(8*s, 6.2*s))
+	p.LineTo(f32.Pt(8*s, 9.6*s))
+	p.MoveTo(f32.Pt(8*s, 11.4*s))
+	p.LineTo(f32.Pt(8*s, 11.6*s))
+}
+
 // iconButton is a 28px square ghost button with a glyph.
 func (p *Page) iconButton(gtx gl.Context, c *widget.Clickable, glyph func(*clip.Path, float32)) gl.Dimensions {
 	th := p.th

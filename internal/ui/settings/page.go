@@ -608,7 +608,7 @@ func (p *Page) content(gtx gl.Context, q string) gl.Dimensions {
 			}
 		}
 	}
-	if p.cat != catUsage {
+	if p.cat != catUsage && p.cat != catCouncil {
 		p.us.mu.Lock()
 		p.us.limitsGen = 0
 		p.us.mu.Unlock()
