@@ -118,11 +118,10 @@ func tabsForCrew(items []crewItem) []tab {
 	return nil
 }
 
-// councilTabs is the Council tab, after Crew's, while a council has sat
-// on the tab or the view is open: an entry point opens it, so an agent's
-// tab without one keeps Timeline and no tab bar.
-func councilTabs(in *Input, open bool) []tab {
-	if in.Council == nil && !(open && in.agent() != "") {
+// councilTabs is the Council tab, after Crew's, on every tab whose agent can
+// take a council, whether or not a council has sat.
+func councilTabs(in *Input) []tab {
+	if in.Council == nil && in.agent() == "" {
 		return nil
 	}
 	return []tab{{view: ViewCouncil, label: "Council", live: in.Council.Sitting()}}

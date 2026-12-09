@@ -153,10 +153,10 @@ func TestOverflowTimeline(t *testing.T) {
 	}
 }
 
-// TestNoCrewShowsTimelineWithoutEmptyTabBar verifies that when there is no
-// crew, the panel defaults to Timeline (or its empty state for a shell/no
-// pane), never draws an empty tab bar, and keeps the header only when usage or
-// plan metadata is present.
+// TestNoCrewShowsTimelineWithoutEmptyTabBar verifies that a shell pane without
+// crew defaults to Timeline with zero header height and no overflow menu, while
+// an agent pane without crew still defaults to Timeline (not Council) and lists
+// the Council tab with the overflow menu available.
 func TestNoCrewShowsTimelineWithoutEmptyTabBar(t *testing.T) {
 	th := theme.Dark()
 	now := time.Now()
@@ -166,11 +166,11 @@ func TestNoCrewShowsTimelineWithoutEmptyTabBar(t *testing.T) {
 		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(432, 800)}, Now: now}
 		p.Layout(gtx, th, in)
 		d := &drawer{p: &p, th: th, c: palette(th), in: &in, crewItems: buildCrewItems(&in)}
-		tabs := tabsForCrew(d.crewItems)
+		tabs := append(tabsForCrew(d.crewItems), councilTabs(&in)...)
 		return d.tabs(gtx, tabs, len(tabs) > 0 && in.agent() != "").Size.Y
 	}
 
-	// Shell pane with no crew: defaults to Timeline (empty state), zero header height.
+	// Shell pane with no crew: defaults to Timeline (empty state), zero header height, overflow menu stays closed.
 	var p Panel
 	var ops op.Ops
 	shellIn := Input{Pane: &model.Pane{ID: "p"}, Now: now}
@@ -178,11 +178,17 @@ func TestNoCrewShowsTimelineWithoutEmptyTabBar(t *testing.T) {
 	if p.View() != ViewTimeline {
 		t.Fatalf("shell without crew view = %q, want timeline", p.View())
 	}
+	p.moreBtn.Click()
+	ops.Reset()
+	p.Layout(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}, th, shellIn)
+	if p.menuOpen {
+		t.Fatal("overflow menu opened on a shell pane")
+	}
 	if h := headerHeight(shellIn); h != 0 {
 		t.Fatalf("shell without crew header height = %d, want 0", h)
 	}
 
-	// Agent pane with timeline and no usage/plan: defaults to Timeline, zero header height, overflow menu stays closed.
+	// Agent pane with timeline and no crew: defaults to Timeline, lists Council, and opens overflow menu.
 	agentPlain := Input{
 		Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude},
 		Feed: &flow.Feed{Turns: []flow.Turn{{Prompt: "go", Start: now.Add(-time.Minute)}}},
@@ -194,17 +200,20 @@ func TestNoCrewShowsTimelineWithoutEmptyTabBar(t *testing.T) {
 	if p.View() != ViewTimeline {
 		t.Fatalf("agent without crew view = %q, want timeline", p.View())
 	}
+	if p.tabBtn[ViewCouncil] == nil {
+		t.Fatal("agent without crew did not list the Council tab")
+	}
 	p.moreBtn.Click()
 	ops.Reset()
 	p.Layout(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 800)), Now: now}, th, agentPlain)
-	if p.menuOpen {
-		t.Fatal("overflow menu opened without Crew")
+	if !p.menuOpen {
+		t.Fatal("overflow menu did not open for an agent tab with Council")
 	}
-	if h := headerHeight(agentPlain); h != 0 {
-		t.Fatalf("agent without crew or usage/plan header height = %d, want 0", h)
+	if h := headerHeight(agentPlain); h == 0 {
+		t.Fatal("agent tab with Council had zero header height")
 	}
 
-	// Agent pane with usage and no crew: shows usage header (smaller than a tab bar + usage) and Timeline body.
+	// Agent pane with usage has a taller header than one without usage.
 	agentUsage := Input{
 		Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude},
 		Feed: &flow.Feed{
@@ -213,13 +222,8 @@ func TestNoCrewShowsTimelineWithoutEmptyTabBar(t *testing.T) {
 		},
 		Now: now,
 	}
-	if h := headerHeight(agentUsage); h == 0 {
-		t.Fatal("agent with usage and no crew had zero header height")
-	}
-	agentUsageWithCrew := agentUsage
-	agentUsageWithCrew.Workers = []Worker{{Worker: model.Worker{ID: "w1", Name: "w1", Group: model.WorkMoving}, State: model.LaneWorking, StartedAt: now.Add(-time.Minute)}}
-	if hNoCrew, hWithCrew := headerHeight(agentUsage), headerHeight(agentUsageWithCrew); hNoCrew >= hWithCrew {
-		t.Fatalf("header without crew (%d) should be shorter than with Crew tab bar (%d)", hNoCrew, hWithCrew)
+	if hPlain, hUsage := headerHeight(agentPlain), headerHeight(agentUsage); hUsage <= hPlain {
+		t.Fatalf("header with usage (%d) should be taller than without usage (%d)", hUsage, hPlain)
 	}
 }
 

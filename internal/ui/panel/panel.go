@@ -123,6 +123,7 @@ func (p *Panel) Hide() {
 	p.editing = false
 	p.menuOpen = false
 	p.tipKey = ""
+	p.cn.wantQ, p.cn.wantKeys, p.cn.keys = false, false, false
 	for _, lu := range p.crew {
 		lu.trackHover = false
 	}
@@ -184,7 +185,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	crewItems := buildCrewItems(&in)
 	p.hasCrew = len(crewItems) > 0
 	p.hasWorkers = hasWorkerLane(crewItems)
-	tabs := append(tabsForCrew(crewItems), councilTabs(&in, p.view == ViewCouncil)...)
+	tabs := append(tabsForCrew(crewItems), councilTabs(&in)...)
 	hasTimeline := in.agent() != ""
 	showOverflow := len(tabs) > 0 && hasTimeline
 	for _, t := range tabs {
@@ -192,6 +193,9 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 			p.view = t.view
 			p.menuOpen = false
 			p.list(string(t.view)).Position = layout.Position{}
+			if t.view == ViewCouncil && p.councilStage(&in) == stageConvene {
+				p.openConvene()
+			}
 		}
 	}
 	if !showOverflow {
@@ -236,6 +240,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	}
 
 	if p.view == ViewCrew {
+		p.cn.wantQ, p.cn.wantKeys, p.cn.keys = false, false, false
 		p.crewUpdate(gtx, &in, crewItems)
 	} else if p.view == ViewCouncil {
 		p.editing = false
@@ -243,6 +248,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		p.councilUpdate(gtx, &in)
 	} else {
 		p.editing = false
+		p.cn.wantQ, p.cn.wantKeys, p.cn.keys = false, false, false
 		p.openPanes = p.openPanes[:0]
 		p.openWorkers = p.openWorkers[:0]
 		p.tipKey = ""

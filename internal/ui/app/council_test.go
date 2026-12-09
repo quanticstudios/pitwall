@@ -1,14 +1,26 @@
 package app
 
 import (
+	"image"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	gl "gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/ui/panel"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 func TestCouncilHelpers(t *testing.T) {
@@ -85,5 +97,65 @@ func TestCouncilSeatsLeaveTab(t *testing.T) {
 	}
 	if got := tabUsed(st, w); !got.Equal(old) {
 		t.Errorf("a seat's activity made the tab used at %v", got)
+	}
+}
+
+// Ctrl+Enter in the Council tab's question box sends proto.CouncilStart
+// through the window without letting the pane steal focus or keys.
+func TestCouncilConveneCtrlEnterInWindow(t *testing.T) {
+	now := time.Now()
+	fb := NewFakeBackend()
+	fb.st = model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "main", UsedAt: now, Order: []string{"w1"}}},
+		Workspaces: []model.Workspace{{
+			ID: "w1", SessionID: "s1", Name: "app", NameSet: true,
+			ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}},
+		}},
+		Panes: []model.Pane{{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude}},
+	}
+	u := &ui{
+		b:     fb,
+		th:    theme.Dark(),
+		panes: map[string]*paneUI{},
+		nav:   nav{keys: aide, panelOpen: true},
+		cfg: config.Settings{
+			Presets: []config.AgentPreset{
+				{Name: "Fable", Agent: "claude"},
+				{Name: "Astra", Agent: "codex"},
+			},
+			Council: config.CouncilSettings{Seats: []string{"Fable", "Astra"}, Rounds: 2},
+		},
+	}
+	u.panel.feed = &flow.Feed{
+		Provider: model.ProviderClaude,
+		Turns:    []flow.Turn{{Start: now.Add(-time.Minute), Reply: "Should retries live in Postgres?"}},
+	}
+	var r input.Router
+	var ops op.Ops
+	at := now
+	frame := func() {
+		ops.Reset()
+		at = at.Add(time.Second)
+		u.layout(gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(1440, 800)), Now: at})
+		r.Frame(&ops)
+	}
+
+	u.askCouncil(&fb.st, "w1", "")
+	frame()
+	frame()
+	if u.panel.view.View() != panel.ViewCouncil || !u.panel.view.Editing() {
+		t.Fatalf("after AskCouncil: view=%q editing=%v", u.panel.view.View(), u.panel.view.Editing())
+	}
+
+	r.Queue(key.Event{Name: key.NameReturn, Modifiers: key.ModCtrl, State: key.Press})
+	frame()
+	var got *proto.CouncilStart
+	for _, m := range fb.Sent() {
+		if cs, ok := m.(proto.CouncilStart); ok {
+			got = &cs
+		}
+	}
+	if got == nil || got.Pane != "p1" || got.Question != "Should retries live in Postgres?" || got.Rounds != 2 {
+		t.Fatalf("sent CouncilStart = %+v, all sent = %+v", got, fb.Sent())
 	}
 }

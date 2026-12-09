@@ -135,6 +135,7 @@ type councilUI struct {
 
 	chips                             map[string]*widget.Clickable
 	answers, rebut, settings          widget.Clickable
+	setupSeats                        widget.Clickable
 	convene, stop, peek               widget.Clickable
 	followB, copyB, send, r1B, seatsB widget.Clickable
 	peekSeat                          map[string]*widget.Clickable
@@ -151,14 +152,26 @@ func (p *Panel) CouncilActions() []CouncilAction {
 	return a
 }
 
+// openConvene prepares Convene for typing: it asks for the question field's
+// focus and lets the next update prefill it when no draft has been edited.
+func (p *Panel) openConvene() {
+	p.cn.wantQ, p.cn.wantKeys = true, false
+	if p.cn.seeded == "" && p.cn.q.Len() == 0 {
+		p.cn.seeded = "\x00"
+	}
+}
+
 // AskCouncil opens the Council tab on Convene with question, or with
 // Convene's own when question is "".
 func (p *Panel) AskCouncil(question string) {
 	p.SetView(ViewCouncil)
 	p.cn.follow, p.cn.pinned = true, question != ""
 	p.cn.seeded = "\x00" // fill again on the next frame
+	p.cn.wantQ, p.cn.wantKeys = true, false
 	if question != "" {
 		p.cn.q.SetText(question)
+		n := p.cn.q.Len()
+		p.cn.q.SetCaret(n, n)
 	}
 }
 
@@ -167,7 +180,7 @@ func (p *Panel) AskCouncil(question string) {
 func (p *Panel) ResetCouncil() {
 	cn := &p.cn
 	cn.q.SetText("")
-	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.follow, cn.r1, cn.seat, cn.keys = "\x00", false, nil, 0, false, false, false, false
+	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.follow, cn.r1, cn.seat, cn.keys, cn.wantQ, cn.wantKeys = "\x00", false, nil, 0, false, false, false, false, false, false
 }
 
 type councilStage uint8
@@ -226,6 +239,8 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	cv := &in.Convene
 	if !cn.pinned && cn.seeded != cv.Question && (cn.seeded == "\x00" || cn.q.Text() == cn.seeded || cn.q.Len() == 0) {
 		cn.q.SetText(cv.Question)
+		n := cn.q.Len()
+		cn.q.SetCaret(n, n)
 		cn.seeded = cv.Question
 	}
 	for _, ch := range cv.Context {
@@ -246,14 +261,26 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	for cn.settings.Clicked(gtx) {
 		act(CouncilAction{Kind: CouncilSettings})
 	}
+	for cn.setupSeats.Clicked(gtx) {
+		act(CouncilAction{Kind: CouncilSettings})
+	}
 	convene := false
 	for cn.convene.Clicked(gtx) {
 		convene = true
 	}
 	cn.q.Submit = false
+	filters := []gioevent.Filter{
+		key.Filter{Focus: &cn.q, Name: key.NameReturn, Required: key.ModShortcut},
+		key.Filter{Focus: &cn.q, Name: key.NameEnter, Required: key.ModShortcut},
+	}
+	if key.ModCtrl != key.ModShortcut {
+		filters = append(filters,
+			key.Filter{Focus: &cn.q, Name: key.NameReturn, Required: key.ModCtrl},
+			key.Filter{Focus: &cn.q, Name: key.NameEnter, Required: key.ModCtrl},
+		)
+	}
 	for {
-		ev, ok := gtx.Event(key.Filter{Focus: &cn.q, Name: key.NameReturn, Required: key.ModShortcut},
-			key.Filter{Focus: &cn.q, Name: key.NameEnter, Required: key.ModShortcut})
+		ev, ok := gtx.Event(filters...)
 		if !ok {
 			break
 		}
@@ -300,7 +327,7 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	for cn.followB.Clicked(gtx) {
 		cn.follow, cn.pinned = true, true // an empty question, for a new one
 		cn.q.SetText("")
-		gtx.Execute(key.FocusCmd{Tag: &cn.q})
+		cn.wantQ, cn.wantKeys = true, false
 	}
 	if v := in.Council; v != nil && v.Verdict != nil {
 		for cn.copyB.Clicked(gtx) {
@@ -319,6 +346,10 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 		}
 		cn.wantQ, cn.wantKeys = true, false // the background under the box saw the press too
 	}
+	inConvene := p.councilStage(in) == stageConvene
+	if !inConvene {
+		cn.wantQ = false
+	}
 	if cn.wantQ {
 		// Kept until the field holds the keyboard: the chat's composer
 		// takes focus back before the panel reports it is editing.
@@ -328,7 +359,7 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 			gtx.Execute(key.FocusCmd{Tag: &cn.q})
 		}
 	}
-	p.editing = p.editing || cn.wantQ || gtx.Focused(&cn.q)
+	p.editing = inConvene && (cn.wantQ || gtx.Focused(&cn.q))
 	// The writing seats' screens keep coming, for their words so far.
 	p.openPanes = p.openPanes[:0]
 	if c := in.Council; c.Sitting() {
@@ -630,19 +661,58 @@ func (d *drawer) council() []layout.Widget {
 	return d.convene()
 }
 
+// councilBlockedText turns councilBlocked's short menu reason into plain words
+// for Convene's footer; an unknown reason passes through as is.
+func councilBlockedText(why string) string {
+	switch why {
+	case "no seats set":
+		return "A council needs at least two seats."
+	case "no hooks":
+		return "This agent has no pitwall hooks."
+	case "daemon too old":
+		return "Restart the pitwall daemon to convene a council."
+	case "a council sits":
+		return "A council is already sitting on this tab."
+	case "no agent":
+		return "No live agent is running in this tab."
+	case "no tab":
+		return "No tab is open."
+	}
+	return why
+}
+
 // councilFoot is the Council tab's footer row, under a hairline.
 func (d *drawer) councilFoot(gtx layout.Context) layout.Dimensions {
 	cn, th := &d.p.cn, d.th
-	var left, right []layout.Widget
-	switch d.p.councilStage(d.in) {
-	case stageConvene:
+	stage := d.p.councilStage(d.in)
+	if stage == stageConvene && d.in.Convene.Blocked != "" {
 		cv := &d.in.Convene
-		if cv.Blocked != "" {
-			left = append(left, d.iconLine("circle-alert", d.c.yellow, cv.Blocked))
-		} else {
-			left = append(left, d.pathLine(icLock, d.c.muted, "No seat edits files"))
+		ps := []part{
+			{w: func(gtx layout.Context) layout.Dimensions {
+				return sidebar.Icon(gtx, "circle-alert", gtx.Dp(14), d.c.yellow)
+			}},
+			{flex: true, gap: gtx.Dp(6), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.muted, councilBlockedText(cv.Blocked), 0)},
 		}
-		ok := cv.Blocked == "" && strings.TrimSpace(cn.q.Text()) != ""
+		if cv.Blocked == "no seats set" {
+			ps = append(ps, part{gap: gtx.Dp(10), w: func(gtx layout.Context) layout.Dimensions {
+				return kit.Button(gtx, th, &cn.setupSeats, kit.Primary, kit.Medium, "Set up seats")
+			}})
+		}
+		w := gtx.Constraints.Max.X
+		paint.FillShape(gtx.Ops, d.c.border, clip.Rect{Max: image.Pt(w, gtx.Dp(1))}.Op())
+		dims := layout.Inset{Top: 12, Bottom: 12, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(28)
+			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return rowMid(gtx, ps...)
+			})
+		})
+		return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
+	}
+	var left, right []layout.Widget
+	switch stage {
+	case stageConvene:
+		left = append(left, d.pathLine(icLock, d.c.muted, "No seat edits files"))
+		ok := strings.TrimSpace(cn.q.Text()) != ""
 		right = append(right, func(gtx layout.Context) layout.Dimensions {
 			return kit.ButtonHint(gtx, th, &cn.convene, kit.Primary.When(ok), kit.Medium, "Convene", "Ctrl+Enter")
 		})
@@ -700,16 +770,7 @@ func (d *drawer) councilFoot(gtx layout.Context) layout.Dimensions {
 	return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
 }
 
-// iconLine is a 14dp lucide icon and a muted 12sp line.
-func (d *drawer) iconLine(ic string, col color.NRGBA, txt string) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		return rowFitMid(gtx,
-			part{w: func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, ic, gtx.Dp(14), col) }},
-			part{gap: gtx.Dp(6), w: d.ui(12, d.c.muted, txt)})
-	}
-}
-
-// pathLine is iconLine with an SVG path icon.
+// pathLine is a 14dp SVG path icon and a muted 12sp line.
 func (d *drawer) pathLine(path string, col color.NRGBA, txt string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return rowFitMid(gtx,
@@ -763,6 +824,7 @@ func (d *drawer) card(w layout.Widget) layout.Widget {
 		m := op.Record(gtx.Ops)
 		dm := w(gtx)
 		call := m.Stop()
+		dm.Size.X = max(dm.Size.X, gtx.Constraints.Min.X)
 		rrect(gtx, image.Rectangle{Max: dm.Size}, gtx.Dp(theme.RadiusCard), d.th.Surface, d.th.BorderSubtle)
 		call.Add(gtx.Ops)
 		return dm
@@ -945,7 +1007,7 @@ func (d *drawer) segButton(c *widget.Clickable, txt string, on bool) layout.Widg
 func (d *drawer) seatsCard(seats []SeatInfo) layout.Widget {
 	th := d.th
 	if len(seats) == 0 {
-		return d.card(pad(12, 12, 12, 12, d.ui(12.5, d.c.muted, "No seats yet. Pick two to five presets in Settings, Council.")))
+		return d.card(pad(12, 12, 12, 12, d.text(th.UIFont, 12.5, d.c.muted, "No seats yet. Pick two to five presets in Settings, Council.", 0)))
 	}
 	return d.card(func(gtx layout.Context) layout.Dimensions {
 		var ws []layout.Widget

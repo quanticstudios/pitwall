@@ -1161,11 +1161,15 @@ hands the verdict to the next seat. A daemon restart drops the council and
 its seats' panes. Council has no key by default; set `council`
 under `[keys]` to give it one.
 
-In the window, the side panel's Council tab, after Crew while a council
-sits or once you open it, has
-three views. Convene fills the question from the last sentence of the
-agent's reply that asks something, lets you edit it, and lists the context chips, the seats with
-each one's weekly limit, and the rounds. Deliberate shows each seat's
+In the window, the side panel always lists the Council tab after Crew on
+every agent tab, whether or not a council has sat. Clicking it opens
+Convene with the question filled from the last sentence of the agent's
+reply that asks something and the caret in the question field, so you can
+type and press Ctrl+Enter to convene; it also lists the context chips, the
+seats with each one's weekly limit, and the rounds. When a council cannot
+start on that tab, Convene shows the reason in place of the Convene
+button, with a Set up seats button when fewer than two seats are
+configured. Deliberate shows each seat's
 position by round, marks a seat that moved, and streams the rebuttals as
 they come; Space peeks at a seat's own pane. Verdict lists the points the
 seats agreed on, each split with every seat's vote, and the text the tab's

@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"gioui.org/gpu/headless"
+	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -96,8 +98,9 @@ func shotDone() *Council {
 	return c
 }
 
-// TestCouncilShots draws the Council tab's three views in the dark and
-// light themes into $PITWALL_RENDER_DIR; it skips without it.
+// TestCouncilShots draws the Council tab's views (including Timeline with
+// Council always listed, ready Convene, and blocked Convene states) in dark
+// and light themes into $PITWALL_RENDER_DIR; it skips without it.
 func TestCouncilShots(t *testing.T) {
 	dir := os.Getenv("PITWALL_RENDER_DIR")
 	if dir == "" {
@@ -111,20 +114,44 @@ func TestCouncilShots(t *testing.T) {
 		}
 		themes["light"] = lt
 	}
-	views := map[string]*Council{"convene": nil, "deliberate": shotSitting(), "verdict": shotDone()}
+	noSeats := shotConvene()
+	noSeats.Seats = nil
+	noSeats.Blocked = "no seats set"
+	noHooks := shotConvene()
+	noHooks.Blocked = "no hooks"
+	feed := &flow.Feed{
+		Provider: model.ProviderClaude,
+		Turns: []flow.Turn{{
+			Prompt: "Should due retries queue in Postgres on the delivery row, or in a Redis stream?",
+			Start:  shotNow.Add(-4 * time.Minute),
+			Calls:  []flow.Call{{Time: shotNow.Add(-3 * time.Minute), Tool: "Read", Arg: "deliver.ts"}},
+		}},
+	}
+	type shotCase struct {
+		name    string
+		view    View
+		clickCn bool
+		in      Input
+	}
+	cases := []shotCase{
+		{name: "timeline", view: ViewTimeline, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Feed: feed, Convene: shotConvene()}},
+		{name: "convene", view: ViewTimeline, clickCn: true, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Convene: shotConvene()}},
+		{name: "convene-noseats", view: ViewCouncil, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Convene: noSeats}},
+		{name: "convene-nohooks", view: ViewCouncil, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Convene: noHooks}},
+		{name: "deliberate", view: ViewCouncil, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Council: shotSitting(), Convene: shotConvene(), CouncilLive: shotLive()}},
+		{name: "verdict", view: ViewCouncil, in: Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Council: shotDone(), Convene: shotConvene(), CouncilLive: shotLive()}},
+	}
 	for tn, th := range themes {
-		for vn, c := range views {
-			in := Input{Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude},
-				Council: c, Convene: shotConvene(), CouncilLive: shotLive()}
+		for _, sc := range cases {
 			var p Panel
-			p.SetView(ViewCouncil)
-			shotPanel(t, &p, th, in, filepath.Join(dir, "council-"+vn+"-"+tn+".png"), image.Pt(432, 760), 2)
+			p.SetView(sc.view)
+			shotPanel(t, &p, th, sc.in, sc.clickCn, filepath.Join(dir, "council-"+sc.name+"-"+tn+".png"), image.Pt(432, 760), 2)
 		}
 	}
 }
 
 // shotPanel draws p at scale into a PNG at path.
-func shotPanel(t *testing.T, p *Panel, th *theme.Theme, in Input, path string, dp image.Point, scale float32) {
+func shotPanel(t *testing.T, p *Panel, th *theme.Theme, in Input, clickCouncil bool, path string, dp image.Point, scale float32) {
 	t.Helper()
 	size := image.Pt(int(float32(dp.X)*scale), int(float32(dp.Y)*scale))
 	win, err := headless.NewWindow(size.X, size.Y)
@@ -132,11 +159,20 @@ func shotPanel(t *testing.T, p *Panel, th *theme.Theme, in Input, path string, d
 		t.Skip("no headless GPU:", err)
 	}
 	defer win.Release()
+	var r input.Router
 	var ops op.Ops
-	for range 3 {
+	run := func() {
 		ops.Reset()
-		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}, Constraints: layout.Exact(size), Now: shotNow}
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}, Constraints: layout.Exact(size), Now: shotNow}
 		p.Layout(gtx, th, in)
+		r.Frame(&ops)
+	}
+	run()
+	if clickCouncil && p.tabBtn[ViewCouncil] != nil {
+		p.tabBtn[ViewCouncil].Click()
+	}
+	for range 3 {
+		run()
 	}
 	if err := win.Frame(&ops); err != nil {
 		t.Fatal(err)
