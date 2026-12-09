@@ -303,4 +303,17 @@ func TestOverLimit(t *testing.T) {
 	if got := OverLimit(limits, config.AgentPreset{Name: "Fable", Agent: "claude"}, 85, now); got != "" {
 		t.Errorf("unknown usage: %q", got)
 	}
+	// PresetUsage matches named Antigravity model limits and profiled limits.
+	namedLimits := []flow.Limit{
+		{Provider: model.ProviderAntigravity, Name: "Gemini", Seen: now, Windows: []flow.Window{{Minutes: 300, Used: 91, Resets: now.Add(time.Hour)}}},
+		{Provider: model.ProviderClaude, Profile: "work", Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 64, Resets: now.Add(time.Hour)}}},
+	}
+	atlas := config.AgentPreset{Name: "Atlas", Agent: "agy", Args: []string{"--model", "gemini-2.5-pro"}}
+	if peak, ok := PresetUsage(namedLimits, atlas, now); !ok || peak != 91 {
+		t.Errorf("PresetUsage(Atlas) = %v, %v; want 91, true", peak, ok)
+	}
+	workClaude := config.AgentPreset{Name: "Work", Agent: "claude", Env: []string{"PITWALL_PROFILE=work"}}
+	if peak, ok := PresetUsage(namedLimits, workClaude, now); !ok || peak != 64 {
+		t.Errorf("PresetUsage(Work) = %v, %v; want 64, true", peak, ok)
+	}
 }

@@ -3,6 +3,7 @@ package settings
 import (
 	"image"
 	"image/color"
+	"strings"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -10,6 +11,7 @@ import (
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
@@ -91,6 +93,7 @@ func (p *Page) dropdownWith(ddKey string, opts, labels []string, cur, prompt str
 			p.ddKit.Close(gtx)
 		}
 		if p.dd == ddKey {
+			p.ddKit.Search, p.ddKit.Placeholder, p.ddKit.Empty, p.ddKit.MaxHeight = nil, "", "", 0
 			p.ddKit.Anchor = image.Rect(0, 0, w, h)
 			p.ddKit.Bounds = p.ddAt.bounds(gtx, c)
 			i, done := p.ddKit.Layout(gtx, th, image.Pt(0, h+gtx.Dp(4)), w, items, sel, p.dropStyle())
@@ -99,6 +102,112 @@ func (p *Page) dropdownWith(ddKey string, opts, labels []string, cur, prompt str
 			}
 			if i >= 0 && (prompt != "" || opts[i] != cur) {
 				pick(opts[i])
+			}
+		}
+		return d
+	}
+}
+
+// dropdownSpec configures richDropdown: optional icons, subtitles, groups,
+// disabled items and search over the shared kit.Dropdown.
+type dropdownSpec struct {
+	triggerW, popW unit.Dp // 0 triggerW fits trigger content; 0 popW matches trigger width
+	alignRight     bool
+	search         bool
+	placeholder    string
+	empty          string
+	maxHeight      unit.Dp
+	trigger        func(gtx gl.Context, maxW int) gl.Dimensions
+	open           func(q string) (items []kit.DropdownItem, sel int, pick func(int))
+}
+
+func (p *Page) richDropdown(ddKey string, spec dropdownSpec) gl.Widget {
+	return func(gtx gl.Context) gl.Dimensions {
+		th := p.th
+		c := p.btn("dd:" + ddKey)
+		for c.Clicked(gtx) {
+			if p.dd == ddKey {
+				p.dd = ""
+				p.ddKit.Close(gtx)
+			} else {
+				p.dd, p.conflict, p.rec = ddKey, nil, slot{}
+				if spec.search {
+					p.ddFilter.SetText("")
+				}
+				p.ddKit.Open(gtx.Now)
+				p.ddAt.scroll = p.list.Position
+			}
+		}
+		h := gtx.Dp(32)
+		padL, padR, is, gap := gtx.Dp(10), gtx.Dp(10), gtx.Dp(14), gtx.Dp(8)
+		var w int
+		if spec.triggerW > 0 {
+			w = min(gtx.Dp(spec.triggerW), gtx.Constraints.Max.X)
+		}
+		contentMax := max(0, gtx.Constraints.Max.X-padL-padR-is-gap)
+		if w > 0 {
+			contentMax = max(0, w-padL-padR-is-gap)
+		}
+		m := op.Record(gtx.Ops)
+		tg := gtx
+		tg.Constraints = gl.Constraints{Max: image.Pt(contentMax, h)}
+		td := spec.trigger(tg, contentMax)
+		call := m.Stop()
+		if w == 0 {
+			w = min(gtx.Constraints.Max.X, padL+td.Size.X+gap+is+padR)
+		}
+		d := c.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
+			border := th.Border
+			if c.Hovered() || p.dd == ddKey {
+				border = theme.Mix(th.Border, th.Fg, 0.25)
+			}
+			if gtx.Focused(c) {
+				kit.FocusRing(gtx, th, image.Rect(0, 0, w, h), gtx.Dp(theme.RadiusControl))
+			}
+			rrect(gtx, border, image.Rect(0, 0, w, h), gtx.Dp(theme.RadiusControl))
+			rrect(gtx, th.SurfaceElevated, image.Rect(1, 1, w-1, h-1), gtx.Dp(theme.RadiusControl)-1)
+			o := op.Offset(image.Pt(padL, (h-td.Size.Y)/2)).Push(gtx.Ops)
+			call.Add(gtx.Ops)
+			o.Pop()
+			o = op.Offset(image.Pt(w-padR-is, (h-is)/2)).Push(gtx.Ops)
+			icon(gtx, th.Muted, is, chevronGlyph)
+			o.Pop()
+			defer clip.Rect{Max: image.Pt(w, h)}.Push(gtx.Ops).Pop()
+			pointer.CursorPointer.Add(gtx.Ops)
+			return gl.Dimensions{Size: image.Pt(w, h)}
+		})
+		if at := p.ddAt.scroll; p.dd == ddKey && (p.list.Position.First != at.First || p.list.Position.Offset != at.Offset) {
+			p.dd = ""
+			p.ddKit.Close(gtx)
+		}
+		if p.dd == ddKey {
+			q := ""
+			if spec.search {
+				p.ddKit.Search = &p.ddFilter
+				p.ddKit.Placeholder = spec.placeholder
+				p.ddKit.Empty = spec.empty
+				p.ddKit.MaxHeight = spec.maxHeight
+				q = strings.TrimSpace(p.ddKit.UpdateSearch(gtx))
+			} else {
+				p.ddKit.Search, p.ddKit.Placeholder, p.ddKit.Empty, p.ddKit.MaxHeight = nil, "", "", 0
+			}
+			items, sel, pick := spec.open(q)
+			popW := w
+			if spec.popW > 0 {
+				popW = gtx.Dp(spec.popW)
+			}
+			at := image.Pt(0, h+gtx.Dp(4))
+			if spec.alignRight && popW > w {
+				at.X = w - popW
+			}
+			p.ddKit.Anchor = image.Rect(0, 0, w, h)
+			p.ddKit.Bounds = p.ddAt.bounds(gtx, c)
+			i, done := p.ddKit.Layout(gtx, th, at, popW, items, sel, p.dropStyle())
+			if done {
+				p.dd = ""
+			}
+			if i >= 0 && pick != nil {
+				pick(i)
 			}
 		}
 		return d

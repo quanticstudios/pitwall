@@ -295,3 +295,157 @@ func TestDropdownWheelAfterKeyboard(t *testing.T) {
 		t.Fatalf("second visible row picked %d, want %d", got, first+1)
 	}
 }
+
+// TestDropdownSearchAndGroups: search focuses the filter editor, arrow keys
+// skip headers and disabled items, Enter picks the highlighted enabled item,
+// and Esc closes and restores focus.
+func TestDropdownSearchAndGroups(t *testing.T) {
+	var d Dropdown
+	var ed widget.Editor
+	var r input.Router
+	var ops op.Ops
+	var home int
+	btns := make([]widget.Clickable, 4)
+	open := false
+	picked := -1
+
+	items := []DropdownItem{
+		{Header: true, Label: "Claude Code"},
+		{Btn: &btns[0], Label: "Fable", Sub: "Claude Code, opus", Detail: "Seated", Disabled: true},
+		{Btn: &btns[1], Label: "Deep", Sub: "Claude Code, opus, xhigh"},
+		{Header: true, Label: "Codex"},
+		{Btn: &btns[2], Label: "Sol", Sub: "Codex, gpt-6"},
+	}
+
+	frame := func() {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(500, 400)), Now: time.Unix(1e9+1, 0)}
+		for {
+			if _, ok := gtx.Event(key.FocusFilter{Target: &home}); !ok {
+				break
+			}
+		}
+		area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+		event.Op(gtx.Ops, &home)
+		area.Pop()
+		if open {
+			d.Search = &ed
+			d.Placeholder = "Search models…"
+			i, done := d.Layout(gtx, theme.Dark(), image.Pt(10, 10), 300, items, -1, DropdownStyle{Pad: 6})
+			if i >= 0 {
+				picked = i
+			}
+			if done {
+				open = false
+			}
+		}
+		r.Frame(&ops)
+	}
+
+	frame()
+	r.Source().Execute(key.FocusCmd{Tag: &home})
+	open = true
+	d.Open(time.Unix(1e9, 0))
+	frame()
+	frame()
+	if !r.Source().Focused(&ed) {
+		t.Fatal("opening a searchable dropdown did not focus its search editor")
+	}
+	if d.hi != 2 {
+		t.Fatalf("initial active row = %d, want 2 (first enabled item after header + disabled)", d.hi)
+	}
+	// Down skips the Codex header (3) and lands on Sol (4).
+	r.Queue(key.Event{Name: key.NameDownArrow, State: key.Press})
+	frame()
+	if d.hi != 4 {
+		t.Fatalf("after Down: active row = %d, want 4", d.hi)
+	}
+	// Down wraps past header (0) and disabled (1) back to Deep (2).
+	r.Queue(key.Event{Name: key.NameDownArrow, State: key.Press})
+	frame()
+	if d.hi != 2 {
+		t.Fatalf("after wrap Down: active row = %d, want 2", d.hi)
+	}
+	// Up wraps back to Sol (4).
+	r.Queue(key.Event{Name: key.NameUpArrow, State: key.Press})
+	frame()
+	if d.hi != 4 {
+		t.Fatalf("after wrap Up: active row = %d, want 4", d.hi)
+	}
+	// Enter picks Sol (4) and restores focus to home.
+	r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+	frame()
+	frame()
+	if picked != 4 || open || !r.Source().Focused(&home) {
+		t.Fatalf("after Enter: picked=%d open=%v homeFocused=%v; want 4, false, true", picked, open, r.Source().Focused(&home))
+	}
+
+	// Reopen and press Esc: closes without picking and restores focus.
+	picked, open = -1, true
+	d.Open(time.Unix(1e9+2, 0))
+	frame()
+	frame()
+	r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	frame()
+	frame()
+	if picked != -1 || open || !r.Source().Focused(&home) {
+		t.Fatalf("after Esc: picked=%d open=%v homeFocused=%v; want -1, false, true", picked, open, r.Source().Focused(&home))
+	}
+}
+
+// TestDropdownSearchEditAndEnterSameFrame: typing a query and pressing Enter in
+// the same frame picks the first matching item, not the pre-filter row.
+func TestDropdownSearchEditAndEnterSameFrame(t *testing.T) {
+	var d Dropdown
+	var ed widget.Editor
+	var r input.Router
+	var ops op.Ops
+	btns := make([]widget.Clickable, 3)
+	all := []struct {
+		label string
+		btn   *widget.Clickable
+	}{
+		{"Quill", &btns[0]},
+		{"Luna", &btns[1]},
+		{"Echo", &btns[2]},
+	}
+	open := true
+	picked := ""
+	frame := func() {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(500, 400)), Now: time.Unix(1e9+1, 0)}
+		if open {
+			d.Search = &ed
+			q := d.UpdateSearch(gtx)
+			var items []DropdownItem
+			var labels []string
+			for _, a := range all {
+				if q == "" || a.label == "Echo" && q == "echo" {
+					items = append(items, DropdownItem{Btn: a.btn, Label: a.label})
+					labels = append(labels, a.label)
+				}
+			}
+			i, done := d.Layout(gtx, theme.Dark(), image.Pt(10, 10), 300, items, -1, DropdownStyle{Pad: 6})
+			if i >= 0 {
+				picked = labels[i]
+			}
+			if done {
+				open = false
+			}
+		}
+		r.Frame(&ops)
+	}
+	d.Open(time.Unix(1e9, 0))
+	frame()
+	frame()
+	r.Queue(
+		key.EditEvent{Text: "echo"},
+		key.Event{Name: key.NameReturn, State: key.Press},
+	)
+	frame()
+	if picked != "Echo" || open {
+		t.Fatalf("picked=%q open=%v; want %q, false", picked, open, "Echo")
+	}
+}

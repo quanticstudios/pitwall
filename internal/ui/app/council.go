@@ -145,27 +145,8 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 
 // seatUsage is provider's weekly usage percent, -1 when no window is
 // known, and its highest window's, which sit_out_at compares.
-// shortcut: reads the agent's main limits only, as the meter's label says
-// "weekly"; a model-group limit (Codex spark, Antigravity) shows its
-// agent's main one. Upgrade with fleet's checkUsage if that misleads.
 func seatUsage(limits []flow.Limit, provider model.Provider, now time.Time) (weekly int, peak float64) {
-	weekly = -1
-	for _, l := range limits {
-		if l.Provider != provider || l.Name != "" || l.ID != "" || l.Profile != "" {
-			continue
-		}
-		for _, w := range l.Windows {
-			// A window past its reset has no reading of the new one.
-			if w.Used < 0 || !w.Resets.IsZero() && !now.Before(w.Resets) {
-				continue
-			}
-			peak = max(peak, w.Used)
-			if w.Minutes >= 7*24*60 || weekly < 0 && w.Minutes == 0 {
-				weekly = max(weekly, int(w.Used+0.5))
-			}
-		}
-	}
-	return weekly, peak
+	return flow.SeatUsage(limits, provider, now)
 }
 
 // lastAssistantText is the text of snap's last reply, "" for none.

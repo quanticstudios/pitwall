@@ -29,13 +29,6 @@ import (
 // opinion's review does. internal/council runs the rounds; this file
 // starts the seats and sends each step's files.
 
-// councilReadOnly adds Antigravity's plan mode to Second opinion's flags.
-var councilReadOnly = map[string][]string{
-	"claude": readOnly["claude"],
-	"codex":  readOnly["codex"],
-	"agy":    {"--mode", "plan"},
-}
-
 // councilDir is where a council's brief and round files go.
 func councilDir() string { return filepath.Join(config.StateDir(), "council") }
 
@@ -204,8 +197,8 @@ func (d *Daemon) councilSeats(ctx context.Context, s config.Settings, programs m
 		seats = append(seats, st)
 		last := &seats[len(seats)-1]
 		base := strings.TrimSuffix(filepath.Base(p.Agent), ".exe")
-		flags, ok := councilReadOnly[base]
-		if !ok {
+		flags := council.ReadOnlyFlags(p.Agent)
+		if flags == nil {
 			last.Reason = fmt.Sprintf("pitwall has no read-only mode for %s", base)
 			continue
 		}
