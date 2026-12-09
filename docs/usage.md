@@ -1169,15 +1169,33 @@ type and press Ctrl+Enter to convene; it also lists the context chips, the
 seats with each one's weekly limit, and the rounds. When a council cannot
 start on that tab, Convene shows the reason in place of the Convene
 button, with a Set up seats button when fewer than two seats are
-configured. Deliberate shows each seat's
-position by round, marks a seat that moved, and streams the rebuttals as
-they come; Space peeks at a seat's own pane. Verdict lists the points the
-seats agreed on, each split with every seat's vote, and the text the tab's
-agent gets, with Follow up, Copy and Send. The tab's "…" menu has Ask the
-council under Second opinion, greyed out with the reason when no council
-can start, and so does a selection in a chat reply. While a council sits,
-the tab's row shows a Council chip with how many seats have answered the
-round, and the chat shows one line about it.
+configured. Once a council starts, the tab shows the question capped to two
+lines (with Show all), a four-step progress bar (Answers, Rebuttals,
+Verdict, Queued) with the elapsed clock, the positions board, a tally line,
+the Verdict card once the chair begins, and the replies newest first; once
+the verdict is in, its card moves above the board so Copy and Send stay in
+view without scrolling. While a seat works, its board cell turns a spinner
+in the seat's color (or a still colored dot under reduce_motion) beside
+what it is doing (Reading and the base name of a file read from its session
+file, Searching, Thinking, Writing, or Starting), showing a cell timer only
+when it differs from the step clock; clicking a working cell peeks at its
+pane, as Space does. When a seat finishes a round, its position lands as a
+neutral-hued chip (with a yellow moved mark in round 2 if it changed), and
+clicking that cell opens its reply and scrolls to it. Sat-out, failed, and
+stopped seats stay on the board with their reason, and missed rounds say
+Skipped. Collapsed replies keep one line with inline code spans and Show
+all at the end, Show all renders full Markdown, and a writing seat shows
+its newest words with a blinking cursor only after real text arrives. The
+Verdict card streams the chair's words, renders Markdown when opened, and
+holds Copy and where the verdict was queued (or Send when held, and Ask
+again if the chair failed); Follow up returns to Convene.
+The tab's "…" menu has Ask the council under Second opinion, greyed out
+with the reason when no council can start, and so does a selection in a
+chat reply. While a council sits, the tab's row shows a Council chip with
+how many seats have answered the round, and the chat bar turns a spinner
+beside each seat's current state and the elapsed clock; once the verdict is
+in, the chat bar adds an × button to dismiss it until a new council starts
+on that tab.
 
 Settings, Council picks the seats from your agent presets, the chair, the
 rounds, whether the verdict goes to the agent by itself, and the usage

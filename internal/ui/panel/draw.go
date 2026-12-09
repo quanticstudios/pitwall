@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -98,6 +99,19 @@ func ring(gtx layout.Context, off image.Point, d int, w float32, c color.NRGBA) 
 	in := int(w / 2)
 	e := clip.Ellipse{Min: off.Add(image.Pt(in, in)), Max: off.Add(image.Pt(d-in, d-in))}
 	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: e.Path(gtx.Ops), Width: w}.Op())
+}
+
+// Spinner draws a 0.8s spinning ring in c, or under reduce_motion a still dot
+// in c so a working indicator never looks like a frozen spinner.
+func Spinner(gtx layout.Context, d int, bg, c color.NRGBA, t float64) layout.Dimensions {
+	if anim.Reduced() {
+		dot := max(6, d*7/10)
+		off := image.Pt((d-dot)/2, (d-dot)/2)
+		circle(gtx, off, dot, theme.Mix(bg, c, 0.35))
+		ring(gtx, off, dot, float32(gtx.Dp(1.5)), c)
+		return layout.Dimensions{Size: image.Pt(d, d)}
+	}
+	return spinner(gtx, d, bg, c, t)
 }
 
 // spinner is the mock's 0.8s spinning ring, a lit quarter on a faint one.

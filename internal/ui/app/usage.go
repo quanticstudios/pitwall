@@ -74,28 +74,46 @@ func (w *usageWatch) each(st *model.State, ws string, invalidate func(), read fu
 		if p.WorkspaceID != ws || !flow.Reads(p.Provider) || p.Transcript == "" || council.Seat(p.ID) != nil {
 			continue
 		}
-		key := string(p.Provider) + "\x00" + p.Transcript
-		pu := w.panes[p.ID]
-		if pu == nil || pu.key != key {
-			if pu != nil {
-				pu.stop()
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			pu = &paneUsage{key: key, stop: cancel}
-			w.panes[p.ID] = pu
-			go watchFeed(ctx, p.Provider, p.Transcript, func(f flow.Feed) {
-				w.mu.Lock()
-				if w.panes[p.ID] == pu {
-					pu.feed = &f
-				}
-				w.mu.Unlock()
-				invalidate()
-			})
-		}
-		if pu.feed != nil {
-			read(p.ID, pu.feed)
+		if f := w.watchPaneLocked(p, invalidate); f != nil {
+			read(p.ID, f)
 		}
 	}
+}
+
+// paneFeed is pane p's feed, nil until its session file has been read. It
+// starts following p when it is not followed yet; prune stops it when p goes.
+func (w *usageWatch) paneFeed(p *model.Pane, invalidate func()) *flow.Feed {
+	if p == nil || !flow.Reads(p.Provider) || p.Transcript == "" {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.panes == nil {
+		w.panes = map[string]*paneUsage{}
+	}
+	return w.watchPaneLocked(*p, invalidate)
+}
+
+func (w *usageWatch) watchPaneLocked(p model.Pane, invalidate func()) *flow.Feed {
+	key := string(p.Provider) + "\x00" + p.Transcript
+	pu := w.panes[p.ID]
+	if pu == nil || pu.key != key {
+		if pu != nil {
+			pu.stop()
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		pu = &paneUsage{key: key, stop: cancel}
+		w.panes[p.ID] = pu
+		go watchFeed(ctx, p.Provider, p.Transcript, func(f flow.Feed) {
+			w.mu.Lock()
+			if w.panes[p.ID] == pu {
+				pu.feed = &f
+			}
+			w.mu.Unlock()
+			invalidate()
+		})
+	}
+	return pu.feed
 }
 
 // prune stops following the panes st no longer has; a nil st stops all.
