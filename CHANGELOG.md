@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.5.7
 
 - Crew: added a segmented **Triage | List** switch in the Crew header (kept per tab, opening on Triage whenever a worker needs you), grouping Triage into Needs you (with in-place numbered answers and **Ask for status** / **Open tab** for silent workers), In flight, Queued, and folded Landed today; redrew List with a six-stage hover-labeled segment bar, readable legend, no side stripe, and a timebox bar that is never red on finished rows; and showed each worker's role face with model badge, role and model words, state, time, and idle reason across both Crew views and the phone Crew sheet. (ENG-3736)
 - Council: replaced the Deliberate and Verdict views with a single board-first layout (two-line question with Show all, four-step Answers/Rebuttals/Verdict/Queued progress bar, positions board showing each working seat's latest tool call or state with a seat-colored spinner or still dot under `reduce_motion` and deduplicated timer, neutral-hued position chips with yellow moved marks, sat-out/failed/stopped/skipped cells, per-position tally line, Verdict card moving above the board once ready with Copy and Queued/Send actions, and newest-first replies with inline Show all, `mdview` Markdown when opened, and the newest 16 live words with a cursor only after real text arrives); the chat's council bar now turns an animated spinner and names each seat's live state with the elapsed clock, and adds an × button to dismiss the bar once the verdict is in (reappearing on the next council). (ENG-3800)
