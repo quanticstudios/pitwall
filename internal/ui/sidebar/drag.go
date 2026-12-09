@@ -50,6 +50,7 @@ type elem struct {
 	x        int    // a grouped tab's indent
 	top, bot int
 	head     int // a header's own top, below its separator
+	tray     int // a group header's tray bottom: its last row's, or its own
 }
 
 func (e elem) key() string { return string(e.kind) + e.id }
