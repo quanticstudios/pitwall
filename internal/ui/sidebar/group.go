@@ -18,6 +18,10 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
+// trayFill is the faint fill behind a group's header and tabs, two fifths
+// of the way from Sidebar to Surface.
+func trayFill(th *theme.Theme) color.NRGBA { return theme.Mix(th.Sidebar, th.Surface, 0.4) }
+
 func (s *Sidebar) projectHeader(gtx layout.Context, v *view, p model.Project) layout.Dimensions {
 	th := v.th
 	ps := s.project(p.ID)
@@ -32,7 +36,7 @@ func (s *Sidebar) projectHeader(gtx layout.Context, v *view, p model.Project) la
 		paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(image.Rect(0, 0, w, h), gtx.Dp(8)).Op(gtx.Ops))
 	}
 	summary := groupSummary(v, v.groupTabs(p.ID))
-	bg := th.Sidebar
+	bg := trayFill(th)
 	switch {
 	case cursor:
 		bg = cursorFill(th, th.Sidebar, false)

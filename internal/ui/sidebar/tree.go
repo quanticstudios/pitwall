@@ -73,11 +73,12 @@ func (s *Sidebar) place(gtx layout.Context, v *view) ([]elem, int) {
 			endRun()
 			top := y
 			if i > 0 {
-				y += gtx.Dp(6) + 1 // mt-1.5 border-t
+				y += gtx.Dp(2) // 8dp between trays, with the pt-1.5 below
 			}
 			y += gtx.Dp(6) // pt-1.5, the first group's too
 			head := y
 			y += gtx.Dp(32)
+			gi := len(out)
 			out = append(out, elem{kind: 'g', id: id, group: id, x: in, top: top, bot: y, head: head})
 			if s.isExpanded(id) {
 				for _, ws := range v.byProject[id] {
@@ -88,6 +89,7 @@ func (s *Sidebar) place(gtx layout.Context, v *view) ([]elem, int) {
 				}
 				endRun()
 			}
+			out[gi].tray = y
 			y = s.placeQueue(gtx, v, id, len(out)-1, y)
 		}
 		endRun()
@@ -243,13 +245,12 @@ func (s *Sidebar) tree(gtx layout.Context, v *view, top int) (layout.Dimensions,
 				continue
 			}
 			if e.kind == 'g' {
-				if !inView(y, ey1) && s.groupMenu != e.id && s.appearance != e.id && s.renamingGroup != e.id {
+				ty0, ty1 := y+e.head-e.top, y+max(e.tray, e.bot)-e.top
+				if !inView(y, ty1) && s.groupMenu != e.id && s.appearance != e.id && s.renamingGroup != e.id {
 					continue
 				}
-				if e.head > e.top {
-					sy := y + gtx.Dp(6)
-					paint.FillShape(gtx.Ops, theme.Mix(v.th.Sidebar, v.th.Border, 0.6), clip.Rect{Min: image.Pt(0, sy), Max: image.Pt(w, sy+1)}.Op())
-				}
+				// The tray: a faint fill from the header to the group's last row.
+				paint.FillShape(gtx.Ops, trayFill(v.th), clip.UniformRRect(image.Rect(e.x, ty0, w, ty1), gtx.Dp(10)).Op(gtx.Ops))
 				s.rowAt = image.Pt(gtx.Dp(listPad)+e.x, top+y+e.head-e.top-s.list.Position.Offset)
 				o := op.Offset(image.Pt(e.x, y+e.head-e.top)).Push(gtx.Ops)
 				hg := gtx
