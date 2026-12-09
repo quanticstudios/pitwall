@@ -72,22 +72,24 @@ type Dropdown struct {
 	Empty       string  // shown when items is empty
 	MaxHeight   unit.Dp // caps the scrollable list height when > 0
 
-	opened   time.Time
-	focus    bool      // take the keyboard on the next frame
-	prev     event.Tag // what had the keyboard before
-	hi       int       // the keyboard row
-	keyed    bool      // an arrow key moved hi: draw it
-	backdrop int
-	blocker  int
-	panel    int
-	list     layout.List
-	rect     image.Rectangle // where Layout last drew the list
+	opened        time.Time
+	focus         bool       // take the keyboard on the next frame
+	prev          event.Tag  // what had the keyboard before
+	hi            int        // the keyboard row
+	keyed         bool       // an arrow key moved hi: draw it
+	searchChanged bool       // Search text changed this frame; reset hi to first pickable
+	pendingKeys   []key.Name // nav/confirm keys drained before Search.Update so Editor doesn't swallow them
+	backdrop      int
+	blocker       int
+	panel         int
+	list          layout.List
+	rect          image.Rectangle // where Layout last drew the list
 }
 
 // Open readies d for a list opening now: the keyboard moves to it on its
 // next Layout, starting on the picked row.
 func (d *Dropdown) Open(now time.Time) {
-	d.opened, d.focus, d.hi, d.keyed = now, true, -1, false
+	d.opened, d.focus, d.hi, d.keyed, d.searchChanged, d.pendingKeys = now, true, -1, false, false, nil
 	d.list.Position = layout.Position{}
 }
 
@@ -171,6 +173,45 @@ func stepPickable(items []DropdownItem, cur, delta int) int {
 	return -1
 }
 
+// UpdateSearch drains pending edits on d.Search and returns its current text.
+// Call it before building filtered items so Enter in the same frame picks the
+// first matching item rather than a stale pre-filter row.
+func (d *Dropdown) UpdateSearch(gtx layout.Context) string {
+	if d.Search == nil {
+		return ""
+	}
+	// Pull navigation/confirm keys before Editor.Update consumes them.
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Focus: d.Search, Name: key.NameUpArrow},
+			key.Filter{Focus: d.Search, Name: key.NameDownArrow},
+			key.Filter{Focus: d.Search, Name: key.NameReturn},
+			key.Filter{Focus: d.Search, Name: key.NameEnter},
+			key.Filter{Focus: d.Search, Name: key.NameEscape},
+		)
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			d.pendingKeys = append(d.pendingKeys, e.Name)
+		}
+	}
+	d.Search.SingleLine = true
+	d.Search.Submit = false
+	for {
+		ev, ok := d.Search.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.ChangeEvent); ok {
+			d.list.Position = layout.Position{}
+			d.searchChanged = true
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+	return d.Search.Text()
+}
+
 // Layout draws the list with its top-left at at, w wide, over everything
 // else (it is deferred), with row sel picked (-1 for none). It returns the
 // row picked this frame, or -1, and whether the list should close: after
@@ -217,6 +258,14 @@ func (d *Dropdown) Layout(gtx layout.Context, th *theme.Theme, at image.Point, w
 		d.prev = gtx.Source.Focus()
 		gtx.Execute(key.FocusCmd{Tag: focusTag})
 	}
+	if d.Search != nil {
+		d.UpdateSearch(gtx)
+		if d.searchChanged {
+			d.searchChanged = false
+			d.hi = firstPickable(items)
+			d.keyed = d.hi >= 0
+		}
+	}
 	if d.Search != nil && (d.hi < 0 || d.hi >= len(items) || !items[d.hi].pickable()) {
 		d.hi = firstPickable(items)
 		d.keyed = d.hi >= 0
@@ -226,22 +275,6 @@ func (d *Dropdown) Layout(gtx layout.Context, th *theme.Theme, at image.Point, w
 		done = true
 		if p >= 0 {
 			picked = p
-		}
-	}
-	if d.Search != nil {
-		d.Search.SingleLine = true
-		d.Search.Submit = false
-		for {
-			ev, ok := d.Search.Update(gtx)
-			if !ok {
-				break
-			}
-			if _, ok := ev.(widget.ChangeEvent); ok {
-				d.list.Position = layout.Position{}
-				d.hi = firstPickable(items)
-				d.keyed = d.hi >= 0
-				gtx.Execute(op.InvalidateCmd{})
-			}
 		}
 	}
 	if done {
@@ -525,16 +558,19 @@ func (d *Dropdown) keys(gtx layout.Context, target event.Tag, items []DropdownIt
 	for _, k := range []key.Name{key.NameUpArrow, key.NameDownArrow, key.NameReturn, key.NameEnter, key.NameEscape} {
 		filters = append(filters, key.Filter{Focus: target, Name: k})
 	}
+	names := d.pendingKeys
+	d.pendingKeys = nil
 	for {
 		ev, ok := gtx.Event(filters...)
 		if !ok {
-			return -1, false
+			break
 		}
-		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press {
-			continue
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			names = append(names, e.Name)
 		}
-		switch e.Name {
+	}
+	for _, name := range names {
+		switch name {
 		case key.NameEscape:
 			return -1, true
 		case key.NameReturn, key.NameEnter:
@@ -553,4 +589,5 @@ func (d *Dropdown) keys(gtx layout.Context, target event.Tag, items []DropdownIt
 			}
 		}
 	}
+	return -1, false
 }

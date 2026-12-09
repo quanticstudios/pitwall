@@ -393,3 +393,59 @@ func TestDropdownSearchAndGroups(t *testing.T) {
 		t.Fatalf("after Esc: picked=%d open=%v homeFocused=%v; want -1, false, true", picked, open, r.Source().Focused(&home))
 	}
 }
+
+// TestDropdownSearchEditAndEnterSameFrame: typing a query and pressing Enter in
+// the same frame picks the first matching item, not the pre-filter row.
+func TestDropdownSearchEditAndEnterSameFrame(t *testing.T) {
+	var d Dropdown
+	var ed widget.Editor
+	var r input.Router
+	var ops op.Ops
+	btns := make([]widget.Clickable, 3)
+	all := []struct {
+		label string
+		btn   *widget.Clickable
+	}{
+		{"Quill", &btns[0]},
+		{"Luna", &btns[1]},
+		{"Echo", &btns[2]},
+	}
+	open := true
+	picked := ""
+	frame := func() {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(500, 400)), Now: time.Unix(1e9+1, 0)}
+		if open {
+			d.Search = &ed
+			q := d.UpdateSearch(gtx)
+			var items []DropdownItem
+			var labels []string
+			for _, a := range all {
+				if q == "" || a.label == "Echo" && q == "echo" {
+					items = append(items, DropdownItem{Btn: a.btn, Label: a.label})
+					labels = append(labels, a.label)
+				}
+			}
+			i, done := d.Layout(gtx, theme.Dark(), image.Pt(10, 10), 300, items, -1, DropdownStyle{Pad: 6})
+			if i >= 0 {
+				picked = labels[i]
+			}
+			if done {
+				open = false
+			}
+		}
+		r.Frame(&ops)
+	}
+	d.Open(time.Unix(1e9, 0))
+	frame()
+	frame()
+	r.Queue(
+		key.EditEvent{Text: "echo"},
+		key.Event{Name: key.NameReturn, State: key.Press},
+	)
+	frame()
+	if picked != "Echo" || open {
+		t.Fatalf("picked=%q open=%v; want %q, false", picked, open, "Echo")
+	}
+}

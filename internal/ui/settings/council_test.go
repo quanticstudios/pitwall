@@ -184,6 +184,63 @@ func TestCouncilAddSeatPicker(t *testing.T) {
 	if !slices.Contains(p.s.Council.Seats, "Atlas") {
 		t.Fatalf("Enter did not add Atlas: seats=%v", p.s.Council.Seats)
 	}
+
+	// Typing a query and pressing Enter in the same frame picks the filtered item.
+	p.dd = "pick:council.seats.add"
+	p.ddFilter.SetText("")
+	p.ddKit.Open(time.Now())
+	frame()
+	frame()
+	r.Queue(
+		key.EditEvent{Text: "luna"},
+		key.Event{Name: key.NameReturn, State: key.Press},
+	)
+	frame()
+	if !slices.Contains(p.s.Council.Seats, "Luna") {
+		t.Fatalf("same-frame edit+Enter did not add Luna: seats=%v", p.s.Council.Seats)
+	}
+}
+
+// Unsupported agents (no read-only mode) are excluded from eligible seats,
+// named limits match daemon's preset-aware check, and moveSeatTo preserves chair.
+func TestCouncilEligibilityNamedLimitsAndMove(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := councilDemoPresets + `
+[[agents.preset]]
+name = "Echo"
+agent = "opencode"
+args = ["--model", "sonnet"]
+
+[council]
+seats = ["Sage", "Echo", "Atlas"]
+`
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var p Page
+	p.Show(path)
+	loadFleetPage(t, &p, path)
+	now := time.Now()
+	p.Limits = []flow.Limit{
+		{Provider: model.ProviderAntigravity, Name: "Gemini", Seen: now, Windows: []flow.Window{{Minutes: 300, Used: 91, Resets: now.Add(time.Hour)}}},
+	}
+	infos := p.councilSeatInfos(p.s.Council, now)
+	if !infos[0].eligible() {
+		t.Fatalf("Sage should be eligible: %+v", infos[0])
+	}
+	if !infos[1].noReadOnly || infos[1].eligible() {
+		t.Fatalf("Echo (opencode) should be noReadOnly and ineligible: %+v", infos[1])
+	}
+	if !infos[2].hasUse || infos[2].usePct != 91 || !infos[2].sitsOut || infos[2].eligible() {
+		t.Fatalf("Atlas should match named Gemini limit 91%% and sit out: %+v", infos[2])
+	}
+
+	// moveSeatTo moves seat 2 to index 0 while keeping chair on Sage.
+	p.moveSeatTo(p.s.Council.Seats, p.s.Council.Chair, 2, 0)
+	loadFleetPage(t, &p, path)
+	if !slices.Equal(p.s.Council.Seats, []string{"Atlas", "Sage", "Echo"}) || p.s.Council.Chair != "Sage" {
+		t.Fatalf("after moveSeatTo(2,0): seats=%v chair=%q", p.s.Council.Seats, p.s.Council.Chair)
+	}
 }
 
 const councilDemoPresets = `[[agents.preset]]
@@ -223,12 +280,12 @@ func TestCouncilSettingsShots(t *testing.T) {
 	defaultLimits := []flow.Limit{
 		{Provider: model.ProviderClaude, Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 41}}},
 		{Provider: model.ProviderCodex, Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 58}}},
-		{Provider: model.ProviderAntigravity, Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 91}}},
+		{Provider: model.ProviderAntigravity, Name: "Gemini", Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 91}}},
 	}
 	warnLimits := []flow.Limit{
 		{Provider: model.ProviderClaude, Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 41}}},
 		{Provider: model.ProviderCodex, Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 88}}},
-		{Provider: model.ProviderAntigravity, Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 91}}},
+		{Provider: model.ProviderAntigravity, Name: "Gemini", Seen: now, Windows: []flow.Window{{Minutes: 10080, Used: 91}}},
 	}
 
 	shots := []struct {

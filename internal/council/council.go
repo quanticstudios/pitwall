@@ -5,6 +5,7 @@
 package council
 
 import (
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,6 +13,21 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/model"
 )
+
+// ReadOnlyFlags are the CLI flags that start agent in read-only mode for a
+// council seat, or nil when pitwall has no read-only mode for that agent.
+func ReadOnlyFlags(agent string) []string {
+	base := strings.TrimSuffix(filepath.Base(agent), ".exe")
+	switch base {
+	case "claude":
+		return []string{"--permission-mode", "plan"}
+	case "codex":
+		return []string{"-s", "read-only"}
+	case "agy":
+		return []string{"--mode", "plan"}
+	}
+	return nil
+}
 
 // Step is what the daemon does after a change to a council.
 type Step int

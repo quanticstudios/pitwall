@@ -158,7 +158,8 @@ type Page struct {
 	md           modelsPage
 	pr           presetsPage
 	us           usagePage
-	ch           charts // hover and focus in the Timing and Agent errors charts
+	ch           charts      // hover and focus in the Timing and Agent errors charts
+	cDrag        councilDrag // drag-to-reorder state for Council seats
 }
 
 // pending is a recorded chord another action already has.

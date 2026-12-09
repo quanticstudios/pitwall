@@ -187,7 +187,7 @@ func (p *Page) richDropdown(ddKey string, spec dropdownSpec) gl.Widget {
 				p.ddKit.Placeholder = spec.placeholder
 				p.ddKit.Empty = spec.empty
 				p.ddKit.MaxHeight = spec.maxHeight
-				q = strings.TrimSpace(p.ddFilter.Text())
+				q = strings.TrimSpace(p.ddKit.UpdateSearch(gtx))
 			} else {
 				p.ddKit.Search, p.ddKit.Placeholder, p.ddKit.Empty, p.ddKit.MaxHeight = nil, "", "", 0
 			}

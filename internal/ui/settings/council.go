@@ -12,6 +12,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
@@ -21,7 +22,8 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
-	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/council"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
@@ -68,14 +70,32 @@ func (p *Page) saveChair(seats []string, chair string) {
 // moveSeat reorders seat i by d places while keeping the chair on the
 // same seat.
 func (p *Page) moveSeat(seats []string, chair string, i, d int) {
-	next := moved(seats, i, d)
-	if slices.Equal(next, seats) {
+	p.moveSeatTo(seats, chair, i, i+d)
+}
+
+// moveSeatTo moves seat from to index to while keeping the chair on the same seat.
+func (p *Page) moveSeatTo(seats []string, chair string, from, to int) {
+	if from == to || from < 0 || from >= len(seats) || to < 0 || to >= len(seats) {
 		return
 	}
+	next := slices.Clone(seats)
+	v := next[from]
+	next = slices.Delete(next, from, from+1)
+	next = slices.Insert(next, to, v)
 	p.saveSeats(next)
 	if p.err == "" {
 		p.saveChair(next, chair)
 	}
+}
+
+type councilDrag struct {
+	active bool
+	from   int
+	over   int
+	startY float32
+	rowH   int
+	pid    pointer.ID
+	tags   [config.MaxCouncilSeats]int
 }
 
 // removeSeat drops seat i when more than MinCouncilSeats remain, keeping
@@ -97,14 +117,19 @@ func (p *Page) removeSeat(seats []string, chair string, i int) {
 }
 
 type councilSeatInfo struct {
-	name    string
-	found   bool
-	prov    model.Provider
-	sub     string // "agent, model" without CLI flags
-	hasUse  bool
-	usePct  int
-	peak    float64
-	sitsOut bool
+	name       string
+	found      bool
+	noReadOnly bool // daemon has no read-only mode for this preset's agent
+	prov       model.Provider
+	sub        string // "agent, model" without CLI flags
+	hasUse     bool
+	usePct     int
+	peak       float64
+	sitsOut    bool
+}
+
+func (s councilSeatInfo) eligible() bool {
+	return s.found && !s.noReadOnly && !s.sitsOut
 }
 
 // seatSubtitle is "Claude Code, opus, xhigh" without extra CLI flags.
@@ -128,16 +153,13 @@ func (p *Page) councilSeatInfos(c config.CouncilSettings, now time.Time) []counc
 			info.found = true
 			info.prov = agent.Identify("", ps.Agent)
 			info.sub = seatSubtitle(ps)
-			weekly, peak := flow.SeatUsage(p.Limits, info.prov, now)
-			if weekly >= 0 || peak > 0 {
+			info.noReadOnly = council.ReadOnlyFlags(ps.Agent) == nil
+			if peak, known := fleet.PresetUsage(p.Limits, ps, now); known {
 				info.hasUse = true
 				info.peak = peak
-				info.usePct = weekly
-				if peak > float64(weekly) {
-					info.usePct = int(peak + 0.5)
-				}
-				info.sitsOut = c.SitOutAt > 0 && peak >= c.SitOutAt
+				info.usePct = int(peak + 0.5)
 			}
+			info.sitsOut = c.SitOutAt > 0 && fleet.OverLimit(p.Limits, ps, c.SitOutAt, now) != ""
 		}
 		infos[i] = info
 	}
@@ -215,13 +237,16 @@ func (p *Page) councilCard(gtx gl.Context, body gl.Widget) gl.Dimensions {
 func (p *Page) councilFlowCard(gtx gl.Context, c config.CouncilSettings, infos []councilSeatInfo) gl.Dimensions {
 	th := p.th
 	var live []councilSeatInfo
-	var outNames, outPcts []string
+	var outNames, outPcts, unsupportedNames []string
 	var chairNow *councilSeatInfo
 	for i := range infos {
-		if infos[i].sitsOut {
+		switch {
+		case !infos[i].found || infos[i].noReadOnly:
+			unsupportedNames = append(unsupportedNames, infos[i].name)
+		case infos[i].sitsOut:
 			outNames = append(outNames, infos[i].name)
 			outPcts = append(outPcts, fmt.Sprintf("%d%%", infos[i].usePct))
-		} else {
+		default:
 			live = append(live, infos[i])
 			if infos[i].name == c.Chair {
 				chairNow = &live[len(live)-1]
@@ -236,18 +261,24 @@ func (p *Page) councilFlowCard(gtx gl.Context, c config.CouncilSettings, infos [
 		w := gtx.Constraints.Max.X
 		var kids []gl.FlexChild
 
-		// Caption row: title + optional sit-out note.
+		// Caption row: title + optional sit-out / unsupported note.
 		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 			var parts []gl.FlexChild
 			parts = append(parts, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 				return p.text(gtx, weight(th.UIFont, font.Medium), th.Sp(theme.Small), th.Fg, "How a council runs with these settings")
 			}))
+			var notes []string
 			if len(outNames) > 0 {
-				note := fmt.Sprintf("%s would sit out right now (%s used).", joinAnd(outNames), strings.Join(outPcts, ", "))
+				notes = append(notes, fmt.Sprintf("%s would sit out right now (%s used).", joinAnd(outNames), strings.Join(outPcts, ", ")))
+			}
+			if len(unsupportedNames) > 0 {
+				notes = append(notes, fmt.Sprintf("%s cannot start read only.", joinAnd(unsupportedNames)))
+			}
+			if len(notes) > 0 {
 				parts = append(parts,
 					gl.Rigid(gl.Spacer{Width: 10}.Layout),
 					gl.Flexed(1, func(gtx gl.Context) gl.Dimensions {
-						return p.para(gtx, th.UIFont, th.Sp(theme.Small), th.TextQuiet, note)
+						return p.para(gtx, th.UIFont, th.Sp(theme.Small), th.TextQuiet, strings.Join(notes, " "))
 					}),
 				)
 			}
@@ -395,14 +426,14 @@ func (p *Page) councilMarkStack(gtx gl.Context, infos []councilSeatInfo) gl.Dime
 		rrect(gtx, th.SurfaceElevated, image.Rect(ring, ring, sz-ring, sz-ring), (sz-2*ring)/2)
 		if info.found {
 			fg := th.Fg
-			if info.sitsOut {
+			if !info.eligible() {
 				fg = th.TextQuiet
 			}
 			io := op.Offset(image.Pt((sz-is)/2, (sz-is)/2)).Push(gtx.Ops)
 			sidebar.AgentMark(gtx, info.prov, is, fg)
 			io.Pop()
 		}
-		if info.sitsOut {
+		if !info.eligible() {
 			// Soften colored marks too, then draw a subtle diagonal strike.
 			veil := th.SurfaceElevated
 			veil.A = 0xa8
@@ -522,19 +553,95 @@ func (p *Page) councilSeatRow(gtx gl.Context, c config.CouncilSettings, i int, i
 		}
 	}
 
+	// Process grip drag events for reordering.
+	if n > 1 && i < len(p.cDrag.tags) {
+		for {
+			ev, ok := gtx.Event(pointer.Filter{
+				Target: &p.cDrag.tags[i],
+				Kinds:  pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel,
+			})
+			if !ok {
+				break
+			}
+			pe, ok := ev.(pointer.Event)
+			if !ok {
+				continue
+			}
+			switch pe.Kind {
+			case pointer.Press:
+				if pe.Buttons.Contain(pointer.ButtonPrimary) {
+					p.cDrag.active = true
+					p.cDrag.from = i
+					p.cDrag.over = i
+					p.cDrag.startY = pe.Position.Y
+					p.cDrag.pid = pe.PointerID
+				}
+			case pointer.Drag:
+				if p.cDrag.active && p.cDrag.from == i && pe.PointerID == p.cDrag.pid {
+					rh := p.cDrag.rowH
+					if rh <= 0 {
+						rh = gtx.Dp(48)
+					}
+					delta := int(math.Round(float64(pe.Position.Y-p.cDrag.startY) / float64(rh)))
+					p.cDrag.over = min(max(i+delta, 0), n-1)
+				}
+			case pointer.Release:
+				if p.cDrag.active && p.cDrag.from == i && pe.PointerID == p.cDrag.pid {
+					from, to := p.cDrag.from, p.cDrag.over
+					p.cDrag.active = false
+					if from != to {
+						p.moveSeatTo(c.Seats, c.Chair, from, to)
+					}
+				}
+			case pointer.Cancel:
+				if p.cDrag.active && p.cDrag.from == i {
+					p.cDrag.active = false
+				}
+			}
+		}
+	}
+
 	rowHover := chairBtn.Hovered() || upBtn.Hovered() || downBtn.Hovered() || rmBtn.Hovered()
 	padX, padY := gtx.Dp(6), gtx.Dp(6)
 	m := op.Record(gtx.Ops)
 	g := gtx
 	g.Constraints = gl.Constraints{Min: image.Pt(max(0, w-2*padX), 0), Max: image.Pt(max(0, w-2*padX), gtx.Constraints.Max.Y)}
 
-	showBar := w >= gtx.Dp(480)
+	compactBar := w < gtx.Dp(480)
 	barW := gtx.Dp(164)
-	if w < gtx.Dp(620) {
+	if compactBar {
+		barW = gtx.Dp(76)
+	} else if w < gtx.Dp(620) {
 		barW = gtx.Dp(120)
 	}
 
 	var cols []gl.FlexChild
+	// Drag grip handle.
+	if n > 1 && i < len(p.cDrag.tags) {
+		cols = append(cols, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			gw, gh := gtx.Dp(14), gtx.Dp(24)
+			gripCol := theme.Mix(th.SurfaceSecondary, th.TextQuiet, 0.55)
+			if rowHover || (p.cDrag.active && p.cDrag.from == i) {
+				gripCol = th.Muted
+			}
+			r := max(gtx.Dp(1), 1)
+			cx1, cx2 := gw/2-gtx.Dp(2.5), gw/2+gtx.Dp(2.5)
+			cy0, stepY := gh/2-gtx.Dp(4.5), gtx.Dp(4.5)
+			for row := range 3 {
+				cy := cy0 + row*stepY
+				rrect(gtx, gripCol, image.Rect(cx1-r, cy-r, cx1+r, cy+r), r)
+				rrect(gtx, gripCol, image.Rect(cx2-r, cy-r, cx2+r, cy+r), r)
+			}
+			defer clip.Rect{Max: image.Pt(gw, gh)}.Push(gtx.Ops).Pop()
+			if p.cDrag.active && p.cDrag.from == i {
+				pointer.CursorGrabbing.Add(gtx.Ops)
+			} else {
+				pointer.CursorGrab.Add(gtx.Ops)
+			}
+			event.Op(gtx.Ops, &p.cDrag.tags[i])
+			return gl.Dimensions{Size: image.Pt(gw, gh)}
+		}), gl.Rigid(gl.Spacer{Width: 4}.Layout))
+	}
 	// Agent mark.
 	cols = append(cols, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 		box := gtx.Dp(24)
@@ -568,6 +675,12 @@ func (p *Page) councilSeatRow(gtx gl.Context, c config.CouncilSettings, i int, i
 						return p.councilBadge(gtx, bg, fg, "Sits out")
 					}))
 				}
+				if info.noReadOnly {
+					bg, fg := th.Chip(th.Yellow, th.SurfaceSecondary)
+					parts = append(parts, gl.Rigid(gl.Spacer{Width: 6}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+						return p.councilBadge(gtx, bg, fg, "No read-only")
+					}))
+				}
 				return gl.Flex{Alignment: gl.Middle}.Layout(gtx, parts...)
 			}),
 			gl.Rigid(gl.Spacer{Height: 2}.Layout),
@@ -581,12 +694,10 @@ func (p *Page) councilSeatRow(gtx gl.Context, c config.CouncilSettings, i int, i
 		)
 	}))
 
-	// Usage bar column.
-	if showBar {
-		cols = append(cols, gl.Rigid(gl.Spacer{Width: 12}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-			return p.councilUsageBar(gtx, barW, info, c.SitOutAt)
-		}))
-	}
+	// Usage bar column (compact below 480dp rather than hidden).
+	cols = append(cols, gl.Rigid(gl.Spacer{Width: 10}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+		return p.councilUsageBar(gtx, barW, compactBar, info, c.SitOutAt)
+	}))
 
 	// Action buttons: crown, up, down, remove.
 	cols = append(cols, gl.Rigid(gl.Spacer{Width: 12}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
@@ -617,12 +728,23 @@ func (p *Page) councilSeatRow(gtx gl.Context, c config.CouncilSettings, i int, i
 	d := gl.Flex{Alignment: gl.Middle}.Layout(g, cols...)
 	call := m.Stop()
 	sz := image.Pt(w, d.Size.Y+2*padY)
-	if rowHover {
+	p.cDrag.rowH = sz.Y
+	if p.cDrag.active && p.cDrag.from == i {
+		rrect(gtx, theme.Mix(th.SurfaceSecondary, th.Primary, 0.12), image.Rectangle{Max: sz}, gtx.Dp(8))
+	} else if rowHover {
 		rrect(gtx, theme.Mix(th.SurfaceSecondary, th.Fg, 0.04), image.Rectangle{Max: sz}, gtx.Dp(8))
 	}
 	o := op.Offset(image.Pt(padX, padY)).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	o.Pop()
+	if p.cDrag.active && p.cDrag.over == i && p.cDrag.from != i {
+		lh := max(gtx.Dp(2), 2)
+		y := 0
+		if p.cDrag.over > p.cDrag.from {
+			y = sz.Y - lh
+		}
+		rrect(gtx, th.Primary, image.Rect(padX, y, sz.X-padX, y+lh), lh/2)
+	}
 	return gl.Dimensions{Size: sz}
 }
 
@@ -640,12 +762,16 @@ func (p *Page) councilBadge(gtx gl.Context, bg, fg color.NRGBA, label string) gl
 	return gl.Dimensions{Size: sz}
 }
 
-func (p *Page) councilUsageBar(gtx gl.Context, barW int, info councilSeatInfo, sitOutAt float64) gl.Dimensions {
+func (p *Page) councilUsageBar(gtx gl.Context, barW int, compact bool, info councilSeatInfo, sitOutAt float64) gl.Dimensions {
 	th := p.th
 	if !info.hasUse {
 		g := gtx
 		g.Constraints = gl.Constraints{Min: image.Pt(barW, 0), Max: image.Pt(barW, gtx.Constraints.Max.Y)}
-		return p.text(g, th.UIFont, th.Sp(theme.Small), th.TextQuiet, "No usage read")
+		empty := "No usage read"
+		if compact {
+			empty = "No data"
+		}
+		return p.text(g, th.UIFont, th.Sp(theme.Small), th.TextQuiet, empty)
 	}
 	labelCol, fillCol := th.TextQuiet, th.Muted
 	if info.sitsOut {
@@ -653,6 +779,9 @@ func (p *Page) councilUsageBar(gtx gl.Context, barW int, info councilSeatInfo, s
 		fillCol = labelCol
 	}
 	label := fmt.Sprintf("%d%% of its usage window", info.usePct)
+	if compact {
+		label = fmt.Sprintf("%d%% used", info.usePct)
+	}
 	g := gtx
 	g.Constraints = gl.Constraints{Min: image.Pt(barW, 0), Max: image.Pt(barW, gtx.Constraints.Max.Y)}
 	return gl.Flex{Axis: gl.Vertical}.Layout(g,

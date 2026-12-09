@@ -115,6 +115,22 @@ func OverLimit(limits []flow.Limit, preset config.AgentPreset, threshold float64
 	return reason
 }
 
+// PresetUsage is the highest valid usage window percent for preset in limits,
+// matching OverLimit's profile, model and named-limit selection.
+func PresetUsage(limits []flow.Limit, preset config.AgentPreset, now time.Time) (peak float64, known bool) {
+	state := RouteState{Now: now, Limits: limits}.forPreset(preset)
+	forPresetWindows(state, preset, agent.Identify("", preset.Agent), func(_ flow.Limit, w flow.Window, valid bool) {
+		if !valid {
+			return
+		}
+		if !known || w.Used > peak {
+			peak = w.Used
+		}
+		known = true
+	})
+	return peak, known
+}
+
 func (state RouteState) forPreset(preset config.AgentPreset) RouteState {
 	if profile, ok := config.EnvProfile(state.Env); ok {
 		state.Profile = profile
@@ -127,7 +143,7 @@ func (state RouteState) forPreset(preset config.AgentPreset) RouteState {
 	return state
 }
 
-func checkUsage(state RouteState, preset config.AgentPreset, provider model.Provider, threshold float64) (reason string, reset time.Time, unknown bool) {
+func forPresetWindows(state RouteState, preset config.AgentPreset, provider model.Provider, fn func(flow.Limit, flow.Window, bool)) {
 	modelName, _, _ := config.SplitArgs(preset.Agent, preset.Args)
 	if provider == model.ProviderAntigravity {
 		modelName, _ = flow.SplitAntigravityModel(modelName)
@@ -137,51 +153,58 @@ func checkUsage(state RouteState, preset config.AgentPreset, provider model.Prov
 	named := provider == model.ProviderCodex && family == "spark" || slices.ContainsFunc(state.Limits, func(limit flow.Limit) bool {
 		return limit.Provider == provider && (limit.Name != "" || limit.ID != "") && limitApplies(limit, modelName)
 	})
-	var known, resetUnknown bool
-	var highest float64
 	for _, limit := range state.Limits {
 		if limit.Provider != provider || limit.Profile != state.Profile || named != (limit.Name != "" || limit.ID != "") || !limitApplies(limit, modelName) {
 			continue
 		}
 		for _, w := range limit.Windows {
 			// After a reported reset there is no observation of the new window.
-			if limit.Seen.IsZero() ||
-				(w.Minutes > 0 && state.Now.Sub(limit.Seen) > time.Duration(w.Minutes)*time.Minute) ||
-				(w.Resets.IsZero() && w.Minutes <= 0) ||
-				(!w.Resets.IsZero() && !state.Now.Before(w.Resets)) ||
-				!(w.Used >= 0 && w.Used <= 100) {
-				unknown = true
-				continue
-			}
-			known = true
-			if w.Used < threshold {
-				continue
-			}
-			if w.Resets.IsZero() {
-				resetUnknown = true
-			} else if w.Resets.After(reset) {
-				reset = w.Resets
-			}
-			if w.Used > highest {
-				highest = w.Used
-				window := fmt.Sprintf("%dm window", w.Minutes)
-				switch w.Minutes {
-				case 0:
-					window = "usage"
-				case 300:
-					window = "5h"
-				case 10080:
-					window = "weekly"
-				}
-				label := cmp.Or(agent.Command(provider), "agent")
-				label = strings.ToUpper(label[:1]) + label[1:]
-				if limit.Name != "" {
-					label += " " + limit.Name
-				}
-				reason = fmt.Sprintf("%s %s at %g%% (limit %g%%)", label, window, w.Used, threshold)
-			}
+			valid := !limit.Seen.IsZero() &&
+				(w.Minutes <= 0 || state.Now.Sub(limit.Seen) <= time.Duration(w.Minutes)*time.Minute) &&
+				(!w.Resets.IsZero() || w.Minutes > 0) &&
+				(w.Resets.IsZero() || state.Now.Before(w.Resets)) &&
+				w.Used >= 0 && w.Used <= 100
+			fn(limit, w, valid)
 		}
 	}
+}
+
+func checkUsage(state RouteState, preset config.AgentPreset, provider model.Provider, threshold float64) (reason string, reset time.Time, unknown bool) {
+	var known, resetUnknown bool
+	var highest float64
+	forPresetWindows(state, preset, provider, func(limit flow.Limit, w flow.Window, valid bool) {
+		if !valid {
+			unknown = true
+			return
+		}
+		known = true
+		if w.Used < threshold {
+			return
+		}
+		if w.Resets.IsZero() {
+			resetUnknown = true
+		} else if w.Resets.After(reset) {
+			reset = w.Resets
+		}
+		if w.Used > highest {
+			highest = w.Used
+			window := fmt.Sprintf("%dm window", w.Minutes)
+			switch w.Minutes {
+			case 0:
+				window = "usage"
+			case 300:
+				window = "5h"
+			case 10080:
+				window = "weekly"
+			}
+			label := cmp.Or(agent.Command(provider), "agent")
+			label = strings.ToUpper(label[:1]) + label[1:]
+			if limit.Name != "" {
+				label += " " + limit.Name
+			}
+			reason = fmt.Sprintf("%s %s at %g%% (limit %g%%)", label, window, w.Used, threshold)
+		}
+	})
 	if resetUnknown {
 		reset = time.Time{}
 	}
