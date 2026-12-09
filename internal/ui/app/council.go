@@ -101,7 +101,10 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 				reply = r
 			}
 		}
-		cv.Question, cv.From = lastQuestion(reply), cv.Agent+"'s last reply"
+		cv.Question = lastQuestion(reply)
+		if cv.Agent != "" {
+			cv.From = cv.Agent + "'s last reply"
+		}
 		cv.Context = append(cv.Context, panel.CouncilChip{Key: "chat", Label: "This chat since " + in.Feed.Turns[0].Start.Local().Format("15:04")})
 	}
 	if s, ok := st.Stats[ws.ID]; ok {

@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Council: the side panel now always lists the Council tab after Crew on every agent tab, opens Convene with the question prefilled and focused so typing and Ctrl+Enter work right away, and explains why a council cannot start in place of the Convene button (with a Set up seats button to open Settings, Council when fewer than two seats are set). (ENG-3754)
+
 ## v0.5.6
 
 - Chat: messages with several `/skill` or slash commands now send once verbatim as written instead of prepending picked mid-text skills (which made Claude Code split stacked leading skills into two prompts and run the task twice), across desktop and phone; every skill or slash command in a sent message now draws as a chip wherever it sits (start, mid-sentence or adjacent) without breaking across line wraps, while slashes inside words, paths and URLs stay plain text. (ENG-3751)
