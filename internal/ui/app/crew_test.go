@@ -12,6 +12,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -924,5 +925,52 @@ func TestWorkerPeekSourcesAndSubscriptions(t *testing.T) {
 		return l.Text == "Running go test ./internal/ui/panel" && l.Tone == panel.ToneBlue
 	}) {
 		t.Fatalf("new turn peek missing running tool call: %+v", gotNewTurn)
+	}
+}
+
+func TestCrewWorkersIdleReasonsFromFleet(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	ago := func(m int) time.Time { return now.Add(-time.Duration(m) * time.Minute) }
+
+	st := model.State{
+		Workspaces: []model.Workspace{
+			{ID: "lead", Name: "lead", RepoRoot: "/repo"},
+			{ID: "w-rep", Name: "rep", Parent: "lead", RepoRoot: "/repo", Lane: model.Lane{Start: ago(20)}},
+			{ID: "w-silent", Name: "silent", Parent: "lead", RepoRoot: "/repo", Lane: model.Lane{Start: ago(20)}},
+			{ID: "w-unpushed", Name: "unpushed", Parent: "lead", RepoRoot: "/repo", Lane: model.Lane{Start: ago(20)}},
+			{ID: "w-shell", Name: "shell", Parent: "lead", RepoRoot: "/repo", Lane: model.Lane{Start: ago(20)}},
+		},
+		Activities: []model.Activity{
+			{PaneID: "p-rep", WorkspaceID: "w-rep", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: ago(1)},
+			{PaneID: "p-silent", WorkspaceID: "w-silent", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: ago(3)},
+			{PaneID: "p-unpushed", WorkspaceID: "w-unpushed", Provider: model.ProviderClaude, State: model.StateCompleted, ReportStatus: model.ReportDone, UpdatedAt: ago(4)},
+			{PaneID: "p-shell", WorkspaceID: "w-shell", Provider: model.ProviderClaude, State: model.StateWorking, Background: true, UpdatedAt: ago(2)},
+		},
+		Reports: map[string][]model.Report{
+			"lead": {{Tab: "w-rep", At: ago(1), Line: "Picker drawn, keys next"}},
+		},
+		Stats: map[string]model.BranchStats{
+			"w-unpushed": {Ahead: 2, Pushed: false},
+		},
+	}
+
+	u := &ui{b: NewFakeBackend(), th: theme.Dark(), panes: map[string]*paneUI{}}
+	workers := u.crewWorkersAt(&st, st.Workspaces[0], now)
+	byID := map[string]panel.Worker{}
+	for _, w := range workers {
+		byID[w.ID] = w
+	}
+
+	if w := byID["w-rep"]; w.Idle != graph.IdleReported || w.ReportLine != "Picker drawn, keys next" || w.Silent {
+		t.Fatalf("w-rep = (Idle=%q, ReportLine=%q, Silent=%v), want (reported, Picker drawn, keys next, false)", w.Idle, w.ReportLine, w.Silent)
+	}
+	if w := byID["w-silent"]; w.Idle != graph.IdleSilent || !w.Silent {
+		t.Fatalf("w-silent = (Idle=%q, Silent=%v), want (silent, true)", w.Idle, w.Silent)
+	}
+	if w := byID["w-unpushed"]; w.Idle != graph.IdleUnpushed || w.Silent {
+		t.Fatalf("w-unpushed = (Idle=%q, Silent=%v), want (unpushed, false)", w.Idle, w.Silent)
+	}
+	if w := byID["w-shell"]; w.Idle != graph.IdleShell || w.Silent {
+		t.Fatalf("w-shell = (Idle=%q, Silent=%v), want (shell, false)", w.Idle, w.Silent)
 	}
 }

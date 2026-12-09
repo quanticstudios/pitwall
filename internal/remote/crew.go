@@ -10,6 +10,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/crew"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -89,11 +90,26 @@ type WorkerFormButton struct {
 // compatible; all Crew fields are optional and omitempty.
 type Worker struct {
 	model.Worker
+	Title         string             `json:"title,omitempty"`
+	Ticket        string             `json:"ticket,omitempty"`
 	Pane          string             `json:"pane,omitempty"`
 	Chat          string             `json:"chat,omitempty"`
 	Agent         string             `json:"agent,omitempty"`
 	Role          string             `json:"role,omitempty"`
 	Face          *model.AgentFace   `json:"face,omitempty"`
+	Model         string             `json:"model,omitempty"`
+	Effort        string             `json:"effort,omitempty"`
+	Driver        string             `json:"driver,omitempty"`
+	Stage         int                `json:"stage,omitempty"`
+	Timebox       time.Duration      `json:"timebox,omitempty"`
+	Elapsed       time.Duration      `json:"elapsed,omitempty"`
+	StateSince    time.Time          `json:"stateSince,omitzero"`
+	Idle          string             `json:"idle,omitempty"`
+	ReportLine    string             `json:"reportLine,omitempty"`
+	Silent        bool               `json:"silent,omitempty"`
+	FailedChecks  []string           `json:"failedChecks,omitempty"`
+	Additions     int                `json:"additions,omitempty"`
+	Deletions     int                `json:"deletions,omitempty"`
 	State         model.LaneState    `json:"state,omitempty"`
 	StartedAt     time.Time          `json:"startedAt,omitzero"`
 	History       []WorkerEvent      `json:"history,omitempty"`
@@ -170,8 +186,24 @@ func (w Worker) ToCrew() crew.Worker {
 	}
 	return crew.Worker{
 		Worker:       w.Worker,
+		Title:        w.Title,
+		Ticket:       w.Ticket,
 		Agent:        w.Role,
 		Face:         w.Face,
+		Provider:     model.Provider(w.Agent),
+		Model:        w.Model,
+		Effort:       w.Effort,
+		Driver:       w.Driver,
+		Stage:        fleet.Stage(w.Stage),
+		Timebox:      w.Timebox,
+		Elapsed:      w.Elapsed,
+		StateSince:   w.StateSince,
+		Idle:         fleet.IdleKind(w.Idle),
+		ReportLine:   w.ReportLine,
+		Silent:       w.Silent,
+		FailedChecks: w.FailedChecks,
+		Additions:    w.Additions,
+		Deletions:    w.Deletions,
 		PaneID:       w.Pane,
 		ChatID:       w.Chat,
 		State:        st,

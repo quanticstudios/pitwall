@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/crew"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/form"
 	"github.com/quanticstudios/pitwall/internal/logs"
@@ -37,6 +39,13 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string
 	if len(rows) == 0 {
 		return nil, nil
 	}
+	g := fleet.Build(fleet.Input{State: *st, Now: time.Now(), Orchestrator: parentID})
+	lanesByWS := make(map[string]*fleet.Lane, len(rows))
+	for _, l := range g.Lanes() {
+		if l.Workspace != "" {
+			lanesByWS[l.Workspace] = l
+		}
+	}
 	out := make([]remote.Worker, 0, len(rows))
 	var checks []workerCheck
 	for _, row := range rows {
@@ -49,6 +58,41 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string
 		w := st.Workspaces[wi]
 		rw.Role = w.Lane.Agent
 		rw.Face = w.Lane.Face
+		rw.Title = logs.Redact(cmp.Or(w.FleetMeta.Title, row.Name))
+		rw.Ticket = st.Ticket(w)
+		rw.Model, rw.Effort, rw.Driver = w.Lane.Model, w.Lane.Effort, w.Lane.Driver
+		rw.Timebox = w.Lane.Timebox
+		if stats, ok := st.Stats[w.ID]; ok {
+			rw.Additions, rw.Deletions = stats.Additions, stats.Deletions
+		}
+		if fl := lanesByWS[w.ID]; fl != nil {
+			if fl.Title != "" {
+				rw.Title = logs.Redact(fl.Title)
+			}
+			if fl.Ticket != "" {
+				rw.Ticket = fl.Ticket
+			}
+			if fl.CurrentStage != "" && fl.CurrentStage != "done" {
+				rw.Role = fl.CurrentStage
+			} else if fl.Agent != "" {
+				rw.Role = fl.Agent
+			}
+			if fl.Face != nil {
+				rw.Face = fl.Face
+			}
+			rw.Model = cmp.Or(fl.Driver.Model, rw.Model)
+			rw.Effort = cmp.Or(fl.Driver.Effort, rw.Effort)
+			rw.Driver = cmp.Or(fl.Driver.Preset, rw.Driver)
+			rw.Stage = int(fl.Stage)
+			rw.Timebox = cmp.Or(fl.Timebox, rw.Timebox)
+			rw.Elapsed = fl.Elapsed
+			rw.StateSince = fl.StateSince
+			rw.Idle = string(fl.Idle)
+			rw.ReportLine = logs.Redact(fl.ReportLine)
+			rw.Silent = fl.Silent
+			rw.FailedChecks = redactStrings(fl.FailedChecks)
+			rw.Additions, rw.Deletions = fl.Additions, fl.Deletions
+		}
 		var wf *model.Form
 		for i := range d.st.Forms {
 			if d.st.Forms[i].Waits && d.st.Forms[i].WorkspaceID == w.ID {
@@ -98,6 +142,14 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string
 			prov = act.Provider
 		}
 		rw.Pane, rw.Chat, rw.Agent = paneID, chatID, string(prov)
+		if paneID != "" && rw.Model == "" {
+			for _, p := range d.st.Panes {
+				if p.ID == paneID {
+					rw.Model, rw.Effort = p.Model, cmp.Or(rw.Effort, p.Effort)
+					break
+				}
+			}
+		}
 		rw.State = d.st.WorkerLaneState(w)
 		rw.StartedAt = w.Lane.Start
 		if rw.StartedAt.IsZero() {

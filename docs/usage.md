@@ -3045,6 +3045,30 @@ a filename in that same folder. Pitwall only reads portraits inside the agent's
 folder and never follows paths or symlinks outside it; missing, broken or unsafe
 images fall back to the agent's glyph on its color.
 
+#### Crew
+
+Crew in the agent panel has two views behind a segmented **Triage | List**
+switch in its header, kept per tab. Crew opens on **Triage** whenever any
+worker needs you (asking a question, waiting on approval or silent past two
+minutes without a report), and otherwise restores the tab's last choice.
+
+- **Triage** groups workers into **Needs you**, **In flight**, **Queued** and
+  **Landed today** with group counts instead of a legend. **Needs you** answers
+  in place with numbered buttons (`1 Allow`, `2 Deny`, `3 Always allow` when
+  offered) and shows silent workers as `stopped 6m, no report` with **Ask for
+  status** and **Open tab**. **Landed today** folds into one line you can click
+  to open.
+- **List** shows each worker's title, ticket, six-stage segment bar
+  (`Claimed`, `Working`, `Pushed`, `PR`, `CI`, `Merged`) with stage labels on
+  hover and a readable legend below, role and model, state and time, and a
+  timebox bar that is never red on a finished row.
+
+Every row in both views and in the phone Crew sheet shows the worker's role
+face with its model corner badge and words (such as `Engineer · Opus high`),
+along with its state, elapsed time in state (`working 22m`, `idle 4m`), and why
+an idle worker stopped (`reported 1m: ...`, `stopped 3m, no report`, `done 4m,
+not pushed`, or `background shell 2m`).
+
 #### Fleet view
 
 The fleet view has two views behind the **Triage | Timeline** switch in its

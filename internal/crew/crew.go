@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
@@ -81,8 +82,27 @@ type FormButton struct {
 // adds the lane history, PR, queue and peek needed by Crew.
 type Worker struct {
 	model.Worker
+	Title        string // human title (from fleet.Lane.Title when known, else Name)
+	Ticket       string // e.g. "ENG-3741"
+	Repo         string // short repo name, e.g. "pitwall"
 	Agent        string // named agent role
 	Face         *model.AgentFace
+	Provider     model.Provider // provider for the face's model badge
+	Model        string         // model id or short name
+	Effort       string         // effort level, e.g. "high", "medium"
+	Driver       string         // preset fallback when Model is empty
+	Stage        fleet.Stage    // Claimed..Merged, or StageQueued for a planned task
+	QueuedTask   bool           // planned fleet task with no tab yet
+	WaitsFor     string         // ticket or task a queued task waits on
+	Timebox      time.Duration  // lane timebox, 0 when unset
+	Elapsed      time.Duration  // elapsed work time (frozen once done/merged)
+	StateSince   time.Time      // when the worker entered its current state
+	Idle         fleet.IdleKind // why a non-working worker stopped (from fleet)
+	ReportLine   string         // newest line of the worker's last report
+	Silent       bool           // idle without report past fleet.SilentAfter
+	FailedChecks []string       // failed CI check names
+	Additions    int            // branch additions
+	Deletions    int            // branch deletions
 	PaneID       string
 	ChatID       string // non-empty when the worker runs a managed chat (no PTY pane)
 	State        model.LaneState
@@ -343,7 +363,7 @@ func BuildItems(workers []Worker, feed *flow.Feed, now time.Time) []Item {
 	for i := range workers {
 		w := &workers[i]
 		st := w.State
-		if st == "" {
+		if st == "" && !w.QueuedTask {
 			st = model.LaneIdle
 		}
 		start := w.StartedAt
@@ -357,9 +377,16 @@ func BuildItems(workers []Worker, feed *flow.Feed, now time.Time) []Item {
 		if len(w.History) > 0 && w.History[len(w.History)-1].At.After(upd) {
 			upd = w.History[len(w.History)-1].At
 		}
+		if !w.StateSince.IsZero() && w.StateSince.After(upd) {
+			upd = w.StateSince
+		}
+		key := "w:" + w.ID
+		if w.QueuedTask {
+			key = "q:" + cmp.Or(w.ID, w.Ticket, w.Title, w.Name)
+		}
 		workerItems = append(workerItems, Item{
-			Key:     "w:" + w.ID,
-			Name:    w.Name,
+			Key:     key,
+			Name:    cmp.Or(w.Title, w.Name),
 			Group:   InferWorkGroup(w, st),
 			State:   st,
 			Worker:  w,
