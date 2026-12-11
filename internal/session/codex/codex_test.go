@@ -517,3 +517,30 @@ func TestSkillsList(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSet(t *testing.T) {
+	d, rec, _ := start(t, "set.jsonl", session.Config{Model: "gpt-6.1-sol"})
+	ctx := context.Background()
+	if err := d.Set(ctx, session.Settings{Model: "gpt-6.2-sol", Effort: "medium", Mode: "bypassPermissions"}); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u1", Text: "Go"}); err != nil || id != "turn_1" {
+		t.Fatalf("Send 1 = %q, %v; want turn_1", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+
+	if err := d.Set(ctx, session.Settings{Mode: "plan"}); err != nil {
+		t.Fatalf("Set plan: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u2", Text: "Check"}); err != nil || id != "turn_2" {
+		t.Fatalf("Send 2 = %q, %v; want turn_2", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 2)
+
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Set(ctx, session.Settings{Model: "gpt-6.1-sol"}); !errors.Is(err, session.ErrClosed) {
+		t.Errorf("Set after Close = %v, want ErrClosed", err)
+	}
+}

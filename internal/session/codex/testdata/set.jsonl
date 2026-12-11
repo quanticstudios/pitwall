@@ -1,0 +1,15 @@
+{"in":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"pitwall","title":"pitwall","version":"0"},"capabilities":{"experimentalApi":true}}}}
+{"out":{"id":1,"result":{"userAgent":"codex_cli_rs/0.166.0","codexHome":"/home/user/.codex","platformFamily":"unix","platformOs":"linux"}}}
+{"in":{"method":"initialized"}}
+{"in":{"id":2,"method":"thread/start","params":{"approvalPolicy":"on-request","sandbox":"workspace-write","cwd":"$CWD","model":"gpt-6.1-sol"}}}
+{"out":{"id":2,"result":{"thread":{"id":"thr_set"},"model":"gpt-6.1-sol"}}}
+{"in":{"id":3,"method":"skills/list","params":{"cwds":["$CWD"]}}}
+{"out":{"id":3,"result":{"data":[{"cwd":"$CWD","skills":[],"errors":[]}]}}}
+{"in":{"id":4,"method":"turn/start","params":{"threadId":"thr_set","input":[{"type":"text","text":"Go"}],"clientUserMessageId":"u1","model":"gpt-6.2-sol","effort":"medium","approvalPolicy":"never","sandboxPolicy":{"type":"workspaceWrite"}}}}
+{"out":{"id":4,"result":{"turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"thr_set","turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"thr_set","turn":{"id":"turn_1","items":[],"status":"completed"}}}}
+{"in":{"id":5,"method":"turn/start","params":{"threadId":"thr_set","input":[{"type":"text","text":"Check"}],"clientUserMessageId":"u2","model":"gpt-6.2-sol","effort":"medium","approvalPolicy":"on-request","sandboxPolicy":{"type":"readOnly"}}}}
+{"out":{"id":5,"result":{"turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"thr_set","turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"thr_set","turn":{"id":"turn_2","items":[],"status":"completed"}}}}
