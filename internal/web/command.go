@@ -78,6 +78,10 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			c.reply(result(id, "invalid", typ+" needs a sessionId"))
 			return true
 		}
+		if !c.allProviders && s.chatUsesNewProvider(f.SessionID) {
+			c.reply(result(id, "unsupported", fmt.Sprintf("session %s uses a provider outside claude and codex: announce \"allProviders\" in hello.capabilities", f.SessionID)))
+			return true
+		}
 	}
 	var m any
 	switch typ {
@@ -118,7 +122,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			c.reply(result(id, code(err), err.Error()))
 			return true
 		}
-		if !c.allProviders && (s.chatUsesNewProvider(f.SessionID) || deltasHaveNewProvider(d.Snapshot, d.Deltas)) {
+		if !c.allProviders && deltasHaveNewProvider(d.Snapshot, d.Deltas) {
 			c.reply(result(id, "unsupported", fmt.Sprintf("session %s uses a provider outside claude and codex: announce \"allProviders\" in hello.capabilities", f.SessionID)))
 			return true
 		}

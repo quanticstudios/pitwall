@@ -636,7 +636,7 @@ func deltaHasNewProvider(raw []byte) bool {
 		UsageLimit *struct {
 			Provider string `json:"provider"`
 		} `json:"usageLimit"`
-		Patch *struct {
+		Set *struct {
 			Provider   string `json:"provider"`
 			UsageLimit *struct {
 				Provider string `json:"provider"`
@@ -644,7 +644,7 @@ func deltaHasNewProvider(raw []byte) bool {
 			PendingProviderSelection *struct {
 				Mode string `json:"mode"`
 			} `json:"pendingProviderSelection"`
-		} `json:"patch"`
+		} `json:"set"`
 	}
 	if json.Unmarshal(raw, &d) != nil {
 		return false
@@ -664,14 +664,14 @@ func deltaHasNewProvider(raw []byte) bool {
 	if d.UsageLimit != nil && !isLegacyWireProvider(d.UsageLimit.Provider, false) {
 		return true
 	}
-	if d.Patch != nil {
-		if !isLegacyWireProvider(d.Patch.Provider, false) {
+	if d.Set != nil {
+		if !isLegacyWireProvider(d.Set.Provider, false) {
 			return true
 		}
-		if d.Patch.UsageLimit != nil && !isLegacyWireProvider(d.Patch.UsageLimit.Provider, false) {
+		if d.Set.UsageLimit != nil && !isLegacyWireProvider(d.Set.UsageLimit.Provider, false) {
 			return true
 		}
-		if d.Patch.PendingProviderSelection != nil && !isLegacyWireProvider(d.Patch.PendingProviderSelection.Mode, false) {
+		if d.Set.PendingProviderSelection != nil && !isLegacyWireProvider(d.Set.PendingProviderSelection.Mode, false) {
 			return true
 		}
 	}

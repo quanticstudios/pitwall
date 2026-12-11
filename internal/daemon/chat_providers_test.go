@@ -101,6 +101,13 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if got := resolveProviderCommand(model.ProviderAntigravity); got != agy {
 		t.Fatalf("agy on PATH: %q, want %q", got, agy)
 	}
+	// A relative override names the same file from any chat folder.
+	t.Chdir(bin)
+	t.Setenv("PITWALL_AGY_COMMAND", "."+string(filepath.Separator)+filepath.Base(agy))
+	if got := resolveProviderCommand(model.ProviderAntigravity); !filepath.IsAbs(got) || filepath.Base(got) != filepath.Base(agy) {
+		t.Fatalf("relative agy override: %q, want an absolute path", got)
+	}
+	t.Setenv("PITWALL_AGY_COMMAND", "")
 	// Gemini CLI resolves gemini --acp when on PATH.
 	gem := filepath.Join(bin, "gemini")
 	if runtime.GOOS == "windows" {
