@@ -1,4 +1,4 @@
-18.133
+18.134
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -28,7 +28,7 @@ model.FleetPlan{Stacks []model.FleetStack; Tasks []model.FleetTask; Cast map[str
 model.FleetRejection{Preset string; Reason string; UsageUnknown bool}
 model.FleetRoute{UsageUnknown bool; Rejected []model.FleetRejection}
 model.FleetStack{Name string; Branch string; Base string; PR int; Pull *model.PR}
-model.FleetTask{ID string; Ticket string; Title string; Stack string; Lane string; Driver string; Stages []string; Branch string; Onto string; WaitsFor []model.FleetWait; Workspace string; Outcome *model.FleetOutcome}
+model.FleetTask{ID string; Ticket string; Title string; Stack string; Lane string; Driver string; Stages []string; Branch string; Onto string; WaitsFor []model.FleetWait; Workspace string; QueuedAt time.Time; Outcome *model.FleetOutcome}
 model.FleetWait{Task string; Until model.WaitUntil}
 model.Form{ID string; WorkspaceID string; PaneID string; Spec string; Title string; Waits bool; OpenedAt time.Time}
 model.Headline{Turn string; Text string}
@@ -42,7 +42,7 @@ model.MachineLoadDetail{PerCore []int; LoadAvg [3]float64; MemUsedBytes uint64; 
 model.Origin{Daemon string; Session string}
 model.Orphan{Root string; Path string; Branch string; Committed time.Time; Teardown string; Dirty bool}
 model.Overlap{WorkspaceID string; Branch string; Files []string; Conflicts int}
-model.PR{Number int; State model.PRState; Draft bool; URL string; Review model.Review; ChangeRequests []string; Conflicts bool; Checks []model.Check; Head string; Base string; Reason model.Reason; Detail string}
+model.PR{Number int; State model.PRState; Draft bool; URL string; Review model.Review; ChangeRequests []string; Conflicts bool; Checks []model.Check; Head string; Base string; Reason model.Reason; Detail string; MergedAt time.Time}
 model.Pane{ScrollbackFile string; ID string; WorkspaceID string; Cmd []string; Model string; Effort string; Cwd string; Title string; TmuxTitle string; TmuxHoldFailed bool; Exited bool; ExitCode int; ExitUnknown bool; Held bool; Provider model.Provider; SessionID string; LimitResume *model.LimitResume; ResumeCmd []string; Prompt string; LastPromptAt time.Time; AgentMode string; Transcript string; CacheExpires time.Time; CacheHour bool; HooksMissing bool; RemoteControl bool; Env []string; History *model.PaneHistory; Program *model.Program}
 model.PaneHistory{Cols int; SavedAt time.Time; Data []uint8}
 model.Popup{Pane string; Width string; Height string; Title string}

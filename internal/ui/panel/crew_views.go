@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/chatin"
@@ -47,9 +49,9 @@ func (d *drawer) crewTriage() []layout.Widget {
 			hasLanded = true
 		}
 	}
-	if !hasActive && (hasLanded || hasQueued) {
+	if !hasActive {
 		msg := "Nothing is running. Every worker has finished."
-		if !hasLanded {
+		if hasQueued && !hasLanded {
 			msg = "Nothing is running."
 		}
 		out = append(out, pad(2, 4, 8, 4, d.text(d.th.UIFont, unit.Sp(12), d.c.muted, msg, 0)))
@@ -118,9 +120,6 @@ func (d *drawer) triageNeedsCard(it crewItem, listIdx int, now time.Time) layout
 	border := theme.Mix(d.c.bg, d.c.yellow, 0.24)
 	face, roleModel := d.workerRoleModel(w)
 	stateTxt := crew.StateSummary(w, now)
-	if !isNeeds && lu.askedStatus {
-		stateTxt = "asked for a status"
-	}
 	return pad(2, 0, 6, 0, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		var titleW int
@@ -247,16 +246,7 @@ func (d *drawer) triageFlightItem(it crewItem, listIdx int, now time.Time) layou
 
 func (d *drawer) triageFlightRow(it crewItem, lu *laneUI, listIdx int, now time.Time) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		rowBg := d.c.bg
-		filled := false
-		switch {
-		case lu.btn.Pressed():
-			rowBg, filled = d.th.Pressed, true
-		case lu.btn.Hovered():
-			rowBg, filled = d.th.Hover, true
-		case lu.open:
-			rowBg, filled = d.th.Surface, true
-		}
+		rowBg, filled := d.rowStyle(&lu.btn, lu.open)
 		var titleW int
 		dm := clickable(gtx, &lu.btn, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -279,73 +269,36 @@ func (d *drawer) triageFlightRow(it crewItem, lu *laneUI, listIdx int, now time.
 					return rowMid(gtx, ps...)
 				}))
 
-				// Line 2: face + model badge + "Engineer · Opus high" + diff stats.
+				// Line 2: face, "Engineer · Opus high", state, timebox bar, diff stats.
 				if it.Worker != nil {
 					w := it.Worker
 					face, roleModel := d.workerRoleModel(w)
 					rows = append(rows, layout.Rigid(pad(3, 0, 0, 24, func(gtx layout.Context) layout.Dimensions {
+						roleW := gtx.Constraints.Max.X * 45 / 100 // a long role leaves the state room
 						ps := []part{
 							{w: d.workerAvatar(w, face, 15, rowBg)},
-							{gap: gtx.Dp(6), flex: true, w: d.text(d.th.UIFont, unit.Sp(11), d.th.Readable(d.c.muted, rowBg), roleModel, 1)},
+							{gap: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, roleW)
+								return d.text(d.th.UIFont, unit.Sp(11), d.th.Readable(d.c.muted, rowBg), roleModel, 1)(gtx)
+							}},
+							{gap: gtx.Dp(8), flex: true, w: d.stateSummaryRow(w, d.stateTextColor(it, rowBg, now), unit.Sp(11.5), now)},
+						}
+						if w.State == model.LaneWorking && w.Timebox > 0 {
+							ps = append(ps, part{gap: gtx.Dp(8), w: d.compactTimeboxBar(w, rowBg, now)})
 						}
 						if w.Additions > 0 || w.Deletions > 0 {
 							ps = append(ps, part{gap: gtx.Dp(8), w: d.diffStats(w.Additions, w.Deletions, rowBg)})
 						}
 						return rowMid(gtx, ps...)
 					})))
-
-					// Line 3: optional timebox bar (working only) + state, time & idle reason.
-					stateTxt := crew.StateSummary(w, now)
-					stateCol := d.stateTextColor(it, rowBg, now)
-					showBox := w.State == model.LaneWorking && w.Timebox > 0
-					rows = append(rows, layout.Rigid(pad(3, 0, 0, 24, func(gtx layout.Context) layout.Dimensions {
-						var ps []part
-						if showBox {
-							ps = append(ps, part{w: d.compactTimeboxBar(w, rowBg, now)})
-						}
-						ps = append(ps, part{gap: gapIf(showBox, gtx.Dp(8)), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), stateCol, stateTxt, 1)})
-						if showBox {
-							tbCol := d.c.quiet
-							if crew.TimeboxOver(w, now) {
-								tbCol = d.th.Readable(d.c.yellow, rowBg)
-							}
-							ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.MonoFont, unit.Sp(10.5), tbCol, crew.FormatTimebox(crew.WorkerElapsed(w, now), w.Timebox), 1)})
-						}
-						return rowMid(gtx, ps...)
-					})))
 				} else if it.Subagent != nil {
-					s := it.Subagent
-					st := "working " + crew.FormatDuration(now.Sub(s.Start))
-					stCol := d.th.Readable(d.c.blue, rowBg)
-					if s.Failed {
-						st = "failed"
-						stCol = d.th.Readable(d.c.red, rowBg)
-					} else if !s.Running() {
-						st = "done"
-						stCol = d.th.Readable(d.c.green, rowBg)
-					} else {
-						d.p.tick = true
-					}
-					rows = append(rows, layout.Rigid(pad(3, 0, 0, 24, func(gtx layout.Context) layout.Dimensions {
-						var ps []part
-						ps = append(ps, part{w: d.subagentTag()})
-						if s.Type != "" {
-							ps = append(ps, part{gap: gtx.Dp(6), w: d.text(d.th.MonoFont, unit.Sp(10.5), d.c.quiet, s.Type, 1)})
-						}
-						ps = append(ps, part{gap: gtx.Dp(8), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), stCol, st, 1)})
-						return rowMid(gtx, ps...)
-					})))
+					rows = append(rows, layout.Rigid(pad(3, 0, 0, 24, d.subagentMetaRow(it.Subagent, rowBg, now, nil, 14, unit.Sp(11), unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), true))))
 				}
 
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 			}, func(sz image.Point) {
 				if filled {
-					rad := gtx.Dp(6)
-					rr := clip.RRect{Rect: image.Rectangle{Max: sz}, NW: rad, NE: rad, SE: rad, SW: rad}
-					if lu.open {
-						rr.SE, rr.SW = 0, 0
-					}
-					paint.FillShape(gtx.Ops, rowBg, rr.Op(gtx.Ops))
+					d.fillRowBg(gtx, sz, rowBg, lu.open)
 				}
 			})
 		})
@@ -422,16 +375,7 @@ func (d *drawer) triageLandedItem(it crewItem, listIdx int, now time.Time) layou
 	return func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				rowBg := d.c.bg
-				filled := false
-				switch {
-				case lu.btn.Pressed():
-					rowBg, filled = d.th.Pressed, true
-				case lu.btn.Hovered():
-					rowBg, filled = d.th.Hover, true
-				case lu.open:
-					rowBg, filled = d.th.Surface, true
-				}
+				rowBg, filled := d.rowStyle(&lu.btn, lu.open)
 				var titleW int
 				dm := clickable(gtx, &lu.btn, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -463,25 +407,12 @@ func (d *drawer) triageLandedItem(it crewItem, listIdx int, now time.Time) layou
 								return rowMid(gtx, ps...)
 							})))
 						} else if it.Subagent != nil {
-							rows = append(rows, layout.Rigid(pad(2, 0, 0, 24, func(gtx layout.Context) layout.Dimensions {
-								var ps []part
-								ps = append(ps, part{w: d.subagentTag()})
-								if it.Subagent.Type != "" {
-									ps = append(ps, part{gap: gtx.Dp(6), flex: true, w: d.text(d.th.MonoFont, unit.Sp(10.5), d.c.quiet, it.Subagent.Type, 1)})
-								}
-								ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.UIFont, unit.Sp(11), d.th.Readable(d.c.green, rowBg), "done", 1)})
-								return rowMid(gtx, ps...)
-							})))
+							rows = append(rows, layout.Rigid(pad(2, 0, 0, 24, d.subagentMetaRow(it.Subagent, rowBg, now, nil, 13, unit.Sp(11), unit.Sp(11), d.c.quiet, false))))
 						}
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 					}, func(sz image.Point) {
 						if filled {
-							rad := gtx.Dp(6)
-							rr := clip.RRect{Rect: image.Rectangle{Max: sz}, NW: rad, NE: rad, SE: rad, SW: rad}
-							if lu.open {
-								rr.SE, rr.SW = 0, 0
-							}
-							paint.FillShape(gtx.Ops, rowBg, rr.Op(gtx.Ops))
+							d.fillRowBg(gtx, sz, rowBg, lu.open)
 						}
 					})
 				})
@@ -502,9 +433,15 @@ func (d *drawer) triageLandedItem(it crewItem, listIdx int, now time.Time) layou
 func (d *drawer) crewList() []layout.Widget {
 	now := d.in.Now
 	var out []layout.Widget
-	for i, it := range d.crewItems {
+	for _, it := range d.crewItems {
+		if it.Worker != nil && it.Worker.QueuedTask {
+			continue
+		}
 		listIdx := 1 + len(out)
-		out = append(out, d.listCardItem(it, i > 0, listIdx, now))
+		out = append(out, d.listCardItem(it, len(out) > 0, listIdx, now))
+	}
+	if len(out) == 0 {
+		return []layout.Widget{pad(2, 4, 8, 4, d.text(d.th.UIFont, unit.Sp(12), d.c.muted, "No active or finished workers. Switch to Triage to see queued work.", 0))}
 	}
 	out = append(out, d.crewListLegend())
 	return out
@@ -526,18 +463,7 @@ func (d *drawer) listCardItem(it crewItem, topRule bool, listIdx int, now time.T
 func (d *drawer) listCard(it crewItem, lu *laneUI, topRule bool, listIdx int, now time.Time) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		w := it.Worker
-		rowBg := d.c.bg
-		filled := false
-		if w == nil || !w.QueuedTask {
-			switch {
-			case lu.btn.Pressed():
-				rowBg, filled = d.th.Pressed, true
-			case lu.btn.Hovered():
-				rowBg, filled = d.th.Hover, true
-			case lu.open:
-				rowBg, filled = d.th.Surface, true
-			}
-		}
+		rowBg, filled := d.rowStyle(&lu.btn, lu.open)
 		var titleW int
 		var stageRect image.Rectangle
 		var stageBoxW int
@@ -603,13 +529,23 @@ func (d *drawer) listCard(it crewItem, lu *laneUI, topRule bool, listIdx int, no
 						shortState = crew.IdleReasonText(fleet.IdleReported, "", crew.WorkerStateDuration(w, now))
 						quoteLine = firstLine(w.ReportLine)
 					}
+					_, tailState := crew.StateSummaryParts(w, now)
 					rows = append(rows, layout.Rigid(pad(6, 0, 0, 0, func(gtx layout.Context) layout.Dimensions {
 						var ps []part
 						ps = append(ps, part{w: d.listStatusMark(it, rowBg)})
 						ps = append(ps, part{gap: gtx.Dp(6), w: d.workerAvatar(w, face, 16, rowBg)})
-						ps = append(ps, part{gap: gtx.Dp(6), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), roleModel, 1)})
-						if shortState != "" {
-							ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.UIFont, unit.Sp(11.5), stateCol, shortState, 1)})
+						if tailState != "" && quoteLine == "" {
+							roleW := gtx.Constraints.Max.X * 45 / 100 // a long role leaves the state room
+							ps = append(ps, part{gap: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, roleW)
+								return d.text(d.th.UIFont, unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), roleModel, 1)(gtx)
+							}})
+							ps = append(ps, part{gap: gtx.Dp(8), flex: true, w: d.stateSummaryRow(w, stateCol, unit.Sp(11.5), now)})
+						} else {
+							ps = append(ps, part{gap: gtx.Dp(6), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), roleModel, 1)})
+							if shortState != "" {
+								ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.UIFont, unit.Sp(11.5), stateCol, shortState, 1)})
+							}
 						}
 						return rowMid(gtx, ps...)
 					})))
@@ -619,34 +555,10 @@ func (d *drawer) listCard(it crewItem, lu *laneUI, topRule bool, listIdx int, no
 
 					// Line 4: timebox bar (never red on a finished row).
 					if !w.QueuedTask && w.Timebox > 0 {
-						rows = append(rows, layout.Rigid(pad(6, 0, 0, 0, d.listTimeboxBar(w, it, rowBg, now))))
+						rows = append(rows, layout.Rigid(pad(6, 0, 0, 0, d.listTimeboxBar(w, rowBg, now))))
 					}
 				} else if it.Subagent != nil {
-					s := it.Subagent
-					st := "working " + crew.FormatDuration(now.Sub(s.Start))
-					stCol := d.th.Readable(d.c.blue, rowBg)
-					if s.Failed {
-						st = "failed"
-						stCol = d.th.Readable(d.c.red, rowBg)
-					} else if !s.Running() {
-						st = "done"
-						stCol = d.th.Readable(d.c.green, rowBg)
-					} else {
-						d.p.tick = true
-					}
-					rows = append(rows, layout.Rigid(pad(6, 0, 0, 0, func(gtx layout.Context) layout.Dimensions {
-						ps := []part{
-							{w: d.listStatusMark(it, rowBg)},
-							{gap: gtx.Dp(6), w: d.subagentTag()},
-						}
-						if s.Type != "" {
-							ps = append(ps, part{gap: gtx.Dp(6), flex: true, w: d.text(d.th.MonoFont, unit.Sp(11), d.c.quiet, s.Type, 1)})
-						} else {
-							ps = append(ps, part{flex: true, w: spacer1})
-						}
-						ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.UIFont, unit.Sp(11.5), stCol, st, 1)})
-						return rowMid(gtx, ps...)
-					})))
+					rows = append(rows, layout.Rigid(pad(6, 0, 0, 0, d.subagentMetaRow(it.Subagent, rowBg, now, d.listStatusMark(it, rowBg), 14, unit.Sp(11.5), unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), false))))
 				}
 
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
@@ -655,12 +567,7 @@ func (d *drawer) listCard(it crewItem, lu *laneUI, topRule bool, listIdx int, no
 					paint.FillShape(gtx.Ops, d.c.border, clip.Rect{Max: image.Pt(sz.X, max(1, gtx.Dp(1)))}.Op())
 				}
 				if filled {
-					rad := gtx.Dp(6)
-					rr := clip.RRect{Rect: image.Rectangle{Max: sz}, NW: rad, NE: rad, SE: rad, SW: rad}
-					if lu.open {
-						rr.SE, rr.SW = 0, 0
-					}
-					paint.FillShape(gtx.Ops, rowBg, rr.Op(gtx.Ops))
+					d.fillRowBg(gtx, sz, rowBg, lu.open)
 				}
 			})
 		}
@@ -689,17 +596,13 @@ func (d *drawer) listCard(it crewItem, lu *laneUI, topRule bool, listIdx int, no
 			}
 		}
 
-		var dm layout.Dimensions
-		if w != nil && w.QueuedTask {
-			dm = cardBody(gtx)
-		} else {
-			dm = clickable(gtx, &lu.btn, cardBody)
-		}
+		dm := clickable(gtx, &lu.btn, cardBody)
 
 		// Register stage segment hover hitbox with PassOp so clicks toggle the card.
 		if w != nil && stageBoxW > 0 {
 			sy := gtx.Dp(31) // right over Line 2's segment bar
 			sh := gtx.Dp(14)
+			gap := gtx.Dp(3)
 			off := op.Offset(image.Pt(stageRect.Min.X, sy)).Push(gtx.Ops)
 			pass := pointer.PassOp{}.Push(gtx.Ops)
 			area := clip.Rect(image.Rect(0, 0, stageBoxW, sh)).Push(gtx.Ops)
@@ -708,13 +611,13 @@ func (d *drawer) listCard(it crewItem, lu *laneUI, topRule bool, listIdx int, no
 			pass.Pop()
 			off.Pop()
 			if lu.stageHover && !d.p.menuOpen {
-				idx := hitStageSegment(stageBoxW, gtx.Dp(3), int(math.Round(float64(lu.stageX))))
-				if idx >= 0 {
-					tip := crew.StageTooltip(w, idx, now)
-					segW := (stageBoxW - 5*gtx.Dp(3)) / 6
-					sx0 := stageRect.Min.X + idx*(segW+gtx.Dp(3))
-					d.armCrewTip(gtx, it.Key+":stage:"+strconv.Itoa(idx), tip, crewTrackTipDelay, listIdx, image.Rect(sx0, sy, sx0+segW, sy+sh), kit.Above)
-					return dm
+				if bounds, ok := stageSegmentBounds(stageBoxW, gap); ok {
+					if idx := hitStageSegment(stageBoxW, gap, int(math.Round(float64(lu.stageX)))); idx >= 0 {
+						tip := crew.StageTooltip(w, idx, now)
+						b := bounds[idx]
+						d.armCrewTip(gtx, it.Key+":stage:"+strconv.Itoa(idx), tip, crewTrackTipDelay, listIdx, image.Rect(stageRect.Min.X+b[0], sy, stageRect.Min.X+b[1], sy+sh), kit.Above)
+						return dm
+					}
 				}
 			}
 		}
@@ -723,54 +626,65 @@ func (d *drawer) listCard(it crewItem, lu *laneUI, topRule bool, listIdx int, no
 	}
 }
 
-func hitStageSegment(barW, gap, px int) int {
-	if barW <= 0 || px < 0 || px >= barW {
-		return -1
-	}
-	segW := float64(barW-5*gap) / 6.0
-	if segW <= 0 {
-		return -1
-	}
-	step := segW + float64(gap)
-	idx := int(float64(px) / step)
-	if idx < 0 {
-		idx = 0
-	}
-	if idx > 5 {
-		idx = 5
-	}
-	return idx
-}
-
-func (d *drawer) drawStageSegments(gtx layout.Context, w *Worker, rowBg color.NRGBA, barW, barH int) layout.Dimensions {
+// stageSegmentBounds computes the [x0, x1] bounds of the six List stage
+// segments, shared by painting, hover hit testing, and tooltip anchoring.
+func stageSegmentBounds(barW, gap int) ([6][2]int, bool) {
+	var bounds [6][2]int
 	if barW <= 0 {
-		return layout.Dimensions{Size: image.Pt(0, barH)}
+		return bounds, false
 	}
-	gap := gtx.Dp(3)
-	rad := gtx.Dp(2)
 	segW := max(2, (barW-5*gap)/6)
-	st := crew.WorkerStage(w)
-	cur := crew.StageIndex(st)
-	idleTrack := theme.Mix(rowBg, d.c.fg, 0.12)
-	passedCol := d.c.green
-	curCol := d.stageCurrentColor(w)
-
 	for i := range 6 {
 		x0 := i * (segW + gap)
 		x1 := x0 + segW
 		if i == 5 {
 			x1 = barW
 		}
+		bounds[i] = [2]int{x0, x1}
+	}
+	return bounds, true
+}
+
+func hitStageSegment(barW, gap, px int) int {
+	bounds, ok := stageSegmentBounds(barW, gap)
+	if !ok || px < 0 || px >= barW {
+		return -1
+	}
+	for i, b := range bounds {
+		if px >= b[0] && px < b[1] {
+			return i
+		}
+		if i < 5 && px >= b[1] && px < bounds[i+1][0] {
+			if px-b[1] < bounds[i+1][0]-px {
+				return i
+			}
+			return i + 1
+		}
+	}
+	return 5
+}
+
+func (d *drawer) drawStageSegments(gtx layout.Context, w *Worker, rowBg color.NRGBA, barW, barH int) layout.Dimensions {
+	bounds, ok := stageSegmentBounds(barW, gtx.Dp(3))
+	if !ok {
+		return layout.Dimensions{Size: image.Pt(0, barH)}
+	}
+	rad := gtx.Dp(2)
+	st := crew.WorkerStage(w)
+	cur := crew.StageIndex(st)
+	idleTrack := theme.Mix(rowBg, d.c.fg, 0.12)
+	passedCol := d.c.green
+	curCol := d.stageCurrentColor(w)
+
+	for i, b := range bounds {
 		col := idleTrack
 		switch {
-		case w.QueuedTask:
-			col = idleTrack
 		case st == fleet.StageMerged || i < cur:
 			col = passedCol
 		case i == cur:
 			col = curCol
 		}
-		paint.FillShape(gtx.Ops, col, clip.UniformRRect(image.Rect(x0, 0, x1, barH), rad).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, col, clip.UniformRRect(image.Rect(b[0], 0, b[1], barH), rad).Op(gtx.Ops))
 	}
 	return layout.Dimensions{Size: image.Pt(barW, barH)}
 }
@@ -793,7 +707,7 @@ func (d *drawer) stageCurrentColor(w *Worker) color.NRGBA {
 	}
 }
 
-func (d *drawer) listTimeboxBar(w *Worker, it crewItem, rowBg color.NRGBA, now time.Time) layout.Widget {
+func (d *drawer) listTimeboxBar(w *Worker, rowBg color.NRGBA, now time.Time) layout.Widget {
 	elapsed := crew.WorkerElapsed(w, now)
 	finished := w.State == model.LaneMerged || w.State == model.LaneDone
 	over := crew.TimeboxOver(w, now) // never true on a finished row
@@ -875,19 +789,116 @@ func (d *drawer) crewListLegend() layout.Widget {
 
 // --- Shared Crew view helpers (faces, badges, glyphs, compact meters) ---
 
+func (d *drawer) rowStyle(btn *widget.Clickable, open bool) (color.NRGBA, bool) {
+	switch {
+	case btn.Pressed():
+		return d.th.Pressed, true
+	case btn.Hovered():
+		return d.th.Hover, true
+	case open:
+		return d.th.Surface, true
+	default:
+		return d.c.bg, false
+	}
+}
+
+func (d *drawer) fillRowBg(gtx layout.Context, sz image.Point, bg color.NRGBA, open bool) {
+	rad := gtx.Dp(6)
+	rr := clip.RRect{Rect: image.Rectangle{Max: sz}, NW: rad, NE: rad, SE: rad, SW: rad}
+	if open {
+		rr.SE, rr.SW = 0, 0
+	}
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+}
+
+func (d *drawer) stateSummaryRow(w *Worker, col color.NRGBA, sp unit.Sp, now time.Time) layout.Widget {
+	lead, tail := crew.StateSummaryParts(w, now)
+	if tail == "" {
+		return d.text(d.th.UIFont, sp, col, lead, 1)
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return rowMid(gtx,
+			part{flex: true, w: d.text(d.th.UIFont, sp, col, lead, 1)},
+			part{gap: gtx.Dp(4), w: d.text(d.th.UIFont, sp, col, tail, 1)},
+		)
+	}
+}
+
 func (d *drawer) workerRoleModel(w *Worker) (face *model.AgentFace, text string) {
 	if w == nil {
 		return nil, ""
 	}
 	face = sidebar.FaceFor(nil, w.Agent, w.Face)
 	role := crew.RoleTitle(w.Agent, face)
-	mdl := ""
-	if w.Model != "" {
-		mdl = chatin.DriverLabel(w.Model, w.Effort)
-	} else if w.Driver != "" {
-		mdl = w.Driver
-	}
+	mdl := cmp.Or(chatin.DriverLabel(crew.RosterModelName(w.Model), w.Effort), w.Driver)
 	return face, crew.RoleModelText(role, mdl, w.Provider)
+}
+
+func (d *drawer) subagentMetaRow(s *flow.Subagent, rowBg color.NRGBA, now time.Time, lead layout.Widget, iconDp unit.Dp, metaSp, statusSp unit.Sp, metaCol color.NRGBA, statusFlex bool) layout.Widget {
+	st, stLane, ticking := crew.SubagentStatus(s, now)
+	if ticking {
+		d.p.tick = true
+	}
+	stCol := d.subagentStatusColor(stLane, rowBg)
+	prov, meta := d.subagentMeta(s)
+	return func(gtx layout.Context) layout.Dimensions {
+		var ps []part
+		if lead != nil {
+			ps = append(ps, part{w: lead})
+		}
+		if prov != "" {
+			ps = append(ps, part{gap: gapIf(len(ps) > 0, gtx.Dp(6)), w: d.providerMark(prov, iconDp)})
+		}
+		ps = append(ps, part{gap: gapIf(len(ps) > 0, gtx.Dp(6)), w: d.subagentTag()})
+		if meta != "" {
+			ps = append(ps, part{gap: gtx.Dp(6), flex: !statusFlex, w: d.text(d.th.UIFont, metaSp, metaCol, meta, 1)})
+		} else if !statusFlex {
+			ps = append(ps, part{flex: true, w: spacer1})
+		}
+		ps = append(ps, part{gap: gtx.Dp(8), flex: statusFlex, w: d.text(d.th.UIFont, statusSp, stCol, st, 1)})
+		return rowMid(gtx, ps...)
+	}
+}
+
+func (d *drawer) subagentMeta(s *flow.Subagent) (model.Provider, string) {
+	var prov model.Provider
+	if d.in != nil && d.in.Feed != nil {
+		prov = d.in.Feed.Provider
+	}
+	if prov == "" && d.in != nil && d.in.Pane != nil {
+		prov = d.in.Pane.Provider
+	}
+	var mdl string
+	if s != nil && s.Model != "" {
+		mdl = chatin.DriverLabel(crew.RosterModelName(s.Model), "")
+	} else if d.in != nil && d.in.Pane != nil && d.in.Pane.Model != "" {
+		mdl = chatin.DriverLabel(crew.RosterModelName(d.in.Pane.Model), d.in.Pane.Effort)
+	}
+	var typ string
+	if s != nil {
+		typ = s.Type
+	}
+	return prov, crew.RoleModelText(typ, mdl, prov)
+}
+
+func (d *drawer) subagentStatusColor(st model.LaneState, bg color.NRGBA) color.NRGBA {
+	switch st {
+	case model.LaneWorking:
+		return d.th.Readable(d.c.blue, bg)
+	case model.LaneFailed:
+		return d.th.Readable(d.c.red, bg)
+	case model.LaneDone:
+		return d.th.Readable(d.c.green, bg)
+	default:
+		return d.th.Readable(d.c.muted, bg)
+	}
+}
+
+func (d *drawer) providerMark(prov model.Provider, dp unit.Dp) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		sz := gtx.Dp(dp)
+		return sidebar.AgentMark(gtx, prov, sz, sidebar.AgentColor(prov, d.c.fg))
+	}
 }
 
 func (d *drawer) workerAvatar(w *Worker, face *model.AgentFace, dp unit.Dp, bg color.NRGBA) layout.Widget {
@@ -933,7 +944,7 @@ func (d *drawer) compactTimeboxBar(w *Worker, rowBg color.NRGBA, now time.Time) 
 		fillCol = d.c.yellow
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		bw := gtx.Dp(60)
+		bw := gtx.Dp(32)
 		bh := max(2, gtx.Dp(3))
 		th := gtx.Dp(7)
 		rad := gtx.Dp(2)

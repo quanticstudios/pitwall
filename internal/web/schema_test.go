@@ -20,6 +20,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/model"
 )
 
 const (
@@ -455,5 +459,39 @@ func TestDocsForwardUnixSockets(t *testing.T) {
 		if len(all) < 2 || len(bad) != want {
 			t.Errorf("%s: %d forwards, %d refused (%q), want %d refused", file, len(all), len(bad), bad, want)
 		}
+	}
+}
+
+// TestFleetEventMatchesSchema validates an emitted fleet snapshot frame whose
+// queued task carries QueuedAt against docs/web-protocol.schema.json.
+func TestFleetEventMatchesSchema(t *testing.T) {
+	root := loadSchema(t)
+	st := model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "work"}},
+		Workspaces: []model.Workspace{
+			{ID: "w1", SessionID: "s1", Name: "lead"},
+		},
+		Fleet: map[string]model.FleetPlan{
+			"w1": {
+				Tasks: []model.FleetTask{
+					{
+						ID:       "DEMO-1",
+						Ticket:   "DEMO-1",
+						Title:    "Fix login",
+						Lane:     "normal",
+						QueuedAt: time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC),
+					},
+				},
+			},
+		},
+	}
+	data := fleetData(st, config.Settings{}, "s1")
+	data["type"] = "fleet"
+	var frame any
+	if err := json.Unmarshal(mustJSON(data), &frame); err != nil {
+		t.Fatal(err)
+	}
+	if errs := validate(root, root, frame, "fleet"); len(errs) > 0 {
+		t.Fatalf("emitted fleet event failed schema validation:\n%s", strings.Join(errs, "\n"))
 	}
 }

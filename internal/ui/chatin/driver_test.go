@@ -37,4 +37,11 @@ func TestShortModel(t *testing.T) {
 			t.Errorf("ShortModel(%q) = %q, want %q", tc.id, got, tc.want)
 		}
 	}
+	// Roster short IDs stay unchanged in the shared composer/ledger formatter;
+	// Crew resolves roster labels locally.
+	for _, id := range []string{"neon", "sol", "astra"} {
+		if got := ModelName(id); got != id {
+			t.Errorf("ModelName(%q) = %q, want %q", id, got, id)
+		}
+	}
 }

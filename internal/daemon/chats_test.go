@@ -654,3 +654,42 @@ func TestChatCloseAbortsHungStart(t *testing.T) {
 		t.Fatal("expected error from canceled Start")
 	}
 }
+
+func TestChatPublishesEffectiveSnapshotModelAndEffort(t *testing.T) {
+	cfgDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cfgDir, "settings.json"), []byte(`{"model":"claude-sonnet-4-6","effortLevel":"high"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
+
+	f := &fakes{statsCalls: map[string]int{}}
+	prov := &stubProvider{}
+	sock, stop := runWith(t, f, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	defer stop()
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+	gui.waitState("first tab", func(s model.State) bool { return len(s.Workspaces) == 1 })
+
+	r := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderClaude, Dir: t.TempDir(), Prompt: "hello"})
+	if r.Code != "" || r.Chat == "" {
+		t.Fatalf("new: %+v", r)
+	}
+	drv := prov.driver(t)
+	st := waitChat(gui, "chat defaults published", func(s model.State) bool {
+		c := chatOf(s)
+		return c.ID == r.Chat && c.Model == "claude-sonnet-4-6" && c.Effort == "high"
+	})
+	if ch := chatOf(st); ch.Model != "claude-sonnet-4-6" || ch.Effort != "high" {
+		t.Fatalf("chat defaults = %+v, want claude-sonnet-4-6 / high", ch)
+	}
+
+	drv.event(session.Event{Type: session.EventSettings, Model: "claude-opus-4-6"})
+	st = waitChat(gui, "chat runtime model published", func(s model.State) bool {
+		c := chatOf(s)
+		return c.ID == r.Chat && c.Model == "claude-opus-4-6" && c.Effort == "high"
+	})
+	if ch := chatOf(st); ch.Model != "claude-opus-4-6" || ch.Effort != "high" {
+		t.Fatalf("chat runtime model = %+v, want claude-opus-4-6 / high", ch)
+	}
+}

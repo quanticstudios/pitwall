@@ -472,7 +472,7 @@ func (u *ui) crewWorkersAt(st *model.State, ws model.Workspace, now time.Time) [
 		}
 	}
 	rows := st.WorkRail(ws.ID, host)
-	g := graph.Build(graph.Input{State: *st, Now: now, Orchestrator: ws.ID})
+	g := graph.Build(graph.Input{State: *st, Settings: u.cfg, Now: now, Orchestrator: ws.ID})
 	lanesByWS := map[string]*graph.Lane{}
 	var queuedLanes []*graph.Lane
 	for _, l := range g.Lanes() {
@@ -511,70 +511,18 @@ func applyFleetLane(pw *panel.Worker, st *model.State, l *graph.Lane) {
 	if l == nil {
 		return
 	}
-	if l.Title != "" {
-		pw.Title = l.Title
+	crew.ApplyFleetLane(pw, l)
+	if pw.Face != nil && pw.Agent != "" && pw.Face.Name != "" && pw.Face.Name != pw.Agent {
+		pw.Face = sidebar.FaceFor(st, pw.Agent, nil)
+	} else {
+		pw.Face = sidebar.FaceFor(st, pw.Agent, pw.Face)
 	}
-	if l.Ticket != "" {
-		pw.Ticket = l.Ticket
-	}
-	role := l.Agent
-	if l.CurrentStage != "" && l.CurrentStage != "done" {
-		role = l.CurrentStage
-	}
-	if role != "" {
-		pw.Agent = role
-		pw.Face = sidebar.FaceFor(st, role, cmp.Or(l.Face, pw.Face))
-	} else if l.Face != nil && pw.Face == nil {
-		pw.Face = sidebar.FaceFor(st, "", l.Face)
-	}
-	pw.Provider = cmp.Or(l.Driver.Provider, pw.Provider)
-	pw.Model = cmp.Or(l.Driver.Model, pw.Model)
-	pw.Effort = cmp.Or(l.Driver.Effort, pw.Effort)
-	pw.Driver = cmp.Or(l.Driver.Preset, pw.Driver)
-	if l.Stage != graph.StageQueued {
-		pw.Stage = l.Stage
-	}
-	if l.Timebox > 0 {
-		pw.Timebox = l.Timebox
-	}
-	if l.Elapsed > 0 {
-		pw.Elapsed = l.Elapsed
-	}
-	if !l.StateSince.IsZero() {
-		pw.StateSince = l.StateSince
-	}
-	pw.Idle = l.Idle
-	pw.ReportLine = l.ReportLine
-	pw.Silent = l.Silent
-	if len(l.FailedChecks) > 0 {
-		pw.FailedChecks = slices.Clone(l.FailedChecks)
-	}
-	pw.Additions, pw.Deletions = l.Additions, l.Deletions
 }
 
 func queuedCrewWorker(st *model.State, l *graph.Lane) panel.Worker {
-	var waits string
-	if len(l.WaitsFor) > 0 {
-		waits = cmp.Or(l.WaitsFor[0].Ticket, l.WaitsFor[0].Task)
-	}
-	return panel.Worker{
-		Worker: model.Worker{
-			ID:    l.ID,
-			Name:  cmp.Or(l.Title, l.Ticket, l.Task),
-			Group: model.WorkDone,
-		},
-		Title:      l.Title,
-		Ticket:     l.Ticket,
-		Agent:      l.Agent,
-		Face:       sidebar.FaceFor(st, l.Agent, l.Face),
-		Provider:   l.Driver.Provider,
-		Model:      l.Driver.Model,
-		Effort:     l.Driver.Effort,
-		Driver:     l.Driver.Preset,
-		Stage:      graph.StageQueued,
-		QueuedTask: true,
-		WaitsFor:   waits,
-	}
+	pw := crew.QueuedWorker(l)
+	pw.Face = sidebar.FaceFor(st, pw.Agent, pw.Face)
+	return pw
 }
 
 func (u *ui) crewWorker(st *model.State, w *model.Workspace, row model.Worker, wantPeek bool) panel.Worker {
@@ -652,17 +600,20 @@ func (u *ui) crewWorker(st *model.State, w *model.Workspace, row model.Worker, w
 	if paneID != "" {
 		if p := findPane(st, paneID); p != nil {
 			prov = p.Provider
-			if mdl == "" {
-				mdl = p.Model
-			}
-			if eff == "" {
-				eff = p.Effort
-			}
+			mdl = cmp.Or(mdl, p.Model)
+			eff = cmp.Or(eff, p.Effort)
 		}
 	}
-	if prov == "" && chatID != "" {
+	if chatID != "" {
 		if c := findChat(st, chatID); c != nil {
-			prov = c.Provider
+			prov = cmp.Or(c.Provider, prov)
+			if c.Model != "" {
+				if c.Model != mdl {
+					eff = c.Effort
+				}
+				mdl = c.Model
+			}
+			eff = cmp.Or(c.Effort, eff)
 		}
 	}
 	if prov == "" && act != nil {

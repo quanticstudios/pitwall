@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
@@ -29,15 +30,20 @@ type FleetPage struct {
 // FleetSource provides the phone's read-only fleet data.
 type FleetSource struct {
 	State    func() model.State
+	Settings func() config.Settings
 	Messages func(after FleetCursor, workspace string, limit int) ([]model.FleetMessage, error)
 	Watch    func() (<-chan model.FleetMessage, func())
 }
 
 func (f *FleetSource) snapshots(now time.Time) []fleet.Snapshot {
 	st := f.State()
+	var settings config.Settings
+	if f.Settings != nil {
+		settings = f.Settings()
+	}
 	out := make([]fleet.Snapshot, 0, len(st.Sessions))
 	for _, s := range st.Sessions {
-		v := fleet.SnapshotOfAt(st, s.ID, now)
+		v := fleet.SnapshotOfAtSettings(st, s.ID, now, settings)
 		if len(v.Plans) > 0 || len(v.Graph.Orchestrators) > 0 {
 			out = append(out, v)
 		}

@@ -30,11 +30,12 @@ type WorkerCheck struct {
 
 // WorkerPR is the pull request and CI status of a worker tab.
 type WorkerPR struct {
-	Number int           `json:"number"`
-	State  model.PRState `json:"state"`
-	Draft  bool          `json:"draft,omitempty"`
-	URL    string        `json:"url,omitempty"`
-	Checks []WorkerCheck `json:"checks,omitempty"`
+	Number   int           `json:"number"`
+	State    model.PRState `json:"state"`
+	Draft    bool          `json:"draft,omitempty"`
+	URL      string        `json:"url,omitempty"`
+	Checks   []WorkerCheck `json:"checks,omitempty"`
+	MergedAt time.Time     `json:"mergedAt,omitzero"`
 }
 
 // WorkerPRFromModel converts a model.PR into its phone wire shape, redacting
@@ -44,10 +45,11 @@ func WorkerPRFromModel(pr *model.PR) *WorkerPR {
 		return nil
 	}
 	out := &WorkerPR{
-		Number: pr.Number,
-		State:  pr.State,
-		Draft:  pr.Draft,
-		URL:    pr.URL,
+		Number:   pr.Number,
+		State:    pr.State,
+		Draft:    pr.Draft,
+		URL:      pr.URL,
+		MergedAt: pr.MergedAt,
 	}
 	if len(pr.Checks) > 0 {
 		out.Checks = make([]WorkerCheck, len(pr.Checks))
@@ -64,10 +66,11 @@ func (p *WorkerPR) ToModel() *model.PR {
 		return nil
 	}
 	out := &model.PR{
-		Number: p.Number,
-		State:  p.State,
-		Draft:  p.Draft,
-		URL:    p.URL,
+		Number:   p.Number,
+		State:    p.State,
+		Draft:    p.Draft,
+		URL:      p.URL,
+		MergedAt: p.MergedAt,
 	}
 	if len(p.Checks) > 0 {
 		out.Checks = make([]model.Check, len(p.Checks))
@@ -100,16 +103,18 @@ type Worker struct {
 	Model         string             `json:"model,omitempty"`
 	Effort        string             `json:"effort,omitempty"`
 	Driver        string             `json:"driver,omitempty"`
-	Stage         int                `json:"stage,omitempty"`
+	Stage         fleet.Stage        `json:"stage,omitempty"`
 	Timebox       time.Duration      `json:"timebox,omitempty"`
 	Elapsed       time.Duration      `json:"elapsed,omitempty"`
 	StateSince    time.Time          `json:"stateSince,omitzero"`
-	Idle          string             `json:"idle,omitempty"`
+	Idle          fleet.IdleKind     `json:"idle,omitempty"`
 	ReportLine    string             `json:"reportLine,omitempty"`
 	Silent        bool               `json:"silent,omitempty"`
 	FailedChecks  []string           `json:"failedChecks,omitempty"`
 	Additions     int                `json:"additions,omitempty"`
 	Deletions     int                `json:"deletions,omitempty"`
+	QueuedTask    bool               `json:"queuedTask,omitempty"`
+	WaitsFor      string             `json:"waitsFor,omitempty"`
 	State         model.LaneState    `json:"state,omitempty"`
 	StartedAt     time.Time          `json:"startedAt,omitzero"`
 	History       []WorkerEvent      `json:"history,omitempty"`
@@ -194,16 +199,18 @@ func (w Worker) ToCrew() crew.Worker {
 		Model:        w.Model,
 		Effort:       w.Effort,
 		Driver:       w.Driver,
-		Stage:        fleet.Stage(w.Stage),
+		Stage:        w.Stage,
 		Timebox:      w.Timebox,
 		Elapsed:      w.Elapsed,
 		StateSince:   w.StateSince,
-		Idle:         fleet.IdleKind(w.Idle),
+		Idle:         w.Idle,
 		ReportLine:   w.ReportLine,
 		Silent:       w.Silent,
 		FailedChecks: w.FailedChecks,
 		Additions:    w.Additions,
 		Deletions:    w.Deletions,
+		QueuedTask:   w.QueuedTask,
+		WaitsFor:     w.WaitsFor,
 		PaneID:       w.Pane,
 		ChatID:       w.Chat,
 		State:        st,
@@ -314,6 +321,7 @@ type Subagent struct {
 	ID     string         `json:"id"`
 	Name   string         `json:"name"`
 	Type   string         `json:"type,omitempty"`
+	Model  string         `json:"model,omitempty"`
 	Prompt string         `json:"prompt,omitempty"`
 	Start  time.Time      `json:"start,omitzero"`
 	End    time.Time      `json:"end,omitzero"`
@@ -382,6 +390,7 @@ func FeedFromFlowAt(f flow.Feed, now time.Time) *Feed {
 			ID:     s.ID,
 			Name:   cutRunes(logs.Redact(s.Name), 200),
 			Type:   s.Type,
+			Model:  cutRunes(logs.Redact(s.Model), 120),
 			Prompt: cutRunes(logs.Redact(s.Prompt), 600),
 			Start:  s.Start,
 			End:    s.End,
@@ -435,6 +444,7 @@ func (f *Feed) ToFlow() *flow.Feed {
 				ID:     s.ID,
 				Name:   s.Name,
 				Type:   s.Type,
+				Model:  s.Model,
 				Prompt: s.Prompt,
 				Start:  s.Start,
 				End:    s.End,

@@ -74,6 +74,8 @@ func chatSubagent(it managed.Item) (Subagent, bool) {
 		Role        string `json:"Role"`
 		Type        string `json:"subagent_type"`
 		TypeName    string `json:"TypeName"`
+		Model       string `json:"model"`
+		ModelCap    string `json:"Model"`
 		Prompt      string `json:"prompt"`
 		PromptCap   string `json:"Prompt"`
 	}
@@ -83,6 +85,7 @@ func chatSubagent(it managed.Item) (Subagent, bool) {
 		ID:     cmp.Or(c.CallID, it.ID),
 		Name:   cut(firstLine(cmp.Or(in.Description, in.Role, c.ToolName)), 200),
 		Type:   cmp.Or(in.Type, in.TypeName),
+		Model:  cleanSubagentModel(cmp.Or(in.Model, in.ModelCap)),
 		Prompt: cut(cmp.Or(in.Prompt, in.PromptCap), 2000),
 		Start:  start,
 		Failed: c.Status == "failed",

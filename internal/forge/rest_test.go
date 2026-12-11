@@ -299,8 +299,9 @@ func TestRESTForkPaginationAndMerged(t *testing.T) {
 	f.set("repos/example/widgets/pulls/1", fakeResponse{Body: merged, ETag: "merged-detail"})
 	p.Invalidate(dir)
 	r = p.Poll(context.Background(), []string{dir})[dir]
-	if r.Err != nil || r.PR.State != model.PRMerged {
-		t.Fatalf("merge: %+v", r)
+	wantMergedAt := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+	if r.Err != nil || r.PR.State != model.PRMerged || !r.PR.MergedAt.Equal(wantMergedAt) {
+		t.Fatalf("merge: %+v (want MergedAt %v)", r, wantMergedAt)
 	}
 	p.now = func() time.Time { return time.Now().Add(time.Hour) }
 	if cached := p.Poll(context.Background(), []string{dir})[dir]; cached.Ref != "feature" {

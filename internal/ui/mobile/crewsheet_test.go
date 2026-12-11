@@ -15,6 +15,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -513,7 +514,7 @@ func TestCrewPhoneWorkerRole(t *testing.T) {
 			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			Constraints: layout.Constraints{Max: image.Pt(362, 100)},
 		}
-		crewLaneBar(gtx, th, it, &crewLaneUI{}, th.Surface, nil, 0, false, laneBadges{})
+		crewLaneBar(gtx, th, it, &crewLaneUI{}, th.Surface, nil, 0, false, laneBadges{}, gtx.Now)
 		r.Frame(&ops)
 		got := slices.ContainsFunc(r.AppendSemantics(nil), func(n input.SemanticNode) bool {
 			return strings.Contains(n.Desc.Label, "Reviewer")
@@ -590,7 +591,7 @@ func TestCrewPhoneRoleModelStateAndIdleReasons(t *testing.T) {
 			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			Constraints: layout.Constraints{Max: image.Pt(362, 160)},
 		}
-		crewLaneBarAt(gtx, th, it, &crewLaneUI{}, th.Surface, nil, 0, false, laneBadges{}, now)
+		crewLaneBar(gtx, th, it, &crewLaneUI{}, th.Surface, nil, 0, false, laneBadges{}, now)
 		r.Frame(&ops)
 		var labels []string
 		var walk func([]input.SemanticNode)
@@ -671,7 +672,7 @@ func TestCrewPhoneSizingAxisAndHitTargets(t *testing.T) {
 	lu := &crewLaneUI{}
 	it := crew.Item{Key: "w:1", Name: "eng-3473-very-long-worker-name", State: model.LaneWorking}
 	if sz := measure(func(gtx C) D {
-		return crewLaneBar(gtx, th, it, lu, th.Surface, []crew.Seg{{Start: 0.2, End: 1, State: model.LaneWorking}}, 0, false, laneBadges{})
+		return crewLaneBar(gtx, th, it, lu, th.Surface, []crew.Seg{{Start: 0.2, End: 1, State: model.LaneWorking}}, 0, false, laneBadges{}, gtx.Now)
 	}); sz.Y < 44 {
 		t.Errorf("crewLaneBar height = %ddp, want >= 44dp", sz.Y)
 	}
@@ -1079,5 +1080,118 @@ func TestCrewButtonAndTabMenuOpenSheet(t *testing.T) {
 	}
 	if !c.sheet.open {
 		t.Fatal("tab menu Crew item did not open Crew sheet")
+	}
+}
+
+func TestCrewSheetFleetFallbackAndQueuedTasks(t *testing.T) {
+	th := Theme()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	c := newChat("lead")
+	c.sheet.open = true
+	c.feed = &flow.Feed{
+		Provider: model.ProviderAntigravity,
+		Subagents: []flow.Subagent{
+			{ID: "sa-agy", Name: "Codebase Researcher", Type: "research", Model: "neon", Start: now.Add(-3 * time.Minute)},
+		},
+	}
+	env := chatEnv{
+		Open:   true,
+		Online: true,
+		Now:    now,
+		Tab: remote.Tab{
+			Item: remote.Item{Pane: "lead", Tab: "Lead", Agent: "claude"},
+			ID:   "ws-lead",
+			Workers: []remote.Worker{
+				// Older daemon payload: no Role, Model, Effort, Idle, ReportLine, Title, or StateSince.
+				{
+					Worker: model.Worker{ID: "w-old", Name: "w-old", Group: model.WorkDone, Chip: "idle"},
+					State:  model.LaneIdle,
+				},
+				// Queued plan task delivered on Tab.Workers.
+				{
+					Worker:     model.Worker{ID: "ws-lead/q1", Name: "Docs: phone pairing", Group: model.WorkDone},
+					Title:      "Docs: phone pairing",
+					Ticket:     "ENG-3749",
+					Role:       "docs",
+					Agent:      string(model.ProviderClaude),
+					Model:      "sonnet",
+					Effort:     "high",
+					Stage:      graph.StageQueued,
+					StateSince: now.Add(-6 * time.Minute),
+					QueuedTask: true,
+					WaitsFor:   "ENG-3744",
+				},
+			},
+		},
+		FleetLane: func(wsID string) *graph.Lane {
+			if wsID != "w-old" {
+				return nil
+			}
+			return &graph.Lane{
+				ID:           "w-old",
+				Workspace:    "w-old",
+				Title:        "Harden retry backoff",
+				Ticket:       "ENG-3820",
+				Agent:        "engineer",
+				CurrentStage: "reviewer",
+				Driver:       graph.Driver{Provider: model.ProviderCodex, Model: "gpt-6-2-sol", Effort: "high"},
+				Stage:        graph.StageWorking,
+				StateSince:   now.Add(-2 * time.Minute),
+				Idle:         graph.IdleReported,
+				ReportLine:   "Tests pass",
+			}
+		},
+	}
+
+	var r input.Router
+	var ops op.Ops
+	frame := func() string {
+		ops.Reset()
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(390, 844)),
+			Now:         now,
+		}
+		c.refreshCrew(gtx, env)
+		c.crewSheetLayout(gtx, th, env)
+		r.Frame(&ops)
+		var labels []string
+		var walk func([]input.SemanticNode)
+		walk = func(ns []input.SemanticNode) {
+			for _, n := range ns {
+				if n.Desc.Label != "" {
+					labels = append(labels, n.Desc.Label)
+				}
+				walk(n.Children)
+			}
+		}
+		walk(r.AppendSemantics(nil))
+		return strings.Join(labels, " | ")
+	}
+
+	got := frame()
+	for _, want := range []string{
+		"Harden retry backoff",
+		"Reviewer · Sol high",
+		"reported 2m: Tests pass",
+		"Docs: phone pairing",
+		"Docs writer · Sonnet high",
+		"after ENG-3744 · 6m",
+		"research · Gemini 4 Neon",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("phone Crew sheet missing %q in: %s", want, got)
+		}
+	}
+
+	// Clicking a queued task row must not open a worker drawer.
+	qlu := c.sheet.lane("q:ws-lead/q1")
+	qlu.btn.Click()
+	frame()
+	if qlu.open {
+		t.Fatal("clicking queued task opened a worker drawer on phone Crew sheet")
 	}
 }

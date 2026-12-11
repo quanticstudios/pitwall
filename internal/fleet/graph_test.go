@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -834,5 +835,116 @@ func TestLaneFailedChecks(t *testing.T) {
 	}
 	if got := byID["w-pass"].FailedChecks; len(got) != 0 {
 		t.Errorf("w-pass FailedChecks = %v, want empty", got)
+	}
+}
+
+func TestManagedChatAndQueuedDriverMetadata(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	queuedAt := now.Add(-7 * time.Minute)
+	settings := config.Settings{
+		Presets: []config.AgentPreset{
+			{Name: "Deep", Agent: "claude", Args: []string{"--model", "opus", "--effort", "high"}},
+			{Name: "Quick", Agent: "codex", Args: []string{"-m", "gpt-5.4", "-c", "model_reasoning_effort=medium"}},
+			{Name: "GemPro", Agent: "gemini", Args: []string{"--model", "gemini-2.5-pro"}},
+		},
+		Fleet: config.FleetSettings{
+			On: true,
+			Lanes: []config.LaneSettings{
+				{Name: "small", Preset: "Quick"},
+			},
+		},
+	}
+	st := model.State{
+		Sessions: []model.Session{{ID: "s"}},
+		Workspaces: []model.Workspace{
+			{ID: "lead", SessionID: "s", Name: "lead"},
+			{ID: "w-chat", SessionID: "s", Name: "chat-worker", Parent: "lead", Chat: "c-1", Lane: model.Lane{
+				Agent: "engineer", Model: "claude-sonnet-4-6", Effort: "medium", Start: now.Add(-10 * time.Minute),
+			}},
+			{ID: "w-chat-fallback", SessionID: "s", Name: "chat-fallback", Parent: "lead", Chat: "c-2", Lane: model.Lane{
+				Agent: "engineer", Model: "claude-sonnet-4-6", Effort: "medium", Start: now.Add(-10 * time.Minute),
+			}},
+		},
+		Chats: []model.Chat{
+			{ID: "c-1", WorkspaceID: "w-chat", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high"},
+			{ID: "c-2", WorkspaceID: "w-chat-fallback", Provider: model.ProviderClaude},
+		},
+		Fleet: map[string]model.FleetPlan{
+			"lead": {
+				Cast: map[string]string{"docs": "neon"},
+				Tasks: []model.FleetTask{
+					{ID: "q-deep", Ticket: "ENG-10", Title: "Preset queued", Driver: "Deep", Stages: []string{"engineer"}, QueuedAt: queuedAt},
+					{ID: "q-lane", Ticket: "ENG-12", Title: "Lane queued", Lane: "small", QueuedAt: queuedAt},
+					{ID: "q-unknown", Ticket: "ENG-13", Title: "Unknown preset", Driver: "sonnet high", QueuedAt: queuedAt},
+					{ID: "q-cast", Ticket: "ENG-11", Title: "Cast queued", Stages: []string{"docs"}, QueuedAt: queuedAt},
+					{ID: "q-gemini", Ticket: "ENG-14", Title: "Gemini queued", Driver: "GemPro", QueuedAt: queuedAt},
+				},
+			},
+		},
+	}
+
+	g := Build(Input{State: st, Settings: settings, Now: now, Orchestrator: "lead"})
+	byID := map[string]*Lane{}
+	for _, l := range g.Lanes() {
+		byID[l.ID] = l
+	}
+
+	chatLane := byID["w-chat"]
+	if chatLane == nil {
+		t.Fatal("missing managed chat lane w-chat")
+	}
+	if chatLane.Driver.Provider != model.ProviderClaude || chatLane.Driver.Model != "claude-opus-4-6" || chatLane.Driver.Effort != "high" {
+		t.Fatalf("managed chat live selection = %+v, want claude / claude-opus-4-6 / high", chatLane.Driver)
+	}
+
+	fallbackLane := byID["w-chat-fallback"]
+	if fallbackLane == nil {
+		t.Fatal("missing managed chat lane w-chat-fallback")
+	}
+	if fallbackLane.Driver.Provider != model.ProviderClaude || fallbackLane.Driver.Model != "claude-sonnet-4-6" || fallbackLane.Driver.Effort != "medium" {
+		t.Fatalf("managed chat fallback = %+v, want claude / claude-sonnet-4-6 / medium", fallbackLane.Driver)
+	}
+
+	qDeep := byID["lead/q-deep"]
+	if qDeep == nil {
+		t.Fatal("missing queued lane lead/q-deep")
+	}
+	if qDeep.Driver.Preset != "Deep" || qDeep.Driver.Provider != model.ProviderClaude || qDeep.Driver.Model != "opus" || qDeep.Driver.Effort != "high" {
+		t.Fatalf("queued Deep preset = %+v, want Deep / claude / opus / high", qDeep.Driver)
+	}
+	if !qDeep.StateSince.Equal(queuedAt) {
+		t.Fatalf("queued StateSince = %v, want %v", qDeep.StateSince, queuedAt)
+	}
+
+	qLane := byID["lead/q-lane"]
+	if qLane == nil {
+		t.Fatal("missing queued lane lead/q-lane")
+	}
+	if qLane.Driver.Preset != "Quick" || qLane.Driver.Provider != model.ProviderCodex || qLane.Driver.Model != "gpt-5.4" || qLane.Driver.Effort != "medium" {
+		t.Fatalf("queued lane preset = %+v, want Quick / codex / gpt-5.4 / medium", qLane.Driver)
+	}
+
+	qUnknown := byID["lead/q-unknown"]
+	if qUnknown == nil {
+		t.Fatal("missing queued lane lead/q-unknown")
+	}
+	if qUnknown.Driver.Preset != "sonnet high" || qUnknown.Driver.Provider != "" || qUnknown.Driver.Model != "" || qUnknown.Driver.Effort != "" {
+		t.Fatalf("unconfigured preset should not guess metadata: %+v", qUnknown.Driver)
+	}
+
+	qCast := byID["lead/q-cast"]
+	if qCast == nil {
+		t.Fatal("missing queued lane lead/q-cast")
+	}
+	if qCast.Driver.Provider != model.ProviderAntigravity || qCast.Driver.Model != "neon" {
+		t.Fatalf("queued cast lane = %+v, want antigravity / neon", qCast.Driver)
+	}
+
+	qGem := byID["lead/q-gemini"]
+	if qGem == nil {
+		t.Fatal("missing queued lane lead/q-gemini")
+	}
+	if qGem.Driver.Preset != "GemPro" || qGem.Driver.Provider != model.ProviderGemini || qGem.Driver.Model != "gemini-2.5-pro" || qGem.Driver.Effort != "" {
+		t.Fatalf("queued Gemini preset = %+v, want GemPro / gemini / gemini-2.5-pro / ''", qGem.Driver)
 	}
 }

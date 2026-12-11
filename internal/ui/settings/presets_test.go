@@ -111,3 +111,24 @@ func TestPresetEditorSurvivesSearch(t *testing.T) {
 		t.Fatalf("search kept %d of the editor's %d rows", got, full)
 	}
 }
+
+func TestPresetEditorKeepsModelWithoutEfforts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	src := "[[agents.preset]]\nname = \"Gemini Pro\"\nagent = \"gemini\"\nargs = [\"--model\", \"gemini-2.5-pro\", \"--sandbox\"]\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var p Page
+	p.Show(path)
+	p.s, _ = config.LoadFile(path)
+	p.editPreset(&p.s.Presets[0])
+	if p.pr.model.Text() != "gemini-2.5-pro" || p.pr.extra.Text() != "--sandbox" {
+		t.Fatalf("editor = model %q extra %q, want gemini-2.5-pro / --sandbox", p.pr.model.Text(), p.pr.extra.Text())
+	}
+	p.savePreset()
+	p.s, _ = config.LoadFile(path)
+	want := []string{"--model", "gemini-2.5-pro", "--sandbox"}
+	if len(p.s.Presets) != 1 || !slices.Equal(p.s.Presets[0].Args, want) {
+		t.Fatalf("saved args = %q, want %q", p.s.Presets[0].Args, want)
+	}
+}
