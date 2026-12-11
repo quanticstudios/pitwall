@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -268,12 +269,26 @@ func TestPhoneCrewQueuedOnlyPlanAndChatModel(t *testing.T) {
 						WaitsFor: []model.FleetWait{{Task: "t-0"}},
 						QueuedAt: queuedAt,
 					},
+					{
+						ID:       "t-2",
+						Ticket:   "ENG-3901",
+						Title:    "Deep audit",
+						Driver:   "Deep",
+						QueuedAt: queuedAt,
+					},
 				},
 			},
 		},
 	}
 	o := f.options()
 	o.RemoteDir = t.TempDir()
+	o.Fleet = func() config.Settings {
+		return config.Settings{
+			Presets: []config.AgentPreset{
+				{Name: "Deep", Agent: "claude", Args: []string{"--model", "opus", "--effort", "high"}},
+			},
+		}
+	}
 	d, err := NewWith(o)
 	if err != nil {
 		t.Fatal(err)
@@ -281,7 +296,7 @@ func TestPhoneCrewQueuedOnlyPlanAndChatModel(t *testing.T) {
 	d.mu.Lock()
 	d.st.Workspaces = append(d.st.Workspaces, model.Workspace{
 		ID: "w-chat", SessionID: "s", Name: "chat-worker", Parent: "lead-chat", Chat: "c-1",
-		Lane: model.Lane{Agent: "engineer", Start: now.Add(-5 * time.Minute)},
+		Lane: model.Lane{Agent: "engineer", Model: "claude-sonnet-4-6", Effort: "low", Start: now.Add(-5 * time.Minute)},
 	})
 	d.st.Chats = append(d.st.Chats, model.Chat{
 		ID: "c-1", WorkspaceID: "w-chat", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "medium",
@@ -296,8 +311,8 @@ func TestPhoneCrewQueuedOnlyPlanAndChatModel(t *testing.T) {
 
 	// Queue-only plan still populates Tab.Workers for the phone Crew sheet.
 	leadQ := byID["lead-q"]
-	if leadQ == nil || len(leadQ.Workers) != 1 {
-		t.Fatalf("lead-q workers = %+v, want 1 queued worker", leadQ)
+	if leadQ == nil || len(leadQ.Workers) != 2 {
+		t.Fatalf("lead-q workers = %+v, want 2 queued workers", leadQ)
 	}
 	qw := leadQ.Workers[0]
 	if !qw.QueuedTask || qw.Ticket != "ENG-3900" || qw.Role != "docs" || qw.Model != "sonnet" || qw.Agent != string(model.ProviderClaude) || qw.WaitsFor != "t-0" {
@@ -308,6 +323,10 @@ func TestPhoneCrewQueuedOnlyPlanAndChatModel(t *testing.T) {
 	}
 	if strings.Contains(qw.Title, "sk-1234567890") || strings.Contains(qw.Name, "sk-1234567890") {
 		t.Fatalf("queued phone title leaked secret: %+v", qw)
+	}
+	qDeep := leadQ.Workers[1]
+	if !qDeep.QueuedTask || qDeep.Driver != "Deep" || qDeep.Agent != string(model.ProviderClaude) || qDeep.Model != "opus" || qDeep.Effort != "high" {
+		t.Fatalf("queued Deep preset phone worker = %+v, want Deep / claude / opus / high", qDeep)
 	}
 
 	// Managed chat worker includes Model and Effort from State.Chats.

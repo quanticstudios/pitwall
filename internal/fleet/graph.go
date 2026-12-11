@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/roster"
 )
@@ -61,8 +63,9 @@ const StallAfter = 10 * time.Minute
 
 // Input is what Graph reads.
 type Input struct {
-	State model.State // one session's view
-	Now   time.Time
+	State    model.State // one session's view
+	Settings config.Settings
+	Now      time.Time
 	// Orchestrator limits the graph to one orchestrator tab; "" takes all.
 	Orchestrator string
 	// Subagents is, per worker tab id, its in-process subagents, which the
@@ -273,7 +276,7 @@ func Build(in Input) Graph {
 				orch.Workers++
 				continue
 			}
-			lanes = append(lanes, queued(st, plan, o, t, in.Now))
+			lanes = append(lanes, queued(in, plan, o, t))
 			orch.Queued++
 		}
 		for _, w := range st.Workspaces {
@@ -443,9 +446,14 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	}
 	for _, c := range st.Chats {
 		if (w.Chat != "" && c.ID == w.Chat) || c.WorkspaceID == w.ID {
-			l.Driver.Provider = cmp.Or(l.Driver.Provider, c.Provider)
-			l.Driver.Model = cmp.Or(l.Driver.Model, c.Model)
-			l.Driver.Effort = cmp.Or(l.Driver.Effort, c.Effort)
+			l.Driver.Provider = cmp.Or(c.Provider, l.Driver.Provider)
+			if c.Model != "" {
+				if c.Model != l.Driver.Model {
+					l.Driver.Effort = c.Effort
+				}
+				l.Driver.Model = c.Model
+			}
+			l.Driver.Effort = cmp.Or(c.Effort, l.Driver.Effort)
 		}
 	}
 	if len(w.Lane.Stages) > 0 {
@@ -527,7 +535,8 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	return l
 }
 
-func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTask, now time.Time) *Lane {
+func queued(in Input, plan model.FleetPlan, owner string, t model.FleetTask) *Lane {
+	st, now := in.State, in.Now
 	title, titleFrom := strings.TrimSpace(t.Title), ""
 	if title != "" {
 		titleFrom = "task"
@@ -555,7 +564,7 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 			l.Stages[i] = StageInfo{Agent: name, Face: faceFromState(st, name, nil), Model: cast, Provider: modelProvider(cast)}
 		}
 	}
-	l.Driver = queuedDriver(t.Driver, plan.Cast[l.Agent])
+	l.Driver = queuedDriver(in.Settings, t, plan.Cast[l.Agent])
 	for _, w := range t.WaitsFor {
 		dep := Wait{Task: w.Task, Until: w.Until}
 		if d := plan.Task(w.Task); d != nil {
@@ -582,54 +591,30 @@ func modelProvider(raw string) model.Provider {
 			return FamilyProvider(m.Family)
 		}
 	}
-	for _, tok := range strings.FieldsFunc(strings.ToLower(raw), func(r rune) bool {
-		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
-	}) {
-		switch tok {
-		case "claude":
-			return model.ProviderClaude
-		case "codex", "openai", "gpt":
-			return model.ProviderCodex
-		case "agy", "antigravity", "gemini":
-			return model.ProviderAntigravity
-		case "pi":
-			return model.ProviderPi
-		case "omp":
-			return model.ProviderOmp
-		case "opencode":
-			return model.ProviderOpenCode
-		case "cursor":
-			return model.ProviderCursor
-		case "amp":
-			return model.ProviderAmp
-		case "aider":
-			return model.ProviderAider
-		}
-	}
 	return ""
 }
 
-func queuedDriver(preset, castModel string) Driver {
-	drv := Driver{Preset: preset}
-	if raw := strings.TrimSpace(preset); raw != "" {
-		drv.Provider = modelProvider(raw)
-		if id := MatchModelID("", raw); id != "" {
-			if strings.ContainsAny(raw, " \t") {
-				drv.Model = id
-			} else {
-				drv.Model = raw
-			}
-			for _, tok := range strings.Fields(strings.ToLower(raw)) {
-				switch tok {
-				case "low", "medium", "high", "xhigh", "max":
-					drv.Effort = tok
-				}
-			}
+func queuedDriver(s config.Settings, t model.FleetTask, castModel string) Driver {
+	presetName := strings.TrimSpace(t.Driver)
+	cast := strings.TrimSpace(castModel)
+	if presetName == "" && cast == "" && t.Lane != "" {
+		if ls, ok := s.Fleet.Lane(t.Lane); ok {
+			presetName = strings.TrimSpace(ls.Preset)
 		}
 	}
-	if cast := strings.TrimSpace(castModel); cast != "" {
-		drv.Model = cmp.Or(drv.Model, cast)
-		drv.Provider = cmp.Or(drv.Provider, modelProvider(cast))
+	drv := Driver{Preset: presetName}
+	if presetName != "" {
+		if p, ok := s.FindPreset(presetName); ok {
+			drv.Provider = agent.Identify("", p.Agent)
+			_, base, effort, _, _ := presetModelEffort(p)
+			drv.Model = base
+			drv.Effort = effort
+			return drv
+		}
+	}
+	if cast != "" {
+		drv.Model = cast
+		drv.Provider = modelProvider(cast)
 	}
 	return drv
 }
@@ -990,6 +975,11 @@ func failedChecks(pr model.PR) []string {
 }
 
 func stateSince(st model.State, id string, state model.LaneState, fallback time.Time) time.Time {
+	if state == model.LaneMerged {
+		if pr, ok := st.PRs[id]; ok && !pr.MergedAt.IsZero() {
+			return pr.MergedAt
+		}
+	}
 	if h := st.WorkerHistory[id]; len(h) > 0 && h[len(h)-1].State == state {
 		i := len(h) - 1
 		for i > 0 && h[i-1].State == state {

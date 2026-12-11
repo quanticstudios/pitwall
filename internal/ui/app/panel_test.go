@@ -209,7 +209,7 @@ func TestCrewWorkersQueuedTasksAndManagedChat(t *testing.T) {
 	lead := model.Workspace{ID: "lead", SessionID: "s", Name: "lead"}
 	chatWS := model.Workspace{
 		ID: "w-chat", SessionID: "s", Name: "chat-worker", Parent: "lead", Chat: "c-1",
-		Lane: model.Lane{Agent: "engineer", Start: now.Add(-15 * time.Minute)},
+		Lane: model.Lane{Agent: "engineer", Model: "claude-sonnet-4-6", Effort: "medium", Start: now.Add(-15 * time.Minute)},
 	}
 	st := model.State{
 		Sessions:   []model.Session{{ID: "s", Name: "work"}},
@@ -229,15 +229,29 @@ func TestCrewWorkersQueuedTasksAndManagedChat(t *testing.T) {
 						WaitsFor: []model.FleetWait{{Task: "w-chat"}},
 						QueuedAt: queuedAt,
 					},
+					{
+						ID:       "q2",
+						Ticket:   "ENG-3911",
+						Title:    "Audit auth",
+						Driver:   "Deep",
+						QueuedAt: queuedAt,
+					},
 				},
 			},
 		},
 	}
 
-	u := &ui{b: NewFakeBackend()}
+	u := &ui{
+		b: NewFakeBackend(),
+		cfg: config.Settings{
+			Presets: []config.AgentPreset{
+				{Name: "Deep", Agent: "claude", Args: []string{"--model", "opus", "--effort", "high"}},
+			},
+		},
+	}
 	got := u.crewWorkersAt(&st, lead, now)
-	if len(got) != 2 {
-		t.Fatalf("crewWorkersAt = %d workers, want 2 (active chat + queued task): %+v", len(got), got)
+	if len(got) != 3 {
+		t.Fatalf("crewWorkersAt = %d workers, want 3 (active chat + 2 queued tasks): %+v", len(got), got)
 	}
 	byID := map[string]panel.Worker{}
 	for _, w := range got {
@@ -249,7 +263,7 @@ func TestCrewWorkersQueuedTasksAndManagedChat(t *testing.T) {
 		t.Fatal("missing managed chat worker w-chat")
 	}
 	if cw.ChatID != "c-1" || cw.Provider != model.ProviderClaude || cw.Model != "claude-opus-4-6" || cw.Effort != "high" {
-		t.Fatalf("managed chat worker = %+v, want claude / claude-opus-4-6 / high", cw)
+		t.Fatalf("managed chat worker = %+v, want live claude / claude-opus-4-6 / high over launch metadata", cw)
 	}
 
 	qw, ok := byID["lead/q1"]
@@ -266,13 +280,21 @@ func TestCrewWorkersQueuedTasksAndManagedChat(t *testing.T) {
 		t.Fatalf("queued worker StateSince = %v, want %v", qw.StateSince, queuedAt)
 	}
 
+	qDeep, ok := byID["lead/q2"]
+	if !ok {
+		t.Fatal("missing queued worker lead/q2")
+	}
+	if !qDeep.QueuedTask || qDeep.Driver != "Deep" || qDeep.Provider != model.ProviderClaude || qDeep.Model != "opus" || qDeep.Effort != "high" {
+		t.Fatalf("queued Deep preset worker = %+v, want Deep / claude / opus / high", qDeep)
+	}
+
 	// Queue-only plan (no active worker tabs) still projects queued tasks.
 	stQueueOnly := st
 	stQueueOnly.Workspaces = []model.Workspace{lead}
 	stQueueOnly.Chats = nil
 	only := u.crewWorkersAt(&stQueueOnly, lead, now)
-	if len(only) != 1 || !only[0].QueuedTask || only[0].ID != "lead/q1" {
-		t.Fatalf("queue-only crewWorkersAt = %+v, want 1 queued worker", only)
+	if len(only) != 2 || !only[0].QueuedTask || only[0].ID != "lead/q1" {
+		t.Fatalf("queue-only crewWorkersAt = %+v, want 2 queued workers", only)
 	}
 }
 

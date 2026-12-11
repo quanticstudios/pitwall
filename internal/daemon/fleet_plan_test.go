@@ -70,6 +70,53 @@ func TestFleetPlanAtomic(t *testing.T) {
 	}
 }
 
+func TestFleetPlanQueuedAtPreservedOnReplaceAndPatch(t *testing.T) {
+	d, _, orch := closedDaemon(t, t.TempDir())
+	t0 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+
+	// Initial plan with explicit QueuedAt and a task whose QueuedAt is stamped by putFleetPlan.
+	must(t, d.setFleetPlan(orch, model.FleetPlan{
+		Tasks: []model.FleetTask{
+			{ID: "t1", Ticket: "ENG-1", Title: "Initial", QueuedAt: t0},
+			{ID: "t2", Ticket: "ENG-2", Title: "Stamped"},
+		},
+	}))
+	got, ok := plan(d, orch)
+	if !ok || len(got.Tasks) != 2 {
+		t.Fatalf("initial plan = %+v, %t", got, ok)
+	}
+	if !got.Tasks[0].QueuedAt.Equal(t0) {
+		t.Fatalf("t1 QueuedAt = %v, want %v", got.Tasks[0].QueuedAt, t0)
+	}
+	stamped := got.Tasks[1].QueuedAt
+	if stamped.IsZero() {
+		t.Fatal("t2 QueuedAt was not stamped")
+	}
+
+	// Plan replacement with zero QueuedAt preserves the existing timestamps.
+	must(t, d.setFleetPlan(orch, model.FleetPlan{
+		Tasks: []model.FleetTask{
+			{ID: "t1", Ticket: "ENG-1", Title: "Replaced"},
+			{ID: "t2", Ticket: "ENG-2", Title: "Replaced 2"},
+		},
+	}))
+	got, _ = plan(d, orch)
+	if !got.Tasks[0].QueuedAt.Equal(t0) || !got.Tasks[1].QueuedAt.Equal(stamped) {
+		t.Fatalf("after replace QueuedAt = (%v, %v), want (%v, %v)", got.Tasks[0].QueuedAt, got.Tasks[1].QueuedAt, t0, stamped)
+	}
+
+	// Plan patch with zero QueuedAt preserves the existing timestamp via FleetPlan.Apply.
+	must(t, d.patchFleetPlan(orch, model.FleetPatch{
+		Tasks: []model.FleetTask{
+			{ID: "t1", Ticket: "ENG-1", Title: "Patched"},
+		},
+	}))
+	got, _ = plan(d, orch)
+	if !got.Tasks[0].QueuedAt.Equal(t0) {
+		t.Fatalf("after patch t1 QueuedAt = %v, want %v", got.Tasks[0].QueuedAt, t0)
+	}
+}
+
 // TestFleetPlanSurvivesReopen keeps a plan through its orchestrator closing
 // and moves it, and links to the tab, to the id the tab reopens with.
 func TestFleetPlanSurvivesReopen(t *testing.T) {

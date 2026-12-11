@@ -55,6 +55,14 @@ func newBuilder(provider model.Provider) *builder {
 	return &builder{provider: provider, calls: map[string]ref{}}
 }
 
+func cleanSubagentModel(raw string) string {
+	mdl := strings.TrimSpace(raw)
+	if strings.EqualFold(mdl, "inherit") {
+		return ""
+	}
+	return mdl
+}
+
 // prompt starts a turn. A turn still open ends where the next one starts.
 func (b *builder) prompt(ts time.Time, text string) {
 	if n := len(b.turns); n > 0 && b.turns[n-1].End.IsZero() {

@@ -246,11 +246,15 @@ func toolCall(id, name string, args map[string]json.RawMessage) session.ToolCall
 		in = map[string]string{"file_path": arg("Path"), "content": arg("Content")}
 	case "invoke_subagent":
 		c.ToolName = "Agent"
-		in = map[string]string{
+		m := map[string]string{
 			"description":   arg("Role"),
 			"subagent_type": arg("TypeName"),
 			"prompt":        arg("Prompt"),
 		}
+		if mdl := arg("Model"); mdl != "" {
+			m["model"] = mdl
+		}
+		in = m
 	}
 	c.Input, _ = json.Marshal(in)
 	if string(c.Input) == "null" {

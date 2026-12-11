@@ -1018,7 +1018,7 @@ func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill 
 				w := it.Worker
 				face := sidebar.FaceFor(nil, w.Agent, w.Face)
 				role := crew.RoleTitle(w.Agent, face)
-				mdl := cmp.Or(chatin.DriverLabel(w.Model, w.Effort), w.Driver, badges.driver)
+				mdl := cmp.Or(chatin.DriverLabel(crew.RosterModelName(w.Model), w.Effort), w.Driver, badges.driver)
 				roleModel := crew.RoleModelText(role, mdl, w.Provider)
 				stateTxt := crew.StateSummary(w, now)
 				stateCol := th.Readable(crewStateColor(th, w, now), cardFill)
@@ -1065,7 +1065,7 @@ func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill 
 			} else if it.Subagent != nil {
 				s := it.Subagent
 				st, stLane, _ := crew.SubagentStatus(s, now)
-				mdl := chatin.DriverLabel(s.Model, "")
+				mdl := chatin.DriverLabel(crew.RosterModelName(s.Model), "")
 				meta := crew.RoleModelText(s.Type, mdl, "")
 				if meta != "" || st != "" {
 					stCol := th.Readable(crewLaneColor(th, stLane), cardFill)

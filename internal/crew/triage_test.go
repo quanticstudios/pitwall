@@ -167,7 +167,8 @@ func TestLandedTodayLocalDate(t *testing.T) {
 	earlierDay := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
 
 	workers := []Worker{
-		{Worker: model.Worker{ID: "today", Name: "Merged today"}, State: model.LaneMerged, PR: &model.PR{Number: 710, State: model.PRMerged}, StateSince: todayLocal},
+		{Worker: model.Worker{ID: "today", Name: "Merged today"}, State: model.LaneMerged, PR: &model.PR{Number: 710, State: model.PRMerged, MergedAt: todayLocal}, StateSince: todayLocal},
+		{Worker: model.Worker{ID: "polled-late", Name: "Merged before midnight, polled after"}, State: model.LaneMerged, PR: &model.PR{Number: 708, State: model.PRMerged, MergedAt: sameUTCPrevLocal}, StateSince: todayLocal, History: []model.WorkerEvent{{State: model.LaneMerged, At: todayLocal}}},
 		{Worker: model.Worker{ID: "prev-local", Name: "Merged last night"}, State: model.LaneMerged, PR: &model.PR{Number: 709, State: model.PRMerged}, StateSince: sameUTCPrevLocal},
 		{Worker: model.Worker{ID: "older", Name: "Merged two days ago"}, State: model.LaneMerged, PR: &model.PR{Number: 701, State: model.PRMerged}, StateSince: earlierDay},
 		{Worker: model.Worker{ID: "undated", Name: "Merged undated"}, State: model.LaneMerged, PR: &model.PR{Number: 700, State: model.PRMerged}},

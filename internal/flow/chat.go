@@ -81,15 +81,11 @@ func chatSubagent(it managed.Item) (Subagent, bool) {
 	}
 	_ = json.Unmarshal(c.Input, &in)
 	start := parseTime(cmp.Or(c.StartedAt, it.CreatedAt, it.UpdatedAt))
-	mdl := strings.TrimSpace(cmp.Or(in.Model, in.ModelCap))
-	if strings.EqualFold(mdl, "inherit") {
-		mdl = ""
-	}
 	sa := Subagent{
 		ID:     cmp.Or(c.CallID, it.ID),
 		Name:   cut(firstLine(cmp.Or(in.Description, in.Role, c.ToolName)), 200),
 		Type:   cmp.Or(in.Type, in.TypeName),
-		Model:  mdl,
+		Model:  cleanSubagentModel(cmp.Or(in.Model, in.ModelCap)),
 		Prompt: cut(cmp.Or(in.Prompt, in.PromptCap), 2000),
 		Start:  start,
 		Failed: c.Status == "failed",

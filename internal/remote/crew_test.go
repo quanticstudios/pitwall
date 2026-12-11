@@ -14,6 +14,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/crew"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -25,6 +26,8 @@ func TestWorkerJSONRoundTripAndBackwardCompat(t *testing.T) {
 		Worker:    model.Worker{ID: "w1", Name: "eng-3482", Group: model.WorkNeedsYou, Chip: "1 for you", Since: now.Add(-4 * time.Minute)},
 		Pane:      "p1",
 		Agent:     "claude",
+		Stage:     fleet.StageCI,
+		Idle:      fleet.IdleSilent,
 		State:     model.LaneNeedsYou,
 		StartedAt: now.Add(-20 * time.Minute),
 		History: []WorkerEvent{
@@ -51,11 +54,21 @@ func TestWorkerJSONRoundTripAndBackwardCompat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var raw map[string]any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if stage, ok := raw["stage"].(float64); !ok || int(stage) != int(fleet.StageCI) {
+		t.Fatalf("wire JSON stage = %T(%v), want number %d", raw["stage"], raw["stage"], fleet.StageCI)
+	}
+	if idle, ok := raw["idle"].(string); !ok || idle != "silent" {
+		t.Fatalf("wire JSON idle = %T(%v), want string \"silent\"", raw["idle"], raw["idle"])
+	}
 	var got Worker
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != "w1" || got.State != model.LaneNeedsYou || len(got.History) != 2 || got.PR == nil || got.PR.Number != 617 || got.At != w.At || !got.Answer {
+	if got.ID != "w1" || got.State != model.LaneNeedsYou || got.Stage != fleet.StageCI || got.Idle != fleet.IdleSilent || len(got.History) != 2 || got.PR == nil || got.PR.Number != 617 || got.At != w.At || !got.Answer {
 		t.Fatalf("round-trip worker = %+v", got)
 	}
 	cw := got.ToCrew()
@@ -141,7 +154,7 @@ func TestCrewHTTPRoutesAndFeedStream(t *testing.T) {
 				Turns: []flow.Turn{{Start: now.Add(-10 * time.Minute), Subagents: []int{1}}},
 				Subagents: []flow.Subagent{
 					{ID: "s-stale", Name: "yesterday", Start: now.Add(-20 * time.Hour), End: now.Add(-19 * time.Hour)},
-					{ID: "s1", Name: "recon sk-123456789012345678901234567890", Type: "Explore", Start: now.Add(-5 * time.Minute), Latest: "checked files"},
+					{ID: "s1", Name: "recon sk-123456789012345678901234567890", Type: "Explore", Model: "claude-opus sk-123456789012345678901234567890", Start: now.Add(-5 * time.Minute), Latest: "checked files"},
 				},
 			}
 			return FeedFromFlowAt(f, now), true
@@ -272,7 +285,13 @@ func TestCrewHTTPRoutesAndFeedStream(t *testing.T) {
 		t.Fatalf("feed LastTurn.Subagents = %+v, want remapped [0]", gotFeed.LastTurn)
 	}
 	if strings.Contains(gotFeed.Subagents[0].Name, "sk-1234567890") {
-		t.Fatalf("feed did not redact secret: %q", gotFeed.Subagents[0].Name)
+		t.Fatalf("feed did not redact secret in Name: %q", gotFeed.Subagents[0].Name)
+	}
+	if strings.Contains(gotFeed.Subagents[0].Model, "sk-1234567890") {
+		t.Fatalf("feed did not redact secret in Model: %q", gotFeed.Subagents[0].Model)
+	}
+	if !strings.Contains(gotFeed.Subagents[0].Model, "claude-opus") {
+		t.Fatalf("feed dropped model prefix during redaction: %q", gotFeed.Subagents[0].Model)
 	}
 	items := crew.BuildItems(nil, gotFeed.ToFlow(), now)
 	if len(items) != 1 || items[0].Subagent == nil || items[0].Subagent.ID != "s1" {

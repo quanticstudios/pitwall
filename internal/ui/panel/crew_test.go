@@ -19,6 +19,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -1485,6 +1486,64 @@ func TestTriageRedrawsAtSilentAfter(t *testing.T) {
 	if !strings.Contains(labelsAt, "Ask for status") {
 		t.Fatalf("Ask for status missing at SilentAfter: %s", labelsAt)
 	}
+
+	// With a running subagent (1s tick), an earlier SilentAfter deadline wins
+	// over the next whole-second tick.
+	tSub := time.Date(2026, 12, 8, 12, 0, 0, 300*int(time.Millisecond), time.UTC)
+	wantSub := tSub.Add(fleet.SilentAfter)
+	near := tSub.Add(fleet.SilentAfter - 250*time.Millisecond) // 12:02:00.050; next 1s tick is 12:02:01.000
+	in.Workers[0].StateSince = tSub
+	in.Feed = &flow.Feed{
+		Provider: model.ProviderClaude,
+		Subagents: []flow.Subagent{
+			{ID: "s1", Name: "Explore", Type: "Explore", Start: tSub},
+		},
+	}
+	prevReduced := anim.Reduced()
+	anim.SetReduced(true)
+	t.Cleanup(func() { anim.SetReduced(prevReduced) })
+	frame(near)
+	if got, ok := r.WakeupTime(); !ok || !got.Equal(wantSub) {
+		t.Fatalf("wakeup with running subagent = (%v, ok=%v), want earlier SilentAfter (%v, true)", got, ok, wantSub)
+	}
+}
+
+func TestTriageFailedCheckReservesDuration(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	longCheck := "very-long-integration-verification-check-suite-that-overflows-narrow-row"
+	in := Input{
+		WorkspaceID: "tab-fail-dur",
+		Now:         now,
+		Workers: []Worker{{
+			Worker:       model.Worker{ID: "w1", Name: "Fix CI timeout"},
+			Agent:        "engineer",
+			Provider:     model.ProviderClaude,
+			Model:        "claude-opus-4-6",
+			Effort:       "high",
+			State:        model.LaneFailed,
+			Stage:        fleet.StageCI,
+			FailedChecks: []string{longCheck},
+			PR:           &model.PR{Number: 706, State: model.PROpen, Checks: []model.Check{{Name: longCheck, State: model.CheckFail}}},
+			StateSince:   now.Add(-4 * time.Minute),
+		}},
+	}
+	var p Panel
+	var r input.Router
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      r.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(340, 500)),
+		Now:         now,
+	}
+	p.Layout(gtx, th, in)
+	r.Frame(&ops)
+	labels := collectPanelSemantics(&r)
+	if !slices.Contains(labels, "failed 4m · #706") {
+		t.Fatalf("failed check row did not reserve duration separately from check name; labels = %q", labels)
+	}
 }
 
 func TestCrewSubagentRowShowsKnownMetadata(t *testing.T) {
@@ -1520,7 +1579,7 @@ func TestCrewSubagentRowShowsKnownMetadata(t *testing.T) {
 	}
 	labels := strings.Join(frame(), " | ")
 	if !strings.Contains(labels, "Explore · Sonnet 5.5") {
-		t.Fatalf("subagent row missing explicit model: %s", labels)
+		t.Fatalf("subagent row missing explicit model in Triage: %s", labels)
 	}
 	p.crewLandedBtn.Click()
 	opened := strings.Join(frame(), " | ")
@@ -1529,6 +1588,11 @@ func TestCrewSubagentRowShowsKnownMetadata(t *testing.T) {
 	}
 	if !strings.Contains(opened, "done 2m") {
 		t.Fatalf("finished subagent row missing time in state: %s", opened)
+	}
+	p.SetCrewMode(CrewList)
+	listLabels := strings.Join(frame(), " | ")
+	if !strings.Contains(listLabels, "Explore · Sonnet 5.5") || !strings.Contains(listLabels, "general-purpose · Opus high") {
+		t.Fatalf("subagent rows missing metadata in List: %s", listLabels)
 	}
 }
 

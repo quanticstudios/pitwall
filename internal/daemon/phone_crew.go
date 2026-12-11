@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
@@ -35,9 +36,9 @@ type workerCheck struct {
 // phoneWorkersLocked builds parentID's child workers and queued plan tasks for
 // Tab.Workers under d.mu, returning any screen/chat checks that must run after
 // d.mu unlocks.
-func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string) ([]remote.Worker, []workerCheck) {
+func (d *Daemon) phoneWorkersLocked(st *model.State, settings config.Settings, tabIdx int, parentID string) ([]remote.Worker, []workerCheck) {
 	rows := st.WorkRail(parentID, nil)
-	g := fleet.Build(fleet.Input{State: *st, Now: time.Now(), Orchestrator: parentID})
+	g := fleet.Build(fleet.Input{State: *st, Settings: settings, Now: time.Now(), Orchestrator: parentID})
 	lanesByWS := make(map[string]*fleet.Lane, len(rows))
 	var queuedLanes []*fleet.Lane
 	for _, l := range g.Lanes() {
@@ -100,9 +101,14 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string
 			chatID = w.Chat
 			if ci := slices.IndexFunc(d.st.Chats, func(c model.Chat) bool { return c.ID == w.Chat }); ci >= 0 {
 				c := d.st.Chats[ci]
-				prov = cmp.Or(prov, c.Provider)
-				rw.Model = cmp.Or(rw.Model, c.Model)
-				rw.Effort = cmp.Or(rw.Effort, c.Effort)
+				prov = cmp.Or(c.Provider, prov)
+				if c.Model != "" {
+					if c.Model != rw.Model {
+						rw.Effort = c.Effort
+					}
+					rw.Model = c.Model
+				}
+				rw.Effort = cmp.Or(c.Effort, rw.Effort)
 			}
 		} else {
 			switch {
@@ -226,9 +232,9 @@ func applyRedactedCrewMeta(rw *remote.Worker, cw crew.Worker) {
 	rw.Role = cw.Agent
 	rw.Face = cw.Face
 	rw.Agent = string(cw.Provider)
-	rw.Model = cw.Model
+	rw.Model = logs.Redact(cw.Model)
 	rw.Effort = cw.Effort
-	rw.Driver = cw.Driver
+	rw.Driver = logs.Redact(cw.Driver)
 	rw.Stage = cw.Stage
 	rw.Timebox = cw.Timebox
 	rw.Elapsed = cw.Elapsed

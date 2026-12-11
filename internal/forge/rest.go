@@ -474,6 +474,7 @@ func (p *Poller) pull(ctx context.Context, dir, repo string, pr restPull) (*mode
 	g.Number, g.State, g.IsDraft, g.URL, g.Head, g.Base = pr.Number, strings.ToUpper(pr.State), pr.Draft, pr.URL, pr.Head.SHA, pr.Base.Ref
 	if pr.MergedAt != nil {
 		g.State = "MERGED"
+		g.MergedAt = *pr.MergedAt
 	}
 	if old.updated != pr.Updated || old.head != pr.Head.SHA {
 		if err := p.reviews(ctx, dir, path, &g); err != nil {

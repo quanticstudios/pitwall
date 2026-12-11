@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -34,6 +35,12 @@ func SnapshotOf(st model.State, session string) Snapshot {
 // SilentAfter against now while keeping Elapsed and StateFor stable across
 // polls so transport diffing only fires when a lane's state changes.
 func SnapshotOfAt(st model.State, session string, now time.Time) Snapshot {
+	return SnapshotOfAtSettings(st, session, now, config.Settings{})
+}
+
+// SnapshotOfAtSettings is SnapshotOfAt with configured presets and lanes so
+// queued tasks resolve their driver metadata from settings.
+func SnapshotOfAtSettings(st model.State, session string, now time.Time, settings config.Settings) Snapshot {
 	out := Snapshot{Plans: make(map[string]model.FleetPlan)}
 	s := st.Session(session)
 	if s == nil {
@@ -59,7 +66,7 @@ func SnapshotOfAt(st model.State, session string, now time.Time) Snapshot {
 		out.Owner = s.FleetOwner
 	}
 	view.Fleet = out.Plans
-	out.Graph = Build(Input{State: view})
+	out.Graph = Build(Input{State: view, Settings: settings})
 	for _, l := range out.Graph.Lanes() {
 		applySilence(l, now)
 	}
