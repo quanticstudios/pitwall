@@ -354,7 +354,10 @@ const Version = 18
 // Level 136 added ChatProvider.Path, Version, SignedIn and Fix so provider
 // discovery reports CLI availability and sign-in state; older clients ignore
 // them.
-const Level = 136
+//
+// Level 137 added ServiceTier and Traits on ChatNew and ChatSet for speed
+// and model traits (ENG-3633).
+const Level = 137
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -1758,6 +1761,8 @@ type ChatNew struct {
 	Worktree, Base, Branch string // as model.Task
 	Provider               model.Provider
 	Model, Effort, Mode    string
+	ServiceTier            string
+	Traits                 *session.Traits
 	Prompt                 string
 	FakeStartFailure       string               // fake providers only
 	Images                 []string             // paths the daemon reads and copies into images/
@@ -1822,6 +1827,8 @@ type ChatAnswer struct {
 type ChatSet struct {
 	Chat, Model, Effort, Mode string
 	Provider                  model.Provider
+	ServiceTier               string
+	Traits                    *session.Traits
 }
 
 // ChatQueue reorders, edits or drops queued messages.

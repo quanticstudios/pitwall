@@ -877,3 +877,22 @@ func TestApprovalExtras(t *testing.T) {
 		t.Fatalf("elicitation = %+v", ev)
 	}
 }
+
+func TestSpeedAndTraits(t *testing.T) {
+	yes := true
+	tr := &session.Traits{Thinking: &yes, ContextWindow: "1m", Ultracode: &yes}
+	got := args(session.Config{Cwd: t.TempDir(), ServiceTier: "fast", Traits: tr}, session.Origin{}, "id-1")
+	i := slices.Index(got, "--settings")
+	if i < 0 || i+1 >= len(got) || !strings.Contains(got[i+1], `"fastMode":true`) || !strings.Contains(got[i+1], `"alwaysThinkingEnabled":true`) {
+		t.Fatalf("args = %v, want --settings with fastMode and alwaysThinkingEnabled", got)
+	}
+	r := start(t, "model-effort", "", session.Origin{})
+	if err := r.d.Set(context.Background(), session.Settings{ServiceTier: "fast", Traits: tr}); err != nil {
+		t.Fatal(err)
+	}
+	r.close(5 * time.Second)
+	b, _ := json.Marshal(r.controls("control_request"))
+	if !strings.Contains(string(b), `"fastMode":true`) || !strings.Contains(string(b), `"ultracode":true`) {
+		t.Fatalf("control requests = %s", b)
+	}
+}

@@ -650,3 +650,18 @@ func TestApprovalsExtra(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestServiceTier(t *testing.T) {
+	d, rec, _ := start(t, "service_tier.jsonl", session.Config{})
+	ctx := context.Background()
+	if err := d.Set(ctx, session.Settings{ServiceTier: "fast"}); err != nil {
+		t.Fatalf("Set serviceTier: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u1", Text: "fast"}); err != nil || id != "turn_1" {
+		t.Fatalf("Send = %q, %v", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

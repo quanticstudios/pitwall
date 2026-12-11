@@ -82,7 +82,18 @@ type Decision struct {
 	// Plan approvals: Allow is Implement, a deny with Reason is Refine.
 }
 
-type Settings struct{ Model, Effort, Mode string }
+// Traits are optional provider model traits passed on start and set (PG-8).
+type Traits struct {
+	Thinking           *bool  `json:"thinking,omitempty"`
+	ContextWindow      string `json:"contextWindow,omitempty"`
+	Ultracode          *bool  `json:"ultracode,omitempty"`
+	CyberAccessProgram *bool  `json:"cyberAccessProgram,omitempty"`
+}
+
+type Settings struct {
+	Model, Effort, Mode, ServiceTier string
+	Traits                           *Traits
+}
 
 // Config is a chat's config.json (see Storage).
 type Config struct {
@@ -95,6 +106,8 @@ type Config struct {
 	Effort      string         `json:"effort,omitempty"`
 	Mode        string         `json:"mode,omitempty"`
 	PrePlanMode string         `json:"prePlanMode,omitempty"`
+	ServiceTier string         `json:"serviceTier,omitempty"`
+	Traits      *Traits        `json:"traits,omitempty"`
 	// Resume is the provider session id: Claude's session_id, Codex's
 	// thread id. A fork's new id replaces it as soon as the driver says.
 	Resume string `json:"resume,omitempty"`
