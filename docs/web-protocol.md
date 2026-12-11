@@ -567,7 +567,7 @@ result is still `ok`: nothing runs, which is what the client asked for.
 {"type": "resolveInput", "id": "10", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "requestId": "question-1", "answers": {"branch": ["main"]}}
 ```
 
-`decision` is `allow`, `allow-session` or `deny`; `allow-session` fails on an approval with `noSession`, a TUI prompt that has no such answer. Allowing a `plan-approval` leaves `plan` mode and restores the permission mode active before entering it (`default` if the chat started in `plan` mode). `answers` maps a
+`decision` is `allow`, `allow-session`, `allow-always`, `deny`, or `cancel`; `allow-session` fails on an approval with `noSession`, a TUI prompt that has no such answer, and `cancel` denies and interrupts the turn. Allowing a `plan-approval` leaves `plan` mode and restores the permission mode active before entering it (`default` if the chat started in `plan` mode). Pending approvals may carry `fullAccessOverride`, `appName` (for `mcp-elicitation` or `permission-approval`), and `pushHooks`; parent chat snapshots surface pending approvals from child worker chats in `childApprovals`. `answers` maps a
 question id to the chosen labels or typed text, always a list. The first
 answer from any client wins; a later one gets `conflict`
 ([who answers approvals](managed-sessions.md#approvals)).

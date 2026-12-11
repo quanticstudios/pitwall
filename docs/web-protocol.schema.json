@@ -582,7 +582,9 @@
           "enum": [
             "allow",
             "allow-session",
-            "deny"
+            "allow-always",
+            "deny",
+            "cancel"
           ]
         },
         "reason": {
@@ -2184,6 +2186,13 @@
             "$ref": "#/$defs/approval"
           }
         },
+        "childApprovals": {
+          "description": "Pending approvals of child worker chats started under this chat's tab; pitwall's.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/childApproval"
+          }
+        },
         "pendingUserInputs": {
           "type": "array",
           "items": {
@@ -2637,6 +2646,8 @@
             "plan-approval",
             "dynamic-tool-call",
             "tool-user-input",
+            "permission-approval",
+            "mcp-elicitation",
             "unknown"
           ]
         },
@@ -2669,6 +2680,54 @@
         "noSession": {
           "description": "pitwall's: the prompt offers no Allow for this session, so allow-session fails. Absent when it does.",
           "type": "boolean"
+        },
+        "fullAccessOverride": {
+          "description": "Why an approval appeared despite bypassPermissions (e.g. dangerous_rm, provider_check, ask_rule); pitwall's.",
+          "type": "string"
+        },
+        "appName": {
+          "description": "MCP server or app name behind an elicitation or permission approval; pitwall's.",
+          "type": "string"
+        },
+        "pushHooks": {
+          "description": "Structured git pre-push hook details for a git push approval; pitwall's.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "childApproval": {
+      "description": "A child worker chat's pending approval surfaced on its parent chat's snapshot; pitwall's.",
+      "type": "object",
+      "required": [
+        "sessionId",
+        "approval"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "approval": {
+          "$ref": "#/$defs/approval"
         }
       }
     },

@@ -606,3 +606,47 @@ func TestPermissionModes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestApprovalsExtra(t *testing.T) {
+	d, rec, _ := start(t, "approvals_extra.jsonl", session.Config{})
+	ctx := context.Background()
+	if _, err := d.Send(ctx, session.Message{ID: "u1", Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	waitOpen := func(n int) session.Event {
+		rec.waitN(t, session.EventRequestOpened, n)
+		got := 0
+		for _, e := range rec.all() {
+			if e.Type == session.EventRequestOpened {
+				got++
+				if got == n {
+					return e
+				}
+			}
+		}
+		t.Fatal("unreachable")
+		return session.Event{}
+	}
+	e1 := waitOpen(1)
+	if e1.RequestType != session.RequestPermission {
+		t.Fatalf("req 1 type = %q, want %q", e1.RequestType, session.RequestPermission)
+	}
+	if err := d.Approve(ctx, e1.RequestID, session.Decision{Allow: true}); err != nil {
+		t.Fatal(err)
+	}
+	e2 := waitOpen(2)
+	if e2.RequestType != session.RequestMCPElicitation || e2.AppName != "docs" {
+		t.Fatalf("req 2 = %+v, want mcp-elicitation docs", e2)
+	}
+	if err := d.Approve(ctx, e2.RequestID, session.Decision{Cancel: true}); err != nil {
+		t.Fatal(err)
+	}
+	e3 := waitOpen(3)
+	if err := d.Approve(ctx, e3.RequestID, session.Decision{Cancel: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

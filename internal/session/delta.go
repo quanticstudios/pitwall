@@ -433,6 +433,9 @@ func setSnapshotField(n *Snapshot, k string, val json.RawMessage, cloneExtra fun
 	case "pendingApprovals":
 		n.PendingApprovals = nil
 		return json.Unmarshal(val, &n.PendingApprovals)
+	case "childApprovals":
+		n.ChildApprovals = nil
+		return json.Unmarshal(val, &n.ChildApprovals)
 	case "pendingUserInputs":
 		n.PendingUserInputs = nil
 		return json.Unmarshal(val, &n.PendingUserInputs)
@@ -543,6 +546,8 @@ func unsetSnapshotField(n *Snapshot, k string, cloneExtra func()) {
 		n.Turns = nil
 	case "pendingApprovals":
 		n.PendingApprovals = nil
+	case "childApprovals":
+		n.ChildApprovals = nil
 	case "pendingUserInputs":
 		n.PendingUserInputs = nil
 	case "planApproval":

@@ -849,3 +849,31 @@ func TestModeLimits(t *testing.T) {
 		t.Fatalf("args downgraded mode = %v, want --permission-mode default", got)
 	}
 }
+
+func TestApprovalExtras(t *testing.T) {
+	dir := t.TempDir()
+	hookDir := filepath.Join(dir, ".git", "hooks")
+	if err := os.MkdirAll(hookDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/feat\n"), 0o600)
+	os.WriteFile(filepath.Join(hookDir, "pre-push"), []byte("#!/bin/sh\necho check\n"), 0o755)
+
+	s := newStream("s")
+	s.cwd = dir
+	// Dangerous rm triggers fullAccessOverride.
+	ev := s.line([]byte(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf /"}}}`))
+	if len(ev) != 1 || ev[0].FullAccessOverride != "dangerous_rm" {
+		t.Fatalf("dangerous rm = %+v, want FullAccessOverride=dangerous_rm", ev)
+	}
+	// git push attaches structured pushHooks.
+	ev = s.line([]byte(`{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git push origin feat"}}}`))
+	if len(ev) != 1 || ev[0].PushHooks == nil || ev[0].PushHooks.Branch != "feat" || len(ev[0].PushHooks.Files) != 1 {
+		t.Fatalf("push hooks = %+v", ev)
+	}
+	// MCP elicitation becomes RequestMCPElicitation.
+	ev = s.line([]byte(`{"type":"control_request","request_id":"r3","request":{"subtype":"elicitation","server_name":"github","message":"Authorize"}}`))
+	if len(ev) != 1 || ev[0].RequestType != session.RequestMCPElicitation || ev[0].AppName != "github" {
+		t.Fatalf("elicitation = %+v", ev)
+	}
+}

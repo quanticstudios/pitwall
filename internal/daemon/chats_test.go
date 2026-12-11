@@ -341,6 +341,69 @@ func TestChatPlanRestoresPriorMode(t *testing.T) {
 	}
 }
 
+func TestChatCancelAndChildApprovals(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	parentProv, childProv := &stubProvider{}, &stubProvider{}
+	sock, stop := runWith(t, f, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{
+			model.ProviderCodex:  parentProv,
+			model.ProviderClaude: childProv,
+		}
+	})
+	defer stop()
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+	gui.waitState("first tab", func(s model.State) bool { return len(s.Workspaces) == 1 })
+
+	rParent := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderCodex, Dir: t.TempDir(), Prompt: "Parent"})
+	if rParent.Code != "" {
+		t.Fatalf("new parent: %+v", rParent)
+	}
+	parentID := rParent.Chat
+	_ = parentProv.driver(t)
+	waitChat(gui, "parent listed", func(s model.State) bool {
+		return slices.ContainsFunc(s.Chats, func(c model.Chat) bool { return c.ID == parentID })
+	})
+	// Start child chat parented under parent's pane/workspace.
+	rChild := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderClaude, Dir: t.TempDir(), Prompt: "Child", ParentPane: parentID})
+	if rChild.Code != "" {
+		t.Fatalf("new child: %+v", rChild)
+	}
+	childID, childDrv := rChild.Chat, childProv.driver(t)
+
+	// Open an approval on the child and verify parent sees it in ChildApprovals.
+	childDrv.event(session.Event{Type: session.EventRequestOpened, RequestID: "c-req-1", RequestType: session.RequestCommand, Detail: "make deploy"})
+	waitForChild := func(want int) session.Snapshot {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			var snap session.Snapshot
+			json.Unmarshal(chatCall[proto.ChatDeltas](gui, proto.ChatRead{Chat: parentID}).Snapshot, &snap)
+			if len(snap.ChildApprovals) == want {
+				return snap
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %d child approvals", want)
+		return session.Snapshot{}
+	}
+	snap := waitForChild(1)
+	if snap.ChildApprovals[0].SessionID != childID || snap.ChildApprovals[0].Approval.ID != "c-req-1" {
+		t.Fatalf("childApprovals = %+v", snap.ChildApprovals)
+	}
+	// Resolve with cancel and verify it clears from parent.
+	if r := chatCall[proto.ChatResult](gui, proto.ChatApprove{Chat: childID, Request: "c-req-1", Decision: "cancel"}); r.Code != "" {
+		t.Fatalf("cancel: %+v", r)
+	}
+	waitForChild(0)
+
+	// Verify allow-always decision is accepted.
+	childDrv.event(session.Event{Type: session.EventRequestOpened, RequestID: "c-req-2", RequestType: session.RequestCommand, Detail: "go test"})
+	waitForChild(1)
+	if r := chatCall[proto.ChatResult](gui, proto.ChatApprove{Chat: childID, Request: "c-req-2", Decision: "allow-always"}); r.Code != "" {
+		t.Fatalf("allow-always: %+v", r)
+	}
+	waitForChild(0)
+}
+
 // waitChat syncs until c's state passes ok: a push that came before a
 // reply was read past.
 func waitChat(c *testClient, what string, ok func(model.State) bool) model.State {

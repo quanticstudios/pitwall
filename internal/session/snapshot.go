@@ -18,32 +18,33 @@ import (
 // they round-trip. The daemon holds a provider switch in
 // pendingProviderSelection that way.
 type Snapshot struct {
-	SessionID         string         `json:"sessionId"`   // the chat id
-	PaneID            string         `json:"paneId"`      // the chat id too; aide's bridge (M6) maps it
-	WorkspaceID       string         `json:"workspaceId"` // the tab (model.Workspace.ID)
-	Provider          model.Provider `json:"provider"`
-	Content           []Item         `json:"content"`
-	Turns             []TurnSummary  `json:"turns"`
-	PendingApprovals  []Approval     `json:"pendingApprovals"`
-	PendingUserInputs []InputRequest `json:"pendingUserInputs"`
-	PlanApproval      *PlanApproval  `json:"planApproval"`
-	SessionState      string         `json:"sessionState"`
-	Running           bool           `json:"running"`
-	Detail            *string        `json:"detail"`
-	LastCompletedAt   *string        `json:"lastCompletedAt"`
-	LastError         *string        `json:"lastError"`
-	LastErrorAt       *string        `json:"lastErrorAt"`
-	Model             *string        `json:"model"`
-	Effort            *string        `json:"effort"`
-	ServiceTier       *string        `json:"serviceTier"`
-	PermissionMode    string         `json:"permissionMode"`
-	InteractionMode   string         `json:"interactionMode"` // build, plan
-	SelectionNotice   *string        `json:"selectionNotice"`
-	RuntimeGeneration int            `json:"runtimeGeneration"` // +1 each time a process starts
-	Revision          int64          `json:"revision"`
-	UpdatedAt         string         `json:"updatedAt"`
-	QueuedInputs      []QueuedInput  `json:"queuedInputs,omitempty"`
-	QueuePaused       bool           `json:"queuePaused,omitempty"`
+	SessionID         string          `json:"sessionId"`   // the chat id
+	PaneID            string          `json:"paneId"`      // the chat id too; aide's bridge (M6) maps it
+	WorkspaceID       string          `json:"workspaceId"` // the tab (model.Workspace.ID)
+	Provider          model.Provider  `json:"provider"`
+	Content           []Item          `json:"content"`
+	Turns             []TurnSummary   `json:"turns"`
+	PendingApprovals  []Approval      `json:"pendingApprovals"`
+	ChildApprovals    []ChildApproval `json:"childApprovals,omitempty"`
+	PendingUserInputs []InputRequest  `json:"pendingUserInputs"`
+	PlanApproval      *PlanApproval   `json:"planApproval"`
+	SessionState      string          `json:"sessionState"`
+	Running           bool            `json:"running"`
+	Detail            *string         `json:"detail"`
+	LastCompletedAt   *string         `json:"lastCompletedAt"`
+	LastError         *string         `json:"lastError"`
+	LastErrorAt       *string         `json:"lastErrorAt"`
+	Model             *string         `json:"model"`
+	Effort            *string         `json:"effort"`
+	ServiceTier       *string         `json:"serviceTier"`
+	PermissionMode    string          `json:"permissionMode"`
+	InteractionMode   string          `json:"interactionMode"` // build, plan
+	SelectionNotice   *string         `json:"selectionNotice"`
+	RuntimeGeneration int             `json:"runtimeGeneration"` // +1 each time a process starts
+	Revision          int64           `json:"revision"`
+	UpdatedAt         string          `json:"updatedAt"`
+	QueuedInputs      []QueuedInput   `json:"queuedInputs,omitempty"`
+	QueuePaused       bool            `json:"queuePaused,omitempty"`
 	// QueueReason says why the queue waits although the turn ended, as
 	// "Waiting for your answer"; "" while it waits only for the turn.
 	// With QueuePaused it waits for Send (ChatQueue Action "resume").
@@ -233,6 +234,13 @@ type Approval struct {
 	// as a TUI's prompt from a hook that asks does not, so allow-session
 	// would fail.
 	NoSession bool `json:"noSession,omitempty"`
+	// FullAccessOverride explains why an approval appeared under bypassPermissions
+	// (e.g. "dangerous_rm", "provider_check", "ask_rule").
+	FullAccessOverride string `json:"fullAccessOverride,omitempty"`
+	// AppName names the MCP server or app behind an elicitation or permission prompt.
+	AppName string `json:"appName,omitempty"`
+	// PushHooks holds structured git pre-push hook details when approving a git push.
+	PushHooks *PushHooks `json:"pushHooks,omitempty"`
 }
 
 // PlanApproval is aide's ManagedSessionPlanApproval.

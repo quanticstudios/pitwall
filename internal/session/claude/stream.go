@@ -64,11 +64,12 @@ type stream struct {
 	reply  any             // a control_response line line wants written
 }
 
-// ask is an open can_use_tool request, what its answer needs.
+// ask is an open can_use_tool or elicitation request, what its answer needs.
 type ask struct {
 	tool        string
 	input       json.RawMessage
 	suggestions []json.RawMessage // permission_suggestions
+	elicitation bool
 }
 
 func newStream(resume string) *stream {
@@ -170,6 +171,8 @@ type line struct {
 		ToolName    string            `json:"tool_name"`
 		Input       json.RawMessage   `json:"input"`
 		Suggestions []json.RawMessage `json:"permission_suggestions"`
+		ServerName  string            `json:"server_name"`
+		Message     string            `json:"message"`
 	} `json:"request"`
 }
 
@@ -281,8 +284,11 @@ func (s *stream) line(b []byte) []session.Event {
 	case "rate_limit_event":
 		return s.limit(l)
 	case "control_request":
-		if l.Request.Subtype == "can_use_tool" {
+		switch l.Request.Subtype {
+		case "can_use_tool":
 			return s.canUseTool(l)
+		case "elicitation", "mcp_elicitation":
+			return s.elicitation(l)
 		}
 		s.reply = map[string]any{"type": "control_response", "response": map[string]any{
 			"subtype": "error", "request_id": l.RequestID, "error": "pitwall does not handle " + l.Request.Subtype}}
@@ -950,9 +956,33 @@ func (s *stream) canUseTool(l line) []session.Event {
 	if r := []rune(detail); len(r) > 240 {
 		detail = string(r[:240])
 	}
-	return []session.Event{{Type: session.EventRequestOpened, RequestID: l.RequestID, RequestType: requestType(r.ToolName),
+	ev := session.Event{Type: session.EventRequestOpened, RequestID: l.RequestID, RequestType: requestType(r.ToolName),
 		Detail:  r.ToolName + ": " + detail,
-		Request: &session.ToolRequest{ToolName: r.ToolName, Input: r.Input, Command: in.Command, Cwd: in.Cwd, FilePath: in.FilePath}}}
+		Request: &session.ToolRequest{ToolName: r.ToolName, Input: r.Input, Command: in.Command, Cwd: in.Cwd, FilePath: in.FilePath}}
+	if session.IsDangerousRm(in.Command) {
+		ev.FullAccessOverride = "dangerous_rm"
+	} else if s.info.mode == "bypassPermissions" {
+		ev.FullAccessOverride = "provider_check"
+	}
+	if ph := session.InspectPushHooks(in.Command, cmp.Or(in.Cwd, s.cwd)); ph != nil {
+		ev.PushHooks = ph
+	}
+	return []session.Event{ev}
+}
+
+// elicitation handles Claude MCP elicitation control_requests.
+func (s *stream) elicitation(l line) []session.Event {
+	r := l.Request
+	s.pending[l.RequestID] = ask{tool: cmp.Or(r.ToolName, "mcpElicitation"), input: r.Input, elicitation: true}
+	detail := cmp.Or(r.Message, r.ServerName, "MCP elicitation")
+	return []session.Event{{
+		Type:        session.EventRequestOpened,
+		RequestID:   l.RequestID,
+		RequestType: session.RequestMCPElicitation,
+		AppName:     r.ServerName,
+		Detail:      detail,
+		Request:     &session.ToolRequest{ToolName: cmp.Or(r.ToolName, "mcpElicitation"), Input: r.Input},
+	}}
 }
 
 // requestType is aide's classifyToolRequestType.

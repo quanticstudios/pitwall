@@ -80,7 +80,7 @@
   {
     "type": "runtime.error",
     "createdAt": "2026-10-30T12:00:00.000Z",
-    "message": "Codex asked for mcpServer/elicitation/request, which pitwall does not handle; it was refused."
+    "message": "Codex asked for custom/unknownRequest, which pitwall does not handle; it was refused."
   },
   {
     "type": "content.delta",
