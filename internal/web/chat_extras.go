@@ -295,8 +295,8 @@ func (s *Server) extraChatCommand(c *conn, typ, id string, msg []byte) bool {
 // Bearer token auth (same token scope as WebSocket hello) and MaxUploadBytes
 // enforcement (PG-9).
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
-	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !s.check(tok) {
+	tok, hasPrefix := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !hasPrefix || !s.check(tok) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

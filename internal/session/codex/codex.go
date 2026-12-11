@@ -46,6 +46,9 @@ func (Provider) Start(ctx context.Context, cfg session.Config, from session.Orig
 	if from.At != "" && !from.Fork || from.Fork && from.Resume == "" {
 		return nil, session.ErrUnsupported // thread/fork cuts a copy; nothing cuts a thread in place
 	}
+	if hasTraits(cfg.Traits) {
+		return nil, session.ErrUnsupported
+	}
 	d := &driver{cfg: cfg, wasPlan: cfg.Mode == "plan", events: make(chan session.Event, 64), emitted: make(chan struct{}), requests: map[string]request{}}
 	go func() {
 		defer close(d.emitted)
@@ -538,7 +541,13 @@ func input(m session.Message) []map[string]string {
 	}
 	text := m.Text
 	for _, doc := range m.Documents {
-		if doc.Path != "" {
+		extracted := extractDocText(doc)
+		switch {
+		case extracted != "" && doc.Path != "":
+			text += fmt.Sprintf("\n[Attached document %s saved at %s]\n%s", doc.Name, doc.Path, extracted)
+		case extracted != "":
+			text += fmt.Sprintf("\n[Attached document %s]\n%s", doc.Name, extracted)
+		case doc.Path != "":
 			text += fmt.Sprintf("\n[Attached document %s saved at %s]", doc.Name, doc.Path)
 		}
 	}
@@ -606,6 +615,11 @@ func (d *driver) steer(ctx context.Context, m session.Message) error {
 func (d *driver) Interrupt(ctx context.Context) error {
 	d.cmdMu.Lock()
 	defer d.cmdMu.Unlock()
+	return d.interrupt(ctx)
+}
+
+// interrupt stops the running turn. The caller holds cmdMu.
+func (d *driver) interrupt(ctx context.Context) error {
 	d.mu.Lock()
 	p, thread, turn := d.p, d.thread, d.turn
 	d.mu.Unlock()
@@ -618,12 +632,11 @@ func (d *driver) Interrupt(ctx context.Context) error {
 
 // modePolicy maps a pitwall permission mode to Codex's approvalPolicy,
 // optional approvalsReviewer, thread/start sandbox string, and turn/start
-// sandboxPolicy object.
+// sandboxPolicy object. Explicit "default" keeps pre-branch on-request +
+// workspace-write semantics for older clients.
 func modePolicy(mode string) (approvalPolicy, approvalsReviewer, sandbox string, sandboxPolicy map[string]any) {
 	switch mode {
-	case "default":
-		return "untrusted", "", "read-only", map[string]any{"type": "readOnly"}
-	case "acceptEdits":
+	case "", "default", "acceptEdits":
 		return "on-request", "", "workspace-write", map[string]any{"type": "workspaceWrite"}
 	case "auto":
 		return "on-request", "auto_review", "workspace-write", map[string]any{"type": "workspaceWrite"}
@@ -636,11 +649,53 @@ func modePolicy(mode string) (approvalPolicy, approvalsReviewer, sandbox string,
 	}
 }
 
+func hasTraits(t *session.Traits) bool {
+	return t != nil && (t.Thinking != nil || t.ContextWindow != "" || t.Ultracode != nil || t.CyberAccessProgram != nil)
+}
+
+const maxExtractedDoc = 256 << 10
+
+func extractDocText(doc session.Document) string {
+	var raw string
+	switch doc.MimeType {
+	case "text/plain":
+		raw = string(doc.Data)
+	case "application/pdf":
+		if len(doc.Data) == 0 {
+			return ""
+		}
+		bin, err := exec.LookPath("pdftotext")
+		if err != nil {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, "-", "-")
+		cmd.Stdin = bytes.NewReader(doc.Data)
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		if cmd.Run() != nil {
+			return ""
+		}
+		raw = out.String()
+	default:
+		return ""
+	}
+	raw = strings.TrimSpace(raw)
+	if len(raw) > maxExtractedDoc {
+		raw = raw[:maxExtractedDoc]
+	}
+	return raw
+}
+
 // Set updates model, effort and permission mode for the next turn (and
 // any restart after a crash).
 func (d *driver) Set(ctx context.Context, s session.Settings) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if hasTraits(s.Traits) {
+		return session.ErrUnsupported
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -664,9 +719,6 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 	}
 	if s.ServiceTier != "" {
 		d.cfg.ServiceTier = s.ServiceTier
-	}
-	if s.Traits != nil {
-		d.cfg.Traits = s.Traits
 	}
 	return nil
 }

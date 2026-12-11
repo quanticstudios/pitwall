@@ -38,6 +38,11 @@ var _ session.Provider = Provider{}
 // Start runs claude in cfg.Cwd. The CLI prints nothing until the first
 // user message, so it reports ready once the process is up.
 func (Provider) Start(ctx context.Context, cfg session.Config, from session.Origin, emit func(session.Event)) (session.Driver, error) {
+	if cfg.Mode != "" {
+		if reason := ModeLimits(ConfigDir(cfg.Env, cfg.Cwd), cfg.Cwd)[cfg.Mode]; reason != "" {
+			return nil, fmt.Errorf("permission mode %q is disabled: %s", cfg.Mode, reason)
+		}
+	}
 	name := os.Getenv(CommandEnv)
 	if name == "" {
 		name = "claude"
@@ -138,11 +143,7 @@ func args(cfg session.Config, from session.Origin, id string) []string {
 			a = append(a, "--fork-session")
 		}
 	}
-	mode := cfg.Mode
-	if mode == "bypassPermissions" && ModeLimits(ConfigDir(cfg.Env, cfg.Cwd), cfg.Cwd)["bypassPermissions"] != "" {
-		mode = "default"
-	}
-	for _, f := range [][2]string{{"--model", cfg.Model}, {"--effort", cfg.Effort}, {"--permission-mode", mode}} {
+	for _, f := range [][2]string{{"--model", cfg.Model}, {"--effort", cfg.Effort}, {"--permission-mode", cfg.Mode}} {
 		if f[1] != "" {
 			a = append(a, f[0], f[1])
 		}
@@ -221,6 +222,74 @@ func ModeLimits(confDir, cwd string) map[string]string {
 		}
 	}
 	return limits
+}
+
+// ModelInfo describes a model advertised by Claude Code's initialize response
+// or configured in Claude settings (PG-7).
+type ModelInfo struct {
+	ID            string
+	Name          string
+	Efforts       []string
+	DefaultEffort string
+	FastMode      bool
+	Thinking      bool
+	ContextWindow int
+}
+
+// SettingsModels reads custom model IDs configured in Claude user/project
+// settings (model, availableModels) and ANTHROPIC_MODEL.
+func SettingsModels(confDir, cwd string) []ModelInfo {
+	var paths []string
+	if confDir != "" {
+		paths = append(paths, filepath.Join(confDir, "settings.json"))
+	}
+	if cwd != "" {
+		paths = append(paths,
+			filepath.Join(cwd, ".claude", "settings.json"),
+			filepath.Join(cwd, ".claude", "settings.local.json"),
+		)
+	}
+	seen := map[string]bool{}
+	var out []ModelInfo
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		cw := 0
+		if strings.Contains(id, "[1m]") {
+			cw = 1000000
+		}
+		out = append(out, ModelInfo{ID: id, Name: id, ContextWindow: cw})
+	}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Model           string   `json:"model"`
+			AvailableModels []string `json:"availableModels"`
+		}
+		if json.Unmarshal(b, &doc) != nil {
+			continue
+		}
+		add(doc.Model)
+		for _, m := range doc.AvailableModels {
+			add(m)
+		}
+	}
+	add(os.Getenv("ANTHROPIC_MODEL"))
+	return out
+}
+
+// Models returns the live model catalog from Claude Code's initialize response,
+// or nil before initialize completes.
+func (d *driver) Models() []ModelInfo {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.s.models)
 }
 
 type driver struct {
@@ -631,8 +700,10 @@ func (d *driver) respond(requestID string, response map[string]any) error {
 // Set changes the model, effort and permission mode, one control request
 // each.
 func (d *driver) Set(ctx context.Context, s session.Settings) error {
-	if s.Mode == "bypassPermissions" && ModeLimits(d.s.conf, d.s.cwd)["bypassPermissions"] != "" {
-		s.Mode = "default"
+	if s.Mode != "" {
+		if reason := ModeLimits(d.s.conf, d.s.cwd)[s.Mode]; reason != "" {
+			return fmt.Errorf("permission mode %q is disabled: %s", s.Mode, reason)
+		}
 	}
 	for _, r := range []struct {
 		value   string

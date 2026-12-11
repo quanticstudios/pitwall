@@ -43,7 +43,7 @@ func (u *ui) mentions(dir string) func(string) []string {
 		if l.done != nil {
 			select {
 			case r := <-l.done:
-				l.done, l.paths, l.query = nil, withFolders(r.files), "\x00"
+				l.done, l.paths, l.query = nil, gitstat.WithFolders(r.files), "\x00"
 			default:
 			}
 		}
@@ -70,10 +70,6 @@ func (u *ui) mentions(dir string) func(string) []string {
 		return l.rows
 	}
 }
-
-// withFolders is files, sorted, with each folder they are in as a path
-// ending in a slash.
-func withFolders(files []string) []string { return gitstat.WithFolders(files) }
 
 // rankMentions is the paths an @ query names, best first.
 func rankMentions(paths []string, q string) []string {

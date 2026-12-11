@@ -174,12 +174,12 @@ func RankPaths(files []string, query string, limit int) ([]string, int) {
 		base := path.Base(strings.TrimSuffix(f, "/"))
 		total := 0
 		for _, w := range words {
-			n := fuzzyMatch(w, f)
+			n := FuzzyMatch(w, f)
 			if n < 0 {
 				total = -1
 				break
 			}
-			total += n + max(fuzzyMatch(w, base), 0)
+			total += n + max(FuzzyMatch(w, base), 0)
 		}
 		if total >= 0 {
 			out = append(out, scored{f, total})
@@ -193,7 +193,11 @@ func RankPaths(files []string, query string, limit int) ([]string, int) {
 	return rows, len(out)
 }
 
-func fuzzyMatch(q, s string) int {
+// FuzzyMatch scores q against s, ignoring case: -1 unless q's characters appear
+// in s in order. As in fzf, each matched character scores 1, 8 more at the
+// start of a word and 6 more right after the previous match; a gap between
+// matches costs 3, and 1 more for each character past the first.
+func FuzzyMatch(q, s string) int {
 	if q == "" {
 		return 0
 	}

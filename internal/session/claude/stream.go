@@ -56,6 +56,7 @@ type stream struct {
 	cwd      string            // the chat's folder, for the project's commands
 	initID   string            // the request_id of the driver's initialize request
 	listed   []session.Command // the commands initialize answered with, nil before
+	models   []ModelInfo       // the models initialize answered with, nil before
 	info     statusInfo        // what system/init said, for /status
 
 	pending map[string]ask // can_use_tool request id: what Claude asks, until answered or withdrawn

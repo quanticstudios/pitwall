@@ -153,15 +153,21 @@ func gather(cwd, dir string, m session.Message) (session.Message, []evidence, er
 		return m, nil, err
 	}
 	var quoted []evidence
-	text := 0
+	text, media := 0, 0
 	for _, a := range m.Attachments {
 		switch a.Kind {
 		case "image":
 			data, _ := base64.StdEncoding.DecodeString(a.Data)
+			if media += len(data); media > maxImages {
+				return m, nil, invalid("media attachments over 25 MiB in all")
+			}
 			m.Images = append(m.Images, session.Image{MimeType: a.MimeType, Name: a.Name, Data: data})
 			quoted = append(quoted, evidence{Kind: "image", Path: a.Name})
 		case "document":
 			data, _ := base64.StdEncoding.DecodeString(a.Data)
+			if media += len(data); media > maxImages {
+				return m, nil, invalid("media attachments over 25 MiB in all")
+			}
 			saved := ""
 			if dir != "" {
 				if p, err := saveBinary(dir, "doc", a.MimeType, data); err == nil {
@@ -174,6 +180,9 @@ func gather(cwd, dir string, m session.Message) (session.Message, []evidence, er
 			data, mime, fullPath, err := loadUpload(dir, a.UploadID)
 			if err != nil {
 				return m, nil, invalid("attachment %s: %v", a.ID, err)
+			}
+			if media += len(data); media > maxImages {
+				return m, nil, invalid("media attachments over 25 MiB in all")
 			}
 			if imageTypes[mime] {
 				m.Images = append(m.Images, session.Image{MimeType: mime, Name: a.Name, Path: fullPath, Data: data})
@@ -205,12 +214,15 @@ func gather(cwd, dir string, m session.Message) (session.Message, []evidence, er
 				return m, nil, invalid("attachment %s: %v", a.Path, err)
 			}
 			if mime := http.DetectContentType(data); imageTypes[mime] {
+				if media += len(data); media > maxImages {
+					return m, nil, invalid("media attachments over 25 MiB in all")
+				}
 				m.Images = append(m.Images, session.Image{MimeType: mime, Name: filepath.Base(a.Path), Data: data})
 				quoted = append(quoted, evidence{Kind: "image", Path: a.Path})
 				break
 			}
 			if !utf8.Valid(data) {
-				return m, nil, invalid("attachment %s: neither text nor a PNG, JPEG or WebP image", a.Path)
+				return m, nil, invalid("attachment %s: neither text nor a PNG, JPEG, WebP or GIF image", a.Path)
 			}
 			text += len(data)
 			quoted = append(quoted, evidence{Content: string(data), Kind: "workspace-file", Path: a.Path})
