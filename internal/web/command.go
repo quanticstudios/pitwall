@@ -51,6 +51,7 @@ type frame struct {
 	Prompt             string              `json:"prompt"`
 	Text               string              `json:"text"`
 	How                string              `json:"how"`
+	Compact            bool                `json:"compact"`
 	RequestID          string              `json:"requestId"`
 	Decision           string              `json:"decision"`
 	Reason             string              `json:"reason"`
@@ -206,6 +207,15 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		if typ == "start" && f.Skill != nil && f.Skill.Provider != f.Provider {
 			c.reply(result(id, "invalid", fmt.Sprintf("the skill runs with %s, not %s", f.Skill.Provider, f.Provider)))
 			return true
+		}
+		if typ == "send" && f.Compact {
+			if r, _ := s.Chats.Do(proto.ChatSend{Chat: f.SessionID, Text: "/compact"}).(proto.ChatResult); r.Code != "" {
+				c.reply(result(id, r.Code, r.Message))
+				return true
+			}
+			if f.How == "" {
+				f.How = "queue"
+			}
 		}
 		m = proto.ChatSend{Chat: f.SessionID, Text: f.Text, Attachments: f.Attachments, Skill: f.Skill, How: f.How}
 		if typ == "start" {

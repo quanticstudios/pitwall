@@ -282,6 +282,9 @@ func (f cmdFile) read() (session.Command, bool) {
 	}
 	meta, body := skillshare.SplitFrontmatter(string(b))
 	c := session.Command{Name: f.name, Source: f.source}
+	if f.skill {
+		c.Path = f.path
+	}
 	for _, kv := range meta {
 		switch kv.Key {
 		case "description":

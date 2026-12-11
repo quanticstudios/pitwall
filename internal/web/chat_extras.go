@@ -44,7 +44,18 @@ type ChatSuggester interface {
 	Suggest(ctx context.Context, sessionID, turnID string) (text, code, errMsg string)
 }
 
-var stopControlCommands = []string{"forceStop", "resume", "stopBackgroundTask"}
+// ChatSlashControls is implemented by a Chats that supports aside (/btw),
+// compact (/compact), and structured goal state (PG-10).
+type ChatSlashControls interface {
+	Aside(ctx context.Context, sessionID, reqID, question string) (answer, code, errMsg string)
+	Compact(ctx context.Context, sessionID, instructions string) (turnID, message string, err error)
+	SetGoal(ctx context.Context, sessionID, goal string) error
+}
+
+var (
+	stopControlCommands  = []string{"forceStop", "resume", "stopBackgroundTask"}
+	slashControlCommands = []string{"aside", "compact", "setGoal"}
+)
 
 func (s *Server) extraChatCapabilities() []string {
 	var out []string
@@ -57,10 +68,69 @@ func (s *Server) extraChatCapabilities() []string {
 	if _, ok := s.Chats.(ChatSuggester); ok {
 		out = append(out, "suggest")
 	}
+	if _, ok := s.Chats.(ChatSlashControls); ok {
+		out = append(out, slashControlCommands...)
+	}
 	return out
 }
 
 func (s *Server) extraChatCommand(c *conn, typ, id string, msg []byte) bool {
+	if slices.Contains(slashControlCommands, typ) {
+		sl, isSL := s.Chats.(ChatSlashControls)
+		if !isSL {
+			return false
+		}
+		var m struct {
+			SessionID    string `json:"sessionId"`
+			Question     string `json:"question"`
+			Instructions string `json:"instructions"`
+			Goal         string `json:"goal"`
+		}
+		if err := json.Unmarshal(msg, &m); err != nil {
+			c.reply(result(id, "invalid", fmt.Sprintf("%s: %v", typ, err)))
+			return true
+		}
+		if m.SessionID == "" {
+			c.reply(result(id, "invalid", typ+" needs a sessionId"))
+			return true
+		}
+		switch typ {
+		case "aside":
+			if m.Question == "" {
+				c.reply(result(id, "invalid", "aside needs a question"))
+				return true
+			}
+			go func() {
+				ans, errCode, errMsg := sl.Aside(context.Background(), m.SessionID, id, m.Question)
+				if errCode != "" || errMsg != "" {
+					if errCode == "" {
+						errCode = "provider"
+					}
+					c.reply(result(id, errCode, errMsg))
+					return
+				}
+				c.reply(ok(id, "", map[string]any{"answer": ans}))
+			}()
+		case "compact":
+			turn, note, err := sl.Compact(context.Background(), m.SessionID, m.Instructions)
+			if err != nil {
+				c.reply(result(id, code(err), err.Error()))
+				return true
+			}
+			var data map[string]any
+			if turn != "" {
+				data = map[string]any{"turnId": turn}
+			}
+			c.reply(ok(id, note, data))
+		case "setGoal":
+			if err := sl.SetGoal(context.Background(), m.SessionID, m.Goal); err != nil {
+				c.reply(result(id, code(err), err.Error()))
+				return true
+			}
+			c.reply(ok(id, "", nil))
+		}
+		return true
+	}
 	if typ == "suggest" {
 		sg, isSG := s.Chats.(ChatSuggester)
 		if !isSG {

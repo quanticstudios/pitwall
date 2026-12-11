@@ -658,6 +658,27 @@ after `turnId`, returning `data.text` and `data.turnId`. Returns error codes
 `off`, `guarded`, `busy`, `stale`, `not-found`, `unsupported`, or `provider`
 when a suggestion cannot be generated.
 
+### aside, compact and setGoal
+
+```json
+{"type": "aside", "id": "11f", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "question": "Which file defines Server?"}
+```
+
+```json
+{"type": "compact", "id": "11g", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "instructions": "keep test failures"}
+```
+
+```json
+{"type": "setGoal", "id": "11h", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "goal": "Ship PG-10 with green tests"}
+```
+
+`aside` runs `ChatAside` (`/btw`) against a Claude chat without interrupting
+the running turn and returns `data.answer`. `compact` sends `/compact` (with
+optional `instructions`), and `send` accepts `"compact": true` to compact
+before sending. `setGoal` updates or clears (`goal: ""`) the chat's
+`snapshot.goal`. Skill entries in `snapshot.commands` carry `path` when known
+so clients can populate `send.skill.path`.
+
 `provider` other than the chat's switches the chat to it, as aide's
 `switchSessionProvider` does. `model` and `effort` are then the new
 provider's, and one left out is its default. The process ends, the new

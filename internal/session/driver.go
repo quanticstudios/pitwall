@@ -108,6 +108,7 @@ type Config struct {
 	PrePlanMode string         `json:"prePlanMode,omitempty"`
 	ServiceTier string         `json:"serviceTier,omitempty"`
 	Traits      *Traits        `json:"traits,omitempty"`
+	Goal        string         `json:"goal,omitempty"`
 	// Resume is the provider session id: Claude's session_id, Codex's
 	// thread id. A fork's new id replaces it as soon as the driver says.
 	Resume string `json:"resume,omitempty"`

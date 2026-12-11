@@ -100,6 +100,15 @@
           "$ref": "#/$defs/suggest"
         },
         {
+          "$ref": "#/$defs/aside"
+        },
+        {
+          "$ref": "#/$defs/compact"
+        },
+        {
+          "$ref": "#/$defs/setGoal"
+        },
+        {
           "$ref": "#/$defs/checkpoints"
         },
         {
@@ -564,6 +573,10 @@
             "now",
             "queue"
           ]
+        },
+        "compact": {
+          "type": "boolean",
+          "description": "Compact the conversation before sending this message."
         }
       },
       "additionalProperties": false
@@ -2471,6 +2484,13 @@
             "$ref": "#/$defs/command"
           }
         },
+        "goal": {
+          "description": "Active /goal objective for the chat; pitwall's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "managed": {
           "description": "True on a managed chat driven by a session.Driver rather than a terminal pane; pitwall's.",
           "type": "boolean"
@@ -3856,6 +3876,80 @@
       },
       "additionalProperties": false
     },
+    "aside": {
+      "description": "Ask a side question (/btw) without interrupting the chat (ChatAside).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "question"
+      ],
+      "properties": {
+        "type": {
+          "const": "aside"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "compact": {
+      "description": "Compact the chat's conversation context (/compact).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "compact"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "instructions": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "setGoal": {
+      "description": "Set or clear the chat's structured /goal objective.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "goal"
+      ],
+      "properties": {
+        "type": {
+          "const": "setGoal"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "updateQueue": {
       "type": "object",
       "required": [
@@ -3986,6 +4080,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "path": {
+          "description": "SKILL.md path on disk when known (for Codex send.skill.path).",
+          "type": "string"
         }
       }
     },

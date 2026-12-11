@@ -965,3 +965,55 @@ func TestWebSuggest(t *testing.T) {
 		t.Fatalf("suggest = %v, want Run the tests", res)
 	}
 }
+
+func TestWebAsideCompactAndGoal(t *testing.T) {
+	prov := &stubProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	t.Setenv(claude.CommandEnv, fakeAgent(t, "claude", `echo "Because Go is simple."`))
+	c := dialWeb(t, addr, "aide")
+	dir := t.TempDir()
+	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "prompt": "hi"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	drv := prov.driver(t)
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	waitUntil(t, "turn started", func() bool { return at(read(), "data.snapshot.turns.0.id") != nil })
+	drv.event(session.Event{Type: session.EventResumeID, ResumeID: "res-1"})
+	drv.end(session.TurnCompleted)
+	waitUntil(t, "idle", func() bool {
+		snap := read()
+		return at(snap, "data.snapshot.turns.0.state") == "completed" && at(snap, "data.snapshot.sessionState") == "ready"
+	})
+
+	// aside (/btw)
+	rAside := c.call(map[string]any{"type": "aside", "sessionId": id, "question": "why Go?"})
+	if rAside["ok"] != true || at(rAside, "data.answer") != "Because Go is simple." {
+		t.Fatalf("aside = %v", rAside)
+	}
+
+	// setGoal sets and clears snapshot.goal.
+	if r := c.call(map[string]any{"type": "setGoal", "sessionId": id, "goal": "Keep tests green"}); r["ok"] != true {
+		t.Fatalf("setGoal: %v", r)
+	}
+	if g := at(read(), "data.snapshot.goal"); g != "Keep tests green" {
+		t.Fatalf("goal = %v, want Keep tests green", g)
+	}
+	if r := c.call(map[string]any{"type": "setGoal", "sessionId": id, "goal": ""}); r["ok"] != true {
+		t.Fatalf("clear goal: %v", r)
+	}
+	if g := at(read(), "data.snapshot.goal"); g != nil {
+		t.Fatalf("cleared goal = %v, want nil", g)
+	}
+
+	// compact sends /compact.
+	if r := c.call(map[string]any{"type": "compact", "sessionId": id, "instructions": "keep tests"}); r["ok"] != true {
+		t.Fatalf("compact: %v", r)
+	}
+	if got := drv.got(); !slices.Contains(got, "send /compact keep tests") {
+		t.Fatalf("driver calls = %q, want send /compact keep tests", got)
+	}
+}
