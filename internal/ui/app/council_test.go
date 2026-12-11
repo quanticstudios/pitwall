@@ -374,6 +374,16 @@ func TestCouncilSwitchTabsKeepsView(t *testing.T) {
 	if u.panel.view.View() != panel.ViewCouncil {
 		t.Fatalf("w1 view after return = %q, want council", u.panel.view.View())
 	}
+
+	// Closing tab w1 discards its saved tabView and panel Council state.
+	u.nav.selectWorkspace(&fb.st, "w2", "")
+	frame()
+	fb.st.Workspaces = fb.st.Workspaces[1:]
+	fb.st.Sessions[0].Order = []string{"w2"}
+	frame()
+	if _, ok := u.panel.tabView["w1"]; ok {
+		t.Fatalf("closed tab w1 still in tabView: %v", u.panel.tabView)
+	}
 }
 
 // TestCouncilLineShots renders the chat's council bar (sitting with animated

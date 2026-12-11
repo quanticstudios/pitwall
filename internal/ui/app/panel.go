@@ -198,6 +198,12 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 			p.view.DropCouncilTab(id)
 		}
 	}
+	for id := range p.tabView {
+		if !live[id] {
+			delete(p.tabView, id)
+			p.view.DropCouncilTab(id)
+		}
+	}
 	for cid := range p.chatSubs {
 		if !liveChats[cid] {
 			delete(p.chatSubs, cid)
