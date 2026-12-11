@@ -144,7 +144,7 @@ before.
 
 - The socket serves [control](#control), [fleet](#fleet) and
   [usage](#readusage). `welcome` lists the commands it accepts.
-  Neither TCP listener serves the control commands.
+  Neither TCP listener serves the control commands, except `hostCheck`.
 - A daemon from before the JSON socket closes the connection on the first
   line, so a client that reads EOF right after its `hello` has an older
   pitwall.
@@ -196,7 +196,7 @@ Go fields in camelCase; ENG-2684 gives `model.Chat` these JSON tags.
 | --- | --- |
 | `id` | the chat id, a UUID; the `sessionId` of its snapshot and deltas |
 | `workspaceId` | the tab it owns |
-| `provider` | `claude` or `codex` |
+| `provider` | a provider id from `listProviders` (`claude`, `codex`, `antigravity`, `gemini`, `opencode`, or `acp:<name>`) |
 | `model`, `effort` | `""` for the provider's default |
 | `mode` | the permission mode: `default`, `acceptEdits`, `plan`, `bypassPermissions` |
 | `title` | the tab's title: the first prompt until someone [renames](#rename) the chat or its tab |
@@ -762,7 +762,9 @@ Returns the managed chat providers configured on the daemon, sorted by
 `id`. For built-in CLIs (`claude`, `codex`, `antigravity`, `gemini`,
 `opencode`), the daemon probes only each CLI's own version and status
 command (never reading credential files, starting a session or login, or
-sending tokens) and caches the result for 30 seconds. Custom `acp:*`
+sending tokens) and caches the result for 30 seconds; once expired, a
+cached result is returned immediately while a background refresh updates
+it. Custom `acp:*`
 providers are listed without running their command or exposing launch
 configuration. Older clients ignore the optional `path`, `version`,
 `signed_in` and `fix` fields.
@@ -1054,7 +1056,7 @@ client's, as pitwall's merge dialog is.
 <a id="control"></a>
 ## Control
 
-On the [local socket](#local-socket) only, programs drive pitwall's tabs
+On the [local socket](#local-socket) only (except `hostCheck`, which also runs over WebSocket), programs drive pitwall's tabs
 as its commands for agents do ([agent-skill.md](agent-skill.md)). Each
 command does what the CLI command in the table does, with the CLI's own
 code, and its result's `data` holds what that command prints.
@@ -1079,7 +1081,7 @@ code, and its result's `data` holds what that command prints.
 | `worktreeNew` | `pitwall worktree new` in the repo | `tab`, `pane` |
 | `queueAdd`, `queueDrop` | `pitwall queue add`, `queue rm` | none |
 | `queueList` | `pitwall queue ls` | `session`, `tasks` |
-| `hostCheck` | the check `pitwall new --host` asks a host for | `problems` |
+| `hostCheck` | the check `pitwall new --host` asks a host for (also over WebSocket) | `problems` |
 | `adopt` | `pitwall adopt` run in `tab` | `adopted` |
 
 These commands act on this machine only. A request that would start or
@@ -1099,7 +1101,7 @@ names them:
   an id needs it, so `#1` cannot reach a tab in another session than the
   one the program meant. `listTabs` and `subscribeTabs` without it take
   the most recently used session, and their data names it.
-- A key the command does not take is `invalid`.
+- A key the command does not take is `invalid` (on WebSocket, `hostCheck` ignores unknown keys as other commands do).
 
 A worker that a tab started on another host (`pitwall new --host`) shows
 in `listTabs` as a stale row: `stale: true`, `state: "unknown"`, its

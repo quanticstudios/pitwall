@@ -804,6 +804,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	cancel()
 	wg.Wait()
 	d.worktreeJobs.Wait()
+	d.provCache.wg.Wait()
 	d.shutdown()
 	return acceptErr
 }
