@@ -270,6 +270,10 @@ func (s *Server) command(c *conn, typ, id string, msg []byte) bool {
 	}
 	switch typ {
 	case "subscribe":
+		if !c.allProviders && s.chatUsesNewProvider(m.SessionID) {
+			c.reply(result(id, "unsupported", fmt.Sprintf("session %s uses a provider outside claude and codex: announce \"allProviders\" in hello.capabilities", m.SessionID)))
+			return true
+		}
 		if err := s.Chats.Subscribe(m.SessionID, c); err != nil {
 			c.reply(result(id, code(err), err.Error()))
 			return true
@@ -364,11 +368,12 @@ func (s *Server) writer(c *conn, done <-chan struct{}) error {
 			c.signalDrained()
 		}
 		var frame []byte
+		var unsub string
 		switch {
 		case o.frame != nil:
 			frame = o.frame
 		case o.batch.Chat != "":
-			frame = c.batch(o.batch)
+			frame, unsub = c.batch(o.batch)
 		case o.base != "":
 			c.mu.Unlock()
 			frame = s.base(c, o.base, o.after)
@@ -380,10 +385,13 @@ func (s *Server) writer(c *conn, done <-chan struct{}) error {
 				break
 			}
 			c.mu.Unlock()
-			frame = s.list(&sent, full)
+			frame = s.list(&sent, full, c.allProviders)
 			c.mu.Lock()
 		}
 		c.mu.Unlock()
+		if unsub != "" {
+			s.Chats.Unsubscribe(unsub, c)
+		}
 		if frame == nil {
 			continue
 		}
@@ -395,22 +403,27 @@ func (s *Server) writer(c *conn, done <-chan struct{}) error {
 
 // batch is the frame for pushed deltas, less those the client has, or nil.
 // A gap, as a pane chat's new session pushes, gets a base. Callers hold c.mu.
-func (c *conn) batch(d proto.ChatDeltas) []byte {
+func (c *conn) batch(d proto.ChatDeltas) ([]byte, string) {
 	su := c.subs[d.Chat]
 	if su == nil || su.pending {
-		return nil
+		return nil, ""
 	}
 	skip := su.sent - d.Seq
 	if skip >= int64(len(d.Deltas)) {
-		return nil
+		return nil, ""
 	}
 	if skip < 0 {
 		su.pending = true
 		c.push(out{base: d.Chat, after: su.sent})
-		return nil
+		return nil, ""
+	}
+	deltas := d.Deltas[skip:]
+	if !c.allProviders && deltasHaveNewProvider(nil, deltas) {
+		delete(c.subs, d.Chat)
+		return mustJSON(map[string]string{"type": "removed", "sessionId": d.Chat}), d.Chat
 	}
 	su.sent = d.Seq + int64(len(d.Deltas))
-	return deltasFrame(d.Chat, nil, 0, d.Deltas[skip:])
+	return deltasFrame(d.Chat, nil, 0, deltas), ""
 }
 
 // base reads chat id after `after` for a subscription, and is the frame
@@ -429,6 +442,13 @@ func (s *Server) base(c *conn, id string, after int64) []byte {
 	if err != nil {
 		return nil // the chat is gone: Removed says so
 	}
+	if !c.allProviders && deltasHaveNewProvider(d.Snapshot, d.Deltas) {
+		s.Chats.Unsubscribe(id, c)
+		c.mu.Lock()
+		delete(c.subs, id)
+		c.mu.Unlock()
+		return mustJSON(map[string]string{"type": "removed", "sessionId": id})
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.subs[id] != su || su.pending { // unsubscribed, or another base is on its way
@@ -444,8 +464,8 @@ func (s *Server) base(c *conn, id string, after int64) []byte {
 // list is the frame that brings the client's list, *sent, up to date: the
 // whole list when full or the client has none, else what changed, or nil.
 // A change of Seq alone is not one: it moves with every delta.
-func (s *Server) list(sent *map[string]listed, full bool) []byte {
-	chats := s.entries(s.Chats.List())
+func (s *Server) list(sent *map[string]listed, full, allProviders bool) []byte {
+	chats := s.entries(filterChats(s.Chats.List(), allProviders))
 	old := *sent
 	*sent = make(map[string]listed, len(chats))
 	for _, ch := range chats {
@@ -514,4 +534,158 @@ func mustJSON(v any) []byte {
 		panic(err)
 	}
 	return data
+}
+
+func isLegacyProvider(p model.Provider) bool {
+	return p == model.ProviderClaude || p == model.ProviderCodex
+}
+
+func filterChats(chats []model.Chat, allProviders bool) []model.Chat {
+	if allProviders {
+		return chats
+	}
+	out := make([]model.Chat, 0, len(chats))
+	for _, ch := range chats {
+		if isLegacyProvider(ch.Provider) {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+func (s *Server) chatUsesNewProvider(id string) bool {
+	for _, list := range [][]model.Chat{s.Chats.List(), s.Chats.Archived()} {
+		for _, ch := range list {
+			if ch.ID == id {
+				return !isLegacyProvider(ch.Provider)
+			}
+		}
+	}
+	return false
+}
+
+func isLegacyWireProvider(p string, allowJev bool) bool {
+	return p == "" || p == string(model.ProviderClaude) || p == string(model.ProviderCodex) || allowJev && p == "jev"
+}
+
+func snapshotHasNewProvider(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var s struct {
+		Provider string `json:"provider"`
+		Content  []struct {
+			Provider *string `json:"provider"`
+		} `json:"content"`
+		Turns []struct {
+			Provider string `json:"provider"`
+		} `json:"turns"`
+		UsageLimit *struct {
+			Provider string `json:"provider"`
+		} `json:"usageLimit"`
+		UsageReports []struct {
+			Provider string `json:"provider"`
+		} `json:"usageReports"`
+		PendingProviderSelection *struct {
+			Mode string `json:"mode"`
+		} `json:"pendingProviderSelection"`
+	}
+	if json.Unmarshal(raw, &s) != nil {
+		return false
+	}
+	if !isLegacyWireProvider(s.Provider, false) {
+		return true
+	}
+	for _, it := range s.Content {
+		if it.Provider != nil && !isLegacyWireProvider(*it.Provider, false) {
+			return true
+		}
+	}
+	for _, tr := range s.Turns {
+		if !isLegacyWireProvider(tr.Provider, false) {
+			return true
+		}
+	}
+	if s.UsageLimit != nil && !isLegacyWireProvider(s.UsageLimit.Provider, false) {
+		return true
+	}
+	for _, r := range s.UsageReports {
+		if !isLegacyWireProvider(r.Provider, true) {
+			return true
+		}
+	}
+	return s.PendingProviderSelection != nil && !isLegacyWireProvider(s.PendingProviderSelection.Mode, false)
+}
+
+func deltaHasNewProvider(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var d struct {
+		Provider string          `json:"provider"`
+		Snapshot json.RawMessage `json:"snapshot"`
+		Item     *struct {
+			Provider *string `json:"provider"`
+		} `json:"item"`
+		Turn *struct {
+			Provider string `json:"provider"`
+		} `json:"turn"`
+		Report *struct {
+			Provider string `json:"provider"`
+		} `json:"report"`
+		UsageLimit *struct {
+			Provider string `json:"provider"`
+		} `json:"usageLimit"`
+		Patch *struct {
+			Provider   string `json:"provider"`
+			UsageLimit *struct {
+				Provider string `json:"provider"`
+			} `json:"usageLimit"`
+			PendingProviderSelection *struct {
+				Mode string `json:"mode"`
+			} `json:"pendingProviderSelection"`
+		} `json:"patch"`
+	}
+	if json.Unmarshal(raw, &d) != nil {
+		return false
+	}
+	if !isLegacyWireProvider(d.Provider, false) || snapshotHasNewProvider(d.Snapshot) {
+		return true
+	}
+	if d.Item != nil && d.Item.Provider != nil && !isLegacyWireProvider(*d.Item.Provider, false) {
+		return true
+	}
+	if d.Turn != nil && !isLegacyWireProvider(d.Turn.Provider, false) {
+		return true
+	}
+	if d.Report != nil && !isLegacyWireProvider(d.Report.Provider, true) {
+		return true
+	}
+	if d.UsageLimit != nil && !isLegacyWireProvider(d.UsageLimit.Provider, false) {
+		return true
+	}
+	if d.Patch != nil {
+		if !isLegacyWireProvider(d.Patch.Provider, false) {
+			return true
+		}
+		if d.Patch.UsageLimit != nil && !isLegacyWireProvider(d.Patch.UsageLimit.Provider, false) {
+			return true
+		}
+		if d.Patch.PendingProviderSelection != nil && !isLegacyWireProvider(d.Patch.PendingProviderSelection.Mode, false) {
+			return true
+		}
+	}
+	return false
+}
+
+func deltasHaveNewProvider(snapshot []byte, deltas [][]byte) bool {
+	if snapshotHasNewProvider(snapshot) {
+		return true
+	}
+	for _, raw := range deltas {
+		if deltaHasNewProvider(raw) {
+			return true
+		}
+	}
+	return false
 }

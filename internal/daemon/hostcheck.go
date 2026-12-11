@@ -19,6 +19,9 @@ import (
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/acp"
+	"github.com/quanticstudios/pitwall/internal/web"
 )
 
 // remoteTimeout bounds each call a check makes to origin or GitHub.
@@ -59,7 +62,7 @@ func checkStart(ctx context.Context, m proto.HostCheck, diagnostics bool) []prot
 		if relativeProgram {
 			program = filepath.Join(cwd, program)
 		}
-		path, pathErr := exec.LookPath(program)
+		_, pathErr := exec.LookPath(program)
 		if pathErr != nil && !(pending && relativeProgram) {
 			add(false, "install it, or add its folder to the PATH pitwall's daemon starts with (docs/remote.md)", "%s is not on the daemon's PATH", m.Cmd[0])
 		} else if rel, err := filepath.Rel(cwd, dir); pending && (relativeProgram || err == nil && filepath.IsLocal(rel)) {
@@ -72,7 +75,9 @@ func checkStart(ctx context.Context, m proto.HostCheck, diagnostics bool) []prot
 			} else if err := agent.GuardHookedContext(ctx, provider, dir); err != nil && key != "" {
 				add(true, key+"="+dir+" pitwall hooks install", "pitwall's hooks are missing, so the worker's state will not show: %v", err)
 			}
-			checkProviderLogin(ctx, provider, path, dir, m.Env, get, diagnostics, add)
+			if err := agent.LoggedIn(provider, dir, get); err != nil {
+				add(true, "start "+string(provider)+" there once and log in", "%v; the worker may stop at a login screen", err)
+			}
 		}
 	}
 	if repo == "" {
@@ -172,23 +177,36 @@ func firstLine(stderr string, err error) string {
 	return err.Error()
 }
 
-func checkProviderLogin(ctx context.Context, provider model.Provider, path, dir string, extraEnv []string, get func(string) string, diagnostics bool, add func(bool, string, string, ...any)) {
-	if ctx.Err() != nil {
-		return
-	}
-	if spec, ok := knownProviderSpecs[provider]; ok && len(spec.statusArgs) > 0 && spec.parseAuth != nil {
-		switch probeProviderAuth(ctx, path, extraEnv, spec) {
-		case signedInYes:
-			return
-		case signedInNo:
-			add(true, spec.loginFix, "%s is not signed in; the worker may stop at a login screen", provider)
-			return
+// checkProviderHost checks PATH and sign-in for a configured chat provider,
+// resolving the executable only from the daemon's own configuration and PATH.
+func (d *Daemon) checkProviderHost(ctx context.Context, provider model.Provider) ([]proto.HostProblem, error) {
+	var prov session.Provider
+	if d != nil && len(d.o.Providers) > 0 {
+		prov = d.o.Providers[provider]
+		if prov == nil {
+			return nil, web.ControlError("unsupported", fmt.Sprintf("unknown provider %q", provider))
 		}
 	}
-	// JSON/WebSocket hostCheck uses CLI status probes only and never reads credential files.
-	if diagnostics {
-		if err := agent.LoggedIn(provider, dir, get); err != nil {
-			add(true, "start "+string(provider)+" there once and log in", "%v; the worker may stop at a login screen", err)
+	if spec, ok := knownProviderSpecs[provider]; ok {
+		path, err := exec.LookPath(spec.command())
+		if err != nil {
+			return []proto.HostProblem{{What: fmt.Sprintf("%s is not on the daemon's PATH", spec.defaultCmd), Fix: spec.installFix}}, nil
+		}
+		if probeProviderAuth(ctx, path, nil, spec) == signedInNo {
+			return []proto.HostProblem{{What: fmt.Sprintf("%s is not signed in; the worker may stop at a login screen", provider), Fix: spec.loginFix, Warn: true}}, nil
+		}
+		return nil, nil
+	}
+	if prov == nil {
+		return nil, web.ControlError("unsupported", fmt.Sprintf("unknown provider %q", provider))
+	}
+	if acpProv, ok := prov.(acp.Provider); ok {
+		if acpProv.Command == "" {
+			return []proto.HostProblem{{What: fmt.Sprintf("%s is not on the daemon's PATH", provider), Fix: "install it, or add its folder to the PATH pitwall's daemon starts with (docs/remote.md)"}}, nil
+		}
+		if _, err := exec.LookPath(acpProv.Command); err != nil {
+			return []proto.HostProblem{{What: fmt.Sprintf("%s is not on the daemon's PATH", provider), Fix: "install it, or add its folder to the PATH pitwall's daemon starts with (docs/remote.md)"}}, nil
 		}
 	}
+	return nil, nil
 }

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 )
@@ -217,10 +218,11 @@ func (s *Server) Close() {
 }
 
 type hello struct {
-	Type     string `json:"type"`
-	Protocol int    `json:"protocol"`
-	Token    string `json:"token"`
-	Client   struct {
+	Type         string   `json:"type"`
+	Protocol     int      `json:"protocol"`
+	Token        string   `json:"token"`
+	Capabilities []string `json:"capabilities"`
+	Client       struct {
 		Name    string `json:"name"`
 		Version string `json:"version"`
 	} `json:"client"`
@@ -247,6 +249,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	if h.Protocol != Protocol {
 		return "", closeErr{4002, fmt.Sprintf("pitwall speaks protocol %d, client sent %d: update aide or pitwall", Protocol, h.Protocol)}
 	}
+	c.allProviders = slices.Contains(h.Capabilities, "allProviders")
 	if !c.lines && pongWait > 0 {
 		c.readTimeout = pongWait
 		c.nc.SetReadDeadline(time.Now().Add(pongWait))
@@ -291,7 +294,7 @@ func (s *Server) capabilities(lines bool) []string {
 	if s.Fleet != nil {
 		out = append(out, fleetReads...)
 	}
-	if s.HostCheck != nil || lines && s.Control != nil {
+	if !lines && s.HostCheck != nil {
 		out = append(out, "hostCheck")
 	}
 	if lines && s.Control != nil {
@@ -329,7 +332,7 @@ func (s *Server) serve(c *conn) error {
 		case f.ID == "":
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame has no id"})
 		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg)):
-		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), s.hostCheckCommand(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
+		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), !c.lines && s.webHostCheck(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
 		default:
 			c.reply(result(f.ID, "unsupported", fmt.Sprintf("pitwall does not serve %q yet", f.Type)))
 		}

@@ -106,8 +106,8 @@ func terminalCmd(c *chat) ([]string, error) {
 		if c.cfg.Provider == model.ProviderCodex {
 			return codexTerminal(c.cfg, cmp.Or(os.Getenv("PITWALL_CODEX_COMMAND"), "codex")), nil
 		}
-		bin := "agy"
-		if p, ok := c.prov.(agyACP); ok {
+		bin := knownProviderSpecs[model.ProviderAntigravity].command()
+		if p, ok := c.prov.(agyACP); ok && p.Command != "" {
 			bin = p.Command
 		}
 		return agyTerminal(c.cfg, bin), nil

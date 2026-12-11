@@ -25,10 +25,10 @@ import (
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
-// controlCommands are the control commands the socket alone serves.
+// controlCommands are the control commands the socket serves.
 var controlCommands = []string{"listTabs", "subscribeTabs", "unsubscribeTabs", "subscribeEvents", "unsubscribeEvents", "readPane", "scrollback", "waitPane",
 	"newTab", "splitPane", "sendPane", "sendKey", "promptPane", "killTab", "renameTab", "detachTab", "focusTab", "tabNew", "tabClose", "setStatus",
-	"worktreeNew", "queueAdd", "queueDrop", "queueList", "adopt", "fleetSet", "fleetChoose", "fleetCast", "fleetClear"}
+	"worktreeNew", "queueAdd", "queueDrop", "queueList", "hostCheck", "adopt", "fleetSet", "fleetChoose", "fleetCast", "fleetClear"}
 
 // controlDaemon serves session work with tabs build (#1, pane p1) and test
 // (#2, pane p2), each running a command, and a worker on box that build
@@ -204,6 +204,9 @@ func TestControlReadFlood(t *testing.T) {
 func noControl(t *testing.T, listener string, c *wsClient, welcome map[string]any) {
 	t.Helper()
 	for _, typ := range controlCommands {
+		if typ == "hostCheck" {
+			continue
+		}
 		if slices.Contains(welcome["capabilities"].([]any), any(typ)) {
 			t.Errorf("%s: welcome lists %s", listener, typ)
 		}
@@ -286,7 +289,7 @@ func TestNoControlOnListeners(t *testing.T) {
 	if !slices.Contains(welcome["capabilities"].([]any), any("hostCheck")) {
 		t.Fatalf("[remote]: capabilities %v lack hostCheck", welcome["capabilities"])
 	}
-	if r := c.call(map[string]any{"type": "hostCheck", "cmd": []string{"pitwall-test-no-such-program"}}); r["ok"] != true {
+	if r := c.call(map[string]any{"type": "hostCheck", "provider": "claude"}); r["ok"] != true {
 		t.Fatalf("[remote]: hostCheck: %v", r)
 	}
 }

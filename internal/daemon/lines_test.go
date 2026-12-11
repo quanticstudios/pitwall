@@ -102,7 +102,7 @@ func TestJSONSocket(t *testing.T) {
 		}
 	}
 	c := dialJSON(t, sock)
-	wantCaps := append([]string{"readFleet", "subscribeFleet", "unsubscribeFleet", "hostCheck"}, controlCommands...)
+	wantCaps := append([]string{"readFleet", "subscribeFleet", "unsubscribeFleet"}, controlCommands...)
 	if caps := fmt.Sprint(c.hello(t)["capabilities"]); caps != fmt.Sprint(wantCaps) {
 		t.Fatalf("capabilities %v, want %v", caps, wantCaps)
 	}

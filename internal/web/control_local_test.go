@@ -104,6 +104,7 @@ func TestControlHostCheck(t *testing.T) {
 		`{"type":"hostCheck","id":"1"}`,
 		`{"type":"hostCheck","id":"1","guard":true,"repo":"/src"}`,
 		`{"type":"hostCheck","id":"1","cmd":["sh"],"extra":1}`,
+		`{"type":"hostCheck","id":"1","Cmd":["sh"]}`,
 	} {
 		askLocal(t, f, c, req, "invalid")
 	}
