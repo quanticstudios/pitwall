@@ -84,14 +84,15 @@ type Settings struct{ Model, Effort, Mode string }
 
 // Config is a chat's config.json (see Storage).
 type Config struct {
-	Format    int            `json:"format"` // 1
-	ID        string         `json:"id"`
-	Provider  model.Provider `json:"provider"`
-	Workspace string         `json:"workspace"`
-	Cwd       string         `json:"cwd"`
-	Model     string         `json:"model,omitempty"`
-	Effort    string         `json:"effort,omitempty"`
-	Mode      string         `json:"mode,omitempty"`
+	Format      int            `json:"format"` // 1
+	ID          string         `json:"id"`
+	Provider    model.Provider `json:"provider"`
+	Workspace   string         `json:"workspace"`
+	Cwd         string         `json:"cwd"`
+	Model       string         `json:"model,omitempty"`
+	Effort      string         `json:"effort,omitempty"`
+	Mode        string         `json:"mode,omitempty"`
+	PrePlanMode string         `json:"prePlanMode,omitempty"`
 	// Resume is the provider session id: Claude's session_id, Codex's
 	// thread id. A fork's new id replaces it as soon as the driver says.
 	Resume string `json:"resume,omitempty"`

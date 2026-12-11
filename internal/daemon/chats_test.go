@@ -308,6 +308,39 @@ func TestChatPlan(t *testing.T) {
 	}
 }
 
+func TestChatPlanRestoresPriorMode(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	prov := &stubProvider{}
+	sock, stop := runWith(t, f, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderCodex: prov}
+	})
+	defer stop()
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+	gui.waitState("first tab", func(s model.State) bool { return len(s.Workspaces) == 1 })
+	r := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderCodex, Dir: t.TempDir(), Prompt: "Start", Mode: "acceptEdits"})
+	if r.Code != "" {
+		t.Fatalf("new: %+v", r)
+	}
+	id, drv := r.Chat, prov.driver(t)
+
+	if r := chatCall[proto.ChatResult](gui, proto.ChatSet{Chat: id, Mode: "plan"}); r.Code != "" {
+		t.Fatalf("set plan: %+v", r)
+	}
+	waitChat(gui, "in plan mode", func(s model.State) bool { return chatOf(s).Mode == "plan" })
+	drv.event(session.Event{Type: session.EventRequestOpened, RequestID: "p1", RequestType: session.RequestPlan, Detail: "1. Edit file"})
+	waitChat(gui, "plan pending", func(s model.State) bool { return chatOf(s).Pending == 1 })
+
+	if r := chatCall[proto.ChatResult](gui, proto.ChatApprove{Chat: id, Decision: "allow"}); r.Code != "" {
+		t.Fatalf("approve: %+v", r)
+	}
+	waitChat(gui, "restored acceptEdits", func(s model.State) bool { return chatOf(s).Mode == "acceptEdits" })
+	var snap session.Snapshot
+	json.Unmarshal(chatCall[proto.ChatDeltas](gui, proto.ChatRead{Chat: id}).Snapshot, &snap)
+	if snap.PermissionMode != "acceptEdits" || snap.InteractionMode != "build" {
+		t.Fatalf("after plan approval: permissionMode=%q interactionMode=%q, want acceptEdits/build", snap.PermissionMode, snap.InteractionMode)
+	}
+}
+
 // waitChat syncs until c's state passes ok: a push that came before a
 // reply was read past.
 func waitChat(c *testClient, what string, ok func(model.State) bool) model.State {

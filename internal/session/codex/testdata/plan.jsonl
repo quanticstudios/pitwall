@@ -1,0 +1,19 @@
+{"in":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"pitwall","title":"pitwall","version":"0"},"capabilities":{"experimentalApi":true}}}}
+{"out":{"id":1,"result":{"userAgent":"codex_cli_rs/0.166.0","codexHome":"/home/user/.codex","platformFamily":"unix","platformOs":"linux"}}}
+{"in":{"method":"initialized"}}
+{"in":{"id":2,"method":"thread/start","params":{"approvalPolicy":"on-request","sandbox":"read-only","cwd":"$CWD","model":"gpt-6.1-sol"}}}
+{"out":{"id":2,"result":{"thread":{"id":"thr_plan"},"model":"gpt-6.1-sol"}}}
+{"in":{"id":3,"method":"skills/list","params":{"cwds":["$CWD"]}}}
+{"out":{"id":3,"result":{"data":[{"cwd":"$CWD","skills":[],"errors":[]}]}}}
+{"in":{"id":4,"method":"turn/start","params":{"threadId":"thr_plan","input":[{"type":"text","text":"Design it"}],"clientUserMessageId":"u1","effort":"high","collaborationMode":{"mode":"plan","settings":{"model":"gpt-6.1-sol","reasoning_effort":"high"}}}}}
+{"out":{"id":4,"result":{"turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"thr_plan","turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"thr_plan","turnId":"turn_1","item":{"type":"plan","id":"plan_1","text":""}}}}
+{"out":{"method":"item/plan/delta","params":{"threadId":"thr_plan","turnId":"turn_1","itemId":"plan_1","delta":"1. Read code\n"}}}
+{"out":{"method":"item/plan/delta","params":{"threadId":"thr_plan","turnId":"turn_1","itemId":"plan_1","delta":"2. Ship fix"}}}
+{"out":{"method":"item/completed","params":{"threadId":"thr_plan","turnId":"turn_1","item":{"type":"plan","id":"plan_1","text":"1. Read code\n2. Ship fix"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"thr_plan","turn":{"id":"turn_1","items":[],"status":"completed"}}}}
+{"in":{"id":5,"method":"turn/start","params":{"threadId":"thr_plan","input":[{"type":"text","text":"Implement it"}],"clientUserMessageId":"u2","effort":"high","approvalPolicy":"on-request","sandboxPolicy":{"type":"workspaceWrite"},"collaborationMode":{"mode":"default","settings":{"model":"gpt-6.1-sol","reasoning_effort":"high"}}}}}
+{"out":{"id":5,"result":{"turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"thr_plan","turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"thr_plan","turn":{"id":"turn_2","items":[],"status":"completed"}}}}
