@@ -50,7 +50,7 @@ func TestInitCommands(t *testing.T) {
 	// The init's own list first, described from the config dir and the
 	// built-ins; then the built-ins that open the terminal, which -p
 	// leaves out.
-	want := []session.Command{{Name: "review", Description: "Review the branch", Source: "user"},
+	want := []session.Command{{Name: "review", Description: "Review the branch", Source: "user", Path: review},
 		{Name: "doctor", Description: Builtin("doctor"), Terminal: true},
 		{Name: "color", Description: Builtin("color"), Terminal: true}, {Name: "compact", Description: Builtin("compact")},
 		{Name: "config", Description: "Open settings", Terminal: true, Aliases: []string{"settings"}}}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -252,6 +253,47 @@ var _ web.Forge = chatHub{}
 var _ web.ChatStopControls = chatHub{}
 var _ web.ModelCatalog = chatHub{}
 var _ web.ChatSuggester = chatHub{}
+var _ web.ChatSlashControls = chatHub{}
+
+// Aside answers a side question (/btw) using the daemon's chatAside runner (PG-10).
+func (h chatHub) Aside(ctx context.Context, sessionID, reqID, question string) (answer, errCode, errMsg string) {
+	r := h.d.chatAside(ctx, proto.ChatAside{Chat: sessionID, ID: reqID, Question: question})
+	if r.Err != "" {
+		return "", "provider", r.Err
+	}
+	return r.Answer, "", ""
+}
+
+// Compact sends /compact (with optional instructions) to the chat (PG-10).
+func (h chatHub) Compact(ctx context.Context, sessionID, instructions string) (turnID, message string, err error) {
+	text := "/compact"
+	if s := strings.TrimSpace(instructions); s != "" {
+		text += " " + s
+	}
+	r, _ := h.Do(proto.ChatSend{Chat: sessionID, Text: text}).(proto.ChatResult)
+	if r.Code != "" {
+		return "", "", chatError{r.Code, r.Message}
+	}
+	return r.Turn, r.Message, nil
+}
+
+// SetGoal updates or clears the chat's structured /goal objective in config
+// and snapshot (PG-10).
+func (h chatHub) SetGoal(ctx context.Context, sessionID, goal string) error {
+	goal = strings.TrimSpace(goal)
+	return h.on(sessionID, func(c *chat) {
+		c.cfg.Goal = goal
+		var dl session.Delta
+		if goal == "" {
+			dl = session.Delta{Type: session.DeltaSessionPatch, Unset: []string{"goal"}}
+		} else {
+			set, _ := json.Marshal(map[string]string{"goal": goal})
+			dl = session.Delta{Type: session.DeltaSessionPatch, Set: set}
+		}
+		c.commit([]session.Delta{dl}, session.Stamp(time.Now()))
+		c.save()
+	})
+}
 
 // Suggest predicts the next user prompt for sessionID after turnID,
 // reusing the daemon's cached headless ChatSuggest runner (PG-12).

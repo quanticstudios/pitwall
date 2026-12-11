@@ -44,8 +44,8 @@ func TestCommands(t *testing.T) {
 
 	got := Commands(conf, cwd)
 	want := []session.Command{
-		{Name: "myskill", Description: "My skill does things", Source: "user"},
-		{Name: "projskill", Description: "Project skill", Source: "project"},
+		{Name: "myskill", Description: "My skill does things", Source: "user", Path: filepath.Join(conf, "skills", "myskill", "SKILL.md")},
+		{Name: "projskill", Description: "Project skill", Source: "project", Path: filepath.Join(proj, ".claude", "skills", "projskill", "SKILL.md")},
 		{Name: "compact", Description: "My compact", Source: "user"},
 		{Name: "hello", Description: "Say hello", Hint: "[name]", Source: "user"},
 		{Name: "ns:deep", Description: "Deep command body first line", Source: "user"},

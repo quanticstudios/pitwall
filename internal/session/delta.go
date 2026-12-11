@@ -514,6 +514,9 @@ func setSnapshotField(n *Snapshot, k string, val json.RawMessage, cloneExtra fun
 	case "commands":
 		n.Commands = nil
 		return json.Unmarshal(val, &n.Commands)
+	case "goal":
+		n.Goal = nil
+		return json.Unmarshal(val, &n.Goal)
 	case "live":
 		n.Live = nil
 		return json.Unmarshal(val, &n.Live)
@@ -600,6 +603,8 @@ func unsetSnapshotField(n *Snapshot, k string, cloneExtra func()) {
 		n.UsageSummary = nil
 	case "commands":
 		n.Commands = nil
+	case "goal":
+		n.Goal = nil
 	case "live":
 		n.Live = nil
 	case "managed":

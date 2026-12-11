@@ -57,6 +57,7 @@ type Snapshot struct {
 	UsageReports []UsageReport `json:"usageReports,omitempty"`
 	UsageSummary *UsageSummary `json:"usageSummary,omitempty"`
 	Commands     []Command     `json:"commands,omitempty"` // the provider's slash commands, pitwall's
+	Goal         *string       `json:"goal,omitempty"`     // active /goal objective, pitwall's
 	// Live is what a pane chat's agent shows on screen before its
 	// transcript has it: the prompt the chat sent, the reply it streams,
 	// and Antigravity's thought and running command. A reader draws it
@@ -304,12 +305,14 @@ type Command struct {
 	// Aliases are other names the provider takes for it, such as Claude
 	// Code's /cost for /usage; pitwall's.
 	Aliases []string `json:"aliases,omitempty"`
+	// Path is the skill's SKILL.md path on disk when known (for Codex send.skill.path); pitwall's.
+	Path string `json:"path,omitempty"`
 }
 
 // Equal reports whether c and o are the same command, aliases included.
 func (c Command) Equal(o Command) bool {
 	return c.Name == o.Name && c.Description == o.Description && c.Hint == o.Hint && c.Source == o.Source &&
-		c.Terminal == o.Terminal && slices.Equal(c.Aliases, o.Aliases)
+		c.Terminal == o.Terminal && c.Path == o.Path && slices.Equal(c.Aliases, o.Aliases)
 }
 
 // Is reports whether name is c's name or one of its aliases.

@@ -503,10 +503,15 @@ func TestSkillsList(t *testing.T) {
 	}
 	want := []session.Command{
 		{Name: "release", Description: "Cut a release", Source: "project"},
-		{Name: "pages:write-page", Description: "Write a page", Source: "plugin"},
-		{Name: "imagegen", Description: "Generate images", Source: "system"},
+		{Name: "pages:write-page", Description: "Write a page", Source: "plugin", Path: "/home/user/.codex/plugins/cache/m/pages/1/skills/write-page/SKILL.md"},
+		{Name: "imagegen", Description: "Generate images", Source: "system", Path: "/home/user/.codex/skills/.system/imagegen/SKILL.md"},
 	}
-	if l := wait(1); len(l) != 1 || !slices.EqualFunc(l[0], want, session.Command.Equal) {
+	l := wait(1)
+	if len(l) != 1 || len(l[0]) != 3 || !strings.HasSuffix(l[0][0].Path, "/.agents/skills/release/SKILL.md") {
+		t.Fatalf("first list %+v", l)
+	}
+	want[0].Path = l[0][0].Path
+	if !slices.EqualFunc(l[0], want, session.Command.Equal) {
 		t.Fatalf("first list %+v", l)
 	}
 	os.WriteFile(filepath.Join(runs, "changed"), nil, 0o600)
