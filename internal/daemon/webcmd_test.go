@@ -796,3 +796,24 @@ func TestWebSetJev(t *testing.T) {
 		}
 	}
 }
+
+func TestWebPermissionModes(t *testing.T) {
+	addr := webDaemon(t)
+	c := dialWeb(t, addr, "aide")
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable"}}`), 0o600)
+
+	r := c.call(map[string]any{"type": "permissionModes", "dir": dir})
+	if r["ok"] != true {
+		t.Fatalf("permissionModes: %v", r)
+	}
+	if reason, _ := at(r, "data.providers.claude.disabled.bypassPermissions").(string); reason == "" {
+		t.Fatalf("expected bypassPermissions disabled reason, got %v", r)
+	}
+	if r := c.call(map[string]any{"type": "permissionModes", "dir": "relative/path"}); r["code"] != "invalid" {
+		t.Fatalf("relative dir = %v, want invalid", r)
+	}
+}

@@ -574,3 +574,35 @@ func TestPlanMode(t *testing.T) {
 		t.Fatalf("plan item missing or wrong in content: %+v", s.Content)
 	}
 }
+
+func TestPermissionModes(t *testing.T) {
+	d, rec, _ := start(t, "modes.jsonl", session.Config{Mode: "default"})
+	ctx := context.Background()
+	if err := d.Set(ctx, session.Settings{Mode: "auto"}); err != nil {
+		t.Fatalf("Set auto: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u1", Text: "auto"}); err != nil || id != "turn_1" {
+		t.Fatalf("Send 1 = %q, %v", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+
+	if err := d.Set(ctx, session.Settings{Mode: "bypassPermissions"}); err != nil {
+		t.Fatalf("Set bypass: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u2", Text: "full"}); err != nil || id != "turn_2" {
+		t.Fatalf("Send 2 = %q, %v", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 2)
+
+	if err := d.Set(ctx, session.Settings{Mode: "acceptEdits"}); err != nil {
+		t.Fatalf("Set acceptEdits: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u3", Text: "edits"}); err != nil || id != "turn_3" {
+		t.Fatalf("Send 3 = %q, %v", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 3)
+
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

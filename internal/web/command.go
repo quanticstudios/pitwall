@@ -17,10 +17,11 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	chat "github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/claude"
 )
 
 // commands are the ones chatCommand runs.
-var commands = []string{"listSessions", "read", "start", "send", "interrupt", "updateQueue", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "listProjects", "listWorktrees", "import", "setJev", "checkpoints", "checkpointDiff", "rewindPreview"}
+var commands = []string{"listSessions", "read", "start", "send", "interrupt", "updateQueue", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "listProjects", "listWorktrees", "import", "setJev", "checkpoints", "checkpointDiff", "rewindPreview", "permissionModes"}
 
 // frame is every command's keys; each reads its own.
 type frame struct {
@@ -72,7 +73,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		return true
 	}
 	switch typ {
-	case "listSessions", "start", "listProjects", "listWorktrees", "setJev":
+	case "listSessions", "start", "listProjects", "listWorktrees", "setJev", "permissionModes":
 	default:
 		if f.SessionID == "" {
 			c.reply(result(id, "invalid", typ+" needs a sessionId"))
@@ -115,6 +116,9 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		return true
 	case "listProjects":
 		c.reply(ok(id, "", map[string]any{"projects": projects(s.Chats.Workspaces())}))
+		return true
+	case "permissionModes":
+		c.reply(s.permissionModes(id, f))
 		return true
 	case "listWorktrees":
 		if f.Root == "" || !filepath.IsAbs(f.Root) {
@@ -217,6 +221,39 @@ func (s *Server) importChat(id string, f frame) map[string]any {
 		return result(id, code(err), err.Error())
 	}
 	return ok(id, "", map[string]any{"imported": imported})
+}
+
+// permissionModes returns per-provider supported permission modes and any
+// folder-level disables for dir or sessionId (PG-2).
+func (s *Server) permissionModes(id string, f frame) map[string]any {
+	dir := f.Dir
+	if f.SessionID != "" {
+		d, _, err := s.Chats.Tab(f.SessionID)
+		if err != nil {
+			return result(id, code(err), err.Error())
+		}
+		dir = d
+	} else if dir != "" && !filepath.IsAbs(dir) {
+		return result(id, "invalid", "permissionModes dir must be an absolute path")
+	}
+	all := map[string]map[string]any{
+		string(model.ProviderClaude): {
+			"supported": []string{"default", "acceptEdits", "auto", "plan", "bypassPermissions", "dontAsk"},
+			"disabled":  claude.ModeLimits(claude.ConfigDir(nil, dir), dir),
+		},
+		string(model.ProviderCodex): {
+			"supported": []string{"default", "acceptEdits", "auto", "plan", "bypassPermissions"},
+			"disabled":  map[string]string{},
+		},
+	}
+	if f.Provider != "" {
+		info, ok := all[string(f.Provider)]
+		if !ok {
+			return result(id, "invalid", fmt.Sprintf("unknown provider %q", f.Provider))
+		}
+		all = map[string]map[string]any{string(f.Provider): info}
+	}
+	return ok(id, "", map[string]any{"providers": all})
 }
 
 // projects groups the tabs by repo root, in the order the first of each

@@ -583,7 +583,21 @@ answer from any client wins; a later one gets `conflict`
 ```
 
 `model`, `effort` and `permissionMode` are each optional; a key left out
-stays as it is. The snapshot gets a `session.patch` delta.
+stays as it is. The snapshot gets a `session.patch` delta. `permissionMode`
+accepts `default`, `acceptEdits`, `auto`, `plan`, `bypassPermissions`, and
+`dontAsk`.
+
+### permissionModes
+
+```json
+{"type": "permissionModes", "id": "11b", "dir": "/home/user/repo"}
+```
+
+Returns each provider's `supported` permission modes and a `disabled` map of
+mode names to reasons from folder or user settings (such as Claude's
+`disableBypassPermissionsMode` and `disableAutoMode`). Pass `sessionId`,
+an absolute `dir`, or neither; optional `provider` filters the result to one
+provider.
 
 `provider` other than the chat's switches the chat to it, as aide's
 `switchSessionProvider` does. `model` and `effort` are then the new
