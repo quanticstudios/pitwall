@@ -71,11 +71,12 @@ type backend struct {
 	stops    map[string][]proto.ServerStopResult
 	// mon is the daemon's latest MonitorSample and monAt when it came. It
 	// stays across a reconnect, for the view's stale state.
-	mon     proto.MonitorSample
-	monAt   time.Time
-	link    app.Link
-	dialing bool      // a dial loop runs
-	pingAt  time.Time // when ping sent a Sync whose StateMsg has not come, zero for none
+	mon      proto.MonitorSample
+	monAt    time.Time
+	link     app.Link
+	hasState bool      // true once a daemon StateMsg snapshot has been stored in state
+	dialing  bool      // a dial loop runs
+	pingAt   time.Time // when ping sent a Sync whose StateMsg has not come, zero for none
 	// view is the panes the last proto.View named, and waits a channel
 	// per pane added to it, closed when its first frame comes.
 	view      map[string]bool
@@ -133,12 +134,31 @@ var (
 	_ app.Iconer       = (*backend)(nil)
 	_ app.Avatarer     = (*backend)(nil)
 	_ app.SendReporter = (*backend)(nil)
+	_ app.Snapshotter  = (*backend)(nil)
 )
 
 func (b *backend) State() model.State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.state
+}
+
+func (b *backend) snapshot() (model.State, app.Link, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ready := b.link.State == app.LinkUp && b.link.Epoch > 0 &&
+		(b.hasState || b.state.Version > 0 || b.state.Daemon != "" ||
+			len(b.state.Sessions) > 0 || len(b.state.Workspaces) > 0 || len(b.state.Projects) > 0)
+	return b.state, b.link, ready
+}
+
+// Snapshot implements app.Snapshotter.
+func (b *backend) Snapshot() (model.State, []string) {
+	st, _, ready := b.snapshot()
+	if !ready {
+		return st, nil
+	}
+	return st, []string{app.Host}
 }
 
 // Frame implements app.Backend. A daemon of proto.View's Level sends
@@ -473,7 +493,7 @@ func (b *backend) attach(conn *proto.Conn, initial proto.StateMsg) {
 	b.conn, b.done, b.outWake, b.out, b.outErr = conn, make(chan struct{}), make(chan struct{}, 1), nil, nil
 	b.outMu.Unlock()
 	b.mu.Lock()
-	b.state, b.frames, b.found = initial.State, map[string]proto.Frame{}, map[string]proto.SearchResult{}
+	b.state, b.hasState, b.frames, b.found = initial.State, true, map[string]proto.Frame{}, map[string]proto.SearchResult{}
 	b.all, b.chats = nil, nil
 	clear(b.chatReq) // the new connection answers none of them
 	b.cmds = nil
@@ -625,7 +645,7 @@ func (b *backend) recvLoop() {
 		pane := "" // of a frame
 		switch m := msg.(type) {
 		case proto.StateMsg:
-			b.state, b.link.Level, b.link.Build = m.State, m.Level, m.Build
+			b.state, b.hasState, b.link.Level, b.link.Build = m.State, true, m.Level, m.Build
 			if len(b.syncWaits) > 0 {
 				for _, ch := range b.syncWaits {
 					close(ch)

@@ -1,9 +1,14 @@
 package app
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"image"
 	"image/png"
+	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -680,6 +685,372 @@ func TestSidebarTwoWindowsSaveInTurn(t *testing.T) {
 	}
 	if len(got.Recent) == 0 || got.Recent[0] != "sidebar_tab_open" {
 		t.Fatalf("palette recent not saved: %+v", got.Recent)
+	}
+}
+
+// TestSidebarTwoWindowsSetSameTabAndFolder checks that an explicit choice,
+// including Same as window, is always applied under the file lock even when
+// this window's cached copy already matches.
+func TestSidebarTwoWindowsSetSameTabAndFolder(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	b := NewFakeBackend()
+	u1 := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}, report: func([]string) {}}
+	u2 := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}, report: func([]string) {}}
+	runSidebarFrame(u1)
+	runSidebarFrame(u2)
+	st := b.State()
+
+	// Window 1 sets w1 to Open, w1b to Closed, and folder g1 to Closed.
+	// Window 2 still has all three unset ("Same as window") in its cache.
+	u1.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1", Mode: sidebar.SidebarOpen})
+	u1.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1b", Mode: sidebar.SidebarClosed})
+	u1.sidebarEvent(&st, sidebar.SetGroupSidebar{GroupID: "g1", Mode: sidebar.SidebarClosed})
+
+	// Window 2 explicitly chooses Same as window on w1 (menu), w1b (palette), and g1 (folder menu).
+	u2.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1", Mode: sidebar.SidebarInherit})
+	u2.nav.selectWorkspace(&st, "w1b", "")
+	u2.runEntry(&st, paletteEntry{action: config.Action{Name: "sidebar_tab_window"}})
+	u2.sidebarEvent(&st, sidebar.SetGroupSidebar{GroupID: "g1", Mode: sidebar.SidebarInherit})
+
+	got := loadGUIState()
+	if got.SidebarTabs["w1"] != "" || got.SidebarTabs["w1b"] != "" || got.SidebarFolders["g1"] != "" {
+		t.Fatalf("explicit Same as window from stale window was skipped: %+v", got)
+	}
+
+	// Both windows set the same tab: u1 sets Open, u2 overrides to Closed,
+	// then u1 (whose cache still holds Open) explicitly chooses Open again.
+	u1.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1", Mode: sidebar.SidebarOpen})
+	u2.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1", Mode: sidebar.SidebarClosed})
+	if g := loadGUIState(); g.SidebarTabs["w1"] != sidebar.SidebarClosed {
+		t.Fatalf("after u2 closed w1: %+v", g)
+	}
+	u1.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1", Mode: sidebar.SidebarOpen})
+	if g := loadGUIState(); g.SidebarTabs["w1"] != sidebar.SidebarOpen {
+		t.Fatalf("explicit Open from stale window was skipped: %+v", g)
+	}
+}
+
+type linkedSidebarBackend struct {
+	*FakeBackend
+	st   model.State
+	link Link
+}
+
+func (b *linkedSidebarBackend) State() model.State { return b.st }
+func (b *linkedSidebarBackend) Link() Link         { return b.link }
+func (b *linkedSidebarBackend) Reconnect()         {}
+func (b *linkedSidebarBackend) Restart()           {}
+
+// TestSidebarPruneWaitsForRemoteSnapshotAndPrunesConfirmedEmpty checks that:
+// - a remote reporting Up before its snapshot arrives does not prune its entries,
+// - once its snapshot arrives, gone entries drop and live ones stay,
+// - a confirmed empty daemon still prunes stale persisted entries.
+func TestSidebarPruneWaitsForRemoteSnapshotAndPrunesConfirmedEmpty(t *testing.T) {
+	t.Run("remote up before snapshot", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		saveGUIState(guiState{
+			SidebarTabs: map[string]string{
+				"w-local-gone": sidebar.SidebarClosed,
+				"w-box-live":   sidebar.SidebarOpen,
+				"w-box-gone":   sidebar.SidebarClosed,
+			},
+			SidebarFolders: map[string]string{
+				"g-box": sidebar.SidebarOpen,
+			},
+			SidebarHosts: map[string]string{
+				"w-box-live": "box",
+				"w-box-gone": "box",
+				"g-box":      "box",
+			},
+		})
+		b := &sidebarHosterBackend{
+			FakeBackend: NewFakeBackend(),
+			hosts: []sidebar.HostInfo{
+				{Name: "", Up: true},
+				{Name: "box", Up: true}, // Up reported before box's snapshot reaches st
+			},
+			hostOf: map[string]string{
+				"s-box": "box", "g-box": "box", "w-box-live": "box", "w-box-gone": "box",
+			},
+			st: model.State{
+				Sessions:   []model.Session{{ID: "s-local"}},
+				Projects:   []model.Project{{ID: "g-local", SessionID: "s-local", Name: "local-g"}},
+				Workspaces: []model.Workspace{{ID: "w-local-live", SessionID: "s-local", ProjectID: "g-local"}},
+			},
+		}
+		g := loadGUIState()
+		u := &ui{
+			b: b, th: theme.Dark(), panes: map[string]*paneUI{}, gui: g,
+			nav:    nav{keys: conventional, sidebarTabs: g.SidebarTabs, sidebarFolders: g.SidebarFolders, sidebarHosts: g.SidebarHosts},
+			report: func([]string) {},
+		}
+		runSidebarFrame(u)
+
+		afterEarly := loadGUIState()
+		if afterEarly.SidebarTabs["w-local-gone"] != "" {
+			t.Fatalf("local gone tab not pruned: %+v", afterEarly)
+		}
+		if afterEarly.SidebarTabs["w-box-live"] != sidebar.SidebarOpen || afterEarly.SidebarTabs["w-box-gone"] != sidebar.SidebarClosed || afterEarly.SidebarFolders["g-box"] != sidebar.SidebarOpen {
+			t.Fatalf("remote settings pruned before box snapshot arrived: %+v", afterEarly)
+		}
+
+		// Now box's snapshot arrives with w-box-live and g-box, lacking w-box-gone.
+		b.st.Sessions = append(b.st.Sessions, model.Session{ID: "s-box"})
+		b.st.Projects = append(b.st.Projects, model.Project{ID: "g-box", SessionID: "s-box", Name: "box-g"})
+		b.st.Workspaces = append(b.st.Workspaces, model.Workspace{ID: "w-box-live", SessionID: "s-box", ProjectID: "g-box"})
+		runSidebarFrame(u)
+
+		afterArrived := loadGUIState()
+		if afterArrived.SidebarTabs["w-box-gone"] != "" {
+			t.Fatalf("gone box tab not pruned after snapshot arrived: %+v", afterArrived)
+		}
+		if afterArrived.SidebarTabs["w-box-live"] != sidebar.SidebarOpen || afterArrived.SidebarFolders["g-box"] != sidebar.SidebarOpen {
+			t.Fatalf("live box settings lost after snapshot arrived: %+v", afterArrived)
+		}
+	})
+
+	t.Run("confirmed empty daemon", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		saveGUIState(guiState{
+			SidebarTabs:    map[string]string{"w-closed": sidebar.SidebarOpen},
+			SidebarFolders: map[string]string{"p-delete": sidebar.SidebarClosed},
+		})
+		b := &linkedSidebarBackend{
+			FakeBackend: NewFakeBackend(),
+			st:          model.State{},
+			link:        Link{State: LinkUp, Epoch: 1, Level: proto.Level},
+		}
+		u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}, report: func([]string) {}}
+		runSidebarFrame(u)
+
+		got := loadGUIState()
+		if len(got.SidebarTabs) != 0 || len(got.SidebarFolders) != 0 {
+			t.Fatalf("confirmed empty daemon did not prune stale entries: %+v", got)
+		}
+	})
+}
+
+// TestSidebarPruneReadsCurrentFile checks that pruning drops gone entries
+// persisted in gui.json by another window even when this window's cached copy
+// never contained them.
+func TestSidebarPruneReadsCurrentFile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	b := &sidebarStateBackend{
+		FakeBackend: NewFakeBackend(),
+		st: model.State{
+			Sessions: []model.Session{{ID: "s1"}},
+			Projects: []model.Project{{ID: "g1", SessionID: "s1", Name: "fleet"}},
+			Workspaces: []model.Workspace{
+				{ID: "w1", SessionID: "s1"},
+				{ID: "w1b", SessionID: "s1", ProjectID: "g1"},
+			},
+		},
+	}
+	u1 := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}, report: func([]string) {}}
+	u2 := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}, report: func([]string) {}}
+	runSidebarFrame(u1)
+	runSidebarFrame(u2)
+
+	// Window 1 saves overrides for w1, w1b, and g1; Window 2's cache stays empty.
+	st := b.State()
+	u1.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1", Mode: sidebar.SidebarOpen})
+	u1.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1b", Mode: sidebar.SidebarClosed})
+	u1.sidebarEvent(&st, sidebar.SetGroupSidebar{GroupID: "g1", Mode: sidebar.SidebarOpen})
+
+	// w1b closes and g1 is deleted; Window 2 runs a frame.
+	b.st.Projects = nil
+	b.st.Workspaces = []model.Workspace{{ID: "w1", SessionID: "s1"}}
+	runSidebarFrame(u2)
+
+	got := loadGUIState()
+	if got.SidebarTabs["w1b"] != "" || got.SidebarFolders["g1"] != "" {
+		t.Fatalf("pruning missed persisted entries not in window 2 cache: %+v", got)
+	}
+	if got.SidebarTabs["w1"] != sidebar.SidebarOpen {
+		t.Fatalf("live entry w1 lost: %+v", got)
+	}
+}
+
+// TestGUIStateLockFailureAndNoteFirstRun checks that failed lock acquisition
+// logs and skips writing (keeping in-memory changes), and that NoteFirstRun
+// checks and writes under the same lock.
+func TestGUIStateLockFailureAndNoteFirstRun(t *testing.T) {
+	t.Run("lock failure skips write and keeps memory", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		saveGUIState(guiState{SidebarTabs: map[string]string{"w1": sidebar.SidebarOpen}})
+		// Make opening gui.json.lock fail by placing a directory at its path.
+		if err := os.MkdirAll(guiStatePath()+".lock", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		prevOut := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(prevOut) })
+
+		b := NewFakeBackend()
+		u := &ui{
+			b: b, th: theme.Dark(), panes: map[string]*paneUI{},
+			nav:    nav{keys: conventional, sidebarTabs: map[string]string{"w1": sidebar.SidebarOpen}},
+			report: func([]string) {},
+		}
+		st := b.State()
+		u.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1", Mode: sidebar.SidebarClosed})
+
+		if u.nav.sidebarTabs["w1"] != sidebar.SidebarClosed {
+			t.Fatalf("in-memory change lost: %v", u.nav.sidebarTabs)
+		}
+		if got := loadGUIState(); got.SidebarTabs["w1"] != sidebar.SidebarOpen {
+			t.Fatalf("gui.json was written without acquiring lock: %+v", got)
+		}
+		if !strings.Contains(buf.String(), "gui lock") {
+			t.Fatalf("lock failure was not logged: %q", buf.String())
+		}
+	})
+
+	t.Run("lock syscall failure skips write and keeps memory", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		saveGUIState(guiState{SidebarTabs: map[string]string{"w1": sidebar.SidebarOpen}})
+		prevLock := lockGUI
+		lockGUI = func(*os.File) error { return errors.New("lock denied") }
+		t.Cleanup(func() { lockGUI = prevLock })
+
+		var buf bytes.Buffer
+		prevOut := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(prevOut) })
+
+		b := NewFakeBackend()
+		u := &ui{
+			b: b, th: theme.Dark(), panes: map[string]*paneUI{},
+			nav:    nav{keys: conventional, sidebarTabs: map[string]string{"w1": sidebar.SidebarOpen}},
+			report: func([]string) {},
+		}
+		st := b.State()
+		u.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1", Mode: sidebar.SidebarClosed})
+
+		if u.nav.sidebarTabs["w1"] != sidebar.SidebarClosed {
+			t.Fatalf("in-memory change lost: %v", u.nav.sidebarTabs)
+		}
+		if got := loadGUIState(); got.SidebarTabs["w1"] != sidebar.SidebarOpen {
+			t.Fatalf("gui.json was written after lockGUI error: %+v", got)
+		}
+		if !strings.Contains(buf.String(), "lock denied") {
+			t.Fatalf("lockGUI error was not logged: %q", buf.String())
+		}
+	})
+
+	t.Run("NoteFirstRun checks and writes under lock", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		lockPath := guiStatePath() + ".lock"
+		if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lockGUIFile(lf); err != nil {
+			lf.Close()
+			t.Fatal(err)
+		}
+
+		done := make(chan struct{})
+		go func() {
+			NoteFirstRun()
+			close(done)
+		}()
+
+		select {
+		case <-done:
+			lf.Close()
+			t.Fatal("NoteFirstRun returned while gui.json.lock was held")
+		case <-time.After(40 * time.Millisecond):
+		}
+
+		// A concurrent save lands while the lock is held.
+		saveGUIState(guiState{SidebarTabs: map[string]string{"w1": sidebar.SidebarClosed}})
+		lf.Close()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("NoteFirstRun did not finish after lock release")
+		}
+
+		got := loadGUIState()
+		if got.Welcome || got.SidebarTabs["w1"] != sidebar.SidebarClosed {
+			t.Fatalf("NoteFirstRun overwrote concurrent save: %+v", got)
+		}
+	})
+
+	t.Run("NoteFirstRun lock failure skips write", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		if err := os.MkdirAll(guiStatePath()+".lock", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		prevOut := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(prevOut) })
+
+		NoteFirstRun()
+		if _, err := os.Stat(guiStatePath()); err == nil {
+			t.Fatal("NoteFirstRun wrote gui.json without acquiring lock")
+		}
+		if !strings.Contains(buf.String(), "gui lock") {
+			t.Fatalf("NoteFirstRun lock failure was not logged: %q", buf.String())
+		}
+	})
+}
+
+// TestGUIStateOverlappingWritesTwoProcesses spawns two child processes that
+// perform overlapping read-modify-write updates on gui.json and verifies the
+// OS file lock preserves every key written by both processes.
+func TestGUIStateOverlappingWritesTwoProcesses(t *testing.T) {
+	const writesPerProc = 25
+	if worker := os.Getenv("PITWALL_GUI_LOCK_HELPER"); worker != "" {
+		t.Setenv("XDG_STATE_HOME", os.Getenv("PITWALL_GUI_LOCK_DIR"))
+		for i := range writesPerProc {
+			key := fmt.Sprintf("%s-%d", worker, i)
+			updateGUIState(func(g *guiState) bool {
+				time.Sleep(2 * time.Millisecond)
+				return setSidebarMode(&g.SidebarTabs, key, sidebar.SidebarOpen)
+			})
+		}
+		return
+	}
+
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	runChild := func(worker string) *exec.Cmd {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestGUIStateOverlappingWritesTwoProcesses$")
+		cmd.Env = append(os.Environ(), "PITWALL_GUI_LOCK_DIR="+dir, "PITWALL_GUI_LOCK_HELPER="+worker)
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start %s: %v", worker, err)
+		}
+		return cmd
+	}
+	c1, c2 := runChild("p1"), runChild("p2")
+	if err := c1.Wait(); err != nil {
+		t.Fatalf("p1 failed: %v", err)
+	}
+	if err := c2.Wait(); err != nil {
+		t.Fatalf("p2 failed: %v", err)
+	}
+
+	got := loadGUIState()
+	if len(got.SidebarTabs) != 2*writesPerProc {
+		t.Fatalf("overlapping two-process writes lost keys: got %d, want %d (%v)", len(got.SidebarTabs), 2*writesPerProc, got.SidebarTabs)
+	}
+	for _, p := range []string{"p1", "p2"} {
+		for i := range writesPerProc {
+			k := fmt.Sprintf("%s-%d", p, i)
+			if got.SidebarTabs[k] != sidebar.SidebarOpen {
+				t.Fatalf("missing key %s after overlapping writes", k)
+			}
+		}
 	}
 }
 

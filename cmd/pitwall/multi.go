@@ -34,11 +34,12 @@ type multi struct {
 	focus   chan proto.FocusSession // every host's, newest first
 	mergeMu sync.Mutex              // one merge at a time, so an older one never lands last
 
-	mu    sync.Mutex
-	state model.State
-	owner map[string]*hostLink // every session, group, tab, pane, chat and task id
-	cur   *hostLink            // the host of the session the window shows
-	tree  *hostLink            // where the last WorktreeQuery went
+	mu     sync.Mutex
+	state  model.State
+	synced map[string]syncedHost // hosts whose live snapshot was merged into state
+	owner  map[string]*hostLink  // every session, group, tab, pane, chat and task id
+	cur    *hostLink             // the host of the session the window shows
+	tree   *hostLink             // where the last WorktreeQuery went
 	// searching is the hosts the last SearchAll went to that have not
 	// sent its last batch.
 	searching map[*hostLink]bool
@@ -76,6 +77,11 @@ type multi struct {
 	// remote host, on local connection epoch devSyncEpoch.
 	devSync      map[string]proto.RemoteDevHost
 	devSyncEpoch int
+}
+
+type syncedHost struct {
+	epoch   int
+	version uint64
 }
 
 type told struct {
@@ -129,6 +135,7 @@ var (
 	_ app.SessionSearcher = (*multi)(nil)
 	_ app.ClipboardHoster = (*multi)(nil)
 	_ app.DevProxier      = (*multi)(nil)
+	_ app.Snapshotter     = (*multi)(nil)
 )
 
 // hostDial is one host of a multi and how to reach its daemon.
@@ -266,7 +273,8 @@ func (m *multi) merge() {
 	defer m.mergeMu.Unlock()
 	var st model.State
 	owner := map[string]*hostLink{}
-	local := m.hosts[0].b.State()
+	synced := map[string]syncedHost{}
+	local, localLink, localReady := m.hosts[0].b.snapshot()
 	st.DevProxyPort = local.DevProxyPort
 	st.Load = local.Load
 	fold := map[string]map[string]string{} // by host: its session, the shared one here
@@ -287,7 +295,17 @@ func (m *multi) merge() {
 		}
 	}
 	for i, h := range m.hosts {
-		s := h.b.State()
+		var s model.State
+		var link app.Link
+		var ready bool
+		if i == 0 {
+			s, link, ready = local, localLink, localReady
+		} else {
+			s, link, ready = h.b.snapshot()
+		}
+		if ready {
+			synced[h.name] = syncedHost{epoch: link.Epoch, version: s.Version}
+		}
 		if i == 0 {
 			// The window has the other hosts' tabs, so TopOrder may drop
 			// the ids it does not know: they are of closed tabs. A part
@@ -348,7 +366,7 @@ func (m *multi) merge() {
 	}
 	st.Clipboard = m.clip
 	m.mu.Lock()
-	m.state, m.owner, m.folded, m.shared = st, owner, folded, shared
+	m.state, m.synced, m.owner, m.folded, m.shared = st, synced, owner, folded, shared
 	m.clipHost = ""
 	if m.clipFrom != nil {
 		m.clipHost = m.clipFrom.name
@@ -622,6 +640,22 @@ func (m *multi) State() model.State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state
+}
+
+// Snapshot implements app.Snapshotter: returns the merged state together with
+// the hosts whose current live snapshot is already merged into it.
+func (m *multi) Snapshot() (model.State, []string) {
+	m.mu.Lock()
+	st, merged := m.state, m.synced
+	m.mu.Unlock()
+	var out []string
+	for _, h := range m.hosts {
+		s, link, ready := h.b.snapshot()
+		if ready && merged[h.name] == (syncedHost{epoch: link.Epoch, version: s.Version}) {
+			out = append(out, h.name)
+		}
+	}
+	return st, out
 }
 
 func (m *multi) Changed() <-chan struct{}         { return m.changed }
