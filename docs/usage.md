@@ -2613,7 +2613,7 @@ and OpenCode as a variant (`["-m", "anthropic/claude-opus-5-5#high"]`).
 
 Settings offers the efforts each agent takes: `low` to `max` for Claude
 Code, `none` to `max` for Codex and OpenCode, `low` to `xhigh` for pi. For
-other agents it edits the name, extra arguments and guard only. Extra
+other agents it edits the name, model, extra arguments and guard. Extra
 arguments split as a shell would, so quote a value with spaces. A
 hand-written preset whose `args` don't read as a model and effort keeps
 them in its extra arguments. `env` stays in `config.toml`: Settings shows

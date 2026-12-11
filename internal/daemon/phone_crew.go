@@ -234,7 +234,7 @@ func applyRedactedCrewMeta(rw *remote.Worker, cw crew.Worker) {
 	rw.Face = cw.Face
 	rw.Agent = string(cw.Provider)
 	rw.Model = logs.Redact(cw.Model)
-	rw.Effort = cw.Effort
+	rw.Effort = logs.Redact(cw.Effort)
 	rw.Driver = logs.Redact(cw.Driver)
 	rw.Stage = cw.Stage
 	rw.Timebox = cw.Timebox
