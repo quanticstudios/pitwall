@@ -28,9 +28,8 @@ func rowHeight(gtx layout.Context, th *theme.Theme) int {
 }
 
 // place lays the tree out in content pixels, top-level items in order: a
-// run of ungrouped tabs between pt-1 and pb-1, gap-0.5 apart; a group as
-// its separator (unless first), 6dp, its header and, when expanded, its tabs
-// laid out the same way. It returns the elements and the height.
+// run of ungrouped tabs, tileGap apart; a group as its header and, when
+// expanded, its tabs, 8dp from whatever is above and below. It returns the elements and the height.
 func (s *Sidebar) place(gtx layout.Context, v *view) ([]elem, int) {
 	var out []elem
 	rowH := rowHeight(gtx, v.th)
@@ -67,13 +66,16 @@ func (s *Sidebar) place(gtx layout.Context, v *view) ([]elem, int) {
 	items := func(ids []string) {
 		for i, id := range ids {
 			if !v.groups[id] {
+				if i > 0 && v.groups[ids[i-1]] {
+					y += gtx.Dp(4) // 8dp under a tray, with the tile gap
+				}
 				row(id, "", "")
 				continue
 			}
-			endRun()
+			run = false
 			top := y
 			if i > 0 {
-				y += gtx.Dp(2) // 8dp between trays, with the pt-1.5 below
+				y += gtx.Dp(2) // 8dp above a tray, with the pt-1.5 below
 			}
 			y += gtx.Dp(6) // pt-1.5, the first group's too
 			head := y

@@ -1402,3 +1402,23 @@ func TestCrewAndCouncilTabCoexistence(t *testing.T) {
 		t.Fatalf("back on Crew with needs-you = (%v, %v), want (crew, triage)", p.View(), p.CrewMode())
 	}
 }
+
+// TestTriageFlightRowIsTwoLines: an In flight row is the picked design's two
+// lines, agent, model, state and timebox bar included, so Triage stays
+// denser than List.
+func TestTriageFlightRowIsTwoLines(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	in := Input{Now: now, Workers: []Worker{{
+		Worker: model.Worker{ID: "w", Name: "Show model"}, Agent: "frontend", Provider: model.ProviderClaude,
+		Model: "claude-opus-4-6", Effort: "medium", State: model.LaneWorking, Timebox: 45 * time.Minute,
+		Elapsed: 22 * time.Minute, StateSince: now.Add(-22 * time.Minute), Additions: 184, Deletions: 36,
+	}}}
+	items := buildCrewItems(&in)
+	var p Panel
+	d := drawer{th: th, c: palette(th), p: &p, in: &in, crewItems: items}
+	gtx := layout.Context{Ops: new(op.Ops), Now: now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(420, 400)}}
+	if h := d.triageFlightItem(items[0], 1, now)(gtx).Size.Y; h > 54 {
+		t.Fatalf("In flight row is %dpx tall, want two lines (51px in the design)", h)
+	}
+}

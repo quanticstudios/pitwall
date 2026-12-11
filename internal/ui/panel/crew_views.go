@@ -279,37 +279,25 @@ func (d *drawer) triageFlightRow(it crewItem, lu *laneUI, listIdx int, now time.
 					return rowMid(gtx, ps...)
 				}))
 
-				// Line 2: face + model badge + "Engineer · Opus high" + diff stats.
+				// Line 2: face, "Engineer · Opus high", state, timebox bar, diff stats.
 				if it.Worker != nil {
 					w := it.Worker
 					face, roleModel := d.workerRoleModel(w)
 					rows = append(rows, layout.Rigid(pad(3, 0, 0, 24, func(gtx layout.Context) layout.Dimensions {
+						roleW := gtx.Constraints.Max.X * 45 / 100 // a long role leaves the state room
 						ps := []part{
 							{w: d.workerAvatar(w, face, 15, rowBg)},
-							{gap: gtx.Dp(6), flex: true, w: d.text(d.th.UIFont, unit.Sp(11), d.th.Readable(d.c.muted, rowBg), roleModel, 1)},
+							{gap: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, roleW)
+								return d.text(d.th.UIFont, unit.Sp(11), d.th.Readable(d.c.muted, rowBg), roleModel, 1)(gtx)
+							}},
+							{gap: gtx.Dp(8), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), d.stateTextColor(it, rowBg, now), crew.StateSummary(w, now), 1)},
+						}
+						if w.State == model.LaneWorking && w.Timebox > 0 {
+							ps = append(ps, part{gap: gtx.Dp(8), w: d.compactTimeboxBar(w, rowBg, now)})
 						}
 						if w.Additions > 0 || w.Deletions > 0 {
 							ps = append(ps, part{gap: gtx.Dp(8), w: d.diffStats(w.Additions, w.Deletions, rowBg)})
-						}
-						return rowMid(gtx, ps...)
-					})))
-
-					// Line 3: optional timebox bar (working only) + state, time & idle reason.
-					stateTxt := crew.StateSummary(w, now)
-					stateCol := d.stateTextColor(it, rowBg, now)
-					showBox := w.State == model.LaneWorking && w.Timebox > 0
-					rows = append(rows, layout.Rigid(pad(3, 0, 0, 24, func(gtx layout.Context) layout.Dimensions {
-						var ps []part
-						if showBox {
-							ps = append(ps, part{w: d.compactTimeboxBar(w, rowBg, now)})
-						}
-						ps = append(ps, part{gap: gapIf(showBox, gtx.Dp(8)), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), stateCol, stateTxt, 1)})
-						if showBox {
-							tbCol := d.c.quiet
-							if crew.TimeboxOver(w, now) {
-								tbCol = d.th.Readable(d.c.yellow, rowBg)
-							}
-							ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.MonoFont, unit.Sp(10.5), tbCol, crew.FormatTimebox(crew.WorkerElapsed(w, now), w.Timebox), 1)})
 						}
 						return rowMid(gtx, ps...)
 					})))
@@ -933,7 +921,7 @@ func (d *drawer) compactTimeboxBar(w *Worker, rowBg color.NRGBA, now time.Time) 
 		fillCol = d.c.yellow
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		bw := gtx.Dp(60)
+		bw := gtx.Dp(32)
 		bh := max(2, gtx.Dp(3))
 		th := gtx.Dp(7)
 		rad := gtx.Dp(2)
