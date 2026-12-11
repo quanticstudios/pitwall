@@ -544,3 +544,33 @@ func TestSet(t *testing.T) {
 		t.Errorf("Set after Close = %v, want ErrClosed", err)
 	}
 }
+
+func TestPlanMode(t *testing.T) {
+	d, rec, _ := start(t, "plan.jsonl", session.Config{Model: "gpt-6.1-sol", Effort: "high", Mode: "plan"})
+	ctx := context.Background()
+	if id, err := d.Send(ctx, session.Message{ID: "u1", Text: "Design it"}); err != nil || id != "turn_1" {
+		t.Fatalf("Send 1 = %q, %v; want turn_1", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+
+	if err := d.Set(ctx, session.Settings{Mode: "acceptEdits"}); err != nil {
+		t.Fatalf("Set acceptEdits: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u2", Text: "Implement it"}); err != nil || id != "turn_2" {
+		t.Fatalf("Send 2 = %q, %v; want turn_2", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 2)
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := fold(t, rec.all())
+	found := false
+	for _, it := range s.Content {
+		if it.ID == "plan_1" && it.Text == "1. Read code\n2. Ship fix" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("plan item missing or wrong in content: %+v", s.Content)
+	}
+}

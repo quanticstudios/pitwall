@@ -20,6 +20,7 @@ var toolNames = map[string]string{
 // deltaKinds are the streaming notifications and the content they add to.
 var deltaKinds = map[string]session.ItemKind{
 	"item/agentMessage/delta":           session.KindAssistantText,
+	"item/plan/delta":                   session.KindAssistantText,
 	"item/reasoning/textDelta":          session.KindReasoningText,
 	"item/reasoning/summaryTextDelta":   session.KindReasoningSummaryText,
 	"item/commandExecution/outputDelta": session.KindCommandOutput,
@@ -242,7 +243,7 @@ func (d *driver) item(raw json.RawMessage, completed bool) {
 		d.resetContext()
 		return
 	}
-	if it.Type != "agentMessage" {
+	if it.Type != "agentMessage" && it.Type != "plan" {
 		return
 	}
 	if it.Phase == "commentary" || it.Phase == "final_answer" {

@@ -46,7 +46,7 @@ func (Provider) Start(ctx context.Context, cfg session.Config, from session.Orig
 	if from.At != "" && !from.Fork || from.Fork && from.Resume == "" {
 		return nil, session.ErrUnsupported // thread/fork cuts a copy; nothing cuts a thread in place
 	}
-	d := &driver{cfg: cfg, events: make(chan session.Event, 64), emitted: make(chan struct{}), requests: map[string]request{}}
+	d := &driver{cfg: cfg, wasPlan: cfg.Mode == "plan", events: make(chan session.Event, 64), emitted: make(chan struct{}), requests: map[string]request{}}
 	go func() {
 		defer close(d.emitted)
 		for e := range d.events {
@@ -78,6 +78,7 @@ type driver struct {
 	turn     string // the running turn's id
 	modelSet bool   // Set changed model after thread/start
 	modeSet  bool   // Set changed permission mode after thread/start
+	wasPlan  bool   // thread entered plan mode and needs collaborationMode: default on exit
 	closing  bool
 
 	// What the stream has shown so far; only the reading goroutine of the
@@ -471,7 +472,7 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 	}
 
 	d.mu.Lock()
-	thread, model, effort, mode, modelSet, modeSet := d.thread, d.cfg.Model, d.cfg.Effort, d.cfg.Mode, d.modelSet, d.modeSet
+	thread, model, curModel, effort, mode, modelSet, modeSet, wasPlan := d.thread, d.cfg.Model, d.model, d.cfg.Effort, d.cfg.Mode, d.modelSet, d.modeSet, d.wasPlan
 	d.mu.Unlock()
 	params := map[string]any{"threadId": thread, "input": input(m)}
 	if m.ID != "" {
@@ -488,9 +489,31 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 		params["approvalPolicy"] = ap
 		params["sandboxPolicy"] = sp
 	}
+	collab := ""
+	switch {
+	case mode == "plan":
+		collab = "plan"
+	case wasPlan:
+		collab = "default"
+	}
+	if collab != "" {
+		settings := map[string]any{}
+		if m := cmp.Or(model, curModel); m != "" {
+			settings["model"] = m
+		}
+		if effort != "" {
+			settings["reasoning_effort"] = effort
+		}
+		params["collaborationMode"] = map[string]any{"mode": collab, "settings": settings}
+	}
 	res, err := d.call(ctx, p, "turn/start", params)
 	if err != nil {
 		return "", err
+	}
+	if collab != "" {
+		d.mu.Lock()
+		d.wasPlan = collab == "plan"
+		d.mu.Unlock()
 	}
 	var r struct{ Turn struct{ ID string } }
 	json.Unmarshal(res, &r)
@@ -607,6 +630,9 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 		d.cfg.Effort = s.Effort
 	}
 	if s.Mode != "" {
+		if d.cfg.Mode == "plan" || s.Mode == "plan" {
+			d.wasPlan = true
+		}
 		d.cfg.Mode = s.Mode
 		d.modeSet = true
 	}

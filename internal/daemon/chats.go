@@ -1977,10 +1977,12 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 		return err
 	}
 	d.fleetAnswer(c.id, m.Decision, nil)
-	// Implement: the plan is approved, so the chat leaves plan mode. The
-	// answer stands either way.
+	// Implement: the plan is approved, so the chat leaves plan mode,
+	// restoring the mode active before plan mode (or default). The answer
+	// stands either way.
 	if plan && dec.Allow && c.snap.PermissionMode == "plan" {
-		if err := c.set(ctx, proto.ChatSet{Chat: c.id, Mode: "default"}); err != nil {
+		target := cmp.Or(c.cfg.PrePlanMode, "default")
+		if err := c.set(ctx, proto.ChatSet{Chat: c.id, Mode: target}); err != nil {
 			c.system("The chat stays in plan mode: " + err.Error())
 		}
 	}
@@ -2035,6 +2037,13 @@ func (c *chat) set(ctx context.Context, m proto.ChatSet) error {
 		if err := c.drv.Set(ctx, session.Settings{Model: m.Model, Effort: m.Effort, Mode: m.Mode}); err != nil {
 			return err
 		}
+	}
+	if m.Mode == "plan" {
+		if old := cmp.Or(c.cfg.Mode, c.snap.PermissionMode); old != "" && old != "plan" {
+			c.cfg.PrePlanMode = old
+		}
+	} else if m.Mode != "" {
+		c.cfg.PrePlanMode = ""
 	}
 	patch := map[string]string{}
 	changed := [3]string{} // the model, effort and mode that changed, for the dividers

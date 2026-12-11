@@ -9,7 +9,7 @@
 {"out":{"id":4,"result":{"turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/started","params":{"threadId":"thr_set","turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/completed","params":{"threadId":"thr_set","turn":{"id":"turn_1","items":[],"status":"completed"}}}}
-{"in":{"id":5,"method":"turn/start","params":{"threadId":"thr_set","input":[{"type":"text","text":"Check"}],"clientUserMessageId":"u2","model":"gpt-6.2-sol","effort":"medium","approvalPolicy":"on-request","sandboxPolicy":{"type":"readOnly"}}}}
+{"in":{"id":5,"method":"turn/start","params":{"threadId":"thr_set","input":[{"type":"text","text":"Check"}],"clientUserMessageId":"u2","model":"gpt-6.2-sol","effort":"medium","approvalPolicy":"on-request","sandboxPolicy":{"type":"readOnly"},"collaborationMode":{"mode":"plan","settings":{"model":"gpt-6.2-sol","reasoning_effort":"medium"}}}}}
 {"out":{"id":5,"result":{"turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/started","params":{"threadId":"thr_set","turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/completed","params":{"threadId":"thr_set","turn":{"id":"turn_2","items":[],"status":"completed"}}}}
