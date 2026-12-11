@@ -147,9 +147,6 @@ type guiState struct {
 	// SidebarFolders is each folder's left sidebar override ("open" or
 	// "closed"), by group id; absent folders follow the window.
 	SidebarFolders map[string]string `json:"sidebar_folders,omitempty"`
-	// SidebarHosts records the owning host name for each remote tab or folder
-	// id in SidebarTabs or SidebarFolders; absent means this machine ("").
-	SidebarHosts map[string]string `json:"sidebar_hosts,omitempty"`
 	// Welcome keeps the first-run card up, across restarts, until the user
 	// dismisses it or does anything else.
 	Welcome bool `json:"welcome,omitempty"`

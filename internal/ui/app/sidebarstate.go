@@ -1,10 +1,6 @@
 package app
 
 import (
-	"hash/fnv"
-	"os"
-	"slices"
-
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
@@ -124,30 +120,6 @@ func setSidebarMode(m *map[string]string, id, mode string) bool {
 	return true
 }
 
-func setSidebarHost(hosts *map[string]string, tabs, folders map[string]string, id, host string) bool {
-	if id == "" {
-		return false
-	}
-	if host == "" || tabs[id] == "" && folders[id] == "" {
-		if _, ok := (*hosts)[id]; !ok {
-			return false
-		}
-		delete(*hosts, id)
-		if len(*hosts) == 0 {
-			*hosts = nil
-		}
-		return true
-	}
-	if *hosts == nil {
-		*hosts = map[string]string{}
-	}
-	if (*hosts)[id] == host {
-		return false
-	}
-	(*hosts)[id] = host
-	return true
-}
-
 func (n *nav) setTabSidebar(id, mode string) {
 	if id == "" {
 		return
@@ -220,141 +192,46 @@ func (u *ui) confirmedHosts(st *model.State, synced []string, hasSynced bool, li
 	return nil
 }
 
-func pruneStateSig(confirmed map[string]bool, st *model.State) uint64 {
-	h := fnv.New64a()
-	hosts := make([]string, 0, len(confirmed))
-	for name := range confirmed {
-		hosts = append(hosts, name)
-	}
-	slices.Sort(hosts)
-	for _, name := range hosts {
-		h.Write([]byte(name))
-		h.Write([]byte{0})
-	}
-	h.Write([]byte{1})
-	for _, w := range st.Workspaces {
-		h.Write([]byte(w.ID))
-		h.Write([]byte{0})
-	}
-	h.Write([]byte{2})
-	for _, p := range st.Projects {
-		h.Write([]byte(p.ID))
-		h.Write([]byte{0})
-	}
-	return h.Sum64()
-}
-
-// pruneSidebar drops settings for tabs and folders whose own daemon snapshot
-// has arrived and confirms they are gone, pruning both memory and gui.json.
+// pruneSidebar drops the settings of tabs and folders this window saw open and
+// their own daemon now reports gone. An id it never saw may be a tab another
+// window just opened, or another daemon's, so its setting stays.
 func (u *ui) pruneSidebar(st *model.State, confirmed map[string]bool) {
-	liveTabs := make(map[string]bool, len(st.Workspaces))
+	live := make(map[string]bool, len(st.Workspaces)+len(st.Projects))
 	for _, w := range st.Workspaces {
-		liveTabs[w.ID] = true
+		live[w.ID] = true
 	}
-	liveFolders := make(map[string]bool, len(st.Projects))
 	for _, p := range st.Projects {
-		liveFolders[p.ID] = true
+		live[p.ID] = true
 	}
-
-	var goneTabs, goneFolders []string
-	for id := range u.nav.sidebarTabs {
-		if liveTabs[id] {
-			if h := u.hostOf(id); h != "" {
-				setSidebarHost(&u.nav.sidebarHosts, u.nav.sidebarTabs, u.nav.sidebarFolders, id, h)
-			}
-			continue
-		}
-		if confirmed[u.nav.sidebarHosts[id]] {
-			goneTabs = append(goneTabs, id)
+	var gone []string
+	for id, host := range u.sidebarSeen {
+		if !live[id] && confirmed[host] {
+			gone = append(gone, id)
+			delete(u.sidebarSeen, id)
 		}
 	}
-	for id := range u.nav.sidebarFolders {
-		if liveFolders[id] {
-			if h := u.hostOf(id); h != "" {
-				setSidebarHost(&u.nav.sidebarHosts, u.nav.sidebarTabs, u.nav.sidebarFolders, id, h)
-			}
-			continue
-		}
-		if confirmed[u.nav.sidebarHosts[id]] {
-			goneFolders = append(goneFolders, id)
+	if u.sidebarSeen == nil {
+		u.sidebarSeen = map[string]string{}
+	}
+	for id := range live {
+		if _, ok := u.sidebarSeen[id]; !ok {
+			u.sidebarSeen[id] = u.hostOf(id)
 		}
 	}
-	for _, id := range goneTabs {
-		setSidebarMode(&u.nav.sidebarTabs, id, sidebar.SidebarInherit)
-		setSidebarHost(&u.nav.sidebarHosts, u.nav.sidebarTabs, u.nav.sidebarFolders, id, "")
-	}
-	for _, id := range goneFolders {
-		setSidebarMode(&u.nav.sidebarFolders, id, sidebar.SidebarInherit)
-		setSidebarHost(&u.nav.sidebarHosts, u.nav.sidebarTabs, u.nav.sidebarFolders, id, "")
-	}
-
-	if len(confirmed) == 0 || u.report == nil {
+	if len(gone) == 0 {
 		return
 	}
-	fi, err := os.Stat(guiStatePath())
-	if err != nil {
-		return
-	}
-	sig := pruneStateSig(confirmed, st)
-	if sig == u.pruneSig && u.pruneFI != nil && os.SameFile(fi, u.pruneFI) &&
-		fi.Size() == u.pruneFI.Size() && fi.ModTime().Equal(u.pruneFI.ModTime()) {
-		return
-	}
-	var fi2 os.FileInfo
-	ok := withGUILock(func() {
-		g := loadGUIState()
+	drop := func(tabs, folders *map[string]string) bool {
 		changed := false
-		var fileGoneTabs, fileGoneFolders []string
-		for id := range g.SidebarTabs {
-			if liveTabs[id] {
-				if h := u.hostOf(id); h != "" {
-					if setSidebarHost(&g.SidebarHosts, g.SidebarTabs, g.SidebarFolders, id, h) {
-						changed = true
-					}
-				}
-				continue
-			}
-			if confirmed[g.SidebarHosts[id]] {
-				fileGoneTabs = append(fileGoneTabs, id)
-			}
+		for _, id := range gone {
+			tab := setSidebarMode(tabs, id, sidebar.SidebarInherit)
+			folder := setSidebarMode(folders, id, sidebar.SidebarInherit)
+			changed = changed || tab || folder
 		}
-		for id := range g.SidebarFolders {
-			if liveFolders[id] {
-				if h := u.hostOf(id); h != "" {
-					if setSidebarHost(&g.SidebarHosts, g.SidebarTabs, g.SidebarFolders, id, h) {
-						changed = true
-					}
-				}
-				continue
-			}
-			if confirmed[g.SidebarHosts[id]] {
-				fileGoneFolders = append(fileGoneFolders, id)
-			}
-		}
-		for _, id := range fileGoneTabs {
-			if setSidebarMode(&g.SidebarTabs, id, sidebar.SidebarInherit) {
-				changed = true
-			}
-			if setSidebarHost(&g.SidebarHosts, g.SidebarTabs, g.SidebarFolders, id, "") {
-				changed = true
-			}
-		}
-		for _, id := range fileGoneFolders {
-			if setSidebarMode(&g.SidebarFolders, id, sidebar.SidebarInherit) {
-				changed = true
-			}
-			if setSidebarHost(&g.SidebarHosts, g.SidebarTabs, g.SidebarFolders, id, "") {
-				changed = true
-			}
-		}
-		if changed {
-			saveGUIState(g)
-		}
-		fi2, _ = os.Stat(guiStatePath())
-	})
-	if ok && fi2 != nil {
-		u.pruneSig, u.pruneFI = sig, fi2
+		return changed
 	}
+	drop(&u.nav.sidebarTabs, &u.nav.sidebarFolders)
+	u.updateGUI(func(g *guiState) bool { return drop(&g.SidebarTabs, &g.SidebarFolders) })
 }
 
 // sidebarHidden reports whether the left sidebar is closed for the active tab
@@ -374,22 +251,9 @@ func (u *ui) flushSidebarChange(st *model.State) {
 	}
 	edits := u.nav.sidebarEdits
 	u.nav.sidebarEdits = nil
-	type hostEdit struct {
-		sidebarEdit
-		host string
-	}
-	applied := make([]hostEdit, len(edits))
-	for i, e := range edits {
-		h := ""
-		if e.kind != sidebarEditWindow {
-			h = u.hostOf(e.id)
-			setSidebarHost(&u.nav.sidebarHosts, u.nav.sidebarTabs, u.nav.sidebarFolders, e.id, h)
-		}
-		applied[i] = hostEdit{sidebarEdit: e, host: h}
-	}
 	u.updateGUI(func(g *guiState) bool {
 		changed := false
-		for _, e := range applied {
+		for _, e := range edits {
 			switch e.kind {
 			case sidebarEditWindow:
 				if g.SidebarHidden != e.hidden {
@@ -400,14 +264,8 @@ func (u *ui) flushSidebarChange(st *model.State) {
 				if setSidebarMode(&g.SidebarTabs, e.id, e.mode) {
 					changed = true
 				}
-				if setSidebarHost(&g.SidebarHosts, g.SidebarTabs, g.SidebarFolders, e.id, e.host) {
-					changed = true
-				}
 			case sidebarEditFolder:
 				if setSidebarMode(&g.SidebarFolders, e.id, e.mode) {
-					changed = true
-				}
-				if setSidebarHost(&g.SidebarHosts, g.SidebarTabs, g.SidebarFolders, e.id, e.host) {
 					changed = true
 				}
 			}

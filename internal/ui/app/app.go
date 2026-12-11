@@ -10,7 +10,6 @@ import (
 	"image"
 	"image/color"
 	"log"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -126,7 +125,6 @@ func Run(b Backend) error {
 	u.nav.sidebarHidden = u.gui.SidebarHidden
 	u.nav.sidebarTabs = u.gui.SidebarTabs
 	u.nav.sidebarFolders = u.gui.SidebarFolders
-	u.nav.sidebarHosts = u.gui.SidebarHosts
 	u.sidebarShown = u.nav.sidebarHidden
 	u.welcome.on = u.gui.Welcome && Host == "" // a host's agents are not on this PATH
 	stop := make(chan struct{})
@@ -355,10 +353,9 @@ type ui struct {
 	// The sidebar and the agent panel slide over 200ms; sidebarShown and
 	// panelShown are where each slide is heading, slideAt and panelAt when
 	// it started.
-	sidebarShown bool // true when hidden, matching sidebarHidden(st)
-	sidebarInit  bool // true once the first active tab's sidebar state settled
-	pruneSig     uint64
-	pruneFI      os.FileInfo
+	sidebarShown bool              // true when hidden, matching sidebarHidden(st)
+	sidebarInit  bool              // true once the first active tab's sidebar state settled
+	sidebarSeen  map[string]string // tabs and folders seen open, by id, to their host
 	slideAt      time.Time
 	panelShown   bool
 	panelAt      time.Time
