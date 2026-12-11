@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
@@ -146,6 +147,9 @@ type guiState struct {
 	// SidebarFolders is each folder's left sidebar override ("open" or
 	// "closed"), by group id; absent folders follow the window.
 	SidebarFolders map[string]string `json:"sidebar_folders,omitempty"`
+	// SidebarHosts records the owning host name for each remote tab or folder
+	// id in SidebarTabs or SidebarFolders; absent means this machine ("").
+	SidebarHosts map[string]string `json:"sidebar_hosts,omitempty"`
 	// Welcome keeps the first-run card up, across restarts, until the user
 	// dismisses it or does anything else.
 	Welcome bool `json:"welcome,omitempty"`
@@ -182,6 +186,34 @@ func saveGUIState(g guiState) {
 	data, _ := json.Marshal(g)
 	if err := writeAtomic(guiStatePath(), append(data, '\n')); err != nil {
 		log.Printf("%q", err)
+	}
+}
+
+var guiStateMu sync.Mutex
+
+// updateGUIState loads gui.json under an exclusive lock, applies fn to the
+// current file state, and writes it back atomically when fn reports a change.
+func updateGUIState(fn func(*guiState) bool) {
+	guiStateMu.Lock()
+	defer guiStateMu.Unlock()
+	path := guiStatePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
+		if lf, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+			if err := lockGUIFile(lf); err != nil {
+				log.Printf("gui lock: %q", err)
+			}
+			defer lf.Close()
+		}
+	}
+	g := loadGUIState()
+	if fn(&g) {
+		saveGUIState(g)
+	}
+}
+
+func (u *ui) updateGUI(fn func(*guiState) bool) {
+	if u.report != nil { // a real window, not a test
+		updateGUIState(fn)
 	}
 }
 

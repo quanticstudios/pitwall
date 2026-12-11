@@ -32,6 +32,7 @@ func TestSidebarResolveChain(t *testing.T) {
 			{ID: "f-open", Name: "fleet"},
 			{ID: "f-closed", Name: "docs"},
 			{ID: "f-none", Name: "misc"},
+			{ID: "remote-g", Name: "remote-docs"},
 		},
 		Workspaces: []model.Workspace{
 			{ID: "loose", SessionID: "s1"},
@@ -50,6 +51,7 @@ func TestSidebarResolveChain(t *testing.T) {
 		sidebarFolders: map[string]string{
 			"f-open":   sidebar.SidebarOpen,
 			"f-closed": sidebar.SidebarClosed,
+			"remote-g": sidebar.SidebarClosed,
 		},
 		sidebarTabs: map[string]string{
 			"in-closed": sidebar.SidebarOpen,
@@ -87,11 +89,14 @@ func TestSidebarResolveChain(t *testing.T) {
 	// Grandchild's own override wins over parent.
 	n.sidebarTabs["w2"] = sidebar.SidebarClosed
 	check("w2", true, sidebarFromTab)
-	// Clearing parent & root lets worker fall through to folder.
+	// Clearing parent & root lets worker fall through to its own folder.
 	delete(n.sidebarTabs, "orch")
 	delete(n.sidebarTabs, "w1")
 	delete(n.sidebarTabs, "w2")
 	check("w2", false, sidebarFromFolder)
+	// RemoteParent worker with no tab or parent setting uses its own folder (remote-g: closed),
+	// not its parent's folder (f-open: open).
+	check("remote-w", true, sidebarFromFolder)
 }
 
 // TestToggleSidebarDecider verifies toggle_sidebar flips the setting that
@@ -401,16 +406,24 @@ func TestSidebarPruneAndDefaultUnchanged(t *testing.T) {
 		t.Fatalf("default user gui.json has per-tab/folder keys: %s", raw)
 	}
 
-	// Add live, detached, closed-tab, live-folder and deleted-folder overrides.
-	u.nav.sidebarTabs = map[string]string{
-		"w1":       sidebar.SidebarOpen,
-		"w7":       sidebar.SidebarClosed, // detached tab in FakeBackend
-		"w-closed": sidebar.SidebarClosed,
-	}
-	u.nav.sidebarFolders = map[string]string{
-		"g1":       sidebar.SidebarOpen,
-		"p-delete": sidebar.SidebarClosed,
-	}
+	// Save live, detached, closed-tab, live-folder and deleted-folder overrides
+	// to gui.json, then load them as a restarted window does and run a frame.
+	saveGUIState(guiState{
+		SidebarHidden: u.nav.sidebarHidden,
+		SidebarTabs: map[string]string{
+			"w1":       sidebar.SidebarOpen,
+			"w7":       sidebar.SidebarClosed, // detached tab in FakeBackend
+			"w-closed": sidebar.SidebarClosed,
+		},
+		SidebarFolders: map[string]string{
+			"g1":       sidebar.SidebarOpen,
+			"p-delete": sidebar.SidebarClosed,
+		},
+	})
+	loaded := loadGUIState()
+	u.nav.sidebarTabs = loaded.SidebarTabs
+	u.nav.sidebarFolders = loaded.SidebarFolders
+	u.nav.sidebarHosts = loaded.SidebarHosts
 	frame()
 
 	if u.nav.sidebarTabs["w-closed"] != "" || u.nav.sidebarFolders["p-delete"] != "" {
@@ -422,6 +435,251 @@ func TestSidebarPruneAndDefaultUnchanged(t *testing.T) {
 	g := loadGUIState()
 	if g.SidebarTabs["w-closed"] != "" || g.SidebarFolders["p-delete"] != "" || g.SidebarTabs["w1"] != sidebar.SidebarOpen || g.SidebarFolders["g1"] != sidebar.SidebarOpen {
 		t.Fatalf("reloaded gui.json after prune: %+v", g)
+	}
+}
+
+type sidebarStateBackend struct {
+	*FakeBackend
+	st model.State
+}
+
+func (b *sidebarStateBackend) State() model.State { return b.st }
+
+type sidebarHosterBackend struct {
+	*FakeBackend
+	st     model.State
+	hosts  []sidebar.HostInfo
+	hostOf map[string]string
+}
+
+func (b *sidebarHosterBackend) State() model.State           { return b.st }
+func (b *sidebarHosterBackend) SessionHost(id string) string { return b.hostOf[id] }
+func (b *sidebarHosterBackend) Hosts() []sidebar.HostInfo    { return b.hosts }
+func (b *sidebarHosterBackend) HostOf(id string) string      { return b.hostOf[id] }
+
+func runSidebarFrame(u *ui) {
+	var ops op.Ops
+	u.layout(gl.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: gl.Exact(image.Pt(1280, 800)),
+		Now:         time.Unix(1e9, 0),
+	})
+}
+
+// TestSidebarPruneHostWindow checks that opening a pitwall --host window does
+// not delete live sidebar overrides belonging to the local daemon or other hosts,
+// while still pruning gone entries owned by its own host.
+func TestSidebarPruneHostWindow(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	prevHost := Host
+	t.Cleanup(func() { Host = prevHost })
+
+	// 1. Local window saves local tab & folder overrides.
+	Host = ""
+	localB := &sidebarStateBackend{
+		FakeBackend: NewFakeBackend(),
+		st: model.State{
+			Sessions:   []model.Session{{ID: "s-local", Name: "local"}},
+			Projects:   []model.Project{{ID: "g-local", SessionID: "s-local", Name: "fleet"}},
+			Workspaces: []model.Workspace{{ID: "w-local", SessionID: "s-local", ProjectID: "g-local"}},
+		},
+	}
+	uLocal := &ui{b: localB, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}, report: func([]string) {}}
+	runSidebarFrame(uLocal)
+	stLocal := localB.State()
+	uLocal.sidebarEvent(&stLocal, sidebar.SetTabSidebar{WorkspaceID: "w-local", Mode: sidebar.SidebarOpen})
+	uLocal.sidebarEvent(&stLocal, sidebar.SetGroupSidebar{GroupID: "g-local", Mode: sidebar.SidebarClosed})
+
+	// 2. Host window (pitwall --host box) loads gui.json, sees only box's state,
+	// and saves two box tabs and a box folder.
+	Host = "box"
+	boxB := &sidebarStateBackend{
+		FakeBackend: NewFakeBackend(),
+		st: model.State{
+			Sessions: []model.Session{{ID: "s-box", Name: "remote"}},
+			Projects: []model.Project{{ID: "g-box", SessionID: "s-box", Name: "api"}},
+			Workspaces: []model.Workspace{
+				{ID: "w-box-live", SessionID: "s-box", ProjectID: "g-box"},
+				{ID: "w-box-gone", SessionID: "s-box", ProjectID: "g-box"},
+			},
+		},
+	}
+	g := loadGUIState()
+	uBox := &ui{
+		b: boxB, th: theme.Dark(), panes: map[string]*paneUI{}, gui: g,
+		nav:    nav{keys: conventional, sidebarHidden: g.SidebarHidden, sidebarTabs: g.SidebarTabs, sidebarFolders: g.SidebarFolders, sidebarHosts: g.SidebarHosts},
+		report: func([]string) {},
+	}
+	runSidebarFrame(uBox)
+	stBox := boxB.State()
+	uBox.sidebarEvent(&stBox, sidebar.SetTabSidebar{WorkspaceID: "w-box-live", Mode: sidebar.SidebarClosed})
+	uBox.sidebarEvent(&stBox, sidebar.SetTabSidebar{WorkspaceID: "w-box-gone", Mode: sidebar.SidebarOpen})
+	uBox.sidebarEvent(&stBox, sidebar.SetGroupSidebar{GroupID: "g-box", Mode: sidebar.SidebarOpen})
+
+	// 3. w-box-gone closes on box; another frame in the --host box window prunes
+	// only w-box-gone and leaves w-local and g-local intact in gui.json.
+	boxB.st.Workspaces = []model.Workspace{{ID: "w-box-live", SessionID: "s-box", ProjectID: "g-box"}}
+	runSidebarFrame(uBox)
+
+	after := loadGUIState()
+	if after.SidebarTabs["w-local"] != sidebar.SidebarOpen || after.SidebarFolders["g-local"] != sidebar.SidebarClosed {
+		t.Fatalf("--host box window erased local settings: %+v", after)
+	}
+	if after.SidebarTabs["w-box-live"] != sidebar.SidebarClosed || after.SidebarFolders["g-box"] != sidebar.SidebarOpen {
+		t.Fatalf("--host box window lost live box settings: %+v", after)
+	}
+	if after.SidebarTabs["w-box-gone"] != "" {
+		t.Fatalf("--host box window did not prune gone box tab: %+v", after)
+	}
+
+	// 4. Local window reloads gui.json and runs a frame: box's live overrides stay intact.
+	Host = ""
+	uLocal2 := &ui{
+		b: localB, th: theme.Dark(), panes: map[string]*paneUI{}, gui: after,
+		nav:    nav{keys: conventional, sidebarHidden: after.SidebarHidden, sidebarTabs: after.SidebarTabs, sidebarFolders: after.SidebarFolders, sidebarHosts: after.SidebarHosts},
+		report: func([]string) {},
+	}
+	runSidebarFrame(uLocal2)
+	afterLocal := loadGUIState()
+	if afterLocal.SidebarTabs["w-box-live"] != sidebar.SidebarClosed || afterLocal.SidebarFolders["g-box"] != sidebar.SidebarOpen {
+		t.Fatalf("local window erased box settings: %+v", afterLocal)
+	}
+}
+
+// TestSidebarPruneAcrossHostDisconnectAndReconnect checks that:
+// - while a remote host is offline, its overrides are kept even when absent from state,
+// - meanwhile, a connected daemon still prunes its own closed tabs immediately,
+// - when the remote host reconnects, live remote overrides stay and closed ones drop.
+func TestSidebarPruneAcrossHostDisconnectAndReconnect(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	b := &sidebarHosterBackend{
+		FakeBackend: NewFakeBackend(),
+		hosts: []sidebar.HostInfo{
+			{Name: "", Up: true},
+			{Name: "box", Up: true},
+		},
+		hostOf: map[string]string{
+			"s-box": "box", "g-box": "box", "w-box-live": "box", "w-box-gone": "box",
+		},
+		st: model.State{
+			Sessions: []model.Session{{ID: "s-local"}, {ID: "s-box"}},
+			Projects: []model.Project{
+				{ID: "g-local", SessionID: "s-local", Name: "local-g"},
+				{ID: "g-box", SessionID: "s-box", Name: "box-g"},
+			},
+			Workspaces: []model.Workspace{
+				{ID: "w-local-live", SessionID: "s-local", ProjectID: "g-local"},
+				{ID: "w-local-gone", SessionID: "s-local", ProjectID: "g-local"},
+				{ID: "w-box-live", SessionID: "s-box", ProjectID: "g-box"},
+				{ID: "w-box-gone", SessionID: "s-box", ProjectID: "g-box"},
+			},
+		},
+	}
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}, report: func([]string) {}}
+	runSidebarFrame(u)
+
+	st := b.State()
+	u.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w-local-live", Mode: sidebar.SidebarOpen})
+	u.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w-local-gone", Mode: sidebar.SidebarClosed})
+	u.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w-box-live", Mode: sidebar.SidebarOpen})
+	u.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w-box-gone", Mode: sidebar.SidebarClosed})
+	u.sidebarEvent(&st, sidebar.SetGroupSidebar{GroupID: "g-box", Mode: sidebar.SidebarOpen})
+
+	// box disconnects (its tabs/projects drop out of state) AND w-local-gone closes locally.
+	b.hosts[1].Up = false
+	b.st.Projects = []model.Project{{ID: "g-local", SessionID: "s-local", Name: "local-g"}}
+	b.st.Workspaces = []model.Workspace{{ID: "w-local-live", SessionID: "s-local", ProjectID: "g-local"}}
+	runSidebarFrame(u)
+
+	if u.nav.sidebarTabs["w-local-gone"] != "" {
+		t.Fatalf("offline box blocked pruning closed local tab: %v", u.nav.sidebarTabs)
+	}
+	if u.nav.sidebarTabs["w-box-live"] != sidebar.SidebarOpen || u.nav.sidebarTabs["w-box-gone"] != sidebar.SidebarClosed || u.nav.sidebarFolders["g-box"] != sidebar.SidebarOpen {
+		t.Fatalf("disconnected box settings were pruned: tabs=%v folders=%v", u.nav.sidebarTabs, u.nav.sidebarFolders)
+	}
+	if g := loadGUIState(); g.SidebarTabs["w-local-gone"] != "" || g.SidebarTabs["w-box-live"] != sidebar.SidebarOpen || g.SidebarTabs["w-box-gone"] != sidebar.SidebarClosed {
+		t.Fatalf("gui.json while box offline: %+v", g)
+	}
+
+	// box reconnects: w-box-live and g-box exist, w-box-gone was closed while offline.
+	b.hosts[1].Up = true
+	b.st.Projects = []model.Project{
+		{ID: "g-local", SessionID: "s-local", Name: "local-g"},
+		{ID: "g-box", SessionID: "s-box", Name: "box-g"},
+	}
+	b.st.Workspaces = []model.Workspace{
+		{ID: "w-local-live", SessionID: "s-local", ProjectID: "g-local"},
+		{ID: "w-box-live", SessionID: "s-box", ProjectID: "g-box"},
+	}
+	runSidebarFrame(u)
+
+	if u.nav.sidebarTabs["w-box-gone"] != "" {
+		t.Fatalf("reconnected box did not prune w-box-gone: %v", u.nav.sidebarTabs)
+	}
+	if u.nav.sidebarTabs["w-box-live"] != sidebar.SidebarOpen || u.nav.sidebarFolders["g-box"] != sidebar.SidebarOpen || u.nav.sidebarTabs["w-local-live"] != sidebar.SidebarOpen {
+		t.Fatalf("reconnected box lost live settings: tabs=%v folders=%v", u.nav.sidebarTabs, u.nav.sidebarFolders)
+	}
+	if g := loadGUIState(); g.SidebarTabs["w-box-gone"] != "" || g.SidebarTabs["w-box-live"] != sidebar.SidebarOpen || g.SidebarFolders["g-box"] != sidebar.SidebarOpen {
+		t.Fatalf("gui.json after box reconnect: %+v", g)
+	}
+}
+
+// TestSidebarFolderEventPersistsToGUIJSON sets and clears a folder override
+// through sidebarEvent and verifies gui.json and sidebar resolution.
+func TestSidebarFolderEventPersistsToGUIJSON(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	b := NewFakeBackend()
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}, report: func([]string) {}}
+	runSidebarFrame(u)
+	st := b.State()
+	u.nav.selectWorkspace(&st, "w4", "") // w4 is in group g1
+
+	u.sidebarEvent(&st, sidebar.SetGroupSidebar{GroupID: "g1", Mode: sidebar.SidebarClosed})
+	if !u.sidebarHidden(&st) {
+		t.Fatal("folder Closed did not hide sidebar for tab in g1")
+	}
+	if g := loadGUIState(); g.SidebarFolders["g1"] != sidebar.SidebarClosed {
+		t.Fatalf("gui.json after SetGroupSidebar(closed): %+v", g)
+	}
+
+	u.sidebarEvent(&st, sidebar.SetGroupSidebar{GroupID: "g1", Mode: sidebar.SidebarInherit})
+	if u.sidebarHidden(&st) {
+		t.Fatal("clearing folder override did not restore window open default")
+	}
+	if g := loadGUIState(); len(g.SidebarFolders) != 0 {
+		t.Fatalf("gui.json after SetGroupSidebar(inherit): %+v", g)
+	}
+}
+
+// TestSidebarTwoWindowsSaveInTurn checks that two open windows saving their own
+// tab/folder overrides in turn preserve each other's changes in gui.json.
+func TestSidebarTwoWindowsSaveInTurn(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	b := NewFakeBackend()
+	g1 := loadGUIState()
+	u1 := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, gui: g1, nav: nav{keys: conventional}, report: func([]string) {}}
+	g2 := loadGUIState()
+	u2 := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, gui: g2, nav: nav{keys: conventional}, report: func([]string) {}}
+	runSidebarFrame(u1)
+	runSidebarFrame(u2)
+	st := b.State()
+
+	// Window 1 sets w1 to Closed; Window 2 (loaded earlier) sets w1b to Open,
+	// folder g1 to Closed, and runs a palette entry on w1c (updating Recent).
+	// Neither window may erase the other's setting.
+	u1.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1", Mode: sidebar.SidebarClosed})
+	u2.sidebarEvent(&st, sidebar.SetTabSidebar{WorkspaceID: "w1b", Mode: sidebar.SidebarOpen})
+	u2.sidebarEvent(&st, sidebar.SetGroupSidebar{GroupID: "g1", Mode: sidebar.SidebarClosed})
+	u2.nav.selectWorkspace(&st, "w1c", "")
+	u2.runEntry(&st, paletteEntry{action: config.Action{Name: "sidebar_tab_open"}})
+
+	got := loadGUIState()
+	if got.SidebarTabs["w1"] != sidebar.SidebarClosed || got.SidebarTabs["w1b"] != sidebar.SidebarOpen || got.SidebarTabs["w1c"] != sidebar.SidebarOpen || got.SidebarFolders["g1"] != sidebar.SidebarClosed {
+		t.Fatalf("two windows saving in turn lost a setting: %+v", got)
+	}
+	if len(got.Recent) == 0 || got.Recent[0] != "sidebar_tab_open" {
+		t.Fatalf("palette recent not saved: %+v", got.Recent)
 	}
 }
 

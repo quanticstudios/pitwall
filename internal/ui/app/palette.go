@@ -450,9 +450,10 @@ func (u *ui) paletteKey(st *model.State, e key.Event) {
 func (u *ui) runEntry(st *model.State, e paletteEntry) {
 	if r := pushRecent(u.gui.Recent, e.id()); !slices.Equal(r, u.gui.Recent) {
 		u.gui.Recent = r
-		if u.report != nil { // a real window, not a test
-			saveGUIState(u.gui)
-		}
+		u.updateGUI(func(g *guiState) bool {
+			g.Recent = pushRecent(g.Recent, e.id())
+			return true
+		})
 	}
 	u.runAction(st, e.action)
 }
