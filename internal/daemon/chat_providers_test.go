@@ -1,20 +1,26 @@
 package daemon
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/acp"
 	"github.com/quanticstudios/pitwall/internal/session/claude"
 	"github.com/quanticstudios/pitwall/internal/session/codex"
+	"github.com/quanticstudios/pitwall/internal/session/opencode"
 )
 
 func TestConfiguredACPProviders(t *testing.T) {
@@ -68,13 +74,23 @@ command = "missing-agent"
 
 func TestConfiguredFakeProviders(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("PITWALL_FAKE_PROVIDERS", "")
+	clearProviderEnv(t)
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
-	if got := configuredProviders(); len(got) != 1 || got[model.ProviderClaude] != (claude.Provider{}) {
-		t.Fatalf("without the opt-in, want the real Claude driver alone: %v", got)
+	got := configuredProviders()
+	if len(got) != 5 || got[model.ProviderClaude] != (claude.Provider{}) || got[model.ProviderCodex] != (codex.Provider{}) || got[model.ProviderOpenCode] != (opencode.Provider{}) {
+		t.Fatalf("without binaries on PATH, want the 5 real built-in drivers: %#v", got)
 	}
-	// Antigravity's chats run agy acp, found on PATH.
+	if !reflect.DeepEqual(got[model.ProviderAntigravity], agyACP{acp.Provider{Args: []string{"acp"}}}) {
+		t.Fatalf("agy driver: %#v", got[model.ProviderAntigravity])
+	}
+	if !reflect.DeepEqual(got[model.ProviderGemini], builtinACP{id: model.ProviderGemini, args: []string{"--acp"}}) {
+		t.Fatalf("gemini driver: %#v", got[model.ProviderGemini])
+	}
+	if resolveProviderCommand(model.ProviderAntigravity) != "agy" || resolveProviderCommand(model.ProviderGemini) != "gemini" {
+		t.Fatalf("missing fallbacks: agy=%q gemini=%q", resolveProviderCommand(model.ProviderAntigravity), resolveProviderCommand(model.ProviderGemini))
+	}
+	// Antigravity's chats resolve agy acp when found on PATH.
 	agy := filepath.Join(bin, "agy")
 	if runtime.GOOS == "windows" {
 		agy += ".exe" // LookPath finds only a name with an executable extension
@@ -82,21 +98,495 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if err := os.WriteFile(agy, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := configuredProviders()[model.ProviderAntigravity]; !reflect.DeepEqual(got, agyACP{acp.Provider{Command: agy, Args: []string{"acp"}}}) {
-		t.Fatalf("agy on PATH: %#v", got)
+	if got := resolveProviderCommand(model.ProviderAntigravity); got != agy {
+		t.Fatalf("agy on PATH: %q, want %q", got, agy)
 	}
-	// Codex's chats run codex app-server, found on PATH or named by
-	// PITWALL_CODEX_COMMAND.
-	if got := configuredProviders()[model.ProviderCodex]; got != nil {
-		t.Fatalf("no codex on PATH: %#v", got)
+	// A relative override names the same file from any chat folder.
+	t.Chdir(bin)
+	t.Setenv("PITWALL_AGY_COMMAND", "."+string(filepath.Separator)+filepath.Base(agy))
+	if got := resolveProviderCommand(model.ProviderAntigravity); !filepath.IsAbs(got) || filepath.Base(got) != filepath.Base(agy) {
+		t.Fatalf("relative agy override: %q, want an absolute path", got)
 	}
-	t.Setenv("PITWALL_CODEX_COMMAND", agy)
-	if got := configuredProviders()[model.ProviderCodex]; got != (codex.Provider{}) {
-		t.Fatalf("PITWALL_CODEX_COMMAND: %#v", got)
+	t.Setenv("PITWALL_AGY_COMMAND", "")
+	// Gemini CLI resolves gemini --acp when on PATH.
+	gem := filepath.Join(bin, "gemini")
+	if runtime.GOOS == "windows" {
+		gem += ".exe"
+	}
+	if err := os.WriteFile(gem, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveProviderCommand(model.ProviderGemini); got != gem {
+		t.Fatalf("gemini on PATH: %q, want %q", got, gem)
 	}
 	t.Setenv("PITWALL_FAKE_PROVIDERS", "1")
-	got := configuredProviders()
-	if got[model.ProviderClaude] == nil || got[model.ProviderCodex] == nil {
-		t.Fatalf("with PITWALL_FAKE_PROVIDERS=1: %v", got)
+	got = configuredProviders()
+	if got[model.ProviderClaude] == nil || got[model.ProviderClaude] == (claude.Provider{}) || got[model.ProviderCodex] == nil || got[model.ProviderCodex] == (codex.Provider{}) {
+		t.Fatalf("with PITWALL_FAKE_PROVIDERS=1: %#v", got)
+	}
+}
+
+func clearProviderEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"PITWALL_CLAUDE_COMMAND",
+		"PITWALL_CODEX_COMMAND",
+		"PITWALL_AGY_COMMAND",
+		"PITWALL_GEMINI_COMMAND",
+		"PITWALL_OPENCODE_COMMAND",
+		"PITWALL_FAKE_PROVIDERS",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+func writeFakeCLI(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestChatProviderDetection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLIs are shell scripts")
+	}
+	clearProviderEnv(t)
+	allProviders := map[model.Provider]session.Provider{
+		model.ProviderClaude:      claude.Provider{},
+		model.ProviderCodex:       codex.Provider{},
+		model.ProviderAntigravity: agyACP{},
+		model.ProviderGemini:      acp.Provider{},
+		model.ProviderOpenCode:    opencode.Provider{},
+	}
+
+	t.Run("found and signed in", func(t *testing.T) {
+		bin := t.TempDir()
+		logFile := filepath.Join(t.TempDir(), "calls.log")
+		t.Setenv("PATH", bin+":/usr/bin:/bin")
+		logLine := `printf '%s\n' "$0 $*" >> ` + logFile + "\n"
+		pClaude := writeFakeCLI(t, bin, "claude", logLine+`case "$*" in
+--version) echo "2.1.339 (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":true,"token":"secret-claude-token"}' ;;
+*) exit 2 ;;
+esac
+`)
+		pCodex := writeFakeCLI(t, bin, "codex", logLine+`case "$*" in
+--version) echo "codex-cli 0.174.0" ;;
+"login status") echo "Logged in using ChatGPT (secret-codex-token)" ;;
+*) exit 2 ;;
+esac
+`)
+		pAgy := writeFakeCLI(t, bin, "agy", logLine+`case "$*" in
+--version) echo "1.5.26" ;;
+"usage --json") echo '{"status":"SUCCESS","token":"secret-agy-token"}' ;;
+*) exit 2 ;;
+esac
+`)
+		pGemini := writeFakeCLI(t, bin, "gemini", logLine+`case "$*" in
+--version) echo "0.72.1" ;;
+*) exit 2 ;;
+esac
+`)
+		pOpenCode := writeFakeCLI(t, bin, "opencode", logLine+`case "$*" in
+--version) echo "1.19.4" ;;
+"auth list") printf '┌  Credentials ~/.local/share/opencode/auth.json\n│\n●  Anthropic \033[2moauth\033[0m\n│\n└  1 credentials\n' ;;
+*) echo "Unknown argument: $*" >&2; exit 1 ;;
+esac
+`)
+
+		f := &fakes{statsCalls: map[string]int{}}
+		sock, stop := runWith(t, f, func(o *Options) { o.Providers = allProviders })
+		defer stop()
+		c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+		got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+		want := []proto.ChatProvider{
+			{ID: model.ProviderAntigravity, Name: "antigravity", Path: pAgy, Version: "1.5.26", SignedIn: "yes"},
+			{ID: model.ProviderClaude, Name: "claude", Path: pClaude, Version: "2.1.339", SignedIn: "yes"},
+			{ID: model.ProviderCodex, Name: "codex", Path: pCodex, Version: "0.174.0", SignedIn: "yes"},
+			{ID: model.ProviderGemini, Name: "gemini", Path: pGemini, Version: "0.72.1", SignedIn: "unknown"},
+			{ID: model.ProviderOpenCode, Name: "opencode", Path: pOpenCode, Version: "1.19.4", SignedIn: "yes"},
+		}
+		if !reflect.DeepEqual(got.Providers, want) {
+			t.Fatalf("got  %+v\nwant %+v", got.Providers, want)
+		}
+		raw, _ := json.Marshal(got)
+		for _, secret := range []string{"secret-claude-token", "secret-codex-token", "secret-agy-token", "secret-opencode-token"} {
+			if strings.Contains(string(raw), secret) {
+				t.Errorf("provider list leaked %q: %s", secret, raw)
+			}
+		}
+		calls, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
+			if strings.Contains(line, " -p") || strings.Contains(line, " acp") || strings.Contains(line, " serve") || strings.Contains(line, "auth login") {
+				t.Errorf("probe invoked unexpected session/login command: %q", line)
+			}
+		}
+	})
+
+	t.Run("not signed in", func(t *testing.T) {
+		bin := t.TempDir()
+		t.Setenv("PATH", bin+":/usr/bin:/bin")
+		pClaude := writeFakeCLI(t, bin, "claude", `case "$*" in
+--version) echo "2.1.339 (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":false}'; exit 1 ;;
+*) exit 2 ;;
+esac
+`)
+		pCodex := writeFakeCLI(t, bin, "codex", `case "$*" in
+--version) echo "codex-cli 0.174.0" ;;
+"login status") echo "Not logged in"; exit 1 ;;
+*) exit 2 ;;
+esac
+`)
+		pAgy := writeFakeCLI(t, bin, "agy", `case "$*" in
+--version) echo "1.5.26" ;;
+"usage --json") echo "Error: not authenticated" >&2; exit 1 ;;
+*) exit 2 ;;
+esac
+`)
+		pOpenCode := writeFakeCLI(t, bin, "opencode", `case "$*" in
+--version) echo "1.19.4" ;;
+"auth list") printf '┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n' ;;
+*) echo "Unknown argument: $*" >&2; exit 1 ;;
+esac
+`)
+		provs := map[model.Provider]session.Provider{
+			model.ProviderClaude:      claude.Provider{},
+			model.ProviderCodex:       codex.Provider{},
+			model.ProviderAntigravity: agyACP{},
+			model.ProviderOpenCode:    opencode.Provider{},
+		}
+		f := &fakes{statsCalls: map[string]int{}}
+		sock, stop := runWith(t, f, func(o *Options) { o.Providers = provs })
+		defer stop()
+		c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+		got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+		want := []proto.ChatProvider{
+			{ID: model.ProviderAntigravity, Name: "antigravity", Path: pAgy, Version: "1.5.26", SignedIn: "no", Fix: "Run `agy` to sign in"},
+			{ID: model.ProviderClaude, Name: "claude", Path: pClaude, Version: "2.1.339", SignedIn: "no", Fix: "Run `claude login`"},
+			{ID: model.ProviderCodex, Name: "codex", Path: pCodex, Version: "0.174.0", SignedIn: "no", Fix: "Run `codex login`"},
+			{ID: model.ProviderOpenCode, Name: "opencode", Path: pOpenCode, Version: "1.19.4", SignedIn: "no", Fix: "Run `opencode auth login`"},
+		}
+		if !reflect.DeepEqual(got.Providers, want) {
+			t.Fatalf("got  %+v\nwant %+v", got.Providers, want)
+		}
+	})
+
+	t.Run("missing at daemon startup", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("PATH", t.TempDir())
+		f := &fakes{statsCalls: map[string]int{}}
+		sock, stop := runWith(t, f, func(o *Options) { o.Providers = configuredProviders() })
+		defer stop()
+		c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+		got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+		if len(got.Providers) != len(allProviders) {
+			t.Fatalf("got %d providers, want %d: %+v", len(got.Providers), len(allProviders), got.Providers)
+		}
+		for _, p := range got.Providers {
+			if p.Path != "" || p.Version != "" || p.SignedIn != "unknown" || p.Fix == "" {
+				t.Errorf("missing provider %s = %+v, want empty path/version, signed_in=unknown and non-empty fix", p.ID, p)
+			}
+		}
+	})
+
+	t.Run("opencode v1 text and json auth formats", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			stdout string
+			want   string
+		}{
+			{"v1 credential", "┌  Credentials ~/.local/share/opencode/auth.json\n│\n●  Anthropic \x1b[2moauth\x1b[0m\n│\n└  2 credentials\n", "yes"},
+			{"v1 env var only", "┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n\n┌  Environment\n│\n●  Anthropic ANTHROPIC_API_KEY\n│\n└  1 environment variable\n", "yes"},
+			{"v1 none", "┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n", "no"},
+			{"json array non-empty", `[{"provider":"anthropic","token":"secret-opencode-token"}]`, "yes"},
+			{"json array empty", `[]`, "no"},
+			{"json object non-empty", `{"anthropic":{"type":"oauth"}}`, "yes"},
+			{"json object empty", `{}`, "no"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				bin := t.TempDir()
+				outFile := filepath.Join(t.TempDir(), "auth.out")
+				if err := os.WriteFile(outFile, []byte(tc.stdout), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", bin+":/usr/bin:/bin")
+				writeFakeCLI(t, bin, "opencode", `case "$*" in
+--version) echo "1.19.4" ;;
+"auth list") cat `+outFile+` ;;
+*) exit 1 ;;
+esac
+`)
+				f := &fakes{statsCalls: map[string]int{}}
+				sock, stop := runWith(t, f, func(o *Options) {
+					o.Providers = map[model.Provider]session.Provider{model.ProviderOpenCode: opencode.Provider{}}
+				})
+				defer stop()
+				c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+				got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+				if len(got.Providers) != 1 || got.Providers[0].SignedIn != tc.want {
+					t.Fatalf("got %+v, want signed_in=%q", got.Providers, tc.want)
+				}
+				raw, _ := json.Marshal(got)
+				if strings.Contains(string(raw), "secret-opencode-token") {
+					t.Fatalf("leaked secret: %s", raw)
+				}
+			})
+		}
+	})
+}
+
+func TestChatProviderProbeCache(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a shell script")
+	}
+	clearProviderEnv(t)
+	bin := t.TempDir()
+	stateDir := t.TempDir()
+	countFile := filepath.Join(stateDir, "count")
+	gateFile := filepath.Join(stateDir, "gate")
+	startedFile := filepath.Join(stateDir, "started")
+	verFile := filepath.Join(stateDir, "ver")
+	if err := os.WriteFile(verFile, []byte("1.0.0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	writeFakeCLI(t, bin, "claude", `echo x >> `+countFile+`
+if [ -f `+gateFile+` ]; then
+	: > `+startedFile+`
+	i=0
+	while [ -f `+gateFile+` ] && [ "$i" -lt 100 ]; do
+		sleep 0.02
+		i=$((i + 1))
+	done
+fi
+ver=$(cat `+verFile+`)
+case "$*" in
+--version) echo "$ver (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":true}' ;;
+esac
+`)
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	origNow := providerProbeNow
+	providerProbeNow = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	t.Cleanup(func() { providerProbeNow = origNow })
+
+	f := &fakes{statsCalls: map[string]int{}}
+	sock, stop := runWith(t, f, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: claude.Provider{}}
+	})
+	defer stop()
+	c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+
+	lines := func() int {
+		b, _ := os.ReadFile(countFile)
+		if len(bytes.TrimSpace(b)) == 0 {
+			return 0
+		}
+		return len(strings.Split(strings.TrimSpace(string(b)), "\n"))
+	}
+
+	// First call waits for the probe.
+	got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if len(got.Providers) != 1 || got.Providers[0].Version != "1.0.0" {
+		t.Fatalf("first probe: %+v", got.Providers)
+	}
+	first := lines()
+	if first != 2 {
+		t.Fatalf("first probe ran %d CLI calls, want 2 (--version and auth status)", first)
+	}
+	// Fresh cache hit runs no CLI calls.
+	_ = chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if second := lines(); second != first {
+		t.Fatalf("cached probe ran %d CLI calls, want %d", second, first)
+	}
+
+	// Expire cache and block the refresh behind gateFile.
+	if err := os.WriteFile(verFile, []byte("2.0.0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gateFile, []byte("hold"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(gateFile) })
+	clockMu.Lock()
+	now = now.Add(providerProbeTTL + time.Second)
+	clockMu.Unlock()
+
+	// Stale cache answers immediately with the old result and starts one background refresh.
+	start := time.Now()
+	stale := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("stale cache blocked for %s, want immediate reply", elapsed)
+	}
+	if len(stale.Providers) != 1 || stale.Providers[0].Version != "1.0.0" {
+		t.Fatalf("stale probe = %+v, want cached 1.0.0", stale.Providers)
+	}
+
+	// Wait for the background refresh to actually start, then call again while in flight.
+	waitUntil(t, "background refresh started", func() bool {
+		_, err := os.Stat(startedFile)
+		return err == nil
+	})
+	start = time.Now()
+	stale2 := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("in-flight stale cache blocked for %s", elapsed)
+	}
+	if len(stale2.Providers) != 1 || stale2.Providers[0].Version != "1.0.0" {
+		t.Fatalf("in-flight stale probe = %+v, want cached 1.0.0", stale2.Providers)
+	}
+
+	// Release gateFile; the background refresh updates the cache once.
+	os.Remove(gateFile)
+	waitUntil(t, "cache refreshed to 2.0.0", func() bool {
+		got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+		return len(got.Providers) == 1 && got.Providers[0].Version == "2.0.0"
+	})
+	if total := lines(); total != first*2 {
+		t.Fatalf("post-refresh CLI calls = %d, want %d (single background refresh)", total, first*2)
+	}
+
+	// Changing PATH invalidates a fresh cache immediately without waiting for TTL.
+	bin2 := t.TempDir()
+	p2 := writeFakeCLI(t, bin2, "claude", `case "$*" in
+--version) echo "3.0.0 (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":true}' ;;
+esac
+`)
+	t.Setenv("PATH", bin2+":/usr/bin:/bin")
+	afterPath := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if len(afterPath.Providers) != 1 || afterPath.Providers[0].Path != p2 || afterPath.Providers[0].Version != "3.0.0" {
+		t.Fatalf("after PATH change = %+v, want path=%s version=3.0.0", afterPath.Providers, p2)
+	}
+
+	// Changing the command override env var also invalidates a fresh cache immediately.
+	overrideDir := t.TempDir()
+	overrideBin := writeFakeCLI(t, overrideDir, "custom-claude", `case "$*" in
+--version) echo "4.0.0 (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":false}'; exit 1 ;;
+esac
+`)
+	t.Setenv("PITWALL_CLAUDE_COMMAND", overrideBin)
+	afterOverride := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if len(afterOverride.Providers) != 1 || afterOverride.Providers[0].Path != overrideBin || afterOverride.Providers[0].Version != "4.0.0" || afterOverride.Providers[0].SignedIn != "no" {
+		t.Fatalf("after command override = %+v, want path=%s version=4.0.0 signed_in=no", afterOverride.Providers, overrideBin)
+	}
+}
+
+func TestChatProviderProbeCapAndDeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a shell script")
+	}
+	t.Run("output cap", func(t *testing.T) {
+		bin := t.TempDir()
+		cli := writeFakeCLI(t, bin, "noisy", `dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\0' 'a'
+dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\0' 'b' >&2
+`)
+		out, errOut, err := runProbeCmd(context.Background(), cli)
+		if err != nil {
+			t.Fatalf("runProbeCmd: %v", err)
+		}
+		if len(out) != maxProbeOutput || len(errOut) != maxProbeOutput {
+			t.Fatalf("capped output sizes = (%d, %d), want (%d, %d)", len(out), len(errOut), maxProbeOutput, maxProbeOutput)
+		}
+	})
+
+	t.Run("subprocess deadline", func(t *testing.T) {
+		clearProviderEnv(t)
+		origTimeout := providerProbeTimeout
+		providerProbeTimeout = 100 * time.Millisecond
+		t.Cleanup(func() { providerProbeTimeout = origTimeout })
+
+		bin := t.TempDir()
+		t.Setenv("PATH", bin+":/usr/bin:/bin")
+		writeFakeCLI(t, bin, "claude", `sleep 5 &
+wait
+`)
+		start := time.Now()
+		got := probeProvider(context.Background(), proto.ChatProvider{ID: model.ProviderClaude, Name: "claude"}, knownProviderSpecs[model.ProviderClaude])
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("probe took %s past deadline %s: %+v", elapsed, providerProbeTimeout, got)
+		}
+		if got.Version != "" || got.SignedIn != "unknown" {
+			t.Fatalf("timed-out probe = %+v, want empty version and signed_in=unknown", got)
+		}
+	})
+}
+
+func TestStartUsesDiscoveredExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLIs are shell scripts")
+	}
+	clearProviderEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PITWALL_CLAUDE_COMMAND", filepath.Join(t.TempDir(), "no-claude"))
+	t.Setenv("PITWALL_CODEX_COMMAND", filepath.Join(t.TempDir(), "no-codex"))
+	t.Setenv("PITWALL_OPENCODE_COMMAND", filepath.Join(t.TempDir(), "no-opencode"))
+	bin1, bin2 := t.TempDir(), t.TempDir()
+	ranFile := filepath.Join(t.TempDir(), "ran.log")
+	script := `case "$*" in
+--version) echo "1.0.0"; exit 0 ;;
+"usage --json") echo '{"status":"SUCCESS"}'; exit 0 ;;
+*) printf '%s %s\n' "$0" "$*" >> ` + ranFile + `; exit 1 ;;
+esac
+`
+	writeFakeCLI(t, bin1, "agy", script)
+	writeFakeCLI(t, bin1, "gemini", script)
+	t.Setenv("PATH", bin1+":/usr/bin:/bin")
+
+	// Register providers at daemon startup while bin1 holds the executables.
+	providers := configuredProviders()
+	f := &fakes{statsCalls: map[string]int{}}
+	sock, stop := runWith(t, f, func(o *Options) { o.Providers = providers })
+	defer stop()
+	c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+
+	// Remove the startup binaries and install replacements in bin2 on PATH.
+	if err := os.Remove(filepath.Join(bin1, "agy")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(bin1, "gemini")); err != nil {
+		t.Fatal(err)
+	}
+	newAgy := writeFakeCLI(t, bin2, "agy", script)
+	newGem := writeFakeCLI(t, bin2, "gemini", script)
+	t.Setenv("PATH", bin2+":/usr/bin:/bin")
+
+	listed := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	paths := map[model.Provider]string{}
+	for _, p := range listed.Providers {
+		paths[p.ID] = p.Path
+	}
+	if paths[model.ProviderAntigravity] != newAgy || paths[model.ProviderGemini] != newGem {
+		t.Fatalf("discovery paths = %v, want agy=%s gemini=%s", paths, newAgy, newGem)
+	}
+
+	dir := t.TempDir()
+	_ = chatCall[proto.ChatResult](c, proto.ChatNew{Provider: model.ProviderAntigravity, Dir: dir})
+	_ = chatCall[proto.ChatResult](c, proto.ChatNew{Provider: model.ProviderGemini, Dir: dir})
+
+	got, err := os.ReadFile(ranFile)
+	if err != nil {
+		t.Fatalf("replacement executables did not run on start: %v", err)
+	}
+	logText := string(got)
+	if !strings.Contains(logText, newAgy+" acp") {
+		t.Errorf("start did not run discovered antigravity executable %q; log:\n%s", newAgy, logText)
+	}
+	if !strings.Contains(logText, newGem+" --acp") {
+		t.Errorf("start did not run discovered gemini executable %q; log:\n%s", newGem, logText)
 	}
 }

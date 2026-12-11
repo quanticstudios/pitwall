@@ -67,6 +67,12 @@ type Control interface {
 	CheckStart(ctx context.Context, m proto.HostCheck) []proto.HostProblem
 }
 
+// HostChecker checks a configured chat provider's PATH and sign-in over
+// WebSocket without mutating the daemon or accepting arbitrary commands.
+type HostChecker interface {
+	CheckProvider(ctx context.Context, provider model.Provider) ([]proto.HostProblem, error)
+}
+
 var controlCommands = []string{"listTabs", "subscribeTabs", "unsubscribeTabs", "subscribeEvents", "unsubscribeEvents", "readPane", "scrollback", "waitPane",
 	"newTab", "splitPane", "sendPane", "sendKey", "promptPane", "killTab", "renameTab", "detachTab", "focusTab", "tabNew", "tabClose", "setStatus",
 	"worktreeNew", "queueAdd", "queueDrop", "queueList", "hostCheck", "adopt"}
@@ -1436,6 +1442,51 @@ func (s *Server) hostCheck(ctx context.Context, dir, repo, clone, preset string,
 		problems = append(problems, map[string]any{"what": logs.Redact(p.What), "fix": logs.Redact(p.Fix), "warn": p.Warn})
 	}
 	return map[string]any{"problems": problems}, nil
+}
+
+// webHostCheck runs hostCheck over WebSocket for a configured provider id only.
+// It refuses cmd and env and ignores repo so a WebSocket caller never picks a
+// program to execute or triggers git/GitHub checks.
+func (s *Server) webHostCheck(c *conn, typ, id string, msg []byte) bool {
+	if typ != "hostCheck" || s.HostCheck == nil {
+		return false
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(msg, &keys); err != nil {
+		c.reply(result(id, "invalid", fmt.Sprintf("hostCheck: %v", err)))
+		return true
+	}
+	for k := range keys {
+		if strings.EqualFold(k, "cmd") || strings.EqualFold(k, "env") {
+			c.reply(result(id, "invalid", "hostCheck over WebSocket takes provider only and refuses cmd and env"))
+			return true
+		}
+	}
+	var r struct {
+		Provider model.Provider `json:"provider"`
+	}
+	if err := json.Unmarshal(msg, &r); err != nil {
+		c.reply(result(id, "invalid", fmt.Sprintf("hostCheck: %v", err)))
+		return true
+	}
+	if r.Provider == "" {
+		c.reply(result(id, "invalid", "hostCheck over WebSocket needs a provider"))
+		return true
+	}
+	ctx := s.ctlOf(c).ctx
+	go func() {
+		list, err := s.HostCheck.CheckProvider(ctx, r.Provider)
+		if err != nil {
+			c.reply(answer(id, nil, err))
+			return
+		}
+		problems := []map[string]any{}
+		for _, p := range list {
+			problems = append(problems, map[string]any{"what": logs.Redact(p.What), "fix": logs.Redact(p.Fix), "warn": p.Warn})
+		}
+		c.reply(ok(id, "", map[string]any{"problems": problems}))
+	}()
+	return true
 }
 
 // adopt makes tab the parent of orphans of its session on this machine,

@@ -28,10 +28,12 @@ pitwall chat new --provider acp:my-agent --dir /absolute/project -- "Read this p
 
 At socket protocol level 39, `proto.ChatProviders{}` returns
 `proto.ChatProviderList{Providers: []proto.ChatProvider}`. Each entry has `ID` and
-`Name`. This is the daemon's shared discovery entry point for pitwall and client
-adapters such as aide. Commands, arguments and environment values are excluded.
-The aide WebSocket bridge and its picker remain the separate managed-session
-web/client tickets; this change does not add an aide UI.
+`Name`; at level 134, built-in CLI providers (`claude`, `codex`, `antigravity`,
+`gemini`, `opencode`) also fill optional `Path`, `Version`, `SignedIn` (`yes`,
+`no` or `unknown`) and `Fix` fields from cached version and status checks, while
+configured ACP agents leave those fields empty and never run their command during
+discovery. Commands, arguments and environment values are excluded. The web
+protocol exposes the same list through `listProviders` ([web-protocol.md](web-protocol.md#listproviders)).
 
 ## Protocol and capabilities
 

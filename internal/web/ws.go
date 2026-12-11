@@ -50,12 +50,13 @@ var (
 )
 
 type conn struct {
-	name        string // hello's client.name
-	nc          net.Conn
-	br          *bufio.Reader
-	lines       bool // JSON lines on the daemon's socket, not WebSocket (lines.go)
-	readTimeout time.Duration
-	wmu         sync.Mutex
+	name         string // hello's client.name
+	allProviders bool   // hello.capabilities includes "allProviders"
+	nc           net.Conn
+	br           *bufio.Reader
+	lines        bool // JSON lines on the daemon's socket, not WebSocket (lines.go)
+	readTimeout  time.Duration
+	wmu          sync.Mutex
 
 	// The outgoing queue and the subscriptions, see stream.go.
 	mu         sync.Mutex

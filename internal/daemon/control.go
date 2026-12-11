@@ -318,3 +318,16 @@ func (h ctlHub) CheckStart(ctx context.Context, m proto.HostCheck) []proto.HostP
 	}
 	return problems
 }
+
+func (h ctlHub) CheckProvider(ctx context.Context, provider model.Provider) ([]proto.HostProblem, error) {
+	ctx, cancel := context.WithTimeout(ctx, hostCheckTimeout)
+	defer cancel()
+	problems, err := h.d.checkProviderHost(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return []proto.HostProblem{{What: "host check did not finish: " + err.Error(), Fix: "retry the check"}}, nil
+	}
+	return problems, nil
+}

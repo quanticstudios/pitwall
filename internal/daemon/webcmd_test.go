@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/fake"
@@ -79,7 +81,7 @@ func dialWebToken(t *testing.T, addr, token string) (*wsClient, map[string]any) 
 	return dialWebHello(t, addr, "script", token)
 }
 
-func dialWebHello(t *testing.T, addr, name, token string) (*wsClient, map[string]any) {
+func dialWebHello(t *testing.T, addr, name, token string, caps ...string) (*wsClient, map[string]any) {
 	t.Helper()
 	nc, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -94,7 +96,11 @@ func dialWebHello(t *testing.T, addr, name, token string) (*wsClient, map[string
 		t.Fatalf("upgrade: %v %v", resp, err)
 	}
 	c := &wsClient{t: t, nc: nc, results: map[string]map[string]any{}, changed: make(chan struct{}, 1)}
-	c.send(map[string]any{"type": "hello", "protocol": web.Protocol, "token": token, "client": map[string]string{"name": name, "version": "1"}})
+	h := map[string]any{"type": "hello", "protocol": web.Protocol, "token": token, "client": map[string]string{"name": name, "version": "1"}}
+	if len(caps) > 0 {
+		h["capabilities"] = caps
+	}
+	c.send(h)
 	go c.read(br)
 	return c, c.wait(map[string]any{"type": "welcome"})
 }
@@ -796,3 +802,313 @@ func TestWebSetJev(t *testing.T) {
 		}
 	}
 }
+
+// TestWebProvidersHostCheckAndStart verifies that the [web] WebSocket listener
+// exposes listProviders (with detected CLI state) and hostCheck (using CLI
+// status probes rather than credential files), and that start accepts every
+// detected provider as start.provider.
+func TestWebProvidersHostCheckAndStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLIs are shell scripts")
+	}
+	clearProviderEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"} {
+		t.Setenv(k, "")
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	writeFakeCLI(t, bin, "claude", `case "$*" in
+--version) echo "2.1.339 (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":true,"token":"secret-claude-token"}' ;;
+esac
+`)
+	writeFakeCLI(t, bin, "codex", `case "$*" in
+--version) echo "codex-cli 0.174.0" ;;
+"login status") echo "Not logged in"; exit 1 ;;
+esac
+`)
+	writeFakeCLI(t, bin, "agy", `case "$*" in
+--version) echo "1.5.26" ;;
+"usage --json") echo "Error: not authenticated" >&2; exit 1 ;;
+esac
+`)
+	writeFakeCLI(t, bin, "gemini", `case "$*" in
+--version) echo "0.72.1" ;;
+esac
+`)
+	writeFakeCLI(t, bin, "opencode", `case "$*" in
+--version) echo "1.19.4" ;;
+"auth list") printf '┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n' ;;
+*) echo "Unknown argument: $*" >&2; exit 1 ;;
+esac
+`)
+
+	var mu sync.Mutex
+	var started []model.Provider
+	rec := providerStartRecorder{onStart: func(p model.Provider) {
+		mu.Lock()
+		started = append(started, p)
+		mu.Unlock()
+	}}
+	providers := map[model.Provider]session.Provider{
+		model.ProviderClaude:         rec,
+		model.ProviderCodex:          rec,
+		model.ProviderAntigravity:    rec,
+		model.ProviderGemini:         rec,
+		model.ProviderOpenCode:       rec,
+		model.Provider("acp:custom"): rec,
+	}
+	webPath := filepath.Join(t.TempDir(), "web.json")
+	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		o.WebPath = webPath
+		o.Providers = providers
+	})
+	t.Cleanup(stop)
+	stopWeb := d.serveWeb(config.WebSettings{Enabled: true})
+	if stopWeb == nil {
+		t.Fatal("serveWeb failed")
+	}
+	t.Cleanup(stopWeb)
+	wf, err := web.Read(webPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := strings.TrimSuffix(strings.TrimPrefix(wf.URL, "ws://"), "/ws")
+	c, welcome := dialWebHello(t, addr, "script", wf.Token, "allProviders")
+	caps := welcome["capabilities"].([]any)
+	for _, want := range []string{"listProviders", "hostCheck", "start"} {
+		if !slices.Contains(caps, any(want)) {
+			t.Fatalf("capabilities %v lack %s", caps, want)
+		}
+	}
+
+	r := c.call(map[string]any{"type": "listProviders"})
+	if r["ok"] != true {
+		t.Fatalf("listProviders: %v", r)
+	}
+	listed := at(r, "data.providers").([]any)
+	if len(listed) != len(providers) {
+		t.Fatalf("got %d providers, want %d: %v", len(listed), len(providers), listed)
+	}
+	byID := map[string]map[string]any{}
+	for _, raw := range listed {
+		m := raw.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	if cl := byID["claude"]; cl["version"] != "2.1.339" || cl["signed_in"] != "yes" || cl["path"] == "" {
+		t.Fatalf("claude: %v", cl)
+	}
+	if cx := byID["codex"]; cx["version"] != "0.174.0" || cx["signed_in"] != "no" || cx["fix"] != "Run `codex login`" {
+		t.Fatalf("codex: %v", cx)
+	}
+	if oc := byID["opencode"]; oc["version"] != "1.19.4" || oc["signed_in"] != "no" || oc["fix"] != "Run `opencode auth login`" {
+		t.Fatalf("opencode: %v", oc)
+	}
+	if ag := byID["antigravity"]; ag["version"] != "1.5.26" || ag["signed_in"] != "no" || ag["fix"] != "Run `agy` to sign in" {
+		t.Fatalf("antigravity: %v", ag)
+	}
+	if gm := byID["gemini"]; gm["version"] != "0.72.1" || gm["signed_in"] != "unknown" {
+		t.Fatalf("gemini: %v", gm)
+	}
+
+	// hostCheck over WebSocket refuses arbitrary commands and uses CLI sign-in probes
+	// rather than credential files: claude is signed in via its CLI probe even with an empty HOME.
+	hrClaude := c.call(map[string]any{"type": "hostCheck", "provider": "claude"})
+	if hrClaude["ok"] != true {
+		t.Fatalf("hostCheck claude: %v", hrClaude)
+	}
+	for _, raw := range at(hrClaude, "data.problems").([]any) {
+		p := raw.(map[string]any)
+		if strings.Contains(fmt.Sprint(p["what"]), "login") || strings.Contains(fmt.Sprint(p["what"]), "signed in") {
+			t.Fatalf("signed-in claude reported login problem without credential file: %v", p)
+		}
+	}
+	if strings.Contains(fmt.Sprint(hrClaude), "secret-claude-token") {
+		t.Fatalf("hostCheck leaked token: %v", hrClaude)
+	}
+
+	// Signed-out providers (codex, antigravity, opencode) each report a sign-in warning with fix hint.
+	for _, tc := range []struct {
+		provider string
+		wantFix  string
+	}{
+		{"codex", "Run `codex login`"},
+		{"antigravity", "Run `agy` to sign in"},
+		{"opencode", "Run `opencode auth login`"},
+	} {
+		resp := c.call(map[string]any{"type": "hostCheck", "provider": tc.provider})
+		if resp["ok"] != true {
+			t.Fatalf("hostCheck %s: %v", tc.provider, resp)
+		}
+		foundLogin := false
+		for _, raw := range at(resp, "data.problems").([]any) {
+			p := raw.(map[string]any)
+			if strings.Contains(fmt.Sprint(p["what"]), "not signed in") && p["fix"] == tc.wantFix && p["warn"] == true {
+				foundLogin = true
+			}
+		}
+		if !foundLogin {
+			t.Fatalf("hostCheck %s did not report CLI sign-in problem with fix %q: %v", tc.provider, tc.wantFix, resp)
+		}
+	}
+
+	// start accepts every detected provider as start.provider, and read/listSessions report it back.
+	for _, raw := range listed {
+		id := raw.(map[string]any)["id"].(string)
+		sr := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": id})
+		sessID, _ := at(sr, "data.sessionId").(string)
+		if sr["ok"] != true || sessID == "" {
+			t.Fatalf("start provider %q: %v", id, sr)
+		}
+		rr := c.call(map[string]any{"type": "read", "sessionId": sessID})
+		if rr["ok"] != true || at(rr, "data.snapshot.provider") != id {
+			t.Fatalf("read provider %q: %v", id, rr)
+		}
+	}
+	ls := c.call(map[string]any{"type": "listSessions"})
+	if ls["ok"] != true || len(at(ls, "data.chats").([]any)) != len(providers) {
+		t.Fatalf("listSessions after starting all providers: %v", ls)
+	}
+	// An older client without "allProviders" only sees claude and codex chats.
+	legacy, _ := dialWebToken(t, addr, wf.Token)
+	lsLegacy := legacy.call(map[string]any{"type": "listSessions"})
+	if lsLegacy["ok"] != true || len(at(lsLegacy, "data.chats").([]any)) != 2 {
+		t.Fatalf("legacy listSessions saw %v, want 2 (claude+codex)", lsLegacy)
+	}
+	mu.Lock()
+	gotStarted := slices.Clone(started)
+	mu.Unlock()
+	if len(gotStarted) != len(providers) {
+		t.Fatalf("started %v, want %d providers", gotStarted, len(providers))
+	}
+}
+
+// TestWebHostCheckSecurityAndScope verifies that WebSocket hostCheck never runs
+// a caller-named binary (refusing cmd/env and unknown providers) and reports
+// PATH and sign-in only (running no git, gh, or dry-run push even with repo).
+func TestWebHostCheckSecurityAndScope(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLIs are shell scripts")
+	}
+	clearProviderEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := t.TempDir()
+	evilDir := t.TempDir()
+	markerDir := t.TempDir()
+	evilMarker := filepath.Join(markerDir, "evil-ran")
+	gitMarker := filepath.Join(markerDir, "git-ran")
+	ghMarker := filepath.Join(markerDir, "gh-ran")
+
+	evilBin := writeFakeCLI(t, evilDir, "claude", `: > `+evilMarker+"\nexit 0\n")
+	writeFakeCLI(t, bin, "claude", `case "$*" in
+--version) echo "2.1.339 (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":true}' ;;
+esac
+`)
+	writeFakeCLI(t, bin, "codex", `case "$*" in
+--version) echo "codex-cli 0.174.0" ;;
+"login status") echo "Not logged in"; exit 1 ;;
+esac
+`)
+	writeFakeCLI(t, bin, "git", `: > `+gitMarker+"\nexit 0\n")
+	writeFakeCLI(t, bin, "gh", `: > `+ghMarker+"\nexit 0\n")
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+
+	webPath := filepath.Join(t.TempDir(), "web.json")
+	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		o.WebPath = webPath
+		o.Providers = map[model.Provider]session.Provider{
+			model.ProviderClaude: providerStartRecorder{},
+			model.ProviderCodex:  providerStartRecorder{},
+			model.ProviderGemini: providerStartRecorder{},
+		}
+	})
+	t.Cleanup(stop)
+	stopWeb := d.serveWeb(config.WebSettings{Enabled: true})
+	if stopWeb == nil {
+		t.Fatal("serveWeb failed")
+	}
+	t.Cleanup(stopWeb)
+	wf, err := web.Read(webPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := strings.TrimSuffix(strings.TrimPrefix(wf.URL, "ws://"), "/ws")
+	c, _ := dialWebToken(t, addr, wf.Token)
+
+	// Refuses cmd and env on WebSocket, and never runs the fake binary.
+	for _, tc := range []struct {
+		name  string
+		frame map[string]any
+		code  string
+	}{
+		{"cmd only", map[string]any{"type": "hostCheck", "cmd": []string{evilBin}}, "invalid"},
+		{"provider with cmd", map[string]any{"type": "hostCheck", "provider": "claude", "cmd": []string{evilBin}}, "invalid"},
+		{"provider with Cmd", map[string]any{"type": "hostCheck", "provider": "claude", "Cmd": []string{evilBin}}, "invalid"},
+		{"provider with env", map[string]any{"type": "hostCheck", "provider": "claude", "env": []string{"PITWALL_CLAUDE_COMMAND=" + evilBin}}, "invalid"},
+		{"unknown provider path", map[string]any{"type": "hostCheck", "provider": evilBin}, "unsupported"},
+		{"repo without provider", map[string]any{"type": "hostCheck", "repo": home}, "invalid"},
+	} {
+		r := c.call(tc.frame)
+		if r["ok"] != false || r["code"] != tc.code {
+			t.Errorf("%s: got %v, want ok=false code=%q", tc.name, r, tc.code)
+		}
+	}
+	if _, err := os.Stat(evilMarker); err == nil {
+		t.Fatal("WebSocket hostCheck executed caller-supplied binary")
+	}
+
+	// With provider + repo, reports PATH and sign-in only and runs no git or gh.
+	r := c.call(map[string]any{"type": "hostCheck", "provider": "claude", "repo": home})
+	if r["ok"] != true || len(at(r, "data.problems").([]any)) != 0 {
+		t.Fatalf("hostCheck claude+repo: %v", r)
+	}
+	if _, err := os.Stat(gitMarker); err == nil {
+		t.Fatal("WebSocket hostCheck ran git for repo")
+	}
+	if _, err := os.Stat(ghMarker); err == nil {
+		t.Fatal("WebSocket hostCheck ran gh for repo")
+	}
+
+	// Reports sign-in warning for signed-out provider, and PATH error for missing provider.
+	rc := c.call(map[string]any{"type": "hostCheck", "provider": "codex"})
+	if rc["ok"] != true {
+		t.Fatalf("hostCheck codex: %v", rc)
+	}
+	if probs := at(rc, "data.problems").([]any); len(probs) != 1 || probs[0].(map[string]any)["fix"] != "Run `codex login`" || probs[0].(map[string]any)["warn"] != true {
+		t.Fatalf("hostCheck codex problems: %v", probs)
+	}
+	rg := c.call(map[string]any{"type": "hostCheck", "provider": "gemini"})
+	if rg["ok"] != true {
+		t.Fatalf("hostCheck gemini: %v", rg)
+	}
+	if probs := at(rg, "data.problems").([]any); len(probs) != 1 || !strings.Contains(fmt.Sprint(probs[0].(map[string]any)["what"]), "not on the daemon's PATH") {
+		t.Fatalf("hostCheck gemini problems: %v", probs)
+	}
+}
+
+type providerStartRecorder struct {
+	onStart func(model.Provider)
+}
+
+func (p providerStartRecorder) Start(_ context.Context, cfg session.Config, _ session.Origin, _ func(session.Event)) (session.Driver, error) {
+	if p.onStart != nil {
+		p.onStart(cfg.Provider)
+	}
+	return noopChatDriver{}, nil
+}
+
+type noopChatDriver struct{}
+
+func (noopChatDriver) Send(context.Context, session.Message) (string, error) { return "t1", nil }
+func (noopChatDriver) Steer(context.Context, session.Message) error          { return session.ErrUnsupported }
+func (noopChatDriver) Interrupt(context.Context) error                       { return nil }
+func (noopChatDriver) Approve(context.Context, string, session.Decision) error {
+	return nil
+}
+func (noopChatDriver) Answer(context.Context, string, map[string][]string) error { return nil }
+func (noopChatDriver) Set(context.Context, session.Settings) error               { return nil }
+func (noopChatDriver) Close(context.Context) error                               { return nil }

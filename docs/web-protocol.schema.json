@@ -28,6 +28,9 @@
           "$ref": "#/$defs/listSessions"
         },
         {
+          "$ref": "#/$defs/listProviders"
+        },
+        {
           "$ref": "#/$defs/subscribe"
         },
         {
@@ -267,6 +270,13 @@
           "type": "string",
           "description": "Required on WebSocket; optional and ignored on the local socket."
         },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional client capabilities. Include \"allProviders\" to receive and operate on chats for providers beyond claude and codex."
+        },
         "client": {
           "type": "object",
           "required": [
@@ -435,10 +445,8 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string",
+          "description": "A provider id from listProviders (such as claude, codex, antigravity, gemini, opencode, or acp:<name>)."
         },
         "model": {
           "type": "string"
@@ -642,10 +650,7 @@
         },
         "provider": {
           "description": "Another provider than the chat's switches the chat to it.",
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string"
         },
         "model": {
           "type": "string"
@@ -850,10 +855,8 @@
           "description": "The session's folder."
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "model": {
           "type": "string"
@@ -880,6 +883,23 @@
         },
         "snapshot": {
           "$ref": "#/$defs/snapshot"
+        }
+      },
+      "additionalProperties": false
+    },
+    "listProviders": {
+      "description": "The managed chat providers available on this daemon, with detected CLI path, version, signed-in state and fix hint.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listProviders"
+        },
+        "id": {
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -1232,6 +1252,13 @@
               "items": {
                 "$ref": "#/$defs/chat"
               }
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/chatProvider"
+              },
+              "description": "listProviders: the managed chat providers on this daemon."
             },
             "sessionId": {
               "type": "string",
@@ -1686,10 +1713,8 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "model": {
           "type": "string"
@@ -1739,6 +1764,44 @@
         "pinned": {
           "type": "boolean",
           "description": "Pinned in aide's task history; left out when not."
+        }
+      },
+      "additionalProperties": false
+    },
+    "chatProvider": {
+      "description": "One managed chat provider returned by listProviders. Older clients ignore path, version, signed_in and fix.",
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Provider id to pass to start.provider."
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Resolved path to the provider CLI on the daemon's PATH; omitted when missing or not probed."
+        },
+        "version": {
+          "type": "string",
+          "description": "Version reported by the provider CLI; omitted when unavailable."
+        },
+        "signed_in": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown"
+          ],
+          "description": "Sign-in state reported by the provider CLI's status command: yes, no, or unknown."
+        },
+        "fix": {
+          "type": "string",
+          "description": "Short install or login hint when the provider is missing or not signed in."
         }
       },
       "additionalProperties": false
@@ -2009,10 +2072,8 @@
       ],
       "properties": {
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "id": {
           "type": "string",
@@ -2155,10 +2216,8 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "content": {
           "type": "array",
@@ -2354,10 +2413,9 @@
           ]
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex",
-            null
+          "type": [
+            "string",
+            "null"
           ]
         },
         "text": {
@@ -2499,10 +2557,8 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "startedAt": {
           "type": "string"
@@ -2747,11 +2803,7 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex",
-            "jev"
-          ]
+          "type": "string"
         },
         "runtimeGeneration": {
           "type": "integer"
@@ -3541,7 +3593,8 @@
       ],
       "properties": {
         "provider": {
-          "type": "string"
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "limitId": {
           "type": "string"
@@ -4733,7 +4786,7 @@
       "additionalProperties": false
     },
     "hostCheck": {
-      "description": "Whether a worker with these fields would start on this machine, as the check pitwall new --host asks a host for.",
+      "description": "Whether a worker (local socket) or configured chat provider (WebSocket) can start on this machine.",
       "type": "object",
       "required": [
         "type",
@@ -4745,6 +4798,10 @@
         },
         "id": {
           "type": "string"
+        },
+        "provider": {
+          "type": "string",
+          "description": "WebSocket only: a configured provider id from listProviders. Checks PATH and sign-in only; cmd and env are refused on WebSocket and repo runs no git or GitHub command."
         },
         "dir": {
           "type": "string",

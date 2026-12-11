@@ -89,12 +89,15 @@ The client's first frame is `hello`:
 
 `client.name` is what [approvals](managed-sessions.md#approvals) record as
 the answerer (`web:aide`), and what `daemon.log` names. `client.version` is
-for logs only.
+for logs only. `hello` also accepts an optional `capabilities` list of
+strings; include `"allProviders"` to receive and operate on chats for
+providers beyond `claude` and `codex` (older clients omit it and only see
+`claude` and `codex` in existing v1 chat frames).
 
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck"]}
 ```
 
 `capabilities` lists every command type this server accepts. A command
@@ -144,7 +147,7 @@ before.
 
 - The socket serves [control](#control), [fleet](#fleet) and
   [usage](#readusage). `welcome` lists the commands it accepts.
-  Neither TCP listener serves the control commands.
+  Neither TCP listener serves the control commands, except `hostCheck`.
 - A daemon from before the JSON socket closes the connection on the first
   line, so a client that reads EOF right after its `hello` has an older
   pitwall.
@@ -196,7 +199,7 @@ Go fields in camelCase; ENG-2684 gives `model.Chat` these JSON tags.
 | --- | --- |
 | `id` | the chat id, a UUID; the `sessionId` of its snapshot and deltas |
 | `workspaceId` | the tab it owns |
-| `provider` | `claude` or `codex` |
+| `provider` | a provider id from `listProviders` (`claude` or `codex` by default; `antigravity`, `gemini`, `opencode`, and `acp:<name>` when `hello.capabilities` includes `"allProviders"`) |
 | `model`, `effort` | `""` for the provider's default |
 | `mode` | the permission mode: `default`, `acceptEdits`, `plan`, `bypassPermissions` |
 | `title` | the tab's title: the first prompt until someone [renames](#rename) the chat or its tab |
@@ -390,6 +393,7 @@ CLI only.
 | --- | --- | --- |
 | `subscribeSessions`, `unsubscribeSessions` | `Hello` at `ChatLevel` and `State` | none |
 | `listSessions` | `ChatList` | `chats` |
+| `listProviders` | `ChatProviders` | `providers` |
 | `subscribe`, `unsubscribe` | `ChatSubscribe`, `ChatUnsubscribe` | none |
 | `read` | `ChatRead` | `seq`, `snapshot`, `deltas` |
 | `start` | `ChatNew` | `sessionId`, `workspaceId` |
@@ -416,6 +420,7 @@ CLI only.
 | `reviewThreads` | the window's Send review comments, without the send | `threads`, `changeRequests` |
 | `prPrompt` | Send failures or Send review comments, without the send | `text` |
 | `mergePR` | the merge dialog's `gh pr merge` | none |
+| `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 
 ### start
 
@@ -427,7 +432,9 @@ CLI only.
 {"type": "result", "id": "5", "ok": true, "data": {"sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "workspaceId": "a1b2c3d4e5f60718"}}
 ```
 
-`dir` and `provider` are required. `dir` is the folder, or the repo a
+`dir` and `provider` are required. `provider` is any provider id from
+`listProviders` (`claude` or `codex`, or `antigravity`, `gemini`, `opencode`,
+and `acp:<name>` when `hello.capabilities` includes `"allProviders"`). `dir` is the folder, or the repo a
 worktree is made from. `worktree`, `base` and `branch` are as
 `model.Task`. `name` is the tab's name. The daemon picks the chat id and
 puts the tab in the pitwall session the user used last.
@@ -752,6 +759,36 @@ keeps aide's session id, so aide finds it under the id it already has.
   makes it live. A daemon that keeps no chats on disk answers
   `unsupported`.
 
+### listProviders
+
+Returns the managed chat providers configured on the daemon, sorted by
+`id`. For built-in CLIs (`claude`, `codex`, `antigravity`, `gemini`,
+`opencode`), the daemon probes only each CLI's own version and status
+command (never reading credential files, starting a session or login, or
+sending tokens) and caches the result for 30 seconds; once expired, a
+cached result is returned immediately while a background refresh updates
+it. Custom `acp:*`
+providers are listed without running their command or exposing launch
+configuration. Older clients ignore the optional `path`, `version`,
+`signed_in` and `fix` fields.
+
+```json
+{"type": "listProviders", "id": "16"}
+```
+
+```json
+{"type": "result", "id": "16", "ok": true, "data": {"providers": [{"id": "antigravity", "name": "antigravity", "path": "/usr/bin/agy", "version": "1.5.26", "signed_in": "yes"}, {"id": "claude", "name": "claude", "path": "/usr/bin/claude", "version": "2.1.339", "signed_in": "yes"}, {"id": "codex", "name": "codex", "path": "/usr/bin/codex", "version": "0.174.0", "signed_in": "no", "fix": "Run `codex login`"}, {"id": "gemini", "name": "gemini", "path": "/usr/bin/gemini", "version": "0.72.1", "signed_in": "unknown"}, {"id": "opencode", "name": "opencode", "path": "/usr/bin/opencode", "version": "2.4.6", "signed_in": "yes"}]}}
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | provider id to pass to `start.provider` |
+| `name` | display name (`id` without any `acp:` prefix) |
+| `path` | resolved CLI path on the daemon's `PATH`; omitted when missing or not probed |
+| `version` | version string from the CLI; omitted when unavailable |
+| `signed_in` | `"yes"`, `"no"`, or `"unknown"`; omitted when not probed |
+| `fix` | short install or login hint when missing or not signed in; omitted when ready |
+
 ### listProjects and listWorktrees
 
 A project here is a repo, as aide means it: the tabs that share a
@@ -1022,7 +1059,7 @@ client's, as pitwall's merge dialog is.
 <a id="control"></a>
 ## Control
 
-On the [local socket](#local-socket) only, programs drive pitwall's tabs
+On the [local socket](#local-socket) only (except `hostCheck`, which also runs over WebSocket), programs drive pitwall's tabs
 as its commands for agents do ([agent-skill.md](agent-skill.md)). Each
 command does what the CLI command in the table does, with the CLI's own
 code, and its result's `data` holds what that command prints.
@@ -1047,7 +1084,7 @@ code, and its result's `data` holds what that command prints.
 | `worktreeNew` | `pitwall worktree new` in the repo | `tab`, `pane` |
 | `queueAdd`, `queueDrop` | `pitwall queue add`, `queue rm` | none |
 | `queueList` | `pitwall queue ls` | `session`, `tasks` |
-| `hostCheck` | the check `pitwall new --host` asks a host for | `problems` |
+| `hostCheck` | the check `pitwall new --host` asks a host for (provider-only over WebSocket) | `problems` |
 | `adopt` | `pitwall adopt` run in `tab` | `adopted` |
 
 These commands act on this machine only. A request that would start or
@@ -1067,7 +1104,7 @@ names them:
   an id needs it, so `#1` cannot reach a tab in another session than the
   one the program meant. `listTabs` and `subscribeTabs` without it take
   the most recently used session, and their data names it.
-- A key the command does not take is `invalid`.
+- A key the command does not take is `invalid` (exact key names; on WebSocket, `hostCheck` takes `provider` only and refuses `cmd` and `env`).
 
 A worker that a tab started on another host (`pitwall new --host`) shows
 in `listTabs` as a stale row: `stale: true`, `state: "unknown"`, its
@@ -1417,20 +1454,36 @@ while more than one session is open.
 
 ### hostCheck
 
-`hostCheck` answers what would stop a worker with these fields from
-starting on this machine: `cmd` or a `preset`'s agent on the daemon's
-`PATH`, its hooks and login, with `guard` the guard's check, and with
-`repo` a work tree whose origin git and `gh` can reach. It starts
-nothing. `dir` and `repo` are absolute or start with `~/`, the daemon's
-home folder. `clone` is origin's URL for the fix of a missing `repo`.
-Each problem has `what`, a `fix` and `warn`: with `warn` the worker
-would start without it. Raw git, SSH and `gh` error output is omitted, and
-credential patterns in the remaining messages are redacted. The whole
-check has a 30-second deadline, including git config reads and hook probes;
-cancelled subprocess pipes have at most one second to close.
+Available on both the [local socket](#local-socket) and WebSocket, with a
+narrower WebSocket surface.
+
+On the **local socket**, `hostCheck` answers what would stop a worker with
+these fields from starting on this machine: `cmd` or a `preset`'s agent on
+the daemon's `PATH`, its hooks and login, with `guard` the guard's check,
+and with `repo` a work tree whose origin git and `gh` can reach. It starts
+nothing and enforces exact key names. `dir` and `repo` are absolute or start
+with `~/`, the daemon's home folder. `clone` is origin's URL for the fix of
+a missing `repo`. Raw git, SSH and `gh` error output is omitted, and
+credential patterns in the remaining messages are redacted.
+
+On **WebSocket**, `hostCheck` takes `provider` only (a provider id from
+`listProviders`), resolves the executable from the daemon's own
+configuration and `PATH`, and reports `PATH` and sign-in problems only (via
+each built-in CLI's own status command, never reading credential files). A
+WebSocket request carrying `cmd` or `env` is refused with `invalid`, and
+`repo` runs no git or GitHub command and no dry-run push.
+
+Each problem has `what`, a `fix` and `warn`: with `warn` the worker would
+start without it. The whole check has a 30-second deadline, including git
+config reads and hook probes; cancelled subprocess pipes have at most one
+second to close.
 
 ```json
 {"type": "hostCheck", "id": "c24", "cmd": ["claude"], "guard": true, "repo": "~/src/pitwall"}
+```
+
+```json
+{"type": "hostCheck", "id": "c24b", "provider": "claude"}
 ```
 
 ```json
@@ -1537,7 +1590,10 @@ A change that every older peer handles needs no bump:
 - a new server message `type` (clients ignore types they do not know);
 - a new command, listed in `capabilities` (a client checks before it sends);
 - a new value of `code`, `how` or `decision`, or a new key in `data`;
-- a new optional snapshot key, as aide adds them.
+- a new optional snapshot key, as aide adds them;
+- a wider value set in existing frames gated on a client capability in `hello`
+  (such as `"allProviders"`, which unlocks provider ids beyond `claude` and
+  `codex` in chat frames while older clients only receive `claude` and `codex`).
 
 Each of these updates `web-protocol.schema.json` in the same change. A
 peer at the same `protocol` but older than the schema still works, since
