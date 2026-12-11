@@ -270,6 +270,13 @@
           "type": "string",
           "description": "Required on WebSocket; optional and ignored on the local socket."
         },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional client capabilities. Include \"allProviders\" to receive and operate on chats for providers beyond claude and codex."
+        },
         "client": {
           "type": "object",
           "required": [
@@ -848,7 +855,8 @@
           "description": "The session's folder."
         },
         "provider": {
-          "type": "string"
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "model": {
           "type": "string"
@@ -1705,7 +1713,8 @@
           "type": "string"
         },
         "provider": {
-          "type": "string"
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "model": {
           "type": "string"
@@ -2063,7 +2072,8 @@
       ],
       "properties": {
         "provider": {
-          "type": "string"
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "id": {
           "type": "string",
@@ -2206,7 +2216,8 @@
           "type": "string"
         },
         "provider": {
-          "type": "string"
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "content": {
           "type": "array",
@@ -2546,7 +2557,8 @@
           "type": "string"
         },
         "provider": {
-          "type": "string"
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "startedAt": {
           "type": "string"
@@ -3581,7 +3593,8 @@
       ],
       "properties": {
         "provider": {
-          "type": "string"
+          "type": "string",
+          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "limitId": {
           "type": "string"
@@ -4773,7 +4786,7 @@
       "additionalProperties": false
     },
     "hostCheck": {
-      "description": "Whether a worker with these fields would start on this machine, as the check pitwall new --host asks a host for.",
+      "description": "Whether a worker (local socket) or configured chat provider (WebSocket) can start on this machine.",
       "type": "object",
       "required": [
         "type",
@@ -4785,6 +4798,10 @@
         },
         "id": {
           "type": "string"
+        },
+        "provider": {
+          "type": "string",
+          "description": "WebSocket only: a configured provider id from listProviders. Checks PATH and sign-in only; cmd and env are refused on WebSocket and repo runs no git or GitHub command."
         },
         "dir": {
           "type": "string",

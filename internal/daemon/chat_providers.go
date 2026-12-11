@@ -127,8 +127,8 @@ func configuredProviders() map[model.Provider]session.Provider {
 	real := acpProviders(s.ACPAgents)
 	real[model.ProviderClaude] = claude.Provider{} // [chat] claude starts Claude Code on it
 	real[model.ProviderCodex] = codex.Provider{}
-	real[model.ProviderAntigravity] = agyACP{acp.Provider{Command: resolveProviderCommand(model.ProviderAntigravity), Args: []string{"acp"}}}
-	real[model.ProviderGemini] = acp.Provider{Command: resolveProviderCommand(model.ProviderGemini), Args: []string{"--acp"}}
+	real[model.ProviderAntigravity] = agyACP{acp.Provider{Args: []string{"acp"}}}
+	real[model.ProviderGemini] = builtinACP{id: model.ProviderGemini, args: []string{"--acp"}}
 	real[model.ProviderOpenCode] = opencode.Provider{}
 	return fake.ProvidersFromEnv(real, nil)
 }
@@ -450,5 +450,20 @@ func (p agyACP) Start(ctx context.Context, cfg session.Config, from session.Orig
 	if note := agyTrustWorktree(cfg.Cwd, cfg.Env); note != "" {
 		log.Printf("chat: %s", note)
 	}
-	return p.Provider.Start(ctx, cfg, from, emit)
+	prov := p.Provider
+	if prov.Command == "" {
+		prov.Command = resolveProviderCommand(model.ProviderAntigravity)
+	}
+	return prov.Start(ctx, cfg, from, emit)
+}
+
+// builtinACP resolves a built-in ACP provider's executable at Start time so
+// start uses the same binary discovery currently reports.
+type builtinACP struct {
+	id   model.Provider
+	args []string
+}
+
+func (p builtinACP) Start(ctx context.Context, cfg session.Config, from session.Origin, emit func(session.Event)) (session.Driver, error) {
+	return acp.Provider{Command: resolveProviderCommand(p.id), Args: p.args}.Start(ctx, cfg, from, emit)
 }

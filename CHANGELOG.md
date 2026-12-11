@@ -24,7 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
-- Chat providers: `ChatProvider` now reports `path`, `version`, `signed_in` (`yes`, `no`, or `unknown`), and `fix` for Claude Code, Codex, Antigravity (`agy`), Gemini CLI, and OpenCode using each CLI's version and status command with a 30-second cache; the web protocol now exposes `listProviders` and `hostCheck` and accepts every detected provider in `start.provider`. (ENG-3631)
+- Chat providers: `ChatProvider` now reports `path`, `version`, `signed_in` (`yes`, `no`, or `unknown`), and `fix` for Claude Code, Codex, Antigravity (`agy`), Gemini CLI, and OpenCode using each CLI's version and status command with a 30-second cache; the web protocol now exposes `listProviders`, provider-only `hostCheck` over WebSocket, and `"allProviders"` in `hello.capabilities` so `start.provider` and chat frames support every detected provider without breaking older v1 clients. (ENG-3631)
 
 ## v0.5.7
 

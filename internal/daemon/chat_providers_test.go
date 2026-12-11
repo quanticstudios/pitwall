@@ -81,11 +81,14 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if len(got) != 5 || got[model.ProviderClaude] != (claude.Provider{}) || got[model.ProviderCodex] != (codex.Provider{}) || got[model.ProviderOpenCode] != (opencode.Provider{}) {
 		t.Fatalf("without binaries on PATH, want the 5 real built-in drivers: %#v", got)
 	}
-	if !reflect.DeepEqual(got[model.ProviderAntigravity], agyACP{acp.Provider{Command: "agy", Args: []string{"acp"}}}) {
-		t.Fatalf("missing agy fallback: %#v", got[model.ProviderAntigravity])
+	if !reflect.DeepEqual(got[model.ProviderAntigravity], agyACP{acp.Provider{Args: []string{"acp"}}}) {
+		t.Fatalf("agy driver: %#v", got[model.ProviderAntigravity])
 	}
-	if !reflect.DeepEqual(got[model.ProviderGemini], acp.Provider{Command: "gemini", Args: []string{"--acp"}}) {
-		t.Fatalf("missing gemini fallback: %#v", got[model.ProviderGemini])
+	if !reflect.DeepEqual(got[model.ProviderGemini], builtinACP{id: model.ProviderGemini, args: []string{"--acp"}}) {
+		t.Fatalf("gemini driver: %#v", got[model.ProviderGemini])
+	}
+	if resolveProviderCommand(model.ProviderAntigravity) != "agy" || resolveProviderCommand(model.ProviderGemini) != "gemini" {
+		t.Fatalf("missing fallbacks: agy=%q gemini=%q", resolveProviderCommand(model.ProviderAntigravity), resolveProviderCommand(model.ProviderGemini))
 	}
 	// Antigravity's chats resolve agy acp when found on PATH.
 	agy := filepath.Join(bin, "agy")
@@ -95,8 +98,8 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if err := os.WriteFile(agy, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := configuredProviders()[model.ProviderAntigravity]; !reflect.DeepEqual(got, agyACP{acp.Provider{Command: agy, Args: []string{"acp"}}}) {
-		t.Fatalf("agy on PATH: %#v", got)
+	if got := resolveProviderCommand(model.ProviderAntigravity); got != agy {
+		t.Fatalf("agy on PATH: %q, want %q", got, agy)
 	}
 	// Gemini CLI resolves gemini --acp when on PATH.
 	gem := filepath.Join(bin, "gemini")
@@ -106,8 +109,8 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if err := os.WriteFile(gem, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := configuredProviders()[model.ProviderGemini]; !reflect.DeepEqual(got, acp.Provider{Command: gem, Args: []string{"--acp"}}) {
-		t.Fatalf("gemini on PATH: %#v", got)
+	if got := resolveProviderCommand(model.ProviderGemini); got != gem {
+		t.Fatalf("gemini on PATH: %q, want %q", got, gem)
 	}
 	t.Setenv("PITWALL_FAKE_PROVIDERS", "1")
 	got = configuredProviders()
@@ -448,6 +451,32 @@ esac
 	if total := lines(); total != first*2 {
 		t.Fatalf("post-refresh CLI calls = %d, want %d (single background refresh)", total, first*2)
 	}
+
+	// Changing PATH invalidates a fresh cache immediately without waiting for TTL.
+	bin2 := t.TempDir()
+	p2 := writeFakeCLI(t, bin2, "claude", `case "$*" in
+--version) echo "3.0.0 (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":true}' ;;
+esac
+`)
+	t.Setenv("PATH", bin2+":/usr/bin:/bin")
+	afterPath := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if len(afterPath.Providers) != 1 || afterPath.Providers[0].Path != p2 || afterPath.Providers[0].Version != "3.0.0" {
+		t.Fatalf("after PATH change = %+v, want path=%s version=3.0.0", afterPath.Providers, p2)
+	}
+
+	// Changing the command override env var also invalidates a fresh cache immediately.
+	overrideDir := t.TempDir()
+	overrideBin := writeFakeCLI(t, overrideDir, "custom-claude", `case "$*" in
+--version) echo "4.0.0 (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":false}'; exit 1 ;;
+esac
+`)
+	t.Setenv("PITWALL_CLAUDE_COMMAND", overrideBin)
+	afterOverride := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if len(afterOverride.Providers) != 1 || afterOverride.Providers[0].Path != overrideBin || afterOverride.Providers[0].Version != "4.0.0" || afterOverride.Providers[0].SignedIn != "no" {
+		t.Fatalf("after command override = %+v, want path=%s version=4.0.0 signed_in=no", afterOverride.Providers, overrideBin)
+	}
 }
 
 func TestChatProviderProbeCapAndDeadline(t *testing.T) {
@@ -488,4 +517,69 @@ wait
 			t.Fatalf("timed-out probe = %+v, want empty version and signed_in=unknown", got)
 		}
 	})
+}
+
+func TestStartUsesDiscoveredExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLIs are shell scripts")
+	}
+	clearProviderEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PITWALL_CLAUDE_COMMAND", filepath.Join(t.TempDir(), "no-claude"))
+	t.Setenv("PITWALL_CODEX_COMMAND", filepath.Join(t.TempDir(), "no-codex"))
+	t.Setenv("PITWALL_OPENCODE_COMMAND", filepath.Join(t.TempDir(), "no-opencode"))
+	bin1, bin2 := t.TempDir(), t.TempDir()
+	ranFile := filepath.Join(t.TempDir(), "ran.log")
+	script := `case "$*" in
+--version) echo "1.0.0"; exit 0 ;;
+"usage --json") echo '{"status":"SUCCESS"}'; exit 0 ;;
+*) printf '%s %s\n' "$0" "$*" >> ` + ranFile + `; exit 1 ;;
+esac
+`
+	writeFakeCLI(t, bin1, "agy", script)
+	writeFakeCLI(t, bin1, "gemini", script)
+	t.Setenv("PATH", bin1+":/usr/bin:/bin")
+
+	// Register providers at daemon startup while bin1 holds the executables.
+	providers := configuredProviders()
+	f := &fakes{statsCalls: map[string]int{}}
+	sock, stop := runWith(t, f, func(o *Options) { o.Providers = providers })
+	defer stop()
+	c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+
+	// Remove the startup binaries and install replacements in bin2 on PATH.
+	if err := os.Remove(filepath.Join(bin1, "agy")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(bin1, "gemini")); err != nil {
+		t.Fatal(err)
+	}
+	newAgy := writeFakeCLI(t, bin2, "agy", script)
+	newGem := writeFakeCLI(t, bin2, "gemini", script)
+	t.Setenv("PATH", bin2+":/usr/bin:/bin")
+
+	listed := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	paths := map[model.Provider]string{}
+	for _, p := range listed.Providers {
+		paths[p.ID] = p.Path
+	}
+	if paths[model.ProviderAntigravity] != newAgy || paths[model.ProviderGemini] != newGem {
+		t.Fatalf("discovery paths = %v, want agy=%s gemini=%s", paths, newAgy, newGem)
+	}
+
+	dir := t.TempDir()
+	_ = chatCall[proto.ChatResult](c, proto.ChatNew{Provider: model.ProviderAntigravity, Dir: dir})
+	_ = chatCall[proto.ChatResult](c, proto.ChatNew{Provider: model.ProviderGemini, Dir: dir})
+
+	got, err := os.ReadFile(ranFile)
+	if err != nil {
+		t.Fatalf("replacement executables did not run on start: %v", err)
+	}
+	logText := string(got)
+	if !strings.Contains(logText, newAgy+" acp") {
+		t.Errorf("start did not run discovered antigravity executable %q; log:\n%s", newAgy, logText)
+	}
+	if !strings.Contains(logText, newGem+" --acp") {
+		t.Errorf("start did not run discovered gemini executable %q; log:\n%s", newGem, logText)
+	}
 }

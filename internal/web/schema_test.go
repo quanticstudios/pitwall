@@ -411,6 +411,8 @@ func TestRejects(t *testing.T) {
 func TestProvidersAndStartSchema(t *testing.T) {
 	root := loadSchema(t)
 	valid := []string{
+		`{"type": "hello", "protocol": 1, "token": "t", "client": {"name": "aide", "version": "0.42.0"}, "capabilities": ["allProviders"]}`,
+		`{"type": "hostCheck", "id": "h1", "provider": "claude"}`,
 		`{"type": "listProviders", "id": "p1"}`,
 		`{"type": "result", "id": "p1", "ok": true, "data": {"providers": [
 			{"id": "claude", "name": "claude", "path": "/usr/bin/claude", "version": "2.1.339", "signed_in": "yes"},
