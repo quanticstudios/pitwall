@@ -817,3 +817,53 @@ func TestWebPermissionModes(t *testing.T) {
 		t.Fatalf("relative dir = %v, want invalid", r)
 	}
 }
+
+func TestWebForceStopResumeAndBackgroundTask(t *testing.T) {
+	prov := &stubProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	c := dialWeb(t, addr, "aide")
+	dir := t.TempDir()
+	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "prompt": "work"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	drv := prov.driver(t)
+	drv.event(session.Event{Type: session.EventTurnStarted, TurnID: "t1"})
+	drv.event(session.Event{Type: session.EventContent, ItemID: "bg1", Kind: session.KindToolCall, Tool: &session.ToolCall{
+		CallID: "bg1", ToolName: "Bash", Command: "sleep 60", Status: "running", Background: "running", Input: json.RawMessage(`{}`),
+	}})
+	// Queue a message so Snapshot.queueTurn publishes the running background command.
+	c.call(map[string]any{"type": "send", "sessionId": id, "text": "next", "how": "queue"})
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	waitUntil(t, "bg running", func() bool {
+		return at(read(), "data.snapshot.queueTurn.commands.0") == "sleep 60"
+	})
+
+	// Stop the background task.
+	if r := c.call(map[string]any{"type": "stopBackgroundTask", "sessionId": id, "taskId": "bg1"}); r["ok"] != true {
+		t.Fatalf("stopBackgroundTask: %v", r)
+	}
+	waitUntil(t, "bg killed", func() bool {
+		return at(read(), "data.snapshot.queueTurn.commands") == nil
+	})
+
+	// Force-stop kills the wedged process without archiving the chat.
+	if r := c.call(map[string]any{"type": "forceStop", "sessionId": id}); r["ok"] != true {
+		t.Fatalf("forceStop: %v", r)
+	}
+	if state := at(read(), "data.snapshot.sessionState"); state != "stopped" {
+		t.Fatalf("after forceStop state = %v, want stopped", state)
+	}
+	// Chat is still listed (not archived).
+	if r := c.call(map[string]any{"type": "listSessions"}); !strings.Contains(fmt.Sprint(r), id) {
+		t.Fatalf("chat missing from listSessions after forceStop: %v", r)
+	}
+
+	// Empty-prompt resume restarts the stopped chat.
+	if r := c.call(map[string]any{"type": "resume", "sessionId": id}); r["ok"] != true {
+		t.Fatalf("resume: %v", r)
+	}
+}

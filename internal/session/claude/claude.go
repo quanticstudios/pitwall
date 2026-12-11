@@ -466,6 +466,25 @@ func (d *driver) Interrupt(ctx context.Context) error {
 	return d.writeBytes(data)
 }
 
+// StopBackgroundTask asks the CLI to stop a running background shell or
+// subagent task, identified by its task_id or tool_use_id.
+func (d *driver) StopBackgroundTask(ctx context.Context, id string) error {
+	d.mu.Lock()
+	taskID := id
+	for tid, useID := range d.s.tasks {
+		if useID == id {
+			taskID = tid
+			break
+		}
+	}
+	data, err := d.prepareRequest(ctx, map[string]any{"subtype": "stop_task", "task_id": taskID})
+	d.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return d.writeBytes(data)
+}
+
 // Approve answers a can_use_tool ask. Allowing ExitPlanMode lets Claude
 // implement its plan; denying it with a reason asks for another.
 func (d *driver) Approve(ctx context.Context, requestID string, dec session.Decision) error {

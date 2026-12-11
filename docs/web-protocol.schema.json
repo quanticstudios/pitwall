@@ -46,6 +46,15 @@
           "$ref": "#/$defs/interrupt"
         },
         {
+          "$ref": "#/$defs/forceStop"
+        },
+        {
+          "$ref": "#/$defs/resume"
+        },
+        {
+          "$ref": "#/$defs/stopBackgroundTask"
+        },
+        {
           "$ref": "#/$defs/resolveApproval"
         },
         {
@@ -550,6 +559,76 @@
         "sessionId": {
           "type": "string",
           "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "forceStop": {
+      "description": "Kill a wedged provider process without archiving the chat.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "forceStop"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "resume": {
+      "description": "Release a held queue or continue an idle stopped/interrupted chat.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "resume"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "stopBackgroundTask": {
+      "description": "Stop a running background shell or subagent in the active turn.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "stopBackgroundTask"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "taskId": {
+          "type": "string",
+          "description": "Tool call id (or provider task id) to stop; optional when only one task runs."
         }
       },
       "additionalProperties": false

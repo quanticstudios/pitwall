@@ -557,6 +557,28 @@ The turn ends `interrupted` and the queue is held until the next `send`
 ([lifecycle](managed-sessions.md#lifecycle)). With no turn running the
 result is still `ok`: nothing runs, which is what the client asked for.
 
+### forceStop, resume and stopBackgroundTask
+
+```json
+{"type": "forceStop", "id": "8b", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "resume", "id": "8c", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "stopBackgroundTask", "id": "8d", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "taskId": "toolu_01"}
+```
+
+`forceStop` closes and kills the chat's provider process without archiving
+the chat, holds the queue, interrupts any running turn, and clears open
+approvals and input prompts. `resume` releases a held queue when one is
+waiting, or sends a continue turn on a stopped or idle chat; it answers
+`conflict` if a turn is already running. `stopBackgroundTask` stops a
+running background shell or subagent call (`taskId` may be omitted when
+only one is running).
+
 ### resolveApproval and resolveInput
 
 ```json
