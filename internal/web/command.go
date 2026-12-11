@@ -228,7 +228,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			c.reply(result(id, "invalid", "updateQueue needs an action"))
 			return true
 		}
-		m = proto.ChatQueue{Chat: f.SessionID, Action: f.Action, ID: f.MessageID, Text: f.Text, Index: f.Index}
+		m = proto.ChatQueue{Chat: f.SessionID, Action: f.Action, ID: f.MessageID, Text: f.Text, Index: f.Index, Attachments: f.Attachments, HasAttachments: f.Attachments != nil}
 	case "interrupt":
 		m = proto.ChatInterrupt{Chat: f.SessionID}
 	case "resolveApproval":

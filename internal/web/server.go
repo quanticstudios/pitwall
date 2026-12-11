@@ -60,6 +60,7 @@ type Server struct {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ws", s.ws)
+	mux.HandleFunc("POST /_pitwall/upload", s.upload)
 	if s.Client != nil {
 		mux.Handle("GET /", s.Client.Bundle())
 		mux.HandleFunc("GET /_pitwall/bootstrap", s.Client.Bootstrap)

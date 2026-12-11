@@ -1910,8 +1910,18 @@ func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (str
 	q := c.cfg.Queue[i]
 	switch m.Action {
 	case "edit":
-		if strings.TrimSpace(m.Text) == "" {
+		atts := c.cfg.Queue[i].Attachments
+		if m.HasAttachments {
+			atts = m.Attachments
+		}
+		if strings.TrimSpace(m.Text) == "" && len(atts) == 0 {
 			return "", "", invalid("nothing to send")
+		}
+		if m.HasAttachments {
+			if _, err := provide(c.cfg.Cwd, pasteDir(c.cfg.Workspace), session.Message{Text: m.Text, Attachments: atts}); err != nil {
+				return "", "", err
+			}
+			c.cfg.Queue[i].Attachments = atts
 		}
 		c.cfg.Queue[i].Text = m.Text
 	case "move":

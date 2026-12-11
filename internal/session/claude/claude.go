@@ -437,6 +437,10 @@ func userLine(m session.Message) map[string]any {
 		content = append(content, map[string]any{"type": "image", "source": map[string]any{
 			"type": "base64", "media_type": img.MimeType, "data": base64.StdEncoding.EncodeToString(img.Data)}})
 	}
+	for _, doc := range m.Documents {
+		content = append(content, map[string]any{"type": "document", "source": map[string]any{
+			"type": "base64", "media_type": doc.MimeType, "data": base64.StdEncoding.EncodeToString(doc.Data)}})
+	}
 	if m.Text != "" {
 		content = append(content, map[string]any{"type": "text", "text": m.Text})
 	}

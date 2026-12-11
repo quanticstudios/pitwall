@@ -2212,7 +2212,8 @@
               "enum": [
                 "image/jpeg",
                 "image/png",
-                "image/webp"
+                "image/webp",
+                "image/gif"
               ]
             },
             "data": {
@@ -2265,6 +2266,71 @@
             },
             "text": {
               "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "id",
+            "name",
+            "mimeType",
+            "data"
+          ],
+          "properties": {
+            "kind": {
+              "const": "document"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "mimeType": {
+              "enum": [
+                "application/pdf",
+                "text/plain"
+              ]
+            },
+            "data": {
+              "type": "string",
+              "description": "base64"
+            },
+            "sizeBytes": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "id",
+            "uploadId",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "const": "uploaded"
+            },
+            "id": {
+              "type": "string"
+            },
+            "uploadId": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "mimeType": {
+              "type": "string"
+            },
+            "sizeBytes": {
+              "type": "integer"
             }
           },
           "additionalProperties": false
@@ -4044,6 +4110,12 @@
         "index": {
           "type": "integer",
           "minimum": 0
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment"
+          }
         }
       }
     },

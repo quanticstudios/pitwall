@@ -896,3 +896,18 @@ func TestSpeedAndTraits(t *testing.T) {
 		t.Fatalf("control requests = %s", b)
 	}
 }
+
+func TestDocumentBlock(t *testing.T) {
+	line := userLine(session.Message{
+		ID:        "u1",
+		Text:      "read pdf",
+		Documents: []session.Document{{MimeType: "application/pdf", Name: "spec.pdf", Data: []byte("%PDF-1.4")}},
+	})
+	b, err := json.Marshal(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"type":"document"`) || !strings.Contains(string(b), `"media_type":"application/pdf"`) {
+		t.Fatalf("userLine = %s, want PDF document block", b)
+	}
+}

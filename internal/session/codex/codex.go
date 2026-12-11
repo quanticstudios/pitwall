@@ -536,9 +536,19 @@ func input(m session.Message) []map[string]string {
 	if m.Skill != nil && m.Skill.Path != "" {
 		in = append(in, map[string]string{"type": "skill", "name": m.Skill.Name, "path": m.Skill.Path})
 	}
-	in = append(in, map[string]string{"type": "text", "text": m.Text})
+	text := m.Text
+	for _, doc := range m.Documents {
+		if doc.Path != "" {
+			text += fmt.Sprintf("\n[Attached document %s saved at %s]", doc.Name, doc.Path)
+		}
+	}
+	in = append(in, map[string]string{"type": "text", "text": text})
 	for _, im := range m.Images {
-		in = append(in, map[string]string{"type": "image", "url": "data:" + im.MimeType + ";base64," + base64.StdEncoding.EncodeToString(im.Data)})
+		if im.Path != "" {
+			in = append(in, map[string]string{"type": "localImage", "path": im.Path})
+		} else {
+			in = append(in, map[string]string{"type": "image", "url": "data:" + im.MimeType + ";base64," + base64.StdEncoding.EncodeToString(im.Data)})
+		}
 	}
 	return in
 }

@@ -1113,3 +1113,85 @@ func TestWebInputMetadataAndAttachments(t *testing.T) {
 		t.Fatalf("driver did not receive attachment reference in answer: %q", drv.got())
 	}
 }
+
+func TestWebUploadAndQueueEditAttachments(t *testing.T) {
+	prov := &stubProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("alpha\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("beta\n"), 0o600)
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "prompt": "busy"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+
+	// Unauthenticated upload is refused with 401.
+	req, _ := http.NewRequest("POST", "http://"+addr+"/_pitwall/upload?sessionId="+id+"&name=shot.png", strings.NewReader(string(png)))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth upload status = %d, want 401", resp.StatusCode)
+	}
+
+	// Oversized upload is refused with 413.
+	oldLimit := web.MaxUploadBytes
+	web.MaxUploadBytes = 4
+	req, _ = http.NewRequest("POST", "http://"+addr+"/_pitwall/upload?sessionId="+id+"&name=big.png", strings.NewReader(string(png)))
+	req.Header.Set("Authorization", "Bearer "+webToken)
+	resp, err = http.DefaultClient.Do(req)
+	web.MaxUploadBytes = oldLimit
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized upload status = %d, want 413", resp.StatusCode)
+	}
+
+	// Authenticated upload returns uploadId.
+	req, _ = http.NewRequest("POST", "http://"+addr+"/_pitwall/upload?sessionId="+id+"&name=shot.png", strings.NewReader(string(png)))
+	req.Header.Set("Authorization", "Bearer "+webToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("upload status = %d: %s", resp.StatusCode, body)
+	}
+	var up map[string]any
+	if err := json.Unmarshal(body, &up); err != nil || up["uploadId"] == "" {
+		t.Fatalf("upload response = %s", body)
+	}
+
+	// Queue a message with a.txt, then edit both text and attachments to b.txt + uploaded image.
+	if r := c.call(map[string]any{
+		"type": "send", "sessionId": id, "text": "first", "how": "queue",
+		"attachments": []map[string]any{{"kind": "workspace-file", "id": "f1", "path": "a.txt"}},
+	}); r["ok"] != true {
+		t.Fatalf("queue send: %v", r)
+	}
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	msgID := at(read(), "data.snapshot.queuedInputs.0.id").(string)
+	if r := c.call(map[string]any{
+		"type": "updateQueue", "sessionId": id, "action": "edit", "messageId": msgID, "text": "edited",
+		"attachments": []map[string]any{
+			{"kind": "workspace-file", "id": "f2", "path": "b.txt"},
+			{"kind": "uploaded", "id": "u1", "uploadId": up["uploadId"], "name": "shot.png", "mimeType": "image/png", "sizeBytes": len(png)},
+		},
+	}); r["ok"] != true {
+		t.Fatalf("updateQueue edit attachments: %v", r)
+	}
+	snap := read()
+	if at(snap, "data.snapshot.queuedInputs.0.text") != "edited" || at(snap, "data.snapshot.queuedInputs.0.attachments.0.path") != "b.txt" {
+		t.Fatalf("edited queuedInput = %v", at(snap, "data.snapshot.queuedInputs.0"))
+	}
+}

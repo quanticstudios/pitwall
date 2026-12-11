@@ -255,6 +255,17 @@ var _ web.ModelCatalog = chatHub{}
 var _ web.ChatSuggester = chatHub{}
 var _ web.ChatSlashControls = chatHub{}
 var _ web.LimitResumeControls = chatHub{}
+var _ web.AttachmentUploader = chatHub{}
+
+// UploadAttachment validates and stores an HTTP-uploaded image or document
+// in the chat's private paste directory (PG-9).
+func (h chatHub) UploadAttachment(ctx context.Context, sessionID, name, mime string, data []byte) (uploadID, kind, detectedMime string, err error) {
+	var ws string
+	if err := h.on(sessionID, func(c *chat) { ws = c.cfg.Workspace }); err != nil {
+		return "", "", "", err
+	}
+	return saveUpload(pasteDir(ws), mime, data)
+}
 
 // LimitResume schedules, cancels, or snoozes a chat's post-usage-limit
 // auto-resume and reflects continuesAt on Snapshot.usageLimit (PG-13).

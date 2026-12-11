@@ -491,7 +491,8 @@ running turn and sends the message first, alone.
 ### updateQueue
 
 Queue actions run atomically on the chat loop. `messageId` identifies a
-`queuedInputs` entry. `edit` needs nonblank `text`; `move` needs a zero-based
+`queuedInputs` entry. `edit` updates `text` and optional `attachments` (at
+least one of nonblank `text` or non-empty `attachments` must remain); `move` needs a zero-based
 `index` within the current queue; `remove` drops the entry. Unknown message
 ids and invalid indices answer
 `invalid` without changing the queue. `steer` promotes the message to the
@@ -524,6 +525,12 @@ instead of joining with adjacent queued messages; `together` clears `alone`.
 The snapshot carries `queuedInputs` in queue order, with `id`, `text`,
 `createdAt`, `attachments`, `recipients`, and optional `error` and `alone`,
 plus `queuePaused`, `queueReason`, `queueTurn`, `commands`, and `managed`.
+Attachments support up to 20 entries per message: `image` (`image/png`,
+`image/jpeg`, `image/webp`, `image/gif`, up to 10 MiB each), `document`
+(`application/pdf`, `text/plain`, up to 20 MiB each), `workspace-file`,
+`pasted-text`, and `uploaded` (referencing an `uploadId` returned by
+`POST /_pitwall/upload?sessionId=<id>&name=<name>` with `Authorization: Bearer <token>`,
+capped at 20 MiB per upload so large files bypass the 16 MiB WebSocket frame limit).
 Changes use `session.patch`, including an empty array when the last message
 leaves.
 The config remains the durable queue; loading an older config-only queue
