@@ -366,9 +366,48 @@ func (s *stream) initialized(raw json.RawMessage) []session.Event {
 				ArgumentHint string   `json:"argumentHint"`
 				Aliases      []string `json:"aliases"`
 			} `json:"commands"`
+			Models []struct {
+				Value                    string   `json:"value"`
+				DisplayName              string   `json:"displayName"`
+				SupportsEffort           bool     `json:"supportsEffort"`
+				SupportedEffortLevels    []string `json:"supportedEffortLevels"`
+				SupportsAdaptiveThinking bool     `json:"supportsAdaptiveThinking"`
+				SupportsFastMode         bool     `json:"supportsFastMode"`
+			} `json:"models"`
 		} `json:"response"`
 	}
-	if s.initID == "" || json.Unmarshal(raw, &r) != nil || r.Subtype != "success" || r.RequestID != s.initID || len(r.Response.Commands) == 0 {
+	if s.initID == "" || json.Unmarshal(raw, &r) != nil || r.Subtype != "success" || r.RequestID != s.initID {
+		return nil
+	}
+	if len(r.Response.Models) > 0 {
+		s.models = s.models[:0]
+		for _, m := range r.Response.Models {
+			if m.Value == "" {
+				continue
+			}
+			var efforts []string
+			if m.SupportsEffort || len(m.SupportedEffortLevels) > 0 {
+				efforts = slices.Clone(m.SupportedEffortLevels)
+			}
+			name := m.DisplayName
+			if name == "" {
+				name = m.Value
+			}
+			cw := 0
+			if strings.Contains(m.Value, "[1m]") {
+				cw = 1000000
+			}
+			s.models = append(s.models, ModelInfo{
+				ID:            m.Value,
+				Name:          name,
+				Efforts:       efforts,
+				FastMode:      m.SupportsFastMode,
+				Thinking:      m.SupportsAdaptiveThinking,
+				ContextWindow: cw,
+			})
+		}
+	}
+	if len(r.Response.Commands) == 0 {
 		return nil
 	}
 	s.listed = s.listed[:0]

@@ -122,6 +122,9 @@ func (s *stream) state(raw json.RawMessage) ([]session.Event, bool) {
 // when the agent advertised no way to change one of them. Values already
 // current send nothing.
 func (s *stream) settings(set session.Settings) ([]rpcCall, error) {
+	if set.ServiceTier != "" || (set.Traits != nil && (set.Traits.Thinking != nil || set.Traits.ContextWindow != "" || set.Traits.Ultracode != nil || set.Traits.CyberAccessProgram != nil)) {
+		return nil, fmt.Errorf("ACP traits/serviceTier: %w", session.ErrUnsupported)
+	}
 	var calls []rpcCall
 	option := func(category, value string) error {
 		id := s.options[category]

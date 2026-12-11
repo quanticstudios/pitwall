@@ -558,6 +558,14 @@ func TestPlanMode(t *testing.T) {
 	}
 	rec.waitN(t, session.EventTurnCompleted, 1)
 
+	beforeApprove := fold(t, rec.all())
+	if beforeApprove.PlanApproval == nil || beforeApprove.PlanApproval.Detail == nil || *beforeApprove.PlanApproval.Detail != "1. Read code\n2. Ship fix" {
+		t.Fatalf("PlanApproval = %+v, want pending plan approval with plan text", beforeApprove.PlanApproval)
+	}
+	if err := d.Approve(ctx, beforeApprove.PlanApproval.ID, session.Decision{Allow: true}); err != nil {
+		t.Fatalf("Approve plan: %v", err)
+	}
+
 	if err := d.Set(ctx, session.Settings{Mode: "acceptEdits"}); err != nil {
 		t.Fatalf("Set acceptEdits: %v", err)
 	}
@@ -569,6 +577,9 @@ func TestPlanMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := fold(t, rec.all())
+	if s.PlanApproval != nil {
+		t.Fatalf("PlanApproval after approve = %+v, want nil", s.PlanApproval)
+	}
 	found := false
 	for _, it := range s.Content {
 		if it.ID == "plan_1" && it.Text == "1. Read code\n2. Ship fix" {
@@ -668,5 +679,87 @@ func TestServiceTier(t *testing.T) {
 	rec.waitN(t, session.EventTurnCompleted, 1)
 	if err := d.Close(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExplicitDefaultModeCompatibility(t *testing.T) {
+	ap, rev, sb, sp := modePolicy("default")
+	if ap != "on-request" || rev != "" || sb != "workspace-write" || sp["type"] != "workspaceWrite" {
+		t.Fatalf("modePolicy(default) = (%q, %q, %q, %v), want on-request/workspace-write", ap, rev, sb, sp)
+	}
+}
+
+func TestAlwaysApprovalUnsupported(t *testing.T) {
+	d, rec, _ := start(t, "approvals_extra.jsonl", session.Config{})
+	ctx := context.Background()
+	if _, err := d.Send(ctx, session.Message{ID: "u1", Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitN(t, session.EventRequestOpened, 1)
+	var reqID string
+	for _, e := range rec.all() {
+		if e.Type == session.EventRequestOpened {
+			reqID = e.RequestID
+			break
+		}
+	}
+	if err := d.Approve(ctx, reqID, session.Decision{Allow: true, Always: true}); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Approve(Always) = %v, want ErrUnsupported", err)
+	}
+	// Request must remain pending after unsupported decision.
+	if err := d.Approve(ctx, reqID, session.Decision{Allow: true}); err != nil {
+		t.Fatalf("follow-up Approve after ErrUnsupported: %v", err)
+	}
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPermissionCancelInterruptsTurn(t *testing.T) {
+	d, rec, _ := start(t, "permission_cancel.jsonl", session.Config{})
+	ctx := context.Background()
+	if _, err := d.Send(ctx, session.Message{ID: "u1", Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitN(t, session.EventRequestOpened, 1)
+	var reqID string
+	for _, e := range rec.all() {
+		if e.Type == session.EventRequestOpened {
+			reqID = e.RequestID
+			break
+		}
+	}
+	if err := d.Approve(ctx, reqID, session.Decision{Cancel: true}); err != nil {
+		t.Fatalf("Approve(Cancel): %v", err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTraitsUnsupported(t *testing.T) {
+	yes := true
+	if _, err := (Provider{}).Start(context.Background(), session.Config{Traits: &session.Traits{CyberAccessProgram: &yes}}, session.Origin{}, func(session.Event) {}); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Start with traits = %v, want ErrUnsupported", err)
+	}
+	d := &driver{requests: map[string]request{}}
+	if err := d.Set(context.Background(), session.Settings{Traits: &session.Traits{Thinking: &yes}}); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Set with traits = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestDocumentInputExtraction(t *testing.T) {
+	in := input(session.Message{
+		Text: "review",
+		Documents: []session.Document{{
+			MimeType: "text/plain",
+			Name:     "notes.txt",
+			Path:     "/tmp/notes.txt",
+			Data:     []byte("line one\nline two"),
+		}},
+	})
+	if len(in) == 0 || !strings.Contains(in[0]["text"], "line one\nline two") {
+		t.Fatalf("input text = %v, want extracted plain-text document content", in)
 	}
 }

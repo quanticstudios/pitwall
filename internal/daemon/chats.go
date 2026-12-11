@@ -29,6 +29,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/claude"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/store"
 	"github.com/quanticstudios/pitwall/internal/web"
@@ -338,6 +339,11 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 	if err := checkAttachments(m.Attachments); err != nil {
 		return chatResult("", "", "", err)
 	}
+	if m.Provider == model.ProviderClaude && m.Mode != "" {
+		if reason := claude.ModeLimits(claude.ConfigDir(nil, m.Dir), m.Dir)[m.Mode]; reason != "" {
+			return chatResult("", "", "", invalid("permission mode %q is disabled: %s", m.Mode, reason))
+		}
+	}
 	dir := m.Dir
 	var root, note string
 	var ports func(*model.Workspace)
@@ -630,15 +636,30 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 		return chatError{"unsupported", fmt.Sprintf("pitwall cannot run %s chats", m.Provider)}
 	}
 	if c.snap.Busy() {
-		held, _ := json.Marshal(map[string]any{pendingSwitch: heldSwitch{m.Provider, m.Model, m.Effort}})
+		held, _ := json.Marshal(map[string]any{pendingSwitch: heldSwitch{
+			Mode:           m.Provider,
+			Model:          m.Model,
+			Effort:         m.Effort,
+			PermissionMode: m.Mode,
+			ServiceTier:    m.ServiceTier,
+			Traits:         m.Traits,
+		}})
 		c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: held}}, session.Stamp(time.Now()))
 		return nil
+	}
+	targetMode := cmp.Or(m.Mode, c.cfg.Mode)
+	if m.Provider == model.ProviderClaude && targetMode != "" {
+		if reason := claude.ModeLimits(claude.ConfigDir(c.cfg.Env, c.cfg.Cwd), c.cfg.Cwd)[targetMode]; reason != "" {
+			return invalid("permission mode %q is disabled: %s", targetMode, reason)
+		}
 	}
 	c.stop("provider switch")
 	old, oldProv := c.cfg, c.prov
 	c.prov = prov
 	c.cfg.Provider, c.cfg.Model, c.cfg.Effort = m.Provider, m.Model, m.Effort
-	c.cfg.Mode = cmp.Or(m.Mode, c.cfg.Mode)
+	c.cfg.Mode = targetMode
+	c.cfg.ServiceTier = m.ServiceTier
+	c.cfg.Traits = m.Traits
 	c.cfg.Resume, c.cfg.From, c.cfg.Points = "", nil, nil
 	c.resuming, c.sent = false, nil
 	if err := d.chatStart(c); err != nil {
@@ -648,6 +669,7 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 	c.recap, c.quoted = "", quoted(c.snap)
 	set, _ := json.Marshal(map[string]any{
 		"provider": m.Provider, "model": optional(m.Model), "effort": optional(m.Effort),
+		"serviceTier":    optional(c.cfg.ServiceTier),
 		"permissionMode": cmp.Or(c.cfg.Mode, "default"), "interactionMode": interactionMode(c.cfg.Mode),
 	})
 	c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
@@ -660,9 +682,12 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 const pendingSwitch = "pendingProviderSelection"
 
 type heldSwitch struct {
-	Mode   model.Provider `json:"mode"`
-	Model  string         `json:"model,omitempty"`
-	Effort string         `json:"effort,omitempty"`
+	Mode           model.Provider  `json:"mode"`
+	Model          string          `json:"model,omitempty"`
+	Effort         string          `json:"effort,omitempty"`
+	PermissionMode string          `json:"permissionMode,omitempty"`
+	ServiceTier    string          `json:"serviceTier,omitempty"`
+	Traits         *session.Traits `json:"traits,omitempty"`
 }
 
 // held is the provider a held switch moves c to, "" for none.
@@ -694,7 +719,7 @@ func (d *Daemon) chatHeld(c *chat) {
 		log.Printf("chat %s: held switch %s: %v", c.id, raw, err)
 		return
 	}
-	m := proto.ChatSet{Chat: c.id, Provider: h.Mode, Model: h.Model, Effort: h.Effort}
+	m := proto.ChatSet{Chat: c.id, Provider: h.Mode, Model: h.Model, Effort: h.Effort, Mode: h.PermissionMode, ServiceTier: h.ServiceTier, Traits: h.Traits}
 	if err := d.chatSwitch(c, m); err != nil {
 		c.reduce(session.Event{Type: session.EventError, Message: "The model switch failed: " + err.Error()})
 	}
@@ -1896,6 +1921,11 @@ func (c *chat) syncQueue() {
 // chatQueue applies one queue action on the owning chat loop.
 func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (string, string, error) {
 	if m.Action == "resume" {
+		if c.drv == nil && len(c.cfg.Queue) > 0 {
+			if err := d.chatStart(c); err != nil {
+				return "", "", err
+			}
+		}
 		c.cfg.Held = false
 		if n := len(c.snap.Turns); n > 0 && c.snap.Turns[n-1].State == session.TurnFailed {
 			c.cfg.FailedOK = c.snap.Turns[n-1].ID
@@ -1987,9 +2017,21 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 	plan := slices.ContainsFunc(c.snap.PendingApprovals, func(a session.Approval) bool {
 		return a.ID == id && a.RequestType == session.RequestPlan
 	})
-	c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: id})
-	if err := c.deliver(func() error { return c.drv.Approve(ctx, id, dec) }); err != nil {
-		return err
+	if c.drv != nil {
+		if err := c.drv.Approve(ctx, id, dec); err != nil {
+			if errors.Is(err, session.ErrUnsupported) {
+				return err
+			}
+			c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: id})
+			c.system("The answer did not reach " + string(c.cfg.Provider) + ": " + err.Error())
+			return err
+		}
+		c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: id})
+	} else {
+		c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: id})
+		if err := c.deliver(func() error { return session.ErrClosed }); err != nil {
+			return err
+		}
 	}
 	d.fleetAnswer(c.id, m.Decision, nil)
 	// Implement: the plan is approved, so the chat leaves plan mode,
@@ -2004,6 +2046,10 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 	return nil
 }
 
+type attachmentAnswerer interface {
+	AnswerWithAttachments(ctx context.Context, requestID string, answers map[string][]string, msg session.Message) error
+}
+
 func (d *Daemon) chatAnswer(ctx context.Context, c *chat, m proto.ChatAnswer) error {
 	ids := make([]string, len(c.snap.PendingUserInputs))
 	for i, in := range c.snap.PendingUserInputs {
@@ -2014,29 +2060,26 @@ func (d *Daemon) chatAnswer(ctx context.Context, c *chat, m proto.ChatAnswer) er
 		return err
 	}
 	answers := maps.Clone(m.Answers)
+	var attachMsg *session.Message
+	var aa attachmentAnswerer
 	if len(m.Attachments) > 0 {
+		var ok bool
+		aa, ok = c.drv.(attachmentAnswerer)
+		if !ok {
+			return chatError{"unsupported", fmt.Sprintf("%s does not support attachments on resolveInput", c.cfg.Provider)}
+		}
 		pm, err := provide(c.cfg.Cwd, pasteDir(c.cfg.Workspace), session.Message{Attachments: m.Attachments})
 		if err != nil {
 			return err
 		}
-		if note := strings.TrimSpace(pm.Text); note != "" {
-			if answers == nil {
-				answers = map[string][]string{}
-			}
-			targetQ := ""
-			if idx := slices.Index(ids, id); idx >= 0 && len(c.snap.PendingUserInputs[idx].Questions) > 0 {
-				targetQ = c.snap.PendingUserInputs[idx].Questions[0].ID
-			}
-			if targetQ != "" {
-				answers[targetQ] = append(slices.Clone(answers[targetQ]), note)
-			} else {
-				answers["attachments"] = []string{note}
-			}
-		}
+		attachMsg = &pm
 	}
 	i := slices.Index(ids, id)
 	text := fleetQuestionText(c.snap.PendingUserInputs[i].Questions, answers)
 	c.reduce(session.Event{Type: session.EventInputResolved, RequestID: id})
+	if attachMsg != nil {
+		return d.fleetAnswer(c.id, text, c.deliver(func() error { return aa.AnswerWithAttachments(ctx, id, answers, *attachMsg) }))
+	}
 	return d.fleetAnswer(c.id, text, c.deliver(func() error { return c.drv.Answer(ctx, id, answers) }))
 }
 
@@ -2069,6 +2112,11 @@ func (c *chat) deliver(call func() error) error {
 
 // set changes the settings in the driver, when running, and the snapshot.
 func (c *chat) set(ctx context.Context, m proto.ChatSet) error {
+	if c.cfg.Provider == model.ProviderClaude && m.Mode != "" {
+		if reason := claude.ModeLimits(claude.ConfigDir(c.cfg.Env, c.cfg.Cwd), c.cfg.Cwd)[m.Mode]; reason != "" {
+			return invalid("permission mode %q is disabled: %s", m.Mode, reason)
+		}
+	}
 	if c.drv != nil {
 		if err := c.drv.Set(ctx, session.Settings{Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits}); err != nil {
 			return err

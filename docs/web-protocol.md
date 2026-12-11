@@ -433,19 +433,29 @@ worktree is made from. `worktree`, `base` and `branch` are as
 puts the tab in the pitwall session the user used last.
 
 `attachments` (here and in `send`) are aide's `ManagedSessionAttachment`:
-an `image` with base64 `data`, a `workspace-file` with a `path` under
-`dir`, or `pasted-text` with a `name` and `text`. They show on the
+an `image` with base64 `data`, a `document` (`application/pdf` or
+`text/plain`) with base64 `data`, an `uploaded` reference carrying an
+`uploadId` from `POST /_pitwall/upload`, a `workspace-file` with a `path`
+under `dir`, or `pasted-text` with a `name` and `text`. They show on the
 `user-prompt` item and on a queued message. The provider gets each image
-as an image (Claude's stream-json `image` block, Codex's `image` input),
-and the text and files quoted after the prompt as aide's context
-preparation quotes them; a workspace file that is a PNG, JPEG or WebP goes
-as an image. The server reads workspace files when the turn starts.
+as an image (Claude's stream-json `image` block, Codex's `image` or
+`localImage` input), each document as a Claude `document` block or Codex
+extracted text (plain text inlined; PDF text extracted via `pdftotext` when
+available) with its saved path, and pasted text and workspace files quoted
+after the prompt as aide's context preparation quotes them; a workspace
+file that is a PNG, JPEG, WebP or GIF goes as an image. The server reads
+workspace files when the turn starts.
 
-It refuses, with `invalid`, what aide refuses: more than 8, two with one
-`id`, an image that is not the PNG, JPEG or WebP its `mimeType` says, an
-image over 5 MiB or images over 10 MiB in all, pasted text over 256 KiB, a
-workspace file that is a link, outside `dir`, over 256 KiB or neither
-UTF-8 text nor an image, and pasted text and files over 1 MiB in all.
+It refuses, with `invalid`: more than 20 attachments, two with one `id`,
+an image that is not the PNG, JPEG, WebP or GIF its `mimeType` says, an
+image over 10 MiB, a document that is not a valid `application/pdf` or
+UTF-8 `text/plain` or is over 20 MiB, an `uploaded` attachment whose
+`uploadId` is invalid or missing, combined media attachments (`image`,
+`document`, `uploaded`, and image `workspace-file`) over 25 MiB in all,
+inline quoted pasted text over 256 KiB or token-folded pasted text over
+8 MiB in all, a workspace file that is a link, outside `dir`, over 256 KiB
+or neither UTF-8 text nor a PNG, JPEG, WebP or GIF image, and inline
+quoted pasted text and workspace files over 1 MiB in all.
 
 `skill` (here and in `send`) is a provider skill aide resolved for the
 message: `provider`, aide's `id`, `name` (the native name) and, for
@@ -529,8 +539,10 @@ Attachments support up to 20 entries per message: `image` (`image/png`,
 `image/jpeg`, `image/webp`, `image/gif`, up to 10 MiB each), `document`
 (`application/pdf`, `text/plain`, up to 20 MiB each), `workspace-file`,
 `pasted-text`, and `uploaded` (referencing an `uploadId` returned by
-`POST /_pitwall/upload?sessionId=<id>&name=<name>` with `Authorization: Bearer <token>`,
-capped at 20 MiB per upload so large files bypass the 16 MiB WebSocket frame limit).
+`POST /_pitwall/upload?sessionId=<id>&name=<name>` with the required
+`Authorization: Bearer <token>` prefix, capped at 20 MiB per upload so
+large files bypass the 16 MiB WebSocket frame limit). Inline and uploaded
+media attachments count together toward the 25 MiB combined limit.
 Changes use `session.patch`, including an empty array when the last message
 leaves.
 The config remains the durable queue; loading an older config-only queue
@@ -550,10 +562,14 @@ Non-rejected quota observations do not replace it.
 ```
 
 Controls per-chat post-usage-limit auto-resume: `schedule` arms a continue
-at `at` (or `resetsAt` plus the daemon's resume delay), `snooze` delays the
-scheduled continue by `snoozeSeconds` (default 300), and `cancel` drops the
-scheduled continue. Updates `snapshot.usageLimit.continuesAt` via a `limit`
-delta and returns `data.continuesAt` when scheduled.
+at `at` (or `resetsAt` plus the daemon's resume delay), `snooze` delays an
+already scheduled continue by `snoozeSeconds` (default 300), and `cancel`
+drops the scheduled continue. Both `schedule` and `snooze` require an
+active `usageLimit` on the chat (otherwise `conflict`), and `snooze`
+requires an existing scheduled resume (otherwise `conflict`). Explicitly
+scheduled resumes fire even when the global `resume_after_limit` setting is
+off. Updates `snapshot.usageLimit.continuesAt` via a `limit` delta and
+returns `data.continuesAt` when scheduled.
 
 A pane chat's snapshot also carries `live`: items its agent's terminal
 shows before the transcript has them, drawn after `content`. They are the
@@ -593,11 +609,12 @@ result is still `ok`: nothing runs, which is what the client asked for.
 
 `forceStop` closes and kills the chat's provider process without archiving
 the chat, holds the queue, interrupts any running turn, and clears open
-approvals and input prompts. `resume` releases a held queue when one is
-waiting, or sends a continue turn on a stopped or idle chat; it answers
-`conflict` if a turn is already running. `stopBackgroundTask` stops a
-running background shell or subagent call (`taskId` may be omitted when
-only one is running).
+approvals and input prompts. `resume` restarts a stopped provider when a
+held queue is waiting and drains it, or sends a continue turn on a stopped
+or idle chat; it answers `conflict` if a turn is already running.
+`stopBackgroundTask` stops a running background shell or subagent call
+(`taskId` may be omitted when only one is running). Provider support:
+supported on Claude (`stop_task`); returns `unsupported` on Codex and ACP.
 
 ### resolveApproval and resolveInput
 
@@ -609,12 +626,31 @@ only one is running).
 {"type": "resolveInput", "id": "10", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "requestId": "question-1", "answers": {"branch": ["main"]}}
 ```
 
-`decision` is `allow`, `allow-session`, `allow-always`, `deny`, or `cancel`; `allow-session` fails on an approval with `noSession`, a TUI prompt that has no such answer, and `cancel` denies and interrupts the turn. Allowing a `plan-approval` leaves `plan` mode and restores the permission mode active before entering it (`default` if the chat started in `plan` mode). Pending approvals may carry `fullAccessOverride`, `appName` (for `mcp-elicitation` or `permission-approval`), and `pushHooks`; parent chat snapshots surface pending approvals from child worker chats in `childApprovals`. `answers` maps a
-question id to the chosen labels or typed text, always a list; `resolveInput`
-also accepts optional `attachments` (validated with the same limits as `send`).
-Each `pendingUserInputs` entry may carry `dismissible`, and each question may
-carry `allowCustomAnswer` and `initialAnswer`. The first
-answer from any client wins; a later one gets `conflict`
+`decision` is `allow`, `allow-session`, `allow-always`, `deny`, or `cancel`;
+`allow-session` fails on an approval with `noSession` (a TUI prompt that
+has no such answer), `allow-always` is supported on Claude (with `addRules`
+suggestions) and returns `unsupported` on Codex (leaving the approval open),
+and `cancel` denies and interrupts the running turn (including Codex
+`permission-approval`). Allowing a `plan-approval` (surfaced on Claude via
+`ExitPlanMode` and on Codex when a `plan` item completes) leaves `plan`
+mode and restores the permission mode active before entering it (`default`
+if the chat started in `plan` mode). Pending approvals may carry
+`fullAccessOverride`, `appName` (for `mcp-elicitation` or
+`permission-approval`), and `pushHooks`; parent chat snapshots surface
+pending approvals from child worker chats in `childApprovals`. Note on full
+access: `fullAccessOverride` is attached only when a provider raises an
+approval request. In Codex `bypassPermissions` (`approvalPolicy: "never"`,
+`sandbox: "danger-full-access"`), Codex sends no approvals, so there is no
+approval-level override; if the chat runs under pitwall's guard hook
+(`PITWALL_GUARD=1`), that hook still applies, otherwise Codex full access
+has no guard override. `answers` maps a question id to the chosen labels or
+typed text, always a list; `resolveInput` also accepts optional
+`attachments` when the provider driver supports separate answer attachments,
+and returns `unsupported` (leaving the prompt pending) on Claude, Codex,
+and ACP, whose input protocols accept text answers only. Each
+`pendingUserInputs` entry may carry `dismissible`, and each question may
+carry `allowCustomAnswer` and `initialAnswer`. The first answer from any
+client wins; a later one gets `conflict`
 ([who answers approvals](managed-sessions.md#approvals)).
 
 ```json
@@ -630,10 +666,20 @@ answer from any client wins; a later one gets `conflict`
 `model`, `effort` and `permissionMode` are each optional; a key left out
 stays as it is. The snapshot gets a `session.patch` delta. `permissionMode`
 accepts `default`, `acceptEdits`, `auto`, `plan`, `bypassPermissions`, and
-`dontAsk`. `start` and `set` also accept `serviceTier` (or boolean `fastMode`,
-which maps to `fast`/`standard`) and optional provider traits `thinking`,
+`dontAsk`. On Codex, explicit `default` keeps `on-request` and
+`workspace-write` for older clients, `acceptEdits` uses `on-request` and
+`workspace-write`, `auto` adds `approvalsReviewer: "auto_review"`,
+`bypassPermissions` uses `never` and `danger-full-access`, and `plan` uses
+`on-request`, `read-only`, and `collaborationMode: "plan"`. On Claude,
+modes disabled by user or folder settings (`disableBypassPermissionsMode`,
+`disableAutoMode`) are rejected with `invalid` on `start` and `set`.
+`start` and `set` also accept `serviceTier` (or boolean `fastMode`, which
+maps to `fast`/`standard`) and optional provider traits `thinking`,
 `contextWindow`, `ultracode`, and `cyberAccessProgram`; `serviceTier` is
-reflected in `snapshot.serviceTier`.
+reflected in `snapshot.serviceTier` and preserved across provider switches.
+Provider support: Claude accepts `serviceTier` and traits via flag
+settings; Codex accepts `serviceTier` and returns `unsupported` for traits;
+ACP returns `unsupported` for `serviceTier` and traits.
 
 ### permissionModes
 
@@ -655,9 +701,12 @@ provider.
 
 Returns available models grouped by provider under `data.providers`, each with
 `id`, `name`, `efforts`, `defaultEffort`, and `capabilities` (`fastMode`,
-`thinking`, `contextWindow`, `custom`). Optional `provider` filters to one
-provider, and optional `sessionId` includes models advertised by a live ACP
-session's `configOptions`.
+`thinking`, `contextWindow`, `custom`). Claude uses the live catalog from
+an initialized Claude session's `initialize` response (falling back to
+built-in aliases before initialization) merged with custom models from
+Claude settings (`model`, `availableModels`, `ANTHROPIC_MODEL`). Codex
+reads `models_cache.json`. Optional `provider` filters to one provider, and
+optional `sessionId` reads live models from that Claude or ACP session.
 
 ### listFiles
 
@@ -697,10 +746,13 @@ when a suggestion cannot be generated.
 
 `aside` runs `ChatAside` (`/btw`) against a Claude chat without interrupting
 the running turn and returns `data.answer`. `compact` sends `/compact` (with
-optional `instructions`), and `send` accepts `"compact": true` to compact
-before sending. `setGoal` updates or clears (`goal: ""`) the chat's
-`snapshot.goal`. Skill entries in `snapshot.commands` carry `path` when known
-so clients can populate `send.skill.path`.
+optional `instructions`), and `send` accepts `"compact": true` to queue the
+message behind `/compact` (always queuing even if `how` is `steer` or `now`).
+`setGoal` updates or clears (`goal: ""`) a provider-backed goal and
+`snapshot.goal`; it returns `unsupported` on providers without a structured
+goal RPC (currently Claude, Codex, and ACP). Skill entries in
+`snapshot.commands` carry `path` when known so clients can populate
+`send.skill.path`.
 
 `provider` other than the chat's switches the chat to it, as aide's
 `switchSessionProvider` does. `model` and `effort` are then the new

@@ -25,6 +25,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/claude"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
@@ -292,20 +293,30 @@ func (h chatHub) LimitResume(ctx context.Context, sessionID, action string, at t
 				c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
 			}
 		case "schedule", "snooze":
+			if c.snap.UsageLimit == nil {
+				rerr = chatError{"conflict", "chat has no active usage limit"}
+				return
+			}
 			target := at
 			if action == "snooze" {
 				if snoozeSeconds <= 0 {
 					snoozeSeconds = 300
 				}
 				h.d.mu.Lock()
+				r := h.d.lim.pending[sessionID]
+				if r == nil {
+					h.d.mu.Unlock()
+					rerr = chatError{"conflict", "no usage-limit resume is scheduled"}
+					return
+				}
 				base := now
-				if r := h.d.lim.pending[sessionID]; r != nil && r.at.After(now) {
+				if r.at.After(now) {
 					base = r.at
 				}
 				h.d.mu.Unlock()
 				target = base.Add(time.Duration(snoozeSeconds) * time.Second)
 			} else if target.IsZero() {
-				if c.snap.UsageLimit != nil && c.snap.UsageLimit.ResetsAt != nil {
+				if c.snap.UsageLimit.ResetsAt != nil {
 					if parsed, err := time.Parse(time.RFC3339, *c.snap.UsageLimit.ResetsAt); err == nil {
 						target = parsed.Add(resumeDelay)
 					}
@@ -320,16 +331,14 @@ func (h chatHub) LimitResume(ctx context.Context, sessionID, action string, at t
 				turnAt = h.d.st.Activities[i].UpdatedAt
 			}
 			h.d.dropResume(sessionID)
-			h.d.armResume(sessionID, &resume{at: target, prov: c.cfg.Provider, turn: turnAt, since: turnAt}, now)
+			h.d.armResume(sessionID, &resume{at: target, prov: c.cfg.Provider, turn: turnAt, since: turnAt, explicit: true}, now)
 			h.d.changed()
 			h.d.mu.Unlock()
 			stamp := session.Stamp(target)
 			out = &stamp
-			if c.snap.UsageLimit != nil {
-				lim := *c.snap.UsageLimit
-				lim.ContinuesAt = &stamp
-				c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
-			}
+			lim := *c.snap.UsageLimit
+			lim.ContinuesAt = &stamp
+			c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
 		}
 	})
 	if err == nil {
@@ -360,11 +369,25 @@ func (h chatHub) Compact(ctx context.Context, sessionID, instructions string) (t
 	return r.Turn, r.Message, nil
 }
 
-// SetGoal updates or clears the chat's structured /goal objective in config
-// and snapshot (PG-10).
+type goalSetter interface {
+	SetGoal(ctx context.Context, goal string) error
+}
+
+// SetGoal updates or clears the chat's structured /goal objective via the
+// provider driver, returning unsupported when the provider has no goal RPC (PG-10).
 func (h chatHub) SetGoal(ctx context.Context, sessionID, goal string) error {
 	goal = strings.TrimSpace(goal)
-	return h.on(sessionID, func(c *chat) {
+	var rerr error
+	err := h.on(sessionID, func(c *chat) {
+		setter, ok := c.drv.(goalSetter)
+		if !ok {
+			rerr = chatError{"unsupported", fmt.Sprintf("%s does not support structured goals", c.cfg.Provider)}
+			return
+		}
+		if err := setter.SetGoal(ctx, goal); err != nil {
+			rerr = err
+			return
+		}
 		c.cfg.Goal = goal
 		var dl session.Delta
 		if goal == "" {
@@ -376,6 +399,10 @@ func (h chatHub) SetGoal(ctx context.Context, sessionID, goal string) error {
 		c.commit([]session.Delta{dl}, session.Stamp(time.Now()))
 		c.save()
 	})
+	if err == nil {
+		err = rerr
+	}
+	return err
 }
 
 // Suggest predicts the next user prompt for sessionID after turnID,
@@ -385,27 +412,110 @@ func (h chatHub) Suggest(ctx context.Context, sessionID, turnID string) (text, e
 	return r.Text, r.Code, r.Err
 }
 
+type claudeModelLister interface {
+	Models() []claude.ModelInfo
+}
+
+func convertClaudeModels(raw []claude.ModelInfo) []web.ModelInfo {
+	out := make([]web.ModelInfo, 0, len(raw))
+	for _, m := range raw {
+		out = append(out, web.ModelInfo{
+			ID:            m.ID,
+			Name:          cmp.Or(m.Name, m.ID),
+			Efforts:       slices.Clone(m.Efforts),
+			DefaultEffort: m.DefaultEffort,
+			Capabilities: web.ModelCapabilities{
+				FastMode:      m.FastMode,
+				Thinking:      m.Thinking,
+				ContextWindow: m.ContextWindow,
+			},
+		})
+	}
+	return out
+}
+
 // ListModels returns available models with per-model efforts, defaults,
 // and capability flags for each provider (PG-7).
 func (h chatHub) ListModels(ctx context.Context, provider, sessionID string) (map[string][]web.ModelInfo, error) {
 	home, _ := os.UserHomeDir()
-	claudeModels := make([]web.ModelInfo, 0, len(remote.Models))
-	for _, id := range remote.Models {
-		cw := 200000
-		if id == "opus[1m]" {
-			cw = 1000000
+	var claudeLive []claude.ModelInfo
+	var claudeCwd string
+	var sessProv string
+	var extra []web.ModelInfo
+	if sessionID != "" {
+		if err := h.on(sessionID, func(c *chat) {
+			sessProv = string(c.cfg.Provider)
+			if c.cfg.Provider == model.ProviderClaude {
+				claudeCwd = c.cfg.Cwd
+				if lister, ok := c.drv.(claudeModelLister); ok {
+					claudeLive = lister.Models()
+				}
+			}
+			if lister, ok := c.drv.(interface{ ModelOptions() [][2]string }); ok {
+				for _, opt := range lister.ModelOptions() {
+					extra = append(extra, web.ModelInfo{ID: opt[0], Name: cmp.Or(opt[1], opt[0])})
+				}
+			}
+		}); err != nil {
+			return nil, err
 		}
-		claudeModels = append(claudeModels, web.ModelInfo{
-			ID:            id,
-			Name:          id,
-			Efforts:       slices.Clone(remote.Efforts),
-			DefaultEffort: "high",
-			Capabilities: web.ModelCapabilities{
-				FastMode:      id != "haiku",
-				Thinking:      true,
-				ContextWindow: cw,
-			},
-		})
+	} else {
+		// Reuse the live initialize catalog from any running Claude chat when available.
+		h.d.mu.Lock()
+		var liveIDs []string
+		for id, c := range h.d.chats {
+			if c.cfg.Provider == model.ProviderClaude {
+				liveIDs = append(liveIDs, id)
+			}
+		}
+		h.d.mu.Unlock()
+		for _, id := range liveIDs {
+			_ = h.on(id, func(c *chat) {
+				if lister, ok := c.drv.(claudeModelLister); ok {
+					if ms := lister.Models(); len(ms) > 0 {
+						claudeLive = ms
+						claudeCwd = c.cfg.Cwd
+					}
+				}
+			})
+			if len(claudeLive) > 0 {
+				break
+			}
+		}
+	}
+	var claudeModels []web.ModelInfo
+	if len(claudeLive) > 0 {
+		claudeModels = convertClaudeModels(claudeLive)
+	} else {
+		claudeModels = make([]web.ModelInfo, 0, len(remote.Models))
+		for _, id := range remote.Models {
+			cw := 200000
+			if id == "opus[1m]" {
+				cw = 1000000
+			}
+			claudeModels = append(claudeModels, web.ModelInfo{
+				ID:            id,
+				Name:          id,
+				Efforts:       slices.Clone(remote.Efforts),
+				DefaultEffort: "high",
+				Capabilities: web.ModelCapabilities{
+					FastMode:      id != "haiku",
+					Thinking:      true,
+					ContextWindow: cw,
+				},
+			})
+		}
+	}
+	// Merge custom models configured in Claude settings (model, availableModels, ANTHROPIC_MODEL).
+	seenClaude := map[string]bool{}
+	for _, m := range claudeModels {
+		seenClaude[m.ID] = true
+	}
+	for _, m := range convertClaudeModels(claude.SettingsModels(claude.ConfigDir(nil, claudeCwd), claudeCwd)) {
+		if !seenClaude[m.ID] {
+			seenClaude[m.ID] = true
+			claudeModels = append(claudeModels, m)
+		}
 	}
 	codexRaw := agent.CodexModelCatalog(agent.CodexDir(home))
 	codexModels := make([]web.ModelInfo, 0, len(codexRaw))
@@ -430,25 +540,11 @@ func (h chatHub) ListModels(ctx context.Context, provider, sessionID string) (ma
 		string(model.ProviderClaude): claudeModels,
 		string(model.ProviderCodex):  codexModels,
 	}
-	if sessionID != "" {
-		var sessProv string
-		var extra []web.ModelInfo
-		if err := h.on(sessionID, func(c *chat) {
-			sessProv = string(c.cfg.Provider)
-			if lister, ok := c.drv.(interface{ ModelOptions() [][2]string }); ok {
-				for _, opt := range lister.ModelOptions() {
-					extra = append(extra, web.ModelInfo{ID: opt[0], Name: cmp.Or(opt[1], opt[0])})
-				}
-			}
-		}); err != nil {
-			return nil, err
-		}
-		if len(extra) > 0 && sessProv != "" {
-			all[sessProv] = extra
-		}
-		if provider == "" && sessProv != "" {
-			provider = sessProv
-		}
+	if len(extra) > 0 && sessProv != "" {
+		all[sessProv] = extra
+	}
+	if provider == "" && sessProv != "" {
+		provider = sessProv
 	}
 	if provider != "" {
 		list, ok := all[provider]
@@ -537,11 +633,14 @@ func (h chatHub) StopBackgroundTask(ctx context.Context, id, taskID string) erro
 			return
 		}
 		target := matches[0]
-		if stopper, ok := c.drv.(backgroundTaskStopper); ok {
-			if err := stopper.StopBackgroundTask(ctx, target.CallID); err != nil {
-				rerr = err
-				return
-			}
+		stopper, ok := c.drv.(backgroundTaskStopper)
+		if !ok {
+			rerr = chatError{"unsupported", fmt.Sprintf("%s cannot stop background tasks", c.cfg.Provider)}
+			return
+		}
+		if err := stopper.StopBackgroundTask(ctx, target.CallID); err != nil {
+			rerr = err
+			return
 		}
 		if target.Background == "running" {
 			target.Background = "killed"

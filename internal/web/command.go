@@ -213,9 +213,8 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 				c.reply(result(id, r.Code, r.Message))
 				return true
 			}
-			if f.How == "" {
-				f.How = "queue"
-			}
+			// Always queue behind /compact so steer/now cannot run ahead of compaction.
+			f.How = "queue"
 		}
 		m = proto.ChatSend{Chat: f.SessionID, Text: f.Text, Attachments: f.Attachments, Skill: f.Skill, How: f.How}
 		if typ == "start" {

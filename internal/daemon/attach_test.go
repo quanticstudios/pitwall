@@ -114,6 +114,31 @@ func TestPG9GifPdfAndHigherCaps(t *testing.T) {
 	}
 }
 
+func TestUploadedCountsTowardCombinedMediaLimit(t *testing.T) {
+	paste := t.TempDir()
+	// Two 14 MiB uploaded PDFs exceed the 25 MiB combined media limit.
+	pdf1 := append([]byte("%PDF-1.4\n"), make([]byte, 14<<20)...)
+	pdf2 := append([]byte("%PDF-1.4\nX"), make([]byte, 14<<20)...)
+	up1, _, _, err := saveUpload(paste, "application/pdf", pdf1)
+	if err != nil {
+		t.Fatalf("saveUpload 1: %v", err)
+	}
+	up2, _, _, err := saveUpload(paste, "application/pdf", pdf2)
+	if err != nil {
+		t.Fatalf("saveUpload 2: %v", err)
+	}
+	_, err = provide(t.TempDir(), paste, session.Message{
+		Text: "check",
+		Attachments: []session.Attachment{
+			{ID: "u1", Kind: "uploaded", UploadID: up1, Name: "a.pdf"},
+			{ID: "u2", Kind: "uploaded", UploadID: up2, Name: "b.pdf"},
+		},
+	})
+	if chatCode(err) != "invalid" {
+		t.Fatalf("combined uploaded media > 25 MiB = %v, want invalid", err)
+	}
+}
+
 // A chat's first prompt and a queued message keep their attachments in
 // the transcript and the queue, and the driver gets them as images and
 // quoted text.

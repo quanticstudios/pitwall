@@ -843,10 +843,67 @@ func TestModeLimits(t *testing.T) {
 	if limits["auto"] == "" || limits["bypassPermissions"] == "" {
 		t.Fatalf("ModeLimits = %v, want both auto and bypassPermissions disabled", limits)
 	}
-	got := args(session.Config{Cwd: cwd, Mode: "bypassPermissions", Env: []string{"CLAUDE_CONFIG_DIR=" + conf}}, session.Origin{}, "id-1")
-	i := slices.Index(got, "--permission-mode")
-	if i < 0 || i+1 >= len(got) || got[i+1] != "default" {
-		t.Fatalf("args downgraded mode = %v, want --permission-mode default", got)
+	if _, err := (Provider{}).Start(context.Background(), session.Config{Cwd: cwd, Mode: "bypassPermissions", Env: []string{"CLAUDE_CONFIG_DIR=" + conf}}, session.Origin{}, func(session.Event) {}); err == nil {
+		t.Fatal("Start with disabled bypassPermissions succeeded, want error")
+	}
+	if _, err := (Provider{}).Start(context.Background(), session.Config{Cwd: cwd, Mode: "auto", Env: []string{"CLAUDE_CONFIG_DIR=" + conf}}, session.Origin{}, func(session.Event) {}); err == nil {
+		t.Fatal("Start with disabled auto succeeded, want error")
+	}
+	d := &driver{s: newStream("s")}
+	d.s.conf, d.s.cwd = conf, cwd
+	if err := d.Set(context.Background(), session.Settings{Mode: "bypassPermissions"}); err == nil {
+		t.Fatal("Set with disabled bypassPermissions succeeded, want error")
+	}
+	if err := d.Set(context.Background(), session.Settings{Mode: "auto"}); err == nil {
+		t.Fatal("Set with disabled auto succeeded, want error")
+	}
+}
+
+func TestLiveModelCatalogAndSettingsModels(t *testing.T) {
+	s := newStream("s")
+	s.initID = "req_1"
+	raw, err := os.ReadFile(filepath.Join("testdata", "basic.stdout.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstLine, _, _ := bytes.Cut(raw, []byte("\n"))
+	s.line(firstLine)
+	if len(s.models) == 0 {
+		t.Fatal("initialize response models not captured")
+	}
+	var foundHaiku45, foundOpus bool
+	for _, m := range s.models {
+		if m.ID == "claude-haiku-4-5-20251001" {
+			foundHaiku45 = true
+			if m.FastMode || len(m.Efforts) != 0 {
+				t.Fatalf("haiku-4-5 metadata = %+v, want no fastMode or efforts", m)
+			}
+		}
+		if m.ID == "opus" {
+			foundOpus = true
+			if !m.FastMode || !m.Thinking || len(m.Efforts) == 0 {
+				t.Fatalf("opus metadata = %+v, want fastMode, thinking, efforts", m)
+			}
+		}
+	}
+	if !foundHaiku45 || !foundOpus {
+		t.Fatalf("expected opus and claude-haiku-4-5-20251001 in %+v", s.models)
+	}
+
+	conf := t.TempDir()
+	cwd := t.TempDir()
+	os.MkdirAll(filepath.Join(cwd, ".claude"), 0o755)
+	os.WriteFile(filepath.Join(conf, "settings.json"), []byte(`{"model":"custom-claude-1","availableModels":["custom-claude-2"]}`), 0o600)
+	os.WriteFile(filepath.Join(cwd, ".claude", "settings.json"), []byte(`{"availableModels":["project-claude-3"]}`), 0o600)
+	custom := SettingsModels(conf, cwd)
+	var ids []string
+	for _, m := range custom {
+		ids = append(ids, m.ID)
+	}
+	for _, want := range []string{"custom-claude-1", "custom-claude-2", "project-claude-3"} {
+		if !slices.Contains(ids, want) {
+			t.Fatalf("SettingsModels = %v, missing %q", ids, want)
+		}
 	}
 }
 

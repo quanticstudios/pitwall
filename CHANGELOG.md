@@ -24,7 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
-- Web protocol: synced `docs/web-protocol.schema.json` with live snapshot and queue fields, added Codex mid-session `Set` and `collaborationMode` plan mode (restoring the pre-plan permission mode on approval), 4-tier permission parity with `permissionModes` folder limits, extended approvals (`cancel`, `allow-always`, permissions/MCP elicitations, dangerous-`rm` and `git push` hook metadata, child approvals), `forceStop`, `resume`, `stopBackgroundTask`, `listModels`, `serviceTier`/`fastMode` and model traits, symlink-checked `listFiles`, `suggest`, `aside`, `compact`, `setGoal`, skill paths, `limitResume`, user-input metadata and answer attachments, GIF/PDF/document attachments, `POST /_pitwall/upload`, and queued-attachment edits. (ENG-3633)
+- Web protocol: synced `docs/web-protocol.schema.json` with live snapshot and queue fields, added Codex mid-session `Set` and `collaborationMode` plan mode (surfacing plan approval and restoring the pre-plan permission mode on approval), 4-tier permission parity with `permissionModes` folder limits, extended approvals (`cancel`, `allow-always`, permissions/MCP elicitations, dangerous-`rm` and `git push` hook metadata, child approvals), `forceStop`, `resume`, `stopBackgroundTask`, live `listModels`, `serviceTier`/`fastMode` and model traits, symlink-checked `listFiles`, `suggest`, `aside`, `compact`, `setGoal`, skill paths, `limitResume`, user-input metadata and answer attachments (returning `unsupported` where a provider lacks a capability), GIF/PDF/document attachments, Bearer-authenticated `POST /_pitwall/upload`, and queued-attachment edits. (ENG-3633)
 
 ## v0.5.7
 
