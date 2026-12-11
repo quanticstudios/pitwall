@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -314,6 +316,139 @@ func TestCouncilLineDismiss(t *testing.T) {
 	}
 }
 
+// Switching tabs in the window keeps each tab's Council tab open and preserves
+// what is expanded inside it when returning to the first tab.
+func TestCouncilSwitchTabsKeepsView(t *testing.T) {
+	now := time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC)
+	fb := NewFakeBackend()
+	fb.st = model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "main", UsedAt: now, Order: []string{"w1", "w2"}}},
+		Workspaces: []model.Workspace{
+			{
+				ID: "w1", SessionID: "s1", Name: "one", NameSet: true,
+				ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}},
+				Council: &model.Council{
+					Pane: "p1", Chair: "Fable", Rounds: 2, Phase: model.CouncilAnswers, Started: now.Add(-30 * time.Second),
+					Question: "Should due retries queue in Postgres on the delivery row, or in a Redis stream?\nWe send about 40k webhooks a day and retry six times over 2 h 50 min with backoff. The worker pool scales to four replicas, and Redis is already deployed for sessions.",
+					Seats: []model.CouncilSeat{
+						{Name: "Fable", Provider: model.ProviderClaude, Pane: "s1", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-30 * time.Second)}}},
+						{Name: "Sol", Provider: model.ProviderCodex, State: model.SeatSatOut, Reason: "weekly usage 91%, over the 85% line"},
+					},
+				},
+			},
+			{
+				ID: "w2", SessionID: "s1", Name: "two", NameSet: true,
+				ActiveTab: "t2", Tabs: []model.Tab{{ID: "t2", Layout: &layout.Node{Pane: "p2"}}},
+			},
+		},
+		Panes: []model.Pane{
+			{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+			{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderClaude},
+		},
+	}
+	u := &ui{
+		b:     fb,
+		th:    theme.Dark(),
+		panes: map[string]*paneUI{},
+		nav:   nav{keys: aide, workspace: "w1", panelOpen: true},
+	}
+	var r input.Router
+	var ops op.Ops
+	at := now
+	frame := func() {
+		ops.Reset()
+		at = at.Add(time.Second)
+		u.layout(gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(1440, 800)), Now: at})
+		r.Frame(&ops)
+	}
+
+	u.openCouncil(&fb.st, "w1")
+	frame()
+	frame()
+	if u.panel.view.View() != panel.ViewCouncil {
+		t.Fatalf("w1 view = %q, want council", u.panel.view.View())
+	}
+	findCursorY := func(x, y0, y1 int, want pointer.Cursor) (int, bool) {
+		for y := y0; y <= y1; y += 4 {
+			r.Queue(pointer.Event{Kind: pointer.Move, Position: f32.Pt(float32(x), float32(y)), Source: pointer.Mouse})
+			frame()
+			if r.Cursor() == want {
+				return y, true
+			}
+		}
+		return 0, false
+	}
+	clickAt := func(x, y int) {
+		pt := f32.Pt(float32(x), float32(y))
+		r.Queue(
+			pointer.Event{Kind: pointer.Move, Position: pt, Source: pointer.Mouse},
+			pointer.Event{Kind: pointer.Press, Position: pt, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse},
+			pointer.Event{Kind: pointer.Release, Position: pt, Source: pointer.Mouse},
+		)
+		frame()
+		frame()
+	}
+	// Expand the long question on w1 by clicking its Show all toggle (the first
+	// pointer-cursor target in the panel body); expanding pushes Show less down.
+	const panelX = 1040
+	collapsedY, ok := findCursorY(panelX, 60, 300, pointer.CursorPointer)
+	if !ok {
+		t.Fatal("w1 council panel body has no Show all toggle")
+	}
+	clickAt(panelX, collapsedY)
+	expandedY, ok := findCursorY(panelX, 60, 300, pointer.CursorPointer)
+	if !ok || expandedY <= collapsedY {
+		t.Fatalf("clicking Show all did not expand w1 question: y before=%d after=%d (ok=%v)", collapsedY, expandedY, ok)
+	}
+
+	// Switch to w2 (no council, Timeline view) and back to w1: Council stays open
+	// and the question stays expanded.
+	u.nav.selectWorkspace(&fb.st, "w2", "")
+	frame()
+	u.nav.selectWorkspace(&fb.st, "w1", "")
+	frame()
+	if u.panel.view.View() != panel.ViewCouncil {
+		t.Fatalf("w1 view after return = %q, want council", u.panel.view.View())
+	}
+	returnY, ok := findCursorY(panelX, 60, 300, pointer.CursorPointer)
+	if !ok || returnY != expandedY {
+		t.Fatalf("w1 expanded question did not stay expanded across tab switch: y=%d (ok=%v), want %d (collapsed %d)", returnY, ok, expandedY, collapsedY)
+	}
+
+	// Closing a finished council on w1 stays closed after switching to w2 and back.
+	fb.st.Workspaces[0].Council.Phase = model.CouncilDone
+	fb.st.Workspaces[0].Council.Ended = now
+	fb.st.Workspaces[0].Council.Verdict = &model.CouncilVerdict{Chair: "Fable", Raw: "Use Postgres."}
+	fb.st.Workspaces[0].Council.Seats[0].State = model.SeatDone
+	fb.st.Workspaces[0].Council.Seats[0].Turns[0].Ended = now
+	frame()
+	closeY, ok := findCursorY(panelX, 720, 796, pointer.CursorPointer)
+	if !ok {
+		t.Fatal("finished council missing Close button in footer")
+	}
+	clickAt(panelX, closeY)
+	if _, ok := findCursorY(1100, 60, 300, pointer.CursorText); !ok {
+		t.Fatal("clicking Close did not open Convene")
+	}
+	u.nav.selectWorkspace(&fb.st, "w2", "")
+	frame()
+	u.nav.selectWorkspace(&fb.st, "w1", "")
+	frame()
+	if _, ok := findCursorY(1100, 60, 300, pointer.CursorText); !ok {
+		t.Fatal("dismissed council board returned after switching tabs")
+	}
+
+	// Closing tab w1 discards its saved tabView and panel Council state.
+	u.nav.selectWorkspace(&fb.st, "w2", "")
+	frame()
+	fb.st.Workspaces = fb.st.Workspaces[1:]
+	fb.st.Sessions[0].Order = []string{"w2"}
+	frame()
+	if _, ok := u.panel.tabView["w1"]; ok {
+		t.Fatalf("closed tab w1 still in tabView: %v", u.panel.tabView)
+	}
+}
+
 // TestCouncilLineShots renders the chat's council bar (sitting with animated
 // spinner and verdict ready with the × dismiss button) in dark and light themes
 // into $PITWALL_RENDER_DIR.
@@ -364,16 +499,30 @@ func TestCouncilLineShots(t *testing.T) {
 			Verdict: &model.CouncilVerdict{Chair: "Fable", Raw: "Use Postgres."},
 		},
 	}
+	satOutWS := model.Workspace{
+		ID: "w3", SessionID: "s1", ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p3"}}},
+		Council: &model.Council{
+			Phase: model.CouncilAnswers, Rounds: 2, Chair: "Fable", Started: now.Add(-40 * time.Second),
+			Seats: []model.CouncilSeat{
+				{Name: "Fable", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-40 * time.Second)}}},
+				{Name: "Sol", State: model.SeatSatOut, Reason: "weekly usage 91%, over the 85% line"},
+				{Name: "Neon", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-40 * time.Second)}}},
+			},
+		},
+	}
 	st := &model.State{
-		Workspaces: []model.Workspace{sittingWS, doneWS},
+		Workspaces: []model.Workspace{sittingWS, doneWS, satOutWS},
 		Panes:      []model.Pane{{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude}},
 	}
-	// Give w2 its own agent pane so Reviewed resolves "Claude".
-	st.Panes = append(st.Panes, model.Pane{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderClaude})
+	// Give w2 and w3 their own agent panes so Reviewed resolves "Claude".
+	st.Panes = append(st.Panes,
+		model.Pane{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderClaude},
+		model.Pane{ID: "p3", WorkspaceID: "w3", Provider: model.ProviderClaude},
+	)
 	doneWS.Tabs = []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p2"}}}
 
 	scale := float32(2)
-	dp := image.Pt(640, 112)
+	dp := image.Pt(640, 156)
 	size := image.Pt(int(float32(dp.X)*scale), int(float32(dp.Y)*scale))
 	for tn, th := range themes {
 		win, err := headless.NewWindow(size.X, size.Y)
@@ -388,6 +537,7 @@ func TestCouncilLineShots(t *testing.T) {
 		gl.Inset{Top: 12}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
 			return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
 				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.councilLine(gtx, st, &sittingWS) }),
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.councilLine(gtx, st, &satOutWS) }),
 				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.councilLine(gtx, st, &doneWS) }),
 			)
 		})

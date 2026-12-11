@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Council: end with no verdict when the chair fails while writing (pane exit or turn error, keeping completed rounds, showing the typed failure cause and reason on the chair's row, and offering Ask again instead of promoting another seat), count only active seats in the stopped tally and show Close on stopped or finished council footers, name sat-out seats in the chat bar in every sitting phase, share one Markdown fence parser between `internal/council` and the panel so fenced code blocks (including nested CSS `position:` lines) keep their text in `mdview.Inline` and Council replies, and keep each tab's open Council sections across tab switches. (ENG-3806)
+
 ## v0.5.7
 
 - Crew: added a segmented **Triage | List** switch in the Crew header (kept per tab, opening on Triage whenever a worker needs you), grouping Triage into Needs you (with in-place numbered answers and **Ask for status** / **Open tab** for silent workers), In flight, Queued, and folded Landed today; redrew List with a six-stage hover-labeled segment bar, readable legend, no side stripe, and a timebox bar that is never red on finished rows; and showed each worker's role face with model badge, role and model words, state, time, and idle reason across both Crew views and the phone Crew sheet. (ENG-3736)

@@ -184,6 +184,91 @@ func TestCouncil(t *testing.T) {
 	}
 	if c := council(); has(fable, opus) || c.Phase != model.CouncilStopped || c.Ended.IsZero() {
 		t.Errorf("stopped: seats left %v, phase %s", has(fable, opus), c.Phase)
+	} else {
+		for _, seat := range c.Seats {
+			if seat.Pane != "" {
+				t.Errorf("stopped council kept seat %s pane ID %q", seat.Name, seat.Pane)
+			}
+		}
+	}
+}
+
+// When the chair's pane exits while writing the verdict, the council ends with
+// no verdict, keeps the completed rounds, records "Pane exited" on the chair,
+// and does not promote another seat.
+func TestCouncilChairExit(t *testing.T) {
+	bin := t.TempDir()
+	claude := filepath.Join(bin, "claude")
+	if runtime.GOOS == "windows" {
+		claude += ".exe"
+	}
+	if err := os.WriteFile(claude, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := config.Settings{
+		Presets: []config.AgentPreset{
+			{Name: "Fable", Agent: claude},
+			{Name: "Opus", Agent: claude},
+		},
+		Council: config.CouncilSettings{Seats: []string{"Fable", "Opus"}, Chair: "Fable", Rounds: 1, SendVerdict: true},
+	}
+	d, f := talkDaemonWith(t, func(o *Options) { o.Fleet = func() config.Settings { return s } })
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	claudeHook(t, d, "a", `{"hook_event_name":"SessionStart","source":"startup"}`)
+	if err := d.startCouncil(context.Background(), proto.CouncilStart{Pane: "a", Question: "Postgres or Redis?"}); err != nil {
+		t.Fatal(err)
+	}
+	council := func() model.Council {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return *d.st.Workspaces[0].Council.Clone()
+	}
+	c := council()
+	fable, opus := c.Seats[0].Pane, c.Seats[1].Pane
+	claudeHook(t, d, fable, `{"hook_event_name":"Stop","last_assistant_message":"Row.\nPosition: Postgres row"}`)
+	claudeHook(t, d, opus, `{"hook_event_name":"Stop","last_assistant_message":"Stream.\nPosition: Redis stream"}`)
+	if c := council(); c.Phase != model.CouncilChairing || c.Chair != "Fable" {
+		t.Fatalf("chairing: %+v", c)
+	}
+	opusBefore := len(f.pane(3).got())
+	d.exited(fable, f.pane(2))
+	c = council()
+	if c.Phase != model.CouncilFailed || c.Verdict != nil || c.Ended.IsZero() {
+		t.Fatalf("after chair exit: phase=%s verdict=%v ended=%v", c.Phase, c.Verdict, c.Ended)
+	}
+	if c.Chair != "Fable" || c.Seats[0].State != model.SeatFailed || c.Seats[0].FailCause != model.FailPaneExited || c.Seats[0].Reason != "Pane exited" {
+		t.Fatalf("chair seat: chair=%q seat=%+v", c.Chair, c.Seats[0])
+	}
+	if c.Seats[1].State != model.SeatDone || len(c.Seats[1].Turns) != 1 {
+		t.Fatalf("surviving seat should stay done without chairing: %+v", c.Seats[1])
+	}
+	if len(c.Seats[0].Turns) < 1 || c.Seats[0].Turns[0].Position != "Postgres row" || c.Seats[1].Turns[0].Position != "Redis stream" {
+		t.Fatalf("completed round turns were not kept: %+v", c.Seats)
+	}
+	if got := f.pane(3).got()[opusBefore:]; strings.Contains(got, "You chair the council") {
+		t.Errorf("surviving seat was promoted to chair: %q", got)
+	}
+
+	// Chair failing with an API error (even one mentioning "closed") also ends
+	// the council with no verdict and records FailTurnError.
+	if err := d.startCouncil(context.Background(), proto.CouncilStart{Pane: "a", Question: "Postgres or Redis?"}); err != nil {
+		t.Fatal(err)
+	}
+	c = council()
+	fable2, opus2 := c.Seats[0].Pane, c.Seats[1].Pane
+	claudeHook(t, d, fable2, `{"hook_event_name":"Stop","last_assistant_message":"Row.\nPosition: Postgres row"}`)
+	claudeHook(t, d, opus2, `{"hook_event_name":"Stop","last_assistant_message":"Stream.\nPosition: Redis stream"}`)
+	opus2Before := len(f.pane(5).got())
+	claudeHook(t, d, fable2, `{"hook_event_name":"StopFailure","error":"server_error","last_assistant_message":"connection closed"}`)
+	c = council()
+	if c.Phase != model.CouncilFailed || c.Verdict != nil || c.Ended.IsZero() {
+		t.Fatalf("after chair API error: phase=%s verdict=%v ended=%v", c.Phase, c.Verdict, c.Ended)
+	}
+	if c.Seats[0].State != model.SeatFailed || c.Seats[0].FailCause != model.FailTurnError || !strings.Contains(c.Seats[0].Reason, "connection closed") {
+		t.Fatalf("chair API error seat = %+v", c.Seats[0])
+	}
+	if got := f.pane(5).got()[opus2Before:]; strings.Contains(got, "You chair the council") {
+		t.Errorf("surviving seat was promoted after chair API error: %q", got)
 	}
 }
 

@@ -132,7 +132,7 @@ func (d *Daemon) startCouncil(ctx context.Context, m proto.CouncilStart) error {
 		cmd := store.AgyInteractive(append(slices.Clone(l.cmd), pointer))
 		env := slices.Concat(d.profileEnv(w), l.env)
 		if err := d.start(id, cmd, cwd, w.Ports, env); err != nil {
-			st.State, st.Reason = model.SeatFailed, err.Error()
+			st.State, st.FailCause, st.Reason = model.SeatFailed, model.FailStart, err.Error()
 			c.Errors = append(c.Errors, st.Name+": "+err.Error())
 			continue
 		}
@@ -244,11 +244,12 @@ func (d *Daemon) councilTurn(pane, reply string, now time.Time) {
 	}
 }
 
-// councilGone fails the seat in pane of w's council, its pane gone.
+// councilGone fails the seat in pane of w's council, its pane gone with cause and reason.
 // Callers hold d.mu.
-func (d *Daemon) councilGone(w *model.Workspace, pane string) {
-	if w.Council.Seat(pane) != nil {
-		d.councilStep(w, council.SeatGone(w.Council, pane, "its pane closed", time.Now()), time.Now())
+func (d *Daemon) councilGone(w *model.Workspace, pane string, cause model.CouncilFailCause, reason string) {
+	if w != nil && w.Council.Seat(pane) != nil {
+		now := time.Now()
+		d.councilStep(w, council.SeatFailed(w.Council, pane, cause, reason, now), now)
 	}
 }
 
@@ -257,7 +258,7 @@ func (d *Daemon) councilGone(w *model.Workspace, pane string) {
 func (d *Daemon) councilFailed(pane, detail string) {
 	if w := d.councilOf(pane); w != nil {
 		now := time.Now()
-		d.councilStep(w, council.SeatGone(w.Council, pane, "its turn failed: "+cmp.Or(detail, "an error"), now), now)
+		d.councilStep(w, council.SeatFailed(w.Council, pane, model.FailTurnError, "its turn failed: "+cmp.Or(detail, "an error"), now), now)
 	}
 }
 
@@ -374,9 +375,10 @@ func (d *Daemon) stopCouncil(m proto.CouncilStop) error {
 // handles for the caller to close outside d.mu, which it holds.
 func (d *Daemon) closeSeats(c *model.Council) []Pane {
 	var closing []Pane
-	for _, s := range c.Seats {
-		if s.Pane != "" {
-			closing = append(closing, d.removePane(s.Pane)...)
+	for i := range c.Seats {
+		if pane := c.Seats[i].Pane; pane != "" {
+			c.Seats[i].Pane = ""
+			closing = append(closing, d.removePane(pane)...)
 		}
 	}
 	return closing

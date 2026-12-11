@@ -1156,9 +1156,12 @@ A seat sits out when a usage window of its agent is at or past
 when its CLI is not on PATH or has no read-only mode pitwall knows. A
 council needs two seats that can start, so it refuses with each seat's
 reason below that, and when the tab runs no agent or a council already
-sits there. A seat whose pane exits leaves the council; a chair that goes
-hands the verdict to the next seat. A daemon restart drops the council and
-its seats' panes. Council has no key by default; set `council`
+sits there. A seat whose pane exits or whose turn fails leaves the council; if
+the chair fails before chairing starts the next active seat chairs, and if the
+chair fails (its pane exits or closes, or its turn errors) while writing the
+verdict the council ends with no verdict, keeps the completed rounds, shows the
+failure reason on the chair's row, and offers Ask again. A daemon restart drops
+the council and its seats' panes. Council has no key by default; set `council`
 under `[keys]` to give it one.
 
 In the window, the side panel always lists the Council tab after Crew on
@@ -1188,14 +1191,16 @@ all at the end, Show all renders full Markdown, and a writing seat shows
 its newest words with a blinking cursor only after real text arrives. The
 Verdict card streams the chair's words, renders Markdown when opened, and
 holds Copy and where the verdict was queued (or Send when held, and Ask
-again if the chair failed); Follow up returns to Convene.
+again if the chair failed); a stopped or finished council's footer shows
+Close to return to Convene, and switching tabs keeps what is open in each
+tab's Council view.
 The tab's "…" menu has Ask the council under Second opinion, greyed out
 with the reason when no council can start, and so does a selection in a
 chat reply. While a council sits, the tab's row shows a Council chip with
 how many seats have answered the round, and the chat bar turns a spinner
-beside each seat's current state and the elapsed clock; once the verdict is
-in, the chat bar adds an × button to dismiss it until a new council starts
-on that tab.
+beside each seat's current state (including sat-out seats) and the elapsed
+clock; once the verdict is in, the chat bar adds an × button to dismiss it
+until a new council starts on that tab.
 
 Settings, Council picks the seats from your agent presets, the chair, the
 rounds, whether the verdict goes to the agent by itself, and the usage

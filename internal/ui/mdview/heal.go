@@ -38,55 +38,75 @@ func Heal(src string) string {
 	}
 	body := strings.TrimRight(src, " \t")
 	tail := body[min(start, len(body)):]
+	scan := func(s string) []string {
+		var open []string
+		toggle := func(tok string) {
+			if i := slices.Index(open, tok); i >= 0 {
+				open = slices.Delete(open, i, i+1)
+				return
+			}
+			open = append(open, tok)
+		}
+		lineStart := true
+		for i := 0; i < len(s); {
+			c := s[i]
+			switch {
+			case c == '`':
+				n := len(s[i:]) - len(strings.TrimLeft(s[i:], "`"))
+				j, closed := i+n, false
+				for j < len(s) {
+					if s[j] != '`' {
+						j++
+						continue
+					}
+					m := len(s[j:]) - len(strings.TrimLeft(s[j:], "`"))
+					if m == n {
+						i = j + m
+						closed = true
+						break
+					}
+					j += m
+				}
+				if !closed {
+					open = append(open, s[i:i+n])
+					i = len(s)
+					continue
+				}
+			case c == '~' && strings.HasPrefix(s[i:], "~~"):
+				toggle("~~")
+				i += 2
+			case c == '*':
+				n := len(s[i:]) - len(strings.TrimLeft(s[i:], "*"))
+				if lineStart && n == 1 && i+1 < len(s) && s[i+1] == ' ' {
+					i += 2 // a bullet
+					break
+				}
+				if n >= 2 {
+					toggle("**")
+				}
+				if n%2 == 1 {
+					toggle("*")
+				}
+				i += n
+			case c == '\\':
+				i += 2
+			default:
+				i++
+			}
+			lineStart = c == '\n' || lineStart && c == ' '
+		}
+		return open
+	}
+	open := scan(tail)
+	if len(open) == 0 && strings.HasSuffix(tail, "`") {
+		return src // a closed code span
+	}
 	// A marker run at the very end, after a space or a line start, opens
 	// nothing yet.
 	trimmed := strings.TrimRight(tail, "*~`")
 	if trimmed != tail && (trimmed == "" || strings.ContainsAny(trimmed[len(trimmed)-1:], " \n")) {
 		body = strings.TrimRight(body[:len(body)-(len(tail)-len(trimmed))], " \t")
-		tail = trimmed
-	}
-	var open []string
-	toggle := func(tok string) {
-		if i := slices.Index(open, tok); i >= 0 {
-			open = slices.Delete(open, i, i+1)
-			return
-		}
-		open = append(open, tok)
-	}
-	lineStart := true
-	for i := 0; i < len(tail); {
-		c := tail[i]
-		switch {
-		case c == '`':
-			j := strings.IndexByte(tail[i+1:], '`')
-			if j < 0 {
-				open = append(open, "`")
-				i = len(tail)
-				continue
-			}
-			i += j + 2
-		case c == '~' && strings.HasPrefix(tail[i:], "~~"):
-			toggle("~~")
-			i += 2
-		case c == '*':
-			n := len(tail[i:]) - len(strings.TrimLeft(tail[i:], "*"))
-			if lineStart && n == 1 && i+1 < len(tail) && tail[i+1] == ' ' {
-				i += 2 // a bullet
-				break
-			}
-			if n >= 2 {
-				toggle("**")
-			}
-			if n%2 == 1 {
-				toggle("*")
-			}
-			i += n
-		case c == '\\':
-			i += 2
-		default:
-			i++
-		}
-		lineStart = c == '\n' || lineStart && c == ' '
+		open = scan(trimmed)
 	}
 	if len(open) == 0 && body == strings.TrimRight(src, " \t") {
 		return src
