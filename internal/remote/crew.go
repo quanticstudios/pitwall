@@ -30,11 +30,12 @@ type WorkerCheck struct {
 
 // WorkerPR is the pull request and CI status of a worker tab.
 type WorkerPR struct {
-	Number int           `json:"number"`
-	State  model.PRState `json:"state"`
-	Draft  bool          `json:"draft,omitempty"`
-	URL    string        `json:"url,omitempty"`
-	Checks []WorkerCheck `json:"checks,omitempty"`
+	Number   int           `json:"number"`
+	State    model.PRState `json:"state"`
+	Draft    bool          `json:"draft,omitempty"`
+	URL      string        `json:"url,omitempty"`
+	Checks   []WorkerCheck `json:"checks,omitempty"`
+	MergedAt time.Time     `json:"mergedAt,omitzero"`
 }
 
 // WorkerPRFromModel converts a model.PR into its phone wire shape, redacting
@@ -44,10 +45,11 @@ func WorkerPRFromModel(pr *model.PR) *WorkerPR {
 		return nil
 	}
 	out := &WorkerPR{
-		Number: pr.Number,
-		State:  pr.State,
-		Draft:  pr.Draft,
-		URL:    pr.URL,
+		Number:   pr.Number,
+		State:    pr.State,
+		Draft:    pr.Draft,
+		URL:      pr.URL,
+		MergedAt: pr.MergedAt,
 	}
 	if len(pr.Checks) > 0 {
 		out.Checks = make([]WorkerCheck, len(pr.Checks))
@@ -64,10 +66,11 @@ func (p *WorkerPR) ToModel() *model.PR {
 		return nil
 	}
 	out := &model.PR{
-		Number: p.Number,
-		State:  p.State,
-		Draft:  p.Draft,
-		URL:    p.URL,
+		Number:   p.Number,
+		State:    p.State,
+		Draft:    p.Draft,
+		URL:      p.URL,
+		MergedAt: p.MergedAt,
 	}
 	if len(p.Checks) > 0 {
 		out.Checks = make([]model.Check, len(p.Checks))
@@ -387,7 +390,7 @@ func FeedFromFlowAt(f flow.Feed, now time.Time) *Feed {
 			ID:     s.ID,
 			Name:   cutRunes(logs.Redact(s.Name), 200),
 			Type:   s.Type,
-			Model:  s.Model,
+			Model:  cutRunes(logs.Redact(s.Model), 120),
 			Prompt: cutRunes(logs.Redact(s.Prompt), 600),
 			Start:  s.Start,
 			End:    s.End,

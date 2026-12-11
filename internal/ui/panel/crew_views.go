@@ -281,7 +281,7 @@ func (d *drawer) triageFlightRow(it crewItem, lu *laneUI, listIdx int, now time.
 								gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, roleW)
 								return d.text(d.th.UIFont, unit.Sp(11), d.th.Readable(d.c.muted, rowBg), roleModel, 1)(gtx)
 							}},
-							{gap: gtx.Dp(8), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), d.stateTextColor(it, rowBg, now), crew.StateSummary(w, now), 1)},
+							{gap: gtx.Dp(8), flex: true, w: d.stateSummaryRow(w, d.stateTextColor(it, rowBg, now), unit.Sp(11.5), now)},
 						}
 						if w.State == model.LaneWorking && w.Timebox > 0 {
 							ps = append(ps, part{gap: gtx.Dp(8), w: d.compactTimeboxBar(w, rowBg, now)})
@@ -292,25 +292,7 @@ func (d *drawer) triageFlightRow(it crewItem, lu *laneUI, listIdx int, now time.
 						return rowMid(gtx, ps...)
 					})))
 				} else if it.Subagent != nil {
-					s := it.Subagent
-					st, stLane, ticking := crew.SubagentStatus(s, now)
-					if ticking {
-						d.p.tick = true
-					}
-					stCol := d.subagentStatusColor(stLane, rowBg)
-					prov, meta := d.subagentMeta(s)
-					rows = append(rows, layout.Rigid(pad(3, 0, 0, 24, func(gtx layout.Context) layout.Dimensions {
-						var ps []part
-						if prov != "" {
-							ps = append(ps, part{w: d.providerMark(prov, 14)})
-						}
-						ps = append(ps, part{gap: gapIf(len(ps) > 0, gtx.Dp(6)), w: d.subagentTag()})
-						if meta != "" {
-							ps = append(ps, part{gap: gtx.Dp(6), w: d.text(d.th.UIFont, unit.Sp(11), d.th.Readable(d.c.muted, rowBg), meta, 1)})
-						}
-						ps = append(ps, part{gap: gtx.Dp(8), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), stCol, st, 1)})
-						return rowMid(gtx, ps...)
-					})))
+					rows = append(rows, layout.Rigid(pad(3, 0, 0, 24, d.subagentMetaRow(it.Subagent, rowBg, now, nil, 14, unit.Sp(11), unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), true))))
 				}
 
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
@@ -425,24 +407,7 @@ func (d *drawer) triageLandedItem(it crewItem, listIdx int, now time.Time) layou
 								return rowMid(gtx, ps...)
 							})))
 						} else if it.Subagent != nil {
-							s := it.Subagent
-							st, stLane, _ := crew.SubagentStatus(s, now)
-							stCol := d.subagentStatusColor(stLane, rowBg)
-							prov, meta := d.subagentMeta(s)
-							rows = append(rows, layout.Rigid(pad(2, 0, 0, 24, func(gtx layout.Context) layout.Dimensions {
-								var ps []part
-								if prov != "" {
-									ps = append(ps, part{w: d.providerMark(prov, 13)})
-								}
-								ps = append(ps, part{gap: gapIf(len(ps) > 0, gtx.Dp(6)), w: d.subagentTag()})
-								if meta != "" {
-									ps = append(ps, part{gap: gtx.Dp(6), flex: true, w: d.text(d.th.UIFont, unit.Sp(11), d.c.quiet, meta, 1)})
-								} else {
-									ps = append(ps, part{flex: true, w: spacer1})
-								}
-								ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.UIFont, unit.Sp(11), stCol, st, 1)})
-								return rowMid(gtx, ps...)
-							})))
+							rows = append(rows, layout.Rigid(pad(2, 0, 0, 24, d.subagentMetaRow(it.Subagent, rowBg, now, nil, 13, unit.Sp(11), unit.Sp(11), d.c.quiet, false))))
 						}
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 					}, func(sz image.Point) {
@@ -583,29 +548,7 @@ func (d *drawer) listCard(it crewItem, lu *laneUI, topRule bool, listIdx int, no
 						rows = append(rows, layout.Rigid(pad(6, 0, 0, 0, d.listTimeboxBar(w, rowBg, now))))
 					}
 				} else if it.Subagent != nil {
-					s := it.Subagent
-					st, stLane, ticking := crew.SubagentStatus(s, now)
-					if ticking {
-						d.p.tick = true
-					}
-					stCol := d.subagentStatusColor(stLane, rowBg)
-					prov, meta := d.subagentMeta(s)
-					rows = append(rows, layout.Rigid(pad(6, 0, 0, 0, func(gtx layout.Context) layout.Dimensions {
-						ps := []part{
-							{w: d.listStatusMark(it, rowBg)},
-						}
-						if prov != "" {
-							ps = append(ps, part{gap: gtx.Dp(6), w: d.providerMark(prov, 14)})
-						}
-						ps = append(ps, part{gap: gtx.Dp(6), w: d.subagentTag()})
-						if meta != "" {
-							ps = append(ps, part{gap: gtx.Dp(6), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), meta, 1)})
-						} else {
-							ps = append(ps, part{flex: true, w: spacer1})
-						}
-						ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.UIFont, unit.Sp(11.5), stCol, st, 1)})
-						return rowMid(gtx, ps...)
-					})))
+					rows = append(rows, layout.Rigid(pad(6, 0, 0, 0, d.subagentMetaRow(it.Subagent, rowBg, now, d.listStatusMark(it, rowBg), 14, unit.Sp(11.5), unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), false))))
 				}
 
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
@@ -858,14 +801,53 @@ func (d *drawer) fillRowBg(gtx layout.Context, sz image.Point, bg color.NRGBA, o
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 }
 
+func (d *drawer) stateSummaryRow(w *Worker, col color.NRGBA, sp unit.Sp, now time.Time) layout.Widget {
+	lead, tail := crew.StateSummaryParts(w, now)
+	if tail == "" {
+		return d.text(d.th.UIFont, sp, col, lead, 1)
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return rowMid(gtx,
+			part{flex: true, w: d.text(d.th.UIFont, sp, col, lead, 1)},
+			part{gap: gtx.Dp(4), w: d.text(d.th.UIFont, sp, col, tail, 1)},
+		)
+	}
+}
+
 func (d *drawer) workerRoleModel(w *Worker) (face *model.AgentFace, text string) {
 	if w == nil {
 		return nil, ""
 	}
 	face = sidebar.FaceFor(nil, w.Agent, w.Face)
 	role := crew.RoleTitle(w.Agent, face)
-	mdl := cmp.Or(chatin.DriverLabel(w.Model, w.Effort), w.Driver)
+	mdl := cmp.Or(chatin.DriverLabel(crew.RosterModelName(w.Model), w.Effort), w.Driver)
 	return face, crew.RoleModelText(role, mdl, w.Provider)
+}
+
+func (d *drawer) subagentMetaRow(s *flow.Subagent, rowBg color.NRGBA, now time.Time, lead layout.Widget, iconDp unit.Dp, metaSp, statusSp unit.Sp, metaCol color.NRGBA, statusFlex bool) layout.Widget {
+	st, stLane, ticking := crew.SubagentStatus(s, now)
+	if ticking {
+		d.p.tick = true
+	}
+	stCol := d.subagentStatusColor(stLane, rowBg)
+	prov, meta := d.subagentMeta(s)
+	return func(gtx layout.Context) layout.Dimensions {
+		var ps []part
+		if lead != nil {
+			ps = append(ps, part{w: lead})
+		}
+		if prov != "" {
+			ps = append(ps, part{gap: gapIf(len(ps) > 0, gtx.Dp(6)), w: d.providerMark(prov, iconDp)})
+		}
+		ps = append(ps, part{gap: gapIf(len(ps) > 0, gtx.Dp(6)), w: d.subagentTag()})
+		if meta != "" {
+			ps = append(ps, part{gap: gtx.Dp(6), flex: !statusFlex, w: d.text(d.th.UIFont, metaSp, metaCol, meta, 1)})
+		} else if !statusFlex {
+			ps = append(ps, part{flex: true, w: spacer1})
+		}
+		ps = append(ps, part{gap: gtx.Dp(8), flex: statusFlex, w: d.text(d.th.UIFont, statusSp, stCol, st, 1)})
+		return rowMid(gtx, ps...)
+	}
 }
 
 func (d *drawer) subagentMeta(s *flow.Subagent) (model.Provider, string) {
@@ -878,9 +860,9 @@ func (d *drawer) subagentMeta(s *flow.Subagent) (model.Provider, string) {
 	}
 	var mdl string
 	if s != nil && s.Model != "" {
-		mdl = chatin.DriverLabel(s.Model, "")
+		mdl = chatin.DriverLabel(crew.RosterModelName(s.Model), "")
 	} else if d.in != nil && d.in.Pane != nil && d.in.Pane.Model != "" {
-		mdl = chatin.DriverLabel(d.in.Pane.Model, d.in.Pane.Effort)
+		mdl = chatin.DriverLabel(crew.RosterModelName(d.in.Pane.Model), d.in.Pane.Effort)
 	}
 	var typ string
 	if s != nil {

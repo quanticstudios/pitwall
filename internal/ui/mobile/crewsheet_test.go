@@ -1089,6 +1089,12 @@ func TestCrewSheetFleetFallbackAndQueuedTasks(t *testing.T) {
 
 	c := newChat("lead")
 	c.sheet.open = true
+	c.feed = &flow.Feed{
+		Provider: model.ProviderAntigravity,
+		Subagents: []flow.Subagent{
+			{ID: "sa-agy", Name: "Codebase Researcher", Type: "research", Model: "neon", Start: now.Add(-3 * time.Minute)},
+		},
+	}
 	env := chatEnv{
 		Open:   true,
 		Online: true,
@@ -1174,6 +1180,7 @@ func TestCrewSheetFleetFallbackAndQueuedTasks(t *testing.T) {
 		"Docs: phone pairing",
 		"Docs writer · Sonnet high",
 		"after ENG-3744 · 6m",
+		"research · Gemini 4 Neon",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("phone Crew sheet missing %q in: %s", want, got)

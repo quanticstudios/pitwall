@@ -301,3 +301,26 @@ func TestTranscriptSubagents(t *testing.T) {
 		t.Fatalf("End(TurnInterrupted) failed %d subagents, want 2", failed)
 	}
 }
+
+func TestTranscriptSubagentModelPreserved(t *testing.T) {
+	tr := NewTranscript()
+	tr.Line([]byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-22T16:53:29Z","content":"check"}`))
+	tr.Line([]byte(`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-22T16:53:30Z","model":"gemini-4-neon-high","tool_calls":[{"name":"invoke_subagent","args":{"Role":"Codebase Researcher","TypeName":"research","Model":"pro","Prompt":"scan"}}]}`))
+	es := tr.Line([]byte(`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-22T16:53:31Z","content":"Created the following subagent:\n{\"conversationId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"}"}`))
+	var tool *session.ToolCall
+	for _, e := range es {
+		if e.Tool != nil && e.Tool.ToolName == "Agent" {
+			tool = e.Tool
+		}
+	}
+	if tool == nil {
+		t.Fatalf("missing Agent tool event in %+v", es)
+	}
+	var in map[string]string
+	if err := json.Unmarshal(tool.Input, &in); err != nil {
+		t.Fatal(err)
+	}
+	if in["description"] != "Codebase Researcher" || in["subagent_type"] != "research" || in["model"] != "pro" {
+		t.Fatalf("normalized invoke_subagent input = %v, want model=pro", in)
+	}
+}

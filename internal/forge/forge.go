@@ -28,7 +28,7 @@ var (
 )
 
 // Fields describes the sidebar fields accepted by Parse.
-const Fields = "number,state,isDraft,url,reviewDecision,mergeable,statusCheckRollup,mergeStateStatus,latestReviews,headRefOid,baseRefName,commits"
+const Fields = "number,state,isDraft,url,reviewDecision,mergeable,statusCheckRollup,mergeStateStatus,latestReviews,headRefOid,baseRefName,commits,mergedAt"
 
 // View is the pull request of the branch checked out at dir, nil when it
 // has none.
@@ -130,6 +130,7 @@ type ghPR struct {
 	MergeState     string     `json:"mergeStateStatus"` // CLEAN, BEHIND, BLOCKED, DIRTY, DRAFT, UNKNOWN, UNSTABLE...
 	Head           string     `json:"headRefOid"`
 	Base           string     `json:"baseRefName"`
+	MergedAt       time.Time  `json:"mergedAt"`
 	Reviews        []ghReview `json:"latestReviews"`
 	Commits        []ghCommit `json:"commits"`
 	Checks         []ghCheck  `json:"statusCheckRollup"`
@@ -213,7 +214,7 @@ func parse(g ghPR) model.PR {
 			}
 		}
 	}
-	pr.Head, pr.Base = g.Head, g.Base
+	pr.Head, pr.Base, pr.MergedAt = g.Head, g.Base, g.MergedAt
 	pr.Reason, pr.Detail = readiness(g, pr)
 	return pr
 }

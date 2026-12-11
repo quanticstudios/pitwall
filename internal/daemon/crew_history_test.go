@@ -68,7 +68,8 @@ func TestWorkerHistoryLifecycleAndPersistence(t *testing.T) {
 	step(t0.Add(5*time.Minute), model.StateWorking, nil)
 	step(t0.Add(10*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PROpen, Checks: []model.Check{{State: model.CheckPending}}})
 	step(t0.Add(15*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PROpen, Checks: []model.Check{{State: model.CheckPass}}})
-	step(t0.Add(20*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PRMerged})
+	mergedAt := t0.Add(18 * time.Minute)
+	step(t0.Add(20*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PRMerged, MergedAt: mergedAt})
 
 	st = d.state()
 	hist = st.WorkerHistory[workerWS]
@@ -80,6 +81,9 @@ func TestWorkerHistoryLifecycleAndPersistence(t *testing.T) {
 		if hist[i].State != w {
 			t.Fatalf("WorkerHistory[%d] = %q, want %q", i, hist[i].State, w)
 		}
+	}
+	if last := hist[len(hist)-1]; !last.At.Equal(mergedAt) {
+		t.Fatalf("LaneMerged At = %v, want PR.MergedAt %v", last.At, mergedAt)
 	}
 
 	// Survives JSON save/load (daemon and GUI restarts).

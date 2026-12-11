@@ -472,7 +472,7 @@ func (u *ui) crewWorkersAt(st *model.State, ws model.Workspace, now time.Time) [
 		}
 	}
 	rows := st.WorkRail(ws.ID, host)
-	g := graph.Build(graph.Input{State: *st, Now: now, Orchestrator: ws.ID})
+	g := graph.Build(graph.Input{State: *st, Settings: u.cfg, Now: now, Orchestrator: ws.ID})
 	lanesByWS := map[string]*graph.Lane{}
 	var queuedLanes []*graph.Lane
 	for _, l := range g.Lanes() {
@@ -606,9 +606,14 @@ func (u *ui) crewWorker(st *model.State, w *model.Workspace, row model.Worker, w
 	}
 	if chatID != "" {
 		if c := findChat(st, chatID); c != nil {
-			prov = cmp.Or(prov, c.Provider)
-			mdl = cmp.Or(mdl, c.Model)
-			eff = cmp.Or(eff, c.Effort)
+			prov = cmp.Or(c.Provider, prov)
+			if c.Model != "" {
+				if c.Model != mdl {
+					eff = c.Effort
+				}
+				mdl = c.Model
+			}
+			eff = cmp.Or(c.Effort, eff)
 		}
 	}
 	if prov == "" && act != nil {

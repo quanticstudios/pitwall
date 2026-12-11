@@ -169,9 +169,7 @@ func (a *antigravity) line(b *builder, line []byte) {
 				}
 				_ = json.Unmarshal(c.Args, &in)
 				sa = b.spawn(ts, id, in.Role, in.TypeName, in.Prompt)
-				if mdl := strings.TrimSpace(in.Model); mdl != "" && !strings.EqualFold(mdl, "inherit") {
-					sa.Model = mdl
-				}
+				sa.Model = cleanSubagentModel(in.Model)
 			}
 			a.pending = append(a.pending, agyPending{callID: id, sub: sa})
 		}

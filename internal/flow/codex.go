@@ -206,7 +206,7 @@ func (c *codex) function(b *builder, ts time.Time, p codexPayload, args json.Raw
 		}
 		_ = json.Unmarshal(args, &in)
 		s := b.spawn(ts, p.CallID, in.TaskName, in.AgentType, in.Message)
-		s.Model = strings.TrimSpace(in.Model)
+		s.Model = cleanSubagentModel(in.Model)
 		s.key = in.TaskName
 	}
 }

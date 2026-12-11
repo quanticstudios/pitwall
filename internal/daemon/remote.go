@@ -195,6 +195,7 @@ func (d *Daemon) remoteServer() *remote.Server {
 		Changed:     d.phoneChanged,
 		Fleet: &remote.FleetSource{
 			State:    ctlHub{d}.FleetState,
+			Settings: ctlHub{d}.Settings,
 			Messages: d.phoneFleetMessages,
 			Watch:    d.watchFleetMessages,
 		},

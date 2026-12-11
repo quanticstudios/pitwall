@@ -175,7 +175,7 @@ func (u *ui) syncFleetScope(st *model.State) {
 
 func (u *ui) applyDefaultFleetScope(st *model.State, now time.Time) {
 	fs := fleetState(st, u.nav.session)
-	g := graph.Build(graph.Input{State: fs, Now: now})
+	g := graph.Build(graph.Input{State: fs, Settings: u.cfg, Now: now})
 	scope := defaultFleetScope(fs, g, u.nav.workspace)
 	u.fleet.view.Scope = scope
 	u.fleet.view.FallbackAll = scope == ""
@@ -624,7 +624,7 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 	}
 	u.fleet.cacheBuilds++
 	fs := fleetState(st, u.nav.session)
-	g := graph.Build(graph.Input{State: fs, Now: now})
+	g := graph.Build(graph.Input{State: fs, Settings: u.cfg, Now: now})
 	orchestrators := g.Orchestrators
 	if owner := u.fleet.savedOwner; owner != "" && !slices.ContainsFunc(orchestrators, func(o graph.Orchestrator) bool { return o.ID == owner }) {
 		if w := fs.Workspace(owner); w != nil {
@@ -634,7 +634,7 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 	scope := u.fleet.view.Scope
 	if scope != "" {
 		if slices.ContainsFunc(orchestrators, func(o graph.Orchestrator) bool { return o.ID == scope }) {
-			g = graph.Build(graph.Input{State: fs, Orchestrator: scope, Now: now})
+			g = graph.Build(graph.Input{State: fs, Settings: u.cfg, Orchestrator: scope, Now: now})
 		} else {
 			u.fleet.view.Scope = ""
 		}

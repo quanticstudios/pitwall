@@ -346,7 +346,8 @@ const Version = 18
 // Level 133 added Workspace.FocusedAt: when a window last showed the tab's
 // agent focused, which the agent switcher orders by.
 //
-// Level 134 added FleetTask.QueuedAt so queued fleet tasks track time in state.
+// Level 134 added FleetTask.QueuedAt and PR.MergedAt so queued tasks and merged
+// PRs track their true state timestamps.
 const Level = 134
 
 // CacheRecapLevel is the level that added CacheRecap.
