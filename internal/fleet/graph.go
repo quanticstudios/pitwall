@@ -273,7 +273,7 @@ func Build(in Input) Graph {
 				orch.Workers++
 				continue
 			}
-			lanes = append(lanes, queued(st, plan, o, t))
+			lanes = append(lanes, queued(st, plan, o, t, in.Now))
 			orch.Queued++
 		}
 		for _, w := range st.Workspaces {
@@ -331,6 +331,11 @@ func provider(st model.State, ws string) model.Provider {
 	for _, p := range st.Panes {
 		if p.WorkspaceID == ws && p.Provider != "" {
 			return p.Provider
+		}
+	}
+	for _, c := range st.Chats {
+		if c.WorkspaceID == ws && c.Provider != "" {
+			return c.Provider
 		}
 	}
 	for _, a := range st.Activities {
@@ -431,8 +436,16 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 		PrevPreset: w.Lane.PrevDriver, PrevModel: w.Lane.PrevModel, Reason: w.Lane.RouteReason,
 	}
 	for _, p := range st.Panes {
-		if p.WorkspaceID == w.ID && l.Driver.Model == "" {
-			l.Driver.Model, l.Driver.Effort = p.Model, cmp.Or(l.Driver.Effort, p.Effort)
+		if p.WorkspaceID == w.ID {
+			l.Driver.Model = cmp.Or(l.Driver.Model, p.Model)
+			l.Driver.Effort = cmp.Or(l.Driver.Effort, p.Effort)
+		}
+	}
+	for _, c := range st.Chats {
+		if (w.Chat != "" && c.ID == w.Chat) || c.WorkspaceID == w.ID {
+			l.Driver.Provider = cmp.Or(l.Driver.Provider, c.Provider)
+			l.Driver.Model = cmp.Or(l.Driver.Model, c.Model)
+			l.Driver.Effort = cmp.Or(l.Driver.Effort, c.Effort)
 		}
 	}
 	if len(w.Lane.Stages) > 0 {
@@ -514,7 +527,7 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	return l
 }
 
-func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTask) *Lane {
+func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTask, now time.Time) *Lane {
 	title, titleFrom := strings.TrimSpace(t.Title), ""
 	if title != "" {
 		titleFrom = "task"
@@ -525,7 +538,11 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 	}
 	l := &Lane{
 		ID: owner + "/" + t.ID, Owner: owner, Task: t.ID, Ticket: t.Ticket, Title: title, TitleFrom: titleFrom,
-		Onto: t.Onto, Queued: true, Lane: t.Lane, Driver: Driver{Preset: t.Driver},
+		Onto: t.Onto, Queued: true, Lane: t.Lane,
+		StateSince: t.QueuedAt,
+	}
+	if !l.StateSince.IsZero() && !now.IsZero() {
+		l.StateFor = max(0, now.Sub(l.StateSince))
 	}
 	if len(t.Stages) > 0 {
 		l.Agent = t.Stages[0]
@@ -534,9 +551,11 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 		l.StageChain = strings.Join(t.Stages, " → ")
 		l.Stages = make([]StageInfo, len(t.Stages))
 		for i, name := range t.Stages {
-			l.Stages[i] = StageInfo{Agent: name, Face: faceFromState(st, name, nil)}
+			cast := strings.TrimSpace(plan.Cast[name])
+			l.Stages[i] = StageInfo{Agent: name, Face: faceFromState(st, name, nil), Model: cast, Provider: modelProvider(cast)}
 		}
 	}
+	l.Driver = queuedDriver(t.Driver, plan.Cast[l.Agent])
 	for _, w := range t.WaitsFor {
 		dep := Wait{Task: w.Task, Until: w.Until}
 		if d := plan.Task(w.Task); d != nil {
@@ -548,6 +567,71 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 		l.WaitsFor = append(l.WaitsFor, dep)
 	}
 	return l
+}
+
+func modelProvider(raw string) model.Provider {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if m, ok := roster.ModelByID(strings.ToLower(raw)); ok {
+		return FamilyProvider(m.Family)
+	}
+	if id := MatchModelID("", raw); id != "" {
+		if m, ok := roster.ModelByID(id); ok {
+			return FamilyProvider(m.Family)
+		}
+	}
+	for _, tok := range strings.FieldsFunc(strings.ToLower(raw), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	}) {
+		switch tok {
+		case "claude":
+			return model.ProviderClaude
+		case "codex", "openai", "gpt":
+			return model.ProviderCodex
+		case "agy", "antigravity", "gemini":
+			return model.ProviderAntigravity
+		case "pi":
+			return model.ProviderPi
+		case "omp":
+			return model.ProviderOmp
+		case "opencode":
+			return model.ProviderOpenCode
+		case "cursor":
+			return model.ProviderCursor
+		case "amp":
+			return model.ProviderAmp
+		case "aider":
+			return model.ProviderAider
+		}
+	}
+	return ""
+}
+
+func queuedDriver(preset, castModel string) Driver {
+	drv := Driver{Preset: preset}
+	if raw := strings.TrimSpace(preset); raw != "" {
+		drv.Provider = modelProvider(raw)
+		if id := MatchModelID("", raw); id != "" {
+			if strings.ContainsAny(raw, " \t") {
+				drv.Model = id
+			} else {
+				drv.Model = raw
+			}
+			for _, tok := range strings.Fields(strings.ToLower(raw)) {
+				switch tok {
+				case "low", "medium", "high", "xhigh", "max":
+					drv.Effort = tok
+				}
+			}
+		}
+	}
+	if cast := strings.TrimSpace(castModel); cast != "" {
+		drv.Model = cmp.Or(drv.Model, cast)
+		drv.Provider = cmp.Or(drv.Provider, modelProvider(cast))
+	}
+	return drv
 }
 
 // group sorts lanes into repos, stacks and rings. A plan stack with a

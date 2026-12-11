@@ -3074,19 +3074,23 @@ minutes without a report), and otherwise restores the tab's last choice.
   **Landed today** with group counts instead of a legend. **Needs you** answers
   in place with numbered buttons (`1 Allow`, `2 Deny`, `3 Always allow` when
   offered) and shows silent workers as `stopped 6m, no report` with **Ask for
-  status** and **Open tab**. **In flight** takes two lines a worker: the title,
-  then agent, model, state and a small timebox bar. **Landed today** folds into
-  one line you can click to open.
-- **List** shows each worker's title, ticket, six-stage segment bar
-  (`Claimed`, `Working`, `Pushed`, `PR`, `CI`, `Merged`) with stage labels on
-  hover and a readable legend below, role and model, state and time, and a
-  timebox bar that is never red on a finished row.
+  status** and **Open tab** (redrawing when a worker crosses two minutes). **In
+  flight** takes two lines a worker: the title, then agent, model, state and a
+  small timebox bar. **Landed today** counts only work that landed today in
+  local time and folds into one line you can click to open.
+- **List** shows active and finished workers (excluding queued plan tasks) with
+  each worker's title, ticket, six-stage segment bar (`Claimed`, `Working`,
+  `Pushed`, `PR`, `CI`, `Merged`) with stage labels on hover and a readable
+  legend below, role and model, state and time, and a timebox bar that is never
+  red on a finished row.
 
-Every row in both views and in the phone Crew sheet shows the worker's role
-face with its model corner badge and words (such as `Engineer · Opus high`),
-along with its state, elapsed time in state (`working 22m`, `idle 4m`), and why
+Every row in both views and in the phone Crew sheet (including queued plan
+tasks) shows the worker's role face with its model corner badge and words (such
+as `Engineer · Opus high`), along with its state, elapsed time in state
+(`working 22m`, `idle 4m`, `merged 48m · #709`, `after ENG-3744 · 7m`), and why
 an idle worker stopped (`reported 1m: ...`, `stopped 3m, no report`, `done 4m,
-not pushed`, or `background shell 2m`).
+not pushed`, or `background shell 2m`). Subagent rows show their known type,
+provider and model.
 
 #### Fleet view
 

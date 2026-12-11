@@ -212,10 +212,12 @@ func (c *claude) toolUse(b *builder, e claudeEntry, bl claudeBlock) {
 		var in struct {
 			Description string `json:"description"`
 			Type        string `json:"subagent_type"`
+			Model       string `json:"model"`
 			Prompt      string `json:"prompt"`
 		}
 		_ = json.Unmarshal(bl.Input, &in)
-		b.spawn(ts, bl.ID, in.Description, in.Type, in.Prompt)
+		sa := b.spawn(ts, bl.ID, in.Description, in.Type, in.Prompt)
+		sa.Model = strings.TrimSpace(in.Model)
 	case "Workflow":
 		// The run's own row; resolve adds its agents.
 		var in struct {

@@ -246,12 +246,15 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 		}
 
 		if lu.btn.Clicked(gtx) {
+			if it.Worker != nil && it.Worker.QueuedTask {
+				continue
+			}
 			lu.open = !lu.open
 			if !lu.open {
 				lu.confirmKill = false
 			}
 		}
-		if lu.open && it.Worker != nil {
+		if lu.open && it.Worker != nil && !it.Worker.QueuedTask {
 			c.handleCrewLaneClicks(gtx, env, it, lu)
 			if it.State != model.LaneNeedsYou {
 				c.maybeFetchPeek(env, it, lu, now)
@@ -933,10 +936,10 @@ func (c *chatView) crewLaneCard(gtx C, th *theme.Theme, env chatEnv, it crew.Ite
 			rowItem := mergeFleetCrewItem(it, fl)
 			children := []layout.FlexChild{
 				layout.Rigid(func(gtx C) D {
-					return crewLaneBarAt(gtx, th, rowItem, lu, cardFill, segs, mergedPos, hasMerged, crewBadges(fl, now), now)
+					return crewLaneBar(gtx, th, rowItem, lu, cardFill, segs, mergedPos, hasMerged, crewBadges(fl, now), now)
 				}),
 			}
-			if lu.open {
+			if lu.open && (it.Worker == nil || !it.Worker.QueuedTask) {
 				children = append(children,
 					layout.Rigid(func(gtx C) D { return divider(gtx, th.BorderSubtle) }),
 					layout.Rigid(func(gtx C) D { return c.crewLaneDrawer(gtx, th, env, it, lu, now, true) }),
@@ -952,48 +955,10 @@ func mergeFleetCrewItem(it crew.Item, fl *graph.Lane) crew.Item {
 		return it
 	}
 	w := *it.Worker
-	if w.Title == "" && fl.Title != "" {
-		w.Title = fl.Title
-		it.Name = fl.Title
-	}
-	if w.Ticket == "" {
-		w.Ticket = fl.Ticket
-	}
-	role := fl.Agent
-	if fl.CurrentStage != "" && fl.CurrentStage != "done" {
-		role = fl.CurrentStage
-	}
-	if w.Agent == "" {
-		w.Agent = role
-	}
-	if w.Face == nil && fl.Face != nil {
-		w.Face = fl.Face
-	}
-	w.Provider = cmp.Or(w.Provider, fl.Driver.Provider)
-	w.Model = cmp.Or(w.Model, fl.Driver.Model)
-	w.Effort = cmp.Or(w.Effort, fl.Driver.Effort)
-	w.Driver = cmp.Or(w.Driver, fl.Driver.Preset)
-	if w.Stage == graph.StageQueued && fl.Stage != graph.StageQueued {
-		w.Stage = fl.Stage
-	}
-	if w.Timebox == 0 {
-		w.Timebox = fl.Timebox
-	}
-	if w.Elapsed == 0 {
-		w.Elapsed = fl.Elapsed
-	}
-	if w.StateSince.IsZero() {
-		w.StateSince = fl.StateSince
-	}
-	if w.Idle == "" {
-		w.Idle = fl.Idle
-	}
-	if w.ReportLine == "" {
-		w.ReportLine = fl.ReportLine
-	}
-	w.Silent = w.Silent || fl.Silent
-	if len(w.FailedChecks) == 0 && len(fl.FailedChecks) > 0 {
-		w.FailedChecks = fl.FailedChecks
+	hadTitle := w.Title != ""
+	crew.FillFromFleetLane(&w, fl)
+	if !hadTitle && w.Title != "" {
+		it.Name = w.Title
 	}
 	it.Worker = &w
 	return it
@@ -1001,11 +966,7 @@ func mergeFleetCrewItem(it crew.Item, fl *graph.Lane) crew.Item {
 
 // crewLaneBar draws the phone lane row with role, model, state, time and idle
 // reason, plus the shared time track. Hit target is at least 50dp tall.
-func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill color.NRGBA, segs []crew.Seg, mergedPos float32, hasMerged bool, badges laneBadges) D {
-	return crewLaneBarAt(gtx, th, it, lu, cardFill, segs, mergedPos, hasMerged, badges, gtx.Now)
-}
-
-func crewLaneBarAt(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill color.NRGBA, segs []crew.Seg, mergedPos float32, hasMerged bool, badges laneBadges, now time.Time) D {
+func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill color.NRGBA, segs []crew.Seg, mergedPos float32, hasMerged bool, badges laneBadges, now time.Time) D {
 	spinning := crew.IsWorkingLane(it)
 	return lu.btn.Layout(gtx, func(gtx C) D {
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -1042,8 +1003,14 @@ func crewLaneBarAt(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFil
 								})
 							})
 						}),
-						layout.Rigid(layout.Spacer{Width: 6}.Layout),
-						layout.Rigid(func(gtx C) D { return glyph(gtx, chev, 15, th.Muted) }),
+						layout.Rigid(func(gtx C) D {
+							if it.Worker != nil && it.Worker.QueuedTask {
+								return D{}
+							}
+							return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
+								return glyph(gtx, chev, 15, th.Muted)
+							})
+						}),
 					)
 				}),
 			}
@@ -1051,14 +1018,7 @@ func crewLaneBarAt(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFil
 				w := it.Worker
 				face := sidebar.FaceFor(nil, w.Agent, w.Face)
 				role := crew.RoleTitle(w.Agent, face)
-				mdl := ""
-				if w.Model != "" {
-					mdl = chatin.DriverLabel(w.Model, w.Effort)
-				} else if w.Driver != "" {
-					mdl = w.Driver
-				} else if badges.driver != "" {
-					mdl = badges.driver
-				}
+				mdl := cmp.Or(chatin.DriverLabel(w.Model, w.Effort), w.Driver, badges.driver)
 				roleModel := crew.RoleModelText(role, mdl, w.Provider)
 				stateTxt := crew.StateSummary(w, now)
 				stateCol := th.Readable(crewStateColor(th, w, now), cardFill)
@@ -1102,13 +1062,44 @@ func crewLaneBarAt(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFil
 						}),
 					)
 				}
+			} else if it.Subagent != nil {
+				s := it.Subagent
+				st, stLane, _ := crew.SubagentStatus(s, now)
+				mdl := chatin.DriverLabel(s.Model, "")
+				meta := crew.RoleModelText(s.Type, mdl, "")
+				if meta != "" || st != "" {
+					stCol := th.Readable(crewLaneColor(th, stLane), cardFill)
+					rows = append(rows,
+						layout.Rigid(layout.Spacer{Height: 4}.Layout),
+						layout.Rigid(func(gtx C) D {
+							return layout.Inset{Left: 22}.Layout(gtx, func(gtx C) D {
+								var ps []layout.FlexChild
+								if meta != "" {
+									ps = append(ps, layout.Flexed(1, func(gtx C) D {
+										return label(gtx, th, th.UIFont, 12, th.Readable(th.Muted, cardFill), 1, meta)
+									}))
+								} else {
+									ps = append(ps, layout.Flexed(1, func(gtx C) D { return D{} }))
+								}
+								if st != "" {
+									ps = append(ps, layout.Rigid(layout.Spacer{Width: 8}.Layout), layout.Rigid(func(gtx C) D {
+										return label(gtx, th, weight(th.UIFont, font.Medium), 12, stCol, 1, st)
+									}))
+								}
+								return midFlex(gtx, ps...)
+							})
+						}),
+					)
+				}
 			}
-			rows = append(rows,
-				layout.Rigid(layout.Spacer{Height: 6}.Layout),
-				layout.Rigid(func(gtx C) D {
-					return crewTrack(gtx, th, cardFill, segs, mergedPos, hasMerged)
-				}),
-			)
+			if it.Worker == nil || !it.Worker.QueuedTask {
+				rows = append(rows,
+					layout.Rigid(layout.Spacer{Height: 6}.Layout),
+					layout.Rigid(func(gtx C) D {
+						return crewTrack(gtx, th, cardFill, segs, mergedPos, hasMerged)
+					}),
+				)
+			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 		})
 		call := m.Stop()

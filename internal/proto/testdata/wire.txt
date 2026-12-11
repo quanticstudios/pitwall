@@ -1,4 +1,4 @@
-18.133
+18.134
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -28,7 +28,7 @@ model.FleetPlan{Stacks []model.FleetStack; Tasks []model.FleetTask; Cast map[str
 model.FleetRejection{Preset string; Reason string; UsageUnknown bool}
 model.FleetRoute{UsageUnknown bool; Rejected []model.FleetRejection}
 model.FleetStack{Name string; Branch string; Base string; PR int; Pull *model.PR}
-model.FleetTask{ID string; Ticket string; Title string; Stack string; Lane string; Driver string; Stages []string; Branch string; Onto string; WaitsFor []model.FleetWait; Workspace string; Outcome *model.FleetOutcome}
+model.FleetTask{ID string; Ticket string; Title string; Stack string; Lane string; Driver string; Stages []string; Branch string; Onto string; WaitsFor []model.FleetWait; Workspace string; QueuedAt time.Time; Outcome *model.FleetOutcome}
 model.FleetWait{Task string; Until model.WaitUntil}
 model.Form{ID string; WorkspaceID string; PaneID string; Spec string; Title string; Waits bool; OpenedAt time.Time}
 model.Headline{Turn string; Text string}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/roster"
 	"github.com/quanticstudios/pitwall/internal/session"
 )
 
@@ -30,6 +31,9 @@ func ModelName(id string) string {
 	}
 	if name, ok := modelAliases[strings.ToLower(id)]; ok {
 		return name + wide
+	}
+	if m, ok := roster.ModelByID(strings.ToLower(id)); ok && m.Label != "" {
+		return m.Label + wide
 	}
 	short := id
 	if strings.HasPrefix(strings.ToLower(short), "claude-") {

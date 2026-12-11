@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -84,10 +85,9 @@ func StageIndex(st fleet.Stage) int {
 	return int(st - fleet.StageClaimed)
 }
 
-// WorkerStateDuration returns how long w has been in its current state at now.
-func WorkerStateDuration(w *Worker, now time.Time) time.Duration {
-	if w == nil || w.QueuedTask || now.IsZero() {
-		return 0
+func workerStateSince(w *Worker) time.Time {
+	if w == nil {
+		return time.Time{}
 	}
 	since := w.StateSince
 	if since.IsZero() && w.State == model.LaneNeedsYou && w.Activity != nil && !w.Activity.UpdatedAt.IsZero() {
@@ -112,6 +112,15 @@ func WorkerStateDuration(w *Worker, now time.Time) time.Duration {
 	if since.IsZero() {
 		since = w.StartedAt
 	}
+	return since
+}
+
+// WorkerStateDuration returns how long w has been in its current state at now.
+func WorkerStateDuration(w *Worker, now time.Time) time.Duration {
+	if w == nil || now.IsZero() {
+		return 0
+	}
+	since := workerStateSince(w)
 	if since.IsZero() {
 		return 0
 	}
@@ -179,6 +188,23 @@ func WorkerSilent(w *Worker, now time.Time) bool {
 	return w.Idle == fleet.IdleSilent && WorkerStage(w) < fleet.StagePR && WorkerStateDuration(w, now) >= fleet.SilentAfter
 }
 
+// workerSilentAt returns when an idle-silent worker crosses fleet.SilentAfter,
+// or zero when it is not waiting on that threshold at now.
+func workerSilentAt(w *Worker, now time.Time) time.Time {
+	if w == nil || w.QueuedTask || w.Silent || w.Idle != fleet.IdleSilent || WorkerStage(w) >= fleet.StagePR {
+		return time.Time{}
+	}
+	since := workerStateSince(w)
+	if since.IsZero() {
+		return time.Time{}
+	}
+	at := since.Add(fleet.SilentAfter)
+	if !at.After(now) {
+		return time.Time{}
+	}
+	return at
+}
+
 // NeedsAttention reports whether it belongs in Needs you (asking for input,
 // approval, form, or silent past fleet.SilentAfter).
 func NeedsAttention(it Item, now time.Time) bool {
@@ -216,8 +242,50 @@ func BucketOf(it Item, now time.Time) TriageBucket {
 	return BucketInFlight
 }
 
+// LandedAt returns when a finished item landed (merged or done), or zero when
+// no timestamp is recorded.
+func LandedAt(it Item) time.Time {
+	if it.Worker != nil {
+		w := it.Worker
+		for i := len(w.History) - 1; i >= 0; i-- {
+			if w.History[i].State == w.State && !w.History[i].At.IsZero() {
+				return w.History[i].At
+			}
+		}
+		if !w.StateSince.IsZero() {
+			return w.StateSince
+		}
+		if !w.Since.IsZero() {
+			return w.Since
+		}
+		if !it.Updated.IsZero() {
+			return it.Updated
+		}
+		return w.StartedAt
+	}
+	if it.Subagent != nil && !it.Subagent.End.IsZero() {
+		return it.Subagent.End
+	}
+	return it.Updated
+}
+
+// LandedToday reports whether it landed on now's local calendar date.
+func LandedToday(it Item, now time.Time) bool {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	at := LandedAt(it)
+	if at.IsZero() {
+		return false
+	}
+	y1, m1, d1 := at.Local().Date()
+	y2, m2, d2 := now.Local().Date()
+	return y1 == y2 && m1 == m2 && d1 == d2
+}
+
 // TriageGroups groups items into Needs you, In flight, Queued and Landed today,
-// leaving out empty groups and sorting each group by urgency.
+// leaving out empty groups and sorting each group by urgency. Finished items
+// that landed before today (in local time) are excluded from Landed today.
 func TriageGroups(items []Item, now time.Time) []TriageGroup {
 	if now.IsZero() {
 		now = time.Now()
@@ -225,6 +293,9 @@ func TriageGroups(items []Item, now time.Time) []TriageGroup {
 	var by [len(BucketNames)][]Item
 	for _, it := range items {
 		b := BucketOf(it, now)
+		if b == BucketLanded && !LandedToday(it, now) {
+			continue
+		}
 		by[b] = append(by[b], it)
 	}
 	// Needs you: direct questions/approvals first, then silent workers.
@@ -352,26 +423,22 @@ func RoleModelText(role, modelLabel string, prov model.Provider) string {
 	}
 }
 
-// formatStateMins formats a state duration for inline state labels ("1m", "22m",
-// "1h 12m"), clamping sub-minute non-zero durations to "<1m" or "0m" only when
-// zero.
+func formatTruncDuration(d time.Duration) string {
+	d = max(0, d)
+	if d >= time.Minute {
+		d = d.Truncate(time.Minute)
+	}
+	return FormatDuration(d)
+}
+
+// formatStateDur formats a positive state duration for inline state labels
+// ("45s", "1m", "22m", "1h 12m", "2d 4h"), truncating sub-minute remainders
+// so a duration under a threshold does not round up past it.
 func formatStateDur(d time.Duration) string {
 	if d <= 0 {
 		return ""
 	}
-	if d < time.Minute {
-		return FormatDuration(d)
-	}
-	mins := int(d / time.Minute)
-	if mins < 60 {
-		return strconv.Itoa(mins) + "m"
-	}
-	hrs := mins / 60
-	rem := mins % 60
-	if rem == 0 {
-		return strconv.Itoa(hrs) + "h"
-	}
-	return fmt.Sprintf("%dh %dm", hrs, rem)
+	return formatTruncDuration(d)
 }
 
 // IdleReasonText formats the human reason why a worker stopped:
@@ -411,12 +478,6 @@ func StateSummary(w *Worker, now time.Time) string {
 	if w == nil {
 		return ""
 	}
-	if w.QueuedTask {
-		if w.WaitsFor != "" {
-			return "after " + w.WaitsFor
-		}
-		return "queued"
-	}
 	dur := WorkerStateDuration(w, now)
 	d := formatStateDur(dur)
 	withDur := func(word string) string {
@@ -424,6 +485,15 @@ func StateSummary(w *Worker, now time.Time) string {
 			return word
 		}
 		return word + " " + d
+	}
+	if w.QueuedTask {
+		if w.WaitsFor != "" {
+			if d != "" {
+				return "after " + w.WaitsFor + " · " + d
+			}
+			return "after " + w.WaitsFor
+		}
+		return withDur("queued")
 	}
 	prNum := ""
 	if w.PR != nil && w.PR.Number > 0 {
@@ -436,26 +506,33 @@ func StateSummary(w *Worker, now time.Time) string {
 		return IdleReasonText(fleet.IdleSilent, "", dur)
 	}
 	if w.State == model.LaneFailed {
-		failed := w.FailedChecks
-		if len(failed) == 0 && w.PR != nil {
-			failed = w.PR.Failed()
+		raw := w.FailedChecks
+		if len(raw) == 0 && w.PR != nil {
+			raw = w.PR.Failed()
+		}
+		var failed []string
+		for _, name := range raw {
+			if name = strings.TrimSpace(name); name != "" {
+				failed = append(failed, name)
+			}
 		}
 		if len(failed) > 0 {
 			s := failed[0]
 			if len(failed) > 1 {
 				s += " +" + strconv.Itoa(len(failed)-1)
 			}
-			s += " failed"
+			s = withDur(s + " failed")
 			if prNum != "" {
 				return s + " · " + prNum
 			}
 			return s
 		}
 		if w.PR != nil && w.PR.CI() == model.CheckFail {
+			s := withDur("CI failed")
 			if prNum != "" {
-				return "CI failed · " + prNum
+				return s + " · " + prNum
 			}
-			return "CI failed"
+			return s
 		}
 		return withDur("failed")
 	}
@@ -480,22 +557,30 @@ func StateSummary(w *Worker, now time.Time) string {
 	case model.LanePROpen:
 		head := withDur("PR open")
 		if w.PR != nil && w.PR.CI() == model.CheckPass {
-			head = "green"
+			head = withDur("green")
 		}
 		if prNum != "" {
 			return head + " · " + prNum
 		}
 		return head
 	case model.LaneMerged:
+		head := withDur("merged")
 		if prNum != "" {
+			if d != "" {
+				return head + " · " + prNum
+			}
 			return "merged " + prNum
 		}
-		return "merged"
+		return head
 	case model.LaneDone:
+		head := withDur("done")
 		if prNum != "" {
+			if d != "" {
+				return head + " · " + prNum
+			}
 			return "done " + prNum
 		}
-		return withDur("done")
+		return head
 	default:
 		return withDur("idle")
 	}
@@ -522,22 +607,7 @@ func FormatTimebox(elapsed, box time.Duration) string {
 	if box <= 0 {
 		return ""
 	}
-	fmtOne := func(d time.Duration) string {
-		if d < time.Minute {
-			return FormatDuration(d)
-		}
-		mins := int(d / time.Minute)
-		if mins < 60 {
-			return strconv.Itoa(mins) + "m"
-		}
-		hrs := mins / 60
-		rem := mins % 60
-		if rem == 0 {
-			return strconv.Itoa(hrs) + "h"
-		}
-		return fmt.Sprintf("%dh %dm", hrs, rem)
-	}
-	return fmtOne(max(0, elapsed)) + " / " + fmtOne(box)
+	return formatTruncDuration(elapsed) + " / " + formatTruncDuration(box)
 }
 
 // StageTooltip returns the hover label for stage segment idx (0..5) of w.
@@ -598,4 +668,170 @@ func LandedSummary(items []Item) string {
 		tail += ", …"
 	}
 	return head + ": " + tail
+}
+
+// RoleOfLane returns the active named agent role for l, preferring an active
+// stage over the lane's initial agent.
+func RoleOfLane(l *fleet.Lane) string {
+	if l == nil {
+		return ""
+	}
+	if l.CurrentStage != "" && l.CurrentStage != "done" {
+		return l.CurrentStage
+	}
+	return l.Agent
+}
+
+// FaceOfLane returns the face matching RoleOfLane(l), preferring the active
+// stage's face over the lane's initial agent face.
+func FaceOfLane(l *fleet.Lane) *model.AgentFace {
+	if l == nil {
+		return nil
+	}
+	if l.CurrentStage != "" && l.CurrentStage != "done" && l.StageIndex >= 0 && l.StageIndex < len(l.Stages) {
+		if f := l.Stages[l.StageIndex].Face; f != nil {
+			return f
+		}
+	}
+	return l.Face
+}
+
+// ApplyFleetLane overlays l's Fleet metadata onto w when present, shared by
+// desktop Crew and the daemon's phone Crew builder.
+func ApplyFleetLane(w *Worker, l *fleet.Lane) {
+	if w == nil || l == nil {
+		return
+	}
+	if l.Title != "" {
+		w.Title = l.Title
+	}
+	if l.Ticket != "" {
+		w.Ticket = l.Ticket
+	}
+	if role := RoleOfLane(l); role != "" {
+		w.Agent = role
+	}
+	if face := FaceOfLane(l); face != nil {
+		w.Face = face
+	}
+	w.Provider = cmp.Or(l.Driver.Provider, w.Provider)
+	w.Model = cmp.Or(l.Driver.Model, w.Model)
+	w.Effort = cmp.Or(l.Driver.Effort, w.Effort)
+	w.Driver = cmp.Or(l.Driver.Preset, w.Driver)
+	if l.Stage != fleet.StageQueued {
+		w.Stage = l.Stage
+	}
+	if l.Timebox > 0 {
+		w.Timebox = l.Timebox
+	}
+	if l.Elapsed > 0 {
+		w.Elapsed = l.Elapsed
+	}
+	if !l.StateSince.IsZero() {
+		w.StateSince = l.StateSince
+	}
+	w.Idle = l.Idle
+	w.ReportLine = l.ReportLine
+	w.Silent = l.Silent
+	if len(l.FailedChecks) > 0 {
+		w.FailedChecks = slices.Clone(l.FailedChecks)
+	}
+	w.Additions, w.Deletions = l.Additions, l.Deletions
+}
+
+// FillFromFleetLane fills only missing metadata on w from l, used on the phone
+// when talking to an older daemon that omitted Crew metadata fields.
+func FillFromFleetLane(w *Worker, l *fleet.Lane) {
+	if w == nil || l == nil {
+		return
+	}
+	w.Title = cmp.Or(w.Title, l.Title)
+	w.Ticket = cmp.Or(w.Ticket, l.Ticket)
+	w.Agent = cmp.Or(w.Agent, RoleOfLane(l))
+	if w.Face == nil {
+		w.Face = FaceOfLane(l)
+	}
+	w.Provider = cmp.Or(w.Provider, l.Driver.Provider)
+	w.Model = cmp.Or(w.Model, l.Driver.Model)
+	w.Effort = cmp.Or(w.Effort, l.Driver.Effort)
+	w.Driver = cmp.Or(w.Driver, l.Driver.Preset)
+	if w.Stage == fleet.StageQueued && l.Stage != fleet.StageQueued {
+		w.Stage = l.Stage
+	}
+	if w.Timebox == 0 {
+		w.Timebox = l.Timebox
+	}
+	if w.Elapsed == 0 {
+		w.Elapsed = l.Elapsed
+	}
+	if w.StateSince.IsZero() {
+		w.StateSince = l.StateSince
+	}
+	if w.Idle == "" {
+		w.Idle = l.Idle
+	}
+	if w.ReportLine == "" {
+		w.ReportLine = l.ReportLine
+	}
+	w.Silent = w.Silent || l.Silent
+	if len(w.FailedChecks) == 0 && len(l.FailedChecks) > 0 {
+		w.FailedChecks = slices.Clone(l.FailedChecks)
+	}
+	if w.Additions == 0 && w.Deletions == 0 {
+		w.Additions, w.Deletions = l.Additions, l.Deletions
+	}
+}
+
+// QueuedWorker projects a queued Fleet lane into a Crew worker row.
+func QueuedWorker(l *fleet.Lane) Worker {
+	var waits string
+	if len(l.WaitsFor) > 0 {
+		waits = cmp.Or(l.WaitsFor[0].Ticket, l.WaitsFor[0].Task)
+	}
+	return Worker{
+		Worker: model.Worker{
+			ID:    l.ID,
+			Name:  cmp.Or(l.Title, l.Ticket, l.Task),
+			Group: model.WorkDone,
+		},
+		Title:      l.Title,
+		Ticket:     l.Ticket,
+		Agent:      RoleOfLane(l),
+		Face:       l.Face,
+		Provider:   l.Driver.Provider,
+		Model:      l.Driver.Model,
+		Effort:     l.Driver.Effort,
+		Driver:     l.Driver.Preset,
+		Stage:      fleet.StageQueued,
+		StateSince: l.StateSince,
+		QueuedTask: true,
+		WaitsFor:   waits,
+	}
+}
+
+// SubagentStatus formats a subagent's concise state and time in state.
+func SubagentStatus(s *flow.Subagent, now time.Time) (text string, state model.LaneState, ticking bool) {
+	if s == nil {
+		return "", model.LaneIdle, false
+	}
+	if s.Running() {
+		if !s.Start.IsZero() && !now.IsZero() {
+			return "working " + FormatDuration(max(0, now.Sub(s.Start))), model.LaneWorking, true
+		}
+		return "working", model.LaneWorking, true
+	}
+	var dur string
+	if !s.End.IsZero() && !now.IsZero() {
+		dur = formatStateDur(max(0, now.Sub(s.End)))
+	}
+	word := "done"
+	state = model.LaneDone
+	if s.Failed {
+		word = "failed"
+		state = model.LaneFailed
+	}
+	if dur != "" {
+		return word + " " + dur, state, false
+	}
+	return word, state, false
 }

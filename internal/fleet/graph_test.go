@@ -836,3 +836,60 @@ func TestLaneFailedChecks(t *testing.T) {
 		t.Errorf("w-pass FailedChecks = %v, want empty", got)
 	}
 }
+
+func TestManagedChatAndQueuedDriverMetadata(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	queuedAt := now.Add(-7 * time.Minute)
+	st := model.State{
+		Sessions: []model.Session{{ID: "s"}},
+		Workspaces: []model.Workspace{
+			{ID: "lead", SessionID: "s", Name: "lead"},
+			{ID: "w-chat", SessionID: "s", Name: "chat-worker", Parent: "lead", Chat: "c-1", Lane: model.Lane{Agent: "engineer", Start: now.Add(-10 * time.Minute)}},
+		},
+		Chats: []model.Chat{
+			{ID: "c-1", WorkspaceID: "w-chat", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high"},
+		},
+		Fleet: map[string]model.FleetPlan{
+			"lead": {
+				Cast: map[string]string{"docs": "neon"},
+				Tasks: []model.FleetTask{
+					{ID: "q-driver", Ticket: "ENG-10", Title: "Preset queued", Driver: "sonnet high", Stages: []string{"engineer"}, QueuedAt: queuedAt},
+					{ID: "q-cast", Ticket: "ENG-11", Title: "Cast queued", Stages: []string{"docs"}, QueuedAt: queuedAt},
+				},
+			},
+		},
+	}
+
+	g := Build(Input{State: st, Now: now, Orchestrator: "lead"})
+	byID := map[string]*Lane{}
+	for _, l := range g.Lanes() {
+		byID[l.ID] = l
+	}
+
+	chatLane := byID["w-chat"]
+	if chatLane == nil {
+		t.Fatal("missing managed chat lane w-chat")
+	}
+	if chatLane.Driver.Provider != model.ProviderClaude || chatLane.Driver.Model != "claude-opus-4-6" || chatLane.Driver.Effort != "high" {
+		t.Fatalf("managed chat driver = %+v, want claude / claude-opus-4-6 / high", chatLane.Driver)
+	}
+
+	qDrv := byID["lead/q-driver"]
+	if qDrv == nil {
+		t.Fatal("missing queued lane lead/q-driver")
+	}
+	if qDrv.Driver.Provider != model.ProviderClaude || qDrv.Driver.Model != "sonnet" || qDrv.Driver.Effort != "high" {
+		t.Fatalf("queued driver lane = %+v, want claude / sonnet / high", qDrv.Driver)
+	}
+	if !qDrv.StateSince.Equal(queuedAt) {
+		t.Fatalf("queued StateSince = %v, want %v", qDrv.StateSince, queuedAt)
+	}
+
+	qCast := byID["lead/q-cast"]
+	if qCast == nil {
+		t.Fatal("missing queued lane lead/q-cast")
+	}
+	if qCast.Driver.Provider != model.ProviderAntigravity || qCast.Driver.Model != "neon" {
+		t.Fatalf("queued cast lane = %+v, want antigravity / neon", qCast.Driver)
+	}
+}

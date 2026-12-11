@@ -235,7 +235,17 @@ func TestFleetWebSocket(t *testing.T) {
 	if r := local.call(t, `{"type":"fleetSet","id":"set","tab":"@w1","patch":{"Tasks":[{"ID":"DEMO-1"}]}}`); r["ok"] != true {
 		t.Fatal(r)
 	}
-	client.wait(map[string]any{"type": "fleet", "plans": map[string]any{"w1": map[string]any{"Tasks": []any{map[string]any{"ID": "DEMO-1"}}}}})
+	ev := client.until("fleet plan with DEMO-1", func() map[string]any {
+		for _, m := range client.pushed {
+			if m["type"] == "fleet" && at(m, "plans.w1.Tasks.0.ID") == "DEMO-1" {
+				return m
+			}
+		}
+		return nil
+	})
+	if at(ev, "plans.w1.Tasks.0.QueuedAt") == nil {
+		t.Fatalf("queued task missing QueuedAt in fleet event: %v", ev)
+	}
 	if r := client.call(map[string]any{"type": "unsubscribeFleet"}); r["ok"] != true {
 		t.Fatal(r)
 	}

@@ -100,16 +100,18 @@ type Worker struct {
 	Model         string             `json:"model,omitempty"`
 	Effort        string             `json:"effort,omitempty"`
 	Driver        string             `json:"driver,omitempty"`
-	Stage         int                `json:"stage,omitempty"`
+	Stage         fleet.Stage        `json:"stage,omitempty"`
 	Timebox       time.Duration      `json:"timebox,omitempty"`
 	Elapsed       time.Duration      `json:"elapsed,omitempty"`
 	StateSince    time.Time          `json:"stateSince,omitzero"`
-	Idle          string             `json:"idle,omitempty"`
+	Idle          fleet.IdleKind     `json:"idle,omitempty"`
 	ReportLine    string             `json:"reportLine,omitempty"`
 	Silent        bool               `json:"silent,omitempty"`
 	FailedChecks  []string           `json:"failedChecks,omitempty"`
 	Additions     int                `json:"additions,omitempty"`
 	Deletions     int                `json:"deletions,omitempty"`
+	QueuedTask    bool               `json:"queuedTask,omitempty"`
+	WaitsFor      string             `json:"waitsFor,omitempty"`
 	State         model.LaneState    `json:"state,omitempty"`
 	StartedAt     time.Time          `json:"startedAt,omitzero"`
 	History       []WorkerEvent      `json:"history,omitempty"`
@@ -194,16 +196,18 @@ func (w Worker) ToCrew() crew.Worker {
 		Model:        w.Model,
 		Effort:       w.Effort,
 		Driver:       w.Driver,
-		Stage:        fleet.Stage(w.Stage),
+		Stage:        w.Stage,
 		Timebox:      w.Timebox,
 		Elapsed:      w.Elapsed,
 		StateSince:   w.StateSince,
-		Idle:         fleet.IdleKind(w.Idle),
+		Idle:         w.Idle,
 		ReportLine:   w.ReportLine,
 		Silent:       w.Silent,
 		FailedChecks: w.FailedChecks,
 		Additions:    w.Additions,
 		Deletions:    w.Deletions,
+		QueuedTask:   w.QueuedTask,
+		WaitsFor:     w.WaitsFor,
 		PaneID:       w.Pane,
 		ChatID:       w.Chat,
 		State:        st,
@@ -314,6 +318,7 @@ type Subagent struct {
 	ID     string         `json:"id"`
 	Name   string         `json:"name"`
 	Type   string         `json:"type,omitempty"`
+	Model  string         `json:"model,omitempty"`
 	Prompt string         `json:"prompt,omitempty"`
 	Start  time.Time      `json:"start,omitzero"`
 	End    time.Time      `json:"end,omitzero"`
@@ -382,6 +387,7 @@ func FeedFromFlowAt(f flow.Feed, now time.Time) *Feed {
 			ID:     s.ID,
 			Name:   cutRunes(logs.Redact(s.Name), 200),
 			Type:   s.Type,
+			Model:  s.Model,
 			Prompt: cutRunes(logs.Redact(s.Prompt), 600),
 			Start:  s.Start,
 			End:    s.End,
@@ -435,6 +441,7 @@ func (f *Feed) ToFlow() *flow.Feed {
 				ID:     s.ID,
 				Name:   s.Name,
 				Type:   s.Type,
+				Model:  s.Model,
 				Prompt: s.Prompt,
 				Start:  s.Start,
 				End:    s.End,
