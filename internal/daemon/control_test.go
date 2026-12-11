@@ -231,6 +231,9 @@ func TestNoControlOnListeners(t *testing.T) {
 	}
 	c, welcome := dialWebToken(t, strings.TrimSuffix(strings.TrimPrefix(wf.URL, "ws://"), "/ws"), wf.Token)
 	noControl(t, "[web]", c, welcome)
+	if !slices.Contains(welcome["capabilities"].([]any), any("hostCheck")) {
+		t.Fatalf("[web]: capabilities %v lack hostCheck", welcome["capabilities"])
+	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -280,6 +283,12 @@ func TestNoControlOnListeners(t *testing.T) {
 		t.Fatal("the phone's /ws refused a valid hello")
 	}
 	noControl(t, "[remote]", c, welcome)
+	if !slices.Contains(welcome["capabilities"].([]any), any("hostCheck")) {
+		t.Fatalf("[remote]: capabilities %v lack hostCheck", welcome["capabilities"])
+	}
+	if r := c.call(map[string]any{"type": "hostCheck", "cmd": []string{"pitwall-test-no-such-program"}}); r["ok"] != true {
+		t.Fatalf("[remote]: hostCheck: %v", r)
+	}
 }
 
 // TestControlExamples runs docs/examples/control.py and control.sh

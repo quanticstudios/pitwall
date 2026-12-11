@@ -800,18 +800,24 @@ func TestWebSetJev(t *testing.T) {
 }
 
 // TestWebProvidersHostCheckAndStart verifies that the [web] WebSocket listener
-// exposes listProviders (with detected CLI state) and hostCheck, and that start
-// accepts every detected provider as start.provider.
+// exposes listProviders (with detected CLI state) and hostCheck (using CLI
+// status probes rather than credential files), and that start accepts every
+// detected provider as start.provider.
 func TestWebProvidersHostCheckAndStart(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake CLIs are shell scripts")
 	}
 	clearProviderEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"} {
+		t.Setenv(k, "")
+	}
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	writeFakeCLI(t, bin, "claude", `case "$*" in
 --version) echo "2.1.339 (Claude Code)" ;;
-"auth status --json") echo '{"loggedIn":true}' ;;
+"auth status --json") echo '{"loggedIn":true,"token":"secret-claude-token"}' ;;
 esac
 `)
 	writeFakeCLI(t, bin, "codex", `case "$*" in
@@ -821,7 +827,7 @@ esac
 `)
 	writeFakeCLI(t, bin, "agy", `case "$*" in
 --version) echo "1.5.26" ;;
-"usage --json") echo '{"status":"SUCCESS"}' ;;
+"usage --json") echo "Error: not authenticated" >&2; exit 1 ;;
 esac
 `)
 	writeFakeCLI(t, bin, "gemini", `case "$*" in
@@ -829,25 +835,26 @@ esac
 esac
 `)
 	writeFakeCLI(t, bin, "opencode", `case "$*" in
---version) echo "opencode v2.4.6" ;;
-"auth list --format json") echo '[{"provider":"anthropic"}]' ;;
+--version) echo "1.19.4" ;;
+"auth list") printf '┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n' ;;
+*) echo "Unknown argument: $*" >&2; exit 1 ;;
 esac
 `)
 
 	var mu sync.Mutex
 	var started []model.Provider
-	stub := anyProviderStub{onStart: func(p model.Provider) {
+	rec := providerStartRecorder{onStart: func(p model.Provider) {
 		mu.Lock()
 		started = append(started, p)
 		mu.Unlock()
 	}}
 	providers := map[model.Provider]session.Provider{
-		model.ProviderClaude:         stub,
-		model.ProviderCodex:          stub,
-		model.ProviderAntigravity:    stub,
-		model.ProviderGemini:         stub,
-		model.ProviderOpenCode:       stub,
-		model.Provider("acp:custom"): stub,
+		model.ProviderClaude:         rec,
+		model.ProviderCodex:          rec,
+		model.ProviderAntigravity:    rec,
+		model.ProviderGemini:         rec,
+		model.ProviderOpenCode:       rec,
+		model.Provider("acp:custom"): rec,
 	}
 	webPath := filepath.Join(t.TempDir(), "web.json")
 	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
@@ -892,10 +899,10 @@ esac
 	if cx := byID["codex"]; cx["version"] != "0.174.0" || cx["signed_in"] != "no" || cx["fix"] != "Run `codex login`" {
 		t.Fatalf("codex: %v", cx)
 	}
-	if oc := byID["opencode"]; oc["version"] != "2.4.6" || oc["signed_in"] != "yes" {
+	if oc := byID["opencode"]; oc["version"] != "1.19.4" || oc["signed_in"] != "no" || oc["fix"] != "Run `opencode auth login`" {
 		t.Fatalf("opencode: %v", oc)
 	}
-	if ag := byID["antigravity"]; ag["version"] != "1.5.26" || ag["signed_in"] != "yes" {
+	if ag := byID["antigravity"]; ag["version"] != "1.5.26" || ag["signed_in"] != "no" || ag["fix"] != "Run `agy` to sign in" {
 		t.Fatalf("antigravity: %v", ag)
 	}
 	if gm := byID["gemini"]; gm["version"] != "0.72.1" || gm["signed_in"] != "unknown" {
@@ -912,13 +919,63 @@ esac
 		t.Fatalf("hostCheck problems: %v", probs)
 	}
 
-	// start accepts every detected provider as start.provider.
+	// hostCheck over WebSocket uses CLI sign-in probes rather than credential files:
+	// claude is signed in via its CLI probe even with an empty HOME (no .credentials.json).
+	hrClaude := c.call(map[string]any{"type": "hostCheck", "cmd": []string{"claude"}})
+	if hrClaude["ok"] != true {
+		t.Fatalf("hostCheck claude: %v", hrClaude)
+	}
+	for _, raw := range at(hrClaude, "data.problems").([]any) {
+		p := raw.(map[string]any)
+		if strings.Contains(fmt.Sprint(p["what"]), "login") || strings.Contains(fmt.Sprint(p["what"]), "signed in") {
+			t.Fatalf("signed-in claude reported login problem without credential file: %v", p)
+		}
+	}
+	if strings.Contains(fmt.Sprint(hrClaude), "secret-claude-token") {
+		t.Fatalf("hostCheck leaked token: %v", hrClaude)
+	}
+
+	// Signed-out providers (codex, agy, opencode) each report a sign-in warning with fix hint.
+	for _, tc := range []struct {
+		cmd     string
+		wantFix string
+	}{
+		{"codex", "Run `codex login`"},
+		{"agy", "Run `agy` to sign in"},
+		{"opencode", "Run `opencode auth login`"},
+	} {
+		resp := c.call(map[string]any{"type": "hostCheck", "cmd": []string{tc.cmd}})
+		if resp["ok"] != true {
+			t.Fatalf("hostCheck %s: %v", tc.cmd, resp)
+		}
+		foundLogin := false
+		for _, raw := range at(resp, "data.problems").([]any) {
+			p := raw.(map[string]any)
+			if strings.Contains(fmt.Sprint(p["what"]), "not signed in") && p["fix"] == tc.wantFix && p["warn"] == true {
+				foundLogin = true
+			}
+		}
+		if !foundLogin {
+			t.Fatalf("hostCheck %s did not report CLI sign-in problem with fix %q: %v", tc.cmd, tc.wantFix, resp)
+		}
+	}
+
+	// start accepts every detected provider as start.provider, and read/listSessions report it back.
 	for _, raw := range listed {
 		id := raw.(map[string]any)["id"].(string)
 		sr := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": id})
-		if sr["ok"] != true || at(sr, "data.sessionId") == nil {
+		sessID, _ := at(sr, "data.sessionId").(string)
+		if sr["ok"] != true || sessID == "" {
 			t.Fatalf("start provider %q: %v", id, sr)
 		}
+		rr := c.call(map[string]any{"type": "read", "sessionId": sessID})
+		if rr["ok"] != true || at(rr, "data.snapshot.provider") != id {
+			t.Fatalf("read provider %q: %v", id, rr)
+		}
+	}
+	ls := c.call(map[string]any{"type": "listSessions"})
+	if ls["ok"] != true || len(at(ls, "data.chats").([]any)) != len(providers) {
+		t.Fatalf("listSessions after starting all providers: %v", ls)
 	}
 	mu.Lock()
 	gotStarted := slices.Clone(started)
@@ -928,25 +985,25 @@ esac
 	}
 }
 
-type anyProviderStub struct {
+type providerStartRecorder struct {
 	onStart func(model.Provider)
 }
 
-func (p anyProviderStub) Start(_ context.Context, cfg session.Config, _ session.Origin, _ func(session.Event)) (session.Driver, error) {
+func (p providerStartRecorder) Start(_ context.Context, cfg session.Config, _ session.Origin, _ func(session.Event)) (session.Driver, error) {
 	if p.onStart != nil {
 		p.onStart(cfg.Provider)
 	}
-	return anyDriverStub{}, nil
+	return noopChatDriver{}, nil
 }
 
-type anyDriverStub struct{}
+type noopChatDriver struct{}
 
-func (anyDriverStub) Send(context.Context, session.Message) (string, error) { return "t1", nil }
-func (anyDriverStub) Steer(context.Context, session.Message) error          { return session.ErrUnsupported }
-func (anyDriverStub) Interrupt(context.Context) error                       { return nil }
-func (anyDriverStub) Approve(context.Context, string, session.Decision) error {
+func (noopChatDriver) Send(context.Context, session.Message) (string, error) { return "t1", nil }
+func (noopChatDriver) Steer(context.Context, session.Message) error          { return session.ErrUnsupported }
+func (noopChatDriver) Interrupt(context.Context) error                       { return nil }
+func (noopChatDriver) Approve(context.Context, string, session.Decision) error {
 	return nil
 }
-func (anyDriverStub) Answer(context.Context, string, map[string][]string) error { return nil }
-func (anyDriverStub) Set(context.Context, session.Settings) error               { return nil }
-func (anyDriverStub) Close(context.Context) error                               { return nil }
+func (noopChatDriver) Answer(context.Context, string, map[string][]string) error { return nil }
+func (noopChatDriver) Set(context.Context, session.Settings) error               { return nil }
+func (noopChatDriver) Close(context.Context) error                               { return nil }

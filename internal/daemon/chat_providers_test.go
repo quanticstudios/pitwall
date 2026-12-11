@@ -2,12 +2,14 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,10 +77,17 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	clearProviderEnv(t)
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
-	if got := configuredProviders(); len(got) != 1 || got[model.ProviderClaude] != (claude.Provider{}) {
-		t.Fatalf("without the opt-in, want the real Claude driver alone: %v", got)
+	got := configuredProviders()
+	if len(got) != 5 || got[model.ProviderClaude] != (claude.Provider{}) || got[model.ProviderCodex] != (codex.Provider{}) || got[model.ProviderOpenCode] != (opencode.Provider{}) {
+		t.Fatalf("without binaries on PATH, want the 5 real built-in drivers: %#v", got)
 	}
-	// Antigravity's chats run agy acp, found on PATH.
+	if !reflect.DeepEqual(got[model.ProviderAntigravity], agyACP{acp.Provider{Command: "agy", Args: []string{"acp"}}}) {
+		t.Fatalf("missing agy fallback: %#v", got[model.ProviderAntigravity])
+	}
+	if !reflect.DeepEqual(got[model.ProviderGemini], acp.Provider{Command: "gemini", Args: []string{"--acp"}}) {
+		t.Fatalf("missing gemini fallback: %#v", got[model.ProviderGemini])
+	}
+	// Antigravity's chats resolve agy acp when found on PATH.
 	agy := filepath.Join(bin, "agy")
 	if runtime.GOOS == "windows" {
 		agy += ".exe" // LookPath finds only a name with an executable extension
@@ -89,16 +98,7 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if got := configuredProviders()[model.ProviderAntigravity]; !reflect.DeepEqual(got, agyACP{acp.Provider{Command: agy, Args: []string{"acp"}}}) {
 		t.Fatalf("agy on PATH: %#v", got)
 	}
-	// Codex's chats run codex app-server, found on PATH or named by
-	// PITWALL_CODEX_COMMAND.
-	if got := configuredProviders()[model.ProviderCodex]; got != nil {
-		t.Fatalf("no codex on PATH: %#v", got)
-	}
-	t.Setenv("PITWALL_CODEX_COMMAND", agy)
-	if got := configuredProviders()[model.ProviderCodex]; got != (codex.Provider{}) {
-		t.Fatalf("PITWALL_CODEX_COMMAND: %#v", got)
-	}
-	// Gemini CLI runs gemini --acp when on PATH.
+	// Gemini CLI resolves gemini --acp when on PATH.
 	gem := filepath.Join(bin, "gemini")
 	if runtime.GOOS == "windows" {
 		gem += ".exe"
@@ -109,21 +109,10 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if got := configuredProviders()[model.ProviderGemini]; !reflect.DeepEqual(got, acp.Provider{Command: gem, Args: []string{"--acp"}}) {
 		t.Fatalf("gemini on PATH: %#v", got)
 	}
-	// OpenCode runs opencode.Provider when opencode is on PATH.
-	oc := filepath.Join(bin, "opencode")
-	if runtime.GOOS == "windows" {
-		oc += ".exe"
-	}
-	if err := os.WriteFile(oc, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := configuredProviders()[model.ProviderOpenCode]; got != (opencode.Provider{}) {
-		t.Fatalf("opencode on PATH: %#v", got)
-	}
 	t.Setenv("PITWALL_FAKE_PROVIDERS", "1")
-	got := configuredProviders()
-	if got[model.ProviderClaude] == nil || got[model.ProviderCodex] == nil {
-		t.Fatalf("with PITWALL_FAKE_PROVIDERS=1: %v", got)
+	got = configuredProviders()
+	if got[model.ProviderClaude] == nil || got[model.ProviderClaude] == (claude.Provider{}) || got[model.ProviderCodex] == nil || got[model.ProviderCodex] == (codex.Provider{}) {
+		t.Fatalf("with PITWALL_FAKE_PROVIDERS=1: %#v", got)
 	}
 }
 
@@ -192,9 +181,9 @@ esac
 esac
 `)
 		pOpenCode := writeFakeCLI(t, bin, "opencode", logLine+`case "$*" in
---version) echo "opencode v2.4.6" ;;
-"auth list --format json") echo '[{"provider":"anthropic","token":"secret-opencode-token"}]' ;;
-*) exit 2 ;;
+--version) echo "1.19.4" ;;
+"auth list") printf '┌  Credentials ~/.local/share/opencode/auth.json\n│\n●  Anthropic \033[2moauth\033[0m\n│\n└  1 credentials\n' ;;
+*) echo "Unknown argument: $*" >&2; exit 1 ;;
 esac
 `)
 
@@ -208,7 +197,7 @@ esac
 			{ID: model.ProviderClaude, Name: "claude", Path: pClaude, Version: "2.1.339", SignedIn: "yes"},
 			{ID: model.ProviderCodex, Name: "codex", Path: pCodex, Version: "0.174.0", SignedIn: "yes"},
 			{ID: model.ProviderGemini, Name: "gemini", Path: pGemini, Version: "0.72.1", SignedIn: "unknown"},
-			{ID: model.ProviderOpenCode, Name: "opencode", Path: pOpenCode, Version: "2.4.6", SignedIn: "yes"},
+			{ID: model.ProviderOpenCode, Name: "opencode", Path: pOpenCode, Version: "1.19.4", SignedIn: "yes"},
 		}
 		if !reflect.DeepEqual(got.Providers, want) {
 			t.Fatalf("got  %+v\nwant %+v", got.Providers, want)
@@ -252,9 +241,9 @@ esac
 esac
 `)
 		pOpenCode := writeFakeCLI(t, bin, "opencode", `case "$*" in
---version) echo "opencode v2.4.6" ;;
-"auth list --format json") echo '[]' ;;
-*) exit 2 ;;
+--version) echo "1.19.4" ;;
+"auth list") printf '┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n' ;;
+*) echo "Unknown argument: $*" >&2; exit 1 ;;
 esac
 `)
 		provs := map[model.Provider]session.Provider{
@@ -272,17 +261,18 @@ esac
 			{ID: model.ProviderAntigravity, Name: "antigravity", Path: pAgy, Version: "1.5.26", SignedIn: "no", Fix: "Run `agy` to sign in"},
 			{ID: model.ProviderClaude, Name: "claude", Path: pClaude, Version: "2.1.339", SignedIn: "no", Fix: "Run `claude login`"},
 			{ID: model.ProviderCodex, Name: "codex", Path: pCodex, Version: "0.174.0", SignedIn: "no", Fix: "Run `codex login`"},
-			{ID: model.ProviderOpenCode, Name: "opencode", Path: pOpenCode, Version: "2.4.6", SignedIn: "no", Fix: "Run `opencode auth login`"},
+			{ID: model.ProviderOpenCode, Name: "opencode", Path: pOpenCode, Version: "1.19.4", SignedIn: "no", Fix: "Run `opencode auth login`"},
 		}
 		if !reflect.DeepEqual(got.Providers, want) {
 			t.Fatalf("got  %+v\nwant %+v", got.Providers, want)
 		}
 	})
 
-	t.Run("missing", func(t *testing.T) {
+	t.Run("missing at daemon startup", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 		t.Setenv("PATH", t.TempDir())
 		f := &fakes{statsCalls: map[string]int{}}
-		sock, stop := runWith(t, f, func(o *Options) { o.Providers = allProviders })
+		sock, stop := runWith(t, f, func(o *Options) { o.Providers = configuredProviders() })
 		defer stop()
 		c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
 		got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
@@ -295,6 +285,52 @@ esac
 			}
 		}
 	})
+
+	t.Run("opencode v1 text and json auth formats", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			stdout string
+			want   string
+		}{
+			{"v1 credential", "┌  Credentials ~/.local/share/opencode/auth.json\n│\n●  Anthropic \x1b[2moauth\x1b[0m\n│\n└  2 credentials\n", "yes"},
+			{"v1 env var only", "┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n\n┌  Environment\n│\n●  Anthropic ANTHROPIC_API_KEY\n│\n└  1 environment variable\n", "yes"},
+			{"v1 none", "┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n", "no"},
+			{"json array non-empty", `[{"provider":"anthropic","token":"secret-opencode-token"}]`, "yes"},
+			{"json array empty", `[]`, "no"},
+			{"json object non-empty", `{"anthropic":{"type":"oauth"}}`, "yes"},
+			{"json object empty", `{}`, "no"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				bin := t.TempDir()
+				outFile := filepath.Join(t.TempDir(), "auth.out")
+				if err := os.WriteFile(outFile, []byte(tc.stdout), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", bin+":/usr/bin:/bin")
+				writeFakeCLI(t, bin, "opencode", `case "$*" in
+--version) echo "1.19.4" ;;
+"auth list") cat `+outFile+` ;;
+*) exit 1 ;;
+esac
+`)
+				f := &fakes{statsCalls: map[string]int{}}
+				sock, stop := runWith(t, f, func(o *Options) {
+					o.Providers = map[model.Provider]session.Provider{model.ProviderOpenCode: opencode.Provider{}}
+				})
+				defer stop()
+				c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+				got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+				if len(got.Providers) != 1 || got.Providers[0].SignedIn != tc.want {
+					t.Fatalf("got %+v, want signed_in=%q", got.Providers, tc.want)
+				}
+				raw, _ := json.Marshal(got)
+				if strings.Contains(string(raw), "secret-opencode-token") {
+					t.Fatalf("leaked secret: %s", raw)
+				}
+			})
+		}
+	})
 }
 
 func TestChatProviderProbeCache(t *testing.T) {
@@ -303,17 +339,38 @@ func TestChatProviderProbeCache(t *testing.T) {
 	}
 	clearProviderEnv(t)
 	bin := t.TempDir()
-	countFile := filepath.Join(t.TempDir(), "count")
+	stateDir := t.TempDir()
+	countFile := filepath.Join(stateDir, "count")
+	gateFile := filepath.Join(stateDir, "gate")
+	startedFile := filepath.Join(stateDir, "started")
+	verFile := filepath.Join(stateDir, "ver")
+	if err := os.WriteFile(verFile, []byte("1.0.0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	writeFakeCLI(t, bin, "claude", `echo x >> `+countFile+`
+if [ -f `+gateFile+` ]; then
+	: > `+startedFile+`
+	i=0
+	while [ -f `+gateFile+` ] && [ "$i" -lt 100 ]; do
+		sleep 0.02
+		i=$((i + 1))
+	done
+fi
+ver=$(cat `+verFile+`)
 case "$*" in
---version) echo "2.1.339 (Claude Code)" ;;
+--version) echo "$ver (Claude Code)" ;;
 "auth status --json") echo '{"loggedIn":true}' ;;
 esac
 `)
+	var clockMu sync.Mutex
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	origNow := providerProbeNow
-	providerProbeNow = func() time.Time { return now }
+	providerProbeNow = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
 	t.Cleanup(func() { providerProbeNow = origNow })
 
 	f := &fakes{statsCalls: map[string]int{}}
@@ -331,18 +388,104 @@ esac
 		return len(strings.Split(strings.TrimSpace(string(b)), "\n"))
 	}
 
-	_ = chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	// First call waits for the probe.
+	got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if len(got.Providers) != 1 || got.Providers[0].Version != "1.0.0" {
+		t.Fatalf("first probe: %+v", got.Providers)
+	}
 	first := lines()
 	if first != 2 {
 		t.Fatalf("first probe ran %d CLI calls, want 2 (--version and auth status)", first)
 	}
+	// Fresh cache hit runs no CLI calls.
 	_ = chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
 	if second := lines(); second != first {
 		t.Fatalf("cached probe ran %d CLI calls, want %d", second, first)
 	}
-	now = now.Add(providerProbeTTL + time.Second)
-	_ = chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
-	if third := lines(); third != first*2 {
-		t.Fatalf("post-TTL probe ran %d CLI calls, want %d", third, first*2)
+
+	// Expire cache and block the refresh behind gateFile.
+	if err := os.WriteFile(verFile, []byte("2.0.0"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(gateFile, []byte("hold"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(gateFile) })
+	clockMu.Lock()
+	now = now.Add(providerProbeTTL + time.Second)
+	clockMu.Unlock()
+
+	// Stale cache answers immediately with the old result and starts one background refresh.
+	start := time.Now()
+	stale := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("stale cache blocked for %s, want immediate reply", elapsed)
+	}
+	if len(stale.Providers) != 1 || stale.Providers[0].Version != "1.0.0" {
+		t.Fatalf("stale probe = %+v, want cached 1.0.0", stale.Providers)
+	}
+
+	// Wait for the background refresh to actually start, then call again while in flight.
+	waitUntil(t, "background refresh started", func() bool {
+		_, err := os.Stat(startedFile)
+		return err == nil
+	})
+	start = time.Now()
+	stale2 := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("in-flight stale cache blocked for %s", elapsed)
+	}
+	if len(stale2.Providers) != 1 || stale2.Providers[0].Version != "1.0.0" {
+		t.Fatalf("in-flight stale probe = %+v, want cached 1.0.0", stale2.Providers)
+	}
+
+	// Release gateFile; the background refresh updates the cache once.
+	os.Remove(gateFile)
+	waitUntil(t, "cache refreshed to 2.0.0", func() bool {
+		got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
+		return len(got.Providers) == 1 && got.Providers[0].Version == "2.0.0"
+	})
+	if total := lines(); total != first*2 {
+		t.Fatalf("post-refresh CLI calls = %d, want %d (single background refresh)", total, first*2)
+	}
+}
+
+func TestChatProviderProbeCapAndDeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a shell script")
+	}
+	t.Run("output cap", func(t *testing.T) {
+		bin := t.TempDir()
+		cli := writeFakeCLI(t, bin, "noisy", `dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\0' 'a'
+dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\0' 'b' >&2
+`)
+		out, errOut, err := runProbeCmd(context.Background(), cli)
+		if err != nil {
+			t.Fatalf("runProbeCmd: %v", err)
+		}
+		if len(out) != maxProbeOutput || len(errOut) != maxProbeOutput {
+			t.Fatalf("capped output sizes = (%d, %d), want (%d, %d)", len(out), len(errOut), maxProbeOutput, maxProbeOutput)
+		}
+	})
+
+	t.Run("subprocess deadline", func(t *testing.T) {
+		clearProviderEnv(t)
+		origTimeout := providerProbeTimeout
+		providerProbeTimeout = 100 * time.Millisecond
+		t.Cleanup(func() { providerProbeTimeout = origTimeout })
+
+		bin := t.TempDir()
+		t.Setenv("PATH", bin+":/usr/bin:/bin")
+		writeFakeCLI(t, bin, "claude", `sleep 5 &
+wait
+`)
+		start := time.Now()
+		got := probeProvider(context.Background(), proto.ChatProvider{ID: model.ProviderClaude, Name: "claude"}, knownProviderSpecs[model.ProviderClaude])
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("probe took %s past deadline %s: %+v", elapsed, providerProbeTimeout, got)
+		}
+		if got.Version != "" || got.SignedIn != "unknown" {
+			t.Fatalf("timed-out probe = %+v, want empty version and signed_in=unknown", got)
+		}
+	})
 }

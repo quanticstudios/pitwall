@@ -17,6 +17,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/childproc"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
@@ -58,7 +59,7 @@ func checkStart(ctx context.Context, m proto.HostCheck, diagnostics bool) []prot
 		if relativeProgram {
 			program = filepath.Join(cwd, program)
 		}
-		_, pathErr := exec.LookPath(program)
+		path, pathErr := exec.LookPath(program)
 		if pathErr != nil && !(pending && relativeProgram) {
 			add(false, "install it, or add its folder to the PATH pitwall's daemon starts with (docs/remote.md)", "%s is not on the daemon's PATH", m.Cmd[0])
 		} else if rel, err := filepath.Rel(cwd, dir); pending && (relativeProgram || err == nil && filepath.IsLocal(rel)) {
@@ -71,9 +72,7 @@ func checkStart(ctx context.Context, m proto.HostCheck, diagnostics bool) []prot
 			} else if err := agent.GuardHookedContext(ctx, provider, dir); err != nil && key != "" {
 				add(true, key+"="+dir+" pitwall hooks install", "pitwall's hooks are missing, so the worker's state will not show: %v", err)
 			}
-			if err := agent.LoggedIn(provider, dir, get); err != nil {
-				add(true, "start "+string(provider)+" there once and log in", "%v; the worker may stop at a login screen", err)
-			}
+			checkProviderLogin(ctx, provider, path, dir, m.Env, get, diagnostics, add)
 		}
 	}
 	if repo == "" {
@@ -171,4 +170,25 @@ func firstLine(stderr string, err error) string {
 		return line
 	}
 	return err.Error()
+}
+
+func checkProviderLogin(ctx context.Context, provider model.Provider, path, dir string, extraEnv []string, get func(string) string, diagnostics bool, add func(bool, string, string, ...any)) {
+	if ctx.Err() != nil {
+		return
+	}
+	if spec, ok := knownProviderSpecs[provider]; ok && len(spec.statusArgs) > 0 && spec.parseAuth != nil {
+		switch probeProviderAuth(ctx, path, extraEnv, spec) {
+		case signedInYes:
+			return
+		case signedInNo:
+			add(true, spec.loginFix, "%s is not signed in; the worker may stop at a login screen", provider)
+			return
+		}
+	}
+	// JSON/WebSocket hostCheck uses CLI status probes only and never reads credential files.
+	if diagnostics {
+		if err := agent.LoggedIn(provider, dir, get); err != nil {
+			add(true, "start "+string(provider)+" there once and log in", "%v; the worker may stop at a login screen", err)
+		}
+	}
 }

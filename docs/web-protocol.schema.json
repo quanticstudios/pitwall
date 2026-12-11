@@ -643,10 +643,7 @@
         },
         "provider": {
           "description": "Another provider than the chat's switches the chat to it.",
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string"
         },
         "model": {
           "type": "string"
@@ -851,10 +848,7 @@
           "description": "The session's folder."
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string"
         },
         "model": {
           "type": "string"
@@ -1711,10 +1705,7 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string"
         },
         "model": {
           "type": "string"
@@ -2072,10 +2063,7 @@
       ],
       "properties": {
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string"
         },
         "id": {
           "type": "string",
@@ -2218,10 +2206,7 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string"
         },
         "content": {
           "type": "array",
@@ -2417,10 +2402,9 @@
           ]
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex",
-            null
+          "type": [
+            "string",
+            "null"
           ]
         },
         "text": {
@@ -2562,10 +2546,7 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string"
         },
         "startedAt": {
           "type": "string"
@@ -2810,11 +2791,7 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex",
-            "jev"
-          ]
+          "type": "string"
         },
         "runtimeGeneration": {
           "type": "integer"

@@ -2,25 +2,74 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	chat "github.com/quanticstudios/pitwall/internal/session"
 )
 
 type fakeProviderChats struct {
 	*fakeChats
 	providers []proto.ChatProvider
+	snaps     map[string]chat.Snapshot
 }
 
 func (f *fakeProviderChats) Do(m any) any {
-	if _, ok := m.(proto.ChatProviders); ok {
+	switch msg := m.(type) {
+	case proto.ChatProviders:
 		return proto.ChatProviderList{Providers: f.providers}
+	case proto.ChatNew:
+		id := "chat-" + string(msg.Provider)
+		ws := "ws-" + string(msg.Provider)
+		now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		stamp := chat.Stamp(now)
+		snap := chat.Snapshot{
+			SessionID: id, PaneID: id, WorkspaceID: ws, Provider: msg.Provider,
+			Content: []chat.Item{}, Turns: []chat.TurnSummary{}, PendingApprovals: []chat.Approval{}, PendingUserInputs: []chat.InputRequest{},
+			SessionState: chat.StateReady, PermissionMode: "default", InteractionMode: "build", UpdatedAt: stamp,
+		}
+		var seq int64
+		for _, ev := range []chat.Event{
+			{Type: chat.EventTurnStarted, TurnID: "turn-1", CreatedAt: stamp},
+			{Type: chat.EventContent, TurnID: "turn-1", ItemID: "item-1", Kind: chat.KindAssistantText, Text: "ok", CreatedAt: stamp},
+			{Type: chat.EventTurnCompleted, TurnID: "turn-1", State: chat.TurnCompleted, CreatedAt: stamp},
+		} {
+			for _, d := range chat.Reduce(snap, ev) {
+				seq++
+				d.Version, d.SessionID, d.Seq, d.Revision, d.UpdatedAt = chat.DeltaVersion, id, seq, seq, stamp
+				snap, _ = chat.Apply(&snap, seq-1, d)
+			}
+		}
+		f.mu.Lock()
+		if f.snaps == nil {
+			f.snaps = map[string]chat.Snapshot{}
+		}
+		f.snaps[id] = snap
+		f.chats = append(f.chats, model.Chat{
+			ID: id, WorkspaceID: ws, Provider: msg.Provider, State: chat.StateReady, Turns: 1, Seq: 1, UpdatedAt: now,
+		})
+		f.mu.Unlock()
+		return proto.ChatResult{Chat: id}
 	}
 	return f.fakeChats.Do(m)
+}
+
+func (f *fakeProviderChats) Read(id string, after int64) (proto.ChatDeltas, error) {
+	f.mu.Lock()
+	snap, ok := f.snaps[id]
+	f.mu.Unlock()
+	if ok {
+		b, _ := json.Marshal(snap)
+		return proto.ChatDeltas{Chat: id, Seq: 1, Snapshot: b}, nil
+	}
+	return f.fakeChats.Read(id, after)
 }
 
 type fakeHostChecker struct {
@@ -117,13 +166,59 @@ func TestWebHostCheck(t *testing.T) {
 		t.Fatalf("CheckStart got: %+v", got)
 	}
 
-	// Unknown field is rejected as invalid, and control commands stay unsupported.
+	// Unknown keys are ignored on WebSocket per protocol rules, while other control commands stay unsupported.
 	c.send(t, map[string]any{"type": "hostCheck", "id": "h2", "cmd": []string{"sh"}, "extra": 1})
-	if r := c.json(t); r["code"] != "invalid" {
-		t.Fatalf("unknown field: %v", r)
+	if r := c.json(t); r["ok"] != true || r["id"] != "h2" {
+		t.Fatalf("unknown field on WebSocket hostCheck: %v", r)
 	}
 	c.send(t, map[string]any{"type": "newTab", "id": "h3", "dir": "/tmp", "cmd": []string{"sh"}})
 	if r := c.json(t); r["code"] != "unsupported" {
 		t.Fatalf("newTab on WebSocket: %v", r)
+	}
+}
+
+func TestWebProviderResponsesMatchSchema(t *testing.T) {
+	root := loadSchema(t)
+	fc := &fakeProviderChats{
+		fakeChats: newFakeChats(t),
+		providers: []proto.ChatProvider{
+			{ID: model.ProviderAntigravity, Name: "antigravity", Path: "/usr/bin/agy", Version: "1.5.26", SignedIn: "yes"},
+			{ID: model.ProviderGemini, Name: "gemini", Path: "/usr/bin/gemini", Version: "0.72.1", SignedIn: "unknown"},
+			{ID: model.ProviderOpenCode, Name: "opencode", Path: "/usr/bin/opencode", Version: "1.19.4", SignedIn: "yes"},
+			{ID: model.Provider("acp:custom"), Name: "custom"},
+		},
+	}
+	s, hs := newServer(t, fixed(goodToken))
+	s.Chats = fc
+	c, _ := dial(t, hs, "", "")
+	c.send(t, hi(goodToken, Protocol))
+	_ = c.json(t)
+
+	for _, id := range []string{"antigravity", "gemini", "opencode", "acp:custom"} {
+		c.send(t, map[string]any{"type": "start", "id": "start-" + id, "dir": "/tmp", "provider": id})
+		sr := c.json(t)
+		if sr["ok"] != true {
+			t.Fatalf("start %s: %v", id, sr)
+		}
+		if errs := validate(root, root, sr, "start "+id); len(errs) > 0 {
+			t.Errorf("start %s schema errors:\n%s", id, strings.Join(errs, "\n"))
+		}
+		sessID := sr["data"].(map[string]any)["sessionId"].(string)
+		c.send(t, map[string]any{"type": "read", "id": "read-" + id, "sessionId": sessID})
+		rr := c.json(t)
+		if rr["ok"] != true {
+			t.Fatalf("read %s: %v", id, rr)
+		}
+		if errs := validate(root, root, rr, "read "+id); len(errs) > 0 {
+			t.Errorf("read %s schema errors:\n%s", id, strings.Join(errs, "\n"))
+		}
+	}
+	c.send(t, map[string]any{"type": "listSessions", "id": "ls1"})
+	ls := c.json(t)
+	if ls["ok"] != true {
+		t.Fatalf("listSessions: %v", ls)
+	}
+	if errs := validate(root, root, ls, "listSessions"); len(errs) > 0 {
+		t.Errorf("listSessions schema errors:\n%s", strings.Join(errs, "\n"))
 	}
 }

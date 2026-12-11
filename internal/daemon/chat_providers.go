@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,11 +35,23 @@ var (
 )
 
 type providerProbeCache struct {
-	mu   sync.Mutex
-	key  string
-	at   time.Time
-	list []proto.ChatProvider
+	mu         sync.Mutex
+	wg         sync.WaitGroup
+	key        string
+	at         time.Time
+	list       []proto.ChatProvider
+	refreshing bool
+	refreshKey string
+	done       chan struct{}
 }
+
+type providerSignIn string
+
+const (
+	signedInYes     providerSignIn = "yes"
+	signedInNo      providerSignIn = "no"
+	signedInUnknown providerSignIn = "unknown"
+)
 
 type providerSpec struct {
 	cmdEnv     string
@@ -46,7 +59,19 @@ type providerSpec struct {
 	installFix string
 	loginFix   string
 	statusArgs []string
-	parseAuth  func(stdout, stderr []byte, err error) string
+	parseAuth  func(stdout, stderr []byte, err error) providerSignIn
+}
+
+func (s providerSpec) command() string {
+	return cmp.Or(os.Getenv(s.cmdEnv), s.defaultCmd)
+}
+
+func resolveProviderCommand(id model.Provider) string {
+	cmd := knownProviderSpecs[id].command()
+	if path, err := exec.LookPath(cmd); err == nil {
+		return path
+	}
+	return cmd
 }
 
 var knownProviderSpecs = map[model.Provider]providerSpec{
@@ -78,25 +103,22 @@ var knownProviderSpecs = map[model.Provider]providerSpec{
 		cmdEnv:     "PITWALL_GEMINI_COMMAND",
 		defaultCmd: "gemini",
 		installFix: "Install Gemini CLI and add `gemini` to PATH",
-		loginFix:   "Run `gemini` to sign in",
 	},
 	model.ProviderOpenCode: {
 		cmdEnv:     opencode.CommandEnv,
 		defaultCmd: "opencode",
 		installFix: "Install OpenCode and add `opencode` to PATH",
 		loginFix:   "Run `opencode auth login`",
-		statusArgs: []string{"auth", "list", "--format", "json"},
+		statusArgs: []string{"auth", "list"},
 		parseAuth:  parseOpenCodeAuth,
 	},
 }
 
 // configuredProviders reads once at daemon startup, keeping a provider id's
 // executable stable for the lifetime of its chats. No agent is spawned here.
-// Codex chats run `codex app-server` when codex (or PITWALL_CODEX_COMMAND)
-// is on PATH, Antigravity chats `agy acp` when agy is, Gemini CLI chats
-// `gemini --acp` when gemini is, and OpenCode chats `opencode serve` when
-// opencode is. PITWALL_FAKE_PROVIDERS=1 adds the scripted Claude and Codex for
-// aide's e2e.
+// Every built-in CLI provider is registered so discovery reports missing CLIs
+// and their install hints too. PITWALL_FAKE_PROVIDERS=1 replaces Claude and
+// Codex with the scripted providers for aide's e2e.
 func configuredProviders() map[model.Provider]session.Provider {
 	s, problems := config.Load()
 	for _, p := range problems {
@@ -104,18 +126,10 @@ func configuredProviders() map[model.Provider]session.Provider {
 	}
 	real := acpProviders(s.ACPAgents)
 	real[model.ProviderClaude] = claude.Provider{} // [chat] claude starts Claude Code on it
-	if _, err := exec.LookPath(cmp.Or(os.Getenv("PITWALL_CODEX_COMMAND"), "codex")); err == nil {
-		real[model.ProviderCodex] = codex.Provider{}
-	}
-	if path, err := exec.LookPath(cmp.Or(os.Getenv("PITWALL_AGY_COMMAND"), "agy")); err == nil {
-		real[model.ProviderAntigravity] = agyACP{acp.Provider{Command: path, Args: []string{"acp"}}}
-	}
-	if path, err := exec.LookPath(cmp.Or(os.Getenv("PITWALL_GEMINI_COMMAND"), "gemini")); err == nil {
-		real[model.ProviderGemini] = acp.Provider{Command: path, Args: []string{"--acp"}}
-	}
-	if _, err := exec.LookPath(cmp.Or(os.Getenv(opencode.CommandEnv), "opencode")); err == nil {
-		real[model.ProviderOpenCode] = opencode.Provider{}
-	}
+	real[model.ProviderCodex] = codex.Provider{}
+	real[model.ProviderAntigravity] = agyACP{acp.Provider{Command: resolveProviderCommand(model.ProviderAntigravity), Args: []string{"acp"}}}
+	real[model.ProviderGemini] = acp.Provider{Command: resolveProviderCommand(model.ProviderGemini), Args: []string{"--acp"}}
+	real[model.ProviderOpenCode] = opencode.Provider{}
 	return fake.ProvidersFromEnv(real, nil)
 }
 
@@ -127,6 +141,16 @@ func acpProviders(agents []config.ACPAgent) map[model.Provider]session.Provider 
 	return out
 }
 
+func (d *Daemon) probeCtx() context.Context {
+	d.mu.Lock()
+	ctx := d.served
+	d.mu.Unlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
 func (d *Daemon) chatProviders() proto.ChatProviderList {
 	ids := make([]model.Provider, 0, len(d.o.Providers))
 	for id := range d.o.Providers {
@@ -135,12 +159,43 @@ func (d *Daemon) chatProviders() proto.ChatProviderList {
 	slices.SortFunc(ids, func(a, b model.Provider) int { return strings.Compare(string(a), string(b)) })
 
 	key := providerCacheKey(ids)
-	d.provCache.mu.Lock()
-	defer d.provCache.mu.Unlock()
-	if d.provCache.key == key && !d.provCache.at.IsZero() && providerProbeNow().Sub(d.provCache.at) < providerProbeTTL {
-		return proto.ChatProviderList{Providers: slices.Clone(d.provCache.list)}
-	}
+	for {
+		d.provCache.mu.Lock()
+		if d.provCache.key == key && !d.provCache.at.IsZero() {
+			cached := slices.Clone(d.provCache.list)
+			if providerProbeNow().Sub(d.provCache.at) >= providerProbeTTL && (!d.provCache.refreshing || d.provCache.refreshKey != key) {
+				d.provCache.refreshing = true
+				d.provCache.refreshKey = key
+				ch := make(chan struct{})
+				d.provCache.done = ch
+				d.provCache.wg.Go(func() {
+					d.refreshProviders(d.probeCtx(), key, ids, ch)
+				})
+			}
+			d.provCache.mu.Unlock()
+			return proto.ChatProviderList{Providers: cached}
+		}
+		if d.provCache.refreshing && d.provCache.refreshKey == key {
+			ch := d.provCache.done
+			d.provCache.mu.Unlock()
+			<-ch
+			if d.probeCtx().Err() != nil {
+				return proto.ChatProviderList{}
+			}
+			continue
+		}
+		d.provCache.refreshing = true
+		d.provCache.refreshKey = key
+		ch := make(chan struct{})
+		d.provCache.done = ch
+		d.provCache.mu.Unlock()
 
+		out := d.refreshProviders(d.probeCtx(), key, ids, ch)
+		return proto.ChatProviderList{Providers: out}
+	}
+}
+
+func (d *Daemon) refreshProviders(ctx context.Context, key string, ids []model.Provider, done chan struct{}) []proto.ChatProvider {
 	out := make([]proto.ChatProvider, len(ids))
 	var wg sync.WaitGroup
 	for i, id := range ids {
@@ -151,15 +206,23 @@ func (d *Daemon) chatProviders() proto.ChatProviderList {
 			continue
 		}
 		wg.Go(func() {
-			out[i] = probeProvider(p, spec)
+			out[i] = probeProvider(ctx, p, spec)
 		})
 	}
 	wg.Wait()
 
-	d.provCache.key = key
-	d.provCache.at = providerProbeNow()
-	d.provCache.list = slices.Clone(out)
-	return proto.ChatProviderList{Providers: out}
+	d.provCache.mu.Lock()
+	if ctx.Err() == nil && d.provCache.refreshKey == key {
+		d.provCache.key = key
+		d.provCache.at = providerProbeNow()
+		d.provCache.list = slices.Clone(out)
+	}
+	if d.provCache.refreshKey == key {
+		d.provCache.refreshing = false
+	}
+	close(done)
+	d.provCache.mu.Unlock()
+	return out
 }
 
 func providerCacheKey(ids []model.Provider) string {
@@ -179,17 +242,16 @@ func providerCacheKey(ids []model.Provider) string {
 // probeProvider resolves a known CLI on PATH and runs only its version and
 // status commands. It never reads credential files, starts a session or login,
 // or returns raw command output.
-func probeProvider(p proto.ChatProvider, spec providerSpec) proto.ChatProvider {
-	cmdName := cmp.Or(os.Getenv(spec.cmdEnv), spec.defaultCmd)
-	path, err := exec.LookPath(cmdName)
+func probeProvider(parent context.Context, p proto.ChatProvider, spec providerSpec) proto.ChatProvider {
+	path, err := exec.LookPath(spec.command())
 	if err != nil {
-		p.SignedIn = "unknown"
+		p.SignedIn = string(signedInUnknown)
 		p.Fix = spec.installFix
 		return p
 	}
 	p.Path = path
 
-	ctx, cancel := context.WithTimeout(context.Background(), providerProbeTimeout)
+	ctx, cancel := context.WithTimeout(parent, providerProbeTimeout)
 	defer cancel()
 
 	verOut, verErrOut, verErr := runProbeCmd(ctx, path, "--version")
@@ -200,13 +262,14 @@ func probeProvider(p proto.ChatProvider, spec providerSpec) proto.ChatProvider {
 		}
 	}
 
-	if len(spec.statusArgs) == 0 || spec.parseAuth == nil {
-		p.SignedIn = "unknown"
+	if ctx.Err() != nil || len(spec.statusArgs) == 0 || spec.parseAuth == nil {
+		p.SignedIn = string(signedInUnknown)
 		return p
 	}
 	stOut, stErrOut, stErr := runProbeCmd(ctx, path, spec.statusArgs...)
-	p.SignedIn = spec.parseAuth(stOut, stErrOut, stErr)
-	if p.SignedIn == "no" {
+	signedIn := spec.parseAuth(stOut, stErrOut, stErr)
+	p.SignedIn = string(signedIn)
+	if signedIn == signedInNo {
 		p.Fix = spec.loginFix
 	}
 	return p
@@ -231,8 +294,25 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func probeProviderAuth(parent context.Context, path string, extraEnv []string, spec providerSpec) providerSignIn {
+	if len(spec.statusArgs) == 0 || spec.parseAuth == nil {
+		return signedInUnknown
+	}
+	ctx, cancel := context.WithTimeout(parent, providerProbeTimeout)
+	defer cancel()
+	stOut, stErrOut, stErr := runProbeCmdEnv(ctx, path, extraEnv, spec.statusArgs...)
+	return spec.parseAuth(stOut, stErrOut, stErr)
+}
+
 func runProbeCmd(ctx context.Context, path string, args ...string) (stdout, stderr []byte, err error) {
+	return runProbeCmdEnv(ctx, path, nil, args...)
+}
+
+func runProbeCmdEnv(ctx context.Context, path string, extraEnv []string, args ...string) (stdout, stderr []byte, err error) {
 	cmd := exec.CommandContext(ctx, path, args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	childproc.Bound(cmd)
 	cmd.WaitDelay = time.Second
 	var outBuf, errBuf limitedBuffer
@@ -262,73 +342,104 @@ func parseCLIVersion(out []byte) string {
 	return ""
 }
 
-func parseClaudeAuth(stdout, _ []byte, _ error) string {
+var (
+	ansiEscapeRe     = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	openCodeCredsRe  = regexp.MustCompile(`\b(\d+)\s+credentials?\b`)
+	openCodeEnvVarRe = regexp.MustCompile(`\b(\d+)\s+environment\s+variables?\b`)
+)
+
+func lowerOutput(stdout, stderr []byte) string {
+	return strings.ToLower(ansiEscapeRe.ReplaceAllString(string(stdout)+"\n"+string(stderr), ""))
+}
+
+func containsAny(text string, markers ...string) bool {
+	for _, m := range markers {
+		if strings.Contains(text, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseClaudeAuth(stdout, _ []byte, _ error) providerSignIn {
 	var res struct {
 		LoggedIn *bool `json:"loggedIn"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(stdout), &res); err == nil && res.LoggedIn != nil {
 		if *res.LoggedIn {
-			return "yes"
+			return signedInYes
 		}
-		return "no"
+		return signedInNo
 	}
-	return "unknown"
+	return signedInUnknown
 }
 
-func parseCodexAuth(stdout, stderr []byte, err error) string {
-	text := strings.ToLower(string(stdout) + "\n" + string(stderr))
-	if strings.Contains(text, "not logged in") || strings.Contains(text, "not authenticated") || strings.Contains(text, "unauthenticated") {
-		return "no"
+func parseCodexAuth(stdout, stderr []byte, err error) providerSignIn {
+	text := lowerOutput(stdout, stderr)
+	if containsAny(text, "not logged in", "not authenticated", "unauthenticated") {
+		return signedInNo
 	}
 	if err == nil && strings.Contains(text, "logged in") {
-		return "yes"
+		return signedInYes
 	}
-	return "unknown"
+	return signedInUnknown
 }
 
-func parseAgyAuth(stdout, stderr []byte, err error) string {
+func parseAgyAuth(stdout, stderr []byte, err error) providerSignIn {
 	if err == nil {
 		var res struct {
 			Status string `json:"status"`
 		}
 		if json.Unmarshal(bytes.TrimSpace(stdout), &res) == nil && strings.EqualFold(res.Status, "SUCCESS") {
-			return "yes"
+			return signedInYes
 		}
 	}
-	text := strings.ToLower(string(stdout) + "\n" + string(stderr))
-	for _, marker := range []string{"not logged in", "not authenticated", "unauthenticated", "login required", "not signed in", "sign in"} {
-		if strings.Contains(text, marker) {
-			return "no"
-		}
+	text := lowerOutput(stdout, stderr)
+	if containsAny(text, "not logged in", "not authenticated", "unauthenticated", "login required", "not signed in", "sign in") {
+		return signedInNo
 	}
-	return "unknown"
+	return signedInUnknown
 }
 
-func parseOpenCodeAuth(stdout, stderr []byte, err error) string {
+func parseOpenCodeAuth(stdout, stderr []byte, err error) providerSignIn {
 	if err == nil {
 		trimmed := bytes.TrimSpace(stdout)
 		var arr []json.RawMessage
 		if json.Unmarshal(trimmed, &arr) == nil {
 			if len(arr) > 0 {
-				return "yes"
+				return signedInYes
 			}
-			return "no"
+			return signedInNo
 		}
 		var obj map[string]json.RawMessage
 		if json.Unmarshal(trimmed, &obj) == nil {
 			if len(obj) > 0 {
-				return "yes"
+				return signedInYes
 			}
-			return "no"
+			return signedInNo
 		}
 	}
-	text := strings.ToLower(string(stdout) + "\n" + string(stderr))
-	for _, marker := range []string{"no authenticated", "not logged in", "not authenticated", "0 credentials"} {
-		if strings.Contains(text, marker) {
-			return "no"
+	text := lowerOutput(stdout, stderr)
+	if err == nil {
+		sawZero := false
+		for _, re := range []*regexp.Regexp{openCodeCredsRe, openCodeEnvVarRe} {
+			for _, m := range re.FindAllStringSubmatch(text, -1) {
+				if n, convErr := strconv.Atoi(m[1]); convErr == nil {
+					if n > 0 {
+						return signedInYes
+					}
+					sawZero = true
+				}
+			}
+		}
+		if sawZero {
+			return signedInNo
 		}
 	}
-	return "unknown"
+	if containsAny(text, "no authenticated", "not logged in", "not authenticated", "0 credentials") {
+		return signedInNo
+	}
+	return signedInUnknown
 }
 
 // agyACP is the ACP driver for agy acp, which first trusts a worktree of a

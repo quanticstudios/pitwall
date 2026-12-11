@@ -1441,7 +1441,13 @@ func (s *Server) hostCheckCommand(c *conn, typ, id string, msg []byte) bool {
 		Preset string   `json:"preset"`
 		Guard  bool     `json:"guard"`
 	}
-	if err := decode(msg, &r); err != nil {
+	var err error
+	if c.lines {
+		err = decode(msg, &r)
+	} else {
+		err = json.Unmarshal(msg, &r)
+	}
+	if err != nil {
 		c.reply(result(id, "invalid", fmt.Sprintf("hostCheck: %v", err)))
 		return true
 	}
