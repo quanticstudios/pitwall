@@ -68,11 +68,15 @@ func Inline(th *theme.Theme, base font.Font, s string) (string, []text.Style) {
 	if len(blocks) == 0 {
 		return s, nil
 	}
+	spans := blocks[0].Spans
+	if len(spans) == 0 && blocks[0].Text != "" {
+		spans = []Span{{Text: blocks[0].Text, Mono: true}}
+	}
 	var b strings.Builder
 	var styles []text.Style
 	n := 0
 	mono := MonoScale(th)
-	for _, sp := range blocks[0].Spans {
+	for _, sp := range spans {
 		t := strings.ReplaceAll(Detab(sp.Text), "\n", " ")
 		k := utf8.RuneCountInString(t)
 		if f, scale, ok := SpanFont(th, base, sp, mono); ok {

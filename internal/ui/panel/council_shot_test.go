@@ -189,6 +189,26 @@ func shotStopped() *Council {
 	c.Seats[0].Turns[0].Position = "Postgres row"
 	c.Seats[0].Turns[0].Ended = at(62)
 	c.Seats[0].Turns[0].Text = "Put `next_attempt_at` and `attempts` on the delivery row, with a partial index."
+	for i := range c.Seats {
+		c.Seats[i].Pane = ""
+	}
+	return c
+}
+
+func shotStoppedAfterFail() *Council {
+	c := shotStopped()
+	at := func(s int) time.Time { return c.Started.Add(time.Duration(s) * time.Second) }
+	c.Seats[1].State = model.SeatFailed
+	c.Seats[1].Reason = "Pane exited"
+	c.Seats[1].Turns[0].Position = "Redis stream"
+	c.Seats[1].Turns[0].Ended = at(58)
+	c.Seats[1].Turns[0].Text = "A consumer group gives redelivery through `XAUTOCLAIM`."
+	return c
+}
+
+func shotFencedCodeReply() *Council {
+	c, _ := shotRebuttalsMock()
+	c.Seats[1].Turns[1].Text = "Keep the header pinned with CSS:\n\n```css\n.header {\n  position: sticky;\n  top: 0;\n}\n```\n\nPosition: Postgres row"
 	return c
 }
 
@@ -340,8 +360,10 @@ func TestCouncilShots(t *testing.T) {
 		{name: "09-seat-fails", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: failC, Convene: cv, CouncilLive: failLive}},
 		{name: "10-chair-fails", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: shotChairFailed(), Convene: cv}},
 		{name: "11-stopped", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: shotStopped(), Convene: cv}},
+		{name: "11b-stopped-after-fail", view: ViewCouncil, in: Input{Now: shotNow, Pane: pane, Council: shotStoppedAfterFail(), Convene: cv}},
 		{name: "12-four-seats", view: ViewCouncil, width: 392, in: Input{Now: shotNow, Pane: pane, Council: fourC, Convene: cv, CouncilLive: fourLive}},
 		{name: "13-long-question", view: ViewCouncil, open: []string{"q"}, in: Input{Now: shotNow, Pane: pane, Council: shotBoardBase(16), Convene: cv, CouncilCalls: readCalls}},
+		{name: "14-fenced-code-open", view: ViewCouncil, open: []string{seatCellKey("Sol", 1)}, in: Input{Now: shotNow, Pane: pane, Council: shotFencedCodeReply(), Convene: cv}},
 	}
 	for tn, th := range themes {
 		for _, sc := range cases {

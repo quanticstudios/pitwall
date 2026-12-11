@@ -73,7 +73,9 @@ func TurnEnded(c *model.Council, pane, reply string, now time.Time) Step {
 }
 
 // SeatGone fails the seat in pane, its pane exited or closed for reason,
-// and says what follows.
+// and says what follows. If the chair fails while writing the verdict,
+// the council ends with no verdict instead of promoting another seat,
+// keeping the completed rounds intact.
 func SeatGone(c *model.Council, pane, reason string, now time.Time) Step {
 	s := c.Seat(pane)
 	if !c.Sitting() || s == nil || !s.Active() {
@@ -83,7 +85,8 @@ func SeatGone(c *model.Council, pane, reason string, now time.Time) Step {
 	s.State, s.Reason = model.SeatFailed, reason
 	c.Errors = append(c.Errors, s.Name+": "+reason)
 	if chairing {
-		c.Phase = model.CouncilRebuttals // let advance pick the next chair
+		c.Phase, c.Ended = model.CouncilFailed, now
+		return Fail
 	}
 	return advance(c, now)
 }
@@ -157,21 +160,68 @@ func label(line string) (name, rest string, ok bool) {
 	return name, strings.TrimSpace(strings.TrimLeft(rest, "* ")), true
 }
 
-// ParsePosition is the text of reply's last "Position:" line, "" for none.
-func ParsePosition(reply string) string {
-	lines := strings.Split(reply, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if name, rest, ok := label(lines[i]); ok && name == "position" {
-			return strings.Trim(rest, "* ")
+// fenceStep updates an open CommonMark code fence state for line and reports
+// whether line is a fence delimiter itself.
+func fenceStep(line string, ch byte, n int) (nextCh byte, nextN int, delim bool) {
+	s := line
+	for range 3 {
+		if len(s) > 0 && s[0] == ' ' {
+			s = s[1:]
 		}
 	}
-	return ""
+	if ch == 0 {
+		if len(s) >= 3 && (s[0] == '`' || s[0] == '~') {
+			c := s[0]
+			k := 0
+			for k < len(s) && s[k] == c {
+				k++
+			}
+			if k >= 3 && (c != '`' || !strings.ContainsRune(s[k:], '`')) {
+				return c, k, true
+			}
+		}
+		return 0, 0, false
+	}
+	k := 0
+	for k < len(s) && s[k] == ch {
+		k++
+	}
+	if k >= n && strings.TrimSpace(s[k:]) == "" {
+		return 0, 0, true
+	}
+	return ch, n, false
+}
+
+// ParsePosition is the text of reply's last "Position:" line outside fenced
+// code blocks, "" for none.
+func ParsePosition(reply string) string {
+	var pos string
+	var fch byte
+	var fn int
+	for line := range strings.SplitSeq(reply, "\n") {
+		var delim bool
+		fch, fn, delim = fenceStep(line, fch, fn)
+		if delim || fch != 0 {
+			continue
+		}
+		if name, rest, ok := label(line); ok && name == "position" {
+			pos = strings.Trim(rest, "* ")
+		}
+	}
+	return pos
 }
 
 // ParseRepliesTo is the seats of others that reply's "Replying to:" line
-// names, all of others when it names none.
+// outside fenced code blocks names, all of others when it names none.
 func ParseRepliesTo(reply string, others []string) []string {
+	var fch byte
+	var fn int
 	for line := range strings.SplitSeq(reply, "\n") {
+		var delim bool
+		fch, fn, delim = fenceStep(line, fch, fn)
+		if delim || fch != 0 {
+			continue
+		}
 		name, rest, ok := label(line)
 		if !ok || name != "replying to" {
 			continue

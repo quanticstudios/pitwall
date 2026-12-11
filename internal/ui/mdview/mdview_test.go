@@ -25,10 +25,13 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/repoicon"
@@ -954,5 +957,58 @@ func TestDocNoteSizeDefaultAndOverride(t *testing.T) {
 	d.NoteSize = 13.5
 	if got := d.noteSize(th); got != 13.5 {
 		t.Fatalf("explicit NoteSize = %v, want 13.5", got)
+	}
+}
+
+// TestDocFencedCodeRendersText verifies that a fenced code block (including
+// CSS with a "position:" line) keeps its text through Parse and paints visible
+// foreground pixels inside the code box in Doc.Layout.
+func TestDocFencedCodeRendersText(t *testing.T) {
+	src := "```css\n.header {\n  position: sticky;\n  top: 0;\n}\n```"
+	blocks := Parse([]byte(src))
+	if len(blocks) != 1 || blocks[0].Kind != Code || !strings.Contains(blocks[0].Text, "position: sticky;") {
+		t.Fatalf("Parse fenced CSS = %+v", blocks)
+	}
+	sz := image.Pt(400, 160)
+	win, err := headless.NewWindow(sz.X, sz.Y)
+	if err != nil {
+		t.Skip("no headless GPU:", err)
+	}
+	defer win.Release()
+
+	th := theme.Dark()
+	var d Doc
+	d.Size = th.Sp(theme.Body)
+	d.Code = th.Fg
+	d.CodeFill = th.SurfaceElevated
+	d.Leading = 1.35
+	d.Set(blocks)
+
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(sz), Now: time.Now()}
+	paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: sz}.Op())
+	dims := d.Layout(gtx, th)
+	if dims.Size.Y <= 0 {
+		t.Fatalf("fenced code block height = %d", dims.Size.Y)
+	}
+	if err := win.Frame(&ops); err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rectangle{Max: sz})
+	if err := win.Screenshot(img); err != nil {
+		t.Fatal(err)
+	}
+	// Count pixels painted closer to th.Fg than th.Surface inside the code box.
+	lit := 0
+	for y := 6; y < min(dims.Size.Y-6, sz.Y); y++ {
+		for x := 6; x < sz.X-6; x++ {
+			c := img.RGBAAt(x, y)
+			if int(c.R)+int(c.G)+int(c.B) > 300 {
+				lit++
+			}
+		}
+	}
+	if lit == 0 {
+		t.Fatalf("fenced code block drew no foreground pixels (dims=%v)", dims.Size)
 	}
 }

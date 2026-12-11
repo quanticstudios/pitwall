@@ -27,4 +27,9 @@ func TestInline(t *testing.T) {
 	if txt, st := Inline(th, th.UIFont, "a **long cut…"); txt != "a long cut…" || len(st) != 1 {
 		t.Errorf("cut %q %+v", txt, st)
 	}
+	// A fenced code block keeps its text in monospace instead of dropping to empty.
+	fenced := "```css\n.header {\n  position: sticky;\n}\n```"
+	if txt, st := Inline(th, th.UIFont, fenced); txt != ".header {   position: sticky; }" || len(st) != 1 || st[0].Font != th.MonoFont {
+		t.Errorf("fenced code: txt=%q styles=%+v", txt, st)
+	}
 }
