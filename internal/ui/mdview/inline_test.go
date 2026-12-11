@@ -32,4 +32,16 @@ func TestInline(t *testing.T) {
 	if txt, st := Inline(th, th.UIFont, fenced); txt != ".header {   position: sticky; }" || len(st) != 1 || st[0].Font != th.MonoFont {
 		t.Errorf("fenced code: txt=%q styles=%+v", txt, st)
 	}
+	if txt, st := Inline(th, th.UIFont, "```\n---\n```"); txt != "---" || len(st) != 1 || st[0].Font != th.MonoFont {
+		t.Errorf("fenced rule: txt=%q styles=%+v", txt, st)
+	}
+	if txt, _ := Inline(th, th.UIFont, "---"); txt != "---" {
+		t.Errorf("rule fallback: txt=%q, want ---", txt)
+	}
+	if txt, st := Inline(th, th.UIFont, "`` `foo` ``"); txt != "`foo`" || len(st) != 1 || st[0].Font != th.MonoFont {
+		t.Errorf("multi-backtick code span: txt=%q styles=%+v", txt, st)
+	}
+	if txt, st := Inline(th, th.UIFont, "``a ` b``"); txt != "a ` b" || len(st) != 1 || st[0].Font != th.MonoFont {
+		t.Errorf("inner backtick code span: txt=%q styles=%+v", txt, st)
+	}
 }

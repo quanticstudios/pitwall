@@ -69,8 +69,12 @@ func Inline(th *theme.Theme, base font.Font, s string) (string, []text.Style) {
 		return s, nil
 	}
 	spans := blocks[0].Spans
-	if len(spans) == 0 && blocks[0].Text != "" {
-		spans = []Span{{Text: blocks[0].Text, Mono: true}}
+	if len(spans) == 0 {
+		if blocks[0].Text != "" {
+			spans = []Span{{Text: blocks[0].Text, Mono: true}}
+		} else {
+			return s, nil
+		}
 	}
 	var b strings.Builder
 	var styles []text.Style
