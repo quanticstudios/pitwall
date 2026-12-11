@@ -145,19 +145,19 @@ type councilSaved struct {
 	docs        map[string]*councilDoc
 	seenCouncil time.Time
 	seen        map[string]time.Time
+	showConvene bool // Convene shown over a stopped or finished council
 }
 
 // councilUI is the Council tab's state between frames.
 type councilUI struct {
-	q           widget.Editor
-	seeded      string          // the question q was filled from
-	pinned      bool            // q is a selection Ask the council brought, which no reply replaces
-	qBox        int             // the question box's tag, whose press focuses q
-	wantQ       bool            // a press asked for q's focus, not yet given
-	wantKeys    bool            // a press asked for tag's focus, not yet given
-	off         map[string]bool // context chips turned off, by key
-	rounds      int             // the pick, 0 for Convene.Rounds
-	showConvene bool            // Convene shown over a stopped or finished council
+	q        widget.Editor
+	seeded   string          // the question q was filled from
+	pinned   bool            // q is a selection Ask the council brought, which no reply replaces
+	qBox     int             // the question box's tag, whose press focuses q
+	wantQ    bool            // a press asked for q's focus, not yet given
+	wantKeys bool            // a press asked for tag's focus, not yet given
+	off      map[string]bool // context chips turned off, by key
+	rounds   int             // the pick, 0 for Convene.Rounds
 
 	ws    string                  // WorkspaceID whose state is loaded in councilSaved
 	saved map[string]councilSaved // per-tab open/docs/seen preserved across tab switches
@@ -213,19 +213,23 @@ func (p *Panel) AskCouncil(question string) {
 }
 
 // switchTab swaps the current councilSaved state with ws's saved state, keeping
-// what is open in each tab's Council view when switching between tabs.
+// what is open and whether a finished council was closed in each tab's Council view.
 func (cn *councilUI) switchTab(ws string) {
 	if ws == cn.ws {
 		return
 	}
-	if cn.ws != "" || !cn.seenCouncil.IsZero() || len(cn.open) > 0 {
+	if cn.ws != "" {
 		if cn.saved == nil {
 			cn.saved = map[string]councilSaved{}
 		}
 		cn.saved[cn.ws] = cn.councilSaved
 	}
+	pendingConvene := cn.ws == "" && cn.showConvene
 	cn.ws = ws
 	cn.councilSaved = cn.saved[ws]
+	if pendingConvene {
+		cn.showConvene = true
+	}
 	cn.flashKey, cn.flashAt, cn.scrollTo = "", time.Time{}, ""
 }
 
@@ -242,12 +246,20 @@ func (p *Panel) DropCouncilTab(ws string) {
 }
 
 // ResetCouncil drops the Convene draft: the question, the context left
-// out, the rounds picked and any closed-council flag, as for another tab.
-// Each tab's open sections stay in saved state for when you return to that tab.
+// out and the rounds picked, as for another tab. Each tab's open sections
+// and closed-council flag stay in saved state for when you return to that tab.
 func (p *Panel) ResetCouncil() {
 	cn := &p.cn
+	if cn.ws != "" {
+		if cn.saved == nil {
+			cn.saved = map[string]councilSaved{}
+		}
+		cn.saved[cn.ws] = cn.councilSaved
+	}
+	cn.ws = ""
+	cn.councilSaved = councilSaved{}
 	cn.q.SetText("")
-	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.showConvene, cn.keys, cn.wantQ, cn.wantKeys = "\x00", false, nil, 0, false, false, false, false
+	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.keys, cn.wantQ, cn.wantKeys = "\x00", false, nil, 0, false, false, false
 	cn.flashKey, cn.flashAt, cn.scrollTo = "", time.Time{}, ""
 }
 
@@ -371,7 +383,8 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 		}
 	}
 	if c := in.Council; c != nil && !cn.seenCouncil.Equal(c.Started) {
-		cn.councilSaved = councilSaved{seenCouncil: c.Started, seen: map[string]time.Time{}}
+		keepConvene := cn.showConvene && (cn.seenCouncil.IsZero() || cn.wantQ)
+		cn.councilSaved = councilSaved{seenCouncil: c.Started, seen: map[string]time.Time{}, showConvene: keepConvene}
 		cn.flashKey, cn.flashAt, cn.scrollTo = "", time.Time{}, ""
 		for _, s := range c.Seats {
 			for _, t := range s.Turns {
@@ -542,19 +555,14 @@ func (p *Panel) councilFocus(gtx layout.Context, in *Input) {
 }
 
 // peekTarget is the pane Peek a seat shows: the first seat still
-// writing's, else the first active seat's that has one, else any seat's
-// that still has one. Stopped councils closed all seat panes, so none.
+// writing's, else the first seat's that has one. Stopped councils closed
+// all seat panes, so none.
 func peekTarget(c *Council) string {
 	if c == nil || c.Phase == model.CouncilStopped {
 		return ""
 	}
 	for _, s := range c.Seats {
 		if s.Pane != "" && s.State == model.SeatWriting {
-			return s.Pane
-		}
-	}
-	for _, s := range c.Seats {
-		if s.Pane != "" && s.State != model.SeatFailed {
 			return s.Pane
 		}
 	}
@@ -627,38 +635,74 @@ func turnText(t string) string {
 
 // plainBody flattens markdown into one paragraph for a 1-line collapsed reply
 // or 3-line verdict preview: heading lines and code fence delimiters drop,
-// list bullets drop outside code blocks, and inline bold and code marks stay
-// for mdview.Inline.
+// code block lines stay wrapped as inline code so mdview.Inline keeps them
+// literal, list bullets drop outside code blocks, and inline bold and code
+// marks stay for mdview.Inline.
 func plainBody(src string) string {
 	clean := turnMarkdown(src)
 	rawLines := strings.Split(clean, "\n")
 	kinds := council.ClassifyLines(clean)
 	var lines []string
+	var code []string
 	var heading string
+	flushCode := func() {
+		if len(code) == 0 {
+			return
+		}
+		lines = append(lines, inlineCodeSpan(strings.Join(code, " ")))
+		code = nil
+	}
 	for i, ln := range rawLines {
 		if kinds[i] == council.LineFence {
+			flushCode()
 			continue
 		}
 		s := strings.TrimSpace(ln)
 		if s == "" {
 			continue
 		}
-		if kinds[i] == council.LineProse {
-			if strings.HasPrefix(s, "#") {
-				if heading == "" {
-					heading = strings.TrimSpace(strings.TrimLeft(s, "#"))
-				}
-				continue
-			}
-			s = strings.TrimPrefix(s, "- ")
-			s = strings.TrimPrefix(s, "* ")
+		if kinds[i] == council.LineCode {
+			code = append(code, s)
+			continue
 		}
+		flushCode()
+		if strings.HasPrefix(s, "#") {
+			if heading == "" {
+				heading = strings.TrimSpace(strings.TrimLeft(s, "#"))
+			}
+			continue
+		}
+		s = strings.TrimPrefix(s, "- ")
+		s = strings.TrimPrefix(s, "* ")
 		lines = append(lines, s)
 	}
+	flushCode()
 	if len(lines) == 0 {
 		return heading
 	}
 	return strings.Join(lines, " ")
+}
+
+// inlineCodeSpan wraps s in a Markdown code span whose delimiter is longer
+// than any backtick run inside s, padding with spaces when s starts or ends
+// with a backtick so goldmark renders s literally.
+func inlineCodeSpan(s string) string {
+	maxRun, run := 0, 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	ticks := strings.Repeat("`", maxRun+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		return ticks + " " + s + " " + ticks
+	}
+	return ticks + s + ticks
 }
 
 // tailWords keeps at most the newest n words of a writing seat's live text,

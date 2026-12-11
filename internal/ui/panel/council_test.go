@@ -15,6 +15,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -42,6 +43,18 @@ func TestCouncilPositions(t *testing.T) {
 	d := shotDone()
 	if got := peekTarget(d); got != "s1" {
 		t.Fatalf("peek when all are done %q", got)
+	}
+	// On a sitting council where a failed seat still has its pane open and no
+	// seat is writing, Peek picks the first seat with a pane (as on main).
+	sittingWithFailed := &Council{
+		Phase: model.CouncilRebuttals,
+		Seats: []model.CouncilSeat{
+			{Name: "Fable", Pane: "s1", State: model.SeatFailed, Reason: "turn failed"},
+			{Name: "Astra", Pane: "s2", State: model.SeatDone},
+		},
+	}
+	if got := peekTarget(sittingWithFailed); got != "s1" {
+		t.Fatalf("peekTarget(sitting with failed seat pane) = %q, want s1", got)
 	}
 	// Live positions are sentences: the same claim with more detail is no move.
 	same := "Queue due retries in Postgres on the delivery row (`next_attempt_at`, claimed with a lease), not in a Redis stream."
@@ -200,6 +213,18 @@ func TestCouncilTally(t *testing.T) {
 	}
 	if got, want := councilTally(stoppedWithFailed, councilRoundsOf(stoppedWithFailed, nil)), "Stopped with 1 of 1 answers: 1 for Postgres row. Sol left the council."; got != want {
 		t.Errorf("stopped tally with failed seat = %q, want %q", got, want)
+	}
+
+	// Stopped tally when finished active answers have no Position line omits the colon list.
+	stoppedNoPos := &Council{
+		Phase: model.CouncilStopped, Rounds: 2, Started: now.Add(-70 * time.Second), Ended: now,
+		Seats: []model.CouncilSeat{
+			{Name: "Fable", State: model.SeatDone, Turns: []model.CouncilTurn{{Round: 1, Text: "Plain reply.", Started: now.Add(-70 * time.Second), Ended: now.Add(-10 * time.Second)}}},
+			{Name: "Sol", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-70 * time.Second)}}},
+		},
+	}
+	if got, want := councilTally(stoppedNoPos, councilRoundsOf(stoppedNoPos, nil)), "Stopped with 1 of 2 answers."; got != want {
+		t.Errorf("stopped tally without position = %q, want %q", got, want)
 	}
 
 	done := shotDone()
@@ -639,8 +664,12 @@ func TestCouncilFencedCodePreserved(t *testing.T) {
 	if got != want {
 		t.Fatalf("turnMarkdown:\n got %q\nwant %q", got, want)
 	}
-	if pb := plainBody(raw); pb != "Use sticky positioning: .header { position: sticky; top: 0; }" {
+	if pb := plainBody(raw); pb != "Use sticky positioning: `.header { position: sticky; top: 0; }`" {
 		t.Fatalf("plainBody = %q", pb)
+	}
+	th := theme.Dark()
+	if txt, _ := mdview.Inline(th, th.UIFont, plainBody(raw)); txt != "Use sticky positioning: .header { position: sticky; top: 0; }" {
+		t.Fatalf("Inline(plainBody(raw)) = %q", txt)
 	}
 
 	// A fence nested in an ordered list (4-space indent or on the list marker line)
@@ -650,8 +679,34 @@ func TestCouncilFencedCodePreserved(t *testing.T) {
 	if got := turnMarkdown(nested); got != wantNested {
 		t.Fatalf("turnMarkdown(nested):\n got %q\nwant %q", got, wantNested)
 	}
-	if pb := plainBody(nested); pb != "1. Pin the header: .header { position: sticky; top: 0; }" {
+	if pb := plainBody(nested); pb != "1. Pin the header: `.header { position: sticky; top: 0; }`" {
 		t.Fatalf("plainBody(nested) = %q", pb)
+	}
+
+	// Fenced text that markdown would read as structure (thematic break, heading,
+	// blockquote, list, inline marks, HTML, backticks) stays literal in collapsed replies.
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"rule", "```\n---\n```", "---"},
+		{"stars", "```\n***\n```", "***"},
+		{"heading", "```\n# not a heading\n```", "# not a heading"},
+		{"blockquote", "```\n> not a quote\n```", "> not a quote"},
+		{"bullet", "```\n- not a list\n```", "- not a list"},
+		{"ordered", "```\n1. not a list\n```", "1. not a list"},
+		{"emphasis", "```\n**literal** *text*\n```", "**literal** *text*"},
+		{"html", "```\n<div>raw</div>\n```", "<div>raw</div>"},
+		{"backticks", "````md\n`ticks`\n````", "`ticks`"},
+	} {
+		got, styles := mdview.Inline(th, th.UIFont, plainBody(tc.raw))
+		if got != tc.want {
+			t.Errorf("%s: Inline(plainBody(%q)) = %q, want %q (plainBody=%q)", tc.name, tc.raw, got, tc.want, plainBody(tc.raw))
+		}
+		if len(styles) != 1 || styles[0].Font != th.MonoFont {
+			t.Errorf("%s: styles = %+v, want single MonoFont style", tc.name, styles)
+		}
 	}
 }
 
@@ -739,6 +794,42 @@ func TestCouncilTabOpenStatePreserved(t *testing.T) {
 	p.DropCouncilTab("w1")
 	if p.cn.ws != "" || len(p.cn.open) != 0 {
 		t.Fatalf("DropCouncilTab(active w1) left ws=%q open=%v", p.cn.ws, p.cn.open)
+	}
+
+	// Closing a finished council board stays closed for that tab across a tab switch,
+	// without hiding another tab's council, and resets when a newer council arrives.
+	cDone1 := shotVerdictMock()
+	cDone1.Started = shotNow.Add(-200 * time.Second)
+	cDone2 := shotVerdictMock()
+	cDone2.Started = shotNow.Add(-100 * time.Second)
+	inDone1 := Input{WorkspaceID: "w1", Now: shotNow, Pane: pane, Council: cDone1, Convene: shotConvene()}
+	inDone2 := Input{WorkspaceID: "w2", Now: shotNow, Pane: pane, Council: cDone2, Convene: shotConvene()}
+	frame(inDone1)
+	if p.councilStage(&inDone1) != stageVerdict {
+		t.Fatalf("w1 before Close = %d, want stageVerdict", p.councilStage(&inDone1))
+	}
+	p.cn.closeB.Click()
+	frame(inDone1)
+	if p.councilStage(&inDone1) != stageConvene {
+		t.Fatalf("w1 after Close = %d, want stageConvene", p.councilStage(&inDone1))
+	}
+	p.ResetCouncil()
+	frame(inDone2)
+	if p.councilStage(&inDone2) != stageVerdict {
+		t.Fatalf("w2 affected by w1 Close: stage=%d, want stageVerdict", p.councilStage(&inDone2))
+	}
+	p.ResetCouncil()
+	frame(inDone1)
+	if p.councilStage(&inDone1) != stageConvene {
+		t.Fatalf("w1 dismissed board returned after tab switch: stage=%d, want stageConvene", p.councilStage(&inDone1))
+	}
+	// A newer council on w1 clears the dismissed flag and shows the new board.
+	cNew1 := shotVerdictMock()
+	cNew1.Started = shotNow.Add(-50 * time.Second)
+	inNew1 := Input{WorkspaceID: "w1", Now: shotNow, Pane: pane, Council: cNew1, Convene: shotConvene()}
+	frame(inNew1)
+	if p.councilStage(&inNew1) != stageVerdict {
+		t.Fatalf("w1 newer council stayed hidden: stage=%d, want stageVerdict", p.councilStage(&inNew1))
 	}
 }
 

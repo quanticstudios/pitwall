@@ -83,6 +83,48 @@ func TestParseRepliesTo(t *testing.T) {
 	}
 }
 
+func TestClassifyLinesEmptyFences(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want []LineKind
+	}{
+		{
+			name: "empty closed backtick fence",
+			src:  "```\n```\nPosition: Postgres row",
+			want: []LineKind{LineFence, LineFence, LineProse},
+		},
+		{
+			name: "empty unclosed backtick fence at EOF",
+			src:  "Hello\n```",
+			want: []LineKind{LineProse, LineFence},
+		},
+		{
+			name: "empty closed fence with info string",
+			src:  "```go\n```\nAfter",
+			want: []LineKind{LineFence, LineFence, LineProse},
+		},
+		{
+			name: "empty tilde fence",
+			src:  "~~~\n~~~",
+			want: []LineKind{LineFence, LineFence},
+		},
+		{
+			name: "fence with only thematic break",
+			src:  "```\n---\n```",
+			want: []LineKind{LineFence, LineCode, LineFence},
+		},
+	}
+	for _, tc := range cases {
+		if got := ClassifyLines(tc.src); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: ClassifyLines(%q) = %v, want %v", tc.name, tc.src, got, tc.want)
+		}
+	}
+	if got := ParsePosition("```\n```\nPosition: Postgres row"); got != "Postgres row" {
+		t.Errorf("ParsePosition after empty fence = %q, want Postgres row", got)
+	}
+}
+
 func TestParseVerdict(t *testing.T) {
 	seats := []string{"Fable", "Astra", "Neon"}
 	raw := `Here is the verdict.

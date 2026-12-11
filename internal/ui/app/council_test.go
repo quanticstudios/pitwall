@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -327,7 +329,7 @@ func TestCouncilSwitchTabsKeepsView(t *testing.T) {
 				ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}},
 				Council: &model.Council{
 					Pane: "p1", Chair: "Fable", Rounds: 2, Phase: model.CouncilAnswers, Started: now.Add(-30 * time.Second),
-					Question: "Should due retries queue in Postgres on the delivery row, or in a Redis stream?\nWe send about 40k webhooks a day and retry six times over 2 h 50 min.",
+					Question: "Should due retries queue in Postgres on the delivery row, or in a Redis stream?\nWe send about 40k webhooks a day and retry six times over 2 h 50 min with backoff. The worker pool scales to four replicas, and Redis is already deployed for sessions.",
 					Seats: []model.CouncilSeat{
 						{Name: "Fable", Provider: model.ProviderClaude, Pane: "s1", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-30 * time.Second)}}},
 						{Name: "Sol", Provider: model.ProviderCodex, State: model.SeatSatOut, Reason: "weekly usage 91%, over the 85% line"},
@@ -366,13 +368,74 @@ func TestCouncilSwitchTabsKeepsView(t *testing.T) {
 	if u.panel.view.View() != panel.ViewCouncil {
 		t.Fatalf("w1 view = %q, want council", u.panel.view.View())
 	}
-	// Switch to w2 (no council, Timeline view) and back to w1.
+	findCursorY := func(x, y0, y1 int, want pointer.Cursor) (int, bool) {
+		for y := y0; y <= y1; y += 4 {
+			r.Queue(pointer.Event{Kind: pointer.Move, Position: f32.Pt(float32(x), float32(y)), Source: pointer.Mouse})
+			frame()
+			if r.Cursor() == want {
+				return y, true
+			}
+		}
+		return 0, false
+	}
+	clickAt := func(x, y int) {
+		pt := f32.Pt(float32(x), float32(y))
+		r.Queue(
+			pointer.Event{Kind: pointer.Move, Position: pt, Source: pointer.Mouse},
+			pointer.Event{Kind: pointer.Press, Position: pt, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse},
+			pointer.Event{Kind: pointer.Release, Position: pt, Source: pointer.Mouse},
+		)
+		frame()
+		frame()
+	}
+	// Expand the long question on w1 by clicking its Show all toggle (the first
+	// pointer-cursor target in the panel body); expanding pushes Show less down.
+	const panelX = 1040
+	collapsedY, ok := findCursorY(panelX, 60, 300, pointer.CursorPointer)
+	if !ok {
+		t.Fatal("w1 council panel body has no Show all toggle")
+	}
+	clickAt(panelX, collapsedY)
+	expandedY, ok := findCursorY(panelX, 60, 300, pointer.CursorPointer)
+	if !ok || expandedY <= collapsedY {
+		t.Fatalf("clicking Show all did not expand w1 question: y before=%d after=%d (ok=%v)", collapsedY, expandedY, ok)
+	}
+
+	// Switch to w2 (no council, Timeline view) and back to w1: Council stays open
+	// and the question stays expanded.
 	u.nav.selectWorkspace(&fb.st, "w2", "")
 	frame()
 	u.nav.selectWorkspace(&fb.st, "w1", "")
 	frame()
 	if u.panel.view.View() != panel.ViewCouncil {
 		t.Fatalf("w1 view after return = %q, want council", u.panel.view.View())
+	}
+	returnY, ok := findCursorY(panelX, 60, 300, pointer.CursorPointer)
+	if !ok || returnY != expandedY {
+		t.Fatalf("w1 expanded question did not stay expanded across tab switch: y=%d (ok=%v), want %d (collapsed %d)", returnY, ok, expandedY, collapsedY)
+	}
+
+	// Closing a finished council on w1 stays closed after switching to w2 and back.
+	fb.st.Workspaces[0].Council.Phase = model.CouncilDone
+	fb.st.Workspaces[0].Council.Ended = now
+	fb.st.Workspaces[0].Council.Verdict = &model.CouncilVerdict{Chair: "Fable", Raw: "Use Postgres."}
+	fb.st.Workspaces[0].Council.Seats[0].State = model.SeatDone
+	fb.st.Workspaces[0].Council.Seats[0].Turns[0].Ended = now
+	frame()
+	closeY, ok := findCursorY(panelX, 720, 796, pointer.CursorPointer)
+	if !ok {
+		t.Fatal("finished council missing Close button in footer")
+	}
+	clickAt(panelX, closeY)
+	if _, ok := findCursorY(1100, 60, 300, pointer.CursorText); !ok {
+		t.Fatal("clicking Close did not open Convene")
+	}
+	u.nav.selectWorkspace(&fb.st, "w2", "")
+	frame()
+	u.nav.selectWorkspace(&fb.st, "w1", "")
+	frame()
+	if _, ok := findCursorY(1100, 60, 300, pointer.CursorText); !ok {
+		t.Fatal("dismissed council board returned after switching tabs")
 	}
 
 	// Closing tab w1 discards its saved tabView and panel Council state.

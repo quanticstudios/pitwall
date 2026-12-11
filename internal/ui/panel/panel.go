@@ -215,6 +215,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	if in.Now.IsZero() {
 		in.Now = gtx.Now
 	}
+	p.cn.switchTab(in.WorkspaceID)
 	p.live, p.tick = false, false
 	crewItems := buildCrewItems(&in)
 	p.hasCrew = len(crewItems) > 0
