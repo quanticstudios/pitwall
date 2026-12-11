@@ -105,7 +105,7 @@ func runGUI(session string) error {
 			return conn.Send(proto.FocusSession{SessionID: target.ID})
 		}
 		b = newBackend(conn, target.ID)
-		b.state, b.link.Level, b.link.Build = initial.State, initial.Level, initial.Build
+		b.state, b.hasState, b.link.Level, b.link.Build = initial.State, true, initial.Level, initial.Build
 		go b.recvLoop()
 		go b.sendLoop()
 	}

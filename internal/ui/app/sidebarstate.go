@@ -1,6 +1,8 @@
 package app
 
 import (
+	"hash/fnv"
+	"os"
 	"slices"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -147,64 +149,135 @@ func setSidebarHost(hosts *map[string]string, tabs, folders map[string]string, i
 }
 
 func (n *nav) setTabSidebar(id, mode string) {
-	if setSidebarMode(&n.sidebarTabs, id, mode) {
-		n.sidebarEdits = append(n.sidebarEdits, sidebarEdit{kind: sidebarEditTab, id: id, mode: validSidebarMode(mode)})
+	if id == "" {
+		return
 	}
+	mode = validSidebarMode(mode)
+	setSidebarMode(&n.sidebarTabs, id, mode)
+	n.sidebarEdits = append(n.sidebarEdits, sidebarEdit{kind: sidebarEditTab, id: id, mode: mode})
 }
 
 func (n *nav) setFolderSidebar(id, mode string) {
-	if setSidebarMode(&n.sidebarFolders, id, mode) {
-		n.sidebarEdits = append(n.sidebarEdits, sidebarEdit{kind: sidebarEditFolder, id: id, mode: validSidebarMode(mode)})
-	}
-}
-
-// hostConnected reports whether this window is connected to host's daemon and
-// receives its state. A single-daemon window only sees Host ("" for local,
-// or the --host name); a multi-host window sees each host in u.hosts whose
-// link is up.
-func (u *ui) hostConnected(host string) bool {
-	if len(u.hosts) > 0 {
-		for _, h := range u.hosts {
-			if h.Name == host {
-				return h.Up
-			}
-		}
-		return false
-	}
-	return !u.offline && host == Host
-}
-
-// pruneSidebar drops settings for tabs and folders whose own daemon is
-// connected and confirms they are gone.
-func (u *ui) pruneSidebar(st *model.State) {
-	if !u.sidebarInit && len(st.Workspaces) == 0 && len(st.Projects) == 0 {
+	if id == "" {
 		return
 	}
+	mode = validSidebarMode(mode)
+	setSidebarMode(&n.sidebarFolders, id, mode)
+	n.sidebarEdits = append(n.sidebarEdits, sidebarEdit{kind: sidebarEditFolder, id: id, mode: mode})
+}
+
+func (u *ui) snapshot() (model.State, []string, bool) {
+	if sn, ok := u.b.(Snapshotter); ok {
+		st, hosts := sn.Snapshot()
+		return st, hosts, true
+	}
+	return u.b.State(), nil, false
+}
+
+// confirmedHosts reports the hosts ("" for this machine) whose own daemon
+// snapshot has arrived in st, so absent entries belonging to them can be pruned.
+func (u *ui) confirmedHosts(st *model.State, synced []string, hasSynced bool, link Link) map[string]bool {
+	if hasSynced {
+		if len(synced) == 0 {
+			return nil
+		}
+		out := make(map[string]bool, len(synced))
+		for _, h := range synced {
+			out[h] = true
+		}
+		return out
+	}
+	if len(u.hosts) > 0 {
+		inState := map[string]bool{}
+		for _, w := range st.Workspaces {
+			inState[u.hostOf(w.ID)] = true
+		}
+		for _, p := range st.Projects {
+			inState[u.hostOf(p.ID)] = true
+		}
+		for _, s := range st.Sessions {
+			inState[u.sessionHost(s.ID)] = true
+		}
+		var out map[string]bool
+		for _, h := range u.hosts {
+			if h.Up && inState[h.Name] {
+				if out == nil {
+					out = map[string]bool{}
+				}
+				out[h.Name] = true
+			}
+		}
+		return out
+	}
+	if u.offline {
+		return nil
+	}
+	_, isLinker := u.b.(Linker)
+	if (isLinker && link.Epoch > 0) || st.Version > 0 || st.Daemon != "" ||
+		len(st.Sessions) > 0 || len(st.Workspaces) > 0 || len(st.Projects) > 0 {
+		return map[string]bool{Host: true}
+	}
+	return nil
+}
+
+func pruneStateSig(confirmed map[string]bool, st *model.State) uint64 {
+	h := fnv.New64a()
+	hosts := make([]string, 0, len(confirmed))
+	for name := range confirmed {
+		hosts = append(hosts, name)
+	}
+	slices.Sort(hosts)
+	for _, name := range hosts {
+		h.Write([]byte(name))
+		h.Write([]byte{0})
+	}
+	h.Write([]byte{1})
+	for _, w := range st.Workspaces {
+		h.Write([]byte(w.ID))
+		h.Write([]byte{0})
+	}
+	h.Write([]byte{2})
+	for _, p := range st.Projects {
+		h.Write([]byte(p.ID))
+		h.Write([]byte{0})
+	}
+	return h.Sum64()
+}
+
+// pruneSidebar drops settings for tabs and folders whose own daemon snapshot
+// has arrived and confirms they are gone, pruning both memory and gui.json.
+func (u *ui) pruneSidebar(st *model.State, confirmed map[string]bool) {
+	liveTabs := make(map[string]bool, len(st.Workspaces))
+	for _, w := range st.Workspaces {
+		liveTabs[w.ID] = true
+	}
+	liveFolders := make(map[string]bool, len(st.Projects))
+	for _, p := range st.Projects {
+		liveFolders[p.ID] = true
+	}
+
 	var goneTabs, goneFolders []string
 	for id := range u.nav.sidebarTabs {
-		if findWorkspace(st, id) != nil {
+		if liveTabs[id] {
 			if h := u.hostOf(id); h != "" {
 				setSidebarHost(&u.nav.sidebarHosts, u.nav.sidebarTabs, u.nav.sidebarFolders, id, h)
 			}
 			continue
 		}
-		if u.hostConnected(u.nav.sidebarHosts[id]) {
+		if confirmed[u.nav.sidebarHosts[id]] {
 			goneTabs = append(goneTabs, id)
 		}
 	}
 	for id := range u.nav.sidebarFolders {
-		if slices.ContainsFunc(st.Projects, func(p model.Project) bool { return p.ID == id }) {
+		if liveFolders[id] {
 			if h := u.hostOf(id); h != "" {
 				setSidebarHost(&u.nav.sidebarHosts, u.nav.sidebarTabs, u.nav.sidebarFolders, id, h)
 			}
 			continue
 		}
-		if u.hostConnected(u.nav.sidebarHosts[id]) {
+		if confirmed[u.nav.sidebarHosts[id]] {
 			goneFolders = append(goneFolders, id)
 		}
-	}
-	if len(goneTabs) == 0 && len(goneFolders) == 0 {
-		return
 	}
 	for _, id := range goneTabs {
 		setSidebarMode(&u.nav.sidebarTabs, id, sidebar.SidebarInherit)
@@ -214,9 +287,51 @@ func (u *ui) pruneSidebar(st *model.State) {
 		setSidebarMode(&u.nav.sidebarFolders, id, sidebar.SidebarInherit)
 		setSidebarHost(&u.nav.sidebarHosts, u.nav.sidebarTabs, u.nav.sidebarFolders, id, "")
 	}
-	u.updateGUI(func(g *guiState) bool {
+
+	if len(confirmed) == 0 || u.report == nil {
+		return
+	}
+	fi, err := os.Stat(guiStatePath())
+	if err != nil {
+		return
+	}
+	sig := pruneStateSig(confirmed, st)
+	if sig == u.pruneSig && u.pruneFI != nil && os.SameFile(fi, u.pruneFI) &&
+		fi.Size() == u.pruneFI.Size() && fi.ModTime().Equal(u.pruneFI.ModTime()) {
+		return
+	}
+	var fi2 os.FileInfo
+	ok := withGUILock(func() {
+		g := loadGUIState()
 		changed := false
-		for _, id := range goneTabs {
+		var fileGoneTabs, fileGoneFolders []string
+		for id := range g.SidebarTabs {
+			if liveTabs[id] {
+				if h := u.hostOf(id); h != "" {
+					if setSidebarHost(&g.SidebarHosts, g.SidebarTabs, g.SidebarFolders, id, h) {
+						changed = true
+					}
+				}
+				continue
+			}
+			if confirmed[g.SidebarHosts[id]] {
+				fileGoneTabs = append(fileGoneTabs, id)
+			}
+		}
+		for id := range g.SidebarFolders {
+			if liveFolders[id] {
+				if h := u.hostOf(id); h != "" {
+					if setSidebarHost(&g.SidebarHosts, g.SidebarTabs, g.SidebarFolders, id, h) {
+						changed = true
+					}
+				}
+				continue
+			}
+			if confirmed[g.SidebarHosts[id]] {
+				fileGoneFolders = append(fileGoneFolders, id)
+			}
+		}
+		for _, id := range fileGoneTabs {
 			if setSidebarMode(&g.SidebarTabs, id, sidebar.SidebarInherit) {
 				changed = true
 			}
@@ -224,7 +339,7 @@ func (u *ui) pruneSidebar(st *model.State) {
 				changed = true
 			}
 		}
-		for _, id := range goneFolders {
+		for _, id := range fileGoneFolders {
 			if setSidebarMode(&g.SidebarFolders, id, sidebar.SidebarInherit) {
 				changed = true
 			}
@@ -232,8 +347,14 @@ func (u *ui) pruneSidebar(st *model.State) {
 				changed = true
 			}
 		}
-		return changed
+		if changed {
+			saveGUIState(g)
+		}
+		fi2, _ = os.Stat(guiStatePath())
 	})
+	if ok && fi2 != nil {
+		u.pruneSig, u.pruneFI = sig, fi2
+	}
 }
 
 // sidebarHidden reports whether the left sidebar is closed for the active tab

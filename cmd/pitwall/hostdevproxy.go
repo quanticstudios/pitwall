@@ -38,7 +38,10 @@ type hostDevBackend struct {
 	allowed   map[int]bool
 }
 
-var _ app.DevProxier = (*hostDevBackend)(nil)
+var (
+	_ app.DevProxier  = (*hostDevBackend)(nil)
+	_ app.Snapshotter = (*hostDevBackend)(nil)
+)
 
 func newHostDevBackend(b *backend, host string, s config.Settings) (*hostDevBackend, func()) {
 	if !s.DevProxy.Enabled {
@@ -145,6 +148,12 @@ func (h *hostDevBackend) State() model.State {
 	st := h.backend.State()
 	h.syncState(st)
 	return st
+}
+
+func (h *hostDevBackend) Snapshot() (model.State, []string) {
+	st, hosts := h.backend.Snapshot()
+	h.syncState(st)
+	return st, hosts
 }
 
 func (h *hostDevBackend) syncState(st model.State) {

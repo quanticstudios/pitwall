@@ -191,30 +191,50 @@ func saveGUIState(g guiState) {
 
 var guiStateMu sync.Mutex
 
-// updateGUIState loads gui.json under an exclusive lock, applies fn to the
-// current file state, and writes it back atomically when fn reports a change.
-func updateGUIState(fn func(*guiState) bool) {
+// lockGUI acquires an exclusive OS lock on f; a var for tests.
+var lockGUI = lockGUIFile
+
+// withGUILock runs fn while holding both the in-process mutex and the OS file
+// lock for gui.json. If the lock cannot be acquired, it logs the error, skips
+// fn, and returns false.
+func withGUILock(fn func()) bool {
 	guiStateMu.Lock()
 	defer guiStateMu.Unlock()
 	path := guiStatePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
-		if lf, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600); err == nil {
-			if err := lockGUIFile(lf); err != nil {
-				log.Printf("gui lock: %q", err)
-			}
-			defer lf.Close()
-		}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		log.Printf("gui lock: %q", err)
+		return false
 	}
-	g := loadGUIState()
-	if fn(&g) {
-		saveGUIState(g)
+	lf, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		log.Printf("gui lock: %q", err)
+		return false
 	}
+	defer lf.Close()
+	if err := lockGUI(lf); err != nil {
+		log.Printf("gui lock: %q", err)
+		return false
+	}
+	fn()
+	return true
 }
 
-func (u *ui) updateGUI(fn func(*guiState) bool) {
+// updateGUIState loads gui.json under an exclusive lock, applies fn to the
+// current file state, and writes it back atomically when fn reports a change.
+func updateGUIState(fn func(*guiState) bool) bool {
+	return withGUILock(func() {
+		g := loadGUIState()
+		if fn(&g) {
+			saveGUIState(g)
+		}
+	})
+}
+
+func (u *ui) updateGUI(fn func(*guiState) bool) bool {
 	if u.report != nil { // a real window, not a test
-		updateGUIState(fn)
+		return updateGUIState(fn)
 	}
+	return false
 }
 
 // setSidebarView keeps the header's choice of tree or inbox in

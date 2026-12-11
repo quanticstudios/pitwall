@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"log"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -356,6 +357,8 @@ type ui struct {
 	// it started.
 	sidebarShown bool // true when hidden, matching sidebarHidden(st)
 	sidebarInit  bool // true once the first active tab's sidebar state settled
+	pruneSig     uint64
+	pruneFI      os.FileInfo
 	slideAt      time.Time
 	panelShown   bool
 	panelAt      time.Time
@@ -799,7 +802,7 @@ func (u *ui) layout(gtx gl.Context) {
 	// why: before drawing; the board's cards read it while the sidebar is hidden.
 	u.sidebar.Answers = u.canAnswer()
 	u.sidebar.Shelves = u.link().Level >= proto.InboxLevel
-	st := u.b.State()
+	st, syncedHosts, hasSynced := u.snapshot()
 	u.syncSidebarRev(&st)
 	u.sidebar.DevProxyPort = st.DevProxyPort
 	u.sidebar.RemoteDevProxyPort = u.remoteDevProxyPort()
@@ -894,14 +897,14 @@ func (u *ui) layout(gtx gl.Context) {
 				u.paletteKey(&st, ke)
 				u.pal.syncEditor()
 			}
-			st = u.b.State()
+			st, syncedHosts, hasSynced = u.snapshot()
 			u.nav.sync(&st)
 			u.openRequested(&st, gtx.Now)
 			continue
 		}
 		if u.sw.open {
 			u.switcherKey(&st, ev.(key.Event))
-			st = u.b.State()
+			st, syncedHosts, hasSynced = u.snapshot()
 			u.nav.sync(&st)
 			continue
 		}
@@ -925,7 +928,7 @@ func (u *ui) layout(gtx gl.Context) {
 			}
 			u.sendOrAsk(&st, msg)
 			// Keys queued behind this one act on the state it produced.
-			st = u.b.State()
+			st, syncedHosts, hasSynced = u.snapshot()
 			u.nav.sync(&st)
 		}
 		u.openRequested(&st, gtx.Now) // the keys after this one are the switcher's or the palette's
@@ -949,7 +952,7 @@ func (u *ui) layout(gtx gl.Context) {
 			u.sidebar.StartRename(w.ID, tabTitle(*w))
 		}
 	}
-	u.pruneSidebar(&st)
+	u.pruneSidebar(&st, u.confirmedHosts(&st, syncedHosts, hasSynced, link))
 	hidden := u.sidebarHidden(&st)
 	if !u.sidebarInit && u.nav.workspace != "" {
 		u.sidebarInit = true
