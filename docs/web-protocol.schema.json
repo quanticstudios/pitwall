@@ -91,6 +91,9 @@
           "$ref": "#/$defs/permissionModes"
         },
         {
+          "$ref": "#/$defs/listModels"
+        },
+        {
           "$ref": "#/$defs/checkpoints"
         },
         {
@@ -3728,6 +3731,29 @@
             "claude",
             "codex"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "listModels": {
+      "description": "List available models, efforts, defaults, and capabilities per provider.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listModels"
+        },
+        "id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
         }
       },
       "additionalProperties": false

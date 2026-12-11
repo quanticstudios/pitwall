@@ -123,29 +123,76 @@ func CodexFooter(g vt.Grid) (model, effort string, ok bool) {
 	return "", "", false
 }
 
-// CodexModels are the ids of the models Codex's /model lists, in its
-// order, from the models_cache.json Codex keeps in dir, a CODEX_HOME; nil
-// when it has none.
-func CodexModels(dir string) []string {
+// CodexModelInfo describes one model from Codex's models_cache.json.
+type CodexModelInfo struct {
+	ID            string
+	Name          string
+	DefaultEffort string
+	Efforts       []string
+	ContextWindow int
+}
+
+// CodexModelCatalog reads Codex's models_cache.json in dir, sorted by
+// priority, keeping models whose visibility is "list".
+func CodexModelCatalog(dir string) []CodexModelInfo {
 	b, err := os.ReadFile(filepath.Join(dir, "models_cache.json"))
 	if err != nil {
 		return nil
 	}
+	type effortEntry struct {
+		Effort string `json:"effort"`
+	}
 	type entry struct {
-		Slug       string `json:"slug"`
-		Visibility string `json:"visibility"`
-		Priority   int    `json:"priority"`
+		Slug                     string        `json:"slug"`
+		DisplayName              string        `json:"display_name"`
+		Visibility               string        `json:"visibility"`
+		Priority                 int           `json:"priority"`
+		DefaultReasoningLevel    string        `json:"default_reasoning_level"`
+		SupportedReasoningLevels []effortEntry `json:"supported_reasoning_levels"`
+		ContextWindow            int           `json:"context_window"`
 	}
 	var c struct{ Models []entry }
 	if json.Unmarshal(b, &c) != nil {
 		return nil
 	}
 	slices.SortStableFunc(c.Models, func(a, b entry) int { return a.Priority - b.Priority })
-	var out []string
+	var out []CodexModelInfo
 	for _, m := range c.Models {
-		if m.Visibility == "list" && m.Slug != "" {
-			out = append(out, m.Slug)
+		if m.Visibility != "list" || m.Slug == "" {
+			continue
 		}
+		var efforts []string
+		for _, e := range m.SupportedReasoningLevels {
+			if e.Effort != "" {
+				efforts = append(efforts, e.Effort)
+			}
+		}
+		name := m.DisplayName
+		if name == "" {
+			name = m.Slug
+		}
+		out = append(out, CodexModelInfo{
+			ID:            m.Slug,
+			Name:          name,
+			DefaultEffort: m.DefaultReasoningLevel,
+			Efforts:       efforts,
+			ContextWindow: m.ContextWindow,
+		})
+	}
+	return out
+}
+
+// CodexModels are the ids of the models Codex's /model lists, in its
+// order, from the models_cache.json Codex keeps in dir, a CODEX_HOME; nil
+// when it has none.
+func CodexModels(dir string) []string {
+	cat := CodexModelCatalog(dir)
+	if len(cat) == 0 {
+		return nil
+	}
+	out := make([]string, len(cat))
+	for i, m := range cat {
+		out[i] = m.ID
 	}
 	return out
 }

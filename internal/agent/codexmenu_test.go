@@ -120,3 +120,18 @@ func TestCodexModels(t *testing.T) {
 		t.Errorf("no cache: %q", got)
 	}
 }
+
+func TestCodexModelCatalog(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{"models":[
+		{"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","visibility":"list","priority":1,"default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"},{"effort":"xhigh"}],"context_window":272000},
+		{"slug":"hidden-model","visibility":"hide","priority":0}
+	]}`
+	if err := os.WriteFile(filepath.Join(dir, "models_cache.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := CodexModelCatalog(dir)
+	if len(got) != 1 || got[0].ID != "gpt-6.2-sol" || got[0].DefaultEffort != "high" || got[0].ContextWindow != 272000 || len(got[0].Efforts) != 3 {
+		t.Fatalf("CodexModelCatalog = %+v", got)
+	}
+}

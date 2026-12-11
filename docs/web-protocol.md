@@ -621,6 +621,18 @@ mode names to reasons from folder or user settings (such as Claude's
 an absolute `dir`, or neither; optional `provider` filters the result to one
 provider.
 
+### listModels
+
+```json
+{"type": "listModels", "id": "11c", "provider": "codex"}
+```
+
+Returns available models grouped by provider under `data.providers`, each with
+`id`, `name`, `efforts`, `defaultEffort`, and `capabilities` (`fastMode`,
+`thinking`, `contextWindow`, `custom`). Optional `provider` filters to one
+provider, and optional `sessionId` includes models advertised by a live ACP
+session's `configOptions`.
+
 `provider` other than the chat's switches the chat to it, as aide's
 `switchSessionProvider` does. `model` and `effort` are then the new
 provider's, and one left out is its default. The process ends, the new

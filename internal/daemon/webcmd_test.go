@@ -867,3 +867,26 @@ func TestWebForceStopResumeAndBackgroundTask(t *testing.T) {
 		t.Fatalf("resume: %v", r)
 	}
 }
+
+func TestWebListModels(t *testing.T) {
+	codexHome := t.TempDir()
+	os.WriteFile(filepath.Join(codexHome, "models_cache.json"), []byte(`{"models":[{"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","visibility":"list","priority":1,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}],"context_window":272000}]}`), 0o600)
+	t.Setenv("CODEX_HOME", codexHome)
+
+	addr := webDaemon(t)
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "listModels"})
+	if r["ok"] != true {
+		t.Fatalf("listModels: %v", r)
+	}
+	if at(r, "data.providers.codex.0.id") != "gpt-6.2-sol" || at(r, "data.providers.codex.0.defaultEffort") != "medium" {
+		t.Fatalf("codex catalog = %v", at(r, "data.providers.codex"))
+	}
+	if at(r, "data.providers.claude.0.id") == nil {
+		t.Fatalf("claude catalog empty: %v", r)
+	}
+	rOnly := c.call(map[string]any{"type": "listModels", "provider": "codex"})
+	if rOnly["ok"] != true || at(rOnly, "data.providers.claude") != nil {
+		t.Fatalf("filtered listModels = %v", rOnly)
+	}
+}
