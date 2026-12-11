@@ -48,11 +48,12 @@ type Driver interface {
 }
 
 type Message struct {
-	ID     string // the user-prompt item id; Claude's stdin uuid, Codex's clientUserMessageId
-	Text   string
-	Images []Image
+	ID        string // the user-prompt item id; Claude's stdin uuid, Codex's clientUserMessageId
+	Text      string
+	Images    []Image
+	Documents []Document
 	// Attachments are aide's, for the transcript and the queue. The daemon
-	// turns them into Images and Text before a driver sees the message.
+	// turns them into Images, Documents and Text before a driver sees the message.
 	Attachments []Attachment
 	Skill       *Skill // the provider skill the turn runs, nil for none
 }
@@ -67,8 +68,17 @@ type Skill struct {
 }
 
 type Image struct {
-	MimeType string // image/png, image/jpeg, image/webp
+	MimeType string // image/png, image/jpeg, image/webp, image/gif
 	Name     string
+	Path     string // optional local path on disk (for Codex localImage)
+	Data     []byte
+}
+
+// Document is a PDF or document attachment passed to a driver (PG-9).
+type Document struct {
+	MimeType string // application/pdf, text/plain
+	Name     string
+	Path     string // saved path on disk when available
 	Data     []byte
 }
 

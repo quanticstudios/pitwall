@@ -360,7 +360,10 @@ const Version = 18
 //
 // Level 138 added Attachments on ChatAnswer for user-input answer attachments
 // (ENG-3633).
-const Level = 138
+//
+// Level 139 added Attachments and HasAttachments on ChatQueue so edit can
+// update queued attachments (ENG-3633).
+const Level = 139
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -1841,6 +1844,8 @@ type ChatQueue struct {
 	Queue            []session.QueuedMessage // whole queue when Action is empty; unknown ids are refused
 	Action, ID, Text string                  // edit, move, remove, steer, now (QueueLevel) or resume
 	Index            int                     // move destination
+	Attachments      []session.Attachment    // replacement attachments for edit when HasAttachments is true
+	HasAttachments   bool
 }
 
 // ChatRead asks for a chat's transcript. A snapshot holds its recent

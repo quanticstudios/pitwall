@@ -3,10 +3,24 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
+
+// MaxUploadBytes bounds one HTTP upload on POST /_pitwall/upload (PG-9).
+// A var for tests.
+var MaxUploadBytes int64 = 20 << 20
+
+// AttachmentUploader is implemented by a Chats that accepts binary uploads
+// over POST /_pitwall/upload so large images and PDFs bypass WS frame limits.
+type AttachmentUploader interface {
+	UploadAttachment(ctx context.Context, sessionID, name, mime string, data []byte) (uploadID, kind, detectedMime string, err error)
+}
 
 // ChatStopControls is implemented by a Chats that supports forceStop,
 // empty-prompt resume, and stopping a running background task (PG-6).
@@ -275,4 +289,61 @@ func (s *Server) extraChatCommand(c *conn, typ, id string, msg []byte) bool {
 		c.reply(ok(id, "", nil))
 	}
 	return true
+}
+
+// upload handles POST /_pitwall/upload?sessionId=<id>&name=<name> with
+// Bearer token auth (same token scope as WebSocket hello) and MaxUploadBytes
+// enforcement (PG-9).
+func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !s.check(tok) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	up, ok := s.Chats.(AttachmentUploader)
+	if !ok {
+		http.Error(w, "uploads unsupported", http.StatusNotImplemented)
+		return
+	}
+	sessionID := r.URL.Query().Get("sessionId")
+	name := r.URL.Query().Get("name")
+	if sessionID == "" {
+		http.Error(w, "missing sessionId", http.StatusBadRequest)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, MaxUploadBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			http.Error(w, fmt.Sprintf("upload exceeds %d bytes", MaxUploadBytes), http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(data) == 0 {
+		http.Error(w, "empty upload", http.StatusBadRequest)
+		return
+	}
+	if name == "" {
+		name = "upload"
+	}
+	uploadID, kind, mime, err := up.UploadAttachment(r.Context(), sessionID, name, r.Header.Get("Content-Type"), data)
+	if err != nil {
+		status := http.StatusBadRequest
+		if code(err) == "not-found" {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"uploadId":  uploadID,
+		"kind":      kind,
+		"name":      name,
+		"mimeType":  mime,
+		"sizeBytes": len(data),
+	})
 }
