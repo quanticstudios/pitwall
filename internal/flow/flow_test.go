@@ -834,4 +834,25 @@ func TestSubagentModelCaptured(t *testing.T) {
 			t.Fatalf("managed chat subagents = %+v, want [pro, \"\"]", f.Subagents)
 		}
 	})
+
+	t.Run("child-unknown-model", func(t *testing.T) {
+		root := t.TempDir()
+		parent := filepath.Join(root, "brain", "conv-main", ".system_generated", "logs", "transcript_full.jsonl")
+		child := filepath.Join(root, "brain", "conv-sub", ".system_generated", "logs", "transcript_full.jsonl")
+		for _, p := range []string{parent, child} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(t, parent, `{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-10-05T10:00:00Z","content":"check"}
+{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-05T10:00:01Z","model":"gemini-4-neon-high","tool_calls":[{"name":"invoke_subagent","args":{"Role":"Helper","TypeName":"research","Prompt":"scan"}}]}
+{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-10-05T10:00:02Z","content":"Created the following subagent:\n{\n  \"conversationId\": \"conv-sub\"\n}"}
+`)
+		write(t, child, `{"step_index":0,"type":"CHECKPOINT","status":"DONE","created_at":"2026-10-05T10:00:03Z","input_tokens":100,"output_tokens":20}
+`)
+		f := read(t, model.ProviderAntigravity, parent)
+		if len(f.Subagents) != 1 || f.Subagents[0].Model != "" {
+			t.Fatalf("subagent with only unknown model usage = %+v, want empty Model", f.Subagents)
+		}
+	})
 }

@@ -265,7 +265,7 @@ func (s *sub) view() Subagent {
 	if v.Model == "" && len(kb.usage.Models) > 0 {
 		var best string
 		for m := range kb.usage.Models {
-			if m != "" && (best == "" || m < best) {
+			if m != "" && m != "unknown model" && (best == "" || m < best) {
 				best = m
 			}
 		}

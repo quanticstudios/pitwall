@@ -845,6 +845,7 @@ func TestManagedChatAndQueuedDriverMetadata(t *testing.T) {
 		Presets: []config.AgentPreset{
 			{Name: "Deep", Agent: "claude", Args: []string{"--model", "opus", "--effort", "high"}},
 			{Name: "Quick", Agent: "codex", Args: []string{"-m", "gpt-5.4", "-c", "model_reasoning_effort=medium"}},
+			{Name: "GemPro", Agent: "gemini", Args: []string{"--model", "gemini-2.5-pro"}},
 		},
 		Fleet: config.FleetSettings{
 			On: true,
@@ -876,6 +877,7 @@ func TestManagedChatAndQueuedDriverMetadata(t *testing.T) {
 					{ID: "q-lane", Ticket: "ENG-12", Title: "Lane queued", Lane: "small", QueuedAt: queuedAt},
 					{ID: "q-unknown", Ticket: "ENG-13", Title: "Unknown preset", Driver: "sonnet high", QueuedAt: queuedAt},
 					{ID: "q-cast", Ticket: "ENG-11", Title: "Cast queued", Stages: []string{"docs"}, QueuedAt: queuedAt},
+					{ID: "q-gemini", Ticket: "ENG-14", Title: "Gemini queued", Driver: "GemPro", QueuedAt: queuedAt},
 				},
 			},
 		},
@@ -936,5 +938,13 @@ func TestManagedChatAndQueuedDriverMetadata(t *testing.T) {
 	}
 	if qCast.Driver.Provider != model.ProviderAntigravity || qCast.Driver.Model != "neon" {
 		t.Fatalf("queued cast lane = %+v, want antigravity / neon", qCast.Driver)
+	}
+
+	qGem := byID["lead/q-gemini"]
+	if qGem == nil {
+		t.Fatal("missing queued lane lead/q-gemini")
+	}
+	if qGem.Driver.Preset != "GemPro" || qGem.Driver.Provider != model.ProviderGemini || qGem.Driver.Model != "gemini-2.5-pro" || qGem.Driver.Effort != "" {
+		t.Fatalf("queued Gemini preset = %+v, want GemPro / gemini / gemini-2.5-pro / ''", qGem.Driver)
 	}
 }

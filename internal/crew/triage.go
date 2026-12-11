@@ -270,21 +270,12 @@ func LandedAt(it Item) time.Time {
 				return w.History[i].At
 			}
 		}
-		if !w.StateSince.IsZero() {
-			return w.StateSince
-		}
-		if !w.Since.IsZero() {
-			return w.Since
-		}
-		if !it.Updated.IsZero() {
-			return it.Updated
-		}
-		return w.StartedAt
+		return w.StateSince
 	}
-	if it.Subagent != nil && !it.Subagent.End.IsZero() {
+	if it.Subagent != nil {
 		return it.Subagent.End
 	}
-	return it.Updated
+	return time.Time{}
 }
 
 // LandedToday reports whether it landed on now's local calendar date.

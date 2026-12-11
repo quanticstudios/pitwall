@@ -185,9 +185,6 @@ const codexEffort = "model_reasoning_effort="
 func SplitArgs(agent string, args []string) (model, effort string, rest []string) {
 	base := strings.TrimSuffix(filepath.Base(agent), ".exe")
 	efforts := Efforts(base)
-	if efforts == nil {
-		return "", "", args
-	}
 	// suffix splits "x:high" (pi) or "x#high" (OpenCode) at sep.
 	suffix := func(v string, sep string) (string, string) {
 		if i := strings.LastIndex(v, sep); i > 0 && slices.Contains(efforts, v[i+1:]) {
@@ -207,7 +204,7 @@ func SplitArgs(agent string, args []string) (model, effort string, rest []string
 		switch {
 		case a == "--":
 			return model, effort, append(rest, args[i:]...)
-		case model == "" && value != "" && (flag == "--model" || base != "claude" && base != "pi" && flag == "-m"):
+		case model == "" && value != "" && (flag == "--model" || efforts != nil && base != "claude" && base != "pi" && flag == "-m"):
 			model = value
 			switch base {
 			case "pi":
@@ -261,6 +258,10 @@ func PresetArgs(agent, model, effort string, rest []string) []string {
 		if model != "" && effort != "" {
 			model += sep + effort
 		}
+		if model != "" {
+			out = append(out, "--model", model)
+		}
+	default:
 		if model != "" {
 			out = append(out, "--model", model)
 		}
