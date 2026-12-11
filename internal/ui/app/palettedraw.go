@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"image"
-	"strings"
 
 	gl "gioui.org/layout"
 	"gioui.org/op"
@@ -195,7 +194,7 @@ func (u *ui) drawPalette(gtx gl.Context, st *model.State) {
 			u.searchRow(gtx, st, &d.rows[i], *m, first, image.Pt(inner, rowH))
 		} else {
 			why := u.nav.reviewBlocked(st, e.action.Name)
-			if why == "" && u.nav.workspace == "" && strings.HasPrefix(e.action.Name, "sidebar_tab_") {
+			if _, ok := sidebarTabActionMode(e.action.Name); why == "" && u.nav.workspace == "" && ok {
 				why = "no open tab"
 			}
 			u.paletteRow(gtx, &d.rows[i], e, p.query, why, i == sel, image.Pt(inner, rowH))

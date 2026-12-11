@@ -16,7 +16,6 @@ import (
 // keyboard: its cursor takes the keys (sidebar.Sidebar.Key) and none
 // reaches a pane.
 type sidebarKeys struct {
-	lent  bool // the mode showed the hidden sidebar; leaving hides it again
 	under bool // the settings page or the review view showed when it began
 }
 
@@ -30,7 +29,7 @@ func (u *ui) toggleSidebarKeys(st *model.State) {
 	if id := u.find.pane; id != "" {
 		u.closeFind(findPane(st, id) != nil)
 	}
-	u.sideKeys = sidebarKeys{lent: u.sidebarHidden(st), under: u.settings.Shown() || u.review.on}
+	u.sideKeys = sidebarKeys{under: u.settings.Shown() || u.review.on}
 	u.sidebar.Focus(st, u.nav.session, u.nav.workspace)
 }
 

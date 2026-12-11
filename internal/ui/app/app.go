@@ -125,6 +125,7 @@ func Run(b Backend) error {
 	u.nav.sidebarHidden = u.gui.SidebarHidden
 	u.nav.sidebarTabs = u.gui.SidebarTabs
 	u.nav.sidebarFolders = u.gui.SidebarFolders
+	u.nav.sidebarHosts = u.gui.SidebarHosts
 	u.sidebarShown = u.nav.sidebarHidden
 	u.welcome.on = u.gui.Welcome && Host == "" // a host's agents are not on this PATH
 	stop := make(chan struct{})
@@ -948,11 +949,7 @@ func (u *ui) layout(gtx gl.Context) {
 			u.sidebar.StartRename(w.ID, tabTitle(*w))
 		}
 	}
-	if u.sidebarInit && u.allHostsUp() && u.nav.pruneSidebar(&st) {
-		u.gui.SidebarTabs = u.nav.sidebarTabs
-		u.gui.SidebarFolders = u.nav.sidebarFolders
-		u.saveGUI()
-	}
+	u.pruneSidebar(&st)
 	hidden := u.sidebarHidden(&st)
 	if !u.sidebarInit && u.nav.workspace != "" {
 		u.sidebarInit = true

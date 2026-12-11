@@ -87,7 +87,10 @@ func NoteFirstRun() {
 func (u *ui) endWelcome() {
 	u.welcome.on = false
 	u.gui.Welcome = false
-	saveGUIState(u.gui)
+	updateGUIState(func(g *guiState) bool {
+		g.Welcome = false
+		return true
+	})
 }
 
 // byUser reports whether the window sends msg because the user did

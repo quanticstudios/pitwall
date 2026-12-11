@@ -135,22 +135,11 @@ func (s *Sidebar) projectHeader(gtx layout.Context, v *view, p model.Project) la
 		}
 		entries = append(entries, menuEntry{c: &s.groupItem[4], icon: icPlay, text: "New task…"})
 		entries = append(entries, menuEntry{c: &s.groupItem[2], icon: projectIcon("layers"), text: "Ungroup", sep: true})
-		was, wasAct := s.moveOpen, s.flyAct
-		for _, e := range entries {
-			if e.c != nil && e.c.Hovered() {
-				s.moveOpen = e.sub
-				if e.sub {
-					s.flyAct = s.subAct(e.c)
-				}
-			}
-		}
-		if s.moveOpen && (!was || wasAct != s.flyAct) {
-			s.subAt = gtx.Now
-		}
+		s.hoverSubmenu(gtx.Now, entries)
 		at, tops := s.menuList(gtx, th, anchor, entries)
 		if s.moveOpen && s.flyAct == actSidebar {
 			if sub := slices.IndexFunc(entries, func(e menuEntry) bool { return e.c == &s.groupItem[groupActSidebar] }); sub >= 0 {
-				s.sidebarFlyout(gtx, th, anchor, at, tops[sub], s.GroupSidebar[p.ID])
+				s.sidebarFlyout(gtx, th, anchor, at, tops[sub], normalizeSidebarMode(s.GroupSidebar[p.ID]), true)
 			}
 		}
 

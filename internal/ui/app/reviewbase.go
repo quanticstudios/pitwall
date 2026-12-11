@@ -245,9 +245,10 @@ func (u *ui) pickBase(st *model.State, it baseItem) {
 }
 
 func (u *ui) saveGUI() {
-	if u.report != nil { // a real window, not a test
-		saveGUIState(u.gui)
-	}
+	u.updateGUI(func(g *guiState) bool {
+		g.ReviewBase = u.nav.reviewBase
+		return true
+	})
 }
 
 // dropLost forgets the tab's pick once the review found its branch gone.

@@ -629,8 +629,9 @@ func (u *ui) submitTask(st *model.State, queue bool) {
 			u.gui.TaskModels[t.models[i].key] = cmp.Or(strings.TrimSpace(t.models[i].editor.Text()), "default")
 		}
 	}
-	if u.report != nil { // a real window, not a test
-		saveGUIState(u.gui)
-	}
+	u.updateGUI(func(g *guiState) bool {
+		g.TaskAgent, g.TaskModels = u.gui.TaskAgent, u.gui.TaskModels
+		return true
+	})
 	u.modal.close()
 }
