@@ -1,0 +1,11 @@
+{"in":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"pitwall","title":"pitwall","version":"0"},"capabilities":{"experimentalApi":true}}}}
+{"out":{"id":1,"result":{"userAgent":"codex_cli_rs/0.174.0","codexHome":"/home/user/.codex","platformFamily":"unix","platformOs":"linux"}}}
+{"in":{"method":"initialized"}}
+{"in":{"id":2,"method":"thread/start","params":{"approvalPolicy":"on-request","sandbox":"workspace-write","cwd":"$CWD"}}}
+{"out":{"id":2,"result":{"thread":{"id":"thr_pdf"},"model":"gpt-6.1-sol"}}}
+{"in":{"id":3,"method":"skills/list","params":{"cwds":["$CWD"]}}}
+{"out":{"id":3,"result":{"data":[{"cwd":"$CWD","skills":[],"errors":[]}]}}}
+{"in":{"id":4,"method":"turn/start","params":{"threadId":"thr_pdf","input":[{"type":"text","text":"read\n[Attached document spec.pdf]\nExtracted PDF body"}],"clientUserMessageId":"u2"}}}
+{"out":{"id":4,"result":{"turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"thr_pdf","turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"thr_pdf","turn":{"id":"turn_1","items":[],"status":"completed"}}}}

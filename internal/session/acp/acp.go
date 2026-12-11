@@ -33,6 +33,9 @@ func (p Provider) Start(ctx context.Context, cfg session.Config, from session.Or
 	if from.Fork || from.At != "" {
 		return nil, fmt.Errorf("ACP fork and rewind: %w", session.ErrUnsupported)
 	}
+	if unsupportedTierOrTrait(cfg.ServiceTier, cfg.Traits) {
+		return nil, fmt.Errorf("ACP traits/serviceTier: %w", session.ErrUnsupported)
+	}
 	if !filepath.IsAbs(cfg.Cwd) {
 		return nil, fmt.Errorf("ACP cwd must be absolute")
 	}

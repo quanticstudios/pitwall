@@ -356,17 +356,47 @@ func (h chatHub) Aside(ctx context.Context, sessionID, reqID, question string) (
 	return r.Answer, "", ""
 }
 
-// Compact sends /compact (with optional instructions) to the chat (PG-10).
+type compacter interface {
+	Compact(ctx context.Context, instructions string) error
+}
+
+// Compact compacts the chat's conversation context via the provider's native
+// RPC when available, or /compact on Claude (PG-10).
 func (h chatHub) Compact(ctx context.Context, sessionID, instructions string) (turnID, message string, err error) {
-	text := "/compact"
-	if s := strings.TrimSpace(instructions); s != "" {
-		text += " " + s
+	instructions = strings.TrimSpace(instructions)
+	var rerr error
+	err = h.on(sessionID, func(c *chat) {
+		if c.drv == nil {
+			if err := h.d.chatStart(c); err != nil {
+				rerr = chatError{chatCode(err), err.Error()}
+				return
+			}
+		}
+		if comp, ok := c.drv.(compacter); ok {
+			if err := comp.Compact(ctx, instructions); err != nil {
+				rerr = chatError{chatCode(err), err.Error()}
+			}
+			return
+		}
+		if c.cfg.Provider != model.ProviderClaude {
+			rerr = chatError{"unsupported", fmt.Sprintf("%s does not support compact", c.cfg.Provider)}
+			return
+		}
+		text := "/compact"
+		if instructions != "" {
+			text += " " + instructions
+		}
+		turnID, message, rerr = h.d.chatSend(ctx, c, session.Message{ID: newUUID(), Text: text}, "")
+		if rerr != nil {
+			rerr = chatError{chatCode(rerr), rerr.Error()}
+		}
+		c.save()
+		h.d.chatChanged(c)
+	})
+	if err == nil {
+		err = rerr
 	}
-	r, _ := h.Do(proto.ChatSend{Chat: sessionID, Text: text}).(proto.ChatResult)
-	if r.Code != "" {
-		return "", "", chatError{r.Code, r.Message}
-	}
-	return r.Turn, r.Message, nil
+	return turnID, message, err
 }
 
 type goalSetter interface {
@@ -379,13 +409,19 @@ func (h chatHub) SetGoal(ctx context.Context, sessionID, goal string) error {
 	goal = strings.TrimSpace(goal)
 	var rerr error
 	err := h.on(sessionID, func(c *chat) {
+		if c.drv == nil {
+			if err := h.d.chatStart(c); err != nil {
+				rerr = chatError{chatCode(err), err.Error()}
+				return
+			}
+		}
 		setter, ok := c.drv.(goalSetter)
 		if !ok {
 			rerr = chatError{"unsupported", fmt.Sprintf("%s does not support structured goals", c.cfg.Provider)}
 			return
 		}
 		if err := setter.SetGoal(ctx, goal); err != nil {
-			rerr = err
+			rerr = chatError{chatCode(err), err.Error()}
 			return
 		}
 		c.cfg.Goal = goal
@@ -463,14 +499,17 @@ func (h chatHub) ListModels(ctx context.Context, provider, sessionID string) (ma
 		// Reuse the live initialize catalog from any running Claude chat when available.
 		h.d.mu.Lock()
 		var liveIDs []string
-		for id, c := range h.d.chats {
-			if c.cfg.Provider == model.ProviderClaude {
-				liveIDs = append(liveIDs, id)
+		for _, ch := range h.d.st.Chats {
+			if ch.Provider == model.ProviderClaude {
+				liveIDs = append(liveIDs, ch.ID)
 			}
 		}
 		h.d.mu.Unlock()
 		for _, id := range liveIDs {
 			_ = h.on(id, func(c *chat) {
+				if c.cfg.Provider != model.ProviderClaude {
+					return
+				}
 				if lister, ok := c.drv.(claudeModelLister); ok {
 					if ms := lister.Models(); len(ms) > 0 {
 						claudeLive = ms
@@ -585,10 +624,11 @@ func (h chatHub) Resume(ctx context.Context, id string) (turnID, message string,
 	var rerr error
 	err = h.on(id, func(c *chat) {
 		switch {
-		case c.cfg.Held && len(c.cfg.Queue) > 0:
-			turnID, message, rerr = h.d.chatQueue(ctx, c, proto.ChatQueue{Chat: id, Action: "resume"})
 		case c.snap.Busy():
 			rerr = chatError{"conflict", "chat is already running"}
+			return
+		case c.cfg.Held && len(c.cfg.Queue) > 0:
+			turnID, message, rerr = h.d.chatQueue(ctx, c, proto.ChatQueue{Chat: id, Action: "resume"})
 		default:
 			turnID, message, rerr = h.d.chatSend(ctx, c, session.Message{ID: newUUID(), Text: "Continue where you left off"}, "")
 		}
@@ -605,11 +645,21 @@ type backgroundTaskStopper interface {
 	StopBackgroundTask(ctx context.Context, taskID string) error
 }
 
+type backgroundTaskResolver interface {
+	ResolveBackgroundTask(taskID string) string
+}
+
 // StopBackgroundTask stops a running background shell or subagent tool call
 // in the chat's active turn (PG-6).
 func (h chatHub) StopBackgroundTask(ctx context.Context, id, taskID string) error {
 	var rerr error
 	err := h.on(id, func(c *chat) {
+		matchID := taskID
+		if matchID != "" {
+			if r, ok := c.drv.(backgroundTaskResolver); ok {
+				matchID = r.ResolveBackgroundTask(matchID)
+			}
+		}
 		var matches []session.ToolCall
 		for _, it := range c.snap.Content {
 			t := it.Tool
@@ -620,7 +670,7 @@ func (h chatHub) StopBackgroundTask(ctx context.Context, id, taskID string) erro
 			if !running {
 				continue
 			}
-			if taskID == "" || t.CallID == taskID {
+			if taskID == "" || t.CallID == taskID || t.CallID == matchID {
 				matches = append(matches, *t)
 			}
 		}

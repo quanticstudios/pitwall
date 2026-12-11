@@ -118,11 +118,15 @@ func (s *stream) state(raw json.RawMessage) ([]session.Event, bool) {
 	return nil, false
 }
 
+func unsupportedTierOrTrait(tier string, traits *session.Traits) bool {
+	return tier != "" || (traits != nil && (traits.Thinking != nil || traits.ContextWindow != "" || traits.Ultracode != nil || traits.CyberAccessProgram != nil))
+}
+
 // settings is the requests that change what set names, or ErrUnsupported
 // when the agent advertised no way to change one of them. Values already
 // current send nothing.
 func (s *stream) settings(set session.Settings) ([]rpcCall, error) {
-	if set.ServiceTier != "" || (set.Traits != nil && (set.Traits.Thinking != nil || set.Traits.ContextWindow != "" || set.Traits.Ultracode != nil || set.Traits.CyberAccessProgram != nil)) {
+	if unsupportedTierOrTrait(set.ServiceTier, set.Traits) {
 		return nil, fmt.Errorf("ACP traits/serviceTier: %w", session.ErrUnsupported)
 	}
 	var calls []rpcCall

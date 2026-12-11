@@ -313,6 +313,11 @@ func (d *Daemon) limitStopped(id string, turn time.Time, msg string, resets time
 
 // armResume binds the timer to the current process. Callers hold d.mu.
 func (d *Daemon) armResume(id string, r *resume, now time.Time) {
+	r.stop = resumeAfter(max(0, r.at.Sub(now)), func() { d.fireResume(id, r) })
+	if d.lim.pending == nil {
+		d.lim.pending = map[string]*resume{}
+	}
+	d.lim.pending[id] = r
 	if p := r.p; p != nil {
 		r.send = func(text string) error { return d.typeLine(id, p, text, "nothing to type") }
 	} else {
@@ -320,6 +325,12 @@ func (d *Daemon) armResume(id string, r *resume, now time.Time) {
 		if c := d.chats[id]; c != nil {
 			stamp := session.Stamp(r.at)
 			go c.do(func() {
+				d.mu.Lock()
+				cur := d.lim.pending[id]
+				d.mu.Unlock()
+				if cur != r {
+					return
+				}
 				if c.snap.UsageLimit != nil && (c.snap.UsageLimit.ContinuesAt == nil || *c.snap.UsageLimit.ContinuesAt != stamp) {
 					lim := *c.snap.UsageLimit
 					lim.ContinuesAt = &stamp
@@ -328,11 +339,6 @@ func (d *Daemon) armResume(id string, r *resume, now time.Time) {
 			})
 		}
 	}
-	r.stop = resumeAfter(max(0, r.at.Sub(now)), func() { d.fireResume(id, r) })
-	if d.lim.pending == nil {
-		d.lim.pending = map[string]*resume{}
-	}
-	d.lim.pending[id] = r
 }
 
 // actedOnLimit prevents a cancelled or consumed limit from arming again when
@@ -517,6 +523,23 @@ func (d *Daemon) dropResume(id string) bool {
 	if r != nil {
 		r.stop()
 		delete(d.lim.pending, id)
+		if r.p == nil {
+			if c := d.chats[id]; c != nil {
+				go c.do(func() {
+					d.mu.Lock()
+					pending := d.lim.pending[id]
+					d.mu.Unlock()
+					if pending != nil {
+						return
+					}
+					if c.snap.UsageLimit != nil && c.snap.UsageLimit.ContinuesAt != nil {
+						lim := *c.snap.UsageLimit
+						lim.ContinuesAt = nil
+						c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
+					}
+				})
+			}
+		}
 	}
 	return dropped
 }

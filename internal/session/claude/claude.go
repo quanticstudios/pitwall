@@ -8,6 +8,7 @@ package claude
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -307,10 +308,11 @@ type driver struct {
 	mu      sync.Mutex
 	s       *stream
 	queue   []session.Event
-	sending bool // Send is writing a user line; emitLoop waits so EventTurnStarted stays first
-	dead    bool // the process is gone; nothing is posted after its session.exited
-	closing bool // Close was called
-	reqs    int  // control requests the driver sent
+	sending bool                  // Send is writing a user line; emitLoop waits so EventTurnStarted stays first
+	dead    bool                  // the process is gone; nothing is posted after its session.exited
+	closing bool                  // Close was called
+	reqs    int                   // control requests the driver sent
+	pending map[string]chan error // control requests waiting for a control_response
 }
 
 // post queues e for emitLoop, stamped now. d.mu is held.
@@ -391,6 +393,18 @@ func (d *driver) read(stdout io.Reader) {
 			if d.s.reply != nil {
 				reply, d.s.reply = d.s.reply, nil
 			}
+			if d.s.ctlResp != nil {
+				resp := d.s.ctlResp
+				d.s.ctlResp = nil
+				if ch, ok := d.pending[resp.RequestID]; ok {
+					delete(d.pending, resp.RequestID)
+					if resp.Subtype == "error" {
+						ch <- &session.ProviderError{Message: cmp.Or(resp.Error, "control request failed")}
+					} else {
+						ch <- nil
+					}
+				}
+			}
 			d.mu.Unlock()
 			if reply != nil {
 				if data, merr := encodeLine(reply); merr == nil {
@@ -435,6 +449,10 @@ func (d *driver) wait(stdout io.Closer) {
 	}
 	d.post(session.Event{Type: session.EventExited, ExitCode: code})
 	d.dead = true
+	for id, ch := range d.pending {
+		ch <- session.ErrClosed
+		delete(d.pending, id)
+	}
 	d.mu.Unlock()
 	close(d.exited)
 }
@@ -573,8 +591,20 @@ func (d *driver) Interrupt(ctx context.Context) error {
 	return d.writeBytes(data)
 }
 
+// ResolveBackgroundTask maps a Claude provider task_id to its tool_use_id
+// when known, returning id unchanged otherwise.
+func (d *driver) ResolveBackgroundTask(id string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if callID := d.s.tasks[id]; callID != "" {
+		return callID
+	}
+	return id
+}
+
 // StopBackgroundTask asks the CLI to stop a running background shell or
-// subagent task, identified by its task_id or tool_use_id.
+// subagent task, identified by its task_id or tool_use_id, and waits for
+// the CLI's control_response before returning.
 func (d *driver) StopBackgroundTask(ctx context.Context, id string) error {
 	d.mu.Lock()
 	taskID := id
@@ -584,12 +614,35 @@ func (d *driver) StopBackgroundTask(ctx context.Context, id string) error {
 			break
 		}
 	}
-	data, err := d.prepareRequest(ctx, map[string]any{"subtype": "stop_task", "task_id": taskID})
+	reqID, data, err := d.prepareControl(ctx, map[string]any{"subtype": "stop_task", "task_id": taskID})
+	var ch chan error
+	if err == nil {
+		if d.pending == nil {
+			d.pending = map[string]chan error{}
+		}
+		ch = make(chan error, 1)
+		d.pending[reqID] = ch
+	}
 	d.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return d.writeBytes(data)
+	defer func() {
+		d.mu.Lock()
+		delete(d.pending, reqID)
+		d.mu.Unlock()
+	}()
+	if err := d.writeBytes(data); err != nil {
+		return err
+	}
+	select {
+	case err := <-ch:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-d.exited:
+		return session.ErrClosed
+	}
 }
 
 // Approve answers a can_use_tool ask. Allowing ExitPlanMode lets Claude
@@ -751,14 +804,21 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 
 // prepareRequest encodes a control request. d.mu is held.
 func (d *driver) prepareRequest(ctx context.Context, req map[string]any) ([]byte, error) {
+	_, data, err := d.prepareControl(ctx, req)
+	return data, err
+}
+
+func (d *driver) prepareControl(ctx context.Context, req map[string]any) (string, []byte, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if d.dead || d.closing {
-		return nil, session.ErrClosed
+		return "", nil, session.ErrClosed
 	}
 	d.reqs++
-	return encodeLine(map[string]any{"type": "control_request", "request_id": fmt.Sprintf("req_%d", d.reqs), "request": req})
+	reqID := fmt.Sprintf("req_%d", d.reqs)
+	data, err := encodeLine(map[string]any{"type": "control_request", "request_id": reqID, "request": req})
+	return reqID, data, err
 }
 
 // PID is the provider process's id, for the Servers panel: what it

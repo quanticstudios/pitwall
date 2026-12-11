@@ -135,7 +135,7 @@ func (d *driver) notify(method string, params json.RawMessage) {
 		}
 		d.post(session.Event{Type: session.EventError, Message: msg})
 
-	case "thread/started", "turn/diff/updated", "item/reasoning/summaryPartAdded":
+	case "thread/started", "turn/diff/updated", "item/reasoning/summaryPartAdded", "thread/goal/updated", "thread/goal/cleared":
 		// Nothing to show.
 
 	default:
