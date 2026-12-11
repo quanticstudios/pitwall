@@ -890,3 +890,24 @@ func TestWebListModels(t *testing.T) {
 		t.Fatalf("filtered listModels = %v", rOnly)
 	}
 }
+
+func TestWebSpeedAndTraits(t *testing.T) {
+	addr := webDaemon(t)
+	c := dialWeb(t, addr, "aide")
+	dir := t.TempDir()
+	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "fastMode": true, "thinking": true, "contextWindow": "1m"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	if tier := at(read(), "data.snapshot.serviceTier"); tier != "fast" {
+		t.Fatalf("initial serviceTier = %v, want fast", tier)
+	}
+	if r := c.call(map[string]any{"type": "set", "sessionId": id, "serviceTier": "standard", "thinking": false, "ultracode": true}); r["ok"] != true {
+		t.Fatalf("set: %v", r)
+	}
+	if tier := at(read(), "data.snapshot.serviceTier"); tier != "standard" {
+		t.Fatalf("updated serviceTier = %v, want standard", tier)
+	}
+}

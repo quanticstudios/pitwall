@@ -475,7 +475,7 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 	}
 
 	d.mu.Lock()
-	thread, model, curModel, effort, mode, modelSet, modeSet, wasPlan := d.thread, d.cfg.Model, d.model, d.cfg.Effort, d.cfg.Mode, d.modelSet, d.modeSet, d.wasPlan
+	thread, model, curModel, effort, mode, serviceTier, modelSet, modeSet, wasPlan := d.thread, d.cfg.Model, d.model, d.cfg.Effort, d.cfg.Mode, d.cfg.ServiceTier, d.modelSet, d.modeSet, d.wasPlan
 	d.mu.Unlock()
 	params := map[string]any{"threadId": thread, "input": input(m)}
 	if m.ID != "" {
@@ -486,6 +486,9 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 	}
 	if effort != "" {
 		params["effort"] = effort // thread/start has no effort field
+	}
+	if serviceTier != "" {
+		params["serviceTier"] = serviceTier
 	}
 	if modeSet {
 		ap, rev, _, sp := modePolicy(mode)
@@ -648,6 +651,12 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 		}
 		d.cfg.Mode = s.Mode
 		d.modeSet = true
+	}
+	if s.ServiceTier != "" {
+		d.cfg.ServiceTier = s.ServiceTier
+	}
+	if s.Traits != nil {
+		d.cfg.Traits = s.Traits
 	}
 	return nil
 }

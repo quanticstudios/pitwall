@@ -25,41 +25,72 @@ var commands = []string{"listSessions", "read", "start", "send", "interrupt", "u
 
 // frame is every command's keys; each reads its own.
 type frame struct {
-	FakeStartFailure string              `json:"fakeStartFailure"`
-	Action           string              `json:"action"`
-	MessageID        string              `json:"messageId"`
-	Index            int                 `json:"index"`
-	SessionID        string              `json:"sessionId"`
-	TurnID           string              `json:"turnId"`
-	After            int64               `json:"after"`
-	Archived         bool                `json:"archived"`
-	Dir              string              `json:"dir"`
-	Provider         model.Provider      `json:"provider"`
-	Model            string              `json:"model"`
-	Effort           string              `json:"effort"`
-	PermissionMode   string              `json:"permissionMode"`
-	Worktree         string              `json:"worktree"`
-	Base             string              `json:"base"`
-	Branch           string              `json:"branch"`
-	Name             string              `json:"name"`
-	Prompt           string              `json:"prompt"`
-	Text             string              `json:"text"`
-	How              string              `json:"how"`
-	RequestID        string              `json:"requestId"`
-	Decision         string              `json:"decision"`
-	Reason           string              `json:"reason"`
-	Answers          map[string][]string `json:"answers"`
-	Delete           bool                `json:"delete"`
-	KeepFiles        bool                `json:"keepFiles"`
-	Stash            bool                `json:"stash"`
-	Root             string              `json:"root"`
-	Title            string              `json:"title"`
-	Pinned           bool                `json:"pinned"`
-	CreatedAt        time.Time           `json:"createdAt"`
-	UpdatedAt        time.Time           `json:"updatedAt"`
-	Snapshot         json.RawMessage     `json:"snapshot"`
-	Attachments      []chat.Attachment   `json:"attachments"`
-	Skill            *chat.Skill         `json:"skill"`
+	FakeStartFailure   string              `json:"fakeStartFailure"`
+	Action             string              `json:"action"`
+	MessageID          string              `json:"messageId"`
+	Index              int                 `json:"index"`
+	SessionID          string              `json:"sessionId"`
+	TurnID             string              `json:"turnId"`
+	After              int64               `json:"after"`
+	Archived           bool                `json:"archived"`
+	Dir                string              `json:"dir"`
+	Provider           model.Provider      `json:"provider"`
+	Model              string              `json:"model"`
+	Effort             string              `json:"effort"`
+	PermissionMode     string              `json:"permissionMode"`
+	ServiceTier        string              `json:"serviceTier"`
+	FastMode           *bool               `json:"fastMode"`
+	Thinking           *bool               `json:"thinking"`
+	ContextWindow      string              `json:"contextWindow"`
+	Ultracode          *bool               `json:"ultracode"`
+	CyberAccessProgram *bool               `json:"cyberAccessProgram"`
+	Worktree           string              `json:"worktree"`
+	Base               string              `json:"base"`
+	Branch             string              `json:"branch"`
+	Name               string              `json:"name"`
+	Prompt             string              `json:"prompt"`
+	Text               string              `json:"text"`
+	How                string              `json:"how"`
+	RequestID          string              `json:"requestId"`
+	Decision           string              `json:"decision"`
+	Reason             string              `json:"reason"`
+	Answers            map[string][]string `json:"answers"`
+	Delete             bool                `json:"delete"`
+	KeepFiles          bool                `json:"keepFiles"`
+	Stash              bool                `json:"stash"`
+	Root               string              `json:"root"`
+	Title              string              `json:"title"`
+	Pinned             bool                `json:"pinned"`
+	CreatedAt          time.Time           `json:"createdAt"`
+	UpdatedAt          time.Time           `json:"updatedAt"`
+	Snapshot           json.RawMessage     `json:"snapshot"`
+	Attachments        []chat.Attachment   `json:"attachments"`
+	Skill              *chat.Skill         `json:"skill"`
+}
+
+func (f frame) serviceTier() string {
+	if f.ServiceTier != "" {
+		return f.ServiceTier
+	}
+	if f.FastMode != nil {
+		if *f.FastMode {
+			return "fast"
+		}
+		return "standard"
+	}
+	return ""
+}
+
+func (f frame) traits() *chat.Traits {
+	if f.Thinking == nil && f.ContextWindow == "" && f.Ultracode == nil && f.CyberAccessProgram == nil {
+		return nil
+	}
+	return &chat.Traits{
+		Thinking:           f.Thinking,
+		ContextWindow:      f.ContextWindow,
+		Ultracode:          f.Ultracode,
+		CyberAccessProgram: f.CyberAccessProgram,
+	}
 }
 
 // chatCommand runs a command of commands; false for any other.
@@ -152,6 +183,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		m = proto.ChatSend{Chat: f.SessionID, Text: f.Text, Attachments: f.Attachments, Skill: f.Skill, How: f.How}
 		if typ == "start" {
 			m = proto.ChatNew{Dir: f.Dir, Provider: f.Provider, Model: f.Model, Effort: f.Effort, Mode: f.PermissionMode,
+				ServiceTier: f.serviceTier(), Traits: f.traits(),
 				FakeStartFailure: f.FakeStartFailure, Worktree: f.Worktree, Base: f.Base, Branch: f.Branch, Name: f.Name, Prompt: f.Prompt, Attachments: f.Attachments, Skill: f.Skill}
 		}
 	case "updateQueue":
@@ -167,7 +199,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 	case "resolveInput":
 		m = proto.ChatAnswer{Chat: f.SessionID, Request: f.RequestID, Answers: f.Answers}
 	case "set":
-		m = proto.ChatSet{Chat: f.SessionID, Model: f.Model, Effort: f.Effort, Mode: f.PermissionMode, Provider: f.Provider}
+		m = proto.ChatSet{Chat: f.SessionID, Model: f.Model, Effort: f.Effort, Mode: f.PermissionMode, Provider: f.Provider, ServiceTier: f.serviceTier(), Traits: f.traits()}
 	case "fork":
 		m = proto.ChatFork{Chat: f.SessionID, Turn: f.TurnID, Worktree: f.Worktree}
 	case "rewind":

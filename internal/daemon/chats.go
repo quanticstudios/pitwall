@@ -376,7 +376,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 			ports(w)
 		}
 		w.Chat = c.id
-		c.cfg = session.Config{Format: 1, ID: c.id, Provider: m.Provider, Workspace: w.ID, Cwd: w.Path, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Created: time.Now(),
+		c.cfg = session.Config{Format: 1, ID: c.id, Provider: m.Provider, Workspace: w.ID, Cwd: w.Path, Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits, Created: time.Now(),
 			FakeStartFailure: m.FakeStartFailure, Env: append(d.worktreeEnv(*w), "PITWALL_PANE="+c.id)}
 		c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: m.Provider, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Title: c.title, State: session.StateReady, UpdatedAt: time.Now()}
 		d.chats[c.id] = c
@@ -392,7 +392,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		s := session.Snapshot{
 			SessionID: c.id, PaneID: c.id, WorkspaceID: c.cfg.Workspace, Provider: c.cfg.Provider,
 			SessionState: session.StateReady, PermissionMode: cmp.Or(m.Mode, "default"), InteractionMode: interactionMode(m.Mode),
-			Model: optional(m.Model), Effort: optional(m.Effort), UpdatedAt: stamp,
+			Model: optional(m.Model), Effort: optional(m.Effort), ServiceTier: optional(m.ServiceTier), UpdatedAt: stamp,
 		}
 		if seed != nil {
 			s.Content, s.Turns = seed.snap.Content, seed.snap.Turns
@@ -2039,7 +2039,7 @@ func (c *chat) deliver(call func() error) error {
 // set changes the settings in the driver, when running, and the snapshot.
 func (c *chat) set(ctx context.Context, m proto.ChatSet) error {
 	if c.drv != nil {
-		if err := c.drv.Set(ctx, session.Settings{Model: m.Model, Effort: m.Effort, Mode: m.Mode}); err != nil {
+		if err := c.drv.Set(ctx, session.Settings{Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits}); err != nil {
 			return err
 		}
 	}
@@ -2066,14 +2066,27 @@ func (c *chat) set(ctx context.Context, m proto.ChatSet) error {
 			*f.cfg, patch[f.key] = f.value, f.value
 		}
 	}
-	if len(patch) == 0 {
+	if m.ServiceTier != "" {
+		c.cfg.ServiceTier = m.ServiceTier
+		patch["serviceTier"] = m.ServiceTier
+	}
+	traitsSet := false
+	if m.Traits != nil {
+		c.cfg.Traits = mergeTraits(c.cfg.Traits, m.Traits)
+		traitsSet = true
+	}
+	if len(patch) == 0 && !traitsSet {
 		return invalid("nothing to set")
 	}
 	if m.Mode != "" {
 		patch["interactionMode"] = interactionMode(m.Mode)
 	}
-	set, _ := json.Marshal(patch)
-	c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
+	if len(patch) > 0 {
+		set, _ := json.Marshal(patch)
+		c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
+	} else {
+		c.save()
+	}
 	for i, v := range changed {
 		if v == "" {
 			continue
@@ -2093,6 +2106,26 @@ func interactionMode(mode string) string {
 		return "plan"
 	}
 	return "build"
+}
+
+func mergeTraits(cur, add *session.Traits) *session.Traits {
+	var out session.Traits
+	if cur != nil {
+		out = *cur
+	}
+	if add.Thinking != nil {
+		out.Thinking = add.Thinking
+	}
+	if add.ContextWindow != "" {
+		out.ContextWindow = add.ContextWindow
+	}
+	if add.Ultracode != nil {
+		out.Ultracode = add.Ultracode
+	}
+	if add.CyberAccessProgram != nil {
+		out.CyberAccessProgram = add.CyberAccessProgram
+	}
+	return &out
 }
 
 // chatChanged brings c's entry in State.Chats and its Activity up to

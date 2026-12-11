@@ -607,7 +607,10 @@ answer from any client wins; a later one gets `conflict`
 `model`, `effort` and `permissionMode` are each optional; a key left out
 stays as it is. The snapshot gets a `session.patch` delta. `permissionMode`
 accepts `default`, `acceptEdits`, `auto`, `plan`, `bypassPermissions`, and
-`dontAsk`.
+`dontAsk`. `start` and `set` also accept `serviceTier` (or boolean `fastMode`,
+which maps to `fast`/`standard`) and optional provider traits `thinking`,
+`contextWindow`, `ultracode`, and `cyberAccessProgram`; `serviceTier` is
+reflected in `snapshot.serviceTier`.
 
 ### permissionModes
 

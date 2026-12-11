@@ -498,6 +498,24 @@
         "fakeStartFailure": {
           "type": "string",
           "description": "Only scripted fake providers use this per-start failure, e.g. missing-cli. Real providers ignore it."
+        },
+        "serviceTier": {
+          "type": "string"
+        },
+        "fastMode": {
+          "type": "boolean"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "contextWindow": {
+          "type": "string"
+        },
+        "ultracode": {
+          "type": "boolean"
+        },
+        "cyberAccessProgram": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -747,9 +765,29 @@
           "enum": [
             "default",
             "acceptEdits",
+            "auto",
             "plan",
-            "bypassPermissions"
+            "bypassPermissions",
+            "dontAsk"
           ]
+        },
+        "serviceTier": {
+          "type": "string"
+        },
+        "fastMode": {
+          "type": "boolean"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "contextWindow": {
+          "type": "string"
+        },
+        "ultracode": {
+          "type": "boolean"
+        },
+        "cyberAccessProgram": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

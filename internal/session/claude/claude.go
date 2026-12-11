@@ -147,7 +147,41 @@ func args(cfg session.Config, from session.Origin, id string) []string {
 			a = append(a, f[0], f[1])
 		}
 	}
+	if fs := flagSettings(cfg.ServiceTier, cfg.Traits); len(fs) > 0 {
+		if b, err := json.Marshal(fs); err == nil {
+			a = append(a, "--settings", string(b))
+		}
+	}
 	return a
+}
+
+// flagSettings builds Claude flag settings for serviceTier and optional traits.
+func flagSettings(serviceTier string, traits *session.Traits) map[string]any {
+	out := map[string]any{}
+	switch serviceTier {
+	case "fast":
+		out["fastMode"] = true
+	case "standard":
+		out["fastMode"] = false
+	case "":
+	default:
+		out["serviceTier"] = serviceTier
+	}
+	if traits != nil {
+		if traits.Thinking != nil {
+			out["alwaysThinkingEnabled"] = *traits.Thinking
+		}
+		if traits.ContextWindow != "" {
+			out["contextWindow"] = traits.ContextWindow
+		}
+		if traits.Ultracode != nil {
+			out["ultracode"] = *traits.Ultracode
+		}
+		if traits.CyberAccessProgram != nil {
+			out["cyberAccessProgram"] = *traits.CyberAccessProgram
+		}
+	}
+	return out
 }
 
 // ModeLimits reads Claude settings in confDir and cwd and reports any
@@ -623,6 +657,17 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 				d.s.modelEchoes--
 				d.mu.Unlock()
 			}
+			return err
+		}
+	}
+	if fs := flagSettings(s.ServiceTier, s.Traits); len(fs) > 0 {
+		d.mu.Lock()
+		data, err := d.prepareRequest(ctx, map[string]any{"subtype": "apply_flag_settings", "settings": fs})
+		d.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		if err := d.writeBytes(data); err != nil {
 			return err
 		}
 	}

@@ -345,7 +345,10 @@ const Version = 18
 //
 // Level 133 added Workspace.FocusedAt: when a window last showed the tab's
 // agent focused, which the agent switcher orders by.
-const Level = 133
+//
+// Level 134 added ServiceTier and Traits on ChatNew and ChatSet for speed
+// and model traits (ENG-3633).
+const Level = 134
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -1749,6 +1752,8 @@ type ChatNew struct {
 	Worktree, Base, Branch string // as model.Task
 	Provider               model.Provider
 	Model, Effort, Mode    string
+	ServiceTier            string
+	Traits                 *session.Traits
 	Prompt                 string
 	FakeStartFailure       string               // fake providers only
 	Images                 []string             // paths the daemon reads and copies into images/
@@ -1813,6 +1818,8 @@ type ChatAnswer struct {
 type ChatSet struct {
 	Chat, Model, Effort, Mode string
 	Provider                  model.Provider
+	ServiceTier               string
+	Traits                    *session.Traits
 }
 
 // ChatQueue reorders, edits or drops queued messages.
