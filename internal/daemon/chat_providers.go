@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -68,10 +69,15 @@ func (s providerSpec) command() string {
 
 func resolveProviderCommand(id model.Provider) string {
 	cmd := knownProviderSpecs[id].command()
-	if path, err := exec.LookPath(cmd); err == nil {
-		return path
+	path, err := exec.LookPath(cmd)
+	if err != nil {
+		return cmd
 	}
-	return cmd
+	// The chat starts in its own folder, where a relative path names another file.
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
 }
 
 var knownProviderSpecs = map[model.Provider]providerSpec{

@@ -367,6 +367,8 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 	for _, frame := range []map[string]any{
 		{"type": "read", "id": "r1", "sessionId": "c-gemini"},
 		{"type": "subscribe", "id": "s1", "sessionId": "c-gemini"},
+		{"type": "send", "id": "sn1", "sessionId": "c-gemini", "text": "hi"},
+		{"type": "unarchive", "id": "un1", "sessionId": "c-gemini"},
 		{"type": "start", "id": "st1", "dir": "/tmp", "provider": "gemini"},
 		{"type": "set", "id": "set1", "sessionId": "c-claude", "provider": "opencode"},
 		{"type": "import", "id": "imp1", "sessionId": "imp-1", "dir": "/tmp", "provider": "gemini", "snapshot": map[string]any{"sessionId": "imp-1"}},
@@ -390,7 +392,7 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 	fc.mu.Lock()
 	fc.chats[0].Provider = model.ProviderGemini
 	fc.mu.Unlock()
-	fc.pushDelta("c-claude", 2, `{"version":1,"sessionId":"c-claude","seq":2,"revision":2,"updatedAt":"`+stamp+`","type":"session.patch","patch":{"provider":"gemini"}}`)
+	fc.pushDelta("c-claude", 2, `{"version":1,"sessionId":"c-claude","seq":2,"revision":2,"updatedAt":"`+stamp+`","type":"session.patch","set":{"provider":"gemini"}}`)
 	fc.notifyList()
 	gotFrames := []map[string]any{old.json(t), old.json(t)}
 	sawRemoved, sawListRemoved := false, false
