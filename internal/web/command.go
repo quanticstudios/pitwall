@@ -257,7 +257,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 	case "resolveApproval":
 		m = proto.ChatApprove{Chat: f.SessionID, Request: f.RequestID, Decision: f.Decision, Reason: f.Reason}
 	case "resolveInput":
-		m = proto.ChatAnswer{Chat: f.SessionID, Request: f.RequestID, Answers: f.Answers}
+		m = proto.ChatAnswer{Chat: f.SessionID, Request: f.RequestID, Answers: f.Answers, Attachments: f.Attachments}
 	case "set":
 		if !c.allProviders && f.Provider != "" && !isLegacyProvider(f.Provider) {
 			c.reply(result(id, "unsupported", fmt.Sprintf("provider %q requires \"allProviders\" in hello.capabilities", f.Provider)))

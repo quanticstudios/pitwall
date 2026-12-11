@@ -271,19 +271,22 @@ type InputRequest struct {
 	// (len(Questions) on Claude Code's Review/Submit screen), Review marks
 	// that the TUI has a final Review/Submit step, Done marks answered steps
 	// and Answered carries answers known from the TUI.
-	Step     *int                `json:"step,omitempty"`
-	Review   bool                `json:"review,omitempty"`
-	Done     []bool              `json:"done,omitempty"`
-	Answered map[string][]string `json:"answered,omitempty"`
+	Step        *int                `json:"step,omitempty"`
+	Review      bool                `json:"review,omitempty"`
+	Done        []bool              `json:"done,omitempty"`
+	Answered    map[string][]string `json:"answered,omitempty"`
+	Dismissible bool                `json:"dismissible,omitempty"` // user may dismiss without answering; pitwall's
 }
 
 // Question is aide's ManagedSessionUserQuestion.
 type Question struct {
-	Header  string         `json:"header,omitempty"`
-	ID      string         `json:"id"`
-	Options []PromptOption `json:"options"`
-	Prompt  string         `json:"prompt"`
-	Multi   bool           `json:"multiSelect,omitempty"` // several options may be picked; pitwall's
+	Header            string         `json:"header,omitempty"`
+	ID                string         `json:"id"`
+	Options           []PromptOption `json:"options"`
+	Prompt            string         `json:"prompt"`
+	Multi             bool           `json:"multiSelect,omitempty"`       // several options may be picked; pitwall's
+	AllowCustomAnswer *bool          `json:"allowCustomAnswer,omitempty"` // false disables custom text input; pitwall's
+	InitialAnswer     string         `json:"initialAnswer,omitempty"`     // pre-filled literal answer; pitwall's
 }
 
 type PromptOption struct {
