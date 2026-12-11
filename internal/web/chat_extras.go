@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // ChatStopControls is implemented by a Chats that supports forceStop,
@@ -52,6 +53,12 @@ type ChatSlashControls interface {
 	SetGoal(ctx context.Context, sessionID, goal string) error
 }
 
+// LimitResumeControls is implemented by a Chats that supports per-chat
+// usage-limit auto-resume schedule, cancel, and snooze controls (PG-13).
+type LimitResumeControls interface {
+	LimitResume(ctx context.Context, sessionID, action string, at time.Time, snoozeSeconds int) (continuesAt *string, err error)
+}
+
 var (
 	stopControlCommands  = []string{"forceStop", "resume", "stopBackgroundTask"}
 	slashControlCommands = []string{"aside", "compact", "setGoal"}
@@ -71,10 +78,53 @@ func (s *Server) extraChatCapabilities() []string {
 	if _, ok := s.Chats.(ChatSlashControls); ok {
 		out = append(out, slashControlCommands...)
 	}
+	if _, ok := s.Chats.(LimitResumeControls); ok {
+		out = append(out, "limitResume")
+	}
 	return out
 }
 
 func (s *Server) extraChatCommand(c *conn, typ, id string, msg []byte) bool {
+	if typ == "limitResume" {
+		lr, isLR := s.Chats.(LimitResumeControls)
+		if !isLR {
+			return false
+		}
+		var m struct {
+			SessionID     string `json:"sessionId"`
+			Action        string `json:"action"`
+			At            string `json:"at"`
+			SnoozeSeconds int    `json:"snoozeSeconds"`
+		}
+		if err := json.Unmarshal(msg, &m); err != nil {
+			c.reply(result(id, "invalid", fmt.Sprintf("limitResume: %v", err)))
+			return true
+		}
+		if m.SessionID == "" || m.Action == "" {
+			c.reply(result(id, "invalid", "limitResume needs a sessionId and an action"))
+			return true
+		}
+		var at time.Time
+		if m.At != "" {
+			var err error
+			at, err = time.Parse(time.RFC3339, m.At)
+			if err != nil {
+				c.reply(result(id, "invalid", "limitResume at must be an RFC3339 timestamp"))
+				return true
+			}
+		}
+		continuesAt, err := lr.LimitResume(context.Background(), m.SessionID, m.Action, at, m.SnoozeSeconds)
+		if err != nil {
+			c.reply(result(id, code(err), err.Error()))
+			return true
+		}
+		data := map[string]any{}
+		if continuesAt != nil {
+			data["continuesAt"] = *continuesAt
+		}
+		c.reply(ok(id, "", data))
+		return true
+	}
 	if slices.Contains(slashControlCommands, typ) {
 		sl, isSL := s.Chats.(ChatSlashControls)
 		if !isSL {
