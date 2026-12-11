@@ -1060,4 +1060,26 @@ func TestStopBackgroundTaskWaitsForResponse(t *testing.T) {
 	if err := <-errCh; err != nil {
 		t.Fatalf("StopBackgroundTask success = %v, want nil", err)
 	}
+
+	// A CLI that never answers does not hold the caller.
+	old := stopTaskWait
+	stopTaskWait = 20 * time.Millisecond
+	defer func() { stopTaskWait = old }()
+	go func() {
+		errCh <- d.StopBackgroundTask(context.Background(), "bt-1")
+	}()
+	readReq()
+	if err := <-errCh; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("StopBackgroundTask with no answer = %v, want a deadline error", err)
+	}
+}
+
+func TestBackgroundResultKeepsStartedTasks(t *testing.T) {
+	s := newStream("s1")
+	s.tasks = map[string]string{"bt-other": "toolu_other"}
+	call := session.ToolCall{CallID: "toolu_1", ToolName: "Bash", Status: "completed"}
+	s.finish(&call, block{}, json.RawMessage(`{"backgroundTaskId":"bt-1"}`))
+	if s.tasks["bt-other"] != "toolu_other" || s.tasks["bt-1"] != "toolu_1" {
+		t.Fatalf("tasks = %v, want both", s.tasks)
+	}
 }

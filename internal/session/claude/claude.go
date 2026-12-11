@@ -602,10 +602,16 @@ func (d *driver) ResolveBackgroundTask(id string) string {
 	return id
 }
 
+// stopTaskWait is how long the CLI has to answer stop_task; a var for tests.
+var stopTaskWait = 5 * time.Second
+
 // StopBackgroundTask asks the CLI to stop a running background shell or
 // subagent task, identified by its task_id or tool_use_id, and waits for
 // the CLI's control_response before returning.
 func (d *driver) StopBackgroundTask(ctx context.Context, id string) error {
+	// The chat's loop waits here, so a silent CLI must not hold up forceStop.
+	ctx, cancel := context.WithTimeout(ctx, stopTaskWait)
+	defer cancel()
 	d.mu.Lock()
 	taskID := id
 	for tid, useID := range d.s.tasks {
