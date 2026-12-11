@@ -48,6 +48,8 @@ type Server struct {
 	Control Control
 	// Fleet reads plans on both transports. Only Control on the socket can change them.
 	Fleet FleetReader
+	// HostCheck answers hostCheck on both transports without mutating the daemon.
+	HostCheck HostChecker
 
 	mu     sync.Mutex
 	conns  map[*conn]bool
@@ -289,6 +291,9 @@ func (s *Server) capabilities(lines bool) []string {
 	if s.Fleet != nil {
 		out = append(out, fleetReads...)
 	}
+	if s.HostCheck != nil || lines && s.Control != nil {
+		out = append(out, "hostCheck")
+	}
 	if lines && s.Control != nil {
 		out = append(out, controlCommands...)
 		if _, ok := s.Control.(fleetControl); ok {
@@ -324,7 +329,7 @@ func (s *Server) serve(c *conn) error {
 		case f.ID == "":
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame has no id"})
 		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg)):
-		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
+		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), s.hostCheckCommand(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
 		default:
 			c.reply(result(f.ID, "unsupported", fmt.Sprintf("pitwall does not serve %q yet", f.Type)))
 		}

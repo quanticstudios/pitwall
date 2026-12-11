@@ -20,7 +20,7 @@ import (
 )
 
 // commands are the ones chatCommand runs.
-var commands = []string{"listSessions", "read", "start", "send", "interrupt", "updateQueue", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "listProjects", "listWorktrees", "import", "setJev", "checkpoints", "checkpointDiff", "rewindPreview"}
+var commands = []string{"listSessions", "listProviders", "read", "start", "send", "interrupt", "updateQueue", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "listProjects", "listWorktrees", "import", "setJev", "checkpoints", "checkpointDiff", "rewindPreview"}
 
 // frame is every command's keys; each reads its own.
 type frame struct {
@@ -72,7 +72,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		return true
 	}
 	switch typ {
-	case "listSessions", "start", "listProjects", "listWorktrees", "setJev":
+	case "listSessions", "listProviders", "start", "listProjects", "listWorktrees", "setJev":
 	default:
 		if f.SessionID == "" {
 			c.reply(result(id, "invalid", typ+" needs a sessionId"))
@@ -87,6 +87,17 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			chats = s.Chats.Archived()
 		}
 		c.reply(ok(id, "", map[string]any{"chats": s.entries(chats)}))
+		return true
+	case "listProviders":
+		replyProviders := func() {
+			list, _ := s.Chats.Do(proto.ChatProviders{}).(proto.ChatProviderList)
+			c.reply(ok(id, "", map[string]any{"providers": nonNil(list.Providers)}))
+		}
+		if c.lines {
+			replyProviders()
+		} else {
+			go replyProviders()
+		}
 		return true
 	case "import":
 		c.reply(s.importChat(id, f))

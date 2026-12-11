@@ -303,6 +303,7 @@ type Daemon struct {
 	pathPopups map[string]time.Time // file viewer pane: when it opened; guarded by mu
 
 	fleetJournal fleetJournal
+	provCache    providerProbeCache
 
 	mu             sync.Mutex
 	st             model.State
@@ -748,7 +749,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	defer cancel()
 	d.mu.Lock()
 	d.ln, d.stop, d.served = ln, cancel, ctx
-	d.lines = &web.Server{Version: Build, Control: ctlHub{d}, Fleet: ctlHub{d}, Usage: d.o.Usage}
+	d.lines = &web.Server{Version: Build, Control: ctlHub{d}, Fleet: ctlHub{d}, HostCheck: ctlHub{d}, Usage: d.o.Usage}
 	d.awakeWake = make(chan struct{}, 1)
 	d.mu.Unlock()
 	context.AfterFunc(ctx, func() {
