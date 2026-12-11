@@ -911,3 +911,33 @@ func TestWebSpeedAndTraits(t *testing.T) {
 		t.Fatalf("updated serviceTier = %v, want standard", tier)
 	}
 }
+
+func TestWebListFiles(t *testing.T) {
+	outside := t.TempDir()
+	os.WriteFile(filepath.Join(outside, "nope.txt"), []byte("x"), 0o600)
+
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "src"), 0o755)
+	os.WriteFile(filepath.Join(dir, "src", "index.ts"), []byte("export {}\n"), 0o600)
+	_ = os.Symlink(filepath.Join(outside, "nope.txt"), filepath.Join(dir, "escape.txt"))
+
+	addr := webDaemon(t)
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+
+	r = c.call(map[string]any{"type": "listFiles", "sessionId": id, "query": "index"})
+	if r["ok"] != true {
+		t.Fatalf("listFiles: %v", r)
+	}
+	if at(r, "data.files.0") != "src/index.ts" {
+		t.Fatalf("files = %v, want src/index.ts", at(r, "data.files"))
+	}
+	rAll := c.call(map[string]any{"type": "listFiles", "sessionId": id})
+	if strings.Contains(fmt.Sprint(rAll), "escape.txt") {
+		t.Fatalf("symlink escaped chat dir: %v", rAll)
+	}
+}

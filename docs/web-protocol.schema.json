@@ -94,6 +94,9 @@
           "$ref": "#/$defs/listModels"
         },
         {
+          "$ref": "#/$defs/listFiles"
+        },
+        {
           "$ref": "#/$defs/checkpoints"
         },
         {
@@ -3792,6 +3795,35 @@
         },
         "sessionId": {
           "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "listFiles": {
+      "description": "Search workspace files and folders inside a chat's folder for @ mentions.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "listFiles"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
         }
       },
       "additionalProperties": false

@@ -636,6 +636,17 @@ Returns available models grouped by provider under `data.providers`, each with
 provider, and optional `sessionId` includes models advertised by a live ACP
 session's `configOptions`.
 
+### listFiles
+
+```json
+{"type": "listFiles", "id": "11d", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "query": "main", "limit": 50}
+```
+
+Lists and ranks git tracked and untracked (non-ignored) files and folders
+inside the chat's folder for `@` mentions, returning `data.files`. Every path
+is verified to stay inside the chat's folder after symlinks resolve. `query`
+and `limit` (1 to 500, default 50) are optional.
+
 `provider` other than the chat's switches the chat to it, as aide's
 `switchSessionProvider` does. `model` and `effort` are then the new
 provider's, and one left out is its default. The process ends, the new

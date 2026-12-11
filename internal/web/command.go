@@ -21,7 +21,7 @@ import (
 )
 
 // commands are the ones chatCommand runs.
-var commands = []string{"listSessions", "read", "start", "send", "interrupt", "updateQueue", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "listProjects", "listWorktrees", "import", "setJev", "checkpoints", "checkpointDiff", "rewindPreview", "permissionModes"}
+var commands = []string{"listSessions", "read", "start", "send", "interrupt", "updateQueue", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "listProjects", "listWorktrees", "import", "setJev", "checkpoints", "checkpointDiff", "rewindPreview", "permissionModes", "listFiles"}
 
 // frame is every command's keys; each reads its own.
 type frame struct {
@@ -59,6 +59,8 @@ type frame struct {
 	KeepFiles          bool                `json:"keepFiles"`
 	Stash              bool                `json:"stash"`
 	Root               string              `json:"root"`
+	Query              string              `json:"query"`
+	Limit              int                 `json:"limit"`
 	Title              string              `json:"title"`
 	Pinned             bool                `json:"pinned"`
 	CreatedAt          time.Time           `json:"createdAt"`
@@ -150,6 +152,31 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		return true
 	case "permissionModes":
 		c.reply(s.permissionModes(id, f))
+		return true
+	case "listFiles":
+		dir, _, err := s.Chats.Tab(f.SessionID)
+		if err != nil {
+			c.reply(result(id, code(err), err.Error()))
+			return true
+		}
+		limit := f.Limit
+		if limit <= 0 {
+			limit = 50
+		}
+		if limit > 500 {
+			limit = 500
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			files, err := gitstat.ListFiles(ctx, dir, 50000)
+			if err != nil {
+				c.reply(result(id, "provider", err.Error()))
+				return
+			}
+			ranked := gitstat.RankMentions(gitstat.WithFolders(files), f.Query, limit)
+			c.reply(ok(id, "", map[string]any{"files": nonNil(ranked)}))
+		}()
 		return true
 	case "listWorktrees":
 		if f.Root == "" || !filepath.IsAbs(f.Root) {
