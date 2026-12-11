@@ -645,9 +645,15 @@ func plainBody(src string) string {
 	var lines []string
 	var code []string
 	var heading string
+	quoted := false
 	flushCode := func() {
 		if len(code) == 0 {
 			return
+		}
+		// A lone backtick in the prose before would pair with the code.
+		if before := strings.Join(lines, " "); strings.Count(before, "`")%2 == 1 {
+			j := strings.LastIndex(before, "`")
+			lines = []string{before[:j] + before[j+1:]}
 		}
 		lines = append(lines, inlineCodeSpan(strings.Join(code, " ")))
 		code = nil
@@ -655,9 +661,13 @@ func plainBody(src string) string {
 	for i, ln := range rawLines {
 		if kinds[i] == council.LineFence {
 			flushCode()
+			quoted = strings.HasPrefix(strings.TrimSpace(ln), ">")
 			continue
 		}
 		s := strings.TrimSpace(ln)
+		if quoted && kinds[i] == council.LineCode {
+			s = strings.TrimLeft(s, "> ")
+		}
 		if s == "" {
 			continue
 		}

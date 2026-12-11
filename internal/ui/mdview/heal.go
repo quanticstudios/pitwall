@@ -98,8 +98,8 @@ func Heal(src string) string {
 		return open
 	}
 	open := scan(tail)
-	if len(open) == 0 {
-		return src
+	if len(open) == 0 && strings.HasSuffix(tail, "`") {
+		return src // a closed code span
 	}
 	// A marker run at the very end, after a space or a line start, opens
 	// nothing yet.
