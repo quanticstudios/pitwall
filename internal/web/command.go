@@ -209,7 +209,12 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			return true
 		}
 		if typ == "send" && f.Compact {
-			if r, _ := s.Chats.Do(proto.ChatSend{Chat: f.SessionID, Text: "/compact"}).(proto.ChatResult); r.Code != "" {
+			if sl, ok := s.Chats.(ChatSlashControls); ok {
+				if _, _, err := sl.Compact(context.Background(), f.SessionID, ""); err != nil {
+					c.reply(result(id, code(err), err.Error()))
+					return true
+				}
+			} else if r, _ := s.Chats.Do(proto.ChatSend{Chat: f.SessionID, Text: "/compact"}).(proto.ChatResult); r.Code != "" {
 				c.reply(result(id, r.Code, r.Message))
 				return true
 			}

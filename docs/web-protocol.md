@@ -440,8 +440,9 @@ under `dir`, or `pasted-text` with a `name` and `text`. They show on the
 `user-prompt` item and on a queued message. The provider gets each image
 as an image (Claude's stream-json `image` block, Codex's `image` or
 `localImage` input), each document as a Claude `document` block or Codex
-extracted text (plain text inlined; PDF text extracted via `pdftotext` when
-available) with its saved path, and pasted text and workspace files quoted
+extracted text (plain text inlined; PDF text extracted via optional
+`pdftotext` on PATH, returning `unsupported` when `pdftotext` is missing)
+with its saved path, and pasted text and workspace files quoted
 after the prompt as aide's context preparation quotes them; a workspace
 file that is a PNG, JPEG, WebP or GIF goes as an image. The server reads
 workspace files when the turn starts.
@@ -613,8 +614,10 @@ approvals and input prompts. `resume` restarts a stopped provider when a
 held queue is waiting and drains it, or sends a continue turn on a stopped
 or idle chat; it answers `conflict` if a turn is already running.
 `stopBackgroundTask` stops a running background shell or subagent call
-(`taskId` may be omitted when only one is running). Provider support:
-supported on Claude (`stop_task`); returns `unsupported` on Codex and ACP.
+(`taskId` accepts a tool call id or provider task id and may be omitted
+when only one is running). Provider support: supported on Claude
+(`stop_task`, waiting for Claude's `control_response` before updating the
+snapshot); returns `unsupported` on Codex and ACP.
 
 ### resolveApproval and resolveInput
 
@@ -637,17 +640,19 @@ mode and restores the permission mode active before entering it (`default`
 if the chat started in `plan` mode). Pending approvals may carry
 `fullAccessOverride`, `appName` (for `mcp-elicitation` or
 `permission-approval`), and `pushHooks`; parent chat snapshots surface
-pending approvals from child worker chats in `childApprovals`. Note on full
+pending approvals from child worker chats in `childApprovals`. `resolveApproval`
+sends a decision only for `mcp-elicitation` (`allow`, `deny`, or `cancel`);
+form field values are not supported yet. Note on full
 access: `fullAccessOverride` is attached only when a provider raises an
 approval request. In Codex `bypassPermissions` (`approvalPolicy: "never"`,
 `sandbox: "danger-full-access"`), Codex sends no approvals, so there is no
 approval-level override; if the chat runs under pitwall's guard hook
 (`PITWALL_GUARD=1`), that hook still applies, otherwise Codex full access
 has no guard override. `answers` maps a question id to the chosen labels or
-typed text, always a list; `resolveInput` also accepts optional
-`attachments` when the provider driver supports separate answer attachments,
-and returns `unsupported` (leaving the prompt pending) on Claude, Codex,
-and ACP, whose input protocols accept text answers only. Each
+typed text, always a list; `resolveInput` currently returns `unsupported`
+(leaving the prompt pending) if `attachments` is non-empty on all shipped
+providers (Claude, Codex, and ACP), whose input protocols accept text
+answers only. Each
 `pendingUserInputs` entry may carry `dismissible`, and each question may
 carry `allowCustomAnswer` and `initialAnswer`. The first answer from any
 client wins; a later one gets `conflict`
@@ -675,11 +680,12 @@ modes disabled by user or folder settings (`disableBypassPermissionsMode`,
 `disableAutoMode`) are rejected with `invalid` on `start` and `set`.
 `start` and `set` also accept `serviceTier` (or boolean `fastMode`, which
 maps to `fast`/`standard`) and optional provider traits `thinking`,
-`contextWindow`, `ultracode`, and `cyberAccessProgram`; `serviceTier` is
-reflected in `snapshot.serviceTier` and preserved across provider switches.
+`contextWindow`, `ultracode`, and `cyberAccessProgram`; `serviceTier` is reflected in `snapshot.serviceTier` and preserved across
+provider switches where the target supports it (Claude and Codex; cleared
+when switching to ACP without an explicit tier).
 Provider support: Claude accepts `serviceTier` and traits via flag
 settings; Codex accepts `serviceTier` and returns `unsupported` for traits;
-ACP returns `unsupported` for `serviceTier` and traits.
+ACP returns `unsupported` for `serviceTier` and traits on both `start` and `set`.
 
 ### permissionModes
 
@@ -706,7 +712,9 @@ an initialized Claude session's `initialize` response (falling back to
 built-in aliases before initialization) merged with custom models from
 Claude settings (`model`, `availableModels`, `ANTHROPIC_MODEL`). Codex
 reads `models_cache.json`. Optional `provider` filters to one provider, and
-optional `sessionId` reads live models from that Claude or ACP session.
+optional `sessionId` reads live models from that Claude or ACP session
+(ACP sessions currently report model `id` and `name` only, without effort
+or capability metadata).
 
 ### listFiles
 
@@ -746,11 +754,14 @@ when a suggestion cannot be generated.
 
 `aside` runs `ChatAside` (`/btw`) against a Claude chat without interrupting
 the running turn and returns `data.answer`. `compact` sends `/compact` (with
-optional `instructions`), and `send` accepts `"compact": true` to queue the
-message behind `/compact` (always queuing even if `how` is `steer` or `now`).
-`setGoal` updates or clears (`goal: ""`) a provider-backed goal and
-`snapshot.goal`; it returns `unsupported` on providers without a structured
-goal RPC (currently Claude, Codex, and ACP). Skill entries in
+optional `instructions`) on Claude, calls `thread/compact/start` on Codex
+(returning `unsupported` when `instructions` are given or when the installed
+Codex lacks the RPC), and returns `unsupported` on ACP; `send` accepts
+`"compact": true` to compact before queuing the message (always queuing even
+if `how` is `steer` or `now`). `setGoal` updates or clears (`goal: ""`) a
+provider-backed goal and `snapshot.goal` via Codex's `thread/goal/set` and
+`thread/goal/clear` RPCs (returning `unsupported` when the installed Codex
+lacks them), and returns `unsupported` on Claude and ACP. Skill entries in
 `snapshot.commands` carry `path` when known so clients can populate
 `send.skill.path`.
 

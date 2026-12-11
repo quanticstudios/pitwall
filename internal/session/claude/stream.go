@@ -61,8 +61,15 @@ type stream struct {
 
 	pending map[string]ask // can_use_tool request id: what Claude asks, until answered or withdrawn
 
-	logged map[string]bool // types and subtypes skipped, logged once per process
-	reply  any             // a control_response line line wants written
+	logged  map[string]bool // types and subtypes skipped, logged once per process
+	reply   any             // a control_response line line wants written
+	ctlResp *controlReply   // the control_response line just decoded, for driver.pending
+}
+
+type controlReply struct {
+	RequestID string `json:"request_id"`
+	Subtype   string `json:"subtype"`
+	Error     string `json:"error"`
 }
 
 // ask is an open can_use_tool or elicitation request, what its answer needs.
@@ -299,9 +306,10 @@ func (s *stream) line(b []byte) []session.Event {
 	case "command_lifecycle":
 		return s.lifecycle(l)
 	case "control_response":
-		// shortcut: the driver's other requests are not matched to their
-		// answers, so a refused set_model goes unreported; match them by
-		// request_id if a caller needs ProviderError.
+		var resp controlReply
+		if json.Unmarshal(l.Response, &resp) == nil && resp.RequestID != "" {
+			s.ctlResp = &resp
+		}
 		return s.initialized(l.Response)
 	case "conversation_reset":
 		return s.resetContext()
@@ -413,7 +421,15 @@ func (s *stream) system(l line) []session.Event {
 		var text string
 		json.Unmarshal(l.Content, &text)
 		return recap(cmp.Or(l.UUID, "recap:"+text), text)
-	case "status", "task_started", "thinking_tokens", "hook_started", "hook_progress", "background_tasks_changed":
+	case "task_started":
+		if l.TaskID != "" && l.ToolUseID != "" {
+			if s.tasks == nil {
+				s.tasks = map[string]string{}
+			}
+			s.tasks[l.TaskID] = l.ToolUseID
+		}
+		return nil
+	case "status", "thinking_tokens", "hook_started", "hook_progress", "background_tasks_changed":
 		// status's permissionMode echoes a set_permission_mode, which the
 		// chat loop patched when it called Set.
 		return nil

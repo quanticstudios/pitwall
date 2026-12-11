@@ -417,6 +417,10 @@ func (d *driver) handle(p *proc, line []byte) {
 			return
 		}
 		if m.Error != nil {
+			if rpcUnsupported(m.Error) {
+				c.reply <- reply{err: fmt.Errorf("%s: %s: %w", c.method, m.Error.Message, session.ErrUnsupported)}
+				return
+			}
 			c.reply <- reply{err: &session.ProviderError{Op: c.method, Message: m.Error.Message}}
 			return
 		}
@@ -480,7 +484,11 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 	d.mu.Lock()
 	thread, model, curModel, effort, mode, serviceTier, modelSet, modeSet, wasPlan := d.thread, d.cfg.Model, d.model, d.cfg.Effort, d.cfg.Mode, d.cfg.ServiceTier, d.modelSet, d.modeSet, d.wasPlan
 	d.mu.Unlock()
-	params := map[string]any{"threadId": thread, "input": input(m)}
+	in, err := input(m)
+	if err != nil {
+		return "", err
+	}
+	params := map[string]any{"threadId": thread, "input": in}
 	if m.ID != "" {
 		params["clientUserMessageId"] = m.ID
 	}
@@ -534,14 +542,17 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 
 // input is m as turn/start and turn/steer take it: a skill item first, as
 // aide's buildCodexTurnInput puts it.
-func input(m session.Message) []map[string]string {
+func input(m session.Message) ([]map[string]string, error) {
 	var in []map[string]string
 	if m.Skill != nil && m.Skill.Path != "" {
 		in = append(in, map[string]string{"type": "skill", "name": m.Skill.Name, "path": m.Skill.Path})
 	}
 	text := m.Text
 	for _, doc := range m.Documents {
-		extracted := extractDocText(doc)
+		extracted, err := extractDocText(doc)
+		if err != nil {
+			return nil, err
+		}
 		switch {
 		case extracted != "" && doc.Path != "":
 			text += fmt.Sprintf("\n[Attached document %s saved at %s]\n%s", doc.Name, doc.Path, extracted)
@@ -559,7 +570,7 @@ func input(m session.Message) []map[string]string {
 			in = append(in, map[string]string{"type": "image", "url": "data:" + im.MimeType + ";base64," + base64.StdEncoding.EncodeToString(im.Data)})
 		}
 	}
-	return in
+	return in, nil
 }
 
 // restart starts a server for the thread a crashed one had open.
@@ -602,11 +613,15 @@ func (d *driver) steer(ctx context.Context, m session.Message) error {
 	case p == nil || turn == "":
 		return session.ErrIdle
 	}
-	params := map[string]any{"threadId": thread, "expectedTurnId": turn, "input": input(m)}
+	in, err := input(m)
+	if err != nil {
+		return err
+	}
+	params := map[string]any{"threadId": thread, "expectedTurnId": turn, "input": in}
 	if m.ID != "" {
 		params["clientUserMessageId"] = m.ID
 	}
-	_, err := d.call(ctx, p, "turn/steer", params)
+	_, err = d.call(ctx, p, "turn/steer", params)
 	return err
 }
 
@@ -616,6 +631,52 @@ func (d *driver) Interrupt(ctx context.Context) error {
 	d.cmdMu.Lock()
 	defer d.cmdMu.Unlock()
 	return d.interrupt(ctx)
+}
+
+func rpcUnsupported(e *rpcError) bool {
+	return e.Code == -32601 || (e.Code == -32600 && strings.Contains(e.Message, "unknown variant"))
+}
+
+// Compact asks Codex to compact the thread via thread/compact/start.
+// Codex's RPC takes no instructions; non-empty instructions return ErrUnsupported.
+func (d *driver) Compact(ctx context.Context, instructions string) error {
+	if strings.TrimSpace(instructions) != "" {
+		return fmt.Errorf("codex compact instructions: %w", session.ErrUnsupported)
+	}
+	d.cmdMu.Lock()
+	defer d.cmdMu.Unlock()
+	d.mu.Lock()
+	p, thread, turn, closing := d.p, d.thread, d.turn, d.closing
+	d.mu.Unlock()
+	switch {
+	case closing:
+		return session.ErrClosed
+	case turn != "":
+		return session.ErrBusy
+	case p == nil || thread == "":
+		return session.ErrClosed
+	}
+	_, err := d.call(ctx, p, "thread/compact/start", map[string]string{"threadId": thread})
+	return err
+}
+
+// SetGoal updates or clears the thread's structured goal via thread/goal/set
+// or thread/goal/clear.
+func (d *driver) SetGoal(ctx context.Context, goal string) error {
+	d.cmdMu.Lock()
+	defer d.cmdMu.Unlock()
+	d.mu.Lock()
+	p, thread, closing := d.p, d.thread, d.closing
+	d.mu.Unlock()
+	if closing || p == nil || thread == "" {
+		return session.ErrClosed
+	}
+	if goal == "" {
+		_, err := d.call(ctx, p, "thread/goal/clear", map[string]any{"threadId": thread, "origin": "user"})
+		return err
+	}
+	_, err := d.call(ctx, p, "thread/goal/set", map[string]any{"threadId": thread, "objective": goal, "origin": "user"})
+	return err
 }
 
 // interrupt stops the running turn. The caller holds cmdMu.
@@ -655,18 +716,18 @@ func hasTraits(t *session.Traits) bool {
 
 const maxExtractedDoc = 256 << 10
 
-func extractDocText(doc session.Document) string {
+func extractDocText(doc session.Document) (string, error) {
 	var raw string
 	switch doc.MimeType {
 	case "text/plain":
 		raw = string(doc.Data)
 	case "application/pdf":
 		if len(doc.Data) == 0 {
-			return ""
+			return "", nil
 		}
 		bin, err := exec.LookPath("pdftotext")
 		if err != nil {
-			return ""
+			return "", fmt.Errorf("PDF attachments on Codex require optional pdftotext on PATH: %w", session.ErrUnsupported)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -674,18 +735,18 @@ func extractDocText(doc session.Document) string {
 		cmd.Stdin = bytes.NewReader(doc.Data)
 		var out bytes.Buffer
 		cmd.Stdout = &out
-		if cmd.Run() != nil {
-			return ""
+		if err := cmd.Run(); err != nil {
+			return "", fmt.Errorf("pdftotext failed for %s: %w", cmp.Or(doc.Name, "document"), err)
 		}
 		raw = out.String()
 	default:
-		return ""
+		return "", nil
 	}
 	raw = strings.TrimSpace(raw)
 	if len(raw) > maxExtractedDoc {
 		raw = raw[:maxExtractedDoc]
 	}
-	return raw
+	return raw, nil
 }
 
 // Set updates model, effort and permission mode for the next turn (and

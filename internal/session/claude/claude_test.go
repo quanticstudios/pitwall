@@ -968,3 +968,96 @@ func TestDocumentBlock(t *testing.T) {
 		t.Fatalf("userLine = %s, want PDF document block", b)
 	}
 }
+
+func TestStopBackgroundTaskWaitsForResponse(t *testing.T) {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	d := &driver{
+		stdin:  inW,
+		emit:   func(session.Event) {},
+		wake:   make(chan struct{}, 1),
+		eof:    make(chan struct{}),
+		exited: make(chan struct{}),
+		done:   make(chan struct{}),
+		s:      newStream("s1"),
+	}
+	go d.read(outR)
+	defer func() {
+		outW.Close()
+		inW.Close()
+		inR.Close()
+		<-d.eof
+	}()
+
+	fmt.Fprintln(outW, `{"type":"system","subtype":"task_started","task_id":"bt-1","tool_use_id":"toolu_1","description":"bg","is_backgrounded":true,"task_type":"local_bash"}`)
+	br := bufio.NewReader(inR)
+	readReq := func() (reqID, taskID string) {
+		t.Helper()
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("read stdin: %v", err)
+		}
+		var req struct {
+			RequestID string `json:"request_id"`
+			Request   struct {
+				Subtype string `json:"subtype"`
+				TaskID  string `json:"task_id"`
+			} `json:"request"`
+		}
+		if err := json.Unmarshal(line, &req); err != nil {
+			t.Fatalf("unmarshal req %q: %v", line, err)
+		}
+		if req.Request.Subtype != "stop_task" {
+			t.Fatalf("subtype = %q, want stop_task", req.Request.Subtype)
+		}
+		return req.RequestID, req.Request.TaskID
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		d.mu.Lock()
+		got := d.s.tasks["bt-1"]
+		d.mu.Unlock()
+		if got == "toolu_1" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	d.mu.Lock()
+	gotTask := d.s.tasks["bt-1"]
+	d.mu.Unlock()
+	if gotTask != "toolu_1" {
+		t.Fatalf("tasks[bt-1] = %q, want toolu_1", gotTask)
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- d.StopBackgroundTask(context.Background(), "toolu_1")
+	}()
+	reqID, taskID := readReq()
+	if taskID != "bt-1" {
+		t.Fatalf("stop_task task_id = %q, want bt-1", taskID)
+	}
+	select {
+	case err := <-errCh:
+		t.Fatalf("StopBackgroundTask returned %v before control_response", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	fmt.Fprintf(outW, `{"type":"control_response","response":{"subtype":"error","request_id":%q,"error":"task already finished"}}`+"\n", reqID)
+	err := <-errCh
+	if err == nil || !strings.Contains(err.Error(), "task already finished") {
+		t.Fatalf("StopBackgroundTask error = %v, want task already finished", err)
+	}
+
+	go func() {
+		errCh <- d.StopBackgroundTask(context.Background(), "bt-1")
+	}()
+	reqID, taskID = readReq()
+	if taskID != "bt-1" {
+		t.Fatalf("stop_task task_id = %q, want bt-1", taskID)
+	}
+	fmt.Fprintf(outW, `{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{}}}`+"\n", reqID)
+	if err := <-errCh; err != nil {
+		t.Fatalf("StopBackgroundTask success = %v, want nil", err)
+	}
+}

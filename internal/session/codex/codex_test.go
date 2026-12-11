@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -395,8 +396,8 @@ func TestFork(t *testing.T) {
 func TestSkillInput(t *testing.T) {
 	m := session.Message{Text: "ship it", Skill: &session.Skill{Provider: "codex", ID: "codex:skill:ab12", Name: "release", Path: "/skills/release/SKILL.md"}}
 	want := []map[string]string{{"type": "skill", "name": "release", "path": "/skills/release/SKILL.md"}, {"type": "text", "text": "ship it"}}
-	if got := input(m); !reflect.DeepEqual(got, want) {
-		t.Errorf("input = %v, want %v", got, want)
+	if got, err := input(m); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("input = %v (err=%v), want %v", got, err, want)
 	}
 	if err := (&driver{}).Steer(context.Background(), m); !errors.Is(err, session.ErrUnsupported) {
 		t.Errorf("steer a skill: %v", err)
@@ -750,7 +751,7 @@ func TestTraitsUnsupported(t *testing.T) {
 }
 
 func TestDocumentInputExtraction(t *testing.T) {
-	in := input(session.Message{
+	in, err := input(session.Message{
 		Text: "review",
 		Documents: []session.Document{{
 			MimeType: "text/plain",
@@ -759,7 +760,101 @@ func TestDocumentInputExtraction(t *testing.T) {
 			Data:     []byte("line one\nline two"),
 		}},
 	})
-	if len(in) == 0 || !strings.Contains(in[0]["text"], "line one\nline two") {
-		t.Fatalf("input text = %v, want extracted plain-text document content", in)
+	if err != nil || len(in) == 0 || !strings.Contains(in[0]["text"], "line one\nline two") {
+		t.Fatalf("input text = %v (err=%v), want extracted plain-text document content", in, err)
+	}
+}
+
+func TestCompactAndGoalRPCs(t *testing.T) {
+	d, _, _ := start(t, "compact_goal.jsonl", session.Config{})
+	ctx := context.Background()
+	comp, ok := any(d).(interface {
+		Compact(context.Context, string) error
+	})
+	if !ok {
+		t.Fatal("codex driver does not implement Compact")
+	}
+	gs, ok := any(d).(interface {
+		SetGoal(context.Context, string) error
+	})
+	if !ok {
+		t.Fatal("codex driver does not implement SetGoal")
+	}
+	// Non-empty instructions are not supported by thread/compact/start.
+	if err := comp.Compact(ctx, "keep tests"); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Compact with instructions = %v, want ErrUnsupported", err)
+	}
+	if err := comp.Compact(ctx, ""); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if err := gs.SetGoal(ctx, "Keep tests green"); err != nil {
+		t.Fatalf("SetGoal: %v", err)
+	}
+	if err := gs.SetGoal(ctx, ""); err != nil {
+		t.Fatalf("SetGoal clear: %v", err)
+	}
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCompactAndGoalUnsupportedOnOlderCodex(t *testing.T) {
+	d, _, _ := start(t, "compact_goal_unsupported.jsonl", session.Config{})
+	ctx := context.Background()
+	comp, ok := any(d).(interface {
+		Compact(context.Context, string) error
+	})
+	if !ok {
+		t.Fatal("codex driver does not implement Compact")
+	}
+	gs, ok := any(d).(interface {
+		SetGoal(context.Context, string) error
+	})
+	if !ok {
+		t.Fatal("codex driver does not implement SetGoal")
+	}
+	if err := comp.Compact(ctx, ""); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Compact on older Codex = %v, want ErrUnsupported", err)
+	}
+	if err := gs.SetGoal(ctx, "Keep tests green"); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("SetGoal on older Codex = %v, want ErrUnsupported", err)
+	}
+	if err := gs.SetGoal(ctx, ""); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("SetGoal clear on older Codex = %v, want ErrUnsupported", err)
+	}
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPDFExtractionAndMissingPdftotext(t *testing.T) {
+	d, rec, _ := start(t, "pdf_extract.jsonl", session.Config{})
+	ctx := context.Background()
+	pdf := session.Document{MimeType: "application/pdf", Name: "spec.pdf", Data: []byte("%PDF-1.4\nbody")}
+
+	// Missing pdftotext must fail clearly instead of silently dropping the PDF.
+	t.Setenv("PATH", t.TempDir())
+	if _, err := d.Send(ctx, session.Message{ID: "u1", Text: "read", Documents: []session.Document{pdf}}); err == nil || !errors.Is(err, session.ErrUnsupported) || !strings.Contains(err.Error(), "pdftotext") {
+		t.Fatalf("Send without pdftotext = %v, want ErrUnsupported mentioning pdftotext", err)
+	}
+
+	// With pdftotext on PATH, extracted text is included in turn/start input.
+	binDir := t.TempDir()
+	if runtime.GOOS == "windows" {
+		if err := os.WriteFile(filepath.Join(binDir, "pdftotext.cmd"), []byte("@echo off\r\necho Extracted PDF body\r\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.WriteFile(filepath.Join(binDir, "pdftotext"), []byte("#!/bin/sh\ncat >/dev/null\nprintf 'Extracted PDF body\\n'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir)
+	if _, err := d.Send(ctx, session.Message{ID: "u2", Text: "read", Documents: []session.Document{pdf}}); err != nil {
+		t.Fatalf("Send with pdftotext: %v", err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

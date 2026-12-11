@@ -749,6 +749,7 @@
           }
         },
         "attachments": {
+          "description": "Optional answer attachments; currently returns unsupported on all shipped providers (Claude, Codex, and ACP).",
           "type": "array",
           "items": {
             "$ref": "#/$defs/attachment"

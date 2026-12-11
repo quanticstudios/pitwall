@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -835,28 +836,77 @@ func TestWebPermissionModes(t *testing.T) {
 	}
 }
 
+func TestWebPermissionModesWorktree(t *testing.T) {
+	mainDir := t.TempDir()
+	wtDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(wtDir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(wtDir, ".claude", "settings.json"), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable"}}`), 0o600)
+
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: &stubProvider{}}
+		o.RepoRoot = func(context.Context, string) (string, bool) { return mainDir, true }
+		o.AddWorktree = func(context.Context, string, string, model.WorktreeFrom) (string, string, error) {
+			return wtDir, "restricted", nil
+		}
+	})
+	c := dialWeb(t, addr, "aide")
+	res := c.call(map[string]any{
+		"type": "start", "dir": mainDir, "worktree": "wt-restricted",
+		"provider": "claude", "permissionMode": "bypassPermissions",
+	})
+	if res["ok"] != false || res["code"] != "invalid" || !strings.Contains(fmt.Sprint(res["message"]), "disabled") {
+		t.Fatalf("start in worktree disabling bypassPermissions = %v, want invalid disabled", res)
+	}
+}
+
 type fullCapDriver struct {
 	*stubDriver
 	stoppedTasks []string
+	stopErr      error
+	taskMap      map[string]string
+	compacts     []string
+	compactErr   error
 	goals        []string
+	goalErr      error
 	ansMu        sync.Mutex
 	ansMap       map[string][]string
 	ansMsg       session.Message
 	models       []claude.ModelInfo
 }
 
+func (f *fullCapDriver) Compact(_ context.Context, instructions string) error {
+	f.mu.Lock()
+	f.compacts = append(f.compacts, instructions)
+	err := f.compactErr
+	f.mu.Unlock()
+	return err
+}
+
+func (f *fullCapDriver) ResolveBackgroundTask(taskID string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if callID := f.taskMap[taskID]; callID != "" {
+		return callID
+	}
+	return taskID
+}
+
 func (f *fullCapDriver) StopBackgroundTask(_ context.Context, taskID string) error {
 	f.mu.Lock()
 	f.stoppedTasks = append(f.stoppedTasks, taskID)
+	err := f.stopErr
 	f.mu.Unlock()
-	return nil
+	return err
 }
 
 func (f *fullCapDriver) SetGoal(_ context.Context, goal string) error {
 	f.mu.Lock()
 	f.goals = append(f.goals, goal)
+	err := f.goalErr
 	f.mu.Unlock()
-	return nil
+	return err
 }
 
 func (f *fullCapDriver) AnswerWithAttachments(_ context.Context, id string, answers map[string][]string, msg session.Message) error {
@@ -984,6 +1034,98 @@ func TestWebForceStopResumeAndBackgroundTask(t *testing.T) {
 	}
 }
 
+func TestWebResumeConflictDuringActiveTurn(t *testing.T) {
+	prov := &fullCapProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "prompt": "first"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	waitUntil(t, "first turn running", func() bool { return at(read(), "data.snapshot.running") == true })
+
+	if r := c.call(map[string]any{"type": "send", "sessionId": id, "text": "second", "how": "queue"}); r["ok"] != true {
+		t.Fatalf("queue second: %v", r)
+	}
+	if r := c.call(map[string]any{"type": "send", "sessionId": id, "text": "third", "how": "queue"}); r["ok"] != true {
+		t.Fatalf("queue third: %v", r)
+	}
+	if r := c.call(map[string]any{"type": "forceStop", "sessionId": id}); r["ok"] != true {
+		t.Fatalf("forceStop: %v", r)
+	}
+	secondID := at(read(), "data.snapshot.queuedInputs.0.id").(string)
+	// Send "second" now; the chat becomes busy while "third" remains in the held queue.
+	if r := c.call(map[string]any{"type": "updateQueue", "sessionId": id, "action": "now", "messageId": secondID}); r["ok"] != true {
+		t.Fatalf("send now: %v", r)
+	}
+	waitUntil(t, "busy with held queue", func() bool {
+		snap := read()
+		return at(snap, "data.snapshot.running") == true && at(snap, "data.snapshot.queuePaused") == true
+	})
+
+	res := c.call(map[string]any{"type": "resume", "sessionId": id})
+	if res["ok"] != false || res["code"] != "conflict" {
+		t.Fatalf("resume during active turn = %v, want conflict", res)
+	}
+	snap := read()
+	if at(snap, "data.snapshot.queuePaused") != true || at(snap, "data.snapshot.queuedInputs.0.text") != "third" {
+		t.Fatalf("held queue changed on rejected resume: %v", snap)
+	}
+}
+
+func TestWebStopBackgroundTaskProviderIDAndConfirm(t *testing.T) {
+	prov := &fullCapProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "prompt": "work"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	prov.mu.Lock()
+	drv := prov.drivers[0]
+	prov.mu.Unlock()
+	drv.mu.Lock()
+	drv.taskMap = map[string]string{"bt-99": "bg1"}
+	drv.stopErr = &session.ProviderError{Message: "cannot stop yet"}
+	drv.mu.Unlock()
+	drv.event(session.Event{Type: session.EventTurnStarted, TurnID: "t1"})
+	drv.event(session.Event{Type: session.EventContent, ItemID: "bg1", Kind: session.KindToolCall, Tool: &session.ToolCall{
+		CallID: "bg1", ToolName: "Bash", Command: "sleep 60", Status: "running", Background: "running", Input: json.RawMessage(`{}`),
+	}})
+	c.call(map[string]any{"type": "send", "sessionId": id, "text": "next", "how": "queue"})
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	waitUntil(t, "bg running", func() bool {
+		return at(read(), "data.snapshot.queueTurn.commands.0") == "sleep 60"
+	})
+
+	// Passing provider task ID "bt-99" must resolve to "bg1"; when provider rejects, snapshot stays running.
+	res := c.call(map[string]any{"type": "stopBackgroundTask", "sessionId": id, "taskId": "bt-99"})
+	if res["ok"] != false || res["code"] != "provider" {
+		t.Fatalf("rejected stopBackgroundTask by provider taskId = %v, want provider error", res)
+	}
+	if cmd := at(read(), "data.snapshot.queueTurn.commands.0"); cmd != "sleep 60" {
+		t.Fatalf("background task marked killed after rejected stop: %v", cmd)
+	}
+
+	// Once provider confirms, passing provider task ID "bt-99" succeeds and marks "bg1" killed.
+	drv.mu.Lock()
+	drv.stopErr = nil
+	drv.mu.Unlock()
+	if res := c.call(map[string]any{"type": "stopBackgroundTask", "sessionId": id, "taskId": "bt-99"}); res["ok"] != true {
+		t.Fatalf("confirmed stopBackgroundTask by provider taskId = %v, want ok", res)
+	}
+	waitUntil(t, "bg killed", func() bool {
+		return at(read(), "data.snapshot.queueTurn.commands") == nil
+	})
+}
+
 func TestWebListModels(t *testing.T) {
 	codexHome := t.TempDir()
 	os.WriteFile(filepath.Join(codexHome, "models_cache.json"), []byte(`{"models":[{"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","visibility":"list","priority":1,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}],"context_window":272000}]}`), 0o600)
@@ -1075,6 +1217,49 @@ func TestWebProviderSwitchServiceTier(t *testing.T) {
 	}
 }
 
+func TestWebProviderSwitchPreservesServiceTier(t *testing.T) {
+	claudeProv := &stubProvider{}
+	codexProv := &stubProvider{}
+	acpProv := &stubProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{
+			model.ProviderClaude:       claudeProv,
+			model.ProviderCodex:        codexProv,
+			model.Provider("acp:demo"): acpProv,
+		}
+	})
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "serviceTier": "fast"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+
+	// Omitting serviceTier preserves it on Codex (which supports serviceTier).
+	if r := c.call(map[string]any{"type": "set", "sessionId": id, "provider": "codex"}); r["ok"] != true {
+		t.Fatalf("switch to codex: %v", r)
+	}
+	codexDrv := codexProv.driver(t)
+	if codexDrv.cfg.ServiceTier != "fast" {
+		t.Fatalf("codex cfg.ServiceTier = %q, want fast", codexDrv.cfg.ServiceTier)
+	}
+	if tier := at(c.call(map[string]any{"type": "read", "sessionId": id}), "data.snapshot.serviceTier"); tier != "fast" {
+		t.Fatalf("snapshot.serviceTier after switch to codex = %v, want fast", tier)
+	}
+
+	// Omitting serviceTier clears it on ACP (which does not support serviceTier).
+	if r := c.call(map[string]any{"type": "set", "sessionId": id, "provider": "acp:demo"}); r["ok"] != true {
+		t.Fatalf("switch to acp: %v", r)
+	}
+	acpDrv := acpProv.driver(t)
+	if acpDrv.cfg.ServiceTier != "" {
+		t.Fatalf("acp cfg.ServiceTier = %q, want empty", acpDrv.cfg.ServiceTier)
+	}
+	if tier := at(c.call(map[string]any{"type": "read", "sessionId": id}), "data.snapshot.serviceTier"); tier != nil {
+		t.Fatalf("snapshot.serviceTier after switch to acp = %v, want nil", tier)
+	}
+}
+
 func TestWebListFiles(t *testing.T) {
 	outside := t.TempDir()
 	os.WriteFile(filepath.Join(outside, "nope.txt"), []byte("x"), 0o600)
@@ -1106,6 +1291,9 @@ func TestWebListFiles(t *testing.T) {
 }
 
 func TestWebSuggest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake agents are shell scripts")
+	}
 	addr := webDaemon(t, func(o *Options) {
 		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: fake.New(fake.Options{})}
 		o.SuggestNext = func() bool { return true }
@@ -1133,7 +1321,6 @@ func TestWebAsideCompactAndGoal(t *testing.T) {
 	addr := webDaemon(t, func(o *Options) {
 		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
 	})
-	t.Setenv(claude.CommandEnv, fakeAgent(t, "claude", `echo "Because Go is simple."`))
 	c := dialWeb(t, addr, "aide")
 	dir := t.TempDir()
 	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "prompt": "hi"})
@@ -1152,10 +1339,16 @@ func TestWebAsideCompactAndGoal(t *testing.T) {
 	})
 
 	// aside (/btw)
-	rAside := c.call(map[string]any{"type": "aside", "sessionId": id, "question": "why Go?"})
-	if rAside["ok"] != true || at(rAside, "data.answer") != "Because Go is simple." {
-		t.Fatalf("aside = %v", rAside)
-	}
+	t.Run("aside", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the fake agent is a shell script")
+		}
+		t.Setenv(claude.CommandEnv, fakeAgent(t, "claude", `echo "Because Go is simple."`))
+		rAside := c.call(map[string]any{"type": "aside", "sessionId": id, "question": "why Go?"})
+		if rAside["ok"] != true || at(rAside, "data.answer") != "Because Go is simple." {
+			t.Fatalf("aside = %v", rAside)
+		}
+	})
 
 	// setGoal returns unsupported when driver has no GoalSetter.
 	if r := c.call(map[string]any{"type": "setGoal", "sessionId": id, "goal": "Keep tests green"}); r["code"] != "unsupported" {
@@ -1481,5 +1674,145 @@ func TestWebUploadAndQueueEditAttachments(t *testing.T) {
 	snap := read()
 	if at(snap, "data.snapshot.queuedInputs.0.text") != "edited" || at(snap, "data.snapshot.queuedInputs.0.attachments.0.path") != "b.txt" {
 		t.Fatalf("edited queuedInput = %v", at(snap, "data.snapshot.queuedInputs.0"))
+	}
+}
+
+func TestWebListModelsConcurrentProviderSwitch(t *testing.T) {
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{
+			model.ProviderClaude: &fullCapProvider{models: []claude.ModelInfo{{ID: "claude-live", Name: "Claude Live"}}},
+			model.ProviderCodex:  &stubProvider{},
+		}
+	})
+	c1 := dialWeb(t, addr, "switcher")
+	c2 := dialWeb(t, addr, "lister")
+	r := c1.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 25 {
+			c2.call(map[string]any{"type": "listModels"})
+		}
+	}()
+	for i := range 25 {
+		p := "codex"
+		if i%2 == 1 {
+			p = "claude"
+		}
+		if res := c1.call(map[string]any{"type": "set", "sessionId": id, "provider": p}); res["ok"] != true {
+			t.Fatalf("switch %d to %s: %v", i, p, res)
+		}
+	}
+	<-done
+}
+
+func TestWebQueueAttachmentOnlyEditUpdatesSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("alpha\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("beta\n"), 0o600)
+
+	prov := &stubProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "prompt": "working"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	if r := c.call(map[string]any{
+		"type": "send", "sessionId": id, "text": "unchanged", "how": "queue",
+		"attachments": []map[string]any{{"kind": "workspace-file", "id": "f1", "path": "a.txt"}},
+	}); r["ok"] != true {
+		t.Fatalf("queue send: %v", r)
+	}
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	msgID := at(read(), "data.snapshot.queuedInputs.0.id").(string)
+
+	// Edit ONLY attachments while keeping text identical.
+	if r := c.call(map[string]any{
+		"type": "updateQueue", "sessionId": id, "action": "edit", "messageId": msgID, "text": "unchanged",
+		"attachments": []map[string]any{{"kind": "workspace-file", "id": "f2", "path": "b.txt"}},
+	}); r["ok"] != true {
+		t.Fatalf("attachment-only edit: %v", r)
+	}
+	if got := at(read(), "data.snapshot.queuedInputs.0.attachments.0.path"); got != "b.txt" {
+		t.Fatalf("snapshot attachment after attachment-only edit = %v, want b.txt", got)
+	}
+
+	// Clear attachments while keeping text identical.
+	if r := c.call(map[string]any{
+		"type": "updateQueue", "sessionId": id, "action": "edit", "messageId": msgID, "text": "unchanged",
+		"attachments": []map[string]any{},
+	}); r["ok"] != true {
+		t.Fatalf("clear attachments edit: %v", r)
+	}
+	if got := at(read(), "data.snapshot.queuedInputs.0.attachments.0"); got != nil {
+		t.Fatalf("snapshot attachment after clearing = %v, want nil", got)
+	}
+}
+
+func TestWebCodexCompactAndGoal(t *testing.T) {
+	codexProv := &fullCapProvider{}
+	acpProv := &stubProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{
+			model.ProviderCodex:        codexProv,
+			model.Provider("acp:demo"): acpProv,
+		}
+	})
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "codex"})
+	if r["ok"] != true {
+		t.Fatalf("start codex: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	codexProv.mu.Lock()
+	drv := codexProv.drivers[0]
+	codexProv.mu.Unlock()
+
+	// Compact must call the driver's Compact RPC, not send "/compact" as prompt text.
+	if r := c.call(map[string]any{"type": "compact", "sessionId": id}); r["ok"] != true {
+		t.Fatalf("codex compact: %v", r)
+	}
+	if got := drv.got(); slices.Contains(got, "send /compact") {
+		t.Fatalf("codex received /compact as prompt text: %v", got)
+	}
+	drv.mu.Lock()
+	compacts := slices.Clone(drv.compacts)
+	drv.mu.Unlock()
+	if !slices.Equal(compacts, []string{""}) {
+		t.Fatalf("codex Compact calls = %v, want [\"\"]", compacts)
+	}
+
+	// Older Codex returning ErrUnsupported must map to code "unsupported" on both compact and setGoal.
+	drv.mu.Lock()
+	drv.compactErr = fmt.Errorf("thread/compact/start: %w", session.ErrUnsupported)
+	drv.goalErr = fmt.Errorf("thread/goal/set: %w", session.ErrUnsupported)
+	drv.mu.Unlock()
+	if r := c.call(map[string]any{"type": "compact", "sessionId": id}); r["code"] != "unsupported" {
+		t.Fatalf("codex unsupported compact = %v, want unsupported", r)
+	}
+	if r := c.call(map[string]any{"type": "setGoal", "sessionId": id, "goal": "ship"}); r["code"] != "unsupported" {
+		t.Fatalf("codex unsupported setGoal = %v, want unsupported", r)
+	}
+	if g := at(c.call(map[string]any{"type": "read", "sessionId": id}), "data.snapshot.goal"); g != nil {
+		t.Fatalf("goal after unsupported setGoal = %v, want nil", g)
+	}
+
+	// ACP without a compacter must return unsupported instead of sending /compact as prompt text.
+	ra := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "acp:demo"})
+	if ra["ok"] != true {
+		t.Fatalf("start acp: %v", ra)
+	}
+	aid := at(ra, "data.sessionId").(string)
+	if r := c.call(map[string]any{"type": "compact", "sessionId": aid}); r["code"] != "unsupported" {
+		t.Fatalf("acp compact = %v, want unsupported", r)
 	}
 }

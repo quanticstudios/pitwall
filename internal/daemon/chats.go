@@ -339,11 +339,6 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 	if err := checkAttachments(m.Attachments); err != nil {
 		return chatResult("", "", "", err)
 	}
-	if m.Provider == model.ProviderClaude && m.Mode != "" {
-		if reason := claude.ModeLimits(claude.ConfigDir(nil, m.Dir), m.Dir)[m.Mode]; reason != "" {
-			return chatResult("", "", "", invalid("permission mode %q is disabled: %s", m.Mode, reason))
-		}
-	}
 	dir := m.Dir
 	var root, note string
 	var ports func(*model.Workspace)
@@ -370,6 +365,17 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		dir = path
 		ports = func(w *model.Workspace) {
 			w.WorktreeRoot, w.Ports = root, portBlock(d.st.Workspaces, wt.PortBase, wt.PortStep)
+		}
+	}
+	if m.Provider == model.ProviderClaude && m.Mode != "" {
+		effDir := dir
+		if effDir == "" {
+			effDir = homeDir()
+		} else if rest, ok := strings.CutPrefix(effDir, "~/"); ok || effDir == "~" {
+			effDir = filepath.Join(homeDir(), rest)
+		}
+		if reason := claude.ModeLimits(claude.ConfigDir(nil, effDir), effDir)[m.Mode]; reason != "" {
+			return chatResult("", "", "", invalid("permission mode %q is disabled: %s", m.Mode, reason))
 		}
 	}
 	title := promptTitle(m.Prompt)
@@ -659,6 +665,9 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 	c.cfg.Provider, c.cfg.Model, c.cfg.Effort = m.Provider, m.Model, m.Effort
 	c.cfg.Mode = targetMode
 	c.cfg.ServiceTier = m.ServiceTier
+	if c.cfg.ServiceTier == "" && (m.Provider == model.ProviderClaude || m.Provider == model.ProviderCodex) {
+		c.cfg.ServiceTier = old.ServiceTier
+	}
 	c.cfg.Traits = m.Traits
 	c.cfg.Resume, c.cfg.From, c.cfg.Points = "", nil, nil
 	c.resuming, c.sent = false, nil
@@ -1910,7 +1919,7 @@ func (c *chat) syncQueue() {
 	paused = paused || c.cfg.Held
 	turn := afterTurn(&c.snap, len(inputs), paused, why)
 	if slices.EqualFunc(inputs, c.snap.QueuedInputs, func(a, b session.QueuedInput) bool {
-		return a.ID == b.ID && a.Text == b.Text && a.CreatedAt == b.CreatedAt && a.Error == b.Error && a.Alone == b.Alone
+		return a.ID == b.ID && a.Text == b.Text && a.CreatedAt == b.CreatedAt && a.Error == b.Error && a.Alone == b.Alone && slices.Equal(a.Attachments, b.Attachments)
 	}) && c.snap.QueuePaused == paused && c.snap.QueueReason == why && turn.Equal(c.snap.QueueTurn) {
 		return
 	}
@@ -2271,22 +2280,25 @@ func (d *Daemon) childApprovalsSync(c *chat, pending []session.Approval) func() 
 	if pc == nil {
 		return nil
 	}
-	var all []session.ChildApproval
-	for _, cw := range d.st.Workspaces {
-		if cw.Parent != pw.ID || cw.Chat == "" {
-			continue
-		}
-		ch := d.chats[cw.Chat]
-		if ch == nil || len(ch.pendingApprovals) == 0 {
-			continue
-		}
-		title := cmp.Or(ch.title, cw.Label)
-		for _, a := range ch.pendingApprovals {
-			all = append(all, session.ChildApproval{SessionID: ch.id, Title: title, Approval: a})
-		}
-	}
+	parentWS := pw.ID
 	return func() {
 		pc.do(func() {
+			d.mu.Lock()
+			var all []session.ChildApproval
+			for _, cw := range d.st.Workspaces {
+				if cw.Parent != parentWS || cw.Chat == "" {
+					continue
+				}
+				ch := d.chats[cw.Chat]
+				if ch == nil || len(ch.pendingApprovals) == 0 {
+					continue
+				}
+				title := cmp.Or(ch.title, cw.Label)
+				for _, a := range ch.pendingApprovals {
+					all = append(all, session.ChildApproval{SessionID: ch.id, Title: title, Approval: a})
+				}
+			}
+			d.mu.Unlock()
 			var dl session.Delta
 			if len(all) == 0 {
 				dl = session.Delta{Type: session.DeltaSessionPatch, Unset: []string{"childApprovals"}}
