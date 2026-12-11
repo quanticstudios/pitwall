@@ -68,95 +68,98 @@ type Keys struct {
 	Preset           string  `toml:"preset" enum:"conventional,aide,mac" doc:"conventional follows Linux terminals (Ghostty, kitty, GNOME Terminal); aide is aide's Alt-key layout; mac puts the app's keys on Cmd (Super), as macOS apps do. The default is mac on macOS and conventional elsewhere."`
 	SwitcherModifier *string `toml:"switcher_modifier" enum:"Alt,Super,Ctrl," doc:"Holding this modifier shows the tab switcher; \"\" for none. aide uses Alt, conventional none."`
 
-	NextTab         Binding `toml:"next_tab" group:"Tabs" doc:"Next tab in sidebar order. With a switcher_modifier it stays in the tab's group until the switcher shows"`
-	PrevTab         Binding `toml:"prev_tab" group:"Tabs" doc:"Previous tab in sidebar order. With a switcher_modifier it stays in the tab's group until the switcher shows"`
-	AgentSwitcher   Binding `toml:"agent_switcher" group:"Tabs" doc:"Agent switcher: hold the modifier and tap the key to list every agent tab of every session and host, most recently used first; Tab moves down, Shift+Tab up, and letting go of the modifier shows the highlighted one. A quick tap goes back to the agent you were in before. With Shift it opens on the last, least recently used agent. Esc cancels"`
-	NextGroup       Binding `toml:"next_group" group:"Tabs" doc:"First tab of the next group"`
-	PrevGroup       Binding `toml:"prev_group" group:"Tabs" doc:"First tab of the previous group"`
-	GotoTab1        Binding `toml:"goto_tab_1" group:"Tabs" doc:"Go to tab 1"`
-	GotoTab2        Binding `toml:"goto_tab_2" group:"Tabs" doc:"Go to tab 2"`
-	GotoTab3        Binding `toml:"goto_tab_3" group:"Tabs" doc:"Go to tab 3"`
-	GotoTab4        Binding `toml:"goto_tab_4" group:"Tabs" doc:"Go to tab 4"`
-	GotoTab5        Binding `toml:"goto_tab_5" group:"Tabs" doc:"Go to tab 5"`
-	GotoTab6        Binding `toml:"goto_tab_6" group:"Tabs" doc:"Go to tab 6"`
-	GotoTab7        Binding `toml:"goto_tab_7" group:"Tabs" doc:"Go to tab 7"`
-	GotoTab8        Binding `toml:"goto_tab_8" group:"Tabs" doc:"Go to tab 8"`
-	GotoTab9        Binding `toml:"goto_tab_9" group:"Tabs" doc:"Go to tab 9"`
-	JumpLastPrompt  Binding `toml:"jump_last_prompt" group:"Agents" doc:"Jump to last prompt: focus the pane you last sent an agent prompt"`
-	JumpAttention   Binding `toml:"jump_attention" group:"Agents" doc:"Go to the tab that needs you, newest first"`
-	ToggleBoard     Binding `toml:"toggle_board" group:"Agents" doc:"Board: every agent tab as a card in columns by what it needs from you, to answer and open. Esc goes back to the panes"`
-	ToggleFleet     Binding `toml:"toggle_fleet" group:"Agents" doc:"Fleet: every worker of the session's orchestrators as a transit map from Claimed to merged, with the selected worker's question, messages and driver beside it. F opens it too while Crew has the keys. Esc goes back. The window takes this key only when the session has a fleet or the fleet view is open"`
-	Skillshare      Binding `toml:"toggle_skillshare" group:"Agents" doc:"Show skillshare: what your skillshare source needs, to sync, update, install and preview skills, agents and MCP servers. Shown only while the skillshare CLI is on PATH. Esc closes it"`
-	AllowPrompt     Binding `toml:"allow_prompt" group:"Agents" doc:"Allow the permission prompt of the focused pane, else of the shown tab, as its Allow button does"`
-	DenyPrompt      Binding `toml:"deny_prompt" group:"Agents" doc:"Deny the permission prompt of the focused pane, else of the shown tab, as its Deny button does"`
-	NewTask         Binding `toml:"new_task" group:"Agents" doc:"New task: start an agent on a prompt in a tab of its own, now or from the queue once a running agent finishes"`
-	NewTab          Binding `toml:"new_tab" group:"Tabs" doc:"New tab below this one, in its folder"`
-	AddFolder       Binding `toml:"add_folder" group:"Tabs" doc:"Add folder: add a folder as a group in the sidebar"`
-	CloseTab        Binding `toml:"close_tab" group:"Tabs" doc:"Close the tab and all its panes"`
-	PeekTab         Binding `toml:"peek_tab" group:"Tabs" doc:"Peek at tab: pick a tab and show its focused pane over this one, to read, scroll and type into without leaving your place. Esc closes the peek. Alt+click on a sidebar row and Space on a board card peek too"`
-	KeepPeek        Binding `toml:"keep_peek" group:"Tabs" doc:"Go to the peeked tab: close the peek and show its tab. The window takes this key only while a peek is open"`
-	ToggleMonitor   Binding `toml:"toggle_monitor" group:"Window" doc:"Show monitor: the shown tab's machine, its CPU, memory, drives, network and processes by agent, as sector draws them, in place of the panes. Pressed again or Esc goes back to the panes"`
-	OpenMonitor     Binding `toml:"open_monitor" group:"Tabs" doc:"Open Monitor tab: the monitor of the shown tab's machine in a tab of its own, which stays in the sidebar"`
-	NextPane        Binding `toml:"next_pane" group:"Panes" doc:"Next pane"`
-	PrevPane        Binding `toml:"prev_pane" group:"Panes" doc:"Previous pane"`
-	NavigateLeft    Binding `toml:"navigate_left" group:"Panes" doc:"Navigate left: focus the pane to the left. The key goes to the pane instead when it runs vim or fzf, or has no pane that way, so Ctrl+H, J, K and L can move between vim's windows and pitwall's panes as in vim-tmux-navigator. See docs/keys.md"`
-	NavigateDown    Binding `toml:"navigate_down" group:"Panes" doc:"Navigate down: focus the pane below, as navigate_left does"`
-	NavigateUp      Binding `toml:"navigate_up" group:"Panes" doc:"Navigate up: focus the pane above, as navigate_left does"`
-	NavigateRight   Binding `toml:"navigate_right" group:"Panes" doc:"Navigate right: focus the pane to the right, as navigate_left does"`
-	SplitRight      Binding `toml:"split_right" group:"Panes" doc:"Split the pane to the right"`
-	SplitDown       Binding `toml:"split_down" group:"Panes" doc:"Split the pane below"`
-	EditScrollback  Binding `toml:"edit_scrollback" group:"Panes" doc:"Open scrollback in editor"`
-	ClearPane       Binding `toml:"clear_pane" group:"Panes" doc:"Clear pane: clear the focused pane's screen and scrollback, keeping the prompt line"`
-	ClosePane       Binding `toml:"close_pane" group:"Panes" doc:"Close the pane (the tab with its last pane)"`
-	Switcher        Binding `toml:"switcher" group:"Tabs" doc:"Show or hide the tab switcher"`
-	PinSwitcher     Binding `toml:"pin_switcher" group:"Tabs" doc:"Keep the switcher open after the hold modifier is released"`
-	SessionSwitcher Binding `toml:"session_switcher" group:"Sessions" doc:"Show the session switcher: every session, live, to switch to, make, rename or kill one"`
-	SessionNew      Binding `toml:"session_new" group:"Sessions" doc:"New session, named in the session switcher"`
-	SessionNext     Binding `toml:"session_next" group:"Sessions" doc:"Next session in the switcher's order"`
-	SessionPrev     Binding `toml:"session_prev" group:"Sessions" doc:"Previous session in the switcher's order"`
-	SessionRename   Binding `toml:"session_rename" group:"Sessions" doc:"Rename this session in the session switcher"`
-	Copy            Binding `toml:"copy" group:"Terminal" doc:"Copy the selection"`
-	CopyMode        Binding `toml:"copy_mode" group:"Terminal" doc:"Copy mode: move a cursor through the scrollback with vi keys, select with v, V or Ctrl+V and copy with y. See docs/keys.md"`
-	Paste           Binding `toml:"paste" group:"Terminal" doc:"Paste"`
-	ScrollPageUp    Binding `toml:"scroll_page_up" group:"Terminal" doc:"Scroll back a page"`
-	ScrollPageDown  Binding `toml:"scroll_page_down" group:"Terminal" doc:"Scroll forward a page"`
-	Find            Binding `toml:"find" group:"Terminal" doc:"Find in the focused pane's scrollback. Enter or F3 goes to the next match up, Shift with either back down, Esc closes"`
-	TabSearch       Binding `toml:"tab_search" group:"Tabs" doc:"Search tabs: find a tab of any session by its name, branch, group, folder, agent, pull request or first prompt, and reopen a closed one"`
-	Hints           Binding `toml:"hints" group:"Terminal" doc:"Hints: label every URL, path, git hash, #number and IP address in the focused pane. Type a label to copy its text, with Shift to open it. Esc cancels. See docs/usage.md"`
-	HintsAll        Binding `toml:"hints_all" group:"Terminal" doc:"Hints in all panes: label the matches in every pane the tab shows, as hints does in the focused one"`
-	SearchAll       Binding `toml:"search_all" group:"Terminal" doc:"Search all sessions. Search every pane's scrollback and agent transcript, including detached tabs"`
-	InsertPath      Binding `toml:"insert_path" group:"Terminal" doc:"Insert a path. Pick files under the focused pane's folder and type their paths at its cursor. Tab marks several"`
-	PrevPrompt      Binding `toml:"prev_prompt" group:"Terminal" doc:"Scroll back to the previous shell prompt. Needs a shell that marks its prompts (OSC 133); see docs/usage.md"`
-	BrowseCommands  Binding `toml:"scrollback_browser" group:"Terminal" doc:"Browse command blocks in the focused pane. Needs OSC 133 shell integration"`
-	NextPrompt      Binding `toml:"next_prompt" group:"Terminal" doc:"Scroll forward to the next shell prompt (OSC 133)"`
-	AddToChat       Binding `toml:"add_to_chat" group:"Terminal" doc:"Add the selection to the chat: a terminal excerpt chip in the composer of the tab's agent chat, or of the chat last shown, sent as a fenced block under its command when shell integration (OSC 133) knows it. The pane's right-click menu has it too"`
-	ToggleSidebar   Binding `toml:"toggle_sidebar" group:"Window" doc:"Show or hide the sidebar. aide's Ctrl+B then never reaches the shell (readline's backward-char, the tmux prefix); set toggle_sidebar = \"Ctrl+Shift+B\" or [] to give it back"`
-	FocusSidebar    Binding `toml:"focus_sidebar" group:"Window" doc:"Focus sidebar: move through its groups, tabs and agents with the arrow keys or j and k, Enter to open one, Esc to go back to the pane. See docs/keys.md"`
-	ShowMachineLoad Binding `toml:"show_machine_load" group:"Window" doc:"Show machine load: show CPU, memory and disk for each machine at the foot of the sidebar"`
-	HideMachineLoad Binding `toml:"hide_machine_load" group:"Window" doc:"Hide machine load: hide the sidebar footer's machine load strip and overload warnings"`
-	TogglePanel     Binding `toml:"toggle_panel" group:"Agents" doc:"Show or hide the agent panel. It follows the agent in the focused pane"`
-	ChatBigger      Binding `toml:"chat_text_bigger" group:"Agents" doc:"Make the desktop chat's text bigger by a point, and keep it in [font] chat_size. The window takes this key only on a chat tab or a pane showing its chat"`
-	ChatSmaller     Binding `toml:"chat_text_smaller" group:"Agents" doc:"Make the desktop chat's text smaller by a point, as chat_text_bigger does"`
-	ChatReset       Binding `toml:"chat_text_reset" group:"Agents" doc:"Reset the desktop chat's text size to follow ui_size"`
-	ChatTerminal    Binding `toml:"chat_terminal" group:"Agents" doc:"Flip a Claude chat's tab between the chat and Claude Code's own TUI on the same conversation, for /config, /login and other screens the chat cannot draw; on a pane running Claude Code, flip it between the chat and its TUI. The window takes this key only on a chat tab or such a pane"`
-	RestartRecap    Binding `toml:"restart_recap" group:"Agents" doc:"Restart from recap: when the tab's Claude Code sits idle, /clear its session and start the new one from a recap pitwall writes from the transcript, with no model call, so the next message does not re-read an expired prompt cache. The old session stays resumable"`
-	ViewDiff        Binding `toml:"view_diff" group:"Review" doc:"View diff: the review view of the tab's changes since its default branch, committed or not, where you comment on lines and send the comments to the tab's agent"`
-	DiffPager       Binding `toml:"diff_pager" group:"Review" doc:"Open diff in pager: the same changes in your git pager in a new pane"`
-	StageTerminal   Binding `toml:"stage_terminal" group:"Review" doc:"Stage hunks in terminal: git add -p, then git reset -p to take hunks back, in a new pane in the tab's worktree, on the host for pitwall --host"`
-	CreatePR        Binding `toml:"create_pr" group:"Review" doc:"Create pull request: gh pr create --fill in a new tab in the tab's folder, after git push -u origin HEAD when the branch has no upstream"`
-	OpenPR          Binding `toml:"open_pr" group:"Review" doc:"Open PR: the tab's pull request in your browser"`
-	MergePR         Binding `toml:"merge_pr" group:"Review" doc:"Merge PR: gh pr merge in a new tab, by [git] merge_method, after you confirm, and again when checks failed"`
-	RerunChecks     Binding `toml:"rerun_checks" group:"Review" doc:"Re-run failed checks: gh run rerun --failed on the branch's latest failed run, in a new tab"`
-	SendFailures    Binding `toml:"send_failures" group:"Review" doc:"Send failures to agent: the failed checks of the tab's pull request, with the end of each GitHub Actions job's log, as a prompt to its agent"`
-	SendReview      Binding `toml:"send_review" group:"Review" doc:"Send review comments to agent: the unresolved review threads and change requests of the tab's pull request, as a prompt to its agent"`
-	SecondOpinion   Binding `toml:"second_opinion" group:"Review" doc:"Second opinion: the other agent, Codex for Claude Code and Claude Code for the rest, reviews the tab's changes read only in a split, and its reply goes to the tab's agent"`
-	Council         Binding `toml:"council" group:"Review" doc:"Ask the council: the [council] seats answer a question from the tab's agent read only, rebut each other once, and the chair's verdict goes to that agent"`
-	PiP             Binding `toml:"picture_in_picture" group:"Panes" doc:"Picture in picture: show the focused pane small in a corner over the other tabs, or hide it when it shows already. Drag it to another corner, click it to go to its tab"`
-	CleanWorktrees  Binding `toml:"cleanup_worktrees" group:"Review" doc:"Clean up worktrees: forget deleted ones and list those under .worktrees that no tab uses, to open or delete"`
-	OpenSettings    Binding `toml:"open_settings" group:"Window" doc:"Show or hide the settings page"`
-	CommandPalette  Binding `toml:"command_palette" group:"Window" doc:"Show the command palette: every action with its keys, to find and run one"`
-	TabPrefix       Binding `toml:"tab_prefix" group:"Tabs" doc:"Tab mode: the next key runs a [keys.tab] action. Pressed twice it sends its control character to the pane"`
-	PanePrefix      Binding `toml:"pane_prefix" group:"Panes" doc:"Pane mode: [keys.pane] keys act on panes until Esc or Enter. Pressed twice it sends its control character to the pane"`
+	NextTab          Binding `toml:"next_tab" group:"Tabs" doc:"Next tab in sidebar order. With a switcher_modifier it stays in the tab's group until the switcher shows"`
+	PrevTab          Binding `toml:"prev_tab" group:"Tabs" doc:"Previous tab in sidebar order. With a switcher_modifier it stays in the tab's group until the switcher shows"`
+	AgentSwitcher    Binding `toml:"agent_switcher" group:"Tabs" doc:"Agent switcher: hold the modifier and tap the key to list every agent tab of every session and host, most recently used first; Tab moves down, Shift+Tab up, and letting go of the modifier shows the highlighted one. A quick tap goes back to the agent you were in before. With Shift it opens on the last, least recently used agent. Esc cancels"`
+	NextGroup        Binding `toml:"next_group" group:"Tabs" doc:"First tab of the next group"`
+	PrevGroup        Binding `toml:"prev_group" group:"Tabs" doc:"First tab of the previous group"`
+	GotoTab1         Binding `toml:"goto_tab_1" group:"Tabs" doc:"Go to tab 1"`
+	GotoTab2         Binding `toml:"goto_tab_2" group:"Tabs" doc:"Go to tab 2"`
+	GotoTab3         Binding `toml:"goto_tab_3" group:"Tabs" doc:"Go to tab 3"`
+	GotoTab4         Binding `toml:"goto_tab_4" group:"Tabs" doc:"Go to tab 4"`
+	GotoTab5         Binding `toml:"goto_tab_5" group:"Tabs" doc:"Go to tab 5"`
+	GotoTab6         Binding `toml:"goto_tab_6" group:"Tabs" doc:"Go to tab 6"`
+	GotoTab7         Binding `toml:"goto_tab_7" group:"Tabs" doc:"Go to tab 7"`
+	GotoTab8         Binding `toml:"goto_tab_8" group:"Tabs" doc:"Go to tab 8"`
+	GotoTab9         Binding `toml:"goto_tab_9" group:"Tabs" doc:"Go to tab 9"`
+	JumpLastPrompt   Binding `toml:"jump_last_prompt" group:"Agents" doc:"Jump to last prompt: focus the pane you last sent an agent prompt"`
+	JumpAttention    Binding `toml:"jump_attention" group:"Agents" doc:"Go to the tab that needs you, newest first"`
+	ToggleBoard      Binding `toml:"toggle_board" group:"Agents" doc:"Board: every agent tab as a card in columns by what it needs from you, to answer and open. Esc goes back to the panes"`
+	ToggleFleet      Binding `toml:"toggle_fleet" group:"Agents" doc:"Fleet: every worker of the session's orchestrators as a transit map from Claimed to merged, with the selected worker's question, messages and driver beside it. F opens it too while Crew has the keys. Esc goes back. The window takes this key only when the session has a fleet or the fleet view is open"`
+	Skillshare       Binding `toml:"toggle_skillshare" group:"Agents" doc:"Show skillshare: what your skillshare source needs, to sync, update, install and preview skills, agents and MCP servers. Shown only while the skillshare CLI is on PATH. Esc closes it"`
+	AllowPrompt      Binding `toml:"allow_prompt" group:"Agents" doc:"Allow the permission prompt of the focused pane, else of the shown tab, as its Allow button does"`
+	DenyPrompt       Binding `toml:"deny_prompt" group:"Agents" doc:"Deny the permission prompt of the focused pane, else of the shown tab, as its Deny button does"`
+	NewTask          Binding `toml:"new_task" group:"Agents" doc:"New task: start an agent on a prompt in a tab of its own, now or from the queue once a running agent finishes"`
+	NewTab           Binding `toml:"new_tab" group:"Tabs" doc:"New tab below this one, in its folder"`
+	AddFolder        Binding `toml:"add_folder" group:"Tabs" doc:"Add folder: add a folder as a group in the sidebar"`
+	CloseTab         Binding `toml:"close_tab" group:"Tabs" doc:"Close the tab and all its panes"`
+	PeekTab          Binding `toml:"peek_tab" group:"Tabs" doc:"Peek at tab: pick a tab and show its focused pane over this one, to read, scroll and type into without leaving your place. Esc closes the peek. Alt+click on a sidebar row and Space on a board card peek too"`
+	KeepPeek         Binding `toml:"keep_peek" group:"Tabs" doc:"Go to the peeked tab: close the peek and show its tab. The window takes this key only while a peek is open"`
+	ToggleMonitor    Binding `toml:"toggle_monitor" group:"Window" doc:"Show monitor: the shown tab's machine, its CPU, memory, drives, network and processes by agent, as sector draws them, in place of the panes. Pressed again or Esc goes back to the panes"`
+	OpenMonitor      Binding `toml:"open_monitor" group:"Tabs" doc:"Open Monitor tab: the monitor of the shown tab's machine in a tab of its own, which stays in the sidebar"`
+	NextPane         Binding `toml:"next_pane" group:"Panes" doc:"Next pane"`
+	PrevPane         Binding `toml:"prev_pane" group:"Panes" doc:"Previous pane"`
+	NavigateLeft     Binding `toml:"navigate_left" group:"Panes" doc:"Navigate left: focus the pane to the left. The key goes to the pane instead when it runs vim or fzf, or has no pane that way, so Ctrl+H, J, K and L can move between vim's windows and pitwall's panes as in vim-tmux-navigator. See docs/keys.md"`
+	NavigateDown     Binding `toml:"navigate_down" group:"Panes" doc:"Navigate down: focus the pane below, as navigate_left does"`
+	NavigateUp       Binding `toml:"navigate_up" group:"Panes" doc:"Navigate up: focus the pane above, as navigate_left does"`
+	NavigateRight    Binding `toml:"navigate_right" group:"Panes" doc:"Navigate right: focus the pane to the right, as navigate_left does"`
+	SplitRight       Binding `toml:"split_right" group:"Panes" doc:"Split the pane to the right"`
+	SplitDown        Binding `toml:"split_down" group:"Panes" doc:"Split the pane below"`
+	EditScrollback   Binding `toml:"edit_scrollback" group:"Panes" doc:"Open scrollback in editor"`
+	ClearPane        Binding `toml:"clear_pane" group:"Panes" doc:"Clear pane: clear the focused pane's screen and scrollback, keeping the prompt line"`
+	ClosePane        Binding `toml:"close_pane" group:"Panes" doc:"Close the pane (the tab with its last pane)"`
+	Switcher         Binding `toml:"switcher" group:"Tabs" doc:"Show or hide the tab switcher"`
+	PinSwitcher      Binding `toml:"pin_switcher" group:"Tabs" doc:"Keep the switcher open after the hold modifier is released"`
+	SessionSwitcher  Binding `toml:"session_switcher" group:"Sessions" doc:"Show the session switcher: every session, live, to switch to, make, rename or kill one"`
+	SessionNew       Binding `toml:"session_new" group:"Sessions" doc:"New session, named in the session switcher"`
+	SessionNext      Binding `toml:"session_next" group:"Sessions" doc:"Next session in the switcher's order"`
+	SessionPrev      Binding `toml:"session_prev" group:"Sessions" doc:"Previous session in the switcher's order"`
+	SessionRename    Binding `toml:"session_rename" group:"Sessions" doc:"Rename this session in the session switcher"`
+	Copy             Binding `toml:"copy" group:"Terminal" doc:"Copy the selection"`
+	CopyMode         Binding `toml:"copy_mode" group:"Terminal" doc:"Copy mode: move a cursor through the scrollback with vi keys, select with v, V or Ctrl+V and copy with y. See docs/keys.md"`
+	Paste            Binding `toml:"paste" group:"Terminal" doc:"Paste"`
+	ScrollPageUp     Binding `toml:"scroll_page_up" group:"Terminal" doc:"Scroll back a page"`
+	ScrollPageDown   Binding `toml:"scroll_page_down" group:"Terminal" doc:"Scroll forward a page"`
+	Find             Binding `toml:"find" group:"Terminal" doc:"Find in the focused pane's scrollback. Enter or F3 goes to the next match up, Shift with either back down, Esc closes"`
+	TabSearch        Binding `toml:"tab_search" group:"Tabs" doc:"Search tabs: find a tab of any session by its name, branch, group, folder, agent, pull request or first prompt, and reopen a closed one"`
+	Hints            Binding `toml:"hints" group:"Terminal" doc:"Hints: label every URL, path, git hash, #number and IP address in the focused pane. Type a label to copy its text, with Shift to open it. Esc cancels. See docs/usage.md"`
+	HintsAll         Binding `toml:"hints_all" group:"Terminal" doc:"Hints in all panes: label the matches in every pane the tab shows, as hints does in the focused one"`
+	SearchAll        Binding `toml:"search_all" group:"Terminal" doc:"Search all sessions. Search every pane's scrollback and agent transcript, including detached tabs"`
+	InsertPath       Binding `toml:"insert_path" group:"Terminal" doc:"Insert a path. Pick files under the focused pane's folder and type their paths at its cursor. Tab marks several"`
+	PrevPrompt       Binding `toml:"prev_prompt" group:"Terminal" doc:"Scroll back to the previous shell prompt. Needs a shell that marks its prompts (OSC 133); see docs/usage.md"`
+	BrowseCommands   Binding `toml:"scrollback_browser" group:"Terminal" doc:"Browse command blocks in the focused pane. Needs OSC 133 shell integration"`
+	NextPrompt       Binding `toml:"next_prompt" group:"Terminal" doc:"Scroll forward to the next shell prompt (OSC 133)"`
+	AddToChat        Binding `toml:"add_to_chat" group:"Terminal" doc:"Add the selection to the chat: a terminal excerpt chip in the composer of the tab's agent chat, or of the chat last shown, sent as a fenced block under its command when shell integration (OSC 133) knows it. The pane's right-click menu has it too"`
+	ToggleSidebar    Binding `toml:"toggle_sidebar" group:"Window" doc:"Show or hide the sidebar. aide's Ctrl+B then never reaches the shell (readline's backward-char, the tmux prefix); set toggle_sidebar = \"Ctrl+Shift+B\" or [] to give it back"`
+	FocusSidebar     Binding `toml:"focus_sidebar" group:"Window" doc:"Focus sidebar: move through its groups, tabs and agents with the arrow keys or j and k, Enter to open one, Esc to go back to the pane. See docs/keys.md"`
+	SidebarTabWindow Binding `toml:"sidebar_tab_window" group:"Window" doc:"Sidebar for this tab, same as window. Follow the tab's parent, folder or window left sidebar setting"`
+	SidebarTabOpen   Binding `toml:"sidebar_tab_open" group:"Window" doc:"Sidebar for this tab, open. Keep the left sidebar open whenever this tab is active"`
+	SidebarTabClosed Binding `toml:"sidebar_tab_closed" group:"Window" doc:"Sidebar for this tab, closed. Keep the left sidebar closed whenever this tab is active"`
+	ShowMachineLoad  Binding `toml:"show_machine_load" group:"Window" doc:"Show machine load: show CPU, memory and disk for each machine at the foot of the sidebar"`
+	HideMachineLoad  Binding `toml:"hide_machine_load" group:"Window" doc:"Hide machine load: hide the sidebar footer's machine load strip and overload warnings"`
+	TogglePanel      Binding `toml:"toggle_panel" group:"Agents" doc:"Show or hide the agent panel. It follows the agent in the focused pane"`
+	ChatBigger       Binding `toml:"chat_text_bigger" group:"Agents" doc:"Make the desktop chat's text bigger by a point, and keep it in [font] chat_size. The window takes this key only on a chat tab or a pane showing its chat"`
+	ChatSmaller      Binding `toml:"chat_text_smaller" group:"Agents" doc:"Make the desktop chat's text smaller by a point, as chat_text_bigger does"`
+	ChatReset        Binding `toml:"chat_text_reset" group:"Agents" doc:"Reset the desktop chat's text size to follow ui_size"`
+	ChatTerminal     Binding `toml:"chat_terminal" group:"Agents" doc:"Flip a Claude chat's tab between the chat and Claude Code's own TUI on the same conversation, for /config, /login and other screens the chat cannot draw; on a pane running Claude Code, flip it between the chat and its TUI. The window takes this key only on a chat tab or such a pane"`
+	RestartRecap     Binding `toml:"restart_recap" group:"Agents" doc:"Restart from recap: when the tab's Claude Code sits idle, /clear its session and start the new one from a recap pitwall writes from the transcript, with no model call, so the next message does not re-read an expired prompt cache. The old session stays resumable"`
+	ViewDiff         Binding `toml:"view_diff" group:"Review" doc:"View diff: the review view of the tab's changes since its default branch, committed or not, where you comment on lines and send the comments to the tab's agent"`
+	DiffPager        Binding `toml:"diff_pager" group:"Review" doc:"Open diff in pager: the same changes in your git pager in a new pane"`
+	StageTerminal    Binding `toml:"stage_terminal" group:"Review" doc:"Stage hunks in terminal: git add -p, then git reset -p to take hunks back, in a new pane in the tab's worktree, on the host for pitwall --host"`
+	CreatePR         Binding `toml:"create_pr" group:"Review" doc:"Create pull request: gh pr create --fill in a new tab in the tab's folder, after git push -u origin HEAD when the branch has no upstream"`
+	OpenPR           Binding `toml:"open_pr" group:"Review" doc:"Open PR: the tab's pull request in your browser"`
+	MergePR          Binding `toml:"merge_pr" group:"Review" doc:"Merge PR: gh pr merge in a new tab, by [git] merge_method, after you confirm, and again when checks failed"`
+	RerunChecks      Binding `toml:"rerun_checks" group:"Review" doc:"Re-run failed checks: gh run rerun --failed on the branch's latest failed run, in a new tab"`
+	SendFailures     Binding `toml:"send_failures" group:"Review" doc:"Send failures to agent: the failed checks of the tab's pull request, with the end of each GitHub Actions job's log, as a prompt to its agent"`
+	SendReview       Binding `toml:"send_review" group:"Review" doc:"Send review comments to agent: the unresolved review threads and change requests of the tab's pull request, as a prompt to its agent"`
+	SecondOpinion    Binding `toml:"second_opinion" group:"Review" doc:"Second opinion: the other agent, Codex for Claude Code and Claude Code for the rest, reviews the tab's changes read only in a split, and its reply goes to the tab's agent"`
+	Council          Binding `toml:"council" group:"Review" doc:"Ask the council: the [council] seats answer a question from the tab's agent read only, rebut each other once, and the chair's verdict goes to that agent"`
+	PiP              Binding `toml:"picture_in_picture" group:"Panes" doc:"Picture in picture: show the focused pane small in a corner over the other tabs, or hide it when it shows already. Drag it to another corner, click it to go to its tab"`
+	CleanWorktrees   Binding `toml:"cleanup_worktrees" group:"Review" doc:"Clean up worktrees: forget deleted ones and list those under .worktrees that no tab uses, to open or delete"`
+	OpenSettings     Binding `toml:"open_settings" group:"Window" doc:"Show or hide the settings page"`
+	CommandPalette   Binding `toml:"command_palette" group:"Window" doc:"Show the command palette: every action with its keys, to find and run one"`
+	TabPrefix        Binding `toml:"tab_prefix" group:"Tabs" doc:"Tab mode: the next key runs a [keys.tab] action. Pressed twice it sends its control character to the pane"`
+	PanePrefix       Binding `toml:"pane_prefix" group:"Panes" doc:"Pane mode: [keys.pane] keys act on panes until Esc or Enter. Pressed twice it sends its control character to the pane"`
 
 	Tab TabKeys `toml:"tab" doc:"Keys in tab mode, after the tab prefix."`
 

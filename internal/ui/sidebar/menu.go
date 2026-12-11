@@ -85,6 +85,7 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 		pip.icon, pip.text = icX, "Close picture in picture"
 	}
 	entries = append(entries, pip)
+	entries = append(entries, menuEntry{c: &s.menuItem[actSidebar], icon: icPanelLeft, text: "Sidebar", sub: true})
 	if v.inbox && s.Shelves && (v.separate || v.rootOf[ws.ID] == "") { // a folded worker shares its parent's shelf
 		if ws.SnoozedUntil.After(v.now) {
 			entries = append(entries, menuEntry{c: &s.menuItem[actWake], icon: icClock, text: "Wake", hint: wakeText(v.now, ws.SnoozedUntil)})
@@ -158,6 +159,10 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 	if sub < 0 {
 		return
 	}
+	if s.flyAct == actSidebar {
+		s.sidebarFlyout(gtx, th, anchor, at, tops[sub], s.TabSidebar[ws.ID])
+		return
+	}
 	if s.flyAct == actSnooze {
 		s.presets = snoozePresets(v.now)
 		var rows []flyRow
@@ -195,10 +200,37 @@ type flyRow struct {
 	text, hint string
 }
 
+var sidebarOptions = [3]struct {
+	mode  string
+	label string
+}{
+	{SidebarInherit, "Same as window"},
+	{SidebarOpen, "Open"},
+	{SidebarClosed, "Closed"},
+}
+
+func (s *Sidebar) sidebarFlyout(gtx layout.Context, th *theme.Theme, anchor image.Rectangle, at image.Point, top int, cur string) {
+	if cur != SidebarOpen && cur != SidebarClosed {
+		cur = SidebarInherit
+	}
+	rows := make([]flyRow, len(sidebarOptions))
+	for i, opt := range sidebarOptions {
+		icon, col := "", th.Muted
+		if opt.mode == cur {
+			icon, col = icCheck, th.Primary
+		}
+		rows[i] = flyRow{c: &s.sidebarBtn[i], icon: icon, iconCol: col, text: opt.label}
+	}
+	s.flyout(gtx, th, anchor, at, top, rows)
+}
+
 // subAct is the action of the menu entry c that has a flyout.
 func (s *Sidebar) subAct(c *widget.Clickable) int {
-	if c == &s.menuItem[actSnooze] {
+	switch c {
+	case &s.menuItem[actSnooze]:
 		return actSnooze
+	case &s.menuItem[actSidebar], &s.groupItem[groupActSidebar]:
+		return actSidebar
 	}
 	return actMove
 }

@@ -205,6 +205,15 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 				s.events = append(s.events, NewTaskIn{GroupID: p.ID})
 				s.groupMenu = ""
 			}
+			if s.groupItem[groupActSidebar].Clicked(gtx) {
+				s.moveOpen, s.flyAct = true, actSidebar
+			}
+			for i, opt := range sidebarOptions {
+				if s.sidebarBtn[i].Clicked(gtx) {
+					s.events = append(s.events, SetGroupSidebar{GroupID: p.ID, Mode: opt.mode})
+					s.closeMenus()
+				}
+			}
 		}
 	}
 	near := s.nearRows()
@@ -383,6 +392,18 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 		}
 		if s.menuItem[actSnooze].Clicked(gtx) {
 			s.moveOpen, s.flyAct = true, actSnooze
+		}
+		if s.menuItem[actSidebar].Clicked(gtx) {
+			s.moveOpen, s.flyAct = true, actSidebar
+		}
+		for i, opt := range sidebarOptions {
+			if s.sidebarBtn[i].Clicked(gtx) {
+				for _, t := range s.targets(v, id) {
+					s.events = append(s.events, SetTabSidebar{WorkspaceID: t, Mode: opt.mode})
+				}
+				s.closeMenus()
+				clear(s.selected)
+			}
 		}
 		for g, c := range s.moveBtn {
 			if c.Clicked(gtx) {
@@ -584,6 +605,9 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 	}
 	for i := range s.snoozeBtn {
 		drain(&s.snoozeBtn[i])
+	}
+	for i := range s.sidebarBtn {
+		drain(&s.sidebarBtn[i])
 	}
 	for i := range s.newMenuItem {
 		drain(&s.newMenuItem[i])

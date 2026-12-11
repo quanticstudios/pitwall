@@ -140,6 +140,12 @@ func watchConfig(stop <-chan struct{}, files func() []string, reload func()) {
 // guiState is what the window remembers between runs, outside config.toml.
 type guiState struct {
 	SidebarHidden bool `json:"sidebar_hidden"`
+	// SidebarTabs is each tab's left sidebar override ("open" or "closed"),
+	// by tab id; absent tabs follow their parent, folder or window.
+	SidebarTabs map[string]string `json:"sidebar_tabs,omitempty"`
+	// SidebarFolders is each folder's left sidebar override ("open" or
+	// "closed"), by group id; absent folders follow the window.
+	SidebarFolders map[string]string `json:"sidebar_folders,omitempty"`
 	// Welcome keeps the first-run card up, across restarts, until the user
 	// dismisses it or does anything else.
 	Welcome bool `json:"welcome,omitempty"`

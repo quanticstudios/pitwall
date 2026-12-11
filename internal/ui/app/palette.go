@@ -506,7 +506,9 @@ func (u *ui) windowOp(st *model.State, a config.Action, now time.Time) any {
 	case action == "hide_machine_load":
 		u.setMachineLoad(config.MachineLoadOff)
 	default:
-		return u.nav.actionOp(st, a)
+		msg := u.nav.actionOp(st, a)
+		u.flushSidebarChange(st)
+		return msg
 	}
 	return nil
 }

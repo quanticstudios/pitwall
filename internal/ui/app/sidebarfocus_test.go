@@ -37,11 +37,11 @@ func TestSidebarKeys(t *testing.T) {
 	}
 
 	keys(press("B", cs)) // hide the sidebar; keys returns all the pane got so far
-	if keys(focus); !u.sidebar.Focused() || u.nav.sidebarHidden {
-		t.Fatalf("focus with the sidebar hidden: focused %v, hidden %v", u.sidebar.Focused(), u.nav.sidebarHidden)
+	if keys(focus); !u.sidebar.Focused() || u.sidebarShown || !u.nav.sidebarHidden {
+		t.Fatalf("focus with the sidebar hidden: focused %v, shown-hidden %v, setting %v", u.sidebar.Focused(), u.sidebarShown, u.nav.sidebarHidden)
 	}
-	if got := keys(press(key.NameUpArrow, 0), press(key.NameEscape, 0)); got != "\x14" || u.sidebar.Focused() || !u.nav.sidebarHidden || u.nav.workspace != "w1b" {
-		t.Fatalf("Esc: focused %v, hidden %v, at %s, pane got %q", u.sidebar.Focused(), u.nav.sidebarHidden, u.nav.workspace, got)
+	if got := keys(press(key.NameUpArrow, 0), press(key.NameEscape, 0)); got != "\x14" || u.sidebar.Focused() || !u.sidebarShown || !u.nav.sidebarHidden || u.nav.workspace != "w1b" {
+		t.Fatalf("Esc: focused %v, shown-hidden %v, setting %v, at %s, pane got %q", u.sidebar.Focused(), u.sidebarShown, u.nav.sidebarHidden, u.nav.workspace, got)
 	}
 	if got := keys(press("T", key.ModCtrl)); got != "\x14\x14" {
 		t.Fatalf("after Esc the pane got %q", got)
