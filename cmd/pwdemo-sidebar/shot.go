@@ -40,7 +40,7 @@ func shot(th *theme.Theme, sb *sidebar.Sidebar, st model.State, active, path str
 		paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: image.Pt(w, h)}.Op())
 		_, events := sb.Layout(gtx, th, &st, "", active)
 		for _, ev := range events {
-			apply(&st, &active, ev)
+			apply(sb, &st, &active, ev)
 		}
 		r.Frame(&ops)
 	}

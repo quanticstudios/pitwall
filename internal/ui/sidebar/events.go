@@ -197,3 +197,25 @@ type SetHostColor struct{ Host, Color string }
 
 // SetMachineLoad changes [sidebar] machine_load ("always", "warn" or "off").
 type SetMachineLoad struct{ Mode string }
+
+// Per-tab and per-folder left sidebar settings: SidebarInherit ("") follows
+// the parent tab, folder or window setting.
+const (
+	SidebarInherit = ""
+	SidebarOpen    = "open"
+	SidebarClosed  = "closed"
+)
+
+// SetTabSidebar sets a tab's left sidebar override (SidebarInherit,
+// SidebarOpen or SidebarClosed).
+type SetTabSidebar struct {
+	WorkspaceID string
+	Mode        string
+}
+
+// SetGroupSidebar sets a folder's left sidebar override (SidebarInherit,
+// SidebarOpen or SidebarClosed).
+type SetGroupSidebar struct {
+	GroupID string
+	Mode    string
+}
