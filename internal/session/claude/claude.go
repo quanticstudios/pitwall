@@ -8,6 +8,7 @@ package claude
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -16,6 +17,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +39,11 @@ var _ session.Provider = Provider{}
 // Start runs claude in cfg.Cwd. The CLI prints nothing until the first
 // user message, so it reports ready once the process is up.
 func (Provider) Start(ctx context.Context, cfg session.Config, from session.Origin, emit func(session.Event)) (session.Driver, error) {
+	if cfg.Mode != "" {
+		if reason := ModeLimits(ConfigDir(cfg.Env, cfg.Cwd), cfg.Cwd)[cfg.Mode]; reason != "" {
+			return nil, fmt.Errorf("permission mode %q is disabled: %s", cfg.Mode, reason)
+		}
+	}
 	name := os.Getenv(CommandEnv)
 	if name == "" {
 		name = "claude"
@@ -142,7 +149,148 @@ func args(cfg session.Config, from session.Origin, id string) []string {
 			a = append(a, f[0], f[1])
 		}
 	}
+	if fs := flagSettings(cfg.ServiceTier, cfg.Traits); len(fs) > 0 {
+		if b, err := json.Marshal(fs); err == nil {
+			a = append(a, "--settings", string(b))
+		}
+	}
 	return a
+}
+
+// flagSettings builds Claude flag settings for serviceTier and optional traits.
+func flagSettings(serviceTier string, traits *session.Traits) map[string]any {
+	out := map[string]any{}
+	switch serviceTier {
+	case "fast":
+		out["fastMode"] = true
+	case "standard":
+		out["fastMode"] = false
+	case "":
+	default:
+		out["serviceTier"] = serviceTier
+	}
+	if traits != nil {
+		if traits.Thinking != nil {
+			out["alwaysThinkingEnabled"] = *traits.Thinking
+		}
+		if traits.ContextWindow != "" {
+			out["contextWindow"] = traits.ContextWindow
+		}
+		if traits.Ultracode != nil {
+			out["ultracode"] = *traits.Ultracode
+		}
+		if traits.CyberAccessProgram != nil {
+			out["cyberAccessProgram"] = *traits.CyberAccessProgram
+		}
+	}
+	return out
+}
+
+// ModeLimits reads Claude settings in confDir and cwd and reports any
+// permission modes disabled by policy (disableBypassPermissionsMode,
+// disableAutoMode), mapping mode name to a human-readable reason.
+func ModeLimits(confDir, cwd string) map[string]string {
+	limits := map[string]string{}
+	var paths []string
+	if confDir != "" {
+		paths = append(paths, filepath.Join(confDir, "settings.json"))
+	}
+	if cwd != "" {
+		paths = append(paths,
+			filepath.Join(cwd, ".claude", "settings.json"),
+			filepath.Join(cwd, ".claude", "settings.local.json"),
+		)
+	}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Permissions struct {
+				DisableBypass string `json:"disableBypassPermissionsMode"`
+				DisableAuto   string `json:"disableAutoMode"`
+			} `json:"permissions"`
+		}
+		if json.Unmarshal(b, &doc) != nil {
+			continue
+		}
+		if doc.Permissions.DisableBypass == "disable" {
+			limits["bypassPermissions"] = "Disabled by Claude settings"
+		}
+		if doc.Permissions.DisableAuto == "disable" {
+			limits["auto"] = "Disabled by Claude settings"
+		}
+	}
+	return limits
+}
+
+// ModelInfo describes a model advertised by Claude Code's initialize response
+// or configured in Claude settings (PG-7).
+type ModelInfo struct {
+	ID            string
+	Name          string
+	Efforts       []string
+	DefaultEffort string
+	FastMode      bool
+	Thinking      bool
+	ContextWindow int
+}
+
+// SettingsModels reads custom model IDs configured in Claude user/project
+// settings (model, availableModels) and ANTHROPIC_MODEL.
+func SettingsModels(confDir, cwd string) []ModelInfo {
+	var paths []string
+	if confDir != "" {
+		paths = append(paths, filepath.Join(confDir, "settings.json"))
+	}
+	if cwd != "" {
+		paths = append(paths,
+			filepath.Join(cwd, ".claude", "settings.json"),
+			filepath.Join(cwd, ".claude", "settings.local.json"),
+		)
+	}
+	seen := map[string]bool{}
+	var out []ModelInfo
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		cw := 0
+		if strings.Contains(id, "[1m]") {
+			cw = 1000000
+		}
+		out = append(out, ModelInfo{ID: id, Name: id, ContextWindow: cw})
+	}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Model           string   `json:"model"`
+			AvailableModels []string `json:"availableModels"`
+		}
+		if json.Unmarshal(b, &doc) != nil {
+			continue
+		}
+		add(doc.Model)
+		for _, m := range doc.AvailableModels {
+			add(m)
+		}
+	}
+	add(os.Getenv("ANTHROPIC_MODEL"))
+	return out
+}
+
+// Models returns the live model catalog from Claude Code's initialize response,
+// or nil before initialize completes.
+func (d *driver) Models() []ModelInfo {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.s.models)
 }
 
 type driver struct {
@@ -160,10 +308,11 @@ type driver struct {
 	mu      sync.Mutex
 	s       *stream
 	queue   []session.Event
-	sending bool // Send is writing a user line; emitLoop waits so EventTurnStarted stays first
-	dead    bool // the process is gone; nothing is posted after its session.exited
-	closing bool // Close was called
-	reqs    int  // control requests the driver sent
+	sending bool                  // Send is writing a user line; emitLoop waits so EventTurnStarted stays first
+	dead    bool                  // the process is gone; nothing is posted after its session.exited
+	closing bool                  // Close was called
+	reqs    int                   // control requests the driver sent
+	pending map[string]chan error // control requests waiting for a control_response
 }
 
 // post queues e for emitLoop, stamped now. d.mu is held.
@@ -244,6 +393,18 @@ func (d *driver) read(stdout io.Reader) {
 			if d.s.reply != nil {
 				reply, d.s.reply = d.s.reply, nil
 			}
+			if d.s.ctlResp != nil {
+				resp := d.s.ctlResp
+				d.s.ctlResp = nil
+				if ch, ok := d.pending[resp.RequestID]; ok {
+					delete(d.pending, resp.RequestID)
+					if resp.Subtype == "error" {
+						ch <- &session.ProviderError{Message: cmp.Or(resp.Error, "control request failed")}
+					} else {
+						ch <- nil
+					}
+				}
+			}
 			d.mu.Unlock()
 			if reply != nil {
 				if data, merr := encodeLine(reply); merr == nil {
@@ -288,6 +449,10 @@ func (d *driver) wait(stdout io.Closer) {
 	}
 	d.post(session.Event{Type: session.EventExited, ExitCode: code})
 	d.dead = true
+	for id, ch := range d.pending {
+		ch <- session.ErrClosed
+		delete(d.pending, id)
+	}
 	d.mu.Unlock()
 	close(d.exited)
 }
@@ -359,6 +524,10 @@ func userLine(m session.Message) map[string]any {
 		content = append(content, map[string]any{"type": "image", "source": map[string]any{
 			"type": "base64", "media_type": img.MimeType, "data": base64.StdEncoding.EncodeToString(img.Data)}})
 	}
+	for _, doc := range m.Documents {
+		content = append(content, map[string]any{"type": "document", "source": map[string]any{
+			"type": "base64", "media_type": doc.MimeType, "data": base64.StdEncoding.EncodeToString(doc.Data)}})
+	}
 	if m.Text != "" {
 		content = append(content, map[string]any{"type": "text", "text": m.Text})
 	}
@@ -422,6 +591,66 @@ func (d *driver) Interrupt(ctx context.Context) error {
 	return d.writeBytes(data)
 }
 
+// ResolveBackgroundTask maps a Claude provider task_id to its tool_use_id
+// when known, returning id unchanged otherwise.
+func (d *driver) ResolveBackgroundTask(id string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if callID := d.s.tasks[id]; callID != "" {
+		return callID
+	}
+	return id
+}
+
+// stopTaskWait is how long the CLI has to answer stop_task; a var for tests.
+var stopTaskWait = 5 * time.Second
+
+// StopBackgroundTask asks the CLI to stop a running background shell or
+// subagent task, identified by its task_id or tool_use_id, and waits for
+// the CLI's control_response before returning.
+func (d *driver) StopBackgroundTask(ctx context.Context, id string) error {
+	// The chat's loop waits here, so a silent CLI must not hold up forceStop.
+	ctx, cancel := context.WithTimeout(ctx, stopTaskWait)
+	defer cancel()
+	d.mu.Lock()
+	taskID := id
+	for tid, useID := range d.s.tasks {
+		if useID == id {
+			taskID = tid
+			break
+		}
+	}
+	reqID, data, err := d.prepareControl(ctx, map[string]any{"subtype": "stop_task", "task_id": taskID})
+	var ch chan error
+	if err == nil {
+		if d.pending == nil {
+			d.pending = map[string]chan error{}
+		}
+		ch = make(chan error, 1)
+		d.pending[reqID] = ch
+	}
+	d.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		d.mu.Lock()
+		delete(d.pending, reqID)
+		d.mu.Unlock()
+	}()
+	if err := d.writeBytes(data); err != nil {
+		return err
+	}
+	select {
+	case err := <-ch:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-d.exited:
+		return session.ErrClosed
+	}
+}
+
 // Approve answers a can_use_tool ask. Allowing ExitPlanMode lets Claude
 // implement its plan; denying it with a reason asks for another.
 func (d *driver) Approve(ctx context.Context, requestID string, dec session.Decision) error {
@@ -432,27 +661,45 @@ func (d *driver) Approve(ctx context.Context, requestID string, dec session.Deci
 		return err
 	}
 	var resp map[string]any
-	if !dec.Allow {
+	if a.elicitation {
+		action := "decline"
+		switch {
+		case dec.Cancel:
+			action = "cancel"
+		case dec.Allow:
+			action = "accept"
+		}
+		resp = map[string]any{"action": action}
+		return d.respond(requestID, resp)
+	}
+	if dec.Cancel || !dec.Allow {
 		msg := dec.Reason
 		if msg == "" {
 			msg = "The pitwall user denied this."
 		}
 		resp = map[string]any{"behavior": "deny", "message": msg}
+		if dec.Cancel {
+			resp["interrupt"] = true
+		}
 	} else {
 		input := dec.Input
 		if input == nil {
 			input = a.input
 		}
 		resp = map[string]any{"behavior": "allow", "updatedInput": input}
-		if dec.ForSession {
-			// The CLI's own "always allow" rules, kept for this session only.
+		if dec.ForSession || dec.Always {
+			dest := "session"
+			if dec.Always {
+				dest = "userSettings"
+			}
+			// The CLI's own "always allow" rules, kept for this session or userSettings.
 			// shortcut: no capture of updatedPermissions exists (sdk.d.ts is the
 			// spec); an ask with no addRules suggestion is allowed once.
 			var rules []map[string]any
 			for _, raw := range a.suggestions {
 				var sg map[string]any
 				if json.Unmarshal(raw, &sg) == nil && sg["type"] == "addRules" {
-					sg["destination"] = "session"
+					sg["destination"] = dest
 					rules = append(rules, sg)
 				}
 			}
@@ -512,6 +759,11 @@ func (d *driver) respond(requestID string, response map[string]any) error {
 // Set changes the model, effort and permission mode, one control request
 // each.
 func (d *driver) Set(ctx context.Context, s session.Settings) error {
+	if s.Mode != "" {
+		if reason := ModeLimits(d.s.conf, d.s.cwd)[s.Mode]; reason != "" {
+			return fmt.Errorf("permission mode %q is disabled: %s", s.Mode, reason)
+		}
+	}
 	for _, r := range []struct {
 		value   string
 		isModel bool
@@ -542,19 +794,37 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 			return err
 		}
 	}
+	if fs := flagSettings(s.ServiceTier, s.Traits); len(fs) > 0 {
+		d.mu.Lock()
+		data, err := d.prepareRequest(ctx, map[string]any{"subtype": "apply_flag_settings", "settings": fs})
+		d.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		if err := d.writeBytes(data); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // prepareRequest encodes a control request. d.mu is held.
 func (d *driver) prepareRequest(ctx context.Context, req map[string]any) ([]byte, error) {
+	_, data, err := d.prepareControl(ctx, req)
+	return data, err
+}
+
+func (d *driver) prepareControl(ctx context.Context, req map[string]any) (string, []byte, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if d.dead || d.closing {
-		return nil, session.ErrClosed
+		return "", nil, session.ErrClosed
 	}
 	d.reqs++
-	return encodeLine(map[string]any{"type": "control_request", "request_id": fmt.Sprintf("req_%d", d.reqs), "request": req})
+	reqID := fmt.Sprintf("req_%d", d.reqs)
+	data, err := encodeLine(map[string]any{"type": "control_request", "request_id": reqID, "request": req})
+	return reqID, data, err
 }
 
 // PID is the provider process's id, for the Servers panel: what it

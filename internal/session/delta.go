@@ -433,6 +433,9 @@ func setSnapshotField(n *Snapshot, k string, val json.RawMessage, cloneExtra fun
 	case "pendingApprovals":
 		n.PendingApprovals = nil
 		return json.Unmarshal(val, &n.PendingApprovals)
+	case "childApprovals":
+		n.ChildApprovals = nil
+		return json.Unmarshal(val, &n.ChildApprovals)
 	case "pendingUserInputs":
 		n.PendingUserInputs = nil
 		return json.Unmarshal(val, &n.PendingUserInputs)
@@ -511,6 +514,9 @@ func setSnapshotField(n *Snapshot, k string, val json.RawMessage, cloneExtra fun
 	case "commands":
 		n.Commands = nil
 		return json.Unmarshal(val, &n.Commands)
+	case "goal":
+		n.Goal = nil
+		return json.Unmarshal(val, &n.Goal)
 	case "live":
 		n.Live = nil
 		return json.Unmarshal(val, &n.Live)
@@ -543,6 +549,8 @@ func unsetSnapshotField(n *Snapshot, k string, cloneExtra func()) {
 		n.Turns = nil
 	case "pendingApprovals":
 		n.PendingApprovals = nil
+	case "childApprovals":
+		n.ChildApprovals = nil
 	case "pendingUserInputs":
 		n.PendingUserInputs = nil
 	case "planApproval":
@@ -595,6 +603,8 @@ func unsetSnapshotField(n *Snapshot, k string, cloneExtra func()) {
 		n.UsageSummary = nil
 	case "commands":
 		n.Commands = nil
+	case "goal":
+		n.Goal = nil
 	case "live":
 		n.Live = nil
 	case "managed":

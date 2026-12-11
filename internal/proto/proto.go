@@ -345,7 +345,16 @@ const Version = 18
 //
 // Level 133 added Workspace.FocusedAt: when a window last showed the tab's
 // agent focused, which the agent switcher orders by.
-const Level = 133
+//
+// Level 134 added ServiceTier and Traits on ChatNew and ChatSet for speed
+// and model traits (ENG-3633).
+//
+// Level 135 added Attachments on ChatAnswer for user-input answer attachments
+// (ENG-3633).
+//
+// Level 136 added Attachments and HasAttachments on ChatQueue so edit can
+// update queued attachments (ENG-3633).
+const Level = 136
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -1749,6 +1758,8 @@ type ChatNew struct {
 	Worktree, Base, Branch string // as model.Task
 	Provider               model.Provider
 	Model, Effort, Mode    string
+	ServiceTier            string
+	Traits                 *session.Traits
 	Prompt                 string
 	FakeStartFailure       string               // fake providers only
 	Images                 []string             // paths the daemon reads and copies into images/
@@ -1803,8 +1814,9 @@ type ChatApprove struct {
 type ChatAnswer struct {
 	Chat, Request string
 	Answers       map[string][]string // question id to the chosen labels or typed text
-	Step          string              // "", "answer", "goto", "submit" (QuestionStepLevel)
-	Target        int                 // 0-based step index
+	Attachments   []session.Attachment
+	Step          string // "", "answer", "goto", "submit" (QuestionStepLevel)
+	Target        int    // 0-based step index
 }
 
 // ChatSet changes the model, effort or permission mode; "" leaves one as it
@@ -1813,6 +1825,8 @@ type ChatAnswer struct {
 type ChatSet struct {
 	Chat, Model, Effort, Mode string
 	Provider                  model.Provider
+	ServiceTier               string
+	Traits                    *session.Traits
 }
 
 // ChatQueue reorders, edits or drops queued messages.
@@ -1821,6 +1835,8 @@ type ChatQueue struct {
 	Queue            []session.QueuedMessage // whole queue when Action is empty; unknown ids are refused
 	Action, ID, Text string                  // edit, move, remove, steer, now (QueueLevel) or resume
 	Index            int                     // move destination
+	Attachments      []session.Attachment    // replacement attachments for edit when HasAttachments is true
+	HasAttachments   bool
 }
 
 // ChatRead asks for a chat's transcript. A snapshot holds its recent

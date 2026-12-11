@@ -18,32 +18,33 @@ import (
 // they round-trip. The daemon holds a provider switch in
 // pendingProviderSelection that way.
 type Snapshot struct {
-	SessionID         string         `json:"sessionId"`   // the chat id
-	PaneID            string         `json:"paneId"`      // the chat id too; aide's bridge (M6) maps it
-	WorkspaceID       string         `json:"workspaceId"` // the tab (model.Workspace.ID)
-	Provider          model.Provider `json:"provider"`
-	Content           []Item         `json:"content"`
-	Turns             []TurnSummary  `json:"turns"`
-	PendingApprovals  []Approval     `json:"pendingApprovals"`
-	PendingUserInputs []InputRequest `json:"pendingUserInputs"`
-	PlanApproval      *PlanApproval  `json:"planApproval"`
-	SessionState      string         `json:"sessionState"`
-	Running           bool           `json:"running"`
-	Detail            *string        `json:"detail"`
-	LastCompletedAt   *string        `json:"lastCompletedAt"`
-	LastError         *string        `json:"lastError"`
-	LastErrorAt       *string        `json:"lastErrorAt"`
-	Model             *string        `json:"model"`
-	Effort            *string        `json:"effort"`
-	ServiceTier       *string        `json:"serviceTier"`
-	PermissionMode    string         `json:"permissionMode"`
-	InteractionMode   string         `json:"interactionMode"` // build, plan
-	SelectionNotice   *string        `json:"selectionNotice"`
-	RuntimeGeneration int            `json:"runtimeGeneration"` // +1 each time a process starts
-	Revision          int64          `json:"revision"`
-	UpdatedAt         string         `json:"updatedAt"`
-	QueuedInputs      []QueuedInput  `json:"queuedInputs,omitempty"`
-	QueuePaused       bool           `json:"queuePaused,omitempty"`
+	SessionID         string          `json:"sessionId"`   // the chat id
+	PaneID            string          `json:"paneId"`      // the chat id too; aide's bridge (M6) maps it
+	WorkspaceID       string          `json:"workspaceId"` // the tab (model.Workspace.ID)
+	Provider          model.Provider  `json:"provider"`
+	Content           []Item          `json:"content"`
+	Turns             []TurnSummary   `json:"turns"`
+	PendingApprovals  []Approval      `json:"pendingApprovals"`
+	ChildApprovals    []ChildApproval `json:"childApprovals,omitempty"`
+	PendingUserInputs []InputRequest  `json:"pendingUserInputs"`
+	PlanApproval      *PlanApproval   `json:"planApproval"`
+	SessionState      string          `json:"sessionState"`
+	Running           bool            `json:"running"`
+	Detail            *string         `json:"detail"`
+	LastCompletedAt   *string         `json:"lastCompletedAt"`
+	LastError         *string         `json:"lastError"`
+	LastErrorAt       *string         `json:"lastErrorAt"`
+	Model             *string         `json:"model"`
+	Effort            *string         `json:"effort"`
+	ServiceTier       *string         `json:"serviceTier"`
+	PermissionMode    string          `json:"permissionMode"`
+	InteractionMode   string          `json:"interactionMode"` // build, plan
+	SelectionNotice   *string         `json:"selectionNotice"`
+	RuntimeGeneration int             `json:"runtimeGeneration"` // +1 each time a process starts
+	Revision          int64           `json:"revision"`
+	UpdatedAt         string          `json:"updatedAt"`
+	QueuedInputs      []QueuedInput   `json:"queuedInputs,omitempty"`
+	QueuePaused       bool            `json:"queuePaused,omitempty"`
 	// QueueReason says why the queue waits although the turn ended, as
 	// "Waiting for your answer"; "" while it waits only for the turn.
 	// With QueuePaused it waits for Send (ChatQueue Action "resume").
@@ -56,6 +57,7 @@ type Snapshot struct {
 	UsageReports []UsageReport `json:"usageReports,omitempty"`
 	UsageSummary *UsageSummary `json:"usageSummary,omitempty"`
 	Commands     []Command     `json:"commands,omitempty"` // the provider's slash commands, pitwall's
+	Goal         *string       `json:"goal,omitempty"`     // active /goal objective, pitwall's
 	// Live is what a pane chat's agent shows on screen before its
 	// transcript has it: the prompt the chat sent, the reply it streams,
 	// and Antigravity's thought and running command. A reader draws it
@@ -158,13 +160,14 @@ type Item struct {
 // Name, SizeBytes), a workspace file (Path) or pasted text (Name, Text).
 type Attachment struct {
 	ID        string `json:"id"`
-	Kind      string `json:"kind"` // image, workspace-file, pasted-text
+	Kind      string `json:"kind"` // image, document, uploaded, workspace-file, pasted-text
 	Data      string `json:"data,omitempty"`
 	MimeType  string `json:"mimeType,omitempty"`
 	Name      string `json:"name,omitempty"`
 	SizeBytes int64  `json:"sizeBytes,omitempty"`
 	Path      string `json:"path,omitempty"`
 	Text      string `json:"text,omitempty"`
+	UploadID  string `json:"uploadId,omitempty"`
 }
 
 // ToolCall is aide's ManagedProviderRuntimeToolCall.
@@ -233,6 +236,13 @@ type Approval struct {
 	// as a TUI's prompt from a hook that asks does not, so allow-session
 	// would fail.
 	NoSession bool `json:"noSession,omitempty"`
+	// FullAccessOverride explains why an approval appeared under bypassPermissions
+	// (e.g. "dangerous_rm", "provider_check", "ask_rule").
+	FullAccessOverride string `json:"fullAccessOverride,omitempty"`
+	// AppName names the MCP server or app behind an elicitation or permission prompt.
+	AppName string `json:"appName,omitempty"`
+	// PushHooks holds structured git pre-push hook details when approving a git push.
+	PushHooks *PushHooks `json:"pushHooks,omitempty"`
 }
 
 // PlanApproval is aide's ManagedSessionPlanApproval.
@@ -262,19 +272,22 @@ type InputRequest struct {
 	// (len(Questions) on Claude Code's Review/Submit screen), Review marks
 	// that the TUI has a final Review/Submit step, Done marks answered steps
 	// and Answered carries answers known from the TUI.
-	Step     *int                `json:"step,omitempty"`
-	Review   bool                `json:"review,omitempty"`
-	Done     []bool              `json:"done,omitempty"`
-	Answered map[string][]string `json:"answered,omitempty"`
+	Step        *int                `json:"step,omitempty"`
+	Review      bool                `json:"review,omitempty"`
+	Done        []bool              `json:"done,omitempty"`
+	Answered    map[string][]string `json:"answered,omitempty"`
+	Dismissible bool                `json:"dismissible,omitempty"` // user may dismiss without answering; pitwall's
 }
 
 // Question is aide's ManagedSessionUserQuestion.
 type Question struct {
-	Header  string         `json:"header,omitempty"`
-	ID      string         `json:"id"`
-	Options []PromptOption `json:"options"`
-	Prompt  string         `json:"prompt"`
-	Multi   bool           `json:"multiSelect,omitempty"` // several options may be picked; pitwall's
+	Header            string         `json:"header,omitempty"`
+	ID                string         `json:"id"`
+	Options           []PromptOption `json:"options"`
+	Prompt            string         `json:"prompt"`
+	Multi             bool           `json:"multiSelect,omitempty"`       // several options may be picked; pitwall's
+	AllowCustomAnswer *bool          `json:"allowCustomAnswer,omitempty"` // false disables custom text input; pitwall's
+	InitialAnswer     string         `json:"initialAnswer,omitempty"`     // pre-filled literal answer; pitwall's
 }
 
 type PromptOption struct {
@@ -296,12 +309,14 @@ type Command struct {
 	// Aliases are other names the provider takes for it, such as Claude
 	// Code's /cost for /usage; pitwall's.
 	Aliases []string `json:"aliases,omitempty"`
+	// Path is the skill's SKILL.md path on disk when known (for Codex send.skill.path); pitwall's.
+	Path string `json:"path,omitempty"`
 }
 
 // Equal reports whether c and o are the same command, aliases included.
 func (c Command) Equal(o Command) bool {
 	return c.Name == o.Name && c.Description == o.Description && c.Hint == o.Hint && c.Source == o.Source &&
-		c.Terminal == o.Terminal && slices.Equal(c.Aliases, o.Aliases)
+		c.Terminal == o.Terminal && c.Path == o.Path && slices.Equal(c.Aliases, o.Aliases)
 }
 
 // Is reports whether name is c's name or one of its aliases.
@@ -339,10 +354,11 @@ type QueuedInput struct {
 
 // UsageLimit is the rejected limit aide's thread banner displays.
 type UsageLimit struct {
-	Provider model.Provider `json:"provider"`
-	LimitID  string         `json:"limitId"`
-	Label    string         `json:"label"`
-	ResetsAt *string        `json:"resetsAt"`
+	Provider    model.Provider `json:"provider"`
+	LimitID     string         `json:"limitId"`
+	Label       string         `json:"label"`
+	ResetsAt    *string        `json:"resetsAt"`
+	ContinuesAt *string        `json:"continuesAt,omitempty"` // scheduled auto-resume timestamp; pitwall's
 }
 
 // Usage is aide's ManagedSessionUsage.

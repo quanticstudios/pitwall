@@ -46,7 +46,10 @@ func (Provider) Start(ctx context.Context, cfg session.Config, from session.Orig
 	if from.At != "" && !from.Fork || from.Fork && from.Resume == "" {
 		return nil, session.ErrUnsupported // thread/fork cuts a copy; nothing cuts a thread in place
 	}
-	d := &driver{cfg: cfg, events: make(chan session.Event, 64), emitted: make(chan struct{}), requests: map[string]request{}}
+	if hasTraits(cfg.Traits) {
+		return nil, session.ErrUnsupported
+	}
+	d := &driver{cfg: cfg, wasPlan: cfg.Mode == "plan", events: make(chan session.Event, 64), emitted: make(chan struct{}), requests: map[string]request{}}
 	go func() {
 		defer close(d.emitted)
 		for e := range d.events {
@@ -71,12 +74,15 @@ type driver struct {
 	cmdMu    sync.Mutex  // one start, send or close at a time
 	restarts []time.Time // under cmdMu
 
-	mu      sync.Mutex
-	p       *proc // nil while no server runs
-	thread  string
-	model   string
-	turn    string // the running turn's id
-	closing bool
+	mu       sync.Mutex
+	p        *proc // nil while no server runs
+	thread   string
+	model    string
+	turn     string // the running turn's id
+	modelSet bool   // Set changed model after thread/start
+	modeSet  bool   // Set changed permission mode after thread/start
+	wasPlan  bool   // thread entered plan mode and needs collaborationMode: default on exit
+	closing  bool
 
 	// What the stream has shown so far; only the reading goroutine of the
 	// running server touches these.
@@ -213,18 +219,19 @@ func (d *driver) open(ctx context.Context, p *proc, from session.Origin) error {
 		return err
 	}
 
-	params := map[string]any{"approvalPolicy": "on-request", "sandbox": "workspace-write"}
-	switch d.cfg.Mode {
-	case "bypassPermissions":
-		params["approvalPolicy"] = "never"
-	case "plan":
-		params["sandbox"] = "read-only"
+	d.mu.Lock()
+	mode, model := d.cfg.Mode, d.cfg.Model
+	d.mu.Unlock()
+	ap, rev, sb, _ := modePolicy(mode)
+	params := map[string]any{"approvalPolicy": ap, "sandbox": sb}
+	if rev != "" {
+		params["approvalsReviewer"] = rev
 	}
 	if d.cfg.Cwd != "" {
 		params["cwd"] = d.cfg.Cwd
 	}
-	if d.cfg.Model != "" {
-		params["model"] = d.cfg.Model
+	if model != "" {
+		params["model"] = model
 	}
 	method := "thread/start"
 	switch {
@@ -410,6 +417,10 @@ func (d *driver) handle(p *proc, line []byte) {
 			return
 		}
 		if m.Error != nil {
+			if rpcUnsupported(m.Error) {
+				c.reply <- reply{err: fmt.Errorf("%s: %s: %w", c.method, m.Error.Message, session.ErrUnsupported)}
+				return
+			}
 			c.reply <- reply{err: &session.ProviderError{Op: c.method, Message: m.Error.Message}}
 			return
 		}
@@ -471,17 +482,58 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 	}
 
 	d.mu.Lock()
-	params := map[string]any{"threadId": d.thread, "input": input(m)}
+	thread, model, curModel, effort, mode, serviceTier, modelSet, modeSet, wasPlan := d.thread, d.cfg.Model, d.model, d.cfg.Effort, d.cfg.Mode, d.cfg.ServiceTier, d.modelSet, d.modeSet, d.wasPlan
 	d.mu.Unlock()
+	in, err := input(m)
+	if err != nil {
+		return "", err
+	}
+	params := map[string]any{"threadId": thread, "input": in}
 	if m.ID != "" {
 		params["clientUserMessageId"] = m.ID
 	}
-	if d.cfg.Effort != "" {
-		params["effort"] = d.cfg.Effort // thread/start has no effort field
+	if modelSet && model != "" {
+		params["model"] = model
+	}
+	if effort != "" {
+		params["effort"] = effort // thread/start has no effort field
+	}
+	if serviceTier != "" {
+		params["serviceTier"] = serviceTier
+	}
+	if modeSet {
+		ap, rev, _, sp := modePolicy(mode)
+		params["approvalPolicy"] = ap
+		if rev != "" {
+			params["approvalsReviewer"] = rev
+		}
+		params["sandboxPolicy"] = sp
+	}
+	collab := ""
+	switch {
+	case mode == "plan":
+		collab = "plan"
+	case wasPlan:
+		collab = "default"
+	}
+	if collab != "" {
+		settings := map[string]any{}
+		if m := cmp.Or(model, curModel); m != "" {
+			settings["model"] = m
+		}
+		if effort != "" {
+			settings["reasoning_effort"] = effort
+		}
+		params["collaborationMode"] = map[string]any{"mode": collab, "settings": settings}
 	}
 	res, err := d.call(ctx, p, "turn/start", params)
 	if err != nil {
 		return "", err
+	}
+	if collab != "" {
+		d.mu.Lock()
+		d.wasPlan = collab == "plan"
+		d.mu.Unlock()
 	}
 	var r struct{ Turn struct{ ID string } }
 	json.Unmarshal(res, &r)
@@ -490,16 +542,35 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 
 // input is m as turn/start and turn/steer take it: a skill item first, as
 // aide's buildCodexTurnInput puts it.
-func input(m session.Message) []map[string]string {
+func input(m session.Message) ([]map[string]string, error) {
 	var in []map[string]string
 	if m.Skill != nil && m.Skill.Path != "" {
 		in = append(in, map[string]string{"type": "skill", "name": m.Skill.Name, "path": m.Skill.Path})
 	}
-	in = append(in, map[string]string{"type": "text", "text": m.Text})
-	for _, im := range m.Images {
-		in = append(in, map[string]string{"type": "image", "url": "data:" + im.MimeType + ";base64," + base64.StdEncoding.EncodeToString(im.Data)})
+	text := m.Text
+	for _, doc := range m.Documents {
+		extracted, err := extractDocText(doc)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case extracted != "" && doc.Path != "":
+			text += fmt.Sprintf("\n[Attached document %s saved at %s]\n%s", doc.Name, doc.Path, extracted)
+		case extracted != "":
+			text += fmt.Sprintf("\n[Attached document %s]\n%s", doc.Name, extracted)
+		case doc.Path != "":
+			text += fmt.Sprintf("\n[Attached document %s saved at %s]", doc.Name, doc.Path)
+		}
 	}
-	return in
+	in = append(in, map[string]string{"type": "text", "text": text})
+	for _, im := range m.Images {
+		if im.Path != "" {
+			in = append(in, map[string]string{"type": "localImage", "path": im.Path})
+		} else {
+			in = append(in, map[string]string{"type": "image", "url": "data:" + im.MimeType + ";base64," + base64.StdEncoding.EncodeToString(im.Data)})
+		}
+	}
+	return in, nil
 }
 
 // restart starts a server for the thread a crashed one had open.
@@ -542,11 +613,15 @@ func (d *driver) steer(ctx context.Context, m session.Message) error {
 	case p == nil || turn == "":
 		return session.ErrIdle
 	}
-	params := map[string]any{"threadId": thread, "expectedTurnId": turn, "input": input(m)}
+	in, err := input(m)
+	if err != nil {
+		return err
+	}
+	params := map[string]any{"threadId": thread, "expectedTurnId": turn, "input": in}
 	if m.ID != "" {
 		params["clientUserMessageId"] = m.ID
 	}
-	_, err := d.call(ctx, p, "turn/steer", params)
+	_, err = d.call(ctx, p, "turn/steer", params)
 	return err
 }
 
@@ -555,6 +630,57 @@ func (d *driver) steer(ctx context.Context, m session.Message) error {
 func (d *driver) Interrupt(ctx context.Context) error {
 	d.cmdMu.Lock()
 	defer d.cmdMu.Unlock()
+	return d.interrupt(ctx)
+}
+
+func rpcUnsupported(e *rpcError) bool {
+	return e.Code == -32601 || (e.Code == -32600 && strings.Contains(e.Message, "unknown variant"))
+}
+
+// Compact asks Codex to compact the thread via thread/compact/start.
+// Codex's RPC takes no instructions; non-empty instructions return ErrUnsupported.
+func (d *driver) Compact(ctx context.Context, instructions string) error {
+	if strings.TrimSpace(instructions) != "" {
+		return fmt.Errorf("codex compact instructions: %w", session.ErrUnsupported)
+	}
+	d.cmdMu.Lock()
+	defer d.cmdMu.Unlock()
+	d.mu.Lock()
+	p, thread, turn, closing := d.p, d.thread, d.turn, d.closing
+	d.mu.Unlock()
+	switch {
+	case closing:
+		return session.ErrClosed
+	case turn != "":
+		return session.ErrBusy
+	case p == nil || thread == "":
+		return session.ErrClosed
+	}
+	_, err := d.call(ctx, p, "thread/compact/start", map[string]string{"threadId": thread})
+	return err
+}
+
+// SetGoal updates or clears the thread's structured goal via thread/goal/set
+// or thread/goal/clear.
+func (d *driver) SetGoal(ctx context.Context, goal string) error {
+	d.cmdMu.Lock()
+	defer d.cmdMu.Unlock()
+	d.mu.Lock()
+	p, thread, closing := d.p, d.thread, d.closing
+	d.mu.Unlock()
+	if closing || p == nil || thread == "" {
+		return session.ErrClosed
+	}
+	if goal == "" {
+		_, err := d.call(ctx, p, "thread/goal/clear", map[string]any{"threadId": thread, "origin": "user"})
+		return err
+	}
+	_, err := d.call(ctx, p, "thread/goal/set", map[string]any{"threadId": thread, "objective": goal, "origin": "user"})
+	return err
+}
+
+// interrupt stops the running turn. The caller holds cmdMu.
+func (d *driver) interrupt(ctx context.Context) error {
 	d.mu.Lock()
 	p, thread, turn := d.p, d.thread, d.turn
 	d.mu.Unlock()
@@ -565,8 +691,98 @@ func (d *driver) Interrupt(ctx context.Context) error {
 	return err
 }
 
-// Set (thread/settings/update) is not wired yet.
-func (d *driver) Set(context.Context, session.Settings) error { return session.ErrUnsupported }
+// modePolicy maps a pitwall permission mode to Codex's approvalPolicy,
+// optional approvalsReviewer, thread/start sandbox string, and turn/start
+// sandboxPolicy object. Explicit "default" keeps pre-branch on-request +
+// workspace-write semantics for older clients.
+func modePolicy(mode string) (approvalPolicy, approvalsReviewer, sandbox string, sandboxPolicy map[string]any) {
+	switch mode {
+	case "", "default", "acceptEdits":
+		return "on-request", "", "workspace-write", map[string]any{"type": "workspaceWrite"}
+	case "auto":
+		return "on-request", "auto_review", "workspace-write", map[string]any{"type": "workspaceWrite"}
+	case "bypassPermissions":
+		return "never", "", "danger-full-access", map[string]any{"type": "dangerFullAccess"}
+	case "plan":
+		return "on-request", "", "read-only", map[string]any{"type": "readOnly"}
+	default:
+		return "on-request", "", "workspace-write", map[string]any{"type": "workspaceWrite"}
+	}
+}
+
+func hasTraits(t *session.Traits) bool {
+	return t != nil && (t.Thinking != nil || t.ContextWindow != "" || t.Ultracode != nil || t.CyberAccessProgram != nil)
+}
+
+const maxExtractedDoc = 256 << 10
+
+func extractDocText(doc session.Document) (string, error) {
+	var raw string
+	switch doc.MimeType {
+	case "text/plain":
+		raw = string(doc.Data)
+	case "application/pdf":
+		if len(doc.Data) == 0 {
+			return "", nil
+		}
+		bin, err := exec.LookPath("pdftotext")
+		if err != nil {
+			return "", fmt.Errorf("PDF attachments on Codex require optional pdftotext on PATH: %w", session.ErrUnsupported)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, "-", "-")
+		cmd.Stdin = bytes.NewReader(doc.Data)
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		if err := cmd.Run(); err != nil {
+			return "", fmt.Errorf("pdftotext failed for %s: %w", cmp.Or(doc.Name, "document"), err)
+		}
+		raw = out.String()
+	default:
+		return "", nil
+	}
+	raw = strings.TrimSpace(raw)
+	if len(raw) > maxExtractedDoc {
+		raw = raw[:maxExtractedDoc]
+	}
+	return raw, nil
+}
+
+// Set updates model, effort and permission mode for the next turn (and
+// any restart after a crash).
+func (d *driver) Set(ctx context.Context, s session.Settings) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if hasTraits(s.Traits) {
+		return session.ErrUnsupported
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closing {
+		return session.ErrClosed
+	}
+	if s.Model != "" {
+		d.cfg.Model = s.Model
+		d.model = s.Model
+		d.modelSet = true
+	}
+	if s.Effort != "" {
+		d.cfg.Effort = s.Effort
+	}
+	if s.Mode != "" {
+		if d.cfg.Mode == "plan" || s.Mode == "plan" {
+			d.wasPlan = true
+		}
+		d.cfg.Mode = s.Mode
+		d.modeSet = true
+	}
+	if s.ServiceTier != "" {
+		d.cfg.ServiceTier = s.ServiceTier
+	}
+	return nil
+}
 
 // PID is the provider process's id, for the Servers panel: what it
 // started is the chat's.

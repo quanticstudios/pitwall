@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	chat "github.com/quanticstudios/pitwall/internal/session"
 )
 
 const (
@@ -455,5 +457,113 @@ func TestDocsForwardUnixSockets(t *testing.T) {
 		if len(all) < 2 || len(bad) != want {
 			t.Errorf("%s: %d forwards, %d refused (%q), want %d refused", file, len(all), len(bad), bad, want)
 		}
+	}
+}
+
+// TestSchemaLiveFields checks that the schema declares and validates the
+// additive fields and actions the daemon already emits and accepts (PG-14).
+func TestSchemaLiveFields(t *testing.T) {
+	root := loadSchema(t)
+	defs := root["$defs"].(schema)
+
+	for _, frame := range []string{
+		`{"type": "send", "id": "1", "sessionId": "s", "text": "go", "how": "now"}`,
+		`{"type": "updateQueue", "id": "2", "sessionId": "s", "action": "now", "messageId": "m1"}`,
+		`{"type": "updateQueue", "id": "3", "sessionId": "s", "action": "separate", "messageId": "m1"}`,
+		`{"type": "updateQueue", "id": "4", "sessionId": "s", "action": "together", "messageId": "m1"}`,
+	} {
+		var v any
+		if err := json.Unmarshal([]byte(frame), &v); err != nil {
+			t.Fatal(err)
+		}
+		if errs := validate(root, root, v, "frame"); len(errs) > 0 {
+			t.Errorf("valid frame rejected:\n%s\n%s", frame, strings.Join(errs, "\n"))
+		}
+	}
+
+	step := 0
+	snap := chat.Snapshot{
+		SessionID: "c1", PaneID: "c1", WorkspaceID: "w1", Provider: "claude",
+		SessionState: chat.StateRunning, Running: true,
+		PermissionMode: "default", InteractionMode: "build",
+		RuntimeGeneration: 1, Revision: 3, UpdatedAt: "2026-12-04T00:00:00.000Z",
+		Managed:     true,
+		QueueReason: "Waiting for your answer",
+		QueueTurn:   &chat.QueueTurn{StartedAt: "2026-12-04T00:00:00.000Z", Subagents: 1, Commands: []string{"go test ./..."}},
+		Commands:    []chat.Command{{Name: "review", Description: "Review changes", Hint: "<pr>", Source: "user", Terminal: false, Aliases: []string{"rev"}}},
+		QueuedInputs: []chat.QueuedInput{{
+			ID: "m1", Text: "next", CreatedAt: "2026-12-04T00:00:01.000Z",
+			Attachments: []chat.Attachment{}, Recipients: []string{},
+			Error: "provider busy", Alone: true,
+		}},
+		PendingUserInputs: []chat.InputRequest{{
+			ID: "in1", Questions: []chat.Question{{
+				ID: "q1", Prompt: "Pick", Multi: true,
+				Options: []chat.PromptOption{{ID: "o1", Label: "A", Preview: "```go\n```"}},
+			}},
+			Step: &step, Review: true, Done: []bool{false}, Answered: map[string][]string{"q1": {"A"}},
+		}},
+		Content: []chat.Item{{
+			ID: "it1", Kind: chat.KindSystem, Phase: chat.PhaseSetting, Text: "Default mode",
+			UpdatedAt: "2026-12-04T00:00:00.000Z", Cut: true,
+		}, {
+			ID: "it2", Kind: chat.KindToolCall, Text: "", UpdatedAt: "2026-12-04T00:00:00.000Z",
+			Tool: &chat.ToolCall{
+				CallID: "t1", ToolName: "Bash", Input: json.RawMessage(`{"command":"sleep 1"}`),
+				Status: "running", Background: "running", StartedAt: "2026-12-04T00:00:00.000Z",
+				SubagentTools: []string{"Read"},
+				Tasks:         []chat.Task{{Status: "in_progress", Subject: "Run", ActiveForm: "Running", ID: "1"}},
+			},
+		}},
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if errs := validate(root, defs["snapshot"].(schema), raw, "snapshot"); len(errs) > 0 {
+		t.Errorf("live snapshot failed validation:\n%s", strings.Join(errs, "\n"))
+	}
+
+	// Each newly declared property must actually be checked by the schema
+	// (rejecting wrong types, not silently ignored as additionalProperties).
+	badCases := []struct {
+		name  string
+		patch func(map[string]any)
+		want  string
+	}{
+		{"bad commands", func(m map[string]any) { m["commands"] = "nope" }, "is not array"},
+		{"bad queueReason", func(m map[string]any) { m["queueReason"] = 42 }, "is not string"},
+		{"bad queueTurn", func(m map[string]any) { m["queueTurn"] = map[string]any{"startedAt": "t", "subagents": float64(-1)} }, "below 0"},
+		{"bad managed", func(m map[string]any) { m["managed"] = "yes" }, "is not boolean"},
+		{"bad queuedInput error", func(m map[string]any) {
+			m["queuedInputs"].([]any)[0].(map[string]any)["error"] = 99
+		}, "is not string"},
+		{"bad queuedInput alone", func(m map[string]any) {
+			m["queuedInputs"].([]any)[0].(map[string]any)["alone"] = "yes"
+		}, "is not boolean"},
+		{"bad question multiSelect", func(m map[string]any) {
+			m["pendingUserInputs"].([]any)[0].(map[string]any)["questions"].([]any)[0].(map[string]any)["multiSelect"] = "yes"
+		}, "is not boolean"},
+		{"bad option preview", func(m map[string]any) {
+			m["pendingUserInputs"].([]any)[0].(map[string]any)["questions"].([]any)[0].(map[string]any)["options"].([]any)[0].(map[string]any)["preview"] = 7
+		}, "is not string"},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var copyMap map[string]any
+			json.Unmarshal(b, &copyMap)
+			tc.patch(copyMap)
+			errs := validate(root, defs["snapshot"].(schema), copyMap, "snapshot")
+			if len(errs) == 0 {
+				t.Fatalf("expected validation error containing %q, got none", tc.want)
+			}
+			if all := strings.Join(errs, "\n"); !strings.Contains(all, tc.want) {
+				t.Errorf("errors do not mention %q:\n%s", tc.want, all)
+			}
+		})
 	}
 }

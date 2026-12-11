@@ -2,10 +2,9 @@ package app
 
 import (
 	"context"
-	"path"
-	"slices"
-	"strings"
 	"time"
+
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 )
 
 // mentionFresh is how long a folder's listing serves the composer's @
@@ -44,7 +43,7 @@ func (u *ui) mentions(dir string) func(string) []string {
 		if l.done != nil {
 			select {
 			case r := <-l.done:
-				l.done, l.paths, l.query = nil, withFolders(r.files), "\x00"
+				l.done, l.paths, l.query = nil, gitstat.WithFolders(r.files), "\x00"
 			default:
 			}
 		}
@@ -72,52 +71,7 @@ func (u *ui) mentions(dir string) func(string) []string {
 	}
 }
 
-// withFolders is files, sorted, with each folder they are in as a path
-// ending in a slash.
-func withFolders(files []string) []string {
-	out := slices.Clone(files)
-	seen := map[string]bool{}
-	for _, f := range files {
-		for d := path.Dir(f); d != "." && d != "/" && !seen[d]; d = path.Dir(d) {
-			seen[d] = true
-			out = append(out, d+"/")
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// rankMentions is the paths an @ query names, best first: with no query
-// the top folder's entries, after a folder's slash that folder's own,
-// else the path picker's fuzzy match on the whole path and its name, a
-// name equal to the query first.
+// rankMentions is the paths an @ query names, best first.
 func rankMentions(paths []string, q string) []string {
-	if q == "" || strings.HasSuffix(q, "/") {
-		var rows []string
-		for _, p := range paths {
-			rest, ok := strings.CutPrefix(p, q)
-			if ok && rest != "" && !strings.Contains(strings.TrimSuffix(rest, "/"), "/") {
-				rows = append(rows, p)
-			}
-		}
-		// Folders first, as a file tree lists them.
-		slices.SortStableFunc(rows, func(a, b string) int {
-			return boolInt(!strings.HasSuffix(a, "/")) - boolInt(!strings.HasSuffix(b, "/"))
-		})
-		return rows[:min(len(rows), maxMentionRows)]
-	}
-	rows, _ := rankPaths(paths, q, maxMentionRows)
-	// A name the query spells out whole goes first: @app is app/ before approve/.
-	exact := func(p string) int {
-		return boolInt(!strings.EqualFold(path.Base(strings.TrimSuffix(p, "/")), q))
-	}
-	slices.SortStableFunc(rows, func(a, b string) int { return exact(a) - exact(b) })
-	return rows
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
+	return gitstat.RankMentions(paths, q, maxMentionRows)
 }

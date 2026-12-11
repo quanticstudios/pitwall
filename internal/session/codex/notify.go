@@ -20,6 +20,7 @@ var toolNames = map[string]string{
 // deltaKinds are the streaming notifications and the content they add to.
 var deltaKinds = map[string]session.ItemKind{
 	"item/agentMessage/delta":           session.KindAssistantText,
+	"item/plan/delta":                   session.KindAssistantText,
 	"item/reasoning/textDelta":          session.KindReasoningText,
 	"item/reasoning/summaryTextDelta":   session.KindReasoningSummaryText,
 	"item/commandExecution/outputDelta": session.KindCommandOutput,
@@ -64,6 +65,7 @@ func (d *driver) notify(method string, params json.RawMessage) {
 	case "turn/started":
 		var n struct{ Turn struct{ ID string } }
 		json.Unmarshal(params, &n)
+		d.settlePlan()
 		d.mu.Lock()
 		d.turn = n.Turn.ID
 		d.mu.Unlock()
@@ -133,7 +135,7 @@ func (d *driver) notify(method string, params json.RawMessage) {
 		}
 		d.post(session.Event{Type: session.EventError, Message: msg})
 
-	case "thread/started", "turn/diff/updated", "item/reasoning/summaryPartAdded":
+	case "thread/started", "turn/diff/updated", "item/reasoning/summaryPartAdded", "thread/goal/updated", "thread/goal/cleared":
 		// Nothing to show.
 
 	default:
@@ -242,7 +244,7 @@ func (d *driver) item(raw json.RawMessage, completed bool) {
 		d.resetContext()
 		return
 	}
-	if it.Type != "agentMessage" {
+	if it.Type != "agentMessage" && it.Type != "plan" {
 		return
 	}
 	if it.Phase == "commentary" || it.Phase == "final_answer" {
@@ -256,6 +258,9 @@ func (d *driver) item(raw json.RawMessage, completed bool) {
 		text = ""
 	}
 	d.post(session.Event{Type: session.EventContent, ItemID: it.ID, Kind: session.KindAssistantText, Phase: d.phases[it.ID], Model: d.currentModel(), Text: text})
+	if it.Type == "plan" && strings.TrimSpace(it.Text) != "" {
+		d.openPlan(it.Text)
+	}
 }
 
 func (d *driver) postTool(c *session.ToolCall) {

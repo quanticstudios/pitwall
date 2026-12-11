@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -395,8 +396,8 @@ func TestFork(t *testing.T) {
 func TestSkillInput(t *testing.T) {
 	m := session.Message{Text: "ship it", Skill: &session.Skill{Provider: "codex", ID: "codex:skill:ab12", Name: "release", Path: "/skills/release/SKILL.md"}}
 	want := []map[string]string{{"type": "skill", "name": "release", "path": "/skills/release/SKILL.md"}, {"type": "text", "text": "ship it"}}
-	if got := input(m); !reflect.DeepEqual(got, want) {
-		t.Errorf("input = %v, want %v", got, want)
+	if got, err := input(m); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("input = %v (err=%v), want %v", got, err, want)
 	}
 	if err := (&driver{}).Steer(context.Background(), m); !errors.Is(err, session.ErrUnsupported) {
 		t.Errorf("steer a skill: %v", err)
@@ -503,10 +504,15 @@ func TestSkillsList(t *testing.T) {
 	}
 	want := []session.Command{
 		{Name: "release", Description: "Cut a release", Source: "project"},
-		{Name: "pages:write-page", Description: "Write a page", Source: "plugin"},
-		{Name: "imagegen", Description: "Generate images", Source: "system"},
+		{Name: "pages:write-page", Description: "Write a page", Source: "plugin", Path: "/home/user/.codex/plugins/cache/m/pages/1/skills/write-page/SKILL.md"},
+		{Name: "imagegen", Description: "Generate images", Source: "system", Path: "/home/user/.codex/skills/.system/imagegen/SKILL.md"},
 	}
-	if l := wait(1); len(l) != 1 || !slices.EqualFunc(l[0], want, session.Command.Equal) {
+	l := wait(1)
+	if len(l) != 1 || len(l[0]) != 3 || !strings.HasSuffix(l[0][0].Path, "/.agents/skills/release/SKILL.md") {
+		t.Fatalf("first list %+v", l)
+	}
+	want[0].Path = l[0][0].Path
+	if !slices.EqualFunc(l[0], want, session.Command.Equal) {
 		t.Fatalf("first list %+v", l)
 	}
 	os.WriteFile(filepath.Join(runs, "changed"), nil, 0o600)
@@ -514,6 +520,341 @@ func TestSkillsList(t *testing.T) {
 		t.Fatalf("after skills/changed %+v", l)
 	}
 	if err := d.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSet(t *testing.T) {
+	d, rec, _ := start(t, "set.jsonl", session.Config{Model: "gpt-6.1-sol"})
+	ctx := context.Background()
+	if err := d.Set(ctx, session.Settings{Model: "gpt-6.2-sol", Effort: "medium", Mode: "bypassPermissions"}); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u1", Text: "Go"}); err != nil || id != "turn_1" {
+		t.Fatalf("Send 1 = %q, %v; want turn_1", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+
+	if err := d.Set(ctx, session.Settings{Mode: "plan"}); err != nil {
+		t.Fatalf("Set plan: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u2", Text: "Check"}); err != nil || id != "turn_2" {
+		t.Fatalf("Send 2 = %q, %v; want turn_2", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 2)
+
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Set(ctx, session.Settings{Model: "gpt-6.1-sol"}); !errors.Is(err, session.ErrClosed) {
+		t.Errorf("Set after Close = %v, want ErrClosed", err)
+	}
+}
+
+func TestPlanMode(t *testing.T) {
+	d, rec, _ := start(t, "plan.jsonl", session.Config{Model: "gpt-6.1-sol", Effort: "high", Mode: "plan"})
+	ctx := context.Background()
+	if id, err := d.Send(ctx, session.Message{ID: "u1", Text: "Design it"}); err != nil || id != "turn_1" {
+		t.Fatalf("Send 1 = %q, %v; want turn_1", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+
+	beforeApprove := fold(t, rec.all())
+	if beforeApprove.PlanApproval == nil || beforeApprove.PlanApproval.Detail == nil || *beforeApprove.PlanApproval.Detail != "1. Read code\n2. Ship fix" {
+		t.Fatalf("PlanApproval = %+v, want pending plan approval with plan text", beforeApprove.PlanApproval)
+	}
+	if err := d.Approve(ctx, beforeApprove.PlanApproval.ID, session.Decision{Allow: true}); err != nil {
+		t.Fatalf("Approve plan: %v", err)
+	}
+
+	if err := d.Set(ctx, session.Settings{Mode: "acceptEdits"}); err != nil {
+		t.Fatalf("Set acceptEdits: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u2", Text: "Implement it"}); err != nil || id != "turn_2" {
+		t.Fatalf("Send 2 = %q, %v; want turn_2", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 2)
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := fold(t, rec.all())
+	if s.PlanApproval != nil {
+		t.Fatalf("PlanApproval after approve = %+v, want nil", s.PlanApproval)
+	}
+	found := false
+	for _, it := range s.Content {
+		if it.ID == "plan_1" && it.Text == "1. Read code\n2. Ship fix" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("plan item missing or wrong in content: %+v", s.Content)
+	}
+}
+
+func TestPermissionModes(t *testing.T) {
+	d, rec, _ := start(t, "modes.jsonl", session.Config{Mode: "default"})
+	ctx := context.Background()
+	if err := d.Set(ctx, session.Settings{Mode: "auto"}); err != nil {
+		t.Fatalf("Set auto: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u1", Text: "auto"}); err != nil || id != "turn_1" {
+		t.Fatalf("Send 1 = %q, %v", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+
+	if err := d.Set(ctx, session.Settings{Mode: "bypassPermissions"}); err != nil {
+		t.Fatalf("Set bypass: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u2", Text: "full"}); err != nil || id != "turn_2" {
+		t.Fatalf("Send 2 = %q, %v", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 2)
+
+	if err := d.Set(ctx, session.Settings{Mode: "acceptEdits"}); err != nil {
+		t.Fatalf("Set acceptEdits: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u3", Text: "edits"}); err != nil || id != "turn_3" {
+		t.Fatalf("Send 3 = %q, %v", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 3)
+
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApprovalsExtra(t *testing.T) {
+	d, rec, _ := start(t, "approvals_extra.jsonl", session.Config{})
+	ctx := context.Background()
+	if _, err := d.Send(ctx, session.Message{ID: "u1", Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	waitOpen := func(n int) session.Event {
+		rec.waitN(t, session.EventRequestOpened, n)
+		got := 0
+		for _, e := range rec.all() {
+			if e.Type == session.EventRequestOpened {
+				got++
+				if got == n {
+					return e
+				}
+			}
+		}
+		t.Fatal("unreachable")
+		return session.Event{}
+	}
+	e1 := waitOpen(1)
+	if e1.RequestType != session.RequestPermission {
+		t.Fatalf("req 1 type = %q, want %q", e1.RequestType, session.RequestPermission)
+	}
+	if err := d.Approve(ctx, e1.RequestID, session.Decision{Allow: true}); err != nil {
+		t.Fatal(err)
+	}
+	e2 := waitOpen(2)
+	if e2.RequestType != session.RequestMCPElicitation || e2.AppName != "docs" {
+		t.Fatalf("req 2 = %+v, want mcp-elicitation docs", e2)
+	}
+	if err := d.Approve(ctx, e2.RequestID, session.Decision{Cancel: true}); err != nil {
+		t.Fatal(err)
+	}
+	e3 := waitOpen(3)
+	if err := d.Approve(ctx, e3.RequestID, session.Decision{Cancel: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServiceTier(t *testing.T) {
+	d, rec, _ := start(t, "service_tier.jsonl", session.Config{})
+	ctx := context.Background()
+	if err := d.Set(ctx, session.Settings{ServiceTier: "fast"}); err != nil {
+		t.Fatalf("Set serviceTier: %v", err)
+	}
+	if id, err := d.Send(ctx, session.Message{ID: "u1", Text: "fast"}); err != nil || id != "turn_1" {
+		t.Fatalf("Send = %q, %v", id, err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExplicitDefaultModeCompatibility(t *testing.T) {
+	ap, rev, sb, sp := modePolicy("default")
+	if ap != "on-request" || rev != "" || sb != "workspace-write" || sp["type"] != "workspaceWrite" {
+		t.Fatalf("modePolicy(default) = (%q, %q, %q, %v), want on-request/workspace-write", ap, rev, sb, sp)
+	}
+}
+
+func TestAlwaysApprovalUnsupported(t *testing.T) {
+	d, rec, _ := start(t, "approvals_extra.jsonl", session.Config{})
+	ctx := context.Background()
+	if _, err := d.Send(ctx, session.Message{ID: "u1", Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitN(t, session.EventRequestOpened, 1)
+	var reqID string
+	for _, e := range rec.all() {
+		if e.Type == session.EventRequestOpened {
+			reqID = e.RequestID
+			break
+		}
+	}
+	if err := d.Approve(ctx, reqID, session.Decision{Allow: true, Always: true}); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Approve(Always) = %v, want ErrUnsupported", err)
+	}
+	// Request must remain pending after unsupported decision.
+	if err := d.Approve(ctx, reqID, session.Decision{Allow: true}); err != nil {
+		t.Fatalf("follow-up Approve after ErrUnsupported: %v", err)
+	}
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPermissionCancelInterruptsTurn(t *testing.T) {
+	d, rec, _ := start(t, "permission_cancel.jsonl", session.Config{})
+	ctx := context.Background()
+	if _, err := d.Send(ctx, session.Message{ID: "u1", Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitN(t, session.EventRequestOpened, 1)
+	var reqID string
+	for _, e := range rec.all() {
+		if e.Type == session.EventRequestOpened {
+			reqID = e.RequestID
+			break
+		}
+	}
+	if err := d.Approve(ctx, reqID, session.Decision{Cancel: true}); err != nil {
+		t.Fatalf("Approve(Cancel): %v", err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTraitsUnsupported(t *testing.T) {
+	yes := true
+	if _, err := (Provider{}).Start(context.Background(), session.Config{Traits: &session.Traits{CyberAccessProgram: &yes}}, session.Origin{}, func(session.Event) {}); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Start with traits = %v, want ErrUnsupported", err)
+	}
+	d := &driver{requests: map[string]request{}}
+	if err := d.Set(context.Background(), session.Settings{Traits: &session.Traits{Thinking: &yes}}); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Set with traits = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestDocumentInputExtraction(t *testing.T) {
+	in, err := input(session.Message{
+		Text: "review",
+		Documents: []session.Document{{
+			MimeType: "text/plain",
+			Name:     "notes.txt",
+			Path:     "/tmp/notes.txt",
+			Data:     []byte("line one\nline two"),
+		}},
+	})
+	if err != nil || len(in) == 0 || !strings.Contains(in[0]["text"], "line one\nline two") {
+		t.Fatalf("input text = %v (err=%v), want extracted plain-text document content", in, err)
+	}
+}
+
+func TestCompactAndGoalRPCs(t *testing.T) {
+	d, _, _ := start(t, "compact_goal.jsonl", session.Config{})
+	ctx := context.Background()
+	comp, ok := any(d).(interface {
+		Compact(context.Context, string) error
+	})
+	if !ok {
+		t.Fatal("codex driver does not implement Compact")
+	}
+	gs, ok := any(d).(interface {
+		SetGoal(context.Context, string) error
+	})
+	if !ok {
+		t.Fatal("codex driver does not implement SetGoal")
+	}
+	// Non-empty instructions are not supported by thread/compact/start.
+	if err := comp.Compact(ctx, "keep tests"); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Compact with instructions = %v, want ErrUnsupported", err)
+	}
+	if err := comp.Compact(ctx, ""); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if err := gs.SetGoal(ctx, "Keep tests green"); err != nil {
+		t.Fatalf("SetGoal: %v", err)
+	}
+	if err := gs.SetGoal(ctx, ""); err != nil {
+		t.Fatalf("SetGoal clear: %v", err)
+	}
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCompactAndGoalUnsupportedOnOlderCodex(t *testing.T) {
+	d, _, _ := start(t, "compact_goal_unsupported.jsonl", session.Config{})
+	ctx := context.Background()
+	comp, ok := any(d).(interface {
+		Compact(context.Context, string) error
+	})
+	if !ok {
+		t.Fatal("codex driver does not implement Compact")
+	}
+	gs, ok := any(d).(interface {
+		SetGoal(context.Context, string) error
+	})
+	if !ok {
+		t.Fatal("codex driver does not implement SetGoal")
+	}
+	if err := comp.Compact(ctx, ""); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("Compact on older Codex = %v, want ErrUnsupported", err)
+	}
+	if err := gs.SetGoal(ctx, "Keep tests green"); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("SetGoal on older Codex = %v, want ErrUnsupported", err)
+	}
+	if err := gs.SetGoal(ctx, ""); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("SetGoal clear on older Codex = %v, want ErrUnsupported", err)
+	}
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPDFExtractionAndMissingPdftotext(t *testing.T) {
+	d, rec, _ := start(t, "pdf_extract.jsonl", session.Config{})
+	ctx := context.Background()
+	pdf := session.Document{MimeType: "application/pdf", Name: "spec.pdf", Data: []byte("%PDF-1.4\nbody")}
+
+	// Missing pdftotext must fail clearly instead of silently dropping the PDF.
+	t.Setenv("PATH", t.TempDir())
+	if _, err := d.Send(ctx, session.Message{ID: "u1", Text: "read", Documents: []session.Document{pdf}}); err == nil || !errors.Is(err, session.ErrUnsupported) || !strings.Contains(err.Error(), "pdftotext") {
+		t.Fatalf("Send without pdftotext = %v, want ErrUnsupported mentioning pdftotext", err)
+	}
+
+	// With pdftotext on PATH, extracted text is included in turn/start input.
+	binDir := t.TempDir()
+	if runtime.GOOS == "windows" {
+		if err := os.WriteFile(filepath.Join(binDir, "pdftotext.cmd"), []byte("@echo off\r\necho Extracted PDF body\r\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.WriteFile(filepath.Join(binDir, "pdftotext"), []byte("#!/bin/sh\ncat >/dev/null\nprintf 'Extracted PDF body\\n'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir)
+	if _, err := d.Send(ctx, session.Message{ID: "u2", Text: "read", Documents: []session.Document{pdf}}); err != nil {
+		t.Fatalf("Send with pdftotext: %v", err)
+	}
+	rec.waitN(t, session.EventTurnCompleted, 1)
+	if err := d.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
 }

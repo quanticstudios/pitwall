@@ -702,3 +702,23 @@ func TestSlashCommandPrompt(t *testing.T) {
 	}
 	h.wait(t, session.EventTurnCompleted)
 }
+
+func TestStartRejectsUnsupportedTierAndTraits(t *testing.T) {
+	yes := true
+	for _, tc := range []struct {
+		name string
+		cfg  session.Config
+	}{
+		{"serviceTier", session.Config{ServiceTier: "fast"}},
+		{"thinking", session.Config{Traits: &session.Traits{Thinking: &yes}}},
+		{"contextWindow", session.Config{Traits: &session.Traits{ContextWindow: "1m"}}},
+		{"ultracode", session.Config{Traits: &session.Traits{Ultracode: &yes}}},
+		{"cyberAccessProgram", session.Config{Traits: &session.Traits{CyberAccessProgram: &yes}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := startWith(t, script(t)[:2], tc.cfg, session.Origin{}); !errors.Is(err, session.ErrUnsupported) {
+				t.Fatalf("Start(%s) = %v, want ErrUnsupported", tc.name, err)
+			}
+		})
+	}
+}

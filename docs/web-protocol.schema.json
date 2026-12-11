@@ -46,6 +46,15 @@
           "$ref": "#/$defs/interrupt"
         },
         {
+          "$ref": "#/$defs/forceStop"
+        },
+        {
+          "$ref": "#/$defs/resume"
+        },
+        {
+          "$ref": "#/$defs/stopBackgroundTask"
+        },
+        {
           "$ref": "#/$defs/resolveApproval"
         },
         {
@@ -77,6 +86,30 @@
         },
         {
           "$ref": "#/$defs/listWorktrees"
+        },
+        {
+          "$ref": "#/$defs/permissionModes"
+        },
+        {
+          "$ref": "#/$defs/listModels"
+        },
+        {
+          "$ref": "#/$defs/listFiles"
+        },
+        {
+          "$ref": "#/$defs/suggest"
+        },
+        {
+          "$ref": "#/$defs/aside"
+        },
+        {
+          "$ref": "#/$defs/compact"
+        },
+        {
+          "$ref": "#/$defs/setGoal"
+        },
+        {
+          "$ref": "#/$defs/limitResume"
         },
         {
           "$ref": "#/$defs/checkpoints"
@@ -450,8 +483,10 @@
           "enum": [
             "default",
             "acceptEdits",
+            "auto",
             "plan",
-            "bypassPermissions"
+            "bypassPermissions",
+            "dontAsk"
           ]
         },
         "worktree": {
@@ -481,6 +516,24 @@
         "fakeStartFailure": {
           "type": "string",
           "description": "Only scripted fake providers use this per-start failure, e.g. missing-cli. Real providers ignore it."
+        },
+        "serviceTier": {
+          "type": "string"
+        },
+        "fastMode": {
+          "type": "boolean"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "contextWindow": {
+          "type": "string"
+        },
+        "ultracode": {
+          "type": "boolean"
+        },
+        "cyberAccessProgram": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -520,8 +573,13 @@
         "how": {
           "enum": [
             "steer",
+            "now",
             "queue"
           ]
+        },
+        "compact": {
+          "type": "boolean",
+          "description": "Compact the conversation before sending this message."
         }
       },
       "additionalProperties": false
@@ -544,6 +602,76 @@
         "sessionId": {
           "type": "string",
           "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "forceStop": {
+      "description": "Kill a wedged provider process without archiving the chat.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "forceStop"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "resume": {
+      "description": "Release a held queue or continue an idle stopped/interrupted chat.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "resume"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "stopBackgroundTask": {
+      "description": "Stop a running background shell or subagent in the active turn.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "stopBackgroundTask"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "taskId": {
+          "type": "string",
+          "description": "Tool call id (or provider task id) to stop; optional when only one task runs."
         }
       },
       "additionalProperties": false
@@ -576,7 +704,9 @@
           "enum": [
             "allow",
             "allow-session",
-            "deny"
+            "allow-always",
+            "deny",
+            "cancel"
           ]
         },
         "reason": {
@@ -616,6 +746,13 @@
             "items": {
               "type": "string"
             }
+          }
+        },
+        "attachments": {
+          "description": "Optional answer attachments; currently returns unsupported on all shipped providers (Claude, Codex, and ACP).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment"
           }
         }
       },
@@ -657,9 +794,29 @@
           "enum": [
             "default",
             "acceptEdits",
+            "auto",
             "plan",
-            "bypassPermissions"
+            "bypassPermissions",
+            "dontAsk"
           ]
+        },
+        "serviceTier": {
+          "type": "string"
+        },
+        "fastMode": {
+          "type": "boolean"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "contextWindow": {
+          "type": "string"
+        },
+        "ultracode": {
+          "type": "boolean"
+        },
+        "cyberAccessProgram": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -2056,7 +2213,8 @@
               "enum": [
                 "image/jpeg",
                 "image/png",
-                "image/webp"
+                "image/webp",
+                "image/gif"
               ]
             },
             "data": {
@@ -2109,6 +2267,71 @@
             },
             "text": {
               "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "id",
+            "name",
+            "mimeType",
+            "data"
+          ],
+          "properties": {
+            "kind": {
+              "const": "document"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "mimeType": {
+              "enum": [
+                "application/pdf",
+                "text/plain"
+              ]
+            },
+            "data": {
+              "type": "string",
+              "description": "base64"
+            },
+            "sizeBytes": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "id",
+            "uploadId",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "const": "uploaded"
+            },
+            "id": {
+              "type": "string"
+            },
+            "uploadId": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "mimeType": {
+              "type": "string"
+            },
+            "sizeBytes": {
+              "type": "integer"
             }
           },
           "additionalProperties": false
@@ -2176,6 +2399,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/approval"
+          }
+        },
+        "childApprovals": {
+          "description": "Pending approvals of child worker chats started under this chat's tab; pitwall's.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/childApproval"
           }
         },
         "pendingUserInputs": {
@@ -2268,8 +2498,10 @@
           "enum": [
             "default",
             "acceptEdits",
+            "auto",
             "plan",
-            "bypassPermissions"
+            "bypassPermissions",
+            "dontAsk"
           ]
         },
         "interactionMode": {
@@ -2312,6 +2544,31 @@
           }
         },
         "queuePaused": {
+          "type": "boolean"
+        },
+        "queueReason": {
+          "description": "Why the queue waits after the turn ended, e.g. Waiting for your answer; pitwall's.",
+          "type": "string"
+        },
+        "queueTurn": {
+          "$ref": "#/$defs/queueTurn"
+        },
+        "commands": {
+          "description": "Slash commands and skills the provider offers; pitwall's.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/command"
+          }
+        },
+        "goal": {
+          "description": "Active /goal objective for the chat; pitwall's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "managed": {
+          "description": "True on a managed chat driven by a session.Driver rather than a terminal pane; pitwall's.",
           "type": "boolean"
         },
         "usageLimit": {
@@ -2378,8 +2635,22 @@
         "phase": {
           "enum": [
             "commentary",
-            "final_answer"
+            "final_answer",
+            "command",
+            "output",
+            "notice",
+            "compact",
+            "setting",
+            "warning",
+            "error",
+            "hook",
+            "recap",
+            "summary"
           ]
+        },
+        "cut": {
+          "description": "True when a snapshot clipped the item's text; pitwall's.",
+          "type": "boolean"
         },
         "model": {
           "type": [
@@ -2462,6 +2733,38 @@
           "items": {
             "$ref": "#/$defs/task"
           }
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": "string"
+        },
+        "subagentTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subagentCalls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tool"
+          }
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment"
+          }
+        },
+        "background": {
+          "enum": [
+            "running",
+            "completed",
+            "failed",
+            "killed"
+          ]
         }
       }
     },
@@ -2480,6 +2783,12 @@
           ]
         },
         "subject": {
+          "type": "string"
+        },
+        "activeForm": {
+          "type": "string"
+        },
+        "id": {
           "type": "string"
         }
       }
@@ -2559,6 +2868,8 @@
             "plan-approval",
             "dynamic-tool-call",
             "tool-user-input",
+            "permission-approval",
+            "mcp-elicitation",
             "unknown"
           ]
         },
@@ -2591,6 +2902,54 @@
         "noSession": {
           "description": "pitwall's: the prompt offers no Allow for this session, so allow-session fails. Absent when it does.",
           "type": "boolean"
+        },
+        "fullAccessOverride": {
+          "description": "Why an approval appeared despite bypassPermissions (e.g. dangerous_rm, provider_check, ask_rule); pitwall's.",
+          "type": "string"
+        },
+        "appName": {
+          "description": "MCP server or app name behind an elicitation or permission approval; pitwall's.",
+          "type": "string"
+        },
+        "pushHooks": {
+          "description": "Structured git pre-push hook details for a git push approval; pitwall's.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "childApproval": {
+      "description": "A child worker chat's pending approval surfaced on its parent chat's snapshot; pitwall's.",
+      "type": "object",
+      "required": [
+        "sessionId",
+        "approval"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "approval": {
+          "$ref": "#/$defs/approval"
         }
       }
     },
@@ -2631,6 +2990,15 @@
               "header": {
                 "type": "string"
               },
+              "multiSelect": {
+                "type": "boolean"
+              },
+              "allowCustomAnswer": {
+                "type": "boolean"
+              },
+              "initialAnswer": {
+                "type": "string"
+              },
               "options": {
                 "type": "array",
                 "items": {
@@ -2648,12 +3016,40 @@
                     },
                     "description": {
                       "type": "string"
+                    },
+                    "preview": {
+                      "type": "string"
                     }
                   }
                 }
               }
             }
           }
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "review": {
+          "type": "boolean"
+        },
+        "done": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          }
+        },
+        "answered": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "dismissible": {
+          "type": "boolean"
         }
       }
     },
@@ -3459,6 +3855,223 @@
       },
       "additionalProperties": false
     },
+    "permissionModes": {
+      "description": "Supported permission modes per provider and folder-level disables.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "permissionModes"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "listModels": {
+      "description": "List available models, efforts, defaults, and capabilities per provider.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listModels"
+        },
+        "id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "listFiles": {
+      "description": "Search workspace files and folders inside a chat's folder for @ mentions.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "listFiles"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "additionalProperties": false
+    },
+    "suggest": {
+      "description": "Predict the next prompt for an idle chat after turnId (ChatSuggest).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "turnId"
+      ],
+      "properties": {
+        "type": {
+          "const": "suggest"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "aside": {
+      "description": "Ask a side question (/btw) without interrupting the chat (ChatAside).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "question"
+      ],
+      "properties": {
+        "type": {
+          "const": "aside"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "compact": {
+      "description": "Compact the chat's conversation context (/compact).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "compact"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "instructions": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "setGoal": {
+      "description": "Set or clear the chat's structured /goal objective.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "goal"
+      ],
+      "properties": {
+        "type": {
+          "const": "setGoal"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "limitResume": {
+      "description": "Schedule, cancel, or snooze a chat's post-usage-limit auto-resume.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "action"
+      ],
+      "properties": {
+        "type": {
+          "const": "limitResume"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "schedule",
+            "cancel",
+            "snooze"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "description": "Optional RFC3339 timestamp for schedule."
+        },
+        "snoozeSeconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "updateQueue": {
       "type": "object",
       "required": [
@@ -3483,6 +4096,9 @@
             "move",
             "remove",
             "steer",
+            "now",
+            "separate",
+            "together",
             "resume"
           ]
         },
@@ -3495,6 +4111,12 @@
         "index": {
           "type": "integer",
           "minimum": 0
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment"
+          }
         }
       }
     },
@@ -3528,6 +4150,68 @@
           "items": {
             "type": "string"
           }
+        },
+        "error": {
+          "type": "string"
+        },
+        "alone": {
+          "type": "boolean"
+        }
+      }
+    },
+    "queueTurn": {
+      "description": "The running turn a queue waits behind; pitwall's.",
+      "type": "object",
+      "required": [
+        "startedAt"
+      ],
+      "properties": {
+        "startedAt": {
+          "type": "string"
+        },
+        "subagents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "command": {
+      "description": "A slash command or skill the provider offers, without its leading slash; pitwall's.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "terminal": {
+          "type": "boolean"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "path": {
+          "description": "SKILL.md path on disk when known (for Codex send.skill.path).",
+          "type": "string"
         }
       }
     },
@@ -3550,6 +4234,13 @@
           "type": "string"
         },
         "resetsAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "continuesAt": {
+          "description": "Scheduled auto-resume ISO timestamp when armed; pitwall's.",
           "type": [
             "string",
             "null"

@@ -17,48 +17,83 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	chat "github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/claude"
 )
 
 // commands are the ones chatCommand runs.
-var commands = []string{"listSessions", "read", "start", "send", "interrupt", "updateQueue", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "listProjects", "listWorktrees", "import", "setJev", "checkpoints", "checkpointDiff", "rewindPreview"}
+var commands = []string{"listSessions", "read", "start", "send", "interrupt", "updateQueue", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "listProjects", "listWorktrees", "import", "setJev", "checkpoints", "checkpointDiff", "rewindPreview", "permissionModes", "listFiles"}
 
 // frame is every command's keys; each reads its own.
 type frame struct {
-	FakeStartFailure string              `json:"fakeStartFailure"`
-	Action           string              `json:"action"`
-	MessageID        string              `json:"messageId"`
-	Index            int                 `json:"index"`
-	SessionID        string              `json:"sessionId"`
-	TurnID           string              `json:"turnId"`
-	After            int64               `json:"after"`
-	Archived         bool                `json:"archived"`
-	Dir              string              `json:"dir"`
-	Provider         model.Provider      `json:"provider"`
-	Model            string              `json:"model"`
-	Effort           string              `json:"effort"`
-	PermissionMode   string              `json:"permissionMode"`
-	Worktree         string              `json:"worktree"`
-	Base             string              `json:"base"`
-	Branch           string              `json:"branch"`
-	Name             string              `json:"name"`
-	Prompt           string              `json:"prompt"`
-	Text             string              `json:"text"`
-	How              string              `json:"how"`
-	RequestID        string              `json:"requestId"`
-	Decision         string              `json:"decision"`
-	Reason           string              `json:"reason"`
-	Answers          map[string][]string `json:"answers"`
-	Delete           bool                `json:"delete"`
-	KeepFiles        bool                `json:"keepFiles"`
-	Stash            bool                `json:"stash"`
-	Root             string              `json:"root"`
-	Title            string              `json:"title"`
-	Pinned           bool                `json:"pinned"`
-	CreatedAt        time.Time           `json:"createdAt"`
-	UpdatedAt        time.Time           `json:"updatedAt"`
-	Snapshot         json.RawMessage     `json:"snapshot"`
-	Attachments      []chat.Attachment   `json:"attachments"`
-	Skill            *chat.Skill         `json:"skill"`
+	FakeStartFailure   string              `json:"fakeStartFailure"`
+	Action             string              `json:"action"`
+	MessageID          string              `json:"messageId"`
+	Index              int                 `json:"index"`
+	SessionID          string              `json:"sessionId"`
+	TurnID             string              `json:"turnId"`
+	After              int64               `json:"after"`
+	Archived           bool                `json:"archived"`
+	Dir                string              `json:"dir"`
+	Provider           model.Provider      `json:"provider"`
+	Model              string              `json:"model"`
+	Effort             string              `json:"effort"`
+	PermissionMode     string              `json:"permissionMode"`
+	ServiceTier        string              `json:"serviceTier"`
+	FastMode           *bool               `json:"fastMode"`
+	Thinking           *bool               `json:"thinking"`
+	ContextWindow      string              `json:"contextWindow"`
+	Ultracode          *bool               `json:"ultracode"`
+	CyberAccessProgram *bool               `json:"cyberAccessProgram"`
+	Worktree           string              `json:"worktree"`
+	Base               string              `json:"base"`
+	Branch             string              `json:"branch"`
+	Name               string              `json:"name"`
+	Prompt             string              `json:"prompt"`
+	Text               string              `json:"text"`
+	How                string              `json:"how"`
+	Compact            bool                `json:"compact"`
+	RequestID          string              `json:"requestId"`
+	Decision           string              `json:"decision"`
+	Reason             string              `json:"reason"`
+	Answers            map[string][]string `json:"answers"`
+	Delete             bool                `json:"delete"`
+	KeepFiles          bool                `json:"keepFiles"`
+	Stash              bool                `json:"stash"`
+	Root               string              `json:"root"`
+	Query              string              `json:"query"`
+	Limit              int                 `json:"limit"`
+	Title              string              `json:"title"`
+	Pinned             bool                `json:"pinned"`
+	CreatedAt          time.Time           `json:"createdAt"`
+	UpdatedAt          time.Time           `json:"updatedAt"`
+	Snapshot           json.RawMessage     `json:"snapshot"`
+	Attachments        []chat.Attachment   `json:"attachments"`
+	Skill              *chat.Skill         `json:"skill"`
+}
+
+func (f frame) serviceTier() string {
+	if f.ServiceTier != "" {
+		return f.ServiceTier
+	}
+	if f.FastMode != nil {
+		if *f.FastMode {
+			return "fast"
+		}
+		return "standard"
+	}
+	return ""
+}
+
+func (f frame) traits() *chat.Traits {
+	if f.Thinking == nil && f.ContextWindow == "" && f.Ultracode == nil && f.CyberAccessProgram == nil {
+		return nil
+	}
+	return &chat.Traits{
+		Thinking:           f.Thinking,
+		ContextWindow:      f.ContextWindow,
+		Ultracode:          f.Ultracode,
+		CyberAccessProgram: f.CyberAccessProgram,
+	}
 }
 
 // chatCommand runs a command of commands; false for any other.
@@ -72,7 +107,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		return true
 	}
 	switch typ {
-	case "listSessions", "start", "listProjects", "listWorktrees", "setJev":
+	case "listSessions", "start", "listProjects", "listWorktrees", "setJev", "permissionModes":
 	default:
 		if f.SessionID == "" {
 			c.reply(result(id, "invalid", typ+" needs a sessionId"))
@@ -116,6 +151,34 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 	case "listProjects":
 		c.reply(ok(id, "", map[string]any{"projects": projects(s.Chats.Workspaces())}))
 		return true
+	case "permissionModes":
+		c.reply(s.permissionModes(id, f))
+		return true
+	case "listFiles":
+		dir, _, err := s.Chats.Tab(f.SessionID)
+		if err != nil {
+			c.reply(result(id, code(err), err.Error()))
+			return true
+		}
+		limit := f.Limit
+		if limit <= 0 {
+			limit = 50
+		}
+		if limit > 500 {
+			limit = 500
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			files, err := gitstat.ListFiles(ctx, dir, 50000)
+			if err != nil {
+				c.reply(result(id, "provider", err.Error()))
+				return
+			}
+			ranked := gitstat.RankMentions(gitstat.WithFolders(files), f.Query, limit)
+			c.reply(ok(id, "", map[string]any{"files": nonNil(ranked)}))
+		}()
+		return true
 	case "listWorktrees":
 		if f.Root == "" || !filepath.IsAbs(f.Root) {
 			c.reply(result(id, "invalid", "listWorktrees needs a root, an absolute path"))
@@ -145,9 +208,23 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			c.reply(result(id, "invalid", fmt.Sprintf("the skill runs with %s, not %s", f.Skill.Provider, f.Provider)))
 			return true
 		}
+		if typ == "send" && f.Compact {
+			if sl, ok := s.Chats.(ChatSlashControls); ok {
+				if _, _, err := sl.Compact(context.Background(), f.SessionID, ""); err != nil {
+					c.reply(result(id, code(err), err.Error()))
+					return true
+				}
+			} else if r, _ := s.Chats.Do(proto.ChatSend{Chat: f.SessionID, Text: "/compact"}).(proto.ChatResult); r.Code != "" {
+				c.reply(result(id, r.Code, r.Message))
+				return true
+			}
+			// Always queue behind /compact so steer/now cannot run ahead of compaction.
+			f.How = "queue"
+		}
 		m = proto.ChatSend{Chat: f.SessionID, Text: f.Text, Attachments: f.Attachments, Skill: f.Skill, How: f.How}
 		if typ == "start" {
 			m = proto.ChatNew{Dir: f.Dir, Provider: f.Provider, Model: f.Model, Effort: f.Effort, Mode: f.PermissionMode,
+				ServiceTier: f.serviceTier(), Traits: f.traits(),
 				FakeStartFailure: f.FakeStartFailure, Worktree: f.Worktree, Base: f.Base, Branch: f.Branch, Name: f.Name, Prompt: f.Prompt, Attachments: f.Attachments, Skill: f.Skill}
 		}
 	case "updateQueue":
@@ -155,15 +232,15 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			c.reply(result(id, "invalid", "updateQueue needs an action"))
 			return true
 		}
-		m = proto.ChatQueue{Chat: f.SessionID, Action: f.Action, ID: f.MessageID, Text: f.Text, Index: f.Index}
+		m = proto.ChatQueue{Chat: f.SessionID, Action: f.Action, ID: f.MessageID, Text: f.Text, Index: f.Index, Attachments: f.Attachments, HasAttachments: f.Attachments != nil}
 	case "interrupt":
 		m = proto.ChatInterrupt{Chat: f.SessionID}
 	case "resolveApproval":
 		m = proto.ChatApprove{Chat: f.SessionID, Request: f.RequestID, Decision: f.Decision, Reason: f.Reason}
 	case "resolveInput":
-		m = proto.ChatAnswer{Chat: f.SessionID, Request: f.RequestID, Answers: f.Answers}
+		m = proto.ChatAnswer{Chat: f.SessionID, Request: f.RequestID, Answers: f.Answers, Attachments: f.Attachments}
 	case "set":
-		m = proto.ChatSet{Chat: f.SessionID, Model: f.Model, Effort: f.Effort, Mode: f.PermissionMode, Provider: f.Provider}
+		m = proto.ChatSet{Chat: f.SessionID, Model: f.Model, Effort: f.Effort, Mode: f.PermissionMode, Provider: f.Provider, ServiceTier: f.serviceTier(), Traits: f.traits()}
 	case "fork":
 		m = proto.ChatFork{Chat: f.SessionID, Turn: f.TurnID, Worktree: f.Worktree}
 	case "rewind":
@@ -217,6 +294,39 @@ func (s *Server) importChat(id string, f frame) map[string]any {
 		return result(id, code(err), err.Error())
 	}
 	return ok(id, "", map[string]any{"imported": imported})
+}
+
+// permissionModes returns per-provider supported permission modes and any
+// folder-level disables for dir or sessionId (PG-2).
+func (s *Server) permissionModes(id string, f frame) map[string]any {
+	dir := f.Dir
+	if f.SessionID != "" {
+		d, _, err := s.Chats.Tab(f.SessionID)
+		if err != nil {
+			return result(id, code(err), err.Error())
+		}
+		dir = d
+	} else if dir != "" && !filepath.IsAbs(dir) {
+		return result(id, "invalid", "permissionModes dir must be an absolute path")
+	}
+	all := map[string]map[string]any{
+		string(model.ProviderClaude): {
+			"supported": []string{"default", "acceptEdits", "auto", "plan", "bypassPermissions", "dontAsk"},
+			"disabled":  claude.ModeLimits(claude.ConfigDir(nil, dir), dir),
+		},
+		string(model.ProviderCodex): {
+			"supported": []string{"default", "acceptEdits", "auto", "plan", "bypassPermissions"},
+			"disabled":  map[string]string{},
+		},
+	}
+	if f.Provider != "" {
+		info, ok := all[string(f.Provider)]
+		if !ok {
+			return result(id, "invalid", fmt.Sprintf("unknown provider %q", f.Provider))
+		}
+		all = map[string]map[string]any{string(f.Provider): info}
+	}
+	return ok(id, "", map[string]any{"providers": all})
 }
 
 // projects groups the tabs by repo root, in the order the first of each

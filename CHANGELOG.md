@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Web protocol: synced `docs/web-protocol.schema.json` with live snapshot and queue fields, added Codex mid-session `Set` and `collaborationMode` plan mode (surfacing plan approval and restoring the pre-plan permission mode on approval), permission mode mapping with `permissionModes` folder limits (keeping Codex `default` workspace-write for older clients), extended approvals (`cancel`, `allow-always`, permissions/MCP elicitations, dangerous-`rm` and `git push` hook metadata, child approvals), `forceStop`, `resume`, `stopBackgroundTask`, live `listModels`, `serviceTier`/`fastMode` and Claude model traits, symlink-checked `listFiles`, `suggest`, `aside`, `compact`, `setGoal` (using Codex's `thread/compact/start` and `thread/goal/*` RPCs where available), skill paths, `limitResume`, user-input metadata, GIF/PDF/document attachments (Codex PDF extraction uses optional `pdftotext`), Bearer-authenticated `POST /_pitwall/upload`, and queued-attachment edits. (ENG-3633)
+
 ## v0.5.7
 
 - Crew: added a segmented **Triage | List** switch in the Crew header (kept per tab, opening on Triage whenever a worker needs you), grouping Triage into Needs you (with in-place numbered answers and **Ask for status** / **Open tab** for silent workers), In flight, Queued, and folded Landed today; redrew List with a six-stage hover-labeled segment bar, readable legend, no side stripe, and a timebox bar that is never red on finished rows; and showed each worker's role face with model badge, role and model words, state, time, and idle reason across both Crew views and the phone Crew sheet. (ENG-3736)

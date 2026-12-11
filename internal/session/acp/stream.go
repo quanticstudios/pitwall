@@ -22,10 +22,11 @@ type stream struct {
 	inputs           map[string]input // open form elicitations
 	unknown          map[string]bool
 
-	modes   bool              // the agent advertised modes: session/set_mode
-	mode    string            // the current mode id
-	options map[string]string // config option category: its id
-	values  map[string]string // select config option id: its current value
+	modes        bool              // the agent advertised modes: session/set_mode
+	mode         string            // the current mode id
+	options      map[string]string // config option category: its id
+	values       map[string]string // select config option id: its current value
+	modelChoices [][2]string       // [id, name] advertised for category "model"
 }
 
 func newStream() *stream {
