@@ -112,7 +112,10 @@ func allMessages() []any {
 		ChatNew{SessionID: "s", Dir: "/repo", Worktree: "fix", Provider: model.ProviderCodex, Model: "m", Prompt: "fix it", Images: []string{"/a.png"}},
 		ChatSend{Chat: "c", Text: "more", How: "steer"},
 		ChatInterrupt{Chat: "c"},
-		ChatProviders{}, ChatProviderList{Providers: []ChatProvider{{ID: "acp:grok", Name: "grok"}}},
+		ChatProviders{}, ChatProviderList{Providers: []ChatProvider{
+			{ID: "acp:grok", Name: "grok"},
+			{ID: "claude", Name: "claude", Path: "/usr/bin/claude", Version: "2.1.0", SignedIn: "no", Fix: "Run `claude login`"},
+		}},
 		ChatApprove{Chat: "c", Request: "r", Decision: "deny", Reason: "no"},
 		ChatAnswer{Chat: "c", Request: "r", Answers: map[string][]string{"q": {"yes"}}, Step: "answer", Target: 1},
 		ChatSet{Chat: "c", Mode: "plan"},

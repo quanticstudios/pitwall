@@ -28,6 +28,9 @@
           "$ref": "#/$defs/listSessions"
         },
         {
+          "$ref": "#/$defs/listProviders"
+        },
+        {
           "$ref": "#/$defs/subscribe"
         },
         {
@@ -435,10 +438,8 @@
           "type": "string"
         },
         "provider": {
-          "enum": [
-            "claude",
-            "codex"
-          ]
+          "type": "string",
+          "description": "A provider id from listProviders (such as claude, codex, antigravity, gemini, opencode, or acp:<name>)."
         },
         "model": {
           "type": "string"
@@ -884,6 +885,23 @@
       },
       "additionalProperties": false
     },
+    "listProviders": {
+      "description": "The managed chat providers available on this daemon, with detected CLI path, version, signed-in state and fix hint.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listProviders"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "listProjects": {
       "description": "The repos of the open tabs.",
       "type": "object",
@@ -1232,6 +1250,13 @@
               "items": {
                 "$ref": "#/$defs/chat"
               }
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/chatProvider"
+              },
+              "description": "listProviders: the managed chat providers on this daemon."
             },
             "sessionId": {
               "type": "string",
@@ -1739,6 +1764,44 @@
         "pinned": {
           "type": "boolean",
           "description": "Pinned in aide's task history; left out when not."
+        }
+      },
+      "additionalProperties": false
+    },
+    "chatProvider": {
+      "description": "One managed chat provider returned by listProviders. Older clients ignore path, version, signed_in and fix.",
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Provider id to pass to start.provider."
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Resolved path to the provider CLI on the daemon's PATH; omitted when missing or not probed."
+        },
+        "version": {
+          "type": "string",
+          "description": "Version reported by the provider CLI; omitted when unavailable."
+        },
+        "signed_in": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown"
+          ],
+          "description": "Sign-in state reported by the provider CLI's status command: yes, no, or unknown."
+        },
+        "fix": {
+          "type": "string",
+          "description": "Short install or login hint when the provider is missing or not signed in."
         }
       },
       "additionalProperties": false

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/fake"
@@ -796,3 +798,155 @@ func TestWebSetJev(t *testing.T) {
 		}
 	}
 }
+
+// TestWebProvidersHostCheckAndStart verifies that the [web] WebSocket listener
+// exposes listProviders (with detected CLI state) and hostCheck, and that start
+// accepts every detected provider as start.provider.
+func TestWebProvidersHostCheckAndStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLIs are shell scripts")
+	}
+	clearProviderEnv(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	writeFakeCLI(t, bin, "claude", `case "$*" in
+--version) echo "2.1.339 (Claude Code)" ;;
+"auth status --json") echo '{"loggedIn":true}' ;;
+esac
+`)
+	writeFakeCLI(t, bin, "codex", `case "$*" in
+--version) echo "codex-cli 0.174.0" ;;
+"login status") echo "Not logged in"; exit 1 ;;
+esac
+`)
+	writeFakeCLI(t, bin, "agy", `case "$*" in
+--version) echo "1.5.26" ;;
+"usage --json") echo '{"status":"SUCCESS"}' ;;
+esac
+`)
+	writeFakeCLI(t, bin, "gemini", `case "$*" in
+--version) echo "0.72.1" ;;
+esac
+`)
+	writeFakeCLI(t, bin, "opencode", `case "$*" in
+--version) echo "opencode v2.4.6" ;;
+"auth list --format json") echo '[{"provider":"anthropic"}]' ;;
+esac
+`)
+
+	var mu sync.Mutex
+	var started []model.Provider
+	stub := anyProviderStub{onStart: func(p model.Provider) {
+		mu.Lock()
+		started = append(started, p)
+		mu.Unlock()
+	}}
+	providers := map[model.Provider]session.Provider{
+		model.ProviderClaude:         stub,
+		model.ProviderCodex:          stub,
+		model.ProviderAntigravity:    stub,
+		model.ProviderGemini:         stub,
+		model.ProviderOpenCode:       stub,
+		model.Provider("acp:custom"): stub,
+	}
+	webPath := filepath.Join(t.TempDir(), "web.json")
+	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		o.WebPath = webPath
+		o.Providers = providers
+	})
+	t.Cleanup(stop)
+	stopWeb := d.serveWeb(config.WebSettings{Enabled: true})
+	if stopWeb == nil {
+		t.Fatal("serveWeb failed")
+	}
+	t.Cleanup(stopWeb)
+	wf, err := web.Read(webPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := strings.TrimSuffix(strings.TrimPrefix(wf.URL, "ws://"), "/ws")
+	c, welcome := dialWebToken(t, addr, wf.Token)
+	caps := welcome["capabilities"].([]any)
+	for _, want := range []string{"listProviders", "hostCheck", "start"} {
+		if !slices.Contains(caps, any(want)) {
+			t.Fatalf("capabilities %v lack %s", caps, want)
+		}
+	}
+
+	r := c.call(map[string]any{"type": "listProviders"})
+	if r["ok"] != true {
+		t.Fatalf("listProviders: %v", r)
+	}
+	listed := at(r, "data.providers").([]any)
+	if len(listed) != len(providers) {
+		t.Fatalf("got %d providers, want %d: %v", len(listed), len(providers), listed)
+	}
+	byID := map[string]map[string]any{}
+	for _, raw := range listed {
+		m := raw.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	if cl := byID["claude"]; cl["version"] != "2.1.339" || cl["signed_in"] != "yes" || cl["path"] == "" {
+		t.Fatalf("claude: %v", cl)
+	}
+	if cx := byID["codex"]; cx["version"] != "0.174.0" || cx["signed_in"] != "no" || cx["fix"] != "Run `codex login`" {
+		t.Fatalf("codex: %v", cx)
+	}
+	if oc := byID["opencode"]; oc["version"] != "2.4.6" || oc["signed_in"] != "yes" {
+		t.Fatalf("opencode: %v", oc)
+	}
+	if ag := byID["antigravity"]; ag["version"] != "1.5.26" || ag["signed_in"] != "yes" {
+		t.Fatalf("antigravity: %v", ag)
+	}
+	if gm := byID["gemini"]; gm["version"] != "0.72.1" || gm["signed_in"] != "unknown" {
+		t.Fatalf("gemini: %v", gm)
+	}
+
+	// hostCheck over WebSocket detects a missing command on the daemon's PATH.
+	hr := c.call(map[string]any{"type": "hostCheck", "cmd": []string{"pitwall-test-no-such-program"}})
+	if hr["ok"] != true {
+		t.Fatalf("hostCheck: %v", hr)
+	}
+	probs := at(hr, "data.problems").([]any)
+	if len(probs) != 1 || !strings.Contains(fmt.Sprint(probs[0]), "not on the daemon's PATH") {
+		t.Fatalf("hostCheck problems: %v", probs)
+	}
+
+	// start accepts every detected provider as start.provider.
+	for _, raw := range listed {
+		id := raw.(map[string]any)["id"].(string)
+		sr := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": id})
+		if sr["ok"] != true || at(sr, "data.sessionId") == nil {
+			t.Fatalf("start provider %q: %v", id, sr)
+		}
+	}
+	mu.Lock()
+	gotStarted := slices.Clone(started)
+	mu.Unlock()
+	if len(gotStarted) != len(providers) {
+		t.Fatalf("started %v, want %d providers", gotStarted, len(providers))
+	}
+}
+
+type anyProviderStub struct {
+	onStart func(model.Provider)
+}
+
+func (p anyProviderStub) Start(_ context.Context, cfg session.Config, _ session.Origin, _ func(session.Event)) (session.Driver, error) {
+	if p.onStart != nil {
+		p.onStart(cfg.Provider)
+	}
+	return anyDriverStub{}, nil
+}
+
+type anyDriverStub struct{}
+
+func (anyDriverStub) Send(context.Context, session.Message) (string, error) { return "t1", nil }
+func (anyDriverStub) Steer(context.Context, session.Message) error          { return session.ErrUnsupported }
+func (anyDriverStub) Interrupt(context.Context) error                       { return nil }
+func (anyDriverStub) Approve(context.Context, string, session.Decision) error {
+	return nil
+}
+func (anyDriverStub) Answer(context.Context, string, map[string][]string) error { return nil }
+func (anyDriverStub) Set(context.Context, session.Settings) error               { return nil }
+func (anyDriverStub) Close(context.Context) error                               { return nil }

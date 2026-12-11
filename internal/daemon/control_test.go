@@ -25,10 +25,10 @@ import (
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
-// controlCommands are the control commands the socket serves.
+// controlCommands are the control commands the socket alone serves.
 var controlCommands = []string{"listTabs", "subscribeTabs", "unsubscribeTabs", "subscribeEvents", "unsubscribeEvents", "readPane", "scrollback", "waitPane",
 	"newTab", "splitPane", "sendPane", "sendKey", "promptPane", "killTab", "renameTab", "detachTab", "focusTab", "tabNew", "tabClose", "setStatus",
-	"worktreeNew", "queueAdd", "queueDrop", "queueList", "hostCheck", "adopt", "fleetSet", "fleetChoose", "fleetCast", "fleetClear"}
+	"worktreeNew", "queueAdd", "queueDrop", "queueList", "adopt", "fleetSet", "fleetChoose", "fleetCast", "fleetClear"}
 
 // controlDaemon serves session work with tabs build (#1, pane p1) and test
 // (#2, pane p2), each running a command, and a worker on box that build

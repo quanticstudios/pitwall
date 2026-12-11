@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Chat providers: `ChatProvider` now reports `path`, `version`, `signed_in` (`yes`, `no`, or `unknown`), and `fix` for Claude Code, Codex, Antigravity (`agy`), Gemini CLI, and OpenCode using each CLI's version and status command with a 30-second cache; the web protocol now exposes `listProviders` and `hostCheck` and accepts every detected provider in `start.provider`. (ENG-3631)
+
 ## v0.5.7
 
 - Crew: added a segmented **Triage | List** switch in the Crew header (kept per tab, opening on Triage whenever a worker needs you), grouping Triage into Needs you (with in-place numbered answers and **Ask for status** / **Open tab** for silent workers), In flight, Queued, and folded Landed today; redrew List with a six-stage hover-labeled segment bar, readable legend, no side stripe, and a timebox bar that is never red on finished rows; and showed each worker's role face with model badge, role and model words, state, time, and idle reason across both Crew views and the phone Crew sheet. (ENG-3736)

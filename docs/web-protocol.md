@@ -94,7 +94,7 @@ for logs only.
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck"]}
 ```
 
 `capabilities` lists every command type this server accepts. A command
@@ -390,6 +390,7 @@ CLI only.
 | --- | --- | --- |
 | `subscribeSessions`, `unsubscribeSessions` | `Hello` at `ChatLevel` and `State` | none |
 | `listSessions` | `ChatList` | `chats` |
+| `listProviders` | `ChatProviders` | `providers` |
 | `subscribe`, `unsubscribe` | `ChatSubscribe`, `ChatUnsubscribe` | none |
 | `read` | `ChatRead` | `seq`, `snapshot`, `deltas` |
 | `start` | `ChatNew` | `sessionId`, `workspaceId` |
@@ -416,6 +417,7 @@ CLI only.
 | `reviewThreads` | the window's Send review comments, without the send | `threads`, `changeRequests` |
 | `prPrompt` | Send failures or Send review comments, without the send | `text` |
 | `mergePR` | the merge dialog's `gh pr merge` | none |
+| `hostCheck` | `HostCheck`, as on the local socket | `problems` |
 
 ### start
 
@@ -427,7 +429,9 @@ CLI only.
 {"type": "result", "id": "5", "ok": true, "data": {"sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "workspaceId": "a1b2c3d4e5f60718"}}
 ```
 
-`dir` and `provider` are required. `dir` is the folder, or the repo a
+`dir` and `provider` are required. `provider` is any provider id from
+`listProviders` (such as `claude`, `codex`, `antigravity`, `gemini`,
+`opencode`, or `acp:<name>`). `dir` is the folder, or the repo a
 worktree is made from. `worktree`, `base` and `branch` are as
 `model.Task`. `name` is the tab's name. The daemon picks the chat id and
 puts the tab in the pitwall session the user used last.
@@ -751,6 +755,34 @@ keeps aide's session id, so aide finds it under the id it already has.
   `archived: true` lists it, and [`unarchive`](#archive-and-unarchive)
   makes it live. A daemon that keeps no chats on disk answers
   `unsupported`.
+
+### listProviders
+
+Returns the managed chat providers configured on the daemon, sorted by
+`id`. For built-in CLIs (`claude`, `codex`, `antigravity`, `gemini`,
+`opencode`), the daemon probes only each CLI's own version and status
+command (never reading credential files, starting a session or login, or
+sending tokens) and caches the result for 30 seconds. Custom `acp:*`
+providers are listed without running their command or exposing launch
+configuration. Older clients ignore the optional `path`, `version`,
+`signed_in` and `fix` fields.
+
+```json
+{"type": "listProviders", "id": "16"}
+```
+
+```json
+{"type": "result", "id": "16", "ok": true, "data": {"providers": [{"id": "antigravity", "name": "antigravity", "path": "/usr/bin/agy", "version": "1.5.26", "signed_in": "yes"}, {"id": "claude", "name": "claude", "path": "/usr/bin/claude", "version": "2.1.339", "signed_in": "yes"}, {"id": "codex", "name": "codex", "path": "/usr/bin/codex", "version": "0.174.0", "signed_in": "no", "fix": "Run `codex login`"}, {"id": "gemini", "name": "gemini", "path": "/usr/bin/gemini", "version": "0.72.1", "signed_in": "unknown"}, {"id": "opencode", "name": "opencode", "path": "/usr/bin/opencode", "version": "2.4.6", "signed_in": "yes"}]}}
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | provider id to pass to `start.provider` |
+| `name` | display name (`id` without any `acp:` prefix) |
+| `path` | resolved CLI path on the daemon's `PATH`; omitted when missing or not probed |
+| `version` | version string from the CLI; omitted when unavailable |
+| `signed_in` | `"yes"`, `"no"`, or `"unknown"`; omitted when not probed |
+| `fix` | short install or login hint when missing or not signed in; omitted when ready |
 
 ### listProjects and listWorktrees
 
@@ -1417,6 +1449,7 @@ while more than one session is open.
 
 ### hostCheck
 
+Available on both WebSocket and the [local socket](#local-socket).
 `hostCheck` answers what would stop a worker with these fields from
 starting on this machine: `cmd` or a `preset`'s agent on the daemon's
 `PATH`, its hooks and login, with `guard` the guard's check, and with

@@ -67,9 +67,16 @@ type Control interface {
 	CheckStart(ctx context.Context, m proto.HostCheck) []proto.HostProblem
 }
 
+// HostChecker checks whether a worker can start on this machine without
+// mutating the daemon. Both transports can serve hostCheck when set.
+type HostChecker interface {
+	Settings() config.Settings
+	CheckStart(ctx context.Context, m proto.HostCheck) []proto.HostProblem
+}
+
 var controlCommands = []string{"listTabs", "subscribeTabs", "unsubscribeTabs", "subscribeEvents", "unsubscribeEvents", "readPane", "scrollback", "waitPane",
 	"newTab", "splitPane", "sendPane", "sendKey", "promptPane", "killTab", "renameTab", "detachTab", "focusTab", "tabNew", "tabClose", "setStatus",
-	"worktreeNew", "queueAdd", "queueDrop", "queueList", "hostCheck", "adopt"}
+	"worktreeNew", "queueAdd", "queueDrop", "queueList", "adopt"}
 
 // The control limits. Vars for tests.
 var (
@@ -787,8 +794,6 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 		if t, err = queuedTask(st, r.Session, r.Task); err == nil {
 			err = s.Control.Do(ctx, proto.DropTask{ID: t.ID})
 		}
-	case "hostCheck":
-		data, err = s.hostCheck(ctx, r.Dir, r.Repo, r.Clone, r.Preset, r.Cmd, r.Guard)
 	case "adopt":
 		data, err = s.adopt(ctx, st, r.Session, r.Tab, r.IDs, r.All)
 	case "newTab":
@@ -941,7 +946,6 @@ var driveFields = map[string][]string{
 	"queueAdd":    {"session", "dir", "cmd", "preset", "model", "at", "every", "worktree"},
 	"queueList":   {"session"},
 	"queueDrop":   {"session", "task"},
-	"hostCheck":   {"dir", "repo", "clone", "cmd", "preset", "guard"},
 	"adopt":       {"tab", "session", "ids", "all"},
 }
 
@@ -1415,27 +1419,62 @@ func queuedTask(st model.State, session, task string) (model.Task, error) {
 	return t, nil
 }
 
-// hostCheck answers what would stop a worker that newTab or worktreeNew
-// starts with these fields from starting on this machine, as the check
-// pitwall new --host asks a host for.
-func (s *Server) hostCheck(ctx context.Context, dir, repo, clone, preset string, cmd []string, guarded bool) (map[string]any, error) {
-	for _, p := range []string{dir, repo} {
+// hostCheckCommand runs hostCheck on either transport when HostCheck is set,
+// or on the local socket via Control.
+func (s *Server) hostCheckCommand(c *conn, typ, id string, msg []byte) bool {
+	if typ != "hostCheck" {
+		return false
+	}
+	hc := s.HostCheck
+	if hc == nil && c.lines {
+		hc = s.Control
+	}
+	if hc == nil {
+		return false
+	}
+	var r struct {
+		envelope
+		Dir    string   `json:"dir"`
+		Repo   string   `json:"repo"`
+		Clone  string   `json:"clone"`
+		Cmd    []string `json:"cmd"`
+		Preset string   `json:"preset"`
+		Guard  bool     `json:"guard"`
+	}
+	if err := decode(msg, &r); err != nil {
+		c.reply(result(id, "invalid", fmt.Sprintf("hostCheck: %v", err)))
+		return true
+	}
+	for _, p := range []string{r.Dir, r.Repo} {
 		if p != "" && p != "~" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "~/") {
-			return nil, ctlErr{"invalid", "dir and repo are absolute paths, or start with ~/ for the daemon's home folder"}
+			c.reply(result(id, "invalid", "dir and repo are absolute paths, or start with ~/ for the daemon's home folder"))
+			return true
 		}
 	}
-	cmd, vars, err := control.Launch(s.Control.Settings(), preset, guarded, cmd)
+	cmd, vars, err := control.Launch(hc.Settings(), r.Preset, r.Guard, r.Cmd)
 	if err != nil {
-		return nil, ctlErr{"invalid", err.Error()}
+		c.reply(result(id, "invalid", err.Error()))
+		return true
 	}
-	if len(cmd) == 0 && repo == "" {
-		return nil, ctlErr{"invalid", "hostCheck needs cmd, preset or repo"}
+	if len(cmd) == 0 && r.Repo == "" {
+		c.reply(result(id, "invalid", "hostCheck needs cmd, preset or repo"))
+		return true
 	}
-	problems := []map[string]any{}
-	for _, p := range s.Control.CheckStart(ctx, proto.HostCheck{Cmd: cmd, Env: vars, Repo: repo, Clone: clone, Cwd: dir}) {
-		problems = append(problems, map[string]any{"what": logs.Redact(p.What), "fix": logs.Redact(p.Fix), "warn": p.Warn})
+	req := proto.HostCheck{Cmd: cmd, Env: vars, Repo: r.Repo, Clone: r.Clone, Cwd: r.Dir}
+	ctx := s.ctlOf(c).ctx
+	run := func() {
+		problems := []map[string]any{}
+		for _, p := range hc.CheckStart(ctx, req) {
+			problems = append(problems, map[string]any{"what": logs.Redact(p.What), "fix": logs.Redact(p.Fix), "warn": p.Warn})
+		}
+		c.reply(ok(id, "", map[string]any{"problems": problems}))
 	}
-	return map[string]any{"problems": problems}, nil
+	if c.lines {
+		run()
+	} else {
+		go run()
+	}
+	return true
 }
 
 // adopt makes tab the parent of orphans of its session on this machine,

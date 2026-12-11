@@ -345,7 +345,11 @@ const Version = 18
 //
 // Level 133 added Workspace.FocusedAt: when a window last showed the tab's
 // agent focused, which the agent switcher orders by.
-const Level = 133
+//
+// Level 134 added ChatProvider.Path, Version, SignedIn and Fix so provider
+// discovery reports CLI availability and sign-in state; older clients ignore
+// them.
+const Level = 134
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -2002,9 +2006,14 @@ type ChatProviderList struct{ Providers []ChatProvider }
 
 // ChatProvider is a selectable provider. Runtime capabilities are negotiated
 // at Start, so this list makes no promise about support for session/load.
+// SignedIn is "yes", "no", "unknown", or "" when not probed.
 type ChatProvider struct {
-	ID   model.Provider `json:"id"`
-	Name string         `json:"name"`
+	ID       model.Provider `json:"id"`
+	Name     string         `json:"name"`
+	Path     string         `json:"path,omitempty"`
+	Version  string         `json:"version,omitempty"`
+	SignedIn string         `json:"signed_in,omitempty"`
+	Fix      string         `json:"fix,omitempty"`
 }
 
 // RemoteDevTab is a remote worktree tab's dev-proxy routing entry.

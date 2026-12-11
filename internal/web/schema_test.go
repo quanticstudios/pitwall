@@ -390,6 +390,7 @@ func TestRejects(t *testing.T) {
 		{"status without running", delta(`"seq": 2, "type": "status", "status": "done", "sessionState": "ready", "detail": null, "lastCompletedAt": null`), `missing "running"`},
 		{"bad sessionState", delta(`"seq": 2, "type": "status", "status": "done", "sessionState": "idle", "running": false, "detail": null, "lastCompletedAt": null`), `not one of`},
 		{"image without data", `{"type": "send", "id": "1", "sessionId": "s", "text": "x", "attachments": [{"kind": "image", "id": "a", "name": "a.png", "mimeType": "image/png", "sizeBytes": 3}]}`, `missing "data"`},
+		{"bad provider signed_in", `{"type": "result", "id": "1", "ok": true, "data": {"providers": [{"id": "claude", "name": "claude", "signed_in": "maybe"}]}}`, `not one of`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var v any
@@ -404,6 +405,34 @@ func TestRejects(t *testing.T) {
 				t.Errorf("errors do not mention %q:\n%s", c.want, all)
 			}
 		})
+	}
+}
+
+func TestProvidersAndStartSchema(t *testing.T) {
+	root := loadSchema(t)
+	valid := []string{
+		`{"type": "listProviders", "id": "p1"}`,
+		`{"type": "result", "id": "p1", "ok": true, "data": {"providers": [
+			{"id": "claude", "name": "claude", "path": "/usr/bin/claude", "version": "2.1.339", "signed_in": "yes"},
+			{"id": "codex", "name": "codex", "path": "/usr/bin/codex", "version": "0.174.0", "signed_in": "no", "fix": "Run ` + "`codex login`" + `"},
+			{"id": "antigravity", "name": "antigravity", "path": "/usr/bin/agy", "version": "1.5.26", "signed_in": "yes"},
+			{"id": "gemini", "name": "gemini", "path": "/usr/bin/gemini", "version": "0.72.1", "signed_in": "unknown"},
+			{"id": "opencode", "name": "opencode", "signed_in": "unknown", "fix": "Install OpenCode and add ` + "`opencode`" + ` to PATH"},
+			{"id": "acp:custom", "name": "custom"}
+		]}}`,
+		`{"type": "start", "id": "s1", "dir": "/home/me/src/pitwall", "provider": "antigravity"}`,
+		`{"type": "start", "id": "s2", "dir": "/home/me/src/pitwall", "provider": "gemini"}`,
+		`{"type": "start", "id": "s3", "dir": "/home/me/src/pitwall", "provider": "opencode"}`,
+		`{"type": "start", "id": "s4", "dir": "/home/me/src/pitwall", "provider": "acp:custom"}`,
+	}
+	for i, raw := range valid {
+		var v any
+		if err := json.Unmarshal([]byte(raw), &v); err != nil {
+			t.Fatalf("case %d: %v", i, err)
+		}
+		if errs := validate(root, root, v, fmt.Sprintf("case[%d]", i)); len(errs) > 0 {
+			t.Errorf("case %d failed validation:\n%s", i, strings.Join(errs, "\n"))
+		}
 	}
 }
 
