@@ -24,6 +24,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/claude"
 	"github.com/quanticstudios/pitwall/internal/session/fake"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
@@ -939,5 +940,28 @@ func TestWebListFiles(t *testing.T) {
 	rAll := c.call(map[string]any{"type": "listFiles", "sessionId": id})
 	if strings.Contains(fmt.Sprint(rAll), "escape.txt") {
 		t.Fatalf("symlink escaped chat dir: %v", rAll)
+	}
+}
+
+func TestWebSuggest(t *testing.T) {
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: fake.New(fake.Options{})}
+		o.SuggestNext = func() bool { return true }
+	})
+	t.Setenv(claude.CommandEnv, fakeAgent(t, "claude", `printf '"Run the tests"\n'`))
+	c := dialWeb(t, addr, "aide")
+	dir := t.TempDir()
+	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "prompt": "hello"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	waitUntil(t, "turn done", func() bool { return at(read(), "data.snapshot.turns.0.state") == "completed" })
+	turnID := at(read(), "data.snapshot.turns.0.id").(string)
+
+	res := c.call(map[string]any{"type": "suggest", "sessionId": id, "turnId": turnID})
+	if res["ok"] != true || at(res, "data.text") != "Run the tests" {
+		t.Fatalf("suggest = %v, want Run the tests", res)
 	}
 }

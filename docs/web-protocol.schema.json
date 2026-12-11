@@ -97,6 +97,9 @@
           "$ref": "#/$defs/listFiles"
         },
         {
+          "$ref": "#/$defs/suggest"
+        },
+        {
           "$ref": "#/$defs/checkpoints"
         },
         {
@@ -3824,6 +3827,31 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 500
+        }
+      },
+      "additionalProperties": false
+    },
+    "suggest": {
+      "description": "Predict the next prompt for an idle chat after turnId (ChatSuggest).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "turnId"
+      ],
+      "properties": {
+        "type": {
+          "const": "suggest"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
         }
       },
       "additionalProperties": false
