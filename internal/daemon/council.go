@@ -244,11 +244,12 @@ func (d *Daemon) councilTurn(pane, reply string, now time.Time) {
 	}
 }
 
-// councilGone fails the seat in pane of w's council, its pane gone.
+// councilGone fails the seat in pane of w's council, its pane gone for reason.
 // Callers hold d.mu.
-func (d *Daemon) councilGone(w *model.Workspace, pane string) {
-	if w.Council.Seat(pane) != nil {
-		d.councilStep(w, council.SeatGone(w.Council, pane, "its pane closed", time.Now()), time.Now())
+func (d *Daemon) councilGone(w *model.Workspace, pane, reason string) {
+	if w != nil && w.Council.Seat(pane) != nil {
+		now := time.Now()
+		d.councilStep(w, council.SeatGone(w.Council, pane, reason, now), now)
 	}
 }
 
@@ -374,9 +375,10 @@ func (d *Daemon) stopCouncil(m proto.CouncilStop) error {
 // handles for the caller to close outside d.mu, which it holds.
 func (d *Daemon) closeSeats(c *model.Council) []Pane {
 	var closing []Pane
-	for _, s := range c.Seats {
-		if s.Pane != "" {
-			closing = append(closing, d.removePane(s.Pane)...)
+	for i := range c.Seats {
+		if pane := c.Seats[i].Pane; pane != "" {
+			c.Seats[i].Pane = ""
+			closing = append(closing, d.removePane(pane)...)
 		}
 	}
 	return closing

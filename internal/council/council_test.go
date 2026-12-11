@@ -46,12 +46,15 @@ func TestBrief(t *testing.T) {
 
 func TestParsePosition(t *testing.T) {
 	for in, want := range map[string]string{
-		"Long answer.\n\nPosition: Postgres row":         "Postgres row",
-		"x\n**Position:** keep the delivery row\n":       "keep the delivery row",
-		"Position: first\nmore\nposition: second":        "second",
-		"- Position: Redis stream.":                      "Redis stream.",
-		"No position line here":                          "",
-		"The position: of the row matters\nPosition: up": "up",
+		"Long answer.\n\nPosition: Postgres row":                                  "Postgres row",
+		"x\n**Position:** keep the delivery row\n":                                "keep the delivery row",
+		"Position: first\nmore\nposition: second":                                 "second",
+		"- Position: Redis stream.":                                               "Redis stream.",
+		"No position line here":                                                   "",
+		"The position: of the row matters\nPosition: up":                          "up",
+		"```css\n.header {\n  position: sticky;\n}\n```":                          "",
+		"```css\n.header {\n  position: sticky;\n}\n```\nPosition: Sticky header": "Sticky header",
+		"Position: Postgres row\n```css\n.box {\n  position: relative;\n}\n```":   "Postgres row",
 	} {
 		if got := ParsePosition(in); got != want {
 			t.Errorf("ParsePosition(%q) = %q, want %q", in, got, want)
@@ -69,6 +72,9 @@ func TestParseRepliesTo(t *testing.T) {
 	}
 	if got := ParseRepliesTo("Fair point.", others); !slices.Equal(got, others) {
 		t.Errorf("none named defaults to all others: %q", got)
+	}
+	if got := ParseRepliesTo("```\nReplying to: Fable\n```\nFair point.", others); !slices.Equal(got, others) {
+		t.Errorf("fenced replying-to must be ignored: %q", got)
 	}
 }
 
@@ -198,13 +204,14 @@ func TestOneRound(t *testing.T) {
 }
 
 // A seat whose pane goes fails; the rest go on without it, and a chair
-// that goes hands the verdict to the next active seat.
+// that exits while writing the verdict ends the council with no verdict
+// instead of promoting another seat, keeping the completed rounds intact.
 func TestSeatGone(t *testing.T) {
 	c := sitting(2, false)
-	if s := SeatGone(c, "n", "its pane exited", t0); s != Wait || c.Seats[2].State != model.SeatFailed || c.Seats[2].Reason != "its pane exited" {
+	if s := SeatGone(c, "n", "Pane exited", t0); s != Wait || c.Seats[2].State != model.SeatFailed || c.Seats[2].Reason != "Pane exited" {
 		t.Fatalf("gone mid-round: %v %+v", s, c.Seats[2])
 	}
-	if len(c.Errors) != 1 || c.Errors[0] != "Neon: its pane exited" {
+	if len(c.Errors) != 1 || c.Errors[0] != "Neon: Pane exited" {
 		t.Errorf("errors %q", c.Errors)
 	}
 	TurnEnded(c, "f", "Position: x", t0)
@@ -215,19 +222,37 @@ func TestSeatGone(t *testing.T) {
 	if s := TurnEnded(c, "a", "Position: x", t0); s != Chair {
 		t.Fatalf("chair: %v", s)
 	}
-	if s := SeatGone(c, "f", "its pane exited", t0); s != Chair || c.Chair != "Astra" || c.Seats[1].State != model.SeatWriting || c.Seats[1].Turns[len(c.Seats[1].Turns)-1].Round != 3 {
-		t.Fatalf("chair gone: %v %s %+v", s, c.Chair, c.Seats[1])
+	// Chair exits while writing the verdict: no verdict, no promotion, rounds kept.
+	if s := SeatGone(c, "f", "Pane exited", t0); s != Fail || c.Phase != model.CouncilFailed || c.Ended.IsZero() || c.Verdict != nil {
+		t.Fatalf("chair gone: step=%v phase=%s ended=%v verdict=%v", s, c.Phase, c.Ended, c.Verdict)
 	}
-	if s := SeatGone(c, "a", "its pane exited", t0); s != Fail || c.Phase != model.CouncilFailed || c.Ended.IsZero() {
-		t.Errorf("no seat left: %v %s", s, c.Phase)
+	if c.Chair != "Fable" || c.Seats[0].State != model.SeatFailed || c.Seats[0].Reason != "Pane exited" {
+		t.Fatalf("chair state: chair=%q seat=%+v", c.Chair, c.Seats[0])
+	}
+	if c.Seats[1].State != model.SeatDone || len(c.Seats[1].Turns) != 2 || len(c.Seats[0].Turns) != 3 {
+		t.Fatalf("rounds not kept or another seat promoted: fable=%+v astra=%+v", c.Seats[0], c.Seats[1])
 	}
 	if s := SeatGone(c, "a", "again", t0); s != Wait {
 		t.Errorf("an ended council: %v", s)
 	}
 
+	// If the configured chair fails before chairing starts, the surviving seat chairs.
+	c = sitting(2, true)
+	SeatGone(c, "f", "Pane exited", t0)
+	if s := TurnEnded(c, "a", "Position: x", t0); s != Chair || c.Phase != model.CouncilChairing || c.Chair != "Astra" {
+		t.Errorf("configured chair failed before chairing: %v %s chair=%q", s, c.Phase, c.Chair)
+	}
+
+	// If all active seats fail in round 1, the council fails.
+	c = sitting(2, true)
+	SeatGone(c, "f", "Pane exited", t0)
+	if s := SeatGone(c, "a", "Pane exited", t0); s != Fail || c.Phase != model.CouncilFailed || c.Ended.IsZero() {
+		t.Errorf("no seat left: %v %s", s, c.Phase)
+	}
+
 	// With one seat left after round 1 there is no one to rebut: it chairs.
 	c = sitting(2, true)
-	SeatGone(c, "a", "its pane exited", t0)
+	SeatGone(c, "a", "Pane exited", t0)
 	if s := TurnEnded(c, "f", "Position: x", t0); s != Chair || c.Phase != model.CouncilChairing {
 		t.Errorf("one seat left: %v %s", s, c.Phase)
 	}

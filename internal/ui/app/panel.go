@@ -195,6 +195,7 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 			delete(p.autoOpened, id)
 			delete(p.pendingOpen, id)
 			delete(p.tabView, id)
+			p.view.DropCouncilTab(id)
 		}
 	}
 	for cid := range p.chatSubs {

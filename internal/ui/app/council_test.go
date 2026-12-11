@@ -314,6 +314,68 @@ func TestCouncilLineDismiss(t *testing.T) {
 	}
 }
 
+// Switching tabs in the window keeps each tab's Council tab open and preserves
+// what is expanded inside it when returning to the first tab.
+func TestCouncilSwitchTabsKeepsView(t *testing.T) {
+	now := time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC)
+	fb := NewFakeBackend()
+	fb.st = model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "main", UsedAt: now, Order: []string{"w1", "w2"}}},
+		Workspaces: []model.Workspace{
+			{
+				ID: "w1", SessionID: "s1", Name: "one", NameSet: true,
+				ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p1"}}},
+				Council: &model.Council{
+					Pane: "p1", Chair: "Fable", Rounds: 2, Phase: model.CouncilAnswers, Started: now.Add(-30 * time.Second),
+					Question: "Should due retries queue in Postgres on the delivery row, or in a Redis stream?\nWe send about 40k webhooks a day and retry six times over 2 h 50 min.",
+					Seats: []model.CouncilSeat{
+						{Name: "Fable", Provider: model.ProviderClaude, Pane: "s1", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-30 * time.Second)}}},
+						{Name: "Sol", Provider: model.ProviderCodex, State: model.SeatSatOut, Reason: "weekly usage 91%, over the 85% line"},
+					},
+				},
+			},
+			{
+				ID: "w2", SessionID: "s1", Name: "two", NameSet: true,
+				ActiveTab: "t2", Tabs: []model.Tab{{ID: "t2", Layout: &layout.Node{Pane: "p2"}}},
+			},
+		},
+		Panes: []model.Pane{
+			{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+			{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderClaude},
+		},
+	}
+	u := &ui{
+		b:     fb,
+		th:    theme.Dark(),
+		panes: map[string]*paneUI{},
+		nav:   nav{keys: aide, workspace: "w1", panelOpen: true},
+	}
+	var r input.Router
+	var ops op.Ops
+	at := now
+	frame := func() {
+		ops.Reset()
+		at = at.Add(time.Second)
+		u.layout(gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(1440, 800)), Now: at})
+		r.Frame(&ops)
+	}
+
+	u.openCouncil(&fb.st, "w1")
+	frame()
+	frame()
+	if u.panel.view.View() != panel.ViewCouncil {
+		t.Fatalf("w1 view = %q, want council", u.panel.view.View())
+	}
+	// Switch to w2 (no council, Timeline view) and back to w1.
+	u.nav.selectWorkspace(&fb.st, "w2", "")
+	frame()
+	u.nav.selectWorkspace(&fb.st, "w1", "")
+	frame()
+	if u.panel.view.View() != panel.ViewCouncil {
+		t.Fatalf("w1 view after return = %q, want council", u.panel.view.View())
+	}
+}
+
 // TestCouncilLineShots renders the chat's council bar (sitting with animated
 // spinner and verdict ready with the × dismiss button) in dark and light themes
 // into $PITWALL_RENDER_DIR.
@@ -364,16 +426,30 @@ func TestCouncilLineShots(t *testing.T) {
 			Verdict: &model.CouncilVerdict{Chair: "Fable", Raw: "Use Postgres."},
 		},
 	}
+	satOutWS := model.Workspace{
+		ID: "w3", SessionID: "s1", ActiveTab: "t1", Tabs: []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p3"}}},
+		Council: &model.Council{
+			Phase: model.CouncilAnswers, Rounds: 2, Chair: "Fable", Started: now.Add(-40 * time.Second),
+			Seats: []model.CouncilSeat{
+				{Name: "Fable", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-40 * time.Second)}}},
+				{Name: "Sol", State: model.SeatSatOut, Reason: "weekly usage 91%, over the 85% line"},
+				{Name: "Neon", State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: now.Add(-40 * time.Second)}}},
+			},
+		},
+	}
 	st := &model.State{
-		Workspaces: []model.Workspace{sittingWS, doneWS},
+		Workspaces: []model.Workspace{sittingWS, doneWS, satOutWS},
 		Panes:      []model.Pane{{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude}},
 	}
-	// Give w2 its own agent pane so Reviewed resolves "Claude".
-	st.Panes = append(st.Panes, model.Pane{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderClaude})
+	// Give w2 and w3 their own agent panes so Reviewed resolves "Claude".
+	st.Panes = append(st.Panes,
+		model.Pane{ID: "p2", WorkspaceID: "w2", Provider: model.ProviderClaude},
+		model.Pane{ID: "p3", WorkspaceID: "w3", Provider: model.ProviderClaude},
+	)
 	doneWS.Tabs = []model.Tab{{ID: "t1", Layout: &layout.Node{Pane: "p2"}}}
 
 	scale := float32(2)
-	dp := image.Pt(640, 112)
+	dp := image.Pt(640, 156)
 	size := image.Pt(int(float32(dp.X)*scale), int(float32(dp.Y)*scale))
 	for tn, th := range themes {
 		win, err := headless.NewWindow(size.X, size.Y)
@@ -388,6 +464,7 @@ func TestCouncilLineShots(t *testing.T) {
 		gl.Inset{Top: 12}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
 			return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
 				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.councilLine(gtx, st, &sittingWS) }),
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.councilLine(gtx, st, &satOutWS) }),
 				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.councilLine(gtx, st, &doneWS) }),
 			)
 		})
