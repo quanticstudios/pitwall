@@ -247,6 +247,105 @@ func (h chatHub) WatchList(s web.Sink, on bool) {
 }
 
 var _ web.Forge = chatHub{}
+var _ web.ChatStopControls = chatHub{}
+
+// ForceStop kills the chat's provider process without archiving the chat
+// and marks any running turn interrupted (PG-6).
+func (h chatHub) ForceStop(ctx context.Context, id string) error {
+	return h.on(id, func(c *chat) {
+		c.cfg.Held = true
+		c.stop("force-stop")
+		for _, a := range slices.Clone(c.snap.PendingApprovals) {
+			c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: a.ID})
+		}
+		for _, in := range slices.Clone(c.snap.PendingUserInputs) {
+			c.reduce(session.Event{Type: session.EventInputResolved, RequestID: in.ID})
+		}
+		for _, t := range c.snap.Turns {
+			if t.State == session.TurnRunning {
+				c.reduce(session.Event{Type: session.EventTurnCompleted, TurnID: t.ID, State: session.TurnInterrupted})
+			}
+		}
+		c.reduce(session.Event{Type: session.EventState, State: session.StateStopped, Detail: "Force stopped"})
+		c.save()
+		h.d.chatChanged(c)
+	})
+}
+
+// Resume releases a held queue or continues a stopped/interrupted idle chat
+// without requiring a new prompt (PG-6).
+func (h chatHub) Resume(ctx context.Context, id string) (turnID, message string, err error) {
+	var rerr error
+	err = h.on(id, func(c *chat) {
+		switch {
+		case c.cfg.Held && len(c.cfg.Queue) > 0:
+			turnID, message, rerr = h.d.chatQueue(ctx, c, proto.ChatQueue{Chat: id, Action: "resume"})
+		case c.snap.Busy():
+			rerr = chatError{"conflict", "chat is already running"}
+		default:
+			turnID, message, rerr = h.d.chatSend(ctx, c, session.Message{ID: newUUID(), Text: "Continue where you left off"}, "")
+		}
+		c.save()
+		h.d.chatChanged(c)
+	})
+	if err == nil {
+		err = rerr
+	}
+	return turnID, message, err
+}
+
+type backgroundTaskStopper interface {
+	StopBackgroundTask(ctx context.Context, taskID string) error
+}
+
+// StopBackgroundTask stops a running background shell or subagent tool call
+// in the chat's active turn (PG-6).
+func (h chatHub) StopBackgroundTask(ctx context.Context, id, taskID string) error {
+	var rerr error
+	err := h.on(id, func(c *chat) {
+		var matches []session.ToolCall
+		for _, it := range c.snap.Content {
+			t := it.Tool
+			if t == nil {
+				continue
+			}
+			running := t.Background == "running" || (t.Status == "running" && (t.ToolName == "Task" || t.ToolName == "Agent"))
+			if !running {
+				continue
+			}
+			if taskID == "" || t.CallID == taskID {
+				matches = append(matches, *t)
+			}
+		}
+		if len(matches) == 0 {
+			rerr = chatError{"not-found", "no matching running background task"}
+			return
+		}
+		if taskID == "" && len(matches) > 1 {
+			rerr = invalid("%d background tasks are running: pass taskId", len(matches))
+			return
+		}
+		target := matches[0]
+		if stopper, ok := c.drv.(backgroundTaskStopper); ok {
+			if err := stopper.StopBackgroundTask(ctx, target.CallID); err != nil {
+				rerr = err
+				return
+			}
+		}
+		if target.Background == "running" {
+			target.Background = "killed"
+		}
+		if target.Status == "running" {
+			target.Status = "failed"
+		}
+		c.reduce(session.Event{Type: session.EventContent, ItemID: target.CallID, Kind: session.KindToolCall, Tool: &target})
+		h.d.chatChanged(c)
+	})
+	if err == nil {
+		err = rerr
+	}
+	return err
+}
 
 func (h chatHub) PRs() map[string]model.PR {
 	h.d.mu.Lock()
