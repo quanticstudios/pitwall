@@ -12,6 +12,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/store"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
@@ -309,6 +310,16 @@ func (d *Daemon) armResume(id string, r *resume, now time.Time) {
 		r.send = func(text string) error { return d.typeLine(id, p, text, "nothing to type") }
 	} else {
 		r.send = func(text string) error { return d.chatResume(id, text) }
+		if c := d.chats[id]; c != nil {
+			stamp := session.Stamp(r.at)
+			go c.do(func() {
+				if c.snap.UsageLimit != nil && (c.snap.UsageLimit.ContinuesAt == nil || *c.snap.UsageLimit.ContinuesAt != stamp) {
+					lim := *c.snap.UsageLimit
+					lim.ContinuesAt = &stamp
+					c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
+				}
+			})
+		}
 	}
 	r.stop = resumeAfter(max(0, r.at.Sub(now)), func() { d.fireResume(id, r) })
 	if d.lim.pending == nil {

@@ -350,10 +350,11 @@ type QueuedInput struct {
 
 // UsageLimit is the rejected limit aide's thread banner displays.
 type UsageLimit struct {
-	Provider model.Provider `json:"provider"`
-	LimitID  string         `json:"limitId"`
-	Label    string         `json:"label"`
-	ResetsAt *string        `json:"resetsAt"`
+	Provider    model.Provider `json:"provider"`
+	LimitID     string         `json:"limitId"`
+	Label       string         `json:"label"`
+	ResetsAt    *string        `json:"resetsAt"`
+	ContinuesAt *string        `json:"continuesAt,omitempty"` // scheduled auto-resume timestamp; pitwall's
 }
 
 // Usage is aide's ManagedSessionUsage.

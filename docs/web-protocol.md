@@ -530,10 +530,23 @@ The config remains the durable queue; loading an older config-only queue
 publishes it into the snapshot before a read.
 
 A rejected provider limit sets `usageLimit` on the snapshot with `provider`,
-`limitId`, a display `label`, and `resetsAt` as an ISO timestamp or null.
+`limitId`, a display `label`, `resetsAt` as an ISO timestamp or null, and
+optional `continuesAt` when an auto-resume is scheduled.
 A `limit` delta carries this object in `limit`, or null to clear it.
 It survives the failed turn and clears on the next `turn.started`.
 Non-rejected quota observations do not replace it.
+
+### limitResume
+
+```json
+{"type": "limitResume", "id": "11i", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "action": "snooze", "snoozeSeconds": 300}
+```
+
+Controls per-chat post-usage-limit auto-resume: `schedule` arms a continue
+at `at` (or `resetsAt` plus the daemon's resume delay), `snooze` delays the
+scheduled continue by `snoozeSeconds` (default 300), and `cancel` drops the
+scheduled continue. Updates `snapshot.usageLimit.continuesAt` via a `limit`
+delta and returns `data.continuesAt` when scheduled.
 
 A pane chat's snapshot also carries `live`: items its agent's terminal
 shows before the transcript has them, drawn after `content`. They are the

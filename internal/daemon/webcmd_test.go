@@ -1017,3 +1017,47 @@ func TestWebAsideCompactAndGoal(t *testing.T) {
 		t.Fatalf("driver calls = %q, want send /compact keep tests", got)
 	}
 }
+
+func TestWebLimitResume(t *testing.T) {
+	prov := &stubProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "prompt": "hi"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	drv := prov.driver(t)
+	resets := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second)
+	drv.event(session.Event{Type: session.EventLimit, Limit: &session.Limit{Rejected: true, Resets: resets}})
+	drv.end(session.TurnFailed)
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	waitUntil(t, "usage limit", func() bool { return at(read(), "data.snapshot.usageLimit.resetsAt") != nil })
+
+	// Schedule auto-resume.
+	rSched := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "schedule"})
+	if rSched["ok"] != true || at(rSched, "data.continuesAt") == nil {
+		t.Fatalf("schedule = %v", rSched)
+	}
+	schedAt := at(rSched, "data.continuesAt").(string)
+	if got := at(read(), "data.snapshot.usageLimit.continuesAt"); got != schedAt {
+		t.Fatalf("snapshot continuesAt = %v, want %v", got, schedAt)
+	}
+
+	// Snooze extends continuesAt.
+	rSnooze := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "snooze", "snoozeSeconds": 600})
+	if rSnooze["ok"] != true || at(rSnooze, "data.continuesAt") == schedAt {
+		t.Fatalf("snooze = %v (same as %s)", rSnooze, schedAt)
+	}
+
+	// Cancel clears continuesAt.
+	rCancel := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "cancel"})
+	if rCancel["ok"] != true {
+		t.Fatalf("cancel = %v", rCancel)
+	}
+	if got := at(read(), "data.snapshot.usageLimit.continuesAt"); got != nil {
+		t.Fatalf("after cancel continuesAt = %v, want nil", got)
+	}
+}

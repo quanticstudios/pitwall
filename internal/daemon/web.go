@@ -254,6 +254,78 @@ var _ web.ChatStopControls = chatHub{}
 var _ web.ModelCatalog = chatHub{}
 var _ web.ChatSuggester = chatHub{}
 var _ web.ChatSlashControls = chatHub{}
+var _ web.LimitResumeControls = chatHub{}
+
+// LimitResume schedules, cancels, or snoozes a chat's post-usage-limit
+// auto-resume and reflects continuesAt on Snapshot.usageLimit (PG-13).
+func (h chatHub) LimitResume(ctx context.Context, sessionID, action string, at time.Time, snoozeSeconds int) (*string, error) {
+	switch action {
+	case "schedule", "cancel", "snooze":
+	default:
+		return nil, invalid("unknown limitResume action %q: want schedule, cancel or snooze", action)
+	}
+	var out *string
+	var rerr error
+	err := h.on(sessionID, func(c *chat) {
+		now := resumeNow()
+		switch action {
+		case "cancel":
+			h.d.mu.Lock()
+			if h.d.dropResume(sessionID) {
+				h.d.changed()
+			}
+			h.d.mu.Unlock()
+			if c.snap.UsageLimit != nil {
+				lim := *c.snap.UsageLimit
+				lim.ContinuesAt = nil
+				c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
+			}
+		case "schedule", "snooze":
+			target := at
+			if action == "snooze" {
+				if snoozeSeconds <= 0 {
+					snoozeSeconds = 300
+				}
+				h.d.mu.Lock()
+				base := now
+				if r := h.d.lim.pending[sessionID]; r != nil && r.at.After(now) {
+					base = r.at
+				}
+				h.d.mu.Unlock()
+				target = base.Add(time.Duration(snoozeSeconds) * time.Second)
+			} else if target.IsZero() {
+				if c.snap.UsageLimit != nil && c.snap.UsageLimit.ResetsAt != nil {
+					if parsed, err := time.Parse(time.RFC3339, *c.snap.UsageLimit.ResetsAt); err == nil {
+						target = parsed.Add(resumeDelay)
+					}
+				}
+				if target.IsZero() || target.Before(now) {
+					target = now.Add(resumeDelay)
+				}
+			}
+			h.d.mu.Lock()
+			var turnAt time.Time
+			if i := h.d.activityIndex(sessionID); i >= 0 {
+				turnAt = h.d.st.Activities[i].UpdatedAt
+			}
+			h.d.dropResume(sessionID)
+			h.d.armResume(sessionID, &resume{at: target, prov: c.cfg.Provider, turn: turnAt, since: turnAt}, now)
+			h.d.changed()
+			h.d.mu.Unlock()
+			stamp := session.Stamp(target)
+			out = &stamp
+			if c.snap.UsageLimit != nil {
+				lim := *c.snap.UsageLimit
+				lim.ContinuesAt = &stamp
+				c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
+			}
+		}
+	})
+	if err == nil {
+		err = rerr
+	}
+	return out, err
+}
 
 // Aside answers a side question (/btw) using the daemon's chatAside runner (PG-10).
 func (h chatHub) Aside(ctx context.Context, sessionID, reqID, question string) (answer, errCode, errMsg string) {

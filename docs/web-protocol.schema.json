@@ -109,6 +109,9 @@
           "$ref": "#/$defs/setGoal"
         },
         {
+          "$ref": "#/$defs/limitResume"
+        },
+        {
           "$ref": "#/$defs/checkpoints"
         },
         {
@@ -3950,6 +3953,43 @@
       },
       "additionalProperties": false
     },
+    "limitResume": {
+      "description": "Schedule, cancel, or snooze a chat's post-usage-limit auto-resume.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "action"
+      ],
+      "properties": {
+        "type": {
+          "const": "limitResume"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "schedule",
+            "cancel",
+            "snooze"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "description": "Optional RFC3339 timestamp for schedule."
+        },
+        "snoozeSeconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "updateQueue": {
       "type": "object",
       "required": [
@@ -4106,6 +4146,13 @@
           "type": "string"
         },
         "resetsAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "continuesAt": {
+          "description": "Scheduled auto-resume ISO timestamp when armed; pitwall's.",
           "type": [
             "string",
             "null"
