@@ -1156,12 +1156,13 @@ A seat sits out when a usage window of its agent is at or past
 when its CLI is not on PATH or has no read-only mode pitwall knows. A
 council needs two seats that can start, so it refuses with each seat's
 reason below that, and when the tab runs no agent or a council already
-sits there. A seat whose pane exits leaves the council; if the chair's pane exits before
-chairing starts the next active seat chairs, and if the chair's pane exits while
-writing the verdict the council ends with no verdict, keeps the completed rounds,
-shows the exit reason on the chair's row, and offers Ask again. A daemon restart
-drops the council and its seats' panes. Council has no key by default; set
-`council` under `[keys]` to give it one.
+sits there. A seat whose pane exits or whose turn fails leaves the council; if
+the chair fails before chairing starts the next active seat chairs, and if the
+chair fails (its pane exits or closes, or its turn errors) while writing the
+verdict the council ends with no verdict, keeps the completed rounds, shows the
+failure reason on the chair's row, and offers Ask again. A daemon restart drops
+the council and its seats' panes. Council has no key by default; set `council`
+under `[keys]` to give it one.
 
 In the window, the side panel always lists the Council tab after Crew on
 every agent tab, whether or not a council has sat. Clicking it opens

@@ -24,7 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
-- Council: end with no verdict when the chair's pane exits while writing (keeping completed rounds, showing the exit reason on the chair's row, and offering Ask again instead of promoting another seat), count only active seats in the stopped tally and show Close on stopped or finished council footers, name sat-out seats in the chat bar, keep fenced code block text intact in `mdview.Inline` and Council replies (including CSS `position:` lines), and keep each tab's open Council sections across tab switches. (ENG-3806)
+- Council: end with no verdict when the chair fails while writing (pane exit or turn error, keeping completed rounds, showing the typed failure cause and reason on the chair's row, and offering Ask again instead of promoting another seat), count only active seats in the stopped tally and show Close on stopped or finished council footers, name sat-out seats in the chat bar in every sitting phase, share one Markdown fence parser between `internal/council` and the panel so fenced code blocks (including nested CSS `position:` lines) keep their text in `mdview.Inline` and Council replies, and keep each tab's open Council sections across tab switches. (ENG-3806)
 
 ## v0.5.7
 

@@ -148,6 +148,7 @@ func shotSatOut() (*Council, map[string]string) {
 func shotFailed() (*Council, map[string]string) {
 	c := shotBoardBase(60)
 	c.Seats[2].State = model.SeatFailed
+	c.Seats[2].FailCause = model.FailPaneExited
 	c.Seats[2].Reason = "Pane exited"
 	return c, map[string]string{
 		"Fable": "Put next_attempt_at and attempts on the delivery row, with a partial index",
@@ -169,6 +170,7 @@ func shotChairFailed() *Council {
 	c.Phase = model.CouncilFailed
 	c.Ended = at(160)
 	c.Seats[0].State = model.SeatFailed
+	c.Seats[0].FailCause = model.FailPaneExited
 	c.Seats[0].Reason = "Pane exited"
 	c.Seats[0].Turns[0].Started, c.Seats[0].Turns[0].Ended = at(0), at(62)
 	c.Seats[0].Turns[1].Started, c.Seats[0].Turns[1].Ended = at(82), at(109)
@@ -199,6 +201,7 @@ func shotStoppedAfterFail() *Council {
 	c := shotStopped()
 	at := func(s int) time.Time { return c.Started.Add(time.Duration(s) * time.Second) }
 	c.Seats[1].State = model.SeatFailed
+	c.Seats[1].FailCause = model.FailPaneExited
 	c.Seats[1].Reason = "Pane exited"
 	c.Seats[1].Turns[0].Position = "Redis stream"
 	c.Seats[1].Turns[0].Ended = at(58)

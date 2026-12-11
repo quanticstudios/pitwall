@@ -88,15 +88,27 @@ func (c *Council) Seat(pane string) *CouncilSeat {
 
 // CouncilSeat is one seat: a preset, its pane and its turns.
 type CouncilSeat struct {
-	Name     string   // the [[agents.preset]] name
-	Model    string   // the preset's model, "" for the agent's default
-	Effort   string   // the preset's effort, "" for the agent's default
-	Provider Provider // the preset's agent
-	Pane     string   // its pane, in the tab's State.Panes but in no layout; "" when it sat out
-	State    CouncilSeatState
-	Reason   string        // why it sat out or failed, "" otherwise
-	Turns    []CouncilTurn // one per round it took part in, then the chair's turn last
+	Name      string   // the [[agents.preset]] name
+	Model     string   // the preset's model, "" for the agent's default
+	Effort    string   // the preset's effort, "" for the agent's default
+	Provider  Provider // the preset's agent
+	Pane      string   // its pane, in the tab's State.Panes but in no layout; "" when it sat out
+	State     CouncilSeatState
+	FailCause CouncilFailCause // typed cause when State == SeatFailed
+	Reason    string           // why it sat out or failed, "" otherwise
+	Turns     []CouncilTurn    // one per round it took part in, then the chair's turn last
 }
+
+// CouncilFailCause is why a seat failed, separate from its display Reason.
+type CouncilFailCause string
+
+const (
+	FailUnknown    CouncilFailCause = ""
+	FailPaneExited CouncilFailCause = "pane-exited"
+	FailPaneClosed CouncilFailCause = "pane-closed"
+	FailTurnError  CouncilFailCause = "turn-error"
+	FailStart      CouncilFailCause = "start"
+)
 
 // CouncilSeatState is a seat's state.
 type CouncilSeatState string

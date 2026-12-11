@@ -46,15 +46,20 @@ func TestBrief(t *testing.T) {
 
 func TestParsePosition(t *testing.T) {
 	for in, want := range map[string]string{
-		"Long answer.\n\nPosition: Postgres row":                                  "Postgres row",
-		"x\n**Position:** keep the delivery row\n":                                "keep the delivery row",
-		"Position: first\nmore\nposition: second":                                 "second",
-		"- Position: Redis stream.":                                               "Redis stream.",
-		"No position line here":                                                   "",
-		"The position: of the row matters\nPosition: up":                          "up",
-		"```css\n.header {\n  position: sticky;\n}\n```":                          "",
-		"```css\n.header {\n  position: sticky;\n}\n```\nPosition: Sticky header": "Sticky header",
-		"Position: Postgres row\n```css\n.box {\n  position: relative;\n}\n```":   "Postgres row",
+		"Long answer.\n\nPosition: Postgres row":                                                           "Postgres row",
+		"x\n**Position:** keep the delivery row\n":                                                         "keep the delivery row",
+		"Position: first\nmore\nposition: second":                                                          "second",
+		"- Position: Redis stream.":                                                                        "Redis stream.",
+		"No position line here":                                                                            "",
+		"The position: of the row matters\nPosition: up":                                                   "up",
+		"```css\n.header {\n  position: sticky;\n}\n```":                                                   "",
+		"```css\n.header {\n  position: sticky;\n}\n```\nPosition: Sticky header":                          "Sticky header",
+		"Position: Postgres row\n```css\n.box {\n  position: relative;\n}\n```":                            "Postgres row",
+		"1. Keep the header sticky:\n\n    ```css\n    .header {\n      position: sticky;\n    }\n    ```": "",
+		"1. ```css\n   .header {\n     position: sticky;\n   }\n   ```\n\nPosition: Sticky":                "Sticky",
+		"10. Keep it:\n    ```css\n    position: sticky;\n    ```":                                         "",
+		"> ```css\n> position: sticky;\n> ```":                                                             "",
+		"Example:\n\n    .header {\n      position: sticky;\n    }\n\nPosition: Keep header":               "Keep header",
 	} {
 		if got := ParsePosition(in); got != want {
 			t.Errorf("ParsePosition(%q) = %q, want %q", in, got, want)

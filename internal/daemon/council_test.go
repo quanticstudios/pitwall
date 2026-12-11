@@ -184,6 +184,12 @@ func TestCouncil(t *testing.T) {
 	}
 	if c := council(); has(fable, opus) || c.Phase != model.CouncilStopped || c.Ended.IsZero() {
 		t.Errorf("stopped: seats left %v, phase %s", has(fable, opus), c.Phase)
+	} else {
+		for _, seat := range c.Seats {
+			if seat.Pane != "" {
+				t.Errorf("stopped council kept seat %s pane ID %q", seat.Name, seat.Pane)
+			}
+		}
 	}
 }
 
@@ -230,7 +236,7 @@ func TestCouncilChairExit(t *testing.T) {
 	if c.Phase != model.CouncilFailed || c.Verdict != nil || c.Ended.IsZero() {
 		t.Fatalf("after chair exit: phase=%s verdict=%v ended=%v", c.Phase, c.Verdict, c.Ended)
 	}
-	if c.Chair != "Fable" || c.Seats[0].State != model.SeatFailed || c.Seats[0].Reason != "Pane exited" {
+	if c.Chair != "Fable" || c.Seats[0].State != model.SeatFailed || c.Seats[0].FailCause != model.FailPaneExited || c.Seats[0].Reason != "Pane exited" {
 		t.Fatalf("chair seat: chair=%q seat=%+v", c.Chair, c.Seats[0])
 	}
 	if c.Seats[1].State != model.SeatDone || len(c.Seats[1].Turns) != 1 {
@@ -241,6 +247,28 @@ func TestCouncilChairExit(t *testing.T) {
 	}
 	if got := f.pane(3).got()[opusBefore:]; strings.Contains(got, "You chair the council") {
 		t.Errorf("surviving seat was promoted to chair: %q", got)
+	}
+
+	// Chair failing with an API error (even one mentioning "closed") also ends
+	// the council with no verdict and records FailTurnError.
+	if err := d.startCouncil(context.Background(), proto.CouncilStart{Pane: "a", Question: "Postgres or Redis?"}); err != nil {
+		t.Fatal(err)
+	}
+	c = council()
+	fable2, opus2 := c.Seats[0].Pane, c.Seats[1].Pane
+	claudeHook(t, d, fable2, `{"hook_event_name":"Stop","last_assistant_message":"Row.\nPosition: Postgres row"}`)
+	claudeHook(t, d, opus2, `{"hook_event_name":"Stop","last_assistant_message":"Stream.\nPosition: Redis stream"}`)
+	opus2Before := len(f.pane(5).got())
+	claudeHook(t, d, fable2, `{"hook_event_name":"StopFailure","error":"server_error","last_assistant_message":"connection closed"}`)
+	c = council()
+	if c.Phase != model.CouncilFailed || c.Verdict != nil || c.Ended.IsZero() {
+		t.Fatalf("after chair API error: phase=%s verdict=%v ended=%v", c.Phase, c.Verdict, c.Ended)
+	}
+	if c.Seats[0].State != model.SeatFailed || c.Seats[0].FailCause != model.FailTurnError || !strings.Contains(c.Seats[0].Reason, "connection closed") {
+		t.Fatalf("chair API error seat = %+v", c.Seats[0])
+	}
+	if got := f.pane(5).got()[opus2Before:]; strings.Contains(got, "You chair the council") {
+		t.Errorf("surviving seat was promoted after chair API error: %q", got)
 	}
 }
 

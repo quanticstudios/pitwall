@@ -1,4 +1,4 @@
-18.133
+18.134
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -15,7 +15,7 @@ model.Clipboard{Seq uint64; Text string}
 model.ClosedTab{ID string; Tab model.Workspace; Pane model.Pane; Session string; Origin model.Origin; Group model.Project; PR int; ClosedAt time.Time; Gone bool; FinishedWorker bool}
 model.Council{Pane string; Question string; Context model.CouncilContext; Seats []model.CouncilSeat; Chair string; Rounds int; Phase model.CouncilPhase; Started time.Time; Ended time.Time; Verdict *model.CouncilVerdict; Hold bool; SentAt time.Time; Errors []string}
 model.CouncilContext{ChatSince time.Time; Diff bool; Files []string}
-model.CouncilSeat{Name string; Model string; Effort string; Provider model.Provider; Pane string; State model.CouncilSeatState; Reason string; Turns []model.CouncilTurn}
+model.CouncilSeat{Name string; Model string; Effort string; Provider model.Provider; Pane string; State model.CouncilSeatState; FailCause model.CouncilFailCause; Reason string; Turns []model.CouncilTurn}
 model.CouncilSplit{Point string; Votes []model.CouncilVote}
 model.CouncilTurn{Round int; Text string; Position string; RepliesTo []string; Started time.Time; Ended time.Time; Tokens int64}
 model.CouncilVerdict{Chair string; Agreed []string; Splits []model.CouncilSplit; Next string; Raw string; Parsed bool}

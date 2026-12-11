@@ -376,10 +376,16 @@ func TestCouncilNotice(t *testing.T) {
 	if got, sitting := CouncilNotice(c, "Claude", live, calls, now); !sitting || got != "Answers · Fable thinking, Sol reading, Neon writing · 0:42" {
 		t.Errorf("answers notice = %q, sitting=%v", got, sitting)
 	}
-	// Sat-out seat is named in the chat bar alongside active seats.
+	// Sat-out seat is named in the chat bar alongside active seats, including during chairing.
 	c.Seats[1] = model.CouncilSeat{Name: "Sol", State: model.SeatSatOut, Reason: "weekly usage 91%, over the 85% line"}
 	if got, sitting := CouncilNotice(c, "Claude", live, calls, now); !sitting || got != "Answers · Fable thinking, Sol sat out, Neon writing · 0:42" {
 		t.Errorf("sat-out answers notice = %q, sitting=%v", got, sitting)
+	}
+	chairing := c.Clone()
+	chairing.Phase = model.CouncilChairing
+	chairing.Seats[0].Turns = append(chairing.Seats[0].Turns, model.CouncilTurn{Round: 3, Started: now.Add(-10 * time.Second)})
+	if got, sitting := CouncilNotice(chairing, "Claude", map[string]string{"Fable": "Queue retries"}, nil, now); !sitting || got != "Verdict · Fable is writing, Sol sat out · 0:42" {
+		t.Errorf("sat-out chairing notice = %q, sitting=%v", got, sitting)
 	}
 	done := shotDone()
 	if got, sitting := CouncilNotice(done, "Claude", nil, nil, now); sitting || got != "Verdict queued for Claude · all 3 agree" {
@@ -561,9 +567,44 @@ func TestCouncilChairFailedPanel(t *testing.T) {
 	}
 	// Closed chair pane also formats cleanly.
 	closed := c.Clone()
+	closed.Seats[0].FailCause = model.FailPaneClosed
 	closed.Seats[0].Reason = "Pane closed"
 	if _, _, _, msg, _ := councilStepInfo(closed, "Claude", shotNow); msg != "No verdict: Fable's pane closed while chairing." {
 		t.Fatalf("closed chair msg = %q", msg)
+	}
+	// An API error containing the word "closed" must not report that the chair's pane closed.
+	apiErr := c.Clone()
+	apiErr.Seats[0].FailCause = model.FailTurnError
+	apiErr.Seats[0].Reason = "its turn failed: connection closed"
+	if _, _, _, msg, _ := councilStepInfo(apiErr, "Claude", shotNow); msg != "No verdict: Fable's turn failed while chairing: connection closed." {
+		t.Fatalf("api error chair msg = %q", msg)
+	}
+	// If only one seat survived round 1 so rebuttals were skipped, a chair exit
+	// must mark only round 1 complete (doneCount=1), not both rounds.
+	skippedRebut := &Council{
+		Phase: model.CouncilFailed, Rounds: 2, Chair: "Fable", Started: shotNow.Add(-90 * time.Second), Ended: shotNow,
+		Seats: []model.CouncilSeat{
+			{
+				Name: "Fable", State: model.SeatFailed, FailCause: model.FailPaneExited, Reason: "Pane exited",
+				Turns: []model.CouncilTurn{
+					{Round: 1, Position: "Postgres row", Started: shotNow.Add(-90 * time.Second), Ended: shotNow.Add(-40 * time.Second)},
+					{Round: 3, Started: shotNow.Add(-40 * time.Second)},
+				},
+			},
+			{
+				Name: "Astra", State: model.SeatFailed, FailCause: model.FailPaneExited, Reason: "Pane exited",
+				Turns: []model.CouncilTurn{{Round: 1, Started: shotNow.Add(-90 * time.Second)}},
+			},
+		},
+	}
+	if _, doneCount, active, _, _ := councilStepInfo(skippedRebut, "Claude", shotNow); doneCount != 1 || active != -1 {
+		t.Fatalf("skipped-rebuttal chair exit = (done=%d, active=%d), want (1, -1)", doneCount, active)
+	}
+	if got := seatFailRound(skippedRebut, skippedRebut.Seats[0]); got != skippedRebut.Rounds {
+		t.Fatalf("skipped-rebuttal seatFailRound(chair) = %d, want %d", got, skippedRebut.Rounds)
+	}
+	if st := cellStateFor(skippedRebut, skippedRebut.Seats[0], 1, "", flow.Call{}, shotNow); st.kind != cellSkipped || st.label != "Skipped" {
+		t.Fatalf("skipped-rebuttal chair r2 cell = %+v, want Skipped", st)
 	}
 	// Clicking Ask again opens Convene prefilled with the failed council's question.
 	th := theme.Dark()
@@ -600,6 +641,17 @@ func TestCouncilFencedCodePreserved(t *testing.T) {
 	}
 	if pb := plainBody(raw); pb != "Use sticky positioning: .header { position: sticky; top: 0; }" {
 		t.Fatalf("plainBody = %q", pb)
+	}
+
+	// A fence nested in an ordered list (4-space indent or on the list marker line)
+	// must also keep CSS "position:" lines intact.
+	nested := "Replying to: Fable\n\n1. Pin the header:\n\n    ```css\n    .header {\n      position: sticky;\n      top: 0;\n    }\n    ```\n\nPosition: Sticky header"
+	wantNested := "1. Pin the header:\n\n    ```css\n    .header {\n      position: sticky;\n      top: 0;\n    }\n    ```"
+	if got := turnMarkdown(nested); got != wantNested {
+		t.Fatalf("turnMarkdown(nested):\n got %q\nwant %q", got, wantNested)
+	}
+	if pb := plainBody(nested); pb != "1. Pin the header: .header { position: sticky; top: 0; }" {
+		t.Fatalf("plainBody(nested) = %q", pb)
 	}
 }
 
@@ -662,5 +714,71 @@ func TestCouncilTabOpenStatePreserved(t *testing.T) {
 	frame(in2)
 	if !p.cn.open["V"] || p.cn.open["q"] {
 		t.Fatalf("w2 open after return = %v", p.cn.open)
+	}
+
+	// Closing tab w1 discards its saved Council state without disturbing w2.
+	p.DropCouncilTab("w1")
+	if _, ok := p.cn.saved["w1"]; ok {
+		t.Fatalf("DropCouncilTab(w1) left saved entry: %+v", p.cn.saved["w1"])
+	}
+	if !p.cn.open["V"] {
+		t.Fatalf("DropCouncilTab(w1) cleared active w2 open state: %v", p.cn.open)
+	}
+	p.ResetCouncil()
+	frame(in1)
+	if p.cn.open["q"] || p.cn.open[k1] {
+		t.Fatalf("reopening dropped tab w1 still had open state: %v", p.cn.open)
+	}
+
+	// Closing the active tab clears its current state too.
+	p.cn.more["q"].Click()
+	frame(in1)
+	if !p.cn.open["q"] {
+		t.Fatalf("w1 question did not reopen")
+	}
+	p.DropCouncilTab("w1")
+	if p.cn.ws != "" || len(p.cn.open) != 0 {
+		t.Fatalf("DropCouncilTab(active w1) left ws=%q open=%v", p.cn.ws, p.cn.open)
+	}
+}
+
+// A sitting council footer shows Stop; stopped and finished councils show Close
+// and clicking Close returns to a blank Convene form.
+func TestCouncilFooterCloseAndStop(t *testing.T) {
+	if got := councilFootLeftLabel(shotSitting()); got != "Stop" {
+		t.Fatalf("sitting footer left = %q, want Stop", got)
+	}
+	for name, c := range map[string]*Council{
+		"stopped":      shotStopped(),
+		"done":         shotDone(),
+		"chair-failed": shotChairFailed(),
+	} {
+		if got := councilFootLeftLabel(c); got != "Close" {
+			t.Errorf("%s footer left = %q, want Close", name, got)
+		}
+		th := theme.Dark()
+		var p Panel
+		var r input.Router
+		var ops op.Ops
+		p.SetView(ViewCouncil)
+		in := Input{WorkspaceID: "w-" + name, Now: shotNow, Pane: &model.Pane{ID: "p", Provider: model.ProviderClaude}, Council: c, Convene: shotConvene()}
+		frame := func() {
+			ops.Reset()
+			gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(432, 760)), Now: shotNow}
+			p.Layout(gtx, th, in)
+			r.Frame(&ops)
+		}
+		frame()
+		if p.councilStage(&in) == stageConvene {
+			t.Fatalf("%s started in stageConvene", name)
+		}
+		p.cn.closeB.Click()
+		frame()
+		if p.councilStage(&in) != stageConvene {
+			t.Fatalf("%s Close click did not return to Convene: stage=%d", name, p.councilStage(&in))
+		}
+		if p.cn.q.Text() != "" {
+			t.Fatalf("%s Close click left question %q, want empty", name, p.cn.q.Text())
+		}
 	}
 }
