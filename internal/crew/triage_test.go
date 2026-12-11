@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -172,6 +173,9 @@ func TestLandedTodayLocalDate(t *testing.T) {
 		{Worker: model.Worker{ID: "prev-local", Name: "Merged last night"}, State: model.LaneMerged, PR: &model.PR{Number: 709, State: model.PRMerged}, StateSince: sameUTCPrevLocal},
 		{Worker: model.Worker{ID: "older", Name: "Merged two days ago"}, State: model.LaneMerged, PR: &model.PR{Number: 701, State: model.PRMerged}, StateSince: earlierDay},
 		{Worker: model.Worker{ID: "undated", Name: "Merged undated"}, State: model.LaneMerged, PR: &model.PR{Number: 700, State: model.PRMerged}},
+		{Worker: model.Worker{ID: "undated-since", Name: "Merged with only recent activity", Since: todayLocal}, State: model.LaneMerged, PR: &model.PR{Number: 699, State: model.PRMerged}, Activity: &model.Activity{UpdatedAt: todayLocal}},
+		{Worker: model.Worker{ID: "undated-start", Name: "Merged with only start time"}, State: model.LaneMerged, PR: &model.PR{Number: 698, State: model.PRMerged}, StartedAt: todayLocal},
+		{Worker: model.Worker{ID: "done-undated", Name: "Done with only start and activity", Since: todayLocal}, State: model.LaneDone, PR: &model.PR{Number: 697, State: model.PROpen}, StartedAt: todayLocal, Activity: &model.Activity{UpdatedAt: todayLocal}},
 	}
 	items := BuildItems(workers, nil, now)
 	groups := TriageGroups(items, now)
@@ -184,6 +188,33 @@ func TestLandedTodayLocalDate(t *testing.T) {
 	}
 	if summary := LandedSummary(groups[0].Items); summary != "1 landed today: #710" {
 		t.Fatalf("LandedSummary = %q, want %q", summary, "1 landed today: #710")
+	}
+	if LandedToday(Item{Subagent: &flow.Subagent{}, Updated: todayLocal}, now) {
+		t.Fatal("undated subagent with only Updated must not count as landed today")
+	}
+
+	// Fleet projection must not turn recent activity or Lane.Start into a landing date.
+	st := model.State{
+		Workspaces: []model.Workspace{
+			{ID: "lead", Name: "lead"},
+			{ID: "w-merged-undated", Name: "merged-undated", Parent: "lead", Lane: model.Lane{Start: todayLocal}},
+		},
+		Activities: []model.Activity{
+			{WorkspaceID: "w-merged-undated", PaneID: "p1", State: model.StateCompleted, UpdatedAt: todayLocal},
+		},
+		PRs: map[string]model.PR{
+			"w-merged-undated": {Number: 696, State: model.PRMerged},
+		},
+	}
+	g := fleet.Build(fleet.Input{State: st, Now: now, Orchestrator: "lead"})
+	cw := Worker{Worker: model.Worker{ID: "w-merged-undated", Name: "merged-undated"}, State: model.LaneMerged, PR: &model.PR{Number: 696, State: model.PRMerged}}
+	for _, l := range g.Lanes() {
+		if l.Workspace == "w-merged-undated" {
+			ApplyFleetLane(&cw, l)
+		}
+	}
+	if LandedToday(BuildItems([]Worker{cw}, nil, now)[0], now) {
+		t.Fatalf("merged worker projected without merge date or history must not count as landed today (StateSince=%v)", cw.StateSince)
 	}
 }
 

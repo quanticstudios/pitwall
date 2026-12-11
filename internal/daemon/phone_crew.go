@@ -78,7 +78,6 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, settings config.Settings, t
 			cw.Additions, cw.Deletions = stats.Additions, stats.Deletions
 		}
 		crew.ApplyFleetLane(&cw, lanesByWS[w.ID])
-		applyRedactedCrewMeta(&rw, cw)
 		var wf *model.Form
 		for i := range d.st.Forms {
 			if d.st.Forms[i].Waits && d.st.Forms[i].WorkspaceID == w.ID {
@@ -103,12 +102,12 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, settings config.Settings, t
 				c := d.st.Chats[ci]
 				prov = cmp.Or(c.Provider, prov)
 				if c.Model != "" {
-					if c.Model != rw.Model {
-						rw.Effort = c.Effort
+					if c.Model != cw.Model {
+						cw.Effort = c.Effort
 					}
-					rw.Model = c.Model
+					cw.Model = c.Model
 				}
-				rw.Effort = cmp.Or(c.Effort, rw.Effort)
+				cw.Effort = cmp.Or(c.Effort, cw.Effort)
 			}
 		} else {
 			switch {
@@ -135,16 +134,18 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, settings config.Settings, t
 		if prov == "" && act != nil {
 			prov = act.Provider
 		}
-		rw.Pane, rw.Chat, rw.Agent = paneID, chatID, string(prov)
 		if paneID != "" {
 			for _, p := range d.st.Panes {
 				if p.ID == paneID {
-					rw.Model = cmp.Or(rw.Model, p.Model)
-					rw.Effort = cmp.Or(rw.Effort, p.Effort)
+					cw.Model = cmp.Or(cw.Model, p.Model)
+					cw.Effort = cmp.Or(cw.Effort, p.Effort)
 					break
 				}
 			}
 		}
+		cw.Provider = prov
+		applyRedactedCrewMeta(&rw, cw)
+		rw.Pane, rw.Chat = paneID, chatID
 		rw.State = d.st.WorkerLaneState(w)
 		rw.StartedAt = w.Lane.Start
 		if rw.StartedAt.IsZero() {

@@ -43,6 +43,9 @@ func (d *Daemon) recordWorkerHistory(now time.Time) {
 		if cur == model.LaneMerged {
 			if pr, ok := st.PRs[w.ID]; ok && !pr.MergedAt.IsZero() {
 				at = pr.MergedAt
+				if len(hist) > 0 && at.Before(hist[len(hist)-1].At) {
+					at = hist[len(hist)-1].At
+				}
 			}
 		}
 		if d.st.WorkerHistory == nil {

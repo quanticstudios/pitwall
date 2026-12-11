@@ -454,3 +454,65 @@ func TestPhoneCrewMetadataMappingAndRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestPhoneCrewRedactsResolvedChatAndPaneModels(t *testing.T) {
+	now := time.Now().UTC()
+	f := &fakes{statsCalls: map[string]int{}}
+	f.saved = model.State{
+		Sessions: []model.Session{{ID: "s", Name: "work"}},
+		Workspaces: []model.Workspace{
+			{
+				ID: "lead", SessionID: "s", Name: "lead",
+				Tabs: []model.Tab{{ID: "tl", Layout: &layout.Node{Pane: "pl"}}}, ActiveTab: "tl",
+			},
+			{
+				ID: "w-pane", SessionID: "s", Name: "pane-worker", Parent: "lead",
+				Tabs: []model.Tab{{ID: "tp", Layout: &layout.Node{Pane: "pp"}}}, ActiveTab: "tp",
+			},
+		},
+		Panes: []model.Pane{
+			{ID: "pl", WorkspaceID: "lead", Provider: model.ProviderClaude},
+			{ID: "pp", WorkspaceID: "w-pane", Provider: model.ProviderCodex, Model: "custom-sk-pane1234567890123456789012345"},
+		},
+	}
+	o := f.options()
+	o.RemoteDir = t.TempDir()
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	for i := range d.st.Panes {
+		if d.st.Panes[i].ID == "pp" {
+			d.st.Panes[i].Model = "custom-sk-pane1234567890123456789012345"
+		}
+	}
+	d.st.Workspaces = append(d.st.Workspaces, model.Workspace{
+		ID: "w-chat", SessionID: "s", Name: "chat-worker", Parent: "lead", Chat: "c-secret",
+		Lane: model.Lane{Model: "claude-sonnet-4-6", Effort: "low", Start: now.Add(-5 * time.Minute)},
+	})
+	d.st.Chats = append(d.st.Chats, model.Chat{
+		ID: "c-secret", WorkspaceID: "w-chat", Provider: model.ProviderClaude,
+		Model: "proxy-sk-chat1234567890123456789012345", Effort: "high",
+	})
+	d.mu.Unlock()
+
+	tabs := d.phoneTabs()
+	var lead *remote.Tab
+	for i := range tabs {
+		if tabs[i].ID == "lead" {
+			lead = &tabs[i]
+			break
+		}
+	}
+	if lead == nil || len(lead.Workers) != 2 {
+		t.Fatalf("lead workers = %+v, want 2", lead)
+	}
+	b, _ := json.Marshal(lead.Workers)
+	raw := string(b)
+	for _, secret := range []string{"sk-chat1234567890", "sk-pane1234567890"} {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("phone worker payload leaked resolved model secret %q: %s", secret, raw)
+		}
+	}
+}

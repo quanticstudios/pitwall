@@ -852,7 +852,7 @@ func TestCrewTriageRowAndTabCounts(t *testing.T) {
 	now := time.Date(2026, 12, 1, 17, 0, 0, 0, time.UTC)
 	workers := []Worker{
 		{Worker: model.Worker{ID: "w1", Name: "working", Group: model.WorkMoving, Chip: "working"}, State: model.LaneWorking, StartedAt: now.Add(-10 * time.Minute)},
-		{Worker: model.Worker{ID: "w2", Name: "merged", Group: model.WorkDone, Chip: "merged"}, State: model.LaneMerged, StartedAt: now.Add(-20 * time.Minute)},
+		{Worker: model.Worker{ID: "w2", Name: "merged", Group: model.WorkDone, Chip: "merged"}, State: model.LaneMerged, StartedAt: now.Add(-20 * time.Minute), StateSince: now.Add(-15 * time.Minute)},
 	}
 	feed := &flow.Feed{
 		Subagents: []flow.Subagent{
@@ -1543,6 +1543,45 @@ func TestTriageFailedCheckReservesDuration(t *testing.T) {
 	labels := collectPanelSemantics(&r)
 	if !slices.Contains(labels, "failed 4m · #706") {
 		t.Fatalf("failed check row did not reserve duration separately from check name; labels = %q", labels)
+	}
+}
+
+func TestListFailedCheckReservesDuration(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	longCheck := "very-long-integration-verification-check-suite-that-overflows-narrow-row"
+	in := Input{
+		WorkspaceID: "tab-fail-dur-list",
+		Now:         now,
+		Workers: []Worker{{
+			Worker:       model.Worker{ID: "w1", Name: "Fix CI timeout"},
+			Agent:        "engineer",
+			Provider:     model.ProviderClaude,
+			Model:        "claude-opus-4-6",
+			Effort:       "high",
+			State:        model.LaneFailed,
+			Stage:        fleet.StageCI,
+			FailedChecks: []string{longCheck},
+			PR:           &model.PR{Number: 706, State: model.PROpen, Checks: []model.Check{{Name: longCheck, State: model.CheckFail}}},
+			StateSince:   now.Add(-4 * time.Minute),
+		}},
+	}
+	var p Panel
+	p.SetCrewMode(CrewList)
+	var r input.Router
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      r.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(340, 500)),
+		Now:         now,
+	}
+	p.Layout(gtx, th, in)
+	r.Frame(&ops)
+	labels := collectPanelSemantics(&r)
+	if !slices.Contains(labels, "failed 4m · #706") {
+		t.Fatalf("list failed check row did not reserve duration separately from check name; labels = %q", labels)
 	}
 }
 

@@ -101,6 +101,7 @@ func TestPresetArgs(t *testing.T) {
 		{"opencode.exe", "openai/gpt-x", "low", nil, []string{"--model", "openai/gpt-x#low"}},
 		{"claude", "", "max", nil, []string{"--effort", "max"}},
 		{"gemini", "", "", []string{"-m", "x"}, []string{"-m", "x"}},
+		{"gemini", "gemini-2.5-pro", "", []string{"--sandbox"}, []string{"--model", "gemini-2.5-pro", "--sandbox"}},
 	} {
 		args := PresetArgs(tc.agent, tc.model, tc.effort, tc.rest)
 		if !slices.Equal(args, tc.args) {
@@ -124,6 +125,7 @@ func TestPresetArgs(t *testing.T) {
 		{"opencode", []string{"-m", "a/b#max"}, "a/b", "max", nil},
 		{"codex.exe", []string{"-m=gpt-x", "-c", "model_reasoning_effort=high"}, "gpt-x", "high", nil},
 		{"agy", []string{"--model=gemini-4-neon", "--effort=xhigh"}, "gemini-4-neon", "xhigh", nil},
+		{"gemini", []string{"--model=gemini-2.5-pro", "--sandbox"}, "gemini-2.5-pro", "", []string{"--sandbox"}},
 		{"claude", []string{"--", "--model", "part-of-the-prompt"}, "", "", []string{"--", "--model", "part-of-the-prompt"}},
 	} {
 		m, e, rest := SplitArgs(tc.agent, tc.args)

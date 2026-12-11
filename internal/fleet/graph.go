@@ -989,6 +989,9 @@ func stateSince(st model.State, id string, state model.LaneState, fallback time.
 			return h[i].At
 		}
 	}
+	if state == model.LaneMerged {
+		return time.Time{}
+	}
 	var latest, waiting time.Time
 	for _, a := range st.Activities {
 		if a.WorkspaceID != id || a.UpdatedAt.IsZero() {
@@ -1017,6 +1020,9 @@ func stateSince(st model.State, id string, state model.LaneState, fallback time.
 	}
 	if !latest.IsZero() {
 		return latest
+	}
+	if state == model.LaneDone {
+		return time.Time{}
 	}
 	return fallback
 }

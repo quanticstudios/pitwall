@@ -529,13 +529,23 @@ func (d *drawer) listCard(it crewItem, lu *laneUI, topRule bool, listIdx int, no
 						shortState = crew.IdleReasonText(fleet.IdleReported, "", crew.WorkerStateDuration(w, now))
 						quoteLine = firstLine(w.ReportLine)
 					}
+					_, tailState := crew.StateSummaryParts(w, now)
 					rows = append(rows, layout.Rigid(pad(6, 0, 0, 0, func(gtx layout.Context) layout.Dimensions {
 						var ps []part
 						ps = append(ps, part{w: d.listStatusMark(it, rowBg)})
 						ps = append(ps, part{gap: gtx.Dp(6), w: d.workerAvatar(w, face, 16, rowBg)})
-						ps = append(ps, part{gap: gtx.Dp(6), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), roleModel, 1)})
-						if shortState != "" {
-							ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.UIFont, unit.Sp(11.5), stateCol, shortState, 1)})
+						if tailState != "" && quoteLine == "" {
+							roleW := gtx.Constraints.Max.X * 45 / 100 // a long role leaves the state room
+							ps = append(ps, part{gap: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, roleW)
+								return d.text(d.th.UIFont, unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), roleModel, 1)(gtx)
+							}})
+							ps = append(ps, part{gap: gtx.Dp(8), flex: true, w: d.stateSummaryRow(w, stateCol, unit.Sp(11.5), now)})
+						} else {
+							ps = append(ps, part{gap: gtx.Dp(6), flex: true, w: d.text(d.th.UIFont, unit.Sp(11.5), d.th.Readable(d.c.muted, rowBg), roleModel, 1)})
+							if shortState != "" {
+								ps = append(ps, part{gap: gtx.Dp(8), w: d.text(d.th.UIFont, unit.Sp(11.5), stateCol, shortState, 1)})
+							}
 						}
 						return rowMid(gtx, ps...)
 					})))

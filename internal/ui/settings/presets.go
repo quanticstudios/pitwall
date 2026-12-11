@@ -116,9 +116,6 @@ func (p *Page) savePreset() {
 		return
 	}
 	model := strings.TrimSpace(e.model.Text())
-	if config.Efforts(e.agent) == nil {
-		model = ""
-	}
 	ps := config.AgentPreset{Name: strings.TrimSpace(e.name.Text()), Agent: e.agent,
 		Args: config.PresetArgs(e.agent, model, e.effort, rest), Env: e.env, Guard: e.guard}
 	if _, err := config.SetFleetPreset(p.path(), e.old, &ps); err != nil {
@@ -229,17 +226,18 @@ func (p *Page) presetForm(btn func(id, label string, kind btnKind, click func())
 			}
 		})},
 	}
+	placeholder := "provider/model"
+	switch e.agent {
+	case "claude":
+		placeholder = "opus"
+	case "codex":
+		placeholder = "gpt-x"
+	}
+	rows = append(rows,
+		row{label: "Model", desc: "The model's name as the agent knows it. Empty runs the agent's default.", extra: "preset model",
+			control: p.formField(&e.model, placeholder, 260)})
 	if efforts != nil {
-		placeholder := "provider/model"
-		switch e.agent {
-		case "claude":
-			placeholder = "opus"
-		case "codex":
-			placeholder = "gpt-x"
-		}
 		rows = append(rows,
-			row{label: "Model", desc: "The model's name as the agent knows it. Empty runs the agent's default.", extra: "preset model",
-				control: p.formField(&e.model, placeholder, 260)},
 			row{label: "Effort", desc: "Empty runs the agent's default.", extra: "preset effort reasoning thinking",
 				control: p.labeled("preset-effort", append([]string{""}, efforts...), append([]string{"Default"}, efforts...), e.effort, func(o string) { e.effort = o })})
 	}
