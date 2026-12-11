@@ -493,7 +493,7 @@ func TestPhoneCrewRedactsResolvedChatAndPaneModels(t *testing.T) {
 	})
 	d.st.Chats = append(d.st.Chats, model.Chat{
 		ID: "c-secret", WorkspaceID: "w-chat", Provider: model.ProviderClaude,
-		Model: "proxy-sk-chat1234567890123456789012345", Effort: "high",
+		Model: "proxy-sk-chat1234567890123456789012345", Effort: "sk-effort1234567890123456789012345",
 	})
 	d.mu.Unlock()
 
@@ -510,7 +510,7 @@ func TestPhoneCrewRedactsResolvedChatAndPaneModels(t *testing.T) {
 	}
 	b, _ := json.Marshal(lead.Workers)
 	raw := string(b)
-	for _, secret := range []string{"sk-chat1234567890", "sk-pane1234567890"} {
+	for _, secret := range []string{"sk-chat1234567890", "sk-pane1234567890", "sk-effort1234567890"} {
 		if strings.Contains(raw, secret) {
 			t.Fatalf("phone worker payload leaked resolved model secret %q: %s", secret, raw)
 		}
