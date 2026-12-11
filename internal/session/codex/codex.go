@@ -71,12 +71,14 @@ type driver struct {
 	cmdMu    sync.Mutex  // one start, send or close at a time
 	restarts []time.Time // under cmdMu
 
-	mu      sync.Mutex
-	p       *proc // nil while no server runs
-	thread  string
-	model   string
-	turn    string // the running turn's id
-	closing bool
+	mu       sync.Mutex
+	p        *proc // nil while no server runs
+	thread   string
+	model    string
+	turn     string // the running turn's id
+	modelSet bool   // Set changed model after thread/start
+	modeSet  bool   // Set changed permission mode after thread/start
+	closing  bool
 
 	// What the stream has shown so far; only the reading goroutine of the
 	// running server touches these.
@@ -213,18 +215,16 @@ func (d *driver) open(ctx context.Context, p *proc, from session.Origin) error {
 		return err
 	}
 
-	params := map[string]any{"approvalPolicy": "on-request", "sandbox": "workspace-write"}
-	switch d.cfg.Mode {
-	case "bypassPermissions":
-		params["approvalPolicy"] = "never"
-	case "plan":
-		params["sandbox"] = "read-only"
-	}
+	d.mu.Lock()
+	mode, model := d.cfg.Mode, d.cfg.Model
+	d.mu.Unlock()
+	ap, sb, _ := modePolicy(mode)
+	params := map[string]any{"approvalPolicy": ap, "sandbox": sb}
 	if d.cfg.Cwd != "" {
 		params["cwd"] = d.cfg.Cwd
 	}
-	if d.cfg.Model != "" {
-		params["model"] = d.cfg.Model
+	if model != "" {
+		params["model"] = model
 	}
 	method := "thread/start"
 	switch {
@@ -471,13 +471,22 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 	}
 
 	d.mu.Lock()
-	params := map[string]any{"threadId": d.thread, "input": input(m)}
+	thread, model, effort, mode, modelSet, modeSet := d.thread, d.cfg.Model, d.cfg.Effort, d.cfg.Mode, d.modelSet, d.modeSet
 	d.mu.Unlock()
+	params := map[string]any{"threadId": thread, "input": input(m)}
 	if m.ID != "" {
 		params["clientUserMessageId"] = m.ID
 	}
-	if d.cfg.Effort != "" {
-		params["effort"] = d.cfg.Effort // thread/start has no effort field
+	if modelSet && model != "" {
+		params["model"] = model
+	}
+	if effort != "" {
+		params["effort"] = effort // thread/start has no effort field
+	}
+	if modeSet {
+		ap, _, sp := modePolicy(mode)
+		params["approvalPolicy"] = ap
+		params["sandboxPolicy"] = sp
 	}
 	res, err := d.call(ctx, p, "turn/start", params)
 	if err != nil {
@@ -565,8 +574,44 @@ func (d *driver) Interrupt(ctx context.Context) error {
 	return err
 }
 
-// Set (thread/settings/update) is not wired yet.
-func (d *driver) Set(context.Context, session.Settings) error { return session.ErrUnsupported }
+// modePolicy maps a pitwall permission mode to Codex's approvalPolicy,
+// thread/start sandbox string, and turn/start sandboxPolicy object.
+func modePolicy(mode string) (approvalPolicy, sandbox string, sandboxPolicy map[string]any) {
+	switch mode {
+	case "bypassPermissions":
+		return "never", "workspace-write", map[string]any{"type": "workspaceWrite"}
+	case "plan":
+		return "on-request", "read-only", map[string]any{"type": "readOnly"}
+	default:
+		return "on-request", "workspace-write", map[string]any{"type": "workspaceWrite"}
+	}
+}
+
+// Set updates model, effort and permission mode for the next turn (and
+// any restart after a crash).
+func (d *driver) Set(ctx context.Context, s session.Settings) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closing {
+		return session.ErrClosed
+	}
+	if s.Model != "" {
+		d.cfg.Model = s.Model
+		d.model = s.Model
+		d.modelSet = true
+	}
+	if s.Effort != "" {
+		d.cfg.Effort = s.Effort
+	}
+	if s.Mode != "" {
+		d.cfg.Mode = s.Mode
+		d.modeSet = true
+	}
+	return nil
+}
 
 // PID is the provider process's id, for the Servers panel: what it
 // started is the chat's.
