@@ -5,7 +5,7 @@
 {"out":{"id":2,"result":{"thread":{"id":"thr_set"},"model":"gpt-6.1-sol"}}}
 {"in":{"id":3,"method":"skills/list","params":{"cwds":["$CWD"]}}}
 {"out":{"id":3,"result":{"data":[{"cwd":"$CWD","skills":[],"errors":[]}]}}}
-{"in":{"id":4,"method":"turn/start","params":{"threadId":"thr_set","input":[{"type":"text","text":"Go"}],"clientUserMessageId":"u1","model":"gpt-6.2-sol","effort":"medium","approvalPolicy":"never","sandboxPolicy":{"type":"workspaceWrite"}}}}
+{"in":{"id":4,"method":"turn/start","params":{"threadId":"thr_set","input":[{"type":"text","text":"Go"}],"clientUserMessageId":"u1","model":"gpt-6.2-sol","effort":"medium","approvalPolicy":"never","sandboxPolicy":{"type":"dangerFullAccess"}}}}
 {"out":{"id":4,"result":{"turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/started","params":{"threadId":"thr_set","turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/completed","params":{"threadId":"thr_set","turn":{"id":"turn_1","items":[],"status":"completed"}}}}

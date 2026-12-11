@@ -219,8 +219,11 @@ func (d *driver) open(ctx context.Context, p *proc, from session.Origin) error {
 	d.mu.Lock()
 	mode, model := d.cfg.Mode, d.cfg.Model
 	d.mu.Unlock()
-	ap, sb, _ := modePolicy(mode)
+	ap, rev, sb, _ := modePolicy(mode)
 	params := map[string]any{"approvalPolicy": ap, "sandbox": sb}
+	if rev != "" {
+		params["approvalsReviewer"] = rev
+	}
 	if d.cfg.Cwd != "" {
 		params["cwd"] = d.cfg.Cwd
 	}
@@ -485,8 +488,11 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 		params["effort"] = effort // thread/start has no effort field
 	}
 	if modeSet {
-		ap, _, sp := modePolicy(mode)
+		ap, rev, _, sp := modePolicy(mode)
 		params["approvalPolicy"] = ap
+		if rev != "" {
+			params["approvalsReviewer"] = rev
+		}
 		params["sandboxPolicy"] = sp
 	}
 	collab := ""
@@ -598,15 +604,22 @@ func (d *driver) Interrupt(ctx context.Context) error {
 }
 
 // modePolicy maps a pitwall permission mode to Codex's approvalPolicy,
-// thread/start sandbox string, and turn/start sandboxPolicy object.
-func modePolicy(mode string) (approvalPolicy, sandbox string, sandboxPolicy map[string]any) {
+// optional approvalsReviewer, thread/start sandbox string, and turn/start
+// sandboxPolicy object.
+func modePolicy(mode string) (approvalPolicy, approvalsReviewer, sandbox string, sandboxPolicy map[string]any) {
 	switch mode {
+	case "default":
+		return "untrusted", "", "read-only", map[string]any{"type": "readOnly"}
+	case "acceptEdits":
+		return "on-request", "", "workspace-write", map[string]any{"type": "workspaceWrite"}
+	case "auto":
+		return "on-request", "auto_review", "workspace-write", map[string]any{"type": "workspaceWrite"}
 	case "bypassPermissions":
-		return "never", "workspace-write", map[string]any{"type": "workspaceWrite"}
+		return "never", "", "danger-full-access", map[string]any{"type": "dangerFullAccess"}
 	case "plan":
-		return "on-request", "read-only", map[string]any{"type": "readOnly"}
+		return "on-request", "", "read-only", map[string]any{"type": "readOnly"}
 	default:
-		return "on-request", "workspace-write", map[string]any{"type": "workspaceWrite"}
+		return "on-request", "", "workspace-write", map[string]any{"type": "workspaceWrite"}
 	}
 }
 

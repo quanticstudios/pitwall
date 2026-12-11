@@ -106,6 +106,8 @@ func SettingText(model, effort, mode string) string {
 		return "Bypass permissions mode"
 	case "auto":
 		return "Auto mode"
+	case "dontAsk":
+		return "Don't ask mode"
 	case "default", "":
 		return "Default mode"
 	}

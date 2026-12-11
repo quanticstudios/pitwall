@@ -829,3 +829,23 @@ func TestSkillText(t *testing.T) {
 		}
 	}
 }
+
+func TestModeLimits(t *testing.T) {
+	conf := t.TempDir()
+	cwd := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cwd, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(conf, "settings.json"), []byte(`{"permissions":{"disableAutoMode":"disable"}}`), 0o600)
+	os.WriteFile(filepath.Join(cwd, ".claude", "settings.local.json"), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable"}}`), 0o600)
+
+	limits := ModeLimits(conf, cwd)
+	if limits["auto"] == "" || limits["bypassPermissions"] == "" {
+		t.Fatalf("ModeLimits = %v, want both auto and bypassPermissions disabled", limits)
+	}
+	got := args(session.Config{Cwd: cwd, Mode: "bypassPermissions", Env: []string{"CLAUDE_CONFIG_DIR=" + conf}}, session.Origin{}, "id-1")
+	i := slices.Index(got, "--permission-mode")
+	if i < 0 || i+1 >= len(got) || got[i+1] != "default" {
+		t.Fatalf("args downgraded mode = %v, want --permission-mode default", got)
+	}
+}

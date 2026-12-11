@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -137,12 +138,55 @@ func args(cfg session.Config, from session.Origin, id string) []string {
 			a = append(a, "--fork-session")
 		}
 	}
-	for _, f := range [][2]string{{"--model", cfg.Model}, {"--effort", cfg.Effort}, {"--permission-mode", cfg.Mode}} {
+	mode := cfg.Mode
+	if mode == "bypassPermissions" && ModeLimits(ConfigDir(cfg.Env, cfg.Cwd), cfg.Cwd)["bypassPermissions"] != "" {
+		mode = "default"
+	}
+	for _, f := range [][2]string{{"--model", cfg.Model}, {"--effort", cfg.Effort}, {"--permission-mode", mode}} {
 		if f[1] != "" {
 			a = append(a, f[0], f[1])
 		}
 	}
 	return a
+}
+
+// ModeLimits reads Claude settings in confDir and cwd and reports any
+// permission modes disabled by policy (disableBypassPermissionsMode,
+// disableAutoMode), mapping mode name to a human-readable reason.
+func ModeLimits(confDir, cwd string) map[string]string {
+	limits := map[string]string{}
+	var paths []string
+	if confDir != "" {
+		paths = append(paths, filepath.Join(confDir, "settings.json"))
+	}
+	if cwd != "" {
+		paths = append(paths,
+			filepath.Join(cwd, ".claude", "settings.json"),
+			filepath.Join(cwd, ".claude", "settings.local.json"),
+		)
+	}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Permissions struct {
+				DisableBypass string `json:"disableBypassPermissionsMode"`
+				DisableAuto   string `json:"disableAutoMode"`
+			} `json:"permissions"`
+		}
+		if json.Unmarshal(b, &doc) != nil {
+			continue
+		}
+		if doc.Permissions.DisableBypass == "disable" {
+			limits["bypassPermissions"] = "Disabled by Claude settings"
+		}
+		if doc.Permissions.DisableAuto == "disable" {
+			limits["auto"] = "Disabled by Claude settings"
+		}
+	}
+	return limits
 }
 
 type driver struct {
@@ -512,6 +556,9 @@ func (d *driver) respond(requestID string, response map[string]any) error {
 // Set changes the model, effort and permission mode, one control request
 // each.
 func (d *driver) Set(ctx context.Context, s session.Settings) error {
+	if s.Mode == "bypassPermissions" && ModeLimits(d.s.conf, d.s.cwd)["bypassPermissions"] != "" {
+		s.Mode = "default"
+	}
 	for _, r := range []struct {
 		value   string
 		isModel bool

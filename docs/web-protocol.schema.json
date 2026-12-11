@@ -82,6 +82,9 @@
           "$ref": "#/$defs/listWorktrees"
         },
         {
+          "$ref": "#/$defs/permissionModes"
+        },
+        {
           "$ref": "#/$defs/checkpoints"
         },
         {
@@ -458,8 +461,10 @@
           "enum": [
             "default",
             "acceptEdits",
+            "auto",
             "plan",
-            "bypassPermissions"
+            "bypassPermissions",
+            "dontAsk"
           ]
         },
         "worktree": {
@@ -2328,8 +2333,10 @@
           "enum": [
             "default",
             "acceptEdits",
+            "auto",
             "plan",
-            "bypassPermissions"
+            "bypassPermissions",
+            "dontAsk"
           ]
         },
         "interactionMode": {
@@ -3606,6 +3613,35 @@
         },
         "detail": {
           "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "permissionModes": {
+      "description": "Supported permission modes per provider and folder-level disables.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "permissionModes"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
         }
       },
       "additionalProperties": false
