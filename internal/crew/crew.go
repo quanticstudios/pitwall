@@ -330,20 +330,27 @@ func HasCrew(workers []Worker, feed *flow.Feed, now time.Time) bool {
 }
 
 // NextExpiry returns the earliest time any drawn subagent will age out of
-// FinishedSubagentWindow, or zero when none expires on the clock.
+// FinishedSubagentWindow or an idle-silent worker will cross
+// fleet.SilentAfter, or zero when nothing expires on the clock.
 func NextExpiry(items []Item, now time.Time) time.Time {
+	if now.IsZero() {
+		now = time.Now()
+	}
 	var soonest time.Time
-	for _, it := range items {
-		if it.Expires.IsZero() {
-			continue
+	pick := func(exp time.Time) {
+		if exp.IsZero() {
+			return
 		}
-		exp := it.Expires
 		if !exp.After(now) {
 			exp = now.Add(time.Millisecond)
 		}
 		if soonest.IsZero() || exp.Before(soonest) {
 			soonest = exp
 		}
+	}
+	for _, it := range items {
+		pick(it.Expires)
+		pick(workerSilentAt(it.Worker, now))
 	}
 	return soonest
 }

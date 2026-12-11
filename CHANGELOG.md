@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Crew, Triage: an In flight worker takes two lines instead of three (51px, down from 70px, where List also takes 70px); its state and time now sit beside the agent and model, with a shorter timebox bar. List still shows the timebox in minutes. (ENG-3805)
+- Crew and Phone: Triage now redraws at the 2-minute silence threshold so Ask for status shows on time, keeps a silent worker's time and reason after Ask for status, shows elapsed time on queued, failed-check, green PR, merged and done rows, shows managed-chat model/effort, queued model/badge and known subagent model/type, sends queued plan tasks to the phone Crew sheet (including queue-only plans), excludes queued work from List, and counts only local-today work in Landed today. (ENG-3805)
 - Sidebar: a folder now sits 8dp from a loose tab both above and below it; the gap was 4dp under a folder and 12dp above one.
 
 ## v0.5.7

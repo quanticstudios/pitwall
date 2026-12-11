@@ -770,3 +770,17 @@ func TestClaudeWorkflow(t *testing.T) {
 		t.Errorf("turn subagents = %v", got)
 	}
 }
+
+func TestSubagentModelCaptured(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.jsonl")
+	write(t, path, `{"type":"user","timestamp":"2026-10-05T10:00:00Z","message":{"content":"check"}}
+{"type":"assistant","timestamp":"2026-10-05T10:00:01Z","message":{"content":[{"type":"tool_use","id":"sub1","name":"Agent","input":{"description":"Explore","subagent_type":"Explore","model":"sonnet","prompt":"look"}}],"stop_reason":"tool_use"}}
+`)
+	s := newSession(model.ProviderClaude, path, false, time.Time{})
+	s.poll()
+	f := s.b.feed()
+	if len(f.Subagents) != 1 || f.Subagents[0].Model != "sonnet" {
+		t.Fatalf("subagents = %+v, want Model=sonnet", f.Subagents)
+	}
+}

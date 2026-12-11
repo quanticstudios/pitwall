@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -232,5 +233,205 @@ func TestPhoneCrewWorkersHistoryPRPeekAndForms(t *testing.T) {
 	d.mu.Unlock()
 	if !sawAsk {
 		t.Fatal("POST /api/ask-status did not queue AskStatusPrompt")
+	}
+}
+
+func TestPhoneCrewQueuedOnlyPlanAndChatModel(t *testing.T) {
+	now := time.Now().UTC()
+	queuedAt := now.Add(-8 * time.Minute)
+	f := &fakes{statsCalls: map[string]int{}}
+	f.saved = model.State{
+		Sessions: []model.Session{{ID: "s", Name: "work"}},
+		Workspaces: []model.Workspace{
+			{
+				ID: "lead-q", SessionID: "s", Name: "queue-only",
+				Tabs: []model.Tab{{ID: "tq", Layout: &layout.Node{Pane: "pq"}}}, ActiveTab: "tq",
+			},
+			{
+				ID: "lead-chat", SessionID: "s", Name: "chat-lead",
+				Tabs: []model.Tab{{ID: "tlc", Layout: &layout.Node{Pane: "plc"}}}, ActiveTab: "tlc",
+			},
+		},
+		Panes: []model.Pane{
+			{ID: "pq", WorkspaceID: "lead-q", Provider: model.ProviderClaude},
+			{ID: "plc", WorkspaceID: "lead-chat", Provider: model.ProviderClaude},
+		},
+		Fleet: map[string]model.FleetPlan{
+			"lead-q": {
+				Cast: map[string]string{"docs": "sonnet"},
+				Tasks: []model.FleetTask{
+					{
+						ID:       "t-1",
+						Ticket:   "ENG-3900",
+						Title:    "Docs with secret sk-123456789012345678901234567890",
+						Stages:   []string{"docs"},
+						WaitsFor: []model.FleetWait{{Task: "t-0"}},
+						QueuedAt: queuedAt,
+					},
+				},
+			},
+		},
+	}
+	o := f.options()
+	o.RemoteDir = t.TempDir()
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.st.Workspaces = append(d.st.Workspaces, model.Workspace{
+		ID: "w-chat", SessionID: "s", Name: "chat-worker", Parent: "lead-chat", Chat: "c-1",
+		Lane: model.Lane{Agent: "engineer", Start: now.Add(-5 * time.Minute)},
+	})
+	d.st.Chats = append(d.st.Chats, model.Chat{
+		ID: "c-1", WorkspaceID: "w-chat", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "medium",
+	})
+	d.mu.Unlock()
+
+	tabs := d.phoneTabs()
+	byID := map[string]*remote.Tab{}
+	for i := range tabs {
+		byID[tabs[i].ID] = &tabs[i]
+	}
+
+	// Queue-only plan still populates Tab.Workers for the phone Crew sheet.
+	leadQ := byID["lead-q"]
+	if leadQ == nil || len(leadQ.Workers) != 1 {
+		t.Fatalf("lead-q workers = %+v, want 1 queued worker", leadQ)
+	}
+	qw := leadQ.Workers[0]
+	if !qw.QueuedTask || qw.Ticket != "ENG-3900" || qw.Role != "docs" || qw.Model != "sonnet" || qw.Agent != string(model.ProviderClaude) || qw.WaitsFor != "t-0" {
+		t.Fatalf("queued phone worker = %+v", qw)
+	}
+	if !qw.StateSince.Equal(queuedAt) {
+		t.Fatalf("queued phone StateSince = %v, want %v", qw.StateSince, queuedAt)
+	}
+	if strings.Contains(qw.Title, "sk-1234567890") || strings.Contains(qw.Name, "sk-1234567890") {
+		t.Fatalf("queued phone title leaked secret: %+v", qw)
+	}
+
+	// Managed chat worker includes Model and Effort from State.Chats.
+	leadChat := byID["lead-chat"]
+	if leadChat == nil || len(leadChat.Workers) != 1 {
+		t.Fatalf("lead-chat workers = %+v, want 1 chat worker", leadChat)
+	}
+	cw := leadChat.Workers[0]
+	if cw.Chat != "c-1" || cw.Agent != string(model.ProviderClaude) || cw.Model != "claude-opus-4-6" || cw.Effort != "medium" {
+		t.Fatalf("managed chat phone worker = %+v, want claude / claude-opus-4-6 / medium", cw)
+	}
+}
+
+func TestPhoneCrewMetadataMappingAndRedaction(t *testing.T) {
+	now := time.Now().UTC()
+	started := now.Add(-25 * time.Minute)
+	stateAt := now.Add(-4 * time.Minute)
+	f := &fakes{statsCalls: map[string]int{}}
+	f.saved = model.State{
+		Sessions: []model.Session{{ID: "s", Name: "work"}},
+		Workspaces: []model.Workspace{
+			{
+				ID: "lead", SessionID: "s", Name: "lead",
+				Tabs: []model.Tab{{ID: "tl", Layout: &layout.Node{Pane: "pl"}}}, ActiveTab: "tl",
+			},
+			{
+				ID: "w-meta", SessionID: "s", Name: "meta-worker", Parent: "lead", Branch: "feat/ENG-3810",
+				Tabs:      []model.Tab{{ID: "tm", Layout: &layout.Node{Pane: "pm"}}},
+				ActiveTab: "tm",
+				FleetMeta: model.FleetMeta{
+					Ticket: "ENG-3810",
+					Title:  "Fix auth token sk-secret1234567890123456789012345",
+				},
+				Lane: model.Lane{
+					Name:       "normal",
+					Agent:      "engineer",
+					Model:      "gpt-6-2-sol",
+					Effort:     "high",
+					Driver:     "sol high",
+					Start:      started,
+					Timebox:    45 * time.Minute,
+					StageIndex: 1,
+					Stages:     []model.StageStep{{Agent: "engineer"}, {Agent: "reviewer"}},
+				},
+			},
+		},
+		Panes: []model.Pane{
+			{ID: "pl", WorkspaceID: "lead", Provider: model.ProviderClaude},
+			{ID: "pm", WorkspaceID: "w-meta", Provider: model.ProviderCodex},
+		},
+	}
+	o := f.options()
+	o.RemoteDir = t.TempDir()
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	if d.st.Stats == nil {
+		d.st.Stats = map[string]model.BranchStats{}
+	}
+	d.st.Stats["w-meta"] = model.BranchStats{Additions: 142, Deletions: 58, Pushed: true}
+	if d.st.PRs == nil {
+		d.st.PRs = map[string]model.PR{}
+	}
+	d.st.PRs["w-meta"] = model.PR{
+		Number: 712,
+		State:  model.PROpen,
+		Checks: []model.Check{
+			{Name: "test sk-check1234567890123456789012345", State: model.CheckFail},
+			{Name: "lint", State: model.CheckPass},
+		},
+	}
+	d.st.Activities = append(d.st.Activities, model.Activity{
+		PaneID:      "pm",
+		WorkspaceID: "w-meta",
+		Provider:    model.ProviderCodex,
+		State:       model.StateCompleted,
+		UpdatedAt:   stateAt,
+	})
+	if d.st.WorkerHistory == nil {
+		d.st.WorkerHistory = map[string][]model.WorkerEvent{}
+	}
+	d.st.WorkerHistory["w-meta"] = []model.WorkerEvent{
+		{State: model.LaneWorking, At: started},
+		{State: model.LaneIdle, At: stateAt},
+	}
+	if d.st.Reports == nil {
+		d.st.Reports = map[string][]model.Report{}
+	}
+	d.st.Reports["lead"] = []model.Report{
+		{Tab: "w-meta", At: stateAt.Add(time.Second), Line: "Leaked ghp_0123456789abcdef0123456789abcdef0123 in logs"},
+	}
+	d.mu.Unlock()
+
+	tabs := d.phoneTabs()
+	var lead *remote.Tab
+	for i := range tabs {
+		if tabs[i].ID == "lead" {
+			lead = &tabs[i]
+			break
+		}
+	}
+	if lead == nil || len(lead.Workers) != 1 {
+		t.Fatalf("lead workers = %+v, want 1", lead)
+	}
+	rw := lead.Workers[0]
+	if rw.Ticket != "ENG-3810" || rw.Role != "reviewer" || rw.Model != "gpt-6-2-sol" || rw.Effort != "high" || rw.Driver != "sol high" {
+		t.Fatalf("metadata mapping wrong: %+v", rw)
+	}
+	if rw.Stage != fleet.StageCI || rw.Timebox != 45*time.Minute || rw.Additions != 142 || rw.Deletions != 58 {
+		t.Fatalf("stage/stats mapping wrong: %+v", rw)
+	}
+	if rw.Face == nil || rw.Face.Name != "reviewer" {
+		t.Fatalf("face = %+v, want reviewer", rw.Face)
+	}
+	if len(rw.FailedChecks) != 1 {
+		t.Fatalf("FailedChecks = %v, want 1 redacted check", rw.FailedChecks)
+	}
+	b, _ := json.Marshal(lead.Workers)
+	raw := string(b)
+	for _, secret := range []string{"sk-secret1234567890", "sk-check1234567890", "ghp_0123456789abcdef"} {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("phone worker payload leaked secret %q: %s", secret, raw)
+		}
 	}
 }

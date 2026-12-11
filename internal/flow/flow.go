@@ -82,6 +82,7 @@ type Subagent struct {
 	ID     string
 	Name   string // the spawn's short description
 	Type   string // Claude's subagent_type, "" when unknown
+	Model  string // explicit or observed subagent model, "" when inherited/unknown
 	Prompt string // what it was asked, cut to 2000 runes
 	Start  time.Time
 	End    time.Time // zero while it runs

@@ -846,7 +846,7 @@ func TestCrewFinishedSubagentGrace(t *testing.T) {
 	}
 }
 
-func TestCrewSectionHeadersOnlyWhenBothPresent(t *testing.T) {
+func TestCrewTriageRowAndTabCounts(t *testing.T) {
 	th := theme.Dark()
 	now := time.Date(2026, 12, 1, 17, 0, 0, 0, time.UTC)
 	workers := []Worker{
@@ -1060,7 +1060,7 @@ func TestCrewRoleLayoutAndNameTooltip(t *testing.T) {
 	}
 }
 
-func TestCrewTrackHoverTooltipAndClickThrough(t *testing.T) {
+func TestCrewListStageHoverTooltipAndClickThrough(t *testing.T) {
 	th := theme.Dark()
 	now := time.Date(2026, 12, 1, 14, 42, 0, 0, time.UTC)
 
@@ -1268,13 +1268,20 @@ func TestCrewRowsAgentModelIdleReasonsAndAskStatus(t *testing.T) {
 		t.Errorf("Landed row did not unfold after click: %s", opened)
 	}
 
-	// Clicking Ask for status emits CrewAskStatus for the silent worker.
+	// Clicking Ask for status emits CrewAskStatus for the silent worker and
+	// keeps its silent time and reason visible until delivery changes state.
 	lu := p.laneState("w:w-silent")
 	lu.askStatusBtn.Click()
-	render()
+	afterAsk := strings.Join(render(), " | ")
 	acts := p.Actions()
 	if len(acts) != 1 || acts[0].Kind != CrewAskStatus || acts[0].WorkspaceID != "w-silent" || acts[0].PaneID != "p-silent" {
 		t.Fatalf("Ask for status actions = %+v, want CrewAskStatus for w-silent/p-silent", acts)
+	}
+	if !strings.Contains(afterAsk, "stopped 6m, no report") {
+		t.Fatalf("Ask for status replaced silent time and reason: %s", afterAsk)
+	}
+	if strings.Contains(afterAsk, "asked for a status") {
+		t.Fatalf("Ask for status claimed delivery before confirmation: %s", afterAsk)
 	}
 
 	// List view shows agent+model, idle reasons, and readable stage legend.
@@ -1420,5 +1427,185 @@ func TestTriageFlightRowIsTwoLines(t *testing.T) {
 	gtx := layout.Context{Ops: new(op.Ops), Now: now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(420, 400)}}
 	if h := d.triageFlightItem(items[0], 1, now)(gtx).Size.Y; h > 54 {
 		t.Fatalf("In flight row is %dpx tall, want two lines (51px in the design)", h)
+	}
+}
+
+// TestTriageRedrawsAtSilentAfter: an idle worker without a report schedules a
+// panel wakeup at fleet.SilentAfter so Ask for status shows on time without
+// another event arriving.
+func TestTriageRedrawsAtSilentAfter(t *testing.T) {
+	th := theme.Dark()
+	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	before := t0.Add(90 * time.Second)
+	wantAt := t0.Add(fleet.SilentAfter)
+
+	in := Input{
+		WorkspaceID: "tab-silent",
+		Workers: []Worker{{
+			Worker:     model.Worker{ID: "w1", Name: "Quiet worker"},
+			PaneID:     "p1",
+			Agent:      "frontend",
+			Provider:   model.ProviderClaude,
+			Model:      "claude-opus-4-6",
+			Effort:     "medium",
+			State:      model.LaneIdle,
+			Stage:      fleet.StageWorking,
+			Idle:       fleet.IdleSilent,
+			StateSince: t0,
+		}},
+	}
+
+	var p Panel
+	var ops op.Ops
+	var r input.Router
+	frame := func(ts time.Time) []string {
+		ops.Reset()
+		in.Now = ts
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(432, 600)),
+			Now:         ts,
+		}
+		p.Layout(gtx, th, in)
+		r.Frame(&ops)
+		return collectPanelSemantics(&r)
+	}
+
+	labelsBefore := strings.Join(frame(before), " | ")
+	if strings.Contains(labelsBefore, "Ask for status") {
+		t.Fatalf("Ask for status appeared before SilentAfter: %s", labelsBefore)
+	}
+	if got, ok := r.WakeupTime(); !ok || !got.Equal(wantAt) {
+		t.Fatalf("panel wakeup before SilentAfter = (%v, ok=%v), want (%v, true)", got, ok, wantAt)
+	}
+
+	labelsAt := strings.Join(frame(wantAt), " | ")
+	if !strings.Contains(labelsAt, "Ask for status") {
+		t.Fatalf("Ask for status missing at SilentAfter: %s", labelsAt)
+	}
+}
+
+func TestCrewSubagentRowShowsKnownMetadata(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	in := Input{
+		WorkspaceID: "tab-sub",
+		Now:         now,
+		Pane:        &model.Pane{ID: "p1", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high"},
+		Feed: &flow.Feed{
+			Provider: model.ProviderClaude,
+			Subagents: []flow.Subagent{
+				{ID: "s1", Name: "Explore codebase", Type: "Explore", Model: "sonnet", Start: now.Add(-3 * time.Minute)},
+				{ID: "s2", Name: "Verify build", Type: "general-purpose", Start: now.Add(-5 * time.Minute), End: now.Add(-2 * time.Minute)},
+			},
+		},
+	}
+	var p Panel
+	var r input.Router
+	var ops op.Ops
+	frame := func() []string {
+		ops.Reset()
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(432, 600)),
+			Now:         now,
+		}
+		p.Layout(gtx, th, in)
+		r.Frame(&ops)
+		return collectPanelSemantics(&r)
+	}
+	labels := strings.Join(frame(), " | ")
+	if !strings.Contains(labels, "Explore · Sonnet 5.5") {
+		t.Fatalf("subagent row missing explicit model: %s", labels)
+	}
+	p.crewLandedBtn.Click()
+	opened := strings.Join(frame(), " | ")
+	if !strings.Contains(opened, "general-purpose · Opus high") {
+		t.Fatalf("inherited subagent row missing parent model/effort: %s", opened)
+	}
+	if !strings.Contains(opened, "done 2m") {
+		t.Fatalf("finished subagent row missing time in state: %s", opened)
+	}
+}
+
+func TestCrewListExcludesQueuedWork(t *testing.T) {
+	th := theme.Dark()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	in := Input{
+		WorkspaceID: "tab-list-q",
+		Now:         now,
+		Workers: []Worker{
+			{Worker: model.Worker{ID: "w1", Name: "Show model"}, Agent: "engineer", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high", State: model.LaneWorking, StateSince: now.Add(-12 * time.Minute)},
+			{Worker: model.Worker{ID: "q1", Name: "Docs: phone pairing"}, Ticket: "ENG-3749", Agent: "docs", Provider: model.ProviderClaude, Model: "sonnet", Effort: "high", QueuedTask: true, WaitsFor: "ENG-3744", StateSince: now.Add(-7 * time.Minute)},
+		},
+	}
+
+	var p Panel
+	var r input.Router
+	var ops op.Ops
+	render := func() string {
+		ops.Reset()
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(432, 700)),
+			Now:         now,
+		}
+		p.Layout(gtx, th, in)
+		r.Frame(&ops)
+		return strings.Join(collectPanelSemantics(&r), " | ")
+	}
+
+	triage := render()
+	if !strings.Contains(triage, "Docs: phone pairing") || !strings.Contains(triage, "after ENG-3744 · 7m") || !strings.Contains(triage, "Docs writer · Sonnet high") {
+		t.Fatalf("Triage missing queued task details: %s", triage)
+	}
+
+	p.SetCrewMode(CrewList)
+	list := render()
+	if !strings.Contains(list, "Show model") {
+		t.Fatalf("List missing active worker: %s", list)
+	}
+	if strings.Contains(list, "Docs: phone pairing") || strings.Contains(list, "ENG-3749") {
+		t.Fatalf("List must exclude queued work: %s", list)
+	}
+
+	// Queue-only plan in List shows an empty message, not a queued card.
+	in.Workers = in.Workers[1:]
+	listQueueOnly := render()
+	if strings.Contains(listQueueOnly, "Docs: phone pairing") || strings.Contains(listQueueOnly, "Stages:") {
+		t.Fatalf("queue-only List showed queued card or legend: %s", listQueueOnly)
+	}
+}
+
+func TestStageSegmentBoundsMatchHitDetection(t *testing.T) {
+	bounds, ok := stageSegmentBounds(200, 3)
+	if !ok {
+		t.Fatal("stageSegmentBounds(200, 3) returned ok=false")
+	}
+	if bounds[5][1] != 200 {
+		t.Fatalf("last segment ends at %d, want 200", bounds[5][1])
+	}
+	for i, b := range bounds {
+		if b[1] <= b[0] {
+			t.Fatalf("segment %d has empty bounds %v", i, b)
+		}
+		if got := hitStageSegment(200, 3, b[0]); got != i {
+			t.Errorf("hitStageSegment(start of %d = %d) = %d, want %d", i, b[0], got, i)
+		}
+		if got := hitStageSegment(200, 3, b[1]-1); got != i {
+			t.Errorf("hitStageSegment(end of %d = %d) = %d, want %d", i, b[1]-1, got, i)
+		}
+	}
+	if got := hitStageSegment(200, 3, -1); got != -1 {
+		t.Errorf("hitStageSegment(-1) = %d, want -1", got)
+	}
+	if got := hitStageSegment(200, 3, 200); got != -1 {
+		t.Errorf("hitStageSegment(200) = %d, want -1", got)
 	}
 }

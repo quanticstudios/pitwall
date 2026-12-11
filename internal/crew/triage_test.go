@@ -76,10 +76,14 @@ func TestIdleReasonsAndStateSummary(t *testing.T) {
 		{"unpushed", Worker{State: model.LaneDone, Idle: fleet.IdleUnpushed, StateSince: ago(4)}, "done 4m, not pushed"},
 		{"bg shell", Worker{State: model.LaneIdle, Idle: fleet.IdleShell, StateSince: ago(2)}, "background shell 2m"},
 		{"asks", Worker{State: model.LaneNeedsYou, StateSince: ago(3)}, "asks 3m"},
-		{"failed check", Worker{State: model.LaneFailed, FailedChecks: []string{"test (linux)"}, PR: &model.PR{Number: 712, State: model.PROpen}}, "test (linux) failed · #712"},
+		{"failed check", Worker{State: model.LaneFailed, FailedChecks: []string{"test (linux)"}, PR: &model.PR{Number: 712, State: model.PROpen}, StateSince: ago(5)}, "test (linux) failed 5m · #712"},
+		{"ci failed", Worker{State: model.LaneFailed, PR: &model.PR{Number: 712, State: model.PROpen, Checks: []model.Check{{State: model.CheckFail}}}, StateSince: ago(5)}, "CI failed 5m · #712"},
 		{"ci running", Worker{State: model.LaneCI, StateSince: ago(4), PR: &model.PR{Number: 714, Checks: []model.Check{{State: model.CheckPass}, {State: model.CheckPass}, {State: model.CheckPending}}}}, "CI running 4m · 2 of 3 checks · #714"},
-		{"queued", Worker{QueuedTask: true, WaitsFor: "ENG-3744"}, "after ENG-3744"},
-		{"merged", Worker{State: model.LaneMerged, PR: &model.PR{Number: 709, State: model.PRMerged}}, "merged #709"},
+		{"green pr", Worker{State: model.LanePROpen, StateSince: ago(10), PR: &model.PR{Number: 714, State: model.PROpen, Checks: []model.Check{{State: model.CheckPass}}}}, "green 10m · #714"},
+		{"queued with waits", Worker{QueuedTask: true, WaitsFor: "ENG-3744", StateSince: ago(7)}, "after ENG-3744 · 7m"},
+		{"queued bare", Worker{QueuedTask: true, StateSince: ago(7)}, "queued 7m"},
+		{"merged", Worker{State: model.LaneMerged, StateSince: ago(48), PR: &model.PR{Number: 709, State: model.PRMerged}}, "merged 48m · #709"},
+		{"done pr", Worker{State: model.LaneDone, StateSince: ago(15), PR: &model.PR{Number: 707, State: model.PROpen}}, "done 15m · #707"},
 	}
 	for _, tc := range cases {
 		if got := StateSummary(&tc.w, now); got != tc.want {
@@ -121,6 +125,64 @@ func TestRoleModelTextAndStageTooltip(t *testing.T) {
 	}
 	if got := StageTooltip(&w, 5, now); got != "Merged · upcoming" {
 		t.Fatalf("StageTooltip(5) = %q", got)
+	}
+}
+
+func TestNextExpiryIncludesSilentAfterThreshold(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	now := t0.Add(90 * time.Second) // 30s before fleet.SilentAfter
+	want := t0.Add(fleet.SilentAfter)
+
+	items := BuildItems([]Worker{
+		{Worker: model.Worker{ID: "w-silent", Name: "Quiet worker"}, State: model.LaneIdle, Stage: fleet.StageWorking, Idle: fleet.IdleSilent, StateSince: t0},
+	}, nil, now)
+	if got := NextExpiry(items, now); !got.Equal(want) {
+		t.Fatalf("NextExpiry(before SilentAfter) = %v, want %v", got, want)
+	}
+
+	// Once past SilentAfter, no silent wakeup is needed.
+	atThreshold := t0.Add(fleet.SilentAfter)
+	if got := NextExpiry(items, atThreshold); !got.IsZero() {
+		t.Fatalf("NextExpiry(at SilentAfter) = %v, want zero", got)
+	}
+
+	// Silent workers already at PR or later never escalate to Needs you.
+	prItems := BuildItems([]Worker{
+		{Worker: model.Worker{ID: "w-pr", Name: "PR worker"}, State: model.LaneIdle, Stage: fleet.StagePR, Idle: fleet.IdleSilent, StateSince: t0},
+	}, nil, now)
+	if got := NextExpiry(prItems, now); !got.IsZero() {
+		t.Fatalf("NextExpiry(at StagePR) = %v, want zero", got)
+	}
+}
+
+func TestLandedTodayLocalDate(t *testing.T) {
+	oldLocal := time.Local
+	time.Local = time.FixedZone("UTC+2", 2*3600)
+	t.Cleanup(func() { time.Local = oldLocal })
+
+	// 22:30 UTC on Dec 8 is 00:30 local on Dec 9.
+	now := time.Date(2026, 12, 8, 22, 30, 0, 0, time.UTC)
+	todayLocal := time.Date(2026, 12, 8, 22, 10, 0, 0, time.UTC)       // 00:10 local Dec 9
+	sameUTCPrevLocal := time.Date(2026, 12, 8, 21, 30, 0, 0, time.UTC) // 23:30 local Dec 8
+	earlierDay := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+
+	workers := []Worker{
+		{Worker: model.Worker{ID: "today", Name: "Merged today"}, State: model.LaneMerged, PR: &model.PR{Number: 710, State: model.PRMerged}, StateSince: todayLocal},
+		{Worker: model.Worker{ID: "prev-local", Name: "Merged last night"}, State: model.LaneMerged, PR: &model.PR{Number: 709, State: model.PRMerged}, StateSince: sameUTCPrevLocal},
+		{Worker: model.Worker{ID: "older", Name: "Merged two days ago"}, State: model.LaneMerged, PR: &model.PR{Number: 701, State: model.PRMerged}, StateSince: earlierDay},
+		{Worker: model.Worker{ID: "undated", Name: "Merged undated"}, State: model.LaneMerged, PR: &model.PR{Number: 700, State: model.PRMerged}},
+	}
+	items := BuildItems(workers, nil, now)
+	groups := TriageGroups(items, now)
+	if len(groups) != 1 || groups[0].Bucket != BucketLanded {
+		t.Fatalf("groups = %+v, want only BucketLanded", groups)
+	}
+	gotIDs := itemIDs(groups[0].Items)
+	if len(gotIDs) != 1 || gotIDs[0] != "today" {
+		t.Fatalf("Landed today = %v, want [today]", gotIDs)
+	}
+	if summary := LandedSummary(groups[0].Items); summary != "1 landed today: #710" {
+		t.Fatalf("LandedSummary = %q, want %q", summary, "1 landed today: #710")
 	}
 }
 

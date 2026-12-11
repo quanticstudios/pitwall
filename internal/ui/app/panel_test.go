@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"image"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,8 +16,11 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/panel"
 )
 
 // TestPanelWidth: the panel takes its full width when the panes keep
@@ -194,5 +200,117 @@ func TestSlide(t *testing.T) {
 	}
 	if got := u.slide(gl.Context{Ops: new(op.Ops), Now: at}, time.Time{}, false); got != 0 {
 		t.Errorf("no slide, closed = %v, want 0", got)
+	}
+}
+
+func TestCrewWorkersQueuedTasksAndManagedChat(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	queuedAt := now.Add(-9 * time.Minute)
+	lead := model.Workspace{ID: "lead", SessionID: "s", Name: "lead"}
+	chatWS := model.Workspace{
+		ID: "w-chat", SessionID: "s", Name: "chat-worker", Parent: "lead", Chat: "c-1",
+		Lane: model.Lane{Agent: "engineer", Start: now.Add(-15 * time.Minute)},
+	}
+	st := model.State{
+		Sessions:   []model.Session{{ID: "s", Name: "work"}},
+		Workspaces: []model.Workspace{lead, chatWS},
+		Chats: []model.Chat{
+			{ID: "c-1", WorkspaceID: "w-chat", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high"},
+		},
+		Fleet: map[string]model.FleetPlan{
+			"lead": {
+				Cast: map[string]string{"docs": "neon"},
+				Tasks: []model.FleetTask{
+					{
+						ID:       "q1",
+						Ticket:   "ENG-3910",
+						Title:    "Write pairing docs",
+						Stages:   []string{"docs"},
+						WaitsFor: []model.FleetWait{{Task: "w-chat"}},
+						QueuedAt: queuedAt,
+					},
+				},
+			},
+		},
+	}
+
+	u := &ui{b: NewFakeBackend()}
+	got := u.crewWorkersAt(&st, lead, now)
+	if len(got) != 2 {
+		t.Fatalf("crewWorkersAt = %d workers, want 2 (active chat + queued task): %+v", len(got), got)
+	}
+	byID := map[string]panel.Worker{}
+	for _, w := range got {
+		byID[w.ID] = w
+	}
+
+	cw, ok := byID["w-chat"]
+	if !ok {
+		t.Fatal("missing managed chat worker w-chat")
+	}
+	if cw.ChatID != "c-1" || cw.Provider != model.ProviderClaude || cw.Model != "claude-opus-4-6" || cw.Effort != "high" {
+		t.Fatalf("managed chat worker = %+v, want claude / claude-opus-4-6 / high", cw)
+	}
+
+	qw, ok := byID["lead/q1"]
+	if !ok {
+		t.Fatal("missing queued worker lead/q1")
+	}
+	if !qw.QueuedTask || qw.Ticket != "ENG-3910" || qw.Title != "Write pairing docs" || qw.Agent != "docs" || qw.Provider != model.ProviderAntigravity || qw.Model != "neon" || qw.Stage != graph.StageQueued || qw.WaitsFor != "w-chat" {
+		t.Fatalf("queued worker projection = %+v", qw)
+	}
+	if qw.Face == nil || qw.Face.Name != "docs" {
+		t.Fatalf("queued worker face = %+v, want docs face", qw.Face)
+	}
+	if !qw.StateSince.Equal(queuedAt) {
+		t.Fatalf("queued worker StateSince = %v, want %v", qw.StateSince, queuedAt)
+	}
+
+	// Queue-only plan (no active worker tabs) still projects queued tasks.
+	stQueueOnly := st
+	stQueueOnly.Workspaces = []model.Workspace{lead}
+	stQueueOnly.Chats = nil
+	only := u.crewWorkersAt(&stQueueOnly, lead, now)
+	if len(only) != 1 || !only[0].QueuedTask || only[0].ID != "lead/q1" {
+		t.Fatalf("queue-only crewWorkersAt = %+v, want 1 queued worker", only)
+	}
+}
+
+type failSendBackend struct {
+	*FakeBackend
+}
+
+func (f *failSendBackend) Send(any) error { return errors.New("disconnected") }
+
+func TestCrewAskStatusRouting(t *testing.T) {
+	fb := NewFakeBackend()
+	st := fb.State()
+	u := &ui{b: fb}
+
+	// Connected daemon at current protocol level routes to proto.AskStatus and records confirmation note.
+	u.crewAction(&st, panel.CrewAction{Kind: panel.CrewAskStatus, WorkspaceID: "w-silent", PaneID: "p-silent"})
+	if !slices.Contains(fb.Sent(), any(proto.AskStatus{Workspace: "w-silent", Pane: "p-silent"})) {
+		t.Fatalf("CrewAskStatus did not send proto.AskStatus: %+v", fb.Sent())
+	}
+	if note, isErr := u.panel.view.SendFeedback("w-silent"); note != "Asked for status" || isErr {
+		t.Fatalf("SendFeedback(connected) = (%q, %v), want (Asked for status, false)", note, isErr)
+	}
+
+	// Older daemon below AskStatusLevel sends nothing and records an error note.
+	u.b = &levelBackend{FakeBackend: fb, level: proto.AskStatusLevel - 1}
+	before := len(fb.Sent())
+	u.crewAction(&st, panel.CrewAction{Kind: panel.CrewAskStatus, WorkspaceID: "w-old", PaneID: "p-old"})
+	if len(fb.Sent()) != before {
+		t.Fatalf("older daemon sent AskStatus: %d -> %d", before, len(fb.Sent()))
+	}
+	if note, isErr := u.panel.view.SendFeedback("w-old"); !isErr || !strings.Contains(note, "older pitwall") {
+		t.Fatalf("SendFeedback(older daemon) = (%q, %v), want error mentioning older pitwall", note, isErr)
+	}
+
+	// Disconnected backend records an error note instead of claiming delivery.
+	u.b = &failSendBackend{FakeBackend: fb}
+	u.crewAction(&st, panel.CrewAction{Kind: panel.CrewAskStatus, WorkspaceID: "w-off", PaneID: "p-off"})
+	if note, isErr := u.panel.view.SendFeedback("w-off"); !isErr || !strings.Contains(note, "Not connected") {
+		t.Fatalf("SendFeedback(disconnected) = (%q, %v), want Not connected error", note, isErr)
 	}
 }

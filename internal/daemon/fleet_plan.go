@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -24,8 +25,13 @@ func (d *Daemon) setFleetPlan(owner string, p model.FleetPlan) error {
 	p = p.Clone()
 	old := d.st.Fleet[owner]
 	for i := range p.Tasks {
-		if t := old.Task(p.Tasks[i].ID); t != nil && p.Tasks[i].Workspace == "" {
-			p.Tasks[i].Workspace = t.Workspace
+		if t := old.Task(p.Tasks[i].ID); t != nil {
+			if p.Tasks[i].Workspace == "" {
+				p.Tasks[i].Workspace = t.Workspace
+			}
+			if p.Tasks[i].QueuedAt.IsZero() {
+				p.Tasks[i].QueuedAt = t.QueuedAt
+			}
 		}
 	}
 	for i := range p.Stacks {
@@ -150,6 +156,12 @@ func (d *Daemon) boundElsewhere(owner, task, ws string) error {
 func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 	if err := p.Validate(); err != nil {
 		return err
+	}
+	now := time.Now()
+	for i := range p.Tasks {
+		if p.Tasks[i].Queued() && p.Tasks[i].QueuedAt.IsZero() {
+			p.Tasks[i].QueuedAt = now
+		}
 	}
 	bound := map[string]string{}
 	for _, t := range p.Tasks {

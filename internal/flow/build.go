@@ -251,10 +251,19 @@ func (s *sub) view() Subagent {
 	if s.flow != nil && len(kb.turns) > 0 {
 		v.Start = kb.turns[0].Start // the workflow's start until its file says
 	}
-	if !s.final {
-		if kb.last != "" {
-			v.Latest = kb.last
+	if kb.last != "" && !s.final {
+		v.Latest = kb.last
+	}
+	if v.Model == "" && len(kb.usage.Models) > 0 {
+		var best string
+		for m := range kb.usage.Models {
+			if m != "" && (best == "" || m < best) {
+				best = m
+			}
 		}
+		v.Model = best
+	}
+	if !s.final {
 		switch {
 		case !v.End.IsZero():
 		case !kb.handback.IsZero():
