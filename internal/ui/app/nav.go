@@ -118,7 +118,6 @@ type nav struct {
 	sidebarHidden  bool              // window's left sidebar setting; toggle_sidebar flips it when nothing overrides the tab
 	sidebarTabs    map[string]string // per-tab left sidebar override ("open" or "closed"), by tab id
 	sidebarFolders map[string]string // per-folder left sidebar override ("open" or "closed"), by group id
-	sidebarHosts   map[string]string // owning host name for each remote tab or folder override
 	sidebarEdits   []sidebarEdit     // pending sidebar edits to apply to gui.json
 	panelOpen      bool              // toggle_panel flips it; kept for the window's life only
 

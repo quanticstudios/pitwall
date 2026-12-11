@@ -411,34 +411,33 @@ func TestSidebarPruneAndDefaultUnchanged(t *testing.T) {
 		t.Fatalf("default user gui.json has per-tab/folder keys: %s", raw)
 	}
 
-	// Save live, detached, closed-tab, live-folder and deleted-folder overrides
+	// Save live, detached and never-seen overrides
 	// to gui.json, then load them as a restarted window does and run a frame.
 	saveGUIState(guiState{
 		SidebarHidden: u.nav.sidebarHidden,
 		SidebarTabs: map[string]string{
 			"w1":       sidebar.SidebarOpen,
 			"w7":       sidebar.SidebarClosed, // detached tab in FakeBackend
-			"w-closed": sidebar.SidebarClosed,
+			"w-unseen": sidebar.SidebarClosed,
 		},
 		SidebarFolders: map[string]string{
 			"g1":       sidebar.SidebarOpen,
-			"p-delete": sidebar.SidebarClosed,
+			"p-unseen": sidebar.SidebarClosed,
 		},
 	})
 	loaded := loadGUIState()
 	u.nav.sidebarTabs = loaded.SidebarTabs
 	u.nav.sidebarFolders = loaded.SidebarFolders
-	u.nav.sidebarHosts = loaded.SidebarHosts
 	frame()
 
-	if u.nav.sidebarTabs["w-closed"] != "" || u.nav.sidebarFolders["p-delete"] != "" {
-		t.Fatalf("stale overrides not pruned: tabs=%v folders=%v", u.nav.sidebarTabs, u.nav.sidebarFolders)
+	if g := loadGUIState(); g.SidebarTabs["w-unseen"] == "" || g.SidebarFolders["p-unseen"] == "" {
+		t.Fatalf("settings of a tab and folder this window never saw were dropped: %+v", g)
 	}
 	if u.nav.sidebarTabs["w1"] != sidebar.SidebarOpen || u.nav.sidebarTabs["w7"] != sidebar.SidebarClosed || u.nav.sidebarFolders["g1"] != sidebar.SidebarOpen {
 		t.Fatalf("live/detached overrides lost: tabs=%v folders=%v", u.nav.sidebarTabs, u.nav.sidebarFolders)
 	}
 	g := loadGUIState()
-	if g.SidebarTabs["w-closed"] != "" || g.SidebarFolders["p-delete"] != "" || g.SidebarTabs["w1"] != sidebar.SidebarOpen || g.SidebarFolders["g1"] != sidebar.SidebarOpen {
+	if g.SidebarTabs["w1"] != sidebar.SidebarOpen || g.SidebarFolders["g1"] != sidebar.SidebarOpen {
 		t.Fatalf("reloaded gui.json after prune: %+v", g)
 	}
 }
@@ -513,7 +512,7 @@ func TestSidebarPruneHostWindow(t *testing.T) {
 	g := loadGUIState()
 	uBox := &ui{
 		b: boxB, th: theme.Dark(), panes: map[string]*paneUI{}, gui: g,
-		nav:    nav{keys: conventional, sidebarHidden: g.SidebarHidden, sidebarTabs: g.SidebarTabs, sidebarFolders: g.SidebarFolders, sidebarHosts: g.SidebarHosts},
+		nav:    nav{keys: conventional, sidebarHidden: g.SidebarHidden, sidebarTabs: g.SidebarTabs, sidebarFolders: g.SidebarFolders},
 		report: func([]string) {},
 	}
 	runSidebarFrame(uBox)
@@ -542,7 +541,7 @@ func TestSidebarPruneHostWindow(t *testing.T) {
 	Host = ""
 	uLocal2 := &ui{
 		b: localB, th: theme.Dark(), panes: map[string]*paneUI{}, gui: after,
-		nav:    nav{keys: conventional, sidebarHidden: after.SidebarHidden, sidebarTabs: after.SidebarTabs, sidebarFolders: after.SidebarFolders, sidebarHosts: after.SidebarHosts},
+		nav:    nav{keys: conventional, sidebarHidden: after.SidebarHidden, sidebarTabs: after.SidebarTabs, sidebarFolders: after.SidebarFolders},
 		report: func([]string) {},
 	}
 	runSidebarFrame(uLocal2)
@@ -607,8 +606,16 @@ func TestSidebarPruneAcrossHostDisconnectAndReconnect(t *testing.T) {
 		t.Fatalf("gui.json while box offline: %+v", g)
 	}
 
-	// box reconnects: w-box-live and g-box exist, w-box-gone was closed while offline.
+	// box is up again but its tabs have not arrived: nothing of box's drops.
 	b.hosts[1].Up = true
+	b.st.Sessions = []model.Session{{ID: "s-local"}}
+	runSidebarFrame(u)
+	if g := loadGUIState(); g.SidebarTabs["w-box-live"] != sidebar.SidebarOpen || g.SidebarTabs["w-box-gone"] != sidebar.SidebarClosed || g.SidebarFolders["g-box"] != sidebar.SidebarOpen {
+		t.Fatalf("gui.json before box's tabs arrived: %+v", g)
+	}
+
+	// box's tabs arrive: w-box-live and g-box exist, w-box-gone was closed while offline.
+	b.st.Sessions = []model.Session{{ID: "s-local"}, {ID: "s-box"}}
 	b.st.Projects = []model.Project{
 		{ID: "g-local", SessionID: "s-local", Name: "local-g"},
 		{ID: "g-box", SessionID: "s-box", Name: "box-g"},
@@ -728,106 +735,6 @@ func TestSidebarTwoWindowsSetSameTabAndFolder(t *testing.T) {
 	if g := loadGUIState(); g.SidebarTabs["w1"] != sidebar.SidebarOpen {
 		t.Fatalf("explicit Open from stale window was skipped: %+v", g)
 	}
-}
-
-type linkedSidebarBackend struct {
-	*FakeBackend
-	st   model.State
-	link Link
-}
-
-func (b *linkedSidebarBackend) State() model.State { return b.st }
-func (b *linkedSidebarBackend) Link() Link         { return b.link }
-func (b *linkedSidebarBackend) Reconnect()         {}
-func (b *linkedSidebarBackend) Restart()           {}
-
-// TestSidebarPruneWaitsForRemoteSnapshotAndPrunesConfirmedEmpty checks that:
-// - a remote reporting Up before its snapshot arrives does not prune its entries,
-// - once its snapshot arrives, gone entries drop and live ones stay,
-// - a confirmed empty daemon still prunes stale persisted entries.
-func TestSidebarPruneWaitsForRemoteSnapshotAndPrunesConfirmedEmpty(t *testing.T) {
-	t.Run("remote up before snapshot", func(t *testing.T) {
-		t.Setenv("XDG_STATE_HOME", t.TempDir())
-		saveGUIState(guiState{
-			SidebarTabs: map[string]string{
-				"w-local-gone": sidebar.SidebarClosed,
-				"w-box-live":   sidebar.SidebarOpen,
-				"w-box-gone":   sidebar.SidebarClosed,
-			},
-			SidebarFolders: map[string]string{
-				"g-box": sidebar.SidebarOpen,
-			},
-			SidebarHosts: map[string]string{
-				"w-box-live": "box",
-				"w-box-gone": "box",
-				"g-box":      "box",
-			},
-		})
-		b := &sidebarHosterBackend{
-			FakeBackend: NewFakeBackend(),
-			hosts: []sidebar.HostInfo{
-				{Name: "", Up: true},
-				{Name: "box", Up: true}, // Up reported before box's snapshot reaches st
-			},
-			hostOf: map[string]string{
-				"s-box": "box", "g-box": "box", "w-box-live": "box", "w-box-gone": "box",
-			},
-			st: model.State{
-				Sessions:   []model.Session{{ID: "s-local"}},
-				Projects:   []model.Project{{ID: "g-local", SessionID: "s-local", Name: "local-g"}},
-				Workspaces: []model.Workspace{{ID: "w-local-live", SessionID: "s-local", ProjectID: "g-local"}},
-			},
-		}
-		g := loadGUIState()
-		u := &ui{
-			b: b, th: theme.Dark(), panes: map[string]*paneUI{}, gui: g,
-			nav:    nav{keys: conventional, sidebarTabs: g.SidebarTabs, sidebarFolders: g.SidebarFolders, sidebarHosts: g.SidebarHosts},
-			report: func([]string) {},
-		}
-		runSidebarFrame(u)
-
-		afterEarly := loadGUIState()
-		if afterEarly.SidebarTabs["w-local-gone"] != "" {
-			t.Fatalf("local gone tab not pruned: %+v", afterEarly)
-		}
-		if afterEarly.SidebarTabs["w-box-live"] != sidebar.SidebarOpen || afterEarly.SidebarTabs["w-box-gone"] != sidebar.SidebarClosed || afterEarly.SidebarFolders["g-box"] != sidebar.SidebarOpen {
-			t.Fatalf("remote settings pruned before box snapshot arrived: %+v", afterEarly)
-		}
-
-		// Now box's snapshot arrives with w-box-live and g-box, lacking w-box-gone.
-		b.st.Sessions = append(b.st.Sessions, model.Session{ID: "s-box"})
-		b.st.Projects = append(b.st.Projects, model.Project{ID: "g-box", SessionID: "s-box", Name: "box-g"})
-		b.st.Workspaces = append(b.st.Workspaces, model.Workspace{ID: "w-box-live", SessionID: "s-box", ProjectID: "g-box"})
-		runSidebarFrame(u)
-
-		afterArrived := loadGUIState()
-		if afterArrived.SidebarTabs["w-box-gone"] != "" {
-			t.Fatalf("gone box tab not pruned after snapshot arrived: %+v", afterArrived)
-		}
-		if afterArrived.SidebarTabs["w-box-live"] != sidebar.SidebarOpen || afterArrived.SidebarFolders["g-box"] != sidebar.SidebarOpen {
-			t.Fatalf("live box settings lost after snapshot arrived: %+v", afterArrived)
-		}
-	})
-
-	t.Run("confirmed empty daemon", func(t *testing.T) {
-		t.Setenv("XDG_STATE_HOME", t.TempDir())
-		saveGUIState(guiState{
-			SidebarTabs:    map[string]string{"w-closed": sidebar.SidebarOpen},
-			SidebarFolders: map[string]string{"p-delete": sidebar.SidebarClosed},
-		})
-		b := &linkedSidebarBackend{
-			FakeBackend: NewFakeBackend(),
-			st:          model.State{},
-			link:        Link{State: LinkUp, Epoch: 1, Level: proto.Level},
-		}
-		u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}, report: func([]string) {}}
-		runSidebarFrame(u)
-
-		got := loadGUIState()
-		if len(got.SidebarTabs) != 0 || len(got.SidebarFolders) != 0 {
-			t.Fatalf("confirmed empty daemon did not prune stale entries: %+v", got)
-		}
-	})
 }
 
 // TestSidebarPruneReadsCurrentFile checks that pruning drops gone entries
