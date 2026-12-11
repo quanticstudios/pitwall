@@ -15,9 +15,11 @@ import (
 
 // request is a server request waiting for the user's answer.
 type request struct {
-	p     *proc
-	rpcID json.RawMessage
-	input bool // item/tool/requestUserInput, else an approval
+	p           *proc
+	rpcID       json.RawMessage
+	input       bool                // item/tool/requestUserInput, else an approval
+	kind        session.RequestType // approval request type
+	permissions json.RawMessage     // item/permissions/requestApproval requested permissions
 }
 
 // approvals are the server requests that become request.opened, as aide
@@ -26,6 +28,8 @@ var approvals = map[string]session.RequestType{
 	"item/commandExecution/requestApproval": session.RequestCommand,
 	"item/fileChange/requestApproval":       session.RequestFileChange,
 	"item/fileRead/requestApproval":         session.RequestFileRead,
+	"item/permissions/requestApproval":      session.RequestPermission,
+	"mcpServer/elicitation/request":         session.RequestMCPElicitation,
 }
 
 // request turns a server request into an approval or input event, under
@@ -33,8 +37,9 @@ var approvals = map[string]session.RequestType{
 // refused at once, so the turn never waits on it.
 func (d *driver) request(p *proc, rpcID json.RawMessage, method string, params json.RawMessage) {
 	var n struct {
-		ItemID, Command, Cwd, Reason string
-		Questions                    []struct {
+		ItemID, Command, Cwd, Reason, ServerName, Message string
+		Permissions                                       json.RawMessage
+		Questions                                         []struct {
 			ID, Header, Question string
 			Options              []struct{ Label, Description string }
 		}
@@ -44,15 +49,28 @@ func (d *driver) request(p *proc, rpcID json.RawMessage, method string, params j
 	typ, approval := approvals[method]
 	switch {
 	case approval:
-		e.Type, e.RequestType, e.Detail = session.EventRequestOpened, typ, cmp.Or(n.Command, n.Reason)
-		e.Request = &session.ToolRequest{ToolName: strings.Split(method, "/")[1], Command: n.Command, Cwd: n.Cwd, Input: params}
-		// A file change request names its item; the item has the change.
-		if c := d.tools[n.ItemID]; c != nil && len(c.Files) > 0 {
-			e.Request.FilePath = c.Files[0].Path
-			var it struct{ Changes []struct{ Diff string } }
-			json.Unmarshal(c.Input, &it)
-			if len(it.Changes) > 0 {
-				e.Request.Diff = it.Changes[0].Diff
+		e.Type, e.RequestType = session.EventRequestOpened, typ
+		if typ == session.RequestMCPElicitation {
+			e.AppName = n.ServerName
+			e.Detail = cmp.Or(n.Message, n.ServerName, "MCP elicitation")
+			e.Request = &session.ToolRequest{ToolName: "mcpElicitation", Input: params}
+		} else {
+			e.Detail = cmp.Or(n.Command, n.Reason)
+			e.Request = &session.ToolRequest{ToolName: strings.Split(method, "/")[1], Command: n.Command, Cwd: n.Cwd, Input: params}
+			if session.IsDangerousRm(n.Command) {
+				e.FullAccessOverride = "dangerous_rm"
+			}
+			if ph := session.InspectPushHooks(n.Command, cmp.Or(n.Cwd, d.cfg.Cwd)); ph != nil {
+				e.PushHooks = ph
+			}
+			// A file change request names its item; the item has the change.
+			if c := d.tools[n.ItemID]; c != nil && len(c.Files) > 0 {
+				e.Request.FilePath = c.Files[0].Path
+				var it struct{ Changes []struct{ Diff string } }
+				json.Unmarshal(c.Input, &it)
+				if len(it.Changes) > 0 {
+					e.Request.Diff = it.Changes[0].Diff
+				}
 			}
 		}
 	case method == "item/tool/requestUserInput":
@@ -71,7 +89,7 @@ func (d *driver) request(p *proc, rpcID json.RawMessage, method string, params j
 	}
 	e.RequestID = newID()
 	d.mu.Lock()
-	d.requests[e.RequestID] = request{p: p, rpcID: rpcID, input: e.Type == session.EventInputRequested}
+	d.requests[e.RequestID] = request{p: p, rpcID: rpcID, input: e.Type == session.EventInputRequested, kind: typ, permissions: n.Permissions}
 	d.mu.Unlock()
 	d.post(e)
 }
@@ -143,17 +161,50 @@ func (d *driver) answer(id string, input bool, result any) error {
 func (d *driver) Approve(ctx context.Context, id string, dec session.Decision) error {
 	d.cmdMu.Lock()
 	defer d.cmdMu.Unlock()
-	decision := "decline"
-	switch {
-	case dec.Allow && dec.ForSession:
-		decision = "acceptForSession"
-	case dec.Allow:
-		decision = "accept"
+	d.mu.Lock()
+	r := d.requests[id]
+	d.mu.Unlock()
+	var result any
+	switch r.kind {
+	case session.RequestMCPElicitation:
+		action := "decline"
+		switch {
+		case dec.Cancel:
+			action = "cancel"
+		case dec.Allow:
+			action = "accept"
+		}
+		result = map[string]string{"action": action}
+	case session.RequestPermission:
+		if dec.Allow && !dec.Cancel {
+			scope := "turn"
+			if dec.ForSession || dec.Always {
+				scope = "session"
+			}
+			perms := any(map[string]any{})
+			if len(r.permissions) > 0 {
+				perms = r.permissions
+			}
+			result = map[string]any{"permissions": perms, "scope": scope}
+		} else {
+			result = map[string]any{"permissions": map[string]any{}}
+		}
+	default:
+		decision := "decline"
+		switch {
+		case dec.Cancel:
+			decision = "cancel"
+		case dec.Allow && (dec.ForSession || dec.Always):
+			decision = "acceptForSession"
+		case dec.Allow:
+			decision = "accept"
+		}
+		result = map[string]string{"decision": decision}
 	}
-	if err := d.answer(id, false, map[string]string{"decision": decision}); err != nil {
+	if err := d.answer(id, false, result); err != nil {
 		return err
 	}
-	if !dec.Allow && dec.Reason != "" {
+	if !dec.Allow && !dec.Cancel && dec.Reason != "" {
 		return d.steer(ctx, session.Message{Text: "I declined that request: " + dec.Reason})
 	}
 	return nil

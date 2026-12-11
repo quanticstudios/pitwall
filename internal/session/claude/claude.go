@@ -476,27 +476,45 @@ func (d *driver) Approve(ctx context.Context, requestID string, dec session.Deci
 		return err
 	}
 	var resp map[string]any
-	if !dec.Allow {
+	if a.elicitation {
+		action := "decline"
+		switch {
+		case dec.Cancel:
+			action = "cancel"
+		case dec.Allow:
+			action = "accept"
+		}
+		resp = map[string]any{"action": action}
+		return d.respond(requestID, resp)
+	}
+	if dec.Cancel || !dec.Allow {
 		msg := dec.Reason
 		if msg == "" {
 			msg = "The pitwall user denied this."
 		}
 		resp = map[string]any{"behavior": "deny", "message": msg}
+		if dec.Cancel {
+			resp["interrupt"] = true
+		}
 	} else {
 		input := dec.Input
 		if input == nil {
 			input = a.input
 		}
 		resp = map[string]any{"behavior": "allow", "updatedInput": input}
-		if dec.ForSession {
-			// The CLI's own "always allow" rules, kept for this session only.
+		if dec.ForSession || dec.Always {
+			dest := "session"
+			if dec.Always {
+				dest = "userSettings"
+			}
+			// The CLI's own "always allow" rules, kept for this session or userSettings.
 			// shortcut: no capture of updatedPermissions exists (sdk.d.ts is the
 			// spec); an ask with no addRules suggestion is allowed once.
 			var rules []map[string]any
 			for _, raw := range a.suggestions {
 				var sg map[string]any
 				if json.Unmarshal(raw, &sg) == nil && sg["type"] == "addRules" {
-					sg["destination"] = "session"
+					sg["destination"] = dest
 					rules = append(rules, sg)
 				}
 			}

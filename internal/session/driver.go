@@ -75,6 +75,8 @@ type Image struct {
 type Decision struct {
 	Allow      bool
 	ForSession bool            // allow this kind of call for the rest of the session
+	Always     bool            // allow persistently across sessions
+	Cancel     bool            // deny and interrupt the turn
 	Reason     string          // deny: what the model reads
 	Input      json.RawMessage // allow: edited tool input, nil for unchanged
 	// Plan approvals: Allow is Implement, a deny with Reason is Refine.

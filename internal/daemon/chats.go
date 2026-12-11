@@ -71,9 +71,10 @@ type recentDelta struct {
 }
 
 type chat struct {
-	id    string
-	prov  session.Provider
-	title string // the first prompt's title, for the tab; guarded by Daemon.mu
+	id               string
+	prov             session.Provider
+	title            string             // the first prompt's title, for the tab; guarded by Daemon.mu
+	pendingApprovals []session.Approval // last published approvals, for parent ChildApprovals; guarded by Daemon.mu
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -1957,9 +1958,13 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 		dec.Allow = true
 	case "allow-session":
 		dec.Allow, dec.ForSession = true, true
+	case "allow-always":
+		dec.Allow, dec.Always = true, true
 	case "deny":
+	case "cancel":
+		dec.Cancel = true
 	default:
-		return invalid("unknown decision %q: want allow, allow-session or deny", m.Decision)
+		return invalid("unknown decision %q: want allow, allow-session, allow-always, deny or cancel", m.Decision)
 	}
 	ids := make([]string, len(c.snap.PendingApprovals))
 	for i, a := range c.snap.PendingApprovals {
@@ -2126,8 +2131,72 @@ func (d *Daemon) chatChanged(c *chat) {
 		d.changed()
 	}
 	after := d.chatActivity(c)
+	parentSync := d.childApprovalsSync(c, c.snap.PendingApprovals)
 	d.mu.Unlock()
 	after()
+	if parentSync != nil {
+		go parentSync()
+	}
+}
+
+// childApprovalsSync updates c's cached pending approvals under d.mu and,
+// when c is a child worker whose approvals changed, returns a thunk that
+// patches the parent chat's snapshot with current childApprovals.
+func (d *Daemon) childApprovalsSync(c *chat, pending []session.Approval) func() {
+	if approvalsEqual(c.pendingApprovals, pending) {
+		return nil
+	}
+	c.pendingApprovals = slices.Clone(pending)
+	w := d.workspace(c.cfg.Workspace)
+	if w == nil || w.Parent == "" {
+		return nil
+	}
+	pw := d.workspace(w.Parent)
+	if pw == nil || pw.Chat == "" {
+		return nil
+	}
+	pc := d.chats[pw.Chat]
+	if pc == nil {
+		return nil
+	}
+	var all []session.ChildApproval
+	for _, cw := range d.st.Workspaces {
+		if cw.Parent != pw.ID || cw.Chat == "" {
+			continue
+		}
+		ch := d.chats[cw.Chat]
+		if ch == nil || len(ch.pendingApprovals) == 0 {
+			continue
+		}
+		title := cmp.Or(ch.title, cw.Label)
+		for _, a := range ch.pendingApprovals {
+			all = append(all, session.ChildApproval{SessionID: ch.id, Title: title, Approval: a})
+		}
+	}
+	return func() {
+		pc.do(func() {
+			var dl session.Delta
+			if len(all) == 0 {
+				dl = session.Delta{Type: session.DeltaSessionPatch, Unset: []string{"childApprovals"}}
+			} else {
+				set, _ := json.Marshal(map[string]any{"childApprovals": all})
+				dl = session.Delta{Type: session.DeltaSessionPatch, Set: set}
+			}
+			pc.commit([]session.Delta{dl}, session.Stamp(time.Now()))
+		})
+	}
+}
+
+func approvalsEqual(a, b []session.Approval) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].RequestType != b[i].RequestType {
+			return false
+		}
+	}
+	return true
 }
 
 // chatActivity brings chat c's Activity in line with its snapshot, as an
