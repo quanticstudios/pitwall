@@ -520,6 +520,7 @@
         "how": {
           "enum": [
             "steer",
+            "now",
             "queue"
           ]
         }
@@ -2314,6 +2315,24 @@
         "queuePaused": {
           "type": "boolean"
         },
+        "queueReason": {
+          "description": "Why the queue waits after the turn ended, e.g. Waiting for your answer; pitwall's.",
+          "type": "string"
+        },
+        "queueTurn": {
+          "$ref": "#/$defs/queueTurn"
+        },
+        "commands": {
+          "description": "Slash commands and skills the provider offers; pitwall's.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/command"
+          }
+        },
+        "managed": {
+          "description": "True on a managed chat driven by a session.Driver rather than a terminal pane; pitwall's.",
+          "type": "boolean"
+        },
         "usageLimit": {
           "$ref": "#/$defs/usageLimit"
         },
@@ -2378,8 +2397,22 @@
         "phase": {
           "enum": [
             "commentary",
-            "final_answer"
+            "final_answer",
+            "command",
+            "output",
+            "notice",
+            "compact",
+            "setting",
+            "warning",
+            "error",
+            "hook",
+            "recap",
+            "summary"
           ]
+        },
+        "cut": {
+          "description": "True when a snapshot clipped the item's text; pitwall's.",
+          "type": "boolean"
         },
         "model": {
           "type": [
@@ -2462,6 +2495,38 @@
           "items": {
             "$ref": "#/$defs/task"
           }
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": "string"
+        },
+        "subagentTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subagentCalls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tool"
+          }
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment"
+          }
+        },
+        "background": {
+          "enum": [
+            "running",
+            "completed",
+            "failed",
+            "killed"
+          ]
         }
       }
     },
@@ -2480,6 +2545,12 @@
           ]
         },
         "subject": {
+          "type": "string"
+        },
+        "activeForm": {
+          "type": "string"
+        },
+        "id": {
           "type": "string"
         }
       }
@@ -2631,6 +2702,9 @@
               "header": {
                 "type": "string"
               },
+              "multiSelect": {
+                "type": "boolean"
+              },
               "options": {
                 "type": "array",
                 "items": {
@@ -2648,10 +2722,35 @@
                     },
                     "description": {
                       "type": "string"
+                    },
+                    "preview": {
+                      "type": "string"
                     }
                   }
                 }
               }
+            }
+          }
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "review": {
+          "type": "boolean"
+        },
+        "done": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          }
+        },
+        "answered": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }
@@ -3483,6 +3582,9 @@
             "move",
             "remove",
             "steer",
+            "now",
+            "separate",
+            "together",
             "resume"
           ]
         },
@@ -3524,6 +3626,64 @@
           }
         },
         "recipients": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": "string"
+        },
+        "alone": {
+          "type": "boolean"
+        }
+      }
+    },
+    "queueTurn": {
+      "description": "The running turn a queue waits behind; pitwall's.",
+      "type": "object",
+      "required": [
+        "startedAt"
+      ],
+      "properties": {
+        "startedAt": {
+          "type": "string"
+        },
+        "subagents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "command": {
+      "description": "A slash command or skill the provider offers, without its leading slash; pitwall's.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "terminal": {
+          "type": "boolean"
+        },
+        "aliases": {
           "type": "array",
           "items": {
             "type": "string"

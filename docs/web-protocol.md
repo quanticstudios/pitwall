@@ -476,6 +476,8 @@ Steer and queue are ways to send, not commands of their own, as in aide.
 `how` omitted starts a turn when the chat is idle and queues behind the
 running turn otherwise. `how: "steer"` steers the running turn, and is
 queued instead (with a `message` saying so) when the provider cannot.
+`how: "now"` steers too, and when the provider cannot steer, interrupts the
+running turn and sends the message first, alone.
 `how: "queue"` always queues. A queued send has no `turnId`.
 
 ```json
@@ -494,6 +496,9 @@ Queue actions run atomically on the chat loop. `messageId` identifies a
 ids and invalid indices answer
 `invalid` without changing the queue. `steer` promotes the message to the
 running turn, or sends it when idle; a provider that cannot steer queues it.
+`now` steers or interrupts-then-sends first when the provider cannot steer.
+`separate` marks a queued entry `alone: true` so it runs as its own turn
+instead of joining with adjacent queued messages; `together` clears `alone`.
 `resume` needs no message id and releases a queue paused by interrupt.
 
 ```json
@@ -517,8 +522,10 @@ running turn, or sends it when idle; a provider that cannot steer queues it.
 ```
 
 The snapshot carries `queuedInputs` in queue order, with `id`, `text`,
-`createdAt`, `attachments` and `recipients`, and `queuePaused`. Changes use
-`session.patch`, including an empty array when the last message leaves.
+`createdAt`, `attachments`, `recipients`, and optional `error` and `alone`,
+plus `queuePaused`, `queueReason`, `queueTurn`, `commands`, and `managed`.
+Changes use `session.patch`, including an empty array when the last message
+leaves.
 The config remains the durable queue; loading an older config-only queue
 publishes it into the snapshot before a read.
 
