@@ -683,6 +683,16 @@ func TestCouncilFencedCodePreserved(t *testing.T) {
 		t.Fatalf("plainBody(nested) = %q", pb)
 	}
 
+	for src, want := range map[string]string{
+		"Use ` here:\n\n```\n**literal**\n```": "Use  here: **literal**",
+		"> ```\n> ---\n> ```":                  "---",
+		"run `go\ntest` now":                   "run go test now",
+	} {
+		if txt, _ := mdview.Inline(th, th.UIFont, plainBody(src)); txt != want {
+			t.Errorf("collapsed %q = %q, want %q", src, txt, want)
+		}
+	}
+
 	// Fenced text that markdown would read as structure (thematic break, heading,
 	// blockquote, list, inline marks, HTML, backticks) stays literal in collapsed replies.
 	for _, tc := range []struct {
