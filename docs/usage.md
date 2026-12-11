@@ -577,10 +577,21 @@ app on the alternate screen.
 
 The keyboard shortcuts are in [Keybindings](keys.md). With the mouse:
 click a tab to switch to it, double-click it to rename it, middle-click to
-close it, right-click it for **New tab below**, **Rename tab**, **Detach
-tab**, **Close tab**, grouping, and more. The "+" in the sidebar header or on
+close it, right-click it for **New tab below**, **Rename tab**, **Sidebar**,
+**Detach tab**, **Close tab**, grouping, and more. The "+" in the sidebar header or on
 a group header opens a new tab right below the one you were in, in the same
 group and folder.
+
+Each tab and folder menu has a **Sidebar** submenu with **Same as window**
+(the default), **Open** and **Closed**. The first setting found wins: the
+tab's own, then a worker tab's parent chain, then its folder, then the window
+default. Switching tabs slides the left sidebar to match and resizes panes
+once; switching between tabs that resolve to the same state moves nothing.
+The command palette offers the same three choices for the current tab
+(`sidebar_tab_window`, `sidebar_tab_open`, `sidebar_tab_closed`) so you can
+change them while the sidebar is closed. `focus_sidebar` and renaming a tab
+show a closed sidebar while they need it without changing any setting.
+Settings live in `gui.json` and drop when a tab closes or a folder is deleted.
 
 Closing a tab or pane in the GUI asks first when its agent is working or
 waiting on you mid-turn: approval, input, or a plan ready. The dialog names

@@ -128,13 +128,20 @@ func (s *Sidebar) projectHeader(gtx layout.Context, v *view, p model.Project) la
 		entries := []menuEntry{
 			{c: &s.groupItem[0], icon: icPencil, text: "Rename group"},
 			{c: &s.groupItem[1], icon: projectIcon("palette"), text: "Icon and color"},
+			{c: &s.groupItem[groupActSidebar], icon: icPanelLeft, text: "Sidebar", sub: true},
 		}
 		if p.Kind == model.ProjectGit {
 			entries = append(entries, menuEntry{c: &s.groupItem[3], icon: projectIcon("git-branch"), text: "New tab in a worktree"})
 		}
 		entries = append(entries, menuEntry{c: &s.groupItem[4], icon: icPlay, text: "New task…"})
 		entries = append(entries, menuEntry{c: &s.groupItem[2], icon: projectIcon("layers"), text: "Ungroup", sep: true})
-		s.menuList(gtx, th, anchor, entries)
+		s.hoverSubmenu(gtx.Now, entries)
+		at, tops := s.menuList(gtx, th, anchor, entries)
+		if s.moveOpen && s.flyAct == actSidebar {
+			if sub := slices.IndexFunc(entries, func(e menuEntry) bool { return e.c == &s.groupItem[groupActSidebar] }); sub >= 0 {
+				s.sidebarFlyout(gtx, th, anchor, at, tops[sub], normalizeSidebarMode(s.GroupSidebar[p.ID]), true)
+			}
+		}
 
 		op.Defer(gtx.Ops, m.Stop())
 	}

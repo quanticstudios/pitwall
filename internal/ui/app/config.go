@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
@@ -140,6 +141,12 @@ func watchConfig(stop <-chan struct{}, files func() []string, reload func()) {
 // guiState is what the window remembers between runs, outside config.toml.
 type guiState struct {
 	SidebarHidden bool `json:"sidebar_hidden"`
+	// SidebarTabs is each tab's left sidebar override ("open" or "closed"),
+	// by tab id; absent tabs follow their parent, folder or window.
+	SidebarTabs map[string]string `json:"sidebar_tabs,omitempty"`
+	// SidebarFolders is each folder's left sidebar override ("open" or
+	// "closed"), by group id; absent folders follow the window.
+	SidebarFolders map[string]string `json:"sidebar_folders,omitempty"`
 	// Welcome keeps the first-run card up, across restarts, until the user
 	// dismisses it or does anything else.
 	Welcome bool `json:"welcome,omitempty"`
@@ -177,6 +184,54 @@ func saveGUIState(g guiState) {
 	if err := writeAtomic(guiStatePath(), append(data, '\n')); err != nil {
 		log.Printf("%q", err)
 	}
+}
+
+var guiStateMu sync.Mutex
+
+// lockGUI acquires an exclusive OS lock on f; a var for tests.
+var lockGUI = lockGUIFile
+
+// withGUILock runs fn while holding both the in-process mutex and the OS file
+// lock for gui.json. If the lock cannot be acquired, it logs the error, skips
+// fn, and returns false.
+func withGUILock(fn func()) bool {
+	guiStateMu.Lock()
+	defer guiStateMu.Unlock()
+	path := guiStatePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		log.Printf("gui lock: %q", err)
+		return false
+	}
+	lf, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		log.Printf("gui lock: %q", err)
+		return false
+	}
+	defer lf.Close()
+	if err := lockGUI(lf); err != nil {
+		log.Printf("gui lock: %q", err)
+		return false
+	}
+	fn()
+	return true
+}
+
+// updateGUIState loads gui.json under an exclusive lock, applies fn to the
+// current file state, and writes it back atomically when fn reports a change.
+func updateGUIState(fn func(*guiState) bool) bool {
+	return withGUILock(func() {
+		g := loadGUIState()
+		if fn(&g) {
+			saveGUIState(g)
+		}
+	})
+}
+
+func (u *ui) updateGUI(fn func(*guiState) bool) bool {
+	if u.report != nil { // a real window, not a test
+		return updateGUIState(fn)
+	}
+	return false
 }
 
 // setSidebarView keeps the header's choice of tree or inbox in

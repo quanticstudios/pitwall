@@ -868,9 +868,10 @@ func (u *ui) markReviewed(root string, files []review.File, f *review.File, on b
 	} else {
 		u.gui.Reviewed[root] = marks
 	}
-	if u.report != nil { // a real window, not a test
-		saveGUIState(u.gui)
-	}
+	u.updateGUI(func(g *guiState) bool {
+		g.Reviewed = u.gui.Reviewed
+		return true
+	})
 }
 
 // askDiscard aims the discard dialog at f, against the base the view

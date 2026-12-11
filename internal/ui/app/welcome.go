@@ -75,19 +75,24 @@ type foundAgent struct {
 // dismisses it or does anything else. main calls it before it starts a
 // daemon, which writes the state.
 func NoteFirstRun() {
-	for _, p := range []string{store.Path(), config.Path(), guiStatePath()} {
-		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
-			return
+	withGUILock(func() {
+		for _, p := range []string{store.Path(), config.Path(), guiStatePath()} {
+			if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+				return
+			}
 		}
-	}
-	saveGUIState(guiState{Welcome: true})
+		saveGUIState(guiState{Welcome: true})
+	})
 }
 
 // endWelcome hides the card for good.
 func (u *ui) endWelcome() {
 	u.welcome.on = false
 	u.gui.Welcome = false
-	saveGUIState(u.gui)
+	updateGUIState(func(g *guiState) bool {
+		g.Welcome = false
+		return true
+	})
 }
 
 // byUser reports whether the window sends msg because the user did

@@ -85,6 +85,7 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 		pip.icon, pip.text = icX, "Close picture in picture"
 	}
 	entries = append(entries, pip)
+	entries = append(entries, menuEntry{c: &s.menuItem[actSidebar], icon: icPanelLeft, text: "Sidebar", sub: true})
 	if v.inbox && s.Shelves && (v.separate || v.rootOf[ws.ID] == "") { // a folded worker shares its parent's shelf
 		if ws.SnoozedUntil.After(v.now) {
 			entries = append(entries, menuEntry{c: &s.menuItem[actWake], icon: icClock, text: "Wake", hint: wakeText(v.now, ws.SnoozedUntil)})
@@ -136,26 +137,18 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 	if ws.WorktreeRoot != "" { // only a worktree pitwall made has a folder to delete
 		entries = append(entries, menuEntry{c: &s.menuItem[actDelete], icon: icTrash, text: "Delete…", danger: true})
 	}
-	// Hovering "Move to group" or "Snooze" opens its flyout; hovering
-	// another entry closes it.
-	was, wasAct := s.moveOpen, s.flyAct
-	for _, e := range entries {
-		if e.c != nil && e.c.Hovered() {
-			s.moveOpen = e.sub
-			if e.sub {
-				s.flyAct = s.subAct(e.c)
-			}
-		}
-	}
-	if s.moveOpen && (!was || wasAct != s.flyAct) {
-		s.subAt = gtx.Now
-	}
+	s.hoverSubmenu(gtx.Now, entries)
 	at, tops := s.menuList(gtx, th, anchor, entries)
 	if !s.moveOpen {
 		return
 	}
 	sub := slices.IndexFunc(entries, func(e menuEntry) bool { return e.c == &s.menuItem[s.flyAct] })
 	if sub < 0 {
+		return
+	}
+	if s.flyAct == actSidebar {
+		cur, marked := commonSidebarMode(targets, s.TabSidebar)
+		s.sidebarFlyout(gtx, th, anchor, at, tops[sub], cur, marked)
 		return
 	}
 	if s.flyAct == actSnooze {
@@ -195,10 +188,77 @@ type flyRow struct {
 	text, hint string
 }
 
+var sidebarOptions = [3]struct {
+	mode  string
+	label string
+}{
+	{SidebarInherit, "Same as window"},
+	{SidebarOpen, "Open"},
+	{SidebarClosed, "Closed"},
+}
+
+// hoverSubmenu opens a submenu flyout when its entry is hovered and closes
+// it when another entry is hovered.
+func (s *Sidebar) hoverSubmenu(now time.Time, entries []menuEntry) {
+	was, wasAct := s.moveOpen, s.flyAct
+	for _, e := range entries {
+		if e.c != nil && e.c.Hovered() {
+			s.moveOpen = e.sub
+			if e.sub {
+				s.flyAct = s.subAct(e.c)
+			}
+		}
+	}
+	if s.moveOpen && (!was || wasAct != s.flyAct) {
+		s.subAt = now
+	}
+}
+
+func normalizeSidebarMode(m string) string {
+	if m == SidebarOpen || m == SidebarClosed {
+		return m
+	}
+	return SidebarInherit
+}
+
+// commonSidebarMode returns the sidebar mode shared by every id in targets,
+// or ("", false) when targets is empty or its entries disagree.
+func commonSidebarMode(targets []string, modes map[string]string) (string, bool) {
+	if len(targets) == 0 {
+		return "", false
+	}
+	first := normalizeSidebarMode(modes[targets[0]])
+	for _, id := range targets[1:] {
+		if normalizeSidebarMode(modes[id]) != first {
+			return "", false
+		}
+	}
+	return first, true
+}
+
+func (s *Sidebar) sidebarFlyoutRows(th *theme.Theme, cur string, marked bool) []flyRow {
+	rows := make([]flyRow, len(sidebarOptions))
+	for i, opt := range sidebarOptions {
+		icon, col := "", th.Muted
+		if marked && opt.mode == cur {
+			icon, col = icCheck, th.Primary
+		}
+		rows[i] = flyRow{c: &s.sidebarBtn[i], icon: icon, iconCol: col, text: opt.label}
+	}
+	return rows
+}
+
+func (s *Sidebar) sidebarFlyout(gtx layout.Context, th *theme.Theme, anchor image.Rectangle, at image.Point, top int, cur string, marked bool) {
+	s.flyout(gtx, th, anchor, at, top, s.sidebarFlyoutRows(th, cur, marked))
+}
+
 // subAct is the action of the menu entry c that has a flyout.
 func (s *Sidebar) subAct(c *widget.Clickable) int {
-	if c == &s.menuItem[actSnooze] {
+	switch c {
+	case &s.menuItem[actSnooze]:
 		return actSnooze
+	case &s.menuItem[actSidebar], &s.groupItem[groupActSidebar]:
+		return actSidebar
 	}
 	return actMove
 }

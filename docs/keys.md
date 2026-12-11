@@ -65,6 +65,14 @@ palette.
 `[keys]` or run **Show machine load** and **Hide machine load** from the
 command palette.
 
+`sidebar_tab_window`, `sidebar_tab_open` and `sidebar_tab_closed` set the left
+sidebar for the current tab to **Same as window**, **Open** or **Closed**. All
+three are unbound in every preset; bind them under `[keys]` or run them from
+the command palette while the sidebar is closed. `toggle_sidebar` flips the
+setting that decides the current tab: the tab's own when set, a new tab
+override when a parent tab or folder decides, or the window's default
+otherwise.
+
 To find what a key does, type it: in the palette, the settings search or the
 search field on the Keyboard shortcuts page, `ctrl+shift+d`, `shift ctrl d`
 and `⌃⇧D` all list only the actions bound to Ctrl+Shift+D. `+`, `-` and
