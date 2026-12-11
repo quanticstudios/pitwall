@@ -251,6 +251,14 @@ func (h chatHub) WatchList(s web.Sink, on bool) {
 var _ web.Forge = chatHub{}
 var _ web.ChatStopControls = chatHub{}
 var _ web.ModelCatalog = chatHub{}
+var _ web.ChatSuggester = chatHub{}
+
+// Suggest predicts the next user prompt for sessionID after turnID,
+// reusing the daemon's cached headless ChatSuggest runner (PG-12).
+func (h chatHub) Suggest(ctx context.Context, sessionID, turnID string) (text, errCode, errMsg string) {
+	r := h.d.chatSuggest(ctx, proto.ChatSuggest{Chat: sessionID, Turn: turnID})
+	return r.Text, r.Code, r.Err
+}
 
 // ListModels returns available models with per-model efforts, defaults,
 // and capability flags for each provider (PG-7).

@@ -38,6 +38,12 @@ type ModelCatalog interface {
 	ListModels(ctx context.Context, provider, sessionID string) (map[string][]ModelInfo, error)
 }
 
+// ChatSuggester is implemented by a Chats that predicts the next user
+// prompt via ChatSuggest (PG-12).
+type ChatSuggester interface {
+	Suggest(ctx context.Context, sessionID, turnID string) (text, code, errMsg string)
+}
+
 var stopControlCommands = []string{"forceStop", "resume", "stopBackgroundTask"}
 
 func (s *Server) extraChatCapabilities() []string {
@@ -48,10 +54,43 @@ func (s *Server) extraChatCapabilities() []string {
 	if _, ok := s.Chats.(ModelCatalog); ok {
 		out = append(out, "listModels")
 	}
+	if _, ok := s.Chats.(ChatSuggester); ok {
+		out = append(out, "suggest")
+	}
 	return out
 }
 
 func (s *Server) extraChatCommand(c *conn, typ, id string, msg []byte) bool {
+	if typ == "suggest" {
+		sg, isSG := s.Chats.(ChatSuggester)
+		if !isSG {
+			return false
+		}
+		var m struct {
+			SessionID string `json:"sessionId"`
+			TurnID    string `json:"turnId"`
+		}
+		if err := json.Unmarshal(msg, &m); err != nil {
+			c.reply(result(id, "invalid", fmt.Sprintf("suggest: %v", err)))
+			return true
+		}
+		if m.SessionID == "" || m.TurnID == "" {
+			c.reply(result(id, "invalid", "suggest needs a sessionId and a turnId"))
+			return true
+		}
+		go func() {
+			text, errCode, errMsg := sg.Suggest(context.Background(), m.SessionID, m.TurnID)
+			if errCode != "" || errMsg != "" {
+				if errCode == "" {
+					errCode = "provider"
+				}
+				c.reply(result(id, errCode, errMsg))
+				return
+			}
+			c.reply(ok(id, "", map[string]any{"text": text, "turnId": m.TurnID}))
+		}()
+		return true
+	}
 	if typ == "listModels" {
 		mc, isMC := s.Chats.(ModelCatalog)
 		if !isMC {
