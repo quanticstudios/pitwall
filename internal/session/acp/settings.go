@@ -28,6 +28,10 @@ type configOption struct {
 	Category     string          `json:"category"`
 	Type         string          `json:"type"`
 	CurrentValue json.RawMessage `json:"currentValue"`
+	Options      []struct {
+		Value string `json:"value"`
+		Name  string `json:"name"`
+	} `json:"options"`
 }
 
 // rpcCall is one request Set sends.
@@ -44,7 +48,7 @@ func (s *stream) configure(modes *modeState, options []configOption) []session.E
 		s.mode = modes.CurrentModeID
 	}
 	if options != nil {
-		s.options, s.values = map[string]string{}, map[string]string{}
+		s.options, s.values, s.modelChoices = map[string]string{}, map[string]string{}, nil
 		for _, o := range options {
 			var v string
 			if o.Type != "select" || json.Unmarshal(o.CurrentValue, &v) != nil {
@@ -53,6 +57,13 @@ func (s *stream) configure(modes *modeState, options []configOption) []session.E
 			s.values[o.ID] = v
 			if o.Category != "" && s.options[o.Category] == "" {
 				s.options[o.Category] = o.ID
+			}
+			if o.Category == "model" {
+				for _, opt := range o.Options {
+					if opt.Value != "" {
+						s.modelChoices = append(s.modelChoices, [2]string{opt.Value, opt.Name})
+					}
+				}
 			}
 		}
 		if !s.modes && s.options["mode"] != "" {

@@ -15,12 +15,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/web"
@@ -248,6 +250,82 @@ func (h chatHub) WatchList(s web.Sink, on bool) {
 
 var _ web.Forge = chatHub{}
 var _ web.ChatStopControls = chatHub{}
+var _ web.ModelCatalog = chatHub{}
+
+// ListModels returns available models with per-model efforts, defaults,
+// and capability flags for each provider (PG-7).
+func (h chatHub) ListModels(ctx context.Context, provider, sessionID string) (map[string][]web.ModelInfo, error) {
+	home, _ := os.UserHomeDir()
+	claudeModels := make([]web.ModelInfo, 0, len(remote.Models))
+	for _, id := range remote.Models {
+		cw := 200000
+		if id == "opus[1m]" {
+			cw = 1000000
+		}
+		claudeModels = append(claudeModels, web.ModelInfo{
+			ID:            id,
+			Name:          id,
+			Efforts:       slices.Clone(remote.Efforts),
+			DefaultEffort: "high",
+			Capabilities: web.ModelCapabilities{
+				FastMode:      id != "haiku",
+				Thinking:      true,
+				ContextWindow: cw,
+			},
+		})
+	}
+	codexRaw := agent.CodexModelCatalog(agent.CodexDir(home))
+	codexModels := make([]web.ModelInfo, 0, len(codexRaw))
+	for _, m := range codexRaw {
+		efforts := m.Efforts
+		if len(efforts) == 0 {
+			efforts = slices.Clone(agent.CodexEfforts)
+		}
+		codexModels = append(codexModels, web.ModelInfo{
+			ID:            m.ID,
+			Name:          m.Name,
+			Efforts:       efforts,
+			DefaultEffort: m.DefaultEffort,
+			Capabilities: web.ModelCapabilities{
+				FastMode:      true,
+				Thinking:      len(efforts) > 0,
+				ContextWindow: m.ContextWindow,
+			},
+		})
+	}
+	all := map[string][]web.ModelInfo{
+		string(model.ProviderClaude): claudeModels,
+		string(model.ProviderCodex):  codexModels,
+	}
+	if sessionID != "" {
+		var sessProv string
+		var extra []web.ModelInfo
+		if err := h.on(sessionID, func(c *chat) {
+			sessProv = string(c.cfg.Provider)
+			if lister, ok := c.drv.(interface{ ModelOptions() [][2]string }); ok {
+				for _, opt := range lister.ModelOptions() {
+					extra = append(extra, web.ModelInfo{ID: opt[0], Name: cmp.Or(opt[1], opt[0])})
+				}
+			}
+		}); err != nil {
+			return nil, err
+		}
+		if len(extra) > 0 && sessProv != "" {
+			all[sessProv] = extra
+		}
+		if provider == "" && sessProv != "" {
+			provider = sessProv
+		}
+	}
+	if provider != "" {
+		list, ok := all[provider]
+		if !ok {
+			return nil, invalid("unknown provider %q", provider)
+		}
+		return map[string][]web.ModelInfo{provider: list}, nil
+	}
+	return all, nil
+}
 
 // ForceStop kills the chat's provider process without archiving the chat
 // and marks any running turn interrupted (PG-6).

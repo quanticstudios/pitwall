@@ -485,6 +485,14 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 	return nil
 }
 
+// ModelOptions returns the [id, name] pairs advertised by the agent's
+// model configOption, for listModels.
+func (d *driver) ModelOptions() [][2]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.s.modelChoices)
+}
+
 func (d *driver) queueReply(id json.RawMessage, result any) {
 	d.queueWrite(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 }
