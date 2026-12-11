@@ -156,6 +156,7 @@ type Event struct {
 	FullAccessOverride string       `json:"fullAccessOverride,omitempty"`
 	AppName            string       `json:"appName,omitempty"`
 	PushHooks          *PushHooks   `json:"pushHooks,omitempty"`
+	Dismissible        bool         `json:"dismissible,omitempty"`
 	Questions          []Question   `json:"questions,omitempty"`
 
 	ItemID string    `json:"itemId,omitempty"`

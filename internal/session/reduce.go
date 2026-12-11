@@ -257,7 +257,7 @@ func next(s Snapshot, e Event) (Snapshot, bool) {
 		n.PendingApprovals = slices.DeleteFunc(slices.Clone(s.PendingApprovals), func(a Approval) bool { return a.ID == e.RequestID })
 		settle()
 	case EventInputRequested:
-		in := InputRequest{ID: e.RequestID, Questions: nonNil(e.Questions)}
+		in := InputRequest{ID: e.RequestID, Questions: nonNil(e.Questions), Dismissible: e.Dismissible}
 		if e.Detail != "" {
 			in.Detail = ptr(e.Detail)
 		}

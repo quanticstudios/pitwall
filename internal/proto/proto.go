@@ -348,7 +348,10 @@ const Version = 18
 //
 // Level 134 added ServiceTier and Traits on ChatNew and ChatSet for speed
 // and model traits (ENG-3633).
-const Level = 134
+//
+// Level 135 added Attachments on ChatAnswer for user-input answer attachments
+// (ENG-3633).
+const Level = 135
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -1808,8 +1811,9 @@ type ChatApprove struct {
 type ChatAnswer struct {
 	Chat, Request string
 	Answers       map[string][]string // question id to the chosen labels or typed text
-	Step          string              // "", "answer", "goto", "submit" (QuestionStepLevel)
-	Target        int                 // 0-based step index
+	Attachments   []session.Attachment
+	Step          string // "", "answer", "goto", "submit" (QuestionStepLevel)
+	Target        int    // 0-based step index
 }
 
 // ChatSet changes the model, effort or permission mode; "" leaves one as it

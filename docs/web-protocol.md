@@ -603,7 +603,10 @@ only one is running).
 ```
 
 `decision` is `allow`, `allow-session`, `allow-always`, `deny`, or `cancel`; `allow-session` fails on an approval with `noSession`, a TUI prompt that has no such answer, and `cancel` denies and interrupts the turn. Allowing a `plan-approval` leaves `plan` mode and restores the permission mode active before entering it (`default` if the chat started in `plan` mode). Pending approvals may carry `fullAccessOverride`, `appName` (for `mcp-elicitation` or `permission-approval`), and `pushHooks`; parent chat snapshots surface pending approvals from child worker chats in `childApprovals`. `answers` maps a
-question id to the chosen labels or typed text, always a list. The first
+question id to the chosen labels or typed text, always a list; `resolveInput`
+also accepts optional `attachments` (validated with the same limits as `send`).
+Each `pendingUserInputs` entry may carry `dismissible`, and each question may
+carry `allowCustomAnswer` and `initialAnswer`. The first
 answer from any client wins; a later one gets `conflict`
 ([who answers approvals](managed-sessions.md#approvals)).
 

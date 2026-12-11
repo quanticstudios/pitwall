@@ -747,6 +747,12 @@
               "type": "string"
             }
           }
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment"
+          }
         }
       },
       "additionalProperties": false
@@ -2920,6 +2926,12 @@
               "multiSelect": {
                 "type": "boolean"
               },
+              "allowCustomAnswer": {
+                "type": "boolean"
+              },
+              "initialAnswer": {
+                "type": "string"
+              },
               "options": {
                 "type": "array",
                 "items": {
@@ -2968,6 +2980,9 @@
               "type": "string"
             }
           }
+        },
+        "dismissible": {
+          "type": "boolean"
         }
       }
     },

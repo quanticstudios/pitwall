@@ -1061,3 +1061,55 @@ func TestWebLimitResume(t *testing.T) {
 		t.Fatalf("after cancel continuesAt = %v, want nil", got)
 	}
 }
+
+func TestWebInputMetadataAndAttachments(t *testing.T) {
+	prov := &stubProvider{}
+	addr := webDaemon(t, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("context\n"), 0o600)
+	c := dialWeb(t, addr, "aide")
+	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "prompt": "hi"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	drv := prov.driver(t)
+	noCustom := false
+	drv.event(session.Event{
+		Type:        session.EventInputRequested,
+		RequestID:   "in-1",
+		Dismissible: true,
+		Questions: []session.Question{{
+			ID:                "q1",
+			Prompt:            "Pick one",
+			AllowCustomAnswer: &noCustom,
+			InitialAnswer:     "main",
+			Options:           []session.PromptOption{{ID: "o1", Label: "main"}},
+		}},
+	})
+	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
+	waitUntil(t, "input pending", func() bool { return at(read(), "data.snapshot.pendingUserInputs.0.id") == "in-1" })
+	snap := read()
+	if at(snap, "data.snapshot.pendingUserInputs.0.dismissible") != true ||
+		at(snap, "data.snapshot.pendingUserInputs.0.questions.0.allowCustomAnswer") != false ||
+		at(snap, "data.snapshot.pendingUserInputs.0.questions.0.initialAnswer") != "main" {
+		t.Fatalf("input metadata = %v", at(snap, "data.snapshot.pendingUserInputs.0"))
+	}
+	rAns := c.call(map[string]any{
+		"type":      "resolveInput",
+		"sessionId": id,
+		"requestId": "in-1",
+		"answers":   map[string]any{"q1": []string{"main"}},
+		"attachments": []map[string]any{
+			{"kind": "workspace-file", "id": "f1", "path": "notes.txt"},
+		},
+	})
+	if rAns["ok"] != true {
+		t.Fatalf("resolveInput with attachments: %v", rAns)
+	}
+	if !strings.Contains(strings.Join(drv.got(), "\n"), "notes.txt") {
+		t.Fatalf("driver did not receive attachment reference in answer: %q", drv.got())
+	}
+}

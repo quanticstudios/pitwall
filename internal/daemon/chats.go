@@ -2003,10 +2003,31 @@ func (d *Daemon) chatAnswer(ctx context.Context, c *chat, m proto.ChatAnswer) er
 	if err != nil {
 		return err
 	}
+	answers := maps.Clone(m.Answers)
+	if len(m.Attachments) > 0 {
+		pm, err := provide(c.cfg.Cwd, pasteDir(c.cfg.Workspace), session.Message{Attachments: m.Attachments})
+		if err != nil {
+			return err
+		}
+		if note := strings.TrimSpace(pm.Text); note != "" {
+			if answers == nil {
+				answers = map[string][]string{}
+			}
+			targetQ := ""
+			if idx := slices.Index(ids, id); idx >= 0 && len(c.snap.PendingUserInputs[idx].Questions) > 0 {
+				targetQ = c.snap.PendingUserInputs[idx].Questions[0].ID
+			}
+			if targetQ != "" {
+				answers[targetQ] = append(slices.Clone(answers[targetQ]), note)
+			} else {
+				answers["attachments"] = []string{note}
+			}
+		}
+	}
 	i := slices.Index(ids, id)
-	text := fleetQuestionText(c.snap.PendingUserInputs[i].Questions, m.Answers)
+	text := fleetQuestionText(c.snap.PendingUserInputs[i].Questions, answers)
 	c.reduce(session.Event{Type: session.EventInputResolved, RequestID: id})
-	return d.fleetAnswer(c.id, text, c.deliver(func() error { return c.drv.Answer(ctx, id, m.Answers) }))
+	return d.fleetAnswer(c.id, text, c.deliver(func() error { return c.drv.Answer(ctx, id, answers) }))
 }
 
 // pendingID is want when it is pending, or the only pending id for "".
