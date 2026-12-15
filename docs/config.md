@@ -98,6 +98,7 @@ conflict_radar = true                   # mark tabs whose branches change the sa
 # port_base = 3000
 # port_step = 10
 # sparse_checkout = ["apps/web", "packages/shared"]
+# submodules = "init"                   # or "recursive"; "none" by default
 # setup = "pnpm install"
 # teardown = "docker compose down"       # runs before removing each worktree
 

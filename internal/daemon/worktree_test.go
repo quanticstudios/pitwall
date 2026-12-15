@@ -153,6 +153,20 @@ func TestPrepareWorktree(t *testing.T) {
 	if fi, err := os.Lstat(filepath.Join(tree, "vendor")); err != nil || !fi.IsDir() {
 		t.Errorf("the worktree's own vendor was replaced: %v %v", fi.Mode(), err)
 	}
+
+	// A commit can make a folder a symlink out of the worktree.
+	out := t.TempDir()
+	put(main, "conf/app.ini", "X", 0o644)
+	if err := os.Symlink(out, filepath.Join(tree, "conf")); err != nil {
+		t.Skip(err)
+	}
+	err = prepareWorktree(main, tree, config.WorktreeSettings{Copy: []string{"conf/app.ini"}, Link: []string{"conf/deep/x"}})
+	if err == nil {
+		t.Error("want the symlinked folder refused")
+	}
+	if entries, _ := os.ReadDir(out); len(entries) > 0 {
+		t.Errorf("wrote %v outside the worktree", entries)
+	}
 }
 
 // A setup from the user's config runs; one from the repo's file is typed

@@ -19,6 +19,7 @@ type Worktrees struct {
 	Link           []string `toml:"link" doc:"Paths linked (symlinked) from the main checkout into a new worktree that lacks them, such as [\"node_modules\"]. A shared node_modules breaks when branches need different dependencies"`
 	SparseCheckout []string `toml:"sparse_checkout" doc:"Sparse-checkout patterns for new worktrees, such as [\"apps/web\", \"packages/shared\"]. Uses git sparse-checkout in cone mode when every pattern is a plain folder path, and no-cone mode when any uses wildcards, negation or a leading slash. Empty checks out the whole repository"`
 	Setup          string   `toml:"setup" doc:"A command typed into the shell of a new worktree tab, such as \"pnpm install\", after copy and link. From config.toml it runs in that pane, in view; from a repo's .pitwall/worktree.toml it waits there for you to press Enter"`
+	Submodules     string   `toml:"submodules" enum:"none,init,recursive" doc:"Submodules a new worktree checks out: none (the default), init for git submodule update --init, recursive to add --recursive"`
 	Teardown       string   `toml:"teardown" doc:"Shell command run in the worktree before removal, with its port environment. Commands from config.toml run as is; a repo command needs approval each time or is skipped with a notice. Failure keeps the worktree; worktree rm --force skips teardown. Limit: 2 minutes"`
 }
 
@@ -28,6 +29,8 @@ type WorktreeSettings struct {
 	Copy, Link         []string
 	SparseCheckout     []string
 	Setup              string
+	// Submodules is none (""), init or recursive.
+	Submodules string
 	// SetupFromRepo is true when Setup came from the repo's WorktreeFile,
 	// which anyone who wrote the repo controls: it is typed in for the user
 	// to read and run, never run on its own.
@@ -47,7 +50,7 @@ const (
 
 func defaultWorktrees() Worktrees {
 	base, step := float64(DefaultPortBase), float64(DefaultPortStep)
-	return Worktrees{PortBase: &base, PortStep: &step, Copy: []string{}, Link: []string{}, SparseCheckout: []string{}}
+	return Worktrees{PortBase: &base, PortStep: &step, Copy: []string{}, Link: []string{}, SparseCheckout: []string{}, Submodules: "none"}
 }
 
 // resolveWorktrees is c over base: each value c sets replaces base's,
@@ -90,6 +93,13 @@ func resolveWorktrees(c Worktrees, base WorktreeSettings, prefix string) (Worktr
 			}
 			base.SparseCheckout = append(base.SparseCheckout, p)
 		}
+	}
+	switch c.Submodules {
+	case "":
+	case "none", "init", "recursive":
+		base.Submodules = c.Submodules
+	default:
+		issues = append(issues, issue{prefix + "submodules", fmt.Sprintf("%q is not none, init or recursive", c.Submodules)})
 	}
 	if c.Setup != "" {
 		base.Setup = c.Setup

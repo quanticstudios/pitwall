@@ -39,33 +39,8 @@ func Run(ctx context.Context, path string, s config.WorktreeSettings, ports mode
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return record(fmt.Sprintf("Teardown skipped for %s: folder is gone. Would run: %q", path, s.Teardown)), nil
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, Timeout, errTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", s.Teardown)
-	cmd.Dir = path
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		key, _, _ := strings.Cut(kv, "=")
-		return key == "PORT" || key == "PITWALL_PORT_BASE" || key == "PITWALL_PORTS"
-	})
-	cmd.Env = append(cmd.Env, ports.Env()...)
-	nowindow.Set(cmd)
-	childproc.Bound(cmd)
-	treeKill(cmd)
 	out := &tail{}
-	cmd.Stdout, cmd.Stderr = out, out
-	err := cmd.Run()
-	if errors.Is(err, exec.ErrWaitDelay) {
-		err = nil
-	}
-	if err != nil && cmd.Process != nil {
-		_ = cmd.Cancel() // a failed command's children must not outlive it
-	}
-	if ctx.Err() != nil {
-		err = ctx.Err()
-		if errors.Is(context.Cause(ctx), errTimeout) {
-			err = fmt.Errorf("2 minute teardown limit reached: %w", err)
-		}
-	}
+	err := run(ctx, path, s.Teardown, ports, Timeout, errTimeout, out)
 	notice := fmt.Sprintf("Teardown for %s: %q", path, s.Teardown)
 	if len(out.data) > 0 {
 		notice += fmt.Sprintf("\nOutput tail: %q", strings.TrimSpace(string(out.data)))
@@ -77,9 +52,73 @@ func Run(ctx context.Context, path string, s config.WorktreeSettings, ports mode
 	return record(notice), nil
 }
 
-type tail struct{ data []byte }
+// SetupTimeout is the maximum time a worktree setup command may run.
+const SetupTimeout = 15 * time.Minute
+
+var errSetupTimeout = errors.New("15 minute setup limit reached")
+
+// Setup runs a worktree's setup command in path with its port
+// environment, as Run runs teardown, and returns the tail of its output.
+// progress, when set, gets the tail as it grows, at most every 250 ms.
+// Approving a repo's command is the caller's.
+func Setup(ctx context.Context, path, command string, ports model.PortBlock, progress func(tail string)) (string, error) {
+	out := &tail{progress: progress}
+	err := run(ctx, path, command, ports, SetupTimeout, errSetupTimeout, out)
+	return strings.TrimSpace(string(out.data)), err
+}
+
+// run runs command with sh in path, with ports' environment in place of
+// the daemon's, until it exits, ctx ends or limit passes; out gets what it
+// prints.
+func run(ctx context.Context, path, command string, ports model.PortBlock, limit time.Duration, limitErr error, out *tail) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, limitErr)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Dir = path
+	cmd.Env = append(minimalEnv(os.Environ()), ports.Env()...)
+	nowindow.Set(cmd)
+	childproc.Bound(cmd)
+	treeKill(cmd)
+	cmd.Stdout, cmd.Stderr = out, out
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	}
+	if err != nil && cmd.Process != nil {
+		_ = cmd.Cancel() // a failed command's children must not outlive it
+	}
+	if ctx.Err() != nil {
+		err = ctx.Err()
+		if errors.Is(context.Cause(ctx), limitErr) {
+			err = fmt.Errorf("%w: %w", limitErr, err)
+		}
+	}
+	return err
+}
+
+// keptEnv are the variables setup and teardown keep from the daemon's
+// environment: what a shell and a toolchain need to start. Tokens and
+// keys the daemon was started with stay out of code a branch can change.
+var keptEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR",
+	"XDG_RUNTIME_DIR", "SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"}
+
+// minimalEnv is env with only keptEnv's variables.
+func minimalEnv(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		key, _, _ := strings.Cut(kv, "=")
+		return !slices.Contains(keptEnv, strings.ToUpper(key))
+	})
+}
+
+// tail keeps the last 8 KiB written. exec writes from one goroutine.
+type tail struct {
+	data     []byte
+	progress func(string)
+	sent     time.Time
+}
 
 func (t *tail) Write(p []byte) (int, error) {
+	defer t.report()
 	const limit = 8192
 	n := len(p)
 	if len(p) >= limit {
@@ -88,6 +127,14 @@ func (t *tail) Write(p []byte) (int, error) {
 		t.data = append(t.data[max(0, len(t.data)+len(p)-limit):], p...)
 	}
 	return n, nil
+}
+
+func (t *tail) report() {
+	if t.progress == nil || time.Since(t.sent) < 250*time.Millisecond {
+		return
+	}
+	t.sent = time.Now()
+	t.progress(string(t.data))
 }
 
 // record keeps the full command and tail readable when the GUI notice wraps.

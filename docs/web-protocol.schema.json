@@ -256,6 +256,45 @@
           "$ref": "#/$defs/gitFileContents"
         },
         {
+          "$ref": "#/$defs/queryWorktree"
+        },
+        {
+          "$ref": "#/$defs/listOrphanWorktrees"
+        },
+        {
+          "$ref": "#/$defs/removeWorktree"
+        },
+        {
+          "$ref": "#/$defs/deleteChat"
+        },
+        {
+          "$ref": "#/$defs/worktreeSetup"
+        },
+        {
+          "$ref": "#/$defs/cancelWorktreeSetup"
+        },
+        {
+          "$ref": "#/$defs/worktreeConfig"
+        },
+        {
+          "$ref": "#/$defs/setWorktreeConfig"
+        },
+        {
+          "$ref": "#/$defs/listTranscripts"
+        },
+        {
+          "$ref": "#/$defs/importTranscript"
+        },
+        {
+          "$ref": "#/$defs/exportHandoff"
+        },
+        {
+          "$ref": "#/$defs/applyHandoff"
+        },
+        {
+          "$ref": "#/$defs/moveWorkspace"
+        },
+        {
           "$ref": "#/$defs/listRefs"
         },
         {
@@ -346,6 +385,9 @@
         },
         {
           "$ref": "#/$defs/checkpointDiffNumstatResult"
+        },
+        {
+          "$ref": "#/$defs/worktreeSetupProgress"
         }
       ]
     },
@@ -1521,7 +1563,8 @@
             "refused",
             "off",
             "guarded",
-            "stale"
+            "stale",
+            "canceled"
           ]
         },
         "message": {
@@ -1531,6 +1574,16 @@
           "type": "object",
           "required": [],
           "properties": {
+            "worktree": {"$ref": "#/$defs/worktreeInfo", "description": "queryWorktree"},
+            "orphans": {"type": "array", "items": {"$ref": "#/$defs/orphanWorktree"}, "description": "listOrphanWorktrees"},
+            "issues": {"type": "array", "items": {"type": "string"}, "description": "listOrphanWorktrees: repos that could not be read."},
+            "confirm": {"$ref": "#/$defs/confirmation", "description": "removeWorktree, deleteChat and worktreeSetup without confirm"},
+            "removal": {"$ref": "#/$defs/worktreeRemoval", "description": "removeWorktree"},
+            "setupRun": {"$ref": "#/$defs/worktreeSetupRun", "description": "worktreeSetup"},
+            "worktreeConfig": {"$ref": "#/$defs/worktreeConfigResult", "description": "worktreeConfig and setWorktreeConfig"},
+            "transcripts": {"type": "array", "items": {"$ref": "#/$defs/transcript"}, "description": "listTranscripts"},
+            "handoff": {"$ref": "#/$defs/handoffExport", "description": "exportHandoff"},
+            "applied": {"$ref": "#/$defs/handoffApplied", "description": "applyHandoff"},
             "chats": {
               "type": "array",
               "items": {
@@ -7312,6 +7365,947 @@
             "failed"
           ],
           "description": "Why the last poll failed; the checks are from the poll before it."
+        }
+      },
+      "additionalProperties": false
+    },
+    "queryWorktree": {
+      "description": "What removing a chat's worktree would lose. Changes nothing (threads PG-02).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "queryWorktree"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id, live or archived."
+        }
+      },
+      "additionalProperties": false
+    },
+    "listOrphanWorktrees": {
+      "description": "The worktrees under .worktrees that no tab uses, in root or in every repo pitwall has a tab in. Reads only (threads PG-02).",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listOrphanWorktrees"
+        },
+        "id": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string",
+          "description": "An absolute repo root pitwall has a tab in."
+        }
+      },
+      "additionalProperties": false
+    },
+    "removeWorktree": {
+      "description": "Removes a worktree pitwall made: a chat's, closing a live chat's tab, or an orphan's by root and path. Two steps: a preview, then confirm (threads PG-02).",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "removeWorktree"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id, live or archived."
+        },
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "removeBranch": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "skipTeardown": {
+          "type": "boolean"
+        },
+        "confirm": {
+          "type": "string",
+          "description": "The token of this command's preview. Without it the command changes nothing and answers data.confirm."
+        }
+      },
+      "additionalProperties": false
+    },
+    "deleteChat": {
+      "description": "Deletes a chat for good, archiving a live one first. Two steps: a preview, then confirm (threads PG-01).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "deleteChat"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id, live or archived."
+        },
+        "confirm": {
+          "type": "string",
+          "description": "The token of this command's preview. Without it the command changes nothing and answers data.confirm."
+        }
+      },
+      "additionalProperties": false
+    },
+    "worktreeSetup": {
+      "description": "Runs this machine's [worktrees] setup command in a live chat's worktree, with worktreeSetupProgress frames. Two steps: a preview, then confirm (threads PG-03).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "worktreeSetup"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id, live or archived."
+        },
+        "confirm": {
+          "type": "string",
+          "description": "The token of this command's preview. Without it the command changes nothing and answers data.confirm."
+        }
+      },
+      "additionalProperties": false
+    },
+    "cancelWorktreeSetup": {
+      "description": "Stops the chat's running worktreeSetup, which then answers canceled.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "cancelWorktreeSetup"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id, live or archived."
+        }
+      },
+      "additionalProperties": false
+    },
+    "worktreeConfig": {
+      "description": "A repo's worktree settings as they apply, what its .pitwall/worktree.toml sets, and this machine's [git] (threads PG-09).",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "worktreeConfig"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id, live or archived."
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "setWorktreeConfig": {
+      "description": "Sets keys of a repo's .pitwall/worktree.toml; null removes one. git answers unsupported (threads PG-09).",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "setWorktreeConfig"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id, live or archived."
+        },
+        "root": {
+          "type": "string"
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "portBase": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "portStep": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "copy": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "link": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "sparseCheckout": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "submodules": {
+              "enum": [
+                "none",
+                "init",
+                "recursive",
+                null
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "git": {
+          "type": "object",
+          "description": "Per-repo [git] settings, which pitwall does not have: answers unsupported."
+        }
+      },
+      "additionalProperties": false
+    },
+    "listTranscripts": {
+      "description": "Claude Code and Codex sessions of this machine's own account, newest first, to import.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listTranscripts"
+        },
+        "id": {
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "dir": {
+          "type": "string",
+          "description": "Only sessions in this folder or under it."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        }
+      },
+      "additionalProperties": false
+    },
+    "importTranscript": {
+      "description": "Makes a transcript listTranscripts lists an archived chat that resumes its provider session once unarchived. A chat id that is here already answers conflict.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "provider",
+        "path"
+      ],
+      "properties": {
+        "type": {
+          "const": "importTranscript"
+        },
+        "id": {
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "exportHandoff": {
+      "description": "A chat as applyHandoff takes it, with its folder's commits as a git bundle and its uncommitted changes as a patch (threads PG-13).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "exportHandoff"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id, live or archived."
+        }
+      },
+      "additionalProperties": false
+    },
+    "applyHandoff": {
+      "description": "Makes a worktree of the repo at dir from exportHandoff's git and applies its changes; with chat, stores the chat there (threads PG-13).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "dir",
+        "git"
+      ],
+      "properties": {
+        "type": {
+          "const": "applyHandoff"
+        },
+        "id": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "The worktree's name; the exported branch's by default."
+        },
+        "git": {
+          "$ref": "#/$defs/handoffGit"
+        },
+        "chat": {
+          "$ref": "#/$defs/handoffChat"
+        }
+      },
+      "additionalProperties": false
+    },
+    "moveWorkspace": {
+      "description": "Moves an idle live chat's tab to another folder (threads PG-13).",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "dir"
+      ],
+      "properties": {
+        "type": {
+          "const": "moveWorkspace"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id, live or archived."
+        },
+        "dir": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "worktreeSetupProgress": {
+      "description": "worktreeSetup's progress, sent to the client that asked, with its id.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "phase"
+      ],
+      "properties": {
+        "type": {
+          "const": "worktreeSetupProgress"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "running",
+            "output"
+          ]
+        },
+        "setup": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string",
+          "description": "The last 8 KiB of the output so far."
+        }
+      },
+      "additionalProperties": false
+    },
+    "worktreeInfo": {
+      "description": "queryWorktree's answer. Only path, owned and archived when the folder is not a worktree pitwall made.",
+      "type": "object",
+      "required": [
+        "path",
+        "owned",
+        "archived"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "owned": {
+          "type": "boolean",
+          "description": "The folder is a worktree pitwall made and recorded, which removeWorktree takes."
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unmerged": {
+          "type": "boolean"
+        },
+        "usedBy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "teardown": {
+          "type": "string",
+          "description": "The teardown from this machine's config that removal runs; \"\" for none."
+        },
+        "teardownSkipped": {
+          "type": "string",
+          "description": "A teardown removal does not run: the repo's own, which runs only from a terminal."
+        },
+        "setup": {
+          "type": "string"
+        },
+        "setupFromRepo": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "orphanWorktree": {
+      "description": "A worktree under .worktrees that no tab uses.",
+      "type": "object",
+      "required": [
+        "root",
+        "path",
+        "branch",
+        "dirty",
+        "owned",
+        "teardown"
+      ],
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "owned": {
+          "type": "boolean"
+        },
+        "teardown": {
+          "type": "string"
+        },
+        "committedAt": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "The archived chat that was in it."
+        }
+      },
+      "additionalProperties": false
+    },
+    "confirmation": {
+      "description": "A destructive command's preview: what it would lose, and the token that confirms it, for 2 minutes and once. Any change to the target makes the token fail with conflict.",
+      "type": "object",
+      "required": [
+        "token",
+        "expiresAt",
+        "command"
+      ],
+      "properties": {
+        "token": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "command": {
+          "enum": [
+            "removeWorktree",
+            "deleteChat",
+            "worktreeSetup"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Uncommitted and untracked files."
+        },
+        "unreached": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "\"<id> <subject>\" of commits no other ref reaches, which removal keeps under refs/pitwall/recovered/."
+        },
+        "running": {
+          "type": "boolean",
+          "description": "A turn runs in the chat."
+        },
+        "teardown": {
+          "type": "string"
+        },
+        "teardownSkipped": {
+          "type": "string"
+        },
+        "setup": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "worktreeRemoval": {
+      "description": "removeWorktree's answer once confirmed.",
+      "type": "object",
+      "required": [
+        "removed"
+      ],
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        },
+        "branchKept": {
+          "type": "boolean"
+        },
+        "recoveryRef": {
+          "type": "string",
+          "description": "The ref that keeps the commits only the worktree had."
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "worktreeSetupRun": {
+      "description": "worktreeSetup's answer: ran is false when no setup command is set.",
+      "type": "object",
+      "required": [
+        "ran"
+      ],
+      "properties": {
+        "ran": {
+          "type": "boolean"
+        },
+        "setup": {
+          "type": "string"
+        },
+        "exitCode": {
+          "type": "integer"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "worktreeSettings": {
+      "description": "[worktrees] with a repo's .pitwall/worktree.toml over it.",
+      "type": "object",
+      "required": [
+        "portBase",
+        "portStep",
+        "copy",
+        "link",
+        "sparseCheckout",
+        "submodules",
+        "setup",
+        "setupFromRepo",
+        "teardown",
+        "teardownFromRepo"
+      ],
+      "properties": {
+        "portBase": {
+          "type": "integer"
+        },
+        "portStep": {
+          "type": "integer"
+        },
+        "copy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "link": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sparseCheckout": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "submodules": {
+          "enum": [
+            "none",
+            "init",
+            "recursive"
+          ]
+        },
+        "setup": {
+          "type": "string"
+        },
+        "setupFromRepo": {
+          "type": "boolean"
+        },
+        "teardown": {
+          "type": "string"
+        },
+        "teardownFromRepo": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "worktreeConfigResult": {
+      "description": "worktreeConfig's and setWorktreeConfig's answer.",
+      "type": "object",
+      "required": [
+        "root",
+        "file",
+        "repo",
+        "gitDefaults",
+        "repoGit",
+        "issues"
+      ],
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "settings": {
+          "$ref": "#/$defs/worktreeSettings"
+        },
+        "repo": {
+          "type": "object",
+          "description": "The keys the repo's file sets, by setWorktreeConfig's names, and its setup and teardown."
+        },
+        "gitDefaults": {
+          "description": "This machine's [git].",
+          "type": "object",
+          "required": [
+            "mergeMethod",
+            "archiveOnMerge"
+          ],
+          "properties": {
+            "mergeMethod": {
+              "type": "string"
+            },
+            "archiveOnMerge": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "repoGit": {
+          "description": "Per-repo [git] settings: unsupported.",
+          "type": "object",
+          "required": [
+            "supported",
+            "reason"
+          ],
+          "properties": {
+            "supported": {
+              "const": false
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "transcript": {
+      "description": "A Claude Code transcript or Codex rollout.",
+      "type": "object",
+      "required": [
+        "provider",
+        "path",
+        "providerSessionId",
+        "dir",
+        "title",
+        "updatedAt",
+        "sizeBytes"
+      ],
+      "properties": {
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "providerSessionId": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "handoffGit": {
+      "description": "exportHandoff's git: bundle and patch are base64.",
+      "type": "object",
+      "required": [
+        "head"
+      ],
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        },
+        "bundle": {
+          "type": "string"
+        },
+        "patch": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "handoffChat": {
+      "description": "exportHandoff's chat: the fields of an import command. applyHandoff stores it in the new worktree, whatever dir says.",
+      "type": "object",
+      "required": [
+        "sessionId",
+        "dir",
+        "provider",
+        "snapshot"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "permissionMode": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "snapshot": {
+          "type": "object",
+          "description": "The chat's snapshot (#/$defs/snapshot), as import takes it."
+        }
+      },
+      "additionalProperties": false
+    },
+    "handoffExport": {
+      "description": "exportHandoff's answer. git is there when the chat's folder is in a repo.",
+      "type": "object",
+      "required": [
+        "chat"
+      ],
+      "properties": {
+        "chat": {
+          "$ref": "#/$defs/handoffChat"
+        },
+        "git": {
+          "$ref": "#/$defs/handoffGit"
+        }
+      },
+      "additionalProperties": false
+    },
+    "handoffApplied": {
+      "description": "applyHandoff's answer.",
+      "type": "object",
+      "required": [
+        "path",
+        "branch"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "The chat it stored, when it took one."
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false

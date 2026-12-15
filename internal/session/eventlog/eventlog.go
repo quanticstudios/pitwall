@@ -296,9 +296,13 @@ func Delete(root, id string) error {
 	if err := checkID(id); err != nil {
 		return err
 	}
+	importMu.Lock() // an import of the same id must not rename into it meanwhile
+	defer importMu.Unlock()
 	dir := filepath.Join(root, "archive", id)
-	if _, err := os.Lstat(dir); err != nil {
+	if fi, err := os.Lstat(dir); err != nil {
 		return err
+	} else if !fi.IsDir() {
+		return fmt.Errorf("eventlog: %s is not a folder", dir)
 	}
 	return os.RemoveAll(dir)
 }
@@ -387,6 +391,14 @@ func Import(root string, cfg session.Config, s session.Snapshot) (bool, error) {
 		return false, err
 	}
 	return true, os.RemoveAll(gone)
+}
+
+// ReadArchivedConfig is archived chat id's config.json alone.
+func ReadArchivedConfig(root, id string) (session.Config, error) {
+	if err := checkID(id); err != nil {
+		return session.Config{}, err
+	}
+	return ReadConfig(filepath.Join(root, "archive", id))
 }
 
 // ReadArchived loads archived chat id to read it; fs.ErrNotExist when
