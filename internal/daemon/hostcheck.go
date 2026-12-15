@@ -17,7 +17,11 @@ import (
 	"github.com/quanticstudios/pitwall/internal/childproc"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/acp"
+	"github.com/quanticstudios/pitwall/internal/web"
 )
 
 // remoteTimeout bounds each call a check makes to origin or GitHub.
@@ -171,4 +175,38 @@ func firstLine(stderr string, err error) string {
 		return line
 	}
 	return err.Error()
+}
+
+// checkProviderHost checks PATH and sign-in for a configured chat provider,
+// resolving the executable only from the daemon's own configuration and PATH.
+func (d *Daemon) checkProviderHost(ctx context.Context, provider model.Provider) ([]proto.HostProblem, error) {
+	var prov session.Provider
+	if d != nil && len(d.o.Providers) > 0 {
+		prov = d.o.Providers[provider]
+		if prov == nil {
+			return nil, web.ControlError("unsupported", fmt.Sprintf("unknown provider %q", provider))
+		}
+	}
+	if spec, ok := knownProviderSpecs[provider]; ok {
+		path, err := exec.LookPath(spec.command())
+		if err != nil {
+			return []proto.HostProblem{{What: fmt.Sprintf("%s is not on the daemon's PATH", spec.defaultCmd), Fix: spec.installFix}}, nil
+		}
+		if probeProviderAuth(ctx, path, nil, spec) == signedInNo {
+			return []proto.HostProblem{{What: fmt.Sprintf("%s is not signed in; the worker may stop at a login screen", provider), Fix: spec.loginFix, Warn: true}}, nil
+		}
+		return nil, nil
+	}
+	if prov == nil {
+		return nil, web.ControlError("unsupported", fmt.Sprintf("unknown provider %q", provider))
+	}
+	if acpProv, ok := prov.(acp.Provider); ok {
+		if acpProv.Command == "" {
+			return []proto.HostProblem{{What: fmt.Sprintf("%s is not on the daemon's PATH", provider), Fix: "install it, or add its folder to the PATH pitwall's daemon starts with (docs/remote.md)"}}, nil
+		}
+		if _, err := exec.LookPath(acpProv.Command); err != nil {
+			return []proto.HostProblem{{What: fmt.Sprintf("%s is not on the daemon's PATH", provider), Fix: "install it, or add its folder to the PATH pitwall's daemon starts with (docs/remote.md)"}}, nil
+		}
+	}
+	return nil, nil
 }
