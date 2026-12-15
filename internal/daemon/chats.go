@@ -72,6 +72,7 @@ type recentDelta struct {
 }
 
 type chat struct {
+	providerPath     providerSearchPath
 	id               string
 	prov             session.Provider
 	title            string             // the first prompt's title, for the tab; guarded by Daemon.mu
@@ -900,15 +901,16 @@ func (d *Daemon) dropChat(id string) {
 func (d *Daemon) newChat(id string, prov session.Provider, title string) *chat {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &chat{
-		id:       id,
-		prov:     prov,
-		title:    title,
-		ctx:      ctx,
-		cancel:   cancel,
-		cfgDirty: true,
-		cmds:     make(chan func()),
-		quit:     make(chan struct{}),
-		wake:     make(chan struct{}, 1),
+		id:           id,
+		prov:         prov,
+		providerPath: d.providerPath,
+		title:        title,
+		ctx:          ctx,
+		cancel:       cancel,
+		cfgDirty:     true,
+		cmds:         make(chan func()),
+		quit:         make(chan struct{}),
+		wake:         make(chan struct{}, 1),
 	}
 	if d.o.Chats != "" {
 		c.dir = filepath.Join(d.o.Chats, id)
@@ -1206,7 +1208,12 @@ func (c *chat) start(from session.Origin) (session.Driver, error) {
 	}
 	ctx, cancel := context.WithTimeout(base, chatStartTimeout)
 	defer cancel()
-	drv, err := c.prov.Start(ctx, c.cfg, from, c.emitter(c.starts))
+	cfg := c.cfg
+	if _, ok := knownProviderSpecs[cfg.Provider]; ok {
+		cfg.Command = c.providerPath.resolveProviderCommand(cfg.Provider)
+		cfg.Env = c.providerPath.withEnv(cfg.Env)
+	}
+	drv, err := c.prov.Start(ctx, cfg, from, c.emitter(c.starts))
 	if p, ok := drv.(interface{ PID() int }); ok && err == nil {
 		c.procOf.Store(&pider{p})
 	}

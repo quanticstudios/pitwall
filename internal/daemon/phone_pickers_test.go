@@ -24,9 +24,11 @@ func TestAgyFamilies(t *testing.T) {
 // the fixture's, and `agy models` a fixed list.
 func agyPhone(t *testing.T) (*Daemon, *fakes, func(method, path, body string) (int, string)) {
 	t.Helper()
-	old := agyModels
-	t.Cleanup(func() { agyModels = old })
-	agyModels = func() string { return "gemini-4-neon-high\tNeon\ngemini-3.8-flash-low\tFlash (Low)\n" }
+	old := loadAgyModels
+	t.Cleanup(func() { loadAgyModels = old })
+	loadAgyModels = func(providerSearchPath) string {
+		return "gemini-4-neon-high\tNeon\ngemini-3.8-flash-low\tFlash (Low)\n"
+	}
 	d, f, do := phoneDaemon(t)
 	b, err := os.ReadFile(filepath.Join("..", "agent", "testdata", "antigravity-footer.txt"))
 	if err != nil {

@@ -307,6 +307,7 @@ type Daemon struct {
 
 	fleetJournal fleetJournal
 	provCache    providerProbeCache
+	providerPath providerSearchPath
 
 	mu             sync.Mutex
 	st             model.State
@@ -347,6 +348,8 @@ type Daemon struct {
 	faces         faceCache              // named agent faces and validated portrait bytes
 	agyList       []string               // agy's models for the phone, nil until listed (phoneAgyModels)
 	agyListing    sync.Once
+	agyModelsOnce sync.Once
+	agyModelList  string
 	paneCmd       map[string]*sync.Mutex // pane: held while a phone slash command goes in
 	awakeWake     chan struct{}          // wakes keepAwakeLoop on activity changes
 	prs           prPoll                 // see pr.go
@@ -709,6 +712,12 @@ func fromState(o Options, st model.State) *Daemon {
 		st.Stats = map[string]model.BranchStats{}
 	}
 	d := &Daemon{o: o, st: st, panes: map[string]Pane{}, sizes: map[string][2]int{}, inputs: map[string]chan []byte{}, holds: map[string]chan chan []byte{}, clients: map[*client]struct{}{}, watchers: map[*client]struct{}{}, resumed: map[string]time.Time{}, chats: map[string]*chat{}}
+	for id := range o.Providers {
+		if _, ok := knownProviderSpecs[id]; ok {
+			d.providerPath = readProviderSearchPath()
+			break
+		}
+	}
 	if o.loadSampler != nil {
 		o.loadSampler.owners = d.paneLoadOwners
 	}

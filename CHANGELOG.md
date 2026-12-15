@@ -24,6 +24,8 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Chat providers also search the login shell PATH and `~/.local/bin` when Pitwall starts from a service or desktop launcher. (ENG-3893)
+
 - Web: session lists filter by saved provider history without opening chats. Host checks detect newly installed CLIs immediately. (ENG-3631)
 - `listProviders` reports the path, version, sign-in state, and any install or login hint for Claude Code, Codex, Antigravity (`agy`), Gemini CLI, and OpenCode. WebSocket `hostCheck` shares the 30-second CLI probe cache. Clients can start every detected provider with `allProviders` in `hello.capabilities`. (ENG-3631)
 - Windows worktrees can again follow links to files and directories in the main checkout. (ENG-3633)

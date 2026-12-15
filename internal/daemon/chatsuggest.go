@@ -21,7 +21,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
-	"github.com/quanticstudios/pitwall/internal/session/claude"
 )
 
 // suggestWait bounds one suggestion run; suggestPoll is how often it looks
@@ -62,6 +61,7 @@ type suggestJobs struct {
 
 // suggestRun is what a suggestion for one chat runs with.
 type suggestRun struct {
+	daemon  *Daemon
 	prov    model.Provider
 	dir     string
 	env     []string // on top of the daemon's environment, as the pane or chat has it
@@ -103,7 +103,7 @@ func (d *Daemon) chatSuggest(ctx context.Context, m proto.ChatSuggest) proto.Cha
 	case m.Turn == "" || run.turn() != m.Turn:
 		return fail("stale", "that turn is not the chat's newest finished one")
 	}
-	if _, ok := suggestCommand(run.prov, run.env, ""); !ok {
+	if !supportsSuggestion(run.prov) {
 		return fail("unsupported", string(run.prov)+" has no headless mode pitwall can ask")
 	}
 	ctxText := suggestContext(run.snap)
@@ -133,7 +133,7 @@ func (d *Daemon) chatSuggest(ctx context.Context, m proto.ChatSuggest) proto.Cha
 	defer close(job.done)
 
 	prompt := "Here is the end of a conversation between a user and a coding agent.\n\n<conversation>\n" + ctxText + "\n</conversation>\n\n" + suggestPrompt
-	cmd, _ := suggestCommand(run.prov, run.env, prompt)
+	cmd := run.command(prompt)
 	text, err := runSuggest(context.WithoutCancel(ctx), run, cmd)
 	switch {
 	case errors.Is(err, errSuggestStopped):
@@ -168,7 +168,7 @@ func runSuggest(ctx context.Context, run suggestRun, cmd suggestCmd) (string, er
 	defer cancel()
 	c := exec.CommandContext(ctx, cmd.name, cmd.args...)
 	c.Dir = run.dir
-	c.Env = suggestEnv(run.env)
+	c.Env = suggestEnv(run.daemon.providerPath.withEnv(run.env))
 	c.Stdin = strings.NewReader(cmd.stdin)
 	var stdout, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &stdout, &stderr
@@ -220,32 +220,39 @@ func suggestEnv(env []string) []string {
 	})
 }
 
-// suggestCommand is the headless command line that sends prompt to
-// prov; false for an agent with no headless mode pitwall drives. env is
-// the pane's or chat's.
-func suggestCommand(prov model.Provider, env []string, prompt string) (suggestCmd, bool) {
+func supportsSuggestion(prov model.Provider) bool {
 	switch prov {
+	case model.ProviderClaude, model.ProviderCodex, model.ProviderAntigravity:
+		return true
+	}
+	return false
+}
+
+// command builds the headless command line for a supported provider.
+func (run suggestRun) command(prompt string) suggestCmd {
+	name := run.daemon.providerPath.resolveProviderCommand(run.prov)
+	switch run.prov {
 	case model.ProviderClaude:
-		return suggestCmd{cmp.Or(os.Getenv(claude.CommandEnv), "claude"), []string{"-p", "--model", "haiku",
+		return suggestCmd{name, []string{"-p", "--model", "haiku",
 			"--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-			"--settings", `{"disableAllHooks":true}`, "--output-format", "text"}, prompt}, true
+			"--settings", `{"disableAllHooks":true}`, "--output-format", "text"}, prompt}
 	case model.ProviderCodex:
 		a := []string{"exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
 			"--disable", "hooks", "--color", "never", "-c", `model_reasoning_effort="low"`}
-		if m := codexCheapest(codexHome(env)); m != "" {
+		if m := codexCheapest(codexHome(run.env)); m != "" {
 			a = append(a, "-m", m)
 		}
-		return suggestCmd{cmp.Or(os.Getenv("PITWALL_CODEX_COMMAND"), "codex"), append(a, "-"), prompt}, true
+		return suggestCmd{name, append(a, "-"), prompt}
 	case model.ProviderAntigravity:
 		a := []string{"--disable-slash-commands", "--output-format", "json", "--print-timeout", "80s"}
-		if m := agyCheapest(); m != "" {
+		if m := cheapestAgy(run.daemon.agyModels()); m != "" {
 			a = append(a, "--model", m)
 		}
 		// agy's -p takes the prompt as its value; attached, so a prompt
 		// starting with a dash stays the prompt.
-		return suggestCmd{cmp.Or(os.Getenv("PITWALL_AGY_COMMAND"), "agy"), append(a, "-p="+prompt), ""}, true
+		return suggestCmd{name, append(a, "-p="+prompt), ""}
 	}
-	return suggestCmd{}, false
+	return suggestCmd{}
 }
 
 // codexHome is the CODEX_HOME a pane with env reads.
@@ -298,19 +305,21 @@ func codexCheapest(home string) string {
 // validModel is a model id safe to pass as one argument.
 var validModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$`)
 
-// agyModels lists agy's models once per daemon; tests replace it.
-var agyModels = sync.OnceValue(func() string {
+// agyModels shares one model lookup between headless chats and the phone picker.
+func (d *Daemon) agyModels() string {
+	d.agyModelsOnce.Do(func() { d.agyModelList = loadAgyModels(d.providerPath) })
+	return d.agyModelList
+}
+
+// loadAgyModels is replaced by tests with a fixed model list.
+var loadAgyModels = func(path providerSearchPath) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	c := exec.CommandContext(ctx, cmp.Or(os.Getenv("PITWALL_AGY_COMMAND"), "agy"), "models")
-	c.Env = suggestEnv(nil)
+	c := exec.CommandContext(ctx, path.resolveProviderCommand(model.ProviderAntigravity), "models")
+	c.Env = suggestEnv(path.withEnv(nil))
 	b, _ := c.Output()
 	return string(b)
-})
-
-// agyCheapest is the cheapest model `agy models` lists: a flash model at
-// low effort, else any flash one; "" leaves agy's own default.
-func agyCheapest() string { return cheapestAgy(agyModels()) }
+}
 
 func cheapestAgy(list string) string {
 	var flash []string
@@ -465,7 +474,7 @@ func (d *Daemon) suggestOf(id string, tail int) (suggestRun, error) {
 			ai := d.activityIndex(id)
 			return ai >= 0 && busy(d.st.Activities[ai].State)
 		}
-		return suggestRun{prov: p.Provider, dir: p.Cwd, env: slices.Clone(p.Env), snap: snapOf(),
+		return suggestRun{daemon: d, prov: p.Provider, dir: p.Cwd, env: slices.Clone(p.Env), snap: snapOf(),
 			busy:    paneBusy,
 			turn:    func() string { return lastTurn(snapOf()) },
 			guarded: envGet(p.Env)(guard.Env) != ""}, nil
@@ -479,7 +488,7 @@ func (d *Daemon) suggestOf(id string, tail int) (suggestRun, error) {
 		s := c.snap
 		s.Content = slices.Clone(s.Content[max(0, len(s.Content)-tail):])
 		s.Turns = slices.Clone(s.Turns)
-		run = suggestRun{prov: c.cfg.Provider, dir: c.cfg.Cwd, env: slices.Clone(c.cfg.Env), snap: s,
+		run = suggestRun{daemon: d, prov: c.cfg.Provider, dir: c.cfg.Cwd, env: slices.Clone(c.cfg.Env), snap: s,
 			guarded: envGet(c.cfg.Env)(guard.Env) != ""}
 	}) {
 		return suggestRun{}, chatError{"not-found", "chat " + id + " is closed"}

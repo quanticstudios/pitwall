@@ -32,12 +32,9 @@ func TestLiveSuggest(t *testing.T) {
 			}
 			work := filepath.Join(dir, "work")
 			os.MkdirAll(work, 0o700)
-			run := suggestRun{prov: tc.prov, dir: work, env: tc.env(dir), snap: conv, busy: func() bool { return false }}
+			run := suggestRun{daemon: &Daemon{}, prov: tc.prov, dir: work, env: tc.env(dir), snap: conv, busy: func() bool { return false }}
 			prompt := "Here is the end of a conversation between a user and a coding agent.\n\n<conversation>\n" + suggestContext(conv) + "\n</conversation>\n\n" + suggestPrompt
-			cmd, ok := suggestCommand(tc.prov, run.env, prompt)
-			if !ok {
-				t.Fatal("no command")
-			}
+			cmd := run.command(prompt)
 			t.Logf("%s %q", cmd.name, cmd.args[:len(cmd.args)-1])
 			start := time.Now()
 			text, err := runSuggest(context.Background(), run, cmd)
@@ -61,7 +58,7 @@ func TestLiveAway(t *testing.T) {
 	os.MkdirAll(work, 0o700)
 	left := time.Now().Add(-time.Hour)
 	snap := awaySnap(left)
-	run := suggestRun{prov: model.ProviderClaude, dir: work, env: []string{"CLAUDE_CONFIG_DIR=" + dir}, snap: snap, busy: func() bool { return false }}
+	run := suggestRun{daemon: &Daemon{}, prov: model.ProviderClaude, dir: work, env: []string{"CLAUDE_CONFIG_DIR=" + dir}, snap: snap, busy: func() bool { return false }}
 	start := time.Now()
 	out, err := awaySummarize(context.Background(), run, awayPrompt(snap, left))
 	status, needs := awayLines(out)

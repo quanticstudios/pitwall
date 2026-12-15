@@ -44,7 +44,7 @@ func (Provider) Start(ctx context.Context, cfg session.Config, from session.Orig
 			return nil, fmt.Errorf("permission mode %q is disabled: %s", cfg.Mode, reason)
 		}
 	}
-	name := os.Getenv(CommandEnv)
+	name := cmp.Or(cfg.Command, os.Getenv(CommandEnv))
 	if name == "" {
 		name = "claude"
 	}

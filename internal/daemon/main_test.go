@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -16,5 +18,10 @@ func TestMain(m *testing.M) {
 	replyDelay.set(0)
 	imageWait.set(0)
 	answerWait.set(0)
-	testenv.Main(m)
+	testenv.Main(m, func() {
+		if runtime.GOOS != "windows" {
+			// Provider discovery must not run the developer's login profile.
+			os.Setenv("SHELL", "/bin/false")
+		}
+	})
 }

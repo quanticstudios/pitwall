@@ -63,7 +63,7 @@ func (d *Daemon) headline(id, src string) {
 	if turn == "" || !headlineRecent(run.snap.Turns[len(run.snap.Turns)-1], time.Now()) {
 		return
 	}
-	if _, ok := suggestCommand(run.prov, run.env, ""); !ok {
+	if !supportsSuggestion(run.prov) {
 		return
 	}
 	key := id + "\x00" + turn

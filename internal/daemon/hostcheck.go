@@ -185,7 +185,7 @@ func (d *Daemon) checkProviderHost(ctx context.Context, provider model.Provider)
 	}
 	if spec, ok := knownProviderSpecs[provider]; ok {
 		command := spec.command()
-		if _, err := resolveProviderPath(command); err != nil {
+		if _, err := d.providerPath.resolveProviderPath(command); err != nil {
 			return []proto.HostProblem{{What: fmt.Sprintf("%s is not on the daemon's PATH", command), Fix: spec.installFix}}, nil
 		}
 		state := d.providerState(ctx, provider)

@@ -499,7 +499,7 @@ func (d *Daemon) paneExited(pane string) bool {
 func (d *Daemon) phoneAgyModels() []string {
 	d.agyListing.Do(func() {
 		go func() {
-			l := agyFamilies(agyModels())
+			l := agyFamilies(d.agyModels())
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			d.agyList = l

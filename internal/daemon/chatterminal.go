@@ -18,7 +18,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/antigravity"
-	"github.com/quanticstudios/pitwall/internal/session/claude"
 	"github.com/quanticstudios/pitwall/internal/session/codex"
 )
 
@@ -70,7 +69,7 @@ func (d *Daemon) chatTerminal(ctx context.Context, c *chat, on bool) error {
 		d.mu.Unlock()
 		return chatError{"not-found", "chat " + c.id + " has no tab"}
 	}
-	err = d.addTab(w, cmp.Or(c.cfg.Cwd, w.Path), cmd, env)
+	err = d.addTab(w, cmp.Or(c.cfg.Cwd, w.Path), cmd, c.providerPath.withEnv(env))
 	if err == nil {
 		c.term = layout.Panes(w.Tabs[len(w.Tabs)-1].Layout)[0]
 		if i := slices.IndexFunc(d.st.Chats, func(x model.Chat) bool { return x.ID == c.id }); i >= 0 {
@@ -97,16 +96,16 @@ func terminalCmd(c *chat) ([]string, error) {
 			// turn; until then Resume is the old one.
 			return nil, chatError{"busy", "Send a message first: the rewound or forked conversation has no session yet"}
 		}
-		return claudeTerminal(c, cmp.Or(os.Getenv(claude.CommandEnv), "claude")), nil
+		return claudeTerminal(c, c.providerPath.resolveProviderCommand(model.ProviderClaude)), nil
 	case model.ProviderCodex, model.ProviderAntigravity:
 		if c.cfg.From != nil || c.cfg.Resume == "" || len(c.snap.Turns) == 0 {
 			// why: Codex and agy write a conversation's file with its first turn, and their TUIs resume only a file.
 			return nil, chatError{"busy", "Send a message first: the conversation has no turn for the terminal to resume"}
 		}
 		if c.cfg.Provider == model.ProviderCodex {
-			return codexTerminal(c.cfg, cmp.Or(os.Getenv("PITWALL_CODEX_COMMAND"), "codex")), nil
+			return codexTerminal(c.cfg, c.providerPath.resolveProviderCommand(model.ProviderCodex)), nil
 		}
-		bin := resolveProviderCommand(model.ProviderAntigravity)
+		bin := c.providerPath.resolveProviderCommand(model.ProviderAntigravity)
 		if p, ok := c.prov.(agyACP); ok && p.Command != "" {
 			bin = p.Command
 		}

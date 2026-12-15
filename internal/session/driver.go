@@ -153,6 +153,8 @@ type Config struct {
 	// Env is what the process gets on top of the daemon's environment;
 	// rebuilt from the tab on every start, never saved.
 	Env []string `json:"-"`
+	// Command is the daemon-resolved executable for a built-in provider.
+	Command string `json:"-"`
 }
 
 type QueuedMessage struct {
