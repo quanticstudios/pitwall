@@ -165,11 +165,18 @@ func (h chatHub) Read(id string, after int64) (out proto.ChatDeltas, err error) 
 
 // Archived lists the archived chats from their config.json alone.
 func (h chatHub) Archived() []model.Chat {
+	return h.archived(false)
+}
+
+func (h chatHub) archived(legacy bool) []model.Chat {
 	if h.d.o.Chats == "" {
 		return nil
 	}
 	var out []model.Chat
 	for _, c := range eventlog.Archived(h.d.o.Chats) {
+		if legacy && (c.UsesNewProvider || !web.IsLegacyProvider(c.Provider)) {
+			continue
+		}
 		out = append(out, model.Chat{ID: c.ID, WorkspaceID: c.Workspace, Provider: c.Provider, Model: c.Model, Effort: c.Effort, Mode: c.Mode,
 			Title: c.Title, RecentPrompt: c.RecentPrompt, Pinned: c.Pinned, State: session.StateReady, UpdatedAt: cmp.Or(c.Updated, c.Created)})
 	}
@@ -186,6 +193,7 @@ func (h chatHub) Import(cfg session.Config, s session.Snapshot) (bool, error) {
 	if _, err := h.d.chat(cfg.ID); err == nil {
 		return false, nil
 	}
+	cfg.UsesNewProvider = web.SnapshotUsesNewProvider(s)
 	ok, err := eventlog.Import(h.d.o.Chats, cfg, s)
 	if err != nil {
 		return false, invalid("import %s: %v", cfg.ID, err)
@@ -209,6 +217,23 @@ func (h chatHub) List() []model.Chat {
 	h.d.mu.Lock()
 	defer h.d.mu.Unlock()
 	return slices.Clone(h.d.st.Chats)
+}
+
+// LegacyList filters summary metadata without contacting chat loops.
+func (h chatHub) LegacyList(archived bool) []model.Chat {
+	if archived {
+		return h.archived(true)
+	}
+	h.d.mu.Lock()
+	defer h.d.mu.Unlock()
+	var out []model.Chat
+	for _, summary := range h.d.st.Chats {
+		c := h.d.chats[summary.ID]
+		if web.IsLegacyProvider(summary.Provider) && (c == nil || !c.usesNewProvider.Load()) {
+			out = append(out, summary)
+		}
+	}
+	return out
 }
 
 // Do runs m as the socket does. Its context is not the connection's:

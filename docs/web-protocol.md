@@ -92,8 +92,11 @@ the answerer (`web:aide`), and what `daemon.log` names. `client.version` is
 for logs only. `hello` also accepts an optional `capabilities` list of
 strings. Include `"allProviders"` to receive and operate on chats for
 Gemini CLI, OpenCode, and configured ACP providers. Clients that omit it
-can still use `claude`, `codex`, and `antigravity`. Their session lists
-only include chats whose snapshots use providers the client supports.
+receive `claude`, `codex`, and `antigravity` sessions, preserving the
+server's previous Antigravity behavior. Session lists use saved provider
+history to filter chats without loading transcripts. Opening an older
+chat fills in missing history metadata, and reads and streams still
+check provider references before sending transcript data.
 
 The server answers with `welcome`:
 

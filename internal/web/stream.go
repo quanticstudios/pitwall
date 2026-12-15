@@ -466,7 +466,7 @@ func (s *Server) base(c *conn, id string, after int64) []byte {
 // whole list when full or the client has none, else what changed, or nil.
 // A change of Seq alone is not one: it moves with every delta.
 func (s *Server) list(sent *map[string]listed, full, allProviders bool) []byte {
-	chats := s.entries(s.filterChats(s.Chats.List(), allProviders))
+	chats := s.entries(s.sessionList(false, allProviders))
 	old := *sent
 	*sent = make(map[string]listed, len(chats))
 	for _, ch := range chats {
@@ -537,22 +537,30 @@ func mustJSON(v any) []byte {
 	return data
 }
 
-func isLegacyProvider(p model.Provider) bool {
+// IsLegacyProvider reports which chat providers are available without allProviders.
+func IsLegacyProvider(p model.Provider) bool {
 	return p == model.ProviderClaude || p == model.ProviderCodex || p == model.ProviderAntigravity
 }
 
-func (s *Server) filterChats(chats []model.Chat, allProviders bool) []model.Chat {
+// sessionList uses summary metadata when available. Listing never reads a transcript.
+func (s *Server) sessionList(archived, allProviders bool) []model.Chat {
+	if !allProviders {
+		if index, ok := s.Chats.(interface{ LegacyList(bool) []model.Chat }); ok {
+			return index.LegacyList(archived)
+		}
+	}
+	var chats []model.Chat
+	if archived {
+		chats = s.Chats.Archived()
+	} else {
+		chats = s.Chats.List()
+	}
 	if allProviders {
 		return chats
 	}
 	out := make([]model.Chat, 0, len(chats))
 	for _, ch := range chats {
-		if !isLegacyProvider(ch.Provider) {
-			continue
-		}
-		// A chat that switched back can still contain another provider's turns.
-		d, err := s.Chats.Read(ch.ID, 0)
-		if err == nil && !deltasHaveNewProvider(d.Snapshot, d.Deltas) {
+		if IsLegacyProvider(ch.Provider) {
 			out = append(out, ch)
 		}
 	}
@@ -563,7 +571,7 @@ func (s *Server) chatUsesNewProvider(id string) bool {
 	for _, list := range [][]model.Chat{s.Chats.List(), s.Chats.Archived()} {
 		for _, ch := range list {
 			if ch.ID == id {
-				return !isLegacyProvider(ch.Provider)
+				return !IsLegacyProvider(ch.Provider)
 			}
 		}
 	}
@@ -575,7 +583,7 @@ type wireProvider struct {
 }
 
 func (p wireProvider) isNew() bool {
-	return p.Provider != "" && !isLegacyProvider(p.Provider)
+	return p.Provider != "" && !IsLegacyProvider(p.Provider)
 }
 
 func (p wireProvider) isNewUsageReport() bool {
@@ -610,14 +618,26 @@ func (p wireProviders) hasNewProvider() bool {
 // an unambiguous legacy value. Escaped keys and pending provider selections
 // need the full decoder.
 func onlyLegacyProviders(raw []byte) bool {
+	var antigravity, usageReports bool
 	for {
 		start := bytes.IndexByte(raw, '"')
 		if start < 0 {
 			return true
 		}
 		raw = raw[start+1:]
-		end := bytes.IndexByte(raw, '"')
-		if end < 0 || end > 0 && raw[end-1] == '\\' {
+		end := bytes.IndexAny(raw, "\"\\")
+		escaped := end >= 0 && raw[end] == '\\'
+		for end >= 0 && raw[end] == '\\' {
+			if end+2 >= len(raw) {
+				return false
+			}
+			next := bytes.IndexAny(raw[end+2:], "\"\\")
+			if next < 0 {
+				return false
+			}
+			end += 2 + next
+		}
+		if end < 0 {
 			return false
 		}
 		name := raw[:end]
@@ -625,17 +645,63 @@ func onlyLegacyProviders(raw []byte) bool {
 		if len(raw) == 0 || raw[0] != ':' {
 			continue
 		}
-		if bytes.IndexByte(name, '\\') >= 0 || bytes.EqualFold(name, []byte("pendingProviderSelection")) {
+		if escaped || bytes.EqualFold(name, []byte("pendingProviderSelection")) {
 			return false
 		}
-		if bytes.EqualFold(name, []byte("provider")) {
-			value := raw[1:]
-			if !bytes.HasPrefix(value, []byte(`""`)) && !bytes.HasPrefix(value, []byte(`"claude"`)) &&
-				!bytes.HasPrefix(value, []byte(`"codex"`)) && !bytes.HasPrefix(value, []byte(`null`)) {
+		value := bytes.TrimLeft(raw[1:], " \t\r\n")
+		switch {
+		case bytes.EqualFold(name, []byte("usageReports")):
+			usageReports = usageReports || bytes.HasPrefix(value, []byte("["))
+		case bytes.EqualFold(name, []byte("provider")):
+			switch {
+			case bytes.HasPrefix(value, []byte(`"antigravity"`)):
+				antigravity = true
+			case bytes.HasPrefix(value, []byte(`""`)), bytes.HasPrefix(value, []byte(`"claude"`)),
+				bytes.HasPrefix(value, []byte(`"codex"`)), bytes.HasPrefix(value, []byte(`null`)):
+			default:
 				return false
 			}
 		}
+		if antigravity && usageReports {
+			return false // usage reports have a different provider allowlist
+		}
 	}
+}
+
+func itemUsesNewProvider(it chat.Item) bool {
+	return it.Provider != nil && (wireProvider{*it.Provider}).isNew()
+}
+
+func usageReportUsesNewProvider(report chat.UsageReport) bool {
+	return (wireProvider{model.Provider(report.Provider)}).isNewUsageReport()
+}
+
+// SnapshotUsesNewProvider checks a snapshot already loaded by the daemon.
+func SnapshotUsesNewProvider(s chat.Snapshot) bool {
+	if (wireProvider{s.Provider}).isNew() ||
+		slices.ContainsFunc(s.Content, itemUsesNewProvider) ||
+		slices.ContainsFunc(s.Live, itemUsesNewProvider) ||
+		slices.ContainsFunc(s.Turns, func(turn chat.TurnSummary) bool { return (wireProvider{turn.Provider}).isNew() }) ||
+		slices.ContainsFunc(s.UsageReports, usageReportUsesNewProvider) ||
+		s.UsageLimit != nil && (wireProvider{s.UsageLimit.Provider}).isNew() {
+		return true
+	}
+	var pending struct {
+		Mode model.Provider `json:"mode"`
+	}
+	raw := s.Extra["pendingProviderSelection"]
+	return len(raw) > 0 && json.Unmarshal(raw, &pending) == nil && (wireProvider{pending.Mode}).isNew()
+}
+
+// DeltaUsesNewProvider checks a delta before publishing it.
+func DeltaUsesNewProvider(d chat.Delta) bool {
+	return d.Snapshot != nil && SnapshotUsesNewProvider(*d.Snapshot) ||
+		d.Item != nil && itemUsesNewProvider(*d.Item) ||
+		d.Turn != nil && (wireProvider{d.Turn.Provider}).isNew() ||
+		d.Limit != nil && (wireProvider{d.Limit.Provider}).isNew() ||
+		slices.ContainsFunc(d.Live, itemUsesNewProvider) ||
+		slices.ContainsFunc(d.UsageReports, usageReportUsesNewProvider) ||
+		snapshotHasNewProvider(d.Set) || snapshotHasNewProvider(d.Patch)
 }
 
 func snapshotHasNewProvider(raw []byte) bool {

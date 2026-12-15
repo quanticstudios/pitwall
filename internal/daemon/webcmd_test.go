@@ -28,6 +28,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/claude"
+	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/session/fake"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
@@ -265,6 +266,78 @@ func fill(v any, vars map[string]string) any {
 // drives a fake-provider chat from start to archive over the web
 // protocol. The page's steps are data, so this test plays them without a
 // browser, as the page's run.js does with one.
+func TestWebLegacyListLeavesStoredChatsUnopened(t *testing.T) {
+	root := t.TempDir()
+	storeChat := func(id string, tracked bool) {
+		t.Helper()
+		cfg := session.Config{ID: id, Workspace: id, Provider: model.ProviderClaude, Format: 1, UsesNewProvider: tracked}
+		snap := session.Snapshot{SessionID: id, Provider: model.ProviderClaude}
+		if tracked {
+			snap.Turns = []session.TurnSummary{{ID: "gemini-turn", Provider: model.ProviderGemini}}
+		}
+		if ok, err := eventlog.Import(root, cfg, snap); err != nil || !ok {
+			t.Fatalf("store %s: %v, %v", id, ok, err)
+		}
+	}
+	storeChat("legacy-live", false)
+	storeChat("mixed-live", true)
+	storeChat("legacy-archived", false)
+	storeChat("mixed-archived", true)
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Chats = root
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"legacy-live", "mixed-live"} {
+		if err := eventlog.Unarchive(root, id); err != nil {
+			t.Fatal(err)
+		}
+		d.st.Workspaces = append(d.st.Workspaces, model.Workspace{ID: id, Chat: id})
+	}
+	d.mu.Lock()
+	d.loadChats()
+	d.mu.Unlock()
+	for _, ch := range d.chats {
+		t.Cleanup(ch.close)
+	}
+	c := dialWeb(t, webOn(t, d), "legacy")
+	for _, archived := range []bool{false, true, false} {
+		want := "legacy-live"
+		if archived {
+			want = "legacy-archived"
+		}
+		resp := c.call(map[string]any{"type": "listSessions", "archived": archived})
+		chats, _ := at(resp, "data.chats").([]any)
+		if len(chats) != 1 || at(chats[0], "id") != want {
+			t.Errorf("list want %s: %v", want, resp)
+		}
+	}
+	for id, ch := range d.chats {
+		ch.run(func() {
+			if ch.loaded || ch.log != nil {
+				t.Errorf("listing opened %s", id)
+			}
+		})
+	}
+	// A provider switch and switch back keep the history flag in config.json.
+	ch := d.chats["legacy-live"]
+	ch.do(func() {
+		for _, set := range []string{`{"provider":"gemini"}`, `{"provider":"claude"}`} {
+			ch.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: json.RawMessage(set)}}, session.Stamp(time.Now()))
+		}
+	})
+	cfg, err := eventlog.ReadConfig(ch.dir)
+	if err != nil || cfg.Provider != model.ProviderClaude || !cfg.UsesNewProvider {
+		t.Fatalf("mixed provider history was not saved: %+v, %v", cfg, err)
+	}
+	resp := c.call(map[string]any{"type": "listSessions"})
+	if chats, ok := at(resp, "data.chats").([]any); !ok || len(chats) != 0 {
+		t.Errorf("legacy list shows mixed provider history: %v", resp)
+	}
+
+}
+
 func TestWebSession(t *testing.T) {
 	page, err := os.ReadFile("testdata/web-session/index.html")
 	if err != nil {
@@ -976,7 +1049,7 @@ esac
 	if ls["ok"] != true || len(at(ls, "data.chats").([]any)) != len(providers) {
 		t.Fatalf("listSessions after starting all providers: %v", ls)
 	}
-	// The old schema already supports Claude, Codex and Antigravity.
+	// Preserve Antigravity alongside Claude and Codex for clients without allProviders.
 	legacy, _ := dialWebToken(t, addr, wf.Token)
 	lsLegacy := legacy.call(map[string]any{"type": "listSessions"})
 	if lsLegacy["ok"] != true || len(at(lsLegacy, "data.chats").([]any)) != 3 {

@@ -345,6 +345,31 @@ esac
 	})
 }
 
+func TestHostCheckFindsNewlyInstalledProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a shell script")
+	}
+	bin := t.TempDir()
+	t.Setenv("PITWALL_CLAUDE_COMMAND", filepath.Join(bin, "claude"))
+	o := (&fakes{}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: claude.Provider{}}
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.provCache.stop)
+	if state := d.providerState(t.Context(), model.ProviderClaude); state.Path != "" {
+		t.Fatalf("unexpected CLI before install: %+v", state)
+	}
+	if problems, err := d.checkProviderHost(t.Context(), model.ProviderClaude); err != nil || len(problems) != 1 || problems[0].Warn {
+		t.Fatalf("missing CLI: %+v, %v", problems, err)
+	}
+	writeFakeCLI(t, bin, "claude", "exit 0")
+	if problems, err := d.checkProviderHost(t.Context(), model.ProviderClaude); err != nil || len(problems) != 0 {
+		t.Fatalf("installed CLI: %+v, %v", problems, err)
+	}
+}
+
 func TestChatProviderProbeCache(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake CLI is a shell script")

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +27,16 @@ func (f *fakeProviderChats) Archived() []model.Chat {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.archived)
+}
+
+func (f *fakeProviderChats) LegacyList(archived bool) []model.Chat {
+	chats := f.List()
+	if archived {
+		chats = f.Archived()
+	}
+	return slices.DeleteFunc(chats, func(ch model.Chat) bool {
+		return !IsLegacyProvider(ch.Provider) || strings.HasSuffix(ch.ID, "-mixed")
+	})
 }
 
 func (f *fakeProviderChats) Subscribe(id string, s Sink) error {
@@ -494,18 +505,44 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 	}
 }
 
+type unopenedChats struct {
+	*fakeChats
+	reads int
+}
+
+func (f *unopenedChats) Read(string, int64) (proto.ChatDeltas, error) {
+	f.reads++
+	return proto.ChatDeltas{}, errors.New("unopened chat")
+}
+
+func TestLegacySessionListDoesNotReadChats(t *testing.T) {
+	f := &unopenedChats{fakeChats: newFakeChats(t)}
+	f.chats = []model.Chat{{ID: "unopened", Provider: model.ProviderClaude}}
+	s := &Server{Chats: f}
+	var sent map[string]listed
+	if frame := s.list(&sent, true, false); !strings.Contains(string(frame), "unopened") {
+		t.Errorf("unopened chat missing from %s", frame)
+	}
+	s.list(&sent, false, false)
+	if f.reads != 0 {
+		t.Errorf("listing called Read %d times", f.reads)
+	}
+}
+
 func TestOnlyLegacyProviders(t *testing.T) {
 	for raw, want := range map[string]bool{
 		``:                  true,
 		`{"text":"no key"}`: true,
 		`{"provider":"","content":[{"provider":"claude"},{"provider":null}]}`: true,
-		`{"provider":"codex","text":"say \"provider\":\"gemini\""}`:           false,
+		`{"provider":"codex","text":"say \"provider\":\"gemini\""}`:           true,
 		`{"provider":"gemini"}`:      false,
 		`{"Provider" :"gemini"}`:     false,
 		`{"\u0070rovider":"gemini"}`: false,
 		`{"provider":"claude","pendingProviderSelection":{"mode":"gemini"}}`: false,
 		`{"provider":"claude","turns":[{"provider":"jev"}]}`:                 false,
-		`{"provider": "claude"}`:                                             false,
+		`{"provider": "claude"}`:                                             true,
+		`{"provider":"antigravity","text":"say \"hello\""}`:                  true,
+		`{"usageReports":[{"provider":"antigravity"}]}`:                      false,
 	} {
 		if got := onlyLegacyProviders([]byte(raw)); got != want {
 			t.Errorf("onlyLegacyProviders(%s) = %v, want %v", raw, got, want)

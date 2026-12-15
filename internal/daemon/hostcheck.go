@@ -184,10 +184,11 @@ func (d *Daemon) checkProviderHost(ctx context.Context, provider model.Provider)
 		return nil, web.ControlError("unsupported", fmt.Sprintf("unknown provider %q", provider))
 	}
 	if spec, ok := knownProviderSpecs[provider]; ok {
-		state := d.providerState(ctx, provider)
-		if state.Path == "" && state.Fix != "" {
-			return []proto.HostProblem{{What: fmt.Sprintf("%s is not on the daemon's PATH", spec.command()), Fix: state.Fix}}, nil
+		command := spec.command()
+		if _, err := resolveProviderPath(command); err != nil {
+			return []proto.HostProblem{{What: fmt.Sprintf("%s is not on the daemon's PATH", command), Fix: spec.installFix}}, nil
 		}
+		state := d.providerState(ctx, provider)
 		if state.SignedIn == string(signedInNo) {
 			return []proto.HostProblem{{What: fmt.Sprintf("%s is not signed in; the worker may stop at a login screen", provider), Fix: state.Fix, Warn: true}}, nil
 		}
