@@ -104,10 +104,17 @@ The server answers with `welcome`:
 {"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck"]}
 ```
 
-`capabilities` lists every command type this server accepts. A command
+`capabilities` lists the command types and optional features this server accepts. A command
 whose ticket has not landed (say `fork` before ENG-2691) is left out, and a
 client hides what the list lacks. `deltaVersion` is the `version` every
 delta carries (aide's `SESSION_DELTA_VERSION`).
+
+A client using the current schema can send `"extendedChatFrames": true` in
+`hello`. This enables `readOnly`, `permission-approval`, `mcp-elicitation`,
+GIFs, documents and uploaded attachments in snapshots and deltas. For
+v0.5.0 clients the server sends `default` for `readOnly` and `unknown` for
+the two approval types, and omits the newer attachment kinds. The chat
+keeps its permission policy and attachments.
 
 Anything else ends the connection with a WebSocket close code and a reason
 a person can read:
@@ -442,6 +449,11 @@ providers, include `"allProviders"` in `hello.capabilities`. `dir` is the folder
 worktree is made from. `worktree`, `base` and `branch` are as
 `model.Task`. `name` is the tab's name. The daemon picks the chat id and
 puts the tab in the pitwall session the user used last.
+When a permission check refuses the start, Pitwall removes the new worktree
+if Git can remove it safely. If the worktree has changes, the response names
+the path and the cleanup error. Branches supplied with `branch` are preserved.
+If the provider fails to launch after the chat is created, the error result
+includes `data.sessionId` so the client can show the chat and its error.
 
 `attachments` (here and in `send`) are aide's `ManagedSessionAttachment`:
 an `image` with base64 `data`, a `document` (`application/pdf` or
@@ -550,15 +562,38 @@ plus `queuePaused`, `queueReason`, `queueTurn`, `commands`, and `managed`.
 Attachments support up to 20 entries per message: `image` (`image/png`,
 `image/jpeg`, `image/webp`, `image/gif`, up to 10 MiB each), `document`
 (`application/pdf`, `text/plain`, up to 20 MiB each), `workspace-file`,
-`pasted-text`, and `uploaded` (referencing an `uploadId` returned by
-`POST /_pitwall/upload?sessionId=<id>&name=<name>` with the required
-`Authorization: Bearer <token>` prefix, capped at 20 MiB per upload so
-large files bypass the 16 MiB WebSocket frame limit). Inline and uploaded
+`pasted-text`, and `uploaded` (referencing an `uploadId`). Inline and uploaded
 media attachments count together toward the 25 MiB combined limit.
 Changes use `session.patch`, including an empty array when the last message
 leaves.
 The config remains the durable queue; loading an older config-only queue
 publishes it into the snapshot before a read.
+
+### uploadAttachments
+
+When `welcome.capabilities` includes `uploadAttachments`, the WebSocket's
+HTTP listener also serves `POST /_pitwall/upload?sessionId=<id>&name=<name>`.
+Send the file as the request body and use the returned `uploadId` in an
+`uploaded` attachment for that chat's tab. The response also includes
+`kind`, `name`, `mimeType` and `sizeBytes`.
+
+On loopback, send the WebSocket's token as `Authorization: Bearer <token>`.
+The paired phone listener accepts a paired-device bearer token or the
+full client's bootstrap bearer token with its matching session cookie.
+Browser requests must be same-origin.
+
+Uploads are capped at 20 MiB per request, with a 10 MiB limit for images.
+Each tab can store up to 64 MiB or 256 distinct uploads for 24 hours.
+Repeated uploads of the same bytes reuse the ID and expiration. Bodies over
+20 MiB and uploads that exceed the tab quota return HTTP 413. When four
+uploads are in flight across the web listeners, the next request returns
+HTTP 429.
+
+### limitResume
+
+```json
+{"type": "limitResume", "id": "11i", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "action": "snooze", "snoozeSeconds": 300}
+```
 
 A rejected provider limit sets `usageLimit` on the snapshot with `provider`,
 `limitId`, a display `label`, `resetsAt` as an ISO timestamp or null, and
@@ -567,21 +602,17 @@ A `limit` delta carries this object in `limit`, or null to clear it.
 It survives the failed turn and clears on the next `turn.started`.
 Non-rejected quota observations do not replace it.
 
-### limitResume
+Controls per-chat post-usage-limit auto-resume. `schedule` arms a continue
+at a future `at` timestamp or, when omitted, uses the reset time plus the
+daemon's resume delay. `snooze` adds `snoozeSeconds` (required, 1 to 604800)
+to a pending resume. `cancel` drops a pending resume.
 
-```json
-{"type": "limitResume", "id": "11i", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "action": "snooze", "snoozeSeconds": 300}
-```
-
-Controls per-chat post-usage-limit auto-resume: `schedule` arms a continue
-at `at` (or `resetsAt` plus the daemon's resume delay), `snooze` delays an
-already scheduled continue by `snoozeSeconds` (default 300), and `cancel`
-drops the scheduled continue. Both `schedule` and `snooze` require an
-active `usageLimit` on the chat (otherwise `conflict`), and `snooze`
-requires an existing scheduled resume (otherwise `conflict`). Explicitly
-scheduled resumes fire even when the global `resume_after_limit` setting is
-off. Updates `snapshot.usageLimit.continuesAt` via a `limit` delta and
-returns `data.continuesAt` when scheduled.
+`schedule` and `snooze` return `conflict` when `resume_after_limit` is off or
+the chat has no active usage limit. `snooze` also requires a pending
+resume. A past `at` or out-of-range `snoozeSeconds` returns `invalid`.
+Scheduling and snoozing return `data.continuesAt` and publish it on
+`snapshot.usageLimit` via a `limit` delta. Pitwall clears the scheduled time
+when it reloads a managed chat after a daemon restart.
 
 A pane chat's snapshot also carries `live`: items its agent's terminal
 shows before the transcript has them, drawn after `content`. They are the
@@ -640,30 +671,43 @@ snapshot); returns `unsupported` on Codex and ACP.
 {"type": "resolveInput", "id": "10", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "requestId": "question-1", "answers": {"branch": ["main"]}}
 ```
 
-`decision` is `allow`, `allow-session`, `allow-always`, `deny`, or `cancel`;
-`allow-session` fails on an approval with `noSession` (a TUI prompt that
-has no such answer), `allow-always` is supported on Claude (with `addRules`
-suggestions) and returns `unsupported` on Codex (leaving the approval open),
-and `cancel` denies and interrupts the running turn (including Codex
-`permission-approval`). Allowing a `plan-approval` (surfaced on Claude via
+`decision` is `allow`, `allow-session`, `allow-always`, `deny`, or `cancel`.
+Support for `allow-always` and `cancel` in managed chats depends on the provider.
+
+| Provider | `allow-always` | `cancel` |
+| --- | --- | --- |
+| Claude | Applies `addRules` suggestions scoped to the project's `localSettings`. | Denies and interrupts a tool request's turn, or cancels an MCP elicitation. |
+| Codex | `unsupported` | Denies and interrupts the turn, including `permission-approval`, or cancels an MCP elicitation. |
+| ACP | `unsupported` | `unsupported` |
+| OpenCode | `unsupported` | `unsupported` |
+
+An unsupported answer leaves the approval open. Terminal-backed prompts
+expose the answers available in the provider's UI. `allow-session` returns
+`unsupported` if a prompt has `noSession`.
+
+Allowing a `plan-approval` (surfaced on Claude via
 `ExitPlanMode` and on Codex when a `plan` item completes) leaves `plan`
 mode and restores the permission mode active before entering it (`default`
 if the chat started in `plan` mode). Pending approvals may carry
 `fullAccessOverride`, `appName` (for `mcp-elicitation` or
 `permission-approval`), and `pushHooks`; parent chat snapshots surface
-pending approvals from child worker chats in `childApprovals`. `resolveApproval`
-sends a decision only for `mcp-elicitation` (`allow`, `deny`, or `cancel`);
-form field values are not supported yet. Note on full
-access: `fullAccessOverride` is attached only when a provider raises an
-approval request. In Codex `bypassPermissions` (`approvalPolicy: "never"`,
-`sandbox: "danger-full-access"`), Codex sends no approvals, so there is no
-approval-level override; if the chat runs under pitwall's guard hook
-(`PITWALL_GUARD=1`), that hook still applies, otherwise Codex full access
-has no guard override. `answers` maps a question id to the chosen labels or
-typed text, always a list; `resolveInput` currently returns `unsupported`
-(leaving the prompt pending) if `attachments` is non-empty on all shipped
-providers (Claude, Codex, and ACP), whose input protocols accept text
-answers only. Each
+pending approvals from child worker chats in `childApprovals`.
+`resolveApproval` accepts `content`, a JSON object of MCP form values, with
+`allow` on a Claude or Codex `mcp-elicitation`. The approval's tool input
+carries the provider's requested schema when available. ACP form responses
+use `resolveInput`. Sending `content` to a terminal-backed chat returns
+`unsupported`.
+
+In managed Claude chats, Pitwall's `PreToolUse` callback blocks recognized
+recursive `rm` commands targeting root, home or a parent directory, including
+with `bypassPermissions`. This check matches command text. Codex-managed
+chats lack an app-server callback for a command that the provider auto-approves.
+Pitwall's installed guard hook still applies when enabled with
+`PITWALL_GUARD=1`. `fullAccessOverride` describes provider approval requests.
+`answers` maps a question id to the chosen labels or
+typed text, always as a list. A non-empty `attachments` array returns
+`unsupported` on Claude, Codex, ACP and OpenCode, whose input protocols
+accept text answers. The prompt stays pending. Each
 `pendingUserInputs` entry may carry `dismissible`, and each question may
 carry `allowCustomAnswer` and `initialAnswer`. The first answer from any
 client wins; a later one gets `conflict`
@@ -682,9 +726,10 @@ client wins; a later one gets `conflict`
 `model`, `effort` and `permissionMode` are each optional; a key left out
 stays as it is. The snapshot gets a `session.patch` delta. `permissionMode`
 accepts `default`, `acceptEdits`, `auto`, `plan`, `bypassPermissions`, and
-`dontAsk`. On Codex, explicit `default` keeps `on-request` and
+`dontAsk`, plus `readOnly` on Codex. On Codex, `default` keeps `on-request` and
 `workspace-write` for older clients, `acceptEdits` uses `on-request` and
-`workspace-write`, `auto` adds `approvalsReviewer: "auto_review"`,
+`workspace-write`, `readOnly` uses `untrusted`, human review and a read-only
+sandbox, and `auto` adds `approvalsReviewer: "auto_review"`.
 `bypassPermissions` uses `never` and `danger-full-access`, and `plan` uses
 `on-request`, `read-only`, and `collaborationMode: "plan"`. On Claude,
 modes disabled by user or folder settings (`disableBypassPermissionsMode`,
@@ -694,9 +739,13 @@ maps to `fast`/`standard`) and optional provider traits `thinking`,
 `contextWindow`, `ultracode`, and `cyberAccessProgram`; `serviceTier` is reflected in `snapshot.serviceTier` and preserved across
 provider switches where the target supports it (Claude and Codex; cleared
 when switching to ACP without an explicit tier).
-Provider support: Claude accepts `serviceTier` and traits via flag
-settings; Codex accepts `serviceTier` and returns `unsupported` for traits;
-ACP returns `unsupported` for `serviceTier` and traits on both `start` and `set`.
+Claude accepts `serviceTier` and traits via flag settings. Codex accepts
+`serviceTier` and a `contextWindow` on `start`. The window can be `default`,
+`1m`, or a positive token count encoded as a string. Codex returns
+`unsupported` for a live `contextWindow` change and for `thinking`,
+`ultracode`, and `cyberAccessProgram`. Use the advertised Codex `effort`
+values to choose a reasoning level. ACP returns `unsupported` for
+`serviceTier` and traits.
 
 ### permissionModes
 
@@ -704,9 +753,14 @@ ACP returns `unsupported` for `serviceTier` and traits on both `start` and `set`
 {"type": "permissionModes", "id": "11b", "dir": "/home/user/repo"}
 ```
 
+```json
+{"type": "result", "id": "11b", "ok": true, "data": {"providers": {"codex": {"supported": ["default", "readOnly", "acceptEdits", "auto", "plan", "bypassPermissions"], "disabled": {}}}}}
+```
+
 Returns each provider's `supported` permission modes and a `disabled` map of
-mode names to reasons from folder or user settings (such as Claude's
-`disableBypassPermissionsMode` and `disableAutoMode`). Pass `sessionId`,
+mode names to reasons from project, user, or managed settings. For Claude,
+this includes the system's managed settings file and its
+`disableBypassPermissionsMode` and `disableAutoMode` policies. Pass `sessionId`,
 an absolute `dir`, or neither; optional `provider` filters the result to one
 provider.
 
@@ -716,6 +770,10 @@ provider.
 {"type": "listModels", "id": "11c", "provider": "codex"}
 ```
 
+```json
+{"type": "result", "id": "11c", "ok": true, "data": {"providers": {"codex": [{"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "efforts": ["low", "high"], "defaultEffort": "high"}]}}}
+```
+
 Returns available models grouped by provider under `data.providers`, each with
 `id`, `name`, `efforts`, `defaultEffort`, and `capabilities` (`fastMode`,
 `thinking`, `contextWindow`, `custom`). Claude uses the live catalog from
@@ -723,9 +781,10 @@ an initialized Claude session's `initialize` response (falling back to
 built-in aliases before initialization) merged with custom models from
 Claude settings (`model`, `availableModels`, `ANTHROPIC_MODEL`). Codex
 reads `models_cache.json`. Optional `provider` filters to one provider, and
-optional `sessionId` reads live models from that Claude or ACP session
-(ACP sessions currently report model `id` and `name` only, without effort
-or capability metadata).
+optional `sessionId` reads live models from that Claude or ACP session. ACP
+reports optional model descriptions and the selected model's `efforts` and
+`currentEffort` if the agent advertises a `thought_level` selector. ACP does
+not provide default effort or per-model capabilities for unselected models.
 
 ### listFiles
 
@@ -733,10 +792,16 @@ or capability metadata).
 {"type": "listFiles", "id": "11d", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "query": "main", "limit": 50}
 ```
 
+```json
+{"type": "result", "id": "11d", "ok": true, "data": {"files": ["cmd/pitwall/main.go"]}}
+```
+
 Lists and ranks git tracked and untracked (non-ignored) files and folders
 inside the chat's folder for `@` mentions, returning `data.files`. Every path
 is verified to stay inside the chat's folder after symlinks resolve. `query`
-and `limit` (1 to 500, default 50) are optional.
+and `limit` (1 to 500, default 50) are optional. Outside a git worktree
+the scan skips dot-prefixed files and folders. When the file scan pool is
+full, the request returns `busy`.
 
 ### suggest
 
@@ -765,14 +830,18 @@ when a suggestion cannot be generated.
 
 `aside` runs `ChatAside` (`/btw`) against a Claude chat without interrupting
 the running turn and returns `data.answer`. `compact` sends `/compact` (with
-optional `instructions`) on Claude, calls `thread/compact/start` on Codex
+optional `instructions`) on Claude. On Codex it calls `thread/compact/start`
+and waits for the compaction turn to complete
 (returning `unsupported` when `instructions` are given or when the installed
-Codex lacks the RPC), and returns `unsupported` on ACP; `send` accepts
-`"compact": true` to compact before queuing the message (always queuing even
-if `how` is `steer` or `now`). `setGoal` updates or clears (`goal: ""`) a
-provider-backed goal and `snapshot.goal` via Codex's `thread/goal/set` and
-`thread/goal/clear` RPCs (returning `unsupported` when the installed Codex
-lacks them), and returns `unsupported` on Claude and ACP. Skill entries in
+Codex lacks the RPC). `compact` returns `unsupported` on ACP and OpenCode.
+`send` accepts `"compact": true` to compact before queuing the message,
+including when `how` is `steer` or `now`. A failed or interrupted Codex
+compaction returns an error and leaves the accompanying message unsent.
+
+`setGoal` updates or clears (`goal: ""`) Codex's goal and `snapshot.goal` using
+`thread/goal/set` and `thread/goal/clear`. It returns `unsupported` on Claude,
+ACP and OpenCode, and on Codex versions without those RPCs. Goal changes from
+Codex also update `snapshot.goal`. Skill entries in
 `snapshot.commands` carry `path` when known so clients can populate
 `send.skill.path`.
 

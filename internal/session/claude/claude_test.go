@@ -154,7 +154,11 @@ func start(t *testing.T, name, mode string, from session.Origin) *run {
 	t.Setenv("FAKE_CLAUDE_LOG", r.log)
 	t.Setenv("FAKE_CLAUDE_MODE", mode)
 	t.Setenv("GORACE", "atexit_sleep_ms=0") // a -race fake would sleep 1 s on exit
-	cfg := session.Config{Cwd: t.TempDir(), Model: "claude-sonnet-5-5", Effort: "low"}
+	cwd := t.TempDir()
+	if err := os.Mkdir(filepath.Join(cwd, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := session.Config{Cwd: cwd, Model: "claude-sonnet-5-5", Effort: "low"}
 	r.d, err = Provider{}.Start(context.Background(), cfg, from, func(e session.Event) {
 		r.mu.Lock()
 		r.events = append(r.events, e)
@@ -352,6 +356,10 @@ func (r *run) replay(name string) {
 // TestFixtures replays every capture as the spike drove it and checks the
 // events against testdata/<name>.events.jsonl.
 func TestFixtures(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	paths, _ := filepath.Glob("testdata/*.stdout.jsonl")
 	if len(paths) == 0 {
 		t.Fatal("no captures")
@@ -902,6 +910,17 @@ func TestModeLimits(t *testing.T) {
 	}
 }
 
+func TestModeLimitsManagedSettings(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "managed-settings.json")
+	if err := os.WriteFile(p, []byte(`{"permissions":{"disableAutoMode":"disable","disableBypassPermissionsMode":"disable"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	limits := modeLimits("", "", []string{p})
+	if limits["auto"] == "" || limits["bypassPermissions"] == "" {
+		t.Fatalf("managed modes = %v, want both auto and bypassPermissions disabled", limits)
+	}
+}
+
 func TestLiveModelCatalogAndSettingsModels(t *testing.T) {
 	s := newStream("s")
 	s.initID = "req_1"
@@ -950,6 +969,20 @@ func TestLiveModelCatalogAndSettingsModels(t *testing.T) {
 	}
 }
 
+func TestDangerousRemovalHook(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		denied  bool
+	}{{"rm -rf /", true}, {"rm -r build", false}} {
+		s := newStream("session")
+		s.line([]byte(fmt.Sprintf(`{"type":"control_request","request_id":"r","request":{"subtype":"hook_callback","callback_id":"%s","input":{"tool_input":{"command":%q},"permission_mode":"bypassPermissions"}}}`, rmHook, tc.command)))
+		b, err := json.Marshal(s.reply)
+		if err != nil || !bytes.Contains(b, []byte(`"subtype":"success"`)) || bytes.Contains(b, []byte(`"permissionDecision":"deny"`)) != tc.denied {
+			t.Fatalf("%q: hook reply %s (%v)", tc.command, b, err)
+		}
+	}
+}
+
 func TestApprovalExtras(t *testing.T) {
 	dir := t.TempDir()
 	hookDir := filepath.Join(dir, ".git", "hooks")
@@ -972,8 +1005,8 @@ func TestApprovalExtras(t *testing.T) {
 		t.Fatalf("push hooks = %+v", ev)
 	}
 	// MCP elicitation becomes RequestMCPElicitation.
-	ev = s.line([]byte(`{"type":"control_request","request_id":"r3","request":{"subtype":"elicitation","server_name":"github","message":"Authorize"}}`))
-	if len(ev) != 1 || ev[0].RequestType != session.RequestMCPElicitation || ev[0].AppName != "github" {
+	ev = s.line([]byte(`{"type":"control_request","request_id":"r3","request":{"subtype":"elicitation","mcp_server_name":"github","message":"Authorize","mode":"form","requested_schema":{"type":"object"}}}`))
+	if len(ev) != 1 || ev[0].RequestType != session.RequestMCPElicitation || ev[0].AppName != "github" || !bytes.Contains(ev[0].Request.Input, []byte(`"requestedSchema":{"type":"object"}`)) {
 		t.Fatalf("elicitation = %+v", ev)
 	}
 }

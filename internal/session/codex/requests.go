@@ -227,7 +227,11 @@ func (d *driver) Approve(ctx context.Context, id string, dec session.Decision) e
 		case dec.Allow:
 			action = "accept"
 		}
-		result = map[string]string{"action": action}
+		reply := map[string]any{"action": action}
+		if action == "accept" && len(dec.Content) > 0 {
+			reply["content"] = dec.Content
+		}
+		result = reply
 	case session.RequestPermission:
 		if dec.Allow && !dec.Cancel {
 			scope := "turn"

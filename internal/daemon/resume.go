@@ -46,9 +46,8 @@ type resume struct {
 	readyBy  time.Time
 	// since is when the turn stopped, zero when unknown: a key of the
 	// user's after it, such as a draft, drops the resume.
-	since    time.Time
-	explicit bool // scheduled explicitly via limitResume; ignores global resume_after_limit off
-	stop     func() bool
+	since time.Time
+	stop  func() bool
 }
 
 type limitChecked struct {
@@ -115,15 +114,9 @@ func (d *Daemon) checkLimits() {
 		d.mu.Lock()
 		changed := false
 		for _, p := range d.st.Panes {
-			if r := d.lim.pending[p.ID]; r != nil && r.explicit {
-				continue
-			}
 			changed = d.dropResume(p.ID) || changed
 		}
-		for id, r := range d.lim.pending {
-			if r != nil && r.explicit {
-				continue
-			}
+		for id := range d.lim.pending {
 			changed = d.dropResume(id) || changed
 		}
 		if !routing {
@@ -488,7 +481,7 @@ func (d *Daemon) resumeBlocked(id string, r *resume) string {
 	_, prov, sp, ok := d.agentOf(id)
 	i := d.activityIndex(id)
 	switch {
-	case !r.explicit && !d.resumeOn():
+	case !d.resumeOn():
 		return "resume_after_limit is off"
 	case d.closing || !ok || d.panes[id] != r.p:
 		return "the pane closed or restarted"
@@ -532,11 +525,7 @@ func (d *Daemon) dropResume(id string) bool {
 					if pending != nil {
 						return
 					}
-					if c.snap.UsageLimit != nil && c.snap.UsageLimit.ContinuesAt != nil {
-						lim := *c.snap.UsageLimit
-						lim.ContinuesAt = nil
-						c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
-					}
+					c.clearContinuesAt()
 				})
 			}
 		}

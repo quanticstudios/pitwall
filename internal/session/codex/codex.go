@@ -46,10 +46,11 @@ func (Provider) Start(ctx context.Context, cfg session.Config, from session.Orig
 	if from.At != "" && !from.Fork || from.Fork && from.Resume == "" {
 		return nil, session.ErrUnsupported // thread/fork cuts a copy; nothing cuts a thread in place
 	}
-	if hasTraits(cfg.Traits) {
-		return nil, session.ErrUnsupported
+	window, err := launchWindow(cfg.Traits)
+	if err != nil {
+		return nil, err
 	}
-	d := &driver{cfg: cfg, wasPlan: cfg.Mode == "plan", events: make(chan session.Event, 64), emitted: make(chan struct{}), requests: map[string]request{}}
+	d := &driver{cfg: cfg, contextWindow: window, wasPlan: cfg.Mode == "plan", events: make(chan session.Event, 64), emitted: make(chan struct{}), requests: map[string]request{}}
 	go func() {
 		defer close(d.emitted)
 		for e := range d.events {
@@ -57,7 +58,7 @@ func (Provider) Start(ctx context.Context, cfg session.Config, from session.Orig
 		}
 	}()
 	d.cmdMu.Lock()
-	err := d.start(ctx, from)
+	err = d.start(ctx, from)
 	d.cmdMu.Unlock()
 	if err != nil {
 		d.Close(context.Background())
@@ -66,10 +67,37 @@ func (Provider) Start(ctx context.Context, cfg session.Config, from session.Orig
 	return d, nil
 }
 
+// ValidateLaunchSettings checks settings that can be refused before a workspace is created.
+func (Provider) ValidateLaunchSettings(_ string, traits *session.Traits) error {
+	_, err := launchWindow(traits)
+	return err
+}
+
+func launchWindow(t *session.Traits) (int64, error) {
+	if t == nil {
+		return 0, nil
+	}
+	if t.Thinking != nil || t.Ultracode != nil || t.CyberAccessProgram != nil {
+		return 0, fmt.Errorf("Codex thinking, ultracode and cyberAccessProgram traits: %w", session.ErrUnsupported)
+	}
+	switch t.ContextWindow {
+	case "", "default":
+		return 0, nil
+	case "1m":
+		return 1_000_000, nil
+	}
+	n, err := strconv.ParseInt(t.ContextWindow, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, &session.ProviderError{Op: "start", Message: "Codex contextWindow must be default, 1m or a positive token count"}
+	}
+	return n, nil
+}
+
 type driver struct {
-	cfg     session.Config
-	events  chan session.Event
-	emitted chan struct{} // closed when the last event reached emit
+	cfg           session.Config
+	contextWindow int64 // fixed at thread open
+	events        chan session.Event
+	emitted       chan struct{} // closed when the last event reached emit
 
 	cmdMu    sync.Mutex  // one start, send or close at a time
 	restarts []time.Time // under cmdMu
@@ -79,9 +107,10 @@ type driver struct {
 	thread   string
 	model    string
 	turn     string // the running turn's id
-	modelSet bool   // Set changed model after thread/start
-	modeSet  bool   // Set changed permission mode after thread/start
-	wasPlan  bool   // thread entered plan mode and needs collaborationMode: default on exit
+	compact  *compaction
+	modelSet bool // Set changed model after thread/start
+	modeSet  bool // Set changed permission mode after thread/start
+	wasPlan  bool // thread entered plan mode and needs collaborationMode: default on exit
 	closing  bool
 
 	// What the stream has shown so far; only the reading goroutine of the
@@ -93,6 +122,11 @@ type driver struct {
 	lastUsage *session.Event // last EventUsage with ContextTokens, without Report
 
 	requests map[string]request // under mu: open server requests by the request id pitwall gave them
+}
+
+type compaction struct {
+	turn string
+	done chan error
 }
 
 // proc is one app-server process.
@@ -224,6 +258,9 @@ func (d *driver) open(ctx context.Context, p *proc, from session.Origin) error {
 	d.mu.Unlock()
 	ap, rev, sb, _ := modePolicy(mode)
 	params := map[string]any{"approvalPolicy": ap, "sandbox": sb}
+	if d.contextWindow > 0 {
+		params["config"] = map[string]int64{"model_context_window": d.contextWindow}
+	}
 	if rev != "" {
 		params["approvalsReviewer"] = rev
 	}
@@ -258,7 +295,7 @@ func (d *driver) open(ctx context.Context, p *proc, from session.Origin) error {
 		return &session.ProviderError{Op: method, Message: "the response has no thread id"}
 	}
 	d.mu.Lock()
-	d.thread, d.model = r.Thread.ID, r.Model
+	d.model = r.Model
 	d.mu.Unlock()
 	d.post(session.Event{Type: session.EventResumeID, ResumeID: r.Thread.ID, Version: version(init.UserAgent)})
 	d.skills(ctx, p, false)
@@ -383,7 +420,7 @@ func (d *driver) wait(p *proc, stdout io.Closer) {
 	d.post(exited)
 
 	d.mu.Lock()
-	d.p, d.turn = nil, ""
+	d.p, d.turn, d.compact = nil, "", nil
 	clear(d.requests) // session.exited resolves them in the snapshot
 	d.mu.Unlock()
 	close(p.done)
@@ -405,12 +442,19 @@ func (d *driver) handle(p *proc, line []byte) {
 		d.mu.Lock()
 		c := p.calls[string(m.ID)]
 		delete(p.calls, string(m.ID))
-		if c != nil && c.method == "turn/start" && m.Error == nil {
-			// The turn runs from here, before turn/started arrives, so a
-			// second Send already sees it.
-			var r struct{ Turn struct{ ID string } }
-			json.Unmarshal(m.Result, &r)
-			d.turn = r.Turn.ID
+		if c != nil && m.Error == nil {
+			switch c.method {
+			case "turn/start":
+				// A second Send sees the active turn before turn/started.
+				var r struct{ Turn struct{ ID string } }
+				json.Unmarshal(m.Result, &r)
+				d.turn = r.Turn.ID
+			case "thread/start", "thread/resume", "thread/fork":
+				// A goal notification can follow the response before open wakes.
+				var r struct{ Thread struct{ ID string } }
+				json.Unmarshal(m.Result, &r)
+				d.thread = r.Thread.ID
+			}
 		}
 		d.mu.Unlock()
 		if c == nil {
@@ -465,7 +509,7 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 		<-p.done // its exit is being reported; then no server runs
 	}
 	d.mu.Lock()
-	p, closing, busy := d.p, d.closing, d.turn != ""
+	p, closing, busy := d.p, d.closing, d.turn != "" || d.compact != nil
 	d.mu.Unlock()
 	switch {
 	case closing:
@@ -504,9 +548,7 @@ func (d *driver) Send(ctx context.Context, m session.Message) (string, error) {
 	if modeSet {
 		ap, rev, _, sp := modePolicy(mode)
 		params["approvalPolicy"] = ap
-		if rev != "" {
-			params["approvalsReviewer"] = rev
-		}
+		params["approvalsReviewer"] = cmp.Or(rev, "user")
 		params["sandboxPolicy"] = sp
 	}
 	collab := ""
@@ -637,27 +679,53 @@ func rpcUnsupported(e *rpcError) bool {
 	return e.Code == -32601 || (e.Code == -32600 && strings.Contains(e.Message, "unknown variant"))
 }
 
-// Compact asks Codex to compact the thread via thread/compact/start.
+// Compact waits for the turn started by thread/compact/start to finish.
 // Codex's RPC takes no instructions; non-empty instructions return ErrUnsupported.
 func (d *driver) Compact(ctx context.Context, instructions string) error {
 	if strings.TrimSpace(instructions) != "" {
 		return fmt.Errorf("codex compact instructions: %w", session.ErrUnsupported)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	p, op, err := d.startCompaction(ctx)
+	if err != nil {
+		return err
+	}
+	select {
+	case err := <-op.done:
+		return err
+	case <-p.done:
+		return session.ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (d *driver) startCompaction(ctx context.Context) (*proc, *compaction, error) {
 	d.cmdMu.Lock()
 	defer d.cmdMu.Unlock()
 	d.mu.Lock()
-	p, thread, turn, closing := d.p, d.thread, d.turn, d.closing
-	d.mu.Unlock()
+	p, thread := d.p, d.thread
 	switch {
-	case closing:
-		return session.ErrClosed
-	case turn != "":
-		return session.ErrBusy
-	case p == nil || thread == "":
-		return session.ErrClosed
+	case d.closing || p == nil || thread == "":
+		d.mu.Unlock()
+		return nil, nil, session.ErrClosed
+	case d.turn != "" || d.compact != nil:
+		d.mu.Unlock()
+		return nil, nil, session.ErrBusy
 	}
+	op := &compaction{done: make(chan error, 1)}
+	d.compact = op
+	d.mu.Unlock()
 	_, err := d.call(ctx, p, "thread/compact/start", map[string]string{"threadId": thread})
-	return err
+	if err != nil && ctx.Err() == nil {
+		d.mu.Lock()
+		if d.compact == op {
+			d.compact = nil
+		}
+		d.mu.Unlock()
+	}
+	return p, op, err
 }
 
 // SetGoal updates or clears the thread's structured goal via thread/goal/set
@@ -701,6 +769,8 @@ func modePolicy(mode string) (approvalPolicy, approvalsReviewer, sandbox string,
 		return "on-request", "", "workspace-write", map[string]any{"type": "workspaceWrite"}
 	case "auto":
 		return "on-request", "auto_review", "workspace-write", map[string]any{"type": "workspaceWrite"}
+	case "readOnly":
+		return "untrusted", "user", "read-only", map[string]any{"type": "readOnly"}
 	case "bypassPermissions":
 		return "never", "", "danger-full-access", map[string]any{"type": "dangerFullAccess"}
 	case "plan":
@@ -756,7 +826,7 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 		return err
 	}
 	if hasTraits(s.Traits) {
-		return session.ErrUnsupported
+		return fmt.Errorf("Codex live model traits (contextWindow is start-only): %w", session.ErrUnsupported)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

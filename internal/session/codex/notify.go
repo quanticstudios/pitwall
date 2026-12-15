@@ -63,8 +63,14 @@ func (d *driver) notify(method string, params json.RawMessage) {
 		d.post(e)
 
 	case "turn/started":
-		var n struct{ Turn struct{ ID string } }
+		var n struct {
+			ThreadID string
+			Turn     struct{ ID string }
+		}
 		json.Unmarshal(params, &n)
+		if n.ThreadID != "" && n.ThreadID != d.currentThread() {
+			return
+		}
 		d.settlePlan()
 		d.mu.Lock()
 		d.turn = n.Turn.ID
@@ -73,12 +79,16 @@ func (d *driver) notify(method string, params json.RawMessage) {
 
 	case "turn/completed":
 		var n struct {
-			Turn struct {
+			ThreadID string
+			Turn     struct {
 				ID, Status string
 				Error      *struct{ Message string }
 			}
 		}
 		json.Unmarshal(params, &n)
+		if n.ThreadID != "" && n.ThreadID != d.currentThread() {
+			return
+		}
 		e := session.Event{Type: session.EventTurnCompleted, TurnID: n.Turn.ID, State: session.TurnCompleted, Point: n.Turn.ID}
 		switch n.Turn.Status {
 		case "failed":
@@ -90,6 +100,16 @@ func (d *driver) notify(method string, params json.RawMessage) {
 			e.State = session.TurnInterrupted
 		}
 		d.mu.Lock()
+		// Only a compaction item can identify a successful compaction turn.
+		// A failure can end the running turn before it emits an item.
+		if op := d.compact; op != nil && n.Turn.ID != "" && (op.turn == n.Turn.ID || op.turn == "" && d.turn == n.Turn.ID && n.Turn.Status != "completed") {
+			var err error
+			if n.Turn.Status != "completed" {
+				err = &session.ProviderError{Op: "compact", Message: cmp.Or(e.ErrorMessage, "Codex compaction "+n.Turn.Status)}
+			}
+			op.done <- err
+			d.compact = nil
+		}
 		d.turn = ""
 		d.mu.Unlock()
 		d.settleAll()
@@ -105,16 +125,24 @@ func (d *driver) notify(method string, params json.RawMessage) {
 		d.serverResolved(params)
 
 	case "item/started", "item/completed":
-		var n struct{ Item json.RawMessage }
+		var n struct {
+			ThreadID, TurnID string
+			Item             json.RawMessage
+		}
 		json.Unmarshal(params, &n)
+		var item struct{ Type string }
+		if n.TurnID != "" && json.Unmarshal(n.Item, &item) == nil && item.Type == "contextCompaction" {
+			d.compactionTurn(n.ThreadID, n.TurnID)
+		}
 		d.item(n.Item, method == "item/completed")
 
 	case "thread/tokenUsage/updated":
 		d.usage(params)
 
 	case "thread/compacted":
-		var n struct{ ThreadID string }
+		var n struct{ ThreadID, TurnID string }
 		if json.Unmarshal(params, &n) == nil && (n.ThreadID == "" || n.ThreadID == d.currentThread()) {
+			d.compactionTurn(n.ThreadID, n.TurnID)
 			d.resetContext()
 		}
 
@@ -135,11 +163,33 @@ func (d *driver) notify(method string, params json.RawMessage) {
 		}
 		d.post(session.Event{Type: session.EventError, Message: msg})
 
-	case "thread/started", "turn/diff/updated", "item/reasoning/summaryPartAdded", "thread/goal/updated", "thread/goal/cleared":
+	case "thread/goal/updated", "thread/goal/cleared":
+		var n struct {
+			ThreadID string
+			Goal     *struct{ Objective string }
+		}
+		if json.Unmarshal(params, &n) != nil || n.ThreadID == "" || n.ThreadID != d.currentThread() {
+			return
+		}
+		if method == "thread/goal/cleared" {
+			d.post(session.Event{Type: session.EventGoal})
+		} else if n.Goal != nil {
+			d.post(session.Event{Type: session.EventGoal, Goal: n.Goal.Objective})
+		}
+
+	case "thread/started", "turn/diff/updated", "item/reasoning/summaryPartAdded":
 		// Nothing to show.
 
 	default:
 		logUnknown(d, method)
+	}
+}
+
+func (d *driver) compactionTurn(threadID, turnID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.compact != nil && turnID != "" && (threadID == "" || threadID == d.thread) {
+		d.compact.turn = turnID
 	}
 }
 

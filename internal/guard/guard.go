@@ -66,6 +66,9 @@ func Match(pattern, value string) bool {
 // or extra denies, "" when it denies none.
 func Check(extra []string, toolInput json.RawMessage) string {
 	for _, cmd := range shellCommands(toolInput) {
+		if DangerousRm(cmd) {
+			return cmd
+		}
 		for _, list := range [][]string{Deny, extra} {
 			for _, p := range list {
 				if Match(p, cmd) {
@@ -76,6 +79,11 @@ func Check(extra []string, toolInput json.RawMessage) string {
 	}
 	return ""
 }
+
+var dangerousRm = regexp.MustCompile(`(^|[;&|(\s])rm\s+[^\n;|&]*-[^\s]*[rR][^\s]*\s+(/(\*|\s|$)|~(/|\s|$)|\$HOME(/|\s|$)|\$\{HOME\}(/|\s|$)|\.\.(\s|$))`)
+
+// DangerousRm reports recognizable recursive removal of root, home or a parent directory.
+func DangerousRm(command string) bool { return dangerousRm.MatchString(command) }
 
 // Reason is what the agent reads when the guard denies cmd.
 func Reason(cmd string) string {

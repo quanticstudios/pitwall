@@ -264,10 +264,10 @@ func TestPaneChat(t *testing.T) {
 		t.Fatalf("image send: %+v", r)
 	}
 	typed := gotAfter(t, fp, before, len("describe in five words"))
-	for deadline := time.Now().Add(2 * time.Second); !strings.Contains(typed, ".png") && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(2 * time.Second); !strings.HasSuffix(typed, "\r") && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		typed = fp.got()[before:]
 	}
-	if !strings.Contains(typed, "describe in five words") || !strings.Contains(typed, ".png") || strings.Contains(typed, "[Image #") || strings.Contains(typed, "evidence") {
+	if !strings.HasSuffix(typed, "\r") || !strings.Contains(typed, "describe in five words") || !strings.Contains(typed, ".png") || strings.Contains(typed, "[Image #") || strings.Contains(typed, "evidence") {
 		t.Errorf("image send typed %q: want the text without its token, and the image's path", typed)
 	}
 

@@ -23,6 +23,8 @@ import (
 // commands are the ones chatCommand runs.
 var commands = []string{"listSessions", "listProviders", "read", "start", "send", "interrupt", "updateQueue", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "listProjects", "listWorktrees", "import", "setJev", "checkpoints", "checkpointDiff", "rewindPreview", "permissionModes", "listFiles"}
 
+var listFilesInFlight = make(chan struct{}, 4)
+
 // frame is every command's keys; each reads its own.
 type frame struct {
 	FakeStartFailure   string              `json:"fakeStartFailure"`
@@ -55,6 +57,7 @@ type frame struct {
 	RequestID          string              `json:"requestId"`
 	Decision           string              `json:"decision"`
 	Reason             string              `json:"reason"`
+	Content            json.RawMessage     `json:"content"`
 	Answers            map[string][]string `json:"answers"`
 	Delete             bool                `json:"delete"`
 	KeepFiles          bool                `json:"keepFiles"`
@@ -163,6 +166,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			c.reply(result(id, "unsupported", fmt.Sprintf("session %s requires \"allProviders\" in hello.capabilities", f.SessionID)))
 			return true
 		}
+		d = c.chatDeltas(d)
 		data := map[string]any{"seq": d.Seq, "deltas": nonNil(rawJSON(d.Deltas))}
 		if d.Snapshot != nil {
 			data["snapshot"] = json.RawMessage(d.Snapshot)
@@ -188,7 +192,14 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		if limit > 500 {
 			limit = 500
 		}
+		select {
+		case listFilesInFlight <- struct{}{}:
+		default:
+			c.reply(result(id, "busy", "too many concurrent file listings"))
+			return true
+		}
 		go func() {
+			defer func() { <-listFilesInFlight }()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			files, err := gitstat.ListFiles(ctx, dir, 50000)
@@ -233,25 +244,20 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			c.reply(result(id, "invalid", fmt.Sprintf("the skill runs with %s, not %s", f.Skill.Provider, f.Provider)))
 			return true
 		}
-		if typ == "send" && f.Compact {
-			if sl, ok := s.Chats.(ChatSlashControls); ok {
-				if _, _, err := sl.Compact(context.Background(), f.SessionID, ""); err != nil {
-					c.reply(result(id, code(err), err.Error()))
-					return true
-				}
-			} else if r, _ := s.Chats.Do(proto.ChatSend{Chat: f.SessionID, Text: "/compact"}).(proto.ChatResult); r.Code != "" {
-				c.reply(result(id, r.Code, r.Message))
-				return true
-			}
-			// Always queue behind /compact so steer/now cannot run ahead of compaction.
-			f.How = "queue"
-		}
-		m = proto.ChatSend{Chat: f.SessionID, Text: f.Text, Attachments: f.Attachments, Skill: f.Skill, How: f.How}
 		if typ == "start" {
 			m = proto.ChatNew{Dir: f.Dir, Provider: f.Provider, Model: f.Model, Effort: f.Effort, Mode: f.PermissionMode,
 				ServiceTier: f.serviceTier(), Traits: f.traits(),
 				FakeStartFailure: f.FakeStartFailure, Worktree: f.Worktree, Base: f.Base, Branch: f.Branch, Name: f.Name, Prompt: f.Prompt, Attachments: f.Attachments, Skill: f.Skill}
+			break
 		}
+		send := proto.ChatSend{Chat: f.SessionID, Text: f.Text, Attachments: f.Attachments, Skill: f.Skill, How: f.How}
+		if f.Compact {
+			// Compaction may take longer than the WebSocket pong deadline.
+			// Keep the reader free for pongs and interrupt/forceStop.
+			go s.compactAndSend(c, id, send)
+			return true
+		}
+		m = send
 	case "updateQueue":
 		if f.Action == "" {
 			c.reply(result(id, "invalid", "updateQueue needs an action"))
@@ -261,7 +267,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 	case "interrupt":
 		m = proto.ChatInterrupt{Chat: f.SessionID}
 	case "resolveApproval":
-		m = proto.ChatApprove{Chat: f.SessionID, Request: f.RequestID, Decision: f.Decision, Reason: f.Reason}
+		m = proto.ChatApprove{Chat: f.SessionID, Request: f.RequestID, Decision: f.Decision, Reason: f.Reason, Content: string(f.Content)}
 	case "resolveInput":
 		m = proto.ChatAnswer{Chat: f.SessionID, Request: f.RequestID, Answers: f.Answers, Attachments: f.Attachments}
 	case "set":
@@ -283,10 +289,34 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 	case "pin":
 		m = proto.ChatPin{Chat: f.SessionID, Pinned: f.Pinned}
 	}
+	s.replyChatCommand(c, typ, id, m)
+	return true
+}
+
+func (s *Server) compactAndSend(c *conn, id string, send proto.ChatSend) {
+	if sl, ok := s.Chats.(ChatSlashControls); ok {
+		if _, _, err := sl.Compact(context.Background(), send.Chat, ""); err != nil {
+			c.reply(result(id, code(err), err.Error()))
+			return
+		}
+	} else if r, _ := s.Chats.Do(proto.ChatSend{Chat: send.Chat, Text: "/compact"}).(proto.ChatResult); r.Code != "" {
+		c.reply(result(id, r.Code, r.Message))
+		return
+	}
+	// Claude queues /compact as its own turn when the chat is busy.
+	send.How = "queue"
+	s.replyChatCommand(c, "send", id, send)
+}
+
+func (s *Server) replyChatCommand(c *conn, typ, id string, m any) {
 	r, _ := s.Chats.Do(m).(proto.ChatResult)
 	if r.Code != "" {
-		c.reply(result(id, r.Code, r.Message))
-		return true
+		frame := result(id, r.Code, r.Message)
+		if typ == "start" && r.Chat != "" {
+			frame["data"] = map[string]any{"sessionId": r.Chat}
+		}
+		c.reply(frame)
+		return
 	}
 	var data map[string]any
 	switch {
@@ -300,7 +330,6 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		data = map[string]any{"turnId": r.Turn}
 	}
 	c.reply(ok(id, r.Message, data))
-	return true
 }
 
 // importChat stores f's snapshot as an archived chat (docs/web-protocol.md,
@@ -347,7 +376,7 @@ func (s *Server) permissionModes(id string, f frame) map[string]any {
 			"disabled":  claude.ModeLimits(claude.ConfigDir(nil, dir), dir),
 		},
 		string(model.ProviderCodex): {
-			"supported": []string{"default", "acceptEdits", "auto", "plan", "bypassPermissions"},
+			"supported": []string{"default", "readOnly", "acceptEdits", "auto", "plan", "bypassPermissions"},
 			"disabled":  map[string]string{},
 		},
 	}

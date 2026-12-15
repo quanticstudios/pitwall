@@ -297,8 +297,12 @@ func TestPermissionsAndQuestions(t *testing.T) {
 			if e.RequestType != session.RequestCommand || e.Request.Command != "pwd" {
 				t.Fatal(e)
 			}
-			if err := d.Approve(ctx, "per_1", session.Decision{Allow: true, Input: json.RawMessage(`{}`)}); !errors.Is(err, session.ErrUnsupported) {
-				t.Fatal(err)
+			for _, decision := range []session.Decision{
+				{Allow: true, Always: true}, {Cancel: true}, {Allow: true, Input: json.RawMessage(`{}`)},
+			} {
+				if err := d.Approve(ctx, "per_1", decision); !errors.Is(err, session.ErrUnsupported) {
+					t.Fatalf("decision %+v: %v", decision, err)
+				}
 			}
 			f.mu.Lock()
 			f.fail = "/permission/per_1/reply"

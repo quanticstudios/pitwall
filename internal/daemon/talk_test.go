@@ -1106,6 +1106,8 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stop := sync.OnceFunc(d.shutdown)
+	t.Cleanup(stop)
 	claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","session_id":"sess-a","prompt":"busy"}`)
 	claudeHook(t, d, "b", `{"hook_event_name":"UserPromptSubmit","prompt":"busy"}`)
 	if err := d.agentEvent(context.Background(), proto.AgentEvent{Pane: "c", Provider: model.ProviderCodex, Payload: []byte(`{"hook_event_name":"UserPromptSubmit","prompt":"busy"}`)}); err != nil {
@@ -1125,19 +1127,19 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	if len(queued) != 3 {
 		t.Fatalf("journal before restart = %+v", queued)
 	}
-	d.closeFleetJournal()
 	// Save state verbatim as shutdown does: b and c keep their stale Provider
 	// even though without SessionID they restore as plain shells.
 	d.mu.Lock()
 	s := d.storedState()
 	d.mu.Unlock()
+	stop()
 	f.saved = s
 
 	d2, err := NewWith(o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(d2.closeFleetJournal)
+	t.Cleanup(d2.shutdown)
 	today := time.Now()
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
 	persisted, err := d2.FleetMessages(today, "w", 0)
@@ -1145,14 +1147,6 @@ func TestSendPersistsAcrossRestart(t *testing.T) {
 	if len(persisted) != 3 || persisted[1].ID != queued[1].ID || persisted[1].State != model.FleetDropped {
 		t.Fatalf("journal after restart = %+v, before = %+v", persisted, queued)
 	}
-	t.Cleanup(func() {
-		d2.mu.Lock()
-		for _, w := range d2.mail.wake {
-			w.Stop()
-		}
-		clear(d2.mail.queue)
-		d2.mu.Unlock()
-	})
 	d2.mu.Lock()
 	notice := d2.st.Notice
 	aQueue := len(d2.mail.queue["a"])

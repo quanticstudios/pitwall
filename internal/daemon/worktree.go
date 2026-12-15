@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,30 +51,47 @@ func (d *Daemon) portsOf(id string) model.PortBlock {
 // into the new worktree tree. It never overwrites: a path the worktree
 // already has, or the main checkout lacks, is skipped.
 func prepareWorktree(main, tree string, s config.WorktreeSettings) error {
+	return prepareWorktreeFiles(main, tree, s, nil)
+}
+
+func prepareWorktreeFiles(main, tree string, s config.WorktreeSettings, created func(string, fs.FileInfo)) error {
+	root, err := os.OpenRoot(tree)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	var errs []error
 	each := func(paths []string, do func(src, dst string, fi os.FileInfo) error) {
 		for _, rel := range paths {
-			src, dst := filepath.Join(main, rel), filepath.Join(tree, rel)
-			if _, err := os.Lstat(dst); err == nil {
+			src := filepath.Join(main, rel)
+			_, dstErr := root.Lstat(rel)
+			if dstErr == nil {
 				continue
 			}
 			fi, err := os.Stat(src)
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			if err == nil {
-				err = os.MkdirAll(filepath.Dir(dst), 0o755)
+			if err == nil && !errors.Is(dstErr, os.ErrNotExist) {
+				err = dstErr
 			}
 			if err == nil {
-				err = do(src, dst, fi)
+				err = root.MkdirAll(filepath.Dir(rel), 0o755)
+			}
+			if err == nil {
+				err = do(src, rel, fi)
 			}
 			if err != nil {
 				errs = append(errs, err)
+			} else if created != nil {
+				if info, err := root.Lstat(rel); err == nil {
+					created(rel, info)
+				}
 			}
 		}
 	}
-	each(s.Copy, copyFile)
-	each(s.Link, func(src, dst string, _ os.FileInfo) error { return os.Symlink(src, dst) })
+	each(s.Copy, func(src, dst string, fi os.FileInfo) error { return copyFile(src, root, dst, fi) })
+	each(s.Link, func(src, dst string, _ os.FileInfo) error { return linkWorktreeFile(root, src, dst) })
 	return errors.Join(errs...)
 }
 
@@ -96,7 +114,7 @@ func setupInput(s config.WorktreeSettings) ([]byte, error) {
 
 // copyFile copies src to dst, which must not exist, with src's permissions,
 // so a 0600 .env stays private.
-func copyFile(src, dst string, fi os.FileInfo) error {
+func copyFile(src string, root *os.Root, dst string, fi os.FileInfo) error {
 	if fi.IsDir() {
 		return fmt.Errorf("copy %s: a folder; link it instead", src)
 	}
@@ -104,7 +122,7 @@ func copyFile(src, dst string, fi os.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
+	f, err := root.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
 	if err != nil {
 		return err
 	}

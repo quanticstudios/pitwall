@@ -145,8 +145,13 @@ func codexTerminal(cfg session.Config, bin string) []string {
 		approval = "never"
 	case "plan":
 		sandbox = "read-only"
+	case "readOnly":
+		approval, sandbox = "untrusted", "read-only"
 	}
 	cmd := []string{bin, "resume", cfg.Resume, "--no-daemon", "-a", approval, "-s", sandbox}
+	if cfg.Mode == "readOnly" {
+		cmd = append(cmd, "-c", `approvals_reviewer="user"`)
+	}
 	if cfg.Model != "" {
 		cmd = append(cmd, "-m", cfg.Model)
 	}

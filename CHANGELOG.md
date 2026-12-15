@@ -26,10 +26,13 @@ takes `--dry-run`.
 
 - Web: session lists filter by saved provider history without opening chats. Host checks detect newly installed CLIs immediately. (ENG-3631)
 - `listProviders` reports the path, version, sign-in state, and any install or login hint for Claude Code, Codex, Antigravity (`agy`), Gemini CLI, and OpenCode. WebSocket `hostCheck` shares the 30-second CLI probe cache. Clients can start every detected provider with `allProviders` in `hello.capabilities`. (ENG-3631)
+- Windows worktrees can again follow links to files and directories in the main checkout. (ENG-3633)
+- Claude approvals: **allow always** now saves only the rules Claude marks for the project's `.claude/settings.local.json`, never the user-wide settings file; with no such rule it refuses and leaves the request open. (ENG-3633)
+- Web protocol now waits for Codex compaction before sending a prompt, follows Codex goal changes, and offers a read-only Codex permission mode. It also forwards MCP form answers, reports ACP effort options, and rolls back worktrees when startup checks refuse a chat. Existing Arke clients can continue to validate their frames with the v0.5.0 schema. (ENG-3633)
+- Web protocol approvals now keep Claude's permanent rules local to the project and report unsupported decisions on ACP and OpenCode. The paired phone web client supports bounded attachment uploads. Usage-limit schedules honor the global setting and clear when managed chats reload. File mentions outside Git skip hidden files, and Claude permission modes reflect managed policy. (ENG-3633)
 
 ## v0.5.8
 
-- Claude approvals: **allow always** now saves only the rules Claude marks for the project's `.claude/settings.local.json`, never the user-wide settings file; with no such rule it refuses and leaves the request open. (ENG-3633)
 - Crew, Triage: an In flight worker takes two lines instead of three (51px, down from 70px, where List also takes 70px); its state and time now sit beside the agent and model, with a shorter timebox bar. List still shows the timebox in minutes. (ENG-3805)
 - Crew and Phone: Triage now redraws at the 2-minute silence threshold so Ask for status shows on time, keeps a silent worker's time and reason after Ask for status, shows elapsed time on queued, failed-check, green PR, merged and done rows, shows managed-chat model/effort, queued model/badge and known subagent model/type, sends queued plan tasks to the phone Crew sheet (including queue-only plans), excludes queued work from List, and counts only local-today work in Landed today. (ENG-3805)
 - Settings, presets: agents without effort levels, such as Gemini, now have a Model field too, and keep an explicit `--model`. (ENG-3805)

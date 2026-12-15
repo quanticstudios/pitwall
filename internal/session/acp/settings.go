@@ -28,10 +28,21 @@ type configOption struct {
 	Category     string          `json:"category"`
 	Type         string          `json:"type"`
 	CurrentValue json.RawMessage `json:"currentValue"`
-	Options      []struct {
-		Value string `json:"value"`
-		Name  string `json:"name"`
-	} `json:"options"`
+	Options      []configChoice  `json:"options"`
+}
+
+type configChoice struct {
+	Value       string         `json:"value"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Options     []configChoice `json:"options"` // ACP also accepts grouped choices
+}
+
+// ModelInfo describes a model in the agent's session config options.
+type ModelInfo struct {
+	ID, Name, Description string
+	Efforts               []string
+	CurrentEffort         string
 }
 
 // rpcCall is one request Set sends.
@@ -48,7 +59,9 @@ func (s *stream) configure(modes *modeState, options []configOption) []session.E
 		s.mode = modes.CurrentModeID
 	}
 	if options != nil {
-		s.options, s.values, s.modelChoices = map[string]string{}, map[string]string{}, nil
+		s.options, s.values, s.models = map[string]string{}, map[string]string{}, nil
+		var efforts []string
+		var currentEffort string
 		for _, o := range options {
 			var v string
 			if o.Type != "select" || json.Unmarshal(o.CurrentValue, &v) != nil {
@@ -58,13 +71,27 @@ func (s *stream) configure(modes *modeState, options []configOption) []session.E
 			if o.Category != "" && s.options[o.Category] == "" {
 				s.options[o.Category] = o.ID
 			}
-			if o.Category == "model" {
-				for _, opt := range o.Options {
-					if opt.Value != "" {
-						s.modelChoices = append(s.modelChoices, [2]string{opt.Value, opt.Name})
+			for _, group := range o.Options {
+				choices := group.Options
+				if group.Value != "" {
+					choices = []configChoice{group}
+				}
+				for _, opt := range choices {
+					if opt.Value == "" {
+						continue
+					}
+					switch o.Category {
+					case "model":
+						s.models = append(s.models, ModelInfo{ID: opt.Value, Name: opt.Name, Description: opt.Description})
+					case "thought_level":
+						efforts = append(efforts, opt.Value)
+						currentEffort = v
 					}
 				}
 			}
+		}
+		if i := slices.IndexFunc(s.models, func(m ModelInfo) bool { return m.ID == s.values[s.options["model"]] }); i >= 0 {
+			s.models[i].Efforts, s.models[i].CurrentEffort = efforts, currentEffort
 		}
 		if !s.modes && s.options["mode"] != "" {
 			s.mode = s.values[s.options["mode"]]

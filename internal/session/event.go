@@ -31,6 +31,7 @@ const (
 	EventLimit           EventType = "limit"                 // Limit
 	EventResumeID        EventType = "session.resume-id"     // ResumeID, Version, Capabilities
 	EventCommands        EventType = "session.commands"      // Commands: the whole list, replacing the last
+	EventGoal            EventType = "session.goal.changed"  // Goal: empty clears it
 	EventSettings        EventType = "session.settings"      // Model, Mode: what the provider now runs; "" unchanged
 )
 
@@ -185,6 +186,7 @@ type Event struct {
 	Capabilities []string `json:"capabilities,omitempty"` // the CLI's reported capabilities
 
 	Commands []Command `json:"commands,omitempty"`
+	Goal     string    `json:"goal,omitempty"`
 }
 
 type eventFields Event

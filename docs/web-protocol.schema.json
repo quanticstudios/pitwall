@@ -324,6 +324,10 @@
             }
           },
           "additionalProperties": false
+        },
+        "extendedChatFrames": {
+          "type": "boolean",
+          "description": "Opt into permission modes, approval types and attachments added after v0.5.0."
         }
       },
       "additionalProperties": false
@@ -494,7 +498,9 @@
             "auto",
             "plan",
             "bypassPermissions",
-            "dontAsk"
+            "dontAsk",
+            "readOnly",
+            "accept-edits"
           ]
         },
         "worktree": {
@@ -719,6 +725,10 @@
         },
         "reason": {
           "type": "string"
+        },
+        "content": {
+          "type": "object",
+          "description": "Structured MCP form responses for an allow decision."
         }
       },
       "additionalProperties": false
@@ -757,7 +767,7 @@
           }
         },
         "attachments": {
-          "description": "Optional answer attachments; currently returns unsupported on all shipped providers (Claude, Codex, and ACP).",
+          "description": "Optional answer attachments. Claude, Codex, ACP and OpenCode return unsupported when attachments is non-empty.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/attachment"
@@ -802,7 +812,9 @@
             "auto",
             "plan",
             "bypassPermissions",
-            "dontAsk"
+            "dontAsk",
+            "readOnly",
+            "accept-edits"
           ]
         },
         "serviceTier": {
@@ -1394,7 +1406,10 @@
             "ambiguous",
             "remote",
             "timeout",
-            "refused"
+            "refused",
+            "off",
+            "guarded",
+            "stale"
           ]
         },
         "message": {
@@ -1411,11 +1426,26 @@
               }
             },
             "providers": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/chatProvider"
-              },
-              "description": "listProviders: the managed chat providers on this daemon. Clients without allProviders receive claude, codex, and antigravity entries."
+              "description": "listProviders: the managed chat providers on this daemon. Clients without allProviders receive claude, codex, and antigravity entries. listModels and permissionModes return provider groups.",
+              "oneOf": [
+                {"type": "array", "items": {"$ref": "#/$defs/chatProvider"}},
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "oneOf": [
+                      {"type": "array", "items": {"$ref": "#/$defs/modelOption"}},
+                      {
+                        "type": "object",
+                        "required": ["supported", "disabled"],
+                        "properties": {
+                          "supported": {"type": "array", "items": {"type": "string"}},
+                          "disabled": {"type": "object", "additionalProperties": {"type": "string"}}
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
             },
             "sessionId": {
               "type": "string",
@@ -1488,7 +1518,10 @@
             "files": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/fileChange"
+                "oneOf": [
+                  {"$ref": "#/$defs/fileChange"},
+                  {"type": "string", "description": "A workspace path returned by listFiles."}
+                ]
               }
             },
             "turnPatch": {
@@ -1670,7 +1703,9 @@
             },
             "graph": {
               "$ref": "#/$defs/fleetGraph"
-            }
+            },
+            "answer": {"type": "string", "description": "The answer to an aside."},
+            "continuesAt": {"type": "string", "description": "When limitResume will resume the chat."}
           },
           "additionalProperties": false
         }
@@ -2560,7 +2595,9 @@
             "auto",
             "plan",
             "bypassPermissions",
-            "dontAsk"
+            "dontAsk",
+            "readOnly",
+            "accept-edits"
           ]
         },
         "interactionMode": {
@@ -3936,6 +3973,27 @@
       },
       "additionalProperties": false
     },
+    "modelOption": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "efforts": {"type": "array", "items": {"type": "string"}},
+        "defaultEffort": {"type": "string"},
+        "currentEffort": {"type": "string"},
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "fastMode": {"type": "boolean"},
+            "thinking": {"type": "boolean"},
+            "contextWindow": {"type": "integer", "minimum": 0},
+            "custom": {"type": "boolean"}
+          }
+        }
+      }
+    },
     "listModels": {
       "description": "List available models, efforts, defaults, and capabilities per provider.",
       "type": "object",
@@ -4119,9 +4177,23 @@
         },
         "snoozeSeconds": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 604800
         }
       },
+      "oneOf": [
+        {
+          "properties": {
+            "action": {"enum": ["schedule", "cancel"]}
+          }
+        },
+        {
+          "required": ["snoozeSeconds"],
+          "properties": {
+            "action": {"const": "snooze"}
+          }
+        }
+      ],
       "additionalProperties": false
     },
     "updateQueue": {

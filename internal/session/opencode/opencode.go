@@ -361,7 +361,7 @@ func (d *driver) Approve(ctx context.Context, id string, decision session.Decisi
 	if _, ok := d.s.permissions[id]; !ok {
 		return &session.ProviderError{Op: "approve", Message: "unknown or resolved request"}
 	}
-	if len(decision.Input) > 0 {
+	if decision.Always || decision.Cancel || len(decision.Input) > 0 {
 		return session.ErrUnsupported
 	}
 	reply := "reject"

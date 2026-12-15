@@ -126,8 +126,14 @@ func TestPaneChatCommands(t *testing.T) {
 // The phone gets a pane chat's / menu after reading its entries, the
 // list the window's composer gets; none for a pane that is no chat.
 func TestPhoneChatMenu(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	d, _, _ := remoteDaemon(t)
 	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	conf := filepath.Join(dir, "conf")
 	if err := os.MkdirAll(filepath.Join(conf, "skills", "ship"), 0o755); err != nil {
 		t.Fatal(err)

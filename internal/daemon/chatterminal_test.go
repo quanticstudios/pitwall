@@ -309,6 +309,8 @@ func TestAgentTerminalCmd(t *testing.T) {
 	}{
 		{session.Config{Provider: model.ProviderCodex, Resume: "019a"}, nil,
 			[]string{"/opt/codex", "resume", "019a", "--no-daemon", "-a", "on-request", "-s", "workspace-write"}},
+		{session.Config{Provider: model.ProviderCodex, Resume: "019a", Mode: "readOnly"}, nil,
+			[]string{"/opt/codex", "resume", "019a", "--no-daemon", "-a", "untrusted", "-s", "read-only", "-c", `approvals_reviewer="user"`}},
 		{session.Config{Provider: model.ProviderCodex, Resume: "019a", Mode: "plan", Model: "gpt-6", Effort: "low"}, nil,
 			[]string{"/opt/codex", "resume", "019a", "--no-daemon", "-a", "on-request", "-s", "read-only", "-m", "gpt-6", "-c", `model_reasoning_effort="low"`}},
 		{session.Config{Provider: model.ProviderCodex, Resume: "019a", Mode: "bypassPermissions"}, nil,

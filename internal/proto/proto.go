@@ -365,7 +365,9 @@ const Version = 18
 // update queued attachments (ENG-3633).
 //
 // Level 140 added sample.Host.IOStall, from sector 0.1.10.
-const Level = 140
+//
+// Level 141 added Content on ChatApprove for MCP form responses (ENG-3633).
+const Level = 141
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -1815,8 +1817,9 @@ type ChatTerminal struct {
 // ChatApprove answers a pending approval: first answer wins.
 type ChatApprove struct {
 	Chat, Request string
-	Decision      string // allow, allow-session, deny
+	Decision      string // allow, allow-session, allow-always, deny, cancel
 	Reason        string
+	Content       string // JSON answers to an MCP form elicitation
 }
 
 // ChatAnswer answers a pending input request. For a TUI pane chat, Step

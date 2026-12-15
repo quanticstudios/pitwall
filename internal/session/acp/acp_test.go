@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,7 +179,7 @@ func TestScriptedSession(t *testing.T) {
 	if err = h.d.Steer(context.Background(), session.Message{Text: "steer"}); !errors.Is(err, session.ErrUnsupported) {
 		t.Fatal(err)
 	}
-	for _, d := range []session.Decision{{Allow: true, ForSession: true}, {Allow: true, Input: raw(map[string]string{"path": "edited"})}, {Reason: "no"}} {
+	for _, d := range []session.Decision{{Allow: true, Always: true}, {Cancel: true}, {Allow: true, ForSession: true}, {Allow: true, Input: raw(map[string]string{"path": "edited"})}, {Reason: "no"}} {
 		if err = h.d.Approve(context.Background(), e.RequestID, d); !errors.Is(err, session.ErrUnsupported) {
 			t.Fatalf("unsupported decision: %v", err)
 		}
@@ -592,6 +593,22 @@ func TestCommandsAndSettings(t *testing.T) {
 // A chat that saved settings starts with them where the agent takes them.
 // One it rejects or cannot change leaves a notice, and the chat still
 // starts with the agent's real model and mode.
+func TestModelCatalog(t *testing.T) {
+	var options []configOption
+	if err := json.Unmarshal([]byte(`[
+		{"id":"model","category":"model","type":"select","currentValue":"a","options":[{"group":"team","options":[{"value":"a","name":"Model A","description":"Fast model"},{"value":"b","name":"Model B"}]}]},
+		{"id":"effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low"},{"value":"high"}]}
+	]`), &options); err != nil {
+		t.Fatal(err)
+	}
+	d := &driver{s: newStream()}
+	d.s.configure(nil, options)
+	got := d.ModelCatalog()
+	if len(got) != 2 || got[0].Description != "Fast model" || got[0].CurrentEffort != "high" || !slices.Equal(got[0].Efforts, []string{"low", "high"}) || len(got[1].Efforts) != 0 {
+		t.Fatalf("model catalog = %+v", got)
+	}
+}
+
 func TestStartSettings(t *testing.T) {
 	modeOption := map[string]any{"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "ask", "options": []any{}}
 	steps := script(t)[:2]

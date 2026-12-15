@@ -424,7 +424,9 @@ func (c *conn) batch(d proto.ChatDeltas) ([]byte, string) {
 		return mustJSON(map[string]string{"type": "removed", "sessionId": d.Chat}), d.Chat
 	}
 	su.sent = d.Seq + int64(len(d.Deltas))
-	return deltasFrame(d.Chat, nil, 0, deltas), ""
+	d.Deltas = deltas
+	d = c.chatDeltas(d)
+	return deltasFrame(d.Chat, nil, 0, d.Deltas), ""
 }
 
 // base reads chat id after `after` for a subscription, and is the frame
@@ -459,6 +461,7 @@ func (s *Server) base(c *conn, id string, after int64) []byte {
 	if d.Snapshot == nil && len(d.Deltas) == 0 {
 		return nil
 	}
+	d = c.chatDeltas(d)
 	return deltasFrame(id, d.Snapshot, d.Seq, d.Deltas)
 }
 

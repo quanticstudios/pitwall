@@ -13,7 +13,7 @@
 {"out":{"method":"item/plan/delta","params":{"threadId":"thr_plan","turnId":"turn_1","itemId":"plan_1","delta":"2. Ship fix"}}}
 {"out":{"method":"item/completed","params":{"threadId":"thr_plan","turnId":"turn_1","item":{"type":"plan","id":"plan_1","text":"1. Read code\n2. Ship fix"}}}}
 {"out":{"method":"turn/completed","params":{"threadId":"thr_plan","turn":{"id":"turn_1","items":[],"status":"completed"}}}}
-{"in":{"id":5,"method":"turn/start","params":{"threadId":"thr_plan","input":[{"type":"text","text":"Implement it"}],"clientUserMessageId":"u2","effort":"high","approvalPolicy":"on-request","sandboxPolicy":{"type":"workspaceWrite"},"collaborationMode":{"mode":"default","settings":{"model":"gpt-6.1-sol","reasoning_effort":"high"}}}}}
+{"in":{"id":5,"method":"turn/start","params":{"threadId":"thr_plan","input":[{"type":"text","text":"Implement it"}],"clientUserMessageId":"u2","effort":"high","approvalPolicy":"on-request","approvalsReviewer":"user","sandboxPolicy":{"type":"workspaceWrite"},"collaborationMode":{"mode":"default","settings":{"model":"gpt-6.1-sol","reasoning_effort":"high"}}}}}
 {"out":{"id":5,"result":{"turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/started","params":{"threadId":"thr_plan","turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/completed","params":{"threadId":"thr_plan","turn":{"id":"turn_2","items":[],"status":"completed"}}}}

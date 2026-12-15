@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -371,9 +372,15 @@ func saveBinary(dir, prefix, mime string, data []byte) (string, error) {
 	return full, nil
 }
 
+const (
+	maxUploadBytesPerTab = 64 << 20
+	maxUploadsPerTab     = 256
+	uploadTTL            = 24 * time.Hour
+)
+
 // saveUpload stores an HTTP-uploaded image or document in dir under an
 // opaque uploadId (up-<hex>) with mode 0600 inside a 0700 folder.
-func saveUpload(dir, mime string, data []byte) (uploadID, kind, detectedMime string, err error) {
+func saveUpload(dir string, data []byte) (uploadID, kind, detectedMime string, err error) {
 	detected := http.DetectContentType(data)
 	if bytes.HasPrefix(data, []byte("%PDF-")) {
 		detected = "application/pdf"
@@ -401,11 +408,69 @@ func saveUpload(dir, mime string, data []byte) (uploadID, kind, detectedMime str
 		return "", "", "", err
 	}
 	_ = os.Chmod(dir, 0o700)
+	count, size, err := scanUploads(dir, time.Now())
+	if err != nil {
+		return "", "", "", err
+	}
 	full := filepath.Join(dir, uploadID+mimeExt(detected))
-	if err := os.WriteFile(full, data, 0o600); err != nil {
+	if info, err := os.Lstat(full); err == nil && info.Mode().IsRegular() {
+		return uploadID, kind, detected, nil
+	}
+	if count >= maxUploadsPerTab || size+int64(len(data)) > maxUploadBytesPerTab {
+		return "", "", "", chatError{"upload-quota", "tab upload quota is 64 MiB or 256 files"}
+	}
+	f, err := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", "", "", err
+	}
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(full)
 		return "", "", "", err
 	}
 	return uploadID, kind, detected, nil
+}
+
+// scanUploads removes expired blobs and counts live ones. It leaves inline
+// attachments and terminal pastes alone. Callers hold the daemon lock.
+func scanUploads(dir string, now time.Time) (count int, size int64, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !validUploadID(strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return 0, 0, err
+		}
+		if !now.Before(info.ModTime().Add(uploadTTL)) {
+			if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+				return 0, 0, err
+			}
+			continue
+		}
+		count++
+		size += info.Size()
+	}
+	return count, size, nil
+}
+
+func (d *Daemon) sweepUploads(now time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	root := pasteDir("")
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			scanUploads(filepath.Join(root, entry.Name()), now)
+		}
+	}
 }
 
 // loadUpload reads an uploaded attachment by its opaque uploadId from dir.
@@ -415,6 +480,10 @@ func loadUpload(dir, uploadID string) ([]byte, string, string, error) {
 	}
 	for _, mime := range []string{"image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf", "text/plain"} {
 		full := filepath.Join(dir, uploadID+mimeExt(mime))
+		info, err := os.Lstat(full)
+		if err != nil || !info.Mode().IsRegular() || !time.Now().Before(info.ModTime().Add(uploadTTL)) {
+			continue
+		}
 		data, err := os.ReadFile(full)
 		if err == nil {
 			return data, mime, full, nil

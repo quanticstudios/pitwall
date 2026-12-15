@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/quanticstudios/pitwall/internal/guard"
 )
 
 // PushHooks describes the git pre-push hooks configured in a repository for
@@ -23,12 +25,10 @@ type ChildApproval struct {
 	Approval  Approval `json:"approval"`
 }
 
-var dangerousRmRe = regexp.MustCompile(`(^|[;&|(\s])rm\s+[^\n;|&]*-[^\s]*[rR][^\s]*\s+(/(\*|\s|$)|~(/|\s|$)|\$HOME(/|\s|$)|\$\{HOME\}(/|\s|$)|\.\.(\s|$))`)
-
 // IsDangerousRm reports whether cmd runs a recursive rm targeting root,
 // home, or a parent directory.
 func IsDangerousRm(cmd string) bool {
-	return dangerousRmRe.MatchString(cmd)
+	return guard.DangerousRm(cmd)
 }
 
 var gitPushRe = regexp.MustCompile(`(^|[;&|(\s])git\s+([^;&|\n]*\s+)?push(\s|$)`)

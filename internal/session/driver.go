@@ -89,6 +89,7 @@ type Decision struct {
 	Cancel     bool            // deny and interrupt the turn
 	Reason     string          // deny: what the model reads
 	Input      json.RawMessage // allow: edited tool input, nil for unchanged
+	Content    json.RawMessage // allow: structured MCP form answers
 	// Plan approvals: Allow is Implement, a deny with Reason is Refine.
 }
 

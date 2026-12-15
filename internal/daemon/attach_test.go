@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -119,11 +120,11 @@ func TestUploadedCountsTowardCombinedMediaLimit(t *testing.T) {
 	// Two 14 MiB uploaded PDFs exceed the 25 MiB combined media limit.
 	pdf1 := append([]byte("%PDF-1.4\n"), make([]byte, 14<<20)...)
 	pdf2 := append([]byte("%PDF-1.4\nX"), make([]byte, 14<<20)...)
-	up1, _, _, err := saveUpload(paste, "application/pdf", pdf1)
+	up1, _, _, err := saveUpload(paste, pdf1)
 	if err != nil {
 		t.Fatalf("saveUpload 1: %v", err)
 	}
-	up2, _, _, err := saveUpload(paste, "application/pdf", pdf2)
+	up2, _, _, err := saveUpload(paste, pdf2)
 	if err != nil {
 		t.Fatalf("saveUpload 2: %v", err)
 	}
@@ -136,6 +137,45 @@ func TestUploadedCountsTowardCombinedMediaLimit(t *testing.T) {
 	})
 	if chatCode(err) != "invalid" {
 		t.Fatalf("combined uploaded media > 25 MiB = %v, want invalid", err)
+	}
+}
+
+func TestUploadTabQuotaAndExpiry(t *testing.T) {
+	dir := pasteDir(filepath.Base(t.TempDir()))
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	id, _, _, err := saveUpload(dir, []byte("first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := filepath.Join(dir, id+".txt")
+	must(t, os.Truncate(full, maxUploadBytesPerTab))
+	if _, _, _, err := saveUpload(dir, []byte("second")); chatCode(err) != "upload-quota" {
+		t.Fatalf("upload over quota = %v", err)
+	}
+	if got, _, _, err := saveUpload(dir, []byte("first")); got != id || err != nil {
+		t.Fatalf("duplicate at quota = %q, %v", got, err)
+	}
+	if _, _, _, err := saveUpload(t.TempDir(), []byte("second")); err != nil {
+		t.Fatalf("another tab has its own quota: %v", err)
+	}
+	now := time.Now()
+	old := now.Add(-uploadTTL - time.Minute)
+	must(t, os.Chtimes(full, old, old))
+	if _, _, _, err := loadUpload(dir, id); err == nil {
+		t.Fatal("an expired upload is still readable")
+	}
+	inline := filepath.Join(dir, "pasted-keep.txt")
+	must(t, os.WriteFile(inline, []byte("keep"), 0o600))
+	must(t, os.Chtimes(inline, old, old))
+	new(Daemon).sweepUploads(now)
+	if _, err := os.Stat(full); !os.IsNotExist(err) {
+		t.Fatalf("expired upload remains on disk: %v", err)
+	}
+	if _, err := os.Stat(inline); err != nil {
+		t.Fatalf("sweep removed an inline attachment: %v", err)
+	}
+	if _, _, _, err := saveUpload(dir, []byte("second")); err != nil {
+		t.Fatalf("expired upload did not free the quota: %v", err)
 	}
 }
 

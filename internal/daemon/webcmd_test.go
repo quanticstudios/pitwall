@@ -20,11 +20,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/claude"
@@ -640,6 +642,9 @@ func TestWebPerStartFailure(t *testing.T) {
 	if r["ok"] != false || !strings.Contains(fmt.Sprint(r["message"]), `Configured executable "claude" was not found in PATH.`) {
 		t.Fatal(r)
 	}
+	if sessionID, _ := at(r, "data.sessionId").(string); sessionID == "" {
+		t.Fatalf("failed provider startup did not identify the created chat: %v", r)
+	}
 	r = c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "prompt": "hello"})
 	if r["ok"] != true {
 		t.Fatalf("another start inherited the failure: %v", r)
@@ -1230,18 +1235,20 @@ func TestWebPermissionModes(t *testing.T) {
 }
 
 func TestWebPermissionModesWorktree(t *testing.T) {
-	mainDir := t.TempDir()
-	wtDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(wtDir, ".claude"), 0o755); err != nil {
+	mainDir := taskRepo(t)
+	wtDir := filepath.Join(mainDir, ".worktrees", "wt-restricted")
+	policy := filepath.Join(".claude", "settings.local.json")
+	if err := os.MkdirAll(filepath.Join(mainDir, filepath.Dir(policy)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(wtDir, ".claude", "settings.json"), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable"}}`), 0o600)
-
+	if err := os.WriteFile(filepath.Join(mainDir, policy), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	addr := webDaemon(t, func(o *Options) {
 		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: &stubProvider{}}
-		o.RepoRoot = func(context.Context, string) (string, bool) { return mainDir, true }
-		o.AddWorktree = func(context.Context, string, string, model.WorktreeFrom) (string, string, error) {
-			return wtDir, "restricted", nil
+		o.RepoRoot, o.AddWorktree, o.RemoveWorktree = gitstat.RepoRoot, gitstat.AddWorktree, gitstat.RemoveWorktree
+		o.Worktrees = func(string) (config.WorktreeSettings, []config.Problem) {
+			return config.WorktreeSettings{Copy: []string{policy}}, nil
 		}
 	})
 	c := dialWeb(t, addr, "aide")
@@ -1252,6 +1259,13 @@ func TestWebPermissionModesWorktree(t *testing.T) {
 	if res["ok"] != false || res["code"] != "invalid" || !strings.Contains(fmt.Sprint(res["message"]), "disabled") {
 		t.Fatalf("start in worktree disabling bypassPermissions = %v, want invalid disabled", res)
 	}
+	if _, err := os.Stat(wtDir); !os.IsNotExist(err) {
+		t.Fatalf("refused start left its worktree: %v (response %v)", err, res)
+	}
+	if res := c.call(map[string]any{"type": "start", "dir": mainDir, "worktree": "wt-restricted", "provider": "claude"}); res["ok"] != true {
+		t.Fatalf("retry after the refused start: %v", res)
+	}
+
 }
 
 type fullCapDriver struct {
@@ -1261,6 +1275,8 @@ type fullCapDriver struct {
 	taskMap      map[string]string
 	compacts     []string
 	compactErr   error
+	compactStart chan struct{}
+	compactDone  chan struct{}
 	goals        []string
 	goalErr      error
 	ansMu        sync.Mutex
@@ -1272,8 +1288,12 @@ type fullCapDriver struct {
 func (f *fullCapDriver) Compact(_ context.Context, instructions string) error {
 	f.mu.Lock()
 	f.compacts = append(f.compacts, instructions)
-	err := f.compactErr
+	err, start, done := f.compactErr, f.compactStart, f.compactDone
 	f.mu.Unlock()
+	if start != nil {
+		close(start)
+		<-done
+	}
 	return err
 }
 
@@ -1817,11 +1837,14 @@ func TestWebSendCompactQueuesBehindCompact(t *testing.T) {
 
 func TestWebLimitResume(t *testing.T) {
 	prov := &stubProvider{}
-	addr := webDaemon(t, func(o *Options) {
+	var resumeOn atomic.Bool
+	resumeOn.Store(true)
+	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
 		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
-		o.ResumeAfterLimit = func() bool { return false } // global toggle off
+		o.ResumeAfterLimit = resumeOn.Load
 	})
-	c := dialWeb(t, addr, "aide")
+	t.Cleanup(stop)
+	c := dialWeb(t, webOn(t, d), "aide")
 	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "prompt": "hi"})
 	if r["ok"] != true {
 		t.Fatalf("start: %v", r)
@@ -1832,15 +1855,36 @@ func TestWebLimitResume(t *testing.T) {
 	if r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "schedule"}); r["code"] != "conflict" {
 		t.Fatalf("schedule without usage limit = %v, want conflict", r)
 	}
-	if r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "snooze"}); r["code"] != "conflict" {
+	if r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "snooze", "snoozeSeconds": 1}); r["code"] != "conflict" {
 		t.Fatalf("snooze without usage limit = %v, want conflict", r)
 	}
 
+	resumeOn.Store(false)
 	resets := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second)
 	drv.event(session.Event{Type: session.EventLimit, Limit: &session.Limit{Rejected: true, Resets: resets}})
 	drv.end(session.TurnFailed)
 	read := func() map[string]any { return c.call(map[string]any{"type": "read", "sessionId": id}) }
 	waitUntil(t, "usage limit", func() bool { return at(read(), "data.snapshot.usageLimit.resetsAt") != nil })
+
+	for _, action := range []string{"schedule", "snooze"} {
+		r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": action, "snoozeSeconds": 1})
+		if r["code"] != "conflict" || !strings.Contains(fmt.Sprint(r["message"]), "resume_after_limit is off") {
+			t.Fatalf("%s while resume is off = %v", action, r)
+		}
+	}
+	resumeOn.Store(true)
+
+	for _, past := range []string{time.Now().Add(-time.Minute).Format(time.RFC3339), "0001-01-01T00:00:00Z"} {
+		if r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "schedule", "at": past}); r["code"] != "invalid" {
+			t.Fatalf("schedule at %s = %v, want invalid", past, r)
+		}
+	}
+	for _, seconds := range []int{0, -1, 604801} {
+		r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "snooze", "snoozeSeconds": seconds})
+		if r["code"] != "invalid" {
+			t.Fatalf("snoozeSeconds %d = %v, want invalid", seconds, r)
+		}
+	}
 
 	// Snooze before any schedule exists must fail instead of creating a timer.
 	if r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "snooze", "snoozeSeconds": 600}); r["code"] != "conflict" {
@@ -1857,10 +1901,15 @@ func TestWebLimitResume(t *testing.T) {
 		t.Fatalf("snapshot continuesAt = %v, want %v", got, schedAt)
 	}
 
-	// Snooze extends continuesAt.
-	rSnooze := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "snooze", "snoozeSeconds": 600})
-	if rSnooze["ok"] != true || at(rSnooze, "data.continuesAt") == schedAt {
-		t.Fatalf("snooze = %v (same as %s)", rSnooze, schedAt)
+	for _, seconds := range []int{1, 604800} {
+		r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "snooze", "snoozeSeconds": seconds})
+		next, _ := at(r, "data.continuesAt").(string)
+		before, _ := time.Parse(time.RFC3339Nano, schedAt)
+		want := session.Stamp(before.Add(time.Duration(seconds) * time.Second))
+		if r["ok"] != true || next != want {
+			t.Fatalf("snoozeSeconds %d = %v, want %s", seconds, r, want)
+		}
+		schedAt = next
 	}
 
 	// Cancel clears continuesAt.
@@ -1872,14 +1921,72 @@ func TestWebLimitResume(t *testing.T) {
 		t.Fatalf("after cancel continuesAt = %v, want nil", got)
 	}
 
-	// Explicitly scheduled resume must fire even when global ResumeAfterLimit is off.
-	soon := time.Now().UTC().Add(50 * time.Millisecond).Format(time.RFC3339Nano)
+	future := time.Now().Add(time.Hour).Format(time.RFC3339)
+	if r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "schedule", "at": future}); r["ok"] != true {
+		t.Fatalf("schedule future = %v", r)
+	}
+	resumeOn.Store(false)
+	d.checkLimits()
+	waitUntil(t, "disabling resume clears continuesAt", func() bool {
+		return at(read(), "data.snapshot.usageLimit.continuesAt") == nil
+	})
+
+	resumeOn.Store(true)
+	soon := time.Now().UTC().Add(300 * time.Millisecond).Format(time.RFC3339Nano)
 	if r := c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "schedule", "at": soon}); r["ok"] != true {
 		t.Fatalf("explicit schedule soon = %v", r)
 	}
 	waitUntil(t, "explicit limitResume fires", func() bool {
 		return slices.Contains(drv.got(), "send continue")
 	})
+}
+
+func TestWebLimitResumeClearedAfterRestart(t *testing.T) {
+	prov := &stubProvider{}
+	root := t.TempDir()
+	f := &fakes{statsCalls: map[string]int{}}
+	opts := func(o *Options) {
+		o.Chats = root
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+		o.ResumeAfterLimit = func() bool { return true }
+	}
+	d, _, stop := runDaemon(t, f, opts)
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped {
+			stop()
+		}
+	})
+	c := dialWeb(t, webOn(t, d), "before restart")
+	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "prompt": "hi"})
+	id, _ := at(r, "data.sessionId").(string)
+	if id == "" {
+		t.Fatalf("start: %v", r)
+	}
+	resets := time.Now().UTC().Add(time.Hour)
+	drv := prov.driver(t)
+	drv.event(session.Event{Type: session.EventLimit, Limit: &session.Limit{Rejected: true, Resets: resets}})
+	drv.end(session.TurnFailed)
+	read := map[string]any{"type": "read", "sessionId": id}
+	waitUntil(t, "usage limit", func() bool {
+		return at(c.call(read), "data.snapshot.usageLimit.resetsAt") != nil
+	})
+	r = c.call(map[string]any{"type": "limitResume", "sessionId": id, "action": "schedule", "at": session.Stamp(resets.Add(time.Minute))})
+	scheduled := at(r, "data.continuesAt")
+	if scheduled == nil || at(c.call(read), "data.snapshot.usageLimit.continuesAt") != scheduled {
+		t.Fatalf("schedule: %v", r)
+	}
+	stop()
+	stopped = true
+
+	d, _, stopAgain := runDaemon(t, f, opts)
+	t.Cleanup(stopAgain)
+	c = dialWeb(t, webOn(t, d), "after restart")
+	r = c.call(read)
+	if r["ok"] != true || at(r, "data.snapshot.usageLimit.resetsAt") == nil ||
+		at(r, "data.snapshot.usageLimit.continuesAt") != nil {
+		t.Fatalf("snapshot after restart = %v", r)
+	}
 }
 
 func TestWebInputMetadataAndAttachments(t *testing.T) {
@@ -1984,7 +2091,10 @@ func TestWebUploadAndQueueEditAttachments(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("alpha\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("beta\n"), 0o600)
-	c := dialWeb(t, addr, "aide")
+	c, welcome := dialWebToken(t, addr, webToken)
+	if caps, _ := welcome["capabilities"].([]any); !slices.Contains(caps, any("uploadAttachments")) {
+		t.Fatalf("welcome missing uploadAttachments: %v", welcome)
+	}
 	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "prompt": "busy"})
 	if r["ok"] != true {
 		t.Fatalf("start: %v", r)
@@ -2015,12 +2125,9 @@ func TestWebUploadAndQueueEditAttachments(t *testing.T) {
 	}
 
 	// Oversized upload is refused with 413.
-	oldLimit := web.MaxUploadBytes
-	web.MaxUploadBytes = 4
-	req, _ = http.NewRequest("POST", "http://"+addr+"/_pitwall/upload?sessionId="+id+"&name=big.png", strings.NewReader(string(png)))
+	req, _ = http.NewRequest("POST", "http://"+addr+"/_pitwall/upload?sessionId="+id+"&name=big.png", strings.NewReader(strings.Repeat("x", int(web.MaxUploadBytes)+1)))
 	req.Header.Set("Authorization", "Bearer "+webToken)
 	resp, err = http.DefaultClient.Do(req)
-	web.MaxUploadBytes = oldLimit
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2183,9 +2290,46 @@ func TestWebCodexCompactAndGoal(t *testing.T) {
 	if !slices.Equal(compacts, []string{""}) {
 		t.Fatalf("codex Compact calls = %v, want [\"\"]", compacts)
 	}
+	started, finished := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(finished) })
+	defer finish()
+	drv.mu.Lock()
+	drv.compactStart, drv.compactDone = started, finished
+	drv.mu.Unlock()
+	c.send(map[string]any{"type": "send", "id": "with-compact", "sessionId": id, "compact": true, "text": "after compaction"})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("compaction did not start")
+	}
+	if read := c.call(map[string]any{"type": "read", "sessionId": id}); read["ok"] != true {
+		t.Fatalf("read while compaction is pending: %v", read)
+	}
+	if got := drv.got(); slices.Contains(got, "send after compaction") {
+		t.Fatalf("prompt ran before compaction finished: %v", got)
+	}
+	finish()
+	if r := c.until("send with compaction", func() map[string]any { return c.results["with-compact"] }); r["ok"] != true {
+		t.Fatalf("send with compaction: %v", r)
+	}
+	if got := drv.got(); !slices.Contains(got, "send after compaction") {
+		t.Fatalf("prompt was never sent: %v", got)
+	}
+	drv.end(session.TurnCompleted)
+	drv.event(session.Event{Type: session.EventGoal, Goal: "Updated by Codex"})
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if g := at(c.call(map[string]any{"type": "read", "sessionId": id}), "data.snapshot.goal"); g == "Updated by Codex" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("snapshot did not receive provider goal")
+		}
+	}
+	drv.event(session.Event{Type: session.EventGoal})
 
 	// Older Codex returning ErrUnsupported must map to code "unsupported" on both compact and setGoal.
 	drv.mu.Lock()
+	drv.compactStart, drv.compactDone = nil, nil
 	drv.compactErr = fmt.Errorf("thread/compact/start: %w", session.ErrUnsupported)
 	drv.goalErr = fmt.Errorf("thread/goal/set: %w", session.ErrUnsupported)
 	drv.mu.Unlock()

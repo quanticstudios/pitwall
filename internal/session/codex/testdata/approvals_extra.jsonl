@@ -10,8 +10,8 @@
 {"out":{"method":"turn/started","params":{"threadId":"thr_ap","turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
 {"out":{"id":10,"method":"item/permissions/requestApproval","params":{"itemId":"perm_1","reason":"Write outside workspace","permissions":{"fileSystem":{"write":["/tmp/out"]}}}}}
 {"in":{"id":10,"result":{"permissions":{"fileSystem":{"write":["/tmp/out"]}},"scope":"turn"}}}
-{"out":{"id":11,"method":"mcpServer/elicitation/request","params":{"threadId":"thr_ap","turnId":"turn_1","serverName":"docs","message":"Sign in to docs"}}}
-{"in":{"id":11,"result":{"action":"cancel"}}}
+{"out":{"id":11,"method":"mcpServer/elicitation/request","params":{"threadId":"thr_ap","turnId":"turn_1","serverName":"docs","mode":"form","message":"Choose a color","requestedSchema":{"type":"object","properties":{"color":{"type":"string"},"confirm":{"type":"boolean"}}}}}}
+{"in":{"id":11,"result":{"action":"accept","content":{"color":"blue","confirm":true}}}}
 {"out":{"id":12,"method":"item/commandExecution/requestApproval","params":{"itemId":"cmd_1","command":"rm -rf /tmp/x","cwd":"$CWD"}}}
 {"in":{"id":12,"result":{"decision":"cancel"}}}
 {"out":{"method":"turn/completed","params":{"threadId":"thr_ap","turn":{"id":"turn_1","items":[],"status":"completed"}}}}

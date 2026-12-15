@@ -57,6 +57,8 @@ func TestCheck(t *testing.T) {
 		// Codex can send an argv; `bash -lc <script>` is judged by its script.
 		{cmd: []string{"bash", "-lc", "cd wt && git push"}, want: "git push"},
 		{cmd: []string{"git", "push"}, want: "git push"},
+		{cmd: []string{"bash", "-lc", "rm -rf /"}, want: "rm -rf /"},
+		{cmd: "rm -r dist", want: ""},
 
 		{cmd: "git stash push -m wip", want: ""},
 		{cmd: "git fetch && git rebase origin/main", want: ""},

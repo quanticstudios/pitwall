@@ -70,6 +70,86 @@ func loadSchema(t *testing.T) schema {
 	return load(t, schemaFile).(schema)
 }
 
+func TestArkeV050WebSocket(t *testing.T) {
+	// Copy of Arke's api/schemas/pitwall-v0.5.0.web-protocol.schema.json.
+	legacy := load(t, "testdata/arke-v0.5.0.web-protocol.schema.json").(schema)
+	f := newFakeChats(t)
+	s, hs := newServer(t, fixed(goodToken))
+	s.Chats = f
+	c, _ := dial(t, hs, "", "")
+	other, _ := dial(t, hs, "", "")
+	check := func(root schema, frame map[string]any) {
+		t.Helper()
+		// Decode the marshaled frame so integers and slices match the validator's
+		// JSON types on both sides of the connection.
+		var value any
+		if err := json.Unmarshal(mustJSON(frame), &value); err != nil {
+			t.Fatal(err)
+		}
+		if errs := validate(root, root, value, "frame"); len(errs) != 0 {
+			t.Fatalf("%s: %v", mustJSON(frame), errs)
+		}
+	}
+	send := func(frame map[string]any) {
+		check(legacy, frame)
+		check(schemaRoot(t), frame)
+		c.send(t, frame)
+	}
+	recv := func(kind string) map[string]any {
+		frame := c.json(t)
+		check(legacy, frame)
+		if frame["type"] != kind {
+			t.Fatalf("got %v, want %s", frame, kind)
+		}
+		return frame
+	}
+	hello := hi(goodToken, Protocol)
+	hello["client"] = map[string]string{"name": "arke", "version": "0.5.0"}
+	send(hello)
+	recv("welcome")
+	hello["extendedChatFrames"] = true
+	check(schemaRoot(t), hello)
+	other.send(t, hello)
+	other.json(t) // welcome
+	other.send(t, subscribe("extended", 0))
+	other.json(t) // result
+	other.json(t) // initial snapshot
+
+	send(subscribe("old", 0))
+	recv("result")
+	recv("deltas")
+	permission, question := "Read a directory", "Choose a color"
+	attachments := []chat.Attachment{
+		{ID: "g", Kind: "image", MimeType: "image/gif", Name: "example.gif", Data: "R0lGODlh", SizeBytes: 6},
+		{ID: "d", Kind: "document", MimeType: "application/pdf", Name: "example.pdf", Data: "JVBERg==", SizeBytes: 4},
+		{ID: "u", Kind: "uploaded", Name: "upload.pdf", UploadID: "123"},
+		{ID: "t", Kind: "pasted-text", Name: "notes.txt", Text: "legacy attachment"},
+	}
+	queued := mustJSON(map[string]any{"queuedInputs": []chat.QueuedInput{{ID: "queued", Text: "queued", CreatedAt: "t", Attachments: attachments, Recipients: []string{}}}})
+	f.push(t, []chat.Delta{
+		{Type: chat.DeltaSessionPatch, Set: json.RawMessage(`{"permissionMode":"readOnly"}`)},
+		{Type: chat.DeltaSessionPatch, Set: queued},
+		{Type: chat.DeltaItemAdd, Item: &chat.Item{ID: "prompt", Kind: chat.KindUserPrompt, Text: "Attached", Attachments: attachments, UpdatedAt: "t"}},
+		{Type: chat.DeltaApprovalAdd, Approval: &chat.Approval{ID: "permit", RequestType: chat.RequestPermission, Detail: &permission}},
+		{Type: chat.DeltaApprovalAdd, Approval: &chat.Approval{ID: "form", RequestType: chat.RequestMCPElicitation, Detail: &question}},
+	})
+	if got := string(mustJSON(recv("deltas"))); !strings.Contains(got, `"legacy attachment"`) {
+		t.Fatalf("legacy subscriber lost older attachment: %s", got)
+	}
+	if got := string(mustJSON(other.json(t))); !strings.Contains(got, `"requestType":"mcp-elicitation"`) || !strings.Contains(got, `"permissionMode":"readOnly"`) || !strings.Contains(got, `"image/gif"`) {
+		t.Fatalf("extended subscriber lost current fields: %s", got)
+	}
+	for _, after := range []int{0, 1} {
+		send(map[string]any{"type": "read", "id": fmt.Sprint(after), "sessionId": f.id, "after": after})
+		if frame := recv("result"); frame["ok"] != true {
+			t.Fatalf("read: %v", frame)
+		}
+	}
+	send(subscribe("resubscribe", 0))
+	recv("result")
+	recv("deltas")
+}
+
 // validate returns why v does not match s, nil when it does. root holds
 // the $defs that $ref points into.
 func validate(root, s schema, v any, at string) []string {
@@ -387,6 +467,8 @@ func TestRejects(t *testing.T) {
 		{"command without id", `{"type": "interrupt", "sessionId": "s"}`, `missing "id"`},
 		{"unknown key", `{"type": "interrupt", "id": "1", "sessionId": "s", "force": true}`, `unknown key "force"`},
 		{"bad decision", `{"type": "resolveApproval", "id": "1", "sessionId": "s", "requestId": "r", "decision": "accept"}`, `not one of`},
+		{"missing snooze seconds", `{"type": "limitResume", "id": "1", "sessionId": "s", "action": "snooze"}`, `missing "snoozeSeconds"`},
+		{"out of range snooze seconds", `{"type": "limitResume", "id": "1", "sessionId": "s", "action": "snooze", "snoozeSeconds": 604801}`, `above 604800`},
 		{"answers not lists", `{"type": "resolveInput", "id": "1", "sessionId": "s", "requestId": "r", "answers": {"q": "main"}}`, `is not array`},
 		{"failed result without code", `{"type": "result", "id": "1", "ok": false}`, `missing "code"`},
 		{"seq 0", delta(`"seq": 0, "type": "input.resolve", "requestId": "r"`), `below 1`},
@@ -396,7 +478,7 @@ func TestRejects(t *testing.T) {
 		{"status without running", delta(`"seq": 2, "type": "status", "status": "done", "sessionState": "ready", "detail": null, "lastCompletedAt": null`), `missing "running"`},
 		{"bad sessionState", delta(`"seq": 2, "type": "status", "status": "done", "sessionState": "idle", "running": false, "detail": null, "lastCompletedAt": null`), `not one of`},
 		{"image without data", `{"type": "send", "id": "1", "sessionId": "s", "text": "x", "attachments": [{"kind": "image", "id": "a", "name": "a.png", "mimeType": "image/png", "sizeBytes": 3}]}`, `missing "data"`},
-		{"bad provider signed_in", `{"type": "result", "id": "1", "ok": true, "data": {"providers": [{"id": "claude", "name": "claude", "signed_in": "maybe"}]}}`, `not one of`},
+		{"bad provider signed_in", `{"type": "result", "id": "1", "ok": true, "data": {"providers": [{"id": "claude", "name": "claude", "signed_in": "maybe"}]}}`, `matches none of 2 alternatives`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var v any

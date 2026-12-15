@@ -219,11 +219,12 @@ func (s *Server) Close() {
 }
 
 type hello struct {
-	Type         string   `json:"type"`
-	Protocol     int      `json:"protocol"`
-	Token        string   `json:"token"`
-	Capabilities []string `json:"capabilities"`
-	Client       struct {
+	Type               string   `json:"type"`
+	Protocol           int      `json:"protocol"`
+	Token              string   `json:"token"`
+	Capabilities       []string `json:"capabilities"`
+	ExtendedChatFrames bool     `json:"extendedChatFrames"`
+	Client             struct {
 		Name    string `json:"name"`
 		Version string `json:"version"`
 	} `json:"client"`
@@ -251,6 +252,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 		return "", closeErr{4002, fmt.Sprintf("pitwall speaks protocol %d, client sent %d: update aide or pitwall", Protocol, h.Protocol)}
 	}
 	c.allProviders = slices.Contains(h.Capabilities, "allProviders")
+	c.extendedChatFrames = h.ExtendedChatFrames
 	if !c.lines && pongWait > 0 {
 		c.readTimeout = pongWait
 		c.nc.SetReadDeadline(time.Now().Add(pongWait))
@@ -286,6 +288,10 @@ func (s *Server) capabilities(lines bool) []string {
 	if s.Chats != nil {
 		out = append([]string{"subscribeSessions", "unsubscribeSessions", "subscribe", "unsubscribe"}, commands...)
 		out = append(out, s.extraChatCapabilities()...)
+		out = append(out, "extendedChatFrames")
+		if _, ok := s.Chats.(AttachmentUploader); !lines && ok {
+			out = append(out, "uploadAttachments")
+		}
 	}
 	if s.Usage != nil {
 		out = append(out, "readUsage")
