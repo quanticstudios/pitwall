@@ -111,12 +111,18 @@ func readLoginPath() string {
 	cmd.WaitDelay = 50 * time.Millisecond
 	out := limitedBuffer{max: maxProbeOutput}
 	cmd.Stdout = &out
-	if cmd.Run() != nil {
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			log.Print("chat providers: login shell PATH lookup timed out")
+		} else {
+			log.Print("chat providers: login shell PATH lookup failed")
+		}
 		return ""
 	}
 	_, tail, ok := strings.Cut(out.buf.String(), "\x00PITWALL_PATH=")
 	path, _, end := strings.Cut(tail, "\x00")
 	if !ok || !end {
+		log.Print("chat providers: login shell did not report PATH")
 		return ""
 	}
 	return path

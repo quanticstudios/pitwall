@@ -52,7 +52,7 @@ const (
 // awaySummarize runs prompt as a one-off headless run of run's agent and
 // returns what it printed; tests replace it.
 var awaySummarize = func(ctx context.Context, run suggestRun, prompt string) (string, error) {
-	cmd, _ := suggestCommand(run.prov, run.env, prompt)
+	cmd := run.command(prompt)
 	return runSuggest(ctx, run, cmd)
 }
 
@@ -218,7 +218,7 @@ func (d *Daemon) awayOpen(id string, since, at time.Time) {
 		return // the agent did nothing meanwhile
 	}
 	card.Chat, card.At = id, at
-	_, headless := suggestCommand(run.prov, run.env, "")
+	headless := supportsSuggestion(run.prov)
 	prompt := awayPrompt(run.snap, since)
 	card.Asking = d.o.AwaySummary != nil && d.o.AwaySummary() && headless && !run.guarded && prompt != ""
 	d.mu.Lock()

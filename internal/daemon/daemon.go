@@ -348,6 +348,8 @@ type Daemon struct {
 	faces         faceCache              // named agent faces and validated portrait bytes
 	agyList       []string               // agy's models for the phone, nil until listed (phoneAgyModels)
 	agyListing    sync.Once
+	agyModelsOnce sync.Once
+	agyModelList  string
 	paneCmd       map[string]*sync.Mutex // pane: held while a phone slash command goes in
 	awakeWake     chan struct{}          // wakes keepAwakeLoop on activity changes
 	prs           prPoll                 // see pr.go

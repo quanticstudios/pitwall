@@ -15,7 +15,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/agentenv"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
-	"github.com/quanticstudios/pitwall/internal/session/claude"
 )
 
 // asideWait is how long a side question may take before it stops.
@@ -47,9 +46,9 @@ func (d *Daemon) chatAside(ctx context.Context, m proto.ChatAside) proto.ChatAsi
 	}
 	ctx, cancel := context.WithTimeout(ctx, asideWait)
 	defer cancel()
-	c := exec.CommandContext(ctx, cmp.Or(os.Getenv(claude.CommandEnv), "claude"), asideArgs(run)...)
+	c := exec.CommandContext(ctx, d.providerPath.resolveProviderCommand(model.ProviderClaude), asideArgs(run)...)
 	c.Dir = run.dir
-	c.Env = append(agentenv.Clean(os.Environ()), run.env...)
+	c.Env = append(agentenv.Clean(os.Environ()), d.providerPath.withEnv(run.env)...)
 	c.Stdin = strings.NewReader(m.Question)
 	var stdout, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &stdout, &stderr

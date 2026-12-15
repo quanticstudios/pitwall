@@ -197,9 +197,9 @@ func TestChatSuggestAntigravity(t *testing.T) {
 	}
 	d, _, _ := remoteDaemon(t)
 	d.o.SuggestNext = func() bool { return true }
-	old := agyModels
-	t.Cleanup(func() { agyModels = old })
-	agyModels = func() string {
+	old := loadAgyModels
+	t.Cleanup(func() { loadAgyModels = old })
+	loadAgyModels = func(providerSearchPath) string {
 		return "Fetching available models...\ngemini-4-neon-high\tNeon\ngemini-3.8-flash-high\tFlash (High)\ngemini-3.8-flash-low\tFlash (Low)\n"
 	}
 	home := t.TempDir()

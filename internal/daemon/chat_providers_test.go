@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -685,18 +687,35 @@ printf 'read\n' >> "$HOME/profile-runs"
 printf 'profile banner\n'
 export PATH="$HOME/.local/share/mise/shims:$PATH"
 `)
+	// Each headless path needs both the resolved CLI and its companion on PATH.
+	writeFakeCLI(t, loginBin, "fixture-headless", `printf '%s\n' "$1"`)
 	script := `case "$*" in
 --version) echo "1.0.0" ;;
 "auth status --json") echo '{"loggedIn":true}' ;;
 "usage --json") echo '{"status":"SUCCESS"}' ;;
+models) fixture-headless "$(printf 'gemini-fixture-flash-low\tFixture')" ;;
+exec\ *) fixture-headless "Codex suggestion" ;;
+-p\ --resume\ *) fixture-headless "Claude aside" ;;
+-p\ --model\ haiku\ *) fixture-headless "Claude suggestion" ;;
+--disable-slash-commands\ *"--model gemini-fixture-flash-low"*)
+	fixture-headless '{"status":"SUCCESS","response":"Antigravity suggestion"}' ;;
 *) printf '%s\n' "$0" >> "$HOME/chat-starts"; exit 1 ;;
 esac
 `
+	writeFakeCLI(t, loginBin, "codex", script)
 	paths := map[model.Provider]string{
 		model.ProviderClaude:      writeFakeCLI(t, loginBin, "claude", script),
 		model.ProviderAntigravity: writeFakeCLI(t, localBin, "agy", script),
 	}
-	d, sock, stop := runDaemon(t, &fakes{}, func(o *Options) {
+	f := &fakes{saved: model.State{
+		Sessions: []model.Session{{ID: "s", Name: "work"}},
+		Workspaces: []model.Workspace{{ID: "w", SessionID: "s", Tabs: []model.Tab{{
+			ID: "t", Layout: &layout.Node{Dir: layout.Horizontal, Children: []*layout.Node{{Pane: "a"}, {Pane: "b"}, {Pane: "c"}}},
+		}}, ActiveTab: "t"}},
+		Panes: []model.Pane{{ID: "a", WorkspaceID: "w"}, {ID: "b", WorkspaceID: "w"}, {ID: "c", WorkspaceID: "w"}},
+	}}
+	d, sock, stop := runDaemon(t, f, func(o *Options) {
+		o.SuggestNext = func() bool { return true }
 		o.Providers = map[model.Provider]session.Provider{
 			model.ProviderClaude:      claude.Provider{},
 			model.ProviderAntigravity: agyACP{acp.Provider{Args: []string{"acp"}}},
@@ -737,6 +756,28 @@ esac
 		return strings.Contains(string(b), paths[model.ProviderClaude]+"\n") &&
 			strings.Contains(string(b), paths[model.ProviderAntigravity]+"\n")
 	})
+	for i, tc := range []struct {
+		id   string
+		prov model.Provider
+		want string
+	}{
+		{"a", model.ProviderClaude, "Claude suggestion"},
+		{"b", model.ProviderCodex, "Codex suggestion"},
+		{"c", model.ProviderAntigravity, "Antigravity suggestion"},
+	} {
+		d.mu.Lock()
+		d.st.Panes[i].Provider = tc.prov
+		d.mu.Unlock()
+		suggestPane(t, d, tc.id, finished("Make the change", "The change is ready."))
+		got := d.chatSuggest(t.Context(), proto.ChatSuggest{Chat: tc.id, Turn: "t1"})
+		if got.Err != "" || got.Text != tc.want {
+			t.Errorf("suggestion from %s = %+v, want %q", tc.prov, got, tc.want)
+		}
+	}
+	aside := d.chatAside(t.Context(), proto.ChatAside{Chat: "a", Question: "Why?"})
+	if aside.Err != "" || aside.Answer != "Claude aside" {
+		t.Errorf("aside = %+v, want answer from the discovered Claude CLI", aside)
+	}
 	// A bare override can also live on the captured login PATH.
 	override := writeFakeCLI(t, loginBin, "custom-claude", script)
 	t.Setenv(claude.CommandEnv, filepath.Base(override))
@@ -760,10 +801,14 @@ func TestProviderLoginProfileTimeout(t *testing.T) {
 	}
 	claudePath := writeFakeCLI(t, bin, "claude", "exit 0\n")
 	fixtureLoginShell(t, ": > \"$HOME/profile-started\"\nsleep 30 &\nwait\n")
+	var logged bytes.Buffer
+	prevLog := log.Writer()
+	log.SetOutput(&logged)
 	start := time.Now()
 	o := (&fakes{}).options()
 	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: claude.Provider{}}
 	d, err := NewWith(o)
+	log.SetOutput(prevLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -772,6 +817,9 @@ func TestProviderLoginProfileTimeout(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "profile-started")); err != nil {
 		t.Fatal(err)
+	}
+	if n := strings.Count(logged.String(), "login shell PATH lookup timed out"); n != 1 {
+		t.Fatalf("got %d timeout log entries, want one", n)
 	}
 	if got := d.providerPath.resolveProviderCommand(model.ProviderClaude); got != claudePath {
 		t.Fatalf("fallback after timeout = %q, want %q", got, claudePath)
