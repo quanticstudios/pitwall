@@ -180,7 +180,12 @@ type line struct {
 		Input       json.RawMessage   `json:"input"`
 		Suggestions []json.RawMessage `json:"permission_suggestions"`
 		ServerName  string            `json:"server_name"`
+		MCPServer   string            `json:"mcp_server_name"`
 		Message     string            `json:"message"`
+		Mode        string            `json:"mode"`
+		URL         string            `json:"url"`
+		Schema      json.RawMessage   `json:"requested_schema"`
+		CallbackID  string            `json:"callback_id"`
 	} `json:"request"`
 }
 
@@ -297,6 +302,11 @@ func (s *stream) line(b []byte) []session.Event {
 			return s.canUseTool(l)
 		case "elicitation", "mcp_elicitation":
 			return s.elicitation(l)
+		case "hook_callback":
+			if l.Request.CallbackID == rmHook {
+				s.checkShell(l)
+				return nil
+			}
 		}
 		s.reply = map[string]any{"type": "control_response", "response": map[string]any{
 			"subtype": "error", "request_id": l.RequestID, "error": "pitwall does not handle " + l.Request.Subtype}}
@@ -316,6 +326,26 @@ func (s *stream) line(b []byte) []session.Event {
 	}
 	s.skip(l.Type)
 	return nil
+}
+
+const rmHook = "pitwall-check-shell"
+
+// checkShell runs before Claude's permission decision, including in bypass
+// mode. Keep ordinary commands under the provider's own permission rules.
+func (s *stream) checkShell(l line) {
+	var in struct {
+		ToolInput struct{ Command string } `json:"tool_input"`
+	}
+	json.Unmarshal(l.Request.Input, &in)
+	response := map[string]any{}
+	if session.IsDangerousRm(in.ToolInput.Command) {
+		response["hookSpecificOutput"] = map[string]string{
+			"hookEventName": "PreToolUse", "permissionDecision": "deny",
+			"permissionDecisionReason": "Pitwall blocked recursive removal targeting root, home or a parent directory.",
+		}
+	}
+	s.reply = map[string]any{"type": "control_response", "response": map[string]any{
+		"subtype": "success", "request_id": l.RequestID, "response": response}}
 }
 
 // resetContext clears the tracked context usage on /clear or a new session
@@ -990,15 +1020,24 @@ func (s *stream) canUseTool(l line) []session.Event {
 // elicitation handles Claude MCP elicitation control_requests.
 func (s *stream) elicitation(l line) []session.Event {
 	r := l.Request
-	s.pending[l.RequestID] = ask{tool: cmp.Or(r.ToolName, "mcpElicitation"), input: r.Input, elicitation: true}
-	detail := cmp.Or(r.Message, r.ServerName, "MCP elicitation")
+	server := cmp.Or(r.MCPServer, r.ServerName)
+	input := r.Input
+	if len(input) == 0 {
+		input, _ = json.Marshal(struct {
+			Mode   string          `json:"mode,omitempty"`
+			URL    string          `json:"url,omitempty"`
+			Schema json.RawMessage `json:"requestedSchema,omitempty"`
+		}{r.Mode, r.URL, r.Schema})
+	}
+	s.pending[l.RequestID] = ask{tool: cmp.Or(r.ToolName, "mcpElicitation"), input: input, elicitation: true}
+	detail := cmp.Or(r.Message, server, "MCP elicitation")
 	return []session.Event{{
 		Type:        session.EventRequestOpened,
 		RequestID:   l.RequestID,
 		RequestType: session.RequestMCPElicitation,
-		AppName:     r.ServerName,
+		AppName:     server,
 		Detail:      detail,
-		Request:     &session.ToolRequest{ToolName: cmp.Or(r.ToolName, "mcpElicitation"), Input: r.Input},
+		Request:     &session.ToolRequest{ToolName: cmp.Or(r.ToolName, "mcpElicitation"), Input: input},
 	}}
 }
 

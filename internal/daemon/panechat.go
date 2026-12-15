@@ -1280,6 +1280,9 @@ func (d *Daemon) paneKey(id string, p Pane, data []byte) error {
 // Allow its manual-approve Yes, and Deny Esc, or with a reason the
 // prompt's own field for one (pressFeedback).
 func (d *Daemon) paneApprove(id string, l paneLive, m proto.ChatApprove) error {
+	if len(m.Content) != 0 {
+		return chatError{"unsupported", "MCP form content requires a managed chat"}
+	}
 	at, err := strconv.ParseInt(m.Request, 10, 64)
 	if err != nil {
 		return errResolved

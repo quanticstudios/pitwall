@@ -81,6 +81,16 @@ func (c *Client) session(r *http.Request) (*session, bool) {
 	return s, s != nil && time.Now().Before(s.expires) && c.Live(s.owner)
 }
 
+// SessionOwner returns the owner when r carries both a live session cookie
+// and its matching hello token.
+func (c *Client) SessionOwner(r *http.Request, token string) (string, bool) {
+	s, ok := c.session(r)
+	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) != 1 {
+		return "", false
+	}
+	return s.owner, true
+}
+
 // Check reports whether token is the hello token of a live session.
 func (c *Client) Check(token string) bool {
 	c.mu.Lock()

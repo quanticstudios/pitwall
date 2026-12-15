@@ -215,7 +215,7 @@ func isInterrupt(b []byte) bool {
 func (d *Daemon) livenessLoop(ctx context.Context) {
 	t := time.NewTicker(livePoll.get())
 	defer t.Stop()
-	var portsAt time.Time
+	var portsAt, uploadsAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -233,6 +233,10 @@ func (d *Daemon) livenessLoop(ctx context.Context) {
 		d.checkPark(time.Now())
 		d.checkForms()
 		d.checkRemoteControl()
+		if now := time.Now(); now.Sub(uploadsAt) >= time.Minute {
+			d.sweepUploads(now)
+			uploadsAt = now
+		}
 		if time.Since(portsAt) >= portPoll {
 			portsAt = time.Now()
 			d.checkPorts()

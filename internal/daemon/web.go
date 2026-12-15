@@ -25,6 +25,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/acp"
 	"github.com/quanticstudios/pitwall/internal/session/claude"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/web"
@@ -286,11 +287,22 @@ var _ web.AttachmentUploader = chatHub{}
 // UploadAttachment validates and stores an HTTP-uploaded image or document
 // in the chat's private paste directory (PG-9).
 func (h chatHub) UploadAttachment(ctx context.Context, sessionID, name, mime string, data []byte) (uploadID, kind, detectedMime string, err error) {
-	var ws string
-	if err := h.on(sessionID, func(c *chat) { ws = c.cfg.Workspace }); err != nil {
-		return "", "", "", err
+	if onErr := h.on(sessionID, func(c *chat) {
+		h.d.mu.Lock()
+		defer h.d.mu.Unlock()
+		if err = ctx.Err(); err != nil {
+			return
+		}
+		ws := c.cfg.Workspace
+		if h.d.workspace(ws) == nil {
+			err = chatError{"not-found", "chat tab has closed"}
+			return
+		}
+		uploadID, kind, detectedMime, err = saveUpload(pasteDir(ws), data)
+	}); onErr != nil {
+		return "", "", "", onErr
 	}
-	return saveUpload(pasteDir(ws), mime, data)
+	return uploadID, kind, detectedMime, err
 }
 
 // LimitResume schedules, cancels, or snoozes a chat's post-usage-limit
@@ -301,10 +313,12 @@ func (h chatHub) LimitResume(ctx context.Context, sessionID, action string, at t
 	default:
 		return nil, invalid("unknown limitResume action %q: want schedule, cancel or snooze", action)
 	}
+	if action == "snooze" && (snoozeSeconds < 1 || snoozeSeconds > 604800) {
+		return nil, invalid("snoozeSeconds must be between 1 and 604800")
+	}
 	var out *string
 	var rerr error
 	err := h.on(sessionID, func(c *chat) {
-		now := resumeNow()
 		switch action {
 		case "cancel":
 			h.d.mu.Lock()
@@ -312,21 +326,23 @@ func (h chatHub) LimitResume(ctx context.Context, sessionID, action string, at t
 				h.d.changed()
 			}
 			h.d.mu.Unlock()
-			if c.snap.UsageLimit != nil {
-				lim := *c.snap.UsageLimit
-				lim.ContinuesAt = nil
-				c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
-			}
+			c.clearContinuesAt()
 		case "schedule", "snooze":
+			now := resumeNow()
+			if action == "schedule" && !at.IsZero() && !at.After(now) {
+				rerr = invalid("at must be in the future")
+				return
+			}
+			if !h.d.resumeOn() {
+				rerr = chatError{"conflict", "resume_after_limit is off"}
+				return
+			}
 			if c.snap.UsageLimit == nil {
 				rerr = chatError{"conflict", "chat has no active usage limit"}
 				return
 			}
 			target := at
 			if action == "snooze" {
-				if snoozeSeconds <= 0 {
-					snoozeSeconds = 300
-				}
 				h.d.mu.Lock()
 				r := h.d.lim.pending[sessionID]
 				if r == nil {
@@ -356,7 +372,7 @@ func (h chatHub) LimitResume(ctx context.Context, sessionID, action string, at t
 				turnAt = h.d.st.Activities[i].UpdatedAt
 			}
 			h.d.dropResume(sessionID)
-			h.d.armResume(sessionID, &resume{at: target, prov: c.cfg.Provider, turn: turnAt, since: turnAt, explicit: true}, now)
+			h.d.armResume(sessionID, &resume{at: target, prov: c.cfg.Provider, turn: turnAt, since: turnAt}, now)
 			h.d.changed()
 			h.d.mu.Unlock()
 			stamp := session.Stamp(target)
@@ -390,7 +406,12 @@ type compacter interface {
 func (h chatHub) Compact(ctx context.Context, sessionID, instructions string) (turnID, message string, err error) {
 	instructions = strings.TrimSpace(instructions)
 	var rerr error
+	var native compacter
 	err = h.on(sessionID, func(c *chat) {
+		if c.compacting {
+			rerr = chatError{"busy", "chat is already compacting"}
+			return
+		}
 		if c.drv == nil {
 			if err := h.d.chatStart(c); err != nil {
 				rerr = chatError{chatCode(err), err.Error()}
@@ -398,9 +419,7 @@ func (h chatHub) Compact(ctx context.Context, sessionID, instructions string) (t
 			}
 		}
 		if comp, ok := c.drv.(compacter); ok {
-			if err := comp.Compact(ctx, instructions); err != nil {
-				rerr = chatError{chatCode(err), err.Error()}
-			}
+			c.compacting, native = true, comp
 			return
 		}
 		if c.cfg.Provider != model.ProviderClaude {
@@ -418,6 +437,18 @@ func (h chatHub) Compact(ctx context.Context, sessionID, instructions string) (t
 		c.save()
 		h.d.chatChanged(c)
 	})
+	if native != nil {
+		// Keep the chat loop free for provider events and forceStop.
+		if err := native.Compact(ctx, instructions); err != nil {
+			rerr = chatError{chatCode(err), err.Error()}
+		}
+		_ = h.on(sessionID, func(c *chat) {
+			c.compacting = false
+			h.d.chatHeld(c)
+			h.d.chatNext(context.Background(), c)
+			h.d.chatChanged(c)
+		})
+	}
 	if err == nil {
 		err = rerr
 	}
@@ -450,15 +481,7 @@ func (h chatHub) SetGoal(ctx context.Context, sessionID, goal string) error {
 			return
 		}
 		c.cfg.Goal = goal
-		var dl session.Delta
-		if goal == "" {
-			dl = session.Delta{Type: session.DeltaSessionPatch, Unset: []string{"goal"}}
-		} else {
-			set, _ := json.Marshal(map[string]string{"goal": goal})
-			dl = session.Delta{Type: session.DeltaSessionPatch, Set: set}
-		}
-		c.commit([]session.Delta{dl}, session.Stamp(time.Now()))
-		c.save()
+		c.reduce(session.Event{Type: session.EventGoal, Goal: goal})
 	})
 	if err == nil {
 		err = rerr
@@ -512,7 +535,12 @@ func (h chatHub) ListModels(ctx context.Context, provider, sessionID string) (ma
 					claudeLive = lister.Models()
 				}
 			}
-			if lister, ok := c.drv.(interface{ ModelOptions() [][2]string }); ok {
+			if lister, ok := c.drv.(interface{ ModelCatalog() []acp.ModelInfo }); ok {
+				for _, m := range lister.ModelCatalog() {
+					extra = append(extra, web.ModelInfo{ID: m.ID, Name: cmp.Or(m.Name, m.ID), Description: m.Description,
+						Efforts: m.Efforts, CurrentEffort: m.CurrentEffort, Capabilities: web.ModelCapabilities{Thinking: len(m.Efforts) > 0}})
+				}
+			} else if lister, ok := c.drv.(interface{ ModelOptions() [][2]string }); ok {
 				for _, opt := range lister.ModelOptions() {
 					extra = append(extra, web.ModelInfo{ID: opt[0], Name: cmp.Or(opt[1], opt[0])})
 				}

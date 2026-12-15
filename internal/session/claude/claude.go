@@ -108,7 +108,10 @@ func (Provider) Start(ctx context.Context, cfg session.Config, from session.Orig
 	if ctx.Err() == nil {
 		d.reqs++
 		initID := fmt.Sprintf("req_%d", d.reqs)
-		if b, err := encodeLine(map[string]any{"type": "control_request", "request_id": initID, "request": map[string]any{"subtype": "initialize"}}); err == nil {
+		request := map[string]any{"subtype": "initialize", "hooks": map[string]any{
+			"PreToolUse": []any{map[string]any{"matcher": "Bash", "hookCallbackIds": []string{rmHook}}},
+		}}
+		if b, err := encodeLine(map[string]any{"type": "control_request", "request_id": initID, "request": request}); err == nil {
 			d.s.initID = initID
 			initPayload = b
 		}
@@ -186,10 +189,14 @@ func flagSettings(serviceTier string, traits *session.Traits) map[string]any {
 	return out
 }
 
-// ModeLimits reads Claude settings in confDir and cwd and reports any
+// ModeLimits reads managed, user, and project Claude settings and reports any
 // permission modes disabled by policy (disableBypassPermissionsMode,
 // disableAutoMode), mapping mode name to a human-readable reason.
 func ModeLimits(confDir, cwd string) map[string]string {
+	return modeLimits(confDir, cwd, managedSettings())
+}
+
+func modeLimits(confDir, cwd string, managed []string) map[string]string {
 	limits := map[string]string{}
 	var paths []string
 	if confDir != "" {
@@ -201,7 +208,7 @@ func ModeLimits(confDir, cwd string) map[string]string {
 			filepath.Join(cwd, ".claude", "settings.local.json"),
 		)
 	}
-	for _, p := range paths {
+	for _, p := range append(paths, managed...) {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			continue
@@ -691,6 +698,9 @@ func (d *driver) Approve(ctx context.Context, requestID string, dec session.Deci
 			action = "accept"
 		}
 		resp = map[string]any{"action": action}
+		if action == "accept" && len(dec.Content) > 0 {
+			resp["content"] = dec.Content
+		}
 		return d.respond(requestID, resp)
 	}
 	if dec.Cancel || !dec.Allow {

@@ -14,7 +14,7 @@ import (
 )
 
 // ListFiles lists tracked and untracked (not ignored) files in dir when
-// dir is a git work tree, or walks dir skipping dot-prefixed folders
+// dir is a git work tree, or walks dir skipping dot-prefixed files and folders
 // otherwise. Every returned path is slash-separated, relative to dir, and
 // verified to resolve inside dir after symlinks are followed.
 func ListFiles(ctx context.Context, dir string, maxFiles int) ([]string, error) {
@@ -33,11 +33,18 @@ func ListFiles(ctx context.Context, dir string, maxFiles int) ([]string, error) 
 	if err != nil {
 		return nil, cmp.Or(ctx.Err(), err)
 	}
+	return gitListedFiles(ctx, dir, root, out, maxFiles)
+}
+
+func gitListedFiles(ctx context.Context, dir, root string, out []byte, maxFiles int) ([]string, error) {
 	all := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	slices.Sort(all)
 	all = slices.Compact(all)
 	var files []string
 	for _, f := range all {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(files) == maxFiles {
 			break
 		}
@@ -83,10 +90,13 @@ func walkFiles(ctx context.Context, dir, root string, limit int) ([]string, erro
 		if seen++; seen > limit {
 			return filepath.SkipAll
 		}
-		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") {
+		if strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if d.IsDir() {
 			return nil
 		}
 		if !staysInside(root, p) {

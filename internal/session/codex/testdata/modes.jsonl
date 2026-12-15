@@ -9,11 +9,11 @@
 {"out":{"id":4,"result":{"turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/started","params":{"threadId":"thr_m","turn":{"id":"turn_1","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/completed","params":{"threadId":"thr_m","turn":{"id":"turn_1","items":[],"status":"completed"}}}}
-{"in":{"id":5,"method":"turn/start","params":{"threadId":"thr_m","input":[{"type":"text","text":"full"}],"clientUserMessageId":"u2","approvalPolicy":"never","sandboxPolicy":{"type":"dangerFullAccess"}}}}
+{"in":{"id":5,"method":"turn/start","params":{"threadId":"thr_m","input":[{"type":"text","text":"full"}],"clientUserMessageId":"u2","approvalPolicy":"never","approvalsReviewer":"user","sandboxPolicy":{"type":"dangerFullAccess"}}}}
 {"out":{"id":5,"result":{"turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/started","params":{"threadId":"thr_m","turn":{"id":"turn_2","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/completed","params":{"threadId":"thr_m","turn":{"id":"turn_2","items":[],"status":"completed"}}}}
-{"in":{"id":6,"method":"turn/start","params":{"threadId":"thr_m","input":[{"type":"text","text":"edits"}],"clientUserMessageId":"u3","approvalPolicy":"on-request","sandboxPolicy":{"type":"workspaceWrite"}}}}
+{"in":{"id":6,"method":"turn/start","params":{"threadId":"thr_m","input":[{"type":"text","text":"edits"}],"clientUserMessageId":"u3","approvalPolicy":"on-request","approvalsReviewer":"user","sandboxPolicy":{"type":"workspaceWrite"}}}}
 {"out":{"id":6,"result":{"turn":{"id":"turn_3","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/started","params":{"threadId":"thr_m","turn":{"id":"turn_3","items":[],"status":"inProgress"}}}}
 {"out":{"method":"turn/completed","params":{"threadId":"thr_m","turn":{"id":"turn_3","items":[],"status":"completed"}}}}

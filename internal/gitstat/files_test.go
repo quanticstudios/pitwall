@@ -2,6 +2,7 @@ package gitstat
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,5 +46,46 @@ func TestListFilesStaysInsideRootAfterSymlinks(t *testing.T) {
 	ranked := RankMentions(paths, "app", 10)
 	if len(ranked) == 0 || ranked[0] != "app/" {
 		t.Fatalf("RankMentions(app) = %v, want app/ first", ranked)
+	}
+}
+
+func TestListFilesFallbackHidesDotFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"visible.txt", ".env", ".config/secret.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ListFiles(context.Background(), dir, 100)
+	if err != nil || !slices.Equal(got, []string{"visible.txt"}) {
+		t.Fatalf("fallback files = %v, %v", got, err)
+	}
+}
+
+type cancelOnSecondFile struct {
+	context.Context
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (c *cancelOnSecondFile) Err() error {
+	c.calls++
+	if c.calls >= 2 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestGitListedFilesStopsOnCancellation(t *testing.T) {
+	dir := t.TempDir()
+	base, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &cancelOnSecondFile{Context: base, cancel: cancel}
+	_, err := gitListedFiles(ctx, dir, dir, []byte("a\x00b\x00c\x00"), 100)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("listing after cancellation = %v", err)
 	}
 }

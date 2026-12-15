@@ -139,10 +139,11 @@ type chat struct {
 	// before that message drops it; persist it in the config if that bites.
 	quoted string
 
-	published int64     // the seq of the last delta logged and sent to subs
-	hold      time.Time // until when the last delta, an append, takes more text
-	flush     *time.Timer
-	subs      map[web.Sink]bool
+	published  int64     // the seq of the last delta logged and sent to subs
+	hold       time.Time // until when the last delta, an append, takes more text
+	flush      *time.Timer
+	subs       map[web.Sink]bool
+	compacting bool // native provider compaction can run outside the chat loop
 }
 
 // chatError is a command's failure with its ChatResult code.
@@ -338,12 +339,23 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 	if len(m.Images) > 0 {
 		return chatResult("", "", "", chatError{"unsupported", "image paths are not supported yet: send attachments"})
 	}
+	if m.Mode == "readOnly" && m.Provider != model.ProviderCodex {
+		return chatResult("", "", "", chatError{"unsupported", "readOnly permission mode is available on Codex"})
+	}
+	if v, ok := prov.(interface {
+		ValidateLaunchSettings(string, *session.Traits) error
+	}); ok {
+		if err := v.ValidateLaunchSettings(m.ServiceTier, m.Traits); err != nil {
+			return chatResult("", "", "", err)
+		}
+	}
 	if err := checkAttachments(m.Attachments); err != nil {
 		return chatResult("", "", "", err)
 	}
 	dir := m.Dir
 	var root, note string
 	var ports func(*model.Workspace)
+	rollback := func(err error) error { return err }
 	if m.Worktree != "" || m.Branch != "" {
 		var ok bool
 		if root, ok = d.o.RepoRoot(ctx, dir); !ok {
@@ -353,9 +365,30 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		if m.Branch != "" {
 			from = model.WorktreeFrom{Kind: model.FromBranch, Ref: m.Branch}
 		}
-		path, _, wt, problems, err := d.worktree(ctx, root, m.Worktree, from)
+		prepared := map[string]fs.FileInfo{}
+		path, _, wt, problems, err := d.prepareNewWorktree(ctx, root, m.Worktree, from, func(path string, info fs.FileInfo) {
+			prepared[path] = info
+		})
 		if err != nil {
 			return chatResult("", "", "", invalid("%v", err))
+		}
+		rollback = func(cause error) error {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			// Git refuses untracked files too. Remove only unmodified files or
+			// links this call prepared, then let Git check the worktree.
+			if tree, err := os.OpenRoot(path); err == nil {
+				for file, old := range prepared {
+					if info, err := tree.Lstat(file); err == nil && os.SameFile(info, old) && info.Size() == old.Size() && info.ModTime().Equal(old.ModTime()) {
+						_ = tree.Remove(file)
+					}
+				}
+				tree.Close()
+			}
+			if err := d.o.RemoveWorktree(cleanup, root, path, from.Kind == model.FromNew, false); err != nil {
+				return invalid("%v; worktree cleanup for %s: %v", cause, path, err)
+			}
+			return cause
 		}
 		if wt.Setup != "" {
 			// shortcut: a chat tab has no shell to type setup into, so it does not run; add a runner and the repo's ask (docs/managed-sessions.md, attach).
@@ -377,7 +410,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 			effDir = filepath.Join(homeDir(), rest)
 		}
 		if reason := claude.ModeLimits(claude.ConfigDir(nil, effDir), effDir)[m.Mode]; reason != "" {
-			return chatResult("", "", "", invalid("permission mode %q is disabled: %s", m.Mode, reason))
+			return chatResult("", "", "", rollback(invalid("permission mode %q is disabled: %s", m.Mode, reason)))
 		}
 	}
 	title := promptTitle(m.Prompt)
@@ -398,7 +431,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		go c.loop(d)
 	})
 	if err != nil {
-		return chatResult("", "", "", invalid("%v", err))
+		return chatResult("", "", "", rollback(invalid("%v", err)))
 	}
 	var turn string
 	c.do(func() {
@@ -644,7 +677,10 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 	if prov == nil {
 		return chatError{"unsupported", fmt.Sprintf("pitwall cannot run %s chats", m.Provider)}
 	}
-	if c.snap.Busy() {
+	if m.Mode == "readOnly" && m.Provider != model.ProviderCodex {
+		return chatError{"unsupported", "readOnly permission mode is available on Codex"}
+	}
+	if c.snap.Busy() || c.compacting {
 		held, _ := json.Marshal(map[string]any{pendingSwitch: heldSwitch{
 			Mode:           m.Provider,
 			Model:          m.Model,
@@ -657,6 +693,9 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 		return nil
 	}
 	targetMode := cmp.Or(m.Mode, c.cfg.Mode)
+	if targetMode == "readOnly" && m.Provider != model.ProviderCodex {
+		return invalid("choose a permission mode supported by %s before switching from readOnly", m.Provider)
+	}
 	if m.Provider == model.ProviderClaude && targetMode != "" {
 		if reason := claude.ModeLimits(claude.ConfigDir(c.cfg.Env, c.cfg.Cwd), c.cfg.Cwd)[targetMode]; reason != "" {
 			return invalid("permission mode %q is disabled: %s", targetMode, reason)
@@ -672,6 +711,7 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 		c.cfg.ServiceTier = old.ServiceTier
 	}
 	c.cfg.Traits = m.Traits
+	c.cfg.Goal = ""
 	c.cfg.Resume, c.cfg.From, c.cfg.Points = "", nil, nil
 	c.resuming, c.sent = false, nil
 	if err := d.chatStart(c); err != nil {
@@ -684,7 +724,7 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 		"serviceTier":    optional(c.cfg.ServiceTier),
 		"permissionMode": cmp.Or(c.cfg.Mode, "default"), "interactionMode": interactionMode(c.cfg.Mode),
 	})
-	c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
+	c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set, Unset: []string{"goal"}}}, session.Stamp(time.Now()))
 	c.system("Switched to " + providerName(m.Provider))
 	return nil
 }
@@ -722,7 +762,7 @@ func (c *chat) unhold() {
 // is dropped with an error, as aide drops it.
 func (d *Daemon) chatHeld(c *chat) {
 	raw := c.snap.Extra[pendingSwitch]
-	if raw == nil || c.snap.Busy() {
+	if raw == nil || c.snap.Busy() || c.compacting {
 		return
 	}
 	c.unhold()
@@ -941,6 +981,8 @@ func (c *chat) open() {
 	if !c.cfg.UsesNewProvider && web.SnapshotUsesNewProvider(snap) {
 		c.markNewProvider()
 	}
+	// Managed chat resume timers are only held in memory.
+	c.clearContinuesAt()
 	c.unsent()
 	c.syncQueue()
 	c.defaults()
@@ -954,6 +996,15 @@ func (c *chat) open() {
 		}
 	}
 	c.cut = c.reconcile("pitwall restarted during this turn", "Expired: pitwall restarted before anyone answered")
+}
+
+func (c *chat) clearContinuesAt() {
+	if c.snap.UsageLimit == nil || c.snap.UsageLimit.ContinuesAt == nil {
+		return
+	}
+	lim := *c.snap.UsageLimit
+	lim.ContinuesAt = nil
+	c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
 }
 
 // reconcile appends what the provider process, gone, left running or
@@ -1174,6 +1225,9 @@ func (d *Daemon) chatEvent(c *chat, e session.Event) {
 		if e.Limit != nil {
 			d.chatLimit(c, *e.Limit)
 		}
+	case session.EventGoal:
+		c.cfg.Goal = e.Goal
+		c.cfgDirty = true
 	case session.EventTurnCompleted:
 		d.turnEnd(c.cfg.Workspace) // before the chat reads as ready, so later edits count as the user's
 		if e.State == session.TurnCompleted {
@@ -1247,6 +1301,10 @@ func (c *chat) forget(why string, replay bool) {
 		line = "The provider continues from a text recap of this chat, not its history: "
 	}
 	c.resuming, c.cfg.Resume, c.cfg.From, c.cfg.Points = false, "", nil, nil
+	c.cfg.Goal = ""
+	if c.snap.Goal != nil {
+		c.reduce(session.Event{Type: session.EventGoal})
+	}
 	c.cfgDirty = true
 	c.recap = recap(c.snap)
 	c.system(line + why)
@@ -1628,7 +1686,7 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 	}
 	c.cfg.Held = false
 	// why: aide checks a skill against the held switch, so it waits for that switch instead of steering this turn.
-	if (how == "steer" || how == "now") && c.snap.Busy() && c.drv != nil && (m.Skill == nil || held == "") {
+	if !c.compacting && (how == "steer" || how == "now") && c.snap.Busy() && c.drv != nil && (m.Skill == nil || held == "") {
 		sm, err := provide(c.cfg.Cwd, pasteDir(c.cfg.Workspace), m)
 		if err != nil {
 			return "", "", err
@@ -1653,7 +1711,7 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 			return "", "", err
 		}
 	}
-	if how != "" || c.snap.Busy() {
+	if how != "" || c.snap.Busy() || c.compacting {
 		c.cfg.Queue = append(c.cfg.Queue, queued(m))
 		// why: a queue held at a usage limit goes when it resets and stands in for the limit resume, which would continue twice.
 		d.mu.Lock()
@@ -1798,7 +1856,7 @@ func (c *chat) prompt(m session.Message, steer bool) {
 func (d *Daemon) chatNext(ctx context.Context, c *chat) {
 	// A message that failed waits for Send now; the ones after it go on.
 	i := slices.IndexFunc(c.cfg.Queue, func(q session.QueuedMessage) bool { return q.Error == "" })
-	if c.drv == nil || c.cfg.Held || i < 0 || c.snap.Busy() {
+	if c.drv == nil || c.cfg.Held || i < 0 || c.snap.Busy() || c.compacting {
 		return
 	}
 	if why, _, until := c.wait(); why != "" {
@@ -1998,6 +2056,9 @@ func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (str
 	case "separate", "together":
 		c.cfg.Queue[i].Alone = m.Action == "separate"
 	case "steer", "now":
+		if c.compacting {
+			return "", "", session.ErrBusy
+		}
 		if !c.snap.Busy() {
 			// Send now sends this one alone, at once; the rest keep their place, and a held queue stays held.
 			c.cfg.Queue[i].Error = ""
@@ -2047,9 +2108,17 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 	if err != nil {
 		return err
 	}
-	plan := slices.ContainsFunc(c.snap.PendingApprovals, func(a session.Approval) bool {
-		return a.ID == id && a.RequestType == session.RequestPlan
-	})
+	approval := c.snap.PendingApprovals[slices.Index(ids, id)]
+	if len(m.Content) != 0 {
+		if approval.RequestType != session.RequestMCPElicitation || m.Decision != "allow" {
+			return invalid("content requires allow on an MCP form elicitation")
+		}
+		var content map[string]json.RawMessage
+		if json.Unmarshal([]byte(m.Content), &content) != nil || content == nil {
+			return invalid("MCP form content must be a JSON object")
+		}
+		dec.Content = json.RawMessage(m.Content)
+	}
 	if c.drv != nil {
 		if err := c.drv.Approve(ctx, id, dec); err != nil {
 			if errors.Is(err, session.ErrUnsupported) {
@@ -2070,7 +2139,7 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 	// Implement: the plan is approved, so the chat leaves plan mode,
 	// restoring the mode active before plan mode (or default). The answer
 	// stands either way.
-	if plan && dec.Allow && c.snap.PermissionMode == "plan" {
+	if approval.RequestType == session.RequestPlan && dec.Allow && c.snap.PermissionMode == "plan" {
 		target := cmp.Or(c.cfg.PrePlanMode, "default")
 		if err := c.set(ctx, proto.ChatSet{Chat: c.id, Mode: target}); err != nil {
 			c.system("The chat stays in plan mode: " + err.Error())
@@ -2145,6 +2214,9 @@ func (c *chat) deliver(call func() error) error {
 
 // set changes the settings in the driver, when running, and the snapshot.
 func (c *chat) set(ctx context.Context, m proto.ChatSet) error {
+	if m.Mode == "readOnly" && c.cfg.Provider != model.ProviderCodex {
+		return chatError{"unsupported", "readOnly permission mode is available on Codex"}
+	}
 	if c.cfg.Provider == model.ProviderClaude && m.Mode != "" {
 		if reason := claude.ModeLimits(claude.ConfigDir(c.cfg.Env, c.cfg.Cwd), c.cfg.Cwd)[m.Mode]; reason != "" {
 			return invalid("permission mode %q is disabled: %s", m.Mode, reason)

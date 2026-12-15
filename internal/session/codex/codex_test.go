@@ -655,7 +655,7 @@ func TestApprovalsExtra(t *testing.T) {
 	if e2.RequestType != session.RequestMCPElicitation || e2.AppName != "docs" {
 		t.Fatalf("req 2 = %+v, want mcp-elicitation docs", e2)
 	}
-	if err := d.Approve(ctx, e2.RequestID, session.Decision{Cancel: true}); err != nil {
+	if err := d.Approve(ctx, e2.RequestID, session.Decision{Allow: true, Content: json.RawMessage(`{"color":"blue","confirm":true}`)}); err != nil {
 		t.Fatal(err)
 	}
 	e3 := waitOpen(3)
@@ -669,7 +669,7 @@ func TestApprovalsExtra(t *testing.T) {
 }
 
 func TestServiceTier(t *testing.T) {
-	d, rec, _ := start(t, "service_tier.jsonl", session.Config{})
+	d, rec, _ := start(t, "service_tier.jsonl", session.Config{Traits: &session.Traits{ContextWindow: "1m"}})
 	ctx := context.Background()
 	if err := d.Set(ctx, session.Settings{ServiceTier: "fast"}); err != nil {
 		t.Fatalf("Set serviceTier: %v", err)
@@ -687,6 +687,10 @@ func TestExplicitDefaultModeCompatibility(t *testing.T) {
 	ap, rev, sb, sp := modePolicy("default")
 	if ap != "on-request" || rev != "" || sb != "workspace-write" || sp["type"] != "workspaceWrite" {
 		t.Fatalf("modePolicy(default) = (%q, %q, %q, %v), want on-request/workspace-write", ap, rev, sb, sp)
+	}
+	ap, rev, sb, sp = modePolicy("readOnly")
+	if ap != "untrusted" || rev != "user" || sb != "read-only" || sp["type"] != "readOnly" {
+		t.Fatalf("modePolicy(readOnly) = (%q, %q, %q, %v)", ap, rev, sb, sp)
 	}
 }
 
@@ -766,7 +770,7 @@ func TestDocumentInputExtraction(t *testing.T) {
 }
 
 func TestCompactAndGoalRPCs(t *testing.T) {
-	d, _, _ := start(t, "compact_goal.jsonl", session.Config{})
+	d, events, dir := startFrom(t, "compact_goal.jsonl", session.Config{}, session.Origin{Resume: "thr_cg"})
 	ctx := context.Background()
 	comp, ok := any(d).(interface {
 		Compact(context.Context, string) error
@@ -784,14 +788,40 @@ func TestCompactAndGoalRPCs(t *testing.T) {
 	if err := comp.Compact(ctx, "keep tests"); !errors.Is(err, session.ErrUnsupported) {
 		t.Fatalf("Compact with instructions = %v, want ErrUnsupported", err)
 	}
-	if err := comp.Compact(ctx, ""); err != nil {
-		t.Fatalf("Compact: %v", err)
+	finished := make(chan error, 1)
+	go func() { finished <- comp.Compact(ctx, "") }()
+	events.waitN(t, session.EventTurnStarted, 1)
+	select {
+	case err := <-finished:
+		t.Fatalf("Compact returned at acknowledgement: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	if err := os.WriteFile(filepath.Join(dir, "finish-compaction"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("Compact: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("compaction completion did not unblock Compact")
 	}
 	if err := gs.SetGoal(ctx, "Keep tests green"); err != nil {
 		t.Fatalf("SetGoal: %v", err)
 	}
 	if err := gs.SetGoal(ctx, ""); err != nil {
 		t.Fatalf("SetGoal clear: %v", err)
+	}
+	events.waitN(t, session.EventGoal, 3)
+	var goals []string
+	for _, event := range events.all() {
+		if event.Type == session.EventGoal {
+			goals = append(goals, event.Goal)
+		}
+	}
+	if !slices.Equal(goals, []string{"From the resumed thread", "Updated by Codex", ""}) {
+		t.Fatalf("goal notifications = %q", goals)
 	}
 	if err := d.Close(ctx); err != nil {
 		t.Fatal(err)

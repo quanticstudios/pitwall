@@ -302,6 +302,7 @@ func TestNewSessionEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(d.shutdown)
 	vars := []string{"PITWALL_GUARD=1", "CLAUDE_CONFIG_DIR=" + hookedDir(t), "FOO=bar"}
 	must(t, d.handle(context.Background(), proto.NewSession{Cwd: t.TempDir(), Cmd: []string{"claude"}, Env: vars}))
 	if got := f.pane(0).cfg.Env; !slices.Equal(got[len(got)-3:], vars) {
@@ -312,9 +313,11 @@ func TestNewSessionEnv(t *testing.T) {
 	d.mu.Unlock()
 	st.Panes[0].Provider, st.Panes[0].SessionID = model.ProviderClaude, "s"
 	restarted := &fakes{saved: st, statsCalls: map[string]int{}}
-	if _, err := NewWith(restarted.options()); err != nil {
+	restored, err := NewWith(restarted.options())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(restored.shutdown)
 	if got := restarted.pane(0).cfg; !slices.Contains(got.Cmd, "--resume") || !slices.Equal(got.Env[len(got.Env)-3:], vars) {
 		t.Fatalf("restored %q with %q, want %q", got.Cmd, got.Env, vars)
 	}

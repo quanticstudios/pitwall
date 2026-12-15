@@ -41,7 +41,8 @@ func TestDaemonSendKeyModesAndGuard(t *testing.T) {
 	if r := c.next(t); r["ok"] != true {
 		t.Fatalf("sendKey app cursor failed: %v", r)
 	}
-	if got, want := p1.got(), "\x1bOA"; got != want {
+	if want := "\x1bOA"; gotAfter(t, p1, 0, len(want)) != want {
+		got := p1.got()
 		t.Fatalf("app cursor bytes = %q, want %q", got, want)
 	}
 
@@ -54,7 +55,8 @@ func TestDaemonSendKeyModesAndGuard(t *testing.T) {
 	if r := c.next(t); r["ok"] != true {
 		t.Fatalf("sendKey kitty failed: %v", r)
 	}
-	if got, want := p1.got(), "\x1b[27;1u\x1b[9;2u"; got != want {
+	if want := "\x1b[27;1u\x1b[9;2u"; gotAfter(t, p1, 0, len(want)) != want {
+		got := p1.got()
 		t.Fatalf("kitty bytes = %q, want %q", got, want)
 	}
 

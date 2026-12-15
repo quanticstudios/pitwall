@@ -173,8 +173,9 @@ type Server struct {
 	// starts a session with its token at POST /api/web, and the session
 	// gets the bundle at /app/, its bootstrap at /_pitwall/bootstrap, and
 	// the web protocol at WS, served at /ws.
-	Web *web.Client
-	WS  http.Handler
+	Web       *web.Client
+	WS        http.Handler
+	WebUpload http.Handler
 
 	// Version is the daemon's build, as pitwall version prints it; the
 	// stream's hello names it.
@@ -399,6 +400,11 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /app/", http.StripPrefix("/app", s.Web.Bundle()))
 		mux.Handle("GET /_pitwall/bootstrap", sameOrigin(http.HandlerFunc(s.Web.Bootstrap)))
 		mux.Handle("GET /ws", sameOrigin(s.WS))
+	}
+	if s.WebUpload != nil {
+		mux.Handle("POST /_pitwall/upload", sameOrigin(s.authed(func(w http.ResponseWriter, r *http.Request, _ Device) {
+			s.WebUpload.ServeHTTP(w, r)
+		}, true)))
 	}
 	mux.Handle("GET /api/push", sameOrigin(s.authed(func(w http.ResponseWriter, r *http.Request, d Device) {
 		key, err := VAPIDKey(s.Dir)
@@ -626,10 +632,18 @@ func (s *Server) fail(what string, r *http.Request) {
 
 var errLimited = errors.New("too many failed attempts; try again in a minute")
 
-func (s *Server) authed(h func(http.ResponseWriter, *http.Request, Device)) http.HandlerFunc {
+// authed can also accept a full web client's bearer and cookie on routes
+// that the bundle uses.
+func (s *Server) authed(h func(http.ResponseWriter, *http.Request, Device), webSession ...bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		token, hasBearer := strings.CutPrefix(auth, "Bearer ")
+		if len(webSession) > 0 && webSession[0] && s.Web != nil && hasBearer {
+			if owner, ok := s.Web.SessionOwner(r, token); ok {
+				h(w, r, Device{ID: owner})
+				return
+			}
+		}
 		// Without a paired-device token, fall back to Tailscale WhoIs when configured.
 		if (!hasBearer || token == "") && s.Authorize != nil {
 			// why: Tailscale identity needs no Authorization header, so enforce same-origin to stop cross-site requests.

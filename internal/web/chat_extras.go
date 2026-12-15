@@ -13,8 +13,10 @@ import (
 )
 
 // MaxUploadBytes bounds one HTTP upload on POST /_pitwall/upload (PG-9).
-// A var for tests.
-var MaxUploadBytes int64 = 20 << 20
+const MaxUploadBytes int64 = 20 << 20
+
+// Both web listeners share the budget for buffering request bodies.
+var uploadsInFlight = make(chan struct{}, 4)
 
 // AttachmentUploader is implemented by a Chats that accepts binary uploads
 // over POST /_pitwall/upload so large images and PDFs bypass WS frame limits.
@@ -37,6 +39,8 @@ type ModelInfo struct {
 	Efforts       []string          `json:"efforts,omitempty"`
 	DefaultEffort string            `json:"defaultEffort,omitempty"`
 	Capabilities  ModelCapabilities `json:"capabilities,omitempty"`
+	Description   string            `json:"description,omitempty"`
+	CurrentEffort string            `json:"currentEffort,omitempty"`
 }
 
 // ModelCapabilities reports optional features supported by a model.
@@ -136,6 +140,10 @@ func (s *Server) extraChatCommand(c *conn, typ, id string, msg []byte) bool {
 				return true
 			}
 		}
+		if m.Action == "schedule" && m.At != "" && at.IsZero() {
+			c.reply(result(id, "invalid", "at must be in the future"))
+			return true
+		}
 		continuesAt, err := lr.LimitResume(context.Background(), m.SessionID, m.Action, at, m.SnoozeSeconds)
 		if err != nil {
 			c.reply(result(id, code(err), err.Error()))
@@ -185,16 +193,18 @@ func (s *Server) extraChatCommand(c *conn, typ, id string, msg []byte) bool {
 				c.reply(ok(id, "", map[string]any{"answer": ans}))
 			}()
 		case "compact":
-			turn, note, err := sl.Compact(context.Background(), m.SessionID, m.Instructions)
-			if err != nil {
-				c.reply(result(id, code(err), err.Error()))
-				return true
-			}
-			var data map[string]any
-			if turn != "" {
-				data = map[string]any{"turnId": turn}
-			}
-			c.reply(ok(id, note, data))
+			go func() {
+				turn, note, err := sl.Compact(context.Background(), m.SessionID, m.Instructions)
+				if err != nil {
+					c.reply(result(id, code(err), err.Error()))
+					return
+				}
+				var data map[string]any
+				if turn != "" {
+					data = map[string]any{"turnId": turn}
+				}
+				c.reply(ok(id, note, data))
+			}()
 		case "setGoal":
 			if err := sl.SetGoal(context.Background(), m.SessionID, m.Goal); err != nil {
 				c.reply(result(id, code(err), err.Error()))
@@ -300,15 +310,19 @@ func (s *Server) extraChatCommand(c *conn, typ, id string, msg []byte) bool {
 	return true
 }
 
-// upload handles POST /_pitwall/upload?sessionId=<id>&name=<name> with
-// Bearer token auth (same token scope as WebSocket hello) and MaxUploadBytes
-// enforcement (PG-9).
+// upload authenticates uploads to the loopback web listener.
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	tok, hasPrefix := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !hasPrefix || !s.check(tok) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	s.Upload(w, r)
+}
+
+// Upload handles POST /_pitwall/upload once the caller has checked the
+// request's credentials and origin.
+func (s *Server) Upload(w http.ResponseWriter, r *http.Request) {
 	up, ok := s.Chats.(AttachmentUploader)
 	if !ok {
 		http.Error(w, "uploads unsupported", http.StatusNotImplemented)
@@ -319,6 +333,17 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	if sessionID == "" {
 		http.Error(w, "missing sessionId", http.StatusBadRequest)
 		return
+	}
+	select {
+	case uploadsInFlight <- struct{}{}:
+		defer func() { <-uploadsInFlight }()
+	default:
+		http.Error(w, "too many concurrent uploads", http.StatusTooManyRequests)
+		return
+	}
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(30 * time.Second)); err == nil {
+		defer rc.SetReadDeadline(time.Time{})
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, MaxUploadBytes)
 	data, err := io.ReadAll(r.Body)
@@ -341,8 +366,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	uploadID, kind, mime, err := up.UploadAttachment(r.Context(), sessionID, name, r.Header.Get("Content-Type"), data)
 	if err != nil {
 		status := http.StatusBadRequest
-		if code(err) == "not-found" {
+		switch code(err) {
+		case "not-found":
 			status = http.StatusNotFound
+		case "upload-quota":
+			status = http.StatusRequestEntityTooLarge
 		}
 		http.Error(w, err.Error(), status)
 		return

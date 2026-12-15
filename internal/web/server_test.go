@@ -2,6 +2,7 @@ package web
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -409,5 +410,114 @@ func TestKeepaliveTimeout(t *testing.T) {
 		if time.Now().After(wait) {
 			t.Fatal("silent client was not closed after pongTimeout")
 		}
+	}
+}
+
+type gatedUploadChats struct {
+	*fakeChats
+	admitted chan struct{}
+	release  chan struct{}
+}
+
+func (f gatedUploadChats) UploadAttachment(context.Context, string, string, string, []byte) (string, string, string, error) {
+	f.admitted <- struct{}{}
+	<-f.release
+	return "up-1", "document", "text/plain", nil
+}
+
+func TestUploadConcurrencyLimit(t *testing.T) {
+	f := gatedUploadChats{
+		fakeChats: newFakeChats(t),
+		admitted:  make(chan struct{}, cap(uploadsInFlight)+1),
+		release:   make(chan struct{}),
+	}
+	defer func() {
+		select {
+		case <-f.release:
+		default:
+			close(f.release)
+		}
+	}()
+	local := (&Server{Chats: f, Token: fixed(goodToken)}).Handler()
+	remote := (&Server{Chats: f}).Upload
+	request := func() *http.Request {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:8080/_pitwall/upload?sessionId=chat-1", strings.NewReader("one"))
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{Port: 8080}))
+		req.Header.Set("Authorization", "Bearer "+goodToken)
+		return req
+	}
+	responses := make(chan int, cap(uploadsInFlight))
+	for range cap(uploadsInFlight) {
+		go func() {
+			w := httptest.NewRecorder()
+			local.ServeHTTP(w, request())
+			responses <- w.Code
+		}()
+	}
+	deadline := time.After(5 * time.Second)
+	for range cap(uploadsInFlight) {
+		select {
+		case <-f.admitted:
+		case status := <-responses:
+			t.Fatalf("local upload refused before the cap: %d", status)
+		case <-deadline:
+			t.Fatal("local uploads never reached the uploader")
+		}
+	}
+	extra := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		remote(w, request())
+		extra <- w.Code
+	}()
+	select {
+	case status := <-extra:
+		if status != http.StatusTooManyRequests {
+			t.Fatalf("remote upload at capacity = %d", status)
+		}
+	case <-f.admitted:
+		t.Fatal("remote upload was admitted despite the occupied local upload slots")
+	case <-deadline:
+		t.Fatal("remote upload did not return")
+	}
+	close(f.release)
+	for range cap(uploadsInFlight) {
+		if status := <-responses; status != http.StatusOK {
+			t.Fatalf("admitted upload = %d", status)
+		}
+	}
+	w := httptest.NewRecorder()
+	remote(w, request())
+	if w.Code != http.StatusOK {
+		t.Fatalf("upload after capacity frees = %d", w.Code)
+	}
+}
+
+type fileListingChats struct {
+	*fakeChats
+	dir string
+}
+
+func (f fileListingChats) Tab(string) (string, string, error) { return f.dir, "tab", nil }
+
+func TestListFilesBusyAtCapacity(t *testing.T) {
+	s, hs := newServer(t, fixed(goodToken))
+	s.Chats = fileListingChats{newFakeChats(t), t.TempDir()}
+	c, _ := dial(t, hs, "", "")
+	c.send(t, hi(goodToken, Protocol))
+	if got := c.json(t); got["type"] != "welcome" {
+		t.Fatalf("hello: %v", got)
+	}
+	for range cap(listFilesInFlight) {
+		listFilesInFlight <- struct{}{}
+	}
+	defer func() {
+		for range cap(listFilesInFlight) {
+			<-listFilesInFlight
+		}
+	}()
+	c.send(t, map[string]string{"type": "listFiles", "id": "1", "sessionId": "chat-1"})
+	if got := c.json(t); got["code"] != "busy" {
+		t.Fatalf("listFiles at capacity: %v", got)
 	}
 }

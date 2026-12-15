@@ -322,6 +322,11 @@ func next(s Snapshot, e Event) (Snapshot, bool) {
 		if len(e.Commands) > 0 {
 			n.Commands = e.Commands
 		}
+	case EventGoal:
+		n.Goal = nil
+		if e.Goal != "" {
+			n.Goal = ptr(e.Goal)
+		}
 	case EventSettings:
 		if e.Model != "" {
 			n.Model = ptr(e.Model)
@@ -466,6 +471,7 @@ func diff(s, n Snapshot) ([]Delta, bool) {
 		x.SessionState, x.Running, x.Detail, x.LastCompletedAt = "", false, nil, nil
 		x.Usage, x.UsageReports, x.UsageSummary, x.LastError, x.LastErrorAt = nil, nil, nil, nil, nil
 		x.Commands, x.Model, x.PermissionMode, x.InteractionMode = nil, nil, "", ""
+		x.Goal = nil
 		return x
 	}
 	if !reflect.DeepEqual(rest(s), rest(n)) {
@@ -542,6 +548,13 @@ func diff(s, n Snapshot) ([]Delta, bool) {
 	}
 	if !eq(s.Model, n.Model) {
 		patch["model"] = n.Model
+	}
+	if !eq(s.Goal, n.Goal) {
+		if n.Goal == nil {
+			drop = append(drop, "goal")
+		} else {
+			patch["goal"] = n.Goal
+		}
 	}
 	if s.PermissionMode != n.PermissionMode || s.InteractionMode != n.InteractionMode {
 		patch["permissionMode"], patch["interactionMode"] = n.PermissionMode, n.InteractionMode

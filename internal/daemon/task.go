@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -212,6 +213,10 @@ func (d *Daemon) worktreeSetup(id string, typed []byte, problems []error) error 
 // name (from.Name() when "") and from, and copies and links [worktrees] files
 // into it. problems are what went wrong once git had made it.
 func (d *Daemon) worktree(ctx context.Context, root, name string, from model.WorktreeFrom) (path, branch string, wt config.WorktreeSettings, problems []error, err error) {
+	return d.prepareNewWorktree(ctx, root, name, from, nil)
+}
+
+func (d *Daemon) prepareNewWorktree(ctx context.Context, root, name string, from model.WorktreeFrom, created func(string, fs.FileInfo)) (path, branch string, wt config.WorktreeSettings, problems []error, err error) {
 	if d.o.Worktrees != nil {
 		var probs []config.Problem
 		wt, probs = d.o.Worktrees(root)
@@ -229,7 +234,7 @@ func (d *Daemon) worktree(ctx context.Context, root, name string, from model.Wor
 		return path, branch, wt, nil, err
 	}
 	if d.o.Worktrees != nil {
-		if err := prepareWorktree(root, path, wt); err != nil {
+		if err := prepareWorktreeFiles(root, path, wt, created); err != nil {
 			problems = append(problems, err)
 		}
 	}

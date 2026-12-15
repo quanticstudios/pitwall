@@ -90,6 +90,9 @@ func TestCheckStart(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			git(repo, "remote", "set-url", "origin", cmp.Or(c.origin, "ok")+":"+origin)
+			if c.name == "not on PATH" {
+				t.Setenv("PATH", bin)
+			}
 			got := CheckStart(context.Background(), c.check)
 			if len(got) != len(c.want) {
 				t.Fatalf("problems %+v, want %q", got, c.want)

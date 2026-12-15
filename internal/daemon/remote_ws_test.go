@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
@@ -36,12 +38,12 @@ func TestServeRemoteWebCapabilities(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bundle, "index.html"), []byte("ok"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	d := &Daemon{
-		o: Options{
-			RemoteDir: remoteDir,
-			Usage:     func(time.Time) web.Usage { return web.Usage{} },
-		},
-	}
+	d, _, stopDaemon := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		o.RemoteDir = remoteDir
+		o.Usage = func(time.Time) web.Usage { return web.Usage{} }
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: &stubProvider{}}
+	})
+	t.Cleanup(stopDaemon)
 	stop := d.serveRemote(phone{
 		RemoteSettings: config.RemoteSettings{Enabled: true, Listen: addr},
 		Bundle:         bundle,
@@ -181,7 +183,7 @@ func TestServeRemoteWebCapabilities(t *testing.T) {
 			caps = append(caps, s)
 		}
 	}
-	for _, want := range []string{"subscribeSessions", "subscribe", "listSessions", "readUsage"} {
+	for _, want := range []string{"subscribeSessions", "subscribe", "listSessions", "readUsage", "uploadAttachments"} {
 		if !slices.Contains(caps, want) {
 			t.Fatalf("capabilities %v missing %q", caps, want)
 		}
@@ -191,5 +193,49 @@ func TestServeRemoteWebCapabilities(t *testing.T) {
 	res := readWS()
 	if res["type"] != "result" || res["id"] != "1" || res["ok"] != true {
 		t.Fatalf("listSessions returned %v, want ok=true", res)
+	}
+
+	writeWS(map[string]any{"type": "start", "id": "2", "dir": t.TempDir(), "provider": "claude", "prompt": "hello"})
+	res = readWS()
+	id, _ := at(res, "data.sessionId").(string)
+	if res["ok"] != true || id == "" {
+		t.Fatalf("start: %v", res)
+	}
+	for _, tc := range []struct {
+		name, token, origin string
+		client              *http.Client
+		want                int
+	}{
+		{"unpaired", "", base, hc, http.StatusUnauthorized},
+		{"cross origin", paired.Token, "http://example.test", hc, http.StatusForbidden},
+		{"bootstrap bearer without cookie", boot.Token, base, &http.Client{Timeout: 5 * time.Second}, http.StatusUnauthorized},
+		{"paired device", paired.Token, base, hc, http.StatusOK},
+		{"bootstrapped client", boot.Token, base, hc, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest("POST", base+"/_pitwall/upload?sessionId="+id+"&name=shot.png", strings.NewReader(string(png)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Origin", tc.origin)
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			response, err := tc.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != tc.want {
+				body, _ := io.ReadAll(response.Body)
+				t.Fatalf("upload = %d (%s), want %d", response.StatusCode, body, tc.want)
+			}
+			if tc.want == http.StatusOK {
+				var upload struct{ UploadID string }
+				if err := json.NewDecoder(response.Body).Decode(&upload); err != nil || !validUploadID(upload.UploadID) {
+					t.Fatalf("upload response = %+v, %v", upload, err)
+				}
+			}
+		})
 	}
 }

@@ -161,6 +161,7 @@ func (d *Daemon) serveRemote(s phone) (stop func()) {
 		rs.Web = &web.Client{Dir: s.Bundle, Live: func(id string) bool { return remote.Paired(d.o.RemoteDir, id) }}
 		ws = &web.Server{Version: Build, Client: rs.Web, Chats: chatHub{d}, Fleet: ctlHub{d}, HostCheck: ctlHub{d}, Usage: d.o.Usage}
 		rs.WS = ws.WebSocket()
+		rs.WebUpload = http.HandlerFunc(ws.Upload)
 	}
 	srv := &http.Server{Handler: rs.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(ln)

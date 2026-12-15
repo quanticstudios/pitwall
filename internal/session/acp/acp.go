@@ -29,12 +29,20 @@ type Provider struct {
 var _ session.Provider = Provider{}
 var _ session.Driver = (*driver)(nil)
 
+// ValidateLaunchSettings checks settings before the daemon creates a workspace.
+func (Provider) ValidateLaunchSettings(tier string, traits *session.Traits) error {
+	if unsupportedTierOrTrait(tier, traits) {
+		return fmt.Errorf("ACP traits/serviceTier: %w", session.ErrUnsupported)
+	}
+	return nil
+}
+
 func (p Provider) Start(ctx context.Context, cfg session.Config, from session.Origin, emit func(session.Event)) (session.Driver, error) {
 	if from.Fork || from.At != "" {
 		return nil, fmt.Errorf("ACP fork and rewind: %w", session.ErrUnsupported)
 	}
-	if unsupportedTierOrTrait(cfg.ServiceTier, cfg.Traits) {
-		return nil, fmt.Errorf("ACP traits/serviceTier: %w", session.ErrUnsupported)
+	if err := p.ValidateLaunchSettings(cfg.ServiceTier, cfg.Traits); err != nil {
+		return nil, err
 	}
 	if !filepath.IsAbs(cfg.Cwd) {
 		return nil, fmt.Errorf("ACP cwd must be absolute")
@@ -346,7 +354,7 @@ func (d *driver) Approve(ctx context.Context, id string, decision session.Decisi
 		d.mu.Unlock()
 		return &session.ProviderError{Op: "approve", Message: "request is no longer pending"}
 	}
-	if len(decision.Input) > 0 || decision.Reason != "" {
+	if decision.Always || decision.Cancel || len(decision.Input) > 0 || decision.Reason != "" {
 		d.mu.Unlock()
 		return session.ErrUnsupported
 	}
@@ -493,7 +501,18 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 func (d *driver) ModelOptions() [][2]string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return slices.Clone(d.s.modelChoices)
+	var out [][2]string
+	for _, m := range d.s.models {
+		out = append(out, [2]string{m.ID, m.Name})
+	}
+	return out
+}
+
+// ModelCatalog includes metadata that ACP advertises for the current session.
+func (d *driver) ModelCatalog() []ModelInfo {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.s.models)
 }
 
 func (d *driver) queueReply(id json.RawMessage, result any) {
