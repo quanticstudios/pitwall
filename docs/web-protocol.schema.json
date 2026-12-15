@@ -382,9 +382,6 @@
         },
         {
           "$ref": "#/$defs/checkpointDiffNumstatResult"
-        },
-        {
-          "$ref": "#/$defs/worktreeSetupProgress"
         }
       ]
     },
@@ -1574,12 +1571,10 @@
             "worktree": {"$ref": "#/$defs/worktreeInfo", "description": "queryWorktree"},
             "orphans": {"type": "array", "items": {"$ref": "#/$defs/orphanWorktree"}, "description": "listOrphanWorktrees"},
             "issues": {"type": "array", "items": {"type": "string"}, "description": "listOrphanWorktrees: repos that could not be read."},
-            "confirm": {"$ref": "#/$defs/confirmation", "description": "removeWorktree, deleteChat and worktreeSetup without confirm"},
+            "confirm": {"$ref": "#/$defs/confirmation", "description": "removeWorktree and deleteChat without confirm"},
             "removal": {"$ref": "#/$defs/worktreeRemoval", "description": "removeWorktree"},
-            "setupRun": {"$ref": "#/$defs/worktreeSetupRun", "description": "worktreeSetup"},
             "worktreeConfig": {"$ref": "#/$defs/worktreeConfigResult", "description": "worktreeConfig and setWorktreeConfig"},
             "transcripts": {"type": "array", "items": {"$ref": "#/$defs/transcript"}, "description": "listTranscripts"},
-            "handoff": {"$ref": "#/$defs/handoffExport", "description": "exportHandoff"},
             "chats": {
               "type": "array",
               "items": {
@@ -7475,7 +7470,7 @@
       "additionalProperties": false
     },
     "worktreeSetup": {
-      "description": "Runs this machine's [worktrees] setup command in a live chat's worktree, with worktreeSetupProgress frames. Two steps: a preview, then confirm, for the worktree's state then; checked again right before the command starts (threads PG-03).",
+      "description": "Would run this machine's [worktrees] setup command in a live chat's worktree (threads PG-03). pitwall answers unsupported and does not list it in capabilities: a web client cannot approve a command that runs in files an agent wrote.",
       "type": "object",
       "required": [
         "type",
@@ -7501,7 +7496,7 @@
       "additionalProperties": false
     },
     "cancelWorktreeSetup": {
-      "description": "Stops the chat's running worktreeSetup, which then answers canceled.",
+      "description": "Would stop the chat's running worktreeSetup. pitwall answers unsupported, as for worktreeSetup.",
       "type": "object",
       "required": [
         "type",
@@ -7688,7 +7683,7 @@
       "additionalProperties": false
     },
     "exportHandoff": {
-      "description": "A chat as an import command takes it, with its folder's commits as a git bundle and its uncommitted changes as a patch (threads PG-13).",
+      "description": "Would give a chat as an import command takes it, with its folder's commits and uncommitted changes (threads PG-13). pitwall answers unsupported and does not list it in capabilities: a chat's folder is not yet confined to repos a web client may read.",
       "type": "object",
       "required": [
         "type",
@@ -7735,41 +7730,6 @@
       },
       "additionalProperties": false
     },
-    "worktreeSetupProgress": {
-      "description": "worktreeSetup's progress, sent to the client that asked, with its id.",
-      "type": "object",
-      "required": [
-        "type",
-        "id",
-        "sessionId",
-        "phase"
-      ],
-      "properties": {
-        "type": {
-          "const": "worktreeSetupProgress"
-        },
-        "id": {
-          "type": "string"
-        },
-        "sessionId": {
-          "type": "string"
-        },
-        "phase": {
-          "enum": [
-            "running",
-            "output"
-          ]
-        },
-        "setup": {
-          "type": "string"
-        },
-        "output": {
-          "type": "string",
-          "description": "The last 8 KiB of the output so far."
-        }
-      },
-      "additionalProperties": false
-    },
     "worktreeInfo": {
       "description": "queryWorktree's answer. Only path, owned and archived when the folder is not a worktree pitwall made.",
       "type": "object",
@@ -7812,11 +7772,11 @@
         },
         "teardown": {
           "type": "string",
-          "description": "The teardown from this machine's config that removal runs; \"\" for none."
+          "description": "Always \"\": a web client's removal runs no teardown."
         },
         "teardownSkipped": {
           "type": "string",
-          "description": "A teardown removal does not run: the repo's own, which runs only from a terminal."
+          "description": "The teardown removal from the sidebar would run, which a web client's removal does not."
         },
         "setup": {
           "type": "string"
@@ -7885,8 +7845,7 @@
         "command": {
           "enum": [
             "removeWorktree",
-            "deleteChat",
-            "worktreeSetup"
+            "deleteChat"
           ]
         },
         "sessionId": {
@@ -7959,28 +7918,6 @@
           "items": {
             "type": "string"
           }
-        }
-      },
-      "additionalProperties": false
-    },
-    "worktreeSetupRun": {
-      "description": "worktreeSetup's answer: ran is false when no setup command is set.",
-      "type": "object",
-      "required": [
-        "ran"
-      ],
-      "properties": {
-        "ran": {
-          "type": "boolean"
-        },
-        "setup": {
-          "type": "string"
-        },
-        "exitCode": {
-          "type": "integer"
-        },
-        "output": {
-          "type": "string"
         }
       },
       "additionalProperties": false
@@ -8152,95 +8089,6 @@
         "sizeBytes": {
           "type": "integer",
           "minimum": 0
-        }
-      },
-      "additionalProperties": false
-    },
-    "handoffGit": {
-      "description": "exportHandoff's git: bundle and patch are base64.",
-      "type": "object",
-      "required": [
-        "head"
-      ],
-      "properties": {
-        "branch": {
-          "type": "string"
-        },
-        "head": {
-          "type": "string"
-        },
-        "base": {
-          "type": "string"
-        },
-        "bundle": {
-          "type": "string"
-        },
-        "patch": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false
-    },
-    "handoffChat": {
-      "description": "exportHandoff's chat: the fields of an import command.",
-      "type": "object",
-      "required": [
-        "sessionId",
-        "dir",
-        "provider",
-        "snapshot"
-      ],
-      "properties": {
-        "sessionId": {
-          "type": "string"
-        },
-        "dir": {
-          "type": "string"
-        },
-        "provider": {
-          "type": "string",
-          "description": "The chat's provider: claude, codex, antigravity or an ACP agent's."
-        },
-        "model": {
-          "type": "string"
-        },
-        "effort": {
-          "type": "string"
-        },
-        "permissionMode": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "pinned": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string"
-        },
-        "updatedAt": {
-          "type": "string"
-        },
-        "snapshot": {
-          "type": "object",
-          "description": "The chat's snapshot (#/$defs/snapshot), as import takes it."
-        }
-      },
-      "additionalProperties": false
-    },
-    "handoffExport": {
-      "description": "exportHandoff's answer. git is there when the chat's folder is in a repo.",
-      "type": "object",
-      "required": [
-        "chat"
-      ],
-      "properties": {
-        "chat": {
-          "$ref": "#/$defs/handoffChat"
-        },
-        "git": {
-          "$ref": "#/$defs/handoffGit"
         }
       },
       "additionalProperties": false

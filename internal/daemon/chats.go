@@ -421,8 +421,8 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 			return cause
 		}
 		if wt.Setup != "" {
-			// A chat tab has no shell to type setup into: the web protocol's worktreeSetup runs this machine's setup once a person confirms it (web_worktree.go).
-			problems = append(problems, errors.New("setup not run: run it with worktreeSetup"))
+			// shortcut: a chat tab has no shell to type setup into, so it does not run; add a runner and the repo's ask (docs/managed-sessions.md, attach).
+			problems = append(problems, errors.New("setup not run: chats do not run worktree setup yet"))
 		}
 		if len(problems) > 0 {
 			note = fmt.Sprintf("worktree %s is ready, but: %v", path, errors.Join(problems...))
@@ -597,7 +597,8 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 		err = d.addSession(ctx, proto.NewSession{Cwd: cfg.Cwd}, "", nil, func(w *model.Workspace) {
 			w.Chat = c.id
 			// An imported chat is pitwall's from here: an import no longer replaces it.
-			cfg.Workspace, cfg.Imported, cfg.Updated = w.ID, false, time.Now()
+			// An archive imported before ImportedCwd existed says so by Imported alone.
+			cfg.Workspace, cfg.Imported, cfg.ImportedCwd, cfg.Updated = w.ID, false, cfg.ImportedCwd || cfg.Imported, time.Now()
 			c.cfg = cfg
 			c.usesNewProvider.Store(cfg.UsesNewProvider)
 			c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode,

@@ -46,7 +46,8 @@ func TestOwned(t *testing.T) {
 }
 
 // TestReadTreeState: the branch comes by its full name though a tag has
-// the same short one, Unreached takes only that full name, the key
+// the same short one, Unreached takes only that full name and counts no
+// checkpoint, the key
 // changes with staged content alone, and reading writes no index.
 func TestReadTreeState(t *testing.T) {
 	ctx := context.Background()
@@ -70,6 +71,17 @@ func TestReadTreeState(t *testing.T) {
 	if _, err := Unreached(ctx, root, st.Head, "feat"); err == nil {
 		t.Fatal("a short branch name was taken")
 	}
+	// Checkpoint and base refs go with the tab: they keep nothing.
+	runGit(t, root, "update-ref", "refs/pitwall/turns/tab1/1", st.Head)
+	runGit(t, root, "update-ref", "refs/pitwall/base/tab1", st.Head)
+	if got, err := Unreached(ctx, root, st.Head, st.BranchRef); err != nil || len(got) != 1 {
+		t.Fatalf("unreached with checkpoints %q %v", got, err)
+	}
+	runGit(t, root, "update-ref", "refs/pitwall/recovered/feat-1", st.Head)
+	if got, err := Unreached(ctx, root, st.Head, st.BranchRef); err != nil || len(got) != 0 {
+		t.Fatalf("unreached with a recovery ref %q %v", got, err)
+	}
+	runGit(t, root, "update-ref", "-d", "refs/pitwall/recovered/feat-1")
 
 	// A staged change of the same size and time as the one before it.
 	file := filepath.Join(feat, "file.txt")

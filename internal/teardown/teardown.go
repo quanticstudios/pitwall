@@ -52,21 +52,6 @@ func Run(ctx context.Context, path string, s config.WorktreeSettings, ports mode
 	return record(notice), nil
 }
 
-// SetupTimeout is the maximum time a worktree setup command may run.
-const SetupTimeout = 15 * time.Minute
-
-var errSetupTimeout = errors.New("15 minute setup limit reached")
-
-// Setup runs a worktree's setup command in path with its port
-// environment, as Run runs teardown, and returns the tail of its output.
-// progress, when set, gets the tail as it grows, at most every 250 ms.
-// Approving a repo's command is the caller's.
-func Setup(ctx context.Context, path, command string, ports model.PortBlock, progress func(tail string)) (string, error) {
-	out := &tail{progress: progress}
-	err := run(ctx, path, command, ports, SetupTimeout, errSetupTimeout, out)
-	return strings.TrimSpace(string(out.data)), err
-}
-
 // run runs command with sh in path, with ports' environment in place of
 // the daemon's, until it exits, ctx ends or limit passes; out gets what it
 // prints.
@@ -96,7 +81,7 @@ func run(ctx context.Context, path, command string, ports model.PortBlock, limit
 	return err
 }
 
-// keptEnv are the variables setup and teardown keep from the daemon's
+// keptEnv are the variables teardown keeps from the daemon's
 // environment: what a shell and a toolchain need to start. Tokens and
 // keys the daemon was started with stay out of code a branch can change.
 var keptEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR",
@@ -111,14 +96,9 @@ func minimalEnv(env []string) []string {
 }
 
 // tail keeps the last 8 KiB written. exec writes from one goroutine.
-type tail struct {
-	data     []byte
-	progress func(string)
-	sent     time.Time
-}
+type tail struct{ data []byte }
 
 func (t *tail) Write(p []byte) (int, error) {
-	defer t.report()
 	const limit = 8192
 	n := len(p)
 	if len(p) >= limit {
@@ -127,14 +107,6 @@ func (t *tail) Write(p []byte) (int, error) {
 		t.data = append(t.data[max(0, len(t.data)+len(p)-limit):], p...)
 	}
 	return n, nil
-}
-
-func (t *tail) report() {
-	if t.progress == nil || time.Since(t.sent) < 250*time.Millisecond {
-		return
-	}
-	t.sent = time.Now()
-	t.progress(string(t.data))
 }
 
 // record keeps the full command and tail readable when the GUI notice wraps.

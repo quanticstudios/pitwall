@@ -146,7 +146,8 @@ func ReadTreeState(ctx context.Context, path string) (TreeState, error) {
 // Unreached lists, as "<id> <subject>", up to 50 commits of head that no
 // ref of root reaches, with ref except (a full name, refs/heads/<branch>)
 // left out when set: what removing a worktree at head, and deleting
-// branch except, would leave behind.
+// branch except, would leave behind. Checkpoint and base refs do not
+// count: closing the worktree's tab deletes them.
 func Unreached(ctx context.Context, root, head, except string) ([]string, error) {
 	if !isCommitID(head) {
 		return nil, fmt.Errorf("head %q is not a commit id", head)
@@ -158,7 +159,7 @@ func Unreached(ctx context.Context, root, head, except string) ([]string, error)
 	if except != "" {
 		args = append(args, "--exclude="+except)
 	}
-	args = append(args, "--single-worktree", "--all")
+	args = append(args, "--exclude=refs/pitwall/turns/*", "--exclude=refs/pitwall/base/*", "--single-worktree", "--all")
 	out, err := git(ctx, root, args...)
 	if err != nil {
 		return nil, err

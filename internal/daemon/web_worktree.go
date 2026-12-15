@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -19,25 +18,16 @@ import (
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
-	"github.com/quanticstudios/pitwall/internal/teardown"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
-// webWorktrees is the state of the web worktree commands: running
-// setups by chat, preview tokens, and imports.
+// webWorktrees is the state of the web worktree commands: preview
+// tokens and imports.
 type webWorktrees struct {
-	mu       sync.Mutex
-	setups   map[string]context.CancelFunc
-	tokens   map[string]confirmation
-	imports  int        // importTranscripts running
-	importMu sync.Mutex // a collision check and its import, together
-	// beforeSetup runs between worktreeSetup's last check and its
-	// command, for tests that change the worktree there.
-	beforeSetup func()
+	mu      sync.Mutex
+	tokens  map[string]confirmation
+	imports int // importTranscripts running
 }
-
-// handoffLimit bounds exportHandoff's bundle and patch together.
-const handoffLimit = 8 << 20
 
 // WorktreeCommand serves web.WorktreeControls.
 func (h chatHub) WorktreeCommand(ctx context.Context, typ string, req web.WorktreeRequest, progress func(map[string]any)) (map[string]any, error) {
@@ -51,17 +41,6 @@ func (h chatHub) WorktreeCommand(ctx context.Context, typ string, req web.Worktr
 		return d.webRemoveWorktree(ctx, req)
 	case "deleteChat":
 		return d.webDeleteChat(ctx, req)
-	case "worktreeSetup":
-		return d.webSetup(ctx, req, progress)
-	case "cancelWorktreeSetup":
-		d.wt.mu.Lock()
-		cancel := d.wt.setups[req.SessionID]
-		d.wt.mu.Unlock()
-		if cancel == nil {
-			return nil, chatError{"not-found", "no worktree setup runs for chat " + req.SessionID}
-		}
-		cancel()
-		return nil, nil
 	case "worktreeConfig":
 		root, err := d.webRepo(ctx, req)
 		if err != nil {
@@ -74,8 +53,6 @@ func (h chatHub) WorktreeCommand(ctx context.Context, typ string, req web.Worktr
 		return d.webListTranscripts(req)
 	case "importTranscript":
 		return d.importTranscript(req)
-	case "exportHandoff":
-		return d.webExportHandoff(ctx, req)
 	case "moveWorkspace":
 		return d.webMoveWorkspace(ctx, req)
 	}
@@ -89,6 +66,9 @@ type chatPlace struct {
 	path string           // as the tab or the archived chat records it
 	tree string           // path with symlinks resolved, when it is a worktree pitwall made
 	root string           // that worktree's repo, resolved too
+	// imported: an import named path, so its repo is not one a web
+	// client may name through this chat (webRoots).
+	imported bool
 }
 
 // chatPlace finds chat id, live or archived, and whether its folder is a
@@ -100,7 +80,7 @@ func (d *Daemon) chatPlace(ctx context.Context, id string) (chatPlace, error) {
 	var p chatPlace
 	if c, err := d.chat(id); err == nil {
 		var wsID string
-		if !c.do(func() { wsID = c.cfg.Workspace }) {
+		if !c.run(func() { wsID = c.cfg.Workspace }) { // run, not do: reading writes nothing
 			return chatPlace{}, chatError{"not-found", "chat " + id + " is closed"}
 		}
 		d.mu.Lock()
@@ -111,7 +91,7 @@ func (d *Daemon) chatPlace(ctx context.Context, id string) (chatPlace, error) {
 		}
 		ws := *w
 		d.mu.Unlock()
-		p = chatPlace{c: c, ws: &ws, path: ws.Path}
+		p = chatPlace{c: c, ws: &ws, path: ws.Path, imported: d.importedCwd(c)}
 	} else {
 		if d.o.Chats == "" {
 			return chatPlace{}, chatError{"not-found", "no chat " + id}
@@ -123,7 +103,7 @@ func (d *Daemon) chatPlace(ctx context.Context, id string) (chatPlace, error) {
 		if err != nil {
 			return chatPlace{}, chatError{"not-found", "no chat " + id}
 		}
-		p.path = filepath.Clean(cfg.Cwd)
+		p.path, p.imported = filepath.Clean(cfg.Cwd), cfg.ImportedCwd || cfg.Imported
 	}
 	p.tree, p.root, _ = ownedTree(ctx, p.path)
 	return p, nil
@@ -148,18 +128,28 @@ func ownedTree(ctx context.Context, path string) (tree, root string, err error) 
 	return tree, root, nil
 }
 
-// treeUsers names the tabs, other than except, whose folders are inside
-// tree, comparing paths with symlinks resolved.
+// treeUsers names the tabs, other than except, whose folders, or whose
+// panes' live folders, are inside tree, comparing paths with symlinks
+// resolved.
 func (d *Daemon) treeUsers(tree, except string) []string {
 	d.mu.Lock()
 	st := model.State{Workspaces: slices.Clone(d.st.Workspaces)}
+	for _, p := range d.st.Panes {
+		if w := d.st.Workspace(p.WorkspaceID); w != nil && p.Cwd != "" {
+			live := *w
+			live.Path = p.Cwd
+			st.Workspaces = append(st.Workspaces, live)
+		}
+	}
 	d.mu.Unlock()
 	for i, w := range st.Workspaces {
 		if real, err := filepath.EvalSymlinks(w.Path); err == nil {
 			st.Workspaces[i].Path = real
 		}
 	}
-	return st.WorktreeUsers(tree, except)
+	users := st.WorktreeUsers(tree, except)
+	slices.Sort(users)
+	return slices.Compact(users)
 }
 
 func samePath(a, b string) bool {
@@ -196,11 +186,7 @@ func (d *Daemon) webRoots(ctx context.Context) []string {
 	}
 	d.mu.Unlock()
 	for id, roots := range tabs {
-		imported := true // a chat that cannot say counts as imported
-		if c, err := d.chat(id); err == nil {
-			c.do(func() { imported = c.cfg.ImportedCwd })
-		}
-		if !imported {
+		if c, err := d.chat(id); err == nil && !d.importedCwd(c) {
 			cand = append(cand, roots...)
 		}
 	}
@@ -214,6 +200,15 @@ func (d *Daemon) webRoots(ctx context.Context) []string {
 		}
 	}
 	return out
+}
+
+// importedCwd is whether an import named c's folder; a chat that cannot
+// say counts as imported. It reads the config alone: loading the chat
+// writes its log.
+func (d *Daemon) importedCwd(c *chat) bool {
+	imported := true
+	c.run(func() { imported = c.cfg.ImportedCwd || c.cfg.Imported })
+	return imported
 }
 
 // webRoot is root when it is one of webRoots.
@@ -231,7 +226,8 @@ func (d *Daemon) webRoot(ctx context.Context, root string) (string, error) {
 }
 
 // webRepo is the repo a request names: its chat's, else its root. Either
-// way it is a webRoot, or the repo of a worktree pitwall made.
+// way it is a webRoot, or the repo of a worktree pitwall made that no
+// import named.
 func (d *Daemon) webRepo(ctx context.Context, req web.WorktreeRequest) (string, error) {
 	if req.SessionID == "" {
 		return d.webRoot(ctx, req.Root)
@@ -240,7 +236,7 @@ func (d *Daemon) webRepo(ctx context.Context, req web.WorktreeRequest) (string, 
 	if err != nil {
 		return "", err
 	}
-	if p.root != "" {
+	if p.root != "" && !p.imported {
 		return p.root, nil
 	}
 	root, git := d.o.RepoRoot(ctx, p.path)
@@ -250,22 +246,18 @@ func (d *Daemon) webRepo(ctx context.Context, req web.WorktreeRequest) (string, 
 	return d.webRoot(ctx, root)
 }
 
-// teardowns is what removing a worktree of root runs: the teardown from
-// this machine's config, unless skip is set. A repo's own teardown never
-// runs for a web client, which could only echo its text back; it comes
-// back as skipped.
-func (d *Daemon) teardowns(root string, skip bool) (run, skipped string) {
+// skippedTeardown is the teardown removing a worktree of root would run
+// from the sidebar. A web client's removal never runs it: no shell
+// starts for a web client (as for worktreeSetup), and a teardown that ran
+// between removal's last check and git could change what git removes.
+func (d *Daemon) skippedTeardown(root string) string {
 	if d.o.Worktrees == nil {
-		return "", ""
+		return ""
 	}
-	s, _ := d.o.Worktrees(root)
-	switch {
-	case s.Teardown == "" || s.TeardownProblem != "":
-		return "", ""
-	case s.TeardownFromRepo || skip:
-		return "", s.Teardown
+	if s, _ := d.o.Worktrees(root); s.TeardownProblem == "" {
+		return s.Teardown
 	}
-	return s.Teardown, ""
+	return ""
 }
 
 // webQueryWorktree answers queryWorktree (threads PG-02): what the chat's
@@ -296,9 +288,8 @@ func (d *Daemon) webQueryWorktree(ctx context.Context, req web.WorktreeRequest) 
 	if p.ws != nil {
 		except = p.ws.ID
 	}
-	run, skipped := d.teardowns(p.root, false)
 	info["root"], info["branch"], info["changed"], info["unmerged"] = p.root, st.Branch, nonNil(st.Changed), unmerged
-	info["usedBy"], info["teardown"], info["teardownSkipped"] = nonNil(d.treeUsers(p.tree, except)), run, skipped
+	info["usedBy"], info["teardown"], info["teardownSkipped"] = nonNil(d.treeUsers(p.tree, except)), "", d.skippedTeardown(p.root)
 	if d.o.Worktrees != nil {
 		s, _ := d.o.Worktrees(p.root)
 		info["setup"], info["setupFromRepo"] = s.Setup, s.SetupFromRepo
@@ -334,10 +325,9 @@ func (d *Daemon) webOrphans(ctx context.Context, req web.WorktreeRequest) (map[s
 		if err != nil {
 			issues = append(issues, fmt.Sprintf("%s: %v", root, err))
 		}
-		run, _ := d.teardowns(root, false)
 		for _, o := range list {
 			_, _, err := ownedTree(ctx, o.Path)
-			e := map[string]any{"root": o.Root, "path": o.Path, "branch": o.Branch, "dirty": o.Dirty, "owned": err == nil, "teardown": run}
+			e := map[string]any{"root": o.Root, "path": o.Path, "branch": o.Branch, "dirty": o.Dirty, "owned": err == nil, "teardown": ""}
 			if !o.Committed.IsZero() {
 				e["committedAt"] = o.Committed.UTC().Format(time.RFC3339)
 			}
@@ -388,6 +378,10 @@ func (d *Daemon) webRemoveWorktree(ctx context.Context, req web.WorktreeRequest)
 		if !samePath(r, root) {
 			return nil, invalid("%s is not a worktree of %s", path, req.Root)
 		}
+	} else if p.imported {
+		if _, err := d.webRoot(ctx, root); err != nil {
+			return nil, err
+		}
 	}
 	except, running := "", false
 	if p.ws != nil {
@@ -415,19 +409,19 @@ func (d *Daemon) webRemoveWorktree(ctx context.Context, req web.WorktreeRequest)
 	if err != nil {
 		return nil, invalid("%v", err)
 	}
-	run, skipped := d.teardowns(root, req.SkipTeardown)
+	skipped := d.skippedTeardown(root)
 	// The token is bound to the chat and its tab, the worktree's real path
-	// and state, the options, and the teardown that would run.
+	// and state, and the options.
 	tab := ""
 	if p.ws != nil {
 		tab = p.ws.ID
 	}
-	key := fmt.Sprintf("removeWorktree\x00%s\x00%s\x00%s\x00%s\x00%t %t %t %t %q\x00%s\x00%s", req.SessionID, tab, tree, st.Key,
-		req.RemoveBranch, req.Force, req.SkipTeardown, running, unreached, run, skipped)
+	key := fmt.Sprintf("removeWorktree\x00%s\x00%s\x00%s\x00%s\x00%t %t %t %t %q", req.SessionID, tab, tree, st.Key,
+		req.RemoveBranch, req.Force, req.SkipTeardown, running, unreached)
 	if req.Confirm == "" {
 		return d.preview(key, map[string]any{"command": "removeWorktree", "sessionId": req.SessionID, "path": tree, "branch": st.Branch,
 			"head": st.Head, "changed": nonNil(st.Changed), "unreached": nonNil(unreached), "running": running,
-			"teardown": run, "teardownSkipped": skipped}), nil
+			"teardown": "", "teardownSkipped": skipped}), nil
 	}
 	if err := d.confirmed(req.Confirm, key); err != nil {
 		return nil, err
@@ -442,23 +436,15 @@ func (d *Daemon) webRemoveWorktree(ctx context.Context, req web.WorktreeRequest)
 	}
 	var notices []string
 	ctx = context.WithValue(ctx, worktreeNoticeKey{}, func(text string, _ bool) { notices = append(notices, text) })
-	var ports model.PortBlock
-	if p.ws != nil {
-		ports = p.ws.Ports
-	} else {
-		d.mu.Lock()
-		workspaces := slices.Clone(d.st.Workspaces)
-		d.mu.Unlock()
-		var perr error
-		if ports, perr = teardown.PortsFor(tree, workspaces); perr != nil && !req.SkipTeardown {
-			return nil, invalid("%v", perr)
-		}
-	}
-	// The exact folder checked above, still pitwall's and still the same
-	// folder, with no tab come into it since. What is left is the moment
-	// between this check and git's own, which refuses a folder whose .git
-	// does not lead back to the worktree's admin folder.
+	// The exact folder checked above, still pitwall's, still the same
+	// folder at the HEAD the recovery ref keeps, with no tab come into it
+	// since. What is left is the moment between this check and git's own,
+	// which refuses a folder whose .git does not lead back to the
+	// worktree's admin folder.
 	if now, err := os.Stat(tree); err != nil || !os.SameFile(held, now) {
+		return nil, chatError{"conflict", tree + " changed since the preview"}
+	}
+	if now, err := gitstat.ReadTreeState(ctx, tree); err != nil || now.Head != st.Head {
 		return nil, chatError{"conflict", tree + " changed since the preview"}
 	}
 	if again, _, err := ownedTree(ctx, tree); err != nil || again != tree {
@@ -467,7 +453,7 @@ func (d *Daemon) webRemoveWorktree(ctx context.Context, req web.WorktreeRequest)
 	if users := d.treeUsers(tree, tab); len(users) > 0 {
 		return nil, chatError{"conflict", fmt.Sprintf("tabs %v use %s", users, tree)}
 	}
-	err = d.removeWorktree(ctx, root, tree, ports, req.RemoveBranch, req.Force, req.SkipTeardown, "")
+	err = d.removeWorktree(ctx, root, tree, model.PortBlock{}, req.RemoveBranch, req.Force, true, "")
 	if err == nil || errors.Is(err, gitstat.ErrBranchKept) {
 		if p.ws != nil { // as deleteWorkspace closes a removed worktree's tab, which archives the chat
 			d.mu.Lock()
@@ -527,89 +513,6 @@ func (d *Daemon) webDeleteChat(ctx context.Context, req web.WorktreeRequest) (ma
 		return nil, err
 	}
 	return nil, d.chatDelete(ctx, proto.ChatArchive{Chat: req.SessionID, Delete: true})
-}
-
-// webSetup answers worktreeSetup (threads PG-03): it runs the setup
-// command from this machine's [worktrees] config in a live chat's
-// worktree, sending the output's tail as it grows. Without confirm it
-// previews the command, with a token bound to the worktree and its HEAD.
-// A repo's own setup command never runs for a web client.
-func (d *Daemon) webSetup(ctx context.Context, req web.WorktreeRequest, progress func(map[string]any)) (map[string]any, error) {
-	p, err := d.chatPlace(ctx, req.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	if p.c == nil {
-		return nil, chatError{"conflict", "chat " + req.SessionID + " is archived"}
-	}
-	if p.tree == "" {
-		return nil, invalid("chat %s is not in a worktree pitwall made", req.SessionID)
-	}
-	if d.o.Worktrees == nil {
-		return nil, chatError{"unsupported", "this daemon reads no worktree settings"}
-	}
-	s, _ := d.o.Worktrees(p.root)
-	switch {
-	case s.Setup == "":
-		return map[string]any{"setupRun": map[string]any{"ran": false}}, nil
-	case s.SetupFromRepo:
-		return nil, chatError{"unsupported", "the setup command comes from the repo's " + config.WorktreeFile + ", which runs only from a terminal on this machine"}
-	}
-	st, err := gitstat.ReadTreeState(ctx, p.tree)
-	if err != nil {
-		return nil, invalid("%v", err)
-	}
-	// The worktree's state covers its HEAD and every file setup could
-	// read that differs from it, staged or not.
-	key := "worktreeSetup\x00" + req.SessionID + "\x00" + p.tree + "\x00" + st.Key + "\x00" + s.Setup
-	if req.Confirm == "" {
-		return d.preview(key, map[string]any{"command": "worktreeSetup", "sessionId": req.SessionID, "path": p.tree,
-			"branch": st.Branch, "head": st.Head, "setup": s.Setup}), nil
-	}
-	if err := d.confirmed(req.Confirm, key); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	d.wt.mu.Lock()
-	if d.wt.setups[req.SessionID] != nil {
-		d.wt.mu.Unlock()
-		return nil, chatError{"busy", "a worktree setup already runs for chat " + req.SessionID}
-	}
-	if d.wt.setups == nil {
-		d.wt.setups = map[string]context.CancelFunc{}
-	}
-	d.wt.setups[req.SessionID] = cancel
-	d.wt.mu.Unlock()
-	defer func() { d.wt.mu.Lock(); delete(d.wt.setups, req.SessionID); d.wt.mu.Unlock() }()
-
-	// Again right before it runs: a change after the confirmation is one
-	// the person did not see. What is left is the moment between this
-	// read and the shell's start.
-	d.wt.mu.Lock()
-	hook := d.wt.beforeSetup
-	d.wt.mu.Unlock()
-	if hook != nil {
-		hook()
-	}
-	if now, err := gitstat.ReadTreeState(ctx, p.tree); err != nil || now.Key != st.Key {
-		return nil, chatError{"conflict", p.tree + " changed since the preview"}
-	}
-	progress(map[string]any{"sessionId": req.SessionID, "phase": "running", "setup": s.Setup})
-	tail, err := teardown.Setup(ctx, p.tree, s.Setup, p.ws.Ports, func(t string) {
-		progress(map[string]any{"sessionId": req.SessionID, "phase": "output", "output": t})
-	})
-	var exit *exec.ExitError
-	code := 0
-	switch {
-	case errors.As(err, &exit):
-		code = exit.ExitCode()
-	case errors.Is(err, context.Canceled):
-		return nil, err
-	case err != nil:
-		return nil, chatError{"timeout", err.Error()}
-	}
-	return map[string]any{"setupRun": map[string]any{"ran": true, "setup": s.Setup, "exitCode": code, "output": tail}}, nil
 }
 
 // repoGitReason is why [git] has no per-repo settings (threads PG-09).
@@ -684,79 +587,17 @@ func (d *Daemon) importNew(cfg session.Config, s session.Snapshot) error {
 	if !validChatID(cfg.ID) {
 		return invalid("%q is not a chat id", cfg.ID)
 	}
-	d.wt.importMu.Lock()
-	defer d.wt.importMu.Unlock()
-	taken := func() bool {
-		if _, err := d.chat(cfg.ID); err == nil {
-			return true
-		}
-		for _, p := range []string{filepath.Join(d.o.Chats, cfg.ID), filepath.Join(d.o.Chats, "archive", cfg.ID)} {
-			if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
-				return true
-			}
-		}
-		return false
+	if _, err := d.chat(cfg.ID); err == nil {
+		return chatError{"conflict", "chat " + cfg.ID + " is here already"}
 	}
-	if taken() {
-		return chatError{"conflict", "chat " + cfg.ID + " is here already; delete it first to import it again"}
-	}
-	ok, err := eventlog.Import(d.o.Chats, cfg, s)
+	ok, err := eventlog.ImportNew(d.o.Chats, cfg, s)
 	switch {
 	case err != nil:
 		return invalid("import %s: %v", cfg.ID, err)
 	case !ok:
-		return chatError{"conflict", "chat " + cfg.ID + " is here already"}
+		return chatError{"conflict", "chat " + cfg.ID + " is here already; delete it first to import it again"}
 	}
 	return nil
-}
-
-// webExportHandoff answers exportHandoff (threads PG-13): the chat as
-// applyHandoff takes it, and the git state of its folder.
-func (d *Daemon) webExportHandoff(ctx context.Context, req web.WorktreeRequest) (map[string]any, error) {
-	p, err := d.chatPlace(ctx, req.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	var cfg session.Config
-	var snap []byte
-	if p.c != nil {
-		var busy bool
-		p.c.do(func() { busy, cfg = p.c.snap.Busy(), p.c.cfg; snap, err = json.Marshal(p.c.snap) })
-		if busy {
-			return nil, chatError{"busy", "a turn is running; export the chat once it ends"}
-		}
-		d.mu.Lock()
-		if i := slices.IndexFunc(d.st.Chats, func(c model.Chat) bool { return c.ID == req.SessionID }); i >= 0 {
-			cfg.Title = cmp.Or(d.st.Chats[i].Title, cfg.Title)
-		}
-		d.mu.Unlock()
-	} else {
-		var s session.Snapshot
-		cfg, s, _, err = eventlog.ReadArchived(d.o.Chats, req.SessionID)
-		if err == nil {
-			snap, err = json.Marshal(s)
-		}
-	}
-	if err != nil {
-		return nil, invalid("%v", err)
-	}
-	chat := map[string]any{"sessionId": req.SessionID, "dir": p.path, "provider": cfg.Provider, "model": cfg.Model,
-		"effort": cfg.Effort, "permissionMode": cfg.Mode, "title": cfg.Title, "pinned": cfg.Pinned, "snapshot": json.RawMessage(snap)}
-	if !cfg.Created.IsZero() {
-		chat["createdAt"], chat["updatedAt"] = session.Stamp(cfg.Created), session.Stamp(cmp.Or(cfg.Updated, cfg.Created))
-	}
-	out := map[string]any{"chat": chat}
-	if _, git := d.o.RepoRoot(ctx, p.path); git {
-		h, err := gitstat.ExportHandoff(ctx, p.path, handoffLimit)
-		switch {
-		case errors.Is(err, gitstat.ErrHandoffSize):
-			return nil, chatError{"tooLarge", fmt.Sprintf("%v (%d MiB)", err, handoffLimit>>20)}
-		case err != nil:
-			return nil, invalid("%v", err)
-		}
-		out["git"] = h
-	}
-	return map[string]any{"handoff": out}, nil
 }
 
 // webMoveWorkspace answers moveWorkspace (threads PG-13): an idle chat's

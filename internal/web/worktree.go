@@ -40,17 +40,27 @@ type WorktreeRequest struct {
 // worktreeCommands are the ones worktreeCommand runs.
 var worktreeCommands = []string{
 	"queryWorktree", "listOrphanWorktrees", "removeWorktree", "deleteChat",
-	"worktreeSetup", "cancelWorktreeSetup",
 	"worktreeConfig", "setWorktreeConfig",
 	"listTranscripts", "importTranscript",
-	"exportHandoff", "moveWorkspace",
+	"moveWorkspace",
 }
 
-// handoffApply is why applyHandoff is not served: git worktree add writes
-// by path, so an agent in the repo that swaps .worktrees for a symlink
-// meanwhile could put the checkout anywhere, and no check here closes
-// that window.
-const handoffApply = "pitwall does not apply handoffs: git writes the checkout by path, which an agent in the repo could redirect while it runs"
+// unservedWorktree are the worktree commands the schema has that pitwall
+// refuses, with why. They are not in the capabilities.
+var unservedWorktree = map[string]string{
+	// git worktree add writes by path, so an agent in the repo that swaps
+	// .worktrees for a symlink meanwhile could put the checkout anywhere.
+	"applyHandoff": "pitwall does not apply handoffs: git writes the checkout by path, which an agent in the repo could redirect while it runs",
+	// The export reads a chat's folder, which an archived import named,
+	// and git's output for it is not yet bounded as it is read.
+	"exportHandoff": "pitwall does not export handoffs: a chat's folder is not yet confined to repos a web client may read",
+	// Setup runs a shell in files an agent wrote, and the client that asks
+	// would also be the one that approves it.
+	"worktreeSetup":       setupReason,
+	"cancelWorktreeSetup": setupReason,
+}
+
+const setupReason = "pitwall runs worktree setup only from this machine: a web client cannot approve a command that runs in files an agent wrote"
 
 func (s *Server) worktreeCapabilities() []string {
 	if _, ok := s.Chats.(WorktreeControls); ok {
@@ -63,8 +73,8 @@ func (s *Server) worktreeCapabilities() []string {
 // teardown can take minutes and must not hold up the connection's reader.
 func (s *Server) worktreeCommand(c *conn, typ, id string, msg []byte) bool {
 	h, available := s.Chats.(WorktreeControls)
-	if available && typ == "applyHandoff" {
-		c.reply(result(id, "unsupported", handoffApply))
+	if why := unservedWorktree[typ]; available && why != "" {
+		c.reply(result(id, "unsupported", why))
 		return true
 	}
 	if !available || !slices.Contains(worktreeCommands, typ) {

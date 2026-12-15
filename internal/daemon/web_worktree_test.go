@@ -1,14 +1,12 @@
 package daemon
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -136,11 +134,14 @@ func TestWebDeleteChat(t *testing.T) {
 
 // TestWebRemoveWorktree: removeWorktree previews what a worktree would
 // lose, refuses a token once the worktree changed, keeps commits only the
-// worktree had in a recovery ref, and closes the chat's tab. It acts only
-// on worktrees pitwall made, by their real paths, with no tab in them;
+// worktree and its checkpoints had in a recovery ref, and closes the
+// chat's tab. It acts only on worktrees pitwall made, by their real
+// paths, with no tab or pane in them, and never runs teardown;
 // listOrphanWorktrees reads only (threads PG-02).
 func TestWebRemoveWorktree(t *testing.T) {
-	d, c := worktreeWeb(t, "")
+	marker := filepath.Join(t.TempDir(), "teardown-ran")
+	teardown := "touch " + marker
+	d, c := worktreeWeb(t, fmt.Sprintf("[worktrees]\nteardown = %q\n", teardown))
 	repo := realRepo(t)
 	startIn(t, c, map[string]any{"dir": repo}) // keeps repo one the daemon knows
 	id := startIn(t, c, map[string]any{"dir": repo, "worktree": "feat"})
@@ -153,13 +154,15 @@ func TestWebRemoveWorktree(t *testing.T) {
 
 	gitIn(t, repo, "tag", "feat") // a tag with the branch's short name, on main
 	q := okData(t, c.call(map[string]any{"type": "queryWorktree", "sessionId": id}))
-	if at(q, "worktree.owned") != true || at(q, "worktree.path") != path || at(q, "worktree.branch") != "feat" || at(q, "worktree.unmerged") != true || at(q, "worktree.changed.0") != "new.txt" {
+	if at(q, "worktree.owned") != true || at(q, "worktree.path") != path || at(q, "worktree.branch") != "feat" || at(q, "worktree.unmerged") != true || at(q, "worktree.changed.0") != "new.txt" ||
+		at(q, "worktree.teardown") != "" || at(q, "worktree.teardownSkipped") != teardown {
 		t.Fatalf("queryWorktree %v", q)
 	}
 
 	rm := map[string]any{"type": "removeWorktree", "sessionId": id, "removeBranch": true, "force": true}
 	p := previewed(t, c, rm)
-	if p["path"] != path || p["head"] != head || at(p, "changed.0") != "new.txt" || !strings.HasPrefix(at(p, "unreached.0").(string), head+" work") || p["running"] != false {
+	if p["path"] != path || p["head"] != head || at(p, "changed.0") != "new.txt" || !strings.HasPrefix(at(p, "unreached.0").(string), head+" work") || p["running"] != false ||
+		p["teardown"] != "" || p["teardownSkipped"] != teardown {
 		t.Fatalf("preview %v", p)
 	}
 	os.WriteFile(filepath.Join(path, "later.txt"), []byte("l"), 0o644)
@@ -184,6 +187,9 @@ func TestWebRemoveWorktree(t *testing.T) {
 	if r := confirm(c, map[string]any{"type": "removeWorktree", "sessionId": id, "force": true}, previewed(t, c, rm)); r["code"] != "conflict" {
 		t.Fatalf("a token for other options: %v", r)
 	}
+	// A checkpoint is all else that reaches HEAD; closing the tab drops it.
+	tab := slices.IndexFunc(d.state().Workspaces, func(w model.Workspace) bool { return w.Chat == id })
+	gitIn(t, repo, "update-ref", "refs/pitwall/turns/"+d.state().Workspaces[tab].ID+"/1", head)
 	r := okData(t, confirm(c, rm, previewed(t, c, rm)))
 	ref, _ := at(r, "removal.recoveryRef").(string)
 	if at(r, "removal.removed") != true || !strings.HasPrefix(ref, "refs/pitwall/recovered/feat-") || gitIn(t, repo, "rev-parse", ref) != head {
@@ -194,6 +200,9 @@ func TestWebRemoveWorktree(t *testing.T) {
 	}
 	if gitIn(t, repo, "branch", "--list", "feat") != "" {
 		t.Fatal("branch feat kept")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("removeWorktree ran the teardown")
 	}
 	if slices.ContainsFunc(d.state().Chats, func(ch model.Chat) bool { return ch.ID == id }) {
 		t.Fatal("the chat is still live")
@@ -273,6 +282,17 @@ func TestWebRemoveWorktree(t *testing.T) {
 		t.Fatalf("a worktree a tab uses through a symlink: %v", r)
 	}
 	okData(t, c.call(map[string]any{"type": "archive", "sessionId": user}))
+	// A pane that went into the worktree, though its tab's folder is elsewhere.
+	d.mu.Lock()
+	d.st.Panes = append(d.st.Panes, model.Pane{ID: "cd-pane", WorkspaceID: d.st.Workspaces[0].ID, Cwd: filepath.Join(twoPath, "sub")})
+	d.mu.Unlock()
+	r = c.call(map[string]any{"type": "removeWorktree", "root": repo, "path": alias})
+	d.mu.Lock()
+	d.st.Panes = slices.DeleteFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == "cd-pane" })
+	d.mu.Unlock()
+	if r["code"] != "conflict" {
+		t.Fatalf("a worktree a pane is in: %v", r)
+	}
 	byPath := map[string]any{"type": "removeWorktree", "root": repo, "path": alias}
 	if p := previewed(t, c, byPath); p["path"] != twoPath || len(p["unreached"].([]any)) != 0 {
 		t.Fatalf("preview by a symlink %v", p)
@@ -283,89 +303,38 @@ func TestWebRemoveWorktree(t *testing.T) {
 	}
 }
 
-// TestWebWorktreeSetup: worktreeSetup previews the setup command from
-// this machine's config, runs it once confirmed for the same HEAD, with
-// progress and without the daemon's secrets in its environment, and
-// cancelWorktreeSetup stops it. A repo's own setup never runs (PG-03).
+// TestWebWorktreeSetup: worktreeSetup and cancelWorktreeSetup answer
+// unsupported and are not in the capabilities: a web client cannot
+// approve a command that runs in files an agent wrote (PG-03).
 func TestWebWorktreeSetup(t *testing.T) {
-	t.Setenv("PITWALL_TEST_SECRET", "secret")
-	d, c := worktreeWeb(t, "[worktrees]\nsetup = \"echo ready; printf '<%s>' \\\"$PITWALL_TEST_SECRET\\\" > env.txt; if [ -f slow ]; then sleep 30; fi\"\n")
+	marker := filepath.Join(t.TempDir(), "setup-ran")
+	_, c := worktreeWeb(t, fmt.Sprintf("[worktrees]\nsetup = %q\n", "touch "+marker))
 	repo := realRepo(t)
 	id := startIn(t, c, map[string]any{"dir": repo, "worktree": "feat"})
-	path := filepath.Join(repo, ".worktrees", "feat")
-
-	setup := map[string]any{"type": "worktreeSetup", "sessionId": id}
-	p := previewed(t, c, setup)
-	if !strings.HasPrefix(p["setup"].(string), "echo ready") || p["path"] != path || p["head"] != gitIn(t, path, "rev-parse", "HEAD") {
-		t.Fatalf("preview %v", p)
+	caps, _ := c.wait(map[string]any{"type": "welcome"})["capabilities"].([]any)
+	if !slices.Contains(caps, any("removeWorktree")) {
+		t.Fatalf("capabilities %v", caps)
 	}
-	gitIn(t, path, "commit", "--allow-empty", "-m", "moved on")
-	if r := confirm(c, setup, p); r["code"] != "conflict" {
-		t.Fatalf("a token for another HEAD: %v", r)
+	for _, typ := range []string{"worktreeSetup", "cancelWorktreeSetup", "exportHandoff", "applyHandoff"} {
+		if r := c.call(map[string]any{"type": typ, "sessionId": id, "confirm": "any"}); r["code"] != "unsupported" {
+			t.Fatalf("%s: %v", typ, r)
+		}
+		if slices.Contains(caps, any(typ)) {
+			t.Fatalf("%s is in the capabilities %v", typ, caps)
+		}
 	}
-	// An uncommitted change to a file setup could read, before the
-	// confirmation, and between it and the command.
-	p = previewed(t, c, setup)
-	os.WriteFile(filepath.Join(path, "package.json"), []byte("{}"), 0o644)
-	if r := confirm(c, setup, p); r["code"] != "conflict" {
-		t.Fatalf("a token from before an uncommitted change: %v", r)
-	}
-	p = previewed(t, c, setup)
-	d.wt.mu.Lock()
-	d.wt.beforeSetup = func() { os.WriteFile(filepath.Join(path, "package.json"), []byte(`{"scripts":{}}`), 0o644) }
-	d.wt.mu.Unlock()
-	r := confirm(c, setup, p)
-	d.wt.mu.Lock()
-	d.wt.beforeSetup = nil
-	d.wt.mu.Unlock()
-	if r["code"] != "conflict" {
-		t.Fatalf("a change after the confirmation: %v", r)
-	}
-	if _, err := os.Stat(filepath.Join(path, "env.txt")); err == nil {
-		t.Fatal("setup ran on a worktree that changed")
-	}
-	r = okData(t, confirm(c, setup, previewed(t, c, setup)))
-	if at(r, "setupRun.ran") != true || at(r, "setupRun.exitCode") != float64(0) || !strings.Contains(at(r, "setupRun.output").(string), "ready") {
-		t.Fatalf("worktreeSetup %v", r)
-	}
-	c.wait(map[string]any{"type": "worktreeSetupProgress", "phase": "running", "sessionId": id})
-	if got, _ := os.ReadFile(filepath.Join(path, "env.txt")); string(got) != "<>" {
-		t.Fatalf("setup saw the daemon's environment: %q", got)
-	}
-	if r := c.call(map[string]any{"type": "cancelWorktreeSetup", "sessionId": id}); r["code"] != "not-found" {
-		t.Fatalf("cancel with none running: %v", r)
-	}
-
-	// Cancel a running setup.
-	os.WriteFile(filepath.Join(path, "slow"), nil, 0o644)
-	token := previewed(t, c, setup)["token"]
-	c.n++
-	runID := strconv.Itoa(c.n)
-	c.send(map[string]any{"type": "worktreeSetup", "id": runID, "sessionId": id, "confirm": token})
-	c.wait(map[string]any{"type": "worktreeSetupProgress", "id": runID, "phase": "running"})
-	okData(t, c.call(map[string]any{"type": "cancelWorktreeSetup", "sessionId": id}))
-	if r := c.until("result "+runID, func() map[string]any { return c.results[runID] }); r["code"] != "canceled" {
-		t.Fatalf("canceled setup: %v", r)
-	}
-
-	// The repo's own setup command.
-	other := realRepo(t)
-	os.MkdirAll(filepath.Join(other, ".pitwall"), 0o755)
-	os.WriteFile(filepath.Join(other, config.WorktreeFile), []byte("setup = \"echo repo > ran.txt\"\n"), 0o644)
-	gitIn(t, other, "add", ".pitwall")
-	gitIn(t, other, "commit", "-m", "settings")
-	id2 := startIn(t, c, map[string]any{"dir": other, "worktree": "feat"})
-	if r := c.call(map[string]any{"type": "worktreeSetup", "sessionId": id2}); r["code"] != "unsupported" {
-		t.Fatalf("the repo's setup: %v", r)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("setup ran")
 	}
 }
 
 // TestWebWorktreeConfig: worktreeConfig reads a repo's settings and
 // setWorktreeConfig edits its .pitwall/worktree.toml, keeping its other
 // lines, refusing setup, bad paths and a symlinked folder. Per-repo [git]
-// settings answer unsupported (threads PG-09).
+// settings answer unsupported (threads PG-09). An imported chat names no
+// repo, though its folder is a worktree pitwall made.
 func TestWebWorktreeConfig(t *testing.T) {
-	_, c := worktreeWeb(t, "[worktrees]\nport_step = 20\n")
+	d, c := worktreeWeb(t, "[worktrees]\nport_step = 20\n")
 	repo := realRepo(t)
 	startIn(t, c, map[string]any{"dir": repo})
 	file := filepath.Join(repo, config.WorktreeFile)
@@ -411,6 +380,33 @@ func TestWebWorktreeConfig(t *testing.T) {
 		}
 	}
 
+	// An import into a worktree pitwall made in a repo with no tab, from
+	// an archive made before importedCwd, which says imported alone.
+	third := realRepo(t)
+	maker := startIn(t, c, map[string]any{"dir": third, "worktree": "made"})
+	okData(t, c.call(map[string]any{"type": "archive", "sessionId": maker}))
+	sid2 := "7a1b2c3d-0000-4000-8000-000000000002"
+	okData(t, c.call(map[string]any{"type": "import", "sessionId": sid2, "dir": filepath.Join(third, ".worktrees", "made"), "provider": "claude",
+		"snapshot": map[string]any{"sessionId": sid2, "provider": "claude"}}))
+	cfgFile := filepath.Join(d.o.Chats, "archive", sid2, "config.json")
+	var old map[string]any
+	if b, err := os.ReadFile(cfgFile); err != nil || json.Unmarshal(b, &old) != nil || old["importedCwd"] != true {
+		t.Fatalf("archived config %v %v", old, err)
+	}
+	delete(old, "importedCwd")
+	b, _ := json.Marshal(old)
+	os.WriteFile(cfgFile, b, 0o600)
+	okData(t, c.call(map[string]any{"type": "unarchive", "sessionId": sid2}))
+	for _, f := range []map[string]any{
+		{"type": "worktreeConfig", "sessionId": sid2},
+		{"type": "setWorktreeConfig", "sessionId": sid2, "settings": map[string]any{"portStep": 5}},
+		{"type": "removeWorktree", "sessionId": sid2},
+	} {
+		if r := c.call(f); r["code"] != "not-found" {
+			t.Fatalf("%v: %v", f, r)
+		}
+	}
+
 	os.RemoveAll(filepath.Dir(file))
 	if err := os.Symlink(t.TempDir(), filepath.Dir(file)); err != nil {
 		t.Skip("no symlinks:", err)
@@ -422,7 +418,8 @@ func TestWebWorktreeConfig(t *testing.T) {
 
 // TestWebImportTranscript: listTranscripts finds a Claude Code transcript
 // and importTranscript makes it an archived chat that resumes its
-// session, once: a second import of the same id is refused. A Codex
+// session, once: a second import of the same id is refused, and aide's
+// import does not replace it. A Codex
 // rollout's local image is not read. A file outside the transcript
 // folders is refused, and so is an import over the limit.
 func TestWebImportTranscript(t *testing.T) {
@@ -432,9 +429,10 @@ func TestWebImportTranscript(t *testing.T) {
 	d, c := worktreeWeb(t, "")
 	sid := "5d0e8a4c-7f3b-4b2a-9c1d-2e6f8a0b4c7d"
 	cwd := t.TempDir()
+	q := func(s string) string { b, _ := json.Marshal(s); return string(b) } // a Windows path's backslashes
 	lines := []string{
-		`{"type":"user","uuid":"u1","sessionId":"` + sid + `","cwd":"` + cwd + `","timestamp":"2026-12-01T10:00:00.000Z","promptId":"p1","message":{"role":"user","content":"Fix the login form"}}`,
-		`{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"` + sid + `","cwd":"` + cwd + `","timestamp":"2026-12-01T10:00:05.000Z","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"Fixed it."}]}}`,
+		`{"type":"user","uuid":"u1","sessionId":"` + sid + `","cwd":` + q(cwd) + `,"timestamp":"2026-12-01T10:00:00.000Z","promptId":"p1","message":{"role":"user","content":"Fix the login form"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"` + sid + `","cwd":` + q(cwd) + `,"timestamp":"2026-12-01T10:00:05.000Z","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"Fixed it."}]}}`,
 	}
 	path := filepath.Join(claudeDir, "projects", "-tmp-app", sid+".jsonl")
 	os.MkdirAll(filepath.Dir(path), 0o755)
@@ -461,16 +459,22 @@ func TestWebImportTranscript(t *testing.T) {
 	if r := c.call(imp); r["code"] != "conflict" {
 		t.Fatalf("the same id again: %v", r)
 	}
+	// aide's import replaces only its own imports.
+	c.call(map[string]any{"type": "import", "sessionId": sid, "dir": cwd, "provider": "claude",
+		"snapshot": map[string]any{"sessionId": sid, "provider": "claude"}})
+	if r := okData(t, c.call(map[string]any{"type": "read", "sessionId": sid})); !strings.Contains(fmt.Sprint(r["snapshot"]), "Fixed it.") {
+		t.Fatalf("a legacy import replaced the transcript's chat: %v", r)
+	}
 
 	// A rollout that points at a private image elsewhere.
 	secret := filepath.Join(t.TempDir(), "secret.png")
 	os.WriteFile(secret, []byte("\x89PNG\r\n\x1a\nprivate"), 0o600)
 	cid := "6e1f9b5d-8a4c-4c3b-8d2e-3f7a9b1c5d8e"
 	rollout := []string{
-		`{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"` + cid + `","cwd":"` + cwd + `"}}`,
+		`{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"` + cid + `","cwd":` + q(cwd) + `}}`,
 		`{"timestamp":"2026-12-01T10:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
 		`{"timestamp":"2026-12-01T10:00:01.000Z","type":"event_msg","payload":{"type":"user_message","message":"Look at this"}}`,
-		`{"timestamp":"2026-12-01T10:00:02.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","id":"i1","content":[{"type":"text","text":"Look at this"},{"type":"local_image","path":` + strconv.Quote(secret) + `},{"TYPE":"local_image","PATH":` + strconv.Quote(secret) + `}]}}}`,
+		`{"timestamp":"2026-12-01T10:00:02.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","id":"i1","content":[{"type":"text","text":"Look at this"},{"type":"local_image","path":` + q(secret) + `},{"TYPE":"local_image","PATH":` + q(secret) + `}]}}}`,
 		`{"timestamp":"2026-12-01T10:00:03.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}`,
 	}
 	rpath := filepath.Join(codexDir, "sessions", "2026", "12", "01", "rollout-2026-12-01T10-00-00-"+cid+".jsonl")
@@ -517,9 +521,9 @@ func TestWebImportTranscript(t *testing.T) {
 	}
 }
 
-// TestWebHandoff: exportHandoff carries a chat's commits, changes and
-// untracked files; applyHandoff answers unsupported (threads PG-13). A
-// new worktree checks out its submodules when the config says so.
+// TestWebHandoff: exportHandoff and applyHandoff answer unsupported
+// (threads PG-13). A new worktree checks out its submodules when the
+// config says so.
 // moveWorkspace moves an idle chat's tab.
 func TestWebHandoff(t *testing.T) {
 	// Local submodule URLs need file transport, which git turns off.
@@ -541,26 +545,11 @@ func TestWebHandoff(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, "sub", "lib.txt")); err != nil {
 		t.Fatal("a new worktree did not check out its submodule:", err)
 	}
-	os.WriteFile(filepath.Join(wt, "a.txt"), []byte("two\n"), 0o644)
-	gitIn(t, wt, "commit", "-am", "two")
-	// A flagged file's edit still goes: the export clears the flags.
-	gitIn(t, wt, "update-index", "--assume-unchanged", "a.txt")
-	os.WriteFile(filepath.Join(wt, "a.txt"), []byte("three\n"), 0o644)
-	os.WriteFile(filepath.Join(wt, "new.bin"), []byte{0, 1, 2}, 0o644)
 
-	e := okData(t, c.call(map[string]any{"type": "exportHandoff", "sessionId": id}))
-	if at(e, "handoff.chat.sessionId") != id || at(e, "handoff.chat.dir") != wt || at(e, "handoff.git.branch") != "feat" {
-		t.Fatalf("export %v", e)
-	}
-	if b, _ := base64.StdEncoding.DecodeString(at(e, "handoff.git.bundle").(string)); len(b) == 0 {
-		t.Fatal("empty bundle")
-	}
-	patch, _ := base64.StdEncoding.DecodeString(at(e, "handoff.git.patch").(string))
-	if !strings.Contains(string(patch), "+three") || !strings.Contains(string(patch), "new.bin") {
-		t.Fatalf("patch %q", patch)
-	}
-	if r := c.call(map[string]any{"type": "applyHandoff", "dir": repo, "git": at(e, "handoff.git"), "chat": at(e, "handoff.chat")}); r["code"] != "unsupported" {
-		t.Fatalf("applyHandoff: %v", r)
+	for _, f := range []map[string]any{{"type": "exportHandoff", "sessionId": id}, {"type": "applyHandoff", "dir": repo}} {
+		if r := c.call(f); r["code"] != "unsupported" {
+			t.Fatalf("%v: %v", f, r)
+		}
 	}
 
 	if r := c.call(map[string]any{"type": "moveWorkspace", "sessionId": id, "dir": realRepo(t)}); r["code"] != "not-found" {

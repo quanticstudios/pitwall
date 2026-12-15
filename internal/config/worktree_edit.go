@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 )
 
 // RepoWorktreeKeys are the keys of a repo's WorktreeFile a web client may
@@ -83,14 +84,37 @@ func SetRepoWorktrees(repo string, patch map[string]json.RawMessage) error {
 	if out == string(old) {
 		return nil
 	}
-	dir := filepath.Join(repo, filepath.Dir(WorktreeFile))
-	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+	// Every step through an os.Root at repo: a .pitwall swapped for a
+	// symlink after the check cannot take the write out of the repo.
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir(filepath.Dir(WorktreeFile), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	if err := checkRepoWorktreePath(repo); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return writeFile(filepath.Join(repo, WorktreeFile), []byte(out), 0o644)
+	tmp := WorktreeFile + ".tmp"
+	root.Remove(tmp) // what a crash left
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	_, err = f.Write([]byte(out))
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return root.Rename(tmp, WorktreeFile)
 }
 
 // tomlLiteral is raw as the TOML literal of key name: JSON's numbers,
@@ -160,11 +184,21 @@ func readRepoWorktrees(repo string) ([]byte, error) {
 	if err := checkRepoWorktreePath(repo); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(filepath.Join(repo, WorktreeFile))
+	// Through an os.Root at repo, as SetRepoWorktrees writes; O_NONBLOCK:
+	// a FIFO swapped in must not hold the read.
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(WorktreeFile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a plain file", WorktreeFile)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxWorktreeFile+1))
 	if len(data) > maxWorktreeFile {
 		return nil, fmt.Errorf("%s is over %d bytes", WorktreeFile, maxWorktreeFile)

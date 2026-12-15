@@ -101,9 +101,9 @@ type transcriptHead struct {
 }
 
 // readHead reads the session id, folder and first prompt from the first
-// 256 KiB of a transcript.
-func readHead(prov model.Provider, path string) transcriptHead {
-	f, err := os.Open(path)
+// 256 KiB of a transcript, opened as readTranscript opens it.
+func (d *Daemon) readHead(prov model.Provider, path string) transcriptHead {
+	f, _, err := d.openTranscript(prov, path)
 	if err != nil {
 		return transcriptHead{}
 	}
@@ -191,7 +191,7 @@ func (d *Daemon) webListTranscripts(req web.WorktreeRequest) (map[string]any, er
 		if len(out) == limit || i == maxHeads {
 			break // shortcut: a dir filter sees the newest maxHeads files only; index them if that misses some
 		}
-		h := readHead(f.prov, f.path)
+		h := d.readHead(f.prov, f.path)
 		if h.id == "" || h.cwd == "" {
 			continue
 		}
@@ -257,10 +257,28 @@ func (d *Daemon) importTranscript(req web.WorktreeRequest) (map[string]any, erro
 // maxImports is how many importTranscripts run at once.
 const maxImports = 2
 
-// readTranscript reads path whole, at most maxTranscript bytes, through
-// an os.Root at the transcript folder it is in, so neither a symlink nor
-// a file swapped in meanwhile leads out of that folder.
+// readTranscript reads path whole, at most maxTranscript bytes, opened by
+// openTranscript.
 func (d *Daemon) readTranscript(prov model.Provider, path string) ([]byte, time.Time, error) {
+	f, fi, err := d.openTranscript(prov, path)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxTranscript+1))
+	switch {
+	case err != nil:
+		return nil, time.Time{}, invalid("%v", err)
+	case len(data) > maxTranscript:
+		return nil, time.Time{}, chatError{"tooLarge", "the transcript is over 64 MiB"}
+	}
+	return data, fi.ModTime(), nil
+}
+
+// openTranscript opens the regular file path through an os.Root at the
+// transcript folder it is in, so neither a symlink nor a file swapped in
+// meanwhile leads out of that folder.
+func (d *Daemon) openTranscript(prov model.Provider, path string) (*os.File, os.FileInfo, error) {
 	for _, dir := range d.transcriptRoots(prov) {
 		rel, err := filepath.Rel(dir, path)
 		if err != nil || !filepath.IsLocal(rel) {
@@ -268,29 +286,22 @@ func (d *Daemon) readTranscript(prov model.Provider, path string) ([]byte, time.
 		}
 		root, err := os.OpenRoot(dir)
 		if err != nil {
-			return nil, time.Time{}, invalid("%v", err)
+			return nil, nil, invalid("%v", err)
 		}
-		defer root.Close()
-		// O_NONBLOCK: a FIFO there must not hold the import open.
+		defer root.Close() // the file stays open
+		// O_NONBLOCK: a FIFO there must not hold the read open.
 		f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
-			return nil, time.Time{}, invalid("%v", err)
+			return nil, nil, invalid("%v", err)
 		}
-		defer f.Close()
 		fi, err := f.Stat()
 		if err != nil || !fi.Mode().IsRegular() {
-			return nil, time.Time{}, invalid("path must be a transcript file listTranscripts lists")
+			f.Close()
+			return nil, nil, invalid("path must be a transcript file listTranscripts lists")
 		}
-		data, err := io.ReadAll(io.LimitReader(f, maxTranscript+1))
-		switch {
-		case err != nil:
-			return nil, time.Time{}, invalid("%v", err)
-		case len(data) > maxTranscript:
-			return nil, time.Time{}, chatError{"tooLarge", "the transcript is over 64 MiB"}
-		}
-		return data, fi.ModTime(), nil
+		return f, fi, nil
 	}
-	return nil, time.Time{}, invalid("path is not under %s's transcript folders", prov)
+	return nil, nil, invalid("path is not under %s's transcript folders", prov)
 }
 
 // reduceCapped reads data's lines into a snapshot, as a pane chat reads
