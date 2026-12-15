@@ -341,7 +341,8 @@ func (a *App) openFleet(id string) {
 }
 
 // fleetBar is the Tabs and Agents screens' way into the Fleet screen:
-// the workers and queued tasks, and what waits on you or failed.
+// the workers and queued tasks, and the same live-request and failed
+// counts as the Agents feed right below it.
 func (a *App) fleetBar(gtx C) D {
 	if !a.fleetBarShown() {
 		return D{}
@@ -353,11 +354,12 @@ func (a *App) fleetBar(gtx C) D {
 	}
 	a.syncFleetProjection()
 	n := a.fleetUI.projection.allCount
+	counts := countTriage(a.triageItems())
 	text := plural(n.workers, "worker")
 	if n.queued > 0 {
 		text += " · " + strconv.Itoa(n.queued) + " queued"
 	}
-	if n.needs+n.failed > 0 {
+	if counts.needs+counts.failed > 0 {
 		text = "" // the pills need the room at 360dp
 	}
 	return layout.Inset{Left: pad, Right: pad, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
@@ -379,8 +381,8 @@ func (a *App) fleetBar(gtx C) D {
 					layout.Flexed(1, func(gtx C) D {
 						return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Muted, 1, text)
 					}),
-					layout.Rigid(func(gtx C) D { return fleetPill(gtx, th, n.needs, "needs you", th.StateNeedsYou) }),
-					layout.Rigid(func(gtx C) D { return fleetPill(gtx, th, n.failed, "failed", th.StateFailed) }),
+					layout.Rigid(func(gtx C) D { return fleetPill(gtx, th, counts.needs, "needs you", th.StateNeedsYou) }),
+					layout.Rigid(func(gtx C) D { return fleetPill(gtx, th, counts.failed, "failed", th.StateFailed) }),
 					layout.Rigid(func(gtx C) D { return glyph(gtx, icRight, 14, th.Muted) }),
 				)
 			})
