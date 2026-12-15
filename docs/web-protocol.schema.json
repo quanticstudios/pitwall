@@ -6961,7 +6961,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Paths relative to the repository root, at most 1000, each one file: a folder, a conflicted file, a file a sparse checkout skips or one git does not know is invalid."
+          "description": "Paths relative to the repository root, at most 1000, each one file the index or HEAD has: a new file (stage it first), a folder, a conflicted file or a file a sparse checkout skips is invalid."
         }
       },
       "additionalProperties": false

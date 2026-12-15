@@ -2055,15 +2055,14 @@ symbolic link. `gitStage` stages paths as they are on disk, a deleted one
 as gone; with `unstage` it puts them back as HEAD has them. `gitCommit`
 with `paths` commits those paths as they are on disk and leaves anything
 else staged as it is; without `paths` it commits what is staged. Each
-path must name one file: one the index has, or a new one git would add
-(not ignored). A folder, a file with a merge conflict, one a sparse
-checkout skips and one git does not know answer `invalid`, as does a
-message that is only whitespace, and nothing is written. git commits the
-paths from an index of its own (`git commit --only`) and changes the real
-one for them only once the commit is made. A new file joins the index
-first as intent-to-add (`git add -N`); when git refuses the commit,
-pitwall takes that entry out again if it is still intent-to-add, so the
-index is as it was. It refuses when the checkout is not on `expectedBranch`, the branch the
+path must name one file the index or HEAD has, a deletion `git rm`
+staged included; `./file.txt` is `file.txt`. A new file answers
+`invalid` (stage new files first, with `gitStage`), and so do a folder,
+a file in a merge conflict, one a sparse checkout skips and a message
+that is only whitespace; nothing is written. git commits the paths from
+an index of its own (`git commit --only`) and changes the real one only
+once the commit is made, so a commit git refuses leaves the index as it
+was. It refuses when the checkout is not on `expectedBranch`, the branch the
 client shows. A repository whose own config sets a filter (`git-crypt`)
 refuses both: do that in a terminal.
 

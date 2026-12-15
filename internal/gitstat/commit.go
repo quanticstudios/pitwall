@@ -9,8 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -264,16 +266,16 @@ func CheckPaths(root string, paths []string) error {
 }
 
 // ErrInvalid wraps a request CommitPaths refuses before it writes
-// anything: a blank message, or a path that is not one file git can commit.
+// anything: a blank message, or a path that is not one file git has.
 var ErrInvalid = errors.New("invalid")
 
 // CommitPaths commits in worktree, which must be on branch: with paths,
 // those files as they are on disk and nothing else staged; without, what
 // is staged. It returns the new commit. Each path must name one file the
-// index has, outside a sparse checkout's skipped files, or one new file
-// git would add. git commits them from an index of its own (--only) and
-// changes the real one only once the commit is made; a new file joins the
-// index first as intent-to-add, and a refused commit takes it out again.
+// index or HEAD has, outside a sparse checkout's skipped files and not in
+// a merge conflict; a new file is staged first. git commits them from an
+// index of its own (--only) and changes the real one only once the commit
+// is made, so a refused commit leaves the index as it was.
 func CommitPaths(ctx context.Context, worktree, branch, message string, paths []string) (string, error) {
 	if strings.TrimSpace(message) == "" {
 		return "", fmt.Errorf("%w: the commit message is empty", ErrInvalid)
@@ -287,97 +289,76 @@ func CommitPaths(ctx context.Context, worktree, branch, message string, paths []
 		return "", err
 	}
 	args := []string{"commit", "--file=-"}
-	var fresh []string
 	if len(paths) > 0 {
 		if err := CheckPaths(root, paths); err != nil {
 			return "", fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
-		args = append(append(args, "--only", "--"), paths...)
-		// why: a commit the guard refuses must not mark anything first.
+		clean := make([]string, len(paths))
+		for i, p := range paths {
+			clean[i] = path.Clean(filepath.ToSlash(p)) // git's own form: ./file.txt is file.txt
+		}
+		args = append(append(args, "--only", "--"), clean...)
 		if err := allowed(ctx, args); err != nil {
 			return "", err
 		}
-		if fresh, err = newFiles(ctx, r, root, paths); err != nil {
+		if err := knownFiles(ctx, r, root, clean); err != nil {
 			return "", err
-		}
-		if len(fresh) > 0 {
-			if _, err := r.write(ctx, root, "", append([]string{"add", "--intent-to-add", "--"}, fresh...)...); err != nil {
-				return "", err
-			}
 		}
 	}
 	if _, err := r.write(ctx, root, message, args...); err != nil {
-		return "", unmark(ctx, r, root, fresh, err)
+		return "", err
 	}
 	head, err := r.git(ctx, root, "rev-parse", "HEAD")
 	return strings.TrimSpace(head), err
 }
 
-// newFiles checks that each path is one file the index has, not skipped
-// by a sparse checkout, or one untracked file git would add, and returns
-// the untracked ones.
-func newFiles(ctx context.Context, r runner, root string, paths []string) ([]string, error) {
+// knownFiles checks that each path is one file the index or HEAD has
+// (a deletion git rm staged is in HEAD only), not a folder, not in a
+// merge conflict and not skipped by a sparse checkout.
+func knownFiles(ctx context.Context, r runner, root string, paths []string) error {
 	literal := []string{"GIT_LITERAL_PATHSPECS=1"}
-	out, err := r.gitWith(ctx, root, literal, "", append([]string{"ls-files", "-z", "-t", "--"}, paths...)...)
+	ls := func(args ...string) ([]string, error) {
+		out, err := r.gitWith(ctx, root, literal, "", append(args, paths...)...)
+		return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), err
+	}
+	unmerged, err := ls("ls-files", "-z", "-u", "--")
 	if err != nil {
-		return nil, err
-	}
-	tags := map[string][]string{}
-	for _, e := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
-		if tag, path, ok := strings.Cut(e, " "); ok {
-			tags[path] = append(tags[path], tag)
-		}
-	}
-	others, err := r.gitWith(ctx, root, literal, "", append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, paths...)...)
-	if err != nil {
-		return nil, err
-	}
-	untracked := strings.Split(others, "\x00")
-	var fresh []string
-	for _, p := range paths {
-		for path := range tags {
-			if strings.HasPrefix(path, p+"/") {
-				return nil, fmt.Errorf("%w: %q is a folder; name its files", ErrInvalid, p)
-			}
-		}
-		switch t := tags[p]; {
-		case len(t) > 1:
-			return nil, fmt.Errorf("%w: %q has more than one index entry (a merge conflict)", ErrInvalid, p)
-		case len(t) == 1 && t[0] == "S":
-			return nil, fmt.Errorf("%w: %q is outside the sparse checkout", ErrInvalid, p)
-		case len(t) == 1:
-		case slices.Contains(untracked, p):
-			fresh = append(fresh, p)
-		default:
-			return nil, fmt.Errorf("%w: %q is not a file git tracks or would add", ErrInvalid, p)
-		}
-	}
-	return fresh, nil
-}
-
-// unmark takes back out of the index the new files CommitPaths marked
-// intent-to-add, those still so, after the commit failed with err.
-func unmark(ctx context.Context, r runner, root string, fresh []string, err error) error {
-	if len(fresh) == 0 {
 		return err
 	}
-	out, serr := r.gitWith(ctx, root, []string{"GIT_LITERAL_PATHSPECS=1"}, "", append([]string{"status", "--porcelain", "-z", "--untracked-files=no", "--"}, fresh...)...)
-	if serr != nil {
-		return fmt.Errorf("%w; %s stay intent-to-add: %v", err, strings.Join(fresh, ", "), serr)
+	if unmerged[0] != "" {
+		_, p, _ := strings.Cut(unmerged[0], "\t")
+		return fmt.Errorf("%w: %q is in a merge conflict", ErrInvalid, p)
 	}
-	var still []string
-	for _, e := range strings.Split(out, "\x00") {
-		if p, ok := strings.CutPrefix(e, " A "); ok && slices.Contains(fresh, p) {
-			still = append(still, p)
+	index, err := ls("ls-files", "-z", "-t", "--")
+	if err != nil {
+		return err
+	}
+	tags := map[string]string{}
+	for _, e := range index {
+		if tag, p, ok := strings.Cut(e, " "); ok {
+			tags[p] = tag
 		}
 	}
-	// shortcut: a git add of the same file between status and restore is undone too; a lock-held check needs git's own support.
-	if len(still) > 0 {
-		if _, rerr := r.write(ctx, root, "", append([]string{"restore", "--staged", "--"}, still...)...); rerr != nil {
-			return fmt.Errorf("%w; %s stay intent-to-add: %v", err, strings.Join(still, ", "), rerr)
+	var head []string
+	if _, err := r.git(ctx, root, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		if head, err = ls("ls-tree", "-z", "-r", "--name-only", "HEAD", "--"); err != nil {
+			return err
 		}
 	}
-	return err
+	for _, p := range paths {
+		for _, have := range append(slices.Collect(maps.Keys(tags)), head...) {
+			if strings.HasPrefix(have, p+"/") {
+				return fmt.Errorf("%w: %q is a folder; name its files", ErrInvalid, p)
+			}
+		}
+		switch tag, inIndex := tags[p]; {
+		case tag == "S":
+			return fmt.Errorf("%w: %q is outside the sparse checkout", ErrInvalid, p)
+		case !inIndex && !slices.Contains(head, p):
+			return fmt.Errorf("%w: git does not have %q: stage new files first", ErrInvalid, p)
+		}
+	}
+	return nil
 }
 
 // PushOptions pin what Push pushes: the branch the checkout must be on,

@@ -81,6 +81,12 @@ func TestWebGit(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b\n"), 0o600)
+	if r := g.call(map[string]any{"type": "gitCommit", "sessionId": chat, "expectedBranch": "fix", "message": "Add a", "paths": []string{"a.txt"}}); r["code"] != "invalid" || !strings.Contains(r["message"].(string), "stage new files first") {
+		t.Fatalf("gitCommit of an untracked file: %v", r)
+	}
+	if r := g.call(map[string]any{"type": "gitStage", "sessionId": chat, "paths": []string{"a.txt"}}); r["ok"] != true {
+		t.Fatalf("gitStage: %v", r)
+	}
 	r = g.call(map[string]any{"type": "gitCommit", "sessionId": chat, "expectedBranch": "fix", "message": "Add a", "paths": []string{"a.txt"}})
 	head, _ := at(r, "data.head").(string)
 	if head == "" {

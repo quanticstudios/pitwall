@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -106,6 +107,9 @@ func TestDashArgs(t *testing.T) {
 	writeFile(t, dir, "--all", "a\n")
 	writeFile(t, dir, "-p.txt", "p\n")
 	writeFile(t, dir, "other.txt", "left alone\n")
+	if err := StageFiles(ctx, dir, []string{"--all", "-p.txt"}, false); err != nil {
+		t.Fatal(err)
+	}
 	got, err := CommitPaths(ctx, dir, "fix", "--amend\n", []string{"--all", "-p.txt"})
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +147,8 @@ func TestWithCheck(t *testing.T) {
 	if err := StageFiles(ctx, dir, []string{"a.txt"}, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CommitPaths(ctx, dir, "main", "m", []string{"a.txt"}); err != nil {
+	writeFile(t, dir, "file.txt", "edited\n")
+	if _, err := CommitPaths(ctx, dir, "main", "m", []string{"file.txt"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := StageFiles(ctx, dir, []string{"secret.env"}, false); err != refusal {
@@ -152,11 +157,11 @@ func TestWithCheck(t *testing.T) {
 	if _, err := CommitPaths(ctx, dir, "main", "m", []string{"secret.env"}); err != refusal {
 		t.Fatalf("commit of a refused path: %v", err)
 	}
-	commit := []string{"git", "commit", "--file=-", "--only", "--", "a.txt"}
+	commit := []string{"git", "commit", "--file=-", "--only", "--", "file.txt"}
 	want := [][]string{
 		{"git", "add", "-A", "--", "a.txt"},
 		{"git", "restore", "--staged", "--", "a.txt"},
-		commit, {"git", "add", "--intent-to-add", "--", "a.txt"}, commit,
+		commit, commit,
 		{"git", "add", "-A", "--", "secret.env"},
 		{"git", "commit", "--file=-", "--only", "--", "secret.env"},
 	}
@@ -223,9 +228,8 @@ func TestPushAsksNoOne(t *testing.T) {
 
 // TestCommitKeepsIndex: a selective commit git refuses, here because the
 // branch is locked, leaves a partly staged file staged as it was, an
-// intent-to-add entry in place, no entry for the new file it named, and a
-// file something else staged while it ran staged. A blank message is
-// refused before anything is written.
+// intent-to-add entry in place and a file something else staged while it
+// ran staged; made, it commits the file as on disk and leaves them so.
 func TestCommitKeepsIndex(t *testing.T) {
 	gitIdentity(t)
 	dir := repo(t)
@@ -236,11 +240,7 @@ func TestCommitKeepsIndex(t *testing.T) {
 	writeFile(t, dir, "planned.txt", "later\n")
 	runGit(t, dir, "add", "--intent-to-add", "planned.txt")
 	writeFile(t, dir, "other.txt", "theirs\n")
-	writeFile(t, dir, "new.txt", "new\n")
 	before := runGit(t, dir, "ls-files", "--stage", "--", "file.txt", "planned.txt")
-	if _, err := CommitPaths(context.Background(), dir, "fix", "   \n", []string{"new.txt"}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("blank message: %v", err)
-	}
 	// Something else stages other.txt just before git commit runs (the
 	// check meets the commit's arguments twice, the second time right
 	// before it starts), and the branch's lock makes git refuse it.
@@ -255,19 +255,19 @@ func TestCommitKeepsIndex(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := CommitPaths(ctx, dir, "fix", "file\n", []string{"file.txt", "new.txt"}); err == nil {
+	if _, err := CommitPaths(ctx, dir, "fix", "file\n", []string{"file.txt"}); err == nil {
 		t.Fatal("a commit on a locked branch went through")
 	}
 	os.Remove(lock)
 	if after := runGit(t, dir, "ls-files", "--stage", "--", "file.txt", "planned.txt"); after != before {
 		t.Fatalf("index went from %q to %q", before, after)
 	}
-	if st := runGit(t, dir, "status", "--porcelain"); !strings.Contains(st, " A planned.txt") || !strings.Contains(st, "A  other.txt") || !strings.Contains(st, "?? new.txt") {
-		t.Fatalf("status %q, want planned.txt intent-to-add, other.txt staged, new.txt untracked", st)
+	if st := runGit(t, dir, "status", "--porcelain"); !strings.Contains(st, "MM file.txt") || !strings.Contains(st, " A planned.txt") || !strings.Contains(st, "A  other.txt") {
+		t.Fatalf("status %q, want file.txt partly staged, planned.txt intent-to-add, other.txt staged", st)
 	}
 
-	// Made, the commit takes file.txt as on disk and leaves the rest staged.
-	if _, err := CommitPaths(context.Background(), dir, "fix", "file\n", []string{"file.txt"}); err != nil {
+	// Made, the commit takes ./file.txt as on disk and leaves the rest staged.
+	if _, err := CommitPaths(context.Background(), dir, "fix", "file\n", []string{"./file.txt"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := runGit(t, dir, "show", "--name-only", "--format=", "HEAD"); got != "file.txt" {
@@ -278,33 +278,71 @@ func TestCommitKeepsIndex(t *testing.T) {
 	}
 }
 
-// TestCommitRefusesPaths: a folder, a path skipped by a sparse checkout
-// and a path git neither tracks nor would add are invalid, and nothing is
-// written: a folder's staged file whose disk copy is gone keeps its
-// staged content.
+// TestCommitRefusesPaths: a blank message, a folder, a new file under a
+// replaced file, an untracked or ignored file, a file a sparse checkout
+// skips and a file in a merge conflict are invalid, and nothing is
+// written; a deletion git rm staged commits.
 func TestCommitRefusesPaths(t *testing.T) {
 	gitIdentity(t)
 	dir := repo(t)
 	os.Mkdir(filepath.Join(dir, "dir"), 0o755)
 	writeFile(t, dir, "dir/f.txt", "one\n")
 	writeFile(t, dir, "far.txt", "far\n")
+	writeFile(t, dir, "node", "one\n")
 	runGit(t, dir, "add", ".")
 	runGit(t, dir, "commit", "-q", "-m", "files")
+	// node has staged content, and on disk a folder took its place.
+	writeFile(t, dir, "node", "staged\n")
+	runGit(t, dir, "add", "node")
+	os.Remove(filepath.Join(dir, "node"))
+	os.Mkdir(filepath.Join(dir, "node"), 0o755)
+	writeFile(t, dir, "node/new.txt", "new\n")
+	// dir/f.txt has staged content, and the folder is gone from disk.
 	writeFile(t, dir, "dir/f.txt", "staged\n")
 	runGit(t, dir, "add", "dir/f.txt")
 	os.RemoveAll(filepath.Join(dir, "dir"))
 	runGit(t, dir, "update-index", "--skip-worktree", "far.txt")
 	writeFile(t, dir, "file.txt", "changed\n")
+	writeFile(t, dir, "untracked.txt", "u\n")
 	writeFile(t, dir, "ignored.log", "x\n")
 	writeFile(t, dir, ".git/info/exclude", "*.log\n")
+	// conflict.txt has only a stage-2 entry, as one side of a conflict.
+	writeFile(t, dir, "conflict.txt", "c\n")
+	info := exec.Command("git", "update-index", "--index-info")
+	info.Dir, info.Stdin = dir, strings.NewReader("100644 "+runGit(t, dir, "hash-object", "-w", "conflict.txt")+" 2\tconflict.txt\n")
+	if out, err := info.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
 	head, index := runGit(t, dir, "rev-parse", "HEAD"), runGit(t, dir, "ls-files", "--stage")
-	for _, paths := range [][]string{{"dir"}, {"file.txt", "far.txt"}, {"ignored.log"}, {"gone.txt"}} {
-		if _, err := CommitPaths(context.Background(), dir, "main", "m\n", paths); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("%q: %v, want invalid", paths, err)
+	for _, c := range []struct {
+		msg   string
+		paths []string
+	}{
+		{"   \n", []string{"file.txt"}},
+		{"m\n", []string{"dir"}},
+		{"m\n", []string{"node/new.txt"}},
+		{"m\n", []string{"file.txt", "untracked.txt"}},
+		{"m\n", []string{"ignored.log"}},
+		{"m\n", []string{"file.txt", "far.txt"}},
+		{"m\n", []string{"file.txt", "conflict.txt"}},
+	} {
+		if _, err := CommitPaths(context.Background(), dir, "main", c.msg, c.paths); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%q: %v, want invalid", c.paths, err)
 		}
 		if runGit(t, dir, "rev-parse", "HEAD") != head || runGit(t, dir, "ls-files", "--stage") != index {
-			t.Fatalf("%q changed HEAD or the index", paths)
+			t.Fatalf("%q changed HEAD or the index", c.paths)
 		}
+	}
+
+	// A deletion git rm staged commits.
+	runGit(t, dir, "update-index", "--force-remove", "conflict.txt")
+	runGit(t, dir, "update-index", "--no-skip-worktree", "far.txt")
+	runGit(t, dir, "rm", "-q", "far.txt")
+	if _, err := CommitPaths(context.Background(), dir, "main", "gone\n", []string{"far.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, dir, "show", "--name-status", "--format=", "HEAD"); got != "D\tfar.txt" {
+		t.Fatalf("committed %q", got)
 	}
 }
 
