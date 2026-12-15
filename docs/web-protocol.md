@@ -28,6 +28,7 @@ ENG-2708 pull requests.
 - [Commands](#commands)
 - [Pull requests](#pull-requests)
 - [Control](#control)
+- [Git](#git)
 - [Results and errors](#results)
 - [aide's SessionTransport](#transport)
 - [Versioning](#versioning)
@@ -49,6 +50,7 @@ with mode 0600:
 | `url` | the WebSocket URL, `ws://127.0.0.1:<port>/ws` |
 | `token` | 64 hex digits, 32 bytes from `crypto/rand` |
 | `pid` | the daemon's process id, so a client can tell a stale file |
+| `gitWriteToken` | only after `pitwall web token --grant git.write`: a second token that may also commit, push and open pull requests ([Git](#git)) |
 
 The token stays the same across daemon restarts. `pitwall web token
 --rotate` writes a new one; the daemon checks every `hello` against the
@@ -101,7 +103,7 @@ check provider references before sending transcript data.
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck", "gitFiles", "gitDiff", "gitCommits", "gitFileContents"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR"]}
 ```
 
 `capabilities` lists the command types and optional features this server accepts. A command
@@ -434,6 +436,7 @@ CLI only.
 | `prPrompt` | Send failures or Send review comments, without the send | `text` |
 | `mergePR` | the merge dialog's `gh pr merge` | none |
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
+| `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
 
 ### start
 
@@ -1340,6 +1343,19 @@ and polls the pull request again at once, so the list shows it merged. It
 answers `conflict` when the pull request is not open. Confirming is the
 client's, as pitwall's merge dialog is.
 
+With the [git.write scope](#git), it also takes options:
+
+```json
+{"type": "mergePR", "id": "24", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "method": "rebase", "auto": false, "deleteBranch": true}
+```
+
+`method` is `merge`, `squash` or `rebase` in place of `[git]
+merge_method`. `auto` merges once the checks pass (`gh pr merge --auto`).
+`deleteBranch` deletes the branch on GitHub after the merge, and leaves
+the local checkout alone; with `auto` it answers `unsupported`. A
+`mergePR` with any of the three and no scope answers `refused`, and in a
+guarded tab the guard checks it as `gh pr merge`.
+
 <a id="control"></a>
 ## Control
 
@@ -1882,6 +1898,189 @@ base64 `data` and `mimeType`.
 {"type": "result", "id": "g4", "ok": true, "data": {"gitFileContents": {"text": "Second line\n", "startLine": 2, "truncated": true}}}
 ```
 
+<a id="git"></a>
+## Git
+
+These commands work on the git checkout of a chat's tab: its branches,
+status, commits, pushes and pull request. None of them takes a folder, a
+program or a flag. pitwall finds the checkout from the chat, so a command
+cannot reach another repository. Every `git` runs as pitwall's own does:
+no repository hook, filter, `fsmonitor` or other program the repository's
+config names runs, and git never prompts. Like the
+[pull request commands](#pull-requests) they answer from a goroutine, and
+a failed `git` answers `conflict` with git's words, any user info in a URL
+cut out.
+
+### The git.write scope
+
+`listRefs`, `gitStatus`, `prChecks` and `refreshPR` read, and any token may
+send them. Every other command here writes, and needs the `git.write`
+scope. Only one token carries it: the `gitWriteToken` that
+`pitwall web token --grant git.write` adds to `web.json`. It also does
+everything the plain `token` does. The plain token, a browser session's
+token and a paired phone never get the scope, and neither does the
+[local socket](#local-socket), which serves none of these commands.
+`pitwall web token --revoke git.write` takes the token away, and
+`--rotate` replaces it along with the plain one. Connections already open
+keep what they had until they close.
+
+A connection with the scope finds `git.write` and the write commands in
+`welcome`'s `capabilities`. Without it they are left out, and sending one
+answers `refused`.
+
+Before a write, pitwall checks three things, in this order:
+
+- No other git write runs in the checkout; else `busy`.
+- No chat or agent pane in the same checkout has a turn running,
+  the chat's own included; else `busy`, naming them.
+- In a guarded tab, the command it would run (such as `git push origin
+  fix` or `gh pr merge`) is not on the guard's deny list or
+  `[agents] guard_deny`; else `refused` with the guard's words. Pushes,
+  `createPR` and merges are on the built-in list, so a guarded tab leaves
+  them to the person at pitwall.
+
+### listRefs
+
+```json
+{"type": "listRefs", "id": "g1", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "query": "fix", "limit": 2}
+```
+
+```json
+{"type": "result", "id": "g1", "ok": true, "data": {"refs": [{"name": "fix-resize", "remote": false}, {"name": "origin/fix-flake", "remote": true}], "defaultBranch": "origin/main", "github": true, "nextOffset": 2}}
+```
+
+Local branches come first, then remote ones, each in git's order. `query`
+keeps names that hold it, in any case. `limit` is 1 to 500, 100 when left
+out; `nextOffset` is the `offset` of the next page, left out on the last.
+
+### gitStatus
+
+```json
+{"type": "gitStatus", "id": "g2", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "result", "id": "g2", "ok": true, "data": {"gitStatus": {"root": "/home/me/pitwall/.worktrees/fix-resize", "branch": "fix-resize", "detached": false, "head": "eb7213d2f00d4e1c9b0a5f3c2d1e0f9a8b7c6d5e", "upstream": "origin/fix-resize", "ahead": 1, "behind": 0, "remote": "origin", "remoteUrl": "https://github.com/quanticstudios/pitwall.git", "defaultBranch": "main", "files": [{"path": "internal/pane/pane.go", "index": "M", "worktree": "."}, {"path": "notes.txt", "index": "?", "worktree": "?"}], "hooks": ["pre-push"]}}}
+```
+
+`index` and `worktree` are git's porcelain letters for each side: `M`,
+`A`, `D`, `R`, `C`, `T`, `U`, `.` for unchanged, `?` for untracked. A
+rename has `from`. `remoteUrl` is the URL `gitPush` pushes to, without
+user info. `hooks` are the repository's own hooks, which pitwall never
+runs: a client can warn that a `pre-commit` or `pre-push` check is
+skipped.
+
+### switchBranch and createBranch
+
+```json
+{"type": "switchBranch", "id": "g3", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "branch": "fix-flake"}
+```
+
+```json
+{"type": "createBranch", "id": "g4", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "branch": "fix-resize", "base": "origin/main"}
+```
+
+Both answer `ok` with no data. `switchBranch` checks out a local branch, or
+makes a local one tracking `origin/<branch>` when only origin has it.
+`createBranch` starts from `base`, or HEAD, without an upstream. git
+refuses when local changes would be lost.
+
+### gitStage and gitCommit
+
+```json
+{"type": "gitStage", "id": "g5", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "paths": ["internal/pane/pane.go"], "unstage": false}
+```
+
+```json
+{"type": "gitCommit", "id": "g6", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "expectedBranch": "fix-resize", "message": "Wait on the resize event", "paths": ["internal/pane/pane.go"]}
+```
+
+```json
+{"type": "result", "id": "g6", "ok": true, "data": {"head": "4f1c2b3a5d6e7f8091a2b3c4d5e6f708192a3b4c"}}
+```
+
+Paths are relative to the repository root and are names, never patterns.
+pitwall refuses one that leaves the repository, through `..` or a
+symbolic link. `gitStage` stages paths as they are on disk, a deleted one
+as gone; with `unstage` it puts them back as HEAD has them. `gitCommit`
+with `paths` commits those paths as they are on disk and leaves anything
+else staged as it is; without `paths` it commits what is staged. It
+refuses when the checkout is not on `expectedBranch`, the branch the
+client shows. A repository whose own config sets a filter (`git-crypt`)
+refuses both: do that in a terminal.
+
+### gitPush and gitPull
+
+```json
+{"type": "gitPush", "id": "g7", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "expectedBranch": "fix-resize", "expectedUrl": "https://github.com/quanticstudios/pitwall.git", "expectedHead": "4f1c2b3a5d6e7f8091a2b3c4d5e6f708192a3b4c"}
+```
+
+```json
+{"type": "gitPull", "id": "g8", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "expectedBranch": "fix-resize"}
+```
+
+`gitPush` pushes HEAD to the branch of the same name on the branch's
+remote (origin when it has none) and makes that its upstream. It never
+forces, and it refuses the repository's default branch, `main` and
+`master`: changes reach those through a pull request. `expectedUrl` and
+`expectedHead`, from `gitStatus`, pin where it pushes and what; the push
+refuses when either moved. `gitPull` fast-forwards the branch to its
+upstream and refuses when it would merge or rebase.
+
+### gitInit
+
+```json
+{"type": "gitInit", "id": "g9", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+It runs `git init` in the chat's folder, and answers `conflict` when the
+folder is already in a repository.
+
+### createPR, editPR and refreshPR
+
+```json
+{"type": "createPR", "id": "g10", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "title": "Wait on the resize event", "body": "Fixes the flaky resize test.", "base": "main", "draft": true}
+```
+
+```json
+{"type": "result", "id": "g10", "ok": true, "data": {"url": "https://github.com/quanticstudios/pitwall/pull/242"}}
+```
+
+```json
+{"type": "editPR", "id": "g11", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "draft": false}
+```
+
+```json
+{"type": "refreshPR", "id": "g12", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+`createPR` runs `gh pr create` for the chat's branch, which must not be
+the default one; `base` is the repository's default when left out.
+`editPR` marks the tab's pull request ready (`draft: false`) or back to a
+draft. Both poll the pull request again, so `sessionsChanged` shows it.
+`refreshPR` only does that poll, with no `gh` call of its own; it answers
+`unsupported` when this pitwall does not poll pull requests.
+
+### prChecks
+
+```json
+{"type": "prChecks", "id": "g13", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "result", "id": "g13", "ok": true, "data": {"prChecks": {"number": 241, "head": "eb7213d2f00d4e1c", "checks": [{"name": "linux", "state": "fail", "status": "failure", "url": "https://github.com/quanticstudios/pitwall/actions/runs/1/job/2", "workflow": "CI", "startedAt": "2026-10-30T09:20:11Z", "completedAt": "2026-10-30T09:24:52Z"}, {"name": "deploy", "state": "fail", "status": "action-required", "url": "", "workflow": ""}], "workflowApprovalsRequired": 1, "fetchError": "rate-limited"}}}
+```
+
+The list's `pr.checks` keep their four states, so a client that knows only
+those keeps working. `prChecks` reads the same poll in full: `status` is
+GitHub's own outcome, `pending`, `action-required`, `success`, `failure`,
+`cancelled`, `skipped` or `neutral`, with the check's page, its Actions
+workflow when GitHub's CLI names it, and its times. `workflowApprovalsRequired`
+counts checks waiting on a maintainer. `fetchError` is why the last poll
+failed, `no-gh`, `rate-limited` or `failed`; the checks are then from the
+poll before it. It answers `not-found` when the tab's branch has no pull
+request.
+
 <a id="results"></a>
 ## Results and errors
 
@@ -1901,7 +2100,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | `ambiguous` | a [control](#control) address or session matches more than one |
 | `remote` | a control address names a tab on another host, or a request would act on a worker or lane there |
 | `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started |
-| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`; nothing started |
+| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git) without the `git.write` scope, or one the guard denies |
 | `jev` | deprecated: this server never sends it |
 
 A client treats a code it does not know as a failure with `message` to

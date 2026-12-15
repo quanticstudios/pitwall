@@ -1,0 +1,157 @@
+package web
+
+// Git (docs/web-protocol.md, Git): a session's branches, status, commits,
+// pushes and pull requests. Reads work with any token; writes need the
+// git.write scope, which only the token `pitwall web token --grant
+// git.write` adds to web.json carries. A browser session, a paired phone
+// and the plain web.json token never get it.
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"slices"
+)
+
+// GitScope is the capability a connection with git writes is welcomed with.
+const GitScope = "git.write"
+
+// Git runs the git commands of a chat's tab. A Chats that is also a Git
+// serves gitReads, and gitWrites on a connection with GitScope.
+type Git interface {
+	// Git runs r.Type for chat r.SessionID and returns its result's data.
+	Git(ctx context.Context, r GitRequest) (map[string]any, error)
+}
+
+var (
+	gitReads  = []string{"listRefs", "gitStatus", "prChecks", "refreshPR"}
+	gitWrites = []string{"switchBranch", "createBranch", "gitStage", "gitCommit", "gitPush", "gitPull", "gitInit", "createPR", "editPR"}
+)
+
+// GitRequest is every git command's keys; each reads its own. None names
+// a folder, a program or a flag: the daemon picks them from the chat.
+type GitRequest struct {
+	Type           string   `json:"type"`
+	SessionID      string   `json:"sessionId"`
+	Query          string   `json:"query"`
+	Offset         int      `json:"offset"`
+	Limit          int      `json:"limit"`
+	Branch         string   `json:"branch"`
+	Base           string   `json:"base"`
+	ExpectedBranch string   `json:"expectedBranch"`
+	ExpectedURL    string   `json:"expectedUrl"`
+	ExpectedHead   string   `json:"expectedHead"`
+	Paths          []string `json:"paths"`
+	Unstage        bool     `json:"unstage"`
+	Message        string   `json:"message"`
+	Title          string   `json:"title"`
+	Body           string   `json:"body"`
+	Draft          *bool    `json:"draft"`
+	Method         string   `json:"method"`
+	Auto           bool     `json:"auto"`
+	DeleteBranch   bool     `json:"deleteBranch"`
+}
+
+// gitWrite reports whether token is web.json's git.write token.
+func (s *Server) gitWrite(token string) bool {
+	if s.GitWrite == nil || token == "" {
+		return false
+	}
+	want, err := s.GitWrite()
+	return err == nil && tokenRe.MatchString(want) && subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1
+}
+
+// gitCapabilities are the git commands c may send.
+func (s *Server) gitCapabilities(c *conn) []string {
+	if _, ok := s.Chats.(Git); !ok {
+		return nil
+	}
+	if !c.gitWrite {
+		return gitReads
+	}
+	return slices.Concat(gitReads, gitWrites, []string{GitScope})
+}
+
+// check is why r is malformed, "" when it is not.
+func (r *GitRequest) check() string {
+	if r.Limit == 0 {
+		r.Limit = 100
+	}
+	switch {
+	case r.SessionID == "":
+		return r.Type + " needs a sessionId"
+	case r.Offset < 0 || r.Limit < 1 || r.Limit > 500:
+		return "offset is 0 or more and limit 1 to 500"
+	case len(r.Paths) > 1000 || len(r.Message) > 64<<10 || len(r.Body) > 64<<10 || len(r.Title) > 256 || len(r.Query) > 256:
+		return "too many paths, or a message, body, title or query too long"
+	}
+	switch r.Type {
+	case "switchBranch", "createBranch":
+		if r.Branch == "" {
+			return r.Type + " needs a branch"
+		}
+	case "gitStage":
+		if len(r.Paths) == 0 {
+			return "gitStage needs paths"
+		}
+	case "gitCommit", "gitPush", "gitPull":
+		if r.ExpectedBranch == "" {
+			return r.Type + " needs the expectedBranch the client shows"
+		}
+		if r.Type == "gitCommit" && r.Message == "" {
+			return "gitCommit needs a message"
+		}
+	case "createPR":
+		if r.Title == "" {
+			return "createPR needs a title"
+		}
+	case "editPR":
+		if r.Draft == nil {
+			return "editPR needs draft"
+		}
+	case "mergePR":
+		if r.Method != "" && r.Method != "merge" && r.Method != "squash" && r.Method != "rebase" {
+			return `mergePR's method is "merge", "squash" or "rebase"`
+		}
+	}
+	return ""
+}
+
+// gitCommand runs a command of gitReads or gitWrites; false for any other,
+// or when Chats is no Git. Like the forge's, it answers from a goroutine.
+func (s *Server) gitCommand(c *conn, typ, id string, msg []byte) bool {
+	g, ok := s.Chats.(Git)
+	write := slices.Contains(gitWrites, typ)
+	if !ok || !write && !slices.Contains(gitReads, typ) {
+		return false
+	}
+	if write && !c.gitWrite {
+		c.reply(result(id, "refused", typ+" needs the git.write scope: connect with the token pitwall web token --grant git.write adds to web.json"))
+		return true
+	}
+	var r GitRequest
+	if err := json.Unmarshal(msg, &r); err != nil {
+		c.reply(result(id, "invalid", typ+": "+err.Error()))
+		return true
+	}
+	if why := r.check(); why != "" {
+		c.reply(result(id, "invalid", why))
+		return true
+	}
+	s.runGit(c, g, id, r)
+	return true
+}
+
+// runGit answers r from a goroutine.
+func (s *Server) runGit(c *conn, g Git, id string, r GitRequest) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), forgeTimeout)
+		defer cancel()
+		data, err := g.Git(ctx, r)
+		if err != nil {
+			c.reply(result(id, code(err), err.Error()))
+			return
+		}
+		c.reply(ok(id, "", data))
+	}()
+}

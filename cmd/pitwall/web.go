@@ -14,6 +14,9 @@ import (
 const webUsage = `usage:
   pitwall web open             open the web client ([web] bundle) in your default browser
   pitwall web token --rotate   give web clients a new token; connected ones stay, new ones need it
+  pitwall web token --grant git.write
+                               add a second token to web.json that may also commit, push and open
+                               pull requests; --revoke git.write takes it away
 Turn the web listener on with [web] enabled = true in config.toml; see
 docs/web-protocol.md.
 `
@@ -24,6 +27,17 @@ func runWeb(args []string, stdout, stderr io.Writer) int {
 	case len(args) == 1 && args[0] == "open":
 		return webOpen(stdout, stderr)
 	case len(args) == 2 && args[0] == "token" && args[1] == "--rotate":
+	case len(args) == 3 && args[0] == "token" && (args[1] == "--grant" || args[1] == "--revoke") && args[2] == web.GitScope:
+		if _, err := web.Grant(web.Path(), args[1] == "--grant"); err != nil {
+			fmt.Fprintln(stderr, "pitwall:", err)
+			return 1
+		}
+		if args[1] == "--grant" {
+			fmt.Fprintf(stdout, "New git.write token in %s as gitWriteToken. A web client that connects with it may commit, push and open pull requests.\n", web.Path())
+		} else {
+			fmt.Fprintf(stdout, "No git.write token in %s now. Connections already open keep it until they close.\n", web.Path())
+		}
+		return 0
 	default:
 		fmt.Fprint(stderr, webUsage)
 		return 2

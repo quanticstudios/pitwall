@@ -64,7 +64,11 @@ func (d *Daemon) serveWeb(s config.WebSettings) (stop func()) {
 		f, err := web.Read(d.o.WebPath)
 		return f.Token, err
 	}
-	ws := &web.Server{Version: Build, Token: token, Chats: chatHub{d}, Fleet: ctlHub{d}, HostCheck: ctlHub{d}, Usage: d.o.Usage}
+	gitWrite := func() (string, error) {
+		f, err := web.Read(d.o.WebPath)
+		return f.GitWrite, err
+	}
+	ws := &web.Server{Version: Build, Token: token, GitWrite: gitWrite, Chats: chatHub{d}, Fleet: ctlHub{d}, HostCheck: ctlHub{d}, Usage: d.o.Usage}
 	if s.Bundle != "" {
 		// A session lives while web.json keeps the token it started under.
 		ws.Client = &web.Client{Dir: s.Bundle, Live: func(owner string) bool {

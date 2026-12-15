@@ -4,6 +4,7 @@ package forge
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,11 @@ func ViewRef(ctx context.Context, dir, ref string) (*model.PR, error) {
 func Base(ctx context.Context, dir string, number int) (string, error) {
 	out, err := gh(ctx, dir, "pr", "view", strconv.Itoa(number), "--json", "baseRefName", "--jq", ".baseRefName")
 	return strings.TrimSpace(string(out)), err
+}
+
+// Run is gh: it runs gh with args in dir and returns its stdout.
+func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return gh(ctx, dir, args...)
 }
 
 // gh runs gh with args in dir and returns its stdout, nil when gh found
@@ -148,12 +154,40 @@ type ghCommit struct {
 	CommittedDate time.Time `json:"committedDate"`
 }
 type ghCheck struct {
-	Type       string `json:"__typename"`
-	Name       string `json:"name"`
-	Context    string `json:"context"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	State      string `json:"state"`
+	Type        string    `json:"__typename"`
+	Name        string    `json:"name"`
+	Context     string    `json:"context"`
+	Status      string    `json:"status"`
+	Conclusion  string    `json:"conclusion"`
+	State       string    `json:"state"`
+	DetailsURL  string    `json:"detailsUrl"`
+	TargetURL   string    `json:"targetUrl"`
+	Workflow    string    `json:"workflowName"`
+	StartedAt   time.Time `json:"startedAt"`
+	CompletedAt time.Time `json:"completedAt"`
+}
+
+// status is c's outcome as model.Check.Status names it.
+func (c ghCheck) status() string {
+	if c.Type == "StatusContext" {
+		switch c.State {
+		case "SUCCESS":
+			return "success"
+		case "PENDING", "EXPECTED":
+			return "pending"
+		}
+		return "failure"
+	}
+	if c.Status != "COMPLETED" {
+		return "pending"
+	}
+	switch c.Conclusion {
+	case "SUCCESS", "CANCELLED", "SKIPPED", "NEUTRAL":
+		return strings.ToLower(c.Conclusion)
+	case "ACTION_REQUIRED":
+		return "action-required"
+	}
+	return "failure" // FAILURE, TIMED_OUT, STARTUP_FAILURE, STALE
 }
 
 // Parse reads gh pr view --json Fields.
@@ -176,7 +210,7 @@ func parse(g ghPR) model.PR {
 		pr.Review = model.ReviewRequired
 	}
 	for _, c := range g.Checks {
-		ch := model.Check{Name: c.Name}
+		ch := model.Check{Name: c.Name, Status: c.status(), URL: cmp.Or(c.DetailsURL, c.TargetURL), Workflow: c.Workflow, Started: c.StartedAt, Finished: c.CompletedAt}
 		if c.Type == "StatusContext" {
 			ch.Name = c.Context
 			switch c.State {

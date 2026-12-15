@@ -72,8 +72,27 @@ func TestParse(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.file, err)
 		}
-		if !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s:\n got %+v\nwant %+v", tc.file, got, tc.want)
+		var statuses []string
+		brief := got
+		brief.Checks = nil
+		for _, c := range got.Checks {
+			statuses = append(statuses, c.Status)
+			brief.Checks = append(brief.Checks, model.Check{Name: c.Name, State: c.State})
+		}
+		if !reflect.DeepEqual(brief, tc.want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", tc.file, brief, tc.want)
+		}
+		switch tc.file {
+		case "open.json":
+			c := got.Checks[1]
+			if want := []string{"success", "failure", "pending", "skipped", "pending", "success"}; !reflect.DeepEqual(statuses, want) ||
+				c.URL != "https://github.com/example/widgets/actions/runs/1001/job/2002" || c.Workflow != "CI" || c.Started.IsZero() || c.Finished.IsZero() {
+				t.Errorf("open.json check details %v %+v", statuses, c)
+			}
+		case "closed.json":
+			if want := []string{"cancelled", "failure"}; !reflect.DeepEqual(statuses, want) {
+				t.Errorf("closed.json statuses %v", statuses)
+			}
 		}
 		if ci := got.CI(); ci != tc.ci {
 			t.Errorf("%s: CI %q, want %q", tc.file, ci, tc.ci)

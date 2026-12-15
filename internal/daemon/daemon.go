@@ -205,6 +205,9 @@ type Options struct {
 	// Merge merges pull request number at dir by [git] merge_method, for
 	// the web's mergePR (forge.Merge); nil answers unsupported.
 	Merge func(ctx context.Context, dir string, number int) error
+	// GH runs gh with args in dir (forge.Run), for the web's createPR,
+	// editPR and mergePR's options; nil answers unsupported.
+	GH func(ctx context.Context, dir string, args ...string) ([]byte, error)
 	// Fleet reads config.toml for [fleet] and the presets its lanes name;
 	// nil leaves fleet mode off. DiffStat is a branch's changes for the
 	// brief of a worker respawned on the big lane; nil leaves them out.
@@ -547,6 +550,7 @@ func Defaults() Options {
 			s, _ := config.Load()
 			return forge.Merge(ctx, dir, number, s.MergeMethod)
 		},
+		GH: forge.Run,
 
 		Worktrees: func(root string) (config.WorktreeSettings, []config.Problem) {
 			return config.LoadWorktrees(config.Path(), root)

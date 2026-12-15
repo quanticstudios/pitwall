@@ -26,6 +26,9 @@ type File struct {
 	URL   string `json:"url"`   // ws://127.0.0.1:<port>/ws
 	Token string `json:"token"` // 64 hex digits
 	PID   int    `json:"pid"`   // the daemon serving URL, so a client can tell a stale file
+	// GitWrite is a second token that also carries the git.write scope
+	// (git.go); only Grant writes one.
+	GitWrite string `json:"gitWriteToken,omitempty"`
 }
 
 var tokenRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -66,6 +69,20 @@ func Publish(path string, addr net.Addr, pid int) (File, error) {
 func Rotate(path string) (File, error) {
 	f, _ := Read(path)
 	f.Token = newToken()
+	if f.GitWrite != "" {
+		f.GitWrite = newToken()
+	}
+	return f, write(path, f)
+}
+
+// Grant gives web.json a new git.write token; on, false, takes it away.
+// The daemon reads it on every hello, as it does Token.
+func Grant(path string, on bool) (File, error) {
+	f, _ := Read(path)
+	f.GitWrite = ""
+	if on {
+		f.GitWrite = newToken()
+	}
 	return f, write(path, f)
 }
 

@@ -110,6 +110,22 @@ func (s *Server) forgeCommand(c *conn, typ, id string, msg []byte) bool {
 		c.reply(result(id, "invalid", typ+" needs a sessionId"))
 		return true
 	}
+	// mergePR with method, auto or deleteBranch is a git write (git.go);
+	// a plain one stays as old clients send it.
+	if g, isGit := s.Chats.(Git); typ == "mergePR" && isGit {
+		r := GitRequest{Type: typ}
+		json.Unmarshal(msg, &r)
+		if r.Method != "" || r.Auto || r.DeleteBranch {
+			if !c.gitWrite {
+				c.reply(result(id, "refused", "mergePR with method, auto or deleteBranch needs the git.write scope"))
+			} else if why := r.check(); why != "" {
+				c.reply(result(id, "invalid", why))
+			} else {
+				s.runGit(c, g, id, r)
+			}
+			return true
+		}
+	}
 	if typ == "prPrompt" && m.What != "failures" && m.What != "review" {
 		c.reply(result(id, "invalid", `prPrompt's what is "failures" or "review"`))
 		return true
