@@ -92,9 +92,11 @@ type paneChat struct {
 	tip    string
 	// limit is the pane's Claude plan limit, which /usage shows; nil for none.
 	limit func() (flow.Limit, bool)
-	lv    liveState // what the screen shows ahead of the transcript (live)
-	slash slashList // the agent's / menu
-	ask   *liveAsk  // active TUI question synced with the pane's screen
+	// noFiles reads the transcript alone, never a file it names (an import).
+	noFiles bool
+	lv      liveState // what the screen shows ahead of the transcript (live)
+	slash   slashList // the agent's / menu
+	ask     *liveAsk  // active TUI question synced with the pane's screen
 }
 
 // slashList is a pane chat's slash commands and what they were read for.
@@ -146,7 +148,9 @@ func (pc *paneChat) commands(l paneLive, now time.Time) {
 func (pc *paneChat) transcript() paneReader {
 	switch pc.prov {
 	case model.ProviderCodex:
-		return codex.NewRollout()
+		r := codex.NewRollout()
+		r.NoFiles = pc.noFiles
+		return r
 	case model.ProviderAntigravity:
 		return antigravity.NewTranscript()
 	}

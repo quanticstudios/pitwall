@@ -233,9 +233,18 @@ func (d *Daemon) prepareNewWorktree(ctx context.Context, root, name string, from
 	if err != nil {
 		return path, branch, wt, nil, err
 	}
+	// The mark is what lets a web client remove the worktree (web_worktree.go).
+	if err := gitstat.MarkOwned(ctx, root, path); err != nil {
+		log.Printf("worktree %s: not marked as pitwall's: %v", path, err)
+	}
 	if d.o.Worktrees != nil {
 		if err := prepareWorktreeFiles(root, path, wt, created); err != nil {
 			problems = append(problems, err)
+		}
+		if wt.Submodules == "init" || wt.Submodules == "recursive" {
+			if err := gitstat.InitSubmodules(ctx, path, wt.Submodules == "recursive"); err != nil {
+				problems = append(problems, err)
+			}
 		}
 	}
 	return path, branch, wt, problems, nil

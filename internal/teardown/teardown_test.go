@@ -119,6 +119,20 @@ func TestEmptyPortsDoNotInherit(t *testing.T) {
 	}
 }
 
+// Teardown runs code a branch can change, so the daemon's own secrets
+// stay out of its environment; PATH stays in.
+func TestMinimalEnv(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	t.Setenv("GH_TOKEN", "secret")
+	t.Setenv("PITWALL_TEST_SECRET", "secret")
+	notice, err := Run(context.Background(), t.TempDir(), config.WorktreeSettings{Teardown: `printf '<%s|%s|%s>' "$GH_TOKEN" "$PITWALL_TEST_SECRET" "${PATH:+path}"`}, model.PortBlock{}, "")
+	if err != nil || !strings.Contains(notice, "<||path>") {
+		t.Fatalf("teardown env: %q %v", notice, err)
+	}
+}
+
 func TestMissingFolderSkips(t *testing.T) {
 	notice, err := Run(context.Background(), filepath.Join(t.TempDir(), "gone"), config.WorktreeSettings{Teardown: "true"}, model.PortBlock{}, "")
 	if err != nil || !strings.Contains(notice, "folder is gone") || !strings.Contains(notice, "true") {

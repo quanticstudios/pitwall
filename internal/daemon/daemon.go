@@ -388,6 +388,7 @@ type Daemon struct {
 	// unarchiveMu runs one unarchive at a time: two of one chat would race
 	// over its folder.
 	unarchiveMu sync.Mutex
+	wt          webWorktrees // worktree setups web clients run
 	// listSinks are the web connections watching the chat list; see web.go.
 	listSinks map[web.Sink]bool
 	lim       limitResumes          // see resume.go

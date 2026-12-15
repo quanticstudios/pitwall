@@ -27,6 +27,9 @@ type Rollout struct {
 	total      tokenCounts // running totals from the latest token_count
 	window     int64       // model_context_window from the latest token_count
 	hasContext bool        // true while the snapshot holds a known ContextTokens
+	// NoFiles keeps the reader from opening the files lines name, such
+	// as a local_image's: an imported rollout is read alone.
+	NoFiles bool
 }
 
 func NewRollout() *Rollout { return &Rollout{} }
@@ -237,7 +240,7 @@ func (r *Rollout) item(raw json.RawMessage, turn string, startMS, endMS int64) [
 		text := strings.TrimSpace(it.text())
 		var atts []session.Attachment
 		for _, c := range it.Content {
-			if c.Type != "local_image" {
+			if c.Type != "local_image" || r.NoFiles {
 				continue
 			}
 			if a, ok := session.ImageFile(c.Path, "", len(atts)+1); ok {

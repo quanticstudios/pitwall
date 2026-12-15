@@ -183,7 +183,7 @@ A chat has a lifetime; its provider process has a shorter one.
 | No process | After a daemon restart, after a crash, or after `Close`. The chat stays `ready`; the next command that needs the provider starts it with `Origin{Resume: cfg.Resume}` ([resume](#resume)). |
 | Archive (`ChatArchive`) | Closes the driver, compacts the log, moves `chats/<id>/` to `chats/archive/<id>/`, removes the tab as `CloseTab` would (a worktree stays; deleting it stays `DeleteWorkspace`'s job). Refused for a pinned tab, like `CloseTab`. Closing a chat tab or killing its session archives the chat. |
 | Unarchive (`ChatUnarchive`) | Moves the folder back and opens a tab in the chat's `Cwd`, which `config.json` records at once. The chat keeps its id and `Resume`, so the process starts lazily and resumes the provider session. An imported chat loses `Imported`. A live chat stays as it is. |
-| Delete (`ChatArchive{Delete: true}`) | Removes the folder. An archived chat only. |
+| Delete (`ChatArchive{Delete: true}`) | Archives, as Archive does. Nothing deletes a chat for good yet. |
 | Rename (`ChatRename`) | Renames the chat's tab, as `RenameTab` does; the chat's title follows. A live chat only. |
 | Pin (`ChatPin`) | Sets `Pinned` in `config.json`, which the archived list keeps. Not the tab's pin, so it does not refuse archive. A live chat only. |
 

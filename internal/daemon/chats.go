@@ -327,6 +327,9 @@ type forkSeed struct {
 	snap   session.Snapshot // its transcript through the turn
 	points map[string]string
 	from   *session.Origin // nil: no provider point, so a text recap
+	// importedCwd: an import named the source chat's folder, which the
+	// fork starts in or beside (webRoots).
+	importedCwd bool
 }
 
 // startFetchTimeout bounds start's fetch of its base or pull request.
@@ -454,7 +457,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		}
 		w.Chat = c.id
 		c.cfg = session.Config{Format: 1, ID: c.id, Provider: m.Provider, Workspace: w.ID, Cwd: w.Path, Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits, Created: time.Now(),
-			FakeStartFailure: m.FakeStartFailure, Env: append(d.worktreeEnv(*w), "PITWALL_PANE="+c.id)}
+			FakeStartFailure: m.FakeStartFailure, Env: append(d.worktreeEnv(*w), "PITWALL_PANE="+c.id), ImportedCwd: seed != nil && seed.importedCwd}
 		c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: m.Provider, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Title: c.title, State: session.StateReady, UpdatedAt: time.Now()}
 		d.chats[c.id] = c
 		d.st.Chats = append(d.st.Chats, c.sum)
@@ -519,6 +522,23 @@ func (d *Daemon) chatArchive(m proto.ChatArchive) error {
 	return nil
 }
 
+// archived waits until a chat closed a moment ago has its folder moved to
+// the archive. Callers hold unarchiveMu.
+func (d *Daemon) archived(ctx context.Context, id string) error {
+	d.mu.Lock()
+	closing := d.archiving[id]
+	d.mu.Unlock()
+	if closing == nil {
+		return nil
+	}
+	select {
+	case <-closing:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // chatUnarchive moves an archived chat's folder back and opens a tab for
 // it in its Cwd. The chat keeps its id and its provider session, which
 // resumes when the next message needs the provider, as after a restart.
@@ -529,15 +549,8 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 	}
 	d.unarchiveMu.Lock()
 	defer d.unarchiveMu.Unlock()
-	d.mu.Lock()
-	closing := d.archiving[m.Chat]
-	d.mu.Unlock()
-	if closing != nil { // closed a moment ago: its folder is still moving
-		select {
-		case <-closing:
-		case <-ctx.Done():
-			return chatResult(m.Chat, "", "", ctx.Err())
-		}
+	if err := d.archived(ctx, m.Chat); err != nil {
+		return chatResult(m.Chat, "", "", err)
 	}
 	if _, err := d.chat(m.Chat); err == nil {
 		return chatResult(m.Chat, "", "", nil)
@@ -557,7 +570,8 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 		err = d.addSession(ctx, proto.NewSession{Cwd: cfg.Cwd}, "", nil, func(w *model.Workspace) {
 			w.Chat = c.id
 			// An imported chat is pitwall's from here: an import no longer replaces it.
-			cfg.Workspace, cfg.Imported, cfg.Updated = w.ID, false, time.Now()
+			// An archive imported before ImportedCwd existed says so by Imported alone.
+			cfg.Workspace, cfg.Imported, cfg.ImportedCwd, cfg.Updated = w.ID, false, cfg.ImportedCwd || cfg.Imported, time.Now()
 			c.cfg = cfg
 			c.usesNewProvider.Store(cfg.UsesNewProvider)
 			c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode,
@@ -602,7 +616,7 @@ func (d *Daemon) chatFork(ctx context.Context, m proto.ChatFork) proto.ChatResul
 			err = chatError{"busy", fmt.Sprintf("turn %d is still running", i+1)}
 			return
 		}
-		cfg, seed.snap = src.cfg, upTo(src.snap, i+1)
+		cfg, seed.snap, seed.importedCwd = src.cfg, upTo(src.snap, i+1), src.cfg.ImportedCwd || src.cfg.Imported
 		seed.points = map[string]string{}
 		for j := range seed.snap.Turns {
 			t := &seed.snap.Turns[j]

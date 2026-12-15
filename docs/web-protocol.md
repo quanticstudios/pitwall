@@ -29,6 +29,7 @@ ENG-2708 pull requests.
 - [Pull requests](#pull-requests)
 - [Control](#control)
 - [Git](#git)
+- [Worktrees, setup and handoff](#worktrees)
 - [Results and errors](#results)
 - [aide's SessionTransport](#transport)
 - [Versioning](#versioning)
@@ -105,7 +106,7 @@ each check's detail in the session list ([prChecks](#prchecks)).
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR", "queryWorktree", "listOrphanWorktrees", "worktreeConfig", "setWorktreeConfig", "listTranscripts", "importTranscript", "moveWorkspace"]}
 ```
 
 `capabilities` lists the command types and optional features this
@@ -438,6 +439,19 @@ CLI only.
 | `reviewThreads` | the window's Send review comments, without the send | `threads`, `changeRequests` |
 | `prPrompt` | Send failures or Send review comments, without the send | `text` |
 | `mergePR` | the merge dialog's `gh pr merge` | none |
+| `queryWorktree` | `gitstat.ReadTreeState` on the chat's worktree | `worktree` |
+| `listOrphanWorktrees` | `gitstat.Orphans`, without the prune | `orphans`, `issues` |
+| `removeWorktree` | none: answers `unsupported` | none |
+| `deleteChat` | none: answers `unsupported` | none |
+| `worktreeSetup` | none: answers `unsupported` | none |
+| `cancelWorktreeSetup` | none: answers `unsupported` | none |
+| `worktreeConfig` | `config.LoadWorktrees` | `worktreeConfig` |
+| `setWorktreeConfig` | none: edits `.pitwall/worktree.toml` | `worktreeConfig` |
+| `listTranscripts` | none: reads the providers' transcript folders | `transcripts` |
+| `importTranscript` | the provider's transcript reader, then `import` | `sessionId`, `imported` |
+| `exportHandoff` | none: answers `unsupported` | none |
+| `applyHandoff` | none: answers `unsupported` | none |
+| `moveWorkspace` | none: the chat restarts in `dir` | none |
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
 
@@ -987,8 +1001,11 @@ A pruned checkpoint answers `not-found`.
 {"type": "unarchive", "id": "16", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
 ```
 
-`delete: true` removes an archived chat for good. Archive is refused with
-`conflict` for a pinned tab.
+`delete: true` archives, as plain `archive` does, as it did in v0.5.0,
+whose docs said it deleted: archiving an archived chat answers `not-found`
+either way. Nothing deletes a chat for good: [`deleteChat`](#worktrees)
+answers `unsupported`. Archive is refused with `conflict` for a
+pinned tab.
 
 `unarchive` brings an archived chat back as a live chat, as aide's Restore
 does and as aide does when it reopens a closed Agent pane. Its folder moves
@@ -2153,6 +2170,241 @@ counts checks waiting on a maintainer. `fetchError` is why the last poll
 failed, `no-gh`, `rate-limited` or `failed`; the checks are then from the
 poll before it. It answers `not-found` when the tab's branch has no pull
 request.
+<a id="worktrees"></a>
+## Worktrees, setup and handoff
+
+These commands manage a chat's worktree, a repo's worktree settings, and
+chats that move between folders and machines. The server lists them in
+`capabilities` only when it serves them. Each one runs on its own, so a
+slow git or setup command does not hold up the connection's other
+commands.
+
+A paired phone or a remote server can send any of them, so they follow
+these rules:
+
+- A command that names a repo by `root` takes only a repo pitwall has a
+  tab in, or a git group's root (else `not-found`). An archived chat's
+  folder never adds one. Neither does an imported chat's, even once
+  `unarchive` opens a tab there, or a fork of it.
+- Nothing a web client sends deletes a worktree or a chat for good, or
+  runs a setup or teardown command. Between a preview and the action,
+  what the preview showed can change, and a command runs in files an
+  agent wrote. Those commands answer `unsupported`. Remove a worktree or
+  run its setup from the sidebar or a terminal on the machine. No part
+  of pitwall deletes a chat for good; `archive` puts one away.
+
+### queryWorktree
+
+```json
+{"type": "queryWorktree", "id": "w1", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "result", "id": "w1", "ok": true, "data": {"worktree": {"path": "/home/me/src/app/.worktrees/fix-login", "owned": true, "archived": false, "root": "/home/me/src/app", "branch": "fix-login", "changed": ["src/login.ts"], "unmerged": true, "usedBy": [], "teardown": "", "teardownSkipped": "docker compose down", "setup": "pnpm install", "setupFromRepo": false}}}
+```
+
+What the chat's folder holds. It changes nothing. The chat may be live or
+archived. `owned` is false, with only `path` and `archived`, when the
+folder is not a worktree pitwall made. `changed` is what `git status`
+lists. `unmerged` is true when the branch has commits the default branch
+lacks. `usedBy` names other tabs inside the worktree, or with a running
+pane whose last known folder is inside it. `teardown` is always `""`;
+`teardownSkipped` is the teardown removal from the sidebar would run. An
+imported chat's worktree answers `not-found` unless the repo it is of
+has a tab.
+
+### listOrphanWorktrees
+
+```json
+{"type": "listOrphanWorktrees", "id": "w2", "root": "/home/me/src/app"}
+```
+
+```json
+{"type": "result", "id": "w2", "ok": true, "data": {"orphans": [{"root": "/home/me/src/app", "path": "/home/me/src/app/.worktrees/old-idea", "branch": "old-idea", "dirty": false, "owned": true, "teardown": "", "committedAt": "2026-12-01T09:30:00Z", "sessionId": "5d0e8a4c-7f3b-4b2a-9c1d-2e6f8a0b4c7d"}]}}
+```
+
+The worktrees under `.worktrees` that no tab or running pane uses. Without `root` it looks
+in every repo pitwall has a tab in. It only reads: git runs without
+optional locks, so not even an index is refreshed, and a worktree whose
+folder is gone stays registered until the sidebar's cleanup prunes it. `owned`
+says whether pitwall made it. `sessionId` is the archived chat
+that was in it. `issues` names repos that could not be read.
+
+### removeWorktree
+
+```json
+{"type": "removeWorktree", "id": "w3", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "result", "id": "w3", "ok": false, "code": "unsupported", "message": "pitwall removes worktrees only from this machine: what the preview showed can change between its last check and git's removal"}
+```
+
+pitwall does not remove a worktree for a web client: `removeWorktree`
+answers `unsupported`, and the server does not list it in
+`capabilities`. Between pitwall's last check and git's removal, a pane
+can enter the worktree, or a file or the branch can change, and no check
+closes that moment. Remove it from the sidebar or a terminal on the
+machine. `queryWorktree` and `listOrphanWorktrees` say what is there.
+
+### deleteChat
+
+```json
+{"type": "deleteChat", "id": "w5", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "result", "id": "w5", "ok": false, "code": "unsupported", "message": "pitwall does not delete chats for good: an archived chat can change between a preview and the delete; archive the chat instead"}
+```
+
+pitwall does not delete a chat for good, for a web client or otherwise: `deleteChat`
+answers `unsupported`, and the server does not list it in
+`capabilities`. An import can replace an archived chat between a preview
+and the delete, so the delete could take a chat nobody saw. `archive` is
+the web client's way to put a chat away.
+
+### worktreeSetup and cancelWorktreeSetup
+
+```json
+{"type": "worktreeSetup", "id": "w7", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "result", "id": "w7", "ok": false, "code": "unsupported", "message": "pitwall runs worktree setup only from this machine: a web client cannot approve a command that runs in files an agent wrote"}
+```
+
+pitwall does not run a worktree's setup for a web client, and the server
+does not list `worktreeSetup` or `cancelWorktreeSetup` in `capabilities`;
+both answer `unsupported`:
+
+```json
+{"type": "cancelWorktreeSetup", "id": "w9", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+Setup runs in the worktree's files, which the chat's agent writes, and
+the token from a preview proves only that the client that asked sent it
+back. A chat that `start` made with `worktree` or `branch` says in its
+`message` that setup did not run. Run it from a terminal on the machine.
+
+### worktreeConfig and setWorktreeConfig
+
+```json
+{"type": "worktreeConfig", "id": "w10", "root": "/home/me/src/app"}
+```
+
+```json
+{"type": "result", "id": "w10", "ok": true, "data": {"worktreeConfig": {"root": "/home/me/src/app", "file": ".pitwall/worktree.toml", "settings": {"portBase": 3000, "portStep": 10, "copy": [".env"], "link": [], "sparseCheckout": [], "submodules": "none", "setup": "pnpm install", "setupFromRepo": false, "teardown": "", "teardownFromRepo": false}, "repo": {"copy": [".env"]}, "gitDefaults": {"mergeMethod": "squash", "archiveOnMerge": false}, "repoGit": {"supported": false, "reason": "pitwall has no per-repo [git] settings: gitDefaults are this machine's config.toml, which only the machine edits"}, "issues": []}}}
+```
+
+`settings` are a repo's worktree settings as they apply: `[worktrees]` in
+`config.toml` with the repo's `.pitwall/worktree.toml` over it. `repo` is
+what the repo's file sets. `gitDefaults` is `[git]` from `config.toml`.
+pitwall has no per-repo `[git]` settings, which `repoGit` says. `issues`
+are problems in the repo's settings. `sessionId` in place of `root` names
+the chat's repo.
+
+```json
+{"type": "setWorktreeConfig", "id": "w11", "root": "/home/me/src/app", "settings": {"portStep": 20, "copy": [".env", ".env.local"], "submodules": "init", "link": null}}
+```
+
+`setWorktreeConfig` sets keys of the repo's `.pitwall/worktree.toml` and
+answers as `worktreeConfig` does. `null` removes a key, so it falls back to
+`config.toml`. The file keeps its other lines and comments. It takes
+`portBase`, `portStep`, `copy`, `link`, `sparseCheckout` and `submodules`
+(`none`, `init` or `recursive`: whether a new worktree checks out its
+submodules). `setup` and `teardown` are not settable here. A value the
+settings refuse, a `copy` or `link` path outside the repo, or a `.pitwall`
+that is a symlink answers `invalid`, and the file stays as it was. `git`
+answers `unsupported`.
+
+### listTranscripts and importTranscript
+
+```json
+{"type": "listTranscripts", "id": "w12", "provider": "claude", "dir": "/home/me/src/app", "limit": 20}
+```
+
+```json
+{"type": "result", "id": "w12", "ok": true, "data": {"transcripts": [{"provider": "claude", "path": "/home/me/.claude/projects/-home-me-src-app/5d0e8a4c-7f3b-4b2a-9c1d-2e6f8a0b4c7d.jsonl", "providerSessionId": "5d0e8a4c-7f3b-4b2a-9c1d-2e6f8a0b4c7d", "dir": "/home/me/src/app", "title": "Fix the login form", "updatedAt": "2026-12-01T10:00:05.000Z", "sizeBytes": 48211}]}}
+```
+
+The Claude Code and Codex sessions on this machine, newest first:
+`projects/*/*.jsonl` under Claude Code's config folder, and
+`sessions/**/rollout-*.jsonl` under `CODEX_HOME`, for the daemon's own
+account only: a chat does not keep a `[profiles]` account, so it could not
+resume one's session. `provider` and `dir` filter; `limit` is 50 by default
+and 500 at most. Only the newest 2000 transcripts are read.
+
+```json
+{"type": "importTranscript", "id": "w13", "provider": "claude", "path": "/home/me/.claude/projects/-home-me-src-app/5d0e8a4c-7f3b-4b2a-9c1d-2e6f8a0b4c7d.jsonl"}
+```
+
+```json
+{"type": "result", "id": "w13", "ok": true, "data": {"sessionId": "5d0e8a4c-7f3b-4b2a-9c1d-2e6f8a0b4c7d", "imported": true}}
+```
+
+`importTranscript` reads the transcript into an archived chat, as
+[`import`](#import) stores one. The chat id is the provider's session id;
+an id that is here already, live or archived, answers `conflict`.
+`unarchive` opens it in the transcript's folder, and its next message
+resumes that provider session.
+
+- `path` must be a file under the transcript folders, read through a
+  handle rooted there: a symlink out of them answers `invalid`.
+  `listTranscripts` reads each file's first lines the same way.
+- The import reads the transcript and nothing it points to: the Codex
+  reader opens no local image a line names, so they stay out of the chat.
+  A FIFO or other file that is not a regular one answers `invalid` at
+  once.
+- A transcript over 64 MiB answers `tooLarge`, and so does one whose chat
+  passes 64 MiB as it is read. Two imports run at once; a third answers
+  `busy`.
+- The chat's folder adds no repo a client may name, even once it is
+  unarchived, and even when it is a worktree pitwall made. An archive
+  `import` made before this release counts as imported too.
+- `import` never replaces a chat `importTranscript` made.
+- Antigravity answers `unsupported`.
+
+### exportHandoff and moveWorkspace
+
+```json
+{"type": "exportHandoff", "id": "w14", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "result", "id": "w14", "ok": false, "code": "unsupported", "message": "pitwall does not export handoffs: a chat's folder is not yet confined to repos a web client may read"}
+```
+
+pitwall does not export a handoff: `exportHandoff` answers `unsupported`,
+and the server does not list it in `capabilities`. An archived chat's
+folder can be one an import named, outside every repo a client may read,
+and the export would carry its uncommitted and untracked files.
+
+```json
+{"type": "applyHandoff", "id": "w15", "dir": "/home/me/src/app"}
+```
+
+```json
+{"type": "result", "id": "w15", "ok": false, "code": "unsupported", "message": "pitwall does not apply handoffs: git writes the checkout by path, which an agent in the repo could redirect while it runs"}
+```
+
+pitwall does not apply a handoff either: `applyHandoff` answers
+`unsupported`, and the server does not list it in `capabilities`. Git
+writes a new worktree's checkout by path, so an agent in the repo that
+swaps `.worktrees` for a symlink while git runs could put the checkout
+anywhere it points, and no check pitwall makes before or after closes
+that moment.
+
+```json
+{"type": "moveWorkspace", "id": "w16", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "dir": "/home/me/src/app-renamed"}
+```
+
+`moveWorkspace` moves an idle live chat's tab to `dir`, for a folder that
+moved or is gone, and answers `ok: true`. The provider restarts there. A
+provider session it cannot resume from the new folder, as Claude Code's
+cannot, continues from a text recap, as after any failed resume. A
+worktree the chat was in stays, and so do its ports.
+`dir` in a repo pitwall has no tab in answers `not-found`. A running turn
+or the terminal view answers `busy`; an archived chat answers `conflict`.
 
 <a id="results"></a>
 ## Results and errors
@@ -2174,6 +2426,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | `remote` | a control address names a tab on another host, or a request would act on a worker or lane there |
 | `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started |
 | `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git), `mergePR` included, without the `git.write` scope, or one the guard denies |
+| `canceled` | reserved for `cancelWorktreeSetup`, which pitwall answers `unsupported` |
 | `jev` | deprecated: this server never sends it |
 
 A client treats a code it does not know as a failure with `message` to
@@ -2273,7 +2526,8 @@ speak on this connection.
    ([Web client](remote.md#web-client)).
 5. What the chat loop cannot do yet answers `unsupported`. `archive` with
    `delete: true` archives a live chat as plain `archive` does, as
-   `ChatArchive` does on the socket.
+   `ChatArchive` does on the socket, and [`deleteChat`](#worktrees) answers
+   `unsupported`.
 6. A page the daemon serves gets its `hello` token from
    `/_pitwall/bootstrap` with a session cookie, never from `web.json` or a
    URL ([Web client](remote.md#web-client)).

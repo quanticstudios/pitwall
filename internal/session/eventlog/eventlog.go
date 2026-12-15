@@ -288,6 +288,8 @@ func Archive(root, id string) error {
 
 // Unarchive moves chats/archive/<id> back to chats/<id>.
 func Unarchive(root, id string) error {
+	importMu.Lock() // ImportNew's checks of both folders must not straddle the move
+	defer importMu.Unlock()
 	return move(id, filepath.Join(root, "archive", id), filepath.Join(root, id))
 }
 
@@ -336,6 +338,17 @@ var importMu sync.Mutex
 // chat, or an archived one pitwall made itself, stays as it is and Import
 // reports false; an archived import is replaced, so aide's newer copy wins.
 func Import(root string, cfg session.Config, s session.Snapshot) (bool, error) {
+	return importChat(root, cfg, s, true)
+}
+
+// ImportNew is Import that replaces nothing: with any chat folder at the
+// id, live or archived, it reports false. Its chat is not Imported, so a
+// later Import does not replace it either.
+func ImportNew(root string, cfg session.Config, s session.Snapshot) (bool, error) {
+	return importChat(root, cfg, s, false)
+}
+
+func importChat(root string, cfg session.Config, s session.Snapshot, replace bool) (bool, error) {
 	if err := checkID(cfg.ID); err != nil {
 		return false, err
 	}
@@ -345,6 +358,9 @@ func Import(root string, cfg session.Config, s session.Snapshot) (bool, error) {
 		return false, err
 	}
 	dir := filepath.Join(root, "archive", cfg.ID)
+	if _, err := os.Lstat(dir); !replace && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
 	old, err := ReadConfig(dir)
 	switch {
 	case err == nil && !old.Imported:
@@ -363,7 +379,7 @@ func Import(root string, cfg session.Config, s session.Snapshot) (bool, error) {
 		return false, err
 	}
 	l := &Log{dir: tmp}
-	cfg.Imported = true
+	cfg.Imported, cfg.ImportedCwd = replace, true
 	if err := l.WriteConfig(cfg); err != nil {
 		return false, err
 	}
@@ -387,6 +403,14 @@ func Import(root string, cfg session.Config, s session.Snapshot) (bool, error) {
 		return false, err
 	}
 	return true, os.RemoveAll(gone)
+}
+
+// ReadArchivedConfig is archived chat id's config.json alone.
+func ReadArchivedConfig(root, id string) (session.Config, error) {
+	if err := checkID(id); err != nil {
+		return session.Config{}, err
+	}
+	return ReadConfig(filepath.Join(root, "archive", id))
 }
 
 // ReadArchived loads archived chat id to read it; fs.ErrNotExist when
