@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.6.0
 
 - Chat providers also search the login shell PATH and `~/.local/bin` when Pitwall starts from a service or desktop launcher. (ENG-3893)
 
