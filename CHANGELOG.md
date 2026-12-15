@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Claude approvals: **allow always** now saves only the rules Claude marks for the project's `.claude/settings.local.json`, never the user-wide settings file; with no such rule it refuses and leaves the request open. (ENG-3633)
 - Crew, Triage: an In flight worker takes two lines instead of three (51px, down from 70px, where List also takes 70px); its state and time now sit beside the agent and model, with a shorter timebox bar. List still shows the timebox in minutes. (ENG-3805)
 - Crew and Phone: Triage now redraws at the 2-minute silence threshold so Ask for status shows on time, keeps a silent worker's time and reason after Ask for status, shows elapsed time on queued, failed-check, green PR, merged and done rows, shows managed-chat model/effort, queued model/badge and known subagent model/type, sends queued plan tasks to the phone Crew sheet (including queue-only plans), excludes queued work from List, and counts only local-today work in Landed today. (ENG-3805)
 - Settings, presets: agents without effort levels, such as Gemini, now have a Model field too, and keep an explicit `--model`. (ENG-3805)
