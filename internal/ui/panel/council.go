@@ -26,6 +26,7 @@ import (
 	"gioui.org/widget"
 	mathfixed "golang.org/x/image/math/fixed"
 
+	"github.com/quanticstudios/pitwall/internal/council"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
@@ -139,6 +140,14 @@ type councilDoc struct {
 	doc mdview.Doc
 }
 
+type councilSaved struct {
+	open        map[string]bool
+	docs        map[string]*councilDoc
+	seenCouncil time.Time
+	seen        map[string]time.Time
+	showConvene bool // Convene shown over a stopped or finished council
+}
+
 // councilUI is the Council tab's state between frames.
 type councilUI struct {
 	q        widget.Editor
@@ -149,28 +158,26 @@ type councilUI struct {
 	wantKeys bool            // a press asked for tag's focus, not yet given
 	off      map[string]bool // context chips turned off, by key
 	rounds   int             // the pick, 0 for Convene.Rounds
-	follow   bool            // Follow up: Convene over a finished council
 
-	open        map[string]bool        // expanded sections: "q", "V", or seatCellKey(seat, r)
-	docs        map[string]*councilDoc // cached mdview.Doc by open key
-	seenCouncil time.Time              // Started of the council tracked by seen/open
-	seen        map[string]time.Time   // first frame a chip ("p:"+k) or reply ("f:"+k) landed; zero = settled
-	flashKey    string
-	flashAt     time.Time
-	scrollTo    string
+	ws    string                  // WorkspaceID whose state is loaded in councilSaved
+	saved map[string]councilSaved // per-tab open/docs/seen preserved across tab switches
+	councilSaved
+	flashKey string
+	flashAt  time.Time
+	scrollTo string
 
-	chips                          map[string]*widget.Clickable
-	answers, rebut, settings       widget.Clickable
-	setupSeats                     widget.Clickable
-	convene, stop, peek            widget.Clickable
-	followB, askAgain, copyB, send widget.Clickable
-	peekSeat                       map[string]*widget.Clickable
-	cells                          map[string]*widget.Clickable
-	more                           map[string]*widget.Clickable
-	copied                         time.Time
-	tag                            int  // the tab's keyboard focus, for Space and Enter
-	keys                           bool // the tab holds the keyboard
-	actions                        []CouncilAction
+	chips                         map[string]*widget.Clickable
+	answers, rebut, settings      widget.Clickable
+	setupSeats                    widget.Clickable
+	convene, stop, peek           widget.Clickable
+	closeB, askAgain, copyB, send widget.Clickable
+	peekSeat                      map[string]*widget.Clickable
+	cells                         map[string]*widget.Clickable
+	more                          map[string]*widget.Clickable
+	copied                        time.Time
+	tag                           int  // the tab's keyboard focus, for Space and Enter
+	keys                          bool // the tab holds the keyboard
+	actions                       []CouncilAction
 }
 
 func seatCellKey(seat string, r int) string { return fmt.Sprintf("%s:%d", seat, r) }
@@ -195,7 +202,7 @@ func (p *Panel) openConvene() {
 // Convene's own when question is "".
 func (p *Panel) AskCouncil(question string) {
 	p.SetView(ViewCouncil)
-	p.cn.follow, p.cn.pinned = true, question != ""
+	p.cn.showConvene, p.cn.pinned = true, question != ""
 	p.cn.seeded = "\x00" // fill again on the next frame
 	p.cn.wantQ, p.cn.wantKeys = true, false
 	if question != "" {
@@ -205,13 +212,55 @@ func (p *Panel) AskCouncil(question string) {
 	}
 }
 
+// switchTab swaps the current councilSaved state with ws's saved state, keeping
+// what is open and whether a finished council was closed in each tab's Council view.
+func (cn *councilUI) switchTab(ws string) {
+	if ws == cn.ws {
+		return
+	}
+	if cn.ws != "" {
+		if cn.saved == nil {
+			cn.saved = map[string]councilSaved{}
+		}
+		cn.saved[cn.ws] = cn.councilSaved
+	}
+	pendingConvene := cn.ws == "" && cn.showConvene
+	cn.ws = ws
+	cn.councilSaved = cn.saved[ws]
+	if pendingConvene {
+		cn.showConvene = true
+	}
+	cn.flashKey, cn.flashAt, cn.scrollTo = "", time.Time{}, ""
+}
+
+// DropCouncilTab forgets the saved Council open state of a closed tab.
+func (p *Panel) DropCouncilTab(ws string) {
+	if ws == "" {
+		return
+	}
+	delete(p.cn.saved, ws)
+	if p.cn.ws == ws {
+		p.cn.ws = ""
+		p.cn.councilSaved = councilSaved{}
+	}
+}
+
 // ResetCouncil drops the Convene draft: the question, the context left
-// out, the rounds picked and a follow-up, as for another tab.
+// out and the rounds picked, as for another tab. Each tab's open sections
+// and closed-council flag stay in saved state for when you return to that tab.
 func (p *Panel) ResetCouncil() {
 	cn := &p.cn
+	if cn.ws != "" {
+		if cn.saved == nil {
+			cn.saved = map[string]councilSaved{}
+		}
+		cn.saved[cn.ws] = cn.councilSaved
+	}
+	cn.ws = ""
+	cn.councilSaved = councilSaved{}
 	cn.q.SetText("")
-	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.follow, cn.keys, cn.wantQ, cn.wantKeys = "\x00", false, nil, 0, false, false, false, false
-	cn.open, cn.docs, cn.seen, cn.seenCouncil, cn.flashKey, cn.flashAt, cn.scrollTo = nil, nil, nil, time.Time{}, "", time.Time{}, ""
+	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.keys, cn.wantQ, cn.wantKeys = "\x00", false, nil, 0, false, false, false
+	cn.flashKey, cn.flashAt, cn.scrollTo = "", time.Time{}, ""
 }
 
 type councilStage uint8
@@ -225,7 +274,7 @@ const (
 func (p *Panel) councilStage(in *Input) councilStage {
 	c := in.Council
 	switch {
-	case c == nil || p.cn.follow && !c.Sitting():
+	case c == nil || p.cn.showConvene && !c.Sitting():
 		return stageConvene
 	case c.Verdict == nil:
 		return stageDeliberate
@@ -256,6 +305,7 @@ func (p *Panel) councilRounds(in *Input) int {
 // councilUpdate takes the Council tab's clicks and keys.
 func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	cn := &p.cn
+	cn.switchTab(in.WorkspaceID)
 	// The editor takes its clicks and keys now, before focus and its text
 	// are read: the chat, drawn before the panel, takes the keys back from a
 	// field the panel only reports as edited next frame.
@@ -265,7 +315,7 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 		}
 	}
 	if in.Council != nil && in.Council.Sitting() {
-		cn.follow = false
+		cn.showConvene = false
 	}
 	cv := &in.Convene
 	if !cn.pinned && cn.seeded != cv.Question && (cn.seeded == "\x00" || cn.q.Text() == cn.seeded || cn.q.Len() == 0) {
@@ -329,13 +379,13 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 				}
 			}
 			act(CouncilAction{Kind: CouncilConvene, Question: q, Context: ctx, Rounds: p.councilRounds(in)})
-			cn.follow, cn.pinned = false, false
+			cn.showConvene, cn.pinned = false, false
 		}
 	}
 	if c := in.Council; c != nil && !cn.seenCouncil.Equal(c.Started) {
-		cn.seenCouncil = c.Started
-		cn.open, cn.docs, cn.flashKey, cn.flashAt, cn.scrollTo = nil, nil, "", time.Time{}, ""
-		cn.seen = map[string]time.Time{}
+		keepConvene := cn.showConvene && (cn.seenCouncil.IsZero() || cn.wantQ)
+		cn.councilSaved = councilSaved{seenCouncil: c.Started, seen: map[string]time.Time{}, showConvene: keepConvene}
+		cn.flashKey, cn.flashAt, cn.scrollTo = "", time.Time{}, ""
 		for _, s := range c.Seats {
 			for _, t := range s.Turns {
 				if t.Round >= 1 && t.Round <= c.Rounds && !t.Ended.IsZero() {
@@ -387,9 +437,21 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 			}
 		}
 	}
-	for cn.followB.Clicked(gtx) || cn.askAgain.Clicked(gtx) {
-		cn.follow, cn.pinned = true, true // an empty question, for a new one
+	for cn.closeB.Clicked(gtx) {
+		// Close dismisses a stopped or finished council board and returns to a blank Convene form.
+		cn.showConvene, cn.pinned = true, true
 		cn.q.SetText("")
+		cn.wantQ, cn.wantKeys = true, false
+	}
+	for cn.askAgain.Clicked(gtx) {
+		cn.showConvene, cn.pinned = true, true
+		q := ""
+		if in.Council != nil {
+			q = in.Council.Question
+		}
+		cn.q.SetText(q)
+		n := cn.q.Len()
+		cn.q.SetCaret(n, n)
 		cn.wantQ, cn.wantKeys = true, false
 	}
 	if v := in.Council; v != nil && v.Verdict != nil {
@@ -493,9 +555,10 @@ func (p *Panel) councilFocus(gtx layout.Context, in *Input) {
 }
 
 // peekTarget is the pane Peek a seat shows: the first seat still
-// writing's, else the first seat's that has one.
+// writing's, else the first seat's that has one. Stopped councils closed
+// all seat panes, so none.
 func peekTarget(c *Council) string {
-	if c == nil {
+	if c == nil || c.Phase == model.CouncilStopped {
 		return ""
 	}
 	for _, s := range c.Seats {
@@ -546,14 +609,18 @@ func moved(rs [][]roundTurn, r int, seat string) bool {
 	return a != nil && b != nil && a.Position != "" && b.Position != "" && !samePosition(a.Position, b.Position)
 }
 
-// turnMarkdown drops a seat's Replying to: and Position: lines, keeping
-// Markdown intact for mdview.
+// turnMarkdown drops a seat's Replying to: and Position: lines outside code
+// blocks, keeping Markdown (including CSS "position:" lines) intact for mdview.
 func turnMarkdown(t string) string {
+	lines := strings.Split(t, "\n")
+	kinds := council.ClassifyLines(t)
 	var keep []string
-	for _, ln := range strings.Split(t, "\n") {
-		l := strings.ToLower(strings.TrimLeft(ln, " *_"))
-		if strings.HasPrefix(l, "replying to:") || strings.HasPrefix(l, "position:") {
-			continue
+	for i, ln := range lines {
+		if kinds[i] == council.LineProse {
+			l := strings.ToLower(strings.TrimLeft(ln, " *_"))
+			if strings.HasPrefix(l, "replying to:") || strings.HasPrefix(l, "position:") {
+				continue
+			}
 		}
 		keep = append(keep, ln)
 	}
@@ -567,16 +634,48 @@ func turnText(t string) string {
 }
 
 // plainBody flattens markdown into one paragraph for a 1-line collapsed reply
-// or 3-line verdict preview: heading lines drop, list bullets drop, inline
-// bold and code marks stay for mdview.Inline.
+// or 3-line verdict preview: heading lines and code fence delimiters drop,
+// code block lines stay wrapped as inline code so mdview.Inline keeps them
+// literal, list bullets drop outside code blocks, and inline bold and code
+// marks stay for mdview.Inline.
 func plainBody(src string) string {
+	clean := turnMarkdown(src)
+	rawLines := strings.Split(clean, "\n")
+	kinds := council.ClassifyLines(clean)
 	var lines []string
+	var code []string
 	var heading string
-	for _, ln := range strings.Split(turnMarkdown(src), "\n") {
+	quoted := false
+	flushCode := func() {
+		if len(code) == 0 {
+			return
+		}
+		// A lone backtick in the prose before would pair with the code.
+		if before := strings.Join(lines, " "); strings.Count(before, "`")%2 == 1 {
+			j := strings.LastIndex(before, "`")
+			lines = []string{before[:j] + before[j+1:]}
+		}
+		lines = append(lines, inlineCodeSpan(strings.Join(code, " ")))
+		code = nil
+	}
+	for i, ln := range rawLines {
+		if kinds[i] == council.LineFence {
+			flushCode()
+			quoted = strings.HasPrefix(strings.TrimSpace(ln), ">")
+			continue
+		}
 		s := strings.TrimSpace(ln)
+		if quoted && kinds[i] == council.LineCode {
+			s = strings.TrimLeft(s, "> ")
+		}
 		if s == "" {
 			continue
 		}
+		if kinds[i] == council.LineCode {
+			code = append(code, s)
+			continue
+		}
+		flushCode()
 		if strings.HasPrefix(s, "#") {
 			if heading == "" {
 				heading = strings.TrimSpace(strings.TrimLeft(s, "#"))
@@ -587,10 +686,33 @@ func plainBody(src string) string {
 		s = strings.TrimPrefix(s, "* ")
 		lines = append(lines, s)
 	}
+	flushCode()
 	if len(lines) == 0 {
 		return heading
 	}
 	return strings.Join(lines, " ")
+}
+
+// inlineCodeSpan wraps s in a Markdown code span whose delimiter is longer
+// than any backtick run inside s, padding with spaces when s starts or ends
+// with a backtick so goldmark renders s literally.
+func inlineCodeSpan(s string) string {
+	maxRun, run := 0, 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	ticks := strings.Repeat("`", maxRun+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		return ticks + " " + s + " " + ticks
+	}
+	return ticks + s + ticks
 }
 
 // tailWords keeps at most the newest n words of a writing seat's live text,
@@ -786,6 +908,33 @@ func phaseStart(c *Council, r int) time.Time {
 	return c.Started
 }
 
+// seatFailRound is the 0-based round where a failed seat shows its failure
+// cell: the first round in 0..c.Rounds-1 without a finished turn, or c.Rounds
+// when the seat failed while chairing or after finishing every round.
+func seatFailRound(c *Council, s model.CouncilSeat) int {
+	rounds := max(1, c.Rounds)
+	for _, t := range s.Turns {
+		if t.Round > rounds && t.Ended.IsZero() {
+			return rounds
+		}
+	}
+	for r := 0; r < rounds; r++ {
+		t := seatRoundTurn(s, r+1)
+		if t == nil || t.Ended.IsZero() {
+			return r
+		}
+	}
+	return rounds
+}
+
+// seatFailReason is a failed seat's non-empty display reason.
+func seatFailReason(s model.CouncilSeat) string {
+	if r := strings.TrimSpace(s.Reason); r != "" {
+		return r
+	}
+	return "Failed"
+}
+
 // cellStateFor computes what seat s's cell in 0-based round r shows.
 func cellStateFor(c *Council, s model.CouncilSeat, r int, live string, call flow.Call, now time.Time) cellState {
 	t := seatRoundTurn(s, r+1)
@@ -797,13 +946,8 @@ func cellStateFor(c *Council, s model.CouncilSeat, r int, live string, call flow
 		return cellState{kind: cellDone, label: lbl, word: "done", tip: strings.TrimSpace(t.Position), dur: t.Duration()}
 	}
 	if s.State == model.SeatFailed {
-		// Show the failure in the round where the seat failed (its unfinished
-		// turn, or round 1 if it never started a turn); later rounds say Skipped.
-		if t != nil || (r == 0 && len(s.Turns) == 0) {
-			reason := strings.TrimSpace(s.Reason)
-			if reason == "" {
-				reason = "Failed"
-			}
+		if r == seatFailRound(c, s) {
+			reason := seatFailReason(s)
 			return cellState{kind: cellFailed, label: reason, word: "failed", tip: reason}
 		}
 		return cellState{kind: cellSkipped, label: "Skipped", word: "skipped"}
@@ -902,11 +1046,15 @@ func councilTally(c *Council, rs [][]roundTurn) string {
 			active = append(active, s)
 		}
 	}
+	activeSet := make(map[string]bool, len(active))
+	for _, s := range active {
+		activeSet[s.Name] = true
+	}
 	roundDone := func(ri int) ([]roundTurn, int) {
 		var done []roundTurn
 		if ri < len(rs) {
 			for _, t := range rs[ri] {
-				if !t.End.IsZero() {
+				if !t.End.IsZero() && activeSet[t.Seat] {
 					done = append(done, t)
 				}
 			}
@@ -919,8 +1067,10 @@ func councilTally(c *Council, rs [][]roundTurn) string {
 	case c.Phase == model.CouncilStopped:
 		if len(r1Done) == 0 {
 			tally = fmt.Sprintf("Stopped with 0 of %d answers.", n)
+		} else if pcs := countPositions(r1Done); len(pcs) > 0 {
+			tally = fmt.Sprintf("Stopped with %d of %d answers: %s.", len(r1Done), n, formatCounts(pcs))
 		} else {
-			tally = fmt.Sprintf("Stopped with %d of %d answers: %s.", len(r1Done), n, formatCounts(countPositions(r1Done)))
+			tally = fmt.Sprintf("Stopped with %d of %d answers.", len(r1Done), n)
 		}
 	case c.Phase == model.CouncilAnswers || (c.Rounds == 1 && len(r1Done) < n):
 		if len(r1Done) == 0 {
@@ -939,7 +1089,13 @@ func councilTally(c *Council, rs [][]roundTurn) string {
 		}
 	default:
 		r2Done, _ := roundDone(1)
-		if c.Phase == model.CouncilRebuttals || len(r2Done) < n {
+		if len(rs) < 2 && c.Phase != model.CouncilRebuttals {
+			if pcs := countPositions(r1Done); len(pcs) > 0 {
+				tally = fmt.Sprintf("After round 1: %s.", formatCounts(pcs))
+			} else {
+				tally = "No answers yet. Each cell shows what that seat is doing."
+			}
+		} else if c.Phase == model.CouncilRebuttals || len(r2Done) < n {
 			tally = fmt.Sprintf("After round 1: %s. %d of %d rebuttals in.", formatCounts(countPositions(r1Done)), len(r2Done), n)
 		} else {
 			pcs := countPositions(r2Done)
@@ -1009,7 +1165,13 @@ func CouncilNotice(c *Council, agent string, live map[string]string, calls map[s
 			turnEl = max(0, now.Sub(vt.Started))
 		}
 		_, word, _ := workingCell(c.Rounds, live[chair], calls[chair], turnEl, now)
-		return fmt.Sprintf("Verdict · %s is %s · %s", chair, word, el), true
+		parts := []string{fmt.Sprintf("%s is %s", chair, word)}
+		for _, s := range c.Seats {
+			if s.State == model.SeatSatOut {
+				parts = append(parts, s.Name+" sat out")
+			}
+		}
+		return fmt.Sprintf("Verdict · %s · %s", strings.Join(parts, ", "), el), true
 	}
 	r := c.Round() - 1
 	phase := "Answers"
@@ -1019,6 +1181,7 @@ func CouncilNotice(c *Council, agent string, live map[string]string, calls map[s
 	var parts []string
 	for _, s := range c.Seats {
 		if s.State == model.SeatSatOut {
+			parts = append(parts, s.Name+" sat out")
 			continue
 		}
 		st := cellStateFor(c, s, r, live[s.Name], calls[s.Name], now)
@@ -1137,6 +1300,14 @@ func councilBlockedText(why string) string {
 	return why
 }
 
+// councilFootLeftLabel is the footer's left button label for a council board.
+func councilFootLeftLabel(c *Council) string {
+	if c.Sitting() {
+		return "Stop"
+	}
+	return "Close"
+}
+
 // councilFoot is the Council tab's footer row, under a hairline.
 func (d *drawer) councilFoot(gtx layout.Context) layout.Dimensions {
 	cn, th := &d.p.cn, d.th
@@ -1174,18 +1345,14 @@ func (d *drawer) councilFoot(gtx layout.Context) layout.Dimensions {
 		})
 	case stageDeliberate, stageVerdict:
 		c := d.in.Council
-		switch {
-		case c.Sitting():
+		lbl := councilFootLeftLabel(c)
+		if c.Sitting() {
 			left = append(left, func(gtx layout.Context) layout.Dimensions {
-				return kit.Button(gtx, th, &cn.stop, kit.Ghost, kit.Medium, "Stop")
+				return kit.Button(gtx, th, &cn.stop, kit.Ghost, kit.Medium, lbl)
 			})
-		case c.Verdict != nil:
+		} else {
 			left = append(left, func(gtx layout.Context) layout.Dimensions {
-				return kit.Button(gtx, th, &cn.followB, kit.Ghost, kit.Medium, "Follow up")
-			})
-		default:
-			left = append(left, func(gtx layout.Context) layout.Dimensions {
-				return kit.Button(gtx, th, &cn.followB, kit.Ghost, kit.Medium, "New question")
+				return kit.Button(gtx, th, &cn.closeB, kit.Ghost, kit.Medium, lbl)
 			})
 		}
 		if peekTarget(c) != "" {
@@ -1650,7 +1817,7 @@ func councilStepInfo(c *Council, agent string, now time.Time) (labels []string, 
 		return labels, 1, min(1, len(labels)-1), "Each seat reads the others' answers and replies once.", false
 	case model.CouncilChairing:
 		idx := len(labels) - 2
-		return labels, idx, idx, chair + " reads every round and writes one verdict.", false
+		return labels, completedRounds(c), idx, chair + " reads every round and writes one verdict.", false
 	case model.CouncilDone:
 		if !c.SentAt.IsZero() {
 			return labels, len(labels), -1, fmt.Sprintf("Queued for %s, the tab's agent, to check against the code.", who), false
@@ -1662,12 +1829,28 @@ func councilStepInfo(c *Council, agent string, now time.Time) (labels []string, 
 		return labels, done, -1, fmt.Sprintf("You stopped the council at %s. The seats' panes closed.", clock(c.Elapsed(now))), true
 	case model.CouncilFailed:
 		if chairFailed(c) {
-			reason := strings.ToLower(seatOf(c, c.Chair).Reason)
-			msg := fmt.Sprintf("No verdict: %s failed while chairing.", chair)
-			if strings.Contains(reason, "exit") {
+			seat := seatOf(c, c.Chair)
+			var msg string
+			switch seat.FailCause {
+			case model.FailPaneExited:
 				msg = fmt.Sprintf("No verdict: %s's pane exited while chairing.", chair)
+			case model.FailPaneClosed:
+				msg = fmt.Sprintf("No verdict: %s's pane closed while chairing.", chair)
+			case model.FailTurnError:
+				detail := strings.TrimRight(strings.TrimPrefix(strings.TrimSpace(seat.Reason), "its turn failed: "), ".")
+				if detail != "" {
+					msg = fmt.Sprintf("No verdict: %s's turn failed while chairing: %s.", chair, detail)
+				} else {
+					msg = fmt.Sprintf("No verdict: %s's turn failed while chairing.", chair)
+				}
+			default:
+				if r := strings.TrimRight(strings.TrimSpace(seat.Reason), "."); r != "" {
+					msg = fmt.Sprintf("No verdict: %s failed while chairing: %s.", chair, r)
+				} else {
+					msg = fmt.Sprintf("No verdict: %s failed while chairing.", chair)
+				}
 			}
-			return labels, len(labels) - 2, -1, msg, true
+			return labels, completedRounds(c), -1, msg, true
 		}
 		msg := "Failed before the verdict."
 		if n := len(c.Errors); n > 0 {
@@ -1678,7 +1861,8 @@ func councilStepInfo(c *Council, agent string, now time.Time) (labels []string, 
 	return labels, 0, 0, "Starting the seats.", false
 }
 
-// completedRounds counts how many rounds (1..c.Rounds) all active seats finished.
+// completedRounds counts how many rounds (1..c.Rounds) completed: at least one
+// seat finished the round and no non-failed, non-sat-out seat remained unfinished.
 func completedRounds(c *Council) int {
 	done := 0
 	for r := 1; r <= c.Rounds; r++ {
@@ -1688,11 +1872,14 @@ func completedRounds(c *Council) int {
 				continue
 			}
 			t := seatRoundTurn(s, r)
-			if t == nil || t.Ended.IsZero() {
+			if t != nil && !t.Ended.IsZero() {
+				have = true
+				continue
+			}
+			if s.State != model.SeatFailed {
 				allDone = false
 				break
 			}
-			have = true
 		}
 		if have && allDone {
 			done++
@@ -1836,7 +2023,8 @@ func (d *drawer) councilBoard(c *Council, rs [][]roundTurn, hues []string, listI
 								nameCol = d.c.quiet
 							}
 							btn := clickOf(&d.p.cn.peekSeat, seat.Name)
-							if !satOut && seat.Pane != "" && btn.Hovered() {
+							canPeek := !satOut && seat.Pane != "" && c.Phase != model.CouncilStopped
+							if canPeek && btn.Hovered() {
 								nameCol = d.c.primary
 							}
 							nm := d.text(nameFont, th.Sp(theme.Body), nameCol, seat.Name, 1)
@@ -1846,7 +2034,7 @@ func (d *drawer) councilBoard(c *Council, rs [][]roundTurn, hues []string, listI
 							content := func(gtx layout.Context) layout.Dimensions {
 								return rowFitMid(gtx, part{w: mark}, part{gap: gtx.Dp(7), w: nm})
 							}
-							if !satOut && seat.Pane != "" {
+							if canPeek {
 								return clickable(gtx, btn, content)
 							}
 							return content(gtx)
@@ -1885,7 +2073,25 @@ func (d *drawer) councilBoard(c *Council, rs [][]roundTurn, hues []string, listI
 					cellX += w
 					ps = append(ps, part{w: fixed(w, d.boardCell(c, rs, hues, seat, r, x0, curRowY, listIdx))})
 				}
-				return rowMid(gtx, ps...)
+				mainRow := func(gtx layout.Context) layout.Dimensions { return rowMid(gtx, ps...) }
+				// When a seat failed after finishing every round (such as the chair
+				// exiting while writing the verdict), keep its round chips and show
+				// the failure reason on its row under the round columns.
+				if seat.State == model.SeatFailed && seatFailRound(c, seat) >= rounds {
+					reason := seatFailReason(seat)
+					note := func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: 0, Bottom: 8, Left: unit.Dp(94 + 8), Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return rowMid(gtx,
+								part{w: func(gtx layout.Context) layout.Dimensions {
+									return sidebar.Icon(gtx, "circle-alert", gtx.Dp(13), d.c.red)
+								}},
+								part{gap: gtx.Dp(5), flex: true, w: d.text(th.UIFont, th.Sp(theme.Small), d.c.red, reason, 1)},
+							)
+						})
+					}
+					return stack(0, mainRow, note)(gtx)
+				}
+				return mainRow(gtx)
 			})
 			rowY += gtx.Dp(45)
 		}

@@ -11,6 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	gtext "github.com/yuin/goldmark/text"
+
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -73,17 +78,28 @@ func TurnEnded(c *model.Council, pane, reply string, now time.Time) Step {
 }
 
 // SeatGone fails the seat in pane, its pane exited or closed for reason,
-// and says what follows.
+// and says what follows. If the chair fails while writing the verdict,
+// the council ends with no verdict instead of promoting another seat,
+// keeping the completed rounds intact.
 func SeatGone(c *model.Council, pane, reason string, now time.Time) Step {
+	return SeatFailed(c, pane, model.FailUnknown, reason, now)
+}
+
+// SeatFailed fails the seat in pane with typed cause and display reason,
+// and says what follows. If the chair fails while writing the verdict,
+// the council ends with no verdict instead of promoting another seat,
+// keeping the completed rounds intact.
+func SeatFailed(c *model.Council, pane string, cause model.CouncilFailCause, reason string, now time.Time) Step {
 	s := c.Seat(pane)
 	if !c.Sitting() || s == nil || !s.Active() {
 		return Wait
 	}
 	chairing := c.Phase == model.CouncilChairing && s.State == model.SeatWriting
-	s.State, s.Reason = model.SeatFailed, reason
+	s.State, s.FailCause, s.Reason = model.SeatFailed, cause, reason
 	c.Errors = append(c.Errors, s.Name+": "+reason)
 	if chairing {
-		c.Phase = model.CouncilRebuttals // let advance pick the next chair
+		c.Phase, c.Ended = model.CouncilFailed, now
+		return Fail
 	}
 	return advance(c, now)
 }
@@ -157,21 +173,177 @@ func label(line string) (name, rest string, ok bool) {
 	return name, strings.TrimSpace(strings.TrimLeft(rest, "* ")), true
 }
 
-// ParsePosition is the text of reply's last "Position:" line, "" for none.
+var md = goldmark.New(goldmark.WithExtensions(extension.GFM))
+
+// LineKind is a line's role in a Markdown document.
+type LineKind uint8
+
+const (
+	LineProse LineKind = iota
+	LineFence          // opening or closing code fence delimiter
+	LineCode           // inside a fenced or indented code block
+)
+
+// ClassifyLines parses src as GitHub-flavored Markdown (the same parser mdview
+// uses) and returns one LineKind per "\n"-delimited line.
+func ClassifyLines(src string) []LineKind {
+	lines := strings.Split(src, "\n")
+	kinds := make([]LineKind, len(lines))
+	if src == "" {
+		return kinds
+	}
+	starts := make([]int, len(lines))
+	off := 0
+	for i, ln := range lines {
+		starts[i] = off
+		off += len(ln) + 1
+	}
+	lineOf := func(pos int) int {
+		i, found := slices.BinarySearch(starts, pos)
+		if !found {
+			i--
+		}
+		return max(0, min(i, len(lines)-1))
+	}
+
+	doc := md.Parser().Parse(gtext.NewReader([]byte(src)))
+	emptyFences := 0
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch cb := n.(type) {
+		case *ast.CodeBlock:
+			segs := cb.Lines()
+			for i := 0; i < segs.Len(); i++ {
+				kinds[lineOf(segs.At(i).Start)] = LineCode
+			}
+		case *ast.FencedCodeBlock:
+			segs := cb.Lines()
+			openIdx, closeIdx := -1, -1
+			if segs.Len() > 0 {
+				first := lineOf(segs.At(0).Start)
+				last := lineOf(segs.At(segs.Len() - 1).Start)
+				for i := 0; i < segs.Len(); i++ {
+					kinds[lineOf(segs.At(i).Start)] = LineCode
+				}
+				openIdx, closeIdx = first-1, last+1
+			} else if cb.Info != nil {
+				openIdx = lineOf(cb.Info.Segment.Start)
+				closeIdx = openIdx + 1
+			} else {
+				emptyFences++
+				return ast.WalkContinue, nil
+			}
+			var fch byte
+			var fn int
+			if openIdx >= 0 && openIdx < len(lines) {
+				if ch, k, ok := fenceOpen(lines[openIdx]); ok {
+					fch, fn = ch, k
+					kinds[openIdx] = LineFence
+				}
+			}
+			if closeIdx >= 0 && closeIdx < len(lines) && fch != 0 && fenceClose(lines[closeIdx], fch, fn) {
+				kinds[closeIdx] = LineFence
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	// Empty fences with no info string carry no segment offsets in goldmark.
+	for i := 0; emptyFences > 0 && i < len(lines); i++ {
+		if kinds[i] != LineProse {
+			continue
+		}
+		ch, k, ok := fenceOpen(lines[i])
+		if !ok {
+			continue
+		}
+		kinds[i] = LineFence
+		if i+1 < len(lines) && kinds[i+1] == LineProse && fenceClose(lines[i+1], ch, k) {
+			kinds[i+1] = LineFence
+			i++
+		}
+		emptyFences--
+	}
+	return kinds
+}
+
+// stripContainers removes leading indentation, blockquote markers, and list
+// markers so fenceOpen/fenceClose match fences nested in lists or blockquotes.
+func stripContainers(s string) string {
+	for {
+		s = strings.TrimLeft(s, " \t")
+		if rest, ok := strings.CutPrefix(s, ">"); ok {
+			s = rest
+			continue
+		}
+		if len(s) >= 2 && (s[0] == '-' || s[0] == '*' || s[0] == '+') && (s[1] == ' ' || s[1] == '\t') {
+			s = s[2:]
+			continue
+		}
+		i := 0
+		for i < len(s) && i < 9 && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i > 0 && i+1 < len(s) && (s[i] == '.' || s[i] == ')') && (s[i+1] == ' ' || s[i+1] == '\t') {
+			s = s[i+2:]
+			continue
+		}
+		return s
+	}
+}
+
+func fenceOpen(line string) (byte, int, bool) {
+	s := stripContainers(line)
+	if len(s) < 3 || (s[0] != '`' && s[0] != '~') {
+		return 0, 0, false
+	}
+	ch := s[0]
+	k := 0
+	for k < len(s) && s[k] == ch {
+		k++
+	}
+	if k < 3 || (ch == '`' && strings.ContainsRune(s[k:], '`')) {
+		return 0, 0, false
+	}
+	return ch, k, true
+}
+
+func fenceClose(line string, ch byte, n int) bool {
+	s := stripContainers(line)
+	k := 0
+	for k < len(s) && s[k] == ch {
+		k++
+	}
+	return k >= n && strings.TrimSpace(s[k:]) == ""
+}
+
+// ParsePosition is the text of reply's last "Position:" line outside code
+// blocks, "" for none.
 func ParsePosition(reply string) string {
+	var pos string
 	lines := strings.Split(reply, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if name, rest, ok := label(lines[i]); ok && name == "position" {
-			return strings.Trim(rest, "* ")
+	kinds := ClassifyLines(reply)
+	for i, line := range lines {
+		if kinds[i] != LineProse {
+			continue
+		}
+		if name, rest, ok := label(line); ok && name == "position" {
+			pos = strings.Trim(rest, "* ")
 		}
 	}
-	return ""
+	return pos
 }
 
 // ParseRepliesTo is the seats of others that reply's "Replying to:" line
-// names, all of others when it names none.
+// outside code blocks names, all of others when it names none.
 func ParseRepliesTo(reply string, others []string) []string {
-	for line := range strings.SplitSeq(reply, "\n") {
+	lines := strings.Split(reply, "\n")
+	kinds := ClassifyLines(reply)
+	for i, line := range lines {
+		if kinds[i] != LineProse {
+			continue
+		}
 		name, rest, ok := label(line)
 		if !ok || name != "replying to" {
 			continue

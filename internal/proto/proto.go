@@ -348,7 +348,9 @@ const Version = 18
 //
 // Level 134 added FleetTask.QueuedAt and PR.MergedAt so queued tasks and merged
 // PRs track their true state timestamps.
-const Level = 134
+//
+// Level 135 added CouncilSeat.FailCause: the typed cause when a seat fails.
+const Level = 135
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131

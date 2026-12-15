@@ -29,6 +29,7 @@ takes `--dry-run`.
 - Settings, presets: agents without effort levels, such as Gemini, now have a Model field too, and keep an explicit `--model`. (ENG-3805)
 - Sidebar: a folder now sits 8dp from a loose tab both above and below it; the gap was 4dp under a folder and 12dp above one.
 - Left sidebar: tabs and folders can now keep the left sidebar Open, Closed, or Same as window (default) via the **Sidebar** submenu in the tab and folder menus or the **Sidebar for this tab** command palette actions (`sidebar_tab_window`, `sidebar_tab_open`, `sidebar_tab_closed`), resolving tab, worker parent chain, folder, then window, with `toggle_sidebar` flipping the deciding setting (giving the tab its own when a parent or folder decides), temporary opening for `focus_sidebar` and tab rename changing no setting, and closed tabs and deleted folders pruned from `gui.json`. (ENG-3834)
+- Council: end with no verdict when the chair fails while writing (pane exit or turn error, keeping completed rounds, showing the typed failure cause and reason on the chair's row, and offering Ask again instead of promoting another seat), count only active seats in the stopped tally and show Close on stopped or finished council footers, name sat-out seats in the chat bar in every sitting phase, share one Markdown fence parser between `internal/council` and the panel so fenced code blocks (including nested CSS `position:` lines) keep their text in `mdview.Inline` and Council replies, and keep each tab's open Council sections across tab switches. (ENG-3806)
 
 ## v0.5.7
 

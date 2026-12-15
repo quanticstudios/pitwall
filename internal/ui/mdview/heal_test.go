@@ -15,6 +15,8 @@ func TestHeal(t *testing.T) {
 		{"a `**` in code and **b", "a `**` in code and **b**"},
 		{"~~gone", "~~gone~~"},
 		{"ends on a marker **", "ends on a marker"},
+		{"foo ~", "foo"},
+		{"`` `foo` ``", "`` `foo` ``"},
 		{"**done** ", "**done** "},
 		{"* a bullet\n* another *it", "* a bullet\n* another *it*"},
 		{"**old** para\n\nnew **b", "**old** para\n\nnew **b**"},

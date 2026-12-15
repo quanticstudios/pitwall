@@ -3439,6 +3439,7 @@ func (d *Daemon) exited(id string, p Pane) {
 		}
 	} else {
 		log.Printf("pane %s: exited %d; closed", id, code)
+		d.councilGone(d.workspace(sp.WorkspaceID), id, model.FailPaneExited, "Pane exited")
 		closing = d.removePane(id)
 	}
 	d.changed()
