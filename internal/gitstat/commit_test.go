@@ -222,7 +222,8 @@ func TestPushAsksNoOne(t *testing.T) {
 }
 
 // TestCommitKeepsIndex: a selective commit git refuses, here for an empty
-// message, leaves a partly staged file staged as it was.
+// message, leaves a partly staged file staged as it was, and leaves alone
+// an index something else changed meanwhile.
 func TestCommitKeepsIndex(t *testing.T) {
 	gitIdentity(t)
 	ctx := context.Background()
@@ -237,6 +238,26 @@ func TestCommitKeepsIndex(t *testing.T) {
 	}
 	if after := runGit(t, dir, "ls-files", "--stage"); after != before {
 		t.Fatalf("index went from %q to %q", before, after)
+	}
+
+	// Something else stages a file while the commit runs: pitwall leaves
+	// the index, that file staged, and says so.
+	writeFile(t, dir, "other.txt", "theirs\n")
+	commits := 0
+	ctx = WithCheck(ctx, func(argv []string) error {
+		if argv[1] == "commit" {
+			if commits++; commits == 2 { // the commit itself, after staging
+				runGit(t, dir, "add", "other.txt")
+			}
+		}
+		return nil
+	})
+	_, err := CommitPaths(ctx, dir, "fix", "   \n", []string{"file.txt"})
+	if err == nil || !strings.Contains(err.Error(), "left it as it is") {
+		t.Fatalf("commit with the index changed under it: %v", err)
+	}
+	if staged := runGit(t, dir, "diff", "--cached", "--name-only"); !strings.Contains(staged, "other.txt") {
+		t.Fatalf("staged %q, want other.txt kept", staged)
 	}
 }
 

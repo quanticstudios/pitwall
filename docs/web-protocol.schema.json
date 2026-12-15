@@ -3934,12 +3934,13 @@
       "additionalProperties": false
     },
     "mergePR": {
-      "description": "Merges the chat's pull request by [git] merge_method, or by method. Needs git.write in every form: a token without it, which v0.5.0 let merge, is refused. Pins the repository, the pull request and its head commit; a key that is null is invalid.",
+      "description": "Merges the chat's pull request by [git] merge_method, or by method. Needs git.write and expectedHead in every form: a token without the scope, which v0.5.0 let merge, is refused, and a frame without expectedHead is invalid. Pins the repository, the pull request and its head commit; a key that is null is invalid.",
       "type": "object",
       "required": [
         "type",
         "id",
-        "sessionId"
+        "sessionId",
+        "expectedHead"
       ],
       "properties": {
         "type": {
@@ -3965,11 +3966,11 @@
         },
         "deleteBranch": {
           "type": "boolean",
-          "description": "Delete the branch on GitHub after the merge, once GitHub says it merged."
+          "description": "Delete the branch on GitHub after the merge, once GitHub says it merged and only while the branch is still at expectedHead."
         },
         "expectedHead": {
           "type": "string",
-          "description": "The head commit the client shows; the merge refuses another. Left out, the head of the pull request pitwall last sent."
+          "description": "Required: the head commit the client shows, from its list entry's pr.head; the merge refuses another, and deleteBranch keeps a branch that moved past it."
         }
       },
       "additionalProperties": false
@@ -6969,7 +6970,7 @@
       "additionalProperties": false
     },
     "gitPush": {
-      "description": "Pushes the branch to the branch of the same name on its remote and sets the upstream. Never forces; refuses the default branch. Needs git.write.",
+      "description": "Pushes the branch to the branch of the same name on its remote and sets the upstream. Never forces; refuses the default branch and a remote with more than one push URL. Needs git.write.",
       "type": "object",
       "required": [
         "type",

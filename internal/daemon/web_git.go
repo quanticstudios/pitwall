@@ -221,9 +221,9 @@ type ghView struct {
 // would pick itself. An edit or merge goes ahead only when the pull
 // request the client saw is in that repository, and GitHub's pull request
 // for the branch the checkout is on now is that one, open, on the tab's
-// branch; a merge also needs its head to be the commit the client saw
-// (expectedHead, else the one the client was sent) and pins it. A merge
-// that deletes the branch deletes it only once GitHub says it merged.
+// branch; a merge also needs its head to be expectedHead, the commit the
+// client saw, and pins it. A merge that deletes the branch deletes it only
+// once GitHub says it merged and the branch is still at that commit.
 // check, when set, meets each gh write's arguments.
 func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, check func([]string) error) (map[string]any, error) {
 	gh := h.d.o.GH
@@ -316,8 +316,11 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 	if r.DeleteBranch && v.Cross {
 		return nil, chatError{"conflict", "the pull request's branch is in a fork: pitwall deletes only a branch of " + repo}
 	}
-	if pin := cmp.Or(r.ExpectedHead, seen.Head); v.HeadRefOid == "" || v.HeadRefOid != pin {
-		return nil, chatError{"conflict", fmt.Sprintf("pull request #%d's head is %s now, not the %s shown: refresh it", v.Number, cmp.Or(v.HeadRefOid, "unknown"), cmp.Or(pin, "none"))}
+	if r.ExpectedHead == "" {
+		return nil, chatError{"invalid", "mergePR needs the expectedHead the client shows"}
+	}
+	if v.HeadRefOid != r.ExpectedHead {
+		return nil, chatError{"conflict", fmt.Sprintf("pull request #%d's head is %s now, not the %s shown: refresh it", v.Number, cmp.Or(v.HeadRefOid, "unknown"), r.ExpectedHead)}
 	}
 	s, _ := config.Load()
 	args := []string{"pr", "merge", n, "--repo", repo, "--" + cmp.Or(r.Method, s.MergeMethod, config.DefaultMergeMethod), "--match-head-commit", v.HeadRefOid}
@@ -339,7 +342,17 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		for i, p := range parts {
 			parts[i] = url.PathEscape(p)
 		}
-		if _, err := run("api", "--method", "DELETE", "repos/"+repo+"/git/refs/heads/"+strings.Join(parts, "/")); err != nil {
+		ref := strings.Join(parts, "/")
+		out, err = gh(ctx, dir, "api", "repos/"+repo+"/git/ref/heads/"+ref, "--jq", ".object.sha")
+		switch at := strings.TrimSpace(string(out)); {
+		case err != nil && strings.Contains(err.Error(), "404"):
+			return nil, nil // GitHub deleted it on merge
+		case err != nil:
+			return nil, chatError{"forge", "merged, but pitwall could not read the branch, so it kept it: " + err.Error()}
+		case at != v.HeadRefOid:
+			return nil, chatError{"conflict", fmt.Sprintf("merged, but %s moved to %s after %s merged: pitwall kept it", v.HeadRefName, at, v.HeadRefOid)}
+		}
+		if _, err := run("api", "--method", "DELETE", "repos/"+repo+"/git/refs/heads/"+ref); err != nil {
 			return nil, chatError{"forge", "merged, but deleting the branch failed: " + err.Error()}
 		}
 	}

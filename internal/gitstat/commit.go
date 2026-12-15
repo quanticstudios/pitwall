@@ -265,9 +265,10 @@ func CheckPaths(root string, paths []string) error {
 
 // CommitPaths commits in worktree, which must be on branch: with paths,
 // those paths as they are on disk and nothing else staged; without, what
-// is staged. It returns the new commit. A refused commit leaves the index
-// as it found it.
-func CommitPaths(ctx context.Context, worktree, branch, message string, paths []string) (head string, err error) {
+// is staged. It returns the new commit. A commit git refuses puts the
+// index back as it found it, through git and its lock, unless something
+// else changed the index meanwhile: then it leaves it and says so.
+func CommitPaths(ctx context.Context, worktree, branch, message string, paths []string) (string, error) {
 	root, err := root(ctx, worktree, true)
 	if err != nil {
 		return "", err
@@ -277,6 +278,7 @@ func CommitPaths(ctx context.Context, worktree, branch, message string, paths []
 		return "", err
 	}
 	args := []string{"commit", "--file=-"}
+	var saved, staged string // the index's tree before and after pitwall stages paths
 	if len(paths) > 0 {
 		if err := CheckPaths(root, paths); err != nil {
 			return "", err
@@ -286,33 +288,44 @@ func CommitPaths(ctx context.Context, worktree, branch, message string, paths []
 		if err := allowed(ctx, args); err != nil {
 			return "", err
 		}
-		out, gerr := r.git(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
-		if gerr != nil {
-			return "", gerr
+		if saved, err = writeTree(ctx, r, root); err != nil {
+			return "", fmt.Errorf("pitwall cannot save the index to put it back, so it does not stage: %w", err)
 		}
-		index := strings.TrimSpace(out)
-		saved, rerr := os.ReadFile(index)
-		if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-			return "", rerr
-		}
-		defer func() {
-			switch {
-			case err == nil:
-			case rerr != nil:
-				os.Remove(index)
-			default:
-				os.WriteFile(index, saved, 0o644)
-			}
-		}()
+		// git add writes the index whole or not at all, so a failed one changed nothing.
 		if err := StageFiles(ctx, root, paths, false); err != nil {
+			return "", err
+		}
+		if staged, err = writeTree(ctx, r, root); err != nil {
 			return "", err
 		}
 	}
 	if _, err := r.write(ctx, root, message, args...); err != nil {
+		if staged != "" {
+			return "", putBack(ctx, r, root, saved, staged, err)
+		}
 		return "", err
 	}
-	head, err = r.git(ctx, root, "rev-parse", "HEAD")
+	head, err := r.git(ctx, root, "rev-parse", "HEAD")
 	return strings.TrimSpace(head), err
+}
+
+// writeTree is the tree the index at root holds.
+func writeTree(ctx context.Context, r runner, root string) (string, error) {
+	out, err := r.git(ctx, root, "write-tree")
+	return strings.TrimSpace(out), err
+}
+
+// putBack sets the index at root to tree saved after the commit failed
+// with err, when it still holds staged, the tree pitwall staged; read-tree
+// takes git's index lock. Any other index it leaves, and err says so.
+func putBack(ctx context.Context, r runner, root, saved, staged string, err error) error {
+	if now, terr := writeTree(ctx, r, root); terr != nil || now != staged {
+		return fmt.Errorf("%w; the index changed after pitwall staged the paths, so pitwall left it as it is", err)
+	}
+	if _, rerr := r.git(ctx, root, "read-tree", saved); rerr != nil {
+		return fmt.Errorf("%w; putting the index back failed: %v", err, rerr)
+	}
+	return err
 }
 
 // PushOptions pin what Push pushes: the branch the checkout must be on,

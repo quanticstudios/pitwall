@@ -151,6 +151,9 @@ func (r *GitRequest) check() string {
 			return "editPR needs draft"
 		}
 	case "mergePR":
+		if r.ExpectedHead == "" {
+			return "mergePR needs the expectedHead the client shows"
+		}
 		if r.Method != "" && r.Method != "merge" && r.Method != "squash" && r.Method != "rebase" {
 			return `mergePR's method is "merge", "squash" or "rebase"`
 		}

@@ -1822,7 +1822,7 @@ func (d *Daemon) chatTurn(ctx context.Context, c *chat, m session.Message) (stri
 	release, ok := leases.turn(d.chatCheckout(ctx, c), func() {
 		c.do(func() {
 			// why: chatNext waits for a live driver, and a stopped or restored chat has none yet.
-			if err := d.chatStart(c); err == nil {
+			if len(c.cfg.Queue) > 0 && !c.cfg.Held && d.chatStart(c) == nil {
 				d.chatNext(context.Background(), c)
 			}
 			d.chatChanged(c)

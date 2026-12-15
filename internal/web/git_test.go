@@ -79,18 +79,21 @@ func TestGitScope(t *testing.T) {
 	}
 	g.send(t, map[string]any{"type": "gitCommit", "id": "5", "sessionId": "chat-1", "message": "m", "expectedBranch": "fix", "paths": []string{"a.go"}})
 	expectResult(t, &v, g, "5", true)
-	g.send(t, map[string]any{"type": "mergePR", "id": "6", "sessionId": "chat-1", "method": "octopus"})
+	g.send(t, map[string]any{"type": "mergePR", "id": "6", "sessionId": "chat-1", "method": "octopus", "expectedHead": "abc"})
 	if m := expectResult(t, &v, g, "6", false); m["code"] != "invalid" {
 		t.Fatalf("mergePR with a bad method: %v", m)
 	}
-	g.send(t, map[string]any{"type": "mergePR", "id": "7", "sessionId": "chat-1", "method": "rebase", "auto": true})
+	g.send(t, map[string]any{"type": "mergePR", "id": "7", "sessionId": "chat-1", "method": "rebase", "auto": true, "expectedHead": "abc"})
 	expectResult(t, &v, g, "7", true)
+	// With no expectedHead pitwall cannot tell which head the client saw.
 	g.send(t, map[string]any{"type": "mergePR", "id": "8", "sessionId": "chat-1"})
-	expectResult(t, &v, g, "8", true)
+	if m := expectResult(t, &v, g, "8", false); m["code"] != "invalid" {
+		t.Fatalf("mergePR without expectedHead: %v", m)
+	}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.got) != 4 || f.got[1].Type != "gitCommit" || !slices.Equal(f.got[1].Paths, []string{"a.go"}) || !reflect.DeepEqual(f.got[2], GitRequest{Type: "mergePR", SessionID: "chat-1", Limit: 100, Method: "rebase", Auto: true}) || f.got[3].Type != "mergePR" {
+	if len(f.got) != 3 || f.got[1].Type != "gitCommit" || !slices.Equal(f.got[1].Paths, []string{"a.go"}) || !reflect.DeepEqual(f.got[2], GitRequest{Type: "mergePR", SessionID: "chat-1", Limit: 100, Method: "rebase", Auto: true, ExpectedHead: "abc"}) {
 		t.Fatalf("git got %+v", f.got)
 	}
 }
@@ -221,8 +224,8 @@ func TestRichChecks(t *testing.T) {
 
 // TestV050Frames: an old client's hello, the welcome it gets, its plain
 // mergePR with the plain token and the refusal, and the same mergePR with
-// the git.write token and its answer, all match the schema Arke pins,
-// v0.5.0's.
+// the git.write token, invalid without expectedHead, all match the schema
+// Arke pins, v0.5.0's.
 func TestV050Frames(t *testing.T) {
 	root := load(t, "testdata/web-protocol.v0.5.0.schema.json").(schema)
 	_, s, hs := gitServer(t)
@@ -242,8 +245,8 @@ func TestV050Frames(t *testing.T) {
 		send(map[string]any{"type": "mergePR", "id": "1", "sessionId": "chat-1"})
 		m := c.json(t)
 		frames = append(frames, m)
-		if want := tok == gitToken; m["ok"] != want || !want && m["code"] != "refused" {
-			t.Fatalf("plain mergePR with the git.write token %v: %v", want, m)
+		if want := map[string]string{goodToken: "refused", gitToken: "invalid"}[tok]; m["ok"] != false || m["code"] != want {
+			t.Fatalf("v0.5.0 mergePR, want %s: %v", want, m)
 		}
 	}
 	for _, f := range frames {

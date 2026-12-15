@@ -1344,7 +1344,7 @@ sends it with `send`, or starts a chat with it as `prompt`; pitwall's
 ### mergePR
 
 ```json
-{"type": "mergePR", "id": "23", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+{"type": "mergePR", "id": "23", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "expectedHead": "eb7213d2f00d4e1c9a0b5c6d7e8f9a0b1c2d3e4f"}
 ```
 
 ```json
@@ -1357,9 +1357,11 @@ again at once, so the list shows it merged. It answers `conflict` when the
 pull request is not open. Confirming is the client's, as pitwall's merge
 dialog is.
 
-It is a [git write](#git) and needs the git.write scope in every form.
-This changes v0.5.0, where any token could send it: a v0.5.0 client
-connected with the plain token gets `refused`, a result v0.5.0's schema
+`expectedHead` is required: the head commit the client shows, its list
+entry's `pr.head`. It is a [git write](#git) and needs the git.write
+scope in every form. Both change v0.5.0, where any token could send it
+with only a `sessionId`: a v0.5.0 client gets `refused` with the plain
+token and `invalid` with the git.write one, results v0.5.0's schema
 already has, and nothing merges. A server that serves no git commands
 answers `unsupported`. A frame whose keys do not decode, such as
 `"auto": "true"`, or that has a key set to `null`, answers `invalid`, and
@@ -1379,13 +1381,13 @@ merge_method`. `auto` merges once the checks pass (`gh pr merge --auto`).
 request merged, and leaves the local checkout alone; with `auto` it
 answers `unsupported`. When GitHub only queues the merge, as a merge
 queue does, or pitwall cannot see it merged, the branch stays and `data`
-has `queued: true`. `expectedHead` is the head commit the client shows.
+has `queued: true`. When the branch moved past `expectedHead` after the
+merge, it stays too, and the answer is `conflict`.
 
 Every merge runs the [git write](#git) checks and pins the pull request
 as [editPR](#createpr-editpr-and-refreshpr) does. It also pins its head
-commit: GitHub's head must be `expectedHead`, or without it the `head`
-pitwall last sent in the list, else `conflict`, so a push after the
-client looked does not merge unseen. pitwall passes that commit to
+commit: GitHub's head must be `expectedHead`, else `conflict`, so a push
+after the client looked does not merge unseen. pitwall passes that commit to
 `--match-head-commit`. GitHub's branch rules decide whether it merges:
 pitwall never passes `--admin`, and a refused merge deletes nothing.
 
@@ -2057,8 +2059,9 @@ symbolic link. `gitStage` stages paths as they are on disk, a deleted one
 as gone; with `unstage` it puts them back as HEAD has them. `gitCommit`
 with `paths` commits those paths as they are on disk and leaves anything
 else staged as it is; without `paths` it commits what is staged. A
-commit git refuses, such as one with an empty message, leaves the index
-as it found it. It refuses when the checkout is not on `expectedBranch`, the branch the
+commit git refuses, such as one with an empty message, puts the index
+back as it found it, through git. When something else changed the index
+meanwhile, pitwall leaves it as it is and the answer says so. It refuses when the checkout is not on `expectedBranch`, the branch the
 client shows. A repository whose own config sets a filter (`git-crypt`)
 refuses both: do that in a terminal.
 
