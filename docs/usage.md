@@ -3074,8 +3074,9 @@ minutes without a report), and otherwise restores the tab's last choice.
   **Landed today** with group counts instead of a legend. **Needs you** answers
   in place with numbered buttons (`1 Allow`, `2 Deny`, `3 Always allow` when
   offered) and shows silent workers as `stopped 6m, no report` with **Ask for
-  status** and **Open tab**. **Landed today** folds into one line you can click
-  to open.
+  status** and **Open tab**. **In flight** takes two lines a worker: the title,
+  then agent, model, state and a small timebox bar. **Landed today** folds into
+  one line you can click to open.
 - **List** shows each worker's title, ticket, six-stage segment bar
   (`Claimed`, `Working`, `Pushed`, `PR`, `CI`, `Merged`) with stage labels on
   hover and a readable legend below, role and model, state and time, and a
