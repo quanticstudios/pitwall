@@ -553,6 +553,9 @@ Answer agy's questions in the TUI (Alt+T).
 
 ## Settings
 
+Set `[git] keep_turns` to choose how many file checkpoints a tab keeps.
+The default is 20. Use `0` to keep every checkpoint until the tab closes.
+
 ```toml
 [chat]
 claude = "chat"     # or "terminal": show Claude Code panes as the TUI, Alt+T away from the chat

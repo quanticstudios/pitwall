@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -520,13 +521,15 @@ func validate(root, s map[string]any, v any, path string) []string {
 		if _, ok := v.(bool); !ok {
 			fail("not a boolean")
 		}
-	case "number":
+	case "number", "integer":
 		n, ok := v.(float64)
 		if i, isInt := v.(int64); isInt {
 			n, ok = float64(i), true
 		}
 		if !ok {
 			fail("not a number")
+		} else if s["type"] == "integer" && math.Trunc(n) != n {
+			fail("not an integer")
 		} else if m, ok := s["minimum"].(float64); ok && n < m {
 			fail("below %v", m)
 		} else if m, ok := s["maximum"].(float64); ok && n > m {

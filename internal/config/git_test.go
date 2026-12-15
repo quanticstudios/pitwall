@@ -40,3 +40,21 @@ func TestAutomaticSends(t *testing.T) {
 		}
 	}
 }
+
+func TestKeepTurns(t *testing.T) {
+	for _, tc := range []struct {
+		setting string
+		want    int
+		invalid bool
+	}{
+		{"", 20, false},
+		{"keep_turns = 80", 80, false},
+		{"keep_turns = 0", 0, false},
+		{"keep_turns = -2", 20, true},
+	} {
+		s, problems := LoadFile(write(t, t.TempDir(), "config.toml", "[git]\n"+tc.setting+"\n"))
+		if s.KeepTurns != tc.want || (len(problems) > 0) != tc.invalid {
+			t.Errorf("%q: keep %d, problems %v", tc.setting, s.KeepTurns, problems)
+		}
+	}
+}

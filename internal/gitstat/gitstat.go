@@ -935,7 +935,12 @@ func numstatWith(ctx context.Context, r runner, dir, rev string) ([]FileStat, er
 	if err != nil {
 		return nil, err
 	}
+	return parseNumstat(out)
+}
+
+func parseNumstat(out string) ([]FileStat, error) {
 	var files []FileStat
+	var err error
 	fields := strings.Split(out, "\x00")
 	for i := 0; i < len(fields); i++ {
 		counts := strings.SplitN(fields[i], "\t", 3)

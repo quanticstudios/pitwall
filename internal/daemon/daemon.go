@@ -526,7 +526,7 @@ func Defaults() Options {
 		WebPath:           web.Path(),
 		Split:             layout.Split,
 		Remove:            layout.Remove,
-		Checkpoint:        gitstat.Checkpoint,
+		Checkpoint:        configuredCheckpoint,
 		DropTurns:         gitstat.DropTurns,
 		EndTurn:           gitstat.EndTurn,
 

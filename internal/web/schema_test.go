@@ -429,16 +429,14 @@ func TestDocExamples(t *testing.T) {
 	if len(blocks) < minExamples {
 		t.Fatalf("found %d json examples in %s, want at least %d", len(blocks), docFile, minExamples)
 	}
-	seen := map[string]bool{}
+	var examples []any
 	for i, b := range blocks {
 		var v any
 		if err := json.Unmarshal([]byte(b[1]), &v); err != nil {
 			t.Errorf("example %d: %v\n%s", i, err, b[1])
 			continue
 		}
-		if obj, ok := v.(map[string]any); ok {
-			seen[fmt.Sprint(obj["type"])] = true
-		}
+		examples = append(examples, v)
 		for _, e := range validate(root, root, v, fmt.Sprintf("example %d", i)) {
 			t.Error(e)
 		}
@@ -447,7 +445,7 @@ func TestDocExamples(t *testing.T) {
 	for _, side := range []string{"client", "server"} {
 		for _, alt := range root["$defs"].(schema)[side].(schema)["oneOf"].([]any) {
 			name := strings.TrimPrefix(alt.(schema)["$ref"].(string), defsRefStart)
-			if !seen[name] {
+			if !slices.ContainsFunc(examples, func(v any) bool { return len(validate(root, alt.(schema), v, "")) == 0 }) {
 				t.Errorf("no example of %q in %s", name, docFile)
 			}
 		}

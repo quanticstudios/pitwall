@@ -243,15 +243,16 @@ func TestWebCheckpoints(t *testing.T) {
 	write("f.txt", "0\n")
 	gitIn(t, repo, "add", "-A")
 	gitIn(t, repo, "commit", "-m", "init")
-	d := forkDaemon(t, &spyProvider{}, true)
-	id := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
-	chatTurns(t, d, id, func(n int) {
+	spy := &spyProvider{edit: func(n int) {
 		if n == 1 {
 			write("f.txt", "x\n")
 		} else {
 			write("new.txt", "made by turn 2\n")
 		}
-	}, "one", "two")
+	}}
+	d := forkDaemon(t, spy, true)
+	id := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
+	chatTurns(t, d, id, nil, "one", "two")
 	one, two := chatTurnID(t, d, id, 0), chatTurnID(t, d, id, 1)
 	c := dialWeb(t, webOn(t, d), "aide")
 
