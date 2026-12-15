@@ -121,50 +121,27 @@ func (p *Page) pollThemePick(gtx gl.Context) {
 // the page's theme list, and applies a single imported theme when not
 // following the system appearance.
 func (p *Page) runThemeImport(source string) {
-	path := p.path()
-	themesDir := filepath.Join(filepath.Dir(path), "themes")
-	followSystem := p.s.FollowSystem
-	var (
-		res     []config.ImportedTheme
-		themes  []config.NamedTheme
-		saveErr error
-	)
-	p.writeConfig(func() error {
-		var err error
-		res, err = config.ImportTheme(source, "", themesDir)
-		if err != nil {
-			return err
-		}
-		themes = config.AllThemes(themesDir)
-		if len(res) == 1 && !followSystem {
-			saveErr = config.SetKey(path, "theme", "name", config.Quote(res[0].Name))
-		}
-		return nil
-	}, func(err error) {
-		if err != nil {
-			p.im.err = err.Error()
-			p.im.note = ""
-			return
-		}
-		p.themes = themes
-		p.im.err = ""
-		p.im.open = false
-		p.im.src.SetText("")
-		if len(res) == 1 {
-			if followSystem {
-				p.im.note = fmt.Sprintf("Imported %s. Pick it for light or dark mode below.", res[0].Name)
-			} else {
-				p.im.note = fmt.Sprintf("Imported and applied %s.", res[0].Name)
-				if saveErr != nil {
-					p.err = saveErr.Error()
-				} else {
-					p.err, p.result = "", Saved
-				}
-			}
+	themesDir := filepath.Join(filepath.Dir(p.path()), "themes")
+	res, err := config.ImportTheme(source, "", themesDir)
+	if err != nil {
+		p.im.err = err.Error()
+		p.im.note = ""
+		return
+	}
+	p.ReloadThemes()
+	p.im.err = ""
+	p.im.open = false
+	p.im.src.SetText("")
+	if len(res) == 1 {
+		if p.s.FollowSystem {
+			p.im.note = fmt.Sprintf("Imported %s. Pick it for light or dark mode below.", res[0].Name)
 		} else {
-			p.im.note = fmt.Sprintf("Imported %d themes.", len(res))
+			p.im.note = fmt.Sprintf("Imported and applied %s.", res[0].Name)
+			p.saveValue("theme", "name", config.Quote(res[0].Name))
 		}
-	})
+	} else {
+		p.im.note = fmt.Sprintf("Imported %d themes.", len(res))
+	}
 }
 
 func (p *Page) importThemeControl(gtx gl.Context) gl.Dimensions {

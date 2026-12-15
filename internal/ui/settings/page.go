@@ -111,8 +111,10 @@ type Page struct {
 	// Invalidate wakes the window after a background write completes.
 	Invalidate func()
 
-	doneMu sync.Mutex
-	done   []func() // callbacks queued by Enqueue, drained on the UI goroutine
+	doneMu   sync.Mutex
+	done     []func()          // callbacks queued by Enqueue, drained on the UI goroutine
+	inflight int               // async config writes not yet finished on the UI goroutine
+	pending  map[string]string // optimistic segmented-control picks while writes are in flight
 
 	shown  bool
 	cat    int
@@ -408,9 +410,27 @@ func (p *Page) writeConfig(work func() error, finish func(error)) {
 		finish(work())
 		return
 	}
+	p.inflight++
 	p.Enqueue(work, func(err error) {
-		p.Post(func() { finish(err) })
+		p.Post(func() {
+			p.inflight--
+			if p.inflight == 0 {
+				clear(p.pending)
+			}
+			finish(err)
+		})
 	})
+}
+
+// finishSave records a config write's outcome on the UI goroutine and reports
+// whether it succeeded.
+func (p *Page) finishSave(err error) bool {
+	if err != nil {
+		p.err = err.Error()
+		return false
+	}
+	p.err, p.result = "", Saved
+	return true
 }
 
 // save sets table.key to the TOML literal v, or removes it for nil.
@@ -427,11 +447,7 @@ func (p *Page) save(table, k string, v *string) {
 		}
 		return config.SetKey(path, table, k, val)
 	}, func(err error) {
-		if err != nil {
-			p.err = err.Error()
-			return
-		}
-		p.err, p.result = "", Saved
+		p.finishSave(err)
 	})
 }
 
@@ -1124,10 +1140,21 @@ func (p *Page) segmented(id string, opts []string, cur string, pick func(string)
 func (p *Page) labeled(id string, opts, labels []string, cur string, pick func(string)) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		th := p.th
+		if v, ok := p.pending[id]; ok {
+			cur = v
+		}
 		for _, o := range opts {
 			for p.btn(id + ":" + o).Clicked(gtx) {
 				if o != cur {
+					before := p.inflight
 					pick(o)
+					if p.inflight > before {
+						if p.pending == nil {
+							p.pending = map[string]string{}
+						}
+						p.pending[id] = o
+						cur = o
+					}
 				}
 			}
 		}

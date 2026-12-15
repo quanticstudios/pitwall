@@ -107,6 +107,15 @@ func (p *Page) lanesOf(name string) []string {
 	return out
 }
 
+func (p *Page) finishPreset(err error) bool {
+	if err != nil {
+		p.pr.err = err.Error()
+		return false
+	}
+	p.pr.open, p.pr.err, p.result = false, "", Saved
+	return true
+}
+
 // savePreset writes the editor's preset and updates its lane references.
 func (p *Page) savePreset() {
 	e := &p.pr
@@ -123,11 +132,7 @@ func (p *Page) savePreset() {
 		_, err := config.SetFleetPreset(path, old, &ps)
 		return err
 	}, func(err error) {
-		if err != nil {
-			p.pr.err = err.Error()
-			return
-		}
-		p.pr.open, p.pr.err, p.result = false, "", Saved
+		p.finishPreset(err)
 	})
 }
 
@@ -141,11 +146,9 @@ func (p *Page) deletePreset() {
 		lanes, err = config.SetFleetPreset(path, old, nil)
 		return err
 	}, func(err error) {
-		if err != nil {
-			p.pr.err = err.Error()
+		if !p.finishPreset(err) {
 			return
 		}
-		p.pr.open, p.pr.err, p.result = false, "", Saved
 		if len(lanes) > 0 {
 			p.pr.note = fmt.Sprintf("Deleted %s. The %s %s off now. Pick another preset in Settings, Fleet.", old, laneList(lanes), pick(lanes, "is", "are"))
 		}

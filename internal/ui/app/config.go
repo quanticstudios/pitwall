@@ -241,12 +241,12 @@ func (u *ui) updateGUI(fn func(*guiState) bool) bool {
 // goroutine once the queue drains.
 type configWriter struct {
 	mu      sync.Mutex
+	done    chan struct{} // open while running; closed when drain exits
 	queue   []configJob
 	running bool
 	writing bool
 	nextGen uint64
 	pending func() // reload to run once the queue drains
-	wg      sync.WaitGroup
 }
 
 type configJob struct {
@@ -255,18 +255,15 @@ type configJob struct {
 	reload func()
 }
 
-// do queues fn to run off the UI goroutine in FIFO order. done, if set, runs
-// on the writer goroutine after fn returns. reload, if set, runs on the writer
-// goroutine once the queue drains after at least one job with reload succeeds.
-func (w *configWriter) do(fn func() error, done func(error), reload func()) {
+// enqueue queues fn to run off the UI goroutine in FIFO order. done, if set,
+// runs on the writer goroutine after fn returns. reload, if set, runs on the
+// writer goroutine once the queue drains after at least one job with reload
+// succeeds.
+func (w *configWriter) enqueue(fn func() error, done func(error), reload func()) {
 	w.mu.Lock()
 	w.nextGen++
 	w.queue = append(w.queue, configJob{run: fn, done: done, reload: reload})
-	if !w.running {
-		w.running = true
-		w.wg.Add(1)
-		go w.drain()
-	}
+	w.startLocked()
 	w.mu.Unlock()
 }
 
@@ -278,12 +275,18 @@ func (w *configWriter) requestReload(reload func()) {
 	}
 	w.mu.Lock()
 	w.pending = reload
+	w.startLocked()
+	w.mu.Unlock()
+}
+
+// startLocked ensures a drain goroutine is running; caller holds w.mu.
+func (w *configWriter) startLocked() {
 	if !w.running {
 		w.running = true
-		w.wg.Add(1)
-		go w.drain()
+		done := make(chan struct{})
+		w.done = done
+		go w.drain(done)
 	}
-	w.mu.Unlock()
 }
 
 func (w *configWriter) gen() uint64 {
@@ -300,8 +303,7 @@ func (w *configWriter) state() (gen uint64, writing bool) {
 	return gen, writing
 }
 
-func (w *configWriter) drain() {
-	defer w.wg.Done()
+func (w *configWriter) drain(done chan struct{}) {
 	for {
 		w.mu.Lock()
 		if len(w.queue) == 0 {
@@ -309,6 +311,7 @@ func (w *configWriter) drain() {
 			w.pending = nil
 			if r == nil {
 				w.running = false
+				close(done)
 				w.mu.Unlock()
 				return
 			}
@@ -332,8 +335,16 @@ func (w *configWriter) drain() {
 			w.pending = job.reload
 		}
 		w.writing = false
+		var r func()
+		if len(w.queue) == 0 && w.pending != nil {
+			r = w.pending
+			w.pending = nil
+		}
 		w.mu.Unlock()
 
+		if r != nil {
+			r()
+		}
 		if job.done != nil {
 			job.done(err)
 		}
@@ -341,12 +352,23 @@ func (w *configWriter) drain() {
 }
 
 // flush waits until every queued write and pending reload have finished.
-func (w *configWriter) flush() { w.wg.Wait() }
+func (w *configWriter) flush() {
+	for {
+		w.mu.Lock()
+		if !w.running {
+			w.mu.Unlock()
+			return
+		}
+		done := w.done
+		w.mu.Unlock()
+		<-done
+	}
+}
 
 // writeConfig queues a config.toml edit off the UI goroutine in order and logs
 // any failure under label.
 func (u *ui) writeConfig(label string, fn func() error) {
-	u.cfgWrite.do(fn, func(err error) {
+	u.cfgWrite.enqueue(fn, func(err error) {
 		if err != nil {
 			log.Printf("%s: %q", label, err)
 		}

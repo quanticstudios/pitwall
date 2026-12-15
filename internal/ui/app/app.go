@@ -143,8 +143,7 @@ func Run(b Backend) error {
 	u.reloadNow = reloadNow
 	u.wireSettings()
 	reload := func() {
-		u.cfgWrite.flush()
-		reloadNow()
+		u.cfgWrite.requestReload(reloadNow)
 	}
 	go watchConfig(stop, func() []string {
 		u.cfgMu.Lock()

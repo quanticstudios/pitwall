@@ -29,11 +29,9 @@ func (p *Page) excludeTab(name string) {
 	p.writeConfig(func() error {
 		return config.AppendString(path, "stats", "exclude", pattern)
 	}, func(err error) {
-		if err != nil {
-			p.err = err.Error()
+		if !p.finishSave(err) {
 			return
 		}
-		p.err, p.result = "", Saved
 		if !slices.Contains(p.s.Stats.Exclude, pattern) {
 			p.s.Stats.Exclude = append(slices.Clone(p.s.Stats.Exclude), pattern)
 		}

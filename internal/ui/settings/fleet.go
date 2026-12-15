@@ -294,11 +294,7 @@ func (p *Page) saveLane(table string, list []string) {
 	p.writeConfig(func() error {
 		return config.SetFleetLanePresets(path, lane, list)
 	}, func(err error) {
-		if err != nil {
-			p.err = err.Error()
-			return
-		}
-		p.err, p.result = "", Saved
+		p.finishSave(err)
 	})
 }
 

@@ -14,32 +14,30 @@ import (
 )
 
 // wireSettings routes settings page config writes through the shared ordered
-// background writer.
+// background writer once, so reopening Settings never rewrites callback fields
+// while a save completion reads them.
 func (u *ui) wireSettings() {
+	if u.settings.Enqueue != nil {
+		return
+	}
 	u.settings.Invalidate = u.invalidate
 	u.settings.Enqueue = func(fn func() error, done func(error)) {
-		u.cfgWrite.do(fn, done, u.reloadNow)
+		u.cfgWrite.enqueue(fn, done, u.reloadNow)
 	}
 }
 
 // openSettings shows the settings page in place of the active tab's panes.
 func (u *ui) openSettings() {
 	u.settingsWS = u.nav.workspace
-	path := u.cfg.Path
-	if path == "" {
-		path = config.Path()
-	}
 	u.wireSettings()
 	u.settings.Version = Version
-	u.settings.Show(path)
+	u.settings.Show(cmp.Or(u.cfg.Path, config.Path()))
 	u.loadSettingsModels(u.settings.Repo)
 }
 
 func (u *ui) loadSettingsModels(repo string) {
-	path := u.cfg.Path
-	if path == "" {
-		path = config.Path()
-	}
+	u.wireSettings()
+	path := cmp.Or(u.cfg.Path, config.Path())
 	mv := settings.LoadModelsView(u.cfg, repo, skills.DefaultEnv(repo))
 	mv.OnEdit = func(edits []settings.ModelsEdit) {
 		cp := make([]settings.ModelsEdit, len(edits))
@@ -50,7 +48,7 @@ func (u *ui) loadSettingsModels(repo string) {
 			}
 			cp[i] = e
 		}
-		u.cfgWrite.do(func() error {
+		u.settings.Enqueue(func() error {
 			return settings.ApplyModelsEdits(path, cp)
 		}, func(err error) {
 			u.settings.Post(func() {
@@ -59,7 +57,7 @@ func (u *ui) loadSettingsModels(repo string) {
 					u.reloadConfig()
 				}
 			})
-		}, u.reloadNow)
+		})
 	}
 	u.settings.Models = mv
 	u.settingsModelsRepo = repo
@@ -70,9 +68,7 @@ func (u *ui) loadSettingsModels(repo string) {
 // Escape.
 func (u *ui) settingsKeys(gtx gl.Context) {
 	if !u.nav.switcherVisible() && u.modal.kind == modalNone {
-		if u.settings.Enqueue == nil {
-			u.wireSettings()
-		}
+		u.wireSettings()
 		u.settingsResult(u.settings.Keys(gtx))
 	}
 }
@@ -112,11 +108,9 @@ func (u *ui) layoutSettings(gtx gl.Context, st *model.State) {
 	if w := findWorkspace(st, u.settingsWS); w != nil {
 		u.settings.Repo = cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path) // as the daemon keys fleet outcomes
 	}
+	u.wireSettings()
 	if u.settings.Models == nil || u.settingsModelsRepo != u.settings.Repo {
 		u.loadSettingsModels(u.settings.Repo)
-	}
-	if u.settings.Enqueue == nil {
-		u.wireSettings()
 	}
 	u.settingsResult(u.settings.Layout(gtx, u.th, u.cfg, u.probs))
 	if !u.settings.Shown() {
