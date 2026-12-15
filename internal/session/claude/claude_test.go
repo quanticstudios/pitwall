@@ -692,6 +692,49 @@ func TestApprove(t *testing.T) {
 	}
 }
 
+func TestApproveAlwaysUsesLocalSettings(t *testing.T) {
+	r := start(t, "permission-stdio", "", session.Origin{})
+	msgs, _ := prompts(t, "permission-stdio")
+	ctx := context.Background()
+	r.d.Send(ctx, msgs[0])
+	if err := r.d.Approve(ctx, r.opened(session.EventRequestOpened).RequestID, session.Decision{}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor("end of turn 1", func(e session.Event) bool { return e.Type == session.EventTurnCompleted })
+	r.d.Send(ctx, msgs[1])
+	id := r.opened(session.EventRequestOpened).RequestID
+	d := r.d.(*driver)
+	d.mu.Lock()
+	pending := d.s.pending[id]
+	original := pending.suggestions
+	broad := json.RawMessage(`{"type":"addRules","behavior":"allow","destination":"userSettings","rules":[{"toolName":"Bash"}]}`)
+	pending.suggestions = []json.RawMessage{broad}
+	d.s.pending[id] = pending
+	d.mu.Unlock()
+
+	always := session.Decision{Allow: true, Always: true}
+	if err := d.Approve(ctx, id, always); !errors.Is(err, session.ErrUnsupported) {
+		t.Fatalf("global suggestion: %v", err)
+	}
+
+	d.mu.Lock()
+	pending.suggestions = append([]json.RawMessage{broad}, original...)
+	d.s.pending[id] = pending
+	d.mu.Unlock()
+	if err := d.Approve(ctx, id, always); err != nil {
+		t.Fatal(err)
+	}
+	r.close(5 * time.Second)
+	got := r.controls("control_response")
+	if len(got) != 2 {
+		t.Fatalf("got %d permission responses, want 2", len(got))
+	}
+	b, _ := json.Marshal(got[1]["response"])
+	if !strings.Contains(string(b), `"updatedPermissions":[{"behavior":"allow","destination":"localSettings","rules":[{"ruleContent":"touch made-by-bash.txt","toolName":"Bash"}],"type":"addRules"}]`) {
+		t.Fatalf("allow always response = %s", b)
+	}
+}
+
 // TestAnswer: AskUserQuestion's answer is its input plus the labels keyed
 // by question text.
 func TestAnswer(t *testing.T) {

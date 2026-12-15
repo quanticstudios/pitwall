@@ -655,6 +655,27 @@ func (d *driver) StopBackgroundTask(ctx context.Context, id string) error {
 // implement its plan; denying it with a reason asks for another.
 func (d *driver) Approve(ctx context.Context, requestID string, dec session.Decision) error {
 	d.mu.Lock()
+	var rules []map[string]any
+	if a, ok := d.s.pending[requestID]; ok && (dec.ForSession || dec.Always) && dec.Allow && !dec.Cancel {
+		for _, raw := range a.suggestions {
+			var rule map[string]any
+			if json.Unmarshal(raw, &rule) != nil || rule["type"] != "addRules" {
+				continue
+			}
+			if dec.Always {
+				if rule["destination"] != "localSettings" {
+					continue
+				}
+			} else {
+				rule["destination"] = "session"
+			}
+			rules = append(rules, rule)
+		}
+		if dec.Always && len(rules) == 0 {
+			d.mu.Unlock()
+			return fmt.Errorf("Claude supplied no local permission rule for this request: %w", session.ErrUnsupported)
+		}
+	}
 	a, err := d.take(ctx, requestID)
 	d.mu.Unlock()
 	if err != nil {
@@ -687,25 +708,8 @@ func (d *driver) Approve(ctx context.Context, requestID string, dec session.Deci
 			input = a.input
 		}
 		resp = map[string]any{"behavior": "allow", "updatedInput": input}
-		if dec.ForSession || dec.Always {
-			dest := "session"
-			if dec.Always {
-				dest = "userSettings"
-			}
-			// The CLI's own "always allow" rules, kept for this session or userSettings.
-			// shortcut: no capture of updatedPermissions exists (sdk.d.ts is the
-			// spec); an ask with no addRules suggestion is allowed once.
-			var rules []map[string]any
-			for _, raw := range a.suggestions {
-				var sg map[string]any
-				if json.Unmarshal(raw, &sg) == nil && sg["type"] == "addRules" {
-					sg["destination"] = dest
-					rules = append(rules, sg)
-				}
-			}
-			if rules != nil {
-				resp["updatedPermissions"] = rules
-			}
+		if len(rules) > 0 {
+			resp["updatedPermissions"] = rules
 		}
 	}
 	return d.respond(requestID, resp)
