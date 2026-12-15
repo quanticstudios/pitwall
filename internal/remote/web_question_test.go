@@ -106,7 +106,7 @@ func newWebPage(t *testing.T, path string) *webPage {
 	mux.HandleFunc("POST /api/", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		p.mu.Lock()
-		if r.URL.Path == "/api/input" || r.URL.Path == "/api/send" || r.URL.Path == "/api/away" || r.URL.Path == "/api/answer" || r.URL.Path == "/api/press" || r.URL.Path == "/api/view" && p.views {
+		if r.URL.Path == "/api/open" || r.URL.Path == "/api/input" || r.URL.Path == "/api/send" || r.URL.Path == "/api/away" || r.URL.Path == "/api/answer" || r.URL.Path == "/api/press" || r.URL.Path == "/api/view" && p.views {
 			p.calls = append(p.calls, r.URL.Path+" "+strings.TrimSpace(string(b)))
 		}
 		p.mu.Unlock()
@@ -177,5 +177,17 @@ func (p *webPage) chromium(t *testing.T, done func(exited chan error) bool, args
 		err := <-exited
 		exited <- err
 		t.Fatalf("%s: %v\n%s", p.browser, err, stderr.String())
+	}
+}
+
+func TestWebMobileRequests(t *testing.T) {
+	p := newWebPage(t, "testdata/requests_drive.js")
+	if got := p.drive(t, ""); got != `["pitwall","(1) pitwall","Choose a release","pitwall",0,"(1) pitwall",true,true,"unsent","","unsent","(1) pitwall"]` {
+		t.Fatalf("unexpected list, reconnect or draft state: %s", got)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.calls) != 1 || p.calls[0] != `/api/open {"pane":"other"}` {
+		t.Fatalf("unexpected action: %v", p.calls)
 	}
 }

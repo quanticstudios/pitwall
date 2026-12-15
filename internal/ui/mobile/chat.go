@@ -120,6 +120,7 @@ func (e *chatEnv) now() time.Time {
 
 // chatView is an open tab's chat.
 type chatView struct {
+	*chatDraft
 	pane       string
 	resuming   bool // the stream watched a Fleet worker while this chat sat behind Fleet
 	data       phone.Chat
@@ -138,8 +139,6 @@ type chatView struct {
 	lost                   string // the Screen view's tab went: the sidebar's note
 	scr                    screenView
 	card                   cardState
-	cmp                    composer
-	slashes                slashMenu
 	menu                   tabMenu
 	away                   awayState
 	reps                   reportState
@@ -185,8 +184,14 @@ type entryRow struct {
 	toolDetab  string
 }
 
+// Share the draft with pending send callbacks, without keeping the transcript.
+type chatDraft struct {
+	cmp     composer
+	slashes slashMenu
+}
+
 func newChat(pane string) chatView {
-	c := chatView{pane: pane}
+	c := chatView{pane: pane, chatDraft: new(chatDraft)}
 	c.list.Axis = layout.Vertical
 	c.list.ScrollToEnd = true
 	return c

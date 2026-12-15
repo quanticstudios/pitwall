@@ -20,6 +20,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
+	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -192,9 +193,19 @@ func (a *App) listLayout(gtx C) {
 // needsYouCount returns the total number of tabs waiting on you across every
 // session, shown as the Agents badge in the bottom navigation bar.
 func (a *App) needsYouCount() int {
+	return a.requestCount("", "")
+}
+
+func (a *App) requestCount(session, machine string) int {
 	n := 0
-	for _, s := range a.st.Sessions {
-		n += phone.NeedsYou(&a.st, s.ID)
+	for _, w := range a.st.Workspaces {
+		if session != "" && w.SessionID != session {
+			continue
+		}
+		m, t, ok := a.fleet.Tab(w.ID)
+		if ok && (machine == "" || m.ID == machine) && a.group(m.ID, t) == needsYou {
+			n++
+		}
 	}
 	return n
 }
@@ -327,23 +338,44 @@ func (a *App) restartRow(id string) {
 func (a *App) answerRow(ev sidebar.Answer) {
 	a.list.note = ""
 	m, t, ok := a.fleet.Tab(ev.PaneID)
-	if !ok {
+	if !ok || ev.At != t.At || ev.PaneID != phone.NS(m.ID, t.Pane) {
 		return
 	}
-	if ev.Allow && t.AllowBlocked != "" {
+	if !t.Answer || ev.Allow && t.AllowBlocked != "" {
 		a.openChat(phone.NS(m.ID, t.ID))
 		return
 	}
-	a.do(m.ID, func(ctx context.Context, c *phone.Client) error { return c.Answer(ctx, t.Pane, ev.At, ev.Allow) }, func(err error) {
-		if err != nil {
-			if _, current, ok := a.fleet.Tab(ev.PaneID); !ok || current.At != ev.At {
-				return
+	for _, item := range phone.TabItems(t) {
+		if item.Kind == model.InboxApproval && item.PaneID == t.Pane {
+			decision := -2
+			if ev.Allow {
+				decision = -1
 			}
-			a.list.note = sentence(err.Error())
-			a.list.notePane, a.list.noteAt = ev.PaneID, ev.At
-			a.list.noteUntil = time.Now().Add(6 * time.Second)
+			a.dockAnswer(dockRow{m, t, item}, decision)
+			return
 		}
-	})
+	}
+}
+
+// Refresh before allowing a retry. A lost response may hide a successful answer.
+func (a *App) requestFailed(machine string, t remote.Tab, err error) {
+	key := phone.NS(machine, t.Pane)
+	if a.fleet == nil {
+		return
+	}
+	if _, current, ok := a.fleet.Tab(key); !ok || requestKey(current) != requestKey(t) {
+		return
+	}
+	if card := a.triage.cards[key]; card != nil {
+		card.sent = false
+	}
+	a.list.note = sentence(err.Error())
+	a.list.notePane, a.list.noteAt = key, t.At
+	a.list.noteUntil = time.Now().Add(6 * time.Second)
+	if l := a.links[machine]; l != nil && l.conn != nil {
+		l.online = false
+		l.conn.Retry()
+	}
 }
 
 // listHeader is the sidebar's brand bar at a phone's size: the mark, the
@@ -388,7 +420,7 @@ func (a *App) sessionChip(gtx C, name string) D {
 	others := 0
 	for _, s := range a.st.Sessions {
 		if s.ID != a.session {
-			others += phone.NeedsYou(&a.st, s.ID)
+			others += a.requestCount(s.ID, "")
 		}
 	}
 	canOpen := len(a.st.Sessions) > 1 || a.many()
@@ -707,18 +739,13 @@ func (a *App) sessionMenu(gtx C) {
 // count on the others. A session on several machines is under each.
 func (a *App) sessionRow(c *widget.Clickable, s model.Session, machine string) layout.Widget {
 	th := a.th
-	tabs, waits := 0, 0
+	tabs := 0
 	for _, w := range a.st.Workspaces {
 		if o, _ := a.fleet.Owner(w.ID); w.SessionID == s.ID && o.ID == machine {
 			tabs++
 		}
 	}
-	for _, act := range sidebar.Blocked(&a.st) {
-		w := a.st.Workspace(act.WorkspaceID)
-		if o, _ := a.fleet.Owner(act.WorkspaceID); w != nil && w.SessionID == s.ID && o.ID == machine {
-			waits++
-		}
-	}
+	waits := a.requestCount(s.ID, machine)
 	sub := strconv.Itoa(tabs) + map[bool]string{true: " tab", false: " tabs"}[tabs == 1]
 	if waits > 0 {
 		sub += " · " + strconv.Itoa(waits) + " waiting"

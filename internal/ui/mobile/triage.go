@@ -29,19 +29,21 @@ import (
 // triageView is the Agents feed: one card per agent on every paired
 // machine, what needs you first.
 type triageView struct {
-	list  layout.List
-	cards map[string]*triageCard // by NS(machine, pane)
-	// later are the cards swiped left, by key, to the At they were
-	// deferred at: they sink below the other needs-you cards until the
-	// agent asks something new.
-	later map[string]int64
+	list                            layout.List
+	cards                           map[string]*triageCard // by NS(machine, pane)
+	search                          widget.Editor
+	searchBox, filter, toggleSearch widget.Clickable
+	searching                       bool
+	onlyWaiting                     bool
 }
 
 // triageCard is one card's widgets and drag.
 type triageCard struct {
-	open, deny, allow widget.Clickable
-	drag              swipe
-	sentAt            int64 // the At an answer went out for; its buttons rest until At moves
+	open, deny, allow, undo, why, refresh widget.Clickable
+	explained                             bool
+	request                               string
+	drag                                  swipe
+	sent                                  bool
 }
 
 func (v *triageView) card(key string) *triageCard {
@@ -59,6 +61,9 @@ func (v *triageView) card(key string) *triageCard {
 // Feed groups, in the feed's order.
 const (
 	needsYou = iota
+	blocked
+	deferred
+	cached
 	working
 	done
 )
@@ -68,27 +73,87 @@ type triageItem struct {
 	Machine phone.Machine
 	Tab     remote.Tab
 	Group   int
-	Later   bool
 }
 
 func (it triageItem) key() string { return phone.NS(it.Machine.ID, it.Tab.Pane) }
 
-// triage is every machine's agent tabs as the feed orders them: needs you
-// first, oldest first, cards deferred with later after those; then working,
-// then done, each in the machines' and the sidebar's order.
+// A new prompt on the same pane must not inherit a swipe or a pending tap.
+func requestKey(t remote.Tab) string {
+	key := cardKey(t)
+	for _, item := range t.Inbox {
+		if item.Kind.ForYou() {
+			key += fmt.Sprintf("|%s:%s:%d:%s", item.Kind, item.PaneID, item.At, item.Form)
+		}
+	}
+	return key
+}
 
-func triage(ms []phone.Machine, tabsOf func(string) []remote.Tab, later map[string]int64) []triageItem {
-	var out []triageItem
-	for _, m := range ms {
-		for _, t := range tabsOf(m.ID) {
-			if !model.IsAgent(model.Provider(t.Agent)) || t.Agent == string(model.ProviderTerminal) {
+func (a *App) setLater(it triageItem, later bool) {
+	s := &a.updates.settings
+	if later {
+		if s.Later == nil {
+			s.Later = make(map[string]string)
+		}
+		s.Later[it.key()] = requestKey(it.Tab)
+	} else {
+		delete(s.Later, it.key())
+	}
+	a.saveLater()
+}
+
+// Only a snapshot from the owning machine can retire a deferred request.
+func (a *App) pruneLater(machine string) {
+	later := a.updates.settings.Later
+	before := len(later)
+	for key, stamp := range later {
+		if !strings.HasPrefix(key, phone.NS(machine, "")) {
+			continue
+		}
+		if a.fleet != nil {
+			if _, t, ok := a.fleet.Tab(key); ok && groupOf(t) == needsYou && requestKey(t) == stamp {
 				continue
 			}
-			it := triageItem{Machine: m, Tab: t, Group: groupOf(t)}
-			if at, ok := later[it.key()]; ok && it.Group == needsYou && at == t.At {
-				it.Later = true
+		}
+		delete(later, key)
+	}
+	if len(later) != before {
+		a.saveLater()
+	}
+}
+
+func (a *App) saveLater() {
+	if a.dir != "" {
+		if err := savePhoneSettings(a.dir, a.updates.settings); err != nil {
+			a.list.note = "Could not save Later on this phone."
+			a.list.notePane, a.list.noteUntil = "", time.Now().Add(6*time.Second)
+		}
+	}
+}
+
+func (a *App) group(machine string, t remote.Tab) int {
+	if l := a.links[machine]; l == nil || !l.online {
+		return cached
+	}
+	group := groupOf(t)
+	if group == needsYou {
+		if stamp, ok := a.updates.settings.Later[phone.NS(machine, t.Pane)]; ok && stamp == requestKey(t) {
+			return deferred
+		}
+	}
+	return group
+}
+
+func (a *App) triageItems() []triageItem {
+	var out []triageItem
+	if a.fleet == nil {
+		return nil
+	}
+	for _, m := range a.fleet.Machines {
+		for _, t := range a.fleet.TabsOf(m.ID) {
+			if (!model.IsAgent(model.Provider(t.Agent)) || t.Agent == string(model.ProviderTerminal)) && len(phone.TabItems(t)) == 0 {
+				continue
 			}
-			out = append(out, it)
+			out = append(out, triageItem{Machine: m, Tab: t, Group: a.group(m.ID, t)})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b triageItem) int {
@@ -98,13 +163,7 @@ func triage(ms []phone.Machine, tabsOf func(string) []remote.Tab, later map[stri
 		if a.Group != needsYou {
 			return 0
 		}
-		if a.Later != b.Later {
-			if a.Later {
-				return 1
-			}
-			return -1
-		}
-		return compare(a.Tab.At, b.Tab.At)
+		return compare(phone.TabItems(a.Tab)[0].At, phone.TabItems(b.Tab)[0].At)
 	})
 	return out
 }
@@ -119,12 +178,16 @@ func compare(a, b int64) int {
 	return 0
 }
 
-// groupOf is the feed group of t: a tab with inbox items (tabItems, as
-// Needs you lists them) needs you, a running turn works, the rest is done.
+// Failures stay visible without asking for a reply.
 func groupOf(t remote.Tab) int {
-	// An exited tab still needs you when the daemon says so, such as for failed CI.
-	if len(t.Inbox) > 0 || !t.Exited && len(tabItems(t)) > 0 {
-		return needsYou
+	items := phone.TabItems(t)
+	for _, item := range items {
+		if item.Kind.ForYou() {
+			return needsYou
+		}
+	}
+	if len(items) > 0 {
+		return blocked
 	}
 	if !t.Exited && phone.Busy(t) {
 		return working
@@ -148,7 +211,11 @@ func allowable(t remote.Tab) bool {
 	if t.State != string(model.StatePendingApproval) {
 		return false
 	}
-	return t.Answer && t.AllowBlocked == "" || approval(t) != nil
+	items := phone.TabItems(t)
+	if len(items) == 0 || items[0].Kind != model.InboxApproval || items[0].PaneID != t.Pane || items[0].At != t.At {
+		return false
+	}
+	return t.Answer && t.AllowBlocked == "" || len(t.Requests) == 1 && approval(t) != nil
 }
 
 // cardLine is the card's one line: what the agent wants, its current step
@@ -160,8 +227,20 @@ func cardLine(t remote.Tab) string {
 		}
 		return alt
 	}
-	if len(t.Inbox) > 0 && !t.Inbox[0].Kind.ForYou() {
-		return or(t.Inbox[0].Text, "Needs you") // failed CI or a stop; answers sort first
+	if items := phone.TabItems(t); len(items) > 0 {
+		item := items[0]
+		switch {
+		case item.Kind == model.InboxForm:
+			return or(item.Text, "Form waiting")
+		case item.PaneID != "" && item.PaneID != t.Pane:
+			return or(item.Text, "Open on desktop")
+		case item.Kind.ForYou() && !model.AwaitingAnswer(model.AgentState(t.State)):
+			return or(item.Text, string(item.Kind))
+		case item.Kind == model.InboxCI:
+			return or(item.Text, "CI failed")
+		case item.Kind == model.InboxBlocked && len(t.Inbox) > 0:
+			return or(item.Text, "Stopped")
+		}
 	}
 	if t.Exited {
 		return t.Label
@@ -302,45 +381,80 @@ func abs(f float32) float32 {
 	return f
 }
 
+func (v *triageView) matches(it triageItem) bool {
+	if v.onlyWaiting && it.Group != needsYou {
+		return false
+	}
+	if !v.searching {
+		return true
+	}
+	query := strings.ToLower(strings.TrimSpace(v.search.Text()))
+	for _, field := range []string{it.Tab.Tab, it.Tab.Branch, it.Tab.Repo, it.Machine.Name} {
+		if strings.Contains(strings.ToLower(field), query) {
+			return true
+		}
+	}
+	return false
+}
+
 // triageLayout draws the feed. It draws in real dp, as the chat does.
 func (a *App) triageLayout(gtx C) D {
 	gtx.Metric.PxPerDp /= zoom
 	gtx.Metric.PxPerSp /= zoom
 	th, v := a.th, &a.triage
 	fillMax(gtx, th.Bg)
-	var ms []phone.Machine
-	if a.fleet != nil {
-		ms = a.fleet.Machines
+	if v.filter.Clicked(gtx) {
+		v.onlyWaiting = !v.onlyWaiting
+		v.list.Position = layout.Position{}
 	}
-	items := triage(ms, a.fleet.TabsOf, v.later)
+	if v.toggleSearch.Clicked(gtx) {
+		v.searching = !v.searching
+		v.search.SingleLine = true
+		v.search.SetText("")
+		v.list.Position = layout.Position{}
+	}
+	items := a.triageItems()
 	n := 0
 	for _, it := range items {
 		if it.Group == needsYou {
 			n++
 		}
 	}
-	names := make([]string, len(ms))
-	for i, m := range ms {
-		names[i] = m.Name
-	}
+	items = slices.DeleteFunc(items, func(it triageItem) bool { return !v.matches(it) })
 	head := func(gtx C) D {
 		return layout.Inset{Left: 16, Right: 16, Top: 12, Bottom: 4}.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			title := "Nothing needs you"
+			title := "No live requests"
 			if n > 0 {
 				title = fmt.Sprintf("%d need%s you", n, map[bool]string{true: "s", false: ""}[n == 1])
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 						layout.Flexed(1, func(gtx C) D {
 							return label(gtx, th, weight(th.UIFont, font.SemiBold), 17, th.Fg, 1, title)
 						}),
 						layout.Rigid(func(gtx C) D {
-							gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(180))
-							return label(gtx, th, th.UIFont, 13, th.Muted, 1, strings.Join(names, " · "))
+							name := "Waiting"
+							if v.onlyWaiting {
+								name = "Show all"
+							}
+							return textButton(gtx, th, &v.filter, name)
+						}),
+						layout.Rigid(func(gtx C) D {
+							name := "Search"
+							if v.searching {
+								name = "Clear"
+							}
+							return textButton(gtx, th, &v.toggleSearch, name)
 						}),
 					)
+				}),
+				layout.Rigid(func(gtx C) D {
+					if !v.searching {
+						return D{}
+					}
+					return crewTextField(gtx, th, &v.search, &v.searchBox, "Tab, branch, repo or machine")
 				}),
 				layout.Rigid(func(gtx C) D {
 					if a.list.note == "" {
@@ -372,6 +486,9 @@ func (a *App) triageLayout(gtx C) D {
 				if len(a.newLinks()) > 0 {
 					msg = "No agents are running. Tap + to start one."
 				}
+				if v.searching || v.onlyWaiting {
+					msg = "No matching agents."
+				}
 				return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg) })
 			}),
 		)
@@ -399,42 +516,63 @@ func (a *App) triageLayout(gtx C) D {
 func (a *App) triageCard(gtx C, it triageItem) D {
 	th, v, t := a.th, &a.triage, it.Tab
 	c := v.card(it.key())
+	key := requestKey(t)
+	if c.request != "" && c.request != key {
+		c = new(triageCard)
+		v.cards[it.key()] = c
+	}
+	c.request = key
 	act := func(allow bool) {
-		c.sentAt = t.At
+		c.sent = true
 		if r := approval(t); r != nil {
 			id, decision := r.ID, map[bool]string{true: "allow", false: "deny"}[allow]
 			a.do(it.Machine.ID, func(ctx context.Context, cl *phone.Client) error {
 				return cl.Approve(ctx, t.Pane, id, decision, "")
 			}, func(err error) {
 				if err != nil {
-					c.sentAt = 0
-					a.list.note, a.list.notePane, a.list.noteUntil = sentence(err.Error()), "", time.Now().Add(6*time.Second)
+					a.requestFailed(it.Machine.ID, t, err)
 				}
 			})
 			return
 		}
 		a.answerRow(sidebar.Answer{PaneID: phone.NS(it.Machine.ID, t.Pane), At: t.At, Allow: allow})
 	}
-	open := func() { a.openChat(phone.NS(it.Machine.ID, t.ID)) }
-	answerable := allowable(t)
-	live := c.sentAt != t.At
+	request := dockRow{m: it.Machine, t: t}
+	if items := phone.TabItems(t); len(items) > 0 {
+		request.it = items[0]
+	}
+	open := func() { a.openRequest(request) }
+	answerable := it.Group == needsYou && allowable(t)
+	live := !c.sent && !a.dock.busy[request.key()]
 	if lk := a.links[it.Machine.ID]; lk == nil || !lk.online {
 		live = false
 	}
 	// why: a tap on Deny or Allow reaches the card's own Clickable around them too.
 	denied, allowed := c.deny.Clicked(gtx), c.allow.Clicked(gtx)
-	if c.open.Clicked(gtx) && !denied && !allowed {
+	undo, why, refresh := c.undo.Clicked(gtx), c.why.Clicked(gtx), c.refresh.Clicked(gtx)
+	if why {
+		c.explained = !c.explained
+	}
+	if refresh {
+		if l := a.links[it.Machine.ID]; l != nil && l.conn != nil {
+			l.online = false
+			l.conn.Retry()
+			live = false
+		}
+	}
+	if c.open.Clicked(gtx) && !denied && !allowed && !undo && !why && !refresh {
 		defer open()
 	}
-	if denied && live {
-		act(false)
+	if undo && it.Group == deferred {
+		a.setLater(it, false)
 	}
-	if allowed && live {
-		act(true)
+	if live && answerable && denied != allowed {
+		act(allowed)
+		live = false
 	}
 	swipes := it.Group == needsYou
 	canAllow := answerable && live
-	if swipes {
+	if swipes && !denied && !allowed && !why && !refresh {
 		switch c.drag.update(gtx, c, gtx.Constraints.Max.X) {
 		case 1:
 			if canAllow {
@@ -443,10 +581,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 				defer open()
 			}
 		case -1:
-			if v.later == nil {
-				v.later = map[string]int64{}
-			}
-			v.later[it.key()] = t.At
+			a.setLater(it, true)
 		}
 	}
 
@@ -455,8 +590,21 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 		col = th.Muted
 	}
 	meta := it.Machine.Name
-	if it.Group == needsYou {
-		meta += prefixed(" · ", age(t.At, gtx.Now))
+	switch it.Group {
+	case needsYou:
+		meta += prefixed(" · ", age(request.it.At, gtx.Now))
+	case blocked:
+		meta = "Blocked · " + meta
+		col = th.Red
+	case deferred:
+		meta = "Later · " + meta
+		col = th.Muted
+	case cached:
+		meta = "Offline · " + meta
+		if l := a.links[it.Machine.ID]; l != nil && !l.synced.IsZero() {
+			meta += " · " + l.synced.Format("15:04")
+		}
+		col = th.Muted
 	}
 	name := t.Tab
 	if name == "" {
@@ -466,9 +614,12 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 		name = t.Repo
 	}
 	line := cardLine(t)
+	if request.desktop() {
+		line = "On desktop · " + line
+	}
 	lineCol := th.Muted
 	if it.Group == needsYou {
-		lineCol = th.Fg
+		col, lineCol = th.Yellow, th.Fg
 	}
 	if t.State == string(model.StateError) {
 		lineCol = th.Readable(th.Red, th.Surface)
@@ -479,7 +630,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	d := c.open.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		ring := th.BorderSubtle
-		if it.Group == needsYou && !it.Later {
+		if it.Group == needsYou {
 			ring = theme.Mix(th.BorderSubtle, col, 0.5)
 		}
 		fill := th.Surface
@@ -513,6 +664,9 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 					})
 				}),
 			}
+			if it.Group == deferred {
+				rows = append(rows, layout.Rigid(func(gtx C) D { return textButton(gtx, th, &c.undo, "Undo Later") }))
+			}
 			if answerable {
 				rows = append(rows, layout.Rigid(func(gtx C) D {
 					return layout.Inset{Top: 12}.Layout(gtx, func(gtx C) D {
@@ -523,8 +677,22 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 			if swipes {
 				rows = append(rows, layout.Rigid(func(gtx C) D {
 					return layout.Inset{Top: 10}.Layout(gtx, func(gtx C) D {
-						return swipeHint(gtx, th, map[bool]string{true: "allow", false: "open"}[canAllow])
+						return swipeHint(gtx, th, &c.why, map[bool]string{true: "allow", false: "open"}[canAllow])
 					})
+				}))
+			}
+			if c.explained && swipes {
+				rows = append(rows, layout.Rigid(func(gtx C) D {
+					reason := string(request.it.Kind)
+					if request.it.PaneID != "" {
+						reason += " · pane " + request.it.PaneID
+					}
+					if l := a.links[it.Machine.ID]; l != nil && !l.synced.IsZero() {
+						reason += " · synced " + l.synced.Format("15:04:05")
+					}
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 3, reason) }),
+						layout.Rigid(func(gtx C) D { return textButton(gtx, th, &c.refresh, "Refresh") }))
 				}))
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
@@ -548,10 +716,12 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 }
 
 // swipeHint is the needs-you card's last line: "← later" and right →.
-func swipeHint(gtx C, th *theme.Theme, right string) D {
+func swipeHint(gtx C, th *theme.Theme, why *widget.Clickable, right string) D {
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx C) D { return hintArrow(gtx, th, "← later") }),
-		layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Min.X, 0)} }),
+		layout.Flexed(1, func(gtx C) D {
+			return layout.Center.Layout(gtx, func(gtx C) D { return textButton(gtx, th, why, "Why?") })
+		}),
 		layout.Rigid(func(gtx C) D { return hintArrow(gtx, th, right+" →") }),
 	)
 }

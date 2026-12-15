@@ -41,8 +41,10 @@ import (
 // PushSubscription.toJSON gives it: where to send, and the browser's
 // keys, base64url.
 type Subscription struct {
-	Endpoint string   `json:"endpoint"`
-	Keys     PushKeys `json:"keys"`
+	MuteErrors bool     `json:"muteErrors,omitempty"`
+	MuteDone   bool     `json:"muteDone,omitempty"`
+	Endpoint   string   `json:"endpoint"`
+	Keys       PushKeys `json:"keys"`
 }
 
 // PushKeys are a subscription's P-256 public key and auth secret.
@@ -343,10 +345,6 @@ func (p *Pusher) Send(ctx context.Context, n Notice) {
 		if !Subscribed(p.Dir, d.ID) {
 			continue
 		}
-		if !p.allow(d.ID, now) {
-			log.Printf("remote: push to %q dropped: more than %d a minute", d.Name, pushBurst)
-			continue
-		}
 		if err := p.send(ctx, d, n, now); err != nil {
 			log.Printf("remote: push to %q: %q", d.Name, err)
 		}
@@ -371,6 +369,22 @@ func (p *Pusher) send(ctx context.Context, d Device, n Notice, now time.Time) er
 	var sub Subscription
 	if err := readJSON(pushPath(p.Dir, d.ID), &sub); err != nil {
 		return errors.New(d.Name + " has not turned on notifications")
+	}
+	if n.State != "test" {
+		switch model.AgentState(n.State) {
+		case model.StateError:
+			if sub.MuteErrors {
+				return nil
+			}
+		case model.StateCompleted, model.StatePROpen:
+			if sub.MuteDone {
+				return nil
+			}
+		}
+		if !p.allow(d.ID, now) {
+			log.Printf("remote: push to %q dropped: more than %d a minute", d.Name, pushBurst)
+			return nil
+		}
 	}
 	key, err := VAPIDKey(p.Dir)
 	if err != nil {

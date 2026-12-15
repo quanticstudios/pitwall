@@ -74,6 +74,10 @@ header h1 { font-size: 20px; font-weight: 650; margin: 0; flex: 1; }
 .qline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qerr { color: var(--red); font-size: 12px; }
 .qrow .btn { min-height: 36px; padding: 0 10px; }
+#push summary, #push label { min-height: 44px; padding: 12px 4px; cursor: pointer; }
+#push summary { color: var(--muted); font-size: 14px; }
+#push label { display: flex; align-items: center; gap: 10px; }
+#push fieldset { margin: 0; padding: 0; border: 0; }
 #push .note { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
 .inline { display: flex; gap: 8px; margin-top: 12px; }

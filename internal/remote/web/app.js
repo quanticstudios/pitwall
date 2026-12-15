@@ -20,6 +20,8 @@ function authHeaders(extra) {
   return h;
 }
 
+const drafts = new Map();
+let disconnected = false;
 let tabs = [];          // the latest list, in sidebar order
 let hello = { models: [], efforts: [] };
 let pane = '';          // the open chat's pane, '' on the list
@@ -142,6 +144,13 @@ function failure(status, msg) {
 // ---- The stream: Server-Sent Events read through fetch, which carries the token.
 
 function offline(on) {
+  disconnected = on;
+  $('send').disabled = on || imageSending;
+  asks.inert = on;
+  if (on) {
+    document.title = 'pitwall';
+    list.querySelectorAll('.needs').forEach((row) => row.classList.remove('needs'));
+  }
   document.querySelectorAll('.offline').forEach((o) => { o.hidden = !on; });
 }
 
@@ -164,6 +173,7 @@ function connect() {
       let buf = '';
       for (;;) {
         const { value, done } = await reader.read();
+        if (my !== ctrl || my.signal.aborted) return;
         if (done) break;
         buf += dec.decode(value, { stream: true });
         let i;
@@ -194,7 +204,6 @@ function event(block) {
       hello = v;
       authed = true;
       backoff = 1000;
-      offline(false);
       full.hidden = !v.web;
       $('newbtn').hidden = !v.start;
       $('device').textContent = v.device || '';
@@ -205,6 +214,11 @@ function event(block) {
       break;
     case 'tabs':
       tabs = v || [];
+      offline(false);
+      for (const id of drafts.keys()) {
+        const tab = tabOf(id);
+        if (!tab || tab.exited) drafts.delete(id);
+      }
       renderList();
       if (pane) renderChatState();
       if (!screenV.hidden) screenTab();
@@ -233,7 +247,16 @@ document.addEventListener('visibilitychange', () => {
 
 // ---- The list, as the sidebar orders it.
 
-const asking = ['pending-approval', 'awaiting-input', 'plan-ready', 'error'];
+function requestsOf(t) {
+  return (t.inbox || []).filter((item) =>
+    ['approval', 'question', 'plan', 'form'].includes(item.kind) &&
+    (!t.exited || (item.pane && item.pane !== t.pane)));
+}
+
+function needsReply(t) {
+  return !disconnected && (requestsOf(t).length || (!t.exited &&
+    (t.question || t.requests?.length || ['pending-approval', 'awaiting-input', 'plan-ready'].includes(t.state))));
+}
 
 const faceBlobs = new Map();
 const facePending = new Set();
@@ -387,7 +410,7 @@ function renderList() {
       group = t.group || '';
       if (group) out.push(el('div', 'group', group));
     }
-    const row = el('button', 'row' + (asking.includes(t.state) ? ' needs' : '') + (t.face ? ' has-face' : ''));
+    const row = el('button', 'row' + (needsReply(t) ? ' needs' : '') + (t.face ? ' has-face' : ''));
     const body = t.face ? el('div', 'row-body') : row;
     if (t.face) row.append(faceEl(t.face, t.agent), body);
     const l1 = el('div', 'line1');
@@ -396,13 +419,16 @@ function renderList() {
     if (waiting) l1.append(el('span', 'badge', waiting + (t.queueHold ? ' held' : ' queued')));
     const roleLabel = t.face && (t.face.title || t.face.name);
     body.append(l1, el('div', 'meta', [roleLabel, agentName(t.agent), t.branch || t.repo].filter(Boolean).join(' · ') || 'No agent'));
-    if (t.detail && t.state !== 'working') body.append(el('div', 'ask', t.detail));
+    const request = requestsOf(t)[0];
+    const failure = t.inbox?.find((item) => item.kind === 'ci' || item.kind === 'blocked');
+    const reason = request?.text || (needsReply(t) && t.detail) || failure?.text || (t.state !== 'working' && t.detail);
+    if (reason) body.append(el('div', 'ask', reason));
     row.onclick = () => openChat(t.pane, true);
     out.push(row);
   }
   if (!tabs.length) out.push(el('div', 'empty', 'No tabs are open.'));
   list.replaceChildren(...out);
-  const n = tabs.filter((t) => asking.includes(t.state)).length;
+  const n = tabs.filter(needsReply).length;
   document.title = n ? '(' + n + ') pitwall' : 'pitwall';
 }
 
@@ -421,7 +447,22 @@ window.addEventListener('pagehide', () => viewBeat(false));
 
 // ---- Views and history: Back goes from a chat to the list.
 
+function keepDraft() {
+  if (!authed) {
+    drafts.clear();
+    tabs = [];
+    text.value = '';
+    clearAttachment();
+    return;
+  }
+  if (!pane) return;
+  const tab = tabOf(pane);
+  if (text.value && tab && !tab.exited) drafts.set(pane, {text: text.value, skills: slash.pickedSkills});
+  else drafts.delete(pane);
+}
+
 function showList() {
+  keepDraft();
   viewBeat(false);
   pane = '';
   chat.hidden = true;
@@ -435,6 +476,7 @@ function showList() {
 function openChat(p, push) {
   if (!p) return;
   if (push) history.pushState({ pane: p }, '', '#pane=' + encodeURIComponent(p));
+  keepDraft();
   if (p !== pane) { clearAttachment(); viewBeat(false); }
   pane = p;
   viewBeat(document.visibilityState === 'visible');
@@ -453,12 +495,14 @@ function openChat(p, push) {
   more.textContent = '';
   model = '';
   commands = null;
-  slash.pickedSkills = [];
+  const draft = drafts.get(pane);
+  drafts.delete(pane);
+  slash.pickedSkills = draft?.skills || [];
   first = 0;
   hasMore = false;
   stick = true;
   newpill.hidden = true;
-  text.value = '';
+  text.value = draft?.text || '';
   grow();
   renderChatState();
   connect();
@@ -844,18 +888,47 @@ function alwaysButton(buttons) {
   return '';
 }
 
+function desktopRequest(item) {
+  const card = el('div', 'card');
+  card.append(el('p', 'detail', item.text || 'Request'));
+  const note = el('p', 'note', 'Answer on the desktop.');
+  if (item.pane) {
+    const open = el('button', 'btn', 'Open on desktop');
+    open.onclick = async () => {
+      open.disabled = true;
+      try {
+        await api('/api/open', {pane: item.pane});
+        note.textContent = 'Opened on desktop.';
+      } catch (error) {
+        note.textContent = error.message;
+      } finally {
+        open.disabled = false;
+      }
+    };
+    card.append(open);
+  }
+  card.append(note);
+  return card;
+}
+
 function renderAsks(t) {
   const want = [];
-  if (t && (t.question || t.answer || (t.requests && t.requests.length) || ['pending-approval', 'plan-ready', 'awaiting-input'].includes(t.state))) {
-    const k = [t.pane, t.at, t.allowBlocked, hello.press ? alwaysButton(t.buttons) : '', t.question && t.question.id, (t.requests || []).map((r) => r.id)].join('|');
+  if (t && !t.exited && (t.question || t.answer || (t.requests && t.requests.length) || ['pending-approval', 'plan-ready', 'awaiting-input'].includes(t.state))) {
+    const k = [t.pane, t.state, t.at, t.allowBlocked, hello.press ? alwaysButton(t.buttons) : '', t.question && t.question.id, (t.requests || []).map((r) => r.id)].join('|');
     const c = cards.get(k) || askCard(t);
     if (c.syncRequests && t.requests) c.syncRequests(t.requests);
-    cards.clear();
     cards.set(k, c);
     want.push(c);
-  } else {
-    cards.clear();
   }
+  const primary = want.length > 0;
+  for (const item of t ? requestsOf(t) : []) {
+    if (primary && item.kind !== 'form' && item.pane === t.pane) continue;
+    const key = JSON.stringify(item);
+    const card = cards.get(key) || desktopRequest(item);
+    cards.set(key, card);
+    want.push(card);
+  }
+  for (const [key, card] of cards) if (!want.includes(card)) cards.delete(key);
   answerCard = want[0] && want[0].boxAnswer ? want[0] : null;
   const same = want.length === asks.children.length && want.every((c, i) => asks.children[i] === c);
   if (!same) changing(() => asks.replaceChildren(...want));
@@ -930,7 +1003,7 @@ function placeAwayMark(a) {
 }
 
 function awayCard(t, a) {
-  const now = { working: 'Working', connecting: 'Working', 'pending-approval': 'Needs you', 'awaiting-input': 'Needs you', 'plan-ready': 'Needs you', error: 'Needs you', completed: 'Done', 'pr-open': 'Done', parked: 'Done' }[t.state];
+  const now = { working: 'Working', connecting: 'Working', 'pending-approval': 'Needs you', 'awaiting-input': 'Needs you', 'plan-ready': 'Needs you', error: 'Blocked', completed: 'Done', 'pr-open': 'Done', parked: 'Done' }[t.state];
   const c = el('div', 'card away');
   const head = el('div', 'label');
   const x = el('button', 'btn quiet', '✕');
@@ -1469,7 +1542,7 @@ composer.onsubmit = (e) => {
   e.preventDefault();
   const raw = text.value;
   const image = attachment, target = pane;
-  if (imageSending || (!raw.trim() && !image) || !target) return;
+  if (disconnected || imageSending || (!raw.trim() && !image) || !target) return;
   if (boxAnswers(raw, image) && answerCard.boxAnswer(raw)) {
     text.value = '';
     slash.pickedSkills = [];
@@ -1503,7 +1576,7 @@ composer.onsubmit = (e) => {
       p.node.classList.add('failed');
       p.label.textContent = 'Not sent: ' + err.message;
       p.failed = true;
-    }).finally(() => { imageSending = false; $("send").disabled = false; });
+    }).finally(() => { imageSending = false; $("send").disabled = disconnected; });
 };
 
 function norm(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
@@ -1605,6 +1678,40 @@ function keyBytes(k) {
   return Uint8Array.from(s, (ch) => ch.charCodeAt(0));
 }
 
+function pushOptions(sub, settings) {
+  const panel = el('details');
+  const summary = el('summary', '', 'Notifications');
+  const fields = el('fieldset');
+  const feedback = el('div', 'note');
+  feedback.setAttribute('role', 'status');
+  fields.append(el('legend', '', 'Always notify for requests. Also include'));
+  for (const [key, title] of [['muteErrors', 'Agent errors'], ['muteDone', 'Finished turns']]) {
+    const label = el('label');
+    const input = el('input');
+    input.type = 'checkbox';
+    input.checked = !settings[key];
+    input.onchange = async () => {
+      fields.disabled = true;
+      feedback.textContent = 'Saving…';
+      const updates = {muteDone: settings.muteDone, muteErrors: settings.muteErrors, [key]: !input.checked};
+      try {
+        await api('/api/push', {...sub.toJSON(), ...updates});
+        settings[key] = updates[key];
+        feedback.textContent = 'Saved.';
+      } catch (error) {
+        input.checked = !settings[key];
+        feedback.textContent = error.message;
+      } finally {
+        fields.disabled = false;
+      }
+    };
+    label.append(input, title);
+    fields.append(label);
+  }
+  panel.append(summary, fields, feedback);
+  push.replaceChildren(panel);
+}
+
 async function setupPush() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
     if (/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone) {
@@ -1624,8 +1731,11 @@ async function setupPush() {
     return;
   }
   if (sub && Notification.permission === 'granted') {
-    push.replaceChildren();
-    if (!r.subscribed) api('/api/push', sub.toJSON()).catch(() => {});
+    if (!r.subscribed) {
+      try { await api('/api/push', sub.toJSON()); }
+      catch (error) { if (error.message !== 'unpaired') note(error.message); return; }
+    }
+    pushOptions(sub, r);
     return;
   }
   if (Notification.permission === 'denied') {
@@ -1639,8 +1749,8 @@ async function setupPush() {
     try {
       if (await Notification.requestPermission() !== 'granted') throw new Error('not allowed.');
       sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(r.key) });
-      await api('/api/push', sub.toJSON());
-      note('Notifications are on.');
+      await api('/api/push', {...sub.toJSON(), muteErrors: r.muteErrors, muteDone: r.muteDone});
+      pushOptions(sub, r);
     } catch (e) {
       on.disabled = false;
       if (e.message !== 'unpaired') note('Notifications: ' + e.message, on);

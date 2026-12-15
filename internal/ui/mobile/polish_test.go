@@ -303,8 +303,8 @@ func TestTriageCardOfflineDisablesActions(t *testing.T) {
 	card.deny.Click()
 	ops.Reset()
 	a.triageCard(gtx, item)
-	if card.sentAt != 0 {
-		t.Fatalf("offline triage card triggered sentAt=%d, want 0", card.sentAt)
+	if card.sent {
+		t.Fatal("offline triage card sent an answer")
 	}
 }
 

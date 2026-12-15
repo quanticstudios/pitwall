@@ -407,7 +407,9 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "push is unavailable", http.StatusInternalServerError)
 			return
 		}
-		writeJSON200(w, map[string]any{"key": VAPIDPublic(key), "subscribed": Subscribed(s.Dir, d.ID)})
+		var sub Subscription
+		subscribed := readJSON(pushPath(s.Dir, d.ID), &sub) == nil
+		writeJSON200(w, map[string]any{"key": VAPIDPublic(key), "subscribed": subscribed, "muteErrors": sub.MuteErrors, "muteDone": sub.MuteDone})
 	})))
 	mux.Handle("POST /api/push", sameOrigin(s.authed(func(w http.ResponseWriter, r *http.Request, d Device) {
 		var sub Subscription

@@ -33,7 +33,7 @@ func pillState(th *theme.Theme, t remote.Tab, open bool) (string, color.NRGBA) {
 		return "Closed", th.Muted
 	case t.Exited:
 		return t.Label, th.Muted // why: StateColor's green would read "Exited 1" as a success
-	case asks(t):
+	case groupOf(t) == needsYou:
 		return "Needs you", th.Yellow
 	case t.State == "":
 		return "", th.Muted
@@ -92,6 +92,9 @@ func (c *chatView) titlePill(gtx C, th *theme.Theme, env chatEnv) D {
 		name = "Tab"
 	}
 	word, col := pillState(th, t, env.Open)
+	if env.Open && !env.Online {
+		word, col = "Offline", th.Muted
+	}
 	r, cl := tabActions(env)
 	menu := r || cl || screenAction(env) || c.hasCrew(env)
 	draw := func(gtx C) D {

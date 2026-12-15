@@ -109,9 +109,14 @@ in a minute, every request is refused until the minute is up.
 The page lists every tab of every session in the sidebar's order, under
 its session's name and its group's. Each row shows the tab's name, its
 state (Working, Approval, Input, Done, Error), its agent and branch, and
-what the agent asks or said last. A tab that waits on you has a filled
-row, and the page's title counts them. Detached tabs and Monitor tabs are
-left out.
+what the agent asks or said last. The page highlights each tab waiting for
+an approval, question, plan or form and counts that tab once in its title.
+Errors and failed checks stay visible without adding to the count.
+The count clears while offline and returns with the next list.
+Open the chat to see the request. For forms and requests in another
+pane, tap **Open on desktop** when the card names a pane. Otherwise,
+answer in the desktop window.
+Detached tabs and Monitor tabs are left out.
 
 The page keeps one connection open to pitwall and gets the list again
 whenever it changes, so a row moves as soon as the sidebar's does. When the
@@ -201,6 +206,10 @@ A tool the computer's pitwall is too old for says "Update pitwall on this
 computer to use this."
 
 ## Send a message
+
+The phone page and Android app keep unsent text for each pane while
+you switch chats. Drafts stay in memory. Reloading the page or quitting
+the app clears them.
 
 Every agent tab has a box at the bottom. Claude Code and Codex receive a
 message in their input box even during a turn, then decide when to read it.
@@ -421,13 +430,21 @@ the phone; `pitwall remote revoke` stops the token on the computer.
 
 ### Use
 
-The sidebar is the home screen. Needs you at the top lists what waits on
-you on every paired machine, as the desktop chat's inbox dock does: its
-header counts the items for you and the blocked ones, and each item is a card with its tab, its machine and what it wants. An
-approval has Deny and Allow. A question its screen shows has its options,
-the recommended one with a star. A plan, or a question the phone cannot
-read, has Answer in chat; a form, failed CI and a stopped agent have Open.
-Both open the tab's chat. The section takes at most
+The Tabs screen opens on the sidebar. **Needs you** counts each live
+tab with a question, approval, plan or form once, even when several
+panes need answers. **Blocked** lists failed checks and stopped agents
+separately. Offline machines return to the count after a fresh tab list
+arrives.
+
+The inbox shows each request on its own card. Deny and Allow apply to
+the permission prompt shown on that card. A question can show up to
+four choices, with a star beside the recommended one. Answer in chat
+opens a plan or question. For a form or a prompt in another pane, tap
+Open on desktop. The desktop window must have that session open. The
+phone refreshes the list after an answer fails. Retry only if the
+same prompt still appears.
+
+The section takes at most
 about half the screen and scrolls. A tap on its header folds it to one line,
 and the app remembers that. With nothing waiting it is gone. The tree below
 is the session's tabs as the window's sidebar draws them. A row leads with
@@ -447,21 +464,18 @@ tabs show as flat rows. The session's name opens the other sessions, by
 machine, with a red count of what waits there; a session on several
 machines is under each.
 
-Two tabs under the header switch the home screen. Tabs is the sidebar
-above. Agents is a feed of every agent on every paired machine, one card
-each, with a red count of the agents that need you. Cards that need you
-come first, the one waiting longest on top, then agents at work, then
-finished ones. They are the same items as Needs you, which the feed hides,
-so a finished agent whose pull request failed CI comes first too. A card names the tab, its machine, how long it has waited,
-and one line: what it wants, its current step or its last result. A
-permission prompt the phone can answer has Deny and Allow on its card. A
-tap on a card opens its chat, where a question waits on its question
-card. Swipe a card that needs you right to allow it, or to open it when it
-is a question, a plan or an error. Swipe it left to answer later: it moves
-under the other cards that need you until the agent asks something new.
-The feed sits one tap from launch, next to the tree, because it answers
-"what needs me" across machines without picking a session, and the tree
-stays the start screen for finding a tab.
+**Agents** lists agents across all paired machines. Requests come
+first, oldest first. Tap **Waiting** to see only active requests.
+**Search** matches a tab name, branch, repo or machine.
+
+Tap **Why?** for the request type, pane and last sync time. **Refresh**
+asks that machine for a fresh list. Swipe right to allow a permission
+prompt when the card says **allow**, or to open the request when it says
+**open**. Swipe left to move a tab to **Later**. The phone remembers
+that choice across restarts and leaves the tab out of the active count.
+Tap **Undo Later** to restore it. A new request restores it automatically.
+
+<img src="media/phone-app-agents.webp" alt="Agents shows two active requests above a stopped agent marked Blocked" width="300">
 
 | Where you are            | Back                                         |
 | ------------------------ | -------------------------------------------- |
@@ -814,10 +828,12 @@ bundle` names one: see [Web client](remote.md#web-client).
 
 ## Notifications
 
-The page can push a notification to the phone when an agent needs you:
-an approval, a question, a plan, an error, or a turn that finished, in a
-terminal tab or a chat tab alike. It
-pushes what the desktop notifies, by the same rules: only what you have
+The phone page can send a push for an approval, question, plan, error
+or finished turn. After enabling push, open **Notifications** on the
+page to turn off **Agent errors** or **Finished turns** for that browser
+on that machine. Clear both boxes to receive only requests for a reply.
+
+The desktop notification rules still apply. The phone gets only what you have
 not seen in a window, at most one every 3 seconds per tab, and an approval
 or an error at high urgency. The
 background service decides, so pushes come with every window closed. A
