@@ -374,7 +374,9 @@ const Version = 18
 // Level 143 added ChatNew.FetchBase and PR, for the web's start.
 //
 // Level 144 added Profile on ChatNew (ENG-3861).
-const Level = 144
+//
+// Level 145 added Workspace.AutoSettleOptOut.
+const Level = 145
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131

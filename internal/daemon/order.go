@@ -14,6 +14,10 @@ import (
 func (d *Daemon) moveSession(m proto.MoveSession) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.moveSessionLocked(m)
+}
+
+func (d *Daemon) moveSessionLocked(m proto.MoveSession) error {
 	if m.GroupID != "" && d.project(m.GroupID) == nil {
 		return fmt.Errorf("no group %s", m.GroupID)
 	}
@@ -42,8 +46,11 @@ func (d *Daemon) moveSession(m proto.MoveSession) error {
 	rest := slices.Delete(slices.Clone(d.st.Workspaces), i, i+1)
 	at := len(rest)
 	if m.Before != "" {
-		if at = slices.IndexFunc(rest, func(x model.Workspace) bool { return x.ID == m.Before }); at < 0 {
-			return fmt.Errorf("no workspace %s", m.Before)
+		at = slices.IndexFunc(rest, func(x model.Workspace) bool {
+			return x.ID == m.Before && x.SessionID == session && x.ProjectID == m.GroupID
+		})
+		if at < 0 {
+			return fmt.Errorf("no workspace %s in group %s", m.Before, m.GroupID)
 		}
 	}
 	d.st.Workspaces = slices.Insert(rest, at, w)
@@ -56,6 +63,10 @@ func (d *Daemon) moveSession(m proto.MoveSession) error {
 func (d *Daemon) moveGroup(m proto.MoveGroup) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.moveGroupLocked(m)
+}
+
+func (d *Daemon) moveGroupLocked(m proto.MoveGroup) error {
 	if d.project(m.GroupID) == nil {
 		return fmt.Errorf("no group %s", m.GroupID)
 	}

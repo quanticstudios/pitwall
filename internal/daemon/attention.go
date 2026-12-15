@@ -232,8 +232,13 @@ func (d *Daemon) showNotice(id string, a *attention, n vt.Notification) {
 func (d *Daemon) seePane(id string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.seePaneLocked(id)
+	return nil
+}
+
+func (d *Daemon) seePaneLocked(id string) {
 	if d.panes[id] == nil && !d.isChat(id) {
-		return nil // closed while the GUI looked at it
+		return // closed while the GUI looked at it
 	}
 	d.touchWorker(id)
 	if ws, _, _, _ := d.agentOf(id); d.workspace(ws) != nil {
@@ -251,7 +256,6 @@ func (d *Daemon) seePane(id string) error {
 	a := d.attnOf(id)
 	a.seen, a.notice = time.Now(), nil
 	d.changed()
-	return nil
 }
 
 // pruneNotices drops each notification that a newer activity of its pane

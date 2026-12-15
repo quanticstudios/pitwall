@@ -98,6 +98,8 @@ type Workspace struct {
 	// when its pull request merged. Zero while it is not settled. A new
 	// turn or a request from its agent after that time clears it.
 	Settled time.Time `json:",omitzero"`
+	// AutoSettleOptOut excludes this tab from automatic settling.
+	AutoSettleOptOut bool `json:",omitempty"`
 	// SnoozedUntil hides the tab in the inbox's Snoozed section until that
 	// time; SnoozedAt is when it was snoozed. An approval, question, plan
 	// or failure from its agent after SnoozedAt clears both. Zero for none.

@@ -473,4 +473,9 @@ func (d *Daemon) setLoad(load model.MachineLoad) {
 	for c := range d.clients {
 		c.push(func() { c.state = true })
 	}
+	for s := range d.listSinks {
+		if sink, ok := s.(interface{ LoadChanged() }); ok {
+			sink.LoadChanged()
+		}
+	}
 }

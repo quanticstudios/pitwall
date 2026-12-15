@@ -334,6 +334,27 @@
           "$ref": "#/$defs/editPR"
         },
         {
+          "$ref": "#/$defs/setInbox"
+        },
+        {
+          "$ref": "#/$defs/moveSession"
+        },
+        {
+          "$ref": "#/$defs/moveGroup"
+        },
+        {
+          "$ref": "#/$defs/markRead"
+        },
+        {
+          "$ref": "#/$defs/listSettled"
+        },
+        {
+          "$ref": "#/$defs/dismissNotice"
+        },
+        {
+          "$ref": "#/$defs/machineLoad"
+        },
+        {
           "$ref": "#/$defs/fsListDir"
         },
         {
@@ -400,6 +421,15 @@
         },
         {
           "$ref": "#/$defs/checkpointDiffNumstatResult"
+        },
+        {
+          "$ref": "#/$defs/notice"
+        },
+        {
+          "$ref": "#/$defs/notification"
+        },
+        {
+          "$ref": "#/$defs/machineLoadChanged"
         },
         {
           "$ref": "#/$defs/gitCloneProgress"
@@ -1923,6 +1953,12 @@
             "prChecks": {
               "$ref": "#/$defs/prChecksData"
             },
+            "nextCursor": {
+              "$ref": "#/$defs/settledNextCursor"
+            },
+            "load": {
+              "$ref": "#/$defs/sidebarMachineLoad"
+            },
             "entries": {
               "type": "array",
               "items": {
@@ -2193,6 +2229,59 @@
         "pinned": {
           "type": "boolean",
           "description": "Pinned in aide's task history; left out when not."
+        },
+        "settledAt": {
+          "type": "string"
+        },
+        "snoozedUntil": {
+          "type": "string"
+        },
+        "autoSettleOptOut": {
+          "type": "boolean"
+        },
+        "lastVisitedAt": {
+          "type": "string"
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "readActivityKey": {
+          "type": "string"
+        },
+        "sidebarSessionId": {
+          "type": "string"
+        },
+        "tabPinned": {
+          "type": "boolean"
+        },
+        "orderKey": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "groupId": {
+          "type": "string"
+        },
+        "groupName": {
+          "type": "string"
+        },
+        "groupOrder": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "branch": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "stats": {
+          "$ref": "#/$defs/sidebarBranchStats"
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sidebarServer"
+          }
         }
       },
       "additionalProperties": false
@@ -8337,6 +8426,396 @@
         }
       },
       "additionalProperties": false
+    },
+    "setInbox": {
+      "description": "Patch the inbox state of a live chat.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "setInbox"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "settled": {
+          "type": "boolean"
+        },
+        "snoozedUntil": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 expiration, or null to wake."
+        },
+        "autoSettleOptOut": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "moveSession": {
+      "description": "Move a live chat tab to a sidebar position.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "moveSession"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "groupId": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "moveGroup": {
+      "description": "Move a group within its Pitwall session.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "groupId"
+      ],
+      "properties": {
+        "type": {
+          "const": "moveGroup"
+        },
+        "id": {
+          "type": "string"
+        },
+        "groupId": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "markRead": {
+      "description": "Mark the identified chat activity read.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "readActivityKey"
+      ],
+      "properties": {
+        "type": {
+          "const": "markRead"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "readActivityKey": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "listSettled": {
+      "description": "List a page of settled live chats.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listSettled"
+        },
+        "id": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "dismissNotice": {
+      "description": "Dismiss the notice identified by the notice frame.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "noticeKey"
+      ],
+      "properties": {
+        "type": {
+          "const": "dismissNotice"
+        },
+        "id": {
+          "type": "string"
+        },
+        "noticeKey": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "machineLoad": {
+      "description": "Read the latest aggregate host sample.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "machineLoad"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "notice": {
+      "description": "The current daemon notice, or null when clear.",
+      "type": "object",
+      "required": [
+        "type",
+        "notice"
+      ],
+      "properties": {
+        "type": {
+          "const": "notice"
+        },
+        "notice": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sidebarNotice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "notification": {
+      "description": "A chat activity notification selected by the daemon notification rules.",
+      "type": "object",
+      "required": [
+        "type",
+        "sessionId",
+        "workspaceId",
+        "state",
+        "message",
+        "urgent",
+        "readActivityKey"
+      ],
+      "properties": {
+        "type": {
+          "const": "notification"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "awaiting-input",
+            "pending-approval",
+            "plan-ready",
+            "error",
+            "completed",
+            "pr-open"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "urgent": {
+          "type": "boolean"
+        },
+        "readActivityKey": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "machineLoadChanged": {
+      "description": "The current host sample, or null when unavailable.",
+      "type": "object",
+      "required": [
+        "type",
+        "load"
+      ],
+      "properties": {
+        "type": {
+          "const": "machineLoadChanged"
+        },
+        "load": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sidebarMachineLoad"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "sidebarNotice": {
+      "description": "A dismissible daemon notice.",
+      "type": "object",
+      "required": [
+        "key",
+        "message"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "sidebarMachineLoad": {
+      "description": "Aggregate host load percentages. -1 indicates an unavailable metric.",
+      "type": "object",
+      "required": [
+        "cpu",
+        "mem",
+        "diskFree",
+        "cpuPegged",
+        "seq"
+      ],
+      "properties": {
+        "cpu": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 100
+        },
+        "mem": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 100
+        },
+        "diskFree": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 100
+        },
+        "cpuPegged": {
+          "type": "boolean"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "sidebarBranchStats": {
+      "description": "Branch statistics from the daemon Git poll.",
+      "type": "object",
+      "required": [
+        "additions",
+        "deletions",
+        "ahead",
+        "behind",
+        "mergeStatus"
+      ],
+      "properties": {
+        "additions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deletions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ahead": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "behind": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mergeStatus": {
+          "enum": [
+            "",
+            "up-to-date",
+            "clean",
+            "conflicts"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "sidebarServer": {
+      "description": "A process listening on TCP ports under the chat tab.",
+      "type": "object",
+      "required": [
+        "name",
+        "ports",
+        "agent"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        },
+        "agent": {
+          "type": "boolean"
+        },
+        "url": {
+          "type": "string",
+          "description": "The named loopback dev proxy URL, when available."
+        }
+      },
+      "additionalProperties": false
+    },
+    "settledNextCursor": {
+      "type": "string",
+      "description": "listSettled: opaque cursor for the next page, absent on the last page."
     }
   }
 }

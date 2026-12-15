@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
@@ -36,9 +37,10 @@ var forgeCommands = []string{"reviewThreads", "prPrompt"}
 // forgeTimeout bounds one forge command: gh reads every failed log.
 const forgeTimeout = 3 * time.Minute
 
-// listed is a list entry with its pull request.
+// listed is a list entry with its pull request and optional sidebar fields.
 type listed struct {
 	model.Chat
+	*SidebarEntry
 	PR *prEntry `json:"pr,omitempty"`
 }
 
@@ -94,14 +96,14 @@ func (s *Server) entriesFor(chats []model.Chat, rich bool) []listed {
 	return out
 }
 
-// same reports whether the client holding a needs b sent: their pull
-// requests or any field of model.Chat but Seq differ.
+// same reports whether the client holding a needs b sent, ignoring Seq.
 func same(a, b listed) bool {
 	a.Seq = b.Seq
 	if a.Chat != b.Chat || (a.PR == nil) != (b.PR == nil) {
 		return false
 	}
-	return a.PR == nil || string(mustJSON(a.PR)) == string(mustJSON(b.PR))
+	return (a.PR == nil || string(mustJSON(a.PR)) == string(mustJSON(b.PR))) &&
+		reflect.DeepEqual(a.SidebarEntry, b.SidebarEntry)
 }
 
 // forgeCommand runs a command of forgeCommands; false for any other, or

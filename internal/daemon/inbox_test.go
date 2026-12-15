@@ -131,6 +131,7 @@ func TestIdleSettles(t *testing.T) {
 		{"failed and idle", base, with(model.StateError), false, 3, true},
 		{"idle 4 of 5 days", base, done, false, 5, false},
 		{"off", base, done, false, 0, false},
+		{"opted out", model.Workspace{ID: "w", UpdatedAt: old, AutoSettleOptOut: true}, done, false, 3, false},
 		{"pinned", model.Workspace{ID: "w", UpdatedAt: old, Pinned: true}, done, false, 3, false},
 		{"settled", model.Workspace{ID: "w", UpdatedAt: old, Settled: old}, done, false, 3, false},
 		{"snoozed", model.Workspace{ID: "w", UpdatedAt: old, SnoozedUntil: now.Add(time.Hour)}, done, false, 3, false},
@@ -205,14 +206,22 @@ func TestSetTabInbox(t *testing.T) {
 }
 
 // With [sidebar] settle_on_merge on, a tab whose pull request merges
-// settles; a pinned one stays.
+// settles unless it is pinned or opted out of auto-settling.
 func TestSettleOnMerge(t *testing.T) {
-	for _, pinned := range []bool{false, true} {
+	for _, tt := range []struct {
+		pinned, optOut, wantSettled bool
+	}{
+		{wantSettled: true},
+		{pinned: true},
+		{optOut: true},
+	} {
 		d, _ := autoSendDaemon(t)
 		answer := model.PR{Number: 7, State: model.PROpen}
 		d.o.PR = func(context.Context, string) (*model.PR, error) { pr := answer; return &pr, nil }
 		d.o.Settle = func() config.SidebarSettings { return config.SidebarSettings{SettleOnMerge: true} }
-		d.st.Workspaces[0].Branch, d.st.Workspaces[0].Path, d.st.Workspaces[0].Pinned = "feature", "/r", pinned
+		d.st.Workspaces[0].Branch, d.st.Workspaces[0].Path = "feature", "/r"
+		d.st.Workspaces[0].Pinned = tt.pinned
+		d.st.Workspaces[0].AutoSettleOptOut = tt.optOut
 		now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
 		d.pollPRs(context.Background(), now)
 		if !d.st.Workspaces[0].Settled.IsZero() {
@@ -220,8 +229,8 @@ func TestSettleOnMerge(t *testing.T) {
 		}
 		answer.State = model.PRMerged
 		d.pollPRs(context.Background(), now.Add(time.Hour))
-		if settled := !d.st.Workspaces[0].Settled.IsZero(); settled == pinned {
-			t.Fatalf("pinned %v: settled %v", pinned, settled)
+		if settled := !d.st.Workspaces[0].Settled.IsZero(); settled != tt.wantSettled {
+			t.Fatalf("pinned %v, opted out %v: settled %v, want %v", tt.pinned, tt.optOut, settled, tt.wantSettled)
 		}
 	}
 }
