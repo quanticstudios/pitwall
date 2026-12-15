@@ -88,8 +88,8 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if !reflect.DeepEqual(got[model.ProviderGemini], builtinACP{id: model.ProviderGemini, args: []string{"--acp"}}) {
 		t.Fatalf("gemini driver: %#v", got[model.ProviderGemini])
 	}
-	if resolveProviderCommand(model.ProviderAntigravity) != "agy" || resolveProviderCommand(model.ProviderGemini) != "gemini" {
-		t.Fatalf("missing fallbacks: agy=%q gemini=%q", resolveProviderCommand(model.ProviderAntigravity), resolveProviderCommand(model.ProviderGemini))
+	if providerSearchPath(nil).resolveProviderCommand(model.ProviderAntigravity) != "agy" || providerSearchPath(nil).resolveProviderCommand(model.ProviderGemini) != "gemini" {
+		t.Fatalf("missing fallbacks: agy=%q gemini=%q", providerSearchPath(nil).resolveProviderCommand(model.ProviderAntigravity), providerSearchPath(nil).resolveProviderCommand(model.ProviderGemini))
 	}
 	// Antigravity's chats resolve agy acp when found on PATH.
 	agy := filepath.Join(bin, "agy")
@@ -99,13 +99,13 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if err := os.WriteFile(agy, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := resolveProviderCommand(model.ProviderAntigravity); got != agy {
+	if got := providerSearchPath(nil).resolveProviderCommand(model.ProviderAntigravity); got != agy {
 		t.Fatalf("agy on PATH: %q, want %q", got, agy)
 	}
 	// A relative override names the same file from any chat folder.
 	t.Chdir(bin)
 	t.Setenv("PITWALL_AGY_COMMAND", "."+string(filepath.Separator)+filepath.Base(agy))
-	if got := resolveProviderCommand(model.ProviderAntigravity); !filepath.IsAbs(got) || filepath.Base(got) != filepath.Base(agy) {
+	if got := providerSearchPath(nil).resolveProviderCommand(model.ProviderAntigravity); !filepath.IsAbs(got) || filepath.Base(got) != filepath.Base(agy) {
 		t.Fatalf("relative agy override: %q, want an absolute path", got)
 	}
 	t.Setenv("PITWALL_AGY_COMMAND", "")
@@ -117,7 +117,7 @@ func TestConfiguredFakeProviders(t *testing.T) {
 	if err := os.WriteFile(gem, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := resolveProviderCommand(model.ProviderGemini); got != gem {
+	if got := providerSearchPath(nil).resolveProviderCommand(model.ProviderGemini); got != gem {
 		t.Fatalf("gemini on PATH: %q, want %q", got, gem)
 	}
 	t.Setenv("PITWALL_FAKE_PROVIDERS", "1")
@@ -537,7 +537,7 @@ printf 'eof\n'
 `)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		out, _, err := runProbeCmd(ctx, cli, "--version")
+		out, _, err := runProbeCmd(ctx, nil, cli, "--version")
 		if err != nil || string(out) != "eof\n" {
 			t.Fatalf("probe stdin yielded %q, %v, want EOF", out, err)
 		}
@@ -548,7 +548,7 @@ printf 'eof\n'
 		cli := writeFakeCLI(t, bin, "noisy", `dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\0' 'a'
 dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\0' 'b' >&2
 `)
-		out, errOut, err := runProbeCmd(context.Background(), cli)
+		out, errOut, err := runProbeCmd(context.Background(), nil, cli)
 		if err != nil {
 			t.Fatalf("runProbeCmd: %v", err)
 		}
@@ -569,7 +569,7 @@ dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\0' 'b' >&2
 wait
 `)
 		start := time.Now()
-		got := probeProvider(context.Background(), proto.ChatProvider{ID: model.ProviderClaude, Name: "claude"}, knownProviderSpecs[model.ProviderClaude], "claude")
+		got := probeProvider(context.Background(), proto.ChatProvider{ID: model.ProviderClaude, Name: "claude"}, knownProviderSpecs[model.ProviderClaude], filepath.Join(bin, "claude"), nil)
 		if elapsed := time.Since(start); elapsed > time.Second {
 			t.Fatalf("probe took %s past deadline %s: %+v", elapsed, providerProbeTimeout, got)
 		}
@@ -648,5 +648,132 @@ esac
 	}
 	if !strings.Contains(logText, newGem+" --acp") {
 		t.Errorf("start did not run discovered gemini executable %q; log:\n%s", newGem, logText)
+	}
+}
+
+func fixtureLoginShell(t *testing.T, profile string) {
+	t.Helper()
+	home := os.Getenv("HOME")
+	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shell := writeFakeCLI(t, home, "login-shell", `
+[ "$#" -eq 3 ] && [ "$1" = -l ] && [ "$2" = -c ] || exit 1
+if [ -t 0 ] || IFS= read -r line; then exit 1; fi
+. "$HOME/.profile"
+eval "$3"
+`)
+	t.Setenv("SHELL", shell)
+}
+
+func TestProvidersUseLoginAndLocalBin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("login PATH discovery uses Unix shells")
+	}
+	clearProviderEnv(t)
+	home := os.Getenv("HOME")
+	loginBin := filepath.Join(home, ".local", "share", "mise", "shims")
+	localBin := filepath.Join(home, ".local", "bin")
+	for _, dir := range []string{loginBin, localBin} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	fixtureLoginShell(t, `
+printf 'read\n' >> "$HOME/profile-runs"
+printf 'profile banner\n'
+export PATH="$HOME/.local/share/mise/shims:$PATH"
+`)
+	script := `case "$*" in
+--version) echo "1.0.0" ;;
+"auth status --json") echo '{"loggedIn":true}' ;;
+"usage --json") echo '{"status":"SUCCESS"}' ;;
+*) printf '%s\n' "$0" >> "$HOME/chat-starts"; exit 1 ;;
+esac
+`
+	paths := map[model.Provider]string{
+		model.ProviderClaude:      writeFakeCLI(t, loginBin, "claude", script),
+		model.ProviderAntigravity: writeFakeCLI(t, localBin, "agy", script),
+	}
+	d, sock, stop := runDaemon(t, &fakes{}, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{
+			model.ProviderClaude:      claude.Provider{},
+			model.ProviderAntigravity: agyACP{acp.Provider{Args: []string{"acp"}}},
+		}
+	})
+	defer stop()
+	conn := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"})
+	check := func() {
+		t.Helper()
+		list := chatCall[proto.ChatProviderList](conn, proto.ChatProviders{})
+		if len(list.Providers) != len(paths) {
+			t.Fatalf("provider list: %+v", list)
+		}
+		for _, p := range list.Providers {
+			want := paths[p.ID]
+			if p.Path != want || p.Version != "1.0.0" || p.SignedIn != "yes" {
+				t.Fatalf("provider = %+v, want signed-in CLI at %q", p, want)
+			}
+			if problems, err := d.checkProviderHost(t.Context(), p.ID); err != nil || len(problems) != 0 {
+				t.Fatalf("host check for %s: %+v, %v", p.ID, problems, err)
+			}
+			chat := &chat{
+				cfg:          session.Config{Provider: p.ID, Resume: "fixture"},
+				snap:         session.Snapshot{Turns: []session.TurnSummary{{ID: "turn"}}},
+				providerPath: d.providerPath,
+			}
+			if argv, err := terminalCmd(chat); err != nil || len(argv) == 0 || argv[0] != want {
+				t.Fatalf("terminal for %s = %v, %v, want %q", p.ID, argv, err, want)
+			}
+		}
+	}
+	check()
+	for id := range paths {
+		_ = chatCall[proto.ChatResult](conn, proto.ChatNew{Provider: id, Dir: t.TempDir(), Prompt: "hello"})
+	}
+	waitUntil(t, "both discovered CLIs started", func() bool {
+		b, _ := os.ReadFile(filepath.Join(home, "chat-starts"))
+		return strings.Contains(string(b), paths[model.ProviderClaude]+"\n") &&
+			strings.Contains(string(b), paths[model.ProviderAntigravity]+"\n")
+	})
+	// A bare override can also live on the captured login PATH.
+	override := writeFakeCLI(t, loginBin, "custom-claude", script)
+	t.Setenv(claude.CommandEnv, filepath.Base(override))
+	paths[model.ProviderClaude] = override
+	check()
+	if got, err := os.ReadFile(filepath.Join(home, "profile-runs")); err != nil || string(got) != "read\n" {
+		t.Fatalf("profile runs = %q, %v, want one read", got, err)
+	}
+}
+
+func TestProviderLoginProfileTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("login PATH discovery uses Unix shells")
+	}
+	clearProviderEnv(t)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	home := os.Getenv("HOME")
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	claudePath := writeFakeCLI(t, bin, "claude", "exit 0\n")
+	fixtureLoginShell(t, ": > \"$HOME/profile-started\"\nsleep 30 &\nwait\n")
+	start := time.Now()
+	o := (&fakes{}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: claude.Provider{}}
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("startup waited %v for the hanging profile", elapsed)
+	}
+	if _, err := os.Stat(filepath.Join(home, "profile-started")); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.providerPath.resolveProviderCommand(model.ProviderClaude); got != claudePath {
+		t.Fatalf("fallback after timeout = %q, want %q", got, claudePath)
 	}
 }

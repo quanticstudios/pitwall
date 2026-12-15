@@ -184,7 +184,7 @@ func (d *driver) start(ctx context.Context, from session.Origin) error {
 		defer cancelStart()
 	}
 	procCtx, procCancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(procCtx, cmp.Or(os.Getenv("PITWALL_CODEX_COMMAND"), "codex"), "app-server")
+	cmd := exec.CommandContext(procCtx, cmp.Or(d.cfg.Command, os.Getenv("PITWALL_CODEX_COMMAND"), "codex"), "app-server")
 	childproc.Bound(cmd)
 	cmd.WaitDelay = waitDelay
 	cmd.Dir = d.cfg.Cwd

@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -43,10 +44,7 @@ func (t *stderrTail) String() string {
 // serve uses OpenCode's automatic loopback port selection and reads the
 // SDK's readiness line. No shell or port reservation is needed.
 func serve(ctx context.Context, cfg session.Config) (string, string, func(context.Context), error) {
-	name := os.Getenv(CommandEnv)
-	if name == "" {
-		name = "opencode"
-	}
+	name := cmp.Or(cfg.Command, os.Getenv(CommandEnv), "opencode")
 	procCtx, procCancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(procCtx, name, "serve", "--hostname=127.0.0.1", "--port=0")
 	childproc.Bound(cmd)

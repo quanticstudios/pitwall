@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/childproc"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/pane"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/acp"
@@ -43,8 +45,8 @@ type providerProbeCache struct {
 }
 
 type providerProbeKey struct {
-	command string
-	path    string
+	executable string
+	path       string
 }
 
 type providerProbeEntry struct {
@@ -82,22 +84,82 @@ func (s providerSpec) command() string {
 	return cmp.Or(os.Getenv(s.cmdEnv), s.defaultCmd)
 }
 
-func resolveProviderCommand(id model.Provider) string {
+// providerSearchPath supplements the daemon's PATH with directories captured
+// at startup. Keep looking up binaries so installs and upgrades are picked up.
+type providerSearchPath []string
+
+func readProviderSearchPath() providerSearchPath {
+	var dirs providerSearchPath
+	if runtime.GOOS != "windows" {
+		dirs = slices.DeleteFunc(filepath.SplitList(readLoginPath()), func(dir string) bool {
+			return !filepath.IsAbs(dir)
+		})
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
+	}
+	return dirs
+}
+
+func readLoginPath() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, pane.Shell(), "-l", "-c", `printf '\000PITWALL_PATH=%s\000' "$PATH"`)
+	// Nil stdin goes to the null device. Discard profile stderr and bound
+	// stdout even if a descendant inherits the pipe.
+	childproc.Bound(cmd)
+	cmd.WaitDelay = 50 * time.Millisecond
+	out := limitedBuffer{max: maxProbeOutput}
+	cmd.Stdout = &out
+	if cmd.Run() != nil {
+		return ""
+	}
+	_, tail, ok := strings.Cut(out.buf.String(), "\x00PITWALL_PATH=")
+	path, _, end := strings.Cut(tail, "\x00")
+	if !ok || !end {
+		return ""
+	}
+	return path
+}
+
+func (dirs providerSearchPath) resolveProviderCommand(id model.Provider) string {
 	cmd := knownProviderSpecs[id].command()
-	path, err := resolveProviderPath(cmd)
+	path, err := dirs.resolveProviderPath(cmd)
 	if err != nil {
 		return cmd
 	}
 	return path
 }
 
-func resolveProviderPath(cmd string) (string, error) {
+func (dirs providerSearchPath) resolveProviderPath(cmd string) (string, error) {
 	path, err := exec.LookPath(cmd)
-	if err != nil {
+	if err == nil {
+		// The chat starts in its own folder, where a relative path names another file.
+		return filepath.Abs(path)
+	}
+	// A path-valued override refers only to the specified executable.
+	if filepath.Base(cmd) != cmd || errors.Is(err, exec.ErrDot) {
 		return "", err
 	}
-	// The chat starts in its own folder, where a relative path names another file.
-	return filepath.Abs(path)
+	for _, dir := range dirs {
+		if path, candidateErr := exec.LookPath(filepath.Join(dir, cmd)); candidateErr == nil {
+			return path, nil
+		}
+	}
+	return "", err
+}
+
+func (dirs providerSearchPath) withEnv(env []string) []string {
+	if len(dirs) == 0 {
+		return env
+	}
+	path := os.Getenv("PATH")
+	for _, e := range env {
+		if key, val, ok := strings.Cut(e, "="); ok && (key == "PATH" || runtime.GOOS == "windows" && strings.EqualFold(key, "PATH")) {
+			path = val
+		}
+	}
+	return append(slices.Clone(env), "PATH="+strings.Join(append(filepath.SplitList(path), dirs...), string(os.PathListSeparator)))
 }
 
 var knownProviderSpecs = map[model.Provider]providerSpec{
@@ -204,7 +266,9 @@ func (d *Daemon) providerState(ctx context.Context, id model.Provider) proto.Cha
 	}
 	p.SignedIn = string(signedInUnknown)
 	probeCtx := d.probeCtx()
-	key := providerProbeKey{command: spec.command(), path: os.Getenv("PATH")}
+	path, _ := d.providerPath.resolveProviderPath(spec.command())
+	env := d.providerPath.withEnv(nil)
+	key := providerProbeKey{executable: path, path: os.Getenv("PATH")}
 	c := &d.provCache
 	c.mu.Lock()
 	if c.stopped || probeCtx.Err() != nil {
@@ -222,7 +286,7 @@ func (d *Daemon) providerState(ctx context.Context, id model.Provider) proto.Cha
 	if e.done == nil && (e.at.IsZero() || providerProbeNow().Sub(e.at) >= providerProbeTTL) {
 		e.done = make(chan struct{})
 		c.wg.Go(func() {
-			state := probeProvider(probeCtx, p, spec, key.command)
+			state := probeProvider(probeCtx, p, spec, path, env)
 			c.mu.Lock()
 			e.state, e.at = state, providerProbeNow()
 			close(e.done)
@@ -250,12 +314,10 @@ func (d *Daemon) providerState(ctx context.Context, id model.Provider) proto.Cha
 	}
 }
 
-// probeProvider resolves a known CLI on PATH and runs only its version and
-// status commands. It never reads credential files, starts a session or login,
-// or returns raw command output.
-func probeProvider(parent context.Context, p proto.ChatProvider, spec providerSpec, command string) proto.ChatProvider {
-	path, err := resolveProviderPath(command)
-	if err != nil {
+// probeProvider runs the resolved CLI’s version and status commands and
+// returns parsed metadata.
+func probeProvider(parent context.Context, p proto.ChatProvider, spec providerSpec, path string, env []string) proto.ChatProvider {
+	if path == "" {
 		p.SignedIn = string(signedInUnknown)
 		p.Fix = spec.installFix
 		return p
@@ -265,7 +327,7 @@ func probeProvider(parent context.Context, p proto.ChatProvider, spec providerSp
 	ctx, cancel := context.WithTimeout(parent, providerProbeTimeout)
 	defer cancel()
 
-	verOut, verErrOut, verErr := runProbeCmd(ctx, path, "--version")
+	verOut, verErrOut, verErr := runProbeCmd(ctx, env, path, "--version")
 	if verErr == nil {
 		p.Version = parseCLIVersion(verOut)
 		if p.Version == "" {
@@ -277,7 +339,7 @@ func probeProvider(parent context.Context, p proto.ChatProvider, spec providerSp
 		p.SignedIn = string(signedInUnknown)
 		return p
 	}
-	stOut, stErrOut, stErr := runProbeCmd(ctx, path, spec.statusArgs...)
+	stOut, stErrOut, stErr := runProbeCmd(ctx, env, path, spec.statusArgs...)
 	if ctx.Err() != nil {
 		p.SignedIn = string(signedInUnknown)
 		return p
@@ -309,8 +371,9 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func runProbeCmd(ctx context.Context, path string, args ...string) (stdout, stderr []byte, err error) {
+func runProbeCmd(ctx context.Context, env []string, path string, args ...string) (stdout, stderr []byte, err error) {
 	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = append(os.Environ(), env...)
 	// Leave Stdin nil so a CLI prompt sees EOF.
 	childproc.Bound(cmd)
 	cmd.WaitDelay = time.Second
@@ -451,7 +514,10 @@ func (p agyACP) Start(ctx context.Context, cfg session.Config, from session.Orig
 	}
 	prov := p.Provider
 	if prov.Command == "" {
-		prov.Command = resolveProviderCommand(model.ProviderAntigravity)
+		prov.Command = cfg.Command
+		if prov.Command == "" {
+			prov.Command = providerSearchPath(nil).resolveProviderCommand(model.ProviderAntigravity)
+		}
 	}
 	return prov.Start(ctx, cfg, from, emit)
 }
@@ -464,5 +530,9 @@ type builtinACP struct {
 }
 
 func (p builtinACP) Start(ctx context.Context, cfg session.Config, from session.Origin, emit func(session.Event)) (session.Driver, error) {
-	return acp.Provider{Command: resolveProviderCommand(p.id), Args: p.args}.Start(ctx, cfg, from, emit)
+	cmd := cfg.Command
+	if cmd == "" {
+		cmd = providerSearchPath(nil).resolveProviderCommand(p.id)
+	}
+	return acp.Provider{Command: cmd, Args: p.args}.Start(ctx, cfg, from, emit)
 }
