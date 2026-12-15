@@ -332,6 +332,21 @@
         },
         {
           "$ref": "#/$defs/editPR"
+        },
+        {
+          "$ref": "#/$defs/fsListDir"
+        },
+        {
+          "$ref": "#/$defs/fsReadFile"
+        },
+        {
+          "$ref": "#/$defs/fsSearchContent"
+        },
+        {
+          "$ref": "#/$defs/fsWriteFile"
+        },
+        {
+          "$ref": "#/$defs/gitClone"
         }
       ]
     },
@@ -385,6 +400,9 @@
         },
         {
           "$ref": "#/$defs/checkpointDiffNumstatResult"
+        },
+        {
+          "$ref": "#/$defs/gitCloneProgress"
         }
       ]
     },
@@ -662,6 +680,10 @@
         },
         "cyberAccessProgram": {
           "type": "boolean"
+        },
+        "profile": {
+          "type": "string",
+          "description": "The name of a [profiles.<name>] account in the daemon's config.toml. Only the name: its folders stay in config."
         }
       },
       "additionalProperties": false
@@ -1200,6 +1222,10 @@
         },
         "id": {
           "type": "string"
+        },
+        "details": {
+          "type": "boolean",
+          "description": "Add each repo's remote and icon. Old clients leave it out and get neither."
         }
       },
       "additionalProperties": false
@@ -1896,6 +1922,26 @@
             },
             "prChecks": {
               "$ref": "#/$defs/prChecksData"
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/fsEntry"
+              }
+            },
+            "matches": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/fsMatch"
+              }
+            },
+            "truncated": {
+              "type": "boolean",
+              "description": "fsListDir and fsSearchContent: true when the answer stopped at a bound."
+            },
+            "path": {
+              "type": "string",
+              "description": "gitClone: the new folder, relative to the workspace."
             }
           },
           "additionalProperties": false
@@ -2200,6 +2246,13 @@
       "properties": {
         "root": {
           "type": "string"
+        },
+        "remote": {
+          "type": "string",
+          "description": "listProjects with details: origin as an https URL with no user, password or .git."
+        },
+        "icon": {
+          "$ref": "#/$defs/projectIcon"
         },
         "name": {
           "type": "string"
@@ -8021,6 +8074,266 @@
         "sizeBytes": {
           "type": "integer",
           "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "fsListDir": {
+      "description": "The entries of a folder in a chat's workspace. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "fsListDir"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id: the workspace is its folder."
+        },
+        "path": {
+          "type": "string",
+          "description": "The folder; \"\" or \".\" for the workspace."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5000
+        }
+      },
+      "additionalProperties": false
+    },
+    "fsReadFile": {
+      "description": "A text file of a chat's workspace, at most 1 MiB. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "path"
+      ],
+      "properties": {
+        "type": {
+          "const": "fsReadFile"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id: the workspace is its folder."
+        },
+        "path": {
+          "type": "string",
+          "description": "Slash-separated, relative to the workspace, with no .., no .git and no symlink on the way."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fsSearchContent": {
+      "description": "Lines of a chat's workspace files that hold query. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "query"
+      ],
+      "properties": {
+        "type": {
+          "const": "fsSearchContent"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id: the workspace is its folder."
+        },
+        "query": {
+          "type": "string",
+          "description": "Plain text, case-sensitive, one line."
+        },
+        "path": {
+          "type": "string",
+          "description": "The folder to search; \"\" or \".\" for the workspace."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "additionalProperties": false
+    },
+    "fsWriteFile": {
+      "description": "Create or replace a text file of a chat's workspace, at most 1 MiB. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "path",
+        "text"
+      ],
+      "properties": {
+        "type": {
+          "const": "fsWriteFile"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id: the workspace is its folder."
+        },
+        "path": {
+          "type": "string",
+          "description": "Slash-separated, relative to the workspace, with no .., no .git and no symlink on the way."
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitClone": {
+      "description": "Clone an https or ssh repo into a new folder of a chat's workspace. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "url",
+        "path"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitClone"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id: the workspace is its folder."
+        },
+        "url": {
+          "type": "string",
+          "description": "https with no user or password, or ssh as ssh://[user@]host[:port]/path or [user@]host:path, with no password, query or fragment."
+        },
+        "path": {
+          "type": "string",
+          "description": "Slash-separated, relative to the workspace, with no .., no .git and no symlink on the way."
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitCloneProgress": {
+      "description": "Not sent in this release, as gitClone is not served. How far the gitClone with this id is, before its result.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "phase",
+        "percent"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitCloneProgress"
+        },
+        "id": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string",
+          "description": "git's words, such as Receiving objects or Resolving deltas."
+        },
+        "percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false
+    },
+    "fsEntry": {
+      "type": "object",
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "directory",
+            "symlink",
+            "other"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "A file's bytes."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fsMatch": {
+      "type": "object",
+      "required": [
+        "path",
+        "line",
+        "text"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text": {
+          "type": "string",
+          "description": "The line, at most 500 bytes around the match."
+        }
+      },
+      "additionalProperties": false
+    },
+    "projectIcon": {
+      "description": "A repo's favicon or logo, for an <img>: never put an SVG inline.",
+      "type": "object",
+      "required": [
+        "name",
+        "mimeType",
+        "data"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The file, relative to the repo."
+        },
+        "mimeType": {
+          "enum": [
+            "image/svg+xml",
+            "image/png",
+            "image/x-icon"
+          ]
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64, at most 64 KiB decoded."
         }
       },
       "additionalProperties": false

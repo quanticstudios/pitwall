@@ -153,8 +153,16 @@ type Config struct {
 	// ImportedCwd marks a Cwd an import named, kept through unarchive:
 	// its repo is not one a web client may name (daemon web_worktree.go).
 	ImportedCwd bool `json:"importedCwd,omitempty"`
+	// Profile names the account profile the chat runs under, "" for the
+	// default account; ProfileEnv holds its folders once known.
+	Profile string `json:"profile,omitempty"`
+	// ProfileEnv is the account profile's variables (CLAUDE_CONFIG_DIR,
+	// CODEX_HOME, PITWALL_PROFILE) the chat started with, kept so a restart
+	// or an unarchive resumes it under the same account even after config
+	// edits; nil for the default account.
+	ProfileEnv []string `json:"profileEnv,omitempty"`
 	// Env is what the process gets on top of the daemon's environment;
-	// rebuilt from the tab on every start, never saved.
+	// rebuilt from the tab and ProfileEnv on every start, never saved.
 	Env []string `json:"-"`
 	// Command is the daemon-resolved executable for a built-in provider.
 	Command string `json:"-"`

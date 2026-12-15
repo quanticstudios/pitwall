@@ -42,6 +42,9 @@ func (d *Daemon) chatTerminal(ctx context.Context, c *chat, on bool) error {
 	if c.term != "" {
 		return nil
 	}
+	if err := d.chatAccount(c); err != nil {
+		return err // the terminal view runs under the chat's account too
+	}
 	cmd, err := terminalCmd(c)
 	if err != nil {
 		return err

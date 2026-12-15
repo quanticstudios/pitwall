@@ -159,7 +159,7 @@ func (d *Daemon) serveRemote(s phone) (stop func()) {
 	var ws *web.Server
 	if s.Bundle != "" {
 		rs.Web = &web.Client{Dir: s.Bundle, Live: func(id string) bool { return remote.Paired(d.o.RemoteDir, id) }}
-		ws = &web.Server{Version: Build, Client: rs.Web, Chats: chatHub{d}, Fleet: ctlHub{d}, HostCheck: ctlHub{d}, Usage: d.o.Usage}
+		ws = d.pairedWeb(rs.Web)
 		rs.WS = ws.WebSocket()
 		rs.WebUpload = http.HandlerFunc(ws.Upload)
 	}

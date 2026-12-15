@@ -360,6 +360,10 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 	if err := checkAttachments(m.Attachments); err != nil {
 		return chatResult("", "", "", err)
 	}
+	profileEnv, err := d.chatProfileEnv(m.Profile)
+	if err != nil {
+		return chatResult("", "", "", err)
+	}
 	dir := m.Dir
 	var root, note string
 	var ports func(*model.Workspace)
@@ -442,7 +446,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		} else if rest, ok := strings.CutPrefix(effDir, "~/"); ok || effDir == "~" {
 			effDir = filepath.Join(homeDir(), rest)
 		}
-		if reason := claude.ModeLimits(claude.ConfigDir(nil, effDir), effDir)[m.Mode]; reason != "" {
+		if reason := claude.ModeLimits(claude.ConfigDir(profileEnv, effDir), effDir)[m.Mode]; reason != "" {
 			return chatResult("", "", "", rollback(invalid("permission mode %q is disabled: %s", m.Mode, reason)))
 		}
 	}
@@ -451,13 +455,14 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		title = seed.title
 	}
 	c := d.newChat(newUUID(), prov, title)
-	err := d.addSession(ctx, proto.NewSession{Name: m.Name, Cwd: dir, SessionID: m.SessionID, GroupID: m.GroupID, ParentPane: m.ParentPane}, "", nil, func(w *model.Workspace) {
+	err = d.addSession(ctx, proto.NewSession{Name: m.Name, Cwd: dir, SessionID: m.SessionID, GroupID: m.GroupID, ParentPane: m.ParentPane, Profile: m.Profile}, "", nil, func(w *model.Workspace) {
 		if ports != nil {
 			ports(w)
 		}
 		w.Chat = c.id
 		c.cfg = session.Config{Format: 1, ID: c.id, Provider: m.Provider, Workspace: w.ID, Cwd: w.Path, Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits, Created: time.Now(),
-			FakeStartFailure: m.FakeStartFailure, Env: append(d.worktreeEnv(*w), "PITWALL_PANE="+c.id), ImportedCwd: seed != nil && seed.importedCwd}
+			FakeStartFailure: m.FakeStartFailure, Profile: m.Profile, ProfileEnv: profileEnv, ImportedCwd: seed != nil && seed.importedCwd}
+		c.cfg.Env = d.chatEnv(*w, c)
 		c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: m.Provider, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Title: c.title, State: session.StateReady, UpdatedAt: time.Now()}
 		d.chats[c.id] = c
 		d.st.Chats = append(d.st.Chats, c.sum)
@@ -574,6 +579,7 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 			cfg.Workspace, cfg.Imported, cfg.ImportedCwd, cfg.Updated = w.ID, false, cfg.ImportedCwd || cfg.Imported, time.Now()
 			c.cfg = cfg
 			c.usesNewProvider.Store(cfg.UsesNewProvider)
+			d.restoreAccount(c, w) // saved with the tab below
 			c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode,
 				Title: c.title, RecentPrompt: cfg.RecentPrompt, Pinned: cfg.Pinned, State: session.StateReady, Queued: len(cfg.Queue), UpdatedAt: time.Now()}
 			d.chats[c.id] = c
@@ -639,7 +645,7 @@ func (d *Daemon) chatFork(ctx context.Context, m proto.ChatFork) proto.ChatResul
 	n := proto.ChatNew{Dir: cfg.Cwd, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode}
 	d.mu.Lock()
 	if w := d.workspace(cfg.Workspace); w != nil {
-		n.SessionID = d.st.SessionOf(w.ID)
+		n.SessionID, n.Profile = d.st.SessionOf(w.ID), w.Profile // the provider resumes under the same account
 		if m.Worktree != "" {
 			n.Dir, n.Worktree, n.Base = cmp.Or(w.WorktreeRoot, cfg.Cwd), m.Worktree, w.Branch
 		}
@@ -998,6 +1004,16 @@ func (d *Daemon) loadChats() {
 		c.usesNewProvider.Store(cfg.UsesNewProvider)
 		c.saved, _ = json.Marshal(cfg)
 		c.cfgDirty = false
+		d.restoreAccount(c, w)
+		if b, _ := json.Marshal(c.cfg); !bytes.Equal(b, c.saved) {
+			// What it recovered, on disk now, so a later restart does not
+			// look the profile up again.
+			if err := eventlog.WriteConfig(c.dir, c.cfg); err != nil {
+				log.Printf("chat %s: config: %q", c.id, err)
+			} else {
+				c.saved = b
+			}
+		}
 		c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode,
 			Title: title, RecentPrompt: cfg.RecentPrompt, Pinned: cfg.Pinned, State: session.StateReady, Queued: len(cfg.Queue), UpdatedAt: time.Now()}
 		if len(w.Tabs) > 0 { // a handoff kept the terminal view's claude running
@@ -1691,6 +1707,9 @@ func (d *Daemon) chatStart(c *chat) error {
 	}
 	if c.prov == nil {
 		return chatError{"unsupported", fmt.Sprintf("pitwall cannot run %s chats", c.cfg.Provider)}
+	}
+	if err := d.chatAccount(c); err != nil {
+		return err
 	}
 	from := session.Origin{Resume: c.cfg.Resume}
 	if c.cfg.From != nil {
