@@ -8,9 +8,9 @@ package mobile
 
 import (
 	"context"
+	"fmt"
 	"image"
 	"log"
-	"strings"
 	"time"
 
 	"gioui.org/font"
@@ -32,21 +32,16 @@ import (
 // phoneDock is the Needs you section's state.
 type phoneDock struct {
 	fold widget.Clickable
-	btns map[string]*widget.Clickable
+	btns map[string]*dockButtons
 	busy map[string]bool // items whose answer is on its way, by key
 	list layout.List
 }
 
-func (d *phoneDock) btn(key string) *widget.Clickable {
-	if d.btns == nil {
-		d.btns = map[string]*widget.Clickable{}
-	}
-	b := d.btns[key]
-	if b == nil {
-		b = new(widget.Clickable)
-		d.btns[key] = b
-	}
-	return b
+const maxDockOptions = 4
+
+type dockButtons struct {
+	open, deny, allow widget.Clickable
+	options           [maxDockOptions]widget.Clickable
 }
 
 // dockRow is one item, with the machine and the tab it is in.
@@ -58,34 +53,38 @@ type dockRow struct {
 
 // key names the row across frames.
 func (r dockRow) key() string {
-	return r.m.ID + "\x00" + string(r.it.Kind) + "\x00" + r.t.ID + "\x00" + r.it.PaneID + "\x00" + r.t.Pane
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s", r.m.ID, r.t.ID, r.it.Kind, r.it.PaneID, r.it.Form, requestKey(r.t))
 }
 
-// tabItems are what tab t waits on: the daemon's list, or for a daemon
-// older than it, what the tab's state says.
-func tabItems(t remote.Tab) []model.InboxItem {
-	if len(t.Inbox) > 0 {
-		return t.Inbox
-	}
-	it := model.InboxItem{WorkspaceID: t.ID, PaneID: t.Pane, At: t.At, Tab: t.Tab, Text: oneLine(t.Detail)}
-	switch model.AgentState(t.State) {
-	case model.StatePendingApproval:
-		it.Kind = model.InboxApproval
-	case model.StateAwaitingInput:
-		it.Kind = model.InboxQuestion
-	case model.StatePlanReady:
-		it.Kind, it.Text = model.InboxPlan, "has a plan to approve"
-	case model.StateError:
-		it.Kind = model.InboxBlocked
-	default:
-		return nil
-	}
-	return []model.InboxItem{it}
+// Only the primary pane supplies screen options and approval checks.
+func (r dockRow) matches() bool {
+	return !r.t.Exited && r.it.PaneID != "" && r.it.PaneID == r.t.Pane && r.it.At == r.t.At
 }
 
-func oneLine(s string) string {
-	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
-	return s
+func (r dockRow) desktop() bool {
+	return r.it.Kind == model.InboxForm || r.it.Kind.ForYou() && !r.matches()
+}
+
+func (a *App) openRequest(r dockRow) {
+	if !r.desktop() {
+		a.openChat(phone.NS(r.m.ID, r.t.ID))
+		return
+	}
+	if l := a.links[r.m.ID]; l == nil || !l.online {
+		return
+	}
+	if r.it.PaneID == "" {
+		a.list.note = "Answer this request on the desktop."
+		a.list.noteUntil = time.Now().Add(6 * time.Second)
+		return
+	}
+	a.do(r.m.ID, func(ctx context.Context, c *phone.Client) error { return c.OpenDesktop(ctx, r.it.PaneID) }, func(err error) {
+		a.list.note = "Opened on desktop."
+		if err != nil {
+			a.list.note = sentence(err.Error())
+		}
+		a.list.notePane, a.list.noteUntil = "", time.Now().Add(6*time.Second)
+	})
 }
 
 // dockRows are every paired machine's items, in pairing order, the
@@ -97,7 +96,14 @@ func (a *App) dockRows() (rows []dockRow) {
 	var failed []dockRow
 	for _, m := range a.fleet.Machines {
 		for _, t := range a.fleet.TabsOf(m.ID) {
-			for _, it := range tabItems(t) {
+			group := a.group(m.ID, t)
+			if group == cached {
+				continue
+			}
+			for _, it := range phone.TabItems(t) {
+				if group == deferred && it.Kind.ForYou() {
+					continue
+				}
 				if it.Tab == "" {
 					it.Tab = t.Tab
 				}
@@ -115,7 +121,7 @@ func (a *App) dockRows() (rows []dockRow) {
 // dockOptions are the question's options the phone answers from the
 // tab's screen: one choice, not a multi-select or a typed answer.
 func dockOptions(r dockRow) []agent.QuestionOption {
-	if q := r.t.Question; r.it.Kind == model.InboxQuestion && q != nil && !q.Multi && len(q.Options) > 0 && len(q.Options) <= 4 {
+	if q := r.t.Question; r.matches() && r.it.Kind == model.InboxQuestion && q != nil && !q.Multi && len(q.Options) > 0 && len(q.Options) <= maxDockOptions {
 		return q.Options
 	}
 	return nil
@@ -124,6 +130,25 @@ func dockOptions(r dockRow) []agent.QuestionOption {
 // dockAnswer sends option i of r's question, or Allow or Deny with i -1
 // or -2, as the chat's cards and the list's rows do.
 func (a *App) dockAnswer(r dockRow, i int) {
+	if l := a.links[r.m.ID]; l == nil || !l.online || !r.matches() {
+		return
+	}
+	_, current, ok := a.fleet.Tab(phone.NS(r.m.ID, r.t.ID))
+	if !ok || requestKey(current) != requestKey(r.t) {
+		return
+	}
+	if i >= 0 {
+		if i >= len(dockOptions(r)) {
+			return
+		}
+	} else {
+		if r.it.Kind != model.InboxApproval || !r.t.Answer || r.t.State != string(model.StatePendingApproval) {
+			return
+		}
+		if i != -2 && (i != -1 || r.t.AllowBlocked != "") {
+			return
+		}
+	}
 	d := &a.dock
 	if d.busy == nil {
 		d.busy = map[string]bool{}
@@ -133,17 +158,15 @@ func (a *App) dockAnswer(r dockRow, i int) {
 		return
 	}
 	d.busy[key], a.list.note = true, ""
-	call := func(ctx context.Context, c *phone.Client) error { return c.Answer(ctx, r.t.Pane, r.t.At, i == -1) }
+	call := func(ctx context.Context, c *phone.Client) error { return c.Answer(ctx, r.it.PaneID, r.it.At, i == -1) }
 	if i >= 0 {
 		q := r.t.Question
-		call = func(ctx context.Context, c *phone.Client) error { return c.Question(ctx, r.t.Pane, q.ID, i, "") }
+		call = func(ctx context.Context, c *phone.Client) error { return c.Question(ctx, r.it.PaneID, q.ID, i, "") }
 	}
 	a.do(r.m.ID, call, func(err error) {
 		delete(d.busy, key)
 		if err != nil {
-			a.list.note = sentence(err.Error())
-			a.list.notePane, a.list.noteAt = phone.NS(r.m.ID, r.t.Pane), r.t.At
-			a.list.noteUntil = time.Now().Add(6 * time.Second)
+			a.requestFailed(r.m.ID, r.t, err)
 		}
 	})
 }
@@ -215,15 +238,22 @@ func (a *App) inbox(gtx C) D {
 // chevron that folds it; Inbox when only a note shows.
 func (a *App) inboxHead(gtx C, rows []dockRow, open bool) D {
 	th, d := a.th, &a.dock
-	var items []model.InboxItem
+	title, counts := "Inbox", ""
+	failures := 0
 	for _, r := range rows {
-		items = append(items, r.it)
+		if !r.it.Kind.ForYou() {
+			failures++
+		}
 	}
-	title := "Needs you"
-	if len(rows) == 0 {
-		title = "Inbox"
+	if len(rows) > failures {
+		title = "Needs you"
+		counts = fmt.Sprint(a.needsYouCount())
+		if failures > 0 {
+			counts += fmt.Sprintf(" · %d blocked", failures)
+		}
+	} else if failures > 0 {
+		title, counts = "Blocked", fmt.Sprint(failures)
 	}
-	counts := strings.Join(model.InboxHead(items), " · ")
 	h := gtx.Dp(rowH)
 	draw := func(gtx C) D {
 		size := image.Pt(gtx.Constraints.Max.X, h)
@@ -283,11 +313,19 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 		where = r.m.Name
 	}
 	key := r.key()
+	if d.btns == nil {
+		d.btns = make(map[string]*dockButtons)
+	}
+	b := d.btns[key]
+	if b == nil {
+		b = new(dockButtons)
+		d.btns[key] = b
+	}
 	live := !d.busy[key]
 	if lk := a.links[r.m.ID]; lk == nil || !lk.online {
 		live = false
 	}
-	openTab := func() { a.openChat(phone.NS(r.m.ID, r.t.ID)) }
+	openTab := func() { a.openRequest(r) }
 	var buttons []layout.Widget
 	gap8 := func(gtx C) D { return D{Size: image.Pt(gtx.Dp(8), gtx.Dp(8))} }
 	wide := func(c *widget.Clickable, k kit.Kind, s string, star bool) layout.Widget {
@@ -303,12 +341,12 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 		}
 	}
 	switch opts := dockOptions(r); {
-	case r.it.Kind == model.InboxApproval && r.t.Answer:
-		deny, allow := d.btn(key+"\x00deny"), d.btn(key+"\x00allow")
-		if deny.Clicked(gtx) {
+	case r.it.Kind == model.InboxApproval && r.matches() && r.t.Answer && r.t.State == string(model.StatePendingApproval):
+		deny, allow := &b.deny, &b.allow
+		if deny.Clicked(gtx) && live {
 			a.dockAnswer(r, -2)
 		}
-		if allow.Clicked(gtx) {
+		if allow.Clicked(gtx) && live {
 			if r.t.AllowBlocked != "" {
 				openTab()
 			} else {
@@ -323,7 +361,7 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 		})
 	case len(opts) > 0:
 		for i, o := range opts {
-			c := d.btn(key + "\x00" + o.Label)
+			c := &b.options[i]
 			if c.Clicked(gtx) {
 				a.dockAnswer(r, i)
 			}
@@ -334,7 +372,7 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 			buttons = append(buttons, wide(c, kit.Secondary, name, star))
 		}
 	default:
-		c := d.btn(key + "\x00open")
+		c := &b.open
 		if c.Clicked(gtx) {
 			openTab()
 		}
@@ -342,9 +380,10 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 		if r.it.Kind == model.InboxQuestion || r.it.Kind == model.InboxPlan {
 			name = "Answer in chat"
 		}
-		buttons = append(buttons, func(gtx C) D {
-			return kit.WideButton(gtx, th, c, kit.Secondary, kit.Large, name)
-		})
+		if r.desktop() {
+			name = "Open on desktop"
+		}
+		buttons = append(buttons, wide(c, kit.Secondary, name, false))
 	}
 	return box(gtx, th.Surface, th.BorderSubtle, theme.RadiusCard, layout.UniformInset(12), func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X

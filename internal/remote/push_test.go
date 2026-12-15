@@ -310,3 +310,33 @@ func TestNoticeOf(t *testing.T) {
 		t.Fatalf("%+v", n)
 	}
 }
+
+func TestPushPreferences(t *testing.T) {
+	s, h := newServer(t)
+	token := pairDevice(t, s, h, "phone")
+	b := newBrowser(t)
+	sub := b.sub()
+	sub.MuteErrors, sub.MuteDone = true, true
+	raw, _ := json.Marshal(sub)
+	if code, _ := call(t, h, "POST", "/api/push", token, string(raw)); code != 200 {
+		t.Fatalf("subscribe: %d", code)
+	}
+	_, body := call(t, h, "GET", "/api/push", token, "")
+	var preferences Subscription
+	if err := json.Unmarshal([]byte(body), &preferences); err != nil || !preferences.MuteErrors || !preferences.MuteDone || preferences.Endpoint != "" || preferences.Keys != (PushKeys{}) {
+		t.Fatal("wrong push settings")
+	}
+	p := &Pusher{Dir: s.Dir, Client: b.srv.Client()}
+	for range pushBurst {
+		for _, state := range []string{"error", "completed", "pr-open"} {
+			p.Send(context.Background(), Notice{State: state})
+			if len(b.got) != 0 {
+				t.Fatalf("push for %s", state)
+			}
+		}
+	}
+	p.Send(context.Background(), Notice{State: "pending-approval"})
+	if len(b.got) != 1 {
+		t.Fatal("filtered notices used the approval quota")
+	}
+}

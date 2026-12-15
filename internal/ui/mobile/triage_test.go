@@ -34,22 +34,23 @@ func names(items []triageItem) []string {
 // needs-you cards until the agent asks something new; a terminal is no agent.
 func TestTriageOrder(t *testing.T) {
 	now := time.Date(2026, 11, 27, 9, 41, 0, 0, time.UTC)
-	ms, tabs := demoFleet(now)
+	a := demoFleetApp(Theme(), now)
+	tabs := map[string][]remote.Tab{"b": a.fleet.TabsOf("b"), "d": a.fleet.TabsOf("d")}
 	sh := tabs["d"][0]
 	sh.Tab, sh.Pane, sh.Agent, sh.State = "shell", "p-shell", "terminal", ""
 	tabs["d"] = append(tabs["d"], sh)
-	tabsOf := func(id string) []remote.Tab { return tabs[id] }
-	want := []string{"arke", "since-you-left", "billing", "sinter", "question-answer", "phone-polish"}
-	if got := names(triage(ms, tabsOf, nil)); !slices.Equal(got, want) {
+	a.fleet.Set("d", tabs["d"])
+	want := []string{"arke", "billing", "since-you-left", "sinter", "question-answer", "phone-polish"}
+	if got := names(a.triageItems()); !slices.Equal(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
-	later := map[string]int64{phone.NS("b", "p-arke"): tabs["b"][0].At}
-	want = []string{"since-you-left", "billing", "arke", "sinter", "question-answer", "phone-polish"}
-	if got := names(triage(ms, tabsOf, later)); !slices.Equal(got, want) {
+	a.setLater(a.triageItems()[0], true)
+	want = []string{"billing", "since-you-left", "arke", "sinter", "question-answer", "phone-polish"}
+	if got := names(a.triageItems()); !slices.Equal(got, want) {
 		t.Fatalf("with arke later, order = %v, want %v", got, want)
 	}
 	tabs["b"][0].At++ // a new question
-	if got := triage(ms, tabsOf, later); got[0].Tab.Tab != "arke" || got[0].Later {
+	if got := a.triageItems(); got[0].Tab.Tab != "arke" || got[0].Group != needsYou {
 		t.Fatalf("a new question kept the card later: %v", names(got))
 	}
 }
@@ -114,14 +115,14 @@ func TestTriageSwipeLater(t *testing.T) {
 	// px down at 1 px per dp zoomed.
 	at := f32.Pt(250, 160)
 	drag(r, frame, at, -60)
-	if len(a.triage.later) != 0 || a.chat != nil {
-		t.Fatalf("a short swipe acted: later %v", a.triage.later)
+	if len(a.updates.settings.Later) != 0 || a.chat != nil {
+		t.Fatalf("a short swipe acted: later %v", a.updates.settings.Later)
 	}
 	drag(r, frame, at, -200)
-	if _, ok := a.triage.later[phone.NS("b", "p-arke")]; !ok || a.chat != nil {
-		t.Fatalf("a swipe left did not defer arke: later %v", a.triage.later)
+	if _, ok := a.updates.settings.Later[phone.NS("b", "p-arke")]; !ok || a.chat != nil {
+		t.Fatalf("a swipe left did not defer arke: later %v", a.updates.settings.Later)
 	}
-	a.triage.later = nil
+	a.updates.settings.Later = nil
 	frame()
 	drag(r, frame, f32.Pt(100, 160), 200)
 	if a.chat == nil || a.chat.pane != "p-arke" {
@@ -156,18 +157,18 @@ func TestTriageAllowTapStays(t *testing.T) {
 	if a.chat != nil {
 		t.Fatalf("a tap on Allow opened chat %q", a.chat.pane)
 	}
-	if c.sentAt == 0 {
+	if !c.sent {
 		t.Fatal("a tap on Allow sent no answer")
 	}
 }
 
 // TestTriageInbox: the daemon's inbox puts a finished tab with failed CI
-// in needs you, and its card says so.
+// under Blocked, and its card says so.
 func TestTriageInbox(t *testing.T) {
 	tab := remote.Tab{Item: remote.Item{Pane: "p1", Tab: "ci", Agent: "claude", Label: "Done"}, Exited: true,
 		Inbox: []model.InboxItem{{Kind: model.InboxCI, Text: "CI failed on #12"}}}
-	if g := groupOf(tab); g != needsYou {
-		t.Fatalf("group = %d, want needs you", g)
+	if g := groupOf(tab); g != blocked {
+		t.Fatalf("group = %d, want blocked", g)
 	}
 	if l := cardLine(tab); l != "CI failed on #12" {
 		t.Fatalf("line = %q", l)

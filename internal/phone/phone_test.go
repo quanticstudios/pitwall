@@ -437,6 +437,10 @@ func TestState(t *testing.T) {
 	if n := NeedsYou(&st, "s:main"); n != 1 {
 		t.Fatalf("NeedsYou = %d; want 1, the approval", n)
 	}
+	st.Inbox = model.Inbox{}
+	if NeedsYou(&st, "s:main") != 1 || NeedsYou(&st, "s:infra") != 0 {
+		t.Fatal("activity-only state should count the approval and exclude the error")
+	}
 	// A managed chat's tab says so, so its row offers no Allow or Deny.
 	chat := tab("f", "main", "", "pending-approval")
 	chat.Chat = true

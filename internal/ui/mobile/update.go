@@ -34,10 +34,10 @@ var releaseURL = "https://api.github.com/repos/quanticstudios/pitwall/releases/l
 var errUpdateRateLimit = errors.New("GitHub's rate limit was reached. Try again in an hour.")
 
 type phoneSettings struct {
-	CheckUpdates bool   `json:"check_updates"`
-	Dismissed    string `json:"dismissed,omitempty"`
-	// DockFolded folds the list's Needs you section to its header.
-	DockFolded bool `json:"dock_folded,omitempty"`
+	CheckUpdates bool              `json:"check_updates"`
+	Dismissed    string            `json:"dismissed,omitempty"`
+	Later        map[string]string `json:"later,omitempty"`
+	DockFolded   bool              `json:"dock_folded,omitempty"`
 }
 
 func loadPhoneSettings(dir string) (phoneSettings, error) {

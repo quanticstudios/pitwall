@@ -69,6 +69,7 @@ func (f *Fleet) merge() {
 		f.st.Workspaces = append(f.st.Workspaces, part.Workspaces...)
 		f.st.Panes = append(f.st.Panes, part.Panes...)
 		f.st.Activities = append(f.st.Activities, part.Activities...)
+		f.st.Inbox.Items = append(f.st.Inbox.Items, part.Inbox.Items...)
 	}
 }
 

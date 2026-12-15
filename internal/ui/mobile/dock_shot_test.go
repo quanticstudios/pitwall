@@ -28,7 +28,12 @@ func shotTabs(n int) (desktop, box []remote.Tab) {
 	q := &agent.Question{ID: "q", Prompt: "Where should the card live?", Options: []agent.QuestionOption{{Label: "Marker (Recommended)"}, {Label: "Card"}}}
 	at := time.Date(2026, 11, 27, 9, 29, 0, 0, time.UTC).UnixNano()
 	tab := func(id, name, group, state string, items ...model.InboxItem) remote.Tab {
-		return remote.Tab{ID: id, Group: group, Repo: "pitwall", Item: remote.Item{Pane: "p" + id, Tab: name, Session: "main", State: state, At: at, Answer: state == "pending-approval"}, Send: true, Inbox: items}
+		for i := range items {
+			if items[i].At != 0 {
+				items[i].At = at
+			}
+		}
+		return remote.Tab{ID: id, Group: group, Repo: "pitwall", Item: remote.Item{Pane: "p" + id, Tab: name, Session: "main", State: state, At: at, Agent: "claude", Answer: state == "pending-approval"}, Send: true, Inbox: items}
 	}
 	all := []func(){}
 	desktop = []remote.Tab{tab("w0", "orchestrator", "pitwall", "working")}

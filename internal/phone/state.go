@@ -32,6 +32,13 @@ func sessionID(name string) string { return "s:" + name }
 func stateOf(machine string, tabs []remote.Tab) model.State {
 	var st model.State
 	for _, t := range tabs {
+		for _, item := range TabItems(t) {
+			item.WorkspaceID = NS(machine, t.ID)
+			if item.PaneID != "" {
+				item.PaneID = NS(machine, item.PaneID)
+			}
+			st.Inbox.Items = append(st.Inbox.Items, item)
+		}
 		t.ID, t.Pane = NS(machine, t.ID), NS(machine, t.Pane)
 		sid := sessionID(t.Session)
 		s := st.Session(sid)
@@ -128,18 +135,73 @@ func NS(machine, id string) string {
 	return machine + "/" + id
 }
 
-// NeedsYou counts the tabs of session (a State session id) that wait on
-// the user to go on: an approval, a question, a plan or an error, as the
-// sidebar's Waiting on you lists them. A finished turn does not count.
-func NeedsYou(st *model.State, session string) int {
-	n := 0
-	for _, a := range st.Activities {
-		switch a.State {
-		case model.StatePendingApproval, model.StateAwaitingInput, model.StatePlanReady, model.StateError:
+// TabItems combines requests read from the live screen with the daemon's
+// inbox. An older daemon sends only the tab state.
+func TabItems(t remote.Tab) []model.InboxItem {
+	items := t.Inbox
+	if t.Exited {
+		return slices.DeleteFunc(slices.Clone(items), func(it model.InboxItem) bool {
+			return it.Kind.ForYou() && (it.PaneID == "" || it.PaneID == t.Pane)
+		})
+	}
+	it := model.InboxItem{WorkspaceID: t.ID, PaneID: t.Pane, At: t.At, Tab: t.Tab}
+	switch {
+	case t.Question != nil:
+		it.Kind, it.Text = model.InboxQuestion, t.Question.Prompt
+	case t.State == string(model.StatePendingApproval):
+		it.Kind = model.InboxApproval
+	case t.State == string(model.StateAwaitingInput):
+		it.Kind = model.InboxQuestion
+	case t.State == string(model.StatePlanReady):
+		it.Kind, it.Text = model.InboxPlan, "has a plan to approve"
+	case len(t.Requests) > 0:
+		switch t.Requests[0].Kind {
+		case "approval":
+			it.Kind = model.InboxApproval
+		case "plan":
+			it.Kind = model.InboxPlan
 		default:
-			continue
+			it.Kind = model.InboxQuestion
 		}
-		if w := st.Workspace(a.WorkspaceID); w != nil && w.SessionID == session {
+		it.Text = t.Requests[0].Detail
+	case t.State == string(model.StateError):
+		it.Kind = model.InboxBlocked
+	default:
+		return items
+	}
+	if slices.ContainsFunc(items, func(existing model.InboxItem) bool {
+		return existing.Kind == it.Kind && (existing.PaneID == t.Pane || existing.PaneID == "")
+	}) {
+		return items
+	}
+	if it.Text == "" {
+		it.Text = t.Detail
+	}
+	it.Text, _, _ = strings.Cut(strings.TrimSpace(it.Text), "\n")
+	if !it.Kind.ForYou() {
+		return append(slices.Clone(items), it)
+	}
+	return append([]model.InboxItem{it}, items...)
+}
+
+// NeedsYou counts tabs in a phone session that have at least one request.
+func NeedsYou(st *model.State, session string) int {
+	waiting := make(map[string]bool)
+	if len(st.Inbox.Items) == 0 {
+		for _, activity := range st.Activities {
+			if model.AwaitingAnswer(activity.State) {
+				waiting[activity.WorkspaceID] = true
+			}
+		}
+	}
+	for _, item := range st.Inbox.Items {
+		if item.Kind.ForYou() {
+			waiting[item.WorkspaceID] = true
+		}
+	}
+	n := 0
+	for _, w := range st.Workspaces {
+		if w.SessionID == session && waiting[w.ID] {
 			n++
 		}
 	}

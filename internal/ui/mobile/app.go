@@ -65,6 +65,7 @@ type App struct {
 
 	fleet        *phone.Fleet // nil while no machine is paired
 	links        map[string]*link
+	drafts       map[string]*chatDraft
 	focused      bool
 	keyboardOpen bool // soft keyboard is up (from FrameEvent.Insets.Bottom)
 
@@ -111,6 +112,7 @@ type link struct {
 	online   bool
 	offline  string    // why the stream dropped; "" while online
 	retryAt  time.Time // when the stream tries again while offline
+	synced   time.Time
 	since    time.Time // when it went offline
 	hello    phone.Hello
 }
@@ -160,6 +162,7 @@ func Run(w *app.Window, th *theme.Theme, dir string) error {
 			// why: back in the foreground, a stream from before the phone slept may be dead without an error.
 			if e.Config.Focused && !a.focused {
 				for _, l := range a.links {
+					l.online = false
 					l.conn.Retry()
 				}
 			}
@@ -254,6 +257,7 @@ func (a *App) setMachines(ms []phone.Machine) {
 	old := a.fleet
 	a.fleet, a.links = nil, map[string]*link{}
 	if len(ms) == 0 {
+		a.drafts = nil
 		a.st, a.session = model.State{}, ""
 		a.sb.Rev++
 		a.chat, a.chatM, a.machines = nil, "", false
@@ -281,14 +285,18 @@ func (a *App) setMachines(ms []phone.Machine) {
 		l.conn = &phone.Conn{Client: f.Client(m.ID),
 			On: func(e phone.Event) { a.post(func() { a.event(f, l, e) }) },
 			Status: func(on bool, err error, retry time.Time) {
+				// Only a fresh tab list can re-enable cached actions.
+				if on {
+					return
+				}
 				a.post(func() {
 					if a.fleet != f {
 						return
 					}
-					if !on && l.online || l.since.IsZero() {
+					if l.online || l.since.IsZero() {
 						l.since = time.Now()
 					}
-					l.online, l.offline, l.retryAt = on, "", retry
+					l.online, l.offline, l.retryAt = false, "", retry
 					if errors.Is(err, phone.ErrUnpaired) {
 						a.removeMachine(m.ID, m.Name+": "+err.Error())
 					} else if err != nil {
@@ -339,6 +347,7 @@ func (a *App) removeMachine(id, why string) {
 		a.form = newForm{}
 	}
 	a.setMachines(ms)
+	a.pruneLater(id)
 	if len(ms) == 0 {
 		a.pair.note = sentence(why)
 	} else if why != "" {
@@ -366,6 +375,26 @@ func (a *App) renameMachine(id, name string) {
 // refresh takes the fleet's merged list and keeps the session shown.
 func (a *App) refresh() {
 	a.st = a.fleet.State()
+	if len(a.dock.btns) != 0 {
+		active := make(map[string]*dockButtons)
+		for _, row := range a.dockRows() {
+			key := row.key()
+			if b := a.dock.btns[key]; b != nil {
+				active[key] = b
+			}
+		}
+		a.dock.btns = active
+	}
+	for key := range a.triage.cards {
+		if _, _, ok := a.fleet.Tab(key); !ok {
+			delete(a.triage.cards, key)
+		}
+	}
+	for key := range a.drafts {
+		if _, t, ok := a.fleet.Tab(key); !ok || t.Exited {
+			delete(a.drafts, key)
+		}
+	}
 	a.sb.Rev++ // why: the sidebar keeps its indexes until the state changes
 	if !a.picked || a.st.Session(a.session) == nil {
 		a.session, a.picked = "", false
@@ -388,9 +417,6 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 			c.resuming = true
 		}
 		l.hello = e.Hello
-		if a.list.usage {
-			a.readUsage() // a machine came online: count it
-		}
 		if !e.Hello.Fleet {
 			delete(a.fleetSnaps, l.m.ID) // a daemon older than fleets: Crew only
 			a.fleetUI.projection.valid = false
@@ -407,7 +433,13 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 	case "fleet-message":
 		a.fleetMessage(l.m.ID, e.Message)
 	case "tabs":
+		reconnected := !l.online
+		l.online, l.offline, l.retryAt, l.synced = true, "", time.Time{}, time.Now()
 		f.Set(l.m.ID, e.Tabs)
+		a.pruneLater(l.m.ID)
+		if reconnected && a.list.usage {
+			a.readUsage()
+		}
 		if a.list.notePane != "" {
 			_, t, exists := f.Tab(a.list.notePane)
 			a.list.expireNote(time.Now(), t.At, exists)
@@ -534,7 +566,13 @@ func (a *App) openChat(id string) {
 }
 
 func (a *App) showChat(machine, pane string) {
+	a.keepDraft()
 	c := newChat(pane)
+	key := phone.NS(machine, pane)
+	if draft := a.drafts[key]; draft != nil {
+		c.chatDraft = draft
+		delete(a.drafts, key)
+	}
 	a.chat, a.chatM = &c, machine
 	a.syncWatches()
 }
@@ -550,7 +588,25 @@ func (a *App) leaveChat() {
 	a.do(a.chatM, func(ctx context.Context, c *phone.Client) error { return c.View(ctx, pane, false) }, func(error) {})
 }
 
+func (a *App) keepDraft() {
+	t, ok := a.tab()
+	if !ok || t.Exited {
+		return
+	}
+	draft := a.chat.chatDraft
+	k := &draft.cmp
+	if k.ed.Len() == 0 && k.attachment == nil && !k.loadingImage && k.inserts == 0 && !k.sending {
+		return
+	}
+	k.menu = ""
+	if a.drafts == nil {
+		a.drafts = make(map[string]*chatDraft)
+	}
+	a.drafts[phone.NS(a.chatM, t.Pane)] = draft
+}
+
 func (a *App) closeChat() {
+	a.keepDraft()
 	a.leaveChat()
 	a.chat, a.chatM = nil, ""
 	a.syncWatches()
