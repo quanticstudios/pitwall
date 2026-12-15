@@ -4,6 +4,7 @@ import "fmt"
 
 // Git is [git]: what pitwall does with tabs' branches and pull requests.
 type Git struct {
+	KeepTurns           *int   `toml:"keep_turns" min:"0" doc:"File checkpoints to keep per tab. The default is 20. Set to 0 to keep all turns until the tab closes"`
 	MergeMethod         string `toml:"merge_method" enum:"squash,merge,rebase" doc:"How Merge PR merges a tab's pull request: gh pr merge --squash, --merge or --rebase"`
 	ArchiveOnMerge      *bool  `toml:"archive_on_merge" doc:"Archive a worktree tab pitwall made once its pull request merges: close its panes, remove the worktree and delete the branch, as Archive does. Off by default: Archive waits for a click"`
 	AutoSendFailures    *bool  `toml:"auto_send_failures" doc:"Send a branch's failed checks to its tab's agent, as Send failures to agent does, when CI fails on a commit pitwall has not sent for. Once per head commit, only once GitHub reports the commit checked out. Also sends one short note when checks turn green after an earlier failure, or when the pull request merges or closes. A busy agent holds one message until it waits at its prompt. Off by default"`
@@ -15,9 +16,13 @@ type Git struct {
 // DefaultMergeMethod is [git] merge_method's default.
 const DefaultMergeMethod = "squash"
 
+// DefaultKeepTurns is the number of file checkpoints retained per tab.
+const DefaultKeepTurns = 20
+
 func defaultGit() Git {
 	off, on := false, true
-	return Git{MergeMethod: DefaultMergeMethod, ArchiveOnMerge: &off, AutoSendFailures: &off, SendFailuresOnFail: &off, SendReviewOnRequest: &off, ConflictRadar: &on}
+	keep := DefaultKeepTurns
+	return Git{KeepTurns: &keep, MergeMethod: DefaultMergeMethod, ArchiveOnMerge: &off, AutoSendFailures: &off, SendFailuresOnFail: &off, SendReviewOnRequest: &off, ConflictRadar: &on}
 }
 
 // resolveGit fills in s's [git] values from c.
@@ -29,12 +34,21 @@ func resolveGit(c Git, s *Settings) []issue {
 	}
 	s.SendReviewOnRequest = c.SendReviewOnRequest != nil && *c.SendReviewOnRequest
 	s.ConflictRadar = c.ConflictRadar == nil || *c.ConflictRadar
+	s.KeepTurns = DefaultKeepTurns
+	var issues []issue
+	if c.KeepTurns != nil {
+		if *c.KeepTurns < 0 {
+			issues = append(issues, issue{"git.keep_turns", "use a non-negative number of turns"})
+		} else {
+			s.KeepTurns = *c.KeepTurns
+		}
+	}
 	switch c.MergeMethod {
 	case "":
 	case "squash", "merge", "rebase":
 		s.MergeMethod = c.MergeMethod
 	default:
-		return []issue{{"git.merge_method", fmt.Sprintf("%q is not squash, merge or rebase; using squash", c.MergeMethod)}}
+		issues = append(issues, issue{"git.merge_method", fmt.Sprintf("%q is not squash, merge or rebase; using squash", c.MergeMethod)})
 	}
-	return nil
+	return issues
 }

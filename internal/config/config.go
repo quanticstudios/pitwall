@@ -430,6 +430,8 @@ type Settings struct {
 	Chat ChatSettings
 	// MergeMethod is [git] merge_method: squash, merge or rebase.
 	MergeMethod string
+	// KeepTurns is how many file checkpoints to retain per tab, 0 for all.
+	KeepTurns int
 	// ArchiveOnMerge archives a merged worktree tab without a click.
 	ArchiveOnMerge bool
 	// AutoSendFailures sends a branch's failed checks to its agent.
@@ -1134,6 +1136,12 @@ func set(f reflect.Value, val any, path string, issues *[]issue) string {
 			return "want true or false"
 		}
 		f.SetBool(b)
+	case reflect.Int:
+		n, ok := val.(int64)
+		if !ok || f.OverflowInt(n) {
+			return "want a whole number"
+		}
+		f.SetInt(n)
 	case reflect.Float64:
 		switch n := val.(type) {
 		case float64:

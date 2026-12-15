@@ -1229,7 +1229,10 @@ func (d *Daemon) chatEvent(c *chat, e session.Event) {
 		c.cfg.Goal = e.Goal
 		c.cfgDirty = true
 	case session.EventTurnCompleted:
-		d.turnEnd(c.cfg.Workspace) // before the chat reads as ready, so later edits count as the user's
+		if i := slices.IndexFunc(c.snap.Turns, func(t session.TurnSummary) bool { return t.ID == e.TurnID }); i >= 0 {
+			// Capture the end before the chat reads as ready.
+			d.turnEnd(c.cfg.Workspace, c.snap.Turns[i].CheckpointID)
+		}
 		if e.State == session.TurnCompleted {
 			go d.headline(c.id, c.id)
 		}
@@ -1782,6 +1785,7 @@ func (d *Daemon) chatTurn(ctx context.Context, c *chat, m session.Message) (stri
 	if err := d.chatStart(c); err != nil {
 		return "", "", err
 	}
+	c.check = ""
 	if d.o.Checkpoint != nil {
 		d.mu.Lock()
 		var dir string

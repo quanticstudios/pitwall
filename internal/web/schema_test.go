@@ -43,7 +43,7 @@ var (
 	checked = map[string]bool{
 		"$ref": true, "type": true, "enum": true, "const": true, "required": true,
 		"properties": true, "additionalProperties": true, "items": true,
-		"oneOf": true, "minimum": true, "maximum": true,
+		"oneOf": true, "minimum": true, "maximum": true, "maxItems": true,
 	}
 	annotations = map[string]bool{
 		"$schema": true, "$id": true, "$defs": true, "title": true, "description": true, "deprecated": true,
@@ -202,6 +202,9 @@ func validate(root, s schema, v any, at string) []string {
 			}
 		}
 	}
+	if maxItems, ok := s["maxItems"].(float64); ok && len(asSlice(v)) > int(maxItems) {
+		errs = append(errs, fmt.Sprintf("%s: more than %.0f items", at, maxItems))
+	}
 	if items, ok := s["items"].(schema); ok {
 		for i, x := range asSlice(v) {
 			errs = append(errs, validate(root, items, x, fmt.Sprintf("%s[%d]", at, i))...)
@@ -259,6 +262,15 @@ func claims(root, s schema, v any) bool {
 		}
 	}
 	if found {
+		// Successful result frames share their envelope. A result with a
+		// required payload key only claims frames with that key.
+		dataSchema, _ := props["data"].(schema)
+		data, _ := obj["data"].(map[string]any)
+		for _, key := range asSlice(dataSchema["required"]) {
+			if _, ok := data[key.(string)]; !ok {
+				return false
+			}
+		}
 		return true
 	}
 	for _, a := range asSlice(s["oneOf"]) {
@@ -429,16 +441,14 @@ func TestDocExamples(t *testing.T) {
 	if len(blocks) < minExamples {
 		t.Fatalf("found %d json examples in %s, want at least %d", len(blocks), docFile, minExamples)
 	}
-	seen := map[string]bool{}
+	var examples []any
 	for i, b := range blocks {
 		var v any
 		if err := json.Unmarshal([]byte(b[1]), &v); err != nil {
 			t.Errorf("example %d: %v\n%s", i, err, b[1])
 			continue
 		}
-		if obj, ok := v.(map[string]any); ok {
-			seen[fmt.Sprint(obj["type"])] = true
-		}
+		examples = append(examples, v)
 		for _, e := range validate(root, root, v, fmt.Sprintf("example %d", i)) {
 			t.Error(e)
 		}
@@ -447,7 +457,7 @@ func TestDocExamples(t *testing.T) {
 	for _, side := range []string{"client", "server"} {
 		for _, alt := range root["$defs"].(schema)[side].(schema)["oneOf"].([]any) {
 			name := strings.TrimPrefix(alt.(schema)["$ref"].(string), defsRefStart)
-			if !seen[name] {
+			if !slices.ContainsFunc(examples, func(v any) bool { return len(validate(root, alt.(schema), v, "")) == 0 }) {
 				t.Errorf("no example of %q in %s", name, docFile)
 			}
 		}

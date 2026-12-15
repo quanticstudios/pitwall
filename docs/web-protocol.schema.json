@@ -242,6 +242,18 @@
         },
         {
           "$ref": "#/$defs/fleetClear"
+        },
+        {
+          "$ref": "#/$defs/gitFiles"
+        },
+        {
+          "$ref": "#/$defs/gitDiff"
+        },
+        {
+          "$ref": "#/$defs/gitCommits"
+        },
+        {
+          "$ref": "#/$defs/gitFileContents"
         }
       ]
     },
@@ -280,6 +292,21 @@
         },
         {
           "$ref": "#/$defs/fleet"
+        },
+        {
+          "$ref": "#/$defs/gitFilesResult"
+        },
+        {
+          "$ref": "#/$defs/gitDiffResult"
+        },
+        {
+          "$ref": "#/$defs/gitCommitsResult"
+        },
+        {
+          "$ref": "#/$defs/gitFileContentsResult"
+        },
+        {
+          "$ref": "#/$defs/checkpointDiffNumstatResult"
         }
       ]
     },
@@ -1139,8 +1166,7 @@
       "required": [
         "type",
         "id",
-        "sessionId",
-        "turnId"
+        "sessionId"
       ],
       "properties": {
         "type": {
@@ -1155,9 +1181,39 @@
         },
         "turnId": {
           "type": "string"
+        },
+        "ignoreWhitespace": {
+          "type": "boolean"
+        },
+        "contextLines": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "fromTurnId": {
+          "type": "string"
+        },
+        "toTurnId": {
+          "type": "string"
+        },
+        "includeNumstat": {
+          "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "turnId"
+          ]
+        },
+        {
+          "required": [
+            "fromTurnId",
+            "toTurnId"
+          ]
+        }
+      ]
     },
     "rewindPreview": {
       "description": "What rewind would do to the tab's files.",
@@ -1181,6 +1237,14 @@
         },
         "turnId": {
           "type": "string"
+        },
+        "ignoreWhitespace": {
+          "type": "boolean"
+        },
+        "contextLines": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
         }
       },
       "additionalProperties": false
@@ -6016,6 +6080,528 @@
         },
         "UnknownCI": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitFiles": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "scope"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitFiles"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "branch",
+            "uncommitted",
+            "commit"
+          ]
+        },
+        "base": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "string"
+          }
+        },
+        "ignoreWhitespace": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitDiff": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "scope"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitDiff"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "branch",
+            "uncommitted",
+            "commit"
+          ]
+        },
+        "base": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "string"
+          }
+        },
+        "ignoreWhitespace": {
+          "type": "boolean"
+        },
+        "contextLines": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitCommits": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitCommits"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitFileContents": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "path"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitFileContents"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lineCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitNumstat": {
+      "type": "object",
+      "required": [
+        "path",
+        "status",
+        "add",
+        "del"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "add": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "del": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitFilesResult": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "ok",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "result"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "gitFiles"
+          ],
+          "properties": {
+            "gitFiles": {
+              "type": "object",
+              "required": [
+                "untracked"
+              ],
+              "properties": {
+                "base": {
+                  "type": "string"
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/gitNumstat"
+                  }
+                },
+                "staged": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/gitNumstat"
+                  }
+                },
+                "unstaged": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/gitNumstat"
+                  }
+                },
+                "untracked": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "path",
+                      "status"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "const": "untracked"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitDiffResult": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "ok",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "result"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "gitDiff"
+          ],
+          "properties": {
+            "gitDiff": {
+              "type": "object",
+              "required": [
+                "untracked"
+              ],
+              "properties": {
+                "base": {
+                  "type": "string"
+                },
+                "patch": {
+                  "type": "string"
+                },
+                "stagedPatch": {
+                  "type": "string"
+                },
+                "unstagedPatch": {
+                  "type": "string"
+                },
+                "untracked": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "path"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "data": {
+                        "type": "string",
+                        "description": "base64"
+                      },
+                      "mimeType": {
+                        "type": "string"
+                      },
+                      "startLine": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "truncated": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitCommitsResult": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "ok",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "result"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "gitCommits"
+          ],
+          "properties": {
+            "gitCommits": {
+              "type": "object",
+              "required": [
+                "commits",
+                "truncated"
+              ],
+              "properties": {
+                "commits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "sha",
+                      "shortSha",
+                      "subject",
+                      "authoredAt",
+                      "relative"
+                    ],
+                    "properties": {
+                      "sha": {
+                        "type": "string"
+                      },
+                      "shortSha": {
+                        "type": "string"
+                      },
+                      "subject": {
+                        "type": "string"
+                      },
+                      "authoredAt": {
+                        "type": "string"
+                      },
+                      "relative": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitFileContentsResult": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "ok",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "result"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "gitFileContents"
+          ],
+          "properties": {
+            "gitFileContents": {
+              "type": "object",
+              "required": [
+                "truncated"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "data": {
+                  "type": "string",
+                  "description": "base64"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "startLine": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "checkpointDiffNumstatResult": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "ok",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "result"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "patch",
+            "files",
+            "numstat"
+          ],
+          "properties": {
+            "patch": {
+              "type": "string"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/fileChange"
+              }
+            },
+            "numstat": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/gitNumstat"
+              }
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

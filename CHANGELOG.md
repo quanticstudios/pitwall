@@ -30,6 +30,13 @@ takes `--dry-run`.
 - Claude approvals: **allow always** now saves only the rules Claude marks for the project's `.claude/settings.local.json`, never the user-wide settings file; with no such rule it refuses and leaves the request open. (ENG-3633)
 - Web protocol now waits for Codex compaction before sending a prompt, follows Codex goal changes, and offers a read-only Codex permission mode. It also forwards MCP form answers, reports ACP effort options, and rolls back worktrees when startup checks refuse a chat. Existing Arke clients can continue to validate their frames with the v0.5.0 schema. (ENG-3633)
 - Web protocol approvals now keep Claude's permanent rules local to the project and report unsupported decisions on ACP and OpenCode. The paired phone web client supports bounded attachment uploads. Usage-limit schedules honor the global setting and clear when managed chats reload. File mentions outside Git skip hidden files, and Claude permission modes reflect managed policy. (ENG-3633)
+- Read branch and uncommitted Git diffs, file status and line counts over the web protocol. (ENG-3858)
+- Ignore whitespace in Git diffs, checkpoint diffs and the turn patch of rewind previews, while restore previews keep whitespace-only edits. (ENG-3858)
+- Browse commit history and request a patch for one commit over the web protocol. (ENG-3858)
+- Read bounded text ranges and binary images for diff previews. (ENG-3858)
+- Configure checkpoint retention, compare turn ranges and request per-file checkpoint line counts. (ENG-3858)
+- End each completed turn's diff at its saved snapshot so later edits and Git imports stay out. (ENG-3858)
+- Document tool result images in the web protocol schema. (ENG-3858)
 
 ## v0.5.8
 

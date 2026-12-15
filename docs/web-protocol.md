@@ -101,7 +101,7 @@ check provider references before sending transcript data.
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck", "gitFiles", "gitDiff", "gitCommits", "gitFileContents"]}
 ```
 
 `capabilities` lists the command types and optional features this server accepts. A command
@@ -297,6 +297,7 @@ does on the socket:
   replaces everything as aide's README says.
 - The server sends `deltas` as the chat loop numbers them, already
   coalesced ([Delta](managed-sessions.md#events)), so `seq` steps by one.
+- A tool call's optional `images` holds image attachments returned by the tool.
 
 `unsubscribe` stops them:
 
@@ -427,6 +428,7 @@ CLI only.
 | `checkpoints` | the chat's turns and `gitstat.Checkpoints` | `checkpoints` |
 | `checkpointDiff` | `gitstat.CheckpointDiff` | `patch`, `files` |
 | `rewindPreview` | `gitstat.CheckpointDiff`, twice | `patch`, `files`, `turnPatch`, `turnFiles` |
+| `gitFiles`, `gitDiff`, `gitCommits`, `gitFileContents` | [Git reads](#git-reads) | A data object named for the command |
 | `readUsage` | `internal/flow`, as Settings, Usage reads it | `usage` |
 | `reviewThreads` | the window's Send review comments, without the send | `threads`, `changeRequests` |
 | `prPrompt` | Send failures or Send review comments, without the send | `text` |
@@ -893,7 +895,8 @@ backup commit the rewind takes first, which its `system` item names.
 
 pitwall takes a checkpoint of the tab's files when a turn starts, and the
 turn's summary in the snapshot names it as `checkpointId`. A tab keeps its
-last 20.
+last 20 by default. Set `[git] keep_turns` to change the limit or set it to
+`0` to retain every checkpoint until the tab closes.
 
 ```json
 {"type": "checkpoints", "id": "15", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
@@ -914,13 +917,27 @@ first. A chat outside a git repository has none.
 {"type": "result", "id": "16", "ok": true, "data": {"patch": "diff --git a/README.md b/README.md\nindex 2a9e0f1..7d3b4c8 100644\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-before\n+after\n", "files": [{"path": "README.md", "status": "modified"}]}}
 ```
 
-`checkpointDiff` is what turn `turnId` changed: from its checkpoint to the
-next turn's, or to the files now for the last turn, so edits made after the
-last turn ends count as its own. `patch` is `git diff` with three lines of
-context and `a/`, `b/` prefixes. `files` names each file with `status`
-`added`, `deleted`, `modified`, `renamed`, `copied` or `type-changed`, and
-`from` for a renamed or copied file's old path. Untracked files count;
-ignored ones do not.
+`checkpointDiff` compares the files at a turn's start and end. Saved turn
+ends exclude edits and Git imports made after the turn. When a turn has no
+saved end, pitwall uses the next retained checkpoint or the files now.
+`patch` is a unified Git patch with `a/` and `b/` prefixes. The
+`contextLines` option defaults to 3 and accepts 0 through 10,000.
+`files` lists each changed file by `path` and `status`. Renames and copies
+include the original path in `from`. Unignored untracked files count.
+
+Use `fromTurnId` and `toTurnId` in place of `turnId` for a range. Both
+endpoints are inclusive. The patch compares the first turn's start with the
+last turn's end and includes changes between those endpoints. Set
+`includeNumstat` for a separate `numstat` list with `add` and `del` for each
+file. Set `ignoreWhitespace` to use Git's `-w`.
+
+```json
+{"type": "checkpointDiff", "id": "16-range", "sessionId": "s1", "fromTurnId": "turn-1", "toTurnId": "turn-3", "ignoreWhitespace": true, "includeNumstat": true}
+```
+
+```json
+{"type": "result", "id": "16-range", "ok": true, "data": {"patch": "@@ -1 +1 @@\n-before\n+after\n", "files": [{"path": "README.md", "status": "modified"}], "numstat": [{"path": "README.md", "status": "modified", "add": 1, "del": 1}]}}
+```
 
 ```json
 {"type": "rewindPreview", "id": "17", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "turnId": "turn-2"}
@@ -933,8 +950,12 @@ ignored ones do not.
 `rewindPreview` is what `rewind` would do to the files now: `patch` and
 `files` go from the files now to the turn's checkpoint, and `turnPatch`
 and `turnFiles` are the turn's own change, as `checkpointDiff` answers.
-It changes nothing and is refused, like `rewind`, while a turn runs
-(`busy`). A turn without a checkpoint answers `unsupported`.
+`rewindPreview` applies `ignoreWhitespace` to `turnPatch` and
+`turnFiles`. The restore patch and file list still include whitespace-only
+changes. `contextLines` applies to both patches.
+It leaves the worktree and index as they were. A running turn answers
+`busy`. A turn with no file checkpoint answers `unsupported`.
+A pruned checkpoint answers `not-found`.
 
 ### archive and unarchive
 
@@ -1775,6 +1796,91 @@ longer has on other hosts, which `pitwall adopt --all` also takes.
 `docs/examples` has two clients that list the tabs and read a pane:
 [`control.py`](examples/control.py) (Python, standard library) and
 [`control.sh`](examples/control.sh) (bash, `socat` and `jq`).
+
+## Git reads
+
+These commands read the live tab's repository. Pitwall refuses a home-directory
+repository or a live folder that has moved to another repository.
+Each command takes a `sessionId` and returns a data object named for the command. Look for each
+command in the welcome frame's `capabilities` before using it.
+
+`gitFiles` returns metadata. `gitDiff` returns patch text. Both take a
+`scope`.
+
+- `branch` compares the worktree with its merge base against `base`.
+  Omit `base` to use the repository's default branch. The reply includes
+  the chosen `base`.
+- `uncommitted` compares HEAD to the index and the index to the worktree
+  separately. `gitFiles` returns `staged` and `unstaged` lists.
+  `gitDiff` returns `stagedPatch` and `unstagedPatch`.
+- `commit` takes a full or abbreviated `commit` SHA and compares that
+  commit with its first parent, or an empty tree for the initial commit.
+
+Each metadata entry has `path`, `status`, `add` and `del`. Renamed and
+copied files also have `from`. Binary files count zero lines.
+The branch and commit scopes return tracked metadata under `files` and
+the patch under `patch`.
+
+Send `paths` to filter to literal repository-relative paths. For a rename,
+include both paths to see its complete patch. An empty list selects the
+whole repo. A request can list up to 1,000 paths. Send
+`ignoreWhitespace: true` to pass Git's `-w`. An unknown base, ref or
+commit returns `not-found`.
+`gitDiff` also takes `contextLines` from 0 to 10,000, with 3 as the default.
+
+```json
+{"type": "gitFiles", "id": "g1", "sessionId": "s1", "scope": "branch", "base": "origin/main"}
+```
+
+```json
+{"type": "result", "id": "g1", "ok": true, "data": {"gitFiles": {"base": "origin/main", "files": [{"path": "main.go", "status": "modified", "add": 2, "del": 1}], "untracked": [{"path": "notes.txt", "status": "untracked"}]}}}
+```
+
+```json
+{"type": "gitDiff", "id": "g2", "sessionId": "s1", "scope": "uncommitted", "paths": ["notes.txt"], "contextLines": 0}
+```
+
+```json
+{"type": "result", "id": "g2", "ok": true, "data": {"gitDiff": {"stagedPatch": "", "unstagedPatch": "", "untracked": [{"path": "notes.txt", "text": "Draft\n", "truncated": false}]}}}
+```
+
+`untracked` lists matching unignored files in the branch and uncommitted
+scopes. The commit scope returns an empty list. `gitDiff` may include
+`text`, or base64 `data` with `mimeType`, for untracked regular files.
+A reply includes at most 1 MiB of raw untracked data in total.
+`truncated` marks a partial body. A path-only entry means the body was
+unavailable or the budget was exhausted. A patch larger than 1 MiB
+returns `tooLarge`. Request fewer paths to fetch smaller patches.
+
+`gitCommits` walks history from HEAD. `limit` defaults to 50 and accepts
+1 through 200. It returns an ISO timestamp in `authoredAt` and Git's
+relative time in `relative`. `truncated` indicates more commits exist.
+
+```json
+{"type": "gitCommits", "id": "g3", "sessionId": "s1", "limit": 1}
+```
+
+```json
+{"type": "result", "id": "g3", "ok": true, "data": {"gitCommits": {"commits": [{"sha": "4f1c9a0d2b7e6f8a1c3d5e7f9a0b2c4d6e8f0a1b", "shortSha": "4f1c9a0", "subject": "Edit README", "authoredAt": "2026-10-30T09:10:02Z", "relative": "2 hours ago"}], "truncated": true}}}
+```
+
+`gitFileContents` reads a regular file by repository-relative `path`.
+Use `ref` for a committed version. Omit it for a tracked or unignored
+worktree file. Symlinks and Git metadata are unavailable. The command
+reads up to 1 MiB. A range uses a one-based `startLine` and a
+`lineCount` of 1 through 1,000. If only one is supplied, the other
+defaults to line 1 or 200 lines. Ranges return text only and
+`truncated` indicates there is more content after the returned slice or
+the byte limit was reached. Read binary images without a range to get
+base64 `data` and `mimeType`.
+
+```json
+{"type": "gitFileContents", "id": "g4", "sessionId": "s1", "ref": "HEAD", "path": "README.md", "startLine": 2, "lineCount": 1}
+```
+
+```json
+{"type": "result", "id": "g4", "ok": true, "data": {"gitFileContents": {"text": "Second line\n", "startLine": 2, "truncated": true}}}
+```
 
 <a id="results"></a>
 ## Results and errors

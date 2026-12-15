@@ -268,6 +268,9 @@ type Options struct {
 	// (gitstat.EndTurn), so a rewind tells the turn's changes from later
 	// ones; nil takes none.
 	EndTurn func(ctx context.Context, worktree, ws string) (string, error)
+	// EndTurnAt records the end of the given checkpoint. When set it takes
+	// precedence over EndTurn.
+	EndTurnAt func(ctx context.Context, worktree, ws, checkpoint string) (string, error)
 	// Providers run chats, by provider; a provider missing here refuses
 	// ChatNew.
 	Providers map[model.Provider]session.Provider
@@ -392,12 +395,13 @@ type Daemon struct {
 	// queueMu serializes writes of Options.Queues: queueSaved is the last
 	// one written, of generation queueWrote; queueGen, guarded by mu,
 	// numbers each look at the queues, so an older one never lands last.
-	queueMu     sync.Mutex
-	queueSaved  []byte
-	queueWrote  uint64
-	queueGen    uint64
-	turnLocksMu sync.Mutex
-	turnLocks   map[string]*turnLockEntry // per-workspace turn checkpoint/end/drop lock
+	queueMu         sync.Mutex
+	queueSaved      []byte
+	queueWrote      uint64
+	queueGen        uint64
+	turnLocksMu     sync.Mutex
+	turnLocks       map[string]*turnLockEntry // per-workspace turn checkpoint/end/drop lock
+	paneCheckpoints map[string]*string        // the prompt hook's checkpoint per pane, guarded by mu
 
 	history map[string]cachedHistory // guarded by mu; routine saves reuse these blobs
 
@@ -526,9 +530,9 @@ func Defaults() Options {
 		WebPath:           web.Path(),
 		Split:             layout.Split,
 		Remove:            layout.Remove,
-		Checkpoint:        gitstat.Checkpoint,
+		Checkpoint:        configuredCheckpoint,
 		DropTurns:         gitstat.DropTurns,
-		EndTurn:           gitstat.EndTurn,
+		EndTurnAt:         gitstat.EndTurnAt,
 
 		StartupPerAgentDelay: setting(config.Path(), func(s config.Settings) time.Duration { return s.StartupPerAgentDelay }),
 
@@ -2297,6 +2301,7 @@ func (d *Daemon) dropPane(id string) Pane {
 	delete(d.park.stalled, id)
 	delete(d.park.keys, id)
 	delete(d.history, id)
+	delete(d.paneCheckpoints, id)
 	delete(d.sizes, id)
 	delete(d.inputs, id)
 	delete(d.holds, id)
@@ -2674,6 +2679,7 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 	}
 	forkSource := sid != "" && sid == store.ForkSource(*p)
 	if !subagent && sid != "" && sid != p.SessionID && !forkSource {
+		delete(d.paneCheckpoints, p.ID)
 		delete(d.phoneSettings, p.ID)
 		delete(d.statuslines, p.ID)
 		p.SessionID, p.Prompt, p.Transcript, changed = sid, "", "", true // a new session reports its own file
@@ -2725,14 +2731,22 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		}
 	}
 	var turnDir, turnWS string // a tab to checkpoint once d.mu is free
+	var pendingCheckpoint *string
 	if !subagent && d.o.Checkpoint != nil && agent.Prompt(m.Provider, m.Payload) != "" {
 		if w := d.workspace(p.WorkspaceID); w != nil {
 			turnDir, turnWS = d.st.LivePath(*w), w.ID
+			if d.paneCheckpoints == nil {
+				d.paneCheckpoints = make(map[string]*string)
+			}
+			pendingCheckpoint = new(string)
+			d.paneCheckpoints[p.ID] = pendingCheckpoint
 		}
 	}
-	var endWS string // a tab whose turn end to take once d.mu is free
-	if !subagent && d.o.EndTurn != nil && agent.Stopped(m.Payload) {
-		endWS = p.WorkspaceID
+	var endWS, endCheckpoint string
+	if !subagent && agent.Stopped(m.Payload) {
+		if checkpoint := d.paneCheckpoints[p.ID]; checkpoint != nil {
+			endWS, endCheckpoint = p.WorkspaceID, *checkpoint
+		}
 	}
 	if !subagent && agent.Stopped(m.Payload) {
 		go d.headlineSoon(p.ID)
@@ -2778,10 +2792,13 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		// The hook is answered once the snapshot is taken, so the turn's
 		// first edits stay out of it. pitwall hook waits a little longer
 		// for a prompt.
-		d.checkpointWait(turnDir, turnWS)
+		rev := d.checkpointWait(turnDir, turnWS)
+		d.mu.Lock()
+		*pendingCheckpoint = rev
+		d.mu.Unlock()
 	}
 	if endWS != "" {
-		d.turnEnd(endWS) // before the hook returns, so edits after it count as the user's
+		d.turnEnd(endWS, endCheckpoint) // before the hook returns, so edits after it count as the user's
 	}
 	return nil
 }
@@ -2860,6 +2877,7 @@ func (d *Daemon) checkpoint(dir, ws string) string {
 	rev, err := d.o.Checkpoint(ctx, dir, ws)
 	if err != nil {
 		log.Printf("tab %s: checkpoint: %q", ws, err)
+		return ""
 	}
 	return rev
 }

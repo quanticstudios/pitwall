@@ -231,6 +231,12 @@ func commitTreeWith(ctx context.Context, r runner, root, parent, tree, msg strin
 // drops the checkpoints past the latest KeepTurns and the redo snapshot,
 // which was the turn before's. It returns the checkpoint's commit.
 func Checkpoint(ctx context.Context, worktree, ws string) (string, error) {
+	return CheckpointWithRetention(ctx, worktree, ws, KeepTurns)
+}
+
+// CheckpointWithRetention snapshots a turn and retains the most recent keep
+// checkpoints and their endpoints. Zero keeps every checkpoint.
+func CheckpointWithRetention(ctx context.Context, worktree, ws string, keep int) (string, error) {
 	prefix, err := turnsRef(ws)
 	if err != nil {
 		return "", err
@@ -269,8 +275,8 @@ func Checkpoint(ctx context.Context, worktree, ws string) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "create %s%d %s\n", prefix, n, rev)
 	for _, t := range list {
-		if t.n <= n-KeepTurns {
-			fmt.Fprintf(&b, "delete %s\n", t.name)
+		if keep > 0 && t.n <= n-keep {
+			fmt.Fprintf(&b, "delete %s\ndelete %s-end\n", t.name, t.name)
 		}
 	}
 	if redo.name != "" {
@@ -287,8 +293,21 @@ func Checkpoint(ctx context.Context, worktree, ws string) (string, error) {
 
 // EndTurn snapshots worktree's files as tab ws's turn end, once its agent
 // ends a turn, so a rewind can tell the turn's changes from those made
-// after it, which no checkpoint holds. The next Checkpoint drops it.
+// after it, which no checkpoint holds. Completed turn diffs retain that
+// endpoint until the associated checkpoint is dropped.
 func EndTurn(ctx context.Context, worktree, ws string) (string, error) {
+	return endTurn(ctx, worktree, ws, "")
+}
+
+// EndTurnAt records a turn end only while its checkpoint is still the latest.
+func EndTurnAt(ctx context.Context, worktree, ws, checkpoint string) (string, error) {
+	if checkpoint == "" {
+		return "", nil
+	}
+	return endTurn(ctx, worktree, ws, checkpoint)
+}
+
+func endTurn(ctx context.Context, worktree, ws, checkpoint string) (string, error) {
 	prefix, err := turnsRef(ws)
 	if err != nil {
 		return "", err
@@ -302,6 +321,13 @@ func EndTurn(ctx context.Context, worktree, ws string) (string, error) {
 		return "", fmt.Errorf("%s is not in a git repository", worktree)
 	}
 	root := gitPath(strings.TrimSuffix(rootOut, "\n"))
+	list, _, err := turnsWith(ctx, r, root, prefix)
+	if err != nil {
+		return "", err
+	}
+	if checkpoint != "" && (len(list) == 0 || list[len(list)-1].rev != checkpoint) {
+		return "", nil
+	}
 	parent, err := headWith(ctx, r, root)
 	if err != nil {
 		return "", err
@@ -314,7 +340,13 @@ func EndTurn(ctx context.Context, worktree, ws string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, err = r.git(ctx, root, "update-ref", prefix+"end", rev)
+	var refs strings.Builder
+	fmt.Fprintf(&refs, "update %send %s\n", prefix, rev)
+	if len(list) > 0 {
+		last := list[len(list)-1]
+		fmt.Fprintf(&refs, "verify %s %s\nupdate %s-end %s\n", last.name, last.rev, last.name, rev)
+	}
+	_, err = r.gitWith(ctx, root, nil, refs.String(), "update-ref", "--stdin")
 	return rev, err
 }
 
@@ -434,7 +466,7 @@ func CheckpointNear(ctx context.Context, worktree, ws string, at time.Time) (str
 // is a renamed or copied file's old path.
 type Change struct{ Path, From, Status string }
 
-var statuses = map[byte]string{'A': "added", 'D': "deleted", 'M': "modified", 'R': "renamed", 'C': "copied", 'T': "type-changed"}
+var statuses = map[byte]string{'A': "added", 'D': "deleted", 'M': "modified", 'R': "renamed", 'C': "copied", 'T': "type-changed", 'U': "unmerged"}
 
 // CheckpointDiff is the change from a to b in worktree's repository, each
 // a checkpoint's commit or "" for the files now, as a patch with three
@@ -470,9 +502,16 @@ func nameStatus(ctx context.Context, root, a, b string) ([]Change, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseNameStatus(out), nil
+}
+
+func parseNameStatus(out string) []Change {
 	var files []Change
 	f := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	for i := 0; i+1 < len(f); i += 2 {
+		if f[i] == "" {
+			break
+		}
 		c := Change{Status: statuses[f[i][0]], Path: f[i+1]}
 		if f[i][0] == 'R' || f[i][0] == 'C' {
 			if i+2 >= len(f) {
@@ -483,7 +522,7 @@ func nameStatus(ctx context.Context, root, a, b string) ([]Change, error) {
 		}
 		files = append(files, c)
 	}
-	return files, nil
+	return files
 }
 
 // UndoTurn puts worktree's files back as they were at tab ws's latest
@@ -571,7 +610,7 @@ func rewindAt(ctx context.Context, worktree, ws, rev string) (rewind, error) {
 		return r, err
 	}
 	if r.i = slices.IndexFunc(r.list, func(t turnRef) bool { return t.rev == rev }); r.i < 0 {
-		return r, fmt.Errorf("the turn's checkpoint is gone: a tab keeps its last %d", KeepTurns)
+		return r, errors.New("the turn's checkpoint is gone")
 	}
 	if err := onHead(ctx, r.root, r.list[r.i].parent); err != nil {
 		return r, err
@@ -627,8 +666,9 @@ func RewindTurn(ctx context.Context, worktree, ws, rev string, stash bool) (stri
 	}
 	last := r.list[r.i]
 	var refs strings.Builder
+	fmt.Fprintf(&refs, "delete %s-end\n", last.name)
 	for _, t := range r.list[r.i+1:] {
-		fmt.Fprintf(&refs, "delete %s\n", t.name)
+		fmt.Fprintf(&refs, "delete %s\ndelete %s-end\n", t.name, t.name)
 	}
 	if end, _ := endOf(ctx, r.root, r.prefix); end.rev != "" {
 		fmt.Fprintf(&refs, "delete %s\n", end.name) // rev's turn starts over

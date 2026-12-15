@@ -101,6 +101,8 @@ func typeSchema(t reflect.Type) map[string]any {
 		return typeSchema(t.Elem())
 	case reflect.Slice:
 		return map[string]any{"type": "array", "items": typeSchema(t.Elem())}
+	case reflect.Int:
+		return map[string]any{"type": "integer"}
 	case reflect.Float64:
 		return map[string]any{"type": "number"}
 	case reflect.Bool:

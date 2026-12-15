@@ -23,7 +23,7 @@ func forkDaemon(t *testing.T, spy *spyProvider, check bool) *Daemon {
 	o := f.options()
 	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: spy}
 	if check {
-		o.Checkpoint, o.EndTurn = gitstat.Checkpoint, gitstat.EndTurn
+		o.Checkpoint, o.EndTurnAt = gitstat.Checkpoint, gitstat.EndTurnAt
 	}
 	return newDaemon(t, o)
 }
@@ -243,15 +243,16 @@ func TestWebCheckpoints(t *testing.T) {
 	write("f.txt", "0\n")
 	gitIn(t, repo, "add", "-A")
 	gitIn(t, repo, "commit", "-m", "init")
-	d := forkDaemon(t, &spyProvider{}, true)
-	id := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
-	chatTurns(t, d, id, func(n int) {
+	spy := &spyProvider{edit: func(n int) {
 		if n == 1 {
 			write("f.txt", "x\n")
 		} else {
 			write("new.txt", "made by turn 2\n")
 		}
-	}, "one", "two")
+	}}
+	d := forkDaemon(t, spy, true)
+	id := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
+	chatTurns(t, d, id, nil, "one", "two")
 	one, two := chatTurnID(t, d, id, 0), chatTurnID(t, d, id, 1)
 	c := dialWeb(t, webOn(t, d), "aide")
 
