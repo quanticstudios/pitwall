@@ -2,15 +2,16 @@ package web
 
 // Git (docs/web-protocol.md, Git): a session's branches, status, commits,
 // pushes and pull requests. gitRequest is where they are authorized: reads
-// and protocol v0.5.0's plain mergePR work with any token; writes and
-// mergePR's options need the git.write scope, which only the token
-// `pitwall web token --grant git.write` adds to web.json carries. A
-// browser session, a paired phone and the plain web.json token never get it.
+// work with any token; writes, mergePR included, need the git.write scope,
+// which only the token `pitwall web token --grant git.write` adds to
+// web.json carries. A browser session, a paired phone and the plain
+// web.json token never get it.
 
 import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"slices"
 )
 
@@ -30,7 +31,7 @@ type Git interface {
 
 var (
 	gitReads  = []string{"listRefs", "gitStatus", "prChecks", "refreshPR"}
-	gitWrites = []string{"switchBranch", "createBranch", "gitStage", "gitCommit", "gitPush", "gitPull", "gitInit", "createPR", "editPR"}
+	gitWrites = []string{"switchBranch", "createBranch", "gitStage", "gitCommit", "gitPush", "gitPull", "gitInit", "createPR", "editPR", "mergePR"}
 )
 
 // GitRequest is every git command's keys; each reads its own. None names
@@ -81,23 +82,27 @@ func (s *Server) withGit(c *conn, caps []string) []string {
 	return slices.Concat(caps, gitReads, gitWrites, []string{GitScope})
 }
 
-// scoped reports whether r needs the git.write scope: every git write, and
-// a mergePR with an option. The reads and a plain mergePR do not.
-func scoped(r GitRequest) bool {
-	return slices.Contains(gitWrites, r.Type) || r.Type == "mergePR" && (r.Method != "" || r.Auto || r.DeleteBranch)
-}
-
-// gitRequest decodes a git command or mergePR and decides whether c may
-// send it; false when it has answered id already. A frame that does not
-// decode whole is refused before anything runs.
+// gitRequest decodes a git command and decides whether c may send it;
+// false when it has answered id already. A frame that does not decode
+// whole, or has a null key, is refused before anything runs.
 func (s *Server) gitRequest(c *conn, typ, id string, msg []byte) (GitRequest, bool) {
 	var r GitRequest
-	if err := json.Unmarshal(msg, &r); err != nil {
+	var keys map[string]json.RawMessage
+	err := json.Unmarshal(msg, &keys)
+	for k, v := range keys {
+		if string(v) == "null" {
+			err = errors.New(k + " is null")
+		}
+	}
+	if err == nil {
+		err = json.Unmarshal(msg, &r)
+	}
+	if err != nil {
 		c.reply(result(id, "invalid", typ+": "+err.Error()))
 		return r, false
 	}
 	r.Type = typ
-	if scoped(r) && !c.gitWrite {
+	if !slices.Contains(gitReads, typ) && !c.gitWrite {
 		c.reply(result(id, "refused", typ+" needs the git.write scope: connect with the token pitwall web token --grant git.write adds to web.json"))
 		return r, false
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/fake"
 	"github.com/quanticstudios/pitwall/internal/web"
@@ -177,27 +178,32 @@ func prRepo(t *testing.T, name string) string {
 	return dir
 }
 
-// TestGitPRWrites: createPR, editPR and mergePR's options run the gh
-// commands they should, each naming the tab's own repository, and an edit
-// or merge pins the pull request GitHub has for the checkout's branch:
-// two repositories with the same number each get their own, a number that
-// differs from the one shown, a checkout that moved to another branch and
-// a merge GitHub refuses all stop before anything is merged or deleted.
+// TestGitPRWrites: createPR, editPR and mergePR run the gh commands they
+// should, each naming the tab's own repository, and an edit or merge pins
+// the pull request GitHub has for the checkout's branch: two repositories
+// with the same number each get their own, a number that differs from the
+// one shown, a pull request shown for another repository than the
+// checkout's remote now names, a head pushed after the client looked, a
+// checkout that moved to another branch and a merge GitHub refuses all
+// stop before anything is merged or deleted; a merge GitHub only queues
+// keeps its branch.
 func TestGitPRWrites(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	a, b := prRepo(t, "a"), prRepo(t, "b")
 	var calls []string
 	views := map[string]int{"o/a": 9, "o/b": 9}
-	failMerge := false
+	failMerge, state, afterMerge, head := false, "OPEN", "MERGED", "abc"
 	f := &fakes{statsCalls: map[string]int{}}
 	o := f.options()
 	o.GH = func(_ context.Context, at string, args ...string) ([]byte, error) {
 		calls = append(calls, strings.Join(args, " "))
 		switch {
 		case args[0] == "pr" && args[1] == "view":
-			return json.Marshal(map[string]any{"number": views[args[4]], "state": "OPEN", "headRefName": args[2], "headRefOid": "abc", "isCrossRepository": false})
+			return json.Marshal(map[string]any{"number": views[args[4]], "state": state, "headRefName": "fix", "headRefOid": head, "isCrossRepository": false})
 		case args[0] == "pr" && args[1] == "merge" && failMerge:
 			return nil, errors.New(`GraphQL: Required status check "ci" is failing`)
+		case args[0] == "pr" && args[1] == "merge":
+			state = afterMerge
 		}
 		return []byte("https://github.com/o/a/pull/9\n"), nil
 	}
@@ -206,9 +212,11 @@ func TestGitPRWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.st.Workspaces = []model.Workspace{{ID: "w", Path: a, Branch: "fix"}, {ID: "w2", Path: b, Branch: "fix"}}
-	open := model.PR{Number: 9, State: model.PROpen, Head: "abc", Checks: []model.Check{
+	open := model.PR{Number: 9, State: model.PROpen, Head: "abc", URL: "https://github.com/o/a/pull/9", Checks: []model.Check{
 		{Name: "ci", State: model.CheckFail, Status: "action-required", URL: "https://ci", Started: time.Unix(1, 0)}}}
-	d.st.PRs = map[string]model.PR{"w": open, "w2": open}
+	openB := open
+	openB.URL = "https://github.com/O/B/pull/9"
+	d.st.PRs = map[string]model.PR{"w": open, "w2": openB}
 	d.prs.seen = map[string]*prSeen{prKey(a, "fix"): {err: forge.ErrRateLimited}}
 	h := chatHub{d}
 	ctx := context.Background()
@@ -234,9 +242,34 @@ func TestGitPRWrites(t *testing.T) {
 		}
 	}
 	want := []string{"pr create --repo o/a --head fix --title Fix it --body Why --draft", view("o/a"), "pr ready 9 --repo o/a",
-		view("o/b"), "pr merge 9 --repo o/b --rebase --match-head-commit abc", "api --method DELETE repos/o/b/git/refs/heads/fix"}
+		view("o/b"), "pr merge 9 --repo o/b --rebase --match-head-commit abc", "pr view 9 --repo o/b --json state", "api --method DELETE repos/o/b/git/refs/heads/fix"}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("gh calls\n%q\nwant\n%q", calls, want)
+	}
+	state = "OPEN"
+
+	calls, afterMerge = nil, "OPEN"
+	if data, err := h.prWrite(ctx, web.GitRequest{Type: "mergePR", DeleteBranch: true}, a, "w", nil); err != nil || data["queued"] != true || len(calls) != 3 || strings.Contains(strings.Join(calls, "\n"), "DELETE") {
+		t.Fatalf("merge GitHub queues: %v %v, gh %q", data, err, calls)
+	}
+	state, afterMerge = "OPEN", "MERGED"
+
+	calls, head = nil, "def"
+	for _, r := range []web.GitRequest{{Type: "mergePR"}, {Type: "mergePR", ExpectedHead: "abc"}} {
+		if _, err := h.prWrite(ctx, r, a, "w", nil); code(err) != "conflict" || !slices.Equal(calls, []string{view("o/a")}) {
+			t.Fatalf("merge of a head the client did not see (%+v): %v, gh %q", r, err, calls)
+		}
+		calls = nil
+	}
+	if _, err := h.prWrite(ctx, web.GitRequest{Type: "mergePR", ExpectedHead: "def"}, a, "w", nil); err != nil || !strings.Contains(strings.Join(calls, "\n"), "--match-head-commit def") {
+		t.Fatalf("merge of the expectedHead: %v, gh %q", err, calls)
+	}
+	state, head = "OPEN", "abc"
+
+	exec.Command("git", "-C", b, "remote", "set-url", "origin", "https://github.com/o/c.git").Run()
+	views["o/c"], calls = 9, nil
+	if _, err := h.prWrite(ctx, web.GitRequest{Type: "mergePR"}, b, "w2", nil); code(err) != "conflict" || len(calls) != 0 {
+		t.Fatalf("merge after the checkout's remote changed: %v, gh %q", err, calls)
 	}
 
 	merge := web.GitRequest{Type: "mergePR", DeleteBranch: true}
@@ -265,29 +298,40 @@ func TestGitPRWrites(t *testing.T) {
 	}
 }
 
-// TestRefreshPRBatchPoller: refreshPR makes the tab's pull request due now
-// with a poller that reads only in batches, as with one per branch.
+// TestRefreshPRBatchPoller: with a poller that reads only in batches, the
+// poll loop runs, and refreshPR has it read the tab's pull request again
+// at once, as with one per branch.
 func TestRefreshPRBatchPoller(t *testing.T) {
 	o := (&fakes{statsCalls: map[string]int{}}).options()
 	o.PR = nil
-	o.PRs = func(context.Context, []string) map[string]forge.Result { return nil }
+	o.PRTick = time.Hour
+	polled := make(chan []string, 4)
+	o.PRs = func(_ context.Context, dirs []string) map[string]forge.Result {
+		polled <- dirs
+		return map[string]forge.Result{"/repo": {PR: &model.PR{Number: 1, State: model.PROpen}}}
+	}
 	d, err := NewWith(o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.st.Workspaces = []model.Workspace{{ID: "w", Path: "/repo", Branch: "fix"}}
-	seen := &prSeen{at: time.Now()}
-	d.prs.seen[prKey("/repo", "fix")] = seen
-	d.mu.Lock()
-	d.pokePR("w")
-	d.mu.Unlock()
-	select {
-	case <-d.prs.wake:
-	default:
-		t.Fatal("refreshPR did not wake the poller")
-	}
-	if !seen.at.IsZero() {
-		t.Fatal("refreshPR left the pull request not due")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go d.prLoop(ctx)
+	for i := range 2 {
+		select {
+		case dirs := <-polled:
+			if !slices.Equal(dirs, []string{"/repo"}) {
+				t.Fatalf("poll %d read %v", i, dirs)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("poll %d did not run", i)
+		}
+		if i == 0 {
+			d.mu.Lock()
+			d.pokePR("w")
+			d.mu.Unlock()
+		}
 	}
 }
 
@@ -295,7 +339,8 @@ func TestRefreshPRBatchPoller(t *testing.T) {
 // checkout's lease. A turn sent while a write holds it waits in the queue
 // and starts when the write ends; a write while a turn is being admitted
 // answers busy; and a write sees a running turn from the chat's own
-// snapshot before the list has caught up.
+// snapshot before the list has caught up. A chat with no live driver, as
+// after a restart, starts its queued turn too.
 func TestGitTurnLease(t *testing.T) {
 	dir, _ := originRepo(t)
 	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, chatProvider(fake.Options{}))
@@ -329,6 +374,21 @@ func TestGitTurnLease(t *testing.T) {
 	release()
 	waitTurns(t, h, chat, 2)
 
+	// The same with no live driver, as after a restart: the turn still
+	// starts once the write ends.
+	d.mu.Lock()
+	c := d.chats[chat]
+	d.mu.Unlock()
+	c.run(func() { c.stop("test") })
+	if release, ok = leases.write(checkout); !ok {
+		t.Fatal("the checkout's lease is held")
+	}
+	if r := g.call(map[string]any{"type": "send", "sessionId": chat, "text": "third"}); r["ok"] != true {
+		t.Fatalf("send to a stopped chat: %v", r)
+	}
+	release()
+	waitTurns(t, h, chat, 3)
+
 	// A turn's admission first: the write answers busy.
 	release, ok = leases.turn(checkout, nil)
 	if !ok {
@@ -340,9 +400,6 @@ func TestGitTurnLease(t *testing.T) {
 	release()
 
 	// A running turn the list does not show yet still blocks the write.
-	d.mu.Lock()
-	c := d.chats[chat]
-	d.mu.Unlock()
 	c.run(func() { c.snap.SessionState = session.StateRunning })
 	if r := g.call(map[string]any{"type": "createBranch", "sessionId": chat, "branch": "fix"}); r["code"] != "busy" {
 		t.Fatalf("createBranch while the chat's turn runs: %v", r)
@@ -350,6 +407,37 @@ func TestGitTurnLease(t *testing.T) {
 	c.run(func() { c.snap.SessionState = session.StateReady })
 	if r := g.call(map[string]any{"type": "createBranch", "sessionId": chat, "branch": "fix"}); r["ok"] != true {
 		t.Fatalf("createBranch once idle: %v", r)
+	}
+}
+
+// TestPaneSendGitLease: a prompt for an agent's pane waits in its queue
+// while a git write holds its checkout, is typed once the write ends, and
+// then keeps writes out until the agent has had time to say it works.
+func TestPaneSendGitLease(t *testing.T) {
+	d, p := agyPaneDaemon(t, model.StateCompleted, agyScreenFixture(t, "antigravity-idle.txt"))
+	cwd := t.TempDir()
+	d.mu.Lock()
+	d.st.Panes[0].Cwd = cwd
+	d.mu.Unlock()
+	checkout := checkoutOf(context.Background(), cwd)
+	release, ok := leases.write(checkout)
+	if !ok {
+		t.Fatal("the checkout's lease is held")
+	}
+	r, _ := d.chatRequest(context.Background(), proto.ChatSend{Chat: "a", Text: "add a test"})
+	if res := r.(proto.ChatResult); res.Code != "" {
+		t.Fatalf("send while a git write runs: %+v", res)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := p.got(); got != "" {
+		t.Fatalf("typed %q while a git write ran", got)
+	}
+	release()
+	if got := gotAfter(t, p, 0, len("add a test")); !strings.Contains(got, "add a test") {
+		t.Fatalf("typed %q after the write ended", got)
+	}
+	if _, ok := leases.write(checkout); ok {
+		t.Fatal("a git write started right after a prompt was sent")
 	}
 }
 

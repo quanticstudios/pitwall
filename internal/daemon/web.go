@@ -810,26 +810,6 @@ func (h chatHub) Prompt(ctx context.Context, ws, what string) (string, error) {
 	return text, forgeError(err)
 }
 
-func (h chatHub) Merge(ctx context.Context, ws string) error {
-	if h.d.o.Merge == nil {
-		return chatError{"unsupported", "this pitwall cannot merge"}
-	}
-	dir, pr, err := h.pr(ws)
-	if err != nil {
-		return err
-	}
-	if pr.State != model.PROpen {
-		return chatError{"conflict", fmt.Sprintf("pull request #%d is %s", pr.Number, pr.State)}
-	}
-	if err := h.d.o.Merge(ctx, dir, pr.Number); err != nil {
-		return forgeError(err)
-	}
-	h.d.mu.Lock()
-	h.d.pokePR(ws)
-	h.d.mu.Unlock()
-	return nil
-}
-
 // forgeError is a failed gh call as the web answers it: code forge, with
 // gh's words.
 func forgeError(err error) error {

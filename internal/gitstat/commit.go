@@ -265,8 +265,9 @@ func CheckPaths(root string, paths []string) error {
 
 // CommitPaths commits in worktree, which must be on branch: with paths,
 // those paths as they are on disk and nothing else staged; without, what
-// is staged. It returns the new commit.
-func CommitPaths(ctx context.Context, worktree, branch, message string, paths []string) (string, error) {
+// is staged. It returns the new commit. A refused commit leaves the index
+// as it found it.
+func CommitPaths(ctx context.Context, worktree, branch, message string, paths []string) (head string, err error) {
 	root, err := root(ctx, worktree, true)
 	if err != nil {
 		return "", err
@@ -285,6 +286,24 @@ func CommitPaths(ctx context.Context, worktree, branch, message string, paths []
 		if err := allowed(ctx, args); err != nil {
 			return "", err
 		}
+		out, gerr := r.git(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+		if gerr != nil {
+			return "", gerr
+		}
+		index := strings.TrimSpace(out)
+		saved, rerr := os.ReadFile(index)
+		if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			return "", rerr
+		}
+		defer func() {
+			switch {
+			case err == nil:
+			case rerr != nil:
+				os.Remove(index)
+			default:
+				os.WriteFile(index, saved, 0o644)
+			}
+		}()
 		if err := StageFiles(ctx, root, paths, false); err != nil {
 			return "", err
 		}
@@ -292,7 +311,7 @@ func CommitPaths(ctx context.Context, worktree, branch, message string, paths []
 	if _, err := r.write(ctx, root, message, args...); err != nil {
 		return "", err
 	}
-	head, err := r.git(ctx, root, "rev-parse", "HEAD")
+	head, err = r.git(ctx, root, "rev-parse", "HEAD")
 	return strings.TrimSpace(head), err
 }
 
@@ -305,7 +324,8 @@ type PushOptions struct {
 // Push pushes worktree's branch to the branch of the same name on its
 // remote, and makes that its upstream. It never forces, and refuses the
 // default branch of the repository it pushes to, which it asks that
-// repository for: it does not push when it cannot tell.
+// repository for: it does not push when it cannot tell, nor to a remote
+// with more than one push URL.
 func Push(ctx context.Context, worktree string, o PushOptions) error {
 	root, err := root(ctx, worktree, false)
 	if err != nil {
@@ -317,11 +337,15 @@ func Push(ctx context.Context, worktree string, o PushOptions) error {
 	}
 	remote := pushRemote(ctx, r, root, o.Branch)
 	// why: branch.<name>.remote may hold a bare URL; push only to a remote gitStatus can show.
-	out, err := r.git(ctx, root, "remote", "get-url", "--push", "--", remote)
+	out, err := r.git(ctx, root, "remote", "get-url", "--push", "--all", "--", remote)
 	if err != nil {
 		return fmt.Errorf("%s is not a remote of this repository", remote)
 	}
 	u := strings.TrimSpace(out)
+	// why: git pushes to every push URL, and only one's default branch is checked.
+	if strings.Contains(u, "\n") {
+		return fmt.Errorf("remote %s has more than one push URL: pitwall pushes to one", remote)
+	}
 	if o.URL != "" && RedactURL(u) != o.URL {
 		return fmt.Errorf("remote %s does not push to %s", remote, o.URL)
 	}
@@ -416,7 +440,8 @@ func FetchBase(ctx context.Context, repoRoot, base string) (string, error) {
 		return "", err
 	}
 	ref := "refs/remotes/origin/" + branch
-	_, err := r.gitWith(ctx, repoRoot, quiet, "", "fetch", "--no-recurse-submodules", "--no-tags", "origin", "+refs/heads/"+branch+":"+ref)
+	// why: an empty --refmap keeps remote.origin.fetch from also updating what it maps the branch to.
+	_, err := r.gitWith(ctx, repoRoot, quiet, "", "fetch", "--no-recurse-submodules", "--no-tags", "--refmap=", "origin", "+refs/heads/"+branch+":"+ref)
 	return ref, err
 }
 

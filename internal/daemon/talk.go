@@ -829,6 +829,16 @@ func (d *Daemon) deliver(pane string) {
 	if err != nil {
 		return
 	}
+	d.mu.Lock()
+	cwd := ""
+	if pi := slices.IndexFunc(d.st.Panes, func(sp model.Pane) bool { return sp.ID == pane }); pi >= 0 {
+		cwd = d.st.Panes[pi].Cwd
+	}
+	d.mu.Unlock()
+	checkout := ""
+	if cwd != "" {
+		checkout = checkoutOf(context.Background(), cwd)
+	}
 	var snap vt.Grid
 	d.mu.Lock()
 	_, needSnap := d.resumed[pane]
@@ -922,6 +932,20 @@ func (d *Daemon) deliver(pane string) {
 		}
 		d.mu.Unlock()
 		return
+	}
+	// A letter starts a turn: a git write in the checkout keeps it queued until the write ends (lease.go).
+	if checkout != "" {
+		release, ok := leases.turn(checkout, func() { d.mu.Lock(); d.wake(pane, 0); d.mu.Unlock() })
+		if !ok {
+			if !l.waitDelivery && l.notify != nil {
+				notifyLetter(l.notify, sendOutcome{queued: true, reason: "a git command runs in this checkout"})
+				q[i].notify = nil
+			}
+			d.mu.Unlock()
+			return
+		}
+		// shortcut: holds the checkout a fixed paneAdmit after typing, not until the agent's hook says it works; wire the hook if writes answer busy too often.
+		time.AfterFunc(paneAdmit, release)
 	}
 	n := 1
 	if l.chat != "" {

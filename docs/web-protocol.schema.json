@@ -1851,6 +1851,10 @@
             },
             "prChecks": {
               "$ref": "#/$defs/prChecksData"
+            },
+            "queued": {
+              "type": "boolean",
+              "description": "mergePR with deleteBranch: true when GitHub queued the merge, or pitwall could not see it merged, so the branch was kept."
             }
           },
           "additionalProperties": false
@@ -3930,7 +3934,7 @@
       "additionalProperties": false
     },
     "mergePR": {
-      "description": "Merges the chat's pull request by [git] merge_method, or by method. Any token may send it with no option, as in v0.5.0; method, auto and deleteBranch need git.write, and pin the pull request and its head commit.",
+      "description": "Merges the chat's pull request by [git] merge_method, or by method. Needs git.write in every form: a token without it, which v0.5.0 let merge, is refused. Pins the repository, the pull request and its head commit; a key that is null is invalid.",
       "type": "object",
       "required": [
         "type",
@@ -3961,7 +3965,11 @@
         },
         "deleteBranch": {
           "type": "boolean",
-          "description": "Delete the branch on GitHub after the merge."
+          "description": "Delete the branch on GitHub after the merge, once GitHub says it merged."
+        },
+        "expectedHead": {
+          "type": "string",
+          "description": "The head commit the client shows; the merge refuses another. Left out, the head of the pull request pitwall last sent."
         }
       },
       "additionalProperties": false

@@ -105,7 +105,7 @@ each check's detail in the session list ([prChecks](#prchecks)).
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR"]}
 ```
 
 `capabilities` lists the command types and optional features this
@@ -463,7 +463,9 @@ the worktree from that pull request of origin, which must be on GitHub,
 on a branch `pr-<number>`, with the worktree named `pr-<number>` unless
 `worktree` names it; it takes no `branch`, `base` or `fetchBase`. A
 combination that cannot mean anything answers `invalid`, and a fetch
-that fails answers `conflict`. `name` is the tab's name. The daemon picks the chat id and
+that fails, or takes more than 2 minutes, answers `conflict`. Neither
+fetch prompts for a password or updates a branch `remote.origin.fetch`
+maps it to. `name` is the tab's name. The daemon picks the chat id and
 puts the tab in the pitwall session the user used last.
 When a permission check refuses the start, Pitwall removes the new worktree
 if Git can remove it safely. If the worktree has changes, the response names
@@ -1349,30 +1351,43 @@ sends it with `send`, or starts a chat with it as `prompt`; pitwall's
 {"type": "result", "id": "23", "ok": true}
 ```
 
-It runs `gh pr merge <number> --<[git] merge_method>` in the tab's folder
-and polls the pull request again at once, so the list shows it merged. It
-answers `conflict` when the pull request is not open. Confirming is the
-client's, as pitwall's merge dialog is.
+It runs `gh pr merge <number> --repo <owner/name> --<[git] merge_method>
+--match-head-commit <head>` in the tab's folder and polls the pull request
+again at once, so the list shows it merged. It answers `conflict` when the
+pull request is not open. Confirming is the client's, as pitwall's merge
+dialog is.
 
-Any token may send it in this form, as in v0.5.0. A frame whose keys do
-not decode, such as `"auto": "true"`, answers `invalid`, and nothing
-merges. With the [git.write scope](#git) it also takes options:
+It is a [git write](#git) and needs the git.write scope in every form.
+This changes v0.5.0, where any token could send it: a v0.5.0 client
+connected with the plain token gets `refused`, a result v0.5.0's schema
+already has, and nothing merges. A server that serves no git commands
+answers `unsupported`. A frame whose keys do not decode, such as
+`"auto": "true"`, or that has a key set to `null`, answers `invalid`, and
+nothing merges. It also takes options:
 
 ```json
-{"type": "mergePR", "id": "24", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "method": "rebase", "auto": false, "deleteBranch": true}
+{"type": "mergePR", "id": "24", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "method": "rebase", "auto": false, "deleteBranch": true, "expectedHead": "eb7213d2f00d4e1c9a0b5c6d7e8f9a0b1c2d3e4f"}
+```
+
+```json
+{"type": "result", "id": "24", "ok": true, "data": {"queued": true}}
 ```
 
 `method` is `merge`, `squash` or `rebase` in place of `[git]
 merge_method`. `auto` merges once the checks pass (`gh pr merge --auto`).
-`deleteBranch` deletes the branch on GitHub after the merge, and leaves
-the local checkout alone; with `auto` it answers `unsupported`. With any
-of the three, the merge is a [git write](#git): it needs the scope
-(`refused` without it), runs that section's checks, and pins the pull
-request as [editPR](#createpr-editpr-and-refreshpr) does, its head commit
-included (`--match-head-commit`), so a push after the client looked does
-not merge unseen. GitHub's branch rules decide whether it merges: pitwall
-never passes `--admin`, and a refused merge deletes nothing. A server
-that serves no git commands answers options `unsupported`.
+`deleteBranch` deletes the branch on GitHub once GitHub says the pull
+request merged, and leaves the local checkout alone; with `auto` it
+answers `unsupported`. When GitHub only queues the merge, as a merge
+queue does, or pitwall cannot see it merged, the branch stays and `data`
+has `queued: true`. `expectedHead` is the head commit the client shows.
+
+Every merge runs the [git write](#git) checks and pins the pull request
+as [editPR](#createpr-editpr-and-refreshpr) does. It also pins its head
+commit: GitHub's head must be `expectedHead`, or without it the `head`
+pitwall last sent in the list, else `conflict`, so a push after the
+client looked does not merge unseen. pitwall passes that commit to
+`--match-head-commit`. GitHub's branch rules decide whether it merges:
+pitwall never passes `--admin`, and a refused merge deletes nothing.
 
 <a id="control"></a>
 ## Control
@@ -1938,9 +1953,7 @@ Who may send what:
 | Command | Plain token, browser session, paired phone | `gitWriteToken` |
 | --- | --- | --- |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR` | yes | yes |
-| `mergePR` with no option | yes, as in v0.5.0 | yes |
-| `mergePR` with `method`, `auto` or `deleteBranch` | `refused` | yes |
-| every other command in this section | `refused` | yes |
+| every other command in this section, and `mergePR` | `refused` | yes |
 
 The reads show what the session list already shows any token (the pull
 request, its checks) plus the checkout's branch, files and redacted push
@@ -1963,9 +1976,11 @@ Before a write, pitwall checks three things, in this order:
 - No other git write runs in the checkout; else `busy`.
 - No chat or agent pane in the same checkout has a turn running,
   the chat's own included; else `busy`, naming them. The write and the
-  chats' turns share one lease per checkout: a turn that would start
-  while the write runs waits in its chat's queue and starts when the
-  write ends, and a write sent while a turn is starting answers `busy`.
+  turns share one lease per checkout: a turn that would start while the
+  write runs, in a chat or as a prompt typed into an agent's pane, waits
+  in its queue and starts when the write ends, and a write sent while a
+  turn is starting answers `busy`. A prompt typed into an agent's pane
+  keeps writes out for 5 seconds, time for the agent to report it works.
 - In a guarded tab, each command the write runs, exactly as it runs it
   (such as `git add -A -- notes.txt`, `git commit --file=- --only --
   notes.txt` or `gh pr merge 241 --repo o/r --squash --match-head-commit
@@ -2041,8 +2056,9 @@ pitwall refuses one that leaves the repository, through `..` or a
 symbolic link. `gitStage` stages paths as they are on disk, a deleted one
 as gone; with `unstage` it puts them back as HEAD has them. `gitCommit`
 with `paths` commits those paths as they are on disk and leaves anything
-else staged as it is; without `paths` it commits what is staged. It
-refuses when the checkout is not on `expectedBranch`, the branch the
+else staged as it is; without `paths` it commits what is staged. A
+commit git refuses, such as one with an empty message, leaves the index
+as it found it. It refuses when the checkout is not on `expectedBranch`, the branch the
 client shows. A repository whose own config sets a filter (`git-crypt`)
 refuses both: do that in a terminal.
 
@@ -2063,7 +2079,9 @@ refuses the default branch of the repository it pushes to, which it asks
 that repository for (`git ls-remote --symref`) rather than trusting a
 local `origin/HEAD` that can be stale or missing, and it refuses `main`
 and `master`: changes reach those through a pull request. When that
-repository does not say which branch is its default, it does not push. `expectedUrl` and
+repository does not say which branch is its default, it does not push,
+nor to a remote with more than one push URL, since git would push to
+each and pitwall asks only one for its default. `expectedUrl` and
 `expectedHead`, from `gitStatus`, pin where it pushes and what; the push
 refuses when either moved. `gitPull` fast-forwards the branch to its
 upstream and refuses when it would merge or rebase.
@@ -2101,10 +2119,11 @@ the default one; `base` is the repository's default when left out.
 draft. Both poll the pull request again, so `sessionsChanged` shows it.
 Every `gh` they run names the repository with `--repo`: the one pitwall's
 own pull request poll reads for the checkout, never `GH_REPO` or a
-repository `gh` would pick itself. `editPR` and a `mergePR` with options
-first check that the checkout is still on the tab's branch, then ask
-GitHub for that branch's pull request, and answer `conflict` when it is
-not the open one the client saw by number. `refreshPR` only does that
+repository `gh` would pick itself. `editPR` and `mergePR` first check
+that the checkout is still on the tab's branch and that the pull request
+the client saw is in that repository, by its URL. Then they ask GitHub
+for that branch's pull request, and answer `conflict` when it is not the
+open one the client saw by number. `refreshPR` only does that
 poll, with no `gh` call of its own; it answers `unsupported` when this
 pitwall does not poll pull requests.
 
@@ -2150,7 +2169,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | `ambiguous` | a [control](#control) address or session matches more than one |
 | `remote` | a control address names a tab on another host, or a request would act on a worker or lane there |
 | `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started |
-| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git) or a `mergePR` option without the `git.write` scope, or one the guard denies |
+| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git), `mergePR` included, without the `git.write` scope, or one the guard denies |
 | `jev` | deprecated: this server never sends it |
 
 A client treats a code it does not know as a failure with `message` to

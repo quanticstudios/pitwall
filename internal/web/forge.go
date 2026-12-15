@@ -2,7 +2,8 @@ package web
 
 // Pull requests (docs/web-protocol.md, Pull requests): the pull request of
 // each chat's tab rides on its list entry, and three commands read its
-// review, build pitwall's message to the agent, and merge it.
+// review and build pitwall's message to the agent; mergePR is a git write
+// (git.go).
 
 import (
 	"context"
@@ -28,11 +29,9 @@ type Forge interface {
 	// Prompt is what Send failures (what "failures") or Send review
 	// comments ("review") sends the tab's agent, "" with nothing to send.
 	Prompt(ctx context.Context, workspace, what string) (string, error)
-	// Merge merges the tab's pull request by [git] merge_method.
-	Merge(ctx context.Context, workspace string) error
 }
 
-var forgeCommands = []string{"reviewThreads", "prPrompt", "mergePR"}
+var forgeCommands = []string{"reviewThreads", "prPrompt"}
 
 // forgeTimeout bounds one forge command: gh reads every failed log.
 const forgeTimeout = 3 * time.Minute
@@ -69,11 +68,8 @@ type prCheck struct {
 	CompletedAt time.Time        `json:"completedAt,omitzero"`
 }
 
-// entries are chats as the list sends them, with their tab's pull request
-// when Chats is a Forge.
-func (s *Server) entries(chats []model.Chat) []listed { return s.entriesFor(chats, false) }
-
-// entriesFor is entries, with each check's detail when rich.
+// entriesFor are chats as the list sends them, with their tab's pull
+// request when Chats is a Forge, and each check's detail when rich.
 func (s *Server) entriesFor(chats []model.Chat, rich bool) []listed {
 	var prs map[string]model.PR
 	if f, ok := s.Chats.(Forge); ok {
@@ -124,22 +120,6 @@ func (s *Server) forgeCommand(c *conn, typ, id string, msg []byte) bool {
 		c.reply(result(id, "invalid", typ+" needs a sessionId"))
 		return true
 	}
-	// A plain mergePR merges through Forge as in v0.5.0; its options need
-	// the scope (gitRequest) and run as a git write.
-	if typ == "mergePR" {
-		r, ok := s.gitRequest(c, typ, id, msg)
-		if !ok {
-			return true
-		}
-		if scoped(r) {
-			if g, isGit := s.Chats.(Git); isGit {
-				s.runGit(c, g, id, r)
-			} else {
-				c.reply(result(id, "unsupported", "this pitwall merges by [git] merge_method only, with no method, auto or deleteBranch"))
-			}
-			return true
-		}
-	}
 	if typ == "prPrompt" && m.What != "failures" && m.What != "review" {
 		c.reply(result(id, "invalid", `prPrompt's what is "failures" or "review"`))
 		return true
@@ -166,8 +146,6 @@ func (s *Server) forgeCommand(c *conn, typ, id string, msg []byte) bool {
 			var text string
 			text, err = f.Prompt(ctx, ws, m.What)
 			data = map[string]any{"text": text}
-		case "mergePR":
-			err = f.Merge(ctx, ws)
 		}
 		if err != nil {
 			c.reply(result(id, code(err), err.Error()))

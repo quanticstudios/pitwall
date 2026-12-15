@@ -218,10 +218,13 @@ type ghView struct {
 
 // prWrite opens, edits or merges the tab's pull request with gh. Every gh
 // names the repository the poller reads for dir (--repo), never one gh
-// would pick itself. An edit or merge first asks GitHub for the pull
-// request of the branch the checkout is on now and goes ahead only when
-// it is the one the client saw, open, on the tab's branch; a merge then
-// pins its head commit. check, when set, meets each gh write's arguments.
+// would pick itself. An edit or merge goes ahead only when the pull
+// request the client saw is in that repository, and GitHub's pull request
+// for the branch the checkout is on now is that one, open, on the tab's
+// branch; a merge also needs its head to be the commit the client saw
+// (expectedHead, else the one the client was sent) and pins it. A merge
+// that deletes the branch deletes it only once GitHub says it merged.
+// check, when set, meets each gh write's arguments.
 func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, check func([]string) error) (map[string]any, error) {
 	gh := h.d.o.GH
 	if gh == nil {
@@ -284,6 +287,8 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		return nil, chatError{"conflict", "the checkout is on " + cmp.Or(branch, "no branch") + " now, not the tab's " + tabBranch + ": wait for its pull request to update"}
 	case seen.State != model.PROpen:
 		return nil, chatError{"conflict", "pull request #" + strconv.Itoa(seen.Number) + " is " + string(seen.State)}
+	case !strings.EqualFold(urlRepo(seen.URL), repo):
+		return nil, chatError{"conflict", fmt.Sprintf("pull request #%d shown is in %s, not %s, where the checkout's branch is now: refresh it", seen.Number, cmp.Or(urlRepo(seen.URL), "no repository"), repo)}
 	}
 	out, err := gh(ctx, dir, "pr", "view", branch, "--repo", repo, "--json", "number,state,headRefName,headRefOid,isCrossRepository")
 	if err != nil {
@@ -311,6 +316,9 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 	if r.DeleteBranch && v.Cross {
 		return nil, chatError{"conflict", "the pull request's branch is in a fork: pitwall deletes only a branch of " + repo}
 	}
+	if pin := cmp.Or(r.ExpectedHead, seen.Head); v.HeadRefOid == "" || v.HeadRefOid != pin {
+		return nil, chatError{"conflict", fmt.Sprintf("pull request #%d's head is %s now, not the %s shown: refresh it", v.Number, cmp.Or(v.HeadRefOid, "unknown"), cmp.Or(pin, "none"))}
+	}
 	s, _ := config.Load()
 	args := []string{"pr", "merge", n, "--repo", repo, "--" + cmp.Or(r.Method, s.MergeMethod, config.DefaultMergeMethod), "--match-head-commit", v.HeadRefOid}
 	if r.Auto {
@@ -320,6 +328,12 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		return nil, err
 	}
 	if r.DeleteBranch {
+		// why: with a merge queue, gh pr merge succeeds once the pull request is queued.
+		out, err := gh(ctx, dir, "pr", "view", n, "--repo", repo, "--json", "state")
+		var after ghView
+		if err != nil || json.Unmarshal(out, &after) != nil || after.State != "MERGED" {
+			return map[string]any{"queued": true}, nil
+		}
 		// why: gh pr merge --delete-branch also checks out the default branch here, which a worktree cannot.
 		parts := strings.Split(v.HeadRefName, "/")
 		for i, p := range parts {
@@ -370,6 +384,20 @@ func (h chatHub) prChecks(ws string) (map[string]any, error) {
 		}
 	}
 	return out, nil
+}
+
+// urlRepo is the owner/name of the repository a pull request's URL is in,
+// "" when it names none.
+func urlRepo(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 4 || parts[2] != "pull" {
+		return ""
+	}
+	return parts[0] + "/" + parts[1]
 }
 
 var userInfo = regexp.MustCompile(`://[^/@\s]+@`)

@@ -329,6 +329,9 @@ type forkSeed struct {
 	from   *session.Origin // nil: no provider point, so a text recap
 }
 
+// startFetchTimeout bounds start's fetch of its base or pull request.
+const startFetchTimeout = 2 * time.Minute
+
 // chatCreate is chatNew, or with seed the fork of a chat: the new chat's
 // first snapshot holds the seed's transcript and its provider starts from
 // the seed's point.
@@ -370,22 +373,32 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 			return chatResult("", "", "", invalid("%s is not in a git repository", dir))
 		}
 		from := model.WorktreeFrom{Ref: m.Base}
+		// why: a fetch of base or the pull request waits on the network, and the web's start on it.
+		wctx := ctx
+		if m.FetchBase || m.PR > 0 {
+			var cancel context.CancelFunc
+			wctx, cancel = context.WithTimeout(ctx, startFetchTimeout)
+			defer cancel()
+		}
 		switch {
 		case m.PR > 0:
 			from = model.WorktreeFrom{Kind: model.FromPR, PR: m.PR}
 		case m.Branch != "":
 			from = model.WorktreeFrom{Kind: model.FromBranch, Ref: m.Branch}
 		case m.FetchBase:
-			ref, err := gitstat.FetchBase(ctx, root, m.Base)
+			ref, err := gitstat.FetchBase(wctx, root, m.Base)
 			if err != nil {
 				return chatResult("", "", "", chatError{"conflict", "fetchBase: " + gitError(err).Error()})
 			}
 			from.Ref = ref
 		}
 		prepared := map[string]fs.FileInfo{}
-		path, _, wt, problems, err := d.prepareNewWorktree(ctx, root, m.Worktree, from, func(path string, info fs.FileInfo) {
+		path, _, wt, problems, err := d.prepareNewWorktree(wctx, root, m.Worktree, from, func(path string, info fs.FileInfo) {
 			prepared[path] = info
 		})
+		if err != nil && m.PR > 0 {
+			return chatResult("", "", "", chatError{"conflict", "pr: " + gitError(err).Error()})
+		}
 		if err != nil {
 			return chatResult("", "", "", invalid("%v", err))
 		}
@@ -1807,7 +1820,13 @@ func joinQueued(rows []session.QueuedMessage) session.Message {
 func (d *Daemon) chatTurn(ctx context.Context, c *chat, m session.Message) (string, string, error) {
 	// A git write in the checkout holds the turn in the queue until it ends.
 	release, ok := leases.turn(d.chatCheckout(ctx, c), func() {
-		c.do(func() { d.chatNext(context.Background(), c); d.chatChanged(c) })
+		c.do(func() {
+			// why: chatNext waits for a live driver, and a stopped or restored chat has none yet.
+			if err := d.chatStart(c); err == nil {
+				d.chatNext(context.Background(), c)
+			}
+			d.chatChanged(c)
+		})
 	})
 	if !ok {
 		c.cfg.Queue = slices.Insert(c.cfg.Queue, 0, queued(m))

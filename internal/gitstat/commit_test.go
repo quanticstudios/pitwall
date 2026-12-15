@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/quanticstudios/pitwall/internal/model"
 )
 
 // gitIdentity sets the author and committer the writes commit as.
@@ -33,8 +35,8 @@ func withOrigin(t *testing.T) (dir, origin string) {
 
 // TestPushDefaultIsLive: Push asks the remote for its default branch, so
 // a stale or missing local origin/HEAD does not let a push to it through,
-// a remote whose HEAD names no branch gets no push, and a push that is not
-// a fast-forward fails rather than forces.
+// a remote whose HEAD names no branch or that has a second push URL gets
+// no push, and a push that is not a fast-forward fails rather than forces.
 func TestPushDefaultIsLive(t *testing.T) {
 	gitIdentity(t)
 	ctx := context.Background()
@@ -67,6 +69,18 @@ func TestPushDefaultIsLive(t *testing.T) {
 	if got := runGit(t, origin, "rev-parse", "refs/heads/fix"); got != pushed {
 		t.Fatalf("origin's fix moved from %s to %s", pushed, got)
 	}
+
+	second := filepath.Join(longTempDir(t), "second.git")
+	runGit(t, dir, "init", "--bare", "--initial-branch=fix", second)
+	runGit(t, dir, "remote", "set-url", "--add", "--push", "origin", origin)
+	runGit(t, dir, "remote", "set-url", "--add", "--push", "origin", second)
+	if err := Push(ctx, dir, PushOptions{Branch: "fix"}); err == nil || !strings.Contains(err.Error(), "more than one push URL") {
+		t.Fatalf("push to a remote with two push URLs: %v", err)
+	}
+	if out := runGit(t, second, "for-each-ref"); out != "" {
+		t.Fatalf("the second push URL got %q", out)
+	}
+	runGit(t, dir, "config", "--unset-all", "remote.origin.pushurl")
 
 	runGit(t, origin, "update-ref", "--no-deref", "HEAD", pushed)
 	if err := Push(ctx, dir, PushOptions{Branch: "fix"}); err == nil || !strings.Contains(err.Error(), "cannot tell the default branch") {
@@ -185,6 +199,17 @@ func TestPushAsksNoOne(t *testing.T) {
 	if _, err := os.Stat(asked); err == nil {
 		t.Fatal("an askpass program ran")
 	}
+	// start's fetchBase and pr fetch ask no one either; "github.com" in the path makes it a GitHub origin.
+	runGit(t, dir, "remote", "set-url", "origin", hs.URL+"/github.com/r.git")
+	if _, err := FetchBase(context.Background(), dir, "main"); err == nil {
+		t.Fatal("fetchBase from a remote that wants a password")
+	}
+	if _, _, err := AddWorktree(context.Background(), dir, "pr", model.WorktreeFrom{Kind: model.FromPR, PR: 3}); err == nil {
+		t.Fatal("pr fetch from a remote that wants a password")
+	}
+	if _, err := os.Stat(asked); err == nil {
+		t.Fatal("an askpass program ran for a fetch")
+	}
 
 	os.WriteFile(global, []byte("[credential]\n\thelper = \"!f() { sleep 30 & sleep 30; }; f\"\n"), 0o600)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -193,6 +218,41 @@ func TestPushAsksNoOne(t *testing.T) {
 	Push(ctx, dir, PushOptions{Branch: "fix"})
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("Push took %v with a hanging credential helper", d)
+	}
+}
+
+// TestCommitKeepsIndex: a selective commit git refuses, here for an empty
+// message, leaves a partly staged file staged as it was.
+func TestCommitKeepsIndex(t *testing.T) {
+	gitIdentity(t)
+	ctx := context.Background()
+	dir := repo(t)
+	runGit(t, dir, "switch", "-q", "-c", "fix")
+	writeFile(t, dir, "file.txt", "staged\n")
+	runGit(t, dir, "add", "file.txt")
+	writeFile(t, dir, "file.txt", "on disk\n")
+	before := runGit(t, dir, "ls-files", "--stage")
+	if _, err := CommitPaths(ctx, dir, "fix", "   \n", []string{"file.txt"}); err == nil {
+		t.Fatal("a commit with an empty message went through")
+	}
+	if after := runGit(t, dir, "ls-files", "--stage"); after != before {
+		t.Fatalf("index went from %q to %q", before, after)
+	}
+}
+
+// TestFetchBaseMapsNothingElse: fetchBase updates refs/remotes/origin's
+// branch only, even when remote.origin.fetch maps it into a local branch.
+func TestFetchBaseMapsNothingElse(t *testing.T) {
+	gitIdentity(t)
+	ctx := context.Background()
+	dir, _ := withOrigin(t)
+	runGit(t, dir, "config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/heads/mirror/*")
+	ref, err := FetchBase(ctx, dir, "main")
+	if err != nil || ref != "refs/remotes/origin/main" {
+		t.Fatalf("FetchBase = %q, %v", ref, err)
+	}
+	if out := runGit(t, dir, "for-each-ref", "refs/heads/mirror"); out != "" {
+		t.Fatalf("fetchBase updated a local branch: %q", out)
 	}
 }
 

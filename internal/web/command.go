@@ -127,7 +127,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 	switch typ {
 	case "listSessions":
 		chats := s.sessionList(f.Archived, c.allProviders)
-		c.reply(ok(id, "", map[string]any{"chats": s.entries(chats)}))
+		c.reply(ok(id, "", map[string]any{"chats": s.entriesFor(chats, c.richChecks)}))
 		return true
 	case "listProviders":
 		replyProviders := func() {

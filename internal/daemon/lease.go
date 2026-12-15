@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 // checkoutLease is who works in each checkout: one git write, or the turns
@@ -17,6 +18,10 @@ type checkoutLease struct {
 }
 
 var leases checkoutLease
+
+// paneAdmit is how long a prompt sent to an agent's pane keeps its
+// checkout from git writes, time for the agent's hook to say it works.
+var paneAdmit = 5 * time.Second
 
 // write takes checkout for a git write; false while another write or a
 // turn's admission holds it.

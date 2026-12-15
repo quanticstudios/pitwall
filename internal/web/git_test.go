@@ -26,12 +26,15 @@ func (f *fakeGit) Git(_ context.Context, r GitRequest) (map[string]any, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.got = append(f.got, r)
+	if r.Type == "mergePR" {
+		return nil, nil // as the daemon's merge answers
+	}
 	return map[string]any{"head": r.Type}, nil
 }
 
-// TestGitScope: the plain token reads, merges by merge_method as in
-// v0.5.0, and is refused every write and every merge option; the git.write
-// token is welcomed with the writes and runs them, options included.
+// TestGitScope: the plain token reads and is refused every write, mergePR
+// in any form included; the git.write token is welcomed with the writes
+// and runs them.
 func TestGitScope(t *testing.T) {
 	f, s, hs := gitServer(t)
 	s.GitWrite = fixed(gitToken)
@@ -40,7 +43,7 @@ func TestGitScope(t *testing.T) {
 	c, _ := dial(t, hs, "", "")
 	c.send(t, hi(goodToken, Protocol))
 	caps := c.json(t)["capabilities"].([]any)
-	if !slices.Contains(caps, any("gitStatus")) || slices.Contains(caps, any("gitPush")) || slices.Contains(caps, any(GitScope)) || !slices.Contains(caps, any("mergePR")) || !slices.Contains(caps, any(RichChecks)) {
+	if !slices.Contains(caps, any("gitStatus")) || slices.Contains(caps, any("gitPush")) || slices.Contains(caps, any(GitScope)) || slices.Contains(caps, any("mergePR")) || !slices.Contains(caps, any(RichChecks)) {
 		t.Fatalf("plain token capabilities %v", caps)
 	}
 	c.send(t, map[string]any{"type": "gitStatus", "id": "1", "sessionId": "chat-1"})
@@ -54,7 +57,7 @@ func TestGitScope(t *testing.T) {
 			t.Fatalf("%s with the plain token: %v", typ, m)
 		}
 	}
-	for i, opt := range []map[string]any{{"method": "squash"}, {"auto": true}, {"deleteBranch": true}} {
+	for i, opt := range []map[string]any{{}, {"method": "squash"}, {"auto": true}, {"deleteBranch": true}} {
 		id := string(rune('p' + i))
 		m := map[string]any{"type": "mergePR", "id": id, "sessionId": "chat-1"}
 		maps.Copy(m, opt)
@@ -63,8 +66,6 @@ func TestGitScope(t *testing.T) {
 			t.Fatalf("mergePR %v with the plain token: %v", opt, m)
 		}
 	}
-	c.send(t, map[string]any{"type": "mergePR", "id": "3", "sessionId": "chat-1"})
-	expectResult(t, &v, c, "3", true)
 
 	g, _ := dial(t, hs, "", "")
 	g.send(t, hi(gitToken, Protocol))
@@ -84,14 +85,13 @@ func TestGitScope(t *testing.T) {
 	}
 	g.send(t, map[string]any{"type": "mergePR", "id": "7", "sessionId": "chat-1", "method": "rebase", "auto": true})
 	expectResult(t, &v, g, "7", true)
+	g.send(t, map[string]any{"type": "mergePR", "id": "8", "sessionId": "chat-1"})
+	expectResult(t, &v, g, "8", true)
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.got) != 3 || f.got[1].Type != "gitCommit" || !slices.Equal(f.got[1].Paths, []string{"a.go"}) || !reflect.DeepEqual(f.got[2], GitRequest{Type: "mergePR", SessionID: "chat-1", Limit: 100, Method: "rebase", Auto: true}) {
+	if len(f.got) != 4 || f.got[1].Type != "gitCommit" || !slices.Equal(f.got[1].Paths, []string{"a.go"}) || !reflect.DeepEqual(f.got[2], GitRequest{Type: "mergePR", SessionID: "chat-1", Limit: 100, Method: "rebase", Auto: true}) || f.got[3].Type != "mergePR" {
 		t.Fatalf("git got %+v", f.got)
-	}
-	if !slices.Equal(f.merged, []string{"w"}) {
-		t.Fatalf("plain mergePR merged %v", f.merged)
 	}
 }
 
@@ -107,8 +107,8 @@ func gitServer(t *testing.T) (*fakeGit, *Server, *httptest.Server) {
 	return f, s, hs
 }
 
-// TestMergeFrameDecodes: a mergePR whose options do not decode is invalid,
-// and nothing merges, whatever the token.
+// TestMergeFrameDecodes: a mergePR whose options do not decode, or are
+// null, is invalid, and nothing merges, whatever the token.
 func TestMergeFrameDecodes(t *testing.T) {
 	f, s, hs := gitServer(t)
 	s.GitWrite = fixed(gitToken)
@@ -117,53 +117,46 @@ func TestMergeFrameDecodes(t *testing.T) {
 		c, _ := dial(t, hs, "", "")
 		c.send(t, hi(tok, Protocol))
 		c.json(t)
-		c.send(t, map[string]any{"type": "mergePR", "id": "1", "sessionId": "chat-1", "auto": "true"})
-		if m := expectResult(t, &v, c, "1", false); m["code"] != "invalid" {
-			t.Fatalf("mergePR with auto \"true\": %v", m)
+		for i, auto := range []any{"true", nil} {
+			id := string(rune('1' + i))
+			c.send(t, map[string]any{"type": "mergePR", "id": id, "sessionId": "chat-1", "auto": auto})
+			if m := expectResult(t, &v, c, id, false); m["code"] != "invalid" {
+				t.Fatalf("mergePR with auto %#v: %v", auto, m)
+			}
 		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.merged) != 0 || len(f.got) != 0 {
-		t.Fatalf("a malformed mergePR ran: merged %v, git %v", f.merged, f.got)
+	if len(f.got) != 0 {
+		t.Fatalf("a malformed mergePR ran: %v", f.got)
 	}
 }
 
-// TestForgeOnlyMerge: a server with pull requests but no git merges a
-// plain mergePR, refuses options without the scope, and with it answers
-// unsupported instead of merging without them.
+// TestForgeOnlyMerge: a server with pull requests but no git serves no
+// mergePR, whatever the token, rather than merge without the git write's
+// checks.
 func TestForgeOnlyMerge(t *testing.T) {
 	f, s, hs := gitServer(t)
 	s.Chats = f.fakeForge
 	s.GitWrite = fixed(gitToken)
 	var v viewer
-	c, _ := dial(t, hs, "", "")
-	c.send(t, hi(goodToken, Protocol))
-	c.json(t)
-	c.send(t, map[string]any{"type": "mergePR", "id": "1", "sessionId": "chat-1", "deleteBranch": true})
-	if m := expectResult(t, &v, c, "1", false); m["code"] != "refused" {
-		t.Fatalf("deleteBranch with the plain token: %v", m)
+	for i, tok := range []string{goodToken, gitToken} {
+		c, _ := dial(t, hs, "", "")
+		c.send(t, hi(tok, Protocol))
+		if caps := c.json(t)["capabilities"].([]any); slices.Contains(caps, any("mergePR")) {
+			t.Fatalf("capabilities %v", caps)
+		}
+		id := string(rune('1' + i))
+		c.send(t, map[string]any{"type": "mergePR", "id": id, "sessionId": "chat-1"})
+		if m := expectResult(t, &v, c, id, false); m["code"] != "unsupported" {
+			t.Fatalf("mergePR on a server with no git: %v", m)
+		}
 	}
-	g, _ := dial(t, hs, "", "")
-	g.send(t, hi(gitToken, Protocol))
-	g.json(t)
-	g.send(t, map[string]any{"type": "mergePR", "id": "2", "sessionId": "chat-1", "method": "squash"})
-	if m := expectResult(t, &v, g, "2", false); m["code"] != "unsupported" {
-		t.Fatalf("method on a server with no git: %v", m)
-	}
-	f.mu.Lock()
-	n := len(f.merged)
-	f.mu.Unlock()
-	if n != 0 {
-		t.Fatalf("merged %d", n)
-	}
-	c.send(t, map[string]any{"type": "mergePR", "id": "3", "sessionId": "chat-1"})
-	expectResult(t, &v, c, "3", true)
 }
 
 // TestPairedSessionNoScope: a browser or phone session's hello token, on a
-// server that also has a git.write token, reads and merges as in v0.5.0
-// but is not welcomed with the scope and is refused every write.
+// server that also has a git.write token, reads but is not welcomed with
+// the scope and is refused every write, a plain mergePR included.
 func TestPairedSessionNoScope(t *testing.T) {
 	f, _, _ := gitServer(t)
 	open := filepath.Join(t.TempDir(), "web-open.json")
@@ -186,9 +179,9 @@ func TestPairedSessionNoScope(t *testing.T) {
 	if m := expectResult(t, &v, c, "1", false); m["code"] != "refused" {
 		t.Fatalf("gitPush from a session: %v", m)
 	}
-	c.send(t, map[string]any{"type": "mergePR", "id": "2", "sessionId": "chat-1", "deleteBranch": true})
+	c.send(t, map[string]any{"type": "mergePR", "id": "2", "sessionId": "chat-1"})
 	if m := expectResult(t, &v, c, "2", false); m["code"] != "refused" {
-		t.Fatalf("deleteBranch from a session: %v", m)
+		t.Fatalf("mergePR from a session: %v", m)
 	}
 	c.send(t, map[string]any{"type": "prChecks", "id": "3", "sessionId": "chat-1"})
 	expectResult(t, &v, c, "3", true)
@@ -199,8 +192,8 @@ func TestPairedSessionNoScope(t *testing.T) {
 	}
 }
 
-// TestRichChecks: the list carries a check's detail only to a client that
-// asked for richChecks in its hello.
+// TestRichChecks: the list, streamed or from listSessions, carries a
+// check's detail only to a client that asked for richChecks in its hello.
 func TestRichChecks(t *testing.T) {
 	_, _, hs := gitServer(t)
 	for _, rich := range []bool{false, true} {
@@ -218,38 +211,41 @@ func TestRichChecks(t *testing.T) {
 		if _, has := check["status"]; has != rich || rich && (check["url"] != "https://ci.example/1" || check["workflow"] != "CI" || check["startedAt"] == nil) {
 			t.Fatalf("rich %v: check %v", rich, check)
 		}
+		c.send(t, map[string]any{"type": "listSessions", "id": "2"})
+		check = expectResult(t, &v, c, "2", true)["data"].(map[string]any)["chats"].([]any)[0].(map[string]any)["pr"].(map[string]any)["checks"].([]any)[0].(map[string]any)
+		if _, has := check["status"]; has != rich {
+			t.Fatalf("rich %v: listSessions check %v", rich, check)
+		}
 	}
 }
 
-// TestV050Frames: an old client's hello, the welcome it gets, a plain
-// mergePR and its answer, and the refusal of an option all match the
-// schema Arke pins, v0.5.0's.
+// TestV050Frames: an old client's hello, the welcome it gets, its plain
+// mergePR with the plain token and the refusal, and the same mergePR with
+// the git.write token and its answer, all match the schema Arke pins,
+// v0.5.0's.
 func TestV050Frames(t *testing.T) {
 	root := load(t, "testdata/web-protocol.v0.5.0.schema.json").(schema)
 	_, s, hs := gitServer(t)
 	s.GitWrite = fixed(gitToken)
-	c, _ := dial(t, hs, "", "")
 	var frames []any
-	send := func(m map[string]any) {
-		var sent any
-		b, _ := json.Marshal(m)
-		json.Unmarshal(b, &sent)
-		frames = append(frames, sent)
-		c.send(t, m)
-	}
-	recv := func() map[string]any {
+	for _, tok := range []string{goodToken, gitToken} {
+		c, _ := dial(t, hs, "", "")
+		send := func(m map[string]any) {
+			var sent any
+			b, _ := json.Marshal(m)
+			json.Unmarshal(b, &sent)
+			frames = append(frames, sent)
+			c.send(t, m)
+		}
+		send(hi(tok, Protocol))
+		frames = append(frames, c.json(t))
+		send(map[string]any{"type": "mergePR", "id": "1", "sessionId": "chat-1"})
 		m := c.json(t)
 		frames = append(frames, m)
-		return m
+		if want := tok == gitToken; m["ok"] != want || !want && m["code"] != "refused" {
+			t.Fatalf("plain mergePR with the git.write token %v: %v", want, m)
+		}
 	}
-	send(hi(goodToken, Protocol))
-	recv()
-	send(map[string]any{"type": "mergePR", "id": "1", "sessionId": "chat-1"})
-	if m := recv(); m["ok"] != true {
-		t.Fatalf("plain mergePR: %v", m)
-	}
-	send(map[string]any{"type": "mergePR", "id": "2", "sessionId": "chat-1"})
-	recv() // the fake merges once; its forge error is a v0.5.0 answer too
 	for _, f := range frames {
 		if errs := validate(root, root, f, "frame"); len(errs) > 0 {
 			t.Errorf("v0.5.0 rejects %v: %v", f, errs)

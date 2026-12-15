@@ -258,7 +258,7 @@ func AddSparseWorktree(ctx context.Context, repoRoot, name string, from model.Wo
 		}
 		branch = "pr-" + strconv.Itoa(from.PR)
 		// Without a leading +, a pr-N with commits of its own refuses the update.
-		if _, err := git(ctx, repoRoot, "fetch", "--no-recurse-submodules", "origin", fmt.Sprintf("pull/%d/head:refs/heads/%s", from.PR, branch)); err != nil {
+		if _, err := gitWith(ctx, repoRoot, quiet, "", "fetch", "--no-recurse-submodules", "--refmap=", "origin", fmt.Sprintf("pull/%d/head:refs/heads/%s", from.PR, branch)); err != nil {
 			return "", "", err
 		}
 		args = []string{"worktree", "add", path, branch}
