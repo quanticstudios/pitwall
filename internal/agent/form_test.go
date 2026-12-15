@@ -207,6 +207,7 @@ func TestOffersWholeForm(t *testing.T) {
 		want int
 	}{
 		{"exact", q("Which?", "Yes", "No"), gridOf("☐ Pick", "", "Which?", "", "> 1. Yes", "  2. No", footer), 2},
+		{"ask header", q("Which?", "Yes", "No"), gridOf("────────────────────", "  Ask · Pick", "", "  │ Which?", "  ❯ 1. Yes", "    2. No", "  ↑/↓ to navigate · Enter to select · Esc to cancel"), 2},
 		{"wrapped question", q(long+"staging?", "Yes", "No"), gridOf(long[:60], long[60:]+"staging?", "> 1. Yes", "  2. No", footer), 2},
 		{"wrapped option", q("Where?", "Deploy release to staging now", "Cancel"), gridOf("Where?", "> 1. Deploy release to", "     staging now", "  2. Cancel", footer), 2},
 		{"question with the same start", q(long+"staging?", "Yes", "No"), gridOf(long+"production?", "> 1. Yes", "  2. No", footer), 0},

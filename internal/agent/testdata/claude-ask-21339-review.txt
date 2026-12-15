@@ -1,0 +1,12 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  OAuth  Passkeys  Submit
+
+  Review your answers
+
+   ● Users can sign in with an email code and OAuth. Which OAuth providers should they get?
+     → Google only
+   ● Do passkeys stay as an option next to email codes and OAuth?
+     → Keep, optional (Recommended)
+
+  ❯ 1. Submit answers
+    2. Cancel

@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -30,6 +32,7 @@ type fakeStepTUI struct {
 	buf     string // typed text in Other/notes/Write-in
 	read    int
 	review  bool
+	askBar  bool // Claude Code 2.1.339 header bar without ☐/☒ checkboxes
 }
 
 func newFakeStepTUI(p *fakePane, prov model.Provider, qs []session.Question) *fakeStepTUI {
@@ -253,21 +256,38 @@ func (f *fakeStepTUI) drawClaude() []string {
 		}
 		return "  "
 	}
-	var tabs []string
-	for i, q := range f.qs {
-		box := "☐"
-		if f.done[i] {
-			box = "☒"
+	var head string
+	if f.askBar {
+		var tabs []string
+		for i, q := range f.qs {
+			h := q.Header
+			if h == "" {
+				h = fmt.Sprintf("Q%d", i+1)
+			}
+			tabs = append(tabs, h)
 		}
-		h := q.Header
-		if h == "" {
-			h = fmt.Sprintf("Q%d", i+1)
+		if f.review {
+			head = "  Ask  " + strings.Join(tabs, "  ") + "  Submit"
+		} else {
+			head = "  Ask · " + tabs[0]
 		}
-		tabs = append(tabs, box+" "+h)
-	}
-	head := " " + strings.Join(tabs, "  ")
-	if f.review {
-		head = "←  " + strings.Join(tabs, "  ") + "  ✔ Submit  →"
+	} else {
+		var tabs []string
+		for i, q := range f.qs {
+			box := "☐"
+			if f.done[i] {
+				box = "☒"
+			}
+			h := q.Header
+			if h == "" {
+				h = fmt.Sprintf("Q%d", i+1)
+			}
+			tabs = append(tabs, box+" "+h)
+		}
+		head = " " + strings.Join(tabs, "  ")
+		if f.review {
+			head = "←  " + strings.Join(tabs, "  ") + "  ✔ Submit  →"
+		}
 	}
 	if f.page == len(f.qs) {
 		rows := []string{sep, head, "", "Review your answers", ""}
@@ -278,7 +298,11 @@ func (f *fakeStepTUI) drawClaude() []string {
 		return rows
 	}
 	q := f.qs[f.page]
-	rows := []string{sep, head, "", q.Prompt, ""}
+	promptLine := q.Prompt
+	if f.askBar {
+		promptLine = "  │ " + q.Prompt
+	}
+	rows := []string{sep, head, "", promptLine, ""}
 	hasPreview := false
 	for _, o := range q.Options {
 		if o.Preview != "" {
@@ -765,4 +789,102 @@ func TestPaneAnswerClaudeLiveSteps(t *testing.T) {
 		}
 	}
 	_ = context.Background
+}
+
+// TestPaneChatClaude21339MultiQuestionWithHeldFollowUp: a Claude Code 2.1.339
+// TUI pane in chat view with a queued follow-up held in the queue still opens
+// PendingUserInputs for a multi-question AskUserQuestion ("Ask  OAuth  Passkeys
+// Submit" without ☐/☒ checkboxes) and keeps Done state across steps.
+func TestPaneChatClaude21339MultiQuestionWithHeldFollowUp(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	trPath := filepath.Join(t.TempDir(), "s.jsonl")
+	transcript := `{"type":"user","uuid":"u1","timestamp":"2026-12-15T20:10:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"plan auth"}}
+{"type":"assistant","uuid":"a1","timestamp":"2026-12-15T20:10:05Z","message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_1","name":"AskUserQuestion","input":{"questions":[{"header":"OAuth","question":"Which OAuth providers should they get?","options":[{"label":"Google only","description":"Simpler"},{"label":"Google and Microsoft","description":"Both"}],"multiSelect":false},{"header":"Passkeys","question":"Do passkeys stay as an option?","options":[{"label":"Keep, optional (Recommended)","description":"Optional"},{"label":"Drop passkeys","description":"Remove"}],"multiSelect":false}]}}]}}
+`
+	if err := os.WriteFile(trPath, []byte(transcript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	qs := []session.Question{
+		{ID: "Which OAuth providers should they get?", Header: "OAuth", Prompt: "Which OAuth providers should they get?", Options: []session.PromptOption{
+			{ID: "Google only", Label: "Google only"}, {ID: "Google and Microsoft", Label: "Google and Microsoft"},
+		}},
+		{ID: "Do passkeys stay as an option?", Header: "Passkeys", Prompt: "Do passkeys stay as an option?", Options: []session.PromptOption{
+			{ID: "Keep, optional (Recommended)", Label: "Keep, optional (Recommended)"}, {ID: "Drop passkeys", Label: "Drop passkeys"},
+		}},
+	}
+	tui := newFakeStepTUI(f.pane(0), model.ProviderClaude, qs)
+	tui.askBar = true
+	f.pane(0).mu.Lock()
+	f.pane(0).screen = tui.draw()
+	f.pane(0).mu.Unlock()
+
+	now := time.Now()
+	d.mu.Lock()
+	d.st.Panes[0].Provider = model.ProviderClaude
+	d.st.Panes[0].Transcript = trPath
+	d.st.Activities = []model.Activity{{
+		PaneID:    "a",
+		Provider:  model.ProviderClaude,
+		State:     model.StateAwaitingInput,
+		Detail:    "Which OAuth providers should they get?",
+		UpdatedAt: now,
+	}}
+	d.chatEnqueue("a", session.QueuedInput{ID: "q1", Text: "follow up while working"}, letter{text: "follow up while working"})
+	d.mail.chat["a"].reason = waitAnswer
+	d.mu.Unlock()
+
+	pc, l, ok := d.paneChatOf("a")
+	if !ok {
+		t.Fatal("no pane chat")
+	}
+	pc.mu.Lock()
+	pc.catchUp(l)
+	snap := pc.snap
+	pc.mu.Unlock()
+
+	if len(snap.QueuedInputs) != 1 || snap.QueueReason != waitAnswer {
+		t.Fatalf("queued = %+v reason=%q, want 1 held on %q", snap.QueuedInputs, snap.QueueReason, waitAnswer)
+	}
+	if len(snap.PendingUserInputs) != 1 || len(snap.PendingUserInputs[0].Questions) != 2 {
+		t.Fatalf("PendingUserInputs = %+v, want 1 request with 2 questions", snap.PendingUserInputs)
+	}
+	in := snap.PendingUserInputs[0]
+	if in.Step == nil || *in.Step != 0 || !in.Review {
+		t.Fatalf("initial ask = %+v, want Step=0 Review=true", in)
+	}
+
+	// Answer step 0 and verify Done[0] stays true even without ☒ tab checkboxes.
+	if err := d.paneAnswer("a", l, proto.ChatAnswer{
+		Chat:    "a",
+		Request: in.ID,
+		Step:    "answer",
+		Target:  0,
+		Answers: map[string][]string{in.Questions[0].ID: {"Google only"}},
+	}); err != nil {
+		t.Fatalf("paneAnswer step 0: %v", err)
+	}
+	pc.mu.Lock()
+	pc.catchUp(l)
+	in = pc.snap.PendingUserInputs[0]
+	pc.mu.Unlock()
+	if in.Step == nil || *in.Step != 1 || !in.Done[0] {
+		t.Fatalf("after step 0: Step=%v Done=%v, want Step=1 Done[0]=true", in.Step, in.Done)
+	}
+
+	// Answer step 1 and submit the review page.
+	if err := d.paneAnswer("a", l, proto.ChatAnswer{
+		Chat:    "a",
+		Request: in.ID,
+		Step:    "answer",
+		Target:  1,
+		Answers: map[string][]string{in.Questions[1].ID: {"Keep, optional (Recommended)"}},
+	}); err != nil {
+		t.Fatalf("paneAnswer step 1: %v", err)
+	}
+	if err := d.paneAnswer("a", l, proto.ChatAnswer{Chat: "a", Request: in.ID, Step: "submit", Target: 2}); err != nil {
+		t.Fatalf("paneAnswer submit: %v", err)
+	}
+	if tui.page != -1 || !reflect.DeepEqual(tui.ans, []string{"Google only", "Keep, optional (Recommended)"}) {
+		t.Fatalf("final answers = page %d %q", tui.page, tui.ans)
+	}
 }

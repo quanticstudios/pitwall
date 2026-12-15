@@ -82,7 +82,9 @@ func (pc *paneChat) syncQuestion(l paneLive, q *agent.Question) {
 		pc.ask.step = step
 		if len(q.Tabs) == len(in.Questions) {
 			for i, tab := range q.Tabs {
-				pc.ask.done[i] = tab.Answered
+				if q.TabBoxes || tab.Answered {
+					pc.ask.done[i] = tab.Answered
+				}
 			}
 		}
 		syncLiveAnswers(pc.ask, q, step)
@@ -163,7 +165,9 @@ func (pc *paneChat) syncQuestion(l paneLive, q *agent.Question) {
 	}
 	if pc.prov == model.ProviderClaude && len(q.Tabs) == len(pc.ask.done) {
 		for i, tab := range q.Tabs {
-			pc.ask.done[i] = tab.Answered
+			if q.TabBoxes || tab.Answered {
+				pc.ask.done[i] = tab.Answered
+			}
 		}
 	} else if cur != pc.ask.step && pc.ask.step >= 0 && pc.ask.step < len(pc.ask.done) {
 		if pc.prov == model.ProviderCodex {

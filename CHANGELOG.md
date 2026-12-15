@@ -61,6 +61,7 @@ takes `--dry-run`.
 - The web protocol streams branch stats, dev servers, and aggregate host load. (ENG-3862)
 - Web chat lists push live workspace branch and path changes. (ENG-3862)
 - Desktop inbox actions preserve unrelated inbox fields, and web load pushes follow changes in aggregate metrics. (ENG-3862)
+- Claude chat view: show `AskUserQuestion` cards again for Claude Code 2.1.339's checkbox-free `Ask` headers (`Ask · <Header>` and `Ask  <Tabs>  Submit`) and indented `│` question lines, including while a follow-up message is held in the queue.
 
 ## v0.5.8
 

@@ -85,7 +85,7 @@ func menuHint(line string) bool {
 			return true
 		}
 	}
-	return false
+	return (strings.HasPrefix(low, "←/→") || strings.HasPrefix(low, "tab")) && strings.Contains(low, "enter to select")
 }
 
 // cursorMenu finds a numbered list with a cursor at the bottom of g's screen
@@ -372,7 +372,11 @@ func questionAbove(rows []string, row int, question string) bool {
 	for i >= 0 && rows[i] == "" {
 		i--
 	}
-	return i < 0 || squeeze(rows[i]) == "" || strings.ContainsAny(rows[i], "☐☑☒✔")
+	if i < 0 || squeeze(rows[i]) == "" || strings.ContainsAny(rows[i], "☐☑☒✔") {
+		return true
+	}
+	_, _, _, ok := claudeAskHeader(rows, i)
+	return ok
 }
 
 // optionText is option i of opts as shown: everything from its label to the

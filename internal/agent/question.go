@@ -40,6 +40,9 @@ type Question struct {
 	// its preview layout offers in place of "Type something": Enter there
 	// drops the question, and the answer goes in as a message.
 	Chat bool `json:"-"`
+	// TabBoxes is whether Tabs carried explicit unchecked/checked boxes
+	// (☐/☒/☑), so Answered=false reliably means unanswered.
+	TabBoxes bool `json:"-"`
 }
 
 // QuestionTab is one tab in a multi-question header bar.
@@ -55,11 +58,11 @@ type QuestionOption struct {
 }
 
 var (
-	optionColumns = regexp.MustCompile(`\s{2,}`)
-	previewColumn = regexp.MustCompile(`\s{2,}[┌│└├┬┴┼─].*$`)
-	codexHeaderRe = regexp.MustCompile(`^Question\s+(\d+)/(\d+)(?:\s+\((\d+)\s+unanswered\))?`)
-	agyHeaderRe   = regexp.MustCompile(`^Question\s+(\d+)/(\d+):\s*(.+)$`)
-	ruleRowRe     = regexp.MustCompile(`^[─━-]{8,}$`)
+	optionColumns    = regexp.MustCompile(`\s{2,}`)
+	previewAfterText = regexp.MustCompile(`(\S)\s{2,}[┌│└├┬┴┼─].*$`)
+	codexHeaderRe    = regexp.MustCompile(`^Question\s+(\d+)/(\d+)(?:\s+\((\d+)\s+unanswered\))?`)
+	agyHeaderRe      = regexp.MustCompile(`^Question\s+(\d+)/(\d+):\s*(.+)$`)
+	ruleRowRe        = regexp.MustCompile(`^[─━-]{8,}$`)
 )
 
 // ReadQuestion reads Claude Code's, Codex's, or Antigravity's active terminal
@@ -80,33 +83,34 @@ func ReadQuestion(provider model.Provider, g vt.Grid) *Question {
 func readClaudeQuestion(g vt.Grid) *Question {
 	rows := screenRows(g)
 	header, end := -1, -1
+	var tabs []QuestionTab
+	var hasSubmit, tabBoxes bool
 	for y, l := range rows {
-		if strings.ContainsAny(l, "☐☒☑") {
-			header = y
+		if t, sub, boxes, ok := claudeAskHeader(rows, y); ok {
+			header, tabs, hasSubmit, tabBoxes = y, t, sub, boxes
 		}
 		if header >= 0 && menuHint(l) {
 			end = y
 			break
 		}
 	}
-	if header >= 0 && end < 0 && reviewPage(strings.Join(rows[header:], "\n")) {
+	if header >= 0 && end < 0 && reviewPage(strings.Join(rows[header:], "\n"), hasSubmit) {
 		end = len(rows)
 	}
 	if header < 0 || end < 0 {
 		return nil
 	}
-	q := &Question{Cursor: -1, OtherIndex: -1, SubmitIndex: -1}
+	q := &Question{Cursor: -1, OtherIndex: -1, SubmitIndex: -1, Tabs: tabs, TabBoxes: tabBoxes}
 	// A preview box taller than the options starts on the header row, so
 	// the header and prompt rows lose it as the option rows do.
-	headerLine := previewColumn.ReplaceAllString(rows[header], "")
-	q.Tabs = parseClaudeTabs(headerLine)
+	headerLine := stripPreview(rows[header])
 	if len(q.Tabs) > 0 {
 		q.Total = len(q.Tabs)
 	} else {
 		q.Total = 1
 	}
-	q.CanBack = strings.Contains(headerLine, "←")
-	q.CanNext = strings.Contains(headerLine, "→")
+	q.CanBack = strings.Contains(headerLine, "←") || hasSubmit
+	q.CanNext = strings.Contains(headerLine, "→") || hasSubmit
 
 	opts := formOptions(rows[header+1 : end])
 	if len(opts) < 2 {
@@ -122,7 +126,7 @@ func readClaudeQuestion(g vt.Grid) *Question {
 	above := make([]string, 0, first-header-1)
 	prompt := make([]string, 0, first-header-1)
 	for _, l := range rows[header+1 : first] {
-		l = previewColumn.ReplaceAllString(l, "")
+		l = stripPreview(l)
 		above = append(above, l)
 		// why: Claude Code 2.1.332 draws a │ bar down the left of a question's text.
 		prompt = append(prompt, strings.TrimPrefix(strings.TrimLeft(l, " "), "│ "))
@@ -132,7 +136,7 @@ func readClaudeQuestion(g vt.Grid) *Question {
 		return nil
 	}
 	q.StepPrompt = q.Prompt
-	if reviewPage(strings.Join(rows[header:end], "\n")) {
+	if reviewPage(strings.Join(rows[header:end], "\n"), hasSubmit) {
 		q.Review = true
 		q.Index = q.Total
 		q.CanNext = false
@@ -144,7 +148,7 @@ func readClaudeQuestion(g vt.Grid) *Question {
 	}
 	editingOther := strings.Contains(footer, "ctrl+g to edit")
 	for oi, o := range opts {
-		label := strings.TrimSpace(previewColumn.ReplaceAllString(o.label, ""))
+		label := strings.TrimSpace(stripPreview(o.label))
 		if label == "Chat about this" {
 			break
 		}
@@ -155,7 +159,7 @@ func readClaudeQuestion(g vt.Grid) *Question {
 		}
 		i := len(q.Options)
 		if strings.HasPrefix(label, "Type something") || (editingOther && o.cursor && oi == len(opts)-1) ||
-			(editingOther && o.cursor && oi+1 < len(opts) && strings.TrimSpace(previewColumn.ReplaceAllString(opts[oi+1].label, "")) == "Chat about this") {
+			(editingOther && o.cursor && oi+1 < len(opts) && strings.TrimSpace(stripPreview(opts[oi+1].label)) == "Chat about this") {
 			q.Other = true
 			q.OtherIndex = i
 			if !strings.HasPrefix(label, "Type something") {
@@ -204,12 +208,110 @@ func claudeOptionDesc(rows []string, optRow, end int) string {
 	if next >= end {
 		return ""
 	}
-	raw := strings.TrimSpace(previewColumn.ReplaceAllString(rows[next], ""))
+	raw := strings.TrimSpace(stripPreview(rows[next]))
 	if raw == "" || optionLine.MatchString(rows[next]) || ruleRowRe.MatchString(raw) || raw == "Submit" || raw == "Next" ||
 		strings.HasPrefix(raw, "❯") || raw == "Chat about this" || strings.HasPrefix(raw, "Notes:") {
 		return ""
 	}
 	return raw
+}
+
+// stripPreview removes a right-hand preview box column from row l without
+// stripping Claude Code 2.1.339's indented question quote bar ("  │ ...").
+func stripPreview(l string) string {
+	t := strings.TrimSpace(l)
+	if len(l)-len(strings.TrimLeft(l, " ")) >= 2 && previewBoxRow(t) {
+		return ""
+	}
+	return previewAfterText.ReplaceAllString(l, "$1")
+}
+
+func previewBoxRow(t string) bool {
+	if t == "" {
+		return false
+	}
+	if strings.HasPrefix(t, "│") {
+		return strings.HasSuffix(t, "│") && strings.Count(t, "│") == 2
+	}
+	r := []rune(t)[0]
+	return strings.ContainsRune("┌└├┬┴┼─", r)
+}
+
+// claudeAskHeader recognizes Claude Code's AskUserQuestion header row:
+//   - <=2.1.332: checkbox tabs containing ☐, ☒, or ☑
+//   - 2.1.339+ single question: "Ask · <Header>" under a horizontal rule
+//   - 2.1.339+ multi-question: "Ask  <Tab1>  <Tab2>  ...  Submit" under a rule
+func claudeAskHeader(rows []string, y int) (tabs []QuestionTab, hasSubmit, boxes, ok bool) {
+	headerLine := stripPreview(rows[y])
+	if strings.ContainsAny(headerLine, "☐☒☑") {
+		return parseClaudeTabs(headerLine), strings.Contains(headerLine, "Submit"), true, true
+	}
+	if !aboveIsRuleOrTop(rows, y) {
+		return nil, false, false, false
+	}
+	raw := strings.TrimSpace(headerLine)
+	hasRight := strings.HasSuffix(raw, "→")
+	s := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "←"), "→"))
+	if rest, cut := strings.CutPrefix(s, "Ask · "); cut {
+		rest = strings.TrimSpace(rest)
+		if rest == "" {
+			return nil, false, false, false
+		}
+		parts := optionColumns.Split(rest, -1)
+		if len(parts) >= 2 && (isSubmitTab(parts[len(parts)-1]) || hasRight) {
+			end := len(parts)
+			if isSubmitTab(parts[end-1]) {
+				end--
+			}
+			return parseAskTabs(parts[:end]), true, false, end > 0
+		}
+		return []QuestionTab{{Label: rest}}, false, false, true
+	}
+	parts := optionColumns.Split(s, -1)
+	if len(parts) < 2 || parts[0] != "Ask" {
+		return nil, false, false, false
+	}
+	if isSubmitTab(parts[len(parts)-1]) && len(parts) >= 3 {
+		tabs = parseAskTabs(parts[1 : len(parts)-1])
+		return tabs, true, false, len(tabs) > 0
+	}
+	if hasRight {
+		tabs = parseAskTabs(parts[1:])
+		return tabs, true, false, len(tabs) > 0
+	}
+	return nil, false, false, false
+}
+
+func aboveIsRuleOrTop(rows []string, y int) bool {
+	for i := y - 1; i >= 0; i-- {
+		t := strings.TrimSpace(rows[i])
+		if t == "" {
+			continue
+		}
+		return ruleRowRe.MatchString(t)
+	}
+	return true
+}
+
+func isSubmitTab(tok string) bool {
+	tok = strings.TrimSpace(strings.Trim(tok, "✓✔☒☑ "))
+	return tok == "Submit"
+}
+
+func parseAskTabs(parts []string) []QuestionTab {
+	var tabs []QuestionTab
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		trimmed := strings.TrimSpace(strings.Trim(p, "✓✔☒☑ "))
+		if trimmed == "" {
+			continue
+		}
+		tabs = append(tabs, QuestionTab{Label: trimmed, Answered: trimmed != p})
+	}
+	return tabs
 }
 
 func parseClaudeTabs(line string) []QuestionTab {
@@ -454,6 +556,8 @@ func readAgyQuestion(g vt.Grid) *Question {
 // Claude Code draws without a menu hint when the pane is short; 2.1.330
 // says only "Review your answers", earlier ones "Ready to submit your
 // answers?" as well.
-func reviewPage(page string) bool {
-	return strings.Contains(page, "Ready to submit your answers?") || strings.Contains(page, "Review your answers") && strings.Contains(page, "Submit answers")
+func reviewPage(page string, hasSubmit bool) bool {
+	return strings.Contains(page, "Ready to submit your answers?") ||
+		strings.Contains(page, "Review your answers") && strings.Contains(page, "Submit answers") ||
+		hasSubmit && strings.Contains(page, "1. Submit answers")
 }
