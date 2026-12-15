@@ -520,10 +520,10 @@ func TestLegacySessionListDoesNotReadChats(t *testing.T) {
 	f.chats = []model.Chat{{ID: "unopened", Provider: model.ProviderClaude}}
 	s := &Server{Chats: f}
 	var sent map[string]listed
-	if frame := s.list(&sent, true, false); !strings.Contains(string(frame), "unopened") {
+	if frame := s.list(&sent, true, false, false); !strings.Contains(string(frame), "unopened") {
 		t.Errorf("unopened chat missing from %s", frame)
 	}
-	s.list(&sent, false, false)
+	s.list(&sent, false, false, false)
 	if f.reads != 0 {
 		t.Errorf("listing called Read %d times", f.reads)
 	}
