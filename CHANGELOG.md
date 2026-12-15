@@ -49,7 +49,7 @@ takes `--dry-run`.
 - Configure checkpoint retention, compare turn ranges and request per-file checkpoint line counts. (ENG-3858)
 - End each completed turn's diff at its saved snapshot so later edits and Git imports stay out. (ENG-3858)
 - Document tool result images in the web protocol schema. (ENG-3858)
-- Web protocol: `listProjects` with `details: true` adds each repo's https `remote` and its `icon`, and `start` takes a `profile` name from `config.toml`: the chat keeps that account's folders through a fork, a restart and an unarchive, and while config lacks a profile it needs, it does not start rather than run under the default account. aide's workspace file commands (`fsListDir`, `fsReadFile`, `fsSearchContent`, `fsWriteFile`, `gitClone`) are in the schema but not served yet: they answer `unsupported` with the reason. The tailnet's `/ws` now serves chats, usage and fleet reads like the phone page's; it served none before. (ENG-3861)
+- Web protocol: `listProjects` with `details: true` adds each repo's https `remote` and its `icon`, and `start` takes a `profile` name from `config.toml`: the chat keeps that account's folders through a fork, a restart and an unarchive, even after config edits, and while config lacks a profile it needs, it does not start rather than run under the default account. aide's workspace file commands (`fsListDir`, `fsReadFile`, `fsSearchContent`, `fsWriteFile`, `gitClone`) are in the schema but not served yet: they answer `unsupported` with the reason. (ENG-3861)
 
 ## v0.5.8
 

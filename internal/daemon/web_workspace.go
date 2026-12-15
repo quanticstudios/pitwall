@@ -6,14 +6,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
-	"github.com/quanticstudios/pitwall/internal/web"
 )
-
-// pairedWeb is the web protocol a paired phone or a tailnet peer reaches,
-// the same on both, at c's bundle.
-func (d *Daemon) pairedWeb(c *web.Client) *web.Server {
-	return &web.Server{Version: Build, Client: c, Chats: chatHub{d}, Fleet: ctlHub{d}, HostCheck: ctlHub{d}, Usage: d.o.Usage}
-}
 
 // chatProfileEnv is what account profile name sets in a chat's provider,
 // nil for "". Only the name comes from a client: the folders are config's.

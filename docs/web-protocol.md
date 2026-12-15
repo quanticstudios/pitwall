@@ -492,7 +492,10 @@ includes `data.sessionId` so the client can show the chat and its error.
 `profile` names a `[profiles.<name>]` account in the daemon's
 `config.toml`, as `pitwall new --profile` does: the chat's provider gets
 that profile's `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and the tab shows its
-mark. A `fork` keeps the chat's profile. The chat keeps the folders it
+mark. A `fork` runs under the folders its chat saved, even after
+`config.toml` points the profile elsewhere or drops it, or an archive
+closes the chat's tab; a chat with no folders whose profile config lacks
+does not fork. The chat keeps the folders it
 started with through a daemon restart and an `unarchive`, even after
 `config.toml` changes, so it never resumes under the default account. A
 chat saved before pitwall kept those folders takes its tab's profile as

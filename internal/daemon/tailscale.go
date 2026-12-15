@@ -106,7 +106,7 @@ func (d *Daemon) tailscaleLoop(ctx context.Context) {
 						return remote.Paired(d.o.RemoteDir, id)
 					},
 				}
-				newWS = d.pairedWeb(rs.Web)
+				newWS = &web.Server{Version: Build, Client: rs.Web}
 				rs.WS = newWS.WebSocket()
 			}
 			return rs.Handler()

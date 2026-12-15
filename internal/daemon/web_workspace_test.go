@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -439,10 +438,11 @@ func TestWebProfileOnly(t *testing.T) {
 	}
 }
 
-// TestPairedWebParity: the phone's listener and the tailnet's serve the
-// same /ws, built where each listener builds it: the same capabilities,
-// and the same refusal of a command only the local listener serves.
-func TestPairedWebParity(t *testing.T) {
+// TestTailnetWebUnchanged: this branch leaves the tailnet's /ws as it was:
+// it serves no chats, so it offers neither listSessions, listFiles nor
+// uploadAttachments, whose handler only the phone's listener mounts, and
+// answers them unsupported.
+func TestTailnetWebUnchanged(t *testing.T) {
 	f := &fakes{statsCalls: map[string]int{}}
 	o := f.options()
 	o.RemoteDir = t.TempDir()
@@ -475,33 +475,6 @@ func TestPairedWebParity(t *testing.T) {
 	loopDone := make(chan struct{})
 	go func() { d.tailscaleLoop(ctx); close(loopDone) }()
 	t.Cleanup(func() { cancel(); <-loopDone })
-
-	// The phone: paired, on its own port.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	stopPhone := d.serveRemote(phone{RemoteSettings: config.RemoteSettings{Enabled: true, Listen: addr}, Bundle: bundle})
-	if stopPhone == nil {
-		t.Fatal("serveRemote returned nil")
-	}
-	t.Cleanup(stopPhone)
-	code, err := remote.Pair(o.RemoteDir, "phone", time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.Post("http://"+addr+"/api/pair", "application/json", strings.NewReader(`{"code":"`+code+`"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var paired struct{ Token string }
-	json.NewDecoder(resp.Body).Decode(&paired)
-	resp.Body.Close()
-	phoneWS, phoneHello := pairedHello(t, "http://"+addr, paired.Token)
-
-	// The tailnet: a peer tsnet vouches for, no pairing.
 	var tsHandler http.Handler
 	select {
 	case tsHandler = <-builds:
@@ -510,33 +483,13 @@ func TestPairedWebParity(t *testing.T) {
 	}
 	hs := httptest.NewServer(tsHandler)
 	t.Cleanup(hs.Close)
-	tsWS, tsHello := pairedHello(t, hs.URL, "")
-
-	caps := func(w map[string]any) []string {
-		var out []string
-		for _, c := range w["capabilities"].([]any) {
-			out = append(out, c.(string))
+	ws, hello := pairedHello(t, hs.URL, "")
+	for _, typ := range []string{"listSessions", "listFiles", "uploadAttachments", "listProjects"} {
+		if slices.Contains(hello["capabilities"].([]any), any(typ)) {
+			t.Errorf("the tailnet offers %s: %v", typ, hello["capabilities"])
 		}
-		slices.Sort(out)
-		return out
-	}
-	if p, ts := caps(phoneHello), caps(tsHello); !slices.Equal(p, ts) {
-		t.Errorf("capabilities differ:\nphone   %v\ntailnet %v", p, ts)
-	}
-	for _, want := range []string{"listSessions", "readUsage", "listProjects"} {
-		if !slices.Contains(caps(tsHello), want) {
-			t.Errorf("the tailnet's capabilities lack %s", want)
-		}
-	}
-	if slices.Contains(caps(tsHello), "listTabs") {
-		t.Error("the tailnet offers listTabs, which only the local listener serves")
-	}
-	for name, c := range map[string]*wsClient{"phone": phoneWS, "tailnet": tsWS} {
-		if r := c.call(map[string]any{"type": "listTabs"}); r["ok"] != false || r["code"] != "unsupported" {
-			t.Errorf("%s: listTabs %v, want unsupported", name, r)
-		}
-		if r := c.call(map[string]any{"type": "listSessions"}); r["ok"] != true {
-			t.Errorf("%s: listSessions %v", name, r)
+		if r := ws.call(map[string]any{"type": typ, "sessionId": "x", "query": "a"}); r["ok"] != false || r["code"] != "unsupported" {
+			t.Errorf("the tailnet's %s: %v, want unsupported", typ, r)
 		}
 	}
 }
@@ -575,4 +528,83 @@ func pairedHello(t *testing.T, base, bearer string) (*wsClient, map[string]any) 
 		t.Fatalf("%s hello: %v", base, welcome)
 	}
 	return c, welcome
+}
+
+// TestChatForkAccount: a fork runs under the account folders its source
+// saved, not what config says of its profile now: config may point the
+// profile elsewhere or drop it, and an archive may close the source's tab
+// meanwhile. A source with no folders whose profile config lacks does not
+// fork.
+func TestChatForkAccount(t *testing.T) {
+	var mu sync.Mutex
+	first, second := t.TempDir(), t.TempDir()
+	profiles := map[string]config.Profile{"work": {ClaudeConfigDir: first}}
+	set := func(p map[string]config.Profile) { mu.Lock(); profiles = p; mu.Unlock() }
+	f := &fakes{statsCalls: map[string]int{}}
+	o := f.options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: &spyProvider{}}
+	o.Profiles = func() map[string]config.Profile { mu.Lock(); defer mu.Unlock(); return profiles }
+	d := newDaemon(t, o)
+	src := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "one", Profile: "work"}).Chat
+	waitUntil(t, "turn one", func() bool { c := chatSummary(d, src); return c.Turns == 1 && c.State == session.StateReady })
+	fork := func(what, wantDir string) {
+		t.Helper()
+		r := chatDo(t, d, proto.ChatFork{Chat: src, Turn: "1"})
+		if r.Code != "" {
+			t.Fatalf("%s: fork: %+v", what, r)
+		}
+		cfg := chatConfig(t, d, r.Chat)
+		if cfg.Profile != "work" || !slices.Contains(cfg.Env, "CLAUDE_CONFIG_DIR="+wantDir) {
+			t.Errorf("%s: the fork runs under %q %q, want %s", what, cfg.Profile, cfg.Env, wantDir)
+		}
+		if w := chatTab(t, d, r.Chat); w.Profile != "work" {
+			t.Errorf("%s: the fork's tab has profile %q", what, w.Profile)
+		}
+	}
+	set(map[string]config.Profile{"work": {ClaudeConfigDir: second}})
+	fork("profile edited", first)
+	set(nil)
+	fork("profile removed", first)
+
+	// The source's tab closed before the fork looks it up.
+	d.mu.Lock()
+	ws := d.st.Workspaces
+	d.st.Workspaces = slices.DeleteFunc(slices.Clone(ws), func(w model.Workspace) bool { return w.Chat == src })
+	d.mu.Unlock()
+	fork("tab gone", first)
+	d.mu.Lock()
+	d.st.Workspaces = ws
+	d.mu.Unlock()
+
+	// A fork racing a real archive of its source: it fails, or runs under
+	// the source's folders, never another account.
+	set(map[string]config.Profile{"work": {ClaudeConfigDir: first}})
+	racer := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "one", Profile: "work"}).Chat
+	waitUntil(t, "the racer's turn", func() bool { c := chatSummary(d, racer); return c.Turns == 1 && c.State == session.StateReady })
+	set(map[string]config.Profile{"work": {ClaudeConfigDir: second}})
+	archived := make(chan proto.ChatResult, 1)
+	go func() { archived <- chatDo(t, d, proto.ChatArchive{Chat: racer}) }()
+	if r := chatDo(t, d, proto.ChatFork{Chat: racer, Turn: "1"}); r.Code == "" {
+		if cfg := chatConfig(t, d, r.Chat); !slices.Contains(cfg.Env, "CLAUDE_CONFIG_DIR="+first) {
+			t.Errorf("a fork racing an archive runs under %q", cfg.Env)
+		}
+	}
+	<-archived
+	set(nil)
+
+	// A source saved without folders, whose profile config lacks.
+	c, err := d.chat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.run(func() { c.cfg.ProfileEnv = nil })
+	tabs := len(d.state().Workspaces)
+	if r := chatDo(t, d, proto.ChatFork{Chat: src, Turn: "1"}); r.Code != "invalid" || !strings.Contains(r.Message, `"work"`) {
+		t.Errorf("fork of a chat with no folders and no profile: %+v, want invalid naming it", r)
+	}
+	if n := len(d.state().Workspaces); n != tabs {
+		t.Errorf("the refused fork left %d tabs, had %d", n, tabs)
+	}
+	set(map[string]config.Profile{"work": {ClaudeConfigDir: second}})
+	fork("no folders, profile back", second)
 }

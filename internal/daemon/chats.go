@@ -330,6 +330,9 @@ type forkSeed struct {
 	// importedCwd: an import named the source chat's folder, which the
 	// fork starts in or beside (webRoots).
 	importedCwd bool
+	// profileEnv is the account folders the chat saved, which the fork
+	// keeps even after config edits or drops its profile.
+	profileEnv []string
 }
 
 // startFetchTimeout bounds start's fetch of its base or pull request.
@@ -360,9 +363,14 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 	if err := checkAttachments(m.Attachments); err != nil {
 		return chatResult("", "", "", err)
 	}
-	profileEnv, err := d.chatProfileEnv(m.Profile)
-	if err != nil {
+	var profileEnv []string
+	tabProfile := m.Profile // the tab's env from config, for a new chat
+	if seed != nil {
+		profileEnv, tabProfile = seed.profileEnv, ""
+	} else if env, err := d.chatProfileEnv(m.Profile); err != nil {
 		return chatResult("", "", "", err)
+	} else {
+		profileEnv = env
 	}
 	dir := m.Dir
 	var root, note string
@@ -455,11 +463,11 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		title = seed.title
 	}
 	c := d.newChat(newUUID(), prov, title)
-	err = d.addSession(ctx, proto.NewSession{Name: m.Name, Cwd: dir, SessionID: m.SessionID, GroupID: m.GroupID, ParentPane: m.ParentPane, Profile: m.Profile}, "", nil, func(w *model.Workspace) {
+	err := d.addSession(ctx, proto.NewSession{Name: m.Name, Cwd: dir, SessionID: m.SessionID, GroupID: m.GroupID, ParentPane: m.ParentPane, Profile: tabProfile}, "", nil, func(w *model.Workspace) {
 		if ports != nil {
 			ports(w)
 		}
-		w.Chat = c.id
+		w.Chat, w.Profile = c.id, m.Profile
 		c.cfg = session.Config{Format: 1, ID: c.id, Provider: m.Provider, Workspace: w.ID, Cwd: w.Path, Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits, Created: time.Now(),
 			FakeStartFailure: m.FakeStartFailure, Profile: m.Profile, ProfileEnv: profileEnv, ImportedCwd: seed != nil && seed.importedCwd}
 		c.cfg.Env = d.chatEnv(*w, c)
@@ -622,7 +630,11 @@ func (d *Daemon) chatFork(ctx context.Context, m proto.ChatFork) proto.ChatResul
 			err = chatError{"busy", fmt.Sprintf("turn %d is still running", i+1)}
 			return
 		}
+		if err = d.chatAccount(src); err != nil {
+			return // its profile is gone and it has no folders: no fork under another account
+		}
 		cfg, seed.snap, seed.importedCwd = src.cfg, upTo(src.snap, i+1), src.cfg.ImportedCwd || src.cfg.Imported
+		seed.profileEnv = slices.Clone(src.cfg.ProfileEnv)
 		seed.points = map[string]string{}
 		for j := range seed.snap.Turns {
 			t := &seed.snap.Turns[j]
@@ -642,10 +654,12 @@ func (d *Daemon) chatFork(ctx context.Context, m proto.ChatFork) proto.ChatResul
 	if err != nil {
 		return chatResult(m.Chat, "", "", err)
 	}
-	n := proto.ChatNew{Dir: cfg.Cwd, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode}
+	// The source's account, as it saved it, not its tab's: an archive may
+	// have closed the tab meanwhile.
+	n := proto.ChatNew{Dir: cfg.Cwd, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode, Profile: cfg.Profile}
 	d.mu.Lock()
 	if w := d.workspace(cfg.Workspace); w != nil {
-		n.SessionID, n.Profile = d.st.SessionOf(w.ID), w.Profile // the provider resumes under the same account
+		n.SessionID = d.st.SessionOf(w.ID)
 		if m.Worktree != "" {
 			n.Dir, n.Worktree, n.Base = cmp.Or(w.WorktreeRoot, cfg.Cwd), m.Worktree, w.Branch
 		}
