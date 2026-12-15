@@ -14,6 +14,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -192,7 +193,11 @@ func (u *ui) drawPalette(gtx gl.Context, st *model.State) {
 			}
 			u.searchRow(gtx, st, &d.rows[i], *m, first, image.Pt(inner, rowH))
 		} else {
-			u.paletteRow(gtx, &d.rows[i], e, p.query, u.nav.reviewBlocked(st, e.action.Name), i == sel, image.Pt(inner, rowH))
+			why := u.nav.reviewBlocked(st, e.action.Name)
+			if _, ok := sidebarTabActionMode(e.action.Name); why == "" && u.nav.workspace == "" && ok {
+				why = "no open tab"
+			}
+			u.paletteRow(gtx, &d.rows[i], e, p.query, why, i == sel, image.Pt(inner, rowH))
 		}
 		o.Pop()
 	}
@@ -275,6 +280,12 @@ func (u *ui) paletteRow(gtx gl.Context, c *widget.Clickable, e paletteEntry, que
 		o := op.Offset(image.Pt(kx, (size.Y-ks.Y)/2)).Push(gtx.Ops)
 		kc.Add(gtx.Ops)
 		o.Pop()
+		kx -= gtx.Dp(6)
+	}
+	if why == "" && u.sidebarActionCurrent(e.action.Name) {
+		is := gtx.Dp(14)
+		kx -= is
+		drawIconAt(gtx, image.Pt(kx, (size.Y-is)/2), func(gtx gl.Context) { sidebar.Icon(gtx, "check", is, th.Primary) })
 		kx -= gtx.Dp(6)
 	}
 	group, fg := e.action.Group, th.Fg

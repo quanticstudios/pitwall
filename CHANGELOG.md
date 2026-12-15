@@ -28,6 +28,7 @@ takes `--dry-run`.
 - Crew and Phone: Triage now redraws at the 2-minute silence threshold so Ask for status shows on time, keeps a silent worker's time and reason after Ask for status, shows elapsed time on queued, failed-check, green PR, merged and done rows, shows managed-chat model/effort, queued model/badge and known subagent model/type, sends queued plan tasks to the phone Crew sheet (including queue-only plans), excludes queued work from List, and counts only local-today work in Landed today. (ENG-3805)
 - Settings, presets: agents without effort levels, such as Gemini, now have a Model field too, and keep an explicit `--model`. (ENG-3805)
 - Sidebar: a folder now sits 8dp from a loose tab both above and below it; the gap was 4dp under a folder and 12dp above one.
+- Left sidebar: tabs and folders can now keep the left sidebar Open, Closed, or Same as window (default) via the **Sidebar** submenu in the tab and folder menus or the **Sidebar for this tab** command palette actions (`sidebar_tab_window`, `sidebar_tab_open`, `sidebar_tab_closed`), resolving tab, worker parent chain, folder, then window, with `toggle_sidebar` flipping the deciding setting (giving the tab its own when a parent or folder decides), temporary opening for `focus_sidebar` and tab rename changing no setting, and closed tabs and deleted folders pruned from `gui.json`. (ENG-3834)
 
 ## v0.5.7
 

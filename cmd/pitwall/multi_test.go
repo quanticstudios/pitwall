@@ -1475,3 +1475,83 @@ func TestMultiAgentAvatarOlderDaemonFallback(t *testing.T) {
 		return ok && len(r.Data) == 0
 	})
 }
+
+// TestMultiSnapshotWaitsForMerge checks that multi.Snapshot never marks a
+// remote host confirmed before its own snapshot has been merged into m.state,
+// even when multi.Hosts already reports Up: true, on both initial connect and
+// reconnect, and that a confirmed empty remote daemon is marked confirmed once
+// merged.
+func TestMultiSnapshotWaitsForMerge(t *testing.T) {
+	local, _ := localBackend(t, hostState("ls", "lw", "lp"))
+	remote := newBackend(nil, "")
+	remote.guest = true
+	m := &multi{
+		hosts:       []*hostLink{{b: local}, {name: "box", b: remote}},
+		changed:     make(chan struct{}, 1),
+		focus:       make(chan proto.FocusSession, 1),
+		owner:       map[string]*hostLink{},
+		clipSeq:     map[*hostLink]uint64{},
+		pending:     map[[2]string]string{},
+		pendingHere: map[string][2]string{},
+		asked:       map[[2]string]asked{},
+		told:        map[string]told{},
+		watched:     map[string]*hostLink{},
+		devSync:     map[string]proto.RemoteDevHost{},
+	}
+	m.cur = m.hosts[0]
+	m.merge()
+
+	// 1. Remote attaches (Hosts() already sees Up: true) before m.merge() runs.
+	remote.mu.Lock()
+	remote.state = hostState("rs", "rw1", "rp1")
+	remote.state.Version = 1
+	remote.hasState = true
+	remote.link = app.Link{State: app.LinkUp, Epoch: 1, Level: proto.Level}
+	remote.mu.Unlock()
+
+	if !m.Hosts()[1].Up {
+		t.Fatal("expected Hosts() to report box Up after attach")
+	}
+	if _, synced := m.Snapshot(); slices.Contains(synced, "box") {
+		t.Fatalf("box reported confirmed before merge: synced=%v", synced)
+	}
+
+	// Once m.merge() runs, box is confirmed and its workspace is in the snapshot.
+	m.merge()
+	st, synced := m.Snapshot()
+	if !slices.Contains(synced, "box") || st.Workspace("rw1") == nil {
+		t.Fatalf("after first merge: synced=%v rw1=%v", synced, st.Workspace("rw1"))
+	}
+
+	// 2. Remote reconnects (Epoch: 2) with a new tab rw2 before m.merge() runs.
+	remote.mu.Lock()
+	remote.state = hostState("rs", "rw2", "rp2")
+	remote.state.Version = 1
+	remote.link = app.Link{State: app.LinkUp, Epoch: 2, Level: proto.Level}
+	remote.mu.Unlock()
+
+	if !m.Hosts()[1].Up {
+		t.Fatal("expected Hosts() to report box Up after reconnect")
+	}
+	if _, synced := m.Snapshot(); slices.Contains(synced, "box") {
+		t.Fatalf("box reported confirmed before reconnect merge: synced=%v", synced)
+	}
+	m.merge()
+	st, synced = m.Snapshot()
+	if !slices.Contains(synced, "box") || st.Workspace("rw2") == nil {
+		t.Fatalf("after reconnect merge: synced=%v rw2=%v", synced, st.Workspace("rw2"))
+	}
+
+	// 3. Confirmed empty remote daemon (0 sessions/tabs/projects) is confirmed after merge.
+	remote.mu.Lock()
+	remote.state = model.State{}
+	remote.hasState = true
+	remote.link = app.Link{State: app.LinkUp, Epoch: 3, Level: proto.Level}
+	remote.mu.Unlock()
+
+	m.merge()
+	_, synced = m.Snapshot()
+	if !slices.Contains(synced, "box") {
+		t.Fatalf("confirmed empty remote not in synced after merge: synced=%v", synced)
+	}
+}

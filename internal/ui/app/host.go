@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
@@ -176,4 +177,11 @@ func (u *ui) agentAvatars() func(host, hash string) (string, []byte, bool) {
 // host.
 type Numberer interface {
 	TabNumber(id string) string
+}
+
+// Snapshotter is optionally implemented by a Backend that returns a state
+// snapshot together with the host names ("" for this machine) whose own
+// daemon snapshots are confirmed in that state.
+type Snapshotter interface {
+	Snapshot() (model.State, []string)
 }

@@ -147,6 +147,11 @@ type Sidebar struct {
 	// "" or "always" always shows them, "warn" shows them only while a machine
 	// is overloaded, and "off" hides all load UI.
 	MachineLoad string
+	// TabSidebar and GroupSidebar hold per-tab and per-folder left sidebar
+	// overrides ("open" or "closed"), by tab or group id; absent means
+	// SidebarInherit ("Same as window").
+	TabSidebar   map[string]string
+	GroupSidebar map[string]string
 	// Inbox shows the inbox in place of the tree; WorkingShelf gives
 	// working tabs their own section in it. Shelves is whether the daemon
 	// takes SetInbox, to settle and snooze; pinning works without it.
@@ -175,8 +180,9 @@ type Sidebar struct {
 	undoBtn, viewBtn  widget.Clickable
 	treeBtn, inboxBtn widget.Clickable
 	snoozeBtn         [4]widget.Clickable
+	sidebarBtn        [3]widget.Clickable
 	presets           []snoozePreset // the Snooze flyout's, as drawn
-	flyAct            int            // the menu entry whose flyout shows: actMove or actSnooze
+	flyAct            int            // the menu entry whose flyout shows: actMove, actSnooze or actSidebar
 	inboxDrawn        bool           // the elems are the inbox's
 
 	hostBtn map[string]*widget.Clickable // the host list's rows, "s:" session or "a:" pane
@@ -237,7 +243,7 @@ type Sidebar struct {
 	dismiss  int                          // tag for the click-outside catcher
 
 	groupMenu string // group whose overflow menu is open
-	groupItem [5]widget.Clickable
+	groupItem [6]widget.Clickable
 
 	// pending holds the group ids from before a NewGroup; the id that is
 	// not in it once the state changes is the new group, renamed inline.
@@ -376,9 +382,12 @@ const (
 	actWake
 	actReply
 	actPiP
+	actSidebar
 	actRecap
 	actCount
 )
+
+const groupActSidebar = 5
 
 type projectState struct {
 	toggle, add, more widget.Clickable

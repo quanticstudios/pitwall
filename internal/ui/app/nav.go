@@ -115,8 +115,11 @@ type nav struct {
 	// the sidebar's order across a shared session's machines; nil for one.
 	machine func(id string) int
 
-	sidebarHidden bool // toggle_sidebar flips it; the window slides the sidebar
-	panelOpen     bool // toggle_panel flips it; kept for the window's life only
+	sidebarHidden  bool              // window's left sidebar setting; toggle_sidebar flips it when nothing overrides the tab
+	sidebarTabs    map[string]string // per-tab left sidebar override ("open" or "closed"), by tab id
+	sidebarFolders map[string]string // per-folder left sidebar override ("open" or "closed"), by group id
+	sidebarEdits   []sidebarEdit     // pending sidebar edits to apply to gui.json
+	panelOpen      bool              // toggle_panel flips it; kept for the window's life only
 
 	// An OpenPane is in flight: the workspace and the panes it had, so the
 	// pane that shows up next gets focus.
@@ -1149,7 +1152,10 @@ func (n *nav) globalOp(st *model.State, act string) any {
 	case "agent_switcher":
 		n.agentSwitch(st, 0) // from the palette: no modifier to let go of
 	case "toggle_sidebar":
-		n.sidebarHidden = !n.sidebarHidden
+		n.toggleSidebar(st)
+	case "sidebar_tab_window", "sidebar_tab_open", "sidebar_tab_closed":
+		mode, _ := sidebarTabActionMode(act)
+		n.setTabSidebar(n.workspace, mode)
 	case "focus_sidebar":
 		n.sidebarKeys = true
 	case "show_machine_load":

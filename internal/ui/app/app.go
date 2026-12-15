@@ -123,6 +123,8 @@ func Run(b Backend) error {
 	}
 	u.nav.reviewBase = u.gui.ReviewBase // one map: saving u.gui saves nav's picks
 	u.nav.sidebarHidden = u.gui.SidebarHidden
+	u.nav.sidebarTabs = u.gui.SidebarTabs
+	u.nav.sidebarFolders = u.gui.SidebarFolders
 	u.sidebarShown = u.nav.sidebarHidden
 	u.welcome.on = u.gui.Welcome && Host == "" // a host's agents are not on this PATH
 	stop := make(chan struct{})
@@ -351,7 +353,9 @@ type ui struct {
 	// The sidebar and the agent panel slide over 200ms; sidebarShown and
 	// panelShown are where each slide is heading, slideAt and panelAt when
 	// it started.
-	sidebarShown bool // true when hidden, matching nav.sidebarHidden
+	sidebarShown bool              // true when hidden, matching sidebarHidden(st)
+	sidebarInit  bool              // true once the first active tab's sidebar state settled
+	sidebarSeen  map[string]string // tabs and folders seen open, by id, to their host
 	slideAt      time.Time
 	panelShown   bool
 	panelAt      time.Time
@@ -709,6 +713,7 @@ func (u *ui) openRequested(st *model.State, now time.Time) {
 		u.nav.sidebarKeys = false
 		u.toggleSidebarKeys(st)
 	}
+	u.flushSidebarChange(st)
 }
 
 // sessionChanged tells the daemon which session the window shows, and
@@ -783,6 +788,8 @@ func (u *ui) layout(gtx gl.Context) {
 	u.sidebar.HideSessions = !u.cfg.Sidebar.Sessions
 	u.sidebar.SessionPreview = u.cfg.Sidebar.SessionPreview
 	u.sidebar.MachineLoad = u.cfg.Sidebar.MachineLoad
+	u.sidebar.TabSidebar = u.nav.sidebarTabs
+	u.sidebar.GroupSidebar = u.nav.sidebarFolders
 	u.sidebar.CloseDoneWorkers = u.link().Level >= proto.CloseDoneWorkersLevel
 	u.sidebar.Forks = u.link().Level >= proto.ForkLevel
 	u.sidebar.Recap = u.link().Level >= proto.CacheRecapLevel
@@ -792,7 +799,7 @@ func (u *ui) layout(gtx gl.Context) {
 	// why: before drawing; the board's cards read it while the sidebar is hidden.
 	u.sidebar.Answers = u.canAnswer()
 	u.sidebar.Shelves = u.link().Level >= proto.InboxLevel
-	st := u.b.State()
+	st, syncedHosts, hasSynced := u.snapshot()
 	u.syncSidebarRev(&st)
 	u.sidebar.DevProxyPort = st.DevProxyPort
 	u.sidebar.RemoteDevProxyPort = u.remoteDevProxyPort()
@@ -887,14 +894,14 @@ func (u *ui) layout(gtx gl.Context) {
 				u.paletteKey(&st, ke)
 				u.pal.syncEditor()
 			}
-			st = u.b.State()
+			st, syncedHosts, hasSynced = u.snapshot()
 			u.nav.sync(&st)
 			u.openRequested(&st, gtx.Now)
 			continue
 		}
 		if u.sw.open {
 			u.switcherKey(&st, ev.(key.Event))
-			st = u.b.State()
+			st, syncedHosts, hasSynced = u.snapshot()
 			u.nav.sync(&st)
 			continue
 		}
@@ -918,7 +925,7 @@ func (u *ui) layout(gtx gl.Context) {
 			}
 			u.sendOrAsk(&st, msg)
 			// Keys queued behind this one act on the state it produced.
-			st = u.b.State()
+			st, syncedHosts, hasSynced = u.snapshot()
 			u.nav.sync(&st)
 		}
 		u.openRequested(&st, gtx.Now) // the keys after this one are the switcher's or the palette's
@@ -939,17 +946,17 @@ func (u *ui) layout(gtx gl.Context) {
 	if id := u.nav.renameTab; id != "" {
 		u.nav.renameTab = ""
 		if w := findWorkspace(&st, id); w != nil {
-			u.nav.sidebarHidden = false // the rename field is in the sidebar
 			u.sidebar.StartRename(w.ID, tabTitle(*w))
 		}
 	}
-	if u.nav.sidebarHidden != u.sidebarShown {
-		u.sidebarShown = u.nav.sidebarHidden
+	u.pruneSidebar(&st, u.confirmedHosts(&st, syncedHosts, hasSynced, link))
+	hidden := u.sidebarHidden(&st)
+	if !u.sidebarInit && u.nav.workspace != "" {
+		u.sidebarInit = true
+		u.sidebarShown = hidden
+	} else if hidden != u.sidebarShown {
+		u.sidebarShown = hidden
 		u.slideAt = gtx.Now
-		if u.report != nil { // a real window, not a test
-			u.gui.SidebarHidden = u.sidebarShown
-			saveGUIState(u.gui) // in order, so the last toggle wins
-		}
 	}
 	if u.sidebar.Dragging() {
 		// Before the panes, which would take Escape as input.
@@ -979,14 +986,14 @@ func (u *ui) layout(gtx gl.Context) {
 	// The sidebar slides in or out and pushes them along; the agent panel
 	// slides in from the right edge (aide's 200ms ease-out).
 	u.syncCrewAutoOpen(&st)
-	shown := u.slide(gtx, u.slideAt, !u.nav.sidebarHidden) // how much of the sidebar shows
+	shown := u.slide(gtx, u.slideAt, !hidden) // how much of the sidebar shows
 	sideOpen := u.nav.panelOpen && !u.settings.Shown() && !u.review.on && !u.fleetShown()
 	if sideOpen != u.panelShown {
 		u.panelShown, u.panelAt = sideOpen, gtx.Now
 	}
 	pshown := u.slide(gtx, u.panelAt, sideOpen)
 	left := 0
-	if !u.nav.sidebarHidden {
+	if !hidden {
 		left = sw + 1
 	}
 	area := image.Rectangle{Min: image.Pt(left, 0), Max: gtx.Constraints.Max}
@@ -1337,6 +1344,12 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.setSidebarView(e.Inbox)
 	case sidebar.SetMachineLoad:
 		u.setMachineLoad(e.Mode)
+	case sidebar.SetTabSidebar:
+		u.nav.setTabSidebar(e.WorkspaceID, e.Mode)
+		u.flushSidebarChange(st)
+	case sidebar.SetGroupSidebar:
+		u.nav.setFolderSidebar(e.GroupID, e.Mode)
+		u.flushSidebarChange(st)
 	case sidebar.RenameTab:
 		u.send(proto.RenameTab{WorkspaceID: e.WorkspaceID, Name: e.Name})
 	case sidebar.ViewDiff:

@@ -999,18 +999,31 @@ func (s *State) Ordered(session string) []Workspace {
 	return out
 }
 
+// ParentOf is w's immediate parent tab in the sidebar, when it still exists
+// in w's session and group (or across groups for a remote worker).
+func (s *State) ParentOf(w Workspace) *Workspace {
+	if w.Parent == "" {
+		return nil
+	}
+	p := s.Workspace(w.Parent)
+	// A worker on another machine is in its own group there.
+	if p == nil || p.SessionID != w.SessionID || p.ProjectID != w.ProjectID && !w.RemoteParent {
+		return nil
+	}
+	return p
+}
+
 // Root is the tab w hangs under in the sidebar: its Parent's top ancestor,
 // following parents that still exist in w's session and group. "" when w
 // hangs under nothing.
 func (s *State) Root(w Workspace) string {
 	root := ""
 	for range 16 { // ponytail: depth cap instead of cycle detection; parents only ever point at older tabs
-		i := slices.IndexFunc(s.Workspaces, func(p Workspace) bool { return p.ID == w.Parent })
-		// A worker on another machine is in its own group there.
-		if w.Parent == "" || i < 0 || s.Workspaces[i].SessionID != w.SessionID || s.Workspaces[i].ProjectID != w.ProjectID && !w.RemoteParent {
+		p := s.ParentOf(w)
+		if p == nil {
 			break
 		}
-		w = s.Workspaces[i]
+		w = *p
 		root = w.ID
 	}
 	return root

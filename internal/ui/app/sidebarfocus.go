@@ -16,7 +16,6 @@ import (
 // keyboard: its cursor takes the keys (sidebar.Sidebar.Key) and none
 // reaches a pane.
 type sidebarKeys struct {
-	lent  bool // the mode showed the hidden sidebar; leaving hides it again
 	under bool // the settings page or the review view showed when it began
 }
 
@@ -30,8 +29,7 @@ func (u *ui) toggleSidebarKeys(st *model.State) {
 	if id := u.find.pane; id != "" {
 		u.closeFind(findPane(st, id) != nil)
 	}
-	u.sideKeys = sidebarKeys{lent: u.nav.sidebarHidden, under: u.settings.Shown() || u.review.on}
-	u.nav.sidebarHidden = false
+	u.sideKeys = sidebarKeys{under: u.settings.Shown() || u.review.on}
 	u.sidebar.Focus(st, u.nav.session, u.nav.workspace)
 }
 
@@ -41,25 +39,19 @@ func (u *ui) leaveSidebar() {
 		return
 	}
 	u.sidebar.Blur()
-	if u.sideKeys.lent {
-		u.nav.sidebarHidden = true
-	}
 	u.sideKeys = sidebarKeys{}
 }
 
 // keepSidebarKeys ends the mode once something else takes the keyboard: a
 // dialog, the palette, a switcher, the find bar, tab or pane mode, or the
-// settings page or review view opening. Hiding the sidebar ends it too.
+// settings page or review view opening.
 func (u *ui) keepSidebarKeys() {
 	if !u.sidebar.Focused() {
 		return
 	}
 	page := u.settings.Shown() || u.review.on
 	u.sideKeys.under = u.sideKeys.under && page
-	if u.nav.sidebarHidden {
-		u.sideKeys.lent = false
-	}
-	if u.nav.sidebarHidden || u.modal.kind != modalNone || u.sw.open || u.pal.open || u.find.pane != "" ||
+	if u.modal.kind != modalNone || u.sw.open || u.pal.open || u.find.pane != "" ||
 		u.nav.tabMode || u.nav.paneMode || u.nav.switcherVisible() || page && !u.sideKeys.under {
 		u.leaveSidebar()
 	}

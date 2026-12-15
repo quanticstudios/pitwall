@@ -178,7 +178,7 @@ func run(w *app.Window, th *theme.Theme, sb *sidebar.Sidebar, st model.State, ac
 			_, events := sb.Layout(gtx, th, &st, "", active)
 			for _, ev := range events {
 				log.Printf("event %#v", ev)
-				apply(&st, &active, ev)
+				apply(sb, &st, &active, ev)
 			}
 			if len(events) > 0 {
 				w.Invalidate()
@@ -188,7 +188,7 @@ func run(w *app.Window, th *theme.Theme, sb *sidebar.Sidebar, st model.State, ac
 	}
 }
 
-func apply(st *model.State, active *string, ev sidebar.Event) {
+func apply(sb *sidebar.Sidebar, st *model.State, active *string, ev sidebar.Event) {
 	ws := func(id string) *model.Workspace {
 		for i := range st.Workspaces {
 			if st.Workspaces[i].ID == id {
@@ -238,6 +238,24 @@ func apply(st *model.State, active *string, ev sidebar.Event) {
 		}
 	case sidebar.SetTabOptions:
 		ws(ev.WorkspaceID).Pinned, ws(ev.WorkspaceID).Color = ev.Pinned, ev.Color
+	case sidebar.SetTabSidebar:
+		if sb.TabSidebar == nil {
+			sb.TabSidebar = map[string]string{}
+		}
+		if ev.Mode == sidebar.SidebarInherit {
+			delete(sb.TabSidebar, ev.WorkspaceID)
+		} else {
+			sb.TabSidebar[ev.WorkspaceID] = ev.Mode
+		}
+	case sidebar.SetGroupSidebar:
+		if sb.GroupSidebar == nil {
+			sb.GroupSidebar = map[string]string{}
+		}
+		if ev.Mode == sidebar.SidebarInherit {
+			delete(sb.GroupSidebar, ev.GroupID)
+		} else {
+			sb.GroupSidebar[ev.GroupID] = ev.Mode
+		}
 	case sidebar.SetInbox:
 		w := ws(ev.WorkspaceID)
 		w.Settled, w.SnoozedUntil = time.Time{}, ev.SnoozedUntil
