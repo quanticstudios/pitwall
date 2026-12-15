@@ -281,11 +281,16 @@ func Push(ctx context.Context, worktree string, o PushOptions) error {
 		return fmt.Errorf("pitwall does not push the default branch %q: push a branch and open a pull request", o.Branch)
 	}
 	remote := pushRemote(ctx, r, root, o.Branch)
-	if o.URL != "" {
-		u, err := r.git(ctx, root, "remote", "get-url", "--push", "--", remote)
-		if err != nil || RedactURL(strings.TrimSpace(u)) != o.URL {
-			return fmt.Errorf("remote %s does not push to %s", remote, o.URL)
-		}
+	if out, err := r.git(ctx, root, "symbolic-ref", "--quiet", "--short", "refs/remotes/"+remote+"/HEAD"); err == nil && strings.TrimPrefix(strings.TrimSpace(out), remote+"/") == o.Branch {
+		return fmt.Errorf("pitwall does not push %s's default branch %q: push a branch and open a pull request", remote, o.Branch)
+	}
+	// why: branch.<name>.remote may hold a bare URL; push only to a remote gitStatus can show.
+	u, err := r.git(ctx, root, "remote", "get-url", "--push", "--", remote)
+	if err != nil {
+		return fmt.Errorf("%s is not a remote of this repository", remote)
+	}
+	if o.URL != "" && RedactURL(strings.TrimSpace(u)) != o.URL {
+		return fmt.Errorf("remote %s does not push to %s", remote, o.URL)
 	}
 	if o.Head != "" {
 		head, err := r.git(ctx, root, "rev-parse", "HEAD")

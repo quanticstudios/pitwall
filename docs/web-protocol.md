@@ -1343,7 +1343,10 @@ and polls the pull request again at once, so the list shows it merged. It
 answers `conflict` when the pull request is not open. Confirming is the
 client's, as pitwall's merge dialog is.
 
-With the [git.write scope](#git), it also takes options:
+Merging is a [git write](#git): it needs the `git.write` scope and runs
+that section's checks first. A connection without the scope does not find
+`mergePR` in `capabilities`, and gets `refused` if it sends one. Before
+ENG-3859 any token could merge. It also takes options:
 
 ```json
 {"type": "mergePR", "id": "24", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "method": "rebase", "auto": false, "deleteBranch": true}
@@ -1352,8 +1355,7 @@ With the [git.write scope](#git), it also takes options:
 `method` is `merge`, `squash` or `rebase` in place of `[git]
 merge_method`. `auto` merges once the checks pass (`gh pr merge --auto`).
 `deleteBranch` deletes the branch on GitHub after the merge, and leaves
-the local checkout alone; with `auto` it answers `unsupported`. A
-`mergePR` with any of the three and no scope answers `refused`, and in a
+the local checkout alone; with `auto` it answers `unsupported`. In a
 guarded tab the guard checks it as `gh pr merge`.
 
 <a id="control"></a>
@@ -1914,8 +1916,8 @@ cut out.
 ### The git.write scope
 
 `listRefs`, `gitStatus`, `prChecks` and `refreshPR` read, and any token may
-send them. Every other command here writes, and needs the `git.write`
-scope. Only one token carries it: the `gitWriteToken` that
+send them. Every other command here writes, and so does
+[`mergePR`](#mergepr): they need the `git.write` scope. Only one token carries it: the `gitWriteToken` that
 `pitwall web token --grant git.write` adds to `web.json`. It also does
 everything the plain `token` does. The plain token, a browser session's
 token and a paired phone never get the scope, and neither does the
@@ -2100,7 +2102,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | `ambiguous` | a [control](#control) address or session matches more than one |
 | `remote` | a control address names a tab on another host, or a request would act on a worker or lane there |
 | `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started |
-| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git) without the `git.write` scope, or one the guard denies |
+| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git) or `mergePR` without the `git.write` scope, or one the guard denies |
 | `jev` | deprecated: this server never sends it |
 
 A client treats a code it does not know as a failure with `message` to

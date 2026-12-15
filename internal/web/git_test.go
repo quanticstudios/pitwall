@@ -25,9 +25,9 @@ func (f *fakeGit) Git(_ context.Context, r GitRequest) (map[string]any, error) {
 	return map[string]any{"head": r.Type}, nil
 }
 
-// TestGitScope: the plain token reads and is refused every write; the
-// git.write token is welcomed with the writes and runs them; mergePR keeps
-// its old form for both, and its new options need the scope.
+// TestGitScope: the plain token reads and is refused every write, merges
+// included; the git.write token is welcomed with the writes and runs them,
+// mergePR through the same git path.
 func TestGitScope(t *testing.T) {
 	fc := newFakeChats(t)
 	fc.chats = []model.Chat{{ID: "chat-1", WorkspaceID: "w", Provider: model.ProviderClaude, State: "ready"}}
@@ -40,7 +40,7 @@ func TestGitScope(t *testing.T) {
 	c, _ := dial(t, hs, "", "")
 	c.send(t, hi(goodToken, Protocol))
 	caps := c.json(t)["capabilities"].([]any)
-	if !slices.Contains(caps, any("gitStatus")) || slices.Contains(caps, any("gitPush")) || slices.Contains(caps, any(GitScope)) {
+	if !slices.Contains(caps, any("gitStatus")) || slices.Contains(caps, any("gitPush")) || slices.Contains(caps, any(GitScope)) || slices.Contains(caps, any("mergePR")) {
 		t.Fatalf("plain token capabilities %v", caps)
 	}
 	c.send(t, map[string]any{"type": "gitStatus", "id": "1", "sessionId": "chat-1"})
@@ -59,12 +59,14 @@ func TestGitScope(t *testing.T) {
 		t.Fatalf("mergePR with a method and the plain token: %v", m)
 	}
 	c.send(t, map[string]any{"type": "mergePR", "id": "3", "sessionId": "chat-1"})
-	expectResult(t, &v, c, "3", true)
+	if m := expectResult(t, &v, c, "3", false); m["code"] != "refused" {
+		t.Fatalf("plain mergePR with the plain token: %v", m)
+	}
 
 	g, _ := dial(t, hs, "", "")
 	g.send(t, hi(gitToken, Protocol))
 	caps = g.json(t)["capabilities"].([]any)
-	if !slices.Contains(caps, any("gitPush")) || !slices.Contains(caps, any(GitScope)) || !slices.Contains(caps, any("listSessions")) {
+	if !slices.Contains(caps, any("gitPush")) || !slices.Contains(caps, any(GitScope)) || !slices.Contains(caps, any("listSessions")) || !slices.Contains(caps, any("mergePR")) {
 		t.Fatalf("git.write token capabilities %v", caps)
 	}
 	g.send(t, map[string]any{"type": "gitCommit", "id": "4", "sessionId": "chat-1", "message": "m"})
@@ -79,14 +81,16 @@ func TestGitScope(t *testing.T) {
 	}
 	g.send(t, map[string]any{"type": "mergePR", "id": "7", "sessionId": "chat-1", "method": "rebase", "auto": true})
 	expectResult(t, &v, g, "7", true)
+	g.send(t, map[string]any{"type": "mergePR", "id": "8", "sessionId": "chat-1"})
+	expectResult(t, &v, g, "8", true)
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.got) != 3 || f.got[1].Type != "gitCommit" || !slices.Equal(f.got[1].Paths, []string{"a.go"}) || !reflect.DeepEqual(f.got[2], GitRequest{Type: "mergePR", SessionID: "chat-1", Limit: 100, Method: "rebase", Auto: true}) {
+	if len(f.got) != 4 || f.got[3].Type != "mergePR" || f.got[1].Type != "gitCommit" || !slices.Equal(f.got[1].Paths, []string{"a.go"}) || !reflect.DeepEqual(f.got[2], GitRequest{Type: "mergePR", SessionID: "chat-1", Limit: 100, Method: "rebase", Auto: true}) {
 		t.Fatalf("git got %+v", f.got)
 	}
-	if len(f.merged) != 1 {
-		t.Fatalf("plain mergePR merged %v", f.merged)
+	if len(f.merged) != 0 {
+		t.Fatalf("mergePR went around the git checks: %v", f.merged)
 	}
 }
 

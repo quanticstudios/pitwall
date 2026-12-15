@@ -367,7 +367,10 @@ const Version = 18
 // Level 140 added sample.Host.IOStall, from sector 0.1.10.
 //
 // Level 141 added Content on ChatApprove for MCP form responses (ENG-3633).
-const Level = 141
+//
+// Level 142 added model.Check's Status, URL, Workflow, Started and
+// Finished: GitHub's own outcome of a check, for the web's prChecks.
+const Level = 142
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131

@@ -62,6 +62,11 @@ func TestGitWrites(t *testing.T) {
 	if err := Push(ctx, dir, PushOptions{Branch: "fix", Head: "0000"}); err == nil {
 		t.Fatal("push of an unexpected head")
 	}
+	runGit(t, dir, "config", "branch.fix.remote", "file:///elsewhere.git")
+	if err := Push(ctx, dir, PushOptions{Branch: "fix"}); err == nil {
+		t.Fatal("push to a branch's bare URL remote")
+	}
+	runGit(t, dir, "config", "--unset", "branch.fix.remote")
 	if err := Push(ctx, dir, PushOptions{Branch: "fix", URL: s.PushURL, Head: head}); err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +84,14 @@ func TestGitWrites(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "file.txt")); string(b) != "theirs\n" {
 		t.Fatalf("after pull file.txt = %q", b)
+	}
+	// Another remote's default branch is refused too.
+	runGit(t, dir, "remote", "add", "up", origin)
+	runGit(t, dir, "switch", "-q", "-c", "develop")
+	runGit(t, dir, "config", "branch.develop.remote", "up")
+	runGit(t, dir, "symbolic-ref", "refs/remotes/up/HEAD", "refs/remotes/up/develop")
+	if err := Push(ctx, dir, PushOptions{Branch: "develop"}); err == nil || !strings.Contains(err.Error(), "default branch") {
+		t.Fatalf("push of up's default branch: %v", err)
 	}
 	if err := Init(ctx, filepath.Join(dir, "sub")); err == nil {
 		t.Fatal("init inside a repository")

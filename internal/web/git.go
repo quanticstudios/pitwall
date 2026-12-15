@@ -61,15 +61,16 @@ func (s *Server) gitWrite(token string) bool {
 	return err == nil && tokenRe.MatchString(want) && subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1
 }
 
-// gitCapabilities are the git commands c may send.
-func (s *Server) gitCapabilities(c *conn) []string {
+// withGit is caps with the git commands c may send, and without mergePR
+// when c has no git.write scope to merge with.
+func (s *Server) withGit(c *conn, caps []string) []string {
 	if _, ok := s.Chats.(Git); !ok {
-		return nil
+		return caps
 	}
 	if !c.gitWrite {
-		return gitReads
+		return append(slices.DeleteFunc(caps, func(t string) bool { return t == "mergePR" }), gitReads...)
 	}
-	return slices.Concat(gitReads, gitWrites, []string{GitScope})
+	return slices.Concat(caps, gitReads, gitWrites, []string{GitScope})
 }
 
 // check is why r is malformed, "" when it is not.

@@ -147,7 +147,12 @@ func (d *Daemon) busyIn(ctx context.Context, checkout string) []string {
 		if w == nil || !busy(a.State) {
 			continue
 		}
-		cands = append(cands, cand{cmp.Or(title[a.PaneID], w.Label), d.st.LivePath(*w)})
+		path := d.st.LivePath(*w)
+		// why: a tab's panes can sit in different checkouts; the agent's own pane says where it works.
+		if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == a.PaneID }); i >= 0 && d.st.Panes[i].Cwd != "" {
+			path = d.st.Panes[i].Cwd
+		}
+		cands = append(cands, cand{cmp.Or(title[a.PaneID], w.Label), path})
 	}
 	d.mu.Unlock()
 	var names []string
@@ -172,16 +177,27 @@ func (h chatHub) guarded(r web.GitRequest, ws string) error {
 	if !on {
 		return nil
 	}
-	cmd := map[string]string{
-		"switchBranch": "git switch " + r.Branch, "createBranch": "git switch -c " + r.Branch,
-		"gitStage": "git add", "gitCommit": "git commit", "gitPush": "git push origin " + r.ExpectedBranch,
-		"gitPull": "git pull", "gitInit": "git init",
-		"createPR": "gh pr create", "editPR": "gh pr ready", "mergePR": "gh pr merge",
+	cmds := map[string][]string{
+		"switchBranch": {"git switch " + r.Branch}, "createBranch": {"git switch -c " + r.Branch},
+		"gitStage": {"git add"}, "gitCommit": {"git commit"}, "gitPush": {"git push origin " + r.ExpectedBranch},
+		"gitPull": {"git pull"}, "gitInit": {"git init"},
+		"createPR": {"gh pr create"}, "editPR": {"gh pr ready"}, "mergePR": {"gh pr merge"},
 	}[r.Type]
+	if r.Type == "gitStage" && r.Unstage {
+		cmds = []string{"git restore --staged"}
+	}
+	if r.Type == "gitCommit" && len(r.Paths) > 0 {
+		cmds = append(cmds, "git add")
+	}
+	if r.Type == "mergePR" && r.DeleteBranch {
+		cmds = append(cmds, "gh api --method DELETE")
+	}
 	s, _ := config.Load()
-	for _, p := range slices.Concat(guard.Deny, s.GuardDeny) {
-		if guard.Match(p, cmd) {
-			return chatError{"refused", guard.Reason(cmd)}
+	for _, cmd := range cmds {
+		for _, p := range slices.Concat(guard.Deny, s.GuardDeny) {
+			if guard.Match(p, cmd) {
+				return chatError{"refused", guard.Reason(cmd)}
+			}
 		}
 	}
 	return nil
@@ -294,6 +310,7 @@ func (h chatHub) prChecks(ws string) (map[string]any, error) {
 		checks = append(checks, e)
 	}
 	data := map[string]any{"number": pr.Number, "head": pr.Head, "checks": checks, "workflowApprovalsRequired": approvals}
+	out := map[string]any{"prChecks": data}
 	if seen := h.d.prs.seen[prKey(h.d.st.LivePath(*w), w.Branch)]; seen != nil && seen.err != nil {
 		switch {
 		case errors.Is(seen.err, forge.ErrNoGH):
@@ -304,7 +321,7 @@ func (h chatHub) prChecks(ws string) (map[string]any, error) {
 			data["fetchError"] = "failed"
 		}
 	}
-	return data, nil
+	return out, nil
 }
 
 var userInfo = regexp.MustCompile(`://[^/@\s]+@`)

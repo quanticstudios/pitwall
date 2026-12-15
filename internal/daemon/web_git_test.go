@@ -102,7 +102,8 @@ func TestWebGit(t *testing.T) {
 }
 
 // TestGitGuardAndBusy: a guarded tab's git push and merges meet the
-// guard's deny list; busyIn names only agents in the same checkout.
+// guard's deny list; busyIn names only agents in the same checkout, by
+// their own pane's folder when it has one.
 func TestGitGuardAndBusy(t *testing.T) {
 	dir, _ := originRepo(t)
 	other, _ := filepath.EvalSymlinks(t.TempDir())
@@ -111,8 +112,9 @@ func TestGitGuardAndBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.st.Workspaces = []model.Workspace{{ID: "w", Path: dir, Label: "fix"}, {ID: "sub", Path: filepath.Join(dir, "pkg"), Label: "sub"}, {ID: "x", Path: other, Label: "elsewhere"}}
-	d.st.Panes = []model.Pane{{ID: "g", WorkspaceID: "w", Env: []string{"PITWALL_GUARD=1"}}}
-	d.st.Activities = []model.Activity{{PaneID: "a", WorkspaceID: "sub", State: model.StateWorking}, {PaneID: "b", WorkspaceID: "x", State: model.StateWorking}}
+	d.st.Panes = []model.Pane{{ID: "g", WorkspaceID: "w", Env: []string{"PITWALL_GUARD=1"}}, {ID: "c", WorkspaceID: "x", Cwd: dir}}
+	d.st.Activities = []model.Activity{{PaneID: "a", WorkspaceID: "sub", State: model.StateWorking}, {PaneID: "b", WorkspaceID: "x", State: model.StateWorking},
+		{PaneID: "c", WorkspaceID: "x", State: model.StateWorking}}
 	os.MkdirAll(filepath.Join(dir, "pkg"), 0o700)
 	h := chatHub{d}
 	for typ, refused := range map[string]bool{"gitPush": true, "mergePR": true, "createPR": true, "gitCommit": false, "switchBranch": false} {
@@ -123,7 +125,7 @@ func TestGitGuardAndBusy(t *testing.T) {
 	if err := h.guarded(web.GitRequest{Type: "gitPush", SessionID: "none"}, "x"); err != nil {
 		t.Errorf("gitPush in an unguarded tab: %v", err)
 	}
-	if names := d.busyIn(context.Background(), checkoutOf(context.Background(), dir)); !slices.Equal(names, []string{"sub"}) {
+	if names := d.busyIn(context.Background(), checkoutOf(context.Background(), dir)); !slices.Equal(names, []string{"sub", "elsewhere"}) {
 		t.Errorf("busyIn = %v", names)
 	}
 }
@@ -175,7 +177,8 @@ func TestGitPRWrites(t *testing.T) {
 	if _, err := h.prWrite(ctx, web.GitRequest{Type: "mergePR", Auto: true, DeleteBranch: true}, dir, "w"); code(err) != "unsupported" {
 		t.Errorf("auto merge with deleteBranch: %v", err)
 	}
-	data, err := h.prChecks("w")
+	out, err := h.prChecks("w")
+	data, _ := out["prChecks"].(map[string]any)
 	if err != nil || data["workflowApprovalsRequired"] != 1 || data["fetchError"] != "rate-limited" || data["checks"].([]map[string]any)[0]["url"] != "https://ci" {
 		t.Fatalf("prChecks %v, %v", data, err)
 	}
