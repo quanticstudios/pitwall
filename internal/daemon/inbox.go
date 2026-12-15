@@ -22,21 +22,41 @@ func (d *Daemon) setTabInbox(m proto.SetTabInbox) error {
 	if w == nil {
 		return fmt.Errorf("no workspace %s", m.WorkspaceID)
 	}
-	now := time.Now()
-	switch {
-	case m.Settled && w.Settled.IsZero():
-		w.Settled = now
-	case !m.Settled && !w.Settled.IsZero():
-		w.Settled, w.UpdatedAt = time.Time{}, now
+	settled, snoozedUntil := &m.Settled, &m.SnoozedUntil
+	switch m.Only {
+	case 0:
+	case proto.InboxSettled:
+		snoozedUntil = nil
+	case proto.InboxSnoozedUntil:
+		settled = nil
+	default:
+		return fmt.Errorf("unknown inbox field %d", m.Only)
 	}
-	if !m.SnoozedUntil.Equal(w.SnoozedUntil) {
-		w.SnoozedUntil, w.SnoozedAt = m.SnoozedUntil, now
-		if m.SnoozedUntil.IsZero() {
+	d.updateTabInbox(w, settled, snoozedUntil, nil, time.Now())
+	return nil
+}
+
+// updateTabInbox applies the supplied fields together. Callers hold d.mu.
+func (d *Daemon) updateTabInbox(w *model.Workspace, settled *bool, snoozedUntil *time.Time, optOut *bool, now time.Time) {
+	changed := false
+	if optOut != nil && w.AutoSettleOptOut != *optOut {
+		w.AutoSettleOptOut, changed = *optOut, true
+	}
+	switch {
+	case settled != nil && *settled && w.Settled.IsZero():
+		w.Settled, changed = now, true
+	case settled != nil && !*settled && !w.Settled.IsZero():
+		w.Settled, w.UpdatedAt, changed = time.Time{}, now, true
+	}
+	if snoozedUntil != nil && !snoozedUntil.Equal(w.SnoozedUntil) {
+		w.SnoozedUntil, w.SnoozedAt, changed = *snoozedUntil, now, true
+		if snoozedUntil.IsZero() {
 			w.SnoozedAt = time.Time{}
 		}
 	}
-	d.changed()
-	return nil
+	if changed {
+		d.changed()
+	}
 }
 
 // asks reports a state that wakes a snoozed tab: the agent wants an
@@ -103,7 +123,7 @@ func (d *Daemon) workers() map[string]map[string]bool {
 // nor one whose agent or one of whose workers works or waits for an
 // answer. The end of a snooze and its workers' turns count as activity.
 func idleSettles(w model.Workspace, acts []model.Activity, agent bool, now time.Time, days int, workers map[string]bool) bool {
-	if days <= 0 || w.Pinned || w.Detached || !w.Settled.IsZero() || w.SnoozedUntil.After(now) {
+	if days <= 0 || w.AutoSettleOptOut || w.Pinned || w.Detached || !w.Settled.IsZero() || w.SnoozedUntil.After(now) {
 		return false
 	}
 	last := w.UpdatedAt

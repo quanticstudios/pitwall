@@ -114,8 +114,8 @@ func TestChatLimitResume(t *testing.T) {
 			sent := b.Sent()
 			want := []any{
 				proto.ChatSend{Chat: id, Text: "continue", How: "queue"},
-				proto.SetTabInbox{WorkspaceID: ws, SnoozedUntil: at},
-				proto.SetTabInbox{WorkspaceID: ws},
+				proto.SetTabInbox{WorkspaceID: ws, SnoozedUntil: at, Only: proto.InboxSnoozedUntil},
+				proto.SetTabInbox{WorkspaceID: ws, Only: proto.InboxSnoozedUntil},
 				proto.CancelResume{Pane: id},
 			}
 			for _, w := range want {

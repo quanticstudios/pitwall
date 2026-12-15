@@ -273,7 +273,7 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 			if merged && w.WorktreeRoot != "" && !w.Pinned {
 				archive = append(archive, w.ID)
 			}
-			if merged && settle && !w.Pinned && w.Settled.IsZero() {
+			if merged && settle && !w.Pinned && !w.AutoSettleOptOut && w.Settled.IsZero() {
 				d.workspace(w.ID).Settled = now
 			}
 			if pr.State != model.PROpen {

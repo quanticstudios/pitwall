@@ -233,12 +233,17 @@ func (h chatHub) LegacyList(archived bool) []model.Chat {
 	defer h.d.mu.Unlock()
 	var out []model.Chat
 	for _, summary := range h.d.st.Chats {
-		c := h.d.chats[summary.ID]
-		if web.IsLegacyProvider(summary.Provider) && (c == nil || !c.usesNewProvider.Load()) {
+		if h.legacyChatLocked(summary) {
 			out = append(out, summary)
 		}
 	}
 	return out
+}
+
+// legacyChatLocked uses a summary and the loaded history flag while d.mu is held.
+func (h chatHub) legacyChatLocked(summary model.Chat) bool {
+	c := h.d.chats[summary.ID]
+	return web.IsLegacyProvider(summary.Provider) && (c == nil || !c.usesNewProvider.Load())
 }
 
 // Do runs m as the socket does. Its context is not the connection's:

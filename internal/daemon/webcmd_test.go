@@ -303,7 +303,8 @@ func TestWebLegacyListLeavesStoredChatsUnopened(t *testing.T) {
 	for _, ch := range d.chats {
 		t.Cleanup(ch.close)
 	}
-	c := dialWeb(t, webOn(t, d), "legacy")
+	addr := webOn(t, d)
+	c := dialWeb(t, addr, "legacy")
 	for _, archived := range []bool{false, true, false} {
 		want := "legacy-live"
 		if archived {
@@ -314,6 +315,16 @@ func TestWebLegacyListLeavesStoredChatsUnopened(t *testing.T) {
 		if len(chats) != 1 || at(chats[0], "id") != want {
 			t.Errorf("list want %s: %v", want, resp)
 		}
+	}
+	sidebar, _ := dialWebHello(t, addr, "sidebar", webToken, "sidebarState")
+	sidebarResp := sidebar.call(map[string]any{"type": "listSessions"})
+	chats, _ := at(sidebarResp, "data.chats").([]any)
+	if len(chats) != 1 || at(chats[0], "id") != "legacy-live" {
+		t.Errorf("sidebar list want legacy-live: %v", sidebarResp)
+	}
+	sidebarResp = sidebar.call(map[string]any{"type": "setInbox", "sessionId": "mixed-live", "settled": true})
+	if at(sidebarResp, "code") != "unsupported" {
+		t.Errorf("sidebar update for mixed-live: %v", sidebarResp)
 	}
 	for id, ch := range d.chats {
 		ch.run(func() {

@@ -152,6 +152,33 @@ func TestSendsByDaemonLevel(t *testing.T) {
 	}
 }
 
+func TestSendsInboxPatchByDaemonLevel(t *testing.T) {
+	now := time.Now()
+	ws := model.Workspace{ID: "w", Settled: now, SnoozedUntil: now.Add(time.Hour)}
+	for _, tt := range []struct {
+		patch, legacy proto.SetTabInbox
+	}{
+		{proto.SetTabInbox{WorkspaceID: ws.ID, Only: proto.InboxSettled},
+			proto.SetTabInbox{WorkspaceID: ws.ID, SnoozedUntil: ws.SnoozedUntil}},
+		{proto.SetTabInbox{WorkspaceID: ws.ID, Only: proto.InboxSnoozedUntil},
+			proto.SetTabInbox{WorkspaceID: ws.ID, Settled: true}},
+	} {
+		for _, level := range []int{proto.InboxPatchLevel - 1, proto.InboxPatchLevel} {
+			b := &backend{link: app.Link{Level: level}, state: model.State{Workspaces: []model.Workspace{ws}}}
+			if err := b.Send(tt.patch); err != nil {
+				t.Fatal(err)
+			}
+			want := tt.patch
+			if level < proto.InboxPatchLevel {
+				want = tt.legacy
+			}
+			if len(b.out) != 1 || b.out[0] != want {
+				t.Errorf("level %d queued %v, want %+v", level, b.out, want)
+			}
+		}
+	}
+}
+
 // TestFocusNeverBlocksState: FocusSession requests nobody has taken yet,
 // as when the window is busy raising itself, must not stop the state after
 // them from reaching the window; the newest request wins.

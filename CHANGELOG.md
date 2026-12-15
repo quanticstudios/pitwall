@@ -51,6 +51,12 @@ takes `--dry-run`.
 - Document tool result images in the web protocol schema. (ENG-3858)
 - Web protocol: `listProjects` with `details: true` adds each repo's https `remote` and its `icon`, and `start` takes a `profile` name from `config.toml`: the chat keeps that account's folders through a fork, a restart and an unarchive, even after config edits, and while config lacks a profile it needs, it does not start rather than run under the default account. aide's workspace file commands (`fsListDir`, `fsReadFile`, `fsSearchContent`, `fsWriteFile`, `gitClone`) are in the schema but not served yet: they answer `unsupported` with the reason. (ENG-3861)
 
+- Web clients can change inbox state, reorder tabs and groups, and page through settled chats. (ENG-3862)
+- Web clients can receive chat notifications, mark activity read, and dismiss daemon notices. (ENG-3862)
+- The web protocol streams branch stats, dev servers, and aggregate host load. (ENG-3862)
+- Web chat lists push live workspace branch and path changes. (ENG-3862)
+- Desktop inbox actions preserve unrelated inbox fields, and web load pushes follow changes in aggregate metrics. (ENG-3862)
+
 ## v0.5.8
 
 - Crew, Triage: an In flight worker takes two lines instead of three (51px, down from 70px, where List also takes 70px); its state and time now sit beside the agent and model, with a shorter timebox bar. List still shows the timebox in minutes. (ENG-3805)

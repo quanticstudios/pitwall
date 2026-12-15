@@ -260,16 +260,21 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	}
 	c.allProviders = slices.Contains(h.Capabilities, "allProviders")
 	c.extendedChatFrames = h.ExtendedChatFrames
+	c.sidebar = slices.Contains(h.Capabilities, sidebarCapability)
 	if !c.lines && pongWait > 0 {
 		c.readTimeout = pongWait
 		c.nc.SetReadDeadline(time.Now().Add(pongWait))
 	} else {
 		c.nc.SetReadDeadline(time.Time{})
 	}
+	caps := s.capabilities(c.lines)
+	if _, ok := s.Chats.(Sidebar); ok && c.sidebar {
+		caps = append(caps, sidebarCommands...)
+	}
 	err = s.send(c, map[string]any{
 		"type": "welcome", "protocol": Protocol, "deltaVersion": DeltaVersion,
 		"server":       map[string]string{"name": "pitwall", "version": s.Version},
-		"capabilities": s.withGit(c, s.capabilities(c.lines)),
+		"capabilities": s.withGit(c, caps),
 	})
 	return h.Client.Name, err
 }
@@ -350,7 +355,7 @@ func (s *Server) serve(c *conn) error {
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame is not a JSON object"})
 		case f.ID == "":
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame has no id"})
-		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.gitDiffCommand(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.extraChatCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg) || s.gitCommand(c, f.Type, f.ID, msg) || s.worktreeCommand(c, f.Type, f.ID, msg) || s.workspaceCommand(c, f.Type, f.ID, msg)):
+		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.sidebarCommand(c, f.Type, f.ID, msg) || s.gitDiffCommand(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.extraChatCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg) || s.gitCommand(c, f.Type, f.ID, msg) || s.worktreeCommand(c, f.Type, f.ID, msg) || s.workspaceCommand(c, f.Type, f.ID, msg)):
 		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), !c.lines && s.webHostCheck(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
 		default:
 			c.reply(result(f.ID, "unsupported", fmt.Sprintf("pitwall does not serve %q yet", f.Type)))

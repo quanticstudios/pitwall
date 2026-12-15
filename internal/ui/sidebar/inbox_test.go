@@ -11,6 +11,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -265,24 +266,35 @@ func TestReshelveUndo(t *testing.T) {
 	s := Sidebar{Inbox: true, Shelves: true, now: now}
 	v := s.viewOf(layout.Context{Now: now}, theme.Dark(), &st, "", "")
 	s.reshelve(v, []string{"a"}, "Settled", func(_ string, sh shelf) shelf { return sh.apply(verbSettle) })
-	if want := []Event{SetInbox{WorkspaceID: "a", Settled: true}}; !slices.Equal(s.events, want) {
+	if want := []Event{SetInbox{WorkspaceID: "a", Settled: true, Only: proto.InboxSettled}}; !slices.Equal(s.events, want) {
 		t.Fatalf("settle sent %v", s.events)
 	}
-	if s.undo == nil || s.undo.text != "Settled a" || !slices.Equal(s.undo.events, []Event{SetInbox{WorkspaceID: "a"}}) {
+	if s.undo == nil || s.undo.text != "Settled a" || !slices.Equal(s.undo.events, []Event{SetInbox{WorkspaceID: "a", Only: proto.InboxSettled}}) {
 		t.Fatalf("undo %+v", s.undo)
 	}
 	s.events, s.undo = nil, nil
 	wake := now.Add(time.Hour)
 	st.Workspace("b").SnoozedUntil = wake
 	s.reshelve(v, []string{"a", "b"}, "Moved", func(_ string, sh shelf) shelf { return sh.apply(verbWake) })
-	want := []Event{SetTabOptions{WorkspaceID: "a", Color: "teal"}, SetInbox{WorkspaceID: "b"}}
+	want := []Event{SetTabOptions{WorkspaceID: "a", Color: "teal"}, SetInbox{WorkspaceID: "b", Only: proto.InboxSnoozedUntil}}
 	if !slices.Equal(s.events, want) {
 		t.Fatalf("to Active sent %v, want %v", s.events, want)
 	}
-	back := []Event{SetTabOptions{WorkspaceID: "a", Pinned: true, Color: "teal"}, SetInbox{WorkspaceID: "b", SnoozedUntil: wake},
+	back := []Event{SetTabOptions{WorkspaceID: "a", Pinned: true, Color: "teal"}, SetInbox{WorkspaceID: "b", SnoozedUntil: wake, Only: proto.InboxSnoozedUntil},
 		MoveSession{WorkspaceID: "a", GroupID: "g1", Before: "b"}}
 	if s.undo.text != "Moved 2 tabs" || !slices.Equal(s.undo.events, back) {
 		t.Fatalf("undo %+v, want %v", s.undo, back)
+	}
+}
+
+func TestShelfEventsIgnoreExpiredSnooze(t *testing.T) {
+	now := time.Now()
+	ws := model.Workspace{ID: "w", SnoozedUntil: now.Add(-time.Hour)}
+	to := shelfOf(ws, now).apply(verbSettle)
+	got := shelfEvents(ws, to, now)
+	want := []Event{SetInbox{WorkspaceID: ws.ID, Settled: true, Only: proto.InboxSettled}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("settling a tab with an expired snooze sent %v, want %v", got, want)
 	}
 }
 
@@ -329,14 +341,14 @@ func TestInboxDrag(t *testing.T) {
 		t.Fatalf("over u: %+v", d)
 	}
 	evs := h.pointer(pointer.Release, h.at("u", 10).Sub(row))
-	if !slices.Equal(evs, []Event{SetInbox{WorkspaceID: "b", Settled: true}, SetInbox{WorkspaceID: "k", Settled: true}}) {
+	if !slices.Equal(evs, []Event{SetInbox{WorkspaceID: "b", Settled: true, Only: proto.InboxSettled}, SetInbox{WorkspaceID: "k", Settled: true, Only: proto.InboxSettled}}) {
 		t.Fatalf("drop sent %v, want b and its worker k settled", evs)
 	}
 	if h.s.undo == nil {
 		t.Fatal("no undo notice")
 	}
 	h.s.undoBtn.Click()
-	if evs := h.frame(); !slices.Equal(evs, []Event{SetInbox{WorkspaceID: "b"}, SetInbox{WorkspaceID: "k"}}) {
+	if evs := h.frame(); !slices.Equal(evs, []Event{SetInbox{WorkspaceID: "b", Only: proto.InboxSettled}, SetInbox{WorkspaceID: "k", Only: proto.InboxSettled}}) {
 		t.Fatalf("undo sent %v", evs)
 	}
 	h.now = h.now.Add(time.Second)
@@ -392,11 +404,11 @@ func TestDropMixedSelection(t *testing.T) {
 	if !s.dropInbox(v, drop{ok: true, into: true, sec: secActive}) {
 		t.Fatal("nothing moved")
 	}
-	want := []Event{SetTabOptions{WorkspaceID: "u"}, SetInbox{WorkspaceID: "b"}}
+	want := []Event{SetTabOptions{WorkspaceID: "u"}, SetInbox{WorkspaceID: "b", Only: proto.InboxSettled}}
 	if !slices.Equal(s.events, want) {
 		t.Fatalf("sent %v, want %v", s.events, want)
 	}
-	back := []Event{SetTabOptions{WorkspaceID: "u", Pinned: true}, SetInbox{WorkspaceID: "b", Settled: true}, MoveSession{WorkspaceID: "u", Before: "s"}}
+	back := []Event{SetTabOptions{WorkspaceID: "u", Pinned: true}, SetInbox{WorkspaceID: "b", Settled: true, Only: proto.InboxSettled}, MoveSession{WorkspaceID: "u", Before: "s"}}
 	if s.undo.text != "Moved 2 tabs" || !slices.Equal(s.undo.events, back) {
 		t.Fatalf("undo %+v, want %v", s.undo, back)
 	}
@@ -461,7 +473,7 @@ func TestSettleButton(t *testing.T) {
 		return slices.ContainsFunc(evs, func(e Event) bool { sel, ok := e.(SelectWorkspace); return ok && sel.WorkspaceID == id })
 	}
 	evs := click("b", settleX)
-	if got, want := shelved(evs), []Event{SetInbox{WorkspaceID: "b", Settled: true}, SetInbox{WorkspaceID: "k", Settled: true}}; !slices.Equal(got, want) {
+	if got, want := shelved(evs), []Event{SetInbox{WorkspaceID: "b", Settled: true, Only: proto.InboxSettled}, SetInbox{WorkspaceID: "k", Settled: true, Only: proto.InboxSettled}}; !slices.Equal(got, want) {
 		t.Fatalf("Settle on a Waiting on you row sent %v", evs)
 	}
 	if selects(evs, "b") {
@@ -470,7 +482,7 @@ func TestSettleButton(t *testing.T) {
 	if h.s.undo == nil || h.s.undo.text != "Settled b" {
 		t.Fatalf("undo %+v, want Settled b", h.s.undo)
 	}
-	if got := shelved(click("u", settleX)); !slices.Equal(got, []Event{SetInbox{WorkspaceID: "u"}}) {
+	if got := shelved(click("u", settleX)); !slices.Equal(got, []Event{SetInbox{WorkspaceID: "u", Only: proto.InboxSettled}}) {
 		t.Fatalf("Unsettle on a Settled row sent %v", got)
 	}
 	if got := shelved(click("s", settleX)); len(got) != 0 {

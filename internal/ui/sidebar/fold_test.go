@@ -13,6 +13,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -297,12 +298,12 @@ func TestFoldReshelve(t *testing.T) {
 	v := newView(layout.Context{Now: now}, theme.Dark(), &h.st, "", "u1")
 	h.s.events = nil
 	h.s.reshelve(v, []string{"o"}, "Snoozed", func(_ string, sh shelf) shelf { return shelf{pinned: sh.pinned, until: wake} })
-	want := []Event{SetInbox{WorkspaceID: "o", SnoozedUntil: wake}, SetInbox{WorkspaceID: "w1", SnoozedUntil: wake},
-		SetInbox{WorkspaceID: "w2", SnoozedUntil: wake}, SetInbox{WorkspaceID: "w3", SnoozedUntil: wake}}
+	want := []Event{SetInbox{WorkspaceID: "o", SnoozedUntil: wake, Only: proto.InboxSnoozedUntil}, SetInbox{WorkspaceID: "w1", SnoozedUntil: wake, Only: proto.InboxSnoozedUntil},
+		SetInbox{WorkspaceID: "w2", SnoozedUntil: wake, Only: proto.InboxSnoozedUntil}, SetInbox{WorkspaceID: "w3", SnoozedUntil: wake, Only: proto.InboxSnoozedUntil}}
 	if !slices.Equal(h.s.events, want) {
 		t.Fatalf("snooze sent %v, want %v", h.s.events, want)
 	}
-	back := []Event{SetInbox{WorkspaceID: "o"}, SetInbox{WorkspaceID: "w1"}, SetInbox{WorkspaceID: "w2", SnoozedUntil: own}, SetInbox{WorkspaceID: "w3"}}
+	back := []Event{SetInbox{WorkspaceID: "o", Only: proto.InboxSnoozedUntil}, SetInbox{WorkspaceID: "w1", Only: proto.InboxSnoozedUntil}, SetInbox{WorkspaceID: "w2", SnoozedUntil: own, Only: proto.InboxSnoozedUntil}, SetInbox{WorkspaceID: "w3", Only: proto.InboxSnoozedUntil}}
 	if h.s.undo == nil || h.s.undo.text != "Snoozed orch" || !slices.Equal(h.s.undo.events, back) {
 		t.Fatalf("undo %+v, want %v", h.s.undo, back)
 	}

@@ -52,6 +52,7 @@ var (
 type conn struct {
 	name               string // hello's client.name
 	allProviders       bool   // hello.capabilities includes "allProviders"
+	sidebar            bool   // hello.capabilities includes "sidebarState"
 	nc                 net.Conn
 	br                 *bufio.Reader
 	lines              bool // JSON lines on the daemon's socket, not WebSocket (lines.go)
@@ -70,8 +71,9 @@ type conn struct {
 	fbytes     int  // and their size
 	overloaded bool // an asynchronous frame could not fit; connection is closing
 	subs       map[string]*sub
-	list       bool // subscribed to the session list
-	listFull   bool // the next list frame is the whole list
+	list       bool   // subscribed to the session list
+	listFull   bool   // the next list frame is the whole list
+	listEpoch  uint64 // increments on each explicit session list subscription
 	wake       chan struct{}
 	drained    chan struct{} // closed and replaced when the writer takes a frame; mu guards it
 	dead       chan struct{} // closed when the writer stops

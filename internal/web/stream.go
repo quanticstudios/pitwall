@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -253,6 +254,13 @@ func (c *conn) ListChanged() {
 	}
 }
 
+// LoadChanged refreshes only opted-in list subscriptions on telemetry ticks.
+func (c *conn) LoadChanged() {
+	if c.sidebar {
+		c.ListChanged()
+	}
+}
+
 // command runs a streaming command; false for any other.
 func (s *Server) command(c *conn, typ, id string, msg []byte) bool {
 	var m struct {
@@ -307,6 +315,7 @@ func (s *Server) command(c *conn, typ, id string, msg []byte) bool {
 			return true
 		}
 		c.list, c.listFull = true, true
+		c.listEpoch++
 		c.push(out{frame: frame})
 		c.push(out{list: true})
 		c.mu.Unlock()
@@ -336,12 +345,18 @@ func (s *Server) unsubscribeAll(c *conn) {
 // fails.
 func (s *Server) writer(c *conn, done <-chan struct{}) error {
 	var sent map[string]listed // the list as the client has it
+	var sidebar sidebarFeed
+	var sidebarEpoch uint64
+	defer sidebar.schedule(time.Time{})
 	for {
 		c.mu.Lock()
 		for len(c.q) == 0 {
 			c.mu.Unlock()
 			select {
 			case <-c.wake:
+			case <-sidebar.tick:
+				sidebar.tick = nil
+				c.ListChanged()
 			case <-done:
 				c.mu.Lock()
 				if len(c.q) == 0 { // else what the last commands queued goes out first
@@ -369,6 +384,7 @@ func (s *Server) writer(c *conn, done <-chan struct{}) error {
 			c.signalDrained()
 		}
 		var frame []byte
+		var sidebarFrames [][]byte
 		var unsub string
 		switch {
 		case o.frame != nil:
@@ -380,24 +396,36 @@ func (s *Server) writer(c *conn, done <-chan struct{}) error {
 			frame = s.base(c, o.base, o.after)
 			c.mu.Lock()
 		case o.list:
-			full, on := c.listFull, c.list
+			full, on, epoch := c.listFull, c.list, c.listEpoch
 			c.listFull = false
 			if !on {
 				break
 			}
 			c.mu.Unlock()
-			frame = s.list(&sent, full, c.allProviders, c.richChecks)
+			if source, ok := s.Chats.(Sidebar); ok && c.sidebar {
+				state := source.SidebarState()
+				chats := s.sidebarChats(state.Chats, c.allProviders)
+				frame = sessionList(&sent, full, s.sidebarEntries(chats, state.Entries, c.richChecks))
+				sidebarFrames = sidebar.frames(state, source.SidebarLoad(), chats, epoch != sidebarEpoch)
+				sidebarEpoch = epoch
+			} else {
+				frame = s.list(&sent, full, c.allProviders, c.richChecks)
+			}
 			c.mu.Lock()
 		}
 		c.mu.Unlock()
 		if unsub != "" {
 			s.Chats.Unsubscribe(unsub, c)
 		}
-		if frame == nil {
-			continue
+		if frame != nil {
+			if err := c.write(opText, frame); err != nil {
+				return err
+			}
 		}
-		if err := c.write(opText, frame); err != nil {
-			return err
+		for _, frame := range sidebarFrames {
+			if err := c.write(opText, frame); err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -465,11 +493,15 @@ func (s *Server) base(c *conn, id string, after int64) []byte {
 	return deltasFrame(id, d.Snapshot, d.Seq, d.Deltas)
 }
 
-// list is the frame that brings the client's list, *sent, up to date: the
-// whole list when full or the client has none, else what changed, or nil.
-// A change of Seq alone is not one: it moves with every delta.
 func (s *Server) list(sent *map[string]listed, full, allProviders, rich bool) []byte {
 	chats := s.entriesFor(s.sessionList(false, allProviders), rich)
+	return sessionList(sent, full, chats)
+}
+
+// sessionList is the frame that brings the client's list, *sent, up to date: the
+// whole list when full or the client has none, else what changed, or nil.
+// A change of Seq alone is not one: it moves with every delta.
+func sessionList(sent *map[string]listed, full bool, chats []listed) []byte {
 	old := *sent
 	*sent = make(map[string]listed, len(chats))
 	for _, ch := range chats {
@@ -545,10 +577,14 @@ func IsLegacyProvider(p model.Provider) bool {
 	return p == model.ProviderClaude || p == model.ProviderCodex || p == model.ProviderAntigravity
 }
 
+type legacyChatIndex interface {
+	LegacyList(archived bool) []model.Chat
+}
+
 // sessionList uses summary metadata when available. Listing never reads a transcript.
 func (s *Server) sessionList(archived, allProviders bool) []model.Chat {
 	if !allProviders {
-		if index, ok := s.Chats.(interface{ LegacyList(bool) []model.Chat }); ok {
+		if index, ok := s.Chats.(legacyChatIndex); ok {
 			return index.LegacyList(archived)
 		}
 	}
@@ -558,6 +594,10 @@ func (s *Server) sessionList(archived, allProviders bool) []model.Chat {
 	} else {
 		chats = s.Chats.List()
 	}
+	return filterChats(chats, allProviders)
+}
+
+func filterChats(chats []model.Chat, allProviders bool) []model.Chat {
 	if allProviders {
 		return chats
 	}

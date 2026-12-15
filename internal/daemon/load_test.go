@@ -223,6 +223,49 @@ func TestDaemonLoadClearsOnError(t *testing.T) {
 	gui.waitState("cleared load", func(s model.State) bool { return s.Load == nil })
 }
 
+type loadObserver struct {
+	follower
+	changes int
+}
+
+func (s *loadObserver) LoadChanged() { s.changes++ }
+
+func TestSidebarLoadOnlyWakesOnAggregateChanges(t *testing.T) {
+	d := &Daemon{}
+	sink := &loadObserver{}
+	h := chatHub{d}
+	h.WatchList(sink, true)
+	load := model.MachineLoad{CPU: 10, Mem: 20, DiskFree: 30, Seq: 1}
+	d.setLoad(load)
+	load.Seq++
+	d.setLoad(load)
+	load.Detail = &model.MachineLoadDetail{PerCore: []int{20, 0}}
+	d.setLoad(load)
+	if sink.changes != 1 {
+		t.Fatalf("sequence and detail changes woke the sidebar %d times, want one initial wake", sink.changes)
+	}
+	if latest := h.SidebarLoad(); latest.Seq != 2 || d.st.Load.Detail == nil {
+		t.Fatalf("latest sample was not stored: %+v", d.st.Load)
+	}
+	for i, change := range []func(){
+		func() { load.CPU++ },
+		func() { load.Mem++ },
+		func() { load.DiskFree++ },
+		func() { load.CPUPegged = true },
+		func() { load = model.MachineLoad{CPU: -1, Mem: -1, DiskFree: -1} },
+	} {
+		change()
+		d.setLoad(load)
+		if got, want := sink.changes, i+2; got != want {
+			t.Errorf("aggregate change %d woke the sidebar %d times, want %d", i, got, want)
+		}
+	}
+	d.setLoad(load)
+	if sink.changes != 6 {
+		t.Fatalf("repeated unavailable sample woke the sidebar: %d wakes", sink.changes)
+	}
+}
+
 func TestDaemonLoadUnknownWhenNilSampler(t *testing.T) {
 	f := &fakes{statsCalls: map[string]int{}}
 	_, sock, stop := runDaemon(t, f, func(o *Options) { o.LoadSample = nil })

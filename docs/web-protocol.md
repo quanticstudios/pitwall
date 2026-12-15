@@ -31,6 +31,7 @@ ENG-2708 pull requests.
 - [Git](#git)
 - [Worktrees, setup and handoff](#worktrees)
 - [Workspace files](#workspace-files)
+- [Sidebar state](#sidebar-state)
 - [Results and errors](#results)
 - [aide's SessionTransport](#transport)
 - [Versioning](#versioning)
@@ -88,7 +89,7 @@ session for the bundle the daemon serves ([Web client](remote.md#web-client)).
 The client's first frame is `hello`:
 
 ```json
-{"type": "hello", "protocol": 1, "token": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "client": {"name": "aide", "version": "0.42.0"}}
+{"type": "hello", "protocol": 1, "token": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "client": {"name": "aide", "version": "0.42.0"}, "capabilities": ["sidebarState"]}
 ```
 
 `client.name` is what [approvals](managed-sessions.md#approvals) record as
@@ -107,7 +108,7 @@ each check's detail in the session list ([prChecks](#prchecks)).
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR", "queryWorktree", "listOrphanWorktrees", "worktreeConfig", "setWorktreeConfig", "listTranscripts", "importTranscript", "moveWorkspace"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR", "queryWorktree", "listOrphanWorktrees", "worktreeConfig", "setWorktreeConfig", "listTranscripts", "importTranscript", "moveWorkspace", "setInbox", "moveSession", "moveGroup", "markRead", "listSettled", "dismissNotice", "machineLoad"]}
 ```
 
 `capabilities` lists the command types and optional features this
@@ -456,6 +457,13 @@ CLI only.
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
 | `fsListDir`, `fsReadFile`, `fsSearchContent`, `fsWriteFile`, `gitClone` | none: [not served yet](#workspace-files), `unsupported` | none |
+| `setInbox` | live tab inbox and idle-settle preferences | none |
+| `moveSession` | `MoveSession` | none |
+| `moveGroup` | `MoveGroup` | none |
+| `markRead` | `SeePane` for the supplied chat activity | none |
+| `listSettled` | settled live chats ordered by settle time | `chats`, optional `nextCursor` |
+| `dismissNotice` | `DismissNotice` for the supplied notice key | none |
+| `machineLoad` | the daemon's latest host sample | `load` |
 
 ### start
 
@@ -2503,6 +2511,118 @@ phase and percent before a clone's result:
 {"type": "gitCloneProgress", "id": "64", "phase": "Receiving objects", "percent": 45}
 ```
 
+## Sidebar state
+
+Send `"sidebarState"` in `hello.capabilities` and check for `listSettled` in
+`welcome.capabilities`. This opts in to sidebar commands, extra fields on
+live `listSessions`, `sessions` and `sessionsChanged` entries, and three
+additional pushes during a `subscribeSessions` subscription. Archived chats
+keep their existing shape. `allProviders` still controls which providers the
+client can see and operate on.
+
+```json
+{"type": "hello", "protocol": 1, "token": "token", "client": {"name": "arke", "version": "1"}, "capabilities": ["sidebarState", "allProviders"]}
+```
+
+| Live chat field | Meaning |
+| --- | --- |
+| `settledAt`, `snoozedUntil` | RFC 3339 timestamps when set. A snooze is active until its timestamp. |
+| `autoSettleOptOut` | Skip automatic settling after idle time or a pull request merge for this tab. |
+| `tabPinned` | The tab's sidebar pin, separate from the chat history's `pinned`. |
+| `lastVisitedAt` | The last time the chat tab was seen, if it has been visited. |
+| `unread`, `readActivityKey` | The daemon's unread flag and the opaque key of the current activity that needs attention, when present. |
+| `sidebarSessionId`, `orderKey` | ID of the containing Pitwall tab set and zero-based tab position in its sidebar order, including workers after their parent. |
+| `groupId`, `groupName`, `groupOrder` | Group identity, display name and one-based position within the group. Present on grouped tabs. |
+| `branch`, `path` | The observed checkout branch and live workspace path. A checkout change pushes `sessionsChanged` even with no chat deltas. |
+| `stats` | Optional branch stats from the Git poll, with `additions`, `deletions`, `ahead`, `behind` and `mergeStatus`. |
+| `servers` | Listening dev servers under the tab, each with `name`, `ports`, `agent` and a named loopback dev proxy `url` when available. That URL is local to the daemon host. |
+
+`setInbox` patches a live chat's tab. Supply at least one of `settled`,
+`snoozedUntil` or `autoSettleOptOut`. Set `settled` to false to return the tab
+to the inbox, or `snoozedUntil` to null to wake it. The daemon keeps the
+sidebar's ordinary wake-on-activity rules.
+
+```json
+{"type": "setInbox", "id": "30", "sessionId": "chat-1", "snoozedUntil": "2026-12-16T08:00:00Z", "autoSettleOptOut": true}
+```
+
+`moveSession` identifies the moved live chat by `sessionId`. Set `groupId`
+to a group in the same Pitwall tab set or leave it empty to move to the
+top level. For a grouped move, optional `before` is the target tab's
+`workspaceId` in that group. At the top level, `before` is a group ID or an
+ungrouped tab's `workspaceId`. `moveGroup` identifies the moved group by
+`groupId` and takes the same top-level anchors. Omit `before` to put the
+item last.
+
+```json
+{"type": "moveSession", "id": "31", "sessionId": "chat-1", "groupId": "group-1", "before": "workspace-2"}
+```
+
+```json
+{"type": "moveGroup", "id": "32", "groupId": "group-1", "before": "workspace-3"}
+```
+
+`listSettled` pages live settled chats by newest `settledAt` first and
+chat ID ascending for ties. `limit` defaults to 50 and accepts 1 through
+200. Send the previous reply's `nextCursor` as `cursor`. Its absence
+marks the last page. Pages reflect the live inbox, so a newly settled or
+reopened chat can change page membership. The regular session list still
+includes settled chats.
+
+```json
+{"type": "listSettled", "id": "33", "limit": 25}
+```
+
+```json
+{"type": "result", "id": "33", "ok": true, "data": {"chats": []}}
+```
+
+`markRead` takes the `sessionId` and `readActivityKey` from the row or its
+notification. If the activity has changed, it returns `conflict` so a stale
+client cannot clear a newer unread flag.
+
+```json
+{"type": "markRead", "id": "34", "sessionId": "chat-1", "readActivityKey": "opaque-activity-key"}
+```
+
+A `notice` push carries the current daemon banner on subscription and
+whenever it changes, with `notice: null` when cleared. Send the banner's
+`key` as `noticeKey` to dismiss it across clients. A dismissal for a key
+that no longer matches succeeds without clearing the current notice.
+
+```json
+{"type": "notice", "notice": {"key": "opaque-notice-key", "message": "Worktree not removed"}}
+```
+
+```json
+{"type": "dismissNotice", "id": "35", "noticeKey": "opaque-notice-key"}
+```
+
+A `notification` push carries chat activity selected by the daemon's
+notification rules, including throttling, unanswered prompt reminders and
+urgency for approvals and errors. The subscription's first list seeds
+the notification history.
+
+```json
+{"type": "notification", "sessionId": "chat-1", "workspaceId": "workspace-1", "state": "pending-approval", "message": "Approve the proposed change", "urgent": true, "readActivityKey": "opaque-activity-key"}
+```
+
+`machineLoad` reads the latest aggregate host sample. `cpu`, `mem` and
+`diskFree` are integer percentages, with `-1` for a missing metric.
+`cpuPegged` reports sustained CPU saturation. `seq` is the sampler's
+sequence number. The command returns `unsupported` when no sample is
+available. Subscribers get `machineLoadChanged` on subscription and when
+availability, a percentage, or `cpuPegged` changes. The push uses `load: null`
+when unavailable.
+
+```json
+{"type": "machineLoad", "id": "36"}
+```
+
+```json
+{"type": "machineLoadChanged", "load": {"cpu": 22, "mem": 54, "diskFree": 38, "cpuPegged": false, "seq": 25}}
+```
+
 <a id="results"></a>
 ## Results and errors
 
@@ -2545,9 +2665,9 @@ WebSocket implementation of it. This is the mapping, member by member.
 
 | SessionTransport | Protocol | Notes |
 | --- | --- | --- |
-| `listSessions(query?)` | `listSessions` | aide filters by `query` itself. `TaskLibrarySnapshot`'s notification settings stay aide's. `projectName`, `workspaceName` and `branchName` come from joining `workspaceId` with `listProjects`. `pinned` is the chat's (`pin`). `unread`, `excerpt` and `readActivityKey` have no pitwall field in v1. |
+| `listSessions(query?)` | `listSessions` | aide filters by `query` itself. `TaskLibrarySnapshot`'s notification settings stay aide's. `projectName`, `workspaceName` and `branchName` come from joining `workspaceId` with `listProjects`. `pinned` is the chat's (`pin`). `unread` and `readActivityKey` come from [sidebar state](#sidebar-state). |
 | `subscribeSessionList` | `subscribeSessions`, `unsubscribeSessions` | the listener runs on `sessions` and `sessionsChanged` |
-| `updateSession(id, {archived, title, pinned})` | `archive`, `unarchive`, `rename`, `pin` | `readActivityKey` has no command in v1 |
+| `updateSession(id, {archived, title, pinned, readActivityKey})` | `archive`, `unarchive`, `rename`, `pin`, `markRead` | Send `readActivityKey` with `markRead` after opting in to [sidebar state](#sidebar-state). |
 | `subscribeSession` | `subscribe`, `unsubscribe` | `deltas` and `removed` become `ManagedSessionUpdate`s |
 | `getSessions` | `listSessions`, then `read` per chat | |
 | `getSavedSession` | `read` with `after: 0` | works on archived chats |
@@ -2613,11 +2733,9 @@ speak on this connection.
    queued messages, but neither the snapshot nor `model.Chat` (only
    `queued`, a count) shows them, so the web has no `queue` command yet.
    It needs a snapshot key for the queue first, which is additive.
-2. Read state of a chat (`updateSession`'s `readActivityKey`): an
-   additive command once aide needs it over the web.
-3. Which pitwall session and group `start` puts a tab in: the last used
+2. Which pitwall session and group `start` puts a tab in: the last used
    one for now; `session` and `group` keys are additive.
-4. The phone: it keeps its device tokens and its own HTTP pages
+3. The phone: it keeps its device tokens and its own HTTP pages
    ([phone.md](phone.md)). The full web client on a phone authenticates
    through a device token, which buys a session and its own `hello` token
    ([Web client](remote.md#web-client)).

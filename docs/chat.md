@@ -5,6 +5,9 @@ Claude's replies as rendered markdown, each tool call as a row built for it,
 and a composer at the bottom. The chat and Claude Code's own TUI are two
 views of the same running claude, and Alt+T flips between them.
 
+Web clients that opt in to [sidebar state](web-protocol.md#sidebar-state)
+share the desktop's inbox, tab ordering, and read state.
+
 ## Where it shows
 
 Every pane that runs Claude Code's TUI shows as the chat, however claude
