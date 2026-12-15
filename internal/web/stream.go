@@ -7,6 +7,7 @@ package web
 // so a client that falls behind holds at most one of each.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -442,18 +443,18 @@ func (s *Server) base(c *conn, id string, after int64) []byte {
 	if err != nil {
 		return nil // the chat is gone: Removed says so
 	}
-	if !c.allProviders && deltasHaveNewProvider(d.Snapshot, d.Deltas) {
-		s.Chats.Unsubscribe(id, c)
-		c.mu.Lock()
-		delete(c.subs, id)
-		c.mu.Unlock()
-		return mustJSON(map[string]string{"type": "removed", "sessionId": id})
-	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.subs[id] != su || su.pending { // unsubscribed, or another base is on its way
+		c.mu.Unlock()
 		return nil
 	}
+	if !c.allProviders && deltasHaveNewProvider(d.Snapshot, d.Deltas) {
+		delete(c.subs, id)
+		c.mu.Unlock()
+		s.Chats.Unsubscribe(id, c) // takes the daemon's lock, which producers hold before c.mu
+		return mustJSON(map[string]string{"type": "removed", "sessionId": id})
+	}
+	defer c.mu.Unlock()
 	su.sent = d.Seq + int64(len(d.Deltas))
 	if d.Snapshot == nil && len(d.Deltas) == 0 {
 		return nil
@@ -568,8 +569,33 @@ func isLegacyWireProvider(p string, allowJev bool) bool {
 	return p == "" || p == string(model.ProviderClaude) || p == string(model.ProviderCodex) || allowJev && p == "jev"
 }
 
+var providerKey = []byte(`"provider":`)
+
+// onlyLegacyProviders reports whether every "provider" key in raw JSON holds
+// "", claude, codex or null. A key cannot appear unescaped inside a string,
+// so true is exact; false only means a full decode has to decide.
+func onlyLegacyProviders(raw []byte) bool {
+	for {
+		i := bytes.Index(raw, providerKey)
+		if i < 0 {
+			return true
+		}
+		raw = raw[i+len(providerKey):]
+		ok := false
+		for _, v := range []string{`""`, `"claude"`, `"codex"`, `null`} {
+			if bytes.HasPrefix(raw, []byte(v)) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+}
+
 func snapshotHasNewProvider(raw []byte) bool {
-	if len(raw) == 0 {
+	if onlyLegacyProviders(raw) { // skips decoding a large snapshot or text delta
 		return false
 	}
 	var s struct {
@@ -618,7 +644,7 @@ func snapshotHasNewProvider(raw []byte) bool {
 }
 
 func deltaHasNewProvider(raw []byte) bool {
-	if len(raw) == 0 {
+	if onlyLegacyProviders(raw) { // skips decoding a large snapshot or text delta
 		return false
 	}
 	var d struct {

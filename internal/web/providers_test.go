@@ -435,3 +435,19 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 		t.Fatalf("allProviders start gemini: %v", r)
 	}
 }
+
+func TestOnlyLegacyProviders(t *testing.T) {
+	for raw, want := range map[string]bool{
+		``:                  true,
+		`{"text":"no key"}`: true,
+		`{"provider":"","content":[{"provider":"claude"},{"provider":null}]}`: true,
+		`{"provider":"codex","text":"say \"provider\":\"gemini\""}`:           true,
+		`{"provider":"gemini"}`:                              false,
+		`{"provider":"claude","turns":[{"provider":"jev"}]}`: false,
+		`{"provider": "claude"}`:                             false,
+	} {
+		if got := onlyLegacyProviders([]byte(raw)); got != want {
+			t.Errorf("onlyLegacyProviders(%s) = %v, want %v", raw, got, want)
+		}
+	}
+}
