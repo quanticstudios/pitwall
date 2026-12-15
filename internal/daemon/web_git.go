@@ -8,7 +8,10 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -78,8 +81,9 @@ func (h chatHub) Git(ctx context.Context, r web.GitRequest) (map[string]any, err
 	if names := h.d.busyIn(ctx, checkout); len(names) > 0 {
 		return nil, chatError{"busy", "a turn is running in this checkout: " + strings.Join(names, ", ")}
 	}
-	if err := h.guarded(r, ws); err != nil {
-		return nil, err
+	check := h.guardCheck(r.SessionID, ws)
+	if check != nil {
+		ctx = gitstat.WithCheck(ctx, check)
 	}
 	switch r.Type {
 	case "switchBranch", "createBranch":
@@ -110,7 +114,7 @@ func (h chatHub) Git(ctx context.Context, r web.GitRequest) (map[string]any, err
 	case "gitInit":
 		err = gitstat.Init(ctx, dir)
 	case "createPR", "editPR", "mergePR":
-		return h.prWrite(ctx, r, dir, ws)
+		return h.prWrite(ctx, r, dir, ws, check)
 	default:
 		return nil, chatError{"unsupported", "pitwall does not serve " + r.Type}
 	}
@@ -164,11 +168,11 @@ func (d *Daemon) busyIn(ctx context.Context, checkout string) []string {
 	return names
 }
 
-// guarded refuses r in a guarded tab when the guard's deny list, with
-// [agents] guard_deny, denies the command it runs.
-func (h chatHub) guarded(r web.GitRequest, ws string) error {
+// guardCheck is what each command a git write runs meets in a guarded
+// tab, nil in any other: the guard's deny list with [agents] guard_deny.
+func (h chatHub) guardCheck(sessionID, ws string) func([]string) error {
 	var env []string
-	if c, err := h.d.chat(r.SessionID); err == nil {
+	if c, err := h.d.chat(sessionID); err == nil {
 		c.run(func() { env = c.cfg.Env })
 	}
 	h.d.mu.Lock()
@@ -177,37 +181,56 @@ func (h chatHub) guarded(r web.GitRequest, ws string) error {
 	if !on {
 		return nil
 	}
-	cmds := map[string][]string{
-		"switchBranch": {"git switch " + r.Branch}, "createBranch": {"git switch -c " + r.Branch},
-		"gitStage": {"git add"}, "gitCommit": {"git commit"}, "gitPush": {"git push origin " + r.ExpectedBranch},
-		"gitPull": {"git pull"}, "gitInit": {"git init"},
-		"createPR": {"gh pr create"}, "editPR": {"gh pr ready"}, "mergePR": {"gh pr merge"},
-	}[r.Type]
-	if r.Type == "gitStage" && r.Unstage {
-		cmds = []string{"git restore --staged"}
-	}
-	if r.Type == "gitCommit" && len(r.Paths) > 0 {
-		cmds = append(cmds, "git add")
-	}
-	if r.Type == "mergePR" && r.DeleteBranch {
-		cmds = append(cmds, "gh api --method DELETE")
-	}
 	s, _ := config.Load()
-	for _, cmd := range cmds {
-		for _, p := range slices.Concat(guard.Deny, s.GuardDeny) {
+	return denyCheck(slices.Concat(guard.Deny, s.GuardDeny))
+}
+
+// denyCheck refuses a command line, as it will run, that a pattern of deny
+// matches.
+func denyCheck(deny []string) func([]string) error {
+	return func(argv []string) error {
+		cmd := strings.Join(argv, " ")
+		for _, p := range deny {
 			if guard.Match(p, cmd) {
 				return chatError{"refused", guard.Reason(cmd)}
 			}
 		}
+		return nil
 	}
-	return nil
 }
 
-// prWrite opens, edits or merges the tab's pull request with gh.
-func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string) (map[string]any, error) {
+// ghView is gh pr view's answer that prWrite pins a pull request by.
+type ghView struct {
+	Number      int    `json:"number"`
+	State       string `json:"state"`
+	HeadRefName string `json:"headRefName"`
+	HeadRefOid  string `json:"headRefOid"`
+	Cross       bool   `json:"isCrossRepository"`
+}
+
+// prWrite opens, edits or merges the tab's pull request with gh. Every gh
+// names the repository the poller reads for dir (--repo), never one gh
+// would pick itself. An edit or merge first asks GitHub for the pull
+// request of the branch the checkout is on now and goes ahead only when
+// it is the one the client saw, open, on the tab's branch; a merge then
+// pins its head commit. check, when set, meets each gh write's arguments.
+func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, check func([]string) error) (map[string]any, error) {
 	gh := h.d.o.GH
 	if gh == nil {
 		return nil, chatError{"unsupported", "this pitwall cannot run gh"}
+	}
+	run := func(args ...string) ([]byte, error) {
+		if check != nil {
+			if err := check(append([]string{"gh"}, args...)); err != nil {
+				return nil, err
+			}
+		}
+		out, err := gh(ctx, dir, args...)
+		return out, forgeError(err)
+	}
+	repo, headRepo, branch, err := forge.Repository(ctx, dir)
+	if err != nil {
+		return nil, chatError{"unsupported", "the chat's checkout has no GitHub remote to open pull requests in"}
 	}
 	defer func() {
 		h.d.mu.Lock()
@@ -215,23 +238,23 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string) 
 		h.d.mu.Unlock()
 	}()
 	if r.Type == "createPR" {
-		s, err := gitstat.ReadStatus(ctx, dir)
-		if err != nil {
-			return nil, gitError(err)
-		}
-		if s.Branch == "" || s.Branch == s.Default {
+		if branch == "" || branch == gitstat.OriginDefaultBranch(ctx, dir) || slices.Contains([]string{"main", "master"}, branch) {
 			return nil, chatError{"conflict", "createPR needs the chat on a branch that is not the default one"}
 		}
-		args := []string{"pr", "create", "--head", s.Branch, "--title", r.Title, "--body", r.Body}
+		head := branch
+		if headRepo != repo {
+			head = strings.SplitN(headRepo, "/", 2)[0] + ":" + branch
+		}
+		args := []string{"pr", "create", "--repo", repo, "--head", head, "--title", r.Title, "--body", r.Body}
 		if r.Base != "" {
 			args = append(args, "--base", r.Base)
 		}
 		if r.Draft != nil && *r.Draft {
 			args = append(args, "--draft")
 		}
-		out, err := gh(ctx, dir, args...)
+		out, err := run(args...)
 		if err != nil {
-			return nil, forgeError(err)
+			return nil, err
 		}
 		lines := strings.Fields(string(out))
 		if len(lines) == 0 {
@@ -239,45 +262,62 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string) 
 		}
 		return map[string]any{"url": lines[len(lines)-1]}, nil
 	}
-	_, pr, err := h.pr(ws)
-	if err != nil {
+	h.d.mu.Lock()
+	tabBranch := ""
+	if w := h.d.workspace(ws); w != nil {
+		tabBranch = w.Branch
+	}
+	h.d.mu.Unlock()
+	_, seen, err := h.pr(ws)
+	switch {
+	case err != nil:
 		return nil, err
+	case branch == "" || branch != tabBranch:
+		return nil, chatError{"conflict", "the checkout is on " + cmp.Or(branch, "no branch") + " now, not the tab's " + tabBranch + ": wait for its pull request to update"}
+	case seen.State != model.PROpen:
+		return nil, chatError{"conflict", "pull request #" + strconv.Itoa(seen.Number) + " is " + string(seen.State)}
 	}
-	if pr.State != model.PROpen {
-		return nil, chatError{"conflict", "pull request #" + strconv.Itoa(pr.Number) + " is " + string(pr.State)}
+	out, err := gh(ctx, dir, "pr", "view", branch, "--repo", repo, "--json", "number,state,headRefName,headRefOid,isCrossRepository")
+	if err != nil {
+		return nil, forgeError(err)
 	}
-	n := strconv.Itoa(pr.Number)
+	var v ghView
+	if err := json.Unmarshal(out, &v); err != nil {
+		return nil, chatError{"forge", "gh pr view: " + err.Error()}
+	}
+	if v.Number != seen.Number || v.HeadRefName != branch || v.State != "OPEN" {
+		return nil, chatError{"conflict", fmt.Sprintf("%s's pull request for %s is #%d (%s), not the #%d shown: refresh it", repo, branch, v.Number, v.State, seen.Number)}
+	}
+	n := strconv.Itoa(v.Number)
 	if r.Type == "editPR" {
-		args := []string{"pr", "ready", n}
+		args := []string{"pr", "ready", n, "--repo", repo}
 		if *r.Draft {
 			args = append(args, "--undo")
 		}
-		_, err = gh(ctx, dir, args...)
-		return nil, forgeError(err)
+		_, err := run(args...)
+		return nil, err
 	}
 	if r.DeleteBranch && r.Auto {
 		return nil, chatError{"unsupported", "deleteBranch cannot wait for an auto merge: delete the branch after it merges"}
 	}
+	if r.DeleteBranch && v.Cross {
+		return nil, chatError{"conflict", "the pull request's branch is in a fork: pitwall deletes only a branch of " + repo}
+	}
 	s, _ := config.Load()
-	args := []string{"pr", "merge", n, "--" + cmp.Or(r.Method, s.MergeMethod, config.DefaultMergeMethod)}
+	args := []string{"pr", "merge", n, "--repo", repo, "--" + cmp.Or(r.Method, s.MergeMethod, config.DefaultMergeMethod), "--match-head-commit", v.HeadRefOid}
 	if r.Auto {
 		args = append(args, "--auto")
 	}
-	if _, err := gh(ctx, dir, args...); err != nil {
-		return nil, forgeError(err)
+	if _, err := run(args...); err != nil {
+		return nil, err
 	}
 	if r.DeleteBranch {
 		// why: gh pr merge --delete-branch also checks out the default branch here, which a worktree cannot.
-		h.d.mu.Lock()
-		branch := ""
-		if w := h.d.workspace(ws); w != nil {
-			branch = w.Branch
+		parts := strings.Split(v.HeadRefName, "/")
+		for i, p := range parts {
+			parts[i] = url.PathEscape(p)
 		}
-		h.d.mu.Unlock()
-		if branch == "" {
-			return nil, chatError{"conflict", "merged, but the tab has no branch to delete"}
-		}
-		if _, err := gh(ctx, dir, "api", "--method", "DELETE", "repos/{owner}/{repo}/git/refs/heads/"+branch); err != nil {
+		if _, err := run("api", "--method", "DELETE", "repos/"+repo+"/git/refs/heads/"+strings.Join(parts, "/")); err != nil {
 			return nil, chatError{"forge", "merged, but deleting the branch failed: " + err.Error()}
 		}
 	}
@@ -329,9 +369,12 @@ var userInfo = regexp.MustCompile(`://[^/@\s]+@`)
 // gitError is a failed git command as the web answers it: conflict with
 // git's words, any credentials in a URL cut out.
 func gitError(err error) error {
+	var answered chatError
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &answered): // the guard's refusal
+		return answered
 	case errors.Is(err, context.DeadlineExceeded):
 		return chatError{"timeout", "git did not finish in time"}
 	}

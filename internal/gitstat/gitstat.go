@@ -357,7 +357,7 @@ func excludeWorktrees(ctx context.Context, repoRoot string) error {
 
 // hasRef reports whether ref, such as "refs/heads/main", exists.
 func hasRef(ctx context.Context, dir, ref string) bool {
-	_, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", ref)
+	_, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", ref)
 	return err == nil
 }
 

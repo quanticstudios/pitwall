@@ -2,12 +2,199 @@ package gitstat
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
+
+// gitIdentity sets the author and committer the writes commit as.
+func gitIdentity(t *testing.T) {
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.invalid"} {
+		t.Setenv(k, v)
+	}
+}
+
+// withOrigin is repo with a bare origin that has main.
+func withOrigin(t *testing.T) (dir, origin string) {
+	dir = repo(t)
+	origin = filepath.Join(longTempDir(t), "origin.git")
+	runGit(t, dir, "init", "--bare", "--initial-branch=main", origin)
+	runGit(t, dir, "remote", "add", "origin", origin)
+	runGit(t, dir, "push", "origin", "main")
+	return dir, origin
+}
+
+// TestPushDefaultIsLive: Push asks the remote for its default branch, so
+// a stale or missing local origin/HEAD does not let a push to it through,
+// a remote whose HEAD names no branch gets no push, and a push that is not
+// a fast-forward fails rather than forces.
+func TestPushDefaultIsLive(t *testing.T) {
+	gitIdentity(t)
+	ctx := context.Background()
+	dir, origin := withOrigin(t)
+	runGit(t, dir, "remote", "set-head", "origin", "main")
+	runGit(t, dir, "switch", "-q", "-c", "trunk")
+	runGit(t, dir, "push", "-q", "origin", "trunk")
+	runGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	if err := Push(ctx, dir, PushOptions{Branch: "trunk"}); err == nil || !strings.Contains(err.Error(), "default branch") {
+		t.Fatalf("push of trunk with a stale origin/HEAD: %v", err)
+	}
+	runGit(t, dir, "remote", "set-head", "origin", "--delete")
+	if err := Push(ctx, dir, PushOptions{Branch: "trunk"}); err == nil || !strings.Contains(err.Error(), "default branch") {
+		t.Fatalf("push of trunk with no origin/HEAD: %v", err)
+	}
+
+	runGit(t, dir, "switch", "-q", "-c", "fix")
+	writeFile(t, dir, "file.txt", "mine\n")
+	commit(t, dir)
+	if err := Push(ctx, dir, PushOptions{Branch: "fix"}); err != nil {
+		t.Fatal(err)
+	}
+	pushed := runGit(t, origin, "rev-parse", "refs/heads/fix")
+	runGit(t, dir, "reset", "-q", "--hard", "HEAD~")
+	writeFile(t, dir, "file.txt", "rewritten\n")
+	commit(t, dir)
+	if err := Push(ctx, dir, PushOptions{Branch: "fix"}); err == nil {
+		t.Fatal("a push that is not a fast-forward went through")
+	}
+	if got := runGit(t, origin, "rev-parse", "refs/heads/fix"); got != pushed {
+		t.Fatalf("origin's fix moved from %s to %s", pushed, got)
+	}
+
+	runGit(t, origin, "update-ref", "--no-deref", "HEAD", pushed)
+	if err := Push(ctx, dir, PushOptions{Branch: "fix"}); err == nil || !strings.Contains(err.Error(), "cannot tell the default branch") {
+		t.Fatalf("push to a remote whose HEAD names no branch: %v", err)
+	}
+}
+
+// TestDashArgs: a base, a path and a message that start with a dash are
+// data, never git's flags.
+func TestDashArgs(t *testing.T) {
+	gitIdentity(t)
+	ctx := context.Background()
+	dir := repo(t)
+	head := runGit(t, dir, "rev-parse", "HEAD")
+	for _, base := range []string{"--orphan", "-f"} {
+		if err := SwitchBranch(ctx, dir, "x", base, true); err == nil {
+			t.Fatalf("base %q made a branch", base)
+		}
+	}
+	if err := SwitchBranch(ctx, dir, "fix", "", true); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "--all", "a\n")
+	writeFile(t, dir, "-p.txt", "p\n")
+	writeFile(t, dir, "other.txt", "left alone\n")
+	got, err := CommitPaths(ctx, dir, "fix", "--amend\n", []string{"--all", "-p.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parent := runGit(t, dir, "rev-parse", got+"~"); parent != head {
+		t.Fatalf("commit's parent %s, want %s: --amend was read as a flag", parent, head)
+	}
+	if msg := runGit(t, dir, "log", "-1", "--format=%B"); msg != "--amend" {
+		t.Fatalf("message %q", msg)
+	}
+	if files := runGit(t, dir, "show", "--name-only", "--format=", "HEAD"); files != "--all\n-p.txt" {
+		t.Fatalf("committed %q", files)
+	}
+}
+
+// TestWithCheck: the check sees each write's exact command line, and its
+// refusal stops the write and comes back as it is.
+func TestWithCheck(t *testing.T) {
+	gitIdentity(t)
+	dir := repo(t)
+	writeFile(t, dir, "a.txt", "a\n")
+	writeFile(t, dir, "secret.env", "s\n")
+	var seen [][]string
+	refusal := errors.New("refused")
+	ctx := WithCheck(context.Background(), func(argv []string) error {
+		seen = append(seen, argv)
+		if slices.Contains(argv, "secret.env") {
+			return refusal
+		}
+		return nil
+	})
+	if err := StageFiles(ctx, dir, []string{"a.txt"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := StageFiles(ctx, dir, []string{"a.txt"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CommitPaths(ctx, dir, "main", "m", []string{"a.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := StageFiles(ctx, dir, []string{"secret.env"}, false); err != refusal {
+		t.Fatalf("stage of a refused path: %v", err)
+	}
+	if _, err := CommitPaths(ctx, dir, "main", "m", []string{"secret.env"}); err != refusal {
+		t.Fatalf("commit of a refused path: %v", err)
+	}
+	commit := []string{"git", "commit", "--file=-", "--only", "--", "a.txt"}
+	want := [][]string{
+		{"git", "add", "-A", "--", "a.txt"},
+		{"git", "restore", "--staged", "--", "a.txt"},
+		commit, {"git", "add", "-A", "--", "a.txt"}, commit,
+		{"git", "add", "-A", "--", "secret.env"},
+		{"git", "commit", "--file=-", "--only", "--", "secret.env"},
+	}
+	if !slices.EqualFunc(seen, want, slices.Equal) {
+		t.Fatalf("seen %q\nwant %q", seen, want)
+	}
+	if out := runGit(t, dir, "status", "--porcelain", "--", "secret.env"); out != "?? secret.env" {
+		t.Fatalf("secret.env after the refusal: %q", out)
+	}
+}
+
+// TestPushAsksNoOne: a remote that wants a password gets no askpass, from
+// the environment or config, and a credential helper that hangs does not
+// hold Push past its deadline.
+func TestPushAsksNoOne(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh scripts")
+	}
+	gitIdentity(t)
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(hs.Close)
+	bin := longTempDir(t)
+	asked := filepath.Join(bin, "asked")
+	askpass := filepath.Join(bin, "askpass")
+	os.WriteFile(askpass, []byte("#!/bin/sh\ntouch "+asked+"\necho x\n"), 0o700)
+	global := filepath.Join(bin, "gitconfig")
+	os.WriteFile(global, []byte("[core]\n\taskPass = "+askpass+"\n"), 0o600)
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_ASKPASS", askpass)
+	t.Setenv("SSH_ASKPASS", askpass)
+	dir := repo(t)
+	runGit(t, dir, "remote", "add", "origin", hs.URL+"/r.git")
+	runGit(t, dir, "switch", "-q", "-c", "fix")
+	if err := Push(context.Background(), dir, PushOptions{Branch: "fix"}); err == nil {
+		t.Fatal("push to a remote that wants a password")
+	}
+	if _, err := os.Stat(asked); err == nil {
+		t.Fatal("an askpass program ran")
+	}
+
+	os.WriteFile(global, []byte("[credential]\n\thelper = \"!f() { sleep 30 & sleep 30; }; f\"\n"), 0o600)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	Push(ctx, dir, PushOptions{Branch: "fix"})
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("Push took %v with a hanging credential helper", d)
+	}
+}
 
 // TestGitWrites walks the web protocol's git writes on a repository with a
 // bare origin: branch, status, a commit of one path, a push that sets the

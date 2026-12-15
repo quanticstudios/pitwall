@@ -92,21 +92,24 @@ The client's first frame is `hello`:
 `client.name` is what [approvals](managed-sessions.md#approvals) record as
 the answerer (`web:aide`), and what `daemon.log` names. `client.version` is
 for logs only. `hello` also accepts an optional `capabilities` list of
-strings. Include `"allProviders"` to receive and operate on chats for
-Gemini CLI, OpenCode, and configured ACP providers. Clients that omit it
-receive `claude`, `codex`, and `antigravity` sessions, preserving the
-server's previous Antigravity behavior. Session lists use saved provider
-history to filter chats without loading transcripts. Opening an older
-chat fills in missing history metadata, and reads and streams still
-check provider references before sending transcript data.
+strings; the server ignores a name it does not know. Include
+`"allProviders"` to receive and operate on chats for Gemini CLI,
+OpenCode, and configured ACP providers. Clients that omit it receive
+`claude`, `codex`, and `antigravity` sessions, preserving the server's
+previous Antigravity behavior. Session lists use saved provider history
+to filter chats without loading transcripts. Opening an older chat fills
+in missing history metadata, and reads and streams still check provider
+references before sending transcript data. Include `"richChecks"` to get
+each check's detail in the session list ([prChecks](#prchecks)).
 
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "mergePR", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR"]}
 ```
 
-`capabilities` lists the command types and optional features this server accepts. A command
+`capabilities` lists the command types and optional features this
+server accepts, and `git.write` when the connection has it. A command
 whose ticket has not landed (say `fork` before ENG-2691) is left out, and a
 client hides what the list lacks. `deltaVersion` is the `version` every
 delta carries (aide's `SESSION_DELTA_VERSION`).
@@ -1343,10 +1346,9 @@ and polls the pull request again at once, so the list shows it merged. It
 answers `conflict` when the pull request is not open. Confirming is the
 client's, as pitwall's merge dialog is.
 
-Merging is a [git write](#git): it needs the `git.write` scope and runs
-that section's checks first. A connection without the scope does not find
-`mergePR` in `capabilities`, and gets `refused` if it sends one. Before
-ENG-3859 any token could merge. It also takes options:
+Any token may send it in this form, as in v0.5.0. A frame whose keys do
+not decode, such as `"auto": "true"`, answers `invalid`, and nothing
+merges. With the [git.write scope](#git) it also takes options:
 
 ```json
 {"type": "mergePR", "id": "24", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "method": "rebase", "auto": false, "deleteBranch": true}
@@ -1355,8 +1357,14 @@ ENG-3859 any token could merge. It also takes options:
 `method` is `merge`, `squash` or `rebase` in place of `[git]
 merge_method`. `auto` merges once the checks pass (`gh pr merge --auto`).
 `deleteBranch` deletes the branch on GitHub after the merge, and leaves
-the local checkout alone; with `auto` it answers `unsupported`. In a
-guarded tab the guard checks it as `gh pr merge`.
+the local checkout alone; with `auto` it answers `unsupported`. With any
+of the three, the merge is a [git write](#git): it needs the scope
+(`refused` without it), runs that section's checks, and pins the pull
+request as [editPR](#createpr-editpr-and-refreshpr) does, its head commit
+included (`--match-head-commit`), so a push after the client looked does
+not merge unseen. GitHub's branch rules decide whether it merges: pitwall
+never passes `--admin`, and a refused merge deletes nothing. A server
+that serves no git commands answers options `unsupported`.
 
 <a id="control"></a>
 ## Control
@@ -1908,16 +1916,28 @@ status, commits, pushes and pull request. None of them takes a folder, a
 program or a flag. pitwall finds the checkout from the chat, so a command
 cannot reach another repository. Every `git` runs as pitwall's own does:
 no repository hook, filter, `fsmonitor` or other program the repository's
-config names runs, and git never prompts. Like the
+config names runs, and neither git nor `gh` asks for anything: no
+terminal prompt, no askpass program and no credential manager window, so
+a remote that wants a password answers `conflict`. Like the
 [pull request commands](#pull-requests) they answer from a goroutine, and
 a failed `git` answers `conflict` with git's words, any user info in a URL
 cut out.
 
 ### The git.write scope
 
-`listRefs`, `gitStatus`, `prChecks` and `refreshPR` read, and any token may
-send them. Every other command here writes, and so does
-[`mergePR`](#mergepr): they need the `git.write` scope. Only one token carries it: the `gitWriteToken` that
+Who may send what:
+
+| Command | Plain token, browser session, paired phone | `gitWriteToken` |
+| --- | --- | --- |
+| `listRefs`, `gitStatus`, `prChecks`, `refreshPR` | yes | yes |
+| `mergePR` with no option | yes, as in v0.5.0 | yes |
+| `mergePR` with `method`, `auto` or `deleteBranch` | `refused` | yes |
+| every other command in this section | `refused` | yes |
+
+The reads show what the session list already shows any token (the pull
+request, its checks) plus the checkout's branch, files and redacted push
+URL, and `refreshPR` only asks for the poll pitwall runs anyway, so they
+need no scope. Only one token carries the scope: the `gitWriteToken` that
 `pitwall web token --grant git.write` adds to `web.json`. It also does
 everything the plain `token` does. The plain token, a browser session's
 token and a paired phone never get the scope, and neither does the
@@ -1935,11 +1955,15 @@ Before a write, pitwall checks three things, in this order:
 - No other git write runs in the checkout; else `busy`.
 - No chat or agent pane in the same checkout has a turn running,
   the chat's own included; else `busy`, naming them.
-- In a guarded tab, the command it would run (such as `git push origin
-  fix` or `gh pr merge`) is not on the guard's deny list or
-  `[agents] guard_deny`; else `refused` with the guard's words. Pushes,
-  `createPR` and merges are on the built-in list, so a guarded tab leaves
-  them to the person at pitwall.
+- In a guarded tab, each command the write runs, exactly as it runs it
+  (such as `git add -A -- notes.txt`, `git commit --file=- --only --
+  notes.txt` or `gh pr merge 241 --repo o/r --squash --match-head-commit
+  eb72…`), is not on the guard's deny list or `[agents] guard_deny`;
+  else `refused` with the guard's words, before that command starts. A
+  `gitCommit` of paths checks its commit before it stages them, so a
+  refused commit leaves nothing staged. Pushes, `createPR` and merges are
+  on the built-in list, so a guarded tab leaves them to the person at
+  pitwall.
 
 ### listRefs
 
@@ -2023,8 +2047,12 @@ refuses both: do that in a terminal.
 
 `gitPush` pushes HEAD to the branch of the same name on the branch's
 remote (origin when it has none) and makes that its upstream. It never
-forces, and it refuses the repository's default branch, `main` and
-`master`: changes reach those through a pull request. `expectedUrl` and
+forces, so a push that is not a fast-forward answers `conflict`. It
+refuses the default branch of the repository it pushes to, which it asks
+that repository for (`git ls-remote --symref`) rather than trusting a
+local `origin/HEAD` that can be stale or missing, and it refuses `main`
+and `master`: changes reach those through a pull request. When that
+repository does not say which branch is its default, it does not push. `expectedUrl` and
 `expectedHead`, from `gitStatus`, pin where it pushes and what; the push
 refuses when either moved. `gitPull` fast-forwards the branch to its
 upstream and refuses when it would merge or rebase.
@@ -2060,8 +2088,14 @@ folder is already in a repository.
 the default one; `base` is the repository's default when left out.
 `editPR` marks the tab's pull request ready (`draft: false`) or back to a
 draft. Both poll the pull request again, so `sessionsChanged` shows it.
-`refreshPR` only does that poll, with no `gh` call of its own; it answers
-`unsupported` when this pitwall does not poll pull requests.
+Every `gh` they run names the repository with `--repo`: the one pitwall's
+own pull request poll reads for the checkout, never `GH_REPO` or a
+repository `gh` would pick itself. `editPR` and a `mergePR` with options
+first check that the checkout is still on the tab's branch, then ask
+GitHub for that branch's pull request, and answer `conflict` when it is
+not the open one the client saw by number. `refreshPR` only does that
+poll, with no `gh` call of its own; it answers `unsupported` when this
+pitwall does not poll pull requests.
 
 ### prChecks
 
@@ -2074,7 +2108,10 @@ draft. Both poll the pull request again, so `sessionsChanged` shows it.
 ```
 
 The list's `pr.checks` keep their four states, so a client that knows only
-those keeps working. `prChecks` reads the same poll in full: `status` is
+those keeps working. A client whose `hello` has `"capabilities":
+["richChecks"]` gets each one's `status`, `url`, `workflow`, `startedAt`
+and `completedAt` in the list too, each when known; `welcome` lists
+`richChecks` when the server has pull requests. `prChecks` reads the same poll in full: `status` is
 GitHub's own outcome, `pending`, `action-required`, `success`, `failure`,
 `cancelled`, `skipped` or `neutral`, with the check's page, its Actions
 workflow when GitHub's CLI names it, and its times. `workflowApprovalsRequired`
@@ -2102,7 +2139,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | `ambiguous` | a [control](#control) address or session matches more than one |
 | `remote` | a control address names a tab on another host, or a request would act on a worker or lane there |
 | `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started |
-| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git) or `mergePR` without the `git.write` scope, or one the guard denies |
+| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git) or a `mergePR` option without the `git.write` scope, or one the guard denies |
 | `jev` | deprecated: this server never sends it |
 
 A client treats a code it does not know as a failure with `message` to

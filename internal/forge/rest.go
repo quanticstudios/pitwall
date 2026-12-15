@@ -243,6 +243,14 @@ func githubRepository(remote string) (string, error) {
 	return strings.ToLower(remote), nil
 }
 
+// Repository is what the poller reads for dir: the GitHub repository its
+// pull requests open in and the one its branch is pushed to, as owner/name,
+// and the branch dir is on.
+func Repository(ctx context.Context, dir string) (repo, head, branch string, err error) {
+	b, err := repository(ctx, dir)
+	return b.repo, b.head, b.name, err
+}
+
 type branchRef struct {
 	dir, repo, head, name string
 	number                int // gh pr checkout can track refs/pull/{n}/head.

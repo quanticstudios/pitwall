@@ -115,6 +115,38 @@ func pushRemote(ctx context.Context, r runner, dir, branch string) string {
 	return "origin"
 }
 
+// checkKey carries WithCheck's function.
+type checkKey struct{}
+
+// WithCheck makes each write of this file run under ctx ask check first,
+// with the exact command line it runs: "git" and its args. An error from
+// check stops the write before git starts, and comes back as it is.
+func WithCheck(ctx context.Context, check func(argv []string) error) context.Context {
+	return context.WithValue(ctx, checkKey{}, check)
+}
+
+// quiet keeps a git that reaches a remote from asking anyone anything: no
+// askpass program, from the environment or config, and no credential
+// manager's window. The daemon has no terminal, so ssh has none to ask on.
+var quiet = []string{"GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never"}
+
+// write runs git args in dir as a write: WithCheck's check first, with
+// pathspecs read as literal names and no prompt.
+func (r runner) write(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+	if err := allowed(ctx, args); err != nil {
+		return "", err
+	}
+	return r.gitWith(ctx, dir, append([]string{"GIT_LITERAL_PATHSPECS=1"}, quiet...), stdin, args...)
+}
+
+// allowed is WithCheck's answer for git args under ctx, nil with no check.
+func allowed(ctx context.Context, args []string) error {
+	if check, _ := ctx.Value(checkKey{}).(func([]string) error); check != nil {
+		return check(append([]string{"git"}, args...))
+	}
+	return nil
+}
+
 // RedactURL drops a URL's user info, which can hold a token.
 func RedactURL(raw string) string {
 	u, err := url.Parse(raw)
@@ -190,21 +222,23 @@ func SwitchBranch(ctx context.Context, worktree, branch, base string, create boo
 	if err := checkBranch(ctx, root, branch); err != nil {
 		return err
 	}
+	r := runner{}
 	if !create {
-		_, err = git(ctx, root, "switch", "--no-guess", branch)
-		if err != nil && hasRef(ctx, root, "refs/remotes/origin/"+branch) && !hasRef(ctx, root, "refs/heads/"+branch) {
-			_, err = git(ctx, root, "switch", "--track", "origin/"+branch)
+		args := []string{"switch", "--no-guess", "--end-of-options", branch}
+		if !hasRef(ctx, root, "refs/heads/"+branch) && hasRef(ctx, root, "refs/remotes/origin/"+branch) {
+			args = []string{"switch", "--track", "--end-of-options", "origin/" + branch}
 		}
+		_, err = r.write(ctx, root, "", args...)
 		return err
 	}
-	args := []string{"switch", "--no-track", "-c", branch}
+	args := []string{"switch", "--no-track", "-c", branch, "--end-of-options"}
 	if base != "" {
 		if strings.HasPrefix(base, "-") || !hasRef(ctx, root, base) {
 			return fmt.Errorf("no branch or commit %q", base)
 		}
 		args = append(args, base)
 	}
-	_, err = git(ctx, root, args...)
+	_, err = r.write(ctx, root, "", args...)
 	return err
 }
 
@@ -246,12 +280,16 @@ func CommitPaths(ctx context.Context, worktree, branch, message string, paths []
 		if err := CheckPaths(root, paths); err != nil {
 			return "", err
 		}
+		args = append(append(args, "--only", "--"), paths...)
+		// why: a refused commit must not leave its paths staged.
+		if err := allowed(ctx, args); err != nil {
+			return "", err
+		}
 		if err := StageFiles(ctx, root, paths, false); err != nil {
 			return "", err
 		}
-		args = append([]string{"--literal-pathspecs"}, append(args, append([]string{"--only", "--"}, paths...)...)...)
 	}
-	if _, err := r.gitWith(ctx, root, nil, message, args...); err != nil {
+	if _, err := r.write(ctx, root, message, args...); err != nil {
 		return "", err
 	}
 	head, err := r.git(ctx, root, "rev-parse", "HEAD")
@@ -266,7 +304,8 @@ type PushOptions struct {
 
 // Push pushes worktree's branch to the branch of the same name on its
 // remote, and makes that its upstream. It never forces, and refuses the
-// repository's default branch.
+// default branch of the repository it pushes to, which it asks that
+// repository for: it does not push when it cannot tell.
 func Push(ctx context.Context, worktree string, o PushOptions) error {
 	root, err := root(ctx, worktree, false)
 	if err != nil {
@@ -276,21 +315,30 @@ func Push(ctx context.Context, worktree string, o PushOptions) error {
 	if err := expectBranch(ctx, r, root, o.Branch); err != nil {
 		return err
 	}
-	if ref, err := defaultRefWith(ctx, r, root); err != nil || ref == "" || BranchName(ref) == o.Branch ||
-		slices.Contains([]string{"main", "master", OriginDefaultBranch(ctx, root)}, o.Branch) {
-		return fmt.Errorf("pitwall does not push the default branch %q: push a branch and open a pull request", o.Branch)
-	}
 	remote := pushRemote(ctx, r, root, o.Branch)
-	if out, err := r.git(ctx, root, "symbolic-ref", "--quiet", "--short", "refs/remotes/"+remote+"/HEAD"); err == nil && strings.TrimPrefix(strings.TrimSpace(out), remote+"/") == o.Branch {
-		return fmt.Errorf("pitwall does not push %s's default branch %q: push a branch and open a pull request", remote, o.Branch)
-	}
 	// why: branch.<name>.remote may hold a bare URL; push only to a remote gitStatus can show.
-	u, err := r.git(ctx, root, "remote", "get-url", "--push", "--", remote)
+	out, err := r.git(ctx, root, "remote", "get-url", "--push", "--", remote)
 	if err != nil {
 		return fmt.Errorf("%s is not a remote of this repository", remote)
 	}
-	if o.URL != "" && RedactURL(strings.TrimSpace(u)) != o.URL {
+	u := strings.TrimSpace(out)
+	if o.URL != "" && RedactURL(u) != o.URL {
 		return fmt.Errorf("remote %s does not push to %s", remote, o.URL)
+	}
+	live, err := liveDefault(ctx, r, root, u)
+	if err != nil {
+		return fmt.Errorf("pitwall cannot tell the default branch of %s, so it does not push: %w", RedactURL(u), err)
+	}
+	// why: the local remote HEADs can be stale or missing; the live answer decides, they only add refusals.
+	defaults := []string{"main", "master", live, OriginDefaultBranch(ctx, root)}
+	if ref, err := defaultRefWith(ctx, r, root); err == nil {
+		defaults = append(defaults, BranchName(ref))
+	}
+	if out, err := r.git(ctx, root, "symbolic-ref", "--quiet", "--short", "refs/remotes/"+remote+"/HEAD"); err == nil {
+		defaults = append(defaults, strings.TrimPrefix(strings.TrimSpace(out), remote+"/"))
+	}
+	if slices.Contains(defaults, o.Branch) {
+		return fmt.Errorf("pitwall does not push the default branch %q: push a branch and open a pull request", o.Branch)
 	}
 	if o.Head != "" {
 		head, err := r.git(ctx, root, "rev-parse", "HEAD")
@@ -300,8 +348,25 @@ func Push(ctx context.Context, worktree string, o PushOptions) error {
 	}
 	// why: an explicit refspec without +, so neither push.default, a
 	// remote's push refspec nor its mirror setting can force or widen it.
-	_, err = r.git(ctx, root, "push", "--set-upstream", "--", remote, "HEAD:refs/heads/"+o.Branch)
+	_, err = r.write(ctx, root, "", "push", "--set-upstream", "--", remote, "HEAD:refs/heads/"+o.Branch)
 	return err
+}
+
+// liveDefault is the branch HEAD names in the repository at url, as that
+// repository answers now.
+func liveDefault(ctx context.Context, r runner, dir, url string) (string, error) {
+	out, err := r.gitWith(ctx, dir, quiet, "", "ls-remote", "--symref", "--", url, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
+			if name, ok := strings.CutSuffix(ref, "\tHEAD"); ok && name != "" {
+				return name, nil
+			}
+		}
+	}
+	return "", errors.New("its HEAD names no branch")
 }
 
 // Pull fast-forwards worktree's branch to its upstream; it never merges or
@@ -318,7 +383,7 @@ func Pull(ctx context.Context, worktree, branch string) error {
 	if _, err := r.git(ctx, root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); err != nil {
 		return fmt.Errorf("%s has no upstream: push it first", branch)
 	}
-	_, err = r.git(ctx, root, "pull", "--ff-only", "--no-rebase")
+	_, err = r.write(ctx, root, "", "pull", "--ff-only", "--no-rebase")
 	return err
 }
 
@@ -327,7 +392,7 @@ func Init(ctx context.Context, dir string) error {
 	if root, ok := RepoRoot(ctx, dir); ok {
 		return fmt.Errorf("%s is already in the repository at %s", dir, root)
 	}
-	_, err := git(ctx, dir, "init")
+	_, err := runner{}.write(ctx, dir, "", "init")
 	return err
 }
 

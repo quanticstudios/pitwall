@@ -1,10 +1,11 @@
 package web
 
 // Git (docs/web-protocol.md, Git): a session's branches, status, commits,
-// pushes and pull requests. Reads work with any token; writes need the
-// git.write scope, which only the token `pitwall web token --grant
-// git.write` adds to web.json carries. A browser session, a paired phone
-// and the plain web.json token never get it.
+// pushes and pull requests. gitRequest is where they are authorized: reads
+// and protocol v0.5.0's plain mergePR work with any token; writes and
+// mergePR's options need the git.write scope, which only the token
+// `pitwall web token --grant git.write` adds to web.json carries. A
+// browser session, a paired phone and the plain web.json token never get it.
 
 import (
 	"context"
@@ -15,6 +16,10 @@ import (
 
 // GitScope is the capability a connection with git writes is welcomed with.
 const GitScope = "git.write"
+
+// RichChecks is the capability a client sends in its hello to get each
+// list entry's checks with their detail (docs/web-protocol.md, prChecks).
+const RichChecks = "richChecks"
 
 // Git runs the git commands of a chat's tab. A Chats that is also a Git
 // serves gitReads, and gitWrites on a connection with GitScope.
@@ -61,16 +66,46 @@ func (s *Server) gitWrite(token string) bool {
 	return err == nil && tokenRe.MatchString(want) && subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1
 }
 
-// withGit is caps with the git commands c may send, and without mergePR
-// when c has no git.write scope to merge with.
+// withGit is caps with richChecks when there are pull requests, and the
+// git commands c may send.
 func (s *Server) withGit(c *conn, caps []string) []string {
+	if _, ok := s.Chats.(Forge); ok {
+		caps = append(caps, RichChecks)
+	}
 	if _, ok := s.Chats.(Git); !ok {
 		return caps
 	}
 	if !c.gitWrite {
-		return append(slices.DeleteFunc(caps, func(t string) bool { return t == "mergePR" }), gitReads...)
+		return append(caps, gitReads...)
 	}
 	return slices.Concat(caps, gitReads, gitWrites, []string{GitScope})
+}
+
+// scoped reports whether r needs the git.write scope: every git write, and
+// a mergePR with an option. The reads and a plain mergePR do not.
+func scoped(r GitRequest) bool {
+	return slices.Contains(gitWrites, r.Type) || r.Type == "mergePR" && (r.Method != "" || r.Auto || r.DeleteBranch)
+}
+
+// gitRequest decodes a git command or mergePR and decides whether c may
+// send it; false when it has answered id already. A frame that does not
+// decode whole is refused before anything runs.
+func (s *Server) gitRequest(c *conn, typ, id string, msg []byte) (GitRequest, bool) {
+	var r GitRequest
+	if err := json.Unmarshal(msg, &r); err != nil {
+		c.reply(result(id, "invalid", typ+": "+err.Error()))
+		return r, false
+	}
+	r.Type = typ
+	if scoped(r) && !c.gitWrite {
+		c.reply(result(id, "refused", typ+" needs the git.write scope: connect with the token pitwall web token --grant git.write adds to web.json"))
+		return r, false
+	}
+	if why := r.check(); why != "" {
+		c.reply(result(id, "invalid", why))
+		return r, false
+	}
+	return r, true
 }
 
 // check is why r is malformed, "" when it is not.
@@ -122,24 +157,12 @@ func (r *GitRequest) check() string {
 // or when Chats is no Git. Like the forge's, it answers from a goroutine.
 func (s *Server) gitCommand(c *conn, typ, id string, msg []byte) bool {
 	g, ok := s.Chats.(Git)
-	write := slices.Contains(gitWrites, typ)
-	if !ok || !write && !slices.Contains(gitReads, typ) {
+	if !ok || !slices.Contains(gitWrites, typ) && !slices.Contains(gitReads, typ) {
 		return false
 	}
-	if write && !c.gitWrite {
-		c.reply(result(id, "refused", typ+" needs the git.write scope: connect with the token pitwall web token --grant git.write adds to web.json"))
-		return true
+	if r, ok := s.gitRequest(c, typ, id, msg); ok {
+		s.runGit(c, g, id, r)
 	}
-	var r GitRequest
-	if err := json.Unmarshal(msg, &r); err != nil {
-		c.reply(result(id, "invalid", typ+": "+err.Error()))
-		return true
-	}
-	if why := r.check(); why != "" {
-		c.reply(result(id, "invalid", why))
-		return true
-	}
-	s.runGit(c, g, id, r)
 	return true
 }
 

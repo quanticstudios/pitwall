@@ -57,14 +57,24 @@ type prEntry struct {
 	Detail    string        `json:"detail"`
 }
 
+// prCheck is a check as the list carries it; the rest of prChecks' detail
+// only to a client that sent RichChecks in its hello.
 type prCheck struct {
-	Name  string           `json:"name"`
-	State model.CheckState `json:"state"`
+	Name        string           `json:"name"`
+	State       model.CheckState `json:"state"`
+	Status      string           `json:"status,omitempty"`
+	URL         string           `json:"url,omitempty"`
+	Workflow    string           `json:"workflow,omitempty"`
+	StartedAt   time.Time        `json:"startedAt,omitzero"`
+	CompletedAt time.Time        `json:"completedAt,omitzero"`
 }
 
 // entries are chats as the list sends them, with their tab's pull request
 // when Chats is a Forge.
-func (s *Server) entries(chats []model.Chat) []listed {
+func (s *Server) entries(chats []model.Chat) []listed { return s.entriesFor(chats, false) }
+
+// entriesFor is entries, with each check's detail when rich.
+func (s *Server) entriesFor(chats []model.Chat, rich bool) []listed {
 	var prs map[string]model.PR
 	if f, ok := s.Chats.(Forge); ok {
 		prs = f.PRs()
@@ -76,7 +86,11 @@ func (s *Server) entries(chats []model.Chat) []listed {
 			e := prEntry{Number: pr.Number, State: pr.State, Draft: pr.Draft, URL: pr.URL, Review: pr.Review,
 				Checks: []prCheck{}, Conflicts: pr.Conflicts, Head: pr.Head, Reason: pr.Reason, Detail: pr.Detail}
 			for _, c := range pr.Checks {
-				e.Checks = append(e.Checks, prCheck{c.Name, c.State})
+				pc := prCheck{Name: c.Name, State: c.State}
+				if rich {
+					pc.Status, pc.URL, pc.Workflow, pc.StartedAt, pc.CompletedAt = c.Status, c.URL, c.Workflow, c.Started, c.Finished
+				}
+				e.Checks = append(e.Checks, pc)
 			}
 			out[i].PR = &e
 		}
@@ -110,19 +124,21 @@ func (s *Server) forgeCommand(c *conn, typ, id string, msg []byte) bool {
 		c.reply(result(id, "invalid", typ+" needs a sessionId"))
 		return true
 	}
-	// Merging is a git write (git.go): it needs the scope and runs the
-	// write's checks. Only a Chats that is no Git merges through Forge.
-	if g, isGit := s.Chats.(Git); typ == "mergePR" && isGit {
-		r := GitRequest{Type: typ}
-		json.Unmarshal(msg, &r)
-		if !c.gitWrite {
-			c.reply(result(id, "refused", "mergePR needs the git.write scope: connect with the token pitwall web token --grant git.write adds to web.json"))
-		} else if why := r.check(); why != "" {
-			c.reply(result(id, "invalid", why))
-		} else {
-			s.runGit(c, g, id, r)
+	// A plain mergePR merges through Forge as in v0.5.0; its options need
+	// the scope (gitRequest) and run as a git write.
+	if typ == "mergePR" {
+		r, ok := s.gitRequest(c, typ, id, msg)
+		if !ok {
+			return true
 		}
-		return true
+		if scoped(r) {
+			if g, isGit := s.Chats.(Git); isGit {
+				s.runGit(c, g, id, r)
+			} else {
+				c.reply(result(id, "unsupported", "this pitwall merges by [git] merge_method only, with no method, auto or deleteBranch"))
+			}
+			return true
+		}
 	}
 	if typ == "prPrompt" && m.What != "failures" && m.What != "review" {
 		c.reply(result(id, "invalid", `prPrompt's what is "failures" or "review"`))

@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/childproc"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/nowindow"
@@ -71,6 +73,8 @@ func gh(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		return nil, ErrNoGH
 	}
 	cmd := ghCmd(ctx, dir, args...)
+	// why: a credential helper gh's git starts can hold the output pipe past the deadline.
+	childproc.Bound(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -96,7 +100,10 @@ func ghCmdEnv(ctx context.Context, dir string, env []string, args ...string) *ex
 	if env == nil {
 		env = os.Environ()
 	}
-	env, err := gitstat.Env(ctx, dir, append(env, "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1"))
+	// why: GH_REPO would point every gh command at another repository than dir's.
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "GH_REPO=") })
+	env, err := gitstat.Env(ctx, dir, append(env, "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1",
+		"GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never"))
 	cmd.Env = env
 	// why: with no git there is none to guard, and gh answers much without it.
 	if err != nil && !errors.Is(err, exec.ErrNotFound) {

@@ -374,7 +374,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Optional client capabilities. Include \"allProviders\" to receive and operate on chats for providers beyond claude, codex, and antigravity."
+          "description": "Optional client capabilities, each ignored when the server does not know it. Include \"allProviders\" to receive and operate on chats for providers beyond claude, codex, and antigravity, and \"richChecks\" for each check's detail in the session list."
         },
         "client": {
           "type": "object",
@@ -3921,7 +3921,7 @@
       "additionalProperties": false
     },
     "mergePR": {
-      "description": "Merges the chat's pull request by [git] merge_method, or by method. method, auto and deleteBranch need git.write.",
+      "description": "Merges the chat's pull request by [git] merge_method, or by method. Any token may send it with no option, as in v0.5.0; method, auto and deleteBranch need git.write, and pin the pull request and its head commit.",
       "type": "object",
       "required": [
         "type",
@@ -4066,6 +4066,32 @@
                   "fail",
                   "skip"
                 ]
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "action-required",
+                  "success",
+                  "failure",
+                  "cancelled",
+                  "skipped",
+                  "neutral"
+                ],
+                "description": "This and the keys below only for a client whose hello asked for richChecks, and each only when known; as prChecks has them."
+              },
+              "url": {
+                "type": "string"
+              },
+              "workflow": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string",
+                "description": "RFC 3339."
+              },
+              "completedAt": {
+                "type": "string",
+                "description": "RFC 3339."
               }
             },
             "additionalProperties": false

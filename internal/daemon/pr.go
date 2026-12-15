@@ -88,7 +88,7 @@ func (d *Daemon) prLoop(ctx context.Context) {
 // ended in one of its panes, such as a merge. Callers hold d.mu.
 func (d *Daemon) pokePR(id string) {
 	w := d.workspace(id)
-	if w == nil || w.Branch == "" || d.o.PR == nil {
+	if w == nil || w.Branch == "" || d.o.PR == nil && d.o.PRs == nil {
 		return
 	}
 	if s := d.prs.seen[prKey(d.st.LivePath(*w), w.Branch)]; s != nil {

@@ -222,9 +222,11 @@ func (s *Server) Close() {
 }
 
 type hello struct {
-	Type               string   `json:"type"`
-	Protocol           int      `json:"protocol"`
-	Token              string   `json:"token"`
+	Type     string `json:"type"`
+	Protocol int    `json:"protocol"`
+	Token    string `json:"token"`
+	// Capabilities are what the client asks for beyond protocol 1:
+	// "allProviders" and RichChecks.
 	Capabilities       []string `json:"capabilities"`
 	ExtendedChatFrames bool     `json:"extendedChatFrames"`
 	Client             struct {
@@ -249,6 +251,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 		return "", closeErr{4000, "expected hello"}
 	}
 	c.gitWrite = !c.lines && s.gitWrite(h.Token)
+	c.richChecks = slices.Contains(h.Capabilities, RichChecks)
 	if !c.lines && !c.gitWrite && !s.check(h.Token) { // the socket's folder is its check
 		return "", closeErr{4001, "bad token: read web.json again"}
 	}

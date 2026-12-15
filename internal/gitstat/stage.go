@@ -83,12 +83,13 @@ func StageFiles(ctx context.Context, worktree string, paths []string, unstage bo
 	}
 	// why: a path is a file's name, never a pattern; *.txt must not take
 	// secret.txt along.
-	args := []string{"--literal-pathspecs", "add", "-A", "--"}
+	// write sets GIT_LITERAL_PATHSPECS, so WithCheck sees the command as typed.
+	args := []string{"add", "-A", "--"}
 	if unstage {
 		// ponytail: restore needs HEAD, so a repository with no commit yet
 		// cannot unstage; git rm --cached would cover it.
-		args = []string{"--literal-pathspecs", "restore", "--staged", "--"}
+		args = []string{"restore", "--staged", "--"}
 	}
-	_, err := git(ctx, root, append(args, paths...)...)
+	_, err := runner{}.write(ctx, root, "", append(args, paths...)...)
 	return err
 }
