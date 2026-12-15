@@ -24,6 +24,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/errlog"
 	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -328,6 +329,9 @@ type forkSeed struct {
 	from   *session.Origin // nil: no provider point, so a text recap
 }
 
+// startFetchTimeout bounds start's fetch of its base or pull request.
+const startFetchTimeout = 2 * time.Minute
+
 // chatCreate is chatNew, or with seed the fork of a chat: the new chat's
 // first snapshot holds the seed's transcript and its provider starts from
 // the seed's point.
@@ -357,19 +361,44 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 	var root, note string
 	var ports func(*model.Workspace)
 	rollback := func(err error) error { return err }
-	if m.Worktree != "" || m.Branch != "" {
+	switch {
+	case m.PR < 0, m.PR > 0 && (m.Branch != "" || m.Base != "" || m.FetchBase):
+		return chatResult("", "", "", invalid("pr takes no branch, base or fetchBase"))
+	case m.FetchBase && (m.Worktree == "" || m.Branch != ""):
+		return chatResult("", "", "", invalid("fetchBase is for a new worktree from base: give worktree and no branch"))
+	}
+	if m.Worktree != "" || m.Branch != "" || m.PR > 0 {
 		var ok bool
 		if root, ok = d.o.RepoRoot(ctx, dir); !ok {
 			return chatResult("", "", "", invalid("%s is not in a git repository", dir))
 		}
 		from := model.WorktreeFrom{Ref: m.Base}
-		if m.Branch != "" {
+		// why: a fetch of base or the pull request waits on the network, and the web's start on it.
+		wctx := ctx
+		if m.FetchBase || m.PR > 0 {
+			var cancel context.CancelFunc
+			wctx, cancel = context.WithTimeout(ctx, startFetchTimeout)
+			defer cancel()
+		}
+		switch {
+		case m.PR > 0:
+			from = model.WorktreeFrom{Kind: model.FromPR, PR: m.PR}
+		case m.Branch != "":
 			from = model.WorktreeFrom{Kind: model.FromBranch, Ref: m.Branch}
+		case m.FetchBase:
+			ref, err := gitstat.FetchBase(wctx, root, m.Base)
+			if err != nil {
+				return chatResult("", "", "", chatError{"conflict", "fetchBase: " + gitError(err).Error()})
+			}
+			from.Ref = ref
 		}
 		prepared := map[string]fs.FileInfo{}
-		path, _, wt, problems, err := d.prepareNewWorktree(ctx, root, m.Worktree, from, func(path string, info fs.FileInfo) {
+		path, _, wt, problems, err := d.prepareNewWorktree(wctx, root, m.Worktree, from, func(path string, info fs.FileInfo) {
 			prepared[path] = info
 		})
+		if err != nil && m.PR > 0 {
+			return chatResult("", "", "", chatError{"conflict", "pr: " + gitError(err).Error()})
+		}
 		if err != nil {
 			return chatResult("", "", "", invalid("%v", err))
 		}
@@ -1789,6 +1818,21 @@ func joinQueued(rows []session.QueuedMessage) session.Message {
 // driver took it, still before the events the driver emitted meanwhile,
 // which wait for this command to end.
 func (d *Daemon) chatTurn(ctx context.Context, c *chat, m session.Message) (string, string, error) {
+	// A git write in the checkout holds the turn in the queue until it ends.
+	release, ok := leases.turn(d.chatCheckout(ctx, c), func() {
+		c.do(func() {
+			// why: chatNext waits for a live driver, and a stopped or restored chat has none yet.
+			if len(c.cfg.Queue) > 0 && !c.cfg.Held && d.chatStart(c) == nil {
+				d.chatNext(context.Background(), c)
+			}
+			d.chatChanged(c)
+		})
+	})
+	if !ok {
+		c.cfg.Queue = slices.Insert(c.cfg.Queue, 0, queued(m))
+		return "", "queued", nil
+	}
+	defer release()
 	if err := d.chatStart(c); err != nil {
 		return "", "", err
 	}

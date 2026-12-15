@@ -254,6 +254,45 @@
         },
         {
           "$ref": "#/$defs/gitFileContents"
+        },
+        {
+          "$ref": "#/$defs/listRefs"
+        },
+        {
+          "$ref": "#/$defs/gitStatus"
+        },
+        {
+          "$ref": "#/$defs/prChecks"
+        },
+        {
+          "$ref": "#/$defs/refreshPR"
+        },
+        {
+          "$ref": "#/$defs/switchBranch"
+        },
+        {
+          "$ref": "#/$defs/createBranch"
+        },
+        {
+          "$ref": "#/$defs/gitStage"
+        },
+        {
+          "$ref": "#/$defs/gitCommit"
+        },
+        {
+          "$ref": "#/$defs/gitPush"
+        },
+        {
+          "$ref": "#/$defs/gitPull"
+        },
+        {
+          "$ref": "#/$defs/gitInit"
+        },
+        {
+          "$ref": "#/$defs/createPR"
+        },
+        {
+          "$ref": "#/$defs/editPR"
         }
       ]
     },
@@ -335,7 +374,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Optional client capabilities. Include \"allProviders\" to receive and operate on chats for providers beyond claude, codex, and antigravity."
+          "description": "Optional client capabilities, each ignored when the server does not know it. Include \"allProviders\" to receive and operate on chats for providers beyond claude, codex, and antigravity, and \"richChecks\" for each check's detail in the session list."
         },
         "client": {
           "type": "object",
@@ -538,6 +577,15 @@
         },
         "branch": {
           "type": "string"
+        },
+        "fetchBase": {
+          "type": "boolean",
+          "description": "With worktree and no branch: fetch base, or origin's default branch, from origin first and make the worktree from origin's copy."
+        },
+        "pr": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Make the worktree from this pull request of origin, on branch pr-<number>; no branch, base or fetchBase."
         },
         "name": {
           "type": "string"
@@ -1769,7 +1817,41 @@
               "$ref": "#/$defs/fleetGraph"
             },
             "answer": {"type": "string", "description": "The answer to an aside."},
-            "continuesAt": {"type": "string", "description": "When limitResume will resume the chat."}
+            "continuesAt": {"type": "string", "description": "When limitResume will resume the chat."},
+            "refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/gitRef"
+              },
+              "description": "listRefs."
+            },
+            "defaultBranch": {
+              "type": "string",
+              "description": "listRefs: such as origin/main."
+            },
+            "github": {
+              "type": "boolean",
+              "description": "listRefs: origin is on GitHub."
+            },
+            "nextOffset": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "listRefs: the offset of the next page; left out on the last."
+            },
+            "gitStatus": {
+              "$ref": "#/$defs/gitStatusData"
+            },
+            "head": {
+              "type": "string",
+              "description": "gitCommit: the new commit."
+            },
+            "url": {
+              "type": "string",
+              "description": "createPR: the new pull request."
+            },
+            "prChecks": {
+              "$ref": "#/$defs/prChecksData"
+            }
           },
           "additionalProperties": false
         }
@@ -3848,12 +3930,13 @@
       "additionalProperties": false
     },
     "mergePR": {
-      "description": "Merges the chat's pull request by [git] merge_method.",
+      "description": "Merges the chat's pull request by [git] merge_method, or by method. Needs git.write and expectedHead in every form: a token without the scope, which v0.5.0 let merge, is refused, and a frame without expectedHead is invalid. Pins the repository, the pull request and its head commit; a key that is null is invalid.",
       "type": "object",
       "required": [
         "type",
         "id",
-        "sessionId"
+        "sessionId",
+        "expectedHead"
       ],
       "properties": {
         "type": {
@@ -3865,6 +3948,26 @@
         "sessionId": {
           "type": "string",
           "description": "A chat id."
+        },
+        "method": {
+          "enum": [
+            "merge",
+            "squash",
+            "rebase"
+          ]
+        },
+        "auto": {
+          "type": "boolean",
+          "description": "Merge once the checks pass (gh pr merge --auto)."
+        },
+        "deleteBranch": {
+          "type": "boolean",
+          "description": "true answers unsupported, and nothing merges: GitHub's REST delete-ref endpoint takes no expected commit."
+        },
+        "expectedHead": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required: the head commit the client shows, from its list entry's pr.head; the merge refuses another."
         }
       },
       "additionalProperties": false
@@ -3978,6 +4081,32 @@
                   "fail",
                   "skip"
                 ]
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "action-required",
+                  "success",
+                  "failure",
+                  "cancelled",
+                  "skipped",
+                  "neutral"
+                ],
+                "description": "This and the keys below only for a client whose hello asked for richChecks, and each only when known; as prChecks has them."
+              },
+              "url": {
+                "type": "string"
+              },
+              "workflow": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string",
+                "description": "RFC 3339."
+              },
+              "completedAt": {
+                "type": "string",
+                "description": "RFC 3339."
               }
             },
             "additionalProperties": false
@@ -6602,6 +6731,587 @@
             }
           },
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "listRefs": {
+      "description": "The branches of the chat's repository, local first, filtered and paged. Any token.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "listRefs"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "query": {
+          "type": "string",
+          "description": "A case-insensitive substring of the branch name, at most 256 characters."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "description": "Default 100."
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitStatus": {
+      "description": "git status of the chat's checkout. Any token.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitStatus"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "prChecks": {
+      "description": "Every check of the chat's pull request with GitHub's own outcome, page and times. Any token.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "prChecks"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "refreshPR": {
+      "description": "Polls the chat's pull request again now. Any token.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "refreshPR"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "switchBranch": {
+      "description": "Checks out a branch in the chat's checkout. Needs git.write.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "branch"
+      ],
+      "properties": {
+        "type": {
+          "const": "switchBranch"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "branch": {
+          "type": "string",
+          "description": "A local branch, or a branch only origin has, which gets a local one."
+        }
+      },
+      "additionalProperties": false
+    },
+    "createBranch": {
+      "description": "Makes a branch and checks it out. Needs git.write.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "branch"
+      ],
+      "properties": {
+        "type": {
+          "const": "createBranch"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "branch": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string",
+          "description": "A branch or commit to start from; HEAD when left out."
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitStage": {
+      "description": "Stages paths as they are on disk, or with unstage puts them back as HEAD has them. Needs git.write.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "paths"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitStage"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Paths relative to the repository root, at most 1000."
+        },
+        "unstage": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitCommit": {
+      "description": "Commits paths as they are on disk, or what is staged when paths is left out. Needs git.write.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "expectedBranch",
+        "message"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitCommit"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "expectedBranch": {
+          "type": "string",
+          "description": "The branch the client shows; the command refuses when the checkout is on another."
+        },
+        "message": {
+          "type": "string",
+          "description": "At most 64 KiB."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Paths relative to the repository root, at most 1000, each one file the index or HEAD has: a new file (stage it first), a folder, a conflicted file or a file a sparse checkout skips is invalid."
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitPush": {
+      "description": "Pushes the branch to the branch of the same name on its remote and sets the upstream. Never forces; refuses the default branch and a remote with more than one push URL. Needs git.write.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "expectedBranch"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitPush"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "expectedBranch": {
+          "type": "string"
+        },
+        "expectedUrl": {
+          "type": "string",
+          "description": "gitStatus's remoteUrl; the command refuses when the remote pushes elsewhere."
+        },
+        "expectedHead": {
+          "type": "string",
+          "description": "gitStatus's head; the command refuses when HEAD moved."
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitPull": {
+      "description": "Fast-forwards the branch to its upstream; never merges or rebases. Needs git.write.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "expectedBranch"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitPull"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "expectedBranch": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitInit": {
+      "description": "Makes the chat's folder a git repository. Needs git.write.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "gitInit"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        }
+      },
+      "additionalProperties": false
+    },
+    "createPR": {
+      "description": "Opens a pull request from the chat's branch with gh pr create. Needs git.write.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "title"
+      ],
+      "properties": {
+        "type": {
+          "const": "createPR"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "title": {
+          "type": "string",
+          "description": "At most 256 characters."
+        },
+        "body": {
+          "type": "string",
+          "description": "At most 64 KiB."
+        },
+        "base": {
+          "type": "string",
+          "description": "The branch to merge into; the repository's default when left out."
+        },
+        "draft": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "editPR": {
+      "description": "Marks the chat's pull request draft or ready for review. Needs git.write.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "draft"
+      ],
+      "properties": {
+        "type": {
+          "const": "editPR"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "draft": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitRef": {
+      "description": "A branch on a listRefs page.",
+      "type": "object",
+      "required": [
+        "name",
+        "remote"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Such as fix or origin/fix."
+        },
+        "remote": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitFile": {
+      "description": "A path git status reports. index and worktree are git's porcelain letters: M, A, D, R, C, T, U, . for unchanged, ? for untracked.",
+      "type": "object",
+      "required": [
+        "path",
+        "index",
+        "worktree"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string",
+          "description": "A rename's or copy's old path."
+        },
+        "index": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gitStatusData": {
+      "description": "gitStatus's answer.",
+      "type": "object",
+      "required": [
+        "root",
+        "branch",
+        "detached",
+        "head",
+        "ahead",
+        "behind",
+        "files",
+        "hooks"
+      ],
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "The repository's top level."
+        },
+        "branch": {
+          "type": "string",
+          "description": "\"\" when detached."
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "head": {
+          "type": "string",
+          "description": "\"\" before the first commit."
+        },
+        "upstream": {
+          "type": "string",
+          "description": "Such as origin/fix."
+        },
+        "ahead": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "behind": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "remote": {
+          "type": "string",
+          "description": "The remote gitPush pushes to."
+        },
+        "remoteUrl": {
+          "type": "string",
+          "description": "Its push URL, without user info."
+        },
+        "defaultBranch": {
+          "type": "string",
+          "description": "gitPush refuses this branch."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gitFile"
+          }
+        },
+        "hooks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The repository's hooks; pitwall never runs them."
+        }
+      },
+      "additionalProperties": false
+    },
+    "prCheckDetail": {
+      "description": "One check on prChecks.",
+      "type": "object",
+      "required": [
+        "name",
+        "state",
+        "status",
+        "url",
+        "workflow"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "",
+            "pending",
+            "pass",
+            "fail",
+            "skip"
+          ],
+          "description": "As the list's checks have it."
+        },
+        "status": {
+          "enum": [
+            "",
+            "pending",
+            "action-required",
+            "success",
+            "failure",
+            "cancelled",
+            "skipped",
+            "neutral"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "workflow": {
+          "type": "string",
+          "description": "The Actions workflow; \"\" when unknown."
+        },
+        "startedAt": {
+          "type": "string",
+          "description": "RFC 3339."
+        },
+        "completedAt": {
+          "type": "string",
+          "description": "RFC 3339."
+        }
+      },
+      "additionalProperties": false
+    },
+    "prChecksData": {
+      "description": "prChecks's answer.",
+      "type": "object",
+      "required": [
+        "number",
+        "head",
+        "checks",
+        "workflowApprovalsRequired"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer"
+        },
+        "head": {
+          "type": "string"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prCheckDetail"
+          }
+        },
+        "workflowApprovalsRequired": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Checks waiting on a maintainer's approval."
+        },
+        "fetchError": {
+          "enum": [
+            "no-gh",
+            "rate-limited",
+            "failed"
+          ],
+          "description": "Why the last poll failed; the checks are from the poll before it."
         }
       },
       "additionalProperties": false

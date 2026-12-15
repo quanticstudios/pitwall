@@ -55,6 +55,8 @@ type conn struct {
 	nc                 net.Conn
 	br                 *bufio.Reader
 	lines              bool // JSON lines on the daemon's socket, not WebSocket (lines.go)
+	gitWrite           bool // hello carried the git.write token (git.go)
+	richChecks         bool // hello asked for RichChecks (git.go)
 	readTimeout        time.Duration
 	extendedChatFrames bool // negotiated in hello before commands and subscriptions
 	wmu                sync.Mutex

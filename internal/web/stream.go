@@ -386,7 +386,7 @@ func (s *Server) writer(c *conn, done <-chan struct{}) error {
 				break
 			}
 			c.mu.Unlock()
-			frame = s.list(&sent, full, c.allProviders)
+			frame = s.list(&sent, full, c.allProviders, c.richChecks)
 			c.mu.Lock()
 		}
 		c.mu.Unlock()
@@ -468,8 +468,8 @@ func (s *Server) base(c *conn, id string, after int64) []byte {
 // list is the frame that brings the client's list, *sent, up to date: the
 // whole list when full or the client has none, else what changed, or nil.
 // A change of Seq alone is not one: it moves with every delta.
-func (s *Server) list(sent *map[string]listed, full, allProviders bool) []byte {
-	chats := s.entries(s.sessionList(false, allProviders))
+func (s *Server) list(sent *map[string]listed, full, allProviders, rich bool) []byte {
+	chats := s.entriesFor(s.sessionList(false, allProviders), rich)
 	old := *sent
 	*sent = make(map[string]listed, len(chats))
 	for _, ch := range chats {

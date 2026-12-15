@@ -24,7 +24,8 @@ import (
 
 // TestServeRemoteWebCapabilities verifies that serveRemote wires Chats and
 // Usage into its web.Server so the phone's "Open the full client" /ws
-// advertises chat, forge and usage capabilities and accepts commands.
+// advertises chat, forge and usage capabilities and accepts commands, and
+// refuses the git writes.
 func TestServeRemoteWebCapabilities(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -237,5 +238,20 @@ func TestServeRemoteWebCapabilities(t *testing.T) {
 				}
 			}
 		})
+	}
+
+	// A paired phone never gets the git.write scope: every git write, a
+	// plain mergePR included, is refused before it looks for the chat.
+	for _, no := range []string{web.GitScope, "gitPush", "mergePR"} {
+		if slices.Contains(caps, no) {
+			t.Fatalf("capabilities %v offer %q to a paired phone", caps, no)
+		}
+	}
+	for i, typ := range []string{"mergePR", "gitPush", "gitCommit"} {
+		id := string(rune('a' + i))
+		writeWS(map[string]any{"type": typ, "id": id, "sessionId": "chat", "expectedBranch": "fix", "message": "m"})
+		if res := readWS(); res["id"] != id || res["code"] != "refused" {
+			t.Fatalf("%s from a paired phone: %v, want refused", typ, res)
+		}
 	}
 }

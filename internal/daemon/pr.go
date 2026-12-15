@@ -62,9 +62,10 @@ type prSeen struct {
 // prKey names a branch checked out at dir; tabs in one folder share it.
 func prKey(dir, branch string) string { return dir + "\x00" + branch }
 
-// prLoop keeps State.PRs current while the daemon runs, when o.PR is set.
+// prLoop keeps State.PRs current while the daemon runs, when o.PR or
+// o.PRs is set.
 func (d *Daemon) prLoop(ctx context.Context) {
-	if d.o.PR == nil {
+	if d.o.PR == nil && d.o.PRs == nil {
 		return
 	}
 	t := time.NewTicker(cmp.Or(d.o.PRTick, prTick))
@@ -88,7 +89,7 @@ func (d *Daemon) prLoop(ctx context.Context) {
 // ended in one of its panes, such as a merge. Callers hold d.mu.
 func (d *Daemon) pokePR(id string) {
 	w := d.workspace(id)
-	if w == nil || w.Branch == "" || d.o.PR == nil {
+	if w == nil || w.Branch == "" || d.o.PR == nil && d.o.PRs == nil {
 		return
 	}
 	if s := d.prs.seen[prKey(d.st.LivePath(*w), w.Branch)]; s != nil {

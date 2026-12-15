@@ -49,6 +49,8 @@ type frame struct {
 	Worktree           string              `json:"worktree"`
 	Base               string              `json:"base"`
 	Branch             string              `json:"branch"`
+	FetchBase          bool                `json:"fetchBase"`
+	PR                 int                 `json:"pr"`
 	Name               string              `json:"name"`
 	Prompt             string              `json:"prompt"`
 	Text               string              `json:"text"`
@@ -125,7 +127,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 	switch typ {
 	case "listSessions":
 		chats := s.sessionList(f.Archived, c.allProviders)
-		c.reply(ok(id, "", map[string]any{"chats": s.entries(chats)}))
+		c.reply(ok(id, "", map[string]any{"chats": s.entriesFor(chats, c.richChecks)}))
 		return true
 	case "listProviders":
 		replyProviders := func() {
@@ -247,7 +249,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		if typ == "start" {
 			m = proto.ChatNew{Dir: f.Dir, Provider: f.Provider, Model: f.Model, Effort: f.Effort, Mode: f.PermissionMode,
 				ServiceTier: f.serviceTier(), Traits: f.traits(),
-				FakeStartFailure: f.FakeStartFailure, Worktree: f.Worktree, Base: f.Base, Branch: f.Branch, Name: f.Name, Prompt: f.Prompt, Attachments: f.Attachments, Skill: f.Skill}
+				FakeStartFailure: f.FakeStartFailure, Worktree: f.Worktree, Base: f.Base, Branch: f.Branch, FetchBase: f.FetchBase, PR: f.PR, Name: f.Name, Prompt: f.Prompt, Attachments: f.Attachments, Skill: f.Skill}
 			break
 		}
 		send := proto.ChatSend{Chat: f.SessionID, Text: f.Text, Attachments: f.Attachments, Skill: f.Skill, How: f.How}

@@ -1,4 +1,4 @@
-18.141
+18.143
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -10,7 +10,7 @@ model.Away{Chat string; Since time.Time; At time.Time; Replies int; Turns int; E
 model.BranchStats{Additions int; Deletions int; MergeStatus model.MergeStatus; Ahead int; Behind int; Base string; Compare string; DefaultBranch string; Pushed bool}
 model.Chat{ID string; WorkspaceID string; Provider model.Provider; Model string; Effort string; Mode string; Title string; RecentPrompt string; Pinned bool; State string; Pending int; Queued int; QueueHeld string; Turns int; Seq int64; UpdatedAt time.Time; Terminal string}
 model.ChatQueue{N int; Held string}
-model.Check{Name string; State model.CheckState}
+model.Check{Name string; State model.CheckState; Status string; URL string; Workflow string; Started time.Time; Finished time.Time}
 model.Clipboard{Seq uint64; Text string}
 model.ClosedTab{ID string; Tab model.Workspace; Pane model.Pane; Session string; Origin model.Origin; Group model.Project; PR int; ClosedAt time.Time; Gone bool; FinishedWorker bool}
 model.Council{Pane string; Question string; Context model.CouncilContext; Seats []model.CouncilSeat; Chair string; Rounds int; Phase model.CouncilPhase; Started time.Time; Ended time.Time; Verdict *model.CouncilVerdict; Hold bool; SentAt time.Time; Errors []string}
@@ -92,7 +92,7 @@ proto.ChatFind{Chat string; Query string}
 proto.ChatFindResult{Chat string; Query string; Hits []session.FindHit; More bool; Err string}
 proto.ChatFork{Chat string; Turn string; Worktree string}
 proto.ChatInterrupt{Chat string}
-proto.ChatNew{SessionID string; GroupID string; Dir string; Worktree string; Base string; Branch string; Provider model.Provider; Model string; Effort string; Mode string; ServiceTier string; Traits *session.Traits; Prompt string; FakeStartFailure string; Images []string; Attachments []session.Attachment; Skill *session.Skill; Name string; ParentPane string}
+proto.ChatNew{SessionID string; GroupID string; Dir string; Worktree string; Base string; Branch string; FetchBase bool; PR int; Provider model.Provider; Model string; Effort string; Mode string; ServiceTier string; Traits *session.Traits; Prompt string; FakeStartFailure string; Images []string; Attachments []session.Attachment; Skill *session.Skill; Name string; ParentPane string}
 proto.ChatPin{Chat string; Pinned bool}
 proto.ChatProvider{ID model.Provider; Name string; Path string; Version string; SignedIn string; Fix string}
 proto.ChatProviderList{Providers []proto.ChatProvider}

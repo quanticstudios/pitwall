@@ -2,7 +2,8 @@ package web
 
 // Pull requests (docs/web-protocol.md, Pull requests): the pull request of
 // each chat's tab rides on its list entry, and three commands read its
-// review, build pitwall's message to the agent, and merge it.
+// review and build pitwall's message to the agent; mergePR is a git write
+// (git.go).
 
 import (
 	"context"
@@ -28,11 +29,9 @@ type Forge interface {
 	// Prompt is what Send failures (what "failures") or Send review
 	// comments ("review") sends the tab's agent, "" with nothing to send.
 	Prompt(ctx context.Context, workspace, what string) (string, error)
-	// Merge merges the tab's pull request by [git] merge_method.
-	Merge(ctx context.Context, workspace string) error
 }
 
-var forgeCommands = []string{"reviewThreads", "prPrompt", "mergePR"}
+var forgeCommands = []string{"reviewThreads", "prPrompt"}
 
 // forgeTimeout bounds one forge command: gh reads every failed log.
 const forgeTimeout = 3 * time.Minute
@@ -57,14 +56,21 @@ type prEntry struct {
 	Detail    string        `json:"detail"`
 }
 
+// prCheck is a check as the list carries it; the rest of prChecks' detail
+// only to a client that sent RichChecks in its hello.
 type prCheck struct {
-	Name  string           `json:"name"`
-	State model.CheckState `json:"state"`
+	Name        string           `json:"name"`
+	State       model.CheckState `json:"state"`
+	Status      string           `json:"status,omitempty"`
+	URL         string           `json:"url,omitempty"`
+	Workflow    string           `json:"workflow,omitempty"`
+	StartedAt   time.Time        `json:"startedAt,omitzero"`
+	CompletedAt time.Time        `json:"completedAt,omitzero"`
 }
 
-// entries are chats as the list sends them, with their tab's pull request
-// when Chats is a Forge.
-func (s *Server) entries(chats []model.Chat) []listed {
+// entriesFor are chats as the list sends them, with their tab's pull
+// request when Chats is a Forge, and each check's detail when rich.
+func (s *Server) entriesFor(chats []model.Chat, rich bool) []listed {
 	var prs map[string]model.PR
 	if f, ok := s.Chats.(Forge); ok {
 		prs = f.PRs()
@@ -76,7 +82,11 @@ func (s *Server) entries(chats []model.Chat) []listed {
 			e := prEntry{Number: pr.Number, State: pr.State, Draft: pr.Draft, URL: pr.URL, Review: pr.Review,
 				Checks: []prCheck{}, Conflicts: pr.Conflicts, Head: pr.Head, Reason: pr.Reason, Detail: pr.Detail}
 			for _, c := range pr.Checks {
-				e.Checks = append(e.Checks, prCheck{c.Name, c.State})
+				pc := prCheck{Name: c.Name, State: c.State}
+				if rich {
+					pc.Status, pc.URL, pc.Workflow, pc.StartedAt, pc.CompletedAt = c.Status, c.URL, c.Workflow, c.Started, c.Finished
+				}
+				e.Checks = append(e.Checks, pc)
 			}
 			out[i].PR = &e
 		}
@@ -136,8 +146,6 @@ func (s *Server) forgeCommand(c *conn, typ, id string, msg []byte) bool {
 			var text string
 			text, err = f.Prompt(ctx, ws, m.What)
 			data = map[string]any{"text": text}
-		case "mergePR":
-			err = f.Merge(ctx, ws)
 		}
 		if err != nil {
 			c.reply(result(id, code(err), err.Error()))

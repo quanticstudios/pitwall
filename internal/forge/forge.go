@@ -4,16 +4,19 @@ package forge
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/childproc"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/nowindow"
@@ -57,6 +60,11 @@ func Base(ctx context.Context, dir string, number int) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// Run is gh: it runs gh with args in dir and returns its stdout.
+func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return gh(ctx, dir, args...)
+}
+
 // gh runs gh with args in dir and returns its stdout, nil when gh found
 // nothing. gh never prompts: it runs without a terminal and with prompts
 // disabled.
@@ -65,6 +73,8 @@ func gh(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		return nil, ErrNoGH
 	}
 	cmd := ghCmd(ctx, dir, args...)
+	// why: a credential helper gh's git starts can hold the output pipe past the deadline.
+	childproc.Bound(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -90,7 +100,10 @@ func ghCmdEnv(ctx context.Context, dir string, env []string, args ...string) *ex
 	if env == nil {
 		env = os.Environ()
 	}
-	env, err := gitstat.Env(ctx, dir, append(env, "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1"))
+	// why: GH_REPO would point every gh command at another repository than dir's.
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "GH_REPO=") })
+	env, err := gitstat.Env(ctx, dir, append(env, "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1",
+		"GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never"))
 	cmd.Env = env
 	// why: with no git there is none to guard, and gh answers much without it.
 	if err != nil && !errors.Is(err, exec.ErrNotFound) {
@@ -148,12 +161,40 @@ type ghCommit struct {
 	CommittedDate time.Time `json:"committedDate"`
 }
 type ghCheck struct {
-	Type       string `json:"__typename"`
-	Name       string `json:"name"`
-	Context    string `json:"context"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	State      string `json:"state"`
+	Type        string    `json:"__typename"`
+	Name        string    `json:"name"`
+	Context     string    `json:"context"`
+	Status      string    `json:"status"`
+	Conclusion  string    `json:"conclusion"`
+	State       string    `json:"state"`
+	DetailsURL  string    `json:"detailsUrl"`
+	TargetURL   string    `json:"targetUrl"`
+	Workflow    string    `json:"workflowName"`
+	StartedAt   time.Time `json:"startedAt"`
+	CompletedAt time.Time `json:"completedAt"`
+}
+
+// status is c's outcome as model.Check.Status names it.
+func (c ghCheck) status() string {
+	if c.Type == "StatusContext" {
+		switch c.State {
+		case "SUCCESS":
+			return "success"
+		case "PENDING", "EXPECTED":
+			return "pending"
+		}
+		return "failure"
+	}
+	if c.Status != "COMPLETED" {
+		return "pending"
+	}
+	switch c.Conclusion {
+	case "SUCCESS", "CANCELLED", "SKIPPED", "NEUTRAL":
+		return strings.ToLower(c.Conclusion)
+	case "ACTION_REQUIRED":
+		return "action-required"
+	}
+	return "failure" // FAILURE, TIMED_OUT, STARTUP_FAILURE, STALE
 }
 
 // Parse reads gh pr view --json Fields.
@@ -176,7 +217,7 @@ func parse(g ghPR) model.PR {
 		pr.Review = model.ReviewRequired
 	}
 	for _, c := range g.Checks {
-		ch := model.Check{Name: c.Name}
+		ch := model.Check{Name: c.Name, Status: c.status(), URL: cmp.Or(c.DetailsURL, c.TargetURL), Workflow: c.Workflow, Started: c.StartedAt, Finished: c.CompletedAt}
 		if c.Type == "StatusContext" {
 			ch.Name = c.Context
 			switch c.State {

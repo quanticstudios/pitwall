@@ -74,6 +74,13 @@ type PR struct {
 type Check struct {
 	Name  string
 	State CheckState
+	// Status is GitHub's own outcome, finer than State: pending,
+	// action-required, success, failure, cancelled, skipped or neutral.
+	Status   string
+	URL      string // the check's page on GitHub, "" when unknown
+	Workflow string // the Actions workflow, "" when unknown or not Actions
+	Started  time.Time
+	Finished time.Time
 }
 
 // CI rolls the checks up: fail when any failed, else pending when any

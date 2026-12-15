@@ -33,8 +33,11 @@ var (
 type Server struct {
 	// Token is the token hello must carry. It is read on every hello, so
 	// a rotated token works at once. nil takes only Client's tokens.
-	Token   func() (string, error)
-	Version string // pitwall's, for welcome
+	Token func() (string, error)
+	// GitWrite is the token that also carries the git.write scope (git.go),
+	// read on every hello; nil or "" grants it to no one.
+	GitWrite func() (string, error)
+	Version  string // pitwall's, for welcome
 	// Client, when set, is the bundle Handler serves at /, and hello also
 	// takes the tokens its sessions were given.
 	Client *Client
@@ -219,9 +222,11 @@ func (s *Server) Close() {
 }
 
 type hello struct {
-	Type               string   `json:"type"`
-	Protocol           int      `json:"protocol"`
-	Token              string   `json:"token"`
+	Type     string `json:"type"`
+	Protocol int    `json:"protocol"`
+	Token    string `json:"token"`
+	// Capabilities are what the client asks for beyond protocol 1:
+	// "allProviders" and RichChecks.
 	Capabilities       []string `json:"capabilities"`
 	ExtendedChatFrames bool     `json:"extendedChatFrames"`
 	Client             struct {
@@ -245,7 +250,9 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	if json.Unmarshal(msg, &h) != nil || h.Type != "hello" {
 		return "", closeErr{4000, "expected hello"}
 	}
-	if !c.lines && !s.check(h.Token) { // the socket's folder is its check
+	c.gitWrite = !c.lines && s.gitWrite(h.Token)
+	c.richChecks = slices.Contains(h.Capabilities, RichChecks)
+	if !c.lines && !c.gitWrite && !s.check(h.Token) { // the socket's folder is its check
 		return "", closeErr{4001, "bad token: read web.json again"}
 	}
 	if h.Protocol != Protocol {
@@ -262,7 +269,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	err = s.send(c, map[string]any{
 		"type": "welcome", "protocol": Protocol, "deltaVersion": DeltaVersion,
 		"server":       map[string]string{"name": "pitwall", "version": s.Version},
-		"capabilities": s.capabilities(c.lines),
+		"capabilities": s.withGit(c, s.capabilities(c.lines)),
 	})
 	return h.Client.Name, err
 }
@@ -342,7 +349,7 @@ func (s *Server) serve(c *conn) error {
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame is not a JSON object"})
 		case f.ID == "":
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame has no id"})
-		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.gitDiffCommand(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.extraChatCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg)):
+		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.gitDiffCommand(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.extraChatCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg) || s.gitCommand(c, f.Type, f.ID, msg)):
 		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), !c.lines && s.webHostCheck(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
 		default:
 			c.reply(result(f.ID, "unsupported", fmt.Sprintf("pitwall does not serve %q yet", f.Type)))

@@ -43,7 +43,7 @@ var (
 	checked = map[string]bool{
 		"$ref": true, "type": true, "enum": true, "const": true, "required": true,
 		"properties": true, "additionalProperties": true, "items": true,
-		"oneOf": true, "minimum": true, "maximum": true, "maxItems": true,
+		"oneOf": true, "minimum": true, "maximum": true, "maxItems": true, "minLength": true,
 	}
 	annotations = map[string]bool{
 		"$schema": true, "$id": true, "$defs": true, "title": true, "description": true, "deprecated": true,
@@ -173,6 +173,11 @@ func validate(root, s schema, v any, at string) []string {
 	if m, ok := s["minimum"].(float64); ok {
 		if n, isNum := v.(float64); isNum && n < m {
 			errs = append(errs, fmt.Sprintf("%s: %v is below %v", at, n, m))
+		}
+	}
+	if m, ok := s["minLength"].(float64); ok {
+		if str, isStr := v.(string); isStr && float64(len([]rune(str))) < m {
+			errs = append(errs, fmt.Sprintf("%s: %q is shorter than %v", at, str, m))
 		}
 	}
 	if m, ok := s["maximum"].(float64); ok {

@@ -64,7 +64,11 @@ func (d *Daemon) serveWeb(s config.WebSettings) (stop func()) {
 		f, err := web.Read(d.o.WebPath)
 		return f.Token, err
 	}
-	ws := &web.Server{Version: Build, Token: token, Chats: chatHub{d}, Fleet: ctlHub{d}, HostCheck: ctlHub{d}, Usage: d.o.Usage}
+	gitWrite := func() (string, error) {
+		f, err := web.Read(d.o.WebPath)
+		return f.GitWrite, err
+	}
+	ws := &web.Server{Version: Build, Token: token, GitWrite: gitWrite, Chats: chatHub{d}, Fleet: ctlHub{d}, HostCheck: ctlHub{d}, Usage: d.o.Usage}
 	if s.Bundle != "" {
 		// A session lives while web.json keeps the token it started under.
 		ws.Client = &web.Client{Dir: s.Bundle, Live: func(owner string) bool {
@@ -804,26 +808,6 @@ func (h chatHub) Prompt(ctx context.Context, ws, what string) (string, error) {
 	}
 	text, err := forge.SendPrompt(ctx, dir, pr.Number, act, h.d.o.Failures, h.d.o.Reviews)
 	return text, forgeError(err)
-}
-
-func (h chatHub) Merge(ctx context.Context, ws string) error {
-	if h.d.o.Merge == nil {
-		return chatError{"unsupported", "this pitwall cannot merge"}
-	}
-	dir, pr, err := h.pr(ws)
-	if err != nil {
-		return err
-	}
-	if pr.State != model.PROpen {
-		return chatError{"conflict", fmt.Sprintf("pull request #%d is %s", pr.Number, pr.State)}
-	}
-	if err := h.d.o.Merge(ctx, dir, pr.Number); err != nil {
-		return forgeError(err)
-	}
-	h.d.mu.Lock()
-	h.d.pokePR(ws)
-	h.d.mu.Unlock()
-	return nil
 }
 
 // forgeError is a failed gh call as the web answers it: code forge, with

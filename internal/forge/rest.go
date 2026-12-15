@@ -243,6 +243,14 @@ func githubRepository(remote string) (string, error) {
 	return strings.ToLower(remote), nil
 }
 
+// Repository is what the poller reads for dir: the GitHub repository its
+// pull requests open in and the one its branch is pushed to, as owner/name,
+// and the branch dir is on.
+func Repository(ctx context.Context, dir string) (repo, head, branch string, err error) {
+	b, err := repository(ctx, dir)
+	return b.repo, b.head, b.name, err
+}
+
 type branchRef struct {
 	dir, repo, head, name string
 	number                int // gh pr checkout can track refs/pull/{n}/head.
@@ -571,7 +579,12 @@ func (p *Poller) checks(ctx context.Context, dir, repo, sha string, g *ghPR) (bo
 			return false, err
 		}
 		var runs struct {
-			Runs []struct{ Name, Status, Conclusion string } `json:"check_runs"`
+			Runs []struct {
+				Name, Status, Conclusion string
+				URL                      string    `json:"html_url"`
+				Started                  time.Time `json:"started_at"`
+				Completed                time.Time `json:"completed_at"`
+			} `json:"check_runs"`
 		}
 		if err := json.Unmarshal(r.body, &runs); err != nil {
 			return false, err
@@ -579,7 +592,8 @@ func (p *Poller) checks(ctx context.Context, dir, repo, sha string, g *ghPR) (bo
 		for _, c := range runs.Runs {
 			status := strings.ToUpper(c.Status)
 			finished = finished && status == "COMPLETED"
-			g.Checks = append(g.Checks, ghCheck{Type: "CheckRun", Name: c.Name, Status: status, Conclusion: strings.ToUpper(c.Conclusion)})
+			g.Checks = append(g.Checks, ghCheck{Type: "CheckRun", Name: c.Name, Status: status, Conclusion: strings.ToUpper(c.Conclusion),
+				DetailsURL: c.URL, StartedAt: c.Started, CompletedAt: c.Completed})
 		}
 		page = nextPage(r.link)
 	}
@@ -590,7 +604,11 @@ func (p *Poller) checks(ctx context.Context, dir, repo, sha string, g *ghPR) (bo
 			return false, err
 		}
 		var statuses struct {
-			Statuses []struct{ Context, State string }
+			Statuses []struct {
+				Context, State string
+				URL            string    `json:"target_url"`
+				Created        time.Time `json:"created_at"`
+			}
 		}
 		if err := json.Unmarshal(r.body, &statuses); err != nil {
 			return false, err
@@ -598,7 +616,7 @@ func (p *Poller) checks(ctx context.Context, dir, repo, sha string, g *ghPR) (bo
 		for _, c := range statuses.Statuses {
 			state := strings.ToUpper(c.State)
 			finished = finished && state != "PENDING" && state != "EXPECTED"
-			g.Checks = append(g.Checks, ghCheck{Type: "StatusContext", Context: c.Context, State: state})
+			g.Checks = append(g.Checks, ghCheck{Type: "StatusContext", Context: c.Context, State: state, TargetURL: c.URL, StartedAt: c.Created})
 		}
 		page = nextPage(r.link)
 	}

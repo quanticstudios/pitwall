@@ -367,7 +367,12 @@ const Version = 18
 // Level 140 added sample.Host.IOStall, from sector 0.1.10.
 //
 // Level 141 added Content on ChatApprove for MCP form responses (ENG-3633).
-const Level = 141
+//
+// Level 142 added model.Check's Status, URL, Workflow, Started and
+// Finished: GitHub's own outcome of a check, for the web's prChecks.
+//
+// Level 143 added ChatNew.FetchBase and PR, for the web's start.
+const Level = 143
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -1769,17 +1774,22 @@ type ChatNew struct {
 	SessionID, GroupID     string
 	Dir                    string // the folder, or the repo a worktree is made from
 	Worktree, Base, Branch string // as model.Task
-	Provider               model.Provider
-	Model, Effort, Mode    string
-	ServiceTier            string
-	Traits                 *session.Traits
-	Prompt                 string
-	FakeStartFailure       string               // fake providers only
-	Images                 []string             // paths the daemon reads and copies into images/
-	Attachments            []session.Attachment // aide's, sent with Prompt
-	Skill                  *session.Skill       // runs Prompt, as ChatSend.Skill
-	Name                   string               // the tab's name, "" for none
-	ParentPane             string               // as NewSession.ParentPane
+	// FetchBase fetches Base, or origin's default branch, from origin first,
+	// and makes the worktree from origin's copy. PR makes the worktree from
+	// that pull request of origin instead.
+	FetchBase           bool
+	PR                  int
+	Provider            model.Provider
+	Model, Effort, Mode string
+	ServiceTier         string
+	Traits              *session.Traits
+	Prompt              string
+	FakeStartFailure    string               // fake providers only
+	Images              []string             // paths the daemon reads and copies into images/
+	Attachments         []session.Attachment // aide's, sent with Prompt
+	Skill               *session.Skill       // runs Prompt, as ChatSend.Skill
+	Name                string               // the tab's name, "" for none
+	ParentPane          string               // as NewSession.ParentPane
 }
 
 // ChatSend starts a turn with Text, or queues it behind the running one.

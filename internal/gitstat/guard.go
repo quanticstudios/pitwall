@@ -103,6 +103,8 @@ func (r runner) gitWith(ctx context.Context, dir string, extraEnv []string, stdi
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
+	// why: a credential helper or ssh git starts can hold the output pipe past the deadline.
+	childproc.Bound(cmd)
 	return output(ctx, cmd, args)
 }
 

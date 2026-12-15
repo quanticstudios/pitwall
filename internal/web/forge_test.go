@@ -16,7 +16,6 @@ type fakeForge struct {
 	*fakeChats
 	mu      sync.Mutex
 	prs     map[string]model.PR
-	merged  []string
 	prompts []string
 }
 
@@ -41,16 +40,6 @@ func (f *fakeForge) Prompt(_ context.Context, ws, what string) (string, error) {
 	return "These checks failed on pull request #7:\n- linux\nFix these and push.", nil
 }
 
-func (f *fakeForge) Merge(_ context.Context, ws string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.merged) > 0 {
-		return codeErr{"forge"}
-	}
-	f.merged = append(f.merged, ws)
-	return nil
-}
-
 // setPR replaces tab w's pull request and tells the list's watchers, as
 // the daemon's changed does.
 func (f *fakeForge) setPR(pr model.PR) {
@@ -61,8 +50,8 @@ func (f *fakeForge) setPR(pr model.PR) {
 }
 
 // TestForge: each chat's list entry carries its tab's pull request, a
-// change to it alone is a sessionsChanged, and the three commands answer
-// for the chat's tab.
+// change to it alone is a sessionsChanged, and the two commands answer
+// for the chat's tab; with no git, mergePR is not served.
 func TestForge(t *testing.T) {
 	fc := newFakeChats(t)
 	fc.chats = []model.Chat{{ID: "chat-1", WorkspaceID: "w", Provider: model.ProviderClaude, State: "ready"}, {ID: "chat-2", WorkspaceID: "x", Provider: model.ProviderCodex, State: "ready"}}
@@ -124,15 +113,13 @@ func TestForge(t *testing.T) {
 	}
 
 	c.send(t, map[string]any{"type": "mergePR", "id": "7", "sessionId": "chat-1"})
-	expectResult(t, &v, c, "7", true)
-	c.send(t, map[string]any{"type": "mergePR", "id": "8", "sessionId": "chat-1"})
-	if m := expectResult(t, &v, c, "8", false); m["code"] != "forge" {
-		t.Fatalf("got %v, want forge", m)
+	if m := expectResult(t, &v, c, "7", false); m["code"] != "unsupported" || slices.Contains(caps, any("mergePR")) {
+		t.Fatalf("mergePR with no git: %v, capabilities %v", m, caps)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !slices.Equal(f.merged, []string{"w"}) || !slices.Equal(f.prompts, []string{"w:failures"}) {
-		t.Fatalf("merged %v, prompts %v", f.merged, f.prompts)
+	if !slices.Equal(f.prompts, []string{"w:failures"}) {
+		t.Fatalf("prompts %v", f.prompts)
 	}
 }
 
@@ -143,7 +130,7 @@ func TestNoForge(t *testing.T) {
 	if caps := s.capabilities(false); slices.Contains(caps, "mergePR") {
 		t.Fatalf("capabilities %v", caps)
 	}
-	if e := s.entries([]model.Chat{{ID: "a", WorkspaceID: "w"}}); e[0].PR != nil {
+	if e := s.entriesFor([]model.Chat{{ID: "a", WorkspaceID: "w"}}, true); e[0].PR != nil {
 		t.Fatalf("entry %+v", e[0])
 	}
 	if !same(listed{Chat: model.Chat{ID: "a", Seq: 1}}, listed{Chat: model.Chat{ID: "a", Seq: 2}}) {
