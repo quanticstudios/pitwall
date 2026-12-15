@@ -74,6 +74,7 @@ type frame struct {
 	Snapshot           json.RawMessage     `json:"snapshot"`
 	Attachments        []chat.Attachment   `json:"attachments"`
 	Skill              *chat.Skill         `json:"skill"`
+	Profile            string              `json:"profile"`
 }
 
 func (f frame) serviceTier() string {
@@ -176,7 +177,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		c.reply(ok(id, "", data))
 		return true
 	case "listProjects":
-		c.reply(ok(id, "", map[string]any{"projects": projects(s.Chats.Workspaces())}))
+		c.reply(s.listProjects(id, msg))
 		return true
 	case "permissionModes":
 		c.reply(s.permissionModes(id, f))
@@ -249,7 +250,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		if typ == "start" {
 			m = proto.ChatNew{Dir: f.Dir, Provider: f.Provider, Model: f.Model, Effort: f.Effort, Mode: f.PermissionMode,
 				ServiceTier: f.serviceTier(), Traits: f.traits(),
-				FakeStartFailure: f.FakeStartFailure, Worktree: f.Worktree, Base: f.Base, Branch: f.Branch, FetchBase: f.FetchBase, PR: f.PR, Name: f.Name, Prompt: f.Prompt, Attachments: f.Attachments, Skill: f.Skill}
+				FakeStartFailure: f.FakeStartFailure, Worktree: f.Worktree, Base: f.Base, Branch: f.Branch, FetchBase: f.FetchBase, PR: f.PR, Name: f.Name, Prompt: f.Prompt, Attachments: f.Attachments, Skill: f.Skill, Profile: f.Profile}
 			break
 		}
 		send := proto.ChatSend{Chat: f.SessionID, Text: f.Text, Attachments: f.Attachments, Skill: f.Skill, How: f.How}

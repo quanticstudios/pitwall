@@ -372,7 +372,9 @@ const Version = 18
 // Finished: GitHub's own outcome of a check, for the web's prChecks.
 //
 // Level 143 added ChatNew.FetchBase and PR, for the web's start.
-const Level = 143
+//
+// Level 144 added Profile on ChatNew (ENG-3861).
+const Level = 144
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -1790,6 +1792,7 @@ type ChatNew struct {
 	Skill               *session.Skill       // runs Prompt, as ChatSend.Skill
 	Name                string               // the tab's name, "" for none
 	ParentPane          string               // as NewSession.ParentPane
+	Profile             string               // a [profiles.<name>] account, "" for none
 }
 
 // ChatSend starts a turn with Text, or queues it behind the running one.

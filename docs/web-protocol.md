@@ -30,6 +30,7 @@ ENG-2708 pull requests.
 - [Control](#control)
 - [Git](#git)
 - [Worktrees, setup and handoff](#worktrees)
+- [Workspace files](#workspace-files)
 - [Results and errors](#results)
 - [aide's SessionTransport](#transport)
 - [Versioning](#versioning)
@@ -454,6 +455,7 @@ CLI only.
 | `moveWorkspace` | none: the chat restarts in `dir` | none |
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
+| `fsListDir`, `fsReadFile`, `fsSearchContent`, `fsWriteFile`, `gitClone` | none: [not served yet](#workspace-files), `unsupported` | none |
 
 ### start
 
@@ -486,6 +488,35 @@ if Git can remove it safely. If the worktree has changes, the response names
 the path and the cleanup error. Branches supplied with `branch` are preserved.
 If the provider fails to launch after the chat is created, the error result
 includes `data.sessionId` so the client can show the chat and its error.
+
+`profile` names a `[profiles.<name>]` account in the daemon's
+`config.toml`, as `pitwall new --profile` does: the chat's provider gets
+that profile's `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and the tab shows its
+mark. A `fork` runs under the folders its chat saved, even after
+`config.toml` points the profile elsewhere or drops it, or an archive
+closes the chat's tab; a chat with no folders whose profile config lacks
+does not fork. The chat keeps the folders it
+started with through a daemon restart and an `unarchive`, even after
+`config.toml` changes, so it never resumes under the default account. A
+chat saved before pitwall kept those folders takes its tab's profile as
+`config.toml` has it now, on a restart or an unarchive alike, and keeps
+those folders in its own config. If config does not have that profile,
+the chat keeps its name and does not start, in the chat, the terminal
+view, a side question or a suggestion, and says which profile to add
+back; the next start after it is back runs under it, with no restart. A
+chat saved with neither a profile nor its folders comes from a pitwall
+whose chat tabs had no profile, so it ran under the default account; it
+resumes under its tab's profile, which for an unarchived chat is that
+default account. A
+name config does not have
+answers `invalid`. The command takes only the name: a client cannot set
+an account's folders, a provider's binary, its arguments or its
+environment over this protocol. People edit those in `config.toml` on the
+machine.
+
+```json
+{"type": "start", "id": "5b", "dir": "/home/me/src/pitwall", "provider": "codex", "profile": "work"}
+```
 
 `attachments` (here and in `send`) are aide's `ManagedSessionAttachment`:
 an `image` with base64 `data`, a `document` (`application/pdf` or
@@ -1121,6 +1152,24 @@ A project here is a repo, as aide means it: the tabs that share a
 
 `chat` is the chat id of a chat tab, `""` for a tab of panes. `worktree`
 is true when pitwall made the tab's folder as a worktree.
+
+With `details: true` each project that is a repo also gets `remote`, its
+`origin` as an https URL with no user, password or `.git`, the same for
+an ssh and an https clone, and `icon`, the repo's favicon or logo as
+pitwall's sidebar finds it: `name`, `mimeType` (`image/svg+xml`,
+`image/png` or `image/x-icon`) and base64 `data`. An icon is at most
+64 KiB, and all icons of one answer at most 1 MiB; a repo whose icon does
+not fit has none. Show an SVG in an `<img>`, never inline: it is the
+repo's file. Without `details` the answer is as before, so clients that
+do not send it see no new keys.
+
+```json
+{"type": "listProjects", "id": "17a", "details": true}
+```
+
+```json
+{"type": "result", "id": "17a", "ok": true, "data": {"projects": [{"root": "/home/me/src/pitwall", "name": "pitwall", "remote": "https://github.com/quanticstudios/pitwall", "icon": {"name": "favicon.svg", "mimeType": "image/svg+xml", "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="}, "workspaces": [{"id": "a1b2c3d4e5f60718", "label": "Fix the flaky resize test", "branch": "fix-resize", "path": "/home/me/src/pitwall/.worktrees/fix-resize", "worktree": true, "pinned": false, "chat": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}]}]}}
+```
 
 ```json
 {"type": "listWorktrees", "id": "18", "root": "/home/me/src/pitwall"}
@@ -2405,6 +2454,54 @@ cannot, continues from a text recap, as after any failed resume. A
 worktree the chat was in stays, and so do its ports.
 `dir` in a repo pitwall has no tab in answers `not-found`. A running turn
 or the terminal view answers `busy`; an archived chat answers `conflict`.
+
+<a id="workspace-files"></a>
+## Workspace files
+
+aide's workspace file commands, `fsListDir`, `fsReadFile`,
+`fsSearchContent`, `fsWriteFile` and `gitClone`, are not served in this
+release. `welcome.capabilities` leaves them out, and each answers
+`unsupported` with the reason:
+
+```json
+{"type": "result", "id": "f1", "ok": false, "code": "unsupported", "message": "fsReadFile is not served in this release: pitwall cannot yet check that a chat's folder is safe to open"}
+```
+
+`start` lets a client pick any folder, and pitwall cannot yet tie a check
+of that folder, such as git's, to the folder it would open, so a client
+could reach files outside a project: the home folder, an account's
+folder, pitwall's config. The schema keeps the commands' frames, marked
+as not served, so a later release can serve them without a new shape.
+Clients list and search a chat's files with `listFiles`.
+
+The frames the schema keeps, each answered as above in this release:
+
+```json
+{"type": "fsListDir", "id": "60", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": "internal/web"}
+```
+
+```json
+{"type": "fsReadFile", "id": "61", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": ".mcp.json"}
+```
+
+```json
+{"type": "fsWriteFile", "id": "62", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": ".mcp.json", "text": "{}\n"}
+```
+
+```json
+{"type": "fsSearchContent", "id": "63", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "query": "workspaceCommands", "limit": 100}
+```
+
+```json
+{"type": "gitClone", "id": "64", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "url": "https://github.com/quanticstudios/pitwall", "path": "deps/pitwall"}
+```
+
+`gitCloneProgress`, which this release never sends, would carry git's
+phase and percent before a clone's result:
+
+```json
+{"type": "gitCloneProgress", "id": "64", "phase": "Receiving objects", "percent": 45}
+```
 
 <a id="results"></a>
 ## Results and errors

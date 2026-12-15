@@ -269,13 +269,17 @@ func (l *Log) Compact(s session.Snapshot, seq int64) error {
 }
 
 // WriteConfig writes config.json atomically, as format 1.
-func (l *Log) WriteConfig(c session.Config) error {
+func (l *Log) WriteConfig(c session.Config) error { return WriteConfig(l.dir, c) }
+
+// WriteConfig writes the config.json of the chat in dir, as Log's does,
+// for a chat whose log is not open.
+func WriteConfig(dir string, c session.Config) error {
 	c.Format = format
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	return store.WriteAtomic(filepath.Join(l.dir, "config.json"), append(b, '\n'))
+	return store.WriteAtomic(filepath.Join(dir, "config.json"), append(b, '\n'))
 }
 
 func (l *Log) Close() error { return l.f.Close() }

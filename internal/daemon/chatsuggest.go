@@ -485,6 +485,9 @@ func (d *Daemon) suggestOf(id string, tail int) (suggestRun, error) {
 	}
 	var run suggestRun
 	if !c.do(func() {
+		if err = d.chatAccount(c); err != nil { // suggest runs under the chat's account
+			return
+		}
 		s := c.snap
 		s.Content = slices.Clone(s.Content[max(0, len(s.Content)-tail):])
 		s.Turns = slices.Clone(s.Turns)
@@ -492,6 +495,9 @@ func (d *Daemon) suggestOf(id string, tail int) (suggestRun, error) {
 			guarded: envGet(c.cfg.Env)(guard.Env) != ""}
 	}) {
 		return suggestRun{}, chatError{"not-found", "chat " + id + " is closed"}
+	}
+	if err != nil {
+		return suggestRun{}, err
 	}
 	run.busy = func() bool {
 		d.mu.Lock()

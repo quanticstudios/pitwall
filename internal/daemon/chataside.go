@@ -105,6 +105,8 @@ func (d *Daemon) asideOf(id string) (asideRun, error) {
 			err = chatError{"unsupported", "side questions need a Claude chat"}
 		case c.cfg.Resume == "":
 			err = errors.New("the chat has no conversation yet; ask after its first reply")
+		default:
+			err = d.chatAccount(c) // the side question runs under the chat's account
 		}
 		run = asideRun{session: c.cfg.Resume, dir: c.cfg.Cwd, model: c.cfg.Model, env: slices.Clone(c.cfg.Env)}
 	}) {
