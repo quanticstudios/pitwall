@@ -289,6 +289,9 @@
           "$ref": "#/$defs/exportHandoff"
         },
         {
+          "$ref": "#/$defs/applyHandoff"
+        },
+        {
           "$ref": "#/$defs/moveWorkspace"
         },
         {
@@ -1571,8 +1574,7 @@
             "worktree": {"$ref": "#/$defs/worktreeInfo", "description": "queryWorktree"},
             "orphans": {"type": "array", "items": {"$ref": "#/$defs/orphanWorktree"}, "description": "listOrphanWorktrees"},
             "issues": {"type": "array", "items": {"type": "string"}, "description": "listOrphanWorktrees: repos that could not be read."},
-            "confirm": {"$ref": "#/$defs/confirmation", "description": "removeWorktree and deleteChat without confirm"},
-            "removal": {"$ref": "#/$defs/worktreeRemoval", "description": "removeWorktree"},
+            "confirm": {"$ref": "#/$defs/confirmation", "description": "deleteChat without confirm"},
             "worktreeConfig": {"$ref": "#/$defs/worktreeConfigResult", "description": "worktreeConfig and setWorktreeConfig"},
             "transcripts": {"type": "array", "items": {"$ref": "#/$defs/transcript"}, "description": "listTranscripts"},
             "chats": {
@@ -7404,7 +7406,7 @@
       "additionalProperties": false
     },
     "removeWorktree": {
-      "description": "Removes a worktree pitwall made: a chat's, closing a live chat's tab, or an orphan's by root and path, at the real path the preview showed. Two steps: a preview, then confirm (threads PG-02).",
+      "description": "Would remove a worktree pitwall made (threads PG-02). pitwall answers unsupported and does not list it in capabilities: what the preview showed can change between its last check and git's removal.",
       "type": "object",
       "required": [
         "type",
@@ -7490,7 +7492,7 @@
         },
         "confirm": {
           "type": "string",
-          "description": "The token of this command's preview. Without it the command changes nothing and answers data.confirm."
+          "description": "Ignored: pitwall answers unsupported with or without it."
         }
       },
       "additionalProperties": false
@@ -7704,6 +7706,32 @@
       },
       "additionalProperties": false
     },
+    "applyHandoff": {
+      "description": "Would check out a handoff's commits and changes in a new worktree under dir and open its chat there (threads PG-13). pitwall answers unsupported and does not list it in capabilities: git writes the checkout by path, which an agent in the repo could redirect while it runs.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "applyHandoff"
+        },
+        "id": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "chat": {
+          "type": "object"
+        },
+        "git": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
     "moveWorkspace": {
       "description": "Moves an idle live chat's tab to another folder (threads PG-13).",
       "type": "object",
@@ -7844,7 +7872,6 @@
         },
         "command": {
           "enum": [
-            "removeWorktree",
             "deleteChat"
           ]
         },
@@ -7892,32 +7919,6 @@
         },
         "setup": {
           "type": "string"
-        }
-      },
-      "additionalProperties": false
-    },
-    "worktreeRemoval": {
-      "description": "removeWorktree's answer once confirmed.",
-      "type": "object",
-      "required": [
-        "removed"
-      ],
-      "properties": {
-        "removed": {
-          "type": "boolean"
-        },
-        "branchKept": {
-          "type": "boolean"
-        },
-        "recoveryRef": {
-          "type": "string",
-          "description": "The ref that keeps the commits only the worktree had."
-        },
-        "notices": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
       },
       "additionalProperties": false

@@ -106,7 +106,7 @@ each check's detail in the session list ([prChecks](#prchecks)).
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR", "queryWorktree", "listOrphanWorktrees", "removeWorktree", "deleteChat", "worktreeConfig", "setWorktreeConfig", "listTranscripts", "importTranscript", "moveWorkspace"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR", "queryWorktree", "listOrphanWorktrees", "deleteChat", "worktreeConfig", "setWorktreeConfig", "listTranscripts", "importTranscript", "moveWorkspace"]}
 ```
 
 `capabilities` lists the command types and optional features this
@@ -441,7 +441,7 @@ CLI only.
 | `mergePR` | the merge dialog's `gh pr merge` | none |
 | `queryWorktree` | `gitstat.ReadTreeState` on the chat's worktree | `worktree` |
 | `listOrphanWorktrees` | `gitstat.Orphans`, without the prune | `orphans`, `issues` |
-| `removeWorktree` | the removal `DeleteWorkspace` runs, on the previewed path, then the tab closes | `confirm`, then `removal` |
+| `removeWorktree` | none: answers `unsupported` | none |
 | `deleteChat` | `ChatArchive`, then the archived folder goes, after a preview | `confirm`, then none |
 | `worktreeSetup` | none: answers `unsupported` | none |
 | `cancelWorktreeSetup` | none: answers `unsupported` | none |
@@ -450,6 +450,7 @@ CLI only.
 | `listTranscripts` | none: reads the providers' transcript folders | `transcripts` |
 | `importTranscript` | the provider's transcript reader, then `import` | `sessionId`, `imported` |
 | `exportHandoff` | none: answers `unsupported` | none |
+| `applyHandoff` | none: answers `unsupported` | none |
 | `moveWorkspace` | none: the chat restarts in `dir` | none |
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
@@ -2184,20 +2185,18 @@ these rules:
 - A command that names a repo by `root` takes only a repo pitwall has a
   tab in, or a git group's root (else `not-found`). An archived chat's
   folder never adds one. Neither does an imported chat's, even once
-  `unarchive` opens a tab there.
-- Removal takes only a worktree pitwall made and recorded, by its path with
-  symlinks resolved, with no tab inside it. A worktree made by hand, or the
-  main checkout, answers `invalid`.
-- Commands that delete or run something take two steps. Sent without
+  `unarchive` opens a tab there, or a fork of it.
+- `deleteChat` takes two steps. Sent without
   `confirm`, they change nothing and answer `data.confirm`: what they would
   lose or run, and a `token`. Show that to the person. Sending the command
   again with `confirm` set to the token does it. A token works once, for 2
   minutes, for the same command and options. If anything it covers changes
-  meanwhile (a file, a staged change, a commit, a running turn, the
-  command that would run), the answer is `conflict`: preview again. Any
+  meanwhile (any file of an archived chat, by its content, or a live
+  chat's turns), the answer is `conflict`: preview again. Any
   client may send the token back, the one that asked included: it says a
   person saw the preview, it is not a second person's approval.
-- No setup or teardown command runs for a web client. Both run in files an
+- No web client removes a worktree, and no setup or teardown command runs
+  for one. Both run in files an
   agent wrote, and the client that would approve one is the one that
   asks. Run them from a terminal or the sidebar on the machine.
 
@@ -2215,9 +2214,11 @@ What the chat's folder holds. It changes nothing. The chat may be live or
 archived. `owned` is false, with only `path` and `archived`, when the
 folder is not a worktree pitwall made. `changed` is what `git status`
 lists. `unmerged` is true when the branch has commits the default branch
-lacks. `usedBy` names other tabs inside the worktree, or with a pane
-inside it. `teardown` is always `""`; `teardownSkipped` is the teardown
-removal from the sidebar would run, which a web client's removal does not.
+lacks. `usedBy` names other tabs inside the worktree, or with a running
+pane whose last known folder is inside it. `teardown` is always `""`;
+`teardownSkipped` is the teardown removal from the sidebar would run. An
+imported chat's worktree answers `not-found` unless the repo it is of
+has a tab.
 
 ### listOrphanWorktrees
 
@@ -2229,58 +2230,29 @@ removal from the sidebar would run, which a web client's removal does not.
 {"type": "result", "id": "w2", "ok": true, "data": {"orphans": [{"root": "/home/me/src/app", "path": "/home/me/src/app/.worktrees/old-idea", "branch": "old-idea", "dirty": false, "owned": true, "teardown": "", "committedAt": "2026-12-01T09:30:00Z", "sessionId": "5d0e8a4c-7f3b-4b2a-9c1d-2e6f8a0b4c7d"}]}}
 ```
 
-The worktrees under `.worktrees` that no tab uses. Without `root` it looks
+The worktrees under `.worktrees` that no tab or running pane uses. Without `root` it looks
 in every repo pitwall has a tab in. It only reads: git runs without
 optional locks, so not even an index is refreshed, and a worktree whose
 folder is gone stays registered until the sidebar's cleanup prunes it. `owned`
-says whether `removeWorktree` takes it. `sessionId` is the archived chat
+says whether pitwall made it. `sessionId` is the archived chat
 that was in it. `issues` names repos that could not be read.
 
 ### removeWorktree
 
 ```json
-{"type": "removeWorktree", "id": "w3", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "removeBranch": true, "force": true}
+{"type": "removeWorktree", "id": "w3", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
 ```
 
 ```json
-{"type": "result", "id": "w3", "ok": true, "data": {"confirm": {"token": "3f9c2a7e5b1d4c8f9a0b6e2d7c4f1a3b", "expiresAt": "2026-12-15T10:02:00.000Z", "command": "removeWorktree", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": "/home/me/src/app/.worktrees/fix-login", "branch": "fix-login", "head": "eb7213d2f00d5c0de1a2b3c4d5e6f708192a3b4c", "changed": ["src/login.ts"], "unreached": ["eb7213d2f00d5c0de1a2b3c4d5e6f708192a3b4c Fix the login form"], "running": false, "teardown": "", "teardownSkipped": ""}}}
+{"type": "result", "id": "w3", "ok": false, "code": "unsupported", "message": "pitwall removes worktrees only from this machine: what the preview showed can change between its last check and git's removal"}
 ```
 
-```json
-{"type": "removeWorktree", "id": "w4", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "removeBranch": true, "force": true, "confirm": "3f9c2a7e5b1d4c8f9a0b6e2d7c4f1a3b"}
-```
-
-```json
-{"type": "result", "id": "w4", "ok": true, "data": {"removal": {"removed": true, "recoveryRef": "refs/pitwall/recovered/fix-login-eb7213d2f00d"}}}
-```
-
-Removes a worktree pitwall made, in two steps. For a live chat the tab
-closes, as deleting a worktree tab in the sidebar does, which archives
-the chat; a pinned tab answers `conflict`, and a running turn answers
-`busy` unless `force` is set. For an archived chat, or an orphan named by
-`root` and `path`, only the worktree goes. A tab or pane inside the
-worktree, even through a symlink, answers `conflict`. A chat whose folder
-an import named must be in a repo a client may name (`not-found`).
-
-- The preview lists `changed` files, which removal loses, and `unreached`
-  commits, which no other ref reaches once the worktree (and, with
-  `removeBranch`, its branch) is gone. The chat's checkpoints do not count:
-  closing its tab deletes them. `running` says a turn runs.
-- Removal acts on the folder at `path`, the real path the preview showed,
-  never on wherever the chat's tab is by then. Right before git, pitwall
-  checks again that it is the same folder, still its worktree, at the
-  same HEAD, with no tab in it. Git itself then refuses a folder whose
-  `.git` does not lead back to the worktree: that is all that guards the
-  moment between pitwall's check and git's.
-- Before removing, pitwall points `recoveryRef` at the worktree's HEAD
-  when `unreached` is not empty, so those commits stay in the repo. Branches
-  go by their full names, so a tag with the branch's name changes nothing.
-- `force` removes a worktree with changes or an unmerged branch, which git
-  refuses otherwise (`conflict`).
-- `removeBranch` deletes the branch too. A branch git keeps answers
-  `branchKept: true`; the worktree is still gone.
-- No teardown runs (see above), so `skipTeardown` changes nothing.
-- `notices` are what git said, such as a branch it kept.
+pitwall does not remove a worktree for a web client: `removeWorktree`
+answers `unsupported`, and the server does not list it in
+`capabilities`. Between pitwall's last check and git's removal, a pane
+can enter the worktree, or a file or the branch can change, and no check
+closes that moment. Remove it from the sidebar or a terminal on the
+machine. `queryWorktree` and `listOrphanWorktrees` say what is there.
 
 ### deleteChat
 
@@ -2302,7 +2274,7 @@ an import named must be in a repo a client may name (`not-found`).
 
 Deletes a chat for good, in two steps. A live chat is archived first, as
 `archive` does; then its folder under `chats/archive/` goes, and `read` and
-`unarchive` answer `not-found`. Its worktree stays for `removeWorktree`.
+`unarchive` answer `not-found`. Its worktree stays.
 
 ### worktreeSetup and cancelWorktreeSetup
 
@@ -2420,6 +2392,14 @@ and the server does not list it in `capabilities`. An archived chat's
 folder can be one an import named, outside every repo a client may read,
 and the export would carry its uncommitted and untracked files.
 
+```json
+{"type": "applyHandoff", "id": "w15", "dir": "/home/me/src/app"}
+```
+
+```json
+{"type": "result", "id": "w15", "ok": false, "code": "unsupported", "message": "pitwall does not apply handoffs: git writes the checkout by path, which an agent in the repo could redirect while it runs"}
+```
+
 pitwall does not apply a handoff either: `applyHandoff` answers
 `unsupported`, and the server does not list it in `capabilities`. Git
 writes a new worktree's checkout by path, so an agent in the repo that
@@ -2435,7 +2415,7 @@ that moment.
 moved or is gone, and answers `ok: true`. The provider restarts there. A
 provider session it cannot resume from the new folder, as Claude Code's
 cannot, continues from a text recap, as after any failed resume. A
-worktree the chat was in stays, for `removeWorktree`, and so do its ports.
+worktree the chat was in stays, and so do its ports.
 `dir` in a repo pitwall has no tab in answers `not-found`. A running turn
 or the terminal view answers `busy`; an archived chat answers `conflict`.
 

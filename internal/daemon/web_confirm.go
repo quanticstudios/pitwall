@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -57,8 +60,8 @@ func (d *Daemon) confirmed(token, key string) error {
 	return nil
 }
 
-// folderStamp hashes the names, sizes and times of everything under dir:
-// it changes when any file there does.
+// folderStamp hashes the names, modes and contents of everything under
+// dir: it changes when any file there does, whatever its size and time.
 func folderStamp(dir string) string {
 	h := sha256.New()
 	filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
@@ -66,8 +69,16 @@ func folderStamp(dir string) string {
 			fmt.Fprintf(h, "%s\x00error\x00", p)
 			return nil
 		}
-		if fi, err := e.Info(); err == nil {
-			fmt.Fprintf(h, "%s\x00%d\x00%d\x00%v\x00", p, fi.Size(), fi.ModTime().UnixNano(), fi.Mode())
+		fmt.Fprintf(h, "%s\x00%v\x00", p, e.Type())
+		if e.Type().IsRegular() {
+			// O_NONBLOCK and the type check: a FIFO swapped in must not hold this.
+			if f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+				if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() {
+					io.Copy(h, f)
+				}
+				f.Close()
+			}
+			fmt.Fprint(h, "\x00")
 		}
 		return nil
 	})

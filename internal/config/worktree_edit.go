@@ -2,6 +2,7 @@ package config
 
 import (
 	"cmp"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,8 +98,9 @@ func SetRepoWorktrees(repo string, patch map[string]json.RawMessage) error {
 	if err := checkRepoWorktreePath(repo); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	tmp := WorktreeFile + ".tmp"
-	root.Remove(tmp) // what a crash left
+	// A new name each time, made with O_EXCL: no file already there is
+	// ever opened or removed.
+	tmp := filepath.Join(filepath.Dir(WorktreeFile), ".worktree-"+rand.Text()+".toml")
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err

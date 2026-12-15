@@ -288,6 +288,8 @@ func Archive(root, id string) error {
 
 // Unarchive moves chats/archive/<id> back to chats/<id>.
 func Unarchive(root, id string) error {
+	importMu.Lock() // ImportNew's checks of both folders must not straddle the move
+	defer importMu.Unlock()
 	return move(id, filepath.Join(root, "archive", id), filepath.Join(root, id))
 }
 

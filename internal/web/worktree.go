@@ -39,7 +39,7 @@ type WorktreeRequest struct {
 
 // worktreeCommands are the ones worktreeCommand runs.
 var worktreeCommands = []string{
-	"queryWorktree", "listOrphanWorktrees", "removeWorktree", "deleteChat",
+	"queryWorktree", "listOrphanWorktrees", "deleteChat",
 	"worktreeConfig", "setWorktreeConfig",
 	"listTranscripts", "importTranscript",
 	"moveWorkspace",
@@ -58,6 +58,10 @@ var unservedWorktree = map[string]string{
 	// would also be the one that approves it.
 	"worktreeSetup":       setupReason,
 	"cancelWorktreeSetup": setupReason,
+	// Between pitwall's last check and git's removal, a pane can enter
+	// the worktree or a file or the branch can change, and nothing closes
+	// that moment.
+	"removeWorktree": "pitwall removes worktrees only from this machine: what the preview showed can change between its last check and git's removal",
 }
 
 const setupReason = "pitwall runs worktree setup only from this machine: a web client cannot approve a command that runs in files an agent wrote"

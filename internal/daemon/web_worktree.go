@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,8 +36,6 @@ func (h chatHub) WorktreeCommand(ctx context.Context, typ string, req web.Worktr
 		return d.webQueryWorktree(ctx, req)
 	case "listOrphanWorktrees":
 		return d.webOrphans(ctx, req)
-	case "removeWorktree":
-		return d.webRemoveWorktree(ctx, req)
 	case "deleteChat":
 		return d.webDeleteChat(ctx, req)
 	case "worktreeConfig":
@@ -112,8 +109,7 @@ func (d *Daemon) chatPlace(ctx context.Context, id string) (chatPlace, error) {
 // ownedTree resolves path to the worktree pitwall made there: with
 // symlinks resolved it is <root>/.worktrees/<name>, and git's admin folder
 // for it holds pitwall's mark (gitstat.MarkOwned). A worktree someone made
-// by hand, the main checkout, or a symlink to either is not one. Every
-// removal checks this before any teardown or git.
+// by hand, the main checkout, or a symlink to either is not one.
 func ownedTree(ctx context.Context, path string) (tree, root string, err error) {
 	tree, err = filepath.EvalSymlinks(path)
 	if err != nil {
@@ -135,7 +131,7 @@ func (d *Daemon) treeUsers(tree, except string) []string {
 	d.mu.Lock()
 	st := model.State{Workspaces: slices.Clone(d.st.Workspaces)}
 	for _, p := range d.st.Panes {
-		if w := d.st.Workspace(p.WorkspaceID); w != nil && p.Cwd != "" {
+		if w := d.st.Workspace(p.WorkspaceID); w != nil && p.Cwd != "" && !p.Exited {
 			live := *w
 			live.Path = p.Cwd
 			st.Workspaces = append(st.Workspaces, live)
@@ -236,8 +232,11 @@ func (d *Daemon) webRepo(ctx context.Context, req web.WorktreeRequest) (string, 
 	if err != nil {
 		return "", err
 	}
-	if p.root != "" && !p.imported {
+	switch {
+	case p.root != "" && !p.imported:
 		return p.root, nil
+	case p.root != "": // the repo the worktree is of, not the worktree's own top
+		return d.webRoot(ctx, p.root)
 	}
 	root, git := d.o.RepoRoot(ctx, p.path)
 	if !git {
@@ -247,9 +246,8 @@ func (d *Daemon) webRepo(ctx context.Context, req web.WorktreeRequest) (string, 
 }
 
 // skippedTeardown is the teardown removing a worktree of root would run
-// from the sidebar. A web client's removal never runs it: no shell
-// starts for a web client (as for worktreeSetup), and a teardown that ran
-// between removal's last check and git could change what git removes.
+// from the sidebar. No web command runs it: no shell starts for a web
+// client (as for worktreeSetup).
 func (d *Daemon) skippedTeardown(root string) string {
 	if d.o.Worktrees == nil {
 		return ""
@@ -266,6 +264,11 @@ func (d *Daemon) webQueryWorktree(ctx context.Context, req web.WorktreeRequest) 
 	p, err := d.chatPlace(ctx, req.SessionID)
 	if err != nil {
 		return nil, err
+	}
+	if p.tree != "" && p.imported {
+		if _, err := d.webRoot(ctx, p.root); err != nil {
+			return nil, err
+		}
 	}
 	info := map[string]any{"path": p.path, "owned": p.tree != "", "archived": p.c == nil}
 	out := map[string]any{"worktree": info}
@@ -342,143 +345,6 @@ func (d *Daemon) webOrphans(ctx context.Context, req web.WorktreeRequest) (map[s
 		out["issues"] = issues
 	}
 	return out, nil
-}
-
-// webRemoveWorktree answers removeWorktree (threads PG-02). Without
-// confirm it previews what would be lost and gives a token; with that
-// token, and nothing changed since, it removes. A live chat's tab closes,
-// as deleting a worktree tab in the sidebar does, which archives the
-// chat; an archived chat's or orphan's worktree goes alone. Commits no
-// other ref reaches get a recovery ref first.
-func (d *Daemon) webRemoveWorktree(ctx context.Context, req web.WorktreeRequest) (map[string]any, error) {
-	var p chatPlace
-	path := req.Path
-	if req.SessionID != "" {
-		var err error
-		if p, err = d.chatPlace(ctx, req.SessionID); err != nil {
-			return nil, err
-		}
-		path = p.path
-	} else if !filepath.IsAbs(path) {
-		return nil, invalid("path must be an absolute path, or send sessionId")
-	}
-	tree, root, err := ownedTree(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	held, err := os.Stat(tree)
-	if err != nil {
-		return nil, invalid("%v", err)
-	}
-	if req.SessionID == "" {
-		r, err := d.webRoot(ctx, req.Root)
-		if err != nil {
-			return nil, err
-		}
-		if !samePath(r, root) {
-			return nil, invalid("%s is not a worktree of %s", path, req.Root)
-		}
-	} else if p.imported {
-		if _, err := d.webRoot(ctx, root); err != nil {
-			return nil, err
-		}
-	}
-	except, running := "", false
-	if p.ws != nil {
-		if p.ws.Pinned {
-			return nil, chatError{"conflict", "the chat's tab is pinned; unpin it first"}
-		}
-		except = p.ws.ID
-		p.c.do(func() { running = p.c.snap.Busy() })
-		if running && !req.Force {
-			return nil, chatError{"busy", "a turn runs in the worktree; interrupt it first, or send force"}
-		}
-	}
-	if users := d.treeUsers(tree, except); len(users) > 0 {
-		return nil, chatError{"conflict", fmt.Sprintf("tabs %v use %s", users, tree)}
-	}
-	st, err := gitstat.ReadTreeState(ctx, tree)
-	if err != nil {
-		return nil, invalid("%v", err)
-	}
-	gone := ""
-	if req.RemoveBranch {
-		gone = st.BranchRef
-	}
-	unreached, err := gitstat.Unreached(ctx, root, st.Head, gone)
-	if err != nil {
-		return nil, invalid("%v", err)
-	}
-	skipped := d.skippedTeardown(root)
-	// The token is bound to the chat and its tab, the worktree's real path
-	// and state, and the options.
-	tab := ""
-	if p.ws != nil {
-		tab = p.ws.ID
-	}
-	key := fmt.Sprintf("removeWorktree\x00%s\x00%s\x00%s\x00%s\x00%t %t %t %t %q", req.SessionID, tab, tree, st.Key,
-		req.RemoveBranch, req.Force, req.SkipTeardown, running, unreached)
-	if req.Confirm == "" {
-		return d.preview(key, map[string]any{"command": "removeWorktree", "sessionId": req.SessionID, "path": tree, "branch": st.Branch,
-			"head": st.Head, "changed": nonNil(st.Changed), "unreached": nonNil(unreached), "running": running,
-			"teardown": "", "teardownSkipped": skipped}), nil
-	}
-	if err := d.confirmed(req.Confirm, key); err != nil {
-		return nil, err
-	}
-	out := map[string]any{"removed": true}
-	if len(unreached) > 0 {
-		ref, err := gitstat.KeepCommits(ctx, root, filepath.Base(tree), st.Head)
-		if err != nil {
-			return nil, invalid("keep the commits only this worktree has: %v", err)
-		}
-		out["recoveryRef"] = ref
-	}
-	var notices []string
-	ctx = context.WithValue(ctx, worktreeNoticeKey{}, func(text string, _ bool) { notices = append(notices, text) })
-	// The exact folder checked above, still pitwall's, still the same
-	// folder at the HEAD the recovery ref keeps, with no tab come into it
-	// since. What is left is the moment between this check and git's own,
-	// which refuses a folder whose .git does not lead back to the
-	// worktree's admin folder.
-	if now, err := os.Stat(tree); err != nil || !os.SameFile(held, now) {
-		return nil, chatError{"conflict", tree + " changed since the preview"}
-	}
-	if now, err := gitstat.ReadTreeState(ctx, tree); err != nil || now.Head != st.Head {
-		return nil, chatError{"conflict", tree + " changed since the preview"}
-	}
-	if again, _, err := ownedTree(ctx, tree); err != nil || again != tree {
-		return nil, chatError{"conflict", tree + " changed since the preview"}
-	}
-	if users := d.treeUsers(tree, tab); len(users) > 0 {
-		return nil, chatError{"conflict", fmt.Sprintf("tabs %v use %s", users, tree)}
-	}
-	err = d.removeWorktree(ctx, root, tree, model.PortBlock{}, req.RemoveBranch, req.Force, true, "")
-	if err == nil || errors.Is(err, gitstat.ErrBranchKept) {
-		if p.ws != nil { // as deleteWorkspace closes a removed worktree's tab, which archives the chat
-			d.mu.Lock()
-			closing := d.removeWorkspace(p.ws.ID)
-			d.changed()
-			d.mu.Unlock()
-			closeAll(closing)
-		}
-		if p.ws != nil && p.ws.ClientID {
-			gitstat.DeleteRef(ctx, root, gitstat.BaseRef(p.ws.ID))
-		}
-	}
-	switch {
-	case errors.Is(err, gitstat.ErrBranchKept):
-		out["branchKept"] = true
-		notices = append(notices, err.Error())
-	case errors.Is(err, context.Canceled):
-		return nil, err
-	case err != nil:
-		return nil, chatError{"conflict", err.Error()}
-	}
-	if len(notices) > 0 {
-		out["notices"] = notices
-	}
-	return map[string]any{"removal": out}, nil
 }
 
 // webDeleteChat answers deleteChat (threads PG-01): without confirm it

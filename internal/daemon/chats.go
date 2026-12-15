@@ -327,6 +327,9 @@ type forkSeed struct {
 	snap   session.Snapshot // its transcript through the turn
 	points map[string]string
 	from   *session.Origin // nil: no provider point, so a text recap
+	// importedCwd: an import named the source chat's folder, which the
+	// fork starts in or beside (webRoots).
+	importedCwd bool
 }
 
 // startFetchTimeout bounds start's fetch of its base or pull request.
@@ -454,7 +457,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		}
 		w.Chat = c.id
 		c.cfg = session.Config{Format: 1, ID: c.id, Provider: m.Provider, Workspace: w.ID, Cwd: w.Path, Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits, Created: time.Now(),
-			FakeStartFailure: m.FakeStartFailure, Env: append(d.worktreeEnv(*w), "PITWALL_PANE="+c.id)}
+			FakeStartFailure: m.FakeStartFailure, Env: append(d.worktreeEnv(*w), "PITWALL_PANE="+c.id), ImportedCwd: seed != nil && seed.importedCwd}
 		c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: m.Provider, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Title: c.title, State: session.StateReady, UpdatedAt: time.Now()}
 		d.chats[c.id] = c
 		d.st.Chats = append(d.st.Chats, c.sum)
@@ -643,7 +646,7 @@ func (d *Daemon) chatFork(ctx context.Context, m proto.ChatFork) proto.ChatResul
 			err = chatError{"busy", fmt.Sprintf("turn %d is still running", i+1)}
 			return
 		}
-		cfg, seed.snap = src.cfg, upTo(src.snap, i+1)
+		cfg, seed.snap, seed.importedCwd = src.cfg, upTo(src.snap, i+1), src.cfg.ImportedCwd || src.cfg.Imported
 		seed.points = map[string]string{}
 		for j := range seed.snap.Turns {
 			t := &seed.snap.Turns[j]
