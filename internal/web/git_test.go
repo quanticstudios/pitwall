@@ -122,7 +122,7 @@ func TestMergeFrameDecodes(t *testing.T) {
 		c.json(t)
 		for i, auto := range []any{"true", nil} {
 			id := string(rune('1' + i))
-			c.send(t, map[string]any{"type": "mergePR", "id": id, "sessionId": "chat-1", "auto": auto})
+			c.send(t, map[string]any{"type": "mergePR", "id": id, "sessionId": "chat-1", "expectedHead": "abc", "auto": auto})
 			if m := expectResult(t, &v, c, id, false); m["code"] != "invalid" {
 				t.Fatalf("mergePR with auto %#v: %v", auto, m)
 			}

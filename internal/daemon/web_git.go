@@ -213,7 +213,6 @@ type ghView struct {
 	State       string `json:"state"`
 	HeadRefName string `json:"headRefName"`
 	HeadRefOid  string `json:"headRefOid"`
-	Cross       bool   `json:"isCrossRepository"`
 }
 
 // prWrite opens, edits or merges the tab's pull request with gh. Every gh
@@ -222,8 +221,8 @@ type ghView struct {
 // request the client saw is in that repository, and GitHub's pull request
 // for the branch the checkout is on now is that one, open, on the tab's
 // branch; a merge also needs its head to be expectedHead, the commit the
-// client saw, and pins it. A merge that deletes the branch deletes it only
-// once GitHub says it merged and the branch is still at that commit.
+// client saw, and pins it. It never deletes the branch: GitHub cannot
+// delete a ref only while it is at a given commit.
 // check, when set, meets each gh write's arguments.
 func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, check func([]string) error) (map[string]any, error) {
 	gh := h.d.o.GH
@@ -248,6 +247,9 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		h.d.pokePR(ws)
 		h.d.mu.Unlock()
 	}()
+	if r.Type == "mergePR" && r.DeleteBranch {
+		return nil, chatError{"unsupported", "deleteBranch: GitHub cannot delete a branch only while it is at the merged commit, so pitwall deletes none; turn on the repository's automatic branch deletion, or delete it after the merge"}
+	}
 	if r.Type == "createPR" {
 		if branch == "" || branch == gitstat.OriginDefaultBranch(ctx, dir) || slices.Contains([]string{"main", "master"}, branch) {
 			return nil, chatError{"conflict", "createPR needs the chat on a branch that is not the default one"}
@@ -290,7 +292,7 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 	case !strings.EqualFold(urlRepo(seen.URL), repo):
 		return nil, chatError{"conflict", fmt.Sprintf("pull request #%d shown is in %s, not %s, where the checkout's branch is now: refresh it", seen.Number, cmp.Or(urlRepo(seen.URL), "no repository"), repo)}
 	}
-	out, err := gh(ctx, dir, "pr", "view", branch, "--repo", repo, "--json", "number,state,headRefName,headRefOid,isCrossRepository")
+	out, err := gh(ctx, dir, "pr", "view", branch, "--repo", repo, "--json", "number,state,headRefName,headRefOid")
 	if err != nil {
 		return nil, forgeError(err)
 	}
@@ -310,12 +312,6 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		_, err := run(args...)
 		return nil, err
 	}
-	if r.DeleteBranch && r.Auto {
-		return nil, chatError{"unsupported", "deleteBranch cannot wait for an auto merge: delete the branch after it merges"}
-	}
-	if r.DeleteBranch && v.Cross {
-		return nil, chatError{"conflict", "the pull request's branch is in a fork: pitwall deletes only a branch of " + repo}
-	}
 	if r.ExpectedHead == "" {
 		return nil, chatError{"invalid", "mergePR needs the expectedHead the client shows"}
 	}
@@ -329,32 +325,6 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 	}
 	if _, err := run(args...); err != nil {
 		return nil, err
-	}
-	if r.DeleteBranch {
-		// why: with a merge queue, gh pr merge succeeds once the pull request is queued.
-		out, err := gh(ctx, dir, "pr", "view", n, "--repo", repo, "--json", "state")
-		var after ghView
-		if err != nil || json.Unmarshal(out, &after) != nil || after.State != "MERGED" {
-			return map[string]any{"queued": true}, nil
-		}
-		// why: gh pr merge --delete-branch also checks out the default branch here, which a worktree cannot.
-		parts := strings.Split(v.HeadRefName, "/")
-		for i, p := range parts {
-			parts[i] = url.PathEscape(p)
-		}
-		ref := strings.Join(parts, "/")
-		out, err = gh(ctx, dir, "api", "repos/"+repo+"/git/ref/heads/"+ref, "--jq", ".object.sha")
-		switch at := strings.TrimSpace(string(out)); {
-		case err != nil && strings.Contains(err.Error(), "404"):
-			return nil, nil // GitHub deleted it on merge
-		case err != nil:
-			return nil, chatError{"forge", "merged, but pitwall could not read the branch, so it kept it: " + err.Error()}
-		case at != v.HeadRefOid:
-			return nil, chatError{"conflict", fmt.Sprintf("merged, but %s moved to %s after %s merged: pitwall kept it", v.HeadRefName, at, v.HeadRefOid)}
-		}
-		if _, err := run("api", "--method", "DELETE", "repos/"+repo+"/git/refs/heads/"+ref); err != nil {
-			return nil, chatError{"forge", "merged, but deleting the branch failed: " + err.Error()}
-		}
 	}
 	return nil, nil
 }

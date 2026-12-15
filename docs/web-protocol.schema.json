@@ -1851,10 +1851,6 @@
             },
             "prChecks": {
               "$ref": "#/$defs/prChecksData"
-            },
-            "queued": {
-              "type": "boolean",
-              "description": "mergePR with deleteBranch: true when GitHub queued the merge, or pitwall could not see it merged, so the branch was kept."
             }
           },
           "additionalProperties": false
@@ -3966,11 +3962,12 @@
         },
         "deleteBranch": {
           "type": "boolean",
-          "description": "Delete the branch on GitHub after the merge, once GitHub says it merged and only while the branch is still at expectedHead."
+          "description": "true answers unsupported, and nothing merges: GitHub cannot delete a branch only while it is at a given commit."
         },
         "expectedHead": {
           "type": "string",
-          "description": "Required: the head commit the client shows, from its list entry's pr.head; the merge refuses another, and deleteBranch keeps a branch that moved past it."
+          "minLength": 1,
+          "description": "Required: the head commit the client shows, from its list entry's pr.head; the merge refuses another."
         }
       },
       "additionalProperties": false

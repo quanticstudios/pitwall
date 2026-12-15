@@ -156,7 +156,7 @@ func TestWithCheck(t *testing.T) {
 	want := [][]string{
 		{"git", "add", "-A", "--", "a.txt"},
 		{"git", "restore", "--staged", "--", "a.txt"},
-		commit, {"git", "add", "-A", "--", "a.txt"}, commit,
+		commit, {"git", "add", "--intent-to-add", "--", "a.txt"}, commit,
 		{"git", "add", "-A", "--", "secret.env"},
 		{"git", "commit", "--file=-", "--only", "--", "secret.env"},
 	}
@@ -222,42 +222,51 @@ func TestPushAsksNoOne(t *testing.T) {
 }
 
 // TestCommitKeepsIndex: a selective commit git refuses, here for an empty
-// message, leaves a partly staged file staged as it was, and leaves alone
-// an index something else changed meanwhile.
+// message, leaves a partly staged file staged as it was and an
+// intent-to-add entry in place, and a file something else stages while
+// the commit runs stays staged, whether the commit is refused or made.
 func TestCommitKeepsIndex(t *testing.T) {
 	gitIdentity(t)
-	ctx := context.Background()
 	dir := repo(t)
 	runGit(t, dir, "switch", "-q", "-c", "fix")
 	writeFile(t, dir, "file.txt", "staged\n")
 	runGit(t, dir, "add", "file.txt")
 	writeFile(t, dir, "file.txt", "on disk\n")
-	before := runGit(t, dir, "ls-files", "--stage")
-	if _, err := CommitPaths(ctx, dir, "fix", "   \n", []string{"file.txt"}); err == nil {
-		t.Fatal("a commit with an empty message went through")
-	}
-	if after := runGit(t, dir, "ls-files", "--stage"); after != before {
-		t.Fatalf("index went from %q to %q", before, after)
-	}
-
-	// Something else stages a file while the commit runs: pitwall leaves
-	// the index, that file staged, and says so.
+	writeFile(t, dir, "planned.txt", "later\n")
+	runGit(t, dir, "add", "--intent-to-add", "planned.txt")
 	writeFile(t, dir, "other.txt", "theirs\n")
+	before := runGit(t, dir, "ls-files", "--stage", "--", "file.txt", "planned.txt")
+	// Something else stages other.txt just before git commit runs: the
+	// check meets the commit's arguments twice, the second time right
+	// before it starts.
 	commits := 0
-	ctx = WithCheck(ctx, func(argv []string) error {
+	ctx := WithCheck(context.Background(), func(argv []string) error {
 		if argv[1] == "commit" {
-			if commits++; commits == 2 { // the commit itself, after staging
+			if commits++; commits == 2 {
 				runGit(t, dir, "add", "other.txt")
 			}
 		}
 		return nil
 	})
-	_, err := CommitPaths(ctx, dir, "fix", "   \n", []string{"file.txt"})
-	if err == nil || !strings.Contains(err.Error(), "left it as it is") {
-		t.Fatalf("commit with the index changed under it: %v", err)
+	if _, err := CommitPaths(ctx, dir, "fix", "   \n", []string{"file.txt"}); err == nil {
+		t.Fatal("a commit with an empty message went through")
 	}
-	if staged := runGit(t, dir, "diff", "--cached", "--name-only"); !strings.Contains(staged, "other.txt") {
-		t.Fatalf("staged %q, want other.txt kept", staged)
+	if after := runGit(t, dir, "ls-files", "--stage", "--", "file.txt", "planned.txt"); after != before {
+		t.Fatalf("index went from %q to %q", before, after)
+	}
+	if st := runGit(t, dir, "status", "--porcelain"); !strings.Contains(st, " A planned.txt") || !strings.Contains(st, "A  other.txt") {
+		t.Fatalf("status %q, want planned.txt intent-to-add and other.txt staged", st)
+	}
+
+	// Made, the commit takes file.txt as on disk and leaves the rest staged.
+	if _, err := CommitPaths(context.Background(), dir, "fix", "file\n", []string{"file.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, dir, "show", "--name-only", "--format=", "HEAD"); got != "file.txt" {
+		t.Fatalf("committed %q", got)
+	}
+	if st := runGit(t, dir, "status", "--porcelain"); !strings.Contains(st, "A  other.txt") || !strings.Contains(st, " A planned.txt") {
+		t.Fatalf("status after the commit %q", st)
 	}
 }
 

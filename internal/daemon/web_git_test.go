@@ -185,16 +185,15 @@ func prRepo(t *testing.T, name string) string {
 // one shown, a pull request shown for another repository than the
 // checkout's remote now names, a head pushed after the client looked, a
 // checkout that moved to another branch and a merge GitHub refuses all
-// stop before anything is merged or deleted, and so does a merge with no
-// expectedHead, even when pitwall's own cache moved to GitHub's head; a
-// merge GitHub only queues, or whose branch moved past the merged head,
-// keeps its branch.
+// stop before anything is merged, and so does a merge with no
+// expectedHead, even when pitwall's own cache moved to GitHub's head.
+// deleteBranch is unsupported: nothing merges and no branch is deleted.
 func TestGitPRWrites(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	a, b := prRepo(t, "a"), prRepo(t, "b")
 	var calls []string
 	views := map[string]int{"o/a": 9, "o/b": 9}
-	failMerge, state, afterMerge, head, branchAt := false, "OPEN", "MERGED", "abc", "abc"
+	failMerge, state, head := false, "OPEN", "abc"
 	f := &fakes{statsCalls: map[string]int{}}
 	o := f.options()
 	o.GH = func(_ context.Context, at string, args ...string) ([]byte, error) {
@@ -204,10 +203,6 @@ func TestGitPRWrites(t *testing.T) {
 			return json.Marshal(map[string]any{"number": views[args[4]], "state": state, "headRefName": "fix", "headRefOid": head, "isCrossRepository": false})
 		case args[0] == "pr" && args[1] == "merge" && failMerge:
 			return nil, errors.New(`GraphQL: Required status check "ci" is failing`)
-		case args[0] == "pr" && args[1] == "merge":
-			state = afterMerge
-		case args[0] == "api" && args[1] != "--method":
-			return []byte(branchAt + "\n"), nil
 		}
 		return []byte("https://github.com/o/a/pull/9\n"), nil
 	}
@@ -226,7 +221,7 @@ func TestGitPRWrites(t *testing.T) {
 	ctx := context.Background()
 	yes, no := true, false
 	view := func(repo string) string {
-		return "pr view fix --repo " + repo + " --json number,state,headRefName,headRefOid,isCrossRepository"
+		return "pr view fix --repo " + repo + " --json number,state,headRefName,headRefOid"
 	}
 	for _, c := range []struct {
 		r   web.GitRequest
@@ -235,7 +230,7 @@ func TestGitPRWrites(t *testing.T) {
 	}{
 		{web.GitRequest{Type: "createPR", Title: "Fix it", Body: "Why", Draft: &yes}, a, "w"},
 		{web.GitRequest{Type: "editPR", Draft: &no}, a, "w"},
-		{web.GitRequest{Type: "mergePR", Method: "rebase", DeleteBranch: true, ExpectedHead: "abc"}, b, "w2"},
+		{web.GitRequest{Type: "mergePR", Method: "rebase", ExpectedHead: "abc"}, b, "w2"},
 	} {
 		data, err := h.prWrite(ctx, c.r, c.dir, c.ws, nil)
 		if err != nil {
@@ -246,23 +241,16 @@ func TestGitPRWrites(t *testing.T) {
 		}
 	}
 	want := []string{"pr create --repo o/a --head fix --title Fix it --body Why --draft", view("o/a"), "pr ready 9 --repo o/a",
-		view("o/b"), "pr merge 9 --repo o/b --rebase --match-head-commit abc", "pr view 9 --repo o/b --json state", "api repos/o/b/git/ref/heads/fix --jq .object.sha", "api --method DELETE repos/o/b/git/refs/heads/fix"}
+		view("o/b"), "pr merge 9 --repo o/b --rebase --match-head-commit abc"}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("gh calls\n%q\nwant\n%q", calls, want)
 	}
-	state = "OPEN"
-
-	calls, afterMerge = nil, "OPEN"
-	if data, err := h.prWrite(ctx, web.GitRequest{Type: "mergePR", DeleteBranch: true, ExpectedHead: "abc"}, a, "w", nil); err != nil || data["queued"] != true || len(calls) != 3 || strings.Contains(strings.Join(calls, "\n"), "DELETE") {
-		t.Fatalf("merge GitHub queues: %v %v, gh %q", data, err, calls)
+	for _, r := range []web.GitRequest{{Type: "mergePR", DeleteBranch: true, ExpectedHead: "abc"}, {Type: "mergePR", Auto: true, DeleteBranch: true, ExpectedHead: "abc"}} {
+		calls = nil
+		if _, err := h.prWrite(ctx, r, a, "w", nil); code(err) != "unsupported" || len(calls) != 0 {
+			t.Fatalf("deleteBranch %+v: %v, gh %q", r, err, calls)
+		}
 	}
-	state, afterMerge = "OPEN", "MERGED"
-
-	calls, branchAt = nil, "zzz"
-	if _, err := h.prWrite(ctx, web.GitRequest{Type: "mergePR", DeleteBranch: true, ExpectedHead: "abc"}, a, "w", nil); code(err) != "conflict" || strings.Contains(strings.Join(calls, "\n"), "DELETE") {
-		t.Fatalf("merge whose branch moved after it merged: %v, gh %q", err, calls)
-	}
-	state, branchAt = "OPEN", "abc"
 
 	// The client saw abc; the poller and GitHub both moved on to def.
 	calls, head = nil, "def"
@@ -287,7 +275,7 @@ func TestGitPRWrites(t *testing.T) {
 		t.Fatalf("merge after the checkout's remote changed: %v, gh %q", err, calls)
 	}
 
-	merge := web.GitRequest{Type: "mergePR", DeleteBranch: true, ExpectedHead: "abc"}
+	merge := web.GitRequest{Type: "mergePR", ExpectedHead: "abc"}
 	calls, views["o/a"] = nil, 10
 	if _, err := h.prWrite(ctx, merge, a, "w", nil); code(err) != "conflict" || !slices.Equal(calls, []string{view("o/a")}) {
 		t.Fatalf("merge of a pull request numbered other than shown: %v, gh %q", err, calls)
@@ -295,10 +283,6 @@ func TestGitPRWrites(t *testing.T) {
 	calls, views["o/a"], failMerge = nil, 9, true
 	if _, err := h.prWrite(ctx, merge, a, "w", nil); code(err) != "forge" || len(calls) != 2 || !strings.HasPrefix(calls[1], "pr merge 9 --repo o/a") {
 		t.Fatalf("merge GitHub refuses: %v, gh %q", err, calls)
-	}
-	calls = nil
-	if _, err := h.prWrite(ctx, web.GitRequest{Type: "mergePR", Auto: true, DeleteBranch: true}, a, "w", nil); code(err) != "unsupported" {
-		t.Errorf("auto merge with deleteBranch: %v", err)
 	}
 	exec.Command("git", "-C", a, "switch", "-q", "-c", "other").Run()
 	calls = nil

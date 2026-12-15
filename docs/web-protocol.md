@@ -1368,21 +1368,16 @@ answers `unsupported`. A frame whose keys do not decode, such as
 nothing merges. It also takes options:
 
 ```json
-{"type": "mergePR", "id": "24", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "method": "rebase", "auto": false, "deleteBranch": true, "expectedHead": "eb7213d2f00d4e1c9a0b5c6d7e8f9a0b1c2d3e4f"}
-```
-
-```json
-{"type": "result", "id": "24", "ok": true, "data": {"queued": true}}
+{"type": "mergePR", "id": "24", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "method": "rebase", "auto": false, "expectedHead": "eb7213d2f00d4e1c9a0b5c6d7e8f9a0b1c2d3e4f"}
 ```
 
 `method` is `merge`, `squash` or `rebase` in place of `[git]
 merge_method`. `auto` merges once the checks pass (`gh pr merge --auto`).
-`deleteBranch` deletes the branch on GitHub once GitHub says the pull
-request merged, and leaves the local checkout alone; with `auto` it
-answers `unsupported`. When GitHub only queues the merge, as a merge
-queue does, or pitwall cannot see it merged, the branch stays and `data`
-has `queued: true`. When the branch moved past `expectedHead` after the
-merge, it stays too, and the answer is `conflict`.
+`deleteBranch: true` answers `unsupported`, and nothing merges: GitHub
+has no way to delete a branch only while it is still at the merged
+commit, and a push after the merge would be lost. Turn on the
+repository's automatic branch deletion, or delete the branch after the
+merge.
 
 Every merge runs the [git write](#git) checks and pins the pull request
 as [editPR](#createpr-editpr-and-refreshpr) does. It also pins its head
@@ -2058,10 +2053,12 @@ pitwall refuses one that leaves the repository, through `..` or a
 symbolic link. `gitStage` stages paths as they are on disk, a deleted one
 as gone; with `unstage` it puts them back as HEAD has them. `gitCommit`
 with `paths` commits those paths as they are on disk and leaves anything
-else staged as it is; without `paths` it commits what is staged. A
-commit git refuses, such as one with an empty message, puts the index
-back as it found it, through git. When something else changed the index
-meanwhile, pitwall leaves it as it is and the answer says so. It refuses when the checkout is not on `expectedBranch`, the branch the
+else staged as it is; without `paths` it commits what is staged. git
+commits those paths from an index of its own (`git commit --only`) and
+changes the real one for them only once the commit is made, so a commit
+git refuses, such as one with an empty message, leaves the index as it
+was. A new file it names joins the index first as intent-to-add (`git add
+-N`) and stays so. It refuses when the checkout is not on `expectedBranch`, the branch the
 client shows. A repository whose own config sets a filter (`git-crypt`)
 refuses both: do that in a terminal.
 
