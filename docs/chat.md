@@ -318,8 +318,6 @@ main-thread reply: its time plus an hour when its usage wrote one-hour
 tokens (`cache_creation.ephemeral_1h_input_tokens`), else plus five
 minutes. It reads it again after each turn.
 
-- Beside the context meter, an idle chat counts down, as "cache 3m", then
-  says "cache expired".
 - In the sidebar, the tab's row shows a quiet clock while its agent is idle
   and the cache has run out.
 - Above the composer, an idle chat whose cache ran out with 50k tokens or

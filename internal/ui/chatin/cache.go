@@ -2,7 +2,6 @@ package chatin
 
 import (
 	"image"
-	"strconv"
 	"time"
 
 	"gioui.org/layout"
@@ -18,20 +17,6 @@ import (
 // RecapAt is the context, in tokens, from which an expired chat offers
 // to restart from a recap: below it the re-read costs little.
 const RecapAt = 50_000
-
-// CacheLeft is the countdown beside the context meter: "cache 3m" while
-// the prompt cache that runs out at exp lives, in whole minutes rounded
-// up, then "cache expired"; "" when exp is unknown.
-func CacheLeft(exp, now time.Time) string {
-	if exp.IsZero() {
-		return ""
-	}
-	left := exp.Sub(now)
-	if left <= 0 {
-		return "cache expired"
-	}
-	return "cache " + strconv.Itoa(int((left+time.Minute-1)/time.Minute)) + "m"
-}
 
 // CacheLine is the line an expired chat shows above its composer: the
 // context its next message re-reads uncached and what that costs at the
@@ -70,24 +55,6 @@ func usageModel(s *session.Snapshot) string {
 // run out at now.
 func cacheCold(env Env, now time.Time) bool {
 	return !env.CacheExpires.IsZero() && !now.Before(env.CacheExpires) && env.Snap != nil && !env.Snap.Busy() && !Pending(env.Snap)
-}
-
-// cacheLeft is CacheLeft beside the context meter while the chat is idle,
-// redrawn as its minutes count down.
-func (c *Composer) cacheLeft(gtx layout.Context, th *theme.Theme, env Env) layout.Dimensions {
-	if env.CacheExpires.IsZero() || env.Snap == nil || env.Snap.Busy() {
-		return layout.Dimensions{}
-	}
-	if left := env.CacheExpires.Sub(gtx.Now); left > 0 {
-		step := left % time.Minute
-		if step == 0 {
-			step = time.Minute
-		}
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(step)})
-	}
-	return layout.Inset{Left: theme.SpaceXS, Right: theme.SpaceXS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return text(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, CacheLeft(env.CacheExpires, gtx.Now))
-	})
 }
 
 // cacheRow is the head's line of an idle chat whose cache ran out with a
