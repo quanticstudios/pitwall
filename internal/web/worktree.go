@@ -61,7 +61,7 @@ var unservedWorktree = map[string]string{
 	"removeWorktree": "pitwall removes worktrees only from this machine: what the preview showed can change between its last check and git's removal",
 	// An import can replace the archive between the preview's check and
 	// the delete, and nothing here holds the archive still across both.
-	"deleteChat": "pitwall deletes chats only from this machine: the archive can change between the preview and the delete; archive the chat instead",
+	"deleteChat": "pitwall does not delete chats for good: an archived chat can change between a preview and the delete; archive the chat instead",
 }
 
 const setupReason = "pitwall runs worktree setup only from this machine: a web client cannot approve a command that runs in files an agent wrote"

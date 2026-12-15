@@ -12,7 +12,8 @@ import (
 
 // TestOwned: MarkOwned marks one worktree, which Owned then finds by its
 // path, also when git records the worktree's link as a relative path; a
-// worktree made by hand and the main checkout are not owned.
+// worktree made by hand and the main checkout are not owned. A mark that
+// is a symlink or names another path is neither written through nor taken.
 func TestOwned(t *testing.T) {
 	ctx := context.Background()
 	root, err := filepath.EvalSymlinks(repo(t))
@@ -42,6 +43,36 @@ func TestOwned(t *testing.T) {
 	}
 	if !Owned(ctx, root, feat) {
 		t.Fatal("a relative gitdir lost the mark")
+	}
+	if err := MarkOwned(ctx, root, feat); err != nil {
+		t.Fatal("marking again:", err)
+	}
+
+	// A mark that is a symlink to a file elsewhere: MarkOwned neither
+	// writes through it nor takes it, and Owned does not read it.
+	outside := filepath.Join(t.TempDir(), "outside")
+	os.WriteFile(outside, []byte(manual+"\n"), 0o600)
+	madmin, err := adminDir(ctx, root, manual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(madmin, ownedMark)); err != nil {
+		t.Skip("no symlinks:", err)
+	}
+	if err := MarkOwned(ctx, root, manual); err == nil {
+		t.Fatal("marked through a symlink")
+	}
+	if b, _ := os.ReadFile(outside); string(b) != manual+"\n" {
+		t.Fatalf("the file the symlink names changed: %q", b)
+	}
+	if Owned(ctx, root, manual) {
+		t.Fatal("a symlinked mark counts")
+	}
+	// A regular mark for another path is refused too.
+	os.Remove(filepath.Join(madmin, ownedMark))
+	os.WriteFile(filepath.Join(madmin, ownedMark), []byte(feat+"\n"), 0o600)
+	if err := MarkOwned(ctx, root, manual); err == nil {
+		t.Fatal("took another path's mark")
 	}
 }
 

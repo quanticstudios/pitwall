@@ -2189,8 +2189,9 @@ these rules:
 - Nothing a web client sends deletes a worktree or a chat for good, or
   runs a setup or teardown command. Between a preview and the action,
   what the preview showed can change, and a command runs in files an
-  agent wrote. Those commands answer `unsupported`; do them from the
-  sidebar or a terminal on the machine.
+  agent wrote. Those commands answer `unsupported`. Remove a worktree or
+  run its setup from the sidebar or a terminal on the machine. No part
+  of pitwall deletes a chat for good; `archive` puts one away.
 
 ### queryWorktree
 
@@ -2253,10 +2254,10 @@ machine. `queryWorktree` and `listOrphanWorktrees` say what is there.
 ```
 
 ```json
-{"type": "result", "id": "w5", "ok": false, "code": "unsupported", "message": "pitwall deletes chats only from this machine: the archive can change between the preview and the delete; archive the chat instead"}
+{"type": "result", "id": "w5", "ok": false, "code": "unsupported", "message": "pitwall does not delete chats for good: an archived chat can change between a preview and the delete; archive the chat instead"}
 ```
 
-pitwall does not delete a chat for good for a web client: `deleteChat`
+pitwall does not delete a chat for good, for a web client or otherwise: `deleteChat`
 answers `unsupported`, and the server does not list it in
 `capabilities`. An import can replace an archived chat between a preview
 and the delete, so the delete could take a chat nobody saw. `archive` is

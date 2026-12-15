@@ -91,7 +91,9 @@ func TestWebDeleteChat(t *testing.T) {
 			}
 		}
 	}
-	okData(t, c.call(map[string]any{"type": "read", "sessionId": live}))
+	if !slices.ContainsFunc(d.state().Chats, func(ch model.Chat) bool { return ch.ID == live }) {
+		t.Fatal("the live chat is no longer live")
+	}
 	if err := d.archived(t.Context(), archived); err != nil {
 		t.Fatal(err)
 	}
