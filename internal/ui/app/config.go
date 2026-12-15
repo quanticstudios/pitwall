@@ -24,6 +24,7 @@ type loaded struct {
 	s     config.Settings
 	th    *theme.Theme
 	probs []string
+	gen   uint64 // configWriter generation when the read started
 }
 
 func loadConfig() loaded {
@@ -234,20 +235,161 @@ func (u *ui) updateGUI(fn func(*guiState) bool) bool {
 	return false
 }
 
+// configWriter runs config.toml edits in submission order on one background
+// goroutine so frames never block on fsync and two quick edits land in order
+// with the last one winning. The zero value is ready to use and stops its
+// goroutine once the queue drains.
+type configWriter struct {
+	mu      sync.Mutex
+	queue   []configJob
+	running bool
+	writing bool
+	nextGen uint64
+	pending func() // reload to run once the queue drains
+	wg      sync.WaitGroup
+}
+
+type configJob struct {
+	run    func() error
+	done   func(error)
+	reload func()
+}
+
+// do queues fn to run off the UI goroutine in FIFO order. done, if set, runs
+// on the writer goroutine after fn returns. reload, if set, runs on the writer
+// goroutine once the queue drains after at least one job with reload succeeds.
+func (w *configWriter) do(fn func() error, done func(error), reload func()) {
+	w.mu.Lock()
+	w.nextGen++
+	w.queue = append(w.queue, configJob{run: fn, done: done, reload: reload})
+	if !w.running {
+		w.running = true
+		w.wg.Add(1)
+		go w.drain()
+	}
+	w.mu.Unlock()
+}
+
+// requestReload arranges for reload to run off the UI goroutine once the queue
+// drains.
+func (w *configWriter) requestReload(reload func()) {
+	if reload == nil {
+		return
+	}
+	w.mu.Lock()
+	w.pending = reload
+	if !w.running {
+		w.running = true
+		w.wg.Add(1)
+		go w.drain()
+	}
+	w.mu.Unlock()
+}
+
+func (w *configWriter) gen() uint64 {
+	w.mu.Lock()
+	g := w.nextGen
+	w.mu.Unlock()
+	return g
+}
+
+func (w *configWriter) state() (gen uint64, writing bool) {
+	w.mu.Lock()
+	gen, writing = w.nextGen, w.writing || len(w.queue) > 0
+	w.mu.Unlock()
+	return gen, writing
+}
+
+func (w *configWriter) drain() {
+	defer w.wg.Done()
+	for {
+		w.mu.Lock()
+		if len(w.queue) == 0 {
+			r := w.pending
+			w.pending = nil
+			if r == nil {
+				w.running = false
+				w.mu.Unlock()
+				return
+			}
+			w.mu.Unlock()
+			r()
+			continue
+		}
+		job := w.queue[0]
+		w.queue[0] = configJob{}
+		w.queue = w.queue[1:]
+		if len(w.queue) == 0 {
+			w.queue = nil
+		}
+		w.writing = true
+		w.mu.Unlock()
+
+		err := job.run()
+
+		w.mu.Lock()
+		if err == nil && job.reload != nil {
+			w.pending = job.reload
+		}
+		w.writing = false
+		w.mu.Unlock()
+
+		if job.done != nil {
+			job.done(err)
+		}
+	}
+}
+
+// flush waits until every queued write and pending reload have finished.
+func (w *configWriter) flush() { w.wg.Wait() }
+
+// writeConfig queues a config.toml edit off the UI goroutine in order and logs
+// any failure under label.
+func (u *ui) writeConfig(label string, fn func() error) {
+	u.cfgWrite.do(fn, func(err error) {
+		if err != nil {
+			log.Printf("%s: %q", label, err)
+		}
+	}, nil)
+}
+
+// applyPendingConfig applies a background-reloaded config unless a newer local
+// write superseded it; in that case it schedules a fresh reload once idle.
+func (u *ui) applyPendingConfig() {
+	u.cfgMu.Lock()
+	l := u.next
+	if l == nil {
+		u.cfgMu.Unlock()
+		return
+	}
+	u.next = nil
+	if curGen, writing := u.cfgWrite.state(); writing || curGen != l.gen {
+		u.cfgMu.Unlock()
+		u.cfgWrite.requestReload(u.reloadNow)
+		return
+	}
+	u.watchTheme = l.s.ThemeName
+	u.cfgMu.Unlock()
+	u.apply(*l)
+	if u.settings.Shown() {
+		u.settings.ReloadThemes()
+	}
+	if u.report != nil {
+		u.report(l.probs)
+	}
+}
+
 // setSidebarView keeps the header's choice of tree or inbox in
 // config.toml's [sidebar] view, and shows it now.
 func (u *ui) setSidebarView(inbox bool) {
 	u.cfg.Sidebar.Inbox = inbox
 	path := cmp.Or(u.cfg.Path, config.Path())
-	var err error
-	if inbox {
-		err = config.SetKey(path, "sidebar", "view", config.Quote("inbox"))
-	} else {
-		err = config.RemoveKey(path, "sidebar", "view")
-	}
-	if err != nil {
-		log.Printf("sidebar view: %q", err)
-	}
+	u.writeConfig("sidebar view", func() error {
+		if inbox {
+			return config.SetKey(path, "sidebar", "view", config.Quote("inbox"))
+		}
+		return config.RemoveKey(path, "sidebar", "view")
+	})
 }
 
 // setMachineLoad keeps [sidebar] machine_load ("always", "warn" or "off") in
@@ -256,13 +398,10 @@ func (u *ui) setMachineLoad(mode string) {
 	u.cfg.Sidebar.MachineLoad = mode
 	u.sidebar.MachineLoad = mode
 	path := cmp.Or(u.cfg.Path, config.Path())
-	var err error
-	if mode == config.MachineLoadAlways {
-		err = config.RemoveKey(path, "sidebar", "machine_load")
-	} else {
-		err = config.SetKey(path, "sidebar", "machine_load", config.Quote(mode))
-	}
-	if err != nil {
-		log.Printf("sidebar machine_load: %q", err)
-	}
+	u.writeConfig("sidebar machine_load", func() error {
+		if mode == config.MachineLoadAlways {
+			return config.RemoveKey(path, "sidebar", "machine_load")
+		}
+		return config.SetKey(path, "sidebar", "machine_load", config.Quote(mode))
+	})
 }

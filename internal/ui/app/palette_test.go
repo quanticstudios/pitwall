@@ -427,6 +427,7 @@ func TestMachineLoadPaletteAndRightClick(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "config.toml")
 	u, keys := keyWindow(t, conventional)
+	t.Cleanup(u.cfgWrite.flush)
 	u.cfg.Path = path
 	u.cfg.Sidebar.MachineLoad = config.MachineLoadAlways
 	u.sidebar.MachineLoad = config.MachineLoadAlways
@@ -450,6 +451,7 @@ func TestMachineLoadPaletteAndRightClick(t *testing.T) {
 	if u.cfg.Sidebar.MachineLoad != config.MachineLoadOff || u.sidebar.MachineLoad != config.MachineLoadOff {
 		t.Fatalf("after Hide machine load: cfg=%q sidebar=%q, want off", u.cfg.Sidebar.MachineLoad, u.sidebar.MachineLoad)
 	}
+	u.cfgWrite.flush()
 	s, probs := config.LoadFile(path)
 	if len(probs) != 0 || s.Sidebar.MachineLoad != config.MachineLoadOff {
 		t.Fatalf("persisted after hide: %q probs=%v", s.Sidebar.MachineLoad, probs)
@@ -462,6 +464,7 @@ func TestMachineLoadPaletteAndRightClick(t *testing.T) {
 	if u.cfg.Sidebar.MachineLoad != config.MachineLoadAlways || u.sidebar.MachineLoad != config.MachineLoadAlways {
 		t.Fatalf("after Show machine load: cfg=%q sidebar=%q, want always", u.cfg.Sidebar.MachineLoad, u.sidebar.MachineLoad)
 	}
+	u.cfgWrite.flush()
 	s, probs = config.LoadFile(path)
 	if len(probs) != 0 || s.Sidebar.MachineLoad != config.MachineLoadAlways {
 		t.Fatalf("persisted after show: %q probs=%v", s.Sidebar.MachineLoad, probs)
@@ -473,6 +476,7 @@ func TestMachineLoadPaletteAndRightClick(t *testing.T) {
 	if u.cfg.Sidebar.MachineLoad != config.MachineLoadOff || u.sidebar.MachineLoad != config.MachineLoadOff {
 		t.Fatalf("after SetMachineLoad{off}: cfg=%q sidebar=%q, want off", u.cfg.Sidebar.MachineLoad, u.sidebar.MachineLoad)
 	}
+	u.cfgWrite.flush()
 	s, probs = config.LoadFile(path)
 	if len(probs) != 0 || s.Sidebar.MachineLoad != config.MachineLoadOff {
 		t.Fatalf("persisted after right-click hide: %q probs=%v", s.Sidebar.MachineLoad, probs)

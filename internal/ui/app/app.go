@@ -131,12 +131,20 @@ func Run(b Backend) error {
 	defer close(stop)
 	go u.updates.watch(stop, w.Invalidate)
 	go u.limits.watch(stop, w.Invalidate)
-	reload := func() {
+	reloadNow := func() {
+		gen := u.cfgWrite.gen()
 		l := loadConfig()
+		l.gen = gen
 		u.cfgMu.Lock()
 		u.next = &l
 		u.cfgMu.Unlock()
 		w.Invalidate()
+	}
+	u.reloadNow = reloadNow
+	u.wireSettings()
+	reload := func() {
+		u.cfgWrite.flush()
+		reloadNow()
 	}
 	go watchConfig(stop, func() []string {
 		u.cfgMu.Lock()
@@ -197,6 +205,7 @@ func Run(b Backend) error {
 			if u.stashes != nil {
 				u.stashes.flush() // a draft stashed just before the window closed
 			}
+			u.cfgWrite.flush() // a config edit queued just before the window closed
 			return e.Err
 		case app.ViewEvent:
 			// app.WaylandViewEvent, app.X11ViewEvent, app.Win32ViewEvent...
@@ -349,6 +358,8 @@ type ui struct {
 	next       *loaded
 	watchTheme string
 	report     func([]string)
+	cfgWrite   configWriter
+	reloadNow  func()
 
 	// The sidebar and the agent panel slide over 200ms; sidebarShown and
 	// panelShown are where each slide is heading, slideAt and panelAt when
@@ -730,21 +741,7 @@ func (u *ui) sessionChanged(gtx gl.Context) {
 }
 
 func (u *ui) layout(gtx gl.Context) {
-	u.cfgMu.Lock()
-	if l := u.next; l != nil {
-		u.next = nil
-		u.watchTheme = l.s.ThemeName
-		u.cfgMu.Unlock()
-		u.apply(*l)
-		if u.settings.Shown() {
-			u.settings.ReloadThemes()
-		}
-		if u.report != nil {
-			u.report(l.probs)
-		}
-	} else {
-		u.cfgMu.Unlock()
-	}
+	u.applyPendingConfig()
 	if u.th == nil {
 		u.th = newTheme()
 	}

@@ -62,6 +62,7 @@ takes `--dry-run`.
 - The web protocol streams branch stats, dev servers, and aggregate host load. (ENG-3862)
 - Web chat lists push live workspace branch and path changes. (ENG-3862)
 - Desktop inbox actions preserve unrelated inbox fields, and web load pushes follow changes in aggregate metrics. (ENG-3862)
+- Window: `config.toml` writes from the sidebar, chat controls and Settings now run in order off the UI goroutine while updating on-screen state right away, so a slow `fsync` no longer freezes the window.
 
 ## v0.5.8
 

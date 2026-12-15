@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"image"
-	"log"
 	"strings"
 	"time"
 
@@ -77,9 +76,10 @@ func saveTools(path, mode string) error {
 func (u *ui) setTools(mode string) {
 	mode = toolChoices[toolsIndex(mode)].mode
 	u.cfg.Chat.ToolCalls = mode
-	if err := saveTools(cmp.Or(u.cfg.Path, config.Path()), mode); err != nil {
-		log.Printf("tool calls: %q", err)
-	}
+	path := cmp.Or(u.cfg.Path, config.Path())
+	u.writeConfig("tool calls", func() error {
+		return saveTools(path, mode)
+	})
 	if u.invalidate != nil {
 		u.invalidate()
 	}

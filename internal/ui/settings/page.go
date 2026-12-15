@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gioui.org/font"
@@ -104,6 +105,14 @@ type Page struct {
 	// Models is the view model for Settings > Models. When nil, the page shows
 	// an empty state.
 	Models *ModelsView
+	// Enqueue runs a config write off the UI goroutine in order and calls done
+	// with its error once finished. When nil, writes run inline.
+	Enqueue func(fn func() error, done func(error))
+	// Invalidate wakes the window after a background write completes.
+	Invalidate func()
+
+	doneMu sync.Mutex
+	done   []func() // callbacks queued by Enqueue, drained on the UI goroutine
 
 	shown  bool
 	cat    int
@@ -174,7 +183,8 @@ func (p *Page) Shown() bool { return p.shown }
 
 // Show opens the page and reads what it shows from disk: themes, hooks.
 func (p *Page) Show(configPath string) {
-	p.shown, p.err = true, ""
+	p.drainDone()
+	p.shown, p.err, p.result = true, "", None
 	p.focusKeys = p.cat == catKeys
 	p.focusSearch = !p.focusKeys
 	p.themes = config.AllThemes(filepath.Join(filepath.Dir(configPath), "themes"))
@@ -255,6 +265,7 @@ func (p *Page) Keys(gtx gl.Context) Result {
 	if !p.shown {
 		return None
 	}
+	p.drainDone()
 	if p.rec.action != "" || p.keyRec {
 		for {
 			ev, ok := gtx.Event(p.recFilters()...)
@@ -365,20 +376,63 @@ func (p *Page) SetError(err error) {
 	p.err = err.Error()
 }
 
+// Post schedules fn to run on the UI goroutine on the next frame, or runs it
+// immediately when Enqueue is nil.
+func (p *Page) Post(fn func()) {
+	if p.Enqueue == nil {
+		fn()
+		return
+	}
+	p.doneMu.Lock()
+	p.done = append(p.done, fn)
+	p.doneMu.Unlock()
+	if p.Invalidate != nil {
+		p.Invalidate()
+	}
+}
+
+func (p *Page) drainDone() {
+	p.doneMu.Lock()
+	fns := p.done
+	p.done = nil
+	p.doneMu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
+// writeConfig runs work through Enqueue (off the UI goroutine, in order) when
+// set, else inline, and delivers finish on the UI goroutine.
+func (p *Page) writeConfig(work func() error, finish func(error)) {
+	if p.Enqueue == nil {
+		finish(work())
+		return
+	}
+	p.Enqueue(work, func(err error) {
+		p.Post(func() { finish(err) })
+	})
+}
+
 // save sets table.key to the TOML literal v, or removes it for nil.
 func (p *Page) save(table, k string, v *string) {
 	path := p.path()
-	var err error
-	if v == nil {
-		err = config.RemoveKey(path, table, k)
-	} else {
-		err = config.SetKey(path, table, k, *v)
+	var val string
+	hasVal := v != nil
+	if hasVal {
+		val = *v
 	}
-	if err != nil {
-		p.err = err.Error()
-		return
-	}
-	p.err, p.result = "", Saved
+	p.writeConfig(func() error {
+		if !hasVal {
+			return config.RemoveKey(path, table, k)
+		}
+		return config.SetKey(path, table, k, val)
+	}, func(err error) {
+		if err != nil {
+			p.err = err.Error()
+			return
+		}
+		p.err, p.result = "", Saved
+	})
 }
 
 func (p *Page) saveValue(table, k, v string) { p.save(table, k, &v) }
@@ -411,6 +465,7 @@ func (p *Page) Layout(gtx gl.Context, th *theme.Theme, s config.Settings, probs 
 	if p.s.Keys == nil {
 		p.s.Keys = config.Preset(config.DefaultPreset)
 	}
+	p.drainDone()
 	size := gtx.Constraints.Max
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &p.recTag)

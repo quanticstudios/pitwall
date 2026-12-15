@@ -13,6 +13,15 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/settings"
 )
 
+// wireSettings routes settings page config writes through the shared ordered
+// background writer.
+func (u *ui) wireSettings() {
+	u.settings.Invalidate = u.invalidate
+	u.settings.Enqueue = func(fn func() error, done func(error)) {
+		u.cfgWrite.do(fn, done, u.reloadNow)
+	}
+}
+
 // openSettings shows the settings page in place of the active tab's panes.
 func (u *ui) openSettings() {
 	u.settingsWS = u.nav.workspace
@@ -20,6 +29,7 @@ func (u *ui) openSettings() {
 	if path == "" {
 		path = config.Path()
 	}
+	u.wireSettings()
 	u.settings.Version = Version
 	u.settings.Show(path)
 	u.loadSettingsModels(u.settings.Repo)
@@ -32,12 +42,24 @@ func (u *ui) loadSettingsModels(repo string) {
 	}
 	mv := settings.LoadModelsView(u.cfg, repo, skills.DefaultEnv(repo))
 	mv.OnEdit = func(edits []settings.ModelsEdit) {
-		if err := settings.ApplyModelsEdits(path, edits); err != nil {
-			u.settings.SetError(err)
-			return
+		cp := make([]settings.ModelsEdit, len(edits))
+		for i, e := range edits {
+			if e.Value != nil {
+				v := *e.Value
+				e.Value = &v
+			}
+			cp[i] = e
 		}
-		u.settings.SetError(nil)
-		u.reloadConfig()
+		u.cfgWrite.do(func() error {
+			return settings.ApplyModelsEdits(path, cp)
+		}, func(err error) {
+			u.settings.Post(func() {
+				u.settings.SetError(err)
+				if err == nil && u.reloadNow == nil {
+					u.reloadConfig()
+				}
+			})
+		}, u.reloadNow)
 	}
 	u.settings.Models = mv
 	u.settingsModelsRepo = repo
@@ -48,6 +70,9 @@ func (u *ui) loadSettingsModels(repo string) {
 // Escape.
 func (u *ui) settingsKeys(gtx gl.Context) {
 	if !u.nav.switcherVisible() && u.modal.kind == modalNone {
+		if u.settings.Enqueue == nil {
+			u.wireSettings()
+		}
 		u.settingsResult(u.settings.Keys(gtx))
 	}
 }
@@ -90,6 +115,9 @@ func (u *ui) layoutSettings(gtx gl.Context, st *model.State) {
 	if u.settings.Models == nil || u.settingsModelsRepo != u.settings.Repo {
 		u.loadSettingsModels(u.settings.Repo)
 	}
+	if u.settings.Enqueue == nil {
+		u.wireSettings()
+	}
 	u.settingsResult(u.settings.Layout(gtx, u.th, u.cfg, u.probs))
 	if !u.settings.Shown() {
 		gtx.Execute(op.InvalidateCmd{})
@@ -101,7 +129,9 @@ func (u *ui) settingsResult(r settings.Result) {
 	case settings.Closed:
 		u.settings.Hide()
 	case settings.Saved:
-		u.reloadConfig()
+		if u.reloadNow == nil {
+			u.reloadConfig()
+		}
 	case settings.InstallHooks:
 		u.openHooks()
 	case settings.InstallStatusline:

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"image"
 	"io"
-	"log"
 	"strings"
 
 	"gioui.org/io/clipboard"
@@ -107,9 +106,10 @@ func (u *ui) rememberClipboard(host string, allow bool) {
 	if u.cfg.Path == "" {
 		return
 	}
-	if err := config.SetKey(u.cfg.Path, "host_clipboard", config.Key(host), config.Quote(v)); err != nil {
-		log.Printf("host clipboard: %q", err)
-	}
+	path := u.cfg.Path
+	u.writeConfig("host clipboard", func() error {
+		return config.SetKey(path, "host_clipboard", config.Key(host), config.Quote(v))
+	})
 }
 
 // clipboardBody is the dialog that asks before a program on another host

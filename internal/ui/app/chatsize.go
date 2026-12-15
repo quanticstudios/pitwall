@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"log"
 	"math"
 	"strconv"
 	"time"
@@ -67,9 +66,10 @@ func (u *ui) stepChatSize(action string, now time.Time) {
 	ui := cmp.Or(u.cfg.Font.UISize, config.DefaultUISize)
 	size := nextChatSize(action, u.chatSize(), ui)
 	u.cfg.Font.ChatSize, u.chatSizeAt = size, now
-	if err := saveChatSize(cmp.Or(u.cfg.Path, config.Path()), size, ui); err != nil {
-		log.Printf("chat size: %q", err)
-	}
+	path := cmp.Or(u.cfg.Path, config.Path())
+	u.writeConfig("chat size", func() error {
+		return saveChatSize(path, size, ui)
+	})
 	if u.invalidate != nil {
 		u.invalidate()
 	}

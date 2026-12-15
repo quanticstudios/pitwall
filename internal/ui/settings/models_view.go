@@ -166,18 +166,11 @@ type ModelsView struct {
 
 // ApplyModelsEdits writes edits to the TOML config file at path.
 func ApplyModelsEdits(path string, edits []ModelsEdit) error {
-	for _, e := range edits {
-		var err error
-		if e.Value == nil {
-			err = config.RemoveKey(path, e.Table, e.Key)
-		} else {
-			err = config.SetKey(path, e.Table, e.Key, *e.Value)
-		}
-		if err != nil {
-			return err
-		}
+	ke := make([]config.KeyEdit, len(edits))
+	for i, e := range edits {
+		ke[i] = config.KeyEdit{Table: e.Table, Key: e.Key, Value: e.Value}
 	}
-	return nil
+	return config.SetKeys(path, ke...)
 }
 
 // snapScore clamps v to [1, 10] and snaps to 0.5 increments.

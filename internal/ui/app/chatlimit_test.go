@@ -77,6 +77,7 @@ func TestChatLimitResume(t *testing.T) {
 			}
 			b.mu.Unlock()
 			u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide}}
+			t.Cleanup(u.cfgWrite.flush)
 			u.cfg.Chat.Claude, u.cfg.Chat.Codex, u.cfg.Chat.Antigravity = true, true, true
 			u.cfg.Chat.ToolCalls, u.cfg.Font.UISize, u.cfg.Font.ChatSize, u.cfg.Font.ChatCodeSize = config.ToolsZen, 13, 13, 19.5
 			var r input.Router
@@ -228,11 +229,16 @@ func TestSetTools(t *testing.T) {
 	os.WriteFile(path, []byte("[chat]\nwidth = \"full\"\n"), 0o600)
 	u := &ui{}
 	u.cfg.Path = path
+	t.Cleanup(u.cfgWrite.flush)
 	for _, want := range []string{config.ToolsFailed, config.ToolsNone, config.ToolsZen, config.ToolsAll} {
 		u.setTools(want)
+		if u.cfg.Chat.ToolCalls != want {
+			t.Fatalf("after setTools(%q): in-memory %q", want, u.cfg.Chat.ToolCalls)
+		}
+		u.cfgWrite.flush()
 		b, _ := os.ReadFile(path)
 		s, _ := config.LoadFile(path)
-		if u.cfg.Chat.ToolCalls != want || s.Chat.ToolCalls != want || !strings.Contains(string(b), `width = "full"`) {
+		if s.Chat.ToolCalls != want || !strings.Contains(string(b), `width = "full"`) {
 			t.Fatalf("after setTools(%q): %q, file %q:\n%s", want, u.cfg.Chat.ToolCalls, s.Chat.ToolCalls, b)
 		}
 	}
@@ -281,6 +287,7 @@ func TestToolsDropdown(t *testing.T) {
 		}
 		b.mu.Unlock()
 		u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide}}
+		t.Cleanup(u.cfgWrite.flush)
 		u.cfg.Chat.Claude, u.cfg.Chat.Codex, u.cfg.Chat.Antigravity = true, true, true
 		u.cfg.Path, u.cfg.Chat.ToolCalls = path, config.ToolsAll
 		var r input.Router
@@ -339,6 +346,7 @@ func TestToolsDropdown(t *testing.T) {
 		if _, ok := findClick(func() *widget.Clickable { return &h.toolsItems[2] }, 40, 360); !ok {
 			t.Fatalf("tab %v: could not click menu item None", tab)
 		}
+		u.cfgWrite.flush()
 		file, _ := os.ReadFile(path)
 		if h.toolsOpen || u.cfg.Chat.ToolCalls != config.ToolsNone || !strings.Contains(string(file), `tool_calls = "none"`) {
 			t.Fatalf("tab %v: after picking None: open=%v mode=%q file=%q", tab, h.toolsOpen, u.cfg.Chat.ToolCalls, file)
