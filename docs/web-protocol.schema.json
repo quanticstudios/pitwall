@@ -308,7 +308,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Optional client capabilities. Include \"allProviders\" to receive and operate on chats for providers beyond claude and codex."
+          "description": "Optional client capabilities. Include \"allProviders\" to receive and operate on chats for providers beyond claude, codex, and antigravity."
         },
         "client": {
           "type": "object",
@@ -1013,7 +1013,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
+          "description": "claude, codex, or antigravity by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "model": {
           "type": "string"
@@ -1415,7 +1415,7 @@
               "items": {
                 "$ref": "#/$defs/chatProvider"
               },
-              "description": "listProviders: the managed chat providers on this daemon."
+              "description": "listProviders: the managed chat providers on this daemon. Clients without allProviders receive claude, codex, and antigravity entries."
             },
             "sessionId": {
               "type": "string",
@@ -1871,7 +1871,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
+          "description": "claude, codex, or antigravity by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "model": {
           "type": "string"
@@ -1954,7 +1954,7 @@
             "no",
             "unknown"
           ],
-          "description": "Sign-in state reported by the provider CLI's status command: yes, no, or unknown."
+          "description": "Sign-in state for a built-in CLI. Unknown means the daemon could not determine sign-in."
         },
         "fix": {
           "type": "string",
@@ -2230,7 +2230,7 @@
       "properties": {
         "provider": {
           "type": "string",
-          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
+          "description": "claude, codex, or antigravity by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "id": {
           "type": "string",
@@ -2440,7 +2440,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
+          "description": "claude, codex, or antigravity by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "content": {
           "type": "array",
@@ -2867,7 +2867,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
+          "description": "claude, codex, or antigravity by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "startedAt": {
           "type": "string"
@@ -4278,7 +4278,7 @@
       "properties": {
         "provider": {
           "type": "string",
-          "description": "claude or codex by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
+          "description": "claude, codex, or antigravity by default; any provider id from listProviders when hello.capabilities includes \"allProviders\"."
         },
         "limitId": {
           "type": "string"
@@ -5492,7 +5492,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "WebSocket only: a configured provider id from listProviders. Checks PATH and sign-in only; cmd and env are refused on WebSocket and repo runs no git or GitHub command."
+          "description": "WebSocket only: a configured provider id from listProviders. Reports missing executables and confirmed sign-outs using the cached listProviders probes. WebSocket refuses cmd and env and ignores repo."
         },
         "dir": {
           "type": "string",

@@ -814,12 +814,11 @@ func TestWebProvidersHostCheckAndStart(t *testing.T) {
 		t.Skip("fake CLIs are shell scripts")
 	}
 	clearProviderEnv(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
 	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"} {
 		t.Setenv(k, "")
 	}
 	bin := t.TempDir()
+	codexStatusCalls := filepath.Join(bin, "codex-status-calls")
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	writeFakeCLI(t, bin, "claude", `case "$*" in
 --version) echo "2.1.339 (Claude Code)" ;;
@@ -828,7 +827,7 @@ esac
 `)
 	writeFakeCLI(t, bin, "codex", `case "$*" in
 --version) echo "codex-cli 0.174.0" ;;
-"login status") echo "Not logged in"; exit 1 ;;
+"login status") echo status >> "`+codexStatusCalls+`"; echo "Not logged in"; exit 1 ;;
 esac
 `)
 	writeFakeCLI(t, bin, "agy", `case "$*" in
@@ -956,6 +955,10 @@ esac
 		}
 	}
 
+	if calls, err := os.ReadFile(codexStatusCalls); err != nil || string(calls) != "status\n" {
+		t.Fatalf("listProviders and hostCheck should share one Codex probe, got %q (%v)", calls, err)
+	}
+
 	// start accepts every detected provider as start.provider, and read/listSessions report it back.
 	for _, raw := range listed {
 		id := raw.(map[string]any)["id"].(string)
@@ -973,11 +976,11 @@ esac
 	if ls["ok"] != true || len(at(ls, "data.chats").([]any)) != len(providers) {
 		t.Fatalf("listSessions after starting all providers: %v", ls)
 	}
-	// An older client without "allProviders" only sees claude and codex chats.
+	// The old schema already supports Claude, Codex and Antigravity.
 	legacy, _ := dialWebToken(t, addr, wf.Token)
 	lsLegacy := legacy.call(map[string]any{"type": "listSessions"})
-	if lsLegacy["ok"] != true || len(at(lsLegacy, "data.chats").([]any)) != 2 {
-		t.Fatalf("legacy listSessions saw %v, want 2 (claude+codex)", lsLegacy)
+	if lsLegacy["ok"] != true || len(at(lsLegacy, "data.chats").([]any)) != 3 {
+		t.Fatalf("legacy listSessions saw %v, want 3 (Claude, Codex and Antigravity)", lsLegacy)
 	}
 	mu.Lock()
 	gotStarted := slices.Clone(started)
@@ -1018,6 +1021,8 @@ esac
 	writeFakeCLI(t, bin, "git", `: > `+gitMarker+"\nexit 0\n")
 	writeFakeCLI(t, bin, "gh", `: > `+ghMarker+"\nexit 0\n")
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	missingGemini := filepath.Join(bin, "missing-gemini")
+	t.Setenv("PITWALL_GEMINI_COMMAND", missingGemini)
 
 	webPath := filepath.Join(t.TempDir(), "web.json")
 	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
@@ -1087,7 +1092,7 @@ esac
 	if rg["ok"] != true {
 		t.Fatalf("hostCheck gemini: %v", rg)
 	}
-	if probs := at(rg, "data.problems").([]any); len(probs) != 1 || !strings.Contains(fmt.Sprint(probs[0].(map[string]any)["what"]), "not on the daemon's PATH") {
+	if probs := at(rg, "data.problems").([]any); len(probs) != 1 || probs[0].(map[string]any)["what"] != missingGemini+" is not on the daemon's PATH" {
 		t.Fatalf("hostCheck gemini problems: %v", probs)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
@@ -221,7 +222,11 @@ func noControl(t *testing.T, listener string, c *wsClient, welcome map[string]an
 func TestNoControlOnListeners(t *testing.T) {
 	webPath := filepath.Join(t.TempDir(), "web.json")
 	remoteDir := t.TempDir()
-	d, _, _ := controlDaemon(t, func(o *Options) { o.WebPath, o.RemoteDir = webPath, remoteDir })
+	t.Setenv("PITWALL_CLAUDE_COMMAND", filepath.Join(t.TempDir(), "missing-claude"))
+	d, _, _ := controlDaemon(t, func(o *Options) {
+		o.WebPath, o.RemoteDir = webPath, remoteDir
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: providerStartRecorder{}}
+	})
 
 	stop := d.serveWeb(config.WebSettings{Enabled: true})
 	if stop == nil {

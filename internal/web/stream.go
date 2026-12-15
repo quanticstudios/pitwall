@@ -272,7 +272,7 @@ func (s *Server) command(c *conn, typ, id string, msg []byte) bool {
 	switch typ {
 	case "subscribe":
 		if !c.allProviders && s.chatUsesNewProvider(m.SessionID) {
-			c.reply(result(id, "unsupported", fmt.Sprintf("session %s uses a provider outside claude and codex: announce \"allProviders\" in hello.capabilities", m.SessionID)))
+			c.reply(result(id, "unsupported", fmt.Sprintf("session %s requires \"allProviders\" in hello.capabilities", m.SessionID)))
 			return true
 		}
 		if err := s.Chats.Subscribe(m.SessionID, c); err != nil {
@@ -466,7 +466,7 @@ func (s *Server) base(c *conn, id string, after int64) []byte {
 // whole list when full or the client has none, else what changed, or nil.
 // A change of Seq alone is not one: it moves with every delta.
 func (s *Server) list(sent *map[string]listed, full, allProviders bool) []byte {
-	chats := s.entries(filterChats(s.Chats.List(), allProviders))
+	chats := s.entries(s.filterChats(s.Chats.List(), allProviders))
 	old := *sent
 	*sent = make(map[string]listed, len(chats))
 	for _, ch := range chats {
@@ -538,16 +538,21 @@ func mustJSON(v any) []byte {
 }
 
 func isLegacyProvider(p model.Provider) bool {
-	return p == model.ProviderClaude || p == model.ProviderCodex
+	return p == model.ProviderClaude || p == model.ProviderCodex || p == model.ProviderAntigravity
 }
 
-func filterChats(chats []model.Chat, allProviders bool) []model.Chat {
+func (s *Server) filterChats(chats []model.Chat, allProviders bool) []model.Chat {
 	if allProviders {
 		return chats
 	}
 	out := make([]model.Chat, 0, len(chats))
 	for _, ch := range chats {
-		if isLegacyProvider(ch.Provider) {
+		if !isLegacyProvider(ch.Provider) {
+			continue
+		}
+		// A chat that switched back can still contain another provider's turns.
+		d, err := s.Chats.Read(ch.ID, 0)
+		if err == nil && !deltasHaveNewProvider(d.Snapshot, d.Deltas) {
 			out = append(out, ch)
 		}
 	}
@@ -565,143 +570,99 @@ func (s *Server) chatUsesNewProvider(id string) bool {
 	return false
 }
 
-func isLegacyWireProvider(p string, allowJev bool) bool {
-	return p == "" || p == string(model.ProviderClaude) || p == string(model.ProviderCodex) || allowJev && p == "jev"
+type wireProvider struct {
+	Provider model.Provider `json:"provider"`
 }
 
-var providerKey = []byte(`"provider":`)
+func (p wireProvider) isNew() bool {
+	return p.Provider != "" && !isLegacyProvider(p.Provider)
+}
 
-// onlyLegacyProviders reports whether every "provider" key in raw JSON holds
-// "", claude, codex or null. A key cannot appear unescaped inside a string,
-// so true is exact; false only means a full decode has to decide.
+func (p wireProvider) isNewUsageReport() bool {
+	// The pinned schema allows Jev in usage reports, but not Antigravity.
+	return p.Provider != "" && p.Provider != model.ProviderClaude && p.Provider != model.ProviderCodex && p.Provider != "jev"
+}
+
+// wireProviders reads only the provider references in snapshots and deltas.
+// A session.patch set may hold the same fields as a snapshot.
+type wireProviders struct {
+	wireProvider
+	Content                  []wireProvider `json:"content"`
+	Live                     []wireProvider `json:"live"`
+	Turns                    []wireProvider `json:"turns"`
+	UsageLimit               wireProvider   `json:"usageLimit"`
+	UsageReports             []wireProvider `json:"usageReports"`
+	PendingProviderSelection struct {
+		Mode model.Provider `json:"mode"`
+	} `json:"pendingProviderSelection"`
+}
+
+func (p wireProviders) hasNewProvider() bool {
+	pending := wireProvider{Provider: p.PendingProviderSelection.Mode}
+	return p.isNew() || pending.isNew() || p.UsageLimit.isNew() ||
+		slices.ContainsFunc(p.Content, wireProvider.isNew) ||
+		slices.ContainsFunc(p.Live, wireProvider.isNew) ||
+		slices.ContainsFunc(p.Turns, wireProvider.isNew) ||
+		slices.ContainsFunc(p.UsageReports, wireProvider.isNewUsageReport)
+}
+
+// onlyLegacyProviders skips decoding raw JSON when each provider key holds
+// an unambiguous legacy value. Escaped keys and pending provider selections
+// need the full decoder.
 func onlyLegacyProviders(raw []byte) bool {
 	for {
-		i := bytes.Index(raw, providerKey)
-		if i < 0 {
+		start := bytes.IndexByte(raw, '"')
+		if start < 0 {
 			return true
 		}
-		raw = raw[i+len(providerKey):]
-		ok := false
-		for _, v := range []string{`""`, `"claude"`, `"codex"`, `null`} {
-			if bytes.HasPrefix(raw, []byte(v)) {
-				ok = true
-				break
-			}
-		}
-		if !ok {
+		raw = raw[start+1:]
+		end := bytes.IndexByte(raw, '"')
+		if end < 0 || end > 0 && raw[end-1] == '\\' {
 			return false
+		}
+		name := raw[:end]
+		raw = bytes.TrimLeft(raw[end+1:], " \t\r\n")
+		if len(raw) == 0 || raw[0] != ':' {
+			continue
+		}
+		if bytes.IndexByte(name, '\\') >= 0 || bytes.EqualFold(name, []byte("pendingProviderSelection")) {
+			return false
+		}
+		if bytes.EqualFold(name, []byte("provider")) {
+			value := raw[1:]
+			if !bytes.HasPrefix(value, []byte(`""`)) && !bytes.HasPrefix(value, []byte(`"claude"`)) &&
+				!bytes.HasPrefix(value, []byte(`"codex"`)) && !bytes.HasPrefix(value, []byte(`null`)) {
+				return false
+			}
 		}
 	}
 }
 
 func snapshotHasNewProvider(raw []byte) bool {
-	if onlyLegacyProviders(raw) { // skips decoding a large snapshot or text delta
+	if onlyLegacyProviders(raw) {
 		return false
 	}
-	var s struct {
-		Provider string `json:"provider"`
-		Content  []struct {
-			Provider *string `json:"provider"`
-		} `json:"content"`
-		Turns []struct {
-			Provider string `json:"provider"`
-		} `json:"turns"`
-		UsageLimit *struct {
-			Provider string `json:"provider"`
-		} `json:"usageLimit"`
-		UsageReports []struct {
-			Provider string `json:"provider"`
-		} `json:"usageReports"`
-		PendingProviderSelection *struct {
-			Mode string `json:"mode"`
-		} `json:"pendingProviderSelection"`
-	}
-	if json.Unmarshal(raw, &s) != nil {
-		return false
-	}
-	if !isLegacyWireProvider(s.Provider, false) {
-		return true
-	}
-	for _, it := range s.Content {
-		if it.Provider != nil && !isLegacyWireProvider(*it.Provider, false) {
-			return true
-		}
-	}
-	for _, tr := range s.Turns {
-		if !isLegacyWireProvider(tr.Provider, false) {
-			return true
-		}
-	}
-	if s.UsageLimit != nil && !isLegacyWireProvider(s.UsageLimit.Provider, false) {
-		return true
-	}
-	for _, r := range s.UsageReports {
-		if !isLegacyWireProvider(r.Provider, true) {
-			return true
-		}
-	}
-	return s.PendingProviderSelection != nil && !isLegacyWireProvider(s.PendingProviderSelection.Mode, false)
+	var p wireProviders
+	return json.Unmarshal(raw, &p) == nil && p.hasNewProvider()
 }
 
 func deltaHasNewProvider(raw []byte) bool {
-	if onlyLegacyProviders(raw) { // skips decoding a large snapshot or text delta
+	if onlyLegacyProviders(raw) {
 		return false
 	}
+
 	var d struct {
-		Provider string          `json:"provider"`
-		Snapshot json.RawMessage `json:"snapshot"`
-		Item     *struct {
-			Provider *string `json:"provider"`
-		} `json:"item"`
-		Turn *struct {
-			Provider string `json:"provider"`
-		} `json:"turn"`
-		Report *struct {
-			Provider string `json:"provider"`
-		} `json:"report"`
-		UsageLimit *struct {
-			Provider string `json:"provider"`
-		} `json:"usageLimit"`
-		Set *struct {
-			Provider   string `json:"provider"`
-			UsageLimit *struct {
-				Provider string `json:"provider"`
-			} `json:"usageLimit"`
-			PendingProviderSelection *struct {
-				Mode string `json:"mode"`
-			} `json:"pendingProviderSelection"`
-		} `json:"set"`
+		wireProviders
+		Snapshot wireProviders `json:"snapshot"`
+		Set      wireProviders `json:"set"`
+		Item     wireProvider  `json:"item"`
+		Patch    wireProvider  `json:"patch"`
+		Turn     wireProvider  `json:"turn"`
+		Limit    wireProvider  `json:"limit"`
 	}
-	if json.Unmarshal(raw, &d) != nil {
-		return false
-	}
-	if !isLegacyWireProvider(d.Provider, false) || snapshotHasNewProvider(d.Snapshot) {
-		return true
-	}
-	if d.Item != nil && d.Item.Provider != nil && !isLegacyWireProvider(*d.Item.Provider, false) {
-		return true
-	}
-	if d.Turn != nil && !isLegacyWireProvider(d.Turn.Provider, false) {
-		return true
-	}
-	if d.Report != nil && !isLegacyWireProvider(d.Report.Provider, true) {
-		return true
-	}
-	if d.UsageLimit != nil && !isLegacyWireProvider(d.UsageLimit.Provider, false) {
-		return true
-	}
-	if d.Set != nil {
-		if !isLegacyWireProvider(d.Set.Provider, false) {
-			return true
-		}
-		if d.Set.UsageLimit != nil && !isLegacyWireProvider(d.Set.UsageLimit.Provider, false) {
-			return true
-		}
-		if d.Set.PendingProviderSelection != nil && !isLegacyWireProvider(d.Set.PendingProviderSelection.Mode, false) {
-			return true
-		}
-	}
-	return false
+	return json.Unmarshal(raw, &d) == nil &&
+		(d.hasNewProvider() || d.Item.isNew() || d.Patch.isNew() || d.Turn.isNew() || d.Limit.isNew() ||
+			d.Snapshot.hasNewProvider() || d.Set.hasNewProvider())
 }
 
 func deltasHaveNewProvider(snapshot []byte, deltas [][]byte) bool {

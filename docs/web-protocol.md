@@ -90,9 +90,10 @@ The client's first frame is `hello`:
 `client.name` is what [approvals](managed-sessions.md#approvals) record as
 the answerer (`web:aide`), and what `daemon.log` names. `client.version` is
 for logs only. `hello` also accepts an optional `capabilities` list of
-strings; include `"allProviders"` to receive and operate on chats for
-providers beyond `claude` and `codex` (older clients omit it and only see
-`claude` and `codex` in existing v1 chat frames).
+strings. Include `"allProviders"` to receive and operate on chats for
+Gemini CLI, OpenCode, and configured ACP providers. Clients that omit it
+can still use `claude`, `codex`, and `antigravity`. Their session lists
+only include chats whose snapshots use providers the client supports.
 
 The server answers with `welcome`:
 
@@ -199,7 +200,7 @@ Go fields in camelCase; ENG-2684 gives `model.Chat` these JSON tags.
 | --- | --- |
 | `id` | the chat id, a UUID; the `sessionId` of its snapshot and deltas |
 | `workspaceId` | the tab it owns |
-| `provider` | a provider id from `listProviders` (`claude` or `codex` by default; `antigravity`, `gemini`, `opencode`, and `acp:<name>` when `hello.capabilities` includes `"allProviders"`) |
+| `provider` | `claude`, `codex`, or `antigravity`, or any id from `listProviders` when `hello.capabilities` includes `"allProviders"` |
 | `model`, `effort` | `""` for the provider's default |
 | `mode` | the permission mode: `default`, `acceptEdits`, `plan`, `bypassPermissions` |
 | `title` | the tab's title: the first prompt until someone [renames](#rename) the chat or its tab |
@@ -433,8 +434,8 @@ CLI only.
 ```
 
 `dir` and `provider` are required. `provider` is any provider id from
-`listProviders` (`claude` or `codex`, or `antigravity`, `gemini`, `opencode`,
-and `acp:<name>` when `hello.capabilities` includes `"allProviders"`). `dir` is the folder, or the repo a
+`listProviders` (`claude`, `codex`, or `antigravity` by default). For other
+providers, include `"allProviders"` in `hello.capabilities`. `dir` is the folder, or the repo a
 worktree is made from. `worktree`, `base` and `branch` are as
 `model.Task`. `name` is the tab's name. The daemon picks the chat id and
 puts the tab in the pitwall session the user used last.
@@ -949,13 +950,16 @@ keeps aide's session id, so aide finds it under the id it already has.
 ### listProviders
 
 Returns the managed chat providers configured on the daemon, sorted by
-`id`. For built-in CLIs (`claude`, `codex`, `antigravity`, `gemini`,
+`id`. Clients without `"allProviders"` in `hello.capabilities` receive
+`claude`, `codex`, and `antigravity` entries. For built-in CLIs
+(`claude`, `codex`, `antigravity`, `gemini`,
 `opencode`), the daemon probes only each CLI's own version and status
-command (never reading credential files, starting a session or login, or
-sending tokens) and caches the result for 30 seconds; once expired, a
-cached result is returned immediately while a background refresh updates
-it. Custom `acp:*`
-providers are listed without running their command or exposing launch
+command. Gemini CLI has no standalone status command, so its sign-in state
+is `unknown`. The daemon does not read credential files, start a session or
+login, or return raw probe output. `listProviders` and WebSocket `hostCheck`
+share a 30-second cache for each built-in CLI. After expiry, the daemon returns
+the previous result immediately and refreshes it in the background. Custom
+`acp:*` providers are listed without running their command or exposing launch
 configuration. Older clients ignore the optional `path`, `version`,
 `signed_in` and `fix` fields.
 
@@ -973,8 +977,8 @@ configuration. Older clients ignore the optional `path`, `version`,
 | `name` | display name (`id` without any `acp:` prefix) |
 | `path` | resolved CLI path on the daemon's `PATH`; omitted when missing or not probed |
 | `version` | version string from the CLI; omitted when unavailable |
-| `signed_in` | `"yes"`, `"no"`, or `"unknown"`; omitted when not probed |
-| `fix` | short install or login hint when missing or not signed in; omitted when ready |
+| `signed_in` | `"yes"`, `"no"`, or `"unknown"` for built-in CLIs. `"unknown"` means the daemon could not determine sign-in. |
+| `fix` | short install or login hint when the CLI is missing or signed out |
 
 ### listProjects and listWorktrees
 
@@ -1655,8 +1659,9 @@ credential patterns in the remaining messages are redacted.
 
 On **WebSocket**, `hostCheck` takes `provider` only (a provider id from
 `listProviders`), resolves the executable from the daemon's own
-configuration and `PATH`, and reports `PATH` and sign-in problems only (via
-each built-in CLI's own status command, never reading credential files). A
+configuration and `PATH`, and reports missing executables and confirmed
+sign-outs using the same cached probes as `listProviders`. An empty
+`problems` array can also mean the CLI's sign-in state was `unknown`. A
 WebSocket request carrying `cmd` or `env` is refused with `invalid`, and
 `repo` runs no git or GitHub command and no dry-run push.
 
@@ -1779,8 +1784,8 @@ A change that every older peer handles needs no bump:
 - a new value of `code`, `how` or `decision`, or a new key in `data`;
 - a new optional snapshot key, as aide adds them;
 - a wider value set in existing frames gated on a client capability in `hello`
-  (such as `"allProviders"`, which unlocks provider ids beyond `claude` and
-  `codex` in chat frames while older clients only receive `claude` and `codex`).
+  (such as `"allProviders"`, which enables Gemini CLI, OpenCode, and
+  configured ACP providers in chat frames).
 
 Each of these updates `web-protocol.schema.json` in the same change. A
 peer at the same `protocol` but older than the schema still works, since

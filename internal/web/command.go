@@ -114,7 +114,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			return true
 		}
 		if !c.allProviders && s.chatUsesNewProvider(f.SessionID) {
-			c.reply(result(id, "unsupported", fmt.Sprintf("session %s uses a provider outside claude and codex: announce \"allProviders\" in hello.capabilities", f.SessionID)))
+			c.reply(result(id, "unsupported", fmt.Sprintf("session %s requires \"allProviders\" in hello.capabilities", f.SessionID)))
 			return true
 		}
 	}
@@ -125,11 +125,16 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 		if f.Archived {
 			chats = s.Chats.Archived()
 		}
-		c.reply(ok(id, "", map[string]any{"chats": s.entries(filterChats(chats, c.allProviders))}))
+		c.reply(ok(id, "", map[string]any{"chats": s.entries(s.filterChats(chats, c.allProviders))}))
 		return true
 	case "listProviders":
 		replyProviders := func() {
 			list, _ := s.Chats.Do(proto.ChatProviders{}).(proto.ChatProviderList)
+			if !c.allProviders {
+				list.Providers = slices.DeleteFunc(slices.Clone(list.Providers), func(p proto.ChatProvider) bool {
+					return !isLegacyProvider(p.ID)
+				})
+			}
 			c.reply(ok(id, "", map[string]any{"providers": nonNil(list.Providers)}))
 		}
 		if c.lines {
@@ -158,7 +163,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			return true
 		}
 		if !c.allProviders && deltasHaveNewProvider(d.Snapshot, d.Deltas) {
-			c.reply(result(id, "unsupported", fmt.Sprintf("session %s uses a provider outside claude and codex: announce \"allProviders\" in hello.capabilities", f.SessionID)))
+			c.reply(result(id, "unsupported", fmt.Sprintf("session %s requires \"allProviders\" in hello.capabilities", f.SessionID)))
 			return true
 		}
 		data := map[string]any{"seq": d.Seq, "deltas": nonNil(rawJSON(d.Deltas))}

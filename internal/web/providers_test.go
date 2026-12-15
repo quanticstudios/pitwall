@@ -160,7 +160,7 @@ func TestWebListProviders(t *testing.T) {
 		fakeChats: newFakeChats(t),
 		providers: []proto.ChatProvider{
 			{ID: model.ProviderAntigravity, Name: "antigravity", Path: "/usr/bin/agy", Version: "1.5.26", SignedIn: "yes"},
-			{ID: model.ProviderClaude, Name: "claude", Path: "/usr/bin/claude", Version: "2.1.339", SignedIn: "no", Fix: "Run `claude login`"},
+			{ID: model.ProviderClaude, Name: "claude", Path: "/usr/bin/claude", Version: "2.1.339", SignedIn: "no", Fix: "Run `claude auth login`"},
 			{ID: model.ProviderOpenCode, Name: "opencode", SignedIn: "unknown", Fix: "Install OpenCode and add `opencode` to PATH"},
 			{ID: model.Provider("acp:custom"), Name: "custom"},
 		},
@@ -168,7 +168,9 @@ func TestWebListProviders(t *testing.T) {
 	s, hs := newServer(t, fixed(goodToken))
 	s.Chats = fc
 	c, _ := dial(t, hs, "", "")
-	c.send(t, hi(goodToken, Protocol))
+	h := hi(goodToken, Protocol)
+	h["capabilities"] = []string{"allProviders"}
+	c.send(t, h)
 	w := c.json(t)
 	if !slices.Contains(w["capabilities"].([]any), any("listProviders")) {
 		t.Fatalf("welcome capabilities %v lack listProviders", w["capabilities"])
@@ -183,12 +185,24 @@ func TestWebListProviders(t *testing.T) {
 		t.Fatalf("got %d providers, want 4: %v", len(provs), r)
 	}
 	cl := provs[1].(map[string]any)
-	if cl["id"] != "claude" || cl["path"] != "/usr/bin/claude" || cl["version"] != "2.1.339" || cl["signed_in"] != "no" || cl["fix"] != "Run `claude login`" {
+	if cl["id"] != "claude" || cl["path"] != "/usr/bin/claude" || cl["version"] != "2.1.339" || cl["signed_in"] != "no" || cl["fix"] != "Run `claude auth login`" {
 		t.Fatalf("claude entry: %v", cl)
 	}
 	oc := provs[2].(map[string]any)
 	if _, hasPath := oc["path"]; hasPath || oc["signed_in"] != "unknown" {
 		t.Fatalf("missing opencode entry: %v", oc)
+	}
+	legacy, _ := dial(t, hs, "", "")
+	legacy.send(t, hi(goodToken, Protocol))
+	_ = legacy.json(t)
+	legacy.send(t, map[string]any{"type": "listProviders", "id": "legacy"})
+	r = legacy.json(t)
+	if r["ok"] != true {
+		t.Fatalf("legacy listProviders: %v", r)
+	}
+	provs = r["data"].(map[string]any)["providers"].([]any)
+	if len(provs) != 2 || provs[0].(map[string]any)["id"] != "antigravity" || provs[1].(map[string]any)["id"] != "claude" {
+		t.Fatalf("legacy listProviders: got %v, want Antigravity and Claude", provs)
 	}
 }
 
@@ -293,6 +307,34 @@ func TestWebProviderResponsesMatchSchema(t *testing.T) {
 	}
 }
 
+func TestLegacyProviderDeltaFields(t *testing.T) {
+	gemini := model.ProviderGemini
+	for _, tc := range []struct {
+		name  string
+		delta chat.Delta
+		want  bool
+	}{
+		{"usage reports", chat.Delta{Type: chat.DeltaUsageReports, UsageReports: []chat.UsageReport{{Provider: "opencode"}}}, true},
+		{"Jev usage reports", chat.Delta{Type: chat.DeltaUsageReports, UsageReports: []chat.UsageReport{{Provider: "jev"}}}, false},
+		{"usage limit", chat.Delta{Type: chat.DeltaLimit, Limit: &chat.UsageLimit{Provider: gemini}}, true},
+		{"live items", chat.Delta{Type: chat.DeltaLive, Live: []chat.Item{{Provider: &gemini}}}, true},
+		{"item patch", chat.Delta{Type: chat.DeltaItemPatch, Patch: json.RawMessage(`{"provider":"gemini"}`)}, true},
+		{"snapshot live items", chat.Delta{Type: chat.DeltaSnapshot, Snapshot: &chat.Snapshot{
+			Provider: model.ProviderAntigravity, Live: []chat.Item{{Provider: &gemini}},
+		}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(tc.delta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := deltaHasNewProvider(raw); got != tc.want {
+				t.Errorf("deltaHasNewProvider(%s) = %t, want %t", raw, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWebProviderCapabilityGating(t *testing.T) {
 	fc := &fakeProviderChats{
 		fakeChats: newFakeChats(t),
@@ -306,21 +348,31 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 			SessionState: chat.StateReady, PermissionMode: "default", InteractionMode: "build", UpdatedAt: stamp,
 		}
 	}
+	mixed := func(id string) chat.Snapshot {
+		snap := makeSnap(id, model.ProviderClaude)
+		snap.Turns = []chat.TurnSummary{{ID: "gemini-turn", Provider: model.ProviderGemini}}
+		return snap
+	}
 	fc.snaps = map[string]chat.Snapshot{
 		"c-claude": makeSnap("c-claude", model.ProviderClaude),
 		"c-codex":  makeSnap("c-codex", model.ProviderCodex),
 		"c-gemini": makeSnap("c-gemini", model.ProviderGemini),
 		"c-open":   makeSnap("c-open", model.ProviderOpenCode),
+		"c-mixed":  mixed("c-mixed"),
+		"a-claude": makeSnap("a-claude", model.ProviderClaude),
+		"a-mixed":  mixed("a-mixed"),
 	}
 	fc.chats = []model.Chat{
 		{ID: "c-claude", WorkspaceID: "ws-c-claude", Provider: model.ProviderClaude, State: chat.StateReady, UpdatedAt: now},
 		{ID: "c-codex", WorkspaceID: "ws-c-codex", Provider: model.ProviderCodex, State: chat.StateReady, UpdatedAt: now},
 		{ID: "c-gemini", WorkspaceID: "ws-c-gemini", Provider: model.ProviderGemini, State: chat.StateReady, UpdatedAt: now},
 		{ID: "c-open", WorkspaceID: "ws-c-open", Provider: model.ProviderOpenCode, State: chat.StateReady, UpdatedAt: now},
+		{ID: "c-mixed", WorkspaceID: "ws-c-mixed", Provider: model.ProviderClaude, State: chat.StateReady, UpdatedAt: now},
 	}
 	fc.archived = []model.Chat{
 		{ID: "a-claude", WorkspaceID: "ws-a-claude", Provider: model.ProviderClaude, State: chat.StateReady, UpdatedAt: now},
 		{ID: "a-gemini", WorkspaceID: "ws-a-gemini", Provider: model.ProviderGemini, State: chat.StateReady, UpdatedAt: now},
+		{ID: "a-mixed", WorkspaceID: "ws-a-mixed", Provider: model.ProviderClaude, State: chat.StateReady, UpdatedAt: now},
 	}
 
 	s, hs := newServer(t, fixed(goodToken))
@@ -349,7 +401,7 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 
 	old.send(t, map[string]any{"type": "listSessions", "id": "ls2", "archived": true})
 	archOld := old.json(t)["data"].(map[string]any)["chats"].([]any)
-	if len(archOld) != 1 || archOld[0].(map[string]any)["provider"] != "claude" {
+	if len(archOld) != 1 || archOld[0].(map[string]any)["id"] != "a-claude" {
 		t.Fatalf("legacy archived listSessions: %v", archOld)
 	}
 
@@ -366,6 +418,7 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 	// read, subscribe, start, set, and import for new providers return unsupported for legacy client.
 	for _, frame := range []map[string]any{
 		{"type": "read", "id": "r1", "sessionId": "c-gemini"},
+		{"type": "read", "id": "r-mixed", "sessionId": "c-mixed"},
 		{"type": "subscribe", "id": "s1", "sessionId": "c-gemini"},
 		{"type": "send", "id": "sn1", "sessionId": "c-gemini", "text": "hi"},
 		{"type": "unarchive", "id": "un1", "sessionId": "c-gemini"},
@@ -381,7 +434,6 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 			t.Errorf("legacy %s: got %v, want unsupported", frame["type"], r)
 		}
 	}
-
 	// If a subscribed claude chat switches to gemini, legacy client gets removed (never a delta with gemini)
 	// and sessionsChanged removes it instead of emitting provider "gemini".
 	old.send(t, map[string]any{"type": "subscribe", "id": "sub-cl", "sessionId": "c-claude"})
@@ -425,16 +477,20 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 
 	modern.send(t, map[string]any{"type": "listSessions", "id": "mls"})
 	lsNew := modern.json(t)["data"].(map[string]any)["chats"].([]any)
-	if len(lsNew) != 4 {
-		t.Fatalf("allProviders listSessions returned %d chats, want 4: %v", len(lsNew), lsNew)
+	if len(lsNew) != 5 {
+		t.Fatalf("allProviders listSessions returned %d chats, want 5: %v", len(lsNew), lsNew)
 	}
-	modern.send(t, map[string]any{"type": "read", "id": "mr", "sessionId": "c-gemini"})
+	modern.send(t, map[string]any{"type": "read", "id": "mr", "sessionId": "c-mixed"})
 	if r := modern.json(t); r["ok"] != true {
-		t.Fatalf("allProviders read gemini: %v", r)
+		t.Fatalf("allProviders read mixed chat: %v", r)
 	}
 	modern.send(t, map[string]any{"type": "start", "id": "ms", "dir": "/tmp", "provider": "gemini"})
 	if r := modern.json(t); r["ok"] != true {
 		t.Fatalf("allProviders start gemini: %v", r)
+	}
+	old.send(t, map[string]any{"type": "start", "id": "st-agy", "dir": "/tmp", "provider": "antigravity"})
+	if r := old.json(t); r["ok"] != true {
+		t.Fatalf("legacy start Antigravity: %v", r)
 	}
 }
 
@@ -443,10 +499,13 @@ func TestOnlyLegacyProviders(t *testing.T) {
 		``:                  true,
 		`{"text":"no key"}`: true,
 		`{"provider":"","content":[{"provider":"claude"},{"provider":null}]}`: true,
-		`{"provider":"codex","text":"say \"provider\":\"gemini\""}`:           true,
-		`{"provider":"gemini"}`:                              false,
-		`{"provider":"claude","turns":[{"provider":"jev"}]}`: false,
-		`{"provider": "claude"}`:                             false,
+		`{"provider":"codex","text":"say \"provider\":\"gemini\""}`:           false,
+		`{"provider":"gemini"}`:      false,
+		`{"Provider" :"gemini"}`:     false,
+		`{"\u0070rovider":"gemini"}`: false,
+		`{"provider":"claude","pendingProviderSelection":{"mode":"gemini"}}`: false,
+		`{"provider":"claude","turns":[{"provider":"jev"}]}`:                 false,
+		`{"provider": "claude"}`:                                             false,
 	} {
 		if got := onlyLegacyProviders([]byte(raw)); got != want {
 			t.Errorf("onlyLegacyProviders(%s) = %v, want %v", raw, got, want)
