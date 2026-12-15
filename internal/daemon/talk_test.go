@@ -1728,18 +1728,7 @@ func TestSendRestoredRequiresHookOrInputReady(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d, err := NewWith(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		d.mu.Lock()
-		for _, w := range d.mail.wake {
-			w.Stop()
-		}
-		clear(d.mail.queue)
-		d.mu.Unlock()
-	})
+	d := newDaemon(t, o)
 	pA := d.panes["a"].(*fakePane)
 	pB := d.panes["b"].(*fakePane)
 	d.mu.Lock()

@@ -102,6 +102,9 @@ func readGitDiff(id, typ, dir string, req gitDiffRequest) map[string]any {
 			}
 		}
 		contents, err := gitstat.ReadGitFile(ctx, dir, req.Path, req.Ref, startLine, lineCount)
+		if errors.Is(err, fs.ErrNotExist) {
+			return result(id, "not-found", "no regular file at that path")
+		}
 		if err != nil {
 			return gitReadError(id, err)
 		}
@@ -131,6 +134,9 @@ func readGitDiff(id, typ, dir string, req gitDiffRequest) map[string]any {
 		}
 	default:
 		return result(id, "invalid", "scope must be branch, uncommitted or commit")
+	}
+	if len(opts.Paths) > 1000 {
+		return result(id, "invalid", "paths accepts at most 1000 entries")
 	}
 	for _, path := range opts.Paths {
 		if !gitstat.ValidDiffPath(path) {
@@ -195,8 +201,8 @@ func gitReadError(id string, err error) map[string]any {
 		return result(id, "tooLarge", err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		return result(id, "timeout", "git read timed out")
-	case errors.Is(err, fs.ErrNotExist):
-		return result(id, "not-found", "no regular file at that path")
+	case errors.Is(err, gitstat.ErrRevisionNotFound), errors.Is(err, fs.ErrNotExist):
+		return result(id, "not-found", err.Error())
 	case errors.Is(err, gitstat.ErrNotText):
 		return result(id, "unsupported", err.Error())
 	default:

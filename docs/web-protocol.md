@@ -950,7 +950,9 @@ file. Set `ignoreWhitespace` to use Git's `-w`.
 `rewindPreview` is what `rewind` would do to the files now: `patch` and
 `files` go from the files now to the turn's checkpoint, and `turnPatch`
 and `turnFiles` are the turn's own change, as `checkpointDiff` answers.
-`rewindPreview` also accepts `ignoreWhitespace` and `contextLines`.
+`rewindPreview` applies `ignoreWhitespace` to `turnPatch` and
+`turnFiles`. The restore patch and file list still include whitespace-only
+changes. `contextLines` applies to both patches.
 It leaves the worktree and index as they were. A running turn answers
 `busy`. A turn with no file checkpoint answers `unsupported`.
 A pruned checkpoint answers `not-found`.
@@ -1797,8 +1799,9 @@ longer has on other hosts, which `pitwall adopt --all` also takes.
 
 ## Git reads
 
-These commands read the repository of a live session. Each takes a
-`sessionId` and returns a data object named for the command. Look for each
+These commands read the live tab's repository. Pitwall refuses a home-directory
+repository or a live folder that has moved to another repository.
+Each command takes a `sessionId` and returns a data object named for the command. Look for each
 command in the welcome frame's `capabilities` before using it.
 
 `gitFiles` returns metadata. `gitDiff` returns patch text. Both take a
@@ -1820,7 +1823,9 @@ the patch under `patch`.
 
 Send `paths` to filter to literal repository-relative paths. For a rename,
 include both paths to see its complete patch. An empty list selects the
-whole repo. Send `ignoreWhitespace: true` to pass Git's `-w`.
+whole repo. A request can list up to 1,000 paths. Send
+`ignoreWhitespace: true` to pass Git's `-w`. An unknown base, ref or
+commit returns `not-found`.
 `gitDiff` also takes `contextLines` from 0 to 10,000, with 3 as the default.
 
 ```json

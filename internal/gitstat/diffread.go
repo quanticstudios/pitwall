@@ -50,7 +50,8 @@ type UntrackedContent struct {
 // ValidDiffPath accepts literal Git paths, including spaces, tabs and glob
 // characters. Internal Git metadata and Windows path aliases are excluded.
 func ValidDiffPath(path string) bool {
-	if !filepath.IsLocal(filepath.FromSlash(path)) || strings.ContainsAny(path, "\x00\\:") {
+	if !filepath.IsLocal(filepath.FromSlash(path)) || strings.ContainsRune(path, 0) ||
+		filepath.Separator == '\\' && strings.ContainsAny(path, "\\:") {
 		return false
 	}
 	for part := range strings.SplitSeq(path, "/") {

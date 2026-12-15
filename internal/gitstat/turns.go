@@ -296,6 +296,18 @@ func CheckpointWithRetention(ctx context.Context, worktree, ws string, keep int)
 // after it, which no checkpoint holds. Completed turn diffs retain that
 // endpoint until the associated checkpoint is dropped.
 func EndTurn(ctx context.Context, worktree, ws string) (string, error) {
+	return endTurn(ctx, worktree, ws, "")
+}
+
+// EndTurnAt records a turn end only while its checkpoint is still the latest.
+func EndTurnAt(ctx context.Context, worktree, ws, checkpoint string) (string, error) {
+	if checkpoint == "" {
+		return "", nil
+	}
+	return endTurn(ctx, worktree, ws, checkpoint)
+}
+
+func endTurn(ctx context.Context, worktree, ws, checkpoint string) (string, error) {
 	prefix, err := turnsRef(ws)
 	if err != nil {
 		return "", err
@@ -312,6 +324,9 @@ func EndTurn(ctx context.Context, worktree, ws string) (string, error) {
 	list, _, err := turnsWith(ctx, r, root, prefix)
 	if err != nil {
 		return "", err
+	}
+	if checkpoint != "" && (len(list) == 0 || list[len(list)-1].rev != checkpoint) {
+		return "", nil
 	}
 	parent, err := headWith(ctx, r, root)
 	if err != nil {

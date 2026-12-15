@@ -730,6 +730,9 @@ func baseRef(ctx context.Context, dir, base string) (string, error) {
 	return defaultRef(ctx, dir)
 }
 
+// ErrRevisionNotFound means Git could not resolve a revision to a commit.
+var ErrRevisionNotFound = errors.New("no commit")
+
 // Commit is the commit ref names in the repository at dir, the default
 // branch's when ref is "".
 func Commit(ctx context.Context, dir, ref string) (string, error) {
@@ -745,7 +748,10 @@ func Commit(ctx context.Context, dir, ref string) (string, error) {
 	}
 	out, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", base+"^{commit}")
 	if err != nil {
-		return "", fmt.Errorf("no commit %q", ref)
+		if exitCode(err) == 1 {
+			return "", fmt.Errorf("%w %q", ErrRevisionNotFound, ref)
+		}
+		return "", err
 	}
 	return strings.TrimSpace(out), nil
 }

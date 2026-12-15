@@ -2,6 +2,7 @@ package gitstat
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -35,5 +36,44 @@ func TestCheckpointRetentionKeepsPairedEnds(t *testing.T) {
 	}
 	if refs := runGit(t, dir, "for-each-ref", "--format=%(refname)", "refs/pitwall/turns/w1/1-end"); refs != "" {
 		t.Errorf("orphaned end ref: %q", refs)
+	}
+}
+
+func TestRewindDropsReplayedAndFutureEnds(t *testing.T) {
+	dir := repo(t)
+	ctx := context.Background()
+	starts := turnsIn(t, dir,
+		func() { writeFile(t, dir, "one.txt", "one\n") },
+		func() { writeFile(t, dir, "two.txt", "two\n") },
+		func() { writeFile(t, dir, "three.txt", "three\n") })
+	if _, err := RewindTurn(ctx, dir, "w", starts[1], false); err != nil {
+		t.Fatal(err)
+	}
+	refs := runGit(t, dir, "for-each-ref", "--format=%(refname)", "refs/pitwall/turns/w")
+	for _, gone := range []string{"/2-end", "/3-end", "/end"} {
+		if strings.Contains(refs, gone) {
+			t.Errorf("rewind left %s: %s", gone, refs)
+		}
+	}
+	if !strings.Contains(refs, "/1-end") {
+		t.Errorf("rewind lost the older turn end: %s", refs)
+	}
+}
+
+func TestEndTurnAtSkipsOldAndMissingCheckpoints(t *testing.T) {
+	dir := repo(t)
+	ctx := context.Background()
+	starts := turnsIn(t, dir, func() { writeFile(t, dir, "one.txt", "one\n") })
+	if _, err := Checkpoint(ctx, dir, "w"); err != nil {
+		t.Fatal(err)
+	}
+	before := runGit(t, dir, "for-each-ref", "refs/pitwall/turns/w")
+	for _, rev := range []string{"", starts[0]} {
+		if end, err := EndTurnAt(ctx, dir, "w", rev); err != nil || end != "" {
+			t.Errorf("EndTurnAt %q = %q, %v", rev, end, err)
+		}
+	}
+	if after := runGit(t, dir, "for-each-ref", "refs/pitwall/turns/w"); after != before {
+		t.Fatalf("stale end changed refs:\n%s", after)
 	}
 }

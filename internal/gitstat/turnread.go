@@ -64,9 +64,6 @@ func ReadCheckpointDiff(ctx context.Context, worktree, a, b string, opts DiffOpt
 	}
 	r := newRunner(ctx, root)
 	if a == "" || b == "" {
-		if err := refuseRepoFilter(ctx, root); err != nil {
-			return "", nil, err
-		}
 		now, err := snapshotWith(ctx, r, root)
 		if err != nil {
 			return "", nil, err

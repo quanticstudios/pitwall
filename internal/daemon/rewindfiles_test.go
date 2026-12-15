@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -170,7 +171,15 @@ func TestChatRewindRefusals(t *testing.T) {
 func TestTurnEndHook(t *testing.T) {
 	repo, _, _ := rewindRepo(t)
 	d, _, _ := phoneDaemon(t)
-	d.o.Checkpoint, d.o.EndTurn = gitstat.Checkpoint, gitstat.EndTurn
+	d.o.EndTurnAt = gitstat.EndTurnAt
+	checkpoints := 0
+	d.o.Checkpoint = func(ctx context.Context, dir, ws string) (string, error) {
+		checkpoints++
+		if checkpoints == 2 {
+			return "", fmt.Errorf("fixture checkpoint failure")
+		}
+		return gitstat.Checkpoint(ctx, dir, ws)
+	}
 	d.mu.Lock()
 	d.st.Panes[0].Cwd = repo
 	d.mu.Unlock()
@@ -183,21 +192,39 @@ func TestTurnEndHook(t *testing.T) {
 		}
 		return b
 	}
+	send := func(payload []byte) {
+		t.Helper()
+		if err := d.agentEvent(context.Background(), proto.AgentEvent{Pane: "a", Provider: model.ProviderClaude, Payload: payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	stop := hook(map[string]string{"hook_event_name": "Stop"})
-	if err := d.agentEvent(context.Background(), proto.AgentEvent{Pane: "a", Provider: model.ProviderClaude, Payload: stop}); err != nil {
-		t.Fatal(err)
-	}
-	// The hook waits at most turnWait for the snapshot, which a slow runner can pass.
-	waitUntil(t, "a turn end from the Stop hook", func() bool {
-		return gitIn(t, repo, "for-each-ref", "refs/pitwall/turns/w1/end") != ""
-	})
 	prompt := hook(map[string]string{"hook_event_name": "UserPromptSubmit", "prompt": "go"})
-	if err := d.agentEvent(context.Background(), proto.AgentEvent{Pane: "a", Provider: model.ProviderClaude, Payload: prompt}); err != nil {
+	refs := func() string { return gitIn(t, repo, "for-each-ref", "refs/pitwall/turns/w1/") }
+
+	send(stop)
+	if got := refs(); got != "" {
+		t.Fatalf("stop without a checkpoint created refs:\n%s", got)
+	}
+	send(prompt)
+	send(stop)
+	waitUntil(t, "a turn end from the Stop hook", func() bool {
+		got := refs()
+		return strings.Contains(got, "/end") && strings.Contains(got, "/1-end")
+	})
+	firstEnd := refs()
+	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("failed checkpoint edit\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "the next prompt's checkpoint, without the turn end", func() bool {
-		out := gitIn(t, repo, "for-each-ref", "refs/pitwall/turns/w1/")
-		return !strings.Contains(out, "/end") && strings.Contains(out, "/1")
+	send(prompt)
+	send(stop)
+	if got := refs(); got != firstEnd {
+		t.Fatalf("failed checkpoint changed the previous end:\n%s", got)
+	}
+	send(prompt)
+	waitUntil(t, "the next checkpoint, with only the numbered turn end", func() bool {
+		got := refs()
+		return !strings.Contains(got, "/end") && strings.Contains(got, "/1-end") && strings.Contains(got, "/2")
 	})
 }
 

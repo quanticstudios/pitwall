@@ -127,6 +127,8 @@ func checkpointPatch(ctx context.Context, id, typ string, req checkpointRequest,
 		}
 		return ok(id, "", data)
 	}
+	// The restore preview must show everything rewind would put back.
+	opts.IgnoreWhitespace = false
 	back, backFiles, err := gitstat.ReadCheckpointDiff(ctx, dir, "", a, opts)
 	if err != nil {
 		return gitReadError(id, err)

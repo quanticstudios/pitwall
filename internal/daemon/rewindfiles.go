@@ -27,8 +27,8 @@ import (
 
 // turnEnd takes tab ws's turn end, once an agent there ended a turn,
 // waiting for it at most turnWait.
-func (d *Daemon) turnEnd(ws string) {
-	if d.o.EndTurn == nil {
+func (d *Daemon) turnEnd(ws, checkpoint string) {
+	if checkpoint == "" || d.o.EndTurnAt == nil && d.o.EndTurn == nil {
 		return
 	}
 	dir := d.tabDir(ws)
@@ -45,7 +45,15 @@ func (d *Daemon) turnEnd(ws string) {
 		if _, ok := gitstat.RepoRoot(ctx, dir); !ok {
 			return
 		}
-		if _, err := d.o.EndTurn(ctx, dir, ws); err != nil {
+		var err error
+		if d.o.EndTurnAt != nil {
+			_, err = d.o.EndTurnAt(ctx, dir, ws, checkpoint)
+		} else if latest, readErr := gitstat.LatestTurn(ctx, dir, ws); readErr != nil {
+			err = readErr
+		} else if latest.Rev == checkpoint {
+			_, err = d.o.EndTurn(ctx, dir, ws)
+		}
+		if err != nil {
 			log.Printf("tab %s: turn end: %q", ws, err)
 		}
 	}()

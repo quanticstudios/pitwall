@@ -23,7 +23,7 @@ func forkDaemon(t *testing.T, spy *spyProvider, check bool) *Daemon {
 	o := f.options()
 	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: spy}
 	if check {
-		o.Checkpoint, o.EndTurn = gitstat.Checkpoint, gitstat.EndTurn
+		o.Checkpoint, o.EndTurnAt = gitstat.Checkpoint, gitstat.EndTurnAt
 	}
 	return newDaemon(t, o)
 }

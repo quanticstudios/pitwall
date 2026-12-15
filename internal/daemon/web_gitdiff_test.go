@@ -1,12 +1,20 @@
 package daemon
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
+	"github.com/quanticstudios/pitwall/internal/layout"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
@@ -127,5 +135,187 @@ func TestWebCheckpointRangeExcludesBetweenTurnChanges(t *testing.T) {
 	r = c.call(map[string]any{"type": "checkpointDiff", "sessionId": session, "fromTurnId": one, "toTurnId": two})
 	if patch, _ := at(r, "data.patch").(string); !strings.Contains(patch, "turn-two.txt") || !strings.Contains(patch, "turn-one.txt") {
 		t.Errorf("range patch: %v", r)
+	}
+}
+
+func TestWebGitDiffReviewErrors(t *testing.T) {
+	repo := gitRepo(t)
+	writeGitReadFile(t, repo, "tracked.txt", "before\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-m", "tracked file")
+	writeGitReadFile(t, repo, "tracked.txt", strings.Repeat("x\n", 1<<20))
+	d := forkDaemon(t, &spyProvider{}, true)
+	session := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
+	c := dialWeb(t, webOn(t, d), "aide")
+	for _, tc := range []struct {
+		args    map[string]any
+		code    string
+		message string
+	}{
+		{map[string]any{"type": "gitDiff", "scope": "branch", "base": "missing-base"}, "not-found", "missing-base"},
+		{map[string]any{"type": "gitDiff", "scope": "commit", "commit": "012345abcdef"}, "not-found", "012345abcdef"},
+		{map[string]any{"type": "gitFileContents", "path": "tracked.txt", "ref": "missing-ref"}, "not-found", "missing-ref"},
+		{map[string]any{"type": "gitDiff", "scope": "uncommitted", "paths": slices.Repeat([]string{"tracked.txt"}, 1001)}, "invalid", "1000"},
+		{map[string]any{"type": "gitDiff", "scope": "uncommitted"}, "tooLarge", "output"},
+	} {
+		tc.args["sessionId"] = session
+		r := c.call(tc.args)
+		message, _ := r["message"].(string)
+		if r["code"] != tc.code || !strings.Contains(message, tc.message) {
+			t.Errorf("%s: got %v, want %s and %q", tc.args["type"], r, tc.code, tc.message)
+		}
+	}
+}
+
+func TestWebGitLiteralUnixFileNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reserves colon and backslash in file names")
+	}
+	repo := gitRepo(t)
+	names := []string{"a:b.txt", `a\b.txt`}
+	for _, name := range names {
+		writeGitReadFile(t, repo, name, "literal\n")
+	}
+	d := forkDaemon(t, &spyProvider{}, true)
+	session := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
+	c := dialWeb(t, webOn(t, d), "aide")
+	for _, name := range names {
+		r := c.call(map[string]any{"type": "gitFileContents", "sessionId": session, "path": name})
+		if at(r, "data.gitFileContents.text") != "literal\n" {
+			t.Errorf("contents of %q: %v", name, r)
+		}
+		r = c.call(map[string]any{"type": "gitDiff", "sessionId": session, "scope": "uncommitted", "paths": []string{name}})
+		if at(r, "data.gitDiff.untracked.0.path") != name || at(r, "data.gitDiff.untracked.1") != nil {
+			t.Errorf("diff for %q: %v", name, r)
+		}
+	}
+}
+
+func TestWebGitReadsStayInTabRepository(t *testing.T) {
+	repo, outside := gitRepo(t), gitRepo(t)
+	t.Setenv("HOME", outside)
+	t.Setenv("USERPROFILE", outside)
+	writeGitReadFile(t, repo, "local.txt", "tab repository\n")
+	writeGitReadFile(t, outside, "private.txt", "fixture only\n")
+	d := forkDaemon(t, &spyProvider{}, true)
+	session := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
+	h := chatHub{d}
+	if err := h.on(session, func(c *chat) { c.cfg.Cwd = outside }); err != nil {
+		t.Fatal(err)
+	}
+	c := dialWeb(t, webOn(t, d), "aide")
+	read := func(id, path string) map[string]any {
+		return c.call(map[string]any{"type": "gitFileContents", "sessionId": id, "path": path})
+	}
+	if r := read(session, "local.txt"); at(r, "data.gitFileContents.text") != "tab repository\n" {
+		t.Errorf("read in tab repository: %v", r)
+	}
+	if r := read(session, "private.txt"); r["code"] != "not-found" {
+		t.Errorf("read in different chat repository: %v", r)
+	}
+	homeChat := chatDo(t, d, proto.ChatNew{Dir: outside}).Chat
+	if r := read(homeChat, "private.txt"); r["code"] != "refused" {
+		t.Errorf("read in home repository: %v", r)
+	}
+	other := gitRepo(t)
+	writeGitReadFile(t, other, "private.txt", "different repository\n")
+	_, ws, err := h.Tab(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	w := d.workspace(ws)
+	w.Tabs = []model.Tab{{ID: "git-read-tab", Layout: layout.Leaf("git-read-pane")}}
+	w.ActiveTab = "git-read-tab"
+	d.st.Panes = append(d.st.Panes, model.Pane{ID: "git-read-pane", WorkspaceID: ws, Cwd: other})
+	d.mu.Unlock()
+	if r := read(session, "private.txt"); r["code"] != "refused" {
+		t.Errorf("read after changing the live pane into another repository: %v", r)
+	}
+}
+
+func TestWebRewindPreviewKeepsWhitespaceOnlyRestores(t *testing.T) {
+	repo := gitRepo(t)
+	writeGitReadFile(t, repo, "spaces.txt", "x y\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-m", "baseline")
+	d := forkDaemon(t, &spyProvider{edit: func(int) { writeGitReadFile(t, repo, "spaces.txt", "x  y\n") }}, true)
+	session := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
+	chatTurns(t, d, session, nil, "reformat")
+	c := dialWeb(t, webOn(t, d), "aide")
+	r := c.call(map[string]any{"type": "rewindPreview", "sessionId": session, "turnId": chatTurnID(t, d, session, 0), "ignoreWhitespace": true})
+	if at(r, "data.files.0.path") != "spaces.txt" || !strings.Contains(fmt.Sprint(at(r, "data.patch")), "-x  y\n+x y\n") ||
+		at(r, "data.turnFiles.0") != nil || at(r, "data.turnPatch") != "" {
+		t.Fatalf("rewind preview lost its whitespace-only restore or included it in the turn patch: %v", r)
+	}
+}
+
+func TestWebCheckpointReadWithLocalFilter(t *testing.T) {
+	repo := gitRepo(t)
+	gitIn(t, repo, "config", "filter.fixture.clean", "cat")
+	writeGitReadFile(t, repo, "tracked.txt", "before\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-m", "baseline")
+	d := forkDaemon(t, &spyProvider{edit: func(int) { writeGitReadFile(t, repo, "tracked.txt", "after\n") }}, true)
+	d.o.EndTurnAt = nil
+	session := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
+	chatTurns(t, d, session, nil, "edit")
+	c := dialWeb(t, webOn(t, d), "aide")
+	for _, typ := range []string{"checkpointDiff", "rewindPreview"} {
+		r := c.call(map[string]any{"type": typ, "sessionId": session, "turnId": chatTurnID(t, d, session, 0)})
+		if r["ok"] != true || at(r, "data.files.0.path") != "tracked.txt" {
+			t.Errorf("%s with local filter: %v", typ, r)
+		}
+	}
+}
+
+func TestWebCheckpointRetentionUsesDaemonConfig(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	path := config.Path()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[git]\nkeep_turns = 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repo := gitRepo(t)
+	d := forkDaemon(t, &spyProvider{}, true)
+	d.o.Checkpoint = Defaults().Checkpoint
+	session := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
+	chatTurns(t, d, session, nil, "one", "two")
+	c := dialWeb(t, webOn(t, d), "aide")
+	r := c.call(map[string]any{"type": "checkpoints", "sessionId": session})
+	if at(r, "data.checkpoints.0.turnId") != chatTurnID(t, d, session, 1) || at(r, "data.checkpoints.1") != nil {
+		t.Fatalf("retention did not reach daemon checkpoints: %v", r)
+	}
+}
+
+func TestWebFailedCheckpointDoesNotReplacePreviousEnd(t *testing.T) {
+	repo := gitRepo(t)
+	d := forkDaemon(t, &spyProvider{edit: func(n int) {
+		writeGitReadFile(t, repo, "turn.txt", fmt.Sprintf("turn %d\n", n))
+	}}, true)
+	checkpoints := 0
+	d.o.Checkpoint = func(ctx context.Context, dir, ws string) (string, error) {
+		checkpoints++
+		if checkpoints == 2 {
+			return "", errors.New("fixture checkpoint failure")
+		}
+		return gitstat.Checkpoint(ctx, dir, ws)
+	}
+	session := chatDo(t, d, proto.ChatNew{Dir: repo}).Chat
+	chatTurns(t, d, session, nil, "one", "two")
+	c := dialWeb(t, webOn(t, d), "aide")
+	r := c.call(map[string]any{"type": "checkpointDiff", "sessionId": session, "turnId": chatTurnID(t, d, session, 0)})
+	patch := fmt.Sprint(at(r, "data.patch"))
+	if !strings.Contains(patch, "+turn 1\n") || strings.Contains(patch, "+turn 2\n") {
+		t.Fatalf("previous turn's end changed after a failed checkpoint: %v", r)
+	}
+}
+
+func writeGitReadFile(t *testing.T, repo, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0600); err != nil {
+		t.Fatal(err)
 	}
 }
