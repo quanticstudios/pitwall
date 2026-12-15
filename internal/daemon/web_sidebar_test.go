@@ -1,12 +1,33 @@
 package daemon
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/web/webtest"
 )
+
+func checkSidebarFrames(t *testing.T, clients ...*wsClient) {
+	t.Helper()
+	root := webtest.LoadSchema(t)
+	for _, c := range clients {
+		c.mu.Lock()
+		frames := slices.Clone(c.pushed)
+		for _, result := range c.results {
+			frames = append(frames, result)
+		}
+		c.mu.Unlock()
+		for _, frame := range frames {
+			for _, err := range webtest.Validate(root, root, frame, fmt.Sprint(frame["type"])) {
+				t.Error(err)
+			}
+		}
+	}
+}
 
 func TestWebSidebarNegotiation(t *testing.T) {
 	d, err := NewWith((&fakes{statsCalls: map[string]int{}}).options())
@@ -15,7 +36,7 @@ func TestWebSidebarNegotiation(t *testing.T) {
 	}
 	d.st.Sessions = []model.Session{{ID: "s"}}
 	d.st.Workspaces = []model.Workspace{{ID: "w", SessionID: "s", Path: "/project", Branch: "main"}}
-	d.st.Chats = []model.Chat{{ID: "c", WorkspaceID: "w", Provider: model.ProviderClaude, State: "ready"}}
+	d.st.Chats = []model.Chat{{ID: "c", WorkspaceID: "w", Provider: model.ProviderAntigravity, State: "ready"}}
 	d.setLoad(model.MachineLoad{CPU: 10, Mem: 20, DiskFree: 30})
 	addr := webOn(t, d)
 	legacy, legacyWelcome := dialWebHello(t, addr, "legacy", webToken)
@@ -32,6 +53,9 @@ func TestWebSidebarNegotiation(t *testing.T) {
 	}
 	if got := c.call(list); at(got, "data.chats.0.branch") != "main" || at(got, "data.chats.0.path") != "/project" {
 		t.Fatalf("opted-in list: %v", got)
+	}
+	if got := c.call(map[string]any{"type": "setInbox", "sessionId": "c", "settled": true}); got["ok"] != true {
+		t.Fatalf("opted-in Antigravity inbox update: %v", got)
 	}
 	if got := c.call(map[string]any{"type": "machineLoad"}); at(got, "data.load.cpu") != float64(10) {
 		t.Fatalf("machineLoad: %v", got)
@@ -50,6 +74,7 @@ func TestWebSidebarSettledPages(t *testing.T) {
 		d.st.Chats = append(d.st.Chats, model.Chat{ID: id, WorkspaceID: id, Provider: model.ProviderClaude, State: "ready"})
 	}
 	c, _ := dialWebHello(t, webOn(t, d), "sidebar", webToken, "sidebarState")
+	defer checkSidebarFrames(t, c)
 	req := map[string]any{"type": "listSettled", "limit": 1}
 	for _, want := range []string{"a", "b", "c"} {
 		got := c.call(req)
@@ -87,6 +112,7 @@ func TestWebSidebarInboxAndOrder(t *testing.T) {
 		{ID: "child", WorkspaceID: "worker", Provider: model.ProviderClaude, State: "ready"},
 	}
 	c, _ := dialWebHello(t, webOn(t, d), "sidebar", webToken, "sidebarState")
+	defer checkSidebarFrames(t, c)
 	list := map[string]any{"type": "listSessions"}
 	if got := c.call(list); at(got, "data.chats.1.orderKey") != float64(1) {
 		t.Fatalf("worker should sort immediately after its parent: %v", got)
@@ -124,6 +150,20 @@ func TestWebSidebarInboxAndOrder(t *testing.T) {
 	if got := c.call(list); at(got, "data.chats.0.groupId") != nil || at(got, "data.chats.0.orderKey") != float64(0) {
 		t.Fatalf("ungrouped row: %v", got)
 	}
+
+	// A desktop action based on an older snapshot must preserve the
+	// other field as set by the web client in the meantime.
+	call(map[string]any{"type": "setInbox", "sessionId": "chat", "settled": true}, "")
+	must(t, d.setTabInbox(proto.SetTabInbox{WorkspaceID: "a", Only: proto.InboxSnoozedUntil, SnoozedUntil: snooze}))
+	if got := c.call(list); at(got, "data.chats.0.settledAt") == nil ||
+		at(got, "data.chats.0.snoozedUntil") != snooze.Format(time.RFC3339) {
+		t.Fatalf("desktop snooze overwrote settlement: %v", got)
+	}
+	must(t, d.setTabInbox(proto.SetTabInbox{WorkspaceID: "a", Only: proto.InboxSettled}))
+	if got := c.call(list); at(got, "data.chats.0.settledAt") != nil ||
+		at(got, "data.chats.0.snoozedUntil") != snooze.Format(time.RFC3339) {
+		t.Fatalf("desktop unsettle overwrote snooze: %v", got)
+	}
 }
 
 func TestWebSidebarPushes(t *testing.T) {
@@ -141,6 +181,7 @@ func TestWebSidebarPushes(t *testing.T) {
 	addr := webOn(t, d)
 	legacy := dialWeb(t, addr, "legacy")
 	c, _ := dialWebHello(t, addr, "sidebar", webToken, "sidebarState")
+	defer checkSidebarFrames(t, legacy, c)
 	subscribe := map[string]any{"type": "subscribeSessions"}
 	for _, client := range []*wsClient{legacy, c} {
 		if got := client.call(subscribe); got["ok"] != true {

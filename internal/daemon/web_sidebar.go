@@ -136,7 +136,7 @@ func (h chatHub) ChangeSidebar(command string, req web.SidebarRequest, allProvid
 		return chatError{"not-found", "no live chat " + req.SessionID}
 	}
 	ch := d.st.Chats[i]
-	if !allProviders && ch.Provider != model.ProviderClaude && ch.Provider != model.ProviderCodex {
+	if !allProviders && !h.legacyChatLocked(ch) {
 		return chatError{"unsupported", "this chat requires allProviders in hello.capabilities"}
 	}
 	w := d.workspace(ch.WorkspaceID)

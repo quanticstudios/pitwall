@@ -1339,7 +1339,7 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 	case sidebar.SetTabOptions:
 		u.send(proto.SetTabOptions{WorkspaceID: e.WorkspaceID, Pinned: e.Pinned, Color: e.Color})
 	case sidebar.SetInbox:
-		u.send(proto.SetTabInbox{WorkspaceID: e.WorkspaceID, Settled: e.Settled, SnoozedUntil: e.SnoozedUntil})
+		u.send(proto.SetTabInbox(e))
 	case sidebar.SetView:
 		u.setSidebarView(e.Inbox)
 	case sidebar.SetMachineLoad:

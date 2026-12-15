@@ -1,4 +1,4 @@
-18.145
+18.146
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -207,7 +207,7 @@ proto.SetOrigin{SessionID string; Origin model.Origin}
 proto.SetProjectAppearance{ProjectID string; Icon string; Color string}
 proto.SetSessionGroup{WorkspaceID string; GroupID string}
 proto.SetStatus{WorkspaceID string; Text string}
-proto.SetTabInbox{WorkspaceID string; Settled bool; SnoozedUntil time.Time}
+proto.SetTabInbox{WorkspaceID string; Settled bool; SnoozedUntil time.Time; Only proto.InboxField}
 proto.SetTabOptions{WorkspaceID string; Pinned bool; Color string}
 proto.Skillshare{Pane string; ID uint64; Cancel bool; Call skillshare.Call}
 proto.SkillshareResult{ID uint64; Step string; Done bool; Reply skillshare.Reply}

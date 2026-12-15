@@ -28,7 +28,16 @@ type SetTabInbox struct {
 	WorkspaceID  string
 	Settled      bool
 	SnoozedUntil time.Time
+	Only         InboxField // zero updates both fields, as before InboxPatchLevel
 }
+
+// InboxField selects one field even when its value is false or zero.
+type InboxField uint8
+
+const (
+	InboxSettled InboxField = iota + 1
+	InboxSnoozedUntil
+)
 
 func init() {
 	Messages = append(Messages, SetProjectAppearance{}, SetTabOptions{}, SetTabInbox{})

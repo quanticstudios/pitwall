@@ -192,7 +192,7 @@ func (s *Server) sidebarList(c *conn, sidebar Sidebar, typ, id string, f sidebar
 	}
 
 	state := sidebar.SidebarState()
-	chats := filterChats(state.Chats, c.allProviders)
+	chats := s.sidebarChats(state.Chats, c.allProviders)
 	data := map[string]any{}
 	if typ == "listSettled" {
 		chats = slices.DeleteFunc(chats, func(ch model.Chat) bool {
@@ -221,6 +221,15 @@ func (c settledCursor) compare(other settledCursor) int {
 	return cmp.Or(other.At.Compare(c.At), cmp.Compare(c.ID, other.ID))
 }
 
+func (s *Server) sidebarChats(chats []model.Chat, allProviders bool) []model.Chat {
+	if !allProviders {
+		if index, ok := s.Chats.(legacyChatIndex); ok {
+			return index.LegacyList(false)
+		}
+	}
+	return filterChats(chats, allProviders)
+}
+
 func (s *Server) sidebarEntries(chats []model.Chat, metadata map[string]SidebarEntry, rich bool) []listed {
 	entries := s.entriesFor(chats, rich)
 	for i := range entries {
@@ -247,7 +256,7 @@ func (f *sidebarFeed) frames(state SidebarState, load *MachineLoad, visible []mo
 		f.notice = state.Notice
 		frames = append(frames, mustJSON(map[string]any{"type": "notice", "notice": f.notice}))
 	}
-	if full || !sameValue(f.load, load) {
+	if full || !sameLoad(f.load, load) {
 		f.load = load
 		frames = append(frames, mustJSON(map[string]any{"type": "machineLoadChanged", "load": f.load}))
 	}
@@ -292,4 +301,14 @@ func sameValue[T comparable](a, b *T) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+// sameLoad ignores the sampler sequence, which advances even on an idle host.
+func sameLoad(a, b *MachineLoad) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	left, right := *a, *b
+	left.Seq, right.Seq = 0, 0
+	return left == right
 }

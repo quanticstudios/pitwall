@@ -436,16 +436,18 @@ func loadDetailEqual(a, b *model.MachineLoadDetail) bool {
 		slices.Equal(a.TopUsers, b.TopUsers)
 }
 
-func loadEqual(a, b *model.MachineLoad) bool {
+func loadMetricsEqual(a, b *model.MachineLoad) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
 	return a.CPU == b.CPU &&
 		a.Mem == b.Mem &&
 		a.DiskFree == b.DiskFree &&
-		a.CPUPegged == b.CPUPegged &&
-		a.Seq == b.Seq &&
-		loadDetailEqual(a.Detail, b.Detail)
+		a.CPUPegged == b.CPUPegged
+}
+
+func loadEqual(a, b *model.MachineLoad) bool {
+	return loadMetricsEqual(a, b) && (a == nil || a.Seq == b.Seq && loadDetailEqual(a.Detail, b.Detail))
 }
 
 // setLoad stores load in d.st.Load and wakes GUI clients when the reading
@@ -458,20 +460,20 @@ func (d *Daemon) setLoad(load model.MachineLoad) {
 	if d.closing {
 		return
 	}
-	if !load.HasData() {
-		if d.st.Load == nil {
-			return
-		}
-		d.st.Load = nil
-	} else {
-		if d.st.Load != nil && loadEqual(d.st.Load, &load) {
-			return
-		}
-		v := load
-		d.st.Load = &v
+	var next *model.MachineLoad
+	if load.HasData() {
+		next = &load
 	}
+	prev := d.st.Load
+	if loadEqual(prev, next) {
+		return
+	}
+	d.st.Load = next
 	for c := range d.clients {
 		c.push(func() { c.state = true })
+	}
+	if loadMetricsEqual(prev, next) {
+		return
 	}
 	for s := range d.listSinks {
 		if sink, ok := s.(interface{ LoadChanged() }); ok {

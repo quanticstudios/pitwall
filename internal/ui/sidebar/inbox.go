@@ -19,18 +19,14 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// SetInbox settles or unsettles a tab and snoozes it until SnoozedUntil,
-// zero to wake it: proto.SetTabInbox.
-type SetInbox struct {
-	WorkspaceID  string
-	Settled      bool
-	SnoozedUntil time.Time
-}
+// SetInbox updates the inbox fields changed by the sidebar action.
+type SetInbox proto.SetTabInbox
 
 // SetView is a click on the header's inbox button: show the inbox, or
 // the tree with Inbox false. The sidebar has switched already; the window
@@ -191,8 +187,12 @@ type shelf struct {
 	until           time.Time // snoozed until; zero for awake
 }
 
-func shelfOf(w model.Workspace) shelf {
-	return shelf{w.Pinned, !w.Settled.IsZero(), w.SnoozedUntil}
+func shelfOf(w model.Workspace, now time.Time) shelf {
+	until := w.SnoozedUntil
+	if !until.After(now) {
+		until = time.Time{}
+	}
+	return shelf{w.Pinned, !w.Settled.IsZero(), until}
 }
 
 // apply is sh after vb: the tab lands in the section vb names, Active for
@@ -210,13 +210,20 @@ func (sh shelf) apply(vb verb) shelf {
 }
 
 // shelfEvents are the events that take tab w to shelf to.
-func shelfEvents(w model.Workspace, to shelf) []Event {
+func shelfEvents(w model.Workspace, to shelf, now time.Time) []Event {
 	var out []Event
 	if w.Pinned != to.pinned {
 		out = append(out, SetTabOptions{WorkspaceID: w.ID, Pinned: to.pinned, Color: w.Color})
 	}
-	if from := shelfOf(w); from.settled != to.settled || !from.until.Equal(to.until) {
+	from := shelfOf(w, now)
+	settle, snooze := from.settled != to.settled, !from.until.Equal(to.until)
+	switch {
+	case settle && snooze:
 		out = append(out, SetInbox{WorkspaceID: w.ID, Settled: to.settled, SnoozedUntil: to.until})
+	case settle:
+		out = append(out, SetInbox{WorkspaceID: w.ID, Settled: to.settled, Only: proto.InboxSettled})
+	case snooze:
+		out = append(out, SetInbox{WorkspaceID: w.ID, SnoozedUntil: to.until, Only: proto.InboxSnoozedUntil})
 	}
 	return out
 }
@@ -480,18 +487,18 @@ func (s *Sidebar) reshelve(v *view, ids []string, what string, change func(id st
 				continue
 			}
 			seen[id] = true
-			from := shelfOf(*w)
+			from := shelfOf(*w, s.now)
 			to := change(fid, from)
 			if id != fid {
 				to.pinned = from.pinned
 			}
-			s.events = append(s.events, shelfEvents(*w, to)...)
+			s.events = append(s.events, shelfEvents(*w, to, s.now)...)
 			after := *w
 			after.Pinned, after.Settled, after.SnoozedUntil = to.pinned, time.Time{}, to.until
 			if to.settled {
 				after.Settled = s.now
 			}
-			back = append(back, shelfEvents(after, from)...)
+			back = append(back, shelfEvents(after, from, s.now)...)
 			if from.pinned != to.pinned && w.Parent == "" {
 				places = append(places, placeOf(v, *w))
 			}

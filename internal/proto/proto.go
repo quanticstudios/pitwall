@@ -376,7 +376,9 @@ const Version = 18
 // Level 144 added Profile on ChatNew (ENG-3861).
 //
 // Level 145 added Workspace.AutoSettleOptOut.
-const Level = 145
+//
+// Level 146 added SetTabInbox.Only for single-field inbox updates.
+const Level = 146
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -672,6 +674,9 @@ const FormLevel = 53
 // InboxLevel added SetTabInbox.
 const InboxLevel = 49
 
+// InboxPatchLevel added SetTabInbox.Only.
+const InboxPatchLevel = 146
+
 // ImageLevel added images: Image, ImageResult and the placements on frames.
 const ImageLevel = 48
 
@@ -789,6 +794,9 @@ func Since(msg any) int {
 	case Commands, CommandResult:
 		return CommandsLevel
 	case SetTabInbox:
+		if m.Only != 0 {
+			return InboxPatchLevel
+		}
 		return InboxLevel
 	case Image, ImageResult:
 		return ImageLevel

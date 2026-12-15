@@ -22,7 +22,17 @@ func (d *Daemon) setTabInbox(m proto.SetTabInbox) error {
 	if w == nil {
 		return fmt.Errorf("no workspace %s", m.WorkspaceID)
 	}
-	d.updateTabInbox(w, &m.Settled, &m.SnoozedUntil, nil, time.Now())
+	settled, snoozedUntil := &m.Settled, &m.SnoozedUntil
+	switch m.Only {
+	case 0:
+	case proto.InboxSettled:
+		snoozedUntil = nil
+	case proto.InboxSnoozedUntil:
+		settled = nil
+	default:
+		return fmt.Errorf("unknown inbox field %d", m.Only)
+	}
+	d.updateTabInbox(w, settled, snoozedUntil, nil, time.Now())
 	return nil
 }
 

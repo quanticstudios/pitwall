@@ -167,7 +167,7 @@ func allMessages() []any {
 		Error{Message: "boom"},
 		SetProjectAppearance{ProjectID: "p", Icon: "code", Color: "sky"},
 		SetTabOptions{WorkspaceID: "w", Pinned: true, Color: "teal"},
-		SetTabInbox{WorkspaceID: "w", Settled: true, SnoozedUntil: now},
+		SetTabInbox{WorkspaceID: "w", Only: InboxSnoozedUntil},
 		ReopenTab{ID: "c", AtRoot: true},
 		ForgetTab{ID: "c"},
 		OpenForm{ID: "f", Pane: "a", Spec: "<form/>", Update: true},

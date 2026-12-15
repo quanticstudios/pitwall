@@ -242,6 +242,19 @@ func (b *backend) Send(msg any) error {
 		b.tree = proto.WorktreeInfo{}
 	}
 	level := b.link.Level
+	// Older peers require both inbox values. Use the owning daemon's
+	// latest state, which may be on another host in a shared window.
+	if inbox, ok := msg.(proto.SetTabInbox); ok && inbox.Only != 0 && level < proto.InboxPatchLevel {
+		if w := b.state.Workspace(inbox.WorkspaceID); w != nil {
+			switch inbox.Only {
+			case proto.InboxSettled:
+				inbox.SnoozedUntil, inbox.Only = w.SnoozedUntil, 0
+			case proto.InboxSnoozedUntil:
+				inbox.Settled, inbox.Only = !w.Settled.IsZero(), 0
+			}
+			msg = inbox
+		}
+	}
 	// why: a daemon below proto.Level 1 drops the connection on a message
 	// type it does not know.
 	if need := proto.Since(msg); need > level {

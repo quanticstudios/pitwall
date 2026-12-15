@@ -267,10 +267,14 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	} else {
 		c.nc.SetReadDeadline(time.Time{})
 	}
+	caps := s.capabilities(c.lines)
+	if _, ok := s.Chats.(Sidebar); ok && c.sidebar {
+		caps = append(caps, sidebarCommands...)
+	}
 	err = s.send(c, map[string]any{
 		"type": "welcome", "protocol": Protocol, "deltaVersion": DeltaVersion,
 		"server":       map[string]string{"name": "pitwall", "version": s.Version},
-		"capabilities": s.withGit(c, s.capabilities(c.lines, c.sidebar)),
+		"capabilities": s.withGit(c, caps),
 	})
 	return h.Client.Name, err
 }
@@ -291,7 +295,7 @@ func (s *Server) check(token string) bool {
 }
 
 // capabilities are the commands this server accepts.
-func (s *Server) capabilities(lines, sidebar bool) []string {
+func (s *Server) capabilities(lines bool) []string {
 	out := []string{}
 	if s.Chats != nil {
 		out = append([]string{"subscribeSessions", "unsubscribeSessions", "subscribe", "unsubscribe"}, commands...)
@@ -310,9 +314,6 @@ func (s *Server) capabilities(lines, sidebar bool) []string {
 	}
 	if _, ok := s.Chats.(Forge); ok {
 		out = append(out, forgeCommands...)
-	}
-	if _, ok := s.Chats.(Sidebar); ok && sidebar {
-		out = append(out, sidebarCommands...)
 	}
 	if s.Fleet != nil {
 		out = append(out, fleetReads...)

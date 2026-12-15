@@ -108,7 +108,7 @@ each check's detail in the session list ([prChecks](#prchecks)).
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR", "queryWorktree", "listOrphanWorktrees", "worktreeConfig", "setWorktreeConfig", "listTranscripts", "importTranscript", "moveWorkspace", "mergePR", "setInbox", "moveSession", "moveGroup", "markRead", "listSettled", "dismissNotice", "machineLoad"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR", "queryWorktree", "listOrphanWorktrees", "worktreeConfig", "setWorktreeConfig", "listTranscripts", "importTranscript", "moveWorkspace", "setInbox", "moveSession", "moveGroup", "markRead", "listSettled", "dismissNotice", "machineLoad"]}
 ```
 
 `capabilities` lists the command types and optional features this
@@ -2611,8 +2611,9 @@ the notification history.
 `diskFree` are integer percentages, with `-1` for a missing metric.
 `cpuPegged` reports sustained CPU saturation. `seq` is the sampler's
 sequence number. The command returns `unsupported` when no sample is
-available. Subscribers get `machineLoadChanged` on subscription and
-when the sample changes, with `load: null` when unavailable.
+available. Subscribers get `machineLoadChanged` on subscription and when
+availability, a percentage, or `cpuPegged` changes. The push uses `load: null`
+when unavailable.
 
 ```json
 {"type": "machineLoad", "id": "36"}
@@ -2666,7 +2667,7 @@ WebSocket implementation of it. This is the mapping, member by member.
 | --- | --- | --- |
 | `listSessions(query?)` | `listSessions` | aide filters by `query` itself. `TaskLibrarySnapshot`'s notification settings stay aide's. `projectName`, `workspaceName` and `branchName` come from joining `workspaceId` with `listProjects`. `pinned` is the chat's (`pin`). `unread` and `readActivityKey` come from [sidebar state](#sidebar-state). |
 | `subscribeSessionList` | `subscribeSessions`, `unsubscribeSessions` | the listener runs on `sessions` and `sessionsChanged` |
-| `updateSession(id, {archived, title, pinned})` | `archive`, `unarchive`, `rename`, `pin` | `readActivityKey` has no command in v1 |
+| `updateSession(id, {archived, title, pinned, readActivityKey})` | `archive`, `unarchive`, `rename`, `pin`, `markRead` | Send `readActivityKey` with `markRead` after opting in to [sidebar state](#sidebar-state). |
 | `subscribeSession` | `subscribe`, `unsubscribe` | `deltas` and `removed` become `ManagedSessionUpdate`s |
 | `getSessions` | `listSessions`, then `read` per chat | |
 | `getSavedSession` | `read` with `after: 0` | works on archived chats |

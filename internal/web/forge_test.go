@@ -127,7 +127,7 @@ func TestForge(t *testing.T) {
 // commands.
 func TestNoForge(t *testing.T) {
 	s := &Server{Chats: newFakeChats(t)}
-	if caps := s.capabilities(false, false); slices.Contains(caps, "mergePR") {
+	if caps := s.capabilities(false); slices.Contains(caps, "mergePR") {
 		t.Fatalf("capabilities %v", caps)
 	}
 	if e := s.entriesFor([]model.Chat{{ID: "a", WorkspaceID: "w"}}, true); e[0].PR != nil {

@@ -55,6 +55,7 @@ takes `--dry-run`.
 - Web clients can receive chat notifications, mark activity read, and dismiss daemon notices. (ENG-3862)
 - The web protocol streams branch stats, dev servers, and aggregate host load. (ENG-3862)
 - Web chat lists push live workspace branch and path changes. (ENG-3862)
+- Desktop inbox actions preserve unrelated inbox fields, and web load pushes follow changes in aggregate metrics. (ENG-3862)
 
 ## v0.5.8
 

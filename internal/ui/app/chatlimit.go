@@ -99,10 +99,13 @@ func limitMessage(action, id string, ws *model.Workspace, q *session.QueuedInput
 		}
 		return proto.CancelResume{Pane: id}
 	case panel.LimitSnooze, panel.LimitWake:
+		if ws == nil {
+			return nil
+		}
 		if action == panel.LimitWake {
 			at = time.Time{}
 		}
-		return proto.SetTabInbox{WorkspaceID: ws.ID, Settled: !ws.Settled.IsZero(), SnoozedUntil: at}
+		return proto.SetTabInbox{WorkspaceID: ws.ID, SnoozedUntil: at, Only: proto.InboxSnoozedUntil}
 	}
 	return nil
 }
