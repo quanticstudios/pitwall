@@ -1543,7 +1543,7 @@ func TestWebProviderSwitchPreservesServiceTier(t *testing.T) {
 			model.Provider("acp:demo"): acpProv,
 		}
 	})
-	c := dialWeb(t, addr, "aide")
+	c, _ := dialWebHello(t, addr, "aide", webToken, "allProviders") // switches to an ACP provider
 	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "serviceTier": "fast"})
 	if r["ok"] != true {
 		t.Fatalf("start: %v", r)
@@ -2082,7 +2082,7 @@ func TestWebCodexCompactAndGoal(t *testing.T) {
 			model.Provider("acp:demo"): acpProv,
 		}
 	})
-	c := dialWeb(t, addr, "aide")
+	c, _ := dialWebHello(t, addr, "aide", webToken, "allProviders") // starts an ACP chat
 	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "codex"})
 	if r["ok"] != true {
 		t.Fatalf("start codex: %v", r)

@@ -99,6 +99,15 @@ func (s *Server) extraChatCapabilities() []string {
 }
 
 func (s *Server) extraChatCommand(c *conn, typ, id string, msg []byte) bool {
+	if !c.allProviders && (typ == "limitResume" || typ == "suggest" || typ == "listModels" || slices.Contains(slashControlCommands, typ) || slices.Contains(stopControlCommands, typ)) {
+		var m struct {
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(msg, &m) == nil && m.SessionID != "" && s.chatUsesNewProvider(m.SessionID) {
+			c.reply(result(id, "unsupported", fmt.Sprintf("session %s uses a provider outside claude and codex: announce \"allProviders\" in hello.capabilities", m.SessionID)))
+			return true
+		}
+	}
 	if typ == "limitResume" {
 		lr, isLR := s.Chats.(LimitResumeControls)
 		if !isLR {
