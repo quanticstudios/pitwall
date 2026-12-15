@@ -221,10 +221,11 @@ func TestPushAsksNoOne(t *testing.T) {
 	}
 }
 
-// TestCommitKeepsIndex: a selective commit git refuses, here for an empty
-// message, leaves a partly staged file staged as it was and an
-// intent-to-add entry in place, and a file something else stages while
-// the commit runs stays staged, whether the commit is refused or made.
+// TestCommitKeepsIndex: a selective commit git refuses, here because the
+// branch is locked, leaves a partly staged file staged as it was, an
+// intent-to-add entry in place, no entry for the new file it named, and a
+// file something else staged while it ran staged. A blank message is
+// refused before anything is written.
 func TestCommitKeepsIndex(t *testing.T) {
 	gitIdentity(t)
 	dir := repo(t)
@@ -235,27 +236,34 @@ func TestCommitKeepsIndex(t *testing.T) {
 	writeFile(t, dir, "planned.txt", "later\n")
 	runGit(t, dir, "add", "--intent-to-add", "planned.txt")
 	writeFile(t, dir, "other.txt", "theirs\n")
+	writeFile(t, dir, "new.txt", "new\n")
 	before := runGit(t, dir, "ls-files", "--stage", "--", "file.txt", "planned.txt")
-	// Something else stages other.txt just before git commit runs: the
+	if _, err := CommitPaths(context.Background(), dir, "fix", "   \n", []string{"new.txt"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("blank message: %v", err)
+	}
+	// Something else stages other.txt just before git commit runs (the
 	// check meets the commit's arguments twice, the second time right
-	// before it starts.
+	// before it starts), and the branch's lock makes git refuse it.
+	lock := filepath.Join(dir, ".git", "refs", "heads", "fix.lock")
 	commits := 0
 	ctx := WithCheck(context.Background(), func(argv []string) error {
 		if argv[1] == "commit" {
 			if commits++; commits == 2 {
 				runGit(t, dir, "add", "other.txt")
+				writeFile(t, dir, ".git/refs/heads/fix.lock", "")
 			}
 		}
 		return nil
 	})
-	if _, err := CommitPaths(ctx, dir, "fix", "   \n", []string{"file.txt"}); err == nil {
-		t.Fatal("a commit with an empty message went through")
+	if _, err := CommitPaths(ctx, dir, "fix", "file\n", []string{"file.txt", "new.txt"}); err == nil {
+		t.Fatal("a commit on a locked branch went through")
 	}
+	os.Remove(lock)
 	if after := runGit(t, dir, "ls-files", "--stage", "--", "file.txt", "planned.txt"); after != before {
 		t.Fatalf("index went from %q to %q", before, after)
 	}
-	if st := runGit(t, dir, "status", "--porcelain"); !strings.Contains(st, " A planned.txt") || !strings.Contains(st, "A  other.txt") {
-		t.Fatalf("status %q, want planned.txt intent-to-add and other.txt staged", st)
+	if st := runGit(t, dir, "status", "--porcelain"); !strings.Contains(st, " A planned.txt") || !strings.Contains(st, "A  other.txt") || !strings.Contains(st, "?? new.txt") {
+		t.Fatalf("status %q, want planned.txt intent-to-add, other.txt staged, new.txt untracked", st)
 	}
 
 	// Made, the commit takes file.txt as on disk and leaves the rest staged.
@@ -267,6 +275,36 @@ func TestCommitKeepsIndex(t *testing.T) {
 	}
 	if st := runGit(t, dir, "status", "--porcelain"); !strings.Contains(st, "A  other.txt") || !strings.Contains(st, " A planned.txt") {
 		t.Fatalf("status after the commit %q", st)
+	}
+}
+
+// TestCommitRefusesPaths: a folder, a path skipped by a sparse checkout
+// and a path git neither tracks nor would add are invalid, and nothing is
+// written: a folder's staged file whose disk copy is gone keeps its
+// staged content.
+func TestCommitRefusesPaths(t *testing.T) {
+	gitIdentity(t)
+	dir := repo(t)
+	os.Mkdir(filepath.Join(dir, "dir"), 0o755)
+	writeFile(t, dir, "dir/f.txt", "one\n")
+	writeFile(t, dir, "far.txt", "far\n")
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-q", "-m", "files")
+	writeFile(t, dir, "dir/f.txt", "staged\n")
+	runGit(t, dir, "add", "dir/f.txt")
+	os.RemoveAll(filepath.Join(dir, "dir"))
+	runGit(t, dir, "update-index", "--skip-worktree", "far.txt")
+	writeFile(t, dir, "file.txt", "changed\n")
+	writeFile(t, dir, "ignored.log", "x\n")
+	writeFile(t, dir, ".git/info/exclude", "*.log\n")
+	head, index := runGit(t, dir, "rev-parse", "HEAD"), runGit(t, dir, "ls-files", "--stage")
+	for _, paths := range [][]string{{"dir"}, {"file.txt", "far.txt"}, {"ignored.log"}, {"gone.txt"}} {
+		if _, err := CommitPaths(context.Background(), dir, "main", "m\n", paths); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%q: %v, want invalid", paths, err)
+		}
+		if runGit(t, dir, "rev-parse", "HEAD") != head || runGit(t, dir, "ls-files", "--stage") != index {
+			t.Fatalf("%q changed HEAD or the index", paths)
+		}
 	}
 }
 

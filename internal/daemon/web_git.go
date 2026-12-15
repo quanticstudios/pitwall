@@ -248,7 +248,7 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		h.d.mu.Unlock()
 	}()
 	if r.Type == "mergePR" && r.DeleteBranch {
-		return nil, chatError{"unsupported", "deleteBranch: GitHub cannot delete a branch only while it is at the merged commit, so pitwall deletes none; turn on the repository's automatic branch deletion, or delete it after the merge"}
+		return nil, chatError{"unsupported", "deleteBranch: GitHub's REST delete-ref endpoint takes no expected commit, so pitwall deletes no branch; turn on the repository's automatic branch deletion, or delete it after the merge"}
 	}
 	if r.Type == "createPR" {
 		if branch == "" || branch == gitstat.OriginDefaultBranch(ctx, dir) || slices.Contains([]string{"main", "master"}, branch) {
@@ -396,6 +396,8 @@ func gitError(err error) error {
 		return answered
 	case errors.Is(err, context.DeadlineExceeded):
 		return chatError{"timeout", "git did not finish in time"}
+	case errors.Is(err, gitstat.ErrInvalid):
+		return chatError{"invalid", err.Error()}
 	}
 	return chatError{"conflict", userInfo.ReplaceAllString(err.Error(), "://")}
 }

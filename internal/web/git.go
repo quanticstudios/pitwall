@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 )
 
 // GitScope is the capability a connection with git writes is welcomed with.
@@ -139,7 +140,7 @@ func (r *GitRequest) check() string {
 		if r.ExpectedBranch == "" {
 			return r.Type + " needs the expectedBranch the client shows"
 		}
-		if r.Type == "gitCommit" && r.Message == "" {
+		if r.Type == "gitCommit" && strings.TrimSpace(r.Message) == "" {
 			return "gitCommit needs a message"
 		}
 	case "createPR":

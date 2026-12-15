@@ -1373,8 +1373,9 @@ nothing merges. It also takes options:
 
 `method` is `merge`, `squash` or `rebase` in place of `[git]
 merge_method`. `auto` merges once the checks pass (`gh pr merge --auto`).
-`deleteBranch: true` answers `unsupported`, and nothing merges: GitHub
-has no way to delete a branch only while it is still at the merged
+`deleteBranch: true` answers `unsupported`, and nothing merges: GitHub's
+REST endpoint that deletes a ref takes no expected commit, so it cannot
+delete a branch only while it is still at the merged
 commit, and a push after the merge would be lost. Turn on the
 repository's automatic branch deletion, or delete the branch after the
 merge.
@@ -2053,12 +2054,16 @@ pitwall refuses one that leaves the repository, through `..` or a
 symbolic link. `gitStage` stages paths as they are on disk, a deleted one
 as gone; with `unstage` it puts them back as HEAD has them. `gitCommit`
 with `paths` commits those paths as they are on disk and leaves anything
-else staged as it is; without `paths` it commits what is staged. git
-commits those paths from an index of its own (`git commit --only`) and
-changes the real one for them only once the commit is made, so a commit
-git refuses, such as one with an empty message, leaves the index as it
-was. A new file it names joins the index first as intent-to-add (`git add
--N`) and stays so. It refuses when the checkout is not on `expectedBranch`, the branch the
+else staged as it is; without `paths` it commits what is staged. Each
+path must name one file: one the index has, or a new one git would add
+(not ignored). A folder, a file with a merge conflict, one a sparse
+checkout skips and one git does not know answer `invalid`, as does a
+message that is only whitespace, and nothing is written. git commits the
+paths from an index of its own (`git commit --only`) and changes the real
+one for them only once the commit is made. A new file joins the index
+first as intent-to-add (`git add -N`); when git refuses the commit,
+pitwall takes that entry out again if it is still intent-to-add, so the
+index is as it was. It refuses when the checkout is not on `expectedBranch`, the branch the
 client shows. A repository whose own config sets a filter (`git-crypt`)
 refuses both: do that in a terminal.
 
