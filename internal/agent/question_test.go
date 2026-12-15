@@ -310,4 +310,147 @@ func TestClaudeQuestion21339Header(t *testing.T) {
 	if got := ReadQuestion(model.ProviderClaude, prose); got != nil {
 		t.Errorf("prose without rule matched as question: %+v", got)
 	}
+
+	// A prompt mentioning "Tab or Enter to select?" is not mistaken for the footer,
+	// while a real Tab footer closes the question.
+	tabPrompt := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask · Shortcut",
+		"",
+		"  │ Tab or Enter to select?",
+		"  ❯ 1. Tab",
+		"    2. Enter",
+		"",
+		"  Tab to switch · ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, tabPrompt); got == nil || got.Prompt != "Tab or Enter to select?" || len(got.Options) != 2 {
+		t.Fatalf("tab prompt = %+v, want prompt preserved with 2 options", got)
+	}
+
+	// A 2.1.339 prompt ending in │ is not discarded as a preview box row, with or without a preview box.
+	barPrompt := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask · Delimiter",
+		"",
+		"  │ Should the delimiter be │",
+		"  ❯ 1. Yes",
+		"    2. No",
+		"",
+		"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, barPrompt); got == nil || got.Prompt != "Should the delimiter be │" {
+		t.Fatalf("trailing bar prompt = %+v, want prompt ending in │", got)
+	}
+	barWithPreview := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask · Delimiter                 ┌────────────────┐",
+		"                                  │ preview line 1 │",
+		"  │ Should the delimiter be │     │ preview line 2 │",
+		"  ❯ 1. Yes                        │ preview line 3 │",
+		"    2. No                         └────────────────┘",
+		"",
+		"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, barWithPreview); got == nil || got.Prompt != "Should the delimiter be │" || len(got.Options) != 2 || got.Options[0].Label != "Yes" {
+		t.Fatalf("trailing bar with preview = %+v", got)
+	}
+
+	// An ordinary question whose first option is "Submit answers" must not be read as a review page.
+	ordinarySubmit := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask  Action  Confirm  Submit",
+		"",
+		"  │ What should the button do?",
+		"  ❯ 1. Submit answers",
+		"    2. Save draft",
+		"    3. Type something else",
+		"",
+		"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, ordinarySubmit); got == nil || got.Review || got.Index != 0 || !got.CanNext || len(got.Options) != 2 {
+		t.Fatalf("ordinary Submit answers option = %+v, want non-review question", got)
+	}
+	ordinaryTwoOpts := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask  Action  Confirm  Submit",
+		"",
+		"  │ What should the button do?",
+		"  ❯ 1. Submit answers",
+		"    2. Cancel",
+		"",
+		"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, ordinaryTwoOpts); got == nil || got.Review || got.Index != 0 || !got.CanNext {
+		t.Fatalf("ordinary 2-option Submit answers/Cancel = %+v, want non-review question", got)
+	}
+
+	// A review page without "Review your answers" (e.g. short pane) is still detected
+	// when the header has a Submit tab, Q/A summary rows, and Submit answers / Cancel.
+	shortReview := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask  OAuth  Passkeys  Submit",
+		"",
+		"   ● Which OAuth providers?",
+		"     → Google only",
+		"   ● Keep passkeys?",
+		"     → Keep",
+		"",
+		"  ❯ 1. Submit answers",
+		"    2. Cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, shortReview); got == nil || !got.Review || got.Index != 2 || got.CanNext || got.ReviewAns["Which OAuth providers?"] != "Google only" || got.ReviewAns["Keep passkeys?"] != "Keep" {
+		t.Fatalf("review without title = %+v", got)
+	}
+
+	// Alternate 2.1.339 multi-tab headers: dot-separated multi with Submit,
+	// dot-separated overflow with →, space-separated overflow with →, and single-visible →.
+	for _, tc := range []struct {
+		name     string
+		header   string
+		wantTabs []string
+		canBack  bool
+		canNext  bool
+	}{
+		{"dot multi submit", "  Ask · OAuth  Passkeys  Submit", []string{"OAuth", "Passkeys"}, true, true},
+		{"dot multi arrow", "  Ask · OAuth  Passkeys  →", []string{"OAuth", "Passkeys"}, true, true},
+		{"space multi arrow", "  Ask  OAuth  Passkeys  →", []string{"OAuth", "Passkeys"}, true, true},
+		{"space single arrow", "  Ask  OAuth  →", []string{"OAuth"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := []string{
+				"────────────────────────────────────────────────────────────────────────────────",
+				tc.header,
+				"",
+				"  │ Pick one?",
+				"  ❯ 1. Alpha",
+				"    2. Beta",
+				"",
+				"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+			}
+			got := ReadQuestion(model.ProviderClaude, gridOf(rows...))
+			if got == nil || got.CanBack != tc.canBack || got.CanNext != tc.canNext || len(got.Tabs) != len(tc.wantTabs) {
+				t.Fatalf("ReadQuestion(%q) = %+v, want CanBack=%v CanNext=%v tabs=%v", tc.header, got, tc.canBack, tc.canNext, tc.wantTabs)
+			}
+			for i, want := range tc.wantTabs {
+				if got.Tabs[i].Label != want {
+					t.Errorf("tab[%d] = %q, want %q", i, got.Tabs[i].Label, want)
+				}
+			}
+		})
+	}
+
+	// An arrow-only header without a Submit tab does not trigger the submit-tab review fallback.
+	arrowOnly := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask  OAuth  Passkeys  →",
+		"",
+		"   ● Which OAuth providers?",
+		"     → Google only",
+		"",
+		"  ❯ 1. Submit answers",
+		"    2. Cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, arrowOnly); got != nil {
+		t.Fatalf("arrow-only header without Submit or footer matched as review: %+v", got)
+	}
 }

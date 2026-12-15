@@ -85,7 +85,7 @@ func menuHint(line string) bool {
 			return true
 		}
 	}
-	return (strings.HasPrefix(low, "←/→") || strings.HasPrefix(low, "tab")) && strings.Contains(low, "enter to select")
+	return (strings.HasPrefix(low, "←/→") || strings.HasPrefix(low, "tab to ") || strings.HasPrefix(low, "tab/")) && strings.Contains(low, "· enter to select")
 }
 
 // cursorMenu finds a numbered list with a cursor at the bottom of g's screen

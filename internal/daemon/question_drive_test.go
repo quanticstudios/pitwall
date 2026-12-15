@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -256,38 +257,29 @@ func (f *fakeStepTUI) drawClaude() []string {
 		}
 		return "  "
 	}
+	tabs := make([]string, len(f.qs))
+	for i, q := range f.qs {
+		h := cmp.Or(q.Header, fmt.Sprintf("Q%d", i+1))
+		if f.askBar {
+			tabs[i] = h
+			continue
+		}
+		box := "☐"
+		if f.done[i] {
+			box = "☒"
+		}
+		tabs[i] = box + " " + h
+	}
 	var head string
-	if f.askBar {
-		var tabs []string
-		for i, q := range f.qs {
-			h := q.Header
-			if h == "" {
-				h = fmt.Sprintf("Q%d", i+1)
-			}
-			tabs = append(tabs, h)
-		}
-		if f.review {
-			head = "  Ask  " + strings.Join(tabs, "  ") + "  Submit"
-		} else {
-			head = "  Ask · " + tabs[0]
-		}
-	} else {
-		var tabs []string
-		for i, q := range f.qs {
-			box := "☐"
-			if f.done[i] {
-				box = "☒"
-			}
-			h := q.Header
-			if h == "" {
-				h = fmt.Sprintf("Q%d", i+1)
-			}
-			tabs = append(tabs, box+" "+h)
-		}
+	switch {
+	case f.askBar && f.review:
+		head = "  Ask  " + strings.Join(tabs, "  ") + "  Submit"
+	case f.askBar:
+		head = "  Ask · " + tabs[0]
+	case f.review:
+		head = "←  " + strings.Join(tabs, "  ") + "  ✔ Submit  →"
+	default:
 		head = " " + strings.Join(tabs, "  ")
-		if f.review {
-			head = "←  " + strings.Join(tabs, "  ") + "  ✔ Submit  →"
-		}
 	}
 	if f.page == len(f.qs) {
 		rows := []string{sep, head, "", "Review your answers", ""}
@@ -886,5 +878,94 @@ func TestPaneChatClaude21339MultiQuestionWithHeldFollowUp(t *testing.T) {
 	}
 	if tui.page != -1 || !reflect.DeepEqual(tui.ans, []string{"Google only", "Keep, optional (Recommended)"}) {
 		t.Fatalf("final answers = page %d %q", tui.page, tui.ans)
+	}
+}
+
+// TestPaneChatClaudeSyntheticMultiQuestionPreservesSteps: without a transcript,
+// advancing a Claude Code multi-question TUI to step 2 populates the second
+// question slot instead of overwriting the first card's prompt and options.
+func TestPaneChatClaudeSyntheticMultiQuestionPreservesSteps(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	qs := []session.Question{
+		{ID: "oauth", Header: "OAuth", Prompt: "Which OAuth providers should they get?", Options: []session.PromptOption{
+			{ID: "Google only", Label: "Google only"}, {ID: "Google and Microsoft", Label: "Google and Microsoft"},
+		}},
+		{ID: "passkeys", Header: "Passkeys", Prompt: "Do passkeys stay as an option?", Options: []session.PromptOption{
+			{ID: "Keep, optional (Recommended)", Label: "Keep, optional (Recommended)"}, {ID: "Drop passkeys", Label: "Drop passkeys"},
+		}},
+	}
+	tui := newFakeStepTUI(f.pane(0), model.ProviderClaude, qs)
+	tui.askBar = true
+	f.pane(0).mu.Lock()
+	f.pane(0).screen = tui.draw()
+	f.pane(0).mu.Unlock()
+
+	d.mu.Lock()
+	d.st.Panes[0].Provider = model.ProviderClaude
+	d.st.Activities = []model.Activity{{PaneID: "a", Provider: model.ProviderClaude, State: model.StateAwaitingInput, UpdatedAt: time.Now()}}
+	d.mu.Unlock()
+
+	pc, l, ok := d.paneChatOf("a")
+	if !ok {
+		t.Fatal("no pane chat")
+	}
+	sync := func() session.InputRequest {
+		t.Helper()
+		pc.mu.Lock()
+		pc.catchUp(l)
+		in := pc.snap.PendingUserInputs
+		pc.mu.Unlock()
+		if len(in) != 1 {
+			t.Fatalf("PendingUserInputs = %+v, want 1", in)
+		}
+		return in[0]
+	}
+
+	in := sync()
+	if in.Step == nil || *in.Step != 0 || len(in.Questions) != 2 || in.Questions[0].Prompt != qs[0].Prompt {
+		t.Fatalf("step 0 sync = %+v", in)
+	}
+
+	// Move to step 1 in the TUI without a transcript.
+	f.pane(0).mu.Lock()
+	tui.ans[0] = "Google only"
+	tui.done[0] = true
+	tui.page = 1
+	f.pane(0).screen = tui.draw()
+	f.pane(0).mu.Unlock()
+
+	in = sync()
+	if in.Step == nil || *in.Step != 1 {
+		t.Fatalf("step 1 sync: Step=%+v, want 1", in.Step)
+	}
+	if in.Questions[0].Prompt != qs[0].Prompt || len(in.Questions[0].Options) != 2 || in.Questions[0].Options[0].Label != "Google only" {
+		t.Fatalf("step 0 card overwritten: %+v", in.Questions[0])
+	}
+	if in.Questions[1].Prompt != qs[1].Prompt || len(in.Questions[1].Options) != 2 || in.Questions[1].Options[0].Label != "Keep, optional (Recommended)" {
+		t.Fatalf("step 1 card = %+v", in.Questions[1])
+	}
+
+	// Navigate back to step 0: card snaps back to 0 and keeps both questions intact.
+	f.pane(0).mu.Lock()
+	tui.page = 0
+	f.pane(0).screen = tui.draw()
+	f.pane(0).mu.Unlock()
+
+	in = sync()
+	if in.Step == nil || *in.Step != 0 || in.Questions[0].Prompt != qs[0].Prompt || in.Questions[1].Prompt != qs[1].Prompt {
+		t.Fatalf("back to step 0 = %+v", in)
+	}
+
+	// Advance to review page: both questions keep their prompts so ReviewAns maps both.
+	f.pane(0).mu.Lock()
+	tui.ans[1] = "Keep, optional (Recommended)"
+	tui.done[1] = true
+	tui.page = 2
+	f.pane(0).screen = tui.draw()
+	f.pane(0).mu.Unlock()
+
+	in = sync()
+	if in.Step == nil || *in.Step != 2 || !reflect.DeepEqual(in.Answered["q1"], []string{"Google only"}) || !reflect.DeepEqual(in.Answered["q2"], []string{"Keep, optional (Recommended)"}) {
+		t.Fatalf("review sync = %+v", in)
 	}
 }
