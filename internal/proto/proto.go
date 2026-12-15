@@ -363,7 +363,9 @@ const Version = 18
 //
 // Level 139 added Attachments and HasAttachments on ChatQueue so edit can
 // update queued attachments (ENG-3633).
-const Level = 139
+//
+// Level 140 added sample.Host.IOStall, from sector 0.1.10.
+const Level = 140
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
