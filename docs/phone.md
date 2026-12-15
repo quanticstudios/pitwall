@@ -665,7 +665,9 @@ the session is on several machines, Machine picks the one to start on.
 
 Start opens the tab as `pitwall new` does, or `pitwall worktree new` for a
 new worktree, with the same checks and the guard a preset asks for, and
-shows its chat. A worktree tab with a terminal gets a shell.
+shows its chat. A worktree tab with a terminal gets a shell. Configured
+worktree links can point to files and directories in the main checkout,
+including on Windows.
 
 A chat's menu, under its title pill, has Close tab, which asks for a second tap and ends what
 runs in the tab, and Restart for a tab whose command exited. Restart runs

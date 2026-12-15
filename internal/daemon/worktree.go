@@ -64,12 +64,16 @@ func prepareWorktreeFiles(main, tree string, s config.WorktreeSettings, created 
 	each := func(paths []string, do func(src, dst string, fi os.FileInfo) error) {
 		for _, rel := range paths {
 			src := filepath.Join(main, rel)
-			if _, err := root.Lstat(rel); err == nil {
+			_, dstErr := root.Lstat(rel)
+			if dstErr == nil {
 				continue
 			}
 			fi, err := os.Stat(src)
 			if errors.Is(err, os.ErrNotExist) {
 				continue
+			}
+			if err == nil && !errors.Is(dstErr, os.ErrNotExist) {
+				err = dstErr
 			}
 			if err == nil {
 				err = root.MkdirAll(filepath.Dir(rel), 0o755)
@@ -87,7 +91,7 @@ func prepareWorktreeFiles(main, tree string, s config.WorktreeSettings, created 
 		}
 	}
 	each(s.Copy, func(src, dst string, fi os.FileInfo) error { return copyFile(src, root, dst, fi) })
-	each(s.Link, func(src, dst string, _ os.FileInfo) error { return root.Symlink(src, dst) })
+	each(s.Link, func(src, dst string, _ os.FileInfo) error { return linkWorktreeFile(root, src, dst) })
 	return errors.Join(errs...)
 }
 

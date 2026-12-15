@@ -109,14 +109,19 @@ func TestPrepareWorktree(t *testing.T) {
 	put(main, "apps/web/.env", "WEB=1", 0o600)
 	put(main, "kept.env", "MAIN", 0o600)
 	put(tree, "kept.env", "MINE", 0o644)
-	put(main, "node_modules/x/index.js", "", 0o644)
+	put(tree, "blocked", "a file", 0o644)
+	if err := prepareWorktree(main, tree, config.WorktreeSettings{Copy: []string{"blocked/missing.env"}}); err != nil {
+		t.Fatalf("missing source should be skipped: %v", err)
+	}
+	put(main, "node_modules/x/index.js", "shared module", 0o644)
+	put(main, "shared/tool.conf", "shared config", 0o644)
 	put(main, "vendor/a", "", 0o644)
 	put(tree, "vendor/b", "", 0o644)
 	mkdir(t, filepath.Join(main, "data"))
 
 	err := prepareWorktree(main, tree, config.WorktreeSettings{
 		Copy: []string{".env", "apps/web/.env", ".env.local", "kept.env", "data"},
-		Link: []string{"node_modules", "vendor", "missing"},
+		Link: []string{"node_modules", "shared/tool.conf", "vendor", "missing"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "data: a folder") {
 		t.Errorf("err %v, want the folder reported", err)
@@ -135,6 +140,15 @@ func TestPrepareWorktree(t *testing.T) {
 	}
 	if to, err := os.Readlink(filepath.Join(tree, "node_modules")); err != nil || to != filepath.Join(main, "node_modules") {
 		t.Errorf("node_modules links to %q %v", to, err)
+	}
+	for name, want := range map[string]string{
+		"node_modules/x/index.js": "shared module",
+		"shared/tool.conf":        "shared config",
+	} {
+		data, err := os.ReadFile(filepath.Join(tree, name))
+		if err != nil || string(data) != want {
+			t.Errorf("read through worktree link %s: %q, %v", name, data, err)
+		}
 	}
 	if fi, err := os.Lstat(filepath.Join(tree, "vendor")); err != nil || !fi.IsDir() {
 		t.Errorf("the worktree's own vendor was replaced: %v %v", fi.Mode(), err)

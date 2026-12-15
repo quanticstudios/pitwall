@@ -26,6 +26,7 @@ takes `--dry-run`.
 
 - Web: session lists filter by saved provider history without opening chats. Host checks detect newly installed CLIs immediately. (ENG-3631)
 - `listProviders` reports the path, version, sign-in state, and any install or login hint for Claude Code, Codex, Antigravity (`agy`), Gemini CLI, and OpenCode. WebSocket `hostCheck` shares the 30-second CLI probe cache. Clients can start every detected provider with `allProviders` in `hello.capabilities`. (ENG-3631)
+- Windows worktrees can again follow links to files and directories in the main checkout. (ENG-3633)
 - Claude approvals: **allow always** now saves only the rules Claude marks for the project's `.claude/settings.local.json`, never the user-wide settings file; with no such rule it refuses and leaves the request open. (ENG-3633)
 - Web protocol now waits for Codex compaction before sending a prompt, follows Codex goal changes, and offers a read-only Codex permission mode. It also forwards MCP form answers, reports ACP effort options, and rolls back worktrees when startup checks refuse a chat. Existing Arke clients can continue to validate their frames with the v0.5.0 schema. (ENG-3633)
 - Web protocol approvals now keep Claude's permanent rules local to the project and report unsupported decisions on ACP and OpenCode. The paired phone web client supports bounded attachment uploads. Usage-limit schedules honor the global setting and clear when managed chats reload. File mentions outside Git skip hidden files, and Claude permission modes reflect managed policy. (ENG-3633)
