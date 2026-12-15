@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/crew"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
@@ -32,21 +33,27 @@ type workerCheck struct {
 	chat      *chat
 }
 
-// phoneWorkersLocked builds parentID's child workers for Tab.Workers under
-// d.mu, returning any screen/chat checks that must run after d.mu unlocks.
-func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string) ([]remote.Worker, []workerCheck) {
+// phoneWorkersLocked builds parentID's child workers and queued plan tasks for
+// Tab.Workers under d.mu, returning any screen/chat checks that must run after
+// d.mu unlocks.
+func (d *Daemon) phoneWorkersLocked(st *model.State, settings config.Settings, tabIdx int, parentID string) ([]remote.Worker, []workerCheck) {
 	rows := st.WorkRail(parentID, nil)
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	g := fleet.Build(fleet.Input{State: *st, Now: time.Now(), Orchestrator: parentID})
+	g := fleet.Build(fleet.Input{State: *st, Settings: settings, Now: time.Now(), Orchestrator: parentID})
 	lanesByWS := make(map[string]*fleet.Lane, len(rows))
+	var queuedLanes []*fleet.Lane
 	for _, l := range g.Lanes() {
+		if l.Queued {
+			queuedLanes = append(queuedLanes, l)
+			continue
+		}
 		if l.Workspace != "" {
 			lanesByWS[l.Workspace] = l
 		}
 	}
-	out := make([]remote.Worker, 0, len(rows))
+	if len(rows) == 0 && len(queuedLanes) == 0 {
+		return nil, nil
+	}
+	out := make([]remote.Worker, 0, len(rows)+len(queuedLanes))
 	var checks []workerCheck
 	for _, row := range rows {
 		rw := remote.Worker{Worker: row}
@@ -56,43 +63,21 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string
 			continue
 		}
 		w := st.Workspaces[wi]
-		rw.Role = w.Lane.Agent
-		rw.Face = w.Lane.Face
-		rw.Title = logs.Redact(cmp.Or(w.FleetMeta.Title, row.Name))
-		rw.Ticket = st.Ticket(w)
-		rw.Model, rw.Effort, rw.Driver = w.Lane.Model, w.Lane.Effort, w.Lane.Driver
-		rw.Timebox = w.Lane.Timebox
+		cw := crew.Worker{
+			Worker:  row,
+			Title:   cmp.Or(w.FleetMeta.Title, row.Name),
+			Ticket:  st.Ticket(w),
+			Agent:   w.Lane.Agent,
+			Face:    w.Lane.Face,
+			Model:   w.Lane.Model,
+			Effort:  w.Lane.Effort,
+			Driver:  w.Lane.Driver,
+			Timebox: w.Lane.Timebox,
+		}
 		if stats, ok := st.Stats[w.ID]; ok {
-			rw.Additions, rw.Deletions = stats.Additions, stats.Deletions
+			cw.Additions, cw.Deletions = stats.Additions, stats.Deletions
 		}
-		if fl := lanesByWS[w.ID]; fl != nil {
-			if fl.Title != "" {
-				rw.Title = logs.Redact(fl.Title)
-			}
-			if fl.Ticket != "" {
-				rw.Ticket = fl.Ticket
-			}
-			if fl.CurrentStage != "" && fl.CurrentStage != "done" {
-				rw.Role = fl.CurrentStage
-			} else if fl.Agent != "" {
-				rw.Role = fl.Agent
-			}
-			if fl.Face != nil {
-				rw.Face = fl.Face
-			}
-			rw.Model = cmp.Or(fl.Driver.Model, rw.Model)
-			rw.Effort = cmp.Or(fl.Driver.Effort, rw.Effort)
-			rw.Driver = cmp.Or(fl.Driver.Preset, rw.Driver)
-			rw.Stage = int(fl.Stage)
-			rw.Timebox = cmp.Or(fl.Timebox, rw.Timebox)
-			rw.Elapsed = fl.Elapsed
-			rw.StateSince = fl.StateSince
-			rw.Idle = string(fl.Idle)
-			rw.ReportLine = logs.Redact(fl.ReportLine)
-			rw.Silent = fl.Silent
-			rw.FailedChecks = redactStrings(fl.FailedChecks)
-			rw.Additions, rw.Deletions = fl.Additions, fl.Deletions
-		}
+		crew.ApplyFleetLane(&cw, lanesByWS[w.ID])
 		var wf *model.Form
 		for i := range d.st.Forms {
 			if d.st.Forms[i].Waits && d.st.Forms[i].WorkspaceID == w.ID {
@@ -110,11 +95,19 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string
 		act := model.Aggregate(acts)
 
 		var paneID, chatID string
-		var prov model.Provider
+		prov := cw.Provider
 		if w.Chat != "" {
 			chatID = w.Chat
 			if ci := slices.IndexFunc(d.st.Chats, func(c model.Chat) bool { return c.ID == w.Chat }); ci >= 0 {
-				prov = d.st.Chats[ci].Provider
+				c := d.st.Chats[ci]
+				prov = cmp.Or(c.Provider, prov)
+				if c.Model != "" {
+					if c.Model != cw.Model {
+						cw.Effort = c.Effort
+					}
+					cw.Model = c.Model
+				}
+				cw.Effort = cmp.Or(c.Effort, cw.Effort)
 			}
 		} else {
 			switch {
@@ -135,21 +128,24 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string
 				}
 			}
 			if paneID != "" {
-				prov = d.paneProvider(paneID)
+				prov = cmp.Or(prov, d.paneProvider(paneID))
 			}
 		}
 		if prov == "" && act != nil {
 			prov = act.Provider
 		}
-		rw.Pane, rw.Chat, rw.Agent = paneID, chatID, string(prov)
-		if paneID != "" && rw.Model == "" {
+		if paneID != "" {
 			for _, p := range d.st.Panes {
 				if p.ID == paneID {
-					rw.Model, rw.Effort = p.Model, cmp.Or(rw.Effort, p.Effort)
+					cw.Model = cmp.Or(cw.Model, p.Model)
+					cw.Effort = cmp.Or(cw.Effort, p.Effort)
 					break
 				}
 			}
 		}
+		cw.Provider = prov
+		applyRedactedCrewMeta(&rw, cw)
+		rw.Pane, rw.Chat = paneID, chatID
 		rw.State = d.st.WorkerLaneState(w)
 		rw.StartedAt = w.Lane.Start
 		if rw.StartedAt.IsZero() {
@@ -221,7 +217,36 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, tabIdx int, parentID string
 			}
 		}
 	}
+	for _, ql := range queuedLanes {
+		cw := crew.QueuedWorker(ql)
+		rw := remote.Worker{Worker: cw.Worker}
+		rw.Name = logs.Redact(rw.Name)
+		applyRedactedCrewMeta(&rw, cw)
+		out = append(out, rw)
+	}
 	return out, checks
+}
+
+func applyRedactedCrewMeta(rw *remote.Worker, cw crew.Worker) {
+	rw.Title = logs.Redact(cw.Title)
+	rw.Ticket = cw.Ticket
+	rw.Role = cw.Agent
+	rw.Face = cw.Face
+	rw.Agent = string(cw.Provider)
+	rw.Model = logs.Redact(cw.Model)
+	rw.Effort = logs.Redact(cw.Effort)
+	rw.Driver = logs.Redact(cw.Driver)
+	rw.Stage = cw.Stage
+	rw.Timebox = cw.Timebox
+	rw.Elapsed = cw.Elapsed
+	rw.StateSince = cw.StateSince
+	rw.Idle = cw.Idle
+	rw.ReportLine = logs.Redact(cw.ReportLine)
+	rw.Silent = cw.Silent
+	rw.FailedChecks = redactStrings(cw.FailedChecks)
+	rw.Additions, rw.Deletions = cw.Additions, cw.Deletions
+	rw.QueuedTask = cw.QueuedTask
+	rw.WaitsFor = cw.WaitsFor
 }
 
 // finishPhoneWorkers completes screen confirmation and managed chat snapshots

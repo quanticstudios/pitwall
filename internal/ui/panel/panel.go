@@ -402,15 +402,22 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 		d.drawCrewTip(gtx, anchor, d.tipSide, size)
 	}
 
-	switch {
-	case p.live && !anim.Reduced():
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
-	case p.tick:
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Truncate(time.Second).Add(time.Second)})
-	default:
-		if exp := crewNextExpiry(crewItems, in.Now); !exp.IsZero() {
-			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(max(time.Millisecond, exp.Sub(in.Now)))})
+	var next time.Time
+	pick := func(at time.Time) {
+		if !at.IsZero() && (next.IsZero() || at.Before(next)) {
+			next = at
 		}
+	}
+	if p.live && !anim.Reduced() {
+		pick(gtx.Now.Add(time.Second / 30))
+	} else if p.tick {
+		pick(gtx.Now.Truncate(time.Second).Add(time.Second))
+	}
+	if exp := crewNextExpiry(crewItems, in.Now); !exp.IsZero() {
+		pick(gtx.Now.Add(max(time.Millisecond, exp.Sub(in.Now))))
+	}
+	if !next.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: next})
 	}
 	return layout.Dimensions{Size: size}
 }

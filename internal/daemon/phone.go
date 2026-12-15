@@ -48,6 +48,7 @@ func (d *Daemon) phoneSpinner(pane, status string, now time.Time) string {
 // phoneTabs is every tab the phone lists, with each chat's pending requests
 // read from its loop once d.mu is free.
 func (d *Daemon) phoneTabs() []remote.Tab {
+	settings := ctlHub{d}.Settings()
 	d.mu.Lock()
 	queued := make(map[string]int, len(d.mail.queue))
 	for pane, q := range d.mail.queue {
@@ -86,7 +87,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 		}
 		tabs[i].Dropped = slices.Clone(d.phoneDropped[t.Pane])
 		tabs[i].Inbox = phoneInbox(d.st.Inbox, t.ID)
-		ws, chks := d.phoneWorkersLocked(&st, i, t.ID)
+		ws, chks := d.phoneWorkersLocked(&st, settings, i, t.ID)
 		tabs[i].Workers = ws
 		wchecks = append(wchecks, chks...)
 		if rows, held, reason := d.chatQueued(t.Pane); !t.Chat && len(rows) > 0 {

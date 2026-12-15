@@ -2088,7 +2088,7 @@ func (d *Daemon) chatChanged(c *chat) {
 	c.syncQueue()
 	s := model.Chat{
 		ID: c.id, WorkspaceID: c.cfg.Workspace, Provider: c.cfg.Provider,
-		Model: c.cfg.Model, Effort: c.cfg.Effort, Mode: c.cfg.Mode,
+		Model: cmp.Or(value(c.snap.Model), c.cfg.Model), Effort: cmp.Or(value(c.snap.Effort), c.cfg.Effort), Mode: c.cfg.Mode,
 		State: c.snap.SessionState, Pending: len(c.snap.PendingApprovals) + len(c.snap.PendingUserInputs),
 		Queued: len(c.cfg.Queue), QueueHeld: queueHeld(c.snap.QueuePaused, c.snap.QueueReason), Turns: len(c.snap.Turns), Seq: c.seq,
 		UpdatedAt: c.sum.UpdatedAt, Title: c.sum.Title, RecentPrompt: c.cfg.RecentPrompt, Pinned: c.cfg.Pinned,

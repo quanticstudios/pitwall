@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/roster"
 )
@@ -61,8 +63,9 @@ const StallAfter = 10 * time.Minute
 
 // Input is what Graph reads.
 type Input struct {
-	State model.State // one session's view
-	Now   time.Time
+	State    model.State // one session's view
+	Settings config.Settings
+	Now      time.Time
 	// Orchestrator limits the graph to one orchestrator tab; "" takes all.
 	Orchestrator string
 	// Subagents is, per worker tab id, its in-process subagents, which the
@@ -273,7 +276,7 @@ func Build(in Input) Graph {
 				orch.Workers++
 				continue
 			}
-			lanes = append(lanes, queued(st, plan, o, t))
+			lanes = append(lanes, queued(in, plan, o, t))
 			orch.Queued++
 		}
 		for _, w := range st.Workspaces {
@@ -331,6 +334,11 @@ func provider(st model.State, ws string) model.Provider {
 	for _, p := range st.Panes {
 		if p.WorkspaceID == ws && p.Provider != "" {
 			return p.Provider
+		}
+	}
+	for _, c := range st.Chats {
+		if c.WorkspaceID == ws && c.Provider != "" {
+			return c.Provider
 		}
 	}
 	for _, a := range st.Activities {
@@ -431,8 +439,21 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 		PrevPreset: w.Lane.PrevDriver, PrevModel: w.Lane.PrevModel, Reason: w.Lane.RouteReason,
 	}
 	for _, p := range st.Panes {
-		if p.WorkspaceID == w.ID && l.Driver.Model == "" {
-			l.Driver.Model, l.Driver.Effort = p.Model, cmp.Or(l.Driver.Effort, p.Effort)
+		if p.WorkspaceID == w.ID {
+			l.Driver.Model = cmp.Or(l.Driver.Model, p.Model)
+			l.Driver.Effort = cmp.Or(l.Driver.Effort, p.Effort)
+		}
+	}
+	for _, c := range st.Chats {
+		if (w.Chat != "" && c.ID == w.Chat) || c.WorkspaceID == w.ID {
+			l.Driver.Provider = cmp.Or(c.Provider, l.Driver.Provider)
+			if c.Model != "" {
+				if c.Model != l.Driver.Model {
+					l.Driver.Effort = c.Effort
+				}
+				l.Driver.Model = c.Model
+			}
+			l.Driver.Effort = cmp.Or(c.Effort, l.Driver.Effort)
 		}
 	}
 	if len(w.Lane.Stages) > 0 {
@@ -514,7 +535,8 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 	return l
 }
 
-func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTask) *Lane {
+func queued(in Input, plan model.FleetPlan, owner string, t model.FleetTask) *Lane {
+	st, now := in.State, in.Now
 	title, titleFrom := strings.TrimSpace(t.Title), ""
 	if title != "" {
 		titleFrom = "task"
@@ -525,7 +547,11 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 	}
 	l := &Lane{
 		ID: owner + "/" + t.ID, Owner: owner, Task: t.ID, Ticket: t.Ticket, Title: title, TitleFrom: titleFrom,
-		Onto: t.Onto, Queued: true, Lane: t.Lane, Driver: Driver{Preset: t.Driver},
+		Onto: t.Onto, Queued: true, Lane: t.Lane,
+		StateSince: t.QueuedAt,
+	}
+	if !l.StateSince.IsZero() && !now.IsZero() {
+		l.StateFor = max(0, now.Sub(l.StateSince))
 	}
 	if len(t.Stages) > 0 {
 		l.Agent = t.Stages[0]
@@ -534,9 +560,11 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 		l.StageChain = strings.Join(t.Stages, " → ")
 		l.Stages = make([]StageInfo, len(t.Stages))
 		for i, name := range t.Stages {
-			l.Stages[i] = StageInfo{Agent: name, Face: faceFromState(st, name, nil)}
+			cast := strings.TrimSpace(plan.Cast[name])
+			l.Stages[i] = StageInfo{Agent: name, Face: faceFromState(st, name, nil), Model: cast, Provider: modelProvider(cast)}
 		}
 	}
+	l.Driver = queuedDriver(in.Settings, t, plan.Cast[l.Agent])
 	for _, w := range t.WaitsFor {
 		dep := Wait{Task: w.Task, Until: w.Until}
 		if d := plan.Task(w.Task); d != nil {
@@ -548,6 +576,47 @@ func queued(st model.State, plan model.FleetPlan, owner string, t model.FleetTas
 		l.WaitsFor = append(l.WaitsFor, dep)
 	}
 	return l
+}
+
+func modelProvider(raw string) model.Provider {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if m, ok := roster.ModelByID(strings.ToLower(raw)); ok {
+		return FamilyProvider(m.Family)
+	}
+	if id := MatchModelID("", raw); id != "" {
+		if m, ok := roster.ModelByID(id); ok {
+			return FamilyProvider(m.Family)
+		}
+	}
+	return ""
+}
+
+func queuedDriver(s config.Settings, t model.FleetTask, castModel string) Driver {
+	presetName := strings.TrimSpace(t.Driver)
+	cast := strings.TrimSpace(castModel)
+	if presetName == "" && cast == "" && t.Lane != "" {
+		if ls, ok := s.Fleet.Lane(t.Lane); ok {
+			presetName = strings.TrimSpace(ls.Preset)
+		}
+	}
+	drv := Driver{Preset: presetName}
+	if presetName != "" {
+		if p, ok := s.FindPreset(presetName); ok {
+			drv.Provider = agent.Identify("", p.Agent)
+			_, base, effort, _, _ := presetModelEffort(p)
+			drv.Model = base
+			drv.Effort = effort
+			return drv
+		}
+	}
+	if cast != "" {
+		drv.Model = cast
+		drv.Provider = modelProvider(cast)
+	}
+	return drv
 }
 
 // group sorts lanes into repos, stacks and rings. A plan stack with a
@@ -906,6 +975,11 @@ func failedChecks(pr model.PR) []string {
 }
 
 func stateSince(st model.State, id string, state model.LaneState, fallback time.Time) time.Time {
+	if state == model.LaneMerged {
+		if pr, ok := st.PRs[id]; ok && !pr.MergedAt.IsZero() {
+			return pr.MergedAt
+		}
+	}
 	if h := st.WorkerHistory[id]; len(h) > 0 && h[len(h)-1].State == state {
 		i := len(h) - 1
 		for i > 0 && h[i-1].State == state {
@@ -914,6 +988,9 @@ func stateSince(st model.State, id string, state model.LaneState, fallback time.
 		if !h[i].At.IsZero() {
 			return h[i].At
 		}
+	}
+	if state == model.LaneMerged {
+		return time.Time{}
 	}
 	var latest, waiting time.Time
 	for _, a := range st.Activities {
@@ -943,6 +1020,9 @@ func stateSince(st model.State, id string, state model.LaneState, fallback time.
 	}
 	if !latest.IsZero() {
 		return latest
+	}
+	if state == model.LaneDone {
+		return time.Time{}
 	}
 	return fallback
 }

@@ -107,7 +107,6 @@ type laneUI struct {
 	sendBtn      widget.Clickable
 	openBtn      widget.Clickable
 	askStatusBtn widget.Clickable
-	askedStatus  bool
 	killBtn      widget.Clickable
 	killYesBtn   widget.Clickable
 	killNoBtn    widget.Clickable
@@ -168,9 +167,6 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 		isWorker := it.Worker != nil && !it.Worker.QueuedTask
 		isNeeds := isWorker && it.State == model.LaneNeedsYou
 		isSilent := isWorker && crew.WorkerSilent(it.Worker, in.Now)
-		if !isSilent {
-			lu.askedStatus = false
-		}
 
 		if isNeeds {
 			var askAt int64
@@ -216,7 +212,6 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 		// on the card without requiring the drawer to be opened.
 		if lu.open || isSilent {
 			for lu.askStatusBtn.Clicked(gtx) {
-				lu.askedStatus = true
 				p.actions = append(p.actions, CrewAction{
 					Kind:        CrewAskStatus,
 					WorkspaceID: w.ID,
@@ -517,23 +512,9 @@ func (d *drawer) crewLaneBar(it crewItem, lu *laneUI, segs []laneSeg, mergedPos 
 		gtx.Constraints = layout.Exact(image.Pt(w, h))
 		var nameWidth int
 		dims := clickable(gtx, &lu.btn, func(gtx layout.Context) layout.Dimensions {
-			rad := gtx.Dp(6)
-			rowBg := d.c.bg
-			filled := false
-			switch {
-			case lu.btn.Pressed():
-				rowBg, filled = d.th.Pressed, true
-			case lu.btn.Hovered():
-				rowBg, filled = d.th.Hover, true
-			case lu.open:
-				rowBg, filled = d.th.Surface, true
-			}
+			rowBg, filled := d.rowStyle(&lu.btn, lu.open)
 			if filled {
-				rr := clip.RRect{Rect: image.Rect(0, 0, w, h), NW: rad, NE: rad, SE: rad, SW: rad}
-				if lu.open {
-					rr.SE, rr.SW = 0, 0
-				}
-				paint.FillShape(gtx.Ops, rowBg, rr.Op(gtx.Ops))
+				d.fillRowBg(gtx, image.Pt(w, h), rowBg, lu.open)
 			}
 
 			nameCol := d.c.fg

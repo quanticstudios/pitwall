@@ -55,6 +55,14 @@ func newBuilder(provider model.Provider) *builder {
 	return &builder{provider: provider, calls: map[string]ref{}}
 }
 
+func cleanSubagentModel(raw string) string {
+	mdl := strings.TrimSpace(raw)
+	if strings.EqualFold(mdl, "inherit") {
+		return ""
+	}
+	return mdl
+}
+
 // prompt starts a turn. A turn still open ends where the next one starts.
 func (b *builder) prompt(ts time.Time, text string) {
 	if n := len(b.turns); n > 0 && b.turns[n-1].End.IsZero() {
@@ -251,10 +259,19 @@ func (s *sub) view() Subagent {
 	if s.flow != nil && len(kb.turns) > 0 {
 		v.Start = kb.turns[0].Start // the workflow's start until its file says
 	}
-	if !s.final {
-		if kb.last != "" {
-			v.Latest = kb.last
+	if kb.last != "" && !s.final {
+		v.Latest = kb.last
+	}
+	if v.Model == "" && len(kb.usage.Models) > 0 {
+		var best string
+		for m := range kb.usage.Models {
+			if m != "" && m != "unknown model" && (best == "" || m < best) {
+				best = m
+			}
 		}
+		v.Model = best
+	}
+	if !s.final {
 		switch {
 		case !v.End.IsZero():
 		case !kb.handback.IsZero():

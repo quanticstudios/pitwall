@@ -1,5 +1,7 @@
 package model
 
+import "time"
+
 // PRState is a pull request's state on its forge.
 type PRState string
 
@@ -63,8 +65,9 @@ type PR struct {
 	Base string
 	// Reason is why it is not ready to merge, with Detail in a few words:
 	// "conflicting", "conflicts with main".
-	Reason Reason
-	Detail string
+	Reason   Reason
+	Detail   string
+	MergedAt time.Time `json:",omitzero"`
 }
 
 // Check is one CI check of a PR: a check run or a commit status.

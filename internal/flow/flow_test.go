@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	managed "github.com/quanticstudios/pitwall/internal/session"
 )
 
 func at(m, s int) time.Time { return time.Date(2026, 10, 5, 10, m, s, 0, time.UTC) }
@@ -769,4 +771,88 @@ func TestClaudeWorkflow(t *testing.T) {
 	if got := f.Turns[0].Subagents; !reflect.DeepEqual(got, []int{0, 1, 2}) {
 		t.Errorf("turn subagents = %v", got)
 	}
+}
+
+func TestSubagentModelCaptured(t *testing.T) {
+	t.Run("claude", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		write(t, path, `{"type":"user","timestamp":"2026-10-05T10:00:00Z","message":{"content":"check"}}
+{"type":"assistant","timestamp":"2026-10-05T10:00:01Z","message":{"content":[{"type":"tool_use","id":"sub1","name":"Agent","input":{"description":"Explore","subagent_type":"Explore","model":"sonnet","prompt":"look"}},{"type":"tool_use","id":"sub2","name":"Agent","input":{"description":"Inherited","subagent_type":"Explore","model":"inherit","prompt":"look"}}],"stop_reason":"tool_use"}}
+`)
+		f := read(t, model.ProviderClaude, path)
+		if len(f.Subagents) != 2 || f.Subagents[0].Model != "sonnet" || f.Subagents[1].Model != "" {
+			t.Fatalf("claude subagents = %+v, want [sonnet, \"\"]", f.Subagents)
+		}
+	})
+
+	t.Run("codex", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "rollout.jsonl")
+		write(t, path, `{"timestamp":"2026-10-05T10:00:00Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-10-05T10:00:01Z","type":"response_item","payload":{"type":"function_call","name":"spawn_agent","call_id":"c1","arguments":"{\"task_name\":\"auditor\",\"agent_type\":\"worker\",\"model\":\"gpt-5.4-mini\",\"message\":\"check\"}"}}
+{"timestamp":"2026-10-05T10:00:02Z","type":"response_item","payload":{"type":"function_call","name":"spawn_agent","call_id":"c2","arguments":"{\"task_name\":\"inherited\",\"agent_type\":\"worker\",\"model\":\"inherit\",\"message\":\"check\"}"}}
+`)
+		f := read(t, model.ProviderCodex, path)
+		if len(f.Subagents) != 2 || f.Subagents[0].Model != "gpt-5.4-mini" || f.Subagents[1].Model != "" {
+			t.Fatalf("codex subagents = %+v, want [gpt-5.4-mini, \"\"]", f.Subagents)
+		}
+	})
+
+	t.Run("antigravity", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "transcript_full.jsonl")
+		write(t, path, `{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-10-05T10:00:00Z","content":"check"}
+{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-05T10:00:01Z","model":"gemini-4-neon-high","tool_calls":[{"name":"invoke_subagent","args":{"Role":"Researcher","TypeName":"research","Model":"pro","Prompt":"scan"}},{"name":"invoke_subagent","args":{"Role":"Same","TypeName":"research","Model":"inherit","Prompt":"scan"}}]}
+`)
+		f := read(t, model.ProviderAntigravity, path)
+		if len(f.Subagents) != 2 || f.Subagents[0].Model != "pro" || f.Subagents[1].Model != "" {
+			t.Fatalf("antigravity subagents = %+v, want [pro, \"\"]", f.Subagents)
+		}
+	})
+
+	t.Run("managed-chat", func(t *testing.T) {
+		turnID := "t1"
+		f := Chat(managed.Snapshot{
+			Provider: model.ProviderAntigravity,
+			Turns:    []managed.TurnSummary{{ID: turnID, RequestText: "check", StartedAt: "2026-10-05T10:00:00Z"}},
+			Content: []managed.Item{
+				{
+					ID: "i1", Kind: managed.KindToolCall, TurnID: &turnID, CreatedAt: "2026-10-05T10:00:01Z",
+					Tool: &managed.ToolCall{
+						CallID: "c1", ToolName: "Agent", Status: "running",
+						Input: json.RawMessage(`{"description":"Codebase Researcher","subagent_type":"research","model":"pro","prompt":"scan"}`),
+					},
+				},
+				{
+					ID: "i2", Kind: managed.KindToolCall, TurnID: &turnID, CreatedAt: "2026-10-05T10:00:02Z",
+					Tool: &managed.ToolCall{
+						CallID: "c2", ToolName: "Agent", Status: "running",
+						Input: json.RawMessage(`{"description":"Same","subagent_type":"research","model":"inherit","prompt":"scan"}`),
+					},
+				},
+			},
+		})
+		if len(f.Subagents) != 2 || f.Subagents[0].Model != "pro" || f.Subagents[1].Model != "" {
+			t.Fatalf("managed chat subagents = %+v, want [pro, \"\"]", f.Subagents)
+		}
+	})
+
+	t.Run("child-unknown-model", func(t *testing.T) {
+		root := t.TempDir()
+		parent := filepath.Join(root, "brain", "conv-main", ".system_generated", "logs", "transcript_full.jsonl")
+		child := filepath.Join(root, "brain", "conv-sub", ".system_generated", "logs", "transcript_full.jsonl")
+		for _, p := range []string{parent, child} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(t, parent, `{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-10-05T10:00:00Z","content":"check"}
+{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-05T10:00:01Z","model":"gemini-4-neon-high","tool_calls":[{"name":"invoke_subagent","args":{"Role":"Helper","TypeName":"research","Prompt":"scan"}}]}
+{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-10-05T10:00:02Z","content":"Created the following subagent:\n{\n  \"conversationId\": \"conv-sub\"\n}"}
+`)
+		write(t, child, `{"step_index":0,"type":"CHECKPOINT","status":"DONE","created_at":"2026-10-05T10:00:03Z","input_tokens":100,"output_tokens":20}
+`)
+		f := read(t, model.ProviderAntigravity, parent)
+		if len(f.Subagents) != 1 || f.Subagents[0].Model != "" {
+			t.Fatalf("subagent with only unknown model usage = %+v, want empty Model", f.Subagents)
+		}
+	})
 }

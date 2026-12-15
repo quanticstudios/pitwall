@@ -68,7 +68,8 @@ func TestWorkerHistoryLifecycleAndPersistence(t *testing.T) {
 	step(t0.Add(5*time.Minute), model.StateWorking, nil)
 	step(t0.Add(10*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PROpen, Checks: []model.Check{{State: model.CheckPending}}})
 	step(t0.Add(15*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PROpen, Checks: []model.Check{{State: model.CheckPass}}})
-	step(t0.Add(20*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PRMerged})
+	mergedAt := t0.Add(18 * time.Minute)
+	step(t0.Add(20*time.Minute), model.StateCompleted, &model.PR{Number: 617, State: model.PRMerged, MergedAt: mergedAt})
 
 	st = d.state()
 	hist = st.WorkerHistory[workerWS]
@@ -80,6 +81,9 @@ func TestWorkerHistoryLifecycleAndPersistence(t *testing.T) {
 		if hist[i].State != w {
 			t.Fatalf("WorkerHistory[%d] = %q, want %q", i, hist[i].State, w)
 		}
+	}
+	if last := hist[len(hist)-1]; !last.At.Equal(mergedAt) {
+		t.Fatalf("LaneMerged At = %v, want PR.MergedAt %v", last.At, mergedAt)
 	}
 
 	// Survives JSON save/load (daemon and GUI restarts).
@@ -100,6 +104,52 @@ func TestWorkerHistoryLifecycleAndPersistence(t *testing.T) {
 	st = d.state()
 	if len(st.WorkerHistory) != 0 {
 		t.Fatalf("WorkerHistory after kill = %+v, want empty", st.WorkerHistory)
+	}
+}
+
+func TestWorkerHistoryOlderMergeTimestampStaysOrdered(t *testing.T) {
+	f := &fakes{}
+	d := newDaemon(t, f.options())
+	ctx := context.Background()
+	must(t, d.handle(ctx, proto.NewSession{Name: "lead", Cwd: t.TempDir()}))
+	st := d.state()
+	leadPane := st.Panes[0].ID
+
+	must(t, d.handle(ctx, proto.NewSession{Name: "worker-1", Cwd: t.TempDir(), ParentPane: leadPane}))
+	st = d.state()
+	var workerWS, workerPane string
+	for _, w := range st.Workspaces {
+		if w.Parent != "" {
+			workerWS = w.ID
+		}
+	}
+	for _, p := range st.Panes {
+		if p.WorkspaceID == workerWS {
+			workerPane = p.ID
+		}
+	}
+
+	t0 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	d.mu.Lock()
+	d.st.WorkerHistory[workerWS] = []model.WorkerEvent{
+		{State: model.LaneWorking, At: t0},
+		{State: model.LanePROpen, At: t0.Add(15 * time.Minute)},
+	}
+	d.st.Activities = []model.Activity{{PaneID: workerPane, WorkspaceID: workerWS, Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: t0.Add(15 * time.Minute)}}
+	d.st.PRs = map[string]model.PR{
+		workerWS: {Number: 715, State: model.PRMerged, MergedAt: t0.Add(10 * time.Minute)},
+	}
+	d.recordWorkerHistory(t0.Add(20 * time.Minute))
+	hist := append([]model.WorkerEvent(nil), d.st.WorkerHistory[workerWS]...)
+	d.mu.Unlock()
+
+	if len(hist) != 3 || hist[2].State != model.LaneMerged {
+		t.Fatalf("WorkerHistory = %+v, want 3 events ending in merged", hist)
+	}
+	for i := 1; i < len(hist); i++ {
+		if hist[i].At.Before(hist[i-1].At) {
+			t.Fatalf("WorkerHistory out of order at %d: %+v", i, hist)
+		}
 	}
 }
 

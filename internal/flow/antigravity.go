@@ -164,10 +164,12 @@ func (a *antigravity) line(b *builder, line []byte) {
 				var in struct {
 					Role     string `json:"Role"`
 					TypeName string `json:"TypeName"`
+					Model    string `json:"Model"`
 					Prompt   string `json:"Prompt"`
 				}
 				_ = json.Unmarshal(c.Args, &in)
 				sa = b.spawn(ts, id, in.Role, in.TypeName, in.Prompt)
+				sa.Model = cleanSubagentModel(in.Model)
 			}
 			a.pending = append(a.pending, agyPending{callID: id, sub: sa})
 		}

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -63,7 +65,7 @@ func (s *Server) fleet(c *conn, typ, id string, msg []byte) bool {
 		return true
 	}
 	if typ == "readFleet" {
-		c.reply(answer(id, fleetData(st, sess.ID), nil))
+		c.reply(answer(id, fleetData(st, s.fleetSettings(), sess.ID), nil))
 	} else {
 		s.subscribeFleet(c, id, sess.ID)
 	}
@@ -147,8 +149,18 @@ func resolveFleetPlanTab(st model.State, session, addr string) (model.Workspace,
 	return resolveTab(st, session, addr)
 }
 
-func fleetData(st model.State, session string) map[string]any {
-	v := fleet.SnapshotOf(st, session)
+func (s *Server) fleetSettings() config.Settings {
+	if sr, ok := s.Fleet.(interface{ Settings() config.Settings }); ok {
+		return sr.Settings()
+	}
+	if s.Control != nil {
+		return s.Control.Settings()
+	}
+	return config.Settings{}
+}
+
+func fleetData(st model.State, settings config.Settings, session string) map[string]any {
+	v := fleet.SnapshotOfAtSettings(st, session, time.Now(), settings)
 	return map[string]any{"session": v.Session, "owner": v.Owner, "plans": v.Plans, "graph": v.Graph}
 }
 
@@ -186,7 +198,7 @@ func (s *Server) subscribeFleet(c *conn, id, session string) {
 				return
 			case <-wake:
 			}
-			data := fleetData(s.Fleet.FleetState(), session)
+			data := fleetData(s.Fleet.FleetState(), s.fleetSettings(), session)
 			data["type"] = "fleet"
 			frame := mustJSON(data)
 			if bytes.Equal(frame, last) {

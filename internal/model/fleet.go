@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"time"
 )
 
 // FleetMeta records what work a tab runs, even without a fleet plan.
@@ -66,6 +67,7 @@ type FleetTask struct {
 	WaitsFor []FleetWait `json:",omitempty"`
 	// Workspace is the worker tab's id once launched, kept after it closes.
 	Workspace string        `json:",omitempty"`
+	QueuedAt  time.Time     `json:",omitzero"`
 	Outcome   *FleetOutcome `json:",omitempty"`
 }
 
@@ -211,6 +213,9 @@ func (p FleetPlan) Apply(patch FleetPatch) FleetPlan {
 		if old := p.Task(t.ID); old != nil {
 			if t.Workspace == "" {
 				t.Workspace = old.Workspace
+			}
+			if t.QueuedAt.IsZero() {
+				t.QueuedAt = old.QueuedAt
 			}
 			*old = t
 		} else {
