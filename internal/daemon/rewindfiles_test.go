@@ -169,7 +169,7 @@ func TestChatRewindRefusals(t *testing.T) {
 // TestTurnEndHook: a Stop hook in an agent pane takes its tab's turn end,
 // and the next prompt's checkpoint drops it.
 func TestTurnEndHook(t *testing.T) {
-	repo, _, _ := rewindRepo(t)
+	repo, write, _ := rewindRepo(t)
 	d, _, _ := phoneDaemon(t)
 	d.o.EndTurnAt = gitstat.EndTurnAt
 	checkpoints := 0
@@ -213,12 +213,20 @@ func TestTurnEndHook(t *testing.T) {
 		return strings.Contains(got, "/end") && strings.Contains(got, "/1-end")
 	})
 	firstEnd := refs()
-	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("failed checkpoint edit\n"), 0600); err != nil {
-		t.Fatal(err)
+	write("f.txt", "after first stop\n")
+	send(stop)
+	waitUntil(t, "a second Stop hook updates the turn end", func() bool {
+		return strings.TrimSpace(gitIn(t, repo, "show", "refs/pitwall/turns/w1/end:f.txt")) == "after first stop" &&
+			strings.TrimSpace(gitIn(t, repo, "show", "refs/pitwall/turns/w1/1-end:f.txt")) == "after first stop"
+	})
+	secondEnd := refs()
+	if secondEnd == firstEnd {
+		t.Fatalf("second Stop did not advance the turn end:\n%s", secondEnd)
 	}
+	write("f.txt", "failed checkpoint edit\n")
 	send(prompt)
 	send(stop)
-	if got := refs(); got != firstEnd {
+	if got := refs(); got != secondEnd {
 		t.Fatalf("failed checkpoint changed the previous end:\n%s", got)
 	}
 	send(prompt)

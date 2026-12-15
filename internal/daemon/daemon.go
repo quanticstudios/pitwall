@@ -2746,7 +2746,6 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 	if !subagent && agent.Stopped(m.Payload) {
 		if checkpoint := d.paneCheckpoints[p.ID]; checkpoint != nil {
 			endWS, endCheckpoint = p.WorkspaceID, *checkpoint
-			delete(d.paneCheckpoints, p.ID)
 		}
 	}
 	if !subagent && agent.Stopped(m.Payload) {
