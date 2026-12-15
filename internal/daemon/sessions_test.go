@@ -307,13 +307,15 @@ func TestNewSessionEnv(t *testing.T) {
 	if got := f.pane(0).cfg.Env; !slices.Equal(got[len(got)-3:], vars) {
 		t.Fatalf("started with %q, want %q at the end", got, vars)
 	}
-	st := d.st
+	d.mu.Lock()
+	st := d.snapshot()
+	d.mu.Unlock()
 	st.Panes[0].Provider, st.Panes[0].SessionID = model.ProviderClaude, "s"
-	f.saved = st
-	if _, err := NewWith(f.options()); err != nil {
+	restarted := &fakes{saved: st, statsCalls: map[string]int{}}
+	if _, err := NewWith(restarted.options()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.pane(1).cfg; !slices.Contains(got.Cmd, "--resume") || !slices.Equal(got.Env[len(got.Env)-3:], vars) {
+	if got := restarted.pane(0).cfg; !slices.Contains(got.Cmd, "--resume") || !slices.Equal(got.Env[len(got.Env)-3:], vars) {
 		t.Fatalf("restored %q with %q, want %q", got.Cmd, got.Env, vars)
 	}
 }

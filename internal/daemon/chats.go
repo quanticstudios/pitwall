@@ -87,6 +87,8 @@ type chat struct {
 	evMu sync.Mutex
 	evs  []chatEvent // each with the start it came from
 
+	usesNewProvider atomic.Bool // mirrored from cfg for web lists
+
 	// Owned by the loop.
 	cfg      session.Config
 	cfgDirty bool // config changed since last save
@@ -197,7 +199,7 @@ func (d *Daemon) chatRequest(ctx context.Context, m any) (any, bool) {
 	var run func(*chat) (turn, note string, err error)
 	switch m := m.(type) {
 	case proto.ChatProviders:
-		return d.chatProviders(), true
+		return d.chatProviders(ctx), true
 	case proto.ChatNew:
 		return d.chatNew(ctx, m), true
 	case proto.ChatFork:
@@ -494,6 +496,7 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 			// An imported chat is pitwall's from here: an import no longer replaces it.
 			cfg.Workspace, cfg.Imported, cfg.Updated = w.ID, false, time.Now()
 			c.cfg = cfg
+			c.usesNewProvider.Store(cfg.UsesNewProvider)
 			c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode,
 				Title: c.title, RecentPrompt: cfg.RecentPrompt, Pinned: cfg.Pinned, State: session.StateReady, Queued: len(cfg.Queue), UpdatedAt: time.Now()}
 			d.chats[c.id] = c
@@ -907,6 +910,7 @@ func (d *Daemon) loadChats() {
 		}
 		c := d.newChat(cfg.ID, d.o.Providers[cfg.Provider], title)
 		c.cfg = cfg
+		c.usesNewProvider.Store(cfg.UsesNewProvider)
 		c.saved, _ = json.Marshal(cfg)
 		c.cfgDirty = false
 		c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode,
@@ -934,6 +938,9 @@ func (c *chat) open() {
 		return
 	}
 	c.log, c.snap, c.seq, c.published = l, snap, seq, seq
+	if !c.cfg.UsesNewProvider && web.SnapshotUsesNewProvider(snap) {
+		c.markNewProvider()
+	}
 	c.unsent()
 	c.syncQueue()
 	c.defaults()
@@ -966,6 +973,11 @@ func (c *chat) reconcile(cut, expired string) bool {
 		c.commit(ds, stamp)
 	}
 	return running
+}
+
+func (c *chat) markNewProvider() {
+	c.cfg.UsesNewProvider, c.cfgDirty = true, true
+	c.usesNewProvider.Store(true)
 }
 
 // save writes config.json when the config changed.
@@ -1045,6 +1057,7 @@ func (c *chat) close() {
 }
 
 func (c *chat) loop(d *Daemon) {
+	listedAsNew := c.usesNewProvider.Load()
 	c.flush = time.NewTimer(coalesce)
 	c.flush.Stop()
 	defer func() {
@@ -1082,6 +1095,14 @@ func (c *chat) loop(d *Daemon) {
 			return
 		}
 		c.publish()
+		if !listedAsNew && c.usesNewProvider.Load() {
+			listedAsNew = true
+			d.mu.Lock()
+			for sink := range d.listSinks {
+				sink.ListChanged()
+			}
+			d.mu.Unlock()
+		}
 	}
 }
 
@@ -1299,6 +1320,9 @@ func (c *chat) commit(ds []session.Delta, stamp string) {
 			entry = recentDelta{dl: dl, size: 160 + len(dl.ItemID) + len(dl.Text)}
 		} else {
 			b, _ := json.Marshal(dl)
+			if !c.cfg.UsesNewProvider && web.DeltaUsesNewProvider(dl) {
+				c.markNewProvider()
+			}
 			entry = recentDelta{dl: dl, raw: b, size: len(b)}
 		}
 		c.recent, c.recentSize = keepRecentRaw(c.recent, c.recentSize, entry, int(c.seq-c.published))

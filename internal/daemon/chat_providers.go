@@ -36,14 +36,29 @@ var (
 )
 
 type providerProbeCache struct {
-	mu         sync.Mutex
-	wg         sync.WaitGroup
-	key        string
-	at         time.Time
-	list       []proto.ChatProvider
-	refreshing bool
-	refreshKey string
-	done       chan struct{}
+	mu      sync.Mutex
+	wg      sync.WaitGroup
+	entries map[model.Provider]*providerProbeEntry
+	stopped bool
+}
+
+type providerProbeKey struct {
+	command string
+	path    string
+}
+
+type providerProbeEntry struct {
+	key   providerProbeKey
+	state proto.ChatProvider
+	at    time.Time
+	done  chan struct{}
+}
+
+func (c *providerProbeCache) stop() {
+	c.mu.Lock()
+	c.stopped = true
+	c.mu.Unlock()
+	c.wg.Wait()
 }
 
 type providerSignIn string
@@ -69,15 +84,20 @@ func (s providerSpec) command() string {
 
 func resolveProviderCommand(id model.Provider) string {
 	cmd := knownProviderSpecs[id].command()
-	path, err := exec.LookPath(cmd)
+	path, err := resolveProviderPath(cmd)
 	if err != nil {
 		return cmd
 	}
-	// The chat starts in its own folder, where a relative path names another file.
-	if abs, err := filepath.Abs(path); err == nil {
-		return abs
-	}
 	return path
+}
+
+func resolveProviderPath(cmd string) (string, error) {
+	path, err := exec.LookPath(cmd)
+	if err != nil {
+		return "", err
+	}
+	// The chat starts in its own folder, where a relative path names another file.
+	return filepath.Abs(path)
 }
 
 var knownProviderSpecs = map[model.Provider]providerSpec{
@@ -85,7 +105,7 @@ var knownProviderSpecs = map[model.Provider]providerSpec{
 		cmdEnv:     claude.CommandEnv,
 		defaultCmd: "claude",
 		installFix: "Install Claude Code and add `claude` to PATH",
-		loginFix:   "Run `claude login`",
+		loginFix:   "Run `claude auth login`",
 		statusArgs: []string{"auth", "status", "--json"},
 		parseAuth:  parseClaudeAuth,
 	},
@@ -120,8 +140,8 @@ var knownProviderSpecs = map[model.Provider]providerSpec{
 	},
 }
 
-// configuredProviders reads once at daemon startup, keeping a provider id's
-// executable stable for the lifetime of its chats. No agent is spawned here.
+// configuredProviders reads provider configuration once at daemon startup.
+// No agent is spawned here.
 // Every built-in CLI provider is registered so discovery reports missing CLIs
 // and their install hints too. PITWALL_FAKE_PROVIDERS=1 replaces Claude and
 // Codex with the scripted providers for aide's e2e.
@@ -157,99 +177,84 @@ func (d *Daemon) probeCtx() context.Context {
 	return context.Background()
 }
 
-func (d *Daemon) chatProviders() proto.ChatProviderList {
+func (d *Daemon) chatProviders(ctx context.Context) proto.ChatProviderList {
 	ids := make([]model.Provider, 0, len(d.o.Providers))
 	for id := range d.o.Providers {
 		ids = append(ids, id)
 	}
 	slices.SortFunc(ids, func(a, b model.Provider) int { return strings.Compare(string(a), string(b)) })
 
-	key := providerCacheKey(ids)
-	for {
-		d.provCache.mu.Lock()
-		if d.provCache.key == key && !d.provCache.at.IsZero() {
-			cached := slices.Clone(d.provCache.list)
-			if providerProbeNow().Sub(d.provCache.at) >= providerProbeTTL && (!d.provCache.refreshing || d.provCache.refreshKey != key) {
-				d.provCache.refreshing = true
-				d.provCache.refreshKey = key
-				ch := make(chan struct{})
-				d.provCache.done = ch
-				d.provCache.wg.Go(func() {
-					d.refreshProviders(d.probeCtx(), key, ids, ch)
-				})
-			}
-			d.provCache.mu.Unlock()
-			return proto.ChatProviderList{Providers: cached}
-		}
-		if d.provCache.refreshing && d.provCache.refreshKey == key {
-			ch := d.provCache.done
-			d.provCache.mu.Unlock()
-			<-ch
-			if d.probeCtx().Err() != nil {
-				return proto.ChatProviderList{}
-			}
-			continue
-		}
-		d.provCache.refreshing = true
-		d.provCache.refreshKey = key
-		ch := make(chan struct{})
-		d.provCache.done = ch
-		d.provCache.mu.Unlock()
-
-		out := d.refreshProviders(d.probeCtx(), key, ids, ch)
-		return proto.ChatProviderList{Providers: out}
-	}
-}
-
-func (d *Daemon) refreshProviders(ctx context.Context, key string, ids []model.Provider, done chan struct{}) []proto.ChatProvider {
 	out := make([]proto.ChatProvider, len(ids))
 	var wg sync.WaitGroup
 	for i, id := range ids {
-		p := proto.ChatProvider{ID: id, Name: strings.TrimPrefix(string(id), "acp:")}
-		spec, ok := knownProviderSpecs[id]
-		if !ok {
-			out[i] = p
-			continue
-		}
-		wg.Go(func() {
-			out[i] = probeProvider(ctx, p, spec)
-		})
+		wg.Go(func() { out[i] = d.providerState(ctx, id) })
 	}
 	wg.Wait()
-
-	d.provCache.mu.Lock()
-	if ctx.Err() == nil && d.provCache.refreshKey == key {
-		d.provCache.key = key
-		d.provCache.at = providerProbeNow()
-		d.provCache.list = slices.Clone(out)
-	}
-	if d.provCache.refreshKey == key {
-		d.provCache.refreshing = false
-	}
-	close(done)
-	d.provCache.mu.Unlock()
-	return out
+	return proto.ChatProviderList{Providers: out}
 }
 
-func providerCacheKey(ids []model.Provider) string {
-	var b strings.Builder
-	for _, id := range ids {
-		b.WriteString(string(id))
-		b.WriteByte(0)
-		if spec, ok := knownProviderSpecs[id]; ok {
-			b.WriteString(os.Getenv(spec.cmdEnv))
-			b.WriteByte(0)
-		}
+// providerState shares one probe between discovery and hostCheck. The first
+// callers wait for a result. After the TTL they get the last result while
+// one refresh runs under the daemon's context.
+func (d *Daemon) providerState(ctx context.Context, id model.Provider) proto.ChatProvider {
+	p := proto.ChatProvider{ID: id, Name: strings.TrimPrefix(string(id), "acp:")}
+	spec, ok := knownProviderSpecs[id]
+	if !ok {
+		return p
 	}
-	b.WriteString(os.Getenv("PATH"))
-	return b.String()
+	p.SignedIn = string(signedInUnknown)
+	probeCtx := d.probeCtx()
+	key := providerProbeKey{command: spec.command(), path: os.Getenv("PATH")}
+	c := &d.provCache
+	c.mu.Lock()
+	if c.stopped || probeCtx.Err() != nil {
+		c.mu.Unlock()
+		return p
+	}
+	if c.entries == nil {
+		c.entries = make(map[model.Provider]*providerProbeEntry)
+	}
+	e := c.entries[id]
+	if e == nil || e.key != key {
+		e = &providerProbeEntry{key: key}
+		c.entries[id] = e
+	}
+	if e.done == nil && (e.at.IsZero() || providerProbeNow().Sub(e.at) >= providerProbeTTL) {
+		e.done = make(chan struct{})
+		c.wg.Go(func() {
+			state := probeProvider(probeCtx, p, spec, key.command)
+			c.mu.Lock()
+			e.state, e.at = state, providerProbeNow()
+			close(e.done)
+			e.done = nil
+			c.mu.Unlock()
+		})
+	}
+	if !e.at.IsZero() {
+		state := e.state
+		c.mu.Unlock()
+		return state
+	}
+	done := e.done
+	c.mu.Unlock()
+	select {
+	case <-done:
+		c.mu.Lock()
+		state := e.state
+		c.mu.Unlock()
+		return state
+	case <-ctx.Done():
+		return p
+	case <-probeCtx.Done():
+		return p
+	}
 }
 
 // probeProvider resolves a known CLI on PATH and runs only its version and
 // status commands. It never reads credential files, starts a session or login,
 // or returns raw command output.
-func probeProvider(parent context.Context, p proto.ChatProvider, spec providerSpec) proto.ChatProvider {
-	path, err := exec.LookPath(spec.command())
+func probeProvider(parent context.Context, p proto.ChatProvider, spec providerSpec, command string) proto.ChatProvider {
+	path, err := resolveProviderPath(command)
 	if err != nil {
 		p.SignedIn = string(signedInUnknown)
 		p.Fix = spec.installFix
@@ -273,6 +278,10 @@ func probeProvider(parent context.Context, p proto.ChatProvider, spec providerSp
 		return p
 	}
 	stOut, stErrOut, stErr := runProbeCmd(ctx, path, spec.statusArgs...)
+	if ctx.Err() != nil {
+		p.SignedIn = string(signedInUnknown)
+		return p
+	}
 	signedIn := spec.parseAuth(stOut, stErrOut, stErr)
 	p.SignedIn = string(signedIn)
 	if signedIn == signedInNo {
@@ -300,25 +309,9 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func probeProviderAuth(parent context.Context, path string, extraEnv []string, spec providerSpec) providerSignIn {
-	if len(spec.statusArgs) == 0 || spec.parseAuth == nil {
-		return signedInUnknown
-	}
-	ctx, cancel := context.WithTimeout(parent, providerProbeTimeout)
-	defer cancel()
-	stOut, stErrOut, stErr := runProbeCmdEnv(ctx, path, extraEnv, spec.statusArgs...)
-	return spec.parseAuth(stOut, stErrOut, stErr)
-}
-
 func runProbeCmd(ctx context.Context, path string, args ...string) (stdout, stderr []byte, err error) {
-	return runProbeCmdEnv(ctx, path, nil, args...)
-}
-
-func runProbeCmdEnv(ctx context.Context, path string, extraEnv []string, args ...string) (stdout, stderr []byte, err error) {
 	cmd := exec.CommandContext(ctx, path, args...)
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
-	}
+	// Leave Stdin nil so a CLI prompt sees EOF.
 	childproc.Bound(cmd)
 	cmd.WaitDelay = time.Second
 	var outBuf, errBuf limitedBuffer
@@ -401,7 +394,7 @@ func parseAgyAuth(stdout, stderr []byte, err error) providerSignIn {
 		}
 	}
 	text := lowerOutput(stdout, stderr)
-	if containsAny(text, "not logged in", "not authenticated", "unauthenticated", "login required", "not signed in", "sign in") {
+	if containsAny(text, "not logged in", "not authenticated", "unauthenticated", "login required", "not signed in") {
 		return signedInNo
 	}
 	return signedInUnknown

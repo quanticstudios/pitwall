@@ -114,22 +114,24 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			return true
 		}
 		if !c.allProviders && s.chatUsesNewProvider(f.SessionID) {
-			c.reply(result(id, "unsupported", fmt.Sprintf("session %s uses a provider outside claude and codex: announce \"allProviders\" in hello.capabilities", f.SessionID)))
+			c.reply(result(id, "unsupported", fmt.Sprintf("session %s requires \"allProviders\" in hello.capabilities", f.SessionID)))
 			return true
 		}
 	}
 	var m any
 	switch typ {
 	case "listSessions":
-		chats := s.Chats.List()
-		if f.Archived {
-			chats = s.Chats.Archived()
-		}
-		c.reply(ok(id, "", map[string]any{"chats": s.entries(filterChats(chats, c.allProviders))}))
+		chats := s.sessionList(f.Archived, c.allProviders)
+		c.reply(ok(id, "", map[string]any{"chats": s.entries(chats)}))
 		return true
 	case "listProviders":
 		replyProviders := func() {
 			list, _ := s.Chats.Do(proto.ChatProviders{}).(proto.ChatProviderList)
+			if !c.allProviders {
+				list.Providers = slices.DeleteFunc(slices.Clone(list.Providers), func(p proto.ChatProvider) bool {
+					return !IsLegacyProvider(p.ID)
+				})
+			}
 			c.reply(ok(id, "", map[string]any{"providers": nonNil(list.Providers)}))
 		}
 		if c.lines {
@@ -158,7 +160,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			return true
 		}
 		if !c.allProviders && deltasHaveNewProvider(d.Snapshot, d.Deltas) {
-			c.reply(result(id, "unsupported", fmt.Sprintf("session %s uses a provider outside claude and codex: announce \"allProviders\" in hello.capabilities", f.SessionID)))
+			c.reply(result(id, "unsupported", fmt.Sprintf("session %s requires \"allProviders\" in hello.capabilities", f.SessionID)))
 			return true
 		}
 		data := map[string]any{"seq": d.Seq, "deltas": nonNil(rawJSON(d.Deltas))}
@@ -219,7 +221,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 			c.reply(result(id, "invalid", "start needs a dir and a provider"))
 			return true
 		}
-		if typ == "start" && !c.allProviders && !isLegacyProvider(f.Provider) {
+		if typ == "start" && !c.allProviders && !IsLegacyProvider(f.Provider) {
 			c.reply(result(id, "unsupported", fmt.Sprintf("provider %q requires \"allProviders\" in hello.capabilities", f.Provider)))
 			return true
 		}
@@ -263,7 +265,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 	case "resolveInput":
 		m = proto.ChatAnswer{Chat: f.SessionID, Request: f.RequestID, Answers: f.Answers, Attachments: f.Attachments}
 	case "set":
-		if !c.allProviders && f.Provider != "" && !isLegacyProvider(f.Provider) {
+		if !c.allProviders && f.Provider != "" && !IsLegacyProvider(f.Provider) {
 			c.reply(result(id, "unsupported", fmt.Sprintf("provider %q requires \"allProviders\" in hello.capabilities", f.Provider)))
 			return true
 		}
@@ -308,7 +310,7 @@ func (s *Server) importChat(id string, f frame, allProviders bool) map[string]an
 	if f.Dir == "" || f.Provider == "" || len(f.Snapshot) == 0 {
 		return result(id, "invalid", "import needs a dir, a provider and a snapshot")
 	}
-	if !allProviders && (!isLegacyProvider(f.Provider) || snapshotHasNewProvider(f.Snapshot)) {
+	if !allProviders && (!IsLegacyProvider(f.Provider) || snapshotHasNewProvider(f.Snapshot)) {
 		return result(id, "unsupported", fmt.Sprintf("provider %q requires \"allProviders\" in hello.capabilities", f.Provider))
 	}
 	if err := json.Unmarshal(f.Snapshot, &snap); err != nil {

@@ -66,6 +66,14 @@ keeps the turns in the TUI's own process, which ends with it. agy 1.5.15's
 TUI flags a conversation `agy acp` started with "Invalid Project"; the
 turns still go to the same conversation, and the chat picks them up.
 
+### Check chat providers
+
+Run `pitwall chat providers --json` to see which managed chat providers are
+configured. Built-in providers report their executable path, version, and
+sign-in state when available. A missing executable or a reported sign-out
+includes a fix you can run on the daemon host. Gemini CLI shows `unknown`
+for sign-in because it has no standalone status command.
+
 ## The composer
 
 - **Enter** sends; **Shift+Enter** adds a line.

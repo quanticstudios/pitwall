@@ -28,6 +28,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/claude"
+	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/session/fake"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
@@ -265,6 +266,78 @@ func fill(v any, vars map[string]string) any {
 // drives a fake-provider chat from start to archive over the web
 // protocol. The page's steps are data, so this test plays them without a
 // browser, as the page's run.js does with one.
+func TestWebLegacyListLeavesStoredChatsUnopened(t *testing.T) {
+	root := t.TempDir()
+	storeChat := func(id string, tracked bool) {
+		t.Helper()
+		cfg := session.Config{ID: id, Workspace: id, Provider: model.ProviderClaude, Format: 1, UsesNewProvider: tracked}
+		snap := session.Snapshot{SessionID: id, Provider: model.ProviderClaude}
+		if tracked {
+			snap.Turns = []session.TurnSummary{{ID: "gemini-turn", Provider: model.ProviderGemini}}
+		}
+		if ok, err := eventlog.Import(root, cfg, snap); err != nil || !ok {
+			t.Fatalf("store %s: %v, %v", id, ok, err)
+		}
+	}
+	storeChat("legacy-live", false)
+	storeChat("mixed-live", true)
+	storeChat("legacy-archived", false)
+	storeChat("mixed-archived", true)
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Chats = root
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"legacy-live", "mixed-live"} {
+		if err := eventlog.Unarchive(root, id); err != nil {
+			t.Fatal(err)
+		}
+		d.st.Workspaces = append(d.st.Workspaces, model.Workspace{ID: id, Chat: id})
+	}
+	d.mu.Lock()
+	d.loadChats()
+	d.mu.Unlock()
+	for _, ch := range d.chats {
+		t.Cleanup(ch.close)
+	}
+	c := dialWeb(t, webOn(t, d), "legacy")
+	for _, archived := range []bool{false, true, false} {
+		want := "legacy-live"
+		if archived {
+			want = "legacy-archived"
+		}
+		resp := c.call(map[string]any{"type": "listSessions", "archived": archived})
+		chats, _ := at(resp, "data.chats").([]any)
+		if len(chats) != 1 || at(chats[0], "id") != want {
+			t.Errorf("list want %s: %v", want, resp)
+		}
+	}
+	for id, ch := range d.chats {
+		ch.run(func() {
+			if ch.loaded || ch.log != nil {
+				t.Errorf("listing opened %s", id)
+			}
+		})
+	}
+	// A provider switch and switch back keep the history flag in config.json.
+	ch := d.chats["legacy-live"]
+	ch.do(func() {
+		for _, set := range []string{`{"provider":"gemini"}`, `{"provider":"claude"}`} {
+			ch.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: json.RawMessage(set)}}, session.Stamp(time.Now()))
+		}
+	})
+	cfg, err := eventlog.ReadConfig(ch.dir)
+	if err != nil || cfg.Provider != model.ProviderClaude || !cfg.UsesNewProvider {
+		t.Fatalf("mixed provider history was not saved: %+v, %v", cfg, err)
+	}
+	resp := c.call(map[string]any{"type": "listSessions"})
+	if chats, ok := at(resp, "data.chats").([]any); !ok || len(chats) != 0 {
+		t.Errorf("legacy list shows mixed provider history: %v", resp)
+	}
+
+}
+
 func TestWebSession(t *testing.T) {
 	page, err := os.ReadFile("testdata/web-session/index.html")
 	if err != nil {
@@ -814,12 +887,11 @@ func TestWebProvidersHostCheckAndStart(t *testing.T) {
 		t.Skip("fake CLIs are shell scripts")
 	}
 	clearProviderEnv(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
 	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"} {
 		t.Setenv(k, "")
 	}
 	bin := t.TempDir()
+	codexStatusCalls := filepath.Join(bin, "codex-status-calls")
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	writeFakeCLI(t, bin, "claude", `case "$*" in
 --version) echo "2.1.339 (Claude Code)" ;;
@@ -828,7 +900,7 @@ esac
 `)
 	writeFakeCLI(t, bin, "codex", `case "$*" in
 --version) echo "codex-cli 0.174.0" ;;
-"login status") echo "Not logged in"; exit 1 ;;
+"login status") echo status >> "`+codexStatusCalls+`"; echo "Not logged in"; exit 1 ;;
 esac
 `)
 	writeFakeCLI(t, bin, "agy", `case "$*" in
@@ -956,6 +1028,10 @@ esac
 		}
 	}
 
+	if calls, err := os.ReadFile(codexStatusCalls); err != nil || string(calls) != "status\n" {
+		t.Fatalf("listProviders and hostCheck should share one Codex probe, got %q (%v)", calls, err)
+	}
+
 	// start accepts every detected provider as start.provider, and read/listSessions report it back.
 	for _, raw := range listed {
 		id := raw.(map[string]any)["id"].(string)
@@ -973,11 +1049,11 @@ esac
 	if ls["ok"] != true || len(at(ls, "data.chats").([]any)) != len(providers) {
 		t.Fatalf("listSessions after starting all providers: %v", ls)
 	}
-	// An older client without "allProviders" only sees claude and codex chats.
+	// Preserve Antigravity alongside Claude and Codex for clients without allProviders.
 	legacy, _ := dialWebToken(t, addr, wf.Token)
 	lsLegacy := legacy.call(map[string]any{"type": "listSessions"})
-	if lsLegacy["ok"] != true || len(at(lsLegacy, "data.chats").([]any)) != 2 {
-		t.Fatalf("legacy listSessions saw %v, want 2 (claude+codex)", lsLegacy)
+	if lsLegacy["ok"] != true || len(at(lsLegacy, "data.chats").([]any)) != 3 {
+		t.Fatalf("legacy listSessions saw %v, want 3 (Claude, Codex and Antigravity)", lsLegacy)
 	}
 	mu.Lock()
 	gotStarted := slices.Clone(started)
@@ -1018,6 +1094,8 @@ esac
 	writeFakeCLI(t, bin, "git", `: > `+gitMarker+"\nexit 0\n")
 	writeFakeCLI(t, bin, "gh", `: > `+ghMarker+"\nexit 0\n")
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	missingGemini := filepath.Join(bin, "missing-gemini")
+	t.Setenv("PITWALL_GEMINI_COMMAND", missingGemini)
 
 	webPath := filepath.Join(t.TempDir(), "web.json")
 	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
@@ -1087,7 +1165,7 @@ esac
 	if rg["ok"] != true {
 		t.Fatalf("hostCheck gemini: %v", rg)
 	}
-	if probs := at(rg, "data.problems").([]any); len(probs) != 1 || !strings.Contains(fmt.Sprint(probs[0].(map[string]any)["what"]), "not on the daemon's PATH") {
+	if probs := at(rg, "data.problems").([]any); len(probs) != 1 || probs[0].(map[string]any)["what"] != missingGemini+" is not on the daemon's PATH" {
 		t.Fatalf("hostCheck gemini problems: %v", probs)
 	}
 }

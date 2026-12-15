@@ -68,7 +68,7 @@ func TestCheckStart(t *testing.T) {
 		origin string   // the repository's origin host, ok when ""
 		want   []string // each problem, "warn: " for a warning
 	}{
-		{name: "not on PATH", check: proto.HostCheck{Cmd: []string{"codex"}}, want: []string{"codex is not on the daemon's PATH"}},
+		{name: "not on PATH", check: proto.HostCheck{Cmd: []string{"pitwall-test-no-such-program"}}, want: []string{"pitwall-test-no-such-program is not on the daemon's PATH"}},
 		{name: "a profile's dir without hooks or login", check: proto.HostCheck{Cmd: []string{"claude"}, Env: []string{"CLAUDE_CONFIG_DIR=" + empty}},
 			want: []string{"warn: pitwall's hooks are missing", "warn: no claude login in " + empty}},
 		{name: "guarded without hooks", check: proto.HostCheck{Cmd: []string{"claude"}, Env: []string{"CLAUDE_CONFIG_DIR=" + empty, "PITWALL_GUARD=1"}},

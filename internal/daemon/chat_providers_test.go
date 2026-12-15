@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -128,6 +129,7 @@ func TestConfiguredFakeProviders(t *testing.T) {
 
 func clearProviderEnv(t *testing.T) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	for _, k := range []string{
 		"PITWALL_CLAUDE_COMMAND",
 		"PITWALL_CODEX_COMMAND",
@@ -269,7 +271,7 @@ esac
 		got := chatCall[proto.ChatProviderList](c, proto.ChatProviders{})
 		want := []proto.ChatProvider{
 			{ID: model.ProviderAntigravity, Name: "antigravity", Path: pAgy, Version: "1.5.26", SignedIn: "no", Fix: "Run `agy` to sign in"},
-			{ID: model.ProviderClaude, Name: "claude", Path: pClaude, Version: "2.1.339", SignedIn: "no", Fix: "Run `claude login`"},
+			{ID: model.ProviderClaude, Name: "claude", Path: pClaude, Version: "2.1.339", SignedIn: "no", Fix: "Run `claude auth login`"},
 			{ID: model.ProviderCodex, Name: "codex", Path: pCodex, Version: "0.174.0", SignedIn: "no", Fix: "Run `codex login`"},
 			{ID: model.ProviderOpenCode, Name: "opencode", Path: pOpenCode, Version: "1.19.4", SignedIn: "no", Fix: "Run `opencode auth login`"},
 		}
@@ -341,6 +343,31 @@ esac
 			})
 		}
 	})
+}
+
+func TestHostCheckFindsNewlyInstalledProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a shell script")
+	}
+	bin := t.TempDir()
+	t.Setenv("PITWALL_CLAUDE_COMMAND", filepath.Join(bin, "claude"))
+	o := (&fakes{}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: claude.Provider{}}
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.provCache.stop)
+	if state := d.providerState(t.Context(), model.ProviderClaude); state.Path != "" {
+		t.Fatalf("unexpected CLI before install: %+v", state)
+	}
+	if problems, err := d.checkProviderHost(t.Context(), model.ProviderClaude); err != nil || len(problems) != 1 || problems[0].Warn {
+		t.Fatalf("missing CLI: %+v, %v", problems, err)
+	}
+	writeFakeCLI(t, bin, "claude", "exit 0")
+	if problems, err := d.checkProviderHost(t.Context(), model.ProviderClaude); err != nil || len(problems) != 0 {
+		t.Fatalf("installed CLI: %+v, %v", problems, err)
+	}
 }
 
 func TestChatProviderProbeCache(t *testing.T) {
@@ -490,6 +517,32 @@ func TestChatProviderProbeCapAndDeadline(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake CLI is a shell script")
 	}
+	t.Run("stdin reaches EOF", func(t *testing.T) {
+		in, write, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdin := os.Stdin
+		os.Stdin = in
+		t.Cleanup(func() {
+			os.Stdin = stdin
+			in.Close()
+			write.Close()
+		})
+		if _, err := write.WriteString("parent input\n"); err != nil {
+			t.Fatal(err)
+		}
+		cli := writeFakeCLI(t, t.TempDir(), "stdin-check", `if IFS= read -r line; then exit 1; fi
+printf 'eof\n'
+`)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		out, _, err := runProbeCmd(ctx, cli, "--version")
+		if err != nil || string(out) != "eof\n" {
+			t.Fatalf("probe stdin yielded %q, %v, want EOF", out, err)
+		}
+	})
+
 	t.Run("output cap", func(t *testing.T) {
 		bin := t.TempDir()
 		cli := writeFakeCLI(t, bin, "noisy", `dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\0' 'a'
@@ -516,7 +569,7 @@ dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\0' 'b' >&2
 wait
 `)
 		start := time.Now()
-		got := probeProvider(context.Background(), proto.ChatProvider{ID: model.ProviderClaude, Name: "claude"}, knownProviderSpecs[model.ProviderClaude])
+		got := probeProvider(context.Background(), proto.ChatProvider{ID: model.ProviderClaude, Name: "claude"}, knownProviderSpecs[model.ProviderClaude], "claude")
 		if elapsed := time.Since(start); elapsed > time.Second {
 			t.Fatalf("probe took %s past deadline %s: %+v", elapsed, providerProbeTimeout, got)
 		}
@@ -524,6 +577,13 @@ wait
 			t.Fatalf("timed-out probe = %+v, want empty version and signed_in=unknown", got)
 		}
 	})
+}
+
+func TestAgyAuthAmbiguousSignInMessage(t *testing.T) {
+	got := parseAgyAuth(nil, []byte("Unable to reach the quota service. Check the sign in settings and retry."), errors.New("quota request failed"))
+	if got != signedInUnknown {
+		t.Fatalf("sign-in state = %q, want %q", got, signedInUnknown)
+	}
 }
 
 func TestStartUsesDiscoveredExecutable(t *testing.T) {

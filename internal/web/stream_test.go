@@ -104,7 +104,17 @@ func (f *fakeChats) Unsubscribe(_ string, s Sink) {
 func (f *fakeChats) Read(id string, after int64) (proto.ChatDeltas, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if id != f.id || f.gone {
+	if id != f.id {
+		i := slices.IndexFunc(f.chats, func(ch model.Chat) bool { return ch.ID == id })
+		if i < 0 {
+			return proto.ChatDeltas{}, codeErr{"not-found"}
+		}
+		ch := f.chats[i]
+		snap := chat.Snapshot{SessionID: id, PaneID: id, WorkspaceID: ch.WorkspaceID,
+			Provider: ch.Provider, SessionState: ch.State, PermissionMode: "default", InteractionMode: "build"}
+		return proto.ChatDeltas{Chat: id, Seq: ch.Seq, Snapshot: mustJSON(snap)}, nil
+	}
+	if f.gone {
 		return proto.ChatDeltas{}, codeErr{"not-found"}
 	}
 	kept := f.recent[max(0, len(f.recent)-f.ring):]

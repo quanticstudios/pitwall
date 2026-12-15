@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -134,6 +135,7 @@ func TestAgentChatTerminal(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	t.Setenv("PITWALL_CODEX_COMMAND", "/opt/stub/codex")
+	t.Setenv("PITWALL_AGY_COMMAND", "/opt/stub/agy")
 	const thread = "01a2092d-8bc0-7a13-b2e5-c23146f61ac2"
 	rollout := filepath.Join(codexHome, "sessions", "2026", "11", "23", "rollout-2026-11-23T17-11-50-"+thread+".jsonl")
 	transcript := filepath.Join(home, ".gemini", "antigravity-cli", "brain", thread, ".system_generated", "logs", "transcript_full.jsonl")
@@ -153,7 +155,7 @@ func TestAgentChatTerminal(t *testing.T) {
 			`{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nFix it\n</USER_REQUEST>"}` + "\n",
 			`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","content":"fixed"}` + "\n" +
 				`{"step_index":2,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nfrom the tui\n</USER_REQUEST>"}` + "\n",
-			[]string{"agy", "--conversation", thread, "--settings", `{"agentMode":""}`}},
+			[]string{"/opt/stub/agy", "--conversation", thread, "--settings", `{"agentMode":""}`}},
 	} {
 		t.Run(string(tc.prov), func(t *testing.T) {
 			f := &fakes{statsCalls: map[string]int{}}
@@ -298,6 +300,7 @@ func TestChatTerminalAfterRewind(t *testing.T) {
 // the chat's mode, its own default asking as the chat's does.
 func TestAgentTerminalCmd(t *testing.T) {
 	t.Setenv("PITWALL_CODEX_COMMAND", "/opt/codex")
+	t.Setenv("PITWALL_AGY_COMMAND", "/opt/stub/agy")
 	turn := []session.TurnSummary{{ID: "t1"}}
 	for _, tc := range []struct {
 		cfg  session.Config
@@ -313,9 +316,9 @@ func TestAgentTerminalCmd(t *testing.T) {
 		{session.Config{Provider: model.ProviderAntigravity, Resume: "71b2"}, agyACP{acp.Provider{Command: "/opt/agy"}},
 			[]string{"/opt/agy", "--conversation", "71b2", "--settings", `{"agentMode":""}`}},
 		{session.Config{Provider: model.ProviderAntigravity, Resume: "71b2", Mode: "default", Model: "gemini-3.8-flash", Effort: "low"}, nil,
-			[]string{"agy", "--conversation", "71b2", "--model", "gemini-3.8-flash", "--effort", "low", "--settings", `{"agentMode":""}`}},
+			[]string{"/opt/stub/agy", "--conversation", "71b2", "--model", "gemini-3.8-flash", "--effort", "low", "--settings", `{"agentMode":""}`}},
 		{session.Config{Provider: model.ProviderAntigravity, Resume: "71b2", Mode: "accept-edits"}, nil,
-			[]string{"agy", "--conversation", "71b2", "--mode", "accept-edits"}},
+			[]string{"/opt/stub/agy", "--conversation", "71b2", "--mode", "accept-edits"}},
 	} {
 		c := &chat{cfg: tc.cfg, prov: tc.prov, snap: session.Snapshot{Turns: turn}}
 		if got, err := terminalCmd(c); err != nil || !slices.Equal(got, tc.want) {
@@ -336,6 +339,24 @@ func TestAgentTerminalCmd(t *testing.T) {
 		if _, err := terminalCmd(tc.c); err == nil || err.(chatError).code != tc.code {
 			t.Errorf("%+v: %v, want %s", tc.c.cfg, err, tc.code)
 		}
+	}
+}
+
+func TestAgyTerminalResolvesRelativeOverride(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a shell script")
+	}
+	bin := t.TempDir()
+	cli := writeFakeCLI(t, bin, "agy", "exit 0\n")
+	t.Chdir(bin)
+	t.Setenv("PITWALL_AGY_COMMAND", "./agy")
+	c := &chat{
+		cfg:  session.Config{Provider: model.ProviderAntigravity, Resume: "71b2", Cwd: t.TempDir()},
+		snap: session.Snapshot{Turns: []session.TurnSummary{{ID: "t1"}}},
+	}
+	got, err := terminalCmd(c)
+	if err != nil || len(got) == 0 || got[0] != cli {
+		t.Fatalf("terminal command = %v, %v, want %s", got, err, cli)
 	}
 }
 

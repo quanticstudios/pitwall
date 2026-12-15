@@ -298,7 +298,9 @@ func TestBinaryHook(t *testing.T) {
 	isolate(t)
 	bin := filepath.Join(t.TempDir(), "pitwall.exe") // Windows runs no file without .exe
 	run(t, buildTimeout, filepath.Join("..", ".."), "go", "build", "-o", bin, "./cmd/pitwall")
-	startDaemon(t)
+	o := daemon.Defaults()
+	o.LoadSample = nil // Load can change independently between the two snapshots.
+	startDaemonWith(t, o)
 	gui := connect(t, "gui")
 	w := newWorkspace(t, gui)
 	p := openPane(t, gui, w.ID, []string{"sh"})
