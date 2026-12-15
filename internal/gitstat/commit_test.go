@@ -369,14 +369,8 @@ func TestFetchBaseMapsNothingElse(t *testing.T) {
 // init inside a repository.
 func TestGitWrites(t *testing.T) {
 	ctx := context.Background()
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.invalid"} {
-		t.Setenv(k, v)
-	}
-	dir := repo(t)
-	origin := filepath.Join(longTempDir(t), "origin.git")
-	runGit(t, dir, "init", "--bare", "--initial-branch=main", origin)
-	runGit(t, dir, "remote", "add", "origin", "file://user:secret@"+filepath.ToSlash(origin))
-	runGit(t, dir, "push", "origin", "main")
+	gitIdentity(t)
+	dir, origin := withOrigin(t)
 
 	if err := Push(ctx, dir, PushOptions{Branch: "main"}); err == nil || !strings.Contains(err.Error(), "default branch") {
 		t.Fatalf("push of main: %v", err)
@@ -389,11 +383,23 @@ func TestGitWrites(t *testing.T) {
 	}
 	writeFile(t, dir, "file.txt", "changed\n")
 	writeFile(t, dir, "other.txt", "left alone\n")
+	// Exercise credential redaction without using a credentialed file URL
+	// for transport. Git for Windows treats its authority as a UNC host.
+	runGit(t, dir, "remote", "set-url", "--push", "origin", "https://user:secret@example.invalid/origin.git")
+	redacted, err := ReadStatus(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if redacted.PushURL != "https://example.invalid/origin.git" {
+		t.Fatalf("redacted push URL = %q", redacted.PushURL)
+	}
+	runGit(t, dir, "config", "--unset", "remote.origin.pushurl")
+
 	s, err := ReadStatus(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Branch != "fix" || s.Detached || s.Default != "main" || strings.Contains(s.PushURL, "secret") || s.Remote != "origin" || len(s.Files) != 2 {
+	if s.Branch != "fix" || s.Detached || s.Default != "main" || s.PushURL != origin || s.Remote != "origin" || len(s.Files) != 2 {
 		t.Fatalf("status %+v", s)
 	}
 	if _, err := CommitPaths(ctx, dir, "main", "x", nil); err == nil {
