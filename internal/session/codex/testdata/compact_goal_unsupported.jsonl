@@ -1,0 +1,13 @@
+{"in":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"pitwall","title":"pitwall","version":"0"},"capabilities":{"experimentalApi":true}}}}
+{"out":{"id":1,"result":{"userAgent":"codex_cli_rs/0.166.0","codexHome":"/home/user/.codex","platformFamily":"unix","platformOs":"linux"}}}
+{"in":{"method":"initialized"}}
+{"in":{"id":2,"method":"thread/start","params":{"approvalPolicy":"on-request","sandbox":"workspace-write","cwd":"$CWD"}}}
+{"out":{"id":2,"result":{"thread":{"id":"thr_old"},"model":"gpt-6.1-sol"}}}
+{"in":{"id":3,"method":"skills/list","params":{"cwds":["$CWD"]}}}
+{"out":{"id":3,"result":{"data":[{"cwd":"$CWD","skills":[],"errors":[]}]}}}
+{"in":{"id":4,"method":"thread/compact/start","params":{"threadId":"thr_old"}}}
+{"out":{"id":4,"error":{"code":-32600,"message":"Invalid request: unknown variant `thread/compact/start`"}}}
+{"in":{"id":5,"method":"thread/goal/set","params":{"threadId":"thr_old","objective":"Keep tests green","origin":"user"}}}
+{"out":{"id":5,"error":{"code":-32601,"message":"Method not found"}}}
+{"in":{"id":6,"method":"thread/goal/clear","params":{"threadId":"thr_old","origin":"user"}}}
+{"out":{"id":6,"error":{"code":-32600,"message":"Invalid request: unknown variant `thread/goal/clear`"}}}

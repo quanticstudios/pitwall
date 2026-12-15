@@ -59,19 +59,19 @@ func TestProvide(t *testing.T) {
 
 // checkAttachments refuses what aide's validation refuses.
 func TestCheckAttachments(t *testing.T) {
-	nine := make([]session.Attachment, 9)
-	for i := range nine {
-		nine[i] = pngAttachment(string(rune('a' + i)))
+	over := make([]session.Attachment, maxAttachments+1)
+	for i := range over {
+		over[i] = pngAttachment(string(rune('a' + i)))
 	}
 	jpeg := pngAttachment("i")
 	jpeg.MimeType = "image/jpeg"
 	big := pngAttachment("i")
 	big.Data = base64.StdEncoding.EncodeToString(append(png, make([]byte, maxImage)...))
 	for name, atts := range map[string][]session.Attachment{
-		"nine":          nine,
+		"over cap":      over,
 		"same id":       {pngAttachment("i"), pngAttachment("i")},
 		"wrong type":    {jpeg},
-		"over 5 MiB":    {big},
+		"over limit":    {big},
 		"not base64":    {{ID: "i", Kind: "image", Name: "a.png", MimeType: "image/png", Data: "!"}},
 		"absolute path": {{ID: "f", Kind: "workspace-file", Path: "/etc/passwd"}},
 		"outside":       {{ID: "f", Kind: "workspace-file", Path: "../x"}},
@@ -84,6 +84,58 @@ func TestCheckAttachments(t *testing.T) {
 	}
 	if err := checkAttachments([]session.Attachment{pngAttachment("a"), pngAttachment("b")}); err != nil {
 		t.Errorf("two images: %v", err)
+	}
+}
+
+func TestPG9GifPdfAndHigherCaps(t *testing.T) {
+	gif := []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
+	pdf := []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n")
+	atts := []session.Attachment{
+		{ID: "g1", Kind: "image", Name: "anim.gif", MimeType: "image/gif", SizeBytes: int64(len(gif)), Data: base64.StdEncoding.EncodeToString(gif)},
+		{ID: "d1", Kind: "document", Name: "spec.pdf", MimeType: "application/pdf", SizeBytes: int64(len(pdf)), Data: base64.StdEncoding.EncodeToString(pdf)},
+	}
+	m, err := provide(t.TempDir(), t.TempDir(), session.Message{Text: "check", Attachments: atts})
+	if err != nil {
+		t.Fatalf("provide GIF+PDF: %v", err)
+	}
+	if len(m.Images) != 1 || m.Images[0].MimeType != "image/gif" {
+		t.Fatalf("images = %+v, want 1 gif", m.Images)
+	}
+	if len(m.Documents) != 1 || m.Documents[0].MimeType != "application/pdf" {
+		t.Fatalf("documents = %+v, want 1 pdf", m.Documents)
+	}
+	// Raised attachment count cap allows 10 attachments.
+	ten := make([]session.Attachment, 10)
+	for i := range ten {
+		ten[i] = pngAttachment(string(rune('a' + i)))
+	}
+	if err := checkAttachments(ten); err != nil {
+		t.Fatalf("10 attachments refused: %v", err)
+	}
+}
+
+func TestUploadedCountsTowardCombinedMediaLimit(t *testing.T) {
+	paste := t.TempDir()
+	// Two 14 MiB uploaded PDFs exceed the 25 MiB combined media limit.
+	pdf1 := append([]byte("%PDF-1.4\n"), make([]byte, 14<<20)...)
+	pdf2 := append([]byte("%PDF-1.4\nX"), make([]byte, 14<<20)...)
+	up1, _, _, err := saveUpload(paste, "application/pdf", pdf1)
+	if err != nil {
+		t.Fatalf("saveUpload 1: %v", err)
+	}
+	up2, _, _, err := saveUpload(paste, "application/pdf", pdf2)
+	if err != nil {
+		t.Fatalf("saveUpload 2: %v", err)
+	}
+	_, err = provide(t.TempDir(), paste, session.Message{
+		Text: "check",
+		Attachments: []session.Attachment{
+			{ID: "u1", Kind: "uploaded", UploadID: up1, Name: "a.pdf"},
+			{ID: "u2", Kind: "uploaded", UploadID: up2, Name: "b.pdf"},
+		},
+	})
+	if chatCode(err) != "invalid" {
+		t.Fatalf("combined uploaded media > 25 MiB = %v, want invalid", err)
 	}
 }
 

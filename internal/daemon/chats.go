@@ -29,6 +29,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/claude"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/store"
 	"github.com/quanticstudios/pitwall/internal/web"
@@ -71,9 +72,10 @@ type recentDelta struct {
 }
 
 type chat struct {
-	id    string
-	prov  session.Provider
-	title string // the first prompt's title, for the tab; guarded by Daemon.mu
+	id               string
+	prov             session.Provider
+	title            string             // the first prompt's title, for the tab; guarded by Daemon.mu
+	pendingApprovals []session.Approval // last published approvals, for parent ChildApprovals; guarded by Daemon.mu
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -365,6 +367,17 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 			w.WorktreeRoot, w.Ports = root, portBlock(d.st.Workspaces, wt.PortBase, wt.PortStep)
 		}
 	}
+	if m.Provider == model.ProviderClaude && m.Mode != "" {
+		effDir := dir
+		if effDir == "" {
+			effDir = homeDir()
+		} else if rest, ok := strings.CutPrefix(effDir, "~/"); ok || effDir == "~" {
+			effDir = filepath.Join(homeDir(), rest)
+		}
+		if reason := claude.ModeLimits(claude.ConfigDir(nil, effDir), effDir)[m.Mode]; reason != "" {
+			return chatResult("", "", "", invalid("permission mode %q is disabled: %s", m.Mode, reason))
+		}
+	}
 	title := promptTitle(m.Prompt)
 	if seed != nil {
 		title = seed.title
@@ -375,7 +388,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 			ports(w)
 		}
 		w.Chat = c.id
-		c.cfg = session.Config{Format: 1, ID: c.id, Provider: m.Provider, Workspace: w.ID, Cwd: w.Path, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Created: time.Now(),
+		c.cfg = session.Config{Format: 1, ID: c.id, Provider: m.Provider, Workspace: w.ID, Cwd: w.Path, Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits, Created: time.Now(),
 			FakeStartFailure: m.FakeStartFailure, Env: append(d.worktreeEnv(*w), "PITWALL_PANE="+c.id)}
 		c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: m.Provider, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Title: c.title, State: session.StateReady, UpdatedAt: time.Now()}
 		d.chats[c.id] = c
@@ -391,7 +404,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		s := session.Snapshot{
 			SessionID: c.id, PaneID: c.id, WorkspaceID: c.cfg.Workspace, Provider: c.cfg.Provider,
 			SessionState: session.StateReady, PermissionMode: cmp.Or(m.Mode, "default"), InteractionMode: interactionMode(m.Mode),
-			Model: optional(m.Model), Effort: optional(m.Effort), UpdatedAt: stamp,
+			Model: optional(m.Model), Effort: optional(m.Effort), ServiceTier: optional(m.ServiceTier), UpdatedAt: stamp,
 		}
 		if seed != nil {
 			s.Content, s.Turns = seed.snap.Content, seed.snap.Turns
@@ -629,15 +642,33 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 		return chatError{"unsupported", fmt.Sprintf("pitwall cannot run %s chats", m.Provider)}
 	}
 	if c.snap.Busy() {
-		held, _ := json.Marshal(map[string]any{pendingSwitch: heldSwitch{m.Provider, m.Model, m.Effort}})
+		held, _ := json.Marshal(map[string]any{pendingSwitch: heldSwitch{
+			Mode:           m.Provider,
+			Model:          m.Model,
+			Effort:         m.Effort,
+			PermissionMode: m.Mode,
+			ServiceTier:    m.ServiceTier,
+			Traits:         m.Traits,
+		}})
 		c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: held}}, session.Stamp(time.Now()))
 		return nil
+	}
+	targetMode := cmp.Or(m.Mode, c.cfg.Mode)
+	if m.Provider == model.ProviderClaude && targetMode != "" {
+		if reason := claude.ModeLimits(claude.ConfigDir(c.cfg.Env, c.cfg.Cwd), c.cfg.Cwd)[targetMode]; reason != "" {
+			return invalid("permission mode %q is disabled: %s", targetMode, reason)
+		}
 	}
 	c.stop("provider switch")
 	old, oldProv := c.cfg, c.prov
 	c.prov = prov
 	c.cfg.Provider, c.cfg.Model, c.cfg.Effort = m.Provider, m.Model, m.Effort
-	c.cfg.Mode = cmp.Or(m.Mode, c.cfg.Mode)
+	c.cfg.Mode = targetMode
+	c.cfg.ServiceTier = m.ServiceTier
+	if c.cfg.ServiceTier == "" && (m.Provider == model.ProviderClaude || m.Provider == model.ProviderCodex) {
+		c.cfg.ServiceTier = old.ServiceTier
+	}
+	c.cfg.Traits = m.Traits
 	c.cfg.Resume, c.cfg.From, c.cfg.Points = "", nil, nil
 	c.resuming, c.sent = false, nil
 	if err := d.chatStart(c); err != nil {
@@ -647,6 +678,7 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 	c.recap, c.quoted = "", quoted(c.snap)
 	set, _ := json.Marshal(map[string]any{
 		"provider": m.Provider, "model": optional(m.Model), "effort": optional(m.Effort),
+		"serviceTier":    optional(c.cfg.ServiceTier),
 		"permissionMode": cmp.Or(c.cfg.Mode, "default"), "interactionMode": interactionMode(c.cfg.Mode),
 	})
 	c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
@@ -659,9 +691,12 @@ func (d *Daemon) chatSwitch(c *chat, m proto.ChatSet) error {
 const pendingSwitch = "pendingProviderSelection"
 
 type heldSwitch struct {
-	Mode   model.Provider `json:"mode"`
-	Model  string         `json:"model,omitempty"`
-	Effort string         `json:"effort,omitempty"`
+	Mode           model.Provider  `json:"mode"`
+	Model          string          `json:"model,omitempty"`
+	Effort         string          `json:"effort,omitempty"`
+	PermissionMode string          `json:"permissionMode,omitempty"`
+	ServiceTier    string          `json:"serviceTier,omitempty"`
+	Traits         *session.Traits `json:"traits,omitempty"`
 }
 
 // held is the provider a held switch moves c to, "" for none.
@@ -693,7 +728,7 @@ func (d *Daemon) chatHeld(c *chat) {
 		log.Printf("chat %s: held switch %s: %v", c.id, raw, err)
 		return
 	}
-	m := proto.ChatSet{Chat: c.id, Provider: h.Mode, Model: h.Model, Effort: h.Effort}
+	m := proto.ChatSet{Chat: c.id, Provider: h.Mode, Model: h.Model, Effort: h.Effort, Mode: h.PermissionMode, ServiceTier: h.ServiceTier, Traits: h.Traits}
 	if err := d.chatSwitch(c, m); err != nil {
 		c.reduce(session.Event{Type: session.EventError, Message: "The model switch failed: " + err.Error()})
 	}
@@ -1884,7 +1919,7 @@ func (c *chat) syncQueue() {
 	paused = paused || c.cfg.Held
 	turn := afterTurn(&c.snap, len(inputs), paused, why)
 	if slices.EqualFunc(inputs, c.snap.QueuedInputs, func(a, b session.QueuedInput) bool {
-		return a.ID == b.ID && a.Text == b.Text && a.CreatedAt == b.CreatedAt && a.Error == b.Error && a.Alone == b.Alone
+		return a.ID == b.ID && a.Text == b.Text && a.CreatedAt == b.CreatedAt && a.Error == b.Error && a.Alone == b.Alone && slices.Equal(a.Attachments, b.Attachments)
 	}) && c.snap.QueuePaused == paused && c.snap.QueueReason == why && turn.Equal(c.snap.QueueTurn) {
 		return
 	}
@@ -1895,6 +1930,11 @@ func (c *chat) syncQueue() {
 // chatQueue applies one queue action on the owning chat loop.
 func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (string, string, error) {
 	if m.Action == "resume" {
+		if c.drv == nil && len(c.cfg.Queue) > 0 {
+			if err := d.chatStart(c); err != nil {
+				return "", "", err
+			}
+		}
 		c.cfg.Held = false
 		if n := len(c.snap.Turns); n > 0 && c.snap.Turns[n-1].State == session.TurnFailed {
 			c.cfg.FailedOK = c.snap.Turns[n-1].ID
@@ -1909,8 +1949,18 @@ func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (str
 	q := c.cfg.Queue[i]
 	switch m.Action {
 	case "edit":
-		if strings.TrimSpace(m.Text) == "" {
+		atts := c.cfg.Queue[i].Attachments
+		if m.HasAttachments {
+			atts = m.Attachments
+		}
+		if strings.TrimSpace(m.Text) == "" && len(atts) == 0 {
 			return "", "", invalid("nothing to send")
+		}
+		if m.HasAttachments {
+			if _, err := provide(c.cfg.Cwd, pasteDir(c.cfg.Workspace), session.Message{Text: m.Text, Attachments: atts}); err != nil {
+				return "", "", err
+			}
+			c.cfg.Queue[i].Attachments = atts
 		}
 		c.cfg.Queue[i].Text = m.Text
 	case "move":
@@ -1957,9 +2007,13 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 		dec.Allow = true
 	case "allow-session":
 		dec.Allow, dec.ForSession = true, true
+	case "allow-always":
+		dec.Allow, dec.Always = true, true
 	case "deny":
+	case "cancel":
+		dec.Cancel = true
 	default:
-		return invalid("unknown decision %q: want allow, allow-session or deny", m.Decision)
+		return invalid("unknown decision %q: want allow, allow-session, allow-always, deny or cancel", m.Decision)
 	}
 	ids := make([]string, len(c.snap.PendingApprovals))
 	for i, a := range c.snap.PendingApprovals {
@@ -1972,19 +2026,37 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 	plan := slices.ContainsFunc(c.snap.PendingApprovals, func(a session.Approval) bool {
 		return a.ID == id && a.RequestType == session.RequestPlan
 	})
-	c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: id})
-	if err := c.deliver(func() error { return c.drv.Approve(ctx, id, dec) }); err != nil {
-		return err
+	if c.drv != nil {
+		if err := c.drv.Approve(ctx, id, dec); err != nil {
+			if errors.Is(err, session.ErrUnsupported) {
+				return err
+			}
+			c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: id})
+			c.system("The answer did not reach " + string(c.cfg.Provider) + ": " + err.Error())
+			return err
+		}
+		c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: id})
+	} else {
+		c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: id})
+		if err := c.deliver(func() error { return session.ErrClosed }); err != nil {
+			return err
+		}
 	}
 	d.fleetAnswer(c.id, m.Decision, nil)
-	// Implement: the plan is approved, so the chat leaves plan mode. The
-	// answer stands either way.
+	// Implement: the plan is approved, so the chat leaves plan mode,
+	// restoring the mode active before plan mode (or default). The answer
+	// stands either way.
 	if plan && dec.Allow && c.snap.PermissionMode == "plan" {
-		if err := c.set(ctx, proto.ChatSet{Chat: c.id, Mode: "default"}); err != nil {
+		target := cmp.Or(c.cfg.PrePlanMode, "default")
+		if err := c.set(ctx, proto.ChatSet{Chat: c.id, Mode: target}); err != nil {
 			c.system("The chat stays in plan mode: " + err.Error())
 		}
 	}
 	return nil
+}
+
+type attachmentAnswerer interface {
+	AnswerWithAttachments(ctx context.Context, requestID string, answers map[string][]string, msg session.Message) error
 }
 
 func (d *Daemon) chatAnswer(ctx context.Context, c *chat, m proto.ChatAnswer) error {
@@ -1996,10 +2068,28 @@ func (d *Daemon) chatAnswer(ctx context.Context, c *chat, m proto.ChatAnswer) er
 	if err != nil {
 		return err
 	}
+	answers := maps.Clone(m.Answers)
+	var attachMsg *session.Message
+	var aa attachmentAnswerer
+	if len(m.Attachments) > 0 {
+		var ok bool
+		aa, ok = c.drv.(attachmentAnswerer)
+		if !ok {
+			return chatError{"unsupported", fmt.Sprintf("%s does not support attachments on resolveInput", c.cfg.Provider)}
+		}
+		pm, err := provide(c.cfg.Cwd, pasteDir(c.cfg.Workspace), session.Message{Attachments: m.Attachments})
+		if err != nil {
+			return err
+		}
+		attachMsg = &pm
+	}
 	i := slices.Index(ids, id)
-	text := fleetQuestionText(c.snap.PendingUserInputs[i].Questions, m.Answers)
+	text := fleetQuestionText(c.snap.PendingUserInputs[i].Questions, answers)
 	c.reduce(session.Event{Type: session.EventInputResolved, RequestID: id})
-	return d.fleetAnswer(c.id, text, c.deliver(func() error { return c.drv.Answer(ctx, id, m.Answers) }))
+	if attachMsg != nil {
+		return d.fleetAnswer(c.id, text, c.deliver(func() error { return aa.AnswerWithAttachments(ctx, id, answers, *attachMsg) }))
+	}
+	return d.fleetAnswer(c.id, text, c.deliver(func() error { return c.drv.Answer(ctx, id, answers) }))
 }
 
 // pendingID is want when it is pending, or the only pending id for "".
@@ -2031,10 +2121,22 @@ func (c *chat) deliver(call func() error) error {
 
 // set changes the settings in the driver, when running, and the snapshot.
 func (c *chat) set(ctx context.Context, m proto.ChatSet) error {
+	if c.cfg.Provider == model.ProviderClaude && m.Mode != "" {
+		if reason := claude.ModeLimits(claude.ConfigDir(c.cfg.Env, c.cfg.Cwd), c.cfg.Cwd)[m.Mode]; reason != "" {
+			return invalid("permission mode %q is disabled: %s", m.Mode, reason)
+		}
+	}
 	if c.drv != nil {
-		if err := c.drv.Set(ctx, session.Settings{Model: m.Model, Effort: m.Effort, Mode: m.Mode}); err != nil {
+		if err := c.drv.Set(ctx, session.Settings{Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits}); err != nil {
 			return err
 		}
+	}
+	if m.Mode == "plan" {
+		if old := cmp.Or(c.cfg.Mode, c.snap.PermissionMode); old != "" && old != "plan" {
+			c.cfg.PrePlanMode = old
+		}
+	} else if m.Mode != "" {
+		c.cfg.PrePlanMode = ""
 	}
 	patch := map[string]string{}
 	changed := [3]string{} // the model, effort and mode that changed, for the dividers
@@ -2052,14 +2154,27 @@ func (c *chat) set(ctx context.Context, m proto.ChatSet) error {
 			*f.cfg, patch[f.key] = f.value, f.value
 		}
 	}
-	if len(patch) == 0 {
+	if m.ServiceTier != "" {
+		c.cfg.ServiceTier = m.ServiceTier
+		patch["serviceTier"] = m.ServiceTier
+	}
+	traitsSet := false
+	if m.Traits != nil {
+		c.cfg.Traits = mergeTraits(c.cfg.Traits, m.Traits)
+		traitsSet = true
+	}
+	if len(patch) == 0 && !traitsSet {
 		return invalid("nothing to set")
 	}
 	if m.Mode != "" {
 		patch["interactionMode"] = interactionMode(m.Mode)
 	}
-	set, _ := json.Marshal(patch)
-	c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
+	if len(patch) > 0 {
+		set, _ := json.Marshal(patch)
+		c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
+	} else {
+		c.save()
+	}
 	for i, v := range changed {
 		if v == "" {
 			continue
@@ -2079,6 +2194,26 @@ func interactionMode(mode string) string {
 		return "plan"
 	}
 	return "build"
+}
+
+func mergeTraits(cur, add *session.Traits) *session.Traits {
+	var out session.Traits
+	if cur != nil {
+		out = *cur
+	}
+	if add.Thinking != nil {
+		out.Thinking = add.Thinking
+	}
+	if add.ContextWindow != "" {
+		out.ContextWindow = add.ContextWindow
+	}
+	if add.Ultracode != nil {
+		out.Ultracode = add.Ultracode
+	}
+	if add.CyberAccessProgram != nil {
+		out.CyberAccessProgram = add.CyberAccessProgram
+	}
+	return &out
 }
 
 // chatChanged brings c's entry in State.Chats and its Activity up to
@@ -2117,8 +2252,75 @@ func (d *Daemon) chatChanged(c *chat) {
 		d.changed()
 	}
 	after := d.chatActivity(c)
+	parentSync := d.childApprovalsSync(c, c.snap.PendingApprovals)
 	d.mu.Unlock()
 	after()
+	if parentSync != nil {
+		go parentSync()
+	}
+}
+
+// childApprovalsSync updates c's cached pending approvals under d.mu and,
+// when c is a child worker whose approvals changed, returns a thunk that
+// patches the parent chat's snapshot with current childApprovals.
+func (d *Daemon) childApprovalsSync(c *chat, pending []session.Approval) func() {
+	if approvalsEqual(c.pendingApprovals, pending) {
+		return nil
+	}
+	c.pendingApprovals = slices.Clone(pending)
+	w := d.workspace(c.cfg.Workspace)
+	if w == nil || w.Parent == "" {
+		return nil
+	}
+	pw := d.workspace(w.Parent)
+	if pw == nil || pw.Chat == "" {
+		return nil
+	}
+	pc := d.chats[pw.Chat]
+	if pc == nil {
+		return nil
+	}
+	parentWS := pw.ID
+	return func() {
+		pc.do(func() {
+			d.mu.Lock()
+			var all []session.ChildApproval
+			for _, cw := range d.st.Workspaces {
+				if cw.Parent != parentWS || cw.Chat == "" {
+					continue
+				}
+				ch := d.chats[cw.Chat]
+				if ch == nil || len(ch.pendingApprovals) == 0 {
+					continue
+				}
+				title := cmp.Or(ch.title, cw.Label)
+				for _, a := range ch.pendingApprovals {
+					all = append(all, session.ChildApproval{SessionID: ch.id, Title: title, Approval: a})
+				}
+			}
+			d.mu.Unlock()
+			var dl session.Delta
+			if len(all) == 0 {
+				dl = session.Delta{Type: session.DeltaSessionPatch, Unset: []string{"childApprovals"}}
+			} else {
+				set, _ := json.Marshal(map[string]any{"childApprovals": all})
+				dl = session.Delta{Type: session.DeltaSessionPatch, Set: set}
+			}
+			pc.commit([]session.Delta{dl}, session.Stamp(time.Now()))
+		})
+	}
+}
+
+func approvalsEqual(a, b []session.Approval) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].RequestType != b[i].RequestType {
+			return false
+		}
+	}
+	return true
 }
 
 // chatActivity brings chat c's Activity in line with its snapshot, as an

@@ -829,3 +829,257 @@ func TestSkillText(t *testing.T) {
 		}
 	}
 }
+
+func TestModeLimits(t *testing.T) {
+	conf := t.TempDir()
+	cwd := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cwd, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(conf, "settings.json"), []byte(`{"permissions":{"disableAutoMode":"disable"}}`), 0o600)
+	os.WriteFile(filepath.Join(cwd, ".claude", "settings.local.json"), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable"}}`), 0o600)
+
+	limits := ModeLimits(conf, cwd)
+	if limits["auto"] == "" || limits["bypassPermissions"] == "" {
+		t.Fatalf("ModeLimits = %v, want both auto and bypassPermissions disabled", limits)
+	}
+	if _, err := (Provider{}).Start(context.Background(), session.Config{Cwd: cwd, Mode: "bypassPermissions", Env: []string{"CLAUDE_CONFIG_DIR=" + conf}}, session.Origin{}, func(session.Event) {}); err == nil {
+		t.Fatal("Start with disabled bypassPermissions succeeded, want error")
+	}
+	if _, err := (Provider{}).Start(context.Background(), session.Config{Cwd: cwd, Mode: "auto", Env: []string{"CLAUDE_CONFIG_DIR=" + conf}}, session.Origin{}, func(session.Event) {}); err == nil {
+		t.Fatal("Start with disabled auto succeeded, want error")
+	}
+	d := &driver{s: newStream("s")}
+	d.s.conf, d.s.cwd = conf, cwd
+	if err := d.Set(context.Background(), session.Settings{Mode: "bypassPermissions"}); err == nil {
+		t.Fatal("Set with disabled bypassPermissions succeeded, want error")
+	}
+	if err := d.Set(context.Background(), session.Settings{Mode: "auto"}); err == nil {
+		t.Fatal("Set with disabled auto succeeded, want error")
+	}
+}
+
+func TestLiveModelCatalogAndSettingsModels(t *testing.T) {
+	s := newStream("s")
+	s.initID = "req_1"
+	raw, err := os.ReadFile(filepath.Join("testdata", "basic.stdout.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstLine, _, _ := bytes.Cut(raw, []byte("\n"))
+	s.line(firstLine)
+	if len(s.models) == 0 {
+		t.Fatal("initialize response models not captured")
+	}
+	var foundHaiku45, foundOpus bool
+	for _, m := range s.models {
+		if m.ID == "claude-haiku-4-5-20251001" {
+			foundHaiku45 = true
+			if m.FastMode || len(m.Efforts) != 0 {
+				t.Fatalf("haiku-4-5 metadata = %+v, want no fastMode or efforts", m)
+			}
+		}
+		if m.ID == "opus" {
+			foundOpus = true
+			if !m.FastMode || !m.Thinking || len(m.Efforts) == 0 {
+				t.Fatalf("opus metadata = %+v, want fastMode, thinking, efforts", m)
+			}
+		}
+	}
+	if !foundHaiku45 || !foundOpus {
+		t.Fatalf("expected opus and claude-haiku-4-5-20251001 in %+v", s.models)
+	}
+
+	conf := t.TempDir()
+	cwd := t.TempDir()
+	os.MkdirAll(filepath.Join(cwd, ".claude"), 0o755)
+	os.WriteFile(filepath.Join(conf, "settings.json"), []byte(`{"model":"custom-claude-1","availableModels":["custom-claude-2"]}`), 0o600)
+	os.WriteFile(filepath.Join(cwd, ".claude", "settings.json"), []byte(`{"availableModels":["project-claude-3"]}`), 0o600)
+	custom := SettingsModels(conf, cwd)
+	var ids []string
+	for _, m := range custom {
+		ids = append(ids, m.ID)
+	}
+	for _, want := range []string{"custom-claude-1", "custom-claude-2", "project-claude-3"} {
+		if !slices.Contains(ids, want) {
+			t.Fatalf("SettingsModels = %v, missing %q", ids, want)
+		}
+	}
+}
+
+func TestApprovalExtras(t *testing.T) {
+	dir := t.TempDir()
+	hookDir := filepath.Join(dir, ".git", "hooks")
+	if err := os.MkdirAll(hookDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/feat\n"), 0o600)
+	os.WriteFile(filepath.Join(hookDir, "pre-push"), []byte("#!/bin/sh\necho check\n"), 0o755)
+
+	s := newStream("s")
+	s.cwd = dir
+	// Dangerous rm triggers fullAccessOverride.
+	ev := s.line([]byte(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf /"}}}`))
+	if len(ev) != 1 || ev[0].FullAccessOverride != "dangerous_rm" {
+		t.Fatalf("dangerous rm = %+v, want FullAccessOverride=dangerous_rm", ev)
+	}
+	// git push attaches structured pushHooks.
+	ev = s.line([]byte(`{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git push origin feat"}}}`))
+	if len(ev) != 1 || ev[0].PushHooks == nil || ev[0].PushHooks.Branch != "feat" || len(ev[0].PushHooks.Files) != 1 {
+		t.Fatalf("push hooks = %+v", ev)
+	}
+	// MCP elicitation becomes RequestMCPElicitation.
+	ev = s.line([]byte(`{"type":"control_request","request_id":"r3","request":{"subtype":"elicitation","server_name":"github","message":"Authorize"}}`))
+	if len(ev) != 1 || ev[0].RequestType != session.RequestMCPElicitation || ev[0].AppName != "github" {
+		t.Fatalf("elicitation = %+v", ev)
+	}
+}
+
+func TestSpeedAndTraits(t *testing.T) {
+	yes := true
+	tr := &session.Traits{Thinking: &yes, ContextWindow: "1m", Ultracode: &yes}
+	got := args(session.Config{Cwd: t.TempDir(), ServiceTier: "fast", Traits: tr}, session.Origin{}, "id-1")
+	i := slices.Index(got, "--settings")
+	if i < 0 || i+1 >= len(got) || !strings.Contains(got[i+1], `"fastMode":true`) || !strings.Contains(got[i+1], `"alwaysThinkingEnabled":true`) {
+		t.Fatalf("args = %v, want --settings with fastMode and alwaysThinkingEnabled", got)
+	}
+	r := start(t, "model-effort", "", session.Origin{})
+	if err := r.d.Set(context.Background(), session.Settings{ServiceTier: "fast", Traits: tr}); err != nil {
+		t.Fatal(err)
+	}
+	r.close(5 * time.Second)
+	b, _ := json.Marshal(r.controls("control_request"))
+	if !strings.Contains(string(b), `"fastMode":true`) || !strings.Contains(string(b), `"ultracode":true`) {
+		t.Fatalf("control requests = %s", b)
+	}
+}
+
+func TestDocumentBlock(t *testing.T) {
+	line := userLine(session.Message{
+		ID:        "u1",
+		Text:      "read pdf",
+		Documents: []session.Document{{MimeType: "application/pdf", Name: "spec.pdf", Data: []byte("%PDF-1.4")}},
+	})
+	b, err := json.Marshal(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"type":"document"`) || !strings.Contains(string(b), `"media_type":"application/pdf"`) {
+		t.Fatalf("userLine = %s, want PDF document block", b)
+	}
+}
+
+func TestStopBackgroundTaskWaitsForResponse(t *testing.T) {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	d := &driver{
+		stdin:  inW,
+		emit:   func(session.Event) {},
+		wake:   make(chan struct{}, 1),
+		eof:    make(chan struct{}),
+		exited: make(chan struct{}),
+		done:   make(chan struct{}),
+		s:      newStream("s1"),
+	}
+	go d.read(outR)
+	defer func() {
+		outW.Close()
+		inW.Close()
+		inR.Close()
+		<-d.eof
+	}()
+
+	fmt.Fprintln(outW, `{"type":"system","subtype":"task_started","task_id":"bt-1","tool_use_id":"toolu_1","description":"bg","is_backgrounded":true,"task_type":"local_bash"}`)
+	br := bufio.NewReader(inR)
+	readReq := func() (reqID, taskID string) {
+		t.Helper()
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("read stdin: %v", err)
+		}
+		var req struct {
+			RequestID string `json:"request_id"`
+			Request   struct {
+				Subtype string `json:"subtype"`
+				TaskID  string `json:"task_id"`
+			} `json:"request"`
+		}
+		if err := json.Unmarshal(line, &req); err != nil {
+			t.Fatalf("unmarshal req %q: %v", line, err)
+		}
+		if req.Request.Subtype != "stop_task" {
+			t.Fatalf("subtype = %q, want stop_task", req.Request.Subtype)
+		}
+		return req.RequestID, req.Request.TaskID
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		d.mu.Lock()
+		got := d.s.tasks["bt-1"]
+		d.mu.Unlock()
+		if got == "toolu_1" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	d.mu.Lock()
+	gotTask := d.s.tasks["bt-1"]
+	d.mu.Unlock()
+	if gotTask != "toolu_1" {
+		t.Fatalf("tasks[bt-1] = %q, want toolu_1", gotTask)
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- d.StopBackgroundTask(context.Background(), "toolu_1")
+	}()
+	reqID, taskID := readReq()
+	if taskID != "bt-1" {
+		t.Fatalf("stop_task task_id = %q, want bt-1", taskID)
+	}
+	select {
+	case err := <-errCh:
+		t.Fatalf("StopBackgroundTask returned %v before control_response", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	fmt.Fprintf(outW, `{"type":"control_response","response":{"subtype":"error","request_id":%q,"error":"task already finished"}}`+"\n", reqID)
+	err := <-errCh
+	if err == nil || !strings.Contains(err.Error(), "task already finished") {
+		t.Fatalf("StopBackgroundTask error = %v, want task already finished", err)
+	}
+
+	go func() {
+		errCh <- d.StopBackgroundTask(context.Background(), "bt-1")
+	}()
+	reqID, taskID = readReq()
+	if taskID != "bt-1" {
+		t.Fatalf("stop_task task_id = %q, want bt-1", taskID)
+	}
+	fmt.Fprintf(outW, `{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{}}}`+"\n", reqID)
+	if err := <-errCh; err != nil {
+		t.Fatalf("StopBackgroundTask success = %v, want nil", err)
+	}
+
+	// A CLI that never answers does not hold the caller.
+	old := stopTaskWait
+	stopTaskWait = 20 * time.Millisecond
+	defer func() { stopTaskWait = old }()
+	go func() {
+		errCh <- d.StopBackgroundTask(context.Background(), "bt-1")
+	}()
+	readReq()
+	if err := <-errCh; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("StopBackgroundTask with no answer = %v, want a deadline error", err)
+	}
+}
+
+func TestBackgroundResultKeepsStartedTasks(t *testing.T) {
+	s := newStream("s1")
+	s.tasks = map[string]string{"bt-other": "toolu_other"}
+	call := session.ToolCall{CallID: "toolu_1", ToolName: "Bash", Status: "completed"}
+	s.finish(&call, block{}, json.RawMessage(`{"backgroundTaskId":"bt-1"}`))
+	if s.tasks["bt-other"] != "toolu_other" || s.tasks["bt-1"] != "toolu_1" {
+		t.Fatalf("tasks = %v, want both", s.tasks)
+	}
+}

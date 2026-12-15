@@ -52,9 +52,9 @@ func listedSkills(res json.RawMessage) []session.Command {
 	var r struct {
 		Data []struct {
 			Skills []struct {
-				Name, Description, ShortDescription, Scope, PluginID string
-				Enabled                                              *bool
-				Interface                                            struct{ ShortDescription string }
+				Name, Description, ShortDescription, Scope, PluginID, Path string
+				Enabled                                                    *bool
+				Interface                                                  struct{ ShortDescription string }
 			}
 		}
 	}
@@ -67,7 +67,7 @@ func listedSkills(res json.RawMessage) []session.Command {
 				continue
 			}
 			seen[s.Name] = true
-			out = append(out, session.Command{Name: s.Name, Description: cmp.Or(s.Interface.ShortDescription, s.ShortDescription, s.Description), Source: scopeSource(s.Scope, s.PluginID)})
+			out = append(out, session.Command{Name: s.Name, Description: cmp.Or(s.Interface.ShortDescription, s.ShortDescription, s.Description), Source: scopeSource(s.Scope, s.PluginID), Path: s.Path})
 		}
 	}
 	return out

@@ -33,6 +33,9 @@ func (p Provider) Start(ctx context.Context, cfg session.Config, from session.Or
 	if from.Fork || from.At != "" {
 		return nil, fmt.Errorf("ACP fork and rewind: %w", session.ErrUnsupported)
 	}
+	if unsupportedTierOrTrait(cfg.ServiceTier, cfg.Traits) {
+		return nil, fmt.Errorf("ACP traits/serviceTier: %w", session.ErrUnsupported)
+	}
 	if !filepath.IsAbs(cfg.Cwd) {
 		return nil, fmt.Errorf("ACP cwd must be absolute")
 	}
@@ -483,6 +486,14 @@ func (d *driver) Set(ctx context.Context, s session.Settings) error {
 		d.mu.Unlock()
 	}
 	return nil
+}
+
+// ModelOptions returns the [id, name] pairs advertised by the agent's
+// model configOption, for listModels.
+func (d *driver) ModelOptions() [][2]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.s.modelChoices)
 }
 
 func (d *driver) queueReply(id json.RawMessage, result any) {

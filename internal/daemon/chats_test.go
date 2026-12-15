@@ -308,6 +308,251 @@ func TestChatPlan(t *testing.T) {
 	}
 }
 
+func TestChatPlanRestoresPriorMode(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	prov := &stubProvider{}
+	sock, stop := runWith(t, f, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderCodex: prov}
+	})
+	defer stop()
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+	gui.waitState("first tab", func(s model.State) bool { return len(s.Workspaces) == 1 })
+	r := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderCodex, Dir: t.TempDir(), Prompt: "Start", Mode: "acceptEdits"})
+	if r.Code != "" {
+		t.Fatalf("new: %+v", r)
+	}
+	id, drv := r.Chat, prov.driver(t)
+
+	if r := chatCall[proto.ChatResult](gui, proto.ChatSet{Chat: id, Mode: "plan"}); r.Code != "" {
+		t.Fatalf("set plan: %+v", r)
+	}
+	waitChat(gui, "in plan mode", func(s model.State) bool { return chatOf(s).Mode == "plan" })
+	drv.event(session.Event{Type: session.EventRequestOpened, RequestID: "p1", RequestType: session.RequestPlan, Detail: "1. Edit file"})
+	waitChat(gui, "plan pending", func(s model.State) bool { return chatOf(s).Pending == 1 })
+
+	if r := chatCall[proto.ChatResult](gui, proto.ChatApprove{Chat: id, Decision: "allow"}); r.Code != "" {
+		t.Fatalf("approve: %+v", r)
+	}
+	waitChat(gui, "restored acceptEdits", func(s model.State) bool { return chatOf(s).Mode == "acceptEdits" })
+	var snap session.Snapshot
+	json.Unmarshal(chatCall[proto.ChatDeltas](gui, proto.ChatRead{Chat: id}).Snapshot, &snap)
+	if snap.PermissionMode != "acceptEdits" || snap.InteractionMode != "build" {
+		t.Fatalf("after plan approval: permissionMode=%q interactionMode=%q, want acceptEdits/build", snap.PermissionMode, snap.InteractionMode)
+	}
+}
+
+func TestChatCancelAndChildApprovals(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	parentProv, childProv := &stubProvider{}, &stubProvider{}
+	sock, stop := runWith(t, f, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{
+			model.ProviderCodex:  parentProv,
+			model.ProviderClaude: childProv,
+		}
+	})
+	defer stop()
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+	gui.waitState("first tab", func(s model.State) bool { return len(s.Workspaces) == 1 })
+
+	rParent := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderCodex, Dir: t.TempDir(), Prompt: "Parent"})
+	if rParent.Code != "" {
+		t.Fatalf("new parent: %+v", rParent)
+	}
+	parentID := rParent.Chat
+	_ = parentProv.driver(t)
+	waitChat(gui, "parent listed", func(s model.State) bool {
+		return slices.ContainsFunc(s.Chats, func(c model.Chat) bool { return c.ID == parentID })
+	})
+	// Start child chat parented under parent's pane/workspace.
+	rChild := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderClaude, Dir: t.TempDir(), Prompt: "Child", ParentPane: parentID})
+	if rChild.Code != "" {
+		t.Fatalf("new child: %+v", rChild)
+	}
+	childID, childDrv := rChild.Chat, childProv.driver(t)
+
+	// Open an approval on the child and verify parent sees it in ChildApprovals.
+	childDrv.event(session.Event{Type: session.EventRequestOpened, RequestID: "c-req-1", RequestType: session.RequestCommand, Detail: "make deploy"})
+	waitForChild := func(want int) session.Snapshot {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			var snap session.Snapshot
+			json.Unmarshal(chatCall[proto.ChatDeltas](gui, proto.ChatRead{Chat: parentID}).Snapshot, &snap)
+			if len(snap.ChildApprovals) == want {
+				return snap
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %d child approvals", want)
+		return session.Snapshot{}
+	}
+	snap := waitForChild(1)
+	if snap.ChildApprovals[0].SessionID != childID || snap.ChildApprovals[0].Approval.ID != "c-req-1" {
+		t.Fatalf("childApprovals = %+v", snap.ChildApprovals)
+	}
+	// Resolve with cancel and verify it clears from parent.
+	if r := chatCall[proto.ChatResult](gui, proto.ChatApprove{Chat: childID, Request: "c-req-1", Decision: "cancel"}); r.Code != "" {
+		t.Fatalf("cancel: %+v", r)
+	}
+	waitForChild(0)
+
+	// Verify allow-always decision is accepted.
+	childDrv.event(session.Event{Type: session.EventRequestOpened, RequestID: "c-req-2", RequestType: session.RequestCommand, Detail: "go test"})
+	waitForChild(1)
+	if r := chatCall[proto.ChatResult](gui, proto.ChatApprove{Chat: childID, Request: "c-req-2", Decision: "allow-always"}); r.Code != "" {
+		t.Fatalf("allow-always: %+v", r)
+	}
+	waitForChild(0)
+}
+
+func TestChildApprovalStaleSyncCannotRestoreAnswered(t *testing.T) {
+	parentProv := &stubProvider{}
+	childProv := &stubProvider{}
+	d, sock, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{
+			model.ProviderCodex:  parentProv,
+			model.ProviderClaude: childProv,
+		}
+	})
+	defer stop()
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+	gui.waitState("first tab", func(s model.State) bool { return len(s.Workspaces) == 1 })
+
+	rParent := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderCodex, Dir: t.TempDir(), Prompt: "Parent"})
+	if rParent.Code != "" {
+		t.Fatalf("new parent: %+v", rParent)
+	}
+	parentID := rParent.Chat
+	_ = parentProv.driver(t)
+	rChild := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderClaude, Dir: t.TempDir(), Prompt: "Child", ParentPane: parentID})
+	if rChild.Code != "" {
+		t.Fatalf("new child: %+v", rChild)
+	}
+	childID := rChild.Chat
+	_ = childProv.driver(t)
+
+	child, err := d.chat(childID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an approval opening (staleSync) and then being answered (clearSync)
+	// before the first goroutine gets its turn on the parent loop.
+	d.mu.Lock()
+	staleSync := d.childApprovalsSync(child, []session.Approval{{ID: "c-stale", RequestType: session.RequestCommand}})
+	clearSync := d.childApprovalsSync(child, nil)
+	d.mu.Unlock()
+	if staleSync == nil || clearSync == nil {
+		t.Fatalf("expected non-nil sync thunks: stale=%v clear=%v", staleSync != nil, clearSync != nil)
+	}
+	clearSync()
+	staleSync()
+
+	var snap session.Snapshot
+	json.Unmarshal(chatCall[proto.ChatDeltas](gui, proto.ChatRead{Chat: parentID}).Snapshot, &snap)
+	if len(snap.ChildApprovals) != 0 {
+		t.Fatalf("answered child approval restored on parent: %+v", snap.ChildApprovals)
+	}
+}
+
+func TestLimitResumeCanceledOrSnoozedTimerDoesNotPublishContinuesAt(t *testing.T) {
+	prov := &stubProvider{}
+	d, sock, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	defer stop()
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+	gui.waitState("first tab", func(s model.State) bool { return len(s.Workspaces) == 1 })
+
+	res := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderClaude, Dir: t.TempDir(), Prompt: "hi"})
+	if res.Code != "" {
+		t.Fatalf("chatNew: %+v", res)
+	}
+	id := res.Chat
+	drv := prov.driver(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	drv.event(session.Event{Type: session.EventLimit, Limit: &session.Limit{Rejected: true, Resets: now.Add(10 * time.Minute)}})
+	drv.end(session.TurnFailed)
+
+	ch, err := d.chat(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "usageLimit present", func() bool {
+		var has bool
+		ch.do(func() { has = ch.snap.UsageLimit != nil })
+		return has
+	})
+
+	// Case A: timer armed then canceled before its publish goroutine reaches ch.do
+	// must not publish continuesAt.
+	t1 := now.Add(11 * time.Minute)
+	entered, release := make(chan struct{}), make(chan struct{})
+	go ch.do(func() {
+		close(entered)
+		<-release
+	})
+	<-entered
+	d.mu.Lock()
+	d.armResume(id, &resume{at: t1, prov: model.ProviderClaude}, now)
+	d.dropResume(id)
+	d.mu.Unlock()
+	close(release)
+	// Drain queued ch.do callbacks.
+	time.Sleep(25 * time.Millisecond)
+	var got *string
+	ch.do(func() {
+		if ch.snap.UsageLimit != nil {
+			got = ch.snap.UsageLimit.ContinuesAt
+		}
+	})
+	if got != nil {
+		t.Fatalf("canceled timer published continuesAt = %q, want nil", *got)
+	}
+
+	// Case B: timer armed for t1, then snoozed to t2 before t1's publish goroutine runs,
+	// must not overwrite t2 with t1.
+	t2 := now.Add(20 * time.Minute)
+	stampT2 := session.Stamp(t2)
+	entered2, release2 := make(chan struct{}), make(chan struct{})
+	go ch.do(func() {
+		close(entered2)
+		<-release2
+		// Publish t2 on the chat loop before unblocking so t1's delayed goroutine runs after it.
+		lim := *ch.snap.UsageLimit
+		lim.ContinuesAt = &stampT2
+		ch.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
+	})
+	<-entered2
+	d.mu.Lock()
+	d.armResume(id, &resume{at: t1, prov: model.ProviderClaude}, now)
+	d.dropResume(id)
+	d.armResume(id, &resume{at: t2, prov: model.ProviderClaude}, now)
+	d.mu.Unlock()
+	close(release2)
+	time.Sleep(25 * time.Millisecond)
+	ch.do(func() {
+		if ch.snap.UsageLimit != nil {
+			got = ch.snap.UsageLimit.ContinuesAt
+		}
+	})
+	if got == nil || *got != stampT2 {
+		t.Fatalf("after snooze continuesAt = %v, want %q", got, stampT2)
+	}
+
+	// Case C: canceling via daemon dropResume (cancelResume) clears continuesAt on the chat snapshot.
+	if err := d.cancelResume(proto.CancelResume{Pane: id}); err != nil {
+		t.Fatalf("cancelResume: %v", err)
+	}
+	waitUntil(t, "continuesAt cleared on cancelResume", func() bool {
+		var cur *string
+		ch.do(func() {
+			if ch.snap.UsageLimit != nil {
+				cur = ch.snap.UsageLimit.ContinuesAt
+			}
+		})
+		return cur == nil
+	})
+}
+
 // waitChat syncs until c's state passes ok: a push that came before a
 // reply was read past.
 func waitChat(c *testClient, what string, ok func(model.State) bool) model.State {

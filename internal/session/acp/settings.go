@@ -28,6 +28,10 @@ type configOption struct {
 	Category     string          `json:"category"`
 	Type         string          `json:"type"`
 	CurrentValue json.RawMessage `json:"currentValue"`
+	Options      []struct {
+		Value string `json:"value"`
+		Name  string `json:"name"`
+	} `json:"options"`
 }
 
 // rpcCall is one request Set sends.
@@ -44,7 +48,7 @@ func (s *stream) configure(modes *modeState, options []configOption) []session.E
 		s.mode = modes.CurrentModeID
 	}
 	if options != nil {
-		s.options, s.values = map[string]string{}, map[string]string{}
+		s.options, s.values, s.modelChoices = map[string]string{}, map[string]string{}, nil
 		for _, o := range options {
 			var v string
 			if o.Type != "select" || json.Unmarshal(o.CurrentValue, &v) != nil {
@@ -53,6 +57,13 @@ func (s *stream) configure(modes *modeState, options []configOption) []session.E
 			s.values[o.ID] = v
 			if o.Category != "" && s.options[o.Category] == "" {
 				s.options[o.Category] = o.ID
+			}
+			if o.Category == "model" {
+				for _, opt := range o.Options {
+					if opt.Value != "" {
+						s.modelChoices = append(s.modelChoices, [2]string{opt.Value, opt.Name})
+					}
+				}
 			}
 		}
 		if !s.modes && s.options["mode"] != "" {
@@ -107,10 +118,17 @@ func (s *stream) state(raw json.RawMessage) ([]session.Event, bool) {
 	return nil, false
 }
 
+func unsupportedTierOrTrait(tier string, traits *session.Traits) bool {
+	return tier != "" || (traits != nil && (traits.Thinking != nil || traits.ContextWindow != "" || traits.Ultracode != nil || traits.CyberAccessProgram != nil))
+}
+
 // settings is the requests that change what set names, or ErrUnsupported
 // when the agent advertised no way to change one of them. Values already
 // current send nothing.
 func (s *stream) settings(set session.Settings) ([]rpcCall, error) {
+	if unsupportedTierOrTrait(set.ServiceTier, set.Traits) {
+		return nil, fmt.Errorf("ACP traits/serviceTier: %w", session.ErrUnsupported)
+	}
 	var calls []rpcCall
 	option := func(category, value string) error {
 		id := s.options[category]

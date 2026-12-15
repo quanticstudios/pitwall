@@ -56,19 +56,28 @@ type stream struct {
 	cwd      string            // the chat's folder, for the project's commands
 	initID   string            // the request_id of the driver's initialize request
 	listed   []session.Command // the commands initialize answered with, nil before
+	models   []ModelInfo       // the models initialize answered with, nil before
 	info     statusInfo        // what system/init said, for /status
 
 	pending map[string]ask // can_use_tool request id: what Claude asks, until answered or withdrawn
 
-	logged map[string]bool // types and subtypes skipped, logged once per process
-	reply  any             // a control_response line line wants written
+	logged  map[string]bool // types and subtypes skipped, logged once per process
+	reply   any             // a control_response line line wants written
+	ctlResp *controlReply   // the control_response line just decoded, for driver.pending
 }
 
-// ask is an open can_use_tool request, what its answer needs.
+type controlReply struct {
+	RequestID string `json:"request_id"`
+	Subtype   string `json:"subtype"`
+	Error     string `json:"error"`
+}
+
+// ask is an open can_use_tool or elicitation request, what its answer needs.
 type ask struct {
 	tool        string
 	input       json.RawMessage
 	suggestions []json.RawMessage // permission_suggestions
+	elicitation bool
 }
 
 func newStream(resume string) *stream {
@@ -170,6 +179,8 @@ type line struct {
 		ToolName    string            `json:"tool_name"`
 		Input       json.RawMessage   `json:"input"`
 		Suggestions []json.RawMessage `json:"permission_suggestions"`
+		ServerName  string            `json:"server_name"`
+		Message     string            `json:"message"`
 	} `json:"request"`
 }
 
@@ -281,8 +292,11 @@ func (s *stream) line(b []byte) []session.Event {
 	case "rate_limit_event":
 		return s.limit(l)
 	case "control_request":
-		if l.Request.Subtype == "can_use_tool" {
+		switch l.Request.Subtype {
+		case "can_use_tool":
 			return s.canUseTool(l)
+		case "elicitation", "mcp_elicitation":
+			return s.elicitation(l)
 		}
 		s.reply = map[string]any{"type": "control_response", "response": map[string]any{
 			"subtype": "error", "request_id": l.RequestID, "error": "pitwall does not handle " + l.Request.Subtype}}
@@ -292,9 +306,10 @@ func (s *stream) line(b []byte) []session.Event {
 	case "command_lifecycle":
 		return s.lifecycle(l)
 	case "control_response":
-		// shortcut: the driver's other requests are not matched to their
-		// answers, so a refused set_model goes unreported; match them by
-		// request_id if a caller needs ProviderError.
+		var resp controlReply
+		if json.Unmarshal(l.Response, &resp) == nil && resp.RequestID != "" {
+			s.ctlResp = &resp
+		}
 		return s.initialized(l.Response)
 	case "conversation_reset":
 		return s.resetContext()
@@ -406,7 +421,15 @@ func (s *stream) system(l line) []session.Event {
 		var text string
 		json.Unmarshal(l.Content, &text)
 		return recap(cmp.Or(l.UUID, "recap:"+text), text)
-	case "status", "task_started", "thinking_tokens", "hook_started", "hook_progress", "background_tasks_changed":
+	case "task_started":
+		if l.TaskID != "" && l.ToolUseID != "" {
+			if s.tasks == nil {
+				s.tasks = map[string]string{}
+			}
+			s.tasks[l.TaskID] = l.ToolUseID
+		}
+		return nil
+	case "status", "thinking_tokens", "hook_started", "hook_progress", "background_tasks_changed":
 		// status's permissionMode echoes a set_permission_mode, which the
 		// chat loop patched when it called Set.
 		return nil
@@ -950,9 +973,33 @@ func (s *stream) canUseTool(l line) []session.Event {
 	if r := []rune(detail); len(r) > 240 {
 		detail = string(r[:240])
 	}
-	return []session.Event{{Type: session.EventRequestOpened, RequestID: l.RequestID, RequestType: requestType(r.ToolName),
+	ev := session.Event{Type: session.EventRequestOpened, RequestID: l.RequestID, RequestType: requestType(r.ToolName),
 		Detail:  r.ToolName + ": " + detail,
-		Request: &session.ToolRequest{ToolName: r.ToolName, Input: r.Input, Command: in.Command, Cwd: in.Cwd, FilePath: in.FilePath}}}
+		Request: &session.ToolRequest{ToolName: r.ToolName, Input: r.Input, Command: in.Command, Cwd: in.Cwd, FilePath: in.FilePath}}
+	if session.IsDangerousRm(in.Command) {
+		ev.FullAccessOverride = "dangerous_rm"
+	} else if s.info.mode == "bypassPermissions" {
+		ev.FullAccessOverride = "provider_check"
+	}
+	if ph := session.InspectPushHooks(in.Command, cmp.Or(in.Cwd, s.cwd)); ph != nil {
+		ev.PushHooks = ph
+	}
+	return []session.Event{ev}
+}
+
+// elicitation handles Claude MCP elicitation control_requests.
+func (s *stream) elicitation(l line) []session.Event {
+	r := l.Request
+	s.pending[l.RequestID] = ask{tool: cmp.Or(r.ToolName, "mcpElicitation"), input: r.Input, elicitation: true}
+	detail := cmp.Or(r.Message, r.ServerName, "MCP elicitation")
+	return []session.Event{{
+		Type:        session.EventRequestOpened,
+		RequestID:   l.RequestID,
+		RequestType: session.RequestMCPElicitation,
+		AppName:     r.ServerName,
+		Detail:      detail,
+		Request:     &session.ToolRequest{ToolName: cmp.Or(r.ToolName, "mcpElicitation"), Input: r.Input},
+	}}
 }
 
 // requestType is aide's classifyToolRequestType.

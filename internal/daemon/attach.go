@@ -19,22 +19,26 @@ import (
 	"github.com/quanticstudios/pitwall/internal/session"
 )
 
-// aide's attachment limits (src/main/managed-session-attachments.ts).
+// Attachment limits (PG-9: raised caps + GIF/PDF/upload support).
 const (
-	maxAttachments = 8
-	maxImage       = 5 << 20
-	maxImages      = 10 << 20
+	maxAttachments = 20
+	maxImage       = 10 << 20
+	maxDocument    = 20 << 20
+	maxImages      = 25 << 20
 	maxPasted      = 256 << 10           // one pasted text quoted in the prompt
 	maxPastedFiles = proto.MaxPastedText // pasted text in all
 	maxFile        = 256 << 10           // one workspace file
 	maxFiles       = 1 << 20             // quoted pasted text and workspace files in all
 )
 
-// imageTypes are the image types aide attaches and both providers read.
-var imageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/webp": true}
+// imageTypes are the image types accepted inline and from uploads.
+var imageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/webp": true, "image/gif": true}
 
-// checkAttachments refuses attachments aide would, with invalid: too many,
-// an unknown kind, an image that is not what it says or over the limits.
+// docTypes are the document MIME types accepted inline and from uploads.
+var docTypes = map[string]bool{"application/pdf": true, "text/plain": true}
+
+// checkAttachments refuses bad attachments with invalid: too many,
+// an unknown kind, a mismatched media type, or over the limits.
 func checkAttachments(atts []session.Attachment) error {
 	if len(atts) > maxAttachments {
 		return invalid("%d attachments: at most %d", len(atts), maxAttachments)
@@ -61,18 +65,58 @@ func checkAttachments(atts []session.Attachment) error {
 			case err != nil || a.Name == "":
 				return invalid("attachment %s: an image needs a name and base64 data", a.ID)
 			case len(data) > maxImage:
-				return invalid("attachment %s: an image over 5 MiB", a.ID)
+				return invalid("attachment %s: an image over 10 MiB", a.ID)
 			case !imageTypes[a.MimeType] || http.DetectContentType(data) != a.MimeType:
-				return invalid("attachment %s: not a PNG, JPEG or WebP image of type %q", a.ID, a.MimeType)
+				return invalid("attachment %s: not a PNG, JPEG, WebP or GIF image of type %q", a.ID, a.MimeType)
 			}
 			if total += len(data); total > maxImages {
-				return invalid("images over 10 MiB in all")
+				return invalid("images over 25 MiB in all")
+			}
+		case "document":
+			data, err := base64.StdEncoding.DecodeString(a.Data)
+			switch {
+			case err != nil || a.Name == "":
+				return invalid("attachment %s: a document needs a name and base64 data", a.ID)
+			case len(data) > maxDocument:
+				return invalid("attachment %s: a document over 20 MiB", a.ID)
+			case !validDocument(a.MimeType, data):
+				return invalid("attachment %s: not a supported document of type %q", a.ID, a.MimeType)
+			}
+			if total += len(data); total > maxImages {
+				return invalid("media attachments over 25 MiB in all")
+			}
+		case "uploaded":
+			if !validUploadID(a.UploadID) || a.Name == "" {
+				return invalid("attachment %s: an uploaded attachment needs a valid uploadId and name", a.ID)
 			}
 		default:
 			return invalid("attachment %s: unknown kind %q", a.ID, a.Kind)
 		}
 	}
 	return nil
+}
+
+func validDocument(mime string, data []byte) bool {
+	if !docTypes[mime] {
+		return false
+	}
+	if mime == "application/pdf" {
+		return bytes.HasPrefix(data, []byte("%PDF-"))
+	}
+	return utf8.Valid(data)
+}
+
+func validUploadID(id string) bool {
+	rest, ok := strings.CutPrefix(id, "up-")
+	if !ok || len(rest) < 8 || len(rest) > 64 {
+		return false
+	}
+	for _, r := range rest {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // evidence is one attachment as aide quotes it after the prompt.
@@ -109,13 +153,46 @@ func gather(cwd, dir string, m session.Message) (session.Message, []evidence, er
 		return m, nil, err
 	}
 	var quoted []evidence
-	text := 0
+	text, media := 0, 0
 	for _, a := range m.Attachments {
 		switch a.Kind {
 		case "image":
 			data, _ := base64.StdEncoding.DecodeString(a.Data)
+			if media += len(data); media > maxImages {
+				return m, nil, invalid("media attachments over 25 MiB in all")
+			}
 			m.Images = append(m.Images, session.Image{MimeType: a.MimeType, Name: a.Name, Data: data})
 			quoted = append(quoted, evidence{Kind: "image", Path: a.Name})
+		case "document":
+			data, _ := base64.StdEncoding.DecodeString(a.Data)
+			if media += len(data); media > maxImages {
+				return m, nil, invalid("media attachments over 25 MiB in all")
+			}
+			saved := ""
+			if dir != "" {
+				if p, err := saveBinary(dir, "doc", a.MimeType, data); err == nil {
+					saved = p
+				}
+			}
+			m.Documents = append(m.Documents, session.Document{MimeType: a.MimeType, Name: a.Name, Path: saved, Data: data})
+			quoted = append(quoted, evidence{Kind: "document", Path: a.Name})
+		case "uploaded":
+			data, mime, fullPath, err := loadUpload(dir, a.UploadID)
+			if err != nil {
+				return m, nil, invalid("attachment %s: %v", a.ID, err)
+			}
+			if media += len(data); media > maxImages {
+				return m, nil, invalid("media attachments over 25 MiB in all")
+			}
+			if imageTypes[mime] {
+				m.Images = append(m.Images, session.Image{MimeType: mime, Name: a.Name, Path: fullPath, Data: data})
+				quoted = append(quoted, evidence{Kind: "image", Path: a.Name})
+			} else if validDocument(mime, data) {
+				m.Documents = append(m.Documents, session.Document{MimeType: mime, Name: a.Name, Path: fullPath, Data: data})
+				quoted = append(quoted, evidence{Kind: "document", Path: a.Name})
+			} else {
+				return m, nil, invalid("attachment %s: unsupported uploaded media type %q", a.ID, mime)
+			}
 		case "pasted-text":
 			if tok := pastedToken(a); tok != "" && strings.Contains(m.Text, tok) {
 				path, err := savePasted(dir, a.Text)
@@ -137,12 +214,15 @@ func gather(cwd, dir string, m session.Message) (session.Message, []evidence, er
 				return m, nil, invalid("attachment %s: %v", a.Path, err)
 			}
 			if mime := http.DetectContentType(data); imageTypes[mime] {
+				if media += len(data); media > maxImages {
+					return m, nil, invalid("media attachments over 25 MiB in all")
+				}
 				m.Images = append(m.Images, session.Image{MimeType: mime, Name: filepath.Base(a.Path), Data: data})
 				quoted = append(quoted, evidence{Kind: "image", Path: a.Path})
 				break
 			}
 			if !utf8.Valid(data) {
-				return m, nil, invalid("attachment %s: neither text nor a PNG, JPEG or WebP image", a.Path)
+				return m, nil, invalid("attachment %s: neither text nor a PNG, JPEG, WebP or GIF image", a.Path)
 			}
 			text += len(data)
 			quoted = append(quoted, evidence{Content: string(data), Kind: "workspace-file", Path: a.Path})
@@ -243,4 +323,102 @@ func humanSize(n int) string {
 		return strconv.Itoa((n+500)/1000) + " KB"
 	}
 	return strconv.FormatFloat(float64(n)/1e6, 'f', 1, 64) + " MB"
+}
+
+func mimeExt(mime string) string {
+	switch mime {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "application/pdf":
+		return ".pdf"
+	default:
+		return ".txt"
+	}
+}
+
+func saveBinary(dir, prefix, mime string, data []byte) (string, error) {
+	sum := sha256.Sum256(data)
+	name := prefix + "-" + hex.EncodeToString(sum[:8]) + mimeExt(mime)
+	full := filepath.Join(dir, name)
+	if fi, err := os.Stat(full); err == nil && fi.Mode().IsRegular() && fi.Size() == int64(len(data)) {
+		return full, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	_ = os.Chmod(dir, 0o700)
+	f, err := os.CreateTemp(dir, "."+prefix+"-*")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), full)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return full, nil
+}
+
+// saveUpload stores an HTTP-uploaded image or document in dir under an
+// opaque uploadId (up-<hex>) with mode 0600 inside a 0700 folder.
+func saveUpload(dir, mime string, data []byte) (uploadID, kind, detectedMime string, err error) {
+	detected := http.DetectContentType(data)
+	if bytes.HasPrefix(data, []byte("%PDF-")) {
+		detected = "application/pdf"
+	}
+	switch {
+	case imageTypes[detected]:
+		if len(data) > maxImage {
+			return "", "", "", invalid("uploaded image over 10 MiB")
+		}
+		kind = "image"
+	case detected == "application/pdf" || (strings.HasPrefix(detected, "text/") && utf8.Valid(data)):
+		if len(data) > maxDocument {
+			return "", "", "", invalid("uploaded document over 20 MiB")
+		}
+		if detected != "application/pdf" {
+			detected = "text/plain"
+		}
+		kind = "document"
+	default:
+		return "", "", "", invalid("unsupported upload media type %q", detected)
+	}
+	sum := sha256.Sum256(data)
+	uploadID = "up-" + hex.EncodeToString(sum[:12])
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", "", err
+	}
+	_ = os.Chmod(dir, 0o700)
+	full := filepath.Join(dir, uploadID+mimeExt(detected))
+	if err := os.WriteFile(full, data, 0o600); err != nil {
+		return "", "", "", err
+	}
+	return uploadID, kind, detected, nil
+}
+
+// loadUpload reads an uploaded attachment by its opaque uploadId from dir.
+func loadUpload(dir, uploadID string) ([]byte, string, string, error) {
+	if !validUploadID(uploadID) || dir == "" {
+		return nil, "", "", fmt.Errorf("invalid upload id %q", uploadID)
+	}
+	for _, mime := range []string{"image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf", "text/plain"} {
+		full := filepath.Join(dir, uploadID+mimeExt(mime))
+		data, err := os.ReadFile(full)
+		if err == nil {
+			return data, mime, full, nil
+		}
+	}
+	return nil, "", "", fmt.Errorf("uploaded attachment %q not found", uploadID)
 }

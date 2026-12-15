@@ -3,13 +3,15 @@ package app
 import (
 	"reflect"
 	"testing"
+
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 )
 
 // The @ mention list: every file's folders join it; no query lists the
 // top folder, folders first; a folder's slash lists its own entries; a
 // query ranks fuzzily, a name match first.
 func TestRankMentions(t *testing.T) {
-	paths := withFolders([]string{"main.go", "internal/ui/app/app.go", "internal/ui/chatin/queue.go", "README.md", "approve/x.go"})
+	paths := gitstat.WithFolders([]string{"main.go", "internal/ui/app/app.go", "internal/ui/chatin/queue.go", "README.md", "approve/x.go"})
 	want := []string{"README.md", "approve/", "approve/x.go", "internal/", "internal/ui/", "internal/ui/app/", "internal/ui/app/app.go",
 		"internal/ui/chatin/", "internal/ui/chatin/queue.go", "main.go"}
 	if !reflect.DeepEqual(paths, want) {

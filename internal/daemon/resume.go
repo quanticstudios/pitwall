@@ -12,6 +12,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/store"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
@@ -45,8 +46,9 @@ type resume struct {
 	readyBy  time.Time
 	// since is when the turn stopped, zero when unknown: a key of the
 	// user's after it, such as a draft, drops the resume.
-	since time.Time
-	stop  func() bool
+	since    time.Time
+	explicit bool // scheduled explicitly via limitResume; ignores global resume_after_limit off
+	stop     func() bool
 }
 
 type limitChecked struct {
@@ -113,9 +115,15 @@ func (d *Daemon) checkLimits() {
 		d.mu.Lock()
 		changed := false
 		for _, p := range d.st.Panes {
+			if r := d.lim.pending[p.ID]; r != nil && r.explicit {
+				continue
+			}
 			changed = d.dropResume(p.ID) || changed
 		}
-		for id := range d.lim.pending {
+		for id, r := range d.lim.pending {
+			if r != nil && r.explicit {
+				continue
+			}
 			changed = d.dropResume(id) || changed
 		}
 		if !routing {
@@ -305,16 +313,32 @@ func (d *Daemon) limitStopped(id string, turn time.Time, msg string, resets time
 
 // armResume binds the timer to the current process. Callers hold d.mu.
 func (d *Daemon) armResume(id string, r *resume, now time.Time) {
-	if p := r.p; p != nil {
-		r.send = func(text string) error { return d.typeLine(id, p, text, "nothing to type") }
-	} else {
-		r.send = func(text string) error { return d.chatResume(id, text) }
-	}
 	r.stop = resumeAfter(max(0, r.at.Sub(now)), func() { d.fireResume(id, r) })
 	if d.lim.pending == nil {
 		d.lim.pending = map[string]*resume{}
 	}
 	d.lim.pending[id] = r
+	if p := r.p; p != nil {
+		r.send = func(text string) error { return d.typeLine(id, p, text, "nothing to type") }
+	} else {
+		r.send = func(text string) error { return d.chatResume(id, text) }
+		if c := d.chats[id]; c != nil {
+			stamp := session.Stamp(r.at)
+			go c.do(func() {
+				d.mu.Lock()
+				cur := d.lim.pending[id]
+				d.mu.Unlock()
+				if cur != r {
+					return
+				}
+				if c.snap.UsageLimit != nil && (c.snap.UsageLimit.ContinuesAt == nil || *c.snap.UsageLimit.ContinuesAt != stamp) {
+					lim := *c.snap.UsageLimit
+					lim.ContinuesAt = &stamp
+					c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
+				}
+			})
+		}
+	}
 }
 
 // actedOnLimit prevents a cancelled or consumed limit from arming again when
@@ -464,7 +488,7 @@ func (d *Daemon) resumeBlocked(id string, r *resume) string {
 	_, prov, sp, ok := d.agentOf(id)
 	i := d.activityIndex(id)
 	switch {
-	case !d.resumeOn():
+	case !r.explicit && !d.resumeOn():
 		return "resume_after_limit is off"
 	case d.closing || !ok || d.panes[id] != r.p:
 		return "the pane closed or restarted"
@@ -499,6 +523,23 @@ func (d *Daemon) dropResume(id string) bool {
 	if r != nil {
 		r.stop()
 		delete(d.lim.pending, id)
+		if r.p == nil {
+			if c := d.chats[id]; c != nil {
+				go c.do(func() {
+					d.mu.Lock()
+					pending := d.lim.pending[id]
+					d.mu.Unlock()
+					if pending != nil {
+						return
+					}
+					if c.snap.UsageLimit != nil && c.snap.UsageLimit.ContinuesAt != nil {
+						lim := *c.snap.UsageLimit
+						lim.ContinuesAt = nil
+						c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
+					}
+				})
+			}
+		}
 	}
 	return dropped
 }

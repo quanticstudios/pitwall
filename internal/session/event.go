@@ -106,6 +106,8 @@ func SettingText(model, effort, mode string) string {
 		return "Bypass permissions mode"
 	case "auto":
 		return "Auto mode"
+	case "dontAsk":
+		return "Don't ask mode"
 	case "default", "":
 		return "Default mode"
 	}
@@ -116,13 +118,15 @@ func SettingText(model, effort, mode string) string {
 type RequestType string
 
 const (
-	RequestCommand       RequestType = "command-execution-approval"
-	RequestFileChange    RequestType = "file-change-approval"
-	RequestFileRead      RequestType = "file-read-approval"
-	RequestPlan          RequestType = "plan-approval"
-	RequestDynamicTool   RequestType = "dynamic-tool-call"
-	RequestToolUserInput RequestType = "tool-user-input"
-	RequestUnknown       RequestType = "unknown"
+	RequestCommand        RequestType = "command-execution-approval"
+	RequestFileChange     RequestType = "file-change-approval"
+	RequestFileRead       RequestType = "file-read-approval"
+	RequestPlan           RequestType = "plan-approval"
+	RequestDynamicTool    RequestType = "dynamic-tool-call"
+	RequestToolUserInput  RequestType = "tool-user-input"
+	RequestPermission     RequestType = "permission-approval"
+	RequestMCPElicitation RequestType = "mcp-elicitation"
+	RequestUnknown        RequestType = "unknown"
 )
 
 // Event is one thing a driver saw. JSON tags match aide's runtime events,
@@ -145,11 +149,15 @@ type Event struct {
 	// loop keeps it in Config.Points; it never reaches a delta.
 	Point string `json:"point,omitempty"`
 
-	RequestID   string       `json:"requestId,omitempty"`
-	RequestType RequestType  `json:"requestType,omitempty"`
-	Request     *ToolRequest `json:"request,omitempty"`
-	NoSession   bool         `json:"noSession,omitempty"` // a request.opened that offers no Allow for this session
-	Questions   []Question   `json:"questions,omitempty"`
+	RequestID          string       `json:"requestId,omitempty"`
+	RequestType        RequestType  `json:"requestType,omitempty"`
+	Request            *ToolRequest `json:"request,omitempty"`
+	NoSession          bool         `json:"noSession,omitempty"` // a request.opened that offers no Allow for this session
+	FullAccessOverride string       `json:"fullAccessOverride,omitempty"`
+	AppName            string       `json:"appName,omitempty"`
+	PushHooks          *PushHooks   `json:"pushHooks,omitempty"`
+	Dismissible        bool         `json:"dismissible,omitempty"`
+	Questions          []Question   `json:"questions,omitempty"`
 
 	ItemID string    `json:"itemId,omitempty"`
 	Kind   ItemKind  `json:"kind,omitempty"`

@@ -240,7 +240,10 @@ func next(s Snapshot, e Event) (Snapshot, bool) {
 			}
 		}
 	case EventRequestOpened:
-		a := Approval{ID: e.RequestID, Request: e.Request, RequestType: e.RequestType, NoSession: e.NoSession}
+		a := Approval{
+			ID: e.RequestID, Request: e.Request, RequestType: e.RequestType, NoSession: e.NoSession,
+			FullAccessOverride: e.FullAccessOverride, AppName: e.AppName, PushHooks: e.PushHooks,
+		}
 		if e.Detail != "" {
 			a.Detail = ptr(e.Detail)
 		}
@@ -254,7 +257,7 @@ func next(s Snapshot, e Event) (Snapshot, bool) {
 		n.PendingApprovals = slices.DeleteFunc(slices.Clone(s.PendingApprovals), func(a Approval) bool { return a.ID == e.RequestID })
 		settle()
 	case EventInputRequested:
-		in := InputRequest{ID: e.RequestID, Questions: nonNil(e.Questions)}
+		in := InputRequest{ID: e.RequestID, Questions: nonNil(e.Questions), Dismissible: e.Dismissible}
 		if e.Detail != "" {
 			in.Detail = ptr(e.Detail)
 		}

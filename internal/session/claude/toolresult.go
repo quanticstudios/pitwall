@@ -55,7 +55,10 @@ func (s *stream) finish(t *session.ToolCall, b block, raw json.RawMessage) {
 		case r.BackgroundTaskID != "" || in.Background && backgroundID.MatchString(t.Output):
 			t.Background = "running"
 			if s.bg == nil {
-				s.bg, s.tasks = map[string]session.ToolCall{}, map[string]string{}
+				s.bg = map[string]session.ToolCall{}
+			}
+			if s.tasks == nil { // task_started may have made it already
+				s.tasks = map[string]string{}
 			}
 			s.bg[t.CallID] = *t
 			task := r.BackgroundTaskID
@@ -77,7 +80,10 @@ func (s *stream) finish(t *session.ToolCall, b block, raw json.RawMessage) {
 		if r.TaskID != "" && t.Status == "completed" {
 			t.Background = "running"
 			if s.bg == nil {
-				s.bg, s.tasks = map[string]session.ToolCall{}, map[string]string{}
+				s.bg = map[string]session.ToolCall{}
+			}
+			if s.tasks == nil { // task_started may have made it already
+				s.tasks = map[string]string{}
 			}
 			s.bg[t.CallID] = *t
 			s.tasks[r.TaskID] = t.CallID

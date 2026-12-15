@@ -12,16 +12,20 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/claude"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
@@ -247,6 +251,461 @@ func (h chatHub) WatchList(s web.Sink, on bool) {
 }
 
 var _ web.Forge = chatHub{}
+var _ web.ChatStopControls = chatHub{}
+var _ web.ModelCatalog = chatHub{}
+var _ web.ChatSuggester = chatHub{}
+var _ web.ChatSlashControls = chatHub{}
+var _ web.LimitResumeControls = chatHub{}
+var _ web.AttachmentUploader = chatHub{}
+
+// UploadAttachment validates and stores an HTTP-uploaded image or document
+// in the chat's private paste directory (PG-9).
+func (h chatHub) UploadAttachment(ctx context.Context, sessionID, name, mime string, data []byte) (uploadID, kind, detectedMime string, err error) {
+	var ws string
+	if err := h.on(sessionID, func(c *chat) { ws = c.cfg.Workspace }); err != nil {
+		return "", "", "", err
+	}
+	return saveUpload(pasteDir(ws), mime, data)
+}
+
+// LimitResume schedules, cancels, or snoozes a chat's post-usage-limit
+// auto-resume and reflects continuesAt on Snapshot.usageLimit (PG-13).
+func (h chatHub) LimitResume(ctx context.Context, sessionID, action string, at time.Time, snoozeSeconds int) (*string, error) {
+	switch action {
+	case "schedule", "cancel", "snooze":
+	default:
+		return nil, invalid("unknown limitResume action %q: want schedule, cancel or snooze", action)
+	}
+	var out *string
+	var rerr error
+	err := h.on(sessionID, func(c *chat) {
+		now := resumeNow()
+		switch action {
+		case "cancel":
+			h.d.mu.Lock()
+			if h.d.dropResume(sessionID) {
+				h.d.changed()
+			}
+			h.d.mu.Unlock()
+			if c.snap.UsageLimit != nil {
+				lim := *c.snap.UsageLimit
+				lim.ContinuesAt = nil
+				c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
+			}
+		case "schedule", "snooze":
+			if c.snap.UsageLimit == nil {
+				rerr = chatError{"conflict", "chat has no active usage limit"}
+				return
+			}
+			target := at
+			if action == "snooze" {
+				if snoozeSeconds <= 0 {
+					snoozeSeconds = 300
+				}
+				h.d.mu.Lock()
+				r := h.d.lim.pending[sessionID]
+				if r == nil {
+					h.d.mu.Unlock()
+					rerr = chatError{"conflict", "no usage-limit resume is scheduled"}
+					return
+				}
+				base := now
+				if r.at.After(now) {
+					base = r.at
+				}
+				h.d.mu.Unlock()
+				target = base.Add(time.Duration(snoozeSeconds) * time.Second)
+			} else if target.IsZero() {
+				if c.snap.UsageLimit.ResetsAt != nil {
+					if parsed, err := time.Parse(time.RFC3339, *c.snap.UsageLimit.ResetsAt); err == nil {
+						target = parsed.Add(resumeDelay)
+					}
+				}
+				if target.IsZero() || target.Before(now) {
+					target = now.Add(resumeDelay)
+				}
+			}
+			h.d.mu.Lock()
+			var turnAt time.Time
+			if i := h.d.activityIndex(sessionID); i >= 0 {
+				turnAt = h.d.st.Activities[i].UpdatedAt
+			}
+			h.d.dropResume(sessionID)
+			h.d.armResume(sessionID, &resume{at: target, prov: c.cfg.Provider, turn: turnAt, since: turnAt, explicit: true}, now)
+			h.d.changed()
+			h.d.mu.Unlock()
+			stamp := session.Stamp(target)
+			out = &stamp
+			lim := *c.snap.UsageLimit
+			lim.ContinuesAt = &stamp
+			c.commit([]session.Delta{{Type: session.DeltaLimit, Limit: &lim}}, session.Stamp(time.Now()))
+		}
+	})
+	if err == nil {
+		err = rerr
+	}
+	return out, err
+}
+
+// Aside answers a side question (/btw) using the daemon's chatAside runner (PG-10).
+func (h chatHub) Aside(ctx context.Context, sessionID, reqID, question string) (answer, errCode, errMsg string) {
+	r := h.d.chatAside(ctx, proto.ChatAside{Chat: sessionID, ID: reqID, Question: question})
+	if r.Err != "" {
+		return "", "provider", r.Err
+	}
+	return r.Answer, "", ""
+}
+
+type compacter interface {
+	Compact(ctx context.Context, instructions string) error
+}
+
+// Compact compacts the chat's conversation context via the provider's native
+// RPC when available, or /compact on Claude (PG-10).
+func (h chatHub) Compact(ctx context.Context, sessionID, instructions string) (turnID, message string, err error) {
+	instructions = strings.TrimSpace(instructions)
+	var rerr error
+	err = h.on(sessionID, func(c *chat) {
+		if c.drv == nil {
+			if err := h.d.chatStart(c); err != nil {
+				rerr = chatError{chatCode(err), err.Error()}
+				return
+			}
+		}
+		if comp, ok := c.drv.(compacter); ok {
+			if err := comp.Compact(ctx, instructions); err != nil {
+				rerr = chatError{chatCode(err), err.Error()}
+			}
+			return
+		}
+		if c.cfg.Provider != model.ProviderClaude {
+			rerr = chatError{"unsupported", fmt.Sprintf("%s does not support compact", c.cfg.Provider)}
+			return
+		}
+		text := "/compact"
+		if instructions != "" {
+			text += " " + instructions
+		}
+		turnID, message, rerr = h.d.chatSend(ctx, c, session.Message{ID: newUUID(), Text: text}, "")
+		if rerr != nil {
+			rerr = chatError{chatCode(rerr), rerr.Error()}
+		}
+		c.save()
+		h.d.chatChanged(c)
+	})
+	if err == nil {
+		err = rerr
+	}
+	return turnID, message, err
+}
+
+type goalSetter interface {
+	SetGoal(ctx context.Context, goal string) error
+}
+
+// SetGoal updates or clears the chat's structured /goal objective via the
+// provider driver, returning unsupported when the provider has no goal RPC (PG-10).
+func (h chatHub) SetGoal(ctx context.Context, sessionID, goal string) error {
+	goal = strings.TrimSpace(goal)
+	var rerr error
+	err := h.on(sessionID, func(c *chat) {
+		if c.drv == nil {
+			if err := h.d.chatStart(c); err != nil {
+				rerr = chatError{chatCode(err), err.Error()}
+				return
+			}
+		}
+		setter, ok := c.drv.(goalSetter)
+		if !ok {
+			rerr = chatError{"unsupported", fmt.Sprintf("%s does not support structured goals", c.cfg.Provider)}
+			return
+		}
+		if err := setter.SetGoal(ctx, goal); err != nil {
+			rerr = chatError{chatCode(err), err.Error()}
+			return
+		}
+		c.cfg.Goal = goal
+		var dl session.Delta
+		if goal == "" {
+			dl = session.Delta{Type: session.DeltaSessionPatch, Unset: []string{"goal"}}
+		} else {
+			set, _ := json.Marshal(map[string]string{"goal": goal})
+			dl = session.Delta{Type: session.DeltaSessionPatch, Set: set}
+		}
+		c.commit([]session.Delta{dl}, session.Stamp(time.Now()))
+		c.save()
+	})
+	if err == nil {
+		err = rerr
+	}
+	return err
+}
+
+// Suggest predicts the next user prompt for sessionID after turnID,
+// reusing the daemon's cached headless ChatSuggest runner (PG-12).
+func (h chatHub) Suggest(ctx context.Context, sessionID, turnID string) (text, errCode, errMsg string) {
+	r := h.d.chatSuggest(ctx, proto.ChatSuggest{Chat: sessionID, Turn: turnID})
+	return r.Text, r.Code, r.Err
+}
+
+type claudeModelLister interface {
+	Models() []claude.ModelInfo
+}
+
+func convertClaudeModels(raw []claude.ModelInfo) []web.ModelInfo {
+	out := make([]web.ModelInfo, 0, len(raw))
+	for _, m := range raw {
+		out = append(out, web.ModelInfo{
+			ID:            m.ID,
+			Name:          cmp.Or(m.Name, m.ID),
+			Efforts:       slices.Clone(m.Efforts),
+			DefaultEffort: m.DefaultEffort,
+			Capabilities: web.ModelCapabilities{
+				FastMode:      m.FastMode,
+				Thinking:      m.Thinking,
+				ContextWindow: m.ContextWindow,
+			},
+		})
+	}
+	return out
+}
+
+// ListModels returns available models with per-model efforts, defaults,
+// and capability flags for each provider (PG-7).
+func (h chatHub) ListModels(ctx context.Context, provider, sessionID string) (map[string][]web.ModelInfo, error) {
+	home, _ := os.UserHomeDir()
+	var claudeLive []claude.ModelInfo
+	var claudeCwd string
+	var sessProv string
+	var extra []web.ModelInfo
+	if sessionID != "" {
+		if err := h.on(sessionID, func(c *chat) {
+			sessProv = string(c.cfg.Provider)
+			if c.cfg.Provider == model.ProviderClaude {
+				claudeCwd = c.cfg.Cwd
+				if lister, ok := c.drv.(claudeModelLister); ok {
+					claudeLive = lister.Models()
+				}
+			}
+			if lister, ok := c.drv.(interface{ ModelOptions() [][2]string }); ok {
+				for _, opt := range lister.ModelOptions() {
+					extra = append(extra, web.ModelInfo{ID: opt[0], Name: cmp.Or(opt[1], opt[0])})
+				}
+			}
+		}); err != nil {
+			return nil, err
+		}
+	} else {
+		// Reuse the live initialize catalog from any running Claude chat when available.
+		h.d.mu.Lock()
+		var liveIDs []string
+		for _, ch := range h.d.st.Chats {
+			if ch.Provider == model.ProviderClaude {
+				liveIDs = append(liveIDs, ch.ID)
+			}
+		}
+		h.d.mu.Unlock()
+		for _, id := range liveIDs {
+			_ = h.on(id, func(c *chat) {
+				if c.cfg.Provider != model.ProviderClaude {
+					return
+				}
+				if lister, ok := c.drv.(claudeModelLister); ok {
+					if ms := lister.Models(); len(ms) > 0 {
+						claudeLive = ms
+						claudeCwd = c.cfg.Cwd
+					}
+				}
+			})
+			if len(claudeLive) > 0 {
+				break
+			}
+		}
+	}
+	var claudeModels []web.ModelInfo
+	if len(claudeLive) > 0 {
+		claudeModels = convertClaudeModels(claudeLive)
+	} else {
+		claudeModels = make([]web.ModelInfo, 0, len(remote.Models))
+		for _, id := range remote.Models {
+			cw := 200000
+			if id == "opus[1m]" {
+				cw = 1000000
+			}
+			claudeModels = append(claudeModels, web.ModelInfo{
+				ID:            id,
+				Name:          id,
+				Efforts:       slices.Clone(remote.Efforts),
+				DefaultEffort: "high",
+				Capabilities: web.ModelCapabilities{
+					FastMode:      id != "haiku",
+					Thinking:      true,
+					ContextWindow: cw,
+				},
+			})
+		}
+	}
+	// Merge custom models configured in Claude settings (model, availableModels, ANTHROPIC_MODEL).
+	seenClaude := map[string]bool{}
+	for _, m := range claudeModels {
+		seenClaude[m.ID] = true
+	}
+	for _, m := range convertClaudeModels(claude.SettingsModels(claude.ConfigDir(nil, claudeCwd), claudeCwd)) {
+		if !seenClaude[m.ID] {
+			seenClaude[m.ID] = true
+			claudeModels = append(claudeModels, m)
+		}
+	}
+	codexRaw := agent.CodexModelCatalog(agent.CodexDir(home))
+	codexModels := make([]web.ModelInfo, 0, len(codexRaw))
+	for _, m := range codexRaw {
+		efforts := m.Efforts
+		if len(efforts) == 0 {
+			efforts = slices.Clone(agent.CodexEfforts)
+		}
+		codexModels = append(codexModels, web.ModelInfo{
+			ID:            m.ID,
+			Name:          m.Name,
+			Efforts:       efforts,
+			DefaultEffort: m.DefaultEffort,
+			Capabilities: web.ModelCapabilities{
+				FastMode:      true,
+				Thinking:      len(efforts) > 0,
+				ContextWindow: m.ContextWindow,
+			},
+		})
+	}
+	all := map[string][]web.ModelInfo{
+		string(model.ProviderClaude): claudeModels,
+		string(model.ProviderCodex):  codexModels,
+	}
+	if len(extra) > 0 && sessProv != "" {
+		all[sessProv] = extra
+	}
+	if provider == "" && sessProv != "" {
+		provider = sessProv
+	}
+	if provider != "" {
+		list, ok := all[provider]
+		if !ok {
+			return nil, invalid("unknown provider %q", provider)
+		}
+		return map[string][]web.ModelInfo{provider: list}, nil
+	}
+	return all, nil
+}
+
+// ForceStop kills the chat's provider process without archiving the chat
+// and marks any running turn interrupted (PG-6).
+func (h chatHub) ForceStop(ctx context.Context, id string) error {
+	return h.on(id, func(c *chat) {
+		c.cfg.Held = true
+		c.stop("force-stop")
+		for _, a := range slices.Clone(c.snap.PendingApprovals) {
+			c.reduce(session.Event{Type: session.EventRequestResolved, RequestID: a.ID})
+		}
+		for _, in := range slices.Clone(c.snap.PendingUserInputs) {
+			c.reduce(session.Event{Type: session.EventInputResolved, RequestID: in.ID})
+		}
+		for _, t := range c.snap.Turns {
+			if t.State == session.TurnRunning {
+				c.reduce(session.Event{Type: session.EventTurnCompleted, TurnID: t.ID, State: session.TurnInterrupted})
+			}
+		}
+		c.reduce(session.Event{Type: session.EventState, State: session.StateStopped, Detail: "Force stopped"})
+		c.save()
+		h.d.chatChanged(c)
+	})
+}
+
+// Resume releases a held queue or continues a stopped/interrupted idle chat
+// without requiring a new prompt (PG-6).
+func (h chatHub) Resume(ctx context.Context, id string) (turnID, message string, err error) {
+	var rerr error
+	err = h.on(id, func(c *chat) {
+		switch {
+		case c.snap.Busy():
+			rerr = chatError{"conflict", "chat is already running"}
+			return
+		case c.cfg.Held && len(c.cfg.Queue) > 0:
+			turnID, message, rerr = h.d.chatQueue(ctx, c, proto.ChatQueue{Chat: id, Action: "resume"})
+		default:
+			turnID, message, rerr = h.d.chatSend(ctx, c, session.Message{ID: newUUID(), Text: "Continue where you left off"}, "")
+		}
+		c.save()
+		h.d.chatChanged(c)
+	})
+	if err == nil {
+		err = rerr
+	}
+	return turnID, message, err
+}
+
+type backgroundTaskStopper interface {
+	StopBackgroundTask(ctx context.Context, taskID string) error
+}
+
+type backgroundTaskResolver interface {
+	ResolveBackgroundTask(taskID string) string
+}
+
+// StopBackgroundTask stops a running background shell or subagent tool call
+// in the chat's active turn (PG-6).
+func (h chatHub) StopBackgroundTask(ctx context.Context, id, taskID string) error {
+	var rerr error
+	err := h.on(id, func(c *chat) {
+		matchID := taskID
+		if matchID != "" {
+			if r, ok := c.drv.(backgroundTaskResolver); ok {
+				matchID = r.ResolveBackgroundTask(matchID)
+			}
+		}
+		var matches []session.ToolCall
+		for _, it := range c.snap.Content {
+			t := it.Tool
+			if t == nil {
+				continue
+			}
+			running := t.Background == "running" || (t.Status == "running" && (t.ToolName == "Task" || t.ToolName == "Agent"))
+			if !running {
+				continue
+			}
+			if taskID == "" || t.CallID == taskID || t.CallID == matchID {
+				matches = append(matches, *t)
+			}
+		}
+		if len(matches) == 0 {
+			rerr = chatError{"not-found", "no matching running background task"}
+			return
+		}
+		if taskID == "" && len(matches) > 1 {
+			rerr = invalid("%d background tasks are running: pass taskId", len(matches))
+			return
+		}
+		target := matches[0]
+		stopper, ok := c.drv.(backgroundTaskStopper)
+		if !ok {
+			rerr = chatError{"unsupported", fmt.Sprintf("%s cannot stop background tasks", c.cfg.Provider)}
+			return
+		}
+		if err := stopper.StopBackgroundTask(ctx, target.CallID); err != nil {
+			rerr = err
+			return
+		}
+		if target.Background == "running" {
+			target.Background = "killed"
+		}
+		if target.Status == "running" {
+			target.Status = "failed"
+		}
+		c.reduce(session.Event{Type: session.EventContent, ItemID: target.CallID, Kind: session.KindToolCall, Tool: &target})
+		h.d.chatChanged(c)
+	})
+	if err == nil {
+		err = rerr
+	}
+	return err
+}
 
 func (h chatHub) PRs() map[string]model.PR {
 	h.d.mu.Lock()

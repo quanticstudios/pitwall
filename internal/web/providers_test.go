@@ -369,13 +369,15 @@ func TestWebProviderCapabilityGating(t *testing.T) {
 		{"type": "subscribe", "id": "s1", "sessionId": "c-gemini"},
 		{"type": "send", "id": "sn1", "sessionId": "c-gemini", "text": "hi"},
 		{"type": "unarchive", "id": "un1", "sessionId": "c-gemini"},
+		{"type": "forceStop", "id": "fs1", "sessionId": "c-gemini"},
+		{"type": "compact", "id": "cp1", "sessionId": "c-gemini"},
 		{"type": "start", "id": "st1", "dir": "/tmp", "provider": "gemini"},
 		{"type": "set", "id": "set1", "sessionId": "c-claude", "provider": "opencode"},
 		{"type": "import", "id": "imp1", "sessionId": "imp-1", "dir": "/tmp", "provider": "gemini", "snapshot": map[string]any{"sessionId": "imp-1"}},
 	} {
 		old.send(t, frame)
 		r := old.json(t)
-		if r["ok"] != false || r["code"] != "unsupported" {
+		if r["ok"] != false || r["code"] != "unsupported" || !strings.Contains(r["message"].(string), "allProviders") {
 			t.Errorf("legacy %s: got %v, want unsupported", frame["type"], r)
 		}
 	}

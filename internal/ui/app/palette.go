@@ -12,6 +12,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 )
@@ -304,59 +305,8 @@ func rank(entries []paletteEntry, query string) []paletteEntry {
 	return es
 }
 
-// fuzzy scores q against s, ignoring case: -1 unless q's characters appear
-// in s in order. As in fzf, each matched character scores 1, 8 more at the
-// start of a word and 6 more right after the previous match; a gap between
-// matches costs 3, and 1 more for each character past the first. The best
-// alignment counts, so "tab" in "next tab" scores its word, not "nexT tAB".
-func fuzzy(q, s string) int {
-	if q == "" {
-		return 0
-	}
-	q, s = strings.ToLower(q), strings.ToLower(s)
-	const none = -1 << 30
-	// prev[i] is the best score of q[:j] with q[j-1] matched at s[i].
-	prev := make([]int, len(s))
-	cur := make([]int, len(s))
-	for j := range len(q) {
-		// gap is the best prev[k]+k for k < i-1: a match at i after a gap
-		// of i-k-1 characters scores prev[k]-(i-k+1), which is gap-i-1.
-		gap := none
-		for i := range len(s) {
-			if j > 0 && i >= 2 && prev[i-2] != none {
-				gap = max(gap, prev[i-2]+i-2)
-			}
-			cur[i] = none
-			if s[i] != q[j] {
-				continue
-			}
-			pts := 1
-			if i == 0 || !wordChar(s[i-1]) {
-				pts += 8
-			}
-			if j == 0 {
-				cur[i] = pts
-				continue
-			}
-			c := none
-			if i > 0 && prev[i-1] != none {
-				c = prev[i-1] + 6
-			}
-			if gap != none {
-				c = max(c, gap-i-1)
-			}
-			if c != none {
-				cur[i] = c + pts
-			}
-		}
-		prev, cur = cur, prev
-	}
-	out := -1
-	for _, n := range prev {
-		out = max(out, n)
-	}
-	return out
-}
+// fuzzy scores q against s using the shared gitstat.FuzzyMatch scorer.
+func fuzzy(q, s string) int { return gitstat.FuzzyMatch(q, s) }
 
 func wordChar(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9'

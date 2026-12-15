@@ -48,11 +48,12 @@ type Driver interface {
 }
 
 type Message struct {
-	ID     string // the user-prompt item id; Claude's stdin uuid, Codex's clientUserMessageId
-	Text   string
-	Images []Image
+	ID        string // the user-prompt item id; Claude's stdin uuid, Codex's clientUserMessageId
+	Text      string
+	Images    []Image
+	Documents []Document
 	// Attachments are aide's, for the transcript and the queue. The daemon
-	// turns them into Images and Text before a driver sees the message.
+	// turns them into Images, Documents and Text before a driver sees the message.
 	Attachments []Attachment
 	Skill       *Skill // the provider skill the turn runs, nil for none
 }
@@ -67,31 +68,57 @@ type Skill struct {
 }
 
 type Image struct {
-	MimeType string // image/png, image/jpeg, image/webp
+	MimeType string // image/png, image/jpeg, image/webp, image/gif
 	Name     string
+	Path     string // optional local path on disk (for Codex localImage)
+	Data     []byte
+}
+
+// Document is a PDF or document attachment passed to a driver (PG-9).
+type Document struct {
+	MimeType string // application/pdf, text/plain
+	Name     string
+	Path     string // saved path on disk when available
 	Data     []byte
 }
 
 type Decision struct {
 	Allow      bool
 	ForSession bool            // allow this kind of call for the rest of the session
+	Always     bool            // allow persistently across sessions
+	Cancel     bool            // deny and interrupt the turn
 	Reason     string          // deny: what the model reads
 	Input      json.RawMessage // allow: edited tool input, nil for unchanged
 	// Plan approvals: Allow is Implement, a deny with Reason is Refine.
 }
 
-type Settings struct{ Model, Effort, Mode string }
+// Traits are optional provider model traits passed on start and set (PG-8).
+type Traits struct {
+	Thinking           *bool  `json:"thinking,omitempty"`
+	ContextWindow      string `json:"contextWindow,omitempty"`
+	Ultracode          *bool  `json:"ultracode,omitempty"`
+	CyberAccessProgram *bool  `json:"cyberAccessProgram,omitempty"`
+}
+
+type Settings struct {
+	Model, Effort, Mode, ServiceTier string
+	Traits                           *Traits
+}
 
 // Config is a chat's config.json (see Storage).
 type Config struct {
-	Format    int            `json:"format"` // 1
-	ID        string         `json:"id"`
-	Provider  model.Provider `json:"provider"`
-	Workspace string         `json:"workspace"`
-	Cwd       string         `json:"cwd"`
-	Model     string         `json:"model,omitempty"`
-	Effort    string         `json:"effort,omitempty"`
-	Mode      string         `json:"mode,omitempty"`
+	Format      int            `json:"format"` // 1
+	ID          string         `json:"id"`
+	Provider    model.Provider `json:"provider"`
+	Workspace   string         `json:"workspace"`
+	Cwd         string         `json:"cwd"`
+	Model       string         `json:"model,omitempty"`
+	Effort      string         `json:"effort,omitempty"`
+	Mode        string         `json:"mode,omitempty"`
+	PrePlanMode string         `json:"prePlanMode,omitempty"`
+	ServiceTier string         `json:"serviceTier,omitempty"`
+	Traits      *Traits        `json:"traits,omitempty"`
+	Goal        string         `json:"goal,omitempty"`
 	// Resume is the provider session id: Claude's session_id, Codex's
 	// thread id. A fork's new id replaces it as soon as the driver says.
 	Resume string `json:"resume,omitempty"`
