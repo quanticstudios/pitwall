@@ -2,8 +2,12 @@ package daemon
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"io/fs"
 	"maps"
+	"path/filepath"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -14,7 +18,9 @@ const confirmFor = 2 * time.Minute
 
 // confirmation is what a preview token confirms: key names the command,
 // its exact target and options, and a hash of the target's state, so any
-// change since the preview makes the token fail.
+// change since the preview makes the token fail. Any client may send the
+// token back, the one that asked included: it confirms that a person saw
+// the preview, it is not a second approver.
 type confirmation struct {
 	key     string
 	expires time.Time
@@ -49,4 +55,21 @@ func (d *Daemon) confirmed(token, key string) error {
 		return chatError{"conflict", "the confirmation is stale or for something else: send the command without confirm for a new preview"}
 	}
 	return nil
+}
+
+// folderStamp hashes the names, sizes and times of everything under dir:
+// it changes when any file there does.
+func folderStamp(dir string) string {
+	h := sha256.New()
+	filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			fmt.Fprintf(h, "%s\x00error\x00", p)
+			return nil
+		}
+		if fi, err := e.Info(); err == nil {
+			fmt.Fprintf(h, "%s\x00%d\x00%d\x00%v\x00", p, fi.Size(), fi.ModTime().UnixNano(), fi.Mode())
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))
 }

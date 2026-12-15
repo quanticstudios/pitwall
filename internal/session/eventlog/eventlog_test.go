@@ -506,7 +506,7 @@ func TestImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := cfg
-	want.Format, want.Imported = 1, true
+	want.Format, want.Imported, want.ImportedCwd = 1, true, true
 	if !reflect.DeepEqual(got, want) || seq != 1 || asJSON(t, s) != asJSON(t, snap) {
 		t.Fatalf("read back %+v seq %d\n%+v\nwant %+v\n%+v", got, seq, s, want, snap)
 	}

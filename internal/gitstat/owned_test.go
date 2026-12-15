@@ -1,0 +1,113 @@
+package gitstat
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestOwned: MarkOwned marks one worktree, which Owned then finds by its
+// path, also when git records the worktree's link as a relative path; a
+// worktree made by hand and the main checkout are not owned.
+func TestOwned(t *testing.T) {
+	ctx := context.Background()
+	root, err := filepath.EvalSymlinks(repo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	feat, manual := filepath.Join(root, ".worktrees", "feat"), filepath.Join(root, ".worktrees", "manual")
+	runGit(t, root, "worktree", "add", "--quiet", "-b", "feat", feat)
+	runGit(t, root, "worktree", "add", "--quiet", "-b", "manual", manual)
+	if err := MarkOwned(ctx, root, feat); err != nil {
+		t.Fatal(err)
+	}
+	if !Owned(ctx, root, feat) || Owned(ctx, root, manual) || Owned(ctx, root, root) {
+		t.Fatal("owned marks the wrong worktrees")
+	}
+	// worktree.useRelativePaths: gitdir names the worktree from the admin folder.
+	admin, err := adminDir(ctx, root, feat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(admin, filepath.Join(feat, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(admin, "gitdir"), []byte(rel+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !Owned(ctx, root, feat) {
+		t.Fatal("a relative gitdir lost the mark")
+	}
+}
+
+// TestReadTreeState: the branch comes by its full name though a tag has
+// the same short one, Unreached takes only that full name, the key
+// changes with staged content alone, and reading writes no index.
+func TestReadTreeState(t *testing.T) {
+	ctx := context.Background()
+	root := repo(t)
+	feat := filepath.Join(root, ".worktrees", "feat")
+	runGit(t, root, "worktree", "add", "--quiet", "-b", "feat", feat)
+	runGit(t, root, "tag", "feat", "main")
+	writeFile(t, feat, "work.txt", "w")
+	commit(t, feat)
+
+	st, err := ReadTreeState(ctx, feat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.BranchRef != "refs/heads/feat" || st.Branch != "feat" {
+		t.Fatalf("branch %q %q", st.BranchRef, st.Branch)
+	}
+	if got, err := Unreached(ctx, root, st.Head, st.BranchRef); err != nil || len(got) != 1 || !strings.HasSuffix(got[0], "Test change") {
+		t.Fatalf("unreached %q %v", got, err)
+	}
+	if _, err := Unreached(ctx, root, st.Head, "feat"); err == nil {
+		t.Fatal("a short branch name was taken")
+	}
+
+	// A staged change of the same size and time as the one before it.
+	file := filepath.Join(feat, "file.txt")
+	writeFile(t, feat, "file.txt", "AAAA\n")
+	runGit(t, feat, "add", "file.txt")
+	fi, _ := os.Stat(file)
+	before, err := ReadTreeState(ctx, feat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, feat, "file.txt", "BBBB\n")
+	runGit(t, feat, "add", "file.txt")
+	os.Chtimes(file, fi.ModTime(), fi.ModTime())
+	after, err := ReadTreeState(ctx, feat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Key == after.Key {
+		t.Fatal("the key missed a staged change")
+	}
+
+	// A tracked file touched: git status would refresh the index and write it.
+	runGit(t, feat, "add", "--all")
+	runGit(t, feat, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "staged")
+	index := strings.TrimSpace(runGit(t, feat, "rev-parse", "--git-path", "index"))
+	if !filepath.IsAbs(index) {
+		index = filepath.Join(feat, index)
+	}
+	later := time.Now().Add(time.Hour)
+	os.Chtimes(file, later, later)
+	old, _ := os.ReadFile(index)
+	if _, err := ReadTreeState(ctx, feat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Status(ctx, feat); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.ReadFile(index); !bytes.Equal(old, now) {
+		t.Fatal("reading the worktree wrote its index")
+	}
+}

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -232,13 +234,9 @@ func (d *Daemon) importTranscript(req web.WorktreeRequest) (map[string]any, erro
 	if head.cwd == "" || !filepath.IsAbs(head.cwd) || !validChatID(head.id) {
 		return nil, invalid("the transcript names no session id and folder")
 	}
-	if prov == model.ProviderCodex {
-		data = noLocalFiles(data)
-	}
-	pc := &paneChat{id: head.id, prov: prov, snap: session.Snapshot{SessionID: head.id, Provider: prov}}
-	snap, _, err := pc.reduceRange(bytes.NewReader(data), 0, int64(len(data)))
+	snap, err := reduceCapped(head.id, prov, data, maxTranscript)
 	if err != nil {
-		return nil, invalid("%v", err)
+		return nil, err
 	}
 	stamp := session.Stamp(mod)
 	snap.SessionID, snap.PaneID, snap.Provider, snap.Running = head.id, head.id, prov, false
@@ -273,7 +271,8 @@ func (d *Daemon) readTranscript(prov model.Provider, path string) ([]byte, time.
 			return nil, time.Time{}, invalid("%v", err)
 		}
 		defer root.Close()
-		f, err := root.Open(rel)
+		// O_NONBLOCK: a FIFO there must not hold the import open.
+		f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return nil, time.Time{}, invalid("%v", err)
 		}
@@ -294,45 +293,32 @@ func (d *Daemon) readTranscript(prov model.Provider, path string) ([]byte, time.
 	return nil, time.Time{}, invalid("path is not under %s's transcript folders", prov)
 }
 
-// noLocalFiles drops the items of Codex rollout lines that name a file on
-// disk (local_image), which the parser would read and embed: an import
-// reads the transcript and nothing else.
-func noLocalFiles(data []byte) []byte {
-	var out bytes.Buffer
-	for line := range bytes.Lines(data) {
-		dec := json.NewDecoder(bytes.NewReader(line))
-		dec.UseNumber()
-		var v any
-		if dec.Decode(&v) != nil {
-			continue
+// reduceCapped reads data's lines into a snapshot, as a pane chat reads
+// its transcript, opening no file a line names. It measures the snapshot
+// each time the bytes read double, so it stops near limit instead of
+// building a chat of any size first.
+func reduceCapped(id string, prov model.Provider, data []byte, limit int) (session.Snapshot, error) {
+	p := &paneChat{id: id, prov: prov, noFiles: true, snap: session.Snapshot{SessionID: id, Provider: prov}}
+	p.tr = p.transcript()
+	tooLarge := chatError{"tooLarge", fmt.Sprintf("the transcript makes a chat over %d MiB", limit>>20)}
+	for off, check := 0, 1<<20; off < len(data); {
+		end := min(len(data), max(check, off+1))
+		if i := bytes.IndexByte(data[end-1:], '\n'); i >= 0 {
+			end += i // to the end of the line
+		} else {
+			end = len(data)
 		}
-		b, err := json.Marshal(dropLocalFiles(v))
-		if err != nil {
-			continue
-		}
-		out.Write(b)
-		out.WriteByte('\n')
-	}
-	return out.Bytes()
-}
-
-func dropLocalFiles(v any) any {
-	switch t := v.(type) {
-	case map[string]any:
-		for k, x := range t {
-			t[k] = dropLocalFiles(x)
-		}
-	case []any:
-		out := t[:0]
-		for _, x := range t {
-			if m, ok := x.(map[string]any); ok && m["type"] == "local_image" {
-				continue
+		p.off = int64(off)
+		p.lines(data[off:end], "")
+		if off = end; off >= check || off == len(data) {
+			if b, err := json.Marshal(p.snap); err != nil || len(b) > limit {
+				return session.Snapshot{}, tooLarge
 			}
-			out = append(out, dropLocalFiles(x))
+			check *= 2
 		}
-		return out
 	}
-	return v
+	p.reduce(p.tr.End(session.TurnCompleted))
+	return p.snap, nil
 }
 
 // validChatID is a provider session id that is safe as a chat folder name.

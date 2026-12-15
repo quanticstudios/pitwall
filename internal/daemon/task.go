@@ -217,12 +217,6 @@ func (d *Daemon) worktree(ctx context.Context, root, name string, from model.Wor
 }
 
 func (d *Daemon) prepareNewWorktree(ctx context.Context, root, name string, from model.WorktreeFrom, created func(string, fs.FileInfo)) (path, branch string, wt config.WorktreeSettings, problems []error, err error) {
-	return d.newWorktree(ctx, root, name, from, true, created)
-}
-
-// newWorktree is worktree, with the repo's submodules checked out only
-// when submodules is set: a handoff's commits must not pick their URLs.
-func (d *Daemon) newWorktree(ctx context.Context, root, name string, from model.WorktreeFrom, submodules bool, created func(string, fs.FileInfo)) (path, branch string, wt config.WorktreeSettings, problems []error, err error) {
 	if d.o.Worktrees != nil {
 		var probs []config.Problem
 		wt, probs = d.o.Worktrees(root)
@@ -247,7 +241,7 @@ func (d *Daemon) newWorktree(ctx context.Context, root, name string, from model.
 		if err := prepareWorktreeFiles(root, path, wt, created); err != nil {
 			problems = append(problems, err)
 		}
-		if submodules && (wt.Submodules == "init" || wt.Submodules == "recursive") {
+		if wt.Submodules == "init" || wt.Submodules == "recursive" {
 			if err := gitstat.InitSubmodules(ctx, path, wt.Submodules == "recursive"); err != nil {
 				problems = append(problems, err)
 			}

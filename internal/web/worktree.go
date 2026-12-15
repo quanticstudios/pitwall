@@ -32,8 +32,6 @@ type WorktreeRequest struct {
 	SkipTeardown bool            `json:"skipTeardown"`
 	Settings     json.RawMessage `json:"settings"`
 	Git          json.RawMessage `json:"git"`
-	Chat         json.RawMessage `json:"chat"`
-	Name         string          `json:"name"`
 	// Confirm is the token a destructive command's preview gave; without
 	// it the command only previews.
 	Confirm string `json:"confirm"`
@@ -45,8 +43,14 @@ var worktreeCommands = []string{
 	"worktreeSetup", "cancelWorktreeSetup",
 	"worktreeConfig", "setWorktreeConfig",
 	"listTranscripts", "importTranscript",
-	"exportHandoff", "applyHandoff", "moveWorkspace",
+	"exportHandoff", "moveWorkspace",
 }
+
+// handoffApply is why applyHandoff is not served: git worktree add writes
+// by path, so an agent in the repo that swaps .worktrees for a symlink
+// meanwhile could put the checkout anywhere, and no check here closes
+// that window.
+const handoffApply = "pitwall does not apply handoffs: git writes the checkout by path, which an agent in the repo could redirect while it runs"
 
 func (s *Server) worktreeCapabilities() []string {
 	if _, ok := s.Chats.(WorktreeControls); ok {
@@ -59,6 +63,10 @@ func (s *Server) worktreeCapabilities() []string {
 // teardown can take minutes and must not hold up the connection's reader.
 func (s *Server) worktreeCommand(c *conn, typ, id string, msg []byte) bool {
 	h, available := s.Chats.(WorktreeControls)
+	if available && typ == "applyHandoff" {
+		c.reply(result(id, "unsupported", handoffApply))
+		return true
+	}
 	if !available || !slices.Contains(worktreeCommands, typ) {
 		return false
 	}

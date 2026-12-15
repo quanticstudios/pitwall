@@ -34,7 +34,11 @@ func adminDir(ctx context.Context, root, path string) (string, error) {
 		if err != nil {
 			continue
 		}
-		tree, err := filepath.EvalSymlinks(filepath.Dir(gitPath(strings.TrimSpace(string(b)))))
+		link := gitPath(strings.TrimSpace(string(b)))
+		if !filepath.IsAbs(link) { // worktree.useRelativePaths: relative to the admin folder, as git reads it
+			link = filepath.Join(dir, e.Name(), link)
+		}
+		tree, err := filepath.EvalSymlinks(filepath.Dir(link))
 		if err == nil && tree == path {
 			return filepath.Join(dir, e.Name()), nil
 		}
@@ -82,13 +86,19 @@ func Owned(ctx context.Context, root, path string) bool {
 }
 
 // TreeState is a worktree's HEAD, branch and changes, with Key, a hash
-// that changes whenever any of them, or a changed file's size or time, do.
+// that changes whenever any of them, the staged content, or a changed
+// file's size or time, do.
 type TreeState struct {
-	Head    string
-	Branch  string // "" when HEAD is detached
-	Changed []string
-	Key     string
+	Head      string
+	BranchRef string // refs/heads/<branch>; "" when HEAD is detached
+	Branch    string // BranchRef without refs/heads/
+	Changed   []string
+	Key       string
 }
+
+// noLocks keeps git from refreshing the index as it reads: reading a
+// worktree writes nothing (git-status "BACKGROUND REFRESH").
+var noLocks = []string{"GIT_OPTIONAL_LOCKS=0"}
 
 // ReadTreeState reads the worktree at path.
 func ReadTreeState(ctx context.Context, path string) (TreeState, error) {
@@ -99,15 +109,21 @@ func ReadTreeState(ctx context.Context, path string) (TreeState, error) {
 		return s, err
 	}
 	s.Head = strings.TrimSpace(head)
-	if b, err := r.git(ctx, path, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
-		s.Branch = strings.TrimSpace(b)
+	// The full name: --short gives heads/x when a tag x exists too.
+	if b, err := r.git(ctx, path, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		s.BranchRef = strings.TrimSpace(b)
+		s.Branch = strings.TrimPrefix(s.BranchRef, "refs/heads/")
 	}
-	out, err := r.git(ctx, path, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty")
+	out, err := r.gitWith(ctx, path, noLocks, "", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty")
+	if err != nil {
+		return s, err
+	}
+	index, err := r.gitWith(ctx, path, noLocks, "", "ls-files", "--stage", "-z")
 	if err != nil {
 		return s, err
 	}
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00", s.Head, s.Branch, out)
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", s.Head, s.BranchRef, index, out)
 	entries := strings.Split(out, "\x00")
 	for i := 0; i < len(entries); i++ {
 		e := entries[i]
@@ -128,16 +144,19 @@ func ReadTreeState(ctx context.Context, path string) (TreeState, error) {
 }
 
 // Unreached lists, as "<id> <subject>", up to 50 commits of head that no
-// ref of root reaches, with refs/heads/<except> left out when except is
-// set: what removing a worktree at head, and deleting branch except,
-// would leave behind.
+// ref of root reaches, with ref except (a full name, refs/heads/<branch>)
+// left out when set: what removing a worktree at head, and deleting
+// branch except, would leave behind.
 func Unreached(ctx context.Context, root, head, except string) ([]string, error) {
 	if !isCommitID(head) {
 		return nil, fmt.Errorf("head %q is not a commit id", head)
 	}
+	if except != "" && !strings.HasPrefix(except, "refs/heads/") {
+		return nil, fmt.Errorf("%q is not a full branch ref", except)
+	}
 	args := []string{"log", "--format=%H %s", "--max-count=50", head, "--not"}
 	if except != "" {
-		args = append(args, "--exclude=refs/heads/"+except)
+		args = append(args, "--exclude="+except)
 	}
 	args = append(args, "--single-worktree", "--all")
 	out, err := git(ctx, root, args...)

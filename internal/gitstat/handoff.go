@@ -124,45 +124,6 @@ func ExportHandoff(ctx context.Context, dir string, limit int) (Handoff, error) 
 	return h, nil
 }
 
-// ApplyHandoff puts h's commits into the repo at root and applies its
-// patch in the worktree at path, which add makes from a commit. A patch
-// that does not apply leaves the worktree, whose path comes back with the
-// error.
-func ApplyHandoff(ctx context.Context, root string, h Handoff, add func(head string) (path string, err error)) (string, error) {
-	if !isCommitID(h.Head) || h.Base != "" && !isCommitID(h.Base) {
-		return "", fmt.Errorf("head and base must be full commit ids")
-	}
-	if len(h.Bundle) > 0 {
-		f, err := os.CreateTemp("", "pitwall-handoff-*.bundle")
-		if err != nil {
-			return "", err
-		}
-		defer os.Remove(f.Name())
-		_, err = f.Write(h.Bundle)
-		if err := errors.Join(err, f.Close()); err != nil {
-			return "", err
-		}
-		ref := "refs/pitwall/handoff/" + h.Head
-		if _, err := git(ctx, root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", f.Name(), "+HEAD:"+ref); err != nil {
-			return "", fmt.Errorf("the commits do not apply here; fetch the base branch first: %w", err)
-		}
-		defer git(context.WithoutCancel(ctx), root, "update-ref", "-d", ref)
-	}
-	if out, err := git(ctx, root, "rev-parse", "--verify", "--quiet", h.Head+"^{commit}"); err != nil || strings.TrimSpace(out) != h.Head {
-		return "", fmt.Errorf("commit %s is not in this repository", h.Head)
-	}
-	path, err := add(h.Head)
-	if err != nil {
-		return "", err
-	}
-	if len(h.Patch) > 0 {
-		if _, err := gitWith(ctx, path, nil, string(h.Patch), "apply", "--binary", "--whitespace=nowarn", "-"); err != nil {
-			return path, fmt.Errorf("the uncommitted changes do not apply: %w", err)
-		}
-	}
-	return path, nil
-}
-
 func isCommitID(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
 		return false

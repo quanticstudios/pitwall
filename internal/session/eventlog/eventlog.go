@@ -367,7 +367,7 @@ func Import(root string, cfg session.Config, s session.Snapshot) (bool, error) {
 		return false, err
 	}
 	l := &Log{dir: tmp}
-	cfg.Imported = true
+	cfg.Imported, cfg.ImportedCwd = true, true
 	if err := l.WriteConfig(cfg); err != nil {
 		return false, err
 	}

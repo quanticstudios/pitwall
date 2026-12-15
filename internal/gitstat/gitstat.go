@@ -403,7 +403,7 @@ func ListRefs(ctx context.Context, repoRoot string) (Refs, error) {
 // Status lists what git status shows in worktree: changed, staged and
 // untracked paths, an untracked folder as one "dir/".
 func Status(ctx context.Context, worktree string) ([]string, error) {
-	out, err := git(ctx, worktree, "status", "--porcelain", "-z")
+	out, err := gitWith(ctx, worktree, noLocks, "", "status", "--porcelain", "-z")
 	if err != nil {
 		return nil, err
 	}

@@ -150,6 +150,9 @@ type Config struct {
 	// Imported marks a chat imported from aide's own store (ENG-2707);
 	// while it stays archived, a later import replaces it.
 	Imported bool `json:"imported,omitempty"`
+	// ImportedCwd marks a Cwd an import named, kept through unarchive:
+	// its repo is not one a web client may name (daemon web_worktree.go).
+	ImportedCwd bool `json:"importedCwd,omitempty"`
 	// Env is what the process gets on top of the daemon's environment;
 	// rebuilt from the tab on every start, never saved.
 	Env []string `json:"-"`

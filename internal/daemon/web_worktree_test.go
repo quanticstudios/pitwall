@@ -3,7 +3,9 @@ package daemon
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -90,10 +92,19 @@ func confirm(c *wsClient, frame, p map[string]any) map[string]any {
 // or an archived chat for good with that preview's token, once (threads
 // PG-01). archive with delete only archives.
 func TestWebDeleteChat(t *testing.T) {
-	_, c := worktreeWeb(t, "")
+	d, c := worktreeWeb(t, "")
 	live := startIn(t, c, map[string]any{"dir": t.TempDir()})
 	archived := startIn(t, c, map[string]any{"dir": t.TempDir()})
-	okData(t, c.call(map[string]any{"type": "archive", "sessionId": archived, "delete": true})) // archives only
+	okData(t, c.call(map[string]any{"type": "archive", "sessionId": archived, "delete": true})) // archives only, as in v0.5.0
+	if r := c.call(map[string]any{"type": "archive", "sessionId": archived, "delete": true}); r["code"] != "not-found" {
+		t.Fatalf("archive with delete of an archived chat, which v0.5.0 answers not-found: %v", r)
+	}
+	// A token for an archived chat fails once anything in its folder changes.
+	stale := previewed(t, c, map[string]any{"type": "deleteChat", "sessionId": archived})
+	os.WriteFile(filepath.Join(d.o.Chats, "archive", archived, "extra"), []byte("x"), 0o600)
+	if r := confirm(c, map[string]any{"type": "deleteChat", "sessionId": archived}, stale); r["code"] != "conflict" {
+		t.Fatalf("a token from before the archive changed: %v", r)
+	}
 
 	for _, id := range []string{live, archived} {
 		del := map[string]any{"type": "deleteChat", "sessionId": id}
@@ -140,6 +151,7 @@ func TestWebRemoveWorktree(t *testing.T) {
 	head := gitIn(t, path, "rev-parse", "HEAD")
 	os.WriteFile(filepath.Join(path, "new.txt"), []byte("n"), 0o644)
 
+	gitIn(t, repo, "tag", "feat") // a tag with the branch's short name, on main
 	q := okData(t, c.call(map[string]any{"type": "queryWorktree", "sessionId": id}))
 	if at(q, "worktree.owned") != true || at(q, "worktree.path") != path || at(q, "worktree.branch") != "feat" || at(q, "worktree.unmerged") != true || at(q, "worktree.changed.0") != "new.txt" {
 		t.Fatalf("queryWorktree %v", q)
@@ -157,6 +169,18 @@ func TestWebRemoveWorktree(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("a stale token removed the worktree")
 	}
+	// Staged content that changed, at the same size and time.
+	work := filepath.Join(path, "work.txt")
+	os.WriteFile(work, []byte("AAAA"), 0o644)
+	gitIn(t, path, "add", "work.txt")
+	fi, _ := os.Stat(work)
+	p = previewed(t, c, rm)
+	os.WriteFile(work, []byte("BBBB"), 0o644)
+	gitIn(t, path, "add", "work.txt")
+	os.Chtimes(work, fi.ModTime(), fi.ModTime())
+	if r := confirm(c, rm, p); r["code"] != "conflict" {
+		t.Fatalf("a token from before a staged change: %v", r)
+	}
 	if r := confirm(c, map[string]any{"type": "removeWorktree", "sessionId": id, "force": true}, previewed(t, c, rm)); r["code"] != "conflict" {
 		t.Fatalf("a token for other options: %v", r)
 	}
@@ -173,6 +197,37 @@ func TestWebRemoveWorktree(t *testing.T) {
 	}
 	if slices.ContainsFunc(d.state().Chats, func(ch model.Chat) bool { return ch.ID == id }) {
 		t.Fatal("the chat is still live")
+	}
+
+	// A chat that moved since the preview: the token was for the
+	// worktree it was in, which stays.
+	three := startIn(t, c, map[string]any{"dir": repo, "worktree": "three"})
+	threePath := filepath.Join(repo, ".worktrees", "three")
+	rm3 := map[string]any{"type": "removeWorktree", "sessionId": three}
+	p = previewed(t, c, rm3)
+	okData(t, c.call(map[string]any{"type": "moveWorkspace", "sessionId": three, "dir": t.TempDir()}))
+	if r := confirm(c, rm3, p); r["code"] != "invalid" && r["code"] != "conflict" {
+		t.Fatalf("removal after the chat moved: %v", r)
+	}
+	if _, err := os.Stat(threePath); err != nil {
+		t.Fatal("the worktree went after its chat moved:", err)
+	}
+
+	// A plain tab inside a worktree pitwall made, as an unarchived chat
+	// has: removal removes the worktree, or says it did not.
+	four := startIn(t, c, map[string]any{"dir": repo, "worktree": "four"})
+	fourPath := filepath.Join(repo, ".worktrees", "four")
+	okData(t, c.call(map[string]any{"type": "archive", "sessionId": four}))
+	plain := startIn(t, c, map[string]any{"dir": fourPath})
+	rm4 := map[string]any{"type": "removeWorktree", "sessionId": plain}
+	if r := okData(t, confirm(c, rm4, previewed(t, c, rm4))); at(r, "removal.removed") != true {
+		t.Fatalf("removal %v", r)
+	}
+	if _, err := os.Stat(fourPath); !os.IsNotExist(err) {
+		t.Fatalf("removed:true, but the worktree is there: %v", err)
+	}
+	if slices.ContainsFunc(d.state().Chats, func(ch model.Chat) bool { return ch.ID == plain }) {
+		t.Fatal("the plain tab's chat is still live")
 	}
 
 	// A worktree made by hand is not pitwall's to remove; the orphan list
@@ -234,7 +289,7 @@ func TestWebRemoveWorktree(t *testing.T) {
 // cancelWorktreeSetup stops it. A repo's own setup never runs (PG-03).
 func TestWebWorktreeSetup(t *testing.T) {
 	t.Setenv("PITWALL_TEST_SECRET", "secret")
-	_, c := worktreeWeb(t, "[worktrees]\nsetup = \"echo ready; printf '<%s>' \\\"$PITWALL_TEST_SECRET\\\" > env.txt; if [ -f slow ]; then sleep 30; fi\"\n")
+	d, c := worktreeWeb(t, "[worktrees]\nsetup = \"echo ready; printf '<%s>' \\\"$PITWALL_TEST_SECRET\\\" > env.txt; if [ -f slow ]; then sleep 30; fi\"\n")
 	repo := realRepo(t)
 	id := startIn(t, c, map[string]any{"dir": repo, "worktree": "feat"})
 	path := filepath.Join(repo, ".worktrees", "feat")
@@ -248,7 +303,28 @@ func TestWebWorktreeSetup(t *testing.T) {
 	if r := confirm(c, setup, p); r["code"] != "conflict" {
 		t.Fatalf("a token for another HEAD: %v", r)
 	}
-	r := okData(t, confirm(c, setup, previewed(t, c, setup)))
+	// An uncommitted change to a file setup could read, before the
+	// confirmation, and between it and the command.
+	p = previewed(t, c, setup)
+	os.WriteFile(filepath.Join(path, "package.json"), []byte("{}"), 0o644)
+	if r := confirm(c, setup, p); r["code"] != "conflict" {
+		t.Fatalf("a token from before an uncommitted change: %v", r)
+	}
+	p = previewed(t, c, setup)
+	d.wt.mu.Lock()
+	d.wt.beforeSetup = func() { os.WriteFile(filepath.Join(path, "package.json"), []byte(`{"scripts":{}}`), 0o644) }
+	d.wt.mu.Unlock()
+	r := confirm(c, setup, p)
+	d.wt.mu.Lock()
+	d.wt.beforeSetup = nil
+	d.wt.mu.Unlock()
+	if r["code"] != "conflict" {
+		t.Fatalf("a change after the confirmation: %v", r)
+	}
+	if _, err := os.Stat(filepath.Join(path, "env.txt")); err == nil {
+		t.Fatal("setup ran on a worktree that changed")
+	}
+	r = okData(t, confirm(c, setup, previewed(t, c, setup)))
 	if at(r, "setupRun.ran") != true || at(r, "setupRun.exitCode") != float64(0) || !strings.Contains(at(r, "setupRun.output").(string), "ready") {
 		t.Fatalf("worktreeSetup %v", r)
 	}
@@ -326,8 +402,9 @@ func TestWebWorktreeConfig(t *testing.T) {
 	// An imported chat's folder adds no repo to the ones a client may name.
 	other := realRepo(t)
 	sid := "7a1b2c3d-0000-4000-8000-000000000001"
-	okData(t, c.call(map[string]any{"type": "import", "sessionId": sid, "dir": filepath.Join(other, ".worktrees", "x"), "provider": "claude",
+	okData(t, c.call(map[string]any{"type": "import", "sessionId": sid, "dir": other, "provider": "claude",
 		"snapshot": map[string]any{"sessionId": sid, "provider": "claude"}}))
+	okData(t, c.call(map[string]any{"type": "unarchive", "sessionId": sid})) // a tab in other, now
 	for _, f := range []map[string]any{{"type": "worktreeConfig", "root": other}, {"type": "worktreeConfig", "sessionId": sid}} {
 		if r := c.call(f); r["code"] != "not-found" && r["code"] != "invalid" {
 			t.Fatalf("%v: %v", f, r)
@@ -393,7 +470,7 @@ func TestWebImportTranscript(t *testing.T) {
 		`{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"` + cid + `","cwd":"` + cwd + `"}}`,
 		`{"timestamp":"2026-12-01T10:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
 		`{"timestamp":"2026-12-01T10:00:01.000Z","type":"event_msg","payload":{"type":"user_message","message":"Look at this"}}`,
-		`{"timestamp":"2026-12-01T10:00:02.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","id":"i1","content":[{"type":"text","text":"Look at this"},{"type":"local_image","path":` + strconv.Quote(secret) + `}]}}}`,
+		`{"timestamp":"2026-12-01T10:00:02.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","id":"i1","content":[{"type":"text","text":"Look at this"},{"type":"local_image","path":` + strconv.Quote(secret) + `},{"TYPE":"local_image","PATH":` + strconv.Quote(secret) + `}]}}}`,
 		`{"timestamp":"2026-12-01T10:00:03.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}`,
 	}
 	rpath := filepath.Join(codexDir, "sessions", "2026", "12", "01", "rollout-2026-12-01T10-00-00-"+cid+".jsonl")
@@ -425,6 +502,13 @@ func TestWebImportTranscript(t *testing.T) {
 	if r := c.call(map[string]any{"type": "importTranscript", "provider": "antigravity", "path": path}); r["code"] != "unsupported" {
 		t.Fatalf("antigravity: %v", r)
 	}
+	// A FIFO under the transcript folder must not hold the import open.
+	fifo := filepath.Join(claudeDir, "projects", "-tmp-app", "fifo.jsonl")
+	if exec.Command("mkfifo", fifo).Run() == nil {
+		if r := c.call(map[string]any{"type": "importTranscript", "provider": "claude", "path": fifo}); r["code"] != "invalid" {
+			t.Fatalf("a FIFO: %v", r)
+		}
+	}
 	d.wt.mu.Lock()
 	d.wt.imports = maxImports
 	d.wt.mu.Unlock()
@@ -434,10 +518,8 @@ func TestWebImportTranscript(t *testing.T) {
 }
 
 // TestWebHandoff: exportHandoff carries a chat's commits, changes and
-// untracked files; applyHandoff rebuilds them in a worktree of another
-// clone, with the chat stored there whatever folder it named, and with
-// no submodule checked out. A chat id already here, a symlinked
-// .worktrees and a repo with no tab are refused (threads PG-13).
+// untracked files; applyHandoff answers unsupported (threads PG-13). A
+// new worktree checks out its submodules when the config says so.
 // moveWorkspace moves an idle chat's tab.
 func TestWebHandoff(t *testing.T) {
 	// Local submodule URLs need file transport, which git turns off.
@@ -453,8 +535,6 @@ func TestWebHandoff(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "a.txt"), []byte("one\n"), 0o644)
 	gitIn(t, repo, "add", "a.txt")
 	gitIn(t, repo, "commit", "-m", "a")
-	clone := filepath.Join(filepath.Dir(repo), "clone")
-	gitIn(t, filepath.Dir(repo), "clone", "--quiet", repo, clone)
 
 	id := startIn(t, c, map[string]any{"dir": repo, "worktree": "feat"})
 	wt := filepath.Join(repo, ".worktrees", "feat")
@@ -469,61 +549,18 @@ func TestWebHandoff(t *testing.T) {
 	os.WriteFile(filepath.Join(wt, "new.bin"), []byte{0, 1, 2}, 0o644)
 
 	e := okData(t, c.call(map[string]any{"type": "exportHandoff", "sessionId": id}))
-	if at(e, "handoff.chat.sessionId") != id || at(e, "handoff.chat.dir") != wt || at(e, "handoff.git.branch") != "feat" || at(e, "handoff.git.bundle") == nil {
+	if at(e, "handoff.chat.sessionId") != id || at(e, "handoff.chat.dir") != wt || at(e, "handoff.git.branch") != "feat" {
 		t.Fatalf("export %v", e)
 	}
 	if b, _ := base64.StdEncoding.DecodeString(at(e, "handoff.git.bundle").(string)); len(b) == 0 {
 		t.Fatal("empty bundle")
 	}
-	git := at(e, "handoff.git")
-	// The clone is the other machine: its daemon needs a tab in it.
-	if r := c.call(map[string]any{"type": "applyHandoff", "dir": clone, "git": git}); r["code"] != "not-found" {
-		t.Fatalf("apply into a repo with no tab: %v", r)
+	patch, _ := base64.StdEncoding.DecodeString(at(e, "handoff.git.patch").(string))
+	if !strings.Contains(string(patch), "+three") || !strings.Contains(string(patch), "new.bin") {
+		t.Fatalf("patch %q", patch)
 	}
-	startIn(t, c, map[string]any{"dir": clone})
-	if r := c.call(map[string]any{"type": "applyHandoff", "dir": clone, "git": git, "chat": at(e, "handoff.chat")}); r["code"] != "conflict" {
-		t.Fatalf("a chat id that is here: %v", r)
-	}
-	// The other machine's chat, which names a folder of its own.
-	newID := "9c8b7a6d-0000-4000-8000-000000000002"
-	chat := at(e, "handoff.chat").(map[string]any)
-	chat["sessionId"], chat["dir"] = newID, "/elsewhere"
-	chat["snapshot"].(map[string]any)["sessionId"] = newID
-	a := okData(t, c.call(map[string]any{"type": "applyHandoff", "dir": clone, "git": git, "name": "moved", "chat": chat}))
-	moved := filepath.Join(clone, ".worktrees", "moved")
-	if at(a, "applied.path") != moved || at(a, "applied.sessionId") != newID {
-		t.Fatalf("apply %v", a)
-	}
-	if got, _ := os.ReadFile(filepath.Join(moved, "a.txt")); string(got) != "three\n" {
-		t.Fatalf("a.txt %q", got)
-	}
-	if got, _ := os.ReadFile(filepath.Join(moved, "new.bin")); string(got) != "\x00\x01\x02" {
-		t.Fatalf("new.bin %q", got)
-	}
-	if log := gitIn(t, moved, "log", "-1", "--format=%s"); log != "two" {
-		t.Fatalf("head commit %q", log)
-	}
-	if entries, _ := os.ReadDir(filepath.Join(moved, "sub")); len(entries) > 0 {
-		t.Fatal("applyHandoff checked out a submodule")
-	}
-	if q := okData(t, c.call(map[string]any{"type": "queryWorktree", "sessionId": newID})); at(q, "worktree.path") != moved || at(q, "worktree.owned") != true {
-		t.Fatalf("the stored chat is not in the new worktree: %v", q)
-	}
-	if r := c.call(map[string]any{"type": "applyHandoff", "dir": clone, "git": git, "name": "again", "chat": chat}); r["code"] != "conflict" && !strings.Contains(strings.Join(anyStrings(at(r, "data.applied.notices")), " "), "is here already") {
-		t.Fatalf("the same chat twice: %v", r)
-	}
-
-	other := filepath.Join(filepath.Dir(repo), "other")
-	gitIn(t, filepath.Dir(repo), "clone", "--quiet", repo, other)
-	startIn(t, c, map[string]any{"dir": other})
-	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(other, ".worktrees")); err == nil {
-		if r := c.call(map[string]any{"type": "applyHandoff", "dir": other, "git": git}); r["code"] != "invalid" {
-			t.Fatalf("a symlinked .worktrees: %v", r)
-		}
-		if entries, _ := os.ReadDir(outside); len(entries) > 0 {
-			t.Fatal("the worktree went outside the repo")
-		}
+	if r := c.call(map[string]any{"type": "applyHandoff", "dir": repo, "git": at(e, "handoff.git"), "chat": at(e, "handoff.chat")}); r["code"] != "unsupported" {
+		t.Fatalf("applyHandoff: %v", r)
 	}
 
 	if r := c.call(map[string]any{"type": "moveWorkspace", "sessionId": id, "dir": realRepo(t)}); r["code"] != "not-found" {
@@ -542,12 +579,20 @@ func TestWebHandoff(t *testing.T) {
 	}
 }
 
-func anyStrings(v any) []string {
-	var out []string
-	l, _ := v.([]any)
-	for _, x := range l {
-		s, _ := x.(string)
-		out = append(out, s)
+// TestReduceCapped: an import stops once the chat it makes passes the
+// limit, measuring as it reads.
+func TestReduceCapped(t *testing.T) {
+	id := "5d0e8a4c-7f3b-4b2a-9c1d-2e6f8a0b4c7d"
+	var b strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&b, `{"type":"user","uuid":"u%d","sessionId":"%s","cwd":"/tmp","timestamp":"2026-12-01T10:00:00.000Z","promptId":"p%d","message":{"role":"user","content":%q}}`+"\n",
+			i, id, i, strings.Repeat("x", 100))
 	}
-	return out
+	data := []byte(b.String())
+	if _, err := reduceCapped(id, model.ProviderClaude, data, 4<<10); err == nil || code(err) != "tooLarge" {
+		t.Fatalf("over the limit: %v", err)
+	}
+	if s, err := reduceCapped(id, model.ProviderClaude, data, maxTranscript); err != nil || len(s.Content) != 200 {
+		t.Fatalf("%d items, %v", len(s.Content), err)
+	}
 }

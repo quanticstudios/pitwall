@@ -441,7 +441,7 @@ CLI only.
 | `mergePR` | the merge dialog's `gh pr merge` | none |
 | `queryWorktree` | `gitstat.ReadTreeState` on the chat's worktree | `worktree` |
 | `listOrphanWorktrees` | `gitstat.Orphans`, without the prune | `orphans`, `issues` |
-| `removeWorktree` | `DeleteWorkspace`, or `DeleteWorktree` for an orphan, after a preview | `confirm`, then `removal` |
+| `removeWorktree` | the removal `DeleteWorkspace` runs, on the previewed path, then the tab closes | `confirm`, then `removal` |
 | `deleteChat` | `ChatArchive`, then the archived folder goes, after a preview | `confirm`, then none |
 | `worktreeSetup` | none: runs `[worktrees] setup` in the chat's worktree, after a preview | `confirm`, then `setupRun` |
 | `cancelWorktreeSetup` | none: stops a `worktreeSetup` | none |
@@ -450,7 +450,6 @@ CLI only.
 | `listTranscripts` | none: reads the providers' transcript folders | `transcripts` |
 | `importTranscript` | the provider's transcript reader, then `import` | `sessionId`, `imported` |
 | `exportHandoff` | `git bundle` and `git diff` | `handoff` |
-| `applyHandoff` | `git fetch`, `gitstat.AddWorktree`, `git apply`, then `import` | `applied` |
 | `moveWorkspace` | none: the chat restarts in `dir` | none |
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
@@ -1001,9 +1000,11 @@ A pruned checkpoint answers `not-found`.
 {"type": "unarchive", "id": "16", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
 ```
 
-`delete: true` archives, as plain `archive` does: deleting a chat for good
-takes [`deleteChat`](#worktrees), whose preview a person confirms. Archive
-is refused with `conflict` for a pinned tab.
+`delete: true` archives, as plain `archive` does, as it did in v0.5.0,
+whose docs said it deleted: archiving an archived chat answers `not-found`
+either way. Deleting a chat for good takes [`deleteChat`](#worktrees),
+whose preview a person confirms. Archive is refused with `conflict` for a
+pinned tab.
 
 `unarchive` brings an archived chat back as a live chat, as aide's Restore
 does and as aide does when it reopens a closed Agent pane. Its folder moves
@@ -2181,8 +2182,9 @@ A paired phone or a remote server can send any of them, so they follow
 these rules:
 
 - A command that names a repo by `root` takes only a repo pitwall has a
-  tab in, or a git group's root (else `not-found`). An archived or imported
-  chat's folder never adds one.
+  tab in, or a git group's root (else `not-found`). An archived chat's
+  folder never adds one. Neither does an imported chat's, even once
+  `unarchive` opens a tab there.
 - Removal takes only a worktree pitwall made and recorded, by its path with
   symlinks resolved, with no tab inside it. A worktree made by hand, or the
   main checkout, answers `invalid`.
@@ -2191,8 +2193,10 @@ these rules:
   lose or run, and a `token`. Show that to the person. Sending the command
   again with `confirm` set to the token does it. A token works once, for 2
   minutes, for the same command and options. If anything it covers changes
-  meanwhile (a file, a commit, a running turn), the answer is `conflict`:
-  preview again.
+  meanwhile (a file, a staged change, a commit, a running turn, the
+  command that would run), the answer is `conflict`: preview again. Any
+  client may send the token back, the one that asked included: it says a
+  person saw the preview, it is not a second person's approval.
 - Setup and teardown commands come from this machine's `config.toml` only.
   A repo's own command from `.pitwall/worktree.toml` never runs for a web
   client; it runs from a terminal on the machine. Both run with a short
@@ -2228,8 +2232,9 @@ teardown removal runs; `teardownSkipped` is one it does not run.
 ```
 
 The worktrees under `.worktrees` that no tab uses. Without `root` it looks
-in every repo pitwall has a tab in. It only reads: a worktree whose folder
-is gone stays registered until the sidebar's cleanup prunes it. `owned`
+in every repo pitwall has a tab in. It only reads: git runs without
+optional locks, so not even an index is refreshed, and a worktree whose
+folder is gone stays registered until the sidebar's cleanup prunes it. `owned`
 says whether `removeWorktree` takes it. `sessionId` is the archived chat
 that was in it. `issues` names repos that could not be read.
 
@@ -2261,8 +2266,15 @@ through a symlink, answers `conflict`.
 - The preview lists `changed` files, which removal loses, and `unreached`
   commits, which no other ref reaches once the worktree (and, with
   `removeBranch`, its branch) is gone. `running` says a turn runs.
+- Removal acts on the folder at `path`, the real path the preview showed,
+  never on wherever the chat's tab is by then. Right before the teardown
+  and git, pitwall checks again that it is the same folder, still its
+  worktree, with no tab in it. Git itself then refuses a folder whose
+  `.git` does not lead back to the worktree: that is all that guards the
+  moment between pitwall's check and git's.
 - Before removing, pitwall points `recoveryRef` at the worktree's HEAD
-  when `unreached` is not empty, so those commits stay in the repo.
+  when `unreached` is not empty, so those commits stay in the repo. Branches
+  go by their full names, so a tag with the branch's name changes nothing.
 - `force` removes a worktree with changes or an unmerged branch, which git
   refuses otherwise (`conflict`).
 - `removeBranch` deletes the branch too. A branch git keeps answers
@@ -2318,7 +2330,10 @@ A chat that `start` made with `worktree` or `branch` has no shell, so its
 worktree's `setup` command does not run then, and `start` says so in its
 `message`. `worktreeSetup` runs it in the chat's worktree, with the tab's
 ports (`PORT`, `PITWALL_PORT_BASE`, `PITWALL_PORTS`), in two steps. The
-token covers the worktree, its HEAD and the command.
+token covers the worktree, its HEAD, every file that differs from HEAD
+(staged or not) and the command. pitwall reads the worktree again right
+before the command starts and answers `conflict` if it changed. A change
+in the moment between that read and the shell's start is not caught.
 
 - Only `[worktrees] setup` from `config.toml` runs. A setup from the
   repo's `.pitwall/worktree.toml` answers `unsupported`. No setup command
@@ -2403,18 +2418,18 @@ resumes that provider session.
 
 - `path` must be a file under the transcript folders, read through a
   handle rooted there: a symlink out of them answers `invalid`.
-- The import reads the transcript and nothing it points to: a Codex
-  session's local images stay out of the chat.
-- A transcript over 64 MiB, or a chat it makes over 64 MiB, answers
-  `tooLarge`. Two imports run at once; a third answers `busy`.
+- The import reads the transcript and nothing it points to: the Codex
+  reader opens no local image a line names, so they stay out of the chat.
+  A FIFO or other file that is not a regular one answers `invalid` at
+  once.
+- A transcript over 64 MiB answers `tooLarge`, and so does one whose chat
+  passes 64 MiB as it is read. Two imports run at once; a third answers
+  `busy`.
+- The chat's folder adds no repo a client may name, even once it is
+  unarchived.
 - Antigravity answers `unsupported`.
 
-### exportHandoff, applyHandoff and moveWorkspace
-
-A chat moves to another machine in two steps. `exportHandoff` on the first
-machine gives the chat and its folder's git state. `applyHandoff` on the
-second makes a worktree with the same commits and changes, and stores the
-chat there; `unarchive` opens it.
+### exportHandoff and moveWorkspace
 
 ```json
 {"type": "exportHandoff", "id": "w14", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
@@ -2424,8 +2439,12 @@ chat there; `unarchive` opens it.
 {"type": "result", "id": "w14", "ok": true, "data": {"handoff": {"chat": {"sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "dir": "/home/me/src/app/.worktrees/fix-login", "provider": "claude", "model": "claude-opus-5-5", "effort": "", "permissionMode": "default", "title": "Fix the login form", "pinned": false, "createdAt": "2026-12-01T09:00:00.000Z", "updatedAt": "2026-12-01T10:00:00.000Z", "snapshot": {}}, "git": {"branch": "fix-login", "head": "eb7213d2f00d5c0de1a2b3c4d5e6f708192a3b4c", "base": "05cf8bd1c0de4e5f6a7b8c9d0e1f2a3b4c5d6e7f", "bundle": "IyB2MiBnaXQgYnVuZGxlCg==", "patch": "ZGlmZiAtLWdpdCBhL3NyYy9sb2dpbi50cw=="}}}}
 ```
 
+`exportHandoff` gives a chat and its folder's git state, for a client to
+carry the work elsewhere.
+
 - `chat` holds the fields of an `import` command for the chat. `snapshot`
-  is the chat's whole snapshot (shortened here).
+  is the chat's whole snapshot (shortened here). `provider` is any of the
+  chat's providers, ACP agents included.
 - `git` is there when the chat's folder is in a repo. `bundle` is a git
   bundle of the commits since the merge base with the branch's upstream,
   else the default branch. `patch` is every change not committed,
@@ -2436,31 +2455,13 @@ chat there; `unarchive` opens it.
   would hold the plain text.
 - A running turn answers `busy`.
 
-```json
-{"type": "applyHandoff", "id": "w15", "dir": "/srv/src/app", "name": "fix-login", "git": {"branch": "fix-login", "head": "eb7213d2f00d5c0de1a2b3c4d5e6f708192a3b4c", "base": "05cf8bd1c0de4e5f6a7b8c9d0e1f2a3b4c5d6e7f", "bundle": "IyB2MiBnaXQgYnVuZGxlCg==", "patch": "ZGlmZiAtLWdpdCBhL3NyYy9sb2dpbi50cw=="}, "chat": {"sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "dir": "/home/me/src/app/.worktrees/fix-login", "provider": "claude", "snapshot": {}}}
-```
-
-```json
-{"type": "result", "id": "w15", "ok": true, "data": {"applied": {"path": "/srv/src/app/.worktrees/fix-login", "branch": "fix-login", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}}}
-```
-
-`applyHandoff` takes only a repo pitwall has a tab in (else `not-found`).
-It fetches the bundle into the repo at `dir`, without submodules, and
-makes a worktree at `head` on a new branch named `name` (the exported
-branch's name by default), with the repo's copy and link settings. Then it
-applies `patch`.
-
-- The worktree's submodules are not checked out, whatever `submodules`
-  says: their URLs come from the handoff's commits.
-- A `.worktrees` that is a symlink answers `invalid`; a worktree of that
-  name already there answers `conflict`.
-- The base commit must be in the repo already: fetch it first, or the
-  answer is `invalid`. A patch that does not apply answers `conflict` and
-  leaves the worktree to look at.
-- With `chat`, the chat is stored as an archived chat in the new worktree,
-  whatever `chat.dir` says, and `sessionId` names it. A chat id that is
-  here already answers `conflict` before anything is made; one that is
-  taken by the time the worktree is ready leaves a `notices` line instead.
+pitwall does not apply a handoff: `applyHandoff` answers `unsupported`,
+and the server does not list it in `capabilities`. Git writes a new
+worktree's checkout by path, so an agent in the repo that swaps
+`.worktrees` for a symlink while git runs could put the checkout, with
+files the handoff chose, anywhere it points, and no check pitwall makes
+before or after closes that moment. Apply the bundle and patch from a
+terminal on the machine instead.
 
 ```json
 {"type": "moveWorkspace", "id": "w16", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "dir": "/home/me/src/app-renamed"}
