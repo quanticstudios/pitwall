@@ -2,13 +2,17 @@ package gitstat
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // ownedMark is the file in a linked worktree's admin folder
@@ -56,50 +60,89 @@ func canonical(root, path string) (string, string, error) {
 	return r, p, err
 }
 
-// MarkOwned records that pitwall made root's worktree at path.
+// MarkOwned records that pitwall made root's worktree at path. It
+// writes only inside git's admin folder for the worktree, never through
+// a symlink, and takes a mark already there only when it names path.
 func MarkOwned(ctx context.Context, root, path string) error {
 	root, path, err := canonical(root, path)
 	if err != nil {
 		return err
 	}
-	dir, err := adminDir(ctx, root, path)
-	if err != nil {
-		return err
-	}
-	r, err := os.OpenRoot(dir)
+	r, err := openAdmin(ctx, root, path)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	// O_EXCL through a root: no symlink there is followed or truncated.
-	f, err := r.OpenFile(ownedMark, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		if markOf(r) == path {
-			return nil
-		}
-		return fmt.Errorf("%s holds a %s that is not pitwall's mark for %s", dir, ownedMark, path)
+	switch mark, err := readMark(r); {
+	case err == nil && mark == path:
+		return nil
+	case err == nil || !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("the %s in git's folder for %s is not pitwall's mark for it (%v)", ownedMark, path, err)
 	}
+	// Whole or not at all: a new name with O_EXCL, renamed into place.
+	tmp := ownedMark + "-" + rand.Text()
+	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
+	defer r.Remove(tmp)
 	_, err = f.WriteString(path + "\n")
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return r.Rename(tmp, ownedMark)
 }
 
-// markOf is the path a regular ownedMark file in r names, "" for any
-// other file or none.
-func markOf(r *os.Root) string {
-	if fi, err := r.Lstat(ownedMark); err != nil || !fi.Mode().IsRegular() {
-		return ""
-	}
-	b, err := r.ReadFile(ownedMark)
+// openAdmin opens git's admin folder for root's worktree at path through
+// an os.Root at git's common folder: worktrees and the worktree's folder
+// in it must be real folders, and nothing it opens leaves the common
+// folder.
+func openAdmin(ctx context.Context, root, path string) (*os.Root, error) {
+	dir, err := adminDir(ctx, root, path)
 	if err != nil {
-		return ""
+		return nil, err
 	}
-	return strings.TrimSpace(string(b))
+	common := filepath.Dir(filepath.Dir(dir)) // adminDir joins <common>/worktrees/<name>
+	rel := filepath.Join("worktrees", filepath.Base(dir))
+	c, err := os.OpenRoot(common)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	for _, p := range []string{"worktrees", rel} {
+		if fi, err := c.Lstat(p); err != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("%s is not a folder in %s", p, common)
+		}
+	}
+	return c.OpenRoot(rel)
+}
+
+// maxMark bounds the mark readMark reads: a path and a newline.
+const maxMark = 4096
+
+// readMark is the path the ownedMark file in r names. It opens the file
+// once and reads that handle: a regular file of at most maxMark bytes,
+// never a FIFO's wait. A missing mark is fs.ErrNotExist.
+func readMark(r *os.Root) (string, error) {
+	f, err := r.OpenFile(ownedMark, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a plain file", ownedMark)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxMark+1))
+	switch {
+	case err != nil:
+		return "", err
+	case len(b) > maxMark:
+		return "", fmt.Errorf("%s is over %d bytes", ownedMark, maxMark)
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 // Owned reports whether root's worktree at path carries MarkOwned's mark
@@ -110,16 +153,13 @@ func Owned(ctx context.Context, root, path string) bool {
 	if err != nil {
 		return false
 	}
-	dir, err := adminDir(ctx, root, path)
-	if err != nil {
-		return false
-	}
-	r, err := os.OpenRoot(dir)
+	r, err := openAdmin(ctx, root, path)
 	if err != nil {
 		return false
 	}
 	defer r.Close()
-	return markOf(r) == path
+	mark, err := readMark(r)
+	return err == nil && mark == path
 }
 
 // TreeState is a worktree's HEAD, branch and changes, with Key, a hash

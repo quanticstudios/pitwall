@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,8 @@ import (
 // TestOwned: MarkOwned marks one worktree, which Owned then finds by its
 // path, also when git records the worktree's link as a relative path; a
 // worktree made by hand and the main checkout are not owned. A mark that
-// is a symlink or names another path is neither written through nor taken.
+// is a symlink, too large or for another path is neither written through
+// nor taken, and an admin folder that is a symlink is refused.
 func TestOwned(t *testing.T) {
 	ctx := context.Background()
 	root, err := filepath.EvalSymlinks(repo(t))
@@ -48,31 +50,64 @@ func TestOwned(t *testing.T) {
 		t.Fatal("marking again:", err)
 	}
 
-	// A mark that is a symlink to a file elsewhere: MarkOwned neither
-	// writes through it nor takes it, and Owned does not read it.
-	outside := filepath.Join(t.TempDir(), "outside")
-	os.WriteFile(outside, []byte(manual+"\n"), 0o600)
 	madmin, err := adminDir(ctx, root, manual)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(madmin, ownedMark)); err != nil {
+	mark := filepath.Join(madmin, ownedMark)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A regular mark for another path, or one over maxMark (that would
+	// name this path once trimmed), is refused and left as it is.
+	for _, body := range []string{feat + "\n", manual + "\n" + strings.Repeat(" ", maxMark)} {
+		must(os.WriteFile(mark, []byte(body), 0o600))
+		if err := MarkOwned(ctx, root, manual); err == nil {
+			t.Fatalf("took a mark of %d bytes for another path", len(body))
+		}
+		if b, _ := os.ReadFile(mark); string(b) != body || Owned(ctx, root, manual) {
+			t.Fatalf("mark %q", b)
+		}
+		must(os.Remove(mark))
+	}
+
+	// A mark that is a symlink to a file elsewhere: MarkOwned neither
+	// writes through it nor takes it, and Owned does not read it.
+	outside := filepath.Join(t.TempDir(), "outside")
+	must(os.WriteFile(outside, []byte("keep me\n"), 0o600))
+	if err := os.Symlink(outside, mark); err != nil {
 		t.Skip("no symlinks:", err)
 	}
 	if err := MarkOwned(ctx, root, manual); err == nil {
 		t.Fatal("marked through a symlink")
 	}
-	if b, _ := os.ReadFile(outside); string(b) != manual+"\n" {
+	if b, _ := os.ReadFile(outside); string(b) != "keep me\n" {
 		t.Fatalf("the file the symlink names changed: %q", b)
 	}
 	if Owned(ctx, root, manual) {
 		t.Fatal("a symlinked mark counts")
 	}
-	// A regular mark for another path is refused too.
-	os.Remove(filepath.Join(madmin, ownedMark))
-	os.WriteFile(filepath.Join(madmin, ownedMark), []byte(feat+"\n"), 0o600)
+	must(os.Remove(mark))
+
+	// The admin folder itself a symlink to a folder elsewhere: refused,
+	// and no mark lands there.
+	away := filepath.Join(t.TempDir(), "admin")
+	must(os.Rename(madmin, away))
+	must(os.Symlink(away, madmin))
 	if err := MarkOwned(ctx, root, manual); err == nil {
-		t.Fatal("took another path's mark")
+		t.Fatal("marked through a symlinked admin folder")
+	}
+	if _, err := os.Lstat(filepath.Join(away, ownedMark)); !os.IsNotExist(err) {
+		t.Fatalf("a mark landed outside git's folder: %v", err)
+	}
+	if entries, _ := os.ReadDir(away); slices.ContainsFunc(entries, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), ownedMark) }) {
+		t.Fatal("a temporary mark landed outside git's folder")
+	}
+	if Owned(ctx, root, manual) {
+		t.Fatal("a symlinked admin folder counts")
 	}
 }
 
