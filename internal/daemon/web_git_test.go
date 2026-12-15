@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/fake"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
@@ -286,5 +288,123 @@ func TestRefreshPRBatchPoller(t *testing.T) {
 	}
 	if !seen.at.IsZero() {
 		t.Fatal("refreshPR left the pull request not due")
+	}
+}
+
+// TestGitTurnLease: a git write and a turn's admission share the
+// checkout's lease. A turn sent while a write holds it waits in the queue
+// and starts when the write ends; a write while a turn is being admitted
+// answers busy; and a write sees a running turn from the chat's own
+// snapshot before the list has caught up.
+func TestGitTurnLease(t *testing.T) {
+	dir, _ := originRepo(t)
+	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, chatProvider(fake.Options{}))
+	t.Cleanup(stop)
+	ws := &web.Server{Token: func() (string, error) { return webToken, nil }, GitWrite: func() (string, error) { return gitWriteToken, nil }, Chats: chatHub{d}}
+	hs := httptest.NewServer(ws.Handler())
+	t.Cleanup(func() { ws.Close(); hs.Close() })
+	addr := strings.TrimPrefix(hs.URL, "http://")
+	g, _ := dialWebToken(t, addr, gitWriteToken)
+	r := g.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "prompt": "hello"})
+	chat, _ := at(r, "data.sessionId").(string)
+	if chat == "" {
+		t.Fatalf("start: %v", r)
+	}
+	h := chatHub{d}
+	waitTurns(t, h, chat, 1)
+	checkout := checkoutOf(context.Background(), dir)
+
+	// A write first: the turn waits for it.
+	release, ok := leases.write(checkout)
+	if !ok {
+		t.Fatal("the checkout's lease is held")
+	}
+	if r := g.call(map[string]any{"type": "send", "sessionId": chat, "text": "again"}); r["ok"] != true {
+		t.Fatalf("send: %v", r)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if c := h.List(); c[slices.IndexFunc(c, func(c model.Chat) bool { return c.ID == chat })].Turns != 1 {
+		t.Fatal("a turn started while a git write held the checkout")
+	}
+	release()
+	waitTurns(t, h, chat, 2)
+
+	// A turn's admission first: the write answers busy.
+	release, ok = leases.turn(checkout, nil)
+	if !ok {
+		t.Fatal("a turn was not admitted")
+	}
+	if r := g.call(map[string]any{"type": "createBranch", "sessionId": chat, "branch": "fix"}); r["code"] != "busy" {
+		t.Fatalf("createBranch while a turn is admitted: %v", r)
+	}
+	release()
+
+	// A running turn the list does not show yet still blocks the write.
+	d.mu.Lock()
+	c := d.chats[chat]
+	d.mu.Unlock()
+	c.run(func() { c.snap.SessionState = session.StateRunning })
+	if r := g.call(map[string]any{"type": "createBranch", "sessionId": chat, "branch": "fix"}); r["code"] != "busy" {
+		t.Fatalf("createBranch while the chat's turn runs: %v", r)
+	}
+	c.run(func() { c.snap.SessionState = session.StateReady })
+	if r := g.call(map[string]any{"type": "createBranch", "sessionId": chat, "branch": "fix"}); r["ok"] != true {
+		t.Fatalf("createBranch once idle: %v", r)
+	}
+}
+
+// TestStartFetchBaseAndPR: start's fetchBase makes the worktree from
+// origin's base as origin has it now, ahead of the local branch; pr makes
+// it from that pull request; and both refuse what they cannot mean.
+func TestStartFetchBaseAndPR(t *testing.T) {
+	dir, origin := originRepo(t)
+	other := filepath.Join(t.TempDir(), "other")
+	for _, args := range [][]string{{"clone", "-q", origin, other}, {"-C", other, "commit", "-q", "--allow-empty", "-m", "newer"}, {"-C", other, "push", "-q", "origin", "main"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	newer, _ := exec.Command("git", "-C", other, "rev-parse", "HEAD").Output()
+	var froms []model.WorktreeFrom
+	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		chatProvider(fake.Options{})(o)
+		o.RepoRoot = gitstat.RepoRoot
+		o.AddWorktree = func(ctx context.Context, root, name string, from model.WorktreeFrom) (string, string, error) {
+			froms = append(froms, from)
+			if from.Kind == model.FromPR { // no GitHub here: stand in a new branch for the pull request's
+				from = model.WorktreeFrom{}
+			}
+			return gitstat.AddWorktree(ctx, root, name, from)
+		}
+	})
+	t.Cleanup(stop)
+	ws := &web.Server{Token: func() (string, error) { return webToken, nil }, Chats: chatHub{d}}
+	hs := httptest.NewServer(ws.Handler())
+	t.Cleanup(func() { ws.Close(); hs.Close() })
+	c := dialWeb(t, strings.TrimPrefix(hs.URL, "http://"), "arke")
+
+	r := c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "worktree": "fresh", "fetchBase": true})
+	if r["ok"] != true {
+		t.Fatalf("start with fetchBase: %v", r)
+	}
+	wt := filepath.Join(dir, ".worktrees", "fresh")
+	if head, _ := exec.Command("git", "-C", wt, "rev-parse", "HEAD").Output(); string(head) != string(newer) {
+		t.Fatalf("worktree at %s, want origin's %s", head, newer)
+	}
+	r = c.call(map[string]any{"type": "start", "dir": dir, "provider": "claude", "pr": 7})
+	if r["ok"] != true || len(froms) != 2 || froms[1] != (model.WorktreeFrom{Kind: model.FromPR, PR: 7}) {
+		t.Fatalf("start with pr: %v, worktrees from %+v", r, froms)
+	}
+	for _, bad := range []map[string]any{
+		{"fetchBase": true}, // no worktree
+		{"worktree": "x", "fetchBase": true, "branch": "main"},
+		{"pr": 7, "base": "main"},
+		{"pr": -1},
+	} {
+		f := map[string]any{"type": "start", "dir": dir, "provider": "claude"}
+		maps.Copy(f, bad)
+		if r := c.call(f); r["code"] != "invalid" {
+			t.Errorf("start %v: %v", bad, r)
+		}
 	}
 }

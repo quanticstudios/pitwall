@@ -455,7 +455,15 @@ CLI only.
 `listProviders` (`claude`, `codex`, or `antigravity` by default). For other
 providers, include `"allProviders"` in `hello.capabilities`. `dir` is the folder, or the repo a
 worktree is made from. `worktree`, `base` and `branch` are as
-`model.Task`. `name` is the tab's name. The daemon picks the chat id and
+`model.Task`. `fetchBase: true`, with `worktree` and no `branch`, first
+fetches `base` (a branch, or origin's default branch when left out) from
+origin and makes the worktree from `origin/<base>` as origin has it now;
+it touches no local branch and never prompts for a password. `pr` makes
+the worktree from that pull request of origin, which must be on GitHub,
+on a branch `pr-<number>`, with the worktree named `pr-<number>` unless
+`worktree` names it; it takes no `branch`, `base` or `fetchBase`. A
+combination that cannot mean anything answers `invalid`, and a fetch
+that fails answers `conflict`. `name` is the tab's name. The daemon picks the chat id and
 puts the tab in the pitwall session the user used last.
 When a permission check refuses the start, Pitwall removes the new worktree
 if Git can remove it safely. If the worktree has changes, the response names
@@ -1954,7 +1962,10 @@ Before a write, pitwall checks three things, in this order:
 
 - No other git write runs in the checkout; else `busy`.
 - No chat or agent pane in the same checkout has a turn running,
-  the chat's own included; else `busy`, naming them.
+  the chat's own included; else `busy`, naming them. The write and the
+  chats' turns share one lease per checkout: a turn that would start
+  while the write runs waits in its chat's queue and starts when the
+  write ends, and a write sent while a turn is starting answers `busy`.
 - In a guarded tab, each command the write runs, exactly as it runs it
   (such as `git add -A -- notes.txt`, `git commit --file=- --only --
   notes.txt` or `gh pr merge 241 --repo o/r --squash --match-head-commit
@@ -2167,7 +2178,7 @@ WebSocket implementation of it. This is the mapping, member by member.
 | `subscribeSession` | `subscribe`, `unsubscribe` | `deltas` and `removed` become `ManagedSessionUpdate`s |
 | `getSessions` | `listSessions`, then `read` per chat | |
 | `getSavedSession` | `read` with `after: 0` | works on archived chats |
-| `start` | `start` | renamed: `cwd` is `dir`, `mode` is `provider`. pitwall picks `sessionId`, `paneId` and `workspaceId` and returns them. Dropped: `agents`, `jevGates`, `orchestratorSelection`, `contextWindow`, `thinkingBudget`, `readOnly`, `serviceTier`, `selectionNotice`, `interactionMode` (see `setMode`). Added: `worktree`, `base`, `branch`, `name`, `prompt`. |
+| `start` | `start` | renamed: `cwd` is `dir`, `mode` is `provider`. pitwall picks `sessionId`, `paneId` and `workspaceId` and returns them. Dropped: `agents`, `jevGates`, `orchestratorSelection`, `contextWindow`, `thinkingBudget`, `readOnly`, `serviceTier`, `selectionNotice`, `interactionMode` (see `setMode`). Added: `worktree`, `base`, `branch`, `fetchBase`, `pr`, `name`, `prompt`. |
 | `send` | `send` | `recipients` is dropped; steer and queue are `how`; `selectedSkill` is `skill`, which aide's main process resolves to its native name and path first |
 | `interrupt` | `interrupt` | `recipientAlias` is dropped |
 | `resolveApproval` | `resolveApproval` | `decision` renamed: `accept` is `allow`, `accept-for-session` is `allow-session`, `deny` is `deny` |

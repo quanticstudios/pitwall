@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/control"
@@ -29,9 +28,6 @@ import (
 )
 
 var _ web.Git = chatHub{}
-
-// gitLeases holds the checkouts a git write runs in.
-var gitLeases sync.Map
 
 func (h chatHub) Git(ctx context.Context, r web.GitRequest) (map[string]any, error) {
 	dir, ws, err := h.Tab(r.SessionID)
@@ -73,11 +69,12 @@ func (h chatHub) Git(ctx context.Context, r web.GitRequest) (map[string]any, err
 	}
 
 	checkout := checkoutOf(ctx, dir)
-	if _, held := gitLeases.LoadOrStore(checkout, true); held {
-		return nil, chatError{"busy", "another git command runs in this checkout"}
+	release, ok := leases.write(checkout)
+	if !ok {
+		return nil, chatError{"busy", "another git command runs, or a turn is starting, in this checkout"}
 	}
-	defer gitLeases.Delete(checkout)
-	// shortcut: checked once before the command; a turn that starts while a push runs is not stopped. Hold the chats' loops if that bites.
+	defer release()
+	// The lease keeps any new turn queued until the write ends (chatTurn).
 	if names := h.d.busyIn(ctx, checkout); len(names) > 0 {
 		return nil, chatError{"busy", "a turn is running in this checkout: " + strings.Join(names, ", ")}
 	}
@@ -134,16 +131,20 @@ func checkoutOf(ctx context.Context, dir string) string {
 }
 
 // busyIn names the chats and agent panes with a turn running whose tab is
-// in checkout.
+// in checkout. A chat answers from its own snapshot, which a turn's
+// admission sets before it lets the lease go; the list's state follows later.
 func (d *Daemon) busyIn(ctx context.Context, checkout string) []string {
-	type cand struct{ name, path string }
+	type cand struct {
+		name, path string
+		c          *chat
+	}
 	var cands []cand
 	d.mu.Lock()
 	title := map[string]string{}
 	for _, ch := range d.st.Chats {
 		title[ch.ID] = cmp.Or(ch.Title, "a chat")
-		if w := d.workspace(ch.WorkspaceID); w != nil && (ch.State == "running" || ch.State == "waiting") {
-			cands = append(cands, cand{title[ch.ID], d.st.LivePath(*w)})
+		if w := d.workspace(ch.WorkspaceID); w != nil && d.chats[ch.ID] != nil {
+			cands = append(cands, cand{title[ch.ID], d.st.LivePath(*w), d.chats[ch.ID]})
 		}
 	}
 	for _, a := range d.st.Activities {
@@ -156,12 +157,19 @@ func (d *Daemon) busyIn(ctx context.Context, checkout string) []string {
 		if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == a.PaneID }); i >= 0 && d.st.Panes[i].Cwd != "" {
 			path = d.st.Panes[i].Cwd
 		}
-		cands = append(cands, cand{cmp.Or(title[a.PaneID], w.Label), path})
+		cands = append(cands, cand{cmp.Or(title[a.PaneID], w.Label), path, nil})
 	}
 	d.mu.Unlock()
 	var names []string
 	for _, c := range cands {
-		if !slices.Contains(names, c.name) && checkoutOf(ctx, c.path) == checkout {
+		if slices.Contains(names, c.name) || checkoutOf(ctx, c.path) != checkout {
+			continue
+		}
+		busy := c.c == nil
+		if c.c != nil {
+			c.c.run(func() { busy = c.c.snap.Busy() })
+		}
+		if busy {
 			names = append(names, c.name)
 		}
 	}

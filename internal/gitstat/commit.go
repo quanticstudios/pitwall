@@ -396,6 +396,30 @@ func Init(ctx context.Context, dir string) error {
 	return err
 }
 
+// FetchBase fetches branch base, or origin's default branch when base is
+// "" (as origin answers now), from origin into refs/remotes/origin, and
+// returns that ref, for a worktree to start from. It touches no local
+// branch and asks no one for a password.
+func FetchBase(ctx context.Context, repoRoot, base string) (string, error) {
+	r := newRunner(ctx, repoRoot)
+	branch := strings.TrimPrefix(base, "origin/")
+	if branch == "" {
+		u, err := r.git(ctx, repoRoot, "remote", "get-url", "--", "origin")
+		if err != nil {
+			return "", errors.New("the repository has no origin")
+		}
+		if branch, err = liveDefault(ctx, r, repoRoot, strings.TrimSpace(u)); err != nil {
+			return "", fmt.Errorf("origin's default branch: %w", err)
+		}
+	}
+	if err := checkBranch(ctx, repoRoot, branch); err != nil {
+		return "", err
+	}
+	ref := "refs/remotes/origin/" + branch
+	_, err := r.gitWith(ctx, repoRoot, quiet, "", "fetch", "--no-recurse-submodules", "--no-tags", "origin", "+refs/heads/"+branch+":"+ref)
+	return ref, err
+}
+
 // RefPage is refs filtered by query (any case) and cut to limit from
 // offset, local branches first; next is the offset of the page after, -1
 // for none.

@@ -24,6 +24,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/errlog"
 	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -357,14 +358,29 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 	var root, note string
 	var ports func(*model.Workspace)
 	rollback := func(err error) error { return err }
-	if m.Worktree != "" || m.Branch != "" {
+	switch {
+	case m.PR < 0, m.PR > 0 && (m.Branch != "" || m.Base != "" || m.FetchBase):
+		return chatResult("", "", "", invalid("pr takes no branch, base or fetchBase"))
+	case m.FetchBase && (m.Worktree == "" || m.Branch != ""):
+		return chatResult("", "", "", invalid("fetchBase is for a new worktree from base: give worktree and no branch"))
+	}
+	if m.Worktree != "" || m.Branch != "" || m.PR > 0 {
 		var ok bool
 		if root, ok = d.o.RepoRoot(ctx, dir); !ok {
 			return chatResult("", "", "", invalid("%s is not in a git repository", dir))
 		}
 		from := model.WorktreeFrom{Ref: m.Base}
-		if m.Branch != "" {
+		switch {
+		case m.PR > 0:
+			from = model.WorktreeFrom{Kind: model.FromPR, PR: m.PR}
+		case m.Branch != "":
 			from = model.WorktreeFrom{Kind: model.FromBranch, Ref: m.Branch}
+		case m.FetchBase:
+			ref, err := gitstat.FetchBase(ctx, root, m.Base)
+			if err != nil {
+				return chatResult("", "", "", chatError{"conflict", "fetchBase: " + gitError(err).Error()})
+			}
+			from.Ref = ref
 		}
 		prepared := map[string]fs.FileInfo{}
 		path, _, wt, problems, err := d.prepareNewWorktree(ctx, root, m.Worktree, from, func(path string, info fs.FileInfo) {
@@ -1789,6 +1805,15 @@ func joinQueued(rows []session.QueuedMessage) session.Message {
 // driver took it, still before the events the driver emitted meanwhile,
 // which wait for this command to end.
 func (d *Daemon) chatTurn(ctx context.Context, c *chat, m session.Message) (string, string, error) {
+	// A git write in the checkout holds the turn in the queue until it ends.
+	release, ok := leases.turn(d.chatCheckout(ctx, c), func() {
+		c.do(func() { d.chatNext(context.Background(), c); d.chatChanged(c) })
+	})
+	if !ok {
+		c.cfg.Queue = slices.Insert(c.cfg.Queue, 0, queued(m))
+		return "", "queued", nil
+	}
+	defer release()
 	if err := d.chatStart(c); err != nil {
 		return "", "", err
 	}

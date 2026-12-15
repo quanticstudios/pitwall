@@ -578,6 +578,15 @@
         "branch": {
           "type": "string"
         },
+        "fetchBase": {
+          "type": "boolean",
+          "description": "With worktree and no branch: fetch base, or origin's default branch, from origin first and make the worktree from origin's copy."
+        },
+        "pr": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Make the worktree from this pull request of origin, on branch pr-<number>; no branch, base or fetchBase."
+        },
         "name": {
           "type": "string"
         },
