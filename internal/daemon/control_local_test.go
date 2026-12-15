@@ -232,20 +232,6 @@ func TestControlWorktreeNewSparse(t *testing.T) {
 	}
 }
 
-// gitRepo is a repository with one commit in a folder named repo, which
-// the fakes' RepoRoot takes for a git repository.
-func gitRepo(t *testing.T) string {
-	t.Helper()
-	repo := filepath.Join(t.TempDir(), "repo")
-	for _, args := range [][]string{{"init", "--initial-branch=main", repo}, {"-C", repo, "commit", "--allow-empty", "-m", "init"}} {
-		args = append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"}, args...)
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-			t.Fatalf("git %q: %v: %s", args, err, out)
-		}
-	}
-	return repo
-}
-
 // TestControlLocalOnDaemon: worktreeNew, the queue commands, hostCheck
 // and adopt change the daemon as pitwall worktree new, queue and adopt
 // do, with the guard on the worktree's agent.
