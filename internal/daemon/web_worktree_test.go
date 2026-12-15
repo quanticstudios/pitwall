@@ -66,29 +66,9 @@ func okData(t *testing.T, r map[string]any) map[string]any {
 	return dataOf(r)
 }
 
-// previewed sends frame without confirm and returns the preview, whose
-// token confirm then sends back.
-func previewed(t *testing.T, c *wsClient, frame map[string]any) map[string]any {
-	t.Helper()
-	p, _ := okData(t, c.call(frame))["confirm"].(map[string]any)
-	if p == nil || p["token"] == "" {
-		t.Fatalf("%v: no preview", frame)
-	}
-	return p
-}
-
-// confirm sends frame with p's token.
-func confirm(c *wsClient, frame, p map[string]any) map[string]any {
-	f := map[string]any{"confirm": p["token"]}
-	for k, v := range frame {
-		f[k] = v
-	}
-	return c.call(f)
-}
-
-// TestWebDeleteChat: deleteChat previews the chat, then deletes a live
-// or an archived chat for good with that preview's token, once (threads
-// PG-01). archive with delete only archives.
+// TestWebDeleteChat: deleteChat answers unsupported, is not in the
+// capabilities and deletes nothing, with or without a token; archive with
+// delete only archives (threads PG-01).
 func TestWebDeleteChat(t *testing.T) {
 	d, c := worktreeWeb(t, "")
 	live := startIn(t, c, map[string]any{"dir": t.TempDir()})
@@ -97,52 +77,26 @@ func TestWebDeleteChat(t *testing.T) {
 	if r := c.call(map[string]any{"type": "archive", "sessionId": archived, "delete": true}); r["code"] != "not-found" {
 		t.Fatalf("archive with delete of an archived chat, which v0.5.0 answers not-found: %v", r)
 	}
-	// A token for an archived chat fails once a file there changes, at
-	// the same size and time too.
-	p0 := previewed(t, c, map[string]any{"type": "deleteChat", "sessionId": archived}) // after the archive's move
-	cfgFile := filepath.Join(d.o.Chats, "archive", archived, "config.json")
-	orig, err := os.ReadFile(cfgFile)
-	fi, _ := os.Stat(cfgFile)
-	if err != nil || !strings.Contains(string(orig), "claude") {
-		t.Fatalf("archived config %q %v", orig, err)
+	caps, _ := c.wait(map[string]any{"type": "welcome"})["capabilities"].([]any)
+	if slices.Contains(caps, any("deleteChat")) {
+		t.Fatalf("capabilities %v", caps)
 	}
-	os.WriteFile(cfgFile, []byte(strings.Replace(string(orig), "claude", "CLAUDE", 1)), 0o600)
-	os.Chtimes(cfgFile, fi.ModTime(), fi.ModTime())
-	if r := confirm(c, map[string]any{"type": "deleteChat", "sessionId": archived}, p0); r["code"] != "conflict" {
-		t.Fatalf("a token from before a same-size change: %v", r)
-	}
-	os.WriteFile(cfgFile, orig, 0o600)
-	stale := previewed(t, c, map[string]any{"type": "deleteChat", "sessionId": archived})
-	os.WriteFile(filepath.Join(d.o.Chats, "archive", archived, "extra"), []byte("x"), 0o600)
-	if r := confirm(c, map[string]any{"type": "deleteChat", "sessionId": archived}, stale); r["code"] != "conflict" {
-		t.Fatalf("a token from before the archive changed: %v", r)
-	}
-
 	for _, id := range []string{live, archived} {
-		del := map[string]any{"type": "deleteChat", "sessionId": id}
-		p := previewed(t, c, del)
-		if p["command"] != "deleteChat" || p["sessionId"] != id || p["archived"] != (id == archived) || p["running"] != false {
-			t.Fatalf("preview %v", p)
-		}
-		okData(t, confirm(c, del, p))
-		if r := confirm(c, del, p); r["code"] != "not-found" && r["code"] != "conflict" {
-			t.Fatalf("a token twice: %v", r)
-		}
-		if r := c.call(map[string]any{"type": "unarchive", "sessionId": id}); r["code"] != "not-found" {
-			t.Fatalf("unarchive a deleted chat: %v", r)
-		}
-		if r := c.call(map[string]any{"type": "read", "sessionId": id}); r["code"] != "not-found" {
-			t.Fatalf("read a deleted chat: %v", r)
+		for _, f := range []map[string]any{
+			{"type": "deleteChat", "sessionId": id},
+			{"type": "deleteChat", "sessionId": id, "confirm": "8d1e4b7a2c5f9e0d3a6b1c4e7f2a5d8b"},
+		} {
+			if r := c.call(f); r["code"] != "unsupported" {
+				t.Fatalf("%v: %v", f, r)
+			}
 		}
 	}
-	other := startIn(t, c, map[string]any{"dir": t.TempDir()})
-	third := startIn(t, c, map[string]any{"dir": t.TempDir()})
-	p := previewed(t, c, map[string]any{"type": "deleteChat", "sessionId": other})
-	if r := confirm(c, map[string]any{"type": "deleteChat", "sessionId": third}, p); r["code"] != "conflict" {
-		t.Fatalf("another chat's token: %v", r)
+	okData(t, c.call(map[string]any{"type": "read", "sessionId": live}))
+	if err := d.archived(t.Context(), archived); err != nil {
+		t.Fatal(err)
 	}
-	if r := c.call(map[string]any{"type": "deleteChat", "sessionId": "0b6c3e1a-0000"}); r["code"] != "not-found" {
-		t.Fatalf("delete an unknown chat: %v", r)
+	if !slices.ContainsFunc((chatHub{d}).Archived(), func(ch model.Chat) bool { return ch.ID == archived }) {
+		t.Fatal("the archived chat went")
 	}
 }
 

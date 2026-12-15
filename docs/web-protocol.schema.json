@@ -1574,7 +1574,6 @@
             "worktree": {"$ref": "#/$defs/worktreeInfo", "description": "queryWorktree"},
             "orphans": {"type": "array", "items": {"$ref": "#/$defs/orphanWorktree"}, "description": "listOrphanWorktrees"},
             "issues": {"type": "array", "items": {"type": "string"}, "description": "listOrphanWorktrees: repos that could not be read."},
-            "confirm": {"$ref": "#/$defs/confirmation", "description": "deleteChat without confirm"},
             "worktreeConfig": {"$ref": "#/$defs/worktreeConfigResult", "description": "worktreeConfig and setWorktreeConfig"},
             "transcripts": {"type": "array", "items": {"$ref": "#/$defs/transcript"}, "description": "listTranscripts"},
             "chats": {
@@ -7440,13 +7439,13 @@
         },
         "confirm": {
           "type": "string",
-          "description": "The token of this command's preview. Without it the command changes nothing and answers data.confirm."
+          "description": "Ignored: pitwall answers unsupported with or without it."
         }
       },
       "additionalProperties": false
     },
     "deleteChat": {
-      "description": "Deletes a chat for good, archiving a live one first. Two steps: a preview, then confirm (threads PG-01).",
+      "description": "Would delete a chat for good (threads PG-01). pitwall answers unsupported and does not list it in capabilities: an import can replace an archived chat between a preview and the delete. archive puts a chat away.",
       "type": "object",
       "required": [
         "type",
@@ -7466,7 +7465,7 @@
         },
         "confirm": {
           "type": "string",
-          "description": "The token of this command's preview. Without it the command changes nothing and answers data.confirm."
+          "description": "Ignored: pitwall answers unsupported with or without it."
         }
       },
       "additionalProperties": false
@@ -7772,7 +7771,7 @@
         },
         "owned": {
           "type": "boolean",
-          "description": "The folder is a worktree pitwall made and recorded, which removeWorktree takes."
+          "description": "The folder is a worktree pitwall made and recorded."
         },
         "archived": {
           "type": "boolean"
@@ -7851,74 +7850,6 @@
         "sessionId": {
           "type": "string",
           "description": "The archived chat that was in it."
-        }
-      },
-      "additionalProperties": false
-    },
-    "confirmation": {
-      "description": "A destructive command's preview: what it would lose, and the token that confirms it, for 2 minutes and once. Any change to the target makes the token fail with conflict. Any client may send it back, the one that asked included: it confirms that a person saw the preview.",
-      "type": "object",
-      "required": [
-        "token",
-        "expiresAt",
-        "command"
-      ],
-      "properties": {
-        "token": {
-          "type": "string"
-        },
-        "expiresAt": {
-          "type": "string"
-        },
-        "command": {
-          "enum": [
-            "deleteChat"
-          ]
-        },
-        "sessionId": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "archived": {
-          "type": "boolean"
-        },
-        "branch": {
-          "type": "string"
-        },
-        "head": {
-          "type": "string"
-        },
-        "changed": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Uncommitted and untracked files."
-        },
-        "unreached": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "\"<id> <subject>\" of commits no other ref reaches, which removal keeps under refs/pitwall/recovered/."
-        },
-        "running": {
-          "type": "boolean",
-          "description": "A turn runs in the chat."
-        },
-        "teardown": {
-          "type": "string"
-        },
-        "teardownSkipped": {
-          "type": "string"
-        },
-        "setup": {
-          "type": "string"
         }
       },
       "additionalProperties": false

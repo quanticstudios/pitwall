@@ -32,14 +32,11 @@ type WorktreeRequest struct {
 	SkipTeardown bool            `json:"skipTeardown"`
 	Settings     json.RawMessage `json:"settings"`
 	Git          json.RawMessage `json:"git"`
-	// Confirm is the token a destructive command's preview gave; without
-	// it the command only previews.
-	Confirm string `json:"confirm"`
 }
 
 // worktreeCommands are the ones worktreeCommand runs.
 var worktreeCommands = []string{
-	"queryWorktree", "listOrphanWorktrees", "deleteChat",
+	"queryWorktree", "listOrphanWorktrees",
 	"worktreeConfig", "setWorktreeConfig",
 	"listTranscripts", "importTranscript",
 	"moveWorkspace",
@@ -62,6 +59,9 @@ var unservedWorktree = map[string]string{
 	// the worktree or a file or the branch can change, and nothing closes
 	// that moment.
 	"removeWorktree": "pitwall removes worktrees only from this machine: what the preview showed can change between its last check and git's removal",
+	// An import can replace the archive between the preview's check and
+	// the delete, and nothing here holds the archive still across both.
+	"deleteChat": "pitwall deletes chats only from this machine: the archive can change between the preview and the delete; archive the chat instead",
 }
 
 const setupReason = "pitwall runs worktree setup only from this machine: a web client cannot approve a command that runs in files an agent wrote"

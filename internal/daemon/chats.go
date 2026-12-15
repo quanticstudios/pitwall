@@ -509,9 +509,8 @@ func (d *Daemon) chatRename(m proto.ChatRename) error {
 }
 
 // chatArchive closes the chat's tab as CloseTab does, which closes the
-// chat (removeWorkspace) and archives its folder. Delete changes nothing:
-// deleting for good takes the web protocol's deleteChat, whose preview a
-// person confirms (web_worktree.go).
+// chat (removeWorkspace) and archives its folder. shortcut: Delete changes
+// nothing yet; remove an archived chat's folder once a client needs it.
 func (d *Daemon) chatArchive(m proto.ChatArchive) error {
 	c, err := d.chat(m.Chat)
 	if err != nil {
@@ -519,35 +518,6 @@ func (d *Daemon) chatArchive(m proto.ChatArchive) error {
 	}
 	if err := d.killSession(proto.KillSession{WorkspaceID: c.cfg.Workspace}); err != nil {
 		return chatError{"conflict", err.Error()}
-	}
-	return nil
-}
-
-// chatDelete archives a live chat as chatArchive does, then removes the
-// archived chat's folder for good (threads PG-01). The chat's worktree,
-// if it had one, stays: removeWorktree takes it.
-func (d *Daemon) chatDelete(ctx context.Context, m proto.ChatArchive) error {
-	if _, err := d.chat(m.Chat); err == nil {
-		if err := d.chatArchive(proto.ChatArchive{Chat: m.Chat}); err != nil {
-			return err
-		}
-	}
-	if d.o.Chats == "" {
-		return nil // nothing on disk: archiving dropped it
-	}
-	d.unarchiveMu.Lock() // an unarchive must not move the folder back meanwhile
-	defer d.unarchiveMu.Unlock()
-	if err := d.archived(ctx, m.Chat); err != nil {
-		return err
-	}
-	if _, err := d.chat(m.Chat); err == nil {
-		return chatError{"conflict", "chat " + m.Chat + " closes once its task cleanup ends; delete it after that"}
-	}
-	if err := eventlog.Delete(d.o.Chats, m.Chat); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return chatError{"not-found", "no chat " + m.Chat}
-		}
-		return invalid("delete %s: %v", m.Chat, err)
 	}
 	return nil
 }

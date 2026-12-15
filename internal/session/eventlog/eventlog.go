@@ -298,13 +298,9 @@ func Delete(root, id string) error {
 	if err := checkID(id); err != nil {
 		return err
 	}
-	importMu.Lock() // an import of the same id must not rename into it meanwhile
-	defer importMu.Unlock()
 	dir := filepath.Join(root, "archive", id)
-	if fi, err := os.Lstat(dir); err != nil {
+	if _, err := os.Lstat(dir); err != nil {
 		return err
-	} else if !fi.IsDir() {
-		return fmt.Errorf("eventlog: %s is not a folder", dir)
 	}
 	return os.RemoveAll(dir)
 }

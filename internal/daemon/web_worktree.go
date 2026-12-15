@@ -14,17 +14,15 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
-	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
-// webWorktrees is the state of the web worktree commands: preview
-// tokens and imports.
+// webWorktrees is the state of the web worktree commands: the imports
+// running.
 type webWorktrees struct {
 	mu      sync.Mutex
-	tokens  map[string]confirmation
 	imports int // importTranscripts running
 }
 
@@ -36,8 +34,6 @@ func (h chatHub) WorktreeCommand(ctx context.Context, typ string, req web.Worktr
 		return d.webQueryWorktree(ctx, req)
 	case "listOrphanWorktrees":
 		return d.webOrphans(ctx, req)
-	case "deleteChat":
-		return d.webDeleteChat(ctx, req)
 	case "worktreeConfig":
 		root, err := d.webRepo(ctx, req)
 		if err != nil {
@@ -345,40 +341,6 @@ func (d *Daemon) webOrphans(ctx context.Context, req web.WorktreeRequest) (map[s
 		out["issues"] = issues
 	}
 	return out, nil
-}
-
-// webDeleteChat answers deleteChat (threads PG-01): without confirm it
-// previews the chat it would delete; with the token it archives a live
-// chat and removes the archived folder for good.
-func (d *Daemon) webDeleteChat(ctx context.Context, req web.WorktreeRequest) (map[string]any, error) {
-	if d.o.Chats == "" {
-		return nil, chatError{"unsupported", "this daemon keeps no chats on disk"}
-	}
-	p, err := d.chatPlace(ctx, req.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	var running bool
-	var cfg session.Config
-	var items int
-	if p.c != nil {
-		p.c.do(func() { running, cfg, items = p.c.snap.Busy(), p.c.cfg, len(p.c.snap.Content) })
-	} else if cfg, err = eventlog.ReadArchivedConfig(d.o.Chats, req.SessionID); err != nil {
-		return nil, chatError{"not-found", "no chat " + req.SessionID}
-	}
-	stamp := ""
-	if p.c == nil {
-		stamp = folderStamp(filepath.Join(d.o.Chats, "archive", req.SessionID))
-	}
-	key := fmt.Sprintf("deleteChat\x00%s\x00%t %t %d %s %s\x00%s", req.SessionID, p.c == nil, running, items, cfg.Created, cfg.Updated, stamp)
-	if req.Confirm == "" {
-		return d.preview(key, map[string]any{"command": "deleteChat", "sessionId": req.SessionID, "path": p.path,
-			"title": cfg.Title, "archived": p.c == nil, "running": running}), nil
-	}
-	if err := d.confirmed(req.Confirm, key); err != nil {
-		return nil, err
-	}
-	return nil, d.chatDelete(ctx, proto.ChatArchive{Chat: req.SessionID, Delete: true})
 }
 
 // repoGitReason is why [git] has no per-repo settings (threads PG-09).

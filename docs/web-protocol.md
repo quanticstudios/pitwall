@@ -106,7 +106,7 @@ each check's detail in the session list ([prChecks](#prchecks)).
 The server answers with `welcome`:
 
 ```json
-{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR", "queryWorktree", "listOrphanWorktrees", "deleteChat", "worktreeConfig", "setWorktreeConfig", "listTranscripts", "importTranscript", "moveWorkspace"]}
+{"type": "welcome", "protocol": 1, "server": {"name": "pitwall", "version": "0.31.0"}, "deltaVersion": 1, "capabilities": ["subscribeSessions", "unsubscribeSessions", "listSessions", "listProviders", "subscribe", "unsubscribe", "read", "start", "send", "interrupt", "resolveApproval", "resolveInput", "set", "fork", "rewind", "archive", "unarchive", "rename", "pin", "import", "listProjects", "listWorktrees", "checkpoints", "checkpointDiff", "rewindPreview", "setJev", "reviewThreads", "prPrompt", "hostCheck", "richChecks", "gitFiles", "gitDiff", "gitCommits", "gitFileContents", "listRefs", "gitStatus", "prChecks", "refreshPR", "queryWorktree", "listOrphanWorktrees", "worktreeConfig", "setWorktreeConfig", "listTranscripts", "importTranscript", "moveWorkspace"]}
 ```
 
 `capabilities` lists the command types and optional features this
@@ -442,7 +442,7 @@ CLI only.
 | `queryWorktree` | `gitstat.ReadTreeState` on the chat's worktree | `worktree` |
 | `listOrphanWorktrees` | `gitstat.Orphans`, without the prune | `orphans`, `issues` |
 | `removeWorktree` | none: answers `unsupported` | none |
-| `deleteChat` | `ChatArchive`, then the archived folder goes, after a preview | `confirm`, then none |
+| `deleteChat` | none: answers `unsupported` | none |
 | `worktreeSetup` | none: answers `unsupported` | none |
 | `cancelWorktreeSetup` | none: answers `unsupported` | none |
 | `worktreeConfig` | `config.LoadWorktrees` | `worktreeConfig` |
@@ -1003,8 +1003,8 @@ A pruned checkpoint answers `not-found`.
 
 `delete: true` archives, as plain `archive` does, as it did in v0.5.0,
 whose docs said it deleted: archiving an archived chat answers `not-found`
-either way. Deleting a chat for good takes [`deleteChat`](#worktrees),
-whose preview a person confirms. Archive is refused with `conflict` for a
+either way. Nothing deletes a chat for good: [`deleteChat`](#worktrees)
+answers `unsupported`. Archive is refused with `conflict` for a
 pinned tab.
 
 `unarchive` brings an archived chat back as a live chat, as aide's Restore
@@ -2186,19 +2186,11 @@ these rules:
   tab in, or a git group's root (else `not-found`). An archived chat's
   folder never adds one. Neither does an imported chat's, even once
   `unarchive` opens a tab there, or a fork of it.
-- `deleteChat` takes two steps. Sent without
-  `confirm`, they change nothing and answer `data.confirm`: what they would
-  lose or run, and a `token`. Show that to the person. Sending the command
-  again with `confirm` set to the token does it. A token works once, for 2
-  minutes, for the same command and options. If anything it covers changes
-  meanwhile (any file of an archived chat, by its content, or a live
-  chat's turns), the answer is `conflict`: preview again. Any
-  client may send the token back, the one that asked included: it says a
-  person saw the preview, it is not a second person's approval.
-- No web client removes a worktree, and no setup or teardown command runs
-  for one. Both run in files an
-  agent wrote, and the client that would approve one is the one that
-  asks. Run them from a terminal or the sidebar on the machine.
+- Nothing a web client sends deletes a worktree or a chat for good, or
+  runs a setup or teardown command. Between a preview and the action,
+  what the preview showed can change, and a command runs in files an
+  agent wrote. Those commands answer `unsupported`; do them from the
+  sidebar or a terminal on the machine.
 
 ### queryWorktree
 
@@ -2261,20 +2253,14 @@ machine. `queryWorktree` and `listOrphanWorktrees` say what is there.
 ```
 
 ```json
-{"type": "result", "id": "w5", "ok": true, "data": {"confirm": {"token": "8d1e4b7a2c5f9e0d3a6b1c4e7f2a5d8b", "expiresAt": "2026-12-15T10:02:00.000Z", "command": "deleteChat", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": "/home/me/src/app", "title": "Fix the login form", "archived": true, "running": false}}}
+{"type": "result", "id": "w5", "ok": false, "code": "unsupported", "message": "pitwall deletes chats only from this machine: the archive can change between the preview and the delete; archive the chat instead"}
 ```
 
-```json
-{"type": "deleteChat", "id": "w6", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "confirm": "8d1e4b7a2c5f9e0d3a6b1c4e7f2a5d8b"}
-```
-
-```json
-{"type": "result", "id": "w6", "ok": true}
-```
-
-Deletes a chat for good, in two steps. A live chat is archived first, as
-`archive` does; then its folder under `chats/archive/` goes, and `read` and
-`unarchive` answer `not-found`. Its worktree stays.
+pitwall does not delete a chat for good for a web client: `deleteChat`
+answers `unsupported`, and the server does not list it in
+`capabilities`. An import can replace an archived chat between a preview
+and the delete, so the delete could take a chat nobody saw. `archive` is
+the web client's way to put a chat away.
 
 ### worktreeSetup and cancelWorktreeSetup
 
@@ -2539,7 +2525,8 @@ speak on this connection.
    ([Web client](remote.md#web-client)).
 5. What the chat loop cannot do yet answers `unsupported`. `archive` with
    `delete: true` archives a live chat as plain `archive` does, as
-   `ChatArchive` does on the socket; [`deleteChat`](#worktrees) deletes.
+   `ChatArchive` does on the socket, and [`deleteChat`](#worktrees) answers
+   `unsupported`.
 6. A page the daemon serves gets its `hello` token from
    `/_pitwall/bootstrap` with a session cookie, never from `web.json` or a
    URL ([Web client](remote.md#web-client)).
