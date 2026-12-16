@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.6.1
 
 - Named agents: a thinker model can also work, at its own effort. GPT-6.3 Astra still runs the stage manager seat at that role's effort, and now builds as the frontend and engineer agents at `medium`, through their new `prefer` lists. The designer prefers Opus and the reviewer prefers Neon; every list falls back to the scores when its model's provider is off or over quota. A model with no `[[agents.preset]]` to start it is now skipped ("no preset") instead of failing the start. `pitwall agents models` shows Astra's role as "thinker, doer at medium", Settings › Models marks it "thinker, doer", and the Auto cast list shows the effort each pick launches at and follows the prefer lists.
 - Fleet: a GPT model with no `[[agents.preset]]` of its own launches with another Codex preset's flags and its own model id, so the frontend and engineer cast as GPT-6.3 Astra at medium start on any machine with a Codex preset such as Sol's, without a new preset.
