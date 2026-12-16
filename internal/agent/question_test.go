@@ -31,6 +31,9 @@ func TestReadQuestion(t *testing.T) {
 		{"3q-review", "Review your answers", 2, false, false, false, 3, true},
 		{"preview", "Which layout?", 2, false, true, false, 1, false},
 		{"preview-opt2", "Which layout?", 2, false, true, false, 1, false},
+		{"21339-single", "Email sign-in codes need a sender.", 3, false, true, false, 1, false},
+		{"21339-multi", "Users can sign in with an email code and OAuth.", 2, false, true, false, 2, false},
+		{"21339-review", "Review your answers", 2, false, false, false, 2, true},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			g := screenFixture(t, "claude-ask-"+tc.file+".txt")
@@ -191,7 +194,7 @@ func TestQuestionTranscriptIsNotAForm(t *testing.T) {
 		file     string
 		provider model.Provider
 		prompt   string
-	}{{"claude-ask-single.txt", model.ProviderClaude, "❯ New prompt"}, {"claude-ask-review.txt", model.ProviderClaude, "❯ New prompt"}, {"claude-ask-review-short.txt", model.ProviderClaude, "❯ New prompt"}, {"codex-ask-single.txt", model.ProviderCodex, "› New prompt"}} {
+	}{{"claude-ask-single.txt", model.ProviderClaude, "❯ New prompt"}, {"claude-ask-review.txt", model.ProviderClaude, "❯ New prompt"}, {"claude-ask-review-short.txt", model.ProviderClaude, "❯ New prompt"}, {"claude-ask-21339-single.txt", model.ProviderClaude, "❯ New prompt"}, {"claude-ask-21339-multi.txt", model.ProviderClaude, "❯ New prompt"}, {"codex-ask-single.txt", model.ProviderCodex, "› New prompt"}} {
 		g := screenFixture(t, tc.file)
 		e := vt.New(100, 40, nil)
 		e.Write([]byte(strings.ReplaceAll(ScreenText(g, 30)+"\n"+tc.prompt, "\n", "\r\n")))
@@ -237,5 +240,217 @@ func TestClaudeQuestionQuoteBar(t *testing.T) {
 	}
 	if len(q.Options) != 3 || q.Options[1].Label != "Only via temp pitwall daemon" || q.Cursor != 0 {
 		t.Errorf("options %+v, cursor %d", q.Options, q.Cursor)
+	}
+}
+
+// TestClaudeQuestion21339Header checks Claude Code 2.1.339's AskUserQuestion
+// header bars without ☐/☒ checkboxes: "Ask · <Header>" for one question,
+// "Ask  <Tab1>  <Tab2>  Submit" for several, review pages, and false-positive
+// rejection when prose mentions "Ask ·" without a rule above it.
+func TestClaudeQuestion21339Header(t *testing.T) {
+	single := ReadQuestion(model.ProviderClaude, screenFixture(t, "claude-ask-21339-single.txt"))
+	if single == nil {
+		t.Fatal("2.1.339 single question not detected")
+	}
+	const wantSingle = "Email sign-in codes need a sender. Free plans only deliver to verified addresses.\nWhich sender should the app use?"
+	if single.Prompt != wantSingle || single.StepPrompt != wantSingle {
+		t.Errorf("single prompt = %q, want %q", single.Prompt, wantSingle)
+	}
+	if len(single.Tabs) != 1 || single.Tabs[0].Label != "Email" || single.Total != 1 {
+		t.Errorf("single tabs = %+v total=%d", single.Tabs, single.Total)
+	}
+	if len(single.Options) != 3 || single.Options[0].Label != "Paid sender (Recommended)" || !single.Other || single.OtherIndex != 3 || single.Cursor != 0 {
+		t.Errorf("single options = %+v other=%v idx=%d cursor=%d", single.Options, single.Other, single.OtherIndex, single.Cursor)
+	}
+
+	multi := ReadQuestion(model.ProviderClaude, screenFixture(t, "claude-ask-21339-multi.txt"))
+	if multi == nil {
+		t.Fatal("2.1.339 multi question not detected")
+	}
+	if len(multi.Tabs) != 2 || multi.Tabs[0].Label != "OAuth" || multi.Tabs[1].Label != "Passkeys" || multi.Total != 2 {
+		t.Errorf("multi tabs = %+v total=%d", multi.Tabs, multi.Total)
+	}
+	if !multi.CanBack || !multi.CanNext {
+		t.Errorf("multi nav CanBack=%v CanNext=%v, want both true", multi.CanBack, multi.CanNext)
+	}
+
+	rev := ReadQuestion(model.ProviderClaude, screenFixture(t, "claude-ask-21339-review.txt"))
+	if rev == nil || !rev.Review || rev.Index != 2 || rev.CanNext || len(rev.Options) != 2 || rev.Options[0].Label != "Submit answers" {
+		t.Fatalf("2.1.339 review = %+v", rev)
+	}
+	if rev.ReviewAns["Users can sign in with an email code and OAuth. Which OAuth providers should they get?"] != "Google only" {
+		t.Errorf("review answers = %+v", rev.ReviewAns)
+	}
+
+	// Answered tab checkmark in the new header bar marks the tab done.
+	checked := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask  ✓ OAuth  Passkeys  Submit",
+		"",
+		"  │ Do passkeys stay?",
+		"  ❯ 1. Keep",
+		"    2. Drop",
+		"    3. Type something else",
+		"",
+		"  ←/→ to switch · ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	q := ReadQuestion(model.ProviderClaude, checked)
+	if q == nil || len(q.Tabs) != 2 || !q.Tabs[0].Answered || q.Tabs[1].Answered {
+		t.Fatalf("checked 2.1.339 tabs = %+v", q)
+	}
+
+	// Prose starting with "Ask ·" without a horizontal rule above it is not a question header.
+	prose := gridOf(
+		"Some explanation above.",
+		"  Ask · Email",
+		"  ❯ 1. Option A",
+		"    2. Option B",
+		"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, prose); got != nil {
+		t.Errorf("prose without rule matched as question: %+v", got)
+	}
+
+	// A prompt mentioning "Tab or Enter to select?" is not mistaken for the footer,
+	// while a real Tab footer closes the question.
+	tabPrompt := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask · Shortcut",
+		"",
+		"  │ Tab or Enter to select?",
+		"  ❯ 1. Tab",
+		"    2. Enter",
+		"",
+		"  Tab to switch · ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, tabPrompt); got == nil || got.Prompt != "Tab or Enter to select?" || len(got.Options) != 2 {
+		t.Fatalf("tab prompt = %+v, want prompt preserved with 2 options", got)
+	}
+
+	// A 2.1.339 prompt ending in │ is not discarded as a preview box row, with or without a preview box.
+	barPrompt := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask · Delimiter",
+		"",
+		"  │ Should the delimiter be │",
+		"  ❯ 1. Yes",
+		"    2. No",
+		"",
+		"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, barPrompt); got == nil || got.Prompt != "Should the delimiter be │" {
+		t.Fatalf("trailing bar prompt = %+v, want prompt ending in │", got)
+	}
+	barWithPreview := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask · Delimiter                 ┌────────────────┐",
+		"                                  │ preview line 1 │",
+		"  │ Should the delimiter be │     │ preview line 2 │",
+		"  ❯ 1. Yes                        │ preview line 3 │",
+		"    2. No                         └────────────────┘",
+		"",
+		"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, barWithPreview); got == nil || got.Prompt != "Should the delimiter be │" || len(got.Options) != 2 || got.Options[0].Label != "Yes" {
+		t.Fatalf("trailing bar with preview = %+v", got)
+	}
+
+	// An ordinary question whose first option is "Submit answers" must not be read as a review page.
+	ordinarySubmit := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask  Action  Confirm  Submit",
+		"",
+		"  │ What should the button do?",
+		"  ❯ 1. Submit answers",
+		"    2. Save draft",
+		"    3. Type something else",
+		"",
+		"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, ordinarySubmit); got == nil || got.Review || got.Index != 0 || !got.CanNext || len(got.Options) != 2 {
+		t.Fatalf("ordinary Submit answers option = %+v, want non-review question", got)
+	}
+	ordinaryTwoOpts := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask  Action  Confirm  Submit",
+		"",
+		"  │ What should the button do?",
+		"  ❯ 1. Submit answers",
+		"    2. Cancel",
+		"",
+		"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, ordinaryTwoOpts); got == nil || got.Review || got.Index != 0 || !got.CanNext {
+		t.Fatalf("ordinary 2-option Submit answers/Cancel = %+v, want non-review question", got)
+	}
+
+	// A review page without "Review your answers" (e.g. short pane) is still detected
+	// when the header has a Submit tab, Q/A summary rows, and Submit answers / Cancel.
+	shortReview := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask  OAuth  Passkeys  Submit",
+		"",
+		"   ● Which OAuth providers?",
+		"     → Google only",
+		"   ● Keep passkeys?",
+		"     → Keep",
+		"",
+		"  ❯ 1. Submit answers",
+		"    2. Cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, shortReview); got == nil || !got.Review || got.Index != 2 || got.CanNext || got.ReviewAns["Which OAuth providers?"] != "Google only" || got.ReviewAns["Keep passkeys?"] != "Keep" {
+		t.Fatalf("review without title = %+v", got)
+	}
+
+	// Alternate 2.1.339 multi-tab headers: dot-separated multi with Submit,
+	// dot-separated overflow with →, space-separated overflow with →, and single-visible →.
+	for _, tc := range []struct {
+		name     string
+		header   string
+		wantTabs []string
+		canBack  bool
+		canNext  bool
+	}{
+		{"dot multi submit", "  Ask · OAuth  Passkeys  Submit", []string{"OAuth", "Passkeys"}, true, true},
+		{"dot multi arrow", "  Ask · OAuth  Passkeys  →", []string{"OAuth", "Passkeys"}, true, true},
+		{"space multi arrow", "  Ask  OAuth  Passkeys  →", []string{"OAuth", "Passkeys"}, true, true},
+		{"space single arrow", "  Ask  OAuth  →", []string{"OAuth"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := []string{
+				"────────────────────────────────────────────────────────────────────────────────",
+				tc.header,
+				"",
+				"  │ Pick one?",
+				"  ❯ 1. Alpha",
+				"    2. Beta",
+				"",
+				"  ↑/↓ to navigate · Enter to select · Esc to cancel",
+			}
+			got := ReadQuestion(model.ProviderClaude, gridOf(rows...))
+			if got == nil || got.CanBack != tc.canBack || got.CanNext != tc.canNext || len(got.Tabs) != len(tc.wantTabs) {
+				t.Fatalf("ReadQuestion(%q) = %+v, want CanBack=%v CanNext=%v tabs=%v", tc.header, got, tc.canBack, tc.canNext, tc.wantTabs)
+			}
+			for i, want := range tc.wantTabs {
+				if got.Tabs[i].Label != want {
+					t.Errorf("tab[%d] = %q, want %q", i, got.Tabs[i].Label, want)
+				}
+			}
+		})
+	}
+
+	// An arrow-only header without a Submit tab does not trigger the submit-tab review fallback.
+	arrowOnly := gridOf(
+		"────────────────────────────────────────────────────────────────────────────────",
+		"  Ask  OAuth  Passkeys  →",
+		"",
+		"   ● Which OAuth providers?",
+		"     → Google only",
+		"",
+		"  ❯ 1. Submit answers",
+		"    2. Cancel",
+	)
+	if got := ReadQuestion(model.ProviderClaude, arrowOnly); got != nil {
+		t.Fatalf("arrow-only header without Submit or footer matched as review: %+v", got)
 	}
 }

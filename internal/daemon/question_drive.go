@@ -40,6 +40,7 @@ type liveAsk struct {
 	step      int
 	review    bool
 	done      []bool
+	filled    []bool // synthetic Claude slots already populated from the TUI
 	answered  map[string][]string
 	synthetic bool // opened from the TUI screen rather than the transcript
 	unans     int  // Codex's last seen unanswered count, -1 when unknown
@@ -80,11 +81,7 @@ func (pc *paneChat) syncQuestion(l paneLive, q *agent.Question) {
 			step = pc.ask.step
 		}
 		pc.ask.step = step
-		if len(q.Tabs) == len(in.Questions) {
-			for i, tab := range q.Tabs {
-				pc.ask.done[i] = tab.Answered
-			}
-		}
+		syncTabDone(pc.ask.done, q)
 		syncLiveAnswers(pc.ask, q, step)
 		updated := in
 		st := step
@@ -108,6 +105,14 @@ func (pc *paneChat) syncQuestion(l paneLive, q *agent.Question) {
 	if !needNew && len(q.AllPrompts) == total {
 		for i, p := range q.AllPrompts {
 			if pc.ask.questions[i].Prompt != p {
+				needNew = true
+				break
+			}
+		}
+	}
+	if !needNew && len(q.Tabs) == total {
+		for i, tab := range q.Tabs {
+			if tab.Label != "" && pc.ask.questions[i].Header != "" && pc.ask.questions[i].Header != tab.Label {
 				needNew = true
 				break
 			}
@@ -138,6 +143,7 @@ func (pc *paneChat) syncQuestion(l paneLive, q *agent.Question) {
 			step:      clampStep(q.Index, total, q.Review),
 			review:    pc.prov == model.ProviderClaude && (total > 1 || q.Multi),
 			done:      make([]bool, total),
+			filled:    make([]bool, total),
 			answered:  map[string][]string{},
 			synthetic: true,
 			unans:     codexUnanswered(q.Prompt),
@@ -146,7 +152,7 @@ func (pc *paneChat) syncQuestion(l paneLive, q *agent.Question) {
 
 	cur := stepQuestionIndex(pc.prov, q, pc.ask.questions)
 	if cur < 0 {
-		cur = clampStep(q.Index, len(pc.ask.questions), q.Review)
+		cur = syntheticStep(pc.ask, q)
 	}
 	if cur < len(pc.ask.questions) && !q.Review {
 		sq := &pc.ask.questions[cur]
@@ -160,11 +166,12 @@ func (pc *paneChat) syncQuestion(l paneLive, q *agent.Question) {
 			opts[i] = session.PromptOption{ID: o.Label, Label: o.Label, Description: o.Description}
 		}
 		sq.Options = opts
+		if cur < len(pc.ask.filled) {
+			pc.ask.filled[cur] = true
+		}
 	}
 	if pc.prov == model.ProviderClaude && len(q.Tabs) == len(pc.ask.done) {
-		for i, tab := range q.Tabs {
-			pc.ask.done[i] = tab.Answered
-		}
+		syncTabDone(pc.ask.done, q)
 	} else if cur != pc.ask.step && pc.ask.step >= 0 && pc.ask.step < len(pc.ask.done) {
 		if pc.prov == model.ProviderCodex {
 			if u := codexUnanswered(q.Prompt); u >= 0 && pc.ask.unans >= 0 && u < pc.ask.unans {
@@ -214,6 +221,44 @@ func clampStep(idx, total int, review bool) int {
 		return total
 	}
 	return max(0, min(idx, total-1))
+}
+
+func syncTabDone(done []bool, q *agent.Question) {
+	if len(q.Tabs) != len(done) {
+		return
+	}
+	for i, tab := range q.Tabs {
+		if q.TabBoxes || tab.Answered {
+			done[i] = tab.Answered
+		}
+	}
+}
+
+// syntheticStep picks the next unfilled slot for a Claude multi-question page
+// when no transcript gave its prompts ahead of time, so moving to a later
+// question never overwrites an earlier card.
+func syntheticStep(a *liveAsk, q *agent.Question) int {
+	if q.Review || a.prov != model.ProviderClaude {
+		return clampStep(q.Index, len(a.questions), q.Review)
+	}
+	n := len(a.questions)
+	start := 0
+	if a.step >= 0 && a.step < n && a.step < len(a.filled) && a.filled[a.step] {
+		start = (a.step + 1) % n
+	}
+	for pass := range 2 {
+		for off := range n {
+			i := (start + off) % n
+			if i < len(a.filled) && a.filled[i] {
+				continue
+			}
+			if pass == 0 && i < len(q.Tabs) && q.Tabs[i].Answered {
+				continue
+			}
+			return i
+		}
+	}
+	return clampStep(a.step, n, false)
 }
 
 func syncLiveAnswers(a *liveAsk, q *agent.Question, step int) {
@@ -876,9 +921,10 @@ func verifyAfterStep(prov model.Provider, after *agent.Question, qs []session.Qu
 		if after == nil {
 			return fmt.Errorf("%s's question closed unexpectedly after step %d", provLabel(prov), step+1)
 		}
-		// Allow landing on step+1, or on Claude's Review page when answering an
-		// earlier step after later steps were already answered.
-		if questionMatchesStep(prov, after, qs, step+1) || (review && after.Review) {
+		// Allow landing on step+1, an unseen synthetic Claude step, or Claude's
+		// Review page when answering an earlier step after later steps were answered.
+		if questionMatchesStep(prov, after, qs, step+1) || (review && after.Review) ||
+			(prov == model.ProviderClaude && !after.Review && len(qs[step+1].Options) == 0 && stepQuestionIndex(prov, after, qs) < 0) {
 			return nil
 		}
 		return fmt.Errorf("%s moved to %q instead of %q; stopped without guessing", provLabel(prov), cmp.Or(after.StepPrompt, after.Prompt), qs[step+1].Prompt)

@@ -1,0 +1,15 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Email
+
+  │ Email sign-in codes need a sender. Free plans only deliver to verified addresses.
+  │ Which sender should the app use?
+  ❯ 1. Paid sender (Recommended)
+       Includes 3,000 emails a month on the same account and DNS, with no new vendor to add to the
+       list.
+    2. Free tier
+       Up to 3,000 emails a month and 100 a day. Needs a new account sign-up.
+    3. Drop email codes for now
+       Users sign in with OAuth, and with a passkey once added.
+    4. Type something else
+
+  ↑/↓ to navigate · Enter to select · Esc to cancel

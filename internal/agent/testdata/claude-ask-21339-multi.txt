@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  OAuth  Passkeys  Submit
+
+  │ Users can sign in with an email code and OAuth. Which OAuth providers should they get?
+  ❯ 1. Google only
+       Simpler setup, one provider to maintain.
+    2. Google and Microsoft
+       Covers both consumer and workplace accounts.
+    3. Type something else
+
+  ↑/↓ to navigate · Enter to select · Esc to cancel

@@ -207,6 +207,7 @@ func TestOffersWholeForm(t *testing.T) {
 		want int
 	}{
 		{"exact", q("Which?", "Yes", "No"), gridOf("☐ Pick", "", "Which?", "", "> 1. Yes", "  2. No", footer), 2},
+		{"ask header", q("Which?", "Yes", "No"), gridOf("────────────────────", "  Ask · Pick", "", "  │ Which?", "  ❯ 1. Yes", "    2. No", "  ↑/↓ to navigate · Enter to select · Esc to cancel"), 2},
 		{"wrapped question", q(long+"staging?", "Yes", "No"), gridOf(long[:60], long[60:]+"staging?", "> 1. Yes", "  2. No", footer), 2},
 		{"wrapped option", q("Where?", "Deploy release to staging now", "Cancel"), gridOf("Where?", "> 1. Deploy release to", "     staging now", "  2. Cancel", footer), 2},
 		{"question with the same start", q(long+"staging?", "Yes", "No"), gridOf(long+"production?", "> 1. Yes", "  2. No", footer), 0},
@@ -303,6 +304,10 @@ func TestFormUp(t *testing.T) {
 		{"menu with another footer", model.ProviderClaude, menu, "", true},
 		{"menu after a paste", model.ProviderClaude, menu, "Use Postgres", true},
 		{"footer quoted in output", model.ProviderClaude, gridOf("The menu says Enter to select", "> "), "", false},
+		{"tab prompt not a footer", model.ProviderClaude, gridOf("Tab or Enter to select?", "> "), "", false},
+		{"table prose not a footer", model.ProviderClaude, gridOf("Table layout: Enter to select?", "> "), "", false},
+		{"tab slash footer", model.ProviderClaude, gridOf("Which?", "  1. A", "  2. B", "Tab/Arrow keys to navigate · Enter to select · Esc to cancel"), "", true},
+		{"tab to footer", model.ProviderClaude, gridOf("Which?", "  1. A", "  2. B", "Tab to switch · ↑/↓ to navigate · Enter to select · Esc to cancel"), "", true},
 		{"numbered prompt in the transcript", model.ProviderClaude, gridOf("❯ 1. fix a", "  2. fix b", "⏺ Done", "❯ "), "", false},
 		{"numbered paste at the prompt", model.ProviderClaude, gridOf("❯ 1. do a", "  2. do b"), "1. do a\n2. do b", false},
 		{"menu after a numbered paste", model.ProviderClaude, gridOf("❯ 1. Redis", "  2. SQLite"), "1. do a\n2. do b", true},
