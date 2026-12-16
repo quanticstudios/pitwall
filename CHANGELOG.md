@@ -22,9 +22,13 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Chat: the composer no longer counts down the prompt cache ("cache 60m") beside the context meter. The sidebar clock and the "Cache expired" line with **Restart from recap** stay.
+- On Android, the Fleet bar's **needs you** and **failed** pills now use the same live-request and failure counts as the Agents feed right below it, so CI failures never show as needing a reply and both counts stay in sync.
+
 ## v0.6.0
 
-- On Android, the Fleet bar's **needs you** and **failed** pills now use the same live-request and failure counts as the Agents feed right below it, so CI failures never show as needing a reply and both counts stay in sync.
 - Chat providers also search the login shell PATH and `~/.local/bin` when Pitwall starts from a service or desktop launcher. (ENG-3893)
 
 - Web protocol: git for a chat's checkout. `listRefs` pages and filters branches, `gitStatus` shows branch, upstream, ahead and behind, files and the hooks pitwall skips, `refreshPR` polls the pull request now, and `prChecks` gives each check GitHub's own outcome, page, workflow and times, with the last poll's failure. With the new `git.write` scope a client can also `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush` (never forced, never to the default branch), `gitPull` (fast-forward only), `gitInit`, `createPR` and `editPR`, and give `mergePR` a `method`, `auto` and `deleteBranch`. Only the token `pitwall web token --grant git.write` adds to `web.json` carries the scope; the plain token, browser sessions and paired phones never do. Writes wait until no turn runs in the checkout, and a guarded tab's deny list still applies. (ENG-3859)
@@ -57,9 +61,6 @@ takes `--dry-run`.
 - The web protocol streams branch stats, dev servers, and aggregate host load. (ENG-3862)
 - Web chat lists push live workspace branch and path changes. (ENG-3862)
 - Desktop inbox actions preserve unrelated inbox fields, and web load pushes follow changes in aggregate metrics. (ENG-3862)
-## Unreleased
-
-- Chat: the composer no longer counts down the prompt cache ("cache 60m") beside the context meter. The sidebar clock and the "Cache expired" line with **Restart from recap** stay.
 
 ## v0.5.8
 
