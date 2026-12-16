@@ -3,13 +3,18 @@
 package mobile
 
 import (
+	"bytes"
 	"image"
+	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"gioui.org/app"
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
 	"gioui.org/layout"
@@ -132,6 +137,127 @@ func proposalTabsApp(th *theme.Theme, now time.Time) *App {
 	return a
 }
 
+// badgePNG256 builds a 256x256 PNG app icon with a colored field and inner
+// diamond so downscaling into a 32dp or 20dp tile is unmistakable.
+func badgePNG256(t *testing.T, bg, fg color.NRGBA) []byte {
+	t.Helper()
+	const n = 256
+	img := image.NewNRGBA(image.Rect(0, 0, n, n))
+	for y := range n {
+		for x := range n {
+			dx, dy := x-n/2, y-n/2
+			if dx < 0 {
+				dx = -dx
+			}
+			if dy < 0 {
+				dy = -dy
+			}
+			c := bg
+			if dx+dy < n/3 {
+				c = fg
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// attachShotFixtureIcons creates real fixture repos (SVG pitwall logo, 256px
+// PNG, ICO, and a bare repo for letter fallback), serves them over per-host
+// HTTP servers using remote.Icons hashes, wires the app's tabs to those repos,
+// and waits for App.repoIcon to fetch every icon before rendering.
+func attachShotFixtureIcons(t *testing.T, a *App, repoForTab map[string]string) {
+	t.Helper()
+	root := t.TempDir()
+	pitwallSVG, err := os.ReadFile("../../../packaging/pitwall.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiPNG := badgePNG256(t, color.NRGBA{R: 32, G: 112, B: 230, A: 255}, color.NRGBA{R: 245, G: 248, B: 255, A: 255})
+	cartICO := solidICO(32, color.NRGBA{R: 235, G: 145, B: 35, A: 255})
+	dotSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#2d333b"/><circle cx="16" cy="16" r="9" fill="#3fb950"/></svg>`)
+
+	repos := map[string]struct {
+		dir   string
+		ctype string
+		data  []byte
+	}{
+		"pitwall":  {makeFixtureRepo(t, root, "pitwall", "public/favicon.svg", pitwallSVG), "image/svg+xml", pitwallSVG},
+		"api":      {makeFixtureRepo(t, root, "api", "public/favicon.png", apiPNG), "image/png", apiPNG},
+		"cart":     {makeFixtureRepo(t, root, "cart", "favicon.ico", cartICO), "image/x-icon", cartICO},
+		"dotfiles": {makeFixtureRepo(t, root, "dotfiles", "public/favicon.svg", dotSVG), "image/svg+xml", dotSVG},
+		"docs":     {makeFixtureRepo(t, root, "docs", "", nil), "", nil},
+	}
+
+	icons := &remote.Icons{}
+	byHash := map[string]struct {
+		ctype string
+		data  []byte
+	}{}
+	hashes := map[string]string{}
+	for name, r := range repos {
+		h := icons.Of(r.dir)
+		hashes[name] = h
+		if r.data != nil {
+			byHash[h] = struct {
+				ctype string
+				data  []byte
+			}{r.ctype, r.data}
+		}
+	}
+
+	a.w = new(app.Window)
+	a.ui = make(chan func(), 32)
+	a.sb.RepoIcons = a.repoIcon
+
+	// Serve icons from one test server per paired machine so every host uses App.repoIcon.
+	var dirs []string
+	for i := range a.fleet.Machines {
+		m := a.fleet.Machines[i]
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			entry, ok := byHash[filepath.Base(r.URL.Path)]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", entry.ctype)
+			w.Write(entry.data)
+		}))
+		t.Cleanup(ts.Close)
+		c := a.fleet.Client(m.ID)
+		c.Server = ts.URL + "/"
+		c.Token = "tok"
+
+		tabs := append([]remote.Tab(nil), a.fleet.TabsOf(m.ID)...)
+		for j := range tabs {
+			repo := tabs[j].Repo
+			if r, ok := repoForTab[tabs[j].ID]; ok {
+				repo = r
+				tabs[j].Repo = r
+			}
+			if h, ok := hashes[repo]; ok {
+				tabs[j].Icon = h
+				dirs = append(dirs, phone.IconDir(m.ID, h, repo))
+			}
+		}
+		a.fleet.Set(m.ID, tabs)
+	}
+	a.refresh()
+
+	for _, dir := range dirs {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			a.drain()
+			if _, ok := a.repoIcon("", dir); ok {
+				break
+			}
+		}
+	}
+}
+
 // TestListScreensShots renders Agents, Tabs and Machines at 360x760 dp, scale 2,
 // dark, into PITWALL_SHOTS for visual comparison against the proposal.
 func TestListScreensShots(t *testing.T) {
@@ -145,8 +271,26 @@ func TestListScreensShots(t *testing.T) {
 	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
 	th := Theme()
 
-	renderShot(t, proposalAgentsApp(th, now), now, filepath.Join(dir, "agents.png"))
-	renderShot(t, proposalTabsApp(th, now), now, filepath.Join(dir, "tabs.png"))
+	agents := proposalAgentsApp(th, now)
+	attachShotFixtureIcons(t, agents, map[string]string{
+		"arke":    "api",
+		"billing": "pitwall",
+		"away":    "cart",
+		"race":    "docs",
+		"polish":  "pitwall",
+	})
+	renderShot(t, agents, now, filepath.Join(dir, "agents.png"))
+
+	tabs := proposalTabsApp(th, now)
+	attachShotFixtureIcons(t, tabs, map[string]string{
+		"rate":   "pitwall",
+		"review": "api",
+		"race":   "cart",
+		"readme": "docs",
+		"port":   "docs",
+		"lap":    "dotfiles",
+	})
+	renderShot(t, tabs, now, filepath.Join(dir, "tabs.png"))
 
 	prevVersion := Version
 	Version = "v0.6.0"

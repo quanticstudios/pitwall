@@ -399,6 +399,13 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 						paint.FillShape(gtx.Ops, dot, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
 						return D{Size: image.Pt(s+gtx.Dp(10), s)}
 					}),
+					layout.Rigid(func(gtx C) D {
+						d := a.drawAgentRepoIcon(gtx, r.m.ID, r.t, gtx.Dp(20))
+						if d.Size.X == 0 {
+							return D{}
+						}
+						return D{Size: image.Pt(d.Size.X+gtx.Dp(8), d.Size.Y)}
+					}),
 					layout.Flexed(1, func(gtx C) D {
 						return label(gtx, th, weight(th.UIFont, font.SemiBold), 16, th.Fg, 1, r.it.Tab)
 					}),

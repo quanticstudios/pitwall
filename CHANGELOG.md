@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Android chat: Send and Stop sit at the message box's right edge, whatever the model's name. The model chip's width no longer decides where they land.
+- Android app: Tabs rows and Agents cards now decode and scale project favicons (PNG, SVG and ICO, including tabs on other hosts) through the sidebar's shared icon helper, with the sidebar's letter tile as fallback. (ENG-3915)
 
 ## v0.6.1
 

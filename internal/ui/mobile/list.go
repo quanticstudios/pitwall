@@ -1,18 +1,14 @@
 package mobile
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"fmt"
-	"hash/fnv"
 	"image"
 	"image/color"
-	"image/png"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
@@ -47,7 +43,6 @@ type listView struct {
 	rows      map[string]*widget.Clickable // session menu, group headers, machine headers
 	tabBtns   map[string]*tabRowButtons    // per workspace id
 	folded    map[string]bool              // collapsed groups, by project id
-	decoded   map[string]image.Image       // cached decoded repo favicons, by dir
 	add       widget.Clickable
 	note      string // why answering a row failed, or a machine left
 	notePane  string
@@ -791,7 +786,7 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, indent
 		d := layout.Inset{Left: left, Right: 20, Top: 10, Bottom: 10}.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(38))
 			return midFlex(gtx,
-				layout.Rigid(func(gtx C) D { return a.tabRepoTile(gtx, w, t) }),
+				layout.Rigid(func(gtx C) D { return a.tabRepoTile(gtx, m, w, t) }),
 				layout.Rigid(layout.Spacer{Width: 12}.Layout),
 				layout.Flexed(1, func(gtx C) D {
 					kids := []layout.FlexChild{
@@ -892,52 +887,19 @@ func tabStatePill(th *theme.Theme, t remote.Tab) (text string, bg, fg color.NRGB
 	return "", color.NRGBA{}, color.NRGBA{}
 }
 
-// tabRepoTile draws the 32dp rounded-9dp repo icon (decoded favicon or letter
-// tile on theme tokens) with a small agent badge at the bottom-right corner.
-func (a *App) tabRepoTile(gtx C, w model.Workspace, t remote.Tab) D {
+// tabRepoTile draws the 32dp rounded repo icon (decoded favicon or letter tile
+// via the sidebar's shared helper) with a small agent badge at the bottom-right corner.
+func (a *App) tabRepoTile(gtx C, m phone.Machine, w model.Workspace, t remote.Tab) D {
 	th := a.th
 	size := gtx.Dp(32)
-	r := gtx.Dp(9)
-	rect := image.Rect(0, 0, size, size)
-
-	var fav image.Image
-	if w.RepoRoot != "" {
-		if a.list.decoded == nil {
-			a.list.decoded = map[string]image.Image{}
-		}
-		if img, ok := a.list.decoded[w.RepoRoot]; ok {
-			fav = img
-		} else if res, ready := a.repoIcon("", w.RepoRoot); ready {
-			for _, f := range res.Files {
-				if img, err := png.Decode(bytes.NewReader(f.Data)); err == nil {
-					fav = img
-					break
-				}
-			}
-			a.list.decoded[w.RepoRoot] = fav
-		}
+	dir := w.RepoRoot
+	if dir == "" {
+		dir = tabIconDir(m.ID, t)
 	}
-
-	if fav != nil {
-		cl := clip.UniformRRect(rect, r).Push(gtx.Ops)
-		imgOp := paint.NewImageOp(fav)
-		imgOp.Add(gtx.Ops)
-		paint.PaintOp{}.Add(gtx.Ops)
-		cl.Pop()
-	} else {
-		seed := t.Repo
-		if seed == "" {
-			seed = w.Name
-		}
-		bg, fg := repoTileColors(th, seed)
-		paint.FillShape(gtx.Ops, bg, clip.UniformRRect(rect, r).Op(gtx.Ops))
-		glyph := repoTileLetter(seed)
-		m := op.Record(gtx.Ops)
-		d := label(gtx, th, weight(th.UIFont, font.Bold), 14, fg, 1, glyph)
-		call := m.Stop()
-		o := op.Offset(image.Pt((size-d.Size.X)/2, (size-d.Size.Y)/2)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		o.Pop()
+	seed := cmp.Or(t.Repo, t.Group, w.Name, t.Branch)
+	if d := a.drawRepoIcon(gtx, w.ID, dir, seed, size); d.Size == (image.Point{}) {
+		rect := image.Rect(0, 0, size, size)
+		paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.UniformRRect(rect, size/5).Op(gtx.Ops))
 	}
 
 	prov := model.Provider(t.Agent)
@@ -952,33 +914,6 @@ func (a *App) tabRepoTile(gtx C, w model.Workspace, t remote.Tab) D {
 		o.Pop()
 	}
 	return D{Size: image.Pt(size, size)}
-}
-
-func repoTileColors(th *theme.Theme, name string) (bg, fg color.NRGBA) {
-	h := fnv.New32a()
-	h.Write([]byte(strings.ToLower(name)))
-	swatches := []struct{ bg, fg color.NRGBA }{
-		{th.Primary, th.OnPrimary},
-		{th.Yellow, th.Bg},
-		{th.Green, th.Bg},
-		{th.Purple, th.Bg},
-		{th.Blue, th.Bg},
-	}
-	s := swatches[int(h.Sum32())%len(swatches)]
-	return s.bg, s.fg
-}
-
-func repoTileLetter(name string) string {
-	for _, r := range name {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return string(unicode.ToUpper(r))
-		}
-	}
-	if name == "" {
-		return "·"
-	}
-	r, _ := utf8.DecodeRuneInString(name)
-	return string(unicode.ToUpper(r))
 }
 
 // shown is the link of the machine whose session the list shows: in a
