@@ -1,15 +1,10 @@
 package mdview
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
-	_ "image/gif" // the first frame
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"net"
 	"net/http"
@@ -18,25 +13,19 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/srwiley/oksvg"
-	"github.com/srwiley/rasterx"
-	xdraw "golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
-
-	"github.com/quanticstudios/pitwall/internal/repoicon"
+	"github.com/quanticstudios/pitwall/internal/imgdecode"
 )
 
 // Caps on what an image may cost.
 const (
-	MaxImageBytes  = 20 << 20 // a local file
-	MaxRemoteBytes = 5 << 20  // a download
-	MaxPixels      = 40e6     // decoded, before scaling
-	MaxSide        = 2048     // longest side kept after decoding
+	MaxImageBytes  = imgdecode.MaxImageBytes // a local file
+	MaxRemoteBytes = 5 << 20                 // a download
+	MaxPixels      = imgdecode.MaxPixels     // decoded, before scaling
+	MaxSide        = imgdecode.MaxSide       // longest side kept after decoding
 	RemoteTimeout  = 10 * time.Second
 )
 
@@ -250,106 +239,9 @@ func fetch(ctx context.Context, u string) ([]byte, error) {
 	return b, nil
 }
 
-var svgStart = regexp.MustCompile(`(?s)^\s*(<\?xml[^>]*>\s*)?(<!--.*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg\b`)
-
 // Decode decodes PNG, JPEG, GIF (its first frame), WebP or SVG bytes,
 // refusing more than MaxPixels and scaling the longest side down to
 // MaxSide.
 func Decode(b []byte, svgWidth int) (image.Image, error) {
-	if svgStart.Match(b) {
-		img := rasterSVG(b, svgWidth)
-		if img == nil {
-			return nil, errors.New("SVG not drawn")
-		}
-		return img, nil
-	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	if float64(cfg.Width)*float64(cfg.Height) > MaxPixels {
-		return nil, fmt.Errorf("%dx%d is too many pixels", cfg.Width, cfg.Height)
-	}
-	img, _, err := image.Decode(bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	return shrink(img, MaxSide), nil
-}
-
-// shrink scales img so its longest side is at most side.
-func shrink(img image.Image, side int) image.Image {
-	sz := img.Bounds().Size()
-	if sz.X <= side && sz.Y <= side {
-		return img
-	}
-	w, h := side, sz.Y*side/sz.X
-	if sz.Y > sz.X {
-		w, h = sz.X*side/sz.Y, side
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, max(w, 1), max(h, 1)))
-	xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
-	return dst
-}
-
-var oneScale = regexp.MustCompile(`scale\(\s*([-+0-9.eE]+)\s*\)`)
-
-// rasterSVG draws an SVG at its own size, scaled down to width, nil when
-// oksvg cannot read it.
-//
-// Adapted from internal/ui/sidebar/favicon.go: decodeSVG, which draws a
-// fixed square.
-func rasterSVG(b []byte, width int) (img image.Image) {
-	defer func() {
-		if recover() != nil {
-			img = nil
-		}
-	}()
-	if repoicon.SVGSafe(b) != nil {
-		return nil
-	}
-	// workaround(oksvg be6e8873101c): it reads scale(s) as scale(s, 0).
-	b = oneScale.ReplaceAll(b, []byte("scale(${1} ${1})"))
-	icon, err := oksvg.ReadIconStream(bytes.NewReader(b), oksvg.IgnoreErrorMode)
-	if err != nil || icon.ViewBox.W <= 0 || icon.ViewBox.H <= 0 {
-		return nil
-	}
-	vb := icon.ViewBox
-	w, h := vb.W, vb.H
-	if ww, hh := svgSize(b); ww > 0 && hh > 0 {
-		w, h = ww, hh
-	}
-	if width > 0 && w > float64(width) {
-		w, h = float64(width), h*float64(width)/w
-	}
-	if s := float64(MaxSide) / max(w, h); s < 1 {
-		w, h = w*s, h*s
-	}
-	if w*h > MaxPixels || w < 1 || h < 1 {
-		return nil
-	}
-	iw, ih := int(w+0.5), int(h+0.5)
-	// workaround(oksvg be6e8873101c): SetTarget moves by the viewBox's
-	// origin in pixels, not in its own units; scale after moving.
-	icon.Transform = rasterx.Identity.Scale(w/vb.W, h/vb.H).Translate(-vb.X, -vb.Y)
-	dst := image.NewRGBA(image.Rect(0, 0, iw, ih))
-	icon.Draw(rasterx.NewDasher(iw, ih, rasterx.NewScannerGV(iw, ih, dst, dst.Bounds())), 1)
-	return dst
-}
-
-var svgDims = regexp.MustCompile(`(?s)<svg\b[^>]*`)
-
-// svgSize is the root element's width and height in pixels, 0 when it
-// gives none or gives them in other units.
-func svgSize(b []byte) (float64, float64) {
-	t := string(svgDims.Find(b))
-	num := func(name string) float64 {
-		v := strings.TrimSuffix(attr(t, name), "px")
-		var f float64
-		if _, err := fmt.Sscanf(v, "%g", &f); err != nil || strings.TrimLeft(v, "0123456789.") != "" {
-			return 0
-		}
-		return f
-	}
-	return num("width"), num("height")
+	return imgdecode.Decode(b, svgWidth)
 }

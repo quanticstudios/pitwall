@@ -196,11 +196,11 @@ func TestFormSignOffImageAndButtons(t *testing.T) {
 	if fu == nil || fu.f == nil {
 		t.Fatal("sign-off form did not render")
 	}
-	fi := fu.imgs[shot]
+	fi := fu.imgs[wsImageKey{path: shot}]
 	if fi == nil || !fi.loaded || fi.size != image.Pt(16, 12) {
 		t.Fatalf("loaded screenshot = %+v, want 16x12", fi)
 	}
-	miss := fu.imgs[filepath.Join(dir, "design", "missing.png")]
+	miss := fu.imgs[wsImageKey{path: filepath.Join(dir, "design", "missing.png")}]
 	if miss == nil || !miss.loaded || miss.err == "" {
 		t.Fatalf("missing screenshot should record an error fallback: %+v", miss)
 	}
@@ -312,13 +312,19 @@ func TestFormButtonsClickableAboveNotificationToast(t *testing.T) {
 type remoteImageFake struct {
 	hostFake
 	calls   []proto.WorkspaceImage
-	replies map[string]proto.WorkspaceImageResult
+	replies map[wsImageKey]proto.WorkspaceImageResult
 }
 
-func (f *remoteImageFake) WorkspaceImage(ws, path string, maxWidth int) (proto.WorkspaceImageResult, bool) {
-	f.calls = append(f.calls, proto.WorkspaceImage{Workspace: ws, Path: path, MaxWidth: maxWidth})
-	r, ok := f.replies[ws+"\x00"+path]
-	return r, ok
+func (f *remoteImageFake) WorkspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool) {
+	f.calls = append(f.calls, proto.WorkspaceImage{Workspace: ws, Path: path, MaxWidth: maxWidth, ModTime: modTime})
+	r, ok := f.replies[wsImageKey{remote: true, ws: ws, path: path}]
+	if !ok {
+		return proto.WorkspaceImageResult{}, false
+	}
+	if modTime != 0 && r.Err == "" && r.ModTime != 0 && modTime == r.ModTime {
+		return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, ModTime: r.ModTime, Unchanged: true}, true
+	}
+	return r, true
 }
 
 // A form on a remote host's workspace fetches images via WorkspaceImage instead
@@ -327,7 +333,7 @@ func (f *remoteImageFake) WorkspaceImage(ws, path string, maxWidth int) (proto.W
 func TestFormRemoteWorkspaceImage(t *testing.T) {
 	t.Cleanup(func() { shownHost = "" })
 	fb := NewFakeBackend()
-	rf := &remoteImageFake{hostFake: hostFake{fb}, replies: map[string]proto.WorkspaceImageResult{}}
+	rf := &remoteImageFake{hostFake: hostFake{fb}, replies: map[wsImageKey]proto.WorkspaceImageResult{}}
 	u := &ui{b: rf, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}}
 	var r input.Router
 	var ops op.Ops
@@ -366,8 +372,8 @@ func TestFormRemoteWorkspaceImage(t *testing.T) {
 			t.Fatalf("unexpected request %+v", c)
 		}
 	}
-	cardKey := "remote:" + wsID + "\x00design/card.png"
-	missKey := "remote:" + wsID + "\x00design/missing.png"
+	cardKey := wsImageKey{remote: true, ws: wsID, path: "design/card.png"}
+	missKey := wsImageKey{remote: true, ws: wsID, path: "design/missing.png"}
 	if fi := fu.imgs[cardKey]; fi == nil || fi.loaded {
 		t.Fatalf("card.png before reply = %+v, want loading", fi)
 	}
@@ -379,8 +385,8 @@ func TestFormRemoteWorkspaceImage(t *testing.T) {
 	if err := png.Encode(&buf, img); err != nil {
 		t.Fatal(err)
 	}
-	rf.replies[wsID+"\x00design/card.png"] = proto.WorkspaceImageResult{Workspace: wsID, Path: "design/card.png", MaxWidth: 1280, Data: buf.Bytes()}
-	rf.replies[wsID+"\x00design/missing.png"] = proto.WorkspaceImageResult{Workspace: wsID, Path: "design/missing.png", MaxWidth: 1280, Err: "image not found"}
+	rf.replies[cardKey] = proto.WorkspaceImageResult{Workspace: wsID, Path: "design/card.png", MaxWidth: 1280, Data: buf.Bytes(), ModTime: 100}
+	rf.replies[missKey] = proto.WorkspaceImageResult{Workspace: wsID, Path: "design/missing.png", MaxWidth: 1280, Err: "image not found"}
 
 	// Frame 2: decodes card.png and records error on missing.png.
 	frame()

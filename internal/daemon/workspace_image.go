@@ -3,47 +3,92 @@ package daemon
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
-	"image"
-	"image/draw"
-	_ "image/gif"
-	_ "image/jpeg"
 	imgpng "image/png"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
-	"github.com/srwiley/oksvg"
-	"github.com/srwiley/rasterx"
-	xdraw "golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
-
+	"github.com/quanticstudios/pitwall/internal/imgdecode"
 	"github.com/quanticstudios/pitwall/internal/proto"
-	"github.com/quanticstudios/pitwall/internal/repoicon"
 )
 
 const (
-	// Matches mdview.MaxImageBytes, mdview.MaxPixels, mdview.MaxSide without
-	// importing internal/ui from pitwall-core.
-	maxWorkspaceImageBytes  = 20 << 20
-	maxWorkspaceImageWidth  = 1280
-	maxWorkspaceImageSide   = 2048
-	maxWorkspaceImagePixels = 40e6
+	maxWorkspaceImageWidth = 1280
+	// maxImageDecodes caps concurrent workspace image decodes; each decode may
+	// hold imgdecode.MaxPixels before downscaling.
+	maxImageDecodes = 2
+	// maxImageQueue caps pending workspace image requests waiting for a worker.
+	maxImageQueue = 32
 )
 
-var (
-	workspaceImageExts = []string{".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
-	wsSVGStart         = regexp.MustCompile(`(?s)^\s*(<\?xml[^>]*>\s*)?(<!--.*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg\b`)
-	wsSVGOneScale      = regexp.MustCompile(`scale\(\s*([-+0-9.eE]+)\s*\)`)
-	wsSVGDims          = regexp.MustCompile(`(?s)<svg\b[^>]*`)
-	wsSVGWidthAttr     = regexp.MustCompile(`(?i)(?:^|\s)width\s*=\s*["']([^"']*)["']`)
-	wsSVGHeightAttr    = regexp.MustCompile(`(?i)(?:^|\s)height\s*=\s*["']([^"']*)["']`)
-)
+type imageJob struct {
+	ctx  context.Context
+	req  proto.WorkspaceImage
+	send func(proto.WorkspaceImageResult)
+}
+
+type imageQueue struct {
+	mu      sync.Mutex
+	maxConc int // 0 uses maxImageDecodes
+	maxWait int // 0 uses maxImageQueue
+	running int
+	wait    []imageJob
+	run     func(proto.WorkspaceImage) proto.WorkspaceImageResult // nil uses d.workspaceImage
+}
+
+// queueWorkspaceImage schedules req on the daemon's bounded image decode pool,
+// replying with a text error immediately when the queue is full.
+func (d *Daemon) queueWorkspaceImage(ctx context.Context, req proto.WorkspaceImage, send func(proto.WorkspaceImageResult)) {
+	q := &d.imgQueue
+	q.mu.Lock()
+	maxConc := cmp.Or(q.maxConc, maxImageDecodes)
+	maxWait := cmp.Or(q.maxWait, maxImageQueue)
+	run := q.run
+	if run == nil {
+		run = d.workspaceImage
+	}
+	job := imageJob{ctx: ctx, req: req, send: send}
+	if q.running < maxConc {
+		q.running++
+		q.mu.Unlock()
+		go q.worker(job, run)
+		return
+	}
+	if len(q.wait) < maxWait {
+		q.wait = append(q.wait, job)
+		q.mu.Unlock()
+		return
+	}
+	q.mu.Unlock()
+	send(proto.WorkspaceImageResult{Workspace: req.Workspace, Path: req.Path, MaxWidth: req.MaxWidth, Err: "image decode queue full"})
+}
+
+func (q *imageQueue) worker(job imageJob, run func(proto.WorkspaceImage) proto.WorkspaceImageResult) {
+	for {
+		if job.ctx == nil || job.ctx.Err() == nil {
+			job.send(run(job.req))
+		}
+		q.mu.Lock()
+		if len(q.wait) == 0 {
+			q.running--
+			q.mu.Unlock()
+			return
+		}
+		job = q.wait[0]
+		q.wait[0] = imageJob{}
+		q.wait = q.wait[1:]
+		q.mu.Unlock()
+	}
+}
+
+var workspaceImageExts = []string{".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
 
 // workspaceImage answers proto.WorkspaceImage by reading a confined image file
 // from m.Workspace's folder, decoding and downscaling it, and re-encoding PNG.
@@ -59,35 +104,35 @@ func (d *Daemon) workspaceImage(m proto.WorkspaceImage) proto.WorkspaceImageResu
 		res.Err = "workspace not found"
 		return res
 	}
-	data, err := readWorkspaceImage(workDir, m.Path, m.MaxWidth)
+	data, mod, unchanged, err := readWorkspaceImage(workDir, m.Path, m.MaxWidth, m.ModTime)
 	if err != nil {
 		res.Err = err.Error()
 		return res
 	}
-	res.Data = data
+	res.Data, res.ModTime, res.Unchanged = data, mod, unchanged
 	return res
 }
 
-func readWorkspaceImage(workDir, rawPath string, maxWidth int) ([]byte, error) {
+func readWorkspaceImage(workDir, rawPath string, maxWidth int, wantMod int64) ([]byte, int64, bool, error) {
 	rawPath = strings.TrimSpace(rawPath)
 	if rawPath == "" || strings.Contains(rawPath, "://") {
-		return nil, errors.New("invalid image path")
+		return nil, 0, false, errors.New("invalid image path")
 	}
 	if !hasWorkspaceImageExt(rawPath) {
-		return nil, errors.New("unsupported image type")
+		return nil, 0, false, errors.New("unsupported image type")
 	}
 	realRoot, err := filepath.EvalSymlinks(workDir)
 	if err != nil {
-		return nil, errors.New("workspace folder not found")
+		return nil, 0, false, errors.New("workspace folder not found")
 	}
 	p := filepath.Clean(filepath.FromSlash(rawPath))
 	if p == "." || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
-		return nil, errors.New("image path is outside workspace")
+		return nil, 0, false, errors.New("image path is outside workspace")
 	}
 	var abs string
 	if filepath.IsAbs(p) {
 		if !isWithinWorkspaceRoot(p, filepath.Clean(workDir)) && !isWithinWorkspaceRoot(p, realRoot) {
-			return nil, errors.New("image path is outside workspace")
+			return nil, 0, false, errors.New("image path is outside workspace")
 		}
 		abs = p
 	} else {
@@ -96,166 +141,72 @@ func readWorkspaceImage(workDir, rawPath string, maxWidth int) ([]byte, error) {
 	realPath, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, errors.New("image not found")
+			return nil, 0, false, errors.New("image not found")
 		}
-		return nil, err
+		return nil, 0, false, err
 	}
 	if !isWithinWorkspaceRoot(realPath, realRoot) {
-		return nil, errors.New("image path is outside workspace")
+		return nil, 0, false, errors.New("image path is outside workspace")
 	}
 	if !hasWorkspaceImageExt(realPath) {
-		return nil, errors.New("unsupported image type")
+		return nil, 0, false, errors.New("unsupported image type")
 	}
 	// Check file type before opening so a FIFO never blocks open.
 	if fi, err := os.Stat(realPath); err != nil {
-		return nil, err
+		return nil, 0, false, err
 	} else if !fi.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		return nil, 0, false, errors.New("not a regular file")
 	}
 	rel, err := filepath.Rel(realRoot, realPath)
 	if err != nil || !isWithinWorkspaceRel(rel) {
-		return nil, errors.New("image path is outside workspace")
+		return nil, 0, false, errors.New("image path is outside workspace")
 	}
 	root, err := os.OpenRoot(realRoot)
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	defer root.Close()
 	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		return nil, 0, false, errors.New("not a regular file")
 	}
-	if fi.Size() > maxWorkspaceImageBytes {
-		return nil, fmt.Errorf("larger than %d MiB", maxWorkspaceImageBytes>>20)
+	if fi.Size() > imgdecode.MaxImageBytes {
+		return nil, 0, false, fmt.Errorf("larger than %d MiB", imgdecode.MaxImageBytes>>20)
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxWorkspaceImageBytes+1))
+	mod := fi.ModTime().UnixNano()
+	if wantMod != 0 && mod == wantMod {
+		return nil, mod, true, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, imgdecode.MaxImageBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
-	if len(b) > maxWorkspaceImageBytes {
-		return nil, fmt.Errorf("larger than %d MiB", maxWorkspaceImageBytes>>20)
+	if len(b) > imgdecode.MaxImageBytes {
+		return nil, 0, false, fmt.Errorf("larger than %d MiB", imgdecode.MaxImageBytes>>20)
 	}
 	if maxWidth <= 0 || maxWidth > maxWorkspaceImageWidth {
 		maxWidth = maxWorkspaceImageWidth
 	}
-	img, err := decodeAndDownscaleImage(b, filepath.Ext(realPath), maxWidth)
+	img, err := imgdecode.DecodeFit(b, maxWidth)
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	var out bytes.Buffer
 	if err := imgpng.Encode(&out, img); err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
-	if out.Len() > maxWorkspaceImageBytes {
-		return nil, fmt.Errorf("larger than %d MiB", maxWorkspaceImageBytes>>20)
+	if out.Len() > imgdecode.MaxImageBytes {
+		return nil, 0, false, fmt.Errorf("larger than %d MiB", imgdecode.MaxImageBytes>>20)
 	}
-	return out.Bytes(), nil
-}
-
-func decodeAndDownscaleImage(b []byte, ext string, maxWidth int) (image.Image, error) {
-	if strings.EqualFold(ext, ".svg") || wsSVGStart.Match(b) {
-		return rasterWorkspaceSVG(b, maxWidth)
-	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	if float64(cfg.Width)*float64(cfg.Height) > maxWorkspaceImagePixels {
-		return nil, fmt.Errorf("%dx%d is too many pixels", cfg.Width, cfg.Height)
-	}
-	img, _, err := image.Decode(bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	return downscaleImage(img, maxWidth, maxWorkspaceImageSide), nil
-}
-
-func downscaleImage(img image.Image, maxWidth, maxSide int) image.Image {
-	sz := img.Bounds().Size()
-	w, h := sz.X, sz.Y
-	if w <= 0 || h <= 0 {
-		return img
-	}
-	if maxWidth > 0 && w > maxWidth {
-		h = max(1, h*maxWidth/w)
-		w = maxWidth
-	}
-	if maxSide > 0 && max(w, h) > maxSide {
-		if h >= w {
-			w = max(1, w*maxSide/h)
-			h = maxSide
-		} else {
-			h = max(1, h*maxSide/w)
-			w = maxSide
-		}
-	}
-	if w == sz.X && h == sz.Y {
-		return img
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
-	return dst
-}
-
-func rasterWorkspaceSVG(b []byte, maxWidth int) (img image.Image, err error) {
-	defer func() {
-		if recover() != nil {
-			img, err = nil, errors.New("SVG not drawn")
-		}
-	}()
-	if err := repoicon.SVGSafe(b); err != nil {
-		return nil, err
-	}
-	// workaround(oksvg be6e8873101c): it reads scale(s) as scale(s, 0).
-	b = wsSVGOneScale.ReplaceAll(b, []byte("scale(${1} ${1})"))
-	icon, err := oksvg.ReadIconStream(bytes.NewReader(b), oksvg.IgnoreErrorMode)
-	if err != nil || icon.ViewBox.W <= 0 || icon.ViewBox.H <= 0 {
-		return nil, errors.New("SVG not drawn")
-	}
-	vb := icon.ViewBox
-	w, h := vb.W, vb.H
-	if ww, hh := workspaceSVGSize(b); ww > 0 && hh > 0 {
-		w, h = ww, hh
-	}
-	if maxWidth > 0 && w > float64(maxWidth) {
-		w, h = float64(maxWidth), h*float64(maxWidth)/w
-	}
-	if s := float64(maxWorkspaceImageSide) / max(w, h); s < 1 {
-		w, h = w*s, h*s
-	}
-	if w*h > maxWorkspaceImagePixels || w < 1 || h < 1 {
-		return nil, errors.New("SVG not drawn")
-	}
-	iw, ih := int(w+0.5), int(h+0.5)
-	icon.Transform = rasterx.Identity.Scale(w/vb.W, h/vb.H).Translate(-vb.X, -vb.Y)
-	dst := image.NewRGBA(image.Rect(0, 0, iw, ih))
-	icon.Draw(rasterx.NewDasher(iw, ih, rasterx.NewScannerGV(iw, ih, dst, dst.Bounds())), 1)
-	return dst, nil
-}
-
-func workspaceSVGSize(b []byte) (float64, float64) {
-	tag := string(wsSVGDims.Find(b))
-	num := func(re *regexp.Regexp) float64 {
-		m := re.FindStringSubmatch(tag)
-		if m == nil {
-			return 0
-		}
-		v := strings.TrimSuffix(m[1], "px")
-		var f float64
-		if _, err := fmt.Sscanf(v, "%g", &f); err != nil || strings.TrimLeft(v, "0123456789.") != "" {
-			return 0
-		}
-		return f
-	}
-	return num(wsSVGWidthAttr), num(wsSVGHeightAttr)
+	return out.Bytes(), mod, false, nil
 }
 
 func hasWorkspaceImageExt(p string) bool {

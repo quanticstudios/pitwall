@@ -42,6 +42,15 @@ import (
 // formUI is the window's copy of one open form: the parsed spec and what
 // the user typed and picked, which an update of the spec keeps for the
 // fields whose ids stay.
+// wsImageKey identifies a cached form or sign-off image: for a local file,
+// remote is false and path is the resolved local path; for a remote workspace,
+// remote is true, ws is the workspace id, and path is src.
+type wsImageKey struct {
+	remote bool
+	ws     string
+	path   string
+}
+
 type formImg struct {
 	mu      sync.Mutex
 	fetched bool
@@ -58,10 +67,10 @@ type formUI struct {
 	edit     map[string]*widget.Editor
 	picked   map[string]map[string]bool // choice id: option value: picked
 	clicks   map[string]*widget.Clickable
-	imgs     map[string]*formImg    // resolved path (or remote key): decoded screenshot
-	docs     map[string]*mdview.Doc // markdown <text>, by its text
-	wsID     string                 // tab id owning this form
-	wsDir    string                 // tab directory for resolving relative <image src>
+	imgs     map[wsImageKey]*formImg // local path or remote workspace+src: decoded screenshot
+	docs     map[string]*mdview.Doc  // markdown <text>, by its text
+	wsID     string                  // tab id owning this form
+	wsDir    string                  // tab directory for resolving relative <image src>
 	list     widget.List
 	card     int // tag: presses on the card, and its keys while no field has them
 	back     int // tag: presses on the dim around it
@@ -580,43 +589,17 @@ func formHasImages(f *form.Form) bool {
 	return f != nil && slices.ContainsFunc(f.Items, func(it form.Item) bool { return it.Kind == form.Image })
 }
 
-// pollRemoteImage asks the owning daemon for wsID's image at src once and
-// decodes the returned bytes into fi.
-func (u *ui) pollRemoteImage(fi *formImg, wsID, src string, maxW int, onLoaded func()) {
-	fi.mu.Lock()
-	fetched := fi.fetched
-	fi.mu.Unlock()
-	if fetched {
-		return
-	}
-	res, ok := u.workspaceImage(wsID, src, maxW)
-	if !ok {
-		return
-	}
-	fi.mu.Lock()
-	if fi.fetched {
-		fi.mu.Unlock()
-		return
-	}
-	fi.fetched = true
-	if res.Err != "" {
-		fi.err = res.Err
-		fi.loaded = true
-		fi.mu.Unlock()
-		if onLoaded != nil {
-			onLoaded()
-		}
-		return
-	}
-	fi.mu.Unlock()
-	decode := func() {
-		img, err := mdview.Decode(res.Data, maxW)
+// loadFormImg runs load (in a goroutine when the window has an invalidate
+// callback, or inline in headless tests), stores the decoded image or error on
+// fi, calls onLoaded if set, and asks the window to redraw.
+func (u *ui) loadFormImg(fi *formImg, load func() (image.Image, error), onLoaded func()) {
+	run := func() {
+		img, err := load()
 		fi.mu.Lock()
 		if err != nil {
-			fi.err = err.Error()
+			fi.op, fi.size, fi.err = paint.ImageOp{}, image.Point{}, err.Error()
 		} else {
-			fi.op = paint.NewImageOp(img)
-			fi.size = img.Bounds().Size()
+			fi.op, fi.size, fi.err = paint.NewImageOp(img), img.Bounds().Size(), ""
 		}
 		fi.loaded = true
 		fi.mu.Unlock()
@@ -628,10 +611,53 @@ func (u *ui) pollRemoteImage(fi *formImg, wsID, src string, maxW int, onLoaded f
 		}
 	}
 	if u.invalidate != nil {
-		go decode()
+		go run()
 	} else {
-		decode()
+		run()
 	}
+}
+
+// applyRemoteImage updates fi from a WorkspaceImageResult reply.
+func (u *ui) applyRemoteImage(fi *formImg, res proto.WorkspaceImageResult, maxW int, onLoaded func()) {
+	if res.Unchanged {
+		return
+	}
+	if res.Err != "" {
+		fi.mu.Lock()
+		changed := !fi.loaded || fi.err != res.Err || fi.size != (image.Point{})
+		fi.op, fi.size, fi.err, fi.loaded = paint.ImageOp{}, image.Point{}, res.Err, true
+		fi.mu.Unlock()
+		if changed && onLoaded != nil {
+			onLoaded()
+		}
+		return
+	}
+	u.loadFormImg(fi, func() (image.Image, error) {
+		return mdview.Decode(res.Data, maxW)
+	}, onLoaded)
+}
+
+// pollRemoteImage asks the owning daemon for wsID's image at src once and
+// decodes the returned bytes into fi.
+func (u *ui) pollRemoteImage(fi *formImg, wsID, src string, maxW int) {
+	fi.mu.Lock()
+	fetched := fi.fetched
+	fi.mu.Unlock()
+	if fetched {
+		return
+	}
+	res, ok := u.workspaceImage(wsID, src, maxW, 0)
+	if !ok {
+		return
+	}
+	fi.mu.Lock()
+	if fi.fetched {
+		fi.mu.Unlock()
+		return
+	}
+	fi.fetched = true
+	fi.mu.Unlock()
+	u.applyRemoteImage(fi, res, maxW, nil)
 }
 
 func (u *ui) formImage(gtx gl.Context, fu *formUI, it form.Item) gl.Dimensions {
@@ -643,45 +669,28 @@ func (u *ui) formImage(gtx gl.Context, fu *formUI, it form.Item) gl.Dimensions {
 		return u.formImageChip(gtx, th, w, name)
 	}
 	remote := u.hostOf(fu.wsID) != "" || Host != ""
-	var key string
+	var key wsImageKey
 	if remote {
-		key = "remote:" + fu.wsID + "\x00" + src
+		key = wsImageKey{remote: true, ws: fu.wsID, path: src}
 	} else {
-		key = mdview.Resolve(src, fu.wsDir)
+		key = wsImageKey{path: mdview.Resolve(src, fu.wsDir)}
 	}
 	if fu.imgs == nil {
-		fu.imgs = map[string]*formImg{}
+		fu.imgs = map[wsImageKey]*formImg{}
 	}
 	fi := fu.imgs[key]
 	if fi == nil {
 		fi = &formImg{}
 		fu.imgs[key] = fi
 		if !remote {
-			path := key
-			load := func() {
-				img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 1280)
-				fi.mu.Lock()
-				if err != nil {
-					fi.err = err.Error()
-				} else {
-					fi.op = paint.NewImageOp(img)
-					fi.size = img.Bounds().Size()
-				}
-				fi.loaded = true
-				fi.mu.Unlock()
-				if u.invalidate != nil {
-					u.invalidate()
-				}
-			}
-			if u.invalidate != nil {
-				go load()
-			} else {
-				load()
-			}
+			path := key.path
+			u.loadFormImg(fi, func() (image.Image, error) {
+				return mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 1280)
+			}, nil)
 		}
 	}
 	if remote {
-		u.pollRemoteImage(fi, fu.wsID, src, 1280, nil)
+		u.pollRemoteImage(fi, fu.wsID, src, 1280)
 	}
 	fi.mu.Lock()
 	loaded, sz, imgOp, errMsg := fi.loaded, fi.size, fi.op, fi.err

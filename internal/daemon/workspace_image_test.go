@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/imgdecode"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
@@ -66,7 +68,7 @@ func TestWorkspaceImageConfinement(t *testing.T) {
 	if err := os.WriteFile(hugePath, pngBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(hugePath, maxWorkspaceImageBytes+1); err != nil {
+	if err := os.Truncate(hugePath, imgdecode.MaxImageBytes+1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -196,5 +198,146 @@ func TestWorkspaceImageHappyPathAndDownscale(t *testing.T) {
 	}
 	if r := waitResult(proto.WorkspaceImage{Workspace: "w-img", Path: "design/bad.svg"}); r.Err == "" || !strings.Contains(r.Err, "SVG") {
 		t.Fatalf("unsafe SVG got %+v, want SVG error", r)
+	}
+}
+
+func TestWorkspaceImageConcurrencyAndQueueFull(t *testing.T) {
+	f := &fakes{statsCalls: map[string]int{}}
+	d, sock, stop := runDaemon(t, f, func(*Options) {})
+	defer stop()
+
+	started := make(chan string, 10)
+	release := make(chan struct{})
+	var active, peak atomic.Int32
+	d.imgQueue.maxConc = 2
+	d.imgQueue.maxWait = 2
+	d.imgQueue.run = func(req proto.WorkspaceImage) proto.WorkspaceImageResult {
+		cur := active.Add(1)
+		for {
+			prev := peak.Load()
+			if cur <= prev || peak.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		started <- req.Path
+		<-release
+		active.Add(-1)
+		return proto.WorkspaceImageResult{Workspace: req.Workspace, Path: req.Path, MaxWidth: req.MaxWidth, Data: []byte("ok")}
+	}
+
+	c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui"})
+	// Send 5 requests: 2 run concurrently, 2 wait in queue, 5th fails immediately with queue full.
+	for _, p := range []string{"a.png", "b.png", "c.png", "d.png", "e.png"} {
+		c.send(proto.WorkspaceImage{Workspace: "w1", Path: p})
+	}
+
+	// Wait for the 2 concurrent workers to start.
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for decode workers to start")
+		}
+	}
+
+	// The 5th request should fail immediately while workers are still blocked.
+	got := map[string]proto.WorkspaceImageResult{}
+	deadline := time.After(2 * time.Second)
+	for len(got) == 0 {
+		select {
+		case m, ok := <-c.in:
+			if !ok {
+				t.Fatal("connection closed")
+			}
+			if r, ok := m.(proto.WorkspaceImageResult); ok {
+				got[r.Path] = r
+			}
+		case <-deadline:
+			t.Fatal("expected immediate queue-full error while workers are blocked")
+		}
+	}
+	if r, ok := got["e.png"]; !ok || !strings.Contains(r.Err, "queue full") {
+		t.Fatalf("expected queue-full error for e.png, got %+v", got)
+	}
+	if p := peak.Load(); p > 2 {
+		t.Fatalf("concurrent decodes peaked at %d, want <= 2", p)
+	}
+
+	// Unblock workers; all 4 accepted requests should finish.
+	close(release)
+	deadline = time.After(5 * time.Second)
+	for len(got) < 5 {
+		select {
+		case m, ok := <-c.in:
+			if !ok {
+				t.Fatal("connection closed waiting for queued decodes")
+			}
+			if r, ok := m.(proto.WorkspaceImageResult); ok {
+				got[r.Path] = r
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for remaining replies; got %d/5: %+v", len(got), got)
+		}
+	}
+	for _, p := range []string{"a.png", "b.png", "c.png", "d.png"} {
+		if r := got[p]; r.Err != "" || string(r.Data) != "ok" {
+			t.Fatalf("reply for %s = %+v, want ok", p, r)
+		}
+	}
+	if p := peak.Load(); p > 2 {
+		t.Fatalf("concurrent decodes peaked at %d, want <= 2", p)
+	}
+}
+
+func TestWorkspaceImageModTimeRevalidation(t *testing.T) {
+	wsDir := t.TempDir()
+	shot := filepath.Join(wsDir, "card.png")
+	t1 := time.Now().Add(-time.Minute).Truncate(time.Second)
+	if err := os.WriteFile(shot, encodeTestPNG(t, 16, 12), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(shot, t1, t1); err != nil {
+		t.Fatal(err)
+	}
+
+	var d Daemon
+	d.st.Workspaces = []model.Workspace{{ID: "w1", Path: wsDir}}
+
+	// Initial fetch returns image bytes and ModTime.
+	r1 := d.workspaceImage(proto.WorkspaceImage{Workspace: "w1", Path: "card.png", MaxWidth: 480})
+	if r1.Err != "" || r1.Unchanged || len(r1.Data) == 0 || r1.ModTime == 0 {
+		t.Fatalf("initial fetch = %+v, want data + ModTime", r1)
+	}
+
+	// Revalidation with matching ModTime returns Unchanged with no image bytes.
+	r2 := d.workspaceImage(proto.WorkspaceImage{Workspace: "w1", Path: "card.png", MaxWidth: 480, ModTime: r1.ModTime})
+	if r2.Err != "" || !r2.Unchanged || len(r2.Data) != 0 || r2.ModTime != r1.ModTime {
+		t.Fatalf("unchanged revalidation = %+v, want Unchanged with empty Data", r2)
+	}
+
+	// Overwriting the file with a new mtime returns the new image and new ModTime.
+	t2 := t1.Add(10 * time.Second)
+	if err := os.WriteFile(shot, encodeTestPNG(t, 24, 18), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(shot, t2, t2); err != nil {
+		t.Fatal(err)
+	}
+	r3 := d.workspaceImage(proto.WorkspaceImage{Workspace: "w1", Path: "card.png", MaxWidth: 480, ModTime: r1.ModTime})
+	if r3.Err != "" || r3.Unchanged || r3.ModTime == r1.ModTime {
+		t.Fatalf("modified revalidation = %+v, want new data + ModTime", r3)
+	}
+	img, _, err := image.Decode(bytes.NewReader(r3.Data))
+	if err != nil || img.Bounds().Size() != image.Pt(24, 18) {
+		t.Fatalf("modified image = (%v, %v), want 24x18", img, err)
+	}
+
+	// Deleting the file still returns an error even when ModTime is set.
+	if err := os.Remove(shot); err != nil {
+		t.Fatal(err)
+	}
+	r4 := d.workspaceImage(proto.WorkspaceImage{Workspace: "w1", Path: "card.png", MaxWidth: 480, ModTime: r3.ModTime})
+	if r4.Err == "" || r4.Unchanged {
+		t.Fatalf("deleted revalidation = %+v, want error", r4)
 	}
 }

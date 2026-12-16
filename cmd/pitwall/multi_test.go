@@ -1568,24 +1568,41 @@ func TestMultiWorkspaceImageRouting(t *testing.T) {
 	waitFor(t, "box up", func() bool { st := m.State(); return st.Workspace("rw") != nil })
 
 	// First call sends to box and returns in-flight; second call while in-flight does not resend.
-	if r, ok := m.WorkspaceImage("rw", "design/card.png", 1280); ok || len(r.Data) != 0 {
+	if r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 0); ok || len(r.Data) != 0 {
 		t.Fatalf("first WorkspaceImage = (%+v, %v), want in-flight", r, ok)
 	}
-	if r, ok := m.WorkspaceImage("rw", "design/card.png", 1280); ok || len(r.Data) != 0 {
+	if r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 0); ok || len(r.Data) != 0 {
 		t.Fatalf("second WorkspaceImage = (%+v, %v), want still in-flight", r, ok)
 	}
 	got := recv(rd)
 	req, ok := got.(proto.WorkspaceImage)
-	if !ok || req.Workspace != "rw" || req.Path != "design/card.png" || req.MaxWidth != 1280 {
-		t.Fatalf("box got %#v, want WorkspaceImage{rw, design/card.png, 1280}", got)
+	if !ok || req.Workspace != "rw" || req.Path != "design/card.png" || req.MaxWidth != 1280 || req.ModTime != 0 {
+		t.Fatalf("box got %#v, want WorkspaceImage{rw, design/card.png, 1280, 0}", got)
 	}
 	wantBytes := []byte("png-data")
-	if err := rd.c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 1280, Data: wantBytes}); err != nil {
+	if err := rd.c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 1280, Data: wantBytes, ModTime: 777}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "image result from box", func() bool {
-		r, ok := m.WorkspaceImage("rw", "design/card.png", 1280)
-		return ok && r.Err == "" && string(r.Data) == string(wantBytes)
+		r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 0)
+		return ok && r.Err == "" && r.ModTime == 777 && string(r.Data) == string(wantBytes)
+	})
+
+	// Conditional revalidation forwards ModTime and consumes an Unchanged reply.
+	if r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 777); ok {
+		t.Fatalf("revalidation WorkspaceImage = (%+v, %v), want in-flight", r, ok)
+	}
+	got = recv(rd)
+	req, ok = got.(proto.WorkspaceImage)
+	if !ok || req.ModTime != 777 {
+		t.Fatalf("box got %#v, want ModTime 777", got)
+	}
+	if err := rd.c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 1280, ModTime: 777, Unchanged: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "unchanged result from box", func() bool {
+		r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 777)
+		return ok && r.Err == "" && r.Unchanged && r.ModTime == 777
 	})
 
 	// Older peer daemon answers with an error immediately instead of stalling.
@@ -1595,7 +1612,7 @@ func TestMultiWorkspaceImageRouting(t *testing.T) {
 	oldPeer := <-oldConns
 	t.Cleanup(func() { oldPeer.nc.Close() })
 	waitFor(t, "oldbox up", func() bool { st := m2.State(); return st.Workspace("rw2") != nil })
-	r, ok := m2.WorkspaceImage("rw2", "design/card.png", 480)
+	r, ok := m2.WorkspaceImage("rw2", "design/card.png", 480, 0)
 	if !ok || r.Err == "" {
 		t.Fatalf("older daemon WorkspaceImage = (%+v, %v), want immediate error", r, ok)
 	}

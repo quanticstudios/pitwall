@@ -144,14 +144,14 @@ type HostAvatarer interface {
 // WorkspaceImager is optionally implemented by a Backend: the owning daemon's
 // answer to a proto.WorkspaceImage for ws and path, asked for when wanted.
 type WorkspaceImager interface {
-	WorkspaceImage(ws, path string, maxWidth int) (proto.WorkspaceImageResult, bool)
+	WorkspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool)
 }
 
 // workspaceImage fetches an image from the daemon that owns ws. Returns
 // (result, true) once answered or errored, or (zero, false) while in flight.
-func (u *ui) workspaceImage(ws, path string, maxWidth int) (proto.WorkspaceImageResult, bool) {
+func (u *ui) workspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool) {
 	if wi, ok := u.b.(WorkspaceImager); ok {
-		return wi.WorkspaceImage(ws, path, maxWidth)
+		return wi.WorkspaceImage(ws, path, maxWidth, modTime)
 	}
 	return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, Err: "remote images unavailable"}, true
 }

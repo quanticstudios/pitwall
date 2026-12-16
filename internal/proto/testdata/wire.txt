@@ -219,8 +219,8 @@ proto.TextResult{Pane string; Sel vt.Selection; Text string}
 proto.Tmux{From string; Args []string; Env []string}
 proto.TmuxResult{Output string; Error string}
 proto.View{Panes []string; Live []string}
-proto.WorkspaceImage{Workspace string; Path string; MaxWidth int}
-proto.WorkspaceImageResult{Workspace string; Path string; MaxWidth int; Data []uint8; Err string}
+proto.WorkspaceImage{Workspace string; Path string; MaxWidth int; ModTime int64}
+proto.WorkspaceImageResult{Workspace string; Path string; MaxWidth int; Data []uint8; ModTime int64; Unchanged bool; Err string}
 proto.WorktreeInfo{Query proto.WorktreeQuery; Err string; Default string; Local []string; Remote []string; GitHub bool; Changed []string; Unmerged bool; UsedBy []string; Orphans []model.Orphan; Teardown string}
 proto.WorktreeQuery{ProjectID string; WorkspaceID string; Orphans bool}
 sample.CPU{Total float64; Threads []float64; Cores []sample.Core; Dies []sample.Die; MHz float64; PowerW float64; TempC float64}

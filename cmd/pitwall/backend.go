@@ -880,7 +880,7 @@ func (b *backend) AgentAvatar(hash string) (proto.AgentAvatarResult, bool) {
 // WorkspaceImage implements app.WorkspaceImager: asks the daemon once per
 // connection until a reply arrives, then hands it over once so a reopened form
 // or refreshed view reads updated files.
-func (b *backend) WorkspaceImage(ws, path string, maxWidth int) (proto.WorkspaceImageResult, bool) {
+func (b *backend) WorkspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool) {
 	if ws == "" || path == "" {
 		return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, Err: "invalid image path"}, true
 	}
@@ -904,7 +904,7 @@ func (b *backend) WorkspaceImage(ws, path string, maxWidth int) (proto.Workspace
 	}
 	b.mu.Unlock()
 	if !asked {
-		if err := b.Send(proto.WorkspaceImage{Workspace: ws, Path: path, MaxWidth: maxWidth}); err != nil {
+		if err := b.Send(proto.WorkspaceImage{Workspace: ws, Path: path, MaxWidth: maxWidth, ModTime: modTime}); err != nil {
 			b.mu.Lock()
 			if b.wsImgs[key] == nil {
 				delete(b.wsImgs, key)

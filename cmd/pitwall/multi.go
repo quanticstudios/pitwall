@@ -1508,9 +1508,9 @@ func (m *multi) AgentAvatarOn(host, hash string) (proto.AgentAvatarResult, bool)
 
 // WorkspaceImage implements app.WorkspaceImager: asks the daemon that owns ws
 // for the image at path.
-func (m *multi) WorkspaceImage(ws, path string, maxWidth int) (proto.WorkspaceImageResult, bool) {
+func (m *multi) WorkspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool) {
 	if h := m.of(ws); h != nil {
-		return h.b.WorkspaceImage(ws, path, maxWidth)
+		return h.b.WorkspaceImage(ws, path, maxWidth, modTime)
 	}
 	return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, Err: "workspace host not found"}, true
 }

@@ -14,7 +14,6 @@ import (
 	"gioui.org/io/key"
 	gl "gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/paint"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
@@ -47,10 +46,10 @@ type fleetUI struct {
 	modes    map[string]fleet.Mode
 	lastMode fleet.Mode
 	initMode bool
-	// thumbs are the sign-off screenshots by path, while the view is
+	// thumbs are the sign-off screenshots by wsImageKey, while the view is
 	// open; thumbsLoaded counts the decoded ones, so the frame cache sees
 	// them arrive.
-	thumbs       map[string]thumb
+	thumbs       map[wsImageKey]*thumb
 	thumbsLoaded atomic.Int64
 
 	shownWorker    *panel.Worker
@@ -597,9 +596,9 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		selFeed = u.crewFeed(st, sel, invalidate)
 	}
 	feedTurns, feedSubs, feedLast := crewFeedSig(selFeed)
-	for _, c := range u.fleet.thumbs {
-		if c.wsID != "" {
-			u.pollRemoteImage(c.img, c.wsID, c.src, 480, func() { u.fleet.thumbsLoaded.Add(1) })
+	for k, c := range u.fleet.thumbs {
+		if k.remote && c.checking {
+			u.pollRemoteThumb(k, c, now)
 		}
 	}
 	key := fleetCacheKey{
@@ -668,7 +667,7 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		if id == u.fleet.view.Selected {
 			f.Crew[id] = crew.BuildItems(own, selFeed, now)
 			f.Inspect = u.inspect(&row, l, g, fs)
-			f.Inspect.SignOff = u.signOff(&fs, w)
+			f.Inspect.SignOff = u.signOffAt(&fs, w, now)
 		} else if len(own) > 0 {
 			f.Crew[id] = crew.BuildItems(own, nil, now)
 		}
@@ -748,9 +747,17 @@ func firstLine(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// remoteThumbRevalidate is how long a cached remote sign-off thumbnail is kept
+// before rechecking its modification time with the owning daemon.
+const remoteThumbRevalidate = 2 * time.Second
+
 // signOff is tab w's pending designer sign-off for the inspector, its
 // screenshots loading in the background; nil for none.
 func (u *ui) signOff(fs *model.State, w *model.Workspace) *fleet.SignOff {
+	return u.signOffAt(fs, w, time.Time{})
+}
+
+func (u *ui) signOffAt(fs *model.State, w *model.Workspace, now time.Time) *fleet.SignOff {
 	so := w.Lane.SignOff
 	if so == nil || w.Lane.PendingAdvance != nil {
 		return nil
@@ -760,7 +767,7 @@ func (u *ui) signOff(fs *model.State, w *model.Workspace) *fleet.SignOff {
 	dir := signOffDir(fs, w)
 	remote := u.hostOf(w.ID) != "" || Host != ""
 	for _, src := range so.Images {
-		out.Thumbs = append(out.Thumbs, u.signOffThumb(w.ID, dir, src, remote))
+		out.Thumbs = append(out.Thumbs, u.signOffThumb(w.ID, dir, src, remote, so.OpenedAt, now))
 	}
 	return out
 }
@@ -772,17 +779,42 @@ func signOffDir(fs *model.State, w *model.Workspace) string {
 }
 
 // thumb is a sign-off screenshot as decoded from its file at mod, or fetched
-// from wsID's remote daemon.
+// and conditionally revalidated against modNano from a remote daemon.
 type thumb struct {
-	mod  time.Time
-	wsID string
-	src  string
-	img  *formImg
+	mod       time.Time
+	modNano   int64
+	openedAt  time.Time
+	checkedAt time.Time
+	checking  bool
+	img       *formImg
+}
+
+// pollRemoteThumb advances an in-flight remote thumbnail fetch or revalidation.
+func (u *ui) pollRemoteThumb(k wsImageKey, c *thumb, now time.Time) {
+	if !c.checking {
+		return
+	}
+	res, ok := u.workspaceImage(k.ws, k.path, 480, c.modNano)
+	if !ok {
+		return
+	}
+	c.checking = false
+	c.checkedAt = now
+	if res.Unchanged {
+		return
+	}
+	if res.Err != "" {
+		c.modNano = 0
+	} else {
+		c.modNano = res.ModTime
+	}
+	u.applyRemoteImage(c.img, res, 480, func() { u.fleet.thumbsLoaded.Add(1) })
 }
 
 // signOffThumb is the screenshot at src, decoded in the background once per
-// change to a local file or fetched from wsID's daemon for a remote workspace.
-func (u *ui) signOffThumb(wsID, dir, src string, remote bool) fleet.Thumb {
+// change to a local file or fetched and revalidated from wsID's daemon for a
+// remote workspace.
+func (u *ui) signOffThumb(wsID, dir, src string, remote bool, openedAt, now time.Time) fleet.Thumb {
 	src = strings.TrimSpace(src)
 	base := filepath.Base(filepath.FromSlash(src))
 	t := fleet.Thumb{Name: base}
@@ -790,18 +822,21 @@ func (u *ui) signOffThumb(wsID, dir, src string, remote bool) fleet.Thumb {
 		return t
 	}
 	if u.fleet.thumbs == nil {
-		u.fleet.thumbs = map[string]thumb{}
+		u.fleet.thumbs = map[wsImageKey]*thumb{}
 	}
 	var fi *formImg
 	if remote {
-		key := "remote:" + wsID + "\x00" + src
-		c, ok := u.fleet.thumbs[key]
-		fi = c.img
-		if !ok {
-			fi = &formImg{}
-			u.fleet.thumbs[key] = thumb{wsID: wsID, src: src, img: fi}
+		key := wsImageKey{remote: true, ws: wsID, path: src}
+		c := u.fleet.thumbs[key]
+		if c == nil {
+			c = &thumb{openedAt: openedAt, img: &formImg{}, checking: true}
+			u.fleet.thumbs[key] = c
+		} else if !c.checking && (!c.openedAt.Equal(openedAt) || now.IsZero() || c.checkedAt.IsZero() || now.Sub(c.checkedAt) < 0 || now.Sub(c.checkedAt) >= remoteThumbRevalidate) {
+			c.openedAt = openedAt
+			c.checking = true
 		}
-		u.pollRemoteImage(fi, wsID, src, 480, func() { u.fleet.thumbsLoaded.Add(1) })
+		u.pollRemoteThumb(key, c, now)
+		fi = c.img
 	} else {
 		path := mdview.Resolve(src, dir)
 		if !filepath.IsAbs(path) {
@@ -811,31 +846,16 @@ func (u *ui) signOffThumb(wsID, dir, src string, remote bool) fleet.Thumb {
 		if st, err := os.Stat(path); err == nil {
 			mod = st.ModTime()
 		}
-		c, ok := u.fleet.thumbs[path]
-		fi = c.img
-		if !ok || !c.mod.Equal(mod) {
+		key := wsImageKey{path: path}
+		c := u.fleet.thumbs[key]
+		if c == nil || !c.mod.Equal(mod) {
 			fi = &formImg{}
-			u.fleet.thumbs[path] = thumb{mod: mod, img: fi}
-			load := func() {
-				img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 480)
-				fi.mu.Lock()
-				if err != nil {
-					fi.err = err.Error()
-				} else {
-					fi.op, fi.size = paint.NewImageOp(img), img.Bounds().Size()
-				}
-				fi.loaded = true
-				fi.mu.Unlock()
-				u.fleet.thumbsLoaded.Add(1)
-				if u.invalidate != nil {
-					u.invalidate()
-				}
-			}
-			if u.invalidate != nil {
-				go load()
-			} else {
-				load()
-			}
+			u.fleet.thumbs[key] = &thumb{mod: mod, img: fi}
+			u.loadFormImg(fi, func() (image.Image, error) {
+				return mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 480)
+			}, func() { u.fleet.thumbsLoaded.Add(1) })
+		} else {
+			fi = c.img
 		}
 	}
 	fi.mu.Lock()

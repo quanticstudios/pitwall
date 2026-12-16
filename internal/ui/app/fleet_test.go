@@ -1123,15 +1123,17 @@ func TestFleetSignOffFiles(t *testing.T) {
 
 // TestFleetSignOffRemoteThumb checks that the fleet inspector fetches sign-off
 // thumbnails for remote workspaces through WorkspaceImage (480px), updates even
-// within the frame cache window when replies arrive, caches them, and forgets
-// them on close.
+// within the frame cache window when replies arrive, caches them within the
+// revalidation window, revalidates overwritten screenshots and recovered
+// errors, and forgets them on close.
 func TestFleetSignOffRemoteThumb(t *testing.T) {
 	t.Cleanup(func() { shownHost = "" })
 	fb := NewFakeBackend()
-	rf := &remoteImageFake{hostFake: hostFake{fb}, replies: map[string]proto.WorkspaceImageResult{}}
+	rf := &remoteImageFake{hostFake: hostFake{fb}, replies: map[wsImageKey]proto.WorkspaceImageResult{}}
 	fb.mu.Lock()
 	fb.st.Version = 1
 	var wsIdx int = -1
+	openedAt := time.Now().Add(-time.Minute)
 	for i := range fb.st.Workspaces {
 		if fb.st.Workspaces[i].ID == "w9" {
 			wsIdx = i
@@ -1140,7 +1142,7 @@ func TestFleetSignOffRemoteThumb(t *testing.T) {
 			fb.st.Workspaces[i].Lane = model.Lane{
 				Name:    "normal",
 				Agent:   "designer",
-				SignOff: &model.StageSignOff{Spec: "design/ENG-1.md", Images: []string{"design/card.png", "design/missing.png"}},
+				SignOff: &model.StageSignOff{Spec: "design/ENG-1.md", Images: []string{"design/card.png", "design/missing.png"}, OpenedAt: openedAt},
 			}
 			break
 		}
@@ -1151,6 +1153,18 @@ func TestFleetSignOffRemoteThumb(t *testing.T) {
 	}
 	u := &ui{b: rf, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{session: "s2", workspace: "w9", keys: conventional}}
 	u.fleet.on, u.fleet.ws, u.fleet.view.Selected = true, "w9", "w9"
+
+	encodePNG := func(w, h int) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, w, h))); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	cardKey := wsImageKey{remote: true, ws: "w9", path: "design/card.png"}
+	missKey := wsImageKey{remote: true, ws: "w9", path: "design/missing.png"}
 
 	st := fb.State()
 	now := time.Now()
@@ -1167,12 +1181,8 @@ func TestFleetSignOffRemoteThumb(t *testing.T) {
 	}
 
 	// Deliver replies and request a frame within the 1s cache window.
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 20, 10))); err != nil {
-		t.Fatal(err)
-	}
-	rf.replies["w9\x00design/card.png"] = proto.WorkspaceImageResult{Workspace: "w9", Path: "design/card.png", MaxWidth: 480, Data: buf.Bytes()}
-	rf.replies["w9\x00design/missing.png"] = proto.WorkspaceImageResult{Workspace: "w9", Path: "design/missing.png", MaxWidth: 480, Err: "image not found"}
+	rf.replies[cardKey] = proto.WorkspaceImageResult{Workspace: "w9", Path: "design/card.png", MaxWidth: 480, Data: encodePNG(20, 10), ModTime: 100}
+	rf.replies[missKey] = proto.WorkspaceImageResult{Workspace: "w9", Path: "design/missing.png", MaxWidth: 480, Err: "image not found"}
 
 	f2, _ := u.fleetFrame(&st, now.Add(50*time.Millisecond))
 	if f2.Inspect.SignOff == nil || len(f2.Inspect.SignOff.Thumbs) != 2 {
@@ -1185,12 +1195,55 @@ func TestFleetSignOffRemoteThumb(t *testing.T) {
 		t.Fatalf("errored remote thumb = %+v, want error in name", f2.Inspect.SignOff.Thumbs[1])
 	}
 
-	// Frame 3 after cache window expires: thumbs stay cached without re-requesting.
+	// Within the revalidation window (even if state version changes), thumbs stay cached.
 	before := len(rf.calls)
-	_, _ = u.fleetFrame(&st, now.Add(2*time.Second))
+	st.Version++
+	_, _ = u.fleetFrame(&st, now.Add(500*time.Millisecond))
 	if len(rf.calls) != before {
-		t.Fatalf("cached remote thumbs re-requested: before=%d after=%d", before, len(rf.calls))
+		t.Fatalf("remote thumbs re-requested within cache window: before=%d after=%d", before, len(rf.calls))
 	}
+
+	// Overwrite card.png and create missing.png on the remote host: after the
+	// revalidation window elapses, Fleet revalidates with ModTime and picks up
+	// the new 30x15 screenshot and the newly created file.
+	rf.replies[cardKey] = proto.WorkspaceImageResult{Workspace: "w9", Path: "design/card.png", MaxWidth: 480, Data: encodePNG(30, 15), ModTime: 200}
+	rf.replies[missKey] = proto.WorkspaceImageResult{Workspace: "w9", Path: "design/missing.png", MaxWidth: 480, Data: encodePNG(12, 8), ModTime: 201}
+	f3, _ := u.fleetFrame(&st, now.Add(3*time.Second))
+	if f3.Inspect.SignOff.Thumbs[0].Size != image.Pt(30, 15) {
+		t.Fatalf("overwritten remote screenshot drawn at %v, want 30x15", f3.Inspect.SignOff.Thumbs[0].Size)
+	}
+	if f3.Inspect.SignOff.Thumbs[1].Size != image.Pt(12, 8) || f3.Inspect.SignOff.Thumbs[1].Name != "missing.png" {
+		t.Fatalf("recovered remote screenshot = %+v, want 12x8 missing.png", f3.Inspect.SignOff.Thumbs[1])
+	}
+	// Verify card.png's revalidation sent the prior ModTime (100).
+	var sawCond bool
+	for _, c := range rf.calls[before:] {
+		if c.Path == "design/card.png" && c.ModTime == 100 {
+			sawCond = true
+		}
+	}
+	if !sawCond {
+		t.Fatalf("revalidation did not send prior ModTime 100: calls=%+v", rf.calls[before:])
+	}
+
+	// A new sign-off reusing the same filename revalidates immediately even
+	// within the TTL window.
+	rf.replies[cardKey] = proto.WorkspaceImageResult{Workspace: "w9", Path: "design/card.png", MaxWidth: 480, Data: encodePNG(40, 20), ModTime: 300}
+	st.Version++
+	st.Workspaces[wsIdx].Lane.SignOff = &model.StageSignOff{Spec: "design/ENG-1.md", Images: []string{"design/card.png", "design/missing.png"}, OpenedAt: openedAt.Add(time.Minute)}
+	f4, _ := u.fleetFrame(&st, now.Add(3*time.Second+100*time.Millisecond))
+	if f4.Inspect.SignOff.Thumbs[0].Size != image.Pt(40, 20) {
+		t.Fatalf("new sign-off reusing filename drawn at %v, want 40x20", f4.Inspect.SignOff.Thumbs[0].Size)
+	}
+
+	// An unchanged revalidation after the TTL elapses keeps the cached thumb
+	// without re-decoding (thumbsLoaded does not increment).
+	loadedBefore := u.fleet.thumbsLoaded.Load()
+	f5, _ := u.fleetFrame(&st, now.Add(6*time.Second))
+	if f5.Inspect.SignOff.Thumbs[0].Size != image.Pt(40, 20) || u.fleet.thumbsLoaded.Load() != loadedBefore {
+		t.Fatalf("unchanged revalidation = %+v, thumbsLoaded %d -> %d", f5.Inspect.SignOff.Thumbs[0], loadedBefore, u.fleet.thumbsLoaded.Load())
+	}
+
 	u.closeFleet()
 	if u.fleet.thumbs != nil {
 		t.Fatalf("closeFleet kept thumbs: %v", u.fleet.thumbs)
