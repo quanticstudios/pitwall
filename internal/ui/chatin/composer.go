@@ -36,8 +36,10 @@ import (
 )
 
 // Composer is a desktop chat's send box: a card under the transcript with
-// the draft, its pasted images, and a row with the permission mode, the
-// model and effort, the stash, the context meter and Send or Stop. Enter
+// the draft, its pasted images, and a slim control row with +, the
+// permission mode icon, the combined model and effort chip (whose menu
+// holds model, effort, permissions, Copy branch and any stashed drafts),
+// the context ring and Send or Stop. Enter
 // sends, or queues while the agent works ([chat] follow_up), Ctrl+Enter
 // does the other follow-up, Shift+Enter adds a line ([chat] send_key
 // swaps Enter and Ctrl+Enter), Up and Down recall sent prompts, Ctrl+S
@@ -57,7 +59,6 @@ type Composer struct {
 	sendBtn, stopBtn  widget.Clickable // the main button, and the quiet Stop beside Queue
 	attachBtn         widget.Clickable // Ledger's round + attach button
 	modeBtn, modelBtn widget.Clickable
-	effortBtn         widget.Clickable
 	meterBtn          widget.Clickable // the context meter, for its hover card
 	q                 queueState
 	mention           mentionState
@@ -922,12 +923,7 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 		}
 		gtx.Execute(key.FocusCmd{Tag: ed})
 	}
-	if c.stashBtn.Clicked(gtx) {
-		c.stashSel = 0
-		c.toggle(gtx.Now, &c.stashBtn)
-		gtx.Execute(key.FocusCmd{Tag: ed})
-	}
-	if c.stashOpen() {
+	if c.menu && (c.which == &c.stashBtn || c.which == &c.modelBtn) {
 		for i := range c.stash {
 			if c.click("stashrm:" + itoa(i)).Clicked(gtx) {
 				c.dropStash(gtx.Now, i)
@@ -954,9 +950,6 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 	if c.modelBtn.Clicked(gtx) {
 		c.toggle(gtx.Now, &c.modelBtn)
 	}
-	if c.effortBtn.Clicked(gtx) {
-		c.toggle(gtx.Now, &c.effortBtn)
-	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &c.scrim, Kinds: pointer.Press})
 		if !ok {
@@ -967,7 +960,7 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 			c.setMenu(gtx.Now, false)
 		}
 	}
-	if c.menu && c.which == &c.modeBtn {
+	if c.menu && (c.which == &c.modeBtn || c.which == &c.modelBtn) {
 		cur := ModeOf(env.Snap)
 		for _, m := range ModeItemsOf(env.Snap.Provider, c.bypass) {
 			if c.click("mode:" + m).Clicked(gtx) {
@@ -984,15 +977,15 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 				c.model = held{m, deref(env.Snap.Model), gtx.Now.Add(holdFor)}
 				c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Model: m})
 				c.setMenu(gtx.Now, false)
+				gtx.Execute(key.FocusCmd{Tag: ed})
 			}
 		}
-	}
-	if c.menu && c.which == &c.effortBtn {
 		for _, e := range EffortsOf(env.Snap.Provider) {
 			if c.click("effort:" + e).Clicked(gtx) {
 				c.effort = held{e, deref(env.Snap.Effort), gtx.Now.Add(holdFor)}
 				c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Effort: e})
 				c.setMenu(gtx.Now, false)
+				gtx.Execute(key.FocusCmd{Tag: ed})
 			}
 		}
 	}
@@ -1285,7 +1278,8 @@ func (c *Composer) tokens(gtx layout.Context, th *theme.Theme) {
 	}
 }
 
-// bar is the control row: the mode, the model, then the meter and Send.
+// bar is the control row: the mode icon, the model · effort chip, then the
+// meter ring and Send.
 func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dimensions {
 	now := gtx.Now
 	if ModeOf(env.Snap) == ModeBypass {
@@ -1295,15 +1289,8 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 	mode := c.mode.show(ModeOf(env.Snap), now)
 	modeCol, modeIcon, modeTip := modeLook(th, mode)
 	mdl := c.model.show(deref(env.Snap.Model), now)
-	eff := EffortName(c.effort.show(deref(env.Snap.Effort), now))
-	effCol := pickFg(th)
-	if eff == EffortName("") {
-		effCol = th.Muted
-	}
-	label := "Model"
-	if mdl != "" {
-		label = ModelName(mdl)
-	}
+	eff := c.effort.show(deref(env.Snap.Effort), now)
+	label := modelChipLabel(env.Snap.Provider, mdl, eff)
 	used, total, metered := Meter(env.Snap.Usage)
 	// The row says a fixedSettings chat's model and effort, with no picker.
 	fixed := fixedSettings(env.Snap)
@@ -1325,12 +1312,17 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 				if fixed || modeUnknown(env.Snap) {
 					return layout.Dimensions{}
 				}
-				d := c.pick(gtx, th, &c.modeBtn, modeIcon, ModeName(mode), modeCol, true)
+				d := c.roundIconButton(gtx, th, &c.modeBtn, modeIcon, ModeName(mode), modeCol)
 				c.tip(gtx, th, &c.modeBtn, d.Size, modeTip, false)
 				anchor(&c.modeBtn, d.Size, gtx.Dp(theme.SpaceXS))
 				return d
 			}),
-			layout.Rigid(layout.Spacer{Width: theme.SpaceXS}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if fixed || modeUnknown(env.Snap) {
+					return layout.Dimensions{}
+				}
+				return layout.Spacer{Width: theme.SpaceXS}.Layout(gtx)
+			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if fixed {
 					if mdl == "" {
@@ -1344,37 +1336,11 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 						return text(gtx, th, medium(th.UIFont), th.Sp(theme.Small), th.Muted, s)
 					})
 				}
-				d := c.pick(gtx, th, &c.modelBtn, "", label, pickFg(th), true)
-				c.tip(gtx, th, &c.modelBtn, d.Size, "Model", false)
-				anchor(&c.modelBtn, d.Size, gtx.Dp(theme.SpaceXS))
+				d := c.pick(gtx, th, &c.modelBtn, "", label, th.Fg, true)
+				c.tip(gtx, th, &c.modelBtn, d.Size, "Model and settings", false)
+				anchor(&c.modelBtn, d.Size, 0)
 				return d
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				// shortcut: only Claude's and Antigravity's efforts are known (EffortsOf); the snapshot says nothing of other providers'.
-				if EffortsOf(env.Snap.Provider) == nil {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Left: theme.SpaceXS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					d := c.pick(gtx, th, &c.effortBtn, "", eff, effCol, true)
-					c.tip(gtx, th, &c.effortBtn, d.Size, "Effort", false)
-					anchor(&c.effortBtn, d.Size, 0)
-					return d
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.branchLayout(gtx, th, env) }),
-		}
-		// The stash's chip ends the row, while drafts are stashed; its
-		// popover's anchor is the row's end less its width.
-		var stashSize image.Point
-		if len(c.stash) > 0 {
-			left = append(left, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: theme.SpaceXS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					d := c.pick(gtx, th, &c.stashBtn, "archive", itoa(len(c.stash)), pickFg(th), false)
-					c.tip(gtx, th, &c.stashBtn, d.Size, StashTip(len(c.stash)), false)
-					stashSize = d.Size
-					return d
-				})
-			}))
 		}
 		// The chips take what the buttons leave, cut at its edge, so Send
 		// stays in a narrow or large-text chat.
@@ -1382,10 +1348,6 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 			gtx.Constraints.Min.X = 0
 			d := layout.Flex{Alignment: layout.Middle}.Layout(gtx, left...)
-			if stashSize != (image.Point{}) {
-				x0, y := gtx.Dp(theme.SpaceS)+d.Size.X-stashSize.X, c.barY+(rowH-stashSize.Y)/2
-				c.anchors[&c.stashBtn] = image.Rectangle{Min: image.Pt(x0, y), Max: image.Pt(x0+stashSize.X, y+stashSize.Y)}
-			}
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, d.Size.Y)}
 		}
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -1422,18 +1384,49 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 
 func pickFg(th *theme.Theme) color.NRGBA { return th.Muted }
 
-// modeLook is the mode chip's color, icon and tooltip for mode m. Bypass
-// is red with a shield, as Claude Code's TUI shows it in red.
+// modelChipLabel is the combined Model · Effort chip's text; a provider
+// with no known efforts (EffortsOf == nil) names the model alone.
+func modelChipLabel(p model.Provider, mdl, eff string) string {
+	label := "Model"
+	if mdl != "" {
+		label = ModelName(mdl)
+	}
+	if EffortsOf(p) != nil {
+		label += " · " + EffortName(eff)
+	}
+	return label
+}
+
+// modeLook is the mode button's color, icon and tooltip for mode m. Bypass
+// is red with a shield, as Claude Code's TUI shows it in red; default mode
+// uses a muted circle.
 func modeLook(th *theme.Theme, m string) (color.NRGBA, string, string) {
 	switch m {
 	case ModeAccept, "accept-edits":
-		return th.Purple, "pencil", "Permission mode (Shift+Tab)"
+		return th.Purple, "pencil", "Accept edits (Shift+Tab)"
 	case ModePlan:
-		return th.Green, "map", "Permission mode (Shift+Tab)"
+		return th.Green, "map", "Plan (Shift+Tab)"
 	case ModeBypass:
 		return th.Readable(th.Red, th.Surface), "shield", "Bypass permissions: Claude runs every tool without asking (Shift+Tab)"
 	}
-	return pickFg(th), "", "Permission mode (Shift+Tab)"
+	name := ModeName(m)
+	if name == "" {
+		name = ModeName(ModeDefault)
+	}
+	return pickFg(th), "circle", name + " (Shift+Tab)"
+}
+
+// modeMenuColor is a permission mode row's foreground color inside a popover.
+func modeMenuColor(th *theme.Theme, m string) color.NRGBA {
+	switch m {
+	case ModeAccept, "accept-edits":
+		return th.Readable(th.Purple, th.SurfaceElevated)
+	case ModePlan:
+		return th.Readable(th.Green, th.SurfaceElevated)
+	case ModeBypass:
+		return th.Readable(th.Red, th.SurfaceElevated)
+	}
+	return th.Fg
 }
 
 // pick is a 28dp ghost control: an icon, a label, a chevron.
@@ -1482,43 +1475,39 @@ func (c *Composer) pick(gtx layout.Context, th *theme.Theme, b *widget.Clickable
 	})
 }
 
-// meter is the context meter: a ring that fills with the context used and
-// the percentage beside it, yellow from 75% and red near the auto-compact
-// point. Under the pointer it shows the tokens, the room left before
-// auto-compact and the window.
+// meter is the context meter: a 14 dp ring that fills with the context
+// used, with its percentage beside it only from MeterWarning (75%) up —
+// yellow at warning, red near the auto-compact point. Under the pointer it
+// shows the tokens, the room left before auto-compact and the window.
 func (c *Composer) meter(gtx layout.Context, th *theme.Theme, used, total int64) layout.Dimensions {
+	lvl := Level(used, total)
 	col := th.Muted
-	switch Level(used, total) {
+	switch lvl {
 	case MeterWarning:
 		col = th.Readable(th.Yellow, th.Surface)
 	case MeterDanger:
 		col = th.Readable(th.Red, th.Surface)
 	}
 	pct := Percent(used, total)
+	showPct := lvl >= MeterWarning
 	gtx.Constraints.Min = image.Point{}
 	d := kit.Clickable(gtx, &c.meterBtn, func(gtx layout.Context) layout.Dimensions {
 		semantic.LabelOp("Context " + itoa(pct) + "% used").Add(gtx.Ops)
-		h, pad := gtx.Dp(28), gtx.Dp(theme.SpaceS)
-		m := op.Record(gtx.Ops)
-		rd := row(gtx, gtx.Dp(6), h,
+		h, ringSize := gtx.Dp(28), gtx.Dp(14)
+		pad := (h - ringSize) / 2
+		ws := []layout.Widget{
 			func(gtx layout.Context) layout.Dimensions {
-				return ring(gtx, gtx.Dp(14), float32(min(used, total))/float32(total), th.BorderStrong, col)
+				return ring(gtx, ringSize, float32(min(used, total))/float32(total), th.BorderStrong, col)
 			},
-			func(gtx layout.Context) layout.Dimensions {
-				// why: tabular figures keep each digit's width, but 8% to 80% adds one; a slot as wide as 100% keeps the ring still.
-				f, sz := medium(th.UIFont), th.Sp(theme.Small)
-				m := op.Record(gtx.Ops)
-				slot := text(gtx, th, f, sz, col, "100%").Size.X
-				m.Stop()
-				m = op.Record(gtx.Ops)
-				d := text(gtx, th, f, sz, col, itoa(pct)+"%")
-				call := m.Stop()
-				w := max(slot, d.Size.X)
-				o := op.Offset(image.Pt(w-d.Size.X, 0)).Push(gtx.Ops)
-				call.Add(gtx.Ops)
-				o.Pop()
-				return layout.Dimensions{Size: image.Pt(w, d.Size.Y), Baseline: d.Baseline}
+		}
+		if showPct {
+			pad = gtx.Dp(theme.SpaceS)
+			ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+				return text(gtx, th, medium(th.UIFont), th.Sp(theme.Small), col, itoa(pct)+"%")
 			})
+		}
+		m := op.Record(gtx.Ops)
+		rd := row(gtx, gtx.Dp(6), h, ws...)
 		call := m.Stop()
 		size := image.Pt(rd.Size.X+2*pad, h)
 		rect := image.Rectangle{Max: size}
@@ -1558,43 +1547,30 @@ func (c *Composer) meter(gtx layout.Context, th *theme.Theme, used, total int64)
 
 // meterUnknown is the context meter when the window is known but the
 // current context usage is unknown, as right after a compaction that did
-// not report post-compaction tokens: an empty ring and a muted dash in the
-// same slot, never a stale percentage.
+// not report post-compaction tokens: an empty ring alone, never a stale
+// percentage.
 func (c *Composer) meterUnknown(gtx layout.Context, th *theme.Theme, total int64) layout.Dimensions {
 	col := th.Muted
 	gtx.Constraints.Min = image.Point{}
-	d := c.meterBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	d := kit.Clickable(gtx, &c.meterBtn, func(gtx layout.Context) layout.Dimensions {
 		semantic.LabelOp("Context unknown").Add(gtx.Ops)
-		h, pad := gtx.Dp(28), gtx.Dp(theme.SpaceS)
-		m := op.Record(gtx.Ops)
-		rd := row(gtx, gtx.Dp(6), h,
-			func(gtx layout.Context) layout.Dimensions {
-				track := th.BorderStrong
-				if c.meterBtn.Hovered() || c.meterBtn.Pressed() {
-					track = theme.Mix(th.Hover, th.Muted, 0.45)
-				}
-				return ring(gtx, gtx.Dp(14), 0, track, col)
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				f, sz := medium(th.UIFont), th.Sp(theme.Small)
-				m := op.Record(gtx.Ops)
-				slot := text(gtx, th, f, sz, col, "100%").Size.X
-				m.Stop()
-				m = op.Record(gtx.Ops)
-				d := text(gtx, th, f, sz, col, "—")
-				call := m.Stop()
-				w := max(slot, d.Size.X)
-				o := op.Offset(image.Pt(w-d.Size.X, 0)).Push(gtx.Ops)
-				call.Add(gtx.Ops)
-				o.Pop()
-				return layout.Dimensions{Size: image.Pt(w, d.Size.Y), Baseline: d.Baseline}
-			})
-		call := m.Stop()
-		size := image.Pt(rd.Size.X+2*pad, h)
+		h, ringSize := gtx.Dp(28), gtx.Dp(14)
+		pad := (h - ringSize) / 2
+		size := image.Pt(h, h)
+		rect := image.Rectangle{Max: size}
+		if gtx.Focused(&c.meterBtn) {
+			kit.FocusRing(gtx, th, rect, gtx.Dp(theme.RadiusControl))
+		}
 		ghostFill(gtx, th, &c.meterBtn, size)
-		o := op.Offset(image.Pt(pad, 0)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
+		track := th.BorderStrong
+		if c.meterBtn.Hovered() || c.meterBtn.Pressed() {
+			track = theme.Mix(th.Hover, th.Muted, 0.45)
+		}
+		o := op.Offset(image.Pt(pad, pad)).Push(gtx.Ops)
+		ring(gtx, ringSize, 0, track, col)
 		o.Pop()
+		defer clip.Rect(rect).Push(gtx.Ops).Pop()
+		pointer.CursorPointer.Add(gtx.Ops)
 		return layout.Dimensions{Size: size}
 	})
 	c.hoverCard(gtx, th, &c.meterBtn, d.Size, true, func(gtx layout.Context) layout.Dimensions {
@@ -1748,8 +1724,9 @@ func (c *Composer) ghostStop(gtx layout.Context, th *theme.Theme) layout.Dimensi
 	})
 }
 
-// popover is the model or effort picker over the transcript, above its
-// control. A press outside closes it. Its origin is the card's top left.
+// popover is the unified settings, mode, attach, or stash picker over the
+// transcript, above its control. A press outside closes it. Its origin is
+// the card's top left.
 func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float32) {
 	m := op.Record(gtx.Ops)
 	if c.menu {
@@ -1769,12 +1746,17 @@ func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float
 	switch c.which {
 	case &c.attachBtn:
 		pw = gtx.Dp(220)
-	case &c.effortBtn:
-		pw = gtx.Dp(160)
 	case &c.modeBtn:
 		pw = gtx.Dp(220)
 	case &c.stashBtn:
-		pw = min(gtx.Dp(400), c.cardSize.X)
+		pw = gtx.Dp(400)
+	case &c.modelBtn:
+		if len(c.stash) > 0 {
+			pw = gtx.Dp(320)
+		}
+	}
+	if c.cardSize.X > 0 {
+		pw = min(pw, c.cardSize.X)
 	}
 	pg := gtx
 	pg.Constraints = layout.Constraints{Min: image.Pt(pw, 0), Max: image.Pt(pw, gtx.Constraints.Max.Y)}
@@ -1787,20 +1769,10 @@ func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float
 		}
 		if c.which == &c.modeBtn {
 			for _, m := range ModeItemsOf(env.Snap.Provider, c.bypass) {
-				col, icon, _ := modeLook(th, m)
-				if m != ModeBypass {
-					col = th.Fg
-				}
+				_, icon, _ := modeLook(th, m)
+				col := modeMenuColor(th, m)
 				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return iconMenuRow(gtx, th, c.click("mode:"+m), icon, ModeName(m), col, m == curMode)
-				}))
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
-		}
-		if c.which == &c.effortBtn {
-			for _, e := range EffortsOf(env.Snap.Provider) {
-				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return menuRow(gtx, th, c.click("effort:"+e), EffortName(e), e == curEffort)
+					return iconMenuRow(gtx, th, c.click("mode:"+m), icon, ModeName(m), col, !modeUnknown(env.Snap) && m == curMode)
 				}))
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
@@ -1808,6 +1780,8 @@ func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float
 		if c.which == &c.stashBtn {
 			return c.stashMenu(gtx, th)
 		}
+		// Unified model chip menu: Model, Effort (when known), Permissions,
+		// Copy branch (in repos), and Stashed drafts (while any exist).
 		kids = append(kids, layout.Rigid(heading(th, "Model")))
 		for _, v := range ModelsOf(env.Snap.Provider) {
 			on := v != "default" && ModelName(v) == curModel
@@ -1815,12 +1789,49 @@ func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float
 				return menuRow(gtx, th, c.click("model:"+v), ModelName(v), on)
 			}))
 		}
+		if efforts := EffortsOf(env.Snap.Provider); len(efforts) > 0 {
+			kids = append(kids, layout.Rigid(menuDivider(th)), layout.Rigid(heading(th, "Effort")))
+			for _, e := range efforts {
+				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return menuRow(gtx, th, c.click("effort:"+e), EffortName(e), e == curEffort)
+				}))
+			}
+		}
+		kids = append(kids, layout.Rigid(menuDivider(th)), layout.Rigid(heading(th, "Permissions")))
+		for _, m := range ModeItemsOf(env.Snap.Provider, c.bypass) {
+			_, icon, _ := modeLook(th, m)
+			col := modeMenuColor(th, m)
+			kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return iconMenuRow(gtx, th, c.click("mode:"+m), icon, ModeName(m), col, !modeUnknown(env.Snap) && m == curMode)
+			}))
+		}
+		if env.Branch != "" {
+			kids = append(kids, layout.Rigid(menuDivider(th)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return c.branchRow(gtx, th, env)
+			}))
+		}
+		if len(c.stash) > 0 {
+			kids = append(kids, layout.Rigid(menuDivider(th)), layout.Rigid(heading(th, "Stashed drafts")))
+			for i, s := range c.stash {
+				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return c.stashRow(gtx, th, i, s)
+				}))
+			}
+		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 	})
 	body := rec.Stop()
 	// Above its chip, left edges aligned, kept inside the card's width.
 	bounds := image.Rectangle{Min: image.Pt(0, -1<<20), Max: c.cardSize}
-	p := kit.Place(c.anchors[c.which], d.Size, bounds, kit.AboveStart, gtx.Dp(theme.SpaceXS), 0)
+	anchorRect := c.anchors[c.which]
+	if anchorRect.Empty() {
+		anchorRect = c.anchors[&c.modelBtn]
+	}
+	if anchorRect.Empty() {
+		ax := gtx.Dp(theme.SpaceS)
+		anchorRect = image.Rect(ax, c.barY, ax, c.barY)
+	}
+	p := kit.Place(anchorRect, d.Size, bounds, kit.AboveStart, gtx.Dp(theme.SpaceXS), 0)
 	o := op.Offset(p).Push(gtx.Ops)
 	rect := image.Rectangle{Max: d.Size}
 	// Fade and scale from 0.97 out of its bottom left corner, by the trigger.

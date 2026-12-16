@@ -98,21 +98,25 @@ func TestComposerModePicker(t *testing.T) {
 	}
 }
 
-// Each picker chip's anchor is inside the card on the control row, so
-// its popover opens above the chip, not above the card.
+// Each picker control's anchor is inside the card on the control row, so
+// its popover opens above it, not above the card.
 func TestComposerAnchors(t *testing.T) {
 	h := newHarness(t)
 	h.snap.Provider = "claude"
 	h.typ(strings.Repeat("a long line of draft text ", 12))
 	card := h.c.cardSize
-	for _, b := range []*widget.Clickable{&h.c.modeBtn, &h.c.modelBtn, &h.c.effortBtn} {
+	for _, b := range []*widget.Clickable{&h.c.modeBtn, &h.c.modelBtn} {
 		r := h.c.anchors[b]
 		if r.Empty() || r.Min.Y < h.c.barY || r.Max.Y > card.Y || r.Max.X > card.X {
 			t.Errorf("anchor %v: want it on the control row from y %d in the %v card", r, h.c.barY, card)
 		}
 	}
-	if m, e := h.c.anchors[&h.c.modelBtn], h.c.anchors[&h.c.effortBtn]; !(h.c.anchors[&h.c.modeBtn].Max.X < m.Min.X && m.Max.X < e.Min.X) {
-		t.Errorf("anchors out of order: mode %v, model %v, effort %v", h.c.anchors[&h.c.modeBtn], m, e)
+	modeR, modelR := h.c.anchors[&h.c.modeBtn], h.c.anchors[&h.c.modelBtn]
+	if modeR.Size() != image.Pt(28, 28) {
+		t.Errorf("mode icon button size = %v, want 28x28", modeR.Size())
+	}
+	if !(modeR.Max.X < modelR.Min.X) {
+		t.Errorf("anchors out of order: mode %v, model %v", modeR, modelR)
 	}
 }
 
@@ -260,7 +264,7 @@ func TestComposerFocusRingAndCursor(t *testing.T) {
 
 	// Focus each interactive composer control and ensure it lays out cleanly
 	// with kit.FocusRing and pointer.CursorPointer.
-	for _, target := range []*widget.Clickable{&h.c.modeBtn, &h.c.modelBtn, &h.c.effortBtn, &h.c.meterBtn, &h.c.sendBtn, &h.c.stopBtn} {
+	for _, target := range []*widget.Clickable{&h.c.modeBtn, &h.c.modelBtn, &h.c.meterBtn, &h.c.sendBtn, &h.c.stopBtn} {
 		h.r.Source().Execute(key.FocusCmd{Tag: target})
 		frameUnfocused()
 		if !h.r.Source().Focused(target) {
