@@ -649,3 +649,65 @@ func TestSessionOffered(t *testing.T) {
 		}
 	}
 }
+
+func TestToolIconName(t *testing.T) {
+	for tool, want := range map[string]string{
+		"Bash":   "terminal",
+		"shell":  "terminal",
+		"Read":   "file",
+		"Edit":   "pencil",
+		"Write":  "pencil",
+		"Grep":   "search",
+		"Glob":   "search",
+		"Agent":  "people",
+		"Custom": "file",
+	} {
+		if got := toolIconName(tool); got != want {
+			t.Errorf("toolIconName(%q) = %q, want %q", tool, got, want)
+		}
+	}
+}
+
+type sendCaptureAPI struct {
+	fakeAPI
+	sent []string
+}
+
+func (s *sendCaptureAPI) Send(_ context.Context, _, text string) (uint64, error) {
+	s.sent = append(s.sent, text)
+	return 1, nil
+}
+
+func TestReplyQuoteIntoComposerAndSend(t *testing.T) {
+	c := newChat("p1")
+	var ops op.Ops
+	gtx := C{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(360, 780))}
+	if !c.addQuote(gtx, 5, "Use a mutex in Cart.") {
+		t.Fatal("addQuote refused valid reply")
+	}
+	if !strings.Contains(c.cmp.ed.Text(), "[Quote #1]") || len(c.cmp.draft.Parts) != 1 {
+		t.Fatalf("after addQuote: text=%q parts=%d", c.cmp.ed.Text(), len(c.cmp.draft.Parts))
+	}
+	c.cmp.ed.Insert("Does Remove need it too?")
+	api := &sendCaptureAPI{}
+	env := chatEnv{
+		Open: true, Online: true,
+		Tab: remote.Tab{Item: remote.Item{Pane: "p1", Agent: "claude", State: "completed"}, Send: true},
+		Do: func(call func(context.Context, chatAPI) error, done func(error)) {
+			done(call(context.Background(), api))
+		},
+	}
+	c.sendDraft(env)
+	if len(api.sent) != 1 || !strings.Contains(api.sent[0], "> Assistant quote:\n> Use a mutex in Cart.") || !strings.Contains(api.sent[0], "Does Remove need it too?") {
+		t.Fatalf("sent = %q", api.sent)
+	}
+	if len(c.cmp.draft.Parts) != 0 || c.cmp.ed.Text() != "" {
+		t.Fatalf("after send: text=%q parts=%d", c.cmp.ed.Text(), len(c.cmp.draft.Parts))
+	}
+	// Removing a quote drops both the token and the part.
+	c.addQuote(gtx, 6, "Keep the lock small.")
+	c.cmp.removeQuote("[Quote #1]")
+	if c.cmp.ed.Text() != "" || len(c.cmp.draft.Parts) != 0 {
+		t.Fatalf("after removeQuote: text=%q parts=%d", c.cmp.ed.Text(), len(c.cmp.draft.Parts))
+	}
+}

@@ -100,3 +100,38 @@ func TestAfterLine(t *testing.T) {
 		t.Errorf("no rows: %q", s)
 	}
 }
+
+func TestHeaderStateAndSubtitle(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		tab          remote.Tab
+		open, online bool
+		want         headerStateKind
+	}{
+		{"working", remote.Tab{Item: remote.Item{State: "working"}}, true, true, headerStateWorking},
+		{"needs-you input", remote.Tab{Item: remote.Item{State: "awaiting-input"}}, true, true, headerStateNeedsYou},
+		{"needs-you approval", remote.Tab{Item: remote.Item{State: "pending-approval"}}, true, true, headerStateNeedsYou},
+		{"done", remote.Tab{Item: remote.Item{State: "completed"}}, true, true, headerStateDone},
+		{"error", remote.Tab{Item: remote.Item{State: "error"}}, true, true, headerStateError},
+		{"exited", remote.Tab{Item: remote.Item{State: "completed", Label: "Exited 1"}, Exited: true}, true, true, headerStateError},
+		{"offline", remote.Tab{Item: remote.Item{State: "working"}}, true, false, headerStateOffline},
+		{"closed", remote.Tab{Item: remote.Item{State: "working"}}, false, true, headerStateIdle},
+	} {
+		if got := headerState(tc.tab, tc.open, tc.online); got != tc.want {
+			t.Errorf("%s: headerState = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		env  chatEnv
+		want string
+	}{
+		{chatEnv{Open: true, Host: "box", Tab: remote.Tab{Item: remote.Item{Agent: "claude"}}}, "box · Claude Code"},
+		{chatEnv{Open: true, Tab: remote.Tab{Item: remote.Item{Agent: "codex"}}}, "Codex"},
+		{chatEnv{Open: true, Host: "box", Tab: remote.Tab{Item: remote.Item{Label: "Exited 1"}, Exited: true}}, "box · Exited 1"},
+		{chatEnv{Open: false, Host: "box"}, "Closed"},
+	} {
+		if got := chatSubtitle(tc.env); got != tc.want {
+			t.Errorf("chatSubtitle(%+v) = %q, want %q", tc.env, got, tc.want)
+		}
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
@@ -27,6 +29,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -35,7 +38,9 @@ import (
 // offers and the send button.
 type composer struct {
 	ed                              widget.Editor
+	draft                           chatin.Draft
 	attachment                      *attachment
+	plusBtn                         widget.Clickable
 	attach, pasteImage, removeImage widget.Clickable
 	loadingImage                    bool
 	inserts                         int       // keyboard pictures still being read
@@ -44,12 +49,13 @@ type composer struct {
 	field, send                     widget.Clickable
 	modelChip, effChip, modeChip    widget.Clickable
 	scrim                           widget.Clickable
+	menuList                        layout.List
 	items                           map[string]*widget.Clickable
 	sending                         bool // a send is on its way
 	stopping                        bool // a Stop is on its way
 	openScreen                      widget.Clickable
 	notSent                         string       // why the last message did not go in
-	menu                            string       // "model", "effort", "mode" or "paste" while its menu is open
+	menu                            string       // "model", "effort", "mode", "attach" or "paste" while its menu is open
 	picks                           []*pick      // picks waiting for the agent to sit idle, one per setting, oldest first
 	picking                         bool         // the first pick is on its way
 	model, modelAt                  string       // the last model picked, and the turn's model then, until settle drops it
@@ -298,6 +304,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 		})
 	}
 	c.slashes.Events(gtx, &k.ed) // before the field takes its keys, so Enter picks a row
+	k.draft.Sync(k.ed.Text())
 	if why, text := takeNotSent(&c.data, k.ed.Text()); why != "" {
 		k.notSent = why
 		setDraft(&k.ed, text)
@@ -324,6 +331,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 	case tapped && (st == sendReady || st == sendQueue):
 		if c.answerFromBox(env, k.ed.Text(), k.attachment != nil) {
 			k.ed.SetText("")
+			k.draft.Clear()
 		} else {
 			c.sendDraft(env)
 			st = sendSending
@@ -348,19 +356,20 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 		gtx.Execute(key.FocusCmd{Tag: &k.ed})
 		gtx.Execute(key.SoftKeyboardCmd{Show: true})
 	}
+	if k.plusBtn.Clicked(gtx) && env.Attach && env.Online && !k.sending && !k.loadingImage {
+		k.menu = toggle(k.menu, "attach")
+	}
 	if k.modelChip.Clicked(gtx) && env.Online {
 		k.menu = toggle(k.menu, "model")
 	}
 	if k.effChip.Clicked(gtx) && env.Online {
-		k.menu = toggle(k.menu, "effort")
+		k.menu = toggle(k.menu, "model")
 	}
 	if k.modeChip.Clicked(gtx) && env.Online {
 		k.menu = toggle(k.menu, "mode")
 	}
 	lists := chipLists(t, env.Models, env.Efforts)
-	chips := len(lists[0])+len(lists[1])+len(lists[2]) > 0
 	focused := gtx.Focused(&k.ed)
-	hint := composerHint(k.note, env.Online, len(c.slashes.cmds) > 0)
 	status, working := c.statusLine(env)
 	rows := len(t.Queue) > 0
 	return c.cmpFrame(gtx, th, func(gtx C) D {
@@ -376,7 +385,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 				}
 				return strip(gtx, th, bold, rest, bad, open)
 			}),
-			layout.Rigid(func(gtx C) D { return c.composerToolRow(gtx, th, env, true) }),
+			layout.Rigid(func(gtx C) D { return c.composerToolRow(gtx, th, env, false) }),
 			layout.Rigid(func(gtx C) D {
 				return msgBox(gtx, th, focused, !env.Online, func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -385,7 +394,9 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 							if status == "" {
 								return D{}
 							}
-							return statusRow(gtx, th, status, working, env.Online)
+							return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D {
+								return statusRow(gtx, th, status, working, env.Online)
+							})
 						}),
 						layout.Rigid(func(gtx C) D {
 							if after := afterLine(env); after != "" {
@@ -399,20 +410,18 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 							}
 							return c.queueRows(gtx, th, env)
 						}),
-						layout.Rigid(func(gtx C) D { return c.fieldRow(gtx, th, env, st, chips, lists) }),
+						layout.Rigid(func(gtx C) D { return c.composerShelf(gtx, th, env) }),
+						layout.Rigid(func(gtx C) D { return c.fieldRow(gtx, th, env, st, lists) }),
 					)
 				})
 			}),
 			layout.Rigid(func(gtx C) D {
-				if hint == "" {
+				if k.note == "" && env.Online {
 					return D{}
 				}
-				col := th.TextQuiet
-				if k.note != "" || !env.Online {
-					col = th.Muted
-				}
+				hint := composerHint(k.note, env.Online, false)
 				return layout.Inset{Left: 16, Right: 16, Top: 6}.Layout(gtx, func(gtx C) D {
-					return label(gtx, th, th.UIFont, 13, col, 1, hint)
+					return label(gtx, th, th.UIFont, 13, th.Muted, 1, hint)
 				})
 			}),
 		)
@@ -512,57 +521,405 @@ func (c *chatView) crewButton(gtx C, th *theme.Theme, env chatEnv) D {
 	})
 }
 
-// fieldRow is the field and the send button, with the chips under the
-// field when the tab offers any.
-func (c *chatView) fieldRow(gtx C, th *theme.Theme, env chatEnv, st sendState, chips bool, lists [3][]string) D {
-	k, t := &c.cmp, env.Tab
-	fieldW := func(gtx C) D { return k.drawField(gtx, th, placeholder(t)) }
-	sendW := func(gtx C) D { return sendButton(gtx, th, &k.send, st) }
-	if !chips {
-		return layout.Flex{Alignment: layout.End}.Layout(gtx,
-			layout.Flexed(1, func(gtx C) D {
-				return layout.Inset{Bottom: 10}.Layout(gtx, fieldW)
-			}),
-			layout.Rigid(func(gtx C) D {
-				return layout.Inset{Right: 4, Bottom: 2}.Layout(gtx, sendW)
-			}),
-		)
+// Lucide shield-check and quote paths for the composer controls and quote shelf.
+const (
+	icShieldCheck = "M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6zM9 12l2 2 4-4"
+	icQuoteMark   = "M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2zM5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"
+)
+
+// addQuote puts a reply's text into the composer as a chatin quote part,
+// the way the desktop window's chatin.AddQuote does.
+func (c *chatView) addQuote(gtx C, seq int64, src string) bool {
+	k := &c.cmp
+	src = strings.Trim(src, "\n")
+	switch {
+	case strings.TrimSpace(src) == "":
+		return false
+	case utf8.RuneCountInString(src) > chatin.MaxQuote:
+		k.note = "That reply is too long to quote; copy it instead"
+		return false
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(fieldW),
-		layout.Rigid(func(gtx C) D {
-			return layout.Inset{Left: 6, Right: 4, Bottom: 2}.Layout(gtx, func(gtx C) D {
-				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(50))
+	tok := k.draft.AddPart(chatin.Part{Kind: chatin.PartQuote, Text: src, Src: chatin.Source{Item: strconv.FormatInt(seq, 10)}})
+	r := []rune(k.ed.Text())
+	s, e := k.ed.Selection()
+	if lo := min(s, e); lo > 0 && lo <= len(r) && !unicode.IsSpace(r[lo-1]) {
+		tok = " " + tok
+	}
+	k.ed.Insert(tok + " ")
+	k.note = ""
+	if gtx.Ops != nil {
+		gtx.Execute(key.FocusCmd{Tag: &k.ed})
+		gtx.Execute(key.SoftKeyboardCmd{Show: true})
+	}
+	return true
+}
+
+// removeQuote removes tok and its part from the draft and editor text.
+func (k *composer) removeQuote(tok string) {
+	text := k.ed.Text()
+	for {
+		i := strings.Index(text, tok)
+		if i < 0 {
+			break
+		}
+		j := i + len(tok)
+		if strings.HasPrefix(text[j:], " ") {
+			j++
+		}
+		text = text[:i] + text[j:]
+	}
+	setDraft(&k.ed, text)
+	k.draft.Sync(text)
+}
+
+// pickPicture starts picking a picture from the gallery or clipboard.
+func (c *chatView) pickPicture(env chatEnv, fromClip bool) {
+	k := &c.cmp
+	if !env.Attach || k.sending || k.loadingImage || env.PickImage == nil {
+		return
+	}
+	k.loadingImage = true
+	pane := c.pane
+	env.PickImage(fromClip, func(data []byte, err error) {
+		if c.pane != pane {
+			return
+		}
+		k.loadingImage = false
+		c.setPicture(data, err)
+	})
+}
+
+// composerShelf renders attached picture thumbnails and quoted reply pills
+// inside the top of the floating composer box.
+func (c *chatView) composerShelf(gtx C, th *theme.Theme, env chatEnv) D {
+	k := &c.cmp
+	hasImg := k.attachment != nil || k.loadingImage || k.inserts > 0
+	hasParts := len(k.draft.Parts) > 0
+	if !hasImg && !hasParts {
+		return D{}
+	}
+	for _, p := range k.draft.Parts {
+		if k.item("qrm:" + p.Token()).Clicked(gtx) {
+			k.removeQuote(p.Token())
+			break
+		}
+	}
+	var rows []layout.FlexChild
+	if hasImg {
+		canRemove := k.attachment != nil && !k.sending
+		rows = append(rows, layout.Rigid(func(gtx C) D {
+			return layout.Inset{Left: 14, Right: 10, Top: 10}.Layout(gtx, func(gtx C) D {
 				return midFlex(gtx,
-					layout.Flexed(1, func(gtx C) D { return c.chipRow(gtx, th, t, lists, env.Online) }),
-					layout.Rigid(sendW),
+					layout.Rigid(func(gtx C) D {
+						if k.attachment == nil {
+							return D{}
+						}
+						s := gtx.Dp(48)
+						sz := image.Pt(s, s)
+						rad := gtx.Dp(10)
+						paint.FillShape(gtx.Ops, th.BorderSubtle, clip.UniformRRect(image.Rectangle{Max: sz}, rad).Op(gtx.Ops))
+						inner := clip.UniformRRect(image.Rectangle{Max: sz}.Inset(1), max(0, rad-1))
+						defer inner.Push(gtx.Ops).Pop()
+						paint.FillShape(gtx.Ops, th.Surface, inner.Op(gtx.Ops))
+						gtx.Constraints = layout.Exact(sz)
+						return widget.Image{Src: k.attachment.thumb, Fit: widget.Cover}.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx C) D {
+						if k.attachment == nil {
+							return D{}
+						}
+						semantic.LabelOp("Remove picture").Add(gtx.Ops)
+						return roundButtonWhen(gtx, th, &k.removeImage, "x", 16, th.Muted, canRemove)
+					}),
+					layout.Rigid(func(gtx C) D {
+						if !k.loadingImage && k.inserts == 0 {
+							return D{}
+						}
+						return layout.Inset{Left: 4}.Layout(gtx, func(gtx C) D {
+							return spinner(gtx, 16, th.Readable(th.Primary, th.SurfaceSecondary))
+						})
+					}),
 				)
+			})
+		}))
+	}
+	if len(k.draft.Parts) > 0 {
+		var pills []layout.Widget
+		for _, p := range k.draft.Parts {
+			p := p
+			rm := k.item("qrm:" + p.Token())
+			pills = append(pills, func(gtx C) D {
+				preview := chatin.FirstLine(p.Text)
+				return box(gtx, th.SurfaceElevated, color.NRGBA{}, 14, layout.Inset{Left: 10, Right: 4, Top: 4, Bottom: 4}, func(gtx C) D {
+					return midFlex(gtx,
+						layout.Rigid(func(gtx C) D {
+							return sidebar.IconPath(gtx, icQuoteMark, gtx.Dp(13), th.Readable(th.Purple, th.SurfaceElevated))
+						}),
+						layout.Rigid(layout.Spacer{Width: 6}.Layout),
+						layout.Rigid(func(gtx C) D {
+							gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(180))
+							text := p.Name()
+							if preview != "" {
+								text += " · " + preview
+							}
+							return label(gtx, th, th.UIFont, 12.5, th.Fg, 1, text)
+						}),
+						layout.Rigid(func(gtx C) D {
+							return rm.Layout(gtx, func(gtx C) D {
+								semantic.LabelOp("Remove " + p.Name()).Add(gtx.Ops)
+								s := gtx.Dp(26)
+								if rm.Pressed() {
+									paint.FillShape(gtx.Ops, th.Pressed, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
+								}
+								is := gtx.Dp(13)
+								o := op.Offset(image.Pt((s-is)/2, (s-is)/2)).Push(gtx.Ops)
+								glyph(gtx, "x", 13, th.Muted)
+								o.Pop()
+								return D{Size: image.Pt(s, s)}
+							})
+						}),
+					)
+				})
+			})
+		}
+		rows = append(rows, layout.Rigid(func(gtx C) D {
+			return layout.Inset{Left: 14, Right: 14, Top: 10}.Layout(gtx, func(gtx C) D {
+				return wrap(gtx, 6, pills)
+			})
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+}
+
+// fieldRow is the text field on top and the toolbar row inside the floating
+// message box: +, permission mode, combined "Model · Effort" chip, and send.
+func (c *chatView) fieldRow(gtx C, th *theme.Theme, env chatEnv, st sendState, lists [3][]string) D {
+	k, t := &c.cmp, env.Tab
+	hasModels, hasEfforts, hasModes := len(lists[0]) > 0, len(lists[1]) > 0, len(lists[2]) > 0
+	hasModelChip := hasModels || hasEfforts
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx C) D { return k.drawField(gtx, th, placeholder(t)) }),
+		layout.Rigid(func(gtx C) D {
+			return layout.Inset{Left: 9, Right: 9, Bottom: 8}.Layout(gtx, func(gtx C) D {
+				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(44))
+				var row []layout.FlexChild
+				if env.Attach {
+					canAttach := env.Online && !k.sending && !k.loadingImage
+					row = append(row, layout.Rigid(func(gtx C) D {
+						return cmpCircleButton(gtx, th, &k.plusBtn, canAttach, k.menu == "attach", "Add picture", func(gtx C) D {
+							return glyph(gtx, "plus", 18, th.Fg)
+						})
+					}), layout.Rigid(layout.Spacer{Width: 4}.Layout))
+				}
+				if hasModes {
+					row = append(row, layout.Rigid(func(gtx C) D {
+						return c.modeButton(gtx, th, t, env.Online)
+					}), layout.Rigid(layout.Spacer{Width: 4}.Layout))
+				}
+				if hasModelChip {
+					row = append(row, layout.Flexed(1, func(gtx C) D {
+						return c.modelEffortChip(gtx, th, t, hasModels, hasEfforts, env.Online)
+					}))
+				} else {
+					row = append(row, layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Max.X, 0)} }))
+				}
+				row = append(row, layout.Rigid(layout.Spacer{Width: 4}.Layout), layout.Rigid(func(gtx C) D {
+					return sendButton(gtx, th, &k.send, st)
+				}))
+				return midFlex(gtx, row...)
 			})
 		}),
 	)
 }
 
-// cmpFrame is the composer's band: the background, a line on top, and its
-// padding.
+// cmpCircleButton is a 38dp visual circle inside a 40x44dp touch target on
+// SurfaceElevated, used for the + and mode buttons inside the composer.
+func cmpCircleButton(gtx C, th *theme.Theme, b *widget.Clickable, live, open bool, a11y string, icon layout.Widget) D {
+	draw := func(gtx C) D {
+		if a11y != "" {
+			semantic.LabelOp(a11y).Add(gtx.Ops)
+		}
+		hitW, hitH, s := gtx.Dp(40), gtx.Dp(44), gtx.Dp(38)
+		ox, oy := (hitW-s)/2, (hitH-s)/2
+		rect := image.Rect(ox, oy, ox+s, oy+s)
+		fill := th.SurfaceElevated
+		switch {
+		case live && b.Pressed():
+			fill = theme.Mix(fill, th.Fg, 0.12)
+		case live && open:
+			fill = theme.Mix(fill, th.Primary, 0.22)
+		}
+		paint.FillShape(gtx.Ops, fill, clip.Ellipse(rect).Op(gtx.Ops))
+		m := op.Record(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(s, s)}
+		d := icon(g)
+		call := m.Stop()
+		off := op.Offset(image.Pt((hitW-d.Size.X)/2, (hitH-d.Size.Y)/2)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		off.Pop()
+		return D{Size: image.Pt(hitW, hitH)}
+	}
+	if !live {
+		defer paint.PushOpacity(gtx.Ops, 0.45).Pop()
+		return draw(gtx)
+	}
+	return b.Layout(gtx, draw)
+}
+
+// modeTint picks the permission shield's color from the active mode.
+func modeTint(th *theme.Theme, mode string) color.NRGBA {
+	switch mode {
+	case "plan":
+		return th.Blue
+	case "bypassPermissions", "full-access":
+		return th.Red
+	default:
+		return th.Yellow
+	}
+}
+
+// modeButton draws the 38dp circular permission mode shield inside the box.
+func (c *chatView) modeButton(gtx C, th *theme.Theme, t remote.Tab, online bool) D {
+	k := &c.cmp
+	pk := k.pending("mode")
+	shown := k.modeShown(t.Mode)
+	if pk != nil {
+		shown = pk.value
+	}
+	a11y := "Permission mode: " + modeShort(shown)
+	return cmpCircleButton(gtx, th, &k.modeChip, online, k.menu == "mode", a11y, func(gtx C) D {
+		if pk != nil {
+			return spinner(gtx, 16, th.Readable(th.Blue, th.SurfaceElevated))
+		}
+		return sidebar.IconPath(gtx, icShieldCheck, gtx.Dp(18), modeTint(th, shown))
+	})
+}
+
+// modelEffortLabel formats the combined "Model · Effort" chip text.
+func modelEffortLabel(modelLabel, rawEffort string, hasModels, hasEfforts bool) string {
+	m := strings.TrimSpace(modelLabel)
+	e := ""
+	if hasEfforts && rawEffort != "" && rawEffort != "default" {
+		e = chatin.EffortName(rawEffort)
+	}
+	switch {
+	case m != "" && e != "":
+		return m + " · " + e
+	case m != "":
+		return m
+	case e != "":
+		return e
+	case hasModels:
+		return "Model"
+	case hasEfforts:
+		return "Effort"
+	default:
+		return ""
+	}
+}
+
+// modelEffortChip draws the combined 38dp "Model · Effort" pill inside the
+// floating composer box, shrinking gracefully on narrow screens.
+func (c *chatView) modelEffortChip(gtx C, th *theme.Theme, t remote.Tab, hasModels, hasEfforts, online bool) D {
+	k := &c.cmp
+	pm, pe := k.pending("model"), k.pending("effort")
+	pend := pm != nil || pe != nil
+	open := k.menu == "model" || k.menu == "effort"
+	mName := ""
+	if hasModels {
+		mName = k.modelShown(c.currentModel(t))
+		if pm != nil {
+			mName = modelName(pm.value)
+		}
+	}
+	eRaw := ""
+	if hasEfforts {
+		eRaw = k.effortShown(t.Effort)
+		if pe != nil {
+			eRaw = pe.value
+		}
+	}
+	text := modelEffortLabel(mName, eRaw, hasModels, hasEfforts)
+	gtx.Constraints.Min = image.Point{}
+	draw := func(gtx C) D {
+		semantic.LabelOp(text).Add(gtx.Ops)
+		hit, pillH := gtx.Dp(44), gtx.Dp(38)
+		m := op.Record(gtx.Ops)
+		cd := layout.Inset{Left: 11, Right: 10}.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min.Y = pillH
+			fg := th.Fg
+			if pend {
+				fg = th.Readable(th.Blue, th.SurfaceElevated)
+			}
+			// Reserve space for leading icon (16+6dp) and trailing chevron (5+14dp).
+			labelMax := max(0, gtx.Constraints.Max.X-gtx.Dp(41))
+			return midFlex(gtx,
+				layout.Rigid(func(gtx C) D {
+					if pend {
+						return layout.Inset{Right: 6}.Layout(gtx, func(gtx C) D { return spinner(gtx, 14, fg) })
+					}
+					p := model.Provider(t.Agent)
+					if p == "" {
+						return D{}
+					}
+					return layout.Inset{Right: 6}.Layout(gtx, func(gtx C) D {
+						return sidebar.AgentMark(gtx, p, gtx.Dp(16), th.Fg)
+					})
+				}),
+				layout.Rigid(func(gtx C) D {
+					gtx.Constraints.Max.X = labelMax
+					return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, fg, 1, text)
+				}),
+				layout.Rigid(layout.Spacer{Width: 5}.Layout),
+				layout.Rigid(func(gtx C) D { return glyph(gtx, icDown, 14, th.Muted) }),
+			)
+		})
+		call := m.Stop()
+		y := (hit - cd.Size.Y) / 2
+		rect := image.Rectangle{Min: image.Pt(0, y), Max: image.Pt(cd.Size.X, y+cd.Size.Y)}
+		fill := th.SurfaceElevated
+		if online {
+			switch {
+			case k.modelChip.Pressed():
+				fill = theme.Mix(fill, th.Fg, 0.12)
+			case open:
+				fill = theme.Mix(fill, th.Primary, 0.22)
+			}
+		}
+		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(rect, rect.Dy()/2).Op(gtx.Ops))
+		o := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		o.Pop()
+		return D{Size: image.Pt(cd.Size.X, hit)}
+	}
+	var d D
+	if !online {
+		st := paint.PushOpacity(gtx.Ops, 0.45)
+		d = draw(gtx)
+		st.Pop()
+	} else {
+		d = k.modelChip.Layout(gtx, draw)
+	}
+	k.chipW[0] = d.Size.X
+	return d
+}
+
+// cmpFrame pads the floating composer box over the chat's Surface sheet.
 func (c *chatView) cmpFrame(gtx C, th *theme.Theme, w layout.Widget) D {
-	m := op.Record(gtx.Ops)
-	d := layout.Inset{Left: 10, Right: 10, Top: 8, Bottom: 10}.Layout(gtx, func(gtx C) D {
+	return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 12}.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return w(gtx)
 	})
-	call := m.Stop()
-	paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: d.Size}.Op())
-	call.Add(gtx.Ops)
-	return d
 }
 
 // strip is the 34dp queued line: a clock, the count and the oldest text;
 // red with an alert when a message was not sent. A non-nil open puts Open
 // screen at its end.
 func strip(gtx C, th *theme.Theme, bold, rest string, bad bool, open *widget.Clickable) D {
-	col, ic := th.Readable(th.Blue, th.Bg), icClock
+	col, ic := th.Readable(th.Blue, th.Surface), icClock
 	if bad {
-		col, ic = th.Readable(th.Red, th.Bg), icAlert
+		col, ic = th.Readable(th.Red, th.Surface), icAlert
 	}
 	return layout.Inset{Left: 6, Right: 6, Bottom: 6}.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.Y = gtx.Dp(28)
@@ -592,25 +949,24 @@ func strip(gtx C, th *theme.Theme, bold, rest string, bad bool, open *widget.Cli
 	})
 }
 
-// msgBox is the rounded box around the field and toolbar: a focus ring
-// with a halo while the keyboard is up, and a dimmer fill when disabled.
+// msgBox is the floating 28dp rounded box around the field and toolbar,
+// on SurfaceSecondary with a SurfaceElevated border and floating shadow.
 func msgBox(gtx C, th *theme.Theme, focused, off bool, w layout.Widget) D {
 	m := op.Record(gtx.Ops)
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	d := w(gtx)
 	call := m.Stop()
-	rect, r := image.Rectangle{Max: d.Size}, gtx.Dp(18)
-	fill, ring := th.Surface, th.BorderSubtle
+	rect, r := image.Rectangle{Max: d.Size}, gtx.Dp(28)
+	fill, ring := th.SurfaceSecondary, th.SurfaceElevated
 	if off {
-		fill = theme.Mix(th.Bg, th.Surface, 0.55)
+		fill = theme.Mix(th.Surface, th.SurfaceSecondary, 0.55)
 	}
 	if focused && !off {
-		ring = theme.Mix(th.Surface, th.Primary, 0.7)
+		ring = theme.Mix(th.SurfaceSecondary, th.Primary, 0.7)
 		halo := gtx.Dp(3)
-		paint.FillShape(gtx.Ops, alpha(th.Primary, 0.22), clip.UniformRRect(rect.Inset(-halo), r+halo).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, alpha(th.Primary, 0.2), clip.UniformRRect(rect.Inset(-halo), r+halo).Op(gtx.Ops))
 	}
-	paint.FillShape(gtx.Ops, ring, clip.UniformRRect(rect, r).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, fill, clip.UniformRRect(rect.Inset(1), r-1).Op(gtx.Ops))
+	kit.Surface(gtx, rect, r, kit.Floating, ring, fill)
 	call.Add(gtx.Ops)
 	return d
 }
@@ -625,9 +981,9 @@ func alpha(c color.NRGBA, a float32) color.NRGBA {
 // the editor, which brings up the soft keyboard.
 func (k *composer) drawField(gtx C, th *theme.Theme, hint string) D {
 	return k.field.Layout(gtx, func(gtx C) D {
-		return layout.Inset{Left: 16, Right: 16, Top: 12, Bottom: 2}.Layout(gtx, func(gtx C) D {
+		return layout.Inset{Left: 18, Right: 18, Top: 14, Bottom: 8}.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			gtx.Constraints.Min.Y = gtx.Dp(32)
+			gtx.Constraints.Min.Y = gtx.Dp(24)
 			gtx.Constraints.Max.Y = gtx.Dp(6 * 23)
 			col := th.Fg
 			if k.sending {
@@ -638,15 +994,15 @@ func (k *composer) drawField(gtx C, th *theme.Theme, hint string) D {
 					if k.ed.Len() > 0 {
 						return D{}
 					}
-					return label(gtx, th, th.UIFont, 16.5, th.TextQuiet, 1, hint)
+					return label(gtx, th, th.UIFont, 15.5, th.Muted, 1, hint)
 				}),
 				layout.Stacked(func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return k.ed.Layout(gtx, th.Shaper, th.UIFont, 16.5, colorOp(gtx, col), colorOp(gtx, theme.Mix(th.Surface, th.Primary, 0.35)))
+					return k.ed.Layout(gtx, th.Shaper, th.UIFont, 15.5, colorOp(gtx, col), colorOp(gtx, theme.Mix(th.SurfaceSecondary, th.Primary, 0.35)))
 				}),
 			)
 			if d.Size.Y >= gtx.Constraints.Max.Y {
-				fade(gtx, th.Surface, image.Pt(d.Size.X, gtx.Dp(22)))
+				fade(gtx, th.SurfaceSecondary, image.Pt(d.Size.X, gtx.Dp(22)))
 			}
 			return d
 		})
@@ -662,34 +1018,34 @@ func fade(gtx C, col color.NRGBA, size image.Point) {
 	paint.PaintOp{}.Add(gtx.Ops)
 }
 
-// sendButton is the 44dp round button in a 48dp hit area: arrow-up, a
-// clock to queue, or a spinner while sending.
+// sendButton is the 38dp round button in a 40x44dp hit area inside the box:
+// arrow-up, a clock to queue, a square to stop, or a spinner while sending.
 func sendButton(gtx C, th *theme.Theme, c *widget.Clickable, st sendState) D {
 	live := st == sendReady || st == sendQueue || st == sendStop
 	draw := func(gtx C) D {
-		hit, s := gtx.Dp(48), gtx.Dp(44)
-		o := (hit - s) / 2
-		rect := image.Rect(o, o, o+s, o+s)
+		hitW, hitH, s := gtx.Dp(40), gtx.Dp(44), gtx.Dp(38)
+		ox, oy := (hitW-s)/2, (hitH-s)/2
+		rect := image.Rect(ox, oy, ox+s, oy+s)
 		var fill, fg, ring color.NRGBA
 		switch st {
 		case sendIdle:
-			fill, fg = th.SurfaceSecondary, th.TextQuiet
+			fill, fg = th.SurfaceElevated, th.Muted
 		case sendReady:
 			fill, fg = th.Primary, th.OnPrimary
 			if c.Pressed() {
 				fill = theme.Mix(th.Primary, color.NRGBA{A: 0xff}, 0.22)
-				halo := gtx.Dp(4)
+				halo := gtx.Dp(3)
 				paint.FillShape(gtx.Ops, alpha(th.Primary, 0.25), clip.Ellipse(rect.Inset(-halo)).Op(gtx.Ops))
 			}
 		case sendQueue:
-			fill, fg, ring = theme.Mix(th.Surface, th.Primary, 0.24), th.Readable(th.Blue, th.Surface), theme.Mix(th.Surface, th.Primary, 0.7)
+			fill, fg, ring = theme.Mix(th.SurfaceSecondary, th.Primary, 0.24), th.Readable(th.Blue, th.SurfaceSecondary), theme.Mix(th.SurfaceSecondary, th.Primary, 0.7)
 			if c.Pressed() {
-				fill = theme.Mix(th.Surface, th.Primary, 0.4)
+				fill = theme.Mix(th.SurfaceSecondary, th.Primary, 0.4)
 			}
 		case sendSending:
-			fill, fg = theme.Mix(th.Surface, th.Primary, 0.55), th.OnPrimary
+			fill, fg = theme.Mix(th.SurfaceSecondary, th.Primary, 0.55), th.OnPrimary
 		case sendOff:
-			fg, ring = theme.Mix(th.Bg, th.TextQuiet, 0.55), th.BorderStrong
+			fg, ring = theme.Mix(th.SurfaceSecondary, th.TextQuiet, 0.55), th.BorderStrong
 		case sendStop:
 			fill, fg = th.Fg, th.Bg
 			if c.Pressed() {
@@ -703,161 +1059,33 @@ func sendButton(gtx C, th *theme.Theme, c *widget.Clickable, st sendState) D {
 				w = gtx.Dp(1)
 			}
 			if fill.A == 0 {
-				fill = th.Surface
+				fill = th.SurfaceSecondary
 			}
 			paint.FillShape(gtx.Ops, fill, clip.Ellipse(rect.Inset(w)).Op(gtx.Ops))
 		} else {
 			paint.FillShape(gtx.Ops, fill, clip.Ellipse(rect).Op(gtx.Ops))
 		}
-		is := gtx.Dp(22)
-		off := op.Offset(image.Pt((hit-is)/2, (hit-is)/2)).Push(gtx.Ops)
+		is := gtx.Dp(20)
+		off := op.Offset(image.Pt((hitW-is)/2, (hitH-is)/2)).Push(gtx.Ops)
 		switch st {
 		case sendQueue:
-			glyph(gtx, icClock, 22, fg)
+			glyph(gtx, icClock, 20, fg)
 		case sendSending:
-			spinner(gtx, 22, fg)
+			spinner(gtx, 20, fg)
 		case sendStop:
-			sq, r := gtx.Dp(14), gtx.Dp(3)
+			sq, r := gtx.Dp(13), gtx.Dp(3)
 			o := (is - sq) / 2
 			paint.FillShape(gtx.Ops, fg, clip.UniformRRect(image.Rect(o, o, o+sq, o+sq), r).Op(gtx.Ops))
 		default:
-			glyph(gtx, icUp, 22, fg)
+			glyph(gtx, icUp, 20, fg)
 		}
 		off.Pop()
-		return D{Size: image.Pt(hit, hit)}
+		return D{Size: image.Pt(hitW, hitH)}
 	}
 	if !live {
 		return draw(gtx)
 	}
 	return c.Layout(gtx, draw)
-}
-
-// chipRow is the chips lists offers, left to right: the model chip takes
-// what the others leave.
-func (c *chatView) chipRow(gtx C, th *theme.Theme, t remote.Tab, lists [3][]string, online bool) D {
-	k := &c.cmp
-	var row []layout.FlexChild
-	for which, l := range lists {
-		k.chipW[which] = 0
-		if len(l) == 0 {
-			continue
-		}
-		if len(row) > 0 {
-			row = append(row, layout.Rigid(layout.Spacer{Width: 2}.Layout))
-		}
-		w := func(gtx C) D { return c.chip(gtx, th, which, t, online) }
-		if which == 0 {
-			row = append(row, layout.Flexed(1, w))
-		} else {
-			row = append(row, layout.Rigid(w))
-		}
-	}
-	return midFlex(gtx, row...)
-}
-
-// chip is the model (0), effort (1) or mode (2) chip: quiet text and a
-// chevron, 36dp in a 48dp hit area, filled only while pressed or open, its
-// name capped at 132dp so the send button never moves.
-func (c *chatView) chip(gtx C, th *theme.Theme, which int, t remote.Tab, online bool) D {
-	k := &c.cmp
-	btn, what := []*widget.Clickable{&k.modelChip, &k.effChip, &k.modeChip}[which], chipWhat[which]
-	pk := k.pending(what)
-	pend := pk != nil
-	open := k.menu == what
-	name := ""
-	switch which {
-	case 0:
-		name = k.modelShown(c.currentModel(t))
-		if name == "" {
-			name = "Model"
-		}
-		if pend {
-			name = modelName(pk.value)
-		}
-	case 1:
-		name = k.effortShown(t.Effort)
-		if pend {
-			name = pk.value
-		}
-		name = chatin.EffortName(name)
-	default:
-		name = modeShort(k.modeShown(t.Mode))
-		if pend {
-			name = modeShort(pk.value)
-		}
-	}
-	gtx.Constraints.Min = image.Point{}
-	draw := func(gtx C) D {
-		h := gtx.Dp(48)
-		m := op.Record(gtx.Ops)
-		cd := layout.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
-			gtx.Constraints.Min.Y = gtx.Dp(36)
-			fg := th.Muted
-			switch {
-			case pend:
-				fg = th.Readable(th.Blue, th.Surface)
-			case online && (open || btn.Pressed()):
-				fg = th.Fg
-			}
-			return midFlex(gtx,
-				layout.Rigid(func(gtx C) D {
-					if !pend {
-						return D{}
-					}
-					return layout.Inset{Right: 7}.Layout(gtx, func(gtx C) D { return spinner(gtx, 15, fg) })
-				}),
-				layout.Rigid(func(gtx C) D {
-					// why: leave the chevron and its gap their 20dp in a narrow row
-					gtx.Constraints.Max.X = max(0, min(gtx.Constraints.Max.X-gtx.Dp(20), gtx.Dp(132)))
-					return label(gtx, th, weight(th.UIFont, font.Medium), 14.5, fg, 1, name)
-				}),
-				layout.Rigid(layout.Spacer{Width: 5}.Layout),
-				layout.Rigid(func(gtx C) D { return glyph(gtx, icDown, 15, th.TextQuiet) }),
-			)
-		})
-		call := m.Stop()
-		y := (h - cd.Size.Y) / 2
-		rect := image.Rectangle{Min: image.Pt(0, y), Max: image.Pt(cd.Size.X, y+cd.Size.Y)}
-		if online {
-			switch r := rect.Dy() / 2; {
-			case open:
-				paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Primary, 0.14), clip.UniformRRect(rect, r).Op(gtx.Ops))
-			case btn.Pressed():
-				paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(rect, r).Op(gtx.Ops))
-			}
-		}
-		o := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		o.Pop()
-		return D{Size: image.Pt(cd.Size.X, h)}
-	}
-	var d D
-	if !online {
-		st := paint.PushOpacity(gtx.Ops, 0.45)
-		d = draw(gtx)
-		st.Pop()
-	} else {
-		d = btn.Layout(gtx, draw)
-	}
-	k.chipW[which] = d.Size.X
-	return d
-}
-
-// chipWhat names each chip's setting, as picks and menus do.
-var chipWhat = [3]string{"model", "effort", "mode"}
-
-// chipX is the left edge of chip which, for its menu to open above it.
-//
-// why: the chips sit 16dp in from the screen's edge (the band's 10 and the
-// toolbar's 6), 2dp apart, the hidden ones 0 wide.
-func (k *composer) chipX(gtx C, which int) int {
-	x := gtx.Dp(16)
-	for i := range which {
-		if k.chipW[i] > 0 {
-			x += k.chipW[i] + gtx.Dp(2)
-		}
-	}
-	return x
 }
 
 // effortGlyph is five rising bars, level of them lit in col.
@@ -883,9 +1111,10 @@ func effortGlyph(gtx C, th *theme.Theme, level int, col color.NRGBA) D {
 func (c *chatView) sendDraft(env chatEnv) {
 	k := &c.cmp
 	raw := k.ed.Text()
+	expanded := k.draft.Expand(raw)
 	p := model.Provider(env.Tab.Agent)
 	single := env.Tab.Chat && p == model.ProviderClaude
-	text := c.slashes.Apply(p, c.slashes.cmds, single, raw)
+	text := c.slashes.Apply(p, c.slashes.cmds, single, expanded)
 	attachment := k.attachment
 	k.sending, k.notSent = true, ""
 	pane := c.pane
@@ -925,6 +1154,7 @@ func (c *chatView) sendDraft(env chatEnv) {
 		}
 		if k.ed.Text() == raw {
 			k.ed.SetText("")
+			k.draft.Clear()
 			c.slashes.ResetPicks()
 		}
 		if c.data.Has(pend) { // else the transcript showed it before this answer
@@ -973,8 +1203,8 @@ func (c *chatView) firePick(env chatEnv) {
 	})
 }
 
-// menus draws the open model, effort or mode menu over a scrim, above its chip,
-// or the field's Paste, with the composer's top at top.
+// menus draws the open picker sheet (combined Model & Effort, Mode,
+// Attach, or Paste) over a scrim, anchored above the composer at top.
 func (c *chatView) menus(gtx C, th *theme.Theme, env chatEnv, top int) {
 	k := &c.cmp
 	if k.menu == "" {
@@ -984,26 +1214,24 @@ func (c *chatView) menus(gtx C, th *theme.Theme, env chatEnv, top int) {
 		k.menu = ""
 		return
 	}
-	var values []string
-	var width unit.Dp
-	which := 0
-	current := ""
 	lists := chipLists(env.Tab, env.Models, env.Efforts)
 	switch k.menu {
+	case "model", "effort":
+		c.modelEffortSheet(gtx, th, env, top, lists[0], lists[1])
+		return
+	case "attach":
+		c.attachMenu(gtx, th, env, top)
+		return
+	}
+	var values []string
+	var width unit.Dp
+	which := 2
+	current := ""
+	switch k.menu {
 	case "paste":
-		values, width = []string{"Paste"}, 160
-	case "model":
-		values, width, current = lists[0], 268, k.modelShown(c.currentModel(env.Tab))
-		if p := k.pending("model"); p != nil {
-			current = modelName(p.value)
-		}
-	case "effort":
-		values, width, which, current = lists[1], 236, 1, k.effortShown(env.Tab.Effort)
-		if p := k.pending("effort"); p != nil {
-			current = p.value
-		}
+		values, width, which = []string{"Paste"}, 160, 0
 	default:
-		values, width, which, current = lists[2], 236, 2, k.modeShown(env.Tab.Mode)
+		values, width, which, current = lists[2], 248, 2, k.modeShown(env.Tab.Mode)
 		if p := k.pending("mode"); p != nil {
 			current = p.value
 		}
@@ -1016,12 +1244,8 @@ func (c *chatView) menus(gtx C, th *theme.Theme, env chatEnv, top int) {
 			return
 		}
 		if k.item(k.menu + ":" + v).Clicked(gtx) {
-			name := v
-			if k.menu == "model" {
-				name = modelName(v)
-			}
-			if name != current || v == "default" {
-				k.choose(&pick{what: k.menu, value: v})
+			if v != current {
+				k.choose(&pick{what: "mode", value: v})
 				k.note = ""
 			}
 			k.menu = ""
@@ -1036,52 +1260,259 @@ func (c *chatView) menus(gtx C, th *theme.Theme, env chatEnv, top int) {
 	m := op.Record(gtx.Ops)
 	g := gtx
 	g.Constraints = layout.Exact(image.Pt(gtx.Dp(width), 0))
-	g.Constraints.Max.Y = top
+	g.Constraints.Max.Y = max(gtx.Dp(80), top-gtx.Dp(12))
 	d := layout.UniformInset(6).Layout(g, func(gtx C) D {
 		gtx.Constraints.Min.Y = 0
 		children := []layout.FlexChild{layout.Rigid(func(gtx C) D {
 			if k.menu == "paste" {
 				return D{}
 			}
-			title := []string{"Model", "Effort", "Mode"}[which]
 			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 6}.Layout(gtx, func(gtx C) D {
-				return label(gtx, th, weight(th.UIFont, font.SemiBold), 13, th.Muted, 1, title)
+				return label(gtx, th, weight(th.UIFont, font.SemiBold), 13, th.Muted, 1, "Permission mode")
 			})
 		})}
 		for _, v := range values {
 			v := v
-			on := false
-			name, note := v, ""
-			switch {
-			case k.menu == "paste":
-			case which == 0:
-				name, note = modelName(v), modelNote(v, c.currentModel(env.Tab))
-				on = v != "default" && name == current
-			case which == 2:
+			name, on := v, false
+			if k.menu != "paste" {
 				name, on = chatin.ModeName(v), v == current
-			default:
-				name, on = chatin.EffortName(v), v == current
 			}
 			children = append(children, layout.Rigid(func(gtx C) D {
-				return menuItem(gtx, th, k.item(k.menu+":"+v), which, v, name, note, on)
+				return menuItem(gtx, th, k.item(k.menu+":"+v), which, v, name, "", on)
 			}))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 	call := m.Stop()
-	x := k.chipX(gtx, which)
-	if k.menu == "paste" {
-		x = gtx.Dp(10)
+	x := gtx.Dp(12)
+	if k.menu == "mode" && env.Attach {
+		x = gtx.Dp(12 + 44 + 6)
 	}
-	anchor := image.Rect(x, top, x+k.chipW[which], top+gtx.Dp(48))
-	p := kit.Place(anchor, d.Size, image.Rectangle{Max: gtx.Constraints.Max}, kit.BelowStart, gtx.Dp(6), gtx.Dp(10))
+	anchor := image.Rect(x, top, x+gtx.Dp(44), top+gtx.Dp(48))
+	p := kit.Place(anchor, d.Size, image.Rectangle{Max: gtx.Constraints.Max}, kit.BelowStart, gtx.Dp(6), gtx.Dp(12))
 	defer op.Offset(p).Push(gtx.Ops).Pop()
-	rect := image.Rectangle{Max: d.Size}
-	kit.Surface(gtx, rect, gtx.Dp(theme.RadiusCard), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	kit.Surface(gtx, image.Rectangle{Max: d.Size}, gtx.Dp(20), kit.Floating, th.BorderStrong, th.SurfaceElevated)
 	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
-	// why: a tap on the menu header or padding must not reach the scrim under it.
 	(&widget.Clickable{}).Layout(gtx, func(gtx C) D { return D{Size: d.Size} })
 	call.Add(gtx.Ops)
+}
+
+// attachMenu draws the + picture menu (Choose picture / Paste picture).
+func (c *chatView) attachMenu(gtx C, th *theme.Theme, env chatEnv, top int) {
+	k := &c.cmp
+	if k.item("attach:choose").Clicked(gtx) {
+		k.menu = ""
+		c.pickPicture(env, false)
+		gtx.Execute(op.InvalidateCmd{})
+		return
+	}
+	if k.item("attach:paste").Clicked(gtx) {
+		k.menu = ""
+		c.pickPicture(env, true)
+		gtx.Execute(op.InvalidateCmd{})
+		return
+	}
+	k.scrim.Layout(gtx, func(gtx C) D {
+		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		return D{Size: gtx.Constraints.Max}
+	})
+	m := op.Record(gtx.Ops)
+	g := gtx
+	g.Constraints = layout.Exact(image.Pt(gtx.Dp(224), 0))
+	g.Constraints.Max.Y = max(gtx.Dp(80), top-gtx.Dp(12))
+	d := layout.UniformInset(6).Layout(g, func(gtx C) D {
+		gtx.Constraints.Min.Y = 0
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx C) D {
+				return attachMenuItem(gtx, th, k.item("attach:choose"), "image", "Choose picture")
+			}),
+			layout.Rigid(func(gtx C) D {
+				return attachMenuItem(gtx, th, k.item("attach:paste"), "clipboard", "Paste picture")
+			}),
+		)
+	})
+	call := m.Stop()
+	anchor := image.Rect(gtx.Dp(12), top, gtx.Dp(56), top+gtx.Dp(48))
+	p := kit.Place(anchor, d.Size, image.Rectangle{Max: gtx.Constraints.Max}, kit.BelowStart, gtx.Dp(6), gtx.Dp(12))
+	defer op.Offset(p).Push(gtx.Ops).Pop()
+	kit.Surface(gtx, image.Rectangle{Max: d.Size}, gtx.Dp(20), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
+	(&widget.Clickable{}).Layout(gtx, func(gtx C) D { return D{Size: d.Size} })
+	call.Add(gtx.Ops)
+}
+
+func attachMenuItem(gtx C, th *theme.Theme, b *widget.Clickable, icon, name string) D {
+	return b.Layout(gtx, func(gtx C) D {
+		m := op.Record(gtx.Ops)
+		d := layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(48))
+			return midFlex(gtx,
+				layout.Rigid(func(gtx C) D { return glyph(gtx, icon, 18, th.Muted) }),
+				layout.Rigid(layout.Spacer{Width: 12}.Layout),
+				layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 15.5, th.Fg, 1, name) }),
+			)
+		})
+		call := m.Stop()
+		if b.Pressed() {
+			paint.FillShape(gtx.Ops, theme.Mix(th.SurfaceElevated, th.Fg, 0.08), clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(10)).Op(gtx.Ops))
+		}
+		call.Add(gtx.Ops)
+		return d
+	})
+}
+
+// modelEffortSheet draws the single combined sheet holding both the Model
+// picker and the Effort picker above the floating composer box.
+func (c *chatView) modelEffortSheet(gtx C, th *theme.Theme, env chatEnv, top int, models, efforts []string) {
+	k := &c.cmp
+	curModel := k.modelShown(c.currentModel(env.Tab))
+	if p := k.pending("model"); p != nil {
+		curModel = modelName(p.value)
+	}
+	curEffort := k.effortShown(env.Tab.Effort)
+	if p := k.pending("effort"); p != nil {
+		curEffort = p.value
+	}
+	for _, v := range models {
+		if k.item("model:" + v).Clicked(gtx) {
+			if modelName(v) != curModel || v == "default" {
+				k.choose(&pick{what: "model", value: v})
+				k.note = ""
+			}
+			k.menu = ""
+			gtx.Execute(op.InvalidateCmd{})
+			return
+		}
+	}
+	for _, v := range efforts {
+		if k.item("effort:" + v).Clicked(gtx) {
+			if v != curEffort {
+				k.choose(&pick{what: "effort", value: v})
+				k.note = ""
+			}
+			k.menu = ""
+			gtx.Execute(op.InvalidateCmd{})
+			return
+		}
+	}
+	k.scrim.Layout(gtx, func(gtx C) D {
+		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		return D{Size: gtx.Constraints.Max}
+	})
+	var rows []layout.Widget
+	if len(models) > 0 {
+		rows = append(rows, func(gtx C) D {
+			return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 4}.Layout(gtx, func(gtx C) D {
+				return label(gtx, th, weight(th.UIFont, font.SemiBold), 13, th.Muted, 1, "Model")
+			})
+		})
+		for _, v := range models {
+			v := v
+			name, note := modelName(v), modelNote(v, c.currentModel(env.Tab))
+			on := v != "default" && name == curModel
+			rows = append(rows, func(gtx C) D {
+				return menuItem(gtx, th, k.item("model:"+v), 0, v, name, note, on)
+			})
+		}
+	}
+	if len(models) > 0 && len(efforts) > 0 {
+		rows = append(rows, func(gtx C) D {
+			return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx C) D {
+				return divider(gtx, th.BorderSubtle)
+			})
+		})
+	}
+	if len(efforts) > 0 {
+		rows = append(rows, func(gtx C) D {
+			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 8}.Layout(gtx, func(gtx C) D {
+				return label(gtx, th, weight(th.UIFont, font.SemiBold), 13, th.Muted, 1, "Effort")
+			})
+		})
+		var pills []layout.Widget
+		for _, v := range efforts {
+			v := v
+			on := v == curEffort
+			pills = append(pills, func(gtx C) D {
+				return effortPill(gtx, th, k.item("effort:"+v), v, on)
+			})
+		}
+		rows = append(rows, func(gtx C) D {
+			return layout.Inset{Left: 10, Right: 10, Bottom: 6}.Layout(gtx, func(gtx C) D {
+				return wrap(gtx, 8, pills)
+			})
+		})
+	}
+	margin := gtx.Dp(12)
+	w := max(gtx.Dp(240), gtx.Constraints.Max.X-2*margin)
+	avail := max(gtx.Dp(120), top-gtx.Dp(pillClear)-gtx.Dp(12))
+	k.menuList.Axis = layout.Vertical
+	m := op.Record(gtx.Ops)
+	g := gtx
+	g.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, avail)}
+	d := layout.UniformInset(8).Layout(g, func(gtx C) D {
+		gtx.Constraints.Min.Y = 0
+		return k.menuList.Layout(gtx, len(rows), func(gtx C, i int) D {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return rows[i](gtx)
+		})
+	})
+	call := m.Stop()
+	y := max(gtx.Dp(pillClear), top-d.Size.Y-gtx.Dp(8))
+	defer op.Offset(image.Pt(margin, y)).Push(gtx.Ops).Pop()
+	kit.Surface(gtx, image.Rectangle{Max: d.Size}, gtx.Dp(24), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	defer clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(24)).Push(gtx.Ops).Pop()
+	// why: a tap on the sheet padding must not reach the scrim under it.
+	(&widget.Clickable{}).Layout(gtx, func(gtx C) D { return D{Size: d.Size} })
+	call.Add(gtx.Ops)
+}
+
+// effortPill is a 44dp-hit selectable pill for an effort level in the
+// combined Model & Effort sheet.
+func effortPill(gtx C, th *theme.Theme, b *widget.Clickable, value string, on bool) D {
+	return b.Layout(gtx, func(gtx C) D {
+		hit, pillH := gtx.Dp(44), gtx.Dp(36)
+		m := op.Record(gtx.Ops)
+		cd := layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min.Y = pillH
+			fg := th.Fg
+			barCol := th.Muted
+			if on {
+				fg = th.Readable(th.Primary, th.SurfaceElevated)
+				barCol = fg
+			}
+			return midFlex(gtx,
+				layout.Rigid(func(gtx C) D {
+					return effortGlyph(gtx, th, effortLevel(value), barCol)
+				}),
+				layout.Rigid(layout.Spacer{Width: 7}.Layout),
+				layout.Rigid(func(gtx C) D {
+					f := th.UIFont
+					if on {
+						f = weight(f, font.SemiBold)
+					}
+					return label(gtx, th, f, 14, fg, 1, chatin.EffortName(value))
+				}),
+			)
+		})
+		call := m.Stop()
+		y := (hit - cd.Size.Y) / 2
+		rect := image.Rectangle{Min: image.Pt(0, y), Max: image.Pt(cd.Size.X, y+cd.Size.Y)}
+		fill, ring := th.SurfaceSecondary, th.BorderSubtle
+		switch {
+		case b.Pressed():
+			fill = theme.Mix(th.SurfaceElevated, th.Fg, 0.1)
+		case on:
+			fill = theme.Mix(th.SurfaceElevated, th.Primary, 0.18)
+			ring = theme.Mix(th.SurfaceElevated, th.Primary, 0.65)
+		}
+		rr := rect.Dy() / 2
+		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(rect, rr).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(rect.Inset(1), max(0, rr-1)).Op(gtx.Ops))
+		o := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		o.Pop()
+		return D{Size: image.Pt(cd.Size.X, hit)}
+	})
 }
 
 // menuItem is a 52dp row of a menu: the effort glyph or nothing, the name
