@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -206,11 +207,11 @@ func TestWorkspaceImageConcurrencyAndQueueFull(t *testing.T) {
 	d, sock, stop := runDaemon(t, f, func(*Options) {})
 	defer stop()
 
-	started := make(chan string, 10)
+	const accepted = maxImageDecodes + maxImageQueue // 2 running + 32 waiting = 34
+	const total = accepted + 1                       // 35th is rejected
+	started := make(chan string, accepted)
 	release := make(chan struct{})
 	var active, peak atomic.Int32
-	d.imgQueue.maxConc = 2
-	d.imgQueue.maxWait = 2
 	d.imgQueue.run = func(req proto.WorkspaceImage) proto.WorkspaceImageResult {
 		cur := active.Add(1)
 		for {
@@ -226,13 +227,15 @@ func TestWorkspaceImageConcurrencyAndQueueFull(t *testing.T) {
 	}
 
 	c := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui"})
-	// Send 5 requests: 2 run concurrently, 2 wait in queue, 5th fails immediately with queue full.
-	for _, p := range []string{"a.png", "b.png", "c.png", "d.png", "e.png"} {
-		c.send(proto.WorkspaceImage{Workspace: "w1", Path: p})
+	// Send 35 requests: 2 run concurrently, 32 wait in queue, 35th fails immediately with queue full.
+	paths := make([]string, total)
+	for i := range total {
+		paths[i] = fmt.Sprintf("img-%02d.png", i+1)
+		c.send(proto.WorkspaceImage{Workspace: "w1", Path: paths[i]})
 	}
 
 	// Wait for the 2 concurrent workers to start.
-	for range 2 {
+	for range maxImageDecodes {
 		select {
 		case <-started:
 		case <-time.After(2 * time.Second):
@@ -240,7 +243,8 @@ func TestWorkspaceImageConcurrencyAndQueueFull(t *testing.T) {
 		}
 	}
 
-	// The 5th request should fail immediately while workers are still blocked.
+	// The 35th request should fail immediately while workers are still blocked.
+	rejectedPath := paths[total-1]
 	got := map[string]proto.WorkspaceImageResult{}
 	deadline := time.After(2 * time.Second)
 	for len(got) == 0 {
@@ -256,17 +260,17 @@ func TestWorkspaceImageConcurrencyAndQueueFull(t *testing.T) {
 			t.Fatal("expected immediate queue-full error while workers are blocked")
 		}
 	}
-	if r, ok := got["e.png"]; !ok || !strings.Contains(r.Err, "queue full") {
-		t.Fatalf("expected queue-full error for e.png, got %+v", got)
+	if r, ok := got[rejectedPath]; !ok || !strings.Contains(r.Err, "queue full") {
+		t.Fatalf("expected queue-full error for %s, got %+v", rejectedPath, got)
 	}
-	if p := peak.Load(); p > 2 {
-		t.Fatalf("concurrent decodes peaked at %d, want <= 2", p)
+	if p := peak.Load(); p > maxImageDecodes {
+		t.Fatalf("concurrent decodes peaked at %d, want <= %d", p, maxImageDecodes)
 	}
 
-	// Unblock workers; all 4 accepted requests should finish.
+	// Unblock workers; all 34 accepted requests should finish.
 	close(release)
 	deadline = time.After(5 * time.Second)
-	for len(got) < 5 {
+	for len(got) < total {
 		select {
 		case m, ok := <-c.in:
 			if !ok {
@@ -276,16 +280,16 @@ func TestWorkspaceImageConcurrencyAndQueueFull(t *testing.T) {
 				got[r.Path] = r
 			}
 		case <-deadline:
-			t.Fatalf("timed out waiting for remaining replies; got %d/5: %+v", len(got), got)
+			t.Fatalf("timed out waiting for remaining replies; got %d/%d", len(got), total)
 		}
 	}
-	for _, p := range []string{"a.png", "b.png", "c.png", "d.png"} {
+	for _, p := range paths[:accepted] {
 		if r := got[p]; r.Err != "" || string(r.Data) != "ok" {
 			t.Fatalf("reply for %s = %+v, want ok", p, r)
 		}
 	}
-	if p := peak.Load(); p > 2 {
-		t.Fatalf("concurrent decodes peaked at %d, want <= 2", p)
+	if p := peak.Load(); p > maxImageDecodes {
+		t.Fatalf("concurrent decodes peaked at %d, want <= %d", p, maxImageDecodes)
 	}
 }
 

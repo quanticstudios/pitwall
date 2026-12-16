@@ -53,11 +53,39 @@ type wsImageKey struct {
 
 type formImg struct {
 	mu      sync.Mutex
+	gen     uint64 // monotonic load generation; stale async decodes drop out
 	fetched bool
 	loaded  bool
 	op      paint.ImageOp
 	size    image.Point
 	err     string
+}
+
+func (fi *formImg) nextGen() uint64 {
+	fi.mu.Lock()
+	defer fi.mu.Unlock()
+	fi.gen++
+	return fi.gen
+}
+
+// set records a decoded image or error on fi if gen still matches the latest
+// generation (or gen == 0 to supersede any in-flight load atomically). It
+// reports whether visible state changed.
+func (fi *formImg) set(gen uint64, img image.Image, errMsg string) bool {
+	fi.mu.Lock()
+	defer fi.mu.Unlock()
+	if gen == 0 {
+		fi.gen++
+	} else if gen != fi.gen {
+		return false
+	}
+	if errMsg != "" || img == nil {
+		changed := !fi.loaded || fi.err != errMsg || fi.size != (image.Point{})
+		fi.op, fi.size, fi.err, fi.loaded = paint.ImageOp{}, image.Point{}, errMsg, true
+		return changed
+	}
+	fi.op, fi.size, fi.err, fi.loaded = paint.NewImageOp(img), img.Bounds().Size(), "", true
+	return true
 }
 
 type formUI struct {
@@ -591,18 +619,19 @@ func formHasImages(f *form.Form) bool {
 
 // loadFormImg runs load (in a goroutine when the window has an invalidate
 // callback, or inline in headless tests), stores the decoded image or error on
-// fi, calls onLoaded if set, and asks the window to redraw.
+// fi if no newer load superseded it, calls onLoaded if set, and asks the window
+// to redraw.
 func (u *ui) loadFormImg(fi *formImg, load func() (image.Image, error), onLoaded func()) {
+	gen := fi.nextGen()
 	run := func() {
 		img, err := load()
-		fi.mu.Lock()
+		var errMsg string
 		if err != nil {
-			fi.op, fi.size, fi.err = paint.ImageOp{}, image.Point{}, err.Error()
-		} else {
-			fi.op, fi.size, fi.err = paint.NewImageOp(img), img.Bounds().Size(), ""
+			errMsg = err.Error()
 		}
-		fi.loaded = true
-		fi.mu.Unlock()
+		if !fi.set(gen, img, errMsg) {
+			return
+		}
 		if onLoaded != nil {
 			onLoaded()
 		}
@@ -623,11 +652,7 @@ func (u *ui) applyRemoteImage(fi *formImg, res proto.WorkspaceImageResult, maxW 
 		return
 	}
 	if res.Err != "" {
-		fi.mu.Lock()
-		changed := !fi.loaded || fi.err != res.Err || fi.size != (image.Point{})
-		fi.op, fi.size, fi.err, fi.loaded = paint.ImageOp{}, image.Point{}, res.Err, true
-		fi.mu.Unlock()
-		if changed && onLoaded != nil {
+		if fi.set(0, nil, res.Err) && onLoaded != nil {
 			onLoaded()
 		}
 		return
@@ -647,7 +672,7 @@ func (u *ui) pollRemoteImage(fi *formImg, wsID, src string, maxW int) {
 		return
 	}
 	res, ok := u.workspaceImage(wsID, src, maxW, 0)
-	if !ok {
+	if !ok || res.Unchanged {
 		return
 	}
 	fi.mu.Lock()

@@ -36,8 +36,6 @@ type imageJob struct {
 
 type imageQueue struct {
 	mu      sync.Mutex
-	maxConc int // 0 uses maxImageDecodes
-	maxWait int // 0 uses maxImageQueue
 	running int
 	wait    []imageJob
 	run     func(proto.WorkspaceImage) proto.WorkspaceImageResult // nil uses d.workspaceImage
@@ -48,20 +46,18 @@ type imageQueue struct {
 func (d *Daemon) queueWorkspaceImage(ctx context.Context, req proto.WorkspaceImage, send func(proto.WorkspaceImageResult)) {
 	q := &d.imgQueue
 	q.mu.Lock()
-	maxConc := cmp.Or(q.maxConc, maxImageDecodes)
-	maxWait := cmp.Or(q.maxWait, maxImageQueue)
 	run := q.run
 	if run == nil {
 		run = d.workspaceImage
 	}
 	job := imageJob{ctx: ctx, req: req, send: send}
-	if q.running < maxConc {
+	if q.running < maxImageDecodes {
 		q.running++
 		q.mu.Unlock()
 		go q.worker(job, run)
 		return
 	}
-	if len(q.wait) < maxWait {
+	if len(q.wait) < maxImageQueue {
 		q.wait = append(q.wait, job)
 		q.mu.Unlock()
 		return

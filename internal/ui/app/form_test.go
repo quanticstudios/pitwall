@@ -404,3 +404,74 @@ func TestFormRemoteWorkspaceImage(t *testing.T) {
 		t.Fatalf("cached remote form images re-requested: before=%d after=%d", before, len(rf.calls))
 	}
 }
+
+// An older asynchronous decode finishing after a newer decode or a newer remote
+// error must not overwrite the newer image state or fire onLoaded.
+func TestFormImgOutOfOrderAsyncDecode(t *testing.T) {
+	u := &ui{invalidate: func() {}}
+	fi := &formImg{}
+
+	// Case 1: older decode finishes after a newer decode already stored 30x20.
+	oldStarted := make(chan struct{})
+	releaseOld := make(chan struct{})
+	oldLoaded := make(chan struct{}, 1)
+	u.loadFormImg(fi, func() (image.Image, error) {
+		close(oldStarted)
+		<-releaseOld
+		return image.NewNRGBA(image.Rect(0, 0, 10, 10)), nil
+	}, func() { oldLoaded <- struct{}{} })
+	<-oldStarted
+
+	newLoaded := make(chan struct{}, 1)
+	u.loadFormImg(fi, func() (image.Image, error) {
+		return image.NewNRGBA(image.Rect(0, 0, 30, 20)), nil
+	}, func() { newLoaded <- struct{}{} })
+	select {
+	case <-newLoaded:
+	case <-time.After(2 * time.Second):
+		t.Fatal("newer decode did not finish")
+	}
+
+	close(releaseOld)
+	select {
+	case <-oldLoaded:
+		t.Fatal("stale decode fired onLoaded after newer decode finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+	fi.mu.Lock()
+	gotSize, gotErr := fi.size, fi.err
+	fi.mu.Unlock()
+	if gotSize != image.Pt(30, 20) || gotErr != "" {
+		t.Fatalf("after stale decode: size=%v err=%q, want 30x20 and empty error", gotSize, gotErr)
+	}
+
+	// Case 2: older decode finishes after a newer remote error cleared the image.
+	old2Started := make(chan struct{})
+	releaseOld2 := make(chan struct{})
+	old2Loaded := make(chan struct{}, 1)
+	u.loadFormImg(fi, func() (image.Image, error) {
+		close(old2Started)
+		<-releaseOld2
+		return image.NewNRGBA(image.Rect(0, 0, 12, 12)), nil
+	}, func() { old2Loaded <- struct{}{} })
+	<-old2Started
+
+	errNotified := false
+	u.applyRemoteImage(fi, proto.WorkspaceImageResult{Err: "image not found"}, 480, func() { errNotified = true })
+	if !errNotified {
+		t.Fatal("applyRemoteImage error did not call onLoaded")
+	}
+
+	close(releaseOld2)
+	select {
+	case <-old2Loaded:
+		t.Fatal("stale decode fired onLoaded after newer error")
+	case <-time.After(50 * time.Millisecond):
+	}
+	fi.mu.Lock()
+	gotSize, gotErr = fi.size, fi.err
+	fi.mu.Unlock()
+	if gotSize != (image.Point{}) || gotErr != "image not found" {
+		t.Fatalf("after stale decode over error: size=%v err=%q, want zero and %q", gotSize, gotErr, "image not found")
+	}
+}
