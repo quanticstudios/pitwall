@@ -432,7 +432,8 @@ type Daemon struct {
 	prog    map[string]*paneProgram
 	progSeq atomic.Uint64
 
-	mon monitor // Monitor tabs' sampler, see monitor.go
+	mon      monitor    // Monitor tabs' sampler, see monitor.go
+	imgQueue imageQueue // bounds concurrent workspace image decodes, see workspace_image.go
 }
 
 // New loads state from store.Path() with store.Open, which sets aside a file
@@ -1281,6 +1282,10 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if a, ok := m.(proto.AgentAvatar); ok {
 			c.queue(d.agentAvatar(a)) // a reply to this client alone
+			continue
+		}
+		if w, ok := m.(proto.WorkspaceImage); ok {
+			d.queueWorkspaceImage(connCtx, w, func(res proto.WorkspaceImageResult) { c.queue(res) })
 			continue
 		}
 		if r, ok := m.(proto.Skillshare); ok {

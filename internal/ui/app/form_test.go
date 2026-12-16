@@ -196,11 +196,11 @@ func TestFormSignOffImageAndButtons(t *testing.T) {
 	if fu == nil || fu.f == nil {
 		t.Fatal("sign-off form did not render")
 	}
-	fi := fu.imgs[shot]
+	fi := fu.imgs[wsImageKey{path: shot}]
 	if fi == nil || !fi.loaded || fi.size != image.Pt(16, 12) {
 		t.Fatalf("loaded screenshot = %+v, want 16x12", fi)
 	}
-	miss := fu.imgs[filepath.Join(dir, "design", "missing.png")]
+	miss := fu.imgs[wsImageKey{path: filepath.Join(dir, "design", "missing.png")}]
 	if miss == nil || !miss.loaded || miss.err == "" {
 		t.Fatalf("missing screenshot should record an error fallback: %+v", miss)
 	}
@@ -306,5 +306,172 @@ func TestFormButtonsClickableAboveNotificationToast(t *testing.T) {
 	}
 	if len(u.doneTabs.items) != 1 {
 		t.Fatalf("notification toast was clicked through the open form: items=%d", len(u.doneTabs.items))
+	}
+}
+
+type remoteImageFake struct {
+	hostFake
+	calls   []proto.WorkspaceImage
+	replies map[wsImageKey]proto.WorkspaceImageResult
+}
+
+func (f *remoteImageFake) WorkspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool) {
+	f.calls = append(f.calls, proto.WorkspaceImage{Workspace: ws, Path: path, MaxWidth: maxWidth, ModTime: modTime})
+	r, ok := f.replies[wsImageKey{remote: true, ws: ws, path: path}]
+	if !ok {
+		return proto.WorkspaceImageResult{}, false
+	}
+	if modTime != 0 && r.Err == "" && r.ModTime != 0 && modTime == r.ModTime {
+		return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, ModTime: r.ModTime, Unchanged: true}, true
+	}
+	return r, true
+}
+
+// A form on a remote host's workspace fetches images via WorkspaceImage instead
+// of reading local disk, shows a loading state until replied, decodes and caches
+// the picture, and records errors for missing files.
+func TestFormRemoteWorkspaceImage(t *testing.T) {
+	t.Cleanup(func() { shownHost = "" })
+	fb := NewFakeBackend()
+	rf := &remoteImageFake{hostFake: hostFake{fb}, replies: map[wsImageKey]proto.WorkspaceImageResult{}}
+	u := &ui{b: rf, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}}
+	var r input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: gl.Exact(image.Pt(1280, 800)), Now: time.Now()}
+		u.layout(gtx)
+		r.Frame(&ops)
+	}
+	st := fb.State()
+	u.nav.switchSession(&st, "s2") // calm-heron on box; first workspace is w9
+	frame()
+	if u.hostOf(u.nav.workspace) != "box" {
+		t.Fatalf("workspace %q host = %q, want box", u.nav.workspace, u.hostOf(u.nav.workspace))
+	}
+	wsID := u.nav.workspace
+	spec := `<form title="Design sign-off">
+  <image src="design/card.png" label="design/card.png"/>
+  <image src="design/missing.png" label="design/missing.png"/>
+  <button id="build">Build it</button>
+</form>`
+	fb.AddForm(model.Form{ID: "so-remote", WorkspaceID: wsID, PaneID: u.nav.focused(), Spec: spec, Title: "Design sign-off", Waits: true})
+
+	// Frame 1: replies pending -> images stay loading and request WorkspaceImage.
+	frame()
+	fu := u.forms["so-remote"]
+	if fu == nil || fu.f == nil {
+		t.Fatal("remote sign-off form did not render")
+	}
+	if len(rf.calls) != 2 {
+		t.Fatalf("expected 2 WorkspaceImage calls, got %+v", rf.calls)
+	}
+	for _, c := range rf.calls {
+		if c.Workspace != wsID || c.MaxWidth != 1280 {
+			t.Fatalf("unexpected request %+v", c)
+		}
+	}
+	cardKey := wsImageKey{remote: true, ws: wsID, path: "design/card.png"}
+	missKey := wsImageKey{remote: true, ws: wsID, path: "design/missing.png"}
+	if fi := fu.imgs[cardKey]; fi == nil || fi.loaded {
+		t.Fatalf("card.png before reply = %+v, want loading", fi)
+	}
+
+	// Deliver replies: valid PNG for card.png and an error for missing.png.
+	img := image.NewNRGBA(image.Rect(0, 0, 16, 12))
+	img.Set(0, 0, color.NRGBA{R: 120, G: 200, B: 80, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	rf.replies[cardKey] = proto.WorkspaceImageResult{Workspace: wsID, Path: "design/card.png", MaxWidth: 1280, Data: buf.Bytes(), ModTime: 100}
+	rf.replies[missKey] = proto.WorkspaceImageResult{Workspace: wsID, Path: "design/missing.png", MaxWidth: 1280, Err: "image not found"}
+
+	// Frame 2: decodes card.png and records error on missing.png.
+	frame()
+	if fi := fu.imgs[cardKey]; fi == nil || !fi.loaded || fi.err != "" || fi.size != image.Pt(16, 12) {
+		t.Fatalf("card.png after reply = %+v, want 16x12", fi)
+	}
+	if fi := fu.imgs[missKey]; fi == nil || !fi.loaded || fi.err != "image not found" {
+		t.Fatalf("missing.png after reply = %+v, want error", fi)
+	}
+
+	// Frame 3: cached in fu.imgs, so no additional backend requests are made.
+	before := len(rf.calls)
+	frame()
+	if len(rf.calls) != before {
+		t.Fatalf("cached remote form images re-requested: before=%d after=%d", before, len(rf.calls))
+	}
+}
+
+// An older asynchronous decode finishing after a newer decode or a newer remote
+// error must not overwrite the newer image state or fire onLoaded.
+func TestFormImgOutOfOrderAsyncDecode(t *testing.T) {
+	u := &ui{invalidate: func() {}}
+	fi := &formImg{}
+
+	// Case 1: older decode finishes after a newer decode already stored 30x20.
+	oldStarted := make(chan struct{})
+	releaseOld := make(chan struct{})
+	oldLoaded := make(chan struct{}, 1)
+	u.loadFormImg(fi, func() (image.Image, error) {
+		close(oldStarted)
+		<-releaseOld
+		return image.NewNRGBA(image.Rect(0, 0, 10, 10)), nil
+	}, func() { oldLoaded <- struct{}{} })
+	<-oldStarted
+
+	newLoaded := make(chan struct{}, 1)
+	u.loadFormImg(fi, func() (image.Image, error) {
+		return image.NewNRGBA(image.Rect(0, 0, 30, 20)), nil
+	}, func() { newLoaded <- struct{}{} })
+	select {
+	case <-newLoaded:
+	case <-time.After(2 * time.Second):
+		t.Fatal("newer decode did not finish")
+	}
+
+	close(releaseOld)
+	select {
+	case <-oldLoaded:
+		t.Fatal("stale decode fired onLoaded after newer decode finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+	fi.mu.Lock()
+	gotSize, gotErr := fi.size, fi.err
+	fi.mu.Unlock()
+	if gotSize != image.Pt(30, 20) || gotErr != "" {
+		t.Fatalf("after stale decode: size=%v err=%q, want 30x20 and empty error", gotSize, gotErr)
+	}
+
+	// Case 2: older decode finishes after a newer remote error cleared the image.
+	old2Started := make(chan struct{})
+	releaseOld2 := make(chan struct{})
+	old2Loaded := make(chan struct{}, 1)
+	u.loadFormImg(fi, func() (image.Image, error) {
+		close(old2Started)
+		<-releaseOld2
+		return image.NewNRGBA(image.Rect(0, 0, 12, 12)), nil
+	}, func() { old2Loaded <- struct{}{} })
+	<-old2Started
+
+	errNotified := false
+	u.applyRemoteImage(fi, proto.WorkspaceImageResult{Err: "image not found"}, 480, func() { errNotified = true })
+	if !errNotified {
+		t.Fatal("applyRemoteImage error did not call onLoaded")
+	}
+
+	close(releaseOld2)
+	select {
+	case <-old2Loaded:
+		t.Fatal("stale decode fired onLoaded after newer error")
+	case <-time.After(50 * time.Millisecond):
+	}
+	fi.mu.Lock()
+	gotSize, gotErr = fi.size, fi.err
+	fi.mu.Unlock()
+	if gotSize != (image.Point{}) || gotErr != "image not found" {
+		t.Fatalf("after stale decode over error: size=%v err=%q, want zero and %q", gotSize, gotErr, "image not found")
 	}
 }

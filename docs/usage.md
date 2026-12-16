@@ -1843,7 +1843,7 @@ The markup is a small XML subset in the spirit of tuios's TML. The root is
 | `<button>` | `id`, `cancel` | A button; `cancel` makes it cancel |
 | `<progress>` | `label`, `value`, `max` | A progress bar (`max` 100 unless set); its text replaces the percent |
 | `<status>` | `label`, `state` | A status line with a dot: `idle`, `run`, `ok`, `warn` or `fail` |
-| `<image>` | `src`, `label` | A local screenshot image resolved relative to the tab's folder |
+| `<image>` | `src`, `label` | A screenshot image resolved relative to the tab's folder (fetched from the owning daemon for tabs on another host) |
 
 A form without fields or buttons is a dashboard. It sits in the tab's top
 right corner and leaves the keys to the panes, and it never marks the tab

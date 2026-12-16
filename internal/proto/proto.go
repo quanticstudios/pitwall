@@ -378,7 +378,13 @@ const Version = 18
 // Level 145 added Workspace.AutoSettleOptOut.
 //
 // Level 146 added SetTabInbox.Only for single-field inbox updates.
-const Level = 146
+//
+// Level 147 added WorkspaceImage and WorkspaceImageResult for reading images
+// inside a workspace on another host.
+const Level = 147
+
+// WorkspaceImageLevel added WorkspaceImage and WorkspaceImageResult.
+const WorkspaceImageLevel = 147
 
 // CacheRecapLevel is the level that added CacheRecap.
 const CacheRecapLevel = 131
@@ -705,6 +711,8 @@ const ProfileLevel = 35
 // knows. A client sends msg only to a daemon at that Level or above.
 func Since(msg any) int {
 	switch m := msg.(type) {
+	case WorkspaceImage, WorkspaceImageResult:
+		return WorkspaceImageLevel
 	case CouncilStart, CouncilStop, CouncilSend:
 		return CouncilLevel
 	case SyncRemoteDev:
@@ -1275,6 +1283,32 @@ type AgentAvatarResult struct {
 	Data []byte
 }
 
+// WorkspaceImage asks the daemon that owns Workspace for an image at Path
+// (relative to the workspace's folder, or within it), downscaled to at most
+// MaxWidth pixels wide (default and cap 1280). When ModTime is non-zero and
+// matches the file's modification time (UnixNano), the daemon replies with
+// Unchanged true and no Data. The daemon answers this client alone with a
+// WorkspaceImageResult.
+type WorkspaceImage struct {
+	Workspace string
+	Path      string
+	MaxWidth  int
+	ModTime   int64
+}
+
+// WorkspaceImageResult answers WorkspaceImage with re-encoded PNG bytes in
+// Data and the file's ModTime (UnixNano), Unchanged when ModTime matched,
+// or Err when the image cannot be served.
+type WorkspaceImageResult struct {
+	Workspace string
+	Path      string
+	MaxWidth  int
+	Data      []byte
+	ModTime   int64
+	Unchanged bool
+	Err       string
+}
+
 // Image asks for the pixels of an image a frame of Pane places
 // (vt.Placement.Image). The daemon answers this client alone with an
 // ImageResult. A window asks once per key: keys never name other pixels.
@@ -1773,6 +1807,7 @@ var Messages = []any{
 	CacheRecap{},
 	AgentAvatar{}, AgentAvatarResult{},
 	CouncilStart{}, CouncilStop{}, CouncilSend{},
+	WorkspaceImage{}, WorkspaceImageResult{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon

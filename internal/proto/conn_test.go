@@ -215,6 +215,8 @@ func allMessages() []any {
 			Rounds: 2, Programs: map[string]string{"claude": "/usr/bin/claude"}},
 		CouncilStop{WorkspaceID: "w"},
 		CouncilSend{WorkspaceID: "w"},
+		WorkspaceImage{Workspace: "w", Path: "design/card.png", MaxWidth: 1280, ModTime: 12345},
+		WorkspaceImageResult{Workspace: "w", Path: "design/card.png", MaxWidth: 1280, Data: []byte("png"), ModTime: 12345, Unchanged: true, Err: ""},
 	}
 }
 

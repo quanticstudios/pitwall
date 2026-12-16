@@ -14,7 +14,6 @@ import (
 	"gioui.org/io/key"
 	gl "gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/paint"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
@@ -47,11 +46,12 @@ type fleetUI struct {
 	modes    map[string]fleet.Mode
 	lastMode fleet.Mode
 	initMode bool
-	// thumbs are the sign-off screenshots by path, while the view is
+	// thumbs are the sign-off screenshots by wsImageKey, while the view is
 	// open; thumbsLoaded counts the decoded ones, so the frame cache sees
 	// them arrive.
-	thumbs       map[string]thumb
-	thumbsLoaded atomic.Int64
+	thumbs          map[wsImageKey]*thumb
+	inspectedThumbs []wsImageKey // remote thumbs of the currently inspected sign-off
+	thumbsLoaded    atomic.Int64
 
 	shownWorker    *panel.Worker
 	shownInspect   fleet.Inspect
@@ -239,7 +239,8 @@ func (u *ui) closeFleet() {
 	if onTab {
 		u.nav.peek = ""
 	}
-	u.fleet.shownWorker, u.fleet.thumbs = nil, nil
+	u.fleet.shownWorker, u.fleet.thumbs, u.fleet.inspectedThumbs = nil, nil, nil
+	u.fleet.cacheValid = false
 	u.fleet.view.ClearFilter()
 	switch u.fleet.back {
 	case "crew":
@@ -297,6 +298,9 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 	}
 	u.fleetMessages(gtx)
 	f, workers := u.fleetFrame(st, gtx.Now)
+	if at := u.fleetThumbWakeup(); !at.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: at})
+	}
 	if u.fleet.initMode {
 		u.fleet.initMode = false
 		u.fleet.view.SetMode(u.fleet.openMode(f.Graph))
@@ -597,6 +601,18 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		selFeed = u.crewFeed(st, sel, invalidate)
 	}
 	feedTurns, feedSubs, feedLast := crewFeedSig(selFeed)
+	for k, c := range u.fleet.thumbs {
+		if k.remote && c.checking {
+			u.pollRemoteThumb(k, c, now)
+		}
+	}
+	thumbDue := false
+	for _, k := range u.fleet.inspectedThumbs {
+		if c := u.fleet.thumbs[k]; c != nil && !c.checking && remoteThumbDue(c, now) {
+			thumbDue = true
+			break
+		}
+	}
 	key := fleetCacheKey{
 		version:    st.Version,
 		hostSig:    hostsSig(u.hosts),
@@ -619,10 +635,11 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		feedLast:   feedLast,
 		thumbs:     u.fleet.thumbsLoaded.Load(),
 	}
-	if st.Version != 0 && u.fleet.cacheValid && u.fleet.cacheKey == key && !now.IsZero() && now.Sub(u.fleet.cacheAt) >= 0 && now.Sub(u.fleet.cacheAt) < time.Second {
+	if !thumbDue && st.Version != 0 && u.fleet.cacheValid && u.fleet.cacheKey == key && !now.IsZero() && now.Sub(u.fleet.cacheAt) >= 0 && now.Sub(u.fleet.cacheAt) < time.Second {
 		return u.fleet.cacheFrame, u.fleet.cacheWorkers
 	}
 	u.fleet.cacheBuilds++
+	u.fleet.inspectedThumbs = nil
 	fs := fleetState(st, u.nav.session)
 	g := graph.Build(graph.Input{State: fs, Settings: u.cfg, Now: now})
 	orchestrators := g.Orchestrators
@@ -663,7 +680,7 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		if id == u.fleet.view.Selected {
 			f.Crew[id] = crew.BuildItems(own, selFeed, now)
 			f.Inspect = u.inspect(&row, l, g, fs)
-			f.Inspect.SignOff = u.signOff(&fs, w)
+			f.Inspect.SignOff = u.signOff(&fs, w, now)
 		} else if len(own) > 0 {
 			f.Crew[id] = crew.BuildItems(own, nil, now)
 		}
@@ -743,9 +760,13 @@ func firstLine(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// remoteThumbRevalidate is how long a cached remote sign-off thumbnail is kept
+// before rechecking its modification time with the owning daemon.
+const remoteThumbRevalidate = 2 * time.Second
+
 // signOff is tab w's pending designer sign-off for the inspector, its
 // screenshots loading in the background; nil for none.
-func (u *ui) signOff(fs *model.State, w *model.Workspace) *fleet.SignOff {
+func (u *ui) signOff(fs *model.State, w *model.Workspace, now time.Time) *fleet.SignOff {
 	so := w.Lane.SignOff
 	if so == nil || w.Lane.PendingAdvance != nil {
 		return nil
@@ -753,8 +774,9 @@ func (u *ui) signOff(fs *model.State, w *model.Workspace) *fleet.SignOff {
 	out := &fleet.SignOff{Next: so.NextAgent, Summary: so.Summary, Spec: so.Spec,
 		Open: slices.ContainsFunc(fs.Forms, func(f model.Form) bool { return f.ID == signOffForm(w.ID) })}
 	dir := signOffDir(fs, w)
+	remote := u.hostOf(w.ID) != "" || Host != ""
 	for _, src := range so.Images {
-		out.Thumbs = append(out.Thumbs, u.signOffThumb(mdview.Resolve(src, dir), u.hostOf(w.ID) != "" || Host != ""))
+		out.Thumbs = append(out.Thumbs, u.signOffThumb(w.ID, dir, src, remote, so.OpenedAt, now))
 	}
 	return out
 }
@@ -765,58 +787,124 @@ func signOffDir(fs *model.State, w *model.Workspace) string {
 	return cmp.Or(w.Path, fs.LivePath(*w))
 }
 
-// thumb is a sign-off screenshot as decoded from its file at mod.
+// thumb is a sign-off screenshot as decoded from its file at mod, or fetched
+// and conditionally revalidated against modNano from a remote daemon.
 type thumb struct {
-	mod time.Time
-	img *formImg
+	mod       time.Time
+	modNano   int64
+	openedAt  time.Time
+	checkedAt time.Time
+	checking  bool
+	img       *formImg
 }
 
-// signOffThumb is the screenshot at path, decoded in the background once
-// per change to the file; only its name until then, when it cannot be
-// read, or when it is on a remote machine.
-func (u *ui) signOffThumb(path string, remote bool) fleet.Thumb {
-	t := fleet.Thumb{Name: filepath.Base(path)}
-	if remote || !filepath.IsAbs(path) {
-		return t // shortcut: the files are on another machine; show names until the daemon serves pictures
+// remoteThumbDue reports whether c's remote thumbnail should be revalidated at now.
+func remoteThumbDue(c *thumb, now time.Time) bool {
+	return now.IsZero() || c.checkedAt.IsZero() || now.Sub(c.checkedAt) < 0 || now.Sub(c.checkedAt) >= remoteThumbRevalidate
+}
+
+// fleetThumbWakeup is the earliest revalidation deadline among the currently
+// inspected sign-off's remote thumbnails, or zero when none are waiting on a timer.
+func (u *ui) fleetThumbWakeup() time.Time {
+	var next time.Time
+	for _, k := range u.fleet.inspectedThumbs {
+		c := u.fleet.thumbs[k]
+		if c == nil || c.checking || c.checkedAt.IsZero() {
+			continue
+		}
+		at := c.checkedAt.Add(remoteThumbRevalidate)
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	return next
+}
+
+// pollRemoteThumb advances an in-flight remote thumbnail fetch or revalidation.
+func (u *ui) pollRemoteThumb(k wsImageKey, c *thumb, now time.Time) {
+	if !c.checking {
+		return
+	}
+	res, ok := u.workspaceImage(k.ws, k.path, 480, c.modNano)
+	if !ok {
+		return
+	}
+	if res.Unchanged {
+		if c.modNano != 0 {
+			c.checking = false
+			c.checkedAt = now
+		}
+		return
+	}
+	c.checking = false
+	c.checkedAt = now
+	if res.Err != "" {
+		c.modNano = 0
+	} else {
+		c.modNano = res.ModTime
+	}
+	u.applyRemoteImage(c.img, res, 480, func() { u.fleet.thumbsLoaded.Add(1) })
+}
+
+// signOffThumb is the screenshot at src, decoded in the background once per
+// change to a local file or fetched and revalidated from wsID's daemon for a
+// remote workspace.
+func (u *ui) signOffThumb(wsID, dir, src string, remote bool, openedAt, now time.Time) fleet.Thumb {
+	src = strings.TrimSpace(src)
+	base := filepath.Base(filepath.FromSlash(src))
+	t := fleet.Thumb{Name: base}
+	if strings.Contains(src, "://") {
+		return t
 	}
 	if u.fleet.thumbs == nil {
-		u.fleet.thumbs = map[string]thumb{}
+		u.fleet.thumbs = map[wsImageKey]*thumb{}
 	}
-	var mod time.Time
-	if st, err := os.Stat(path); err == nil {
-		mod = st.ModTime()
-	}
-	c, ok := u.fleet.thumbs[path]
-	fi := c.img
-	if !ok || !c.mod.Equal(mod) {
-		fi = &formImg{}
-		u.fleet.thumbs[path] = thumb{mod: mod, img: fi}
-		load := func() {
-			img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 480)
-			fi.mu.Lock()
-			if err != nil {
-				fi.err = err.Error()
-			} else {
-				fi.op, fi.size = paint.NewImageOp(img), img.Bounds().Size()
-			}
-			fi.loaded = true
-			fi.mu.Unlock()
-			u.fleet.thumbsLoaded.Add(1)
-			if u.invalidate != nil {
-				u.invalidate()
-			}
+	var fi *formImg
+	if remote {
+		key := wsImageKey{remote: true, ws: wsID, path: src}
+		u.fleet.inspectedThumbs = append(u.fleet.inspectedThumbs, key)
+		c := u.fleet.thumbs[key]
+		if c == nil {
+			c = &thumb{openedAt: openedAt, img: &formImg{}, checking: true}
+			u.fleet.thumbs[key] = c
+		} else if !c.checking && (!c.openedAt.Equal(openedAt) || remoteThumbDue(c, now)) {
+			c.openedAt = openedAt
+			c.checking = true
 		}
-		if u.invalidate != nil {
-			go load()
+		u.pollRemoteThumb(key, c, now)
+		fi = c.img
+	} else {
+		path := mdview.Resolve(src, dir)
+		if !filepath.IsAbs(path) {
+			return t
+		}
+		var mod time.Time
+		if st, err := os.Stat(path); err == nil {
+			mod = st.ModTime()
+		}
+		key := wsImageKey{path: path}
+		c := u.fleet.thumbs[key]
+		if c == nil || !c.mod.Equal(mod) {
+			fi = &formImg{}
+			u.fleet.thumbs[key] = &thumb{mod: mod, img: fi}
+			u.loadFormImg(fi, func() (image.Image, error) {
+				return mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 480)
+			}, func() { u.fleet.thumbsLoaded.Add(1) })
 		} else {
-			load()
+			fi = c.img
 		}
 	}
 	fi.mu.Lock()
 	defer fi.mu.Unlock()
-	if fi.loaded && fi.err == "" {
-		t.Img, t.Size = fi.op, fi.size
+	if !fi.loaded {
+		t.Name = "Loading " + base + "…"
+		return t
 	}
+	if fi.err != "" {
+		t.Name = base + ": " + fi.err
+		return t
+	}
+	t.Img, t.Size = fi.op, fi.size
 	return t
 }
 

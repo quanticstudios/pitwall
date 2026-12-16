@@ -49,6 +49,7 @@ type backend struct {
 	texts     map[string]proto.TextResult         // per pane, a Text reply not yet taken
 	icons     map[string]*proto.FaviconResult     // per folder, the daemon's FaviconResult, nil while it is out
 	avatars   map[string]*proto.AgentAvatarResult // per avatar hash, the daemon's AgentAvatarResult, nil while it is out
+	wsImgs    map[wsImageKey]*wsImgState          // per workspace image key, in-flight state and buffered reply
 	pastes    map[string]proto.PasteImageResult   // per pane, a PasteImage reply not yet taken
 	sends     map[string]proto.SendResult         // per pane, a SendResult not yet taken
 	imgs      images                              // the images frames place
@@ -97,6 +98,24 @@ type backend struct {
 	peak    int       // the longest queue since then
 }
 
+// wsImageKey keys an in-flight or ready WorkspaceImageResult on backend.
+type wsImageKey struct {
+	ws, path string
+	maxWidth int
+}
+
+// wsImgState tracks in-flight and buffered WorkspaceImage replies for one key.
+type wsImgState struct {
+	inFlight int                         // requests sent on the current connection without a reply yet
+	waiting  bool                        // a caller is polling for a reply
+	wantMod  int64                       // caller's cached ModTime; 0 means caller needs full image bytes
+	res      *proto.WorkspaceImageResult // ready reply for caller
+}
+
+func (s *wsImgState) accepts(m proto.WorkspaceImageResult) bool {
+	return !m.Unchanged || (s.wantMod != 0 && m.ModTime == s.wantMod)
+}
+
 // errNotConnected is Send's error before the first connection.
 var errNotConnected = errors.New("not connected to the daemon")
 
@@ -108,7 +127,7 @@ var errOlderDaemon = errors.New("the daemon is older than this window")
 // tab $PITWALL_ATTACH names. With c nil it starts disconnected.
 func newBackend(c *proto.Conn, session string) *backend {
 	b := &backend{conn: c, changed: make(chan struct{}, 1), focus: make(chan proto.FocusSession, 1), retry: make(chan struct{}, 1),
-		frames: map[string]proto.Frame{}, view: map[string]bool{}, waits: map[string]chan struct{}{}, found: map[string]proto.SearchResult{}, texts: map[string]proto.TextResult{}, icons: map[string]*proto.FaviconResult{}, avatars: map[string]*proto.AgentAvatarResult{}, pastes: map[string]proto.PasteImageResult{}, sends: map[string]proto.SendResult{}, chatReq: map[string][]any{}, chatOut: map[string][]chatin.Result{}, outWake: make(chan struct{}, 1), done: make(chan struct{})}
+		frames: map[string]proto.Frame{}, view: map[string]bool{}, waits: map[string]chan struct{}{}, found: map[string]proto.SearchResult{}, texts: map[string]proto.TextResult{}, icons: map[string]*proto.FaviconResult{}, avatars: map[string]*proto.AgentAvatarResult{}, wsImgs: map[wsImageKey]*wsImgState{}, pastes: map[string]proto.PasteImageResult{}, sends: map[string]proto.SendResult{}, chatReq: map[string][]any{}, chatOut: map[string][]chatin.Result{}, outWake: make(chan struct{}, 1), done: make(chan struct{})}
 	if c == nil {
 		b.outErr = errNotConnected
 		close(b.done)
@@ -122,19 +141,20 @@ func newBackend(c *proto.Conn, session string) *backend {
 }
 
 var (
-	_ app.Focuser      = (*backend)(nil)
-	_ app.Linker       = (*backend)(nil)
-	_ app.Finder       = (*backend)(nil)
-	_ app.Worktreer    = (*backend)(nil)
-	_ app.Texter       = (*backend)(nil)
-	_ app.Viewer       = (*backend)(nil)
-	_ app.Chatter      = (*backend)(nil)
-	_ app.Monitorer    = (*backend)(nil)
-	_ app.Imager       = (*backend)(nil)
-	_ app.Iconer       = (*backend)(nil)
-	_ app.Avatarer     = (*backend)(nil)
-	_ app.SendReporter = (*backend)(nil)
-	_ app.Snapshotter  = (*backend)(nil)
+	_ app.Focuser         = (*backend)(nil)
+	_ app.Linker          = (*backend)(nil)
+	_ app.Finder          = (*backend)(nil)
+	_ app.Worktreer       = (*backend)(nil)
+	_ app.Texter          = (*backend)(nil)
+	_ app.Viewer          = (*backend)(nil)
+	_ app.Chatter         = (*backend)(nil)
+	_ app.Monitorer       = (*backend)(nil)
+	_ app.Imager          = (*backend)(nil)
+	_ app.Iconer          = (*backend)(nil)
+	_ app.Avatarer        = (*backend)(nil)
+	_ app.WorkspaceImager = (*backend)(nil)
+	_ app.SendReporter    = (*backend)(nil)
+	_ app.Snapshotter     = (*backend)(nil)
 )
 
 func (b *backend) State() model.State {
@@ -514,6 +534,7 @@ func (b *backend) attach(conn *proto.Conn, initial proto.StateMsg) {
 	b.dialing = false
 	maps.DeleteFunc(b.icons, func(_ string, r *proto.FaviconResult) bool { return r == nil }) // asked of the old connection: ask again
 	maps.DeleteFunc(b.avatars, func(_ string, r *proto.AgentAvatarResult) bool { return r == nil })
+	clear(b.wsImgs)
 	b.imgs.forget()
 	b.link = app.Link{Epoch: b.link.Epoch + 1, Level: initial.Level, Build: initial.Build, RTT: b.link.RTT}
 	first := b.session == "" && !b.guest
@@ -747,6 +768,24 @@ func (b *backend) recvLoop() {
 			}
 		case proto.AgentAvatarResult:
 			b.avatars[m.Hash] = &m
+		case proto.WorkspaceImageResult:
+			key := wsImageKey{m.Workspace, m.Path, m.MaxWidth}
+			s := b.wsImgs[key]
+			if s == nil {
+				b.mu.Unlock()
+				continue
+			}
+			if s.inFlight > 0 {
+				s.inFlight--
+			}
+			if !s.waiting || !s.accepts(m) {
+				if s.inFlight == 0 && s.res == nil {
+					delete(b.wsImgs, key)
+				}
+				b.mu.Unlock()
+				continue
+			}
+			s.res = &m
 		case proto.Frame:
 			b.frames[m.Pane] = m
 			if w := b.waits[m.Pane]; w != nil {
@@ -861,6 +900,71 @@ func (b *backend) AgentAvatar(hash string) (proto.AgentAvatarResult, bool) {
 		}
 	}
 	return proto.AgentAvatarResult{}, false
+}
+
+// WorkspaceImage implements app.WorkspaceImager: asks the daemon once per
+// connection until a reply arrives, then hands it over once so a reopened form
+// or refreshed view reads updated files.
+func (b *backend) WorkspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool) {
+	if ws == "" || path == "" {
+		return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, Err: "invalid image path"}, true
+	}
+	key := wsImageKey{ws, path, maxWidth}
+	b.mu.Lock()
+	if b.link.Epoch > 0 && b.link.Level < proto.WorkspaceImageLevel {
+		b.mu.Unlock()
+		return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, Err: "daemon does not support remote images"}, true
+	}
+	if b.wsImgs == nil {
+		b.wsImgs = map[wsImageKey]*wsImgState{}
+	}
+	s := b.wsImgs[key]
+	if s != nil && s.res != nil {
+		r := *s.res
+		s.res = nil
+		if !r.Unchanged || (modTime != 0 && r.ModTime == modTime) {
+			s.waiting, s.wantMod = false, 0
+			if s.inFlight == 0 {
+				delete(b.wsImgs, key)
+			}
+			b.mu.Unlock()
+			return r, true
+		}
+		// A buffered Unchanged reply cannot satisfy a caller without that image.
+		s.waiting = false
+	}
+	needSend := false
+	if s == nil {
+		s = &wsImgState{inFlight: 1, waiting: true, wantMod: modTime}
+		b.wsImgs[key] = s
+		needSend = true
+	} else if !s.waiting || s.wantMod != modTime {
+		s.inFlight++
+		s.waiting = true
+		s.wantMod = modTime
+		needSend = true
+	}
+	b.mu.Unlock()
+	if needSend {
+		if err := b.Send(proto.WorkspaceImage{Workspace: ws, Path: path, MaxWidth: maxWidth, ModTime: modTime}); err != nil {
+			b.mu.Lock()
+			if cur := b.wsImgs[key]; cur == s {
+				if s.inFlight > 0 {
+					s.inFlight--
+				}
+				if s.inFlight == 0 && s.res == nil {
+					delete(b.wsImgs, key)
+				} else if s.wantMod == modTime {
+					s.waiting = false
+				}
+			}
+			b.mu.Unlock()
+			if errors.Is(err, errOlderDaemon) {
+				return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, Err: "daemon does not support remote images"}, true
+			}
+		}
+	}
+	return proto.WorkspaceImageResult{}, false
 }
 
 // Monitor implements app.Monitorer: the daemon samples one machine, its

@@ -310,3 +310,134 @@ func TestBackendReconnects(t *testing.T) {
 		waitFor(fmt.Sprint("refused by ", c.version), func() bool { return b.Link().State == c.want })
 	}
 }
+
+// TestBackendWorkspaceImageReopenDuringRevalidation checks that an unconditional
+// fetch (modTime == 0, as after closing and reopening Fleet) never consumes an
+// Unchanged reply from an earlier conditional revalidation—whether the earlier
+// request is still in flight or already replied—and that leftover replies from
+// superseded requests are dropped instead of poisoning later revalidations.
+func TestBackendWorkspaceImageReopenDuringRevalidation(t *testing.T) {
+	gui, daemon := net.Pipe()
+	defer gui.Close()
+	defer daemon.Close()
+	b := newBackend(proto.NewConn(gui), "")
+	b.link.Level = proto.Level
+	go b.recvLoop()
+	go b.sendLoop()
+	c := proto.NewConn(daemon)
+	daemon.SetDeadline(time.Now().Add(5 * time.Second))
+
+	recvReq := func() proto.WorkspaceImage {
+		t.Helper()
+		m, err := c.Recv()
+		if err != nil {
+			t.Fatalf("daemon recv: %v", err)
+		}
+		req, ok := m.(proto.WorkspaceImage)
+		if !ok {
+			t.Fatalf("daemon got %#v, want WorkspaceImage", m)
+		}
+		return req
+	}
+	waitUntil := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+
+	// Case 1: conditional revalidation is in flight; caller closes & reopens
+	// and requests full image (modTime == 0). The Unchanged reply to the first
+	// request must be ignored and the full reply delivered.
+	if _, ok := b.WorkspaceImage("rw", "design/card.png", 480, 777); ok {
+		t.Fatal("initial conditional request unexpectedly ready")
+	}
+	if req := recvReq(); req.ModTime != 777 {
+		t.Fatalf("first req = %+v, want ModTime 777", req)
+	}
+	if _, ok := b.WorkspaceImage("rw", "design/card.png", 480, 0); ok {
+		t.Fatal("reopened unconditional request unexpectedly ready")
+	}
+	if req := recvReq(); req.ModTime != 0 {
+		t.Fatalf("reopened req = %+v, want ModTime 0", req)
+	}
+	// Daemon answers req 1 with Unchanged, then req 2 with full bytes.
+	if err := c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 480, ModTime: 777, Unchanged: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Give recvLoop a chance to process the Unchanged reply, then confirm
+	// WorkspaceImage(..., 0) does NOT return Unchanged.
+	time.Sleep(20 * time.Millisecond)
+	if r, ok := b.WorkspaceImage("rw", "design/card.png", 480, 0); ok {
+		t.Fatalf("unconditional caller got %+v from earlier conditional request", r)
+	}
+	if err := c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 480, Data: []byte("full-png"), ModTime: 777}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil("full image reply", func() bool {
+		r, ok := b.WorkspaceImage("rw", "design/card.png", 480, 0)
+		return ok && !r.Unchanged && string(r.Data) == "full-png" && r.ModTime == 777
+	})
+
+	// Case 2: Unchanged reply already arrived while Fleet was closed; reopening
+	// with modTime == 0 must discard it and send a fresh unconditional request.
+	if _, ok := b.WorkspaceImage("rw", "design/card.png", 480, 777); ok {
+		t.Fatal("second conditional request unexpectedly ready")
+	}
+	if req := recvReq(); req.ModTime != 777 {
+		t.Fatalf("second conditional req = %+v, want ModTime 777", req)
+	}
+	if err := c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 480, ModTime: 777, Unchanged: true}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-b.Changed():
+	case <-time.After(2 * time.Second):
+		t.Fatal("backend did not notify on Unchanged reply")
+	}
+	if r, ok := b.WorkspaceImage("rw", "design/card.png", 480, 0); ok {
+		t.Fatalf("unconditional caller consumed buffered Unchanged reply: %+v", r)
+	}
+	if req := recvReq(); req.ModTime != 0 {
+		t.Fatalf("fresh unconditional req = %+v, want ModTime 0", req)
+	}
+	if err := c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 480, Data: []byte("fresh-png"), ModTime: 777}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil("fresh full image reply", func() bool {
+		r, ok := b.WorkspaceImage("rw", "design/card.png", 480, 0)
+		return ok && !r.Unchanged && string(r.Data) == "fresh-png"
+	})
+
+	// Case 3: req 1 returns full modified Data before req 2 replies; leftover
+	// reply 2 must be dropped instead of answering a later revalidation.
+	if _, ok := b.WorkspaceImage("rw", "design/card.png", 480, 777); ok {
+		t.Fatal("third conditional request unexpectedly ready")
+	}
+	_ = recvReq()
+	if _, ok := b.WorkspaceImage("rw", "design/card.png", 480, 0); ok {
+		t.Fatal("unconditional upgrade unexpectedly ready")
+	}
+	_ = recvReq()
+	if err := c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 480, Data: []byte("v2-png"), ModTime: 888}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil("v2 image reply", func() bool {
+		r, ok := b.WorkspaceImage("rw", "design/card.png", 480, 0)
+		return ok && string(r.Data) == "v2-png" && r.ModTime == 888
+	})
+	// Now reply 2 arrives with nobody waiting.
+	if err := c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 480, Data: []byte("v2-png"), ModTime: 888}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	// A later revalidation must go out to the daemon, not consume the leftover reply 2.
+	if r, ok := b.WorkspaceImage("rw", "design/card.png", 480, 888); ok {
+		t.Fatalf("later revalidation consumed leftover reply: %+v", r)
+	}
+	if req := recvReq(); req.ModTime != 888 {
+		t.Fatalf("later revalidation req = %+v, want ModTime 888", req)
+	}
+}

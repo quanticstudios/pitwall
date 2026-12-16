@@ -1555,3 +1555,65 @@ func TestMultiSnapshotWaitsForMerge(t *testing.T) {
 		t.Fatalf("confirmed empty remote not in synced after merge: synced=%v", synced)
 	}
 }
+
+// TestMultiWorkspaceImageRouting checks that WorkspaceImage routes to the host
+// owning the workspace, deduplicates while in flight, consumes the reply once,
+// and reports an error immediately when the peer daemon predates WorkspaceImageLevel.
+func TestMultiWorkspaceImageRouting(t *testing.T) {
+	local, _ := localBackend(t, hostState("ls", "lw", "lp"))
+	conns := make(chan end, 1)
+	m := newMulti(local, []hostDial{{name: "box", dial: fakeDaemonAt(hostState("rs", "rw", "rp"), proto.Level, conns)}})
+	rd := <-conns
+	t.Cleanup(func() { rd.nc.Close() })
+	waitFor(t, "box up", func() bool { st := m.State(); return st.Workspace("rw") != nil })
+
+	// First call sends to box and returns in-flight; second call while in-flight does not resend.
+	if r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 0); ok || len(r.Data) != 0 {
+		t.Fatalf("first WorkspaceImage = (%+v, %v), want in-flight", r, ok)
+	}
+	if r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 0); ok || len(r.Data) != 0 {
+		t.Fatalf("second WorkspaceImage = (%+v, %v), want still in-flight", r, ok)
+	}
+	got := recv(rd)
+	req, ok := got.(proto.WorkspaceImage)
+	if !ok || req.Workspace != "rw" || req.Path != "design/card.png" || req.MaxWidth != 1280 || req.ModTime != 0 {
+		t.Fatalf("box got %#v, want WorkspaceImage{rw, design/card.png, 1280, 0}", got)
+	}
+	wantBytes := []byte("png-data")
+	if err := rd.c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 1280, Data: wantBytes, ModTime: 777}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "image result from box", func() bool {
+		r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 0)
+		return ok && r.Err == "" && r.ModTime == 777 && string(r.Data) == string(wantBytes)
+	})
+
+	// Conditional revalidation forwards ModTime and consumes an Unchanged reply.
+	if r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 777); ok {
+		t.Fatalf("revalidation WorkspaceImage = (%+v, %v), want in-flight", r, ok)
+	}
+	got = recv(rd)
+	req, ok = got.(proto.WorkspaceImage)
+	if !ok || req.ModTime != 777 {
+		t.Fatalf("box got %#v, want ModTime 777", got)
+	}
+	if err := rd.c.Send(proto.WorkspaceImageResult{Workspace: "rw", Path: "design/card.png", MaxWidth: 1280, ModTime: 777, Unchanged: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "unchanged result from box", func() bool {
+		r, ok := m.WorkspaceImage("rw", "design/card.png", 1280, 777)
+		return ok && r.Err == "" && r.Unchanged && r.ModTime == 777
+	})
+
+	// Older peer daemon answers with an error immediately instead of stalling.
+	local2, _ := localBackend(t, hostState("ls2", "lw2", "lp2"))
+	oldConns := make(chan end, 1)
+	m2 := newMulti(local2, []hostDial{{name: "oldbox", dial: fakeDaemonAt(hostState("rs2", "rw2", "rp2"), proto.WorkspaceImageLevel-1, oldConns)}})
+	oldPeer := <-oldConns
+	t.Cleanup(func() { oldPeer.nc.Close() })
+	waitFor(t, "oldbox up", func() bool { st := m2.State(); return st.Workspace("rw2") != nil })
+	r, ok := m2.WorkspaceImage("rw2", "design/card.png", 480, 0)
+	if !ok || r.Err == "" {
+		t.Fatalf("older daemon WorkspaceImage = (%+v, %v), want immediate error", r, ok)
+	}
+}

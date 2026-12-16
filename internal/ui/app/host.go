@@ -141,6 +141,21 @@ type HostAvatarer interface {
 	AgentAvatarOn(host, hash string) (proto.AgentAvatarResult, bool)
 }
 
+// WorkspaceImager is optionally implemented by a Backend: the owning daemon's
+// answer to a proto.WorkspaceImage for ws and path, asked for when wanted.
+type WorkspaceImager interface {
+	WorkspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool)
+}
+
+// workspaceImage fetches an image from the daemon that owns ws. Returns
+// (result, true) once answered or errored, or (zero, false) while in flight.
+func (u *ui) workspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool) {
+	if wi, ok := u.b.(WorkspaceImager); ok {
+		return wi.WorkspaceImage(ws, path, maxWidth, modTime)
+	}
+	return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, Err: "remote images unavailable"}, true
+}
+
 // repoIcons is the sidebar's RepoIcons: each host's lookup in a window of
 // several machines, the daemon's when the repos are on Host, nil when
 // they are all on this machine's disk.
