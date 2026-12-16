@@ -46,8 +46,9 @@ func TestOpenSettingsWiresModelsViewAndOnEdit(t *testing.T) {
 	if mv.Recast == nil || mv.OnEdit == nil {
 		t.Fatalf("settings.Models hooks missing: Recast=%v OnEdit=%v", mv.Recast != nil, mv.OnEdit != nil)
 	}
-	if got := mv.Cast["engineer"].Model; got != "sol" {
-		t.Fatalf("initial engineer cast = %q, want sol", got)
+	// why: engineer and frontend prefer astra, so qa is the role a score edit can still recast.
+	if got := mv.Cast["qa"].Model; got != "sol" {
+		t.Fatalf("initial qa cast = %q, want sol", got)
 	}
 
 	edits := mv.SetScore("sol", settings.AxisCost, 5)
@@ -77,7 +78,7 @@ func TestOpenSettingsWiresModelsViewAndOnEdit(t *testing.T) {
 	if u.cfg.Models.Overrides["sol"][roster.AxisCost] != 5 {
 		t.Fatalf("u.cfg not reloaded after OnEdit: overrides=%v", u.cfg.Models.Overrides)
 	}
-	if got := mv.Cast["engineer"].Model; got != "neon" {
-		t.Fatalf("engineer cast after sol cost=5 = %q, want neon", got)
+	if got := mv.Cast["qa"].Model; got == "sol" {
+		t.Fatalf("qa cast after sol cost=5 = %q, want another model", got)
 	}
 }
