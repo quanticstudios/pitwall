@@ -147,3 +147,34 @@ func (a *App) agentAvatar(host, hash string) (name string, data []byte, ok bool)
 	})
 	return "", nil, false
 }
+
+// tabIconDir is the synthetic icon folder for tab t on machine, or "" when t
+// carries no icon hash (outside a repo or from an older daemon).
+func tabIconDir(machine string, t remote.Tab) string {
+	if t.Icon == "" {
+		return ""
+	}
+	return phone.IconDir(machine, t.Icon, t.Repo)
+}
+
+// drawRepoIcon draws tab id's repo icon at dir scaled into a size-pixel square
+// via the sidebar's shared decode, scale and letter-tile path.
+func (a *App) drawRepoIcon(gtx C, id, dir, name string, size int) D {
+	if a.sb.RepoIcons == nil {
+		a.sb.RepoIcons = a.repoIcon
+	}
+	return a.sb.DrawRepoIcon(gtx, a.th, id, dir, name, "", size)
+}
+
+// drawAgentRepoIcon draws the project icon for an agent card or row on machine
+// at size px, returning zero dimensions when the tab has no repo or icon.
+func (a *App) drawAgentRepoIcon(gtx C, machine string, t remote.Tab, size int) D {
+	if t.Icon == "" && t.Repo == "" {
+		return D{}
+	}
+	name := t.Repo
+	if name == "" {
+		name = t.Tab
+	}
+	return a.drawRepoIcon(gtx, phone.NS(machine, t.ID), tabIconDir(machine, t), name, size)
+}

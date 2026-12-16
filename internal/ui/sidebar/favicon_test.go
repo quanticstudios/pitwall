@@ -341,3 +341,60 @@ func TestFaviconSizeCache(t *testing.T) {
 		t.Fatal("favicon rescaled/recreated ImageOp instead of reusing cached size entry")
 	}
 }
+
+func TestDrawRepoIcon(t *testing.T) {
+	th := theme.Dark()
+	red := color.NRGBA{R: 255, A: 255}
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#00ff00"/></svg>`)
+	icoBytes := ico([][]byte{bmp32(32, color.NRGBA{B: 255, A: 255})}, []int{32})
+	png256 := pngOf(t, 256, red)
+
+	ready := false
+	files := map[string][]proto.FaviconFile{
+		"png": {{Name: "icon", Data: png256}},
+		"svg": {{Name: "icon.svg", Data: svg}},
+		"ico": {{Name: "icon", Data: icoBytes}},
+	}
+	s := Sidebar{
+		RepoIcons: func(_, dir string) (proto.FaviconResult, bool) {
+			if !ready {
+				return proto.FaviconResult{Dir: dir, Root: dir}, false
+			}
+			return proto.FaviconResult{Dir: dir, Root: dir, Files: files[dir]}, true
+		},
+	}
+
+	var ops op.Ops
+	gtx := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+
+	// Before RepoIcons is ready, DrawRepoIcon falls back to the letter tile and does not cache a miss.
+	if d := s.DrawRepoIcon(gtx, th, "w1", "svg", "pitwall", "", 32); d.Size != image.Pt(32, 32) {
+		t.Fatalf("loading fallback size = %v, want 32x32", d.Size)
+	}
+	if _, cached := s.favicons["\x00svg"]; cached {
+		t.Fatal("unready icon lookup was cached")
+	}
+
+	ready = true
+	for _, dir := range []string{"png", "svg", "ico"} {
+		ops.Reset()
+		if d := s.DrawRepoIcon(gtx, th, "w1", dir, "pitwall", "", 32); d.Size != image.Pt(32, 32) {
+			t.Fatalf("%s size = %v, want 32x32", dir, d.Size)
+		}
+		f := s.favicons["\x00"+dir]
+		if f == nil || f.src == nil {
+			t.Fatalf("%s did not decode via shared path", dir)
+		}
+		if got := f.ops[32].Size(); got != image.Pt(32, 32) {
+			t.Fatalf("%s scaled ImageOp size = %v, want 32x32", dir, got)
+		}
+	}
+
+	// Zero size or unrenderable empty name with no repo returns zero dimensions.
+	if d := s.DrawRepoIcon(gtx, th, "w1", "", "--", "", 32); d.Size != (image.Point{}) {
+		t.Fatalf("no-letter fallback size = %v, want zero", d.Size)
+	}
+	if d := s.DrawRepoIcon(gtx, th, "w1", "png", "pitwall", "", 0); d.Size != (image.Point{}) {
+		t.Fatalf("zero size = %v, want zero", d.Size)
+	}
+}

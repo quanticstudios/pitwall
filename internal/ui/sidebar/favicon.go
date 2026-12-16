@@ -218,6 +218,24 @@ func (f *favicon) draw(gtx layout.Context, size int) layout.Dimensions {
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }
 
+// DrawRepoIcon draws the icon of the repo at root (for tab id, using RepoIcons
+// when set) scaled into a size-pixel rounded square, falling back to a letter
+// tile for name and colorID when no icon is available yet. Returns zero
+// dimensions when size <= 0 or neither an icon nor a letter tile applies.
+func (s *Sidebar) DrawRepoIcon(gtx layout.Context, th *theme.Theme, id, root, name, colorID string, size int) layout.Dimensions {
+	if size <= 0 {
+		return layout.Dimensions{}
+	}
+	f := s.favicon(id, root)
+	if f == nil {
+		f = letterFavicon(th, name, colorID)
+	}
+	if f == nil {
+		return layout.Dimensions{}
+	}
+	return f.draw(gtx, size)
+}
+
 // badged draws the repo's icon in the 12dp slot a row's mark takes, grown
 // to 14dp as the mark is, and the agent's mark on its lower right corner
 // on a disc of the row's color.
