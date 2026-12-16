@@ -718,7 +718,10 @@ func (c *chatView) fieldRow(gtx C, th *theme.Theme, env chatEnv, st sendState, l
 				}
 				if hasModelChip {
 					row = append(row, layout.Flexed(1, func(gtx C) D {
-						return c.modelEffortChip(gtx, th, t, hasModels, hasEfforts, env.Online)
+						// why: the slot reports its full width so Send stays at the right edge, whatever the model's name.
+						d := c.modelEffortChip(gtx, th, t, hasModels, hasEfforts, env.Online)
+						d.Size.X = gtx.Constraints.Max.X
+						return d
 					}))
 				} else {
 					row = append(row, layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Max.X, 0)} }))
