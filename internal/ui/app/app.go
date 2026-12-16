@@ -1593,11 +1593,18 @@ func (u *ui) paneView(st *model.State, id string) *paneUI {
 	p.view.CopyOnSelect = u.cfg.CopyOnSelect
 	p.view.Links = u.cfg.Links
 	pn := findPane(st, id)
-	p.view.PasteImages = pn != nil && (pn.Provider == model.ProviderClaude || pn.Provider == model.ProviderCodex)
+	p.view.PasteImages = pn != nil && pastesImages(pn.Provider)
 	p.view.HostPaste = true // save local and remote clipboard images through the daemon
 	p.view.HoldPaste = func(text string) bool { return pasteAsks(text, u.hostOf(id), id, u.moved, time.Now()) }
 	return p
 
+}
+
+// pastesImages reports whether prov's agent attaches an image whose path
+// is pasted to it; pitwall saves a clipboard image through the daemon for
+// those, so it works when the agent runs on another machine.
+func pastesImages(prov model.Provider) bool {
+	return prov == model.ProviderClaude || prov == model.ProviderCodex || prov == model.ProviderAntigravity
 }
 
 func findPane(st *model.State, id string) *model.Pane {

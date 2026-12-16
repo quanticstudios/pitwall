@@ -330,3 +330,15 @@ func TestReadDroppedImage(t *testing.T) {
 		t.Fatalf("oversize image: %v", err)
 	}
 }
+
+// TestPastesImages: Antigravity on another host cannot read the window's
+// clipboard, so its images go through the daemon as Claude Code's do.
+func TestPastesImages(t *testing.T) {
+	for prov, want := range map[model.Provider]bool{
+		model.ProviderClaude: true, model.ProviderCodex: true, model.ProviderAntigravity: true, model.ProviderTerminal: false, model.ProviderPi: false,
+	} {
+		if got := pastesImages(prov); got != want {
+			t.Errorf("pastesImages(%q) = %v, want %v", prov, got, want)
+		}
+	}
+}

@@ -1030,14 +1030,15 @@ Claude Code or Codex. Paths to markdown files (`.md`, `.markdown`) are links
 too, and they open in the [markdown reader](#markdown-reader).
 Set `links = false` under `[terminal]` to turn this off.
 
-In a pane running Claude Code or Codex, Ctrl+V and the paste key
+In a pane running Claude Code, Codex or Antigravity, Ctrl+V and the paste key
 (Ctrl+Shift+V, Cmd+V on macOS) both paste whatever is on the clipboard.
 Text goes in as a bracketed paste. When the clipboard holds an image,
 pitwall reads it with `wl-paste` on Wayland, `xclip` on X11, `osascript`
 on macOS or PowerShell on Windows. On Linux, install `wl-clipboard` or
 `xclip` for your display server. The daemon saves the image in a private
 `paste/<tab-id>` folder under pitwall's state directory and the window
-pastes its quoted path. Claude Code and Codex attach the file as an image.
+pastes its quoted path. Claude Code, Codex and Antigravity attach the file as an image,
+so this works for a tab on another host, where the agent cannot read your clipboard.
 Images may be up to 20 MiB and stay available until the tab closes, including
 when you close and reopen the window. Closing the tab removes its saved
 images. A plain shell ignores clipboard images. Ctrl+V in other programs
