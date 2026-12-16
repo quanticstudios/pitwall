@@ -108,7 +108,8 @@ func TestExtractDesignSpecAndImages(t *testing.T) {
 		t.Fatalf("ExtractDesignImages = %v, want %v", imgs, want)
 	}
 
-	xmlSpec := BuildSignOffFormSpec("ENG-3600", "Summary with <angle> & quotes.", "design/ENG-3600.md", imgs)
+	summary := "**Status.** Summary with <angle> & quotes.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+	xmlSpec := BuildSignOffFormSpec("ENG-3600", summary, "design/ENG-3600.md", imgs)
 	parsed, err := form.Parse([]byte(xmlSpec))
 	if err != nil {
 		t.Fatalf("BuildSignOffFormSpec failed form.Parse: %v\n%s", err, xmlSpec)
@@ -124,6 +125,9 @@ func TestExtractDesignSpecAndImages(t *testing.T) {
 		}
 		if it.Kind == form.Input && it.ID == "note" {
 			hasNote = true
+		}
+		if it.Kind == form.Text && (!it.Markdown || it.Text != summary) {
+			t.Fatalf("summary text = %+v, want the markdown kept line for line", it)
 		}
 	}
 	if !slices.Equal(gotImgs, want) || !hasNote {

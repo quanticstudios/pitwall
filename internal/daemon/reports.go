@@ -50,6 +50,16 @@ func parseReport(msg string) (status model.ReportStatus, line, body string) {
 	return status, cut(line, reportLineCut), cut(body, reportBodyCut)
 }
 
+// reportText is msg without its closing DONE or BLOCKED line, uncut.
+func reportText(msg string) string {
+	msg = strings.TrimSpace(msg)
+	if s, _, _ := parseReport(msg); s == model.ReportProgress {
+		return msg
+	}
+	i := strings.LastIndexByte(msg, '\n')
+	return strings.TrimSpace(msg[:max(i, 0)])
+}
+
 // firstReportLine is body's first line with words in it, its markdown
 // marks taken off.
 func firstReportLine(body string) string {

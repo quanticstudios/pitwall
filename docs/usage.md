@@ -1836,7 +1836,7 @@ The markup is a small XML subset in the spirit of tuios's TML. The root is
 
 | Element | Attributes | What it is |
 | --- | --- | --- |
-| `<text>` | | A paragraph, or several split by a blank line |
+| `<text>` | `markdown` | A paragraph, or several split by a blank line; with `markdown="true"`, markdown drawn as the reader draws it (lists, tables, code) |
 | `<input>` | `id`, `label`, `value`, `placeholder`, `lines` | A text field; `lines="3"` makes it multi-line |
 | `<choice>` | `id`, `label`, `multi` | Radio buttons, or checkboxes with `multi`, one `<option>` each (`value`, `selected`) |
 | `<button>` | `id`, `cancel` | A button; `cancel` makes it cancel |
