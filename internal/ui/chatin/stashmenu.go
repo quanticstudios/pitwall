@@ -60,13 +60,17 @@ func (c *Composer) stashRow(gtx layout.Context, th *theme.Theme, i int, s Stash)
 		semantic.LabelOp("Restore stashed draft: " + StashPreview(s)).Add(gtx.Ops)
 		h, w := gtx.Dp(32), gtx.Constraints.Max.X
 		rect := image.Rectangle{Max: image.Pt(w, h)}
+		r := gtx.Dp(theme.RadiusControl)
+		if gtx.Focused(b) {
+			kit.FocusRing(gtx, th, rect, r)
+		}
 		switch {
 		case b.Pressed():
-			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(rect, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
-		case i == c.stashSel:
-			paint.FillShape(gtx.Ops, th.SelectedBg, clip.UniformRRect(rect, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(rect, r).Op(gtx.Ops))
+		case c.stashOpen() && i == c.stashSel:
+			paint.FillShape(gtx.Ops, th.SelectedBg, clip.UniformRRect(rect, r).Op(gtx.Ops))
 		case b.Hovered():
-			paint.FillShape(gtx.Ops, th.HoverElevated, clip.UniformRRect(rect, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.HoverElevated, clip.UniformRRect(rect, r).Op(gtx.Ops))
 		}
 		// The right side first, to know what the preview may take.
 		var ws []layout.Widget

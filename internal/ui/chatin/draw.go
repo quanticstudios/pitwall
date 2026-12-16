@@ -131,6 +131,17 @@ func heading(th *theme.Theme, s string) layout.Widget {
 	}
 }
 
+// menuDivider is a 1dp rule between sections of a popover.
+func menuDivider(th *theme.Theme) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: theme.SpaceXS, Bottom: theme.SpaceXS, Left: theme.Space2XS, Right: theme.Space2XS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			size := image.Pt(gtx.Constraints.Max.X, max(1, gtx.Dp(1)))
+			paint.FillShape(gtx.Ops, th.HoverElevated, clip.Rect{Max: size}.Op())
+			return layout.Dimensions{Size: size}
+		})
+	}
+}
+
 // menuRow is a popover row: a name and a check on the current one.
 func menuRow(gtx layout.Context, th *theme.Theme, b *widget.Clickable, name string, on bool) layout.Dimensions {
 	return iconMenuRow(gtx, th, b, "", name, th.Fg, on)

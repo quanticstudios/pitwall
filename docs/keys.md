@@ -545,9 +545,10 @@ whole and fills the box once it comes, unless you edited it first.
 Stash. Ctrl+S saves the draft, its images and chips (quotes, terminal
 excerpts, pasted texts) included, and empties the box.
 Each chat keeps its 20 newest stashes across restarts, in
-`~/.local/state/pitwall/stash/`. The stash chip in the control row shows
-how many and opens the menu: newest first, a preview line, the image
-count, how long ago. Up and Down move, Enter or a click restores, Delete
+`~/.local/state/pitwall/stash/`. Stashed drafts appear at the bottom of the
+model · effort menu (and `Ctrl+S` on an empty box opens the stash menu when
+several are saved): newest first, a preview line, the image count, how long
+ago. Up and Down move, Enter or a click restores, Delete
 or Ctrl+Backspace or the x removes, Esc closes. A restore goes after any
 draft in the box and leaves the stash. On macOS it is Ctrl+S too, since
 the mac preset's Cmd+S opens the session switcher. In a pane chat the

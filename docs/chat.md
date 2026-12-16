@@ -131,14 +131,16 @@ for sign-in because it has no standalone status command.
   tracked and untracked ones, not ignored. Up and Down pick, Enter or Tab
   puts `@path` in as a chip, and a folder lists what is in it. Claude Code
   reads the file, as an `@` typed in its TUI does.
-- The **branch** chip shows the repo's branch, switched anywhere, and copies
-  it on a click.
-- **Shift+Tab** cycles the permission mode, and the mode chip opens a picker:
-  Default, Accept edits, Plan, and Bypass permissions in a chat that runs in
-  bypass. Bypass shows in red with a shield.
-- The **model** and **effort** chips show what the TUI uses and pick another.
-- The **context meter** shows how full the context window is and turns yellow
-  at 75%.
+- **Shift+Tab** cycles the permission mode, and the round **mode icon** opens
+  a picker: Default (muted circle), Accept edits (purple pencil), Plan (green
+  map), and Bypass permissions (red shield) in a chat that runs in bypass, with
+  the mode name in its tooltip.
+- The combined **model · effort** chip (`Model · Effort`, or the model alone
+  when effort is unknown) opens one menu with Model, Effort, Permissions, **Copy
+  branch** (in repos, keeping its check feedback) and any **stashed drafts**.
+- The **context meter** shows a ring alone below 75%, adds its percentage in
+  yellow from 75% and red near auto-compact, and shows the token breakdown on
+  hover.
 - **Paste or drop an image** and it shows as a thumbnail on the shelf above
   the text, with an `[Image #N]` chip in your text where it goes. Deleting
   the chip leaves the image on the shelf and in the message. The thumbnail's
@@ -527,7 +529,7 @@ questions in the TUI (Alt+T).
 
 New task starts Antigravity CLI (`agy`) as a desktop chat. pitwall runs
 `agy acp` and drives it with its ACP driver ([ACP agents](acp.md)): the
-model, effort and mode chips list agy's own models, efforts and modes and
+model · effort menu and mode icon list agy's own models, efforts and modes and
 set its options, approvals are cards
 with Allow and Deny (agy offers no Always over ACP), images go with the
 prompt, Esc stops the turn, and the chat resumes its conversation after a
@@ -548,7 +550,7 @@ edits as diffs, writes and file reads, and agy's to-do list (the `task.md`
 in its conversation folder) as the task card. agy writes a call once it is
 done, so a running command shows when it ends. The composer types into
 the TUI, Esc stops the turn, and an approval is a card whose Allow, Always
-and Deny press agy's own keys. The mode, model and effort chips read agy's
+and Deny press agy's own keys. The mode icon and model · effort chip read agy's
 footer and set them the way you would: Shift+Tab, `/model` and `/effort`.
 Answer agy's questions in the TUI (Alt+T).
 

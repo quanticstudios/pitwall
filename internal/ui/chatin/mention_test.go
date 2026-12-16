@@ -113,6 +113,8 @@ func TestBranchChip(t *testing.T) {
 	h := newHarness(t)
 	h.branch = "v030-composer"
 	h.frame()
+	h.c.modelBtn.Click()
+	h.frame()
 	h.c.branch.b.Click()
 	h.frame()
 	if len(h.copied) != 1 || h.copied[0] != "v030-composer" {
@@ -125,7 +127,7 @@ func TestBranchChip(t *testing.T) {
 	h.c.branch.b.Click()
 	h.frame()
 	if len(h.copied) != 1 {
-		t.Fatal("a chip outside a repo copied")
+		t.Fatal("a menu outside a repo copied")
 	}
 }
 

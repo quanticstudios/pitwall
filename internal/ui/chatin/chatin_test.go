@@ -602,41 +602,65 @@ func TestTranscriptKeys(t *testing.T) {
 	}
 }
 
-// TestEffortChip: the effort chip reads "Effort" while unset, the chat's
-// effort once set, and a pick at once; a pick sends ChatSet, and the
-// model popover lists no efforts.
+// TestEffortChip: model and effort share one chip ("Model · Effort", or
+// model alone when EffortsOf is nil), and its unified menu holds Model,
+// Effort (when known), Permissions, Copy branch (repos only) and stashed
+// drafts while any exist.
 func TestEffortChip(t *testing.T) {
 	for e, want := range map[string]string{"": "Effort", "default": "Effort", "high": "High", "xhigh": "Extra high", "max": "Max"} {
 		if got := EffortName(e); got != want {
 			t.Errorf("EffortName(%q) = %q, want %q", e, got, want)
 		}
 	}
+	for _, tc := range []struct {
+		p         model.Provider
+		mdl, eff  string
+		wantLabel string
+	}{
+		{model.ProviderClaude, "claude-opus-5-5", "high", "Opus 5.5 · High"},
+		{model.ProviderClaude, "claude-opus-5-5", "", "Opus 5.5 · Effort"},
+		{model.ProviderClaude, "", "", "Model · Effort"},
+		{model.ProviderAntigravity, "gemini-4-neon", "xhigh", "Gemini 4 Neon · Extra high"},
+		{model.ProviderCodex, "gpt-6.2-sol", "high", "GPT-6.2 Sol"},
+		{model.ProviderCodex, "", "", "Model"},
+	} {
+		if got := modelChipLabel(tc.p, tc.mdl, tc.eff); got != tc.wantLabel {
+			t.Errorf("modelChipLabel(%q, %q, %q) = %q, want %q", tc.p, tc.mdl, tc.eff, got, tc.wantLabel)
+		}
+	}
+
 	h := newHarness(t)
 	h.snap.Provider = model.ProviderClaude
+	h.branch = "ch-fix-race"
+	h.c.SetStashes([]Stash{{Text: "stashed idea", At: h.now}})
 	h.frame()
 	h.c.modelBtn.Click()
 	h.frame()
 	if !h.c.menu || h.c.which != &h.c.modelBtn {
-		t.Fatal("the model chip opened no model popover")
-	}
-	for k := range h.c.items {
-		if strings.HasPrefix(k, "effort:") {
-			t.Fatalf("the model popover lists %s", k)
-		}
-	}
-	h.c.effortBtn.Click()
-	h.frame()
-	if !h.c.menu || h.c.which != &h.c.effortBtn {
-		t.Fatal("the effort chip did not switch to its popover")
+		t.Fatal("the model chip opened no unified popover")
 	}
 	h.frame()
+	if h.c.items["effort:max"] == nil {
+		t.Fatal("the unified popover omitted effort items for Claude")
+	}
+	if h.c.items["mode:"+ModePlan] == nil {
+		t.Fatal("the unified popover omitted permission mode items")
+	}
+	if h.c.items["mode:"+ModeBypass] != nil {
+		t.Fatal("the unified popover listed bypass for a chat never in bypass")
+	}
+	if h.c.items["stash:0"] == nil {
+		t.Fatal("the unified popover omitted stashed drafts")
+	}
+
+	// Pick effort from the unified popover.
 	h.c.click("effort:max").Click()
 	m := h.frame()
 	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Effort: "max"}) {
 		t.Fatalf("an effort pick sent %+v", m)
 	}
 	if h.c.menu {
-		t.Fatal("the popover stayed open after a pick")
+		t.Fatal("the popover stayed open after an effort pick")
 	}
 	if got := EffortName(h.c.effort.show(deref(h.snap.Effort), h.now)); got != "Max" {
 		t.Fatalf("held label %q, want Max", got)
@@ -645,12 +669,47 @@ func TestEffortChip(t *testing.T) {
 	if got := EffortName(h.c.effort.show(deref(h.snap.Effort), h.now)); got != "High" {
 		t.Fatalf("label after the chat reports %q, want High", got)
 	}
+
+	// Pick permission mode from the unified popover.
+	h.c.modelBtn.Click()
+	h.frame()
+	h.c.click("mode:" + ModePlan).Click()
+	m = h.frame()
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Mode: ModePlan}) || h.c.menu {
+		t.Fatalf("a mode pick from the unified popover sent %+v, menu %v", m, h.c.menu)
+	}
+
+	// Restore a stashed draft from the unified popover.
+	h.c.modelBtn.Click()
+	h.frame()
+	h.c.click("stash:0").Click()
+	h.frame()
+	if h.c.Text() != "stashed idea" || len(h.c.stash) != 0 || h.c.menu {
+		t.Fatalf("stash restore from unified popover: text %q, left %d, menu %v", h.c.Text(), len(h.c.stash), h.c.menu)
+	}
+
+	// Codex has no known efforts: its unified popover omits Effort items.
+	h2 := newHarness(t)
+	h2.snap.Provider = model.ProviderCodex
+	h2.frame()
+	h2.c.modelBtn.Click()
+	h2.frame()
+	h2.frame()
+	for k := range h2.c.items {
+		if strings.HasPrefix(k, "effort:") {
+			t.Fatalf("Codex unified popover listed %s", k)
+		}
+	}
+	if h2.c.items["mode:"+ModePlan] == nil {
+		t.Fatal("Codex unified popover omitted Permissions")
+	}
 }
 
 func ptr[T any](v T) *T { return &v }
 
-// TestBypassMode: bypass reads red with a shield and its warning, and
-// Shift+Tab reaches it only in a chat that has run in it.
+// TestBypassMode: bypass reads red with a shield and its warning, default
+// uses a muted circle, each mode puts its name in the tooltip, and
+// Shift+Tab reaches bypass only in a chat that has run in it.
 func TestBypassMode(t *testing.T) {
 	th := theme.Dark()
 	if ModeName(ModeBypass) != "Bypass permissions" {
@@ -660,8 +719,14 @@ func TestBypassMode(t *testing.T) {
 	if col != th.Readable(th.Red, th.Surface) || icon != "shield" || !strings.HasPrefix(tip, "Bypass permissions: ") {
 		t.Errorf("bypass looks %v %q %q", col, icon, tip)
 	}
-	if col, icon, _ := modeLook(th, ModeDefault); col == th.Readable(th.Red, th.Surface) || icon != "" { // the default mode is quiet: no icon
-		t.Errorf("default looks %v %q", col, icon)
+	if col, icon, tip := modeLook(th, ModeDefault); col != pickFg(th) || icon != "circle" || !strings.HasPrefix(tip, "Default ") {
+		t.Errorf("default looks %v %q %q", col, icon, tip)
+	}
+	if col, icon, tip := modeLook(th, ModeAccept); col != th.Purple || icon != "pencil" || !strings.HasPrefix(tip, "Accept edits ") {
+		t.Errorf("accept looks %v %q %q", col, icon, tip)
+	}
+	if col, icon, tip := modeLook(th, ModePlan); col != th.Green || icon != "map" || !strings.HasPrefix(tip, "Plan ") {
+		t.Errorf("plan looks %v %q %q", col, icon, tip)
 	}
 	cycle := func(h *harness, n int) []string {
 		var got []string

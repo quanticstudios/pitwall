@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
@@ -204,8 +203,8 @@ func (c *Composer) ledgerField(gtx layout.Context, th *theme.Theme, env Env) lay
 }
 
 // ledgerBar is Ledger's bottom control row inside the floating card: round
-// attach button, pill mode/model/effort/branch/stash controls, track context
-// meter, and round 32 dp Send/Stop button.
+// attach button, round mode icon, model · effort chip, context ring, and
+// round 32 dp Send/Stop button.
 func (c *Composer) ledgerBar(gtx layout.Context, th *theme.Theme, env Env) layout.Dimensions {
 	now := gtx.Now
 	if ModeOf(env.Snap) == ModeBypass {
@@ -214,15 +213,8 @@ func (c *Composer) ledgerBar(gtx layout.Context, th *theme.Theme, env Env) layou
 	mode := c.mode.show(ModeOf(env.Snap), now)
 	modeCol, modeIcon, modeTip := modeLook(th, mode)
 	mdl := c.model.show(deref(env.Snap.Model), now)
-	eff := EffortName(c.effort.show(deref(env.Snap.Effort), now))
-	effCol := pickFg(th)
-	if eff == EffortName("") {
-		effCol = th.Muted
-	}
-	label := "Model"
-	if mdl != "" {
-		label = ModelName(mdl)
-	}
+	eff := c.effort.show(deref(env.Snap.Effort), now)
+	label := modelChipLabel(env.Snap.Provider, mdl, eff)
 	used, total, metered := Meter(env.Snap.Usage)
 	fixed := fixedSettings(env.Snap)
 	if c.anchors == nil {
@@ -239,7 +231,7 @@ func (c *Composer) ledgerBar(gtx layout.Context, th *theme.Theme, env Env) layou
 		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, rowH)
 		left := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d := c.roundIconButton(gtx, th, &c.attachBtn, "plus", "Attach")
+				d := c.roundIconButton(gtx, th, &c.attachBtn, "plus", "Attach", pickFg(th))
 				c.tip(gtx, th, &c.attachBtn, d.Size, "Attach", false)
 				anchor(&c.attachBtn, d.Size, gtx.Dp(theme.SpaceXS))
 				return d
@@ -249,7 +241,7 @@ func (c *Composer) ledgerBar(gtx layout.Context, th *theme.Theme, env Env) layou
 				if fixed || modeUnknown(env.Snap) {
 					return layout.Dimensions{}
 				}
-				d := c.ledgerPick(gtx, th, &c.modeBtn, modeIcon, ModeName(mode), modeCol, true)
+				d := c.roundIconButton(gtx, th, &c.modeBtn, modeIcon, ModeName(mode), modeCol)
 				c.tip(gtx, th, &c.modeBtn, d.Size, modeTip, false)
 				anchor(&c.modeBtn, d.Size, gtx.Dp(theme.SpaceXS))
 				return d
@@ -273,53 +265,26 @@ func (c *Composer) ledgerBar(gtx layout.Context, th *theme.Theme, env Env) layou
 						return text(gtx, th, medium(th.UIFont), th.Sp(theme.Small), th.Muted, s)
 					})
 				}
-				d := c.ledgerPick(gtx, th, &c.modelBtn, "", label, pickFg(th), true)
-				c.tip(gtx, th, &c.modelBtn, d.Size, "Model", false)
-				anchor(&c.modelBtn, d.Size, gtx.Dp(theme.SpaceXS))
+				d := c.pick(gtx, th, &c.modelBtn, "", label, th.Fg, true)
+				c.tip(gtx, th, &c.modelBtn, d.Size, "Model and settings", false)
+				anchor(&c.modelBtn, d.Size, 0)
 				return d
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if EffortsOf(env.Snap.Provider) == nil {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Left: theme.SpaceXS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					d := c.ledgerPick(gtx, th, &c.effortBtn, "", eff, effCol, true)
-					c.tip(gtx, th, &c.effortBtn, d.Size, "Effort", false)
-					anchor(&c.effortBtn, d.Size, 0)
-					return d
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.ledgerBranch(gtx, th, env) }),
-		}
-		var stashSize image.Point
-		if len(c.stash) > 0 {
-			left = append(left, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: theme.SpaceXS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					d := c.ledgerPick(gtx, th, &c.stashBtn, "archive", itoa(len(c.stash)), pickFg(th), false)
-					c.tip(gtx, th, &c.stashBtn, d.Size, StashTip(len(c.stash)), false)
-					stashSize = d.Size
-					return d
-				})
-			}))
 		}
 		chips := func(gtx layout.Context) layout.Dimensions {
 			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 			gtx.Constraints.Min.X = 0
 			d := layout.Flex{Alignment: layout.Middle}.Layout(gtx, left...)
-			if stashSize != (image.Point{}) {
-				x0, y := gtx.Dp(theme.SpaceS)+d.Size.X-stashSize.X, c.barY+gtx.Dp(theme.Space2XS)+(rowH-stashSize.Y)/2
-				c.anchors[&c.stashBtn] = image.Rectangle{Min: image.Pt(x0, y), Max: image.Pt(x0+stashSize.X, y+stashSize.Y)}
-			}
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, d.Size.Y)}
 		}
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, chips),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if metered {
-					return c.ledgerMeter(gtx, th, used, total)
+					return c.meter(gtx, th, used, total)
 				}
 				if win, ok := meterWindow(env.Snap.Usage); ok {
-					return c.ledgerMeterUnknown(gtx, th, win)
+					return c.meterUnknown(gtx, th, win)
 				}
 				return layout.Dimensions{}
 			}),
@@ -344,29 +309,16 @@ func (c *Composer) ledgerBar(gtx layout.Context, th *theme.Theme, env Env) layou
 	})
 }
 
-func (c *Composer) ledgerBranch(gtx layout.Context, th *theme.Theme, env Env) layout.Dimensions {
-	if env.Branch == "" {
-		return layout.Dimensions{}
-	}
-	ic := "git-branch"
-	if Copied(c.branch.copied, gtx.Now) {
-		ic = "check"
-		gtx.Execute(op.InvalidateCmd{At: c.branch.copied.Add(copiedFor)})
-	}
-	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(200))
-	return layout.Inset{Left: theme.SpaceXS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		d := c.ledgerPick(gtx, th, &c.branch.b, ic, env.Branch, pickFg(th), false)
-		c.tip(gtx, th, &c.branch.b, d.Size, "Copy branch name", false)
-		return d
-	})
-}
-
-// roundIconButton is Ledger's 28 dp circular icon button (.dock .round).
-func (c *Composer) roundIconButton(gtx layout.Context, th *theme.Theme, b *widget.Clickable, icon, label string) layout.Dimensions {
+// roundIconButton is a 28 dp circular icon button for the control row.
+func (c *Composer) roundIconButton(gtx layout.Context, th *theme.Theme, b *widget.Clickable, icon, label string, col color.NRGBA) layout.Dimensions {
 	gtx.Constraints.Min = image.Point{}
-	return b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return kit.Clickable(gtx, b, func(gtx layout.Context) layout.Dimensions {
 		semantic.LabelOp(label).Add(gtx.Ops)
-		s, is := gtx.Dp(28), gtx.Dp(14)
+		s, is := gtx.Dp(28), gtx.Dp(15)
+		rect := image.Rectangle{Max: image.Pt(s, s)}
+		if gtx.Focused(b) {
+			kit.FocusRing(gtx, th, rect, s/2)
+		}
 		fill := theme.Transparent
 		switch {
 		case b.Pressed():
@@ -375,177 +327,15 @@ func (c *Composer) roundIconButton(gtx layout.Context, th *theme.Theme, b *widge
 			fill = th.Hover
 		}
 		if fill.A > 0 {
-			paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: image.Pt(s, s)}, s/2).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, fill, clip.UniformRRect(rect, s/2).Op(gtx.Ops))
 		}
 		o := op.Offset(image.Pt((s-is)/2, (s-is)/2)).Push(gtx.Ops)
-		sidebar.Icon(gtx, icon, is, pickFg(th))
-		o.Pop()
-		defer clip.Rect{Max: image.Pt(s, s)}.Push(gtx.Ops).Pop()
-		pointer.CursorPointer.Add(gtx.Ops)
-		return layout.Dimensions{Size: image.Pt(s, s)}
-	})
-}
-
-// ledgerPick is Ledger's rounded pill picker (.dock .pick).
-func (c *Composer) ledgerPick(gtx layout.Context, th *theme.Theme, b *widget.Clickable, icon, label string, col color.NRGBA, chevron bool) layout.Dimensions {
-	gtx.Constraints.Min = image.Point{}
-	return b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		semantic.LabelOp(label).Add(gtx.Ops)
-		h, pad := gtx.Dp(24), gtx.Dp(theme.SpaceS)
-		m := op.Record(gtx.Ops)
-		var ws []layout.Widget
-		if icon != "" {
-			ws = append(ws, func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, icon, gtx.Dp(12), col) })
-		}
-		ws = append(ws, func(gtx layout.Context) layout.Dimensions {
-			return text(gtx, th, th.UIFont, th.Sp(theme.Small), col, label)
-		})
-		if chevron {
-			ws = append(ws, func(gtx layout.Context) layout.Dimensions {
-				return sidebar.Icon(gtx, "chevron-down", gtx.Dp(10), th.Muted)
-			})
-		}
-		g := gtx
-		g.Constraints.Max.X -= 2 * pad
-		d := row(g, gtx.Dp(theme.SpaceXS), h, ws...)
-		call := m.Stop()
-		size := image.Pt(d.Size.X+2*pad, h)
-		rect := image.Rectangle{Max: size}
-		rad := h / 2
-		// An outline only, no fill at rest: the pickers stay quiet beside the text.
-		fill := theme.Transparent
-		switch {
-		case b.Pressed():
-			fill = th.Pressed
-		case b.Hovered() || b == c.which && c.menu:
-			fill = th.Hover
-		}
-		if gtx.Focused(b) {
-			kit.FocusRing(gtx, th, rect, rad)
-		}
-		in := clip.UniformRRect(rect.Inset(gtx.Dp(1)), max(0, rad-gtx.Dp(1)))
-		paint.FillShape(gtx.Ops, th.BorderSubtle, clip.UniformRRect(rect, rad).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, th.Surface, in.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, fill, in.Op(gtx.Ops))
-		o := op.Offset(image.Pt(pad, 0)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
+		sidebar.Icon(gtx, icon, is, col)
 		o.Pop()
 		defer clip.Rect(rect).Push(gtx.Ops).Pop()
 		pointer.CursorPointer.Add(gtx.Ops)
-		return layout.Dimensions{Size: size}
+		return layout.Dimensions{Size: rect.Max}
 	})
-}
-
-// ledgerMeter is Ledger's horizontal-track context meter (.dock .ctx), with
-// the same hover breakdown card as Column's ring meter.
-func (c *Composer) ledgerMeter(gtx layout.Context, th *theme.Theme, used, total int64) layout.Dimensions {
-	col := th.Muted
-	switch Level(used, total) {
-	case MeterWarning:
-		col = th.Readable(th.Yellow, th.Surface)
-	case MeterDanger:
-		col = th.Readable(th.Red, th.Surface)
-	}
-	pct := Percent(used, total)
-	frac := float32(min(used, total)) / float32(total)
-	gtx.Constraints.Min = image.Point{}
-	d := c.meterBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		semantic.LabelOp("Context " + itoa(pct) + "% used").Add(gtx.Ops)
-		h, pad := gtx.Dp(28), gtx.Dp(theme.SpaceS)
-		m := op.Record(gtx.Ops)
-		rd := row(gtx, gtx.Dp(6), h,
-			func(gtx layout.Context) layout.Dimensions {
-				tw, thk := gtx.Dp(46), gtx.Dp(4)
-				rad := thk / 2
-				paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.UniformRRect(image.Rect(0, 0, tw, thk), rad).Op(gtx.Ops))
-				if fw := int(float32(tw) * frac); fw > 0 {
-					fw = max(thk, fw)
-					paint.FillShape(gtx.Ops, col, clip.UniformRRect(image.Rect(0, 0, fw, thk), rad).Op(gtx.Ops))
-				}
-				return layout.Dimensions{Size: image.Pt(tw, thk)}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return text(gtx, th, th.MonoFont, th.Sp(theme.Caption), col, Tokens(used)+" / "+Tokens(total))
-			},
-		)
-		call := m.Stop()
-		size := image.Pt(rd.Size.X+2*pad, h)
-		ghostFill(gtx, th, &c.meterBtn, size)
-		o := op.Offset(image.Pt(pad, 0)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		o.Pop()
-		defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
-		pointer.CursorPointer.Add(gtx.Ops)
-		return layout.Dimensions{Size: size}
-	})
-	c.hoverCard(gtx, th, &c.meterBtn, d.Size, true, func(gtx layout.Context) layout.Dimensions {
-		left := AutoCompactAt(total) - used
-		room := Tokens(left) + " left before auto-compact"
-		if left <= 0 {
-			room = "At the auto-compact point"
-		}
-		line := func(f font.Font, size unit.Sp, col color.NRGBA, s string) layout.FlexChild {
-			return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: theme.Space2XS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return text(gtx, th, f, size, col, s)
-				})
-			})
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			line(medium(th.UIFont), th.Sp(theme.Small), th.Muted, "Context"),
-			line(th.UIFont, th.Sp(theme.Body), th.Fg, Tokens(used)+" of "+Tokens(total)+" tokens, "+itoa(pct)+"%"),
-			line(th.UIFont, th.Sp(theme.Small), th.Muted, room),
-			line(th.UIFont, th.Sp(theme.Small), th.Muted, Tokens(total)+" window"),
-		)
-	})
-	return d
-}
-
-// ledgerMeterUnknown is Ledger's context meter when the window is known
-// but current context usage is unknown (as right after compaction): an
-// empty track and a muted dash in place of the used count.
-func (c *Composer) ledgerMeterUnknown(gtx layout.Context, th *theme.Theme, total int64) layout.Dimensions {
-	col := th.Muted
-	gtx.Constraints.Min = image.Point{}
-	d := c.meterBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		semantic.LabelOp("Context unknown").Add(gtx.Ops)
-		h, pad := gtx.Dp(28), gtx.Dp(theme.SpaceS)
-		m := op.Record(gtx.Ops)
-		rd := row(gtx, gtx.Dp(6), h,
-			func(gtx layout.Context) layout.Dimensions {
-				tw, thk := gtx.Dp(46), gtx.Dp(4)
-				paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.UniformRRect(image.Rect(0, 0, tw, thk), thk/2).Op(gtx.Ops))
-				return layout.Dimensions{Size: image.Pt(tw, thk)}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return text(gtx, th, th.MonoFont, th.Sp(theme.Caption), col, "— / "+Tokens(total))
-			},
-		)
-		call := m.Stop()
-		size := image.Pt(rd.Size.X+2*pad, h)
-		ghostFill(gtx, th, &c.meterBtn, size)
-		o := op.Offset(image.Pt(pad, 0)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		o.Pop()
-		defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
-		pointer.CursorPointer.Add(gtx.Ops)
-		return layout.Dimensions{Size: size}
-	})
-	c.hoverCard(gtx, th, &c.meterBtn, d.Size, true, func(gtx layout.Context) layout.Dimensions {
-		line := func(f font.Font, size unit.Sp, col color.NRGBA, s string) layout.FlexChild {
-			return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: theme.Space2XS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return text(gtx, th, f, size, col, s)
-				})
-			})
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			line(medium(th.UIFont), th.Sp(theme.Small), th.Muted, "Context"),
-			line(th.UIFont, th.Sp(theme.Body), th.Fg, "Updated on next reply"),
-			line(th.UIFont, th.Sp(theme.Small), th.Muted, Tokens(total)+" window"),
-		)
-	})
-	return d
 }
 
 // ledgerSend is Ledger's 32 dp circular Send/Stop button (.dock .send).
