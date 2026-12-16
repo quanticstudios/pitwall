@@ -24,21 +24,32 @@ func rankedByModel(t *testing.T, p Pick, id string) Ranked {
 	return Ranked{}
 }
 
-// TestCastThinkerRule checks that thinkers (fable, astra, carbon) are never
-// cast for doer agents and are labeled "thinker", while doers are excluded for
-// thinkers.
+// TestCastThinkerRule checks that pure thinkers (fable, carbon) are never cast
+// for doer agents and are labeled "thinker", while a thinker with a doer effort
+// (astra) may play doers at that effort.
 func TestCastThinkerRule(t *testing.T) {
 	scores := ComputeScores(Boards(), nil, nil)
-	// Pure intelligence doer: fable (30) beats opus/neon (28.5), but must be excluded.
+	// Pure intelligence doer: astra and fable tie at 30; fable must be excluded.
 	doer := Agent{
 		Name:    "pure-intel",
 		RanksBy: map[Axis]int{AxisIntel: 3},
 	}
 	p := Cast(doer, Env{Scores: scores, FamiliesOn: FamiliesOn(nil)})
-	if p.Model != "opus" || p.Reason != "auto" {
-		t.Fatalf("doer pick = (%q, %q); want (opus, auto)", p.Model, p.Reason)
+	if p.Model != "astra" || p.Reason != "auto" {
+		t.Fatalf("doer pick = (%q, %q); want (astra, auto)", p.Model, p.Reason)
 	}
-	for _, thinker := range []string{"fable", "astra", "carbon"} {
+	astra, _ := ModelByID("astra")
+	if got := astra.EffortFor(doer); got != "medium" {
+		t.Errorf("astra effort as doer = %q, want medium", got)
+	}
+	thinkerAgent := Agent{Name: "t", Thinks: true, Effort: "xhigh"}
+	if got := astra.EffortFor(thinkerAgent); got != "xhigh" || !astra.Plays(thinkerAgent) {
+		t.Errorf("astra as thinker: effort %q, plays %v; want xhigh, true", got, astra.Plays(thinkerAgent))
+	}
+	if astra.Role() != "thinker, doer at medium" {
+		t.Errorf("astra role = %q", astra.Role())
+	}
+	for _, thinker := range []string{"fable", "carbon"} {
 		if r := rankedByModel(t, p, thinker); r.Out != "thinker" {
 			t.Errorf("%s Out = %q, want \"thinker\"", thinker, r.Out)
 		}
@@ -89,15 +100,19 @@ func TestCastPinAndPinFallbackWhenClaudeOff(t *testing.T) {
 func TestCastPinRespectsThinkerRule(t *testing.T) {
 	scores := ComputeScores(Boards(), nil, nil)
 
-	// Doer pinned to a thinker falls back to the top eligible doer.
+	// Doer pinned to a pure thinker falls back to the top eligible doer.
 	doer := Agent{
 		Name:    "bad-doer",
 		Model:   "fable",
 		RanksBy: map[Axis]int{AxisIntel: 3},
 	}
 	pDoer := Cast(doer, Env{Scores: scores, FamiliesOn: FamiliesOn(nil)})
-	if pDoer.Model != "opus" || pDoer.Reason != "pin-fallback" {
-		t.Fatalf("doer pinned to thinker = (%q, %q); want (opus, pin-fallback)", pDoer.Model, pDoer.Reason)
+	if pDoer.Model != "astra" || pDoer.Reason != "pin-fallback" {
+		t.Fatalf("doer pinned to thinker = (%q, %q); want (astra, pin-fallback)", pDoer.Model, pDoer.Reason)
+	}
+	doer.Model = "astra"
+	if p := Cast(doer, Env{Scores: scores, FamiliesOn: FamiliesOn(nil)}); p.Model != "astra" || p.Reason != "pinned" {
+		t.Fatalf("doer pinned to astra = (%q, %q); want (astra, pinned)", p.Model, p.Reason)
 	}
 
 	// Thinker pinned to a doer falls back to the top eligible thinker.
@@ -120,15 +135,15 @@ func TestCastOtherFamilyReviewer(t *testing.T) {
 	scores := ComputeScores(Boards(), nil, nil)
 	rev := builtinByName(t, "reviewer")
 
-	// Author is neon (gemini): reviewer top overall is neon (35.5), so it must
-	// exclude gemini and pick opus (34.5, claude).
+	// Author is neon (gemini): neon ties astra at the top (34), so the reviewer
+	// excludes gemini and picks astra (34, gpt) over opus (33).
 	p := Cast(rev, Env{
 		Scores:     scores,
 		FamiliesOn: FamiliesOn(nil),
 		Author:     "neon",
 	})
-	if p.Model != "opus" || p.Reason != "other-family" || p.Author != "neon" {
-		t.Fatalf("pick = (%q, %q, author=%q); want (opus, other-family, neon)", p.Model, p.Reason, p.Author)
+	if p.Model != "astra" || p.Reason != "other-family" || p.Author != "neon" {
+		t.Fatalf("pick = (%q, %q, author=%q); want (astra, other-family, neon)", p.Model, p.Reason, p.Author)
 	}
 	if r := rankedByModel(t, p, "neon"); r.Out != "same family as author" {
 		t.Errorf("neon Out = %q, want \"same family as author\"", r.Out)
@@ -176,8 +191,8 @@ func TestCastReviewerUnknownAuthor(t *testing.T) {
 		FamiliesOn: FamiliesOn(nil),
 		Author:     "claude-opus-5-5",
 	})
-	if p.Model != "neon" || p.Reason != "author-unknown" || p.Author != "claude-opus-5-5" {
-		t.Fatalf("unknown author pick = (%q, %q, author=%q); want (neon, author-unknown, claude-opus-5-5)", p.Model, p.Reason, p.Author)
+	if p.Model != "astra" || p.Reason != "author-unknown" || p.Author != "claude-opus-5-5" {
+		t.Fatalf("unknown author pick = (%q, %q, author=%q); want (astra, author-unknown, claude-opus-5-5)", p.Model, p.Reason, p.Author)
 	}
 }
 

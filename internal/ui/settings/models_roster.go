@@ -65,6 +65,7 @@ func LoadModelsView(s config.Settings, repoRoot string, skillEnv skills.Env) *Mo
 			Short:   modelShortLabel(m),
 			Family:  m.Family,
 			Thinker: m.Thinker,
+			Role:    m.Role(),
 			Scores:  axScores,
 		})
 	}

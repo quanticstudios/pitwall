@@ -77,7 +77,7 @@ func Cast(a Agent, env Env) Pick {
 		}
 		var out string
 		switch {
-		case m.Thinker != a.Thinks:
+		case !m.Plays(a):
 			if m.Thinker {
 				out = "thinker"
 			} else {
@@ -121,7 +121,7 @@ func Cast(a Agent, env Env) Pick {
 
 	// 1. Pin in the agent file.
 	if a.Model != "" {
-		if pm, ok := ModelByID(a.Model); ok && famOn(pm.Family) && pm.Thinker == a.Thinks {
+		if pm, ok := ModelByID(a.Model); ok && famOn(pm.Family) && pm.Plays(a) {
 			return Pick{Model: pm.ID, Reason: "pinned", Ranked: ranked}
 		}
 		for _, r := range ranked {
@@ -134,7 +134,7 @@ func Cast(a Agent, env Env) Pick {
 
 	// 2. Explicit cycle cast (must have its provider on and obey the thinker rule).
 	if cmID := env.Cycle[a.Name]; cmID != "" {
-		if cm, ok := ModelByID(cmID); ok && famOn(cm.Family) && cm.Thinker == a.Thinks {
+		if cm, ok := ModelByID(cmID); ok && famOn(cm.Family) && cm.Plays(a) {
 			p := Pick{Model: cm.ID, Reason: "cast", Ranked: ranked}
 			if a.OtherFamily {
 				p.Author = env.Author

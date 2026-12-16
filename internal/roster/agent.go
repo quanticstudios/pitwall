@@ -739,7 +739,7 @@ func validateAgent(a *Agent, addErr func(string, string)) {
 		m, ok := ModelByID(a.Model)
 		if !ok {
 			addErr("model", fmt.Sprintf("unknown model %q", a.Model))
-		} else if m.Thinker != a.Thinks {
+		} else if !m.Plays(*a) {
 			if m.Thinker {
 				addErr("model", fmt.Sprintf("model %s is a thinker; only an agent with thinks: true can pin it", a.Model))
 			} else {

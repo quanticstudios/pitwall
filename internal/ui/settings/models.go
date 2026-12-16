@@ -656,7 +656,7 @@ func (p *Page) modelScoreRow(gtx gl.Context, mv *ModelsView, m *ModelEntry) gl.D
 		var chips []gl.Widget
 		if m.Thinker {
 			bg, fg := th.Chip(th.Purple, th.SurfaceSecondary)
-			chips = append(chips, p.modelsChip(bg, fg, "thinker"))
+			chips = append(chips, p.modelsChip(bg, fg, m.Role))
 		}
 		if nBoards == 0 {
 			bg, fg := th.Chip(th.Yellow, th.SurfaceSecondary)

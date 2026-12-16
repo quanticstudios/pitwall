@@ -62,6 +62,7 @@ type ModelEntry struct {
 	Short   string // short name in cast and why panels, e.g. "Sol"; falls back to Label
 	Family  string // "claude", "gpt", "gemini"
 	Thinker bool
+	Role    string // "doer", "thinker", or "thinker, doer at medium"
 	Scores  map[ModelAxis]ModelScore
 }
 

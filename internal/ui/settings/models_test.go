@@ -80,7 +80,7 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		model, reason, author string
 	}{
 		"orchestrator": {"fable", "pinned", ""},
-		"designer":     {"opus", "auto", ""},
+		"designer":     {"astra", "auto", ""},
 		"frontend":     {"sol", "auto", ""},
 		"engineer":     {"sol", "auto", ""},
 		"mechanic":     {"haiku", "auto", ""},
@@ -116,7 +116,7 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 	}
 
 	// Pull Sol's cost down to 5: frontend and engineer move to neon, qa to hydrogen,
-	// recording Boards alone = sol with updated totals; reviewer switches to opus checking neon.
+	// recording Boards alone = sol with updated totals; reviewer switches to astra checking neon.
 	edits := mv.SetScore("sol", AxisCost, 5)
 	if len(edits) != 1 || edits[0].Table != "models.sol" || edits[0].Key != "cost" || edits[0].Value == nil || *edits[0].Value != "5" {
 		t.Fatalf("SetScore(sol, cost, 5) edits = %+v", edits)
@@ -127,8 +127,8 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 			t.Errorf("after sol cost=5, cast[%s] = %+v, want model=%s default=sol with PickTotal>DefaultTotal", agentName, c, want)
 		}
 	}
-	if rc := mv.Cast["reviewer"]; rc.Model != "opus" || rc.Author != "neon" || rc.Reason != "other-family" {
-		t.Errorf("after sol cost=5, reviewer = %+v, want opus checking neon", rc)
+	if rc := mv.Cast["reviewer"]; rc.Model != "astra" || rc.Author != "neon" || rc.Reason != "other-family" {
+		t.Errorf("after sol cost=5, reviewer = %+v, want astra checking neon", rc)
 	}
 
 	// Skip Claude: orchestrator falls back to best thinker (astra: 50 vs carbon: 43.5),
@@ -152,8 +152,8 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 
 	// Skip Gemini too (only GPT left): reviewer falls back to same-family.
 	mv.SetProvider("gemini", false)
-	if rc := mv.Cast["reviewer"]; rc.Model != "sol" || rc.Reason != "same-family" {
-		t.Errorf("only gpt on: reviewer = %+v, want sol same-family", rc)
+	if rc := mv.Cast["reviewer"]; rc.Model != "astra" || rc.Reason != "same-family" {
+		t.Errorf("only gpt on: reviewer = %+v, want astra same-family", rc)
 	}
 
 	// Skip all providers: casts are empty without panicking.

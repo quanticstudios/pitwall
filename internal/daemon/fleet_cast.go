@@ -205,7 +205,8 @@ func (d *Daemon) castNamedAgent(
 		}
 		return config.AgentPreset{}, nil, "", "", fmt.Errorf("no eligible model for agent %q: %s", ag.Name, strings.Join(outs, ", "))
 	}
-	preset, args, err = fleet.ResolvePreset(settings, pick.Model, ag.Effort)
+	m, _ := roster.ModelByID(pick.Model)
+	preset, args, err = fleet.ResolvePreset(settings, pick.Model, m.EffortFor(ag))
 	if err != nil {
 		return config.AgentPreset{}, nil, "", "", err
 	}
@@ -419,7 +420,7 @@ func (d *Daemon) castFleetPlan(owner string, cast map[string]string, clear bool)
 			if !ok {
 				return fmt.Errorf("unknown model %q", modelID)
 			}
-			if m.Thinker != ag.Thinks {
+			if !m.Plays(ag) {
 				if m.Thinker {
 					return fmt.Errorf("model %q is a thinker and cannot be cast for %q", modelID, agentName)
 				}

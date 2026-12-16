@@ -15,6 +15,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/roster"
 	"github.com/quanticstudios/pitwall/internal/skills"
 )
 
@@ -29,6 +30,9 @@ func writeSkillFile(t *testing.T, root, name, body string) {
 		t.Fatal(err)
 	}
 }
+
+// castFixtureModels holds Astra's UI taste below Opus's, so these fixtures keep their Claude designer as the boards move.
+var castFixtureModels = config.ModelsSettings{Overrides: map[string]map[roster.Axis]float64{"astra": {roster.AxisUITaste: 8}}}
 
 func newCastDaemon(t *testing.T, s *config.Settings, clis map[string]bool, senv skills.Env) (*Daemon, *fakes, string) {
 	t.Helper()
@@ -96,6 +100,7 @@ func TestNewWorkspaceNamedAgentPerCLIAndOrder(t *testing.T) {
 	}
 
 	s := config.Settings{
+		Models:      castFixtureModels,
 		AgentSkills: []string{"pitwall"},
 		Fleet:       config.FleetSettings{On: true, Contract: contractFile},
 		Presets: []config.AgentPreset{
@@ -220,6 +225,7 @@ func TestNewWorkspaceNamedAgentChecksQuotaAuthorAndMissingPreset(t *testing.T) {
 	writeSkillFile(t, filepath.Join(claudeDir, "skills"), "code-review", "REVIEW")
 
 	s := config.Settings{
+		Models:      castFixtureModels,
 		AgentSkills: []string{"pitwall"},
 		Presets: []config.AgentPreset{
 			{Name: "Opus high", Agent: "claude", Args: []string{"--model", "claude-opus-5-5", "--effort", "high"}},
@@ -331,6 +337,7 @@ func TestNewWorkspaceNamedAgentCycleCastFallback(t *testing.T) {
 	writeSkillFile(t, filepath.Join(agyDir, "skills"), "tdd", "TDD")
 
 	s := config.Settings{
+		Models:      castFixtureModels,
 		AgentSkills: []string{"pitwall"},
 		Presets: []config.AgentPreset{
 			{Name: "Sol high", Agent: "codex", Args: []string{"-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"}},
@@ -395,6 +402,7 @@ func TestRespawnNamedAgentRebuildsPromptAndSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := config.Settings{
+		Models:      castFixtureModels,
 		AgentSkills: []string{"pitwall"},
 		Fleet:       config.FleetSettings{On: true, Contract: contractFile},
 		Presets: []config.AgentPreset{

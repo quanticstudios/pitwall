@@ -356,10 +356,7 @@ func printModelsTable(out io.Writer, scores roster.Scores, famOn map[string]bool
 		if famOn != nil && !famOn[m.Family] {
 			fam += " (off)"
 		}
-		role := "doer"
-		if m.Thinker {
-			role = "thinker"
-		}
+		role := m.Role()
 		cells := make([]string, len(roster.Axes))
 		for i, ax := range roster.Axes {
 			sc := scores[m.ID][ax]
@@ -394,10 +391,7 @@ func printModelsSources(out io.Writer, boards []roster.Board, scores roster.Scor
 		if i > 0 {
 			fmt.Fprintln(out)
 		}
-		role := "doer"
-		if m.Thinker {
-			role = "thinker"
-		}
+		role := m.Role()
 		fam := m.Family
 		if famOn != nil && !famOn[m.Family] {
 			fam += " off"
