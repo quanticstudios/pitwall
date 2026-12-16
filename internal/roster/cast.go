@@ -32,7 +32,7 @@ type Env struct {
 }
 
 // Cast picks the model that plays a under env, applying pin, cycle cast,
-// thinker, provider, quota, other-family and weighted auto rules in order.
+// thinker, provider, minimum intelligence, quota, other-family and weighted auto rules.
 func Cast(a Agent, env Env) Pick {
 	scores := env.Scores
 	if scores == nil {
@@ -46,6 +46,9 @@ func Cast(a Agent, env Env) Pick {
 	}
 	overQuota := func(id string) bool {
 		return env.OverQuota != nil && env.OverQuota(id)
+	}
+	belowMinIntel := func(id string) bool {
+		return a.MinIntel > 0 && scores[id][AxisIntel].Value < a.MinIntel
 	}
 
 	var authorFamily string
@@ -86,6 +89,8 @@ func Cast(a Agent, env Env) Pick {
 			}
 		case !famOn(m.Family):
 			out = "provider off"
+		case belowMinIntel(m.ID):
+			out = "below min intel"
 		case overQuota(m.ID):
 			out = "over quota"
 		case env.NoPreset != nil && env.NoPreset(m.ID):
@@ -135,9 +140,9 @@ func Cast(a Agent, env Env) Pick {
 		return Pick{Ranked: ranked}
 	}
 
-	// 2. Explicit cycle cast (must have its provider on and obey the thinker rule).
+	// 2. Explicit cycle cast respects provider, thinker, and minimum intelligence rules.
 	if cmID := env.Cycle[a.Name]; cmID != "" {
-		if cm, ok := ModelByID(cmID); ok && famOn(cm.Family) && cm.Plays(a) {
+		if cm, ok := ModelByID(cmID); ok && famOn(cm.Family) && cm.Plays(a) && !belowMinIntel(cm.ID) {
 			p := Pick{Model: cm.ID, Reason: "cast", Ranked: ranked}
 			if a.OtherFamily {
 				p.Author = env.Author

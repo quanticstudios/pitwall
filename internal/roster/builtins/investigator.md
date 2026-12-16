@@ -4,6 +4,7 @@ title: Investigator
 color: "#9A86F7"
 glyph: search
 ranks_by: {intel: 3, ui_taste: 0, writing: 0, cost: 1}
+min_intel: 6
 effort: xhigh
 lane: big
 hands_off_to: engineer

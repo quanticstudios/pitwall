@@ -286,7 +286,7 @@ func ResolvePreset(s config.Settings, modelID, effort string) (config.AgentPrese
 		rest   []string
 		style  agyEffortStyle
 	}
-	var best *match
+	var best, donor *match
 	var unmodeled []string
 	for _, p := range s.Presets {
 		if agent.Identify("", p.Agent) != wantProv {
@@ -296,6 +296,9 @@ func ResolvePreset(s config.Settings, modelID, effort string) (config.AgentPrese
 		if mdl == "" {
 			unmodeled = append(unmodeled, p.Name)
 			continue
+		}
+		if donor == nil {
+			donor = &match{preset: p, eff: eff, rest: rest}
 		}
 		if MatchModelID(m.Family, mdl) != m.ID {
 			continue
@@ -314,6 +317,16 @@ func ResolvePreset(s config.Settings, modelID, effort string) (config.AgentPrese
 				break
 			}
 		}
+	}
+	// why: Codex takes the model id itself, so another Codex preset's flags
+	// (its permission mode, its env) launch a GPT model no preset names.
+	if best == nil && donor != nil && wantProv == model.ProviderCodex {
+		if effort == "" {
+			effort = donor.eff
+		}
+		p := donor.preset
+		p.Args = config.PresetArgs(p.Agent, syntheticModelForQuota(m), effort, donor.rest)
+		return p, slices.Clone(p.Args), nil
 	}
 	if best == nil {
 		cli := FamilyCLI(m.Family)

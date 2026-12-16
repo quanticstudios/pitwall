@@ -274,6 +274,9 @@ func printAgentWhy(out io.Writer, a roster.Agent, env roster.Env) error {
 	if len(a.Prefer) > 0 {
 		fmt.Fprintf(out, "Prefer: %s\n", strings.Join(a.Prefer, ", "))
 	}
+	if a.MinIntel > 0 {
+		fmt.Fprintf(out, "Min intel: %s\n", fmtScore(a.MinIntel))
+	}
 
 	var axes []roster.Axis
 	for _, ax := range roster.Axes {

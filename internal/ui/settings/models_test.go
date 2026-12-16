@@ -734,9 +734,16 @@ cost = 2
 	if _, ok := mv.FindInstalledSkill("pro-design"); !ok {
 		t.Fatalf("installed skills missing pro-design: %+v", mv.InstalledSkills)
 	}
-	// With gemini off and sol cost=5, engineer still takes the first model on its prefer list.
-	if got := mv.Cast["engineer"]; got.Model != "astra" || got.DefaultModel != "astra" {
+	// With gemini off and sol cost=5, engineer still takes the first model on its prefer list,
+	// and Haiku's intel score of 4.5 sits below the engineer's floor of 6.
+	got := mv.Cast["engineer"]
+	if got.Model != "astra" || got.DefaultModel != "astra" {
 		t.Fatalf("engineer cast = %+v, want astra (default astra)", got)
+	}
+	if !slices.ContainsFunc(got.Ranked, func(r CastRanked) bool {
+		return r.Model == "haiku" && r.Out == "below min intel"
+	}) {
+		t.Errorf("engineer rankings = %+v, want Haiku excluded as below min intel", got.Ranked)
 	}
 }
 

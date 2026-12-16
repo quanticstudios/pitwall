@@ -85,6 +85,16 @@ func TestResolvePreset(t *testing.T) {
 		t.Fatalf("sol xhigh = (%q, %v), want (Sol, %v)", p.Name, args, wantSol)
 	}
 
+	// A GPT model no preset names borrows the Sol preset's flags.
+	p, args, err = ResolvePreset(s, "astra", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAstra := []string{"-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=medium", "--no-daemon"}
+	if p.Name != "Sol" || !slices.Equal(args, wantAstra) || !slices.Equal(p.Args, wantAstra) {
+		t.Fatalf("astra medium = (%q, %v), want (Sol, %v)", p.Name, args, wantAstra)
+	}
+
 	// agy hyphenated effort suffix is adjusted cleanly.
 	p, args, err = ResolvePreset(s, "neon", "medium")
 	if err != nil {

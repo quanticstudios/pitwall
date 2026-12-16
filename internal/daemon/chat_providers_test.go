@@ -144,6 +144,34 @@ func clearProviderEnv(t *testing.T) {
 	}
 }
 
+// systemPathWithoutProviders links the system tools into a temp dir, minus
+// the provider CLIs, so a machine with claude or agy in /usr/bin can't shadow
+// the test's fakes.
+func systemPathWithoutProviders(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	skip := map[string]bool{"claude": true, "codex": true, "agy": true, "gemini": true, "opencode": true}
+	for _, sys := range []string{"/usr/bin", "/bin"} {
+		entries, err := os.ReadDir(sys)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if skip[e.Name()] {
+				continue
+			}
+			link := filepath.Join(dir, e.Name())
+			if _, err := os.Lstat(link); err == nil {
+				continue
+			}
+			if err := os.Symlink(filepath.Join(sys, e.Name()), link); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return dir
+}
+
 func writeFakeCLI(t *testing.T, dir, name, body string) string {
 	t.Helper()
 	p := filepath.Join(dir, name)
@@ -681,7 +709,7 @@ func TestProvidersUseLoginAndLocalBin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("PATH", systemPathWithoutProviders(t))
 	fixtureLoginShell(t, `
 printf 'read\n' >> "$HOME/profile-runs"
 printf 'profile banner\n'
@@ -793,7 +821,7 @@ func TestProviderLoginProfileTimeout(t *testing.T) {
 		t.Skip("login PATH discovery uses Unix shells")
 	}
 	clearProviderEnv(t)
-	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("PATH", systemPathWithoutProviders(t))
 	home := os.Getenv("HOME")
 	bin := filepath.Join(home, ".local", "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {

@@ -5,6 +5,7 @@ color: "#C273D3"
 glyph: eye
 prefer: [neon]
 ranks_by: {intel: 2, ui_taste: 1, writing: 0, cost: 1}
+min_intel: 6
 effort: high
 lane: small
 hands_off_to: author

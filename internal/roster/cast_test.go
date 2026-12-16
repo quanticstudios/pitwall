@@ -24,6 +24,41 @@ func rankedByModel(t *testing.T, p Pick, id string) Ranked {
 	return Ranked{}
 }
 
+func TestCastMinIntel(t *testing.T) {
+	a, errs := parseAgent("worker.md", []byte("---\nname: worker\nmin_intel: 6.5\nprefer: [haiku, opus]\n---\n"))
+	if len(errs) != 0 || a.MinIntel != 6.5 {
+		t.Fatalf("parsed floor = %g, errors = %v; want 6.5 and no errors", a.MinIntel, errs)
+	}
+
+	env := Env{
+		Scores: ComputeScores(Boards(), nil, map[string]map[Axis]float64{
+			"opus":  {AxisIntel: 6.5},
+			"fable": {AxisIntel: 5},
+		}),
+		FamiliesOn: map[string]bool{"claude": true},
+		OverQuota:  func(id string) bool { return id == "haiku" },
+	}
+	p := Cast(a, env)
+	if p.Model != "opus" || p.Reason != "auto" {
+		t.Fatalf("pick = (%q, %q), want (opus, auto)", p.Model, p.Reason)
+	}
+	for id, want := range map[string]string{"haiku": "below min intel", "fable": "thinker", "luna": "provider off"} {
+		if r := rankedByModel(t, p, id); r.Out != want {
+			t.Errorf("%s Out = %q, want %q", id, r.Out, want)
+		}
+	}
+
+	env.OverQuota = nil
+	env.Cycle = map[string]string{a.Name: "haiku"}
+	if p := Cast(a, env); p.Model != "opus" || p.Reason != "auto" {
+		t.Errorf("cycle cast below floor = (%q, %q), want (opus, auto)", p.Model, p.Reason)
+	}
+	a.Model = "haiku"
+	if p := Cast(a, env); p.Model != "haiku" || p.Reason != "pinned" {
+		t.Errorf("pin below floor = (%q, %q), want (haiku, pinned)", p.Model, p.Reason)
+	}
+}
+
 // TestCastThinkerRule checks that pure thinkers (fable, carbon) are never cast
 // for doer agents and are labeled "thinker", while a thinker with a doer effort
 // (astra) may play doers at that effort.
