@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- The design sign-off form draws the designer's report as markdown and shows all of it, up to 6000 characters. It used to flatten lists and tables into one line and cut the report at 1500 characters.
 - Chat: the composer no longer counts down the prompt cache ("cache 60m") beside the context meter. The sidebar clock and the "Cache expired" line with **Restart from recap** stay.
 - Claude chat view: show `AskUserQuestion` cards again for Claude Code 2.1.339's checkbox-free `Ask` headers (`Ask · <Header>` and `Ask  <Tabs>  Submit`) and indented `│` question lines, including while a follow-up message is held in the queue.
 - Window: `config.toml` writes from the sidebar, chat controls and Settings now run in order off the UI goroutine while updating on-screen state right away, so a slow `fsync` no longer freezes the window.

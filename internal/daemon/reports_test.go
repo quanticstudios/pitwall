@@ -236,3 +236,16 @@ func TestBlockedTurnReadsNeedsYou(t *testing.T) {
 		t.Fatalf("after DONE turn: WorkerLaneState = %q, want done", got)
 	}
 }
+
+func TestReportText(t *testing.T) {
+	for msg, want := range map[string]string{
+		"**Status.** ok\n\n- a\n- b\n\nDONE": "**Status.** ok\n\n- a\n- b",
+		"still going\nmore":                  "still going\nmore",
+		"DONE":                               "",
+		"why\nBLOCKED: no key":               "why",
+	} {
+		if got := reportText(msg); got != want {
+			t.Errorf("reportText(%q) = %q, want %q", msg, got, want)
+		}
+	}
+}

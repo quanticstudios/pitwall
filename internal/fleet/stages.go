@@ -475,7 +475,7 @@ func BuildSignOffFormSpecWithError(ticket, summary, specPath string, images []st
 	if summary == "" {
 		summary = "Designer reported DONE and is ready for sign-off."
 	}
-	b.WriteString("  <text>")
+	b.WriteString(`  <text markdown="true">`)
 	escapeXMLText(&b, summary)
 	b.WriteString("</text>\n")
 	for _, img := range images {
@@ -483,8 +483,6 @@ func BuildSignOffFormSpecWithError(ticket, summary, specPath string, images []st
 			continue
 		}
 		b.WriteString(`  <image src="`)
-		escapeXMLAttr(&b, img)
-		b.WriteString(`" label="`)
 		escapeXMLAttr(&b, img)
 		b.WriteString("\"/>\n")
 	}
