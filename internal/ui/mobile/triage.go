@@ -397,6 +397,26 @@ func (v *triageView) matches(it triageItem) bool {
 	return false
 }
 
+// triageCounts are the Agents feed's live request and failure counts, shared
+// by the feed header and the Fleet bar above it so both never disagree.
+type triageCounts struct {
+	needs  int
+	failed int
+}
+
+func countTriage(items []triageItem) triageCounts {
+	var c triageCounts
+	for _, it := range items {
+		switch it.Group {
+		case needsYou:
+			c.needs++
+		case blocked:
+			c.failed++
+		}
+	}
+	return c
+}
+
 // triageLayout draws the feed. It draws in real dp, as the chat does.
 func (a *App) triageLayout(gtx C) D {
 	gtx.Metric.PxPerDp /= zoom
@@ -414,12 +434,7 @@ func (a *App) triageLayout(gtx C) D {
 		v.list.Position = layout.Position{}
 	}
 	items := a.triageItems()
-	n := 0
-	for _, it := range items {
-		if it.Group == needsYou {
-			n++
-		}
-	}
+	n := countTriage(items).needs
 	items = slices.DeleteFunc(items, func(it triageItem) bool { return !v.matches(it) })
 	head := func(gtx C) D {
 		return layout.Inset{Left: 16, Right: 16, Top: 12, Bottom: 4}.Layout(gtx, func(gtx C) D {
