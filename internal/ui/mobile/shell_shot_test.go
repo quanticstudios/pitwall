@@ -258,8 +258,56 @@ func attachShotFixtureIcons(t *testing.T, a *App, repoForTab map[string]string) 
 	}
 }
 
-// TestListScreensShots renders Agents, Tabs and Machines at 360x760 dp, scale 2,
-// dark, into PITWALL_SHOTS for visual comparison against the proposal.
+// proposalTabsScrollApp extends proposalTabsApp with extra tabs on laptop
+// below the fold so the Tabs list can scroll cleanly through and past the
+// collapsible large title band.
+func proposalTabsScrollApp(th *theme.Theme, now time.Time) *App {
+	a := proposalTabsApp(th, now)
+	ago := func(m time.Duration) int64 { return now.Add(-m * time.Minute).UnixNano() }
+	tab := func(id, name, repo, branch, agent, state, label string, at int64) remote.Tab {
+		t := remote.Tab{ID: id, Repo: repo, Branch: branch, Icon: remote.NoIcon}
+		t.Pane, t.Tab, t.Session, t.Agent, t.State, t.Label, t.At = "p-"+id, name, "demo", agent, state, label, at
+		return t
+	}
+	lap := a.fleet.TabsOf("l")
+	lap = append(lap,
+		tab("bench", "Benchmark sidebar draw", "pitwall", "perf/sidebar", "claude", "working", "Working", ago(8)),
+		tab("apk", "Sign release APK", "pitwall", "release/v0.6.1", "codex", "completed", "Done", ago(25)),
+		tab("tail", "Tailnet ACL review", "infra", "net/acl", "claude", "completed", "Done", ago(52)),
+		tab("clean", "Prune stale worktrees", "pitwall", "chore/gc", "codex", "", "Parked", ago(90)),
+	)
+	lap[len(lap)-1].Exited = true
+	a.fleet.Set("l", lap)
+	a.refresh()
+	return a
+}
+
+// proposalMachinesScrollApp builds a Machines screen with enough paired
+// machines to scroll past its collapsible large title band.
+func proposalMachinesScrollApp(th *theme.Theme, now time.Time) *App {
+	ms := []phone.Machine{
+		{ID: "d", Name: "desktop", Server: "https://desktop.tailnet.ts.net"},
+		{ID: "b", Name: "box", Server: "https://box.tailnet.ts.net"},
+		{ID: "l", Name: "laptop", Server: "https://laptop.tailnet.ts.net"},
+		{ID: "m", Name: "mac-studio", Server: "https://mac-studio.tailnet.ts.net"},
+		{ID: "g", Name: "gpu-rig", Server: "https://gpu-rig.tailnet.ts.net"},
+		{ID: "w", Name: "workstation", Server: "https://workstation.tailnet.ts.net"},
+		{ID: "ci", Name: "build-box", Server: "https://build-box.tailnet.ts.net"},
+	}
+	a := &App{th: th, links: map[string]*link{}, machines: true}
+	a.fleet = phone.NewFleet(ms)
+	for _, m := range ms {
+		a.links[m.ID] = &link{m: m, online: true, hello: phone.Hello{Start: true, Version: "v0.6.0"}}
+	}
+	a.updates.settings.CheckUpdates = true
+	a.updates.checked = true
+	a.refresh()
+	return a
+}
+
+// TestListScreensShots renders Agents, Tabs (top, mid-collapse and collapsed)
+// and Machines (top and collapsed) at 360x760 dp, scale 2, dark, into
+// PITWALL_SHOTS for visual review.
 func TestListScreensShots(t *testing.T) {
 	dir := os.Getenv("PITWALL_SHOTS")
 	if dir == "" {
@@ -281,6 +329,14 @@ func TestListScreensShots(t *testing.T) {
 	})
 	renderShot(t, agents, now, filepath.Join(dir, "agents.png"))
 
+	agentsMid := proposalAgentsApp(th, now)
+	agentsMid.triage.list.Position = layout.Position{First: 0, Offset: 108}
+	renderShot(t, agentsMid, now, filepath.Join(dir, "agents-mid.png"))
+
+	agentsCollapsed := proposalAgentsApp(th, now)
+	agentsCollapsed.triage.list.Position = layout.Position{First: 1, Offset: 16}
+	renderShot(t, agentsCollapsed, now, filepath.Join(dir, "agents-collapsed.png"))
+
 	tabs := proposalTabsApp(th, now)
 	attachShotFixtureIcons(t, tabs, map[string]string{
 		"rate":   "pitwall",
@@ -292,6 +348,14 @@ func TestListScreensShots(t *testing.T) {
 	})
 	renderShot(t, tabs, now, filepath.Join(dir, "tabs.png"))
 
+	tabsMid := proposalTabsScrollApp(th, now)
+	tabsMid.list.tabsList.Position = layout.Position{First: 0, Offset: 108}
+	renderShot(t, tabsMid, now, filepath.Join(dir, "tabs-mid.png"))
+
+	tabsCollapsed := proposalTabsScrollApp(th, now)
+	tabsCollapsed.list.tabsList.Position = layout.Position{First: 1, Offset: 16}
+	renderShot(t, tabsCollapsed, now, filepath.Join(dir, "tabs-collapsed.png"))
+
 	prevVersion := Version
 	Version = "v0.6.0"
 	t.Cleanup(func() { Version = prevVersion })
@@ -300,4 +364,8 @@ func TestListScreensShots(t *testing.T) {
 	mach.updates.settings.CheckUpdates = true
 	mach.updates.checked = true
 	renderShot(t, mach, now, filepath.Join(dir, "machines.png"))
+
+	machCollapsed := proposalMachinesScrollApp(th, now)
+	machCollapsed.mach.list.Position = layout.Position{First: 1, Offset: 12}
+	renderShot(t, machCollapsed, now, filepath.Join(dir, "machines-collapsed.png"))
 }

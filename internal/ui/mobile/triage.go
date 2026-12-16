@@ -434,11 +434,13 @@ func (a *App) triageLayout(gtx C) D {
 	fillMax(gtx, a.th.Surface)
 	n := countTriage(a.triageItems()).needs
 	semantic.LabelOp(triageCountLabel(n)).Add(gtx.Ops)
-	return a.triageBody(gtx, false)
+	d, _ := a.triageBody(gtx, false, 0)
+	return d
 }
 
-// triageBody draws the grouped Agents list inside the Surface sheet in real dp.
-func (a *App) triageBody(gtx C, showPrompt bool) D {
+// triageBody draws the grouped Agents list inside the Surface sheet in real
+// dp, returning the scroll offset through headPad.
+func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 	th, v := a.th, &a.triage
 	if v.filter.Clicked(gtx) {
 		v.onlyWaiting = !v.onlyWaiting
@@ -469,8 +471,14 @@ func (a *App) triageBody(gtx C, showPrompt bool) D {
 	}
 
 	if len(items) == 0 {
+		v.list.Position = layout.Position{}
+		if headPad > 0 {
+			defer op.Offset(image.Pt(0, headPad)).Push(gtx.Ops).Pop()
+			gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y-headPad, 0)
+			gtx.Constraints.Min.Y = min(gtx.Constraints.Min.Y, gtx.Constraints.Max.Y)
+		}
 		shown := a.shown()
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		d := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
 				if len(rows) == 0 {
 					return D{}
@@ -498,6 +506,7 @@ func (a *App) triageBody(gtx C, showPrompt bool) D {
 				return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg) })
 			}),
 		)
+		return d, 0
 	}
 
 	groupOrder := []struct {
@@ -554,9 +563,7 @@ func (a *App) triageBody(gtx C, showPrompt bool) D {
 		rows = append(rows, layout.Spacer{Height: 16}.Layout)
 	}
 
-	v.list.Axis = layout.Vertical
-	return v.list.Layout(gtx, len(rows), func(gtx C, i int) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return layoutListWithHeadPad(gtx, &v.list, headPad, len(rows), func(gtx C, i int) D {
 		return rows[i](gtx)
 	})
 }

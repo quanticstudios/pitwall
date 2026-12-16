@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/phone"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 )
 
 func runShellFrame(a *App, r *input.Router, now time.Time) []string {
@@ -237,4 +238,167 @@ func TestAgentsCardLaterAndWhyButtons(t *testing.T) {
 	if a.chat != nil {
 		t.Fatalf("Later button opened chat %q", a.chat.pane)
 	}
+}
+
+func TestTitleCollapseFraction(t *testing.T) {
+	cases := []struct {
+		name    string
+		offset  int
+		travel  int
+		reduced bool
+		want    float32
+	}{
+		{name: "zero travel", offset: 40, travel: 0, want: 0},
+		{name: "negative travel", offset: 40, travel: -10, want: 0},
+		{name: "overscroll negative", offset: -12, travel: 100, want: 0},
+		{name: "at top", offset: 0, travel: 100, want: 0},
+		{name: "quarter", offset: 25, travel: 100, want: 0.25},
+		{name: "midpoint", offset: 50, travel: 100, want: 0.5},
+		{name: "exact travel", offset: 100, travel: 100, want: 1},
+		{name: "past travel", offset: 240, travel: 100, want: 1},
+		{name: "reduced at top", offset: 0, travel: 100, reduced: true, want: 0},
+		{name: "reduced below midpoint", offset: 49, travel: 100, reduced: true, want: 0},
+		{name: "reduced at midpoint", offset: 50, travel: 100, reduced: true, want: 1},
+		{name: "reduced past travel", offset: 150, travel: 100, reduced: true, want: 1},
+	}
+	for _, tc := range cases {
+		if got := titleCollapseFraction(tc.offset, tc.travel, tc.reduced); got != tc.want {
+			t.Errorf("%s: titleCollapseFraction(%d, %d, %v) = %v, want %v", tc.name, tc.offset, tc.travel, tc.reduced, got, tc.want)
+		}
+	}
+
+	posCases := []struct {
+		pos    layout.Position
+		travel int
+		want   int
+	}{
+		{pos: layout.Position{First: 0, Offset: -10}, travel: 100, want: 0},
+		{pos: layout.Position{First: 0, Offset: 0}, travel: 100, want: 0},
+		{pos: layout.Position{First: 0, Offset: 42}, travel: 100, want: 42},
+		{pos: layout.Position{First: 0, Offset: 140}, travel: 100, want: 100},
+		{pos: layout.Position{First: 1, Offset: 0}, travel: 100, want: 100},
+		{pos: layout.Position{First: 4, Offset: 18}, travel: 100, want: 100},
+		{pos: layout.Position{First: 2, Offset: 5}, travel: 0, want: 0},
+	}
+	for _, tc := range posCases {
+		if got := listScrollOffset(tc.pos, tc.travel); got != tc.want {
+			t.Errorf("listScrollOffset(%+v, %d) = %d, want %d", tc.pos, tc.travel, got, tc.want)
+		}
+	}
+}
+
+func TestCollapsedTitleOpensSessionSwitcher(t *testing.T) {
+	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
+
+	t.Run("agents", func(t *testing.T) {
+		a := proposalAgentsApp(Theme(), now)
+		a.w, a.ui = new(app.Window), make(chan func(), 16)
+		var r input.Router
+
+		// At top: session chip is shown, collapsed title button is hidden.
+		labels := runShellFrame(a, &r, now)
+		if !slices.Contains(labels, "Session main") {
+			t.Fatalf("at top, expected Session main label, got %v", labels)
+		}
+		if slices.Contains(labels, "Agents — switch session") {
+			t.Fatalf("at top, collapsed title should be hidden: %v", labels)
+		}
+
+		// Scroll past the title band so the large title collapses into the top bar.
+		a.triage.list.Position = layout.Position{First: 1, Offset: 10}
+		labels = runShellFrame(a, &r, now)
+		if slices.Contains(labels, "Session main") {
+			t.Fatalf("when collapsed, Session main chip should be hidden, got %v", labels)
+		}
+		if !slices.Contains(labels, "Agents — switch session") {
+			t.Fatalf("when collapsed, collapsed title missing: %v", labels)
+		}
+
+		// Tapping the collapsed title opens the session switcher.
+		a.list.collapsedTitle.Click()
+		runShellFrame(a, &r, now)
+		if a.list.menu != "sessions" {
+			t.Fatalf("tapping collapsed Agents title: menu = %q, want sessions", a.list.menu)
+		}
+
+		// Scrolling back to top restores the session chip and hides collapsed title.
+		a.list.menu = ""
+		a.triage.list.Position = layout.Position{}
+		labels = runShellFrame(a, &r, now)
+		if !slices.Contains(labels, "Session main") {
+			t.Fatalf("after scrolling back to top, Session main missing: %v", labels)
+		}
+		if slices.Contains(labels, "Agents — switch session") {
+			t.Fatalf("back at top, collapsed title should be hidden: %v", labels)
+		}
+	})
+
+	t.Run("tabs", func(t *testing.T) {
+		a := proposalTabsScrollApp(Theme(), now)
+		a.w, a.ui = new(app.Window), make(chan func(), 16)
+		var r input.Router
+
+		labels := runShellFrame(a, &r, now)
+		if !slices.Contains(labels, "Session demo") {
+			t.Fatalf("at top, expected Session demo label, got %v", labels)
+		}
+		if slices.Contains(labels, "Tabs — switch session") {
+			t.Fatalf("at top, collapsed title should be hidden: %v", labels)
+		}
+
+		a.list.tabsList.Position = layout.Position{First: 1, Offset: 10}
+		labels = runShellFrame(a, &r, now)
+		if slices.Contains(labels, "Session demo") {
+			t.Fatalf("when collapsed, Session demo chip should be hidden, got %v", labels)
+		}
+		if !slices.Contains(labels, "Tabs — switch session") {
+			t.Fatalf("when collapsed, collapsed title missing: %v", labels)
+		}
+
+		a.list.collapsedTitle.Click()
+		runShellFrame(a, &r, now)
+		if a.list.menu != "sessions" {
+			t.Fatalf("tapping collapsed Tabs title: menu = %q, want sessions", a.list.menu)
+		}
+	})
+
+	t.Run("machines", func(t *testing.T) {
+		a := proposalMachinesScrollApp(Theme(), now)
+		a.w, a.ui = new(app.Window), make(chan func(), 16)
+		var r input.Router
+
+		runShellFrame(a, &r, now)
+		if a.mach.list.Position.First != 0 || a.mach.list.Position.Offset != 0 {
+			t.Fatalf("machines initial position = %+v, want zero", a.mach.list.Position)
+		}
+		a.mach.list.Position = layout.Position{First: 1, Offset: 10}
+		runShellFrame(a, &r, now)
+		if a.mach.list.Position.First < 1 {
+			t.Fatalf("machines did not stay scrolled past spacer: %+v", a.mach.list.Position)
+		}
+	})
+
+	t.Run("reduced_motion", func(t *testing.T) {
+		prev := anim.Reduced()
+		anim.SetReduced(true)
+		t.Cleanup(func() { anim.SetReduced(prev) })
+
+		a := proposalAgentsApp(Theme(), now)
+		a.w, a.ui = new(app.Window), make(chan func(), 16)
+		var r input.Router
+
+		// Below midpoint: stays expanded (session chip still present, collapsed title hidden).
+		a.triage.list.Position = layout.Position{First: 0, Offset: 20}
+		labels := runShellFrame(a, &r, now)
+		if !slices.Contains(labels, "Session main") || slices.Contains(labels, "Agents — switch session") {
+			t.Fatalf("reduced motion below midpoint: labels = %v", labels)
+		}
+
+		// Past midpoint: snaps straight to collapsed (session chip gone, collapsed title shown).
+		a.triage.list.Position = layout.Position{First: 1, Offset: 0}
+		labels = runShellFrame(a, &r, now)
+		if slices.Contains(labels, "Session main") || !slices.Contains(labels, "Agents — switch session") {
+			t.Fatalf("reduced motion collapsed: labels = %v", labels)
+		}
+	})
 }

@@ -437,7 +437,11 @@ the right (with **Machines** inside overflow). The session switcher sits as
 a chip under the title beside the live waiting count, and the content sits in
 one rounded sheet above a bottom navigation bar that marks the active tab
 (**Tabs**, **Agents**, **Usage**) with a pill while keeping the red count
-badge on **Agents**. A floating pill box over the bottom of each list
+badge on **Agents**. Scrolling **Agents**, **Tabs** or **Machines** collapses
+the large title and session chip smoothly into a 20 dp title in the top bar
+(switching without animating under `reduce_motion`) so the sheet rises for more
+room; tapping the collapsed title on **Agents** or **Tabs** still opens the
+session switcher. A floating pill box over the bottom of each list
 (**Start an agent** on Agents, **New tab on `<machine>`** on Tabs) opens the
 New tab screen with any typed text filled in and that section's machine
 pre-selected.

@@ -34,6 +34,7 @@ import (
 type listView struct {
 	sessions, settings, retry, newTab widget.Clickable
 	menuBtn, searchBtn, moreBtn       widget.Clickable
+	collapsedTitle                    widget.Clickable
 	waitingBtn                        widget.Clickable
 	moreMachines, moreFilter, moreNew widget.Clickable
 	moreAdd                           widget.Clickable
@@ -113,7 +114,7 @@ func (a *App) listLayout(gtx C) {
 	if l.sessions.Clicked(gtx) && (len(a.st.Sessions) > 1 || a.many()) {
 		l.menu = "sessions"
 	}
-	if l.menuBtn.Clicked(gtx) {
+	if l.menuBtn.Clicked(gtx) || l.collapsedTitle.Clicked(gtx) {
 		l.menu = "sessions"
 	}
 	if l.moreBtn.Clicked(gtx) {
@@ -172,23 +173,42 @@ func (a *App) listLayout(gtx C) {
 			}
 		}
 	}
-	fillMax(gtx, th.Bg)
-	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(a.listHeader),
-		layout.Rigid(func(gtx C) D { return a.updateLine(zoomedDp(gtx)) }),
-		layout.Rigid(func(gtx C) D { return a.updateProgress(zoomedDp(gtx)) }),
-		layout.Rigid(func(gtx C) D { return a.offlineLine(zoomedDp(gtx)) }),
-		layout.Rigid(func(gtx C) D { return a.fleetBar(zoomedDp(gtx)) }),
-		layout.Flexed(1, func(gtx C) D {
-			return shellSheet(gtx, th, func(gtx C) D {
-				if l.usage {
-					return a.usageLayout(zoomedDp(gtx))
+	title, sub, trail := a.listHeaderParts()
+	var titleClick *widget.Clickable
+	if !l.usage {
+		titleClick = &l.collapsedTitle
+	}
+	shellCollapsible(gtx, th, collapsibleShell{
+		title:      title,
+		sub:        sub,
+		titleClick: titleClick,
+		lead: func(gtx C) D {
+			return topRoundButton(gtx, th, &l.menuBtn, "Sessions and machines", shellMenuIcon)
+		},
+		trail: trail,
+		banners: func(gtx C) D {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx C) D { return a.updateLine(zoomedDp(gtx)) }),
+				layout.Rigid(func(gtx C) D { return a.updateProgress(zoomedDp(gtx)) }),
+				layout.Rigid(func(gtx C) D { return a.offlineLine(zoomedDp(gtx)) }),
+				layout.Rigid(func(gtx C) D { return a.fleetBar(zoomedDp(gtx)) }),
+			)
+		},
+		body: func(gtx C, headPad int) int {
+			if l.usage {
+				if headPad > 0 {
+					defer op.Offset(image.Pt(0, headPad)).Push(gtx.Ops).Pop()
+					gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y-headPad, 0)
+					gtx.Constraints.Min.Y = min(gtx.Constraints.Min.Y, gtx.Constraints.Max.Y)
 				}
-				return a.listSheetBody(gtx)
-			})
-		}),
-		layout.Rigid(a.bottomNav),
-	)
+				a.usageLayout(zoomedDp(gtx))
+				return 0
+			}
+			_, scrollPx := a.listSheetBody(gtx, headPad)
+			return scrollPx
+		},
+		bottom: a.bottomNav,
+	})
 	switch l.menu {
 	case "sessions":
 		a.sessionMenu(gtx)
@@ -198,8 +218,9 @@ func (a *App) listLayout(gtx C) {
 }
 
 // listSheetBody draws the Agents or Tabs scrollable list inside the sheet,
-// with the fade and floating pill quick-start box pinned to the bottom.
-func (a *App) listSheetBody(gtx C) D {
+// with the fade and floating pill quick-start box pinned to the bottom, and
+// returns the scroll offset through headPad.
+func (a *App) listSheetBody(gtx C, headPad int) (D, int) {
 	th, l := a.th, &a.list
 	showPrompt := len(a.newLinks()) > 0
 	targetID, targetName := a.targetNewMachine()
@@ -212,14 +233,15 @@ func (a *App) listSheetBody(gtx C) D {
 		}
 	}
 	var openNew bool
+	var scrollPx int
 	full := gtx.Constraints.Max
 	d := layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx C) D {
 			gtx.Constraints = layout.Exact(full)
 			if l.feed {
-				a.triageBody(gtx, showPrompt)
+				_, scrollPx = a.triageBody(gtx, showPrompt, headPad)
 			} else {
-				a.tabsBody(gtx, showPrompt)
+				_, scrollPx = a.tabsBody(gtx, showPrompt, headPad)
 			}
 			return D{Size: full}
 		}),
@@ -252,7 +274,7 @@ func (a *App) listSheetBody(gtx C) D {
 		}
 		a.openNewWith(machine, brief)
 	}
-	return d
+	return d, scrollPx
 }
 
 // targetNewMachine returns the machine ID and name for the Tabs floating box:
@@ -365,11 +387,10 @@ func (a *App) bottomNav(gtx C) D {
 	})
 }
 
-// listHeader draws the top round-button bar and the 32sp bold large title with
-// the session chip and waiting count under it.
-func (a *App) listHeader(gtx C) D {
+// listHeaderParts builds the title, subtitle row (session chip and waiting
+// count), and trailing round buttons for Tabs, Agents or Usage.
+func (a *App) listHeaderParts() (title string, sub layout.Widget, trail []layout.Widget) {
 	th, l := a.th, &a.list
-	var trail []layout.Widget
 	if !l.usage {
 		searchBg := th.SurfaceSecondary
 		searchFg := th.Fg
@@ -385,8 +406,7 @@ func (a *App) listHeader(gtx C) D {
 		return topRoundButton(gtx, th, &l.moreBtn, "More", shellMoreIcon)
 	})
 
-	title := "Tabs"
-	var sub layout.Widget
+	title = "Tabs"
 	s := a.st.Session(a.session)
 	switch {
 	case l.feed:
@@ -442,27 +462,24 @@ func (a *App) listHeader(gtx C) D {
 			}
 		}
 	}
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx C) D {
-			return shellTopBar(gtx, func(gtx C) D {
-				return topRoundButton(gtx, th, &l.menuBtn, "Sessions and machines", shellMenuIcon)
-			}, trail...)
-		}),
-		layout.Rigid(func(gtx C) D {
-			return shellTitleBlock(gtx, th, title, sub)
-		}),
-	)
+	return title, sub, trail
 }
 
 // tabsBody draws the Tabs screen's machine sections, foldable groups and flat
-// tab rows inside the rounded Surface sheet.
-func (a *App) tabsBody(gtx C, showPrompt bool) D {
+// tab rows inside the rounded Surface sheet, returning the scroll offset
+// through headPad.
+func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 	th, l := a.th, &a.list
 	shown := a.shown()
 	if len(a.st.Workspaces) == 0 {
+		l.tabsList.Position = layout.Position{}
+		if headPad > 0 {
+			defer op.Offset(image.Pt(0, headPad)).Push(gtx.Ops).Pop()
+			gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y-headPad, 0)
+			gtx.Constraints.Min.Y = min(gtx.Constraints.Min.Y, gtx.Constraints.Max.Y)
+		}
 		if shown != nil && !shown.online && shown.offline == "" {
-			return layout.Center.Layout(gtx, func(gtx C) D {
+			d := layout.Center.Layout(gtx, func(gtx C) D {
 				gtx.Constraints.Min = image.Point{}
 				return midFlex(gtx,
 					layout.Rigid(func(gtx C) D { return spinner(gtx, 16, th.Readable(th.Blue, th.Surface)) }),
@@ -470,6 +487,7 @@ func (a *App) tabsBody(gtx C, showPrompt bool) D {
 					layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, "Connecting to "+shown.m.Name+"…") }),
 				)
 			})
+			return d, 0
 		}
 		msg := "No tabs are open."
 		if len(a.newLinks()) > 0 {
@@ -478,7 +496,7 @@ func (a *App) tabsBody(gtx C, showPrompt bool) D {
 		if shown == nil || !shown.online {
 			msg = ""
 		}
-		return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg) })
+		return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg) }), 0
 	}
 
 	var rows []layout.Widget
@@ -632,9 +650,7 @@ func (a *App) tabsBody(gtx C, showPrompt bool) D {
 		rows = append(rows, layout.Spacer{Height: 16}.Layout)
 	}
 
-	l.tabsList.Axis = layout.Vertical
-	return l.tabsList.Layout(gtx, len(rows), func(gtx C, i int) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return layoutListWithHeadPad(gtx, &l.tabsList, headPad, len(rows), func(gtx C, i int) D {
 		return rows[i](gtx)
 	})
 }
