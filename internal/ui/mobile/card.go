@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"slices"
 	"strings"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -17,10 +19,12 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	"github.com/quanticstudios/pitwall/internal/ui/mdview"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -29,6 +33,7 @@ import (
 type cardState struct {
 	key                              string
 	detail                           layout.List
+	scroll                           layout.List
 	allow, deny, desktop, openScreen widget.Clickable
 	reqs                             []*reqState
 	busy                             bool
@@ -78,7 +83,7 @@ func cardKey(t remote.Tab) string {
 func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 	k, t := &c.card, env.Tab
 	if key := cardKey(t); key != k.key {
-		*k = cardState{key: key, detail: layout.List{Axis: layout.Vertical}, draft: c.cmp.ed.Text()}
+		*k = cardState{key: key, detail: layout.List{Axis: layout.Vertical}, scroll: layout.List{Axis: layout.Vertical}, draft: c.cmp.ed.Text()}
 		if t.Question != nil {
 			k.questionBtns = make([]widget.Clickable, len(t.Question.Options))
 		}
@@ -199,24 +204,50 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 			}
 		}
 	}
+	qCard := isQuestionCard(t)
 	if k.note != "" {
 		col := th.Muted
 		if k.bad {
-			col = th.Readable(th.Red, th.Surface)
+			col = th.Readable(th.Red, th.SurfaceSecondary)
 		}
-		w = append(w, gap(10), func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, col, 0, sentence(k.note)) })
+		noteIn := layout.Inset{}
+		if qCard {
+			noteIn = layout.Inset{Left: 12, Right: 12}
+		}
+		w = append(w, gap(10), func(gtx C) D {
+			return noteIn.Layout(gtx, func(gtx C) D {
+				return label(gtx, th, th.UIFont, 13.5, col, 0, sentence(k.note))
+			})
+		})
 	}
-	return layout.Inset{Left: 12, Right: 12, Bottom: 8, Top: 4}.Layout(gtx, func(gtx C) D {
-		ring := theme.Mix(th.Surface, th.Yellow, 0.4)
-		return box(gtx, th.Surface, ring, theme.RadiusCard, layout.UniformInset(14), func(gtx C) D {
+	return layout.Inset{Left: 14, Right: 14, Bottom: 4, Top: 6}.Layout(gtx, func(gtx C) D {
+		ring := theme.Mix(th.SurfaceSecondary, th.Yellow, 0.35)
+		pad := layout.UniformInset(14)
+		if qCard {
+			ring = color.NRGBA{}
+			pad = layout.Inset{Left: 6, Right: 6, Top: 14, Bottom: 8}
+		}
+		if gtx.Constraints.Max.Y > 0 {
+			gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, max(gtx.Dp(180), gtx.Constraints.Max.Y*52/100))
+		}
+		return box(gtx, th.SurfaceSecondary, ring, 22, pad, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			children := make([]layout.FlexChild, len(w))
-			for i := range w {
-				children[i] = layout.Rigid(w[i])
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			k.scroll.Axis = layout.Vertical
+			return k.scroll.Layout(gtx, len(w), func(gtx C, i int) D {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return w[i](gtx)
+			})
 		})
 	})
+}
+
+// isQuestionCard reports whether t's ask card is a pure question card
+// (AskUserQuestion or a Codex/Claude terminal question).
+func isQuestionCard(t remote.Tab) bool {
+	if t.Question != nil {
+		return true
+	}
+	return len(t.Requests) > 0 && !slices.ContainsFunc(t.Requests, func(r remote.Request) bool { return r.Kind != "input" })
 }
 
 // cardHead is the card's title with the alert icon in yellow.
@@ -247,25 +278,24 @@ func twoButtons(gtx C, th *theme.Theme, a *widget.Clickable, al string, b *widge
 	)
 }
 
-// cardButton is a 48dp button as wide as it is given: primary blue, or a
-// neutral one on the second surface.
+// cardButton is a 44dp pill button as wide as it is given: primary blue,
+// or a neutral one on SurfaceElevated.
 func cardButton(gtx C, th *theme.Theme, c *widget.Clickable, primary, live bool, s string) D {
 	draw := func(gtx C) D {
-		size := image.Pt(gtx.Constraints.Min.X, gtx.Dp(48))
-		fill, ring, fg := th.SurfaceSecondary, th.BorderSubtle, th.Fg
+		size := image.Pt(gtx.Constraints.Min.X, gtx.Dp(44))
+		fill, fg := th.SurfaceElevated, th.Fg
 		if primary {
-			fill, ring, fg = th.Primary, th.Primary, th.OnPrimary
+			fill, fg = th.Primary, th.OnPrimary
 		}
 		if c.Pressed() {
 			fill = theme.Mix(fill, th.Fg, 0.16)
 		}
-		r := gtx.Dp(12)
-		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(image.Rectangle{Max: size}, r).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: size}.Inset(1), r-1).Op(gtx.Ops))
+		r := gtx.Dp(20)
+		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: size}, r).Op(gtx.Ops))
 		m := op.Record(gtx.Ops)
 		g := gtx
 		g.Constraints.Min = image.Point{}
-		d := label(g, th, weight(th.UIFont, font.SemiBold), 16, fg, 1, s)
+		d := label(g, th, weight(th.UIFont, font.SemiBold), 15, fg, 1, s)
 		call := m.Stop()
 		o := op.Offset(image.Pt((size.X-d.Size.X)/2, (size.Y-d.Size.Y)/2)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
@@ -288,30 +318,30 @@ func sessionOffered(r remote.Request) bool { return r.Kind == "approval" && !r.N
 func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request, rs *reqState, agent string, done func(string) func(error)) []layout.Widget {
 	k := &c.card
 	chat := env.Tab.Pane
-	head := map[string]string{"plan": agent + " has a plan", "input": agent + " asks"}[r.Kind]
-	if head == "" {
-		head = agent + " wants to run"
-	}
-	w := []layout.Widget{cardHead(th, head)}
-	if cmd := strings.Trim(strings.Join([]string{r.Tool, r.Command}, ": "), ": "); cmd != "" {
-		w = append(w, gap(10), func(gtx C) D { return pre(gtx, th, cmd, 8) })
-	}
-	if r.Path != "" {
-		w = append(w, gap(6), func(gtx C) D { return label(gtx, th, th.MonoFont, 13.5, th.Muted, 2, r.Path) })
-	}
-	if r.Detail != "" {
-		w = append(w, gap(8), func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 10, r.Detail) })
-	}
-	approve := func(decision, msg string) {
-		k.busy = true
-		reason := ""
-		if decision == "deny" {
-			reason = strings.TrimSpace(rs.reason.Text())
-		}
-		id := r.ID
-		env.Do(func(ctx context.Context, api chatAPI) error { return api.Approve(ctx, chat, id, decision, reason) }, done(msg))
-	}
 	if r.Kind != "input" {
+		head := agent + " wants to run"
+		if r.Kind == "plan" {
+			head = agent + " has a plan"
+		}
+		w := []layout.Widget{cardHead(th, head)}
+		if cmd := strings.Trim(strings.Join([]string{r.Tool, r.Command}, ": "), ": "); cmd != "" {
+			w = append(w, gap(10), func(gtx C) D { return pre(gtx, th, cmd, 8) })
+		}
+		if r.Path != "" {
+			w = append(w, gap(6), func(gtx C) D { return label(gtx, th, th.MonoFont, 13.5, th.Muted, 2, r.Path) })
+		}
+		if r.Detail != "" {
+			w = append(w, gap(8), func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 10, r.Detail) })
+		}
+		approve := func(decision, msg string) {
+			k.busy = true
+			reason := ""
+			if decision == "deny" {
+				reason = strings.TrimSpace(rs.reason.Text())
+			}
+			id := r.ID
+			env.Do(func(ctx context.Context, api chatAPI) error { return api.Approve(ctx, chat, id, decision, reason) }, done(msg))
+		}
 		if rs.allow.Clicked(gtx) && !k.busy && env.Online {
 			approve("allow", "Allowed.")
 		}
@@ -333,9 +363,14 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 		}
 		return w
 	}
+	var w []layout.Widget
 	live := !k.busy && env.Online
 	answered := func() []layout.Widget {
-		return append(w, gap(8), func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 2, "Answered: "+rs.sent) })
+		return append(w, func(gtx C) D {
+			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
+				return label(gtx, th, th.UIFont, 15, th.Muted, 2, "Answered: "+rs.sent)
+			})
+		})
 	}
 	if rs.sent != "" {
 		return answered()
@@ -346,43 +381,56 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 		return w
 	}
 	rs.step = min(max(rs.step, 0), len(qs)-1)
+	i := rs.step
+	q := qs[i]
 	if len(qs) > 1 {
 		var chips []layout.Widget
-		for i, q := range qs {
-			if i < len(rs.chips) && rs.chips[i].Clicked(gtx) {
-				rs.step = i
+		for si, sq := range qs {
+			if si < len(rs.chips) && rs.chips[si].Clicked(gtx) {
+				rs.step = si
 				k.note, k.bad = "", false
 			}
-			lbl := strings.TrimSpace(q.Header)
+			lbl := strings.TrimSpace(sq.Header)
 			if lbl == "" {
-				if i == rs.step {
-					lbl = fmt.Sprintf("Question %d of %d", i+1, len(qs))
+				if si == rs.step {
+					lbl = fmt.Sprintf("Question %d of %d", si+1, len(qs))
 				} else {
-					lbl = fmt.Sprintf("Question %d", i+1)
+					lbl = fmt.Sprintf("Question %d", si+1)
 				}
 			}
-			ans := rs.answeredAt(i)
+			ans := rs.answeredAt(si)
 			if ans {
 				lbl = "✓ " + lbl
 			}
-			cur := i == rs.step
-			chips = append(chips, func(gtx C) D { return stepPill(gtx, th, &rs.chips[i], lbl, cur, ans) })
+			cur := si == rs.step
+			chips = append(chips, func(gtx C) D { return stepPill(gtx, th, &rs.chips[si], lbl, cur, ans) })
 		}
-		w = append(w, gap(2), func(gtx C) D { return wrap(gtx, 6, chips) })
+		w = append(w, func(gtx C) D {
+			return layout.Inset{Left: 12, Right: 12, Bottom: 4}.Layout(gtx, func(gtx C) D {
+				return wrap(gtx, 6, chips)
+			})
+		})
+	} else {
+		hdr := strings.TrimSpace(q.Header)
+		if hdr == "" {
+			hdr = agent + " asks"
+		}
+		w = append(w, func(gtx C) D {
+			return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
+				return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, hdr)
+			})
+		})
 	}
-	i := rs.step
-	q := qs[i]
 	prompt := q.Prompt
 	if prompt == "" {
 		prompt = q.Header
 	}
-	promptGap := unit.Dp(10)
-	if len(qs) > 1 {
-		promptGap = 4
-	}
-	w = append(w, gap(promptGap), func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 0, prompt) })
+	w = append(w, func(gtx C) D {
+		return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 8}.Layout(gtx, func(gtx C) D {
+			return label(gtx, th, weight(th.UIFont, font.SemiBold), 16, th.Fg, 0, prompt)
+		})
+	})
 	if len(q.Options) > 0 {
-		var btns []layout.Widget
 		preview := ""
 		for j, o := range q.Options {
 			if rs.opts[i][j].Clicked(gtx) && rs.sent == "" && live {
@@ -402,27 +450,27 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			if o.Preview != "" && (preview == "" || on) {
 				preview = o.Preview
 			}
-			lbl := o.Label
-			if q.Multi {
-				if on {
-					lbl = "✓ " + lbl
-				} else {
-					lbl = "□ " + lbl
-				}
-			}
-			btns = append(btns, func(gtx C) D { return optionChip(gtx, th, &rs.opts[i][j], on, live, lbl) })
+			opt, idx, sel := o, j, on
+			w = append(w, func(gtx C) D {
+				return questionOptionRow(gtx, th, &rs.opts[i][idx], sel, q.Multi, live, opt.Label, opt.Description)
+			})
 		}
-		w = append(w, gap(8), func(gtx C) D { return wrap(gtx, 8, btns) })
 		if preview != "" {
 			p := strings.TrimRight(preview, "\n")
-			w = append(w, gap(8), func(gtx C) D { return pre(gtx, th, p, 0) })
+			w = append(w, gap(6), func(gtx C) D {
+				return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
+					return pre(gtx, th, p, 0)
+				})
+			})
 		}
 	}
-	hint := "Answer"
-	if len(q.Options) > 0 {
-		hint = "Or type an answer"
+	if len(q.Options) == 0 {
+		w = append(w, gap(6), func(gtx C) D {
+			return layout.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx C) D {
+				return cardField(gtx, th, &rs.texts[i], &rs.textBoxes[i], "Answer")
+			})
+		})
 	}
-	w = append(w, gap(8), func(gtx C) D { return cardField(gtx, th, &rs.texts[i], &rs.textBoxes[i], hint) })
 	if rs.back.Clicked(gtx) && rs.step > 0 {
 		rs.step--
 		k.note, k.bad = "", false
@@ -443,21 +491,29 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 		return answered()
 	}
 	last := rs.step == len(qs)-1
-	switch {
-	case len(qs) > 1 && rs.step > 0 && last:
-		w = append(w, gap(12), func(gtx C) D {
-			return layout.Flex{}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D { return cardButton(gtx, th, &rs.back, false, !k.busy, "Back") }),
-				layout.Rigid(layout.Spacer{Width: 10}.Layout),
-				layout.Flexed(1, func(gtx C) D { return cardButton(gtx, th, &rs.send, true, live, "Send") }),
-			)
-		})
-	case len(qs) > 1 && rs.step > 0:
-		w = append(w, gap(12), func(gtx C) D { return twoButtons(gtx, th, &rs.back, "Back", &rs.next, "Next", !k.busy) })
-	case len(qs) > 1:
-		w = append(w, gap(12), func(gtx C) D { return cardButton(gtx, th, &rs.next, true, !k.busy, "Next") })
-	default:
-		w = append(w, gap(12), func(gtx C) D { return cardButton(gtx, th, &rs.send, true, live, "Send") })
+	needAction := len(qs) > 1 || q.Multi || len(q.Options) == 0
+	if needAction {
+		btnWrap := func(inner layout.Widget) layout.Widget {
+			return func(gtx C) D {
+				return layout.Inset{Left: 6, Right: 6, Top: 8}.Layout(gtx, inner)
+			}
+		}
+		switch {
+		case len(qs) > 1 && rs.step > 0 && last:
+			w = append(w, btnWrap(func(gtx C) D {
+				return layout.Flex{}.Layout(gtx,
+					layout.Flexed(1, func(gtx C) D { return cardButton(gtx, th, &rs.back, false, !k.busy, "Back") }),
+					layout.Rigid(layout.Spacer{Width: 10}.Layout),
+					layout.Flexed(1, func(gtx C) D { return cardButton(gtx, th, &rs.send, true, live, "Send") }),
+				)
+			}))
+		case len(qs) > 1 && rs.step > 0:
+			w = append(w, btnWrap(func(gtx C) D { return twoButtons(gtx, th, &rs.back, "Back", &rs.next, "Next", !k.busy) }))
+		case len(qs) > 1:
+			w = append(w, btnWrap(func(gtx C) D { return cardButton(gtx, th, &rs.next, true, !k.busy, "Next") }))
+		default:
+			w = append(w, btnWrap(func(gtx C) D { return cardButton(gtx, th, &rs.send, true, live, "Send") }))
+		}
 	}
 	return w
 }
@@ -702,40 +758,99 @@ func (c *chatView) answerFromBox(env chatEnv, text string, image bool) bool {
 	return true
 }
 
-// optionChip is one of a question's options, 48dp tall, filled once
-// picked.
-func optionChip(gtx C, th *theme.Theme, c *widget.Clickable, on, live bool, s string) D {
+// questionOptionRow draws one grouped option row inside a question card:
+// radio or checkbox on the left, title with optional description under it,
+// and a yellow star at the right when the option is recommended.
+func questionOptionRow(gtx C, th *theme.Theme, c *widget.Clickable, sel, multi, live bool, rawLabel, desc string) D {
+	name, rec := model.Recommended(rawLabel)
 	draw := func(gtx C) D {
 		m := op.Record(gtx.Ops)
-		d := layout.Inset{Left: 16, Right: 16}.Layout(gtx, func(gtx C) D {
-			gtx.Constraints.Min.Y = gtx.Dp(48)
-			return layout.Center.Layout(gtx, func(gtx C) D {
-				fg := th.Fg
-				if on {
-					fg = th.OnPrimary
-				}
-				return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, fg, 1, s)
-			})
+		d := layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 10}.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(24))
+			return midFlex(gtx,
+				layout.Rigid(func(gtx C) D { return optionIndicator(gtx, th, sel, multi) }),
+				layout.Rigid(layout.Spacer{Width: 12}.Layout),
+				layout.Flexed(1, func(gtx C) D {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx C) D {
+							return label(gtx, th, weight(th.UIFont, font.Medium), 15, th.Fg, 0, name)
+						}),
+						layout.Rigid(func(gtx C) D {
+							if strings.TrimSpace(desc) == "" {
+								return D{}
+							}
+							return layout.Inset{Top: 2}.Layout(gtx, func(gtx C) D {
+								return label(gtx, th, th.UIFont, 12.5, th.Muted, 0, desc)
+							})
+						}),
+					)
+				}),
+				layout.Rigid(func(gtx C) D {
+					if !rec {
+						return D{}
+					}
+					return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
+						return sidebar.Icon(gtx, "star", gtx.Dp(16), th.Yellow)
+					})
+				}),
+			)
 		})
 		call := m.Stop()
-		fill, ring := th.SurfaceSecondary, th.BorderSubtle
-		if on {
-			fill, ring = th.Primary, th.Primary
+		fill := color.NRGBA{}
+		if sel {
+			fill = th.SurfaceElevated
 		}
 		if live && c.Pressed() {
-			fill = theme.Mix(fill, th.Fg, 0.16)
+			base := th.SurfaceSecondary
+			if sel {
+				base = th.SurfaceElevated
+			}
+			fill = theme.Mix(base, th.Fg, 0.08)
 		}
-		r := gtx.Dp(12)
-		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(image.Rectangle{Max: d.Size}, r).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: d.Size}.Inset(1), r-1).Op(gtx.Ops))
+		if fill.A > 0 {
+			paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(16)).Op(gtx.Ops))
+		}
 		call.Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
 		return d
 	}
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	if !live {
 		defer paint.PushOpacity(gtx.Ops, 0.5).Pop()
 		return draw(gtx)
 	}
 	return c.Layout(gtx, draw)
+}
+
+// optionIndicator draws a 20dp radio ring or checkbox for questionOptionRow.
+func optionIndicator(gtx C, th *theme.Theme, sel, multi bool) D {
+	s := gtx.Dp(20)
+	rect := image.Rect(0, 0, s, s)
+	if multi {
+		r := gtx.Dp(5)
+		if sel {
+			paint.FillShape(gtx.Ops, th.Primary, clip.UniformRRect(rect, r).Op(gtx.Ops))
+			is := gtx.Dp(14)
+			o := op.Offset(image.Pt((s-is)/2, (s-is)/2)).Push(gtx.Ops)
+			glyph(gtx, icCheck, 14, th.OnPrimary)
+			o.Pop()
+		} else {
+			w := max(1, gtx.Dp(2))
+			paint.FillShape(gtx.Ops, th.Muted, clip.UniformRRect(rect, r).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.UniformRRect(rect.Inset(w), max(0, r-w)).Op(gtx.Ops))
+		}
+		return D{Size: image.Pt(s, s)}
+	}
+	if sel {
+		paint.FillShape(gtx.Ops, th.Primary, clip.Ellipse(rect).Op(gtx.Ops))
+		w := max(2, gtx.Dp(6))
+		paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.Ellipse(rect.Inset(w)).Op(gtx.Ops))
+	} else {
+		w := max(1, gtx.Dp(2))
+		paint.FillShape(gtx.Ops, th.Muted, clip.Ellipse(rect).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.Ellipse(rect.Inset(w)).Op(gtx.Ops))
+	}
+	return D{Size: image.Pt(s, s)}
 }
 
 // wrap lays ws out in rows, gap apart, starting a row when one is full.

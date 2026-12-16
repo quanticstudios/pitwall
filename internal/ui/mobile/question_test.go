@@ -262,3 +262,18 @@ func TestPhoneQuestionSteps(t *testing.T) {
 		t.Fatalf("terminal nav opts %v, want [-3 -4]", nav.opts)
 	}
 }
+
+func TestIsQuestionCard(t *testing.T) {
+	if !isQuestionCard(remote.Tab{Item: remote.Item{Question: &agent.Question{ID: "q"}}}) {
+		t.Error("terminal question should be a question card")
+	}
+	if !isQuestionCard(askTab(askReq("i1", colorQ("q", false)))) {
+		t.Error("input request should be a question card")
+	}
+	if isQuestionCard(askTab(remote.Request{ID: "p1", Kind: "plan"})) {
+		t.Error("plan request is not a question card")
+	}
+	if isQuestionCard(askTab(remote.Request{ID: "a1", Kind: "approval"}, askReq("i1", colorQ("q", false)))) {
+		t.Error("mixed approval + input is not a pure question card")
+	}
+}

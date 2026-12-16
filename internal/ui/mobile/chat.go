@@ -16,6 +16,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -133,21 +134,21 @@ type chatView struct {
 	files      bool   // replies link markdown paths: OpenFile is set
 	tapped     string // a link tapped in a reply this frame
 
-	backBtn, newBtn, retry widget.Clickable
-	restartBtn             widget.Clickable
-	restarting             bool   // a Restart went; the band says so until the tab runs
-	lost                   string // the Screen view's tab went: the sidebar's note
-	scr                    screenView
-	card                   cardState
-	menu                   tabMenu
-	away                   awayState
-	reps                   reportState
-	sheet                  crewSheet
-	feed                   *flow.Feed
-	crewWorkers            []crew.Worker
-	crewItems              []crew.Item
-	crewRaw                map[string]*remote.Worker
-	beatAt                 time.Time // the last View beat sent for this chat
+	backBtn, stateBtn, newBtn, retry widget.Clickable
+	restartBtn                       widget.Clickable
+	restarting                       bool   // a Restart went; the band says so until the tab runs
+	lost                             string // the Screen view's tab went: the sidebar's note
+	scr                              screenView
+	card                             cardState
+	menu                             tabMenu
+	away                             awayState
+	reps                             reportState
+	sheet                            crewSheet
+	feed                             *flow.Feed
+	crewWorkers                      []crew.Worker
+	crewItems                        []crew.Item
+	crewRaw                          map[string]*remote.Worker
+	beatAt                           time.Time // the last View beat sent for this chat
 
 	// rows are the list's rows, entries with each turn's work folded,
 	// and turns that work; built again when gen, the entries' count or
@@ -168,20 +169,23 @@ type workRow struct {
 
 // entryRow is an entry's widgets, kept across frames by seq.
 type entryRow struct {
-	click      widget.Clickable
-	open       bool             // a tool call shows its output
-	file       widget.Clickable // a file tool's Open
-	text       string           // the reply or prompt doc shows, parsed once
-	files      bool             // its paths are links
-	live       bool             // parsed with Heal while streaming
-	parsed     bool
-	flat       bool // a prompt with no markdown, drawn as typed
-	doc        mdview.Doc
-	toolArg    string
-	toolOut    string
-	toolDone   bool
-	toolCached bool
-	toolDetab  string
+	click       widget.Clickable
+	open        bool             // a tool call shows its output
+	file        widget.Clickable // a file tool's Open
+	copyBtn     widget.Clickable
+	quoteBtn    widget.Clickable
+	copiedUntil time.Time
+	text        string // the reply or prompt doc shows, parsed once
+	files       bool   // its paths are links
+	live        bool   // parsed with Heal while streaming
+	parsed      bool
+	flat        bool // a prompt with no markdown, drawn as typed
+	doc         mdview.Doc
+	toolArg     string
+	toolOut     string
+	toolDone    bool
+	toolCached  bool
+	toolDetab   string
 }
 
 // Share the draft with pending send callbacks, without keeping the transcript.
@@ -300,7 +304,7 @@ func (c *chatView) layout(gtx C, th *theme.Theme, env chatEnv) (closed bool) {
 	if c.retry.Clicked(gtx) && env.Retry != nil {
 		env.Retry()
 	}
-	if c.newBtn.Clicked(gtx) {
+	if c.newBtn.Clicked(gtx) || (c.stateBtn.Clicked(gtx) && c.list.Position.BeforeEnd) {
 		c.list.Position = layout.Position{BeforeEnd: false}
 		c.fresh = false
 	}
@@ -326,36 +330,38 @@ func (c *chatView) layout(gtx C, th *theme.Theme, env chatEnv) (closed bool) {
 			}
 			return offlineLine(gtx, th, env.Offline, &c.retry, env.Retry != nil)
 		}),
+		layout.Rigid(func(gtx C) D { return c.titleBar(gtx, th, env) }),
 		layout.Flexed(1, func(gtx C) D {
-			return layout.Stack{}.Layout(gtx,
-				layout.Expanded(func(gtx C) D {
-					if !env.Online {
-						defer paint.PushOpacity(gtx.Ops, 0.62).Pop()
-					}
-					return layout.Stack{Alignment: layout.S}.Layout(gtx,
-						layout.Expanded(func(gtx C) D { return c.log(gtx, th, env) }),
-						layout.Stacked(func(gtx C) D {
-							if !c.fresh {
-								return D{}
-							}
-							return c.newPill(gtx, th)
-						}),
-					)
-				}),
-				layout.Stacked(func(gtx C) D { return c.titleBar(gtx, th, env) }),
-			)
-		}),
-		layout.Rigid(func(gtx C) D {
-			if !env.Open || !asks(t) || t.Question != nil {
-				return D{}
-			}
-			return c.askCard(gtx, th, env)
-		}),
-		layout.Rigid(func(gtx C) D { return c.awayCard(gtx, th, env) }),
-		layout.Rigid(func(gtx C) D {
-			d := c.composer(gtx, th, env)
-			top = total - d.Size.Y
-			return d
+			return chatSheet(gtx, th, func(gtx C) D {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Flexed(1, func(gtx C) D {
+						if !env.Online {
+							defer paint.PushOpacity(gtx.Ops, 0.62).Pop()
+						}
+						return layout.Stack{Alignment: layout.S}.Layout(gtx,
+							layout.Expanded(func(gtx C) D { return c.log(gtx, th, env) }),
+							layout.Stacked(func(gtx C) D {
+								if !c.fresh {
+									return D{}
+								}
+								return c.newPill(gtx, th)
+							}),
+						)
+					}),
+					layout.Rigid(func(gtx C) D {
+						if !env.Open || !asks(t) {
+							return D{}
+						}
+						return c.askCard(gtx, th, env)
+					}),
+					layout.Rigid(func(gtx C) D { return c.awayCard(gtx, th, env) }),
+					layout.Rigid(func(gtx C) D {
+						d := c.composer(gtx, th, env)
+						top = total - d.Size.Y
+						return d
+					}),
+				)
+			})
 		}),
 	)
 	c.awayTrack(env)
@@ -571,17 +577,13 @@ func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
 		}
 	}
 	working := "" // why: the composer's status row shows what the agent does
-	hasQuestion := env.Open && env.Tab.Question != nil
-	if hasQuestion {
-		n++
-	}
-	if len(c.rows) == 0 && !hasQuestion && (c.data.None || c.data.Gone) && n == 2 {
+	if len(c.rows) == 0 && (c.data.None || c.data.Gone) && n == 2 {
 		msg := "This tab closed."
 		if c.data.None {
 			msg = emptyTranscriptText(screenAction(env))
 		}
 		gtx.Constraints.Min = gtx.Constraints.Max
-		return layout.Inset{Top: pillClear, Left: 24, Right: 24}.Layout(gtx, func(gtx C) D {
+		return layout.Inset{Top: 24, Left: 24, Right: 24}.Layout(gtx, func(gtx C) D {
 			return layout.Center.Layout(gtx, func(gtx C) D {
 				return widget.Label{Alignment: text.Middle, WrapPolicy: text.WrapWords, LineHeight: 15, LineHeightScale: 1.4}.Layout(gtx, th.Shaper, th.UIFont, 15, msg, colorOp(gtx, th.Muted))
 			})
@@ -589,17 +591,14 @@ func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
 	}
 	return c.list.Layout(gtx, n, func(gtx C, i int) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		in := layout.Inset{Left: 16, Right: 16, Bottom: 10}
+		in := layout.Inset{Left: 20, Right: 20, Bottom: 10}
 		if i == 0 {
-			in.Top = pillClear - 10 // why: the floating title pill covers the top
+			in.Top = 4
 		}
 		if r := i - 1; i == 0 || !c.data.None && !c.data.Gone && r < len(c.rows) && c.rows[r].kind == rowFolded && c.data.Entries[c.rows[r].i].Kind == flow.EntryTool {
-			in.Bottom = 0 // why: a call's line is 48dp tall already
+			in.Bottom = 0 // why: a call's line is 44dp tall already
 		}
 		return in.Layout(gtx, func(gtx C) D {
-			if hasQuestion && i == n-1 {
-				return c.askCard(gtx, th, env)
-			}
 			return c.withReports(gtx, th, env, i, func(gtx C) D { return c.logItem(gtx, th, env, i, working) })
 		})
 	})
@@ -664,7 +663,7 @@ func loadingLine(gtx C, th *theme.Theme) D {
 	gtx.Constraints.Min.Y = gtx.Dp(40)
 	return layout.Center.Layout(gtx, func(gtx C) D {
 		return midFlex(gtx,
-			layout.Rigid(func(gtx C) D { return spinner(gtx, 14, th.Readable(th.Blue, th.Bg)) }),
+			layout.Rigid(func(gtx C) D { return spinner(gtx, 14, th.Readable(th.Blue, th.Surface)) }),
 			layout.Rigid(layout.Spacer{Width: 8}.Layout),
 			layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 1, "Loading earlier messages") }),
 		)
@@ -716,10 +715,19 @@ func (c *chatView) entryAt(gtx C, th *theme.Theme, e flow.Entry, live bool) D {
 	case flow.EntryUser:
 		return c.userEntry(gtx, th, c.row(e.Seq), e.Text)
 	case flow.EntryAssistant:
-		return c.replyAt(gtx, th, c.row(e.Seq), e.Text, replySize, live)
+		r := c.row(e.Seq)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx C) D { return c.replyAt(gtx, th, r, e.Text, replySize, live) }),
+			layout.Rigid(func(gtx C) D {
+				if live || strings.TrimSpace(e.Text) == "" {
+					return D{}
+				}
+				return c.replyActions(gtx, th, r, e.Seq, e.Text)
+			}),
+		)
 	case flow.EntryError:
-		bg, fg := th.Chip(th.Red, th.Bg)
-		return box(gtx, bg, theme.Mix(th.Bg, th.Red, 0.3), theme.RadiusCard, layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 10}, func(gtx C) D {
+		bg, fg := th.Chip(th.Red, th.Surface)
+		return box(gtx, bg, theme.Mix(th.Surface, th.Red, 0.3), theme.RadiusCard, layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 10}, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return label(gtx, th, th.UIFont, 15, fg, 0, e.Text)
 		})
@@ -764,7 +772,7 @@ func prompt(gtx C, th *theme.Theme, s string, opacity float32) D {
 
 // bubble is a message of the user's drawn by w, on the right.
 func bubble(gtx C, th *theme.Theme, opacity float32, w layout.Widget) D {
-	maxW := gtx.Constraints.Max.X * 84 / 100
+	maxW := gtx.Constraints.Max.X * 80 / 100
 	return layout.E.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Max.X = maxW
 		gtx.Constraints.Min.X = 0
@@ -772,10 +780,10 @@ func bubble(gtx C, th *theme.Theme, opacity float32, w layout.Widget) D {
 			defer paint.PushOpacity(gtx.Ops, opacity).Pop()
 		}
 		m := op.Record(gtx.Ops)
-		d := layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 10}.Layout(gtx, w)
+		d := layout.Inset{Left: 16, Right: 16, Top: 10, Bottom: 10}.Layout(gtx, w)
 		call := m.Stop()
-		r, small := gtx.Dp(16), gtx.Dp(4)
-		paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.RRect{Rect: image.Rectangle{Max: d.Size}, NW: r, NE: r, SW: r, SE: small}.Op(gtx.Ops))
+		r := gtx.Dp(22)
+		paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Primary, 0.16), clip.UniformRRect(image.Rectangle{Max: d.Size}, r).Op(gtx.Ops))
 		call.Add(gtx.Ops)
 		return d
 	})
@@ -811,8 +819,100 @@ func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size
 // replySize is a reply's text size, in the chat's real sp.
 const replySize unit.Sp = 15.5
 
-// tool is a call's 48dp line in an open Worked line, its name and what
-// it ran, which opens to its output.
+// chatSheet draws the rounded Surface sheet under the chat header, with
+// 30dp top corners and a 1px SurfaceElevated top border, clipped so the
+// scrolling log respects the curves.
+func chatSheet(gtx C, th *theme.Theme, w layout.Widget) D {
+	sz := gtx.Constraints.Max
+	r := gtx.Dp(30)
+	outer := clip.RRect{Rect: image.Rectangle{Max: sz}, NW: r, NE: r}
+	paint.FillShape(gtx.Ops, th.SurfaceElevated, outer.Op(gtx.Ops))
+	innerRect := image.Rect(0, 1, sz.X, sz.Y)
+	inner := clip.RRect{Rect: innerRect, NW: max(0, r-1), NE: max(0, r-1)}
+	paint.FillShape(gtx.Ops, th.Surface, inner.Op(gtx.Ops))
+	defer inner.Push(gtx.Ops).Pop()
+	return w(gtx)
+}
+
+// Lucide copy and reply paths for the reply action row.
+const (
+	icCopyPath  = "M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"
+	icQuotePath = "M9 17 4 12l5-5M20 18v-2a4 4 0 0 0-4-4H4"
+)
+
+// replyActions draws the quiet Copy and Quote icon row under an agent reply.
+func (c *chatView) replyActions(gtx C, th *theme.Theme, r *entryRow, seq int64, src string) D {
+	if r.copyBtn.Clicked(gtx) {
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(src))})
+		r.copiedUntil = gtx.Now.Add(1500 * time.Millisecond)
+	}
+	if r.quoteBtn.Clicked(gtx) {
+		c.addQuote(gtx, seq, src)
+	}
+	copied := !r.copiedUntil.IsZero() && gtx.Now.Before(r.copiedUntil)
+	if copied {
+		gtx.Execute(op.InvalidateCmd{At: r.copiedUntil})
+	}
+	actBtn := func(gtx C, b *widget.Clickable, a11y string, drawIcon func(gtx C) D) D {
+		return b.Layout(gtx, func(gtx C) D {
+			semantic.LabelOp(a11y).Add(gtx.Ops)
+			pointer.CursorPointer.Add(gtx.Ops)
+			w, h := gtx.Dp(36), gtx.Dp(36)
+			if b.Pressed() {
+				paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rect(0, 0, w, h), gtx.Dp(8)).Op(gtx.Ops))
+			}
+			m := op.Record(gtx.Ops)
+			g := gtx
+			g.Constraints = layout.Constraints{Max: image.Pt(w, h)}
+			d := drawIcon(g)
+			call := m.Stop()
+			o := op.Offset(image.Pt((w-d.Size.X)/2, (h-d.Size.Y)/2)).Push(gtx.Ops)
+			call.Add(gtx.Ops)
+			o.Pop()
+			return D{Size: image.Pt(w, h)}
+		})
+	}
+	return layout.Inset{Top: 2}.Layout(gtx, func(gtx C) D {
+		o := op.Offset(image.Pt(-gtx.Dp(9), 0)).Push(gtx.Ops)
+		d := layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx C) D {
+				return actBtn(gtx, &r.copyBtn, "Copy reply", func(gtx C) D {
+					if copied {
+						return glyph(gtx, icCheck, 18, th.Green)
+					}
+					return sidebar.IconPath(gtx, icCopyPath, gtx.Dp(18), th.Muted)
+				})
+			}),
+			layout.Rigid(layout.Spacer{Width: 4}.Layout),
+			layout.Rigid(func(gtx C) D {
+				return actBtn(gtx, &r.quoteBtn, "Quote reply", func(gtx C) D {
+					return sidebar.IconPath(gtx, icQuotePath, gtx.Dp(18), th.Muted)
+				})
+			}),
+		)
+		o.Pop()
+		return d
+	})
+}
+
+// toolIconName maps a tool name to its sidebar.Icon glyph.
+func toolIconName(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "bash", "shell", "command", "run", "terminal", "exec":
+		return "terminal"
+	case "edit", "multiedit", "write", "write_file", "notebookedit", "replace", "apply_patch", "patch":
+		return "pencil"
+	case "grep", "glob", "search", "find", "websearch", "webfetch":
+		return "search"
+	case "agent", "task", "subagent":
+		return "people"
+	default:
+		return "file"
+	}
+}
+
+// tool is a call's one-line row (icon, tool name, argument in mono,
+// chevron, with no box) that taps open to its output.
 func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 	if r.click.Clicked(gtx) {
 		r.open = !r.open
@@ -826,54 +926,60 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D {
 			return r.click.Layout(gtx, func(gtx C) D {
-				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(48))
+				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(44))
 				if r.click.Pressed() {
 					paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(8)).Op(gtx.Ops))
 				}
 				pointer.CursorPointer.Add(gtx.Ops)
-				return layout.Inset{Left: 4, Right: 4}.Layout(gtx, func(gtx C) D {
-					chev := icRight
-					if r.open {
-						chev = icDown
-					}
-					return midFlex(gtx,
-						layout.Rigid(func(gtx C) D { return glyph(gtx, chev, 14, th.Muted) }),
-						layout.Rigid(layout.Spacer{Width: 8}.Layout),
-						layout.Rigid(func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, font.SemiBold), workSize, th.Muted, 1, e.Tool)
-						}),
-						layout.Rigid(layout.Spacer{Width: 8}.Layout),
-						layout.Flexed(1, func(gtx C) D {
-							gtx.Constraints.Min.X = 0
-							return label(gtx, th, th.MonoFont, 13, theme.Mix(th.Muted, th.Fg, 0.5), 1, e.Arg)
-						}),
-						layout.Rigid(func(gtx C) D {
-							if e.Add == 0 && e.Del == 0 || e.Failed {
-								return D{}
-							}
-							return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
-								return label(gtx, th, th.MonoFont, 12.5, th.Muted, 1, fmt.Sprintf("+%d −%d", e.Add, e.Del))
-							})
-						}),
-						layout.Rigid(func(gtx C) D {
-							if md {
-								return layout.Inset{Left: 4}.Layout(gtx, func(gtx C) D { return linkButton(gtx, th, &r.file, "Open") })
-							}
+				chev := icRight
+				if r.open {
+					chev = icDown
+				}
+				return midFlex(gtx,
+					layout.Rigid(func(gtx C) D { return glyph(gtx, toolIconName(e.Tool), 16, th.Muted) }),
+					layout.Rigid(layout.Spacer{Width: 10}.Layout),
+					layout.Rigid(func(gtx C) D {
+						return label(gtx, th, weight(th.UIFont, font.Medium), 14.5, th.Fg, 1, e.Tool)
+					}),
+					layout.Rigid(layout.Spacer{Width: 10}.Layout),
+					layout.Flexed(1, func(gtx C) D {
+						w := gtx.Constraints.Max.X
+						gtx.Constraints.Min.X = 0
+						d := label(gtx, th, th.MonoFont, 13, th.Fg, 1, e.Arg)
+						return D{Size: image.Pt(w, d.Size.Y)}
+					}),
+					layout.Rigid(func(gtx C) D {
+						if e.Add == 0 && e.Del == 0 || e.Failed {
 							return D{}
-						}),
-						layout.Rigid(func(gtx C) D {
-							switch {
-							case !e.Done:
-								return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return circle(gtx, th.Blue, 9) })
-							case e.Failed:
-								return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
-									return label(gtx, th, th.UIFont, 13, th.Readable(th.Red, th.Bg), 1, "failed")
-								})
-							}
+						}
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
+							return label(gtx, th, th.MonoFont, 12.5, th.Muted, 1, fmt.Sprintf("+%d −%d", e.Add, e.Del))
+						})
+					}),
+					layout.Rigid(func(gtx C) D {
+						if md {
+							return layout.Inset{Left: 4}.Layout(gtx, func(gtx C) D { return linkButton(gtx, th, &r.file, "Open") })
+						}
+						return D{}
+					}),
+					layout.Rigid(func(gtx C) D {
+						if !e.Done {
+							return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return circle(gtx, th.Blue, 8) })
+						}
+						if !e.Failed {
 							return D{}
-						}),
-					)
-				})
+						}
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
+							return label(gtx, th, th.UIFont, 13, th.Readable(th.Red, th.Surface), 1, "failed")
+						})
+					}),
+					layout.Rigid(func(gtx C) D {
+						if !e.Done {
+							return D{}
+						}
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return glyph(gtx, chev, 16, th.Muted) })
+					}),
+				)
 			})
 		}),
 		layout.Rigid(func(gtx C) D {
@@ -895,10 +1001,10 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 				r.toolArg, r.toolOut, r.toolDone = e.Arg, e.Out, e.Done
 				r.toolDetab, r.toolCached = mdview.Detab(out), true
 			}
-			return layout.Inset{Left: 4, Bottom: 8}.Layout(gtx, func(gtx C) D {
-				return box(gtx, th.Surface, th.BorderSubtle, theme.RadiusPopover, layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 10}, func(gtx C) D {
+			return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx C) D {
+				return box(gtx, th.SurfaceSecondary, th.BorderSubtle, 14, layout.Inset{Left: 14, Right: 14, Top: 12, Bottom: 12}, func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return widget.Label{MaxLines: 40, Truncator: "…", LineHeight: monoSize, LineHeightScale: 1.4}.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, toolOut))
+					return widget.Label{MaxLines: 40, Truncator: "…", LineHeight: monoSize, LineHeightScale: 1.4}.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg))
 				})
 			})
 		}),
@@ -987,13 +1093,4 @@ func midFlex(gtx C, children ...layout.FlexChild) D {
 	call.Add(gtx.Ops)
 	off.Pop()
 	return D{Size: image.Pt(d.Size.X, max(h, d.Size.Y))}
-}
-
-// hostTag is the desktop's host tag for a tab on another machine, kept
-// compact so the tab's name keeps room on narrow screens.
-func hostTag(gtx C, th *theme.Theme, env chatEnv) D {
-	gtx.Metric.PxPerDp *= 18.0 / 17
-	gtx.Metric.PxPerSp *= 18.0 / 17
-	gtx.Constraints.Min = image.Point{}
-	return sidebar.HostChip(gtx, th, env.Hosts, env.Host, th.SurfaceElevated)
 }

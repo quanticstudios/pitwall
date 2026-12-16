@@ -487,18 +487,9 @@ Retry tries at once; its last list stays on screen, dimmed, and the other
 machines carry on. The line shows too when the machine has no tabs. Coming
 back to the foreground tries every machine at once.
 
-A chat's top is a floating pill with Back beside it. The pill shows the
-tab's name and its state: Needs you in amber while the tab waits on you,
-Working in blue, and so on. A tap on it opens the tab's menu.
+A chat's header has a round back button, the tab's title over `<machine> · <agent>`, a round state button (a spinning blue ring while working, a yellow dot when it needs you, a green check when done), and a round more button that opens the tab's menu. Below it, the log sits in a rounded full-height sheet with no bottom tab bar: tool calls draw as unboxed one-line rows (icon, tool name, monospace argument, red `failed` when failed, and chevron to expand output), and each agent reply has Copy and Quote buttons under it that copy the reply or quote it into the box.
 
-The message box shows the agent's status line on top while it works, such
-as "Thinking… 11s · ↓ 789 tokens". Messages waiting in the tab's queue
-list under it, oldest first, each with Move up and Remove. While they
-wait for the running turn, a line with a clock over them names it, as
-"After this turn (running 3m): 2 subagents, npm test", the same line the
-desktop shows. When the queue waits on you, the top line says why. The model, effort and mode under the
-field are quiet text; a tap opens each one's menu. One hint line sits
-under the box.
+The message box floats at the bottom with 28 dp corners over the sheet: the status line and queued rows (when active) sit on top, then the text field, then a control row inside the box with `+` for pictures, the permission mode shield, one `Model · Effort` chip that opens a combined sheet holding both pickers, and send. When an agent asks a question (AskUserQuestion or a Claude Code / Codex terminal question), one grouped rounded card sits directly above the message box with radio or checkbox option rows, each option's description under it, and a star on the recommended choice; typing in the box below answers in your own words.
 
 A terminal tab's menu has Screen, which opens the tab's Screen view: the screen as text, as `pitwall read --screen` prints
 it, read again each second while the view shows. A wide screen gets a
