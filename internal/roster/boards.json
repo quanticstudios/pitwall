@@ -8,8 +8,8 @@
     "short": "AA index",
     "unit": "",
     "url": "https://artificialanalysis.ai/leaderboards/models",
-    "date": "read 2026-12-04",
-    "note": "v5.0.2, max effort; Neon and Hydrogen at xhigh. Luna's 37 is from third-party v5 readings; AA's older page showed 28",
+    "date": "read 2026-12-16",
+    "note": "v5, max effort; Neon and Hydrogen at xhigh, Carbon at high. Astra is 6.3; its persistent mode scores 63 at $18.53",
     "values": {
       "opus": 59,
       "fable": 65,
@@ -17,10 +17,10 @@
       "sol": 57,
       "neon": 62,
       "carbon": 60,
-      "astra": 62,
-      "luna": 37,
+      "astra": 64,
+      "luna": 28,
       "hydrogen": 54,
-      "haiku": 43
+      "haiku": 37
     }
   },
   {
@@ -53,7 +53,7 @@
     "unit": "%",
     "url": "https://www.tbench.ai/leaderboard",
     "date": "read 2026-12-04",
-    "note": "every gap at the top is inside its ±3 error bars, so it starts unticked. Hydrogen from Google's model card, Luna from its Codex run",
+    "note": "every gap at the top is inside its ±3 error bars, so it starts unticked. Hydrogen from Google's model card, Luna from its Codex run. Astra 6.3's 67.3 is OpenAI's launch figure",
     "values": {
       "opus": 65.8,
       "fable": 65.8,
@@ -61,7 +61,8 @@
       "sol": 61.5,
       "neon": 61.2,
       "hydrogen": 57.0,
-      "luna": 15.2
+      "luna": 15.2,
+      "astra": 67.3
     }
   },
   {
@@ -69,19 +70,22 @@
     "axis": "intel",
     "kind": "bench",
     "dir": 1,
-    "name": "Vals Index v2.2",
+    "name": "Vals Index v2.3",
     "short": "Vals index",
     "unit": "%",
     "url": "https://www.vals.ai/benchmarks/vals_index",
-    "date": "2026-12-03",
+    "date": "2026-12-15",
     "note": "no effort labels",
     "values": {
-      "opus": 68.7,
-      "fable": 70.06,
-      "sonnet": 69.45,
-      "sol": 65.07,
-      "neon": 69.23,
-      "carbon": 68.83
+      "opus": 68.6,
+      "fable": 70.35,
+      "sonnet": 69.67,
+      "sol": 65.0,
+      "neon": 69.76,
+      "carbon": 69.27,
+      "astra": 71.74,
+      "haiku": 57.18,
+      "hydrogen": 67.3
     }
   },
   {
@@ -129,16 +133,16 @@
     "short": "Arena WebDev",
     "unit": " Elo",
     "url": "https://arena.ai/leaderboard/code/webdev",
-    "date": "2026-12-03",
-    "note": "Opus and Fable 1 point apart. Astra, Haiku and Hydrogen via aggregator sites (respan.ai, GPTunneL), other snapshots",
+    "date": "2026-12-15",
+    "note": "Astra 6.3 at max leads by 131. Haiku and Hydrogen unranked there, still from aggregator snapshots",
     "values": {
-      "opus": 1817,
-      "fable": 1816,
+      "opus": 1818,
+      "fable": 1817,
       "sonnet": 1771,
-      "sol": 1751,
-      "neon": 1757,
-      "carbon": 1760,
-      "astra": 1761,
+      "sol": 1755,
+      "neon": 1758,
+      "carbon": 1758,
+      "astra": 1949,
       "haiku": 1594,
       "hydrogen": 1704
     }
@@ -187,15 +191,16 @@
     "short": "Arena Text",
     "unit": " Elo",
     "url": "https://arena.ai/leaderboard/text",
-    "date": "2026-11-22",
-    "note": "Astra and Sol from the same 22 Nov board, via a DEV post and NanoGPT. Sonnet, Haiku, Luna and Hydrogen not found",
+    "date": "2026-12-15",
+    "note": "Astra 6.3 at max is first. Sol from the 22 Nov board (out of the top 15 now). Sonnet, Haiku and Luna not found",
     "values": {
-      "opus": 1507,
-      "fable": 1502,
-      "neon": 1512,
-      "carbon": 1527,
-      "astra": 1467,
-      "sol": 1464
+      "opus": 1504,
+      "fable": 1507,
+      "neon": 1511,
+      "carbon": 1528,
+      "astra": 1549,
+      "sol": 1464,
+      "hydrogen": 1495
     }
   },
   {
@@ -257,8 +262,8 @@
     "short": "AA $/task",
     "unit": "",
     "url": "https://artificialanalysis.ai/leaderboards/models",
-    "date": "read 2026-12-04",
-    "note": "max effort; Neon and Hydrogen at xhigh. Fable at high: $9.08. Haiku and Luna via write-ups citing AA",
+    "date": "read 2026-12-16",
+    "note": "max effort; Neon and Hydrogen at xhigh, Carbon at high. Fable at high: $9.08",
     "values": {
       "opus": 10.04,
       "fable": 26.54,
@@ -266,9 +271,9 @@
       "sol": 1.01,
       "neon": 6.44,
       "carbon": 7.76,
-      "astra": 4.0,
-      "haiku": 0.21,
-      "luna": 0.07,
+      "astra": 6.13,
+      "haiku": 1.87,
+      "luna": 0.2,
       "hydrogen": 3.16
     }
   },
@@ -281,14 +286,18 @@
     "short": "Vals $/test",
     "unit": "",
     "url": "https://www.vals.ai/benchmarks/vals_index",
-    "date": "2026-12-03",
+    "date": "2026-12-15",
     "note": "",
     "values": {
-      "opus": 24.77,
-      "fable": 17.94,
-      "sonnet": 16.18,
-      "sol": 3.18,
-      "neon": 7.4
+      "opus": 24.93,
+      "fable": 17.93,
+      "sonnet": 16.17,
+      "sol": 3.17,
+      "neon": 7.36,
+      "carbon": 10.51,
+      "astra": 19.7,
+      "haiku": 3.17,
+      "hydrogen": 7.69
     }
   },
   {

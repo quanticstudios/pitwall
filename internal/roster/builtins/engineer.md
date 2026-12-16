@@ -3,6 +3,7 @@ name: engineer
 title: Engineer
 color: "#6B95F2"
 glyph: gear
+prefer: [astra]
 ranks_by: {intel: 2, ui_taste: 0, writing: 0, cost: 3}
 effort: high
 lane: by size

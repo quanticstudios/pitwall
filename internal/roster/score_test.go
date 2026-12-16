@@ -10,16 +10,16 @@ import (
 // ComputeScores reproduce every model and axis score from the tuning design.
 func TestComputeScoresShippedDefaults(t *testing.T) {
 	want := map[string]map[Axis]float64{
-		"opus":     {AxisIntel: 9.5, AxisUITaste: 9.5, AxisWriting: 5, AxisCost: 6},
-		"fable":    {AxisIntel: 10, AxisUITaste: 10, AxisWriting: 5, AxisCost: 1.5},
-		"sonnet":   {AxisIntel: 6.5, AxisUITaste: 8, AxisWriting: 5, AxisCost: 6.5},
-		"haiku":    {AxisIntel: 3, AxisUITaste: 4.5, AxisWriting: 5, AxisCost: 10},
-		"sol":      {AxisIntel: 8, AxisUITaste: 9, AxisWriting: 8, AxisCost: 9},
-		"astra":    {AxisIntel: 9, AxisUITaste: 8.5, AxisWriting: 8.5, AxisCost: 5},
+		"opus":     {AxisIntel: 9.5, AxisUITaste: 8, AxisWriting: 5, AxisCost: 6},
+		"fable":    {AxisIntel: 10, AxisUITaste: 9, AxisWriting: 5, AxisCost: 1.5},
+		"sonnet":   {AxisIntel: 7, AxisUITaste: 6.5, AxisWriting: 5, AxisCost: 6.5},
+		"haiku":    {AxisIntel: 4.5, AxisUITaste: 2.5, AxisWriting: 5, AxisCost: 10},
+		"sol":      {AxisIntel: 8, AxisUITaste: 7.5, AxisWriting: 7.5, AxisCost: 9},
+		"astra":    {AxisIntel: 10, AxisUITaste: 10, AxisWriting: 10, AxisCost: 4},
 		"luna":     {AxisIntel: 1, AxisUITaste: 5, AxisWriting: 5, AxisCost: 10},
-		"neon":     {AxisIntel: 9.5, AxisUITaste: 9, AxisWriting: 10, AxisCost: 7.5},
-		"carbon":   {AxisIntel: 9, AxisUITaste: 8.5, AxisWriting: 10, AxisCost: 6.5},
-		"hydrogen": {AxisIntel: 6.5, AxisUITaste: 7, AxisWriting: 5, AxisCost: 8.5},
+		"neon":     {AxisIntel: 9.5, AxisUITaste: 7.5, AxisWriting: 9.5, AxisCost: 7.5},
+		"carbon":   {AxisIntel: 9, AxisUITaste: 5, AxisWriting: 9.5, AxisCost: 6.5},
+		"hydrogen": {AxisIntel: 8, AxisUITaste: 4, AxisWriting: 8.5, AxisCost: 8.5},
 	}
 
 	got := ComputeScores(Boards(), nil, nil)
@@ -154,7 +154,6 @@ func TestComputeScoresNoBoard(t *testing.T) {
 		{"luna", AxisUITaste},
 		{"luna", AxisWriting},
 		{"haiku", AxisWriting},
-		{"hydrogen", AxisWriting},
 	} {
 		sc := scores[tc.model][tc.axis]
 		if !sc.NoBoard || sc.Value != 5 || sc.Default != 5 || len(sc.Sources) != 0 {

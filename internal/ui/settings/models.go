@@ -656,7 +656,11 @@ func (p *Page) modelScoreRow(gtx gl.Context, mv *ModelsView, m *ModelEntry) gl.D
 		var chips []gl.Widget
 		if m.Thinker {
 			bg, fg := th.Chip(th.Purple, th.SurfaceSecondary)
-			chips = append(chips, p.modelsChip(bg, fg, "thinker"))
+			label := "thinker"
+			if m.Doer {
+				label = "thinker, doer"
+			}
+			chips = append(chips, p.modelsChip(bg, fg, label))
 		}
 		if nBoards == 0 {
 			bg, fg := th.Chip(th.Yellow, th.SurfaceSecondary)
@@ -1504,7 +1508,7 @@ func (p *Page) autoCastCard(gtx gl.Context, mv *ModelsView) gl.Dimensions {
 								return p.text(gtx, weight(th.UIFont, font.Medium), th.Sp(theme.Body), th.Fg, mv.modelShort(cast.Model))
 							},
 							func(gtx gl.Context) gl.Dimensions {
-								return p.text(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, a.Effort)
+								return p.text(gtx, th.UIFont, th.Sp(theme.Body), th.Muted, cast.Effort)
 							},
 						)
 					} else {

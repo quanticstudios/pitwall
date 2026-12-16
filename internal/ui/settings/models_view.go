@@ -62,6 +62,7 @@ type ModelEntry struct {
 	Short   string // short name in cast and why panels, e.g. "Sol"; falls back to Label
 	Family  string // "claude", "gpt", "gemini"
 	Thinker bool
+	Doer    bool // a thinker that also plays doer roles
 	Scores  map[ModelAxis]ModelScore
 }
 
@@ -90,6 +91,7 @@ type ModelAgent struct {
 	Color           string            // hex swatch color, e.g. "#CF8A28"
 	Effort          string            // "high", "medium", "xhigh"
 	Pinned          string            // pinned model id ("fable"), empty when ranked
+	Prefer          []string          // model ids tried first, in order, before the scores
 	Thinks          bool              // ranks thinkers only (orchestrator)
 	OtherFamily     bool              // prefers a family other than author's (reviewer)
 	AuthorAgent     string            // whose pick supplies the preview author (default "engineer")
@@ -121,6 +123,7 @@ type CastEntry struct {
 	Model        string       // picked model id, empty when no provider is on
 	Reason       string       // "pinned", "pin-fallback", "cast", "auto", "other-family", "same-family"
 	Author       string       // author model id, for OtherFamily agents
+	Effort       string       // the effort Model launches at for this agent
 	DefaultModel string       // boards-alone pick (current providers, default scores and weights)
 	DefaultTotal float64      // DefaultModel's total under current scores and weights
 	PickTotal    float64      // Model's total under current scores and weights
@@ -159,6 +162,9 @@ type ModelsView struct {
 
 	// Recast recomputes Cast after an edit.
 	Recast func(*ModelsView)
+
+	// NoPreset reports a model with no [[agents.preset]] to start it, as the fleet skips it.
+	NoPreset func(modelID string) bool
 
 	// OnEdit receives config.toml edits whenever a control changes.
 	OnEdit func([]ModelsEdit)

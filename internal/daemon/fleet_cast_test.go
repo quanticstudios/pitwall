@@ -311,14 +311,15 @@ func TestNewWorkspaceNamedAgentChecksQuotaAuthorAndMissingPreset(t *testing.T) {
 		}
 	}
 
-	// Missing preset: remove Sol preset while Claude is over quota -> clear error naming Sol and preset.
+	// Missing preset: remove Sol's preset while Claude is over quota -> the error names the best
+	// model left without a preset (Astra, at the medium it plays doers at) and the preset table.
 	s.Presets = []config.AgentPreset{
 		{Name: "Opus high", Agent: "claude", Args: []string{"--model", "claude-opus-5-5", "--effort", "high"}},
 	}
 	err = d.newWorkspace(t.Context(), proto.NewWorkspace{
 		Root: repo, ParentPane: "po", Name: "des-nopreset", Agent: "designer", LaneBrief: "go",
 	})
-	if err == nil || !strings.Contains(err.Error(), "GPT-6.2 Sol") || !strings.Contains(err.Error(), "agents.preset") {
+	if err == nil || !strings.Contains(err.Error(), "GPT-6.3 Astra medium") || !strings.Contains(err.Error(), "agents.preset") {
 		t.Fatalf("missing preset error = %v, want model and preset name", err)
 	}
 }

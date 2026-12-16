@@ -27,7 +27,8 @@ type Env struct {
 	FamiliesOn map[string]bool
 	Cycle      map[string]string // agent name -> model id, this cycle's cast
 	OverQuota  func(modelID string) bool
-	Author     string // model id of the work under review, for OtherFamily agents
+	NoPreset   func(modelID string) bool // the model has no preset to start it with
+	Author     string                    // model id of the work under review, for OtherFamily agents
 }
 
 // Cast picks the model that plays a under env, applying pin, cycle cast,
@@ -77,7 +78,7 @@ func Cast(a Agent, env Env) Pick {
 		}
 		var out string
 		switch {
-		case m.Thinker != a.Thinks:
+		case !m.Plays(a):
 			if m.Thinker {
 				out = "thinker"
 			} else {
@@ -87,6 +88,8 @@ func Cast(a Agent, env Env) Pick {
 			out = "provider off"
 		case overQuota(m.ID):
 			out = "over quota"
+		case env.NoPreset != nil && env.NoPreset(m.ID):
+			out = "no preset"
 		}
 		prefAt := -1
 		if len(a.Prefer) > 0 {
@@ -121,7 +124,7 @@ func Cast(a Agent, env Env) Pick {
 
 	// 1. Pin in the agent file.
 	if a.Model != "" {
-		if pm, ok := ModelByID(a.Model); ok && famOn(pm.Family) && pm.Thinker == a.Thinks {
+		if pm, ok := ModelByID(a.Model); ok && famOn(pm.Family) && pm.Plays(a) {
 			return Pick{Model: pm.ID, Reason: "pinned", Ranked: ranked}
 		}
 		for _, r := range ranked {
@@ -134,7 +137,7 @@ func Cast(a Agent, env Env) Pick {
 
 	// 2. Explicit cycle cast (must have its provider on and obey the thinker rule).
 	if cmID := env.Cycle[a.Name]; cmID != "" {
-		if cm, ok := ModelByID(cmID); ok && famOn(cm.Family) && cm.Thinker == a.Thinks {
+		if cm, ok := ModelByID(cmID); ok && famOn(cm.Family) && cm.Plays(a) {
 			p := Pick{Model: cm.ID, Reason: "cast", Ranked: ranked}
 			if a.OtherFamily {
 				p.Author = env.Author

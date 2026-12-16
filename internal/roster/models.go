@@ -44,6 +44,7 @@ func FamiliesOn(off []string) map[string]bool {
 type Model struct {
 	ID, Label, Family string
 	Thinker           bool
+	DoerEffort        string // a thinker that also plays doer roles, at this effort
 }
 
 var shippedModels = []Model{
@@ -52,11 +53,37 @@ var shippedModels = []Model{
 	{ID: "sonnet", Label: "Sonnet 5.5", Family: "claude"},
 	{ID: "haiku", Label: "Haiku 5.5", Family: "claude"},
 	{ID: "sol", Label: "GPT-6.2 Sol", Family: "gpt"},
-	{ID: "astra", Label: "GPT-6.2 Astra", Family: "gpt", Thinker: true},
+	{ID: "astra", Label: "GPT-6.3 Astra", Family: "gpt", Thinker: true, DoerEffort: "medium"},
 	{ID: "luna", Label: "GPT-6 Luna", Family: "gpt"},
 	{ID: "neon", Label: "Gemini 4 Neon", Family: "gemini"},
 	{ID: "carbon", Label: "Gemini 4 Carbon", Family: "gemini", Thinker: true},
 	{ID: "hydrogen", Label: "Gemini 4 Hydrogen", Family: "gemini"},
+}
+
+// Plays reports whether m may be cast for a: thinkers play thinker roles,
+// doers play doer roles, and a thinker with a DoerEffort plays both.
+func (m Model) Plays(a Agent) bool {
+	return m.Thinker == a.Thinks || (m.Thinker && m.DoerEffort != "")
+}
+
+// EffortFor returns the effort m runs at when cast for a.
+func (m Model) EffortFor(a Agent) string {
+	if m.Thinker && !a.Thinks && m.DoerEffort != "" {
+		return m.DoerEffort
+	}
+	return a.Effort
+}
+
+// Role names what m may play: "doer", "thinker", or "thinker, doer at <effort>".
+func (m Model) Role() string {
+	switch {
+	case !m.Thinker:
+		return "doer"
+	case m.DoerEffort != "":
+		return "thinker, doer at " + m.DoerEffort
+	default:
+		return "thinker"
+	}
 }
 
 // Models returns the shipped models in tie-break order.

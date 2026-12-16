@@ -3,6 +3,7 @@ name: frontend
 title: Frontend engineer
 color: "#2BB3B1"
 glyph: code
+prefer: [astra]
 ranks_by: {intel: 1, ui_taste: 2, writing: 0, cost: 2}
 effort: high
 lane: normal

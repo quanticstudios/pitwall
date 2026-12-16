@@ -24,21 +24,32 @@ func rankedByModel(t *testing.T, p Pick, id string) Ranked {
 	return Ranked{}
 }
 
-// TestCastThinkerRule checks that thinkers (fable, astra, carbon) are never
-// cast for doer agents and are labeled "thinker", while doers are excluded for
-// thinkers.
+// TestCastThinkerRule checks that pure thinkers (fable, carbon) are never cast
+// for doer agents and are labeled "thinker", while a thinker with a doer effort
+// (astra) may play doers at that effort.
 func TestCastThinkerRule(t *testing.T) {
 	scores := ComputeScores(Boards(), nil, nil)
-	// Pure intelligence doer: fable (30) beats opus/neon (28.5), but must be excluded.
+	// Pure intelligence doer: astra and fable tie at 30; fable must be excluded.
 	doer := Agent{
 		Name:    "pure-intel",
 		RanksBy: map[Axis]int{AxisIntel: 3},
 	}
 	p := Cast(doer, Env{Scores: scores, FamiliesOn: FamiliesOn(nil)})
-	if p.Model != "opus" || p.Reason != "auto" {
-		t.Fatalf("doer pick = (%q, %q); want (opus, auto)", p.Model, p.Reason)
+	if p.Model != "astra" || p.Reason != "auto" {
+		t.Fatalf("doer pick = (%q, %q); want (astra, auto)", p.Model, p.Reason)
 	}
-	for _, thinker := range []string{"fable", "astra", "carbon"} {
+	astra, _ := ModelByID("astra")
+	if got := astra.EffortFor(doer); got != "medium" {
+		t.Errorf("astra effort as doer = %q, want medium", got)
+	}
+	thinkerAgent := Agent{Name: "t", Thinks: true, Effort: "xhigh"}
+	if got := astra.EffortFor(thinkerAgent); got != "xhigh" || !astra.Plays(thinkerAgent) {
+		t.Errorf("astra as thinker: effort %q, plays %v; want xhigh, true", got, astra.Plays(thinkerAgent))
+	}
+	if astra.Role() != "thinker, doer at medium" {
+		t.Errorf("astra role = %q", astra.Role())
+	}
+	for _, thinker := range []string{"fable", "carbon"} {
 		if r := rankedByModel(t, p, thinker); r.Out != "thinker" {
 			t.Errorf("%s Out = %q, want \"thinker\"", thinker, r.Out)
 		}
@@ -61,10 +72,10 @@ func TestCastPinAndPinFallbackWhenClaudeOff(t *testing.T) {
 		t.Fatalf("all on: pick = (%q, %q); want (fable, pinned)", p.Model, p.Reason)
 	}
 
-	// Claude off, GPT + Gemini on: carbon (45.5) beats astra (44).
+	// Claude off, GPT + Gemini on: astra (50) beats carbon (43.5).
 	pOff := Cast(orch, Env{Scores: scores, FamiliesOn: FamiliesOn([]string{"claude"})})
-	if pOff.Model != "carbon" || pOff.Reason != "pin-fallback" {
-		t.Fatalf("claude off: pick = (%q, %q); want (carbon, pin-fallback)", pOff.Model, pOff.Reason)
+	if pOff.Model != "astra" || pOff.Reason != "pin-fallback" {
+		t.Fatalf("claude off: pick = (%q, %q); want (astra, pin-fallback)", pOff.Model, pOff.Reason)
 	}
 	if r := rankedByModel(t, pOff, "fable"); r.Out != "provider off" {
 		t.Errorf("fable Out = %q, want \"provider off\"", r.Out)
@@ -89,15 +100,19 @@ func TestCastPinAndPinFallbackWhenClaudeOff(t *testing.T) {
 func TestCastPinRespectsThinkerRule(t *testing.T) {
 	scores := ComputeScores(Boards(), nil, nil)
 
-	// Doer pinned to a thinker falls back to the top eligible doer.
+	// Doer pinned to a pure thinker falls back to the top eligible doer.
 	doer := Agent{
 		Name:    "bad-doer",
 		Model:   "fable",
 		RanksBy: map[Axis]int{AxisIntel: 3},
 	}
 	pDoer := Cast(doer, Env{Scores: scores, FamiliesOn: FamiliesOn(nil)})
-	if pDoer.Model != "opus" || pDoer.Reason != "pin-fallback" {
-		t.Fatalf("doer pinned to thinker = (%q, %q); want (opus, pin-fallback)", pDoer.Model, pDoer.Reason)
+	if pDoer.Model != "astra" || pDoer.Reason != "pin-fallback" {
+		t.Fatalf("doer pinned to thinker = (%q, %q); want (astra, pin-fallback)", pDoer.Model, pDoer.Reason)
+	}
+	doer.Model = "astra"
+	if p := Cast(doer, Env{Scores: scores, FamiliesOn: FamiliesOn(nil)}); p.Model != "astra" || p.Reason != "pinned" {
+		t.Fatalf("doer pinned to astra = (%q, %q); want (astra, pinned)", p.Model, p.Reason)
 	}
 
 	// Thinker pinned to a doer falls back to the top eligible thinker.
@@ -120,15 +135,15 @@ func TestCastOtherFamilyReviewer(t *testing.T) {
 	scores := ComputeScores(Boards(), nil, nil)
 	rev := builtinByName(t, "reviewer")
 
-	// Author is neon (gemini): reviewer top overall is neon (35.5), so it must
-	// exclude gemini and pick opus (34.5, claude).
+	// Author is neon (gemini): neon ties astra at the top (34), so the reviewer
+	// excludes gemini and picks astra (34, gpt) over opus (33).
 	p := Cast(rev, Env{
 		Scores:     scores,
 		FamiliesOn: FamiliesOn(nil),
 		Author:     "neon",
 	})
-	if p.Model != "opus" || p.Reason != "other-family" || p.Author != "neon" {
-		t.Fatalf("pick = (%q, %q, author=%q); want (opus, other-family, neon)", p.Model, p.Reason, p.Author)
+	if p.Model != "astra" || p.Reason != "other-family" || p.Author != "neon" {
+		t.Fatalf("pick = (%q, %q, author=%q); want (astra, other-family, neon)", p.Model, p.Reason, p.Author)
 	}
 	if r := rankedByModel(t, p, "neon"); r.Out != "same family as author" {
 		t.Errorf("neon Out = %q, want \"same family as author\"", r.Out)
@@ -186,8 +201,9 @@ func TestCastReviewerUnknownAuthor(t *testing.T) {
 func TestCastOverQuotaSkip(t *testing.T) {
 	scores := ComputeScores(Boards(), nil, nil)
 	fe := builtinByName(t, "frontend")
+	fe.Prefer = nil // scores only; TestCastBuiltinPrefer covers the shipped list
 
-	// Normally frontend picks sol (44) over neon (42.5).
+	// Normally frontend picks sol (41) over neon (39.5).
 	pBase := Cast(fe, Env{Scores: scores, FamiliesOn: FamiliesOn(nil)})
 	if pBase.Model != "sol" || pBase.Reason != "auto" {
 		t.Fatalf("baseline frontend = (%q, %q); want (sol, auto)", pBase.Model, pBase.Reason)
@@ -223,14 +239,14 @@ func TestCastCycleCastAndPrefer(t *testing.T) {
 		t.Fatalf("cycle cast = (%q, %q); want (neon, cast)", pCast.Model, pCast.Reason)
 	}
 
-	// Cycle cast to a disabled family falls through to auto.
+	// Cycle cast to a disabled family falls through to auto, which takes frontend's prefer list.
 	pOff := Cast(fe, Env{
 		Scores:     scores,
 		FamiliesOn: FamiliesOn([]string{"gemini"}),
 		Cycle:      map[string]string{"frontend": "neon"},
 	})
-	if pOff.Model != "sol" || pOff.Reason != "auto" {
-		t.Fatalf("cycle cast family off = (%q, %q); want (sol, auto)", pOff.Model, pOff.Reason)
+	if pOff.Model != "astra" || pOff.Reason != "auto" {
+		t.Fatalf("cycle cast family off = (%q, %q); want (astra, auto)", pOff.Model, pOff.Reason)
 	}
 
 	// Cycle cast to a thinker for a doer agent is rejected and falls through to auto.
@@ -239,8 +255,8 @@ func TestCastCycleCastAndPrefer(t *testing.T) {
 		FamiliesOn: FamiliesOn(nil),
 		Cycle:      map[string]string{"frontend": "fable"},
 	})
-	if pThinker.Model != "sol" || pThinker.Reason != "auto" {
-		t.Fatalf("cycle cast thinker for doer = (%q, %q); want (sol, auto)", pThinker.Model, pThinker.Reason)
+	if pThinker.Model != "astra" || pThinker.Reason != "auto" {
+		t.Fatalf("cycle cast thinker for doer = (%q, %q); want (astra, auto)", pThinker.Model, pThinker.Reason)
 	}
 
 	// Prefer picks first eligible model in the fixed list.
@@ -263,19 +279,59 @@ func TestCastCycleCastAndPrefer(t *testing.T) {
 }
 
 // TestCastScoreOverrideMovesCast checks the tuning design's scenario: lowering
-// Sol's cost score from 9 to 5 moves frontend, engineer and QA to Neon.
+// Sol's cost score from 9 to 5 moves frontend and engineer to Neon, QA to Hydrogen.
 func TestCastScoreOverrideMovesCast(t *testing.T) {
 	base := ComputeScores(Boards(), nil, nil)
 	tuned := ComputeScores(Boards(), nil, map[string]map[Axis]float64{
 		"sol": {AxisCost: 5},
 	})
-	for _, name := range []string{"frontend", "engineer", "qa"} {
+	for name, want := range map[string]string{"frontend": "neon", "engineer": "neon", "qa": "hydrogen"} {
 		a := builtinByName(t, name)
+		a.Prefer = nil // scores only; TestCastBuiltinPrefer covers the shipped list
 		if got := Cast(a, Env{Scores: base, FamiliesOn: FamiliesOn(nil)}).Model; got != "sol" {
 			t.Errorf("baseline %s = %q, want sol", name, got)
 		}
-		if got := Cast(a, Env{Scores: tuned, FamiliesOn: FamiliesOn(nil)}).Model; got != "neon" {
-			t.Errorf("tuned %s = %q, want neon", name, got)
+		if got := Cast(a, Env{Scores: tuned, FamiliesOn: FamiliesOn(nil)}).Model; got != want {
+			t.Errorf("tuned %s = %q, want %s", name, got, want)
+		}
+	}
+}
+
+// TestCastBuiltinPrefer checks the shipped prefer lists: Opus designs, Astra
+// builds at medium, Neon reviews, and each falls back to the scores.
+func TestCastBuiltinPrefer(t *testing.T) {
+	scores := ComputeScores(Boards(), nil, nil)
+	env := Env{Scores: scores, FamiliesOn: FamiliesOn(nil)}
+	for name, want := range map[string]string{"designer": "opus", "frontend": "astra", "engineer": "astra"} {
+		a := builtinByName(t, name)
+		p := Cast(a, env)
+		m, _ := ModelByID(p.Model)
+		if p.Model != want || p.Reason != "auto" {
+			t.Errorf("%s = (%q, %q), want (%s, auto)", name, p.Model, p.Reason, want)
+		}
+		if want == "astra" && m.EffortFor(a) != "medium" {
+			t.Errorf("%s effort = %q, want medium", name, m.EffortFor(a))
+		}
+	}
+	rev := builtinByName(t, "reviewer")
+	if p := Cast(rev, Env{Scores: scores, FamiliesOn: FamiliesOn(nil), Author: "astra"}); p.Model != "neon" || p.Reason != "other-family" {
+		t.Errorf("reviewer of astra = (%q, %q), want (neon, other-family)", p.Model, p.Reason)
+	}
+	if p := Cast(rev, Env{Scores: scores, FamiliesOn: FamiliesOn(nil), Author: "neon"}); p.Model == "neon" || p.Model == "hydrogen" {
+		t.Errorf("reviewer of neon = %q, want another family", p.Model)
+	}
+
+	// No preset starts astra: it is skipped like a model over quota.
+	noAstra := Env{Scores: scores, FamiliesOn: FamiliesOn(nil), NoPreset: func(id string) bool { return id == "astra" }}
+	if p := Cast(builtinByName(t, "engineer"), noAstra); p.Model != "sol" || rankedByModel(t, p, "astra").Out != "no preset" {
+		t.Errorf("engineer without an astra preset = %q (astra Out %q), want sol and \"no preset\"", p.Model, rankedByModel(t, p, "astra").Out)
+	}
+
+	// Astra over quota: frontend and engineer fall back to the scores, which pick Sol.
+	busy := Env{Scores: scores, FamiliesOn: FamiliesOn(nil), OverQuota: func(id string) bool { return id == "astra" }}
+	for _, name := range []string{"frontend", "engineer"} {
+		if p := Cast(builtinByName(t, name), busy); p.Model != "sol" {
+			t.Errorf("%s with astra over quota = %q, want sol", name, p.Model)
 		}
 	}
 }
