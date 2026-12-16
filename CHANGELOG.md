@@ -26,6 +26,7 @@ takes `--dry-run`.
 
 - Android chat: Send and Stop sit at the message box's right edge, whatever the model's name. The model chip's width no longer decides where they land.
 - Android app: Tabs rows and Agents cards now decode and scale project favicons (PNG, SVG and ICO, including tabs on other hosts) through the sidebar's shared icon helper, with the sidebar's letter tile as fallback. (ENG-3915)
+- Android app: scrolling Agents, Tabs or Machines now collapses the 32 dp large title and session chip smoothly into a 20 dp semibold title in the top bar as the sheet rises (switching without animating under `reduce_motion`), and tapping the collapsed title on Agents or Tabs opens the session switcher. (ENG-3912)
 
 ## v0.6.1
 

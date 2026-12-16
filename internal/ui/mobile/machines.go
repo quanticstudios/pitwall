@@ -138,7 +138,6 @@ func (a *App) machinesLayout(gtx C) {
 		a.startInstall()
 	}
 
-	fillMax(gtx, th.Bg)
 	ws := []layout.Widget{
 		func(gtx C) D { return shellSection(gtx, th, color.NRGBA{}, "Machines", "", th.Muted, true) },
 	}
@@ -167,25 +166,19 @@ func (a *App) machinesLayout(gtx C) {
 		layout.Spacer{Height: 24}.Layout,
 	)
 
-	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx C) D {
-			return shellTopBar(gtx,
-				func(gtx C) D { return topRoundButton(gtx, th, &v.back, "Back", shellBackIcon) },
-				func(gtx C) D { return topRoundButton(gtx, th, &v.more, "More", shellMoreIcon) },
-			)
-		}),
-		layout.Rigid(func(gtx C) D {
-			return shellTitleBlock(gtx, th, "Machines", nil)
-		}),
-		layout.Flexed(1, func(gtx C) D {
-			return shellSheet(gtx, th, func(gtx C) D {
-				return v.list.Layout(gtx, len(ws), func(gtx C, i int) D {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return ws[i](gtx)
-				})
+	shellCollapsible(gtx, th, collapsibleShell{
+		title: "Machines",
+		lead:  func(gtx C) D { return topRoundButton(gtx, th, &v.back, "Back", shellBackIcon) },
+		trail: []layout.Widget{
+			func(gtx C) D { return topRoundButton(gtx, th, &v.more, "More", shellMoreIcon) },
+		},
+		body: func(gtx C, headPad int) int {
+			_, scrollPx := layoutListWithHeadPad(gtx, &v.list, headPad, len(ws), func(gtx C, i int) D {
+				return ws[i](gtx)
 			})
-		}),
-	)
+			return scrollPx
+		},
+	})
 
 	switch v.menu {
 	case "daily":

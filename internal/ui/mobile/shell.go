@@ -17,20 +17,22 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 // Shared chrome measurements in real dp, matching the mobile layout spec.
 const (
-	roundBtnSize unit.Dp = 44
-	sheetRadius  unit.Dp = 30
-	cardRadius   unit.Dp = 22
-	pillBtnH     unit.Dp = 40
-	floatBoxH    unit.Dp = 56
-	floatBoxGap  unit.Dp = 8
-	floatClear   unit.Dp = 80 // bottom padding inside a list so the last item clears the floating box
-	bottomNavH   unit.Dp = 68
+	roundBtnSize      unit.Dp = 44
+	sheetRadius       unit.Dp = 30
+	cardRadius        unit.Dp = 22
+	pillBtnH          unit.Dp = 40
+	floatBoxH         unit.Dp = 56
+	floatBoxGap       unit.Dp = 8
+	floatClear        unit.Dp = 80 // bottom padding inside a list so the last item clears the floating box
+	bottomNavH        unit.Dp = 68
+	shellCollapsedGap unit.Dp = 10 // gap under top bar once the large title band collapses
 )
 
 const (
@@ -95,14 +97,26 @@ func topRoundButton(gtx C, th *theme.Theme, c *widget.Clickable, desc string, dr
 	return circleButton(gtx, th, c, roundBtnSize, 20, th.SurfaceSecondary, th.Fg, desc, draw)
 }
 
-// shellTopBar lays out the top row of 44dp round buttons over the page background.
-func shellTopBar(gtx C, lead layout.Widget, trail ...layout.Widget) D {
+// shellTopBar lays out the top row of 44dp round buttons over the page
+// background, with an optional mid widget (such as the collapsed title)
+// between the leading and trailing buttons.
+func shellTopBar(gtx C, lead, mid layout.Widget, trail ...layout.Widget) D {
 	return layout.Inset{Top: 6, Left: 14, Right: 14}.Layout(gtx, func(gtx C) D {
-		kids := make([]layout.FlexChild, 0, 2+len(trail)*2)
+		kids := make([]layout.FlexChild, 0, 4+len(trail)*2)
 		if lead != nil {
 			kids = append(kids, layout.Rigid(lead))
 		}
-		kids = append(kids, layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Max.X, 0)} }))
+		kids = append(kids, layout.Flexed(1, func(gtx C) D {
+			w := gtx.Constraints.Max.X
+			if mid == nil {
+				return D{Size: image.Pt(w, 0)}
+			}
+			d := layout.Inset{Left: 12, Right: 8}.Layout(gtx, func(gtx C) D {
+				gtx.Constraints.Min = image.Point{}
+				return layout.W.Layout(gtx, mid)
+			})
+			return D{Size: image.Pt(w, d.Size.Y)}
+		}))
 		for i, w := range trail {
 			if w == nil {
 				continue
@@ -114,6 +128,239 @@ func shellTopBar(gtx C, lead layout.Widget, trail ...layout.Widget) D {
 		}
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, kids...)
 	})
+}
+
+// shellCollapsedTitle draws the 20dp semibold title that folds into shellTopBar
+// once the list scrolls. When c is non-nil (Agents and Tabs), tapping it opens
+// the session switcher and a quiet chevron hints at the menu.
+func shellCollapsedTitle(gtx C, th *theme.Theme, title string, alpha float32, c *widget.Clickable) D {
+	if alpha <= 0 {
+		return D{}
+	}
+	if alpha < 1 {
+		defer paint.PushOpacity(gtx.Ops, alpha).Pop()
+	}
+	draw := func(gtx C) D {
+		gtx.Constraints.Min = image.Point{}
+		kids := []layout.FlexChild{
+			layout.Rigid(func(gtx C) D {
+				return label(gtx, th, weight(th.UIFont, font.SemiBold), 20, th.Fg, 1, title)
+			}),
+		}
+		if c != nil {
+			kids = append(kids,
+				layout.Rigid(layout.Spacer{Width: 5}.Layout),
+				layout.Rigid(func(gtx C) D {
+					return sidebar.Icon(gtx, "chevron-down", gtx.Dp(14), th.Muted)
+				}),
+			)
+		}
+		return midFlex(gtx, kids...)
+	}
+	if c == nil {
+		return draw(gtx)
+	}
+	return c.Layout(gtx, func(gtx C) D {
+		semantic.LabelOp(title + " — switch session").Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		m := op.Record(gtx.Ops)
+		d := layout.Inset{Left: 4, Right: 6}.Layout(gtx, draw)
+		call := m.Stop()
+		size := image.Pt(d.Size.X, max(d.Size.Y, gtx.Dp(roundBtnSize)))
+		if c.Pressed() {
+			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(12)).Op(gtx.Ops))
+		}
+		defer op.Offset(image.Pt(0, (size.Y-d.Size.Y)/2)).Push(gtx.Ops).Pop()
+		call.Add(gtx.Ops)
+		return D{Size: size}
+	})
+}
+
+// listScrollOffset returns how many pixels a vertical list has scrolled
+// through its top collapse spacer of height travel. Positions past item 0
+// clamp to travel; negative overscroll clamps to 0.
+func listScrollOffset(pos layout.Position, travel int) int {
+	if travel <= 0 {
+		return 0
+	}
+	if pos.First > 0 {
+		return travel
+	}
+	return min(max(pos.Offset, 0), travel)
+}
+
+// titleCollapseFraction maps scroll offset over the collapsible band height
+// (travel) to [0, 1]. Under reduced motion it switches cleanly between 0 and 1
+// at the midpoint without intermediate interpolation.
+func titleCollapseFraction(offset, travel int, reduced bool) float32 {
+	if travel <= 0 || offset <= 0 {
+		return 0
+	}
+	if reduced {
+		if offset*2 >= travel {
+			return 1
+		}
+		return 0
+	}
+	if offset >= travel {
+		return 1
+	}
+	return float32(offset) / float32(travel)
+}
+
+// layoutListWithHeadPad lays out list with an optional headPad-pixel invisible
+// top spacer at index 0 to drive a collapsing title, and returns the scroll
+// offset through that spacer.
+func layoutListWithHeadPad(gtx C, list *layout.List, headPad, n int, el func(C, int) D) (D, int) {
+	list.Axis = layout.Vertical
+	if headPad <= 0 {
+		d := list.Layout(gtx, n, func(gtx C, i int) D {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return el(gtx, i)
+		})
+		return d, 0
+	}
+	d := list.Layout(gtx, n+1, func(gtx C, i int) D {
+		if i == 0 {
+			return D{Size: image.Pt(gtx.Constraints.Max.X, headPad)}
+		}
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return el(gtx, i-1)
+	})
+	return d, listScrollOffset(list.Position, headPad)
+}
+
+// collapsibleShell describes a list screen whose large title band collapses
+// smoothly into shellTopBar as its sheet scrolls.
+type collapsibleShell struct {
+	title      string
+	sub        layout.Widget
+	titleClick *widget.Clickable
+	lead       layout.Widget
+	trail      []layout.Widget
+	banners    layout.Widget
+	body       func(gtx C, headPad int) int
+	bottom     layout.Widget
+}
+
+// shellCollapsible draws the top bar, collapsible large title band, optional
+// banners, rising rounded sheet, and optional bottom navigation bar. It lays
+// out body first so this frame's fresh scroll offset drives the collapse with
+// no one-frame lag or content jump.
+func shellCollapsible(gtx C, th *theme.Theme, s collapsibleShell) {
+	full := gtx.Constraints.Max
+	fillMax(gtx, th.Bg)
+
+	var navCall op.CallOp
+	navH := 0
+	if s.bottom != nil {
+		ng := gtx
+		ng.Constraints = layout.Constraints{Max: full}
+		m := op.Record(gtx.Ops)
+		d := s.bottom(ng)
+		navCall = m.Stop()
+		navH = d.Size.Y
+	}
+
+	topBarH := gtx.Dp(6 + roundBtnSize)
+	collapsedGap := gtx.Dp(shellCollapsedGap)
+
+	tg := gtx
+	tg.Constraints = layout.Constraints{Max: image.Pt(full.X, max(full.Y-topBarH-navH, 0))}
+	mTitle := op.Record(gtx.Ops)
+	titleD := shellTitleBlock(tg, th, s.title, s.sub)
+	titleCall := mTitle.Stop()
+	travel := max(titleD.Size.Y-collapsedGap, 0)
+
+	var bannerCall op.CallOp
+	bannerH := 0
+	if s.banners != nil {
+		bg := gtx
+		bg.Constraints = layout.Constraints{Max: image.Pt(full.X, max(full.Y-topBarH-collapsedGap-navH, 0))}
+		m := op.Record(gtx.Ops)
+		d := s.banners(bg)
+		bannerCall = m.Stop()
+		bannerH = d.Size.Y
+	}
+
+	areaY := topBarH + collapsedGap
+	listH := max(full.Y-navH-areaY-bannerH, 0)
+	bg := gtx
+	bg.Constraints = layout.Exact(image.Pt(full.X, listH))
+	mBody := op.Record(gtx.Ops)
+	scrollPx := s.body(bg, travel)
+	bodyCall := mBody.Stop()
+
+	reduced := anim.Reduced()
+	frac := titleCollapseFraction(scrollPx, travel, reduced)
+	sheetTop := max(travel-scrollPx, 0)
+
+	var largeAlpha, smallAlpha float32
+	var titleSlideY int
+	if reduced {
+		largeAlpha = 1 - frac
+		smallAlpha = frac
+	} else {
+		largeAlpha = min(max(1-frac*1.35, 0), 1)
+		smallAlpha = min(max((frac-0.2)/0.8, 0), 1)
+		titleSlideY = -int(float32(scrollPx) * 0.25)
+	}
+
+	if largeAlpha > 0 && sheetTop > 0 {
+		maxY := areaY + sheetTop
+		if bannerH == 0 {
+			maxY += gtx.Dp(sheetRadius)
+		}
+		cl := clip.Rect{Min: image.Pt(0, topBarH), Max: image.Pt(full.X, min(maxY, full.Y-navH))}.Push(gtx.Ops)
+		off := op.Offset(image.Pt(0, topBarH+titleSlideY)).Push(gtx.Ops)
+		if largeAlpha < 1 {
+			opac := paint.PushOpacity(gtx.Ops, largeAlpha)
+			titleCall.Add(gtx.Ops)
+			opac.Pop()
+		} else {
+			titleCall.Add(gtx.Ops)
+		}
+		off.Pop()
+		cl.Pop()
+	}
+
+	if bannerH > 0 {
+		off := op.Offset(image.Pt(0, areaY+sheetTop)).Push(gtx.Ops)
+		bannerCall.Add(gtx.Ops)
+		off.Pop()
+	}
+
+	sheetY := areaY + sheetTop + bannerH
+	sheetBottom := full.Y - navH
+	if sheetBottom > sheetY {
+		r := gtx.Dp(sheetRadius)
+		borderH := max(gtx.Dp(1), 1)
+		sheetRect := image.Rect(0, sheetY, full.X, sheetBottom)
+		paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.RRect{Rect: sheetRect, NW: r, NE: r}.Op(gtx.Ops))
+		inner := image.Rect(0, sheetY+borderH, full.X, sheetBottom)
+		paint.FillShape(gtx.Ops, th.Surface, clip.RRect{Rect: inner, NW: r, NE: r}.Op(gtx.Ops))
+		cl := clip.RRect{Rect: inner, NW: r, NE: r}.Push(gtx.Ops)
+		off := op.Offset(image.Pt(0, areaY+bannerH)).Push(gtx.Ops)
+		bodyCall.Add(gtx.Ops)
+		off.Pop()
+		cl.Pop()
+	}
+
+	topGtx := gtx
+	topGtx.Constraints = layout.Constraints{Max: image.Pt(full.X, topBarH)}
+	var mid layout.Widget
+	if smallAlpha > 0 {
+		mid = func(gtx C) D {
+			return shellCollapsedTitle(gtx, th, s.title, smallAlpha, s.titleClick)
+		}
+	}
+	shellTopBar(topGtx, s.lead, mid, s.trail...)
+
+	if navH > 0 {
+		off := op.Offset(image.Pt(0, full.Y-navH)).Push(gtx.Ops)
+		navCall.Add(gtx.Ops)
+		off.Pop()
+	}
 }
 
 // shellTitleBlock draws the 32sp bold large title and optional subtitle row under it.
@@ -137,21 +384,6 @@ func shellTitleBlock(gtx C, th *theme.Theme, title string, sub layout.Widget) D 
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 	})
-}
-
-// shellSheet draws the rounded Surface sheet with 30dp top corners and a 1dp
-// SurfaceElevated top edge, clipping its body inside the sheet.
-func shellSheet(gtx C, th *theme.Theme, body layout.Widget) D {
-	size := gtx.Constraints.Max
-	r := gtx.Dp(sheetRadius)
-	rect := image.Rectangle{Max: size}
-	// Draw the 1dp curved top edge by painting SurfaceElevated then shifting Surface down 1dp.
-	borderH := max(gtx.Dp(1), 1)
-	paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.RRect{Rect: rect, NW: r, NE: r}.Op(gtx.Ops))
-	inner := image.Rect(0, borderH, size.X, size.Y)
-	paint.FillShape(gtx.Ops, th.Surface, clip.RRect{Rect: inner, NW: r, NE: r}.Op(gtx.Ops))
-	defer clip.RRect{Rect: inner, NW: r, NE: r}.Push(gtx.Ops).Pop()
-	return body(gtx)
 }
 
 // shellSection draws a quiet Muted 13sp section label with an optional leading
