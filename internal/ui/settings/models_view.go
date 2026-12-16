@@ -91,6 +91,7 @@ type ModelAgent struct {
 	Color           string            // hex swatch color, e.g. "#CF8A28"
 	Effort          string            // "high", "medium", "xhigh"
 	Pinned          string            // pinned model id ("fable"), empty when ranked
+	Prefer          []string          // model ids tried first, in order, before the scores
 	Thinks          bool              // ranks thinkers only (orchestrator)
 	OtherFamily     bool              // prefers a family other than author's (reviewer)
 	AuthorAgent     string            // whose pick supplies the preview author (default "engineer")
@@ -161,6 +162,9 @@ type ModelsView struct {
 
 	// Recast recomputes Cast after an edit.
 	Recast func(*ModelsView)
+
+	// NoPreset reports a model with no [[agents.preset]] to start it, as the fleet skips it.
+	NoPreset func(modelID string) bool
 
 	// OnEdit receives config.toml edits whenever a control changes.
 	OnEdit func([]ModelsEdit)

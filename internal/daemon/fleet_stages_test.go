@@ -45,7 +45,6 @@ func setupStageSkills(t *testing.T) skills.Env {
 
 func stageSettings() config.Settings {
 	return config.Settings{
-		Models:      castFixtureModels,
 		AgentSkills: []string{"pitwall"},
 		Fleet:       config.FleetSettings{On: true},
 		Presets: []config.AgentPreset{

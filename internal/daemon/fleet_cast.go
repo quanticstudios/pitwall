@@ -193,10 +193,18 @@ func (d *Daemon) castNamedAgent(
 		FamiliesOn: fleet.FamiliesOn(settings, d.lookPath(), extraPrograms),
 		Cycle:      cycle,
 		OverQuota:  fleet.OverQuotaFunc(settings, state),
+		NoPreset:   fleet.NoPresetFunc(settings),
 		Author:     author,
 	}
 	pick := roster.Cast(ag, env)
 	if pick.Model == "" {
+		for _, r := range pick.Ranked {
+			if r.Out == "no preset" {
+				m, _ := roster.ModelByID(r.Model)
+				_, _, err := fleet.ResolvePreset(settings, r.Model, m.EffortFor(ag))
+				return config.AgentPreset{}, nil, "", "", err
+			}
+		}
 		var outs []string
 		for _, r := range pick.Ranked {
 			if r.Out != "" {

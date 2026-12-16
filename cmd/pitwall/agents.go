@@ -144,6 +144,7 @@ func loadRosterContext(ctx context.Context, errOut io.Writer) (config.Settings, 
 		FamiliesOn: fleet.FamiliesOn(s, nil, nil),
 		Cycle:      liveCycleCast(ctx),
 		OverQuota:  fleet.OverQuotaFunc(s, fleet.RouteState{Now: now, Limits: limits}),
+		NoPreset:   fleet.NoPresetFunc(s),
 	}
 	return s, agents, env
 }

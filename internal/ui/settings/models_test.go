@@ -80,17 +80,17 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		model, reason, author string
 	}{
 		"orchestrator": {"fable", "pinned", ""},
-		"designer":     {"astra", "auto", ""},
-		"frontend":     {"sol", "auto", ""},
-		"engineer":     {"sol", "auto", ""},
+		"designer":     {"opus", "auto", ""},
+		"frontend":     {"astra", "auto", ""},
+		"engineer":     {"astra", "auto", ""},
 		"mechanic":     {"haiku", "auto", ""},
-		"reviewer":     {"neon", "other-family", "sol"},
+		"reviewer":     {"neon", "other-family", "astra"},
 		"qa":           {"sol", "auto", ""},
 		"docs":         {"neon", "auto", ""},
 		"investigator": {"neon", "auto", ""},
 	}
-	if d, r := mv.Cast["designer"].Effort, mv.Cast["reviewer"].Effort; d != "medium" || r != "high" {
-		t.Errorf("cast effort designer=%q reviewer=%q, want medium (astra as doer) and high (neon)", d, r)
+	if d, f, r := mv.Cast["designer"].Effort, mv.Cast["frontend"].Effort, mv.Cast["reviewer"].Effort; d != "high" || f != "medium" || r != "high" {
+		t.Errorf("cast effort designer=%q frontend=%q reviewer=%q, want high, medium (astra as doer), high", d, f, r)
 	}
 	for name, want := range wantInitial {
 		got := mv.Cast[name]
@@ -118,20 +118,23 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		t.Errorf("reviewer excluded reasons = %v", outByModel)
 	}
 
-	// Pull Sol's cost down to 5: frontend and engineer move to neon, qa to hydrogen,
-	// recording Boards alone = sol with updated totals; reviewer switches to astra checking neon.
+	// Pull Sol's cost down to 5: qa moves to hydrogen, recording Boards alone = sol with
+	// updated totals; frontend and engineer keep their prefer list (astra), so the reviewer still checks astra.
 	edits := mv.SetScore("sol", AxisCost, 5)
 	if len(edits) != 1 || edits[0].Table != "models.sol" || edits[0].Key != "cost" || edits[0].Value == nil || *edits[0].Value != "5" {
 		t.Fatalf("SetScore(sol, cost, 5) edits = %+v", edits)
 	}
-	for agentName, want := range map[string]string{"frontend": "neon", "engineer": "neon", "qa": "hydrogen"} {
+	for agentName, want := range map[string]string{"qa": "hydrogen"} {
 		c := mv.Cast[agentName]
 		if c.Model != want || c.DefaultModel != "sol" || c.PickTotal <= c.DefaultTotal {
 			t.Errorf("after sol cost=5, cast[%s] = %+v, want model=%s default=sol with PickTotal>DefaultTotal", agentName, c, want)
 		}
 	}
-	if rc := mv.Cast["reviewer"]; rc.Model != "astra" || rc.Author != "neon" || rc.Reason != "other-family" {
-		t.Errorf("after sol cost=5, reviewer = %+v, want astra checking neon", rc)
+	if fc := mv.Cast["frontend"]; fc.Model != "astra" {
+		t.Errorf("after sol cost=5, frontend = %+v, want astra from its prefer list", fc)
+	}
+	if rc := mv.Cast["reviewer"]; rc.Model != "neon" || rc.Author != "astra" || rc.Reason != "other-family" {
+		t.Errorf("after sol cost=5, reviewer = %+v, want neon checking astra", rc)
 	}
 
 	// Skip Claude: orchestrator falls back to best thinker (astra: 50 vs carbon: 43.5),
@@ -731,9 +734,9 @@ cost = 2
 	if _, ok := mv.FindInstalledSkill("pro-design"); !ok {
 		t.Fatalf("installed skills missing pro-design: %+v", mv.InstalledSkills)
 	}
-	// With gemini off and sol cost=5, engineer picks haiku over opus and sol (haiku: 4.5*2+10*3=39, opus: 9.5*2+6*3=37, sol: 8*2+5*3=31).
-	if got := mv.Cast["engineer"]; got.Model != "haiku" || got.DefaultModel != "sol" {
-		t.Fatalf("engineer cast = %+v, want haiku (default sol)", got)
+	// With gemini off and sol cost=5, engineer still takes the first model on its prefer list.
+	if got := mv.Cast["engineer"]; got.Model != "astra" || got.DefaultModel != "astra" {
+		t.Fatalf("engineer cast = %+v, want astra (default astra)", got)
 	}
 }
 

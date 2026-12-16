@@ -94,6 +94,7 @@ func LoadModelsView(s config.Settings, repoRoot string, skillEnv skills.Env) *Mo
 			Color:         ag.Color,
 			Effort:        ag.Effort,
 			Pinned:        ag.Model,
+			Prefer:        slices.Clone(ag.Prefer),
 			Thinks:        ag.Thinks,
 			OtherFamily:   ag.OtherFamily,
 			Skills:        slices.Clone(ag.Skills),
@@ -136,6 +137,7 @@ func LoadModelsView(s config.Settings, repoRoot string, skillEnv skills.Env) *Mo
 		DefaultEveryAgentSkills: slices.Clone(config.DefaultAgentSkills),
 		InstalledSkills:         installed,
 		Recast:                  RosterRecast,
+		NoPreset:                fleet.NoPresetFunc(s),
 	}
 	mv.Recompute()
 	return mv
@@ -154,8 +156,8 @@ func RosterRecast(v *ModelsView) {
 	}
 	curScores := viewToRosterScores(v.Models, true)
 	defScores := viewToRosterScores(v.Models, false)
-	curEnvBase := roster.Env{Scores: curScores, FamiliesOn: famOn}
-	defEnvBase := roster.Env{Scores: defScores, FamiliesOn: famOn}
+	curEnvBase := roster.Env{Scores: curScores, FamiliesOn: famOn, NoPreset: v.NoPreset}
+	defEnvBase := roster.Env{Scores: defScores, FamiliesOn: famOn, NoPreset: v.NoPreset}
 
 	// Pass 1: cast non-OtherFamily agents first so reviewers can read the
 	// preview author's cast model.
@@ -272,6 +274,7 @@ func modelAgentToRoster(a *ModelAgent, useDefaults bool) roster.Agent {
 	return roster.Agent{
 		Name:        a.Name,
 		Model:       a.Pinned,
+		Prefer:      a.Prefer,
 		Thinks:      a.Thinks,
 		OtherFamily: a.OtherFamily,
 		Effort:      a.Effort,

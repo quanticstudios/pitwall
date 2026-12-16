@@ -392,6 +392,18 @@ func ModelOverQuota(s config.Settings, state RouteState, modelID string) bool {
 	return false
 }
 
+// NoPresetFunc returns a roster.Env NoPreset callback for s, or nil when s has
+// no presets at all, so a start fails with ResolvePreset's hint instead.
+func NoPresetFunc(s config.Settings) func(string) bool {
+	if len(s.Presets) == 0 {
+		return nil
+	}
+	return func(modelID string) bool {
+		_, _, err := ResolvePreset(s, modelID, "")
+		return err != nil
+	}
+}
+
 // OverQuotaFunc returns a roster.Env OverQuota callback backed by fleet routing
 // usage data and cooldowns.
 func OverQuotaFunc(s config.Settings, state RouteState) func(string) bool {

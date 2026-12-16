@@ -27,7 +27,8 @@ type Env struct {
 	FamiliesOn map[string]bool
 	Cycle      map[string]string // agent name -> model id, this cycle's cast
 	OverQuota  func(modelID string) bool
-	Author     string // model id of the work under review, for OtherFamily agents
+	NoPreset   func(modelID string) bool // the model has no preset to start it with
+	Author     string                    // model id of the work under review, for OtherFamily agents
 }
 
 // Cast picks the model that plays a under env, applying pin, cycle cast,
@@ -87,6 +88,8 @@ func Cast(a Agent, env Env) Pick {
 			out = "provider off"
 		case overQuota(m.ID):
 			out = "over quota"
+		case env.NoPreset != nil && env.NoPreset(m.ID):
+			out = "no preset"
 		}
 		prefAt := -1
 		if len(a.Prefer) > 0 {
