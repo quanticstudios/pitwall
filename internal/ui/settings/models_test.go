@@ -115,30 +115,30 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		t.Errorf("reviewer excluded reasons = %v", outByModel)
 	}
 
-	// Pull Sol's cost down to 5: frontend, engineer and qa move to neon,
+	// Pull Sol's cost down to 5: frontend and engineer move to neon, qa to hydrogen,
 	// recording Boards alone = sol with updated totals; reviewer switches to opus checking neon.
 	edits := mv.SetScore("sol", AxisCost, 5)
 	if len(edits) != 1 || edits[0].Table != "models.sol" || edits[0].Key != "cost" || edits[0].Value == nil || *edits[0].Value != "5" {
 		t.Fatalf("SetScore(sol, cost, 5) edits = %+v", edits)
 	}
-	for _, agentName := range []string{"frontend", "engineer", "qa"} {
+	for agentName, want := range map[string]string{"frontend": "neon", "engineer": "neon", "qa": "hydrogen"} {
 		c := mv.Cast[agentName]
-		if c.Model != "neon" || c.DefaultModel != "sol" || c.PickTotal <= c.DefaultTotal {
-			t.Errorf("after sol cost=5, cast[%s] = %+v, want model=neon default=sol with PickTotal>DefaultTotal", agentName, c)
+		if c.Model != want || c.DefaultModel != "sol" || c.PickTotal <= c.DefaultTotal {
+			t.Errorf("after sol cost=5, cast[%s] = %+v, want model=%s default=sol with PickTotal>DefaultTotal", agentName, c, want)
 		}
 	}
 	if rc := mv.Cast["reviewer"]; rc.Model != "opus" || rc.Author != "neon" || rc.Reason != "other-family" {
 		t.Errorf("after sol cost=5, reviewer = %+v, want opus checking neon", rc)
 	}
 
-	// Skip Claude: orchestrator falls back to best thinker (carbon: 45.5 vs astra: 44),
+	// Skip Claude: orchestrator falls back to best thinker (astra: 50 vs carbon: 43.5),
 	// and Claude models list "Claude Code off".
 	edits = mv.SetProvider("claude", false)
 	if len(edits) != 1 || edits[0].Table != "models" || edits[0].Key != "providers_off" || edits[0].Value == nil || *edits[0].Value != `["claude"]` {
 		t.Fatalf("SetProvider(claude, false) edits = %+v", edits)
 	}
-	if oc := mv.Cast["orchestrator"]; oc.Model != "carbon" || oc.Reason != "pin-fallback" {
-		t.Errorf("with claude off, orchestrator = %+v, want carbon pin-fallback", oc)
+	if oc := mv.Cast["orchestrator"]; oc.Model != "astra" || oc.Reason != "pin-fallback" {
+		t.Errorf("with claude off, orchestrator = %+v, want astra pin-fallback", oc)
 	}
 	foundClaudeOff := false
 	for _, r := range mv.Cast["designer"].Ranked {
@@ -265,7 +265,7 @@ func TestModelsViewConfigEditsOnlyDefaults(t *testing.T) {
 		}
 	}
 	preview := mv.ConfigPreview()
-	for _, want := range []string{"[models]", "[models.opus]", "ui_taste = 8.5  # boards: 9.5", "[agents.designer.ranks_by]", "cost = 2", "[agents.designer]"} {
+	for _, want := range []string{"[models]", "[models.opus]", "ui_taste = 8.5  # boards: 8", "[agents.designer.ranks_by]", "cost = 2", "[agents.designer]"} {
 		if !strings.Contains(preview, want) {
 			t.Errorf("ConfigPreview missing %q:\n%s", want, preview)
 		}
@@ -728,9 +728,9 @@ cost = 2
 	if _, ok := mv.FindInstalledSkill("pro-design"); !ok {
 		t.Fatalf("installed skills missing pro-design: %+v", mv.InstalledSkills)
 	}
-	// With gemini off and sol cost=5, engineer picks opus over sol (opus: 9.5*2+6*3=37, sol: 8*2+5*3=31).
-	if got := mv.Cast["engineer"]; got.Model != "opus" || got.DefaultModel != "sol" {
-		t.Fatalf("engineer cast = %+v, want opus (default sol)", got)
+	// With gemini off and sol cost=5, engineer picks haiku over opus and sol (haiku: 4.5*2+10*3=39, opus: 9.5*2+6*3=37, sol: 8*2+5*3=31).
+	if got := mv.Cast["engineer"]; got.Model != "haiku" || got.DefaultModel != "sol" {
+		t.Fatalf("engineer cast = %+v, want haiku (default sol)", got)
 	}
 }
 

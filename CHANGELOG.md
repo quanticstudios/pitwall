@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Settings › Models: the evidence boards are re-read for 15 December. Astra is now GPT-6.3 Astra (`gpt-6.3-astra`), which leads Arena WebDev and Text, Vals 2.3 and ties Fable on the AA index at a quarter of its cost per task, so it is the best-scoring thinker and takes the stage manager seat whenever Claude is off. Vals moves to v2.3, and Haiku and Luna take Artificial Analysis's own readings.
 - Chat: the composer no longer counts down the prompt cache ("cache 60m") beside the context meter. The sidebar clock and the "Cache expired" line with **Restart from recap** stay.
 - Claude chat view: show `AskUserQuestion` cards again for Claude Code 2.1.339's checkbox-free `Ask` headers (`Ask · <Header>` and `Ask  <Tabs>  Submit`) and indented `│` question lines, including while a follow-up message is held in the queue.
 - Window: `config.toml` writes from the sidebar, chat controls and Settings now run in order off the UI goroutine while updating on-screen state right away, so a slow `fsync` no longer freezes the window.

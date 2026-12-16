@@ -351,8 +351,11 @@ func ResolvePreset(s config.Settings, modelID, effort string) (config.AgentPrese
 func syntheticModelForQuota(m roster.Model) string {
 	switch m.Family {
 	case "gpt":
-		if m.ID == "luna" {
+		switch m.ID {
+		case "luna":
 			return "gpt-6-luna"
+		case "astra":
+			return "gpt-6.3-astra"
 		}
 		return "gpt-6.2-" + m.ID
 	case "gemini":

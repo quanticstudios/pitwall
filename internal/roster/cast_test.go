@@ -61,10 +61,10 @@ func TestCastPinAndPinFallbackWhenClaudeOff(t *testing.T) {
 		t.Fatalf("all on: pick = (%q, %q); want (fable, pinned)", p.Model, p.Reason)
 	}
 
-	// Claude off, GPT + Gemini on: carbon (45.5) beats astra (44).
+	// Claude off, GPT + Gemini on: astra (50) beats carbon (43.5).
 	pOff := Cast(orch, Env{Scores: scores, FamiliesOn: FamiliesOn([]string{"claude"})})
-	if pOff.Model != "carbon" || pOff.Reason != "pin-fallback" {
-		t.Fatalf("claude off: pick = (%q, %q); want (carbon, pin-fallback)", pOff.Model, pOff.Reason)
+	if pOff.Model != "astra" || pOff.Reason != "pin-fallback" {
+		t.Fatalf("claude off: pick = (%q, %q); want (astra, pin-fallback)", pOff.Model, pOff.Reason)
 	}
 	if r := rankedByModel(t, pOff, "fable"); r.Out != "provider off" {
 		t.Errorf("fable Out = %q, want \"provider off\"", r.Out)
@@ -263,19 +263,19 @@ func TestCastCycleCastAndPrefer(t *testing.T) {
 }
 
 // TestCastScoreOverrideMovesCast checks the tuning design's scenario: lowering
-// Sol's cost score from 9 to 5 moves frontend, engineer and QA to Neon.
+// Sol's cost score from 9 to 5 moves frontend and engineer to Neon, QA to Hydrogen.
 func TestCastScoreOverrideMovesCast(t *testing.T) {
 	base := ComputeScores(Boards(), nil, nil)
 	tuned := ComputeScores(Boards(), nil, map[string]map[Axis]float64{
 		"sol": {AxisCost: 5},
 	})
-	for _, name := range []string{"frontend", "engineer", "qa"} {
+	for name, want := range map[string]string{"frontend": "neon", "engineer": "neon", "qa": "hydrogen"} {
 		a := builtinByName(t, name)
 		if got := Cast(a, Env{Scores: base, FamiliesOn: FamiliesOn(nil)}).Model; got != "sol" {
 			t.Errorf("baseline %s = %q, want sol", name, got)
 		}
-		if got := Cast(a, Env{Scores: tuned, FamiliesOn: FamiliesOn(nil)}).Model; got != "neon" {
-			t.Errorf("tuned %s = %q, want neon", name, got)
+		if got := Cast(a, Env{Scores: tuned, FamiliesOn: FamiliesOn(nil)}).Model; got != want {
+			t.Errorf("tuned %s = %q, want %s", name, got, want)
 		}
 	}
 }

@@ -52,7 +52,7 @@ var shippedModels = []Model{
 	{ID: "sonnet", Label: "Sonnet 5.5", Family: "claude"},
 	{ID: "haiku", Label: "Haiku 5.5", Family: "claude"},
 	{ID: "sol", Label: "GPT-6.2 Sol", Family: "gpt"},
-	{ID: "astra", Label: "GPT-6.2 Astra", Family: "gpt", Thinker: true},
+	{ID: "astra", Label: "GPT-6.3 Astra", Family: "gpt", Thinker: true},
 	{ID: "luna", Label: "GPT-6 Luna", Family: "gpt"},
 	{ID: "neon", Label: "Gemini 4 Neon", Family: "gemini"},
 	{ID: "carbon", Label: "Gemini 4 Carbon", Family: "gemini", Thinker: true},
