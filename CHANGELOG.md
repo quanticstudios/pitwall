@@ -24,7 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
-- Named agents: a thinker model can also work, at its own effort. GPT-6.3 Astra still runs the stage manager seat at that role's effort, and now also plays working roles at `medium`; with today's boards that makes it the designer, and the reviewer whenever the author isn't a GPT model. `pitwall agents models` and Settings › Models show its role as "thinker, doer at medium".
+- Named agents: a thinker model can also work, at its own effort. GPT-6.3 Astra still runs the stage manager seat at that role's effort, and now also plays working roles at `medium`; with today's boards that makes it the designer, and the reviewer whenever the author isn't a GPT model. `pitwall agents models` shows its role as "thinker, doer at medium", and Settings › Models marks it "thinker, doer"; the Auto cast list now shows the effort each pick launches at, not the role's default.
 - Settings › Models: the evidence boards are re-read for 15 December. Astra is now GPT-6.3 Astra (`gpt-6.3-astra`), which leads Arena WebDev and Text, Vals 2.3 and ties Fable on the AA index at a quarter of its cost per task, so it is the best-scoring thinker and takes the stage manager seat whenever Claude is off. Vals moves to v2.3, and Haiku and Luna take Artificial Analysis's own readings.
 - The design sign-off form draws the designer's report as markdown and shows all of it, up to 6000 characters. It used to flatten lists and tables into one line and cut the report at 1500 characters.
 - Chat: the composer no longer counts down the prompt cache ("cache 60m") beside the context meter. The sidebar clock and the "Cache expired" line with **Restart from recap** stay.

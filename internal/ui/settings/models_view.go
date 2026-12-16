@@ -62,7 +62,7 @@ type ModelEntry struct {
 	Short   string // short name in cast and why panels, e.g. "Sol"; falls back to Label
 	Family  string // "claude", "gpt", "gemini"
 	Thinker bool
-	Role    string // "doer", "thinker", or "thinker, doer at medium"
+	Doer    bool // a thinker that also plays doer roles
 	Scores  map[ModelAxis]ModelScore
 }
 
@@ -122,6 +122,7 @@ type CastEntry struct {
 	Model        string       // picked model id, empty when no provider is on
 	Reason       string       // "pinned", "pin-fallback", "cast", "auto", "other-family", "same-family"
 	Author       string       // author model id, for OtherFamily agents
+	Effort       string       // the effort Model launches at for this agent
 	DefaultModel string       // boards-alone pick (current providers, default scores and weights)
 	DefaultTotal float64      // DefaultModel's total under current scores and weights
 	PickTotal    float64      // Model's total under current scores and weights

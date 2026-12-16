@@ -89,6 +89,9 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		"docs":         {"neon", "auto", ""},
 		"investigator": {"neon", "auto", ""},
 	}
+	if d, r := mv.Cast["designer"].Effort, mv.Cast["reviewer"].Effort; d != "medium" || r != "high" {
+		t.Errorf("cast effort designer=%q reviewer=%q, want medium (astra as doer) and high (neon)", d, r)
+	}
 	for name, want := range wantInitial {
 		got := mv.Cast[name]
 		if got.Model != want.model || got.Reason != want.reason || got.Author != want.author {

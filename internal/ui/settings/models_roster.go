@@ -65,7 +65,7 @@ func LoadModelsView(s config.Settings, repoRoot string, skillEnv skills.Env) *Mo
 			Short:   modelShortLabel(m),
 			Family:  m.Family,
 			Thinker: m.Thinker,
-			Role:    m.Role(),
+			Doer:    m.DoerEffort != "",
 			Scores:  axScores,
 		})
 	}
@@ -191,11 +191,13 @@ func RosterRecast(v *ModelsView) {
 		a := &v.Agents[i]
 		cur := curPicks[a.Name]
 		def := defPicks[a.Name]
+		m, _ := roster.ModelByID(cur.Model)
 		entry := CastEntry{
 			Agent:        a.Name,
 			Model:        cur.Model,
 			Reason:       cur.Reason,
 			Author:       cur.Author,
+			Effort:       m.EffortFor(modelAgentToRoster(a, false)),
 			DefaultModel: def.Model,
 		}
 		if a.Pinned != "" {
@@ -272,6 +274,7 @@ func modelAgentToRoster(a *ModelAgent, useDefaults bool) roster.Agent {
 		Model:       a.Pinned,
 		Thinks:      a.Thinks,
 		OtherFamily: a.OtherFamily,
+		Effort:      a.Effort,
 		RanksBy:     ranks,
 	}
 }
