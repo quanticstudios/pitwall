@@ -1390,7 +1390,6 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 		}
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, chips),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.cacheLeft(gtx, th, env) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if metered {
 					return c.meter(gtx, th, used, total)

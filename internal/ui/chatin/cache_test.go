@@ -2,30 +2,9 @@ package chatin
 
 import (
 	"testing"
-	"time"
 
 	"github.com/quanticstudios/pitwall/internal/session"
 )
-
-func TestCacheLeft(t *testing.T) {
-	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		exp  time.Time
-		want string
-	}{
-		{time.Time{}, ""},
-		{now.Add(2*time.Minute + time.Second), "cache 3m"},
-		{now.Add(5 * time.Minute), "cache 5m"},
-		{now.Add(20 * time.Second), "cache 1m"},
-		{now.Add(59 * time.Minute), "cache 59m"},
-		{now, "cache expired"},
-		{now.Add(-time.Hour), "cache expired"},
-	} {
-		if got := CacheLeft(tc.exp, now); got != tc.want {
-			t.Errorf("CacheLeft(%v) = %q, want %q", tc.exp.Sub(now), got, tc.want)
-		}
-	}
-}
 
 func TestCacheLine(t *testing.T) {
 	ctx := func(n int64) *int64 { return &n }
