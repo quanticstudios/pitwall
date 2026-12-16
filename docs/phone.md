@@ -412,68 +412,58 @@ the one `pitwall remote pair` printed; They match, pair trusts that
 certificate and no other. The app keeps its device token in its own
 storage.
 
-The app pairs with more than one computer. Add machine, in the session
-menu or under the gear, runs the same pairing again, and the sidebar then
-shows every machine's sessions. Sessions with the same name on several
-machines are one session, as a shared session is in the window's sidebar:
-the first machine's tabs under a thin line with its name, then the next
-machine's line and tabs, in the order the gear lists the machines. A line
-says the machine's latency, or offline and when the app tries again, in
-red. Rows under a line carry no machine chip, and neither do the rows of a
-session on one machine. Messages, picks and answers go to the machine the
-tab runs on.
+The app pairs with more than one computer. **Add machine**, in the menu or
+on the **Machines** screen (under the top-right overflow button), runs the
+same pairing again, and the lists then show every machine's sessions.
+Sessions with the same name on several machines are one session, as a shared
+session is in the window's sidebar: each machine heads its own section with
+its name and latency in monospace on the right, or offline in red, in the
+order Machines lists them. Messages, picks and answers go to the machine
+the tab runs on.
 
-The gear lists the machines, each with the pitwall version its daemon runs
-(a daemon of v0.2.6 or older shows none), and the app's own version at the
-bottom. Tap a name to rename it, or Remove one, which forgets its token on
-the phone; `pitwall remote revoke` stops the token on the computer.
+The **Machines** screen lists each paired machine as a row with its name,
+its daemon's pitwall version (a daemon of v0.2.6 or older shows none), and
+its status dot, followed by **Add machine**, **Updates** (**Check daily**
+as an On/Off dropdown and **Check for updates**), and the app's own version
+under **App**. Tap a machine row to rename it in place or remove it, which
+forgets its token on the phone; `pitwall remote revoke` stops the token on
+the computer.
 
 ### Use
 
-The Tabs screen opens on the sidebar. **Needs you** counts each live
-tab with a question, approval, plan or form once, even when several
-panes need answers. **Blocked** lists failed checks and stopped agents
-separately. Offline machines return to the count after a fresh tab list
-arrives.
+**Tabs** and **Agents** open on a large title with round icon buttons in the
+top bar: menu on the left (sessions and machines), search and overflow on
+the right (with **Machines** inside overflow). The session switcher sits as
+a chip under the title beside the live waiting count, and the content sits in
+one rounded sheet above a bottom navigation bar that marks the active tab
+(**Tabs**, **Agents**, **Usage**) with a pill while keeping the red count
+badge on **Agents**. A floating pill box over the bottom of each list
+(**Start an agent** on Agents, **New tab on `<machine>`** on Tabs) opens the
+New tab screen with any typed text filled in and that section's machine
+pre-selected.
 
-The inbox shows each request on its own card. Deny and Allow apply to
-the permission prompt shown on that card. A question can show up to
-four choices, with a star beside the recommended one. Answer in chat
-opens a plan or question. For a form or a prompt in another pane, tap
-Open on desktop. The desktop window must have that session open. The
-phone refreshes the list after an answer fails. Retry only if the
-same prompt still appears.
+On **Tabs**, each machine section lists its foldable groups and tab rows
+without tinted panels: each row leads with its repo icon and agent badge,
+shows the title over the branch in monospace, and puts the state pill
+(**Approval**, **Input**, **Working**, **Done**, **Parked**) on the right
+with inline **Allow** and **Deny** pills for answerable approvals,
+**Restart** for exited tabs, or the relative age. Tapping a row opens its
+chat. The session chip or top-left menu button opens every machine's
+sessions with a red count of what waits in the others.
 
-The section takes at most
-about half the screen and scrolls. A tap on its header folds it to one line,
-and the app remembers that. With nothing waiting it is gone. The tree below
-is the session's tabs as the window's sidebar draws them. A row leads with
-its repo's own icon, its favicon or logo, as in the window, or a tile with
-the repo's first letter when it has none; the computer sends the icon's
-bytes, never its path. A daemon of v0.2.6 or older sends no icons, and its
-rows show the agent's mark alone. Allow and Deny answer a permission prompt
-from its row, one whose menu lists Yes first; another menu, such as Codex's
-Folder access screen or Claude Code's model picker, says to answer it in its
-tab. An answer the prompt does not take, so its screen stays as it was,
-shows an error instead of "Allowed.". A tap on a row, or on Reply, opens the tab's chat. Tabs an
-agent opened with `pitwall new` or `pitwall worktree new` hang under that
-agent's tab, as with `[sidebar] workers = "separate"`: the tab's row has a
-bar with a segment per worker in its state's color, and a tap on the bar
-shows their rows. A daemon of v0.2.6 or older sends no parents, and its
-tabs show as flat rows. The session's name opens the other sessions, by
-machine, with a red count of what waits there; a session on several
-machines is under each.
-
-**Agents** lists agents across all paired machines. Requests come
-first, oldest first. Tap **Waiting** to see only active requests.
-**Search** matches a tab name, branch, repo or machine.
+**Agents** groups agents across all paired machines under quiet section
+labels: **Needs you** (oldest first, as borderless cards with **Deny** /
+**Allow** or **Later** / **Why?** / **Open**), **Blocked** (failed checks
+and stopped agents in red), **Working**, and **Done**. Use the top-right
+overflow menu to toggle **Waiting only**, or the search button to filter by
+tab name, branch, repo or machine.
 
 Tap **Why?** for the request type, pane and last sync time. **Refresh**
-asks that machine for a fresh list. Swipe right to allow a permission
-prompt when the card says **allow**, or to open the request when it says
-**open**. Swipe left to move a tab to **Later**. The phone remembers
-that choice across restarts and leaves the tab out of the active count.
-Tap **Undo Later** to restore it. A new request restores it automatically.
+asks that machine for a fresh list. Swipe right on a Needs you card to allow
+a permission prompt or open the request; swipe left (or tap **Later**) to
+defer it. The phone remembers that choice across restarts and leaves the tab
+out of the active count. Tap **Undo** under **Later** to restore it. A new
+request restores it automatically.
 
 <img src="media/phone-app-agents.webp" alt="Agents shows two active requests above a stopped agent marked Blocked" width="300">
 
@@ -649,8 +639,12 @@ dispatch commands are available only on the local socket.
 
 ### Start, close and restart tabs
 
-The + in the sidebar's header opens New tab for the session shown. When
-the session is on several machines, Machine picks the one to start on.
+The floating pill box at the bottom of **Agents** ("Start an agent") and
+**Tabs** ("New tab on `<machine>`"), or **New tab** in the overflow menu,
+opens New tab for the session shown with any text typed into the box filled
+into **First message**. When the session is on several machines, Machine
+picks the one to start on (defaulting to the section you last touched on
+Tabs).
 
 - **Folder** lists the folders of the session's tabs, its groups and the
   tabs closed since, or Type a path, such as `~/src/shop`. The folder must

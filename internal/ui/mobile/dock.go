@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	"log"
 	"time"
 
@@ -24,7 +25,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
-	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -328,10 +328,14 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 	openTab := func() { a.openRequest(r) }
 	var buttons []layout.Widget
 	gap8 := func(gtx C) D { return D{Size: image.Pt(gtx.Dp(8), gtx.Dp(8))} }
-	wide := func(c *widget.Clickable, k kit.Kind, s string, star bool) layout.Widget {
+	wide := func(c *widget.Clickable, primary bool, s string, star bool) layout.Widget {
 		return func(gtx C) D {
-			k = k.When(live)
-			dims := kit.WideButton(gtx, th, c, k, kit.Large, s)
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			bg, fg := th.SurfaceElevated, th.Fg
+			if primary {
+				bg, fg = th.Primary, th.OnPrimary
+			}
+			dims := pillButton(gtx, th, c, bg, fg, s, false, live)
 			if star {
 				n := gtx.Dp(14)
 				defer op.Offset(image.Pt(dims.Size.X-gtx.Dp(14)-n, (dims.Size.Y-n)/2)).Push(gtx.Ops).Pop()
@@ -355,9 +359,9 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 		}
 		buttons = append(buttons, func(gtx C) D {
 			return layout.Flex{}.Layout(gtx,
-				layout.Flexed(1, wide(deny, kit.Secondary, "Deny", false)),
+				layout.Flexed(1, wide(deny, false, "Deny", false)),
 				layout.Rigid(gap8),
-				layout.Flexed(1, wide(allow, kit.Primary, "Allow", false)))
+				layout.Flexed(1, wide(allow, true, "Allow", false)))
 		})
 	case len(opts) > 0:
 		for i, o := range opts {
@@ -369,7 +373,7 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 			if len(buttons) > 0 {
 				buttons = append(buttons, gap8)
 			}
-			buttons = append(buttons, wide(c, kit.Secondary, name, star))
+			buttons = append(buttons, wide(c, false, name, star))
 		}
 	default:
 		c := &b.open
@@ -383,20 +387,20 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 		if r.desktop() {
 			name = "Open on desktop"
 		}
-		buttons = append(buttons, wide(c, kit.Secondary, name, false))
+		buttons = append(buttons, wide(c, false, name, false))
 	}
-	return box(gtx, th.Surface, th.BorderSubtle, theme.RadiusCard, layout.UniformInset(12), func(gtx C) D {
+	return box(gtx, th.SurfaceSecondary, color.NRGBA{}, cardRadius, layout.Inset{Left: 16, Right: 16, Top: 14, Bottom: 14}, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		ws := []layout.Widget{
 			func(gtx C) D {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
-						s := gtx.Dp(6)
+						s := gtx.Dp(8)
 						paint.FillShape(gtx.Ops, dot, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
-						return D{Size: image.Pt(s+gtx.Dp(8), s)}
+						return D{Size: image.Pt(s+gtx.Dp(10), s)}
 					}),
 					layout.Flexed(1, func(gtx C) D {
-						return label(gtx, th, weight(th.UIFont, font.SemiBold), th.Sp(theme.Body), th.Fg, 1, r.it.Tab)
+						return label(gtx, th, weight(th.UIFont, font.SemiBold), 16, th.Fg, 1, r.it.Tab)
 					}),
 					layout.Rigid(func(gtx C) D {
 						if where == "" {
@@ -404,12 +408,12 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 						}
 						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
 							gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(120))
-							return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Muted, 1, where)
+							return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, where)
 						})
 					}))
 			},
 			gap(theme.SpaceXS),
-			func(gtx C) D { return label(gtx, th, th.UIFont, th.Sp(theme.Body), th.Muted, 2, r.it.Text) },
+			func(gtx C) D { return label(gtx, th, th.UIFont, 14.5, th.Fg, 2, r.it.Text) },
 			gap(theme.SpaceM),
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rigids(append(ws, buttons...))...)

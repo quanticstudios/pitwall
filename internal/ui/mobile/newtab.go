@@ -142,6 +142,12 @@ func (a *App) newLinks() []*link {
 
 // openNew opens the New form on the session shown.
 func (a *App) openNew() {
+	a.openNewWith("", "")
+}
+
+// openNewWith opens the New form on the session shown, pre-selecting machine
+// when available and filling brief into the First message field.
+func (a *App) openNewWith(machine, brief string) {
 	ls := a.newLinks()
 	if len(ls) == 0 {
 		return
@@ -151,12 +157,19 @@ func (a *App) openNew() {
 	if s := a.st.Session(a.session); s != nil {
 		f.session = s.Name
 	}
+	target := ls[0].m.ID
 	for _, l := range ls {
 		f.machines = append(f.machines, l.m.ID)
+		if machine != "" && l.m.ID == machine {
+			target = l.m.ID
+		}
 	}
 	f.path.SingleLine, f.branch.SingleLine = true, true
+	if brief != "" {
+		f.brief.SetText(brief)
+	}
 	f.list.Axis, f.menuList.Axis = layout.Vertical, layout.Vertical
-	a.loadNew(ls[0].m.ID)
+	a.loadNew(target)
 }
 
 // loadNew asks machine what the form offers there.

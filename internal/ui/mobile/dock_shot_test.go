@@ -99,8 +99,7 @@ func listShot(t *testing.T, n int, folded bool, path string) {
 	for range 3 {
 		ops.Reset()
 		gtx := layout.Context{Ops: &ops, Source: r.Source(), Now: now, Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}, Constraints: layout.Exact(size)}
-		fillMax(gtx, a.th.Bg)
-		a.listLayout(gtx)
+		a.layoutFrame(gtx)
 		r.Frame(&ops)
 	}
 	if err := win.Frame(&ops); err != nil {
