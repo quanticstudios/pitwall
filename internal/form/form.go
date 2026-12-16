@@ -75,6 +75,7 @@ type Item struct {
 	State       string   // status
 	Src         string   // image: local file path
 	Cancel      bool     // button: pressing it cancels the form
+	Markdown    bool     // text: Text is markdown, drawn as the reader draws it
 }
 
 // Option is one option of a choice.
@@ -107,7 +108,7 @@ func (f *Form) Buttons() []Item {
 // attrs is what each element takes besides its text.
 var attrs = map[string][]string{
 	"form":     {"title"},
-	"text":     {},
+	"text":     {"markdown"},
 	"input":    {"id", "label", "value", "placeholder", "lines"},
 	"choice":   {"id", "label", "multi"},
 	"option":   {"value", "selected"},
@@ -324,7 +325,11 @@ func (p *parser) item(s xml.StartElement) (Item, error) {
 	p.line = line
 	switch it.Kind {
 	case Text:
-		it.Text = paragraphs(it.Text)
+		if it.Markdown = truthy(a, "markdown"); it.Markdown {
+			it.Text = strings.TrimSpace(it.Text)
+		} else {
+			it.Text = paragraphs(it.Text)
+		}
 		if it.Text == "" {
 			return Item{}, p.fail("<text> is empty; write the text between <text> and </text>")
 		}

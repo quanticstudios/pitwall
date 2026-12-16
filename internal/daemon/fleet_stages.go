@@ -127,7 +127,7 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 	if d.agentPane(*w) != p.ID {
 		return nil
 	}
-	parsedStatus, line, body := parseReport(reply)
+	parsedStatus, line, _ := parseReport(reply)
 	if status == "" {
 		status = parsedStatus
 	}
@@ -160,7 +160,7 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 	workDir := cmp.Or(w.Path, d.st.LivePath(*w))
 	ticket := d.st.Ticket(*w)
 	cleanReport := cut(logs.Redact(reply), maxStageReport)
-	summary := logs.Redact(cmp.Or(body, line))
+	summary := cut(logs.Redact(cmp.Or(reportText(reply), line)), maxStageReport)
 
 	if d.stageAdvancing == nil {
 		d.stageAdvancing = map[string]bool{}

@@ -57,8 +57,9 @@ type formUI struct {
 	edit     map[string]*widget.Editor
 	picked   map[string]map[string]bool // choice id: option value: picked
 	clicks   map[string]*widget.Clickable
-	imgs     map[string]*formImg // resolved path: decoded screenshot
-	wsDir    string              // tab directory for resolving relative <image src>
+	imgs     map[string]*formImg    // resolved path: decoded screenshot
+	docs     map[string]*mdview.Doc // markdown <text>, by its text
+	wsDir    string                 // tab directory for resolving relative <image src>
 	list     widget.List
 	card     int // tag: presses on the card, and its keys while no field has them
 	back     int // tag: presses on the dim around it
@@ -472,6 +473,10 @@ func (u *ui) formItem(gtx gl.Context, fu *formUI, it form.Item, dash bool) gl.Di
 	}
 	switch it.Kind {
 	case form.Text:
+		if it.Markdown {
+			stack(at(func(gtx gl.Context) gl.Dimensions { return fu.markdown(th, it.Text).Layout(gtx, th) }), 0)
+			break
+		}
 		size, col := th.Sp(theme.Large), th.Muted
 		if dash {
 			size, col = th.Sp(theme.Body), theme.Mix(th.Surface, th.Fg, 0.8)
@@ -550,6 +555,22 @@ func (u *ui) formItem(gtx gl.Context, fu *formUI, it form.Item, dash bool) gl.Di
 		stack(at(func(gtx gl.Context) gl.Dimensions { return u.formImage(gtx, fu, it) }), 0)
 	}
 	return gl.Dimensions{Size: image.Pt(w, y)}
+}
+
+// markdown is the reader's Doc for a markdown <text>, kept across frames
+// so its selection and scroll state last.
+func (fu *formUI) markdown(th *theme.Theme, src string) *mdview.Doc {
+	d := fu.docs[src]
+	if d == nil {
+		if fu.docs == nil {
+			fu.docs = map[string]*mdview.Doc{}
+		}
+		d = &mdview.Doc{Leading: 1.35, CodeFill: th.SurfaceElevated}
+		d.Set(mdview.Parse([]byte(src)))
+		fu.docs[src] = d
+	}
+	d.Size = th.Sp(theme.Body)
+	return d
 }
 
 func formHasImages(f *form.Form) bool {
