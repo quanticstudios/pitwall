@@ -92,6 +92,7 @@ type ModelAgent struct {
 	Effort          string            // "high", "medium", "xhigh"
 	Pinned          string            // pinned model id ("fable"), empty when ranked
 	Prefer          []string          // model ids tried first, in order, before the scores
+	MinIntel        float64           // zero disables the floor
 	Thinks          bool              // ranks thinkers only (orchestrator)
 	OtherFamily     bool              // prefers a family other than author's (reviewer)
 	AuthorAgent     string            // whose pick supplies the preview author (default "engineer")

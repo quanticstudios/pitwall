@@ -24,6 +24,7 @@ type Agent struct {
 	Model                             string // pin, empty for none
 	Prefer                            []string
 	RanksBy                           map[Axis]int // 0..3
+	MinIntel                          float64      // 0..10, zero disables the floor
 	Effort, Lane, HandsOffTo, CastFor string
 	Skills                            []string
 	Thinks, OtherFamily               bool
@@ -396,13 +397,15 @@ func parseAgent(file string, data []byte) (Agent, []error) {
 		val := stripInlineComment(strings.TrimSpace(rawVal))
 
 		switch key {
-		case "name", "title", "color", "glyph", "avatar", "model", "effort", "lane", "hands_off_to", "cast_for":
+		case "name", "title", "color", "glyph", "avatar", "model", "effort", "lane", "hands_off_to", "cast_for", "min_intel":
 			s, err := parseScalar(val)
 			if err != nil {
 				addErr(key, err.Error())
 				continue
 			}
-			setScalar(&a, key, s)
+			if err := setScalar(&a, key, s); err != nil {
+				addErr(key, err.Error())
+			}
 		case "thinks", "other_family":
 			s, err := parseScalar(val)
 			if err != nil {
@@ -659,7 +662,7 @@ func splitFlow(s string) ([]string, error) {
 	return parts, nil
 }
 
-func setScalar(a *Agent, key, val string) {
+func setScalar(a *Agent, key, val string) error {
 	switch key {
 	case "name":
 		a.Name = val
@@ -681,7 +684,14 @@ func setScalar(a *Agent, key, val string) {
 		a.HandsOffTo = val
 	case "cast_for":
 		a.CastFor = val
+	case "min_intel":
+		n, err := strconv.ParseFloat(val, 64)
+		if err != nil || !(0 <= n && n <= 10) {
+			return fmt.Errorf("want a number from 0 to 10, got %q", val)
+		}
+		a.MinIntel = n
 	}
+	return nil
 }
 
 func applyList(a *Agent, key string, items []string, addErr func(string, string)) {

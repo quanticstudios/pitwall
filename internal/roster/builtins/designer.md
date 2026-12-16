@@ -5,6 +5,7 @@ color: "#CF8A28"
 glyph: pen
 prefer: [opus]
 ranks_by: {intel: 1, ui_taste: 3, writing: 0, cost: 1}
+min_intel: 6
 effort: high
 lane: normal
 hands_off_to: frontend
