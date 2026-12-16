@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Chat: the composer no longer counts down the prompt cache ("cache 60m") beside the context meter. The sidebar clock and the "Cache expired" line with **Restart from recap** stay.
+- Claude chat view: show `AskUserQuestion` cards again for Claude Code 2.1.339's checkbox-free `Ask` headers (`Ask · <Header>` and `Ask  <Tabs>  Submit`) and indented `│` question lines, including while a follow-up message is held in the queue.
 - On Android, the Fleet bar's **needs you** and **failed** pills now use the same live-request and failure counts as the Agents feed right below it, so CI failures never show as needing a reply and both counts stay in sync.
 
 ## v0.6.0
@@ -61,7 +62,6 @@ takes `--dry-run`.
 - The web protocol streams branch stats, dev servers, and aggregate host load. (ENG-3862)
 - Web chat lists push live workspace branch and path changes. (ENG-3862)
 - Desktop inbox actions preserve unrelated inbox fields, and web load pushes follow changes in aggregate metrics. (ENG-3862)
-- Claude chat view: show `AskUserQuestion` cards again for Claude Code 2.1.339's checkbox-free `Ask` headers (`Ask · <Header>` and `Ask  <Tabs>  Submit`) and indented `│` question lines, including while a follow-up message is held in the queue.
 
 ## v0.5.8
 
