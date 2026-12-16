@@ -257,3 +257,14 @@ func TestSinceAskStatus(t *testing.T) {
 		t.Errorf("Since(AskStatus) = %d, want %d", got, AskStatusLevel)
 	}
 }
+
+func TestSinceWorkspaceImage(t *testing.T) {
+	if WorkspaceImageLevel <= InboxPatchLevel || WorkspaceImageLevel > Level {
+		t.Errorf("levels out of order: InboxPatchLevel=%d WorkspaceImageLevel=%d Level=%d", InboxPatchLevel, WorkspaceImageLevel, Level)
+	}
+	for _, m := range []any{WorkspaceImage{Workspace: "w", Path: "a.png"}, WorkspaceImageResult{Workspace: "w", Path: "a.png"}} {
+		if got := Since(m); got != WorkspaceImageLevel {
+			t.Errorf("Since(%#v) = %d, want %d", m, got, WorkspaceImageLevel)
+		}
+	}
+}

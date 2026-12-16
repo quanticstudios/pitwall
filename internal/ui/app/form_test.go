@@ -308,3 +308,93 @@ func TestFormButtonsClickableAboveNotificationToast(t *testing.T) {
 		t.Fatalf("notification toast was clicked through the open form: items=%d", len(u.doneTabs.items))
 	}
 }
+
+type remoteImageFake struct {
+	hostFake
+	calls   []proto.WorkspaceImage
+	replies map[string]proto.WorkspaceImageResult
+}
+
+func (f *remoteImageFake) WorkspaceImage(ws, path string, maxWidth int) (proto.WorkspaceImageResult, bool) {
+	f.calls = append(f.calls, proto.WorkspaceImage{Workspace: ws, Path: path, MaxWidth: maxWidth})
+	r, ok := f.replies[ws+"\x00"+path]
+	return r, ok
+}
+
+// A form on a remote host's workspace fetches images via WorkspaceImage instead
+// of reading local disk, shows a loading state until replied, decodes and caches
+// the picture, and records errors for missing files.
+func TestFormRemoteWorkspaceImage(t *testing.T) {
+	t.Cleanup(func() { shownHost = "" })
+	fb := NewFakeBackend()
+	rf := &remoteImageFake{hostFake: hostFake{fb}, replies: map[string]proto.WorkspaceImageResult{}}
+	u := &ui{b: rf, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}}
+	var r input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: gl.Exact(image.Pt(1280, 800)), Now: time.Now()}
+		u.layout(gtx)
+		r.Frame(&ops)
+	}
+	st := fb.State()
+	u.nav.switchSession(&st, "s2") // calm-heron on box; first workspace is w9
+	frame()
+	if u.hostOf(u.nav.workspace) != "box" {
+		t.Fatalf("workspace %q host = %q, want box", u.nav.workspace, u.hostOf(u.nav.workspace))
+	}
+	wsID := u.nav.workspace
+	spec := `<form title="Design sign-off">
+  <image src="design/card.png" label="design/card.png"/>
+  <image src="design/missing.png" label="design/missing.png"/>
+  <button id="build">Build it</button>
+</form>`
+	fb.AddForm(model.Form{ID: "so-remote", WorkspaceID: wsID, PaneID: u.nav.focused(), Spec: spec, Title: "Design sign-off", Waits: true})
+
+	// Frame 1: replies pending -> images stay loading and request WorkspaceImage.
+	frame()
+	fu := u.forms["so-remote"]
+	if fu == nil || fu.f == nil {
+		t.Fatal("remote sign-off form did not render")
+	}
+	if len(rf.calls) != 2 {
+		t.Fatalf("expected 2 WorkspaceImage calls, got %+v", rf.calls)
+	}
+	for _, c := range rf.calls {
+		if c.Workspace != wsID || c.MaxWidth != 1280 {
+			t.Fatalf("unexpected request %+v", c)
+		}
+	}
+	cardKey := "remote:" + wsID + "\x00design/card.png"
+	missKey := "remote:" + wsID + "\x00design/missing.png"
+	if fi := fu.imgs[cardKey]; fi == nil || fi.loaded {
+		t.Fatalf("card.png before reply = %+v, want loading", fi)
+	}
+
+	// Deliver replies: valid PNG for card.png and an error for missing.png.
+	img := image.NewNRGBA(image.Rect(0, 0, 16, 12))
+	img.Set(0, 0, color.NRGBA{R: 120, G: 200, B: 80, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	rf.replies[wsID+"\x00design/card.png"] = proto.WorkspaceImageResult{Workspace: wsID, Path: "design/card.png", MaxWidth: 1280, Data: buf.Bytes()}
+	rf.replies[wsID+"\x00design/missing.png"] = proto.WorkspaceImageResult{Workspace: wsID, Path: "design/missing.png", MaxWidth: 1280, Err: "image not found"}
+
+	// Frame 2: decodes card.png and records error on missing.png.
+	frame()
+	if fi := fu.imgs[cardKey]; fi == nil || !fi.loaded || fi.err != "" || fi.size != image.Pt(16, 12) {
+		t.Fatalf("card.png after reply = %+v, want 16x12", fi)
+	}
+	if fi := fu.imgs[missKey]; fi == nil || !fi.loaded || fi.err != "image not found" {
+		t.Fatalf("missing.png after reply = %+v, want error", fi)
+	}
+
+	// Frame 3: cached in fu.imgs, so no additional backend requests are made.
+	before := len(rf.calls)
+	frame()
+	if len(rf.calls) != before {
+		t.Fatalf("cached remote form images re-requested: before=%d after=%d", before, len(rf.calls))
+	}
+}

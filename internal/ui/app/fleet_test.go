@@ -1120,3 +1120,79 @@ func TestFleetSignOffFiles(t *testing.T) {
 		t.Fatalf("close kept thumbs %v, filter %q", u.fleet.thumbs, u.fleet.view.Filter)
 	}
 }
+
+// TestFleetSignOffRemoteThumb checks that the fleet inspector fetches sign-off
+// thumbnails for remote workspaces through WorkspaceImage (480px), updates even
+// within the frame cache window when replies arrive, caches them, and forgets
+// them on close.
+func TestFleetSignOffRemoteThumb(t *testing.T) {
+	t.Cleanup(func() { shownHost = "" })
+	fb := NewFakeBackend()
+	rf := &remoteImageFake{hostFake: hostFake{fb}, replies: map[string]proto.WorkspaceImageResult{}}
+	fb.mu.Lock()
+	fb.st.Version = 1
+	var wsIdx int = -1
+	for i := range fb.st.Workspaces {
+		if fb.st.Workspaces[i].ID == "w9" {
+			wsIdx = i
+			fb.st.Workspaces[i].Parent = "w11"
+			fb.st.Workspaces[i].Path = "/srv/box/ledger"
+			fb.st.Workspaces[i].Lane = model.Lane{
+				Name:    "normal",
+				Agent:   "designer",
+				SignOff: &model.StageSignOff{Spec: "design/ENG-1.md", Images: []string{"design/card.png", "design/missing.png"}},
+			}
+			break
+		}
+	}
+	fb.mu.Unlock()
+	if wsIdx < 0 {
+		t.Fatal("w9 missing from FakeBackend")
+	}
+	u := &ui{b: rf, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{session: "s2", workspace: "w9", keys: conventional}}
+	u.fleet.on, u.fleet.ws, u.fleet.view.Selected = true, "w9", "w9"
+
+	st := fb.State()
+	now := time.Now()
+	// Frame 1: pending replies -> loading placeholder and 480px requests.
+	f1, _ := u.fleetFrame(&st, now)
+	if f1.Inspect.SignOff == nil || len(f1.Inspect.SignOff.Thumbs) != 2 {
+		t.Fatalf("frame 1 sign-off = %+v", f1.Inspect.SignOff)
+	}
+	if f1.Inspect.SignOff.Thumbs[0].Size != (image.Point{}) || !strings.Contains(f1.Inspect.SignOff.Thumbs[0].Name, "Loading") {
+		t.Fatalf("pending thumb = %+v, want Loading placeholder", f1.Inspect.SignOff.Thumbs[0])
+	}
+	if len(rf.calls) != 2 || rf.calls[0].MaxWidth != 480 || rf.calls[0].Workspace != "w9" {
+		t.Fatalf("remote thumb requests = %+v", rf.calls)
+	}
+
+	// Deliver replies and request a frame within the 1s cache window.
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 20, 10))); err != nil {
+		t.Fatal(err)
+	}
+	rf.replies["w9\x00design/card.png"] = proto.WorkspaceImageResult{Workspace: "w9", Path: "design/card.png", MaxWidth: 480, Data: buf.Bytes()}
+	rf.replies["w9\x00design/missing.png"] = proto.WorkspaceImageResult{Workspace: "w9", Path: "design/missing.png", MaxWidth: 480, Err: "image not found"}
+
+	f2, _ := u.fleetFrame(&st, now.Add(50*time.Millisecond))
+	if f2.Inspect.SignOff == nil || len(f2.Inspect.SignOff.Thumbs) != 2 {
+		t.Fatalf("frame 2 sign-off = %+v", f2.Inspect.SignOff)
+	}
+	if f2.Inspect.SignOff.Thumbs[0].Size != image.Pt(20, 10) || f2.Inspect.SignOff.Thumbs[0].Name != "card.png" {
+		t.Fatalf("loaded remote thumb = %+v, want 20x10 card.png", f2.Inspect.SignOff.Thumbs[0])
+	}
+	if f2.Inspect.SignOff.Thumbs[1].Size != (image.Point{}) || !strings.Contains(f2.Inspect.SignOff.Thumbs[1].Name, "image not found") {
+		t.Fatalf("errored remote thumb = %+v, want error in name", f2.Inspect.SignOff.Thumbs[1])
+	}
+
+	// Frame 3 after cache window expires: thumbs stay cached without re-requesting.
+	before := len(rf.calls)
+	_, _ = u.fleetFrame(&st, now.Add(2*time.Second))
+	if len(rf.calls) != before {
+		t.Fatalf("cached remote thumbs re-requested: before=%d after=%d", before, len(rf.calls))
+	}
+	u.closeFleet()
+	if u.fleet.thumbs != nil {
+		t.Fatalf("closeFleet kept thumbs: %v", u.fleet.thumbs)
+	}
+}

@@ -131,6 +131,7 @@ var (
 	_ app.HostIconer      = (*multi)(nil)
 	_ app.Avatarer        = (*multi)(nil)
 	_ app.HostAvatarer    = (*multi)(nil)
+	_ app.WorkspaceImager = (*multi)(nil)
 	_ app.Paster          = (*multi)(nil)
 	_ app.SessionSearcher = (*multi)(nil)
 	_ app.ClipboardHoster = (*multi)(nil)
@@ -1503,6 +1504,15 @@ func (m *multi) AgentAvatarOn(host, hash string) (proto.AgentAvatarResult, bool)
 		return h.b.AgentAvatar(hash)
 	}
 	return proto.AgentAvatarResult{}, false
+}
+
+// WorkspaceImage implements app.WorkspaceImager: asks the daemon that owns ws
+// for the image at path.
+func (m *multi) WorkspaceImage(ws, path string, maxWidth int) (proto.WorkspaceImageResult, bool) {
+	if h := m.of(ws); h != nil {
+		return h.b.WorkspaceImage(ws, path, maxWidth)
+	}
+	return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, Err: "workspace host not found"}, true
 }
 
 func (m *multi) TakeMoves() []proto.FocusDir {

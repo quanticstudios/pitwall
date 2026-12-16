@@ -43,11 +43,12 @@ import (
 // the user typed and picked, which an update of the spec keeps for the
 // fields whose ids stay.
 type formImg struct {
-	mu     sync.Mutex
-	loaded bool
-	op     paint.ImageOp
-	size   image.Point
-	err    string
+	mu      sync.Mutex
+	fetched bool
+	loaded  bool
+	op      paint.ImageOp
+	size    image.Point
+	err     string
 }
 
 type formUI struct {
@@ -57,8 +58,9 @@ type formUI struct {
 	edit     map[string]*widget.Editor
 	picked   map[string]map[string]bool // choice id: option value: picked
 	clicks   map[string]*widget.Clickable
-	imgs     map[string]*formImg    // resolved path: decoded screenshot
+	imgs     map[string]*formImg    // resolved path (or remote key): decoded screenshot
 	docs     map[string]*mdview.Doc // markdown <text>, by its text
+	wsID     string                 // tab id owning this form
 	wsDir    string                 // tab directory for resolving relative <image src>
 	list     widget.List
 	card     int // tag: presses on the card, and its keys while no field has them
@@ -200,6 +202,7 @@ func (u *ui) layoutForm(gtx gl.Context, st *model.State) {
 			u.formFocus = ""
 		}
 	}
+	fu.wsID = f.WorkspaceID
 	if w := st.Workspace(f.WorkspaceID); w != nil {
 		fu.wsDir = cmp.Or(w.Path, st.LivePath(*w))
 	}
@@ -577,50 +580,119 @@ func formHasImages(f *form.Form) bool {
 	return f != nil && slices.ContainsFunc(f.Items, func(it form.Item) bool { return it.Kind == form.Image })
 }
 
+// pollRemoteImage asks the owning daemon for wsID's image at src once and
+// decodes the returned bytes into fi.
+func (u *ui) pollRemoteImage(fi *formImg, wsID, src string, maxW int, onLoaded func()) {
+	fi.mu.Lock()
+	fetched := fi.fetched
+	fi.mu.Unlock()
+	if fetched {
+		return
+	}
+	res, ok := u.workspaceImage(wsID, src, maxW)
+	if !ok {
+		return
+	}
+	fi.mu.Lock()
+	if fi.fetched {
+		fi.mu.Unlock()
+		return
+	}
+	fi.fetched = true
+	if res.Err != "" {
+		fi.err = res.Err
+		fi.loaded = true
+		fi.mu.Unlock()
+		if onLoaded != nil {
+			onLoaded()
+		}
+		return
+	}
+	fi.mu.Unlock()
+	decode := func() {
+		img, err := mdview.Decode(res.Data, maxW)
+		fi.mu.Lock()
+		if err != nil {
+			fi.err = err.Error()
+		} else {
+			fi.op = paint.NewImageOp(img)
+			fi.size = img.Bounds().Size()
+		}
+		fi.loaded = true
+		fi.mu.Unlock()
+		if onLoaded != nil {
+			onLoaded()
+		}
+		if u.invalidate != nil {
+			u.invalidate()
+		}
+	}
+	if u.invalidate != nil {
+		go decode()
+	} else {
+		decode()
+	}
+}
+
 func (u *ui) formImage(gtx gl.Context, fu *formUI, it form.Item) gl.Dimensions {
 	th := u.th
 	w := gtx.Constraints.Max.X
 	src := strings.TrimSpace(it.Src)
-	name := cmp.Or(it.Label, filepath.Base(src), src)
+	name := cmp.Or(it.Label, filepath.Base(filepath.FromSlash(src)), src)
 	if strings.Contains(src, "://") {
 		return u.formImageChip(gtx, th, w, name)
 	}
-	path := mdview.Resolve(src, fu.wsDir)
+	remote := u.hostOf(fu.wsID) != "" || Host != ""
+	var key string
+	if remote {
+		key = "remote:" + fu.wsID + "\x00" + src
+	} else {
+		key = mdview.Resolve(src, fu.wsDir)
+	}
 	if fu.imgs == nil {
 		fu.imgs = map[string]*formImg{}
 	}
-	fi := fu.imgs[path]
+	fi := fu.imgs[key]
 	if fi == nil {
 		fi = &formImg{}
-		fu.imgs[path] = fi
-		load := func() {
-			img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 1280)
-			fi.mu.Lock()
-			if err != nil {
-				fi.err = err.Error()
-			} else {
-				fi.op = paint.NewImageOp(img)
-				fi.size = img.Bounds().Size()
+		fu.imgs[key] = fi
+		if !remote {
+			path := key
+			load := func() {
+				img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 1280)
+				fi.mu.Lock()
+				if err != nil {
+					fi.err = err.Error()
+				} else {
+					fi.op = paint.NewImageOp(img)
+					fi.size = img.Bounds().Size()
+				}
+				fi.loaded = true
+				fi.mu.Unlock()
+				if u.invalidate != nil {
+					u.invalidate()
+				}
 			}
-			fi.loaded = true
-			fi.mu.Unlock()
 			if u.invalidate != nil {
-				u.invalidate()
+				go load()
+			} else {
+				load()
 			}
-		}
-		if u.invalidate != nil {
-			go load()
-		} else {
-			load()
 		}
 	}
+	if remote {
+		u.pollRemoteImage(fi, fu.wsID, src, 1280, nil)
+	}
 	fi.mu.Lock()
-	loaded, sz, imgOp := fi.loaded, fi.size, fi.op
+	loaded, sz, imgOp, errMsg := fi.loaded, fi.size, fi.op, fi.err
 	fi.mu.Unlock()
 	if !loaded {
 		return u.formImageChip(gtx, th, w, "Loading "+name+"…")
 	}
 	if sz == (image.Point{}) {
+		if errMsg != "" {
+			return u.formImageChip(gtx, th, w, name+": "+errMsg)
+		}
 		return u.formImageChip(gtx, th, w, name)
 	}
 	maxH := gtx.Dp(260)

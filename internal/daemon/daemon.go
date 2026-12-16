@@ -1283,6 +1283,10 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			c.queue(d.agentAvatar(a)) // a reply to this client alone
 			continue
 		}
+		if w, ok := m.(proto.WorkspaceImage); ok {
+			go func() { c.queue(d.workspaceImage(w)) }() // a reply to this client alone; decoding may take a moment
+			continue
+		}
 		if r, ok := m.(proto.Skillshare); ok {
 			skillshareCalls.request(ctx, d, r, func(m any) { c.queue(m) })
 			continue

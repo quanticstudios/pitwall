@@ -597,6 +597,11 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		selFeed = u.crewFeed(st, sel, invalidate)
 	}
 	feedTurns, feedSubs, feedLast := crewFeedSig(selFeed)
+	for _, c := range u.fleet.thumbs {
+		if c.wsID != "" {
+			u.pollRemoteImage(c.img, c.wsID, c.src, 480, func() { u.fleet.thumbsLoaded.Add(1) })
+		}
+	}
 	key := fleetCacheKey{
 		version:    st.Version,
 		hostSig:    hostsSig(u.hosts),
@@ -753,8 +758,9 @@ func (u *ui) signOff(fs *model.State, w *model.Workspace) *fleet.SignOff {
 	out := &fleet.SignOff{Next: so.NextAgent, Summary: so.Summary, Spec: so.Spec,
 		Open: slices.ContainsFunc(fs.Forms, func(f model.Form) bool { return f.ID == signOffForm(w.ID) })}
 	dir := signOffDir(fs, w)
+	remote := u.hostOf(w.ID) != "" || Host != ""
 	for _, src := range so.Images {
-		out.Thumbs = append(out.Thumbs, u.signOffThumb(mdview.Resolve(src, dir), u.hostOf(w.ID) != "" || Host != ""))
+		out.Thumbs = append(out.Thumbs, u.signOffThumb(w.ID, dir, src, remote))
 	}
 	return out
 }
@@ -765,58 +771,84 @@ func signOffDir(fs *model.State, w *model.Workspace) string {
 	return cmp.Or(w.Path, fs.LivePath(*w))
 }
 
-// thumb is a sign-off screenshot as decoded from its file at mod.
+// thumb is a sign-off screenshot as decoded from its file at mod, or fetched
+// from wsID's remote daemon.
 type thumb struct {
-	mod time.Time
-	img *formImg
+	mod  time.Time
+	wsID string
+	src  string
+	img  *formImg
 }
 
-// signOffThumb is the screenshot at path, decoded in the background once
-// per change to the file; only its name until then, when it cannot be
-// read, or when it is on a remote machine.
-func (u *ui) signOffThumb(path string, remote bool) fleet.Thumb {
-	t := fleet.Thumb{Name: filepath.Base(path)}
-	if remote || !filepath.IsAbs(path) {
-		return t // shortcut: the files are on another machine; show names until the daemon serves pictures
+// signOffThumb is the screenshot at src, decoded in the background once per
+// change to a local file or fetched from wsID's daemon for a remote workspace.
+func (u *ui) signOffThumb(wsID, dir, src string, remote bool) fleet.Thumb {
+	src = strings.TrimSpace(src)
+	base := filepath.Base(filepath.FromSlash(src))
+	t := fleet.Thumb{Name: base}
+	if strings.Contains(src, "://") {
+		return t
 	}
 	if u.fleet.thumbs == nil {
 		u.fleet.thumbs = map[string]thumb{}
 	}
-	var mod time.Time
-	if st, err := os.Stat(path); err == nil {
-		mod = st.ModTime()
-	}
-	c, ok := u.fleet.thumbs[path]
-	fi := c.img
-	if !ok || !c.mod.Equal(mod) {
-		fi = &formImg{}
-		u.fleet.thumbs[path] = thumb{mod: mod, img: fi}
-		load := func() {
-			img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 480)
-			fi.mu.Lock()
-			if err != nil {
-				fi.err = err.Error()
-			} else {
-				fi.op, fi.size = paint.NewImageOp(img), img.Bounds().Size()
-			}
-			fi.loaded = true
-			fi.mu.Unlock()
-			u.fleet.thumbsLoaded.Add(1)
-			if u.invalidate != nil {
-				u.invalidate()
-			}
+	var fi *formImg
+	if remote {
+		key := "remote:" + wsID + "\x00" + src
+		c, ok := u.fleet.thumbs[key]
+		fi = c.img
+		if !ok {
+			fi = &formImg{}
+			u.fleet.thumbs[key] = thumb{wsID: wsID, src: src, img: fi}
 		}
-		if u.invalidate != nil {
-			go load()
-		} else {
-			load()
+		u.pollRemoteImage(fi, wsID, src, 480, func() { u.fleet.thumbsLoaded.Add(1) })
+	} else {
+		path := mdview.Resolve(src, dir)
+		if !filepath.IsAbs(path) {
+			return t
+		}
+		var mod time.Time
+		if st, err := os.Stat(path); err == nil {
+			mod = st.ModTime()
+		}
+		c, ok := u.fleet.thumbs[path]
+		fi = c.img
+		if !ok || !c.mod.Equal(mod) {
+			fi = &formImg{}
+			u.fleet.thumbs[path] = thumb{mod: mod, img: fi}
+			load := func() {
+				img, err := mdview.LoadImage(context.Background(), mdview.Where{Path: path}, 480)
+				fi.mu.Lock()
+				if err != nil {
+					fi.err = err.Error()
+				} else {
+					fi.op, fi.size = paint.NewImageOp(img), img.Bounds().Size()
+				}
+				fi.loaded = true
+				fi.mu.Unlock()
+				u.fleet.thumbsLoaded.Add(1)
+				if u.invalidate != nil {
+					u.invalidate()
+				}
+			}
+			if u.invalidate != nil {
+				go load()
+			} else {
+				load()
+			}
 		}
 	}
 	fi.mu.Lock()
 	defer fi.mu.Unlock()
-	if fi.loaded && fi.err == "" {
-		t.Img, t.Size = fi.op, fi.size
+	if !fi.loaded {
+		t.Name = "Loading " + base + "…"
+		return t
 	}
+	if fi.err != "" {
+		t.Name = base + ": " + fi.err
+		return t
+	}
+	t.Img, t.Size = fi.op, fi.size
 	return t
 }
 
