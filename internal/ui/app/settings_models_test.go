@@ -1,10 +1,17 @@
 package app
 
 import (
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"gioui.org/io/input"
+	gl "gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/roster"
@@ -29,6 +36,7 @@ func TestOpenSettingsWiresModelsViewAndOnEdit(t *testing.T) {
 		cfg: s,
 		th:  theme.Dark(),
 	}
+	t.Cleanup(u.cfgWrite.flush)
 	u.openSettings()
 
 	mv := u.settings.Models
@@ -47,6 +55,17 @@ func TestOpenSettingsWiresModelsViewAndOnEdit(t *testing.T) {
 		t.Fatal("SetScore emitted no edits")
 	}
 	mv.OnEdit(edits)
+	u.cfgWrite.flush()
+
+	var r input.Router
+	var ops op.Ops
+	u.settings.Layout(gl.Context{
+		Ops:         &ops,
+		Source:      r.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: gl.Exact(image.Pt(1000, 800)),
+		Now:         time.Now(),
+	}, u.th, u.cfg, u.probs)
 
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {

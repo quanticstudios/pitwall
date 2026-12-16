@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -300,21 +299,27 @@ func (u *ui) pasteBody(gtx gl.Context) gl.Dimensions {
 	)
 }
 
-// setHostColor keeps host's color in config.toml's [host_colors], which
-// the window reads as the file changes.
+// setHostColor keeps host's color in config.toml's [host_colors] and applies
+// it immediately.
 func (u *ui) setHostColor(host, color string) {
 	if u.cfg.Path == "" || !bareKey.MatchString(host) {
 		return // ponytail: a host name that is not a bare TOML key keeps its palette color
 	}
-	var err error
 	if color == "" {
-		err = config.RemoveKey(u.cfg.Path, "host_colors", host)
+		delete(u.cfg.HostColors, host)
 	} else {
-		err = config.SetKey(u.cfg.Path, "host_colors", host, config.Quote(color))
+		if u.cfg.HostColors == nil {
+			u.cfg.HostColors = map[string]string{}
+		}
+		u.cfg.HostColors[host] = color
 	}
-	if err != nil {
-		log.Printf("host color: %q", err)
-	}
+	path := u.cfg.Path
+	u.writeConfig("host color", func() error {
+		if color == "" {
+			return config.RemoveKey(path, "host_colors", host)
+		}
+		return config.SetKey(path, "host_colors", host, config.Quote(color))
+	})
 }
 
 // bareKey matches the names TOML takes as keys without quotes.

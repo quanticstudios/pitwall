@@ -290,11 +290,12 @@ func moved(list []string, i, d int) []string {
 
 // saveLane writes list as table's preset and fallbacks in one write.
 func (p *Page) saveLane(table string, list []string) {
-	if err := config.SetFleetLanePresets(p.path(), strings.TrimPrefix(table, "fleet."), list); err != nil {
-		p.err = err.Error()
-		return
-	}
-	p.err, p.result = "", Saved
+	path, lane, list := p.path(), strings.TrimPrefix(table, "fleet."), slices.Clone(list)
+	p.writeConfig(func() error {
+		return config.SetFleetLanePresets(path, lane, list)
+	}, func(err error) {
+		p.finishSave(err)
+	})
 }
 
 // laneEditor lists table's presets in order, each with up, down and

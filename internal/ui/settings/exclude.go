@@ -25,12 +25,17 @@ func (p *Page) excludeTab(name string) {
 	if name == "" || slices.Contains(p.s.Stats.Exclude, pattern) {
 		return
 	}
-	if err := config.AppendString(p.path(), "stats", "exclude", pattern); err != nil {
-		p.err = err.Error()
-		return
-	}
-	p.err, p.result = "", Saved
-	p.s.Stats.Exclude = append(slices.Clone(p.s.Stats.Exclude), pattern)
-	p.readTimingLog()
-	p.readErrorLog()
+	path := p.path()
+	p.writeConfig(func() error {
+		return config.AppendString(path, "stats", "exclude", pattern)
+	}, func(err error) {
+		if !p.finishSave(err) {
+			return
+		}
+		if !slices.Contains(p.s.Stats.Exclude, pattern) {
+			p.s.Stats.Exclude = append(slices.Clone(p.s.Stats.Exclude), pattern)
+		}
+		p.readTimingLog()
+		p.readErrorLog()
+	})
 }

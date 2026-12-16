@@ -92,6 +92,7 @@ func TestChatSizeKeys(t *testing.T) {
 			}
 			b.mu.Unlock()
 			u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide}}
+			t.Cleanup(u.cfgWrite.flush)
 			u.cfg.Chat.Claude, u.cfg.Chat.Codex, u.cfg.Chat.Antigravity = true, true, true
 			u.cfg.Path, u.cfg.Font.UISize, u.cfg.Font.ChatSize = path, 13, 13
 			var r input.Router
@@ -108,7 +109,7 @@ func TestChatSizeKeys(t *testing.T) {
 				frame()
 				frame()
 			}
-			file := func() string { b, _ := os.ReadFile(path); return string(b) }
+			file := func() string { u.cfgWrite.flush(); b, _ := os.ReadFile(path); return string(b) }
 			st := b.State()
 			u.nav.sync(&st)
 			u.nav.selectWorkspace(&st, ws, "")

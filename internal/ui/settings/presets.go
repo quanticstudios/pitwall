@@ -107,6 +107,15 @@ func (p *Page) lanesOf(name string) []string {
 	return out
 }
 
+func (p *Page) finishPreset(err error) bool {
+	if err != nil {
+		p.pr.err = err.Error()
+		return false
+	}
+	p.pr.open, p.pr.err, p.result = false, "", Saved
+	return true
+}
+
 // savePreset writes the editor's preset and updates its lane references.
 func (p *Page) savePreset() {
 	e := &p.pr
@@ -117,27 +126,33 @@ func (p *Page) savePreset() {
 	}
 	model := strings.TrimSpace(e.model.Text())
 	ps := config.AgentPreset{Name: strings.TrimSpace(e.name.Text()), Agent: e.agent,
-		Args: config.PresetArgs(e.agent, model, e.effort, rest), Env: e.env, Guard: e.guard}
-	if _, err := config.SetFleetPreset(p.path(), e.old, &ps); err != nil {
-		e.err = err.Error()
-		return
-	}
-	e.open, p.result = false, Saved
+		Args: config.PresetArgs(e.agent, model, e.effort, rest), Env: slices.Clone(e.env), Guard: e.guard}
+	path, old := p.path(), e.old
+	p.writeConfig(func() error {
+		_, err := config.SetFleetPreset(path, old, &ps)
+		return err
+	}, func(err error) {
+		p.finishPreset(err)
+	})
 }
 
 // deletePreset removes the editor's preset and drops it from the lanes'
 // lists, which turns off a lane it was the only preset of.
 func (p *Page) deletePreset() {
-	e := &p.pr
-	lanes, err := config.SetFleetPreset(p.path(), e.old, nil)
-	if err != nil {
-		e.err = err.Error()
-		return
-	}
-	e.open, p.result = false, Saved
-	if len(lanes) > 0 {
-		e.note = fmt.Sprintf("Deleted %s. The %s %s off now. Pick another preset in Settings, Fleet.", e.old, laneList(lanes), pick(lanes, "is", "are"))
-	}
+	path, old := p.path(), p.pr.old
+	var lanes []string
+	p.writeConfig(func() error {
+		var err error
+		lanes, err = config.SetFleetPreset(path, old, nil)
+		return err
+	}, func(err error) {
+		if !p.finishPreset(err) {
+			return
+		}
+		if len(lanes) > 0 {
+			p.pr.note = fmt.Sprintf("Deleted %s. The %s %s off now. Pick another preset in Settings, Fleet.", old, laneList(lanes), pick(lanes, "is", "are"))
+		}
+	})
 }
 
 // laneList is "small lane" or "small and big lanes".

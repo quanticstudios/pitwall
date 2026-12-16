@@ -61,11 +61,13 @@ func TestAddFolderPaletteAndFooterLoadMode(t *testing.T) {
 
 	// Footer bar chart menu emits SetMachineLoad for warn, off, always and persists [sidebar] machine_load.
 	st := u.b.State()
+	t.Cleanup(u.cfgWrite.flush)
 	for _, mode := range []string{config.MachineLoadWarn, config.MachineLoadOff, config.MachineLoadAlways} {
 		u.sidebarEvent(&st, sidebar.SetMachineLoad{Mode: mode})
 		if u.cfg.Sidebar.MachineLoad != mode || u.sidebar.MachineLoad != mode {
 			t.Fatalf("SetMachineLoad{%q}: cfg=%q sidebar=%q", mode, u.cfg.Sidebar.MachineLoad, u.sidebar.MachineLoad)
 		}
+		u.cfgWrite.flush()
 		s, probs := config.LoadFile(path)
 		if len(probs) != 0 || s.Sidebar.MachineLoad != mode {
 			t.Fatalf("persisted [sidebar] machine_load after %q: got %q probs=%v", mode, s.Sidebar.MachineLoad, probs)

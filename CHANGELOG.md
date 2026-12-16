@@ -26,6 +26,7 @@ takes `--dry-run`.
 
 - Chat: the composer no longer counts down the prompt cache ("cache 60m") beside the context meter. The sidebar clock and the "Cache expired" line with **Restart from recap** stay.
 - Claude chat view: show `AskUserQuestion` cards again for Claude Code 2.1.339's checkbox-free `Ask` headers (`Ask · <Header>` and `Ask  <Tabs>  Submit`) and indented `│` question lines, including while a follow-up message is held in the queue.
+- Window: `config.toml` writes from the sidebar, chat controls and Settings now run in order off the UI goroutine while updating on-screen state right away, so a slow `fsync` no longer freezes the window.
 - On Android, the Fleet bar's **needs you** and **failed** pills now use the same live-request and failure counts as the Agents feed right below it, so CI failures never show as needing a reply and both counts stay in sync.
 
 ## v0.6.0

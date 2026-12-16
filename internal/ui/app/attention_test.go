@@ -232,6 +232,7 @@ func TestWriteClipboardFromHost(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	b := &clipHosts{}
 	u := &ui{b: b, cfg: config.Settings{OSC52: true, Path: path}}
+	t.Cleanup(u.cfgWrite.flush)
 	var r input.Router
 	frame := func(f func(gl.Context)) string {
 		var ops op.Ops
@@ -308,6 +309,7 @@ func TestWriteClipboardFromHost(t *testing.T) {
 	}
 
 	// The answers are in config.toml for the next window.
+	u.cfgWrite.flush()
 	if s, probs := config.LoadFile(path); len(probs) != 0 || s.HostClipboard["box"] != "allow" || s.HostClipboard["gpu"] != "deny" || s.HostClipboard["web"] != "allow" {
 		t.Fatalf("config.toml: %v %v", s.HostClipboard, probs)
 	}

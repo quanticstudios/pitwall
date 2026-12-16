@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"log"
 	"slices"
 
 	gl "gioui.org/layout"
@@ -68,14 +67,11 @@ func (u *ui) dockAction(st *model.State, a panel.DockAction) {
 // saveDockFold keeps the dock folded or open in config.toml.
 func (u *ui) saveDockFold(folded bool) {
 	u.cfg.Chat.DockFolded = folded
-	var err error
 	path := cmp.Or(u.cfg.Path, config.Path())
-	if folded {
-		err = config.SetKey(path, "chat", "inbox_dock", config.Quote("folded"))
-	} else {
-		err = config.RemoveKey(path, "chat", "inbox_dock")
-	}
-	if err != nil {
-		log.Printf("inbox dock: %q", err)
-	}
+	u.writeConfig("inbox dock", func() error {
+		if folded {
+			return config.SetKey(path, "chat", "inbox_dock", config.Quote("folded"))
+		}
+		return config.RemoveKey(path, "chat", "inbox_dock")
+	})
 }
