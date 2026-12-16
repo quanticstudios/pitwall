@@ -116,7 +116,7 @@ func TestMobileRetry(t *testing.T) {
 	a.fleet.Client("d").Server = s.URL + "/"
 	frame()
 	frame()
-	drag(r, frame, f32.Pt(100, 160), 200)
+	drag(r, frame, f32.Pt(100, 240), 200)
 	select {
 	case f := <-a.ui:
 		f()

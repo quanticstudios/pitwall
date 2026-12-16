@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -26,24 +29,24 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// triageView is the Agents feed: one card per agent on every paired
-// machine, what needs you first.
+// triageView is the Agents feed: grouped by Needs you, Blocked, Working and
+// Done across every paired machine.
 type triageView struct {
-	list                            layout.List
-	cards                           map[string]*triageCard // by NS(machine, pane)
-	search                          widget.Editor
-	searchBox, filter, toggleSearch widget.Clickable
-	searching                       bool
-	onlyWaiting                     bool
+	list                                         layout.List
+	cards                                        map[string]*triageCard // by NS(machine, pane)
+	search                                       widget.Editor
+	searchBox, searchClear, filter, toggleSearch widget.Clickable
+	searching                                    bool
+	onlyWaiting                                  bool
 }
 
 // triageCard is one card's widgets and drag.
 type triageCard struct {
-	open, deny, allow, undo, why, refresh widget.Clickable
-	explained                             bool
-	request                               string
-	drag                                  swipe
-	sent                                  bool
+	open, openBtn, later, deny, allow, undo, why, refresh widget.Clickable
+	explained                                             bool
+	request                                               string
+	drag                                                  swipe
+	sent                                                  bool
 }
 
 func (v *triageView) card(key string) *triageCard {
@@ -68,7 +71,7 @@ const (
 	done
 )
 
-// triageItem is one agent tab on a machine, as a feed card shows it.
+// triageItem is one agent tab on a machine, as a feed item shows it.
 type triageItem struct {
 	Machine phone.Machine
 	Tab     remote.Tab
@@ -417,12 +420,26 @@ func countTriage(items []triageItem) triageCounts {
 	return c
 }
 
-// triageLayout draws the feed. It draws in real dp, as the chat does.
+func triageCountLabel(n int) string {
+	if n == 0 {
+		return "No live requests"
+	}
+	return fmt.Sprintf("%d need%s you", n, map[bool]string{true: "s", false: ""}[n == 1])
+}
+
+// triageLayout draws the feed standalone in zoomed coordinates (used by tests);
+// listLayout calls triageBody directly inside the rounded Surface sheet.
 func (a *App) triageLayout(gtx C) D {
-	gtx.Metric.PxPerDp /= zoom
-	gtx.Metric.PxPerSp /= zoom
+	gtx = realDp(gtx)
+	fillMax(gtx, a.th.Surface)
+	n := countTriage(a.triageItems()).needs
+	semantic.LabelOp(triageCountLabel(n)).Add(gtx.Ops)
+	return a.triageBody(gtx, false)
+}
+
+// triageBody draws the grouped Agents list inside the Surface sheet in real dp.
+func (a *App) triageBody(gtx C, showPrompt bool) D {
 	th, v := a.th, &a.triage
-	fillMax(gtx, th.Bg)
 	if v.filter.Clicked(gtx) {
 		v.onlyWaiting = !v.onlyWaiting
 		v.list.Position = layout.Position{}
@@ -434,64 +451,38 @@ func (a *App) triageLayout(gtx C) D {
 		v.list.Position = layout.Position{}
 	}
 	items := a.triageItems()
-	n := countTriage(items).needs
 	items = slices.DeleteFunc(items, func(it triageItem) bool { return !v.matches(it) })
-	head := func(gtx C) D {
-		return layout.Inset{Left: 16, Right: 16, Top: 12, Bottom: 4}.Layout(gtx, func(gtx C) D {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			title := "No live requests"
-			if n > 0 {
-				title = fmt.Sprintf("%d need%s you", n, map[bool]string{true: "s", false: ""}[n == 1])
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx C) D {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, font.SemiBold), 17, th.Fg, 1, title)
-						}),
-						layout.Rigid(func(gtx C) D {
-							name := "Waiting"
-							if v.onlyWaiting {
-								name = "Show all"
-							}
-							return textButton(gtx, th, &v.filter, name)
-						}),
-						layout.Rigid(func(gtx C) D {
-							name := "Search"
-							if v.searching {
-								name = "Clear"
-							}
-							return textButton(gtx, th, &v.toggleSearch, name)
-						}),
-					)
-				}),
-				layout.Rigid(func(gtx C) D {
-					if !v.searching {
-						return D{}
-					}
-					return crewTextField(gtx, th, &v.search, &v.searchBox, "Tab, branch, repo or machine")
-				}),
-				layout.Rigid(func(gtx C) D {
-					if a.list.note == "" {
-						return D{}
-					}
-					return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D {
-						return label(gtx, th, th.UIFont, 13.5, th.Readable(th.Red, th.Bg), 2, a.list.note)
-					})
-				}),
-			)
+
+	var rows []layout.Widget
+	if v.searching {
+		rows = append(rows, func(gtx C) D {
+			return shellSearchBar(gtx, th, &v.search, &v.searchBox, &v.searchClear, "Tab, branch, repo or machine")
 		})
 	}
+	if a.list.note != "" {
+		note := a.list.note
+		rows = append(rows, func(gtx C) D {
+			return layout.Inset{Left: 20, Right: 20, Top: 12, Bottom: 4}.Layout(gtx, func(gtx C) D {
+				return label(gtx, th, th.UIFont, 13.5, th.Readable(th.Red, th.Surface), 2, note)
+			})
+		})
+	}
+
 	if len(items) == 0 {
 		shown := a.shown()
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(head),
+			layout.Rigid(func(gtx C) D {
+				if len(rows) == 0 {
+					return D{}
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rigids(rows)...)
+			}),
 			layout.Flexed(1, func(gtx C) D {
 				if shown != nil && !shown.online && shown.offline == "" {
 					return layout.Center.Layout(gtx, func(gtx C) D {
 						gtx.Constraints.Min = image.Point{}
 						return midFlex(gtx,
-							layout.Rigid(func(gtx C) D { return spinner(gtx, 16, th.Readable(th.Blue, th.Bg)) }),
+							layout.Rigid(func(gtx C) D { return spinner(gtx, 16, th.Readable(th.Blue, th.Surface)) }),
 							layout.Rigid(layout.Spacer{Width: 10}.Layout),
 							layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, "Connecting to "+shown.m.Name+"…") }),
 						)
@@ -499,7 +490,7 @@ func (a *App) triageLayout(gtx C) D {
 				}
 				msg := "No agents are running."
 				if len(a.newLinks()) > 0 {
-					msg = "No agents are running. Tap + to start one."
+					msg = "No agents are running. Use the box below to start one."
 				}
 				if v.searching || v.onlyWaiting {
 					msg = "No matching agents."
@@ -508,26 +499,72 @@ func (a *App) triageLayout(gtx C) D {
 			}),
 		)
 	}
-	v.list.Axis = layout.Vertical
-	return v.list.Layout(gtx, len(items)+1, func(gtx C, i int) D {
-		if i == 0 {
-			return head(gtx)
+
+	groupOrder := []struct {
+		id    int
+		title string
+		dot   color.NRGBA
+		count bool
+	}{
+		{needsYou, "Needs you", th.Yellow, true},
+		{blocked, "Blocked", th.Red, false},
+		{deferred, "Later", th.Muted, false},
+		{cached, "Offline", th.Muted, false},
+		{working, "Working", th.Blue, false},
+		{done, "Done", th.Green, false},
+	}
+	firstSec := true
+	for _, g := range groupOrder {
+		var groupItems []triageItem
+		for _, it := range items {
+			if it.Group == g.id {
+				groupItems = append(groupItems, it)
+			}
 		}
-		it := items[i-1]
-		bottom := unit.Dp(0)
-		if i == len(items) {
-			bottom = 16
+		if len(groupItems) == 0 {
+			continue
 		}
-		return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: bottom}.Layout(gtx, func(gtx C) D {
-			return a.triageCard(gtx, it)
+		secDot, secTitle, first := g.dot, g.title, firstSec
+		secRight := ""
+		if g.count {
+			secRight = strconv.Itoa(len(groupItems))
+		}
+		firstSec = false
+		rows = append(rows, func(gtx C) D {
+			return shellSection(gtx, th, secDot, secTitle, secRight, th.Muted, first)
 		})
+		for _, it := range groupItems {
+			item := it
+			if item.Group == needsYou {
+				rows = append(rows, func(gtx C) D {
+					return layout.Inset{Left: 14, Right: 14, Top: 4, Bottom: 6}.Layout(gtx, func(gtx C) D {
+						return a.triageCard(gtx, item)
+					})
+				})
+			} else {
+				rows = append(rows, func(gtx C) D {
+					return a.triageRow(gtx, item)
+				})
+			}
+		}
+	}
+	if showPrompt {
+		rows = append(rows, layout.Spacer{Height: floatClear}.Layout)
+	} else {
+		rows = append(rows, layout.Spacer{Height: 16}.Layout)
+	}
+
+	v.list.Axis = layout.Vertical
+	return v.list.Layout(gtx, len(rows), func(gtx C, i int) D {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return rows[i](gtx)
 	})
 }
 
-// triageCard draws one agent's card: a dot in its state's color, its
-// name, machine and age, its line, and for a prompt the phone can answer
-// Deny and Allow. A needs-you card swipes: right allows an approval or
-// opens a question, left defers it as later. A tap opens its chat.
+// triageCard draws one Needs you agent card: a SurfaceSecondary 22dp card with
+// no tinted border, a state dot, tab name, machine and age, body line, and
+// pill action buttons (Later / Why? / Open or Deny / Allow). Swipe right
+// allows an approval or opens a question; swipe left defers it as Later.
 func (a *App) triageCard(gtx C, it triageItem) D {
 	th, v, t := a.th, &a.triage, it.Tab
 	c := v.card(it.key())
@@ -562,8 +599,9 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	if lk := a.links[it.Machine.ID]; lk == nil || !lk.online {
 		live = false
 	}
-	// why: a tap on Deny or Allow reaches the card's own Clickable around them too.
+	// why: a tap on a button inside the card reaches the card's own Clickable too.
 	denied, allowed := c.deny.Clicked(gtx), c.allow.Clicked(gtx)
+	laterTap, openBtnTap := c.later.Clicked(gtx), c.openBtn.Clicked(gtx)
 	undo, why, refresh := c.undo.Clicked(gtx), c.why.Clicked(gtx), c.refresh.Clicked(gtx)
 	if why {
 		c.explained = !c.explained
@@ -575,7 +613,13 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 			live = false
 		}
 	}
-	if c.open.Clicked(gtx) && !denied && !allowed && !undo && !why && !refresh {
+	if laterTap && it.Group == needsYou {
+		a.setLater(it, true)
+	}
+	if openBtnTap {
+		defer open()
+	}
+	if c.open.Clicked(gtx) && !denied && !allowed && !laterTap && !openBtnTap && !undo && !why && !refresh {
 		defer open()
 	}
 	if undo && it.Group == deferred {
@@ -587,7 +631,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	}
 	swipes := it.Group == needsYou
 	canAllow := answerable && live
-	if swipes && !denied && !allowed && !why && !refresh {
+	if swipes && !denied && !allowed && !laterTap && !openBtnTap && !why && !refresh {
 		switch c.drag.update(gtx, c, gtx.Constraints.Max.X) {
 		case 1:
 			if canAllow {
@@ -600,99 +644,82 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 		}
 	}
 
-	col := sidebar.StateColor(th, model.AgentState(t.State))
-	if t.Exited {
-		col = th.Muted
-	}
-	meta := it.Machine.Name
-	switch it.Group {
-	case needsYou:
-		meta += prefixed(" · ", age(request.it.At, gtx.Now))
-	case blocked:
-		meta = "Blocked · " + meta
-		col = th.Red
-	case deferred:
-		meta = "Later · " + meta
-		col = th.Muted
-	case cached:
-		meta = "Offline · " + meta
-		if l := a.links[it.Machine.ID]; l != nil && !l.synced.IsZero() {
-			meta += " · " + l.synced.Format("15:04")
-		}
-		col = th.Muted
-	}
-	name := t.Tab
-	if name == "" {
-		name = t.Branch
-	}
-	if name == "" {
-		name = t.Repo
-	}
+	col := th.Yellow
+	meta := it.Machine.Name + prefixed(" · ", age(request.it.At, gtx.Now))
+	name := triageItemName(t)
 	line := cardLine(t)
 	if request.desktop() {
 		line = "On desktop · " + line
 	}
-	lineCol := th.Muted
-	if it.Group == needsYou {
-		col, lineCol = th.Yellow, th.Fg
-	}
-	if t.State == string(model.StateError) {
-		lineCol = th.Readable(th.Red, th.Surface)
-	}
 
-	// The card, recorded to learn its size before the reveal under it.
+	// The card, recorded to learn its size before the swipe reveal under it.
 	m := op.Record(gtx.Ops)
 	d := c.open.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		ring := th.BorderSubtle
-		if it.Group == needsYou {
-			ring = theme.Mix(th.BorderSubtle, col, 0.5)
-		}
-		fill := th.Surface
-		if c.open.Pressed() && !c.drag.took && !c.deny.Pressed() && !c.allow.Pressed() {
+		fill := th.SurfaceSecondary
+		if c.open.Pressed() && !c.drag.took && !c.deny.Pressed() && !c.allow.Pressed() && !c.later.Pressed() && !c.why.Pressed() && !c.openBtn.Pressed() {
 			fill = theme.Mix(fill, th.Fg, 0.06)
 		}
-		return box(gtx, fill, ring, theme.RadiusCard, layout.Inset{Left: 14, Right: 14, Top: 12, Bottom: 12}, func(gtx C) D {
+		return box(gtx, fill, color.NRGBA{}, cardRadius, layout.Inset{Left: 16, Right: 16, Top: 14, Bottom: 14}, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			rows := []layout.FlexChild{
 				layout.Rigid(func(gtx C) D {
 					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx C) D {
-							r := gtx.Dp(4)
-							paint.FillShape(gtx.Ops, col, clip.Ellipse(image.Rect(0, 0, 2*r, 2*r)).Op(gtx.Ops))
-							return D{Size: image.Pt(2*r+gtx.Dp(8), 2*r)}
+							s := gtx.Dp(8)
+							paint.FillShape(gtx.Ops, col, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
+							return D{Size: image.Pt(s+gtx.Dp(10), s)}
 						}),
 						layout.Flexed(1, func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, font.SemiBold), 15.5, th.Fg, 1, name)
+							return label(gtx, th, weight(th.UIFont, font.SemiBold), 16, th.Fg, 1, name)
 						}),
 						layout.Rigid(func(gtx C) D {
 							return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
 								gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(150))
-								return label(gtx, th, th.UIFont, 13, th.Muted, 1, meta)
+								return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, meta)
 							})
 						}),
 					)
 				}),
 				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Top: 6, Left: 16}.Layout(gtx, func(gtx C) D {
-						return label(gtx, th, th.UIFont, 14.5, lineCol, 2, line)
+					return layout.Inset{Top: 6}.Layout(gtx, func(gtx C) D {
+						return triageCardLine(gtx, th, line)
 					})
 				}),
-			}
-			if it.Group == deferred {
-				rows = append(rows, layout.Rigid(func(gtx C) D { return textButton(gtx, th, &c.undo, "Undo Later") }))
 			}
 			if answerable {
 				rows = append(rows, layout.Rigid(func(gtx C) D {
 					return layout.Inset{Top: 12}.Layout(gtx, func(gtx C) D {
-						return twoButtons(gtx, th, &c.deny, "Deny", &c.allow, "Allow", live)
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx C) D {
+								gtx.Constraints.Min.X = gtx.Constraints.Max.X
+								return pillButton(gtx, th, &c.deny, th.SurfaceElevated, th.Fg, "Deny", false, live)
+							}),
+							layout.Rigid(layout.Spacer{Width: 8}.Layout),
+							layout.Flexed(1, func(gtx C) D {
+								gtx.Constraints.Min.X = gtx.Constraints.Max.X
+								return pillButton(gtx, th, &c.allow, th.Primary, th.OnPrimary, "Allow", false, live)
+							}),
+						)
 					})
 				}))
-			}
-			if swipes {
+			} else if swipes {
 				rows = append(rows, layout.Rigid(func(gtx C) D {
-					return layout.Inset{Top: 10}.Layout(gtx, func(gtx C) D {
-						return swipeHint(gtx, th, &c.why, map[bool]string{true: "allow", false: "open"}[canAllow])
+					return layout.Inset{Top: 12}.Layout(gtx, func(gtx C) D {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								return quietPillButton(gtx, th, &c.later, "Later", true)
+							}),
+							layout.Rigid(layout.Spacer{Width: 8}.Layout),
+							layout.Rigid(func(gtx C) D {
+								return quietPillButton(gtx, th, &c.why, "Why?", true)
+							}),
+							layout.Rigid(layout.Spacer{Width: 8}.Layout),
+							layout.Flexed(1, func(gtx C) D {
+								gtx.Constraints.Min.X = gtx.Constraints.Max.X
+								return pillButton(gtx, th, &c.openBtn, th.SurfaceElevated, th.Fg, "Open", true, true)
+							}),
+						)
 					})
 				}))
 			}
@@ -705,9 +732,12 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 					if l := a.links[it.Machine.ID]; l != nil && !l.synced.IsZero() {
 						reason += " · synced " + l.synced.Format("15:04:05")
 					}
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 3, reason) }),
-						layout.Rigid(func(gtx C) D { return textButton(gtx, th, &c.refresh, "Refresh") }))
+					return layout.Inset{Top: 8}.Layout(gtx, func(gtx C) D {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 3, reason) }),
+							layout.Rigid(func(gtx C) D { return textButton(gtx, th, &c.refresh, "Refresh") }),
+						)
+					})
 				}))
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
@@ -715,7 +745,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	})
 	call := m.Stop()
 
-	defer clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusCard)).Push(gtx.Ops).Pop()
+	defer clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(cardRadius)).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, c)
 	dx := 0
 	if c.drag.took {
@@ -730,19 +760,122 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	return d
 }
 
-// swipeHint is the needs-you card's last line: "← later" and right →.
-func swipeHint(gtx C, th *theme.Theme, why *widget.Clickable, right string) D {
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx C) D { return hintArrow(gtx, th, "← later") }),
-		layout.Flexed(1, func(gtx C) D {
-			return layout.Center.Layout(gtx, func(gtx C) D { return textButton(gtx, th, why, "Why?") })
-		}),
-		layout.Rigid(func(gtx C) D { return hintArrow(gtx, th, right+" →") }),
-	)
+// triageCardLine draws the Needs you card's body text, setting a "Wants to run "
+// command argument in mono when it fits on one line.
+func triageCardLine(gtx C, th *theme.Theme, line string) D {
+	if cmd, ok := strings.CutPrefix(line, "Wants to run "); ok && cmd != "" {
+		return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+			layout.Rigid(func(gtx C) D {
+				return label(gtx, th, th.UIFont, 14.5, th.Fg, 1, "Wants to run ")
+			}),
+			layout.Flexed(1, func(gtx C) D {
+				return label(gtx, th, th.MonoFont, 13, th.Fg, 1, cmd)
+			}),
+		)
+	}
+	return label(gtx, th, th.UIFont, 14.5, th.Fg, 2, line)
 }
 
-func hintArrow(gtx C, th *theme.Theme, s string) D {
-	return label(gtx, th, th.UIFont, 13, th.Muted, 1, s)
+// triageRow draws a non-Needs-you agent (Blocked, Working, Done, Later, Offline)
+// as a flat row on the Surface sheet: state dot, title over line, machine on right.
+func (a *App) triageRow(gtx C, it triageItem) D {
+	th, v, t := a.th, &a.triage, it.Tab
+	c := v.card(it.key())
+	request := dockRow{m: it.Machine, t: t}
+	if items := phone.TabItems(t); len(items) > 0 {
+		request.it = items[0]
+	}
+	undo := it.Group == deferred && c.undo.Clicked(gtx)
+	if undo {
+		a.setLater(it, false)
+	}
+	if c.open.Clicked(gtx) && !undo {
+		a.openRequest(request)
+	}
+
+	dot := sidebar.StateColor(th, model.AgentState(t.State))
+	lineCol := th.Muted
+	meta := it.Machine.Name
+	switch it.Group {
+	case blocked:
+		dot = th.Red
+		lineCol = th.Readable(th.Red, th.Surface)
+	case working:
+		dot = th.Blue
+	case done:
+		dot = th.Green
+		if t.Exited {
+			dot = th.Muted
+		}
+	case deferred:
+		dot = th.Muted
+	case cached:
+		dot = th.Muted
+		if l := a.links[it.Machine.ID]; l != nil && !l.synced.IsZero() {
+			meta += " · " + l.synced.Format("15:04")
+		}
+	}
+	if t.State == string(model.StateError) {
+		lineCol = th.Readable(th.Red, th.Surface)
+	}
+	name := triageItemName(t)
+	line := cardLine(t)
+	if request.desktop() {
+		line = "On desktop · " + line
+	}
+
+	return c.open.Layout(gtx, func(gtx C) D {
+		semantic.LabelOp(name).Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		mRec := op.Record(gtx.Ops)
+		d := layout.Inset{Left: 20, Right: 20, Top: 10, Bottom: 10}.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(38))
+			return layout.Flex{Alignment: layout.Start}.Layout(gtx,
+				layout.Rigid(func(gtx C) D {
+					return layout.Inset{Top: 7, Right: 12}.Layout(gtx, func(gtx C) D {
+						s := gtx.Dp(8)
+						paint.FillShape(gtx.Ops, dot, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
+						return D{Size: image.Pt(s, s)}
+					})
+				}),
+				layout.Flexed(1, func(gtx C) D {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx C) D {
+							return label(gtx, th, weight(th.UIFont, font.Medium), 16, th.Fg, 1, name)
+						}),
+						layout.Rigid(layout.Spacer{Height: 3}.Layout),
+						layout.Rigid(func(gtx C) D {
+							return label(gtx, th, th.UIFont, 13.5, lineCol, 2, line)
+						}),
+					)
+				}),
+				layout.Rigid(func(gtx C) D {
+					return layout.Inset{Left: 10, Top: 2}.Layout(gtx, func(gtx C) D {
+						if it.Group == deferred {
+							return textButton(gtx, th, &c.undo, "Undo")
+						}
+						return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, meta)
+					})
+				}),
+			)
+		})
+		call := mRec.Stop()
+		if c.open.Pressed() && !c.undo.Pressed() {
+			paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Fg, 0.05), clip.Rect{Max: d.Size}.Op())
+		}
+		call.Add(gtx.Ops)
+		return d
+	})
+}
+
+func triageItemName(t remote.Tab) string {
+	if t.Tab != "" {
+		return t.Tab
+	}
+	if t.Branch != "" {
+		return t.Branch
+	}
+	return t.Repo
 }
 
 // reveal is what shows under a card dragged dx px: the right action in
@@ -760,8 +893,8 @@ func reveal(gtx C, th *theme.Theme, size image.Point, dx int, right string, past
 	if past {
 		k = 0.4
 	}
-	bg := theme.Mix(th.Bg, base, k)
-	rr := clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(theme.RadiusCard))
+	bg := theme.Mix(th.Surface, base, k)
+	rr := clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(cardRadius))
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 	g := gtx
 	g.Constraints = layout.Constraints{Max: size}

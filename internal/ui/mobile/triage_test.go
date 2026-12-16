@@ -111,9 +111,9 @@ func TestTriageSwipeLater(t *testing.T) {
 	a, r, frame := feedApp(t)
 	frame()
 	frame()
-	// The first card sits under the header and feed title, about 160
-	// px down at 1 px per dp zoomed.
-	at := f32.Pt(250, 160)
+	// The first Needs you card sits under the large-title header and section
+	// label, around 240dp down at 1 px per dp.
+	at := f32.Pt(250, 240)
 	drag(r, frame, at, -60)
 	if len(a.updates.settings.Later) != 0 || a.chat != nil {
 		t.Fatalf("a short swipe acted: later %v", a.updates.settings.Later)
@@ -124,7 +124,7 @@ func TestTriageSwipeLater(t *testing.T) {
 	}
 	a.updates.settings.Later = nil
 	frame()
-	drag(r, frame, f32.Pt(100, 160), 200)
+	drag(r, frame, f32.Pt(100, 240), 200)
 	if a.chat == nil || a.chat.pane != "p-arke" {
 		t.Fatal("a swipe right on a question did not open p-arke")
 	}
