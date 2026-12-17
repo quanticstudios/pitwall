@@ -126,6 +126,7 @@ type Transcript struct {
 	hasTurns   bool   // any item in s.Content carries a TurnID
 	lastPrmpt  string // cached lastPrompt(s) for blocksKey
 	baseLen    int    // prefix of rows that is cached across frames
+	ledgerEnd  ledgerEnd
 	rows       []trow
 	rowsKey    rowsKey
 	rowsSet    bool
@@ -352,6 +353,8 @@ type rowsKey struct {
 	dir           string
 	reports       string
 	headlines     uint64 // headlinesKey
+	find          bool   // FindOpen: a folded turn keeps the words between its calls
+	ledger        bool   // the rows are Ledger's, not Column's
 }
 
 // Answers returns the approvals answered since the last call, once each.
@@ -1044,16 +1047,20 @@ func (t *Transcript) layoutChat(gtx layout.Context, th *theme.Theme, s *session.
 
 	t.pollVisFolds(lgtx)
 	added := t.prepended(s)
-	if d.ledger {
-		t.buildLedgerRows(lgtx, d)
-		t.rowsSet = false // why: the cached rows are Column's; switching back must rebuild them
-	} else {
-		rk := t.makeRowsKey(s, bk)
-		if !t.rowsSet || rk != t.rowsKey {
+	rk := t.makeRowsKey(s, bk)
+	rk.ledger = d.ledger
+	if !t.rowsSet || rk != t.rowsKey {
+		if d.ledger {
+			t.buildLedgerRows(lgtx, d)
+		} else {
 			t.buildBaseRows(lgtx, d)
-			t.rowsKey, t.rowsSet = rk, true
-			t.rowsGen++
 		}
+		t.rowsKey, t.rowsSet = rk, true
+		t.rowsGen++
+	}
+	if d.ledger {
+		t.attachLedgerTail(d)
+	} else {
 		t.attachTail(d)
 	}
 	if added > 0 {
@@ -1643,6 +1650,7 @@ func (t *Transcript) makeRowsKey(s *session.Snapshot, bk blocksKey) rowsKey {
 		dir:          t.Dir,
 		reports:      t.reportsKey(),
 		headlines:    t.headlinesKey(),
+		find:         t.FindOpen(),
 	}
 	if n := len(s.Turns); n > 0 {
 		last := &s.Turns[n-1]

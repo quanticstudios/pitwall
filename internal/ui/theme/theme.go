@@ -22,6 +22,9 @@ import (
 	fontapi "github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
 	"github.com/go-text/typesetting/fontscan"
+	"golang.org/x/image/font/gofont/gomono"
+	"golang.org/x/image/font/gofont/gomonobold"
+	"golang.org/x/image/font/gofont/gomonoitalic"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 )
@@ -326,25 +329,73 @@ func systemFaces(family string, weights ...font.Weight) []font.FontFace {
 
 func abs(x float32) float32 { return max(x, -x) }
 
+// embeddedGeistFaces parses Geist once and gives each weight a shallow
+// copy: a parsed font is read-only tables, but Gio keys faces by its
+// pointer, so the weights need distinct ones.
 func embeddedGeistFaces() []font.FontFace {
+	ld, err := ot.NewLoader(bytes.NewReader(geistTTF))
+	if err != nil {
+		log.Printf("theme: geist: %q", err)
+		return nil
+	}
+	base, err := fontapi.NewFont(ld)
+	if err != nil {
+		log.Printf("theme: geist: %q", err)
+		return nil
+	}
 	var faces []font.FontFace
 	for _, w := range []font.Weight{font.Normal, font.Medium, font.SemiBold, font.Bold} {
-		ld, err := ot.NewLoader(bytes.NewReader(geistTTF))
-		if err != nil {
-			log.Printf("theme: geist: %q", err)
-			break
-		}
-		f, err := fontapi.NewFont(ld)
-		if err != nil {
-			log.Printf("theme: geist: %q", err)
-			break
-		}
+		f := new(*base)
 		faces = append(faces, font.FontFace{
 			Font: font.Font{Typeface: uiFamily, Weight: w},
 			Face: varFace{f: f, wght: float32(400 + w)},
 		})
 	}
 	return faces
+}
+
+// monoFiles are JetBrains Mono's faces under monoDir; the italic is code
+// comments'.
+var monoFiles = []struct {
+	file string
+	font font.Font
+}{
+	{"JetBrainsMonoNerdFont-Regular.ttf", font.Font{Weight: font.Normal}},
+	{"JetBrainsMonoNerdFont-Bold.ttf", font.Font{Weight: font.Bold}},
+	{"JetBrainsMonoNerdFont-Italic.ttf", font.Font{Style: font.Italic}},
+}
+
+// fileFace parses the font at path as ff, nil when it is missing or bad.
+func fileFace(path string, ff font.Font) []font.FontFace {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	f, err := opentype.Parse(b)
+	if err != nil {
+		log.Printf("theme: %q: %q", path, err)
+		return nil
+	}
+	return []font.FontFace{{Font: ff, Face: f}}
+}
+
+// goFallback is the Go fonts the UI and mono fall back to: Go Regular and
+// Go Mono's regular, bold and italic. gofont.Collection would parse and
+// link all twelve Go fonts.
+func goFallback(regular bool) []font.FontFace {
+	var out []font.FontFace
+	if regular {
+		out = append(out, gofont.Regular()...)
+	}
+	for _, ttf := range [][]byte{gomono.TTF, gomonobold.TTF, gomonoitalic.TTF} {
+		fs, err := opentype.ParseCollection(ttf)
+		if err != nil {
+			log.Printf("theme: go mono: %q", err)
+			continue
+		}
+		out = append(out, fs[0])
+	}
+	return out
 }
 
 func embeddedSymbolFaces() []font.FontFace {
@@ -375,16 +426,6 @@ func loadFonts(uiFam, monoFam string, fallback []string) fontSet {
 			errs = append(errs, fmt.Errorf("font.ui_family: %q is not installed; using %s", uiFam, uiFamily))
 		}
 	}
-	if ui.Typeface == uiFamily {
-		faces = append(faces, embeddedGeistFaces()...)
-	}
-	if len(faces) == 0 {
-		ui = font.Font{Typeface: "Go"}
-		faces = append(faces, gofont.Collection()...)
-	}
-	symFaces := embeddedSymbolFaces()
-	faces = append(faces, symFaces...)
-
 	mono := font.Font{Typeface: monoFamily}
 	var monoFaces []font.FontFace
 	if !strings.EqualFold(monoFam, monoFamily) {
@@ -395,31 +436,37 @@ func loadFonts(uiFam, monoFam string, fallback []string) fontSet {
 			errs = append(errs, fmt.Errorf("font.mono_family: %q is not installed; using %s", monoFam, monoFamily))
 		}
 	}
-	for file, ff := range map[string]font.Font{ // the italic is code comments'
-		"JetBrainsMonoNerdFont-Regular.ttf": {Weight: font.Normal},
-		"JetBrainsMonoNerdFont-Bold.ttf":    {Weight: font.Bold},
-		"JetBrainsMonoNerdFont-Italic.ttf":  {Style: font.Italic},
-	} {
-		if mono.Typeface != monoFamily {
-			break
+	// The files below parse at once, each into its own slot, so the order
+	// of the faces stays fixed.
+	var geist, symFaces, emoji []font.FontFace
+	jb := make([][]font.FontFace, len(monoFiles))
+	var wg sync.WaitGroup
+	if ui.Typeface == uiFamily {
+		wg.Go(func() { geist = embeddedGeistFaces() })
+	}
+	wg.Go(func() { symFaces = embeddedSymbolFaces() })
+	if mono.Typeface == monoFamily {
+		for i, m := range monoFiles {
+			m.font.Typeface = monoFamily
+			wg.Go(func() { jb[i] = fileFace(monoDir+m.file, m.font) })
 		}
-		b, err := os.ReadFile(monoDir + file)
-		if err != nil {
-			continue
-		}
-		f, err := opentype.Parse(b)
-		if err != nil {
-			log.Printf("theme: %q: %q", file, err)
-			continue
-		}
-		ff.Typeface = monoFamily
-		monoFaces = append(monoFaces, font.FontFace{Font: ff, Face: f})
+	}
+	wg.Go(func() { emoji = fileFace(emojiFile, font.Font{Typeface: emojiFamily}) })
+	wg.Wait()
+
+	faces = append(faces, geist...)
+	if len(faces) == 0 {
+		ui = font.Font{Typeface: "Go"}
+	}
+	faces = append(faces, symFaces...)
+	for _, fs := range jb {
+		monoFaces = append(monoFaces, fs...)
 	}
 	if len(monoFaces) == 0 {
 		mono = font.Font{Typeface: "Go Mono"}
-		if ui.Typeface != "Go" {
-			monoFaces = gofont.Collection()
-		}
+		monoFaces = goFallback(true)
+	} else if ui.Typeface == "Go" {
+		faces = append(faces, gofont.Regular()...)
 	}
 	faces = append(faces, monoFaces...)
 	for _, fb := range fallback {
@@ -431,17 +478,13 @@ func loadFonts(uiFam, monoFam string, fallback []string) fontSet {
 		faces = append(faces, fs...)
 		mono.Typeface += font.Typeface(", " + fb)
 	}
-	if b, err := os.ReadFile(emojiFile); err == nil {
-		if f, err := opentype.Parse(b); err == nil {
-			faces = append(faces, font.FontFace{Font: font.Font{Typeface: emojiFamily}, Face: f})
-			mono.Typeface += ", " + emojiFamily
-		} else {
-			log.Printf("theme: emoji: %q", err)
-		}
+	if len(emoji) > 0 {
+		faces = append(faces, emoji...)
+		mono.Typeface += ", " + emojiFamily
 	}
 	// why: Gio falls back only to faces of the asked weight, and the
-	// fallbacks lack some of the UI's four (JetBrains Mono has Regular and
-	// Bold, the Go fonts' Bold reads as SemiBold), so a title drew a box for
+	// fallbacks lack some of the UI's four (JetBrains Mono and Go Mono have
+	// Regular and Bold, Go only Regular), so a title drew a box for
 	// a glyph the UI font lacks, such as omp's "π". Each missing weight
 	// borrows the family's nearest one.
 	have := map[font.Font]bool{}

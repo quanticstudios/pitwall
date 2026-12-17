@@ -20,6 +20,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/app"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 // binName is this binary's name: the desktop pitwall, with its window.
@@ -84,6 +85,10 @@ func runGUI(session string) error {
 		app.HandOff = handOffSelf
 	}
 	app.NoteFirstRun() // before the daemon starts and saves its state
+	// why: the first frame parses the fonts (~30 ms with the font index);
+	// this does it while the daemon answers. Raising another window returns
+	// without waiting for it.
+	go preloadFonts()
 	conn, initial, err := guiDial(session, false)
 	var b *backend
 	var refused incompatible
@@ -104,6 +109,9 @@ func runGUI(session string) error {
 		if raise && os.Getenv("PITWALL_ATTACH") == "" {
 			return conn.Send(proto.FocusSession{SessionID: target.ID})
 		}
+		// After the raise: the scan rewrites the font index, and an exit
+		// mid-write would leave it truncated.
+		go theme.SystemFonts()
 		b = newBackend(conn, target.ID)
 		b.state, b.hasState, b.link.Level, b.link.Build = initial.State, true, initial.Level, initial.Build
 		go b.recvLoop()
@@ -124,6 +132,13 @@ func runGUI(session string) error {
 	err = app.Run(ab)
 	log.Printf("window closed: %s", outcome(err))
 	return err
+}
+
+// preloadFonts parses the configured fonts into theme's cache, where the
+// window's own theme.New finds them.
+func preloadFonts() {
+	s, _ := config.Load()
+	theme.New(s.Theme, s.Font)
 }
 
 // handOffSelf moves the daemon's panes to this binary's daemon, their

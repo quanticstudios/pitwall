@@ -125,7 +125,7 @@ func (t *Transcript) buildLedgerRows(gtx layout.Context, d *cdraw) {
 			t.reportRows(d.s, &reps, b.lo)
 		}
 		if bi > 0 && t.blocks[bi-1].turn != "" && t.blocks[bi-1].turn != b.turn && stopped[t.blocks[bi-1].turn] {
-			t.rows = append(t.rows, trow{tail: d.interrupted, inTurn: true})
+			t.rows = append(t.rows, trow{seg: segInterrupted, inTurn: true})
 		}
 		for ; k < len(t.done) && t.done[k].at <= b.lo; k++ {
 			t.resRowLedger(gtx, block{}, &t.done[k])
@@ -195,23 +195,55 @@ func (t *Transcript) buildLedgerRows(gtx layout.Context, d *cdraw) {
 		lastTurnFrom, lastTurnOpen, lastTurnStart = b.from, true, turnStart
 	}
 	if n := len(t.blocks); n > 0 && stopped[t.blocks[n-1].turn] {
-		t.rows = append(t.rows, trow{tail: d.interrupted, inTurn: true})
+		t.rows = append(t.rows, trow{seg: segInterrupted, inTurn: true})
 	}
 	for ; k < len(t.done); k++ {
 		t.resRowLedger(gtx, block{}, &t.done[k])
 	}
 	t.reportRows(d.s, &reps, len(d.s.Content))
+	for i := range t.rows {
+		t.rows[i].gap = ledgerRowGap(t.rows, i)
+		t.rows[i].rank = rowRank(t.rows, i)
+	}
+	t.ledgerEnd = ledgerEnd{
+		open:   lastTurnOpen,
+		start:  lastTurnStart,
+		gutter: turnHasGutter[lastTurnFrom],
+		inTurn: len(t.rows) > 0 && t.rows[len(t.rows)-1].inTurn,
+	}
+	t.headlineRows(gtx, d.s)
+	t.baseLen = len(t.rows)
+}
+
+// ledgerEnd is what the tail rows' gutter and gap need to know of the
+// base rows' end, kept with them across frames.
+type ledgerEnd struct {
+	open   bool      // the last block was a turn's or a question's
+	start  time.Time // that turn's start
+	gutter bool      // that turn's rows already have the agent gutter
+	inTurn bool      // the last base row, before headlines folded it, sits in a turn
+}
+
+// attachLedgerTail appends this frame's tail widgets (requests, limits,
+// errors) to the cached Ledger base rows.
+func (t *Transcript) attachLedgerTail(d *cdraw) {
+	clear(t.rows[t.baseLen:])
+	t.rows = t.rows[:t.baseLen]
 	tailStart := len(t.rows)
 	for _, w := range d.tail() {
 		t.rows = append(t.rows, trow{tail: w, inTurn: true})
 	}
+	if len(t.rows) == tailStart {
+		return
+	}
+	e := t.ledgerEnd
 	// If tail rows open an agent response that had no visible items yet (for
 	// example an approval after a prompt or hidden tool calls), give the first
 	// tail row the agent gutter with the turn's start time.
-	if len(t.rows) > tailStart && (!lastTurnOpen || !turnHasGutter[lastTurnFrom]) {
+	if !e.open || !e.gutter {
 		when := time.Time{}
-		if lastTurnOpen {
-			when = lastTurnStart
+		if e.open {
+			when = e.start
 		}
 		if when.IsZero() {
 			when = parseTime(d.s.UpdatedAt)
@@ -223,11 +255,20 @@ func (t *Transcript) buildLedgerRows(gtx layout.Context, d *cdraw) {
 		t.rows[tailStart].gutterAt = when
 		t.rows[tailStart].divider = tailStart > 0
 	}
-	for i := range t.rows {
+	for i := tailStart; i < len(t.rows); i++ {
 		t.rows[i].gap = ledgerRowGap(t.rows, i)
 		t.rows[i].rank = rowRank(t.rows, i)
 	}
-	t.headlineRows(gtx, d.s)
+	if i := tailStart; i > 0 {
+		// The gap above the first tail row reads the base row before
+		// headlines folded it, then clears a folded headline.
+		r := &t.rows[i]
+		prev := trow{inTurn: e.inTurn}
+		r.gap = ledgerRowGap([]trow{prev, *r}, 1)
+		if p := &t.rows[i-1]; p.seg == segHeadline && !p.open {
+			r.gap = max(r.gap, theme.SpaceS)
+		}
+	}
 }
 
 func (t *Transcript) resRowLedger(gtx layout.Context, b block, r *resolved) {
@@ -247,7 +288,9 @@ func ledgerItemTime(s *session.Snapshot, i int) time.Time {
 }
 
 // ledgerPromptRow is whether r is a user prompt's row.
-func ledgerPromptRow(r *trow) bool { return r.tail == nil && r.res == nil && r.b.kind == blockPrompt }
+func ledgerPromptRow(r *trow) bool {
+	return r.tail == nil && r.seg != segInterrupted && r.res == nil && r.b.kind == blockPrompt
+}
 
 // ledgerRowGap is the space above row i in Ledger.
 func ledgerRowGap(rows []trow, i int) unit.Dp {
@@ -673,7 +716,7 @@ func (d *cdraw) ledgerRowFirstLineH(gtx layout.Context, r *trow) int {
 	if r.tail == nil && r.res == nil && r.seg == segItem {
 		return gtx.Dp(rowH)
 	}
-	if r.tail != nil {
+	if r.tail != nil || r.seg == segInterrupted {
 		return gtx.Dp(hit)
 	}
 	if r.seg == segTurn {
