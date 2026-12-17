@@ -1,6 +1,7 @@
 package term
 
 import (
+	"bytes"
 	"image"
 	"regexp"
 	"strings"
@@ -73,6 +74,37 @@ func openable(u string) bool {
 // found in the text between them. buf is scratch space; both are returned
 // for reuse.
 func rowLinks(dst []link, buf []byte, cells []vt.Cell) ([]link, []byte) {
+	dst = oscLinks(dst, cells)
+
+	// The row as text with one byte per column: wide and non-ASCII cells
+	// and OSC 8 cells become a byte no URL contains, so a byte offset is a
+	// column.
+	buf = buf[:0]
+	for _, c := range cells {
+		b := byte(0)
+		if len(c.Content) == 1 && c.Link == "" {
+			b = c.Content[0]
+		}
+		buf = append(buf, b)
+	}
+	// Most rows have no link: look before copying the row to a string.
+	url := bytes.Contains(buf, []byte("://")) || bytes.Contains(buf, []byte("www.")) || bytes.Contains(buf, []byte("WWW."))
+	md := bytes.Contains(buf, []byte(".md")) || bytes.Contains(buf, []byte(".MD")) || bytes.Contains(buf, []byte(".markdown"))
+	if !url && !md {
+		return dst, buf
+	}
+	s := string(buf)
+	if url {
+		dst = textURLs(dst, s)
+	}
+	if md {
+		dst = mdPaths(dst, s)
+	}
+	return dst, buf
+}
+
+// oscLinks appends the OSC 8 runs on one row to dst.
+func oscLinks(dst []link, cells []vt.Cell) []link {
 	for x := 0; x < len(cells); {
 		u := cells[x].Link
 		if u == "" {
@@ -88,26 +120,7 @@ func rowLinks(dst []link, buf []byte, cells []vt.Cell) ([]link, []byte) {
 		}
 		x = k
 	}
-
-	// The row as text with one byte per column: wide and non-ASCII cells
-	// and OSC 8 cells become a byte no URL contains, so a byte offset is a
-	// column.
-	buf = buf[:0]
-	for _, c := range cells {
-		b := byte(0)
-		if len(c.Content) == 1 && c.Link == "" {
-			b = c.Content[0]
-		}
-		buf = append(buf, b)
-	}
-	s := string(buf)
-	if strings.Contains(s, "://") || strings.Contains(s, "www.") || strings.Contains(s, "WWW.") {
-		dst = textURLs(dst, s)
-	}
-	if strings.Contains(s, ".md") || strings.Contains(s, ".MD") || strings.Contains(s, ".markdown") {
-		dst = mdPaths(dst, s)
-	}
-	return dst, buf
+	return dst
 }
 
 // mdPaths appends the markdown paths in s that no link in dst covers.

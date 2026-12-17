@@ -95,16 +95,33 @@ type glyphKey struct {
 
 // glyph shapes and rasterizes grapheme s in style f, centered in its width
 // cells and snapped to whole pixels so fallback glyphs of other widths stay
-// on the grid. Results are cached for the View's lifetime at this size.
+// on the grid. Results are cached at this size, maxGlyphs at a time: a
+// full cache becomes the last generation, and what is still drawn moves
+// back from it, so a long-lived pane keeps at most twice that.
 func (v *View) glyph(f uint8, s string, width int) *glyphImg {
 	k := glyphKey{f | uint8(width)<<2, s}
 	if g, ok := v.glyphs[k]; ok {
 		return g
 	}
-	g := v.rasterize(f, s, width)
+	g, ok := v.oldGlyphs[k]
+	if !ok {
+		g = v.rasterize(f, s, width)
+	}
+	if len(v.glyphs) >= maxGlyphs {
+		old := v.oldGlyphs
+		if old == nil {
+			old = map[glyphKey]*glyphImg{}
+		}
+		clear(old)
+		v.glyphs, v.oldGlyphs = old, v.glyphs
+	}
 	v.glyphs[k] = g
 	return g
 }
+
+// maxGlyphs is the glyph cache's generation size: far more than a pane of
+// text and its styles use.
+var maxGlyphs = 4096 // a var for tests
 
 func (v *View) rasterize(f uint8, s string, width int) *glyphImg {
 	runes := []rune(s)

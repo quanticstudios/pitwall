@@ -42,6 +42,10 @@ func TestRowLinks(t *testing.T) {
 		{`C:\repo\README.md`, []string{`0-17 C:\repo\README.md`}},
 		{"see C:/repo/README.md:3.", []string{"4-23 C:/repo/README.md:3"}},
 		{`at .\docs\a.md and AC:\x.md`, []string{`3-14 .\docs\a.md`}},
+		// No ':', '/' or '@' in either: a byte check for those before
+		// parsing the row would miss them.
+		{"www.example.com", []string{"0-15 https://www.example.com"}},
+		{"README.md", []string{"0-9 README.md"}},
 	} {
 		var got []string
 		ls, _ := rowLinks(nil, nil, grid(tc.line).Cells)
@@ -228,5 +232,51 @@ func TestCtrlReleaseInOtherPane(t *testing.T) {
 	frame()
 	if hov.hoverOn {
 		t.Error("hover kept after Ctrl went up in the focused pane")
+	}
+}
+
+// TestOSCLinkHoverRows checks Ctrl over an OSC 8 link lights its target on
+// every row it is on, and no text URL on another row.
+func TestOSCLinkHoverRows(t *testing.T) {
+	var r input.Router
+	v := &View{Links: true}
+	th := testTheme()
+	g := grid("docs here", "docs again", "see https://x.test")
+	for _, y := range []int{0, 1} {
+		for x := range 4 {
+			g.Cells[y*g.Cols+x].Link = "https://o.test"
+		}
+	}
+	frame := func(evs ...event.Event) {
+		r.Queue(evs...)
+		gtx := testContext(image.Pt(400, 300))
+		gtx.Source = r.Source()
+		v.Layout(gtx, th, g, vt.Modes{}, true)
+		r.Frame(gtx.Ops)
+	}
+	keys := func() []uint64 {
+		var ks []uint64
+		for k := range v.prev {
+			ks = append(ks, k)
+		}
+		return ks
+	}
+	frame()
+	frame()
+	rest := keys()
+	pad := float32(testContext(image.Pt(1, 1)).Dp(padding))
+	frame(pointer.Event{Kind: pointer.Move, Position: f32.Pt(pad+float32(v.cell.X)+1, pad+1), Modifiers: key.ModCtrl})
+	if !v.hoverOn || !v.hover.osc {
+		t.Fatalf("Ctrl hover: %v %+v", v.hoverOn, v.hover)
+	}
+	hot := keys()
+	same := 0
+	for _, k := range hot {
+		if slices.Contains(rest, k) {
+			same++
+		}
+	}
+	if len(hot) != 3 || same != 1 {
+		t.Errorf("row keys at rest %v, hovered %v: want both link rows changed, the third kept", rest, hot)
 	}
 }

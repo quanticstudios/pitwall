@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Linux: with `theme = "system"`, a desktop portal that never answers no longer stalls theme resolution. Pitwall gives up after 1 second and treats the scheme as unknown, as it does without a session bus. (ENG-3921)
+- Rendering: content at full opacity (the whole window at rest, settled rows and cards) no longer draws through an offscreen GPU layer, nested fades share layer pages, styled text found in the layout cache allocates nothing, contrast checks use a lookup table, and terminal panes parse link text only on the hovered row and cap their glyph cache.
 
 ## v0.6.2
 
