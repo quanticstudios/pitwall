@@ -721,10 +721,10 @@ func TestRestoreAsksEachRepoRootOnce(t *testing.T) {
 		mu.Lock()
 		calls[path]++
 		inFlight++
-		peak = max(peak, inFlight)
-		if peak == len(dirs) {
+		if peak < len(dirs) && inFlight == len(dirs) {
 			close(all)
 		}
+		peak = max(peak, inFlight)
 		mu.Unlock()
 		select { // why: a call waits for the others, so calls made one by one never reach the peak
 		case <-all:

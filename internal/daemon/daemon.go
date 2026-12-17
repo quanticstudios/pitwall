@@ -564,16 +564,16 @@ func Defaults() Options {
 func (d *Daemon) restoreRepoRoots() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var paths []string
+	paths := map[string]int{}
 	for _, w := range d.st.Workspaces {
-		if !slices.Contains(paths, w.Path) {
-			paths = append(paths, w.Path)
+		if _, ok := paths[w.Path]; !ok {
+			paths[w.Path] = len(paths)
 		}
 	}
 	roots := make([]string, len(paths))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8) // why: one git process per folder; a long tab list must not start hundreds
-	for i, path := range paths {
+	for path, i := range paths {
 		wg.Go(func() {
 			sem <- struct{}{}
 			roots[i] = d.repoRoot(ctx, path)
@@ -582,7 +582,7 @@ func (d *Daemon) restoreRepoRoots() {
 	}
 	wg.Wait()
 	for i := range d.st.Workspaces {
-		d.st.Workspaces[i].RepoRoot = roots[slices.Index(paths, d.st.Workspaces[i].Path)]
+		d.st.Workspaces[i].RepoRoot = roots[paths[d.st.Workspaces[i].Path]]
 	}
 }
 

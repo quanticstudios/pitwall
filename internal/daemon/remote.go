@@ -591,13 +591,11 @@ func cursorMoved(p Pane, from int, a model.Activity) (vt.Grid, bool) {
 // a. It stands while the pane's WriteSeq and the question a asks do.
 // Guarded by d.mu.
 type formRead struct {
-	p        Pane
-	seq      uint64
+	screenVersion
 	a        model.Activity
 	buttons  []string
 	choosing bool
-	pp       *agent.Popup
-	popup    bool
+	popupID  string
 }
 
 // sameAsk reports whether x and y ask the same of the screen: the fields
@@ -605,7 +603,7 @@ type formRead struct {
 // hooks may change the rest, without a new UpdatedAt.
 func sameAsk(x, y model.Activity) bool {
 	return x.UpdatedAt.Equal(y.UpdatedAt) && x.Provider == y.Provider && x.State == y.State &&
-		x.Detail == y.Detail && slices.Equal(x.Options, y.Options)
+		x.Detail == y.Detail && slices.Equal(x.Options, y.Options) && slices.Equal(x.OptionNotes, y.OptionNotes)
 }
 
 // checkForms keeps each waiting agent's Buttons and Menu to what its screen
@@ -624,10 +622,8 @@ func (d *Daemon) checkForms() {
 		waits := a.State == model.StatePendingApproval || a.State == model.StatePlanReady || a.State == model.StateAwaitingInput
 		if p := d.panes[a.PaneID]; p != nil && d.inputs[a.PaneID] != nil && (waits || len(a.Buttons) > 0 || a.Menu) {
 			c := check{p: p, a: a}
-			if r, ok := d.live.formReads[a.PaneID]; ok && r.p == p && sameAsk(r.a, a) {
-				if seq, ok := paneWriteSeq(p); ok && seq == r.seq {
-					c.read = &r
-				}
+			if r, ok := d.live.formReads[a.PaneID]; ok && sameAsk(r.a, a) && r.current(p) {
+				c.read = &r
 			}
 			keep[a.PaneID] = true
 			checks = append(checks, c)
@@ -642,32 +638,33 @@ func (d *Daemon) checkForms() {
 	for _, c := range checks {
 		r := c.read
 		if r == nil {
-			r = &formRead{p: c.p, a: c.a}
-			var ok bool
-			r.seq, ok = paneWriteSeq(c.p) // before the snapshot: a write during it moves the next read
-			g := c.p.Snapshot()
+			r = &formRead{a: c.a}
+			g := r.snapshot(c.p)
 			for _, o := range agent.Offers(c.a, g) {
 				r.buttons = append(r.buttons, o.Label)
 			}
 			r.choosing = agent.Choosing(c.a.Provider, g)
-			r.pp, r.popup = waitingPopup(c.a, g)
-			if !ok {
-				r.p = nil // no WriteSeq: never reused
+			if pp, ok := waitingPopup(c.a, g); ok {
+				r.popupID = pp.Ident()
 			}
 		}
-		buttons, pp, popup := r.buttons, r.pp, r.popup
+		buttons := r.buttons
 		menu := c.a.State == model.StateAwaitingInput && (formAnnounced(c.a) || r.choosing)
 		d.mu.Lock()
-		if c.read == nil && r.p != nil && d.panes[c.a.PaneID] == c.p {
+		if d.panes[c.a.PaneID] != c.p {
+			d.mu.Unlock()
+			continue
+		}
+		if c.read == nil && r.hasSeq {
 			if d.live.formReads == nil {
 				d.live.formReads = map[string]formRead{}
 			}
 			d.live.formReads[c.a.PaneID] = *r
 		}
 		// why: the screen was read outside d.mu; a newer activity waits for its own read.
-		if i := d.activityIndex(c.a.PaneID); i >= 0 && d.st.Activities[i].UpdatedAt.Equal(c.a.UpdatedAt) {
-			if popup {
-				d.notePopup(&d.st.Activities[i], pp.Ident())
+		if i := d.activityIndex(c.a.PaneID); i >= 0 && sameAsk(d.st.Activities[i], c.a) {
+			if r.popupID != "" {
+				d.notePopup(&d.st.Activities[i], r.popupID)
 			}
 			if a := &d.st.Activities[i]; !slices.Equal(a.Buttons, buttons) || a.Menu != menu {
 				a.Buttons, a.Menu = buttons, menu

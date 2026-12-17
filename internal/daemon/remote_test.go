@@ -789,6 +789,21 @@ func TestCheckFormsReusesStillScreen(t *testing.T) {
 	if a := read(); !slices.Equal(a.Buttons, q.Options) || !a.Menu {
 		t.Fatalf("from the kept read: %+v", a)
 	}
+	// The labels still match, but the screen lacks the new option note.
+	d.mu.Lock()
+	d.st.Activities[d.activityIndex("a")].OptionNotes = []string{"red", ""}
+	d.mu.Unlock()
+	d.checkForms()
+	if a := read(); len(a.Buttons) != 0 {
+		t.Fatalf("buttons kept for different option notes: %+v", a)
+	}
+	d.mu.Lock()
+	d.st.Activities[d.activityIndex("a")].OptionNotes = nil
+	d.mu.Unlock()
+	d.checkForms()
+	if a := read(); !slices.Equal(a.Buttons, q.Options) {
+		t.Fatalf("buttons missing after notes cleared: %+v", a)
+	}
 	// Another question, same screen, same UpdatedAt.
 	d.mu.Lock()
 	d.st.Activities[d.activityIndex("a")].Detail = "Which color do you prefer?"

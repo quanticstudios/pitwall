@@ -84,17 +84,7 @@ func (p *screenPatterns) readCommonScreen(claudeEmptyPlan bool, g vt.Grid, trace
 
 func (rules *screenPatterns) readScreenOf(p model.Provider, g vt.Grid, trace *ScreenTrace) Screen {
 	if _, ok := rules.Providers[p]; ok {
-		if p == model.ProviderAntigravity && (agyMenuHint(g) || ReadQuestion(model.ProviderAntigravity, g) != nil) {
-			return ScreenForm
-		}
-		switch rules.stateOf(p, g, trace) {
-		case model.StatePendingApproval, model.StatePlanReady, model.StateAwaitingInput:
-			return ScreenForm
-		case model.StateWorking:
-			return ScreenBusy
-		default:
-			return ScreenNone
-		}
+		return screenFromState(p, g, rules.stateOf(p, g, trace))
 	}
 	if p == model.ProviderClaude || p == model.ProviderCodex || p == model.ProviderPi {
 		return rules.readScreenFor(p, g, trace)
@@ -171,17 +161,22 @@ func StateOf(p model.Provider, g vt.Grid) model.AgentState {
 // screen g in one read of the rules.
 func ScrapeScreen(p model.Provider, g vt.Grid) (Screen, ScreenTrace, string) {
 	trace := ExplainScreen(p, g)
-	scr := ScreenNone
-	switch {
-	case trace.State == model.StateWorking:
-		scr = ScreenBusy
-	case trace.State != "":
-		scr = ScreenForm
-	case p == model.ProviderAntigravity && agyMenuHint(g):
-		// why: readScreenOf counts agy's own menus as a form; stateOf has no state for them.
-		scr = ScreenForm
+	return screenFromState(p, g, trace.State), trace, ScreenDetail(p, trace.State, g)
+}
+
+func screenFromState(p model.Provider, g vt.Grid, state model.AgentState) Screen {
+	// Antigravity's menu covers the working indicator underneath it.
+	if p == model.ProviderAntigravity && agyMenuHint(g) {
+		return ScreenForm
 	}
-	return scr, trace, ScreenDetail(p, trace.State, g)
+	switch state {
+	case model.StatePendingApproval, model.StatePlanReady, model.StateAwaitingInput:
+		return ScreenForm
+	case model.StateWorking:
+		return ScreenBusy
+	default:
+		return ScreenNone
+	}
 }
 
 // ScreenDetail extracts a concise detail for a waiting state read off agent

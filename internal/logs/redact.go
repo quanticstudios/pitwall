@@ -9,22 +9,28 @@ import (
 // Redacted replaces every secret Redact finds.
 const Redacted = "[redacted]"
 
-// secretName is a variable or field name that usually holds a secret.
-const secretName = `[A-Za-z0-9_.-]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|APIKEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|AUTH|COOKIE|SESSION_?ID|CLIENT_?SECRET|DSN)[A-Za-z0-9_.-]*`
+// These literal alternatives also drive the fast check before each regexp.
+// A name can contain a word anywhere, so "secret" covers CLIENT_SECRET too.
+const (
+	secretNames   = "secret|token|password|passwd|passphrase|apikey|api_key|accesskey|access_key|privatekey|private_key|credential|auth|cookie|sessionid|session_id|dsn"
+	secretFlags   = "password|passwd|token|secret|api-key|apikey|access-key|auth"
+	secretHeaders = "authorization|cookie|set-cookie|x-api-key|api-key"
+	authSchemes   = "bearer|basic"
+)
 
 // pattern is one shape of secret: its match, or the group named "v" in it,
 // becomes Redacted.
 type pattern struct {
 	re *regexp.Regexp
 	v  int // the "v" group, -1 for the whole match
-	// any are lower-case words one of which every match holds; text holding
+	// words are lower-case words one of which every match holds; text holding
 	// none skips the regexp, the slow part.
-	any []string
+	words []string
 }
 
-func pat(any []string, expr string) pattern {
+func pat(words []string, expr string) pattern {
 	re := regexp.MustCompile(expr)
-	return pattern{re, re.SubexpIndex("v"), any}
+	return pattern{re, re.SubexpIndex("v"), words}
 }
 
 // patterns are applied in order.
@@ -32,14 +38,14 @@ var patterns = []pattern{
 	// PEM private keys, closed or cut off.
 	pat([]string{"-----begin"}, `-----BEGIN[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?s:.*?)(-----END[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)`),
 	// Authorization and cookie headers: the rest of the line.
-	pat([]string{"authorization", "cookie", "api-key"}, `(?i)\b(?:proxy-)?(?:authorization|cookie|set-cookie|x-api-key|api-key)\s*:\s*(?P<v>[^\r\n]+)`),
+	pat(strings.Split(secretHeaders, "|"), `(?i)\b(?:proxy-)?(?:`+secretHeaders+`)\s*:\s*(?P<v>[^\r\n]+)`),
 	// Bearer and Basic tokens anywhere.
-	pat([]string{"bearer", "basic"}, `(?i)\b(?:bearer|basic)\s+(?P<v>[A-Za-z0-9._~+/=-]{8,})`),
+	pat(strings.Split(authSchemes, "|"), `(?i)\b(?:`+authSchemes+`)\s+(?P<v>[A-Za-z0-9._~+/=-]{8,})`),
 	// KEY=value and "key": "value" with a secret-looking name. A quoted
 	// value may span lines and may be cut off.
-	pat([]string{"secret", "token", "passw", "passphrase", "apikey", "api_key", "accesskey", "access_key", "privatekey", "private_key", "credential", "auth", "cookie", "sessionid", "session_id", "dsn"}, `(?i)(?:^|[^A-Za-z0-9_])["']?`+secretName+`["']?\s*(?:=|:=|:)\s*(?P<v>"(?:[^"\\]|\\[\s\S])*(?:"|\z)|'[^']*(?:'|\z)|[^\s"',;}]+)`),
+	pat(strings.Split(secretNames, "|"), `(?i)(?:^|[^A-Za-z0-9_])["']?[A-Za-z0-9_.-]*(?:`+secretNames+`)[A-Za-z0-9_.-]*["']?\s*(?:=|:=|:)\s*(?P<v>"(?:[^"\\]|\\[\s\S])*(?:"|\z)|'[^']*(?:'|\z)|[^\s"',;}]+)`),
 	// Command-line flags such as --password=x or --token x.
-	pat([]string{"passw", "token", "secret", "api-key", "apikey", "access-key", "auth"}, `(?i)--?(?:password|passwd|token|secret|api-key|apikey|access-key|auth)(?:=|\s+)(?P<v>"(?:[^"\\]|\\[\s\S])*(?:"|\z)|'[^']*(?:'|\z)|[^\s"']+)`),
+	pat(strings.Split(secretFlags, "|"), `(?i)--?(?:`+secretFlags+`)(?:=|\s+)(?P<v>"(?:[^"\\]|\\[\s\S])*(?:"|\z)|'[^']*(?:'|\z)|[^\s"']+)`),
 	// Credentials in URLs.
 	pat([]string{"://"}, `(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]*:(?P<v>[^\s/@]+)@`),
 	// Well-known token shapes.
@@ -67,7 +73,7 @@ func Redact(s string) string {
 	low := strings.ReplaceAll(strings.ToLower(s), "ſ", "s")
 	for _, p := range patterns {
 		// A Redacted put in by an earlier pattern holds none of the words.
-		if !slices.ContainsFunc(p.any, func(w string) bool { return strings.Contains(low, w) }) {
+		if !slices.ContainsFunc(p.words, func(w string) bool { return strings.Contains(low, w) }) {
 			continue
 		}
 		if p.v < 0 {

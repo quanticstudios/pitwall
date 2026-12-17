@@ -61,14 +61,34 @@ type screenWait struct {
 	before *model.Activity
 }
 
+type screenVersion struct {
+	p      Pane
+	seq    uint64
+	hasSeq bool
+}
+
+func (v *screenVersion) snapshot(p Pane) vt.Grid {
+	v.p = p
+	// Read before the snapshot so a concurrent write invalidates the next lookup.
+	v.seq, v.hasSeq = paneWriteSeq(p)
+	return p.Snapshot()
+}
+
+func (v screenVersion) current(p Pane) bool {
+	if v.p != p || !v.hasSeq {
+		return false
+	}
+	seq, ok := paneWriteSeq(p)
+	return ok && seq == v.seq
+}
+
 // scrape is one read of a pane's screen for checkWaiting. It stands while
 // the pane's WriteSeq does: nothing drew on the screen since. Guarded by d.mu.
 // shortcut: a screen-patterns update leaves a still screen's read as it was
 // until the pane next draws; key it on the rules too if that ever matters.
 type scrape struct {
-	p      Pane
+	screenVersion
 	prov   model.Provider
-	seq    uint64
 	g      vt.Grid
 	scr    agent.Screen
 	trace  agent.ScreenTrace
@@ -150,10 +170,8 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 		}
 		keep[sp.ID] = true
 		var read *scrape
-		if r, ok := d.live.scrapes[sp.ID]; ok && r.p == p && r.prov == prov {
-			if seq, ok := paneWriteSeq(p); ok && seq == r.seq {
-				read = &r
-			}
+		if r, ok := d.live.scrapes[sp.ID]; ok && r.prov == prov && r.current(p) {
+			read = &r
 		}
 		checks = append(checks, check{
 			id:       sp.ID,
@@ -182,14 +200,9 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 		// why: only the read is reused; the timers below run every poll, still screen or not.
 		r := c.read
 		if r == nil {
-			r = &scrape{p: c.p, prov: c.prov}
-			var ok bool
-			r.seq, ok = paneWriteSeq(c.p) // before the snapshot: a write during it moves the next read
-			r.g = c.p.Snapshot()
+			r = &scrape{prov: c.prov}
+			r.g = r.snapshot(c.p)
 			r.scr, r.trace, r.detail = agent.ScrapeScreen(c.prov, r.g)
-			if !ok {
-				r.p = nil // no WriteSeq: never reused
-			}
 		}
 		g, scr, trace, detail := r.g, r.scr, r.trace, r.detail
 		screenState := trace.State
@@ -200,7 +213,7 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 			d.mu.Unlock()
 			continue
 		}
-		if c.read == nil && r.p != nil {
+		if c.read == nil && r.hasSeq {
 			if d.live.scrapes == nil {
 				d.live.scrapes = map[string]scrape{}
 			}

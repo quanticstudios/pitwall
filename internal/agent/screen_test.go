@@ -11,7 +11,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
-func screenFixture(t *testing.T, file string) vt.Grid {
+func screenFixture(t testing.TB, file string) vt.Grid {
 	t.Helper()
 	b, err := os.ReadFile("testdata/" + file)
 	if err != nil {
@@ -304,6 +304,10 @@ func TestScrapeScreenMatchesThreePasses(t *testing.T) {
 		model.ProviderGemini, model.ProviderOpenCode, model.ProviderCursor, model.ProviderAmp, model.ProviderAider,
 		model.ProviderAntigravity, model.ProviderTerminal, ""}
 	grids := map[string]vt.Grid{"agy-menu-footer": gridOf(" Select model", " > Gemini 3 Pro", " ↑/↓ navigate · enter select · esc cancel")}
+	grids["agy-menu-while-working"] = gridOf("Switch Model", "> Gemini 4 Neon", "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back", "esc to cancel")
+	if got, _, _ := ScrapeScreen(model.ProviderAntigravity, grids["agy-menu-while-working"]); got != ScreenForm {
+		t.Errorf("Antigravity menu over work: screen %v, want form", got)
+	}
 	for _, f := range files {
 		grids[f] = screenFixture(t, filepath.Base(f))
 	}

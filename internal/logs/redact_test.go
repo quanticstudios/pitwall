@@ -7,6 +7,21 @@ import (
 
 // TestRedact removes each secret shape from text an agent or a program wrote.
 func TestRedact(t *testing.T) {
+	// Check tokens alone so a nearby header or assignment cannot hide a missed match.
+	for _, token := range []string{
+		"sk-" + strings.Repeat("a", 16), "pk-live-" + strings.Repeat("a", 16), "rk-test-" + strings.Repeat("a", 16),
+		"sk_live_" + strings.Repeat("a", 16), "pk_test_" + strings.Repeat("a", 16), "rk_live_" + strings.Repeat("a", 16),
+		"ghp_" + strings.Repeat("a", 20), "gho_" + strings.Repeat("a", 20), "ghu_" + strings.Repeat("a", 20),
+		"ghs_" + strings.Repeat("a", 20), "ghr_" + strings.Repeat("a", 20), "github_pat_" + strings.Repeat("a", 20),
+		"glpat-" + strings.Repeat("a", 20), "xoxr-" + strings.Repeat("a", 10),
+		"AKIAABCDEFGHIJKLMNOP", "ASIAABCDEFGHIJKLMNOP", "AIza" + strings.Repeat("a", 35),
+		"npm_" + strings.Repeat("a", 36), "eyKabcdefghij.eyabcdefghij.abcdefghij",
+		"ts-" + strings.Repeat("a", 24), "tskey-" + strings.Repeat("a", 16),
+	} {
+		if got := Redact(token); got != Redacted {
+			t.Errorf("Redact(%q) = %q", token, got)
+		}
+	}
 	secrets := []string{
 		"sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx",
 		"ghp_abcdefghijklmnopqrstuvwxyz0123",
