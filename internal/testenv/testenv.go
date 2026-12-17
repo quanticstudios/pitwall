@@ -53,6 +53,7 @@ func Main(m *testing.M, setup ...func()) {
 	// reads HOME for its global config.
 	if runtime.GOOS != "windows" {
 		env["HOME"] = filepath.Join(dir, "home")
+		env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + filepath.Join(dir, "dbus") // a dead bus: the desktop's portal can hang the appearance query
 		if err := os.Mkdir(env["HOME"], 0o700); err != nil {
 			fmt.Fprintln(os.Stderr, "testenv:", err)
 			os.Exit(1)
