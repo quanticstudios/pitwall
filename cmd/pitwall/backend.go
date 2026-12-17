@@ -159,7 +159,19 @@ var (
 	_ app.WorkspaceImager = (*backend)(nil)
 	_ app.SendReporter    = (*backend)(nil)
 	_ app.Snapshotter     = (*backend)(nil)
+	_ app.ChatRedrawer    = (*backend)(nil)
 )
+
+// ChatRedraw implements app.ChatRedrawer. A subscribed chat's pushes wake
+// the window; it is drawn within chatShown only so chatIdle keeps it.
+func (b *backend) ChatRedraw(id string) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c := b.chats[id]; c != nil && c.sub && !c.stale && b.link.Level >= proto.SubscribeLevel {
+		return chatShown / 2
+	}
+	return app.ChatPoll
+}
 
 func (b *backend) State() model.State {
 	b.mu.Lock()

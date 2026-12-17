@@ -139,6 +139,7 @@ var (
 	_ app.ClipboardHoster = (*multi)(nil)
 	_ app.DevProxier      = (*multi)(nil)
 	_ app.Snapshotter     = (*multi)(nil)
+	_ app.ChatRedrawer    = (*multi)(nil)
 )
 
 // hostDial is one host of a multi and how to reach its daemon.
@@ -1392,6 +1393,14 @@ func (m *multi) Chat(id string) (session.Snapshot, bool) {
 		return h.b.Chat(id)
 	}
 	return session.Snapshot{}, false
+}
+
+// ChatRedraw answers from the backend of the host that owns chat id.
+func (m *multi) ChatRedraw(id string) time.Duration {
+	if h := m.of(id); h != nil {
+		return h.b.ChatRedraw(id)
+	}
+	return app.ChatPoll
 }
 
 // ChatSuggestion answers from the backend of the host that owns chat id.

@@ -30,6 +30,7 @@ takes `--dry-run`.
 - Terminal: panes take in output faster, since a new line at the bottom now moves whole rows instead of copying every cell of the screen.
 - The test suite runs faster: the release drill serves its archives uncompressed and cached, the end-to-end tests build pitwall once, and four click tests find their buttons in fewer frames.
 - Release binaries are about a quarter smaller: they no longer carry debug symbols. On Linux amd64 the desktop pitwall goes from 75.6 MB to 55.8 MB and pitwall-core from 53.1 MB to 37.4 MB.
+- Performance: a window showing other hosts no longer re-merges every host's state on each terminal frame, a live chat with pushed updates redraws every 500 ms instead of 150 ms, and a sidebar icon whose color eases draws about 20x faster.
 
 ## v0.6.2
 
