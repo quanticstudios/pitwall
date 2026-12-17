@@ -79,7 +79,7 @@ func Save(path string, s model.State) error {
 			p.SessionID, p.Held = "", false
 		}
 	}
-	data, err := json.MarshalIndent(snapshot{formatVersion, &s}, "", "  ")
+	data, err := json.Marshal(snapshot{formatVersion, &s}) // compact: about a sixth fewer bytes to write than indented
 	if err != nil {
 		return err
 	}
