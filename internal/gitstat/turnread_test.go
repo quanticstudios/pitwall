@@ -7,6 +7,7 @@ import (
 )
 
 func TestCheckpointRetentionKeepsPairedEnds(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	var starts, ends []string
@@ -40,6 +41,7 @@ func TestCheckpointRetentionKeepsPairedEnds(t *testing.T) {
 }
 
 func TestRewindDropsReplayedAndFutureEnds(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	starts := turnsIn(t, dir,
@@ -61,6 +63,7 @@ func TestRewindDropsReplayedAndFutureEnds(t *testing.T) {
 }
 
 func TestEndTurnAtSkipsOldAndMissingCheckpoints(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	starts := turnsIn(t, dir, func() { writeFile(t, dir, "one.txt", "one\n") })

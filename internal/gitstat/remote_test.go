@@ -3,6 +3,7 @@ package gitstat
 import "testing"
 
 func TestCanonicalRemote(t *testing.T) {
+	parallel(t)
 	for in, want := range map[string]string{
 		"git@github.com:Owner/Repo.git":             "https://github.com/Owner/Repo",
 		"ssh://git@GitHub.com:22/owner/repo.git":    "https://github.com/owner/repo",

@@ -35,6 +35,7 @@ func turnsIn(t *testing.T, dir string, edits ...func()) []string {
 // back to turn 1 lists each file with what the rewind does to it, nothing
 // unsaved, and changes no file or ref.
 func TestPlanRewind(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	writeFile(t, dir, "old.txt", "a long enough line to be found as a rename\n")
@@ -77,6 +78,7 @@ func sameChanges(got, want []Change) bool {
 
 // TestRewindRefuses: each refusal leaves every file and ref as it was.
 func TestRewindRefuses(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name  string
@@ -161,6 +163,7 @@ func snap(t *testing.T, dir string) string {
 // returns, also under BackupRef, holds the edit and the turns' files, so
 // git restore from it gets them back.
 func TestRewindStash(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	revs := turnsIn(t, dir,
@@ -205,6 +208,7 @@ func TestRewindStash(t *testing.T) {
 // TestEndTurnDropped: the next checkpoint drops the turn end, so a turn
 // that is running counts nothing after its own checkpoint as covered.
 func TestEndTurnDropped(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	turnsIn(t, dir, func() { writeFile(t, dir, "one.txt", "1\n") })
@@ -228,6 +232,7 @@ func TestEndTurnDropped(t *testing.T) {
 // TestCheckpointNear finds the checkpoint taken nearest a prompt's time,
 // within a few seconds, and none for a time far from every checkpoint.
 func TestCheckpointNear(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	revs := turnsIn(t, dir, func() { writeFile(t, dir, "one.txt", "1\n") })

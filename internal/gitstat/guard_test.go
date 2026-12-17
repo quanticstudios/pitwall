@@ -20,6 +20,7 @@ import (
 // Adapted from tuios (MIT): internal/childproc/git_test.go
 
 func TestCommandEnvKeepsRepositoryGuard(t *testing.T) {
+	parallel(t)
 	p := newProbes(t)
 	repo := t.TempDir()
 	mustPlain(t, repo, "init", "--quiet")
@@ -826,6 +827,7 @@ func TestRemoveWorktreeFailsClosed(t *testing.T) {
 // TestParseConfigRefusesOtherOutput: output not in the form expected must not
 // read as a config with fewer keys.
 func TestParseConfigRefusesOtherOutput(t *testing.T) {
+	parallel(t)
 	entries, err := parseConfig([]byte("local\x00file:c\x00a.b\nv\x00global\x00file:g\x00c.d\x00"))
 	if err != nil || len(entries) != 2 || entries[0].value != "v" || entries[0].origin != "c" || entries[0].trusted || !entries[1].trusted {
 		t.Errorf("parseConfig = %+v, %v", entries, err)
@@ -899,6 +901,7 @@ func TestEnvKeepsWhatIsThePersons(t *testing.T) {
 // TestGuardArgs is where the flags go: after the subcommand, whatever precedes
 // it.
 func TestGuardArgs(t *testing.T) {
+	parallel(t)
 	drivers := []string{"--no-ext-diff", "--no-textconv"}
 	for _, c := range []struct {
 		in, want []string
@@ -918,6 +921,7 @@ func TestGuardArgs(t *testing.T) {
 // TestGitStartsOnlyThroughCommand fails on a git pitwall starts by itself past
 // Command, which would run what a repository's config names.
 func TestGitStartsOnlyThroughCommand(t *testing.T) {
+	parallel(t)
 	raw := regexp.MustCompile(`exec\.Command(Context)?\([^)\n]*"git"`)
 	for _, top := range []string{"../../internal", "../../cmd"} {
 		err := filepath.WalkDir(top, func(path string, d fs.DirEntry, err error) error {

@@ -14,6 +14,7 @@ import (
 // Resolving a remote worker's base uses the same branch preference as a
 // local worktree when a tag and branch share a name.
 func TestCommitPrefersBranch(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	runGit(t, dir, "tag", "release")
 	writeFile(t, dir, "branch.txt", "branch\n")
@@ -53,6 +54,7 @@ func githubRepo(t *testing.T) (dir, bare, pr string) {
 }
 
 func TestWorktreeFrom(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir, bare, pr := githubRepo(t)
 	main := runGit(t, dir, "rev-parse", "main")
@@ -128,6 +130,7 @@ func TestWorktreeFrom(t *testing.T) {
 }
 
 func TestExcludeWorktrees(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 	runGit(t, dir, "init", "--initial-branch=main")
@@ -161,6 +164,7 @@ func TestExcludeWorktrees(t *testing.T) {
 }
 
 func TestRemoveDirtyWorktree(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	path, branch, err := AddWorktree(ctx, dir, "dirty", model.WorktreeFrom{})
@@ -206,6 +210,7 @@ func TestRemoveDirtyWorktree(t *testing.T) {
 }
 
 func TestOrphans(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	var paths []string
@@ -235,6 +240,7 @@ func TestOrphans(t *testing.T) {
 }
 
 func TestSparseConeMode(t *testing.T) {
+	parallel(t)
 	for _, c := range []struct {
 		patterns []string
 		want     bool
@@ -255,6 +261,7 @@ func TestSparseConeMode(t *testing.T) {
 }
 
 func TestAddSparseWorktree(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	for _, f := range []string{

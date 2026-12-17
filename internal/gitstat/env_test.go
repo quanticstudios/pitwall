@@ -10,6 +10,7 @@ import (
 )
 
 func TestInheritedGitDirLeavesRepositoryUntouched(t *testing.T) {
+	parallel(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}

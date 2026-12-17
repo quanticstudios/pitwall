@@ -6,6 +6,7 @@ import (
 )
 
 func TestOriginDefaultBranch(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	if got := OriginDefaultBranch(t.Context(), dir); got != "" {
 		t.Fatalf("with no origin/HEAD: %q, want unknown", got)
@@ -96,6 +97,7 @@ func TestDefaultBranchWithoutRemote(t *testing.T) {
 }
 
 func TestPushed(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	remote := t.TempDir()
 	runGit(t, remote, "init", "--bare")
@@ -126,6 +128,7 @@ func TestPushed(t *testing.T) {
 }
 
 func TestStatsFrom(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	runGit(t, dir, "switch", "-c", "fleet/data")
 	writeFile(t, dir, "data.txt", "one\ntwo\n")
@@ -166,6 +169,7 @@ func TestStatsFrom(t *testing.T) {
 }
 
 func TestCommonDir(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	wt := t.TempDir() + "/linked"
 	runGit(t, dir, "worktree", "add", "-b", "linked", wt)

@@ -465,6 +465,7 @@ func TestGitWrites(t *testing.T) {
 }
 
 func TestCheckPaths(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	outside := longTempDir(t)
 	if runtime.GOOS != "windows" {
@@ -486,6 +487,7 @@ func TestCheckPaths(t *testing.T) {
 }
 
 func TestRefPage(t *testing.T) {
+	parallel(t)
 	refs := Refs{Local: []string{"main", "fix-a", "fix-b"}, Remote: []string{"origin/main", "origin/Fix-c"}}
 	page, next := RefPage(refs, "FIX", 0, 2)
 	if len(page) != 2 || page[0].Name != "fix-a" || next != 2 {

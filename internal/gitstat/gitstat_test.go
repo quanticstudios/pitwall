@@ -73,6 +73,7 @@ func checkStats(t *testing.T, dir string, want model.BranchStats) {
 }
 
 func TestStats(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	checkStats(t, dir, model.BranchStats{MergeStatus: model.MergeUpToDate, Base: "refs/heads/main", DefaultBranch: "main"})
 	runGit(t, dir, "checkout", "-b", "feature")
@@ -100,6 +101,7 @@ func TestStats(t *testing.T) {
 // TestCompare: a branch pushed to an origin off GitHub gets its compare
 // page; one on GitHub, or not pushed, gets none.
 func TestCompare(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	runGit(t, dir, "checkout", "-b", "feature")
 	writeFile(t, dir, "file.txt", "feature\n")
@@ -132,6 +134,7 @@ func TestCompare(t *testing.T) {
 }
 
 func TestMergeConflict(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	runGit(t, dir, "checkout", "-b", "feature")
 	writeFile(t, dir, "file.txt", "feature\ntwo\nthree\n")
@@ -147,6 +150,7 @@ func TestMergeConflict(t *testing.T) {
 }
 
 func TestDefaultRef(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	runGit(t, dir, "checkout", "-b", "feature")
@@ -180,6 +184,7 @@ func TestDefaultRef(t *testing.T) {
 }
 
 func TestWorktrees(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	base := runGit(t, dir, "rev-parse", "HEAD")
@@ -240,6 +245,7 @@ func TestWorktrees(t *testing.T) {
 }
 
 func TestDetachedWorktreePath(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	name := "with space\nwith newline"
@@ -264,6 +270,7 @@ func TestDetachedWorktreePath(t *testing.T) {
 }
 
 func TestBareRepoWorktrees(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	src := repo(t)
 	dir := longTempDir(t)
@@ -280,6 +287,7 @@ func TestBareRepoWorktrees(t *testing.T) {
 }
 
 func TestRepoRootAndErrors(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	sub := filepath.Join(dir, "sub")
@@ -313,6 +321,7 @@ func TestRepoRootAndErrors(t *testing.T) {
 }
 
 func TestRemoveKeepsUnmergedBranch(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	path, branch, err := AddWorktree(ctx, dir, "unmerged", model.WorktreeFrom{})
@@ -342,6 +351,7 @@ func TestRemoveKeepsUnmergedBranch(t *testing.T) {
 // the merge base to the work tree, so a line changed in a commit and back
 // in the work tree counts nowhere and a renamed file shows by its last name.
 func TestFilesMatchStats(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	writeFile(t, dir, "gone.txt", "a\nb\n")
 	writeFile(t, dir, "moved.txt", "1\n2\n3\n4\n5\n6\n7\n8\n")
@@ -417,6 +427,7 @@ func TestFilesMatchStats(t *testing.T) {
 
 // An untracked symlink, or a file over 1 MiB, counts no lines.
 func TestFilesUntrackedLimits(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	writeFile(t, dir, "big.txt", strings.Repeat("x\n", 600<<10))
 	if err := os.Symlink("file.txt", filepath.Join(dir, "link.txt")); err != nil {
@@ -440,6 +451,7 @@ func TestFilesUntrackedLimits(t *testing.T) {
 // committed and uncommitted, untracked included, and Conflicts tells two
 // branches touching one file apart from two that conflict in it.
 func TestChangedAndConflicts(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	runGit(t, dir, "checkout", "-b", "a")
@@ -478,6 +490,7 @@ func TestChangedAndConflicts(t *testing.T) {
 }
 
 func TestMergeTreeCache(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	dir := repo(t)
 	runGit(t, dir, "checkout", "-b", "feature")
