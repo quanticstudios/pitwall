@@ -27,6 +27,7 @@ takes `--dry-run`.
 - Linux: with `theme = "system"`, a desktop portal that never answers no longer stalls theme resolution. Pitwall gives up after 1 second and treats the scheme as unknown, as it does without a session bus. (ENG-3921)
 - Rendering: content at full opacity (the whole window at rest, settled rows and cards) no longer draws through an offscreen GPU layer, nested fades share layer pages, styled text found in the layout cache allocates nothing, contrast checks use a lookup table, and terminal panes parse link text only on the hovered row and cap their glyph cache.
 - Faster start for every pitwall command and hook: the screen patterns' self-check no longer runs at startup (about 600 MB of allocations each time). A chat that shows a reply still streaming reads the screen with about 94% fewer allocations, and reads it once per update instead of several times.
+- Terminal: panes take in output faster, since a new line at the bottom now moves whole rows instead of copying every cell of the screen.
 
 ## v0.6.2
 
