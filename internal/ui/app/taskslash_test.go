@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -37,6 +38,22 @@ func slashSkill(t *testing.T, conf, name string) {
 	}
 }
 
+// ownSkillsOnly marks fakeHome, where the fake's projects sit, as a
+// repository root for t. The project skill search walks up to a .git,
+// which from a TMPDIR inside the real home reaches the user's own skills.
+// On Windows fakeHome is the real profile, which no test writes to.
+func ownSkillsOnly(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	marker := filepath.Join(fakeHome, ".git")
+	if err := os.Mkdir(marker, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(marker) })
+}
+
 // The New task prompt has the chat composer's / menu, with Claude Code's
 // commands for the picked folder: every one at the prompt's start, only
 // skills and custom commands mid-draft. Enter and Tab pick rather than
@@ -51,6 +68,7 @@ func TestTaskSlashMenu(t *testing.T) {
 	}
 	t.Setenv("PATH", bin)
 	t.Setenv("HOME", t.TempDir())
+	ownSkillsOnly(t)
 	conf := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", conf)
 	slashSkill(t, conf, "ux-review")
@@ -212,6 +230,7 @@ func TestTaskSlashShot(t *testing.T) {
 	}
 	t.Setenv("PATH", bin)
 	t.Setenv("HOME", t.TempDir())
+	ownSkillsOnly(t)
 	conf := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", conf)
 	for _, s := range []string{"ux-review", "release-notes", "deploy-check"} {
