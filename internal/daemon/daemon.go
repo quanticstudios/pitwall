@@ -953,6 +953,8 @@ func (d *Daemon) writeLoop(c *client, done <-chan struct{}) {
 			d.mu.Lock()
 			out = append(out, proto.StateMsg{State: forLevel(d.snapshot(), c.level), Level: proto.Level, Build: Build})
 			d.mu.Unlock()
+			// why: the StateMsg holds a Load as new as any queued LoadMsg; an older one after it would step the GUI back.
+			msgs = slices.DeleteFunc(msgs, func(m any) bool { _, ok := m.(proto.LoadMsg); return ok })
 		}
 		for id := range fresh {
 			delete(sent, id)

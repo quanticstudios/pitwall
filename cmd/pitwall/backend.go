@@ -756,6 +756,8 @@ func (b *backend) recvLoop() {
 			}
 		case proto.MonitorSample:
 			b.mon, b.monAt = m, time.Now()
+		case proto.LoadMsg:
+			b.state.Load = m.Load // a load-only tick, in place of a StateMsg
 		case proto.ChatResult:
 			b.chatAnswered(m)
 		case proto.ChatRewindFiles:
