@@ -77,6 +77,7 @@ func TestMonitorWatch(t *testing.T) {
 
 // The shortest interval any watcher asks for wins, at the floor at least.
 func TestMonitorShortestInterval(t *testing.T) {
+	t.Parallel()
 	var n atomic.Int64
 	f := &fakes{statsCalls: map[string]int{}}
 	sock, stop := runWith(t, f, func(o *Options) { o.Monitor = fakeMonitor(&n) })

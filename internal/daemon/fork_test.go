@@ -292,6 +292,7 @@ func TestForkCodexWorktreeDirectory(t *testing.T) {
 
 // Same-folder fork of a pitwall worktree tab, then delete the source tab.
 func TestForkKeepsSharedWorktree(t *testing.T) {
+	t.Parallel()
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	must(t, err)
 	gitIn(t, repo, "init", "--initial-branch=main")

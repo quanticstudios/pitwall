@@ -180,6 +180,7 @@ func TestFleetCarriedTimeboxDisabled(t *testing.T) {
 // parent once, and "respawn" replaces its agent with the big lane's preset
 // in the same tab, the contract and what went wrong as its brief.
 func TestFleetEscalate(t *testing.T) {
+	t.Parallel()
 	t0 := time.Now()
 	failing := []model.Check{{Name: "test", State: model.CheckFail}}
 	setup := func(s *config.Settings) (*Daemon, *fakes) {

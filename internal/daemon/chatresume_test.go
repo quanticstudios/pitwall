@@ -167,6 +167,7 @@ func restartChat(t *testing.T, p model.Provider, spy *spyProvider) (string, stri
 // stored id after a daemon restart, when the next message needs it, and
 // the transcript carries on.
 func TestChatResumesAfterRestart(t *testing.T) {
+	t.Parallel()
 	for _, p := range []model.Provider{model.ProviderClaude, model.ProviderCodex} {
 		t.Run(string(p), func(t *testing.T) {
 			spy := &spyProvider{}
@@ -192,6 +193,7 @@ func TestChatResumesAfterRestart(t *testing.T) {
 // session, says so in the transcript, and sends the message with a recap
 // of the turns before it.
 func TestChatResumeFallback(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		p    model.Provider
 		fail string

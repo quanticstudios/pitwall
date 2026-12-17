@@ -17,6 +17,7 @@ import (
 // on the way down, keeps its tab in the state Freeze saved and in later
 // saves, and Thaw closes it as its exit would have.
 func TestFreeze(t *testing.T) {
+	t.Parallel()
 	f := &fakes{statsCalls: map[string]int{}}
 	f.saved = model.State{
 		Sessions: []model.Session{{ID: "s", Name: "main"}},

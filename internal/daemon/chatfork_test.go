@@ -149,6 +149,7 @@ func chatTurnID(t *testing.T, d *Daemon, id string, i int) string {
 // 1 under a new id. Once a commit moves HEAD, a rewind refuses, as Undo
 // turn does, and changes nothing.
 func TestChatRewind(t *testing.T) {
+	t.Parallel()
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -228,6 +229,7 @@ func TestChatRewind(t *testing.T) {
 // what putting its files back changes, and a rewind with keepFiles cuts
 // the transcript and leaves the files alone.
 func TestWebCheckpoints(t *testing.T) {
+	t.Parallel()
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

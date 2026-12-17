@@ -117,6 +117,7 @@ func TestFleetTransportFacts(t *testing.T) {
 }
 
 func TestFleetPhoneEvents(t *testing.T) {
+	t.Parallel()
 	d := &Daemon{o: Options{RemoteDir: t.TempDir()}, st: model.State{
 		Sessions: []model.Session{{ID: "s", Name: "work"}},
 		Workspaces: []model.Workspace{

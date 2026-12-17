@@ -175,6 +175,7 @@ func TestDevRemoteRouting(t *testing.T) {
 }
 
 func TestDevProxyRemoteForwardAndPoolIsolation(t *testing.T) {
+	t.Parallel()
 	// Local server on port P, remote server on a separate listener dialed only
 	// through DialRemote even though the remote tab claims the exact same port P.
 	localSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

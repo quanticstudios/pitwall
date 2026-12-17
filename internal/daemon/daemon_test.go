@@ -425,6 +425,7 @@ func TestDaemonFlow(t *testing.T) {
 }
 
 func TestFrameThrottle(t *testing.T) {
+	t.Parallel()
 	f := &fakes{statsCalls: map[string]int{}}
 	sock, stop := run(t, f)
 	defer stop()
@@ -452,6 +453,7 @@ func TestFrameThrottle(t *testing.T) {
 }
 
 func TestVersionMismatch(t *testing.T) {
+	t.Parallel()
 	sock, stop := run(t, &fakes{statsCalls: map[string]int{}})
 	defer stop()
 	c, err := proto.Dial(sock)
@@ -617,6 +619,7 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 // A paste into a program that never reads stdin blocks the handler in the PTY
 // write; shutdown must still save and close the pane.
 func TestShutdownWithBlockedWrite(t *testing.T) {
+	t.Parallel()
 	f := &fakes{statsCalls: map[string]int{}}
 	o := f.options()
 	o.NewVT = vt.New

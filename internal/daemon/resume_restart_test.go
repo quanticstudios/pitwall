@@ -340,6 +340,7 @@ func TestLimitResumeAdoptedPane(t *testing.T) {
 // Serve stops and starts on the same state file. PTYs are fake; no provider
 // process or network API participates.
 func TestLimitResumeDaemonStopStart(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.json")
 	f := &fakes{statsCalls: map[string]int{}}
 	turn := time.Now()

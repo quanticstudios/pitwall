@@ -15,6 +15,7 @@ import (
 // hook is answered, a slash command does not, closing the tab drops its
 // checkpoints, and a checkpoint that waited past the close takes none.
 func TestCheckpointOnPrompt(t *testing.T) {
+	t.Parallel()
 	f := &fakes{statsCalls: map[string]int{}}
 	f.saved = model.State{
 		Sessions:   []model.Session{{ID: "s", Name: "work"}},

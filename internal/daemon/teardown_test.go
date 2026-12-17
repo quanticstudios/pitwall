@@ -43,6 +43,7 @@ func teardownRepo(t *testing.T) (*Daemon, string, string) {
 }
 
 func TestTeardownRemoval(t *testing.T) {
+	t.Parallel()
 	for _, orphan := range []bool{false, true} {
 		for _, mode := range []string{"user", "repo approved", "repo unattended", "repo changed", "failure", "timeout", "force"} {
 			t.Run(fmt.Sprintf("orphan=%t/%s", orphan, mode), func(t *testing.T) {

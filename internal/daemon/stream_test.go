@@ -99,6 +99,7 @@ func waitTurns(t *testing.T, h chatHub, id string, n int) {
 // of them from the middle of it: each sees every delta once, in order,
 // and ends with the chat's own snapshot. Archive tells them.
 func TestChatStream(t *testing.T) {
+	t.Parallel()
 	appendEvent := []session.Event{{Type: session.EventContent, ItemID: "reply", Kind: session.KindAssistantText, Text: "${index} "}}
 	script := fake.Script{RuntimeEvents: []fake.Step{
 		{Repeat: 200, DelayMS: 2, Events: appendEvent},
@@ -181,6 +182,7 @@ func mustJSON(t *testing.T, v any) string {
 // TestChatResync reads after a seq inside the ring of recent deltas, at
 // its edge, past it, at the latest seq and above it.
 func TestChatResync(t *testing.T) {
+	t.Parallel()
 	d, sock, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, chatProvider(fake.Options{}))
 	defer stop()
 	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
