@@ -218,13 +218,23 @@ func denseGrid(cols, rows, seed, colors int) *vt.Grid {
 	return g
 }
 
-func benchLayout(b *testing.B, changing bool, colors int) {
+func benchLayout(b *testing.B, changing bool, colors int, hover bool) {
 	var v View
+	if hover { // Ctrl held over a text URL on row 5
+		ctrlDown = true
+		b.Cleanup(func() { ctrlDown = false })
+		v.Links, v.inside, v.ptr = true, true, image.Pt(12, 5)
+	}
 	th := testTheme()
 	gtx := testContext(image.Pt(1, 1))
 	cell := v.CellSize(gtx, th)
 	gtx.Constraints = layout.Exact(image.Pt(250*cell.X, 70*cell.Y))
 	frames := []*vt.Grid{denseGrid(250, 70, 0, colors)}
+	if hover {
+		for x, r := range "see https://example.com/a here" {
+			frames[0].Cells[5*250+x] = vt.Cell{Content: string(r), Width: 1}
+		}
+	}
 	if changing {
 		for i := 1; i < 64; i++ {
 			frames = append(frames, denseGrid(250, 70, i*7, colors))
@@ -235,6 +245,9 @@ func benchLayout(b *testing.B, changing bool, colors int) {
 		gtx.Ops.Reset()
 		v.Layout(gtx, th, g, vt.Modes{}, true)
 	}
+	if hover && !v.hoverOn {
+		b.Fatal("no link under the pointer")
+	}
 	b.ResetTimer()
 	for i := range b.N {
 		gtx.Ops.Reset()
@@ -244,11 +257,15 @@ func benchLayout(b *testing.B, changing bool, colors int) {
 
 // BenchmarkLayoutStatic is a 250x70 dense colored grid redrawn unchanged
 // (cursor blink, focus change): every row comes from the cache.
-func BenchmarkLayoutStatic(b *testing.B) { benchLayout(b, false, 216) }
+func BenchmarkLayoutStatic(b *testing.B) { benchLayout(b, false, 216, false) }
+
+// BenchmarkLayoutHover is BenchmarkLayoutStatic with the pointer over a
+// text URL, so every frame looks for links.
+func BenchmarkLayoutHover(b *testing.B) { benchLayout(b, false, 216, true) }
 
 // BenchmarkLayoutAllRowsChanged redraws a 250x70 grid where every row
 // differs from the previous frame, the worst case for the row cache.
-func BenchmarkLayoutAllRowsChanged(b *testing.B) { benchLayout(b, true, 216) }
+func BenchmarkLayoutAllRowsChanged(b *testing.B) { benchLayout(b, true, 216, false) }
 
 // BenchmarkGPU renders full frames through Gio's headless GPU backend and
 // reads back one pixel row, so the time includes path rasterization.
@@ -617,5 +634,30 @@ func TestSelectedContrast(t *testing.T) {
 		if light := luma(bg) > 140; light && d > -20 || !light && d < 20 {
 			t.Errorf("%s: background %v, selection %v (luma step %d)", name, bg, selected(bg), d)
 		}
+	}
+}
+
+// TestGlyphCacheBound checks the glyph cache stays within two generations
+// and that a glyph still drawn moves back without rasterizing again.
+func TestGlyphCacheBound(t *testing.T) {
+	old := maxGlyphs
+	maxGlyphs = 4
+	t.Cleanup(func() { maxGlyphs = old })
+	var v View
+	v.CellSize(testContext(image.Pt(1, 1)), testTheme())
+	a := v.glyph(0, "a", 1)
+	for _, s := range []string{"b", "c", "d", "e", "f", "g"} {
+		v.glyph(0, s, 1)
+	}
+	if len(v.glyphs) > maxGlyphs || len(v.oldGlyphs) > maxGlyphs {
+		t.Fatalf("cache holds %d + %d glyphs, want at most %d each", len(v.glyphs), len(v.oldGlyphs), maxGlyphs)
+	}
+	// a-d are the last generation now, e-g the current one.
+	if b := v.oldGlyphs[glyphKey{1 << 2, "b"}]; b == nil || v.glyph(0, "b", 1) != b {
+		t.Error("a glyph in the last generation was rasterized again")
+	}
+	v.glyph(0, "h", 1) // e, f, g and b become the last generation
+	if v.glyph(0, "a", 1) == a {
+		t.Error("a glyph two generations old is still cached")
 	}
 }

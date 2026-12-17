@@ -226,3 +226,14 @@ func TestStateTokenContrast(t *testing.T) {
 		}
 	}
 }
+
+// BenchmarkReadable is a chip's text on its own tint: the worst case walks
+// most of the 21 steps toward Fg.
+func BenchmarkReadable(b *testing.B) {
+	th := Dark()
+	bg := Mix(th.Bg, th.Primary, 0.14)
+	for b.Loop() {
+		_ = th.Readable(th.Primary, bg)
+		_ = Readable(th.Fg, th.Muted, bg, th.Bg, th.SurfaceSecondary)
+	}
+}

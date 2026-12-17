@@ -80,6 +80,8 @@ type View struct {
 	shaper   shaping.HarfbuzzShaper
 	raster   vector.Rasterizer
 	glyphs   map[glyphKey]*glyphImg
+	// oldGlyphs is the cache's last generation; see glyph.
+	oldGlyphs map[glyphKey]*glyphImg
 
 	// Rows are rasterized once per distinct content and replayed by hash,
 	// so unchanged (or scrolled) rows cost one map lookup per frame.
@@ -351,7 +353,7 @@ func (v *View) metrics(gtx layout.Context, th *theme.Theme) {
 	}
 	v.th, v.ppem = th, ppem
 	v.families = families(string(th.MonoFont.Typeface))
-	v.glyphs = map[glyphKey]*glyphImg{}
+	v.glyphs, v.oldGlyphs = map[glyphKey]*glyphImg{}, nil
 	v.chips = nil
 	v.cur.key = glyphKey{}
 	for _, r := range v.rows {
@@ -402,7 +404,16 @@ func (v *View) drawRows(ops *op.Ops, g *vt.Grid, n, h int) {
 		}
 		v.hovLinks = v.hovLinks[:0]
 		if v.Links && v.hoverOn {
-			v.links, v.linkBuf = rowLinks(v.links[:0], v.linkBuf, cells)
+			// An OSC 8 hover lights its target on any row; a text one
+			// is on its own row only, so no other row parses its text.
+			switch {
+			case v.hover.osc:
+				v.links = oscLinks(v.links[:0], cells)
+			case y == v.hoverY:
+				v.links, v.linkBuf = rowLinks(v.links[:0], v.linkBuf, cells)
+			default:
+				v.links = v.links[:0]
+			}
 			for _, l := range v.links {
 				if v.hovered(l, y) {
 					v.hovLinks = append(v.hovLinks, l)

@@ -83,6 +83,10 @@ type drawOps struct {
 	pathOpCache  []pathOp
 	qs           quadSplitter
 	pathCache    *opCache
+
+	// pitwall: opacityPushed tells, per open PushOpacity, whether it made
+	// a layer; an opacity of 1 does not.
+	opacityPushed []bool
 }
 
 type opacityLayer struct {
@@ -824,12 +828,19 @@ func (r *renderer) packLayers(layers []opacityLayer) []opacityLayer {
 	}
 	// Pack layers.
 	r.layers.clear()
-	depth := 0
+	// pitwall: a page holds a run of layers, none drawn into another on it:
+	// a layer starts a new page only when its parent is on the current one.
+	// Upstream started one for every nested layer. A culled layer's nested
+	// layers are culled too, so last[l.depth-1] is l's parent.
+	var lastBuf [16]int
+	last := lastBuf[:0] // the latest layer at each depth
+	start := 0          // the current page's first layer
 	for i := range layers {
 		l := &layers[i]
-		// Only layers of the same depth may be packed together.
-		if l.depth != depth {
+		last = append(last[:l.depth], i)
+		if l.depth > 0 && last[l.depth-1] >= start {
 			r.layers.newPage()
+			start = i
 		}
 		place, ok := r.layers.add(l.clip.Size())
 		if !ok {
@@ -896,6 +907,7 @@ func (d *drawOps) reset(viewport image.Point) {
 	d.transStack = d.transStack[:0]
 	d.layers = d.layers[:0]
 	d.opacityStack = d.opacityStack[:0]
+	d.opacityPushed = d.opacityPushed[:0]
 }
 
 func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
@@ -997,6 +1009,12 @@ loop:
 
 		case ops.TypePushOpacity:
 			opacity := ops.DecodeOpacity(encOp.Data)
+			// pitwall: an opacity of 1 draws the same without a layer and its FBO.
+			opaque := opacity >= 1 // false for NaN, which keeps upstream's layer
+			d.opacityPushed = append(d.opacityPushed, !opaque)
+			if opaque {
+				break
+			}
 			parent := -1
 			depth := len(d.opacityStack)
 			if depth > 0 {
@@ -1011,6 +1029,11 @@ loop:
 			})
 			d.opacityStack = append(d.opacityStack, lidx)
 		case ops.TypePopOpacity:
+			pushed := d.opacityPushed[len(d.opacityPushed)-1]
+			d.opacityPushed = d.opacityPushed[:len(d.opacityPushed)-1]
+			if !pushed {
+				break
+			}
 			n := len(d.opacityStack)
 			idx := d.opacityStack[n-1]
 			d.layers[idx].opEnd = len(d.imageOps)
@@ -1114,6 +1137,7 @@ loop:
 				// The image is a uniform opaque color and takes up the whole screen.
 				// Scrap images up to and including this image and set clear color.
 				d.imageOps = d.imageOps[:0]
+				d.layers = d.layers[:0] // pitwall: every layer is closed here and its ops are gone
 				d.clearColor = mat.color.Opaque()
 				d.clear = true
 				continue

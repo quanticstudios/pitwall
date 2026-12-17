@@ -22,6 +22,19 @@ Each change is marked `pitwall` in a comment:
   transform, stroke width and outline flag. Identical paths reuse GPU
   buffers across frames and scroll offsets. `gpu/pathcache_test.go` checks
   buffer reuse and invalidation for changed geometry, scale and stroke.
+- `gpu/gpu.go`, `drawOps.collectOps`: `PushOpacity` at 1 makes no layer.
+  `drawOps.opacityPushed` records per push whether it made one, so the pop
+  closes only a layer it opened, and a whole-window fill under opacity 1
+  still clears. A fill that clears also drops the closed layers whose ops
+  it scraps; upstream left them pointing past the ops.
+- `gpu/gpu.go`, `renderer.packLayers`: a layer starts a new page only when
+  its parent is on the current one. Upstream compared each layer's depth
+  with 0 and so started a page, and a framebuffer, for every nested layer.
+  `gpu/opacity_test.go` checks the layers and clears collected for 1,
+  nested 0.5, 1, 0.5 and fills, and the pages packed for several nestings.
+  `gpu/headless/opacity_test.go` compares rendered pixels and has
+  `BenchmarkOpacity`; it needs EGL (`EGL_PLATFORM=surfaceless` on a box
+  with no display).
 - `app/window.go`, `Window.FrameSubmitted`: an optional benchmark callback
   runs after ops processing and before frame acknowledgement and presentation.
   It excludes a hidden X11 surface's vsync wait from frame work. Its order has
@@ -81,6 +94,12 @@ Each change is marked `pitwall` in a comment:
   the face (`obliqueOf`), which `Shape` skews about 12 degrees. The layout
   cache key carries the styles. `text/styles_test.go` checks sizes across
   paragraphs, a real italic face and a slanted copy.
+- `text/shaper.go`, `Shaper.stylesIn`: builds a paragraph's styles and its
+  binary cache key in scratch space on the `Shaper`, and `layoutParagraph`
+  looks the key up in place, copying it only to store a new layout. A
+  styled paragraph found in the cache allocates nothing; upstream of this
+  it formatted the key with `fmt` on every frame. `TestStylesCacheKey`
+  checks that other styles miss the cache; `BenchmarkStyledLayout` measures it.
 - `widget/label.go`, `widget/text.go`, `widget/selectable.go`: `Label.Styles`,
   `Selectable.Styles` and `Selectable.Colors` pass the ranges through, and
   the glyph painter starts a new path where a `TextColor` range starts or
