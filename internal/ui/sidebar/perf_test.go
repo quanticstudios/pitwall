@@ -3,6 +3,7 @@ package sidebar
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"slices"
 	"testing"
 	"time"
@@ -226,5 +227,16 @@ func TestSidebarReduceMotion(t *testing.T) {
 	}
 	if d := wake.Sub(now.Add(time.Second)); d < time.Second {
 		t.Fatalf("reduce_motion scheduled fast redraw in %v, want >= 1s", d)
+	}
+}
+
+// BenchmarkIconEase draws an icon whose color eases a step each frame, so
+// every frame misses the tinted image cache.
+func BenchmarkIconEase(b *testing.B) {
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops}
+	for i := 0; b.Loop(); i++ {
+		ops.Reset()
+		drawIcon(gtx, icSettings, 40, color.NRGBA{R: 200, G: uint8(i), B: uint8(i >> 8), A: 255}, 0)
 	}
 }
