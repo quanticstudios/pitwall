@@ -236,6 +236,24 @@ func TestComposerPopoverCloses(t *testing.T) {
 	if h.c.menu || !pressed {
 		t.Fatalf("a press outside: menu %v, the pane under it pressed %v", h.c.menu, pressed)
 	}
+
+	// Press outside the permissions submenu closes it while keeping the
+	// main menu open when the press lands inside the main menu, and closes
+	// both when it lands outside both.
+	h.c.modelBtn.Click()
+	frame()
+	h.c.menuModeBtn.Click()
+	frame()
+	frame()
+	if !h.c.menu || !h.c.modeSub {
+		t.Fatalf("want menu and permissions submenu open; menu=%v modeSub=%v", h.c.menu, h.c.modeSub)
+	}
+	h.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+	frame()
+	if h.c.menu || h.c.modeSub {
+		t.Fatalf("press outside both: menu=%v modeSub=%v, want both closed", h.c.menu, h.c.modeSub)
+	}
 }
 
 func TestComposerFocusRingAndCursor(t *testing.T) {

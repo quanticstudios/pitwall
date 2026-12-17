@@ -76,11 +76,16 @@ type Composer struct {
 	hov               map[int]*gesture.Hover    // per image, the pointer on its thumbnail
 	side              int                       // a thumbnail's side in pixels, as the last frame drew it
 	items             map[string]*widget.Clickable
-	menu              bool                                  // a popover is open
-	which             *widget.Clickable                     // the control whose popover is open or fading out
+	menuModeBtn       widget.Clickable // model menu footer's permissions button
+	menu              bool             // a popover is open
+	modeSub           bool             // model menu's permissions submenu is open
+	which             *widget.Clickable
 	popT              anim.Value                            // its fade and scale in, 0 to 1
 	scrim, pop        int                                   // the popover's click-outside and own tags
+	subScrim, subPop  int                                   // the permissions submenu's click-outside and own tags
 	anchors           map[*widget.Clickable]image.Rectangle // each picker chip's rect in the card
+	modeSubAnchor     image.Rectangle                       // the model menu footer's mode button rect in the card
+	mmenu             modelMenuState                        // keyboard navigation inside the model menu
 	barY              int                                   // the control row's top in the card
 	cardSize          image.Point
 	hover             map[*widget.Clickable]time.Time
@@ -481,6 +486,8 @@ func (c *Composer) toggle(now time.Time, b *widget.Clickable) {
 func (c *Composer) CloseMenu() {
 	if c.menu {
 		c.menu = false
+		c.modeSub = false
+		c.mmenu = modelMenuState{}
 		c.popT.Set(time.Now(), 0, 0)
 	}
 }
@@ -491,6 +498,8 @@ func (c *Composer) setMenu(now time.Time, open bool) {
 	if open {
 		c.popT.Set(now, 1, anim.Dialog)
 	} else {
+		c.modeSub = false
+		c.mmenu = modelMenuState{}
 		c.popT.Set(now, 0, anim.Fade)
 	}
 }
@@ -631,9 +640,9 @@ func modeUnknown(s *session.Snapshot) bool {
 }
 
 // fixedSettings reports a chat whose model, effort and mode the composer
-// cannot set: a Codex pane chat's are Codex's TUI's.
+// cannot set: an unmanaged Codex pane chat's are Codex's TUI's.
 func fixedSettings(s *session.Snapshot) bool {
-	return s != nil && s.PaneID != "" && s.Provider == model.ProviderCodex
+	return s != nil && s.PaneID != "" && !s.Managed && s.Provider == model.ProviderCodex
 }
 
 func deref(s *string) string {
@@ -722,6 +731,11 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 			}
 			fs = append(fs, key.Filter{Focus: ed, Name: key.NameDeleteBackward, Required: key.ModCtrl})
 		}
+		if c.modelMenuOpen() {
+			for _, n := range []key.Name{key.NameUpArrow, key.NameDownArrow, key.NameLeftArrow, key.NameRightArrow, key.NameReturn, key.NameEnter} {
+				fs = append(fs, key.Filter{Focus: ed, Name: n})
+			}
+		}
 		if up, down := c.recallKeys(env); up {
 			fs = append(fs, key.Filter{Focus: ed, Name: key.NameUpArrow})
 			if down {
@@ -778,6 +792,13 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 		if c.stashOpen() && (e.Modifiers == 0 && e.Name != key.NameDeleteBackward || e.Name == key.NameDeleteBackward && e.Modifiers == key.ModCtrl) {
 			c.stashMenuKey(gtx.Now, e)
 			continue
+		}
+		if c.modelMenuOpen() && e.Modifiers == 0 {
+			switch e.Name {
+			case key.NameUpArrow, key.NameDownArrow, key.NameLeftArrow, key.NameRightArrow, key.NameReturn, key.NameEnter, key.NameEscape:
+				c.modelMenuKey(env, gtx.Now, e)
+				continue
+			}
 		}
 		if c.slash.open() && e.Modifiers == 0 && e.Name != key.NameDeleteBackward {
 			c.slash.key(gtx, &c.ed, c.Text(), e)
@@ -923,7 +944,7 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 		}
 		gtx.Execute(key.FocusCmd{Tag: ed})
 	}
-	if c.menu && (c.which == &c.stashBtn || c.which == &c.modelBtn) {
+	if c.stashOpen() {
 		for i := range c.stash {
 			if c.click("stashrm:" + itoa(i)).Clicked(gtx) {
 				c.dropStash(gtx.Now, i)
@@ -948,19 +969,50 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 		c.toggle(gtx.Now, &c.modeBtn)
 	}
 	if c.modelBtn.Clicked(gtx) {
-		c.toggle(gtx.Now, &c.modelBtn)
+		if c.modelMenuOpen() {
+			c.setMenu(gtx.Now, false)
+		} else {
+			c.openModelMenu(env, gtx.Now)
+			gtx.Execute(key.FocusCmd{Tag: ed})
+		}
+	}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &c.subScrim, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		// why: a press on the footer's mode button is left to its click, which toggles the submenu shut.
+		if e, ok := ev.(pointer.Event); ok && c.modeSub && !e.Position.Round().In(c.modeSubAnchor) {
+			c.modeSub = false
+			c.mmenu.modeKeyed = false
+		}
 	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &c.scrim, Kinds: pointer.Press})
 		if !ok {
 			break
 		}
-		// why: a press on the open popover's own chip is left to its click, which toggles it shut.
+		// why: a press outside closes the popover and still reaches what it lands on, another pane included.
 		if e, ok := ev.(pointer.Event); ok && !e.Position.Round().In(c.anchors[c.which]) {
 			c.setMenu(gtx.Now, false)
 		}
 	}
-	if c.menu && (c.which == &c.modeBtn || c.which == &c.modelBtn) {
+	if c.modelMenuOpen() && c.menuModeBtn.Clicked(gtx) {
+		c.modeSub = !c.modeSub
+		if c.modeSub {
+			c.mmenu.modeRow = max(0, c.currentModeIndex(env, gtx.Now))
+			c.mmenu.modeKeyed = false
+		}
+		gtx.Execute(key.FocusCmd{Tag: ed})
+	}
+	if c.modelMenuOpen() && len(c.stash) > 0 && c.stashBtn.Clicked(gtx) {
+		c.modeSub = false
+		c.stashSel = 0
+		c.which = &c.stashBtn
+		c.snapMenu(gtx.Now, true)
+		gtx.Execute(key.FocusCmd{Tag: ed})
+	}
+	if c.menu && (c.which == &c.modeBtn || c.which == &c.modelBtn && c.modeSub) {
 		cur := ModeOf(env.Snap)
 		for _, m := range ModeItemsOf(env.Snap.Provider, c.bypass) {
 			if c.click("mode:" + m).Clicked(gtx) {
@@ -971,19 +1023,29 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 			}
 		}
 	}
-	if c.menu && c.which == &c.modelBtn {
-		for _, m := range ModelsOf(env.Snap.Provider) {
+	if c.modelMenuOpen() {
+		for i, m := range ModelsOf(env.Snap.Provider) {
 			if c.click("model:" + m).Clicked(gtx) {
 				c.model = held{m, deref(env.Snap.Model), gtx.Now.Add(holdFor)}
 				c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Model: m})
-				c.setMenu(gtx.Now, false)
+				c.mmenu.modelRow = i
+				c.mmenu.modelMoved = false
+				c.modeSub = false
+				// Keep the menu open so the user can pick an effort next.
 				gtx.Execute(key.FocusCmd{Tag: ed})
 			}
 		}
 		for _, e := range EffortsOf(env.Snap.Provider) {
-			if c.click("effort:" + e).Clicked(gtx) {
+			if b := c.items["effort:"+e]; b != nil && b.Clicked(gtx) {
+				set := proto.ChatSet{Chat: env.Chat, Effort: e}
+				chosenModel := c.model.show(deref(env.Snap.Model), gtx.Now)
+				targetModel := c.modelMenuTarget(env, gtx.Now)
+				if c.mmenu.modelMoved && targetModel != "" && !sameModel(targetModel, chosenModel) {
+					c.model = held{targetModel, deref(env.Snap.Model), gtx.Now.Add(holdFor)}
+					set.Model = targetModel
+				}
 				c.effort = held{e, deref(env.Snap.Effort), gtx.Now.Add(holdFor)}
-				c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Effort: e})
+				c.out = append(c.out, set)
 				c.setMenu(gtx.Now, false)
 				gtx.Execute(key.FocusCmd{Tag: ed})
 			}
@@ -1724,6 +1786,20 @@ func (c *Composer) ghostStop(gtx layout.Context, th *theme.Theme) layout.Dimensi
 	})
 }
 
+// modeFooterColor is the current permission mode's color on the model menu's
+// footer strip: muted for Default, accent for the elevated modes.
+func modeFooterColor(th *theme.Theme, m string, bg color.NRGBA) color.NRGBA {
+	switch m {
+	case ModeAccept, "accept-edits":
+		return th.Readable(th.Purple, bg)
+	case ModePlan:
+		return th.Readable(th.Green, bg)
+	case ModeBypass:
+		return th.Readable(th.Red, bg)
+	}
+	return th.Muted
+}
+
 // popover is the unified settings, mode, attach, or stash picker over the
 // transcript, above its control. A press outside closes it. Its origin is
 // the card's top left.
@@ -1739,10 +1815,8 @@ func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float
 		area.Pop()
 	}
 	now := gtx.Now
-	curModel := ModelName(c.model.show(deref(env.Snap.Model), now))
-	curEffort := c.effort.show(deref(env.Snap.Effort), now)
 	curMode := c.mode.show(ModeOf(env.Snap), now)
-	pw := gtx.Dp(288)
+	pw := gtx.Dp(400)
 	switch c.which {
 	case &c.attachBtn:
 		pw = gtx.Dp(220)
@@ -1750,76 +1824,32 @@ func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float
 		pw = gtx.Dp(220)
 	case &c.stashBtn:
 		pw = gtx.Dp(400)
-	case &c.modelBtn:
-		if len(c.stash) > 0 {
-			pw = gtx.Dp(320)
-		}
 	}
 	if c.cardSize.X > 0 {
 		pw = min(pw, c.cardSize.X)
 	}
 	pg := gtx
 	pg.Constraints = layout.Constraints{Min: image.Pt(pw, 0), Max: image.Pt(pw, gtx.Constraints.Max.Y)}
+	isModel := c.which == &c.modelBtn || (c.which != &c.attachBtn && c.which != &c.modeBtn && c.which != &c.stashBtn)
 	rec := op.Record(gtx.Ops)
-	d := layout.UniformInset(theme.SpaceXS).Layout(pg, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		var kids []layout.FlexChild
-		if c.which == &c.attachBtn {
-			return c.attachMenu(gtx, th, env)
-		}
-		if c.which == &c.modeBtn {
-			for _, m := range ModeItemsOf(env.Snap.Provider, c.bypass) {
-				_, icon, _ := modeLook(th, m)
-				col := modeMenuColor(th, m)
-				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return iconMenuRow(gtx, th, c.click("mode:"+m), icon, ModeName(m), col, !modeUnknown(env.Snap) && m == curMode)
-				}))
+	var d layout.Dimensions
+	var modeBtnRect image.Rectangle
+	if isModel {
+		d, modeBtnRect = c.modelMenuBody(pg, th, env, now, curMode)
+	} else {
+		d = layout.UniformInset(theme.SpaceXS).Layout(pg, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			switch c.which {
+			case &c.attachBtn:
+				return c.attachMenu(gtx, th, env)
+			case &c.modeBtn:
+				return c.modeMenuRows(gtx, th, env, curMode, false, 0)
+			case &c.stashBtn:
+				return c.stashMenu(gtx, th)
 			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
-		}
-		if c.which == &c.stashBtn {
-			return c.stashMenu(gtx, th)
-		}
-		// Unified model chip menu: Model, Effort (when known), Permissions,
-		// Copy branch (in repos), and Stashed drafts (while any exist).
-		kids = append(kids, layout.Rigid(heading(th, "Model")))
-		for _, v := range ModelsOf(env.Snap.Provider) {
-			on := v != "default" && ModelName(v) == curModel
-			kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return menuRow(gtx, th, c.click("model:"+v), ModelName(v), on)
-			}))
-		}
-		if efforts := EffortsOf(env.Snap.Provider); len(efforts) > 0 {
-			kids = append(kids, layout.Rigid(menuDivider(th)), layout.Rigid(heading(th, "Effort")))
-			for _, e := range efforts {
-				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return menuRow(gtx, th, c.click("effort:"+e), EffortName(e), e == curEffort)
-				}))
-			}
-		}
-		kids = append(kids, layout.Rigid(menuDivider(th)), layout.Rigid(heading(th, "Permissions")))
-		for _, m := range ModeItemsOf(env.Snap.Provider, c.bypass) {
-			_, icon, _ := modeLook(th, m)
-			col := modeMenuColor(th, m)
-			kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return iconMenuRow(gtx, th, c.click("mode:"+m), icon, ModeName(m), col, !modeUnknown(env.Snap) && m == curMode)
-			}))
-		}
-		if env.Branch != "" {
-			kids = append(kids, layout.Rigid(menuDivider(th)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return c.branchRow(gtx, th, env)
-			}))
-		}
-		if len(c.stash) > 0 {
-			kids = append(kids, layout.Rigid(menuDivider(th)), layout.Rigid(heading(th, "Stashed drafts")))
-			for i, s := range c.stash {
-				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return c.stashRow(gtx, th, i, s)
-				}))
-			}
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
-	})
+			return layout.Dimensions{}
+		})
+	}
 	body := rec.Stop()
 	// Above its chip, left edges aligned, kept inside the card's width.
 	bounds := image.Rectangle{Min: image.Pt(0, -1<<20), Max: c.cardSize}
@@ -1832,20 +1862,294 @@ func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float
 		anchorRect = image.Rect(ax, c.barY, ax, c.barY)
 	}
 	p := kit.Place(anchorRect, d.Size, bounds, kit.AboveStart, gtx.Dp(theme.SpaceXS), 0)
+	if isModel && !modeBtnRect.Empty() {
+		c.modeSubAnchor = modeBtnRect.Add(p)
+	}
 	o := op.Offset(p).Push(gtx.Ops)
 	rect := image.Rectangle{Max: d.Size}
+	rad := gtx.Dp(theme.RadiusPopover)
 	// Fade and scale from 0.97 out of its bottom left corner, by the trigger.
 	fade := paint.PushOpacity(gtx.Ops, t)
 	sc := 0.97 + 0.03*t
 	grow := op.Affine(f32.AffineId().Scale(f32.Pt(0, float32(d.Size.Y)), f32.Pt(sc, sc))).Push(gtx.Ops)
-	kit.Surface(gtx, rect, gtx.Dp(theme.RadiusPopover), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	kit.Surface(gtx, rect, rad, kit.Floating, th.BorderStrong, th.SurfaceElevated)
 	// why: the popover swallows presses so they don't reach the scrim.
 	cl := clip.Rect(rect).Push(gtx.Ops)
 	event.Op(gtx.Ops, &c.pop)
 	cl.Pop()
-	body.Add(gtx.Ops)
+	if isModel {
+		// Clip the footer fill and column divider cleanly to the rounded surface.
+		inner := clip.UniformRRect(rect.Inset(1), max(rad-1, 0)).Push(gtx.Ops)
+		body.Add(gtx.Ops)
+		inner.Pop()
+	} else {
+		body.Add(gtx.Ops)
+	}
 	grow.Pop()
 	fade.Pop()
 	o.Pop()
+	if c.modelMenuOpen() && c.modeSub {
+		c.modeMenu(gtx, th, env, curMode, bounds)
+	}
 	op.Defer(gtx.Ops, m.Stop())
+}
+
+// modeMenuRows lays out the permission mode rows shared by the bar's mode
+// button popover and the model menu footer's permissions submenu.
+func (c *Composer) modeMenuRows(gtx layout.Context, th *theme.Theme, env Env, curMode string, keyed bool, selRow int) layout.Dimensions {
+	ms := ModeItemsOf(env.Snap.Provider, c.bypass)
+	kids := make([]layout.FlexChild, 0, len(ms))
+	for i, m := range ms {
+		_, icon, _ := modeLook(th, m)
+		col := modeMenuColor(th, m)
+		on := !modeUnknown(env.Snap) && m == curMode
+		hl := keyed && i == clampRow(selRow, len(ms))
+		kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return iconMenuRowHighlight(gtx, th, c.click("mode:"+m), icon, ModeName(m), col, on, hl)
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+}
+
+// modeMenu is the small permissions submenu opened from the model menu's footer
+// button, reusing the popover's row drawing and its press-outside close.
+func (c *Composer) modeMenu(gtx layout.Context, th *theme.Theme, env Env, curMode string, bounds image.Rectangle) {
+	big := 1 << 15
+	area := clip.Rect{Min: image.Pt(-big, -big), Max: image.Pt(big, big)}.Push(gtx.Ops)
+	// why: a press outside the submenu closes it and still reaches the model menu or pane underneath.
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &c.subScrim)
+	pass.Pop()
+	area.Pop()
+
+	sw := gtx.Dp(194)
+	if c.cardSize.X > 0 {
+		sw = min(sw, c.cardSize.X)
+	}
+	sg := gtx
+	sg.Constraints = layout.Constraints{Min: image.Pt(sw, 0), Max: image.Pt(sw, gtx.Constraints.Max.Y)}
+	rec := op.Record(gtx.Ops)
+	sd := layout.UniformInset(theme.SpaceXS).Layout(sg, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return c.modeMenuRows(gtx, th, env, curMode, c.mmenu.modeKeyed, c.mmenu.modeRow)
+	})
+	subBody := rec.Stop()
+	subP := kit.Place(c.modeSubAnchor, sd.Size, bounds, kit.AboveStart, gtx.Dp(theme.SpaceXS+theme.Space2XS), 0)
+	o := op.Offset(subP).Push(gtx.Ops)
+	rect := image.Rectangle{Max: sd.Size}
+	kit.Surface(gtx, rect, gtx.Dp(theme.RadiusPopover), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	// why: the submenu swallows presses so they don't reach subScrim or the menu underneath.
+	cl := clip.Rect(rect).Push(gtx.Ops)
+	event.Op(gtx.Ops, &c.subPop)
+	cl.Pop()
+	subBody.Add(gtx.Ops)
+	o.Pop()
+}
+
+// modelMenuBody lays out the two-column Model | Effort popover body and its
+// permissions / stash / branch footer strip. It returns the body's size and
+// the footer's mode button rect in popover coordinates.
+func (c *Composer) modelMenuBody(gtx layout.Context, th *theme.Theme, env Env, now time.Time, curMode string) (layout.Dimensions, image.Rectangle) {
+	pw := gtx.Constraints.Max.X
+	div := max(1, gtx.Dp(1))
+	leftW := (pw - div) / 2
+	rightW := pw - div - leftW
+	colPad := theme.SpaceXS + theme.Space2XS // 6dp
+
+	rawModel := c.model.show(deref(env.Snap.Model), now)
+	curModel := ModelName(rawModel)
+	curEffort := c.effort.show(deref(env.Snap.Effort), now)
+	models := ModelsOf(env.Snap.Provider)
+	previewID, previewName := c.modelMenuPreview(env, now)
+	efforts := EffortsFor(env.Snap.Provider, previewID)
+
+	colHeader := func(gtx layout.Context, left, right string) layout.Dimensions {
+		return layout.Inset{Top: theme.SpaceS, Bottom: theme.SpaceS, Left: theme.SpaceS, Right: theme.SpaceS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			w := gtx.Constraints.Max.X
+			lm := op.Record(gtx.Ops)
+			ld := text(gtx, th, medium(th.UIFont), th.Sp(theme.Small), th.Muted, left)
+			lcall := lm.Stop()
+			lcall.Add(gtx.Ops)
+			h := ld.Size.Y
+			if right != "" {
+				gap := gtx.Dp(theme.SpaceS)
+				if rem := w - ld.Size.X - gap; rem > 0 {
+					rm := op.Record(gtx.Ops)
+					rg := gtx
+					rg.Constraints = layout.Constraints{Max: image.Pt(rem, gtx.Constraints.Max.Y)}
+					rd := text(rg, th, th.UIFont, th.Sp(theme.Small), th.Muted, right)
+					rcall := rm.Stop()
+					o := op.Offset(image.Pt(w-rd.Size.X, (h-rd.Size.Y)/2)).Push(gtx.Ops)
+					rcall.Add(gtx.Ops)
+					o.Pop()
+					h = max(h, rd.Size.Y)
+				}
+			}
+			return layout.Dimensions{Size: image.Pt(w, h)}
+		})
+	}
+
+	// Left column: Model list.
+	leftRec := op.Record(gtx.Ops)
+	lg := gtx
+	lg.Constraints = layout.Constraints{Min: image.Pt(leftW, 0), Max: image.Pt(leftW, gtx.Constraints.Max.Y)}
+	leftD := layout.UniformInset(colPad).Layout(lg, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		kids := make([]layout.FlexChild, 0, len(models)+1)
+		kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return colHeader(gtx, "Model", "")
+		}))
+		for i, v := range models {
+			on := v != "default" && ModelName(v) == curModel || v == "default" && rawModel == "default"
+			hl := !c.modeSub && c.mmenu.keyed && c.mmenu.col == 0 && i == clampRow(c.mmenu.modelRow, len(models))
+			kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return menuRowHighlight(gtx, th, c.click("model:"+v), ModelName(v), on, hl)
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+	})
+	leftCall := leftRec.Stop()
+
+	// Right column: Effort header (naming hovered or chosen model) + efforts.
+	rightRec := op.Record(gtx.Ops)
+	rg := gtx
+	rg.Constraints = layout.Constraints{Min: image.Pt(rightW, 0), Max: image.Pt(rightW, gtx.Constraints.Max.Y)}
+	rightD := layout.UniformInset(colPad).Layout(rg, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		kids := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return colHeader(gtx, "Effort", previewName)
+			}),
+		}
+		if len(efforts) == 0 {
+			kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				h := gtx.Dp(28)
+				return layout.Inset{Left: theme.SpaceS, Right: theme.SpaceS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return row(gtx, 0, h, func(gtx layout.Context) layout.Dimensions {
+						return text(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, "No effort settings")
+					})
+				})
+			}))
+		} else {
+			for i, e := range efforts {
+				hl := !c.modeSub && c.mmenu.keyed && c.mmenu.col == 1 && i == clampRow(c.mmenu.effortRow, len(efforts))
+				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return menuRowHighlight(gtx, th, c.click("effort:"+e), EffortName(e), e == curEffort, hl)
+				}))
+			}
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+	})
+	rightCall := rightRec.Stop()
+
+	colsH := max(leftD.Size.Y, rightD.Size.Y)
+	leftCall.Add(gtx.Ops)
+	paint.FillShape(gtx.Ops, th.HoverElevated, clip.Rect{Min: image.Pt(leftW, 0), Max: image.Pt(leftW+div, colsH)}.Op())
+	ro := op.Offset(image.Pt(leftW+div, 0)).Push(gtx.Ops)
+	rightCall.Add(gtx.Ops)
+	ro.Pop()
+
+	// Footer strip: permissions button, optional stashed drafts button, Copy branch at right end.
+	footPad := gtx.Dp(colPad)
+	footGap := gtx.Dp(6)
+	btnH := gtx.Dp(26)
+	footH := btnH + 2*footPad
+	footY := colsH + div
+	footBg := theme.Mix(th.SurfaceElevated, th.Bg, 0.14)
+	paint.FillShape(gtx.Ops, th.HoverElevated, clip.Rect{Min: image.Pt(0, colsH), Max: image.Pt(pw, footY)}.Op())
+	paint.FillShape(gtx.Ops, footBg, clip.Rect{Min: image.Pt(0, footY), Max: image.Pt(pw, footY+footH)}.Op())
+
+	innerW := max(0, pw-2*footPad)
+	btnY := footY + footPad
+	x := footPad
+
+	// Permissions footer button.
+	modeLabel := ModeName(curMode)
+	_, modeIcon, _ := modeLook(th, curMode)
+	modeCol := modeFooterColor(th, curMode, footBg)
+	if modeUnknown(env.Snap) {
+		modeLabel, modeIcon, modeCol = "Permissions", "circle", th.Muted
+	}
+	mg := gtx
+	mg.Constraints = layout.Constraints{Max: image.Pt(innerW, btnH)}
+	mo := op.Offset(image.Pt(x, btnY)).Push(gtx.Ops)
+	modeD := c.footerButton(mg, th, &c.menuModeBtn, modeIcon, modeLabel, "chevron-right", modeCol, c.modeSub, "Permissions: "+modeLabel)
+	mo.Pop()
+	modeBtnRect := image.Rect(x, btnY, x+modeD.Size.X, btnY+modeD.Size.Y)
+	x += modeD.Size.X
+
+	// Optional stashed drafts footer button.
+	if n := len(c.stash); n > 0 {
+		if rem := pw - footPad - x - footGap; rem > 0 {
+			x += footGap
+			sg := gtx
+			sg.Constraints = layout.Constraints{Max: image.Pt(rem, btnH)}
+			so := op.Offset(image.Pt(x, btnY)).Push(gtx.Ops)
+			stashD := c.footerButton(sg, th, &c.stashBtn, "archive", itoa(n)+" stashed", "", th.Muted, false, StashTip(n))
+			so.Pop()
+			x += stashD.Size.X
+		}
+	}
+
+	// Copy branch footer button, aligned to the footer's right end.
+	if env.Branch != "" {
+		if rem := pw - footPad - x - footGap; rem > 0 {
+			bm := op.Record(gtx.Ops)
+			bg := gtx
+			bg.Constraints = layout.Constraints{Max: image.Pt(rem, btnH)}
+			bd := c.branchFooterBtn(bg, th, env, footBg)
+			bcall := bm.Stop()
+			bo := op.Offset(image.Pt(pw-footPad-bd.Size.X, btnY)).Push(gtx.Ops)
+			bcall.Add(gtx.Ops)
+			bo.Pop()
+		}
+	}
+
+	return layout.Dimensions{Size: image.Pt(pw, footY+footH)}, modeBtnRect
+}
+
+// footerButton is a 26dp ghost button in the model menu's footer strip.
+func (c *Composer) footerButton(gtx layout.Context, th *theme.Theme, b *widget.Clickable, icon, label, trail string, col color.NRGBA, active bool, sem string) layout.Dimensions {
+	gtx.Constraints.Min = image.Point{}
+	return kit.Clickable(gtx, b, func(gtx layout.Context) layout.Dimensions {
+		semantic.LabelOp(sem).Add(gtx.Ops)
+		h, pad, gap := gtx.Dp(26), gtx.Dp(theme.SpaceS), gtx.Dp(6)
+		m := op.Record(gtx.Ops)
+		var ws []layout.Widget
+		if icon != "" {
+			ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+				return sidebar.Icon(gtx, icon, gtx.Dp(12), col)
+			})
+		}
+		ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+			return text(gtx, th, medium(th.UIFont), th.Sp(theme.Small), col, label)
+		})
+		if trail != "" {
+			ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+				return sidebar.Icon(gtx, trail, gtx.Dp(12), col)
+			})
+		}
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(max(0, gtx.Constraints.Max.X-2*pad), h)}
+		rd := row(g, gap, h, ws...)
+		call := m.Stop()
+		size := image.Pt(min(gtx.Constraints.Max.X, rd.Size.X+2*pad), h)
+		rect := image.Rectangle{Max: size}
+		r := gtx.Dp(theme.RadiusControl)
+		if gtx.Focused(b) {
+			kit.FocusRing(gtx, th, rect, r)
+		}
+		switch {
+		case b.Pressed():
+			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(rect, r).Op(gtx.Ops))
+		case b.Hovered() || active:
+			paint.FillShape(gtx.Ops, th.HoverElevated, clip.UniformRRect(rect, r).Op(gtx.Ops))
+		}
+		o := op.Offset(image.Pt(pad, 0)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		o.Pop()
+		defer clip.Rect(rect).Push(gtx.Ops).Pop()
+		pointer.CursorPointer.Add(gtx.Ops)
+		return layout.Dimensions{Size: size}
+	})
 }

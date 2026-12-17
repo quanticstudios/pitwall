@@ -136,8 +136,16 @@ for sign-in because it has no standalone status command.
   map), and Bypass permissions (red shield) in a chat that runs in bypass, with
   the mode name in its tooltip.
 - The combined **model · effort** chip (`Model · Effort`, or the model alone
-  when effort is unknown) opens one menu with Model, Effort, Permissions, **Copy
-  branch** (in repos, keeping its check feedback) and any **stashed drafts**.
+  when effort is unknown) opens a two-column menu: **Model** on the left and
+  **Effort** on the right (naming the hovered or chosen model, or "No effort
+  settings" for a model without known efforts such as Codex). Choosing a model
+  keeps the menu open so you can pick an effort next; choosing an effort closes
+  it. Up and Down move within a column, Left and Right move between columns,
+  Enter picks, and Escape closes the permissions submenu first and then the
+  menu. The footer row shows the current permission mode in its color (clicking
+  it opens the mode picker above it), any **stashed drafts** button, and a copy
+  icon with the branch name at the right end (in repos, keeping its check
+  feedback).
 - The **context meter** shows a ring alone below 75%, adds its percentage in
   yellow from 75% and red near auto-compact, and shows the token breakdown on
   hover.

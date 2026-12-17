@@ -128,6 +128,15 @@ func EffortsOf(p model.Provider) []string {
 	return nil
 }
 
+// EffortsFor are the efforts modelID supports for provider p, or nil when
+// that model has no known effort settings.
+func EffortsFor(p model.Provider, modelID string) []string {
+	if strings.HasPrefix(strings.ToLower(modelID), "claude-haiku-4-5") {
+		return nil
+	}
+	return EffortsOf(p)
+}
+
 // ModeItemsOf is ModeItems for p's chats: Antigravity's own four modes.
 func ModeItemsOf(p model.Provider, bypass bool) []string {
 	if p == model.ProviderAntigravity {

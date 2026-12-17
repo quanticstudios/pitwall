@@ -144,30 +144,40 @@ func menuDivider(th *theme.Theme) layout.Widget {
 
 // menuRow is a popover row: a name and a check on the current one.
 func menuRow(gtx layout.Context, th *theme.Theme, b *widget.Clickable, name string, on bool) layout.Dimensions {
-	return iconMenuRow(gtx, th, b, "", name, th.Fg, on)
+	return iconMenuRowHighlight(gtx, th, b, "", name, th.Fg, on, false)
+}
+
+// menuRowHighlight is menuRow with an optional keyboard highlight.
+func menuRowHighlight(gtx layout.Context, th *theme.Theme, b *widget.Clickable, name string, on, hl bool) layout.Dimensions {
+	return iconMenuRowHighlight(gtx, th, b, "", name, th.Fg, on, hl)
 }
 
 // iconMenuRow is menuRow with a 14dp icon before the name, in col with it.
 func iconMenuRow(gtx layout.Context, th *theme.Theme, b *widget.Clickable, icon, name string, col color.NRGBA, on bool) layout.Dimensions {
+	return iconMenuRowHighlight(gtx, th, b, icon, name, col, on, false)
+}
+
+// iconMenuRowHighlight is iconMenuRow with an optional keyboard highlight.
+func iconMenuRowHighlight(gtx layout.Context, th *theme.Theme, b *widget.Clickable, icon, name string, col color.NRGBA, on, hl bool) layout.Dimensions {
 	return kit.Clickable(gtx, b, func(gtx layout.Context) layout.Dimensions {
 		h := gtx.Dp(28)
 		w := gtx.Constraints.Max.X
 		rect := image.Rectangle{Max: image.Pt(w, h)}
 		r := gtx.Dp(theme.RadiusControl)
-		if gtx.Focused(b) {
+		if gtx.Focused(b) || hl {
 			kit.FocusRing(gtx, th, rect, r)
 		}
 		switch {
 		case b.Pressed():
 			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(rect, r).Op(gtx.Ops))
-		case b.Hovered():
+		case b.Hovered() || hl && !on:
 			paint.FillShape(gtx.Ops, th.HoverElevated, clip.UniformRRect(rect, r).Op(gtx.Ops))
 		case on:
 			paint.FillShape(gtx.Ops, th.SelectedBg, clip.UniformRRect(rect, r).Op(gtx.Ops))
 		}
 		o := op.Offset(image.Pt(gtx.Dp(theme.SpaceS), 0)).Push(gtx.Ops)
 		g := gtx
-		g.Constraints.Max.X = w - gtx.Dp(36)
+		g.Constraints.Max.X = max(0, w-gtx.Dp(36))
 		var ws []layout.Widget
 		if icon != "" {
 			ws = append(ws, func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, icon, gtx.Dp(14), col) })

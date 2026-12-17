@@ -210,7 +210,7 @@ func TestComposerSlimShots(t *testing.T) {
 			branch:   "ch-fix-race",
 			openMenu: true,
 			ledger:   true,
-			height:   740,
+			height:   440,
 		},
 		{
 			name: "composer-slim-menu-stash.png",
@@ -223,7 +223,7 @@ func TestComposerSlimShots(t *testing.T) {
 			stashes:  []Stash{{Text: "Follow up on the websocket reconnect test", At: now.Add(-12 * time.Minute)}},
 			openMenu: true,
 			ledger:   true,
-			height:   800,
+			height:   440,
 		},
 	}
 
@@ -265,6 +265,157 @@ func TestComposerSlimShots(t *testing.T) {
 			yOff := 0
 			if sc.openMenu {
 				yOff = (sc.height - 150) * scale
+			}
+			o := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
+			gtx.Constraints.Min.Y = 0
+			cardH = c.Layout(gtx, th, env).Size.Y
+			o.Pop()
+			if err := win.Frame(&ops); err != nil {
+				t.Fatal(err)
+			}
+		}
+		img := image.NewRGBA(image.Rectangle{Max: size})
+		if err := win.Screenshot(img); err != nil {
+			t.Fatal(err)
+		}
+		win.Release()
+		out := img.SubImage(image.Rect(0, 0, size.X, size.Y))
+		if !sc.openMenu {
+			out = img.SubImage(image.Rect(0, 0, size.X, min(size.Y, cardH+16*scale)))
+		}
+		f, err := os.Create(filepath.Join(dir, sc.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, out); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+}
+
+// TestModelMenuShots renders the ENG-3916 two-column model menu states:
+// closed, open on a Claude chat, open on a Codex chat ("No effort settings"),
+// open with the permissions submenu, and open with stashed drafts in the footer,
+// to $PITWALL_SHOTS or $PITWALL_TOOL_SHOTS.
+func TestModelMenuShots(t *testing.T) {
+	dir := cmp.Or(os.Getenv("PITWALL_SHOTS"), os.Getenv("PITWALL_TOOL_SHOTS"))
+	if dir == "" {
+		t.Skip("PITWALL_SHOTS and PITWALL_TOOL_SHOTS are not set")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n := func(v int64) *int64 { return &v }
+	opus, codexMdl, high := "claude-opus-5-5", "gpt-6.2-sol", "high"
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
+
+	type shotCase struct {
+		name     string
+		snap     session.Snapshot
+		branch   string
+		stashes  []Stash
+		openMenu bool
+		openSub  bool
+		height   int
+	}
+	cases := []shotCase{
+		{
+			name: "model-menu-closed.png",
+			snap: session.Snapshot{
+				SessionID: "c1", SessionState: session.StateReady, Provider: model.ProviderClaude,
+				Model: &opus, Effort: &high, PermissionMode: ModeBypass,
+				Usage: &session.Usage{ContextTokens: n(120_000), MaxTokens: n(1_000_000)},
+			},
+			branch: "main",
+			height: 150,
+		},
+		{
+			name: "model-menu-claude.png",
+			snap: session.Snapshot{
+				SessionID: "c1", SessionState: session.StateReady, Provider: model.ProviderClaude,
+				Model: &opus, Effort: &high, PermissionMode: ModeBypass,
+				Usage: &session.Usage{ContextTokens: n(120_000), MaxTokens: n(1_000_000)},
+			},
+			branch:   "main",
+			openMenu: true,
+			height:   430,
+		},
+		{
+			name: "model-menu-codex.png",
+			snap: session.Snapshot{
+				SessionID: "c1", SessionState: session.StateReady, Provider: model.ProviderCodex,
+				Model: &codexMdl, PermissionMode: ModeDefault,
+				Usage: &session.Usage{ContextTokens: n(400_000), MaxTokens: n(1_000_000)},
+			},
+			branch:   "main",
+			openMenu: true,
+			height:   430,
+		},
+		{
+			name: "model-menu-permissions.png",
+			snap: session.Snapshot{
+				SessionID: "c1", SessionState: session.StateReady, Provider: model.ProviderClaude,
+				Model: &opus, Effort: &high, PermissionMode: ModeBypass,
+				Usage: &session.Usage{ContextTokens: n(120_000), MaxTokens: n(1_000_000)},
+			},
+			branch:   "main",
+			openMenu: true,
+			openSub:  true,
+			height:   430,
+		},
+		{
+			name: "model-menu-stash.png",
+			snap: session.Snapshot{
+				SessionID: "c1", SessionState: session.StateReady, Provider: model.ProviderClaude,
+				Model: &opus, Effort: &high, PermissionMode: ModeBypass,
+				Usage: &session.Usage{ContextTokens: n(120_000), MaxTokens: n(1_000_000)},
+			},
+			branch:   "ch-fix-race",
+			stashes:  []Stash{{Text: "Follow up on the websocket reconnect test", At: now.Add(-12 * time.Minute)}},
+			openMenu: true,
+			height:   430,
+		},
+	}
+
+	const scale = 2
+	th := theme.Dark()
+	for _, sc := range cases {
+		size := image.Pt(640*scale, sc.height*scale)
+		win, err := headless.NewWindow(size.X, size.Y)
+		if err != nil {
+			t.Skip("no headless GPU:", err)
+		}
+		var c Composer
+		if len(sc.stashes) > 0 {
+			c.SetStashes(sc.stashes)
+		}
+		snap := sc.snap
+		env := Env{
+			Chat: "c1", Snap: &snap, Width: 560, Ledger: true, Focus: true,
+			Branch: sc.branch, Commands: true, Queue: true, Steers: true, Join: true,
+		}
+		var ops op.Ops
+		var cardH int
+		for i := range 5 {
+			ops.Reset()
+			tNow := now.Add(time.Duration(i) * 300 * time.Millisecond)
+			if sc.openMenu && i == 1 {
+				c.openModelMenu(env, tNow)
+				c.snapMenu(tNow, true)
+			}
+			if sc.openSub && i == 2 {
+				c.modeSub = true
+			}
+			gtx := layout.Context{
+				Ops: &ops, Now: tNow,
+				Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+				Constraints: layout.Exact(size),
+			}
+			paint.Fill(gtx.Ops, th.Bg)
+			yOff := 0
+			if sc.openMenu {
+				yOff = (sc.height - 140) * scale
 			}
 			o := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
 			gtx.Constraints.Min.Y = 0

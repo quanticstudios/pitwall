@@ -244,7 +244,9 @@ func (c *Composer) recallKeys(env Env) (up, down bool) {
 }
 
 // arrowsTaken reports whether an open menu takes the arrow keys.
-func (c *Composer) arrowsTaken() bool { return c.mention.open() || c.slash.open() || c.stashOpen() }
+func (c *Composer) arrowsTaken() bool {
+	return c.mention.open() || c.slash.open() || c.stashOpen() || c.modelMenuOpen()
+}
 
 // recallStep runs Up (back) or Down on the chat's prompts.
 func (c *Composer) recallStep(env Env, back bool) {
@@ -440,6 +442,233 @@ func sendTip(env Env, b Button) string {
 
 // stashOpen reports whether the stash menu is open.
 func (c *Composer) stashOpen() bool { return c.menu && c.which == &c.stashBtn }
+
+// modelMenuState tracks keyboard navigation inside the two-column model menu
+// and its permissions submenu.
+type modelMenuState struct {
+	col        int  // 0 = Model column, 1 = Effort column
+	modelRow   int  // highlighted row in Model column
+	effortRow  int  // highlighted row in Effort column
+	modeRow    int  // highlighted row in permissions submenu
+	keyed      bool // arrows have moved selection in the two-column menu
+	modelMoved bool // Up/Down moved modelRow away from the chat's chosen model
+	modeKeyed  bool // arrows have moved selection in the permissions submenu
+}
+
+func sameModel(a, b string) bool {
+	return a == b || (a != "default" && b != "default" && ModelName(a) == ModelName(b))
+}
+
+// modelMenuOpen reports whether the two-column model menu is open.
+func (c *Composer) modelMenuOpen() bool { return c.menu && c.which == &c.modelBtn }
+
+func clampRow(i, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return max(0, min(i, n-1))
+}
+
+func (c *Composer) currentModelIndex(env Env, now time.Time) int {
+	raw := c.model.show(deref(env.Snap.Model), now)
+	cur := ModelName(raw)
+	for i, v := range ModelsOf(env.Snap.Provider) {
+		if v != "default" && ModelName(v) == cur || v == "default" && raw == "default" {
+			return i
+		}
+	}
+	return -1
+}
+
+func (c *Composer) currentEffortIndex(env Env, now time.Time, modelID string) int {
+	cur := c.effort.show(deref(env.Snap.Effort), now)
+	for i, e := range EffortsFor(env.Snap.Provider, modelID) {
+		if e == cur {
+			return i
+		}
+	}
+	return -1
+}
+
+func (c *Composer) currentModeIndex(env Env, now time.Time) int {
+	cur := c.mode.show(ModeOf(env.Snap), now)
+	for i, m := range ModeItemsOf(env.Snap.Provider, c.bypass) {
+		if m == cur {
+			return i
+		}
+	}
+	return -1
+}
+
+// openModelMenu opens the two-column model menu with keyboard selection aligned
+// to the chat's current model and effort.
+func (c *Composer) openModelMenu(env Env, now time.Time) {
+	c.which = &c.modelBtn
+	c.modeSub = false
+	mIdx := max(0, c.currentModelIndex(env, now))
+	raw := c.model.show(deref(env.Snap.Model), now)
+	eIdx := max(0, c.currentEffortIndex(env, now, raw))
+	c.mmenu = modelMenuState{modelRow: mIdx, effortRow: eIdx}
+	c.setMenu(now, true)
+}
+
+// modelMenuTarget returns the keyboard-highlighted model when the user has
+// moved in the Model column, else the chat's chosen model.
+func (c *Composer) modelMenuTarget(env Env, now time.Time) string {
+	models := ModelsOf(env.Snap.Provider)
+	if c.mmenu.modelMoved && len(models) > 0 {
+		return models[clampRow(c.mmenu.modelRow, len(models))]
+	}
+	return c.model.show(deref(env.Snap.Model), now)
+}
+
+// modelMenuPreview returns the model id and display name whose efforts the
+// right column shows: the last hovered or keyboard-highlighted model row,
+// else the chat's chosen model.
+func (c *Composer) modelMenuPreview(env Env, now time.Time) (string, string) {
+	models := ModelsOf(env.Snap.Provider)
+	for i, v := range models {
+		if b := c.items["model:"+v]; b != nil && b.Hovered() {
+			// why: the highlight stays on the hovered model, so the pointer can cross to its efforts and Right enters them.
+			c.mmenu.modelRow, c.mmenu.modelMoved, c.mmenu.keyed = i, true, true
+			return v, ModelName(v)
+		}
+	}
+	raw := c.modelMenuTarget(env, now)
+	return raw, ModelName(raw)
+}
+
+// modelMenuKey handles arrow, Enter and Escape keys while the two-column model
+// menu (or its permissions submenu) is open.
+func (c *Composer) modelMenuKey(env Env, now time.Time, e key.Event) {
+	if c.modeSub {
+		ms := ModeItemsOf(env.Snap.Provider, c.bypass)
+		switch e.Name {
+		case key.NameEscape:
+			c.modeSub = false
+			c.mmenu.modeKeyed = false
+		case key.NameUpArrow:
+			if len(ms) > 0 {
+				if !c.mmenu.modeKeyed {
+					if idx := c.currentModeIndex(env, now); idx >= 0 {
+						c.mmenu.modeRow = (idx - 1 + len(ms)) % len(ms)
+					} else {
+						c.mmenu.modeRow = len(ms) - 1
+					}
+				} else {
+					c.mmenu.modeRow = (c.mmenu.modeRow - 1 + len(ms)) % len(ms)
+				}
+				c.mmenu.modeKeyed = true
+			}
+		case key.NameDownArrow:
+			if len(ms) > 0 {
+				if !c.mmenu.modeKeyed {
+					if idx := c.currentModeIndex(env, now); idx >= 0 {
+						c.mmenu.modeRow = (idx + 1) % len(ms)
+					} else {
+						c.mmenu.modeRow = 0
+					}
+				} else {
+					c.mmenu.modeRow = (c.mmenu.modeRow + 1) % len(ms)
+				}
+				c.mmenu.modeKeyed = true
+			}
+		case key.NameReturn, key.NameEnter:
+			if len(ms) > 0 {
+				m := ms[clampRow(c.mmenu.modeRow, len(ms))]
+				c.mode = held{m, ModeOf(env.Snap), now.Add(holdFor)}
+				c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Mode: m})
+				c.setMenu(now, false)
+			}
+		}
+		return
+	}
+
+	models := ModelsOf(env.Snap.Provider)
+	chosenModel := c.model.show(deref(env.Snap.Model), now)
+	targetModel := c.modelMenuTarget(env, now)
+	efforts := EffortsFor(env.Snap.Provider, targetModel)
+
+	switch e.Name {
+	case key.NameEscape:
+		c.setMenu(now, false)
+	case key.NameLeftArrow:
+		c.mmenu.col = 0
+		if !c.mmenu.keyed {
+			c.mmenu.modelRow = max(0, c.currentModelIndex(env, now))
+		} else {
+			c.mmenu.modelRow = clampRow(c.mmenu.modelRow, len(models))
+		}
+		c.mmenu.keyed = true
+	case key.NameRightArrow:
+		if len(efforts) > 0 {
+			if c.mmenu.col == 0 {
+				if idx := c.currentEffortIndex(env, now, targetModel); idx >= 0 {
+					c.mmenu.effortRow = idx
+				} else {
+					c.mmenu.effortRow = clampRow(c.mmenu.effortRow, len(efforts))
+				}
+			}
+			c.mmenu.col = 1
+			c.mmenu.keyed = true
+		}
+	case key.NameUpArrow:
+		if c.mmenu.col == 0 && len(models) > 0 {
+			if !c.mmenu.keyed {
+				if idx := c.currentModelIndex(env, now); idx >= 0 {
+					c.mmenu.modelRow = (idx - 1 + len(models)) % len(models)
+				} else {
+					c.mmenu.modelRow = len(models) - 1
+				}
+			} else {
+				c.mmenu.modelRow = (c.mmenu.modelRow - 1 + len(models)) % len(models)
+			}
+			c.mmenu.keyed = true
+			c.mmenu.modelMoved = true
+		} else if c.mmenu.col == 1 && len(efforts) > 0 {
+			c.mmenu.effortRow = (c.mmenu.effortRow - 1 + len(efforts)) % len(efforts)
+			c.mmenu.keyed = true
+		}
+	case key.NameDownArrow:
+		if c.mmenu.col == 0 && len(models) > 0 {
+			if !c.mmenu.keyed {
+				if idx := c.currentModelIndex(env, now); idx >= 0 {
+					c.mmenu.modelRow = (idx + 1) % len(models)
+				} else {
+					c.mmenu.modelRow = 0
+				}
+			} else {
+				c.mmenu.modelRow = (c.mmenu.modelRow + 1) % len(models)
+			}
+			c.mmenu.keyed = true
+			c.mmenu.modelMoved = true
+		} else if c.mmenu.col == 1 && len(efforts) > 0 {
+			c.mmenu.effortRow = (c.mmenu.effortRow + 1) % len(efforts)
+			c.mmenu.keyed = true
+		}
+	case key.NameReturn, key.NameEnter:
+		if c.mmenu.col == 0 && len(models) > 0 {
+			if !c.mmenu.keyed {
+				c.mmenu.modelRow = max(0, c.currentModelIndex(env, now))
+			}
+			m := models[clampRow(c.mmenu.modelRow, len(models))]
+			c.model = held{m, deref(env.Snap.Model), now.Add(holdFor)}
+			c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Model: m})
+			c.mmenu.modelMoved = false
+			// Keep the menu open so the user can pick an effort next.
+		} else if c.mmenu.col == 1 && len(efforts) > 0 {
+			eff := efforts[clampRow(c.mmenu.effortRow, len(efforts))]
+			set := proto.ChatSet{Chat: env.Chat, Effort: eff}
+			if c.mmenu.modelMoved && targetModel != "" && !sameModel(targetModel, chosenModel) {
+				c.model = held{targetModel, deref(env.Snap.Model), now.Add(holdFor)}
+				set.Model = targetModel
+			}
+			c.effort = held{eff, deref(env.Snap.Effort), now.Add(holdFor)}
+			c.out = append(c.out, set)
+			c.setMenu(now, false)
+		}
+	}
+}
 
 // stashKey runs Ctrl+S: a draft goes to the stash and the box empties;
 // on an empty box the one stashed draft comes back, or the menu opens
