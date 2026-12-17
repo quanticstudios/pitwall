@@ -558,6 +558,34 @@ func Defaults() Options {
 	}
 }
 
+// restoreRepoRoots sets every loaded tab's RepoRoot, asking each folder
+// once and the folders at the same time, a few at once. Only NewWith calls
+// it, before anything else reads d.st.
+func (d *Daemon) restoreRepoRoots() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var paths []string
+	for _, w := range d.st.Workspaces {
+		if !slices.Contains(paths, w.Path) {
+			paths = append(paths, w.Path)
+		}
+	}
+	roots := make([]string, len(paths))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8) // why: one git process per folder; a long tab list must not start hundreds
+	for i, path := range paths {
+		wg.Go(func() {
+			sem <- struct{}{}
+			roots[i] = d.repoRoot(ctx, path)
+			<-sem
+		})
+	}
+	wg.Wait()
+	for i := range d.st.Workspaces {
+		d.st.Workspaces[i].RepoRoot = roots[slices.Index(paths, d.st.Workspaces[i].Path)]
+	}
+}
+
 // NewWith loads state through o.Load and relaunches every saved pane that had
 // not exited, using o.RestoreCmd in the pane's saved Cwd. Activities from the
 // previous run are dropped, except a finished turn of an agent session that
@@ -583,11 +611,7 @@ func NewWith(o Options) (*Daemon, error) {
 	d := fromState(o, st)
 	d.fleetJournal.open(o.FleetMessages)
 	d.loadHistory()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	for i := range d.st.Workspaces {
-		d.st.Workspaces[i].RepoRoot = d.repoRoot(ctx, d.st.Workspaces[i].Path)
-	}
-	cancel()
+	d.restoreRepoRoots()
 	d.devProxyStop = d.serveDevProxy()
 	d.mu.Lock() // watchers of already started panes read d.panes
 	defer d.mu.Unlock()
