@@ -2,6 +2,8 @@ package agent
 
 import (
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -9,7 +11,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
-func screenFixture(t *testing.T, file string) vt.Grid {
+func screenFixture(t testing.TB, file string) vt.Grid {
 	t.Helper()
 	b, err := os.ReadFile("testdata/" + file)
 	if err != nil {
@@ -287,6 +289,41 @@ func TestScript(t *testing.T) {
 	} {
 		if got := Script(tc.argv); got != tc.want {
 			t.Errorf("Script(%q) = %q, want %q", tc.argv, got, tc.want)
+		}
+	}
+}
+
+// ScrapeScreen is one pass that says what ReadScreenOf, ExplainScreen and
+// ScreenDetail say, for every provider over every screen fixture.
+func TestScrapeScreenMatchesThreePasses(t *testing.T) {
+	files, err := filepath.Glob("testdata/*.txt")
+	if err != nil || len(files) < 20 {
+		t.Fatalf("fixtures: %d, %v", len(files), err)
+	}
+	provs := []model.Provider{model.ProviderClaude, model.ProviderCodex, model.ProviderPi, model.ProviderOmp,
+		model.ProviderGemini, model.ProviderOpenCode, model.ProviderCursor, model.ProviderAmp, model.ProviderAider,
+		model.ProviderAntigravity, model.ProviderTerminal, ""}
+	grids := map[string]vt.Grid{"agy-menu-footer": gridOf(" Select model", " > Gemini 3 Pro", " ↑/↓ navigate · enter select · esc cancel")}
+	grids["agy-menu-while-working"] = gridOf("Switch Model", "> Gemini 4 Neon", "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back", "esc to cancel")
+	if got, _, _ := ScrapeScreen(model.ProviderAntigravity, grids["agy-menu-while-working"]); got != ScreenForm {
+		t.Errorf("Antigravity menu over work: screen %v, want form", got)
+	}
+	for _, f := range files {
+		grids[f] = screenFixture(t, filepath.Base(f))
+	}
+	for f, g := range grids {
+		for _, p := range provs {
+			scr, trace, detail := ScrapeScreen(p, g)
+			wantTrace := ExplainScreen(p, g)
+			if want := ReadScreenOf(p, g); scr != want {
+				t.Errorf("%s %s: screen %v, want %v", f, p, scr, want)
+			}
+			if !reflect.DeepEqual(trace, wantTrace) {
+				t.Errorf("%s %s: trace %+v, want %+v", f, p, trace, wantTrace)
+			}
+			if want := ScreenDetail(p, wantTrace.State, g); detail != want {
+				t.Errorf("%s %s: detail %q, want %q", f, p, detail, want)
+			}
 		}
 	}
 }

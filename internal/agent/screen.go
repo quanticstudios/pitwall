@@ -29,6 +29,10 @@ const screenLines = 12
 // does not prove a turn ended; the caller also checks the screen is still.
 func ReadScreen(g vt.Grid) Screen { return activePatterns.Load().readScreen(g, nil) }
 
+// Rules names the screen rules in use. It changes when an update swaps them,
+// so a cached screen read keyed on it goes stale with the rules.
+func Rules() any { return activePatterns.Load() }
+
 // ReadScreenOf classifies the bottom of agent p's screen using p's own rules,
 // never another agent's. An agent with no screen rules returns ScreenNone.
 func ReadScreenOf(p model.Provider, g vt.Grid) Screen {
@@ -84,17 +88,7 @@ func (p *screenPatterns) readCommonScreen(claudeEmptyPlan bool, g vt.Grid, trace
 
 func (rules *screenPatterns) readScreenOf(p model.Provider, g vt.Grid, trace *ScreenTrace) Screen {
 	if _, ok := rules.Providers[p]; ok {
-		if p == model.ProviderAntigravity && (agyMenuHint(g) || ReadQuestion(model.ProviderAntigravity, g) != nil) {
-			return ScreenForm
-		}
-		switch rules.stateOf(p, g, trace) {
-		case model.StatePendingApproval, model.StatePlanReady, model.StateAwaitingInput:
-			return ScreenForm
-		case model.StateWorking:
-			return ScreenBusy
-		default:
-			return ScreenNone
-		}
+		return screenFromState(p, g, rules.stateOf(p, g, trace))
 	}
 	if p == model.ProviderClaude || p == model.ProviderCodex || p == model.ProviderPi {
 		return rules.readScreenFor(p, g, trace)
@@ -165,6 +159,28 @@ func (p *screenPatterns) commonState(prov model.Provider, claudeEmptyPlan bool, 
 // for other supported agents, and "" for an agent without rules.
 func StateOf(p model.Provider, g vt.Grid) model.AgentState {
 	return activePatterns.Load().stateOf(p, g, nil)
+}
+
+// ScrapeScreen is ReadScreenOf, ExplainScreen and ScreenDetail of agent p's
+// screen g in one read of the rules.
+func ScrapeScreen(p model.Provider, g vt.Grid) (Screen, ScreenTrace, string) {
+	trace := ExplainScreen(p, g)
+	return screenFromState(p, g, trace.State), trace, ScreenDetail(p, trace.State, g)
+}
+
+func screenFromState(p model.Provider, g vt.Grid, state model.AgentState) Screen {
+	// Antigravity's menu covers the working indicator underneath it.
+	if p == model.ProviderAntigravity && agyMenuHint(g) {
+		return ScreenForm
+	}
+	switch state {
+	case model.StatePendingApproval, model.StatePlanReady, model.StateAwaitingInput:
+		return ScreenForm
+	case model.StateWorking:
+		return ScreenBusy
+	default:
+		return ScreenNone
+	}
 }
 
 // ScreenDetail extracts a concise detail for a waiting state read off agent

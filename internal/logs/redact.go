@@ -1,41 +1,65 @@
 package logs
 
-import "regexp"
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
 
 // Redacted replaces every secret Redact finds.
 const Redacted = "[redacted]"
 
-// secretName is a variable or field name that usually holds a secret.
-const secretName = `[A-Za-z0-9_.-]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|APIKEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|AUTH|COOKIE|SESSION_?ID|CLIENT_?SECRET|DSN)[A-Za-z0-9_.-]*`
+// These literal alternatives also drive the fast check before each regexp.
+// A name can contain a word anywhere, so "secret" covers CLIENT_SECRET too.
+const (
+	secretNames   = "secret|token|password|passwd|passphrase|apikey|api_key|accesskey|access_key|privatekey|private_key|credential|auth|cookie|sessionid|session_id|dsn"
+	secretFlags   = "password|passwd|token|secret|api-key|apikey|access-key|auth"
+	secretHeaders = "authorization|cookie|set-cookie|x-api-key|api-key"
+	authSchemes   = "bearer|basic"
+)
 
-// patterns are applied in order; each replaces its match, or the groups
-// named "v" in it, with Redacted.
-var patterns = []*regexp.Regexp{
+// pattern is one shape of secret: its match, or the group named "v" in it,
+// becomes Redacted.
+type pattern struct {
+	re *regexp.Regexp
+	v  int // the "v" group, -1 for the whole match
+	// words are lower-case words one of which every match holds; text holding
+	// none skips the regexp, the slow part.
+	words []string
+}
+
+func pat(words []string, expr string) pattern {
+	re := regexp.MustCompile(expr)
+	return pattern{re, re.SubexpIndex("v"), words}
+}
+
+// patterns are applied in order.
+var patterns = []pattern{
 	// PEM private keys, closed or cut off.
-	regexp.MustCompile(`-----BEGIN[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?s:.*?)(-----END[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)`),
+	pat([]string{"-----begin"}, `-----BEGIN[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?s:.*?)(-----END[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)`),
 	// Authorization and cookie headers: the rest of the line.
-	regexp.MustCompile(`(?i)\b(?:proxy-)?(?:authorization|cookie|set-cookie|x-api-key|api-key)\s*:\s*(?P<v>[^\r\n]+)`),
+	pat(strings.Split(secretHeaders, "|"), `(?i)\b(?:proxy-)?(?:`+secretHeaders+`)\s*:\s*(?P<v>[^\r\n]+)`),
 	// Bearer and Basic tokens anywhere.
-	regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+(?P<v>[A-Za-z0-9._~+/=-]{8,})`),
+	pat(strings.Split(authSchemes, "|"), `(?i)\b(?:`+authSchemes+`)\s+(?P<v>[A-Za-z0-9._~+/=-]{8,})`),
 	// KEY=value and "key": "value" with a secret-looking name. A quoted
 	// value may span lines and may be cut off.
-	regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_])["']?` + secretName + `["']?\s*(?:=|:=|:)\s*(?P<v>"(?:[^"\\]|\\[\s\S])*(?:"|\z)|'[^']*(?:'|\z)|[^\s"',;}]+)`),
+	pat(strings.Split(secretNames, "|"), `(?i)(?:^|[^A-Za-z0-9_])["']?[A-Za-z0-9_.-]*(?:`+secretNames+`)[A-Za-z0-9_.-]*["']?\s*(?:=|:=|:)\s*(?P<v>"(?:[^"\\]|\\[\s\S])*(?:"|\z)|'[^']*(?:'|\z)|[^\s"',;}]+)`),
 	// Command-line flags such as --password=x or --token x.
-	regexp.MustCompile(`(?i)--?(?:password|passwd|token|secret|api-key|apikey|access-key|auth)(?:=|\s+)(?P<v>"(?:[^"\\]|\\[\s\S])*(?:"|\z)|'[^']*(?:'|\z)|[^\s"']+)`),
+	pat(strings.Split(secretFlags, "|"), `(?i)--?(?:`+secretFlags+`)(?:=|\s+)(?P<v>"(?:[^"\\]|\\[\s\S])*(?:"|\z)|'[^']*(?:'|\z)|[^\s"']+)`),
 	// Credentials in URLs.
-	regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]*:(?P<v>[^\s/@]+)@`),
+	pat([]string{"://"}, `(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]*:(?P<v>[^\s/@]+)@`),
 	// Well-known token shapes.
-	regexp.MustCompile(`\b(?:sk|pk|rk)-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}`),
-	regexp.MustCompile(`\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}`),
-	regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}`),
-	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`),
-	regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`),
-	regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),
-	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
-	regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`),
-	regexp.MustCompile(`\bey[JK][A-Za-z0-9_-]{10,}\.ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
-	regexp.MustCompile(`\bts[-_](?:live|test|key)?[-_]?[A-Za-z0-9]{24,}`),
-	regexp.MustCompile(`\btskey-[A-Za-z0-9_-]{16,}`),
+	pat([]string{"sk-", "pk-", "rk-"}, `\b(?:sk|pk|rk)-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}`),
+	pat([]string{"sk_", "rk_", "pk_"}, `\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}`),
+	pat([]string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}, `\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}`),
+	pat([]string{"glpat-"}, `\bglpat-[A-Za-z0-9_-]{20,}`),
+	pat([]string{"xox"}, `\bxox[abposr]-[A-Za-z0-9-]{10,}`),
+	pat([]string{"akia", "asia"}, `\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),
+	pat([]string{"aiza"}, `\bAIza[0-9A-Za-z_-]{35}\b`),
+	pat([]string{"npm_"}, `\bnpm_[A-Za-z0-9]{36}\b`),
+	pat([]string{"eyj", "eyk"}, `\bey[JK][A-Za-z0-9_-]{10,}\.ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
+	pat([]string{"ts-", "ts_"}, `\bts[-_](?:live|test|key)?[-_]?[A-Za-z0-9]{24,}`),
+	pat([]string{"tskey-"}, `\btskey-[A-Za-z0-9_-]{16,}`),
 }
 
 // Redact replaces secrets in s: private keys, Authorization headers,
@@ -45,19 +69,32 @@ var patterns = []*regexp.Regexp{
 // innocent name passes. An entropy check would catch more and redact more
 // that is not secret.
 func Redact(s string) string {
-	for _, re := range patterns {
-		v := re.SubexpIndex("v")
-		if v < 0 {
-			s = re.ReplaceAllString(s, Redacted)
+	// why: (?i) folds ſ to s and the Kelvin sign to k; ToLower turns the Kelvin sign into k itself.
+	low := strings.ReplaceAll(strings.ToLower(s), "ſ", "s")
+	for _, p := range patterns {
+		// A Redacted put in by an earlier pattern holds none of the words.
+		if !slices.ContainsFunc(p.words, func(w string) bool { return strings.Contains(low, w) }) {
 			continue
 		}
-		s = re.ReplaceAllStringFunc(s, func(m string) string {
-			loc := re.FindStringSubmatchIndex(m)
-			if loc == nil || loc[2*v] < 0 {
-				return m
+		if p.v < 0 {
+			s = p.re.ReplaceAllString(s, Redacted)
+			continue
+		}
+		locs := p.re.FindAllStringSubmatchIndex(s, -1)
+		if locs == nil {
+			continue
+		}
+		var b strings.Builder
+		last := 0
+		for _, loc := range locs {
+			if loc[2*p.v] >= 0 {
+				b.WriteString(s[last:loc[2*p.v]])
+				b.WriteString(Redacted)
+				last = loc[2*p.v+1]
 			}
-			return m[:loc[2*v]] + Redacted + m[loc[2*v+1]:]
-		})
+		}
+		b.WriteString(s[last:])
+		s = b.String()
 	}
 	return s
 }

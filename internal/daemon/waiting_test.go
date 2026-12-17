@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -434,5 +435,66 @@ func TestAgyScreenWaitRecordedInTiming(t *testing.T) {
 	}
 	if turn.Model != 0 || turn.Unattributed+turn.Wait != turn.Ms || turn.Waits[model.StatePendingApproval] != turn.Wait {
 		t.Errorf("turn parts mismatch: %+v", turn)
+	}
+}
+
+// seqLivePane is a wideLivePane whose WriteSeq moves only when show does,
+// as the emulator's does, so checkWaiting reuses its screen read.
+type seqLivePane struct {
+	*wideLivePane
+	seq atomic.Uint64
+}
+
+func (p *seqLivePane) WriteSeq() uint64 { return p.seq.Load() }
+
+func (p *seqLivePane) show(s string) {
+	p.livePane.show(s, false)
+	p.seq.Add(1)
+}
+
+// A prompt that sits still keeps one WriteSeq; the timers behind it still
+// run: the safety net promotes it after formFallbackDelay, and once it
+// clears to a still screen, the wait drops after one more poll.
+func TestStaticPromptPromotesWithScrapeCache(t *testing.T) {
+	shortenWaitTimings(t, 20*time.Millisecond, 90*time.Millisecond, 250*time.Millisecond)
+	d, lp, id := openLive(t, 100)
+	sp := &seqLivePane{wideLivePane: &wideLivePane{lp}}
+	d.mu.Lock()
+	d.panes[id] = sp
+	d.mu.Unlock()
+
+	sp.show(loadAgentScreen(t, "claude-spinner.txt"))
+	must(t, d.handle(context.Background(), proto.AgentEvent{Pane: id, Provider: model.ProviderClaude, Payload: []byte("working")}))
+	sp.show(loadAgentScreen(t, "claude-permission.txt"))
+	seq := sp.WriteSeq()
+	waitUntil(t, "static prompt promotes", func() bool { return d.stateOf(id) == model.StatePendingApproval })
+	if sp.WriteSeq() != seq {
+		t.Fatal("the screen moved")
+	}
+	d.mu.Lock()
+	cached := d.live.scrapes[id].seq == seq
+	d.mu.Unlock()
+	if !cached {
+		t.Error("checkWaiting kept no read for the still screen")
+	}
+
+	sp.show(loadAgentScreen(t, "claude-idle.txt"))
+	waitUntil(t, "cleared prompt drops", func() bool { return d.stateOf(id) == "" })
+}
+
+// A still screen's read goes stale when the screen rules change, so a
+// downloaded rule that finally recognizes a waiting prompt applies to it.
+func TestScreenVersionFollowsRules(t *testing.T) {
+	_, lp, _ := openLive(t, 100)
+	sp := &seqLivePane{wideLivePane: &wideLivePane{lp}}
+	sp.seq.Store(1)
+	var v screenVersion
+	v.snapshot(sp)
+	if !v.current(sp) {
+		t.Fatal("a fresh read is not current")
+	}
+	v.rules = new(int)
+	if v.current(sp) {
+		t.Error("a read under other rules stayed current")
 	}
 }

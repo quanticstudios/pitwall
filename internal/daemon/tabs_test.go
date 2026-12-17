@@ -3,10 +3,12 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -694,5 +696,59 @@ func TestSplitOpensInPaneCwd(t *testing.T) {
 	must(t, d.handle(ctx, proto.OpenPane{WorkspaceID: "w", TabID: "t"}))
 	if c := f.pane(2).cfg; c.Cwd != home {
 		t.Fatalf("untargeted pane opened in %q, want %q", c.Cwd, home)
+	}
+}
+
+// Restore asks each saved folder's repository root once, and asks the
+// folders at the same time: 20 tabs over 5 folders cost one git wait.
+func TestRestoreAsksEachRepoRootOnce(t *testing.T) {
+	var st model.State
+	dirs := make([]string, 5)
+	for i := range dirs {
+		dirs[i] = filepath.Join(t.TempDir(), "repo")
+	}
+	for i := range 20 {
+		st.Workspaces = append(st.Workspaces, model.Workspace{ID: fmt.Sprintf("w%d", i), Path: dirs[i%5]})
+	}
+	var mu sync.Mutex
+	calls := map[string]int{}
+	inFlight, peak := 0, 0
+	all := make(chan struct{})
+	f := &fakes{statsCalls: map[string]int{}}
+	o := f.options()
+	o.Load = func() (model.State, error) { return st, nil }
+	o.RepoRoot = func(ctx context.Context, path string) (string, bool) {
+		mu.Lock()
+		calls[path]++
+		inFlight++
+		if peak < len(dirs) && inFlight == len(dirs) {
+			close(all)
+		}
+		peak = max(peak, inFlight)
+		mu.Unlock()
+		select { // why: a call waits for the others, so calls made one by one never reach the peak
+		case <-all:
+		case <-time.After(time.Second):
+		}
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		return path + "-root", true
+	}
+	d := newDaemon(t, o)
+	for _, w := range d.state().Workspaces {
+		if w.RepoRoot != w.Path+"-root" {
+			t.Errorf("%s: RepoRoot %q", w.ID, w.RepoRoot)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != len(dirs) || peak != len(dirs) {
+		t.Errorf("calls %v, at once %d, want each of %d once, all at once", calls, peak, len(dirs))
+	}
+	for p, n := range calls {
+		if n != 1 {
+			t.Errorf("%s asked %d times", p, n)
+		}
 	}
 }
