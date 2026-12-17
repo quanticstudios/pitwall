@@ -28,6 +28,10 @@ func StashTip(n int) string {
 // keyboard-driven animates.
 func (c *Composer) snapMenu(at time.Time, open bool) {
 	c.menu = open
+	if !open {
+		c.modeSub = false
+		c.mmenu = modelMenuState{}
+	}
 	v := float32(0)
 	if open {
 		v = 1

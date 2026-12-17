@@ -603,9 +603,9 @@ func TestTranscriptKeys(t *testing.T) {
 }
 
 // TestEffortChip: model and effort share one chip ("Model · Effort", or
-// model alone when EffortsOf is nil), and its unified menu holds Model,
-// Effort (when known), Permissions, Copy branch (repos only) and stashed
-// drafts while any exist.
+// model alone when EffortsOf is nil), and its two-column menu holds Model
+// on the left, Effort on the right, and a footer with permissions submenu,
+// Copy branch (repos only) and stashed drafts button (while any exist).
 func TestEffortChip(t *testing.T) {
 	for e, want := range map[string]string{"": "Effort", "default": "Effort", "high": "High", "xhigh": "Extra high", "max": "Max"} {
 		if got := EffortName(e); got != want {
@@ -637,23 +637,17 @@ func TestEffortChip(t *testing.T) {
 	h.c.modelBtn.Click()
 	h.frame()
 	if !h.c.menu || h.c.which != &h.c.modelBtn {
-		t.Fatal("the model chip opened no unified popover")
+		t.Fatal("the model chip opened no two-column popover")
 	}
 	h.frame()
 	if h.c.items["effort:max"] == nil {
-		t.Fatal("the unified popover omitted effort items for Claude")
+		t.Fatal("the model popover omitted effort items for Claude")
 	}
-	if h.c.items["mode:"+ModePlan] == nil {
-		t.Fatal("the unified popover omitted permission mode items")
-	}
-	if h.c.items["mode:"+ModeBypass] != nil {
-		t.Fatal("the unified popover listed bypass for a chat never in bypass")
-	}
-	if h.c.items["stash:0"] == nil {
-		t.Fatal("the unified popover omitted stashed drafts")
+	if h.c.items["mode:"+ModePlan] != nil {
+		t.Fatal("the permissions submenu should stay closed until its footer button is clicked")
 	}
 
-	// Pick effort from the unified popover.
+	// Pick effort from the right column: closes the menu.
 	h.c.click("effort:max").Click()
 	m := h.frame()
 	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Effort: "max"}) {
@@ -670,25 +664,44 @@ func TestEffortChip(t *testing.T) {
 		t.Fatalf("label after the chat reports %q, want High", got)
 	}
 
-	// Pick permission mode from the unified popover.
+	// Open permissions submenu from the footer button; bypass is omitted until allowed.
 	h.c.modelBtn.Click()
 	h.frame()
+	h.c.menuModeBtn.Click()
+	h.frame()
+	if !h.c.modeSub {
+		t.Fatal("footer permissions button did not open the permissions submenu")
+	}
+	h.frame()
+	if h.c.items["mode:"+ModePlan] == nil {
+		t.Fatal("the permissions submenu omitted Plan")
+	}
+	if h.c.items["mode:"+ModeBypass] != nil {
+		t.Fatal("the permissions submenu listed bypass for a chat never in bypass")
+	}
 	h.c.click("mode:" + ModePlan).Click()
 	m = h.frame()
-	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Mode: ModePlan}) || h.c.menu {
-		t.Fatalf("a mode pick from the unified popover sent %+v, menu %v", m, h.c.menu)
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Mode: ModePlan}) || h.c.menu || h.c.modeSub {
+		t.Fatalf("a mode pick from the permissions submenu sent %+v, menu %v, modeSub %v", m, h.c.menu, h.c.modeSub)
 	}
 
-	// Restore a stashed draft from the unified popover.
+	// Restore a stashed draft via the footer's stashed drafts button.
 	h.c.modelBtn.Click()
+	h.frame()
+	h.c.stashBtn.Click()
+	h.frame()
+	if !h.c.stashOpen() {
+		t.Fatal("footer stash button did not open the stash menu")
+	}
 	h.frame()
 	h.c.click("stash:0").Click()
 	h.frame()
 	if h.c.Text() != "stashed idea" || len(h.c.stash) != 0 || h.c.menu {
-		t.Fatalf("stash restore from unified popover: text %q, left %d, menu %v", h.c.Text(), len(h.c.stash), h.c.menu)
+		t.Fatalf("stash restore from footer button: text %q, left %d, menu %v", h.c.Text(), len(h.c.stash), h.c.menu)
 	}
 
-	// Codex has no known efforts: its unified popover omits Effort items.
+	// Codex has no known efforts: its two-column popover omits Effort items,
+	// and its footer permissions submenu still opens.
 	h2 := newHarness(t)
 	h2.snap.Provider = model.ProviderCodex
 	h2.frame()
@@ -697,11 +710,175 @@ func TestEffortChip(t *testing.T) {
 	h2.frame()
 	for k := range h2.c.items {
 		if strings.HasPrefix(k, "effort:") {
-			t.Fatalf("Codex unified popover listed %s", k)
+			t.Fatalf("Codex model popover listed %s", k)
 		}
 	}
+	h2.c.menuModeBtn.Click()
+	h2.frame()
+	h2.frame()
 	if h2.c.items["mode:"+ModePlan] == nil {
-		t.Fatal("Codex unified popover omitted Permissions")
+		t.Fatal("Codex permissions submenu omitted Plan")
+	}
+}
+
+// TestModelMenuPickBehavior verifies that choosing a model keeps the menu open
+// (both by click and by keyboard Enter) while choosing an effort closes it.
+func TestModelMenuPickBehavior(t *testing.T) {
+	h := newHarness(t)
+	h.snap.Provider = model.ProviderClaude
+	h.snap.Model = ptr("claude-opus-5-5")
+	h.snap.Effort = ptr("high")
+	h.frame()
+
+	// Mouse click on a model keeps the menu open and updates the Effort preview model.
+	h.c.modelBtn.Click()
+	h.frame()
+	h.frame()
+	h.c.click("model:sonnet").Click()
+	m := h.frame()
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Model: "sonnet"}) {
+		t.Fatalf("model click sent %+v", m)
+	}
+	if !h.c.modelMenuOpen() {
+		t.Fatal("model click closed the menu; want it to stay open for effort pick")
+	}
+	if _, name := h.c.modelMenuPreview(h.env(), h.now); name != "Sonnet 5.5" {
+		t.Fatalf("Effort header preview after model click = %q, want Sonnet 5.5", name)
+	}
+
+	// Mouse click on an effort closes the menu.
+	h.c.click("effort:xhigh").Click()
+	m = h.frame()
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Effort: "xhigh"}) {
+		t.Fatalf("effort click sent %+v", m)
+	}
+	if h.c.menu {
+		t.Fatal("effort click left the menu open")
+	}
+}
+
+// TestModelMenuKeyboardNavigation tests Up/Down within a column, Left/Right
+// between columns, Enter picking (model keeps open, effort closes), Codex
+// staying in the Model column when no efforts exist, and Escape closing the
+// permissions submenu first and the main menu second.
+func TestModelMenuKeyboardNavigation(t *testing.T) {
+	h := newHarness(t)
+	h.snap.Provider = model.ProviderClaude
+	h.snap.Model = ptr("claude-opus-5-5") // index 2 ("opus")
+	h.snap.Effort = ptr("high")           // index 2 ("high")
+	h.snap.PermissionMode = ModeBypass    // enables bypass in permissions submenu
+	h.frame()
+
+	// Open the model menu; initial alignment is col 0 (Model), opus (index 2).
+	h.c.modelBtn.Click()
+	h.frame()
+	if !h.c.modelMenuOpen() || h.c.mmenu.col != 0 || h.c.mmenu.modelRow != 2 {
+		t.Fatalf("after open: open=%v col=%d modelRow=%d", h.c.modelMenuOpen(), h.c.mmenu.col, h.c.mmenu.modelRow)
+	}
+
+	// Down moves within Model column: opus (2) -> opus[1m] (3) -> sonnet (4),
+	// updating the Effort header preview.
+	h.press(key.NameDownArrow, 0)
+	h.press(key.NameDownArrow, 0)
+	if h.c.mmenu.col != 0 || h.c.mmenu.modelRow != 4 {
+		t.Fatalf("after 2x Down: col=%d modelRow=%d, want 0, 4", h.c.mmenu.col, h.c.mmenu.modelRow)
+	}
+	if _, name := h.c.modelMenuPreview(h.env(), h.now); name != "Sonnet 5.5" {
+		t.Fatalf("preview model = %q, want Sonnet 5.5", name)
+	}
+
+	// Up moves back to opus[1m] (3).
+	h.press(key.NameUpArrow, 0)
+	if h.c.mmenu.modelRow != 3 {
+		t.Fatalf("after Up: modelRow=%d, want 3", h.c.mmenu.modelRow)
+	}
+
+	// Enter in Model column picks opus[1m] and KEEPS the menu open.
+	m := h.press(key.NameReturn, 0)
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Model: "opus[1m]"}) {
+		t.Fatalf("Enter on model sent %+v", m)
+	}
+	if !h.c.modelMenuOpen() {
+		t.Fatal("Enter on model closed the menu; want it kept open")
+	}
+
+	// Right moves to Effort column (col 1), aligned on current effort "high" (index 2).
+	h.press(key.NameRightArrow, 0)
+	if h.c.mmenu.col != 1 || h.c.mmenu.effortRow != 2 {
+		t.Fatalf("after Right: col=%d effortRow=%d, want 1, 2", h.c.mmenu.col, h.c.mmenu.effortRow)
+	}
+
+	// Down in Effort column moves high (2) -> xhigh (3); Left returns to Model column.
+	h.press(key.NameDownArrow, 0)
+	if h.c.mmenu.effortRow != 3 {
+		t.Fatalf("after Down in Effort: effortRow=%d, want 3", h.c.mmenu.effortRow)
+	}
+	h.press(key.NameLeftArrow, 0)
+	if h.c.mmenu.col != 0 || h.c.mmenu.modelRow != 3 {
+		t.Fatalf("after Left: col=%d modelRow=%d, want 0, 3", h.c.mmenu.col, h.c.mmenu.modelRow)
+	}
+
+	// Right back to Effort column, Up moves to medium (1) from high (2), Enter closes menu.
+	h.press(key.NameRightArrow, 0)
+	h.press(key.NameUpArrow, 0)
+	m = h.press(key.NameReturn, 0)
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Effort: "medium"}) {
+		t.Fatalf("Enter on effort sent %+v", m)
+	}
+	if h.c.menu {
+		t.Fatal("Enter on effort left the menu open")
+	}
+
+	// Escape closes permissions submenu first, then the main menu on the second Escape.
+	h.c.modelBtn.Click()
+	h.frame()
+	h.c.menuModeBtn.Click()
+	h.frame()
+	if !h.c.modelMenuOpen() || !h.c.modeSub {
+		t.Fatalf("want both menu and modeSub open; got menu=%v modeSub=%v", h.c.menu, h.c.modeSub)
+	}
+	h.press(key.NameEscape, 0)
+	if !h.c.modelMenuOpen() || h.c.modeSub {
+		t.Fatalf("first Escape: menu=%v modeSub=%v; want menu open, modeSub closed", h.c.menu, h.c.modeSub)
+	}
+	h.press(key.NameEscape, 0)
+	if h.c.menu || h.c.modeSub {
+		t.Fatalf("second Escape: menu=%v modeSub=%v; want both closed", h.c.menu, h.c.modeSub)
+	}
+
+	// Shift+Tab cycles permission mode without opening the menu.
+	m = h.press(key.NameTab, key.ModShift)
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Mode: ModeDefault}) || h.c.menu || h.c.modeSub {
+		t.Fatalf("Shift+Tab sent %+v, menu=%v modeSub=%v", m, h.c.menu, h.c.modeSub)
+	}
+
+	// Codex chat has no effort settings: Right stays in Model column (col 0).
+	h2 := newHarness(t)
+	h2.snap.Provider = model.ProviderCodex
+	h2.snap.Model = ptr("gpt-6.2-sol")
+	h2.frame()
+	h2.c.modelBtn.Click()
+	h2.frame()
+	h2.press(key.NameRightArrow, 0)
+	if h2.c.mmenu.col != 0 {
+		t.Fatalf("Codex Right moved to col %d, want 0", h2.c.mmenu.col)
+	}
+	if _, name := h2.c.modelMenuPreview(h2.env(), h2.now); name != "GPT-6.2 Sol" {
+		t.Fatalf("Codex Effort header preview = %q, want GPT-6.2 Sol", name)
+	}
+
+	// Keyboard Up/Down/Enter inside the permissions submenu picks a mode and closes both.
+	h.c.modelBtn.Click()
+	h.frame()
+	h.c.menuModeBtn.Click()
+	h.frame()
+	if !h.c.modeSub {
+		t.Fatal("permissions submenu did not open")
+	}
+	h.press(key.NameDownArrow, 0) // from Default -> Accept edits
+	m = h.press(key.NameReturn, 0)
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Mode: ModeAccept}) || h.c.menu || h.c.modeSub {
+		t.Fatalf("Enter in permissions submenu sent %+v, menu=%v modeSub=%v", m, h.c.menu, h.c.modeSub)
 	}
 }
 

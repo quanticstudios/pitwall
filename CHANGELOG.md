@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Chat: the desktop composer's model menu now lays Model and Effort out side by side (less than half as tall), with the Effort header naming the hovered or chosen model (or "No effort settings" for models without known efforts), choosing a model keeping the menu open while choosing an effort closes it, arrow/Enter/Escape keyboard navigation, and a footer row holding the current permission mode (opening its submenu above it), any stashed drafts button, and a compact copy-branch button. (ENG-3916)
 - Android chat: Send and Stop sit at the message box's right edge, whatever the model's name. The model chip's width no longer decides where they land.
 - Android app: Tabs rows and Agents cards now decode and scale project favicons (PNG, SVG and ICO, including tabs on other hosts) through the sidebar's shared icon helper, with the sidebar's letter tile as fallback. (ENG-3915)
 - Android app: scrolling Agents, Tabs or Machines now collapses the 32 dp large title and session chip smoothly into a 20 dp semibold title in the top bar as the sheet rises (switching without animating under `reduce_motion`), and tapping the collapsed title on Agents or Tabs opens the session switcher. (ENG-3912)
