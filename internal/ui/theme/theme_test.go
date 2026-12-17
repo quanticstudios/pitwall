@@ -261,3 +261,27 @@ func TestEmbeddedUISymbolCoverage(t *testing.T) {
 		}
 	}
 }
+
+// Each UI weight draws at its own weight: Gio tells faces apart by their
+// parsed font's pointer, so weights sharing one would all draw the first.
+func TestDarkUIWeightsDiffer(t *testing.T) {
+	th := Dark()
+	width := func(w font.Weight) fixed.Int26_6 {
+		f := th.UIFont
+		f.Weight = w
+		th.Shaper.LayoutString(text.Parameters{Font: f, PxPerEm: fixed.I(16), MaxWidth: 10000}, "Weight wide words")
+		var x fixed.Int26_6
+		for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+			x += g.Advance
+		}
+		return x
+	}
+	prev := width(font.Normal)
+	for _, w := range []font.Weight{font.Medium, font.SemiBold, font.Bold} {
+		got := width(w)
+		if got <= prev {
+			t.Errorf("weight %v is %v wide, not wider than the weight below's %v", w, got, prev)
+		}
+		prev = got
+	}
+}
