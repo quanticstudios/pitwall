@@ -20,6 +20,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/ui/app"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 // binName is this binary's name: the desktop pitwall, with its window.
@@ -84,6 +85,11 @@ func runGUI(session string) error {
 		app.HandOff = handOffSelf
 	}
 	app.NoteFirstRun() // before the daemon starts and saves its state
+	// why: the first frame parses the fonts and reads the system font index
+	// (~30 ms together); this does it while the daemon answers. Raising
+	// another window returns without waiting for them.
+	go preloadFonts()
+	go theme.SystemFonts()
 	conn, initial, err := guiDial(session, false)
 	var b *backend
 	var refused incompatible
@@ -124,6 +130,13 @@ func runGUI(session string) error {
 	err = app.Run(ab)
 	log.Printf("window closed: %s", outcome(err))
 	return err
+}
+
+// preloadFonts parses the configured fonts into theme's cache, where the
+// window's own theme.New finds them.
+func preloadFonts() {
+	s, _ := config.Load()
+	theme.New(s.Theme, s.Font)
 }
 
 // handOffSelf moves the daemon's panes to this binary's daemon, their
