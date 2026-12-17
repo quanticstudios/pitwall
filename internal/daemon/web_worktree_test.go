@@ -169,9 +169,8 @@ func TestWebWorktreeQuery(t *testing.T) {
 			return at(e, "path") == twoPath && at(e, "sessionId") == two && at(e, "owned") == true
 		})
 	}
-	if !listed() {
-		t.Fatal("the archived chat's worktree is not an orphan")
-	}
+	// why: archiving closes the chat's pane in the background; until it exits, a live pane is in the worktree.
+	waitUntil(t, "the archived chat's worktree is an orphan", listed)
 	for _, exited := range []bool{false, true} {
 		d.mu.Lock()
 		d.st.Panes = append(d.st.Panes, model.Pane{ID: "cd-pane", WorkspaceID: d.st.Workspaces[0].ID, Cwd: filepath.Join(twoPath, "sub"), Exited: exited})
