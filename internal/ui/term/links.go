@@ -88,8 +88,9 @@ func rowLinks(dst []link, buf []byte, cells []vt.Cell) ([]link, []byte) {
 		buf = append(buf, b)
 	}
 	// Most rows have no link: look before copying the row to a string.
-	url := bytes.Contains(buf, []byte("://")) || bytes.Contains(buf, []byte("www.")) || bytes.Contains(buf, []byte("WWW."))
-	md := bytes.Contains(buf, []byte(".md")) || bytes.Contains(buf, []byte(".MD")) || bytes.Contains(buf, []byte(".markdown"))
+	// why: urlStart and mdPath ignore case, so the look must too ("Www.", ".Md").
+	url := bytes.Contains(buf, []byte("://")) || containsFold(buf, "www.")
+	md := containsFold(buf, ".md") || containsFold(buf, ".markdown")
 	if !url && !md {
 		return dst, buf
 	}
@@ -194,4 +195,18 @@ func (v *View) hovered(l link, y int) bool {
 		return l.url == h.url
 	}
 	return y == v.hoverY && l.x0 == h.x0
+}
+
+// containsFold reports whether b contains sub, ASCII case ignored; sub is lower case.
+func containsFold(b []byte, sub string) bool {
+	for i := 0; i+len(sub) <= len(b); i++ {
+		j := 0
+		for j < len(sub) && b[i+j]|0x20 == sub[j] { // sub's bytes are letters, '.' and ':', which |0x20 keeps
+			j++
+		}
+		if j == len(sub) {
+			return true
+		}
+	}
+	return false
 }

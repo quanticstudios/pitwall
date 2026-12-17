@@ -46,6 +46,9 @@ func TestRowLinks(t *testing.T) {
 		// parsing the row would miss them.
 		{"www.example.com", []string{"0-15 https://www.example.com"}},
 		{"README.md", []string{"0-9 README.md"}},
+		// Both patterns ignore case, so the look before parsing must too.
+		{"Www.Example.com", []string{"0-15 https://Www.Example.com"}},
+		{"notes.Md and NOTES.MARKDOWN", []string{"0-8 notes.Md", "13-27 NOTES.MARKDOWN"}},
 	} {
 		var got []string
 		ls, _ := rowLinks(nil, nil, grid(tc.line).Cells)
