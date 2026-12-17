@@ -3,6 +3,7 @@
 package config
 
 import (
+	"context"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -15,21 +16,32 @@ const (
 	portalNamespace = "org.freedesktop.appearance"
 	portalKey       = "color-scheme"
 	portalDebounce  = 50 * time.Millisecond
+	// portalTimeout bounds the whole read: connect, ReadOne and Read. A hung
+	// portal otherwise stalls theme resolution until the bus gives up.
+	portalTimeout = time.Second
 )
 
 func detectSystemColorScheme() ColorScheme {
-	conn, err := dbus.ConnectSessionBus()
+	ctx, cancel := context.WithTimeout(context.Background(), portalTimeout)
+	defer cancel()
+	// WithContext closes the connection at the deadline, which also ends a
+	// stuck handshake.
+	conn, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
 	if err != nil {
 		return SchemeUnknown
 	}
 	defer conn.Close()
-	obj := conn.Object(portalDest, portalPath)
+	return readPortalColorScheme(ctx, conn.Object(portalDest, portalPath))
+}
+
+// readPortalColorScheme asks the portal with ReadOne, then the older Read. A
+// call that fails or outlives ctx counts as no answer.
+func readPortalColorScheme(ctx context.Context, obj dbus.BusObject) ColorScheme {
 	var v dbus.Variant
-	if err := obj.Call(portalSettings+".ReadOne", 0, portalNamespace, portalKey).Store(&v); err == nil {
-		return parsePortalColorScheme(v)
-	}
-	if err := obj.Call(portalSettings+".Read", 0, portalNamespace, portalKey).Store(&v); err == nil {
-		return parsePortalColorScheme(v)
+	for _, method := range []string{"ReadOne", "Read"} {
+		if err := obj.CallWithContext(ctx, portalSettings+"."+method, 0, portalNamespace, portalKey).Store(&v); err == nil {
+			return parsePortalColorScheme(v)
+		}
 	}
 	return SchemeUnknown
 }
