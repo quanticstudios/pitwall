@@ -481,3 +481,20 @@ func TestStaticPromptPromotesWithScrapeCache(t *testing.T) {
 	sp.show(loadAgentScreen(t, "claude-idle.txt"))
 	waitUntil(t, "cleared prompt drops", func() bool { return d.stateOf(id) == "" })
 }
+
+// A still screen's read goes stale when the screen rules change, so a
+// downloaded rule that finally recognizes a waiting prompt applies to it.
+func TestScreenVersionFollowsRules(t *testing.T) {
+	_, lp, _ := openLive(t, 100)
+	sp := &seqLivePane{wideLivePane: &wideLivePane{lp}}
+	sp.seq.Store(1)
+	var v screenVersion
+	v.snapshot(sp)
+	if !v.current(sp) {
+		t.Fatal("a fresh read is not current")
+	}
+	v.rules = new(int)
+	if v.current(sp) {
+		t.Error("a read under other rules stayed current")
+	}
+}

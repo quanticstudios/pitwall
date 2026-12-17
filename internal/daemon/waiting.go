@@ -65,17 +65,19 @@ type screenVersion struct {
 	p      Pane
 	seq    uint64
 	hasSeq bool
+	rules  any // agent.Rules() at the read: a rules update redoes it
 }
 
 func (v *screenVersion) snapshot(p Pane) vt.Grid {
 	v.p = p
 	// Read before the snapshot so a concurrent write invalidates the next lookup.
 	v.seq, v.hasSeq = paneWriteSeq(p)
+	v.rules = agent.Rules()
 	return p.Snapshot()
 }
 
 func (v screenVersion) current(p Pane) bool {
-	if v.p != p || !v.hasSeq {
+	if v.p != p || !v.hasSeq || v.rules != agent.Rules() {
 		return false
 	}
 	seq, ok := paneWriteSeq(p)
@@ -83,9 +85,7 @@ func (v screenVersion) current(p Pane) bool {
 }
 
 // scrape is one read of a pane's screen for checkWaiting. It stands while
-// the pane's WriteSeq does: nothing drew on the screen since. Guarded by d.mu.
-// shortcut: a screen-patterns update leaves a still screen's read as it was
-// until the pane next draws; key it on the rules too if that ever matters.
+// the pane's WriteSeq and the screen rules do. Guarded by d.mu.
 type scrape struct {
 	screenVersion
 	prov   model.Provider

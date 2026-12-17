@@ -29,6 +29,10 @@ const screenLines = 12
 // does not prove a turn ended; the caller also checks the screen is still.
 func ReadScreen(g vt.Grid) Screen { return activePatterns.Load().readScreen(g, nil) }
 
+// Rules names the screen rules in use. It changes when an update swaps them,
+// so a cached screen read keyed on it goes stale with the rules.
+func Rules() any { return activePatterns.Load() }
+
 // ReadScreenOf classifies the bottom of agent p's screen using p's own rules,
 // never another agent's. An agent with no screen rules returns ScreenNone.
 func ReadScreenOf(p model.Provider, g vt.Grid) Screen {
