@@ -25,7 +25,7 @@ func TestProfileStateCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Existing format-8 files have no Profile key. No format bump is needed.
-	data = bytes.ReplaceAll(data, []byte(`"Profile": "work",`), nil)
+	data = bytes.ReplaceAll(data, []byte(`"Profile":"work",`), nil)
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}

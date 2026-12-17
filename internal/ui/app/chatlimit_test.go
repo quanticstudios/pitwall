@@ -315,18 +315,30 @@ func TestToolsDropdown(t *testing.T) {
 			}
 			return u.paneHeads["h"]
 		}
+		// found is where each button was hovered last: the layout holds
+		// still between clicks, so a click there skips the scan.
+		found := map[*widget.Clickable]f32.Point{}
 		findClick := func(target func() *widget.Clickable, y0, y1 int) (f32.Point, bool) {
+			hovers := func(p f32.Point) bool {
+				frame(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
+				c := target()
+				return c != nil && c.Hovered()
+			}
+			click := func(p f32.Point) (f32.Point, bool) {
+				found[target()] = p
+				frame(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p})
+				frame(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: p})
+				frame()
+				return p, true
+			}
+			if p, ok := found[target()]; ok && hovers(p) {
+				return click(p)
+			}
 			for y := y0; y < y1; y += 6 {
 				for x := 300; x < 1600; x += 10 {
-					p := f32.Pt(float32(x), float32(y))
-					frame(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
-					if c := target(); c == nil || !c.Hovered() {
-						continue
+					if p := f32.Pt(float32(x), float32(y)); hovers(p) {
+						return click(p)
 					}
-					frame(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p})
-					frame(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: p})
-					frame()
-					return p, true
 				}
 			}
 			return f32.Point{}, false

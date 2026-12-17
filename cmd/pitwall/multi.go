@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
@@ -33,6 +34,7 @@ type multi struct {
 	changed chan struct{}
 	focus   chan proto.FocusSession // every host's, newest first
 	mergeMu sync.Mutex              // one merge at a time, so an older one never lands last
+	merges  atomic.Uint64           // merges so far, for tests
 
 	mu     sync.Mutex
 	state  model.State
@@ -137,6 +139,7 @@ var (
 	_ app.ClipboardHoster = (*multi)(nil)
 	_ app.DevProxier      = (*multi)(nil)
 	_ app.Snapshotter     = (*multi)(nil)
+	_ app.ChatRedrawer    = (*multi)(nil)
 )
 
 // hostDial is one host of a multi and how to reach its daemon.
@@ -203,7 +206,11 @@ func newMulti(local *backend, remotes []hostDial) *multi {
 	for _, h := range m.hosts {
 		go func() {
 			for range h.b.changed {
-				m.merge()
+				// A frame only redraws. reconcile's retries still run on the
+				// StateMsg each ping of a remote host brings, every pingEvery.
+				if h.b.stale.Swap(false) {
+					m.merge()
+				}
 				m.notify()
 			}
 		}()
@@ -272,6 +279,7 @@ func (m *multi) byName(name string) *hostLink {
 func (m *multi) merge() {
 	m.mergeMu.Lock()
 	defer m.mergeMu.Unlock()
+	m.merges.Add(1)
 	var st model.State
 	owner := map[string]*hostLink{}
 	synced := map[string]syncedHost{}
@@ -1385,6 +1393,14 @@ func (m *multi) Chat(id string) (session.Snapshot, bool) {
 		return h.b.Chat(id)
 	}
 	return session.Snapshot{}, false
+}
+
+// ChatRedraw answers from the backend of the host that owns chat id.
+func (m *multi) ChatRedraw(id string) time.Duration {
+	if h := m.of(id); h != nil {
+		return h.b.ChatRedraw(id)
+	}
+	return app.ChatPoll
 }
 
 // ChatSuggestion answers from the backend of the host that owns chat id.

@@ -526,9 +526,9 @@ func Defaults() Options {
 		ParkIdleAfter:     setting(config.Path(), func(s config.Settings) time.Duration { return s.ParkIdleAfter }),
 		ChatContinue:      setting(config.Path(), func(s config.Settings) bool { return s.ChatContinue }),
 		RemoteControl:     setting(config.Path(), func(s config.Settings) bool { return s.RemoteControl }),
-		Remote:            func() config.RemoteSettings { return config.LoadRemote(config.Path()) },
+		Remote:            remoteSetting(),
 		RemoteDir:         remote.Dir(),
-		Web:               func() config.WebSettings { return config.LoadWeb(config.Path()) },
+		Web:               setting(config.Path(), func(s config.Settings) config.WebSettings { return s.Web }),
 		DevProxy:          func() config.DevProxySettings { s, _ := config.Load(); return s.DevProxy }(),
 		Hosts:             func() []config.Host { s, _ := config.Load(); return s.Hosts },
 		DialRemote:        DialRemoteSSH,
@@ -908,6 +908,7 @@ type client struct {
 	// sample is the newest MonitorSample not yet sent: a slow window
 	// gets the latest reading, never a backlog.
 	sample *proto.MonitorSample
+	load   *proto.LoadMsg // newest unsent sample, including a clear
 	// fresh is the panes whose next frame goes whole: they left the view,
 	// or came back into it.
 	fresh map[string]bool
@@ -936,6 +937,13 @@ func (c *client) queue(m any) {
 	})
 }
 
+func (d *Daemon) stateMsg(level int) proto.StateMsg {
+	d.mu.Lock()
+	s := d.snapshot()
+	d.mu.Unlock()
+	return proto.StateMsg{State: forLevel(s, level), Level: proto.Level, Build: Build}
+}
+
 func (d *Daemon) writeLoop(c *client, done <-chan struct{}) {
 	sent := map[string]proto.Frame{} // what the GUI holds, for diffs
 	for {
@@ -945,14 +953,30 @@ func (d *Daemon) writeLoop(c *client, done <-chan struct{}) {
 			return
 		}
 		c.mu.Lock()
+		load := c.load
+		c.load = nil
 		state, frames, fresh, msgs, reading := c.state, c.frames, c.fresh, c.msgs, c.sample
 		c.state, c.frames, c.fresh, c.msgs, c.sample = false, map[string]proto.Frame{}, nil, nil, nil
 		c.mu.Unlock()
 		var out []any
+		// Build all GUI Sync replies and the pending push from one
+		// snapshot. It includes any load we just drained, and no older
+		// snapshot can be waiting in the next batch.
+		var snapshot any
 		if state {
-			d.mu.Lock()
-			out = append(out, proto.StateMsg{State: forLevel(d.snapshot(), c.level), Level: proto.Level, Build: Build})
-			d.mu.Unlock()
+			snapshot = d.stateMsg(c.level)
+			out = append(out, snapshot)
+		}
+		for i, m := range msgs {
+			if _, ok := m.(proto.Sync); ok {
+				if snapshot == nil {
+					snapshot = d.stateMsg(c.level)
+				}
+				msgs[i] = snapshot
+			}
+		}
+		if snapshot == nil && load != nil {
+			out = append(out, *load)
 		}
 		for id := range fresh {
 			delete(sent, id)
@@ -1198,11 +1222,11 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			}
 		}
 		if _, ok := m.(proto.Sync); ok {
-			// Synchronous requests on this connection are handled in order.
-			d.mu.Lock()
-			s := d.snapshot()
-			d.mu.Unlock()
-			c.queue(proto.StateMsg{State: forLevel(s, c.level), Level: proto.Level, Build: Build})
+			if hello.Kind == "gui" {
+				c.queue(proto.Sync{}) // writeLoop snapshots alongside load pushes
+			} else {
+				c.queue(d.stateMsg(c.level))
+			}
 			continue
 		}
 		if request, ok := m.(proto.Tmux); ok {

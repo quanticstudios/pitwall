@@ -1,6 +1,8 @@
 package vt
 
 import (
+	"slices"
+
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/exp/ordered"
 )
@@ -379,13 +381,19 @@ func (s *Screen) InsertLine(n int) bool {
 		return false
 	}
 
-	s.buf.InsertLineArea(y, n, s.blankCell(), s.scroll)
-	if s.fullWidth() {
-		n = min(n, s.scroll.Max.Y-y)
-		f := s.flags
-		copy(f[y+n:s.scroll.Max.Y], f[y:s.scroll.Max.Y-n])
-		clear(f[y : y+n])
+	if !s.fullWidth() {
+		s.buf.InsertLineArea(y, n, s.blankCell(), s.scroll)
+		return true
 	}
+	n = min(n, s.scroll.Max.Y-y)
+	// Whole rows move: rotate the row headers right by n instead of copying
+	// every cell, and blank the n rows that come round to the top.
+	rows := s.buf.Lines[y:s.scroll.Max.Y]
+	rotate(rows, len(rows)-n)
+	s.blankRows(rows[:n])
+	f := s.flags
+	copy(f[y+n:s.scroll.Max.Y], f[y:s.scroll.Max.Y-n])
+	clear(f[y : y+n])
 
 	return true
 }
@@ -420,15 +428,44 @@ func (s *Screen) DeleteLine(n int) bool {
 		}
 	}
 
-	s.buf.DeleteLineArea(y, n, s.blankCell(), scroll)
-	if s.fullWidth() {
-		n = min(n, scroll.Max.Y-y)
-		f := s.flags
-		copy(f[y:scroll.Max.Y-n], f[y+n:scroll.Max.Y])
-		clear(f[scroll.Max.Y-n : scroll.Max.Y])
+	if !s.fullWidth() {
+		s.buf.DeleteLineArea(y, n, s.blankCell(), scroll)
+		return true
 	}
+	n = min(n, scroll.Max.Y-y)
+	// Whole rows move: rotate the row headers left by n instead of copying
+	// every cell, and blank the n deleted rows, now at the bottom. The
+	// scrollback has already taken its copy of them above.
+	rows := s.buf.Lines[y:scroll.Max.Y]
+	rotate(rows, n)
+	s.blankRows(rows[len(rows)-n:])
+	f := s.flags
+	copy(f[y:scroll.Max.Y-n], f[y+n:scroll.Max.Y])
+	clear(f[scroll.Max.Y-n : scroll.Max.Y])
 
 	return true
+}
+
+// rotate moves rows left by n, the first n rows going round to the end.
+func rotate(rows []uv.Line, n int) {
+	slices.Reverse(rows[:n])
+	slices.Reverse(rows[n:])
+	slices.Reverse(rows)
+}
+
+// blankRows fills rows with the blank cell erasing uses, as
+// [uv.Buffer.DeleteLineArea] would, and marks them touched.
+func (s *Screen) blankRows(rows []uv.Line) {
+	blank := uv.EmptyCell
+	if c := s.blankCell(); c != nil {
+		blank = *c
+	}
+	for _, row := range rows {
+		for x := range row {
+			row[x] = blank
+		}
+	}
+	s.touchArea(s.scroll)
 }
 
 // blankCell returns the cursor blank cell with the background color set to the

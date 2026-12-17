@@ -268,3 +268,12 @@ func TestSinceWorkspaceImage(t *testing.T) {
 		}
 	}
 }
+
+func TestSinceLoadMsg(t *testing.T) {
+	if LoadMsgLevel != 148 || LoadMsgLevel > Level {
+		t.Errorf("LoadMsgLevel = %d, want 148 within Level %d", LoadMsgLevel, Level)
+	}
+	if got := Since(LoadMsg{}); got != LoadMsgLevel {
+		t.Errorf("Since(LoadMsg) = %d, want %d", got, LoadMsgLevel)
+	}
+}

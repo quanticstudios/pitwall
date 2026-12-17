@@ -248,9 +248,31 @@ type iconKey struct {
 
 var iconImages = map[iconKey]paint.ImageOp{}
 
+type maskKey struct {
+	d    string
+	size int
+	fill bool
+}
+
+// iconMasks keeps iconMask's masks, read only, so an eased color only tints.
+var iconMasks = map[maskKey]*image.Alpha{}
+
 // iconMask is icon d's coverage in a size px box: its nonzero fill, or its
 // stroke of width 2 in the 24 box with round caps and joins, as clip.Stroke.
 func iconMask(d string, size int, fill bool) *image.Alpha {
+	k := maskKey{d, size, fill}
+	if m, ok := iconMasks[k]; ok {
+		return m
+	}
+	if len(iconMasks) >= 1024 {
+		clear(iconMasks)
+	}
+	m := drawMask(d, size, fill)
+	iconMasks[k] = m
+	return m
+}
+
+func drawMask(d string, size int, fill bool) *image.Alpha {
 	segs, ok := iconCache[d]
 	if !ok {
 		segs = parsePath(d)
@@ -365,12 +387,18 @@ func tint(m *image.Alpha, col color.NRGBA) *image.RGBA {
 	}
 	r, g, b, a := lin(col.R), lin(col.G), lin(col.B), float64(col.A)/255
 	out := image.NewRGBA(m.Bounds())
+	// why: a mask has few coverage levels; each one's pixel is worked out once
+	var lut [256][4]uint8
+	var done [256]bool
 	for i, v := range m.Pix {
 		if v == 0 {
 			continue
 		}
-		k := a * float64(v) / 255
-		out.Pix[4*i], out.Pix[4*i+1], out.Pix[4*i+2], out.Pix[4*i+3] = enc(r*k), enc(g*k), enc(b*k), uint8(math.Round(255*k))
+		if !done[v] {
+			k := a * float64(v) / 255
+			lut[v], done[v] = [4]uint8{enc(r * k), enc(g * k), enc(b * k), uint8(math.Round(255 * k))}, true
+		}
+		copy(out.Pix[4*i:4*i+4], lut[v][:])
 	}
 	return out
 }

@@ -5,3 +5,5 @@
 **/testdata/** -text
 # why: go:embed renders these into the Homebrew, Scoop and AUR files, which are LF like their goldens.
 scripts/pkgrender/tmpl/** text eol=lf
+# Shell command substitution strips LF but leaves CR in the last Go build tag.
+scripts/ts-tags.txt text eol=lf

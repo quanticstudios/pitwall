@@ -26,6 +26,14 @@ takes `--dry-run`.
 
 - Linux: with `theme = "system"`, a desktop portal that never answers no longer stalls theme resolution. Pitwall gives up after 1 second and treats the scheme as unknown, as it does without a session bus. (ENG-3921)
 - Rendering: content at full opacity (the whole window at rest, settled rows and cards) no longer draws through an offscreen GPU layer, nested fades share layer pages, styled text found in the layout cache allocates nothing, contrast checks use a lookup table, and terminal panes parse link text only on the hovered row and cap their glyph cache.
+- Faster start for every pitwall command and hook: the screen patterns' self-check no longer runs at startup (about 600 MB of allocations each time). A chat that shows a reply still streaming reads the screen with about 94% fewer allocations, and reads it once per update instead of several times.
+- Terminal: panes take in output faster, since a new line at the bottom now moves whole rows instead of copying every cell of the screen.
+- The test suite runs faster: the release drill serves its archives uncompressed and cached, the end-to-end tests build pitwall once, and four click tests find their buttons in fewer frames.
+- Release binaries are about a quarter smaller: they no longer carry debug symbols. On Linux amd64 the desktop pitwall goes from 75.6 MB to 55.8 MB and pitwall-core from 53.1 MB to 37.4 MB.
+- Performance: a window showing other hosts no longer re-merges every host's state on each terminal frame, a live chat with pushed updates redraws every 500 ms instead of 150 ms, and a sidebar icon whose color eases draws about 20x faster.
+- Daemon: less CPU while idle. The phone and Tailscale loops parse config.toml again only after it changes, Claude's settings and session files are read again only after they change, worktree ports come from `/proc/net/tcp` on Linux instead of two dials a port, the conflict radar reads up to four worktrees at once, and a chat's update skips unchanged items without reflection.
+- Daemon: a machine load tick reaches an up-to-date window as the load alone instead of the whole state (12 fewer state pushes a minute per window), saved state is compact JSON (about a sixth smaller), and the socket keeps its send and receive buffers for large pane frames instead of reallocating them on every message.
+- Desktop and core binaries are smaller after dropping unused Tailscale features.
 
 ## v0.6.2
 

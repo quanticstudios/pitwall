@@ -429,13 +429,16 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 	a := l.act
 	isClaude := pc.prov == model.ProviderClaude
 	reqID := strconv.FormatInt(a.UpdatedAt.UnixNano(), 10)
+	var g vt.Grid // the screen, read once for every check below
+	if l.p != nil {
+		g = l.p.Snapshot()
+	}
 	var liveQ *agent.Question
 	if l.p != nil && (isClaude || pc.prov == model.ProviderCodex || pc.prov == model.ProviderAntigravity) {
-		liveQ = agent.ReadQuestion(pc.prov, l.p.Snapshot())
+		liveQ = agent.ReadQuestion(pc.prov, g)
 	}
 	switch {
 	case pc.prov == model.ProviderAntigravity && waits(a.State):
-		g := l.p.Snapshot()
 		switch a.State {
 		case model.StatePendingApproval:
 			pc.reduce(pc.tr.Ask(reqID, a.Detail))
@@ -458,7 +461,7 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 		pc.reduce(pc.tr.Resolve())
 	}
 	pc.syncQuestion(l, liveQ)
-	pc.offers(l)
+	pc.offers(l, g)
 	// Claude Code marks a turn's end in the transcript; a hook saying the
 	// agent stopped after the turn began ends one it did not mark.
 	// why: a background task's end marks the agent done just as the turn its notification wakes begins.
@@ -470,9 +473,9 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 	mode := ""
 	switch {
 	case isClaude:
-		mode = agent.ClaudeMode(l.p.Snapshot())
+		mode = agent.ClaudeMode(g)
 	case pc.prov == model.ProviderAntigravity:
-		mode = agyMode(l.p.Snapshot())
+		mode = agyMode(g)
 	}
 	if mode != "" {
 		pc.footer = true
@@ -491,8 +494,10 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 		l.tui.model, l.tui.effort = r.Settings()
 	}
 	// why: agy's footer says the model and effort the next turn takes; its transcript says only the last turn's.
-	if _, mdl, eff, ok := agent.AgyFooter(l.p.Snapshot()); ok && pc.prov == model.ProviderAntigravity {
-		l.tui.model, l.tui.effort = mdl, eff
+	if pc.prov == model.ProviderAntigravity {
+		if _, mdl, eff, ok := agent.AgyFooter(g); ok {
+			l.tui.model, l.tui.effort = mdl, eff
+		}
 	}
 	pc.settings(l)
 	pc.commands(l, time.Now())
@@ -503,7 +508,7 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 		set, _ := json.Marshal(map[string]any{"queuedInputs": append([]session.QueuedInput{}, l.queued...), "queuePaused": l.held, "queueReason": l.reason, "queueTurn": turn})
 		pc.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
 	}
-	pc.live(l)
+	pc.live(l, g)
 	return rerr
 }
 
@@ -512,8 +517,8 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 // a hook that asks, has the card leave that button out. l.act.Buttons are
 // the offers checkForms read off the screen. A hook's reason for asking,
 // which Claude Code prints over the prompt, becomes the approval's detail,
-// the card's line under the command. Callers hold pc.mu.
-func (pc *paneChat) offers(l paneLive) {
+// the card's line under the command. g is the pane's screen. Callers hold pc.mu.
+func (pc *paneChat) offers(l paneLive, g vt.Grid) {
 	a := l.act
 	agyTrust := pc.prov == model.ProviderAntigravity && a.State == model.StateAwaitingInput
 	if a.State != model.StatePendingApproval && !agyTrust {
@@ -521,11 +526,11 @@ func (pc *paneChat) offers(l paneLive) {
 	}
 	no := !slices.Contains(a.Buttons, agent.AllowAlways)
 	if pc.prov == model.ProviderAntigravity && l.p != nil {
-		no = agyTrust || !agent.AgyAlwaysOffered(l.p.Snapshot())
+		no = agyTrust || !agent.AgyAlwaysOffered(g)
 	}
 	reason := ""
 	if pc.prov == model.ProviderClaude && l.p != nil {
-		reason = agent.HookReason(l.p.Snapshot())
+		reason = agent.HookReason(g)
 	}
 	for _, ap := range pc.snap.PendingApprovals {
 		detail := cmp.Or(reason, value(ap.Detail))

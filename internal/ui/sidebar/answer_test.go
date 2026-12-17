@@ -239,15 +239,31 @@ func TestRestartLine(t *testing.T) {
 	}
 	// first finds the top edge of a button on row r, scanning down; the
 	// list sits under the header, at most 120 below its content's top.
+	// A button is 18 high, so rows 8 apart find it; then the rows above
+	// that hit, one by one, find the same first point a 1-pixel scan does.
+	hit := func(y float32, on func() bool) (f32.Point, bool) {
+		for x := float32(40); x < 120; x += 16 {
+			h.r.Queue(pointer.Event{Kind: pointer.Move, Position: f32.Pt(x, y), Source: pointer.Mouse})
+			h.frame()
+			if on() {
+				return f32.Pt(x, y), true
+			}
+		}
+		return f32.Point{}, false
+	}
 	first := func(r elem, on func() bool) f32.Point {
-		for y := float32(r.top); y < float32(r.bot+120); y++ {
-			for x := float32(40); x < 120; x += 16 {
-				h.r.Queue(pointer.Event{Kind: pointer.Move, Position: f32.Pt(x, y), Source: pointer.Mouse})
-				h.frame()
-				if on() {
-					return f32.Pt(x, y)
+		const step = 8
+		for y := float32(r.top); y < float32(r.bot+120); y += step {
+			p, ok := hit(y, on)
+			if !ok {
+				continue
+			}
+			for fine := max(float32(r.top), y-step+1); fine < y; fine++ {
+				if q, ok := hit(fine, on); ok {
+					return q
 				}
 			}
+			return p
 		}
 		t.Fatal("no such button")
 		return f32.Point{}

@@ -16,8 +16,9 @@ import (
 // shorten it.
 var portPoll = 3 * time.Second
 
-// probeDial connects for a probe; tests swap it.
-var probeDial = net.DialTimeout
+// probeDial connects for a probe; tests swap it. nil is net.DialTimeout,
+// and lets checkPorts read /proc/net/tcp on Linux instead of dialing.
+var probeDial func(network, address string, timeout time.Duration) (net.Conn, error)
 
 // listening is the ports of b that accept a TCP connection on 127.0.0.1 or
 // ::1, ascending. A dev server bound to "localhost" can be on either
@@ -27,12 +28,16 @@ func listening(b model.PortBlock) []int {
 	if b.First == 0 {
 		return nil
 	}
+	dial := probeDial
+	if dial == nil {
+		dial = net.DialTimeout
+	}
 	open := make([]atomic.Bool, b.Last-b.First+1)
 	var wg sync.WaitGroup
 	for i := range open {
 		for _, host := range []string{"127.0.0.1", "::1"} {
 			wg.Go(func() {
-				if c, err := probeDial("tcp", net.JoinHostPort(host, strconv.Itoa(b.First+i)), 200*time.Millisecond); err == nil {
+				if c, err := dial("tcp", net.JoinHostPort(host, strconv.Itoa(b.First+i)), 200*time.Millisecond); err == nil {
 					c.Close()
 					open[i].Store(true)
 				}
@@ -62,6 +67,18 @@ func (d *Daemon) checkPorts() {
 	d.mu.Unlock()
 
 	got := map[string][]int{}
+	if probeDial == nil {
+		if open, ok := procListening(); ok {
+			for id, b := range blocks {
+				for p := b.First; p <= b.Last; p++ {
+					if open[p] {
+						got[id] = append(got[id], p)
+					}
+				}
+			}
+			blocks = nil // read, no dials
+		}
+	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for id, b := range blocks {

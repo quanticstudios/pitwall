@@ -217,6 +217,7 @@ func allMessages() []any {
 		CouncilSend{WorkspaceID: "w"},
 		WorkspaceImage{Workspace: "w", Path: "design/card.png", MaxWidth: 1280, ModTime: 12345},
 		WorkspaceImageResult{Workspace: "w", Path: "design/card.png", MaxWidth: 1280, Data: []byte("png"), ModTime: 12345, Unchanged: true, Err: ""},
+		LoadMsg{Load: &model.MachineLoad{CPU: 12, Mem: 34, DiskFree: 56, Seq: 9, Detail: &model.MachineLoadDetail{PerCore: []int{10, 14}}}},
 	}
 }
 
@@ -607,5 +608,24 @@ func TestConnBufferShrink(t *testing.T) {
 	ca.mu.Unlock()
 	if outCap > maxRetainCap {
 		t.Fatalf("out cap = %d, want <= %d after oversized frame", outCap, maxRetainCap)
+	}
+}
+
+func TestConnRetainsLargeFrameBuffers(t *testing.T) {
+	a, b := net.Pipe()
+	ca, cb := NewConn(a), NewConn(b)
+	defer ca.Close()
+	defer cb.Close()
+	const size = 420 << 10
+	sent := make(chan error, 1)
+	go func() { sent <- ca.Send(PasteImage{Pane: "a", Data: make([]byte, size)}) }()
+	if _, err := cb.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	if ca.out.Cap() < size || cap(cb.inBuf) < size {
+		t.Fatalf("420 KiB frame buffers discarded: out=%d in=%d", ca.out.Cap(), cap(cb.inBuf))
 	}
 }

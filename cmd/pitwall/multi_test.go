@@ -1617,3 +1617,36 @@ func TestMultiWorkspaceImageRouting(t *testing.T) {
 		t.Fatalf("older daemon WorkspaceImage = (%+v, %v), want immediate error", r, ok)
 	}
 }
+
+// TestMultiFramesSkipMerge redraws a burst of a host's frames without
+// merging the hosts' states again, and merges on the next StateMsg.
+func TestMultiFramesSkipMerge(t *testing.T) {
+	st := hostState("ls", "lw", "lp")
+	local, d := localBackend(t, st)
+	local.mu.Lock()
+	local.view["lp"] = true // drawn, so its frames wake the window
+	local.mu.Unlock()
+	m := newMulti(local, nil)
+	base := m.merges.Load()
+	wakes := 0
+	for range 50 {
+		if err := d.c.Send(proto.Frame{Pane: "lp"}); err != nil {
+			t.Fatal(err)
+		}
+		select { // wakes coalesce, so one may stand for several frames
+		case <-m.changed:
+			wakes++
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	if wakes == 0 {
+		t.Fatal("50 frames never woke the window")
+	}
+	if got := m.merges.Load() - base; got != 0 {
+		t.Fatalf("50 frames merged %d times, want 0", got)
+	}
+	if err := d.c.Send(proto.StateMsg{State: st, Level: proto.Level}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a merge after the StateMsg", func() bool { return m.merges.Load() > base })
+}

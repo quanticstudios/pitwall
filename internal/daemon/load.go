@@ -13,6 +13,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
 // loadPoll is how often the daemon samples CPU, memory and free disk on its
@@ -450,8 +451,9 @@ func loadEqual(a, b *model.MachineLoad) bool {
 	return loadMetricsEqual(a, b) && (a == nil || a.Seq == b.Seq && loadDetailEqual(a.Detail, b.Detail))
 }
 
-// setLoad stores load in d.st.Load and wakes GUI clients when the reading
-// changed. Stored values are never mutated in place so d.snapshot can share
+// setLoad stores load in d.st.Load and sends it to GUI clients when the
+// reading changed: a proto.LoadMsg to one at LoadMsgLevel, a whole StateMsg to
+// an older one. Stored values are never mutated in place so d.snapshot can share
 // the pointer safely. It skips d.changed so load ticks never rewrite state.json
 // or bump State.Version.
 func (d *Daemon) setLoad(load model.MachineLoad) {
@@ -470,7 +472,15 @@ func (d *Daemon) setLoad(load model.MachineLoad) {
 	}
 	d.st.Load = next
 	for c := range d.clients {
-		c.push(func() { c.state = true })
+		if c.level < proto.LoadMsgLevel {
+			c.push(func() { c.state = true })
+			continue
+		}
+		c.push(func() {
+			if !c.state {
+				c.load = &proto.LoadMsg{Load: next}
+			}
+		})
 	}
 	if loadMetricsEqual(prev, next) {
 		return

@@ -359,10 +359,13 @@ func proseRows(p model.Provider, seg [][]vt.Cell, width int, inList bool) (strin
 		if n := len(lines); n > 0 && l.mark == "" && l.heading == 0 && lines[n-1].heading == 0 && l.quote == lines[n-1].quote &&
 			wraps(lines[n-1].last, cellText(l.cells), width) {
 			prev := &lines[n-1]
-			prev.cells = joinCells(prev.cells, l.cells)
+			prev.cells = appendJoin(prev.cells, l.cells) // in place once it owns its cells
 			prev.last = t
 			continue
 		}
+		// why: cells is a window on the caller's rows; clipped, the first
+		// join copies it instead of writing over the cells after it.
+		l.cells = slices.Clip(l.cells)
 		lines = append(lines, l)
 	}
 	out := make([]string, len(lines))
@@ -441,20 +444,24 @@ func wraps(prev, body string, width int) bool {
 
 // joinCells is a and b, the rows a line wrapped into, joined by a space
 // in their style where both sides share it; a link the TUI broke across
-// the rows joins without one.
-func joinCells(a, b []vt.Cell) []vt.Cell {
+// the rows joins without one. It never writes into a's array.
+func joinCells(a, b []vt.Cell) []vt.Cell { return appendJoin(slices.Clip(a), b) }
+
+// appendJoin is joinCells appending to a, which may write into a's spare
+// capacity: a must be clipped or owned by the caller.
+func appendJoin(a, b []vt.Cell) []vt.Cell {
 	if len(a) == 0 || len(b) == 0 {
-		return slices.Concat(a, b)
+		return append(a, b...)
 	}
 	l, r := a[len(a)-1], b[0]
 	if l.Link != "" && l.Link == r.Link {
-		return slices.Concat(a, b)
+		return append(a, b...)
 	}
 	sp := vt.Cell{Content: " ", Width: 1}
 	if l.Attrs == r.Attrs && l.FG == r.FG {
 		sp.Attrs, sp.FG = l.Attrs, l.FG
 	}
-	return slices.Concat(a, []vt.Cell{sp}, b)
+	return append(append(a, sp), b...)
 }
 
 // span is a run of cells in one style.
@@ -469,6 +476,8 @@ type span struct {
 // for the line, not code; drop are attributes that are the line's style.
 func inline(cells []vt.Cell, rowFG vt.Color, drop vt.Attr) string {
 	var spans []span
+	// why: the last span's text grows here, not by +=, which copied it per cell.
+	var cur strings.Builder
 	for _, c := range cells {
 		a := c.Attrs &^ drop
 		s := span{text: c.Content, link: c.Link}
@@ -483,11 +492,20 @@ func inline(cells []vt.Cell, rowFG vt.Color, drop vt.Attr) string {
 				s = span{text: " "}
 			}
 		}
-		if n := len(spans); n > 0 && sameSpan(spans[n-1], s) {
-			spans[n-1].text += s.text
+		n := len(spans)
+		if n > 0 && sameSpan(spans[n-1], s) {
+			cur.WriteString(s.text)
 			continue
 		}
+		if n > 0 {
+			spans[n-1].text = cur.String()
+			cur = strings.Builder{}
+		}
+		cur.WriteString(s.text)
 		spans = append(spans, s)
+	}
+	if n := len(spans); n > 0 {
+		spans[n-1].text = cur.String()
 	}
 	var b strings.Builder
 	skip := false // a ")" after a url that went into a link

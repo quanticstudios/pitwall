@@ -56,7 +56,11 @@ type envelope struct{ M any }
 
 const (
 	maxFrameSize = 64 << 20
-	maxRetainCap = 256 << 10
+	// maxRetainCap keeps the buffers for a whole Frame of a large pane
+	// (about 420 KiB at 400x110) or a big StateMsg, so they are not
+	// reallocated on every send; rarer, bigger frames, such as images, let
+	// them go after use.
+	maxRetainCap = 2 << 20
 )
 
 // Conn frames gob-encoded envelopes with a uint32 big-endian byte length.

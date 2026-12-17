@@ -441,3 +441,35 @@ func TestBackendWorkspaceImageReopenDuringRevalidation(t *testing.T) {
 		t.Fatalf("later revalidation req = %+v, want ModTime 888", req)
 	}
 }
+
+func TestBackendLoadMsg(t *testing.T) {
+	gui, daemon := net.Pipe()
+	defer gui.Close()
+	defer daemon.Close()
+	daemon.SetDeadline(time.Now().Add(5 * time.Second))
+	b := newBackend(proto.NewConn(gui), "")
+	go b.recvLoop()
+	c := proto.NewConn(daemon)
+	send := func(m any) {
+		t.Helper()
+		if err := c.Send(m); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-b.Changed():
+		case <-time.After(2 * time.Second):
+			t.Fatalf("no change notification for %T", m)
+		}
+	}
+	send(proto.StateMsg{State: model.State{Version: 7, Panes: []model.Pane{{ID: "p"}}}, Level: proto.Level})
+	for _, load := range []*model.MachineLoad{{CPU: 42, Seq: 9}, nil} {
+		send(proto.LoadMsg{Load: load})
+		s := b.State()
+		if s.Version != 7 || len(s.Panes) != 1 || s.Panes[0].ID != "p" {
+			t.Fatalf("load update changed version or panes: %d, %+v", s.Version, s.Panes)
+		}
+		if !reflect.DeepEqual(s.Load, load) {
+			t.Fatalf("load = %+v, want %+v", s.Load, load)
+		}
+	}
+}

@@ -243,8 +243,9 @@ func TestLimitCardClick(t *testing.T) {
 	}
 	frame()
 	frame()
-	for y := 0; y < 800 && len(got) == 0; y += 3 {
-		for x := 100; x < 900 && len(got) == 0; x += 6 {
+	// Buttons are taller than 6 and wider than 12, so this grid lands on one.
+	for y := 0; y < 800 && len(got) == 0; y += 6 {
+		for x := 100; x < 900 && len(got) == 0; x += 12 {
 			p := f32.Pt(float32(x), float32(y))
 			frame(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
 			if c := tr.clicks["limit:"+LimitContinue]; c == nil || !c.Hovered() {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/layout"
@@ -25,8 +26,11 @@ import (
 // lost it keeps the last state on screen and connects again through redial.
 type backend struct {
 	changed chan struct{}
-	focus   chan proto.FocusSession
-	retry   chan struct{} // Reconnect cuts the wait before the next try short
+	// stale is set by notify: the state or link may have changed since a
+	// multi last merged them. A frame's wake leaves it unset.
+	stale atomic.Bool
+	focus chan proto.FocusSession
+	retry chan struct{} // Reconnect cuts the wait before the next try short
 
 	// redial connects as dialOrStart does; nil leaves a lost connection
 	// lost. name is the session the window was opened on, -s's.
@@ -155,7 +159,19 @@ var (
 	_ app.WorkspaceImager = (*backend)(nil)
 	_ app.SendReporter    = (*backend)(nil)
 	_ app.Snapshotter     = (*backend)(nil)
+	_ app.ChatRedrawer    = (*backend)(nil)
 )
+
+// ChatRedraw implements app.ChatRedrawer. A subscribed chat's pushes wake
+// the window; it is drawn within chatShown only so chatIdle keeps it.
+func (b *backend) ChatRedraw(id string) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c := b.chats[id]; c != nil && c.sub && !c.stale && b.link.Level >= proto.SubscribeLevel {
+		return chatShown / 2
+	}
+	return app.ChatPoll
+}
 
 func (b *backend) State() model.State {
 	b.mu.Lock()
@@ -609,8 +625,14 @@ func (b *backend) ping() {
 	}
 }
 
-// notify wakes the window.
+// notify wakes the window after a change a multi merges.
 func (b *backend) notify() {
+	b.stale.Store(true)
+	b.wake()
+}
+
+// wake wakes the window to redraw, with nothing for a multi to merge.
+func (b *backend) wake() {
 	select {
 	case b.changed <- struct{}{}:
 	default:
@@ -734,6 +756,8 @@ func (b *backend) recvLoop() {
 			}
 		case proto.MonitorSample:
 			b.mon, b.monAt = m, time.Now()
+		case proto.LoadMsg:
+			b.state.Load = m.Load // a load-only tick, in place of a StateMsg
 		case proto.ChatResult:
 			b.chatAnswered(m)
 		case proto.ChatRewindFiles:
@@ -807,7 +831,11 @@ func (b *backend) recvLoop() {
 			continue
 		}
 		b.mu.Unlock()
-		b.notify()
+		if _, ok := msg.(proto.StateMsg); ok {
+			b.notify()
+		} else {
+			b.wake() // why: only a StateMsg changes what multi.merge reads
+		}
 	}
 }
 

@@ -33,14 +33,24 @@ var localReviewers = sync.OnceValue(func() map[model.Provider]string {
 	return out
 })
 
-// reviewersInstalled is which reviewers' CLIs reviewerPaths found.
+// reviewersInstalled is which reviewers' CLIs reviewerPaths found. The
+// sidebar reads it every frame, so the maps are made once; never write them.
 func reviewersInstalled() map[model.Provider]bool {
+	if curHost() == "" {
+		return localInstalled()
+	}
+	return hostInstalled
+}
+
+var localInstalled = sync.OnceValue(func() map[model.Provider]bool {
 	out := map[model.Provider]bool{}
-	for r, path := range reviewerPaths() {
+	for r, path := range localReviewers() {
 		out[r] = path != ""
 	}
 	return out
-}
+})
+
+var hostInstalled = map[model.Provider]bool{model.ProviderClaude: true, model.ProviderCodex: true}
 
 // opinionBlocked is why tab ws cannot get a second opinion from reviewer,
 // "" for the tab's default reviewer, "" when it can.

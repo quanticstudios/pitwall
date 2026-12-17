@@ -3,10 +3,12 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
 // The *-md-*.txt fixtures are pitwall's emulator reading Claude Code
@@ -133,5 +135,48 @@ func TestLiveMarkdownStyles(t *testing.T) {
 func TestFoldFence(t *testing.T) {
 	if a, b := Fold("```go\nx := 1\n```", 60), Fold("```\nx := 1\n```", 60); a != b || a != "x1" {
 		t.Errorf("Fold: %q, %q", a, b)
+	}
+}
+
+// LiveMarkdown joins wrapped rows and table cells that are windows on the
+// caller's rows, whose spare capacity runs into the next row or column:
+// a join must copy, never write over them.
+func TestLiveMarkdownKeepsRows(t *testing.T) {
+	const w = 40
+	texts := []string{
+		"one two three four five six seven eight",
+		"nine ten eleven twelve thirteen fourteen",
+		"fifteen sixteen.",
+		"",
+		"┌──────────┬──────────┐",
+		"│ head     │ more     │",
+		"│ wrapped  │ header   │",
+		"├──────────┼──────────┤",
+		"│ a        │ b        │",
+		"└──────────┴──────────┘",
+	}
+	flat := make([]vt.Cell, 0, len(texts)*w)
+	for _, s := range texts {
+		n := 0
+		for _, r := range s {
+			flat, n = append(flat, vt.Cell{Content: string(r), Width: 1}), n+1
+		}
+		for ; n < w; n++ {
+			flat = append(flat, vt.Cell{Content: " ", Width: 1})
+		}
+	}
+	want := slices.Clone(flat)
+	rows := make([][]vt.Cell, len(texts))
+	for i := range rows {
+		rows[i] = flat[i*w : (i+1)*w] // capacity runs on into the next rows
+	}
+	md := LiveMarkdown(model.ProviderClaude, rows, w)
+	if !slices.Equal(flat, want) {
+		t.Fatalf("LiveMarkdown wrote into the caller's rows; read back:\n%s", md)
+	}
+	for _, want := range []string{"eight  nine", "fourteen fifteen", "| head wrapped | more header |"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("no %q in %q", want, md)
+		}
 	}
 }

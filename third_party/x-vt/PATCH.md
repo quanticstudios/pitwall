@@ -57,6 +57,24 @@ own history with each line. Other per-row metadata belongs in the same byte.
 `internal/vt/reflow_test.go` covers the reflow, and `TestPromptMarks` in
 `internal/vt` follows OSC 133 marks into pitwall's history.
 
+## Patch: scrolling moves rows, not cells
+
+`Screen.DeleteLine` and `Screen.InsertLine` rotate the row slices in
+`uv.Buffer.Lines` when the scroll region spans every column, instead of
+copying the region cell by cell as `uv.Buffer.DeleteLineArea` and
+`InsertLineArea` do. The rows that come round are filled with
+`uv.EmptyCell`, or the pen's blank cell when it has a background, as the
+cell copy would fill them, and `n` is clamped to the rows left in the region.
+Lines bound for the scrollback are cloned into it before their rows are
+reused. Narrower regions keep the cell copy.
+
+pitwall feeds every byte of agent output through `Emulator.Write`, and the
+cell copy on each new line was about half of its CPU time.
+
+`TestLineMovesMatchCellCopy` in `hotpath_test.go` checks IL, DL, SU and SD
+against the cell copy with and without margins and a colored pen, and that
+no two rows share cells.
+
 ## Why option 3
 
 On 2026-10-02, `go list -m -versions github.com/charmbracelet/x/vt` returns

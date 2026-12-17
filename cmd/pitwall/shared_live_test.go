@@ -30,6 +30,11 @@ import (
 // hosts in one session, types into each, takes box down and checks the
 // down state, closes a box tab meanwhile, then brings box back and checks
 // that its tabs return, the closed one closes there, and typing works.
+// hostUp bounds the wait for box to come up: one dial through the fake ssh
+// that starts a pitwall there, which took 3.5 to 5 s under -race on a
+// loaded machine, past waitFor's 5 s.
+const hostUp = 60 * time.Second
+
 func TestSharedSessionLive(t *testing.T) {
 	dir := fakeHost(t)
 	home := filepath.Join(dir, "home")
@@ -115,7 +120,7 @@ func TestSharedSessionLive(t *testing.T) {
 	}
 	m := newMulti(local, []hostDial{{name: "box", ssh: "me@box", dial: dial}})
 	m.Send(proto.SessionShow{SessionID: ls.ID})
-	waitFor(t, "box up", func() bool { return m.Hosts()[1].Up })
+	waitWithin(t, hostUp, "box up", func() bool { return m.Hosts()[1].Up })
 
 	boxTabs := func() []model.Workspace {
 		st := m.State()
@@ -215,7 +220,7 @@ func TestSharedSessionLive(t *testing.T) {
 	envOf("here", runL)
 	os.Remove(filepath.Join(dir, "down"))
 	m.Reconnect()
-	waitFor(t, "box up again", func() bool { return m.Hosts()[1].Up })
+	waitWithin(t, hostUp, "box up again", func() bool { return m.Hosts()[1].Up })
 	defer func() {
 		if t.Failed() {
 			st := local.State()
