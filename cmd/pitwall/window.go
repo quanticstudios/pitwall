@@ -85,11 +85,10 @@ func runGUI(session string) error {
 		app.HandOff = handOffSelf
 	}
 	app.NoteFirstRun() // before the daemon starts and saves its state
-	// why: the first frame parses the fonts and reads the system font index
-	// (~30 ms together); this does it while the daemon answers. Raising
-	// another window returns without waiting for them.
+	// why: the first frame parses the fonts (~30 ms with the font index);
+	// this does it while the daemon answers. Raising another window returns
+	// without waiting for it.
 	go preloadFonts()
-	go theme.SystemFonts()
 	conn, initial, err := guiDial(session, false)
 	var b *backend
 	var refused incompatible
@@ -110,6 +109,9 @@ func runGUI(session string) error {
 		if raise && os.Getenv("PITWALL_ATTACH") == "" {
 			return conn.Send(proto.FocusSession{SessionID: target.ID})
 		}
+		// After the raise: the scan rewrites the font index, and an exit
+		// mid-write would leave it truncated.
+		go theme.SystemFonts()
 		b = newBackend(conn, target.ID)
 		b.state, b.hasState, b.link.Level, b.link.Build = initial.State, true, initial.Level, initial.Build
 		go b.recvLoop()
