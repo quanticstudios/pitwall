@@ -447,13 +447,18 @@ func statePill(gtx C, th *theme.Theme, bg, fg color.NRGBA, text string) D {
 
 func statePillContent(gtx C, th *theme.Theme, bg, fg color.NRGBA, text, icon string) D {
 	h, px := gtx.Dp(22), gtx.Dp(9)
+	if icon != "" {
+		px = gtx.Dp(7)
+	}
+	maxWidth := gtx.Constraints.Max.X
+	gtx.Constraints.Min.X = 0
+	gtx.Constraints.Max.X = max(0, maxWidth-2*px)
 	m := op.Record(gtx.Ops)
 	drawText := func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 12, fg, 1, text) }
 	var d D
 	if icon == "" {
 		d = drawText(gtx)
 	} else {
-		px = gtx.Dp(7)
 		gtx.Constraints.Min = image.Point{}
 		d = midFlex(gtx,
 			layout.Rigid(func(gtx C) D { return sidebar.Icon(gtx, icon, gtx.Dp(14), fg) }),
@@ -462,7 +467,8 @@ func statePillContent(gtx C, th *theme.Theme, bg, fg color.NRGBA, text, icon str
 		)
 	}
 	call := m.Stop()
-	size := image.Pt(d.Size.X+2*px, h)
+	size := image.Pt(min(maxWidth, d.Size.X+2*px), h)
+	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: size}, h/2).Op(gtx.Ops))
 	defer op.Offset(size.Sub(d.Size).Div(2)).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)

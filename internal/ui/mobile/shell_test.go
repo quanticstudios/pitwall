@@ -485,7 +485,7 @@ func TestTabsFoldWorkersUnderRoot(t *testing.T) {
 		t.Fatalf("search while folded: want the root and the matched worker only; got %v", labels)
 	}
 	for _, label := range labels {
-		if strings.Contains(label, "workers") {
+		if strings.Contains(label, "worker") {
 			t.Fatalf("search offers a fold toggle: %v", labels)
 		}
 	}
@@ -546,5 +546,34 @@ func TestTabsFoldGroupedWorkers(t *testing.T) {
 	tapShellLabel(t, &r, "Backend")
 	if labels = frame(); !slices.Contains(labels, "2") {
 		t.Fatalf("group total excludes worker: %v", labels)
+	}
+}
+
+func TestWorkerToggleFitsBesideApprovalActions(t *testing.T) {
+	now := time.Now()
+	root := workerTab("root", "Lead", "", "pending-approval")
+	root.Answer = true
+	child := workerTab("child", "Build", "root", "awaiting-input")
+	root.Group, child.Group = "Backend", "Backend"
+	a := workerTabsApp(now, root, child)
+	var r input.Router
+	var ops op.Ops
+	a.layoutFrame(layout.Context{
+		Ops: &ops, Source: r.Source(), Now: now,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1.25},
+		Constraints: layout.Exact(image.Pt(315, 760)),
+	})
+	r.Frame(&ops)
+	var toggle, allow image.Rectangle
+	for _, n := range r.AppendSemantics(nil) {
+		switch n.Desc.Label {
+		case "Show 1 worker, 1 waiting":
+			toggle = n.Desc.Bounds
+		case "Allow":
+			allow = n.Desc.Bounds
+		}
+	}
+	if toggle.Empty() || allow.Empty() || toggle.Max.X+10 > allow.Min.X {
+		t.Fatalf("want 10dp between worker toggle %v and approval actions %v", toggle, allow)
 	}
 }
