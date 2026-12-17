@@ -101,7 +101,8 @@ func addedPrompts(t *testing.T, ds [][]byte) []string {
 func TestPaneStreamWakes(t *testing.T) {
 	d, _, _ := remoteDaemon(t)
 	oldTick, oldPoll := streamTick.set(time.Hour), streamPoll.set(time.Hour)
-	t.Cleanup(func() { streamTick.set(oldTick); streamPoll.set(oldPoll) })
+	oldGap := streamGap.set(20 * time.Millisecond) // quiet waits four gaps a wake
+	t.Cleanup(func() { streamTick.set(oldTick); streamPoll.set(oldPoll); streamGap.set(oldGap) })
 	path := streamPane(t, d)
 	sink := newRecSink()
 	if err := d.paneSubscribe("a", sink, false); err != nil {
@@ -114,7 +115,7 @@ func TestPaneStreamWakes(t *testing.T) {
 	quiet := func() int64 {
 		n := streamRefreshes.Load()
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
-			time.Sleep(4 * streamGap)
+			time.Sleep(4 * streamGap.get())
 			if m := streamRefreshes.Load(); m == n {
 				return n
 			} else {

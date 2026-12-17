@@ -16,6 +16,7 @@ import (
 // line as context and the untracked file by path, and after Discard
 // neither a tracked change nor the untracked file is left.
 func TestDiffAndDiscard(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	long := strings.Repeat("same\n", 50)
 	writeFile(t, dir, "long.txt", "top\n"+long+"bottom\n")
@@ -77,6 +78,7 @@ func TestDiffAndDiscard(t *testing.T) {
 // file back as the feature branch has it, and CreatedFrom names the
 // feature branch.
 func TestDiffStackedBase(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	runGit(t, dir, "checkout", "-q", "-b", "feature")
@@ -131,6 +133,7 @@ func TestDiffStackedBase(t *testing.T) {
 // file and Discard puts feature.txt back as the branch has it instead of
 // deleting it, as the tag's tree would.
 func TestDiffTagShadowsBranch(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	runGit(t, dir, "tag", "feature")

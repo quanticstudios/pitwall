@@ -108,6 +108,7 @@ func TestWebDeleteChat(t *testing.T) {
 // worktree a live pane is in but not one an exited pane was in (threads
 // PG-02).
 func TestWebWorktreeQuery(t *testing.T) {
+	parallel(t)
 	marker := filepath.Join(t.TempDir(), "teardown-ran")
 	teardown := "touch " + marker
 	d, c := worktreeWeb(t, fmt.Sprintf("[worktrees]\nteardown = %q\n", teardown))
@@ -217,6 +218,7 @@ func TestWebWorktreeSetup(t *testing.T) {
 // repo, though its folder is a worktree pitwall made, until the repo the
 // worktree is of has a tab; queryWorktree checks the same.
 func TestWebWorktreeConfig(t *testing.T) {
+	parallel(t)
 	d, c := worktreeWeb(t, "[worktrees]\nport_step = 20\n")
 	repo := realRepo(t)
 	startIn(t, c, map[string]any{"dir": repo})

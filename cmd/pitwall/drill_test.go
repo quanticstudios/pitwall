@@ -92,17 +92,25 @@ func TestUpdateDrill(t *testing.T) {
 		buildPitwall(t, filepath.Join(bins, v), v, binName != "pitwall", flags...)
 	}
 	run := drillRun{daemon: filepath.Join(bins, "v0.0.1"), release: filepath.Join(bins, "v0.0.2"), tag: "v0.0.2", flavor: binName}
-	t.Run("handoff", func(t *testing.T) { drill(t, run) })
-	run.refuse = true
-	t.Run("refused", func(t *testing.T) { drill(t, run) })
-	run.restart = true
-	t.Run("explicit restart", func(t *testing.T) { drill(t, run) })
 	back := drillRun{daemon: run.release, release: run.daemon, tag: "v0.0.1", flavor: binName, version: true}
-	t.Run("back", func(t *testing.T) { drill(t, back) })
-	back.refuse = true
-	t.Run("back refused", func(t *testing.T) { drill(t, back) })
-	back.restart = true
-	t.Run("back restart", func(t *testing.T) { drill(t, back) })
+	refused, restart := run, run
+	refused.refuse = true
+	restart.refuse, restart.restart = true, true
+	backRefused, backRestart := back, back
+	backRefused.refuse = true
+	backRestart.refuse, backRestart.restart = true, true
+	for _, c := range []struct {
+		name string
+		run  drillRun
+	}{
+		{"handoff", run}, {"refused", refused}, {"explicit restart", restart},
+		{"back", back}, {"back refused", backRefused}, {"back restart", backRestart},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			drill(t, c.run)
+		})
+	}
 }
 
 // TestReleaseHandoff runs the last release's own pitwall update, and this
@@ -124,22 +132,26 @@ func TestReleaseHandoff(t *testing.T) {
 	buildPitwall(t, coreOld, "v0.0.1", true)
 	// a: the release's update installs this desktop build and hands over.
 	t.Run("release-update", func(t *testing.T) {
+		t.Parallel()
 		drill(t, drillRun{daemon: base, release: desktop, tag: "v99.0.0", flavor: "pitwall"})
 	})
 	// b: this build refuses the handoff; the release's update keeps its
 	// daemon serving and fails, as every release since v0.2.14 does.
 	t.Run("release-update-refused", func(t *testing.T) {
+		t.Parallel()
 		drill(t, drillRun{daemon: base, release: desktop, tag: "v99.0.0", flavor: "pitwall", refuse: true})
 	})
 	// c: the migration path. This build replaces the release's binary, as
 	// get.sh does, and its update meets a refused handoff: the release's
 	// daemon keeps serving and every program keeps running.
 	t.Run("migration-refused", func(t *testing.T) {
+		t.Parallel()
 		drill(t, drillRun{daemon: base, updater: desktopRefused, release: desktopRefused, tag: "v99.0.0", flavor: "pitwall", refuse: true})
 	})
 	// d: pitwall-core's update fetches the core archive and hands the
 	// release's daemon over to it.
 	t.Run("core-update", func(t *testing.T) {
+		t.Parallel()
 		drill(t, drillRun{daemon: base, updater: coreOld, release: core, tag: "v99.0.0", flavor: "pitwall-core"})
 	})
 }
@@ -220,6 +232,9 @@ func drill(t *testing.T, r drillRun) {
 	t.Cleanup(func() { os.RemoveAll(run) })
 	// why: the daemon rewrites installed agent skills at start; an older
 	// release's daemon would write its own over the real ones.
+	// Every process gets this environment through its exec.Cmd, not
+	// t.Setenv, so runs can go in parallel; a later entry wins in exec.
+	d := &drillDir{dir: dir, sock: filepath.Join(run, "pitwall", "pitwall.sock"), env: os.Environ()}
 	for k, v := range map[string]string{
 		"HOME": filepath.Join(dir, "home"), "XDG_STATE_HOME": filepath.Join(dir, "state"),
 		"XDG_CONFIG_HOME": filepath.Join(dir, "config"), "XDG_CACHE_HOME": filepath.Join(dir, "cache"),
@@ -227,7 +242,7 @@ func drill(t *testing.T, r drillRun) {
 		"PI_CODING_AGENT_DIR": filepath.Join(dir, "pi"), "OPENCODE_CONFIG_DIR": filepath.Join(dir, "opencode"),
 		"XDG_RUNTIME_DIR": run, "SHELL": "/bin/sh", "PITWALL_SOCKET": "", "PITWALL_PANE": "",
 	} {
-		t.Setenv(k, v)
+		d.env = append(d.env, k+"="+v)
 	}
 	release := r.release
 	refusal := "drill: the release refuses"
@@ -240,19 +255,17 @@ func drill(t *testing.T, r drillRun) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PITWALL_UPDATE_URL", serveRelease(t, r.flavor, r.tag, release)+"/releases/latest")
+	d.env = append(d.env, "PITWALL_UPDATE_URL="+serveRelease(t, r.flavor, r.tag, release)+"/releases/latest")
 
 	// install renames, as get.sh does, so it can replace a running binary.
 	install := func(src, name string) string {
 		t.Helper()
 		bin := filepath.Join(dir, "bin", name)
 		os.MkdirAll(filepath.Dir(bin), 0o755)
-		data, err := os.ReadFile(src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(bin+".new", data, 0o755); err != nil {
-			t.Fatal(err)
+		// why: cp holds the write fd, not this process; a parallel run's
+		// fork would inherit ours and fail an exec of bin with ETXTBSY.
+		if out, err := exec.Command("cp", src, bin+".new").CombinedOutput(); err != nil {
+			t.Fatalf("cp %s: %v\n%s", src, err, out)
 		}
 		if err := os.Rename(bin+".new", bin); err != nil {
 			t.Fatal(err)
@@ -270,6 +283,7 @@ func drill(t *testing.T, r drillRun) {
 	}
 	defer daemonLog.Close()
 	old := exec.Command(bin, "daemon")
+	old.Env = d.env
 	old.Stdout, old.Stderr = daemonLog, daemonLog
 	if err := old.Start(); err != nil {
 		t.Fatal(err)
@@ -277,8 +291,7 @@ func drill(t *testing.T, r drillRun) {
 	go old.Wait()
 	var pids []int // every process to end: the daemons, then the panes'
 	t.Cleanup(func() {
-		path, _ := proto.SocketPath()
-		if b, err := os.ReadFile(path + ".lock"); err == nil {
+		if b, err := os.ReadFile(d.sock + ".lock"); err == nil {
 			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
 				pids = append([]int{pid}, pids...)
 			}
@@ -300,8 +313,7 @@ func drill(t *testing.T, r drillRun) {
 		}
 	})
 	until(t, "the daemon to listen", func() bool {
-		path, _ := proto.SocketPath()
-		c, err := net.Dial("unix", path)
+		c, err := net.Dial("unix", d.sock)
 		if err == nil {
 			c.Close()
 		}
@@ -318,19 +330,19 @@ func drill(t *testing.T, r drillRun) {
 	}
 	server := "exec env PITWALL_DRILL_SERVE=server.addr " + self
 	for name, script := range map[string]string{"agent": tui, "loop": loop, "server": server} {
-		pitwall(t, bin, dir, "new", "-d", "-n", name, "--", "sh", "-c", script)
+		pitwall(t, bin, d, "new", "-d", "-n", name, "--", "sh", "-c", script)
 	}
 	tuiPID, loopPID := pidFile(t, dir, "tui.pid"), pidFile(t, dir, "loop.pid")
 	addr, serverPID := serverFile(t, dir)
 	pids = append(pids, tuiPID, loopPID, serverPID)
-	loopPane := drillPane(t, bin, dir, "loop")
-	until(t, "the loop to scroll", func() bool { return found(t, loopPane, "test run 80 ok") })
-	if !found(t, loopPane, "test run 1 ok") {
+	loopPane := drillPane(t, bin, d, "loop")
+	until(t, "the loop to scroll", func() bool { return found(t, d.sock, loopPane, "test run 80 ok") })
+	if !found(t, d.sock, loopPane, "test run 1 ok") {
 		t.Fatal("the loop's first line is not in its scrollback before the update")
 	}
 	before := get(t, addr)
-	turn := counter(t, bin, dir, "agent", `turn (\d+)`)
-	original, err := doctorDaemon()
+	turn := counter(t, bin, d, "agent", `turn (\d+)`)
+	original, err := drillDoctor(d.sock)
 	if err != nil {
 		t.Fatalf("ask the original daemon its build: %v", err)
 	}
@@ -346,7 +358,9 @@ func drill(t *testing.T, r drillRun) {
 	if r.version {
 		args = append(args, "--version", r.tag)
 	}
-	out, err := exec.Command(upd, args...).CombinedOutput()
+	cmd := exec.Command(upd, args...)
+	cmd.Env = d.env
+	out, err := cmd.CombinedOutput()
 	kept := r.refuse && !r.restart // the update keeps the old daemon and fails
 	if (err != nil) != kept {
 		t.Fatalf("pitwall %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -366,7 +380,7 @@ func drill(t *testing.T, r drillRun) {
 	if r.flavor == "pitwall-core" {
 		want = "pitwall " + r.tag + " (core)\n"
 	}
-	if v := pitwall(t, upd, dir, "--version"); v != want {
+	if v := pitwall(t, upd, d, "--version"); v != want {
 		t.Errorf("the installed %s says %q, want %q", r.flavor, v, want)
 	}
 	if kept {
@@ -390,21 +404,21 @@ func drill(t *testing.T, r drillRun) {
 		if after := get(t, addr); after <= before {
 			t.Errorf("the dev server answered %d after %d", after, before)
 		}
-		m, err := doctorDaemon()
+		m, err := drillDoctor(d.sock)
 		if err != nil || m.Build != original.Build {
 			t.Fatalf("retained daemon: build %q, err %v; want %q", m.Build, err, original.Build)
 		}
 		// Use the original executable: the installed one has been replaced.
 		// Reading advancing output proves the daemon still serves its panes,
 		// rather than merely leaving their processes alive while frozen.
-		n := counter(t, r.daemon, dir, "loop", `test run (\d+) ok`)
+		n := counter(t, r.daemon, d, "loop", `test run (\d+) ok`)
 		until(t, "the retained daemon to read new loop output", func() bool {
-			return counter(t, r.daemon, dir, "loop", `test run (\d+) ok`) > n
+			return counter(t, r.daemon, d, "loop", `test run (\d+) ok`) > n
 		})
 		until(t, "the retained daemon to read new agent output", func() bool {
-			return counter(t, r.daemon, dir, "agent", `turn (\d+)`) > turn
+			return counter(t, r.daemon, d, "agent", `turn (\d+)`) > turn
 		})
-		if !found(t, loopPane, "test run 1 ok") {
+		if !found(t, d.sock, loopPane, "test run 1 ok") {
 			t.Error("the retained daemon lost the loop's scrollback")
 		}
 		if r.version {
@@ -414,15 +428,20 @@ func drill(t *testing.T, r drillRun) {
 			// The installed old release cannot run the suggested retry. Put a
 			// capable updater back, as the install script does without touching
 			// the daemon, then request the downgrade and restart together.
-			if retry, err := exec.Command(upd, "update", "--restart", "--version", r.tag).CombinedOutput(); err == nil || !bytes.Contains(retry, []byte("usage:")) {
+			retryCmd := func() *exec.Cmd {
+				c := exec.Command(upd, "update", "--restart", "--version", r.tag)
+				c.Env = d.env
+				return c
+			}
+			if retry, err := retryCmd().CombinedOutput(); err == nil || !bytes.Contains(retry, []byte("usage:")) {
 				t.Fatalf("old updater accepted --version: %v\n%s", err, retry)
 			}
 			install(r.daemon, r.flavor)
-			if retry, err := exec.Command(upd, "update", "--restart", "--version", r.tag).CombinedOutput(); err != nil || !bytes.Contains(retry, []byte("The daemon restarted.")) {
+			if retry, err := retryCmd().CombinedOutput(); err != nil || !bytes.Contains(retry, []byte("The daemon restarted.")) {
 				t.Fatalf("forced downgrade after restoring updater: %v\n%s", err, retry)
 			}
 			until(t, "the forced downgrade to run "+r.tag, func() bool {
-				m, err := doctorDaemon()
+				m, err := drillDoctor(d.sock)
 				return err == nil && m.Build == r.tag && m.Level == proto.Level-1
 			})
 			until(t, "the forced downgrade to stop the loop", func() bool { return syscall.Kill(loopPID, 0) != nil })
@@ -430,7 +449,7 @@ func drill(t *testing.T, r drillRun) {
 		return
 	}
 	until(t, "the daemon to run "+r.tag, func() bool {
-		m, err := doctorDaemon()
+		m, err := drillDoctor(d.sock)
 		return err == nil && m.Build == r.tag
 	})
 
@@ -457,13 +476,13 @@ func drill(t *testing.T, r drillRun) {
 	if after := get(t, addr); after <= before {
 		t.Errorf("the dev server answered %d after %d", after, before)
 	}
-	if !found(t, loopPane, "test run 1 ok") {
+	if !found(t, d.sock, loopPane, "test run 1 ok") {
 		t.Error("the loop's first line left its scrollback in the update")
 	}
-	n := counter(t, upd, dir, "loop", `test run (\d+) ok`)
-	until(t, "the loop to keep running", func() bool { return counter(t, upd, dir, "loop", `test run (\d+) ok`) > n })
-	until(t, "the agent to keep drawing", func() bool { return counter(t, upd, dir, "agent", `turn (\d+)`) > turn })
-	if screen := pitwall(t, upd, dir, "read", "agent", "--screen"); !strings.Contains(screen, "Claude Code drill") {
+	n := counter(t, upd, d, "loop", `test run (\d+) ok`)
+	until(t, "the loop to keep running", func() bool { return counter(t, upd, d, "loop", `test run (\d+) ok`) > n })
+	until(t, "the agent to keep drawing", func() bool { return counter(t, upd, d, "agent", `turn (\d+)`) > turn })
+	if screen := pitwall(t, upd, d, "read", "agent", "--screen"); !strings.Contains(screen, "Claude Code drill") {
 		t.Errorf("the agent's screen lost its header:\n%s", screen)
 	}
 }
@@ -550,11 +569,18 @@ func serveDrill(file string) int {
 	return 1
 }
 
-// pitwall runs bin with args in dir and returns what it prints.
-func pitwall(t *testing.T, bin, dir string, args ...string) string {
+// drillDir is one drill run's folder, its daemon's socket and the
+// environment every process of the run gets.
+type drillDir struct {
+	dir, sock string
+	env       []string
+}
+
+// pitwall runs bin with args in d and returns what it prints.
+func pitwall(t *testing.T, bin string, d *drillDir, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(bin, args...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = d.dir, d.env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("pitwall %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -563,13 +589,13 @@ func pitwall(t *testing.T, bin, dir string, args ...string) string {
 }
 
 // drillPane is the id of tab title's pane.
-func drillPane(t *testing.T, bin, dir, title string) string {
+func drillPane(t *testing.T, bin string, d *drillDir, title string) string {
 	t.Helper()
 	var tabs []struct {
 		Title string
 		Panes []struct{ ID string } `json:"pane_list"`
 	}
-	if err := json.Unmarshal([]byte(pitwall(t, bin, dir, "ls", "--json")), &tabs); err != nil {
+	if err := json.Unmarshal([]byte(pitwall(t, bin, d, "ls", "--json")), &tabs); err != nil {
 		t.Fatal(err)
 	}
 	for _, tab := range tabs {
@@ -581,10 +607,29 @@ func drillPane(t *testing.T, bin, dir, title string) string {
 	return ""
 }
 
+// drillDial connects to the daemon at sock as a CLI client.
+func drillDial(sock string) (*cliConn, error) {
+	nc, err := net.DialTimeout("unix", sock, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return hello(nc, "cli")
+}
+
+// drillDoctor asks the daemon at sock its state, as doctorDaemon does.
+func drillDoctor(sock string) (proto.StateMsg, error) {
+	conn, err := drillDial(sock)
+	if err != nil {
+		return proto.StateMsg{}, err
+	}
+	defer conn.Close()
+	return syncMsg(conn)
+}
+
 // found reports whether pane's scrollback or screen holds query.
-func found(t *testing.T, pane, query string) bool {
+func found(t *testing.T, sock, pane, query string) bool {
 	t.Helper()
-	conn, err := dialCLI()
+	conn, err := drillDial(sock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,9 +652,9 @@ func found(t *testing.T, pane, query string) bool {
 }
 
 // counter is the last number re matches on tab's screen, 0 for none.
-func counter(t *testing.T, bin, dir, tab, re string) int {
+func counter(t *testing.T, bin string, d *drillDir, tab, re string) int {
 	t.Helper()
-	ms := regexp.MustCompile(re).FindAllStringSubmatch(pitwall(t, bin, dir, "read", tab, "--screen"), -1)
+	ms := regexp.MustCompile(re).FindAllStringSubmatch(pitwall(t, bin, d, "read", tab, "--screen"), -1)
 	if len(ms) == 0 {
 		return 0
 	}

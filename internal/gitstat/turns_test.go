@@ -17,6 +17,7 @@ import (
 // file, the index, the stash and HEAD stay, and only the latest KeepTurns
 // checkpoints are kept.
 func TestCheckpoint(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	writeFile(t, dir, ".gitignore", ".worktrees/\n*.log\n")
@@ -89,6 +90,7 @@ func diffPaths(p Patch) []string {
 // leaves ignored files, the index and HEAD; redo brings the turn back; and
 // once a commit moves HEAD, undo refuses.
 func TestUndoTurn(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	writeFile(t, dir, ".gitignore", ".worktrees/\n*.log\n")
@@ -184,6 +186,7 @@ func TestUndoTurn(t *testing.T) {
 // as new, files changed since the undo, and a second undo. A file marked
 // assume-unchanged is still snapshotted as it is on disk.
 func TestUndoRefuses(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	read := func(dir, name string) string {
 		b, err := os.ReadFile(filepath.Join(dir, name))
@@ -282,6 +285,7 @@ func TestUndoRefuses(t *testing.T) {
 // because the index is no older than the entry, is in the snapshot too.
 // checkStat=minimal compares whole seconds and sizes, as git does on Windows.
 func TestSnapshotRacyEdit(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	runGit(t, dir, "config", "core.checkStat", "minimal")
@@ -316,6 +320,7 @@ func TestSnapshotRacyEdit(t *testing.T) {
 // brings back what the rewind replaced. A rewind whose files already match
 // changes nothing, and once a commit moves HEAD it refuses.
 func TestRewindTurn(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	writeFile(t, dir, "f.txt", "0\n")
@@ -374,6 +379,7 @@ func readFile(t *testing.T, dir, name string) string {
 // diff from its checkpoint to the next, and to the files now, names each
 // in aide's words, and Checkpoints lists both checkpoints.
 func TestCheckpointDiff(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	writeFile(t, dir, "f.txt", "0\n")

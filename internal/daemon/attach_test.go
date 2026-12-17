@@ -116,6 +116,7 @@ func TestPG9GifPdfAndHigherCaps(t *testing.T) {
 }
 
 func TestUploadedCountsTowardCombinedMediaLimit(t *testing.T) {
+	parallel(t)
 	paste := t.TempDir()
 	// Two 14 MiB uploaded PDFs exceed the 25 MiB combined media limit.
 	pdf1 := append([]byte("%PDF-1.4\n"), make([]byte, 14<<20)...)

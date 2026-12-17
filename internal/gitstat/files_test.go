@@ -10,6 +10,7 @@ import (
 )
 
 func TestListFilesStaysInsideRootAfterSymlinks(t *testing.T) {
+	parallel(t)
 	outside := t.TempDir()
 	secret := filepath.Join(outside, "secret.txt")
 	if err := os.WriteFile(secret, []byte("top-secret"), 0o600); err != nil {
@@ -50,6 +51,7 @@ func TestListFilesStaysInsideRootAfterSymlinks(t *testing.T) {
 }
 
 func TestListFilesFallbackHidesDotFiles(t *testing.T) {
+	parallel(t)
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, ".config"), 0o700); err != nil {
 		t.Fatal(err)
@@ -80,6 +82,7 @@ func (c *cancelOnSecondFile) Err() error {
 }
 
 func TestGitListedFilesStopsOnCancellation(t *testing.T) {
+	parallel(t)
 	dir := t.TempDir()
 	base, cancel := context.WithCancel(context.Background())
 	defer cancel()

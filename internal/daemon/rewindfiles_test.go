@@ -57,6 +57,7 @@ func fileNames(fs []proto.RewindFile) []string {
 // last turn refuses the rewind until it is stashed; the stashed rewind
 // puts the files back and its backup brings the edit back.
 func TestChatRewindFiles(t *testing.T) {
+	parallel(t)
 	repo, write, read := rewindRepo(t)
 	spy := &spyProvider{edit: func(n int) {
 		write("f.txt", strings.Repeat("x", n)+"\n")
@@ -117,6 +118,7 @@ func TestChatRewindFiles(t *testing.T) {
 // has no checkpoint, while a turn runs, and for no such turn; the check
 // says why each time.
 func TestChatRewindRefusals(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	t.Run("another chat in the folder", func(t *testing.T) {
 		repo, write, read := rewindRepo(t)

@@ -46,9 +46,8 @@ type sinkOpts struct{ redact, pending bool }
 // redraws at 60 frames a second refreshes the chat at most every 80 ms,
 // and at least every streamTick, or streamPoll where no folder watch
 // tells of the transcript's writes.
-const streamGap = 80 * time.Millisecond
-
 var (
+	streamGap  = newTiming(80 * time.Millisecond)
 	streamTick = newTiming(2 * time.Second)
 	streamPoll = newTiming(500 * time.Millisecond)
 )
@@ -197,7 +196,7 @@ func (d *Daemon) streamLoop(s *paneStream) {
 		if w != nil {
 			w.Set(dirs)
 		}
-		gap.Reset(streamGap)
+		gap.Reset(streamGap.get())
 	}
 }
 

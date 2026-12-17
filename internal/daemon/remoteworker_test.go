@@ -171,6 +171,7 @@ func TestReopenInStampedSession(t *testing.T) {
 }
 
 func TestWorktreeStartOnceConcurrent(t *testing.T) {
+	parallel(t)
 	f := &fakes{statsCalls: map[string]int{}}
 	o := f.options()
 	add := o.AddWorktree

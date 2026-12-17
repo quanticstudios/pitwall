@@ -99,6 +99,7 @@ func waitTurns(t *testing.T, h chatHub, id string, n int) {
 // of them from the middle of it: each sees every delta once, in order,
 // and ends with the chat's own snapshot. Archive tells them.
 func TestChatStream(t *testing.T) {
+	parallel(t)
 	appendEvent := []session.Event{{Type: session.EventContent, ItemID: "reply", Kind: session.KindAssistantText, Text: "${index} "}}
 	script := fake.Script{RuntimeEvents: []fake.Step{
 		{Repeat: 200, DelayMS: 2, Events: appendEvent},

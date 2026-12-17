@@ -240,6 +240,7 @@ func TestControlStartIDAfterArchivePruned(t *testing.T) {
 // A full start history evicts an identity whose tab left the reopen
 // archive instead of refusing every later start for good.
 func TestControlStartIDHistoryFull(t *testing.T) {
+	parallel(t)
 	d, _, sock := controlDaemon(t, func(*Options) {})
 	d.mu.Lock()
 	d.st.Starts = make(map[string]model.TabStart, maxStartIDs)

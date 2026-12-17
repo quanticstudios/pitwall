@@ -16,6 +16,7 @@ import (
 // last line with no newline, then unstages the first; whole files stage
 // and unstage too. Each time git's own diffs say only that part moved.
 func TestStageHunks(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	var lines []string
 	for i := 1; i <= 20; i++ {
@@ -112,6 +113,7 @@ func TestStageHunks(t *testing.T) {
 // read as patterns: a hunk of each through review.Patch, and whole files
 // by their literal names, so [a].txt never takes a.txt with it.
 func TestStageOddPaths(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	odd := []string{"a b.txt"}
 	if runtime.GOOS != "windows" { // which forbids these bytes in names
@@ -182,6 +184,7 @@ func TestStageOddPaths(t *testing.T) {
 // TestStageUnmerged: a conflicted merge's file is in neither diff but in
 // Unmerged, and staging it whole marks it resolved.
 func TestStageUnmerged(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	writeFile(t, dir, "file.txt", "base\n")
 	writeFile(t, dir, "a.txt", "x\n")

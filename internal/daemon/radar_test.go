@@ -81,6 +81,7 @@ func radarDaemon(dirs map[string]string) *Daemon {
 // other files, the same file apart, the same lines, uncommitted, and three
 // branches at once.
 func TestRadarScan(t *testing.T) {
+	parallel(t)
 	type o = model.Overlap
 	for _, c := range []struct {
 		name  string

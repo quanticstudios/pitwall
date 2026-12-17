@@ -17,6 +17,7 @@ import (
 // is a symlink, too large or for another path is neither written through
 // nor taken, and an admin folder that is a symlink is refused.
 func TestOwned(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	root, err := filepath.EvalSymlinks(repo(t))
 	if err != nil {
@@ -116,6 +117,7 @@ func TestOwned(t *testing.T) {
 // checkpoint, the key
 // changes with staged content alone, and reading writes no index.
 func TestReadTreeState(t *testing.T) {
+	parallel(t)
 	ctx := context.Background()
 	root := repo(t)
 	feat := filepath.Join(root, ".worktrees", "feat")

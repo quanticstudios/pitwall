@@ -176,6 +176,7 @@ func TestPaneChatPages(t *testing.T) {
 // to snapBytes once cut, with a cursor to pages of the rest back to its
 // first item; an item comes whole when asked for.
 func TestChatReadWindow(t *testing.T) {
+	parallel(t)
 	c := &chat{id: "c", snap: session.Snapshot{SessionID: "c"}}
 	for i := range 3000 {
 		c.snap.Content = append(c.snap.Content, session.Item{ID: fmt.Sprint("i", i), Kind: session.KindToolCall,

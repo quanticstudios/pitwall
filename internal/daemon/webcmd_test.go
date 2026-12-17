@@ -2095,6 +2095,7 @@ func TestWebInputMetadataAndAttachments(t *testing.T) {
 }
 
 func TestWebUploadAndQueueEditAttachments(t *testing.T) {
+	parallel(t)
 	prov := &stubProvider{}
 	addr := webDaemon(t, func(o *Options) {
 		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}

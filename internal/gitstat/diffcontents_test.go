@@ -11,6 +11,7 @@ import (
 )
 
 func TestGitFileContentsBoundaries(t *testing.T) {
+	parallel(t)
 	dir := repo(t)
 	ctx := context.Background()
 	writeFile(t, dir, "large.txt", strings.Repeat("x", maxCount-1)+"é at the byte limit")

@@ -64,6 +64,7 @@ func TestQuiet(t *testing.T) {
 // With continue_when_quiet, a quiet agent gets continue typed once per
 // stretch of work, never over a form, and again only after the user typed.
 func TestContinueWhenQuiet(t *testing.T) {
+	parallel(t)
 	d, f := talkDaemon(t)
 	d.o.QuietAfter = func() time.Duration { return 20 * time.Minute }
 	d.o.ContinueWhenQuiet = func() bool { return true }

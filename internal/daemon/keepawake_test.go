@@ -150,6 +150,7 @@ type awakeCloser func() error
 func (f awakeCloser) Close() error { return f() }
 
 func TestServeKeepAwake(t *testing.T) {
+	parallel(t)
 	path := filepath.Join(t.TempDir(), "config.toml")
 	write := func(on bool) {
 		t.Helper()

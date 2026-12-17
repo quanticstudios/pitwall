@@ -168,6 +168,7 @@ func TestControlWaitDisconnect(t *testing.T) {
 // A slow reader holding large results must not hold the daemon lock or
 // make an unrelated gob client wait behind its socket writes.
 func TestControlReadFlood(t *testing.T) {
+	parallel(t)
 	d, _, sock := controlDaemon(t, func(*Options) {})
 	d.mu.Lock()
 	d.replies = map[string]string{"p1": strings.Repeat("x", 1<<20)}
@@ -304,6 +305,7 @@ func TestNoControlOnListeners(t *testing.T) {
 // exit code. Without python3, socat or jq the client is skipped, except
 // in CI, which installs them.
 func TestControlExamples(t *testing.T) {
+	parallel(t)
 	for _, ex := range []struct {
 		name string
 		argv []string

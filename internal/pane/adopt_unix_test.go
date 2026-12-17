@@ -132,6 +132,7 @@ func awaitReaped(t *testing.T, pid int) {
 }
 
 func TestAdoptExit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, action string
 		code         int
@@ -183,6 +184,7 @@ func TestAdoptExit(t *testing.T) {
 }
 
 func TestAdoptClose(t *testing.T) {
+	t.Parallel()
 	p, stopParent := adoptedPane(t, "exit 7")
 	stopParent()
 	// The helper child ignores HUP, so this also exercises the SIGKILL path.
