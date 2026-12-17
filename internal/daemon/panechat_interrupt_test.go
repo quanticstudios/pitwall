@@ -62,14 +62,14 @@ func TestPaneChatCompacting(t *testing.T) {
 	rule := "────────────────"
 	fp := &fakePane{screen: []string{"❯ /compact", "", "✻ Compacting conversation… (5s)", "  ⎿  Tip: a tip", rule, "❯ ", rule}}
 	pc := &paneChat{id: "a", prov: model.ProviderClaude, tr: claude.NewTranscript(), snap: session.Snapshot{SessionID: "a"}}
-	pc.live(paneLive{p: fp})
+	pc.live(paneLive{p: fp}, fp.Snapshot())
 	if len(pc.snap.Live) != 1 || pc.snap.Live[0].Kind != session.KindSystem || pc.snap.Live[0].Text != "Compacting conversation… 5s" || pc.snap.Live[0].TurnID != nil {
 		t.Fatalf("live %+v: want the compaction row", pc.snap.Live)
 	}
 	fp.mu.Lock()
 	fp.screen = []string{"❯ /compact", "", rule, "❯ ", rule}
 	fp.mu.Unlock()
-	pc.live(paneLive{p: fp})
+	pc.live(paneLive{p: fp}, fp.Snapshot())
 	if len(pc.snap.Live) != 0 {
 		t.Fatalf("live %+v after the compaction: want none", pc.snap.Live)
 	}

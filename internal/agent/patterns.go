@@ -48,15 +48,31 @@ type screenPatterns struct {
 
 var activePatterns atomic.Pointer[screenPatterns]
 
+// why: the fixture self-check builds 116 emulators (~600 MB of allocations)
+// and ran on every CLI and hook start; the tests check the embedded patterns
+// against the fixtures instead.
 func init() {
-	p, err := parseScreenPatterns(embeddedPatterns)
+	p, err := decodeScreenPatterns(embeddedPatterns)
 	if err != nil {
 		panic(fmt.Sprintf("embedded screen patterns: %v", err))
 	}
 	activePatterns.Store(p)
 }
 
+// parseScreenPatterns decodes data and checks it against the screen fixtures,
+// for patterns fetched or read from the cache.
 func parseScreenPatterns(data []byte) (*screenPatterns, error) {
+	p, err := decodeScreenPatterns(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.checkFixtures(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func decodeScreenPatterns(data []byte) (*screenPatterns, error) {
 	if len(data) > maxPatternBytes {
 		return nil, fmt.Errorf("screen patterns exceed %d bytes", maxPatternBytes)
 	}
@@ -94,9 +110,6 @@ func parseScreenPatterns(data []byte) (*screenPatterns, error) {
 			return nil, fmt.Errorf("busy regex: %w", err)
 		}
 		p.spinner = append(p.spinner, re)
-	}
-	if err := p.checkFixtures(); err != nil {
-		return nil, err
 	}
 	return &p, nil
 }

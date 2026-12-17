@@ -91,7 +91,7 @@ func (g *statusGate) pass(status string, now time.Time) string {
 // live reads what pane l's screen shows of the running turn that the
 // transcript lacks, and puts it with the prompt the chat sent in the
 // snapshot's Live. Callers hold pc.mu.
-func (pc *paneChat) live(l paneLive) {
+func (pc *paneChat) live(l paneLive, g vt.Grid) {
 	pc.lv.items = nil
 	turn, run := runningTurn(pc.snap), ""
 	switch {
@@ -112,7 +112,7 @@ func (pc *paneChat) live(l paneLive) {
 	}
 	var lv agent.Live
 	if l.p != nil {
-		lv = agent.LiveScreen(pc.prov, l.p.Snapshot())
+		lv = agent.LiveScreen(pc.prov, g)
 	}
 	if turn != "" && l.p != nil {
 		// why: Codex can draw its reply's last rows over again from further up; the rows read so far stay until the screen catches up.
