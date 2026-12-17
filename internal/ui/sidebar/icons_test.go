@@ -91,3 +91,26 @@ func TestIconMask(t *testing.T) {
 		t.Fatalf("the Claude fill: center %d, corner %d; want 255 and 0", f.AlphaAt(size/2, size/2).A, f.AlphaAt(0, 0).A)
 	}
 }
+
+func TestIconMaskReuse(t *testing.T) {
+	m := iconMask(icSettings, 48, false)
+	if iconMask(icSettings, 48, false) != m {
+		t.Fatal("drawing the same icon rebuilt its mask")
+	}
+	if iconMask(icSettings, 48, true) == m || iconMask(icSettings, 24, false) == m {
+		t.Fatal("changed fill or size reused the stroke mask")
+	}
+}
+
+func TestTintCoverage(t *testing.T) {
+	m := image.NewAlpha(image.Rect(0, 0, 4, 1))
+	copy(m.Pix, []byte{0, 128, 255, 128})
+	got := tint(m, color.NRGBA{255, 128, 64, 128})
+	// Quarter and half intensity in linear light, encoded back to sRGB.
+	want := []color.RGBA{{}, {137, 66, 30, 64}, {188, 93, 45, 128}, {137, 66, 30, 64}}
+	for x, pixel := range want {
+		if p := got.RGBAAt(x, 0); p != pixel {
+			t.Errorf("pixel %d (coverage %d): got %v, want %v", x, m.Pix[x], p, pixel)
+		}
+	}
+}

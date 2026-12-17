@@ -1628,14 +1628,19 @@ func TestMultiFramesSkipMerge(t *testing.T) {
 	local.mu.Unlock()
 	m := newMulti(local, nil)
 	base := m.merges.Load()
+	wakes := 0
 	for range 50 {
 		if err := d.c.Send(proto.Frame{Pane: "lp"}); err != nil {
 			t.Fatal(err)
 		}
 		select { // wakes coalesce, so one may stand for several frames
 		case <-m.changed:
+			wakes++
 		case <-time.After(200 * time.Millisecond):
 		}
+	}
+	if wakes == 0 {
+		t.Fatal("50 frames never woke the window")
 	}
 	if got := m.merges.Load() - base; got != 0 {
 		t.Fatalf("50 frames merged %d times, want 0", got)

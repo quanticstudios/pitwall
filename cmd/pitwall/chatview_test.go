@@ -543,6 +543,11 @@ func TestChatRedraw(t *testing.T) {
 	if got := b.ChatRedraw("c"); got <= app.ChatPoll || got >= chatShown {
 		t.Fatalf("subscribed: %v, want between ChatPoll and chatShown", got)
 	}
+	b.link.Level = proto.SubscribeLevel - 1
+	if got := b.ChatRedraw("c"); got != app.ChatPoll {
+		t.Fatalf("older daemon: %v, want ChatPoll", got)
+	}
+	b.link.Level = proto.SubscribeLevel
 	b.chats["c"].stale = true
 	if got := b.ChatRedraw("c"); got != app.ChatPoll {
 		t.Fatalf("a missed push: %v, want ChatPoll", got)

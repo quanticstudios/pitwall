@@ -19,6 +19,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -232,5 +233,57 @@ func TestChatLiveWaitingNotPolled(t *testing.T) {
 	}
 	if !chatLive(session.StateConnecting) || !chatLive(session.StateRunning) {
 		t.Fatal("chatLive should remain true for StateConnecting and StateRunning")
+	}
+}
+
+type redrawBackend struct {
+	*chatBackend
+	loading bool
+}
+
+func (b *redrawBackend) Chat(id string) (session.Snapshot, bool) {
+	if b.loading {
+		return session.Snapshot{}, false
+	}
+	return b.chatBackend.Chat(id)
+}
+
+func (b *redrawBackend) ChatRedraw(id string) time.Duration {
+	if id == "c1" {
+		return 500 * time.Millisecond
+	}
+	return ChatPoll
+}
+
+func TestChatBodyRedraw(t *testing.T) {
+	// Keep the loading dot's pulse from waking the window first.
+	defer anim.SetReduced(anim.Reduced())
+	anim.SetReduced(true)
+	for _, tc := range []struct {
+		name          string
+		push, loading bool
+		want          time.Duration
+	}{
+		{"subscribed", true, false, 500 * time.Millisecond},
+		{"loading", true, true, ChatPoll},
+		{"polling", false, false, ChatPoll},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &chatBackend{FakeBackend: NewFakeBackend()}
+			u := &ui{b: b, th: theme.Dark()}
+			if tc.push {
+				u.b = &redrawBackend{chatBackend: b, loading: tc.loading}
+			}
+			ws := model.Workspace{ID: "wc", Chat: "c1"}
+			st := model.State{Chats: []model.Chat{{ID: ws.Chat, WorkspaceID: ws.ID, State: session.StateRunning}}}
+			var r input.Router
+			gtx := gl.Context{Ops: new(op.Ops), Source: r.Source(), Now: time.Now(),
+				Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(800, 600))}
+			u.chatBody(gtx, &st, u.b.(Chatter), ws.Chat, &ws, false, nil)
+			r.Frame(gtx.Ops)
+			if at, ok := r.WakeupTime(); !ok || !at.Equal(gtx.Now.Add(tc.want)) {
+				t.Fatalf("wakeup = (%v, %v), want %v", at, ok, gtx.Now.Add(tc.want))
+			}
+		})
 	}
 }
