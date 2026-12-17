@@ -58,6 +58,13 @@ type ChatPager interface {
 // while it shows it.
 const ChatPoll = 150 * time.Millisecond
 
+// ChatRedrawer is a Backend that says how often a live chat id must be
+// drawn: less often than ChatPoll while its daemon pushes the chat's
+// changes, which wake the window on their own.
+type ChatRedrawer interface {
+	ChatRedraw(id string) time.Duration
+}
+
 // layoutChat draws the chat tab ws: the chat's transcript with the
 // composer under it, and sends the approvals answered on it and the
 // composer's messages.
@@ -251,7 +258,11 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 		u.chatLoading(gtx, ch, id, term)
 	}
 	if c := findChat(st, id); !ok || c != nil && chatLive(c.State) {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(ChatPoll)})
+		every := ChatPoll
+		if r, push := u.b.(ChatRedrawer); push && ok {
+			every = r.ChatRedraw(id)
+		}
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(every)})
 	}
 }
 

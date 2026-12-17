@@ -529,3 +529,22 @@ func TestChatIdleKeepsSnapshot(t *testing.T) {
 		t.Fatalf("Chat(a) after chatIdle did not re-subscribe from seq 1: %+v", b.out)
 	}
 }
+
+// TestChatRedraw slows a chat's redraws only while its pushes stand, and
+// still draws it within chatShown so chatIdle keeps the subscription.
+func TestChatRedraw(t *testing.T) {
+	b := newBackend(nil, "")
+	b.link.Level = proto.SubscribeLevel
+	b.chats = map[string]*chatCache{"c": {id: "c"}}
+	if got := b.ChatRedraw("c"); got != app.ChatPoll {
+		t.Fatalf("unsubscribed: %v, want ChatPoll", got)
+	}
+	b.chats["c"].sub = true
+	if got := b.ChatRedraw("c"); got <= app.ChatPoll || got >= chatShown {
+		t.Fatalf("subscribed: %v, want between ChatPoll and chatShown", got)
+	}
+	b.chats["c"].stale = true
+	if got := b.ChatRedraw("c"); got != app.ChatPoll {
+		t.Fatalf("a missed push: %v, want ChatPoll", got)
+	}
+}

@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Performance: a window showing other hosts no longer re-merges every host's state on each terminal frame, a live chat with pushed updates redraws every 500 ms instead of 150 ms, and a sidebar icon whose color eases draws about 20x faster.
+
 ## v0.6.2
 
 - Chat: the desktop composer's model menu now lays Model and Effort out side by side (less than half as tall), with the Effort header naming the hovered or chosen model (or "No effort settings" for models without known efforts), choosing a model keeping the menu open while choosing an effort closes it, arrow/Enter/Escape keyboard navigation, and a footer row holding the current permission mode (opening its submenu above it), any stashed drafts button, and a compact copy-branch button. (ENG-3916)
