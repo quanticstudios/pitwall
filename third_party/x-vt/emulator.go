@@ -537,17 +537,7 @@ func (e *Emulator) ScrollbackCellAt(x, y int) *uv.Cell {
 //
 // pitwall: added, so history takes rows without a clone per line.
 func (e *Emulator) SetScrollbackSink(fn func(line uv.Line, flags LineFlags)) {
-	sb := e.scrs[0].scrollback
-	if sb == nil {
-		return
-	}
-	sb.sink = fn
-	if fn != nil {
-		for i, l := range sb.lines {
-			fn(l, sb.flags[i])
-		}
-		sb.lines, sb.flags = nil, nil
-	}
+	e.scrs[0].scrollback.setSink(fn)
 }
 
 // SetScrollbackSize sets the maximum number of lines in the scrollback buffer.

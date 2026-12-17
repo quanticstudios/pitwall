@@ -283,3 +283,15 @@ func TestHistoryTakesLinesAsTheyScroll(t *testing.T) {
 		t.Fatalf("alt screen pushed history: %d", p)
 	}
 }
+
+func TestEraseHistoryMidWritePreservesRowNumbers(t *testing.T) {
+	e := New(10, 3, nil)
+	// Two rows scroll off before ED 3 and one more after it.
+	feed(e, "a\r\nb\r\nc\r\nd\r\n\x1b[3J\x1b[He\r\nf\r\ng\r\n")
+	if p, n := e.ScrollbackPushed(), e.ScrollbackLen(); p != 3 || n != 1 {
+		t.Fatalf("pushed %d, len %d; want 3, 1", p, n)
+	}
+	if got := row(e.SnapshotAt(1), 0); got != "e" {
+		t.Fatalf("remaining history row %q, want e", got)
+	}
+}

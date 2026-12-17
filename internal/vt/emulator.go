@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"io"
-	"math"
 	"runtime"
 	"slices"
 	"strconv"
@@ -85,9 +84,6 @@ func New(cols, rows int, reply io.Writer) Emulator {
 		reply = io.Discard
 	}
 	e := xvt.NewEmulator(max(cols, 1), max(rows, 1))
-	// x/vt hands each main-screen line to st.hist as it scrolls off, so its
-	// own scrollback stays empty; the size only matters if that ever stops.
-	e.SetScrollbackSize(math.MaxInt)
 	st := &state{modes: map[ansi.Mode]bool{}, pal: currentPalette()}
 	e.SetScrollbackSink(st.hist.push)
 	setDefaults(e, st.pal)

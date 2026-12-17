@@ -27,6 +27,22 @@ func NewScrollback(maxLines int) *Scrollback {
 	return &Scrollback{maxLines: maxLines}
 }
 
+// pitwall: detach buffered rows before the first callback sees the scrollback.
+func (s *Scrollback) setSink(fn func(uv.Line, LineFlags)) {
+	if s == nil {
+		return
+	}
+	s.sink = fn
+	if fn == nil {
+		return
+	}
+	lines, flags := s.lines, s.flags
+	s.lines, s.flags = nil, nil
+	for i, line := range lines {
+		fn(line, flags[i])
+	}
+}
+
 // Push adds a line to the scrollback buffer.
 // If the buffer is full, the oldest line is removed.
 func (s *Scrollback) Push(line uv.Line) {

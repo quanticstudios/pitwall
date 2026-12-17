@@ -85,10 +85,14 @@ func TestScrollbackSink(t *testing.T) {
 	got := NewEmulator(10, 3)
 	var lines []uv.Line
 	var flags []LineFlags
-	got.SetScrollbackSink(func(l uv.Line, f LineFlags) {
+	sink := func(l uv.Line, f LineFlags) {
+		if n := got.Scrollback().Len(); n != 0 {
+			t.Fatalf("scrollback contains %d lines during sink callback", n)
+		}
 		lines = append(lines, slices.Clone(l))
 		flags = append(flags, f)
-	})
+	}
+	got.SetScrollbackSink(sink)
 	_, _ = got.WriteString(out)
 
 	if n := got.Scrollback().Len(); n != 0 {
@@ -100,7 +104,7 @@ func TestScrollbackSink(t *testing.T) {
 	if !reflect.DeepEqual(flags, want.Scrollback().Flags()) {
 		t.Fatalf("sink flags %v, want %v", flags, want.Scrollback().Flags())
 	}
-	if termText(got)[0] != termText(want)[0] {
+	if !slices.Equal(termText(got), termText(want)) {
 		t.Fatalf("screens differ: %q vs %q", termText(got), termText(want))
 	}
 
@@ -110,9 +114,15 @@ func TestScrollbackSink(t *testing.T) {
 		t.Fatalf("alt screen sent %d lines to the sink", len(lines)-n)
 	}
 	got.SetScrollbackSink(nil)
-	_, _ = got.WriteString("8\r\n9\r\n10\r\n11\r\n")
+	_, _ = got.WriteString("wrapped-over-the-margin\r\n9\r\n10\r\n11\r\n")
 	if len(lines) != n || got.Scrollback().Len() == 0 {
 		t.Fatalf("after removing the sink: %d sink lines (want %d), scrollback %d", len(lines), n, got.Scrollback().Len())
+	}
+	buffered := slices.Clone(got.Scrollback().Lines())
+	bufferedFlags := slices.Clone(got.Scrollback().Flags())
+	got.SetScrollbackSink(sink)
+	if !reflect.DeepEqual(lines[n:], buffered) || !slices.Equal(flags[n:], bufferedFlags) {
+		t.Fatalf("drained %q %v, want %q %v", lines[n:], flags[n:], buffered, bufferedFlags)
 	}
 }
 

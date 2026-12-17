@@ -73,8 +73,9 @@ func (e *Emulator) setMode(mode ansi.Mode, setting ansi.ModeSetting) {
 		e.logf("setting mode %T(%v) to %v", mode, mode, setting)
 	}
 	e.modes[mode] = setting
-	e.autoWrap = e.isModeSet(ansi.ModeAutoWrap) // pitwall
 	switch mode {
+	case ansi.ModeAutoWrap: // pitwall
+		e.autoWrap = setting.IsSet()
 	case ansi.ModeTextCursorEnable:
 		e.scr.setCursorHidden(!setting.IsSet())
 	case ansi.ModeAltScreen:
