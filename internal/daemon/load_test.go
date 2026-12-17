@@ -242,7 +242,7 @@ func (c *testClient) waitLoad(what string, ok func(*model.MachineLoad) bool) *mo
 	return got
 }
 
-// TestDaemonLoadMsgByLevel checks load-only ticks reach a GUI at LoadLevel
+// TestDaemonLoadMsgByLevel checks load-only ticks reach a GUI at LoadMsgLevel
 // as LoadMsg alone, and one below it as StateMsg, as before.
 func TestDaemonLoadMsgByLevel(t *testing.T) {
 	var n atomic.Int64
@@ -255,7 +255,7 @@ func TestDaemonLoadMsgByLevel(t *testing.T) {
 	})
 	defer stop()
 
-	old := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.LoadLevel - 1, Kind: "gui"})
+	old := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.LoadMsgLevel - 1, Kind: "gui"})
 	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui"})
 	gui.waitState("first state", func(model.State) bool { return true })
 	first := gui.waitFor("a LoadMsg", func(m any) bool { _, ok := m.(proto.LoadMsg); return ok }).(proto.LoadMsg).Load.Seq
@@ -270,13 +270,13 @@ func TestDaemonLoadMsgByLevel(t *testing.T) {
 		return false
 	})
 	if states != 0 {
-		t.Errorf("a GUI at LoadLevel got %d StateMsg for load-only ticks", states)
+		t.Errorf("a GUI at LoadMsgLevel got %d StateMsg for load-only ticks", states)
 	}
 	var seen uint64
 	old.waitFor("older GUI's StateMsg load ticks", func(m any) bool {
 		switch m := m.(type) {
 		case proto.LoadMsg:
-			t.Fatal("a GUI below LoadLevel got a LoadMsg")
+			t.Fatal("a GUI below LoadMsgLevel got a LoadMsg")
 		case proto.StateMsg:
 			if l := m.State.Load; l != nil {
 				if seen == 0 {
@@ -289,21 +289,20 @@ func TestDaemonLoadMsgByLevel(t *testing.T) {
 	})
 }
 
-// TestLoadMsgBehindStateDropped checks a LoadMsg queued before a StateMsg
-// came due is not sent after it: the StateMsg carries the newer Load, and
-// the older one after it would put an extra point in the sidebar sparkline.
-func TestLoadMsgBehindStateDropped(t *testing.T) {
+// Hold the writer until the whole burst is queued, as on a slow GUI.
+func loadBurst(t *testing.T, queue func(*Daemon, *client)) []any {
+	t.Helper()
 	d := fromState((&fakes{}).options(), model.State{})
-	d.st.Load = &model.MachineLoad{CPU: 2, Seq: 2}
 	a, b := net.Pipe()
 	defer a.Close()
-	c := &client{conn: proto.NewConn(a), nc: a, level: proto.Level, wake: make(chan struct{}, 1), frames: map[string]proto.Frame{}}
-	c.state = true
-	c.msgs = []any{proto.LoadMsg{Load: &model.MachineLoad{CPU: 1, Seq: 1}}, proto.Error{Message: "after"}}
+	defer b.Close()
+	b.SetReadDeadline(time.Now().Add(5 * time.Second))
+	c := &client{conn: proto.NewConn(a), nc: a, level: proto.Level, wake: make(chan struct{}, 1)}
+	d.clients[c] = struct{}{}
+	queue(d, c)
 	done := make(chan struct{})
 	defer close(done)
 	go d.writeLoop(c, done)
-	c.wake <- struct{}{}
 	gui := proto.NewConn(b)
 	var got []any
 	for {
@@ -312,12 +311,56 @@ func TestLoadMsgBehindStateDropped(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, m)
+		// Once the first message arrives the writer has taken the batch.
+		if len(got) == 1 {
+			c.queue(proto.Error{Message: "after"})
+		}
 		if _, ok := m.(proto.Error); ok {
-			break
+			return got[:len(got)-1]
 		}
 	}
+}
+
+func TestLoadMsgCoalesces(t *testing.T) {
+	got := loadBurst(t, func(d *Daemon, c *client) {
+		for seq := uint64(1); seq <= 3; seq++ {
+			d.setLoad(model.MachineLoad{Seq: seq})
+		}
+	})
+	if len(got) != 1 {
+		t.Fatalf("got %d messages, want newest load alone", len(got))
+	}
+	if m, ok := got[0].(proto.LoadMsg); !ok || m.Load == nil || m.Load.Seq != 3 {
+		t.Fatalf("got %T, want sample 3", got[0])
+	}
+}
+
+func TestLoadMsgAcrossSync(t *testing.T) {
+	got := loadBurst(t, func(d *Daemon, c *client) {
+		d.setLoad(model.MachineLoad{Seq: 1})
+		c.queue(proto.Sync{})
+		d.setLoad(model.MachineLoad{Seq: 2})
+		c.queue(proto.Sync{})
+		d.setLoad(model.MachineLoad{Seq: 3})
+	})
 	if len(got) != 2 {
-		t.Fatalf("got %d messages, %T second, want the StateMsg and the Error alone", len(got), got[1])
+		t.Fatalf("got %d messages, want two Sync replies", len(got))
+	}
+	for i, m := range got {
+		if s, ok := m.(proto.StateMsg); !ok || s.State.Load == nil || s.State.Load.Seq != 3 {
+			t.Fatalf("reply %d: got %T, want StateMsg with sample 3", i, m)
+		}
+	}
+}
+
+func TestLoadMsgBehindStateDropped(t *testing.T) {
+	got := loadBurst(t, func(d *Daemon, c *client) {
+		d.setLoad(model.MachineLoad{Seq: 1})
+		c.push(func() { c.state = true })
+		d.setLoad(model.MachineLoad{Seq: 2})
+	})
+	if len(got) != 1 {
+		t.Fatalf("got %d messages, want only the StateMsg", len(got))
 	}
 	if s, ok := got[0].(proto.StateMsg); !ok || s.State.Load == nil || s.State.Load.Seq != 2 {
 		t.Fatalf("first message %#v, want a StateMsg with Load Seq 2", got[0])

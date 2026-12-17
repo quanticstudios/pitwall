@@ -610,3 +610,22 @@ func TestConnBufferShrink(t *testing.T) {
 		t.Fatalf("out cap = %d, want <= %d after oversized frame", outCap, maxRetainCap)
 	}
 }
+
+func TestConnRetainsLargeFrameBuffers(t *testing.T) {
+	a, b := net.Pipe()
+	ca, cb := NewConn(a), NewConn(b)
+	defer ca.Close()
+	defer cb.Close()
+	const size = 420 << 10
+	sent := make(chan error, 1)
+	go func() { sent <- ca.Send(PasteImage{Pane: "a", Data: make([]byte, size)}) }()
+	if _, err := cb.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	if ca.out.Cap() < size || cap(cb.inBuf) < size {
+		t.Fatalf("420 KiB frame buffers discarded: out=%d in=%d", ca.out.Cap(), cap(cb.inBuf))
+	}
+}

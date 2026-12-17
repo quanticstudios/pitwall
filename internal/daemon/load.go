@@ -452,7 +452,7 @@ func loadEqual(a, b *model.MachineLoad) bool {
 }
 
 // setLoad stores load in d.st.Load and sends it to GUI clients when the
-// reading changed: a proto.LoadMsg to one at LoadLevel, a whole StateMsg to
+// reading changed: a proto.LoadMsg to one at LoadMsgLevel, a whole StateMsg to
 // an older one. Stored values are never mutated in place so d.snapshot can share
 // the pointer safely. It skips d.changed so load ticks never rewrite state.json
 // or bump State.Version.
@@ -472,21 +472,14 @@ func (d *Daemon) setLoad(load model.MachineLoad) {
 	}
 	d.st.Load = next
 	for c := range d.clients {
-		if c.level < proto.LoadLevel {
+		if c.level < proto.LoadMsgLevel {
 			c.push(func() { c.state = true })
 			continue
 		}
 		c.push(func() {
-			if c.state {
-				return // the pending StateMsg carries the new Load
+			if !c.state {
+				c.load = &proto.LoadMsg{Load: next}
 			}
-			for i, m := range c.msgs {
-				if _, ok := m.(proto.LoadMsg); ok {
-					c.msgs[i] = proto.LoadMsg{Load: next} // a slow GUI gets the newest, never a backlog
-					return
-				}
-			}
-			c.msgs = append(c.msgs, proto.LoadMsg{Load: next})
 		})
 	}
 	if loadMetricsEqual(prev, next) {
