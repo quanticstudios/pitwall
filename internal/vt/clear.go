@@ -66,10 +66,6 @@ func (t *emulator) Clear() bool {
 		saved = uv.Pos(0, 0)
 	}
 	t.e.SetMainLines(screen, soft, cur, saved)
-	if sb := t.e.Scrollback(); sb.Len() > 0 {
-		clear(sb.Lines())
-		sb.Clear()
-	}
 	t.st.hist.clear()
 	t.st.gfx.clear(t.e, t.st, "history")
 	t.st.gfx.clear(t.e, t.st, "screen")

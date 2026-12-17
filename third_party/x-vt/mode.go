@@ -25,6 +25,7 @@ func (e *Emulator) resetModes() {
 		ansi.ModeAltScreenSaveCursor: ansi.ModeReset, // ?1049
 		ansi.ModeBracketedPaste:      ansi.ModeReset, // ?2004
 	}
+	e.autoWrap = true // pitwall: as ModeAutoWrap above
 
 	// Set mode effects.
 	for mode, setting := range e.modes {

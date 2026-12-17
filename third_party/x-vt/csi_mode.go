@@ -69,9 +69,13 @@ func (e *Emulator) restoreCursor() {
 
 // setMode sets the mode to the given value.
 func (e *Emulator) setMode(mode ansi.Mode, setting ansi.ModeSetting) {
-	e.logf("setting mode %T(%v) to %v", mode, mode, setting)
+	if e.logger != nil { // pitwall: boxing the arguments allocated on every mode change
+		e.logf("setting mode %T(%v) to %v", mode, mode, setting)
+	}
 	e.modes[mode] = setting
 	switch mode {
+	case ansi.ModeAutoWrap: // pitwall
+		e.autoWrap = setting.IsSet()
 	case ansi.ModeTextCursorEnable:
 		e.scr.setCursorHidden(!setting.IsSet())
 	case ansi.ModeAltScreen:

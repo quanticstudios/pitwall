@@ -14,6 +14,8 @@ type Scrollback struct {
 	lines    []uv.Line
 	flags    []LineFlags // flags[i] belongs to lines[i]
 	maxLines int
+	// pitwall: sink, when set, takes each line in place of the buffer.
+	sink func(uv.Line, LineFlags)
 }
 
 // NewScrollback creates a new scrollback buffer with the given maximum number of lines.
@@ -21,9 +23,23 @@ func NewScrollback(maxLines int) *Scrollback {
 	if maxLines <= 0 {
 		maxLines = DefaultScrollbackSize
 	}
-	return &Scrollback{
-		lines:    make([]uv.Line, 0, min(maxLines, 1000)), // Pre-allocate reasonable capacity
-		maxLines: maxLines,
+	// pitwall: no preallocated lines; with a sink they are never used.
+	return &Scrollback{maxLines: maxLines}
+}
+
+// pitwall: detach buffered rows before the first callback sees the scrollback.
+func (s *Scrollback) setSink(fn func(uv.Line, LineFlags)) {
+	if s == nil {
+		return
+	}
+	s.sink = fn
+	if fn == nil {
+		return
+	}
+	lines, flags := s.lines, s.flags
+	s.lines, s.flags = nil, nil
+	for i, line := range lines {
+		fn(line, flags[i])
 	}
 }
 
@@ -52,6 +68,12 @@ func (s *Scrollback) push(line uv.Line, f LineFlags) {
 			lastNonEmpty = i
 			break
 		}
+	}
+
+	// pitwall: a sink copies what it keeps, so it gets the row itself.
+	if s.sink != nil {
+		s.sink(line[:lastNonEmpty+1], f)
+		return
 	}
 
 	// Clone the line content up to and including the last non-empty cell

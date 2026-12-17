@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"io"
-	"math"
 	"runtime"
 	"slices"
 	"strconv"
@@ -85,10 +84,8 @@ func New(cols, rows int, reply io.Writer) Emulator {
 		reply = io.Discard
 	}
 	e := xvt.NewEmulator(max(cols, 1), max(rows, 1))
-	// x/vt's scrollback only collects lines until Write moves them into
-	// st.hist, so it never drops one.
-	e.SetScrollbackSize(math.MaxInt)
 	st := &state{modes: map[ansi.Mode]bool{}, pal: currentPalette()}
+	e.SetScrollbackSink(st.hist.push)
 	setDefaults(e, st.pal)
 	e.SetCallbacks(xvt.Callbacks{
 		Title:            func(s string) { st.title = s },
@@ -125,7 +122,7 @@ func New(cols, rows int, reply io.Writer) Emulator {
 		switch n, _, _ := p.Param(0, 0); {
 		case n == 2:
 			if !e.IsAltScreen() {
-				top := st.hist.pushed + uint64(e.Scrollback().Len())
+				top := st.hist.pushed
 				st.shell = slices.DeleteFunc(st.shell, func(m shellMark) bool { return m.At.Line >= top })
 				st.hasPrompt = hasPromptMark(st.shell)
 			}
@@ -387,7 +384,7 @@ func nextWriteSplit(p []byte) int {
 
 // Write cuts p around BEL and non-CSI ESC so OSC handlers know which
 // terminator ended a query and kitty graphics cursor moves run between
-// sequences, then moves lines that scrolled off into history.
+// sequences. Lines that scroll off reach history through the sink New sets.
 func (t *emulator) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -412,14 +409,6 @@ func (t *emulator) Write(p []byte) (int, error) {
 			t.st.gfx.applyMove(t.e)
 		}
 		p = p[i:]
-	}
-	if sb := t.e.Scrollback(); sb.Len() > 0 {
-		lines, flags := sb.Lines(), sb.Flags()
-		for i, l := range lines {
-			t.st.hist.push(l, flags[i])
-		}
-		clear(lines) // Clear keeps the backing array, which would pin the lines
-		sb.Clear()
 	}
 	t.st.gfx.prune(t.e, t.st)
 	newOldest := t.st.hist.pushed - uint64(t.st.hist.len())
@@ -779,7 +768,7 @@ func registerShell(e *xvt.Emulator, st *state) {
 		if !e.IsAltScreen() {
 			code, err := strconv.Atoi(status)
 			_, _, cur, _ := e.MainLines()
-			st.shell = append(st.shell, shellMark{At: Pos{Line: st.hist.pushed + uint64(e.Scrollback().Len()+y), Col: cur.X}, Kind: mark, Time: time.Now(), Code: code, Known: status != "" && err == nil})
+			st.shell = append(st.shell, shellMark{At: Pos{Line: st.hist.pushed + uint64(y), Col: cur.X}, Kind: mark, Time: time.Now(), Code: code, Known: status != "" && err == nil})
 			if mark == "A" {
 				st.hasPrompt = true
 			}

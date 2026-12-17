@@ -266,11 +266,10 @@ func (g *graphics) reply(e *xvt.Emulator, c *gcmd, msg string) {
 	_, _ = fmt.Fprintf(e.InputPipe(), "\x1b_Gi=%d%s;%s\x1b\\", id, pid, msg)
 }
 
-// rowLine is the row number of the screen's row y, as place.line counts. x/vt
-// holds lines that scrolled off during this Write until Write moves them
-// into history.
-func rowLine(e *xvt.Emulator, st *state, y int) uint64 {
-	return st.hist.pushed + uint64(e.Scrollback().Len()) + uint64(y)
+// rowLine is the row number of the screen's row y, as place.line counts.
+// Lines reach history as they scroll off, so pushed counts them all.
+func rowLine(st *state, y int) uint64 {
+	return st.hist.pushed + uint64(y)
 }
 
 func (g *graphics) run(e *xvt.Emulator, st *state, c *gcmd) {
@@ -388,7 +387,7 @@ func (g *graphics) place(e *xvt.Emulator, st *state, p *picture, c *gcmd) {
 	}
 	cols, rows = min(max(cols, 1), maxPlaceCells), min(max(rows, 1), maxPlaceCells)
 	pos := e.CursorPosition()
-	pl := &place{img: p, id: c.id('p'), line: rowLine(e, st, pos.Y), col: pos.X,
+	pl := &place{img: p, id: c.id('p'), line: rowLine(st, pos.Y), col: pos.X,
 		cols: cols, rows: rows, src: src, natural: natural, alt: e.IsAltScreen()}
 	if pl.id != 0 {
 		g.places = slices.DeleteFunc(g.places, func(o *place) bool { return o.img == p && o.id == pl.id })
@@ -435,7 +434,7 @@ func (g *graphics) delete(e *xvt.Emulator, st *state, c *gcmd) {
 	d |= 0x20
 	pos := e.CursorPosition()
 	alt := e.IsAltScreen()
-	top := rowLine(e, st, 0)
+	top := rowLine(st, 0)
 	// at reports whether pl covers cell (x, y) of the screen, 1-based as
 	// in x= and y=; 0 matches any column or row.
 	at := func(pl *place, x, y int) bool {
@@ -493,7 +492,7 @@ func (g *graphics) dropUnplaced(which func(*picture) bool) {
 // clear removes placements: those on the screen showing (ED 2), all
 // (RIS), or those in history (ED 3).
 func (g *graphics) clear(e *xvt.Emulator, st *state, what string) {
-	top, alt := rowLine(e, st, 0), e.IsAltScreen()
+	top, alt := rowLine(st, 0), e.IsAltScreen()
 	g.places = slices.DeleteFunc(g.places, func(pl *place) bool {
 		switch what {
 		case "screen":
@@ -529,7 +528,7 @@ func (g *graphics) view(e *xvt.Emulator, st *state, off, rows int) []Placement {
 		return nil
 	}
 	alt := e.IsAltScreen()
-	top := int64(rowLine(e, st, 0)) - int64(off)
+	top := int64(rowLine(st, 0)) - int64(off)
 	var out []Placement
 	for _, pl := range g.places {
 		y := int64(pl.line) - top

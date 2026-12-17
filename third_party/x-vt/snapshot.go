@@ -153,6 +153,7 @@ func (e *Emulator) UnmarshalBinary(data []byte) error {
 		}
 		e.modes[mode] = m.Setting
 	}
+	e.autoWrap = e.isModeSet(ansi.ModeAutoWrap) // pitwall
 	e.tabstops = uv.DefaultTabStops(s.Width)
 	e.tabstops.Clear()
 	for _, x := range s.Tabs {
