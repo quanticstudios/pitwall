@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Linux: with `theme = "system"`, a desktop portal that never answers no longer stalls theme resolution. Pitwall gives up after 1 second and treats the scheme as unknown, as it does without a session bus. (ENG-3921)
+
 ## v0.6.2
 
 - Chat: the desktop composer's model menu now lays Model and Effort out side by side (less than half as tall), with the Effort header naming the hovered or chosen model (or "No effort settings" for models without known efforts), choosing a model keeping the menu open while choosing an effort closes it, arrow/Enter/Escape keyboard navigation, and a footer row holding the current permission mode (opening its submenu above it), any stashed drafts button, and a compact copy-branch button. (ENG-3916)
