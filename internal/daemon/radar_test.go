@@ -286,8 +286,9 @@ func TestRadarBudget(t *testing.T) {
 		t.Fatalf("Overlaps = %+v, want the last result kept", d.st.Overlaps)
 	}
 	f.block = false
+	cut := f.calls.Load() // the cut scan reads its tabs at once, so up to both
 	d.scanRadar(context.Background())
-	if n := f.calls.Load(); n != 3 || d.st.Overlaps != nil {
+	if n := f.calls.Load() - cut; n != 2 || d.st.Overlaps != nil {
 		t.Fatalf("after the budget: %d reads, Overlaps %+v; want a fresh scan", n, d.st.Overlaps)
 	}
 }

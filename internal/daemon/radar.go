@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/gitstat"
@@ -136,20 +137,32 @@ func (d *Daemon) overlaps(ctx context.Context, tabs []radarTab) (map[string][]mo
 		c     *gitstat.Changes
 		files map[string]bool
 	}
-	read := map[string]*gitstat.Changes{} // by dir: tabs in one folder read it once
+	// Each folder once, several at a time: tabs in one folder read it once.
+	var dirs []string
+	for _, t := range tabs {
+		if !slices.Contains(dirs, t.dir) {
+			dirs = append(dirs, t.dir)
+		}
+	}
+	got := make([]*gitstat.Changes, len(dirs))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(4, len(dirs)) {
+		wg.Go(func() {
+			for i := int(next.Add(1) - 1); i < len(dirs) && ctx.Err() == nil; i = int(next.Add(1) - 1) {
+				if c, err := d.o.Changes(ctx, dirs[i]); err == nil {
+					got[i] = &c
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	var sides []side
 	for _, t := range tabs {
-		c, ok := read[t.dir]
-		if !ok {
-			got, err := d.o.Changes(ctx, t.dir)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if err == nil {
-				c = &got
-			}
-			read[t.dir] = c
-		}
+		c := got[slices.Index(dirs, t.dir)]
 		if c == nil {
 			continue
 		}
