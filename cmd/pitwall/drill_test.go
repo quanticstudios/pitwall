@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -287,7 +288,7 @@ func drill(t *testing.T, r drillRun) {
 			syscall.Kill(pid, syscall.SIGTERM)
 		}
 		// The daemons save their state on the way out, into dir.
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			if syscall.Kill(pids[0], 0) != nil && syscall.Kill(pids[1], 0) != nil {
 				break
 			}
@@ -472,21 +473,11 @@ func drill(t *testing.T, r drillRun) {
 // update.Install, and returns the server's URL. Only that archive is
 // there, so an update that asks for the other flavor fails.
 func serveRelease(t *testing.T, flavor, tag, bin string) string {
-	data, err := os.ReadFile(bin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var arc bytes.Buffer
-	zw := gzip.NewWriter(&arc)
-	tw := tar.NewWriter(zw)
-	tw.WriteHeader(&tar.Header{Name: flavor, Mode: 0o755, Size: int64(len(data)), Typeflag: tar.TypeReg})
-	tw.Write(data)
-	tw.Close()
-	zw.Close()
+	arc := releaseArchive(t, flavor, bin)
 	name := fmt.Sprintf("%s_%s_%s.tar.gz", flavor, runtime.GOOS, runtime.GOARCH)
-	sum := sha256.Sum256(arc.Bytes())
+	sum := sha256.Sum256(arc)
 	files := map[string][]byte{
-		"/releases/download/" + tag + "/" + name:       arc.Bytes(),
+		"/releases/download/" + tag + "/" + name:       arc,
 		"/releases/download/" + tag + "/checksums.txt": fmt.Appendf(nil, "%x  %s\n", sum, name),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -502,6 +493,40 @@ func serveRelease(t *testing.T, flavor, tag, bin string) string {
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// archives holds each binary's release archive by flavor and path: the
+// drill serves the same two builds in run after run.
+var archives = struct {
+	sync.Mutex
+	m map[[2]string][]byte
+}{m: map[[2]string][]byte{}}
+
+// releaseArchive is bin as the only file, named flavor, of a .tar.gz.
+func releaseArchive(t *testing.T, flavor, bin string) []byte {
+	t.Helper()
+	archives.Lock()
+	defer archives.Unlock()
+	if arc, ok := archives.m[[2]string{flavor, bin}]; ok {
+		return arc
+	}
+	data, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var arc bytes.Buffer
+	// Stored, not deflated: deflating a 70 MB binary took seconds a run.
+	zw, err := gzip.NewWriterLevel(&arc, gzip.NoCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(zw)
+	tw.WriteHeader(&tar.Header{Name: flavor, Mode: 0o755, Size: int64(len(data)), Typeflag: tar.TypeReg})
+	tw.Write(data)
+	tw.Close()
+	zw.Close()
+	archives.m[[2]string{flavor, bin}] = arc.Bytes()
+	return arc.Bytes()
 }
 
 // serveDrill is the drill's dev server: it writes its address and pid to
@@ -631,7 +656,7 @@ func serverFile(t *testing.T, dir string) (addr string, pid int) {
 // until waits up to 20 seconds for ok.
 func until(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}

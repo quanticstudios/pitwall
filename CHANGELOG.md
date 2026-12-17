@@ -28,6 +28,7 @@ takes `--dry-run`.
 - Rendering: content at full opacity (the whole window at rest, settled rows and cards) no longer draws through an offscreen GPU layer, nested fades share layer pages, styled text found in the layout cache allocates nothing, contrast checks use a lookup table, and terminal panes parse link text only on the hovered row and cap their glyph cache.
 - Faster start for every pitwall command and hook: the screen patterns' self-check no longer runs at startup (about 600 MB of allocations each time). A chat that shows a reply still streaming reads the screen with about 94% fewer allocations, and reads it once per update instead of several times.
 - Terminal: panes take in output faster, since a new line at the bottom now moves whole rows instead of copying every cell of the screen.
+- The test suite runs faster: the release drill serves its archives uncompressed and cached, the end-to-end tests build pitwall once, and four click tests find their buttons in fewer frames.
 
 ## v0.6.2
 

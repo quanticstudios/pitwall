@@ -79,10 +79,17 @@ func TestTranscriptHistory(t *testing.T) {
 	long.list.Position.BeforeEnd = true
 	transcriptFrame(&long, th, big, &ops, now)
 	most := 0
-	for first := 0; first < len(long.rows); first += 25 {
-		long.list.Position.First, long.list.Position.BeforeEnd = first, true
-		transcriptFrame(&long, th, big, &ops, now)
-		most = max(most, len(long.docs)+len(long.diffs)+len(long.sels))
+	// Scroll 25 rows a frame through a stretch at the start, the middle and
+	// the end: each lays out thousands of texts, well past keepLaid, and the
+	// jumps between them leave everything laid out far from the view.
+	const stretch = 4000
+	n := len(long.rows)
+	for _, from := range []int{0, n/2 - stretch/2, n - stretch} {
+		for first := max(from, 0); first < min(from+stretch, n); first += 25 {
+			long.list.Position.First, long.list.Position.BeforeEnd = first, true
+			transcriptFrame(&long, th, big, &ops, now)
+			most = max(most, len(long.docs)+len(long.diffs)+len(long.sels))
+		}
 	}
 	if most > 2*keepLaid+200 {
 		t.Fatalf("held %d laid-out texts scrolling 50,000 items", most)

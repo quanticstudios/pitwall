@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -296,8 +297,7 @@ func TestPromptNamesSession(t *testing.T) {
 
 func TestBinaryHook(t *testing.T) {
 	isolate(t)
-	bin := filepath.Join(t.TempDir(), "pitwall.exe") // Windows runs no file without .exe
-	run(t, buildTimeout, filepath.Join("..", ".."), "go", "build", "-o", bin, "./cmd/pitwall")
+	bin := pitwallBin(t)
 	o := daemon.Defaults()
 	o.LoadSample = nil // Load can change independently between the two snapshots.
 	startDaemonWith(t, o)
@@ -686,6 +686,35 @@ func snapshot(t *testing.T) model.State {
 	}).(proto.StateMsg).State
 }
 
+// built is ./cmd/pitwall, built once for every test that runs the binary.
+var built struct {
+	once sync.Once
+	bin  string
+	err  error
+}
+
+// pitwallBin is the path of ./cmd/pitwall built from this checkout. Tests
+// only run it, so they share one build in the test environment's directory.
+func pitwallBin(t *testing.T) string {
+	t.Helper()
+	built.once.Do(func() {
+		bin := filepath.Join(binDir, "pitwall.exe") // Windows runs no file without .exe
+		ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/pitwall")
+		cmd.Dir = filepath.Join("..", "..")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			built.err = fmt.Errorf("go build ./cmd/pitwall: %v: %s", err, out)
+			return
+		}
+		built.bin = bin
+	})
+	if built.err != nil {
+		t.Fatal(built.err)
+	}
+	return built.bin
+}
+
 func run(t *testing.T, limit time.Duration, dir, name string, args ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
@@ -703,8 +732,7 @@ func run(t *testing.T, limit time.Duration, dir, name string, args ...string) st
 // through the pitwall binary: new -- cmd, wait and ls --json.
 func TestDriveTabs(t *testing.T) {
 	isolate(t)
-	bin := filepath.Join(t.TempDir(), "pitwall.exe") // Windows runs no file without .exe
-	run(t, buildTimeout, filepath.Join("..", ".."), "go", "build", "-o", bin, "./cmd/pitwall")
+	bin := pitwallBin(t)
 	startDaemon(t)
 	pitwall := func(args ...string) (int, string, string) {
 		t.Helper()
