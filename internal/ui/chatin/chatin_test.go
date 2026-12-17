@@ -16,8 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -879,6 +881,182 @@ func TestModelMenuKeyboardNavigation(t *testing.T) {
 	m = h.press(key.NameReturn, 0)
 	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Mode: ModeAccept}) || h.c.menu || h.c.modeSub {
 		t.Fatalf("Enter in permissions submenu sent %+v, menu=%v modeSub=%v", m, h.c.menu, h.c.modeSub)
+	}
+}
+
+// TestModelMenuKeyboardFromHaikuToOpusEffort reproduces QA item 1:
+// starting on Haiku 4.5 (no efforts), Down highlights Opus and shows its
+// efforts, then Right moves focus to the Effort column, Down/Up move within
+// it, and Enter picks the focused row.
+func TestModelMenuKeyboardFromHaikuToOpusEffort(t *testing.T) {
+	h := newHarness(t)
+	h.snap.Provider = model.ProviderClaude
+	h.snap.Model = ptr("claude-haiku-4-5-20251001")
+	h.frame()
+
+	h.c.modelBtn.Click()
+	h.frame()
+	// Move Down until Opus 5.5 ("opus") is highlighted in the Model column.
+	opusIdx := slices.Index(ModelsOf(model.ProviderClaude), "opus")
+	for range len(ModelsOf(model.ProviderClaude)) {
+		if h.c.mmenu.keyed && h.c.mmenu.modelRow == opusIdx {
+			break
+		}
+		h.press(key.NameDownArrow, 0)
+	}
+	if !h.c.mmenu.keyed || h.c.mmenu.modelRow != opusIdx {
+		t.Fatalf("could not reach opus (%d): keyed=%v row=%d", opusIdx, h.c.mmenu.keyed, h.c.mmenu.modelRow)
+	}
+	if id, name := h.c.modelMenuPreview(h.env(), h.now); id != "opus" || name != "Opus 5.5" {
+		t.Fatalf("preview = (%q, %q), want (opus, Opus 5.5)", id, name)
+	}
+
+	// Right must move focus into the Effort column (col 1).
+	h.press(key.NameRightArrow, 0)
+	if h.c.mmenu.col != 1 {
+		t.Fatalf("after Right from highlighted Opus: col=%d, want 1", h.c.mmenu.col)
+	}
+	// Effort column must still preview Opus (not revert to Haiku 4.5).
+	if id, _ := h.c.modelMenuPreview(h.env(), h.now); id != "opus" {
+		t.Fatalf("preview after Right = %q, want opus", id)
+	}
+	// Left returns to Model column keeping Opus highlighted, Right returns to Effort.
+	h.press(key.NameLeftArrow, 0)
+	if h.c.mmenu.col != 0 || h.c.mmenu.modelRow != opusIdx {
+		t.Fatalf("after Left: col=%d modelRow=%d, want 0, %d", h.c.mmenu.col, h.c.mmenu.modelRow, opusIdx)
+	}
+	h.press(key.NameRightArrow, 0)
+	if h.c.mmenu.col != 1 {
+		t.Fatalf("after second Right: col=%d, want 1", h.c.mmenu.col)
+	}
+	// Down moves within the Effort column and Enter picks Opus + that effort.
+	startRow := h.c.mmenu.effortRow
+	h.press(key.NameDownArrow, 0)
+	if h.c.mmenu.col != 1 || h.c.mmenu.effortRow == startRow {
+		t.Fatalf("after Down in Effort: col=%d effortRow=%d (was %d)", h.c.mmenu.col, h.c.mmenu.effortRow, startRow)
+	}
+	wantEffort := EffortsFor(model.ProviderClaude, "opus")[h.c.mmenu.effortRow]
+	m := h.press(key.NameReturn, 0)
+	if h.c.menu {
+		t.Fatal("Enter on effort left the menu open")
+	}
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Model: "opus", Effort: wantEffort}) {
+		t.Fatalf("Enter on effort sent %+v, want ChatSet{Model:opus, Effort:%q}", m, wantEffort)
+	}
+}
+
+// TestModelMenuMouseClickEffort reproduces QA item 2: clicking an effort row
+// with real pointer events must apply that effort (and the previewed model
+// when navigated via keyboard from a model without efforts) and close the menu.
+func TestModelMenuMouseClickEffort(t *testing.T) {
+	clickHigh := func(h *harness) []any {
+		t.Helper()
+		b := h.c.items["effort:high"]
+		if b == nil {
+			t.Fatal("effort:high clickable not laid out")
+		}
+		tr, ok := h.r.Source().Transform(b)
+		if !ok {
+			t.Fatal("effort:high has no pointer transform")
+		}
+		pos := tr.Transform(f32.Pt(20, 14))
+		h.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: pos})
+		h.frame()
+		h.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos})
+		mPress := h.frame()
+		h.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos})
+		mRel := h.frame()
+		return append(mPress, mRel...)
+	}
+
+	// Case 1: already on Opus 5.5, clicking High applies Effort: high and closes.
+	h := newHarness(t)
+	h.snap.Provider = model.ProviderClaude
+	h.snap.Model = ptr("claude-opus-5-5")
+	h.snap.Effort = ptr("medium")
+	h.frame()
+	h.c.modelBtn.Click()
+	for range 20 {
+		h.now = h.now.Add(20 * time.Millisecond)
+		h.frame()
+	}
+	all := clickHigh(h)
+	if h.c.menu {
+		t.Fatal("menu stayed open after clicking High")
+	}
+	if len(all) != 1 || !reflect.DeepEqual(all[0], proto.ChatSet{Chat: "c1", Effort: "high"}) {
+		t.Fatalf("real mouse click on High sent %+v, want ChatSet{Effort:high}", all)
+	}
+
+	// Case 2: starting on Haiku 4.5, Down highlights Opus showing its efforts,
+	// then clicking High applies Opus + High and closes the menu.
+	h2 := newHarness(t)
+	h2.snap.Provider = model.ProviderClaude
+	h2.snap.Model = ptr("claude-haiku-4-5-20251001")
+	h2.frame()
+	h2.c.modelBtn.Click()
+	for range 20 {
+		h2.now = h2.now.Add(20 * time.Millisecond)
+		h2.frame()
+	}
+	opusIdx := slices.Index(ModelsOf(model.ProviderClaude), "opus")
+	for range len(ModelsOf(model.ProviderClaude)) {
+		if h2.c.mmenu.keyed && h2.c.mmenu.modelRow == opusIdx {
+			break
+		}
+		h2.press(key.NameDownArrow, 0)
+	}
+	all = clickHigh(h2)
+	if h2.c.menu {
+		t.Fatal("menu stayed open after clicking High from previewed Opus")
+	}
+	if len(all) != 1 || !reflect.DeepEqual(all[0], proto.ChatSet{Chat: "c1", Model: "opus", Effort: "high"}) {
+		t.Fatalf("click High from previewed Opus sent %+v, want ChatSet{Model:opus, Effort:high}", all)
+	}
+}
+
+// TestManagedCodexOpensModelMenu reproduces QA item 3: a managed Codex chat
+// (which has both PaneID and Managed set by the daemon) must show the model
+// picker chip and open the two-column menu with "No effort settings" on the
+// right in both Column and Ledger layouts.
+func TestManagedCodexOpensModelMenu(t *testing.T) {
+	for _, ledger := range []bool{false, true} {
+		h := newHarness(t)
+		h.opts = func(e *Env) { e.Ledger = ledger }
+		h.snap.Provider = model.ProviderCodex
+		h.snap.PaneID = "c1"
+		h.snap.Managed = true
+		h.snap.Model = ptr("gpt-6.2-sol")
+		h.frame()
+
+		if fixedSettings(&h.snap) {
+			t.Fatalf("ledger=%v: managed Codex chat reported fixedSettings=true", ledger)
+		}
+		if r := h.c.anchors[&h.c.modelBtn]; r.Empty() {
+			t.Fatalf("ledger=%v: managed Codex chat drew no model chip anchor (fell back to plain label)", ledger)
+		}
+		h.c.modelBtn.Click()
+		h.frame()
+		h.frame()
+		if !h.c.modelMenuOpen() {
+			t.Fatalf("ledger=%v: clicking model chip on managed Codex chat did not open model menu", ledger)
+		}
+		if EffortsFor(model.ProviderCodex, "gpt-6.2-sol") != nil {
+			t.Fatalf("ledger=%v: Codex should have no effort settings", ledger)
+		}
+		for k := range h.c.items {
+			if strings.HasPrefix(k, "effort:") {
+				t.Fatalf("ledger=%v: Codex model menu rendered effort row %q", ledger, k)
+			}
+		}
+		if h.c.items["model:"+ModelsOf(model.ProviderCodex)[0]] == nil {
+			t.Fatalf("ledger=%v: Codex model menu rendered no model rows", ledger)
+		}
+		// Right arrow stays in Model column since there are no efforts.
+		h.press(key.NameRightArrow, 0)
+		if h.c.mmenu.col != 0 {
+			t.Fatalf("ledger=%v: Codex Right moved to col %d, want 0", ledger, h.c.mmenu.col)
+		}
 	}
 }
 

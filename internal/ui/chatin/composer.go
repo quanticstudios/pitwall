@@ -640,9 +640,9 @@ func modeUnknown(s *session.Snapshot) bool {
 }
 
 // fixedSettings reports a chat whose model, effort and mode the composer
-// cannot set: a Codex pane chat's are Codex's TUI's.
+// cannot set: an unmanaged Codex pane chat's are Codex's TUI's.
 func fixedSettings(s *session.Snapshot) bool {
-	return s != nil && s.PaneID != "" && s.Provider == model.ProviderCodex
+	return s != nil && s.PaneID != "" && !s.Managed && s.Provider == model.ProviderCodex
 }
 
 func deref(s *string) string {
@@ -1029,6 +1029,7 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 				c.model = held{m, deref(env.Snap.Model), gtx.Now.Add(holdFor)}
 				c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Model: m})
 				c.mmenu.modelRow = i
+				c.mmenu.modelMoved = false
 				c.modeSub = false
 				// Keep the menu open so the user can pick an effort next.
 				gtx.Execute(key.FocusCmd{Tag: ed})
@@ -1036,8 +1037,15 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 		}
 		for _, e := range EffortsOf(env.Snap.Provider) {
 			if b := c.items["effort:"+e]; b != nil && b.Clicked(gtx) {
+				set := proto.ChatSet{Chat: env.Chat, Effort: e}
+				chosenModel := c.model.show(deref(env.Snap.Model), gtx.Now)
+				targetModel := c.modelMenuTarget(env, gtx.Now)
+				if c.mmenu.modelMoved && targetModel != "" && !sameModel(targetModel, chosenModel) {
+					c.model = held{targetModel, deref(env.Snap.Model), gtx.Now.Add(holdFor)}
+					set.Model = targetModel
+				}
 				c.effort = held{e, deref(env.Snap.Effort), gtx.Now.Add(holdFor)}
-				c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Effort: e})
+				c.out = append(c.out, set)
 				c.setMenu(gtx.Now, false)
 				gtx.Execute(key.FocusCmd{Tag: ed})
 			}

@@ -446,12 +446,17 @@ func (c *Composer) stashOpen() bool { return c.menu && c.which == &c.stashBtn }
 // modelMenuState tracks keyboard navigation inside the two-column model menu
 // and its permissions submenu.
 type modelMenuState struct {
-	col       int  // 0 = Model column, 1 = Effort column
-	modelRow  int  // highlighted row in Model column
-	effortRow int  // highlighted row in Effort column
-	modeRow   int  // highlighted row in permissions submenu
-	keyed     bool // arrows have moved selection in the two-column menu
-	modeKeyed bool // arrows have moved selection in the permissions submenu
+	col        int  // 0 = Model column, 1 = Effort column
+	modelRow   int  // highlighted row in Model column
+	effortRow  int  // highlighted row in Effort column
+	modeRow    int  // highlighted row in permissions submenu
+	keyed      bool // arrows have moved selection in the two-column menu
+	modelMoved bool // Up/Down moved modelRow away from the chat's chosen model
+	modeKeyed  bool // arrows have moved selection in the permissions submenu
+}
+
+func sameModel(a, b string) bool {
+	return a == b || (a != "default" && b != "default" && ModelName(a) == ModelName(b))
 }
 
 // modelMenuOpen reports whether the two-column model menu is open.
@@ -507,6 +512,16 @@ func (c *Composer) openModelMenu(env Env, now time.Time) {
 	c.setMenu(now, true)
 }
 
+// modelMenuTarget returns the keyboard-highlighted model when the user has
+// moved in the Model column, else the chat's chosen model.
+func (c *Composer) modelMenuTarget(env Env, now time.Time) string {
+	models := ModelsOf(env.Snap.Provider)
+	if c.mmenu.modelMoved && len(models) > 0 {
+		return models[clampRow(c.mmenu.modelRow, len(models))]
+	}
+	return c.model.show(deref(env.Snap.Model), now)
+}
+
 // modelMenuPreview returns the model id and display name whose efforts the
 // right column shows: the hovered model row, else the keyboard-highlighted
 // model row, else the chat's chosen model.
@@ -517,11 +532,7 @@ func (c *Composer) modelMenuPreview(env Env, now time.Time) (string, string) {
 			return v, ModelName(v)
 		}
 	}
-	if c.mmenu.keyed && c.mmenu.col == 0 && len(models) > 0 {
-		v := models[clampRow(c.mmenu.modelRow, len(models))]
-		return v, ModelName(v)
-	}
-	raw := c.model.show(deref(env.Snap.Model), now)
+	raw := c.modelMenuTarget(env, now)
 	return raw, ModelName(raw)
 }
 
@@ -573,7 +584,8 @@ func (c *Composer) modelMenuKey(env Env, now time.Time, e key.Event) {
 
 	models := ModelsOf(env.Snap.Provider)
 	chosenModel := c.model.show(deref(env.Snap.Model), now)
-	efforts := EffortsFor(env.Snap.Provider, chosenModel)
+	targetModel := c.modelMenuTarget(env, now)
+	efforts := EffortsFor(env.Snap.Provider, targetModel)
 
 	switch e.Name {
 	case key.NameEscape:
@@ -589,7 +601,7 @@ func (c *Composer) modelMenuKey(env Env, now time.Time, e key.Event) {
 	case key.NameRightArrow:
 		if len(efforts) > 0 {
 			if c.mmenu.col == 0 {
-				if idx := c.currentEffortIndex(env, now, chosenModel); idx >= 0 {
+				if idx := c.currentEffortIndex(env, now, targetModel); idx >= 0 {
 					c.mmenu.effortRow = idx
 				} else {
 					c.mmenu.effortRow = clampRow(c.mmenu.effortRow, len(efforts))
@@ -610,6 +622,7 @@ func (c *Composer) modelMenuKey(env Env, now time.Time, e key.Event) {
 				c.mmenu.modelRow = (c.mmenu.modelRow - 1 + len(models)) % len(models)
 			}
 			c.mmenu.keyed = true
+			c.mmenu.modelMoved = true
 		} else if c.mmenu.col == 1 && len(efforts) > 0 {
 			c.mmenu.effortRow = (c.mmenu.effortRow - 1 + len(efforts)) % len(efforts)
 			c.mmenu.keyed = true
@@ -626,6 +639,7 @@ func (c *Composer) modelMenuKey(env Env, now time.Time, e key.Event) {
 				c.mmenu.modelRow = (c.mmenu.modelRow + 1) % len(models)
 			}
 			c.mmenu.keyed = true
+			c.mmenu.modelMoved = true
 		} else if c.mmenu.col == 1 && len(efforts) > 0 {
 			c.mmenu.effortRow = (c.mmenu.effortRow + 1) % len(efforts)
 			c.mmenu.keyed = true
@@ -638,11 +652,17 @@ func (c *Composer) modelMenuKey(env Env, now time.Time, e key.Event) {
 			m := models[clampRow(c.mmenu.modelRow, len(models))]
 			c.model = held{m, deref(env.Snap.Model), now.Add(holdFor)}
 			c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Model: m})
+			c.mmenu.modelMoved = false
 			// Keep the menu open so the user can pick an effort next.
 		} else if c.mmenu.col == 1 && len(efforts) > 0 {
 			eff := efforts[clampRow(c.mmenu.effortRow, len(efforts))]
+			set := proto.ChatSet{Chat: env.Chat, Effort: eff}
+			if c.mmenu.modelMoved && targetModel != "" && !sameModel(targetModel, chosenModel) {
+				c.model = held{targetModel, deref(env.Snap.Model), now.Add(holdFor)}
+				set.Model = targetModel
+			}
 			c.effort = held{eff, deref(env.Snap.Effort), now.Add(holdFor)}
-			c.out = append(c.out, proto.ChatSet{Chat: env.Chat, Effort: eff})
+			c.out = append(c.out, set)
 			c.setMenu(now, false)
 		}
 	}

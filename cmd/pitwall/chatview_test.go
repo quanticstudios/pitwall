@@ -494,3 +494,38 @@ func TestChatItemGone(t *testing.T) {
 		t.Fatalf("after not-found: cut %v, subscribed %v", got.Content[0].Cut, sub)
 	}
 }
+
+// TestChatIdleKeepsSnapshot: when an idle chat goes longer than chatShown
+// without a frame, chatIdle drops its daemon subscription but keeps its
+// cached snapshot so the next interaction (such as clicking an open menu
+// item) does not flash chatLoading and close the menu.
+func TestChatIdleKeepsSnapshot(t *testing.T) {
+	b := &backend{chatReq: map[string][]any{}, chatOut: map[string][]chatin.Result{}}
+	b.link.Level = proto.Level
+	b.Chat("a")
+	s, _ := json.Marshal(session.Snapshot{SessionID: "a", Content: []session.Item{{ID: "a1"}}})
+	b.mu.Lock()
+	b.chatReply("a")
+	b.chatTook(proto.ChatDeltas{Chat: "a", Snapshot: s, Seq: 1})
+	b.chats["a"].shown = time.Now().Add(-2 * chatShown)
+	b.chats["a"].at = time.Now().Add(-2 * chatShown)
+	b.mu.Unlock()
+	b.out = nil
+
+	b.chatIdle("a")
+	if !slices.ContainsFunc(b.out, func(m any) bool { sub, ok := m.(proto.ChatSubscribe); return ok && sub.Chat == "a" && sub.Off }) {
+		t.Fatalf("chatIdle did not unsubscribe a: %+v", b.out)
+	}
+	b.out = nil
+
+	got, ok := b.Chat("a")
+	if !ok || len(got.Content) != 1 || got.Content[0].ID != "a1" {
+		t.Fatalf("after chatIdle, Chat(a) = (ok=%v, content=%+v), want cached snapshot", ok, got.Content)
+	}
+	if !slices.ContainsFunc(b.out, func(m any) bool {
+		sub, ok := m.(proto.ChatSubscribe)
+		return ok && sub.Chat == "a" && !sub.Off && sub.After == 1
+	}) {
+		t.Fatalf("Chat(a) after chatIdle did not re-subscribe from seq 1: %+v", b.out)
+	}
+}

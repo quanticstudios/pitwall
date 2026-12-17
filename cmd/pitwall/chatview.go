@@ -113,7 +113,13 @@ func (b *backend) chatIdle(id string) {
 		chatAfter(wait, func() { b.chatIdle(id) })
 		return
 	}
-	delete(b.chats, id)
+	if c.snap == nil {
+		delete(b.chats, id)
+	} else {
+		// Keep the cached snapshot across idle pauses so the next frame does
+		// not flash chatLoading and close open popups before re-subscribing.
+		c.sub, c.out, c.at = false, false, time.Time{}
+	}
 	b.mu.Unlock()
 	b.Send(proto.ChatSubscribe{Chat: id, Off: true})
 }
