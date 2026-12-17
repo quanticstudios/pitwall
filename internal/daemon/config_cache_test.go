@@ -23,18 +23,20 @@ func TestRemoteWebSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("[remote]\nenabled = true\n[remote.tailscale]\nallow_users = [\"a@example.com\"]\n[web]\nbundle = \"/srv/one\"\n")
+	// why: an absolute path on every OS; "/srv/one" has no drive on Windows, so config drops it.
+	one, two := filepath.Join(t.TempDir(), "one"), filepath.Join(t.TempDir(), "a-longer-two")
+	write("[remote]\nenabled = true\n[remote.tailscale]\nallow_users = [\"a@example.com\"]\n[web]\nbundle = '" + one + "'\n")
 	o := Defaults()
 	r := o.Remote()
-	if !r.Enabled || !slices.Equal(r.Tailscale.AllowUsers, []string{"a@example.com"}) || o.Web().Bundle != "/srv/one" {
+	if !r.Enabled || !slices.Equal(r.Tailscale.AllowUsers, []string{"a@example.com"}) || o.Web().Bundle != one {
 		t.Fatalf("Remote %+v, Web %+v", r, o.Web())
 	}
 	r.Tailscale.AllowUsers[0] = "changed"
 	if got := o.Remote().Tailscale.AllowUsers; !slices.Equal(got, []string{"a@example.com"}) {
 		t.Fatalf("a caller's change leaked into the next: %v", got)
 	}
-	write("[remote]\nenabled = false\n[web]\nbundle = \"/srv/a-longer-two\"\n")
-	if o.Remote().Enabled || o.Web().Bundle != "/srv/a-longer-two" {
+	write("[remote]\nenabled = false\n[web]\nbundle = '" + two + "'\n")
+	if o.Remote().Enabled || o.Web().Bundle != two {
 		t.Fatalf("after the edit: Remote %+v, Web %+v", o.Remote(), o.Web())
 	}
 }
