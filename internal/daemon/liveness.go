@@ -79,8 +79,12 @@ type liveness struct {
 	tuiKeyAt   map[string]time.Time
 	workStart  map[string]time.Time
 	screenWait map[string]*screenWait
+	// scrapes is, per pane checkWaiting reads, its last read of the screen.
+	scrapes map[string]scrape
 	// popups is, per pane, the popup checkForms last read its buttons from.
 	popups map[string]popupSeen
+	// formReads is, per pane, checkForms' last read of its screen.
+	formReads map[string]formRead
 	// inputGen counts the keys queued to each pane, and inputAt is when the
 	// last went in: a popup press checks no other key got between its reads.
 	inputGen map[string]uint64

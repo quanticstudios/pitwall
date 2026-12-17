@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -749,6 +750,62 @@ func TestCheckForms(t *testing.T) {
 	d.checkForms()
 	if a := read(); a.Menu {
 		t.Fatalf("no longer asking: %+v", a)
+	}
+}
+
+// seqPane is a fakePane whose WriteSeq the test moves by hand.
+type seqPane struct {
+	*fakePane
+	seq atomic.Uint64
+}
+
+func (p *seqPane) WriteSeq() uint64 { return p.seq.Load() }
+
+// checkForms reads a still screen once for an activity, and again when the
+// screen draws or the activity's question changes without a new UpdatedAt.
+func TestCheckFormsReusesStillScreen(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	sp := &seqPane{fakePane: f.pane(0)}
+	sp.seq.Store(1)
+	d.mu.Lock()
+	d.panes["a"] = sp
+	d.mu.Unlock()
+	q := model.Activity{State: model.StateAwaitingInput, Detail: "Which fruit do you prefer?", Options: []string{"apple", "banana"}}
+	setForm(t, d, f, 0, "a", q, questionForm...)
+	read := func() model.Activity {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.st.Activities[d.activityIndex("a")]
+	}
+	d.checkForms()
+	if a := read(); !slices.Equal(a.Buttons, q.Options) || !a.Menu {
+		t.Fatalf("with the form: %+v", a)
+	}
+	snaps := sp.snaps.Load()
+	d.checkForms()
+	if n := sp.snaps.Load() - snaps; n != 0 {
+		t.Errorf("a still screen was read %d more times", n)
+	}
+	if a := read(); !slices.Equal(a.Buttons, q.Options) || !a.Menu {
+		t.Fatalf("from the kept read: %+v", a)
+	}
+	// Another question, same screen, same UpdatedAt.
+	d.mu.Lock()
+	d.st.Activities[d.activityIndex("a")].Detail = "Which color do you prefer?"
+	d.mu.Unlock()
+	d.checkForms()
+	if a := read(); len(a.Buttons) != 0 {
+		t.Fatalf("buttons kept for an old question: %+v", a)
+	}
+	// The form goes: the screen draws, the read follows.
+	setForm(t, d, f, 0, "a", q, "> ")
+	sp.seq.Add(1)
+	d.mu.Lock()
+	d.st.Activities[d.activityIndex("a")].UpdatedAt = time.Now().Add(-formDraw)
+	d.mu.Unlock()
+	d.checkForms()
+	if a := read(); a.Menu || len(a.Buttons) != 0 {
+		t.Fatalf("form gone: %+v", a)
 	}
 }
 

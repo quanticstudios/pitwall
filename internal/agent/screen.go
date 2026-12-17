@@ -167,6 +167,23 @@ func StateOf(p model.Provider, g vt.Grid) model.AgentState {
 	return activePatterns.Load().stateOf(p, g, nil)
 }
 
+// ScrapeScreen is ReadScreenOf, ExplainScreen and ScreenDetail of agent p's
+// screen g in one read of the rules.
+func ScrapeScreen(p model.Provider, g vt.Grid) (Screen, ScreenTrace, string) {
+	trace := ExplainScreen(p, g)
+	scr := ScreenNone
+	switch {
+	case trace.State == model.StateWorking:
+		scr = ScreenBusy
+	case trace.State != "":
+		scr = ScreenForm
+	case p == model.ProviderAntigravity && agyMenuHint(g):
+		// why: readScreenOf counts agy's own menus as a form; stateOf has no state for them.
+		scr = ScreenForm
+	}
+	return scr, trace, ScreenDetail(p, trace.State, g)
+}
+
 // ScreenDetail extracts a concise detail for a waiting state read off agent
 // p's screen g (such as an Antigravity command/question/trust/plan prompt or a
 // Claude/Codex question prompt), or "" when none can be read safely.

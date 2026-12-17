@@ -61,6 +61,20 @@ type screenWait struct {
 	before *model.Activity
 }
 
+// scrape is one read of a pane's screen for checkWaiting. It stands while
+// the pane's WriteSeq does: nothing drew on the screen since. Guarded by d.mu.
+// shortcut: a screen-patterns update leaves a still screen's read as it was
+// until the pane next draws; key it on the rules too if that ever matters.
+type scrape struct {
+	p      Pane
+	prov   model.Provider
+	seq    uint64
+	g      vt.Grid
+	scr    agent.Screen
+	trace  agent.ScreenTrace
+	detail string
+}
+
 // popupRule names a waiting state checkWaiting read from a popup on an
 // idle, hooked pane.
 const popupRule = "screen-popup"
@@ -102,6 +116,7 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 		promoted bool
 		idle     bool
 		state    model.AgentState
+		read     *scrape // the last read, while the screen has not moved
 	}
 	var checks []check
 	keep := map[string]bool{}
@@ -134,6 +149,12 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 			continue
 		}
 		keep[sp.ID] = true
+		var read *scrape
+		if r, ok := d.live.scrapes[sp.ID]; ok && r.p == p && r.prov == prov {
+			if seq, ok := paneWriteSeq(p); ok && seq == r.seq {
+				read = &r
+			}
+		}
 		checks = append(checks, check{
 			id:       sp.ID,
 			p:        p,
@@ -142,6 +163,7 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 			promoted: owned,
 			idle:     idle,
 			state:    a.State,
+			read:     read,
 		})
 	}
 	for id := range d.live.screenWait {
@@ -149,20 +171,40 @@ func (d *Daemon) checkWaiting(ctx context.Context) {
 			delete(d.live.screenWait, id)
 		}
 	}
+	for id := range d.live.scrapes {
+		if !keep[id] {
+			delete(d.live.scrapes, id)
+		}
+	}
 	d.mu.Unlock()
 
 	for _, c := range checks {
-		g := c.p.Snapshot()
-		scr := agent.ReadScreenOf(c.prov, g)
-		trace := agent.ExplainScreen(c.prov, g)
+		// why: only the read is reused; the timers below run every poll, still screen or not.
+		r := c.read
+		if r == nil {
+			r = &scrape{p: c.p, prov: c.prov}
+			var ok bool
+			r.seq, ok = paneWriteSeq(c.p) // before the snapshot: a write during it moves the next read
+			r.g = c.p.Snapshot()
+			r.scr, r.trace, r.detail = agent.ScrapeScreen(c.prov, r.g)
+			if !ok {
+				r.p = nil // no WriteSeq: never reused
+			}
+		}
+		g, scr, trace, detail := r.g, r.scr, r.trace, r.detail
 		screenState := trace.State
-		detail := agent.ScreenDetail(c.prov, screenState, g)
 		now := time.Now()
 
 		d.mu.Lock()
 		if d.closing || d.frozen || d.panes[c.id] != c.p || d.live.hookSeq[c.id] != c.hookSeq {
 			d.mu.Unlock()
 			continue
+		}
+		if c.read == nil && r.p != nil {
+			if d.live.scrapes == nil {
+				d.live.scrapes = map[string]scrape{}
+			}
+			d.live.scrapes[c.id] = *r
 		}
 		var a model.Activity
 		if ai := d.activityIndex(c.id); ai >= 0 {
