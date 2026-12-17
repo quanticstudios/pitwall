@@ -94,6 +94,12 @@ Each change is marked `pitwall` in a comment:
   the face (`obliqueOf`), which `Shape` skews about 12 degrees. The layout
   cache key carries the styles. `text/styles_test.go` checks sizes across
   paragraphs, a real italic face and a slanted copy.
+- `text/shaper.go`, `Shaper.stylesIn`: builds a paragraph's styles and its
+  binary cache key in scratch space on the `Shaper`, and `layoutParagraph`
+  looks the key up in place, copying it only to store a new layout. A
+  styled paragraph found in the cache allocates nothing; upstream of this
+  it formatted the key with `fmt` on every frame. `TestStylesCacheKey`
+  checks that other styles miss the cache; `BenchmarkStyledLayout` measures it.
 - `widget/label.go`, `widget/text.go`, `widget/selectable.go`: `Label.Styles`,
   `Selectable.Styles` and `Selectable.Colors` pass the ranges through, and
   the glyph painter starts a new path where a `TextColor` range starts or

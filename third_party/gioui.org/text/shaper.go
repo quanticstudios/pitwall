@@ -4,11 +4,13 @@ package text
 
 import (
 	"bufio"
-	"fmt"
+	"encoding/binary"
 	"io"
 	"iter"
+	"math"
 	"strings"
 	"unicode/utf8"
+	"unsafe"
 
 	giofont "gioui.org/font"
 	"gioui.org/io/system"
@@ -102,10 +104,11 @@ type Style struct {
 }
 
 // stylesIn are styles' ranges inside runes [lo, hi), moved to start at lo,
-// and a key that tells them apart in the layout cache.
-func stylesIn(styles []Style, lo, hi int) ([]Style, string) {
-	var out []Style
-	var key strings.Builder
+// and a key that tells them apart in the layout cache. Both live in l's
+// scratch space until the next call, so a paragraph the cache has costs
+// no allocation. pitwall.
+func (l *Shaper) stylesIn(styles []Style, lo, hi int) ([]Style, []byte) {
+	out, key := l.styleScratch[:0], l.styleKey[:0]
 	for _, s := range styles {
 		a, b := max(s.Start, lo), min(s.End, hi)
 		if a >= b {
@@ -113,9 +116,19 @@ func stylesIn(styles []Style, lo, hi int) ([]Style, string) {
 		}
 		s.Start, s.End = a-lo, b-lo
 		out = append(out, s)
-		fmt.Fprintf(&key, "%d,%d,%s,%d,%d,%g;", s.Start, s.End, s.Font.Typeface, s.Font.Style, s.Font.Weight, s.Scale)
+		key = binary.AppendVarint(key, int64(s.Start))
+		key = binary.AppendVarint(key, int64(s.End))
+		key = binary.AppendUvarint(key, uint64(len(s.Font.Typeface)))
+		key = append(key, s.Font.Typeface...)
+		key = binary.AppendVarint(key, int64(s.Font.Style))
+		key = binary.AppendVarint(key, int64(s.Font.Weight))
+		key = binary.LittleEndian.AppendUint32(key, math.Float32bits(s.Scale))
 	}
-	return out, key.String()
+	l.styleScratch, l.styleKey = out, key
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, key
 }
 
 type FontFace = giofont.FontFace
@@ -259,6 +272,10 @@ type Shaper struct {
 	pathCache        pathCache
 	bitmapShapeCache bitmapShapeCache
 	layoutCache      layoutCache
+
+	// pitwall: stylesIn's scratch space.
+	styleScratch []Style
+	styleKey     []byte
 
 	reader     *bufio.Reader
 	paragraph  []byte
@@ -486,14 +503,14 @@ func (l *Shaper) layoutText(params Parameters, str string, txt io.Reader) {
 // paragraph that starts at rune *at, which it moves past it. pitwall.
 func (l *Shaper) layoutStyled(params Parameters, paragraph string, at *int) document {
 	n := utf8.RuneCountInString(paragraph)
-	var key string
-	params.Styles, key = stylesIn(params.Styles, *at, *at+n)
+	var key []byte
+	params.Styles, key = l.stylesIn(params.Styles, *at, *at+n)
 	*at += n
 	return l.layoutParagraph(params, paragraph, key)
 }
 
 // layoutParagraph shapes and wraps a paragraph using the provided parameters.
-func (l *Shaper) layoutParagraph(params Parameters, asStr, styles string) document {
+func (l *Shaper) layoutParagraph(params Parameters, asStr string, styles []byte) document {
 	// Alignment is not part of the cache key because changing it does not impact shaping.
 	lk := layoutKey{
 		ppem:            params.PxPerEm,
@@ -508,11 +525,13 @@ func (l *Shaper) layoutParagraph(params Parameters, asStr, styles string) docume
 		str:             asStr,
 		lineHeight:      params.LineHeight,
 		lineHeightScale: params.LineHeightScale,
-		styles:          styles,
+		// pitwall: looked up by the scratch bytes in place; the cache gets a copy.
+		styles: unsafe.String(unsafe.SliceData(styles), len(styles)),
 	}
 	if l, ok := l.layoutCache.Get(lk); ok {
 		return l
 	}
+	lk.styles = string(styles)
 	lines := l.shaper.LayoutRunes(params, []rune(asStr))
 	l.layoutCache.Put(lk, lines)
 	return lines

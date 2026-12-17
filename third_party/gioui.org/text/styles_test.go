@@ -57,3 +57,49 @@ func TestStyles(t *testing.T) {
 		t.Errorf("b's face %d is not slanted", got[1])
 	}
 }
+
+// pitwall: the layout cache tells paragraphs apart by their styles: the
+// same text with another scale, or none, is shaped again.
+func TestStylesCacheKey(t *testing.T) {
+	sh := NewShaper(NoSystemFonts(), WithCollection(gofont.Collection()))
+	base := giofont.Font{Typeface: "Go"}
+	ppemOf := func(styles ...Style) fixed.Int26_6 {
+		sh.LayoutString(Parameters{Font: base, PxPerEm: fixed.I(20), MaxWidth: 1000, Styles: styles}, "x\naabb")
+		var last fixed.Int26_6
+		for g, ok := sh.NextGlyph(); ok; g, ok = sh.NextGlyph() {
+			last, _, _ = splitGlyphID(g.ID)
+		}
+		return last
+	}
+	half := Style{Start: 4, End: 6, Font: base, Scale: 0.5}
+	quarter := half
+	quarter.Scale = 0.25
+	for i, tc := range []struct {
+		styles []Style
+		want   int
+	}{{[]Style{half}, 10}, {[]Style{quarter}, 5}, {nil, 20}, {[]Style{half}, 10}} {
+		if got := ppemOf(tc.styles...); got != fixed.I(tc.want) {
+			t.Errorf("layout %d: ppem %v, want %d", i, got, tc.want)
+		}
+	}
+}
+
+// pitwall: a styled text laid out again, every paragraph from the cache,
+// as a frame redraws it.
+func BenchmarkStyledLayout(b *testing.B) {
+	sh := NewShaper(NoSystemFonts(), WithCollection(gofont.Collection()))
+	base := giofont.Font{Typeface: "Go"}
+	bold := base
+	bold.Weight = giofont.Bold
+	text := "the **quick** brown fox\njumps over\nthe `lazy` dog\nagain and again"
+	var styles []Style
+	for i := 0; i < len(text); i += 6 {
+		styles = append(styles, Style{Start: i, End: i + 3, Font: bold, Scale: 1.2})
+	}
+	params := Parameters{Font: base, PxPerEm: fixed.I(16), MaxWidth: 400, Styles: styles}
+	sh.LayoutString(params, text)
+	b.ReportAllocs()
+	for b.Loop() {
+		sh.LayoutString(params, text)
+	}
+}
