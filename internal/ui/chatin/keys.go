@@ -523,12 +523,14 @@ func (c *Composer) modelMenuTarget(env Env, now time.Time) string {
 }
 
 // modelMenuPreview returns the model id and display name whose efforts the
-// right column shows: the hovered model row, else the keyboard-highlighted
-// model row, else the chat's chosen model.
+// right column shows: the last hovered or keyboard-highlighted model row,
+// else the chat's chosen model.
 func (c *Composer) modelMenuPreview(env Env, now time.Time) (string, string) {
 	models := ModelsOf(env.Snap.Provider)
-	for _, v := range models {
+	for i, v := range models {
 		if b := c.items["model:"+v]; b != nil && b.Hovered() {
+			// why: the highlight stays on the hovered model, so the pointer can cross to its efforts and Right enters them.
+			c.mmenu.modelRow, c.mmenu.modelMoved, c.mmenu.keyed = i, true, true
 			return v, ModelName(v)
 		}
 	}

@@ -1238,3 +1238,61 @@ func TestComposerAnswers(t *testing.T) {
 		t.Fatalf("older daemon: sent %v, answers %q", m, got)
 	}
 }
+
+// TestModelMenuHoverThenEffort covers QA item 4: on a Haiku 4.5 chat, hovering
+// Opus keeps Opus's efforts after the pointer leaves its row, Right enters them,
+// and clicking High applies Opus with High.
+func TestModelMenuHoverThenEffort(t *testing.T) {
+	open := func() *harness {
+		h := newHarness(t)
+		h.snap.Provider = model.ProviderClaude
+		h.snap.Model = ptr("claude-haiku-4-5-20251001")
+		h.frame()
+		h.c.modelBtn.Click()
+		for range 20 {
+			h.now = h.now.Add(20 * time.Millisecond)
+			h.frame()
+		}
+		return h
+	}
+	move := func(h *harness, item string) f32.Point {
+		t.Helper()
+		b := h.c.items[item]
+		if b == nil {
+			t.Fatalf("%s not laid out", item)
+		}
+		tr, ok := h.r.Source().Transform(b)
+		if !ok {
+			t.Fatalf("%s has no pointer transform", item)
+		}
+		pos := tr.Transform(f32.Pt(20, 14))
+		h.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: pos})
+		h.frame()
+		h.frame()
+		return pos
+	}
+
+	h := open()
+	move(h, "model:opus")
+	h.press(key.NameRightArrow, 0)
+	if h.c.mmenu.col != 1 {
+		t.Fatalf("Right after hovering Opus: col=%d, want 1", h.c.mmenu.col)
+	}
+
+	h = open()
+	move(h, "model:opus")
+	pos := move(h, "effort:high")
+	if id, _ := h.c.modelMenuPreview(h.env(), h.now); id != "opus" {
+		t.Fatalf("preview after leaving Opus = %q, want opus", id)
+	}
+	h.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos})
+	m := h.frame()
+	h.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos})
+	m = append(m, h.frame()...)
+	if h.c.menu {
+		t.Fatal("menu stayed open after clicking High")
+	}
+	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Model: "opus", Effort: "high"}) {
+		t.Fatalf("click on High sent %+v, want ChatSet{Model:opus, Effort:high}", m)
+	}
+}
