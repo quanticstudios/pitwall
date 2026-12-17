@@ -94,6 +94,9 @@ func rrPath(p *clip.Path, b image.Rectangle, r int, rev bool) {
 // PopIn fades and scales in what is drawn at r, by t from 0 to 1: from
 // 98.5% and rise lower than its place. It returns the call that ends it.
 func PopIn(gtx layout.Context, t float32, r image.Rectangle, rise unit.Dp) func() {
+	if t >= 1 {
+		return func() {} // at rest: no layer, no transform
+	}
 	fade := paint.PushOpacity(gtx.Ops, t)
 	scale := 0.985 + 0.015*t
 	center := f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
