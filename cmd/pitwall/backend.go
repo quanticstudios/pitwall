@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/layout"
@@ -25,8 +26,11 @@ import (
 // lost it keeps the last state on screen and connects again through redial.
 type backend struct {
 	changed chan struct{}
-	focus   chan proto.FocusSession
-	retry   chan struct{} // Reconnect cuts the wait before the next try short
+	// stale is set by notify: the state or link may have changed since a
+	// multi last merged them. A frame's wake leaves it unset.
+	stale atomic.Bool
+	focus chan proto.FocusSession
+	retry chan struct{} // Reconnect cuts the wait before the next try short
 
 	// redial connects as dialOrStart does; nil leaves a lost connection
 	// lost. name is the session the window was opened on, -s's.
@@ -609,8 +613,14 @@ func (b *backend) ping() {
 	}
 }
 
-// notify wakes the window.
+// notify wakes the window after a change a multi merges.
 func (b *backend) notify() {
+	b.stale.Store(true)
+	b.wake()
+}
+
+// wake wakes the window to redraw, with nothing for a multi to merge.
+func (b *backend) wake() {
 	select {
 	case b.changed <- struct{}{}:
 	default:
@@ -807,7 +817,11 @@ func (b *backend) recvLoop() {
 			continue
 		}
 		b.mu.Unlock()
-		b.notify()
+		if _, ok := msg.(proto.StateMsg); ok {
+			b.notify()
+		} else {
+			b.wake() // why: only a StateMsg changes what multi.merge reads
+		}
 	}
 }
 
