@@ -196,6 +196,7 @@ func TestCloseKillsAndDoesNotLeak(t *testing.T) {
 }
 
 func TestCloseKillsWhenHUPIgnored(t *testing.T) {
+	t.Parallel()
 	p, _ := start(t, "p1", "sh", "-c", `trap "" HUP; echo ready; sleep 100`)
 	<-p.Dirty() // the trap is in place
 	t0 := time.Now()
@@ -277,6 +278,7 @@ func TestClear(t *testing.T) {
 // A detached descendant that keeps the slave open must not keep the pane
 // alive, or Close, once the pane's own process is gone.
 func TestDetachedSlaveHolder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		close bool
@@ -342,6 +344,7 @@ func TestResizeRejectsBadSizes(t *testing.T) {
 }
 
 func TestConcurrentResizesAgree(t *testing.T) {
+	t.Parallel()
 	p, f := start(t, "p1", "sleep", "100")
 	kernel := func() [2]int {
 		var ws *unix.Winsize
@@ -381,6 +384,7 @@ func TestConcurrentResizesAgree(t *testing.T) {
 // A synchronized-output frame that never ends must still reach the screen
 // once its timeout passes, without the child writing anything else.
 func TestSyncFrameTimeoutSignalsDirty(t *testing.T) {
+	t.Parallel()
 	p, err := Start(Config{ID: "p1", Cols: 10, Rows: 1, NewVT: vt.New, Cmd: []string{"sh", "-c",
 		`printf old; sleep 0.3; printf '\033[?2026h\r\033[Knew'; exec sleep 100`}})
 	if err != nil {
