@@ -109,8 +109,8 @@ func TestSaveLoad(t *testing.T) {
 	if err := json.Unmarshal(data, &saved); err != nil || saved.FormatVersion != formatVersion {
 		t.Fatalf("format version: %#v, %v", saved, err)
 	}
-	if !bytes.Contains(data, []byte("\n  \"format_version\"")) {
-		t.Fatal("snapshot is not indented")
+	if !bytes.HasPrefix(data, []byte(`{"format_version":`)) || bytes.Count(data, []byte("\n")) != 1 {
+		t.Fatal("state.json is not compact JSON on one line")
 	}
 	entries, err := os.ReadDir(filepath.Dir(Path()))
 	if err != nil || len(entries) != 2 || entries[0].Name() != "snapshots" || entries[1].Name() != "state.json" {
