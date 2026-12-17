@@ -7,9 +7,6 @@ on:
 permissions:
   contents: read
 
-env:
-  GOFLAGS: -tags=novulkan
-
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -62,7 +59,7 @@ jobs:
           # why: a GUI program gets no console window; its commands attach to the terminal's (attachConsole).
           if [ "$GOOS" = windows ]; then exe=pitwall.exe ldflags="$ldflags -H windowsgui"; fi
           mkdir -p stage dist
-          go build -trimpath -ldflags "$ldflags" -o "stage/$exe" ./cmd/pitwall
+          go build -trimpath -tags "novulkan,$(cat scripts/ts-tags.txt)" -ldflags "$ldflags" -o "stage/$exe" ./cmd/pitwall
           cp LICENSE THIRD_PARTY_NOTICES.md stage/
           set -- "$exe" LICENSE THIRD_PARTY_NOTICES.md
           case "$GOOS" in
@@ -119,7 +116,7 @@ jobs:
           for arch in amd64 arm64; do
             rm -rf stage
             mkdir stage
-            GOARCH=$arch go build -trimpath -tags nogui -ldflags "-s -w -X main.version=$TAG" -o stage/pitwall-core ./cmd/pitwall
+            GOARCH=$arch go build -trimpath -tags "nogui,$(cat scripts/ts-tags.txt)" -ldflags "-s -w -X main.version=$TAG" -o stage/pitwall-core ./cmd/pitwall
             cp LICENSE THIRD_PARTY_NOTICES.md stage/
             tar -czf "dist/pitwall-core_linux_$arch.tar.gz" -C stage pitwall-core LICENSE THIRD_PARTY_NOTICES.md
           done

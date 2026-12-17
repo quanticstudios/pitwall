@@ -33,6 +33,7 @@ takes `--dry-run`.
 - Performance: a window showing other hosts no longer re-merges every host's state on each terminal frame, a live chat with pushed updates redraws every 500 ms instead of 150 ms, and a sidebar icon whose color eases draws about 20x faster.
 - Daemon: less CPU while idle. The phone and Tailscale loops parse config.toml again only after it changes, Claude's settings and session files are read again only after they change, worktree ports come from `/proc/net/tcp` on Linux instead of two dials a port, the conflict radar reads up to four worktrees at once, and a chat's update skips unchanged items without reflection.
 - Daemon: a machine load tick reaches an up-to-date window as the load alone instead of the whole state (12 fewer state pushes a minute per window), saved state is compact JSON (about a sixth smaller), and the socket keeps its send and receive buffers for large pane frames instead of reallocating them on every message.
+- Desktop and core binaries are smaller after dropping unused Tailscale features.
 
 ## v0.6.2
 

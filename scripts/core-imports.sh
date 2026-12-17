@@ -8,7 +8,7 @@ set -eu
 if [ $# -gt 0 ]; then
     deps=$(cat "$1")
 else
-    deps=$(CGO_ENABLED=0 go list -deps -tags nogui ./cmd/pitwall)
+    deps=$(CGO_ENABLED=0 go list -deps -tags "nogui,$(cat scripts/ts-tags.txt)" ./cmd/pitwall)
 fi
 allowed='gioui\.org/(f32|op|io/(event|key|pointer)|internal/(byteslice|f32|ops|scene))'
 bad=$(printf '%s\n' "$deps" | grep -E '^gioui\.org/|/internal/ui(/|$)' | grep -vxE "$allowed" || true)
