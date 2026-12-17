@@ -4,4 +4,6 @@ go = "1.27.4"
 [env]
 # Gio links Vulkan only when its headers exist; this machine has none, and
 # the OpenGL path draws the same.
-GOFLAGS = "-tags=novulkan"
+# Desktop and core omit unused Tailscale features. Keep Tailnet Lock for
+# peer signature verification and test changes with ./internal/tsnet.
+GOFLAGS = "-tags=novulkan,{{ read_file(path=config_root ~ '/scripts/ts-tags.txt') | trim }}"

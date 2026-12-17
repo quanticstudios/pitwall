@@ -12,10 +12,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  # why: the build the maintainer runs and tests; Gio draws through OpenGL.
-  GOFLAGS: -tags=novulkan
-
 jobs:
   # Each shard gets its own runner so no one runs much past four minutes;
   # linux below is the check that main requires.
@@ -30,6 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - run: echo "GOFLAGS=-tags=novulkan,$(cat scripts/ts-tags.txt)" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
@@ -135,11 +132,11 @@ jobs:
     timeout-minutes: 25
     env:
       CGO_ENABLED: "0"
-      GOFLAGS: -tags=nogui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - run: echo "GOFLAGS=-tags=nogui,$(cat scripts/ts-tags.txt)" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
@@ -175,6 +172,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - run: echo "GOFLAGS=-tags=novulkan,$(cat scripts/ts-tags.txt)" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
@@ -261,6 +259,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - run: echo "GOFLAGS=-tags=novulkan,$(cat scripts/ts-tags.txt)" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
@@ -317,6 +316,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - run: echo "GOFLAGS=-tags=novulkan,$(cat scripts/ts-tags.txt)" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod

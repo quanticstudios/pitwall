@@ -14,7 +14,7 @@ hello() {
     out=$tmp/bin/$1_$2_$3
     tags=novulkan
     [ "$1" = pitwall-core ] && tags=nogui
-    (cd "$here/testdata/hello" && CGO_ENABLED=0 GOOS=$2 GOARCH=$3 go build -tags "$tags" -o "$out" .)
+    (cd "$here/testdata/hello" && CGO_ENABLED=0 GOOS=$2 GOARCH=$3 go build -tags "$tags,$(cat "$here/ts-tags.txt")" -o "$out" .)
 }
 # pack puts binary $2 in archive $1 of dist $3 under the name the release uses.
 pack() {
