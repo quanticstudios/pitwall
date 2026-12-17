@@ -300,9 +300,9 @@ jobs:
         run: test "$RESULT" = success
 
   # Windows' suite ran as one -p=1 lane because Git-heavy packages
-  # competing overrun checkpoint and retrieval deadlines. Each shard gets
-  # its own runner, so the heavy packages stay serial without competing,
-  # and the rest uses the runner's four cores.
+  # competing overrun checkpoint and retrieval deadlines. Each heavy
+  # package now has a shard of its own, so no two of their test binaries
+  # run at once; -p=1 there only made go compile one package at a time.
   windows-test:
     strategy:
       fail-fast: false
@@ -323,28 +323,38 @@ jobs:
           # why: a hung Windows test can hold a file in the build cache, failing the cache save.
           cache: false
       # why: the runner's C: writes at ~120 MB/s and its D: at ~210 MB/s.
-      # Only the build cache moves: test temp dirs must stay on C: because
+      # Only the Go caches move: test temp dirs must stay on C: because
       # tests assume os.TempDir and C: are the same drive (TestCwdFollowsCd
       # sends "cd C:\Windows" without /d).
-      - name: Redirect the build cache to the D drive
-        run: echo "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
+      - name: Redirect the build and module caches to the D drive
+        run: |
+          echo "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$RUNNER_TEMP/go-mod" >> "$GITHUB_ENV"
+      # why: only the module cache, which no test holds open (see cache: false
+      # above). rest builds and vets ./..., so its modules cover every shard;
+      # it alone saves.
+      - id: gomod
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-mod
+          key: go-mod-windows-${{ hashFiles('go.mod', 'go.sum') }}
       # why: internal/daemon alone was the floor; its tests split by name
       # range so a new test lands in a shard on its own.
       - name: Test daemon A-H
         if: matrix.shard == 'daemon-ah'
-        run: go test -p=1 -timeout 10m -run 'Test[A-H]' ./internal/daemon
+        run: go test -timeout 10m -run '^Test[A-H]' ./internal/daemon
       - name: Test daemon I-P
         if: matrix.shard == 'daemon-ip'
-        run: go test -p=1 -timeout 10m -run 'Test[I-P]' ./internal/daemon
+        run: go test -timeout 10m -run '^Test[I-P]' ./internal/daemon
       - name: Test daemon Q-Z
         if: matrix.shard == 'daemon-qz'
-        run: go test -p=1 -timeout 10m -run 'Test[Q-Z]' ./internal/daemon
+        run: go test -timeout 10m -run '^Test[Q-Z]' ./internal/daemon
       - name: Test gitstat
         if: matrix.shard == 'gitstat'
-        run: go test -p=1 -timeout 10m ./internal/gitstat
+        run: go test -timeout 10m ./internal/gitstat
       - name: Test cmd
         if: matrix.shard == 'cmd'
-        run: go test -p=1 -timeout 10m ./cmd/pitwall
+        run: go test -timeout 10m ./cmd/pitwall
       - name: Test the rest, build, vet and get.ps1
         if: matrix.shard == 'rest'
         run: |
@@ -371,3 +381,9 @@ jobs:
         run: |
           Get-Process | Where-Object { $_.ProcessName -like '*.test' -or $_.ProcessName -like 'pitwall*' } | Stop-Process -Force -ErrorAction SilentlyContinue
           exit 0
+      - if: matrix.shard == 'rest' && steps.gomod.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-mod
+          key: ${{ steps.gomod.outputs.cache-primary-key }}
