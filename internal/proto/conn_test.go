@@ -217,6 +217,7 @@ func allMessages() []any {
 		CouncilSend{WorkspaceID: "w"},
 		WorkspaceImage{Workspace: "w", Path: "design/card.png", MaxWidth: 1280, ModTime: 12345},
 		WorkspaceImageResult{Workspace: "w", Path: "design/card.png", MaxWidth: 1280, Data: []byte("png"), ModTime: 12345, Unchanged: true, Err: ""},
+		LoadMsg{Load: &model.MachineLoad{CPU: 12, Mem: 34, DiskFree: 56, Seq: 9, Detail: &model.MachineLoadDetail{PerCore: []int{10, 14}}}},
 	}
 }
 

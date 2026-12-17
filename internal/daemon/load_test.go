@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"net"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -178,11 +179,11 @@ func TestDaemonLoadLoop(t *testing.T) {
 	defer stop()
 
 	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui"})
-	st := gui.waitState("overloaded load", func(s model.State) bool {
-		return s.Load != nil && s.Load.Mem == 93 && s.Load.CPUPegged && s.Load.DiskFree == 3
+	load := gui.waitLoad("overloaded load", func(l *model.MachineLoad) bool {
+		return l != nil && l.Mem == 93 && l.CPUPegged && l.DiskFree == 3
 	})
-	if st.Load.CPU < 92 {
-		t.Fatalf("got Load %+v, want CPU>=92", st.Load)
+	if load.CPU < 92 {
+		t.Fatalf("got Load %+v, want CPU>=92", load)
 	}
 	// Clear any pending save from firstSession, then verify further load ticks
 	// neither schedule a save nor bump State.Version.
@@ -218,9 +219,109 @@ func TestDaemonLoadClearsOnError(t *testing.T) {
 	defer stop()
 
 	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui"})
-	gui.waitState("initial load", func(s model.State) bool { return s.Load != nil && s.Load.Mem == 93 })
+	gui.waitLoad("initial load", func(l *model.MachineLoad) bool { return l != nil && l.Mem == 93 })
 	fail.Store(true)
-	gui.waitState("cleared load", func(s model.State) bool { return s.Load == nil })
+	gui.waitLoad("cleared load", func(l *model.MachineLoad) bool { return l == nil })
+}
+
+// waitLoad waits for a State.Load ok accepts, from a StateMsg or a LoadMsg.
+func (c *testClient) waitLoad(what string, ok func(*model.MachineLoad) bool) *model.MachineLoad {
+	c.t.Helper()
+	var got *model.MachineLoad
+	c.waitFor(what, func(m any) bool {
+		switch m := m.(type) {
+		case proto.StateMsg:
+			got = m.State.Load
+		case proto.LoadMsg:
+			got = m.Load
+		default:
+			return false
+		}
+		return ok(got)
+	})
+	return got
+}
+
+// TestDaemonLoadMsgByLevel checks load-only ticks reach a GUI at LoadLevel
+// as LoadMsg alone, and one below it as StateMsg, as before.
+func TestDaemonLoadMsgByLevel(t *testing.T) {
+	var n atomic.Int64
+	f := &fakes{statsCalls: map[string]int{}}
+	_, sock, stop := runDaemon(t, f, func(o *Options) {
+		o.LoadInterval = 15 * time.Millisecond
+		o.LoadSample = func(time.Time) (model.MachineLoad, error) {
+			return model.MachineLoad{CPU: 10, Mem: 20, DiskFree: 30, Seq: uint64(n.Add(1))}, nil
+		}
+	})
+	defer stop()
+
+	old := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.LoadLevel - 1, Kind: "gui"})
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui"})
+	gui.waitState("first state", func(model.State) bool { return true })
+	first := gui.waitFor("a LoadMsg", func(m any) bool { _, ok := m.(proto.LoadMsg); return ok }).(proto.LoadMsg).Load.Seq
+	states := 0
+	gui.waitFor("three more LoadMsg", func(m any) bool {
+		switch m := m.(type) {
+		case proto.StateMsg:
+			states++
+		case proto.LoadMsg:
+			return m.Load.Seq >= first+3
+		}
+		return false
+	})
+	if states != 0 {
+		t.Errorf("a GUI at LoadLevel got %d StateMsg for load-only ticks", states)
+	}
+	var seen uint64
+	old.waitFor("older GUI's StateMsg load ticks", func(m any) bool {
+		switch m := m.(type) {
+		case proto.LoadMsg:
+			t.Fatal("a GUI below LoadLevel got a LoadMsg")
+		case proto.StateMsg:
+			if l := m.State.Load; l != nil {
+				if seen == 0 {
+					seen = l.Seq
+				}
+				return l.Seq >= seen+3
+			}
+		}
+		return false
+	})
+}
+
+// TestLoadMsgBehindStateDropped checks a LoadMsg queued before a StateMsg
+// came due is not sent after it: the StateMsg carries the newer Load, and
+// the older one after it would put an extra point in the sidebar sparkline.
+func TestLoadMsgBehindStateDropped(t *testing.T) {
+	d := fromState((&fakes{}).options(), model.State{})
+	d.st.Load = &model.MachineLoad{CPU: 2, Seq: 2}
+	a, b := net.Pipe()
+	defer a.Close()
+	c := &client{conn: proto.NewConn(a), nc: a, level: proto.Level, wake: make(chan struct{}, 1), frames: map[string]proto.Frame{}}
+	c.state = true
+	c.msgs = []any{proto.LoadMsg{Load: &model.MachineLoad{CPU: 1, Seq: 1}}, proto.Error{Message: "after"}}
+	done := make(chan struct{})
+	defer close(done)
+	go d.writeLoop(c, done)
+	c.wake <- struct{}{}
+	gui := proto.NewConn(b)
+	var got []any
+	for {
+		m, err := gui.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, m)
+		if _, ok := m.(proto.Error); ok {
+			break
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d messages, %T second, want the StateMsg and the Error alone", len(got), got[1])
+	}
+	if s, ok := got[0].(proto.StateMsg); !ok || s.State.Load == nil || s.State.Load.Seq != 2 {
+		t.Fatalf("first message %#v, want a StateMsg with Load Seq 2", got[0])
+	}
 }
 
 type loadObserver struct {
@@ -389,10 +490,10 @@ func TestDaemonLoadDetailWireAndPaneOwners(t *testing.T) {
 	defer stop()
 
 	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui"})
-	st := gui.waitState("load detail", func(s model.State) bool {
-		return s.Load != nil && s.Load.HasDetail() && s.Load.Seq == 7
+	load := gui.waitLoad("load detail", func(l *model.MachineLoad) bool {
+		return l != nil && l.HasDetail() && l.Seq == 7
 	})
-	det := st.Load.Detail
+	det := load.Detail
 	if len(det.PerCore) != 2 || det.PerCore[0] != 50 || det.MemTotalBytes != 32<<30 || len(det.TopUsers) != 1 || det.TopUsers[0].Agent != "claude" {
 		t.Fatalf("wire Detail = %+v", det)
 	}

@@ -1,4 +1,4 @@
-18.147
+18.148
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -150,6 +150,7 @@ proto.Image{Pane string; Key uint64}
 proto.ImageResult{Pane string; Image vt.Image}
 proto.Input{Pane string; Data []uint8}
 proto.KillSession{WorkspaceID string}
+proto.LoadMsg{Load *model.MachineLoad}
 proto.MonitorSample{Snapshot sample.Snapshot; Table procs.Table; Tabs map[string]string; Err string}
 proto.MonitorWatch{WorkspaceID string; Interval time.Duration}
 proto.MoveGroup{GroupID string; Before string}

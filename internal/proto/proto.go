@@ -381,7 +381,10 @@ const Version = 18
 //
 // Level 147 added WorkspaceImage and WorkspaceImageResult for reading images
 // inside a workspace on another host.
-const Level = 147
+//
+// Level 148 added LoadMsg (LoadLevel): a load-only change reaches a GUI as
+// its State.Load alone, not a whole StateMsg.
+const Level = 148
 
 // WorkspaceImageLevel added WorkspaceImage and WorkspaceImageResult.
 const WorkspaceImageLevel = 147
@@ -711,6 +714,8 @@ const ProfileLevel = 35
 // knows. A client sends msg only to a daemon at that Level or above.
 func Since(msg any) int {
 	switch m := msg.(type) {
+	case LoadMsg:
+		return LoadLevel
 	case WorkspaceImage, WorkspaceImageResult:
 		return WorkspaceImageLevel
 	case CouncilStart, CouncilStop, CouncilSend:
