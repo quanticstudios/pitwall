@@ -37,7 +37,7 @@ func taskRepo(t *testing.T) string {
 }
 
 func TestTaskWorktreeRemovable(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, kind := range []string{"clean", "commit", "base moved", "untracked", "modified", "staged", "open PR", "closed PR", "PR error", "GitHub unavailable", "missing base"} {
 		t.Run(kind, func(t *testing.T) {
 			repo := taskRepo(t)
@@ -94,7 +94,7 @@ func freshTaskDaemon(t *testing.T) (*Daemon, *fakes, string) {
 }
 
 func TestRepeatFreshWorktree(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	d, f, repo := freshTaskDaemon(t)
 	now := time.Date(2100, 1, 1, 2, 0, 0, 0, time.UTC)
 	task := model.Task{Dir: repo, Worktree: "triage", FreshWorktree: true, Cmd: []string{"sh", "-c", "echo hi"}, NextStart: now, Repeat: 30 * time.Second}
@@ -154,7 +154,7 @@ func TestFreshTaskDoneClose(t *testing.T) {
 }
 
 func TestFreshTaskTrustedTeardown(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, fromRepo := range []bool{false, true} {
 		t.Run(map[bool]string{false: "trusted", true: "repo"}[fromRepo], func(t *testing.T) {
 			d, f, repo := freshTaskDaemon(t)
@@ -174,7 +174,7 @@ func TestFreshTaskTrustedTeardown(t *testing.T) {
 }
 
 func TestFreshTaskKeepsProtectedWorktrees(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, kind := range []string{"pinned", "shared", "split", "teardown failed"} {
 		t.Run(kind, func(t *testing.T) {
 			d, f, repo := freshTaskDaemon(t)
@@ -281,7 +281,7 @@ func TestFreshTaskInterruptedRestart(t *testing.T) {
 }
 
 func TestFreshTaskCloseBeforeChecks(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, entry := range []string{"tab", "last pane", "exit cleanup"} {
 		t.Run(entry, func(t *testing.T) {
 			d, f, repo := freshTaskDaemon(t)

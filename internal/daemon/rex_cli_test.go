@@ -78,7 +78,7 @@ func TestDaemonSendKeyModesAndGuard(t *testing.T) {
 }
 
 func TestDaemonEventsAllKinds(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	d, f, sock := controlDaemon(t, func(o *Options) {
 		o.Derive, o.SessionID = agent.Derive, agent.SessionID
 	})

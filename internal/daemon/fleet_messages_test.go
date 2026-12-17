@@ -88,7 +88,7 @@ func expectFleetMessage(t *testing.T, m model.FleetMessage, kind model.FleetMess
 }
 
 func TestFleetMessageSendTransitions(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	s := fleetSettings()
 	d, _ := fleetDaemon(t, time.Now(), &s)
 	enableFleetHistory(t, d)
@@ -145,7 +145,7 @@ func TestFleetMessagePrompt(t *testing.T) {
 }
 
 func TestFleetMessageBroadcastRecipients(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	d, f := talkDaemon(t)
 	enableFleetHistory(t, d)
 	for _, pane := range []string{"a", "b"} {
@@ -370,7 +370,7 @@ func (w failedFleetWriter) Write([]byte) (int, error) {
 }
 
 func TestFleetMessageWriteFailureDoesNotDelayOrResend(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	d, f := talkDaemon(t)
 	enableFleetHistory(t, d)
 	d.closeFleetJournal()

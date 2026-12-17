@@ -19,7 +19,7 @@ import (
 )
 
 func TestWebGitDiffReads(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	repo := gitRepo(t)
 	write := func(name, data string) {
 		t.Helper()
@@ -99,7 +99,7 @@ func TestWebGitDiffReads(t *testing.T) {
 }
 
 func TestWebCheckpointRangeExcludesBetweenTurnChanges(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	repo := gitRepo(t)
 	write := func(name, contents string) {
 		t.Helper()
@@ -141,7 +141,7 @@ func TestWebCheckpointRangeExcludesBetweenTurnChanges(t *testing.T) {
 }
 
 func TestWebGitDiffReviewErrors(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	repo := gitRepo(t)
 	writeGitReadFile(t, repo, "tracked.txt", "before\n")
 	gitIn(t, repo, "add", ".")
@@ -238,7 +238,7 @@ func TestWebGitReadsStayInTabRepository(t *testing.T) {
 }
 
 func TestWebRewindPreviewKeepsWhitespaceOnlyRestores(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	repo := gitRepo(t)
 	writeGitReadFile(t, repo, "spaces.txt", "x y\n")
 	gitIn(t, repo, "add", ".")
@@ -255,7 +255,7 @@ func TestWebRewindPreviewKeepsWhitespaceOnlyRestores(t *testing.T) {
 }
 
 func TestWebCheckpointReadWithLocalFilter(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	repo := gitRepo(t)
 	gitIn(t, repo, "config", "filter.fixture.clean", "cat")
 	writeGitReadFile(t, repo, "tracked.txt", "before\n")

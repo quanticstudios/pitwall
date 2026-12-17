@@ -78,7 +78,7 @@ func TestDevRouting(t *testing.T) {
 }
 
 func TestDevProxyWebSocket(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "fix-login.web-app.localhost" || r.URL.Path != "/hmr" || r.URL.RawQuery != "v=1" || r.Header.Get("Upgrade") != "websocket" {
 			t.Error("upgrade path or headers lost")

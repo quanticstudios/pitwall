@@ -285,7 +285,7 @@ func TestPaneChatWindow(t *testing.T) {
 // TestChatItemBytes: an item asked for whole stays within itemBytes in
 // all, however many of its fields are long.
 func TestChatItemBytes(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	long := strings.Repeat("l", itemBytes)
 	in, _ := json.Marshal(map[string]string{"command": long, "description": long})
 	c := &chat{id: "c", snap: session.Snapshot{SessionID: "c", Content: []session.Item{{ID: "i", Kind: session.KindToolCall,

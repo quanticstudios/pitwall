@@ -138,7 +138,7 @@ func TestSilentJSONClient(t *testing.T) {
 // TestJSONFlood: a JSON client that sends 10,000 listTabs and reads
 // nothing is no longer read from, and gob clients are answered meanwhile.
 func TestJSONFlood(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	sock, stop := run(t, &fakes{statsCalls: map[string]int{}})
 	defer stop()
 	c := dialJSON(t, sock)
@@ -204,7 +204,7 @@ func TestPeekKeepsPeer(t *testing.T) {
 // gob ones; the panes keep their I/O; a new daemon answers a fresh hello
 // and a wait redialled on it sees a pane exit.
 func TestJSONHandoff(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	if testing.Short() {
 		t.Skip("starts daemon processes")
 	}

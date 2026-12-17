@@ -42,7 +42,7 @@ func gitRepo(t *testing.T) string {
 // only removed with Force, and the cleanup dialog lists, and deletes, a
 // worktree no tab uses, against a real repo.
 func TestWorktreeQueries(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	f := &fakes{statsCalls: map[string]int{}}
 	o := f.options()
 	o.AddWorktree, o.RemoveWorktree, o.Orphans = gitstat.AddWorktree, gitstat.RemoveWorktree, pruneOrphans

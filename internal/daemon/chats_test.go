@@ -627,7 +627,6 @@ func TestPendingID(t *testing.T) {
 // the deltas after the last seq it has until the turn ends, and ends with
 // the snapshot a fresh read gives.
 func TestChatFollow(t *testing.T) {
-	t.Parallel()
 	f := &fakes{statsCalls: map[string]int{}}
 	sock, stop := runWith(t, f, func(o *Options) {
 		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: fake.New(fake.Options{})}

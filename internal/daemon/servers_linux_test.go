@@ -34,7 +34,7 @@ func TestHelperListen(t *testing.T) {
 // TestServersLive finds a real listener in a real session through /proc,
 // as a pane's, and stops it with a real SIGTERM.
 func TestServersLive(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	c := exec.Command(os.Args[0], "-test.run=^TestHelperListen$")
 	c.Env = append(os.Environ(), "PITWALL_TEST_LISTEN=1")
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

@@ -344,7 +344,7 @@ func TestNameSet(t *testing.T) {
 // A pane's emulator title reaches the pane and its tab; a spinner turning
 // pushes no state.
 func TestTitleFollowsAgentPane(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	f := &fakes{statsCalls: map[string]int{}}
 	d := newDaemon(t, f.options())
 	ctx := context.Background()
@@ -584,7 +584,7 @@ func TestProjectAt(t *testing.T) {
 // Sync answers with state once the requests before it are handled, for a CLI
 // that gets no pushes.
 func TestSyncAfterRequests(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	sock, stop := run(t, &fakes{statsCalls: map[string]int{}})
 	defer stop()
 	cli := dial(t, sock, "cli")
@@ -646,7 +646,7 @@ func TestStatsFollowCwd(t *testing.T) {
 // TestFocusDir checks `pitwall focus` reaches the GUIs that show the pane
 // focused and take FocusDir, and no other.
 func TestFocusDir(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	sock, stop := run(t, &fakes{statsCalls: map[string]int{}})
 	defer stop()
 	cwd := t.TempDir()

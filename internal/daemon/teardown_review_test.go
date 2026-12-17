@@ -36,7 +36,7 @@ func mergeReviewTrees(d *Daemon, ctx context.Context) {
 }
 
 func TestTeardownConfigProblemsAllowRemoval(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, file := range []string{"future_key = 1", `link = ["../x"]`, "port_base = 1", "link = [", `teardown = "unfinished`} {
 		for _, archive := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/archive=%t", file, archive), func(t *testing.T) {
@@ -72,7 +72,7 @@ func TestTeardownConfigProblemsAllowRemoval(t *testing.T) {
 }
 
 func TestTeardownDirtyWorktreeNotStopped(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, dirtyBefore := range []bool{false, true} {
 		for _, archive := range []bool{false, true} {
 			t.Run(fmt.Sprintf("before=%t/archive=%t", dirtyBefore, archive), func(t *testing.T) {
@@ -146,7 +146,7 @@ func TestArchiveNoticesSummarizeEveryFailure(t *testing.T) {
 }
 
 func TestArchiveKeptBranch(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, remote := range []string{"never pushed", "no upstream", "pruned upstream", "upstream"} {
 		for _, command := range []string{"", "echo stopped"} {
 			t.Run(remote+"/"+command, func(t *testing.T) {
@@ -199,7 +199,7 @@ func TestArchiveKeptBranch(t *testing.T) {
 }
 
 func TestArchiveKeptBranchDoesNotHideFailure(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	d, _, cfg := teardownRepo(t)
 	first, second := reviewTree(t, d, "first"), reviewTree(t, d, "second")
 	gitIn(t, first.Path, "commit", "--allow-empty", "-m", "unmerged feature")
@@ -283,7 +283,7 @@ func TestGoneWorktreeCanBeDeletedWithTeardown(t *testing.T) {
 }
 
 func TestSharedWorktreeRefusesBeforeTeardown(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, mode := range []string{"delete", "archive", "orphan", "force", "force skips"} {
 		t.Run(mode, func(t *testing.T) {
 			d, repo, cfg := teardownRepo(t)

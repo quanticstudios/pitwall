@@ -1847,7 +1847,6 @@ func TestWebSendCompactQueuesBehindCompact(t *testing.T) {
 }
 
 func TestWebLimitResume(t *testing.T) {
-	t.Parallel()
 	prov := &stubProvider{}
 	var resumeOn atomic.Bool
 	resumeOn.Store(true)
@@ -2096,7 +2095,7 @@ func TestWebInputMetadataAndAttachments(t *testing.T) {
 }
 
 func TestWebUploadAndQueueEditAttachments(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	prov := &stubProvider{}
 	addr := webDaemon(t, func(o *Options) {
 		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}

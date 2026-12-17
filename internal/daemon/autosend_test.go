@@ -141,7 +141,7 @@ func waitNotice(t *testing.T, d *Daemon, want string) {
 // Reviews on one head are independent sends; one review is never resent
 // when the head changes or GitHub temporarily reports an approval.
 func TestAutoSendReviews(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	d, f := autoSendDaemon(t)
 	enableFleetHistory(t, d)
 	answer := model.PR{Number: 7, State: model.PROpen, Head: "h1", Review: model.ReviewChanges, ChangeRequests: []string{"r1"}}
@@ -284,7 +284,7 @@ func TestAutoSendRetryAndBusy(t *testing.T) {
 // CI and review automation share the one queued slot, even when the tab
 // contains a second agent. The review waits for the CI delivery.
 func TestAutoSendOneSlot(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	d, f := autoSendDaemon(t)
 	answer := model.PR{Number: 7, State: model.PROpen, Head: "h1", Review: model.ReviewChanges, ChangeRequests: []string{"r1"}, Checks: []model.Check{{Name: "test", State: model.CheckPending}}}
 	d.o.PR = func(context.Context, string) (*model.PR, error) { pr := answer; return &pr, nil }

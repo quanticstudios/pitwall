@@ -2108,7 +2108,7 @@ func TestSendWaitTimeoutWhileBeingTyped(t *testing.T) {
 // shutdown that is then called off is typed once Thaw runs, without waiting
 // for a hook.
 func TestSendWakesAfterThaw(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	d, f := talkDaemon(t)
 	a := f.pane(0)
 	claudeHook(t, d, "a", `{"hook_event_name":"SessionStart","source":"startup"}`)
