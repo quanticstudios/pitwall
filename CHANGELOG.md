@@ -31,6 +31,7 @@ takes `--dry-run`.
 - The test suite runs faster: the release drill serves its archives uncompressed and cached, the end-to-end tests build pitwall once, and four click tests find their buttons in fewer frames.
 - Release binaries are about a quarter smaller: they no longer carry debug symbols. On Linux amd64 the desktop pitwall goes from 75.6 MB to 55.8 MB and pitwall-core from 53.1 MB to 37.4 MB.
 - Performance: a window showing other hosts no longer re-merges every host's state on each terminal frame, a live chat with pushed updates redraws every 500 ms instead of 150 ms, and a sidebar icon whose color eases draws about 20x faster.
+- Daemon: less CPU while idle. The phone and Tailscale loops parse config.toml again only after it changes, Claude's settings and session files are read again only after they change, worktree ports come from `/proc/net/tcp` on Linux instead of two dials a port, the conflict radar reads up to four worktrees at once, and a chat's update skips unchanged items without reflection.
 
 ## v0.6.2
 

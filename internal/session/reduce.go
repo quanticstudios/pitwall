@@ -569,11 +569,23 @@ func diff(s, n Snapshot) ([]Delta, bool) {
 	return ds, true
 }
 
+// sameItem reports that p and q are equal without reflection: the same
+// strings and the same pointers and slices, as an item Reduce did not touch
+// keeps. False says nothing; reflect.DeepEqual decides then.
+// TestSameItemFields fails when Item gains a field this does not compare.
+func sameItem(p, q Item) bool {
+	return p.ID == q.ID && p.Kind == q.Kind && p.Text == q.Text && p.UpdatedAt == q.UpdatedAt &&
+		p.CreatedAt == q.CreatedAt && p.Phase == q.Phase && p.Cut == q.Cut &&
+		p.Tool == q.Tool && p.Model == q.Model && p.Provider == q.Provider && p.TurnID == q.TurnID &&
+		len(p.Attachments) == len(q.Attachments) && (p.Attachments == nil) == (q.Attachments == nil) &&
+		(len(p.Attachments) == 0 || &p.Attachments[0] == &q.Attachments[0])
+}
+
 // diffItem is the deltas that take item p to q: appends for text and tool
 // output, plan.update for tasks, tool.end for a finished call, and one
 // item.patch for anything else.
 func diffItem(p, q Item) ([]Delta, bool) {
-	if reflect.DeepEqual(p, q) {
+	if sameItem(p, q) || reflect.DeepEqual(p, q) {
 		return nil, true
 	}
 	var ds []Delta

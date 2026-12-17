@@ -80,6 +80,8 @@ func TestSearchSnippetUnicode(t *testing.T) {
 	}
 }
 
+// TestSearchChildTranscript: the parent line never holds the query, so a
+// filter that skipped parent.parse on such lines would lose the child's match.
 func TestSearchChildTranscript(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	childDir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
