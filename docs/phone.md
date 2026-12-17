@@ -455,6 +455,13 @@ with inline **Allow** and **Deny** pills for answerable approvals,
 chat. The session chip or top-left menu button opens every machine's
 sessions with a red count of what waits in the others.
 
+Workers start folded under their orchestrator on **Tabs**. Tap the pill
+beside its title to show or hide them. The pill shows how many workers
+are waiting, then how many are working if none are waiting. Otherwise it
+shows the total. While you search, matching workers appear under their
+orchestrator and the pill disappears. Clearing the search restores the
+previous fold state.
+
 **Agents** groups agents across all paired machines under quiet section
 labels: **Needs you** (oldest first, as borderless cards with **Deny** /
 **Allow** or **Later** / **Why?** / **Open**), **Blocked** (failed checks

@@ -5,16 +5,20 @@ package mobile
 import (
 	"image"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"gioui.org/app"
+	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/phone"
+	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 )
 
@@ -401,4 +405,175 @@ func TestCollapsedTitleOpensSessionSwitcher(t *testing.T) {
 			t.Fatalf("reduced motion collapsed: labels = %v", labels)
 		}
 	})
+}
+
+func tapShellLabel(t *testing.T, r *input.Router, label string) {
+	t.Helper()
+	for _, n := range r.AppendSemantics(nil) {
+		if n.Desc.Label != label {
+			continue
+		}
+		b := n.Desc.Bounds
+		center := b.Min.Add(b.Max).Div(2)
+		center.X = b.Min.X + b.Dx()/4 // Stay clear of inline controls on wide rows.
+		pos := f32.Pt(float32(center.X), float32(center.Y))
+		r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: pos},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: pos})
+		return
+	}
+	t.Fatalf("no tap target %q", label)
+}
+
+func workerTabsApp(now time.Time, tabs ...remote.Tab) *App {
+	ms := []phone.Machine{{ID: "b", Name: "box"}}
+	a := &App{th: Theme(), links: map[string]*link{"b": {m: ms[0], online: true}}, fleet: phone.NewFleet(ms)}
+	a.w, a.ui = new(app.Window), make(chan func(), 16)
+	for i := range tabs {
+		tabs[i].At = now.UnixNano()
+	}
+	a.fleet.Set("b", tabs)
+	a.refresh()
+	return a
+}
+
+func workerTab(id, name, parent, state string) remote.Tab {
+	t := remote.Tab{ID: id, Repo: "app", Branch: "b-" + id, Icon: remote.NoIcon, Parent: parent}
+	t.Pane, t.Tab, t.Session, t.Agent, t.State = "p-"+id, name, "demo", "claude", state
+	return t
+}
+
+func TestTabsFoldWorkersUnderRoot(t *testing.T) {
+	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
+	a := workerTabsApp(now,
+		workerTab("orch", "Orchestrator", "", "working"),
+		workerTab("w1", "Fold rows", "orch", "working"),
+		workerTab("w2", "Fix search", "orch", "awaiting-input"),
+		workerTab("w3", "Write docs", "orch", "completed"),
+		workerTab("solo", "Lone tab", "", "completed"),
+	)
+	var r input.Router
+	workers := []string{"Fold rows", "Fix search", "Write docs"}
+	shown := func(labels []string) (n int) {
+		for _, w := range workers {
+			if slices.Contains(labels, w) {
+				n++
+			}
+		}
+		return n
+	}
+
+	labels := runShellFrame(a, &r, now)
+	if !slices.Contains(labels, "Orchestrator") || !slices.Contains(labels, "Lone tab") || shown(labels) != 0 {
+		t.Fatalf("folded by default: want the root and the lone tab, no workers; got %v", labels)
+	}
+
+	tapShellLabel(t, &r, "Show 3 workers, 1 waiting")
+	labels = runShellFrame(a, &r, now)
+	if !slices.Contains(labels, "Orchestrator") || shown(labels) != 3 {
+		t.Fatalf("unfolded: want the root and its 3 workers; got %v", labels)
+	}
+	if a.chat != nil {
+		t.Fatalf("the workers toggle opened chat %q", a.chat.pane)
+	}
+
+	tapShellLabel(t, &r, "Hide 3 workers, 1 waiting")
+	runShellFrame(a, &r, now)
+	a.list.searching = true
+	a.list.search.SetText("fix search")
+	labels = runShellFrame(a, &r, now)
+	if !slices.Contains(labels, "Orchestrator") || !slices.Contains(labels, "Fix search") || shown(labels) != 1 || slices.Contains(labels, "Lone tab") {
+		t.Fatalf("search while folded: want the root and the matched worker only; got %v", labels)
+	}
+	for _, label := range labels {
+		if strings.Contains(label, "worker") {
+			t.Fatalf("search offers a fold toggle: %v", labels)
+		}
+	}
+	a.list.search.SetText("orchestrator")
+	labels = runShellFrame(a, &r, now)
+	if !slices.Contains(labels, "Orchestrator") || shown(labels) != 0 {
+		t.Fatalf("root-only search: %v", labels)
+	}
+	a.list.search.SetText("")
+	a.list.searching = false
+	labels = runShellFrame(a, &r, now)
+	if shown(labels) != 0 {
+		t.Fatalf("search changed fold state: %v", labels)
+	}
+	tapShellLabel(t, &r, "Orchestrator")
+	runShellFrame(a, &r, now)
+	if a.chat == nil || a.chat.pane != "p-orch" {
+		t.Fatal("root tap did not open the orchestrator chat")
+	}
+}
+
+func TestTabsFoldGroupedWorkers(t *testing.T) {
+	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
+	root := workerTab("root", "Lead", "", "completed")
+	child := workerTab("child", "Build", "root", "working")
+	root.Group, child.Group = "Backend", "Backend"
+	a := workerTabsApp(now, root, child, workerTab("lost", "Orphan", "missing", "completed"), workerTab("other", "Outside", "root", "completed"))
+	var r input.Router
+	frame := func() []string { return runShellFrame(a, &r, now) }
+	labels := frame()
+	for _, want := range []string{"Backend", "Lead", "Show 1 worker, 1 working", "Orphan", "Outside"} {
+		if !slices.Contains(labels, want) {
+			t.Fatalf("missing %q: %v", want, labels)
+		}
+	}
+	if slices.Contains(labels, "Build") {
+		t.Fatalf("worker visible by default: %v", labels)
+	}
+	tapShellLabel(t, &r, "Show 1 worker, 1 working")
+	if labels = frame(); !slices.Contains(labels, "Build") {
+		t.Fatalf("missing expanded worker: %v", labels)
+	}
+	tapShellLabel(t, &r, "Backend")
+	labels = frame()
+	if slices.Contains(labels, "Lead") || slices.Contains(labels, "Build") || !slices.Contains(labels, "1 working") || !slices.Contains(labels, "Outside") {
+		t.Fatalf("collapsed group: %v", labels)
+	}
+	tapShellLabel(t, &r, "Backend")
+	if labels = frame(); !slices.Contains(labels, "Build") {
+		t.Fatalf("group lost worker expansion: %v", labels)
+	}
+	child.State = "completed"
+	a.fleet.Set("b", []remote.Tab{root, child})
+	a.refresh()
+	if labels = frame(); !slices.Contains(labels, "Hide 1 worker") {
+		t.Fatalf("idle worker count: %v", labels)
+	}
+	tapShellLabel(t, &r, "Backend")
+	if labels = frame(); !slices.Contains(labels, "2") {
+		t.Fatalf("group total excludes worker: %v", labels)
+	}
+}
+
+func TestWorkerToggleFitsBesideApprovalActions(t *testing.T) {
+	now := time.Now()
+	root := workerTab("root", "Lead", "", "pending-approval")
+	root.Answer = true
+	child := workerTab("child", "Build", "root", "awaiting-input")
+	root.Group, child.Group = "Backend", "Backend"
+	a := workerTabsApp(now, root, child)
+	var r input.Router
+	var ops op.Ops
+	a.layoutFrame(layout.Context{
+		Ops: &ops, Source: r.Source(), Now: now,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1.25},
+		Constraints: layout.Exact(image.Pt(315, 760)),
+	})
+	r.Frame(&ops)
+	var toggle, allow image.Rectangle
+	for _, n := range r.AppendSemantics(nil) {
+		switch n.Desc.Label {
+		case "Show 1 worker, 1 waiting":
+			toggle = n.Desc.Bounds
+		case "Allow":
+			allow = n.Desc.Bounds
+		}
+	}
+	if toggle.Empty() || allow.Empty() || toggle.Max.X+10 > allow.Min.X {
+		t.Fatalf("want 10dp between worker toggle %v and approval actions %v", toggle, allow)
+	}
 }
