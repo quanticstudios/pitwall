@@ -442,10 +442,25 @@ func shellBadge(gtx C, th *theme.Theme, n int, small bool) D {
 
 // statePill draws a 22dp rounded pill for tab states and inline actions.
 func statePill(gtx C, th *theme.Theme, bg, fg color.NRGBA, text string) D {
-	h := gtx.Dp(22)
-	px := gtx.Dp(9)
+	return statePillContent(gtx, th, bg, fg, text, "")
+}
+
+func statePillContent(gtx C, th *theme.Theme, bg, fg color.NRGBA, text, icon string) D {
+	h, px := gtx.Dp(22), gtx.Dp(9)
 	m := op.Record(gtx.Ops)
-	d := label(gtx, th, weight(th.UIFont, font.Medium), 12, fg, 1, text)
+	drawText := func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 12, fg, 1, text) }
+	var d D
+	if icon == "" {
+		d = drawText(gtx)
+	} else {
+		px = gtx.Dp(7)
+		gtx.Constraints.Min = image.Point{}
+		d = midFlex(gtx,
+			layout.Rigid(func(gtx C) D { return sidebar.Icon(gtx, icon, gtx.Dp(14), fg) }),
+			layout.Rigid(layout.Spacer{Width: 3}.Layout),
+			layout.Rigid(drawText),
+		)
+	}
 	call := m.Stop()
 	size := image.Pt(d.Size.X+2*px, h)
 	paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: size}, h/2).Op(gtx.Ops))
@@ -456,14 +471,18 @@ func statePill(gtx C, th *theme.Theme, bg, fg color.NRGBA, text string) D {
 
 // clickableStatePill wraps statePill in a clickable with a pressed tint.
 func clickableStatePill(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color.NRGBA, text string) D {
+	return clickableIconPill(gtx, th, c, bg, fg, text, "", text)
+}
+
+func clickableIconPill(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color.NRGBA, text, icon, description string) D {
 	return c.Layout(gtx, func(gtx C) D {
-		semantic.LabelOp(text).Add(gtx.Ops)
+		semantic.LabelOp(description).Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
 		fill := bg
 		if c.Pressed() {
 			fill = theme.Mix(fill, fg, 0.16)
 		}
-		return statePill(gtx, th, fill, fg, text)
+		return statePillContent(gtx, th, fill, fg, text, icon)
 	})
 }
 
