@@ -44,6 +44,7 @@ type listView struct {
 	rows      map[string]*widget.Clickable // session menu, group headers, machine headers
 	tabBtns   map[string]*tabRowButtons    // per workspace id
 	folded    map[string]bool              // collapsed groups, by project id
+	unfolded  map[string]bool              // roots whose workers show, by workspace id
 	add       widget.Clickable
 	note      string // why answering a row failed, or a machine left
 	notePane  string
@@ -71,6 +72,9 @@ type listView struct {
 
 type tabRowButtons struct {
 	open, allow, deny, restart widget.Clickable
+	workers                    widget.Clickable // folds the tab's workers
+	// toggled is whether workers was tapped this frame, so open ignores the tap.
+	toggled bool
 }
 
 func (l *listView) btn(id string) *widget.Clickable {
@@ -548,6 +552,41 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		return false
 	}
 
+	workers := a.st.Workers(a.session)
+	// treeRows is root's row at depth and its workers' rows under it, the
+	// workers only while unfolded or matching a search; shown is the tabs
+	// that matched. A root shows while one of its workers matches.
+	treeRows := func(m phone.Machine, group string, root model.Workspace, depth int) (shown []model.Workspace, rows []layout.Widget) {
+		var kids []model.Workspace
+		for _, w := range workers[root.ID] {
+			_, t, _ := a.fleet.Tab(w.ID)
+			if matchesTab(m, group, w, t) {
+				kids = append(kids, w)
+			}
+		}
+		_, t, _ := a.fleet.Tab(root.ID)
+		if !matchesTab(m, group, root, t) && len(kids) == 0 {
+			return nil, nil
+		}
+		shown = append([]model.Workspace{root}, kids...)
+		all := workers[root.ID]
+		b := l.tabBtn(root.ID)
+		if b.toggled = len(all) > 0 && b.workers.Clicked(gtx); b.toggled {
+			if l.unfolded == nil {
+				l.unfolded = map[string]bool{}
+			}
+			l.unfolded[root.ID] = !l.unfolded[root.ID]
+			l.lastMachine = m.ID
+		}
+		rows = append(rows, func(gtx C) D { return a.tabsWorkspaceRow(gtx, m, root, depth, all) })
+		if query != "" || l.unfolded[root.ID] {
+			for _, w := range kids {
+				rows = append(rows, func(gtx C) D { return a.tabsWorkspaceRow(gtx, m, w, depth+1, nil) })
+			}
+		}
+		return shown, rows
+	}
+
 	machines := a.fleet.MachinesOf(a.session)
 	firstSec := true
 	matchedAny := false
@@ -576,11 +615,14 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 					l.lastMachine = m.ID
 				}
 				var groupTabs []model.Workspace
+				var groupRows []layout.Widget
 				for _, w := range byProj[p.ID] {
-					_, t, _ := a.fleet.Tab(w.ID)
-					if matchesTab(m, p.Name, w, t) {
-						groupTabs = append(groupTabs, w)
+					if a.st.Root(w) != "" {
+						continue // drawn under its root
 					}
+					shownTabs, rows := treeRows(m, p.Name, w, 1)
+					groupTabs = append(groupTabs, shownTabs...)
+					groupRows = append(groupRows, rows...)
 				}
 				if len(groupTabs) == 0 {
 					continue
@@ -589,21 +631,15 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 				mc, pc, tabsCopy := m, p, groupTabs
 				secRows = append(secRows, func(gtx C) D { return a.tabsGroupRow(gtx, mc, pc, tabsCopy) })
 				if query != "" || !l.folded[p.ID] {
-					for _, w := range groupTabs {
-						wc := w
-						secRows = append(secRows, func(gtx C) D { return a.tabsWorkspaceRow(gtx, mc, wc, true) })
-					}
+					secRows = append(secRows, groupRows...)
 				}
 				continue
 			}
-			if w, isWS := wsByID[id]; isWS && w.ProjectID == "" {
-				_, t, _ := a.fleet.Tab(w.ID)
-				if !matchesTab(m, "", w, t) {
-					continue
+			if w, isWS := wsByID[id]; isWS && w.ProjectID == "" && a.st.Root(w) == "" {
+				if shownTabs, rows := treeRows(m, "", w, 0); len(shownTabs) > 0 {
+					matchedAny = true
+					secRows = append(secRows, rows...)
 				}
-				matchedAny = true
-				mc, wc := m, w
-				secRows = append(secRows, func(gtx C) D { return a.tabsWorkspaceRow(gtx, mc, wc, false) })
 			}
 		}
 		if len(secRows) == 0 {
@@ -687,19 +723,7 @@ func (a *App) tabsGroupRow(gtx C, m phone.Machine, p model.Project, tabs []model
 	th, l := a.th, &a.list
 	c := l.btn("g:" + p.ID)
 	folded := l.folded[p.ID]
-	waiting, working := 0, 0
-	for _, w := range tabs {
-		_, t, ok := a.fleet.Tab(w.ID)
-		if !ok {
-			continue
-		}
-		switch a.group(m.ID, t) {
-		case needsYou:
-			waiting++
-		case working:
-			working++
-		}
-	}
+	waiting, working := a.tabCounts(m, tabs)
 	return c.Layout(gtx, func(gtx C) D {
 		semantic.LabelOp(p.Name).Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -740,9 +764,65 @@ func (a *App) tabsGroupRow(gtx C, m phone.Machine, p model.Project, tabs []model
 	})
 }
 
-// tabsWorkspaceRow draws one tab row: repo icon with agent badge, title over
-// mono branch, and state pill over inline Allow/Deny, Restart, or relative age.
-func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, indented bool) D {
+// tabCounts is how many of tabs wait on the user and how many work.
+func (a *App) tabCounts(m phone.Machine, tabs []model.Workspace) (waiting, working int) {
+	for _, w := range tabs {
+		_, t, ok := a.fleet.Tab(w.ID)
+		if !ok {
+			continue
+		}
+		switch a.group(m.ID, t) {
+		case needsYou:
+			waiting++
+		case working:
+			working++
+		}
+	}
+	return waiting, working
+}
+
+// workersPill is a root row's fold toggle: a chevron and its workers'
+// count, or how many of them wait or work, in tabsGroupRow's colors.
+func (a *App) workersPill(gtx C, m phone.Machine, c *widget.Clickable, kids []model.Workspace, unfolded bool) D {
+	th := a.th
+	bg, fg, text := th.SurfaceElevated, th.Muted, strconv.Itoa(len(kids))
+	switch waiting, working := a.tabCounts(m, kids); {
+	case waiting > 0:
+		bg, fg, text = theme.Mix(th.Surface, th.Yellow, 0.14), th.Yellow, fmt.Sprintf("%d waiting", waiting)
+	case working > 0:
+		bg, fg, text = theme.Mix(th.Surface, th.Blue, 0.14), th.Blue, fmt.Sprintf("%d working", working)
+	}
+	ic := "chevron-right"
+	if unfolded {
+		ic = "chevron-down"
+	}
+	return c.Layout(gtx, func(gtx C) D {
+		semantic.LabelOp(fmt.Sprintf("%d workers", len(kids))).Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		if c.Pressed() {
+			bg = theme.Mix(bg, fg, 0.16)
+		}
+		h, px := gtx.Dp(22), gtx.Dp(7)
+		rec := op.Record(gtx.Ops)
+		gtx.Constraints.Min = image.Point{}
+		d := midFlex(gtx,
+			layout.Rigid(func(gtx C) D { return sidebar.Icon(gtx, ic, gtx.Dp(14), fg) }),
+			layout.Rigid(layout.Spacer{Width: 3}.Layout),
+			layout.Rigid(func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 12, fg, 1, text) }),
+		)
+		call := rec.Stop()
+		size := image.Pt(d.Size.X+2*px, h)
+		paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: size}, h/2).Op(gtx.Ops))
+		defer op.Offset(size.Sub(d.Size).Div(2)).Push(gtx.Ops).Pop()
+		call.Add(gtx.Ops)
+		return D{Size: size}
+	})
+}
+
+// tabsWorkspaceRow draws one tab row at depth: repo icon with agent badge,
+// title over mono branch, and state pill over inline Allow/Deny, Restart, or
+// relative age. A root with kids, its workers, has a toggle that folds them.
+func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth int, kids []model.Workspace) D {
 	th, l := a.th, &a.list
 	_, t, ok := a.fleet.Tab(w.ID)
 	if !ok {
@@ -755,6 +835,8 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, indent
 	allowTap := canAnswer && b.allow.Clicked(gtx)
 	denyTap := canAnswer && b.deny.Clicked(gtx)
 	restartTap := canRestart && b.restart.Clicked(gtx)
+	workersTap := b.toggled // tabsBody took the tap before it built the rows
+	b.toggled = false
 	if allowTap {
 		l.lastMachine = m.ID
 		a.answerRow(sidebar.Answer{PaneID: phone.NS(m.ID, t.Pane), At: t.At, Allow: true})
@@ -765,7 +847,7 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, indent
 		l.lastMachine = m.ID
 		a.restartRow(w.ID)
 	}
-	if b.open.Clicked(gtx) && !allowTap && !denyTap && !restartTap {
+	if b.open.Clicked(gtx) && !allowTap && !denyTap && !restartTap && !workersTap {
 		l.lastMachine = m.ID
 		a.openChat(w.ID)
 	}
@@ -791,10 +873,7 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, indent
 		ageText = sidebar.RelTime(now, w.UpdatedAt)
 	}
 
-	left := unit.Dp(20)
-	if indented {
-		left = 32
-	}
+	left := unit.Dp(20 + 12*depth)
 	return b.open.Layout(gtx, func(gtx C) D {
 		semantic.LabelOp(title).Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -805,20 +884,30 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, indent
 				layout.Rigid(func(gtx C) D { return a.tabRepoTile(gtx, m, w, t) }),
 				layout.Rigid(layout.Spacer{Width: 12}.Layout),
 				layout.Flexed(1, func(gtx C) D {
-					kids := []layout.FlexChild{
-						layout.Rigid(func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, font.Medium), 16, th.Fg, 1, title)
-						}),
+					titleLine := func(gtx C) D {
+						return label(gtx, th, weight(th.UIFont, font.Medium), 16, th.Fg, 1, title)
 					}
+					if len(kids) > 0 {
+						titleLine = func(gtx C) D {
+							return midFlex(gtx,
+								layout.Flexed(1, func(gtx C) D {
+									return label(gtx, th, weight(th.UIFont, font.Medium), 16, th.Fg, 1, title)
+								}),
+								layout.Rigid(layout.Spacer{Width: 6}.Layout),
+								layout.Rigid(func(gtx C) D { return a.workersPill(gtx, m, &b.workers, kids, l.unfolded[w.ID]) }),
+							)
+						}
+					}
+					lines := []layout.FlexChild{layout.Rigid(titleLine)}
 					if sub != "" {
-						kids = append(kids,
+						lines = append(lines,
 							layout.Rigid(layout.Spacer{Height: 3}.Layout),
 							layout.Rigid(func(gtx C) D {
 								return label(gtx, th, th.MonoFont, 12.5, th.Muted, 1, sub)
 							}),
 						)
 					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
 				}),
 				layout.Rigid(layout.Spacer{Width: 10}.Layout),
 				layout.Rigid(func(gtx C) D {
@@ -864,7 +953,7 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, indent
 			)
 		})
 		call := mRec.Stop()
-		if b.open.Pressed() && !b.allow.Pressed() && !b.deny.Pressed() && !b.restart.Pressed() {
+		if b.open.Pressed() && !b.allow.Pressed() && !b.deny.Pressed() && !b.restart.Pressed() && !b.workers.Pressed() {
 			paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Fg, 0.05), clip.Rect{Max: d.Size}.Op())
 		}
 		call.Add(gtx.Ops)

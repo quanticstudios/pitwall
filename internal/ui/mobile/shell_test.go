@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/phone"
+	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 )
 
@@ -401,4 +402,60 @@ func TestCollapsedTitleOpensSessionSwitcher(t *testing.T) {
 			t.Fatalf("reduced motion collapsed: labels = %v", labels)
 		}
 	})
+}
+
+// TestTabsFoldWorkersUnderRoot keeps an orchestrator's workers off the
+// top level: folded by default, all four rows after the toggle, and a
+// matching worker under its root while searching.
+func TestTabsFoldWorkersUnderRoot(t *testing.T) {
+	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
+	tab := func(id, name, parent, state string) remote.Tab {
+		t := remote.Tab{ID: id, Repo: "app", Branch: "b-" + id, Icon: remote.NoIcon, Parent: parent}
+		t.Pane, t.Tab, t.Session, t.Agent, t.State, t.At = "p-"+id, name, "demo", "claude", state, now.UnixNano()
+		return t
+	}
+	ms := []phone.Machine{{ID: "b", Name: "box"}}
+	a := &App{th: Theme(), links: map[string]*link{"b": {m: ms[0], online: true}}, fleet: phone.NewFleet(ms)}
+	a.w, a.ui = new(app.Window), make(chan func(), 16)
+	a.fleet.Set("b", []remote.Tab{
+		tab("orch", "Orchestrator", "", "working"),
+		tab("w1", "Fold rows", "orch", "working"),
+		tab("w2", "Fix search", "orch", "awaiting-input"),
+		tab("w3", "Write docs", "orch", "completed"),
+		tab("solo", "Lone tab", "", "completed"),
+	})
+	a.refresh()
+	var r input.Router
+	workers := []string{"Fold rows", "Fix search", "Write docs"}
+	shown := func(labels []string) (n int) {
+		for _, w := range workers {
+			if slices.Contains(labels, w) {
+				n++
+			}
+		}
+		return n
+	}
+
+	labels := runShellFrame(a, &r, now)
+	if !slices.Contains(labels, "Orchestrator") || !slices.Contains(labels, "Lone tab") || shown(labels) != 0 {
+		t.Fatalf("folded by default: want the root and the lone tab, no workers; got %v", labels)
+	}
+
+	a.list.tabBtn(phone.NS("b", "orch")).workers.Click()
+	labels = runShellFrame(a, &r, now)
+	if !slices.Contains(labels, "Orchestrator") || shown(labels) != 3 {
+		t.Fatalf("unfolded: want the root and its 3 workers; got %v", labels)
+	}
+	if a.chat != nil {
+		t.Fatalf("the workers toggle opened chat %q", a.chat.pane)
+	}
+
+	a.list.tabBtn(phone.NS("b", "orch")).workers.Click()
+	runShellFrame(a, &r, now)
+	a.list.searching = true
+	a.list.search.SetText("fix search")
+	labels = runShellFrame(a, &r, now)
+	if !slices.Contains(labels, "Orchestrator") || !slices.Contains(labels, "Fix search") || shown(labels) != 1 || slices.Contains(labels, "Lone tab") {
+		t.Fatalf("search while folded: want the root and the matched worker only; got %v", labels)
+	}
 }
