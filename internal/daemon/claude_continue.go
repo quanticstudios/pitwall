@@ -54,7 +54,15 @@ func claudeSettingsFile(path string) (model, effort string) {
 // Only an explicit false lets pitwall schedule a Claude resume. Missing
 // settings use Claude's default; unreadable or invalid settings defer to
 // Claude too, rather than risk typing a second continue. Never writes.
+// attended asks this under d.mu on every state push, so the answer is kept
+// until the file's stamp changes.
 func claudeAutoContinueFile(path string) bool {
+	return claudeContinueSeen.get(path, fileStamp(path), func() bool { return readClaudeAutoContinue(path) })
+}
+
+var claudeContinueSeen stampCache[bool]
+
+func readClaudeAutoContinue(path string) bool {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return true

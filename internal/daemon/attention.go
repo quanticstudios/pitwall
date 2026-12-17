@@ -148,6 +148,33 @@ func fileStamp(path string) string {
 	return fmt.Sprint(fi.ModTime().UnixNano(), fi.Size(), fi.Mode())
 }
 
+// stampCache keeps one value per key until the key's stamp changes.
+type stampCache[T any] struct {
+	mu sync.Mutex
+	m  map[string]stamped[T]
+}
+
+type stamped[T any] struct {
+	stamp string
+	v     T
+}
+
+// get is the value kept for key, or read's when stamp is new. Calls for
+// one cache run one at a time.
+func (c *stampCache[T]) get(key, stamp string, read func() T) T {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s, ok := c.m[key]; ok && s.stamp == stamp {
+		return s.v
+	}
+	v := read()
+	if c.m == nil {
+		c.m = map[string]stamped[T]{}
+	}
+	c.m[key] = stamped[T]{stamp, v}
+	return v
+}
+
 // setting reads one value of the config at path with get, again only
 // when the file changed.
 func setting[T any](path string, get func(config.Settings) T) func() T {
@@ -163,6 +190,18 @@ func setting[T any](path string, get func(config.Settings) T) func() T {
 			v = get(s)
 		}
 		return v
+	}
+}
+
+// remoteSetting is the config's [remote] table, parsed again only when the
+// file changed: the phone and tailscale loops read it every remoteCheck.
+// Each caller gets its own allow lists, as config.LoadRemote gave it.
+func remoteSetting() func() config.RemoteSettings {
+	get := setting(config.Path(), func(s config.Settings) config.RemoteSettings { return s.Remote })
+	return func() config.RemoteSettings {
+		r := get()
+		r.Tailscale.AllowUsers, r.Tailscale.AllowTags = slices.Clone(r.Tailscale.AllowUsers), slices.Clone(r.Tailscale.AllowTags)
+		return r
 	}
 }
 
