@@ -329,6 +329,18 @@ func BenchmarkWrite(b *testing.B) {
 	}
 }
 
+// BenchmarkWriteScroll is plain output that scrolls every line into
+// history, as a build log or cat does.
+func BenchmarkWriteScroll(b *testing.B) {
+	line := []byte("\x1b[32mok\x1b[0m  " + strings.Repeat("build/pkg/file.go: compiled ", 4) + "\r\n")
+	data := bytes.Repeat(line, 20000)
+	b.SetBytes(int64(len(data)))
+	for b.Loop() {
+		e := New(120, 40, nil)
+		_, _ = e.Write(data)
+	}
+}
+
 func TestDroppedEmulatorStopsReplyPump(t *testing.T) {
 	before := runtime.NumGoroutine()
 	for range 50 {

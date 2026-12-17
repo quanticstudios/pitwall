@@ -75,6 +75,35 @@ cell copy on each new line was about half of its CPU time.
 against the cell copy with and without margins and a colored pen, and that
 no two rows share cells.
 
+## Patch: scrollback sink, cached autowrap, fewer allocations
+
+`Emulator.SetScrollbackSink` gives the main screen's `Scrollback` a sink:
+each line that `DeleteLine` or `ClearWithScrollback` would have cloned into
+the buffer goes to the sink instead, trimmed the same way, as the screen's
+own row and with its flags. The buffer stays empty. Only `e.scrs[0]` gets the
+sink; the alternate screen has no scrollback. Lines already buffered go to
+the sink when it is set, and a nil sink goes back to buffering.
+`NewScrollback` no longer preallocates 1,000 line headers.
+
+pitwall packs every scrolled line into its own history anyway, so the clone
+was pure garbage: on 20,000 scrolling lines it was 12% of CPU and nearly all
+of the 295 MB allocated.
+
+`Emulator.autoWrap` mirrors `modes[ModeAutoWrap]` for `handleGrapheme`,
+which looked the mode up in an interface-keyed map for every character
+(8% of CPU on agent output). `setMode`, `resetModes` and `UnmarshalBinary`,
+the three writers of `modes`, update it.
+
+`setMode` builds its log line only when a logger is set (boxing the three
+arguments was a quarter of all allocations), and the ASCII fast path in
+`handlePrint` converts a one-byte slice instead of a byte, which Go does
+without allocating.
+
+`TestScrollbackSink` and `TestAutoWrapMode` in `hotpath_test.go` cover the
+sink against a buffering emulator, the alternate screen, and DECAWM through
+CSI, reset and a snapshot round trip. `BenchmarkWrite` and
+`BenchmarkWriteScroll` in `internal/vt` measure it.
+
 ## Why option 3
 
 On 2026-10-02, `go list -m -versions github.com/charmbracelet/x/vt` returns

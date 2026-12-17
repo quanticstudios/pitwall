@@ -75,6 +75,9 @@ type Emulator struct {
 	// atPhantom indicates if the cursor is out of bounds.
 	// When true, and a character is written, the cursor is moved to the next line.
 	atPhantom bool
+	// pitwall: autoWrap mirrors modes[ModeAutoWrap], read on every
+	// character; every write to modes updates it.
+	autoWrap bool
 }
 
 var _ Terminal = (*Emulator)(nil)
@@ -523,6 +526,28 @@ func (e *Emulator) ScrollbackCellAt(x, y int) *uv.Cell {
 		return nil
 	}
 	return sb.CellAt(x, y)
+}
+
+// SetScrollbackSink makes the main screen's scrollback hand each line to fn
+// as it leaves the screen, instead of keeping it: Scrollback stays empty.
+// The line, trimmed as Scrollback would keep it, is the screen's own row and
+// is only valid during the call, so fn must copy what it keeps. Lines already
+// in the scrollback go to fn first. The alternate screen has no scrollback
+// and never calls fn. A nil fn goes back to keeping lines.
+//
+// pitwall: added, so history takes rows without a clone per line.
+func (e *Emulator) SetScrollbackSink(fn func(line uv.Line, flags LineFlags)) {
+	sb := e.scrs[0].scrollback
+	if sb == nil {
+		return
+	}
+	sb.sink = fn
+	if fn != nil {
+		for i, l := range sb.lines {
+			fn(l, sb.flags[i])
+		}
+		sb.lines, sb.flags = nil, nil
+	}
 }
 
 // SetScrollbackSize sets the maximum number of lines in the scrollback buffer.

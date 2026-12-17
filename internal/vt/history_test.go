@@ -260,3 +260,26 @@ func TestPromptMarks(t *testing.T) {
 		t.Errorf("alt screen moved the view to %d", got)
 	}
 }
+
+// TestHistoryTakesLinesAsTheyScroll checks that lines go straight from the
+// main screen into history, mid-Write too, so x/vt's own scrollback never
+// holds one and pushed alone numbers the rows. A shell mark set after lines
+// scrolled within the same Write lands on its row.
+func TestHistoryTakesLinesAsTheyScroll(t *testing.T) {
+	e := New(10, 3, nil)
+	em := e.(*emulator)
+	feed(e, lines("a", 0, 7)+"\x1b]133;A\x07$ ")
+	if n := em.e.Scrollback().Len(); n != 0 {
+		t.Fatalf("x/vt scrollback holds %d lines", n)
+	}
+	if p, n := e.ScrollbackPushed(), e.ScrollbackLen(); p != 5 || n != 5 {
+		t.Fatalf("pushed %d, len %d; want 5, 5", p, n)
+	}
+	if m := em.st.shell; len(m) != 1 || m[0].At.Line != 7 {
+		t.Fatalf("prompt mark %+v, want line 7", m)
+	}
+	feed(e, "\x1b[?1049h"+lines("alt", 0, 9)+"\x1b[?1049l")
+	if p := e.ScrollbackPushed(); p != 5 {
+		t.Fatalf("alt screen pushed history: %d", p)
+	}
+}
