@@ -74,7 +74,7 @@ func TestPhonePairTailscale(t *testing.T) {
 	if rows := p.phone()[0].rows; len(rows) != 1 {
 		t.Fatalf("tailscale starting: %d rows, want only the toggle", len(rows))
 	}
-	if err := remote.WriteTailscaleStatus(p.ph.dir, remote.TailscaleStatus{Enabled: true, State: remote.TailscaleRunning, URL: "https://pitwall-box.tail1.ts.net/"}); err != nil {
+	if err := remote.WriteTailscaleStatus(p.ph.dir, remote.TailscaleStatus{Enabled: true, State: remote.TailscaleRunning, URL: "https://pitwall-box.tail1.ts.net/", PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
 	rows := p.phone()[0].rows

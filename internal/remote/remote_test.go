@@ -515,14 +515,14 @@ func TestPairURLInPrefersTailnet(t *testing.T) {
 	if got := PairURLIn(dir, loop, "ABC"); got != "http://127.0.0.1:7777/#pair=ABC" {
 		t.Errorf("starting: %q", got)
 	}
-	if err := WriteTailscaleStatus(dir, TailscaleStatus{Enabled: true, State: TailscaleRunning, URL: "https://pitwall.tail1.ts.net"}); err != nil {
+	if err := WriteTailscaleStatus(dir, TailscaleStatus{Enabled: true, State: TailscaleRunning, URL: "https://pitwall.tail1.ts.net", PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
 	if got := PairURLIn(dir, loop, "ABC"); got != "https://pitwall.tail1.ts.net/#pair=ABC" {
 		t.Errorf("running: %q", got)
 	}
 	set := loop
-	set.URL = "https://box.example.com"
+	set.Enabled, set.URL = true, "https://box.example.com"
 	if got := PairURLIn(dir, set, "ABC"); got != "https://box.example.com/#pair=ABC" {
 		t.Errorf("[remote] url: %q", got)
 	}
@@ -530,6 +530,38 @@ func TestPairURLInPrefersTailnet(t *testing.T) {
 	off.Tailscale.Enabled = false
 	if got := PairURLIn(dir, off, "ABC"); got != "http://127.0.0.1:7777/#pair=ABC" {
 		t.Errorf("tailscale off: %q", got)
+	}
+	// [remote] off: its url names a listener that does not run, so the
+	// tailnet, the one place the page is served, wins.
+	if got := PairURLIn(dir, set, "ABC"); got != "https://box.example.com/#pair=ABC" {
+		t.Errorf("[remote] url, listener on: %q", got)
+	}
+	unserved := set
+	unserved.Enabled = false
+	if got := PairURLIn(dir, unserved, "ABC"); got != "https://pitwall.tail1.ts.net/#pair=ABC" {
+		t.Errorf("[remote] url, listener off: %q", got)
+	}
+}
+
+// TestTailnetURLDeadDaemon: a status file left by a daemon that is gone
+// gives no tailnet address, so no pairing link points at a dead node.
+func TestTailnetURLDeadDaemon(t *testing.T) {
+	dir := t.TempDir()
+	s := config.RemoteSettings{Tailscale: config.RemoteTailscaleSettings{Enabled: true}}
+	gone := exec.Command(os.Args[0], "-test.run=^$")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		pid  int
+		want string
+	}{{os.Getpid(), "https://pitwall.tail1.ts.net/"}, {gone.Process.Pid, ""}, {0, ""}} {
+		if err := WriteTailscaleStatus(dir, TailscaleStatus{Enabled: true, State: TailscaleRunning, URL: "https://pitwall.tail1.ts.net", PID: c.pid}); err != nil {
+			t.Fatal(err)
+		}
+		if got := TailnetURL(dir, s); got != c.want {
+			t.Errorf("pid %d: %q, want %q", c.pid, got, c.want)
+		}
 	}
 }
 

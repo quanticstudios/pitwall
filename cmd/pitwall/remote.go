@@ -89,13 +89,19 @@ func runRemote(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprint(stdout, c)
 		fmt.Fprintf(stdout, "\nScan this with your phone, or open:\n  %s\nor enter the code %s on the page.\n\nIt pairs %q once, within %.0f minutes.\n", url, code, remote.PairName(dir, time.Now()), remote.PairTTL.Minutes())
-		viaTailnet := s.Remote.URL == "" && tsURL != "" // Tailscale's certificate, on an address phones reach
-		if s.Remote.TLS && !viaTailnet {
+		viaTailnet := tsURL != "" && strings.HasPrefix(url, tsURL) // Tailscale's certificate, on an address phones reach
+		host, port, _ := net.SplitHostPort(s.Remote.Listen)
+		// why: the tailnet link wins over a LAN address, but a phone off the tailnet still pairs over the LAN
+		lan := viaTailnet && s.Remote.Enabled && s.Remote.URL == "" && !config.Loopback(host)
+		if lan {
+			fmt.Fprintf(stdout, "\nOn this computer's network, without Tailscale, open:\n  %s\n", remote.PairURL(s.Remote, code))
+		}
+		if s.Remote.TLS && (!viaTailnet || lan) {
 			if _, fp, err := remote.Cert(dir); err == nil {
 				fmt.Fprintf(stdout, "The page's certificate is pitwall's own. Before you trust it, check its SHA-256 is\n  %s\n", fp)
 			}
 		}
-		if host, port, _ := net.SplitHostPort(s.Remote.Listen); s.Remote.URL == "" && !viaTailnet && config.Loopback(host) {
+		if s.Remote.URL == "" && !viaTailnet && config.Loopback(host) {
 			fmt.Fprintf(stdout, "\nThat address is this computer's own. Put the page on your tailnet with\n  pitwall remote tailscale on\nor\n  tailscale serve --bg %s\nand set url under [remote] to the https address it prints, then pair again.\n", port)
 		}
 	case len(args) == 1 && args[0] == "devices":
