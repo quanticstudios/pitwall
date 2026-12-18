@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"strings"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -63,7 +64,7 @@ func (p *Page) dropdownWith(ddKey string, opts, labels []string, cur, prompt str
 				label, sel = labels[i], i
 			}
 		}
-		w, h := gtx.Dp(160), gtx.Dp(32)
+		w, h := gtx.Dp(160), p.ctl(gtx, 32)
 		d := c.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
 			border := th.Border
 			if c.Hovered() || p.dd == ddKey {
@@ -138,7 +139,7 @@ func (p *Page) richDropdown(ddKey string, spec dropdownSpec) gl.Widget {
 				p.ddAt.scroll = p.list.Position
 			}
 		}
-		h := gtx.Dp(32)
+		h := p.ctl(gtx, 32)
 		padL, padR, is, gap := gtx.Dp(10), gtx.Dp(10), gtx.Dp(14), gtx.Dp(8)
 		var w int
 		if spec.triggerW > 0 {
@@ -186,12 +187,16 @@ func (p *Page) richDropdown(ddKey string, spec dropdownSpec) gl.Widget {
 				p.ddKit.Search = &p.ddFilter
 				p.ddKit.Placeholder = spec.placeholder
 				p.ddKit.Empty = spec.empty
-				p.ddKit.MaxHeight = spec.maxHeight
 				q = strings.TrimSpace(p.ddKit.UpdateSearch(gtx))
 			} else {
-				p.ddKit.Search, p.ddKit.Placeholder, p.ddKit.Empty, p.ddKit.MaxHeight = nil, "", "", 0
+				p.ddKit.Search, p.ddKit.Placeholder, p.ddKit.Empty = nil, "", ""
 			}
+			p.ddKit.MaxHeight = spec.maxHeight
 			items, sel, pick := spec.open(q)
+			if p.ddInvalidate { // open is still loading its items
+				p.ddInvalidate = false
+				gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(150 * time.Millisecond)})
+			}
 			popW := w
 			if spec.popW > 0 {
 				popW = gtx.Dp(spec.popW)

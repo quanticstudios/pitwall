@@ -220,7 +220,7 @@ func warnGlyph(p *clip.Path, s float32) {
 func (p *Page) iconButton(gtx gl.Context, c *widget.Clickable, glyph func(*clip.Path, float32)) gl.Dimensions {
 	th := p.th
 	return kit.Clickable(gtx, c, func(gtx gl.Context) gl.Dimensions {
-		sz := gtx.Dp(28)
+		sz := p.ctl(gtx, 28)
 		fg := th.Muted
 		if c.Hovered() {
 			rrect(gtx, th.SurfaceElevated, image.Rect(0, 0, sz, sz), gtx.Dp(6))
@@ -235,6 +235,26 @@ func (p *Page) iconButton(gtx gl.Context, c *widget.Clickable, glyph func(*clip.
 		o.Pop()
 		return gl.Dimensions{Size: image.Pt(sz, sz)}
 	})
+}
+
+// ctl is a control's height: base at the default 13sp text, growing with
+// [font] ui_size so a bigger interface font never spills out of it.
+func (p *Page) ctl(gtx gl.Context, base unit.Dp) int {
+	return max(gtx.Dp(base), gtx.Sp(p.sp(float32(base))))
+}
+
+// iconButtonWhen is iconButton, or when off the glyph at 40% that takes
+// no clicks, such as a stepper's - at its lowest value.
+func (p *Page) iconButtonWhen(gtx gl.Context, c *widget.Clickable, glyph func(*clip.Path, float32), on bool) gl.Dimensions {
+	if on {
+		return p.iconButton(gtx, c, glyph)
+	}
+	sz, is := p.ctl(gtx, 28), gtx.Dp(16)
+	defer paint.PushOpacity(gtx.Ops, 0.4).Pop()
+	o := op.Offset(image.Pt((sz-is)/2, (sz-is)/2)).Push(gtx.Ops)
+	icon(gtx, p.th.Muted, is, glyph)
+	o.Pop()
+	return gl.Dimensions{Size: image.Pt(sz, sz)}
 }
 
 // hstack lays ws out left to right, gap dp apart, centered vertically.

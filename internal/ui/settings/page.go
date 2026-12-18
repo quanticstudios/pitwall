@@ -130,6 +130,10 @@ type Page struct {
 	list        widget.List
 	cats        [catAbout + 1]widget.Clickable
 	clicks      map[string]*widget.Clickable
+	navList     gl.List       // the category column, which scrolls in a short window
+	navBar      kit.Scrollbar // its overlay scrollbar
+	catList     gl.List       // the narrow page's category dropdown
+	catBar      kit.Scrollbar
 
 	rec      slot // the chord being recorded, when rec.action is set
 	recTag   int
@@ -142,14 +146,13 @@ type Page struct {
 	keyRec    bool          // Record is on: the recorder fills keySearch
 	focusKeys bool
 
-	dd       string // the open font dropdown's config key
-	ddFilter widget.Editor
-	ddList   widget.List
-	ddTag    int
-	ddKit    kit.Dropdown // the open fixed-value dropdown's list
-	ddPanel  int
-	ddFocus  bool
-	ddAt     dropAnchor // where a dropdown trigger sits on the page
+	dd           string // the open font dropdown's config key
+	ddFilter     widget.Editor
+	ddTag        int
+	ddKit        kit.Dropdown // the open fixed-value dropdown's list
+	ddPanel      int
+	ddInvalidate bool       // a dropdown's items are still loading: draw again soon
+	ddAt         dropAnchor // where a dropdown trigger sits on the page
 
 	themes   []config.NamedTheme
 	im       themeImport
@@ -303,6 +306,8 @@ func (p *Page) Keys(gtx gl.Context) Result {
 			case p.modelsEscape(gtx):
 			case p.im.open:
 				p.im.open = false
+			case p.pr.open: // as Cancel does, leaving the rest of Settings open
+				p.pr.open = false
 			case p.conflict != nil:
 				p.conflict = nil
 			case p.search.Text() != "":
@@ -527,33 +532,39 @@ func (p *Page) Layout(gtx gl.Context, th *theme.Theme, s config.Settings, probs 
 	return p.take(gtx)
 }
 
-// nav is the left column: title, search field, categories.
+// nav is the left column: title, search field, categories. It scrolls
+// when the window is too short for all of them.
 func (p *Page) nav(gtx gl.Context, q string) gl.Dimensions {
 	th := p.th
 	counts := p.counts(q)
-	kids := []gl.FlexChild{
-		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+	kids := []gl.Widget{
+		func(gtx gl.Context) gl.Dimensions {
 			return gl.Inset{Left: 8, Top: 4, Bottom: 4}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
 				return p.text(gtx, weight(th.UIFont, font.SemiBold), p.th.Sp(theme.Large), th.Fg, "Settings")
 			})
-		}),
-		gl.Rigid(gl.Spacer{Height: 12}.Layout),
-		gl.Rigid(p.searchField),
-		gl.Rigid(gl.Spacer{Height: 16}.Layout),
+		},
+		gl.Spacer{Height: 12}.Layout,
+		p.searchField,
+		gl.Spacer{Height: 16}.Layout,
 	}
 	for i := range categories {
-		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.catRow(gtx, i, q, counts) }))
-		kids = append(kids, gl.Rigid(gl.Spacer{Height: 2}.Layout))
+		kids = append(kids, func(gtx gl.Context) gl.Dimensions {
+			return gl.Inset{Bottom: 2}.Layout(gtx, func(gtx gl.Context) gl.Dimensions { return p.catRow(gtx, i, q, counts) })
+		})
 	}
-	return gl.UniformInset(16).Layout(gtx, func(gtx gl.Context) gl.Dimensions {
-		return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
+	area := image.Rectangle{Max: gtx.Constraints.Max}
+	p.navList.Axis = gl.Vertical
+	d := gl.UniformInset(16).Layout(gtx, func(gtx gl.Context) gl.Dimensions {
+		return p.navList.Layout(gtx, len(kids), func(gtx gl.Context, i int) gl.Dimensions { return kids[i](gtx) })
 	})
+	p.navBar.List(gtx, th, area, &p.navList, len(kids))
+	return d
 }
 
 // field draws a single-line editor in aide's h-8 input with a placeholder.
 func (p *Page) field(gtx gl.Context, e *widget.Editor, placeholder string, glyph bool) gl.Dimensions {
 	th := p.th
-	w, h := gtx.Constraints.Max.X, gtx.Dp(32)
+	w, h := gtx.Constraints.Max.X, p.ctl(gtx, 32)
 	border := th.Border
 	if gtx.Focused(e) {
 		border = theme.Mix(th.SurfaceElevated, th.Primary, 0.6)
@@ -935,10 +946,6 @@ func (p *Page) appearance() []section {
 				control: p.themePicker("theme_dark", p.s.ThemeDark, "aide-dark")},
 		)
 	}
-	dimPanes := "off"
-	if p.s.DimInactivePanes {
-		dimPanes = "on"
-	}
 	return []section{
 		{rows: themeRows},
 		{title: "Text", rows: []row{
@@ -984,7 +991,7 @@ func (p *Page) appearance() []section {
 		{title: "Panes", rows: []row{
 			{label: "Dim inactive panes", desc: "Veil every pane in a split except the focused one. A single pane is never dimmed.",
 				extra:   "dim_inactive_panes dim panes unfocused inactive split veil focus",
-				control: p.dropdown("appearance", "dim_inactive_panes", []string{"off", "on"}, []string{"Off", "On"}, dimPanes)},
+				control: p.onOff("appearance", "dim_inactive_panes", p.s.DimInactivePanes)},
 			{label: "Confirm close", desc: "Ask before closing a tab or pane with an agent working or waiting on you mid-turn. Pinned tabs always ask to unpin first.",
 				extra: "confirm_close stop kill agent tab", control: p.toggle("appearance", "confirm_close", p.s.ConfirmClose)},
 			{label: "Pane gap", desc: "Space between split panes, in dp.", extra: "spacing split",
@@ -1038,37 +1045,47 @@ func chatWidthName(dp int) string {
 // stepper is aide-styled − value + with a reset arrow once the value is
 // not the default. The default is written by removing the key.
 func (p *Page) stepper(table, k string, v, lo, hi, step, def float64) gl.Widget {
-	return p.stepperOf(table, k, v, step, def, func(n float64) {
-		n = math.Round(min(hi, max(lo, n))*100) / 100
-		if n == def {
-			p.save(table, k, nil)
-		} else if n != v {
-			p.saveValue(table, k, config.Number(n))
-		}
-	}, nil)
+	whole := step == math.Trunc(step) && lo == math.Trunc(lo) && hi == math.Trunc(hi)
+	return p.numStepper(table, k, k, v, lo, hi, step, def, whole)
 }
 
-// stepperOf lays out the buttons and the value they change. A nil value
-// widget displays the current number as text.
-func (p *Page) stepperOf(table, k string, v, step, def float64, set func(float64), value gl.Widget) gl.Widget {
+// stepperOf lays out the buttons and the value they change: - is off at
+// lo and + at hi. A nil value widget displays the current number as text.
+// A write still in flight shows as the value, so a quick second click
+// steps on from it.
+func (p *Page) stepperOf(table, k string, v, lo, hi, step, def float64, set func(float64), value gl.Widget) gl.Widget {
+	id := table + "." + k
+	if s, ok := p.pending[id]; ok {
+		if n, ok := config.ParseNumber(s); ok {
+			v = n
+		}
+	}
 	return func(gtx gl.Context) gl.Dimensions {
 		th := p.th
-		id := table + "." + k
+		to := func(n float64) {
+			n = min(hi, max(lo, n))
+			p.pend(id, config.Number(n), func() { set(n) })
+			v = n
+		}
 		for p.btn(id + "-").Clicked(gtx) {
-			set(min(v-step, math.Nextafter(v, math.Inf(-1))))
+			if v > lo {
+				to(min(v-step, math.Nextafter(v, math.Inf(-1))))
+			}
 		}
 		for p.btn(id + "+").Clicked(gtx) {
-			set(max(v+step, math.Nextafter(v, math.Inf(1))))
+			if v < hi {
+				to(max(v+step, math.Nextafter(v, math.Inf(1))))
+			}
 		}
 		for p.btn(id + "reset").Clicked(gtx) {
-			set(def)
+			to(def)
 		}
 		return hstack(gtx, 4,
 			p.resetSlot(id+"reset", v != def),
 			func(gtx gl.Context) gl.Dimensions {
 				return boxed(gtx, th.SurfaceElevated, th.Border, gtx.Dp(6), image.Point{}, func(gtx gl.Context) gl.Dimensions {
 					return hstack(gtx, 0,
-						func(gtx gl.Context) gl.Dimensions { return p.iconButton(gtx, p.btn(id+"-"), minusGlyph) },
+						func(gtx gl.Context) gl.Dimensions { return p.iconButtonWhen(gtx, p.btn(id+"-"), minusGlyph, v > lo) },
 						func(gtx gl.Context) gl.Dimensions {
 							if value != nil {
 								return value(gtx)
@@ -1082,11 +1099,25 @@ func (p *Page) stepperOf(table, k string, v, step, def float64, set func(float64
 							o.Pop()
 							return gl.Dimensions{Size: image.Pt(w, d.Size.Y)}
 						},
-						func(gtx gl.Context) gl.Dimensions { return p.iconButton(gtx, p.btn(id+"+"), plusGlyph) },
+						func(gtx gl.Context) gl.Dimensions { return p.iconButtonWhen(gtx, p.btn(id+"+"), plusGlyph, v < hi) },
 					)
 				})
 			},
 		)
+	}
+}
+
+// pend runs write, which saves v for the control id. While the write is
+// in flight off the UI goroutine, p.pending[id] keeps v for the control
+// to show, and to step on from, until the config reloads.
+func (p *Page) pend(id, v string, write func()) {
+	before := p.inflight
+	write()
+	if p.inflight > before {
+		if p.pending == nil {
+			p.pending = map[string]string{}
+		}
+		p.pending[id] = v
 	}
 }
 
@@ -1095,7 +1126,7 @@ func (p *Page) stepperOf(table, k string, v, step, def float64, set func(float64
 func (p *Page) resetSlot(id string, shown bool) gl.Widget {
 	return func(gtx gl.Context) gl.Dimensions {
 		if !shown {
-			return gl.Dimensions{Size: image.Pt(gtx.Dp(28), gtx.Dp(28))}
+			return gl.Dimensions{Size: image.Pt(p.ctl(gtx, 28), p.ctl(gtx, 28))}
 		}
 		return p.iconButton(gtx, p.btn(id), resetGlyph)
 	}
@@ -1104,7 +1135,27 @@ func (p *Page) resetSlot(id string, shown bool) gl.Widget {
 // toggle is a switch for a bool key, primary when on. A click writes the
 // other value.
 func (p *Page) toggle(table, k string, on bool) gl.Widget {
-	return p.switchOf(table+"."+k, on, func() { p.saveValue(table, k, fmt.Sprint(!on)) })
+	return p.toggleAs(table, k, on, func(b bool) string { return fmt.Sprint(b) })
+}
+
+// onOff is a switch for a string key that reads "on" or "off".
+func (p *Page) onOff(table, k string, on bool) gl.Widget {
+	return p.toggleAs(table, k, on, func(b bool) string { return config.Quote(map[bool]string{true: "on", false: "off"}[b]) })
+}
+
+// toggleAs is a switch for table.k that saves enc of the new state. A
+// write still in flight shows as the state, so a quick second click turns
+// it back.
+func (p *Page) toggleAs(table, k string, on bool, enc func(bool) string) gl.Widget {
+	id := table + "." + k
+	if v, ok := p.pending[id]; ok {
+		on = v == enc(true)
+	}
+	return p.switchOf(id, on, func() {
+		on = !on
+		v := enc(on)
+		p.pend(id, v, func() { p.saveValue(table, k, v) })
+	})
 }
 
 // switchOf is a switch with button id that runs flip on a click.
@@ -1114,6 +1165,7 @@ func (p *Page) switchOf(id string, on bool, flip func()) gl.Widget {
 		c := p.btn(id)
 		for c.Clicked(gtx) {
 			flip()
+			on = !on
 		}
 		return kit.Switch(gtx, th, c, on)
 	}
@@ -1146,13 +1198,8 @@ func (p *Page) labeled(id string, opts, labels []string, cur string, pick func(s
 		for _, o := range opts {
 			for p.btn(id + ":" + o).Clicked(gtx) {
 				if o != cur {
-					before := p.inflight
-					pick(o)
-					if p.inflight > before {
-						if p.pending == nil {
-							p.pending = map[string]string{}
-						}
-						p.pending[id] = o
+					p.pend(id, o, func() { pick(o) })
+					if _, ok := p.pending[id]; ok {
 						cur = o
 					}
 				}
@@ -1179,7 +1226,7 @@ func (p *Page) labeled(id string, opts, labels []string, cur string, pick func(s
 						}
 						d := p.text(gtx, f, p.th.Sp(theme.Body), fg, label)
 						call := m.Stop()
-						sz := image.Pt(d.Size.X+2*gtx.Dp(10), gtx.Dp(24))
+						sz := image.Pt(d.Size.X+2*gtx.Dp(10), p.ctl(gtx, 24))
 						if o == cur {
 							rrect(gtx, theme.Mix(th.SurfaceElevated, th.Fg, 0.1), image.Rectangle{Max: sz}, gtx.Dp(4))
 						}
@@ -1504,12 +1551,8 @@ func (p *Page) agents() []section {
 		extra: "chat composer send enter ctrl newline send_key", control: p.choice("chat", "send_key", []string{"enter", "ctrl+enter"}, []string{"Enter", "Ctrl+Enter"}, !p.s.Chat.CtrlEnter)})
 	rows = append(rows, row{label: "Suggest next prompt", desc: "After a turn ends, an empty chat composer shows a predicted next message; Tab fills it in, Escape dismisses it. Each suggestion is one extra request to the chat's agent on its cheapest model, billed to the agent's plan, so it uses some of your usage. Never while the agent works, at most once per turn, never in a guarded tab.",
 		extra: "chat suggest_next suggestion predict prediction autocomplete next prompt tab plan usage", control: p.toggle("chat", "suggest_next", p.s.Chat.SuggestNext)})
-	awaySummary := "off"
-	if p.s.Chat.AwaySummary {
-		awaySummary = "on"
-	}
 	rows = append(rows, row{label: "Summaries", desc: "When you come back to a chat after 5 minutes or more and its agent worked meanwhile, a Since you left card above the box says how long you were away and what the log shows. On adds two lines from the chat's agent on its cheapest model, once per return: the state of the work and what it needs from you. It sends your last message and the agent's replies since you left, capped, with secrets redacted. Off shows the facts alone.",
-		extra: "chat away since you left summary summaries recap return away_summary", control: p.dropdown("chat", "away_summary", []string{"on", "off"}, []string{"On", "Off"}, awaySummary)})
+		extra: "chat away since you left summary summaries recap return away_summary", control: p.onOff("chat", "away_summary", p.s.Chat.AwaySummary)})
 	rows = append(rows, row{label: "Show cost", desc: "Next to each agent's tokens, what they would cost at the API's list prices. A subscription does not bill per token, so this is off by default.",
 		extra: "usage tokens cost price dollars show_cost", control: p.toggle("usage", "show_cost", p.s.ShowCost)})
 	rows = append(rows, row{label: "Guard workers", desc: "Turns the guard on in tabs an agent opens with pitwall worktree new: it denies their agents git push, gh pr merge, terraform apply and the like. A seatbelt, not a sandbox; see docs/usage.md.",

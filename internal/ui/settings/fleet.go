@@ -125,7 +125,12 @@ func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, w
 		}
 		f.show(format(v))
 	}
-	return p.stepperOf(table, k, v, step, def, func(n float64) {
+	if s, ok := p.pending[id]; ok { // a write still in flight
+		if n, ok := config.ParseNumber(s); ok {
+			v = n
+		}
+	}
+	return p.stepperOf(table, k, v, lo, hi, step, def, func(n float64) {
 		set(min(hi, max(lo, n)))
 	}, func(gtx gl.Context) gl.Dimensions {
 		th, e := p.th, &f.e
@@ -147,14 +152,14 @@ func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, w
 				p.err = numRange(name, format(lo), format(hi), whole)
 				f.show(format(v))
 			} else {
-				set(n)
+				p.pend(id, format(n), func() { set(n) })
 			}
 		} else if !focused || e.Text() == f.saved {
 			f.show(format(v))
 		}
 		f.focused = focused
 		g := gtx
-		g.Constraints = gl.Exact(image.Pt(gtx.Dp(56), gtx.Dp(28)))
+		g.Constraints = gl.Exact(image.Pt(gtx.Dp(56), p.ctl(gtx, 28)))
 		return gl.Center.Layout(g, func(gtx gl.Context) gl.Dimensions {
 			return e.Layout(gtx, th.Shaper, th.UIFont, th.Sp(theme.Body), colorOp(gtx, th.Fg), colorOp(gtx, theme.Mix(th.SurfaceElevated, th.Primary, 0.35)))
 		})

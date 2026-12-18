@@ -446,29 +446,14 @@ func TestDimInactivePanesSetting(t *testing.T) {
 		t.Fatal("missing Appearance > Panes > Dim inactive panes row")
 		return nil
 	}
-	const ddKey = "pick:appearance.dim_inactive_panes"
-	// Open the dropdown and pick On, then Off.
-	for _, tc := range []struct {
-		opt  string
-		want bool
-	}{
-		{"on", true},
-		{"off", false},
-	} {
+	// Click the switch on, then off.
+	for _, want := range []bool{true, false} {
 		r := findRow()
-		p.btn("dd:" + ddKey).Click()
+		p.btn("appearance.dim_inactive_panes").Click()
 		r.control(gtx)
-		if p.dd != ddKey {
-			t.Fatalf("after clicking dropdown, p.dd = %q, want %q", p.dd, ddKey)
-		}
-		p.btn(ddKey + ":" + tc.opt).Click()
-		r.control(gtx)
-		if p.dd != "" {
-			t.Fatalf("after picking %s, p.dd = %q, want closed", tc.opt, p.dd)
-		}
 		s, probs := config.LoadFile(path)
-		if len(probs) != 0 || s.DimInactivePanes != tc.want {
-			t.Fatalf("pick %s: DimInactivePanes=%v, want %v; probs=%v", tc.opt, s.DimInactivePanes, tc.want, probs)
+		if len(probs) != 0 || s.DimInactivePanes != want {
+			t.Fatalf("click: DimInactivePanes=%v, want %v; probs=%v", s.DimInactivePanes, want, probs)
 		}
 		p.s = s
 	}

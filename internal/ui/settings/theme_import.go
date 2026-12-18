@@ -4,19 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/config"
@@ -254,161 +250,27 @@ func (p *Page) importThemeBelow(gtx gl.Context) gl.Dimensions {
 }
 
 func (p *Page) ghosttyPicker(gtx gl.Context) gl.Dimensions {
-	th := p.th
-	c := p.btn("dd:" + ghosttyDD)
-	for c.Clicked(gtx) {
-		if p.dd == ghosttyDD {
-			p.dd = ""
-		} else {
-			p.dd, p.ddFocus, p.ddList.Position, p.conflict, p.rec = ghosttyDD, true, gl.Position{}, nil, slot{}
-			p.ddFilter.SetText("")
-		}
-	}
-	w, h := gtx.Dp(220), gtx.Dp(32)
-	d := c.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
-		border := th.Border
-		if c.Hovered() || p.dd == ghosttyDD {
-			border = theme.Mix(th.Border, th.Fg, 0.25)
-		}
-		if gtx.Focused(c) {
-			kit.FocusRing(gtx, th, image.Rect(0, 0, w, h), gtx.Dp(theme.RadiusControl))
-		}
-		rrect(gtx, border, image.Rect(0, 0, w, h), gtx.Dp(theme.RadiusControl))
-		rrect(gtx, th.SurfaceElevated, image.Rect(1, 1, w-1, h-1), gtx.Dp(theme.RadiusControl)-1)
-		g := gtx
-		g.Constraints.Max.X = w - gtx.Dp(40)
-		m := op.Record(gtx.Ops)
-		td := p.text(g, th.UIFont, th.Sp(theme.Body), th.Muted, fmt.Sprintf("Browse %d themes…", len(p.im.ghostty)))
-		call := m.Stop()
-		o := op.Offset(image.Pt(gtx.Dp(10), (h-td.Size.Y)/2)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		o.Pop()
-		is := gtx.Dp(14)
-		o = op.Offset(image.Pt(w-gtx.Dp(10)-is, (h-is)/2)).Push(gtx.Ops)
-		icon(gtx, th.Muted, is, chevronGlyph)
-		o.Pop()
-		defer clip.Rect{Max: image.Pt(w, h)}.Push(gtx.Ops).Pop()
-		pointer.CursorPointer.Add(gtx.Ops)
-		return gl.Dimensions{Size: image.Pt(w, h)}
-	})
-	if p.dd == ghosttyDD {
-		p.ghosttyPopover(gtx, w, h)
-	}
-	return d
-}
-
-func (p *Page) ghosttyPopover(gtx gl.Context, w, top int) {
-	th := p.th
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &p.ddTag, Kinds: pointer.Press})
-		if !ok {
-			break
-		}
-		if _, ok := ev.(pointer.Event); ok {
-			p.dd = ""
-		}
-	}
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: &p.ddPanel, Kinds: pointer.Press}); !ok {
-			break
-		}
-	}
-	q := strings.ToLower(strings.TrimSpace(p.ddFilter.Text()))
-	var shown []string
-	for _, name := range p.im.ghostty {
-		if strings.Contains(strings.ToLower(name), q) {
-			shown = append(shown, name)
-		}
-	}
-	pick := func(name string) {
-		p.dd = ""
-		p.runThemeImport(name)
-		gtx.Execute(op.InvalidateCmd{})
-	}
-	p.ddFilter.SingleLine, p.ddFilter.Submit = true, true
-	for {
-		ev, ok := p.ddFilter.Update(gtx)
-		if !ok {
-			break
-		}
-		switch ev.(type) {
-		case widget.ChangeEvent:
-			p.ddList.Position = gl.Position{}
-		case widget.SubmitEvent:
-			if len(shown) > 0 {
-				pick(shown[0])
-			}
-		}
-	}
-	for i, name := range shown {
-		if i > 400 {
-			break
-		}
-		for p.btn("ghostty:" + name).Clicked(gtx) {
-			pick(name)
-		}
-	}
-	if p.dd != ghosttyDD {
-		return
-	}
-	if p.ddFocus {
-		p.ddFocus = false
-		gtx.Execute(key.FocusCmd{Tag: &p.ddFilter})
-	}
-
-	m := op.Record(gtx.Ops)
-	bg := clip.Rect{Min: image.Pt(-1<<14, -1<<14), Max: image.Pt(1<<14, 1<<14)}.Push(gtx.Ops)
-	event.Op(gtx.Ops, &p.ddTag)
-	bg.Pop()
-	itemH, pad := gtx.Dp(28), gtx.Dp(6)
-	listH := min(gtx.Dp(260), max(1, len(shown))*itemH)
-	panel := image.Rect(0, 0, max(w, gtx.Dp(260)), pad+gtx.Dp(32)+pad+listH+pad)
-	o := op.Offset(image.Pt(0, top+gtx.Dp(4))).Push(gtx.Ops)
-	kit.Surface(gtx, panel, gtx.Dp(theme.RadiusPopover), kit.Floating, th.BorderStrong, th.SurfaceElevated)
-	pa := clip.Rect(panel).Push(gtx.Ops)
-	event.Op(gtx.Ops, &p.ddPanel)
-	pa.Pop()
-
-	fo := op.Offset(image.Pt(pad, pad)).Push(gtx.Ops)
-	fg := gtx
-	fg.Constraints = gl.Exact(image.Pt(panel.Dx()-2*pad, gtx.Dp(32)))
-	p.field(fg, &p.ddFilter, "Filter Ghostty themes", true)
-	fo.Pop()
-
-	lo := op.Offset(image.Pt(pad, pad+gtx.Dp(32)+pad)).Push(gtx.Ops)
-	lg := gtx
-	lg.Constraints = gl.Exact(image.Pt(panel.Dx()-2*pad, listH))
-	cl := clip.Rect{Max: lg.Constraints.Max}.Push(gtx.Ops)
-	if len(shown) == 0 {
-		gl.Center.Layout(lg, func(gtx gl.Context) gl.Dimensions {
-			return p.text(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, "No Ghostty theme matches")
-		})
-	} else {
-		p.ddList.Axis = gl.Vertical
-		p.ddList.Layout(lg, min(len(shown), 401), func(gtx gl.Context, i int) gl.Dimensions {
-			name := shown[i]
-			c := p.btn("ghostty:" + name)
-			return c.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
-				sz := image.Pt(gtx.Constraints.Max.X, itemH)
-				if c.Hovered() {
-					rrect(gtx, theme.Mix(th.SurfaceElevated, th.Fg, 0.06), image.Rectangle{Max: sz}, gtx.Dp(4))
+	return p.richDropdown(ghosttyDD, dropdownSpec{
+		triggerW: 220, popW: 260, maxHeight: 260, search: true,
+		placeholder: "Filter Ghostty themes", empty: "No Ghostty theme matches",
+		trigger: func(gtx gl.Context, maxW int) gl.Dimensions {
+			gtx.Constraints.Max.X = maxW
+			return p.text(gtx, p.th.UIFont, p.th.Sp(theme.Body), p.th.Muted, fmt.Sprintf("Browse %d themes…", len(p.im.ghostty)))
+		},
+		open: func(q string) ([]kit.DropdownItem, int, func(int)) {
+			q = strings.ToLower(q)
+			var shown []string
+			var items []kit.DropdownItem
+			for _, name := range p.im.ghostty {
+				if strings.Contains(strings.ToLower(name), q) {
+					shown = append(shown, name)
+					items = append(items, kit.DropdownItem{Btn: p.btn("ghostty:" + name), Label: name})
 				}
-				g := gtx
-				g.Constraints.Max.X = sz.X - gtx.Dp(16)
-				mm := op.Record(gtx.Ops)
-				d := p.text(g, th.UIFont, th.Sp(theme.Body), th.Fg, name)
-				call := mm.Stop()
-				oo := op.Offset(image.Pt(gtx.Dp(8), (itemH-d.Size.Y)/2)).Push(gtx.Ops)
-				call.Add(gtx.Ops)
-				oo.Pop()
-				defer clip.Rect{Max: sz}.Push(gtx.Ops).Pop()
-				pointer.CursorPointer.Add(gtx.Ops)
-				return gl.Dimensions{Size: sz}
-			})
-		})
-	}
-	cl.Pop()
-	lo.Pop()
-	o.Pop()
-	op.Defer(gtx.Ops, m.Stop())
+			}
+			return items, -1, func(i int) {
+				p.runThemeImport(shown[i])
+				gtx.Execute(op.InvalidateCmd{})
+			}
+		},
+	})(gtx)
 }

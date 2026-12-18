@@ -4,17 +4,12 @@ import (
 	"image"
 	"image/color"
 	"strings"
-	"time"
 
 	"gioui.org/font"
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
@@ -176,65 +171,59 @@ func (p *Page) followSystemToggle() gl.Widget {
 // and theme_dark.
 func (p *Page) themePicker(k, cur, def string) gl.Widget {
 	ddKey := "theme:" + k
-	return func(gtx gl.Context) gl.Dimensions {
-		th := p.th
-		id := "dd:" + ddKey
-		c := p.btn(id)
-		for c.Clicked(gtx) {
-			if p.dd == ddKey {
-				p.dd = ""
-			} else {
-				p.dd, p.ddList.Position, p.conflict, p.rec = ddKey, gl.Position{}, nil, slot{}
+	id := "dd:" + ddKey
+	dd := p.richDropdown(ddKey, dropdownSpec{
+		triggerW: 240, maxHeight: 300,
+		trigger: func(gtx gl.Context, maxW int) gl.Dimensions {
+			th := p.th
+			x, h := 0, p.ctl(gtx, 32)
+			if t := p.findNamedTheme(cur); t != nil {
+				sw := gtx.Dp(16)
+				o := op.Offset(image.Pt(0, (h-sw)/2)).Push(gtx.Ops)
+				themeSwatch(gtx, t.Theme, sw, th.Border)
+				o.Pop()
+				x = sw + gtx.Dp(8)
 			}
-		}
+			g := gtx
+			g.Constraints.Max.X = max(0, maxW-x)
+			m := op.Record(gtx.Ops)
+			td := p.text(g, th.UIFont, th.Sp(theme.Body), th.Fg, cur)
+			call := m.Stop()
+			o := op.Offset(image.Pt(x, (h-td.Size.Y)/2)).Push(gtx.Ops)
+			call.Add(gtx.Ops)
+			o.Pop()
+			return gl.Dimensions{Size: image.Pt(x+td.Size.X, h)}
+		},
+		open: func(string) ([]kit.DropdownItem, int, func(int)) {
+			th, sel := p.th, -1
+			items := make([]kit.DropdownItem, len(p.themes))
+			for i, t := range p.themes {
+				items[i] = kit.DropdownItem{Btn: p.btn("themeopt:" + k + ":" + t.Name), Label: t.Name,
+					Icon: func(gtx gl.Context, size int) gl.Dimensions {
+						themeSwatch(gtx, t.Theme, size, th.Border)
+						return gl.Dimensions{Size: image.Pt(size, size)}
+					}}
+				if t.Custom {
+					items[i].Detail = "custom"
+				}
+				if t.Name == cur {
+					sel = i
+				}
+			}
+			return items, sel, func(i int) {
+				if name := p.themes[i].Name; name == def {
+					p.save("appearance", k, nil)
+				} else {
+					p.saveValue("appearance", k, config.Quote(name))
+				}
+			}
+		},
+	})
+	return func(gtx gl.Context) gl.Dimensions {
 		for p.btn(id + "reset").Clicked(gtx) {
 			p.save("appearance", k, nil)
 		}
-		curTheme := p.findNamedTheme(cur)
-		return hstack(gtx, 4,
-			p.resetSlot(id+"reset", cur != def),
-			func(gtx gl.Context) gl.Dimensions {
-				w, h := gtx.Dp(240), gtx.Dp(32)
-				d := c.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
-					border := th.Border
-					if c.Hovered() || p.dd == ddKey {
-						border = theme.Mix(th.Border, th.Fg, 0.25)
-					}
-					if gtx.Focused(c) {
-						kit.FocusRing(gtx, th, image.Rect(0, 0, w, h), gtx.Dp(theme.RadiusControl))
-					}
-					rrect(gtx, border, image.Rect(0, 0, w, h), gtx.Dp(theme.RadiusControl))
-					rrect(gtx, th.SurfaceElevated, image.Rect(1, 1, w-1, h-1), gtx.Dp(theme.RadiusControl)-1)
-					x := gtx.Dp(10)
-					if curTheme != nil {
-						sw := gtx.Dp(16)
-						o := op.Offset(image.Pt(x, (h-sw)/2)).Push(gtx.Ops)
-						themeSwatch(gtx, curTheme.Theme, sw, th.Border)
-						o.Pop()
-						x += sw + gtx.Dp(8)
-					}
-					g := gtx
-					g.Constraints.Max.X = max(0, w-x-gtx.Dp(30))
-					m := op.Record(gtx.Ops)
-					td := p.text(g, th.UIFont, th.Sp(theme.Body), th.Fg, cur)
-					call := m.Stop()
-					o := op.Offset(image.Pt(x, (h-td.Size.Y)/2)).Push(gtx.Ops)
-					call.Add(gtx.Ops)
-					o.Pop()
-					is := gtx.Dp(14)
-					o = op.Offset(image.Pt(w-gtx.Dp(10)-is, (h-is)/2)).Push(gtx.Ops)
-					icon(gtx, th.Muted, is, chevronGlyph)
-					o.Pop()
-					defer clip.Rect{Max: image.Pt(w, h)}.Push(gtx.Ops).Pop()
-					pointer.CursorPointer.Add(gtx.Ops)
-					return gl.Dimensions{Size: image.Pt(w, h)}
-				})
-				if p.dd == ddKey {
-					p.themePopover(gtx, k, cur, def, w, h)
-				}
-				return d
-			},
-		)
+		return hstack(gtx, 4, p.resetSlot(id+"reset", cur != def), dd)
 	}
 }
 
@@ -261,297 +250,49 @@ func themeSwatch(gtx gl.Context, t config.Theme, sz int, border color.NRGBA) {
 	rrect(gtx, hex(t.Colors.Primary), image.Rectangle{Min: c, Max: c.Add(image.Pt(dot, dot))}, dot/2)
 }
 
-func (p *Page) themePopover(gtx gl.Context, k, cur, def string, w, top int) {
-	th := p.th
-	ddKey := "theme:" + k
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &p.ddTag, Kinds: pointer.Press})
-		if !ok {
-			break
-		}
-		if _, ok := ev.(pointer.Event); ok {
-			p.dd = ""
-		}
-	}
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: &p.ddPanel, Kinds: pointer.Press}); !ok {
-			break
-		}
-	}
-	pick := func(name string) {
-		if name == def {
-			p.save("appearance", k, nil)
-		} else {
-			p.saveValue("appearance", k, config.Quote(name))
-		}
-		p.dd = ""
-	}
-	for _, t := range p.themes {
-		for p.btn("themeopt:" + k + ":" + t.Name).Clicked(gtx) {
-			pick(t.Name)
-		}
-	}
-	if p.dd != ddKey {
-		return
-	}
-
-	m := op.Record(gtx.Ops)
-	bg := clip.Rect{Min: image.Pt(-1<<14, -1<<14), Max: image.Pt(1<<14, 1<<14)}.Push(gtx.Ops)
-	event.Op(gtx.Ops, &p.ddTag)
-	bg.Pop()
-	itemH, pad := gtx.Dp(30), gtx.Dp(6)
-	listH := min(gtx.Dp(300), max(1, len(p.themes))*itemH)
-	panel := image.Rect(0, 0, max(w, gtx.Dp(240)), 2*pad+listH)
-	o := op.Offset(image.Pt(0, top+gtx.Dp(4))).Push(gtx.Ops)
-	kit.Surface(gtx, panel, gtx.Dp(theme.RadiusPopover), kit.Floating, th.BorderStrong, th.SurfaceElevated)
-	pa := clip.Rect(panel).Push(gtx.Ops)
-	event.Op(gtx.Ops, &p.ddPanel)
-	pa.Pop()
-
-	lo := op.Offset(image.Pt(pad, pad)).Push(gtx.Ops)
-	lg := gtx
-	lg.Constraints = gl.Exact(image.Pt(panel.Dx()-2*pad, listH))
-	cl := clip.Rect{Max: lg.Constraints.Max}.Push(gtx.Ops)
-	p.ddList.Axis = gl.Vertical
-	p.ddList.Layout(lg, len(p.themes), func(gtx gl.Context, i int) gl.Dimensions {
-		t := p.themes[i]
-		c := p.btn("themeopt:" + k + ":" + t.Name)
-		return c.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
-			sz := image.Pt(gtx.Constraints.Max.X, itemH)
-			if t.Name == cur {
-				rrect(gtx, th.SelectedBg, image.Rectangle{Max: sz}, gtx.Dp(4))
-			} else if c.Hovered() {
-				rrect(gtx, theme.Mix(th.SurfaceElevated, th.Fg, 0.06), image.Rectangle{Max: sz}, gtx.Dp(4))
-			}
-			sw := gtx.Dp(16)
-			x := gtx.Dp(8)
-			oo := op.Offset(image.Pt(x, (itemH-sw)/2)).Push(gtx.Ops)
-			themeSwatch(gtx, t.Theme, sw, th.Border)
-			oo.Pop()
-			x += sw + gtx.Dp(8)
-			right := gtx.Dp(8)
-			if t.Name == cur {
-				is := gtx.Dp(14)
-				oo := op.Offset(image.Pt(sz.X-right-is, (itemH-is)/2)).Push(gtx.Ops)
-				icon(gtx, th.Primary, is, checkGlyph)
-				oo.Pop()
-				right += is + gtx.Dp(6)
-			}
-			if t.Custom {
-				mm := op.Record(gtx.Ops)
-				td := p.text(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, "custom")
-				call := mm.Stop()
-				oo := op.Offset(image.Pt(sz.X-right-td.Size.X, (itemH-td.Size.Y)/2)).Push(gtx.Ops)
-				call.Add(gtx.Ops)
-				oo.Pop()
-				right += td.Size.X + gtx.Dp(6)
-			}
-			g := gtx
-			g.Constraints.Max.X = max(0, sz.X-x-right)
-			f := th.UIFont
-			if t.Name == cur {
-				f = weight(f, font.Medium)
-			}
-			mm := op.Record(gtx.Ops)
-			d := p.text(g, f, th.Sp(theme.Body), th.Fg, t.Name)
-			call := mm.Stop()
-			oo = op.Offset(image.Pt(x, (itemH-d.Size.Y)/2)).Push(gtx.Ops)
-			call.Add(gtx.Ops)
-			oo.Pop()
-			defer clip.Rect{Max: sz}.Push(gtx.Ops).Pop()
-			pointer.CursorPointer.Add(gtx.Ops)
-			return gl.Dimensions{Size: sz}
-		})
-	})
-	cl.Pop()
-	lo.Pop()
-	o.Pop()
-	op.Defer(gtx.Ops, m.Stop())
-}
-
 // fontPicker is a dropdown of installed families with a filter field.
 func (p *Page) fontPicker(k, cur, def string) gl.Widget {
-	return func(gtx gl.Context) gl.Dimensions {
-		th := p.th
-		id := "dd:" + k
-		c := p.btn(id)
-		for c.Clicked(gtx) {
-			if p.dd == k {
-				p.dd = ""
-			} else {
-				p.dd, p.ddFocus, p.ddList.Position, p.conflict, p.rec = k, true, gl.Position{}, nil, slot{}
-				p.ddFilter.SetText("")
+	id := "dd:" + k
+	dd := p.richDropdown(k, dropdownSpec{
+		triggerW: 240, popW: 280, maxHeight: 280, search: true, placeholder: "Filter fonts",
+		trigger: func(gtx gl.Context, maxW int) gl.Dimensions {
+			gtx.Constraints.Max.X = maxW
+			return p.text(gtx, p.th.UIFont, p.th.Sp(theme.Body), p.th.Fg, cur)
+		},
+		open: func(q string) ([]kit.DropdownItem, int, func(int)) {
+			fams := families(nil)
+			p.ddKit.Empty = "No installed font matches"
+			if fams == nil {
+				p.ddKit.Empty = "Reading installed fonts…"
+				p.ddInvalidate = true
 			}
-		}
+			q = strings.ToLower(q)
+			var shown []string
+			var items []kit.DropdownItem
+			sel := -1
+			for _, f := range fams {
+				if !strings.Contains(strings.ToLower(f), q) {
+					continue
+				}
+				if strings.EqualFold(f, cur) {
+					sel = len(items)
+				}
+				shown = append(shown, f)
+				items = append(items, kit.DropdownItem{Btn: p.btn("font:" + f), Label: f})
+			}
+			return items, sel, func(i int) {
+				if f := shown[i]; strings.EqualFold(f, def) {
+					p.save("font", k, nil)
+				} else {
+					p.saveValue("font", k, config.Quote(f))
+				}
+			}
+		},
+	})
+	return func(gtx gl.Context) gl.Dimensions {
 		for p.btn(id + "reset").Clicked(gtx) {
 			p.save("font", k, nil)
 		}
-		return hstack(gtx, 4,
-			p.resetSlot(id+"reset", !strings.EqualFold(cur, def)),
-			func(gtx gl.Context) gl.Dimensions {
-				w, h := gtx.Dp(240), gtx.Dp(32)
-				d := kit.Clickable(gtx, c, func(gtx gl.Context) gl.Dimensions {
-					border := th.Border
-					if c.Hovered() || p.dd == k {
-						border = theme.Mix(th.Border, th.Fg, 0.25)
-					}
-					if gtx.Focused(c) {
-						kit.FocusRing(gtx, th, image.Rect(0, 0, w, h), gtx.Dp(theme.RadiusControl))
-					}
-					rrect(gtx, border, image.Rect(0, 0, w, h), gtx.Dp(6))
-					rrect(gtx, th.SurfaceElevated, image.Rect(1, 1, w-1, h-1), gtx.Dp(6)-1)
-					g := gtx
-					g.Constraints.Max.X = w - gtx.Dp(40)
-					m := op.Record(gtx.Ops)
-					td := p.text(g, th.UIFont, p.th.Sp(theme.Body), th.Fg, cur)
-					call := m.Stop()
-					o := op.Offset(image.Pt(gtx.Dp(10), (h-td.Size.Y)/2)).Push(gtx.Ops)
-					call.Add(gtx.Ops)
-					o.Pop()
-					is := gtx.Dp(14)
-					o = op.Offset(image.Pt(w-gtx.Dp(10)-is, (h-is)/2)).Push(gtx.Ops)
-					icon(gtx, th.Muted, is, chevronGlyph)
-					o.Pop()
-					return gl.Dimensions{Size: image.Pt(w, h)}
-				})
-				if p.dd == k {
-					p.popover(gtx, k, cur, def, w, h)
-				}
-				return d
-			},
-		)
+		return hstack(gtx, 4, p.resetSlot(id+"reset", !strings.EqualFold(cur, def)), dd)
 	}
-}
-
-// popover draws the open dropdown over everything, below its trigger. A
-// press outside it closes it.
-func (p *Page) popover(gtx gl.Context, k, cur, def string, w, top int) {
-	th := p.th
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &p.ddTag, Kinds: pointer.Press})
-		if !ok {
-			break
-		}
-		if _, ok := ev.(pointer.Event); ok {
-			p.dd = ""
-		}
-	}
-	for {
-		_, ok := gtx.Event(pointer.Filter{Target: &p.ddPanel, Kinds: pointer.Press})
-		if !ok {
-			break
-		}
-	}
-	fams := families(nil)
-	q := strings.ToLower(strings.TrimSpace(p.ddFilter.Text()))
-	var shown []string
-	for _, f := range fams {
-		if strings.Contains(strings.ToLower(f), q) {
-			shown = append(shown, f)
-		}
-	}
-	pick := func(f string) {
-		if strings.EqualFold(f, def) {
-			p.save("font", k, nil)
-		} else {
-			p.saveValue("font", k, config.Quote(f))
-		}
-		p.dd = ""
-	}
-	p.ddFilter.SingleLine, p.ddFilter.Submit = true, true
-	for {
-		ev, ok := p.ddFilter.Update(gtx)
-		if !ok {
-			break
-		}
-		switch ev.(type) {
-		case widget.ChangeEvent:
-			p.ddList.Position = gl.Position{}
-		case widget.SubmitEvent:
-			if len(shown) > 0 {
-				pick(shown[0])
-			}
-		}
-	}
-	for i, f := range shown {
-		if i > 400 {
-			break
-		}
-		for p.btn("font:" + f).Clicked(gtx) {
-			pick(f)
-		}
-	}
-	if p.dd == "" {
-		return
-	}
-	if p.ddFocus {
-		p.ddFocus = false
-		gtx.Execute(key.FocusCmd{Tag: &p.ddFilter})
-	}
-
-	m := op.Record(gtx.Ops)
-	bg := clip.Rect{Min: image.Pt(-1<<14, -1<<14), Max: image.Pt(1<<14, 1<<14)}.Push(gtx.Ops)
-	event.Op(gtx.Ops, &p.ddTag)
-	bg.Pop()
-	itemH, pad := gtx.Dp(28), gtx.Dp(6)
-	listH := min(gtx.Dp(280), max(1, len(shown))*itemH)
-	panel := image.Rect(0, 0, w+gtx.Dp(40), pad+gtx.Dp(32)+pad+listH+pad)
-	o := op.Offset(image.Pt(0, top+gtx.Dp(4))).Push(gtx.Ops)
-	kit.Surface(gtx, panel, gtx.Dp(theme.RadiusPopover), kit.Floating, theme.Mix(th.SurfaceElevated, th.Fg, 0.1), th.SurfaceElevated)
-	pa := clip.Rect(panel).Push(gtx.Ops)
-	event.Op(gtx.Ops, &p.ddPanel) // the panel takes presses the backdrop would
-	pa.Pop()
-
-	fo := op.Offset(image.Pt(pad, pad)).Push(gtx.Ops)
-	fg := gtx
-	fg.Constraints = gl.Exact(image.Pt(panel.Dx()-2*pad, gtx.Dp(32)))
-	p.field(fg, &p.ddFilter, "Filter fonts", true)
-	fo.Pop()
-
-	lo := op.Offset(image.Pt(pad, pad+gtx.Dp(32)+pad)).Push(gtx.Ops)
-	lg := gtx
-	lg.Constraints = gl.Exact(image.Pt(panel.Dx()-2*pad, listH))
-	cl := clip.Rect{Max: lg.Constraints.Max}.Push(gtx.Ops)
-	switch {
-	case fams == nil:
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(150 * time.Millisecond)})
-		gl.Center.Layout(lg, func(gtx gl.Context) gl.Dimensions {
-			return p.text(gtx, th.UIFont, p.th.Sp(theme.Small), th.Muted, "Reading installed fonts…")
-		})
-	case len(shown) == 0:
-		gl.Center.Layout(lg, func(gtx gl.Context) gl.Dimensions {
-			return p.text(gtx, th.UIFont, p.th.Sp(theme.Small), th.Muted, "No installed font matches")
-		})
-	default:
-		p.ddList.Axis = gl.Vertical
-		p.ddList.Layout(lg, min(len(shown), 401), func(gtx gl.Context, i int) gl.Dimensions {
-			f := shown[i]
-			c := p.btn("font:" + f)
-			return kit.Clickable(gtx, c, func(gtx gl.Context) gl.Dimensions {
-				sz := image.Pt(gtx.Constraints.Max.X, itemH)
-				if c.Hovered() {
-					rrect(gtx, theme.Mix(th.SurfaceElevated, th.Fg, 0.06), image.Rectangle{Max: sz}, gtx.Dp(4))
-				}
-				g := gtx
-				g.Constraints.Max.X = sz.X - gtx.Dp(36)
-				mm := op.Record(gtx.Ops)
-				d := p.text(g, th.UIFont, p.th.Sp(theme.Body), th.Fg, f)
-				call := mm.Stop()
-				oo := op.Offset(image.Pt(gtx.Dp(8), (itemH-d.Size.Y)/2)).Push(gtx.Ops)
-				call.Add(gtx.Ops)
-				oo.Pop()
-				if strings.EqualFold(f, cur) {
-					is := gtx.Dp(14)
-					oo := op.Offset(image.Pt(sz.X-gtx.Dp(8)-is, (itemH-is)/2)).Push(gtx.Ops)
-					icon(gtx, th.Primary, is, checkGlyph)
-					oo.Pop()
-				}
-				return gl.Dimensions{Size: sz}
-			})
-		})
-	}
-	cl.Pop()
-	lo.Pop()
-	o.Pop()
-	op.Defer(gtx.Ops, m.Stop())
 }

@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"image/color"
 	"testing"
 
 	"gioui.org/io/input"
@@ -37,5 +38,18 @@ func TestSwitchTouchAreaAndSemantics(t *testing.T) {
 		if !found {
 			t.Fatal("switch has no Switch semantic role")
 		}
+	}
+}
+
+// TestSwitchKnob: the on knob is the theme's OnPrimary, not white, so a
+// light Primary keeps it readable.
+func TestSwitchKnob(t *testing.T) {
+	th := theme.Dark()
+	th.OnPrimary = color.NRGBA{A: 0xff}
+	if got := switchKnob(th, true); got != th.OnPrimary {
+		t.Fatalf("on knob %v, want OnPrimary %v", got, th.OnPrimary)
+	}
+	if got := switchKnob(th, false); got != th.Muted {
+		t.Fatalf("off knob %v, want Muted", got)
 	}
 }
