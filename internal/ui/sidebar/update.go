@@ -317,6 +317,12 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 				}
 			}
 		}
+		if s.menuItem[actMoveWorktree].Clicked(gtx) && s.Moves {
+			if ws := v.st.Workspace(id); ws != nil && MoveSource(v.st, *ws, s.Pane) != "" {
+				s.events = append(s.events, MoveToWorktree{WorkspaceID: id})
+				s.closeMenus()
+			}
+		}
 		if s.menuItem[actNewBelow].Clicked(gtx) {
 			s.events = append(s.events, NewTab{After: id})
 			s.closeMenus()

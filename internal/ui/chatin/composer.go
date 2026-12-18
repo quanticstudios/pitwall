@@ -194,6 +194,9 @@ type Env struct {
 	CacheExpires time.Time
 	CacheHour    bool
 	Recap        bool
+	// Handoff makes the context meter a button whose popover offers
+	// Continue in fresh thread (proto.ChatHandoff).
+	Handoff bool
 }
 
 type imageRead struct {
@@ -996,6 +999,13 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 	if c.modeBtn.Clicked(gtx) {
 		c.toggle(gtx.Now, &c.modeBtn)
 	}
+	if c.meterBtn.Clicked(gtx) && env.Handoff {
+		c.toggle(gtx.Now, &c.meterBtn)
+	}
+	if c.menu && c.which == &c.meterBtn && c.click("fresh-thread").Clicked(gtx) {
+		c.out = append(c.out, proto.ChatHandoff{Chat: env.Chat})
+		c.setMenu(gtx.Now, false)
+	}
 	if c.modelBtn.Clicked(gtx) {
 		if c.modelMenuOpen() {
 			c.setMenu(gtx.Now, false)
@@ -1434,22 +1444,35 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 		}
 		// The chips take what the buttons leave, cut at its edge, so Send
 		// stays in a narrow or large-text chat.
+		var chipsW int
+		var meterSize image.Point
 		chips := func(gtx layout.Context) layout.Dimensions {
+			chipsW = gtx.Constraints.Max.X
 			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 			gtx.Constraints.Min.X = 0
 			d := layout.Flex{Alignment: layout.Middle}.Layout(gtx, left...)
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, d.Size.Y)}
 		}
+		// The meter's popover opens from it: the chips take the row's
+		// left, so the meter starts where they end.
+		defer func() {
+			if meterSize.X > 0 {
+				x := gtx.Dp(theme.SpaceS) + chipsW
+				y := c.barY + (rowH-meterSize.Y)/2
+				c.anchors[&c.meterBtn] = image.Rectangle{Min: image.Pt(x, y), Max: image.Pt(x, y).Add(meterSize)}
+			}
+		}()
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, chips),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				var d layout.Dimensions
 				if metered {
-					return c.meter(gtx, th, used, total)
+					d = c.meter(gtx, th, used, total)
+				} else if win, ok := meterWindow(env.Snap.Usage); ok {
+					d = c.meterUnknown(gtx, th, win)
 				}
-				if win, ok := meterWindow(env.Snap.Usage); ok {
-					return c.meterUnknown(gtx, th, win)
-				}
-				return layout.Dimensions{}
+				meterSize = d.Size
+				return d
 			}),
 			layout.Rigid(layout.Spacer{Width: theme.SpaceXS}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1656,6 +1679,36 @@ func (c *Composer) meter(gtx layout.Context, th *theme.Theme, used, total int64)
 		)
 	})
 	return d
+}
+
+// meterMenu is the context meter's popover: the reading its hover card
+// shows, then Continue in fresh thread, in the meter's warning or danger
+// color once the context fills.
+func (c *Composer) meterMenu(gtx layout.Context, th *theme.Theme, env Env) layout.Dimensions {
+	line := func(f font.Font, size unit.Sp, col color.NRGBA, s string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: theme.SpaceS, Right: theme.SpaceS, Bottom: theme.Space2XS}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return text(gtx, th, f, size, col, s)
+			})
+		})
+	}
+	kids := []layout.FlexChild{line(medium(th.UIFont), th.Sp(theme.Small), th.Muted, "Context")}
+	col := th.Fg
+	if used, total, ok := Meter(env.Snap.Usage); ok {
+		kids = append(kids, line(th.UIFont, th.Sp(theme.Body), th.Fg, Tokens(used)+" of "+Tokens(total)+" tokens, "+itoa(Percent(used, total))+"%"))
+		switch Level(used, total) {
+		case MeterWarning:
+			col = th.Readable(th.Yellow, th.SurfaceElevated)
+		case MeterDanger:
+			col = th.Readable(th.Red, th.SurfaceElevated)
+		}
+	} else if win, ok := meterWindow(env.Snap.Usage); ok {
+		kids = append(kids, line(th.UIFont, th.Sp(theme.Body), th.Fg, "Updated on next reply"), line(th.UIFont, th.Sp(theme.Small), th.Muted, Tokens(win)+" window"))
+	}
+	kids = append(kids, layout.Rigid(layout.Spacer{Height: theme.SpaceXS}.Layout), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return iconMenuRow(gtx, th, c.click("fresh-thread"), "rotate-ccw", "Continue in fresh thread", col, false)
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 }
 
 // meterUnknown is the context meter when the window is known but the
@@ -1875,13 +1928,15 @@ func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float
 		pw = gtx.Dp(220)
 	case &c.stashBtn:
 		pw = gtx.Dp(400)
+	case &c.meterBtn:
+		pw = gtx.Dp(260)
 	}
 	if c.cardSize.X > 0 {
 		pw = min(pw, c.cardSize.X)
 	}
 	pg := gtx
 	pg.Constraints = layout.Constraints{Min: image.Pt(pw, 0), Max: image.Pt(pw, gtx.Constraints.Max.Y)}
-	isModel := c.which == &c.modelBtn || (c.which != &c.attachBtn && c.which != &c.modeBtn && c.which != &c.stashBtn)
+	isModel := c.which == &c.modelBtn || (c.which != &c.attachBtn && c.which != &c.modeBtn && c.which != &c.stashBtn && c.which != &c.meterBtn)
 	rec := op.Record(gtx.Ops)
 	var d layout.Dimensions
 	var modeBtnRect image.Rectangle
@@ -1897,6 +1952,8 @@ func (c *Composer) popover(gtx layout.Context, th *theme.Theme, env Env, t float
 				return c.modeMenuRows(gtx, th, env, curMode, false, 0)
 			case &c.stashBtn:
 				return c.stashMenu(gtx, th)
+			case &c.meterBtn:
+				return c.meterMenu(gtx, th, env)
 			}
 			return layout.Dimensions{}
 		})

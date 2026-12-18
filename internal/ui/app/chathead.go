@@ -46,6 +46,7 @@ const (
 // bar in the terminal view.
 type chatHead struct {
 	term, panel, more, back, aide widget.Clickable
+	move, fresh, handoff          widget.Clickable // the more menu's Move to worktree, fresh thread and Hand off
 	files                         widget.Clickable // the chat's Files and Changes panel
 	servers                       widget.Clickable // its Servers view, while the tab runs one
 	menu                          bool             // the more menu is open
@@ -170,12 +171,35 @@ func withKey(what, key string) string {
 // the Claude mark, the title, the branch, and Terminal, the agent panel
 // and a more menu with Open in aide when aide is installed.
 func (u *ui) layoutChatHead(gtx gl.Context, st *model.State, ws *model.Workspace) int {
-	return u.chatStrip(gtx, &u.chatHead, ws, findChat(st, ws.Chat), func() { u.toggleChatTerminal(st, ws) })
+	return u.chatStrip(gtx, st, &u.chatHead, ws, findChat(st, ws.Chat), func() { u.toggleChatTerminal(st, ws) })
+}
+
+// headItem is a row of the chat header's more menu.
+type headItem struct {
+	c    *widget.Clickable
+	text string
+}
+
+// headItems are the more menu's rows for chat c in tab ws: Move to
+// worktree, Continue in fresh thread and Hand off when the daemon takes
+// them for c, then Open in aide when aide is installed.
+func (u *ui) headItems(st *model.State, h *chatHead, ws *model.Workspace, c *model.Chat, aide bool) []headItem {
+	var items []headItem
+	if c != nil && u.moveSource(st, ws, c.ID) == c.ID {
+		items = append(items, headItem{&h.move, "Move to worktree…"})
+	}
+	if c != nil && u.handoffSource(st, ws, c.ID) == c.ID {
+		items = append(items, headItem{&h.fresh, "Continue in fresh thread"}, headItem{&h.handoff, "Hand off…"})
+	}
+	if aide {
+		items = append(items, headItem{&h.aide, "Open in aide"})
+	}
+	return items
 }
 
 // chatStrip is layoutChatHead's strip with header state h, for chat c in
 // tab ws, where Terminal runs toggle: a chat tab's, or a pane chat's.
-func (u *ui) chatStrip(gtx gl.Context, h *chatHead, ws *model.Workspace, c *model.Chat, toggle func()) int {
+func (u *ui) chatStrip(gtx gl.Context, st *model.State, h *chatHead, ws *model.Workspace, c *model.Chat, toggle func()) int {
 	for h.term.Clicked(gtx) {
 		toggle()
 	}
@@ -225,7 +249,21 @@ func (u *ui) chatStrip(gtx gl.Context, h *chatHead, ws *model.Workspace, c *mode
 		h.setMenu(false, gtx.Now)
 		openAide(findAide())
 	}
-	aide := curHost() == "" && findAide() != nil
+	if c != nil {
+		for h.move.Clicked(gtx) {
+			h.setMenu(false, gtx.Now)
+			u.openMove(st, ws.ID, c.ID)
+		}
+		for h.fresh.Clicked(gtx) {
+			h.setMenu(false, gtx.Now)
+			u.freshThread(st, ws.ID, c.ID)
+		}
+		for h.handoff.Clicked(gtx) {
+			h.setMenu(false, gtx.Now)
+			u.openHandoff(st, ws.ID, c.ID)
+		}
+	}
+	items := u.headItems(st, h, ws, c, curHost() == "" && findAide() != nil)
 	title := tabTitle(*ws)
 	// A pane chat's agent runs in its pane, so it has a terminal whatever
 	// the agent.
@@ -409,7 +447,7 @@ func (u *ui) chatStrip(gtx gl.Context, h *chatHead, ws *model.Workspace, c *mode
 			})
 		})
 	}))
-	if aide {
+	if len(items) > 0 {
 		kids = append(kids, after(gl.Spacer{Width: theme.SpaceS}.Layout), after(func(gtx gl.Context) gl.Dimensions {
 			return kit.IconButton(gtx, th, &h.more, kit.Ghost, kit.Medium, func(gtx gl.Context, col color.NRGBA, size int) {
 				sidebar.Icon(gtx, "ellipsis", size, col)
@@ -427,8 +465,8 @@ func (u *ui) chatStrip(gtx gl.Context, h *chatHead, ws *model.Workspace, c *mode
 			u.toolsMenu(gtx, h)
 		}
 	}
-	if aide && (h.menu || !anim.Reduced() && gtx.Now.Sub(h.menuAt) < menuOut) {
-		u.chatMenu(gtx, h, height)
+	if len(items) > 0 && (h.menu || !anim.Reduced() && gtx.Now.Sub(h.menuAt) < menuOut) {
+		u.chatMenu(gtx, h, height, items)
 	}
 	return height
 }
@@ -597,9 +635,10 @@ func (u *ui) tipped(gtx gl.Context, h *chatHead, c *widget.Clickable, tip string
 	return d
 }
 
-// chatMenu draws the header's more menu under its button, the strip's last,
-// with a press anywhere else closing it. top is the strip's height.
-func (u *ui) chatMenu(gtx gl.Context, h *chatHead, top int) {
+// chatMenu draws the header's more menu, items, under its button, the
+// strip's last, with a press anywhere else closing it. top is the strip's
+// height.
+func (u *ui) chatMenu(gtx gl.Context, h *chatHead, top int, items []headItem) {
 	th := u.th
 	for {
 		if _, ok := gtx.Event(pointer.Filter{Target: &h.backdrop, Kinds: pointer.Press}); !ok {
@@ -607,10 +646,16 @@ func (u *ui) chatMenu(gtx gl.Context, h *chatHead, top int) {
 		}
 		h.setMenu(false, gtx.Now)
 	}
-	call, sz := textCall(gtx, th, medium(th.UIFont), th.Sp(theme.Body), th.Fg, "Open in aide")
+	calls := make([]op.CallOp, len(items))
+	sizes := make([]image.Point, len(items))
+	w := gtx.Dp(menuWidth)
+	for i, it := range items {
+		calls[i], sizes[i] = textCall(gtx, th, medium(th.UIFont), th.Sp(theme.Body), th.Fg, it.text)
+		w = max(w, sizes[i].X+2*gtx.Dp(theme.SpaceM))
+	}
 	pad := gtx.Dp(theme.SpaceXS)
-	row := image.Pt(max(sz.X+2*gtx.Dp(theme.SpaceM), gtx.Dp(menuWidth)), gtx.Dp(headControl))
-	box := row.Add(image.Pt(2*pad, 2*pad))
+	row := image.Pt(w, gtx.Dp(headControl))
+	box := image.Pt(row.X+2*pad, row.Y*len(items)+2*pad)
 	right, btn := gtx.Constraints.Max.X-gtx.Dp(theme.SpaceL), gtx.Dp(headControl)
 	anchor := image.Rect(right-btn, (top-btn)/2, right, (top+btn)/2)
 	at := kit.Place(anchor, box, image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, 1<<20)}, kit.BelowEnd, gtx.Dp(theme.SpaceXS), gtx.Dp(theme.SpaceS))
@@ -631,22 +676,24 @@ func (u *ui) chatMenu(gtx gl.Context, h *chatHead, top int) {
 	grow := op.Affine(f32.AffineId().Scale(edge, f32.Pt(sc, sc))).Push(gtx.Ops)
 	o := op.Offset(at).Push(gtx.Ops)
 	kit.Surface(gtx, image.Rectangle{Max: box}, gtx.Dp(theme.RadiusPopover), kit.Floating, th.BorderSubtle, th.SurfaceElevated)
-	o2 := op.Offset(image.Pt(pad, pad)).Push(gtx.Ops)
-	g := gtx
-	g.Constraints = gl.Exact(row)
-	kit.Clickable(g, &h.aide, func(gtx gl.Context) gl.Dimensions {
-		if gtx.Focused(&h.aide) {
-			kit.FocusRing(gtx, th, image.Rectangle{Max: row}, gtx.Dp(theme.RadiusControl))
-		}
-		if h.aide.Hovered() {
-			paint.FillShape(gtx.Ops, th.HoverElevated, clip.UniformRRect(image.Rectangle{Max: row}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
-		}
-		t := op.Offset(image.Pt(gtx.Dp(theme.SpaceM), (row.Y-sz.Y)/2)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		t.Pop()
-		return gl.Dimensions{Size: row}
-	})
-	o2.Pop()
+	for i, it := range items {
+		o2 := op.Offset(image.Pt(pad, pad+i*row.Y)).Push(gtx.Ops)
+		g := gtx
+		g.Constraints = gl.Exact(row)
+		kit.Clickable(g, it.c, func(gtx gl.Context) gl.Dimensions {
+			if gtx.Focused(it.c) {
+				kit.FocusRing(gtx, th, image.Rectangle{Max: row}, gtx.Dp(theme.RadiusControl))
+			}
+			if it.c.Hovered() {
+				paint.FillShape(gtx.Ops, th.HoverElevated, clip.UniformRRect(image.Rectangle{Max: row}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
+			}
+			t := op.Offset(image.Pt(gtx.Dp(theme.SpaceM), (row.Y-sizes[i].Y)/2)).Push(gtx.Ops)
+			calls[i].Add(gtx.Ops)
+			t.Pop()
+			return gl.Dimensions{Size: row}
+		})
+		o2.Pop()
+	}
 	o.Pop()
 	grow.Pop()
 	fade.Pop()

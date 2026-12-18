@@ -295,6 +295,7 @@ func (u *ui) chatEnv(st *model.State, id string, s *session.Snapshot, t *panel.T
 	env.History, env.Full = func() []chatin.Sent { return panel.Prompts(s) }, t.Full
 	env.Steer, env.CtrlEnter = u.cfg.Chat.Steer, u.cfg.Chat.CtrlEnter
 	env.Join = u.link().Level >= proto.JoinLevel
+	env.Handoff = u.canHandoff()
 	env.QueueEditMods = queueEditMods(u.nav.bind())
 	if p := findPane(st, id); p != nil && p.Provider == model.ProviderClaude {
 		env.CacheExpires, env.CacheHour = p.CacheExpires, p.CacheHour

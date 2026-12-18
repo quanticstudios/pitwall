@@ -216,8 +216,9 @@ func TestChatHeadLongTitleDoesNotClipButtons(t *testing.T) {
 		r.Frame(&ops)
 	}
 	frame()
-	// The rightmost control (panel button) sits at [width-SpaceL-headControl, width-SpaceL].
-	// Clicking inside it must toggle u.nav.panelOpen rather than being clipped off-screen.
+	// The rightmost control sits at [width-SpaceL-headControl, width-SpaceL]: the
+	// more menu where the chat has its items (Hand off), else the panel button.
+	// Clicking inside it must work rather than being clipped off-screen.
 	pos := f32.Pt(float32(width-16-14), float32(22))
 	r.Queue(
 		pointer.Event{Kind: pointer.Move, Position: pos, Source: pointer.Mouse},
@@ -226,7 +227,7 @@ func TestChatHeadLongTitleDoesNotClipButtons(t *testing.T) {
 	)
 	frame()
 	frame()
-	if !u.nav.panelOpen {
-		t.Fatal("rightmost Agent panel button was clipped or unclickable with long title+branch")
+	if !u.nav.panelOpen && !u.chatHead.menu {
+		t.Fatal("rightmost header button was clipped or unclickable with long title+branch")
 	}
 }

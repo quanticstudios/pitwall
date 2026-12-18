@@ -67,6 +67,9 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 	if s.Forks && s.forkPane(v.st, ws) != "" {
 		entries = append(entries, menuEntry{c: &s.menuItem[actFork], icon: icGitBranch, text: "Fork"})
 	}
+	if s.Moves && MoveSource(v.st, ws, s.Pane) != "" {
+		entries = append(entries, menuEntry{c: &s.menuItem[actMoveWorktree], icon: icFolderInput, text: "Move to worktree…"})
+	}
 	if pane, busy := RecapPane(v.st, ws.ID); s.Recap && pane != "" {
 		e := menuEntry{c: &s.menuItem[actRecap], icon: icClock, text: "Restart from recap", off: busy}
 		if busy {

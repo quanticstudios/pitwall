@@ -58,6 +58,9 @@ type nav struct {
 	prAct string
 	// cleanup asks the window to open the Clean up worktrees dialog.
 	cleanup bool
+	// handoff asks the window to run move_to_worktree, hand_off or
+	// fresh_thread on the open tab.
+	handoff string
 	// diff asks the window to open or close the review view.
 	diff bool
 	// reviewBase is the base picked in a tab's review view, by tab id;
@@ -1254,6 +1257,8 @@ func (n *nav) globalOp(st *model.State, act string) any {
 		return n.review(st, ws, act)
 	case "open_pr", "merge_pr", "rerun_checks", "send_failures", "send_review", "second_opinion", "council":
 		n.prAct = act
+	case "move_to_worktree", "hand_off", "fresh_thread":
+		n.handoff = act
 	case "close_tab", "next_tab", "prev_tab":
 		return n.tabOp(st, strings.TrimSuffix(act, "_tab"))
 	}

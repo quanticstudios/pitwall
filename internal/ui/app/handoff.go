@@ -1,0 +1,253 @@
+package app
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+
+	gl "gioui.org/layout"
+	"gioui.org/unit"
+
+	"github.com/quanticstudios/pitwall/internal/gitstat"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/kit"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
+)
+
+// handoffProviders are the agents Hand off offers, in its order.
+var handoffProviders = [...]model.Provider{model.ProviderClaude, model.ProviderCodex, model.ProviderAntigravity}
+
+// canMove reports whether the daemon takes Move to worktree with the
+// preview its confirmation lists.
+func (u *ui) canMove() bool {
+	_, ok := u.b.(Worktreer)
+	return ok && linkLevel(u.b) >= proto.MovePreviewLevel
+}
+
+// canHandoff reports whether the daemon takes proto.ChatHandoff.
+func (u *ui) canHandoff() bool { return linkLevel(u.b) >= proto.HandoffLevel }
+
+// moveSource is what Move to worktree moves out of tab ws, the agent pane
+// pane when it is one, else the focused one; "" for nothing.
+func (u *ui) moveSource(st *model.State, ws *model.Workspace, pane string) string {
+	if ws == nil || !u.canMove() {
+		return ""
+	}
+	return sidebar.MoveSource(st, *ws, cmp.Or(pane, u.nav.focused()))
+}
+
+// handoffSource is what a handoff of tab ws recaps, as moveSource picks.
+func (u *ui) handoffSource(st *model.State, ws *model.Workspace, pane string) string {
+	if ws == nil || !u.canHandoff() {
+		return ""
+	}
+	return sidebar.HandoffSource(st, *ws, cmp.Or(pane, u.nav.focused()))
+}
+
+// openMove opens Move to worktree for tab id (pane as moveSource takes
+// it), its name field filled from the tab's title, and asks the daemon
+// what the move would carry.
+func (u *ui) openMove(st *model.State, id, pane string) {
+	ws := findWorkspace(st, id)
+	src := u.moveSource(st, ws, pane)
+	if src == "" {
+		return
+	}
+	u.modal.open(modalMove, id)
+	u.modal.then = src
+	f := &u.modal.wt
+	f.err = ""
+	f.name.SingleLine, f.name.Submit = true, true
+	f.name.SetText(gitstat.Slug(tabTitle(*ws)))
+	n := f.name.Len()
+	f.name.SetCaret(n, n)
+	u.send(proto.WorktreeQuery{Move: src})
+}
+
+// confirmMove sends the move once the daemon's preview came and allows it.
+func (u *ui) confirmMove() {
+	m := &u.modal
+	src, _ := m.then.(string)
+	r, ok := u.worktreeReply(proto.WorktreeQuery{Move: src})
+	if !ok || r.Err != "" {
+		return
+	}
+	name := strings.TrimSpace(m.wt.name.Text())
+	if gitstat.Slug(name) == "" {
+		m.wt.err = "The worktree's name needs a letter or digit"
+		return
+	}
+	u.send(proto.MoveToWorktree{Chat: src, Name: name})
+	m.close()
+}
+
+// moveUsers is a line for each other tab in the checkout: its name and the
+// uncommitted files its transcripts edited, which the move takes too.
+func moveUsers(r proto.WorktreeInfo) []string {
+	lines := make([]string, len(r.UsedBy))
+	for i, name := range r.UsedBy {
+		if files := r.Touched[name]; len(files) > 0 {
+			lines[i] = name + ": " + strings.Join(files, ", ")
+		} else {
+			lines[i] = name + ": its transcript edited none of these files"
+		}
+	}
+	return lines
+}
+
+// moveBody is the Move to worktree confirmation: the worktree's name, the
+// files that move, and the other tabs in the checkout whose changes go too.
+func (u *ui) moveBody(gtx gl.Context, ws *model.Workspace) gl.Dimensions {
+	th, m := u.th, &u.modal
+	note := func(col, s string) gl.FlexChild {
+		c := th.Muted
+		switch col {
+		case "warn":
+			c = th.Yellow
+		case "fg":
+			c = th.Fg
+		}
+		return gl.Rigid(func(gtx gl.Context) gl.Dimensions { return para(gtx, th, th.UIFont, th.Sp(theme.Small), c, s) })
+	}
+	mono := func(s string) gl.FlexChild {
+		return gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return para(gtx, th, th.MonoFont, th.Sp(theme.Small), theme.Mix(th.Surface, th.Fg, 0.8), s)
+		})
+	}
+	space := func(h unit.Dp) gl.FlexChild { return gl.Rigid(gl.Spacer{Height: h}.Layout) }
+	kids := []gl.FlexChild{
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return para(gtx, th, semibold(th.UIFont), th.Sp(theme.Title), th.Fg, "Move \""+tabTitle(*ws)+"\" to a worktree?")
+		}),
+		space(12),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return para(gtx, th, th.UIFont, th.Sp(theme.Large), th.Muted, "pitwall makes the worktree from HEAD, moves the uncommitted changes into it and forks the agent there. This checkout is left clean, and a git stash entry keeps a copy. This tab stays open.")
+		}),
+		space(16),
+		note("fg", "Worktree name"),
+		space(4),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.field(gtx, &m.wt.name, th.MonoFont, gtx.Dp(36), "") }),
+	}
+	if m.wt.err != "" {
+		kids = append(kids, space(4), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return para(gtx, th, th.UIFont, th.Sp(theme.Small), th.Red, m.wt.err)
+		}))
+	}
+	kids = append(kids, space(12))
+	src, _ := m.then.(string)
+	r, ok := u.worktreeReply(proto.WorktreeQuery{Move: src})
+	switch {
+	case !ok:
+		kids = append(kids, note("", "Checking for uncommitted files…"))
+	case r.Err != "":
+		kids = append(kids, note("warn", r.Err))
+	case len(r.Changed) == 0:
+		kids = append(kids, note("", "There are no uncommitted files: the worktree starts clean at HEAD."))
+	default:
+		kids = append(kids, note("fg", "These uncommitted files move:"), space(2))
+		for i, p := range r.Changed {
+			if i == maxChanged {
+				kids = append(kids, note("", "and "+strconv.Itoa(len(r.Changed)-i)+" more"))
+				break
+			}
+			kids = append(kids, mono(p))
+		}
+	}
+	if ok && r.Err == "" && len(r.UsedBy) > 0 {
+		kids = append(kids, space(12), note("warn", "Other tabs work in this checkout. The changes they made there move too, and what they change after the move stays here:"), space(2))
+		for _, l := range moveUsers(r) {
+			kids = append(kids, mono(l))
+		}
+	}
+	kids = append(kids, space(24), gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.buttons(gtx, "Cancel", "Move", kit.Primary) }))
+	return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
+}
+
+// openHandoff opens the provider picker that hands tab id's chat off.
+func (u *ui) openHandoff(st *model.State, id, pane string) {
+	if src := u.handoffSource(st, findWorkspace(st, id), pane); src != "" {
+		u.modal.open(modalHandoff, id)
+		u.modal.then = src
+	}
+}
+
+// handoffChoices are the agents tab ws's chat can be handed off to: all
+// of handoffProviders but its own.
+func handoffChoices(st *model.State, src string) []model.Provider {
+	var from model.Provider
+	if c := findChat(st, src); c != nil {
+		from = c.Provider
+	}
+	return slices.DeleteFunc(slices.Clone(handoffProviders[:]), func(p model.Provider) bool { return p == from })
+}
+
+// handoffEvents hands the chat off to the agent picked in the picker.
+func (u *ui) handoffEvents(gtx gl.Context, st *model.State) {
+	for i, p := range handoffProviders {
+		if u.modal.provs[i].Clicked(gtx) {
+			u.handoffTo(st, p)
+		}
+	}
+}
+
+// handoffTo sends the picker's chat to agent p, one it offers, and closes it.
+func (u *ui) handoffTo(st *model.State, p model.Provider) {
+	m := &u.modal
+	if src, _ := m.then.(string); m.kind == modalHandoff && slices.Contains(handoffChoices(st, src), p) {
+		u.send(proto.ChatHandoff{Chat: src, Provider: p})
+		m.close()
+	}
+}
+
+// runHandoff runs the move_to_worktree, hand_off or fresh_thread action
+// nav asked for on the open tab.
+func (u *ui) runHandoff(st *model.State) {
+	switch u.nav.handoff {
+	case "move_to_worktree":
+		u.openMove(st, u.nav.workspace, "")
+	case "hand_off":
+		u.openHandoff(st, u.nav.workspace, "")
+	case "fresh_thread":
+		u.freshThread(st, u.nav.workspace, "")
+	}
+	u.nav.handoff = ""
+}
+
+// handoffBody is the provider picker: a button for each agent the chat
+// can go to.
+func (u *ui) handoffBody(gtx gl.Context, st *model.State, ws *model.Workspace) gl.Dimensions {
+	th, m := u.th, &u.modal
+	src, _ := m.then.(string)
+	kids := []gl.FlexChild{
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return para(gtx, th, semibold(th.UIFont), th.Sp(theme.Title), th.Fg, "Hand off \""+tabTitle(*ws)+"\"")
+		}),
+		gl.Rigid(gl.Spacer{Height: 12}.Layout),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return para(gtx, th, th.UIFont, th.Sp(theme.Large), th.Muted, "A new chat in the same folder picks up the work. Its first message is a recap of this chat with the branch, HEAD and the uncommitted files, which pitwall writes with no model call. This tab stays open.")
+		}),
+		gl.Rigid(gl.Spacer{Height: 16}.Layout),
+	}
+	for i, p := range handoffProviders {
+		if !slices.Contains(handoffChoices(st, src), p) {
+			continue
+		}
+		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return kit.Button(gtx, th, &m.provs[i], kit.Secondary, kit.Large, "Hand off to "+sidebar.AgentName(p))
+		}), gl.Rigid(gl.Spacer{Height: 8}.Layout))
+	}
+	kids = append(kids, gl.Rigid(gl.Spacer{Height: 16}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+		return u.buttonRow(gtx, dialogButton{&m.cancel, "Cancel", kit.Secondary})
+	}))
+	return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
+}
+
+// freshThread continues tab id's chat in a fresh thread on its own agent.
+func (u *ui) freshThread(st *model.State, id, pane string) {
+	if src := u.handoffSource(st, findWorkspace(st, id), pane); src != "" {
+		u.send(proto.ChatHandoff{Chat: src})
+	}
+}
