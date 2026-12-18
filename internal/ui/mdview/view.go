@@ -524,7 +524,7 @@ func (v *View) Keys(gtx gl.Context) {
 			tags = append(tags, v.d.focused)
 			// why: "/" opens the bar from its text, which goes to the
 			// focus; the reader takes it from the selection first.
-			filters = append(filters, key.Filter{Focus: v.d.focused, Name: "/"})
+			filters = append(filters, key.Filter{Focus: v.d.focused, Name: "/", Optional: key.ModShift})
 		}
 		filters = append(filters,
 			key.Filter{Focus: &v.find.ed, Name: key.NameReturn, Optional: key.ModShift},
@@ -544,15 +544,21 @@ func (v *View) Keys(gtx gl.Context) {
 	}
 	line := gtx.Dp(40)
 	page := max(v.viewH-gtx.Dp(48), line)
+	slash := false
 	for {
 		ev, ok := gtx.Event(filters...)
 		if !ok {
+			if slash {
+				v.find.open(gtx)
+			}
 			return
 		}
 		if e, ok := ev.(key.EditEvent); ok && e.Text == "/" && !v.box.on {
 			// why: opened from the key press, the bar would get this
-			// text too, as Wayland and X11 send it after the key.
-			v.find.open(gtx)
+			// text too, as Wayland and X11 send it after the key; opened
+			// before the caret move that follows the text, the bar would
+			// get that move, so it opens once the reader has both.
+			slash = true
 			continue
 		}
 		e, ok := ev.(key.Event)

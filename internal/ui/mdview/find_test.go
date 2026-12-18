@@ -62,22 +62,25 @@ func TestFindBar(t *testing.T) {
 // with or without a selection. Wayland and X11 send the key, then its
 // text as an EditEvent to whatever holds the focus by then.
 func TestFindSlash(t *testing.T) {
-	for _, sel := range []bool{false, true} {
-		rd := newReader(t, "Hello selectable world needle\n\n"+longTail(), 400)
-		if sel {
-			rd.selectFirst()
-			rd.frame() // the reader hears the selection's keys a frame after the release
-		}
-		rd.r.Queue(key.Event{Name: "/", State: key.Press}, key.EditEvent{Text: "/"})
-		rd.frame()
-		rd.frame()
-		if !rd.v.find.on {
-			t.Fatalf("selection %v: / did not open the bar", sel)
-		}
-		rd.r.Queue(key.EditEvent{Text: "abc"})
-		rd.frame()
-		if got := rd.v.find.ed.Text(); got != "abc" {
-			t.Errorf("selection %v: the bar holds %q after / and abc, want abc", sel, got)
+	// Shift: layouts where "/" is a shifted key
+	for _, mods := range []key.Modifiers{0, key.ModShift} {
+		for _, sel := range []bool{false, true} {
+			rd := newReader(t, "Hello selectable world needle\n\n"+longTail(), 400)
+			if sel {
+				rd.selectFirst()
+				rd.frame() // the reader hears the selection's keys a frame after the release
+			}
+			rd.r.Queue(key.Event{Name: "/", Modifiers: mods, State: key.Press}, key.EditEvent{Text: "/"})
+			rd.frame()
+			rd.frame()
+			if !rd.v.find.on {
+				t.Fatalf("selection %v, modifiers %v: / did not open the bar", sel, mods)
+			}
+			rd.r.Queue(key.EditEvent{Text: "abc"})
+			rd.frame()
+			if got := rd.v.find.ed.Text(); got != "abc" {
+				t.Errorf("selection %v, modifiers %v: the bar holds %q after / and abc, want abc", sel, mods, got)
+			}
 		}
 	}
 }
@@ -119,5 +122,42 @@ func TestFindMarksOnce(t *testing.T) {
 	f.marks(&d)
 	if len(d.marks) != 1 || len(d.marks[part{0, 0}]) != 1 {
 		t.Errorf("after a new search: marks %v", d.marks)
+	}
+}
+
+// typeText sends s as Gio's window does for typed text: an edit of the
+// focused text's selection, then a caret after the new text.
+func (rd *reader) typeText(s string) {
+	sel := rd.r.EditorState().Selection.Range
+	start := min(sel.Start, sel.End) + len([]rune(s))
+	rd.r.Queue(key.EditEvent{Range: sel, Text: s}, key.SelectionEvent{Start: start, End: start})
+}
+
+// TestFindSlashReopen: "/" with an old search in the bar selects it, so
+// typing replaces it, with or without a selection in the reader.
+func TestFindSlashReopen(t *testing.T) {
+	for _, sel := range []bool{false, true} {
+		rd := newReader(t, "Hello selectable world needle\n\n"+longTail(), 400)
+		slash := func() {
+			rd.r.Queue(key.Event{Name: "/", State: key.Press})
+			rd.typeText("/")
+			rd.frame()
+			rd.frame()
+		}
+		slash()
+		rd.typeText("abc")
+		rd.frame()
+		rd.r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+		rd.frame()
+		if sel {
+			rd.selectFirst()
+			rd.frame()
+		}
+		slash()
+		rd.typeText("needle")
+		rd.frame()
+		if got := rd.v.find.ed.Text(); got != "needle" {
+			t.Errorf("selection %v: / then needle over abc gives %q", sel, got)
+		}
 	}
 }
