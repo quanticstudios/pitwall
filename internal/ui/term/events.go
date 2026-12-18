@@ -347,12 +347,12 @@ func (v *View) pointer(e pointer.Event, g *vt.Grid, m vt.Modes, focused bool) []
 		at := v.pos(cell)
 		switch v.clicks {
 		case 2:
-			x0, x1 := wordAt(g, cell.X, cell.Y)
-			v.wordA, v.wordB, v.selWord = vt.Pos{Line: at.Line, Col: x0}, vt.Pos{Line: at.Line, Col: x1}, true
-			v.selectDone(vt.Selection{A: v.wordA, B: v.wordB}, g)
+			a, b := wordAt(g, cell.X, cell.Y)
+			v.wordA, v.wordB, v.selWord = v.pos(a), v.pos(b), true
+			v.selectHeld(vt.Selection{A: v.wordA, B: v.wordB}, g, e.Position)
 		case 3:
 			v.selWord = false
-			v.selectDone(vt.Selection{A: at, B: at, Mode: vt.SelectLines}, g)
+			v.selectHeld(vt.Selection{A: at, B: at, Mode: vt.SelectLines}, g, e.Position)
 		default:
 			mode := vt.SelectChars
 			if e.Modifiers&key.ModAlt != 0 {
@@ -387,21 +387,43 @@ func (v *View) scroll(e pointer.Event) {
 	v.scrollLines += n
 }
 
-// wordAt is the inclusive column range of the word under (x,y). Separators
-// follow Ghostty's defaults minus ':', so URLs and paths select whole.
-func wordAt(g *vt.Grid, x, y int) (int, int) {
-	word := func(x int) bool { return isWord(g.At(x, y).Content) }
-	if !word(x) {
-		return x, x
+// wordAt is the first and last cell of the word under (x,y), following it
+// over soft wraps. Separators follow Ghostty's defaults minus ':', so URLs
+// and paths select whole.
+func wordAt(g *vt.Grid, x, y int) (image.Point, image.Point) {
+	word := func(p image.Point) bool { c := g.At(p.X, p.Y); return isWord(c.Content) || c.Width == 0 }
+	a := image.Pt(x, y)
+	if !isWord(g.At(x, y).Content) {
+		return a, a
 	}
-	x0, x1 := x, x
-	for x0 > 0 && (word(x0-1) || g.At(x0-1, y).Width == 0) {
-		x0--
+	b := a
+	for {
+		p := image.Pt(a.X-1, a.Y)
+		if p.X < 0 {
+			if p.Y == 0 || !wrapsAt(g, p.Y-1) {
+				break
+			}
+			p = image.Pt(g.Cols-1, p.Y-1)
+		}
+		if !word(p) {
+			break
+		}
+		a = p
 	}
-	for x1 < g.Cols-1 && (word(x1+1) || g.At(x1+1, y).Width == 0) {
-		x1++
+	for {
+		p := image.Pt(b.X+1, b.Y)
+		if p.X >= g.Cols {
+			if !wrapsAt(g, p.Y) {
+				break
+			}
+			p = image.Pt(0, p.Y+1)
+		}
+		if !word(p) {
+			break
+		}
+		b = p
 	}
-	return x0, x1
+	return a, b
 }
 
 // isWord reports whether a cell's content is part of a word.

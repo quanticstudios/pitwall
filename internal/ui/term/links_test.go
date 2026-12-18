@@ -76,7 +76,7 @@ func TestRowLinksOSC8(t *testing.T) {
 	set(6, 16, "file:///srv/notes")
 	set(17, 27, "javascript:alert(1)")
 	ls, _ := rowLinks(nil, nil, g.Cells)
-	want := []link{{3, 5, "https://docs.test/", true}, {6, 16, "file:///srv/notes", true}}
+	want := []link{{x0: 3, x1: 5, url: "https://docs.test/", osc: true}, {x0: 6, x1: 16, url: "file:///srv/notes", osc: true}}
 	if !slices.Equal(ls, want) {
 		t.Errorf("got %+v, want %+v", ls, want)
 	}
@@ -281,5 +281,37 @@ func TestOSCLinkHoverRows(t *testing.T) {
 	}
 	if len(hot) != 3 || same != 1 {
 		t.Errorf("row keys at rest %v, hovered %v: want both link rows changed, the third kept", rest, hot)
+	}
+}
+
+// TestWrappedLinks: a URL a soft wrap splits is one link on both rows,
+// with its whole target; a link inside one row of a wrapped line, and a
+// markdown path, stay as they were; a hard break ends a URL.
+func TestWrappedLinks(t *testing.T) {
+	v := &View{Links: true}
+	g := wrapped(`go https://exam\`, `ple.com/x and \`, `README.md ok`, "www.b.test")
+	for _, tc := range []struct {
+		at     image.Point
+		url    string
+		x0, x1 int
+	}{
+		{image.Pt(5, 0), "https://example.com/x", 3, 15},
+		{image.Pt(1, 1), "https://example.com/x", 0, 9},
+		{image.Pt(2, 2), "README.md", 0, 9},
+		{image.Pt(2, 3), "https://www.b.test", 0, 10},
+	} {
+		l, ok := v.linkAt(g, tc.at)
+		if !ok || l.url != tc.url || l.x0 != tc.x0 || l.x1 != tc.x1 {
+			t.Errorf("at %v: %+v %v, want %q [%d,%d)", tc.at, l, ok, tc.url, tc.x0, tc.x1)
+		}
+	}
+	a, _ := v.linkAt(g, image.Pt(5, 0))
+	b, _ := v.linkAt(g, image.Pt(1, 1))
+	v.hover, v.hoverOn = b, true
+	if !v.hovered(a) || !v.hovered(b) {
+		t.Error("hovering one half does not light the other")
+	}
+	if _, ok := v.linkAt(g, image.Pt(12, 1)); ok {
+		t.Error("plain text after the URL is a link")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op"
 
@@ -16,10 +17,11 @@ func (v *View) pos(cell image.Point) vt.Pos {
 	return vt.Pos{Line: v.top + uint64(cell.Y), Col: cell.X}
 }
 
-// selectDone sets a finished selection, such as a double-clicked word.
-func (v *View) selectDone(s vt.Selection, g *vt.Grid) {
+// selectHeld sets the selection a double or triple click makes; a drag
+// before the button comes up grows it a word or a line at a time.
+func (v *View) selectHeld(s vt.Selection, g *vt.Grid, at f32.Point) {
 	v.sel, v.selOn, v.selCols = s, true, g.Cols
-	v.dragging, v.selDone = false, true
+	v.dragging, v.dragAt = true, at
 }
 
 // extend moves the selection's head to cell, snapping to whole words when
@@ -29,8 +31,8 @@ func (v *View) extend(g *vt.Grid, cell image.Point) {
 	if !v.selWord {
 		v.sel.B = at
 	} else {
-		x0, x1 := wordAt(g, cell.X, cell.Y)
-		p0, p1 := vt.Pos{Line: at.Line, Col: x0}, vt.Pos{Line: at.Line, Col: x1}
+		a, b := wordAt(g, cell.X, cell.Y)
+		p0, p1 := v.pos(a), v.pos(b)
 		switch {
 		case p0.Before(v.wordA):
 			v.sel.A, v.sel.B = v.wordB, p0

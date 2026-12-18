@@ -9,11 +9,14 @@ import (
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
-// link is a clickable run of cells [x0,x1) on one row.
+// link is a clickable run of cells [x0,x1) on one row. A link a soft wrap
+// splits is one link on each of its rows, with the same at and last.
 type link struct {
 	x0, x1 int
-	url    string // what opens: the OSC 8 target, or the text with https:// before a bare www.
-	osc    bool   // set by the program with OSC 8, not found in the text
+	url    string      // what opens: the OSC 8 target, or the text with https:// before a bare www.
+	osc    bool        // set by the program with OSC 8, not found in the text
+	at     image.Point // the link's first cell in the grid
+	last   int         // the row of its last cell
 }
 
 // urlStart finds where a text URL may begin. Matches only start the scan;
@@ -170,12 +173,36 @@ func textURLs(dst []link, s string) []link {
 	return dst
 }
 
+// lineLinks appends the links on row y of g to dst, found in the line the
+// row is part of: joined with the rows it soft-wraps from and into, up to
+// hintsWrapRows each way, so a URL a wrap splits opens whole.
+func (v *View) lineLinks(dst []link, g *vt.Grid, y int) []link {
+	y0, y1 := y, y
+	for y0 > 0 && y-y0 < hintsWrapRows && wrapsAt(g, y0-1) {
+		y0--
+	}
+	for y1-y < hintsWrapRows && wrapsAt(g, y1) {
+		y1++
+	}
+	v.lineLk, v.linkBuf = rowLinks(v.lineLk[:0], v.linkBuf, g.Cells[y0*g.Cols:(y1+1)*g.Cols])
+	off := (y - y0) * g.Cols
+	for _, l := range v.lineLk {
+		if l.x1 <= off || l.x0 >= off+g.Cols {
+			continue
+		}
+		l.at, l.last = image.Pt(l.x0%g.Cols, y0+l.x0/g.Cols), y0+(l.x1-1)/g.Cols
+		l.x0, l.x1 = max(l.x0-off, 0), min(l.x1-off, g.Cols)
+		dst = append(dst, l)
+	}
+	return dst
+}
+
 // linkAt is the link under cell p of g.
 func (v *View) linkAt(g *vt.Grid, p image.Point) (link, bool) {
 	if p.Y < 0 || p.Y >= g.Rows || p.X < 0 || p.X >= g.Cols {
 		return link{}, false
 	}
-	v.links, v.linkBuf = rowLinks(v.links[:0], v.linkBuf, g.Cells[p.Y*g.Cols:(p.Y+1)*g.Cols])
+	v.links = v.lineLinks(v.links[:0], g, p.Y)
 	for _, l := range v.links {
 		if p.X >= l.x0 && p.X < l.x1 {
 			return l, true
@@ -184,9 +211,10 @@ func (v *View) linkAt(g *vt.Grid, p image.Point) (link, bool) {
 	return link{}, false
 }
 
-// hovered reports whether l on row y is drawn as the link under the pointer:
-// all cells of the same OSC 8 target, or the one text URL under it.
-func (v *View) hovered(l link, y int) bool {
+// hovered reports whether l is drawn as the link under the pointer: all
+// cells of the same OSC 8 target, or the one text URL under it on every row
+// it wraps over.
+func (v *View) hovered(l link) bool {
 	h := v.hover
 	if !v.hoverOn || l.osc != h.osc {
 		return false
@@ -194,7 +222,7 @@ func (v *View) hovered(l link, y int) bool {
 	if l.osc {
 		return l.url == h.url
 	}
-	return y == v.hoverY && l.x0 == h.x0
+	return l.at == h.at
 }
 
 // containsFold reports whether b contains sub, ASCII case ignored; sub is lower case.

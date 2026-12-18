@@ -81,8 +81,9 @@ func (u *ui) drawNotice(gtx gl.Context) {
 	h := max(ts.Y, is) + 2*pad.Y
 	box := image.Pt(pad.X+is+gap+ts.X+pad.X, h)
 	r := u.noticeIn
-	at := image.Pt(r.Min.X+(r.Dx()-box.X)/2, r.Max.Y-box.Y-gtx.Dp(24))
+	at := toastAt(r, box, gtx.Dp(24))
 
+	defer clip.Rect(r).Push(gtx.Ops).Pop() // a pane narrower than the text cuts it, not its neighbours
 	defer paint.PushOpacity(gtx.Ops, alpha).Pop()
 	defer op.Offset(at).Push(gtx.Ops).Pop()
 	rad := gtx.Dp(6)
@@ -98,6 +99,14 @@ func (u *ui) drawNotice(gtx gl.Context) {
 	o = op.Offset(image.Pt(pad.X+is+gap, (h-ts.Y)/2)).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	o.Pop()
+}
+
+// toastAt is where a toast of size box goes in r: centred, gap above its
+// bottom, and inside r when r is too narrow or short to centre it in.
+func toastAt(r image.Rectangle, box image.Point, gap int) image.Point {
+	x := max(r.Min.X, r.Min.X+(r.Dx()-box.X)/2)
+	y := max(r.Min.Y, r.Max.Y-box.Y-gap)
+	return image.Pt(x, y)
 }
 
 // drawStateNotice draws the daemon's State.Notice top-centre in the pane

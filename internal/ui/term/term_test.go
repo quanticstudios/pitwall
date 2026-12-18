@@ -90,8 +90,8 @@ func grid(lines ...string) *vt.Grid {
 }
 
 func TestWordAt(t *testing.T) {
-	if x0, x1 := wordAt(grid("ls /tmp/x.go (ok)"), 6, 0); x0 != 3 || x1 != 11 {
-		t.Errorf("wordAt = %d,%d", x0, x1)
+	if a, b := wordAt(grid("ls /tmp/x.go (ok)"), 6, 0); a != image.Pt(3, 0) || b != image.Pt(11, 0) {
+		t.Errorf("wordAt = %v,%v", a, b)
 	}
 }
 

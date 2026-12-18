@@ -464,3 +464,43 @@ func TestShiftClickExtend(t *testing.T) {
 		t.Errorf("Shift+triple-click with mouse on: %+v %v", c, ok)
 	}
 }
+
+// TestMultiClickDrag: dragging after a double click grows the selection a
+// word at a time, and after a triple click a line at a time, until release.
+func TestMultiClickDrag(t *testing.T) {
+	p := newPane(t)
+	g := grid("alpha beta gamma", "delta epsilon", "zeta")
+	p.v.SetScroll(0, 0, 0)
+	p.frame(g)
+	click := p.press(1, 0, 0)
+	second := click
+	second.Time += 100 * time.Millisecond
+	p.frame(g, click, p.release(1, 0), second, p.move(7, 0), p.move(8, 1), p.release(8, 1))
+	if c, ok := p.copyKey(g); !ok || c.Text != "alpha beta gamma\ndelta epsilon" {
+		t.Errorf("double click, drag: %+v %v", c, ok)
+	}
+
+	click = p.press(7, 0, 0)
+	second, third := click, click
+	second.Time += 100 * time.Millisecond
+	third.Time += 200 * time.Millisecond
+	p.frame(g, click, p.release(7, 0), second, p.release(7, 0), third, p.move(1, 2), p.release(1, 2))
+	if c, ok := p.copyKey(g); !ok || c.Text != "alpha beta gamma\ndelta epsilon\nzeta" || c.Sel.Mode != vt.SelectLines {
+		t.Errorf("triple click, drag: %+v %v", c, ok)
+	}
+}
+
+// TestWordAtWrapped: a double click selects a word a soft wrap splits.
+func TestWordAtWrapped(t *testing.T) {
+	g := wrapped(`see https://exam\`, `ple.com/x now`, "next")
+	a, b := wordAt(g, 6, 0)
+	if a != image.Pt(4, 0) || b != image.Pt(8, 1) {
+		t.Errorf("from the first row: %v-%v", a, b)
+	}
+	if a, b = wordAt(g, 1, 1); a != image.Pt(4, 0) || b != image.Pt(8, 1) {
+		t.Errorf("from the second row: %v-%v", a, b)
+	}
+	if a, b = wordAt(g, 11, 1); a != image.Pt(10, 1) || b != image.Pt(12, 1) {
+		t.Errorf("a word on its own: %v-%v", a, b)
+	}
+}
