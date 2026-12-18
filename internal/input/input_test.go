@@ -47,6 +47,23 @@ func TestLegacyKey(t *testing.T) {
 			t.Errorf("Ctrl+%c: %q", r, got)
 		}
 	}
+	// Ctrl+- types Ctrl+_, as in xterm; a Ctrl chord with no control
+	// character types nothing, never the bare symbol or digit.
+	for _, tc := range []struct {
+		name key.Name
+		mods key.Modifiers
+		want string
+	}{
+		{"-", key.ModCtrl, "\x1f"}, {"-", key.ModCtrl | key.ModAlt, "\x1b\x1f"},
+		{"=", key.ModCtrl, ""}, {"0", key.ModCtrl, ""}, {"1", key.ModCtrl, ""}, {"9", key.ModCtrl, ""},
+		{".", key.ModCtrl, ""}, {",", key.ModCtrl, ""}, {";", key.ModCtrl, ""}, {"'", key.ModCtrl, ""},
+		{"=", key.ModCtrl | key.ModAlt, ""}, {"Ж", key.ModCtrl, ""},
+		{"2", key.ModCtrl, "\x00"}, {"8", key.ModCtrl, "\x7f"}, {"/", key.ModCtrl, "\x1f"},
+	} {
+		if got := Key(key.Event{Name: tc.name, Modifiers: tc.mods}, vt.Modes{}); string(got) != tc.want {
+			t.Errorf("%v+%s: %q, want %q", tc.mods, tc.name, got, tc.want)
+		}
+	}
 	if got := Key(key.Event{Name: key.NameReturn, State: key.Release}, vt.Modes{}); got != nil {
 		t.Fatalf("release: %q", got)
 	}

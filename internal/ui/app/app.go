@@ -977,7 +977,7 @@ func (u *ui) layout(gtx gl.Context) {
 		if !gtx.Focused(&u.pal.ed) {
 			gtx.Execute(key.FocusCmd{Tag: &u.pal.ed})
 		}
-	} else if (u.nav.tabMode || u.nav.paneMode || u.sw.open || u.pal.open || u.hints.on || u.sidebar.Focused() && !u.sidebar.Editing()) && !gtx.Focused(&u.modeTag) {
+	} else if (u.nav.tabMode || u.nav.paneMode || u.sw.open || u.nav.agents.isOpen() || u.browser.open || u.pal.open || u.hints.on || u.sidebar.Focused() && !u.sidebar.Editing()) && !gtx.Focused(&u.modeTag) {
 		gtx.Execute(key.FocusCmd{Tag: &u.modeTag})
 	}
 	paint.Fill(gtx.Ops, u.th.Bg)

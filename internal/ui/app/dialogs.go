@@ -69,6 +69,7 @@ type modal struct {
 	remember     bool     // the clipboard dialog keeps its answer for the host
 
 	check, cancel, ok widget.Clickable
+	stops             []*widget.Clickable // check, cancel and ok as last drawn, in Tab order
 	path              widget.Editor
 	pathErr           string
 	matches           []string // directories completing the path field
@@ -95,6 +96,45 @@ func (m *modal) open(kind modalKind, ws string) {
 }
 
 func (m *modal) close() { m.kind = modalNone }
+
+// destructive reports whether k's OK does what can't be undone. Such a
+// dialog opens with Cancel focused, so a stray Enter cancels it.
+func (k modalKind) destructive() bool {
+	switch k {
+	case modalDelete, modalClose, modalPinned, modalDiscard, modalUndoTurn, modalRestart, modalPaste:
+		return true
+	}
+	return false
+}
+
+// stop records c as a Tab stop when it is one of the dialog's own
+// controls, in the order they draw.
+func (m *modal) stop(c *widget.Clickable) {
+	if m.kind != modalNone && (c == &m.check || c == &m.cancel || c == &m.ok) {
+		m.stops = append(m.stops, c)
+	}
+}
+
+// tab moves focus from cur to the next of the dialog's controls, or the
+// one before with Shift, wrapping, so focus never leaves the dialog.
+func (m *modal) tab(gtx gl.Context, cur event.Tag, back bool) {
+	n := len(m.stops)
+	if n == 0 {
+		return
+	}
+	i := slices.IndexFunc(m.stops, func(c *widget.Clickable) bool { return event.Tag(c) == cur })
+	switch {
+	case i < 0 && back:
+		i = n - 1
+	case i < 0:
+		i = 0
+	case back:
+		i = (i + n - 1) % n
+	default:
+		i = (i + 1) % n
+	}
+	gtx.Execute(key.FocusCmd{Tag: m.stops[i]})
+}
 
 // layoutModal handles the dialog's input and draws it over the window.
 func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
@@ -128,6 +168,10 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 			key.Filter{Focus: &m.backdrop, Name: key.NameEnter},
 			key.Filter{Focus: &m.path, Name: key.NameEscape},
 			key.Filter{Focus: &m.path, Name: key.NameTab},
+			key.Filter{Focus: &m.backdrop, Name: key.NameTab, Optional: key.ModShift},
+			key.Filter{Focus: &m.check, Name: key.NameTab, Optional: key.ModShift},
+			key.Filter{Focus: &m.cancel, Name: key.NameTab, Optional: key.ModShift},
+			key.Filter{Focus: &m.ok, Name: key.NameTab, Optional: key.ModShift},
 		)
 		if !ok {
 			break
@@ -147,6 +191,10 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 			case key.NameEscape:
 				m.close()
 			case key.NameTab:
+				if !gtx.Focused(&m.path) {
+					m.tab(gtx, focusedOf(gtx, &m.check, &m.cancel, &m.ok), e.Modifiers.Contain(key.ModShift))
+					break
+				}
 				if done, matches := completePath(m.path.Text()); done != m.path.Text() || len(matches) > 0 {
 					m.path.SetText(done)
 					n := utf8.RuneCountInString(done)
@@ -154,7 +202,9 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 					m.matches = matches
 				}
 			default:
-				confirm = true
+				// A dialog that can't be undone confirms only from its
+				// focused OK button, never from a stray Enter.
+				confirm = !m.kind.destructive()
 			}
 		}
 	}
@@ -208,6 +258,8 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 		tag := event.Tag(&m.backdrop)
 		if m.kind == modalAddProject {
 			tag = &m.path
+		} else if m.kind.destructive() {
+			tag = &m.cancel
 		} else if m.kind == modalNewWorktree {
 			tag = m.wt.worktreeFocus()
 		}
@@ -247,7 +299,30 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 	case modalClipboard:
 		content = u.clipboardBody
 	}
+	m.stops = m.stops[:0]
 	u.card(gtx, &m.body, m.openedAt, content)
+	// Escape closes the dialog whichever of its controls a click focused.
+	// Read last, so a control that takes Escape itself gets it first.
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			m.close()
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+}
+
+// focusedOf is the one of tags that holds key focus, nil for none.
+func focusedOf(gtx gl.Context, tags ...event.Tag) event.Tag {
+	for _, t := range tags {
+		if gtx.Focused(t) {
+			return t
+		}
+	}
+	return nil
 }
 
 // card draws content on a dialog card in the middle of the window, easing
@@ -311,6 +386,7 @@ func (u *ui) confirmModal(st *model.State) {
 	case modalNewWorktree:
 		u.confirmNewWorktree(st)
 	case modalCleanup:
+		m.close()
 	case modalDiscard:
 		u.discardFile()
 		m.close()
@@ -501,6 +577,9 @@ type dialogButton struct {
 // buttonRow draws bs right-aligned, the first rightmost.
 func (u *ui) buttonRow(gtx gl.Context, bs ...dialogButton) gl.Dimensions {
 	ws := make([]gl.Widget, len(bs))
+	for i := range bs {
+		u.modal.stop(bs[len(bs)-1-i].c) // left to right
+	}
 	for i, b := range bs {
 		ws[i] = func(gtx gl.Context) gl.Dimensions { return kit.Button(gtx, u.th, b.c, b.kind, kit.Large, b.text) }
 	}
@@ -510,6 +589,7 @@ func (u *ui) buttonRow(gtx gl.Context, bs ...dialogButton) gl.Dimensions {
 // checkbox draws a 16px box and a label with a muted second line.
 func (u *ui) checkbox(gtx gl.Context, c *widget.Clickable, on bool, text, note string) gl.Dimensions {
 	th := u.th
+	u.modal.stop(c)
 	return kit.Clickable(gtx, c, func(gtx gl.Context) gl.Dimensions {
 		box := gtx.Dp(16)
 		rect := image.Rect(0, gtx.Dp(2), box, gtx.Dp(2)+box)
