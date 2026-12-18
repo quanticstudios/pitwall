@@ -801,3 +801,33 @@ func TestCardScrolls(t *testing.T) {
 		t.Fatal("the last button could not be clicked after scrolling to the end")
 	}
 }
+
+// TestRowsFollowTextSize: the palette's rows grow with the text size, so
+// larger text keeps fitting them.
+func TestRowsFollowTextSize(t *testing.T) {
+	th := theme.Dark()
+	gtx := gl.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	if got := textDp(gtx, th, 34); got != 34 {
+		t.Fatalf("textDp(34) at the default text size = %d", got)
+	}
+	big := *th
+	big.TextSize = th.TextSize * 2
+	if got := textDp(gtx, &big, 34); got != 68 {
+		t.Fatalf("textDp(34) at twice the text size = %d, want 68", got)
+	}
+	anim.SetReduced(true)
+	t.Cleanup(func() { anim.SetReduced(false) })
+	height := func(th *theme.Theme) int {
+		h := newRouterUI(t)
+		h.u.th = th
+		h.u.pal.open, h.u.pal.openedAt = true, time.Now().Add(-time.Second)
+		h.u.pal.query = "zoom" // a few rows, so the card is not at its cap
+		h.frame()
+		h.frame()
+		return int(h.u.pal.height.Get(gl.Context{Now: time.Now()}))
+	}
+	// The field and each row grow 34px; the title alone grew about 20.
+	if small, large := height(th), height(&big); large-small < 60 {
+		t.Fatalf("palette height %d at the default text size, %d at twice it", small, large)
+	}
+}

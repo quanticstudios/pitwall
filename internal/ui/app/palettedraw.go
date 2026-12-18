@@ -103,11 +103,11 @@ func (u *ui) drawPalette(gtx gl.Context, st *model.State) {
 	pad, footH := gtx.Dp(16), gtx.Dp(44)
 	inner := w - 2*pad
 	tc, tsz := textCall(gtx, th, semibold(th.UIFont), th.Sp(theme.Title), th.Fg, title)
-	fieldH, rowH, gap := gtx.Dp(34), gtx.Dp(34), gtx.Dp(2)
+	fieldH, rowH, gap := textDp(gtx, th, 34), textDp(gtx, th, 34), gtx.Dp(2)
 	if p.search {
-		fieldH, rowH = gtx.Dp(56), gtx.Dp(72)
+		fieldH, rowH = textDp(gtx, th, 56), textDp(gtx, th, 72)
 		if u.all.preview != nil {
-			rowH = gtx.Dp(144)
+			rowH = textDp(gtx, th, 144)
 		}
 	}
 	// The card fits its rows, up to 420dp, and eases to a new height; its
@@ -144,8 +144,8 @@ func (u *ui) drawPalette(gtx gl.Context, st *model.State) {
 
 	p.syncEditor()
 	if p.search {
-		u.filterEditor(gtx, image.Rect(pad, y, pad+inner, y+gtx.Dp(34)), &p.ed, hint, "", u.all.preview == nil)
-		drawText(gtx, th, image.Pt(pad+gtx.Dp(8), y+gtx.Dp(38)), th.UIFont, th.Sp(theme.Small), th.Muted, count)
+		u.filterEditor(gtx, image.Rect(pad, y, pad+inner, y+textDp(gtx, th, 34)), &p.ed, hint, "", u.all.preview == nil)
+		drawText(gtx, th, image.Pt(pad+gtx.Dp(8), y+textDp(gtx, th, 38)), th.UIFont, th.Sp(theme.Small), th.Muted, count)
 	} else {
 		u.filterEditor(gtx, image.Rect(pad, y, pad+inner, y+fieldH), &p.ed, hint, count, true)
 	}
@@ -326,4 +326,10 @@ func (p *palette) own() string {
 		return "insert_path"
 	}
 	return "command_palette"
+}
+
+// textDp is a height that holds text: dp at the default 13sp text size,
+// growing with the text size, so rows and fields keep fitting larger text.
+func textDp(gtx gl.Context, th *theme.Theme, dp float32) int {
+	return gtx.Sp(th.Sp(theme.Step(dp)))
 }

@@ -165,7 +165,7 @@ func (u *ui) drawSessions(gtx gl.Context, st *model.State) {
 	}
 	listTop, listBot := y, h-footH-pad-newH
 	rows := s.rows(st)
-	rowH, gap := gtx.Dp(56), gtx.Dp(4)
+	rowH, gap := textDp(gtx, th, 56), gtx.Dp(4)
 	n := len(rows)
 	if s.mode == modeNew {
 		n++
@@ -272,7 +272,7 @@ func (u *ui) sessionRow(gtx gl.Context, st *model.State, x model.Session, i int,
 	})
 
 	px := gtx.Dp(12)
-	l1, l2 := gtx.Dp(9), gtx.Dp(31)
+	l1, l2 := textDp(gtx, th, 9), textDp(gtx, th, 31)
 	// The number keycap, 1-9.
 	numW := gtx.Dp(20)
 	if i < 9 && !s.filtering {

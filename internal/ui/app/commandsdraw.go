@@ -67,11 +67,11 @@ func (u *ui) drawCommandBrowser(gtx gl.Context, st *model.State) {
 		drawText(g, th, image.Pt(x, y), font, sp, col, s)
 	}
 	text(pad, pad, "Scrollback commands", true)
-	text(pad, pad+gtx.Dp(30), u.commandBrowserStatus(), false)
+	text(pad, pad+textDp(gtx, th, 30), u.commandBrowserStatus(), false)
 	o := op.Offset(image.Pt(w-pad-gtx.Dp(56), pad)).Push(gtx.Ops)
 	kit.Button(gtx, th, &b.close, kit.Ghost, kit.Small, "Close")
 	o.Pop()
-	top, bottom := pad+gtx.Dp(60), h-pad-gtx.Dp(70)
+	top, bottom := pad+textDp(gtx, th, 60), h-pad-textDp(gtx, th, 70)
 	if len(b.result.Blocks) == 0 {
 		o := op.Offset(image.Pt(pad, top)).Push(gtx.Ops)
 		kit.Button(gtx, th, &b.docs, kit.Secondary, kit.Medium, "Shell integration docs")
@@ -102,8 +102,8 @@ func (u *ui) drawCommandBrowser(gtx gl.Context, st *model.State) {
 		}),
 	)
 	o.Pop()
-	o = op.Offset(image.Pt(pad, h-pad-gtx.Dp(22))).Push(gtx.Ops)
-	u.drawHints(gtx, gtx.Dp(22), [][2]string{{"↑↓", "move"}, {"PgUp/Dn", "output"}, {"Esc", "close"}})
+	o = op.Offset(image.Pt(pad, h-pad-textDp(gtx, th, 22))).Push(gtx.Ops)
+	u.drawHints(gtx, textDp(gtx, th, 22), [][2]string{{"↑↓", "move"}, {"PgUp/Dn", "output"}, {"Esc", "close"}})
 	o.Pop()
 	u.copyCommandBlock(gtx)
 }
@@ -114,7 +114,7 @@ func (u *ui) commandList(gtx gl.Context, rect image.Rectangle) {
 	defer clip.Rect{Max: rect.Size()}.Push(gtx.Ops).Pop()
 	gtx.Constraints = gl.Exact(rect.Size())
 	b.list.Layout(gtx, len(b.rows), func(g gl.Context, i int) gl.Dimensions {
-		size := image.Pt(rect.Dx(), g.Dp(56))
+		size := image.Pt(rect.Dx(), textDp(g, th, 56))
 		c := &b.rows[i]
 		g.Constraints = gl.Exact(size)
 		kit.Clickable(g, c, func(gl.Context) gl.Dimensions { return gl.Dimensions{Size: size} })
@@ -135,7 +135,7 @@ func (u *ui) commandList(gtx gl.Context, rect image.Rectangle) {
 		if block.Finished && block.StatusKnown && block.ExitCode != 0 {
 			col = th.Red
 		}
-		o = op.Offset(image.Pt(g.Dp(10), g.Dp(30))).Push(g.Ops)
+		o = op.Offset(image.Pt(g.Dp(10), textDp(g, th, 30))).Push(g.Ops)
 		widget.Label{MaxLines: 1, Truncator: "…"}.Layout(lg, th.Shaper, th.UIFont, th.Sp(theme.Small), commandBlockMeta(block), colorCall(g, col))
 		o.Pop()
 		return gl.Dimensions{Size: size}
