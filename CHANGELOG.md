@@ -31,6 +31,7 @@ takes `--dry-run`.
 - Docs: the docs pages' screenshots show pitwall's current look too, and `docs/media/demo/docs/` has the scripts and shot tests that redraw them. (ENG-3947)
 - Docs: the rest of the README images are retaken too, and each one's setup is a script under `docs/media/demo/` that runs in its own HOME, config and Codex folders. (ENG-3947)
 - Rendering: a chat held still redraws its code blocks and other text from the frame before, about 6 times faster with code in view. Each window frame orders the sidebar's tabs without copying every tab three times (about 67 KB less per frame), and the fleet map lays itself out once a frame instead of twice.
+- Phone: pair the Android app over built-in Tailscale (the QR code now points at the tailnet address), every control in the app takes at least 44dp to tap, inline Allow and Deny leave offline rows, web links open in the browser, and the web page offers each tab's own models, efforts and permission modes. (UX-2)
 
 ## v0.6.3
 
