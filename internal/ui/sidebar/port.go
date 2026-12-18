@@ -17,7 +17,7 @@ import (
 // pill shaped like PRChip's.
 func PortChip(gtx layout.Context, th *theme.Theme, port int, base color.NRGBA) layout.Dimensions {
 	bg := theme.Mix(base, th.Blue, 0.14)
-	h := gtx.Dp(16.5)
+	h := th.Dp(gtx.Metric, 16.5)
 	m := op.Record(gtx.Ops)
 	gtx.Constraints.Min = image.Point{}
 	gtx.Constraints.Max.Y = h

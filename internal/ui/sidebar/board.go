@@ -89,6 +89,7 @@ type boardState struct {
 	scopes  []boardScope
 	foot    [3]widget.Clickable
 	menu    kit.Dropdown // the scope menu
+	scopeAt image.Point  // the scope menu's top left: under its button
 
 	// Motion: where each card was drawn last frame, in content, and its
 	// column; the moves and fades in flight.
@@ -179,14 +180,14 @@ func (s *Sidebar) Board(gtx layout.Context, th *theme.Theme, st *model.State, o 
 
 	s.boardKeys(gtx, st)
 	pad, top := gtx.Dp(boardPad), gtx.Dp(12)
-	headH := gtx.Dp(28)
+	headH := th.Dp(gtx.Metric, 28)
 	s.boardHeader(gtx, th, st, image.Rect(gtx.Dp(16), top, size.X-pad, top+headH))
 	chipsY := top + headH + gtx.Dp(theme.SpaceS)
-	chipH := gtx.Dp(24)
-	footH := gtx.Dp(34)
+	chipH := th.Dp(gtx.Metric, 24)
+	footH := th.Dp(gtx.Metric, 34)
 	bd.area = image.Rect(0, chipsY+chipH+gtx.Dp(10), size.X, size.Y-footH)
 	if bold, rest := downBanner(s.Hosts, bd.b); bold != "" {
-		bh := gtx.Dp(36)
+		bh := th.Dp(gtx.Metric, 36)
 		s.boardBanner(gtx, th, image.Rect(gtx.Dp(16), bd.area.Min.Y, size.X-pad, bd.area.Min.Y+bh), bold, rest)
 		bd.area.Min.Y += bh + gtx.Dp(8)
 	}
@@ -337,9 +338,12 @@ func (s *Sidebar) boardHeader(gtx layout.Context, th *theme.Theme, st *model.Sta
 	g := gtx
 	g.Constraints = layout.Exact(r.Size())
 	h := r.Dy()
+	var titleW int
 	hrow(g, h, gtx.Dp(theme.SpaceS),
 		item{w: func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Title), th.Fg, "Board")
+			d := label(gtx, th, semibold(th.UIFont), th.Sp(theme.Title), th.Fg, "Board")
+			titleW = d.Size.X
+			return d
 		}},
 		item{ml: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
 			return s.ctlButton(gtx, th, &bd.scopeBt, "Scope", scopeLabel(st, bd.scope), bd.open)
@@ -351,6 +355,8 @@ func (s *Sidebar) boardHeader(gtx layout.Context, th *theme.Theme, st *model.Sta
 			return kit.Button(gtx, th, &bd.newTask, kit.Secondary, kit.Medium, "New task")
 		}},
 	)
+	// The scope menu opens under its button, wherever the title's width puts it.
+	bd.scopeAt = r.Min.Add(image.Pt(titleW+gtx.Dp(theme.SpaceS)+gtx.Dp(6), h+gtx.Dp(4)))
 }
 
 // scopeLabel names a scope.
@@ -376,7 +382,7 @@ func scopeLabel(st *model.State, sc board.Scope) string {
 // ctlButton is a header control: a quiet key, its value and a chevron
 // on a ringed surface.
 func (s *Sidebar) ctlButton(gtx layout.Context, th *theme.Theme, c *widget.Clickable, k, v string, open bool) layout.Dimensions {
-	h, px := gtx.Dp(28), gtx.Dp(10)
+	h, px := th.Dp(gtx.Metric, 28), gtx.Dp(10)
 	m := op.Record(gtx.Ops)
 	g := gtx
 	g.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(260), h)}
@@ -413,7 +419,7 @@ func (s *Sidebar) ctlButton(gtx layout.Context, th *theme.Theme, c *widget.Click
 
 // switchButton is a labeled on and off switch.
 func (s *Sidebar) switchButton(gtx layout.Context, th *theme.Theme, c *widget.Clickable, text string, on bool) layout.Dimensions {
-	h := gtx.Dp(28)
+	h := th.Dp(gtx.Metric, 28)
 	m := op.Record(gtx.Ops)
 	col := th.Muted
 	if c.Hovered() {
@@ -498,7 +504,7 @@ func (s *Sidebar) scopeMenu(gtx layout.Context, th *theme.Theme, st *model.State
 			sel = i
 		}
 	}
-	at := image.Pt(gtx.Dp(16)+gtx.Dp(54), gtx.Dp(12)+gtx.Dp(28)+gtx.Dp(4))
+	at := bd.scopeAt
 	// A press outside the menu still reaches the sidebar, but never the cards under it.
 	bd.menu.Block = image.Rectangle{Max: gtx.Constraints.Max}
 	bd.menu.Bounds = bd.menu.Block // many groups or machines scroll inside the sidebar
@@ -567,7 +573,7 @@ func (s *Sidebar) boardChips(gtx layout.Context, th *theme.Theme, r image.Rectan
 }
 
 func (s *Sidebar) chip(gtx layout.Context, th *theme.Theme, c *widget.Clickable, col board.Column, n int, out bool) layout.Dimensions {
-	h, px := gtx.Dp(24), gtx.Dp(9)
+	h, px := th.Dp(gtx.Metric, 24), gtx.Dp(9)
 	acc, ic := columnStyle(th, col)
 	m := op.Record(gtx.Ops)
 	g := gtx
@@ -939,7 +945,7 @@ func needsBreakdown(list []board.Card) string {
 // seenDivider is the line above the Done cards the user has seen, drawn
 // at p; it returns its height.
 func (s *Sidebar) seenDivider(gtx layout.Context, th *theme.Theme, p image.Point, w int) int {
-	h := gtx.Dp(22)
+	h := th.Dp(gtx.Metric, 22)
 	o := op.Offset(p.Add(image.Pt(gtx.Dp(4), 0))).Push(gtx.Ops)
 	g := gtx
 	g.Constraints = layout.Exact(image.Pt(w-gtx.Dp(8), h))

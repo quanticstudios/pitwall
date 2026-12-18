@@ -221,7 +221,7 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	size := gtx.Constraints.Max
 	px := gtx.Metric.PxPerDp
 	v.px = px
-	bar, tick := gtx.Dp(barH), gtx.Dp(statusH)
+	bar, tick := gtx.Dp(barH), th.Dp(gtx.Metric, statusH)
 	compH := 0
 	if len(f.Company) > 0 {
 		compH = gtx.Dp(companyH)

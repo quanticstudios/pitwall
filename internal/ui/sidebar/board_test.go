@@ -214,3 +214,37 @@ func TestScopeMenuStaysInBoard(t *testing.T) {
 		t.Fatalf("menu %v open %v, board 800x600", r, h.s.bd.open)
 	}
 }
+
+// TestScopeMenuUnderButton: the scope menu opens under its button, which
+// moves right as a bigger UI size widens the board's title, and the
+// board's chips and buttons grow with the text.
+func TestScopeMenuUnderButton(t *testing.T) {
+	at := map[unit.Sp]image.Point{}
+	pr := map[unit.Sp]int{}
+	for _, size := range []unit.Sp{13, 20} {
+		h := newBoardHarness(1)
+		th := theme.Dark()
+		th.TextSize = size
+		h.s.bd.open = true
+		h.s.bd.menu.Open(h.now)
+		for range 2 {
+			h.ops.Reset()
+			gtx := layout.Context{Ops: &h.ops, Source: h.r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: layout.Exact(image.Pt(800, 600)), Now: h.now}
+			h.s.Board(gtx, th, &h.st, BoardOptions{})
+			h.r.Frame(&h.ops)
+		}
+		at[size] = h.s.bd.scopeAt
+		if r := h.s.bd.menu.Rect(); r.Min.X != at[size].X {
+			t.Errorf("size %v: menu at x %d, under its button at %d", size, r.Min.X, at[size].X)
+		}
+		gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(200, 100)}}
+		pr[size] = PRChip(gtx, th, model.PR{Number: 12, State: model.PROpen}, th.Sidebar).Size.Y
+	}
+	if at[13].X < 60 || at[13].X > 80 || at[20].X <= at[13].X || at[20].Y <= at[13].Y {
+		t.Errorf("scope menu at %v at 13sp and %v at 20sp", at[13], at[20])
+	}
+	if pr[20] <= pr[13] {
+		t.Errorf("PR chip %dpx high at 20sp, %dpx at 13sp", pr[20], pr[13])
+	}
+}

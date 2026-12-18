@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"gioui.org/unit"
+
 	"github.com/quanticstudios/pitwall/internal/config"
 )
 
@@ -266,5 +268,19 @@ func TestPressedPastHover(t *testing.T) {
 	}
 	if Dark().IsLight() {
 		t.Error("aide-dark is light")
+	}
+}
+
+// TestDpScales: Dp is plain dp at the default UI size and grows with it.
+func TestDpScales(t *testing.T) {
+	m := unit.Metric{PxPerDp: 2, PxPerSp: 2}
+	th := Dark()
+	th.TextSize = 13
+	if got := th.Dp(m, 24); got != 48 {
+		t.Errorf("24dp at 13sp: %dpx, want 48", got)
+	}
+	th.TextSize = 16
+	if got := th.Dp(m, 26); got != 64 {
+		t.Errorf("26dp at 16sp: %dpx, want 64", got)
 	}
 }

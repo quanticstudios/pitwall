@@ -157,6 +157,12 @@ const (
 // Sp is step s scaled by the configured UI text size.
 func (t *Theme) Sp(s Step) unit.Sp { return t.TextSize * unit.Sp(float32(s)/13) }
 
+// Dp is dp in px, grown or shrunk with font.ui_size from its default 13,
+// for a row, chip or bar that holds text and must keep fitting it.
+func (t *Theme) Dp(m unit.Metric, dp unit.Dp) int {
+	return m.Sp(t.TextSize * unit.Sp(float32(dp)/13))
+}
+
 // The spacing scale.
 const (
 	Space2XS unit.Dp = 2

@@ -521,7 +521,7 @@ func rtext(p pen, x, y float32, f font.Font, size theme.Step, c color.NRGBA, s s
 // drawGroupHeader is a group's dot, name and count.
 func drawGroupHeader(gtx layout.Context, th *theme.Theme, gr TriageGroup) layout.Dimensions {
 	p := pen{gtx: gtx, th: th, px: gtx.Metric.PxPerDp}
-	w, h := gtx.Constraints.Max.X, gtx.Dp(triGroupH)
+	w, h := gtx.Constraints.Max.X, th.Dp(gtx.Metric, triGroupH)
 	W := float32(w) / p.px
 	bg := theme.Mix(th.Bg, th.Surface, 0.5)
 	paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(w, h)}.Op())
@@ -590,12 +590,12 @@ func (v *View) drawRow(gtx layout.Context, th *theme.Theme, f Frame, l *graph.La
 		}
 	}
 	landed := bucketOf(l) == BucketLanded
-	w, h := gtx.Constraints.Max.X, gtx.Dp(triRowH)
+	w, h := gtx.Constraints.Max.X, th.Dp(gtx.Metric, triRowH)
 	switch {
 	case landed:
-		h = gtx.Dp(triLandedH)
+		h = th.Dp(gtx.Metric, triLandedH)
 	case l.Silent:
-		h = gtx.Dp(triAskH)
+		h = th.Dp(gtx.Metric, triAskH)
 	}
 	sz := image.Pt(w, h)
 	selected := l.ID == v.Selected
@@ -1021,7 +1021,7 @@ func (v *View) layoutTriageView(gtx layout.Context, th *theme.Theme, f Frame) Re
 	for v.close.Clicked(gtx) {
 		res.Close = true
 	}
-	bar, status := gtx.Dp(barH), gtx.Dp(statusH)
+	bar, status := gtx.Dp(barH), th.Dp(gtx.Metric, statusH)
 	l, base := findLane(f.Graph, v.Selected)
 	listW := size.X
 	if l != nil {

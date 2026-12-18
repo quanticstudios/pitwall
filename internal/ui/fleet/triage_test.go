@@ -451,3 +451,22 @@ func TestTriageColumnsNeverOverlap(t *testing.T) {
 		t.Fatalf("a wide list changed its columns: %v, %v", x0, sw)
 	}
 }
+
+// TestTriageRowsGrowWithText: a bigger UI size makes the Triage rows taller,
+// so their two lines keep fitting.
+func TestTriageRowsGrowWithText(t *testing.T) {
+	f := fakeTriage(shotNow)
+	l, _ := findLane(f.Graph, "w02")
+	h := map[unit.Sp]int{}
+	for _, size := range []unit.Sp{13, 18} {
+		th := theme.Dark()
+		th.TextSize = size
+		v := &View{Mode: ModeTriage}
+		v.tri.rows, v.tri.asks = map[string]*widget.Clickable{}, map[string]*widget.Clickable{}
+		gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(900, 400)}, Now: f.Now}
+		h[size] = v.drawRow(gtx, th, f, l, 0).Size.Y
+	}
+	if h[13] != int(triRowH) || h[18] <= h[13] {
+		t.Errorf("row %d high at 13sp, %d at 18sp", h[13], h[18])
+	}
+}
