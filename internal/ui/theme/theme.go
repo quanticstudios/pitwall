@@ -247,8 +247,14 @@ func fonts(uiFam, monoFam string, fallback []string) (*text.Shaper, font.Font, f
 }
 
 var (
-	sysOnce  sync.Once
-	sysFonts *fontscan.FontMap
+	sysOnce         sync.Once
+	sysFonts        *fontscan.FontMap
+	scanSystemFonts = func(fm *fontscan.FontMap) {
+		dir, _ := os.UserCacheDir()
+		if err := fm.UseSystemFonts(dir); err != nil {
+			log.Printf("theme: system fonts: %q", err)
+		}
+	}
 )
 
 // SystemFonts is the system font index, built once and cached on disk by
@@ -257,12 +263,22 @@ var (
 func SystemFonts() *fontscan.FontMap {
 	sysOnce.Do(func() {
 		sysFonts = fontscan.NewFontMap(log.New(io.Discard, "", 0))
-		dir, _ := os.UserCacheDir()
-		if err := sysFonts.UseSystemFonts(dir); err != nil {
-			log.Printf("theme: system fonts: %q", err)
-		}
+		scanSystemFonts(sysFonts)
 	})
 	return sysFonts
+}
+
+// UsesSystemFonts reports whether New with f would consult SystemFonts.
+func UsesSystemFonts(f config.Font) bool {
+	uiFam := f.UIFamily
+	if uiFam == "" {
+		uiFam = config.DefaultUIFamily
+	}
+	monoFam := f.MonoFamily
+	if monoFam == "" {
+		monoFam = config.DefaultMonoFamily
+	}
+	return !strings.EqualFold(uiFam, uiFamily) || !strings.EqualFold(monoFam, monoFamily) || len(f.MonoFallback) > 0
 }
 
 // NerdAlias is the short family name fontscan indexes Nerd Fonts v3 under

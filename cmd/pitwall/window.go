@@ -85,9 +85,10 @@ func runGUI(session string) error {
 		app.HandOff = handOffSelf
 	}
 	app.NoteFirstRun() // before the daemon starts and saves its state
-	// why: the first frame parses the fonts (~30 ms with the font index);
-	// this does it while the daemon answers. Raising another window returns
-	// without waiting for it.
+	// why: the first frame parses the built-in fonts while the daemon
+	// answers. Raising another window returns without waiting for it, so
+	// configs that need the system font index wait until after the raise
+	// check: an exit mid-scan would truncate fontscan's index cache.
 	go preloadFonts()
 	conn, initial, err := guiDial(session, false)
 	var b *backend
@@ -111,7 +112,7 @@ func runGUI(session string) error {
 		}
 		// After the raise: the scan rewrites the font index, and an exit
 		// mid-write would leave it truncated.
-		go theme.SystemFonts()
+		go warmSystemFonts()
 		b = newBackend(conn, target.ID)
 		b.state, b.hasState, b.link.Level, b.link.Build = initial.State, true, initial.Level, initial.Build
 		go b.recvLoop()
@@ -120,6 +121,9 @@ func runGUI(session string) error {
 	b.name, b.redial = session, guiDial
 	var ab app.Backend = b
 	s, _ := config.Load()
+	if theme.UsesSystemFonts(s.Font) {
+		go preloadTheme(s.Theme, s.Font)
+	}
 	if app.Host == "" {
 		if hosts, closeHosts := windowHosts(s.Hosts); len(hosts) > 0 {
 			defer closeHosts()
@@ -129,17 +133,28 @@ func runGUI(session string) error {
 		defer stop()
 		ab = hb
 	}
-	err = app.Run(ab)
+	err = runApp(ab)
 	log.Printf("window closed: %s", outcome(err))
 	return err
 }
 
-// preloadFonts parses the configured fonts into theme's cache, where the
-// window's own theme.New finds them.
-func preloadFonts() {
+// preloadFonts parses the configured built-in fonts into theme's cache, where
+// the window's own theme.New finds them. Configs that need the system font
+// index wait until after the raise check so an early exit cannot cut
+// fontscan's index rewrite short.
+var preloadFonts = func() {
 	s, _ := config.Load()
-	theme.New(s.Theme, s.Font)
+	if theme.UsesSystemFonts(s.Font) {
+		return
+	}
+	preloadTheme(s.Theme, s.Font)
 }
+
+var (
+	preloadTheme    = func(c config.Theme, f config.Font) { theme.New(c, f) }
+	warmSystemFonts = func() { theme.SystemFonts() }
+	runApp          = app.Run
+)
 
 // handOffSelf moves the daemon's panes to this binary's daemon, their
 // programs still running; a var for tests.
