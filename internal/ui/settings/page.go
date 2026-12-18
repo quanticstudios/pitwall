@@ -131,9 +131,10 @@ type Page struct {
 	list        widget.List
 	cats        [catAbout + 1]widget.Clickable
 	clicks      map[string]*widget.Clickable
-	navList     gl.List       // the category column, which scrolls in a short window
-	navBar      kit.Scrollbar // its overlay scrollbar
-	catList     gl.List       // the narrow page's category dropdown
+	lists       map[string]*textField // the string-array keys' fields (lists.go)
+	navList     gl.List               // the category column, which scrolls in a short window
+	navBar      kit.Scrollbar         // its overlay scrollbar
+	catList     gl.List               // the narrow page's category dropdown
 	catBar      kit.Scrollbar
 
 	rec      slot // the chord being recorded, when rec.action is set
@@ -964,6 +965,12 @@ func (p *Page) appearance() []section {
 				control: p.stepper("Line height", "font", "line_height", f.LineHeight, 0.8, 3, 0.05, 1)},
 		}},
 		{title: "Chat", rows: []row{
+			{label: "Claude Code", desc: "Chat starts Claude Code as a desktop chat and shows its terminal panes as that chat. Terminal runs and shows the TUI. Either way the other is one key away.",
+				extra: "chat claude terminal tui mode desktop", control: p.choice("chat", "claude", []string{"chat", "terminal"}, []string{"Chat", "Terminal"}, p.s.Chat.Claude)},
+			{label: "Codex", desc: "Chat shows a pane running Codex's TUI as a desktop chat once its hooks name the session. Terminal shows the TUI.",
+				extra: "chat codex terminal tui mode desktop", control: p.choice("chat", "codex", []string{"chat", "terminal"}, []string{"Chat", "Terminal"}, p.s.Chat.Codex)},
+			{label: "Antigravity", desc: "Chat starts agy from New task as a desktop chat and shows its TUI panes as chats. Terminal runs and shows the TUI.",
+				extra: "chat antigravity agy terminal tui mode desktop", control: p.choice("chat", "antigravity", []string{"chat", "terminal"}, []string{"Chat", "Terminal"}, p.s.Chat.Antigravity)},
 			{label: "Chat layout", desc: "Column folds each turn's tool calls into one work log. Ledger adds a time and agent gutter beside a 768 dp text column, lists each tool call as its own row, puts the plan in a strip under the header, and docks a floating composer card.",
 				extra: "layout column ledger view chat_layout", control: p.labeled("chat.layout", []string{config.ChatColumn, config.ChatLedger}, []string{"Column", "Ledger"}, cmp.Or(p.s.Chat.Layout, config.ChatColumn), func(o string) {
 					if o == config.ChatColumn {
@@ -1449,6 +1456,14 @@ func (p *Page) terminal() []section {
 			control: p.choice("terminal", "bell", []string{"attention", "off"}, []string{"Mark the tab", "Off"}, p.s.Bell)},
 		{label: "Scrollback", desc: "Lines of history each new pane keeps, up to 200,000. Every 10,000 lines of agent output take about 2 MB per pane.", extra: "history lines buffer memory",
 			control: p.stepper("Scrollback", "terminal", "scrollback", float64(p.s.Scrollback), 1000, config.MaxScrollback, 10000, config.DefaultScrollback)},
+		{label: "Saved scrollback", desc: "Recent lines each pane keeps across restarts, up to 200,000; 0 saves none. Guarded tabs save none.", extra: "persist_scrollback restart history restore",
+			control: p.stepper("Saved scrollback", "terminal", "persist_scrollback", float64(p.s.PersistScrollback), 0, 200000, 1000, config.DefaultPersistScrollback)},
+		{label: "Images", desc: "Show images programs print with the kitty graphics protocol, such as kitten icat, chafa or timg. Off makes them print text. New panes take the change.", extra: "graphics kitty icat chafa timg picture",
+			control: p.choice("terminal", "graphics", []string{"kitty", "off"}, []string{"Show", "Off"}, p.s.Graphics)},
+		{label: "Open paths with", desc: "The command that opens a path in a popup, such as bat --paging=always; the path goes last. Empty uses the desktop opener.", extra: "open_path popup viewer pager bat",
+			control: p.listField("terminal", "open_path", p.s.OpenPath, false, nil, "Desktop opener", 260)},
+		{label: "Hint patterns", desc: "More patterns for hints mode, as Go regular expressions separated by spaces; write a space in one as \\s. A group labels its text. They win over the built-in ones.", extra: "hint_patterns hints regex regexp ticket",
+			control: p.hintPatterns()},
 		{label: "Colors", desc: "From the theme. Set them under [theme.terminal] in config.toml, or in a custom theme.", extra: "palette ansi colour",
 			control: p.palette},
 	}}}, p.machines()...)
@@ -1582,6 +1597,14 @@ func (p *Page) agents() []section {
 	return []section{{rows: rows}, p.presets(), {title: "Pull requests", rows: []row{
 		{label: "Send CI failures automatically", desc: "Send failed checks once per head commit, and a short note when checks turn green after a failure or the pull request merges or closes. A busy agent holds one message until its turn ends. Fleet workers escalate after two failed commits.", extra: "git auto_send_failures send_failures_on_fail", control: p.toggle("git", "send_failures_on_fail", p.s.AutoSendFailures)},
 		{label: "Send requested changes automatically", desc: "Send review comments when changes are requested, once per review. A busy agent holds one message until its turn ends.", extra: "git send_review_on_request", control: p.toggle("git", "send_review_on_request", p.s.SendReviewOnRequest)},
+		{label: "Merge method", desc: "How Merge PR merges a tab's pull request.", extra: "git merge_method squash rebase gh pr merge",
+			control: p.dropdown("git", "merge_method", []string{"squash", "merge", "rebase"}, []string{"Squash", "Merge", "Rebase"}, cmp.Or(p.s.MergeMethod, "squash"))},
+		{label: "Archive on merge", desc: "Once a worktree tab's pull request merges, close its panes, remove the worktree and delete the branch, as Archive does.", extra: "git archive_on_merge worktree cleanup branch",
+			control: p.toggle("git", "archive_on_merge", p.s.ArchiveOnMerge)},
+		{label: "Conflict radar", desc: "Mark tabs on different branches of one repository that change the same files: amber, or red when merging them would conflict.", extra: "git conflict_radar overlap files branches",
+			control: p.toggle("git", "conflict_radar", p.s.ConflictRadar)},
+		{label: "Checkpoints kept", desc: "File checkpoints each tab keeps for rewinding; 0 keeps every turn until the tab closes.", extra: "git keep_turns rewind checkpoint undo",
+			control: p.stepper("Checkpoints kept", "git", "keep_turns", float64(p.s.KeepTurns), 0, 1_000_000, 5, config.DefaultKeepTurns)},
 	}}}
 }
 
@@ -1625,6 +1648,8 @@ func (p *Page) about() []section {
 		}},
 		{label: "Check for updates", desc: "Look for a newer release on GitHub at start, every hour, and on regaining focus half an hour after the last check, and show an Update button at the bottom of the sidebar. Release builds on Linux and macOS only.", extra: "updates check upgrade release github",
 			control: p.toggle("updates", "check", p.s.CheckUpdates)},
+		{label: "Screen patterns", desc: "Fetch the patterns that read agents' screens from pitwall's repository at start and daily. Cached patterns still apply when this is off.",
+			extra: "updates screen_patterns detection download fetch", control: p.toggle("updates", "screen_patterns", p.s.UpdateScreenPatterns)},
 		{label: "Documentation", desc: "The README links a page on every option; the changelog lists what each release changed.", extra: "readme changelog help docs github",
 			control: func(gtx gl.Context) gl.Dimensions {
 				return hstack(gtx, 8, link("readme", "README", repo+"#readme"), link("changelog", "Changelog", repo+"/blob/main/CHANGELOG.md"))
