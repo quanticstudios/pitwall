@@ -171,13 +171,23 @@ func TestKeyFiltersSwallowAlt(t *testing.T) {
 
 func TestDragRatios(t *testing.T) {
 	n := &layout.Node{Ratios: []float64{0.5, 0.5}, Children: []*layout.Node{{Pane: "a"}, {Pane: "b"}}}
-	dragRatios(n, 100, 1, 0, 30)
+	dragRatios(n, 100, 1, 0, 30, 0)
 	if n.Ratios[0] != 0.3 || n.Ratios[1] != 0.7 {
 		t.Fatalf("got %v", n.Ratios)
 	}
-	dragRatios(n, 100, 1, 0, -50)
+	dragRatios(n, 100, 1, 0, -50, 0)
 	if n.Ratios[0] != minRatio {
 		t.Fatalf("clamp: %v", n.Ratios)
+	}
+	// A pane keeps minPx however wide the split: 150 of 1000 px.
+	dragRatios(n, 1000, 1, 0, 0, 150)
+	if n.Ratios[0] != 0.15 || n.Ratios[1] != 0.85 {
+		t.Fatalf("pixel floor: %v", n.Ratios)
+	}
+	// Where two floors don't fit, the pair splits evenly.
+	dragRatios(n, 100, 1, 0, 0, 80)
+	if n.Ratios[0] != 0.5 {
+		t.Fatalf("floor past half: %v", n.Ratios)
 	}
 	rects := rectsOf(&layout.Node{Ratios: []float64{0.3, 0.7}, Children: n.Children}, layout.Rect{W: 101, H: 10}, 1)
 	if rects["a"] != (layout.Rect{W: 30, H: 10}) || rects["b"] != (layout.Rect{X: 31, W: 70, H: 10}) {

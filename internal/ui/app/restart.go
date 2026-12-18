@@ -68,8 +68,9 @@ func (u *ui) relaunchWindow(st *model.State) {
 }
 
 // drawStaleNotice asks, at the top of the panes, for a window restart
-// while windowBehind, until Later.
-func (u *ui) drawStaleNotice(gtx gl.Context, st *model.State) {
+// while windowBehind, until Later. It returns the bottom of what it drew,
+// 0 for nothing, so the state notice goes below it.
+func (u *ui) drawStaleNotice(gtx gl.Context, st *model.State) int {
 	n := &u.stale
 	for n.restart.Clicked(gtx) {
 		u.relaunchWindow(st)
@@ -78,13 +79,13 @@ func (u *ui) drawStaleNotice(gtx gl.Context, st *model.State) {
 		n.hidden = true
 	}
 	if n.hidden || !u.windowBehind() {
-		return
+		return 0
 	}
 	if n.shownAt.IsZero() {
 		n.shownAt = gtx.Now
 	}
 	r := layout.Rect{W: gtx.Constraints.Max.X, H: gtx.Constraints.Max.Y}
-	u.actionPill(gtx, r, true, "Restart the window to finish updating", &n.restart, "Restart", &n.later, "Later", &n.box, n.shownAt)
+	return u.actionPill(gtx, r, true, "Restart the window to finish updating", &n.restart, "Restart", &n.later, "Later", &n.box, n.shownAt)
 }
 
 // updateLabel is the update button's text: the updater's, else "Restart

@@ -10,14 +10,17 @@ import (
 
 	gl "gioui.org/layout"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/op"
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -443,5 +446,94 @@ func TestTerminalTextZoom(t *testing.T) {
 	}
 	if got := h.typed(); got != "" {
 		t.Fatalf("the pane got %q", got)
+	}
+}
+
+// TestDividerDoubleClickEqualizes: a double click on a split's divider
+// gives its panes equal shares; a single click changes nothing.
+func TestDividerDoubleClickEqualizes(t *testing.T) {
+	h := newRouterUI(t)
+	a := h.u.panes["a"]
+	if a == nil {
+		t.Fatal("pane a not drawn")
+	}
+	at := f32.Pt(float32(a.rect.Max.X)+1, float32(a.rect.Min.Y+a.rect.Dy()/2))
+	click := func() {
+		h.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+		h.frame()
+	}
+	layouts := func() []proto.SetLayout { return sentOf[proto.SetLayout](h.b) }
+	click()
+	if got := layouts(); len(got) != 0 {
+		t.Fatalf("a single click sent %+v", got)
+	}
+	click()
+	got := layouts()
+	if len(got) != 1 || len(got[0].Layout.Ratios) != 2 || got[0].Layout.Ratios[0] != 0.5 || got[0].Layout.Ratios[1] != 0.5 {
+		t.Fatalf("double click sent %+v", got)
+	}
+}
+
+// TestStateNoticeBelowStale: with the restart pill at the top of the
+// panes, the state notice goes below it instead of over it.
+func TestStateNoticeBelowStale(t *testing.T) {
+	b := &linked{FakeBackend: NewFakeBackend(), link: Link{Epoch: 1, Build: "v99.0.0"}}
+	u := &ui{b: b, th: theme.Dark()}
+	oldV, oldR := Version, Relaunch
+	Version, Relaunch = "v0.1.0", func(string, string) error { return nil }
+	t.Cleanup(func() { Version, Relaunch = oldV, oldR })
+	var r input.Router
+	var ops op.Ops
+	gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: gl.Exact(image.Pt(1000, 600)), Now: time.Now()}
+	st := b.State()
+	bottom := u.drawStaleNotice(gtx, &st)
+	if bottom <= 0 {
+		t.Fatal("the restart pill did not draw")
+	}
+	u.drawStateNotice(gtx, "Your saved tabs could not be read.", bottom)
+	r.Frame(&ops)
+	// Press the notice's close button where it sits below the pill: 8dp
+	// under it, then 10dp into the box.
+	for _, k := range []pointer.Kind{pointer.Press, pointer.Release} {
+		r.Queue(pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt((1000-640)/2+640-14-8, float32(bottom+8+10+8))})
+	}
+	ops.Reset()
+	u.drawStaleNotice(gtx, &st)
+	u.drawStateNotice(gtx, "Your saved tabs could not be read.", bottom)
+	if u.dismissed == "" {
+		t.Fatal("the close button is not below the restart pill")
+	}
+}
+
+// TestRingReducedMotion: with reduce_motion on the attention ring shows
+// steady from the start, without its arrival pulse.
+func TestRingReducedMotion(t *testing.T) {
+	if ringWidth(ringPulse/2) <= 2 {
+		t.Fatal("the ring does not pulse with motion on")
+	}
+	anim.SetReduced(true)
+	t.Cleanup(func() { anim.SetReduced(false) })
+	if got := ringWidth(ringPulse / 2); got != 2 {
+		t.Fatalf("ring width mid-pulse with reduce_motion: %v, want 2", got)
+	}
+}
+
+// TestZoomChipUnzooms: a click on a fullscreen pane's "fullscreen" chip
+// gives the other panes back.
+func TestZoomChipUnzooms(t *testing.T) {
+	h := newRouterUI(t)
+	h.u.nav.zoom = h.u.nav.focused()
+	h.frame()
+	h.frame()
+	ar := h.u.nav.area
+	at := f32.Pt(float32(h.u.contentOrigin.X+ar.X+ar.W-8-4), float32(h.u.contentOrigin.Y+ar.Y+6+4))
+	h.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+	h.frame()
+	h.frame()
+	if h.u.nav.zoom != "" {
+		t.Fatal("a click on the fullscreen chip left the pane fullscreen")
 	}
 }

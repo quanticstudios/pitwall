@@ -177,15 +177,20 @@ func (u *ui) drawPiP(gtx gl.Context, st *model.State) {
 	o := op.Offset(image.Pt(x, card.Min.Y+(head-sz.Y)/2)).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	o.Pop()
-	o = op.Offset(image.Pt(xr, card.Min.Y+(head-is)/2)).Push(gtx.Ops)
+	// × takes presses 28dp across around its 14dp icon.
+	hit := gtx.Dp(28)
+	o = op.Offset(image.Pt(xr+is/2-hit/2, card.Min.Y+(head-hit)/2)).Push(gtx.Ops)
 	bgtx := gtx
-	bgtx.Constraints = gl.Exact(image.Pt(is, is))
+	bgtx.Constraints = gl.Exact(image.Pt(hit, hit))
 	kit.Clickable(bgtx, &pv.close, func(gtx gl.Context) gl.Dimensions {
 		c := th.Muted
 		if pv.close.Hovered() {
 			c = th.Fg
 		}
-		return sidebar.Icon(gtx, "x", is, c)
+		io := op.Offset(image.Pt((hit-is)/2, (hit-is)/2)).Push(gtx.Ops)
+		sidebar.Icon(gtx, "x", is, c)
+		io.Pop()
+		return gl.Dimensions{Size: image.Pt(hit, hit)}
 	})
 	o.Pop()
 }

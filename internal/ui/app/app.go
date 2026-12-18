@@ -76,7 +76,9 @@ const (
 	// slowFrame is how long one frame may take before the log notes it.
 	slowFrame    = 250 * time.Millisecond
 	sidebarWidth = unit.Dp(288)
-	minRatio     = 0.05
+	minRatio     = 0.1
+	minPaneDp    = 80                     // a dragged split keeps each pane this wide or tall, about ten columns
+	doubleClick  = 400 * time.Millisecond // two presses on a divider this close equalize its split
 )
 
 // WindowSize is the size in dp Run opens the window at; the demo changes it.
@@ -383,7 +385,12 @@ type ui struct {
 	doneNotes []doneNote      // finished tabs from the notifier, see queueDone
 	doneTabs  doneList        // finished orchestrator tabs, see drawDone
 
-	drags     []*gesture.Drag
+	drags    []*gesture.Drag
+	divHover []gesture.Hover
+	divPress struct {
+		k  int // the divider pressed last, by its place in layoutDividers' walk
+		at time.Time
+	}
 	drag      *layout.Node // layout being dragged, drawn instead of the state's
 	dragWS    string
 	dragTab   string
@@ -434,6 +441,7 @@ type ui struct {
 	// panes' sizes were sent for; quit is Later: close, leaving the daemon.
 	epoch                                  int
 	linkOK, linkLater, linkLogin, linkCopy widget.Clickable
+	zoomChip                               widget.Clickable // the fullscreen pane's chip: a click gives the panes back
 	linkBackdrop                           int
 	relaunchTried, quit, offline           bool
 
@@ -1098,9 +1106,9 @@ func (u *ui) layout(gtx gl.Context) {
 	}
 	u.applyDone(&st)
 	u.drawNotice(pgtx)
-	u.drawStaleNotice(pgtx, &st)
+	staleBottom := u.drawStaleNotice(pgtx, &st)
 	u.drawDone(pgtx)
-	u.drawStateNotice(pgtx, cmp.Or(st.Notice, u.limits.shown(), u.sends.err))
+	u.drawStateNotice(pgtx, cmp.Or(st.Notice, u.limits.shown(), u.sends.err), staleBottom)
 	if inPanes {
 		u.layoutForm(pgtx, &st)
 	}
@@ -1950,9 +1958,9 @@ func cloneNode(n *layout.Node) *layout.Node {
 }
 
 // dragRatios moves the divider after child i of n to pos, measured along the
-// split's axis from the split's origin, and keeps every child at minRatio or
-// more.
-func dragRatios(n *layout.Node, avail, gap, i, pos int) {
+// split's axis from the split's origin, and keeps every child at minRatio
+// and minPx or more; when two floors don't fit, the pair splits evenly.
+func dragRatios(n *layout.Node, avail, gap, i, pos, minPx int) {
 	if len(n.Ratios) != len(n.Children) {
 		n.Ratios = make([]float64, len(n.Children))
 		for j := range n.Ratios {
@@ -1965,12 +1973,16 @@ func dragRatios(n *layout.Node, avail, gap, i, pos int) {
 	}
 	pair := n.Ratios[i] + n.Ratios[i+1]
 	frac := float64(pos-i*gap) / float64(max(1, avail))
-	left := min(max(frac-before, minRatio), pair-minRatio)
+	lo := min(max(minRatio, float64(minPx)/float64(max(1, avail))), pair/2)
+	left := min(max(frac-before, lo), pair-lo)
 	n.Ratios[i], n.Ratios[i+1] = left, pair-left
 }
 
 func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, area layout.Rect, gap int) {
 	slop := gtx.Dp(4) // the hit area reaches past a narrow gap
+	if gap == 0 {
+		slop = gtx.Dp(2) // with no gap it overlaps the panes: take less of their text
+	}
 	k := 0
 	walkSplits(root, area, gap, nil, func(n *layout.Node, r layout.Rect, path []int) {
 		if n.Pane != "" {
@@ -1995,8 +2007,9 @@ func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, a
 		for i, b := range bounds {
 			if k == len(u.drags) {
 				u.drags = append(u.drags, new(gesture.Drag))
+				u.divHover = append(u.divHover, gesture.Hover{})
 			}
-			d := u.drags[k]
+			d, hv, dk := u.drags[k], &u.divHover[k], k
 			k++
 			for {
 				e, ok := d.Update(gtx.Metric, gtx.Source, axis)
@@ -2004,6 +2017,13 @@ func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, a
 					break
 				}
 				switch e.Kind {
+				case pointer.Press:
+					if u.divPress.k == dk && gtx.Now.Sub(u.divPress.at) < doubleClick {
+						u.divPress.at = time.Time{}
+						u.equalizeSplit(ws, tab, root, path)
+						break
+					}
+					u.divPress.k, u.divPress.at = dk, gtx.Now
 				case pointer.Drag:
 					if u.drag == nil || u.dragWS != ws || u.dragTab != tab || u.dragUntil != 0 {
 						u.drag, u.dragWS, u.dragTab, u.dragUntil = cloneNode(root), ws, tab, 0
@@ -2016,7 +2036,7 @@ func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, a
 					if vertical {
 						pos = int(e.Position.Y) - r.Y
 					}
-					dragRatios(node, avail, gap, i, pos)
+					dragRatios(node, avail, gap, i, pos, gtx.Dp(minPaneDp))
 				case pointer.Release, pointer.Cancel:
 					if u.drag != nil && u.dragUntil == 0 {
 						st := u.b.State()
@@ -2031,12 +2051,44 @@ func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, a
 				hit = image.Rect(r.X, b-slop, r.X+r.W, b+gap+slop)
 				cursor = pointer.CursorRowResize
 			}
+			if hv.Update(gtx.Source) || d.Dragging() {
+				// The divider shows where it is while it can be dragged.
+				line := image.Rect(b, r.Y, b+max(gap, gtx.Dp(2)), r.Y+r.H)
+				if gap == 0 {
+					line = line.Sub(image.Pt(gtx.Dp(1), 0))
+				}
+				if vertical {
+					line = image.Rect(r.X, b, r.X+r.W, b+max(gap, gtx.Dp(2)))
+					if gap == 0 {
+						line = line.Sub(image.Pt(0, gtx.Dp(1)))
+					}
+				}
+				paint.FillShape(gtx.Ops, u.th.Primary, clip.Rect(line).Op())
+			}
 			s := clip.Rect(hit).Push(gtx.Ops)
 			cursor.Add(gtx.Ops)
 			d.Add(gtx.Ops)
+			hv.Add(gtx.Ops)
 			s.Pop()
 		}
 	})
+}
+
+// equalizeSplit gives the panes of the split at path in tab's layout
+// root equal shares, as a double click on one of its dividers asks.
+func (u *ui) equalizeSplit(ws, tab string, root *layout.Node, path []int) {
+	c := cloneNode(root)
+	node := c
+	for _, j := range path {
+		node = node.Children[j]
+	}
+	node.Ratios = make([]float64, len(node.Children))
+	for j := range node.Ratios {
+		node.Ratios[j] = 1 / float64(len(node.Children))
+	}
+	st := u.b.State()
+	u.drag, u.dragWS, u.dragTab, u.dragUntil = c, ws, tab, st.Version
+	u.send(proto.SetLayout{WorkspaceID: ws, TabID: tab, Layout: cloneNode(c)})
 }
 
 // slide is how far a 200ms ease-out slide that started at at has shown its
