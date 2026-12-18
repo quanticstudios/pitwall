@@ -202,13 +202,17 @@ func Devices(dir string) ([]Device, error) {
 }
 
 // Revoke unpairs the device whose id or name is which; its token stops
-// working at once, and its push subscription goes with it.
+// working at once, and its push subscription goes with it. An id wins over
+// a name, so a device named after another's id never stands in for it.
 func Revoke(dir, which string) (Device, error) {
 	devs, err := Devices(dir)
 	if err != nil {
 		return Device{}, err
 	}
-	i := slices.IndexFunc(devs, func(d Device) bool { return d.ID == which || d.Name == which })
+	i := slices.IndexFunc(devs, func(d Device) bool { return d.ID == which })
+	if i < 0 {
+		i = slices.IndexFunc(devs, func(d Device) bool { return d.Name == which })
+	}
 	if i < 0 {
 		return Device{}, fmt.Errorf("no paired device %q; pitwall remote devices lists them", which)
 	}

@@ -192,6 +192,28 @@ func TestRevoke(t *testing.T) {
 	}
 }
 
+// TestRevokeIDFirst: an id names its own device even when an older device is
+// named that id, so unpair never revokes another phone.
+func TestRevokeIDFirst(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	pairAt := func(name string, at time.Time) Device {
+		code, err := Pair(dir, name, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, d, err := redeem(dir, code, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	a := pairAt("a", now)
+	pairAt(a.ID, now.Add(-time.Hour)) // older, so listed first
+	if d, err := Revoke(dir, a.ID); err != nil || d.Name != "a" {
+		t.Fatalf("revoked %+v, %v", d, err)
+	}
+}
+
 func TestClean(t *testing.T) {
 	for in, want := range map[string]string{
 		"fix the tests":                   "fix the tests",
@@ -515,14 +537,14 @@ func TestPairURLInPrefersTailnet(t *testing.T) {
 	if got := PairURLIn(dir, loop, "ABC"); got != "http://127.0.0.1:7777/#pair=ABC" {
 		t.Errorf("starting: %q", got)
 	}
-	if err := WriteTailscaleStatus(dir, TailscaleStatus{Enabled: true, State: TailscaleRunning, URL: "https://pitwall.tail1.ts.net"}); err != nil {
+	if err := WriteTailscaleStatus(dir, TailscaleStatus{Enabled: true, State: TailscaleRunning, URL: "https://pitwall.tail1.ts.net", PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
 	if got := PairURLIn(dir, loop, "ABC"); got != "https://pitwall.tail1.ts.net/#pair=ABC" {
 		t.Errorf("running: %q", got)
 	}
 	set := loop
-	set.URL = "https://box.example.com"
+	set.Enabled, set.URL = true, "https://box.example.com"
 	if got := PairURLIn(dir, set, "ABC"); got != "https://box.example.com/#pair=ABC" {
 		t.Errorf("[remote] url: %q", got)
 	}
@@ -530,5 +552,65 @@ func TestPairURLInPrefersTailnet(t *testing.T) {
 	off.Tailscale.Enabled = false
 	if got := PairURLIn(dir, off, "ABC"); got != "http://127.0.0.1:7777/#pair=ABC" {
 		t.Errorf("tailscale off: %q", got)
+	}
+	// [remote] off: its url names a listener that does not run, so the
+	// tailnet, the one place the page is served, wins.
+	if got := PairURLIn(dir, set, "ABC"); got != "https://box.example.com/#pair=ABC" {
+		t.Errorf("[remote] url, listener on: %q", got)
+	}
+	unserved := set
+	unserved.Enabled = false
+	if got := PairURLIn(dir, unserved, "ABC"); got != "https://pitwall.tail1.ts.net/#pair=ABC" {
+		t.Errorf("[remote] url, listener off: %q", got)
+	}
+}
+
+// TestTailnetURLDeadDaemon: a status file left by a daemon that is gone
+// gives no tailnet address, so no pairing link points at a dead node.
+func TestTailnetURLDeadDaemon(t *testing.T) {
+	dir := t.TempDir()
+	s := config.RemoteSettings{Tailscale: config.RemoteTailscaleSettings{Enabled: true}}
+	gone := exec.Command(os.Args[0], "-test.run=^$")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		pid  int
+		want string
+	}{{os.Getpid(), "https://pitwall.tail1.ts.net/"}, {gone.Process.Pid, ""}, {0, ""}} {
+		if err := WriteTailscaleStatus(dir, TailscaleStatus{Enabled: true, State: TailscaleRunning, URL: "https://pitwall.tail1.ts.net", PID: c.pid}); err != nil {
+			t.Fatal(err)
+		}
+		if got := TailnetURL(dir, s); got != c.want {
+			t.Errorf("pid %d: %q, want %q", c.pid, got, c.want)
+		}
+	}
+}
+
+// TestUnpair: POST /api/unpair takes a device's token on the same terms as
+// the other device routes, refuses a missing or wrong one, and unpairs the
+// device it belongs to, so the token stops working at once.
+func TestUnpair(t *testing.T) {
+	s, h := newServer(t)
+	keep := pairDevice(t, s, h, "tablet")
+	token := pairDevice(t, s, h, "pixel")
+	if st, _ := call(t, h, "POST", "/api/unpair", "", `{}`); st != http.StatusUnauthorized {
+		t.Errorf("no token: %d, want 401", st)
+	}
+	id, _, _ := strings.Cut(token, ".")
+	if st, _ := call(t, h, "POST", "/api/unpair", id+".wrong", `{}`); st != http.StatusUnauthorized {
+		t.Errorf("wrong token: %d, want 401", st)
+	}
+	if st, body := call(t, h, "POST", "/api/unpair", token, `{}`); st != 200 {
+		t.Fatalf("unpair: %d %s", st, body)
+	}
+	if st, _ := call(t, h, "GET", "/api/items", token, ""); st != http.StatusUnauthorized {
+		t.Errorf("after unpair the token still works: %d", st)
+	}
+	if st, _ := call(t, h, "POST", "/api/unpair", token, `{}`); st != http.StatusUnauthorized {
+		t.Errorf("unpair twice: %d, want 401", st)
+	}
+	if st, _ := call(t, h, "GET", "/api/items", keep, ""); st != 200 {
+		t.Errorf("another device lost its pairing: %d", st)
 	}
 }

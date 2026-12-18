@@ -165,11 +165,17 @@ func TestRunRemotePairTailscale(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(remote.Dir(), "pair.json")); err == nil {
 		t.Fatal("made a code it cannot show")
 	}
-	if err := remote.WriteTailscaleStatus(remote.Dir(), remote.TailscaleStatus{Enabled: true, State: remote.TailscaleRunning, URL: "https://pitwall-demo.tail1.ts.net/"}); err != nil {
+	if err := remote.WriteTailscaleStatus(remote.Dir(), remote.TailscaleStatus{Enabled: true, State: remote.TailscaleRunning, URL: "https://pitwall-demo.tail1.ts.net/", PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
 	code, out, errs := run("pair")
 	if code != 0 || !strings.Contains(out, "https://pitwall-demo.tail1.ts.net/#pair=") || strings.Contains(out, "tailscale serve") || strings.Contains(out, "127.0.0.1") {
 		t.Fatalf("pair over tailscale: %d %q\n%s", code, errs, out)
+	}
+	// With the page also on the LAN, that link stays on offer.
+	os.WriteFile(config.Path(), []byte("[remote]\nenabled = true\nlisten = \"192.0.2.10:7777\"\ntls = true\n[remote.tailscale]\nenabled = true\n"), 0o644)
+	code, out, errs = run("pair")
+	if code != 0 || !strings.Contains(out, "https://pitwall-demo.tail1.ts.net/#pair=") || !strings.Contains(out, "https://192.0.2.10:7777/#pair=") || !strings.Contains(out, "SHA-256") {
+		t.Fatalf("pair over tailscale with a LAN listener: %d %q\n%s", code, errs, out)
 	}
 }

@@ -388,6 +388,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Folder != nil {
 		mux.Handle("GET /api/file", sameOrigin(s.authed(s.file)))
 	}
+	mux.Handle("POST /api/unpair", sameOrigin(s.authed(s.unpair)))
 	mux.Handle("GET /api/items", sameOrigin(s.authed(func(w http.ResponseWriter, r *http.Request, d Device) {
 		writeJSON200(w, map[string]any{"items": s.Items(), "device": d.Name, "web": s.Web != nil})
 	})))
@@ -683,6 +684,22 @@ func (s *Server) deviceLive(d Device) bool {
 		return s.DeviceLive(d)
 	}
 	return Paired(s.Dir, d.ID)
+}
+
+// unpair revokes the calling device's own pairing, as Revoke does: its
+// token and its push subscription stop at once.
+func (s *Server) unpair(w http.ResponseWriter, r *http.Request, d Device) {
+	if d.Tailscale {
+		http.Error(w, "a tailnet device has no pairing to undo; the tailnet's access list decides", http.StatusBadRequest)
+		return
+	}
+	if _, err := Revoke(s.Dir, d.ID); err != nil {
+		log.Printf("remote: unpair %q: %q", d.Name, err)
+		http.Error(w, "could not unpair this device", http.StatusInternalServerError)
+		return
+	}
+	log.Printf("remote: %q (%s) unpaired itself", d.Name, d.ID)
+	writeJSON200(w, map[string]any{})
 }
 
 func (s *Server) pair(w http.ResponseWriter, r *http.Request) {

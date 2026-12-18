@@ -36,6 +36,7 @@ type triageView struct {
 	cards                                        map[string]*triageCard // by NS(machine, pane)
 	search                                       widget.Editor
 	searchBox, searchClear, filter, toggleSearch widget.Clickable
+	clearFilter                                  widget.Clickable
 	searching                                    bool
 	onlyWaiting                                  bool
 }
@@ -446,6 +447,10 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		v.onlyWaiting = !v.onlyWaiting
 		v.list.Position = layout.Position{}
 	}
+	if v.clearFilter.Clicked(gtx) {
+		v.onlyWaiting = false
+		v.list.Position = layout.Position{}
+	}
 	if v.toggleSearch.Clicked(gtx) {
 		v.searching = !v.searching
 		v.search.SingleLine = true
@@ -459,6 +464,19 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 	if v.searching {
 		rows = append(rows, func(gtx C) D {
 			return shellSearchBar(gtx, th, &v.search, &v.searchBox, &v.searchClear, "Tab, branch, repo or machine")
+		})
+	}
+	if v.onlyWaiting {
+		// why: the filter hides in the More menu, so the list has to say it is on
+		rows = append(rows, func(gtx C) D {
+			return layout.Inset{Left: 20, Right: 12, Top: 4}.Layout(gtx, func(gtx C) D {
+				return midFlex(gtx,
+					layout.Flexed(1, func(gtx C) D {
+						return label(gtx, th, th.UIFont, 13.5, th.Muted, 1, "Showing only agents that wait on you")
+					}),
+					layout.Rigid(func(gtx C) D { return realTextButton(gtx, th, &v.clearFilter, "Clear filter") }),
+				)
+			})
 		})
 	}
 	if a.list.note != "" {

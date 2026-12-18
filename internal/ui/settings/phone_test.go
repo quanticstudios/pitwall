@@ -3,6 +3,7 @@ package settings
 import (
 	"image"
 	"image/png"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,7 +74,7 @@ func TestPhonePairTailscale(t *testing.T) {
 	if rows := p.phone()[0].rows; len(rows) != 1 {
 		t.Fatalf("tailscale starting: %d rows, want only the toggle", len(rows))
 	}
-	if err := remote.WriteTailscaleStatus(p.ph.dir, remote.TailscaleStatus{Enabled: true, State: remote.TailscaleRunning, URL: "https://pitwall-box.tail1.ts.net/"}); err != nil {
+	if err := remote.WriteTailscaleStatus(p.ph.dir, remote.TailscaleStatus{Enabled: true, State: remote.TailscaleRunning, URL: "https://pitwall-box.tail1.ts.net/", PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
 	rows := p.phone()[0].rows
@@ -248,4 +249,68 @@ func TestPhoneTailscaleShots(t *testing.T) {
 		SelfUser: "alice@example.com",
 		IPs:      []string{"100.64.0.42"},
 	}, true)
+}
+
+// TestPhonePairHygiene: a loopback pairing link warns that a phone cannot
+// open it; the code counts down and says when it expired; Revoke asks
+// for a second tap before it unpairs a device.
+func TestPhonePairHygiene(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	var p Page
+	p.ph.dir = filepath.Join(dir, "remote")
+	p.Show(path)
+	p.th = theme.Dark()
+	os.WriteFile(path, []byte("[remote]\nenabled = true\n"), 0o644)
+	p.s, _ = config.LoadFile(path)
+	var ops op.Ops
+	draw := func(now time.Time) {
+		t.Helper()
+		ops.Reset()
+		p.cat = catPhone
+		gtx := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(1000, 700)), Now: now}
+		p.Layout(gtx, theme.Dark(), p.s, nil)
+	}
+	now := time.Now()
+	p.pairPhone()
+	if row := p.phone()[0].rows[1]; !strings.Contains(row.desc, "only this computer") {
+		t.Errorf("loopback pair row says nothing of it: %q", row.desc)
+	}
+	if got := p.pairLeft(now.Add(time.Minute + 30*time.Second)); got != "Expires in 8:30." {
+		t.Errorf("countdown %q", got)
+	}
+	draw(now.Add(remote.PairTTL + time.Second))
+	if p.ph.code != nil || !strings.Contains(p.ph.note, "expired") {
+		t.Errorf("after expiry: code shown %v, note %q", p.ph.code != nil, p.ph.note)
+	}
+
+	// Revoke takes two taps.
+	code, _ := remote.Pair(p.ph.dir, "pixel", now)
+	srv := &remote.Server{Dir: p.ph.dir, Items: func() []remote.Item { return nil }}
+	req := httptest.NewRequest("POST", "/api/pair", strings.NewReader(`{"code":"`+code+`"}`))
+	srv.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	p.readDevices()
+	if len(p.ph.devices) != 1 {
+		t.Fatalf("devices %+v", p.ph.devices)
+	}
+	id := p.ph.devices[0].ID
+	draw(now)
+	p.btn("rrevoke:" + id).Click()
+	draw(now)
+	if devs, _ := remote.Devices(p.ph.dir); len(devs) != 1 || p.ph.armed != id {
+		t.Fatalf("one tap revoked or did not arm: %d devices, armed %q", len(devs), p.ph.armed)
+	}
+	// An armed Revoke lapses: a tap long after the first arms it again.
+	later := now.Add(5 * time.Second)
+	draw(later)
+	p.btn("rrevoke:" + id).Click()
+	draw(later)
+	if devs, _ := remote.Devices(p.ph.dir); len(devs) != 1 || p.ph.armed != id {
+		t.Fatalf("a tap after the first lapsed revoked or did not arm: %d devices, armed %q", len(devs), p.ph.armed)
+	}
+	p.btn("rrevoke:" + id).Click()
+	draw(later)
+	if devs, _ := remote.Devices(p.ph.dir); len(devs) != 0 {
+		t.Fatalf("second tap left %+v", devs)
+	}
 }

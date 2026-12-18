@@ -14,7 +14,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
@@ -136,20 +138,38 @@ func URL(s config.RemoteSettings) string {
 func PairURL(s config.RemoteSettings, code string) string { return URL(s) + "#pair=" + code }
 
 // TailnetURL is the HTTPS address built-in Tailscale serves the page on,
-// as the daemon last wrote it to dir, "" unless it is on and running.
+// as the daemon last wrote it to dir, "" unless it is on and running, and
+// the daemon that wrote it still runs: a crashed one leaves a dead address.
 func TailnetURL(dir string, s config.RemoteSettings) string {
 	st, ok := ReadTailscaleStatus(dir)
-	if !s.Tailscale.Enabled || !ok || st.State != TailscaleRunning || st.URL == "" {
+	if !s.Tailscale.Enabled || !ok || st.State != TailscaleRunning || st.URL == "" || !running(st.PID) {
 		return ""
 	}
 	return strings.TrimRight(st.URL, "/") + "/"
 }
 
-// PairURLIn is PairURL, except that with [remote] url unset and built-in
-// Tailscale running it uses the tailnet address, which a phone reaches,
-// in place of the listen address.
+// running reports whether process pid exists.
+func running(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid) // on Windows this fails for a process that is gone
+	if err != nil {
+		return false
+	}
+	defer p.Release()
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	err = p.Signal(syscall.Signal(0))
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// PairURLIn is PairURL, except that with built-in Tailscale running it uses
+// the tailnet address, which a phone reaches, in place of the listen
+// address when [remote] url is unset or the listener is off.
 func PairURLIn(dir string, s config.RemoteSettings, code string) string {
-	if u := TailnetURL(dir, s); s.URL == "" && u != "" {
+	if u := TailnetURL(dir, s); u != "" && (s.URL == "" || !s.Enabled) {
 		return u + "#pair=" + code
 	}
 	return PairURL(s, code)

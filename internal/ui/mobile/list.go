@@ -128,11 +128,13 @@ func (a *App) listLayout(gtx C) {
 			a.triage.search.SingleLine = true
 			a.triage.search.SetText("")
 			a.triage.list.Position = layout.Position{}
+			focusSearch(gtx, &a.triage.search, a.triage.searching)
 		} else if !l.usage {
 			l.searching = !l.searching
 			l.search.SingleLine = true
 			l.search.SetText("")
 			l.tabsList.Position = layout.Position{}
+			focusSearch(gtx, &l.search, l.searching)
 		}
 	}
 	if l.waitingBtn.Clicked(gtx) {
@@ -162,16 +164,26 @@ func (a *App) listLayout(gtx C) {
 	if l.retry.Clicked(gtx) && shown != nil {
 		shown.conn.Retry()
 	}
-	if l.menu != "" {
-		// Back, or Esc on a desktop, closes the menu. With none open it
-		// goes unread, so Android leaves the app.
+	searchOn := l.feed && a.triage.searching || !l.feed && !l.usage && l.searching
+	if l.menu != "" || searchOn {
+		// Back, or Esc on a desktop, closes the menu, then the search. With
+		// neither open it goes unread, so Android leaves the app.
 		for {
 			ev, ok := gtx.Event(key.Filter{Name: key.NameBack}, key.Filter{Name: key.NameEscape})
 			if !ok {
 				break
 			}
 			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-				l.menu = ""
+				switch {
+				case l.menu != "":
+					l.menu = ""
+				case l.feed:
+					a.triage.searching = false
+					a.triage.search.SetText("")
+				default:
+					l.searching = false
+					l.search.SetText("")
+				}
 			}
 		}
 	}
@@ -496,8 +508,12 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		if len(a.newLinks()) > 0 {
 			msg = "No tabs are open. Use the box below to start one."
 		}
-		if shown == nil || !shown.online {
+		switch {
+		case shown == nil:
 			msg = ""
+		case !shown.online:
+			// why: the offline bar above says why; a blank body read as a broken app
+			msg = shown.m.Name + " is offline. Tabs show here once it connects."
 		}
 		return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg) }), 0
 	}
@@ -664,7 +680,7 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 				return d
 			})
 		})
-		if ln != nil && !ln.online {
+		if ln != nil && !ln.online && !ln.resuming(gtx.Now) {
 			for _, rw := range secRows {
 				r := rw
 				rows = append(rows, func(gtx C) D {
@@ -1231,6 +1247,10 @@ func (a *App) offlineLine(gtx C) D {
 	if l == nil || l.online {
 		return D{}
 	}
+	if l.resuming(gtx.Now) {
+		gtx.Execute(op.InvalidateCmd{At: l.resumed.Add(resumeGrace)})
+		return D{}
+	}
 	th := a.th
 	if l.offline == "" {
 		if len(a.st.Workspaces) == 0 {
@@ -1589,4 +1609,16 @@ func (l *listView) expireNote(now time.Time, at int64, exists bool) {
 	if !l.noteUntil.IsZero() && (!now.Before(l.noteUntil) || !exists || at != l.noteAt) {
 		l.note, l.notePane, l.noteUntil = "", "", time.Time{}
 	}
+}
+
+// focusSearch puts the keyboard on a search box as it opens, and takes it
+// away as it closes.
+func focusSearch(gtx C, ed *widget.Editor, on bool) {
+	if !on {
+		gtx.Execute(key.FocusCmd{})
+		gtx.Execute(key.SoftKeyboardCmd{Show: false})
+		return
+	}
+	gtx.Execute(key.FocusCmd{Tag: ed})
+	gtx.Execute(key.SoftKeyboardCmd{Show: true})
 }

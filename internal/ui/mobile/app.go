@@ -116,7 +116,19 @@ type link struct {
 	retryAt  time.Time // when the stream tries again while offline
 	synced   time.Time
 	since    time.Time // when it went offline
+	resumed  time.Time // when the app came back to the foreground and reconnected
 	hello    phone.Hello
+}
+
+// resumeGrace is how long after the app comes back to the foreground a
+// reconnecting machine still looks online, so a stream that comes straight
+// back never flashes Connecting.
+const resumeGrace = 2 * time.Second
+
+// resuming reports whether l reconnects quietly after a resume at now.
+// Answers still wait for the stream: only the look holds.
+func (l *link) resuming(now time.Time) bool {
+	return !l.online && l.offline == "" && now.Before(l.resumed.Add(resumeGrace))
 }
 
 // Run runs the app in w, with its machines kept in dir, until w closes.
@@ -164,7 +176,7 @@ func Run(w *app.Window, th *theme.Theme, dir string) error {
 			// why: back in the foreground, a stream from before the phone slept may be dead without an error.
 			if e.Config.Focused && !a.focused {
 				for _, l := range a.links {
-					l.online = false
+					l.online, l.resumed = false, time.Now()
 					l.conn.Retry()
 				}
 			}

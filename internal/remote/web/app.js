@@ -69,6 +69,7 @@ function denied(msg) {
 
 function unpaired(msg) {
   authed = false;
+  $('unpair').hidden = true;
   saveToken('');
   if (ctrl) ctrl.abort();
   ctrl = null;
@@ -91,27 +92,64 @@ function unpaired(msg) {
   const go = el('button', 'btn primary', 'Pair');
   go.style.flex = 'none';
   form.append(input, go);
-  form.onsubmit = (e) => { e.preventDefault(); pair(input.value); };
+  const note = el('p', 'note bad');
+  note.hidden = true;
+  let wait = 0;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (go.disabled) return;
+    go.disabled = true;
+    go.textContent = 'Pairing…';
+    note.hidden = true;
+    const err = await pair(input.value, true);
+    if (!err) return;
+    // why: a typo should cost one character to fix, not the whole code
+    go.textContent = 'Pair';
+    note.hidden = false;
+    note.textContent = err.message[0].toUpperCase() + err.message.slice(1);
+    if (err.status !== 429) {
+      go.disabled = false;
+      input.focus();
+      return;
+    }
+    let left = 60; // the server's limit: a minute
+    const tick = () => {
+      if (left <= 0) { clearInterval(wait); go.disabled = false; note.hidden = true; input.focus(); return; }
+      note.textContent = 'Too many tries. Try again in ' + left + ' s.';
+      left--;
+    };
+    clearInterval(wait);
+    tick();
+    wait = setInterval(tick, 1000);
+  };
   msg = msg ? msg[0].toUpperCase() + msg.slice(1) : 'This phone is not paired.';
-  box.append(el('p', '', msg), how, form);
+  box.append(el('p', '', msg), how, form, note);
   list.replaceChildren(box);
   document.title = 'pitwall';
 }
 
-async function pair(code) {
+// pair trades code for a token and connects. From the form (inForm) a
+// failure comes back as the error, with its HTTP status, so the form stays.
+async function pair(code, inForm) {
   code = code.toUpperCase().replace(/[^A-Z2-7]/g, '');
   try {
     const r = await fetch('/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
-    if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
+    if (!r.ok) {
+      const err = new Error((await r.text()).trim() || r.statusText);
+      err.status = r.status;
+      throw err;
+    }
     saveToken((await r.json()).token);
   } catch (e) {
     // why: a pairing link opened again must not drop the token it already gave; a dead one still gets 401 below
-    if (token) { connect(); return; }
+    if (token) { connect(); return null; }
+    if (inForm) return e;
     unpaired(e.message);
-    return;
+    return null;
   }
   connect();
   setupPush();
+  return null;
 }
 
 async function api(path, body) {
@@ -143,7 +181,9 @@ function failure(status, msg) {
 
 // ---- The stream: Server-Sent Events read through fetch, which carries the token.
 
-function offline(on) {
+// offline shows or hides the offline bars; why and the wait say what
+// dropped and when the page tries again, and Retry tries now.
+function offline(on, why, ms) {
   disconnected = on;
   $('send').disabled = on || imageSending;
   asks.inert = on;
@@ -151,7 +191,15 @@ function offline(on) {
     document.title = 'pitwall';
     list.querySelectorAll('.needs').forEach((row) => row.classList.remove('needs'));
   }
-  document.querySelectorAll('.offline').forEach((o) => { o.hidden = !on; });
+  document.querySelectorAll('.offline').forEach((o) => {
+    o.hidden = !on;
+    if (!on) return;
+    const again = el('button', 'retry', 'Retry');
+    again.type = 'button';
+    again.onclick = () => { backoff = 1000; connect(); };
+    const text = 'Offline' + (why ? ': ' + why : '') + (ms ? ', reconnecting in ' + Math.round(ms / 1000) + ' s' : ', reconnecting');
+    o.replaceChildren(el('span', '', text + ' '), again);
+  });
 }
 
 // connect opens the one stream, for the open chat's pane if any.
@@ -160,6 +208,7 @@ function connect() {
   if (ctrl) ctrl.abort();
   const my = new AbortController();
   ctrl = my;
+  let why = '';
   (async () => {
     try {
       const r = await fetch('/api/stream' + (pane ? '?pane=' + encodeURIComponent(pane) : ''), {
@@ -182,9 +231,10 @@ function connect() {
           buf = buf.slice(i + 2);
         }
       }
-    } catch (e) { /* aborted or dropped: below */ }
+      why = 'the stream ended';
+    } catch (e) { why = e.message; /* aborted or dropped: below */ }
     if (my !== ctrl || my.signal.aborted) return;
-    offline(true);
+    offline(true, why, backoff);
     retry = setTimeout(connect, backoff);
     backoff = Math.min(backoff * 2, 15000);
   })();
@@ -207,6 +257,7 @@ function event(block) {
       full.hidden = !v.web;
       $('newbtn').hidden = !v.start;
       $('device').textContent = v.device || '';
+      $('unpair').hidden = !token; // a tailnet identity has no pairing to undo
       if (!pushInit) {
         pushInit = true;
         setupPush();
@@ -2111,3 +2162,23 @@ $('nback').onclick = () => {
   if (history.state && history.state.new) history.back();
   else { showList(); connect(); }
 };
+
+// ---- Unpair this phone: two taps, so a stray one never signs it out.
+
+{
+  const box = $('unpair'), b = box.querySelector('button');
+  let armed = 0;
+  const reset = () => { clearTimeout(armed); armed = 0; b.textContent = 'Unpair this phone'; b.disabled = false; };
+  b.onclick = () => {
+    if (!armed) {
+      b.textContent = 'Tap again to unpair';
+      armed = setTimeout(reset, 4000);
+      return;
+    }
+    clearTimeout(armed);
+    b.disabled = true;
+    api('/api/unpair', {})
+      .then(() => { reset(); unpaired('Unpaired. Pair again with a new code from pitwall to come back.'); })
+      .catch((e) => { reset(); if (e.message !== 'unpaired') { b.textContent = 'Could not unpair: ' + e.message; } });
+  };
+}

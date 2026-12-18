@@ -556,6 +556,12 @@ func (c *Client) Restart(ctx context.Context, pane string) error {
 	return c.call(ctx, "POST", "api/restart", map[string]string{"pane": pane}, nil)
 }
 
+// Unpair ends this phone's pairing on the machine: its token stops
+// working there at once.
+func (c *Client) Unpair(ctx context.Context) error {
+	return c.call(ctx, "POST", "api/unpair", map[string]string{}, nil)
+}
+
 // OpenDesktop focuses pane in an existing desktop window.
 func (c *Client) OpenDesktop(ctx context.Context, pane string) error {
 	return c.call(ctx, "POST", "api/open", map[string]string{"pane": pane}, nil)
