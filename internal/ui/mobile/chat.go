@@ -857,7 +857,7 @@ func (c *chatView) replyActions(gtx C, th *theme.Theme, r *entryRow, seq int64, 
 		return b.Layout(gtx, func(gtx C) D {
 			semantic.LabelOp(a11y).Add(gtx.Ops)
 			pointer.CursorPointer.Add(gtx.Ops)
-			w, h := gtx.Dp(36), gtx.Dp(36)
+			w, h := gtx.Dp(minTap), gtx.Dp(minTap)
 			if b.Pressed() {
 				paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rect(0, 0, w, h), gtx.Dp(8)).Op(gtx.Ops))
 			}
@@ -873,7 +873,7 @@ func (c *chatView) replyActions(gtx C, th *theme.Theme, r *entryRow, seq int64, 
 		})
 	}
 	return layout.Inset{Top: 2}.Layout(gtx, func(gtx C) D {
-		o := op.Offset(image.Pt(-gtx.Dp(9), 0)).Push(gtx.Ops)
+		o := op.Offset(image.Pt(-gtx.Dp(13), 0)).Push(gtx.Ops) // the icon lines up with the reply's text
 		d := layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
 				return actBtn(gtx, &r.copyBtn, "Copy reply", func(gtx C) D {

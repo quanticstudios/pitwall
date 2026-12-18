@@ -665,10 +665,10 @@ func (c *chatView) composerShelf(gtx C, th *theme.Theme, env chatEnv) D {
 							return label(gtx, th, th.UIFont, 12.5, th.Fg, 1, text)
 						}),
 						layout.Rigid(func(gtx C) D {
-							return rm.Layout(gtx, func(gtx C) D {
+							return padTap(gtx, rm, 0, func(gtx C, pressed bool) D {
 								semantic.LabelOp("Remove " + p.Name()).Add(gtx.Ops)
 								s := gtx.Dp(26)
-								if rm.Pressed() {
+								if pressed {
 									paint.FillShape(gtx.Ops, th.Pressed, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
 								}
 								is := gtx.Dp(13)
@@ -735,14 +735,14 @@ func (c *chatView) fieldRow(gtx C, th *theme.Theme, env chatEnv, st sendState, l
 	)
 }
 
-// cmpCircleButton is a 38dp visual circle inside a 40x44dp touch target on
+// cmpCircleButton is a 38dp visual circle inside a 44dp touch target on
 // SurfaceElevated, used for the + and mode buttons inside the composer.
 func cmpCircleButton(gtx C, th *theme.Theme, b *widget.Clickable, live, open bool, a11y string, icon layout.Widget) D {
 	draw := func(gtx C) D {
 		if a11y != "" {
 			semantic.LabelOp(a11y).Add(gtx.Ops)
 		}
-		hitW, hitH, s := gtx.Dp(40), gtx.Dp(44), gtx.Dp(38)
+		hitW, hitH, s := gtx.Dp(minTap), gtx.Dp(minTap), gtx.Dp(38)
 		ox, oy := (hitW-s)/2, (hitH-s)/2
 		rect := image.Rect(ox, oy, ox+s, oy+s)
 		fill := th.SurfaceElevated
@@ -1021,12 +1021,13 @@ func fade(gtx C, col color.NRGBA, size image.Point) {
 	paint.PaintOp{}.Add(gtx.Ops)
 }
 
-// sendButton is the 38dp round button in a 40x44dp hit area inside the box:
+// sendButton is the 38dp round button in a 44dp hit area inside the box:
 // arrow-up, a clock to queue, a square to stop, or a spinner while sending.
 func sendButton(gtx C, th *theme.Theme, c *widget.Clickable, st sendState) D {
 	live := st == sendReady || st == sendQueue || st == sendStop
 	draw := func(gtx C) D {
-		hitW, hitH, s := gtx.Dp(40), gtx.Dp(44), gtx.Dp(38)
+		semantic.LabelOp(sendLabel(st)).Add(gtx.Ops)
+		hitW, hitH, s := gtx.Dp(minTap), gtx.Dp(minTap), gtx.Dp(38)
 		ox, oy := (hitW-s)/2, (hitH-s)/2
 		rect := image.Rect(ox, oy, ox+s, oy+s)
 		var fill, fg, ring color.NRGBA
@@ -1089,6 +1090,19 @@ func sendButton(gtx C, th *theme.Theme, c *widget.Clickable, st sendState) D {
 		return draw(gtx)
 	}
 	return c.Layout(gtx, draw)
+}
+
+// sendLabel names what the send button does in st, for screen readers.
+func sendLabel(st sendState) string {
+	switch st {
+	case sendQueue:
+		return "Queue"
+	case sendStop:
+		return "Stop"
+	case sendSending:
+		return "Sending"
+	}
+	return "Send"
 }
 
 // effortGlyph is five rising bars, level of them lit in col.

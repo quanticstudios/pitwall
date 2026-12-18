@@ -27,7 +27,7 @@ const (
 	roundBtnSize      unit.Dp = 44
 	sheetRadius       unit.Dp = 30
 	cardRadius        unit.Dp = 22
-	pillBtnH          unit.Dp = 40
+	pillBtnH          unit.Dp = 44
 	floatBoxH         unit.Dp = 56
 	floatBoxGap       unit.Dp = 8
 	floatClear        unit.Dp = 80 // bottom padding inside a list so the last item clears the floating box
@@ -490,30 +490,39 @@ func clickableIconPill(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color
 // minTap is the least a control takes to tap, in real dp.
 const minTap unit.Dp = 44
 
-// tapPill draws a state pill that acts as a button: the pill stays 22dp,
-// and c's tap area grows around it to minTap high and by padX each side,
-// past the size it returns, the pill's own. Callers keep 2*padX between
-// pills, so their tap areas never overlap.
-func tapPill(gtx C, th *theme.Theme, c *widget.Clickable, padX unit.Dp, bg, fg color.NRGBA, text string) D {
+// padTap lays out draw, a control drawn smaller than minTap, with c's tap
+// area grown around it to minTap square and by at least padX each side,
+// past the size it returns, draw's own. Callers keep 2*padX between such
+// controls, so their tap areas never overlap.
+func padTap(gtx C, c *widget.Clickable, padX unit.Dp, draw func(gtx C, pressed bool) D) D {
 	gtx.Constraints.Min = image.Point{}
 	m := op.Record(gtx.Ops)
-	d := statePill(gtx, th, bg, fg, text)
+	d := draw(gtx, false)
 	m.Stop()
-	px, py := gtx.Dp(padX), max(0, (gtx.Dp(minTap)-d.Size.Y+1)/2)
+	px := max(gtx.Dp(padX), (gtx.Dp(minTap)-d.Size.X+1)/2)
+	py := max(0, (gtx.Dp(minTap)-d.Size.Y+1)/2)
 	defer op.Offset(image.Pt(-px, -py)).Push(gtx.Ops).Pop()
 	c.Layout(gtx, func(gtx C) D {
-		semantic.LabelOp(text).Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
-		fill := bg
-		if c.Pressed() {
-			fill = theme.Mix(fill, fg, 0.16)
-		}
 		off := op.Offset(image.Pt(px, py)).Push(gtx.Ops)
-		statePill(gtx, th, fill, fg, text)
+		draw(gtx, c.Pressed())
 		off.Pop()
 		return D{Size: d.Size.Add(image.Pt(2*px, 2*py))}
 	})
 	return d
+}
+
+// tapPill draws a 22dp state pill that acts as a button, with padTap's
+// tap area.
+func tapPill(gtx C, th *theme.Theme, c *widget.Clickable, padX unit.Dp, bg, fg color.NRGBA, text string) D {
+	return padTap(gtx, c, padX, func(gtx C, pressed bool) D {
+		semantic.LabelOp(text).Add(gtx.Ops)
+		fill := bg
+		if pressed {
+			fill = theme.Mix(fill, fg, 0.16)
+		}
+		return statePill(gtx, th, fill, fg, text)
+	})
 }
 
 // pillButton draws a 40dp-tall full-radius button used in Needs you cards.
@@ -653,12 +662,12 @@ func floatingPromptBox(gtx C, th *theme.Theme, add, boxClick, send *widget.Click
 		layout.UniformInset(6).Layout(g, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					return circleButton(gtx, th, add, 42, 20, th.SurfaceElevated, th.Fg, placeholder, icon("plus"))
+					return circleButton(gtx, th, add, minTap, 20, th.SurfaceElevated, th.Fg, placeholder, icon("plus"))
 				}),
 				layout.Rigid(layout.Spacer{Width: 8}.Layout),
 				layout.Flexed(1, func(gtx C) D {
 					return boxClick.Layout(gtx, func(gtx C) D {
-						gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(42))
+						gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(minTap))
 						return layout.W.Layout(gtx, func(gtx C) D {
 							gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
 							return layout.Stack{}.Layout(gtx,
@@ -678,7 +687,7 @@ func floatingPromptBox(gtx C, th *theme.Theme, add, boxClick, send *widget.Click
 				}),
 				layout.Rigid(layout.Spacer{Width: 8}.Layout),
 				layout.Rigid(func(gtx C) D {
-					return circleButton(gtx, th, send, 42, 20, sendBg, sendFg, "Start", icon("arrow-up"))
+					return circleButton(gtx, th, send, minTap, 20, sendBg, sendFg, "Start", icon("arrow-up"))
 				}),
 			)
 		})
@@ -731,7 +740,17 @@ func shellSearchBar(gtx C, th *theme.Theme, ed *widget.Editor, boxClick, clearBt
 					if ed.Len() == 0 {
 						return D{}
 					}
-					return circleButton(gtx, th, clearBtn, 32, 16, color.NRGBA{}, th.Muted, "Clear search", icon("x"))
+					return padTap(gtx, clearBtn, 0, func(gtx C, pressed bool) D {
+						semantic.LabelOp("Clear search").Add(gtx.Ops)
+						sz, is := gtx.Dp(32), gtx.Dp(16)
+						if pressed {
+							paint.FillShape(gtx.Ops, theme.Mix(th.SurfaceSecondary, th.Fg, 0.1), clip.Ellipse(image.Rect(0, 0, sz, sz)).Op(gtx.Ops))
+						}
+						o := op.Offset(image.Pt((sz-is)/2, (sz-is)/2)).Push(gtx.Ops)
+						sidebar.Icon(gtx, "x", is, th.Muted)
+						o.Pop()
+						return D{Size: image.Pt(sz, sz)}
+					})
 				}),
 			)
 		})
