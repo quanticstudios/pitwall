@@ -97,7 +97,6 @@ conventional:
 | --------------------------------------- | --------------------------------------------------------- |
 | Ctrl+Shift+T                            | New tab below this one, in its folder                     |
 | Ctrl+Shift+W                            | Close the pane (the tab with its last one), or the tab's [popup](usage.md#popups) |
-| Ctrl+Alt+W                              | Close the tab and all its panes                           |
 | Ctrl+Tab / Ctrl+Shift+Tab               | [Agent switcher](usage.md#agent-switcher): agent tabs of every session and host, most recently used first; a quick Ctrl+Tab goes back to the agent before, Ctrl+Shift+Tab opens it on the last |
 | Ctrl+PageDown / Ctrl+PageUp             | Next / previous tab, across groups                        |
 | Ctrl+Shift+PageDown / Ctrl+Shift+PageUp | First tab of the next / previous group                    |
@@ -109,7 +108,7 @@ conventional:
 | Ctrl+Shift+H                            | Move the keyboard into the sidebar, or back to the pane   |
 | Ctrl+Shift+L                            | Show or hide the agent panel                              |
 | Alt+T                                   | On a chat tab or a pane running Claude Code: flip between the chat and the TUI |
-| Ctrl+= / Ctrl+- / Ctrl+0                | Text a point bigger (Ctrl++ too) / smaller / back: a chat's to the interface size, a terminal's to 13 |
+| Ctrl+= / Ctrl+- / Ctrl+0                | In a chat: text a point bigger (Ctrl++ too) / smaller / back to the interface size |
 | Ctrl+Shift+R                            | Review the tab's changes: comment, then send to its agent |
 | Ctrl+Shift+U                            | Go to the tab that needs you, newest first, in any session |
 | Ctrl+Alt+U                             | Jump to the pane you last sent an agent prompt, across sessions |
@@ -157,18 +156,17 @@ aide:
 | Alt+H / Alt+L                     | Previous / next pane                           |
 | Alt+Up / Alt+Down                 | Same as K / J                                  |
 | Alt+Left / Alt+Right              | Focus the pane that way; with none that way the key goes to the pane |
-| Alt+Shift+Up / Alt+Shift+Down     | Focus the pane above / below                   |
+| Alt+Shift+Up / Alt+Shift+Down     | Focus the pane above / below; with none, nothing |
 | Alt+1-9                           | Go to the Nth tab the sidebar shows; hold Alt to number them |
 | Alt+Shift+T                       | New tab below this one, in its folder          |
 | Alt+N                             | Split the pane to the right                    |
 | Alt+Shift+N                       | Split the pane below                           |
 | Alt+Shift+W                       | Close the pane                                 |
-| Alt+Shift+Q                       | Close the tab and all its panes                |
 | Ctrl+B                            | Show or hide the sidebar (the shell no longer gets Ctrl+B) |
 | Ctrl+Shift+B                      | Move the keyboard into the sidebar, or back to the pane |
 | Ctrl+Shift+L                      | Show or hide the agent panel                   |
 | Alt+T                             | On a chat tab or a pane running Claude Code: flip between the chat and the TUI |
-| Ctrl+= / Ctrl+- / Ctrl+0          | Text a point bigger (Ctrl++ too) / smaller / back: a chat's to the interface size, a terminal's to 13 |
+| Ctrl+= / Ctrl+- / Ctrl+0          | In a chat: text a point bigger (Ctrl++ too) / smaller / back to the interface size |
 | Ctrl+Shift+R                      | Review the tab's changes and comment on them   |
 | Alt+U                             | Go to the tab that needs you, newest first, in any session |
 | Ctrl+Alt+U                             | Jump to the pane you last sent an agent prompt, across sessions |
@@ -451,7 +449,8 @@ Every preset binds them to arrows instead (Ctrl+Alt+Arrows in conventional,
 Cmd+Option+Arrows in mac, Alt+Left, Alt+Right and Alt+Shift+Up and Down in
 aide), because shells use Ctrl+H to L: Ctrl+L clears the screen and Ctrl+H
 deletes a character. Bound, a key still goes to
-the pane when the pane has no neighbour that way (focus never wraps around),
+the pane (except aide's Alt+Shift+Up and Down, whose Alt+Up and Down are the
+window's tab keys) when the pane has no neighbour that way (focus never wraps around),
 fills the tab, or runs vim, Neovim, vi, view, vimdiff or fzf. So Ctrl+L
 still clears a shell in a lone pane or at the right edge.
 

@@ -93,11 +93,12 @@ func TestPresets(t *testing.T) {
 		{conv, "next_pane", ""},
 		{conv, "navigate_left", "Ctrl+Alt+Left"},
 		{conv, "navigate_down", "Ctrl+Alt+Down"},
-		{conv, "close_tab", "Ctrl+Alt+W"},
+		{conv, "close_tab", ""}, // every chord a program might want
+		{Preset("mac"), "close_tab", "Shift+Super+W"},
 		{aide, "next_pane", "Alt+L"},
 		{aide, "navigate_right", "Alt+Right"},
 		{aide, "navigate_up", "Alt+Shift+Up"},
-		{aide, "close_tab", "Alt+Shift+Q"},
+		{aide, "close_tab", ""},
 		{conv, "prev_group", "Ctrl+Shift+PageUp"},
 		{conv, "switcher", "Ctrl+Shift+Space"},
 		{conv, "copy", "Ctrl+Shift+C Ctrl+Insert"},
@@ -390,7 +391,7 @@ mono_size = 99
 	}
 	b := s.Keys
 	if b.Hold != 0 || chords(b, "next_tab") != "Ctrl+J" || chords(b, "new_tab") != "Ctrl+Shift+T" ||
-		chords(b, "split_right") != "" || chords(b, "close_tab") != "Alt+Shift+Q" || chords(b, "prev_tab") != "Alt+K Alt+Up" ||
+		chords(b, "split_right") != "" || chords(b, "close_tab") != "" || chords(b, "prev_tab") != "Alt+K Alt+Up" ||
 		chords(b, "find") != "Super+F" {
 		t.Fatalf("bindings: %v", b.Global)
 	}

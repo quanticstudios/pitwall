@@ -422,32 +422,36 @@ func TestOfflineOverOverlay(t *testing.T) {
 	}
 }
 
-// TestTerminalTextZoom: the chat text keys size a terminal's text too.
-// Ctrl+= and Ctrl+- step [font] mono_size there and Ctrl+0 puts it back;
-// none of them reaches the pane.
+// TestTerminalTextZoom: in a terminal pane Ctrl+- stays the program's
+// (C-_, undo in shells and emacs). The text size actions, run from the
+// palette, step [font] mono_size instead, and reset puts it back.
 func TestTerminalTextZoom(t *testing.T) {
 	h := newRouterUI(t)
 	h.u.nav.keys = conventional
 	h.u.cfg.Path = filepath.Join(t.TempDir(), "config.toml")
 	h.frame()
 	start := h.u.th.MonoSize
-	h.keys(press("=", key.ModCtrl), up("=", key.ModCtrl))
-	h.frame()
+	h.keys(press("-", key.ModCtrl))
+	if got := h.typed(); got != "\x1f" || h.u.th.MonoSize != start {
+		t.Fatalf("Ctrl+- in a shell: the pane got %q, terminal text %v", got, h.u.th.MonoSize)
+	}
+	run := func(action string) {
+		st := h.b.State()
+		h.u.runAction(&st, config.Action{Name: action})
+		h.frame()
+	}
+	run("chat_text_bigger")
 	if got := h.u.th.MonoSize; got != start+1 {
-		t.Fatalf("Ctrl+=: terminal text %v, want %v", got, start+1)
+		t.Fatalf("bigger: terminal text %v, want %v", got, start+1)
 	}
-	h.keys(press("-", key.ModCtrl), press("-", key.ModCtrl))
-	h.frame()
+	run("chat_text_smaller")
+	run("chat_text_smaller")
 	if got := h.u.th.MonoSize; got != start-1 {
-		t.Fatalf("Ctrl+- twice: terminal text %v, want %v", got, start-1)
+		t.Fatalf("smaller twice: terminal text %v, want %v", got, start-1)
 	}
-	h.keys(press("0", key.ModCtrl))
-	h.frame()
+	run("chat_text_reset")
 	if got := h.u.th.MonoSize; got != config.DefaultMonoSize {
-		t.Fatalf("Ctrl+0: terminal text %v, want the default", got)
-	}
-	if got := h.typed(); got != "" {
-		t.Fatalf("the pane got %q", got)
+		t.Fatalf("reset: terminal text %v, want the default", got)
 	}
 }
 
