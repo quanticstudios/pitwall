@@ -82,7 +82,8 @@ type dragState struct {
 	target     drop // as of the last frame
 	released   bool // dropped, gliding into the gap until the state moves
 	relAt      time.Time
-	fromY, toY float32 // the glide, content px
+	fromY, toY float32   // the glide, content px
+	scrollAt   time.Time // the last frame the edge scroll moved, zero when it rests
 }
 
 // slide eases an element's offset from its drawn position to a target.
@@ -646,7 +647,7 @@ func (s *Sidebar) dragOverlay(gtx layout.Context, v *view, size image.Point) boo
 		for _, e := range s.elems {
 			if e.kind == 'g' && e.id == d.group {
 				y := e.head - s.scroll + int(s.drawnOff(e))
-				rect := image.Rect(gtx.Dp(4), y, size.X-gtx.Dp(4), y+gtx.Dp(40))
+				rect := image.Rect(gtx.Dp(4), y, size.X-gtx.Dp(4), y+gtx.Dp(groupHeadH))
 				paint.FillShape(gtx.Ops, theme.Mix(th.Sidebar, th.Primary, 0.14), clip.UniformRRect(rect, gtx.Dp(8)).Op(gtx.Ops))
 				kit.Border(gtx, rect, gtx.Dp(8), gtx.Dp(1.5), theme.Mix(th.Sidebar, th.Primary, 0.7))
 			}
@@ -714,15 +715,35 @@ func (s *Sidebar) dragOverlay(gtx layout.Context, v *view, size image.Point) boo
 	}
 	edge := gtx.Dp(36)
 	py := int(s.drag.pos.Y)
+	// 12dp a 60 Hz frame at the very edge, so the speed is the same at any refresh rate.
+	dt := scrollFrame
+	if !s.drag.scrollAt.IsZero() {
+		dt = min(max(now.Sub(s.drag.scrollAt), 0), 3*scrollFrame)
+	}
+	step := func(depth int) int { return edgeStep(gtx.Dp(12), depth, edge, dt) }
 	switch {
 	case py < edge:
-		s.list.Position.Offset -= max(1, gtx.Dp(12)*(edge-py)/edge)
+		s.drag.scrollAt = now
+		s.list.Position.Offset -= step(edge - py)
 		return true
 	case py > size.Y-edge:
-		s.list.Position.Offset += max(1, gtx.Dp(12)*(py-size.Y+edge)/edge)
+		s.drag.scrollAt = now
+		s.list.Position.Offset += step(py - size.Y + edge)
 		return true
 	}
-	return now.Sub(s.drag.since) < liftDur
+	s.drag.scrollAt = time.Time{}
+	_, lifting := anim.Progress(s.drag.since, now, liftDur) // done at once under reduce_motion
+	return lifting
+}
+
+// scrollFrame is the frame the drag's edge scroll speed is given for.
+const scrollFrame = time.Second / 60
+
+// edgeStep is how far the edge scroll moves in dt with the pointer depth
+// px into an edge band edge px deep: up to top px per scrollFrame, at
+// least 1.
+func edgeStep(top, depth, edge int, dt time.Duration) int {
+	return max(1, int(float32(top*depth/edge)*float32(dt)/float32(scrollFrame)))
 }
 
 // badgeCount is the number on the lifted row: the tabs carried, or a

@@ -265,3 +265,21 @@ func TestDragGroupToTop(t *testing.T) {
 		t.Fatalf("order %v", got)
 	}
 }
+
+// TestEdgeStepByTime: the drag's edge scroll covers the same distance in
+// a second at 60 Hz and at 144 Hz, and still moves on a very short frame.
+func TestEdgeStepByTime(t *testing.T) {
+	sum := func(hz int) int {
+		n := 0
+		for range hz {
+			n += edgeStep(12, 36, 36, time.Second/time.Duration(hz))
+		}
+		return n
+	}
+	if a, b := sum(60), sum(144); a != 720 || b < 690 || b > 750 {
+		t.Errorf("a second at the edge: %dpx at 60 Hz, %dpx at 144 Hz; want about 720 both", a, b)
+	}
+	if edgeStep(12, 1, 36, time.Millisecond) != 1 {
+		t.Error("a short frame near the band's inner edge did not move")
+	}
+}
