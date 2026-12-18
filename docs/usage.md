@@ -3195,7 +3195,7 @@ split off. An idle worker records why it stopped — `reported` (with the
 newest line of its report), `silent` (no report), `unpushed` (said `DONE`
 with commits not yet pushed) or `shell` (a background shell still running) —
 and a silent worker past two minutes joins Needs you with **Ask for status**
-(also available from the CLI as `pitwall fleet ask <worker>` and from the phone), which queues
+(also available from the CLI as `pitwall fleet ask <worker>`), which queues
 `"Where are you? End with DONE, BLOCKED or what is next."` on its agent
 pane. Lanes with failing CI also carry the failed check names from the
 newest run. Worktrees of one repository, linked worktrees included, share one
@@ -3209,8 +3209,7 @@ The **Scope** menu shows one orchestrator or All orchestrators.
 session follow each change to its saved choice, and with no saved choice a
 window starts on All orchestrators. Picking another scope in the menu
 changes only that window, until the saved choice changes again or the
-window switches session, which sets Scope from the new session's choice. The phone always lists
-every lane.
+window switches session, which sets Scope from the new session's choice.
 
 **Messages** draws one arrow per sender and recipient for the delivered
 messages between agents, pitwall and you: Off, the default, Live for the

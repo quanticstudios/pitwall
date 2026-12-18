@@ -40,7 +40,6 @@ type crewSpyAPI struct {
 	}
 	sends     []struct{ pane, text string }
 	peeks     []struct{ tab, pane string }
-	asked     []struct{ tab, pane string }
 	closed    []string
 	sendRes   remote.SendResult
 	peekLines []remote.PeekLine
@@ -69,11 +68,6 @@ func (s *crewSpyAPI) FormAnswer(_ context.Context, id, button string, cancel boo
 		id, button string
 		cancel     bool
 	}{id, button, cancel})
-	return nil
-}
-
-func (s *crewSpyAPI) AskStatus(_ context.Context, tab, pane string) error {
-	s.asked = append(s.asked, struct{ tab, pane string }{tab, pane})
 	return nil
 }
 
