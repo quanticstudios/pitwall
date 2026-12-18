@@ -77,6 +77,21 @@ func MentionText(p string) string {
 	return t
 }
 
+// Mention puts paths in at the caret as the @ popover writes them, each
+// followed by a space: files dropped on the chat that are not images.
+func (c *Composer) Mention(paths []string) {
+	var b strings.Builder
+	for _, p := range paths {
+		t := MentionText(p)
+		if !strings.HasSuffix(t, " ") {
+			t += " "
+		}
+		b.WriteString(t)
+	}
+	c.ed.Insert(b.String())
+	c.draft.Sync(c.Text())
+}
+
 // open reports whether the popover shows.
 func (m *mentionState) open() bool { return len(m.rows) > 0 }
 

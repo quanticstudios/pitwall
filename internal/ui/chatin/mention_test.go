@@ -266,3 +266,14 @@ func TestSlashChipSpans(t *testing.T) {
 		})
 	}
 }
+
+// TestMentionPaths: dropped files go in at the caret as the @ popover
+// writes them, each followed by a space, a folder's too.
+func TestMentionPaths(t *testing.T) {
+	h := newHarness(t)
+	h.typ("see ")
+	h.c.Mention([]string{"main.go", "my dir/", "docs/"})
+	if got, want := h.c.Text(), `see @main.go @"my dir/" @docs/ `; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
