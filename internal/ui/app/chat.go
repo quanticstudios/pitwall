@@ -237,9 +237,18 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 			}
 			u.send(m)
 		}
+		u.takeCaptures(id, cmp, t)
 		for _, a := range t.ServerActions() {
 			if a.Open != "" {
 				u.openTabLink(st, ws.ID, a.Open)
+				continue
+			}
+			if a.Capture != "" {
+				if u.link().Level < proto.ChatAttachLevel {
+					t.ServerCaptured(a.PID, a.Port, "Update the daemon to send images")
+					continue
+				}
+				u.startCapture(id, a, u.prepareRemoteURL(st, ws.ID, "", a.Capture))
 				continue
 			}
 			u.send(proto.ServerStop{Workspace: ws.ID, PID: a.PID, Port: a.Port, Force: a.Force})

@@ -496,6 +496,8 @@ type ui struct {
 	boardWS string
 	sends   agentSends // Send failures and Send review comments, fetching
 	pastes  hostPastes // a --host window's image pastes
+	// captures are the Servers view's Capture to chat runs that finished.
+	captures captures
 	// fleet is the fleet view over the panes and the agent panel.
 	fleet fleetUI
 

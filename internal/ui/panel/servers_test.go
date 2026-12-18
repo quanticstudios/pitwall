@@ -121,6 +121,50 @@ func TestServersStopFlow(t *testing.T) {
 	}
 }
 
+// TestServersCaptureFlow: Capture to chat asks the window to shoot the
+// server's page once, shows it capturing until the window says how it
+// went, and keeps a failure under the row.
+func TestServersCaptureFlow(t *testing.T) {
+	var tr Transcript
+	tr.init()
+	tr.Servers.List = []model.Server{{PID: 42, Name: "vite", Ports: []int{5173}}}
+	tr.ShowServers()
+	var r input.Router
+	now := time.Now()
+	frame := func() {
+		now = now.Add(time.Millisecond)
+		serversFrame(&tr, &session.Snapshot{}, &r, now)
+	}
+	frame()
+	tr.click("srv:shot:42:5173").Click()
+	frame()
+	if got := tr.ServerActions(); !reflect.DeepEqual(got, []ServerAction{{Capture: "http://localhost:5173", PID: 42, Port: 5173}}) {
+		t.Fatalf("capture: %+v", got)
+	}
+	if !tr.side.srv.rows["42:5173"].shooting {
+		t.Fatal("the row does not show the capture under way")
+	}
+	tr.click("srv:shot:42:5173").Click()
+	frame()
+	if got := tr.ServerActions(); len(got) != 0 {
+		t.Fatalf("a second capture while one runs: %+v", got)
+	}
+	tr.ServerCaptured(42, 5173, "no Chromium found")
+	if row := tr.side.srv.rows["42:5173"]; row.shooting || row.err != "no Chromium found" {
+		t.Fatalf("failed capture: %+v", row)
+	}
+	frame()
+	tr.click("srv:shot:42:5173").Click()
+	frame()
+	if got := tr.ServerActions(); len(got) != 1 || tr.side.srv.rows["42:5173"].err != "" {
+		t.Fatalf("capture again: %+v, row %+v", got, tr.side.srv.rows["42:5173"])
+	}
+	tr.ServerCaptured(42, 5173, "")
+	if row := tr.side.srv.rows["42:5173"]; row.shooting || row.err != "" {
+		t.Fatalf("captured: %+v", row)
+	}
+}
+
 // TestServersRemote: servers on another machine have no Open, whose
 // localhost is not this one's.
 func TestServersRemote(t *testing.T) {
@@ -132,9 +176,10 @@ func TestServersRemote(t *testing.T) {
 	now := time.Now()
 	serversFrame(&tr, &session.Snapshot{}, &r, now)
 	tr.click("srv:open:1:80").Click()
+	tr.click("srv:shot:1:80").Click()
 	serversFrame(&tr, &session.Snapshot{}, &r, now.Add(time.Millisecond))
 	if got := tr.ServerActions(); len(got) != 0 {
-		t.Fatalf("a remote server opened here: %+v", got)
+		t.Fatalf("a remote server opened or captured here: %+v", got)
 	}
 }
 
@@ -163,6 +208,7 @@ func TestServerShots(t *testing.T) {
 	tr.side.srv.row("48377:5173").phase = srvStubborn
 	tr.side.srv.row("51022:8000").phase = srvConfirm
 	tr.side.srv.row("48213:3001").phase = srvStopping
+	tr.side.srv.row("48213:3000").shooting = true
 	shoot(t, tr, s, filepath.Join(dir, "servers-stop.png"), image.Pt(1400, 760), 1.5)
 
 	tr = &Transcript{}
