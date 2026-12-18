@@ -203,6 +203,7 @@ type Transcript struct {
 	msg    msgState       // the prompts' hover buttons, the find bar and side questions
 	cite   citeState      // the selection's toolbar and a quote's reveal, see cite.go
 	mm     minimap        // the marks at the right edge
+	bar    barState       // the scrollbar at the right edge
 	away   away           // the Since you left card's jump and dismissal
 }
 
@@ -1269,6 +1270,7 @@ func (t *Transcript) layoutChat(gtx layout.Context, th *theme.Theme, s *session.
 	t.forget(s)
 	t.newOutput(lgtx, d, s, listSize)
 	t.drawMinimap(lgtx, d, s, col, listSize)
+	t.drawScrollbar(lgtx, th, listSize)
 	t.drawAside(lgtx, d, listSize)
 	t.drawFind(lgtx, d, listSize)
 	t.drawConfirm(lgtx, d, x0, listSize)
@@ -1556,7 +1558,21 @@ func (a *ask) applyTUIAnswer(i int, q session.Question, vals []string) {
 // holds the keyboard: the transcript, one of its selections, or no one.
 func (t *Transcript) keys(gtx layout.Context) {
 	mine := gtx.Focused(nil) || gtx.Focused(&t.focus)
-	if !mine || t.keyReq == "" && t.keyAsk == "" {
+	if !mine {
+		return
+	}
+	pages := []gioevent.Filter{key.Filter{Name: key.NamePageUp}, key.Filter{Name: key.NamePageDown}, key.Filter{Name: key.NameHome}, key.Filter{Name: key.NameEnd}}
+	for {
+		ev, ok := gtx.Event(pages...)
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			t.page(e.Name, t.size.Y)
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+	if t.keyReq == "" && t.keyAsk == "" {
 		return
 	}
 	fs := []gioevent.Filter{key.Filter{Name: key.NameReturn}, key.Filter{Name: key.NameEnter}}
@@ -1944,6 +1960,28 @@ func (t *Transcript) ToEnd() {
 	t.list.Position.BeforeEnd = false
 }
 
+// page scrolls a view viewH tall for a PageUp, PageDown, Home or End:
+// a page keeps a line of the last one in view; End follows again.
+func (t *Transcript) page(name key.Name, viewH int) {
+	p := &t.list.Position
+	step := max(1, viewH*9/10)
+	switch name {
+	case key.NameHome:
+		p.First, p.Offset, p.BeforeEnd = 0, 0, true
+	case key.NameEnd:
+		t.ToEnd()
+	case key.NamePageUp:
+		if !p.BeforeEnd { // following: First and Offset are the end's
+			p.BeforeEnd = true
+		}
+		p.Offset -= step
+	case key.NamePageDown:
+		if p.BeforeEnd {
+			p.Offset += step
+		}
+	}
+}
+
 // lastPrompt is the id of s's newest prompt, "" for none.
 func lastPrompt(s *session.Snapshot) string {
 	for i := len(s.Content) - 1; i >= 0; i-- {
@@ -1954,40 +1992,70 @@ func lastPrompt(s *session.Snapshot) string {
 	return ""
 }
 
-// newOutput is the "New output" pill once the reader scrolled up and the
-// chat added to it; a click goes back to the end and follows again.
-func (t *Transcript) newOutput(gtx layout.Context, d *cdraw, s *session.Snapshot, size image.Point) {
-	sig := "" // the newest item, so a page of older ones is not new output
+// pillText is the pill's label while the reader is scrolled up, "" at
+// the end: what waits on them first, then that the chat added to what
+// they last saw, else the way back. warn draws it in the needs-you color.
+func (t *Transcript) pillText(s *session.Snapshot) (txt string, warn bool) {
+	if !t.list.Position.BeforeEnd {
+		return "", false
+	}
+	switch {
+	case len(s.PendingUserInputs) > 0:
+		return "Answer needed", true
+	case len(s.PendingApprovals) > 0 || s.PlanApproval != nil:
+		return "Approval needed", true
+	case t.seen != "" && t.seen != t.outSig(s):
+		return "New output", false
+	}
+	return "Jump to bottom", false
+}
+
+// outSig is the newest item as drawn, so a page of older ones is not new
+// output.
+func (t *Transcript) outSig(s *session.Snapshot) string {
+	sig := ""
 	if n := len(s.Content); n > 0 {
 		sig += s.Content[n-1].ID + s.Content[n-1].UpdatedAt + strconv.Itoa(len(s.Content[n-1].Text))
 	}
-	sig += strconv.Itoa(len(s.PendingApprovals) + len(s.PendingUserInputs))
+	return sig + strconv.Itoa(len(s.PendingApprovals)+len(s.PendingUserInputs))
+}
+
+// newOutput is the pill once the reader scrolled up, as pillText names
+// it; a click goes back to the end and follows again.
+func (t *Transcript) newOutput(gtx layout.Context, d *cdraw, s *session.Snapshot, size image.Point) {
 	if !t.list.Position.BeforeEnd {
-		t.seen = sig
-		return
-	}
-	if t.seen == "" || t.seen == sig {
+		t.seen = t.outSig(s)
 		return
 	}
 	for t.pill.Clicked(gtx) {
 		t.ToEnd()
-		t.seen = sig
+		t.seen = t.outSig(s)
 		return
 	}
+	txt, warn := t.pillText(s)
 	th := d.th
+	fg, fill, edge := th.Fg, th.SurfaceElevated, th.BorderStrong
+	if warn {
+		fill = theme.Mix(th.SurfaceElevated, th.Yellow, 0.18)
+		fg, edge = th.Readable(th.Yellow, fill), theme.Mix(th.BorderStrong, th.Yellow, 0.6)
+	}
 	call, td := measure(gtx, func(gtx layout.Context) layout.Dimensions {
-		return d.lbl(gtx, medium(th.UIFont), th.Sp(theme.Small), th.Fg, "New output")
+		return d.lbl(gtx, medium(th.UIFont), th.Sp(theme.Small), fg, txt)
 	})
 	w, h := td.Size.X+2*gtx.Dp(theme.SpaceM)+gtx.Dp(18), gtx.Dp(hit)
 	p := image.Pt((size.X-w)/2, size.Y-gtx.Dp(theme.SpaceS)-h)
 	at(gtx, p, func(gtx layout.Context) layout.Dimensions {
 		return clickable(gtx, &t.pill, func(gtx layout.Context) layout.Dimensions {
-			fill := th.SurfaceElevated
+			fill := fill
 			if t.pill.Hovered() {
 				fill = theme.Mix(fill, th.Fg, 0.08)
 			}
-			rrect(gtx, image.Rect(0, 0, w, h), gtx.Dp(14), fill, th.BorderStrong)
-			icon(gtx, image.Pt(gtx.Dp(theme.SpaceM), (h-gtx.Dp(14))/2), "chevron-down", 14, th.Muted)
+			rrect(gtx, image.Rect(0, 0, w, h), gtx.Dp(14), fill, edge)
+			ic := th.Muted
+			if warn {
+				ic = fg
+			}
+			icon(gtx, image.Pt(gtx.Dp(theme.SpaceM), (h-gtx.Dp(14))/2), "chevron-down", 14, ic)
 			at(gtx, image.Pt(gtx.Dp(theme.SpaceM)+gtx.Dp(18), (h-td.Size.Y)/2), func(gtx layout.Context) layout.Dimensions {
 				call.Add(gtx.Ops)
 				return td
