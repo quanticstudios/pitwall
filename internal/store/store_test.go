@@ -571,13 +571,13 @@ func TestChatTabs(t *testing.T) {
 	}
 }
 
-// TestClosedTabs loads a version 10 file without closed tabs, keeps
+// TestClosedTabs loads a version 11 file without closed tabs, keeps
 // State.Closed across a save, and does not save Gone, which the daemon
 // works out again.
 func TestClosedTabs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	v10 := `{"format_version":10,"state":{"Sessions":[{"ID":"s","Name":"main"}],"Workspaces":[{"ID":"w","SessionID":"s"}]}}`
-	if err := os.WriteFile(path, []byte(v10), 0o600); err != nil {
+	v11 := `{"format_version":11,"state":{"Sessions":[{"ID":"s","Name":"main"}],"Workspaces":[{"ID":"w","SessionID":"s"}]}}`
+	if err := os.WriteFile(path, []byte(v11), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Load(path)
@@ -832,7 +832,7 @@ func TestRestoreSnapshotRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, _ := os.ReadFile(path)
-	empty, _ := json.Marshal(snapshot{formatVersion, &model.State{}})
+	empty, _ := json.Marshal(snapshot{FormatVersion: formatVersion, State: &model.State{}})
 	for name, data := range map[string]string{"state-1-empty.json": string(empty), "state-2-bad.json": "{"} {
 		if err := os.WriteFile(filepath.Join(SnapshotDir(path), name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)

@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Sidebar: the Inbox view keeps its sections between frames and sorts them again only when the state, the working shelf, a snooze end or a usage-limit reset changes them, which saves about 135 KB and 216 allocations per idle frame. (ENG-3926)
+- State: pane scrollback history now lives in files under `history/` next to `state.json`, written only when it changes, so a save takes about 3 ms instead of 16 ms with 20 full panes. Snapshots share these files, and a file goes once no snapshot names it. An older pitwall cannot read the new state file; `state.json.prev` keeps the previous one. (ENG-3927)
 
 ## v0.6.3
 

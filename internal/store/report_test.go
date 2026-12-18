@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,7 +57,7 @@ func TestReportFormatMigratesNine(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(b), `"format_version":10`) {
+	if err != nil || !strings.Contains(string(b), fmt.Sprintf(`"format_version":%d,`, formatVersion)) {
 		t.Fatalf("new format missing: %v", err)
 	}
 }

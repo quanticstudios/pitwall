@@ -1,0 +1,36 @@
+{
+  "format_version": 10,
+  "state": {
+    "Version": 42,
+    "Daemon": "saved-daemon",
+    "Sessions": [{"ID": "session", "Name": "work", "Order": ["worker"]}],
+    "Workspaces": [{
+      "ID": "worker",
+      "SessionID": "session",
+      "Name": "work",
+      "NameSet": true,
+      "Path": "/repo/worker",
+      "Branch": "worker",
+      "ActiveTab": "tab",
+      "Tabs": [{"ID": "tab", "Layout": {"Pane": "pane"}}],
+      "Lane": {
+        "Name": "small",
+        "Start": "2026-11-30T10:00:00Z",
+        "Nudged": true,
+        "Told": false,
+        "Escalated": false,
+        "Timebox": 0,
+        "Nudge": ""
+      }
+    }],
+    "Panes": [{
+      "ID": "pane",
+      "WorkspaceID": "worker",
+      "Cwd": "/repo/worker",
+      "Cmd": ["claude", "--model", "sonnet"],
+      "Held": true,
+      "Provider": "claude",
+      "SessionID": "agent-session"
+    }]
+  }
+}
