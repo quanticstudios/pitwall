@@ -57,7 +57,6 @@ type listView struct {
 	feed bool
 	// usage shows the Usage tab (usage.go) in place of the tree.
 	usage                     bool
-	fleet                     widget.Clickable // the Fleet bar
 	tabsTab, agents, usageTab widget.Clickable
 
 	tabsList               layout.List
@@ -205,7 +204,6 @@ func (a *App) listLayout(gtx C) {
 				layout.Rigid(func(gtx C) D { return a.updateLine(zoomedDp(gtx)) }),
 				layout.Rigid(func(gtx C) D { return a.updateProgress(zoomedDp(gtx)) }),
 				layout.Rigid(func(gtx C) D { return a.offlineLine(zoomedDp(gtx)) }),
-				layout.Rigid(func(gtx C) D { return a.fleetBar(zoomedDp(gtx)) }),
 			)
 		},
 		body: func(gtx C, headPad int) int {
@@ -425,7 +423,7 @@ func (a *App) listHeaderParts() (title string, sub layout.Widget, trail []layout
 	switch {
 	case l.feed:
 		title = "Agents"
-		n := countTriage(a.triageItems()).needs
+		n := countNeedsYou(a.triageItems())
 		subText := "No live requests"
 		if n == 1 {
 			subText = "1 needs you"
@@ -1192,7 +1190,7 @@ func badge(gtx C, th *theme.Theme, n int) D {
 }
 
 // bar is the top bar: lead (a Back button, or nil), the middle, and the
-// trailing buttons, over a line. Used by pairing, new tab, and Fleet screens.
+// trailing buttons, over a line. Used by the pairing and new tab screens.
 func (a *App) bar(gtx C, lead, mid, trail layout.Widget) D {
 	th := a.th
 	h := gtx.Dp(barH)

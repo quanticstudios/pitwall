@@ -41,9 +41,6 @@ func TestOldServerFleetFallback(t *testing.T) {
 	if s, err := c.FleetSnapshots(t.Context()); len(s) != 0 || err != nil {
 		t.Fatalf("older server returned fleets %+v, error %v", s, err)
 	}
-	if p, err := c.FleetMessages(t.Context(), "live", "", "", 0); len(p.Messages) != 0 || p.Next != "" || err != nil {
-		t.Fatalf("older server returned page %+v, error %v", p, err)
-	}
 }
 
 func TestFleetMachineIDs(t *testing.T) {
@@ -73,12 +70,6 @@ func TestFleetMachineIDs(t *testing.T) {
 			len(lanes) != 2 || lanes[0].ID != prefix+"o/first" || lanes[1].WaitsFor[0].Task != lanes[0].Task ||
 			plan.Tasks[1].WaitsFor[0].Task != lanes[0].Task || lanes[0].Workspace != "" {
 			t.Fatalf("machine %q plan and lanes use different IDs", machine.ID)
-		}
-		m := c.namespaceMessage(model.FleetMessage{ID: "msg", Broadcast: "broadcast",
-			From: model.FleetActor{Kind: model.FleetYou}, To: model.FleetActor{Pane: "p", Workspace: "w", Orchestrator: "o"}})
-		if m.ID != prefix+"msg" || m.Broadcast != prefix+"broadcast" || m.From.Pane != "" ||
-			m.To.Pane != prefix+"p" || m.To.Workspace != prefix+"w" || m.To.Orchestrator != s.Owner {
-			t.Fatalf("machine %q message IDs = %+v", machine.ID, m)
 		}
 	}
 }

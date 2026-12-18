@@ -401,24 +401,16 @@ func (v *triageView) matches(it triageItem) bool {
 	return false
 }
 
-// triageCounts are the Agents feed's live request and failure counts, shared
-// by the feed header and the Fleet bar above it so both never disagree.
-type triageCounts struct {
-	needs  int
-	failed int
-}
-
-func countTriage(items []triageItem) triageCounts {
-	var c triageCounts
+// countNeedsYou is the Agents feed's live request count, shared by the
+// list header and the feed so both never disagree.
+func countNeedsYou(items []triageItem) int {
+	n := 0
 	for _, it := range items {
-		switch it.Group {
-		case needsYou:
-			c.needs++
-		case blocked:
-			c.failed++
+		if it.Group == needsYou {
+			n++
 		}
 	}
-	return c
+	return n
 }
 
 func triageCountLabel(n int) string {
@@ -433,7 +425,7 @@ func triageCountLabel(n int) string {
 func (a *App) triageLayout(gtx C) D {
 	gtx = realDp(gtx)
 	fillMax(gtx, a.th.Surface)
-	n := countTriage(a.triageItems()).needs
+	n := countNeedsYou(a.triageItems())
 	semantic.LabelOp(triageCountLabel(n)).Add(gtx.Ops)
 	d, _ := a.triageBody(gtx, false, 0)
 	return d

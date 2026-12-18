@@ -3,13 +3,9 @@ package phone
 import (
 	"context"
 	"errors"
-	"net/url"
-	"strconv"
-	"strings"
 
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
-	"github.com/quanticstudios/pitwall/internal/remote"
 )
 
 // FleetSnapshots reads this machine's fleets. An older daemon has none.
@@ -20,28 +16,6 @@ func (c *Client) FleetSnapshots(ctx context.Context) ([]fleet.Snapshot, error) {
 		return nil, nil
 	}
 	c.namespaceFleet(out)
-	return out, err
-}
-
-// FleetMessages reads retained messages for a workspace ID from this phone
-// client or the daemon. An empty ID reads all workspaces. Pass page.Next to
-// read the next page.
-func (c *Client) FleetMessages(ctx context.Context, window, workspace, cursor string, limit int) (remote.FleetPage, error) {
-	if c.machine != "" {
-		workspace = strings.TrimPrefix(workspace, NS(c.machine, ""))
-	}
-	q := url.Values{"window": {window}, "workspace": {workspace}, "cursor": {cursor}}
-	if limit != 0 {
-		q.Set("limit", strconv.Itoa(limit))
-	}
-	var out remote.FleetPage
-	err := c.call(ctx, "GET", "api/fleet/messages?"+q.Encode(), nil, &out)
-	if errors.Is(err, ErrNotServed) {
-		return remote.FleetPage{}, nil
-	}
-	for i, m := range out.Messages {
-		out.Messages[i] = c.namespaceMessage(m)
-	}
 	return out, err
 }
 
@@ -99,12 +73,4 @@ func (c *Client) namespaceFleet(ss []fleet.Snapshot) {
 			r.Root = c.fleetID(r.Root)
 		}
 	}
-}
-
-func (c *Client) namespaceMessage(m model.FleetMessage) model.FleetMessage {
-	m.ID, m.Broadcast = c.fleetID(m.ID), c.fleetID(m.Broadcast)
-	for _, a := range []*model.FleetActor{&m.From, &m.To} {
-		a.Workspace, a.Pane, a.Orchestrator = c.fleetID(a.Workspace), c.fleetID(a.Pane), c.fleetID(a.Orchestrator)
-	}
-	return m
 }

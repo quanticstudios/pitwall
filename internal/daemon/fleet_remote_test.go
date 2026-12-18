@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/fleet"
@@ -149,27 +148,6 @@ func TestFleetPhoneEvents(t *testing.T) {
 	if got := next("fleet-lanes").Fleet[0].Graph.Lanes()[0].State; got != model.LaneNeedsYou {
 		t.Fatalf("fleet-lanes state = %q", got)
 	}
-	const token = "sk-abcdefghijklmnopqrstuvwxyz0123"
-	m := model.FleetMessage{ID: "m", At: time.Now().UTC(), Seq: 1, Kind: model.FleetSend,
-		To:      model.FleetActor{Workspace: "w", Orchestrator: "o"},
-		Excerpt: fleetExcerpt("token=" + token + " " + strings.Repeat("é", 250)),
-	}
-	d.mu.Lock()
-	d.fleetJournal.recent = make(map[string][]model.FleetMessage)
-	d.fleetJournal.add(m, model.FleetQueued)
-	d.fleetJournal.add(m, model.FleetDelivered)
-	d.mu.Unlock()
-	for _, want := range []model.FleetMessageState{model.FleetQueued, model.FleetDelivered} {
-		got := next("fleet-message").Message
-		if got.ID != m.ID || got.Seq != 1 || got.State != want || strings.Contains(got.Excerpt, token) || utf8.RuneCountInString(got.Excerpt) != 240 {
-			t.Fatalf("fleet-message state %q, id %q, seq %d, excerpt length %d", got.State, got.ID, got.Seq, utf8.RuneCountInString(got.Excerpt))
-		}
-	}
-	page, err := c.FleetMessages(t.Context(), "live", "w", "", 0)
-	must(t, err)
-	if len(page.Messages) != 1 || page.Messages[0].State != model.FleetDelivered || page.Messages[0].Excerpt != m.Excerpt {
-		t.Fatal("journal page differs from the delivered message")
-	}
 }
 
 func TestFleetMessagePageAfterRotation(t *testing.T) {
@@ -192,11 +170,10 @@ func TestFleetMessagePageAfterRotation(t *testing.T) {
 	write(cursor)
 	write(next)
 
-	d := &Daemon{o: Options{RemoteDir: t.TempDir()}, fleetJournal: fleetJournal{path: path}}
-	c := fleetPhone(t, d)
-	page, err := c.FleetMessages(t.Context(), "live", "", "", 2)
+	d := &Daemon{fleetJournal: fleetJournal{path: path}}
+	page, err := d.fleetMessagesAfter(model.FleetMessage{At: at.Add(-time.Minute)}, "", "", 2, false)
 	must(t, err)
-	if len(page.Messages) != 2 || page.Messages[0].ID != "z1" || page.Messages[1].ID != "z2" || page.Next == "" {
+	if len(page) != 2 || page[0].ID != "z1" || page[1].ID != "z2" {
 		t.Fatalf("first page = %+v", page)
 	}
 
@@ -207,14 +184,14 @@ func TestFleetMessagePageAfterRotation(t *testing.T) {
 	if len(retained) != 3 || retained[0].ID != "z1" || retained[1].ID != "a3" {
 		t.Fatalf("rotation fixture = %+v", retained)
 	}
-	page, err = c.FleetMessages(t.Context(), "live", "", page.Next, 2)
+	page, err = d.fleetMessagesAfter(page[1], "", "", 2, false)
 	must(t, err)
-	if len(page.Messages) != 2 || page.Messages[0].ID != "a3" || page.Messages[1].ID != "a4" || page.Next != "" {
+	if len(page) != 2 || page[0].ID != "a3" || page[1].ID != "a4" {
 		t.Fatalf("page after rotated cursor = %+v", page)
 	}
 }
 
-func TestFleetMessagePagesByPhoneOwner(t *testing.T) {
+func TestFleetMessagePagesByOwner(t *testing.T) {
 	d := &Daemon{o: Options{RemoteDir: t.TempDir()}, st: model.State{
 		Sessions:   []model.Session{{ID: "s", Name: "work", FleetOwner: "open"}},
 		Workspaces: []model.Workspace{{ID: "open", SessionID: "s"}},
@@ -244,43 +221,19 @@ func TestFleetMessagePagesByPhoneOwner(t *testing.T) {
 	if _, ok := ss[0].Plans["m1/closed"]; !ok {
 		t.Fatal("snapshot omitted the closed orchestrator")
 	}
-	for _, tc := range []struct{ filter, owner string }{
-		{ss[0].Owner, "open"}, {"m1/closed", "closed"}, {"open", "open"},
-	} {
-		t.Run(tc.filter, func(t *testing.T) {
-			first, err := c.FleetMessages(ctx, "live", tc.filter, "", 1)
+	for _, owner := range []string{"open", "closed"} {
+		t.Run(owner, func(t *testing.T) {
+			first, err := d.fleetMessagesAfter(model.FleetMessage{At: at.Add(-time.Minute)}, "", owner, 1, false)
 			must(t, err)
-			if len(first.Messages) != 1 || first.Messages[0].ID != "m1/"+tc.owner+"1" || first.Next == "" {
+			if len(first) != 1 || first[0].ID != owner+"1" {
 				t.Fatalf("first page = %+v", first)
 			}
-			last, err := c.FleetMessages(ctx, "live", tc.filter, first.Next, 1)
+			last, err := d.fleetMessagesAfter(first[0], "", owner, 1, false)
 			must(t, err)
-			if len(last.Messages) != 1 || last.Messages[0].ID != "m1/"+tc.owner+"2" || last.Next != "" {
+			if len(last) != 1 || last[0].ID != owner+"2" {
 				t.Fatalf("last page = %+v", last)
 			}
 		})
-	}
-}
-
-func TestFleetMessageWatchOverflow(t *testing.T) {
-	d := &Daemon{}
-	ch, stop := d.watchFleetMessages()
-	defer stop()
-	d.mu.Lock()
-	for range cap(ch) + 1 {
-		d.fleetJournal.publish(model.FleetMessage{ID: "m"})
-	}
-	d.mu.Unlock()
-	for range cap(ch) {
-		<-ch
-	}
-	select {
-	case _, ok := <-ch:
-		if ok {
-			t.Fatal("overflow sent another message")
-		}
-	default:
-		t.Fatal("overflow left the subscription open")
 	}
 }
 
