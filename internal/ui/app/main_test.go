@@ -7,6 +7,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/testenv"
 )
@@ -17,6 +18,8 @@ func TestMain(m *testing.M) {
 	aide, conventional = config.Preset("aide"), config.Preset("conventional")
 	// The side panel never reads a real session file here.
 	watchFeed = func(context.Context, model.Provider, string, func(flow.Feed)) {}
+	// The New task dialog never asks the real Linear, whatever key the shell has.
+	listLinear = func(context.Context) ([]forge.Issue, error) { return nil, forge.ErrNoLinear }
 	// why: fakeHome is read at init, before testenv moves HOME.
 	testenv.Main(m, func() { fakeHome, _ = os.UserHomeDir() })
 }

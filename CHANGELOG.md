@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- New task: "From issue" now also lists the Linear issues assigned to you when `LINEAR_API_KEY` is set, ahead of the repository's GitHub issues. It shows a spinner while loading, says why it is empty, and names the worktree with Linear's branch name. Logs redact Linear keys.
 - Review: a Split button lays the diff out side by side when it is at least 900 dp wide, Commit steps through the branch's commits one at a time (`[` and `]`), changed words inside a changed line get a stronger tint, and a file marked reviewed folds its diff until it changes again.
 - Chats: answering every question of a Claude Code 2.1.352 question card from pitwall submits it again. Pitwall now reads that version's review screen, which lists each answer as "Header:  answer", so it no longer stops with "stopped without guessing" after the last question. (QREVIEW)
 - Phone: the Fleet row and its page are gone from the app. Its counts never matched what the page showed; agents that need you, failed or stopped show it on their own rows and still notify. The phone-only `GET /api/fleet/messages` route and the stream's `fleet-message` event are removed.

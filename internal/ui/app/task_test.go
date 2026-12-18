@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -574,5 +576,130 @@ func TestTaskProjectOnHost(t *testing.T) {
 	case dir := <-called:
 		t.Fatalf("issues of %s read here for box's project", dir)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// waitIssues waits for d's issue fetch to end.
+func waitIssues(t *testing.T, d *taskDialog) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, loading, _ := d.issueState(); !loading {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("issues never fetched")
+		}
+	}
+}
+
+// Linear issues assigned to the user come first, then the repository's
+// GitHub ones. Picking one fills the prompt and names the worktree with
+// Linear's branch name, else its key and title.
+func TestTaskLinearIssue(t *testing.T) {
+	linear := []forge.Issue{
+		{Key: "ENG-123", Title: "Fix login redirect", URL: "https://linear.app/example/issue/ENG-123", Body: "It loops.", Branch: "alex/eng-123-login-loop"},
+		{Key: "ENG-7", Title: "Dark theme", URL: "https://linear.app/example/issue/ENG-7"},
+	}
+	defer func(f func(context.Context, string) ([]forge.Issue, error), l func(context.Context) ([]forge.Issue, error)) {
+		listIssues, listLinear = f, l
+	}(listIssues, listLinear)
+	listIssues = func(context.Context, string) ([]forge.Issue, error) {
+		return []forge.Issue{{Number: 57, Title: "Login redirect loops on Safari"}}, nil
+	}
+	listLinear = func(context.Context) ([]forge.Issue, error) { return linear, nil }
+	d := &taskDialog{projects: []taskProject{{dir: t.TempDir(), git: true}}}
+	d.pickProject(0, nil)
+	waitIssues(t, d)
+	if got := d.matches(&d.issue); !slices.Equal(got, []string{"ENG-123 Fix login redirect", "ENG-7 Dark theme", "#57 Login redirect loops on Safari"}) {
+		t.Fatalf("issue matches %q", got)
+	}
+	d.take(&d.issue, "ENG-123 Fix login redirect")
+	if d.prompt.Text() != linear[0].Prompt() || d.name.Text() != "alex/eng-123-login-loop" {
+		t.Fatalf("prompt %q, name %q", d.prompt.Text(), d.name.Text())
+	}
+	d.take(&d.issue, "ENG-7 Dark theme")
+	if d.prompt.Text() != linear[1].Prompt() || d.name.Text() != "eng-7-dark-theme" {
+		t.Fatalf("prompt %q, name %q", d.prompt.Text(), d.name.Text())
+	}
+	if _, _, hint := d.issueState(); hint != "" {
+		t.Errorf("hint %q with issues", hint)
+	}
+}
+
+// The issue field says why it is empty: loading, nothing configured, a
+// refused key, a failed fetch or no open issues. A refused Linear key
+// shows even next to GitHub's issues.
+func TestTaskIssueHint(t *testing.T) {
+	boom := errors.New("network down")
+	for _, tc := range []struct {
+		n          int
+		gh, linear error
+		want       string
+	}{
+		{0, forge.ErrNoGH, forge.ErrNoLinear, "Issues come from a GitHub repository on this machine, or set LINEAR_API_KEY."},
+		{3, nil, forge.ErrLinearAuth, "Linear refused LINEAR_API_KEY. Check the key."},
+		{0, boom, forge.ErrNoLinear, "Could not load issues: network down"},
+		{0, forge.ErrNoGH, boom, "Could not load issues: network down"},
+		{0, nil, nil, "No open issues in this repository or assigned to you."},
+		{0, forge.ErrNoGH, nil, "No open issues in this repository or assigned to you."},
+		{2, boom, nil, ""},
+	} {
+		if got := issueHint(tc.n, tc.gh, tc.linear); got != tc.want {
+			t.Errorf("issueHint(%d, %v, %v) = %q, want %q", tc.n, tc.gh, tc.linear, got, tc.want)
+		}
+	}
+}
+
+// The fetch shows as loading until it answers, and a project picked again
+// within issueTTL reuses the answer instead of asking again.
+func TestTaskIssueLoadingAndCache(t *testing.T) {
+	release := make(chan struct{})
+	var calls atomic.Int32
+	defer func(f func(context.Context, string) ([]forge.Issue, error), l func(context.Context) ([]forge.Issue, error), ttl time.Duration) {
+		listIssues, listLinear, issueTTL = f, l, ttl
+	}(listIssues, listLinear, issueTTL)
+	listIssues = func(context.Context, string) ([]forge.Issue, error) {
+		calls.Add(1)
+		<-release
+		return nil, forge.ErrNoGH
+	}
+	d := &taskDialog{projects: []taskProject{{dir: t.TempDir(), git: true}}}
+	d.pickProject(0, nil)
+	if _, loading, _ := d.issueState(); !loading {
+		t.Fatal("not loading while gh runs")
+	}
+	close(release)
+	waitIssues(t, d)
+	if _, _, hint := d.issueState(); hint != "Issues come from a GitHub repository on this machine, or set LINEAR_API_KEY." {
+		t.Fatalf("hint %q", hint)
+	}
+	d.pickProject(0, nil)
+	if _, loading, hint := d.issueState(); loading || hint == "" || calls.Load() != 1 {
+		t.Fatalf("picked again: loading %v, hint %q, %d fetches", loading, hint, calls.Load())
+	}
+	issueTTL = 0
+	d.pickProject(0, nil)
+	waitIssues(t, d)
+	if calls.Load() != 2 {
+		t.Fatalf("%d fetches after the cache expired", calls.Load())
+	}
+}
+
+// A fetch that failed, such as a network error, is not reused: picking the
+// project again asks again. An unconfigured source's answer is reused.
+func TestTaskIssueFailedNotCached(t *testing.T) {
+	var calls atomic.Int32
+	defer func(f func(context.Context, string) ([]forge.Issue, error)) { listIssues = f }(listIssues)
+	listIssues = func(context.Context, string) ([]forge.Issue, error) {
+		calls.Add(1)
+		return nil, errors.New("network down")
+	}
+	d := &taskDialog{projects: []taskProject{{dir: t.TempDir(), git: true}}}
+	d.pickProject(0, nil)
+	waitIssues(t, d)
+	d.pickProject(0, nil)
+	waitIssues(t, d)
+	if _, _, hint := d.issueState(); calls.Load() != 2 || hint != "Could not load issues: network down" {
+		t.Fatalf("%d fetches, hint %q", calls.Load(), hint)
 	}
 }

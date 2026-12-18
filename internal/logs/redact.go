@@ -60,6 +60,7 @@ var patterns = []pattern{
 	pat([]string{"eyj", "eyk"}, `\bey[JK][A-Za-z0-9_-]{10,}\.ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
 	pat([]string{"ts-", "ts_"}, `\bts[-_](?:live|test|key)?[-_]?[A-Za-z0-9]{24,}`),
 	pat([]string{"tskey-"}, `\btskey-[A-Za-z0-9_-]{16,}`),
+	pat([]string{"lin_api_", "lin_oauth_"}, `\blin_(?:api|oauth)_[A-Za-z0-9]{32,}`),
 }
 
 // Redact replaces secrets in s: private keys, Authorization headers,

@@ -11,12 +11,23 @@ import (
 )
 
 // Issue is an issue of a repository, as gh issue list --json IssueFields
-// prints it.
+// prints it, or a Linear issue, which has a Key and no Number.
 type Issue struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`
 	URL    string `json:"url"`
 	Body   string `json:"body"`
+	Key    string `json:"-"` // Linear's identifier, such as ENG-123
+	Branch string `json:"-"` // the branch name Linear suggests
+	State  string `json:"-"` // Linear's workflow state
+}
+
+// Ref is how i is named: its Linear key, else #<number>.
+func (i Issue) Ref() string {
+	if i.Key != "" {
+		return i.Key
+	}
+	return fmt.Sprintf("#%d", i.Number)
 }
 
 // IssueFields is what Issues and IssueView ask gh for.
@@ -60,7 +71,7 @@ func ParseIssues(data []byte) ([]Issue, error) {
 // body can be up to about 256 KB.
 const MaxBody = 32 << 10
 
-// Prompt is a task prompt for i: its number and title on the first line,
+// Prompt is a task prompt for i: its Ref and title on the first line,
 // which titles the task, then its URL and body, cut at MaxBody bytes.
 func (i Issue) Prompt() string {
 	body := strings.TrimSpace(strings.ReplaceAll(i.Body, "\r\n", "\n"))
@@ -71,5 +82,9 @@ func (i Issue) Prompt() string {
 		}
 		body = body[:n] + "\n\n(issue body cut here; read the rest at " + i.URL + ")"
 	}
-	return strings.TrimSpace(fmt.Sprintf("GitHub issue #%d: %s\n%s\n\n%s", i.Number, strings.TrimSpace(i.Title), i.URL, body))
+	source := "GitHub"
+	if i.Key != "" {
+		source = "Linear"
+	}
+	return strings.TrimSpace(fmt.Sprintf("%s issue %s: %s\n%s\n\n%s", source, i.Ref(), strings.TrimSpace(i.Title), i.URL, body))
 }

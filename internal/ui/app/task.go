@@ -128,15 +128,101 @@ func taskModels(agent, home string) []string {
 }
 
 // taskIssues is the open issues of the dialog's project, which a goroutine
-// fetches.
+// fetches: the repository's on GitHub and the user's assigned ones on
+// Linear.
 type taskIssues struct {
-	mu   sync.Mutex
-	gen  int // bumped by each fetch, so a stale one drops its answer
-	list []forge.Issue
+	mu      sync.Mutex
+	gen     int // bumped by each fetch, so a stale one drops its answer
+	list    []forge.Issue
+	loading bool
+	hint    string // why list is empty, or a refused Linear key
+	cache   map[string]issueAnswer
 }
 
-// listIssues is forge.Issues; tests replace it.
-var listIssues = forge.Issues
+// issueAnswer is a finished fetch, reused for issueTTL.
+type issueAnswer struct {
+	at   time.Time
+	list []forge.Issue
+	hint string
+}
+
+var (
+	// listIssues and listLinear are forge.Issues and forge.LinearIssues;
+	// tests replace them.
+	listIssues = forge.Issues
+	listLinear = forge.LinearIssues
+	// issueTTL is how long reopening the dialog reuses a fetch.
+	issueTTL = time.Minute
+)
+
+// load fetches p's issues in the background, GitHub's only for a repo on
+// this machine, and calls invalidate once they are in.
+func (is *taskIssues) load(p taskProject, invalidate func()) {
+	key := p.host + "\x00" + p.dir
+	is.mu.Lock()
+	defer is.mu.Unlock()
+	is.gen++
+	gen := is.gen
+	if a, ok := is.cache[key]; ok && time.Since(a.at) < issueTTL {
+		is.list, is.hint, is.loading = a.list, a.hint, false
+		return
+	}
+	is.list, is.hint, is.loading = nil, "", true
+	gh, linear := listIssues, listLinear
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var ghList, linList []forge.Issue
+		ghErr, linErr := forge.ErrNoGH, error(nil)
+		var wg sync.WaitGroup
+		if p.git && p.host == "" { // the repo is on the host otherwise, whatever tab is open
+			wg.Go(func() { ghList, ghErr = gh(ctx, p.dir) })
+		}
+		wg.Go(func() { linList, linErr = linear(ctx) })
+		wg.Wait()
+		list := append(linList, ghList...)
+		a := issueAnswer{time.Now(), list, issueHint(len(list), ghErr, linErr)}
+		is.mu.Lock()
+		if is.cache == nil {
+			is.cache = map[string]issueAnswer{}
+		}
+		delete(is.cache, key)
+		// A source that is not set up stays so; a failure, such as the network, may not.
+		if !issueFailed(ghErr, forge.ErrNoGH) && !issueFailed(linErr, forge.ErrNoLinear, forge.ErrLinearAuth) {
+			is.cache[key] = a
+		}
+		if is.gen == gen {
+			is.list, is.hint, is.loading = a.list, a.hint, false
+		}
+		is.mu.Unlock()
+		if invalidate != nil {
+			invalidate()
+		}
+	}()
+}
+
+// issueFailed is whether err is a failure other than the settled ones.
+func issueFailed(err error, settled ...error) bool {
+	return err != nil && !slices.ContainsFunc(settled, func(s error) bool { return errors.Is(err, s) })
+}
+
+// issueHint is the line under the issue field after a fetch that found n
+// issues, gh and linear being each source's error.
+func issueHint(n int, gh, linear error) string {
+	switch {
+	case errors.Is(linear, forge.ErrLinearAuth):
+		return "Linear refused LINEAR_API_KEY. Check the key."
+	case n > 0:
+		return ""
+	case errors.Is(gh, forge.ErrNoGH) && errors.Is(linear, forge.ErrNoLinear):
+		return "Issues come from a GitHub repository on this machine, or set LINEAR_API_KEY."
+	case gh != nil && !errors.Is(gh, forge.ErrNoGH):
+		return "Could not load issues: " + gh.Error()
+	case linear != nil && !errors.Is(linear, forge.ErrNoLinear):
+		return "Could not load issues: " + linear.Error()
+	}
+	return "No open issues in this repository or assigned to you."
+}
 
 const (
 	whereHere = iota
@@ -326,18 +412,14 @@ func (u *ui) openTask(st *model.State, group string) {
 
 // pickProject selects project i: its branches, its default branch as the
 // base, and its open issues, fetched in the background with invalidate
-// called once they are in. Outside a repo only "This folder" is left.
+// called once they are in (see taskIssues.load). Outside a repo only "This
+// folder" is left.
 func (t *taskDialog) pickProject(i int, invalidate func()) {
 	t.project = i
 	p := t.projects[i]
 	t.base.SetText(p.base)
 	t.refs = proto.WorktreeInfo{}
-	is := &t.issues
-	is.mu.Lock()
-	is.gen++
-	gen := is.gen
-	is.list = nil
-	is.mu.Unlock()
+	t.issues.load(p, invalidate)
 	if !p.git {
 		t.where = whereHere
 		return
@@ -347,20 +429,6 @@ func (t *taskDialog) pickProject(i int, invalidate func()) {
 		r, _ := gitstat.ListRefs(ctx, p.dir)
 		cancel()
 		t.refs.Local, t.refs.Remote = r.Local, r.Remote
-		fetch := listIssues
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			list, _ := fetch(ctx, p.dir) // no gh, no GitHub remote or no issues: the field stays hidden
-			cancel()
-			is.mu.Lock()
-			if is.gen == gen {
-				is.list = list
-			}
-			is.mu.Unlock()
-			if invalidate != nil {
-				invalidate()
-			}
-		}()
 	}
 }
 
@@ -403,20 +471,34 @@ func (t *taskDialog) slashCommands(cfg config.Settings) ([]session.Command, mode
 
 // issueList is the project's open issues, none until they are fetched.
 func (t *taskDialog) issueList() []forge.Issue {
+	l, _, _ := t.issueState()
+	return l
+}
+
+// issueState is the project's open issues, whether they are still being
+// fetched, and issueHint's line.
+func (t *taskDialog) issueState() ([]forge.Issue, bool, string) {
 	t.issues.mu.Lock()
 	defer t.issues.mu.Unlock()
-	return t.issues.list
+	return t.issues.list, t.issues.loading, t.issues.hint
 }
 
 // issueLabel is how the issue field lists i.
 func issueLabel(i forge.Issue) string {
-	return fmt.Sprintf("#%d %s", i.Number, i.Title)
+	return i.Ref() + " " + i.Title
 }
 
-// issueBranch is the branch a task on issue i gets: issue-<n>- and the
-// first words of its title.
+// issueBranch is the branch a task on issue i gets: Linear's branch name,
+// else its key or issue-<n>, and the first words of its title.
 func issueBranch(i forge.Issue) string {
-	return strings.TrimSuffix(fmt.Sprintf("issue-%d-%s", i.Number, worktreeName(i.Title)), "-")
+	if i.Branch != "" {
+		return i.Branch
+	}
+	ref := fmt.Sprintf("issue-%d", i.Number)
+	if i.Key != "" {
+		ref = strings.ToLower(i.Key)
+	}
+	return strings.TrimSuffix(ref+"-"+worktreeName(i.Title), "-")
 }
 
 // take puts the match s in field e. For the issue field, s's issue fills
