@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
@@ -18,10 +20,12 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// Lucide's globe and square, for a server's row and its Stop.
+// Lucide's globe, square and camera, for a server's row, its Stop and its
+// Capture to chat.
 const (
 	IconGlobe = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20zM12 2a14.5 14.5 0 0 0 0 20a14.5 14.5 0 0 0 0-20M2 12h20"
 	icSquare  = "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
+	icCamera  = "M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4zM9 13a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"
 )
 
 // ServerList is what the chat's tab runs that listens on a port, for the
@@ -38,18 +42,23 @@ type ServerList struct {
 }
 
 // ServerAction is a click in the Servers view: Open a URL in the default
-// browser, or stop PID listening on Port (SIGTERM, or SIGKILL with Force).
+// browser, Capture the page at a URL into the chat's draft (answered with
+// ServerCaptured for PID and Port), or stop PID listening on Port
+// (SIGTERM, or SIGKILL with Force).
 type ServerAction struct {
 	Open      string
+	Capture   string
 	PID, Port int
 	Force     bool
 }
 
 // srvRow is where a server's Stop is: sent and waiting, stopping still
-// after SIGTERM's grace, asking before SIGKILL, or failed with err.
+// after SIGTERM's grace, asking before SIGKILL, or failed with err; and
+// whether a capture of its page is under way.
 type srvRow struct {
-	phase int
-	err   string
+	phase    int
+	err      string
+	shooting bool
 }
 
 const (
@@ -124,6 +133,13 @@ func (t *Transcript) ServerStopped(pid, port int, force, running bool, err strin
 	}
 }
 
+// ServerCaptured ends the capture of pid's page on port: err says why it
+// failed, "" when the shot went into the draft.
+func (t *Transcript) ServerCaptured(pid, port int, err string) {
+	r := t.side.srv.row(serverPort{model.Server{PID: pid}, port}.key())
+	r.shooting, r.err = false, err
+}
+
 func (s *srvState) row(k string) *srvRow {
 	if s.rows == nil {
 		s.rows = map[string]*srvRow{}
@@ -185,6 +201,12 @@ func (t *Transcript) serverClicks(gtx layout.Context, p serverPort) {
 			s.out = append(s.out, ServerAction{Open: fmt.Sprintf("http://localhost:%d", p.port)})
 		}
 	}
+	for t.click("srv:shot:" + k).Clicked(gtx) {
+		if !t.Servers.Remote && !r.shooting {
+			r.shooting, r.err = true, ""
+			s.out = append(s.out, ServerAction{Capture: fmt.Sprintf("http://localhost:%d", p.port), PID: p.PID, Port: p.port})
+		}
+	}
 	for t.click("srv:stop:" + k).Clicked(gtx) {
 		if r.phase == srvIdle {
 			r.phase, r.err = srvStopping, ""
@@ -224,13 +246,30 @@ func serverWho(p serverPort) string {
 }
 
 // serverRow is one server: the globe, localhost:port over who started it,
-// and on the right Open and Stop, or where its stop is.
+// and on the right Capture to chat, Open and Stop, or where its stop is.
 func (t *Transcript) serverRow(gtx layout.Context, d *cdraw, p serverPort) layout.Dimensions {
 	th := d.th
 	k := p.key()
 	r := t.side.srv.row(k)
 	gap := gtx.Dp(theme.SpaceS)
 	var btns []layout.Widget
+	switch {
+	case r.shooting:
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)}) // the spinner turns
+		btns = append(btns, func(gtx layout.Context) layout.Dimensions {
+			return hrow(gtx, gtx.Dp(theme.SpaceXS),
+				func(gtx layout.Context) layout.Dimensions {
+					return Spinner(gtx, gtx.Dp(13), th.Sidebar, th.Muted, d.sec)
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return d.lbl(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, "Capturing…")
+				})
+		})
+	case r.phase == srvIdle && !t.Servers.Remote:
+		btns = append(btns, func(gtx layout.Context) layout.Dimensions {
+			return d.iconButton(gtx, t.click("srv:shot:"+k), icCamera, "Capture to chat: a screenshot and the page's errors")
+		})
+	}
 	switch r.phase {
 	case srvIdle:
 		if !t.Servers.Remote {
