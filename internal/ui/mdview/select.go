@@ -112,7 +112,11 @@ func (d *Doc) selText(gtx gl.Context, th *theme.Theme, key part, spans []Span, s
 	if al == text.Start {
 		gtx.Constraints.Min.X = 0
 	}
+	tm := op.Record(gtx.Ops)
 	dims := sl.Layout(gtx, th.Shaper, base, size, colorCall(gtx, c), colorCall(gtx, selColor(th)))
+	tc := tm.Stop()
+	st.rg = d.paintMarks(gtx, th, key, sl, st.rg) // under the text
+	tc.Add(gtx.Ops)
 	if sl.Focused() {
 		d.focused = sl
 	}

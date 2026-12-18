@@ -37,10 +37,21 @@ type Edge struct {
 
 // Graph is a parsed mermaid flowchart.
 type Graph struct {
-	Dir   string // TD, BT, LR or RL
-	Nodes []Node
-	Edges []Edge
-	ids   map[string]int
+	Dir    string // TD, BT, LR or RL
+	Nodes  []Node
+	Edges  []Edge
+	Groups []Group
+	ids    map[string]int
+	open   []int // the subgraphs open around the next line, innermost last
+}
+
+// Group is a subgraph: a box around its nodes, Label at its top.
+type Group struct {
+	ID, Label string
+	// Nodes are the nodes first named inside it, not in a subgraph in it.
+	Nodes []int
+	// Parent is the group it is in, by index, -1 for none.
+	Parent int
 }
 
 // MaxNodes caps how many nodes a flowchart may have before it shows as
@@ -103,10 +114,14 @@ func ParseMermaid(src string) (*Graph, string) {
 	return g, ""
 }
 
-var skipWords = []string{"classDef", "class", "style", "linkStyle", "click", "subgraph", "end", "direction", "accTitle", "accDescr"}
+var skipWords = []string{"classDef", "class", "style", "linkStyle", "click", "direction", "accTitle", "accDescr"}
 
 var (
-	nodeID = regexp.MustCompile(`^[\p{L}\p{N}_]+`)
+	// nodeID is a node's ID: words joined by single hyphens, so api-gw is
+	// one ID and A-->B stops before the arrow.
+	nodeID = regexp.MustCompile(`^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)*`)
+	// subgraphHead is a subgraph's "id [Title]" or "id[Title]".
+	subgraphHead = regexp.MustCompile(`^([^\s\[]+)\s*\[(.*)\]$`)
 	// arrow is a link without text in it, with an optional |label|:
 	// -->, ---, -.->, ==>, <-->, --o, --x.
 	arrow = regexp.MustCompile(`^(<|o|x)?(-{2,}|={2,}|-\.+-|-\.)(>|o|x)?\s*(?:\|([^|]*)\|)?`)
@@ -122,6 +137,16 @@ func (g *Graph) statement(s string) string {
 		return ""
 	}
 	if w, _, _ := strings.Cut(s, " "); slices.Contains(skipWords, w) || strings.HasPrefix(s, "style ") {
+		return ""
+	}
+	if s == "end" {
+		if len(g.open) > 0 {
+			g.open = g.open[:len(g.open)-1]
+		}
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(s, "subgraph"); ok && (rest == "" || rest[0] == ' ') {
+		g.subgraph(strings.TrimSpace(rest))
 		return ""
 	}
 	prev, rest, err := g.nodes(s)
@@ -233,7 +258,27 @@ func (g *Graph) node(s string) (int, string, string) {
 	}
 	g.ids[id] = len(g.Nodes)
 	g.Nodes = append(g.Nodes, Node{ID: id, Label: label, Shape: shape})
+	if k := len(g.open); k > 0 {
+		gr := &g.Groups[g.open[k-1]]
+		gr.Nodes = append(gr.Nodes, len(g.Nodes)-1)
+	}
 	return len(g.Nodes) - 1, rest, ""
+}
+
+// subgraph opens a subgraph from its line after the word: "id",
+// "id [Title]" or a quoted title.
+func (g *Graph) subgraph(head string) {
+	id, label := head, head
+	if m := subgraphHead.FindStringSubmatch(head); m != nil {
+		id, label = m[1], m[2]
+	}
+	label = strings.Trim(strings.TrimSpace(label), `"`)
+	parent := -1
+	if k := len(g.open); k > 0 {
+		parent = g.open[k-1]
+	}
+	g.Groups = append(g.Groups, Group{ID: id, Label: brTag2.ReplaceAllString(label, " "), Parent: parent})
+	g.open = append(g.open, len(g.Groups)-1)
 }
 
 var (
@@ -534,6 +579,13 @@ func (g *Graph) Layout(sizes []image.Point, gap, rank int) Placed {
 		if len(pts) >= 2 && g.Edges[i].From != g.Edges[i].To {
 			pts[0] = edgePoint(pl.Nodes[g.Edges[i].From], pts[1], g.Nodes[g.Edges[i].From].Shape)
 			pts[len(pts)-1] = edgePoint(pl.Nodes[g.Edges[i].To], pts[len(pts)-2], g.Nodes[g.Edges[i].To].Shape)
+		}
+		if e := g.Edges[i]; e.From == e.To {
+			// a loop out of the node's right side and back in under it
+			r := pl.Nodes[e.From]
+			cy, q, l := (r.Min.Y+r.Max.Y)/2, max(r.Dy()/4, 1), max(gap/2, 1)
+			pts = []image.Point{{r.Max.X, cy - q}, {r.Max.X + l, cy - q}, {r.Max.X + l, cy + q}, {r.Max.X, cy + q}}
+			pl.Size.X = max(pl.Size.X, r.Max.X+l+1)
 		}
 		pl.Lines[i] = pts
 	}

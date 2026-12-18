@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/gesture"
+	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -71,10 +73,14 @@ type View struct {
 	on      bool
 	path    string
 	history []entry
-	scroll  int    // pixels from the top
-	anchor  string // a heading to scroll to once laid out
-	note    string // why the last link did not open
-	moved   bool   // a link or Back changed the file or the place mid-frame
+	forward []entry // the files Back left, the last one first to come back
+	// prev and prevScroll are where go2 left.
+	prev       string
+	prevScroll int
+	scroll     int    // pixels from the top
+	anchor     string // a heading to scroll to once laid out
+	note       string // why the last link did not open
+	moved      bool   // a link or Back changed the file or the place mid-frame
 
 	mu     sync.Mutex
 	doc    []Block
@@ -100,6 +106,15 @@ type View struct {
 	measured  measure
 	closeBtn  widget.Clickable
 	backBtn   widget.Clickable
+	fwdBtn    widget.Clickable
+	copyBtn   widget.Clickable // the file's path to the clipboard
+	editBtn   widget.Clickable // the file in the OS's app for it
+	copiedAt  time.Time
+	find      finder
+	box       lightbox
+	toc       outline
+	tocBtn    widget.Clickable
+	findBtn   widget.Clickable
 	tag       int // takes the reader's keys and presses
 	focus     bool
 	scr       gesture.Scroll
@@ -126,8 +141,8 @@ type stamp struct {
 }
 
 type measure struct {
-	width, gen, imgGen int
-	th                 *theme.Theme
+	width, gen, imgGen, shape int
+	th                        *theme.Theme
 }
 
 type picture struct {
@@ -156,12 +171,15 @@ func (v *View) Path() string { return v.path }
 // HasBack reports whether Back has a file to go back to.
 func (v *View) HasBack() bool { return len(v.history) > 0 }
 
+// HasForward reports whether Forward has a file Back left.
+func (v *View) HasForward() bool { return len(v.forward) > 0 }
+
 // Open shows the markdown file at path from its heading frag, or its
 // top for "", with no history to go back through. With Fetch it opens at
 // once and the file follows.
 func (v *View) Open(path, frag string) error {
 	if v.Fetch != nil {
-		v.history, v.note = nil, ""
+		v.history, v.forward, v.note = nil, nil, ""
 		v.on, v.focus = true, true
 		v.fetch(path, frag, 0)
 		return nil
@@ -170,7 +188,7 @@ func (v *View) Open(path, frag string) error {
 	if err != nil {
 		return errors.New(plainErr(err))
 	}
-	v.history, v.scroll, v.note, v.anchor = nil, 0, "", frag
+	v.history, v.forward, v.scroll, v.note, v.anchor = nil, nil, 0, "", frag
 	v.load(path, b, st)
 	v.on, v.focus = true, true
 	return nil
@@ -178,7 +196,8 @@ func (v *View) Open(path, frag string) error {
 
 // Close hides the reader and stops watching its file.
 func (v *View) Close() {
-	v.on, v.history, v.note = false, nil, ""
+	v.on, v.history, v.forward, v.note = false, nil, nil, ""
+	v.find.on, v.toc.on, v.box.on = false, false, false
 	v.mu.Lock()
 	if v.stop != nil {
 		v.stop()
@@ -192,20 +211,39 @@ func (v *View) Back() {
 	if len(v.history) == 0 {
 		return
 	}
-	h := v.history[len(v.history)-1]
-	if v.Fetch != nil {
+	if v.go2(v.history[len(v.history)-1]) {
+		v.forward = append(v.forward, entry{v.prev, v.prevScroll})
 		v.history = v.history[:len(v.history)-1]
-		v.fetch(h.path, "", h.scroll)
+	}
+}
+
+// Forward shows the file the last Back left, where it was scrolled to.
+func (v *View) Forward() {
+	if len(v.forward) == 0 {
 		return
+	}
+	if v.go2(v.forward[len(v.forward)-1]) {
+		v.history = append(v.history, entry{v.prev, v.prevScroll})
+		v.forward = v.forward[:len(v.forward)-1]
+	}
+}
+
+// go2 shows h's file at its scroll, leaving the file shown before in
+// prev and prevScroll; false, with a note, when it cannot be read.
+func (v *View) go2(h entry) bool {
+	v.prev, v.prevScroll = v.path, v.scroll
+	if v.Fetch != nil {
+		v.fetch(h.path, "", h.scroll)
+		return true
 	}
 	b, st, err := readDoc(h.path)
 	if err != nil {
-		v.note = err.Error()
-		return
+		v.note = "Cannot open " + filepath.Base(h.path) + ": " + plainErr(err)
+		return false
 	}
-	v.history = v.history[:len(v.history)-1]
 	v.load(h.path, b, st)
 	v.scroll, v.note = h.scroll, ""
+	return true
 }
 
 // navigate opens a markdown file a link in this one points to.
@@ -215,7 +253,7 @@ func (v *View) navigate(path, frag string) {
 		return
 	}
 	if v.Fetch != nil {
-		v.history = append(v.history, entry{v.path, v.scroll})
+		v.history, v.forward = append(v.history, entry{v.path, v.scroll}), nil
 		v.fetch(path, frag, 0)
 		return
 	}
@@ -224,7 +262,7 @@ func (v *View) navigate(path, frag string) {
 		v.note = "Cannot open " + filepath.Base(path) + ": " + plainErr(err)
 		return
 	}
-	v.history = append(v.history, entry{v.path, v.scroll})
+	v.history, v.forward = append(v.history, entry{v.path, v.scroll}), nil
 	v.load(path, b, st)
 	v.scroll, v.anchor, v.note = 0, frag, ""
 }
@@ -482,13 +520,21 @@ func (v *View) Keys(gtx gl.Context) {
 	if v.d.focused != nil {
 		tags = append(tags, v.d.focused)
 	}
+	filters = append(filters,
+		key.Filter{Focus: &v.find.ed, Name: key.NameReturn, Optional: key.ModShift},
+		key.Filter{Focus: &v.find.ed, Name: key.NameEnter, Optional: key.ModShift},
+		key.Filter{Focus: &v.find.ed, Name: "F", Required: key.ModShortcut})
 	for _, tag := range tags {
-		for _, n := range []key.Name{"J", "K", key.NameUpArrow, key.NameDownArrow, key.NamePageUp, key.NamePageDown, key.NameHome, key.NameEnd, key.NameDeleteBackward} {
+		filters = append(filters,
+			key.Filter{Focus: tag, Name: "F", Required: key.ModShortcut},
+			key.Filter{Focus: tag, Name: "/"})
+		for _, n := range []key.Name{"J", "K", key.NameUpArrow, key.NameDownArrow, key.NamePageUp, key.NamePageDown, key.NameHome, key.NameEnd} {
 			filters = append(filters, key.Filter{Focus: tag, Name: n})
 		}
 		filters = append(filters,
 			key.Filter{Focus: tag, Name: key.NameSpace, Optional: key.ModShift},
-			key.Filter{Focus: tag, Name: "G", Optional: key.ModShift})
+			key.Filter{Focus: tag, Name: "G", Optional: key.ModShift},
+			key.Filter{Focus: tag, Name: key.NameDeleteBackward, Optional: key.ModShift})
 	}
 	line := gtx.Dp(40)
 	page := max(v.viewH-gtx.Dp(48), line)
@@ -503,8 +549,25 @@ func (v *View) Keys(gtx gl.Context) {
 		}
 		switch e.Name {
 		case key.NameEscape:
+			if v.box.on {
+				v.box.on = false
+				continue
+			}
+			if v.toc.on {
+				v.toc.on = false
+				continue
+			}
+			if v.find.on {
+				v.find.on = false
+				gtx.Execute(key.FocusCmd{Tag: &v.tag})
+				continue
+			}
 			v.Close()
 			return
+		case "F", "/":
+			v.find.open(gtx)
+		case key.NameReturn, key.NameEnter:
+			v.find.step(e.Modifiers.Contain(key.ModShift))
 		case "J", key.NameDownArrow:
 			v.scroll += line
 		case "K", key.NameUpArrow:
@@ -529,7 +592,11 @@ func (v *View) Keys(gtx gl.Context) {
 				v.scroll = math.MaxInt32
 			}
 		case key.NameDeleteBackward:
-			v.Back()
+			if e.Modifiers.Contain(key.ModShift) {
+				v.Forward()
+			} else {
+				v.Back()
+			}
 		}
 	}
 }
@@ -543,8 +610,12 @@ func (v *View) Layout(gtx gl.Context, th *theme.Theme) {
 	paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: size}.Op())
 	hh := gtx.Dp(44)
 	v.d.Select = true // a mouse: a drag selects, the wheel scrolls
+	v.d.zoom = v.box.show
 	v.body(gtx, th, image.Rect(0, hh+1, size.X, size.Y))
 	v.header(gtx, th, image.Rect(0, 0, size.X, hh))
+	if v.box.on {
+		v.box.layout(gtx, th, &v.d, image.Rectangle{Max: size}, v.boxSource())
+	}
 	if !v.on {
 		return // the close button
 	}
@@ -573,6 +644,30 @@ func (v *View) header(gtx gl.Context, th *theme.Theme, r image.Rectangle) {
 	for v.backBtn.Clicked(gtx) {
 		v.Back()
 	}
+	for v.fwdBtn.Clicked(gtx) {
+		v.Forward()
+	}
+	for v.copyBtn.Clicked(gtx) {
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(v.path))})
+		v.copiedAt = gtx.Now
+	}
+	for v.tocBtn.Clicked(gtx) {
+		v.toc.on = !v.toc.on
+		gtx.Execute(op.InvalidateCmd{}) // the body drew before the click
+	}
+	for v.findBtn.Clicked(gtx) {
+		if v.find.on {
+			v.find.on = false
+		} else {
+			v.find.open(gtx)
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	for v.editBtn.Clicked(gtx) {
+		if v.OpenURL != nil {
+			v.OpenURL(FileURL(v.path))
+		}
+	}
 	paint.FillShape(gtx.Ops, th.Bg, clip.Rect(r).Op())
 	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(r.Min.X, r.Max.Y), Max: image.Pt(r.Max.X, r.Max.Y+1)}.Op())
 	icon := func(name string) func(gtx gl.Context, c color.NRGBA, size int) {
@@ -581,26 +676,43 @@ func (v *View) header(gtx gl.Context, th *theme.Theme, r image.Rectangle) {
 	pad := gtx.Dp(theme.SpaceS)
 	cgtx := gtx
 	cgtx.Constraints = gl.Constraints{Max: r.Size()}
-	// The close button, right.
-	m := op.Record(gtx.Ops)
-	cd := kit.IconButton(cgtx, th, &v.closeBtn, kit.Ghost, kit.Medium, icon("x"))
-	call := m.Stop()
-	t := op.Offset(image.Pt(r.Max.X-pad-cd.Size.X, r.Min.Y+(r.Dy()-cd.Size.Y)/2)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	t.Pop()
-	x := r.Min.X + pad
-	if len(v.history) > 0 {
+	// button draws c with its left edge at x, or its right edge for
+	// right, centered in the row, and returns its width.
+	button := func(c *widget.Clickable, x int, ic func(gtx gl.Context, c color.NRGBA, size int), right bool) int {
 		m := op.Record(gtx.Ops)
-		bd := kit.IconButton(cgtx, th, &v.backBtn, kit.Ghost, kit.Medium, icon("chevron-left"))
+		d := kit.IconButton(cgtx, th, c, kit.Ghost, kit.Medium, ic)
 		call := m.Stop()
-		t := op.Offset(image.Pt(x, r.Min.Y+(r.Dy()-bd.Size.Y)/2)).Push(gtx.Ops)
+		if right {
+			x -= d.Size.X
+		}
+		t := op.Offset(image.Pt(x, r.Min.Y+(r.Dy()-d.Size.Y)/2)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
 		t.Pop()
-		x += bd.Size.X + gtx.Dp(theme.SpaceXS)
-	} else {
-		x += gtx.Dp(theme.SpaceXS)
+		return d.Size.X
 	}
-	maxX := r.Max.X - 2*pad - cd.Size.X
+	// Right to left: close, then open in the OS's app and copy the path.
+	right := r.Max.X - pad
+	right -= button(&v.closeBtn, right, icon("x"), true) + gtx.Dp(theme.SpaceS)
+	if v.Fetch == nil && v.OpenURL != nil {
+		right -= button(&v.editBtn, right, icon("pencil"), true)
+	}
+	copyIcon := "clipboard"
+	if !v.copiedAt.IsZero() && gtx.Now.Sub(v.copiedAt) < copiedFor {
+		copyIcon = "check"
+		gtx.Execute(op.InvalidateCmd{At: v.copiedAt.Add(copiedFor)})
+	}
+	right -= button(&v.copyBtn, right, icon(copyIcon), true)
+	right -= button(&v.findBtn, right, icon("search"), true) + gtx.Dp(theme.SpaceS)
+	x := r.Min.X + pad
+	x += button(&v.tocBtn, x, func(gtx gl.Context, c color.NRGBA, size int) {
+		sidebar.IconPath(gtx, "M3 12h.01M3 18h.01M3 6h.01M8 12h13M8 18h13M8 6h13", size, c)
+	}, false)
+	if len(v.history) > 0 || len(v.forward) > 0 {
+		x += button(&v.backBtn, x, icon("chevron-left"), false)
+		x += button(&v.fwdBtn, x, icon("chevron-right"), false)
+	}
+	x += gtx.Dp(theme.SpaceXS)
+	maxX := right
 	name, dir := filepath.Base(v.path), tildeDir(filepath.Dir(v.path))
 	x += label(gtx, th, image.Pt(x, r.Min.Y), r.Dy(), maxX-x, semibold(th.UIFont), th.Sp(theme.Large), th.Fg, name) + gtx.Dp(theme.SpaceS)
 	if v.note != "" && v.note != v.noteShown {
@@ -663,7 +775,7 @@ func (v *View) Body(gtx gl.Context, th *theme.Theme) {
 	}
 	size := gtx.Constraints.Max
 	paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: size}.Op())
-	v.d.Select = false // a phone: a drag scrolls
+	v.d.Select, v.d.zoom = false, nil // a phone: a drag scrolls
 	v.body(gtx, th, image.Rectangle{Max: size})
 	if v.moved {
 		v.moved = false
@@ -706,7 +818,7 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 		t.Pop()
 		return
 	}
-	if m := (measure{col, gen, imgGen, th}); m != v.measured || len(v.heights) != len(doc) {
+	if m := (measure{col, gen, imgGen, v.d.shape, th}); m != v.measured || len(v.heights) != len(doc) {
 		v.measured = m
 		v.heights = v.heights[:0]
 		mgtx := gtx.Disabled()
@@ -730,6 +842,21 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 			v.note, v.anchor = "No heading #"+v.anchor+" in "+filepath.Base(v.path), ""
 		}
 	}
+	jumpTo, jumpLine := -1, 0
+	if v.find.on {
+		v.find.update(doc, gen)
+	}
+	v.find.marks(&v.d)
+	if v.find.on && v.find.jump && len(v.find.hits) > 0 {
+		h := v.find.hits[v.find.cur]
+		jumpTo = h.key.Block
+		v.d.reveal(jumpTo)
+		if h.key.N == -1 { // in a code block: down to its line
+			lines := strings.Count(string([]rune(Detab(doc[jumpTo].Text))[:h.lo]), "\n")
+			jumpLine = gtx.Dp(theme.SpaceM) + int(float32(lines*gtx.Sp(v.d.size(th)*0.875))*1.4)
+		}
+	}
+	v.find.jump = false
 	shown := v.d.shown()
 	ys := make([]int, len(doc)+1) // each shown block's top in the document
 	y := top
@@ -744,6 +871,9 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 	total := y + bottom
 	v.viewH = area.Dy()
 	maxScroll := max(total-area.Dy(), 0)
+	if jumpTo >= 0 {
+		v.scroll = ys[jumpTo] + jumpLine - area.Dy()/3
+	}
 	if v.anchor != "" {
 		for _, i := range shown {
 			if doc[i].Kind == Heading && doc[i].Slug == strings.ToLower(v.anchor) {
@@ -801,6 +931,12 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 	}
 	v.scrollbar(gtx, th, area, total, maxScroll)
 	v.linkBar(gtx, th, area)
+	if v.d.Select { // the desktop's: the phone has no keys for it
+		v.find.bar(gtx, th, area)
+		if slug := v.toc.layout(gtx, th, area, doc, gen); slug != "" {
+			v.anchor, v.moved = slug, true
+		}
+	}
 }
 
 // linkBar shows the link under the pointer at the area's bottom left, as
@@ -893,6 +1029,23 @@ func (v *View) follow(link string) {
 	if v.OpenURL != nil {
 		v.OpenURL(link)
 	}
+}
+
+// boxSource is where the lightbox's image comes from, for its Copy
+// button: its URL, or its path on this machine.
+func (v *View) boxSource() string {
+	if v.box.n < 0 || v.box.block >= len(v.d.blocks) || v.box.n >= len(v.d.blocks[v.box.block].Imgs) {
+		return ""
+	}
+	im := v.d.blocks[v.box.block].Imgs[v.box.n]
+	w, err := resolveImage(im.Src, filepath.Dir(v.path), v.Fetch == nil)
+	if err != nil {
+		return im.Src
+	}
+	if w.URL != "" {
+		return w.URL
+	}
+	return w.Path
 }
 
 // pic is what image im shows, for a block width pixels wide, loading it

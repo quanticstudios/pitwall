@@ -87,6 +87,16 @@ type Doc struct {
 	copies      map[int]*widget.Clickable
 	copiedAt    time.Time
 	copiedBlock int
+	// marks are the find bar's matches by text, markCur the current one.
+	marks   map[part][][2]int
+	markCur hit
+	// zoom, when set, opens block's image n, or its flowchart for -1, in
+	// the reader's lightbox. source has the flowcharts shown as their
+	// source, by block; shape counts its changes, which change heights.
+	zoom    func(block, n int)
+	source  map[int]bool
+	srcBtns map[int]*widget.Clickable
+	shape   int
 	// below is how far the view's bottom is under the block drawn, 0
 	// when not known: a tooltip that does not fit there goes above.
 	below int
@@ -129,6 +139,7 @@ func (d *Doc) Set(b []Block) {
 	d.blocks = b
 	d.texts, d.styles, d.clicks, d.wide, d.natural, d.graphs, d.tips = nil, nil, nil, nil, nil, nil, nil
 	d.sums, d.open, d.folds, d.sels, d.copies = nil, nil, nil, nil, nil
+	d.source, d.srcBtns = nil, nil
 }
 
 // Update is Set for the same document reloaded or still streaming: it
@@ -286,8 +297,19 @@ func (d *Doc) Block(gtx gl.Context, th *theme.Theme, i int) gl.Dimensions {
 	case Code:
 		dims = d.code(gtx, th, i, b.Text, b.Lang)
 	case Mermaid:
-		if b.Graph != nil {
+		if b.Graph != nil && !d.source[i] {
 			dims = d.graph(gtx, th, b.Graph)
+			if d.zoom != nil {
+				d.zoomClick(gtx, part{i, -1}, image.Point{}, dims.Size)
+			}
+			if d.Select {
+				d.sourceButton(gtx, th, i, w)
+			}
+			break
+		}
+		if b.Graph != nil { // its source, by the button that shows it
+			dims = d.code(gtx, th, i, b.Text, "")
+			d.sourceButton(gtx, th, i, w-gtx.Dp(theme.SpaceXS)-gtx.Dp(24))
 			break
 		}
 		noteSize := d.noteSize(th)
@@ -458,7 +480,11 @@ func (d *Doc) code(gtx gl.Context, th *theme.Theme, i int, s, lang string) gl.Di
 		sl := &st.sl
 		sl.SetText(st.txt)
 		sl.Styles, sl.Colors, sl.LineHeight, sl.LineHeightScale = st.styles, st.colors, lh, ls
+		tm := op.Record(gtx.Ops)
 		dl = sl.Layout(lg, th.Shaper, th.MonoFont, size, colorCall(gtx, th.Fg), colorCall(gtx, selColor(th)))
+		tc := tm.Stop()
+		st.rg = d.paintMarks(gtx, th, part{i, -1}, sl, st.rg)
+		tc.Add(gtx.Ops)
 		if sl.Focused() {
 			d.focused = sl
 		}
@@ -722,6 +748,62 @@ func fitColumns(natural []int, w, least int) []int {
 	return out
 }
 
+// zoomClick makes a box sz at at a click that opens p in the lightbox:
+// p.N is an image's index, -1 for a flowchart.
+func (d *Doc) zoomClick(gtx gl.Context, p part, at, sz image.Point) {
+	c := d.clicks[p]
+	if c == nil {
+		if d.clicks == nil {
+			d.clicks = map[part]*widget.Clickable{}
+		}
+		c = &widget.Clickable{}
+		d.clicks[p] = c
+	}
+	for c.Clicked(gtx) {
+		d.zoom(p.Block, p.N)
+	}
+	t := op.Offset(at).Push(gtx.Ops)
+	cg := gtx
+	cg.Constraints = gl.Exact(sz)
+	kit.Clickable(cg, c, func(gtx gl.Context) gl.Dimensions { return gl.Dimensions{Size: sz} })
+	t.Pop()
+}
+
+// sourceButton draws the button that shows flowchart i as its source,
+// or back as a chart, its right edge at right.
+func (d *Doc) sourceButton(gtx gl.Context, th *theme.Theme, i, right int) {
+	if d.srcBtns == nil {
+		d.srcBtns = map[int]*widget.Clickable{}
+	}
+	c := d.srcBtns[i]
+	if c == nil {
+		c = &widget.Clickable{}
+		d.srcBtns[i] = c
+	}
+	for c.Clicked(gtx) {
+		if d.source == nil {
+			d.source = map[int]bool{}
+		}
+		d.source[i] = !d.source[i]
+		d.shape++
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	path := "m16 18 6-6-6-6M8 6l-6 6 6 6" // code
+	if d.source[i] {
+		path = "M3 3h7v7H3zM14 14h7v7h-7zM10 6.5h4v11" // two boxes and a line: the chart
+	}
+	m := op.Record(gtx.Ops)
+	bd := kit.IconButton(gtx, th, c, kit.Ghost, kit.Small, func(gtx gl.Context, col color.NRGBA, size int) {
+		sidebar.IconPath(gtx, path, size, col)
+	})
+	call := m.Stop()
+	in := gtx.Dp(theme.SpaceXS)
+	t := op.Offset(image.Pt(right-in-bd.Size.X, in)).Push(gtx.Ops)
+	paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(image.Rectangle{Max: bd.Size}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
+	call.Add(gtx.Ops)
+	t.Pop()
+}
+
 // imgName is what an image is called in a line in its place.
 func imgName(im Img) string {
 	if im.Alt != "" {
@@ -795,6 +877,9 @@ func (d *Doc) images(gtx gl.Context, th *theme.Theme, i int, b *Block) gl.Dimens
 		}
 		at := image.Pt(x, y)
 		draw(at)
+		if im.Link == "" && d.zoom != nil && pic.Size != (image.Point{}) {
+			d.zoomClick(gtx, part{i, k}, at, sz)
+		}
 		if im.Link != "" {
 			c := d.clicks[part{i, k}]
 			if c == nil {
@@ -888,16 +973,48 @@ func (d *Doc) graph(gtx gl.Context, th *theme.Theme, g *Graph) gl.Dimensions {
 		d.graphs[g] = c
 	}
 	pl := c.pl
-	scale := min(float32(1), float32(w-2*pad)/float32(max(pl.Size.X, 1)))
-	dw, dh := int(float32(pl.Size.X)*scale), int(float32(pl.Size.Y)*scale)
+	// Subgraphs' boxes, around their nodes and the subgraphs in them,
+	// a title line above; the chart grows to hold them.
+	gpad, gtitle := gtx.Dp(theme.SpaceS), gtx.Sp(th.Sp(theme.Small))*3/2
+	boxes := make([]image.Rectangle, len(g.Groups))
+	for k := len(g.Groups) - 1; k >= 0; k-- {
+		for _, nd := range g.Groups[k].Nodes {
+			boxes[k] = boxes[k].Union(pl.Nodes[nd])
+		}
+		if !boxes[k].Empty() {
+			boxes[k] = image.Rect(boxes[k].Min.X-gpad, boxes[k].Min.Y-gpad-gtitle, boxes[k].Max.X+gpad, boxes[k].Max.Y+gpad)
+			if p := g.Groups[k].Parent; p >= 0 {
+				boxes[p] = boxes[p].Union(boxes[k])
+			}
+		}
+	}
+	bounds := image.Rectangle{Max: pl.Size}
+	for _, b := range boxes {
+		bounds = bounds.Union(b)
+	}
+	scale := min(float32(1), float32(w-2*pad)/float32(max(bounds.Dx(), 1)))
+	dw, dh := int(float32(bounds.Dx())*scale), int(float32(bounds.Dy())*scale)
 	r := image.Rect(0, 0, w, dh+2*pad)
 	rad := gtx.Dp(theme.RadiusPopover)
 	paint.FillShape(gtx.Ops, panel, clip.UniformRRect(r, rad).Op(gtx.Ops))
 	frame(gtx, r.Max, rad, th.BorderSubtle)
 	cl := clip.UniformRRect(r, rad).Push(gtx.Ops)
 	defer cl.Pop()
-	a := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(scale, scale)).Offset(f32.Pt(float32((w-dw)/2), float32(pad)))).Push(gtx.Ops)
+	a := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(-bounds.Min.X), float32(-bounds.Min.Y))).Scale(f32.Point{}, f32.Pt(scale, scale)).Offset(f32.Pt(float32((w-dw)/2), float32(pad)))).Push(gtx.Ops)
 	defer a.Pop()
+	for k, b := range boxes {
+		if b.Empty() {
+			continue
+		}
+		rr := clip.UniformRRect(b, gtx.Dp(theme.RadiusCard))
+		paint.FillShape(gtx.Ops, theme.Mix(panel, th.Fg, 0.04), rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
+		lg := lgtx
+		lg.Constraints = gl.Constraints{Max: image.Pt(max(b.Dx()-2*gpad, 0), gtitle)}
+		t := op.Offset(b.Min.Add(image.Pt(gpad, gpad/2))).Push(gtx.Ops)
+		widget.Label{MaxLines: 1, Truncator: "…"}.Layout(lg, th.Shaper, semibold(th.UIFont), th.Sp(theme.Small), g.Groups[k].Label, colorCall(gtx, th.Muted))
+		t.Pop()
+	}
 
 	stroke := float32(gtx.Dp(1.5))
 	head := float32(gtx.Dp(8))
