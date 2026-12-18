@@ -7,6 +7,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -378,6 +379,8 @@ func (e *Editor) processKey(gtx layout.Context) (EditorEvent, bool) {
 		key.Filter{Focus: e, Name: key.NameReturn, Optional: key.ModShift},
 
 		key.Filter{Focus: e, Name: "Z", Required: key.ModShortcut, Optional: key.ModShift},
+		// pitwall: Ctrl+Y redoes off macOS, as on Windows and most Linux apps.
+		key.Filter{Focus: e, Name: "Y", Required: key.ModShortcut},
 		key.Filter{Focus: e, Name: "C", Required: key.ModShortcut},
 		key.Filter{Focus: e, Name: "V", Required: key.ModShortcut},
 		key.Filter{Focus: e, Name: "X", Required: key.ModShortcut},
@@ -557,6 +560,12 @@ func (e *Editor) command(gtx layout.Context, k key.Event) (EditorEvent, bool) {
 		// Select all
 		case "A":
 			e.text.SetCaret(0, e.text.Len())
+		case "Y":
+			if !e.ReadOnly && runtime.GOOS != "darwin" {
+				if ev, ok := e.redo(); ok {
+					return ev, ok
+				}
+			}
 		case "Z":
 			if !e.ReadOnly {
 				if k.Modifiers.Contain(key.ModShift) {

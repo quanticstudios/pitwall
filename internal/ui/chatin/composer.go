@@ -767,7 +767,16 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 			tok = c.mentionBefore(t, end)
 		}
 		if tok >= 0 {
-			fs = append(fs, key.Filter{Focus: ed, Name: key.NameDeleteBackward})
+			fs = append(fs, key.Filter{Focus: ed, Name: key.NameDeleteBackward}, key.Filter{Focus: ed, Name: key.NameLeftArrow})
+		}
+		// A token right after the caret goes whole on Delete, and Right
+		// steps over it, as Left does over one before.
+		after := -1
+		if start == end {
+			after = c.draft.TokenAfter(c.Text(), end)
+		}
+		if after >= 0 {
+			fs = append(fs, key.Filter{Focus: ed, Name: key.NameDeleteForward}, key.Filter{Focus: ed, Name: key.NameRightArrow})
 		}
 		if c.suggestion(env) != "" {
 			fs = append(fs, key.Filter{Focus: ed, Name: key.NameTab})
@@ -869,8 +878,20 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 		case key.NameDownArrow:
 			c.recallStep(env, false)
 		case key.NameLeftArrow, key.NameRightArrow:
-			if e.Modifiers == 0 && env.Key != nil {
+			switch {
+			case e.Modifiers != 0:
+			case e.Name == key.NameRightArrow && after >= 0:
+				ed.SetCaret(after, after)
+			case e.Name == key.NameLeftArrow && tok >= 0 && start == end:
+				ed.SetCaret(tok, tok)
+			case env.Key != nil:
 				env.Key(string(e.Name))
+			}
+		case key.NameDeleteForward:
+			if after >= 0 && e.Modifiers == 0 {
+				ed.SetCaret(end, after)
+				ed.Insert("")
+				c.draft.Sync(c.Text())
 			}
 		case key.NameDeleteBackward:
 			if e.Modifiers != 0 {

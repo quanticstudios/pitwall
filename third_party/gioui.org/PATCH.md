@@ -92,6 +92,9 @@ Each change is marked `pitwall` in a comment:
   Tab or the arrows themselves, as pitwall's composer does, leave them
   alone too. `widget/editor_ime_test.go` and the composer's
   `TestIMEKeepsKeys` cover it.
+- `widget/editor.go`, `Editor.processKey` filters and `Editor.command`:
+  Ctrl+Y redoes off macOS, as Ctrl+Shift+Z does; upstream had only the
+  latter. The composer's `TestRedoCtrlY` covers it.
 
 - `text/shaper.go` and `text/gotext.go`, `Parameters.Styles` (new): rune
   ranges of one text shape in their own font and size, so a selectable
