@@ -17,7 +17,8 @@ import (
 
 // TestDenyReason: Deny or 3 opens the card's reason field and puts the
 // keys in it; Enter denies with what it holds, trimmed, and the answered
-// line says it; Esc denies without one; a plan's Refine and 2 do the same.
+// line says it; Esc closes the field and answers nothing, as Cancel does;
+// a plan's Refine and 2 do the same.
 func TestDenyReason(t *testing.T) {
 	th := theme.Dark()
 	now := time.Now()
@@ -75,8 +76,33 @@ func TestDenyReason(t *testing.T) {
 	frame()
 	tr.reasons["r2"].SetText("never mind")
 	press(key.NameEscape)
+	if got := tr.Answers(); len(got) != 0 {
+		t.Fatalf("Esc answered %+v: want the field closed and no answer", got)
+	}
+	if tr.reasons["r2"] != nil || tr.Typing() || tr.sent["r2"] {
+		t.Fatal("Esc left the reason field open or the request answered")
+	}
+	// Cancel does what Esc does.
+	if !tr.Key("3") {
+		t.Fatal("3 did not open the reason field again")
+	}
+	frame()
+	frame()
+	tr.cancels["r2"].Click()
+	frame()
+	frame()
+	if got := tr.Answers(); len(got) != 0 || tr.reasons["r2"] != nil {
+		t.Fatalf("Cancel answered %+v or left the field open", got)
+	}
+	// Deny with the field open and empty denies without a reason.
+	tr.Key("3")
+	frame()
+	frame()
+	tr.answer["r2"][2].Click()
+	frame()
+	frame()
 	if got := tr.Answers(); len(got) != 1 || got[0] != (Answer{Request: "r2", Decision: "deny"}) {
-		t.Fatalf("Esc answered %+v: want a denial without a reason", got)
+		t.Fatalf("Deny answered %+v: want a denial without a reason", got)
 	}
 	if tr.done[1].what != "touch x" {
 		t.Fatalf("a denial without a reason lost its command: %+v", tr.done[1])

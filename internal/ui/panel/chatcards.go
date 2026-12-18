@@ -168,7 +168,7 @@ func (d *cdraw) planCard(gtx layout.Context, p *session.PlanApproval) layout.Dim
 				if e == nil {
 					return layout.Dimensions{}
 				}
-				return d.reasonRow(gtx, e, &bs[2], "Tell "+d.agent()+" what to change", "Refine")
+				return d.reasonRow(gtx, p.ID, e, &bs[2], "Tell "+d.agent()+" what to change", "Refine")
 			},
 		)
 	})
@@ -280,7 +280,7 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 				if e == nil {
 					return layout.Dimensions{}
 				}
-				return d.reasonRow(gtx, e, &bs[2], "Tell "+d.agent()+" what to do instead", "Deny")
+				return d.reasonRow(gtx, a.ID, e, &bs[2], "Tell "+d.agent()+" what to do instead", "Deny")
 			},
 		)
 	})

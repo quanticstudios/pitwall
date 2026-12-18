@@ -163,6 +163,7 @@ type Transcript struct {
 	sent         map[string]bool                 // requests answered here that the chat has not resolved yet
 	answers      []Answer                        // not taken by Answers yet
 	reasons      map[string]*widget.Editor       // approvals whose Deny or Refine opened the reason field
+	cancels      map[string]*widget.Clickable    // the open reason fields' Cancel buttons
 	inputs       []InputAnswer                   // not taken by Inputs yet
 	asks         map[string]*ask                 // per pending question request
 	done         []resolved                      // requests answered here, as one line each

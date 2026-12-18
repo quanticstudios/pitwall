@@ -460,7 +460,7 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 				if e == nil {
 					return layout.Dimensions{}
 				}
-				return d.reasonRow(gtx, e, &bs[2], "Tell "+d.agent()+" what to do instead", "Deny")
+				return d.reasonRow(gtx, a.ID, e, &bs[2], "Tell "+d.agent()+" what to do instead", "Deny")
 			},
 		)
 	})
