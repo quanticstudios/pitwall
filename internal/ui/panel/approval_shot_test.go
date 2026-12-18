@@ -25,6 +25,8 @@ func TestApprovalShot(t *testing.T) {
 			bashApproval("b1", "git reset --hard origin/main"),
 			bashApproval("b2", "go test ./..."),
 		}}
+	opus := "claude-opus-5-5"
+	s.Provider, s.Model, s.PermissionMode = "claude", &opus, "bypassPermissions" // the bar: Bypass by name, no effort placeholder
 	for _, l := range []string{LayoutLedger, ""} {
 		img, _ := ledgerFrame(t, theme.Dark(), s, l, 1100, 900)
 		name := "approvals-" + map[string]string{LayoutLedger: "ledger", "": "classic"}[l] + ".png"

@@ -241,7 +241,7 @@ func (c *Composer) ledgerBar(gtx layout.Context, th *theme.Theme, env Env) layou
 				if fixed || modeUnknown(env.Snap) {
 					return layout.Dimensions{}
 				}
-				d := c.roundIconButton(gtx, th, &c.modeBtn, modeIcon, ModeName(mode), modeCol)
+				d := c.modeButton(gtx, th, mode, modeCol, modeIcon)
 				c.tip(gtx, th, &c.modeBtn, d.Size, modeTip, false)
 				anchor(&c.modeBtn, d.Size, gtx.Dp(theme.SpaceXS))
 				return d

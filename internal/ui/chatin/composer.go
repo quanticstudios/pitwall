@@ -1398,7 +1398,7 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 				if fixed || modeUnknown(env.Snap) {
 					return layout.Dimensions{}
 				}
-				d := c.roundIconButton(gtx, th, &c.modeBtn, modeIcon, ModeName(mode), modeCol)
+				d := c.modeButton(gtx, th, mode, modeCol, modeIcon)
 				c.tip(gtx, th, &c.modeBtn, d.Size, modeTip, false)
 				anchor(&c.modeBtn, d.Size, gtx.Dp(theme.SpaceXS))
 				return d
@@ -1477,10 +1477,33 @@ func modelChipLabel(p model.Provider, mdl, eff string) string {
 	if mdl != "" {
 		label = ModelName(mdl)
 	}
-	if EffortsOf(p) != nil {
+	if EffortsOf(p) != nil && eff != "" && eff != "default" { // unset is the model's default: no "· Effort" placeholder
 		label += " · " + EffortName(eff)
 	}
 	return label
+}
+
+// modeLabel is the text beside the mode icon: the mode's short name, so
+// Bypass reads as a word and not only a red shield; "" for the default.
+func modeLabel(m string) string {
+	switch m {
+	case ModeBypass:
+		return "Bypass"
+	case ModePlan:
+		return "Plan"
+	case ModeAccept, "accept-edits":
+		return "Accept edits"
+	}
+	return ""
+}
+
+// modeButton is the mode control: the round icon, or with a mode other
+// than the default, the icon and its name.
+func (c *Composer) modeButton(gtx layout.Context, th *theme.Theme, mode string, col color.NRGBA, icon string) layout.Dimensions {
+	if l := modeLabel(mode); l != "" {
+		return c.pick(gtx, th, &c.modeBtn, icon, l, col, false)
+	}
+	return c.roundIconButton(gtx, th, &c.modeBtn, icon, ModeName(mode), col)
 }
 
 // modeLook is the mode button's color, icon and tooltip for mode m. Bypass
