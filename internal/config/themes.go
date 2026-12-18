@@ -31,7 +31,7 @@ var builtins = map[string]Theme{
 	"aide-light": {
 		Colors: Colors{
 			Bg: "#f5f5f7", Sidebar: "#f5f5f7", Surface: "#ebebef", SurfaceSecondary: "#e1e1e6",
-			SurfaceElevated: "#d6d6dc", Border: "#dcdce0", Fg: "#1d1d1f", Muted: "#626267",
+			SurfaceElevated: "#ffffff", Border: "#dcdce0", Fg: "#1d1d1f", Muted: "#626267",
 			Primary: "#0066cc", OnPrimary: "#ffffff", Red: "#cf222e", Yellow: "#9a6700",
 			Green: "#1a7f37", Blue: "#0969da", Purple: "#8250df",
 		},

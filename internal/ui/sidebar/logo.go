@@ -36,7 +36,7 @@ func drawLogo(gtx layout.Context, th *theme.Theme, size int) layout.Dimensions {
 	p.LineTo(f32.Pt(91, 138))
 	// why: the logo's own gradient, kept on dark themes; light ones take Fg.
 	from, to := theme.Hex("#ffffff"), theme.Hex("#b9c6da")
-	if int(th.Fg.R)+int(th.Fg.G)+int(th.Fg.B) < 384 {
+	if th.IsLight() {
 		from, to = th.Fg, theme.Mix(th.Fg, th.Primary, 0.35)
 	}
 	bowl := clip.Stroke{Path: p.End(), Width: 28}.Op().Push(gtx.Ops)

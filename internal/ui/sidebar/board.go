@@ -1038,8 +1038,8 @@ func cmdPara(gtx layout.Context, th *theme.Theme, c color.NRGBA, txt string, lin
 
 // cardBg is a card's fill: lighter than its column in either theme.
 func cardBg(th *theme.Theme) color.NRGBA {
-	if theme.Contrast(th.Bg, color.NRGBA{A: 255}) > theme.Contrast(th.Bg, color.NRGBA{R: 255, G: 255, B: 255, A: 255}) {
-		return th.Bg // a light theme
+	if th.IsLight() {
+		return th.Bg
 	}
 	return th.SurfaceSecondary
 }

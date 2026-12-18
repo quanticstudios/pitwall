@@ -37,9 +37,6 @@ func TestStateMark(t *testing.T) {
 			t.Errorf("%s: got %q loud=%v ring=%v pulses=%v, want %q %v %v %v", c.a.State, m.word, m.loud, m.ring, m.pulses, c.word, c.loud, c.ring, c.pulses)
 		}
 		want := StateColor(th, c.a.State)
-		if c.a.State == model.StatePROpen {
-			want = th.Purple
-		}
 		if c.ring {
 			want = th.Muted
 		}

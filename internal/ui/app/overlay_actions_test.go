@@ -18,7 +18,7 @@ import (
 )
 
 func TestFleetPaletteApproval(t *testing.T) {
-	u, b, keys, _, _ := fleetWindow(t)
+	u, b, keys, frame, _ := fleetWindow(t)
 	for i := range b.st.Activities {
 		a := &b.st.Activities[i]
 		if a.WorkspaceID == "orch" || a.WorkspaceID == "w3" {
@@ -27,6 +27,7 @@ func TestFleetPaletteApproval(t *testing.T) {
 	}
 	u.fleet.view.Selected = "w3"
 	keys(press("F", ctrlAlt))
+	armAnswers(frame)
 	st := b.State()
 	u.runAction(&st, config.Action{Name: "allow_prompt"})
 	u.fleet.view.Selected = "w2" // The new selection has not been drawn.

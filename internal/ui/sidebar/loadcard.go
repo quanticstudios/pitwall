@@ -519,7 +519,7 @@ func drawLoadCoreGrid(gtx layout.Context, th *theme.Theme, cores []int, w int, b
 		rad = gtx.Dp(2)
 	}
 	baseTile := theme.Mix(bg, th.Bg, 0.35)
-	if theme.Contrast(th.Bg, color.NRGBA{A: 0xff}) > 10 { // light theme
+	if th.IsLight() {
 		baseTile = theme.Mix(bg, th.Bg, 0.55)
 	}
 	colX := func(i int) int { return (w + gap) * i / cols }

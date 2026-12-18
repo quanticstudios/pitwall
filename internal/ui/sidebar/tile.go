@@ -78,7 +78,7 @@ func tileHairline(th *theme.Theme, fill color.NRGBA) color.NRGBA {
 
 // drawerFill is the slightly deeper tint of an action card's internal drawer.
 func drawerFill(th *theme.Theme, base color.NRGBA) color.NRGBA {
-	if th.Sidebar.R < th.Fg.R {
+	if !th.IsLight() {
 		return theme.Mix(base, color.NRGBA{A: 0xff}, 0.18)
 	}
 	return theme.Mix(base, th.Fg, 0.03)
@@ -110,9 +110,6 @@ type stateMark struct {
 // markOf is a's stateMark.
 func markOf(th *theme.Theme, a model.Activity) stateMark {
 	m := stateMark{word: PillText(a), dot: StateColor(th, a.State), pulses: model.Pulses(&a)}
-	if a.State == model.StatePROpen {
-		m.dot = th.Purple
-	}
 	switch a.State {
 	case model.StateWorking:
 		m.loud, m.ring = !a.Background, a.Background

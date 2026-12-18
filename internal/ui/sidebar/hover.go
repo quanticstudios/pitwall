@@ -442,9 +442,9 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 				}}}
 				if c.add > 0 || c.del > 0 {
 					items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
-						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Green, fmt.Sprintf("+%d", c.add))
+						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Readable(th.Green, bg), fmt.Sprintf("+%d", c.add))
 					}}, item{w: func(gtx layout.Context) layout.Dimensions {
-						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Red, fmt.Sprintf("-%d", c.del))
+						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Readable(th.Red, bg), fmt.Sprintf("-%d", c.del))
 					}})
 				}
 				if c.conflicts {

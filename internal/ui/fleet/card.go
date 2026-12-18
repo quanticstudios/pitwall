@@ -136,7 +136,7 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 	W := float32(w) / p.px
 	pad := float32(12)
 	y := float32(11)
-	muted := th.Muted
+	muted := th.Readable(th.Muted, bg)
 	inner := W - 2*pad
 	// Head: face (or mark), ticket, and how long or when.
 	ticketX := pad + 24
@@ -221,8 +221,8 @@ func cardBody(gtx layout.Context, th *theme.Theme, bg color.NRGBA, f Frame, l *g
 		row(glyph("git-branch"), func(x float32) {
 			x += p.textW(graph.Point{X: x, Y: y}, mono(th), theme.Body, muted, l.Branch, W-pad-x-90) + 8
 			if l.Additions > 0 || l.Deletions > 0 {
-				x += p.text(graph.Point{X: x, Y: y}, mono(th), theme.Body, th.Green, "+"+strconv.Itoa(l.Additions)) + 6
-				p.text(graph.Point{X: x, Y: y}, mono(th), theme.Body, th.Red, "-"+strconv.Itoa(l.Deletions))
+				x += p.text(graph.Point{X: x, Y: y}, mono(th), theme.Body, th.Readable(th.Green, bg), "+"+strconv.Itoa(l.Additions)) + 6
+				p.text(graph.Point{X: x, Y: y}, mono(th), theme.Body, th.Readable(th.Red, bg), "-"+strconv.Itoa(l.Deletions))
 			}
 		})
 	}

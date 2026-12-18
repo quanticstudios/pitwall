@@ -61,8 +61,10 @@ func fleetColor(th *theme.Theme, state int, base color.NRGBA) color.NRGBA {
 		return th.Yellow
 	case fleetError:
 		return th.Red
-	case fleetWorking, fleetPR:
+	case fleetWorking:
 		return th.Blue
+	case fleetPR:
+		return th.StatePROpen
 	case fleetDone:
 		return th.Green
 	}

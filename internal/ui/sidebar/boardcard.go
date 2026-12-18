@@ -767,7 +767,7 @@ func (s *Sidebar) fleetBox(th *theme.Theme, st *model.State, card board.Card) la
 			{board.NeedsYou, icCircleAlert, th.Yellow, "need you"},
 			{board.Failed, icCircleX, th.Red, "failed"},
 			{board.Working, icLoader, th.Blue, "working"},
-			{board.PROpen, icGitPullRequest, th.Blue, "PR open"},
+			{board.PROpen, icGitPullRequest, th.StatePROpen, "PR open"},
 			{board.Done, icCircleCheck, th.Green, "done"},
 		}
 		x, y, lh := 0, bh+gtx.Dp(6), gtx.Dp(18)
