@@ -216,18 +216,26 @@ func TestChatHeadLongTitleDoesNotClipButtons(t *testing.T) {
 		r.Frame(&ops)
 	}
 	frame()
-	// The rightmost control sits at [width-SpaceL-headControl, width-SpaceL]: the
-	// more menu where the chat has its items (Hand off), else the panel button.
-	// Clicking inside it must work rather than being clipped off-screen.
-	pos := f32.Pt(float32(width-16-14), float32(22))
-	r.Queue(
-		pointer.Event{Kind: pointer.Move, Position: pos, Source: pointer.Mouse},
-		pointer.Event{Kind: pointer.Press, Position: pos, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary},
-		pointer.Event{Kind: pointer.Release, Position: pos, Source: pointer.Mouse},
-	)
-	frame()
-	frame()
-	if !u.nav.panelOpen && !u.chatHead.menu {
-		t.Fatal("rightmost header button was clipped or unclickable with long title+branch")
+	click := func(x float32) {
+		pos := f32.Pt(x, 22)
+		r.Queue(
+			pointer.Event{Kind: pointer.Move, Position: pos, Source: pointer.Mouse},
+			pointer.Event{Kind: pointer.Press, Position: pos, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary},
+			pointer.Event{Kind: pointer.Release, Position: pos, Source: pointer.Mouse},
+		)
+		frame()
+		frame()
+	}
+	// The rightmost control, the more menu, sits at
+	// [width-SpaceL-headControl, width-SpaceL]; the panel button a SpaceS gap
+	// to its left. Clicking inside each must work rather than being clipped
+	// off-screen.
+	click(width - 16 - 28 - 8 - 14)
+	if !u.nav.panelOpen || u.chatHead.menu {
+		t.Fatalf("the Agent panel button: panel %v, menu %v", u.nav.panelOpen, u.chatHead.menu)
+	}
+	click(width - 16 - 14)
+	if !u.chatHead.menu {
+		t.Fatal("the more menu button was clipped or unclickable with long title+branch")
 	}
 }

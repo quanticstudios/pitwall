@@ -71,7 +71,7 @@ type modal struct {
 	remember     bool     // the clipboard dialog keeps its answer for the host
 
 	check, cancel, ok widget.Clickable
-	stops             []*widget.Clickable // check, cancel and ok as last drawn, in Tab order
+	stops             []event.Tag // the controls Tab goes round, as last drawn, in Tab order
 	path              widget.Editor
 	pathErr           string
 	matches           []string // directories completing the path field
@@ -126,7 +126,7 @@ func (m *modal) tab(gtx gl.Context, cur event.Tag, back bool) {
 	if n == 0 {
 		return
 	}
-	i := slices.IndexFunc(m.stops, func(c *widget.Clickable) bool { return event.Tag(c) == cur })
+	i := slices.Index(m.stops, cur)
 	switch {
 	case i < 0 && back:
 		i = n - 1
@@ -246,6 +246,15 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 	}
 	if m.kind == modalMove {
 		for {
+			ev, ok := gtx.Event(key.Filter{Focus: &m.wt.name, Name: key.NameTab, Optional: key.ModShift})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok && e.State == key.Press {
+				m.tab(gtx, &m.wt.name, e.Modifiers.Contain(key.ModShift))
+			}
+		}
+		for {
 			ev, ok := m.wt.name.Update(gtx)
 			if !ok {
 				break
@@ -286,6 +295,8 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 			tag = m.wt.worktreeFocus()
 		} else if m.kind == modalMove {
 			tag = &m.wt.name
+		} else if src, _ := m.then.(string); m.kind == modalHandoff && len(handoffChoices(st, src)) > 0 {
+			tag = &m.provs[slices.Index(handoffProviders[:], handoffChoices(st, src)[0])]
 		}
 		gtx.Execute(key.FocusCmd{Tag: tag})
 	}
@@ -663,7 +674,9 @@ type dialogButton struct {
 func (u *ui) buttonRow(gtx gl.Context, bs ...dialogButton) gl.Dimensions {
 	ws := make([]gl.Widget, len(bs))
 	for i := range bs {
-		u.modal.stop(bs[len(bs)-1-i].c) // left to right
+		if b := bs[len(bs)-1-i]; b.kind.Disabled() != b.kind { // left to right; a disabled button takes no focus
+			u.modal.stop(b.c)
+		}
 	}
 	for i, b := range bs {
 		ws[i] = func(gtx gl.Context) gl.Dimensions {

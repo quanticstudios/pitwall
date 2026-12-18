@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"gioui.org/io/event"
+	"gioui.org/io/key"
 	gl "gioui.org/layout"
 	"gioui.org/unit"
 
@@ -68,12 +70,23 @@ func (u *ui) openMove(st *model.State, id, pane string) {
 	u.send(proto.WorktreeQuery{Move: src})
 }
 
+// movePreview is the daemon's preview of the open Move to worktree, and
+// whether it came with no error, which Move waits for.
+func (u *ui) movePreview() (proto.WorktreeInfo, bool) {
+	src, _ := u.modal.then.(string)
+	r, ok := u.worktreeReply(proto.WorktreeQuery{Move: src})
+	return r, ok && r.Err == ""
+}
+
+// moveReady reports whether Move to worktree's preview allows Move.
+func (u *ui) moveReady() bool { _, ok := u.movePreview(); return ok }
+
 // confirmMove sends the move once the daemon's preview came and allows it.
 func (u *ui) confirmMove() {
 	m := &u.modal
 	src, _ := m.then.(string)
-	r, ok := u.worktreeReply(proto.WorktreeQuery{Move: src})
-	if !ok || r.Err != "" {
+	r, ok := u.movePreview()
+	if !ok {
 		return
 	}
 	name := strings.TrimSpace(m.wt.name.Text())
@@ -176,7 +189,10 @@ func (u *ui) moveBody(gtx gl.Context, ws *model.Workspace) gl.Dimensions {
 		space(16),
 		note("fg", "Worktree name"),
 		space(4),
-		gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.field(gtx, &m.wt.name, th.MonoFont, gtx.Dp(36), "") }),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			m.stops = append(m.stops, &m.wt.name)
+			return u.field(gtx, &m.wt.name, th.MonoFont, gtx.Dp(36), "")
+		}),
 	}
 	if m.wt.err != "" {
 		kids = append(kids, space(4), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
@@ -209,7 +225,9 @@ func (u *ui) moveBody(gtx gl.Context, ws *model.Workspace) gl.Dimensions {
 			kids = append(kids, mono(l))
 		}
 	}
-	kids = append(kids, space(24), gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.buttons(gtx, "Cancel", "Move", kit.Primary) }))
+	kids = append(kids, space(24), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+		return u.buttons(gtx, "Cancel", "Move", kit.Primary.When(u.moveReady()))
+	}))
 	return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
 }
 
@@ -231,8 +249,25 @@ func handoffChoices(st *model.State, src string) []model.Provider {
 	return slices.DeleteFunc(slices.Clone(handoffProviders[:]), func(p model.Provider) bool { return p == from })
 }
 
-// handoffEvents hands the chat off to the agent picked in the picker.
+// handoffEvents hands the chat off to the agent picked in the picker, and
+// moves focus on Tab from an agent's button.
 func (u *ui) handoffEvents(gtx gl.Context, st *model.State) {
+	m := &u.modal
+	var tags []event.Tag
+	var filters []event.Filter
+	for i := range m.provs {
+		tags = append(tags, &m.provs[i])
+		filters = append(filters, key.Filter{Focus: &m.provs[i], Name: key.NameTab, Optional: key.ModShift})
+	}
+	for {
+		ev, ok := gtx.Event(filters...)
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			m.tab(gtx, focusedOf(gtx, tags...), e.Modifiers.Contain(key.ModShift))
+		}
+	}
 	for i, p := range handoffProviders {
 		if u.modal.provs[i].Clicked(gtx) {
 			u.handoffTo(st, p)
@@ -283,6 +318,7 @@ func (u *ui) handoffBody(gtx gl.Context, st *model.State, ws *model.Workspace) g
 			continue
 		}
 		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			m.stops = append(m.stops, &m.provs[i])
 			return kit.Button(gtx, th, &m.provs[i], kit.Secondary, kit.Large, "Hand off to "+sidebar.AgentName(p))
 		}), gl.Rigid(gl.Spacer{Height: 8}.Layout))
 	}

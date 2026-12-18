@@ -5,6 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -175,4 +178,76 @@ func TestHandoffActions(t *testing.T) {
 	if got := b.Sent(); len(got) != 2 || got[1] != (proto.ChatHandoff{Chat: "c1"}) {
 		t.Fatalf("fresh thread sent %v", got)
 	}
+}
+
+// TestHandoffPickerKeys: the Hand off picker opens on its first agent,
+// Tab and Shift+Tab go round the agents and Cancel, and Enter hands the
+// chat off to the focused agent.
+func TestHandoffPickerKeys(t *testing.T) {
+	h := newRouterUI(t)
+	m := &h.u.modal
+	m.open(modalHandoff, h.u.nav.workspace)
+	m.then = "c-keys"
+	h.frame()
+	h.frame()
+	focus := func(want event.Tag, what string) {
+		t.Helper()
+		if !h.r.Source().Focused(want) {
+			t.Fatalf("%s: focus elsewhere", what)
+		}
+	}
+	focus(&m.provs[0], "on open")
+	h.keys(press(key.NameTab, 0))
+	focus(&m.provs[1], "Tab")
+	h.keys(press(key.NameTab, 0), press(key.NameTab, 0))
+	focus(&m.cancel, "Tab to the end")
+	h.keys(press(key.NameTab, 0))
+	focus(&m.provs[0], "Tab wraps")
+	h.keys(press(key.NameTab, key.ModShift), press(key.NameTab, key.ModShift))
+	focus(&m.provs[2], "Shift+Tab")
+	h.keys(press(key.NameReturn, 0), up(key.NameReturn, 0))
+	h.frame()
+	if got := sentOf[proto.ChatHandoff](h.b); len(got) != 1 || got[0] != (proto.ChatHandoff{Chat: "c-keys", Provider: handoffProviders[2]}) || m.kind != modalNone {
+		t.Fatalf("sent %v, dialog %v", got, m.kind)
+	}
+}
+
+// TestMoveDialogKeys: in Move to worktree, Tab from the name field goes to
+// the buttons and round back to it, Shift+Tab the other way, and Move is
+// disabled, out of the Tab order, until a preview with no error came.
+func TestMoveDialogKeys(t *testing.T) {
+	h := newRouterUI(t)
+	m := &h.u.modal
+	m.open(modalMove, h.u.nav.workspace)
+	m.then = "c-keys"
+	m.wt.name.SingleLine = true
+	h.frame()
+	h.frame()
+	focus := func(want event.Tag, what string) {
+		t.Helper()
+		if !h.r.Source().Focused(want) {
+			t.Fatalf("%s: focus elsewhere", what)
+		}
+	}
+	focus(&m.wt.name, "on open")
+	h.keys(press(key.NameTab, 0))
+	focus(&m.cancel, "Tab from the name")
+	h.keys(press(key.NameTab, 0))
+	focus(&m.wt.name, "Tab past a disabled Move")
+	if h.u.moveReady() {
+		t.Fatal("Move ready with no preview")
+	}
+	h.b.tree = proto.WorktreeInfo{Query: proto.WorktreeQuery{Move: "c-keys"}, Err: "a merge is in progress"}
+	if h.u.moveReady() {
+		t.Fatal("Move ready with a refused preview")
+	}
+	h.b.tree.Err = ""
+	if !h.u.moveReady() {
+		t.Fatal("Move not ready with a clean preview")
+	}
+	h.frame()
+	h.keys(press(key.NameTab, key.ModShift))
+	focus(&m.ok, "Shift+Tab from the name")
+	h.keys(press(key.NameTab, 0))
+	focus(&m.wt.name, "Tab round to the name")
 }
