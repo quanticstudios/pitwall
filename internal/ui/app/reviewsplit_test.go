@@ -45,6 +45,17 @@ func TestReviewSplitRows(t *testing.T) {
 	if lineRow(rows, 2) != 2 || lineRow(rows, 0) != 1 {
 		t.Errorf("rows of lines 2 and 0: %d %d", lineRow(rows, 2), lineRow(rows, 0))
 	}
+	// Down walks a changed pair's deleted line, then its added line, then
+	// the next row; Up walks it back.
+	var walked []int
+	r.cur, r.anchor = 0, 0
+	for _, d := range []int{1, 1, 1, -1, -1, -1} {
+		r.moveLine(rows, d, false)
+		walked = append(walked, r.cur)
+	}
+	if !slices.Equal(walked, []int{1, 2, 3, 2, 1, 0}) {
+		t.Errorf("from line 0, Down Down Down Up Up Up walked %v", walked)
+	}
 	r.wide = false
 	if rows := r.rowsOf(&f); len(rows) != 5 || rows[3].Line != 2 || rows[3].Pair != 0 {
 		t.Errorf("a narrow diff's rows %+v", rows)
@@ -194,6 +205,11 @@ func TestReviewCommitScope(t *testing.T) {
 	if _, c := r.commitState(); c != "" || r.markRoot("/repo") != "/repo" {
 		t.Errorf("Branch kept commit %q", c)
 	}
+
+	// Commit from Staging leaves Staging.
+	r.setScope(false, true)
+	r.setCommit("")
+	shows("c2.go")
 }
 
 // TestReviewViewedFolds: a file marked reviewed folds its diff, Show the
@@ -217,6 +233,11 @@ func TestReviewViewedFolds(t *testing.T) {
 	if r.folded(&f) || len(r.rowsOf(&f)) == 0 {
 		t.Error("Show the diff left it folded")
 	}
+	u.markReviewed("", files, &f, false)
+	u.markReviewed("", files, &f, true)
+	if !r.folded(&f) {
+		t.Error("marking it reviewed again after Show the diff left it open")
+	}
 	r.openViewed = nil
 	r.rowsDirty = true
 	g := f
@@ -226,5 +247,93 @@ func TestReviewViewedFolds(t *testing.T) {
 	}
 	if !strings.Contains(u.gui.Reviewed[""]["a.go"], "1") {
 		t.Errorf("marks %v", u.gui.Reviewed)
+	}
+}
+
+// TestReviewShownRunes: a line cut short by its ellipsis shows one rune
+// fewer than fit, so the word tints stop where its text does.
+func TestReviewShownRunes(t *testing.T) {
+	for _, c := range []struct {
+		text      string
+		cols, out int
+	}{{"abc", 10, 3}, {"abcdef", 6, 6}, {"abcdefgh", 6, 5}, {"ab", 0, 0}, {"äöü", 2, 1}} {
+		if got := shownRunes(c.text, c.cols); got != c.out {
+			t.Errorf("shownRunes(%q, %d) = %d, want %d", c.text, c.cols, got, c.out)
+		}
+	}
+}
+
+// TestReviewNarrowHeader: in a window too narrow for Split, the file's
+// header has no Split button, and the scope buttons stop short of the
+// header's buttons on the right.
+func TestReviewNarrowHeader(t *testing.T) {
+	oldDiff, oldCommits, oldCommit := readDiff, readCommits, readCommit
+	t.Cleanup(func() { readDiff, readCommits, readCommit = oldDiff, oldCommits, oldCommit })
+	diff := []byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-p\n+q\n")
+	readDiff = func(context.Context, string, string) (gitstat.Patch, error) {
+		return gitstat.Patch{Base: "refs/heads/main", Root: "/repo", Diff: diff}, nil
+	}
+	readCommits = func(context.Context, string, string) ([]gitstat.CommitSummary, error) {
+		return []gitstat.CommitSummary{{SHA: "c2", ShortSHA: "c2", Subject: "Second"}, {SHA: "c1", ShortSHA: "c1", Subject: "First"}}, nil
+	}
+	readCommit = func(context.Context, string, string) (gitstat.Patch, error) {
+		return gitstat.Patch{Root: "/repo", Diff: diff}, nil
+	}
+	b := newAgentBackend(model.StateWorking)
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}}
+	st := b.State()
+	u.openReview(&st, "w", "")
+	cleanupReview(t, &u.review)
+	r := &u.review
+	r.setCommit("c2") // the most scope buttons: Branch, Staging, Commit, ‹ and ›
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, c := r.commitState(); c == "c2" {
+			if files, _, _, _, loaded := r.snapshot(); loaded && len(files) == 1 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the commit never loaded")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	split := func(width int) bool {
+		var rt input.Router
+		var ops op.Ops
+		gtx := gl.Context{Ops: &ops, Source: rt.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: gl.Exact(image.Pt(width, 800)), Now: time.Now()}
+		u.nav.workspace = "w"
+		u.layout(gtx)
+		files, _, _, _, _ := r.snapshot()
+		return slices.ContainsFunc(r.fileButtons(&files[0], false, false, true), func(b fileButton) bool { return b.c == &r.splitBtn })
+	}
+	if !split(1600) || split(900) {
+		t.Errorf("Split in the header: %v at 1600 wide, %v at 900", split(1600), split(900))
+	}
+	for _, width := range []int{900, 700, 560} {
+		var all []image.Rectangle
+		var rt input.Router
+		var ops op.Ops
+		for range 2 {
+			ops.Reset()
+			gtx := gl.Context{Ops: &ops, Source: rt.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: gl.Exact(image.Pt(width, 800)), Now: time.Now()}
+			u.layout(gtx)
+			rt.Frame(&ops)
+		}
+		for _, n := range rt.AppendSemantics(nil) {
+			// The header's row: the buttons at 16, the scopes centered on them.
+			if bd := n.Desc.Bounds; n.Desc.Gestures&input.ClickGesture != 0 && bd.Min.Y >= 14 && bd.Max.Y <= 46 {
+				all = append(all, bd)
+			}
+		}
+		for i, a := range all {
+			for _, b := range all[i+1:] {
+				if a.Overlaps(b) && !a.In(b) && !b.In(a) {
+					t.Errorf("at %d wide, buttons %v and %v overlap", width, a, b)
+				}
+			}
+		}
 	}
 }

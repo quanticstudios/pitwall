@@ -228,8 +228,8 @@ func (r *reviewView) setScope(turn, stage bool) {
 // a fresh read.
 func (r *reviewView) setCommit(rev string) {
 	r.mu.Lock()
-	if !r.commitScope || r.commitPick != rev {
-		r.commitScope, r.commitPick, r.loaded, r.files = true, rev, false, nil
+	if !r.commitScope || r.stageScope || r.commitPick != rev {
+		r.commitScope, r.stageScope, r.commitPick, r.loaded, r.files = true, false, rev, false, nil
 	}
 	r.mu.Unlock()
 	r.reload()
@@ -639,12 +639,29 @@ func lineRow(rows []review.Row, i int) int {
 }
 
 // moveLine moves the selected line d rows up or down among the lines
-// showing, extending the range when extend is set.
+// showing, extending the range when extend is set. A Split row showing a
+// changed pair is two stops: its deleted line, then its added one.
 func (r *reviewView) moveLine(rows []review.Row, d int, extend bool) {
 	at := lineRow(rows, r.cur)
+	if at >= 0 && rows[at].Pair > 0 {
+		switch {
+		case d > 0 && r.cur == rows[at].Line:
+			r.setLine(rows[at].Pair, extend)
+			r.scrollTo = at
+			return
+		case d < 0 && r.cur == rows[at].Pair:
+			r.setLine(rows[at].Line, extend)
+			r.scrollTo = at
+			return
+		}
+	}
 	for i := at + d; i >= 0 && i < len(rows); i += d {
 		if rows[i].Kind == 'l' {
-			r.setLine(rows[i].Line, extend)
+			line := rows[i].Line
+			if d < 0 && rows[i].Pair > 0 { // Up enters a pair at its added line
+				line = rows[i].Pair
+			}
+			r.setLine(line, extend)
 			r.scrollTo = i
 			return
 		}
@@ -1027,6 +1044,7 @@ func (u *ui) markReviewed(root string, files []review.File, f *review.File, on b
 	}
 	if on {
 		marks[f.Path] = f.Hash
+		delete(u.review.openViewed, f.Key()) // Show the diff lasts until the next mark
 	}
 	u.review.rowsDirty = true // a mark folds the diff
 	if len(marks) == 0 {

@@ -11,7 +11,8 @@ const maxCommits = 200
 
 // BranchCommits is worktree's commits since its merge base with base, the
 // default branch when base is "", newest first, at most maxCommits, with
-// their SHA, short SHA and subject.
+// their SHA, short SHA and subject. It follows first parents only, so a
+// side branch merged in shows as its merge commit.
 func BranchCommits(ctx context.Context, worktree, base string) ([]CommitSummary, error) {
 	base, err := baseRef(ctx, worktree, base)
 	if err != nil || base == "" {
@@ -25,7 +26,7 @@ func BranchCommits(ctx context.Context, worktree, base string) ([]CommitSummary,
 	if err != nil {
 		return nil, err
 	}
-	out, err := git(ctx, root, "log", "--no-color", fmt.Sprintf("--max-count=%d", maxCommits), "--format=%H%x00%h%x00%s", mb+"..HEAD", "--")
+	out, err := git(ctx, root, "log", "--no-color", "--first-parent", fmt.Sprintf("--max-count=%d", maxCommits), "--format=%H%x00%h%x00%s", mb+"..HEAD", "--")
 	if err != nil {
 		return nil, err
 	}

@@ -292,6 +292,9 @@ func (u *ui) reviewHeader(gtx gl.Context, st *model.State, files []review.File, 
 		}
 		d := kit.Button(gg, th, b.c, kind, kit.Small, b.label)
 		call := m.Stop()
+		if left+d.Size.X > x-pad { // no room left of the buttons
+			break
+		}
 		o := op.Offset(image.Pt(left, pad+(rowH-d.Size.Y)/2)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
 		o.Pop()
@@ -620,6 +623,31 @@ func statusWord(f *review.File) string {
 	return "Modified"
 }
 
+// fileButton is a button in a file's header.
+type fileButton struct {
+	c     *widget.Clickable
+	label string
+}
+
+// fileButtons is f's header buttons, right to left: Discard changes but
+// in This turn and Commit (undo stays This turn's way back), Mark
+// reviewed, Stage file in Staging, and Split while the diff is wide
+// enough for it.
+func (r *reviewView) fileButtons(f *review.File, done, stage, past bool) []fileButton {
+	var bs []fileButton
+	if !stage && !past {
+		bs = append(bs, fileButton{&r.discard, "Discard changes"})
+	}
+	bs = append(bs, fileButton{&r.mark, map[bool]string{false: "Mark reviewed", true: "Reviewed"}[done]})
+	if stage {
+		bs = append(bs, fileButton{&r.stageFile, map[bool]string{false: "Stage file", true: "Unstage file"}[f.Staged]})
+	}
+	if r.wide {
+		bs = append(bs, fileButton{&r.splitBtn, map[bool]string{false: "Split", true: "Unified"}[r.split]})
+	}
+	return bs
+}
+
 // reviewDiff draws the selected file: its header with Mark reviewed and
 // Discard changes, or in Staging Stage file or Unstage file, then its
 // rows, laid out only as far as they show.
@@ -653,21 +681,9 @@ func (u *ui) reviewDiff(gtx gl.Context, files []review.File, f *review.File, roo
 	paint.FillShape(gtx.Ops, th.SurfaceSecondary, clip.Rect{Max: image.Pt(w, headH)}.Op())
 	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, headH), Max: image.Pt(w, headH+1)}.Op())
 	x := w - pad
-	for _, b := range []struct {
-		c     *widget.Clickable
-		label string
-	}{{&r.discard, "Discard changes"}, {&r.mark, map[bool]string{false: "Mark reviewed", true: "Reviewed"}[done]},
-		{&r.stageFile, map[bool]string{false: "Stage file", true: "Unstage file"}[f.Staged]},
-		{&r.splitBtn, map[bool]string{false: "Split", true: "Unified"}[r.split && r.wide]}} {
-		switch {
-		case b.c == &r.discard && (inTurn || stage || inCommit != ""): // Undo turn is This turn's way back
-			continue
-		case b.c == &r.stageFile && !stage:
-			continue
-		}
+	for _, b := range r.fileButtons(f, done, stage, inTurn || inCommit != "") {
 		m := op.Record(gtx.Ops)
-		// Split is off while the diff is too narrow for it.
-		d := u.reviewButton(gtx, b.c, b.label, b.c != &r.splitBtn || r.wide, false)
+		d := u.reviewButton(gtx, b.c, b.label, true, false)
 		call := m.Stop()
 		x -= d.Size.X
 		o := op.Offset(image.Pt(x, (headH-d.Size.Y)/2)).Push(gtx.Ops)
@@ -969,20 +985,32 @@ func (u *ui) reviewLine(gtx gl.Context, f *review.File, i int, rect image.Rectan
 		drawMid(gtx, th, image.Pt(gutter+gtx.Dp(6), h), th.MonoFont, u.monoSize(), markC, string(rune(l.Kind)), w)
 	}
 	x := gutter + m.mark
-	for _, s := range r.wordsAt(f, i) {
-		if s.From >= maxLineRunes {
-			break
-		}
-		paint.FillShape(gtx.Ops, word, clip.UniformRRect(image.Rect(x+s.From*m.cw, gtx.Dp(1), x+min(s.To, maxLineRunes)*m.cw, h-gtx.Dp(1)), gtx.Dp(2)).Op(gtx.Ops))
-	}
 	text := reviewText(l)
 	if utf8.RuneCountInString(text) > maxLineRunes {
 		text = string([]rune(text)[:maxLineRunes])
+	}
+	shown := shownRunes(text, (w-x)/max(1, m.cw))
+	for _, s := range r.wordsAt(f, i) {
+		if s.From >= shown {
+			break
+		}
+		paint.FillShape(gtx.Ops, word, clip.UniformRRect(image.Rect(x+s.From*m.cw, gtx.Dp(1), x+min(s.To, shown)*m.cw, h-gtx.Dp(1)), gtx.Dp(2)).Op(gtx.Ops))
 	}
 	if rf := &r.find; len(rf.q) > 0 {
 		panel.Mark(gtx, th, text, rf.q, rf.current(r.sel, i), x, gtx.Dp(1), m.cw, h-2*gtx.Dp(1))
 	}
 	drawMid(gtx, th, image.Pt(x, h), th.MonoFont, u.monoSize(), th.Fg, text, w)
+}
+
+// shownRunes is how many of text's runes drawMid shows in cols monospace
+// columns: all that fit, or one fewer when the rest give way to its
+// ellipsis.
+func shownRunes(text string, cols int) int {
+	n := utf8.RuneCountInString(text)
+	if n <= cols {
+		return n
+	}
+	return max(0, cols-1)
 }
 
 // lineExtra draws a block under line i of f, as wide as gtx allows at

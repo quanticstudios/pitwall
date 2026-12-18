@@ -49,3 +49,40 @@ func TestBranchCommits(t *testing.T) {
 		t.Errorf("no commits past the base: %+v %v", main, err)
 	}
 }
+
+// TestBranchCommitsFirstParent leaves a merged side branch's commits out
+// of the branch's own, and the merge commit's diff is against its first
+// parent: the side branch's change.
+func TestBranchCommitsFirstParent(t *testing.T) {
+	parallel(t)
+	dir := repo(t)
+	ctx := context.Background()
+	runGit(t, dir, "checkout", "-q", "-b", "feature")
+	writeFile(t, dir, "one.txt", "1\n")
+	commit(t, dir)
+	runGit(t, dir, "checkout", "-q", "-b", "side")
+	writeFile(t, dir, "side.txt", "s\n")
+	runGit(t, dir, "add", "--all")
+	runGit(t, dir, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Side work")
+	runGit(t, dir, "checkout", "-q", "feature")
+	runGit(t, dir, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m", "Merge side", "side")
+
+	cs, err := BranchCommits(ctx, dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subjects []string
+	for _, c := range cs {
+		subjects = append(subjects, c.Subject)
+	}
+	if strings.Join(subjects, ",") != "Merge side,Test change" {
+		t.Fatalf("commits %q", subjects)
+	}
+	p, err := CommitDiff(ctx, dir, cs[0].SHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := string(p.Diff); !strings.Contains(d, "+++ b/side.txt") || strings.Contains(d, "one.txt") {
+		t.Errorf("merge diff\n%s", d)
+	}
+}
