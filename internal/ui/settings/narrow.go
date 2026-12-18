@@ -183,9 +183,10 @@ func (p *Page) catPopover(gtx gl.Context, q string, trigger image.Rectangle, siz
 	lg := gtx
 	lg.Constraints = gl.Exact(in.Size())
 	p.catList.Axis = gl.Vertical
+	rw := catRowWidth(gtx, panel.X, pad, full > panel.Y)
 	p.catList.Layout(lg, len(categories), func(gtx gl.Context, i int) gl.Dimensions {
 		g := gtx
-		g.Constraints = gl.Exact(image.Pt(in.Dx(), gtx.Dp(30)))
+		g.Constraints = gl.Exact(image.Pt(rw, gtx.Dp(30)))
 		p.catRow(g, i, q, counts)
 		return gl.Dimensions{Size: image.Pt(in.Dx(), rowH)}
 	})
@@ -194,6 +195,16 @@ func (p *Page) catPopover(gtx gl.Context, q string, trigger image.Rectangle, siz
 	p.catBar.List(gtx, th, rect, &p.catList, len(categories))
 	o.Pop()
 	op.Defer(gtx.Ops, m.Stop())
+}
+
+// catRowWidth is how wide the menu's rows are in a panel w wide: inside
+// its padding, and when the list scrolls, clear of the scrollbar's press
+// strip, which would take clicks on their right edges.
+func catRowWidth(gtx gl.Context, w, pad int, scrolls bool) int {
+	if scrolls {
+		return w - gtx.Dp(kit.ScrollbarStrip) - pad
+	}
+	return w - 2*pad
 }
 
 // counts is how many rows of each category match q, nil without one.

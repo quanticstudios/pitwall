@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -951,16 +952,16 @@ func (p *Page) appearance() []section {
 		{title: "Text", rows: []row{
 			{label: "Interface font", desc: "Sidebar, dialogs and this page. Geist ships with pitwall.", extra: "ui family typeface",
 				control: p.fontPicker("ui_family", f.UIFamily, config.DefaultUIFamily)},
-			{label: "Interface text size", extra: "ui font", control: p.stepper("font", "ui_size", f.UISize, 6, 48, 1, config.DefaultUISize)},
+			{label: "Interface text size", extra: "ui font", control: p.stepper("Interface text size", "font", "ui_size", f.UISize, 6, 48, 1, config.DefaultUISize)},
 			{label: "Chat text size", desc: "Messages and the composer in the desktop chat, and its code until you set the chat code size. Follows the interface text size until you change it.",
-				extra: "chat_size font zoom bigger smaller", control: p.stepper("font", "chat_size", f.ChatSize, 6, 48, 1, f.UISize)},
+				extra: "chat_size font zoom bigger smaller", control: p.stepper("Chat text size", "font", "chat_size", f.ChatSize, 6, 48, 1, f.UISize)},
 			{label: "Chat code size", desc: "Code blocks, diffs, commands and tool output in the desktop chat. Follows the chat text size until you change it.",
-				extra: "chat_code_size font mono code", control: p.stepper("font", "chat_code_size", cmp.Or(f.ChatCodeSize, f.ChatSize), 6, 48, 1, f.ChatSize)},
+				extra: "chat_code_size font mono code", control: p.stepper("Chat code size", "font", "chat_code_size", cmp.Or(f.ChatCodeSize, f.ChatSize), 6, 48, 1, f.ChatSize)},
 			{label: "Terminal font", desc: "Any installed family. Characters it lacks come from mono_fallback, then any monospace font.", extra: "mono family typeface",
 				control: p.fontPicker("mono_family", f.MonoFamily, config.DefaultMonoFamily)},
-			{label: "Terminal text size", extra: "mono font", control: p.stepper("font", "mono_size", f.MonoSize, 6, 48, 1, config.DefaultMonoSize)},
+			{label: "Terminal text size", extra: "mono font", control: p.stepper("Terminal text size", "font", "mono_size", f.MonoSize, 6, 48, 1, config.DefaultMonoSize)},
 			{label: "Line height", desc: "Terminal rows as a multiple of the font's height.", extra: "spacing",
-				control: p.stepper("font", "line_height", f.LineHeight, 0.8, 3, 0.05, 1)},
+				control: p.stepper("Line height", "font", "line_height", f.LineHeight, 0.8, 3, 0.05, 1)},
 		}},
 		{title: "Chat", rows: []row{
 			{label: "Chat layout", desc: "Column folds each turn's tool calls into one work log. Ledger adds a time and agent gutter beside a 768 dp text column, lists each tool call as its own row, puts the plan in a strip under the header, and docks a floating composer card.",
@@ -995,9 +996,9 @@ func (p *Page) appearance() []section {
 			{label: "Confirm close", desc: "Ask before closing a tab or pane with an agent working or waiting on you mid-turn. Pinned tabs always ask to unpin first.",
 				extra: "confirm_close stop kill agent tab", control: p.toggle("appearance", "confirm_close", p.s.ConfirmClose)},
 			{label: "Pane gap", desc: "Space between split panes, in dp.", extra: "spacing split",
-				control: p.stepper("layout", "pane_gap", p.s.PaneGap, 0, 64, 1, config.DefaultPaneGap)},
+				control: p.stepper("Pane gap", "layout", "pane_gap", p.s.PaneGap, 0, 64, 1, config.DefaultPaneGap)},
 			{label: "Pane margin", desc: "Space between the panes and the window edges and sidebar, in dp.", extra: "spacing padding",
-				control: p.stepper("layout", "pane_margin", p.s.PaneMargin, 0, 64, 1, config.DefaultPaneMargin)},
+				control: p.stepper("Pane margin", "layout", "pane_margin", p.s.PaneMargin, 0, 64, 1, config.DefaultPaneMargin)},
 		}},
 		{title: "Motion", rows: []row{
 			{label: "Reduce motion", desc: "Show dialogs, menus, hover and focus changes at once instead of easing them in.",
@@ -1022,7 +1023,7 @@ func (p *Page) appearance() []section {
 			{label: "Session preview", desc: "Hover a session in the host list to see its tabs, most urgent first.",
 				extra: "host hover tabs session_preview", control: p.toggle("sidebar", "session_preview", p.s.Sidebar.SessionPreview)},
 			{label: "Settle after days", desc: "Move a tab to the inbox's Settled section after this many days without agent activity. 0 never does. Pinned and snoozed tabs stay.",
-				extra: "inbox settle idle settle_after_days", control: p.stepper("sidebar", "settle_after_days", float64(p.s.Sidebar.SettleAfterDays), 0, 365, 1, config.DefaultSettleAfterDays)},
+				extra: "inbox settle idle settle_after_days", control: p.stepper("Settle after days", "sidebar", "settle_after_days", float64(p.s.Sidebar.SettleAfterDays), 0, 365, 1, config.DefaultSettleAfterDays)},
 			{label: "Settle on merge", desc: "Move a tab to Settled once its pull request merges. Pinned tabs stay.",
 				extra: "inbox settle merged pull request settle_on_merge", control: p.toggle("sidebar", "settle_on_merge", p.s.Sidebar.SettleOnMerge)},
 			{label: "Remote control", desc: "Mark a tab under its agent's icon while you can drive the agent from another device: Claude Code with /remote-control on.",
@@ -1044,9 +1045,10 @@ func chatWidthName(dp int) string {
 
 // stepper is aide-styled − value + with a reset arrow once the value is
 // not the default. The default is written by removing the key.
-func (p *Page) stepper(table, k string, v, lo, hi, step, def float64) gl.Widget {
+// name is the row's label, which an out-of-range error names.
+func (p *Page) stepper(name, table, k string, v, lo, hi, step, def float64) gl.Widget {
 	whole := step == math.Trunc(step) && lo == math.Trunc(lo) && hi == math.Trunc(hi)
-	return p.numStepper(table, k, k, v, lo, hi, step, def, whole)
+	return p.numStepper(table, k, name, v, lo, hi, step, def, whole)
 }
 
 // stepperOf lays out the buttons and the value they change: - is off at
@@ -1069,12 +1071,12 @@ func (p *Page) stepperOf(table, k string, v, lo, hi, step, def float64, set func
 		}
 		for p.btn(id + "-").Clicked(gtx) {
 			if v > lo {
-				to(min(v-step, math.Nextafter(v, math.Inf(-1))))
+				to(stepped(v, step, false))
 			}
 		}
 		for p.btn(id + "+").Clicked(gtx) {
 			if v < hi {
-				to(max(v+step, math.Nextafter(v, math.Inf(1))))
+				to(stepped(v, step, true))
 			}
 		}
 		for p.btn(id + "reset").Clicked(gtx) {
@@ -1104,6 +1106,26 @@ func (p *Page) stepperOf(table, k string, v, lo, hi, step, def float64, set func
 				})
 			},
 		)
+	}
+}
+
+// stepped is v one step up or down, rounded to the step's decimals so
+// 1.1 + 0.05 is 1.15, not 1.1500000000000001. A v finer than the step's
+// decimals, as ui_size = 13.5 is for a step of 1, moves to the nearest
+// such number that way.
+func stepped(v, step float64, up bool) float64 {
+	_, frac, _ := strings.Cut(strconv.FormatFloat(step, 'f', -1, 64), ".")
+	scale := math.Pow10(len(frac))
+	x := v * scale
+	switch r := math.Round(x); {
+	case math.Abs(x-r) > 1e-6 && up:
+		return math.Ceil(x) / scale
+	case math.Abs(x-r) > 1e-6:
+		return math.Floor(x) / scale
+	case up:
+		return (r + math.Round(step*scale)) / scale
+	default:
+		return (r - math.Round(step*scale)) / scale
 	}
 }
 
@@ -1426,7 +1448,7 @@ func (p *Page) terminal() []section {
 		{label: "Bell", desc: "A bell in a pane you are not looking at rings the pane and marks its tab, as an agent waiting for you does.", extra: "bel beep alert attention notification",
 			control: p.choice("terminal", "bell", []string{"attention", "off"}, []string{"Mark the tab", "Off"}, p.s.Bell)},
 		{label: "Scrollback", desc: "Lines of history each new pane keeps, up to 200,000. Every 10,000 lines of agent output take about 2 MB per pane.", extra: "history lines buffer memory",
-			control: p.stepper("terminal", "scrollback", float64(p.s.Scrollback), 1000, config.MaxScrollback, 10000, config.DefaultScrollback)},
+			control: p.stepper("Scrollback", "terminal", "scrollback", float64(p.s.Scrollback), 1000, config.MaxScrollback, 10000, config.DefaultScrollback)},
 		{label: "Colors", desc: "From the theme. Set them under [theme.terminal] in config.toml, or in a custom theme.", extra: "palette ansi colour",
 			control: p.palette},
 	}}}, p.machines()...)
@@ -1531,7 +1553,7 @@ func (p *Page) agents() []section {
 			return p.button(gtx, c, primary, "Install")
 		}})
 	rows = append(rows, row{label: "Agents at once", desc: "How many agents may run in a session before queued tasks wait for one to finish. 0 sets no limit: a queued task then waits for any agent of its session to finish.",
-		extra: "queue tasks max_running limit", control: p.stepper("agents", "max_running", float64(p.s.MaxRunning), 0, 100, 1, 0)})
+		extra: "queue tasks max_running limit", control: p.stepper("Agents at once", "agents", "max_running", float64(p.s.MaxRunning), 0, 100, 1, 0)})
 	rows = append(rows, row{label: "Keep awake", desc: "Linux blocks sleep; macOS blocks only idle sleep. Screens can lock and sleep. Linux may refuse Suspend or the sleep key; a closed lid may suspend.",
 		extra: "sleep inhibit keep_awake", control: p.toggle("agents", "keep_awake", p.s.KeepAwake)})
 	rows = append(rows, p.keepAwakeGraceRow())
@@ -1540,7 +1562,7 @@ func (p *Page) agents() []section {
 	rows = append(rows, row{label: "Resume after limit", desc: "When Claude Code or Codex stops on its plan's usage limit, types continue into it a minute after the limit resets. Defers to Claude's own auto-continue unless its user settings explicitly turn it off; managed or command-line overrides can differ, so keep only one enabled. The tab's pill shows when; typing in the pane or Cancel resume in the tab's menu drops it. A daemon restart drops it too.",
 		extra: "usage limit reset continue resume_after_limit", control: p.toggle("agents", "resume_after_limit", p.s.ResumeAfterLimit)})
 	rows = append(rows, row{label: "Quiet after", desc: "Minutes a working agent's screen may stay still before its row shows quiet 20m in place of the time. 0 turns it off.",
-		extra: "quiet stuck silent minutes quiet_after", control: p.stepper("agents", "quiet_after", p.s.QuietAfter.Minutes(), 0, 1440, 5, config.DefaultQuietAfter)})
+		extra: "quiet stuck silent minutes quiet_after", control: p.stepper("Quiet after", "agents", "quiet_after", p.s.QuietAfter.Minutes(), 0, 1440, 5, config.DefaultQuietAfter)})
 	rows = append(rows, row{label: "Continue when quiet", desc: "Types continue once into a working agent whose screen has stayed still that long. Only for agents whose prompts pitwall reads from the screen, and never while one shows; typing in the pane lets it type again.",
 		extra: "quiet continue nudge continue_when_quiet", control: p.toggle("agents", "continue_when_quiet", p.s.ContinueWhenQuiet)})
 	rows = append(rows, row{label: "Continue chats after a restart", desc: "When a chat loads with a turn that a daemon restart cut off, resumes its provider and sends \"Continue where you left off\". At most 3 times per chat in 5 minutes.",

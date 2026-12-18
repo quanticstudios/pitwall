@@ -26,8 +26,9 @@ type Scrollbar struct {
 	grab      int // where in the thumb the drag holds it
 }
 
-// scrollbarStrip is how wide the area that takes presses is.
-const scrollbarStrip = 12
+// ScrollbarStrip is how wide, in dp, the area along the right edge that
+// takes presses is. Keep clickable rows out of it.
+const ScrollbarStrip = 12
 
 // Layout draws the thumb in area for content total px tall, of which the
 // area shows area.Dy() px from off down, and returns off after a press or
@@ -44,7 +45,8 @@ func (s *Scrollbar) Layout(gtx layout.Context, th *theme.Theme, area image.Recta
 	free := max(track-thumb, 1)
 	top := func(off int) int { return in + free*min(max(off, 0), maxOff)/maxOff }
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: s, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Enter | pointer.Leave})
+		ev, ok := gtx.Event(pointer.Filter{Target: s, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Enter | pointer.Leave | pointer.Scroll,
+			ScrollY: pointer.ScrollRange{Min: -off, Max: maxOff - off}})
 		if !ok {
 			break
 		}
@@ -60,6 +62,8 @@ func (s *Scrollbar) Layout(gtx layout.Context, th *theme.Theme, area image.Recta
 			s.hot = false
 		case pointer.Release, pointer.Cancel:
 			s.held = false
+		case pointer.Scroll: // the strip covers what it scrolls, so it takes the wheel too
+			off += int(e.Scroll.Y)
 		case pointer.Press:
 			s.held, s.grab = true, thumb/2
 			if t := top(off); y >= t && y < t+thumb {
@@ -80,7 +84,7 @@ func (s *Scrollbar) Layout(gtx layout.Context, th *theme.Theme, area image.Recta
 		a = 0.36
 	}
 	paint.FillShape(gtx.Ops, theme.Mix(th.Bg, th.Fg, a), clip.UniformRRect(r, w/2).Op(gtx.Ops))
-	strip := clip.Rect(image.Rect(area.Max.X-gtx.Dp(scrollbarStrip), area.Min.Y, area.Max.X, area.Max.Y)).Push(gtx.Ops)
+	strip := clip.Rect(image.Rect(area.Max.X-gtx.Dp(ScrollbarStrip), area.Min.Y, area.Max.X, area.Max.Y)).Push(gtx.Ops)
 	event.Op(gtx.Ops, s)
 	pointer.CursorDefault.Add(gtx.Ops)
 	strip.Pop()
