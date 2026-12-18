@@ -9,8 +9,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -23,10 +25,14 @@ type historyPane struct {
 	term vt.Emulator
 }
 
+// SearchContext forwards as pane.Pane does: nothing when the emulator lacks it.
 func (p *historyPane) SearchContext(ctx context.Context, q string, limit int) ([]vt.SearchLine, bool) {
-	return p.term.(interface {
+	if s, ok := p.term.(interface {
 		SearchContext(context.Context, string, int) ([]vt.SearchLine, bool)
-	}).SearchContext(ctx, q, limit)
+	}); ok {
+		return s.SearchContext(ctx, q, limit)
+	}
+	return nil, false
 }
 
 func (p *historyPane) Search(q string, limit int) ([]vt.Match, bool) { return p.term.Search(q, limit) }
@@ -197,4 +203,111 @@ func TestSearchAllConnectionReplacement(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("connection did not exit")
 	}
+}
+
+// TestSearchAllPortTab: a pane in a tab with ports runs behind portWatch,
+// and session search still finds its scrollback.
+func TestSearchAllPortTab(t *testing.T) {
+	d := &Daemon{panes: map[string]Pane{}}
+	e := d.paneVT("p", model.PortBlock{First: 3000, Last: 3009}, vt.New)(80, 24, io.Discard)
+	if _, err := e.Write([]byte("needle in a port tab\r\n" + strings.Repeat("\r\n", 30))); err != nil {
+		t.Fatal(err)
+	}
+	d.panes["p"] = &historyPane{fakePane: &fakePane{}, term: e}
+	d.st.Panes = []model.Pane{{ID: "p", WorkspaceID: "w"}}
+	var got []proto.SessionMatch
+	d.searchAll(context.Background(), proto.SearchAll{Query: "needle"}, func(r proto.SearchAllResult) { got = append(got, r.Matches...) })
+	if len(got) != 1 || got[0].Snippet != "needle in a port tab" {
+		t.Errorf("matches %+v, want the port tab's line", got)
+	}
+}
+
+// gatedSearchPane's search waits up to 2s for gate, then finds line 1.
+type gatedSearchPane struct {
+	*fakePane
+	gate, started chan struct{}
+	timedOut      bool
+}
+
+func (p *gatedSearchPane) Search(string, int) ([]vt.Match, bool) {
+	close(p.started)
+	if p.gate != nil {
+		select {
+		case <-p.gate:
+		case <-time.After(2 * time.Second):
+			p.timedOut = true
+		}
+	}
+	return []vt.Match{{Line: 1}}, false
+}
+
+func (p *gatedSearchPane) Text(vt.Selection) string { return "hit" }
+
+// TestSearchAllPanesTogether: a slow pane's scrollback search does not
+// hold back the next pane's, and the batches still come in tab order.
+func TestSearchAllPanesTogether(t *testing.T) {
+	b := &gatedSearchPane{fakePane: &fakePane{}, started: make(chan struct{})}
+	a := &gatedSearchPane{fakePane: &fakePane{}, started: make(chan struct{}), gate: b.started}
+	d := &Daemon{panes: map[string]Pane{"a": a, "b": b}, st: model.State{Panes: []model.Pane{{ID: "a", WorkspaceID: "w"}, {ID: "b", WorkspaceID: "w"}}}}
+	var order []string
+	d.searchAll(context.Background(), proto.SearchAll{Query: "hit"}, func(r proto.SearchAllResult) {
+		for _, m := range r.Matches {
+			order = append(order, m.Pane)
+		}
+	})
+	if a.timedOut {
+		t.Error("pane b's search waited for pane a's")
+	}
+	if !slices.Equal(order, []string{"a", "b"}) {
+		t.Errorf("matches from %v, want a then b", order)
+	}
+}
+
+func TestSearchAllKeepsNewestAtSessionLimit(t *testing.T) {
+	d := searchFixture(t, 2, searchPerPane*2)
+	// One hit followed by full batches leaves one fewer slot than a full pane.
+	d.panes["p0"].(*historyPane).term.Write([]byte("hit once\r\n"))
+	e := d.panes["p1"].(*historyPane).term
+	for i := range searchPerPane {
+		fmt.Fprintf(e, "hit %d\r\n", i)
+	}
+	for i := 2; i <= maxMatches/searchPerPane; i++ {
+		id := fmt.Sprintf("p%d", i)
+		d.st.Panes = append(d.st.Panes, model.Pane{ID: id})
+		d.panes[id] = d.panes["p1"]
+	}
+	var last string
+	var count int
+	d.searchAll(t.Context(), proto.SearchAll{Query: "hit"}, func(r proto.SearchAllResult) {
+		for _, m := range r.Matches {
+			count++
+			last = m.Snippet
+		}
+	})
+	if count != maxMatches || last != "hit 99" {
+		t.Fatalf("got %d matches ending with %q, want %d ending with hit 99", count, last, maxMatches)
+	}
+}
+
+func TestSearchAllWaitsForCancelledPane(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &gatedSearchPane{fakePane: &fakePane{}, started: make(chan struct{}), gate: make(chan struct{})}
+		d := &Daemon{panes: map[string]Pane{"p": p}, st: model.State{Panes: []model.Pane{{ID: "p"}}}}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.searchAll(ctx, proto.SearchAll{Query: "hit"}, func(proto.SearchAllResult) { t.Error("cancelled search emitted results") })
+		}()
+		<-p.started
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Error("search returned while pane was still searching")
+		default:
+		}
+		close(p.gate)
+		<-done
+	})
 }

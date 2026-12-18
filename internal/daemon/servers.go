@@ -48,7 +48,7 @@ type serverScan struct {
 // out. A Codex app-server that several Codex TUIs share runs every turn's
 // commands outside the panes, so its servers go to the one Codex pane
 // whose folder holds theirs.
-func (d *Daemon) scanServers() serverScan {
+func (d *Daemon) scanServers(t ports.Table) serverScan {
 	type paneRoot struct {
 		tab, cwd string
 		fg       int
@@ -97,9 +97,12 @@ func (d *Daemon) scanServers() serverScan {
 	if len(prs) == 0 && len(roots) == 0 {
 		return out
 	}
-	t, err := procTable()
-	if err != nil {
-		return out
+	if t == nil {
+		var err error
+		t, err = procTable()
+		if err != nil {
+			return out
+		}
 	}
 	out.table = t
 	self := os.Getpid()
@@ -238,10 +241,25 @@ func within(dir, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+type processSnapshot struct {
+	at    time.Time
+	table ports.Table
+}
+
 // checkServers sets State.Servers from a scan, and sends a change only when
 // some tab's servers changed.
 func (d *Daemon) checkServers() {
-	got := d.scanServers().servers
+	// Consume a recent load sample once. Stops always rescan the live tree.
+	var table ports.Table
+	if s := d.o.loadSampler; s != nil {
+		if snap := s.snapshot.Swap(nil); snap != nil && time.Since(snap.at) < time.Second {
+			table = snap.table
+		}
+	}
+	d.publishServers(d.scanServers(table).servers)
+}
+
+func (d *Daemon) publishServers(got map[string][]model.Server) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	maps.DeleteFunc(got, func(id string, _ []model.Server) bool { return d.workspace(id) == nil }) // closed while scanned
@@ -271,13 +289,13 @@ func (d *Daemon) serverStop(ctx context.Context, m proto.ServerStop) proto.Serve
 		out.Err = "Stopping a server needs Linux or macOS"
 		return out
 	}
-	scan := d.scanServers()
+	scan := d.scanServers(nil)
 	listed := slices.ContainsFunc(scan.servers[m.Workspace], func(s model.Server) bool {
 		return s.PID == m.PID && slices.Contains(s.Ports, m.Port)
 	})
 	if !listed {
 		if _, ok := scan.table[m.PID]; !ok && m.PID > 0 {
-			d.checkServers()
+			d.publishServers(d.scanServers(nil).servers)
 			return out // already gone
 		}
 		out.Err = "pitwall no longer finds that server in this tab"
@@ -310,6 +328,6 @@ func (d *Daemon) serverStop(ctx context.Context, m proto.ServerStop) proto.Serve
 		}
 	}
 	out.Running = procRunning(m.PID)
-	d.checkServers() // the panel drops it now, not on the next poll
+	d.publishServers(d.scanServers(nil).servers) // the panel drops it now, not on the next poll
 	return out
 }

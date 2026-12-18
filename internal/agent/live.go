@@ -20,7 +20,8 @@ type Live struct {
 	Rows []string
 	Top  bool
 	// Cells are Rows' cells, row for row, cut the same way: what
-	// LiveMarkdown reads the reply's markdown back from.
+	// LiveMarkdown reads the reply's markdown back from. Treat them as
+	// read-only, as they may share the screen snapshot.
 	Cells [][]vt.Cell
 	// Width is the columns a row of the block's text wraps at.
 	Width    int
@@ -210,24 +211,39 @@ func isNotice(row []vt.Cell) bool {
 // of a wide character and the blank cells at the end left out, so it
 // lines up rune for rune with rowText.
 func rowCellsFrom(g vt.Grid, y, n int) []vt.Cell {
-	var out []vt.Cell
-	for x := range g.Cols {
-		c := g.At(x, y)
-		switch {
-		case c.Width == 0:
-			continue
-		case n > 0:
+	row := g.Cells[y*g.Cols : (y+1)*g.Cols]
+	for len(row) > 0 && n > 0 {
+		if row[0].Width != 0 {
 			n--
-			continue
-		case c.Content == "":
-			c.Content = " "
 		}
-		out = append(out, c)
+		row = row[1:]
 	}
-	for len(out) > 0 && out[len(out)-1].Content == " " {
-		out = out[:len(out)-1]
+	for len(row) > 0 {
+		c := row[len(row)-1]
+		if c.Width != 0 && c.Content != "" && c.Content != " " {
+			break
+		}
+		row = row[:len(row)-1]
 	}
-	return out
+	// Most rows already have one cell per grapheme.
+	for i, c := range row {
+		if c.Width != 0 && c.Content != "" {
+			continue
+		}
+		out := make([]vt.Cell, i, len(row))
+		copy(out, row[:i])
+		for _, c := range row[i:] {
+			if c.Width == 0 {
+				continue
+			}
+			if c.Content == "" {
+				c.Content = " "
+			}
+			out = append(out, c)
+		}
+		return out
+	}
+	return row[:len(row):len(row)]
 }
 
 // agyRun is an Antigravity call row while its command runs.

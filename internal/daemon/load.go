@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/logs"
@@ -221,6 +222,7 @@ type paneLoadOwner struct {
 // loadSampler keeps CPU counter state, sustained-CPU tracking and optional
 // detail readers across ticks.
 type loadSampler struct {
+	snapshot    atomic.Pointer[processSnapshot]
 	readStat    func() (string, error)
 	readMeminfo func() (string, error)
 	readDisk    func() diskUsage

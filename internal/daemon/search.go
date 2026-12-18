@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/flow"
@@ -14,6 +16,9 @@ import (
 // Keep broad queries bounded while still searching every pane. The palette
 // tells the user to narrow the query when a source has more matches.
 const searchPerPane = 100
+
+// searchWorkers is how many panes' scrollback one search reads at once.
+const searchWorkers = 8
 
 type searchPane struct {
 	meta model.Pane
@@ -42,7 +47,38 @@ func (d *Daemon) searchAll(ctx context.Context, q proto.SearchAll, emit func(pro
 			emit(proto.SearchAllResult{ID: q.ID, Matches: matches})
 		}
 	}
-	for _, p := range panes {
+	// Each scrollback search holds its pane's lock and none other, so the
+	// panes search side by side; their batches still go out in tab order.
+	type found struct {
+		lines []vt.SearchLine
+		more  bool
+		done  chan struct{}
+	}
+	res := make([]found, len(panes))
+	for i := range res {
+		res[i].done = make(chan struct{})
+	}
+	sctx, stop := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	var next atomic.Int64
+	defer workers.Wait()
+	defer stop()
+	for range min(searchWorkers, len(panes)) {
+		if sctx.Err() != nil {
+			return
+		}
+		workers.Go(func() {
+			for sctx.Err() == nil {
+				i := int(next.Add(1) - 1)
+				if i >= len(panes) {
+					return
+				}
+				res[i].lines, res[i].more = searchHistory(sctx, panes[i].pane, q.Query, searchPerPane)
+				close(res[i].done)
+			}
+		})
+	}
+	for i, p := range panes {
 		if ctx.Err() != nil {
 			return
 		}
@@ -50,7 +86,15 @@ func (d *Daemon) searchAll(ctx context.Context, q proto.SearchAll, emit func(pro
 			more = true
 			break
 		}
-		matches, extra := searchHistory(ctx, p.pane, q.Query, min(searchPerPane, maxMatches-total))
+		select {
+		case <-res[i].done:
+		case <-ctx.Done():
+			return
+		}
+		matches, extra := res[i].lines, res[i].more
+		if room := maxMatches - total; len(matches) > room {
+			matches, extra = matches[len(matches)-room:], true
+		}
 		more = more || extra
 		batch := make([]proto.SessionMatch, 0, len(matches))
 		now := time.Now()
@@ -63,6 +107,8 @@ func (d *Daemon) searchAll(ctx context.Context, q proto.SearchAll, emit func(pro
 		total += len(batch)
 		send(batch)
 	}
+	stop()
+	workers.Wait()
 	for _, p := range panes {
 		if ctx.Err() != nil {
 			return

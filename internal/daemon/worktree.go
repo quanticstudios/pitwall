@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -229,6 +230,17 @@ func (w *portWatch) CaptureFrame(off int) vt.Frame {
 		ScrollPushed: w.Emulator.ScrollbackPushed(),
 		PromptMarks:  w.HasPromptMarks(),
 	}
+}
+
+// SearchContext forwards session search: pane.Pane finds nothing in an
+// emulator without it.
+func (w *portWatch) SearchContext(ctx context.Context, query string, limit int) ([]vt.SearchLine, bool) {
+	if e, ok := w.Emulator.(interface {
+		SearchContext(context.Context, string, int) ([]vt.SearchLine, bool)
+	}); ok {
+		return e.SearchContext(ctx, query, limit)
+	}
+	return nil, false
 }
 
 // WriteSeq forwards the emulator's write sequence through the port watcher.
