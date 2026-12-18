@@ -676,10 +676,10 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 	doc, gen, imgGen, loading, failed := v.doc, v.gen, v.imgGen, v.loading, v.failed
 	v.mu.Unlock()
 	if v.docGen != gen || v.d.Picture == nil {
-		open := v.d.open
-		v.d.Set(doc)
 		if v.foldPath == v.path {
-			v.d.open = open // a reload keeps the folds as the reader left them
+			v.d.Update(doc)
+		} else {
+			v.d.Set(doc)
 		}
 		v.d.Follow, v.d.Picture, v.docGen, v.foldPath = v.follow, v.pic, gen, v.path
 	}
@@ -790,9 +790,10 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 		v.d.Block(bgtx, th, i)
 		t.Pop()
 	}
-	if had != nil && v.d.focused == nil {
-		// why: the text that had the focus scrolled away or lost it;
-		// the reader takes it back so its keys keep working.
+	if had != nil && v.d.focused == nil && (gtx.Focused(had) || gtx.Focused(nil)) {
+		// why: the text that had the focus scrolled away; the reader
+		// takes it back so its keys keep working, but never from another
+		// widget that took it.
 		gtx.Execute(key.FocusCmd{Tag: &v.tag})
 	}
 	if len(doc) == 0 {

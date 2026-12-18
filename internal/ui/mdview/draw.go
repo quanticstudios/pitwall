@@ -131,6 +131,14 @@ func (d *Doc) Set(b []Block) {
 	d.sums, d.open, d.folds, d.sels, d.copies = nil, nil, nil, nil, nil
 }
 
+// Update is Set for the same document reloaded or still streaming: it
+// keeps the folds the reader opened or shut.
+func (d *Doc) Update(b []Block) {
+	open := d.open
+	d.Set(b)
+	d.open = open
+}
+
 // Blocks are the blocks drawn.
 func (d *Doc) Blocks() []Block { return d.blocks }
 
