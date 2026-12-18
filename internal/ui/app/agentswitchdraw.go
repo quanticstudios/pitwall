@@ -10,15 +10,20 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
+	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// agentDraw is the agent switcher's pointer tags.
-type agentDraw struct{ backdrop, card int }
+// agentDraw is the agent switcher's pointer tags and its rows' clicks.
+type agentDraw struct {
+	backdrop, card int
+	rows           []widget.Clickable
+}
 
 // drawAgentSwitcher draws the agent switcher over a dimmed window once its
 // chord is held past agentListDelay: the agent tabs most recent first, the
@@ -52,6 +57,18 @@ func (u *ui) drawAgentSwitcher(gtx gl.Context, st *model.State) {
 		}
 	}
 
+	if len(u.agentDraw.rows) < len(rows) {
+		u.agentDraw.rows = make([]widget.Clickable, len(rows))
+	}
+	for i := range rows {
+		for u.agentDraw.rows[i].Clicked(gtx) {
+			s.close()
+			u.nav.selectWorkspace(st, rows[i].ID, "")
+			gtx.Execute(op.InvalidateCmd{})
+			return
+		}
+	}
+
 	size := gtx.Constraints.Max
 	pad, rowH, gap, footH := gtx.Dp(16), gtx.Dp(52), gtx.Dp(4), gtx.Dp(44)
 	tc, tsz := textCall(gtx, th, semibold(th.UIFont), th.Sp(theme.Title), th.Fg, "Agents")
@@ -82,7 +99,12 @@ func (u *ui) drawAgentSwitcher(gtx gl.Context, st *model.State) {
 			continue
 		}
 		o := op.Offset(image.Pt(pad, ry)).Push(gtx.Ops)
-		u.agentRow(gtx, st, ws, image.Pt(listW, rowH))
+		rg := gtx
+		rg.Constraints = gl.Exact(image.Pt(listW, rowH))
+		kit.Clickable(rg, &u.agentDraw.rows[i], func(gtx gl.Context) gl.Dimensions {
+			u.agentRow(gtx, st, ws, image.Pt(listW, rowH))
+			return gl.Dimensions{Size: image.Pt(listW, rowH)}
+		})
 		o.Pop()
 	}
 	if sel >= 0 {
@@ -95,7 +117,7 @@ func (u *ui) drawAgentSwitcher(gtx gl.Context, st *model.State) {
 
 	paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Fg, 0.08), clip.Rect{Min: image.Pt(1, h-footH), Max: image.Pt(w-1, h-footH+1)}.Op())
 	o = op.Offset(image.Pt(pad, h-footH)).Push(gtx.Ops)
-	u.drawHints(gtx, footH, [][2]string{{"Tab", "down"}, {"Shift+Tab", "up"}, {"Let go of " + modName(s.mods), "switch"}, {"Esc", "cancel"}})
+	u.drawHints(gtx, footH, [][2]string{{"Tab ↓", "down"}, {"Shift+Tab ↑", "up"}, {"Let go of " + modName(s.mods), "switch"}, {"Esc", "cancel"}})
 	o.Pop()
 }
 

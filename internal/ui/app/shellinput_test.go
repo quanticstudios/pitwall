@@ -537,3 +537,58 @@ func TestZoomChipUnzooms(t *testing.T) {
 		t.Fatal("a click on the fullscreen chip left the pane fullscreen")
 	}
 }
+
+// TestAgentSwitcherArrowsAndClicks: Up and Down move the agent switcher's
+// highlight as Shift+Tab and Tab do, and a click on a row goes to it.
+func TestAgentSwitcherArrowsAndClicks(t *testing.T) {
+	h := newRouterUI(t)
+	ids := []string{"w1", "w1b", "w1c"}
+	h.u.nav.agents = agentSwitcher{ids: ids, mods: key.ModCtrl, openedAt: time.Now().Add(-time.Second)}
+	h.keys(press(key.NameDownArrow, key.ModCtrl))
+	if h.u.nav.agents.sel != 1 {
+		t.Fatalf("Down: highlight %d, want 1", h.u.nav.agents.sel)
+	}
+	h.keys(press(key.NameUpArrow, key.ModCtrl), press(key.NameUpArrow, key.ModCtrl))
+	if h.u.nav.agents.sel != 2 {
+		t.Fatalf("Up twice from 1: highlight %d, want 2 (wrapped)", h.u.nav.agents.sel)
+	}
+	h.frame()
+	if len(h.u.agentDraw.rows) < 3 {
+		t.Fatalf("%d clickable rows, want 3", len(h.u.agentDraw.rows))
+	}
+	h.u.agentDraw.rows[1].Click()
+	h.frame()
+	h.frame()
+	if h.u.nav.agents.isOpen() || h.u.nav.workspace != "w1b" {
+		t.Fatalf("click on row 1: open %v, at %s; want closed at w1b", h.u.nav.agents.isOpen(), h.u.nav.workspace)
+	}
+}
+
+// TestAddFolderMatchClick: a click on a folder the Add folder dialog
+// lists completes the path to it and lists its own folders.
+func TestAddFolderMatchClick(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"alpha", "beta", filepath.Join("beta", "inner")} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newRouterUI(t)
+	m := &h.u.modal
+	m.open(modalAddProject, "")
+	in := dir + string(filepath.Separator)
+	m.path.SetText(in)
+	m.matches = dirMatches(in)
+	h.frame()
+	if len(m.matches) != 2 {
+		t.Fatalf("matches %v", m.matches)
+	}
+	m.matchBtn[1].Click()
+	h.frame()
+	if got, want := m.path.Text(), in+"beta/"; got != want {
+		t.Fatalf("path %q, want %q", got, want)
+	}
+	if len(m.matches) != 1 || m.matches[0] != "inner" {
+		t.Fatalf("matches after the click: %v", m.matches)
+	}
+}

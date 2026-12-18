@@ -73,6 +73,7 @@ type modal struct {
 	path              widget.Editor
 	pathErr           string
 	matches           []string // directories completing the path field
+	matchBtn          [maxDirMatches]widget.Clickable
 	wt                worktreeForm
 
 	backdrop, body int       // tags: the click-outside catcher, the dialog's own area
@@ -496,17 +497,34 @@ func (u *ui) addProjectBody(gtx gl.Context) gl.Dimensions {
 			return para(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, "Tab completes a folder name. Enter adds it.")
 		}))
 	}
+	for i := range min(len(m.matches), maxDirMatches) {
+		for m.matchBtn[i].Clicked(gtx) {
+			done := pathHead(m.path.Text()) + m.matches[i] + "/"
+			m.path.SetText(done)
+			n := utf8.RuneCountInString(done)
+			m.path.SetCaret(n, n)
+			m.matches, m.pathErr = dirMatches(done), ""
+			gtx.Execute(key.FocusCmd{Tag: &m.path})
+			break
+		}
+	}
 	if len(m.matches) > 0 {
 		kids = append(kids, gl.Rigid(gl.Spacer{Height: 8}.Layout))
 		for i, name := range m.matches {
-			if i == 6 {
+			if i == maxDirMatches {
 				kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 					return para(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, "and more")
 				}))
 				break
 			}
 			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-				return para(gtx, th, th.MonoFont, th.Sp(theme.Small), theme.Mix(th.Surface, th.Fg, 0.8), name+"/")
+				return kit.Clickable(gtx, &m.matchBtn[i], func(gtx gl.Context) gl.Dimensions {
+					c := theme.Mix(th.Surface, th.Fg, 0.8)
+					if m.matchBtn[i].Hovered() {
+						c = th.Fg
+					}
+					return para(gtx, th, th.MonoFont, th.Sp(theme.Small), c, name+"/")
+				})
 			}))
 		}
 	}
@@ -754,6 +772,14 @@ func dirMatches(in string) []string {
 // completePath is Tab in the path field: a single match completes to it with
 // a trailing slash, several extend to their common prefix. It keeps "~" as
 // typed and returns the matches left.
+// maxDirMatches is how many folders the Add folder dialog lists.
+const maxDirMatches = 6
+
+// pathHead is in up to and including its last separator.
+func pathHead(in string) string {
+	return in[:strings.LastIndexAny(in, `/`+string(filepath.Separator))+1]
+}
+
 func completePath(in string) (string, []string) {
 	if in == "~" {
 		in = "~/"
@@ -762,7 +788,7 @@ func completePath(in string) (string, []string) {
 	if len(matches) == 0 {
 		return in, nil
 	}
-	head := in[:strings.LastIndexAny(in, `/`+string(filepath.Separator))+1]
+	head := pathHead(in)
 	if len(matches) == 1 {
 		done := head + matches[0] + "/"
 		return done, dirMatches(done)

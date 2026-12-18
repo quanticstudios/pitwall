@@ -126,8 +126,10 @@ func (n *nav) agentKey(st *model.State, e key.Event) bool {
 		return false
 	case e.Name == key.NameTab && e.Modifiers&key.ModShift != 0:
 		s.step(-1)
-	case e.Name == key.NameTab:
+	case e.Name == key.NameTab, e.Name == key.NameDownArrow:
 		s.step(1)
+	case e.Name == key.NameUpArrow:
+		s.step(-1)
 	case e.Name == key.NameEscape:
 		s.close()
 		n.swallow = e.Name // its release must not reach the pane
