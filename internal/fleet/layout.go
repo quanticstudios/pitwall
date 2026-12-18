@@ -183,16 +183,7 @@ func Layout(g Graph, o Options) Diagram {
 		}
 	}
 	cx, prX, baseX := d.stageX[StageClaimed], d.stageX[StagePR], d.stageX[StageMerged]
-	visible := func(y0, y1 float32) bool { return o.Bottom == 0 || y1 > o.Top && y0 < o.Bottom }
-	pathVisible := func(path []Point) bool {
-		for i := 1; i < len(path); i++ {
-			a, b := path[i-1].Y, path[i].Y
-			if visible(min(a, b), max(a, b)) {
-				return true
-			}
-		}
-		return false
-	}
+	view := yRange{o.Top, o.Bottom}
 	rail := func(y float32) []Point { return []Point{{baseX - joinRise, y}, {baseX, y - joinRise}} }
 	// The ticket column is as wide as the widest ticket, so titles line up.
 	ticketW := float32(0)
@@ -216,7 +207,7 @@ func Layout(g Graph, o Options) Diagram {
 				h.PR = gr.Ring.PR
 			}
 			h.Box = Rect{Point{hx, y}, Point{hx + measure(h.Text), y + 18}}
-			if visible(h.Box.Min.Y, h.Box.Max.Y) {
+			if view.box(h.Box) {
 				d.Headers = append(d.Headers, h)
 			}
 			// A ring without a direct lane needs its own row before its children.
@@ -298,8 +289,7 @@ func Layout(g Graph, o Options) Diagram {
 					paths = append(paths, rb.Tail)
 				}
 				d.anchor["ring:"+rg.Branch] = at
-				if visible(at.Y-hitHalf, rb.Label.Max.Y) || pathVisible(rb.Tail) ||
-					rb.HasBar && visible(rb.Bar[0].Y, rb.Bar[1].Y) {
+				if view.ring(rb) {
 					d.Rings = append(d.Rings, rb)
 				}
 			}
@@ -327,7 +317,7 @@ func Layout(g Graph, o Options) Diagram {
 				case StageQueued:
 					d.anchor[l.ID] = Point{cx, ly}
 				}
-				if !visible(lb.Hit.Min.Y, lb.Hit.Max.Y) && !pathVisible(lb.Path) {
+				if !view.lane(lb) {
 					continue
 				}
 				band := Rect{Point{cx - faceLeft, top - 2}, Point{d.Width, top + 17}}
@@ -356,7 +346,7 @@ func Layout(g Graph, o Options) Diagram {
 			at := Point{84, atY}
 			n := Node{ID: id, Name: name, At: at, Box: Rect{Point{12, atY - nodeHalfH}, Point{156, atY + nodeHalfH}}}
 			d.anchor[id] = Point{156, atY}
-			if visible(n.Box.Min.Y, n.Box.Max.Y) {
+			if view.box(n.Box) {
 				d.Nodes = append(d.Nodes, n)
 			}
 		}
@@ -385,6 +375,62 @@ func Layout(g Graph, o Options) Diagram {
 		d.Height = max(d.Height, pitY+nodeHalfH+14)
 	}
 	return d
+}
+
+type yRange struct{ top, bottom float32 }
+
+func (v yRange) visible(y0, y1 float32) bool {
+	return v.bottom == 0 || y1 > v.top && y0 < v.bottom
+}
+
+func (v yRange) box(b Rect) bool { return v.visible(b.Min.Y, b.Max.Y) }
+
+func (v yRange) path(path []Point) bool {
+	for i := 1; i < len(path); i++ {
+		a, b := path[i-1].Y, path[i].Y
+		if v.visible(min(a, b), max(a, b)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (v yRange) ring(r RingBox) bool {
+	return v.visible(r.At.Y-hitHalf, r.Label.Max.Y) || v.path(r.Tail) ||
+		r.HasBar && v.visible(r.Bar[0].Y, r.Bar[1].Y)
+}
+
+func (v yRange) lane(l LaneBox) bool { return v.box(l.Hit) || v.path(l.Path) }
+
+// Clip is d as Layout places it with Options.Top and Bottom set to top and
+// bottom: the headers, rings, lanes and nodes that reach into the window.
+// It shares the kept items' paths with d; rails are copied.
+func (d Diagram) Clip(top, bottom float32) Diagram {
+	view := yRange{top, bottom}
+	out := d
+	out.Rails = slices.Clone(d.Rails)
+	out.Headers, out.Lanes, out.Rings, out.Nodes = nil, nil, nil, nil
+	for _, h := range d.Headers {
+		if view.box(h.Box) {
+			out.Headers = append(out.Headers, h)
+		}
+	}
+	for _, rb := range d.Rings {
+		if view.ring(rb) {
+			out.Rings = append(out.Rings, rb)
+		}
+	}
+	for _, lb := range d.Lanes {
+		if view.lane(lb) {
+			out.Lanes = append(out.Lanes, lb)
+		}
+	}
+	for _, n := range d.Nodes {
+		if view.box(n.Box) {
+			out.Nodes = append(out.Nodes, n)
+		}
+	}
+	return out
 }
 
 // StageX is the x of a stage's station; Merged is the base rail.

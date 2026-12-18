@@ -155,7 +155,8 @@ type Transcript struct {
 	drawn  []*widget.Selectable
 	// drawnWas is the frame before's drawn, kept for its array
 	drawnWas []*widget.Selectable
-	span     textSel     // the selection, see selection.go
+	span     textSel // the selection, see selection.go
+	paints   paintCache
 	size     image.Point // the transcript's, in the last frame
 
 	answer       map[string]*[3]widget.Clickable // per pending approval, one per decisions entry
@@ -968,6 +969,7 @@ func (t *Transcript) layoutChat(gtx layout.Context, th *theme.Theme, s *session.
 	prev := t.drawn
 	t.now, t.live, t.wakeAt, t.laid, t.drawn, t.drawnWas, t.size = gtx.Now, false, time.Time{}, 0, t.drawnWas[:0], prev, size
 	t.frame++
+	t.paints.sweep(t.frame)
 	t.settle(gtx, s)
 	t.findUpdate(gtx, s)
 	if t.aideBtn.Clicked(gtx) && aide {

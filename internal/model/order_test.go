@@ -71,3 +71,13 @@ func TestOrderedWorkers(t *testing.T) {
 		t.Fatalf("Root of a worker's worker: %q, want orch", r)
 	}
 }
+
+func TestOrderedEmptySessionReturnsNil(t *testing.T) {
+	s := State{
+		Sessions:   []Session{{ID: "empty"}, {ID: "other"}},
+		Workspaces: []Workspace{{ID: "a", SessionID: "other"}},
+	}
+	if got := s.Ordered("empty"); got != nil {
+		t.Fatalf("Ordered(empty) = %#v, want nil", got)
+	}
+}
