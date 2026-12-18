@@ -1566,9 +1566,6 @@ func (t *Transcript) keys(gtx layout.Context) {
 	for _, n := range "123456789" {
 		fs = append(fs, key.Filter{Name: key.Name(string(n))})
 	}
-	if t.keyReq != "" && !t.keyPlan { // only here: typed in the composer, a y starts a prompt
-		fs = append(fs, key.Filter{Name: "Y"}, key.Filter{Name: "A"}, key.Filter{Name: "N"})
-	}
 	for {
 		ev, ok := gtx.Event(fs...)
 		if !ok {

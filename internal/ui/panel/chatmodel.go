@@ -184,19 +184,12 @@ type keyAction struct {
 
 // actionFor maps key name to an answer. An approval waiting takes 1, 2
 // and 3, or 1 and 2 when its prompt offers no Allow for this session
-// (noSession), as its card numbers them, and Y, A and N for the same
-// answers; else a question takes its option numbers, one more for the
-// free-text row, and Enter.
+// (noSession), as its card numbers them; else a question takes its
+// option numbers, one more for the free-text row, and Enter.
 func actionFor(name string, approval, noSession bool, options int) (keyAction, bool) {
 	no := keyAction{option: -1}
 	if approval {
 		switch {
-		case name == "Y":
-			return keyAction{decision: "allow", option: -1}, true
-		case name == "A" && !noSession:
-			return keyAction{decision: "allow-session", option: -1}, true
-		case name == "N":
-			return keyAction{decision: "deny", option: -1}, true
 		case noSession && name == "2":
 			return keyAction{decision: "deny", option: -1}, true
 		case noSession && name == "3":

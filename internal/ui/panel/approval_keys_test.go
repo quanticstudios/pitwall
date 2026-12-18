@@ -58,43 +58,6 @@ func TestApprovalKeycapsOnKeyCard(t *testing.T) {
 	}
 }
 
-// TestApprovalLetterKeys: y allows, a allows for the session, n opens the
-// reason field, as 1, 2 and 3 do, while nothing holds the keys; a card
-// without Allow for session takes no a.
-func TestApprovalLetterKeys(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		k         key.Name
-		noSession bool
-		want      string // the decision sent, "" for none
-		reason    bool   // opened the reason field
-	}{
-		{"y allows", "Y", false, "allow", false},
-		{"a allows for the session", "A", false, "allow-session", false},
-		{"n opens the reason field", "N", false, "", true},
-		{"a without session does nothing", "A", true, "", false},
-		{"n without session opens the reason field", "N", true, "", true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			ap := bashApproval("r1", "ls")
-			ap.NoSession = c.noSession
-			f := &approvalFrames{s: &session.Snapshot{SessionID: "chat", SessionState: session.StateWaiting, PendingApprovals: []session.Approval{ap}}}
-			f.frame()
-			f.press(c.k)
-			got := f.tr.Answers()
-			switch {
-			case c.want == "" && len(got) != 0:
-				t.Fatalf("%s answered %+v", c.k, got)
-			case c.want != "" && (len(got) != 1 || got[0].Decision != c.want):
-				t.Fatalf("%s answered %+v, want %s", c.k, got, c.want)
-			}
-			if open := f.tr.reasons["r1"] != nil; open != c.reason {
-				t.Fatalf("%s: reason field open %v, want %v", c.k, open, c.reason)
-			}
-		})
-	}
-}
-
 // TestApprovalInFlight: an answered request reads as on its way until
 // the chat no longer lists it as pending.
 func TestApprovalInFlight(t *testing.T) {
