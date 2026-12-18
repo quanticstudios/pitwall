@@ -73,9 +73,14 @@ func (a *App) machinesLayout(gtx C) {
 			break
 		}
 		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-			if v.menu != "" {
+			switch {
+			case v.menu != "":
 				v.menu = ""
-			} else {
+			case v.armed != "":
+				v.armed = ""
+			case v.expanded != "":
+				v.expanded = ""
+			default:
 				leave = true
 			}
 		}
