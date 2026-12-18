@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ports"
 )
 
 // Adapted from sector: procs/procs_linux.go
@@ -106,12 +107,13 @@ func (s *loadProcScanner) scan(owners map[int]paneLoadOwner, threads int) []mode
 	next := make(map[loadProcKey]loadProcSeen, len(s.seen))
 	ps := make([]*loadProc, 0, len(ents))
 	page := uint64(os.Getpagesize())
+	buf := make([]byte, 1024)
 	for _, e := range ents {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil {
 			continue
 		}
-		p, ticks, ok := readLoadProcStat(pid)
+		p, ticks, ok := readLoadProcStat(pid, buf)
 		if !ok {
 			continue
 		}
@@ -370,8 +372,8 @@ func findLoadGitRepo(dir string) string {
 	}
 }
 
-func readLoadProcStat(pid int) (*loadProc, uint64, bool) {
-	b, err := os.ReadFile(procRoot + "/" + strconv.Itoa(pid) + "/stat")
+func readLoadProcStat(pid int, buf []byte) (*loadProc, uint64, bool) {
+	b, err := ports.ReadProcFile(procRoot+"/"+strconv.Itoa(pid)+"/stat", buf)
 	if err != nil {
 		return nil, 0, false
 	}

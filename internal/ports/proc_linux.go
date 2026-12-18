@@ -1,9 +1,11 @@
 package ports
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // procRoot is where procfs is mounted; tests point it at a fake tree.
@@ -19,12 +21,13 @@ func Procs() (Table, error) {
 		return nil, err
 	}
 	t := Table{}
+	buf := make([]byte, 1024)
 	for _, e := range ents {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || pid <= 0 {
 			continue
 		}
-		b, err := os.ReadFile(procRoot + "/" + e.Name() + "/stat")
+		b, err := ReadProcFile(procRoot+"/"+e.Name()+"/stat", buf)
 		if err != nil {
 			continue // it exited
 		}
@@ -108,4 +111,37 @@ func Running(pid int) bool {
 	}
 	_, ok := parseStat(pid, string(b))
 	return ok
+}
+
+// ReadProcFile is the file at path, read into buf when it fits: an open,
+// one read and a close. os.ReadFile also stats the file, offers it to the
+// poller and reads again to see EOF, twice the system calls, which a scan
+// of every process pays per file. A procfs file gives all it has in its
+// first read; one that fills buf is read again whole. The result may
+// share buf's array.
+func ReadProcFile(path string, buf []byte) ([]byte, error) {
+	var fd int
+	var err error
+	for {
+		if fd, err = syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0); !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	var n int
+	for {
+		if n, err = syscall.Read(fd, buf); !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	syscall.Close(fd)
+	switch {
+	case err != nil:
+		return nil, &os.PathError{Op: "read", Path: path, Err: err}
+	case n == len(buf):
+		return os.ReadFile(path)
+	}
+	return buf[:n], nil
 }
