@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Terminal: panes parse agent output with about 89% fewer allocations and about 16% less CPU. Repeated characters share one string, mode switches and erases cost less, and the emulator no longer records which lines changed, which nothing read.
 - Linux and macOS CI shards reuse Go builds from main and share downloaded modules per platform. Windows splits its slowest job into three. The sidebar answer and drag tests reuse their theme and text shaper across frames. The Tools dropdown test tries a coarser grid first to draw fewer frames. (W4-5)
 - Session search now finds scrollback in tabs with ports and searches up to 8 panes at once, a streaming reply's screen read allocates about 70% less, and the Servers and load polls read each process's `/proc` stat with half the system calls.
 - Sidebar: the Inbox view keeps its sections between frames and sorts them again only when the state, the working shelf, a snooze end or a usage-limit reset changes them, which saves about 135 KB and 216 allocations per idle frame. (ENG-3926)
@@ -32,8 +33,6 @@ takes `--dry-run`.
 - Docs: the docs pages' screenshots show pitwall's current look too, and `docs/media/demo/docs/` has the scripts and shot tests that redraw them. (ENG-3947)
 - Docs: the rest of the README images are retaken too, and each one's setup is a script under `docs/media/demo/` that runs in its own HOME, config and Codex folders. (ENG-3947)
 - Rendering: a chat held still redraws its code blocks and other text from the frame before, about 6 times faster with code in view. Each window frame orders the sidebar's tabs without copying every tab three times (about 67 KB less per frame), and the fleet map lays itself out once a frame instead of twice.
-- Terminal: panes parse agent output with about 89% fewer allocations and about 15% less CPU. Repeated characters share one string, mode switches and erases cost less, and the emulator no longer records which lines changed, which nothing read.
-- Terminal: panes parse agent output with about 89% fewer allocations and about 16% less CPU. Repeated characters share one string, mode switches and erases cost less, and the emulator no longer records which lines changed, which nothing read.
 
 ## v0.6.3
 
