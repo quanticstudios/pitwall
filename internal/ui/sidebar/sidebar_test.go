@@ -486,7 +486,9 @@ func TestHrowShrinkMin(t *testing.T) {
 	if got != 0 {
 		t.Errorf("branch without a min %d wide, want 0", got)
 	}
-	short := func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(min(20, gtx.Constraints.Max.X), 10)} }
+	short := func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(min(20, gtx.Constraints.Max.X), 10)}
+	}
 	if w := hrowFit(gtx, 10, 0, item{shrink: true, min: 40, w: short}, item{opt: true, w: box(80)}).Size.X; w != 100 {
 		t.Errorf("a short branch reserved more than itself: row %d, want 100", w)
 	}
