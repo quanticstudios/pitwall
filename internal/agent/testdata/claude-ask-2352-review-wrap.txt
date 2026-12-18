@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────
+  Ask  Layout ✔   Theme ✔   Submit
+
+  Layout:  A two-column layout with the navigation on the left and the content
+           filling the rest of the width (Recommended)
+  Theme:   Light (Recommended)
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -34,6 +35,8 @@ func TestReadQuestion(t *testing.T) {
 		{"21339-single", "Email sign-in codes need a sender.", 3, false, true, false, 1, false},
 		{"21339-multi", "Users can sign in with an email code and OAuth.", 2, false, true, false, 2, false},
 		{"21339-review", "Review your answers", 2, false, false, false, 2, true},
+		{"2352-review", "Color:", 2, false, false, false, 3, true},       // 2.1.352: "Header:  answer" rows, no title
+		{"2352-review-wrap", "Layout:", 2, false, false, false, 2, true}, // a long answer wraps under its column
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			g := screenFixture(t, "claude-ask-"+tc.file+".txt")
@@ -86,6 +89,16 @@ func TestReadQuestion(t *testing.T) {
 	if q := ReadQuestion(model.ProviderClaude, screenFixture(t, "claude-ask-3q-review.txt")); q == nil ||
 		!q.Review || q.Index != 3 || q.ReviewAns["Which color?"] != "Blue" || q.ReviewAns["Which toppings?"] != "Cheese, Onion" || q.ReviewAns["Which size?"] != "Medium" {
 		t.Fatalf("3q review: %+v", q)
+	}
+	// Claude Code 2.1.352's review lists "Header:  answer", keyed by the header.
+	if q := ReadQuestion(model.ProviderClaude, screenFixture(t, "claude-ask-2352-review.txt")); q == nil ||
+		!q.Review || q.Index != 3 || q.CanNext || q.Options[0].Label != "Submit answers" || q.Cursor != 0 ||
+		!maps.Equal(q.ReviewAns, map[string]string{"Color": "Blue (Recommended)", "Size": "Medium (Recommended)", "Font": "Serif (Recommended)"}) {
+		t.Fatalf("2.1.352 review: %+v", q)
+	}
+	if q := ReadQuestion(model.ProviderClaude, screenFixture(t, "claude-ask-2352-review-wrap.txt")); q == nil || !q.Review ||
+		!maps.Equal(q.ReviewAns, map[string]string{"Layout": "A two-column layout with the navigation on the left and the content filling the rest of the width (Recommended)", "Theme": "Light (Recommended)"}) {
+		t.Fatalf("2.1.352 wrapped review: %+v", q)
 	}
 	for _, f := range []string{"claude-idle.txt", "claude-permission.txt", "claude-spinner.txt"} {
 		if q := ReadQuestion(model.ProviderClaude, screenFixture(t, f)); q != nil {

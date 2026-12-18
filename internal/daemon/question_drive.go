@@ -261,11 +261,21 @@ func syntheticStep(a *liveAsk, q *agent.Question) int {
 	return clampStep(a.step, n, false)
 }
 
+// reviewAnswer is sq's answer on review page q, or nil when q does not show it.
+func reviewAnswer(q *agent.Question, sq session.Question) []string {
+	// why: Claude Code 2.1.352 lists answers by header, earlier ones by question
+	raw := cmp.Or(q.ReviewAns[sq.Prompt], q.ReviewAns[sq.Header])
+	if raw == "" {
+		return nil
+	}
+	return splitReviewLabels(raw, sq)
+}
+
 func syncLiveAnswers(a *liveAsk, q *agent.Question, step int) {
 	if q.Review {
 		for i, sq := range a.questions {
-			if raw, ok := q.ReviewAns[sq.Prompt]; ok && raw != "" {
-				a.answered[sq.ID] = splitReviewLabels(raw, sq)
+			if ans := reviewAnswer(q, sq); ans != nil {
+				a.answered[sq.ID] = ans
 				if i < len(a.done) {
 					a.done[i] = true
 				}
@@ -545,6 +555,9 @@ func (d *Daemon) driveAnswerStep(id string, p questionPane, prov model.Provider,
 		return errors.New("pick or type an answer first")
 	}
 	q := agent.ReadQuestion(prov, p.Snapshot())
+	if q != nil && q.Review && slices.Equal(reviewAnswer(q, qs[step]), vals) {
+		return nil // why: the TUI already took this answer and moved on, as after a resend
+	}
 	if err := verifyQuestionStep(prov, q, qs, step); err != nil {
 		return err
 	}
@@ -912,6 +925,9 @@ func verifyQuestionStep(prov model.Provider, q *agent.Question, qs []session.Que
 		return nil
 	}
 	shown := cmp.Or(q.StepPrompt, q.Prompt)
+	if q.Review {
+		shown = "Review your answers"
+	}
 	want := qs[step].Prompt
 	return fmt.Errorf("%s is on %q, not %q; stopped without guessing", provLabel(prov), shown, want)
 }

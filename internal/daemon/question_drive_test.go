@@ -34,6 +34,9 @@ type fakeStepTUI struct {
 	read    int
 	review  bool
 	askBar  bool // Claude Code 2.1.339 header bar without ☐/☒ checkboxes
+	// headerReview draws Claude Code 2.1.352: ✔ on answered tabs and a
+	// review of "Header:  answer" rows with no title.
+	headerReview bool
 }
 
 func newFakeStepTUI(p *fakePane, prov model.Provider, qs []session.Question) *fakeStepTUI {
@@ -262,6 +265,9 @@ func (f *fakeStepTUI) drawClaude() []string {
 		h := cmp.Or(q.Header, fmt.Sprintf("Q%d", i+1))
 		if f.askBar {
 			tabs[i] = h
+			if f.headerReview && f.done[i] {
+				tabs[i] += " ✔"
+			}
 			continue
 		}
 		box := "☐"
@@ -280,6 +286,17 @@ func (f *fakeStepTUI) drawClaude() []string {
 		head = "←  " + strings.Join(tabs, "  ") + "  ✔ Submit  →"
 	default:
 		head = " " + strings.Join(tabs, "  ")
+	}
+	if f.page == len(f.qs) && f.headerReview {
+		w := 0
+		for _, q := range f.qs {
+			w = max(w, len(q.Header)+1)
+		}
+		rows := []string{sep, head, ""}
+		for i, q := range f.qs {
+			rows = append(rows, fmt.Sprintf("  %-*s  %s", w, q.Header+":", f.ans[i]))
+		}
+		return append(rows, "", "  "+mark(0)+"1. Submit answers", "  "+mark(1)+"2. Cancel", "", "  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel")
 	}
 	if f.page == len(f.qs) {
 		rows := []string{sep, head, "", "Review your answers", ""}
@@ -781,6 +798,67 @@ func TestPaneAnswerClaudeLiveSteps(t *testing.T) {
 		}
 	}
 	_ = context.Background
+}
+
+// TestPaneAnswerClaude2352Review: Claude Code 2.1.352 reviews answers as
+// "Header:  answer" rows with no title. Answering every step from the card
+// lands there and Submit submits; a step sent again once the TUI shows it
+// answered the same is done, and a different answer still stops.
+func TestPaneAnswerClaude2352Review(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	d.mu.Lock()
+	d.st.Panes[0].Provider = model.ProviderClaude
+	d.st.Activities = []model.Activity{{PaneID: "a", Provider: model.ProviderClaude, State: model.StateAwaitingInput, UpdatedAt: time.Now()}}
+	d.mu.Unlock()
+	qs := threeTestQuestions(false)
+	tui := newFakeStepTUI(f.pane(0), model.ProviderClaude, qs)
+	tui.askBar, tui.headerReview = true, true
+	f.pane(0).mu.Lock()
+	f.pane(0).screen = tui.draw()
+	f.pane(0).mu.Unlock()
+
+	pc, l, ok := d.paneChatOf("a")
+	if !ok {
+		t.Fatal("no pane chat")
+	}
+	pc.mu.Lock()
+	pc.snap.PendingUserInputs = []session.InputRequest{{ID: "ask-1", Questions: qs}}
+	pc.catchUp(l)
+	pc.mu.Unlock()
+	answer := func(step int, val string) error {
+		return d.paneAnswer("a", l, proto.ChatAnswer{Chat: "a", Request: "ask-1", Step: "answer", Target: step, Answers: map[string][]string{qs[step].ID: {val}}})
+	}
+	for i, v := range []string{"Blue", "Cheese", "Large"} {
+		if err := answer(i, v); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+	}
+	pc.mu.Lock()
+	pc.catchUp(l)
+	in := pc.snap.PendingUserInputs
+	pc.mu.Unlock()
+	if tui.page != 3 || len(in) != 1 || in[0].Step == nil || *in[0].Step != 3 ||
+		!reflect.DeepEqual(in[0].Answered, map[string][]string{"color": {"Blue"}, "toppings": {"Cheese"}, "size": {"Large"}}) {
+		t.Fatalf("at review: page %d, %+v", tui.page, in)
+	}
+	// Answers given in the terminal reach the card from the review's rows.
+	fresh := &liveAsk{questions: qs, answered: map[string][]string{}, done: make([]bool, len(qs))}
+	syncLiveAnswers(fresh, agent.ReadQuestion(model.ProviderClaude, f.pane(0).Snapshot()), 3)
+	if !reflect.DeepEqual(fresh.answered, in[0].Answered) || !reflect.DeepEqual(fresh.done, []bool{true, true, true}) {
+		t.Fatalf("review rows: %+v %v", fresh.answered, fresh.done)
+	}
+	if err := answer(2, "Large"); err != nil {
+		t.Fatalf("last step again: %v", err)
+	}
+	if err := answer(2, "Small"); err == nil || !strings.Contains(err.Error(), "stopped without guessing") {
+		t.Fatalf("other answer on review: %v", err)
+	}
+	if err := d.paneAnswer("a", l, proto.ChatAnswer{Chat: "a", Request: "ask-1", Step: "submit", Target: 3}); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if tui.page != -1 || !reflect.DeepEqual(tui.ans, []string{"Blue", "Cheese", "Large"}) {
+		t.Fatalf("final: page %d ans %q", tui.page, tui.ans)
+	}
 }
 
 // TestPaneChatClaude21339MultiQuestionWithHeldFollowUp: a Claude Code 2.1.339

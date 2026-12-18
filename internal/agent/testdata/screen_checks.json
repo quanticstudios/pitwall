@@ -114,5 +114,7 @@
   {"file": "claude-permission-tip.txt", "provider": "claude", "screen": 2, "state": "pending-approval"},
   {"file": "claude-ask-21339-single.txt", "provider": "claude", "screen": 2, "state": "awaiting-input"},
   {"file": "claude-ask-21339-multi.txt", "provider": "claude", "screen": 2, "state": "awaiting-input"},
-  {"file": "claude-ask-21339-review.txt", "provider": "claude", "screen": 2, "state": "awaiting-input"}
+  {"file": "claude-ask-21339-review.txt", "provider": "claude", "screen": 2, "state": "awaiting-input"},
+  {"file": "claude-ask-2352-review.txt", "provider": "claude", "screen": 2, "state": "awaiting-input"},
+  {"file": "claude-ask-2352-review-wrap.txt", "provider": "claude", "screen": 2, "state": "awaiting-input"}
 ]

@@ -64,6 +64,7 @@ var (
 	codexHeaderRe    = regexp.MustCompile(`^Question\s+(\d+)/(\d+)(?:\s+\((\d+)\s+unanswered\))?`)
 	agyHeaderRe      = regexp.MustCompile(`^Question\s+(\d+)/(\d+):\s*(.+)$`)
 	ruleRowRe        = regexp.MustCompile(`^[─━-]{8,}$`)
+	reviewRowRe      = regexp.MustCompile(`^(\S[^:]*):\s{2,}(\S.*)$`)
 )
 
 // ReadQuestion reads Claude Code's, Codex's, or Antigravity's active terminal
@@ -383,9 +384,12 @@ func parseClaudeTabs(line string) []QuestionTab {
 	return tabs
 }
 
+// parseClaudeReview reads the answers on Claude Code's review page: "● <question>"
+// over "→ <answer>" up to 2.1.339, keyed by question; "<header>:  <answer>"
+// from 2.1.352, keyed by header, a long answer wrapping under its column.
 func parseClaudeReview(rows []string) map[string]string {
 	out := map[string]string{}
-	curQ := ""
+	curQ, lastKey := "", ""
 	for _, l := range rows {
 		t := strings.TrimSpace(l)
 		if rest, ok := strings.CutPrefix(t, "● "); ok {
@@ -393,6 +397,13 @@ func parseClaudeReview(rows []string) map[string]string {
 		} else if rest, ok := strings.CutPrefix(t, "→ "); ok && curQ != "" {
 			out[curQ] = strings.TrimSpace(rest)
 			curQ = ""
+		} else if m := reviewRowRe.FindStringSubmatch(t); m != nil && curQ == "" {
+			lastKey = m[1]
+			out[lastKey] = m[2]
+		} else if lastKey != "" && t != "" && strings.HasPrefix(l, "   ") {
+			out[lastKey] += " " + t
+		} else {
+			lastKey = ""
 		}
 	}
 	return out
