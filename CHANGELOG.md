@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- New task: "From issue" now also lists the Linear issues assigned to you when `LINEAR_API_KEY` is set, ahead of the repository's GitHub issues. It shows a spinner while loading, says why it is empty, and names the worktree with Linear's branch name. Logs redact Linear keys.
 - Review: a Split button lays the diff out side by side when it is at least 900 dp wide, Commit steps through the branch's commits one at a time (`[` and `]`), changed words inside a changed line get a stronger tint, and a file marked reviewed folds its diff until it changes again.
 - Chats: answering every question of a Claude Code 2.1.352 question card from pitwall submits it again. Pitwall now reads that version's review screen, which lists each answer as "Header:  answer", so it no longer stops with "stopped without guessing" after the last question. (QREVIEW)
 - Terminal: panes parse agent output with about 89% fewer allocations and about 16% less CPU. Repeated characters share one string, mode switches and erases cost less, and the emulator no longer records which lines changed, which nothing read.

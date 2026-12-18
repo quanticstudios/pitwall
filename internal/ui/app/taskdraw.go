@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"slices"
+	"time"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -18,6 +19,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
+	"github.com/quanticstudios/pitwall/internal/ui/panel"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -363,15 +365,34 @@ func (u *ui) taskBody(gtx gl.Context, field *widget.Editor) gl.Dimensions {
 	if len(t.profile.names) > 1 {
 		kids = append(kids, gap(14), label("Account profile"), gap(6), chips(t.profile.buttons, t.profile.labels, t.profile.picked))
 	}
-	if issues := t.matches(&t.issue); len(t.issueList()) > 0 {
-		kids = append(kids, gap(14), label("From issue"), gap(6), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-			return u.field(gtx, &t.issue, th.UIFont, fieldH, "Pick an open issue by number or title")
+	issues, loading, hint := t.issueState()
+	kids = append(kids, gap(14), label("From issue"), gap(6))
+	switch {
+	case loading:
+		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			sec := float64(gtx.Now.UnixMilli()%3_600_000) / 1000
+			if !anim.Reduced() {
+				gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+			}
+			return gl.Flex{Alignment: gl.Middle}.Layout(gtx,
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions { return panel.Spinner(gtx, gtx.Dp(12), th.Surface, th.Muted, sec) }),
+				gl.Rigid(gl.Spacer{Width: 8}.Layout),
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+					return para(gtx, th, th.UIFont, 12, th.Muted, "Loading issues from GitHub and Linear")
+				}))
+		}))
+	case len(issues) > 0:
+		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return u.field(gtx, &t.issue, th.UIFont, fieldH, "Search open issues by number, key or title")
 		}))
 		if gtx.Focused(&t.issue) {
-			for i, s := range issues {
+			for i, s := range t.matches(&t.issue) {
 				kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions { return u.pickRow(gtx, &t.issueBtn[i], s) }))
 			}
 		}
+	}
+	if hint != "" && !loading {
+		kids = append(kids, gap(6), text(12, th.Muted, hint))
 	}
 	kids = append(kids, gap(14), label("Prompt"), gap(6), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 		d := u.field(gtx, &t.prompt, th.UIFont, gtx.Dp(132), "What should the agent do?")

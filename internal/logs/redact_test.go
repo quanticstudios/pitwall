@@ -17,6 +17,7 @@ func TestRedact(t *testing.T) {
 		"AKIAABCDEFGHIJKLMNOP", "ASIAABCDEFGHIJKLMNOP", "AIza" + strings.Repeat("a", 35),
 		"npm_" + strings.Repeat("a", 36), "eyKabcdefghij.eyabcdefghij.abcdefghij",
 		"ts-" + strings.Repeat("a", 24), "tskey-" + strings.Repeat("a", 16),
+		"lin_api_" + strings.Repeat("a", 40), "lin_oauth_" + strings.Repeat("a", 40),
 	} {
 		if got := Redact(token); got != Redacted {
 			t.Errorf("Redact(%q) = %q", token, got)
