@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -18,8 +19,10 @@ import (
 	"gioui.org/text"
 	fontapi "github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
+	"github.com/go-text/typesetting/fontscan"
 	"golang.org/x/image/math/fixed"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
@@ -283,5 +286,60 @@ func TestDarkUIWeightsDiffer(t *testing.T) {
 			t.Errorf("weight %v is %v wide, not wider than the weight below's %v", w, got, prev)
 		}
 		prev = got
+	}
+}
+
+func TestUsesSystemFontsMatchesNew(t *testing.T) {
+	base, ok := config.Builtin("aide-dark")
+	if !ok {
+		t.Fatal("missing builtin aide-dark theme")
+	}
+	origScan := scanSystemFonts
+	origFonts := sysFonts
+	fontMu.Lock()
+	origCache := fontCache
+	fontMu.Unlock()
+	t.Cleanup(func() {
+		scanSystemFonts = origScan
+		sysOnce = sync.Once{}
+		sysFonts = origFonts
+		fontMu.Lock()
+		fontCache = origCache
+		fontMu.Unlock()
+	})
+
+	cases := []struct {
+		name string
+		font config.Font
+		want bool
+	}{
+		{"zero", config.Font{}, false},
+		{"explicit_defaults", config.Font{UIFamily: config.DefaultUIFamily, MonoFamily: config.DefaultMonoFamily}, false},
+		{"case_folded_defaults", config.Font{UIFamily: "geist", MonoFamily: "jetbrainsmono nerd font"}, false},
+		{"empty_fallback_slice", config.Font{UIFamily: config.DefaultUIFamily, MonoFamily: config.DefaultMonoFamily, MonoFallback: []string{}}, false},
+		{"custom_ui_family", config.Font{UIFamily: "Inter"}, true},
+		{"custom_mono_family", config.Font{MonoFamily: "Fira Code"}, true},
+		{"mono_fallback", config.Font{MonoFallback: []string{"Noto Sans"}}, true},
+		{"empty_fallback_entry", config.Font{MonoFallback: []string{""}}, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := UsesSystemFonts(tc.font); got != tc.want {
+				t.Fatalf("UsesSystemFonts(%+v) = %v, want %v", tc.font, got, tc.want)
+			}
+			var scans int
+			sysOnce = sync.Once{}
+			sysFonts = nil
+			scanSystemFonts = func(*fontscan.FontMap) { scans++ }
+			fontMu.Lock()
+			fontCache = map[string]fontSet{}
+			fontMu.Unlock()
+
+			_, _ = New(base, tc.font)
+			if got := scans > 0; got != tc.want {
+				t.Errorf("New(%+v) system font scans = %d (scanned=%v), want scanned=%v", tc.font, scans, got, tc.want)
+			}
+		})
 	}
 }

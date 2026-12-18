@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Launching `pitwall` to raise an existing window no longer starts the system font scan when a custom `font.ui_family`, `font.mono_family` or `font.mono_fallback` is configured, preventing an early exit from truncating the font index cache. (ENG-3925)
 - Phone: on the Tabs list, an orchestrator's workers fold under its row, collapsed by default. A pill on the row shows how many there are, or how many wait or work, and tapping it shows them. A search still finds a folded worker. Project group rows now count their working tabs too; the "working" pill never showed before.
 - Linux: with `theme = "system"`, a desktop portal that never answers no longer stalls theme resolution. Pitwall gives up after 1 second and treats the scheme as unknown, as it does without a session bus. (ENG-3921)
 - Rendering: content at full opacity (the whole window at rest, settled rows and cards) no longer draws through an offscreen GPU layer, nested fades share layer pages, styled text found in the layout cache allocates nothing, contrast checks use a lookup table, and terminal panes parse link text only on the hovered row and cap their glyph cache.
