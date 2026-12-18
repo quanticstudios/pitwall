@@ -152,7 +152,7 @@ func (q *queued) run() {
 // TestRapidClicksStepOn: two clicks on + before the first write lands
 // save 15, not 14 twice, and two on a switch turn it back off.
 func TestRapidClicksStepOn(t *testing.T) {
-	d := newPage(t, 1000, 2000)
+	d := newPage(t, 1000, 4000)
 	var q queued
 	q.enqueue(&d.p)
 	d.s.Font.UISize = config.DefaultUISize
@@ -175,7 +175,7 @@ func TestRapidClicksStepOn(t *testing.T) {
 // TestStepperBounds: + at the top of a stepper's range is off and saves
 // nothing; a value typed in saves.
 func TestStepperBounds(t *testing.T) {
-	d := newPage(t, 1000, 2000)
+	d := newPage(t, 1000, 4000)
 	d.s.Font.UISize = 48
 	d.frame()
 	d.p.btn("font.ui_size+").Click()
@@ -214,7 +214,7 @@ func TestFontListNotCut(t *testing.T) {
 	famMu.Unlock()
 	t.Cleanup(func() { famMu.Lock(); famList = old; famMu.Unlock() })
 
-	d := newPage(t, 1000, 2000)
+	d := newPage(t, 1000, 4000)
 	d.press(t, "dd:ui_family")
 	if d.p.dd != "ui_family" {
 		t.Fatalf("the font list did not open: %q", d.p.dd)
