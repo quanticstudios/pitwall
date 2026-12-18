@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.6.3
 
 - Launching `pitwall` to raise an existing window no longer starts the system font scan when a custom `font.ui_family`, `font.mono_family` or `font.mono_fallback` is configured, preventing an early exit from truncating the font index cache. (ENG-3925)
 - Phone: on the Tabs list, an orchestrator's workers fold under its row, collapsed by default. A pill on the row shows how many there are, or how many wait or work, and tapping it shows them. A search still finds a folded worker. Project group rows now count their working tabs too; the "working" pill never showed before.
