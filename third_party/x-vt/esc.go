@@ -7,7 +7,8 @@ import (
 // handleEsc handles an escape sequence.
 func (e *Emulator) handleEsc(cmd ansi.Cmd) {
 	e.flushGrapheme() // Flush any pending grapheme before handling ESC sequences.
-	if !e.handlers.handleEsc(int(cmd)) {
+	// pitwall: building str allocated with no logger
+	if !e.handlers.handleEsc(int(cmd)) && e.logger != nil {
 		var str string
 		if inter := cmd.Intermediate(); inter != 0 {
 			str += string(inter) + " "

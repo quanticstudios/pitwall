@@ -14,7 +14,7 @@ func (e *Emulator) handleMode(params ansi.Params, set, isAnsi bool) {
 			continue
 		}
 
-		var mode ansi.Mode = ansi.DECMode(param)
+		mode := decMode(param) // pitwall: was ansi.DECMode(param), boxed on every call
 		if isAnsi {
 			mode = ansi.ANSIMode(param)
 		}
@@ -32,6 +32,54 @@ func (e *Emulator) handleMode(params ansi.Params, set, isAnsi bool) {
 
 		e.setMode(mode, setting)
 	}
+}
+
+// pitwall: decMode returns DEC mode n as an ansi.Mode. Converting a number of
+// 256 or more to the interface allocates, and programs set modes such as
+// synchronized output (2026) on every frame. The modes this emulator knows
+// convert from constants instead, which the compiler stores statically.
+func decMode(n int) ansi.Mode {
+	switch n {
+	case 1000:
+		return ansi.ModeMouseNormal
+	case 1001:
+		return ansi.ModeMouseHighlight
+	case 1002:
+		return ansi.ModeMouseButtonEvent
+	case 1003:
+		return ansi.ModeMouseAnyEvent
+	case 1004:
+		return ansi.ModeFocusEvent
+	case 1005:
+		return ansi.ModeMouseExtUtf8
+	case 1006:
+		return ansi.ModeMouseExtSgr
+	case 1007:
+		return ansi.DECMode(1007) // alternate scroll
+	case 1015:
+		return ansi.ModeMouseExtUrxvt
+	case 1016:
+		return ansi.ModeMouseExtSgrPixel
+	case 1047:
+		return ansi.ModeAltScreen
+	case 1048:
+		return ansi.ModeSaveCursor
+	case 1049:
+		return ansi.ModeAltScreenSaveCursor
+	case 2004:
+		return ansi.ModeBracketedPaste
+	case 2026:
+		return ansi.ModeSynchronizedOutput
+	case 2027:
+		return ansi.ModeUnicodeCore
+	case 2031:
+		return ansi.ModeLightDark
+	case 2048:
+		return ansi.ModeInBandResize
+	case 9001:
+		return ansi.ModeWin32Input
+	}
+	return ansi.DECMode(n)
 }
 
 // setAltScreenMode sets the alternate screen mode.

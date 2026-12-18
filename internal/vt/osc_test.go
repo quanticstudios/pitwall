@@ -1,7 +1,9 @@
 package vt
 
 import (
+	"bytes"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
@@ -236,5 +238,30 @@ func TestOSCFilterFastPathAndTrailingESC(t *testing.T) {
 	out4 := f.feed([]byte("[1my"), func(string) {}, func(Notification) {})
 	if string(out3)+string(out4) != "x\x1b[1my" {
 		t.Fatalf("split ESC+[: out=%q+%q", out3, out4)
+	}
+}
+
+// TestSpinnerTitleAllocs checks that a title cycling through spinner frames,
+// as agents set it many times a second, costs no allocation once each frame
+// has been seen, and that every frame still arrives intact, invalid UTF-8
+// repaired.
+func TestSpinnerTitleAllocs(t *testing.T) {
+	var in []byte
+	var want []string
+	for _, r := range "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✳✶" {
+		in = fmt.Appendf(in, "\x1b]0;%c task\x07", r)
+		want = append(want, string(r)+" task")
+	}
+	in = append(in, "\x1b]2;bad \xff\x07"...)
+	want = append(want, "bad �")
+	var f oscFilter
+	var got []string
+	f.feed(in, func(s string) { got = append(got, s) }, nil)
+	if !slices.Equal(got, want) {
+		t.Fatalf("titles %q, want %q", got, want)
+	}
+	spin := in[:bytes.LastIndex(in, []byte("\x1b]2;"))]
+	if n := testing.AllocsPerRun(50, func() { f.feed(spin, func(string) {}, nil) }); n != 0 {
+		t.Fatalf("%v allocs per spinner cycle", n)
 	}
 }

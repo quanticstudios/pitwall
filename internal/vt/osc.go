@@ -42,6 +42,10 @@ type oscFilter struct {
 	// prog gets each OSC 7501 (program status) payload, "7501;" included,
 	// and whether BEL ended it. Nil drops them.
 	prog func(payload []byte, bel bool)
+	// titles holds recent titles, so a spinner cycling through a few
+	// frames in the title many times a second reuses their strings.
+	titles [16]string
+	titleN int
 }
 
 // feed returns the bytes x/vt should parse and calls title for each title
@@ -130,7 +134,7 @@ func (f *oscFilter) end(out []byte, title func(string), notify func(Notification
 	cmd, payload, _ := bytes.Cut(f.buf, []byte(";"))
 	switch string(cmd) {
 	case "0", "1", "2":
-		title(validUTF8(string(payload)))
+		title(f.titleString(payload))
 		return out
 	case "9", "99", "777":
 		// Nothing on screen depends on these, so they never reach x/vt.
@@ -149,6 +153,20 @@ func (f *oscFilter) end(out []byte, title func(string), notify func(Notification
 	}
 	out = append(append(out, 0x1b, ']'), f.buf...)
 	return append(out, term...)
+}
+
+// titleString returns payload as valid UTF-8, reusing a recent title with the
+// same bytes. Comparing against string(payload) does not allocate.
+func (f *oscFilter) titleString(payload []byte) string {
+	for _, s := range f.titles {
+		if s == string(payload) {
+			return s
+		}
+	}
+	s := validUTF8(string(payload))
+	f.titles[f.titleN%len(f.titles)] = s
+	f.titleN++
+	return s
 }
 
 func validUTF8(s string) string { return strings.ToValidUTF8(s, string(utf8.RuneError)) }

@@ -86,6 +86,7 @@ func New(cols, rows int, reply io.Writer) Emulator {
 	e := xvt.NewEmulator(max(cols, 1), max(rows, 1))
 	st := &state{modes: map[ansi.Mode]bool{}, pal: currentPalette()}
 	e.SetScrollbackSink(st.hist.push)
+	e.DisableTouched() // nothing here reads Touched; recording it cost every cell write
 	setDefaults(e, st.pal)
 	e.SetCallbacks(xvt.Callbacks{
 		Title:            func(s string) { st.title = s },

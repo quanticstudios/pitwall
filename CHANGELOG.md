@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Terminal: panes parse agent output with about 89% fewer allocations and about 16% less CPU. Repeated characters share one string, mode switches and erases cost less, and the emulator no longer records which lines changed, which nothing read.
 - Linux and macOS CI shards reuse Go builds from main and share downloaded modules per platform. Windows splits its slowest job into three. The sidebar answer and drag tests reuse their theme and text shaper across frames. The Tools dropdown test tries a coarser grid first to draw fewer frames. (W4-5)
 - Session search now finds scrollback in tabs with ports and searches up to 8 panes at once, a streaming reply's screen read allocates about 70% less, and the Servers and load polls read each process's `/proc` stat with half the system calls.
 - Sidebar: the Inbox view keeps its sections between frames and sorts them again only when the state, the working shelf, a snooze end or a usage-limit reset changes them, which saves about 135 KB and 216 allocations per idle frame. (ENG-3926)
