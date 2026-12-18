@@ -93,6 +93,7 @@ func runGUI(session string) error {
 	conn, initial, err := guiDial(session, false)
 	var b *backend
 	var refused incompatible
+	dialFailed := false
 	switch {
 	case errors.As(err, &refused):
 		// The window asks before the restart, which stops every program
@@ -101,8 +102,12 @@ func runGUI(session string) error {
 		b = newBackend(nil, "")
 		b.link.State = app.LinkRestart
 	case err != nil:
-		log.Printf("gui: %q", err)
-		return err
+		// The window opens anyway and says why, trying again as after a
+		// lost connection: an exit here would leave no window and no reason.
+		log.Printf("gui: %q; opening the window and trying again", err)
+		b = newBackend(nil, "")
+		b.link.State, b.link.Note, b.link.Since = app.LinkDown, err.Error(), time.Now()
+		dialFailed = true
 	default:
 		defer conn.Close()
 		log.Printf("connected to the daemon")
@@ -119,6 +124,9 @@ func runGUI(session string) error {
 		go b.sendLoop()
 	}
 	b.name, b.redial = session, guiDial
+	if dialFailed {
+		b.startDialing(false)
+	}
 	var ab app.Backend = b
 	s, _ := config.Load()
 	if theme.UsesSystemFonts(s.Font) {

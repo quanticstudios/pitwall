@@ -365,6 +365,9 @@ type Row struct {
 	Line int
 	N    int    // an 'f' row's folded line count
 	Text string // an 'h' row's header
+	// Pair is, in a Split row, the added line drawn beside the deleted
+	// line Line; 0 for none, as an added line paired never comes first.
+	Pair int
 }
 
 // Rows lays lines out as hunks: a header over each, and an 'f' row for each

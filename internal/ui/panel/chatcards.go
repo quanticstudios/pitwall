@@ -3,6 +3,7 @@ package panel
 import (
 	"cmp"
 	"image"
+	"image/color"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +49,39 @@ func requestWhat(a session.Approval, dir string) string {
 		return r.ToolName + " " + arg
 	}
 	return r.ToolName
+}
+
+// requestDiff is a pending file change's lines, from the request's diff
+// or its tool's input, nil for other requests or one that carries none.
+func requestDiff(a session.Approval) []diffLine {
+	r := a.Request
+	if r == nil || a.RequestType != session.RequestFileChange {
+		return nil
+	}
+	return diffLines(&session.ToolCall{ToolName: r.ToolName, Input: r.Input, Diff: r.Diff})
+}
+
+// reqDiffID keys a pending file change's diff box.
+func reqDiffID(id string) string { return "reqdiff:" + id }
+
+// requestDiffBox is a pending file change's diff as an edit row shows it,
+// so what Allow lets through is read before it is allowed; nil when the
+// request has no diff.
+func (d *cdraw) requestDiffBox(a session.Approval) layout.Widget {
+	id := reqDiffID(a.ID)
+	if d.t.diffs == nil {
+		d.t.diffs = map[string]diffCache{}
+	}
+	c, ok := d.t.diffs[id]
+	if !ok { // a request's content does not change while it waits
+		c = diffCache{lines: requestDiff(a)}
+		d.t.diffs[id] = c
+	}
+	if len(c.lines) == 0 {
+		return nil
+	}
+	v := toolView{toolSummary: toolSummary{arg: relPath(d.t.Dir, a.Request.FilePath), kind: "edit", path: true}}
+	return func(gtx layout.Context) layout.Dimensions { return d.diffBox(gtx, id, v, c.lines) }
 }
 
 // approvalWhy is an approval card's muted line under what it runs: the
@@ -148,7 +182,7 @@ func (d *cdraw) planCard(gtx layout.Context, p *session.PlanApproval) layout.Dim
 				return hrow(gtx, gtx.Dp(theme.SpaceS),
 					func(gtx layout.Context) layout.Dimensions {
 						// why: with comments written, sending them is the likely next step, not approving past them.
-						return d.keyButton(gtx, &bs[0], notes == 0, "Approve", "1", true)
+						return d.keyButton(gtx, &bs[0], notes == 0, "Approve", d.t.capFor(p.ID, "1"), true)
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						if notes == 0 {
@@ -160,7 +194,7 @@ func (d *cdraw) planCard(gtx layout.Context, p *session.PlanApproval) layout.Dim
 						if e != nil {
 							return layout.Dimensions{}
 						}
-						return d.keyButton(gtx, &bs[2], false, "Refine", "2", true)
+						return d.keyButton(gtx, &bs[2], false, "Refine", d.t.capFor(p.ID, "2"), true)
 					},
 				)
 			},
@@ -168,7 +202,7 @@ func (d *cdraw) planCard(gtx layout.Context, p *session.PlanApproval) layout.Dim
 				if e == nil {
 					return layout.Dimensions{}
 				}
-				return d.reasonRow(gtx, e, &bs[2], "Tell "+d.agent()+" what to change", "Refine")
+				return d.reasonRow(gtx, p.ID, e, &bs[2], "Tell "+d.agent()+" what to change", "Refine")
 			},
 		)
 	})
@@ -206,9 +240,14 @@ func endLine(s *session.Snapshot) (msg string, stopped bool) {
 // card is a request card in the needs-you yellow: an icon and title, then
 // body.
 func (d *cdraw) card(gtx layout.Context, ic, title string, body layout.Widget) layout.Dimensions {
+	return d.toneCard(gtx, ic, title, d.th.Yellow, body)
+}
+
+// toneCard is card in accent tone: red for a destructive request.
+func (d *cdraw) toneCard(gtx layout.Context, ic, title string, tone color.NRGBA, body layout.Widget) layout.Dimensions {
 	th := d.th
 	w := gtx.Constraints.Max.X
-	yellow := th.Readable(th.Yellow, th.Surface)
+	yellow := th.Readable(tone, th.Surface)
 	g := gtx
 	g.Constraints = layout.Constraints{Max: image.Pt(max(0, w-2*gtx.Dp(cardPadX)), gtx.Constraints.Max.Y)}
 	call, dims := measure(g, func(gtx layout.Context) layout.Dimensions {
@@ -224,7 +263,7 @@ func (d *cdraw) card(gtx layout.Context, ic, title string, body layout.Widget) l
 		)
 	})
 	h := dims.Size.Y + 2*gtx.Dp(cardPadY)
-	rrect(gtx, image.Rect(0, 0, w, h), gtx.Dp(10), th.Surface, theme.Mix(th.Surface, th.Yellow, 0.3))
+	rrect(gtx, image.Rect(0, 0, w, h), gtx.Dp(10), th.Surface, theme.Mix(th.Surface, tone, 0.3))
 	at(gtx, image.Pt(gtx.Dp(cardPadX), gtx.Dp(cardPadY)), func(gtx layout.Context) layout.Dimensions { call.Add(gtx.Ops); return dims })
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
@@ -244,7 +283,12 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 	}
 	what, why := requestWhat(a, d.t.Dir), approvalWhy(a)
 	e := d.t.reasonField(a.ID)
-	return d.card(gtx, "shield", d.requestTitle(a), func(gtx layout.Context) layout.Dimensions {
+	diff := d.requestDiffBox(a)
+	ic, title, tone, danger := "shield", d.requestTitle(a), th.Yellow, approvalDanger(a)
+	if danger { // red, and Allow no longer the button a habit presses
+		ic, title, tone = "circle-alert", d.agent()+" wants to run a destructive command", th.Red
+	}
+	return d.toneCard(gtx, ic, title, tone, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return vstack(gtx, gtx.Dp(theme.SpaceS),
 			func(gtx layout.Context) layout.Dimensions {
@@ -254,6 +298,12 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 				return d.monoBox(gtx, "req:"+a.ID, what)
 			},
 			func(gtx layout.Context) layout.Dimensions {
+				if diff == nil {
+					return layout.Dimensions{}
+				}
+				return diff(gtx)
+			},
+			func(gtx layout.Context) layout.Dimensions {
 				if why == "" {
 					return layout.Dimensions{}
 				}
@@ -261,18 +311,20 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				return wrapRow(gtx, gtx.Dp(theme.SpaceS),
-					func(gtx layout.Context) layout.Dimensions { return d.keyButton(gtx, &bs[0], true, "Allow", "1", true) },
+					func(gtx layout.Context) layout.Dimensions {
+						return d.keyButton(gtx, &bs[0], !danger, "Allow", d.t.capFor(a.ID, "1"), true)
+					},
 					func(gtx layout.Context) layout.Dimensions {
 						if a.NoSession { // the prompt has no such answer
 							return layout.Dimensions{}
 						}
-						return d.keyButton(gtx, &bs[1], false, "Allow for session", "2", true)
+						return d.keyButton(gtx, &bs[1], false, "Allow for session", d.t.capFor(a.ID, "2"), true)
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						if e != nil {
 							return layout.Dimensions{}
 						}
-						return d.keyButton(gtx, &bs[2], false, "Deny", denyKey(a), true)
+						return d.keyButton(gtx, &bs[2], false, "Deny", d.t.capFor(a.ID, denyKey(a)), true)
 					},
 				)
 			},
@@ -280,7 +332,7 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 				if e == nil {
 					return layout.Dimensions{}
 				}
-				return d.reasonRow(gtx, e, &bs[2], "Tell "+d.agent()+" what to do instead", "Deny")
+				return d.reasonRow(gtx, a.ID, e, &bs[2], "Tell "+d.agent()+" what to do instead", "Deny")
 			},
 		)
 	})
@@ -550,9 +602,22 @@ func (d *cdraw) askReview(gtx layout.Context, in session.InputRequest, a *ask) l
 	)
 }
 
+// answerButton is whether a card's footer has a button to press: a
+// one-question single-select card answers on a pick, so it has one only
+// while Other is picked and waits for its text.
+func answerButton(a *ask, qs []session.Question, multiStep bool) bool {
+	if multiStep || len(qs) != 1 || qs[0].Multi {
+		return true
+	}
+	return len(a.pick) > 0 && a.pick[0] == len(qs[0].Options)
+}
+
 // askFooter lays out Back on the left (when past step 0) and a primary
 // Next or Submit button on the right.
 func (d *cdraw) askFooter(gtx layout.Context, a *ask, qs []session.Question, step int, multiStep bool) layout.Dimensions {
+	if !answerButton(a, qs, multiStep) {
+		return layout.Dimensions{}
+	}
 	w := gtx.Constraints.Max.X
 	var leftCall op.CallOp
 	var leftDim layout.Dimensions
@@ -770,7 +835,10 @@ func (d *cdraw) resolvedLine(gtx layout.Context, r *resolved, open bool) layout.
 		icon(gtx, image.Pt(x, (h-gtx.Dp(14))/2), resolvedIcon(r), 14, th.Muted)
 		x += gtx.Dp(14) + gtx.Dp(theme.SpaceS)
 		tc, td := measure(gtx, func(gtx layout.Context) layout.Dimensions {
-			if r.when.IsZero() {
+			switch {
+			case d.t.inFlight(r.id): // until the chat drops the request
+				return d.lbl(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, "Sending…")
+			case r.when.IsZero():
 				return layout.Dimensions{}
 			}
 			return d.lbl(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, r.when.Local().Format("15:04"))

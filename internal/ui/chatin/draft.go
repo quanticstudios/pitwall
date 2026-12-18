@@ -35,7 +35,11 @@ type Draft struct {
 	Parts  []Part
 	last   int    // the highest image number given out
 	seq    [4]int // the highest part number given out, by kind
+	gone   []Part // parts whose tokens went, newest last, for an undo to bring back
 }
+
+// keepGone is how many dropped parts a draft keeps for undo.
+const keepGone = 32
 
 // Token is image n's token in the text.
 func Token(n int) string { return "[Image #" + strconv.Itoa(n) + "]" }
@@ -59,10 +63,28 @@ func (d *Draft) Add(img Image) string {
 	return Token(img.N)
 }
 
-// Sync drops the parts whose tokens text no longer holds. Images stay:
-// only their thumbnail's x takes one out.
+// Sync drops the parts whose tokens text no longer holds, keeping the
+// last keepGone aside, and takes back those whose tokens it holds again,
+// as an undo brings them. Images stay: only their thumbnail's x takes one
+// out.
 func (d *Draft) Sync(text string) {
-	d.Parts = slices.DeleteFunc(d.Parts, func(p Part) bool { return !strings.Contains(text, p.Token()) })
+	d.Parts = slices.DeleteFunc(d.Parts, func(p Part) bool {
+		if strings.Contains(text, p.Token()) {
+			return false
+		}
+		d.gone = append(d.gone, p)
+		return true
+	})
+	d.gone = slices.DeleteFunc(d.gone, func(p Part) bool {
+		if !strings.Contains(text, p.Token()) {
+			return false
+		}
+		d.Parts = append(d.Parts, p)
+		return true
+	})
+	if n := len(d.gone) - keepGone; n > 0 {
+		d.gone = slices.Delete(d.gone, 0, n)
+	}
 }
 
 // Mentioned reports whether text holds image n's token.
@@ -119,6 +141,27 @@ func (d *Draft) TokenBefore(text string, caret int) int {
 	for _, p := range d.Parts {
 		if tok := p.Token(); strings.HasSuffix(head, tok) {
 			return caret - utf8.RuneCountInString(tok)
+		}
+	}
+	return -1
+}
+
+// TokenAfter is the end, in runes, of the token of one of d's images or
+// parts that starts at rune caret of text, or -1.
+func (d *Draft) TokenAfter(text string, caret int) int {
+	r := []rune(text)
+	if caret < 0 || caret > len(r) {
+		return -1
+	}
+	tail := string(r[caret:])
+	for _, im := range d.Images {
+		if tok := Token(im.N); strings.HasPrefix(tail, tok) {
+			return caret + utf8.RuneCountInString(tok)
+		}
+	}
+	for _, p := range d.Parts {
+		if tok := p.Token(); strings.HasPrefix(tail, tok) {
+			return caret + utf8.RuneCountInString(tok)
 		}
 	}
 	return -1

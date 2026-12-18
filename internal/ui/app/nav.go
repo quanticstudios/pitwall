@@ -78,8 +78,9 @@ type nav struct {
 	// paneChatKey is set by the window each frame: chat_terminal is the
 	// window's on the shown tab, whose focused pane is a pane chat.
 	paneChatKey bool
-	// chatText is a chat_text_ action for the window to run; chatTextKey,
-	// set by the window each frame, is whether a chat shows to run it on.
+	// chatText is a chat_text_ action for the window to run, on the chat
+	// or else (from the palette) the terminal text; chatTextKey, set by
+	// the window each frame, is whether a chat shows to take its keys.
 	chatText    string
 	chatTextKey bool
 	// fleetKey, set by the window each frame, is whether toggle_fleet's
@@ -761,7 +762,7 @@ func (n *nav) keyFilters(st *model.State) []key.Filter {
 		} else if w := findWorkspace(st, n.workspace); a == "chat_terminal" && (w == nil || w.Chat == "") && !n.paneChatKey {
 			continue // the pane's outside a chat tab and a pane chat
 		} else if config.ChatText(a) && !n.chatTextKey {
-			continue // the pane's while no chat shows
+			continue // the pane's while no chat shows: Ctrl+- is C-_ there
 		} else if a == "toggle_fleet" && !n.fleetKey {
 			continue // the pane's while the session has no fleet
 		}

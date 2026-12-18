@@ -84,6 +84,17 @@ Each change is marked `pitwall` in a comment:
   which returns first wherever `ModShortcut` and `ModShortcutAlt` are both
   Ctrl, so off macOS they did nothing. The composer's test
   `TestComposerWordKeys` covers it.
+- `widget/editor.go`, `Editor.processKey` and `Editor.Composing` (new):
+  a key event while an input method composes (its composition range is
+  set and not empty) is the input method's, so Enter commits the
+  candidate instead of sending a `SubmitEvent` with the unfinished text,
+  and no key moves or edits it. `Composing` lets callers that take Enter,
+  Tab or the arrows themselves, as pitwall's composer does, leave them
+  alone too. `widget/editor_ime_test.go` and the composer's
+  `TestIMEKeepsKeys` cover it.
+- `widget/editor.go`, `Editor.processKey` filters and `Editor.command`:
+  Ctrl+Y redoes off macOS, as Ctrl+Shift+Z does; upstream had only the
+  latter. The composer's `TestRedoCtrlY` covers it.
 
 - `text/shaper.go` and `text/gotext.go`, `Parameters.Styles` (new): rune
   ranges of one text shape in their own font and size, so a selectable

@@ -14,6 +14,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -263,5 +264,53 @@ func TestDragGroupToTop(t *testing.T) {
 	}
 	if got := h.s.order(newView(layout.Context{}, theme.Dark(), &h.st, "", "")); !slices.Equal(got, []string{"a", "u1", "u2"}) {
 		t.Fatalf("order %v", got)
+	}
+}
+
+// TestEdgeStepByTime: the drag's edge scroll covers the same distance in
+// a second at 60 Hz and at 144 Hz, anywhere in the edge band.
+func TestEdgeStepByTime(t *testing.T) {
+	for _, depth := range []int{1, 20, 36} {
+		sum := func(hz int) int {
+			var d dragState
+			n := 0
+			for range hz {
+				n += d.edgeStep(12, depth, 36, time.Second/time.Duration(hz))
+			}
+			return n
+		}
+		want := 60 * max(1, 12*depth/36)
+		if depth == 20 {
+			want = 400 // 12 × 20 / 36 = 6.67 px a 60 Hz frame
+		}
+		for _, hz := range []int{60, 144} {
+			if got := sum(hz); got < want-2 || got > want+2 {
+				t.Errorf("%dpx into the band, a second at %d Hz: %dpx, want %d", depth, hz, got, want)
+			}
+		}
+	}
+}
+
+// TestLiftStillUnderReduceMotion: a row just lifted asks for no more
+// frames under reduce_motion, and for frames through liftDur without it.
+func TestLiftStillUnderReduceMotion(t *testing.T) {
+	prev := anim.Reduced()
+	t.Cleanup(func() { anim.SetReduced(prev) })
+	for _, reduced := range []bool{false, true} {
+		anim.SetReduced(reduced)
+		h := newDragHarness(t)
+		p := h.at("u2", 20)
+		h.pointer(pointer.Press, p)
+		h.pointer(pointer.Drag, p.Add(f32.Pt(0, 10)))
+		if !h.s.drag.active {
+			t.Fatal("no drag")
+		}
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(288, 800)), Now: h.s.drag.since}
+		v := h.s.sessionView(gtx, theme.Dark(), &h.st, "", "u1")
+		if more := h.s.dragOverlay(gtx, v, image.Pt(288, 800)); more == reduced {
+			t.Errorf("reduce_motion %v: a row just lifted asks for more frames = %v", reduced, more)
+		}
 	}
 }

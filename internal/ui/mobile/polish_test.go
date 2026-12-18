@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -542,5 +544,35 @@ func TestPairCodeRings(t *testing.T) {
 		if gotAddr != tc.wantAddr || gotCode != tc.wantCode {
 			t.Errorf("%s: pairCodeRings = (%v, %v), want (%v, %v)", tc.name, gotAddr, gotCode, tc.wantAddr, tc.wantCode)
 		}
+	}
+}
+
+// TestStreamingReplyKeepsFolds: a <details> the user opened in a live
+// reply stays open as the next tokens arrive.
+func TestStreamingReplyKeepsFolds(t *testing.T) {
+	th := Theme()
+	c := newChat("p1")
+	r := c.row(1)
+	var rt input.Router
+	var ops op.Ops
+	gtx := C{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(390, 2000)}, Source: rt.Source()}
+	src := "<details>\n<summary>Plan</summary>\n\nstep one\n\n</details>\n\nWorking"
+	frame := func(src string) {
+		ops.Reset()
+		c.replyAt(gtx, th, r, src, replySize, true)
+		rt.Frame(&ops)
+	}
+	frame(src)
+	rt.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Touch, Buttons: pointer.ButtonPrimary, Position: f32.Pt(20, 8)},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Touch, Buttons: pointer.ButtonPrimary, Position: f32.Pt(20, 8)},
+	)
+	frame(src)
+	if !r.doc.Shown(1) {
+		t.Fatal("setup: a tap on the summary did not open the fold")
+	}
+	frame(src + " on it")
+	if !r.doc.Shown(1) {
+		t.Error("the open fold snapped shut when the reply grew")
 	}
 }

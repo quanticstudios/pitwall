@@ -46,7 +46,7 @@ func TestDismissStateNotice(t *testing.T) {
 		ops.Reset()
 		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			Constraints: gl.Exact(image.Pt(800, 600)), Now: time.Now()}
-		u.drawStateNotice(gtx, notice)
+		u.drawStateNotice(gtx, notice, 0)
 		r.Frame(&ops)
 	}
 	click := func(at f32.Point) {
@@ -63,7 +63,9 @@ func TestDismissStateNotice(t *testing.T) {
 	if u.dismissed != "" || sent() {
 		t.Fatal("a click on the text dismissed the notice")
 	}
-	click(f32.Pt(80+640-14-8, 12+10+8))
+	// 12dp right of the icon's centre: outside the 16dp icon, inside its
+	// 28dp target.
+	click(f32.Pt(80+640-14-8+12, 12+10+8))
 	if u.dismissed != text || !sent() {
 		t.Fatalf("close button: dismissed %q, sent %v", u.dismissed, b.Sent())
 	}
@@ -99,7 +101,7 @@ func TestRefusalAfterDismissedLimit(t *testing.T) {
 		ops.Reset()
 		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			Constraints: gl.Exact(image.Pt(800, 600)), Now: time.Now()}
-		u.drawStateNotice(gtx, cmp.Or("", u.limits.shown(), u.sends.err))
+		u.drawStateNotice(gtx, cmp.Or("", u.limits.shown(), u.sends.err), 0)
 		r.Frame(&ops)
 	}
 	frame()

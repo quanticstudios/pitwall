@@ -66,9 +66,9 @@ func TestConventional(t *testing.T) {
 		{press("1", key.ModAlt), "w1", "t1", "a"},
 		{press(key.NameRightArrow, key.ModCtrl|key.ModAlt), "w1", "t1", "b"},
 		{press(key.NameDownArrow, key.ModCtrl|key.ModAlt), "w1", "t1", "c"},
-		{press(key.NameLeftArrow, key.ModCtrl|key.ModAlt), "w1", "t1", "b"},
-		{press(key.NameUpArrow, key.ModCtrl|key.ModAlt), "w1", "t1", "a"},
-		{press(key.NamePageDown, cs), "w4", "t4", "g"}, // the next group's first tab
+		{press(key.NameLeftArrow, key.ModCtrl|key.ModAlt), "w1", "t1", "a"}, // spatial: c's left is a
+		{press(key.NameUpArrow, key.ModCtrl|key.ModAlt), "w1", "t1", "a"},   // nothing above a: the pane's
+		{press(key.NamePageDown, cs), "w4", "t4", "g"},                      // the next group's first tab
 		{press(key.NamePageDown, cs), "w6", "t9", "h"},
 		{press(key.NamePageDown, cs), "w1", "t1", "a"}, // wraps to the ungrouped tabs
 		{press(key.NamePageUp, cs), "w6", "t9", "h"},

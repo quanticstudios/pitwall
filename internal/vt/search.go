@@ -21,8 +21,8 @@ type Match struct {
 
 // Finder finds one query in rows of cells, case-insensitively unless the
 // query has an upper-case letter. A match starts and ends on cell
-// boundaries, so it never takes half a grapheme. Rows match on their own: a
-// line that wrapped does not match across the wrap.
+// boundaries, so it never takes half a grapheme. Wrapped matches across a
+// soft wrap; Row matches one row on its own.
 type Finder struct {
 	q     []byte
 	qs    string
@@ -47,6 +47,23 @@ func NewFinder(query string) *Finder {
 // Row appends the matches in cells, left to right, to dst with Line set to
 // line.
 func (f *Finder) Row(dst []Match, line uint64, cells []Cell) []Match {
+	return f.Wrapped(dst, line, cells, len(cells))
+}
+
+// Tail is how many cells of the rows a row soft-wraps into Wrapped needs
+// to find every match that starts in the row: a cell holds at least one
+// byte of the query, and a wide one takes two cells.
+func (f *Finder) Tail() int { return 2 * len(f.q) }
+
+// Wrapped is Row for a row of width cells that soft-wraps: cells holds the
+// row and then up to Tail cells of the rows it wraps into. It appends the
+// matches that start in the row; one that runs past width goes on at the
+// start of the next row, so its Col+Cols passes width.
+//
+// shortcut: a query that overlaps itself ("aa") can match twice in the
+// cells a wrap joins, once from each row; fine for find, revisit if counts
+// must be exact.
+func (f *Finder) Wrapped(dst []Match, line uint64, cells []Cell, width int) []Match {
 	if len(f.q) == 0 {
 		return dst
 	}
@@ -84,6 +101,9 @@ func (f *Finder) Row(dst []Match, line uint64, cells []Cell) []Match {
 		}
 		a, okA := cell(i + j)
 		b, okB := cell(i + j + len(f.q))
+		if okA && f.cells[a].col >= width {
+			break // it starts in the next row, which finds it itself
+		}
 		if okA && okB {
 			dst = append(dst, Match{Line: line, Col: f.cells[a].col, Cols: f.cells[b].col - f.cells[a].col})
 			i += j + len(f.q)
@@ -164,41 +184,96 @@ func (t *emulator) search(ctx context.Context, query string, limit int, snippets
 		}
 		return false
 	}
+	// Rows k < nh are history, the rest the screen; row k is line base+k.
+	nh := 0
+	if !g.AltScreen || snippets {
+		nh = h.len()
+	}
+	base := h.pushed - uint64(nh)
+	// wraps reports whether row k soft-wraps into row k+1. History does not
+	// wrap into the alternate screen.
+	wraps := func(k int) bool {
+		switch y := k - nh; {
+		case k+1 >= nh+g.Rows:
+			return false
+		case y < -1:
+			return h.at(k).wrapped()
+		case y == -1:
+			return !g.AltScreen && h.at(k).wrapped()
+		default:
+			return y < len(g.Wrapped) && g.Wrapped[y]
+		}
+	}
+	// ascii is row k's packed text, when it is a history row kept as one
+	// byte per cell.
+	ascii := func(k int) (string, bool) {
+		if k >= nh {
+			return "", false
+		}
+		l := h.at(k)
+		return l.text, l.cells == nil
+	}
+	// cells appends row k's cells to dst.
+	cells := func(dst []Cell, k int) []Cell {
+		if y := k - nh; y >= 0 {
+			return append(dst, g.Cells[y*g.Cols:(y+1)*g.Cols]...)
+		}
+		l := h.at(k)
+		n := len(dst)
+		dst = slices.Grow(dst, l.width())[:n+l.width()]
+		l.fill(dst[n:])
+		return dst
+	}
+	var buf []Cell
+	var text []byte
 	more := false
-	for y := g.Rows - 1; y >= 0 && !more; y-- {
+	for k := nh + g.Rows - 1; k >= 0 && !more; k-- {
 		if ctx.Err() != nil {
 			return nil, false
 		}
-		cells := g.Cells[y*g.Cols : (y+1)*g.Cols]
-		row = f.Row(row[:0], h.pushed+uint64(y), cells)
-		more = add(cells, "")
-	}
-	if !g.AltScreen || snippets {
-		var buf []Cell
-		for i := h.len() - 1; i >= 0 && !more; i-- {
-			if ctx.Err() != nil {
-				return nil, false
+		line := base + uint64(k)
+		t, isASCII := ascii(k)
+		// The row and, when it wraps, the start of the rows it wraps into,
+		// as packed text while every one of them is.
+		tail := 0
+		for j := k; wraps(j) && tail < f.Tail(); j++ {
+			s, ok := ascii(j + 1)
+			if !ok {
+				isASCII = false
+				break
 			}
-			l := h.at(i)
-			line := h.pushed - uint64(h.len()-i)
-			if l.cells == nil {
-				// Packed ASCII has one byte per cell; rebuilding styled cells
-				// for each row made session search miss its 300 ms budget.
-				row = f.asciiRow(row[:0], line, l.text)
-				more = add(nil, l.text)
-			} else {
-				buf = slices.Grow(buf[:0], l.width())[:l.width()]
-				l.fill(buf)
-				row = f.Row(row[:0], line, buf)
-				more = add(buf, "")
+			if tail == 0 {
+				text = append(text[:0], t...)
 			}
+			n := min(len(s), f.Tail()-tail)
+			text, tail = append(text, s[:n]...), tail+n
+		}
+		switch {
+		case isASCII && tail == 0:
+			// Packed ASCII has one byte per cell; rebuilding styled cells
+			// for each row made session search miss its 300 ms budget.
+			row = f.asciiRow(row[:0], line, t, len(t))
+			more = add(nil, t)
+		case isASCII:
+			row = f.asciiRow(row[:0], line, string(text), len(t))
+			more = add(nil, t)
+		default:
+			buf = cells(buf[:0], k)
+			w := len(buf)
+			for j := k; wraps(j) && len(buf)-w < f.Tail(); j++ {
+				buf = cells(buf, j+1)
+			}
+			row = f.Wrapped(row[:0], line, buf[:min(len(buf), w+f.Tail())], w)
+			more = add(buf[:w], "")
 		}
 	}
 	slices.Reverse(out)
 	return out, more
 }
 
-func (f *Finder) asciiRow(dst []Match, line uint64, text string) []Match {
+// asciiRow is Wrapped for packed ASCII: text is the row, width bytes, and
+// the start of the rows it wraps into.
+func (f *Finder) asciiRow(dst []Match, line uint64, text string, width int) []Match {
 	if f.fold {
 		f.text = f.text[:0]
 		for i := range len(text) {
@@ -210,7 +285,7 @@ func (f *Finder) asciiRow(dst []Match, line uint64, text string) []Match {
 		}
 		for i := 0; i < len(f.text); {
 			j := bytes.Index(f.text[i:], f.q)
-			if j < 0 {
+			if j < 0 || i+j >= width {
 				break
 			}
 			dst = append(dst, Match{Line: line, Col: i + j, Cols: len(f.q)})
@@ -220,7 +295,7 @@ func (f *Finder) asciiRow(dst []Match, line uint64, text string) []Match {
 	}
 	for i := 0; i < len(text); {
 		j := strings.Index(text[i:], f.qs)
-		if j < 0 {
+		if j < 0 || i+j >= width {
 			break
 		}
 		dst = append(dst, Match{Line: line, Col: i + j, Cols: len(f.qs)})

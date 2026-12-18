@@ -43,21 +43,36 @@ func (t *Transcript) prepended(s *session.Snapshot) int {
 }
 
 // keepPlace puts the row of the item that was first in view first again,
-// after a page came before it, at the same offset.
+// after a page came before it, at the same offset. A Worked line, a log's
+// header and its first call start with one item: the row of the anchor's
+// piece wins.
 func (t *Transcript) keepPlace(s *session.Snapshot) {
 	a := slices.IndexFunc(s.Content, func(it session.Item) bool { return it.ID == t.anchor })
 	if a < 0 {
 		return
 	}
-	at := -1
+	exact, same, turn := -1, -1, -1
 	for i, r := range t.rows {
-		if rowItem(r) == a {
-			at = i
+		switch {
+		case rowItem(r) == a && r.seg == t.anchorSeg:
+			exact = i
+		case rowItem(r) == a:
+			if same < 0 {
+				same = i
+			}
+		case turn < 0 && !r.isTail() && r.res == nil && r.seg != segItem && r.seg != segProse && r.b.lo <= a && a < r.b.hi:
+			turn = i // a turn the page made longer at its start
+		}
+		if exact >= 0 {
 			break
 		}
-		if at < 0 && !r.isTail() && r.res == nil && r.seg != segItem && r.seg != segProse && r.b.lo <= a && a < r.b.hi {
-			at = i // a turn the page made longer at its start
-		}
+	}
+	at := turn
+	if same >= 0 {
+		at = same
+	}
+	if exact >= 0 {
+		at = exact
 	}
 	if at < 0 {
 		return
@@ -76,7 +91,7 @@ func (t *Transcript) atTop(s *session.Snapshot, h int) {
 	f := max(0, t.list.Position.First-1) // the space above the rows stands for the first
 	if f < len(t.rows) {
 		if i := rowItem(t.rows[f]); i >= 0 && i < len(s.Content) {
-			t.anchor = s.Content[i].ID
+			t.anchor, t.anchorSeg = s.Content[i].ID, t.rows[f].seg
 		}
 	}
 	settled := t.list.ScrollToEnd || t.list.Position.Length <= h

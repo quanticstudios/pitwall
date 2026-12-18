@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -79,7 +81,7 @@ func TestReveal(t *testing.T) {
 
 // TestFindBar drives the bar through Gio's router: the find key opens it on
 // the focused pane, typing searches instead of reaching the pane, and
-// Escape closes it, back to the live screen and the pane's keys.
+// Escape closes it, back to the pane's keys and where the search scrolled.
 func TestFindBar(t *testing.T) {
 	b := NewFakeBackend()
 	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}}
@@ -121,8 +123,8 @@ func TestFindBar(t *testing.T) {
 	}
 	r.Queue(press(key.NameEscape, 0))
 	frame()
-	if _, last := typed(); u.find.pane != "" || last != (proto.Scroll{Pane: pane, Lines: -1 << 30}) {
-		t.Fatalf("Escape: bar on %q, last message %#v", u.find.pane, last)
+	if _, last := typed(); u.find.pane != "" || last != (proto.Search{Pane: pane, Query: "release"}) {
+		t.Fatalf("Escape: bar on %q, last message %#v, want no scroll", u.find.pane, last)
 	}
 	frame()
 	r.Queue(press("Q", 0), key.EditEvent{Text: "q"})
@@ -174,8 +176,8 @@ func TestFindBarButtons(t *testing.T) {
 	if u.find.pane != "" {
 		t.Fatal("close left the bar open")
 	}
-	if last := b.Sent()[len(b.Sent())-1]; last != (proto.Scroll{Pane: pane, Lines: -1 << 30}) {
-		t.Fatalf("close sent %#v last", last)
+	if last, ok := b.Sent()[len(b.Sent())-1].(proto.Scroll); ok && last.Pane == pane && last.Lines == -1<<30 {
+		t.Fatalf("close snapped the pane to the live screen: %#v", last)
 	}
 	frame()
 	r.Queue(press("Q", 0), key.EditEvent{Text: "q"})
@@ -230,6 +232,63 @@ func TestFindBarOldDaemon(t *testing.T) {
 		switch m.(type) {
 		case proto.Search, proto.Input:
 			t.Fatalf("sent %#v to a daemon at level 0", m)
+		}
+	}
+}
+
+// TestFindBarTakesClicks: a press and drag on the find bar's box starts no
+// selection in the terminal under it.
+func TestFindBarTakesClicks(t *testing.T) {
+	b := NewFakeBackend()
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}}
+	var r input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: gl.Exact(image.Pt(1280, 800)), Now: time.Now()}
+		u.layout(gtx)
+		r.Frame(&ops)
+	}
+	frame()
+	frame()
+	pane := u.nav.focused()
+	r.Queue(press("F", key.ModCtrl|key.ModShift))
+	frame()
+	frame()
+	p := u.panes[pane]
+	// The bar's search icon, at the left of its box at the pane's top right.
+	at := f32.Pt(float32(p.rect.Max.X-8-380+16), float32(p.rect.Min.Y+8+16))
+	r.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at},
+		pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at.Sub(f32.Pt(300, -100))},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at.Sub(f32.Pt(300, -100))},
+	)
+	frame()
+	frame()
+	if u.find.pane != pane {
+		t.Fatal("the click closed the bar")
+	}
+	if p.view.Selected() {
+		t.Error("a drag from the find bar selected terminal text")
+	}
+}
+
+func TestFindBox(t *testing.T) {
+	gtx := gl.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	for _, tc := range []struct {
+		area image.Rectangle
+		want image.Rectangle
+		ok   bool
+	}{
+		{image.Rect(0, 0, 800, 400), image.Rect(412, 8, 792, 40), true},   // wide: 380 at the top right
+		{image.Rect(100, 0, 230, 400), image.Rect(100, 0, 230, 32), true}, // narrow: the whole width
+		{image.Rect(0, 0, 800, 36), image.Rect(420, 0, 800, 32), true},    // short: the top edge
+		{image.Rect(0, 0, 90, 400), image.Rectangle{}, false},             // no room for the buttons
+		{image.Rect(0, 0, 800, 20), image.Rectangle{}, false},
+	} {
+		if got, ok := findBox(gtx, tc.area, 380); got != tc.want || ok != tc.ok {
+			t.Errorf("findBox(%v) = %v %v, want %v %v", tc.area, got, ok, tc.want, tc.ok)
 		}
 	}
 }

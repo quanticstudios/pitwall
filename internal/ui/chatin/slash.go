@@ -382,6 +382,9 @@ func (s *SlashMenu) anchorAt(ed *widget.Editor, off image.Point) {
 // rather than sends or adds a line and Esc closes only the menu.
 func (s *SlashMenu) Events(gtx layout.Context, ed *widget.Editor) {
 	s.clicks(gtx, ed, ed.Text())
+	if ed.Composing() { // the input method's keys
+		return
+	}
 	for s.shown() {
 		fs := []event.Filter{key.Filter{Focus: ed, Name: key.NameEscape}}
 		if s.open() {

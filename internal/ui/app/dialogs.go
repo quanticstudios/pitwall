@@ -69,9 +69,11 @@ type modal struct {
 	remember     bool     // the clipboard dialog keeps its answer for the host
 
 	check, cancel, ok widget.Clickable
+	stops             []*widget.Clickable // check, cancel and ok as last drawn, in Tab order
 	path              widget.Editor
 	pathErr           string
 	matches           []string // directories completing the path field
+	matchBtn          [maxDirMatches]widget.Clickable
 	wt                worktreeForm
 
 	backdrop, body int       // tags: the click-outside catcher, the dialog's own area
@@ -95,6 +97,45 @@ func (m *modal) open(kind modalKind, ws string) {
 }
 
 func (m *modal) close() { m.kind = modalNone }
+
+// destructive reports whether k's OK does what can't be undone. Such a
+// dialog opens with Cancel focused, so a stray Enter cancels it.
+func (k modalKind) destructive() bool {
+	switch k {
+	case modalDelete, modalClose, modalPinned, modalDiscard, modalUndoTurn, modalRestart, modalPaste:
+		return true
+	}
+	return false
+}
+
+// stop records c as a Tab stop when it is one of the dialog's own
+// controls, in the order they draw.
+func (m *modal) stop(c *widget.Clickable) {
+	if m.kind != modalNone && (c == &m.check || c == &m.cancel || c == &m.ok) {
+		m.stops = append(m.stops, c)
+	}
+}
+
+// tab moves focus from cur to the next of the dialog's controls, or the
+// one before with Shift, wrapping, so focus never leaves the dialog.
+func (m *modal) tab(gtx gl.Context, cur event.Tag, back bool) {
+	n := len(m.stops)
+	if n == 0 {
+		return
+	}
+	i := slices.IndexFunc(m.stops, func(c *widget.Clickable) bool { return event.Tag(c) == cur })
+	switch {
+	case i < 0 && back:
+		i = n - 1
+	case i < 0:
+		i = 0
+	case back:
+		i = (i + n - 1) % n
+	default:
+		i = (i + 1) % n
+	}
+	gtx.Execute(key.FocusCmd{Tag: m.stops[i]})
+}
 
 // layoutModal handles the dialog's input and draws it over the window.
 func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
@@ -123,11 +164,16 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 	for {
 		ev, ok := gtx.Event(
 			pointer.Filter{Target: &m.backdrop, Kinds: pointer.Press},
+			key.FocusFilter{Target: &m.backdrop}, // else Gio drops the focus the dialog gives it
 			key.Filter{Focus: &m.backdrop, Name: key.NameEscape},
 			key.Filter{Focus: &m.backdrop, Name: key.NameReturn},
 			key.Filter{Focus: &m.backdrop, Name: key.NameEnter},
 			key.Filter{Focus: &m.path, Name: key.NameEscape},
 			key.Filter{Focus: &m.path, Name: key.NameTab},
+			key.Filter{Focus: &m.backdrop, Name: key.NameTab, Optional: key.ModShift},
+			key.Filter{Focus: &m.check, Name: key.NameTab, Optional: key.ModShift},
+			key.Filter{Focus: &m.cancel, Name: key.NameTab, Optional: key.ModShift},
+			key.Filter{Focus: &m.ok, Name: key.NameTab, Optional: key.ModShift},
 		)
 		if !ok {
 			break
@@ -147,6 +193,10 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 			case key.NameEscape:
 				m.close()
 			case key.NameTab:
+				if !gtx.Focused(&m.path) {
+					m.tab(gtx, focusedOf(gtx, &m.check, &m.cancel, &m.ok), e.Modifiers.Contain(key.ModShift))
+					break
+				}
 				if done, matches := completePath(m.path.Text()); done != m.path.Text() || len(matches) > 0 {
 					m.path.SetText(done)
 					n := utf8.RuneCountInString(done)
@@ -154,7 +204,9 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 					m.matches = matches
 				}
 			default:
-				confirm = true
+				// A dialog that can't be undone confirms only from its
+				// focused OK button, never from a stray Enter.
+				confirm = !m.kind.destructive()
 			}
 		}
 	}
@@ -208,6 +260,8 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 		tag := event.Tag(&m.backdrop)
 		if m.kind == modalAddProject {
 			tag = &m.path
+		} else if m.kind.destructive() {
+			tag = &m.cancel
 		} else if m.kind == modalNewWorktree {
 			tag = m.wt.worktreeFocus()
 		}
@@ -247,7 +301,30 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 	case modalClipboard:
 		content = u.clipboardBody
 	}
+	m.stops = m.stops[:0]
 	u.card(gtx, &m.body, m.openedAt, content)
+	// Escape closes the dialog whichever of its controls a click focused.
+	// Read last, so a control that takes Escape itself gets it first.
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			m.close()
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+}
+
+// focusedOf is the one of tags that holds key focus, nil for none.
+func focusedOf(gtx gl.Context, tags ...event.Tag) event.Tag {
+	for _, t := range tags {
+		if gtx.Focused(t) {
+			return t
+		}
+	}
+	return nil
 }
 
 // card draws content on a dialog card in the middle of the window, easing
@@ -256,17 +333,45 @@ func (u *ui) card(gtx gl.Context, tag event.Tag, at time.Time, content gl.Widget
 	u.cardW(gtx, tag, 448, at, content)
 }
 
-// cardW is card width dp wide, narrower in a narrow window.
+// cardScroll is a dialog card's scroll, since the card opened at from.
+type cardScroll struct {
+	off  int
+	from time.Time
+}
+
+// cardW is card width dp wide, narrower in a narrow window. A body taller
+// than the window scrolls inside it with the wheel.
 func (u *ui) cardW(gtx gl.Context, tag event.Tag, width unit.Dp, from time.Time, content gl.Widget) {
 	th, size := u.th, gtx.Constraints.Max
 	w := min(gtx.Dp(width), size.X-gtx.Dp(32))
 	pad := gtx.Dp(24)
 	rec := op.Record(gtx.Ops)
 	cg := gtx
-	cg.Constraints = gl.Constraints{Max: image.Pt(w-2*pad, size.Y-2*pad)}
+	// Unbounded, so Flex doesn't squeeze the last rows (the buttons) to nothing.
+	cg.Constraints = gl.Constraints{Max: image.Pt(w-2*pad, 1<<24)}
 	d := content(cg)
 	call := rec.Stop()
-	box := image.Pt(w, d.Size.Y+2*pad)
+	view := max(0, min(d.Size.Y, size.Y-2*pad-gtx.Dp(32)))
+	if u.cardScroll == nil {
+		u.cardScroll = map[event.Tag]*cardScroll{}
+	}
+	cs := u.cardScroll[tag]
+	if cs == nil || !cs.from.Equal(from) { // a dialog opens at its top
+		cs = &cardScroll{from: from}
+		u.cardScroll[tag] = cs
+	}
+	sc := &cs.off
+	for {
+		e, ok := gtx.Event(pointer.Filter{Target: sc, Kinds: pointer.Scroll, ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20}})
+		if !ok {
+			break
+		}
+		if pe, ok := e.(pointer.Event); ok {
+			*sc += int(pe.Scroll.Y)
+		}
+	}
+	*sc = max(0, min(*sc, d.Size.Y-view))
+	box := image.Pt(w, view+2*pad)
 	at := size.Sub(box).Div(2)
 	defer kit.PopIn(gtx, anim.At(gtx, from, anim.Dialog), image.Rectangle{Min: at, Max: at.Add(box)}, 10)()
 	defer op.Offset(at).Push(gtx.Ops).Pop()
@@ -279,7 +384,17 @@ func (u *ui) cardW(gtx gl.Context, tag event.Tag, width unit.Dp, from time.Time,
 	event.Op(gtx.Ops, tag)
 	body.Pop()
 	o := op.Offset(image.Pt(pad, pad)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
+	if d.Size.Y > view {
+		// The wheel's area holds the body, so it gets the wheel over buttons too.
+		cl := clip.Rect{Min: image.Pt(-pad, 0), Max: image.Pt(w-pad, view)}.Push(gtx.Ops)
+		event.Op(gtx.Ops, sc)
+		so := op.Offset(image.Pt(0, -*sc)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		so.Pop()
+		cl.Pop()
+	} else {
+		call.Add(gtx.Ops)
+	}
 	o.Pop()
 }
 
@@ -311,6 +426,7 @@ func (u *ui) confirmModal(st *model.State) {
 	case modalNewWorktree:
 		u.confirmNewWorktree(st)
 	case modalCleanup:
+		m.close()
 	case modalDiscard:
 		u.discardFile()
 		m.close()
@@ -419,17 +535,34 @@ func (u *ui) addProjectBody(gtx gl.Context) gl.Dimensions {
 			return para(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, "Tab completes a folder name. Enter adds it.")
 		}))
 	}
+	for i := range min(len(m.matches), maxDirMatches) {
+		for m.matchBtn[i].Clicked(gtx) {
+			done := pathHead(m.path.Text()) + m.matches[i] + "/"
+			m.path.SetText(done)
+			n := utf8.RuneCountInString(done)
+			m.path.SetCaret(n, n)
+			m.matches, m.pathErr = dirMatches(done), ""
+			gtx.Execute(key.FocusCmd{Tag: &m.path})
+			break
+		}
+	}
 	if len(m.matches) > 0 {
 		kids = append(kids, gl.Rigid(gl.Spacer{Height: 8}.Layout))
 		for i, name := range m.matches {
-			if i == 6 {
+			if i == maxDirMatches {
 				kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 					return para(gtx, th, th.UIFont, th.Sp(theme.Small), th.Muted, "and more")
 				}))
 				break
 			}
 			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-				return para(gtx, th, th.MonoFont, th.Sp(theme.Small), theme.Mix(th.Surface, th.Fg, 0.8), name+"/")
+				return kit.Clickable(gtx, &m.matchBtn[i], func(gtx gl.Context) gl.Dimensions {
+					c := theme.Mix(th.Surface, th.Fg, 0.8)
+					if m.matchBtn[i].Hovered() {
+						c = th.Fg
+					}
+					return para(gtx, th, th.MonoFont, th.Sp(theme.Small), c, name+"/")
+				})
 			}))
 		}
 	}
@@ -501,8 +634,18 @@ type dialogButton struct {
 // buttonRow draws bs right-aligned, the first rightmost.
 func (u *ui) buttonRow(gtx gl.Context, bs ...dialogButton) gl.Dimensions {
 	ws := make([]gl.Widget, len(bs))
+	for i := range bs {
+		u.modal.stop(bs[len(bs)-1-i].c) // left to right
+	}
 	for i, b := range bs {
-		ws[i] = func(gtx gl.Context) gl.Dimensions { return kit.Button(gtx, u.th, b.c, b.kind, kit.Large, b.text) }
+		ws[i] = func(gtx gl.Context) gl.Dimensions {
+			d := kit.Button(gtx, u.th, b.c, b.kind, kit.Large, b.text)
+			if gtx.Focused(b.c) {
+				// The button's own ring falls outside its clip; draw it here.
+				kit.FocusRing(gtx, u.th, image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusControl))
+			}
+			return d
+		}
 	}
 	return kit.Row(gtx, theme.SpaceS, ws...)
 }
@@ -510,6 +653,7 @@ func (u *ui) buttonRow(gtx gl.Context, bs ...dialogButton) gl.Dimensions {
 // checkbox draws a 16px box and a label with a muted second line.
 func (u *ui) checkbox(gtx gl.Context, c *widget.Clickable, on bool, text, note string) gl.Dimensions {
 	th := u.th
+	u.modal.stop(c)
 	return kit.Clickable(gtx, c, func(gtx gl.Context) gl.Dimensions {
 		box := gtx.Dp(16)
 		rect := image.Rect(0, gtx.Dp(2), box, gtx.Dp(2)+box)
@@ -666,6 +810,14 @@ func dirMatches(in string) []string {
 // completePath is Tab in the path field: a single match completes to it with
 // a trailing slash, several extend to their common prefix. It keeps "~" as
 // typed and returns the matches left.
+// maxDirMatches is how many folders the Add folder dialog lists.
+const maxDirMatches = 6
+
+// pathHead is in up to and including its last separator.
+func pathHead(in string) string {
+	return in[:strings.LastIndexAny(in, `/`+string(filepath.Separator))+1]
+}
+
 func completePath(in string) (string, []string) {
 	if in == "~" {
 		in = "~/"
@@ -674,7 +826,7 @@ func completePath(in string) (string, []string) {
 	if len(matches) == 0 {
 		return in, nil
 	}
-	head := in[:strings.LastIndexAny(in, `/`+string(filepath.Separator))+1]
+	head := pathHead(in)
 	if len(matches) == 1 {
 		done := head + matches[0] + "/"
 		return done, dirMatches(done)

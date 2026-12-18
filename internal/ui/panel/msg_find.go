@@ -17,6 +17,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -75,6 +76,10 @@ func (b *FindBar) Update(gtx layout.Context) (step int, shut bool) {
 			key.Filter{Focus: &b.ed, Name: key.NameEnter, Optional: key.ModShift},
 			key.Filter{Focus: &b.ed, Name: key.NameUpArrow},
 			key.Filter{Focus: &b.ed, Name: key.NameDownArrow},
+			// F3 and Ctrl+G step as Enter does, as the terminal's find; Shift
+			// steps back. Ctrl+Shift+G stays the window's hints key.
+			key.Filter{Focus: &b.ed, Name: key.NameF3, Optional: key.ModShift},
+			key.Filter{Focus: &b.ed, Name: "G", Required: key.ModShortcut},
 			pointer.Filter{Target: &b.bg, Kinds: pointer.Press},
 		)
 		if !ok {
@@ -494,17 +499,24 @@ func (t *Transcript) unfold(s *session.Snapshot, i int) bool {
 	}
 	for _, b := range t.blocks {
 		if b.kind == blockTurn && b.lo <= i && i < b.hi {
-			open(turnID(s, b), true)
+			open(turnID(s, b), t.toolMode() == ToolsAll) // as its Worked line's fold defaults
 		}
 	}
 	it := &s.Content[i]
 	if it.Kind != session.KindUserPrompt && it.Kind != session.KindAssistantText {
 		open(it.ID, false)
 	}
+	if it.Kind == session.KindToolCall {
+		open("all:"+it.ID, false) // its output whole, not the last lines
+	}
 	if r := t.docs[it.ID]; r != nil {
-		for _, b := range r.blocks {
-			if b.Summary {
+		q := t.msg.find.q
+		for k, b := range r.blocks {
+			switch {
+			case b.Summary:
 				open(it.ID+"/fold/"+strconv.Itoa(b.Fold), b.Open)
+			case (b.Kind == mdview.Code || b.Kind == mdview.Mermaid) && strings.Count(b.Text, "\n") >= foldAt && len(session.FindRunes(session.Fold(b.Text), q)) > 0:
+				open("fold:"+it.ID+"/"+strconv.Itoa(k), false) // a match past its first foldAt lines
 			}
 		}
 	}
@@ -518,12 +530,14 @@ func (t *Transcript) findRow(s *session.Snapshot, i int) int {
 		return -1 // the next frame's rows hold it
 	}
 	for k, r := range t.rows {
-		if rowItem(r) == i && !r.isTail() && r.res == nil {
-			return k
-		}
 		if r.seg == segHead && !r.open && r.b.lo <= i && i < r.b.hi {
 			t.open[logID(s, r.b)] = true
 			return -1
+		}
+		// A log's header and a Worked line start with their first item,
+		// which a row under them draws.
+		if rowItem(r) == i && !r.isTail() && r.res == nil && r.seg != segHead && r.seg != segTurn {
+			return k
 		}
 	}
 	return -1
@@ -580,7 +594,8 @@ func (t *Transcript) marks(gtx layout.Context, d *cdraw, sl *widget.Selectable, 
 	if !f.on || len(f.q) == 0 {
 		return
 	}
-	item, _, _ := strings.Cut(key, "/")
+	// A call's boxes are keyed box:<item> and box:args:<item>.
+	item, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(key, "box:"), "args:"), "/")
 	at := session.FindRunes(session.Fold(txt), f.q)
 	if len(at) == 0 {
 		return

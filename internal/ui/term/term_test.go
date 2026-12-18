@@ -90,8 +90,8 @@ func grid(lines ...string) *vt.Grid {
 }
 
 func TestWordAt(t *testing.T) {
-	if x0, x1 := wordAt(grid("ls /tmp/x.go (ok)"), 6, 0); x0 != 3 || x1 != 11 {
-		t.Errorf("wordAt = %d,%d", x0, x1)
+	if a, b := wordAt(grid("ls /tmp/x.go (ok)"), 6, 0); a != image.Pt(3, 0) || b != image.Pt(11, 0) {
+		t.Errorf("wordAt = %v,%v", a, b)
 	}
 }
 
@@ -142,13 +142,15 @@ func TestFontSizeRefits(t *testing.T) {
 }
 
 // TestNavKeysPassThrough routes keys through a real Gio router: the focused
-// pane must not take Alt+H/J/K/L/arrows, so a window filter gets them.
+// pane must not take Alt+H/J/K/L or Alt+Up/Down, so a window filter gets
+// them. Alt+Left/Right navigate only when a pane lies that way, so the pane
+// keeps them; the window reads its filters first when it wants them.
 func TestNavKeysPassThrough(t *testing.T) {
 	var r input.Router
 	v := &View{Keys: config.Preset("aide")}
 	pane := keyFilters(v)
 	pane = append(pane, key.FocusFilter{Target: v})
-	app := []event.Filter{key.Filter{Name: "H", Required: key.ModAlt}, key.Filter{Name: key.NameLeftArrow, Required: key.ModAlt}}
+	app := []event.Filter{key.Filter{Name: "H", Required: key.ModAlt}, key.Filter{Name: key.NameUpArrow, Required: key.ModAlt}}
 	frame := func() {
 		for {
 			if _, ok := r.Event(pane...); !ok {
@@ -172,7 +174,8 @@ func TestNavKeysPassThrough(t *testing.T) {
 		pane bool
 	}{
 		{key.Event{Name: "H", Modifiers: key.ModAlt}, false},
-		{key.Event{Name: key.NameLeftArrow, Modifiers: key.ModAlt}, false},
+		{key.Event{Name: key.NameUpArrow, Modifiers: key.ModAlt}, false},
+		{key.Event{Name: key.NameLeftArrow, Modifiers: key.ModAlt}, true},
 		{key.Event{Name: "X", Modifiers: key.ModAlt}, true},
 		{key.Event{Name: "C", Modifiers: key.ModCtrl}, true},
 		{key.Event{Name: key.NameLeftArrow}, true},
@@ -219,6 +222,12 @@ func denseGrid(cols, rows, seed, colors int) *vt.Grid {
 }
 
 func benchLayout(b *testing.B, changing bool, colors int, hover bool) {
+	benchFrames(b, changing, colors, hover, false)
+}
+
+// benchFrames is benchLayout; wrap joins every ten rows into one soft-wrapped
+// line, with links on.
+func benchFrames(b *testing.B, changing bool, colors int, hover, wrap bool) {
 	var v View
 	if hover { // Ctrl held over a text URL on row 5
 		ctrlDown = true
@@ -233,6 +242,13 @@ func benchLayout(b *testing.B, changing bool, colors int, hover bool) {
 	if hover {
 		for x, r := range "see https://example.com/a here" {
 			frames[0].Cells[5*250+x] = vt.Cell{Content: string(r), Width: 1}
+		}
+	}
+	if wrap {
+		v.Links = true
+		frames[0].Wrapped = make([]bool, 70)
+		for y := range frames[0].Wrapped {
+			frames[0].Wrapped[y] = y%10 != 9
 		}
 	}
 	if changing {
@@ -262,6 +278,10 @@ func BenchmarkLayoutStatic(b *testing.B) { benchLayout(b, false, 216, false) }
 // BenchmarkLayoutHover is BenchmarkLayoutStatic with the pointer over a
 // text URL, so every frame looks for links.
 func BenchmarkLayoutHover(b *testing.B) { benchLayout(b, false, 216, true) }
+
+// BenchmarkLayoutWrapLinks is BenchmarkLayoutStatic with links on and the
+// rows soft-wrapped into ten-row lines, whose links span rows.
+func BenchmarkLayoutWrapLinks(b *testing.B) { benchFrames(b, false, 216, false, true) }
 
 // BenchmarkLayoutAllRowsChanged redraws a 250x70 grid where every row
 // differs from the previous frame, the worst case for the row cache.

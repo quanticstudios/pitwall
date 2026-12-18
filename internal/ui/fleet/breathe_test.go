@@ -20,17 +20,17 @@ func TestBreathAlpha(t *testing.T) {
 		want float64
 	}{
 		{0, 0.12},
-		{99 * time.Millisecond, 0.12}, // t rounds down to 100 ms
+		{BreathTick - time.Millisecond, 0.12}, // t rounds down to BreathTick
 		{breathPeriod / 4, 0.335},
 		{breathPeriod / 2, 0.55},
-		{breathPeriod/2 + 50*time.Millisecond, 0.55},
+		{breathPeriod/2 + BreathTick/2, 0.55},
 		{breathPeriod, 0.12},
 	} {
 		if got := BreathAlpha(low.Add(tc.at)); math.Abs(float64(got)-tc.want) > 0.001 {
 			t.Errorf("alpha at %v = %v, want %v", tc.at, got, tc.want)
 		}
 	}
-	// Every 100 ms step moves the alpha by at most 0.43 × π / 24.
+	// Every BreathTick step moves the alpha by at most 0.43 × π / 24.
 	for at := time.Duration(0); at < breathPeriod; at += BreathTick {
 		if d := math.Abs(float64(BreathAlpha(low.Add(at+BreathTick)) - BreathAlpha(low.Add(at)))); d > 0.43*math.Pi/24+1e-6 {
 			t.Errorf("step at %v moves %v", at, d)
@@ -45,10 +45,10 @@ func TestBreathAlpha(t *testing.T) {
 func TestNextBreath(t *testing.T) {
 	at := time.Date(2026, 12, 8, 14, 40, 0, 0, time.UTC)
 	for _, tc := range []struct{ now, want time.Duration }{
-		{0, 100 * time.Millisecond},
-		{time.Millisecond, 100 * time.Millisecond},
-		{99 * time.Millisecond, 100 * time.Millisecond},
-		{100 * time.Millisecond, 200 * time.Millisecond},
+		{0, BreathTick},
+		{time.Millisecond, BreathTick},
+		{BreathTick - time.Millisecond, BreathTick},
+		{BreathTick, 2 * BreathTick},
 	} {
 		if got := nextBreath(at.Add(tc.now)); !got.Equal(at.Add(tc.want)) {
 			t.Errorf("nextBreath(+%v) = +%v, want +%v", tc.now, got.Sub(at), tc.want)

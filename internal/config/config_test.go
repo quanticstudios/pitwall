@@ -90,7 +90,15 @@ func TestPresets(t *testing.T) {
 		{conv, "next_group", "Ctrl+Shift+PageDown"},
 		{conv, "split_right", "Ctrl+Shift+O"},
 		{conv, "split_down", "Ctrl+Shift+E"},
-		{conv, "next_pane", "Ctrl+Alt+Right Ctrl+Alt+Down"},
+		{conv, "next_pane", ""},
+		{conv, "navigate_left", "Ctrl+Alt+Left"},
+		{conv, "navigate_down", "Ctrl+Alt+Down"},
+		{conv, "close_tab", ""}, // every chord a program might want
+		{Preset("mac"), "close_tab", "Shift+Super+W"},
+		{aide, "next_pane", "Alt+L"},
+		{aide, "navigate_right", "Alt+Right"},
+		{aide, "navigate_up", "Alt+Shift+Up"},
+		{aide, "close_tab", ""},
 		{conv, "prev_group", "Ctrl+Shift+PageUp"},
 		{conv, "switcher", "Ctrl+Shift+Space"},
 		{conv, "copy", "Ctrl+Shift+C Ctrl+Insert"},
@@ -633,6 +641,18 @@ func TestPaneKeys(t *testing.T) {
 	}
 	if b.Action(key.Event{Name: "P", Modifiers: key.ModCtrl}) != "pane_prefix" {
 		t.Error("aide's Ctrl+P is not pane_prefix")
+	}
+}
+
+// TestShiftHomeEndUnbound: no preset takes Shift+Home or Shift+End, which
+// vim, readline and the agents' text boxes use to select.
+func TestShiftHomeEndUnbound(t *testing.T) {
+	for _, p := range Presets {
+		for _, n := range []key.Name{key.NameHome, key.NameEnd} {
+			if a := Preset(p).Action(key.Event{Name: n, Modifiers: key.ModShift}); a != "" {
+				t.Errorf("%s binds Shift+%s to %s", p, n, a)
+			}
+		}
 	}
 }
 

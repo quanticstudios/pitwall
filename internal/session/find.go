@@ -1,8 +1,10 @@
 package session
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
+	"strings"
 	"unicode"
 )
 
@@ -15,20 +17,43 @@ type FindHit struct {
 }
 
 // FindText is the text a chat's find looks in, in it: a prompt, the
-// assistant's text, its reasoning, or the plan an ExitPlanMode call
-// proposes; "" for any other item.
+// assistant's text, its reasoning, a system line such as an error, a
+// command's output, the plan an ExitPlanMode call proposes, or another
+// call's command, edit and output, a line each in the order its row
+// draws them; "" for any other item.
 func FindText(it *Item) string {
 	switch it.Kind {
-	case KindUserPrompt, KindAssistantText, KindReasoningText, KindReasoningSummaryText:
+	case KindUserPrompt, KindAssistantText, KindReasoningText, KindReasoningSummaryText, KindSystem, KindCommandOutput:
 		return it.Text
 	case KindToolCall:
-		if it.Tool != nil && it.Tool.ToolName == "ExitPlanMode" {
+		c := it.Tool
+		if c == nil {
+			return ""
+		}
+		if c.ToolName == "ExitPlanMode" {
 			var in struct {
 				Plan string `json:"plan"`
 			}
-			json.Unmarshal(it.Tool.Input, &in)
+			json.Unmarshal(c.Input, &in)
 			return in.Plan
 		}
+		var in struct {
+			Command   string `json:"command"`
+			Old       string `json:"old_string"`
+			New       string `json:"new_string"`
+			Content   string `json:"content"`
+			Questions []struct {
+				Question string `json:"question"`
+			} `json:"questions"`
+		}
+		json.Unmarshal(c.Input, &in)
+		var parts []string
+		for _, q := range in.Questions {
+			parts = append(parts, q.Question)
+		}
+		parts = append(parts, cmp.Or(c.Command, in.Command), cmp.Or(c.Diff, in.Old), in.New, in.Content, c.Output)
+		parts = slices.DeleteFunc(parts, func(p string) bool { return p == "" })
+		return strings.Join(parts, "\n")
 	}
 	return ""
 }

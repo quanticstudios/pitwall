@@ -692,6 +692,19 @@ Untracked, added, deleted, renamed and binary files, and files over 3,000
 changed lines, stage whole. A file a merge left in conflict heads Unstaged;
 staging it, once you have resolved it, marks it resolved.
 
+Commit, last in the header, shows one commit of the branch at a time,
+against its parent: the newest first, then `]` and the › button step to
+an older one and `[` and ‹ back. The header names the commit and where it
+sits, such as "89d53bb Tune the limiter · 1 of 2". Marks made there are
+kept apart from the branch's.
+
+The Split button over a file's diff puts the old file on the left and the
+new one on the right, each deleted line beside the added line it became.
+It needs a diff at least 900 dp wide; a narrower one stays unified until
+there is room again. In both layouts the words that changed inside a
+deleted or added line get a stronger tint than the rest of the line. Lines
+over 256 words keep the line tint alone.
+
 Click a line number, or press c on the selected lines, to comment;
 Shift+click a second line number to comment on the lines between. Enter
 saves the comment under its last line. "Send N comments to claude" types
@@ -704,9 +717,11 @@ Queued until then, and Sent after. Comments still queued when the agent's pane
 closes go back to pending. A sent comment goes away once the agent changes its
 lines.
 
-Mark reviewed checks a file off in the list. pitwall remembers the mark per
-worktree and per change, in `gui.json` in the state directory, so a file the
-agent changes again comes back unchecked. Discard changes, after a dialog,
+Mark reviewed checks a file off in the list and folds its diff, with a
+Show the diff button to open it again. pitwall remembers the mark per
+worktree and per change, in `gui.json` in the state directory, so the mark
+and the fold last across restarts, and a file the agent changes again
+comes back unchecked and unfolded. Discard changes, after a dialog,
 puts the file back as it is at the merge base with `git restore`, on disk
 and staged, or deletes an untracked file. The header shows the branch, its
 base and the totals, Create pull request, and Open in pager, which runs the
@@ -1533,20 +1548,31 @@ reason.
 
 A ` ```mermaid ` block with a flowchart (`graph` or `flowchart`, any
 direction) is drawn as a diagram: boxes, rounded boxes, stadiums, diamonds
-and circles, with arrow labels and dotted or thick arrows. Subgraphs are
-drawn as plain nodes and `style` lines are ignored. Other diagram types,
+and circles, with arrow labels and dotted or thick arrows. A subgraph is
+a titled box around its nodes, an arrow from a node to itself is a loop
+beside it, and `style` lines are ignored. Other diagram types,
 and flowcharts of more than 200 nodes or 500 arrows, show as code with a
 note saying so.
 
 A click on a link to another markdown file opens it in the reader, and the
-back arrow or Backspace returns to the file before. Other links open as
+back arrow or Backspace returns to the file before; the forward arrow or
+Shift+Backspace goes to the file you came back from. Other links open as
 they do in a pane. The reader checks the file twice a second and draws it
 again when it changes, at the same scroll position.
 
 - j/k or Down/Up scroll a little, Space and PageDown/PageUp a screen
   (Shift+Space back up), g or Home goes to the top, Shift+G or End to the
   bottom. The mouse wheel and the scrollbar scroll too.
-- Escape or the × button closes the reader, and the pane has the keys
+- Ctrl+F or / opens the find bar. It highlights every match, the current
+  one stronger; Enter goes to the next and Shift+Enter to the one before,
+  opening a closed `<details>` to show it.
+- The list button in the header shows the outline of the headings down to
+  level 3; a click goes to one. The other header buttons find, copy the
+  file's path and open the file in its app.
+- A click on an image or a flowchart opens it in a lightbox: the wheel
+  zooms and a drag pans. A flowchart's button shows its source and back.
+- Escape closes the lightbox, then the outline, then the find bar, then
+  the reader; the × button closes the reader, and the pane has the keys
   again. Switching tabs closes it as well.
 
 A markdown file printed in a pane of another machine (`pitwall --host`,

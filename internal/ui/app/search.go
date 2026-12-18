@@ -72,7 +72,7 @@ func (u *ui) searchAllKey(st *model.State, e key.Event) {
 	if e.State != key.Press {
 		return
 	}
-	if e.Name == key.NameEscape || u.nav.bind().Action(e) == "command_palette" {
+	if a := u.nav.bind().Action(e); e.Name == key.NameEscape || a == "command_palette" || a == p.own() {
 		p.close()
 		u.stopSearchAll()
 	} else if e.Name == key.NameReturn || e.Name == key.NameEnter {

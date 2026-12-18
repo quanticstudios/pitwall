@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"log"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,7 +76,9 @@ const (
 	// slowFrame is how long one frame may take before the log notes it.
 	slowFrame    = 250 * time.Millisecond
 	sidebarWidth = unit.Dp(288)
-	minRatio     = 0.05
+	minRatio     = 0.1
+	minPaneDp    = 80                     // a dragged split keeps each pane this wide or tall, about ten columns
+	doubleClick  = 400 * time.Millisecond // two presses on a divider this close equalize its split
 )
 
 // WindowSize is the size in dp Run opens the window at; the demo changes it.
@@ -382,7 +385,12 @@ type ui struct {
 	doneNotes []doneNote      // finished tabs from the notifier, see queueDone
 	doneTabs  doneList        // finished orchestrator tabs, see drawDone
 
-	drags     []*gesture.Drag
+	drags    []*gesture.Drag
+	divHover []gesture.Hover
+	divPress struct {
+		k  int // the divider pressed last, by its place in layoutDividers' walk
+		at time.Time
+	}
 	drag      *layout.Node // layout being dragged, drawn instead of the state's
 	dragWS    string
 	dragTab   string
@@ -431,10 +439,15 @@ type ui struct {
 
 	// The connection dialog, see layoutLink. epoch is the Link.Epoch the
 	// panes' sizes were sent for; quit is Later: close, leaving the daemon.
-	epoch                        int
-	linkOK, linkLater, linkLogin widget.Clickable
-	linkBackdrop                 int
-	relaunchTried, quit, offline bool
+	epoch                                  int
+	linkOK, linkLater, linkLogin, linkCopy widget.Clickable
+	zoomChip                               widget.Clickable          // the fullscreen pane's chip: a click gives the panes back
+	tabRows                                []widget.Clickable        // the tab switcher's rows, in its order
+	tabScroll, tabScrollTag                int                       // the tab switcher list's scroll, and its wheel's tag
+	tabCur                                 string                    // the tab the switcher's list last followed
+	cardScroll                             map[event.Tag]*cardScroll // each dialog card's scroll, by its tag
+	linkBackdrop                           int
+	relaunchTried, quit, offline           bool
 
 	panel       sidePanel                    // the agent panel on the right while nav.panelOpen
 	transcripts map[string]*panel.Transcript // the chat tabs', by chat id, see chatTranscript
@@ -503,6 +516,29 @@ type ui struct {
 	mon monitors // Monitor tabs' views, see monitor.go
 }
 
+// stepMonoSize runs a chat_text_ action on the terminal text: shows the
+// new size now and keeps it in config.toml's [font] mono_size, as the
+// Settings stepper does; reset removes the key.
+func (u *ui) stepMonoSize(action string) {
+	size := float64(u.th.MonoSize)
+	switch action {
+	case "chat_text_bigger":
+		size = min(48, math.Round(size)+1)
+	case "chat_text_smaller":
+		size = max(6, math.Round(size)-1)
+	default:
+		size = config.DefaultMonoSize
+	}
+	u.th.MonoSize, u.cfg.Font.MonoSize = unit.Sp(size), size
+	path := cmp.Or(u.cfg.Path, config.Path())
+	u.writeConfig("terminal size", func() error {
+		if size == config.DefaultMonoSize {
+			return config.RemoveKey(path, "font", "mono_size")
+		}
+		return config.SetKey(path, "font", "mono_size", config.Number(size))
+	})
+}
+
 // resizes keeps a window drag to a log line a second per pane.
 var resizes = logs.Limiter{Every: time.Second}
 
@@ -528,8 +564,13 @@ func (u *ui) send(msg any) bool {
 		if ok, held := sendErrs.Allow("", time.Now()); ok {
 			log.Printf("send %T: %q; %d more since the last line", msg, err, held)
 		}
+		_, typed := msg.(proto.Input)
 		if r := (Refusal{}); errors.As(err, &r) {
 			u.sendFailed(r.Error())
+		} else if !u.offline && u.link().State == LinkUp && !typed && byUser(msg) && !errors.As(err, new(ConnLost)) {
+			// Something the user did failed. Keys and background traffic
+			// stay out: the disconnected dialog explains a lost connection.
+			u.sendFailed(err.Error())
 		}
 	}
 	return err == nil
@@ -711,6 +752,8 @@ func (u *ui) openRequested(st *model.State, now time.Time) {
 		u.nav.chatText = ""
 		if u.chatTextKeys(st) {
 			u.stepChatSize(a, now)
+		} else {
+			u.stepMonoSize(a)
 		}
 	}
 	if u.nav.chatTerminal {
@@ -854,7 +897,8 @@ func (u *ui) layout(gtx gl.Context) {
 	// A dialog takes every key: none of the window's shortcuts run behind it.
 	dialog := u.modal.kind != modalNone
 	// A peek covers the page, so its keys, Escape first, are the peek's.
-	if !u.sw.open && !u.pal.open && !u.browser.open && !dialog && !u.sidebar.Focused() && u.nav.peek == "" {
+	// So does the disconnected dialog: nothing behind it would reach the daemon.
+	if !u.sw.open && !u.pal.open && !u.browser.open && !dialog && !u.offline && !u.sidebar.Focused() && u.nav.peek == "" {
 		u.settingsKeys(gtx) // before the shortcuts, so a chord being recorded is not run
 		if !u.settings.Shown() {
 			u.reader.Keys(gtx)
@@ -867,7 +911,7 @@ func (u *ui) layout(gtx gl.Context) {
 	palEdChanged := u.paletteEdUpdate(gtx, &st)
 	now := gtx.Now
 	u.nav.onKeyAction = func(st *model.State, a config.Action) any { return u.windowOp(st, a, now) }
-	for u.modal.kind == modalNone {
+	for u.modal.kind == modalNone && !u.offline {
 		u.nav.paneChatKey, u.nav.chatTextKey, u.nav.fleetKey = u.paneChatKey(&st), u.chatTextKeys(&st), u.fleetKeys(&st)
 		filters := append(u.nav.keyFilters(&st), u.popupFilters()...)
 		if u.fleetShown() && u.nav.peek != "" {
@@ -973,11 +1017,13 @@ func (u *ui) layout(gtx gl.Context) {
 	if u.pal.open {
 		u.panel.view.Blur()
 	}
-	if u.paletteEditable() {
+	// While the link is down the disconnected dialog holds focus; an
+	// overlay taking it back each frame would make them trade it forever.
+	if !u.offline && u.paletteEditable() {
 		if !gtx.Focused(&u.pal.ed) {
 			gtx.Execute(key.FocusCmd{Tag: &u.pal.ed})
 		}
-	} else if (u.nav.tabMode || u.nav.paneMode || u.sw.open || u.pal.open || u.hints.on || u.sidebar.Focused() && !u.sidebar.Editing()) && !gtx.Focused(&u.modeTag) {
+	} else if !u.offline && (u.nav.tabMode || u.nav.paneMode || u.sw.open || u.nav.agents.isOpen() || u.browser.open || u.pal.open || u.hints.on || u.sidebar.Focused() && !u.sidebar.Editing()) && !gtx.Focused(&u.modeTag) {
 		gtx.Execute(key.FocusCmd{Tag: &u.modeTag})
 	}
 	paint.Fill(gtx.Ops, u.th.Bg)
@@ -1064,9 +1110,9 @@ func (u *ui) layout(gtx gl.Context) {
 	}
 	u.applyDone(&st)
 	u.drawNotice(pgtx)
-	u.drawStaleNotice(pgtx, &st)
+	staleBottom := u.drawStaleNotice(pgtx, &st)
 	u.drawDone(pgtx)
-	u.drawStateNotice(pgtx, cmp.Or(st.Notice, u.limits.shown(), u.sends.err))
+	u.drawStateNotice(pgtx, cmp.Or(st.Notice, u.limits.shown(), u.sends.err), staleBottom)
 	if inPanes {
 		u.layoutForm(pgtx, &st)
 	}
@@ -1916,9 +1962,9 @@ func cloneNode(n *layout.Node) *layout.Node {
 }
 
 // dragRatios moves the divider after child i of n to pos, measured along the
-// split's axis from the split's origin, and keeps every child at minRatio or
-// more.
-func dragRatios(n *layout.Node, avail, gap, i, pos int) {
+// split's axis from the split's origin, and keeps every child at minRatio
+// and minPx or more; when two floors don't fit, the pair splits evenly.
+func dragRatios(n *layout.Node, avail, gap, i, pos, minPx int) {
 	if len(n.Ratios) != len(n.Children) {
 		n.Ratios = make([]float64, len(n.Children))
 		for j := range n.Ratios {
@@ -1931,12 +1977,16 @@ func dragRatios(n *layout.Node, avail, gap, i, pos int) {
 	}
 	pair := n.Ratios[i] + n.Ratios[i+1]
 	frac := float64(pos-i*gap) / float64(max(1, avail))
-	left := min(max(frac-before, minRatio), pair-minRatio)
+	lo := min(max(minRatio, float64(minPx)/float64(max(1, avail))), pair/2)
+	left := min(max(frac-before, lo), pair-lo)
 	n.Ratios[i], n.Ratios[i+1] = left, pair-left
 }
 
 func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, area layout.Rect, gap int) {
 	slop := gtx.Dp(4) // the hit area reaches past a narrow gap
+	if gap == 0 {
+		slop = gtx.Dp(2) // with no gap it overlaps the panes: take less of their text
+	}
 	k := 0
 	walkSplits(root, area, gap, nil, func(n *layout.Node, r layout.Rect, path []int) {
 		if n.Pane != "" {
@@ -1961,8 +2011,9 @@ func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, a
 		for i, b := range bounds {
 			if k == len(u.drags) {
 				u.drags = append(u.drags, new(gesture.Drag))
+				u.divHover = append(u.divHover, gesture.Hover{})
 			}
-			d := u.drags[k]
+			d, hv, dk := u.drags[k], &u.divHover[k], k
 			k++
 			for {
 				e, ok := d.Update(gtx.Metric, gtx.Source, axis)
@@ -1970,6 +2021,13 @@ func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, a
 					break
 				}
 				switch e.Kind {
+				case pointer.Press:
+					if u.divPress.k == dk && gtx.Now.Sub(u.divPress.at) < doubleClick {
+						u.divPress.at = time.Time{}
+						u.equalizeSplit(ws, tab, root, path)
+						break
+					}
+					u.divPress.k, u.divPress.at = dk, gtx.Now
 				case pointer.Drag:
 					if u.drag == nil || u.dragWS != ws || u.dragTab != tab || u.dragUntil != 0 {
 						u.drag, u.dragWS, u.dragTab, u.dragUntil = cloneNode(root), ws, tab, 0
@@ -1982,7 +2040,7 @@ func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, a
 					if vertical {
 						pos = int(e.Position.Y) - r.Y
 					}
-					dragRatios(node, avail, gap, i, pos)
+					dragRatios(node, avail, gap, i, pos, gtx.Dp(minPaneDp))
 				case pointer.Release, pointer.Cancel:
 					if u.drag != nil && u.dragUntil == 0 {
 						st := u.b.State()
@@ -1997,12 +2055,44 @@ func (u *ui) layoutDividers(gtx gl.Context, ws, tab string, root *layout.Node, a
 				hit = image.Rect(r.X, b-slop, r.X+r.W, b+gap+slop)
 				cursor = pointer.CursorRowResize
 			}
+			if hv.Update(gtx.Source) || d.Dragging() {
+				// The divider shows where it is while it can be dragged.
+				line := image.Rect(b, r.Y, b+max(gap, gtx.Dp(2)), r.Y+r.H)
+				if gap == 0 {
+					line = line.Sub(image.Pt(gtx.Dp(1), 0))
+				}
+				if vertical {
+					line = image.Rect(r.X, b, r.X+r.W, b+max(gap, gtx.Dp(2)))
+					if gap == 0 {
+						line = line.Sub(image.Pt(0, gtx.Dp(1)))
+					}
+				}
+				paint.FillShape(gtx.Ops, u.th.Primary, clip.Rect(line).Op())
+			}
 			s := clip.Rect(hit).Push(gtx.Ops)
 			cursor.Add(gtx.Ops)
 			d.Add(gtx.Ops)
+			hv.Add(gtx.Ops)
 			s.Pop()
 		}
 	})
+}
+
+// equalizeSplit gives the panes of the split at path in tab's layout
+// root equal shares, as a double click on one of its dividers asks.
+func (u *ui) equalizeSplit(ws, tab string, root *layout.Node, path []int) {
+	c := cloneNode(root)
+	node := c
+	for _, j := range path {
+		node = node.Children[j]
+	}
+	node.Ratios = make([]float64, len(node.Children))
+	for j := range node.Ratios {
+		node.Ratios[j] = 1 / float64(len(node.Children))
+	}
+	st := u.b.State()
+	u.drag, u.dragWS, u.dragTab, u.dragUntil = c, ws, tab, st.Version
+	u.send(proto.SetLayout{WorkspaceID: ws, TabID: tab, Layout: cloneNode(c)})
 }
 
 // slide is how far a 200ms ease-out slide that started at at has shown its

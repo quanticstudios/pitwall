@@ -156,7 +156,7 @@ func (c Chord) String() string {
 type Binding []string
 
 // paneActions are handled by the terminal view, not the window.
-var paneActions = []string{"copy", "copy_mode", "paste", "scroll_page_up", "scroll_page_down", "prev_prompt", "next_prompt", "add_to_chat"}
+var paneActions = []string{"copy", "copy_mode", "paste", "scroll_page_up", "scroll_page_down", "prev_prompt", "next_prompt", "add_to_chat", "scroll_to_top", "scroll_to_bottom"}
 
 // presets hold every action's chords. Actions a preset leaves out are
 // unbound in it.
@@ -169,7 +169,8 @@ var presets = map[string]struct {
 		hold: "Alt",
 		global: map[string][]string{
 			"next_tab": {"Alt+J", "Alt+Down"}, "prev_tab": {"Alt+K", "Alt+Up"}, "agent_switcher": {"Ctrl+Tab"},
-			"next_pane": {"Alt+L", "Alt+Right"}, "prev_pane": {"Alt+H", "Alt+Left"},
+			"next_pane": {"Alt+L"}, "prev_pane": {"Alt+H"},
+			"navigate_left": {"Alt+Left"}, "navigate_right": {"Alt+Right"}, "navigate_up": {"Alt+Shift+Up"}, "navigate_down": {"Alt+Shift+Down"},
 			"split_right": {"Alt+N"}, "split_down": {"Alt+Shift+N"}, "close_pane": {"Alt+Shift+W"},
 			"new_tab": {"Alt+Shift+T"}, "pin_switcher": {"Alt+Space"},
 			"copy": {"Ctrl+Shift+C", "Ctrl+Insert"}, "paste": {"Ctrl+Shift+V", "Shift+Insert"}, "copy_mode": {"Ctrl+Shift+X"},
@@ -201,7 +202,7 @@ var presets = map[string]struct {
 		global: map[string][]string{
 			"next_tab": {"Ctrl+PageDown"}, "prev_tab": {"Ctrl+PageUp"}, "agent_switcher": {"Ctrl+Tab"},
 			"next_group": {"Ctrl+Shift+PageDown"}, "prev_group": {"Ctrl+Shift+PageUp"},
-			"next_pane": {"Ctrl+Alt+Right", "Ctrl+Alt+Down"}, "prev_pane": {"Ctrl+Alt+Left", "Ctrl+Alt+Up"},
+			"navigate_left": {"Ctrl+Alt+Left"}, "navigate_right": {"Ctrl+Alt+Right"}, "navigate_up": {"Ctrl+Alt+Up"}, "navigate_down": {"Ctrl+Alt+Down"},
 			"split_right": {"Ctrl+Shift+O"}, "split_down": {"Ctrl+Shift+E"}, "close_pane": {"Ctrl+Shift+W"},
 			"new_tab":  {"Ctrl+Shift+T"},
 			"switcher": {"Ctrl+Shift+Space"},
@@ -238,8 +239,8 @@ var presets = map[string]struct {
 			"next_tab": {"Super+Shift+]"}, "prev_tab": {"Super+Shift+["},
 			"agent_switcher": {"Ctrl+Tab"}, // Cmd+Tab is macOS's app switcher
 			"next_group":     {"Super+Shift+PageDown"}, "prev_group": {"Super+Shift+PageUp"},
-			"next_pane": {"Super+Alt+Right", "Super+Alt+Down"}, "prev_pane": {"Super+Alt+Left", "Super+Alt+Up"},
-			"split_right": {"Super+D"}, "split_down": {"Super+Shift+D"}, "close_pane": {"Super+W"},
+			"navigate_left": {"Super+Alt+Left"}, "navigate_right": {"Super+Alt+Right"}, "navigate_up": {"Super+Alt+Up"}, "navigate_down": {"Super+Alt+Down"},
+			"split_right": {"Super+D"}, "split_down": {"Super+Shift+D"}, "close_pane": {"Super+W"}, "close_tab": {"Super+Shift+W"},
 			"new_tab":  {"Super+T"},
 			"switcher": {"Ctrl+Shift+Space"},
 			"copy":     {"Super+C"}, "paste": {"Super+V"}, "copy_mode": {"Super+Shift+X"},

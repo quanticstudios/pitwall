@@ -604,8 +604,8 @@ func TestTranscriptKeys(t *testing.T) {
 	}
 }
 
-// TestEffortChip: model and effort share one chip ("Model · Effort", or
-// model alone when EffortsOf is nil), and its two-column menu holds Model
+// TestEffortChip: model and effort share one chip ("Opus 5.5 · High", or
+// the model alone when EffortsOf is nil or no effort is set), and its two-column menu holds Model
 // on the left, Effort on the right, and a footer with permissions submenu,
 // Copy branch (repos only) and stashed drafts button (while any exist).
 func TestEffortChip(t *testing.T) {
@@ -620,8 +620,9 @@ func TestEffortChip(t *testing.T) {
 		wantLabel string
 	}{
 		{model.ProviderClaude, "claude-opus-5-5", "high", "Opus 5.5 · High"},
-		{model.ProviderClaude, "claude-opus-5-5", "", "Opus 5.5 · Effort"},
-		{model.ProviderClaude, "", "", "Model · Effort"},
+		{model.ProviderClaude, "claude-opus-5-5", "", "Opus 5.5"}, // no effort set: the model's default, unsaid
+		{model.ProviderClaude, "claude-opus-5-5", "default", "Opus 5.5"},
+		{model.ProviderClaude, "", "", "Model"},
 		{model.ProviderAntigravity, "gemini-4-neon", "xhigh", "Gemini 4 Neon · Extra high"},
 		{model.ProviderCodex, "gpt-6.2-sol", "high", "GPT-6.2 Sol"},
 		{model.ProviderCodex, "", "", "Model"},
@@ -1294,5 +1295,15 @@ func TestModelMenuHoverThenEffort(t *testing.T) {
 	}
 	if len(m) != 1 || !reflect.DeepEqual(m[0], proto.ChatSet{Chat: "c1", Model: "opus", Effort: "high"}) {
 		t.Fatalf("click on High sent %+v, want ChatSet{Model:opus, Effort:high}", m)
+	}
+}
+
+// TestModeLabel: a permission mode other than the default says its name
+// beside its icon, Bypass above all; the default says nothing.
+func TestModeLabel(t *testing.T) {
+	for m, want := range map[string]string{ModeDefault: "", "": "", ModeBypass: "Bypass", ModePlan: "Plan", ModeAccept: "Accept edits"} {
+		if got := modeLabel(m); got != want {
+			t.Errorf("modeLabel(%q) = %q, want %q", m, got, want)
+		}
 	}
 }

@@ -179,6 +179,23 @@ func (u *ui) layoutTask(gtx gl.Context, st *model.State) {
 		gtx.Execute(key.FocusCmd{Tag: &t.prompt})
 	}
 	u.cardW(gtx, &m.body, 560, m.openedAt, func(gtx gl.Context) gl.Dimensions { return u.taskBody(gtx, field) })
+	// Escape and Ctrl+Enter work whichever button or checkbox a click
+	// focused. Read last, so the slash menu and the fields get them first.
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape},
+			key.Filter{Name: key.NameReturn, Required: key.ModShortcut}, key.Filter{Name: key.NameEnter, Required: key.ModShortcut})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press && m.kind == modalTask {
+			if e.Name == key.NameEscape {
+				m.close()
+			} else {
+				u.submitTask(st, false)
+			}
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
 }
 
 // syncName fills in the worktree name from the prompt until the user

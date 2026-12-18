@@ -19,14 +19,15 @@ import (
 // linked is the fake with a connection whose Link the test sets.
 type linked struct {
 	*FakeBackend
-	link     Link
-	shows    int
-	resizes  map[string]int // per pane
-	restarts int            // daemon restarts asked for
+	link       Link
+	shows      int
+	resizes    map[string]int // per pane
+	restarts   int            // daemon restarts asked for
+	reconnects int            // tries again asked for
 }
 
 func (l *linked) Link() Link { return l.link }
-func (l *linked) Reconnect() {}
+func (l *linked) Reconnect() { l.reconnects++ }
 func (l *linked) Restart()   { l.restarts++ }
 
 func (l *linked) Send(msg any) error {

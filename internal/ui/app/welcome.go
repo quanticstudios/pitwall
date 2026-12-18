@@ -100,7 +100,7 @@ func (u *ui) endWelcome() {
 // sizes, the session and pane it shows, a pane's focus report.
 func byUser(msg any) bool {
 	switch m := msg.(type) {
-	case proto.Resize, proto.SessionShow, proto.SeePane:
+	case proto.Resize, proto.SessionShow, proto.SeePane, proto.MonitorWatch:
 		return false
 	case proto.Input:
 		s := string(m.Data)

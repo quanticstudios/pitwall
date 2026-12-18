@@ -142,7 +142,7 @@ func TestHintsLook(t *testing.T) {
 	ops := testContext(image.Pt(400, 300))
 	v.Layout(ops, th, g, vt.Modes{}, true)
 	v.lit = v.hintLit(v.lit[:0], 0)
-	r := v.prev[v.hashRow(g.Cells[:g.Cols], -1, -1, nil, -1)]
+	r := v.prev[v.hashRow(g, 0, g.Cols, -1, -1, nil, -1)]
 	if r == nil {
 		t.Fatal("row 0 was not drawn with its hints")
 	}

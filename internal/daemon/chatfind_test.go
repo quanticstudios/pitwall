@@ -14,7 +14,8 @@ import (
 	"github.com/quanticstudios/pitwall/internal/session"
 )
 
-// TestChatFindTab: a chat tab's find looks in all its items, case folded,
+// TestChatFindTab: a chat tab's find looks in all its items, command
+// output too, case folded,
 // the end of one the snapshot cuts too, over the socket. A chat tab's
 // snapshot holds every item, the ones before the window's snapshot too
 // (TestChatReadWindow), and the find looks in that.
@@ -50,10 +51,10 @@ func TestChatFindTab(t *testing.T) {
 	for _, h := range got.Hits {
 		ids = append(ids, h.Item)
 	}
-	if got.Err != "" || got.More || got.Query != " Needle " || len(ids) != 3 || ids[1] != "old" || ids[2] != "long" {
+	if got.Err != "" || got.More || got.Query != " Needle " || len(ids) != 4 || ids[1] != "old" || ids[2] != "out" || ids[3] != "long" {
 		t.Fatalf("find: %+v", got)
 	}
-	if h := got.Hits[2]; len(h.At) != 1 || h.At[0] != 40000 || h.Runes != len(long) {
+	if h := got.Hits[3]; len(h.At) != 1 || h.At[0] != 40000 || h.Runes != len(long) {
 		t.Errorf("the cut item's match: %+v", h)
 	}
 	if got := chatCall[proto.ChatFindResult](gui, proto.ChatFind{Chat: id, Query: "  "}); got.Err != "" || got.Hits != nil {

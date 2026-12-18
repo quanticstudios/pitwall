@@ -6,7 +6,9 @@ import (
 	"image/color"
 
 	"gioui.org/f32"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -43,7 +45,7 @@ type findBar struct {
 	at   vt.Match // the current match, where the next query starts looking
 	atOK bool
 	jump bool // scroll the current match into view
-	keep bool // the pane is in copy mode: Esc leaves its view where it is
+	keep bool // the pane is in copy mode: leaving for the fleet keeps its view
 
 	up, down, shut widget.Clickable // the buttons: Enter's step, Shift+Enter's, Esc
 }
@@ -161,8 +163,10 @@ func (u *ui) keepFind(st *model.State) {
 // g, Y -1 for none.
 func (u *ui) findFrame(gtx gl.Context, g *vt.Grid) (string, image.Point) {
 	f := &u.find
+	// Escape and the close button leave the pane scrolled where the
+	// search took it: the user closes the bar to read there.
 	if f.shut.Clicked(gtx) {
-		u.closeFind(!f.keep)
+		u.closeFind(false)
 		gtx.Execute(op.InvalidateCmd{})
 		return "", image.Pt(0, -1)
 	}
@@ -185,7 +189,7 @@ func (u *ui) findFrame(gtx gl.Context, g *vt.Grid) (string, image.Point) {
 		switch e, _ := ev.(key.Event); {
 		case e.State != key.Press:
 		case e.Name == key.NameEscape:
-			u.closeFind(!f.keep)
+			u.closeFind(false)
 			gtx.Execute(op.InvalidateCmd{}) // this frame drew the pane without key focus
 			return "", image.Pt(0, -1)
 		case e.Modifiers&key.ModShift != 0:
@@ -246,18 +250,28 @@ func (u *ui) drawFind(gtx gl.Context, area image.Rectangle, focus bool) {
 	if focus && !gtx.Focused(&f.ed) {
 		gtx.Execute(key.FocusCmd{Tag: &f.ed})
 	}
-	in, w := gtx.Dp(8), gtx.Dp(380)
+	w := gtx.Dp(380)
 	hint := "Find"
 	if f.ed.ReadOnly {
 		hint, w = searchOld, gtx.Dp(420)
 	}
-	w, h := min(w, area.Dx()-2*in), gtx.Dp(32)
-	if w < gtx.Dp(120) || area.Dy() < h+2*in {
+	r, ok := findBox(gtx, area, w)
+	if !ok {
 		return // no room; the keys still work
 	}
-	r := image.Rect(area.Max.X-in-w, area.Min.Y+in, area.Max.X-in, area.Min.Y+in+h)
+	w, h := r.Dx(), r.Dy()
 	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
 	box := image.Rectangle{Max: r.Size()}
+	// The bar takes the clicks on it, so none starts a selection in the
+	// terminal under it.
+	cl := clip.Rect(box).Push(gtx.Ops)
+	event.Op(gtx.Ops, f)
+	cl.Pop()
+	for {
+		if _, ok := gtx.Event(pointer.Filter{Target: f, Kinds: pointer.Press | pointer.Release | pointer.Drag | pointer.Scroll}); !ok {
+			break
+		}
+	}
 	rr := gtx.Dp(8)
 	none := f.label() == "No matches"
 	border := theme.Mix(th.SurfaceElevated, th.Fg, 0.1)
@@ -295,7 +309,7 @@ func (u *ui) drawFind(gtx gl.Context, area image.Rectangle, focus bool) {
 		right -= bgap
 	}
 	right -= gtx.Dp(6)
-	if s := f.label(); s != "" {
+	if s := f.label(); s != "" && right-gtx.Dp(32) > gtx.Dp(120) {
 		col := th.Muted
 		if none {
 			col = th.Red
@@ -323,6 +337,21 @@ func (u *ui) drawFind(gtx gl.Context, area image.Rectangle, focus bool) {
 		return f.ed.Layout(gtx, th.Shaper, th.UIFont, th.Sp(theme.Body), colorCall(gtx, th.Fg), colorCall(gtx, theme.Mix(th.SurfaceElevated, th.Primary, 0.35)))
 	})
 	o.Pop()
+}
+
+// findBox is where the find bar goes in area, a pane's terminal: w wide at
+// its top right, 8dp in. A narrow or short pane gives it its whole width
+// and top edge; one too small for the field and its buttons gives none.
+func findBox(gtx gl.Context, area image.Rectangle, w int) (image.Rectangle, bool) {
+	in, h := gtx.Dp(8), gtx.Dp(32)
+	if area.Dx()-2*in < gtx.Dp(120) || area.Dy() < h+2*in {
+		in = 0
+	}
+	w = min(w, area.Dx()-2*in)
+	if w < gtx.Dp(96) || area.Dy() < h {
+		return image.Rectangle{}, false
+	}
+	return image.Rect(area.Max.X-in-w, area.Min.Y+in, area.Max.X-in, area.Min.Y+in+h), true
 }
 
 // chevron draws lucide's chevron-up, or chevron-down, in a size box.

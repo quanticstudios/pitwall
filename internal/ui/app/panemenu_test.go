@@ -49,14 +49,13 @@ func TestPaneMenu(t *testing.T) {
 			frame()
 			frame()
 			switch action {
-			case "enter", "escape":
-				name := key.NameReturn
-				if action == "escape" {
-					name = key.NameEscape
-				}
-				r.Queue(key.Event{Name: name, State: key.Press})
+			case "enter":
+				// Up wraps to the last row, the editor.
+				r.Queue(key.Event{Name: key.NameUpArrow, State: key.Press}, key.Event{Name: key.NameReturn, State: key.Press})
+			case "escape":
+				r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
 			default:
-				at := f32.Pt(150, 120)
+				at := f32.Pt(150, 100+4+3*32+16) // the fourth row, the editor's
 				if action == "outside" {
 					at = f32.Pt(20, 20)
 				}
@@ -139,7 +138,7 @@ func TestPaneMenuAndHints(t *testing.T) {
 				if u.hints.on || u.paneMenu.pane != pane {
 					t.Fatalf("right click: hints %v, menu %q", u.hints.on, u.paneMenu.pane)
 				}
-				queue(key.Event{Name: key.NameReturn, State: key.Press})
+				queue(key.Event{Name: key.NameUpArrow, State: key.Press}, key.Event{Name: key.NameReturn, State: key.Press})
 				if got := sentOf[proto.EditScrollback](b); len(got) != 1 || got[0].Pane != pane {
 					t.Fatalf("menu Enter sent %+v", got)
 				}
@@ -163,18 +162,21 @@ func TestPaneMenuAndHints(t *testing.T) {
 	}
 }
 
-// TestPaneMenuArrowSelection verifies Up/Down arrow selection with two rows
-// (Add to chat + Open scrollback in editor) so Enter activates the selected row.
+// TestPaneMenuArrowSelection verifies Up/Down arrow selection with Add to
+// chat first and Open scrollback in editor last, so Enter activates the
+// selected row, and that no row is picked until an arrow picks one: an
+// Enter right after the right-click runs nothing.
 func TestPaneMenuArrowSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		keys     []key.Name
 		wantEdit bool
+		wantOpen bool
 	}{
-		{"default-row-0-add-to-chat", []key.Name{key.NameReturn}, false},
-		{"down-selects-edit", []key.Name{key.NameDownArrow, key.NameReturn}, true},
-		{"down-up-returns-to-add", []key.Name{key.NameDownArrow, key.NameUpArrow, key.NameReturn}, false},
-		{"up-wraps-to-edit", []key.Name{key.NameUpArrow, key.NameReturn}, true},
+		{"enter-runs-nothing", []key.Name{key.NameReturn}, false, true},
+		{"down-selects-add", []key.Name{key.NameDownArrow, key.NameReturn}, false, false},
+		{"down-down-up-returns-to-add", []key.Name{key.NameDownArrow, key.NameDownArrow, key.NameUpArrow, key.NameReturn}, false, false},
+		{"up-selects-edit", []key.Name{key.NameUpArrow, key.NameReturn}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, u, frame, queue := formWindow(t)
@@ -185,7 +187,8 @@ func TestPaneMenuArrowSelection(t *testing.T) {
 			u.adds.last = "c1"
 			frame()
 
-			// Drag across the pane to create a selection so "Add to chat" is row 0.
+			// Drag across the pane to create a selection so "Add to chat" is row 0
+			// and Copy row 1.
 			r := u.panes[pane].rect
 			p1 := f32.Pt(float32(r.Min.X+16), float32(r.Min.Y+16))
 			p2 := f32.Pt(float32(r.Min.X+160), float32(r.Min.Y+16))
@@ -209,13 +212,55 @@ func TestPaneMenuArrowSelection(t *testing.T) {
 			for _, k := range tc.keys {
 				queue(key.Event{Name: k, State: key.Press})
 			}
-			if u.paneMenu.pane != "" {
-				t.Fatalf("menu stayed open: %q", u.paneMenu.pane)
+			if open := u.paneMenu.pane != ""; open != tc.wantOpen {
+				t.Fatalf("menu open = %v, want %v", open, tc.wantOpen)
 			}
 			gotEdit := len(sentOf[proto.EditScrollback](b)) > 0
 			if gotEdit != tc.wantEdit {
 				t.Fatalf("editScrollback sent = %v, want %v", gotEdit, tc.wantEdit)
 			}
 		})
+	}
+}
+
+// TestPaneMenuRows: with nothing selected and no link under the click the
+// menu has Paste, Select all, Find and the editor, and no Clear, which
+// can't be undone; Find opens the find bar on the pane.
+func TestPaneMenuRows(t *testing.T) {
+	_, u, frame, queue := formWindow(t)
+	pane := u.nav.focused()
+	open := func() {
+		u.paneMenu.close()
+		u.paneMenu.pane, u.paneMenu.at = pane, u.panes[pane].rect.Min.Add(image.Pt(40, 40))
+		frame()
+		frame()
+	}
+	open()
+	var labels []string
+	for _, r := range u.paneMenu.rows {
+		labels = append(labels, r.label)
+	}
+	if want := []string{"Paste", "Select all", "Find", "Open scrollback in editor"}; !slices.Equal(labels, want) {
+		t.Fatalf("rows %q, want %q", labels, want)
+	}
+	down := func(n int) { // picks row n and runs it
+		for range n + 1 {
+			queue(key.Event{Name: key.NameDownArrow, State: key.Press})
+		}
+		queue(key.Event{Name: key.NameReturn, State: key.Press})
+	}
+	down(2)
+	if u.find.pane != pane {
+		t.Fatalf("Find opened the bar on %q, want %q", u.find.pane, pane)
+	}
+	u.closeFind(false)
+	open()
+	down(1)
+	if !u.panes[pane].view.Selected() {
+		t.Fatal("Select all selected nothing")
+	}
+	open()
+	if u.paneMenu.rows[0].label != "Copy" {
+		t.Errorf("with a selection the first row is %q, want Copy", u.paneMenu.rows[0].label)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -118,9 +119,13 @@ func (u *ui) drawPill(gtx gl.Context, call op.CallOp, box image.Rectangle, at im
 }
 
 // drawZoomHint marks a fullscreen pane: a small "fullscreen" chip in the
-// top right corner of its frame r.
+// top right corner of its frame r. A click on it gives the panes back.
 func (u *ui) drawZoomHint(gtx gl.Context, r layout.Rect) {
 	th := u.th
+	for u.zoomChip.Clicked(gtx) {
+		u.nav.zoom = ""
+		gtx.Execute(op.InvalidateCmd{})
+	}
 	label := "fullscreen"
 	if k := firstChord(u.nav.bind().Pane["fullscreen"]); k != "" {
 		if p := firstChord(u.nav.bind().Global["pane_prefix"]); p != "" {
@@ -132,10 +137,19 @@ func (u *ui) drawZoomHint(gtx gl.Context, r layout.Rect) {
 	box := image.Rectangle{Max: tsz.Add(pad.Mul(2))}
 	at := image.Pt(r.X+r.W-box.Dx()-gtx.Dp(8), r.Y+gtx.Dp(6))
 	defer op.Offset(at).Push(gtx.Ops).Pop()
-	rr := box.Dy() / 2
-	paint.FillShape(gtx.Ops, theme.Mix(th.TermBg, th.Primary, 0.45), clip.UniformRRect(box, rr).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, theme.Mix(th.TermBg, th.Primary, 0.1), clip.UniformRRect(box.Inset(1), rr-1).Op(gtx.Ops))
-	o := op.Offset(pad).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	o.Pop()
+	cg := gtx
+	cg.Constraints = gl.Exact(box.Max)
+	kit.Clickable(cg, &u.zoomChip, func(gtx gl.Context) gl.Dimensions {
+		rr := box.Dy() / 2
+		edge, fill := theme.Mix(th.TermBg, th.Primary, 0.45), theme.Mix(th.TermBg, th.Primary, 0.1)
+		if u.zoomChip.Hovered() {
+			fill = theme.Mix(th.TermBg, th.Primary, 0.25)
+		}
+		paint.FillShape(gtx.Ops, edge, clip.UniformRRect(box, rr).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(box.Inset(1), rr-1).Op(gtx.Ops))
+		o := op.Offset(pad).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		o.Pop()
+		return gl.Dimensions{Size: box.Max}
+	})
 }

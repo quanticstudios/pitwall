@@ -60,6 +60,11 @@ alternate screen, such as vim or an agent TUI, it does nothing. It is unbound
 in every preset; bind it under `[keys]` or run **Clear pane** from the command
 palette.
 
+`scroll_to_top` and `scroll_to_bottom` scroll the focused pane to the oldest
+line of its scrollback or back to the live screen. Both are unbound in every
+preset, so Shift+Home and Shift+End keep reaching the program; bind them under
+`[keys]`, for example `scroll_to_top = "Shift+Home"`.
+
 `show_machine_load` and `hide_machine_load` set `[sidebar] machine_load` to
 `"always"` or `"off"`. Both are unbound in every preset; bind them under
 `[keys]` or run **Show machine load** and **Hide machine load** from the
@@ -98,7 +103,7 @@ conventional:
 | Alt+1-9                                 | Go to the Nth tab the sidebar shows; hold Alt to number them |
 | Ctrl+Shift+O                            | Split the pane to the right                               |
 | Ctrl+Shift+E                            | Split the pane below                                      |
-| Ctrl+Alt+Right/Down, Ctrl+Alt+Left/Up   | Next / previous pane                                      |
+| Ctrl+Alt+Arrows                         | Focus the pane that way; with none that way the key goes to the pane |
 | Ctrl+Shift+B                            | Show or hide the sidebar                                  |
 | Ctrl+Shift+H                            | Move the keyboard into the sidebar, or back to the pane   |
 | Ctrl+Shift+L                            | Show or hide the agent panel                              |
@@ -149,7 +154,9 @@ aide:
 | Alt+J / Alt+K                     | Next / previous tab, across groups             |
 | Ctrl+Tab / Ctrl+Shift+Tab         | [Agent switcher](usage.md#agent-switcher)      |
 | Alt+H / Alt+L                     | Previous / next pane                           |
-| Alt+Arrows                        | Same as J / K / H / L                          |
+| Alt+Up / Alt+Down                 | Same as K / J                                  |
+| Alt+Left / Alt+Right              | Focus the pane that way; with none that way the key goes to the pane |
+| Alt+Shift+Up / Alt+Shift+Down     | Focus the pane above / below; with none, nothing |
 | Alt+1-9                           | Go to the Nth tab the sidebar shows; hold Alt to number them |
 | Alt+Shift+T                       | New tab below this one, in its folder          |
 | Alt+N                             | Split the pane to the right                    |
@@ -210,12 +217,13 @@ mac:
 | --------------------------------------- | --------------------------------------------------------- |
 | Cmd+T                                   | New tab below this one, in its folder                     |
 | Cmd+W                                   | Close the pane (the tab with its last one)                |
+| Cmd+Shift+W                             | Close the tab and all its panes                           |
 | Cmd+Shift+] / Cmd+Shift+[               | Next / previous tab                                       |
 | Ctrl+Tab / Ctrl+Shift+Tab               | [Agent switcher](usage.md#agent-switcher), as in conventional; Cmd+Tab is macOS's own |
 | Cmd+Shift+PageDown / Cmd+Shift+PageUp   | First tab of the next / previous group                    |
 | Cmd+1-9                                 | Go to the Nth tab the sidebar shows                       |
 | Cmd+D / Cmd+Shift+D                     | Split the pane to the right / below                       |
-| Cmd+Option+Arrows                       | Next / previous pane                                      |
+| Cmd+Option+Arrows                       | Focus the pane that way; with none that way the key goes to the pane |
 | Cmd+B                                   | Show or hide the sidebar                                  |
 | Cmd+Shift+B                             | Move the keyboard into the sidebar, or back to the pane   |
 | Cmd+L                                   | Show or hide the agent panel                              |
@@ -437,9 +445,12 @@ navigate_up = "Ctrl+K"
 navigate_right = "Ctrl+L"
 ```
 
-Every preset leaves them unbound, because shells use those keys: Ctrl+L
-clears the screen and Ctrl+H deletes a character. Bound, a key still goes to
-the pane when the pane has no neighbour that way (focus never wraps around),
+Every preset binds them to arrows instead (Ctrl+Alt+Arrows in conventional,
+Cmd+Option+Arrows in mac, Alt+Left, Alt+Right and Alt+Shift+Up and Down in
+aide), because shells use Ctrl+H to L: Ctrl+L clears the screen and Ctrl+H
+deletes a character. Bound, a key still goes to
+the pane (except aide's Alt+Shift+Up and Down, whose Alt+Up and Down are the
+window's tab keys) when the pane has no neighbour that way (focus never wraps around),
 fills the tab, or runs vim, Neovim, vi, view, vimdiff or fzf. So Ctrl+L
 still clears a shell in a lone pane or at the right edge.
 
@@ -572,4 +583,8 @@ The [markdown reader](usage.md#markdown-reader) opens from a Ctrl+click on a
 markdown file in a pane. j/k or Down/Up scroll a little, Space and
 PageDown/PageUp a screen, Shift+Space and PageUp back. g or Home goes to the
 top, Shift+G or End to the bottom. Backspace returns to the file a link came
-from. Escape closes the reader.
+from, Shift+Backspace goes forward again. Drag over text to select it, and
+Ctrl+C (Cmd+C in mac) copies the selection. Ctrl+F (Cmd+F in mac) or /
+opens the find bar; Enter goes to the next match, Shift+Enter to the one
+before. Escape closes the lightbox, the outline or the find bar, whichever is
+open, and then the reader.

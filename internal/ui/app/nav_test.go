@@ -76,7 +76,8 @@ func TestNav(t *testing.T) {
 		t.Fatal("Shift+Alt showed the switcher")
 	}
 
-	// Panes cycle in reading order (a | b over c) and wrap; arrows mirror H/L.
+	// Panes cycle in reading order (a | b over c) and wrap; arrows move
+	// by where the panes are.
 	for _, want := range []string{"b", "c", "a"} {
 		n.key(&st, press("L", alt))
 		check("L", "w1", want)
@@ -84,9 +85,11 @@ func TestNav(t *testing.T) {
 	n.key(&st, press("H", alt))
 	check("H wraps", "w1", "c")
 	n.key(&st, press(key.NameRightArrow, alt))
-	check("right mirrors L", "w1", "a")
+	check("right of c: no pane, the key is the pane's", "w1", "c")
 	n.key(&st, press(key.NameLeftArrow, alt))
-	check("left mirrors H", "w1", "c")
+	check("left of c", "w1", "a")
+	n.key(&st, press("H", alt))
+	check("H wraps back", "w1", "c")
 
 	// Each tab remembers its focused pane.
 	n.key(&st, press("J", alt))
@@ -168,13 +171,23 @@ func TestKeyFiltersSwallowAlt(t *testing.T) {
 
 func TestDragRatios(t *testing.T) {
 	n := &layout.Node{Ratios: []float64{0.5, 0.5}, Children: []*layout.Node{{Pane: "a"}, {Pane: "b"}}}
-	dragRatios(n, 100, 1, 0, 30)
+	dragRatios(n, 100, 1, 0, 30, 0)
 	if n.Ratios[0] != 0.3 || n.Ratios[1] != 0.7 {
 		t.Fatalf("got %v", n.Ratios)
 	}
-	dragRatios(n, 100, 1, 0, -50)
+	dragRatios(n, 100, 1, 0, -50, 0)
 	if n.Ratios[0] != minRatio {
 		t.Fatalf("clamp: %v", n.Ratios)
+	}
+	// A pane keeps minPx however wide the split: 150 of 1000 px.
+	dragRatios(n, 1000, 1, 0, 0, 150)
+	if n.Ratios[0] != 0.15 || n.Ratios[1] != 0.85 {
+		t.Fatalf("pixel floor: %v", n.Ratios)
+	}
+	// Where two floors don't fit, the pair splits evenly.
+	dragRatios(n, 100, 1, 0, 0, 80)
+	if n.Ratios[0] != 0.5 {
+		t.Fatalf("floor past half: %v", n.Ratios)
 	}
 	rects := rectsOf(&layout.Node{Ratios: []float64{0.3, 0.7}, Children: n.Children}, layout.Rect{W: 101, H: 10}, 1)
 	if rects["a"] != (layout.Rect{W: 30, H: 10}) || rects["b"] != (layout.Rect{X: 31, W: 70, H: 10}) {

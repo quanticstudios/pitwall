@@ -197,7 +197,32 @@ func (u *ui) drawOffline(gtx gl.Context, p *paneUI, host string, frame image.Rec
 		}
 	}
 	h, _ := sidebar.FindHost(u.hosts, host)
-	bold, bs := textCall(gtx, th, semibold(th.UIFont), th.Sp(theme.Body), th.Fg, "Typing is off until "+host+" reconnects.")
+	m := op.Record(gtx.Ops)
+	bd := kit.Button(gtx, th, &p.retry, kit.Secondary, kit.Small, "Retry now")
+	btn := m.Stop()
+	is, gap := gtx.Dp(14), gtx.Dp(8)
+	side := gtx.Dp(12)
+	box := image.Rect(frame.Min.X+side, 0, frame.Max.X-side, 0)
+	if box.Dx() < bd.Size.X+2*gap {
+		return // not even the button fits
+	}
+	// A narrow split says it in fewer words, then drops the icon, so the
+	// pane never ignores typing without saying why.
+	line, icon := fitOffline(host, func(text string, icon bool) bool {
+		w := bd.Size.X + 2*gap + gtx.Dp(6)
+		if text != "" {
+			_, s := textCall(gtx, th, semibold(th.UIFont), th.Sp(theme.Body), th.Fg, text)
+			w += s.X + gap
+		}
+		if icon {
+			w += is + gap
+		}
+		return w <= box.Dx()
+	})
+	if !icon {
+		is = 0
+	}
+	bold, bs := textCall(gtx, th, semibold(th.UIFont), th.Sp(theme.Body), th.Fg, line)
 	dim := ""
 	if !h.Since.IsZero() {
 		dim = "Screen from " + h.Since.Format("15:04") + "."
@@ -206,18 +231,9 @@ func (u *ui) drawOffline(gtx gl.Context, p *paneUI, host string, frame image.Rec
 		dim = h.Login.Reason + "."
 	}
 	dimc, ds := textCall(gtx, th, th.UIFont, th.Sp(theme.Body), th.Muted, dim)
-	m := op.Record(gtx.Ops)
-	bd := kit.Button(gtx, th, &p.retry, kit.Secondary, kit.Small, "Retry now")
-	btn := m.Stop()
-	is, gap := gtx.Dp(14), gtx.Dp(8)
-	side := gtx.Dp(12)
-	box := image.Rect(frame.Min.X+side, 0, frame.Max.X-side, 0)
 	hgt := max(bs.Y, bd.Size.Y) + 2*gtx.Dp(6)
 	box.Max.Y = frame.Max.Y - side
 	box.Min.Y = box.Max.Y - hgt
-	if box.Dx() < is+bs.X+bd.Size.X+4*gap {
-		return
-	}
 	defer op.Offset(box.Min).Push(gtx.Ops).Pop()
 	sz := box.Size()
 	kit.Surface(gtx, image.Rectangle{Max: sz}, gtx.Dp(theme.RadiusPopover), kit.Floating, th.BorderSubtle, th.SurfaceElevated)
@@ -231,11 +247,13 @@ func (u *ui) drawOffline(gtx gl.Context, p *paneUI, host string, frame image.Rec
 		}
 	}
 	x := gtx.Dp(12)
-	o := op.Offset(image.Pt(x, (sz.Y-is)/2)).Push(gtx.Ops)
-	sidebar.Icon(gtx, "server", is, th.Readable(th.Red, th.SurfaceElevated))
-	o.Pop()
-	x += is + gap
-	o = op.Offset(image.Pt(x, (sz.Y-bs.Y)/2)).Push(gtx.Ops)
+	if icon {
+		o := op.Offset(image.Pt(x, (sz.Y-is)/2)).Push(gtx.Ops)
+		sidebar.Icon(gtx, "server", is, th.Readable(th.Red, th.SurfaceElevated))
+		o.Pop()
+		x += is + gap
+	}
+	o := op.Offset(image.Pt(x, (sz.Y-bs.Y)/2)).Push(gtx.Ops)
 	bold.Add(gtx.Ops)
 	o.Pop()
 	x += bs.X + gap
@@ -247,6 +265,21 @@ func (u *ui) drawOffline(gtx gl.Context, p *paneUI, host string, frame image.Rec
 	o = op.Offset(image.Pt(sz.X-bd.Size.X-gtx.Dp(6), (sz.Y-bd.Size.Y)/2)).Push(gtx.Ops)
 	btn.Add(gtx.Ops)
 	o.Pop()
+}
+
+// fitOffline is the offline line's words and whether its icon shows: the
+// longest of them that fits says fits, then the shortest without the
+// icon, then none, leaving only the Retry button.
+func fitOffline(host string, fits func(text string, icon bool) bool) (string, bool) {
+	for _, t := range []string{"Typing is off until " + host + " reconnects.", host + " is offline.", "Offline"} {
+		if fits(t, true) {
+			return t, true
+		}
+	}
+	if fits("Offline", false) {
+		return "Offline", false
+	}
+	return "", false
 }
 
 // pasteAskWindow is how long after focus moves to a pane of another host

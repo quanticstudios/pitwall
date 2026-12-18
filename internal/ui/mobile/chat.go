@@ -820,7 +820,7 @@ func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size
 		if c.files {
 			linkPaths(blocks)
 		}
-		r.doc.Set(blocks)
+		r.doc.Update(blocks) // a streaming reply keeps the folds the user opened
 		r.text, r.files, r.live, r.parsed = src, c.files, live, true
 		r.doc.Size, r.doc.NoteSize, r.doc.Follow, r.doc.Leading = size, size*0.875, c.tap, readLeading
 	}
