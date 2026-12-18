@@ -709,3 +709,17 @@ func TestDecodeCommands(t *testing.T) {
 		t.Fatal("bad JSON decoded")
 	}
 }
+
+// TestUnpairClient: Unpair ends the phone's pairing on the machine, after
+// which its token is refused as unpaired.
+func TestUnpairClient(t *testing.T) {
+	s, ts := newServer(t)
+	c := NewClient(pair(t, s, ts.URL))
+	ctx := context.Background()
+	if err := c.Unpair(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Unpair(ctx); !errors.Is(err, ErrUnpaired) {
+		t.Fatalf("second Unpair = %v, want ErrUnpaired", err)
+	}
+}

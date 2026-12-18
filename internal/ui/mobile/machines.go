@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -119,7 +121,7 @@ func (a *App) machinesLayout(gtx C) {
 			if v.armed != m.ID {
 				v.armed = m.ID
 			} else {
-				a.removeMachine(m.ID, "")
+				a.unpairMachine(m)
 				a.mach = machinesView{}
 				return
 			}
@@ -627,4 +629,23 @@ func redButton(gtx C, th *theme.Theme, c *widget.Clickable, s string) D {
 	t := *th
 	t.Primary = th.Readable(th.Red, th.SurfaceSecondary)
 	return realTextButton(gtx, &t, c, s)
+}
+
+// unpairMachine removes m here and ends this phone's pairing on it, so the
+// computer no longer lists the phone. Removing never waits on the machine:
+// one offline, or too old to unpair, keeps the pairing until it is revoked
+// in its Settings, Phone, and the app says so.
+func (a *App) unpairMachine(m phone.Machine) {
+	a.do(m.ID, func(ctx context.Context, c *phone.Client) error { return c.Unpair(ctx) }, func(err error) {
+		if err == nil {
+			return
+		}
+		msg := "Removed " + m.Name + " here, but its pitwall still lists this phone: revoke it in Settings, Phone there."
+		if a.fleet == nil {
+			a.pair.note = msg
+		} else {
+			a.list.note = msg
+		}
+	})
+	a.removeMachine(m.ID, "")
 }

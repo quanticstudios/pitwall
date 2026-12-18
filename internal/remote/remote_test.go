@@ -532,3 +532,31 @@ func TestPairURLInPrefersTailnet(t *testing.T) {
 		t.Errorf("tailscale off: %q", got)
 	}
 }
+
+// TestUnpair: POST /api/unpair takes a device's token on the same terms as
+// the other device routes, refuses a missing or wrong one, and unpairs the
+// device it belongs to, so the token stops working at once.
+func TestUnpair(t *testing.T) {
+	s, h := newServer(t)
+	keep := pairDevice(t, s, h, "tablet")
+	token := pairDevice(t, s, h, "pixel")
+	if st, _ := call(t, h, "POST", "/api/unpair", "", `{}`); st != http.StatusUnauthorized {
+		t.Errorf("no token: %d, want 401", st)
+	}
+	id, _, _ := strings.Cut(token, ".")
+	if st, _ := call(t, h, "POST", "/api/unpair", id+".wrong", `{}`); st != http.StatusUnauthorized {
+		t.Errorf("wrong token: %d, want 401", st)
+	}
+	if st, body := call(t, h, "POST", "/api/unpair", token, `{}`); st != 200 {
+		t.Fatalf("unpair: %d %s", st, body)
+	}
+	if st, _ := call(t, h, "GET", "/api/items", token, ""); st != http.StatusUnauthorized {
+		t.Errorf("after unpair the token still works: %d", st)
+	}
+	if st, _ := call(t, h, "POST", "/api/unpair", token, `{}`); st != http.StatusUnauthorized {
+		t.Errorf("unpair twice: %d, want 401", st)
+	}
+	if st, _ := call(t, h, "GET", "/api/items", keep, ""); st != 200 {
+		t.Errorf("another device lost its pairing: %d", st)
+	}
+}
