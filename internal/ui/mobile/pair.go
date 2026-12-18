@@ -276,14 +276,14 @@ func (a *App) certStep() []layout.Widget {
 	)
 	w = append(w, a.pairNote()...)
 	return append(w, gap(theme.SpaceM), a.pairButton("They match, pair"), gap(theme.SpaceS), func(gtx C) D {
-		return layout.Center.Layout(gtx, func(gtx C) D { return textButtonWhen(gtx, th, &p.back, "Cancel", !p.busy) })
+		return layout.Center.Layout(gtx, func(gtx C) D { return textButtonWhen(gtx, th, &p.back, "Cancel", !p.busy, touch) })
 	})
 }
 
 func (a *App) cancelPairButton() layout.Widget {
 	p, th := &a.pair, a.th
 	return func(gtx C) D {
-		return layout.Center.Layout(gtx, func(gtx C) D { return textButtonWhen(gtx, th, &p.cancel, "Cancel", !p.busy) })
+		return layout.Center.Layout(gtx, func(gtx C) D { return textButtonWhen(gtx, th, &p.cancel, "Cancel", !p.busy, touch) })
 	}
 }
 
@@ -324,7 +324,7 @@ func (a *App) pairButton(s string) layout.Widget {
 
 func (a *App) swapButton(s string) layout.Widget {
 	return func(gtx C) D {
-		return layout.Center.Layout(gtx, func(gtx C) D { return textButtonWhen(gtx, a.th, &a.pair.swap, s, !a.pair.busy) })
+		return layout.Center.Layout(gtx, func(gtx C) D { return textButtonWhen(gtx, a.th, &a.pair.swap, s, !a.pair.busy, touch) })
 	}
 }
 

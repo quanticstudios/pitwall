@@ -56,7 +56,7 @@ func (p *Page) readDevices() {
 func (p *Page) pairPhone() {
 	code, err := remote.Pair(p.phoneDir(), "", time.Now())
 	if err == nil {
-		p.ph.url = remote.PairURL(p.s.Remote, code)
+		p.ph.url = remote.PairURLIn(p.phoneDir(), p.s.Remote, code)
 		p.ph.code, err = qr.Encode(p.ph.url)
 	}
 	if err != nil {
@@ -64,7 +64,8 @@ func (p *Page) pairPhone() {
 		return
 	}
 	p.ph.name, p.ph.until, p.ph.note, p.ph.fp = remote.PairName(p.phoneDir(), time.Now()), time.Now().Add(remote.PairTTL), "", ""
-	if p.s.Remote.TLS {
+	// why: over the tailnet the page has Tailscale's certificate, not pitwall's own.
+	if p.s.Remote.TLS && strings.HasPrefix(p.ph.url, remote.URL(p.s.Remote)) {
 		if _, fp, err := remote.Cert(p.phoneDir()); err == nil {
 			p.ph.fp = fp
 		}
@@ -110,7 +111,8 @@ func (p *Page) phone() []section {
 			return p.button(gtx, c, kind, label)
 		}
 	}
-	if !r.Enabled {
+	// why: a phone pairs over built-in Tailscale too, once it serves the page.
+	if !r.Enabled && remote.TailnetURL(p.phoneDir(), r) == "" {
 		return []section{{rows: rows}, p.tailscaleSection(btn)}
 	}
 	note := func(gtx gl.Context) gl.Dimensions {
@@ -220,7 +222,7 @@ func (p *Page) tailscaleSection(btn func(id, label string, kind btnKind, click f
 					p.ph.tsQR, p.ph.tsQRURL = c, tsURL
 				}
 			}
-			desc := "Connected as " + st.Hostname + ". Open this address on your phone—no pairing code needed."
+			desc := "Connected as " + st.Hostname + ". A browser on your tailnet opens this address with no pairing code; the Android app pairs with Pair a phone above."
 			if len(st.IPs) > 0 {
 				desc += " (" + strings.Join(st.IPs, ", ") + ")"
 			}

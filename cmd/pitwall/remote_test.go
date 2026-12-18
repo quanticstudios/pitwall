@@ -146,3 +146,30 @@ func TestRunRemoteTailscale(t *testing.T) {
 		t.Fatalf("bad tailscale subcommand: %d", code)
 	}
 }
+
+// With only built-in Tailscale on, pitwall remote pair pairs over the
+// tailnet address; while Tailscale has no address yet it says so.
+func TestRunRemotePairTailscale(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	run := func(args ...string) (int, string, string) {
+		var out, errs strings.Builder
+		code := runRemote(args, &out, &errs)
+		return code, out.String(), errs.String()
+	}
+	os.MkdirAll(config.Dir(), 0o755)
+	os.WriteFile(config.Path(), []byte("[remote.tailscale]\nenabled = true\n"), 0o644)
+	if code, _, errs := run("pair"); code != 1 || !strings.Contains(errs, "tailscale status") {
+		t.Fatalf("pair before tailscale runs: %d %q", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(remote.Dir(), "pair.json")); err == nil {
+		t.Fatal("made a code it cannot show")
+	}
+	if err := remote.WriteTailscaleStatus(remote.Dir(), remote.TailscaleStatus{Enabled: true, State: remote.TailscaleRunning, URL: "https://pitwall-demo.tail1.ts.net/"}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := run("pair")
+	if code != 0 || !strings.Contains(out, "https://pitwall-demo.tail1.ts.net/#pair=") || strings.Contains(out, "tailscale serve") || strings.Contains(out, "127.0.0.1") {
+		t.Fatalf("pair over tailscale: %d %q\n%s", code, errs, out)
+	}
+}

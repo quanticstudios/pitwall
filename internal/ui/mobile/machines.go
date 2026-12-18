@@ -322,6 +322,7 @@ func shellEditorBox(gtx C, th *theme.Theme, ed *widget.Editor, click *widget.Cli
 		gtx.Execute(key.SoftKeyboardCmd{Show: true})
 	}
 	return click.Layout(gtx, func(gtx C) D {
+		gtx.Constraints.Min.Y = gtx.Dp(minTap)
 		return box(gtx, th.Surface, ring, 12, layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 10}, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Stack{}.Layout(gtx,
@@ -625,5 +626,5 @@ func (a *App) machinesMoreMenu(gtx C) {
 func redButton(gtx C, th *theme.Theme, c *widget.Clickable, s string) D {
 	t := *th
 	t.Primary = th.Readable(th.Red, th.SurfaceSecondary)
-	return textButton(gtx, &t, c, s)
+	return realTextButton(gtx, &t, c, s)
 }

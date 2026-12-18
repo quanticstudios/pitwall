@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -168,6 +169,10 @@ func ParseInvite(link, code string) (server, pairCode string, err error) {
 // other than a pairing link.
 var ErrNotPairing = errors.New("that QR code is not a pitwall pairing link")
 
+// errAddressOnly is ParseScan's error for an address with no code, such as
+// the tailnet address's QR code in Settings, Phone.
+var errAddressOnly = fmt.Errorf("%w: it has an address but no code. In pitwall's Settings, Phone, tap Pair and scan that code", ErrNotPairing)
+
 // ParseScan reads a scanned QR code, which must be the link pitwall
 // remote pair shows: an http or https address with a #pair= code. A
 // Wi-Fi code, another site's address or plain text is ErrNotPairing.
@@ -177,7 +182,7 @@ func ParseScan(text string) (server, pairCode string, err error) {
 		return "", "", ErrNotPairing
 	}
 	if frag, _ := url.ParseQuery(u.Fragment); frag.Get("pair") == "" {
-		return "", "", ErrNotPairing
+		return "", "", errAddressOnly
 	}
 	return ParseInvite(text, "")
 }

@@ -55,6 +55,13 @@ off` logs the node out of your tailnet cleanly; pass `--delete-state` (or
 click **Log out & delete** in Settings, Phone) to also remove its saved
 state.
 
+A browser on your tailnet needs no pairing code, but the Android app
+does: it keeps a device token. With built-in Tailscale serving the page,
+`pitwall remote pair` and Pair in Settings, Phone work even with
+`[remote] enabled` off, and their QR code points at the tailnet's HTTPS
+address (unless `url` under `[remote]` is set). The code is the same
+one-time code, good for 10 minutes.
+
 ## Local listener and `tailscale serve`
 
 You can also run the local listener alongside or instead of built-in
@@ -405,7 +412,8 @@ the phone at the code it shows, or at the one in Settings, Phone. The app
 pairs as soon as it reads the code. It asks for the camera the first time you
 tap Scan; if you say no, paste the link `pitwall remote pair` prints instead,
 or tap Enter the address and code instead. A QR code that is not a pairing
-link, such as a Wi-Fi code, leaves the camera open and says so. The camera
+link, such as a Wi-Fi code or the tailnet address's QR code without a
+pairing code, leaves the camera open and says so. The camera
 closes when you tap Cancel, press Back or leave the app. Against pitwall's own
 certificate (`tls = true`), the app shows the certificate's SHA-256 next to
 the one `pitwall remote pair` printed; They match, pair trusts that

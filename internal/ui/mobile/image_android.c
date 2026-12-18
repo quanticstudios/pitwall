@@ -4,16 +4,8 @@
 // thread Go attached sees only the system's classes.
 static jclass photoClass;
 
-// pitwallPhoto opens the picker (mode 0), reads the clipboard (1) or
-// starts taking keyboard images (2).
-int pitwallPhoto(JavaVM *vm, jobject view, int mode) {
-	JNIEnv *env;
-	int attached = 0, rc = 0;
-	if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
-		if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK)
-			return -1;
-		attached = 1;
-	}
+// loadPhoto loads PhotoPick through view's class loader, once.
+static void loadPhoto(JNIEnv *env, jobject view) {
 	if (photoClass == NULL && view != NULL) {
 		jclass vc = (*env)->GetObjectClass(env, view);
 		jclass cc = (*env)->GetObjectClass(env, vc);
@@ -37,6 +29,19 @@ int pitwallPhoto(JavaVM *vm, jobject view, int mode) {
 		if (c != NULL)
 			(*env)->DeleteLocalRef(env, c);
 	}
+}
+
+// pitwallPhoto opens the picker (mode 0), reads the clipboard (1) or
+// starts taking keyboard images (2).
+int pitwallPhoto(JavaVM *vm, jobject view, int mode) {
+	JNIEnv *env;
+	int attached = 0, rc = 0;
+	if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+		if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK)
+			return -1;
+		attached = 1;
+	}
+	loadPhoto(env, view);
 	if (photoClass == NULL) {
 		rc = -1;
 	} else {
@@ -86,3 +91,28 @@ jsize pitwallPhotoLen(JNIEnv *jni, jbyteArray data) { return (*jni)->GetArrayLen
 const char *pitwallChars(JNIEnv *jni, jstring s) { return s == NULL ? NULL : (*jni)->GetStringUTFChars(jni, s, NULL); }
 void pitwallRelease(JNIEnv *jni, jstring s, const char *c) { if (c != NULL) (*jni)->ReleaseStringUTFChars(jni, s, c); }
 jstring pitwallNewString(JNIEnv *jni, const char *s) { return (*jni)->NewStringUTF(jni, s); }
+
+// pitwallOpenURL asks PhotoPick to open url: 1 when an app took it, 0 when
+// none would, -1 when Java failed.
+int pitwallOpenURL(JavaVM *vm, jobject view, const char *url) {
+	JNIEnv *env;
+	int attached = 0, rc = -1;
+	if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+		if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return -1;
+		attached = 1;
+	}
+	loadPhoto(env, view);
+	if (photoClass != NULL) {
+		jmethodID method = (*env)->GetStaticMethodID(env, photoClass, "openURL", "(Landroid/view/View;Ljava/lang/String;)Z");
+		jstring link = (*env)->NewStringUTF(env, url);
+		if (method != NULL && link != NULL)
+			rc = (*env)->CallStaticBooleanMethod(env, photoClass, method, view, link) ? 1 : 0;
+		if (link != NULL) (*env)->DeleteLocalRef(env, link);
+	}
+	if ((*env)->ExceptionCheck(env)) {
+		(*env)->ExceptionClear(env);
+		rc = -1;
+	}
+	if (attached) (*vm)->DetachCurrentThread(vm);
+	return rc;
+}

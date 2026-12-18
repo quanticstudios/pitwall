@@ -749,7 +749,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 					return layout.Inset{Top: 8}.Layout(gtx, func(gtx C) D {
 						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 3, reason) }),
-							layout.Rigid(func(gtx C) D { return textButton(gtx, th, &c.refresh, "Refresh") }),
+							layout.Rigid(func(gtx C) D { return realTextButton(gtx, th, &c.refresh, "Refresh") }),
 						)
 					})
 				}))
@@ -877,7 +877,7 @@ func (a *App) triageRow(gtx C, it triageItem) D {
 				layout.Rigid(func(gtx C) D {
 					return layout.Inset{Left: 10, Top: 2}.Layout(gtx, func(gtx C) D {
 						if it.Group == deferred {
-							return textButton(gtx, th, &c.undo, "Undo")
+							return realTextButton(gtx, th, &c.undo, "Undo")
 						}
 						return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, meta)
 					})

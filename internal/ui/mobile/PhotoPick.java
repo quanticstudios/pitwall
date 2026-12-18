@@ -1,6 +1,7 @@
 package com.quanticstudios.pitwall;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.app.Fragment;
 import android.content.ClipData;
 import android.content.ClipDescription;
@@ -23,6 +24,19 @@ import java.util.ArrayList;
 public final class PhotoPick {
     static native void onInstall(String cache, String message, boolean busy);
     public static void install(final View view, final String path) { ApkInstall.start(view, path); }
+
+    // openURL hands url to the app that views it, a browser for a web page; false when there is none.
+    public static boolean openURL(final View view, final String url) {
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        i.addCategory(Intent.CATEGORY_BROWSABLE);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            view.getContext().startActivity(i);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            return false;
+        }
+    }
 
     static native void onImage(byte[] data, String type, int error);
     // onInsertStart tells Go a keyboard image is on its way; onInsert brings its bytes or error.

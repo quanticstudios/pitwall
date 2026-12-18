@@ -452,6 +452,7 @@ func (a *App) listHeaderParts() (title string, sub layout.Widget, trail []layout
 						return l.waitingBtn.Layout(gtx, func(gtx C) D {
 							semantic.LabelOp(fmt.Sprintf("%d waiting", waiting)).Add(gtx.Ops)
 							pointer.CursorPointer.Add(gtx.Ops)
+							gtx.Constraints.Min = image.Pt(gtx.Dp(minTap), gtx.Dp(minTap))
 							return midFlex(gtx,
 								layout.Rigid(func(gtx C) D { return shellBadge(gtx, th, waiting, false) }),
 								layout.Rigid(layout.Spacer{Width: 6}.Layout),
@@ -658,7 +659,9 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 			dot := hostSectionDot(th, idx, ln)
 			lat, latCol := machineLatencyText(th, ln)
 			return btn.Layout(gtx, func(gtx C) D {
-				return shellSection(gtx, th, dot, mc.Name, lat, latCol, first)
+				d := shellSection(gtx, th, dot, mc.Name, lat, latCol, first)
+				d.Size.Y = max(d.Size.Y, gtx.Dp(minTap)) // a tap picks the machine new tabs start on
+				return d
 			})
 		})
 		if ln != nil && !ln.online {
@@ -817,7 +820,9 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 		return D{}
 	}
 	b := l.tabBtn(w.ID)
-	canAnswer := !t.Exited && t.Answer && t.State == string(model.StatePendingApproval)
+	// why: an offline machine's row is dimmed, and an answer to it could only fail.
+	online := a.links[m.ID] != nil && a.links[m.ID].online
+	canAnswer := online && !t.Exited && t.Answer && t.State == string(model.StatePendingApproval)
 	canRestart := !canAnswer && a.restartable(w.ID)
 
 	allowTap := canAnswer && b.allow.Clicked(gtx)
@@ -896,36 +901,30 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 				}),
 				layout.Rigid(layout.Spacer{Width: 10}.Layout),
 				layout.Rigid(func(gtx C) D {
+					// An inline action stands in for the state pill, which it
+					// would crowd: its tap area spans the row's height.
+					const gap = 12
+					switch {
+					case canAnswer:
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								return tapPill(gtx, th, &b.allow, gap/2, theme.Mix(th.Surface, th.Green, 0.14), th.Green, "Allow")
+							}),
+							layout.Rigid(layout.Spacer{Width: gap}.Layout),
+							layout.Rigid(func(gtx C) D {
+								return tapPill(gtx, th, &b.deny, gap/2, theme.Mix(th.Surface, th.Red, 0.14), th.Red, "Deny")
+							}),
+						)
+					case canRestart:
+						return tapPill(gtx, th, &b.restart, gap/2, theme.Mix(th.Surface, th.Blue, 0.14), th.Blue, "Restart")
+					}
 					var rightKids []layout.FlexChild
 					if pillText != "" {
 						rightKids = append(rightKids, layout.Rigid(func(gtx C) D {
 							return statePill(gtx, th, pillBg, pillFg, pillText)
 						}))
 					}
-					switch {
-					case canAnswer:
-						rightKids = append(rightKids,
-							layout.Rigid(layout.Spacer{Height: 5}.Layout),
-							layout.Rigid(func(gtx C) D {
-								return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx C) D {
-										return clickableStatePill(gtx, th, &b.allow, theme.Mix(th.Surface, th.Green, 0.14), th.Green, "Allow")
-									}),
-									layout.Rigid(layout.Spacer{Width: 4}.Layout),
-									layout.Rigid(func(gtx C) D {
-										return clickableStatePill(gtx, th, &b.deny, theme.Mix(th.Surface, th.Red, 0.14), th.Red, "Deny")
-									}),
-								)
-							}),
-						)
-					case canRestart:
-						rightKids = append(rightKids,
-							layout.Rigid(layout.Spacer{Height: 5}.Layout),
-							layout.Rigid(func(gtx C) D {
-								return clickableStatePill(gtx, th, &b.restart, theme.Mix(th.Surface, th.Blue, 0.14), th.Blue, "Restart")
-							}),
-						)
-					case ageText != "":
+					if ageText != "" {
 						rightKids = append(rightKids,
 							layout.Rigid(layout.Spacer{Height: 5}.Layout),
 							layout.Rigid(func(gtx C) D {
@@ -1123,7 +1122,7 @@ func (a *App) sessionChip(gtx C, name string) D {
 	draw := func(gtx C) D {
 		gtx.Constraints.Min = image.Point{}
 		pillH := gtx.Dp(28)
-		hitH := max(pillH, gtx.Dp(touch))
+		hitH := max(pillH, gtx.Dp(minTap))
 		m := op.Record(gtx.Ops)
 		d := layout.Inset{Left: 12, Right: 10}.Layout(gtx, func(gtx C) D {
 			return midFlex(gtx,
@@ -1279,31 +1278,37 @@ func (a *App) offlineLine(gtx C) D {
 					)
 				})
 			}),
-			layout.Rigid(func(gtx C) D { return textButton(gtx, th, &a.list.retry, "Retry") }),
+			layout.Rigid(func(gtx C) D { return realTextButton(gtx, th, &a.list.retry, "Retry") }),
 		)
 	})
 	paint.FillShape(gtx.Ops, theme.Mix(th.Bg, th.Red, 0.3), clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
 	return d
 }
 
-// textButton is a borderless primary label, touch-tall.
+// textButton is a borderless primary label, touch-tall, on a zoomed screen.
 func textButton(gtx C, th *theme.Theme, c *widget.Clickable, s string) D {
-	return textButtonWhen(gtx, th, c, s, true)
+	return textButtonWhen(gtx, th, c, s, true, touch)
 }
 
-func textButtonWhen(gtx C, th *theme.Theme, c *widget.Clickable, s string, live bool) D {
+// realTextButton is textButton on a screen drawn in real dp.
+func realTextButton(gtx C, th *theme.Theme, c *widget.Clickable, s string) D {
+	return textButtonWhen(gtx, th, c, s, true, minTap)
+}
+
+func textButtonWhen(gtx C, th *theme.Theme, c *widget.Clickable, s string, live bool, minH unit.Dp) D {
 	draw := func(gtx C) D {
+		semantic.LabelOp(s).Add(gtx.Ops)
 		gtx.Constraints.Min = image.Point{}
 		m := op.Record(gtx.Ops)
 		d := layout.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
 			return label(gtx, th, weight(th.UIFont, 600), th.Sp(theme.Small), th.Primary, 1, s)
 		})
 		call := m.Stop()
-		size := image.Pt(d.Size.X, max(d.Size.Y, gtx.Dp(touch)))
+		size := image.Pt(max(d.Size.X, gtx.Dp(minH)), max(d.Size.Y, gtx.Dp(minH)))
 		if live && c.Pressed() {
 			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
 		}
-		defer op.Offset(image.Pt(0, (size.Y-d.Size.Y)/2)).Push(gtx.Ops).Pop()
+		defer op.Offset(size.Sub(d.Size).Div(2)).Push(gtx.Ops).Pop()
 		call.Add(gtx.Ops)
 		return D{Size: size}
 	}
@@ -1553,7 +1558,7 @@ func menuRow(gtx C, th *theme.Theme, c *widget.Clickable, current bool, w layout
 		case current:
 			paint.FillShape(gtx.Ops, th.SelectedBg, rr.Op(gtx.Ops))
 		}
-		defer op.Offset(image.Pt(0, (size.Y-d.Size.Y)/2)).Push(gtx.Ops).Pop()
+		defer op.Offset(size.Sub(d.Size).Div(2)).Push(gtx.Ops).Pop()
 		call.Add(gtx.Ops)
 		return D{Size: size}
 	})
@@ -1574,7 +1579,7 @@ func shellMenuRow(gtx C, th *theme.Theme, c *widget.Clickable, current bool, w l
 		case current:
 			paint.FillShape(gtx.Ops, th.SelectedBg, rr.Op(gtx.Ops))
 		}
-		defer op.Offset(image.Pt(0, (size.Y-d.Size.Y)/2)).Push(gtx.Ops).Pop()
+		defer op.Offset(size.Sub(d.Size).Div(2)).Push(gtx.Ops).Pop()
 		call.Add(gtx.Ops)
 		return D{Size: size}
 	})

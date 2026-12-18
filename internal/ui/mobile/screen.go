@@ -47,7 +47,8 @@ var screenKeys = [...]screenKey{
 	{"1", "1", ""}, {"2", "2", ""}, {"3", "3", ""}, {"4", "4", ""}, {"5", "5", ""}, {"6", "6", ""}, {"7", "7", ""}, {"8", "8", ""}, {"9", "9", ""},
 }
 
-var screenRows = [][2]int{{0, 5}, {5, 9}, {9, 18}}
+// why: nine digits in one row come out about 32dp wide on a phone; two rows keep each key 44dp.
+var screenRows = [][2]int{{0, 5}, {5, 9}, {9, 14}, {14, 18}}
 
 const (
 	screenEvery = time.Second            // between reads while the view shows
