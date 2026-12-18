@@ -142,13 +142,15 @@ func TestFontSizeRefits(t *testing.T) {
 }
 
 // TestNavKeysPassThrough routes keys through a real Gio router: the focused
-// pane must not take Alt+H/J/K/L/arrows, so a window filter gets them.
+// pane must not take Alt+H/J/K/L or Alt+Up/Down, so a window filter gets
+// them. Alt+Left/Right navigate only when a pane lies that way, so the pane
+// keeps them; the window reads its filters first when it wants them.
 func TestNavKeysPassThrough(t *testing.T) {
 	var r input.Router
 	v := &View{Keys: config.Preset("aide")}
 	pane := keyFilters(v)
 	pane = append(pane, key.FocusFilter{Target: v})
-	app := []event.Filter{key.Filter{Name: "H", Required: key.ModAlt}, key.Filter{Name: key.NameLeftArrow, Required: key.ModAlt}}
+	app := []event.Filter{key.Filter{Name: "H", Required: key.ModAlt}, key.Filter{Name: key.NameUpArrow, Required: key.ModAlt}}
 	frame := func() {
 		for {
 			if _, ok := r.Event(pane...); !ok {
@@ -172,7 +174,8 @@ func TestNavKeysPassThrough(t *testing.T) {
 		pane bool
 	}{
 		{key.Event{Name: "H", Modifiers: key.ModAlt}, false},
-		{key.Event{Name: key.NameLeftArrow, Modifiers: key.ModAlt}, false},
+		{key.Event{Name: key.NameUpArrow, Modifiers: key.ModAlt}, false},
+		{key.Event{Name: key.NameLeftArrow, Modifiers: key.ModAlt}, true},
 		{key.Event{Name: "X", Modifiers: key.ModAlt}, true},
 		{key.Event{Name: "C", Modifiers: key.ModCtrl}, true},
 		{key.Event{Name: key.NameLeftArrow}, true},
