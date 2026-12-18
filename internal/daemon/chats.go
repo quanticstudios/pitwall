@@ -442,11 +442,6 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 			}
 			return cause
 		}
-		if seed != nil && seed.carry != nil {
-			if err := seed.carry(wctx, root, path); err != nil {
-				return chatResult("", "", "", rollback(chatError{"conflict", err.Error()}))
-			}
-		}
 		if wt.Setup != "" {
 			// shortcut: a chat tab has no shell to type setup into, so it does not run; add a runner and the repo's ask (docs/managed-sessions.md, attach).
 			problems = append(problems, errors.New("setup not run: chats do not run worktree setup yet"))
@@ -469,6 +464,17 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		if reason := claude.ModeLimits(claude.ConfigDir(profileEnv, effDir), effDir)[m.Mode]; reason != "" {
 			return chatResult("", "", "", rollback(invalid("permission mode %q is disabled: %s", m.Mode, reason)))
 		}
+	}
+	if seed != nil && seed.carry != nil && root != "" {
+		// The move is the last step that can fail before the tab opens: from
+		// here the worktree holds the checkout's changes.
+		if err := seed.carry(ctx, root, dir); err != nil {
+			if errors.Is(err, gitstat.ErrMoveIncomplete) {
+				return chatResult("", "", "", chatError{"conflict", err.Error()})
+			}
+			return chatResult("", "", "", rollback(chatError{"conflict", err.Error()}))
+		}
+		rollback = func(cause error) error { return fmt.Errorf("%w; the moved changes stay in %s", cause, dir) }
 	}
 	title := promptTitle(m.Prompt)
 	if seed != nil {

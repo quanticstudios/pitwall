@@ -12,6 +12,11 @@ import (
 	"strings"
 )
 
+// ErrMoveIncomplete wraps the errors of a move that failed after it wrote
+// to the checkout or its stash: the worktree holds the checked changes,
+// so the caller must keep it.
+var ErrMoveIncomplete = errors.New("the worktree keeps the moved changes")
+
 // moveStep runs before each step of MoveChanges that writes; tests make
 // one fail.
 var moveStep = func(step string) error { return nil }
@@ -23,16 +28,18 @@ var stashIdentity = []string{"GIT_AUTHOR_NAME=pitwall", "GIT_AUTHOR_EMAIL=pitwal
 // MoveChanges carries the uncommitted changes of the checkout at from
 // (staged, unstaged and untracked files, binary and renamed ones included;
 // ignored files stay) into tree, a clean worktree of the same repository
-// at from's HEAD, and then leaves from clean.
+// at from's HEAD, and then leaves from clean of them.
 //
 // It checks that tree shows what from shows, entry by entry in git status
-// and byte by byte, before it touches from. It cleans from with git stash,
-// so from's changes also stay in that stash entry, whose commit it
-// returns ("" when there was nothing to move). It refuses, changing
-// nothing, a conflict or an operation in progress, a changed submodule, a
-// repository inside an untracked folder, and a tree that is not clean or
-// at another commit. On any error before from is cleaned, from is as it
-// was and tree is back at its HEAD.
+// and byte by byte, before it touches from. It then stashes the checked
+// paths alone, so a file another program changes in from meanwhile stays
+// there, and checks that the stash entry holds exactly what tree holds;
+// it returns the entry's commit ("" when there was nothing to move). It
+// refuses, changing nothing, a conflict or an operation in progress, a
+// changed submodule, a repository inside an untracked folder, and a tree
+// that is not clean or at another commit. On an error before from is
+// stashed, from is as it was and tree is back at its HEAD; an error after
+// wraps ErrMoveIncomplete.
 func MoveChanges(ctx context.Context, from, tree string) (stash string, err error) {
 	if samePath(from, tree) {
 		return "", errors.New("move to worktree: the worktree is the same folder as the checkout")
@@ -67,15 +74,16 @@ func MoveChanges(ctx context.Context, from, tree string) (stash string, err erro
 	if err := carry(ctx, from, tree, pre); err != nil {
 		return "", moveCleanup(ctx, tree, err)
 	}
-	return cleanFrom(ctx, from, tree)
+	return cleanFrom(ctx, from, tree, headFrom, pre)
 }
 
 // moveEntry is one record of git status --porcelain=v2: the record as git
 // wrote it, with the path it names and, for an untracked one, its kind.
 type moveEntry struct {
 	rec, path string
-	kind      byte // '1', '2', 'u' or '?'
-	sub       string
+	kind      byte   // '1', '2', 'u' or '?'
+	xy, sub   string // the staged and unstaged states, and the submodule state
+	orig      string // a rename's old path
 }
 
 // moveStatus is git status of dir as moveEntry records, every untracked
@@ -100,7 +108,7 @@ func moveStatus(ctx context.Context, dir string) ([]moveEntry, error) {
 		case '2':
 			if f = strings.SplitN(r, " ", 10); i+1 < len(recs) {
 				i++
-				e.rec += "\x00" + recs[i] // the path it was renamed from
+				e.rec, e.orig = e.rec+"\x00"+recs[i], recs[i] // the path it was renamed from
 			}
 		case 'u':
 			f = strings.SplitN(r, " ", 11)
@@ -110,7 +118,7 @@ func moveStatus(ctx context.Context, dir string) ([]moveEntry, error) {
 			continue // '!' (ignored) and '#' headers are not asked for
 		}
 		if len(f) > 2 {
-			e.sub, e.path = f[2], f[len(f)-1]
+			e.xy, e.sub, e.path = f[1], f[2], f[len(f)-1]
 		}
 		es = append(es, e)
 	}
@@ -261,21 +269,129 @@ func movedSame(ctx context.Context, from, tree string, pre []moveEntry) error {
 	return nil
 }
 
-// cleanFrom stashes from's changes, untracked files included, which
-// leaves it clean and keeps a copy, and returns the stash entry's commit.
-func cleanFrom(ctx context.Context, from, tree string) (string, error) {
+// cleanFrom stashes the paths in pre, which tree holds as checked, out of
+// from, which leaves from clean of them and keeps a copy, checks that the
+// stash entry holds what tree holds, and returns the entry's commit.
+func cleanFrom(ctx context.Context, from, tree, head string, pre []moveEntry) (string, error) {
 	if err := moveStep("clean"); err != nil {
 		return "", moveCleanup(ctx, tree, err)
 	}
+	// A pathspec git stash cannot match (a path no longer in the index)
+	// fails the push after it saved the entry, so staged deletions and the
+	// old side of renames are not in it; they come back from HEAD below.
+	var paths, gone []string
+	for _, e := range pre {
+		if e.orig != "" {
+			gone = append(gone, e.orig)
+		}
+		if e.kind == '1' && e.xy[0] == 'D' {
+			gone = append(gone, e.path)
+			continue
+		}
+		paths = append(paths, e.path)
+	}
+	before, _ := git(ctx, from, "rev-parse", "-q", "--verify", "refs/stash")
 	msg := "pitwall: moved to " + tree
-	if _, err := gitWith(ctx, from, stashIdentity, "", "stash", "push", "-q", "--include-untracked", "-m", msg); err != nil {
-		return "", fmt.Errorf("move to worktree: the changes are in %s, but %s still has them: %w", tree, from, err)
+	env := append([]string{"GIT_LITERAL_PATHSPECS=1"}, stashIdentity...)
+	_, perr := gitWith(ctx, from, env, strings.Join(paths, "\x00"), "stash", "push", "-q", "--include-untracked", "-m", msg, "--pathspec-from-file=-", "--pathspec-file-nul")
+	after, _ := git(ctx, from, "rev-parse", "-q", "--verify", "refs/stash")
+	before, after = strings.TrimSpace(before), strings.TrimSpace(after)
+	if after == before {
+		if perr != nil {
+			return "", fmt.Errorf("move to worktree: the changes are in %s, but %s still has them: %w", tree, from, perr)
+		}
+		return "", fmt.Errorf("move to worktree: %w at %s, but git stash saved nothing from %s: its changes were committed or undone during the move", ErrMoveIncomplete, tree, from)
 	}
-	sha, err := git(ctx, from, "rev-parse", "-q", "--verify", "refs/stash")
+	if perr != nil {
+		return after, fmt.Errorf("move to worktree: %w at %s; git stash %.12s saved %s's changes but did not finish cleaning it: %w", ErrMoveIncomplete, tree, after, from, perr)
+	}
+	for _, p := range gone {
+		if _, err := os.Lstat(filepath.Join(from, filepath.FromSlash(p))); errors.Is(err, fs.ErrNotExist) {
+			if _, err := gitWith(ctx, from, []string{"GIT_LITERAL_PATHSPECS=1"}, "", "checkout", "-q", "HEAD", "--", p); err != nil {
+				return after, fmt.Errorf("move to worktree: %w at %s; %s keeps the deletion of %s: %w", ErrMoveIncomplete, tree, from, p, err)
+			}
+		}
+	}
+	if err := stashHolds(ctx, after, head, tree, pre); err != nil {
+		return after, fmt.Errorf("move to worktree: %w at %s as checked, but git stash %.12s holds something else: %w", ErrMoveIncomplete, tree, after, err)
+	}
+	return after, nil
+}
+
+// stashHolds checks that the stash entry stash, made on head, holds what
+// tree holds: the same index and tracked files, and the untracked files
+// of pre with the same contents.
+func stashHolds(ctx context.Context, stash, head, tree string, pre []moveEntry) error {
+	rev := func(dir, spec string) string {
+		out, err := git(ctx, dir, "rev-parse", "-q", "--verify", spec)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(out)
+	}
+	if base := rev(tree, stash+"^1"); base != head {
+		return fmt.Errorf("it was made on %.12s, not on %.12s", base, head)
+	}
+	want, err := gitWith(ctx, tree, stashIdentity, "", "stash", "create")
 	if err != nil {
-		return "", fmt.Errorf("move to worktree: the changes are in %s; find %s's copy in git stash list: %w", tree, from, err)
+		return err
 	}
-	return strings.TrimSpace(sha), nil
+	index := strings.TrimSpace(want) + "^2"
+	if want = strings.TrimSpace(want); want == "" {
+		want, index = head, head // no tracked changes: the index and the files are HEAD's
+	}
+	if rev(tree, stash+"^2^{tree}") != rev(tree, index+"^{tree}") {
+		return errors.New("its index differs")
+	}
+	if rev(tree, stash+"^{tree}") != rev(tree, want+"^{tree}") {
+		return errors.New("its tracked files differ")
+	}
+	var untracked []string
+	for _, e := range pre {
+		if e.kind == '?' {
+			untracked = append(untracked, e.path)
+		}
+	}
+	var got []string
+	if rev(tree, stash+"^3") != "" {
+		out, err := git(ctx, tree, "ls-tree", "-r", "-z", "--full-tree", stash+"^3")
+		if err != nil {
+			return err
+		}
+		for _, rec := range strings.Split(out, "\x00") {
+			meta, path, ok := strings.Cut(rec, "\t")
+			if !ok {
+				continue
+			}
+			got = append(got, path)
+			f := strings.Fields(meta) // mode, type, blob
+			if len(f) != 3 {
+				return fmt.Errorf("cannot read %q", rec)
+			}
+			same := false
+			if f[0] == "120000" {
+				blob, err := git(ctx, tree, "cat-file", "blob", f[2])
+				if err != nil {
+					return err
+				}
+				to, err := os.Readlink(filepath.Join(tree, filepath.FromSlash(path)))
+				same = err == nil && filepath.ToSlash(to) == blob
+			} else {
+				// why: git stash adds the file as git add does, through its attributes' filters.
+				h, err := gitWith(ctx, tree, []string{"GIT_LITERAL_PATHSPECS=1"}, "", "hash-object", "--", path)
+				same = err == nil && strings.TrimSpace(h) == f[2]
+			}
+			if !same {
+				return fmt.Errorf("its %s changed after the check", path)
+			}
+		}
+	}
+	slices.Sort(got)
+	slices.Sort(untracked)
+	if !slices.Equal(got, untracked) {
+		return fmt.Errorf("its untracked files are %q, not %q", got, untracked)
+	}
+	return nil
 }
 
 // moveCleanup resets tree after err stopped a move before from changed:

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -33,10 +34,10 @@ func (d *Daemon) moveToWorktree(ctx context.Context, m proto.MoveToWorktree) pro
 		return err
 	}
 	if c, err := d.chat(m.Chat); err == nil {
-		var dir, turn string
+		var dir, turn, ws string
 		var busy bool
 		if !c.do(func() {
-			dir, busy = c.cfg.Cwd, c.snap.Busy()
+			dir, busy, ws = c.cfg.Cwd, c.snap.Busy(), c.cfg.Workspace
 			if n := len(c.snap.Turns); n > 0 {
 				turn = c.snap.Turns[n-1].ID
 			}
@@ -53,9 +54,10 @@ func (d *Daemon) moveToWorktree(ctx context.Context, m proto.MoveToWorktree) pro
 		if err != nil {
 			return chatResult(m.Chat, "", "", err)
 		}
+		others := d.checkoutUsers(ctx, dir, ws)
 		r := d.chatForkWith(ctx, proto.ChatFork{Chat: m.Chat, Turn: turn, Worktree: m.Name}, &moveSeed{head: head, carry: carry})
 		if r.Code == "" {
-			note := movedNote(from, tree, stash)
+			note := movedNote(from, tree, stash, others)
 			c.do(func() { c.system(note); d.chatChanged(c) })
 			r.Message = strings.TrimPrefix(r.Message+"; "+note, "; ")
 		}
@@ -68,10 +70,10 @@ func (d *Daemon) moveToWorktree(ctx context.Context, m proto.MoveToWorktree) pro
 		return chatResult("", "", "", err)
 	}
 	d.mu.Lock()
-	dir := ""
+	dir, ws := "", ""
 	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == m.Chat }); i >= 0 {
 		p := d.liveCwd(d.st.Panes[i])
-		dir = p.Cwd
+		dir, ws = p.Cwd, p.WorkspaceID
 		if w := d.workspace(p.WorkspaceID); w != nil {
 			dir = cmp.Or(dir, w.Path)
 		}
@@ -80,10 +82,51 @@ func (d *Daemon) moveToWorktree(ctx context.Context, m proto.MoveToWorktree) pro
 	if _, err := d.mainCheckout(ctx, dir); err != nil {
 		return chatResult("", "", "", err)
 	}
+	others := d.checkoutUsers(ctx, dir, ws)
 	if err := d.forkPaneWith(ctx, proto.ForkPane{Pane: m.Chat, Worktree: m.Name}, carry); err != nil {
 		return chatResult("", "", "", err)
 	}
-	return chatResult("", "", movedNote(from, tree, stash), nil)
+	return chatResult("", "", movedNote(from, tree, stash, others), nil)
+}
+
+// checkoutUsers names the tabs, other than except, whose folders, or
+// whose panes' live folders, are in the checkout dir is in rather than in
+// a worktree of it: what they write there after a move stays there.
+func (d *Daemon) checkoutUsers(ctx context.Context, dir, except string) []string {
+	root, ok := d.o.RepoRoot(ctx, dir)
+	if !ok {
+		return nil
+	}
+	type use struct{ name, path string }
+	var uses []use
+	d.mu.Lock()
+	add := func(w *model.Workspace, path string) {
+		if rel, err := filepath.Rel(root, path); w != nil && w.ID != except && err == nil && filepath.IsLocal(rel) {
+			name := cmp.Or(w.Label, w.Name, w.ID)
+			if w.NameSet {
+				name = w.Name
+			}
+			uses = append(uses, use{name, path})
+		}
+	}
+	for i := range d.st.Workspaces {
+		add(&d.st.Workspaces[i], d.st.Workspaces[i].Path)
+	}
+	for _, p := range d.st.Panes {
+		if !p.Exited && p.Cwd != "" {
+			add(d.st.Workspace(p.WorkspaceID), p.Cwd)
+		}
+	}
+	d.mu.Unlock()
+	var names []string
+	for _, u := range uses {
+		// why: a folder under the root can be a worktree of it, such as .worktrees/<name>.
+		if r, ok := d.o.RepoRoot(ctx, u.path); ok && samePath(r, root) {
+			names = append(names, u.name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // mainCheckout is the HEAD of dir's repository when dir is in its main
@@ -103,13 +146,17 @@ func (d *Daemon) mainCheckout(ctx context.Context, dir string) (head string, err
 	return gitstat.Head(ctx, root)
 }
 
-// movedNote is what a move says it did: where the changes went, and the
-// stash entry that also keeps them.
-func movedNote(from, tree, stash string) string {
-	if stash == "" {
-		return fmt.Sprintf("Moved to %s; %s had no uncommitted changes to carry", tree, from)
+// movedNote is what a move says it did: where the changes went, the stash
+// entry that also keeps them, and the other tabs in the checkout.
+func movedNote(from, tree, stash string, others []string) string {
+	note := fmt.Sprintf("Moved to %s; %s had no uncommitted changes to carry", tree, from)
+	if stash != "" {
+		note = fmt.Sprintf("Moved to %s with the uncommitted changes; %s is clean of them, and git stash %.12s keeps a copy", tree, from, stash)
 	}
-	return fmt.Sprintf("Moved to %s with the uncommitted changes; %s is clean, and git stash %.12s keeps a copy of what it had", tree, from, stash)
+	if len(others) > 0 {
+		note += fmt.Sprintf(". Other tabs still work in %s (%s): what they change there stays there", from, strings.Join(others, ", "))
+	}
+	return note
 }
 
 // handoffFiles is the most uncommitted files a handoff recap names.

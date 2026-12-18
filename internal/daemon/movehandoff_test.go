@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,10 +69,19 @@ func TestMoveChatToWorktree(t *testing.T) {
 	repo := moveRepo(t)
 	src := chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "one"}).Chat
 	waitUntil(t, "turn one", func() bool { c := chatSummary(d, src); return c.Turns == 1 && c.State == session.StateReady })
+	// One more tab in the checkout, and one in a worktree of it, which the
+	// move does not name.
+	must(t, d.handle(context.Background(), proto.NewSession{Cwd: repo, Name: "other"}))
+	side := filepath.Join(repo, ".worktrees", "side")
+	gitIn(t, repo, "worktree", "add", "-q", "--detach", side)
+	must(t, d.handle(context.Background(), proto.NewSession{Cwd: side, Name: "elsewhere"}))
 
 	r := chatDo(t, d, proto.MoveToWorktree{Chat: src, Name: "iso"})
 	if r.Code != "" || r.Chat == "" || r.Chat == src {
 		t.Fatalf("move: %+v", r)
+	}
+	if !strings.Contains(r.Message, "Other tabs still work in "+repo+" (other)") {
+		t.Errorf("result %q does not warn of the other tab alone", r.Message)
 	}
 	tree := filepath.Join(repo, ".worktrees", "iso")
 	w := chatTab(t, d, r.Chat)
@@ -225,5 +236,92 @@ func TestPaneHandoff(t *testing.T) {
 	waitUntil(t, "the recap sent", func() bool { return len(spy.sent()) == 1 })
 	if sent := spy.sent()[0]; !strings.Contains(sent, "- list files") || !strings.Contains(sent, "Three files.") {
 		t.Errorf("first message:\n%s", sent)
+	}
+}
+
+// TestMoveChatRefusedModeKeepsCheckout: a fork the permission mode
+// refuses in the new worktree fails before the changes move, so the
+// checkout keeps them and no worktree stays.
+func TestMoveChatRefusedModeKeepsCheckout(t *testing.T) {
+	spy := &spyProvider{}
+	d, _ := moveDaemon(t, spy)
+	repo := moveRepo(t)
+	src := chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "one", Mode: "bypassPermissions"}).Chat
+	waitUntil(t, "turn one", func() bool { c := chatSummary(d, src); return c.Turns == 1 && c.State == session.StateReady })
+	must(t, os.MkdirAll(filepath.Join(repo, ".claude"), 0o700))
+	must(t, os.WriteFile(filepath.Join(repo, ".claude", "settings.json"), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable"}}`), 0o600))
+	gitIn(t, repo, "add", ".claude/settings.json")
+	gitIn(t, repo, "commit", "-q", "-m", "no bypass", "--", ".claude/settings.json")
+	before := gitIn(t, repo, "status", "--porcelain")
+
+	r := chatDo(t, d, proto.MoveToWorktree{Chat: src, Name: "iso"})
+	if r.Code == "" || !strings.Contains(r.Message, "permission mode") {
+		t.Fatalf("move: %+v, want the mode refused", r)
+	}
+	if got := gitIn(t, repo, "status", "--porcelain"); got != before {
+		t.Errorf("checkout %q, want %q", got, before)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".worktrees", "iso")); !os.IsNotExist(err) {
+		t.Errorf("worktree left: %v", err)
+	}
+}
+
+// movePane is an idle Claude Code pane in repo's main checkout.
+func movePane(t *testing.T, d *Daemon, repo string) string {
+	t.Helper()
+	must(t, d.handle(context.Background(), proto.NewSession{Cwd: repo, Cmd: []string{"claude"}}))
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := &d.st.Panes[len(d.st.Panes)-1]
+	p.Provider, p.SessionID = model.ProviderClaude, "original"
+	return p.ID
+}
+
+// TestMovePaneCarryFailure: a carry that fails before the checkout changed
+// removes the new worktree; one that fails after keeps it, since it holds
+// the changes.
+func TestMovePaneCarryFailure(t *testing.T) {
+	for _, after := range []bool{false, true} {
+		t.Run(fmt.Sprint("after the stash ", after), func(t *testing.T) {
+			d, _ := moveDaemon(t, &spyProvider{})
+			repo := moveRepo(t)
+			pane := movePane(t, d, repo)
+			boom := errors.New("injected")
+			if after {
+				boom = fmt.Errorf("%w: injected", gitstat.ErrMoveIncomplete)
+			}
+			err := d.forkPaneWith(context.Background(), proto.ForkPane{Pane: pane, Worktree: "iso"}, func(context.Context, string, string) error { return boom })
+			if !errors.Is(err, boom) {
+				t.Fatalf("fork = %v", err)
+			}
+			_, serr := os.Stat(filepath.Join(repo, ".worktrees", "iso"))
+			if after != (serr == nil) {
+				t.Errorf("worktree there = %v, want %v", serr == nil, after)
+			}
+		})
+	}
+}
+
+// TestMovePaneCodexElsewhere: a Codex pane whose session folder (--cd) is
+// a linked worktree does not move, though its own folder is the main
+// checkout; the worktree's changes stay.
+func TestMovePaneCodexElsewhere(t *testing.T) {
+	d, _ := moveDaemon(t, &spyProvider{})
+	repo := moveRepo(t)
+	linked := filepath.Join(repo, ".worktrees", "linked")
+	gitIn(t, repo, "worktree", "add", "-q", "--detach", linked)
+	must(t, os.WriteFile(filepath.Join(linked, "wip.txt"), []byte("wip\n"), 0o600))
+	must(t, d.handle(context.Background(), proto.NewSession{Cwd: repo, Cmd: []string{"codex", "--cd", linked}}))
+	d.mu.Lock()
+	pane := d.st.Panes[0].ID
+	d.st.Panes[0].Provider, d.st.Panes[0].SessionID = model.ProviderCodex, "original"
+	d.mu.Unlock()
+
+	r := chatDo(t, d, proto.MoveToWorktree{Chat: pane, Name: "iso"})
+	if r.Code == "" || !strings.Contains(r.Message, "worktree already") {
+		t.Fatalf("move: %+v, want a refusal", r)
+	}
+	if got := gitIn(t, linked, "status", "--porcelain"); got != "?? wip.txt" {
+		t.Errorf("linked worktree %q", got)
 	}
 }

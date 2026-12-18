@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -100,12 +101,18 @@ func (d *Daemon) forkPaneWith(ctx context.Context, m proto.ForkPane, carry func(
 		if i < 0 {
 			return fmt.Errorf("no worktree at %s", source)
 		}
+		if carry != nil && i != 0 {
+			return fmt.Errorf("%s is a worktree already: only an agent in a repository's main checkout moves to a worktree", source)
+		}
 		root = trees[0].Path
 		if dir, _, wt, problems, err = d.worktree(ctx, root, m.Worktree, model.WorktreeFrom{Ref: trees[i].Head}); err != nil {
 			return err
 		}
 		if carry != nil {
 			if err := carry(ctx, source, dir); err != nil {
+				if errors.Is(err, gitstat.ErrMoveIncomplete) {
+					return err // the worktree holds the changes now
+				}
 				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 				defer cancel()
 				// why: the carry left source as it was; the worktree is this call's.

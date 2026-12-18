@@ -19,6 +19,8 @@ func moveRepo(t *testing.T) (from, tree string) {
 		t.Fatal(err)
 	}
 	writeFile(t, from, "old.txt", "rename me\n")
+	writeFile(t, from, "gone.txt", "remove me\n")
+	writeFile(t, from, "lost.txt", "delete me\n")
 	commit(t, from)
 	tree = filepath.Join(from, ".worktrees", "moved")
 	runGit(t, from, "worktree", "add", "-q", "-b", "moved", tree, "HEAD")
@@ -26,14 +28,18 @@ func moveRepo(t *testing.T) (from, tree string) {
 }
 
 // dirty gives from every kind of change MoveChanges carries: staged,
-// unstaged, both on one file, a staged rename, a binary edit, a deletion
-// and untracked files.
+// unstaged, both on one file, a staged rename, a binary edit, a staged
+// and an unstaged deletion, and untracked files.
 func dirty(t *testing.T, from string) {
 	t.Helper()
 	writeFile(t, from, "file.txt", "one\nstaged\n")
 	runGit(t, from, "add", "file.txt")
 	writeFile(t, from, "file.txt", "one\nstaged\nunstaged\n")
 	runGit(t, from, "mv", "old.txt", "new.txt")
+	runGit(t, from, "rm", "-q", "gone.txt")
+	if err := os.Remove(filepath.Join(from, "lost.txt")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(from, "logo.bin"), []byte{0, 9, 9, 0xfe, 0, 7}, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +116,7 @@ func TestMoveChangesUntrackedOnly(t *testing.T) {
 // TestMoveChangesFailureMidway fails each step after the first write to
 // tree: from keeps every change, and tree is back to its HEAD.
 func TestMoveChangesFailureMidway(t *testing.T) {
-	for _, step := range []string{"copy", "verify", "clean"} {
+	for _, step := range []string{"apply", "copy", "verify", "clean"} {
 		t.Run(step, func(t *testing.T) {
 			from, tree := moveRepo(t)
 			dirty(t, from)
@@ -249,5 +255,131 @@ func TestMoveChangesKeepsExecutableBit(t *testing.T) {
 	}
 	if want := os.FileMode(0o755); a.Mode().Perm()&0o100 != want&0o100 && os.PathSeparator == '/' {
 		t.Errorf("run.sh mode %v lost its executable bit", a.Mode())
+	}
+}
+
+// onClean runs f at the clean step of MoveChanges: after the check, before
+// the stash.
+func onClean(t *testing.T, f func()) {
+	saved := moveStep
+	t.Cleanup(func() { moveStep = saved })
+	moveStep = func(s string) error {
+		if s == "clean" {
+			f()
+		}
+		return nil
+	}
+}
+
+// TestMoveChangesLateFile: a file made in the checkout after the check is
+// not one the move checked, so it stays in the checkout, not in the stash.
+func TestMoveChangesLateFile(t *testing.T) {
+	from, tree := moveRepo(t)
+	dirty(t, from)
+	onClean(t, func() { writeFile(t, from, "late.txt", "late\n") })
+	stash, err := MoveChanges(context.Background(), from, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, from, "status", "--porcelain", "--untracked-files=all"); got != "?? late.txt" {
+		t.Errorf("checkout status %q, want late.txt alone", got)
+	}
+	if out, _ := git(context.Background(), from, "rev-parse", "-q", "--verify", stash+"^3:late.txt"); strings.TrimSpace(out) != "" {
+		t.Error("late.txt went into the stash")
+	}
+	if _, err := os.Stat(filepath.Join(tree, "late.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("late.txt in the worktree: %v", err)
+	}
+}
+
+// TestMoveChangesLateEdit: a checked file edited after the check makes the
+// move fail loudly, the worktree keeping the checked copy and the stash
+// the later one.
+func TestMoveChangesLateEdit(t *testing.T) {
+	for _, name := range []string{"file.txt", "notes.md"} {
+		t.Run(name, func(t *testing.T) {
+			from, tree := moveRepo(t)
+			dirty(t, from)
+			want := readFile(t, from, name)
+			onClean(t, func() { writeFile(t, from, name, "edited late\n") })
+			stash, err := MoveChanges(context.Background(), from, tree)
+			if !errors.Is(err, ErrMoveIncomplete) || !strings.Contains(err.Error(), "holds something else") {
+				t.Fatalf("MoveChanges = %q, %v; want a loud ErrMoveIncomplete", stash, err)
+			}
+			if got := readFile(t, tree, name); got != want {
+				t.Errorf("worktree's %s = %q, want the checked %q", name, got, want)
+			}
+			spec := stash + ":" + name
+			if name == "notes.md" {
+				spec = stash + "^3:" + name
+			}
+			if got := runGit(t, from, "show", spec); got != "edited late" {
+				t.Errorf("stash's %s = %q", name, got)
+			}
+		})
+	}
+}
+
+// TestMoveChangesStashSavedNothing: changes committed in the checkout
+// after the check leave git stash nothing to save; the move says so
+// instead of naming an older stash entry.
+func TestMoveChangesStashSavedNothing(t *testing.T) {
+	from, tree := moveRepo(t)
+	writeFile(t, from, "other.txt", "someone else's\n")
+	runGit(t, from, "add", "other.txt")
+	runGit(t, from, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "stash", "push", "-q", "-m", "unrelated")
+	old := runGit(t, from, "rev-parse", "refs/stash")
+	dirty(t, from)
+	onClean(t, func() { commit(t, from) })
+	stash, err := MoveChanges(context.Background(), from, tree)
+	if !errors.Is(err, ErrMoveIncomplete) || !strings.Contains(err.Error(), "saved nothing") {
+		t.Fatalf("MoveChanges = %q, %v; want saved nothing", stash, err)
+	}
+	if stash == old {
+		t.Errorf("reported the unrelated stash entry %s", old)
+	}
+	if got := readFile(t, tree, "notes.md"); got != "untracked\n" {
+		t.Errorf("worktree lost notes.md: %q", got)
+	}
+}
+
+// TestMoveChangesCheckRefuses: states git stash cannot carry exactly are
+// caught by the check after the copy, and the checkout keeps them.
+func TestMoveChangesCheckRefuses(t *testing.T) {
+	parallel(t)
+	cases := map[string]func(t *testing.T, from string){
+		"added then deleted": func(t *testing.T, from string) {
+			writeFile(t, from, "fleeting.txt", "x\n")
+			runGit(t, from, "add", "fleeting.txt")
+			if err := os.Remove(filepath.Join(from, "fleeting.txt")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"crlf under eol=lf": func(t *testing.T, from string) {
+			writeFile(t, from, ".gitattributes", "*.txt text eol=lf\n")
+			writeFile(t, from, "file.txt", "one\r\ntwo\r\n")
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			parallel(t)
+			from, tree := moveRepo(t)
+			setup(t, from)
+			before := runGit(t, from, "status", "--porcelain=v2", "--untracked-files=all")
+			files := readFile(t, from, ".gitignore")
+			stash, err := MoveChanges(context.Background(), from, tree)
+			if err == nil || errors.Is(err, ErrMoveIncomplete) || stash != "" {
+				t.Fatalf("MoveChanges = %q, %v; want a refusal before the stash", stash, err)
+			}
+			if got := runGit(t, from, "status", "--porcelain=v2", "--untracked-files=all"); got != before {
+				t.Errorf("checkout changed:\n%s\nwant:\n%s", got, before)
+			}
+			if readFile(t, from, ".gitignore") != files {
+				t.Error("checkout's files changed")
+			}
+			if got := runGit(t, tree, "status", "--porcelain", "--untracked-files=all"); got != "" {
+				t.Errorf("worktree not reset:\n%s", got)
+			}
+		})
 	}
 }
