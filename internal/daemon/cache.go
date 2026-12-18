@@ -131,12 +131,37 @@ func cacheRecap(s session.Snapshot, branch, oldSession string) string {
 	return b.String()
 }
 
+// editedFiles is the files s's tool calls changed, as the calls name
+// them, in order, repeats included.
+func editedFiles(s session.Snapshot) []string {
+	var files []string
+	for _, it := range s.Content {
+		if it.Kind != session.KindToolCall || it.Tool == nil {
+			continue
+		}
+		for _, f := range it.Tool.Files {
+			files = append(files, f.Path)
+		}
+		if it.Tool.ToolName == "Edit" || it.Tool.ToolName == "Write" || it.Tool.ToolName == "MultiEdit" || it.Tool.ToolName == "NotebookEdit" {
+			var in struct {
+				File     string `json:"file_path"`
+				Notebook string `json:"notebook_path"`
+			}
+			if json.Unmarshal(it.Tool.Input, &in) == nil && in.File+in.Notebook != "" {
+				files = append(files, in.File+in.Notebook)
+			}
+		}
+	}
+	return files
+}
+
 // recapBody is a recap's sections from s: what the user asked, the open
 // tasks, the files changed and the last reply.
 func recapBody(s session.Snapshot) string {
-	var prompts, files []string
+	var prompts []string
 	var tasks []session.Task
 	reply := ""
+	files := editedFiles(s)
 	for _, it := range s.Content {
 		switch it.Kind {
 		case session.KindUserPrompt:
@@ -153,18 +178,6 @@ func recapBody(s session.Snapshot) string {
 			}
 			if it.Tool.Tasks != nil {
 				tasks = it.Tool.Tasks
-			}
-			for _, f := range it.Tool.Files {
-				files = append(files, f.Path)
-			}
-			if it.Tool.ToolName == "Edit" || it.Tool.ToolName == "Write" || it.Tool.ToolName == "MultiEdit" || it.Tool.ToolName == "NotebookEdit" {
-				var in struct {
-					File     string `json:"file_path"`
-					Notebook string `json:"notebook_path"`
-				}
-				if json.Unmarshal(it.Tool.Input, &in) == nil && in.File+in.Notebook != "" {
-					files = append(files, in.File+in.Notebook)
-				}
 			}
 		}
 	}

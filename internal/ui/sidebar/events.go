@@ -9,7 +9,7 @@ import "github.com/quanticstudios/pitwall/internal/model"
 // RunUpdate, ViewDiff, ViewFileDiff, CreatePR, Answer, OpenPR, MergePR,
 // RerunChecks, SendFailures, SendReview, Archive, NewTaskIn, DropTask,
 // OpenPort, OpenCompare, CancelResume, RestartRecap, SecondOpinion, RequestChanges,
-// PictureInPicture, Peek.
+// PictureInPicture, Peek, MoveToWorktree.
 type Event any
 
 // CancelResume drops the resume after a usage limit of the tab's agents.
@@ -44,6 +44,10 @@ type NewTab struct {
 
 // ForkPane opens a terminal fork of Pane in a new tab.
 type ForkPane struct{ Pane string }
+
+// MoveToWorktree asks to move tab WorkspaceID out of its main checkout
+// into a new worktree, after a confirmation.
+type MoveToWorktree struct{ WorkspaceID string }
 
 // PictureInPicture shows the tab's focused pane in picture in picture, or
 // closes it when it shows that tab's pane already.

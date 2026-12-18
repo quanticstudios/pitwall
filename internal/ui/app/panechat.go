@@ -163,7 +163,7 @@ func (u *ui) layoutPaneChat(gtx gl.Context, st *model.State, ws *model.Workspace
 	if !focused || tui != nil {
 		h.closeTools()
 	}
-	head := u.chatStrip(gtx, h, ws, paneChatOf(st, id), func() { u.flipPaneChat(id) })
+	head := u.chatStrip(gtx, st, h, ws, paneChatOf(st, id), func() { u.flipPaneChat(id) })
 	defer op.Offset(image.Pt(0, head)).Push(gtx.Ops).Pop()
 	gtx.Constraints = gl.Exact(image.Pt(in.Dx(), max(0, in.Dy()-head)))
 	u.chatBody(gtx, st, u.b.(Chatter), id, ws, focused && tui == nil && !h.toolsOpen, func() { u.flipPaneChat(id) })

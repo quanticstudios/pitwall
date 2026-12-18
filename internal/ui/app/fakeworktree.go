@@ -5,6 +5,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 )
 
 // fakeStray is two worktrees of web-app that no tab uses, one with
@@ -15,6 +16,15 @@ func fakeStray(now time.Time) []model.Orphan {
 		{Root: root, Path: root + "/.worktrees/old-spike", Branch: "old-spike", Committed: now.Add(-9 * 24 * time.Hour)},
 		{Root: root, Path: root + "/.worktrees/try-vite-6", Branch: "try-vite-6", Committed: now.Add(-50 * time.Hour), Dirty: true},
 	}
+}
+
+// HandoffResults implements HandoffResulter.
+func (f *FakeBackend) HandoffResults() []chatin.Result {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.hand
+	f.hand = nil
+	return r
 }
 
 // Worktree implements Worktreer.
@@ -38,6 +48,9 @@ func (f *FakeBackend) worktreeQuery(q proto.WorktreeQuery) proto.WorktreeInfo {
 		r.Unmerged = true
 	case q.Orphans:
 		r.Orphans = append([]model.Orphan(nil), f.stray...)
+	case q.Move != "":
+		r.Changed = []string{"src/auth/oauth.ts", "src/auth/oauth.test.ts", "notes.md"}
+		r.Others = []proto.MoveTab{{ID: "w2", Name: "docs pass", Transcript: true, Touched: []string{"notes.md"}}, {ID: "w3", Name: "lint fixes"}}
 	}
 	return r
 }

@@ -44,7 +44,9 @@ type Sidebar struct {
 	CloseDoneWorkers bool
 	Forks            bool
 	// Recap is whether the daemon takes Restart from recap.
-	Recap    bool
+	Recap bool
+	// Moves is whether the daemon takes Move to worktree with its preview.
+	Moves    bool
 	Profiles map[string]config.Profile
 	// ExpandAll starts every group expanded, for a drawing of a session
 	// the window does not show (the session switcher's preview).
@@ -386,6 +388,7 @@ const (
 	actPiP
 	actSidebar
 	actRecap
+	actMoveWorktree
 	actCount
 )
 

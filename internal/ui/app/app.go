@@ -712,6 +712,7 @@ func (u *ui) openRequested(st *model.State, now time.Time) {
 		u.nav.prAct = ""
 		u.prAction(st, u.nav.workspace, a)
 	}
+	u.runHandoff(st)
 	if u.nav.cleanup {
 		u.nav.cleanup = false
 		u.openCleanup()
@@ -840,6 +841,7 @@ func (u *ui) layout(gtx gl.Context) {
 	u.sidebar.CloseDoneWorkers = u.link().Level >= proto.CloseDoneWorkersLevel
 	u.sidebar.Forks = u.link().Level >= proto.ForkLevel
 	u.sidebar.Recap = u.link().Level >= proto.CacheRecapLevel
+	u.sidebar.Moves = u.canMove()
 	if u.sidebar.Slash == nil {
 		u.sidebar.Slash = new(chatin.SlashMenu)
 	}
@@ -1104,6 +1106,7 @@ func (u *ui) layout(gtx gl.Context) {
 	fo.Pop()
 	u.syncMonitors(&st)
 	u.takeSends(pgtx, &st)
+	u.takeHandoffs(&st)
 	u.tickReplyImage()
 	if n := u.updates.takeNote(); n != "" {
 		u.sendFailed(n)
@@ -1295,6 +1298,8 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.send(proto.ReopenSignOff{WorkspaceID: e.WorkspaceID})
 	case sidebar.ForkPane:
 		u.send(proto.ForkPane{Pane: e.Pane})
+	case sidebar.MoveToWorktree:
+		u.openMove(st, e.WorkspaceID, "")
 	case sidebar.NewTabOnHost:
 		u.openOn(st, e.Host)
 	case sidebar.NewTab:

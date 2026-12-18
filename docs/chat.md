@@ -351,6 +351,28 @@ restores it whole.
 Codex, Antigravity and other agents show no timer: pitwall does not know
 how long their caches live.
 
+## Fresh threads, handoffs and worktrees
+
+Three actions carry a chat's work somewhere else. Each one is in the chat
+header's … menu and the command palette; none has a key by default.
+
+- **Continue in fresh thread** (`fresh_thread`) opens a new chat in the same
+  folder on the same agent. Its first message is a recap pitwall writes from
+  the transcript with no model call: your prompts, the open tasks, the files
+  changed, the last reply, the branch, HEAD and the uncommitted files. A click
+  on the context meter offers it too, in yellow or red once the context fills.
+- **Hand off…** (`hand_off`) does the same on another agent: Claude, Codex or
+  Antigravity.
+- **Move to worktree…** (`move_to_worktree`, also in the tab's … menu) takes
+  an idle tab in a repository's main checkout into a new worktree made from
+  HEAD. Its confirmation lists the uncommitted files that move and names
+  every other tab working in the checkout, with the uncommitted files each
+  one edited: the move takes those changes too. The checkout is left clean,
+  a git stash entry holds the changes as well, and the agent forks into the
+  worktree as a new tab.
+
+The tab you started from stays open in all three.
+
 ## Worker reports
 
 A tab an agent started with `pitwall new` or `pitwall worktree new` is a

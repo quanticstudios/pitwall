@@ -63,6 +63,7 @@ type backend struct {
 	chats     map[string]*chatCache               // the transcripts of the chats on screen, by id
 	chatReq   map[string][]any                    // per chat, the Chat* requests waiting for their replies, oldest first
 	chatOut   map[string][]chatin.Result          // per chat, the answers to the window's requests, not yet taken
+	handOut   []chatin.Result                     // the answers to MoveToWorktree and ChatHandoff the window shows itself, not yet taken
 	// asides are, per chat, the side questions answered and not yet taken.
 	asides map[string][]proto.ChatAsideResult
 	// rewinds is the daemon's answers to ChatRewindCheck, per chat, not
@@ -297,7 +298,7 @@ func (b *backend) Send(msg any) error {
 		b.mu.Unlock()
 		return fmt.Errorf("%w: %T needs level %d, the daemon is at %d", errOlderDaemon, msg, need, level)
 	}
-	if id, ok := chatOf(msg); ok {
+	if id, ok := chatOf(msg); ok && (level >= proto.MovePreviewLevel || !sourced(msg)) {
 		b.chatReq[id] = append(b.chatReq[id], msg)
 	}
 	b.mu.Unlock()
@@ -1074,14 +1075,34 @@ func chatOf(msg any) (string, bool) {
 		return m.Chat, true
 	case proto.ChatRename:
 		return m.Chat, true
+	case proto.MoveToWorktree:
+		return m.Chat, true
+	case proto.ChatHandoff:
+		return m.Chat, true
 	}
 	return "", false
+}
+
+// sourced reports whether msg's answer names it by ChatResult.Source, as
+// MoveToWorktree's and ChatHandoff's do from proto.MovePreviewLevel:
+// below it a success names only the new chat, so nothing could take the
+// request off its source's queue.
+func sourced(msg any) bool {
+	switch msg.(type) {
+	case proto.MoveToWorktree, proto.ChatHandoff:
+		return true
+	}
+	return false
 }
 
 // chatAnswered marks an item read whole that the daemon no longer has as
 // gone (chatCache.gone), and keeps a ChatResult for the window when it answers a
 // ChatSend or a ChatRewind, or refuses any request. b.mu is held.
 func (b *backend) chatAnswered(m proto.ChatResult) {
+	if m.Source != "" {
+		b.sourceAnswered(m)
+		return
+	}
 	req := b.chatReply(m.Chat)
 	if r, ok := req.(proto.ChatRead); ok && r.Item != "" && m.Code == "not-found" {
 		if c := b.chats[m.Chat]; c != nil {
@@ -1117,6 +1138,37 @@ func (b *backend) chatAnswered(m proto.ChatResult) {
 		r.Note = m.Message // rewind notes or "queued" / "queued: ..." from ChatSend
 	}
 	b.chatOut[m.Chat] = append(b.chatOut[m.Chat], r)
+}
+
+// sourceAnswered takes the MoveToWorktree or ChatHandoff that m answers
+// off its source's queue. A move's refusal and what an agent pane's answer
+// says go to the window, which shows them itself; a chat's handoff refusal
+// goes to its composer, and a chat's moves say what they did in the chat.
+// b.mu is held.
+func (b *backend) sourceAnswered(m proto.ChatResult) {
+	req := b.chatReply(m.Source)
+	r := chatin.Result{Req: req, Note: m.Message}
+	if m.Code != "" {
+		r.Message, r.Note = m.Message, ""
+	}
+	_, move := req.(proto.MoveToWorktree)
+	pane := slices.ContainsFunc(b.state.Panes, func(p model.Pane) bool { return p.ID == m.Source })
+	switch {
+	case m.Message == "":
+	case pane || move && m.Code != "":
+		b.handOut = append(b.handOut, r)
+	case m.Code != "":
+		b.chatOut[m.Source] = append(b.chatOut[m.Source], r)
+	}
+}
+
+// HandoffResults implements app.HandoffResulter.
+func (b *backend) HandoffResults() []chatin.Result {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.handOut
+	b.handOut = nil
+	return r
 }
 
 // chatReply takes the oldest request on chat id waiting for its reply,

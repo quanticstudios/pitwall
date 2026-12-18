@@ -1,14 +1,17 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -205,6 +208,10 @@ func TestChatHandoff(t *testing.T) {
 	if cfg := chatConfig(t, d, r.Chat); cfg.Provider != model.ProviderClaude || cfg.Model != "opus" {
 		t.Errorf("fresh thread config %+v", cfg)
 	}
+	// A refusal names the source, whose composer shows it.
+	if r := chatDo(t, d, proto.ChatHandoff{Chat: src, Provider: model.ProviderPi}); r.Code != "unsupported" || r.Chat != src {
+		t.Errorf("handoff to a provider pitwall cannot run: %+v", r)
+	}
 	if r := chatDo(t, d, proto.ChatHandoff{Chat: "missing"}); r.Code != "not-found" {
 		t.Errorf("handoff of a missing chat: %+v", r)
 	}
@@ -318,10 +325,148 @@ func TestMovePaneCodexElsewhere(t *testing.T) {
 	d.mu.Unlock()
 
 	r := chatDo(t, d, proto.MoveToWorktree{Chat: pane, Name: "iso"})
-	if r.Code == "" || !strings.Contains(r.Message, "worktree already") {
-		t.Fatalf("move: %+v, want a refusal", r)
+	if r.Code == "" || !strings.Contains(r.Message, "worktree already") || r.Chat != pane {
+		t.Fatalf("move: %+v, want a refusal that names the pane", r)
 	}
 	if got := gitIn(t, linked, "status", "--porcelain"); got != "?? wip.txt" {
 		t.Errorf("linked worktree %q", got)
+	}
+}
+
+// TestMovePreview: before a move the daemon lists the checkout's
+// uncommitted files and the other tabs working in it, each with the
+// uncommitted files its transcript edited; from a worktree it says why the
+// move would be refused.
+func TestMovePreview(t *testing.T) {
+	d, _ := moveDaemon(t, &spyProvider{})
+	repo := moveRepo(t)
+	must(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte("readme\n"), 0o600))
+	src := chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "one"}).Chat
+	editor := chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "tools"}).Chat
+	for _, id := range []string{src, editor} {
+		waitUntil(t, "turn one", func() bool { c := chatSummary(d, id); return c.Turns == 1 && c.State == session.StateReady })
+	}
+	must(t, d.handle(context.Background(), proto.NewSession{Cwd: repo, Name: "plain"}))
+	w := chatTab(t, d, editor)
+	name := cmp.Or(w.Label, w.Name, w.ID)
+
+	r := d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: src})
+	if r.Err != "" {
+		t.Fatalf("preview: %s", r.Err)
+	}
+	if got := strings.Join(r.Changed, " "); got != "a.txt b.txt README.md new.txt" {
+		t.Errorf("Changed = %q", got)
+	}
+	// A second plain tab of the same name, as a rename can leave it, keeps
+	// a line of its own.
+	must(t, d.handle(context.Background(), proto.NewSession{Cwd: repo, Name: "plain2"}))
+	d.mu.Lock()
+	for i := range d.st.Workspaces {
+		if d.st.Workspaces[i].Name == "plain2" {
+			d.st.Workspaces[i].Name = "plain"
+		}
+	}
+	d.mu.Unlock()
+	r = d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: src})
+	if len(r.Others) != 3 {
+		t.Fatalf("Others = %+v, want %s and two plain tabs", r.Others, name)
+	}
+	for _, o := range r.Others {
+		switch {
+		case o.ID == w.ID:
+			if o.Name != name || !o.Transcript || len(o.Touched) != 1 || o.Touched[0] != "README.md" {
+				t.Errorf("editor %+v, want README.md touched", o)
+			}
+		case o.Name != "plain" || o.Transcript || len(o.Touched) != 0:
+			t.Errorf("plain tab %+v, want no transcript", o)
+		}
+	}
+	ids := map[string]bool{}
+	for _, o := range r.Others {
+		ids[o.ID] = true
+	}
+	if len(ids) != 3 {
+		t.Errorf("tabs share an id: %+v", r.Others)
+	}
+
+	side := filepath.Join(repo, ".worktrees", "side")
+	gitIn(t, repo, "worktree", "add", "-q", "--detach", side)
+	in := chatDo(t, d, proto.ChatNew{Dir: side, Prompt: "one"}).Chat
+	if r := d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: in}); !strings.Contains(r.Err, "worktree already") {
+		t.Errorf("preview from a worktree: %+v", r)
+	}
+}
+
+// TestMovePreviewOffTheLoop: a move preview that waits on a busy chat does
+// not hold up what the same connection sends after it.
+func TestMovePreviewOffTheLoop(t *testing.T) {
+	d, _ := moveDaemon(t, &spyProvider{})
+	repo := moveRepo(t)
+	src := chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "one"}).Chat
+	waitUntil(t, "turn one", func() bool { c := chatSummary(d, src); return c.Turns == 1 && c.State == session.StateReady })
+	c, err := d.chat(src)
+	must(t, err)
+	held, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	go c.run(func() { close(held); <-release })
+	<-held
+
+	server, client := net.Pipe()
+	defer client.Close()
+	client.SetDeadline(time.Now().Add(10 * time.Second))
+	go d.serveConn(context.Background(), server)
+	conn := proto.NewConn(client)
+	for _, m := range []any{proto.Hello{Kind: "cli", Version: proto.Version, Level: proto.Level}, proto.WorktreeQuery{Move: src}, proto.Text{Pane: "none"}} {
+		must(t, conn.Send(m))
+	}
+	for {
+		m, err := conn.Recv()
+		if err != nil {
+			t.Fatalf("no reply to Text while a move preview waits: %v", err)
+		}
+		if _, ok := m.(proto.WorktreeInfo); ok {
+			t.Fatal("the preview answered while its chat was held")
+		}
+		if e, ok := m.(proto.Error); ok && strings.Contains(e.Message, "no pane none") {
+			return
+		}
+	}
+}
+
+// TestMoveRefusesStalePreview: a move that carries the files its
+// confirmation listed is refused, changing nothing, when the checkout's
+// uncommitted files changed since; with the list as it is now it moves.
+func TestMoveRefusesStalePreview(t *testing.T) {
+	for _, pane := range []bool{false, true} {
+		t.Run(fmt.Sprint("pane ", pane), func(t *testing.T) {
+			d, _ := moveDaemon(t, &spyProvider{})
+			repo := moveRepo(t)
+			var src string
+			if pane {
+				src = movePane(t, d, repo)
+			} else {
+				src = chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "one"}).Chat
+				waitUntil(t, "turn one", func() bool { c := chatSummary(d, src); return c.Turns == 1 && c.State == session.StateReady })
+			}
+			shown := d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: src}).Changed
+			must(t, os.WriteFile(filepath.Join(repo, "late.txt"), []byte("late\n"), 0o600))
+			before := gitIn(t, repo, "status", "--porcelain")
+
+			r := chatDo(t, d, proto.MoveToWorktree{Chat: src, Name: "iso", Changed: shown, Previewed: true})
+			if r.Code == "" || r.Message != "Files changed since the preview; check the list again" || r.Source != src {
+				t.Fatalf("move: %+v, want the stale preview refused", r)
+			}
+			if got := gitIn(t, repo, "status", "--porcelain"); got != before {
+				t.Errorf("checkout %q, want %q", got, before)
+			}
+			if _, err := os.Stat(filepath.Join(repo, ".worktrees", "iso")); !os.IsNotExist(err) {
+				t.Errorf("worktree left: %v", err)
+			}
+
+			shown = d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: src}).Changed
+			if r := chatDo(t, d, proto.MoveToWorktree{Chat: src, Name: "iso", Changed: shown, Previewed: true}); r.Code != "" || r.Source != src {
+				t.Fatalf("move with the list as it is: %+v", r)
+			}
+		})
 	}
 }

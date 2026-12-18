@@ -52,6 +52,8 @@ const (
 	modalClipboard    // another host's OSC 52 write, see clipboard.go
 	modalSkillshare   // the skillshare popup, see skillshare.go
 	modalChatTerminal // stopping a chat's turn for its terminal view, see chathead.go
+	modalMove         // moving a tab to a worktree, see handoff.go
+	modalHandoff      // handing a tab's chat off to another agent, see handoff.go
 )
 
 // modal is the window-level dialog: aide's DeleteWorkspaceModal and the
@@ -69,12 +71,13 @@ type modal struct {
 	remember     bool     // the clipboard dialog keeps its answer for the host
 
 	check, cancel, ok widget.Clickable
-	stops             []*widget.Clickable // check, cancel and ok as last drawn, in Tab order
+	stops             []event.Tag // the controls Tab goes round, as last drawn, in Tab order
 	path              widget.Editor
 	pathErr           string
 	matches           []string // directories completing the path field
 	matchBtn          [maxDirMatches]widget.Clickable
 	wt                worktreeForm
+	provs             [len(handoffProviders)]widget.Clickable // the handoff picker's agents
 
 	backdrop, body int       // tags: the click-outside catcher, the dialog's own area
 	openedAt       time.Time // for the dialog's entrance
@@ -123,7 +126,7 @@ func (m *modal) tab(gtx gl.Context, cur event.Tag, back bool) {
 	if n == 0 {
 		return
 	}
-	i := slices.IndexFunc(m.stops, func(c *widget.Clickable) bool { return event.Tag(c) == cur })
+	i := slices.Index(m.stops, cur)
 	switch {
 	case i < 0 && back:
 		i = n - 1
@@ -141,7 +144,7 @@ func (m *modal) tab(gtx gl.Context, cur event.Tag, back bool) {
 func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 	m := &u.modal
 	ws := findWorkspace(st, m.ws)
-	if (m.kind == modalDelete || m.kind == modalMerge || m.kind == modalPinned || m.kind == modalClose || m.kind == modalChatTerminal) && ws == nil {
+	if (m.kind == modalDelete || m.kind == modalMerge || m.kind == modalPinned || m.kind == modalClose || m.kind == modalChatTerminal || m.kind == modalMove || m.kind == modalHandoff) && ws == nil {
 		m.close() // deleted elsewhere
 	}
 	if m.kind == modalNone {
@@ -241,6 +244,32 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 	if m.kind == modalNewWorktree && u.worktreeEvents(gtx) {
 		confirm = true
 	}
+	if m.kind == modalMove {
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: &m.wt.name, Name: key.NameTab, Optional: key.ModShift})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok && e.State == key.Press {
+				m.tab(gtx, &m.wt.name, e.Modifiers.Contain(key.ModShift))
+			}
+		}
+		for {
+			ev, ok := m.wt.name.Update(gtx)
+			if !ok {
+				break
+			}
+			switch ev.(type) {
+			case widget.SubmitEvent:
+				confirm = true
+			case widget.ChangeEvent:
+				m.wt.err = ""
+			}
+		}
+	}
+	if m.kind == modalHandoff {
+		u.handoffEvents(gtx, st)
+	}
 	if confirm && m.kind != modalNone {
 		u.confirmModal(st)
 	}
@@ -264,6 +293,10 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 			tag = &m.cancel
 		} else if m.kind == modalNewWorktree {
 			tag = m.wt.worktreeFocus()
+		} else if m.kind == modalMove {
+			tag = &m.wt.name
+		} else if src, _ := m.then.(string); m.kind == modalHandoff && len(handoffChoices(st, src)) > 0 {
+			tag = &m.provs[slices.Index(handoffProviders[:], handoffChoices(st, src)[0])]
 		}
 		gtx.Execute(key.FocusCmd{Tag: tag})
 	}
@@ -300,6 +333,10 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 		content = u.pasteBody
 	case modalClipboard:
 		content = u.clipboardBody
+	case modalMove:
+		content = func(gtx gl.Context) gl.Dimensions { return u.moveBody(gtx, ws) }
+	case modalHandoff:
+		content = func(gtx gl.Context) gl.Dimensions { return u.handoffBody(gtx, st, ws) }
 	}
 	m.stops = m.stops[:0]
 	u.card(gtx, &m.body, m.openedAt, content)
@@ -440,6 +477,8 @@ func (u *ui) confirmModal(st *model.State) {
 		m.close()
 	case modalRestart:
 		u.confirmRestart()
+	case modalMove:
+		u.confirmMove()
 	}
 }
 
@@ -635,7 +674,9 @@ type dialogButton struct {
 func (u *ui) buttonRow(gtx gl.Context, bs ...dialogButton) gl.Dimensions {
 	ws := make([]gl.Widget, len(bs))
 	for i := range bs {
-		u.modal.stop(bs[len(bs)-1-i].c) // left to right
+		if b := bs[len(bs)-1-i]; b.kind.Disabled() != b.kind { // left to right; a disabled button takes no focus
+			u.modal.stop(b.c)
+		}
 	}
 	for i, b := range bs {
 		ws[i] = func(gtx gl.Context) gl.Dimensions {
