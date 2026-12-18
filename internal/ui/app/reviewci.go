@@ -20,6 +20,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/forge"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/review"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
@@ -86,6 +87,18 @@ func ciFilesOf(path string, files []review.File) []int {
 	return ends
 }
 
+// readWorktree is dir's HEAD, "" when git cannot tell, and whether it has
+// uncommitted or untracked files; tests replace it.
+var readWorktree = func(ctx context.Context, dir string) (string, bool) {
+	head, _ := gitstat.Head(ctx, dir)
+	files, err := gitstat.Status(ctx, dir)
+	return head, err == nil && len(files) > 0
+}
+
+// ciPushHint is the banner's line while the worktree is not the pull
+// request's head: CI numbered the lines of the head it ran on.
+const ciPushHint = "Lines are from the last push; edits since can shift them."
+
 // ciWait bounds one read of a pull request's annotations: gh asks GitHub
 // once per failed job, and its log after.
 const ciWait = 3 * time.Minute
@@ -100,8 +113,9 @@ type reviewCI struct {
 	reading bool
 
 	// The UI goroutine's own: the folder and head of what shows, the key
-	// read for last, and what the view shows.
+	// read for last and when, and what the view shows.
 	head, asked string
+	at          time.Time
 	set         *ciSet
 
 	places    ciPlaces
@@ -113,19 +127,23 @@ type reviewCI struct {
 }
 
 // ciSet is one read's annotations of pull request pr, and the Send to
-// agent button of each.
+// agent button of each. failed says the read failed in a way a later one
+// may not, such as the network's.
 type ciSet struct {
-	key  string
-	pr   int
-	anns []forge.Annotation
-	send []widget.Clickable
+	key    string
+	pr     int
+	anns   []forge.Annotation
+	send   []widget.Clickable
+	failed bool
 }
 
 // watch reads the annotations of tab ws's pull request, the branch at dir,
 // while its CI fails, and invalidate asks for the frame that shows a read.
 // It reads once per head and set of failed checks: the annotations are
-// the failed jobs', which change with nothing else.
-func (c *reviewCI) watch(st *model.State, ws, dir string, invalidate func()) {
+// the failed jobs', which change with nothing else. A failed read is tried
+// again forge.AnnotationTTL after it started, as of now; what shows stays
+// meanwhile.
+func (c *reviewCI) watch(st *model.State, ws, dir string, now time.Time, invalidate func()) {
 	pr, ok := st.PRs[ws]
 	if !ok || pr.CI() != model.CheckFail || dir == "" {
 		c.head, c.asked, c.set = "", "", nil
@@ -140,23 +158,26 @@ func (c *reviewCI) watch(st *model.State, ws, dir string, invalidate func()) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.got != nil && c.got.key == key {
+	if c.got != nil && c.got.key == key && !c.got.failed {
 		c.set = c.got
 	}
-	if c.reading || c.asked == key {
+	retry := c.got != nil && c.got.key == key && c.got.failed && now.Sub(c.at) >= forge.AnnotationTTL
+	if c.reading || c.asked == key && !retry {
 		return // a read's end asks for a frame, which reads the key then
 	}
-	c.reading, c.asked = true, key
+	c.reading, c.asked, c.at = true, key, now
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), ciWait)
 		defer cancel()
 		anns, err := c.cache.Get(ctx, dir, version)
-		if err != nil && !errors.Is(err, forge.ErrNoGH) {
+		failed := err != nil && !errors.Is(err, forge.ErrNoGH)
+		if failed {
 			log.Printf("review: CI annotations of #%d: %v", pr.Number, err)
+			time.AfterFunc(forge.AnnotationTTL, invalidate) // the frame that tries again
 		}
 		c.mu.Lock()
 		c.reading = false
-		c.got = &ciSet{key: key, pr: pr.Number, anns: anns, send: make([]widget.Clickable, len(anns))}
+		c.got = &ciSet{key: key, pr: pr.Number, anns: anns, send: make([]widget.Clickable, len(anns)), failed: failed}
 		c.mu.Unlock()
 		invalidate()
 	}()
@@ -316,6 +337,12 @@ func (u *ui) reviewCIBanner(gtx gl.Context, st *model.State, files []review.File
 		g := gtx
 		g.Constraints.Max.X = w - 2*pad
 		at.Y += drawText(g, th, at, th.MonoFont, th.Sp(theme.Small), ciColor(th, a.Level), strings.ReplaceAll(line, "\n", " "))
+	}
+	r.mu.Lock()
+	moved := r.dirty || r.localHead != "" && r.localHead != st.PRs[r.ws].Head
+	r.mu.Unlock()
+	if moved {
+		at.Y += drawText(gtx, th, at, th.UIFont, th.Sp(theme.Small), th.Muted, ciPushHint)
 	}
 	call := m.Stop()
 	h := at.Y + gtx.Dp(8)

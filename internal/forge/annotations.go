@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -201,8 +202,9 @@ func AnnotationsPrompt(number int, anns []Annotation) string {
 const AnnotationTTL = time.Minute
 
 // AnnotationCache keeps Annotations by folder and head commit for
-// AnnotationTTL, errors as well, so the Review view asks GitHub once per
-// head and a missing gh is not asked again every frame. The zero value is
+// AnnotationTTL, ErrNoGH as well, so the Review view asks GitHub once per
+// head and a missing gh is not asked again every frame. Another error,
+// such as the network's, is not kept, so the next Get tries again. The zero value is
 // ready; it is safe for concurrent use.
 type AnnotationCache struct {
 	Fetch func(context.Context, string) ([]Annotation, error) // Annotations when nil
@@ -237,7 +239,7 @@ func (c *AnnotationCache) Get(ctx context.Context, dir, head string) ([]Annotati
 		fetch = Annotations
 	}
 	anns, err := fetch(ctx, dir)
-	if ctx.Err() != nil { // a cancelled fetch says nothing about the head
+	if ctx.Err() != nil || err != nil && !errors.Is(err, ErrNoGH) { // says nothing about the head
 		return anns, err
 	}
 	c.mu.Lock()

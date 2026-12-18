@@ -15,6 +15,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/forge"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/review"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -89,18 +90,19 @@ func TestCIWatch(t *testing.T) {
 	invalidate := func() { drawn <- struct{}{} }
 	pr := model.PR{Number: 7, Head: "abc", Checks: []model.Check{{Name: "test", State: model.CheckPass}, {Name: "lint", State: model.CheckPending}}}
 	st := model.State{PRs: map[string]model.PR{"w": pr}}
-	if c.watch(&st, "w", "/repo", invalidate); len(reads) != 0 || c.set != nil {
+	now := time.Now()
+	if c.watch(&st, "w", "/repo", now, invalidate); len(reads) != 0 || c.set != nil {
 		t.Fatalf("passing CI read %d times", len(reads))
 	}
 	pr.Checks[0].State = model.CheckFail
 	st.PRs["w"] = pr
-	c.watch(&st, "w", "/repo", invalidate)
+	c.watch(&st, "w", "/repo", now, invalidate)
 	if <-reads != "/repo" {
 		t.Fatal("no read of the failed CI")
 	}
 	<-drawn
 	for range 5 {
-		c.watch(&st, "w", "/repo", invalidate)
+		c.watch(&st, "w", "/repo", now, invalidate)
 	}
 	if c.set == nil || !slices.Equal(c.set.anns, anns) || c.set.pr != 7 || len(c.set.send) != 1 {
 		t.Fatalf("after the read: %+v", c.set)
@@ -113,31 +115,31 @@ func TestCIWatch(t *testing.T) {
 	st.PRs["w"] = pr
 	shown := c.set
 	anns = append(slices.Clip(anns), forge.Annotation{Check: "lint", File: "a.go", Line: 3, Level: "failure", Message: "vet"})
-	if c.watch(&st, "w", "/repo", invalidate); c.set != shown {
+	if c.watch(&st, "w", "/repo", now, invalidate); c.set != shown {
 		t.Errorf("another failed check dropped the shown annotations before its read")
 	}
 	<-reads
 	<-drawn
-	if c.watch(&st, "w", "/repo", invalidate); c.set == nil || len(c.set.anns) != 2 {
+	if c.watch(&st, "w", "/repo", now, invalidate); c.set == nil || len(c.set.anns) != 2 {
 		t.Errorf("after another check failed: %+v", c.set)
 	}
 
 	pr.Head = "def"
 	st.PRs["w"] = pr
 	fail = errors.New("gh: not found")
-	c.watch(&st, "w", "/repo", invalidate)
+	c.watch(&st, "w", "/repo", now, invalidate)
 	if c.set != nil {
 		t.Errorf("a new head kept the old head's annotations")
 	}
 	<-reads
 	<-drawn
-	if c.watch(&st, "w", "/repo", invalidate); c.set == nil || len(c.set.anns) != 0 {
+	if c.watch(&st, "w", "/repo", now, invalidate); c.set != nil {
 		t.Errorf("a failed read shows %+v", c.set)
 	}
 
 	pr.Checks[0].State, pr.Checks[1].State = model.CheckPass, model.CheckPass
 	st.PRs["w"] = pr
-	if c.watch(&st, "w", "/repo", invalidate); c.set != nil {
+	if c.watch(&st, "w", "/repo", now, invalidate); c.set != nil {
 		t.Errorf("passing CI keeps %+v", c.set)
 	}
 }
@@ -157,27 +159,105 @@ func TestCIWatchWhileReading(t *testing.T) {
 	invalidate := func() { drawn <- struct{}{} }
 	pr := model.PR{Number: 7, Head: "abc", Checks: []model.Check{{Name: "test", State: model.CheckFail}}}
 	st := model.State{PRs: map[string]model.PR{"w": pr}}
-	c.watch(&st, "w", "/repo", invalidate)
+	now := time.Now()
+	c.watch(&st, "w", "/repo", now, invalidate)
 	<-reads
 	pr.Head = "def"
 	st.PRs["w"] = pr
 	for range 5 {
-		c.watch(&st, "w", "/repo", invalidate)
+		c.watch(&st, "w", "/repo", now, invalidate)
 	}
 	if len(reads) != 0 {
 		t.Fatalf("%d reads while one ran", len(reads))
 	}
 	release <- []forge.Annotation{{Check: "test", File: "old.go", Line: 1}}
 	<-drawn
-	c.watch(&st, "w", "/repo", invalidate)
+	c.watch(&st, "w", "/repo", now, invalidate)
 	if c.set != nil {
 		t.Errorf("the old head's read shows %+v", c.set)
 	}
 	<-reads
 	release <- []forge.Annotation{{Check: "test", File: "new.go", Line: 1}}
 	<-drawn
-	if c.watch(&st, "w", "/repo", invalidate); c.set == nil || len(c.set.anns) != 1 || c.set.anns[0].File != "new.go" {
+	if c.watch(&st, "w", "/repo", now, invalidate); c.set == nil || len(c.set.anns) != 1 || c.set.anns[0].File != "new.go" {
 		t.Errorf("the new head's read shows %+v", c.set)
+	}
+}
+
+// TestCIWatchRetry: a read that fails, as on a network error, is tried
+// again forge.AnnotationTTL after it started, not before, and the cache
+// does not answer the retry with the failure; a missing gh is not retried.
+func TestCIWatchRetry(t *testing.T) {
+	var c reviewCI
+	reads := make(chan struct{}, 8)
+	fail := errors.New("dial tcp: i/o timeout")
+	anns := []forge.Annotation{{Check: "test", File: "a.go", Line: 2, Level: "failure", Message: "boom"}}
+	c.cache.Fetch = func(context.Context, string) ([]forge.Annotation, error) {
+		reads <- struct{}{}
+		if fail != nil {
+			return nil, fail
+		}
+		return anns, nil
+	}
+	drawn := make(chan struct{}, 8)
+	invalidate := func() {
+		select {
+		case drawn <- struct{}{}:
+		default:
+		}
+	}
+	pr := model.PR{Number: 7, Head: "abc", Checks: []model.Check{{Name: "test", State: model.CheckFail}}}
+	st := model.State{PRs: map[string]model.PR{"w": pr}}
+	now := time.Now()
+	c.watch(&st, "w", "/repo", now, invalidate)
+	<-reads
+	<-drawn
+	if c.watch(&st, "w", "/repo", now.Add(forge.AnnotationTTL/2), invalidate); len(reads) != 0 || c.set != nil {
+		t.Fatalf("within the TTL: %d reads, shows %+v", len(reads), c.set)
+	}
+	fail = nil
+	c.watch(&st, "w", "/repo", now.Add(forge.AnnotationTTL), invalidate)
+	<-reads
+	<-drawn
+	if c.watch(&st, "w", "/repo", now.Add(forge.AnnotationTTL+time.Second), invalidate); c.set == nil || len(c.set.anns) != 1 {
+		t.Errorf("the retry shows %+v", c.set)
+	}
+
+	pr.Head, fail = "def", forge.ErrNoGH
+	st.PRs["w"] = pr
+	c.watch(&st, "w", "/repo", now, invalidate)
+	<-reads
+	<-drawn
+	if c.watch(&st, "w", "/repo", now.Add(2*forge.AnnotationTTL), invalidate); len(reads) != 0 {
+		t.Errorf("a missing gh was read again")
+	}
+}
+
+// TestCIBannerPushHint: the banner says the lines are from the last push
+// while the worktree's HEAD is not the pull request's head or it has
+// uncommitted files, and not once they match.
+func TestCIBannerPushHint(t *testing.T) {
+	u := &ui{th: theme.Dark()}
+	r := &u.review
+	r.ws = "w"
+	r.ci.set = &ciSet{pr: 7, anns: []forge.Annotation{{Check: "lint", File: "a.go", Line: 2, Level: "warning", Message: "unused"}}}
+	r.ci.set.send = make([]widget.Clickable, 1)
+	var ops op.Ops
+	gtx := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(1200, 800))}
+	st := model.State{PRs: map[string]model.PR{"w": {Number: 7, Head: "abc"}}}
+	height := func(head string, dirty bool) int {
+		r.localHead, r.dirty = head, dirty
+		return u.reviewCIBanner(gtx, &st, ciFiles(), 0)
+	}
+	same := height("abc", false)
+	if h := height("def", false); h <= same {
+		t.Errorf("another HEAD: banner %d tall, %d at the PR's head", h, same)
+	}
+	if h := height("abc", true); h <= same {
+		t.Errorf("uncommitted files: banner %d tall, %d clean", h, same)
+	}
+	if h := height("", false); h != same {
+		t.Errorf("HEAD unknown and clean: banner %d tall, want %d", h, same)
 	}
 }
 
@@ -308,5 +388,32 @@ func TestCIBannerClicks(t *testing.T) {
 	u.reviewCIBanner(gtx, &st, ciFiles(), 0)
 	if len(b.delivered) != 2 || b.delivered[0].Text != forge.AnnotationsPrompt(7, anns[1:]) || b.delivered[1].Text != forge.AnnotationsPrompt(7, anns) {
 		t.Errorf("delivered %+v", b.delivered)
+	}
+}
+
+// TestReviewReadsWorktree: the review's reader keeps the worktree's HEAD
+// and whether it is dirty, which the banner's hint reads.
+func TestReviewReadsWorktree(t *testing.T) {
+	oldDiff, oldWT := readDiff, readWorktree
+	t.Cleanup(func() { readDiff, readWorktree = oldDiff, oldWT })
+	readDiff = func(context.Context, string, string) (gitstat.Patch, error) {
+		return gitstat.Patch{Base: "refs/heads/main", Root: "/repo"}, nil
+	}
+	readWorktree = func(context.Context, string) (string, bool) { return "def", true }
+	u := &ui{}
+	u.review.show("w", t.TempDir(), "", false, func() {})
+	cleanupReview(t, &u.review)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		u.review.mu.Lock()
+		head, dirty := u.review.localHead, u.review.dirty
+		u.review.mu.Unlock()
+		if head == "def" && dirty {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("worktree read as %q, dirty %v", head, dirty)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

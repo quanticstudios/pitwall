@@ -38,6 +38,7 @@ func TestReviewCIShot(t *testing.T) {
 	r.fileList.Axis, r.diffList.Axis = gl.Vertical, gl.Vertical
 	r.loaded, r.root, r.base, r.files = true, "/repo", "refs/heads/main", ciFiles()
 	r.extras = []lineExtra{u.ciCallout}
+	r.localHead = "def" // not the PR's head: the push hint shows
 	r.ci.set = &ciSet{pr: 42, anns: []forge.Annotation{
 		{Check: "lint", File: "a.go", Line: 2, Level: "warning", Message: "ST1003: should not use underscores in Go names"},
 		{Check: "test (ubuntu)", File: "a.go", Line: 2, Level: "failure", Message: "TestA: got \"b y\", want \"b x\""},

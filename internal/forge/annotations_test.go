@@ -166,6 +166,9 @@ func TestAnnotationCache(t *testing.T) {
 			if dir == "nogh" {
 				return nil, ErrNoGH
 			}
+			if dir == "down" {
+				return nil, errors.New("dial tcp: i/o timeout")
+			}
 			return []Annotation{{File: dir, Line: calls}}, nil
 		},
 		now: func() time.Time { return now },
@@ -187,5 +190,11 @@ func TestAnnotationCache(t *testing.T) {
 	_, err2 := c.Get(ctx, "nogh", "h")
 	if calls != 4 || !errors.Is(err1, ErrNoGH) || !errors.Is(err2, ErrNoGH) {
 		t.Fatalf("errors: calls %d, %v %v", calls, err1, err2)
+	}
+	// Another error, such as the network's, is not kept: the next Get asks again.
+	_, err1 = c.Get(ctx, "down", "h")
+	_, err2 = c.Get(ctx, "down", "h")
+	if calls != 6 || err1 == nil || err2 == nil {
+		t.Fatalf("a passing error: calls %d, %v %v", calls, err1, err2)
 	}
 }
