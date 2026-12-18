@@ -464,7 +464,7 @@ func TestClipMatchesWindowedLayout(t *testing.T) {
 		o := Options{Width: 900, Messages: msgs}
 		all := Layout(g, o)
 		for top := float32(-40); top < all.Height+40; top += 37 {
-			for _, h := range []float32{1, 60, 400} {
+			for _, h := range []float32{-top, 1, 60, 400} {
 				w := o
 				w.Top, w.Bottom = top, top+h
 				if got, want := all.Clip(w.Top, w.Bottom), Layout(g, w); !reflect.DeepEqual(got, want) {

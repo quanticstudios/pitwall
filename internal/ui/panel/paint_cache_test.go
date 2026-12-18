@@ -10,7 +10,9 @@ import (
 	"gioui.org/gpu/headless"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/text"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -62,5 +64,75 @@ func TestKeptTextDrawsTheSame(t *testing.T) {
 	tr.span.a, tr.span.b = selPos{}, selPos{}
 	if !bytes.Equal(shot(), first) {
 		t.Fatal("the selection stayed")
+	}
+}
+
+func TestPaintSelReplaysOnlyUnchangedText(t *testing.T) {
+	th := theme.Dark()
+	var tr Transcript
+	var sl widget.Selectable
+	sl.SetText("hello")
+	sl.Colors = []widget.TextColor{{End: 2, Color: th.Primary}}
+	sl.Styles = []text.Style{{End: 2, Scale: 1}}
+	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(200, 80))}
+	st := tstyle{size: 14, c: th.Primary}
+	draw := func() op.CallOp {
+		call, _ := tr.paintSel(gtx, th.Shaper, &sl, st, th.Bg, sl.Text())
+		return call
+	}
+	prev := draw()
+	if draw() != prev {
+		t.Fatal("unchanged text was recorded twice")
+	}
+	// All calls belong to one frame. A repaint must leave earlier calls intact.
+	for _, change := range []struct {
+		name  string
+		apply func()
+	}{
+		{"color", func() { sl.Colors[0].Color.R++ }},
+		{"style", func() { sl.Styles[0].Scale = 1.5 }},
+		{"width", func() { gtx.Constraints = layout.Exact(image.Pt(100, 80)) }},
+		{"theme", func() { st.c = th.Bg }},
+		{"selection", func() { sl.SetCaret(0, 2) }},
+	} {
+		change.apply()
+		next := draw()
+		if next == prev || draw() != next {
+			t.Fatalf("%s change should record once and then replay", change.name)
+		}
+		prev = next
+	}
+}
+
+func TestPaintSelRecyclesAfterSkippedFrame(t *testing.T) {
+	th := theme.Dark()
+	var tr Transcript
+	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(200, 80))}
+	draw := func(sl *widget.Selectable) op.CallOp {
+		sl.SetText("hello")
+		call, _ := tr.paintSel(gtx, th.Shaper, sl, tstyle{size: 14, c: th.Primary}, th.Bg, sl.Text())
+		return call
+	}
+	nextFrame := func() {
+		tr.frame++
+		tr.paints.sweep(tr.frame)
+	}
+	var a, b, c widget.Selectable
+	first := draw(&a)
+	nextFrame()
+	if draw(&b) == first {
+		t.Fatal("recycled a buffer from the previous frame")
+	}
+	if draw(&a) != first {
+		t.Fatal("did not replay the previous frame")
+	}
+	nextFrame()
+	draw(&b)
+	nextFrame()
+	if draw(&c) != first {
+		t.Fatal("did not reuse the skipped selectable's buffer")
+	}
+	if draw(&a) == first {
+		t.Fatal("evicted selectable still refers to the reused buffer")
 	}
 }

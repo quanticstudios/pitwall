@@ -97,30 +97,59 @@ type paintKey struct {
 	paintUnfocused bool
 }
 
+type paintCache struct {
+	entries map[*widget.Selectable]*paintedSel
+	free    []*paintedSel
+}
+
+// Keep the previous frame available for replay. Older buffers can be reused.
+func (c *paintCache) sweep(frame int) {
+	for sl, p := range c.entries {
+		if p.frame < frame-1 {
+			delete(c.entries, sl)
+			if len(c.free) < 64 { // their ops keep their size for the next ones
+				c.free = append(c.free, p)
+			}
+		}
+	}
+}
+
+// lookup returns a replayable entry on a hit, or a buffer ready to record.
+func (c *paintCache) lookup(sl *widget.Selectable, k paintKey, frame int) (*paintedSel, bool) {
+	p := c.entries[sl]
+	if p != nil && p.key == k && slices.Equal(p.colors, sl.Colors) && slices.Equal(p.styles, sl.Styles) {
+		p.frame = frame
+		return p, true
+	}
+	switch {
+	case p == nil:
+		if c.entries == nil {
+			c.entries = make(map[*widget.Selectable]*paintedSel)
+		}
+		if n := len(c.free); n > 0 {
+			p, c.free = c.free[n-1], c.free[:n-1]
+			p.ops.Reset() // last called two frames ago or more
+		} else {
+			p = &paintedSel{ops: new(op.Ops)}
+		}
+		c.entries[sl] = p
+	case p.frame == frame:
+		p.ops = new(op.Ops) // this frame's ops still call the old ones
+	default:
+		p.ops.Reset() // the window drew the frame that called them
+	}
+	return p, false
+}
+
 // paintSel lays sl out in st as Selectable.Layout does, without events,
 // and returns its ops and size; unchanged from the frame before, it
 // replays that frame's ops.
 func (t *Transcript) paintSel(gtx layout.Context, sh *text.Shaper, sl *widget.Selectable, st tstyle, selC color.NRGBA, txt string) (op.CallOp, layout.Dimensions) {
 	from, to := sl.Selection()
 	k := paintKey{txt, sh, st, selC, gtx.Constraints, gtx.Metric, gtx.Locale, sl.Alignment, sl.MaxLines, sl.Truncator, sl.WrapPolicy, sl.LineHeight, from, to, sl.PaintSelectionWhenUnfocused}
-	p := t.painted[sl]
-	if p != nil && p.key == k && slices.Equal(p.colors, sl.Colors) && slices.Equal(p.styles, sl.Styles) {
-		p.frame = t.frame
+	p, hit := t.paints.lookup(sl, k, t.frame)
+	if hit {
 		return p.call, p.dims
-	}
-	switch {
-	case p == nil:
-		if n := len(t.unpainted); n > 0 {
-			p, t.unpainted = t.unpainted[n-1], t.unpainted[:n-1]
-			p.ops.Reset() // last called two frames ago or more
-		} else {
-			p = &paintedSel{ops: new(op.Ops)}
-		}
-		t.painted[sl] = p
-	case p.frame == t.frame:
-		p.ops = new(op.Ops) // this frame's ops still call the old ones
-	default:
-		p.ops.Reset() // the window drew the frame that called them
 	}
 	g := gtx
 	g.Ops, g.Source = p.ops, gtx.Source.Disabled()
