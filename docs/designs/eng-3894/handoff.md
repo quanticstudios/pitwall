@@ -2,7 +2,8 @@
 
 ENG-3860. Refused at `internal/web/worktree.go:47`. The last served code
 is `ExportHandoff` in `internal/gitstat/handoff.go` at `9f19495f` and
-`ApplyHandoff` at `aca1eb98`.
+`ApplyHandoff` at `aca1eb98`. Revised after the Opus review: export
+takes ex-1 to ex-3 and ships alone; apply stays refused (ap-1 to ap-7).
 
 ## Threats
 
@@ -15,25 +16,58 @@ is `ExportHandoff` in `internal/gitstat/handoff.go` at `9f19495f` and
 | H5 | The export buffer embedded `bytes.Buffer`, so `io.Copy` used its promoted `ReadFrom` and skipped the capped `Write`. | l3 recheck2 #4 |
 | H6 | Not in the reviews. Export copied `.git/index` with `os.ReadFile` on a path (`handoff.go:104` at `9f19495f`); a symlink or FIFO there redirects or blocks the read. | new |
 | H7 | The schema rejected providers the exporter emits. Closed; kept as a test. | l3 recheck #6 |
+| H8 | Export's git follows the folder's own `.git`: a planted gitfile or `core.worktree` exports another repo's commits and another tree's files. | Opus ex-1, X1 |
+| H9 | The filter refusal is check-then-act: an agent adds `filter.x.clean` after the check, and `add -A` runs it as the daemon. | Opus ex-2, X2 |
 
 ## exportHandoff
 
-1. Live chats only. The chat's tab must have a trusted `RepoID` (B2) and
-   the chat's folder must not come from an import. Open the folder with
-   `pinned.Open` and match its identity, as fs.md does (H4). Needs
-   `git.write`: the export carries uncommitted files off the machine.
-2. Every git runs with `pinned.Command` in that handle.
-3. The changes go into a private index under the daemon's temp folder,
-   built from scratch: `read-tree HEAD`, then `add -A`. Pitwall never
-   copies `.git/index` by path (H6). A repo with a `clean` or `process`
-   filter is refused, as before, so a filter's plain text cannot leak
-   into the patch.
-4. Output limit: a writer type with its own `[]byte` field and a `Write`
+1. Live chats only. The chat's tab must have `Trust` (README B2) and the
+   chat's folder must not come from an import. Walk `Trust.Path` with
+   `pinned.Open` and match its ID, as fs.md does (H4). Needs `git.write`:
+   the export carries uncommitted files off the machine.
+2. Every git runs with `pinned.Git` (README B3) in that handle, so a
+   gitfile, a `.git` symlink or `core.worktree` planted before the run is
+   refused, and one planted during it turns the export into `conflict`
+   (H8, Opus ex-1). A swap and swap back inside one run is README A1.
+3. Commits: a bundle of `HEAD ^<base>`, where the base is the merge base
+   with the upstream, else with the default branch, as `ExportHandoff`
+   picked it at `9f19495f`. The client sends no basis; the daemon picks it
+   from refs the receiving side can fetch. A branch with neither has no
+   base, the bundle is its whole history, and over the limit the answer is
+   `ErrHandoffSize` with "push the branch first" (Opus ex-3).
+4. The index without filters (H9, Opus ex-2). Pitwall never runs `add`, so
+   no clean filter runs, and the filter refusal of the reviewed draft is
+   dropped for export:
+   - `git ls-files -z --cached --others --exclude-standard` lists the
+     names; it runs no program with `core.fsmonitor=false`.
+   - Each name is opened through the handle walk of fs.md (the same
+     element rules). A regular file is read through its handle and its
+     blob ID computed in Go (`blob <size>\0` plus the bytes, hashed with
+     the repo's object format). A symlink's blob is its target, read with
+     `Root.Readlink`. A gitlink keeps HEAD's entry. A name that fails to
+     open is left out, as a deletion if HEAD has it.
+   - Only blobs that differ from HEAD's entry (`ls-tree -r -z HEAD`) are
+     written, each with `git hash-object -w --no-filters --stdin` fed from
+     the bytes already read. Bytes count against the export limit as they
+     are read, so a huge untracked file stops the export at the limit.
+   - A private index under the daemon's temp folder: `read-tree HEAD`,
+     then `update-index --index-info` with one line per changed, new or
+     deleted path, then `write-tree`, giving T. Pitwall never reads
+     `.git/index` (H6).
+   - The patch is `diff-tree -p --binary --full-index --no-ext-diff
+     --no-textconv HEAD T`. Plumbing runs no textconv, and
+     `--no-ext-diff` keeps `diff.<x>.command` from running.
+5. Output limit: a writer type with its own `[]byte` field and a `Write`
    method, no embedded buffer, so `io.Copy` cannot bypass it. Past the
    limit it cancels the git command's context, which kills git, and
    returns `ErrHandoffSize` (H5).
 
 ## applyHandoff
+
+Status: kept refused (Opus review verdict). `applyHandoff` keeps
+answering `unsupported`. The steps below are the reviewed design with the
+review's corrections marked; it comes back for review only after every
+item in [What would have to change](#what-would-have-to-change) is done.
 
 Git's `worktree add` and `checkout` write the work tree by path for as
 long as they run (H3). Pitwall cannot hold that path still on Linux or
@@ -69,8 +103,10 @@ git write only its own metadata.
    have the identity from step 5, and git's admin `gitdir` must lead to
    it. Any mismatch rolls back (below) before a byte of the incoming
    content is written. If an agent swapped `.worktrees` during this step,
-   the worst outcome is a new empty folder with a `.git` file wherever the
-   agent pointed, which it could make itself.
+   git creates a new empty folder and a `.git` file wherever the agent
+   pointed. The reviewed draft said the agent "could make itself"; that is
+   wrong for a sandboxed agent, which cannot write outside its folder
+   (Opus ap-3). Item 1 below removes this step's by-path write.
 7. Write the checkout of T through the handle from step 5. Stream `git
    ls-tree -r -z -l T` and `git cat-file --batch`, both pinned in the root
    handle. Folders with `Mkdir`, files with `O_CREATE|O_EXCL` and mode 644
@@ -81,7 +117,9 @@ git write only its own metadata.
    of redirecting it (H3).
 8. Index. Pinned in the new folder: `git read-tree <head>`, then
    `git update-index -q --refresh`. The index matches HEAD, so the patch
-   shows as uncommitted changes, as on the sending machine.
+   shows as uncommitted changes, as on the sending machine. `--refresh`
+   hashes stat-dirty files through clean filters (Opus ap-5, X2); item 5
+   below replaces it.
 9. Own it. `MarkOwned`, then set the new tab's `RepoID` from the handle.
 10. Fill the reserved chat: the snapshot, with `Cwd` set to the new folder
     by the daemon and `ImportedCwd` false, since the daemon chose that
@@ -109,6 +147,41 @@ no line endings. Rather than produce a tree git then sees as modified:
   against the index plus T is listed in the result as `conversionNeeded`,
   so the user can run `git checkout -- <paths>` on the machine.
 
+### What would have to change
+
+Before this design comes back for review:
+
+1. README build step 1 is merged: `pinned.Git` (X1) for the fetch in
+   step 3 and every later git, and B7 for every git (Opus ap-4). Then
+   step 6 stops using `git worktree add`: pitwall writes git's admin
+   folder (`HEAD`, `commondir`, `gitdir`) in the verified common dir and
+   the new tree's `.git` gitfile itself, through handles, as removal
+   already does for its admin files. That removes the last by-path git
+   write and the residual of step 6 (Opus ap-3).
+2. The fetch in step 3 runs with `-c transfer.fsckObjects=true`, so git's
+   fsck refuses `.git` aliases in trees (`hasDotgit`, the NTFS and HFS+
+   checks) and a symlinked `.gitmodules` (Opus ap-1).
+3. The checkout writer in step 7 checks every path of T, not only the
+   patch's, since `apply --cached` checks the patch's paths only. It
+   refuses what git's `verify_path` refuses (Opus ap-1): `.git` in any
+   case and its NTFS aliases (`GIT~1`, `.git::$INDEX_ALLOCATION`,
+   trailing dots and spaces) and HFS+ aliases (ignorable code points) at
+   every depth, `..`, `.`, empty elements, absolute paths, backslashes and
+   `:`. It also refuses Windows reserved device names on every OS (Opus
+   ap-2), and compares names after NFC so an NFC and NFD pair collides in
+   pitwall's check instead of in `O_EXCL` (Opus ap-6). fs.md's element
+   rules are the same list; the writer reuses that code.
+4. The pitwall writer's rollback is tested at every step, including a
+   normalization collision on macOS.
+5. Step 8 drops `update-index --refresh`. The writer records each file's
+   stat data as it closes it and feeds the index the entries with that
+   data through `update-index --index-info` plus a stat refresh pitwall
+   computes itself, or leaves the index stat-dirty for the person's own
+   git to refresh (Opus ap-5). `conversionNeeded` goes with it; the
+   filter and `core.autocrlf` refusals stay, as a usability check only,
+   since pitwall runs no smudge filter whatever the config says by then.
+6. A review of the revised design by both families converges.
+
 ## Operating systems
 
 Same steps everywhere. On Windows the root and `.worktrees` handles are
@@ -117,9 +190,9 @@ at all. Symlinks follow `core.symlinks` as above.
 
 ## What stays refused
 
-`applyHandoff` into repos with smudge or process filters, or with
-`core.autocrlf`. Submodule initialization on apply. If the apply review
-does not converge, `applyHandoff` stays refused and export ships alone.
+`applyHandoff`, until the list above is done. After that: repos with
+smudge or process filters, or with `core.autocrlf`, and submodule
+initialization. Export ships alone (Opus ap-7).
 
 ## Regression tests
 
@@ -135,8 +208,19 @@ does not converge, `applyHandoff` stays refused and export ships alone.
 | `TestApplyLegacyImportCannotReplace`: a legacy `import` of the same ID after apply is refused | H2 | l3 recheck #4 |
 | `TestApplyRefusesFilters`: `filter.lfs.smudge`, then `core.autocrlf=true` | limits | new |
 | `TestApplyRollback`: a failure at each step from 5 to 10 leaves no folder, admin folder, branch, ref or chat | rollback | new |
+| `TestApplyDotGitAliasesInTree`: a bundle whose tree has `.GIT/config`, `GIT~1/hooks/x`, `.git\u200c/x`, `sub/.git/x` | apply | Opus ap-1 |
+| `TestApplyFsckRejects`: a bundle with a symlinked `.gitmodules`; the fetch fails, nothing written | apply | Opus ap-1 |
+| `TestApplyPatchAddsDotGit`: the patch, not the bundle, adds `x/.git/config`; refused before any write | apply | Opus ap-1 |
+| `TestApplyReservedNamesWindows`: tree entries `nul`, `con.txt`, `aux` | apply | Opus ap-2 |
+| `TestApplyGitDirRedirect`: `.git` of the target repo is a gitfile to another repo; refused, the other repo unchanged | apply | Opus ap-4, X1 |
+| `TestApplyNormalizationCollision`: an NFC and an NFD name in one tree; refused before any write | apply | Opus ap-6 |
+| `TestApplyNoRefreshFilters`: a clean filter added during the apply never runs | apply | Opus ap-5, X2 |
 | `TestExportTrustedTabOnly`: an archived chat, and a live chat whose folder came from an import, are refused | H4 | l3 recheck2 #2 |
 | `TestExportPinned`: the tab folder is swapped after the open; the export reads the original | H4 | l3 recheck2 #2 |
+| `TestExportGitDirRedirect`: `.git` becomes a gitfile to another repo, then `core.worktree` names another tree; refused, or swapped during the run and `conflict`; nothing of the other repo is sent | H8 | Opus ex-1, X1 |
+| `TestExportFilterAddedAfterCheck`: a `filter.x.clean` added to the repo config during the export; no program runs and the patch has the raw bytes | H9 | Opus ex-2, X2 |
+| `TestExportFileSwappedForSymlink`: an untracked file becomes a symlink to `~/.ssh/id_ed25519` while the export reads; the key's bytes are never in the patch | H9 | Opus ex-2 |
+| `TestExportBasis`: with an upstream, without one but with a default branch, and with neither over the limit (`ErrHandoffSize`, "push the branch first") | limit | Opus ex-3 |
 | `TestExportCapCopy`: a bundle over the limit through `io.Copy`; `ErrHandoffSize` and the buffer never exceeds the limit | H5 | l3 recheck2 #4 |
 | `TestExportIndexNotByPath`: `.git/index` replaced with a symlink to a large file, then a FIFO; the export is unaffected | H6 | new |
 | `TestHandoffProviders`: a round trip for each provider the exporter emits validates against the schema | H7 | l3 recheck #6 |
