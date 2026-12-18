@@ -39,16 +39,14 @@ type ciPlaces struct {
 // ciPlace hangs each of anns under the line of files it is about: a line
 // the new side shows at its line number, in a file of its path. A tool
 // that ran in a subfolder prints a shorter path, so a path matches the end
-// of a file's too.
+// of a file's too, when it is the only file it ends.
 func ciPlace(anns []forge.Annotation, files []review.File) ciPlaces {
 	p := ciPlaces{at: map[string]map[int][]int{}}
 	for k, a := range anns {
 		hit := false
-		for fi := range files {
+		of := ciFilesOf(a.File, files)
+		for _, fi := range of {
 			f := &files[fi]
-			if f.Path != a.File && !strings.HasSuffix(f.Path, "/"+a.File) {
-				continue
-			}
 			for li, l := range f.Lines {
 				if l.Kind == '-' || l.New != a.Line {
 					continue
@@ -69,6 +67,25 @@ func ciPlace(anns []forge.Annotation, files []review.File) ciPlaces {
 	return p
 }
 
+// ciFilesOf is the files of path: those of exactly that path, else the
+// one file whose path ends with it, else none. why: Go prints a test
+// file's bare name, which several packages' files can end with.
+func ciFilesOf(path string, files []review.File) []int {
+	var exact, ends []int
+	for i := range files {
+		switch {
+		case files[i].Path == path:
+			exact = append(exact, i)
+		case strings.HasSuffix(files[i].Path, "/"+path):
+			ends = append(ends, i)
+		}
+	}
+	if len(exact) > 0 || len(ends) > 1 {
+		return exact
+	}
+	return ends
+}
+
 // ciWait bounds one read of a pull request's annotations: gh asks GitHub
 // once per failed job, and its log after.
 const ciWait = 3 * time.Minute
@@ -82,17 +99,17 @@ type reviewCI struct {
 	got     *ciSet // the last read's
 	reading bool
 
-	// The UI goroutine's own: the folder and head read for, when, and
-	// what the view shows.
-	key string
-	at  time.Time
-	set *ciSet
+	// The UI goroutine's own: the folder and head of what shows, the key
+	// read for last, and what the view shows.
+	head, asked string
+	set         *ciSet
 
 	places    ciPlaces
 	placedFor []review.File // the files places are of
 	placedSet *ciSet        // and the read
 
 	next, sendAll widget.Clickable
+	sendTo        string // the callouts' button: Send to and the agent, as the banner found it
 }
 
 // ciSet is one read's annotations of pull request pr, and the Send to
@@ -105,32 +122,35 @@ type ciSet struct {
 }
 
 // watch reads the annotations of tab ws's pull request, the branch at dir,
-// while its CI fails, again every forge.AnnotationTTL, and invalidate asks
-// for the frame that shows a read. It returns when it next reads, zero for
-// never.
-func (c *reviewCI) watch(st *model.State, ws, dir string, now time.Time, invalidate func()) time.Time {
+// while its CI fails, and invalidate asks for the frame that shows a read.
+// It reads once per head and set of failed checks: the annotations are
+// the failed jobs', which change with nothing else.
+func (c *reviewCI) watch(st *model.State, ws, dir string, invalidate func()) {
 	pr, ok := st.PRs[ws]
 	if !ok || pr.CI() != model.CheckFail || dir == "" {
-		c.key, c.set = "", nil
-		return time.Time{}
+		c.head, c.asked, c.set = "", "", nil
+		return
 	}
-	key := dir + "\x00" + pr.Head
-	if key != c.key {
-		c.key, c.at, c.set = key, time.Time{}, nil
+	// version is the cache's head: a check failing later on the same head
+	// must not get the earlier answer.
+	version := pr.Head + "\x00" + strings.Join(pr.Failed(), "\x00")
+	key := dir + "\x00" + version
+	if head := dir + "\x00" + pr.Head; head != c.head {
+		c.head, c.set = head, nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.got != nil && c.got.key == key {
 		c.set = c.got
 	}
-	if c.reading || now.Sub(c.at) < forge.AnnotationTTL {
-		return c.at.Add(forge.AnnotationTTL)
+	if c.reading || c.asked == key {
+		return // a read's end asks for a frame, which reads the key then
 	}
-	c.reading, c.at = true, now
+	c.reading, c.asked = true, key
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), ciWait)
 		defer cancel()
-		anns, err := c.cache.Get(ctx, dir, pr.Head)
+		anns, err := c.cache.Get(ctx, dir, version)
 		if err != nil && !errors.Is(err, forge.ErrNoGH) {
 			log.Printf("review: CI annotations of #%d: %v", pr.Number, err)
 		}
@@ -140,7 +160,6 @@ func (c *reviewCI) watch(st *model.State, ws, dir string, now time.Time, invalid
 		c.mu.Unlock()
 		invalidate()
 	}()
-	return now.Add(forge.AnnotationTTL)
 }
 
 // placed is where the annotations shown hang in files, worked out once
@@ -261,11 +280,11 @@ func (u *ui) reviewCIBanner(gtx gl.Context, st *model.State, files []review.File
 	pad, rowH := gtx.Dp(16), gtx.Dp(28)
 	m := op.Record(gtx.Ops)
 	x := w - pad
-	place := func(c *widget.Clickable, k kit.Kind, label string) {
+	place := func(btn *widget.Clickable, k kit.Kind, label string) {
 		mm := op.Record(gtx.Ops)
 		g := gtx
 		g.Constraints.Min = image.Point{}
-		d := kit.Button(g, th, c, k, kit.Small, label)
+		d := kit.Button(g, th, btn, k, kit.Small, label)
 		call := mm.Stop()
 		x -= d.Size.X
 		o := op.Offset(image.Pt(x, gtx.Dp(8)+(rowH-d.Size.Y)/2)).Push(gtx.Ops)
@@ -273,12 +292,12 @@ func (u *ui) reviewCIBanner(gtx gl.Context, st *model.State, files []review.File
 		o.Pop()
 		x -= gtx.Dp(8)
 	}
-	send := "Send all to agent"
+	c.sendTo = "Send to agent"
 	pane := agentPane(st, findWorkspace(st, r.ws))
 	if pane != nil {
-		send = "Send all to " + agentName(pane)
+		c.sendTo = "Send to " + agentName(pane)
 	}
-	place(&c.sendAll, kit.Secondary.When(pane != nil), send)
+	place(&c.sendAll, kit.Secondary.When(pane != nil), strings.Replace(c.sendTo, "Send", "Send all", 1))
 	if len(p.hits) > 0 {
 		place(&c.next, kit.Ghost, "Next problem")
 	}
@@ -312,7 +331,7 @@ func (u *ui) reviewCIBanner(gtx gl.Context, st *model.State, files []review.File
 // to agent.
 func (u *ui) ciCallout(gtx gl.Context, f *review.File, i int) gl.Dimensions {
 	th, c := u.th, &u.review.ci
-	if c.set == nil {
+	if c.set == nil || c.placedSet != c.set { // places are another read's
 		return gl.Dimensions{}
 	}
 	y := 0
@@ -331,7 +350,7 @@ func (u *ui) ciCallout(gtx gl.Context, f *review.File, i int) gl.Dimensions {
 					m := op.Record(gtx.Ops)
 					g := gtx
 					g.Constraints.Min = image.Point{}
-					bd := kit.Button(g, th, &c.set.send[k], kit.Ghost, kit.Small, "Send to agent")
+					bd := kit.Button(g, th, &c.set.send[k], kit.Ghost, kit.Small, c.sendTo)
 					bcall := m.Stop()
 					g.Constraints.Max.X = max(0, w-bd.Size.X-gtx.Dp(8))
 					call, sz := textCall(g, th, medium(th.UIFont), th.Sp(theme.Small), col, a.Check+" · "+a.Level)

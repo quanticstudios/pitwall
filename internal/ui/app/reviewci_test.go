@@ -57,12 +57,22 @@ func TestCIPlace(t *testing.T) {
 	if p := ciPlace(anns, nil); len(p.hits) != 0 || len(p.out) != len(anns) {
 		t.Errorf("no files: hits %v, outside %v", p.hits, p.out)
 	}
+	// Two changed files end with b_test.go: the bare name is neither's.
+	two := append(ciFiles(), review.File{Path: "cmd/b_test.go", Hash: "c", Lines: []review.Line{{Kind: '+', New: 9, Text: "x"}}})
+	if p := ciPlace(anns[:1], two); len(p.hits) != 0 || !slices.Equal(p.out, []int{0}) {
+		t.Errorf("a bare name two files end with: hits %v, outside %v", p.hits, p.out)
+	}
+	if p := ciPlace([]forge.Annotation{{File: "cmd/b_test.go", Line: 9}}, two); !slices.Equal(p.hits, []ciHit{{0, 2, 0}}) {
+		t.Errorf("a full path among two: hits %v", p.hits)
+	}
 }
 
 // TestCIWatch: the view reads annotations only while the tab's pull
 // request has a failed check, off the UI goroutine, and shows them from
-// the next frame; a new head drops the old ones until its read is in, a
-// passing CI drops them, and a failed read shows nothing.
+// the next frame. It reads once per head and set of failed checks, however
+// long the view stays open; another failed check reads again and keeps the
+// old ones until the read is in. A new head drops the old ones, a passing
+// CI drops them, and a failed read shows nothing.
 func TestCIWatch(t *testing.T) {
 	var c reviewCI
 	reads := make(chan string, 8)
@@ -77,44 +87,97 @@ func TestCIWatch(t *testing.T) {
 	}
 	drawn := make(chan struct{}, 8)
 	invalidate := func() { drawn <- struct{}{} }
-	pr := model.PR{Number: 7, Head: "abc", Checks: []model.Check{{Name: "test", State: model.CheckPass}}}
+	pr := model.PR{Number: 7, Head: "abc", Checks: []model.Check{{Name: "test", State: model.CheckPass}, {Name: "lint", State: model.CheckPending}}}
 	st := model.State{PRs: map[string]model.PR{"w": pr}}
-	now := time.Now()
-	if c.watch(&st, "w", "/repo", now, invalidate); len(reads) != 0 || c.set != nil {
+	if c.watch(&st, "w", "/repo", invalidate); len(reads) != 0 || c.set != nil {
 		t.Fatalf("passing CI read %d times", len(reads))
 	}
 	pr.Checks[0].State = model.CheckFail
 	st.PRs["w"] = pr
-	next := c.watch(&st, "w", "/repo", now, invalidate)
-	if <-reads != "/repo" || !next.Equal(now.Add(forge.AnnotationTTL)) {
-		t.Fatalf("next read at %v", next)
+	c.watch(&st, "w", "/repo", invalidate)
+	if <-reads != "/repo" {
+		t.Fatal("no read of the failed CI")
 	}
 	<-drawn
-	c.watch(&st, "w", "/repo", now.Add(time.Second), invalidate)
+	for range 5 {
+		c.watch(&st, "w", "/repo", invalidate)
+	}
 	if c.set == nil || !slices.Equal(c.set.anns, anns) || c.set.pr != 7 || len(c.set.send) != 1 {
 		t.Fatalf("after the read: %+v", c.set)
 	}
 	if len(reads) != 0 {
-		t.Errorf("read again within %v", forge.AnnotationTTL)
+		t.Errorf("read %d more times for the same head and failed checks", len(reads))
+	}
+
+	pr.Checks[1].State = model.CheckFail
+	st.PRs["w"] = pr
+	shown := c.set
+	anns = append(slices.Clip(anns), forge.Annotation{Check: "lint", File: "a.go", Line: 3, Level: "failure", Message: "vet"})
+	if c.watch(&st, "w", "/repo", invalidate); c.set != shown {
+		t.Errorf("another failed check dropped the shown annotations before its read")
+	}
+	<-reads
+	<-drawn
+	if c.watch(&st, "w", "/repo", invalidate); c.set == nil || len(c.set.anns) != 2 {
+		t.Errorf("after another check failed: %+v", c.set)
 	}
 
 	pr.Head = "def"
 	st.PRs["w"] = pr
 	fail = errors.New("gh: not found")
-	c.watch(&st, "w", "/repo", now.Add(2*time.Second), invalidate)
+	c.watch(&st, "w", "/repo", invalidate)
 	if c.set != nil {
 		t.Errorf("a new head kept the old head's annotations")
 	}
 	<-reads
 	<-drawn
-	if c.watch(&st, "w", "/repo", now.Add(3*time.Second), invalidate); c.set == nil || len(c.set.anns) != 0 {
+	if c.watch(&st, "w", "/repo", invalidate); c.set == nil || len(c.set.anns) != 0 {
 		t.Errorf("a failed read shows %+v", c.set)
 	}
 
-	pr.Checks[0].State = model.CheckPass
+	pr.Checks[0].State, pr.Checks[1].State = model.CheckPass, model.CheckPass
 	st.PRs["w"] = pr
-	if next := c.watch(&st, "w", "/repo", now.Add(4*time.Second), invalidate); c.set != nil || !next.IsZero() {
-		t.Errorf("passing CI keeps %+v, next read at %v", c.set, next)
+	if c.watch(&st, "w", "/repo", invalidate); c.set != nil {
+		t.Errorf("passing CI keeps %+v", c.set)
+	}
+}
+
+// TestCIWatchWhileReading: a new head while a read runs starts no second
+// read and shows nothing of the old one; the new head's read starts once
+// the old one is in.
+func TestCIWatchWhileReading(t *testing.T) {
+	var c reviewCI
+	release := make(chan []forge.Annotation)
+	reads := make(chan string, 8)
+	c.cache.Fetch = func(context.Context, string) ([]forge.Annotation, error) {
+		reads <- ""
+		return <-release, nil
+	}
+	drawn := make(chan struct{}, 8)
+	invalidate := func() { drawn <- struct{}{} }
+	pr := model.PR{Number: 7, Head: "abc", Checks: []model.Check{{Name: "test", State: model.CheckFail}}}
+	st := model.State{PRs: map[string]model.PR{"w": pr}}
+	c.watch(&st, "w", "/repo", invalidate)
+	<-reads
+	pr.Head = "def"
+	st.PRs["w"] = pr
+	for range 5 {
+		c.watch(&st, "w", "/repo", invalidate)
+	}
+	if len(reads) != 0 {
+		t.Fatalf("%d reads while one ran", len(reads))
+	}
+	release <- []forge.Annotation{{Check: "test", File: "old.go", Line: 1}}
+	<-drawn
+	c.watch(&st, "w", "/repo", invalidate)
+	if c.set != nil {
+		t.Errorf("the old head's read shows %+v", c.set)
+	}
+	<-reads
+	release <- []forge.Annotation{{Check: "test", File: "new.go", Line: 1}}
+	<-drawn
+	if c.watch(&st, "w", "/repo", invalidate); c.set == nil || len(c.set.anns) != 1 || c.set.anns[0].File != "new.go" {
+		t.Errorf("the new head's read shows %+v", c.set)
 	}
 }
 
@@ -138,6 +201,20 @@ func TestCINext(t *testing.T) {
 	}
 	if want := [][2]int{{0, 2}, {1, 0}, {0, 2}}; !slices.Equal(went, want) {
 		t.Errorf("Next went to %v, want %v", went, want)
+	}
+}
+
+// TestCINextOpensReviewed: Next into a file marked reviewed opens its
+// folded diff and scrolls to the line.
+func TestCINextOpensReviewed(t *testing.T) {
+	files := ciFiles()
+	r := &reviewView{cur: -1, anchor: -1, scrollTo: -1}
+	r.viewed = func(f *review.File) bool { return f.Path == "a.go" }
+	r.selectFile(files, 1)
+	r.ci.set = &ciSet{anns: []forge.Annotation{{File: "a.go", Line: 2}}}
+	r.ciNext(files)
+	if r.sel != 0 || r.cur != 2 || r.scrollTo < 0 || r.folded(&files[0]) {
+		t.Errorf("Next into a reviewed file: file %d line %d, scroll to %d, folded %v", r.sel, r.cur, r.scrollTo, r.folded(&files[0]))
 	}
 }
 
@@ -199,6 +276,15 @@ func TestCIDraw(t *testing.T) {
 	}
 	if two := u.ciCallout(gtx, &files[0], 2).Size.Y; two <= one {
 		t.Errorf("two callouts %d tall, one %d", two, one)
+	}
+	// A read that comes back empty: no banner, and no callout from the
+	// last read's places.
+	r.ci.set = &ciSet{pr: 7}
+	if h := u.reviewCIBanner(gtx, &st, files, 0); h != 0 {
+		t.Errorf("banner %d tall after an empty read", h)
+	}
+	if h := u.ciCallout(gtx, &files[0], 2).Size.Y; h != 0 {
+		t.Errorf("callout %d tall after an empty read", h)
 	}
 }
 

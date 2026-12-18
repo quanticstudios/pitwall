@@ -207,6 +207,7 @@ func (r *reviewView) show(ws, dir, base string, turn bool, invalidate func()) {
 	r.turnScope, r.inTurn, r.turn = turn, false, gitstat.Turn{}
 	r.stageScope, r.inStage, r.pick = false, false, base
 	r.commitScope, r.commitPick, r.inCommit, r.commits = false, "", "", nil
+	r.ci.asked = "" // reopened, the view reads CI again, as after a failed read
 	ctx, cancel := context.WithCancel(context.Background())
 	r.stop, r.kick = cancel, make(chan struct{}, 1)
 	gen, kick := r.gen, r.kick
@@ -1320,9 +1321,7 @@ func (u *ui) layoutReview(gtx gl.Context, st *model.State) {
 	if invalidate == nil {
 		invalidate = func() {}
 	}
-	if at := u.review.ci.watch(st, u.review.ws, u.review.dir, gtx.Now, invalidate); !at.IsZero() {
-		gtx.Execute(op.InvalidateCmd{At: at})
-	}
+	u.review.ci.watch(st, u.review.ws, u.review.dir, invalidate)
 	u.dropLost()
 	u.drawReview(gtx, st)
 	u.drawBases(gtx, st)
