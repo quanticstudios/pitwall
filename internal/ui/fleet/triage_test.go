@@ -470,3 +470,22 @@ func TestTriageRowsGrowWithText(t *testing.T) {
 		t.Errorf("row %d high at 13sp, %d at 18sp", h[13], h[18])
 	}
 }
+
+// TestTriagePaletteArming: in Triage, the palette's allow and deny
+// (AnswersVisible) wait for board.Arming after a selected row's ask
+// comes, as y and d do.
+func TestTriagePaletteArming(t *testing.T) {
+	h, f := newTriageHarness(t)
+	h.v.Selected = "w11"
+	fi := inspectFor(f, "w11")
+	if res := h.frame(fi); res.AnswersVisible {
+		t.Fatal("the palette could answer an ask that just came")
+	}
+	if res := h.key(fi, "Y"); res.Act.Kind != ActNone {
+		t.Fatalf("y on an ask that just came: %+v", res.Act)
+	}
+	fi.Now = fi.Now.Add(board.Arming)
+	if res := h.frame(fi); !res.AnswersVisible {
+		t.Fatal("the palette still could not answer once the ask armed")
+	}
+}

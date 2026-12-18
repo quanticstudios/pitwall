@@ -135,6 +135,30 @@ func TestInspectorArming(t *testing.T) {
 	}
 }
 
+// TestInspectorRearmsSameText: a new ask on the same worker with the same
+// words and buttons, as a second identical approval, arms again: its time
+// is part of what the arming tracks.
+func TestInspectorRearmsSameText(t *testing.T) {
+	h := inspected()
+	h.f.Inspect.Options = []crew.Option{{Label: "Allow", Approval: true, Allow: true}, {Label: "Deny", Approval: true}}
+	h.f.Inspect.AskedAt = shotNow
+	h.frame(0)
+	h.frame(board.Arming)
+	h.f.Inspect.AskedAt = shotNow.Add(time.Second)
+	h.frame(time.Millisecond)
+	h.key("Y")
+	h.frame(time.Millisecond)
+	if h.res.Act.Kind != ActNone {
+		t.Fatalf("y on a second ask with the same words, right after it came: %+v", h.res.Act)
+	}
+	h.frame(board.Arming)
+	h.key("Y")
+	h.frame(time.Millisecond)
+	if h.res.Act.Kind != ActAnswer {
+		t.Fatalf("y once the second ask armed: %+v", h.res.Act)
+	}
+}
+
 // TestInspectorStaleShow: Show tab and Peek clicked as a key moves the
 // selection were the last worker's, so they never act on the new one.
 func TestInspectorStaleShow(t *testing.T) {

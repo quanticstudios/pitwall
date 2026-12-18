@@ -530,9 +530,9 @@ func columnStyle(th *theme.Theme, c board.Column) (color.NRGBA, string) {
 	case board.Working:
 		return th.Blue, icLoader
 	case board.PROpen:
-		return th.Blue, icGitPullRequest
+		return th.StatePROpen, icGitPullRequest
 	case board.Done:
-		return th.Green, icCircleCheck
+		return th.StateDone, icCircleCheck
 	case board.Queued:
 		return th.Muted, icClock
 	}
@@ -1059,10 +1059,12 @@ func kindColor(th *theme.Theme, k board.Kind) color.NRGBA {
 		return th.Purple
 	case board.KindError:
 		return th.Red
-	case board.KindWorking, board.KindWatching, board.KindPR:
+	case board.KindWorking, board.KindWatching:
 		return th.Blue
+	case board.KindPR:
+		return th.StatePROpen
 	case board.KindDone:
-		return th.Green
+		return th.StateDone
 	case board.KindRunning:
 		return StateColor(th, model.StateTerminalRunning)
 	}

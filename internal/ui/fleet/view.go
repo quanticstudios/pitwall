@@ -165,7 +165,7 @@ func (v *View) arm(gtx layout.Context, f Frame) {
 		v.armKey = ""
 		return
 	}
-	k := v.Selected + "\x00" + f.Inspect.Question
+	k := v.Selected + "\x00" + strconv.FormatInt(f.Inspect.AskedAt.UnixNano(), 10) + "\x00" + f.Inspect.Question
 	for _, o := range f.Inspect.Options {
 		k += "\x00" + o.Label
 	}

@@ -140,7 +140,7 @@ func blockedCount(v *view) int {
 	}
 	n := 0
 	for id := range v.activity {
-		if v.putAway(id) || v.rootOf[id] != "" && v.putAway(v.rootOf[id]) {
+		if v.putAway(id) { // the tab's own snooze or settle only, as board.NeedCount: the board shows a worker under a snoozed parent
 			continue
 		}
 		var a *model.Activity

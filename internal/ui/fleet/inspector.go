@@ -32,6 +32,7 @@ import (
 // messages, and the presets it can be respawned as.
 type Inspect struct {
 	Question    string        // "" for none
+	AskedAt     time.Time     // when the ask came: its activity's UpdatedAt; a new one re-arms the answers
 	Options     []crew.Option // crew.QuestionOptions for the worker
 	Feedback    string        // a sent answer's note, such as "sending…"
 	FeedbackErr bool

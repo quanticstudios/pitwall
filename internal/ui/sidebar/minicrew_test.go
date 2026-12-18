@@ -289,8 +289,8 @@ func TestLaneColorDoneGreenIdleGrey(t *testing.T) {
 	if done.G <= done.R || done.G <= done.B {
 		t.Fatalf("LaneDone color %v is not green", done)
 	}
-	if merged != th.Green || done == merged {
-		t.Fatalf("LaneMerged = %v (want %v) and must differ from LaneDone %v", merged, th.Green, done)
+	if merged != th.StateMerged || done == merged {
+		t.Fatalf("LaneMerged = %v (want StateMerged %v) and must differ from LaneDone %v", merged, th.StateMerged, done)
 	}
 	if idle != th.Muted || idle == done {
 		t.Fatalf("LaneIdle = %v (want Muted %v) and must be the grey state distinct from LaneDone %v", idle, th.Muted, done)

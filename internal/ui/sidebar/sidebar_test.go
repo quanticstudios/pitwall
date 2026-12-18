@@ -479,9 +479,10 @@ func TestHrowShrinkMin(t *testing.T) {
 		return layout.Dimensions{Size: image.Pt(got, 10)}
 	}
 	gtx := layout.Context{Ops: new(op.Ops), Constraints: layout.Constraints{Max: image.Pt(100, 10)}}
-	hrowFit(gtx, 10, 0, item{shrink: true, min: 40, w: branch}, item{opt: true, w: box(30)}, item{opt: true, w: box(30)})
-	if got != 40 {
-		t.Errorf("branch %d wide, want 40 with one chip dropped", got)
+	// Without the min the two chips take all 100px and the branch none.
+	hrowFit(gtx, 10, 0, item{shrink: true, min: 40, w: branch}, item{opt: true, w: box(50)}, item{opt: true, w: box(50)})
+	if got != 50 {
+		t.Errorf("branch %d wide, want 50 with one chip dropped", got)
 	}
 	hrowFit(gtx, 10, 0, item{shrink: true, w: branch}, item{opt: true, w: box(50)}, item{opt: true, w: box(50)})
 	if got != 0 {

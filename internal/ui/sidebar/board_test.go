@@ -3,6 +3,7 @@ package sidebar
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"testing"
 	"time"
 
@@ -16,8 +17,10 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	lay "github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/board"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -248,3 +251,33 @@ func TestScopeMenuUnderButton(t *testing.T) {
 		t.Errorf("PR chip %dpx high at 20sp, %dpx at 13sp", pr[20], pr[13])
 	}
 }
+
+// TestOnePRMapping: the Crew lane, the board's column and its card kind
+// color a PR open, a merge and done as StateColor does, in every theme.
+func TestOnePRMapping(t *testing.T) {
+	for _, name := range config.Themes {
+		c, _ := config.Builtin(name)
+		th, err := theme.New(c, config.Font{})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, tc := range []struct {
+			what      string
+			got, want color.NRGBA
+		}{
+			{"lane PR open", LaneColor(th, model.LanePROpen, model.WorkDone), StateColor(th, model.StatePROpen)},
+			{"lane merged", LaneColor(th, model.LaneMerged, model.WorkDone), th.StateMerged},
+			{"lane done", LaneColor(th, model.LaneDone, model.WorkDone), th.StateDone},
+			{"column PR open", first(columnStyle(th, board.PROpen)), th.StatePROpen},
+			{"column done", first(columnStyle(th, board.Done)), th.StateDone},
+			{"card PR", kindColor(th, board.KindPR), th.StatePROpen},
+			{"card done", kindColor(th, board.KindDone), th.StateDone},
+		} {
+			if tc.got != tc.want {
+				t.Errorf("%s: %s = %v, want %v", name, tc.what, tc.got, tc.want)
+			}
+		}
+	}
+}
+
+func first[A, B any](a A, _ B) A { return a }

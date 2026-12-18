@@ -16,6 +16,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/board"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -143,8 +144,9 @@ func TestModeBarBlockedBadge(t *testing.T) {
 		}
 	}
 
-	// Snoozing a blocked tab and settling another drop both from the count,
-	// as from the board's badge, and a worker goes with its snoozed parent.
+	// Snoozing a blocked tab and settling another drop both from the count.
+	// A blocked worker under a snoozed parent still counts: the board shows
+	// it on its own card. The count is the board badge's, board.NeedCount.
 	for i := range st.Workspaces {
 		switch st.Workspaces[i].ID {
 		case "w-input":
@@ -157,9 +159,16 @@ func TestModeBarBlockedBadge(t *testing.T) {
 	}
 	for _, inbox := range []bool{false, true} {
 		s.Inbox = inbox
-		if n := blockedCount(s.sessionView(layout.Context{Now: now}, th, &st, "s1", "w-work")); n != 1 {
-			t.Fatalf("inbox=%v, one snoozed, one settled, one under a snoozed parent: blockedCount = %d, want 1", inbox, n)
+		if n := blockedCount(s.sessionView(layout.Context{Now: now}, th, &st, "s1", "w-work")); n != 2 {
+			t.Fatalf("inbox=%v, one snoozed, one settled, one under a snoozed parent: blockedCount = %d, want 2", inbox, n)
 		}
+	}
+	// The board counts the same tabs, less w-err: it puts errors under
+	// Failed, where the Inbox counts them as blocked.
+	s1 := st
+	s1.Workspaces = slices.DeleteFunc(slices.Clone(st.Workspaces), func(w model.Workspace) bool { return w.SessionID != "s1" })
+	if n := board.NeedCount(&s1, nil, now); n != 1 {
+		t.Fatalf("board.NeedCount = %d for the same tabs, want 1: the worker under the snoozed parent", n)
 	}
 
 	// Verify chip contrast across every built-in theme on both active and inactive segment fills.
