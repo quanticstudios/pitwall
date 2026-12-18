@@ -23,10 +23,14 @@ type historyPane struct {
 	term vt.Emulator
 }
 
+// SearchContext forwards as pane.Pane does: nothing when the emulator lacks it.
 func (p *historyPane) SearchContext(ctx context.Context, q string, limit int) ([]vt.SearchLine, bool) {
-	return p.term.(interface {
+	if s, ok := p.term.(interface {
 		SearchContext(context.Context, string, int) ([]vt.SearchLine, bool)
-	}).SearchContext(ctx, q, limit)
+	}); ok {
+		return s.SearchContext(ctx, q, limit)
+	}
+	return nil, false
 }
 
 func (p *historyPane) Search(q string, limit int) ([]vt.Match, bool) { return p.term.Search(q, limit) }
@@ -196,5 +200,22 @@ func TestSearchAllConnectionReplacement(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("connection did not exit")
+	}
+}
+
+// TestSearchAllPortTab: a pane in a tab with ports runs behind portWatch,
+// and session search still finds its scrollback.
+func TestSearchAllPortTab(t *testing.T) {
+	d := &Daemon{panes: map[string]Pane{}}
+	e := d.paneVT("p", model.PortBlock{First: 3000, Last: 3009}, vt.New)(80, 24, io.Discard)
+	if _, err := e.Write([]byte("needle in a port tab\r\n" + strings.Repeat("\r\n", 30))); err != nil {
+		t.Fatal(err)
+	}
+	d.panes["p"] = &historyPane{fakePane: &fakePane{}, term: e}
+	d.st.Panes = []model.Pane{{ID: "p", WorkspaceID: "w"}}
+	var got []proto.SessionMatch
+	d.searchAll(context.Background(), proto.SearchAll{Query: "needle"}, func(r proto.SearchAllResult) { got = append(got, r.Matches...) })
+	if len(got) != 1 || got[0].Snippet != "needle in a port tab" {
+		t.Errorf("matches %+v, want the port tab's line", got)
 	}
 }
