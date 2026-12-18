@@ -3,13 +3,10 @@ package mobile
 import (
 	"context"
 	"image"
-	"io"
 	"path"
-	"strings"
 	"time"
 
 	"gioui.org/font"
-	"gioui.org/io/clipboard"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -25,7 +22,7 @@ type readerView struct {
 	v       *mdview.View // nil while no file is open
 	machine string
 	back    widget.Clickable
-	copy    string // a link tapped in the file, copied next frame
+	link    string // a link tapped in the file, opened next frame
 }
 
 // openFile shows path of tab, on machine, from its heading frag.
@@ -47,7 +44,7 @@ func (a *App) openFile(machine, tab, p, frag string) {
 			return c.File(ctx, tab, name)
 		},
 	}
-	r.v.OpenURL = func(u string) { r.copy = u }
+	r.v.OpenURL = func(u string) { r.link = u }
 	r.machine = machine
 	r.v.Open(p, frag)
 }
@@ -88,9 +85,9 @@ func (a *App) readerLayout(gtx C) {
 			return D{Size: gtx.Constraints.Max}
 		}),
 	)
-	if r.copy != "" {
-		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(r.copy))})
-		r.copy = ""
+	if r.link != "" {
+		a.openLink(gtx, r.link)
+		r.link = ""
 	}
 }
 

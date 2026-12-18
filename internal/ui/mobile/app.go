@@ -67,7 +67,9 @@ type App struct {
 	links        map[string]*link
 	drafts       map[string]*chatDraft
 	focused      bool
-	keyboardOpen bool // soft keyboard is up (from FrameEvent.Insets.Bottom)
+	keyboardOpen bool      // soft keyboard is up (from FrameEvent.Insets.Bottom)
+	toast        string    // a short note over every screen, such as a link copied
+	toastUntil   time.Time // when the toast goes
 
 	st      model.State
 	session string // the State session the list shows
@@ -719,7 +721,7 @@ func (a *App) envFor(l *link, t remote.Tab, open bool) chatEnv {
 		PickImage: func(clip bool, done func([]byte, error)) {
 			pickImage(clip, func(b []byte, err error) { a.post(func() { done(b, err) }) })
 		},
-		Retry: l.conn.Retry, OpenFile: a.fileOpener(l, t.ID), Foreground: a.focused,
+		Retry: l.conn.Retry, OpenFile: a.fileOpener(l, t.ID), OpenLink: a.openLink, Foreground: a.focused,
 		OpenTab: func(tab string) bool { return a.openWorker(l.m.ID, tab) },
 		OpenDesktop: func(done func(error)) {
 			a.do(l.m.ID, func(ctx context.Context, c *phone.Client) error { return c.OpenDesktop(ctx, t.Pane) }, done)
@@ -764,6 +766,7 @@ func (a *App) layoutFrame(gtx C) {
 	gtx.Metric.PxPerDp *= zoom
 	gtx.Metric.PxPerSp *= zoom
 	a.layout(gtx)
+	a.drawToast(realDp(gtx))
 }
 
 func (a *App) layout(gtx C) {

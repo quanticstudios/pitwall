@@ -15,6 +15,7 @@ func pickImage(clipboard bool, done func([]byte, error)) {
 	done(nil, errors.New("photo picking requires Android"))
 }
 
+func openURL(string) error                   { return errNoOpener }
 func installAPK(string) error                { return errors.New("installing an APK requires Android") }
 func setInstallListener(func())              {}
 func takeInstallState() (installState, bool) { return installState{}, false }

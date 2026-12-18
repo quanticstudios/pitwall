@@ -5,6 +5,7 @@ package mobile
 #include <stdlib.h>
 int pitwallPhoto(JavaVM *vm, jobject view, int mode);
 int pitwallInstall(JavaVM *vm, jobject view, const char *path);
+int pitwallOpenURL(JavaVM *vm, jobject view, const char *url);
 void pitwallPhotoBytes(JNIEnv *env,jbyteArray data,void *dst,jsize n);
 jsize pitwallPhotoLen(JNIEnv *env,jbyteArray data);
 const char *pitwallChars(JNIEnv *env, jstring s);
@@ -39,6 +40,24 @@ func installAPK(path string) error {
 	defer C.free(unsafe.Pointer(c))
 	if C.pitwallInstall((*C.JavaVM)(unsafe.Pointer(app.JavaVM())), C.jobject(unsafe.Pointer(view)), c) != 0 {
 		return errors.New("Android could not start the installer")
+	}
+	return nil
+}
+
+// openURL hands u to the app that views it, a browser for a web page.
+func openURL(u string) error {
+	photo.Lock()
+	view := photo.view
+	photo.Unlock()
+	if view == 0 {
+		return errors.New("no Android view")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	c := C.CString(u)
+	defer C.free(unsafe.Pointer(c))
+	if C.pitwallOpenURL((*C.JavaVM)(unsafe.Pointer(app.JavaVM())), C.jobject(unsafe.Pointer(view)), c) != 1 {
+		return errNoOpener
 	}
 	return nil
 }

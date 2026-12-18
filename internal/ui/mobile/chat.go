@@ -68,11 +68,13 @@ type chatAPI interface {
 
 // chatEnv is what the chat screen reads from the app each frame.
 type chatEnv struct {
-	Tab     remote.Tab // the open tab as the latest list shows it
-	Open    bool       // the tab is in that list
-	Online  bool
-	Offline string // the offline line's text
-	Retry   func() // reconnects now; nil hides Retry
+	// OpenLink opens or copies a link that is not a markdown file; nil copies it.
+	OpenLink func(gtx C, link string)
+	Tab      remote.Tab // the open tab as the latest list shows it
+	Open     bool       // the tab is in that list
+	Online   bool
+	Offline  string // the offline line's text
+	Retry    func() // reconnects now; nil hides Retry
 	// Foreground says the app has the screen: only then does the open
 	// chat tell the computer it shows it (View), for Since you left.
 	Foreground bool
@@ -381,13 +383,17 @@ func (c *chatView) layout(gtx C, th *theme.Theme, env chatEnv) (closed bool) {
 func (c *chatView) tap(link string) { c.tapped = link }
 
 // follow opens a markdown file in the reader when the computer serves
-// files, and copies any other link: the app opens nothing else itself.
+// files, and hands any other link to OpenLink.
 func (c *chatView) follow(gtx C, ce chatEnv, link string) {
 	if strings.HasPrefix(link, "#") {
 		return
 	}
 	if p, frag, ok := mdview.MarkdownLink(link); ok && ce.OpenFile != nil {
 		ce.OpenFile(p, frag)
+		return
+	}
+	if ce.OpenLink != nil {
+		ce.OpenLink(gtx, link)
 		return
 	}
 	gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(link))})
