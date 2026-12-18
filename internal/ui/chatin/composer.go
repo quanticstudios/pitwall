@@ -709,6 +709,9 @@ func (c *Composer) events(gtx layout.Context, env Env) {
 // routes a key by the filters of the frame before.
 func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 	ed := &c.ed
+	if ed.Composing() { // the input method's keys: Enter commits its candidate, not the prompt
+		return
+	}
 	qmods := env.QueueEditMods
 	if qmods == 0 {
 		qmods = key.ModAlt

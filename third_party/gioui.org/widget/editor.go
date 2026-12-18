@@ -418,6 +418,12 @@ func (e *Editor) processKey(gtx layout.Context) (EditorEvent, bool) {
 			if !gtx.Focused(e) || ke.State != key.Press {
 				break
 			}
+			// pitwall: a key while an input method composes is the
+			// input method's (Enter commits the candidate): it must not
+			// submit or move the unfinished text.
+			if e.Composing() {
+				break
+			}
 			if !e.ReadOnly && e.Submit && (ke.Name == key.NameReturn || ke.Name == key.NameEnter) {
 				if !ke.Modifiers.Contain(key.ModShift) {
 					e.scratch = e.text.Text(e.scratch)
@@ -841,6 +847,16 @@ func (e *Editor) paintComposition(gtx layout.Context, material op.CallOp) {
 		paint.PaintOp{}.Add(gtx.Ops)
 		stack.Pop()
 	}
+}
+
+// Composing reports whether an input method is composing text in the
+// editor: its range is set and not empty.
+//
+// pitwall: callers that take Enter, Tab or the arrows themselves check it
+// so they leave those keys to the input method.
+func (e *Editor) Composing() bool {
+	r := e.ime.composition
+	return r.Start >= 0 && r.End > r.Start
 }
 
 // compositionBounds returns the part of the composing text visible in the editor.
