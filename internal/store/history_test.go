@@ -42,15 +42,140 @@ func TestHistoryInStateAndSnapshots(t *testing.T) {
 		t.Fatalf("snapshots %v", names)
 	}
 	check(filepath.Join(SnapshotDir(path), names[0]))
+	// Format 10 kept History inline, and it still loads.
+	data, _ := json.Marshal(snapshot{FormatVersion: 10, State: &s})
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(path)
 	// The same format with no optional history remains readable.
 	s.Panes[0].History = nil
-	data, _ := json.Marshal(snapshot{formatVersion, &s})
+	data, _ = json.Marshal(snapshot{FormatVersion: formatVersion, State: &s})
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	old, err := Load(path)
 	if err != nil || old.Panes[0].History != nil {
 		t.Fatalf("old state: %v", err)
+	}
+}
+
+// TestHistorySidecars checks that saves write only changed history, that a
+// history file stays while a snapshot names it, and that cleanup removes it
+// once nothing does.
+func TestHistorySidecars(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	pack := func(text string) *model.PaneHistory {
+		h, err := PackHistory(80, text+"\r\n", time.Unix(1, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	files := func() []string {
+		entries, _ := os.ReadDir(historyDir(path))
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return names
+	}
+	textOf := func(file string) string {
+		t.Helper()
+		s, err := Load(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := UnpackHistory(s.Panes[0].History)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(text)
+	}
+	s := model.State{Workspaces: []model.Workspace{{ID: "w"}}, Panes: []model.Pane{{ID: "p", History: pack("one")}}}
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	first := files()
+	if len(first) != 1 {
+		t.Fatalf("history files %v", first)
+	}
+	sidecar := filepath.Join(historyDir(path), first[0])
+	data, _ := os.ReadFile(path)
+	if bytes.Contains(data, []byte(`"Data":"`)) || s.Panes[0].History.Data == nil {
+		t.Fatalf("state holds the history, or Save changed its argument: %s", data)
+	}
+	// Unchanged history is not written again.
+	old := time.Unix(1000, 0)
+	if err := os.Chtimes(sidecar, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(sidecar); err != nil || !fi.ModTime().Equal(old) {
+		t.Fatalf("history file rewritten: %v", err)
+	}
+	// New history gets a new file; the snapshot keeps the old one alive.
+	s.Panes[0].History = pack("two")
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if got := files(); len(got) != 2 {
+		t.Fatalf("history files %v", got)
+	}
+	snaps := ListSnapshots(path)
+	if len(snaps) != 1 || textOf(path) != "two" || textOf(filepath.Join(SnapshotDir(path), snaps[0])) != "one" {
+		t.Fatalf("snapshots %v", snaps)
+	}
+	if err := RestoreSnapshot(path, snaps[0]); err != nil {
+		t.Fatal(err)
+	}
+	if textOf(path) != "one" {
+		t.Fatal("restored snapshot lost its history")
+	}
+	// Once no snapshot names "one" and the state moves on, its file goes.
+	if err := os.RemoveAll(SnapshotDir(path)); err != nil {
+		t.Fatal(err)
+	}
+	s.Panes[0].History = pack("three")
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	snaps = ListSnapshots(path)
+	if got := files(); len(got) != 1 || len(snaps) != 1 || textOf(path) != "three" || textOf(filepath.Join(SnapshotDir(path), snaps[0])) != "three" {
+		t.Fatalf("history files %v, snapshots %v", got, snaps)
+	}
+	// A snapshot cleanup cannot read keeps every file; a damaged set-aside file does not.
+	if err := os.RemoveAll(SnapshotDir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAtomic(filepath.Join(SnapshotDir(path), "state-0.json"), []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	s.Panes[0].History = pack("four")
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if got := files(); len(got) != 2 {
+		t.Fatalf("cleanup ran past an unreadable snapshot: %v", got)
+	}
+	os.RemoveAll(SnapshotDir(path))
+	if err := os.WriteFile(path+".bad-1", []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.Panes[0].History = pack("five")
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if got := files(); len(got) != 1 || textOf(path) != "five" {
+		t.Fatalf("history files %v", got)
+	}
+	// A missing history file costs the pane its history, not the state.
+	os.RemoveAll(historyDir(path))
+	got, err := Load(path)
+	if err != nil || len(got.Panes) != 1 || got.Panes[0].History != nil {
+		t.Fatalf("missing history file: %v", err)
 	}
 }
 
@@ -132,5 +257,61 @@ func TestHistoryAllowsOnlyTextAndSGR(t *testing.T) {
 		if (err == nil) != tc.want {
 			t.Errorf("%q: error %v", tc.text, err)
 		}
+	}
+}
+
+// A history file damaged outside pitwall is written again, and a stray
+// unreadable state.json* file does not stop cleanup.
+func TestHistoryRepairAndStrayFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	pack := func(text string) *model.PaneHistory {
+		h, err := PackHistory(80, text+"\r\n", time.Unix(1, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	s := model.State{Workspaces: []model.Workspace{{ID: "w"}}, Panes: []model.Pane{{ID: "p", History: pack("one")}}}
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(historyDir(path))
+	if len(entries) != 1 {
+		t.Fatalf("history files %v", entries)
+	}
+	one := filepath.Join(historyDir(path), entries[0].Name())
+	if err := os.WriteFile(one, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.Panes[0].History == nil {
+		t.Fatalf("damaged history not repaired: %v", err)
+	}
+	if text, err := UnpackHistory(got.Panes[0].History); err != nil || strings.TrimSpace(text) != "one" {
+		t.Fatalf("damaged history not repaired: %q, %v", text, err)
+	}
+
+	if err := os.WriteFile(path+".lock", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(SnapshotDir(path)); err != nil {
+		t.Fatal(err)
+	}
+	s.Panes[0].History = pack("two")
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(SnapshotDir(path)); err != nil {
+		t.Fatal(err)
+	}
+	s.Panes[0].History = pack("three")
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(one); !os.IsNotExist(err) {
+		t.Errorf("a stray state.json.lock kept an unused history file: %v", err)
 	}
 }
