@@ -182,6 +182,9 @@ func TestFindBarKeys(t *testing.T) {
 			{press(key.NameEnter, 0), enter},
 			{press(key.NameDownArrow, 0), 1},
 			{press(key.NameUpArrow, 0), -1},
+			{press(key.NameF3, 0), enter},
+			{press(key.NameF3, key.ModShift), -enter},
+			{press("G", key.ModShortcut), enter},
 		} {
 			if step, _ := frame(c.e); step != c.want {
 				t.Errorf("up %v, %v: step %d, want %d", up, c.e, step, c.want)
@@ -280,5 +283,55 @@ func TestSideFind(t *testing.T) {
 	tr.CloseFiles()
 	if tr.side.find.On() {
 		t.Error("closing the panel left its find open")
+	}
+}
+
+// TestFindOpensHidden: a match in a call's output its box cut, or in a
+// code block's folded lines, opens the box or the block whole and marks
+// the match there.
+func TestFindOpensHidden(t *testing.T) {
+	th := theme.Dark()
+	turn := "t1"
+	out := "the needle line\n" + strings.Repeat("hay\n", 40)
+	var code strings.Builder
+	code.WriteString("Here:\n\n```go\n")
+	for i := range 45 {
+		fmt.Fprintf(&code, "x%d := %d\n", i, i)
+	}
+	code.WriteString("y := pin\n```\n")
+	s := &session.Snapshot{SessionID: "c", SessionState: session.StateReady, Content: []session.Item{
+		{ID: "p1", Kind: session.KindUserPrompt, Text: "go", TurnID: &turn},
+		{ID: "b1", Kind: session.KindToolCall, TurnID: &turn, Tool: &session.ToolCall{ToolName: "Bash", Command: "make", Status: "completed", Output: out}},
+		{ID: "b2", Kind: session.KindToolCall, TurnID: &turn, Tool: &session.ToolCall{ToolName: "Bash", Command: "ls", Status: "completed", Output: "ok"}},
+		{ID: "a1", Kind: session.KindAssistantText, Text: code.String(), TurnID: &turn},
+	}}
+	var tr Transcript
+	var ops op.Ops
+	now := time.Now()
+	frame := func(at time.Duration) {
+		for i := range 4 {
+			transcriptFrame(&tr, th, s, &ops, now.Add(at+time.Duration(i)*time.Millisecond))
+		}
+	}
+	frame(0)
+	tr.OpenFind()
+	tr.msg.find.SetQuery("needle")
+	frame(time.Second)
+	frame(2 * time.Second)
+	f := &tr.msg.find
+	if len(f.hits) != 1 || f.hits[0].item != "b1" {
+		t.Fatalf("needle: hits %+v", f.hits)
+	}
+	if !tr.open["b1"] || !tr.open["all:b1"] || f.drawn["b1"] == 0 {
+		t.Errorf("output: row open %v, box whole %v, %d marks", tr.open["b1"], tr.open["all:b1"], f.drawn["b1"])
+	}
+	tr.msg.find.SetQuery("pin")
+	frame(3 * time.Second)
+	frame(4 * time.Second)
+	if len(f.hits) != 1 || f.hits[0].item != "a1" {
+		t.Fatalf("pin: hits %+v", f.hits)
+	}
+	if !tr.open["fold:a1/1"] || f.drawn["a1"] == 0 {
+		t.Errorf("code: block open %v, %d marks; open %v", tr.open["fold:a1/1"], f.drawn["a1"], tr.open)
 	}
 }
