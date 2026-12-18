@@ -163,6 +163,7 @@ type Transcript struct {
 	sent         map[string]bool                 // requests answered here that the chat has not resolved yet
 	answers      []Answer                        // not taken by Answers yet
 	reasons      map[string]*widget.Editor       // approvals whose Deny or Refine opened the reason field
+	pendingNow   map[string]bool                 // the requests the chat lists as waiting, this frame
 	cancels      map[string]*widget.Clickable    // the open reason fields' Cancel buttons
 	inputs       []InputAnswer                   // not taken by Inputs yet
 	asks         map[string]*ask                 // per pending question request
@@ -837,6 +838,19 @@ func (t *Transcript) isCopied(key string) bool {
 	return false
 }
 
+// capFor is keycap k for request id's card: only the card the keys
+// answer shows them, so two cards never both claim 1.
+func (t *Transcript) capFor(id, k string) string {
+	if id != t.keyReq {
+		return ""
+	}
+	return k
+}
+
+// inFlight is whether request id was answered here and the chat still
+// lists it as waiting: the answer is on its way.
+func (t *Transcript) inFlight(id string) bool { return t.sent[id] && t.pendingNow[id] }
+
 // decide answers approval id once.
 func (t *Transcript) decide(id, decision string) { t.decideWhy(id, decision, "") }
 
@@ -1335,6 +1349,7 @@ func (t *Transcript) settle(gtx layout.Context, s *session.Snapshot) {
 		}
 	}
 	t.reasonEvents(gtx, pending)
+	t.pendingNow = pending
 	for id, a := range t.asks {
 		for ci := range a.chips {
 			if a.chips[ci].Clicked(gtx) && pending[id] {
@@ -1547,6 +1562,9 @@ func (t *Transcript) keys(gtx layout.Context) {
 	}
 	for _, n := range "123456789" {
 		fs = append(fs, key.Filter{Name: key.Name(string(n))})
+	}
+	if t.keyReq != "" && !t.keyPlan { // only here: typed in the composer, a y starts a prompt
+		fs = append(fs, key.Filter{Name: "Y"}, key.Filter{Name: "A"}, key.Filter{Name: "N"})
 	}
 	for {
 		ev, ok := gtx.Event(fs...)

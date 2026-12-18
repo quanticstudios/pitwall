@@ -420,18 +420,20 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 		)
 	}
 	btns := []layout.Widget{
-		func(gtx layout.Context) layout.Dimensions { return d.keyButton(gtx, &bs[0], true, "Allow", "1", true) },
+		func(gtx layout.Context) layout.Dimensions {
+			return d.keyButton(gtx, &bs[0], true, "Allow", d.t.capFor(a.ID, "1"), true)
+		},
 		func(gtx layout.Context) layout.Dimensions {
 			if a.NoSession {
 				return layout.Dimensions{}
 			}
-			return d.keyButton(gtx, &bs[1], false, "Allow for session", "2", true)
+			return d.keyButton(gtx, &bs[1], false, "Allow for session", d.t.capFor(a.ID, "2"), true)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			if e != nil {
 				return layout.Dimensions{}
 			}
-			return d.keyButton(gtx, &bs[2], false, "Deny", denyKey(a), true)
+			return d.keyButton(gtx, &bs[2], false, "Deny", d.t.capFor(a.ID, denyKey(a)), true)
 		},
 	}
 

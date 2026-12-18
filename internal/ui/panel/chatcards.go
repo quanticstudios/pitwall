@@ -148,7 +148,7 @@ func (d *cdraw) planCard(gtx layout.Context, p *session.PlanApproval) layout.Dim
 				return hrow(gtx, gtx.Dp(theme.SpaceS),
 					func(gtx layout.Context) layout.Dimensions {
 						// why: with comments written, sending them is the likely next step, not approving past them.
-						return d.keyButton(gtx, &bs[0], notes == 0, "Approve", "1", true)
+						return d.keyButton(gtx, &bs[0], notes == 0, "Approve", d.t.capFor(p.ID, "1"), true)
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						if notes == 0 {
@@ -160,7 +160,7 @@ func (d *cdraw) planCard(gtx layout.Context, p *session.PlanApproval) layout.Dim
 						if e != nil {
 							return layout.Dimensions{}
 						}
-						return d.keyButton(gtx, &bs[2], false, "Refine", "2", true)
+						return d.keyButton(gtx, &bs[2], false, "Refine", d.t.capFor(p.ID, "2"), true)
 					},
 				)
 			},
@@ -261,18 +261,20 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				return wrapRow(gtx, gtx.Dp(theme.SpaceS),
-					func(gtx layout.Context) layout.Dimensions { return d.keyButton(gtx, &bs[0], true, "Allow", "1", true) },
+					func(gtx layout.Context) layout.Dimensions {
+						return d.keyButton(gtx, &bs[0], true, "Allow", d.t.capFor(a.ID, "1"), true)
+					},
 					func(gtx layout.Context) layout.Dimensions {
 						if a.NoSession { // the prompt has no such answer
 							return layout.Dimensions{}
 						}
-						return d.keyButton(gtx, &bs[1], false, "Allow for session", "2", true)
+						return d.keyButton(gtx, &bs[1], false, "Allow for session", d.t.capFor(a.ID, "2"), true)
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						if e != nil {
 							return layout.Dimensions{}
 						}
-						return d.keyButton(gtx, &bs[2], false, "Deny", denyKey(a), true)
+						return d.keyButton(gtx, &bs[2], false, "Deny", d.t.capFor(a.ID, denyKey(a)), true)
 					},
 				)
 			},
@@ -783,7 +785,10 @@ func (d *cdraw) resolvedLine(gtx layout.Context, r *resolved, open bool) layout.
 		icon(gtx, image.Pt(x, (h-gtx.Dp(14))/2), resolvedIcon(r), 14, th.Muted)
 		x += gtx.Dp(14) + gtx.Dp(theme.SpaceS)
 		tc, td := measure(gtx, func(gtx layout.Context) layout.Dimensions {
-			if r.when.IsZero() {
+			switch {
+			case d.t.inFlight(r.id): // until the chat drops the request
+				return d.lbl(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, "Sending…")
+			case r.when.IsZero():
 				return layout.Dimensions{}
 			}
 			return d.lbl(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, r.when.Local().Format("15:04"))
