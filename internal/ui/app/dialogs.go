@@ -333,17 +333,45 @@ func (u *ui) card(gtx gl.Context, tag event.Tag, at time.Time, content gl.Widget
 	u.cardW(gtx, tag, 448, at, content)
 }
 
-// cardW is card width dp wide, narrower in a narrow window.
+// cardScroll is a dialog card's scroll, since the card opened at from.
+type cardScroll struct {
+	off  int
+	from time.Time
+}
+
+// cardW is card width dp wide, narrower in a narrow window. A body taller
+// than the window scrolls inside it with the wheel.
 func (u *ui) cardW(gtx gl.Context, tag event.Tag, width unit.Dp, from time.Time, content gl.Widget) {
 	th, size := u.th, gtx.Constraints.Max
 	w := min(gtx.Dp(width), size.X-gtx.Dp(32))
 	pad := gtx.Dp(24)
 	rec := op.Record(gtx.Ops)
 	cg := gtx
-	cg.Constraints = gl.Constraints{Max: image.Pt(w-2*pad, size.Y-2*pad)}
+	// Unbounded, so Flex doesn't squeeze the last rows (the buttons) to nothing.
+	cg.Constraints = gl.Constraints{Max: image.Pt(w-2*pad, 1<<24)}
 	d := content(cg)
 	call := rec.Stop()
-	box := image.Pt(w, d.Size.Y+2*pad)
+	view := max(0, min(d.Size.Y, size.Y-2*pad-gtx.Dp(32)))
+	if u.cardScroll == nil {
+		u.cardScroll = map[event.Tag]*cardScroll{}
+	}
+	cs := u.cardScroll[tag]
+	if cs == nil || !cs.from.Equal(from) { // a dialog opens at its top
+		cs = &cardScroll{from: from}
+		u.cardScroll[tag] = cs
+	}
+	sc := &cs.off
+	for {
+		e, ok := gtx.Event(pointer.Filter{Target: sc, Kinds: pointer.Scroll, ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20}})
+		if !ok {
+			break
+		}
+		if pe, ok := e.(pointer.Event); ok {
+			*sc += int(pe.Scroll.Y)
+		}
+	}
+	*sc = max(0, min(*sc, d.Size.Y-view))
+	box := image.Pt(w, view+2*pad)
 	at := size.Sub(box).Div(2)
 	defer kit.PopIn(gtx, anim.At(gtx, from, anim.Dialog), image.Rectangle{Min: at, Max: at.Add(box)}, 10)()
 	defer op.Offset(at).Push(gtx.Ops).Pop()
@@ -356,7 +384,17 @@ func (u *ui) cardW(gtx gl.Context, tag event.Tag, width unit.Dp, from time.Time,
 	event.Op(gtx.Ops, tag)
 	body.Pop()
 	o := op.Offset(image.Pt(pad, pad)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
+	if d.Size.Y > view {
+		// The wheel's area holds the body, so it gets the wheel over buttons too.
+		cl := clip.Rect{Min: image.Pt(-pad, 0), Max: image.Pt(w-pad, view)}.Push(gtx.Ops)
+		event.Op(gtx.Ops, sc)
+		so := op.Offset(image.Pt(0, -*sc)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		so.Pop()
+		cl.Pop()
+	} else {
+		call.Add(gtx.Ops)
+	}
 	o.Pop()
 }
 

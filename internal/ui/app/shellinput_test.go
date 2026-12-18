@@ -17,6 +17,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -754,5 +755,49 @@ func TestSessionSwitcherWheel(t *testing.T) {
 	h.frame()
 	if h.u.pal.list.scroll <= 0 {
 		t.Fatal("the wheel did not scroll the command palette over its rows")
+	}
+}
+
+// TestCardScrolls: a dialog body taller than the window keeps its full
+// height and scrolls inside the card with the wheel, so its last button
+// can be reached; before, Flex squeezed the last rows to nothing.
+func TestCardScrolls(t *testing.T) {
+	u := &ui{th: theme.Dark()}
+	var r input.Router
+	var ops op.Ops
+	var btn widget.Clickable
+	tag := new(int)
+	gotH, clicked := 0, false
+	frame := func() {
+		ops.Reset()
+		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: gl.Exact(image.Pt(800, 400)), Now: time.Now()}
+		u.cardW(gtx, tag, 448, time.Time{}, func(gtx gl.Context) gl.Dimensions {
+			return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
+				gl.Rigid(gl.Spacer{Height: 900}.Layout),
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+					gtx.Constraints = gl.Exact(image.Pt(100, 40))
+					clicked = clicked || btn.Clicked(gtx)
+					d := btn.Layout(gtx, func(gtx gl.Context) gl.Dimensions { return gl.Dimensions{Size: gtx.Constraints.Max} })
+					gotH = d.Size.Y
+					return d
+				}))
+		})
+		r.Frame(&ops)
+	}
+	frame()
+	if gotH != 40 {
+		t.Fatalf("the last row got %dpx, want 40", gotH)
+	}
+	// The card fills the window less its margins; scroll to the end.
+	r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(400, 200), Scroll: f32.Pt(0, 2000)})
+	frame()
+	at := f32.Pt(176+24+50, 400-16-24-20) // the card's left plus its pad, 20px above its bottom pad
+	r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+	frame()
+	frame()
+	if !clicked {
+		t.Fatal("the last button could not be clicked after scrolling to the end")
 	}
 }
