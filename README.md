@@ -15,7 +15,7 @@ tab, notifies you, and takes you there with one key.
 - Shows Claude Code as a desktop chat, with its TUI one key away.
 - Installs with one command.
 
-<img src="docs/media/pitwall-hero.webp" alt="Three views of pitwall split by blue lines. On the left, the window: the sidebar of session acme lists five demo tabs, Retry failed webhooks done with its branch webhook-retry and +11 −4, Failed deliveries page working, Add rate limits waiting for approval with Allow and Deny, Queue for invoice PDFs asking a question with Reply, and npm run dev. Beside it, the Retry failed webhooks chat ends with Claude's reply: a sentence on retrying with exponential backoff and full jitter, a table of six attempts with their base delay, when each is sent and the total so far, a ts code block with a Copy button holding nextDelay, three bullets and a line about the migration, then Copy reply, Copy as Markdown and the turn's time, tokens and cost. The composer under it shows Bypass permissions in red, Opus 5.5, High and the context meter at 27%. Top right, the Failed deliveries page chat mid-turn: its open work log holds Thought for 4s, Start the dev server running npm run dev, and two Explore subagent cards, Find the dashboard's delivery queries with its answer and Find how the API could requeue a delivery with 4 calls, above a Tasks checklist with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress. Bottom right, an Edit row of src/webhooks/deliver.ts, +11 −5, open to its diff with old and new line numbers, removed lines in red and added lines in green" width="800">
+<img src="docs/media/pitwall-hero.webp" alt="Three views of pitwall split by blue lines. On the left, the window: the sidebar of session acme has Tree and Inbox tabs, six demo tabs (Retry failed webhooks done on webhook-retry, Failed deliveries page working, Add rate limits waiting for approval with Allow and Deny, Queue for invoice PDFs asking a question with Reply, npm run dev, and Multi-currency invoices with 2 agents) and a local machine load strip at the bottom. Beside it, the Retry failed webhooks chat ends with Claude's reply: a sentence on retrying with exponential backoff and full jitter, a table of six attempts with their base delay, when each is sent and the total so far, a syntax-highlighted ts code block with a Copy button holding nextDelay, three bullets and a line about the migration, above a collapsed Inbox 2 for you bar. The composer under it shows a cache-expired notice with Restart from recap, the red Bypass permissions shield icon, a combined Opus 5.5 · High chip, the context ring and Send. Top right, the Failed deliveries page chat mid-turn: its open work log holds Thought for 4s, Start the dev server running npm run dev, and two Explore subagent cards, Find the dashboard's delivery queries with its answer and Find how the API could requeue a delivery with 4 calls, above a Tasks checklist with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress. Bottom right, an Edit row of src/webhooks/deliver.ts, +11 −5, open to its syntax-highlighted diff with old and new line numbers, removed lines in red and added lines in green" width="800">
 
 ## Install
 
@@ -59,7 +59,7 @@ Codex and Antigravity panes become the chat the same way: type `codex` or
 `agy` in a shell, and the pane turns into a chat once its first hook names
 the session.
 
-<img src="docs/media/chat.webp" alt="The pitwall window with a Claude Code chat mid-turn in the Failed deliveries page tab. An Effort set to high divider sits above the prompt, which asks for a Failed deliveries page with the dead-lettered webhooks, their last error and a Retry button. The open work log, Working for 3m 05s · 3 tools, holds Thought for 4s, Start the dev server running npm run dev in the background, and two Explore subagent cards: Find the dashboard's delivery queries, done in 22s with its answer, and Find how the API could requeue a delivery, running for 2m 54s with its 4 calls folded inside. Below it, a Tasks card reads 1 of 5, with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress, then Claude's note that useDeliveries(status) already filters by status. Above the composer, a strip shows the task in progress, 1 of 5. The composer reads Type to queue a follow-up, with Bypass permissions in red, Opus 5.5, High, the context meter at 23% and a Stop button" width="800">
+<img src="docs/media/chat.webp" alt="The pitwall window with a Claude Code chat mid-turn in the Failed deliveries page tab. An Effort set to high divider sits above the prompt, which asks for a Failed deliveries page with the dead-lettered webhooks, their last error and a Retry button. The open work log, headed Agent · Find how the API could requeue a delivery · 2:46, holds Thought for 4s, Start the dev server running npm run dev in the background, and two Explore subagent cards: Find the dashboard's delivery queries, done in 22s with its answer, and Find how the API could requeue a delivery, running for 2m 46s with its 4 calls folded inside. Below it, a Tasks card reads 1 of 5, with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress, then Claude's note that useDeliveries(status) already filters by status. Above the composer sit the task progress strip (1 of 5) and an Inbox 2 for you dock with Deny and Allow for Add rate limits and Open for Queue for invoice PDFs. The composer shows Working... 2m 57s and Enter queues · Ctrl+Enter steers, with the red Bypass permissions shield icon, a combined Opus 5.5 · High chip, the context ring and a Stop button" width="800">
 
 - **The composer** has chips for the model, the effort and the permission
   mode, Bypass in red, and a meter of how full the context is. A pasted
@@ -186,7 +186,7 @@ them too.
 
 <br clear="right">
 
-<img src="docs/media/phone-app-list.webp" alt="The Android app's tab list: a Waiting on you row, then the demo session's tabs on two machines, box and laptop, each under a line with its name and latency; box's api group holds Add rate limits waiting for approval with Allow and Deny, and Review the PR asking for input with Reply" width="240" align="right">
+<img src="docs/media/phone-app-list.webp" alt="The Android app's Tabs screen: large Tabs title over the demo session picker and 2 waiting badge, a rounded sheet listing box at 497 ms with its api group (Add rate limits waiting for approval with Allow and Deny, Review the PR waiting for input), Fix the checkout race working, Update the README done, Port the docs site parked, and laptop at 18 ms, above a floating New tab on box bar and the Tabs, Agents and Usage bottom bar" width="240" align="right">
 
 **Or follow it from your phone.** First turn the phone page on in Settings,
 Phone and give it an address the phone can reach, as
@@ -299,7 +299,7 @@ wait at the station they need. A lane's header shows the agent working on
 it now, and each hand-off sits below the line where it happened, such as
 "Engineer · Neon ✓" then "Reviewer · Opus +qa".
 
-<img src="docs/media/fleet-timeline.webp" alt="The fleet view on Timeline: lanes from Claimed into main, each headed by its current agent's face, with hand-offs such as Engineer · Neon and Reviewer · Opus +qa drawn below the line, a merged lane, a CI failure and two workers needing you; the inspector shows a reviewer's cast of Engineer, Reviewer and QA" width="800">
+<img src="docs/media/fleet-timeline.webp" alt="The fleet view on Timeline: lanes from Claimed into main with a timebox line, each headed by its current agent's face and preset, with completed stage hand-offs such as Designer and Engineer · Neon drawn below the line, a merged lane, a CI failure and two workers needing you; the inspector shows a reviewer's cast of Engineer, Reviewer and QA" width="800">
 
 Click a worker to open its inspector: its timebox meter, its question with
 the answer buttons, its cast, its last messages and where its branch lands.
@@ -413,7 +413,7 @@ worktree or a branch, the agent and its permission mode. A task can start from
 an open GitHub issue, at a set time or on a repeat. Cap how many agents run at
 once, and the queue starts the next task as one finishes.
 
-<img src="docs/media/new-task.webp" alt="The New task dialog: a project, where to run (this folder, a new worktree or an existing branch), Claude Code or Codex in its default mode, the model and the prompt, with Start at, Queue and Start buttons" width="480">
+<img src="docs/media/new-task.webp" alt="The New task dialog: project pills, where to run (This folder, New worktree or Existing branch), ten agent choices including Claude Code, Codex, Gemini CLI, OpenCode, pi, Oh My Pi, Cursor CLI and Antigravity, permission mode, model and prompt, with Cancel, Start at, Queue and Start buttons" width="480">
 
 ### Let one agent hand work to another
 
@@ -436,7 +436,7 @@ sent CI failures and Reply wait while Claude Code's or Codex's input box holds
 your text or you typed in the pane in the last 3 seconds. The row reads "Waits:
 your draft". Send or clear the draft and they go in by themselves.
 
-<img src="docs/media/agents-talk.webp" alt="Claude Code and Codex in split panes of the Multi-currency invoices tab, which the sidebar shows with 2 agents · 1 working. On the left, Claude Code as a desktop chat: it wrote plan.md and asked Codex to critique it with pitwall send. Codex's points arrive as a message under a quiet sender line, the Codex mark and Codex · #6.2: step 1 backfills before the column has a default, 0007 has no down migration, totals.ts sums floats. Claude's reply says plan.md now sets the default before the backfill and gives both migrations a down step, and that rounding is its own ticket. Codex answers AGREE. Ship it. under the same sender line, and the open work log shows Codex agrees. Writing migration 0007 now. with a Write of migrations/0007_invoice_lines.sql running. On the right, Codex's TUI shows the same exchange from its side and ends with its pitwall send of AGREE. Ship it" width="800">
+<img src="docs/media/agents-talk.webp" alt="Claude Code and Codex in split panes of the Multi-currency invoices tab, which the sidebar shows with 2 panes and Working. On the left, Claude Code as a desktop chat: Codex's critique arrives under the Codex mark and Codex · #6.2 (step 1 backfills before the column has a default, 0007 has no down migration, totals.ts sums floats). Claude's reply says plan.md now sets the default before the backfill and gives both migrations a down step, and that rounding is its own ticket, above Copy reply, Copy as Markdown and an Edited 1 file (+8 −5) card for plan.md with Review. Codex answers AGREE. Ship it. under the same sender line, followed by Codex agrees. Writing migration 0007 now., a running Write · migrations/0007_invoice_lines.sql row, a collapsed Inbox 2 for you bar and the composer with red Bypass permissions icon, Opus 5.5 · High and Stop. On the right, Codex's TUI shows the same exchange from its side and ends with its pitwall send of AGREE. Ship it" width="800">
 
 ```sh
 tab=$(pitwall new -n "review auth" -- codex "review origin/main..HEAD")
@@ -505,7 +505,7 @@ a label to copy it, or Shift and the label to open it. With `open_path` under
 over the panes. Picture in picture, in a tab's menu, keeps one pane live in a
 corner while you work in another tab.
 
-<img src="docs/media/palette.webp" alt="The command palette filtered by pr, 27 of 74 commands: Open PR and Merge PR first, then tab, agent and pane actions with their keys, Jump to last prompt among them" width="560">
+<img src="docs/media/palette.webp" alt="The command palette filtered by pr, 29 of 95 commands: Open PR and Merge PR first, then tab, agent and pane actions with their keys, Jump to last prompt among them" width="560">
 
 ## Works with
 

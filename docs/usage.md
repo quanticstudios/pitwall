@@ -1218,8 +1218,8 @@ Settings, Council picks the seats from your agent presets, the chair, the
 rounds, whether the verdict goes to the agent by itself, and the usage
 percent at which a seat sits out.
 
-<img src="media/council-dark.webp" alt="The Council tab's three views from a real council, dark theme: Convene with the question, context chips, three seats with their weekly limits, Sol at 90 percent and sitting out, and the rounds; Deliberate in round 2, Sage's rebuttal in and Quill still writing; Verdict, 2 of 2 agree with one split, sent to Claude" width="900">
-<img src="media/council-light.webp" alt="The same three Council views from a second real council, light theme" width="900">
+<img src="media/council-dark.webp" alt="The Council tab's three views, dark theme: Ask the council with the question, context chips, three seats (Fable, Astra, Neon) with their weekly limits and the rounds; Rebuttals in round 2 with the phase bar, position table showing Sol moved to Postgres row while Neon writes, and recent replies; Verdict queued for Claude with Fable's verdict card, Copy button and the final 3-of-3 board" width="900">
+<img src="media/council-light.webp" alt="The same three Council views in the light theme" width="900">
 
 <img src="media/council-sitting-dark.webp" alt="The window while a council sits: the tab's row shows a Council 0/2 chip and the chat shows The council is sitting, round 1 of 2" width="900">
 
