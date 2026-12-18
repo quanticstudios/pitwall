@@ -156,7 +156,7 @@ func (c Chord) String() string {
 type Binding []string
 
 // paneActions are handled by the terminal view, not the window.
-var paneActions = []string{"copy", "copy_mode", "paste", "scroll_page_up", "scroll_page_down", "prev_prompt", "next_prompt", "add_to_chat"}
+var paneActions = []string{"copy", "copy_mode", "paste", "scroll_page_up", "scroll_page_down", "prev_prompt", "next_prompt", "add_to_chat", "scroll_to_top", "scroll_to_bottom"}
 
 // presets hold every action's chords. Actions a preset leaves out are
 // unbound in it.
@@ -194,6 +194,7 @@ var presets = map[string]struct {
 			"new_task":         {"Ctrl+Shift+A"},
 			"pane_prefix":      {"Ctrl+P"},
 			"session_switcher": {"Alt+S"}, "session_next": {"Alt+]"}, "session_prev": {"Alt+["},
+			"scroll_to_top": {"Shift+Home"}, "scroll_to_bottom": {"Shift+End"},
 		},
 	},
 	"conventional": {
@@ -227,6 +228,7 @@ var presets = map[string]struct {
 			"new_task":         {"Ctrl+Shift+A"},
 			"session_switcher": {"Ctrl+Shift+S"}, "session_new": {"Ctrl+Shift+N"},
 			"session_next": {"Ctrl+Shift+]"}, "session_prev": {"Ctrl+Shift+["},
+			"scroll_to_top": {"Shift+Home"}, "scroll_to_bottom": {"Shift+End"},
 		},
 	},
 	// mac is conventional with its Ctrl+Shift keys on Cmd (Super), and
@@ -264,6 +266,7 @@ var presets = map[string]struct {
 			"new_task":         {"Super+Shift+A"},
 			"session_switcher": {"Super+S"}, "session_new": {"Super+N"},
 			"session_next": {"Super+]"}, "session_prev": {"Super+["},
+			"scroll_to_top": {"Shift+Home"}, "scroll_to_bottom": {"Shift+End"},
 		},
 	},
 }

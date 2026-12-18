@@ -243,7 +243,8 @@ func (v *View) ImageWanted() bool {
 func (v *View) Run(action string) { v.queued = action }
 
 // action runs a pane action: copy, copy mode, paste, scroll a page of
-// rows, or jump to a shell prompt.
+// rows or to either end, or jump to a shell prompt; or one of the pane
+// menu's: select all, or open the link right-clicked.
 func (v *View) action(gtx layout.Context, g *vt.Grid, a string, rows int) {
 	switch a {
 	case "copy":
@@ -266,6 +267,19 @@ func (v *View) action(gtx layout.Context, g *vt.Grid, a string, rows int) {
 		v.scrollLines += rows
 	case "scroll_page_down":
 		v.scrollLines -= rows
+	case "select_all":
+		// Every line of history and the screen; copying the lines the frame
+		// does not show asks the daemon for them.
+		first := v.pushed - min(v.pushed, uint64(v.scrMax))
+		last := v.pushed + uint64(max(g.Rows-1, 0))
+		v.sel = vt.Selection{A: vt.Pos{Line: first}, B: vt.Pos{Line: last, Col: max(g.Cols-1, 0)}, Mode: vt.SelectLines}
+		v.selOn, v.selCols, v.selWord, v.selDone = true, g.Cols, false, true
+	case "open_link":
+		v.open = v.contextLink
+	case "scroll_to_top":
+		v.scrollLines += toTop
+	case "scroll_to_bottom":
+		v.scrollLines += toBottom
 	case "prev_prompt":
 		v.prompts++
 	case "next_prompt":
@@ -280,7 +294,10 @@ func (v *View) pointer(e pointer.Event, g *vt.Grid, m vt.Modes, focused bool) []
 		v.buttons = 0
 	}
 	if e.Kind == pointer.Leave || e.Kind == pointer.Cancel {
-		v.inside = false
+		v.inside, v.bar.hover = false, false
+	}
+	if v.barPointer(e) {
+		return nil // the scrollbar or its pill: neither the program nor the selection sees it
 	}
 	if e.Kind == pointer.Leave || g.Cols == 0 || g.Rows == 0 {
 		return nil
@@ -322,7 +339,10 @@ func (v *View) pointer(e pointer.Event, g *vt.Grid, m vt.Modes, focused bool) []
 	case pointer.Press:
 		if e.Buttons == pointer.ButtonSecondary {
 			at := image.Pt(int(e.Position.X), int(e.Position.Y))
-			v.contextAt = &at
+			v.contextAt, v.contextLink = &at, ""
+			if l, ok := v.linkAt(g, cell); ok && v.Links {
+				v.contextLink = l.url
+			}
 			return nil
 		}
 		if e.Buttons != pointer.ButtonPrimary {
@@ -451,3 +471,7 @@ func (v *View) ContextMenu() (image.Point, bool) {
 	v.contextAt = nil
 	return at, true
 }
+
+// ContextLink is the link under the last local right click, as OpenLink
+// gives one, or "". The open_link action opens it.
+func (v *View) ContextLink() string { return v.contextLink }

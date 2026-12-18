@@ -68,7 +68,8 @@ type View struct {
 	// (vt.Grid.Images); nil draws none.
 	Images func(key uint64) (vt.Image, bool)
 
-	contextAt *image.Point
+	contextAt   *image.Point
+	contextLink string // the link under the last right click
 
 	pics     map[picKey]paint.ImageOp // the images drawn last frame
 	th       *theme.Theme
@@ -141,6 +142,7 @@ type View struct {
 	scrollLines       int
 	prompts           int // prompt jumps asked for, > 0 back
 	scrollOff, scrMax int
+	bar               scrollBar
 	pushed            uint64 // proto.Frame's ScrollPushed
 	top               uint64 // the line the frame's top row shows
 
@@ -837,22 +839,6 @@ func (v *View) cursor(ops *op.Ops, g *vt.Grid, c vt.Cursor, focused bool) {
 		paint.PaintOp{}.Add(ops)
 		t.Pop()
 	}
-}
-
-// scrollbar draws aide's overlay thumb on the right edge while the view is
-// scrolled back: 6dp wide, 2dp from the edge, white at 14%.
-func (v *View) scrollbar(gtx layout.Context, size image.Point, rows int) {
-	if v.scrollOff <= 0 || v.scrMax <= 0 {
-		return
-	}
-	w, in := gtx.Dp(6), gtx.Dp(2)
-	track := size.Y - 2*in
-	total := v.scrMax + rows
-	th := min(track, max(gtx.Dp(24), track*rows/total))
-	top := in + (track-th)*(v.scrMax-min(v.scrollOff, v.scrMax))/v.scrMax
-	r := image.Rect(size.X-in-w, top, size.X-in, top+th)
-	c := theme.Mix(v.th.TermBg, v.th.TermFg, 0.14)
-	paint.FillShape(gtx.Ops, c, clip.UniformRRect(r, w/2).Op(gtx.Ops))
 }
 
 // blockRect is the filled part of a block element in eighths of a cell.

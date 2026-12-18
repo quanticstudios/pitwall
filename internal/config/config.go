@@ -120,6 +120,8 @@ type Keys struct {
 	Paste            Binding `toml:"paste" group:"Terminal" doc:"Paste"`
 	ScrollPageUp     Binding `toml:"scroll_page_up" group:"Terminal" doc:"Scroll back a page"`
 	ScrollPageDown   Binding `toml:"scroll_page_down" group:"Terminal" doc:"Scroll forward a page"`
+	ScrollToTop      Binding `toml:"scroll_to_top" group:"Terminal" doc:"Scroll back to the oldest line of the scrollback"`
+	ScrollToBottom   Binding `toml:"scroll_to_bottom" group:"Terminal" doc:"Scroll forward to the live screen"`
 	Find             Binding `toml:"find" group:"Terminal" doc:"Find in the focused pane's scrollback. Enter or F3 goes to the next match up, Shift with either back down, Esc closes"`
 	TabSearch        Binding `toml:"tab_search" group:"Tabs" doc:"Search tabs: find a tab of any session by its name, branch, group, folder, agent, pull request or first prompt, and reopen a closed one"`
 	Hints            Binding `toml:"hints" group:"Terminal" doc:"Hints: label every URL, path, git hash, #number and IP address in the focused pane. Type a label to copy its text, with Shift to open it. Esc cancels. See docs/usage.md"`

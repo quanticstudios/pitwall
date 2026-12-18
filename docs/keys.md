@@ -123,6 +123,7 @@ conventional:
 | Ctrl+Shift+X                            | Copy mode: select and copy with the keyboard              |
 | Ctrl+Backspace                          | Delete the word before the cursor (sends Ctrl+W)          |
 | Shift+PageUp / Shift+PageDown           | Scroll back / forward one page                            |
+| Shift+Home / Shift+End                  | Scroll to the oldest line / the live screen               |
 | Ctrl+Shift+F                            | Find in the pane's scrollback                             |
 | Ctrl+Shift+I                            | Insert file paths at the cursor                           |
 | Ctrl+Shift+G                            | Hints: label URLs, paths, hashes, #numbers and IPs to copy or open |
@@ -195,6 +196,7 @@ aide:
 | Ctrl+Shift+X                      | Copy mode                                      |
 | Ctrl+Backspace                    | Delete the word before the cursor (sends Ctrl+W) |
 | Shift+PageUp / Shift+PageDown     | Scroll back / forward one page                 |
+| Shift+Home / Shift+End            | Scroll to the oldest line / the live screen    |
 | Ctrl+Shift+F                      | Find in the pane's scrollback                  |
 | Ctrl+Shift+I                      | Insert file paths at the cursor                |
 | Ctrl+Shift+G                      | Hints in the focused pane                      |
@@ -237,6 +239,7 @@ mac:
 | Ctrl+V in Claude Code or Codex          | Paste text or an image, as Cmd+V does there               |
 | Cmd+Shift+X                             | Copy mode                                                 |
 | Shift+PageUp / Shift+PageDown           | Scroll back / forward one page                            |
+| Shift+Home / Shift+End                  | Scroll to the oldest line / the live screen               |
 | Cmd+F                                   | Find in the pane's scrollback                             |
 | Cmd+Shift+I                             | Insert file paths at the cursor                           |
 | Cmd+Shift+G                             | Hints in the focused pane                                 |
