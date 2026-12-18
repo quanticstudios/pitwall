@@ -45,6 +45,17 @@ func (v *View) triageClicks(gtx layout.Context, f Frame, l *graph.Lane, stale bo
 	if clicked(&t.spec) && so != nil && so.Spec != "" {
 		a.Kind = ActSpec
 	}
+	for i := range t.thumbs {
+		if clicked(&t.thumbs[i]) && so != nil && i < len(so.Thumbs) {
+			t.zoom = i + 1
+		}
+	}
+	if clicked(&t.box) {
+		t.zoom++ // the next screenshot; past the last closes
+	}
+	if stale || so == nil || t.zoom > len(so.Thumbs) {
+		t.zoom = 0
+	}
 	if clicked(&t.ask) && l.Silent {
 		a.Kind = ActAskStatus
 	}
@@ -69,10 +80,34 @@ func checksText(l *graph.Lane) string {
 }
 
 // triageBlock is the inspector's block for what the selected lane needs:
-// the designer's sign-off, a CI failure, the wait of a queued task, why
-// an idle worker stopped, or the host a worker runs on. Nil when none
-// applies.
+// the designer's sign-off, a CI failure, the wait of a queued task or why
+// an idle worker stopped, with the host a worker runs on under it; or
+// only the host. Nil when none applies.
 func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widget {
+	b, host := v.triageCallout(th, f, l), f.host(l.Workspace)
+	switch {
+	case host == "":
+		return b
+	case b == nil:
+		return func(gtx layout.Context) layout.Dimensions {
+			return callout(gtx, th, th.Purple,
+				txt(th, semi(th.UIFont), theme.Body, th.Readable(th.Purple, th.Sidebar), "Runs on "+host, 1),
+				txt(th, th.UIFont, theme.Small, th.Fg, "Peek and Show tab read "+host+"'s daemon; answers go through it.", 4))
+		}
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(b),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 6}.Layout(gtx, txt(th, th.UIFont, theme.Small, th.Readable(th.Purple, th.Sidebar), "Runs on "+host+"; answers go through its daemon.", 2))
+			}),
+		)
+	}
+}
+
+// triageCallout is triageBlock's callout without the host: nil when none
+// applies.
+func (v *View) triageCallout(th *theme.Theme, f Frame, l *graph.Lane) layout.Widget {
 	t := &v.tri
 	delta := v.clock
 	switch {
@@ -88,7 +123,7 @@ func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widge
 				ws = append(ws, txt(th, th.UIFont, theme.Small, th.Fg, so.Summary, 8))
 			}
 			if len(so.Thumbs) > 0 {
-				ws = append(ws, func(gtx layout.Context) layout.Dimensions { return thumbs(gtx, th, so.Thumbs) })
+				ws = append(ws, func(gtx layout.Context) layout.Dimensions { return thumbs(gtx, th, so.Thumbs, &t.thumbs) })
 			}
 			if so.Spec != "" {
 				ws = append(ws, func(gtx layout.Context) layout.Dimensions {
@@ -208,13 +243,6 @@ func (v *View) triageBlock(th *theme.Theme, f Frame, l *graph.Lane) layout.Widge
 		return idleCallout(th, th.StateDone, th.Readable(th.StateDone, th.Sidebar), "Done "+idleMins(l, delta)+" ago, not pushed", body)
 	case l.Idle == graph.IdleShell:
 		return idleCallout(th, th.Border, th.Fg, "Waiting on a background shell, "+idleMins(l, delta), "Its turn ended with a shell still running. The agent wakes when it exits.")
-	case f.host(l.Workspace) != "":
-		host := f.host(l.Workspace)
-		return func(gtx layout.Context) layout.Dimensions {
-			return callout(gtx, th, th.Purple,
-				txt(th, semi(th.UIFont), theme.Body, th.Readable(th.Purple, th.Sidebar), "Runs on "+host, 1),
-				txt(th, th.UIFont, theme.Small, th.Fg, "Peek and Show tab read "+host+"'s daemon; answers go through it.", 4))
-		}
 	}
 	return nil
 }
@@ -264,10 +292,11 @@ func callout(gtx layout.Context, th *theme.Theme, edge color.NRGBA, ws ...layout
 }
 
 // thumbs lays up to three sign-off screenshots side by side, each with
-// its name under it.
-func thumbs(gtx layout.Context, th *theme.Theme, ts []Thumb) layout.Dimensions {
+// its name under it and a click in btns that zooms it; the third says
+// how many more there are.
+func thumbs(gtx layout.Context, th *theme.Theme, all []Thumb, btns *[3]widget.Clickable) layout.Dimensions {
 	const n, gap = 3, 6
-	ts = ts[:min(len(ts), n)]
+	ts := all[:min(len(all), n)]
 	w := (gtx.Constraints.Max.X - gtx.Dp(gap)*(n-1)) / n
 	h := w * 10 / 16
 	rr := gtx.Dp(theme.RadiusControl)
@@ -289,12 +318,63 @@ func thumbs(gtx layout.Context, th *theme.Theme, ts []Thumb) layout.Dimensions {
 			cl.Pop()
 		}
 		g := gtx
+		g.Constraints = layout.Exact(box.Max)
+		btns[i].Layout(g, func(gtx layout.Context) layout.Dimensions {
+			pointer.CursorPointer.Add(gtx.Ops)
+			return layout.Dimensions{Size: box.Max}
+		})
+		name := t.Name
+		if more := len(all) - n; i == n-1 && more > 0 {
+			name = "+" + strconv.Itoa(more) + " more"
+		}
 		g.Constraints = layout.Constraints{Max: image.Pt(w, gtx.Dp(20))}
 		lo := op.Offset(image.Pt(0, h+gtx.Dp(4))).Push(gtx.Ops)
-		d := txt(th, th.UIFont, theme.Caption, th.Muted, t.Name, 1)(g)
+		d := txt(th, th.UIFont, theme.Caption, th.Muted, name, 1)(g)
 		lo.Pop()
 		maxY = max(maxY, h+gtx.Dp(4)+d.Size.Y)
 		o.Pop()
 	}
 	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, maxY)}
+}
+
+// drawZoom draws the zoomed sign-off screenshot over the view in size:
+// fit inside it on a scrim, with its name and place under it. A click
+// shows the next one, and past the last closes it, as Esc does.
+func (v *View) drawZoom(gtx layout.Context, th *theme.Theme, f Frame, size image.Point) {
+	so := f.Inspect.SignOff
+	if v.tri.zoom <= 0 || so == nil || v.tri.zoom > len(so.Thumbs) {
+		return
+	}
+	t := so.Thumbs[v.tri.zoom-1]
+	paint.FillShape(gtx.Ops, theme.Mix(th.Bg, color.NRGBA{A: 255}, 0.4), clip.Rect{Max: size}.Op())
+	g := gtx
+	g.Constraints = layout.Exact(size)
+	v.tri.box.Layout(g, func(gtx layout.Context) layout.Dimensions {
+		pointer.CursorPointer.Add(gtx.Ops)
+		return layout.Dimensions{Size: size}
+	})
+	pad := gtx.Dp(48)
+	capH := gtx.Dp(28)
+	area := image.Rect(pad, pad, size.X-pad, size.Y-pad-capH)
+	if area.Dx() <= 0 || area.Dy() <= 0 {
+		return
+	}
+	if t.Size.X > 0 && t.Size.Y > 0 {
+		s := min(float32(area.Dx())/float32(t.Size.X), float32(area.Dy())/float32(t.Size.Y))
+		w, h := int(float32(t.Size.X)*s), int(float32(t.Size.Y)*s)
+		at := image.Pt(area.Min.X+(area.Dx()-w)/2, area.Min.Y+(area.Dy()-h)/2)
+		o := op.Offset(at).Push(gtx.Ops)
+		cl := clip.Rect{Max: image.Pt(w, h)}.Push(gtx.Ops)
+		sc := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(s, s))).Push(gtx.Ops)
+		t.Img.Add(gtx.Ops)
+		paint.PaintOp{}.Add(gtx.Ops)
+		sc.Pop()
+		cl.Pop()
+		o.Pop()
+	}
+	label := t.Name + "  " + strconv.Itoa(v.tri.zoom) + " of " + strconv.Itoa(len(so.Thumbs)) + ". Click for the next, Esc to close."
+	g.Constraints = layout.Constraints{Max: image.Pt(area.Dx(), capH)}
+	o := op.Offset(image.Pt(area.Min.X, area.Max.Y+gtx.Dp(8))).Push(gtx.Ops)
+	txt(th, th.UIFont, theme.Small, th.Fg, label, 1)(g)
+	o.Pop()
 }

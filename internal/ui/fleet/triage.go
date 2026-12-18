@@ -382,6 +382,9 @@ type triageUI struct {
 	build     widget.Clickable
 	back      widget.Clickable
 	spec      widget.Clickable
+	thumbs    [3]widget.Clickable // the sign-off's screenshots
+	box       widget.Clickable    // the zoomed screenshot, over the view
+	zoom      int                 // 1 + the zoomed screenshot's index, 0 for none
 }
 
 // selFill is the selected row's fill: a step from surface toward primary,
@@ -465,7 +468,7 @@ func drawColumns(gtx layout.Context, th *theme.Theme, base string, w, h int) {
 	W := float32(w) / p.px
 	y := (float32(h)/p.px - float32(th.Sp(theme.Small))*1.3) / 2
 	p.text(graph.Point{X: textX, Y: y}, th.UIFont, theme.Small, th.TextQuiet, "Worker")
-	x0 := trackX(W)
+	x0, sw := triCols(W)
 	for i, s := range []string{"Claim", "Work", "Push", "PR", "CI"} {
 		m := op.Record(gtx.Ops)
 		tw := p.text(graph.Point{}, th.UIFont, theme.Caption, th.TextQuiet, s)
@@ -477,15 +480,26 @@ func drawColumns(gtx layout.Context, th *theme.Theme, base string, w, h int) {
 	m := op.Record(gtx.Ops)
 	bw := p.text(graph.Point{}, semi(th.UIFont), theme.Caption, th.Muted, cmp.Or(base, "base"))
 	call := m.Stop()
-	at := op.Offset(p.pt(graph.Point{X: min(baseX(x0)-bw/2, W-stateW-16-bw), Y: y + 1}).Round()).Push(gtx.Ops)
+	at := op.Offset(p.pt(graph.Point{X: min(baseX(x0)-bw/2, W-sw-16-bw), Y: y + 1}).Round()).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	at.Pop()
-	rtext(p, W-16, y, th.UIFont, theme.Small, th.TextQuiet, "State", stateW)
+	rtext(p, W-16, y, th.UIFont, theme.Small, th.TextQuiet, "State", sw)
 	paint.FillShape(gtx.Ops, th.Border, clip.Rect(image.Rect(0, h-max(1, gtx.Dp(1)), w, h)).Op())
 }
 
-// trackX is where the track column starts in a list W dp wide.
-func trackX(W float32) float32 { return max(textX+120, W-16-stateW-16-trackW) }
+// triCols are the track column's start and the state column's width in
+// a list W dp wide. The state column gives way first, down to minStateW,
+// then the text, so the three never overlap.
+func triCols(W float32) (x0, sw float32) {
+	const gap, minStateW = 16, 96
+	x0 = max(textX+120, W-gap-stateW-gap-trackW)
+	sw = min(stateW, W-gap-gap-(x0+trackW))
+	if sw < minStateW {
+		sw = minStateW
+		x0 = max(textX, W-gap-sw-gap-trackW)
+	}
+	return x0, sw
+}
 
 // stopX is the x of track stop i (Claim to CI) in a track starting at x0.
 func stopX(x0 float32, i int) float32 { return x0 + 8 + float32(i)*(trackW-40)/4 }
@@ -599,8 +613,8 @@ func (v *View) drawRow(gtx layout.Context, th *theme.Theme, f Frame, l *graph.La
 	p := pen{gtx: gtx, th: th, px: gtx.Metric.PxPerDp}
 	W, H := float32(w)/p.px, float32(h)/p.px
 	mid := H / 2
-	x0 := trackX(W)
-	textW := x0 - 16 - textX
+	x0, sw := triCols(W)
+	textW := max(0, x0-16-textX)
 	col := laneColorAt(th, l, delta)
 	alpha := float32(1)
 	if l.Queued {
@@ -638,12 +652,17 @@ func (v *View) drawRow(gtx layout.Context, th *theme.Theme, f Frame, l *graph.La
 		}
 		room := textX + textW - x
 		host := f.host(l.Workspace)
+		var chipW float32
 		if host != "" {
-			room -= 60
+			// Measured first, so the role gives way to it.
+			m := op.Record(gtx.Ops)
+			chipW = hostChip(p, 0, 0, host, bg, min(96, room/2))
+			m.Stop()
+			room -= chipW + 8
 		}
-		x += p.textW(graph.Point{X: x, Y: line2}, subF, theme.Small, subC, sub, room)
+		x += p.textW(graph.Point{X: x, Y: line2}, subF, theme.Small, subC, sub, max(0, room))
 		if host != "" {
-			hostChip(p, x+8, line2+float32(th.Sp(theme.Small))*0.65, host, bg)
+			hostChip(p, x+8, line2+float32(th.Sp(theme.Small))*0.65, host, bg, min(96, (textX+textW-x-8)))
 		}
 	}
 	drawTrack(p, x0, mid, l, col, bg)
@@ -657,10 +676,10 @@ func (v *View) drawRow(gtx layout.Context, th *theme.Theme, f Frame, l *graph.La
 		top = 8
 	}
 	if s2 == "" || landed {
-		rtext(p, W-16, line1, th.UIFont, theme.Body, c1, s1, stateW)
+		rtext(p, W-16, line1, th.UIFont, theme.Body, c1, s1, sw)
 	} else {
-		rtext(p, W-16, top, th.UIFont, theme.Body, c1, s1, stateW)
-		rtext(p, W-16, top+float32(th.Sp(theme.Body))*1.3+2, th.UIFont, theme.Small, th.Muted, s2, stateW)
+		rtext(p, W-16, top, th.UIFont, theme.Body, c1, s1, sw)
+		rtext(p, W-16, top+float32(th.Sp(theme.Body))*1.3+2, th.UIFont, theme.Small, th.Muted, s2, sw)
 	}
 	d := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -681,11 +700,15 @@ func (v *View) drawRow(gtx layout.Context, th *theme.Theme, f Frame, l *graph.La
 }
 
 // hostChip is a host's name in a small outlined chip with its left edge at
-// x, centered on y.
-func hostChip(p pen, x, y float32, host string, bg color.NRGBA) {
+// x, centered on y, at most maxW dp wide with the name cut to fit; it
+// returns its width in dp, zero when even a cut name has no room.
+func hostChip(p pen, x, y float32, host string, bg color.NRGBA, maxW float32) float32 {
 	th := p.th
+	if maxW < 28 {
+		return 0
+	}
 	m := op.Record(p.gtx.Ops)
-	tw := p.text(graph.Point{}, th.UIFont, theme.Caption, th.Purple, host)
+	tw := p.textW(graph.Point{}, th.UIFont, theme.Caption, th.Readable(th.Purple, bg), host, maxW-12)
 	call := m.Stop()
 	box := image.Rectangle{Min: p.pt(graph.Point{X: x, Y: y - 8}).Round(), Max: p.pt(graph.Point{X: x + tw + 12, Y: y + 8}).Round()}
 	rr := int(p.dp(4))
@@ -694,6 +717,7 @@ func hostChip(p pen, x, y float32, host string, bg color.NRGBA) {
 	o := op.Offset(p.pt(graph.Point{X: x + 6, Y: y - float32(th.Sp(theme.Caption))*0.65}).Round()).Push(p.gtx.Ops)
 	call.Add(p.gtx.Ops)
 	o.Pop()
+	return tw + 12
 }
 
 // stopOf is the track stop a lane's head sits on: 0 Claim to 4 CI, 5 the base.
@@ -1014,12 +1038,13 @@ func (v *View) layoutTriageView(gtx layout.Context, th *theme.Theme, f Frame) Re
 	v.drawStatus(gtx, th, f, image.Rect(0, max(bar, size.Y-status), listW, size.Y))
 	if l != nil {
 		ia, visible := v.drawInspector(gtx, th, f, l, base, image.Rect(listW, bar, size.X, size.Y))
-		res.AnswersVisible = visible || needsYou(l) && !l.Queued && len(f.Inspect.Options) > 0 && !f.Covered
+		res.AnswersVisible = (visible || needsYou(l) && !l.Queued && len(f.Inspect.Options) > 0 && !f.Covered) && v.armed
 		if ia.Kind != ActNone {
 			res.Act = ia
 		}
 	}
 	v.drawHeader(gtx, th, f, image.Rect(0, 0, size.X, bar))
+	v.drawZoom(gtx, th, f, size)
 	if d := nextClockTick(f.Graph, v.clock); d > 0 {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(d)})
 	}

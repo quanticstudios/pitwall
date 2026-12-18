@@ -1,15 +1,23 @@
 package fleet
 
 import (
+	"image"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/board"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 func (h *harness) key(name key.Name) {
@@ -42,7 +50,6 @@ func TestFleetKeys(t *testing.T) {
 		{key.NameReturn, ActShow, false},
 		{key.NameSpace, ActPeek, false},
 		{"F", ActNone, true},
-		{key.NameEscape, ActNone, true},
 	} {
 		h := inspected()
 		h.frame(0) // takes the keyboard
@@ -63,19 +70,119 @@ func TestFleetKeys(t *testing.T) {
 }
 
 // TestFleetEscOrder: Esc closes the Messages menu, then the Respawn as
-// confirm row, and only then the view.
+// confirm row, then the inspector, and only then the view.
 func TestFleetEscOrder(t *testing.T) {
 	h := inspected()
 	h.frame(0)
 	h.frame(0)
 	h.v.ddOpen = true
 	h.v.insp.pick = "Opus high"
-	for i, want := range []struct{ dd, pick, close bool }{{false, true, false}, {false, false, false}, {false, false, true}} {
+	for i, want := range []struct{ dd, pick, sel, close bool }{{false, true, true, false}, {false, false, true, false}, {false, false, false, false}, {false, false, false, true}} {
 		h.key(key.NameEscape)
 		h.frame(time.Millisecond)
-		if h.v.ddOpen != want.dd || (h.v.insp.pick != "") != want.pick || h.res.Close != want.close {
-			t.Fatalf("Esc %d: menu %v, confirm %q, close %v", i+1, h.v.ddOpen, h.v.insp.pick, h.res.Close)
+		if h.v.ddOpen != want.dd || (h.v.insp.pick != "") != want.pick || (h.v.Selected != "") != want.sel || h.res.Close != want.close {
+			t.Fatalf("Esc %d: menu %v, confirm %q, selected %q, close %v", i+1, h.v.ddOpen, h.v.insp.pick, h.v.Selected, h.res.Close)
 		}
+	}
+}
+
+// TestInspectorClose: the inspector's × closes it and leaves the view open.
+func TestInspectorClose(t *testing.T) {
+	h := inspected()
+	h.frame(0)
+	h.v.insp.close.Click()
+	h.frame(time.Millisecond)
+	if h.v.Selected != "" || h.res.Close {
+		t.Fatalf("×: selected %q, close %v", h.v.Selected, h.res.Close)
+	}
+}
+
+// TestInspectorArming: an ask takes no clicks and no y for board.Arming
+// after it shows, and a new ask on the same worker arms again.
+func TestInspectorArming(t *testing.T) {
+	h := inspected()
+	h.f.Inspect.Options = []crew.Option{{Label: "Allow", Approval: true, Allow: true}, {Label: "Deny", Approval: true}}
+	h.frame(0)
+	h.frame(0)
+	h.v.insp.opts[0].Click()
+	h.frame(time.Millisecond)
+	if h.res.Act.Kind != ActNone || h.res.AnswersVisible {
+		t.Fatalf("a click right after the ask showed: %+v, answers visible %v", h.res.Act, h.res.AnswersVisible)
+	}
+	h.key("Y")
+	h.frame(time.Millisecond)
+	if h.res.Act.Kind != ActNone {
+		t.Fatalf("y right after the ask showed: %+v", h.res.Act)
+	}
+	h.frame(board.Arming)
+	h.key("Y")
+	h.frame(time.Millisecond)
+	if a := h.res.Act; a.Kind != ActAnswer || a.Option != 0 || a.Lane != "w3" {
+		t.Fatalf("y once armed: %+v", a)
+	}
+	h.f.Inspect.Question = "Approve another command?"
+	h.frame(time.Millisecond)
+	h.v.insp.opts[1].Click()
+	h.frame(time.Millisecond)
+	if h.res.Act.Kind != ActNone {
+		t.Fatalf("a click on a new ask: %+v", h.res.Act)
+	}
+	h.frame(board.Arming)
+	h.v.insp.opts[1].Click()
+	h.frame(time.Millisecond)
+	if a := h.res.Act; a.Kind != ActAnswer || a.Option != 1 {
+		t.Fatalf("Deny once armed: %+v", a)
+	}
+}
+
+// TestInspectorStaleShow: Show tab and Peek clicked as a key moves the
+// selection were the last worker's, so they never act on the new one.
+func TestInspectorStaleShow(t *testing.T) {
+	for _, mode := range []Mode{ModeTimeline, ModeTriage} {
+		for _, c := range []func(h *harness) *widget.Clickable{
+			func(h *harness) *widget.Clickable { return &h.v.insp.show },
+			func(h *harness) *widget.Clickable { return &h.v.insp.peek },
+		} {
+			h := inspected()
+			h.v.Mode = mode
+			h.frame(0)
+			h.frame(0)
+			c(h).Click()
+			h.key("J")
+			h.frame(time.Millisecond)
+			if h.v.Selected == "w3" || h.res.Act.Kind != ActNone && h.res.Act.Lane != "w3" {
+				t.Fatalf("mode %v, click with j: act %+v, selected %q", mode, h.res.Act, h.v.Selected)
+			}
+		}
+	}
+}
+
+// TestInspectorHostBeside: a remote worker's CI callout keeps its host.
+func TestInspectorHostBeside(t *testing.T) {
+	f := Fake(shotNow)
+	var l *graph.Lane
+	for _, x := range f.Graph.Lanes() {
+		if x.Attention == graph.AttentionFailed && x.Ring != nil && x.Ring.CI == model.CheckFail {
+			l = x
+		}
+	}
+	if l == nil {
+		t.Fatal("the fake fleet has no red CI lane")
+	}
+	v, th := &View{}, theme.Dark()
+	height := func(w layout.Widget) int {
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(268, 2000)}}
+		return w(gtx).Size.Y
+	}
+	ci := v.triageCallout(th, f, l)
+	if ci == nil || v.triageBlock(th, f, l) == nil {
+		t.Fatal("no CI callout")
+	}
+	alone := height(v.triageBlock(th, f, l))
+	f.HostOf = func(string) string { return "box" }
+	if b := v.triageBlock(th, f, l); height(b) <= alone {
+		t.Fatalf("the CI callout on box is %d high, as without its host line (%d)", height(b), alone)
 	}
 }
 
@@ -85,6 +192,7 @@ func TestInspectorAnswerAndRespawn(t *testing.T) {
 	h := inspected()
 	h.f.Inspect.RespawnPane = "confirmed-pane"
 	h.frame(0)
+	h.frame(board.Arming)
 	h.v.insp.opts[1].Click()
 	h.frame(time.Millisecond)
 	if a := h.res.Act; a.Kind != ActAnswer || a.Option != 1 || a.Lane != "w3" {
@@ -164,11 +272,11 @@ func TestInspectorFacts(t *testing.T) {
 	if h.v.mapRect.Dx() != 1440-int(inspW) {
 		t.Errorf("map %d wide beside the inspector, want %d", h.v.mapRect.Dx(), 1440-int(inspW))
 	}
-	secs, qRow := inspSections(h.th, f, w5, "main", &h.v.insp)
+	secs, qRow := inspSections(h.th, f, w5, "main", &h.v.insp, true)
 	if len(secs) < 6 || qRow != -1 {
 		t.Fatalf("%d sections, qRow %d", len(secs), qRow)
 	}
-	namedSecs, _ := inspSections(h.th, f, &graph.Lane{ID: w5.ID, Ticket: w5.Ticket, Agent: "designer", Driver: w5.Driver}, "main", &h.v.insp)
+	namedSecs, _ := inspSections(h.th, f, &graph.Lane{ID: w5.ID, Ticket: w5.Ticket, Agent: "designer", Driver: w5.Driver}, "main", &h.v.insp, true)
 	if len(namedSecs) != len(secs)+1 {
 		t.Fatalf("named lane sections = %d, want %d (Cast added)", len(namedSecs), len(secs)+1)
 	}

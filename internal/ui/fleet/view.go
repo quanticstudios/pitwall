@@ -27,6 +27,7 @@ import (
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
+	"github.com/quanticstudios/pitwall/internal/ui/board"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -146,6 +147,35 @@ type View struct {
 	// frame's, so the cache keeps only the labels on the map.
 	widths, oldWidths map[string]float32
 	widthKey          [2]float32
+
+	// armKey is the selected worker's ask as last drawn, and armAt when it
+	// first showed: its answers take no input for board.Arming after.
+	armKey string
+	armAt  time.Time
+	armed  bool // this frame's answers take input
+}
+
+// arm notes when the selected worker's ask, its question and options,
+// first showed, and sets v.armed once it has shown for board.Arming, as
+// the board's cards: an ask that lands under the pointer or right before
+// a y takes neither.
+func (v *View) arm(gtx layout.Context, f Frame) {
+	v.armed = true
+	if len(f.Inspect.Options) == 0 {
+		v.armKey = ""
+		return
+	}
+	k := v.Selected + "\x00" + f.Inspect.Question
+	for _, o := range f.Inspect.Options {
+		k += "\x00" + o.Label
+	}
+	if k != v.armKey {
+		v.armKey, v.armAt = k, gtx.Now
+	}
+	if at := v.armAt.Add(board.Arming); !gtx.Now.IsZero() && gtx.Now.Before(at) {
+		v.armed = false
+		gtx.Execute(op.InvalidateCmd{At: at})
+	}
 }
 
 // Focus has the view take the keyboard again on its next frame, as when
@@ -175,6 +205,7 @@ func (v *View) Toggle() {
 func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	v.full = f.Graph
 	f.Graph = filterGraph(f.Graph, v.Filter)
+	v.arm(gtx, f)
 	// why: input changes the filter after this frame filtered the graph.
 	defer func(filter string) {
 		if v.Filter != filter {
@@ -327,7 +358,7 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	v.drawStatus(gtx, th, f, image.Rect(0, max(mapBot, size.Y-tick), mapW, size.Y))
 	if inspecting {
 		a, visible := v.drawInspector(gtx, th, f, sel, base, image.Rect(mapW, top, size.X, size.Y))
-		res.AnswersVisible = visible
+		res.AnswersVisible = visible && v.armed
 		if a.Kind != ActNone {
 			res.Act = a
 		}
@@ -339,6 +370,7 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 	if id := v.hover.Shown(); id != "" {
 		v.drawCard(gtx, th, f, id)
 	}
+	v.drawZoom(gtx, th, f, size)
 	v.answers = res.AnswersVisible
 	return res
 }
@@ -582,7 +614,7 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act Act, closi
 		case "/":
 			v.openFilter(gtx)
 		case "Y", "D":
-			if v.Selected == sel0 && v.canAnswer(g) {
+			if v.Selected == sel0 && v.armed && v.canAnswer(g) {
 				for i, o := range f.Inspect.Options {
 					if o.Approval && !o.Disabled && o.Allow == (e.Name == "Y") {
 						act = Act{Kind: ActAnswer, Option: i, Keyed: true}
@@ -598,9 +630,12 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act Act, closi
 				}
 			}
 		case key.NameEscape:
-			// The open menu first, then the confirm row, then the filter,
-			// then the view.
+			// The zoomed screenshot first, then the open menu, then the
+			// confirm row, then the filter, then the inspector, then the view.
+			_, _, inspecting := v.selected(g)
 			switch {
+			case v.tri.zoom > 0:
+				v.tri.zoom = 0
 			case v.scopeOpen:
 				v.scopeOpen = false
 				v.scopeMenu.Close(gtx)
@@ -614,6 +649,8 @@ func (v *View) input(gtx layout.Context, f Frame) (picked string, act Act, closi
 				v.insp.pick = ""
 			case v.tri.filtering || strings.TrimSpace(v.Filter) != "":
 				v.closeFilter(gtx)
+			case inspecting:
+				v.closeInspector()
 			default:
 				closing = true
 			}

@@ -80,8 +80,11 @@ func (v *View) drawHeader(gtx layout.Context, th *theme.Theme, f Frame, r image.
 		to.Pop()
 		x += cw + 6
 	}
-	lw := p.text(graph.Point{X: ddX - 98, Y: mid - 9}, th.UIFont, theme.Body, th.Muted, "Messages")
-	keycap(p, ddX-98+lw+8, mid, "M", false)
+	// The label gives way to the switch on a narrow view; the dropdown stays.
+	if x <= ddX-98 {
+		lw := p.text(graph.Point{X: ddX - 98, Y: mid - 9}, th.UIFont, theme.Body, th.Muted, "Messages")
+		keycap(p, ddX-98+lw+8, mid, "M", false)
+	}
 	tr := image.Rectangle{Min: p.pt(graph.Point{X: ddX, Y: mid - 14}).Round(), Max: p.pt(graph.Point{X: right, Y: mid + 14}).Round()}
 	v.ddRect = tr.Add(r.Min)
 	drawDropdownTrigger(gtx, th, tr, &v.ddBtn, MessageLabels[v.Messages], v.ddOpen)

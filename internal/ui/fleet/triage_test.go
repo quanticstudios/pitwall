@@ -19,6 +19,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/crew"
 	graph "github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/board"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -223,6 +224,8 @@ func TestTriageKeys(t *testing.T) {
 	}
 	// y allows the selected approval from the list.
 	fi := inspectFor(f, "w11")
+	h.frame(fi)
+	fi.Now = fi.Now.Add(board.Arming)
 	if res := h.key(fi, "Y"); res.Act.Kind != ActAnswer || res.Act.Option != 0 || res.Act.Lane != "w11" {
 		t.Fatalf("y: %+v", res.Act)
 	}
@@ -254,7 +257,10 @@ func TestTriageKeys(t *testing.T) {
 	if h.v.Mode != ModeTriage || h.v.Selected != "w06" {
 		t.Fatalf("v back: mode %v, selected %q", h.v.Mode, h.v.Selected)
 	}
-	// Esc closes the view.
+	// Esc closes the inspector, then the view.
+	if res := h.key(f, key.NameEscape); res.Close || h.v.Selected != "" {
+		t.Fatalf("Esc should close the inspector: close %v, selected %q", res.Close, h.v.Selected)
+	}
 	if res := h.key(f, key.NameEscape); !res.Close {
 		t.Fatal("Esc should close")
 	}
@@ -343,8 +349,11 @@ func TestTriageFilterClickAway(t *testing.T) {
 	if h.v.tri.filtering {
 		t.Fatal("the filter kept the keyboard after a click in the list")
 	}
+	if res := h.key(f, key.NameEscape); res.Close || h.v.Selected != "" {
+		t.Fatalf("Esc after the click should close the inspector first: close %v, selected %q", res.Close, h.v.Selected)
+	}
 	if res := h.key(f, key.NameEscape); !res.Close {
-		t.Fatal("Esc after the click should close the view")
+		t.Fatal("Esc after that should close the view")
 	}
 }
 
@@ -402,4 +411,43 @@ func TestTriageShots(t *testing.T) {
 	shot(t, "triage-finished", size, &View{Mode: ModeTriage}, landed, nil)
 	shot(t, "triage-filter", size, &View{Mode: ModeTriage, Filter: "frontend"}, f, nil)
 	shot(t, "timeline-switch", size, &View{Mode: ModeTimeline, Selected: "w00"}, f, nil)
+}
+
+// TestSignOffZoom: a sign-off screenshot zooms on a click, a click on the
+// zoom shows the next, and Esc closes the zoom before the inspector.
+func TestSignOffZoom(t *testing.T) {
+	h, f := newTriageHarness(t)
+	h.v.Selected = "w06"
+	fs := inspectFor(f, "w06")
+	fs.Inspect.SignOff.Thumbs = append(fs.Inspect.SignOff.Thumbs, Thumb{Name: "landed.png"})
+	h.frame(fs)
+	h.v.tri.thumbs[2].Click()
+	h.frame(fs)
+	if h.v.tri.zoom != 3 {
+		t.Fatalf("third screenshot clicked: zoom %d", h.v.tri.zoom)
+	}
+	h.frame(fs)
+	h.v.tri.box.Click()
+	h.frame(fs)
+	if h.v.tri.zoom != 4 {
+		t.Fatalf("click on the zoom: %d, want the fourth", h.v.tri.zoom)
+	}
+	if res := h.key(fs, key.NameEscape); res.Close || h.v.tri.zoom != 0 || h.v.Selected != "w06" {
+		t.Fatalf("Esc: close %v, zoom %d, selected %q", res.Close, h.v.tri.zoom, h.v.Selected)
+	}
+}
+
+// TestTriageColumnsNeverOverlap: from a wide list down to a narrow one
+// beside the inspector, the state column ends left of nothing it would
+// cover: it starts past the track, which starts past the text.
+func TestTriageColumnsNeverOverlap(t *testing.T) {
+	for W := float32(1400); W >= 540; W -= 4 {
+		x0, sw := triCols(W)
+		if x0 < textX || x0+trackW+16 > W-16-sw+0.01 || sw < 96 || sw > stateW {
+			t.Fatalf("W %v: track at %v, state %v wide from %v", W, x0, sw, W-16-sw)
+		}
+	}
+	if x0, sw := triCols(1280); x0 != 1280-16-stateW-16-trackW || sw != stateW {
+		t.Fatalf("a wide list changed its columns: %v, %v", x0, sw)
+	}
 }
