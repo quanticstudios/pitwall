@@ -60,3 +60,30 @@ func TestAnswerButton(t *testing.T) {
 		t.Fatal("a multi-step card hides its footer button")
 	}
 }
+
+// TestAskOtherKeysAfterBack: Other's field gets the keys back when Back
+// returns to the question it answers, and lets them go on the next one.
+func TestAskOtherKeysAfterBack(t *testing.T) {
+	f := &askFrames{s: &session.Snapshot{SessionID: "chat", SessionState: session.StateWaiting, PendingUserInputs: []session.InputRequest{{ID: "q2", Questions: threeQuestions()}}}}
+	f.frame()
+	if !f.tr.Key("4") { // three colors, then Other
+		t.Fatal("4 did not pick Other")
+	}
+	f.frame()
+	a := f.tr.asks["q2"]
+	a.other[0].SetText("teal")
+	f.tr.advanceStep("q2")
+	f.frame()
+	if f.tr.Typing() {
+		t.Fatal("the next question holds the keys for the Other field before it")
+	}
+	f.tr.goStep("q2", 0)
+	f.frame()
+	f.frame()
+	if !f.tr.Typing() {
+		t.Fatal("Typing is false back on the question whose Other is open: the composer takes its keys")
+	}
+	if !f.r.Source().Focused(&a.other[0]) {
+		t.Fatal("Other's field does not have the keys after Back")
+	}
+}

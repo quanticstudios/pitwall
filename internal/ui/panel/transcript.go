@@ -554,6 +554,9 @@ func (t *Transcript) goStep(id string, target int) {
 	a.step = target
 	a.active = -1
 	a.note = ""
+	if target < len(a.pick) && target < len(a.opts) && a.pick[target] == len(a.opts[target])-1 {
+		t.typeIn = &a.other[target] // back on an Other answer: its field takes the keys again
+	}
 	if a.hasTUI && t.LiveSteps {
 		t.inputs = append(t.inputs, InputAnswer{Request: id, Step: "goto", Target: target})
 	}

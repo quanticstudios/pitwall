@@ -97,7 +97,7 @@ func (t *Transcript) Typing() bool {
 		}
 	}
 	for id, a := range t.asks {
-		if q := a.active; !t.sent[id] && q >= 0 && q < len(a.pick) && q < len(a.opts) && a.pick[q] == len(a.opts[q])-1 {
+		if q := a.current(); !t.sent[id] && !a.onReview() && q >= 0 && q < len(a.pick) && q < len(a.opts) && a.pick[q] == len(a.opts[q])-1 {
 			return true
 		}
 	}
