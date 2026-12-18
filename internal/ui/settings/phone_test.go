@@ -300,8 +300,16 @@ func TestPhonePairHygiene(t *testing.T) {
 	if devs, _ := remote.Devices(p.ph.dir); len(devs) != 1 || p.ph.armed != id {
 		t.Fatalf("one tap revoked or did not arm: %d devices, armed %q", len(devs), p.ph.armed)
 	}
+	// An armed Revoke lapses: a tap long after the first arms it again.
+	later := now.Add(5 * time.Second)
+	draw(later)
 	p.btn("rrevoke:" + id).Click()
-	draw(now)
+	draw(later)
+	if devs, _ := remote.Devices(p.ph.dir); len(devs) != 1 || p.ph.armed != id {
+		t.Fatalf("a tap after the first lapsed revoked or did not arm: %d devices, armed %q", len(devs), p.ph.armed)
+	}
+	p.btn("rrevoke:" + id).Click()
+	draw(later)
 	if devs, _ := remote.Devices(p.ph.dir); len(devs) != 0 {
 		t.Fatalf("second tap left %+v", devs)
 	}

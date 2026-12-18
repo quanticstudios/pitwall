@@ -27,9 +27,10 @@ type phonePage struct {
 	url     string
 	name    string // the device it pairs
 	until   time.Time
-	fp      string // the certificate's SHA-256, with tls
-	note    string // what happened last: paired, revoked, or an error
-	armed   string // the device whose Revoke was tapped once, to confirm
+	fp      string    // the certificate's SHA-256, with tls
+	note    string    // what happened last: paired, revoked, or an error
+	armed   string    // the device whose Revoke was tapped once, to confirm
+	armedTo time.Time // armed lapses then
 	test    pushTest
 
 	tsShowQR bool    // show QR code of the built-in Tailscale HTTPS URL
@@ -167,26 +168,33 @@ func (p *Page) phone() []section {
 	rows = append(rows, pair)
 	var devs []row
 	for _, d := range p.ph.devices {
-		label := "Revoke"
-		if p.ph.armed == d.ID {
-			label = "Confirm revoke"
-		}
 		devs = append(devs, row{label: d.Name, desc: "Paired " + d.Paired.Local().Format("2 Jan 2006, 15:04") + ". Its id is " + d.ID + ".",
 			extra: "device revoke unpair phone",
-			control: btn("rrevoke:"+d.ID, label, danger, func() {
-				// why: a revoked phone has to pair again from scratch, so one stray click must not do it.
-				if p.ph.armed != d.ID {
-					p.ph.armed = d.ID
-					return
+			control: func(gtx gl.Context) gl.Dimensions {
+				// why: an armed Revoke lapses like the web page's, so a click hours later cannot revoke at once.
+				if p.ph.armed == d.ID && !gtx.Now.Before(p.ph.armedTo) {
+					p.ph.armed = ""
 				}
-				p.ph.armed = ""
-				if _, err := remote.Revoke(p.phoneDir(), d.ID); err != nil {
-					p.ph.note = err.Error()
-				} else {
-					p.ph.note = "Revoked " + d.Name + "."
+				label := "Revoke"
+				if p.ph.armed == d.ID {
+					label = "Confirm revoke"
+					gtx.Execute(op.InvalidateCmd{At: p.ph.armedTo})
 				}
-				p.readDevices()
-			})}, p.pushRow(d, btn))
+				return btn("rrevoke:"+d.ID, label, danger, func() {
+					// why: a revoked phone has to pair again from scratch, so one stray click must not do it.
+					if p.ph.armed != d.ID {
+						p.ph.armed, p.ph.armedTo = d.ID, gtx.Now.Add(4*time.Second)
+						return
+					}
+					p.ph.armed = ""
+					if _, err := remote.Revoke(p.phoneDir(), d.ID); err != nil {
+						p.ph.note = err.Error()
+					} else {
+						p.ph.note = "Revoked " + d.Name + "."
+					}
+					p.readDevices()
+				})(gtx)
+			}}, p.pushRow(d, btn))
 	}
 	secs := []section{{rows: rows}}
 	if len(devs) > 0 {
