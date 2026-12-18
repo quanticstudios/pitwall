@@ -128,11 +128,20 @@ func (r *reviewView) findJump(files []review.File) {
 	}
 	rf.jump = false
 	h := rf.hits[rf.cur]
-	if h.file >= len(files) {
+	r.jumpTo(files, h.file, h.line)
+}
+
+// jumpTo selects files[file] and scrolls line of it into view, showing it
+// when it is huge, folded as reviewed or in a fold of unchanged lines.
+func (r *reviewView) jumpTo(files []review.File, file, line int) {
+	if file >= len(files) {
 		return
 	}
-	r.selectFile(files, h.file)
-	f := &files[h.file]
+	r.selectFile(files, file)
+	f := &files[file]
+	if r.folded(f) {
+		r.openFolded(f)
+	}
 	if r.huge(f) {
 		if r.shownHuge == nil {
 			r.shownHuge = map[string]bool{}
@@ -140,15 +149,15 @@ func (r *reviewView) findJump(files []review.File) {
 		r.shownHuge[f.Path], r.rowsDirty = true, true
 	}
 	rows := r.rowsOf(f)
-	row := lineRow(rows, h.line)
+	row := lineRow(rows, line)
 	if row < 0 {
 		for _, w := range rows {
-			if w.Kind == 'f' && w.Line <= h.line && h.line < w.Line+w.N {
+			if w.Kind == 'f' && w.Line <= line && line < w.Line+w.N {
 				r.openFold(f.Key(), w.Line)
 				break
 			}
 		}
-		row = lineRow(r.rowsOf(f), h.line)
+		row = lineRow(r.rowsOf(f), line)
 	}
 	r.scrollTo = row
 }

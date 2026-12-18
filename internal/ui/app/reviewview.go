@@ -150,6 +150,12 @@ type reviewView struct {
 	openViewed map[string]string
 	// extras hang blocks under the diff's lines; see lineExtra.
 	extras []lineExtra
+	// ci is the pull request's CI annotations, one of the extras.
+	ci reviewCI
+	// localHead and dirty are the worktree's HEAD, "" when unknown, and
+	// whether it has uncommitted or untracked files, as the last read found.
+	localHead string
+	dirty     bool
 
 	fileList, diffList gl.List
 	fileClick          map[string]*widget.Clickable
@@ -205,6 +211,7 @@ func (r *reviewView) show(ws, dir, base string, turn bool, invalidate func()) {
 	r.turnScope, r.inTurn, r.turn = turn, false, gitstat.Turn{}
 	r.stageScope, r.inStage, r.pick = false, false, base
 	r.commitScope, r.commitPick, r.inCommit, r.commits = false, "", "", nil
+	r.ci.asked = "" // reopened, the view reads CI again, as after a failed read
 	ctx, cancel := context.WithCancel(context.Background())
 	r.stop, r.kick = cancel, make(chan struct{}, 1)
 	gen, kick := r.gen, r.kick
@@ -382,6 +389,16 @@ func (r *reviewView) load(ctx context.Context, gen int, ws, dir string, kick cha
 		turn, err := readTurn(c, dir, ws)
 		if err != nil {
 			turn = gitstat.Turn{} // no checkpoint to show
+		}
+		head, dirty := readWorktree(c, dir)
+		r.mu.Lock()
+		moved := r.gen == gen && (r.localHead != head || r.dirty != dirty)
+		if moved {
+			r.localHead, r.dirty = head, dirty
+		}
+		r.mu.Unlock()
+		if moved {
+			invalidate()
 		}
 		in := want && turn.Rev != "" && !stage && !commit
 		if !commit {
@@ -1000,6 +1017,7 @@ func (u *ui) openReview(st *model.State, id, file string) {
 	done := as == model.StateCompleted || as == model.StatePROpen
 	u.review.show(id, st.LivePath(*ws), u.nav.pickOf(st, id), done, invalidate)
 	u.review.selPath, u.review.agentState = file, agentStateOf(st, ws)
+	u.review.extras = []lineExtra{u.ciCallout}
 	u.watchViewed()
 }
 
@@ -1313,6 +1331,11 @@ func (u *ui) layoutReview(gtx gl.Context, st *model.State) {
 		u.review.agentState = s
 		u.review.reload()
 	}
+	invalidate := u.invalidate
+	if invalidate == nil {
+		invalidate = func() {}
+	}
+	u.review.ci.watch(st, u.review.ws, u.review.dir, gtx.Now, invalidate)
 	u.dropLost()
 	u.drawReview(gtx, st)
 	u.drawBases(gtx, st)
