@@ -563,3 +563,126 @@ func TestCouncilLineShots(t *testing.T) {
 		f.Close()
 	}
 }
+
+type councilSittingBackend struct {
+	*FakeBackend
+	snap session.Snapshot
+}
+
+func (b councilSittingBackend) Chat(string) (session.Snapshot, bool) { return b.snap, true }
+
+// TestCouncilSittingDocShot draws the full 1280x800 window while a council sits
+// into $PITWALL_RENDER_DIR/docs-council-sitting-dark.png.
+func TestCouncilSittingDocShot(t *testing.T) {
+	dir := os.Getenv("PITWALL_RENDER_DIR")
+	if dir == "" {
+		t.Skip("PITWALL_RENDER_DIR is not set")
+	}
+	now := time.Date(2026, 12, 18, 16, 22, 0, 0, time.UTC)
+	started := now.Add(-14 * time.Second)
+	turn := "t1"
+	reply := "| Finding | Status |\n| --- | --- |\n" +
+		"| `fetch` has no timeout and thrown errors aren't caught | Confirmed in `deliver.ts` |\n" +
+		"| Delivery id isn't sent | Confirmed, `row.id` is never used |\n" +
+		"| Postgres over Redis, `next_attempt_at`, leased claim | Can't verify. Only `deliver.ts` is tracked |\n\n" +
+		"If you say go, I'll make these changes:\n\n" +
+		"- `deliver.ts`: add a 10s timeout, treat thrown errors like a non-OK response, send a `webhook-id` header.\n" +
+		"- `next_attempt_at.sql`: add the nullable column and partial index on `deliveries`.\n" +
+		"- `claim.sql`: claim 10 rows with `for update skip locked` and a 5 minute lease.\n" +
+		"- `deliver.test.ts`: cover the timeout and error paths.\n\n" +
+		"Should due retries queue in Postgres on the delivery row, or in a Redis stream?"
+	modelName := "claude-sonnet-5-5"
+	snap := session.Snapshot{
+		SessionID:    "c1",
+		Provider:     model.ProviderClaude,
+		Model:        &modelName,
+		SessionState: session.StateReady,
+		Content: []session.Item{
+			{ID: "p1", Kind: session.KindUserPrompt, Text: "Audit deliver.ts and propose the due-retries queue design.", TurnID: &turn, CreatedAt: now.Add(-3 * time.Minute).Format(time.RFC3339Nano)},
+			{ID: "a1", Kind: session.KindAssistantText, Text: reply, TurnID: &turn, CreatedAt: now.Add(-2 * time.Minute).Format(time.RFC3339Nano)},
+		},
+		Turns: []session.TurnSummary{{ID: turn, State: session.TurnCompleted}},
+	}
+	fb := NewFakeBackend()
+	fb.st.Sessions = []model.Session{{ID: "s1", Name: "acme", UsedAt: now, Order: []string{"w-sh", "wc"}}}
+	fb.st.Projects = nil
+	fb.st.Workspaces = []model.Workspace{
+		{ID: "w-sh", SessionID: "s1", Name: "api-server", NameSet: true, Path: "~/src/api", UpdatedAt: now.Add(-10 * time.Minute),
+			Tabs: []model.Tab{{ID: "ts", Layout: layout.Leaf("ps")}}, ActiveTab: "ts"},
+		{ID: "wc", SessionID: "s1", Name: "retries", NameSet: true, Path: "~/src/api", Branch: "retries", Chat: "c1", UpdatedAt: now,
+			Tabs: []model.Tab{{ID: "tc", Layout: layout.Leaf("pc")}}, ActiveTab: "tc",
+			Council: &model.Council{
+				Question: "Should due retries queue in Postgres on the delivery row, or in a Redis stream?",
+				Phase:    model.CouncilAnswers, Rounds: 2, Chair: "Sage", Started: started,
+				Seats: []model.CouncilSeat{
+					{Name: "Sage", Provider: model.ProviderClaude, State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: started}}},
+					{Name: "Sol", Provider: model.ProviderCodex, State: model.SeatSatOut, Reason: "weekly usage 90%, over the 85% line"},
+					{Name: "Quill", Provider: model.ProviderClaude, State: model.SeatWriting, Turns: []model.CouncilTurn{{Round: 1, Started: started}}},
+				},
+			}},
+		{ID: "wc1", SessionID: "s1", Parent: "wc", Name: "deliver.ts due retries queue", NameSet: true, Path: "~/src/api", Branch: "retries", UpdatedAt: now},
+		{ID: "wc2", SessionID: "s1", Parent: "wc", Name: "Sage (seat 1)", NameSet: true, Path: "~/src/api", Branch: "retries", UpdatedAt: now},
+		{ID: "wc3", SessionID: "s1", Parent: "wc", Name: "Quill (seat 3)", NameSet: true, Path: "~/src/api", Branch: "retries", UpdatedAt: now},
+	}
+	fb.st.Chats = []model.Chat{{ID: "c1", WorkspaceID: "wc", Provider: model.ProviderClaude, State: session.StateReady, Title: "retries", Model: "claude-sonnet-5-5"}}
+	fb.st.Panes = []model.Pane{
+		{ID: "ps", WorkspaceID: "w-sh"},
+		{ID: "pc", WorkspaceID: "wc", Provider: model.ProviderClaude},
+		{ID: "pc1", WorkspaceID: "wc1", Provider: model.ProviderClaude},
+		{ID: "pc2", WorkspaceID: "wc2", Provider: model.ProviderClaude},
+		{ID: "pc3", WorkspaceID: "wc3", Provider: model.ProviderClaude},
+	}
+	fb.st.Activities = []model.Activity{
+		{PaneID: "pc", WorkspaceID: "wc", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
+		{PaneID: "pc1", WorkspaceID: "wc1", Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: now},
+		{PaneID: "pc2", WorkspaceID: "wc2", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
+		{PaneID: "pc3", WorkspaceID: "wc3", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now},
+	}
+
+	b := councilSittingBackend{FakeBackend: fb, snap: snap}
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelOpen: true}}
+	u.cfg.Font.UISize, u.cfg.Font.ChatSize = 13, 13
+	u.cfg.Sidebar.MachineLoad = config.MachineLoadOff
+	st := b.State()
+	u.nav.sync(&st)
+	u.nav.selectWorkspace(&st, "wc", "")
+	u.openCouncil(&st, "wc")
+
+	size := image.Pt(1280, 800)
+	win, err := headless.NewWindow(size.X, size.Y)
+	if err != nil {
+		t.Skip("no headless GPU:", err)
+	}
+	defer win.Release()
+	var r input.Router
+	var ops op.Ops
+	at := now
+	for i := range 6 {
+		if i == 2 {
+			u.openCouncil(&st, "wc")
+		}
+		at = at.Add(200 * time.Millisecond)
+		ops.Reset()
+		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(size), Now: at}
+		u.layout(gtx)
+		r.Frame(&ops)
+	}
+	if u.panel.view.View() != panel.ViewCouncil {
+		t.Fatalf("council view = %q, want %q", u.panel.view.View(), panel.ViewCouncil)
+	}
+	if err := win.Frame(&ops); err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rectangle{Max: size})
+	if err := win.Screenshot(img); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, "docs-council-sitting-dark.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+}
