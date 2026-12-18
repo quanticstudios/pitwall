@@ -1221,7 +1221,7 @@ percent at which a seat sits out.
 <img src="media/council-dark.webp" alt="The Council tab's three views, dark theme: Ask the council with the question, context chips, three seats (Fable, Astra, Neon) with their weekly limits and the rounds; Rebuttals in round 2 with the phase bar, position table showing Sol moved to Postgres row while Neon writes, and recent replies; Verdict queued for Claude with Fable's verdict card, Copy button and the final 3-of-3 board" width="900">
 <img src="media/council-light.webp" alt="The same three Council views in the light theme" width="900">
 
-<img src="media/council-sitting-dark.webp" alt="The window while a council sits: the tab's row shows a Council 0/2 chip and the chat shows The council is sitting, round 1 of 2" width="900">
+<img src="media/council-sitting-dark.webp" alt="The window while a council sits: the tab's row shows a Council 0/2 chip, the chat bar lists each seat's state and elapsed time, and the Council panel shows round 1 of 2 with Sage and Quill thinking and Sol sat out" width="900">
 
 <img src="media/council-settings-dark.webp" alt="Settings, Council: three seats in order, the chair, rounds, send the verdict and sit out at 85 percent" width="640">
 
@@ -1794,7 +1794,7 @@ and when a report goes.
 
 ### Forms
 
-<img src="media/form-dark.webp" alt="A form over a tab: a title, a line of text, a radio choice of environment, checkboxes of who to tell, a release note field and Deploy and Not now buttons; the tab's row in the sidebar reads Input" width="800">
+<img src="media/form-dark.webp" alt="A form over a tab: a title, a line of text, a radio choice of environment, checkboxes of who to tell, a release note field and Deploy and Not now buttons; the tab's row in the sidebar shows it waiting on you" width="800">
 
 `pitwall form` shows the user a form or a small dashboard in a panel over the
 calling pane's tab. A script or an agent asks with it the way it would ask in
@@ -2335,7 +2335,7 @@ first such port, `:3010`, before the PR chip. Click it to open the tab's
 named URL, such as `http://fix-login.web-app.localhost:7778`. The hover card
 lists every open port and has a link to the named URL.
 
-<img src="media/dev-server-names.png" alt="The worktree's hover card and Changes view show its named dev server URL" width="1000">
+<img src="media/dev-server-names.png" alt="The worktree tab's :3010 chip and hover card show its open port and named dev server URL" width="1000">
 
 The daemon's HTTP proxy listens only on `127.0.0.1:7778`. Port 7778 is beside
 the phone page's default 7777 and needs no administrator privileges.
