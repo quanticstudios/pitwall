@@ -210,10 +210,28 @@ func isNotice(row []vt.Cell) bool {
 // of a wide character and the blank cells at the end left out, so it
 // lines up rune for rune with rowText.
 func rowCellsFrom(g vt.Grid, y, n int) []vt.Cell {
-	var out []vt.Cell
-	for x := range g.Cols {
-		c := g.At(x, y)
+	row := g.Cells[y*g.Cols : (y+1)*g.Cols]
+	// why: a row is copied once at its size; growing it by append cost about twice that.
+	size, kept, skip := 0, 0, n
+	for _, c := range row {
 		switch {
+		case c.Width == 0:
+		case skip > 0:
+			skip--
+		default:
+			if kept++; c.Content != "" && c.Content != " " {
+				size = kept
+			}
+		}
+	}
+	if size == 0 {
+		return nil
+	}
+	out := make([]vt.Cell, 0, size)
+	for _, c := range row {
+		switch {
+		case len(out) == size:
+			return out
 		case c.Width == 0:
 			continue
 		case n > 0:
@@ -223,9 +241,6 @@ func rowCellsFrom(g vt.Grid, y, n int) []vt.Cell {
 			c.Content = " "
 		}
 		out = append(out, c)
-	}
-	for len(out) > 0 && out[len(out)-1].Content == " " {
-		out = out[:len(out)-1]
 	}
 	return out
 }

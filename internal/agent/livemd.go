@@ -327,7 +327,8 @@ type line struct {
 	quote   bool
 	heading int // its level; -1 for one Codex draws with its #s
 	cells   []vt.Cell
-	last    string // the text of the last row it was read from
+	more    [][]vt.Cell // the rows the TUI wrapped it into after the first, to join to cells
+	last    string      // the text of the last row it was read from
 }
 
 // proseRows is seg, a run of prose rows, as markdown, and whether it ends
@@ -359,14 +360,26 @@ func proseRows(p model.Provider, seg [][]vt.Cell, width int, inList bool) (strin
 		if n := len(lines); n > 0 && l.mark == "" && l.heading == 0 && lines[n-1].heading == 0 && l.quote == lines[n-1].quote &&
 			wraps(lines[n-1].last, cellText(l.cells), width) {
 			prev := &lines[n-1]
-			prev.cells = appendJoin(prev.cells, l.cells) // in place once it owns its cells
+			prev.more = append(prev.more, l.cells)
 			prev.last = t
 			continue
 		}
-		// why: cells is a window on the caller's rows; clipped, the first
-		// join copies it instead of writing over the cells after it.
-		l.cells = slices.Clip(l.cells)
 		lines = append(lines, l)
+	}
+	// why: a line's rows join into one array sized for all of them, not one grown row by row.
+	for i, l := range lines {
+		if len(l.more) == 0 {
+			continue // cells stays a window on the caller's row, which nothing writes to
+		}
+		size := len(l.cells)
+		for _, m := range l.more {
+			size += 1 + len(m)
+		}
+		cells := append(make([]vt.Cell, 0, size), l.cells...)
+		for _, m := range l.more {
+			cells = appendJoin(cells, m)
+		}
+		lines[i].cells = cells
 	}
 	out := make([]string, len(lines))
 	for i, l := range lines {
