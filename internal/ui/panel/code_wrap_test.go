@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gioui.org/gpu/headless"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -93,4 +94,44 @@ func TestCodeBlockShot(t *testing.T) {
 		png.Encode(f, img)
 		f.Close()
 	}
+}
+
+// TestScrollShot draws a chat scrolled up while an approval waits: the
+// scrollbar and the amber pill, into PITWALL_UX1C_SHOTS when it is set.
+func TestScrollShot(t *testing.T) {
+	dir := os.Getenv("PITWALL_UX1C_SHOTS")
+	if dir == "" {
+		t.Skip("PITWALL_UX1C_SHOTS not set")
+	}
+	const w, h = 900, 500
+	win, err := headless.NewWindow(w, h)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer win.Release()
+	s := longChat(120)
+	tr := &Transcript{Width: 600}
+	var ops op.Ops
+	for i := range 5 {
+		if i == 2 {
+			tr.page(key.NameHome, h)
+			tr.page(key.NamePageDown, h)
+		}
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(w, h)), Now: time.Now()}
+		tr.Layout(gtx, theme.Dark(), s, false)
+		if err := win.Frame(&ops); err != nil {
+			t.Fatal(err)
+		}
+	}
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	if err := win.Screenshot(img); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, "scrolled.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	png.Encode(f, img)
+	f.Close()
 }
