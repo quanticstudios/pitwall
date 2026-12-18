@@ -36,9 +36,11 @@ func (u *ui) markSeen(st *model.State) {
 		f = u.nav.peek // what the window shows on top
 	}
 	see := f != u.focusSent
+	u.seenLocal = seenKey{}
 	if i := slices.IndexFunc(st.Activities, func(a model.Activity) bool { return f != "" && a.PaneID == f && a.Unseen }); i >= 0 {
 		st.Activities = slices.Clone(st.Activities) // the backend's slice is shared
 		st.Activities[i].Unseen = false
+		u.seenLocal = seenKey{f, st.Activities[i].UpdatedAt}
 		if u.seeSent == nil {
 			u.seeSent = map[string]time.Time{}
 		}
@@ -50,6 +52,12 @@ func (u *ui) markSeen(st *model.State) {
 	if see && u.send(proto.SeePane{Pane: f}) {
 		u.focusSent = f
 	}
+}
+
+// seenKey is an activity by its pane and UpdatedAt.
+type seenKey struct {
+	pane string
+	at   time.Time
 }
 
 // writeClipboard puts the text of an OSC 52 write on the clipboard, once

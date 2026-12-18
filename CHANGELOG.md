@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- Sidebar: the Inbox view keeps its sections between frames and sorts them again only when the state, the working shelf, a snooze end or a usage-limit reset changes them, which saves about 135 KB and 216 allocations per idle frame. (ENG-3926)
+
 ## v0.6.3
 
 - Launching `pitwall` to raise an existing window no longer starts the system font scan when a custom `font.ui_family`, `font.mono_family` or `font.mono_fallback` is configured, preventing an early exit from truncating the font index cache. (ENG-3925)

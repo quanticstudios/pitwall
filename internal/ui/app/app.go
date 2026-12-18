@@ -339,14 +339,18 @@ type ui struct {
 	sidebarRev   uint64
 	lastStateVer uint64
 	lastHostSig  uint64
-	needYou      int
-	needYouRev   uint64
-	needYouAt    time.Time
-	panes        map[string]*paneUI
-	open         widget.Clickable // empty-state button
-	modal        modal
-	modeTag      int // holds key focus in tab mode, so typed text skips the pane
-	closeTag     int // a press anywhere closes a pinned switcher
+	// seenLocal is the activity markSeen cleared Unseen on this frame ahead
+	// of the daemon, by pane and UpdatedAt; lastSeenLocal is the one the
+	// sidebar's Rev was last raised for.
+	seenLocal, lastSeenLocal seenKey
+	needYou                  int
+	needYouRev               uint64
+	needYouAt                time.Time
+	panes                    map[string]*paneUI
+	open                     widget.Clickable // empty-state button
+	modal                    modal
+	modeTag                  int // holds key focus in tab mode, so typed text skips the pane
+	closeTag                 int // a press anywhere closes a pinned switcher
 
 	forms     map[string]*formUI // pitwall form's forms, by id, see form.go
 	formFocus string             // the form that last took the keys
@@ -1205,9 +1209,10 @@ func (u *ui) syncSidebarRev(st *model.State) {
 		return
 	}
 	hsig := hostsSig(u.hosts)
-	if u.sidebarRev == 0 || st.Version != u.lastStateVer || hsig != u.lastHostSig {
+	// why: markSeen changes st without a new Version, and the sidebar caches by Rev.
+	if u.sidebarRev == 0 || st.Version != u.lastStateVer || hsig != u.lastHostSig || u.seenLocal != u.lastSeenLocal {
 		u.sidebarRev++
-		u.lastStateVer, u.lastHostSig = st.Version, hsig
+		u.lastStateVer, u.lastHostSig, u.lastSeenLocal = st.Version, hsig, u.seenLocal
 	}
 	u.sidebar.Rev = u.sidebarRev
 }
