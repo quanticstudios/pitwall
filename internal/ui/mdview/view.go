@@ -94,19 +94,26 @@ type View struct {
 	failed  string
 
 	// The UI goroutine's alone.
-	d        Doc
-	docGen   int // the gen d shows
-	heights  []int
-	measured measure
-	closeBtn widget.Clickable
-	backBtn  widget.Clickable
-	tag      int // takes the reader's keys and presses
-	focus    bool
-	scr      gesture.Scroll
-	bar      int    // the scrollbar's strip
-	scratch  op.Ops // measures block heights
-	viewH    int
+	d         Doc
+	docGen    int // the gen d shows
+	heights   []int
+	measured  measure
+	closeBtn  widget.Clickable
+	backBtn   widget.Clickable
+	tag       int // takes the reader's keys and presses
+	focus     bool
+	scr       gesture.Scroll
+	bar       int    // the scrollbar's strip
+	grab      int    // where on the scrollbar's thumb the pointer took it
+	scratch   op.Ops // measures block heights
+	viewH     int
+	foldPath  string    // the file v.d's folds were toggled in
+	noteShown string    // the note noteAt is for
+	noteAt    time.Time // when the header first showed noteShown
 }
+
+// noteFor is how long the header shows why a link did not open.
+const noteFor = 5 * time.Second
 
 type entry struct {
 	path   string
@@ -469,12 +476,20 @@ func (v *View) Keys(gtx gl.Context) {
 	}
 	// why: Gio gives key focus only to a tag with a FocusFilter.
 	filters := []event.Filter{key.FocusFilter{Target: &v.tag}, key.Filter{Name: key.NameEscape}}
-	for _, n := range []key.Name{"J", "K", key.NameUpArrow, key.NameDownArrow, key.NamePageUp, key.NamePageDown, key.NameHome, key.NameEnd, key.NameDeleteBackward} {
-		filters = append(filters, key.Filter{Focus: &v.tag, Name: n})
+	// The text a drag selected has the focus, for its Ctrl+C; the
+	// reader's keys still scroll, Shift+arrows still select.
+	tags := []event.Tag{&v.tag}
+	if v.d.focused != nil {
+		tags = append(tags, v.d.focused)
 	}
-	filters = append(filters,
-		key.Filter{Focus: &v.tag, Name: key.NameSpace, Optional: key.ModShift},
-		key.Filter{Focus: &v.tag, Name: "G", Optional: key.ModShift})
+	for _, tag := range tags {
+		for _, n := range []key.Name{"J", "K", key.NameUpArrow, key.NameDownArrow, key.NamePageUp, key.NamePageDown, key.NameHome, key.NameEnd, key.NameDeleteBackward} {
+			filters = append(filters, key.Filter{Focus: tag, Name: n})
+		}
+		filters = append(filters,
+			key.Filter{Focus: tag, Name: key.NameSpace, Optional: key.ModShift},
+			key.Filter{Focus: tag, Name: "G", Optional: key.ModShift})
+	}
 	line := gtx.Dp(40)
 	page := max(v.viewH-gtx.Dp(48), line)
 	for {
@@ -527,6 +542,7 @@ func (v *View) Layout(gtx gl.Context, th *theme.Theme) {
 	size := gtx.Constraints.Max
 	paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: size}.Op())
 	hh := gtx.Dp(44)
+	v.d.Select = true // a mouse: a drag selects, the wheel scrolls
 	v.body(gtx, th, image.Rect(0, hh+1, size.X, size.Y))
 	v.header(gtx, th, image.Rect(0, 0, size.X, hh))
 	if !v.on {
@@ -587,7 +603,14 @@ func (v *View) header(gtx gl.Context, th *theme.Theme, r image.Rectangle) {
 	maxX := r.Max.X - 2*pad - cd.Size.X
 	name, dir := filepath.Base(v.path), tildeDir(filepath.Dir(v.path))
 	x += label(gtx, th, image.Pt(x, r.Min.Y), r.Dy(), maxX-x, semibold(th.UIFont), th.Sp(theme.Large), th.Fg, name) + gtx.Dp(theme.SpaceS)
+	if v.note != "" && v.note != v.noteShown {
+		v.noteShown, v.noteAt = v.note, gtx.Now
+	}
+	if v.note != "" && gtx.Now.Sub(v.noteAt) >= noteFor {
+		v.note, v.noteShown = "", "" // the same note again shows again
+	}
 	if v.note != "" {
+		gtx.Execute(op.InvalidateCmd{At: v.noteAt.Add(noteFor)})
 		label(gtx, th, image.Pt(x, r.Min.Y), r.Dy(), maxX-x, th.UIFont, th.Sp(theme.Body), th.Red, v.note)
 	} else {
 		label(gtx, th, image.Pt(x, r.Min.Y), r.Dy(), maxX-x, th.UIFont, th.Sp(theme.Body), th.TextQuiet, dir)
@@ -640,6 +663,7 @@ func (v *View) Body(gtx gl.Context, th *theme.Theme) {
 	}
 	size := gtx.Constraints.Max
 	paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: size}.Op())
+	v.d.Select = false // a phone: a drag scrolls
 	v.body(gtx, th, image.Rectangle{Max: size})
 	if v.moved {
 		v.moved = false
@@ -652,8 +676,12 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 	doc, gen, imgGen, loading, failed := v.doc, v.gen, v.imgGen, v.loading, v.failed
 	v.mu.Unlock()
 	if v.docGen != gen || v.d.Picture == nil {
+		open := v.d.open
 		v.d.Set(doc)
-		v.d.Follow, v.d.Picture, v.docGen = v.follow, v.pic, gen
+		if v.foldPath == v.path {
+			v.d.open = open // a reload keeps the folds as the reader left them
+		}
+		v.d.Follow, v.d.Picture, v.docGen, v.foldPath = v.follow, v.pic, gen, v.path
 	}
 	v.d.Size, v.d.NoteSize = v.Size, v.NoteSize
 	v.d.prep(gtx, th)
@@ -689,18 +717,35 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 			v.heights = append(v.heights, v.d.Block(mgtx, th, i).Size.Y)
 		}
 	}
-	ys := make([]int, len(doc)+1) // each block's top in the document
-	y := top
-	for i := range doc {
-		ys[i] = y
-		y += v.heights[i] + gap(doc, i, body)
+	if v.anchor != "" {
+		found := false
+		for i := range doc {
+			if doc[i].Kind == Heading && doc[i].Slug == strings.ToLower(v.anchor) {
+				v.d.reveal(i)
+				found = true
+				break
+			}
+		}
+		if !found {
+			v.note, v.anchor = "No heading #"+v.anchor+" in "+filepath.Base(v.path), ""
+		}
 	}
-	ys[len(doc)] = y
+	shown := v.d.shown()
+	ys := make([]int, len(doc)+1) // each shown block's top in the document
+	y := top
+	for k, i := range shown {
+		next := -1
+		if k+1 < len(shown) {
+			next = shown[k+1]
+		}
+		ys[i] = y
+		y += v.heights[i] + gap(doc, i, next, body)
+	}
 	total := y + bottom
 	v.viewH = area.Dy()
 	maxScroll := max(total-area.Dy(), 0)
 	if v.anchor != "" {
-		for i := range doc {
+		for _, i := range shown {
 			if doc[i].Kind == Heading && doc[i].Slug == strings.ToLower(v.anchor) {
 				v.scroll = ys[i] - top
 				break
@@ -725,23 +770,62 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 	}
 	event.Op(gtx.Ops, &v.tag)
 
-	for i := range doc {
+	had := v.d.focused
+	v.d.focused, v.d.hover = nil, ""
+	for k, i := range shown {
 		y := area.Min.Y + ys[i] - v.scroll
-		next := area.Min.Y + ys[i+1] - v.scroll
+		ni, next := -1, area.Min.Y+total-bottom-v.scroll
+		if k+1 < len(shown) {
+			ni = shown[k+1]
+			next = area.Min.Y + ys[ni] - v.scroll
+		}
 		if next < area.Min.Y || y > area.Max.Y {
 			continue
 		}
-		v.d.bars(gtx, th, i, image.Pt(x0, y), v.heights[i], next-y)
+		v.d.bars(gtx, th, i, ni, image.Pt(x0, y), v.heights[i], next-y)
+		v.d.below = area.Max.Y - y
 		t := op.Offset(image.Pt(x0, y)).Push(gtx.Ops)
 		bgtx := gtx
 		bgtx.Constraints = gl.Constraints{Max: image.Pt(col, 1<<24)}
 		v.d.Block(bgtx, th, i)
 		t.Pop()
 	}
+	if had != nil && v.d.focused == nil {
+		// why: the text that had the focus scrolled away or lost it;
+		// the reader takes it back so its keys keep working.
+		gtx.Execute(key.FocusCmd{Tag: &v.tag})
+	}
 	if len(doc) == 0 {
 		label(gtx, th, image.Pt(x0, area.Min.Y+top), body*2, col, th.UIFont, v.d.size(th), th.TextQuiet, "This file is empty.")
 	}
 	v.scrollbar(gtx, th, area, total, maxScroll)
+	v.linkBar(gtx, th, area)
+}
+
+// linkBar shows the link under the pointer at the area's bottom left, as
+// a browser's status bar does.
+func (v *View) linkBar(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
+	if v.d.hover == "" {
+		return
+	}
+	pad := image.Pt(gtx.Dp(theme.SpaceS), gtx.Dp(theme.SpaceXS))
+	maxW := area.Dx()*2/3 - 2*pad.X
+	if maxW <= 0 {
+		return
+	}
+	lg := gtx
+	lg.Constraints = gl.Constraints{Max: image.Pt(maxW, 1<<20)}
+	m := op.Record(gtx.Ops)
+	dl := widget.Label{MaxLines: 1, Truncator: "…"}.Layout(lg, th.Shaper, th.UIFont, th.Sp(theme.Small), v.d.hover, colorCall(gtx, th.TextQuiet))
+	call := m.Stop()
+	box := dl.Size.Add(pad.Mul(2))
+	in := gtx.Dp(theme.SpaceXS)
+	t := op.Offset(image.Pt(area.Min.X+in, area.Max.Y-in-box.Y)).Push(gtx.Ops)
+	kit.Surface(gtx, image.Rectangle{Max: box}, gtx.Dp(theme.RadiusControl), kit.Floating, th.BorderStrong, th.SurfaceElevated)
+	lt := op.Offset(pad).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	lt.Pop()
+	t.Pop()
 }
 
 func (v *View) scrollbar(gtx gl.Context, th *theme.Theme, area image.Rectangle, total, maxScroll int) {
@@ -759,8 +843,15 @@ func (v *View) scrollbar(gtx gl.Context, th *theme.Theme, area image.Rectangle, 
 			break
 		}
 		if e, ok := ev.(pointer.Event); ok {
-			p := int(e.Position.Y) - area.Min.Y - in - thumb/2
-			v.scroll = min(max(p*maxScroll/free, 0), maxScroll)
+			py := int(e.Position.Y) - area.Min.Y - in
+			if e.Kind == pointer.Press {
+				// as Sideways: a press on the thumb keeps its place under the pointer
+				v.grab = thumb / 2
+				if at := py - free*v.scroll/maxScroll; at >= 0 && at < thumb {
+					v.grab = at
+				}
+			}
+			v.scroll = min(max((py-v.grab)*maxScroll/free, 0), maxScroll)
 		}
 	}
 	top := area.Min.Y + in + free*v.scroll/maxScroll
@@ -786,13 +877,19 @@ func (v *View) follow(link string) {
 		return
 	}
 	if !strings.Contains(link, ":") {
-		if !home {
-			return // a file beside this one, on the computer
-		}
 		p, _, _ := strings.Cut(link, "#")
+		if !home {
+			v.note = filepath.Base(p) + " is on the computer; only markdown files open here"
+			return
+		}
 		link = FileURL(Resolve(p, dir))
 	}
-	if openable(link) && v.OpenURL != nil {
+	if !openable(link) {
+		scheme, _, _ := strings.Cut(link, ":")
+		v.note = "The reader does not open " + scheme + ": links"
+		return
+	}
+	if v.OpenURL != nil {
 		v.OpenURL(link)
 	}
 }
