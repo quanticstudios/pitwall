@@ -150,6 +150,8 @@ type reviewView struct {
 	openViewed map[string]string
 	// extras hang blocks under the diff's lines; see lineExtra.
 	extras []lineExtra
+	// ci is the pull request's CI annotations, one of the extras.
+	ci reviewCI
 
 	fileList, diffList gl.List
 	fileClick          map[string]*widget.Clickable
@@ -1000,6 +1002,7 @@ func (u *ui) openReview(st *model.State, id, file string) {
 	done := as == model.StateCompleted || as == model.StatePROpen
 	u.review.show(id, st.LivePath(*ws), u.nav.pickOf(st, id), done, invalidate)
 	u.review.selPath, u.review.agentState = file, agentStateOf(st, ws)
+	u.review.extras = []lineExtra{u.ciCallout}
 	u.watchViewed()
 }
 
@@ -1312,6 +1315,13 @@ func (u *ui) layoutReview(gtx gl.Context, st *model.State) {
 	if s := agentStateOf(st, findWorkspace(st, u.review.ws)); s != u.review.agentState {
 		u.review.agentState = s
 		u.review.reload()
+	}
+	invalidate := u.invalidate
+	if invalidate == nil {
+		invalidate = func() {}
+	}
+	if at := u.review.ci.watch(st, u.review.ws, u.review.dir, gtx.Now, invalidate); !at.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: at})
 	}
 	u.dropLost()
 	u.drawReview(gtx, st)

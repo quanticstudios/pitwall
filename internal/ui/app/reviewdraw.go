@@ -50,6 +50,7 @@ func (u *ui) drawReview(gtx gl.Context, st *model.State) {
 	r.findJump(files)
 
 	headH := u.reviewHeader(gtx, st, files, base, root)
+	headH += u.reviewCIBanner(gtx, st, files, headH)
 	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, headH), Max: image.Pt(size.X, headH+1)}.Op())
 	body := image.Rect(0, headH+1, size.X, size.Y)
 	state, line := reviewBlank(errText, loaded, len(files), base)
