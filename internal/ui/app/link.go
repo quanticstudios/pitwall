@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op/clip"
@@ -124,6 +125,26 @@ func (u *ui) layoutLink(gtx gl.Context, st *model.State, l Link) {
 	for u.linkLater.Clicked(gtx) {
 		u.quit = true
 	}
+	// The dialog holds the keys: Enter tries again while down; a restart,
+	// which can stop programs, takes a click.
+	for {
+		ev, ok := gtx.Event(key.FocusFilter{Target: &u.linkBackdrop}, key.Filter{Focus: &u.linkBackdrop, Name: key.NameReturn}, key.Filter{Focus: &u.linkBackdrop, Name: key.NameEnter},
+			key.Filter{Focus: &u.linkBackdrop, Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press && e.Name != key.NameEscape && l.State == LinkDown {
+			lk.Reconnect()
+		}
+	}
+	for u.linkCopy.Clicked(gtx) {
+		if l.Login != nil {
+			u.copyText(gtx, l.Login.Command, image.Rectangle{Max: gtx.Constraints.Max})
+		}
+	}
+	if !gtx.Focused(&u.linkBackdrop) && focusedOf(gtx, &u.linkOK, &u.linkLater, &u.linkLogin, &u.linkCopy) == nil {
+		gtx.Execute(key.FocusCmd{Tag: &u.linkBackdrop})
+	}
 
 	th := u.th
 	title, body, ok, later := "Disconnected from pitwall's background service.", "", "Reconnect", ""
@@ -177,7 +198,14 @@ func (u *ui) layoutLink(gtx gl.Context, st *model.State, l Link) {
 	}
 	if login != nil {
 		add(func(gtx gl.Context) gl.Dimensions {
-			return para(gtx, th, th.MonoFont, th.Sp(theme.Body), th.Fg, login.Command)
+			return gl.Flex{Alignment: gl.Middle}.Layout(gtx,
+				gl.Flexed(1, func(gtx gl.Context) gl.Dimensions {
+					return para(gtx, th, th.MonoFont, th.Sp(theme.Body), th.Fg, login.Command)
+				}),
+				gl.Rigid(gl.Spacer{Width: 8}.Layout),
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+					return kit.Button(gtx, th, &u.linkCopy, kit.Secondary, kit.Small, "Copy")
+				}))
 		})
 		if login.URL != "" {
 			add(func(gtx gl.Context) gl.Dimensions {

@@ -163,6 +163,7 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 	for {
 		ev, ok := gtx.Event(
 			pointer.Filter{Target: &m.backdrop, Kinds: pointer.Press},
+			key.FocusFilter{Target: &m.backdrop}, // else Gio drops the focus the dialog gives it
 			key.Filter{Focus: &m.backdrop, Name: key.NameEscape},
 			key.Filter{Focus: &m.backdrop, Name: key.NameReturn},
 			key.Filter{Focus: &m.backdrop, Name: key.NameEnter},
@@ -581,7 +582,14 @@ func (u *ui) buttonRow(gtx gl.Context, bs ...dialogButton) gl.Dimensions {
 		u.modal.stop(bs[len(bs)-1-i].c) // left to right
 	}
 	for i, b := range bs {
-		ws[i] = func(gtx gl.Context) gl.Dimensions { return kit.Button(gtx, u.th, b.c, b.kind, kit.Large, b.text) }
+		ws[i] = func(gtx gl.Context) gl.Dimensions {
+			d := kit.Button(gtx, u.th, b.c, b.kind, kit.Large, b.text)
+			if gtx.Focused(b.c) {
+				// The button's own ring falls outside its clip; draw it here.
+				kit.FocusRing(gtx, u.th, image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusControl))
+			}
+			return d
+		}
 	}
 	return kit.Row(gtx, theme.SpaceS, ws...)
 }

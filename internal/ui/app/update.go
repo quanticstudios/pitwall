@@ -61,7 +61,7 @@ type updater struct {
 	mu   sync.Mutex
 	rel  update.Release // the newer release, Tag "" while there is none
 	step string         // "", updating, updated or updateFailed
-	note string         // why HandOff failed, for the notice box once
+	note string         // why the install or HandOff failed, for the notice box once
 	poke chan struct{}  // focus regained; made by watch
 }
 
@@ -173,7 +173,7 @@ func (up *updater) click(session, workspace string, invalidate func()) (relaunch
 		up.mu.Lock()
 		if err != nil {
 			log.Printf("update to %s: %q", rel.Tag, err)
-			up.step = updateFailed
+			up.step, up.note = updateFailed, fmt.Sprintf("Updating to %s failed: %v", rel.Tag, err)
 		} else {
 			log.Printf("update: installed %s", rel.Tag)
 			up.step, up.note = updated, note

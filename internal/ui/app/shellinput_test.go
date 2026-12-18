@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"image"
 	"os"
 	"path/filepath"
@@ -15,7 +16,9 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -31,7 +34,12 @@ type routerUI struct {
 
 func newRouterUI(t *testing.T) *routerUI {
 	b := NewFakeBackend()
-	h := &routerUI{t: t, b: b, u: &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide}}}
+	return newRouterUIOn(t, b, b)
+}
+
+// newRouterUIOn is newRouterUI on backend ab, which wraps fake.
+func newRouterUIOn(t *testing.T, ab Backend, fake *FakeBackend) *routerUI {
+	h := &routerUI{t: t, b: fake, u: &ui{b: ab, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide}}}
 	h.frame()
 	h.frame()
 	return h
@@ -257,5 +265,113 @@ func TestTaskKeysAfterClick(t *testing.T) {
 	h.frame()
 	if got := sentOf[proto.NewTask](h.b); len(got) != 1 || h.u.modal.kind != modalNone {
 		t.Fatalf("Ctrl+Enter on a focused checkbox: %d tasks, dialog %v", len(got), h.u.modal.kind)
+	}
+}
+
+// TestOfflineHoldsKeys: while the connection is down its dialog holds
+// the keys. No shortcut runs behind it and no pane gets typing; Enter
+// tries again, and Copy puts a login command on the clipboard.
+func TestOfflineHoldsKeys(t *testing.T) {
+	b := &linked{FakeBackend: NewFakeBackend(), link: Link{Epoch: 1}}
+	h := newRouterUIOn(t, b, b.FakeBackend)
+	b.link = Link{Epoch: 1, State: LinkDown, Note: "ssh: waiting on a login. Run in a shell:",
+		Login: &sidebar.Login{Reason: "ssh: waiting on a login", Command: "pitwall host login box"}}
+	h.frame()
+	h.frame()
+	if id := h.paneFocus(); id != "" {
+		t.Fatalf("pane %s holds key focus behind the disconnected dialog", id)
+	}
+	h.keys(press(tabPrefix, key.ModCtrl), up(tabPrefix, key.ModCtrl), press("L", 0), press("A", 0))
+	if h.u.nav.tabMode || h.u.nav.workspace != "w1" {
+		t.Fatalf("a shortcut ran behind the dialog: tab mode %v, at %s", h.u.nav.tabMode, h.u.nav.workspace)
+	}
+	if got := h.typed(); got != "" {
+		t.Fatalf("the pane got %q behind the dialog", got)
+	}
+	h.keys(press(key.NameReturn, 0), up(key.NameReturn, 0))
+	if b.reconnects != 1 {
+		t.Fatalf("Enter: %d reconnects, want 1", b.reconnects)
+	}
+	h.u.linkCopy.Click()
+	h.frame()
+	if _, got, ok := h.r.WriteClipboard(); !ok || string(got) != "pitwall host login box" {
+		t.Fatalf("Copy wrote %q (%v)", got, ok)
+	}
+}
+
+// TestFormEscapeAfterClick: a click on a form's option focuses its card,
+// where Escape still cancels the form.
+func TestFormEscapeAfterClick(t *testing.T) {
+	h := newRouterUI(t)
+	h.b.AddForm(model.Form{ID: "f", WorkspaceID: h.u.nav.workspace, PaneID: h.u.nav.focused(), Spec: askForm, Waits: true})
+	h.frame()
+	h.frame()
+	fu := h.u.forms["f"]
+	h.focus(&fu.card)
+	if !h.r.Source().Focused(&fu.card) {
+		t.Fatal("the form's card did not keep focus")
+	}
+	h.keys(press(key.NameEscape, 0))
+	if got := sentOf[proto.FormAnswer](h.b); len(got) != 1 || !got[0].Cancel {
+		t.Fatalf("Escape on the card sent %+v", got)
+	}
+}
+
+// failing is the fake whose Send fails with err.
+type failing struct {
+	*FakeBackend
+	err error
+}
+
+func (f *failing) Send(any) error { return f.err }
+
+// TestSendErrorsShow: an action the daemon or a host fails shows why,
+// not only the refusals; background traffic such as a resize does not,
+// and neither does anything while the disconnected dialog explains.
+func TestSendErrorsShow(t *testing.T) {
+	u := &ui{b: &failing{FakeBackend: NewFakeBackend(), err: errors.New("host box: not connected")}, th: theme.Dark()}
+	u.send(proto.Resize{Pane: "a", Cols: 80, Rows: 24})
+	if u.sends.err != "" {
+		t.Fatalf("a resize showed %q", u.sends.err)
+	}
+	u.send(proto.RenameWorkspace{WorkspaceID: "w1", Name: "x"})
+	if u.sends.err != "host box: not connected" {
+		t.Fatalf("a failed rename showed %q", u.sends.err)
+	}
+	u.sends.err, u.offline = "", true
+	u.send(proto.RenameWorkspace{WorkspaceID: "w1", Name: "x"})
+	if u.sends.err != "" {
+		t.Fatalf("offline, a failed rename showed %q", u.sends.err)
+	}
+}
+
+// TestOfflineFits: a narrow pane on a host that went away still says so,
+// in fewer words, and keeps its Retry button.
+func TestOfflineFits(t *testing.T) {
+	width := func(n int) func(string, bool) bool {
+		return func(text string, icon bool) bool {
+			w := len(text)
+			if icon {
+				w += 2
+			}
+			return w <= n
+		}
+	}
+	for _, tc := range []struct {
+		room int
+		text string
+		icon bool
+		ok   bool
+	}{
+		{100, "Typing is off until box reconnects.", true, true},
+		{20, "box is offline.", true, true},
+		{9, "Offline", true, true},
+		{7, "Offline", false, true},
+		{6, "", false, true},
+	} {
+		text, icon := fitOffline("box", width(tc.room))
+		if text != tc.text || icon != tc.icon {
+			t.Errorf("room %d: %q icon %v, want %q icon %v", tc.room, text, icon, tc.text, tc.icon)
+		}
 	}
 }

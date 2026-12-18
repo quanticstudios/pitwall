@@ -130,7 +130,8 @@ type refusingFake struct {
 func (r refusingFake) Send(any) error { return r.err }
 
 // A refusal from a backend of several machines lands in the notice box;
-// another Send error, such as a dropped link, only goes to the log.
+// another Send error does too, unless the disconnected dialog shows: a
+// dropped link only goes to the log.
 func TestRefusalShown(t *testing.T) {
 	b := &refusingFake{hostFake: hostFake{NewFakeBackend()}, err: Refusal{Err: errors.New("box is offline")}}
 	u := &ui{b: b}
@@ -138,7 +139,7 @@ func TestRefusalShown(t *testing.T) {
 	if u.sends.err != "box is offline" {
 		t.Fatalf("notice %q", u.sends.err)
 	}
-	u.sends.err = ""
+	u.sends.err, u.offline = "", true
 	b.err = errors.New("connection lost")
 	u.send(NewTabOn{Host: "box"})
 	if u.sends.err != "" {

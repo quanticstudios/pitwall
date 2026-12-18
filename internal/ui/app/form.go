@@ -277,6 +277,7 @@ func (u *ui) formEvents(gtx gl.Context, f *model.Form, fu *formUI) (button *form
 		}
 	}
 	filters := []event.Filter{
+		key.FocusFilter{Target: &fu.card}, // else Gio drops the focus a click gives the card
 		key.Filter{Focus: &fu.card, Name: key.NameEscape},
 		key.Filter{Focus: &fu.card, Name: key.NameReturn},
 		key.Filter{Focus: &fu.card, Name: key.NameEnter},

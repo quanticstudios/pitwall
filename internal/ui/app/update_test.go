@@ -48,6 +48,9 @@ func TestUpdateButton(t *testing.T) {
 		if got := up.label(); got != c.want {
 			t.Fatalf("label = %q, want %q", got, c.want)
 		}
+		if n := up.takeNote(); c.fail != strings.Contains(n, "checksum") {
+			t.Fatalf("note %q: a failed install says why, once", n)
+		}
 	}
 	if !up.click("main", "w1", invalidate) || to != [2]string{"main", "w1"} {
 		t.Fatalf("restart did not relaunch on main/w1: %v", to)

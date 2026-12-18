@@ -431,10 +431,10 @@ type ui struct {
 
 	// The connection dialog, see layoutLink. epoch is the Link.Epoch the
 	// panes' sizes were sent for; quit is Later: close, leaving the daemon.
-	epoch                        int
-	linkOK, linkLater, linkLogin widget.Clickable
-	linkBackdrop                 int
-	relaunchTried, quit, offline bool
+	epoch                                  int
+	linkOK, linkLater, linkLogin, linkCopy widget.Clickable
+	linkBackdrop                           int
+	relaunchTried, quit, offline           bool
 
 	panel       sidePanel                    // the agent panel on the right while nav.panelOpen
 	transcripts map[string]*panel.Transcript // the chat tabs', by chat id, see chatTranscript
@@ -528,8 +528,13 @@ func (u *ui) send(msg any) bool {
 		if ok, held := sendErrs.Allow("", time.Now()); ok {
 			log.Printf("send %T: %q; %d more since the last line", msg, err, held)
 		}
+		_, typed := msg.(proto.Input)
 		if r := (Refusal{}); errors.As(err, &r) {
 			u.sendFailed(r.Error())
+		} else if !u.offline && u.link().State == LinkUp && !typed && byUser(msg) {
+			// Something the user did failed. Keys and background traffic
+			// stay out: the disconnected dialog explains a lost connection.
+			u.sendFailed(err.Error())
 		}
 	}
 	return err == nil
@@ -854,7 +859,8 @@ func (u *ui) layout(gtx gl.Context) {
 	// A dialog takes every key: none of the window's shortcuts run behind it.
 	dialog := u.modal.kind != modalNone
 	// A peek covers the page, so its keys, Escape first, are the peek's.
-	if !u.sw.open && !u.pal.open && !u.browser.open && !dialog && !u.sidebar.Focused() && u.nav.peek == "" {
+	// So does the disconnected dialog: nothing behind it would reach the daemon.
+	if !u.sw.open && !u.pal.open && !u.browser.open && !dialog && !u.offline && !u.sidebar.Focused() && u.nav.peek == "" {
 		u.settingsKeys(gtx) // before the shortcuts, so a chord being recorded is not run
 		if !u.settings.Shown() {
 			u.reader.Keys(gtx)
@@ -867,7 +873,7 @@ func (u *ui) layout(gtx gl.Context) {
 	palEdChanged := u.paletteEdUpdate(gtx, &st)
 	now := gtx.Now
 	u.nav.onKeyAction = func(st *model.State, a config.Action) any { return u.windowOp(st, a, now) }
-	for u.modal.kind == modalNone {
+	for u.modal.kind == modalNone && !u.offline {
 		u.nav.paneChatKey, u.nav.chatTextKey, u.nav.fleetKey = u.paneChatKey(&st), u.chatTextKeys(&st), u.fleetKeys(&st)
 		filters := append(u.nav.keyFilters(&st), u.popupFilters()...)
 		if u.fleetShown() && u.nav.peek != "" {
