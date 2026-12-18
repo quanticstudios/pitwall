@@ -94,6 +94,9 @@ type dragHarness struct {
 	r   input.Router
 	ops op.Ops
 	now time.Time
+	// th is built once: theme.Dark makes a new shaper, whose empty cache
+	// shaped every label again on each frame.
+	th *theme.Theme
 }
 
 func newDragHarness(t *testing.T) *dragHarness {
@@ -112,10 +115,13 @@ func newDragHarness(t *testing.T) *dragHarness {
 }
 
 func (h *dragHarness) frame() []Event {
+	if h.th == nil {
+		h.th = theme.Dark()
+	}
 	h.ops.Reset()
 	gtx := layout.Context{Ops: &h.ops, Source: h.r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Constraints: layout.Exact(image.Pt(288, 800)), Now: h.now}
-	_, evs := h.s.Layout(gtx, theme.Dark(), &h.st, "", "u1")
+	_, evs := h.s.Layout(gtx, h.th, &h.st, "", "u1")
 	h.r.Frame(&h.ops)
 	return evs
 }

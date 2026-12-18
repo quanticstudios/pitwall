@@ -119,6 +119,9 @@ type replyHarness struct {
 	r   input.Router
 	ops op.Ops
 	st  model.State
+	// th is built once: theme.Dark makes a new shaper, whose empty cache
+	// shaped every label again on each frame.
+	th *theme.Theme
 }
 
 func newReplyHarness(t *testing.T) *replyHarness {
@@ -136,10 +139,13 @@ func newReplyHarness(t *testing.T) *replyHarness {
 }
 
 func (h *replyHarness) frame() []Event {
+	if h.th == nil {
+		h.th = theme.Dark()
+	}
 	h.ops.Reset()
 	gtx := layout.Context{Ops: &h.ops, Source: h.r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Constraints: layout.Exact(image.Pt(288, 700)), Now: time.Now()}
-	_, events := h.s.Layout(gtx, theme.Dark(), &h.st, "", "x")
+	_, events := h.s.Layout(gtx, h.th, &h.st, "", "x")
 	h.r.Frame(&h.ops)
 	return slices.Clone(events)
 }
