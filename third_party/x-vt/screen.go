@@ -203,7 +203,6 @@ func (s *Screen) FillArea(c *uv.Cell, area uv.Rectangle) {
 // A wide character cut by the fill can only reach outside it at the first or
 // last column (no cell the emulator writes is more than two columns wide),
 // so only those two go through Line.Set; the cells between are assigned.
-// RenderBuffer.FillArea also touched each row a second time.
 func (s *Screen) fillNarrow(c *uv.Cell, area uv.Rectangle) {
 	area = area.Intersect(s.buf.Bounds())
 	cell := uv.EmptyCell

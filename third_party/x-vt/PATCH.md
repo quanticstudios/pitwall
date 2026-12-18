@@ -128,8 +128,7 @@ log line only when a logger is set, as `setMode` already did.
 `Screen.FillArea` with a one-column cell (every erase) goes through
 `fillNarrow`: the first and last column of each row go through `Line.Set`,
 which blanks a wide character cut at either edge, and the columns between
-are assigned. Upstream ran `Line.Set` on every cell (13% of CPU), and
-`RenderBuffer.FillArea` touched each row a second time. This relies on no
+are assigned. Upstream ran `Line.Set` on every cell (13% of CPU). This relies on no
 cell being more than two columns wide, which holds for every cell the
 emulator writes. Wide fill cells keep the upstream path.
 
