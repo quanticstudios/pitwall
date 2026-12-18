@@ -208,10 +208,9 @@ func TestStateColors(t *testing.T) {
 		Primary: theme.Hex("#2997ff"), SurfaceSecondary: theme.Hex("#1c1f26")}
 	th.StatePROpen = theme.Hex("#4fbf88")
 	for s, want := range map[model.AgentState]any{
-		model.StatePROpen: th.StatePROpen,
 		model.StateError: th.Red, model.StatePendingApproval: th.Yellow, model.StateAwaitingInput: th.Yellow,
 		model.StateWorking: th.Blue, model.StateConnecting: th.Blue, model.StateWatching: th.Blue, model.StatePlanReady: th.Purple,
-		model.StateCompleted: th.Green, model.StateTerminalRunning: th.Green,
+		model.StateCompleted: th.Green, model.StateTerminalRunning: th.Green, model.StatePROpen: th.StatePROpen,
 	} {
 		if got := StateColor(th, s); got != want {
 			t.Errorf("StateColor(%s) = %v, want %v", s, got, want)
