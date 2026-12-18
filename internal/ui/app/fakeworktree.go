@@ -38,6 +38,10 @@ func (f *FakeBackend) worktreeQuery(q proto.WorktreeQuery) proto.WorktreeInfo {
 		r.Unmerged = true
 	case q.Orphans:
 		r.Orphans = append([]model.Orphan(nil), f.stray...)
+	case q.Move != "":
+		r.Changed = []string{"src/auth/oauth.ts", "src/auth/oauth.test.ts", "notes.md"}
+		r.UsedBy = []string{"docs pass", "lint fixes"}
+		r.Touched = map[string][]string{"docs pass": {"notes.md"}}
 	}
 	return r
 }
