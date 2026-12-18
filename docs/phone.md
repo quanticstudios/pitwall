@@ -111,6 +111,9 @@ in a minute, every request is refused until the minute is up.
 | `pitwall remote devices`                        | List paired devices                                                        |
 | `pitwall remote revoke <name>`                  | Unpair one by name or id; its token and its push subscription stop at once |
 
+A paired web page has **Unpair this phone** under its list; a second tap
+ends its pairing on the computer and forgets the token.
+
 ## The tab list
 
 The page lists every tab of every session in the sidebar's order, under
@@ -433,9 +436,12 @@ The **Machines** screen lists each paired machine as a row with its name,
 its daemon's pitwall version (a daemon of v0.2.6 or older shows none), and
 its status dot, followed by **Add machine**, **Updates** (**Check daily**
 as an On/Off dropdown and **Check for updates**), and the app's own version
-under **App**. Tap a machine row to rename it in place or remove it, which
-forgets its token on the phone; `pitwall remote revoke` stops the token on
-the computer.
+under **App**. Tap a machine row to rename it in place or remove it. Remove
+asks for a second tap, forgets the token on the phone and unpairs the phone
+on the computer too. A machine that is offline then, or older than this
+change, keeps the pairing until you revoke it there with **Revoke** in
+Settings, Phone, or `pitwall remote revoke`. Back folds an open machine
+before it leaves the screen.
 
 ### Use
 
