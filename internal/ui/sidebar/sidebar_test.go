@@ -466,6 +466,32 @@ func TestHrowDropsOpt(t *testing.T) {
 	}
 }
 
+// A shrink item with a min keeps that much before the opt items get room,
+// so a branch name is cut, never crushed away by the chips after it.
+func TestHrowShrinkMin(t *testing.T) {
+	box := func(w int) layout.Widget {
+		return func(layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(w, 10)} }
+	}
+	var got int
+	branch := func(gtx layout.Context) layout.Dimensions {
+		got = min(120, gtx.Constraints.Max.X)
+		return layout.Dimensions{Size: image.Pt(got, 10)}
+	}
+	gtx := layout.Context{Ops: new(op.Ops), Constraints: layout.Constraints{Max: image.Pt(100, 10)}}
+	hrowFit(gtx, 10, 0, item{shrink: true, min: 40, w: branch}, item{opt: true, w: box(30)}, item{opt: true, w: box(30)})
+	if got != 40 {
+		t.Errorf("branch %d wide, want 40 with one chip dropped", got)
+	}
+	hrowFit(gtx, 10, 0, item{shrink: true, w: branch}, item{opt: true, w: box(50)}, item{opt: true, w: box(50)})
+	if got != 0 {
+		t.Errorf("branch without a min %d wide, want 0", got)
+	}
+	short := func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(min(20, gtx.Constraints.Max.X), 10)} }
+	if w := hrowFit(gtx, 10, 0, item{shrink: true, min: 40, w: short}, item{opt: true, w: box(80)}).Size.X; w != 100 {
+		t.Errorf("a short branch reserved more than itself: row %d, want 100", w)
+	}
+}
+
 // A group header counts its tabs that need the user, then those working,
 // then those done and unseen; each tab once, its workers too, and an idle
 // tab not at all.

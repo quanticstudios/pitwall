@@ -77,3 +77,14 @@ func TestDevURLLocalOnly(t *testing.T) {
 		t.Fatalf("remote server chip events: %+v", s.events)
 	}
 }
+
+// TestCardHoldsForURL: a card whose only button is its dev-server URL
+// stays open under the pointer, so the URL can be clicked.
+func TestCardHoldsForURL(t *testing.T) {
+	if (card{}).holds(crewPort{}) {
+		t.Fatal("a card with nothing to click held")
+	}
+	if !(card{url: "http://fix-login.web-app.localhost:7778"}).holds(crewPort{}) {
+		t.Fatal("a card with a dev-server URL closed under the pointer")
+	}
+}

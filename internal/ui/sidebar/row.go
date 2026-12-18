@@ -296,8 +296,9 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		// and the hover card has it; a title that says the same ("~" for
 		// home) needs no second word.
 		if where != title {
-			// Beside the inbox's group tag it shows whole or not at all.
-			line = append(line, item{shrink: !v.inbox, opt: v.inbox, w: func(gtx layout.Context) layout.Dimensions {
+			// It keeps a readable start before the chips after it get room,
+			// and cuts the rest, in the inbox beside its group tag too.
+			line = append(line, item{shrink: true, min: gtx.Dp(56), w: func(gtx layout.Context) layout.Dimensions {
 				return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), muted, where)
 			}})
 		}

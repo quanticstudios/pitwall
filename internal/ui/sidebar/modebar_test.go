@@ -143,6 +143,25 @@ func TestModeBarBlockedBadge(t *testing.T) {
 		}
 	}
 
+	// Snoozing a blocked tab and settling another drop both from the count,
+	// as from the board's badge, and a worker goes with its snoozed parent.
+	for i := range st.Workspaces {
+		switch st.Workspaces[i].ID {
+		case "w-input":
+			st.Workspaces[i].SnoozedUntil = now.Add(time.Hour)
+		case "w-plan":
+			st.Workspaces[i].Settled = now
+		case "w-work":
+			st.Workspaces[i].SnoozedUntil = now.Add(time.Hour)
+		}
+	}
+	for _, inbox := range []bool{false, true} {
+		s.Inbox = inbox
+		if n := blockedCount(s.sessionView(layout.Context{Now: now}, th, &st, "s1", "w-work")); n != 1 {
+			t.Fatalf("inbox=%v, one snoozed, one settled, one under a snoozed parent: blockedCount = %d, want 1", inbox, n)
+		}
+	}
+
 	// Verify chip contrast across every built-in theme on both active and inactive segment fills.
 	for _, name := range config.Themes {
 		c, _ := config.Builtin(name)

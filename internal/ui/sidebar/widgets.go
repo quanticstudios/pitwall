@@ -91,13 +91,15 @@ func centered(gtx layout.Context, size image.Point, w layout.Widget) layout.Dime
 // leftover width and truncates (CSS min-w-0 truncate); right pushes it and
 // everything after it to the right edge (ml-auto); ml adds left margin.
 // opt drops the child, with its gap, when it does not fit beside the rest;
-// the later opt children are kept first.
+// the later opt children are kept first. min keeps that much of a shrink
+// child, or all of it when narrower, before any opt child gets room.
 type item struct {
 	w      layout.Widget
 	shrink bool
 	right  bool
 	opt    bool
 	ml     int
+	min    int
 }
 
 // hrow is a CSS `flex items-center` row of fixed height filling the width.
@@ -119,7 +121,7 @@ func hrowFit(gtx layout.Context, h, gap int, items ...item) layout.Dimensions {
 		dims[i] = items[i].w(g)
 		calls[i] = m.Stop()
 	}
-	used, kept := 0, 0
+	used, kept, reserved := 0, 0, 0
 	room := func(it item) int { // the gap and margin before it
 		if kept == 0 {
 			return it.ml
@@ -135,6 +137,10 @@ func hrowFit(gtx layout.Context, h, gap int, items ...item) layout.Dimensions {
 		if !it.shrink {
 			measure(i, maxW-used)
 			used += dims[i].Size.X
+		} else if it.min > 0 {
+			measure(i, maxW)
+			reserved = min(it.min, dims[i].Size.X)
+			used += reserved
 		}
 	}
 	for i := len(items) - 1; i >= 0; i-- {
@@ -147,6 +153,7 @@ func hrowFit(gtx layout.Context, h, gap int, items ...item) layout.Dimensions {
 			}
 		}
 	}
+	used -= reserved
 	for i, it := range items {
 		if it.shrink {
 			measure(i, maxW-used)

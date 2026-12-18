@@ -53,7 +53,7 @@ func (s *Sidebar) header(gtx layout.Context, th *theme.Theme, session string) la
 	}
 	if s.Host != "" {
 		// why: hrow measures the tag before the buttons after it, so it must leave them room.
-		reserve := gtx.Dp(22) + 3*gtx.Dp(28) + 5*gtx.Dp(6) + gtx.Dp(28) // logo, buttons, gaps, a cut session name
+		reserve := gtx.Dp(22) + 3*gtx.Dp(28) + 5*gtx.Dp(6) + gtx.Dp(72) // logo, buttons, gaps, a readable start of the session name
 		hostMax := min(gtx.Dp(112), gtx.Constraints.Max.X-reserve)
 		items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
 			return hostTag(gtx, th, s.Host, hostMax)
