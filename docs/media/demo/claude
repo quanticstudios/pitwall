@@ -1,5 +1,6 @@
 #!/bin/sh
 set -u
+[ -f .demo-env ] && . ./.demo-env
 state=${DEMO_STATE:-done}
 transcript=${DEMO_TRANSCRIPT:-}
 prompt=${DEMO_PROMPT:-Fix the failing test}
@@ -18,11 +19,18 @@ fi
 hook UserPromptSubmit ",\"prompt\":\"$prompt\""
 case $state in
 done) hook Stop ",\"last_assistant_message\":\"${DEMO_REPLY:-Done.}\"" ;;
+error) hook StopFailure ",\"error\":\"${DEMO_ERROR:-Turn failed}\",\"last_assistant_message\":\"${DEMO_ERROR:-Turn failed}\"" ;;
 approval)
-	hook PermissionRequest ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"${DEMO_COMMAND:-npm run migrate}\"}"
+	hook PermissionRequest ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"${DEMO_COMMAND:-npm run migrate}\",\"description\":\"${DEMO_DESC:-}\"}"
 	hook Notification ",\"notification_type\":\"permission_prompt\",\"message\":\"Claude needs your permission to use Bash\""
 	;;
-input) hook PreToolUse ",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[{\"question\":\"${DEMO_QUESTION:-Which database should the queue use?}\",\"options\":[{\"label\":\"Postgres\"},{\"label\":\"Redis\"}]}]}" ;;
+input)
+	if [ "${DEMO_MENU:-0}" = "1" ]; then
+		hook PreToolUse ",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[{\"question\":\"${DEMO_QUESTION:-Which database should the queue use?}\",\"multiSelect\":true,\"options\":[{\"label\":\"Postgres\"},{\"label\":\"Redis\"}]}]}"
+	else
+		hook PreToolUse ",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[{\"question\":\"${DEMO_QUESTION:-Which database should the queue use?}\",\"options\":[{\"label\":\"Postgres\"},{\"label\":\"Redis\"}]}]}"
+	fi
+	;;
 esac
 
 printf '\033[2J\033[H'
@@ -31,7 +39,15 @@ printf '   Opus 5.5 · High effort\n   %s\n\n' "$PWD"
 printf '\033[2m> %s\033[0m\n\n' "$prompt"
 case $state in
 done) printf '\033[38;5;174m●\033[0m %s\n' "${DEMO_REPLY:-Done.}" ;;
-approval) printf ' Bash command\n\n   %s\n\n Do you want to proceed?\n \033[36m❯ 1. Yes\033[0m\n   2. No\n' "${DEMO_COMMAND:-npm run migrate}" ;;
+error) printf '\033[31m✖\033[0m %s\n' "${DEMO_ERROR:-Turn failed}" ;;
+approval)
+	printf ' Bash command\n\n   %s\n\n Do you want to proceed?\n \033[36m❯ 1. Yes\033[0m\n' "${DEMO_COMMAND:-npm run migrate}"
+	if [ "${DEMO_ALWAYS:-0}" = "1" ]; then
+		printf '   2. Yes, and don'\''t ask again for this session\n   3. No\n'
+	else
+		printf '   2. No\n'
+	fi
+	;;
 input) printf ' %s\n\n \033[36m❯ 1. Postgres\033[0m\n   2. Redis\n' "${DEMO_QUESTION:-Which database should the queue use?}" ;;
 *) printf '\033[38;5;174m✻\033[0m Working… (esc to interrupt)\n' ;;
 esac

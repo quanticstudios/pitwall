@@ -15,7 +15,7 @@ tab, notifies you, and takes you there with one key.
 - Shows Claude Code as a desktop chat, with its TUI one key away.
 - Installs with one command.
 
-<img src="docs/media/pitwall-hero.webp" alt="Three views of pitwall split by blue lines. On the left, the window: the sidebar of session acme has Tree and Inbox tabs, six demo tabs (Retry failed webhooks done on webhook-retry, Failed deliveries page working, Add rate limits waiting for approval with Allow and Deny, Queue for invoice PDFs asking a question with Reply, npm run dev, and Multi-currency invoices with 2 agents) and a local machine load strip at the bottom. Beside it, the Retry failed webhooks chat ends with Claude's reply: a sentence on retrying with exponential backoff and full jitter, a table of six attempts with their base delay, when each is sent and the total so far, a syntax-highlighted ts code block with a Copy button holding nextDelay, three bullets and a line about the migration, above a collapsed Inbox 2 for you bar. The composer under it shows a cache-expired notice with Restart from recap, the red Bypass permissions shield icon, a combined Opus 5.5 · High chip, the context ring and Send. Top right, the Failed deliveries page chat mid-turn: its open work log holds Thought for 4s, Start the dev server running npm run dev, and two Explore subagent cards, Find the dashboard's delivery queries with its answer and Find how the API could requeue a delivery with 4 calls, above a Tasks checklist with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress. Bottom right, an Edit row of src/webhooks/deliver.ts, +11 −5, open to its syntax-highlighted diff with old and new line numbers, removed lines in red and added lines in green" width="800">
+<img src="docs/media/pitwall-hero.webp" alt="Three views of pitwall split by blue lines. On the left, the window: the sidebar of session acme has Tree and Inbox tabs, six demo tabs (Retry failed webhooks done on webhook-retry, Failed deliveries page working, Add rate limits waiting for approval with Allow and Deny, Queue for invoice PDFs asking a question with Reply, npm run dev, and Multi-currency invoices with 2 agents) and a local machine load strip at the bottom. Beside it, the Retry failed webhooks chat ends with Claude's reply: a sentence on retrying with exponential backoff and full jitter, a table of six attempts with their base delay, when each is sent and the total so far, a syntax-highlighted ts code block with a Copy button holding nextDelay, three bullets and a line about the migration, above a collapsed Inbox 2 for you bar. The composer under it shows the red Bypass permissions shield icon, a combined Opus 5.5 · High chip, the context ring and Send. Top right, the Failed deliveries page chat mid-turn: its open work log holds Thought for 4s, Start the dev server running npm run dev, and two Explore subagent cards, Find the dashboard's delivery queries with its answer and Find how the API could requeue a delivery with 4 calls, above a Tasks checklist with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress. Bottom right, an Edit row of src/webhooks/deliver.ts, +11 −5, open to its syntax-highlighted diff with old and new line numbers, removed lines in red and added lines in green" width="800">
 
 ## Install
 
@@ -61,9 +61,9 @@ the session.
 
 <img src="docs/media/chat.webp" alt="The pitwall window with a Claude Code chat mid-turn in the Failed deliveries page tab. An Effort set to high divider sits above the prompt, which asks for a Failed deliveries page with the dead-lettered webhooks, their last error and a Retry button. The open work log, headed Agent · Find how the API could requeue a delivery · 2:46, holds Thought for 4s, Start the dev server running npm run dev in the background, and two Explore subagent cards: Find the dashboard's delivery queries, done in 22s with its answer, and Find how the API could requeue a delivery, running for 2m 46s with its 4 calls folded inside. Below it, a Tasks card reads 1 of 5, with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress, then Claude's note that useDeliveries(status) already filters by status. Above the composer sit the task progress strip (1 of 5) and an Inbox 2 for you dock with Deny and Allow for Add rate limits and Open for Queue for invoice PDFs. The composer shows Working... 2m 57s and Enter queues · Ctrl+Enter steers, with the red Bypass permissions shield icon, a combined Opus 5.5 · High chip, the context ring and a Stop button" width="800">
 
-- **The composer** has chips for the model, the effort and the permission
-  mode, Bypass in red, and a meter of how full the context is. A pasted
-  image shows as a thumbnail and an `[Image #1]` token in your text. While
+- **The composer** has a combined model · effort chip, a permission shield
+  icon (red in Bypass mode), and a context ring showing how full the context
+  is. A pasted image shows as a thumbnail and an `[Image #1]` token in your text. While
   Claude works, Enter queues a message above the box and Ctrl+Enter steers it into the running turn, the queue with it. `/` lists
   the slash commands.
 - **The transcript** follows Claude as it writes. Each turn's work rolls up
@@ -120,7 +120,7 @@ are Cmd+U, Cmd+Shift+Y, Cmd+Shift+N, Cmd+Shift+R, Cmd+T and Cmd+Option+T.
 
 ### See every agent at a glance
 
-<img src="docs/media/sidebar.webp" alt="The sidebar of a shared session: Waiting on you lists two tabs, a This machine divider sits over a Working tab, an Approval with Allow and Deny and an Input with Reply, and a box divider with its latency sits over box's Working Codex tab, a Done tab and npm run dev" width="240" align="right">
+<img src="docs/media/sidebar.webp" alt="The sidebar of a shared session: Tree and Inbox tabs over Waiting on you listing two tabs, a This machine divider over a Working tab, an Approval with Allow and Deny and an Input with Reply, and a box divider with its latency over box's Working Codex tab, a Done tab and npm run dev" width="240" align="right">
 
 **Every tab's row says what its agent is doing: Working, Input, Approval,
 Plan, Done or Error.** A tab with three agents in split panes lists each on
@@ -128,8 +128,8 @@ its own line. The row also shows the branch, the lines changed, and the pull
 request with its CI and review. Merge it from the tab's menu; once merged,
 Archive closes the tab and removes its worktree and branch.
 
-**The inbox view sorts agents by what they need from you.** The button left
-of + in the sidebar's header switches to it: Pinned, Waiting on you, Working,
+**The inbox view sorts agents by what they need from you.** The Tree and Inbox
+tabs below the sidebar's header switch to it: Pinned, Waiting on you, Working,
 Snoozed, Settled, then shells. Snooze a tab until later, and an approval,
 question, plan or failure wakes it early. A tab settles when its pull request
 merges or after three days without agent activity.
@@ -156,7 +156,7 @@ the one you were working with.
 
 **The board lays out every agent tab as a card, in columns by what it needs
 from you:** Needs you, Failed, Working, PR open, Done and Queued. Open it with
-the button beside the inbox button or Ctrl+Shift+M. An approval card shows the
+the board button in the sidebar's header or Ctrl+Shift+M. An approval card shows the
 whole command with Allow and Deny, and a question card its options. Workers
 fold into their orchestrator's card unless they need you. Scope it to one
 group, the ungrouped tabs or a host.
@@ -391,7 +391,7 @@ polls that held up turns. Copy report
 hands that to an agent too. Both pages read logs the daemon keeps with
 secrets redacted; the timing log holds no prompts or output.
 
-<img src="docs/media/timing.webp" alt="Settings, Timing over 30 days: tests took 16% of turn time, the model 32% and waiting on you 6%, over 106 turns in 9 tabs; a stacked bar of where the time goes and a chart of agent hours per day" width="800">
+<img src="docs/media/timing.webp" alt="Settings, Timing over 30 days: tests took 16% of turn time, the model 32% and waiting on you 6%, over 106 turns in 9 tabs; a stacked bar of where the time goes and a CI and gh section showing time in gh pr checks" width="800">
 
 ### Know what it costs
 
@@ -403,7 +403,7 @@ The agent panel shows each session's tokens and how full its context is,
 and lists every subagent, Claude Code workflow runs included, with what it
 was asked.
 
-<img src="docs/media/usage.webp" alt="Settings, Usage beside the sidebar: Claude Code's 5-hour window at 72% with the time it would reach 100%, its weekly window at 48%, Codex's windows at 34% and 61%, and $735.23 over 30 days split between Claude Code and Codex with a daily cost chart. The sidebar's footer shows each agent's fullest window, 5h at 72% and 7d at 61%." width="800">
+<img src="docs/media/usage.webp" alt="Settings, Usage beside the sidebar: Claude Code's 5-hour window at 72% with the time it would reach 100%, its weekly window at 48%, Codex's windows at 34% and 61%, and $735.42 over 30 days split between Claude Code and Codex with a daily cost chart. The sidebar's footer shows each agent's fullest window, 5h at 72% and 7d at 61%." width="800">
 
 ### Line up the next task
 
