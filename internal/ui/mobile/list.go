@@ -676,7 +676,7 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 				return d
 			})
 		})
-		if ln != nil && !ln.online {
+		if ln != nil && !ln.online && !ln.resuming(gtx.Now) {
 			for _, rw := range secRows {
 				r := rw
 				rows = append(rows, func(gtx C) D {
@@ -1241,6 +1241,10 @@ func linkColor(th *theme.Theme, l *link) color.NRGBA {
 func (a *App) offlineLine(gtx C) D {
 	l := a.shown()
 	if l == nil || l.online {
+		return D{}
+	}
+	if l.resuming(gtx.Now) {
+		gtx.Execute(op.InvalidateCmd{At: l.resumed.Add(resumeGrace)})
 		return D{}
 	}
 	th := a.th
