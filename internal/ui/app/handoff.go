@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"image"
 	"slices"
 	"strconv"
 	"strings"
@@ -319,7 +320,12 @@ func (u *ui) handoffBody(gtx gl.Context, st *model.State, ws *model.Workspace) g
 		}
 		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 			m.stops = append(m.stops, &m.provs[i])
-			return kit.Button(gtx, th, &m.provs[i], kit.Secondary, kit.Large, "Hand off to "+sidebar.AgentName(p))
+			d := kit.Button(gtx, th, &m.provs[i], kit.Secondary, kit.Large, "Hand off to "+sidebar.AgentName(p))
+			if gtx.Focused(&m.provs[i]) {
+				// The button's own ring falls outside its clip; draw it here, as buttonRow does.
+				kit.FocusRing(gtx, th, image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusControl))
+			}
+			return d
 		}), gl.Rigid(gl.Spacer{Height: 8}.Layout))
 	}
 	kids = append(kids, gl.Rigid(gl.Spacer{Height: 16}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
