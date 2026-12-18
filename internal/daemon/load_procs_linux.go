@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ports"
@@ -87,9 +88,10 @@ type loadProc struct {
 // process trees by tab and falling back to sector-style agent, app and system
 // groups. It never keeps, returns or logs command lines or environments.
 type loadProcScanner struct {
-	seen   map[loadProcKey]loadProcSeen
-	uptime float64
-	repos  map[string]string // cwd -> repo folder name
+	sampler *loadSampler
+	seen    map[loadProcKey]loadProcSeen
+	uptime  float64
+	repos   map[string]string // cwd -> repo folder name
 }
 
 func newLoadProcScanner() *loadProcScanner { return &loadProcScanner{} }
@@ -99,31 +101,21 @@ func (s *loadProcScanner) scan(owners map[int]paneLoadOwner, threads int) []mode
 	if err != nil {
 		return nil
 	}
-	ents, err := os.ReadDir(procRoot)
-	if err != nil {
-		return nil
-	}
 	first, elapsed := s.seen == nil, up-s.uptime
 	next := make(map[loadProcKey]loadProcSeen, len(s.seen))
-	ps := make([]*loadProc, 0, len(ents))
+	ps := make([]*loadProc, 0, len(s.seen))
 	page := uint64(os.Getpagesize())
-	buf := make([]byte, 1024)
-	for _, e := range ents {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		p, ticks, ok := readLoadProcStat(pid, buf)
-		if !ok {
-			continue
-		}
-		p.rss *= page
+	at := time.Now()
+	table, err := ports.ProcsWithStats(procRoot, func(proc ports.Proc, ticks, start, rss uint64) {
+		pid := proc.PID
+		p := &loadProc{pid: pid, ppid: proc.PPID, sid: proc.SID, comm: proc.Name, start: start, rss: rss * page}
 		k := loadProcKey{pid, p.start}
 		old, had := s.seen[k]
 		if !had || old.comm != p.comm {
 			old.comm = p.comm
+			var ok bool
 			if old.uid, ok = readLoadProcUID(pid); !ok {
-				continue
+				return
 			}
 			exe := readExe(pid)
 			old.agent = string(identifyProc(pid, p.comm))
@@ -144,6 +136,12 @@ func (s *loadProcScanner) scan(owners map[int]paneLoadOwner, threads int) []mode
 		old.ticks = ticks
 		next[k] = old
 		ps = append(ps, p)
+	})
+	if err != nil {
+		return nil
+	}
+	if s.sampler != nil {
+		s.sampler.snapshot.Store(&processSnapshot{at, table})
 	}
 	s.seen, s.uptime = next, up
 	if first {
@@ -370,33 +368,6 @@ func findLoadGitRepo(dir string) string {
 		}
 		dir = up
 	}
-}
-
-func readLoadProcStat(pid int, buf []byte) (*loadProc, uint64, bool) {
-	b, err := ports.ReadProcFile(procRoot+"/"+strconv.Itoa(pid)+"/stat", buf)
-	if err != nil {
-		return nil, 0, false
-	}
-	s := string(b)
-	open, end := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
-	if open < 0 || end < open {
-		return nil, 0, false
-	}
-	f := strings.Fields(s[end+1:])
-	if len(f) < 22 || f[0] == "" {
-		return nil, 0, false
-	}
-	num := func(i int) uint64 { v, _ := strconv.ParseUint(f[i], 10, 64); return v }
-	id := func(i int) int { v, _ := strconv.ParseInt(f[i], 10, 32); return int(v) } // pids fit in 32 bits
-	p := &loadProc{
-		pid:   pid,
-		ppid:  id(1),
-		sid:   id(3),
-		comm:  s[open+1 : end],
-		rss:   num(21),
-		start: num(19),
-	}
-	return p, num(11) + num(12), true
 }
 
 func readLoadProcUID(pid int) (int, bool) {

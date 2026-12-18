@@ -16,7 +16,7 @@ import (
 // /proc/meminfo, /proc/loadavg, /proc/<pid> and statfs on "/" and home.
 func newLinuxLoadSampler() *loadSampler {
 	procs := newLoadProcScanner()
-	return &loadSampler{
+	sampler := &loadSampler{
 		readStat: func() (string, error) {
 			b, err := os.ReadFile(filepath.Join(procRoot, "stat"))
 			return string(b), err
@@ -32,6 +32,8 @@ func newLinuxLoadSampler() *loadSampler {
 		},
 		readProcs: procs.scan,
 	}
+	procs.sampler = sampler
+	return sampler
 }
 
 // defaultLoadSampler reads Linux /proc/stat, /proc/meminfo, /proc/loadavg,

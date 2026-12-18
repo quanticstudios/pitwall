@@ -135,19 +135,22 @@ func TestStitch(t *testing.T) {
 		}
 	}
 	b := live(false, "a one", "b two", "", "c three", "d fo")
-	rows, cells := stitch(b.Rows, b.Cells, live(false, "", "c three", "d four", "e five"))
+	rows, cells, prefix := stitch(b.Rows, b.Cells, live(false, "", "c three", "d four", "e five"))
+	if prefix != 3 {
+		t.Fatalf("kept %d previous rows, want 3", prefix)
+	}
 	check("stitch", rows, cells, []string{"a one", "b two", "", "c three", "d four", "e five"})
-	if rows, _ := stitch(b.Rows, b.Cells, live(false, "x", "y")); rows != nil {
+	if rows, _, _ := stitch(b.Rows, b.Cells, live(false, "x", "y")); rows != nil {
 		t.Errorf("no overlap: %q", rows)
 	}
-	if rows, _ := stitch(b.Rows, b.Cells, live(false, "", "")); rows != nil {
+	if rows, _, _ := stitch(b.Rows, b.Cells, live(false, "", "")); rows != nil {
 		t.Errorf("an overlap of blank rows: %q", rows)
 	}
 	// Codex adds the blank row between paragraphs late.
 	c := live(false, "p1 a", "p1 b", "p2 a", "p2 b", "p2 c")
-	rows, cells = stitch(c.Rows, c.Cells, live(false, "p1 b", "", "p2 a", "p2 b", "p2 c", "p2 d"))
+	rows, cells, _ = stitch(c.Rows, c.Cells, live(false, "p1 b", "", "p2 a", "p2 b", "p2 c", "p2 d"))
 	check("a blank row added", rows, cells, []string{"p1 a", "p1 b", "", "p2 a", "p2 b", "p2 c", "p2 d"})
-	rows, cells = stitch(b.Rows, b.Cells, live(true, "new"))
+	rows, cells, _ = stitch(b.Rows, b.Cells, live(true, "new"))
 	check("a new block", rows, cells, []string{"new"})
 }
 
@@ -237,7 +240,7 @@ func TestStitchRecorded(t *testing.T) {
 		return agent.LiveScreen(model.ProviderClaude, (&gridPane{rows: strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")}).Snapshot())
 	}
 	a, b := frame("claude-scrolled"), frame("claude-scrolled-next")
-	got, cells := stitch(a.Rows, a.Cells, b)
+	got, cells, _ := stitch(a.Rows, a.Cells, b)
 	if len(got) <= len(a.Rows) || len(cells) != len(got) || got[0] != a.Rows[0] || !slices.Equal(got[len(got)-len(b.Rows):], b.Rows) {
 		t.Errorf("stitch: %d rows from %d and %d: %q", len(got), len(a.Rows), len(b.Rows), got)
 	}

@@ -26,7 +26,7 @@ takes `--dry-run`.
 
 - Sidebar: the Inbox view keeps its sections between frames and sorts them again only when the state, the working shelf, a snooze end or a usage-limit reset changes them, which saves about 135 KB and 216 allocations per idle frame. (ENG-3926)
 - State: pane scrollback history now lives in files under `history/` next to `state.json`, written only when it changes, so a save takes about 3 ms instead of 16 ms with 20 full panes. Snapshots share these files, and a file goes once no snapshot names it. An older pitwall cannot read the new state file: after a restart `state.json.prev` keeps the previous one, and after an update `pitwall snapshots restore` brings back a recent snapshot. (ENG-3927)
-- Session search now finds scrollback in tabs with ports and searches up to 8 panes at once, a streaming reply's screen read allocates about 70% less, and the Servers and load polls read each process's `/proc` stat with half the system calls.
+- Session search now finds scrollback in tabs with ports and searches up to eight panes at once. Reading a streaming plain-text reply allocates about 97% less memory in the 200×60 screen benchmark. On Linux, the Servers panel can reuse a recent process snapshot from the load poll.
 
 ## v0.6.3
 

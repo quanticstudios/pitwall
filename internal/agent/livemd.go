@@ -82,6 +82,7 @@ func LiveMarkdown(p model.Provider, rows [][]vt.Cell, width int) string {
 // cellText is cells' text.
 func cellText(cells []vt.Cell) string {
 	var b strings.Builder
+	b.Grow(len(cells))
 	for _, c := range cells {
 		b.WriteString(c.Content)
 	}
@@ -339,7 +340,7 @@ func proseRows(p model.Provider, seg [][]vt.Cell, width int, inList bool) (strin
 		t := cellText(r)
 		in := len(t) - len(strings.TrimLeft(t, " "))
 		body := r[in:]
-		bt := cellText(body)
+		bt := t[in:]
 		l := line{indent: in, cells: body, last: t}
 		switch q, _ := utf8.DecodeRuneInString(bt); {
 		case strings.ContainsRune("▎│>", q) && (len(bt) == utf8.RuneLen(q) || bt[utf8.RuneLen(q)] == ' '):
@@ -366,21 +367,6 @@ func proseRows(p model.Provider, seg [][]vt.Cell, width int, inList bool) (strin
 		}
 		lines = append(lines, l)
 	}
-	// why: a line's rows join into one array sized for all of them, not one grown row by row.
-	for i, l := range lines {
-		if len(l.more) == 0 {
-			continue // cells stays a window on the caller's row, which nothing writes to
-		}
-		size := len(l.cells)
-		for _, m := range l.more {
-			size += 1 + len(m)
-		}
-		cells := append(make([]vt.Cell, 0, size), l.cells...)
-		for _, m := range l.more {
-			cells = appendJoin(cells, m)
-		}
-		lines[i].cells = cells
-	}
 	out := make([]string, len(lines))
 	for i, l := range lines {
 		if l.mark != "" {
@@ -389,6 +375,33 @@ func proseRows(p model.Provider, seg [][]vt.Cell, width int, inList bool) (strin
 			inList = false
 		}
 		var s string
+		if len(l.more) > 0 {
+			// Plain wrapped prose needs only the text, not a second array of styled cells.
+			size := len(l.cells)
+			plain := !l.quote && l.heading == 0 && plainRow(l.cells)
+			for _, row := range l.more {
+				size += 1 + len(row)
+				plain = plain && plainRow(row)
+			}
+			if plain {
+				var b strings.Builder
+				b.Grow(size)
+				b.WriteString(cellText(l.cells))
+				for _, row := range l.more {
+					if b.Len() > 0 && len(row) > 0 {
+						b.WriteByte(' ')
+					}
+					b.WriteString(cellText(row))
+				}
+				s = b.String()
+			} else {
+				cells := append(make([]vt.Cell, 0, size), l.cells...)
+				for _, m := range l.more {
+					cells = appendJoin(cells, m)
+				}
+				l.cells = cells
+			}
+		}
 		switch {
 		case l.heading < 0:
 			s = cellText(l.cells)
@@ -401,7 +414,9 @@ func proseRows(p model.Provider, seg [][]vt.Cell, width int, inList bool) (strin
 			}
 			s = "> " + inline(l.cells, rowColor(l.cells), drop)
 		default:
-			s = inline(l.cells, rowColor(l.cells), 0)
+			if s == "" {
+				s = inline(l.cells, rowColor(l.cells), 0)
+			}
 			if l.mark != "" {
 				s = l.mark + " " + s
 			}
@@ -412,6 +427,15 @@ func proseRows(p model.Provider, seg [][]vt.Cell, width int, inList bool) (strin
 		out[i] = s
 	}
 	return strings.Join(out, "\n"), inList
+}
+
+func plainRow(row []vt.Cell) bool {
+	for _, c := range row {
+		if c.FG != 0 || c.Attrs != 0 || c.Link != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // heading is the level of the heading p draws as row, whose text starts

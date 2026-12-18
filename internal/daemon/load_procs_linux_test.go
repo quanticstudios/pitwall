@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
 func writeFakeProc(t *testing.T, root string, pid, ppid, sid int, comm string, utime, stime, start, rssPages uint64, uid int, cgroup string) {
@@ -102,4 +103,31 @@ func TestLoadProcScannerGrouping(t *testing.T) {
 	check(1, model.LoadUserAgent, "codex", "", "codex", 20)
 	check(2, model.LoadUserApp, "Chromium", "", "", 10)
 	check(3, model.LoadUserSystem, "System", "", "", 5)
+}
+
+func TestServersShareLoadSnapshotButStopRechecks(t *testing.T) {
+	d, sys := serversDaemon(t)
+	orig := procRoot
+	procRoot = t.TempDir()
+	t.Cleanup(func() { procRoot = orig })
+	if err := os.WriteFile(filepath.Join(procRoot, "uptime"), []byte("100 0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeProc(t, procRoot, 10, 1, 10, "zsh", 0, 0, 1, 1, os.Getuid(), "")
+	writeFakeProc(t, procRoot, 11, 10, 10, "npm", 0, 0, 1, 1, os.Getuid(), "")
+	writeFakeProc(t, procRoot, 12, 11, 10, "node", 0, 0, 2, 1, os.Getuid(), "")
+	d.o.loadSampler = newLinuxLoadSampler()
+	d.o.loadSampler.readProcs(nil, 1)
+	// The live table no longer has the server by the time the panel polls.
+	sys.mu.Lock()
+	delete(sys.table, 12)
+	sys.mu.Unlock()
+	d.checkServers()
+	if got := d.state().Servers["w1"]; len(got) != 1 || got[0].PID != 12 {
+		t.Fatalf("server poll missed the load snapshot: %+v", got)
+	}
+	d.serverStop(t.Context(), proto.ServerStop{Workspace: "w1", PID: 12, Port: 3000})
+	if len(sys.signals) != 0 || len(d.state().Servers["w1"]) != 0 {
+		t.Fatal("stop used stale process data")
+	}
 }

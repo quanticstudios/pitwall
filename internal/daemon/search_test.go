@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -260,4 +261,53 @@ func TestSearchAllPanesTogether(t *testing.T) {
 	if !slices.Equal(order, []string{"a", "b"}) {
 		t.Errorf("matches from %v, want a then b", order)
 	}
+}
+
+func TestSearchAllKeepsNewestAtSessionLimit(t *testing.T) {
+	d := searchFixture(t, 2, searchPerPane*2)
+	// One hit followed by full batches leaves one fewer slot than a full pane.
+	d.panes["p0"].(*historyPane).term.Write([]byte("hit once\r\n"))
+	e := d.panes["p1"].(*historyPane).term
+	for i := range searchPerPane {
+		fmt.Fprintf(e, "hit %d\r\n", i)
+	}
+	for i := 2; i <= maxMatches/searchPerPane; i++ {
+		id := fmt.Sprintf("p%d", i)
+		d.st.Panes = append(d.st.Panes, model.Pane{ID: id})
+		d.panes[id] = d.panes["p1"]
+	}
+	var last string
+	var count int
+	d.searchAll(t.Context(), proto.SearchAll{Query: "hit"}, func(r proto.SearchAllResult) {
+		for _, m := range r.Matches {
+			count++
+			last = m.Snippet
+		}
+	})
+	if count != maxMatches || last != "hit 99" {
+		t.Fatalf("got %d matches ending with %q, want %d ending with hit 99", count, last, maxMatches)
+	}
+}
+
+func TestSearchAllWaitsForCancelledPane(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &gatedSearchPane{fakePane: &fakePane{}, started: make(chan struct{}), gate: make(chan struct{})}
+		d := &Daemon{panes: map[string]Pane{"p": p}, st: model.State{Panes: []model.Pane{{ID: "p"}}}}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.searchAll(ctx, proto.SearchAll{Query: "hit"}, func(proto.SearchAllResult) { t.Error("cancelled search emitted results") })
+		}()
+		<-p.started
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Error("search returned while pane was still searching")
+		default:
+		}
+		close(p.gate)
+		<-done
+	})
 }

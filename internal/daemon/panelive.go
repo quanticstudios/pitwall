@@ -54,6 +54,7 @@ type liveState struct {
 	ended  time.Time      // when turn ended, zero while it runs
 	rows   []string       // the reply block from its first row, as last read
 	cells  [][]vt.Cell    // rows' cells
+	owned  int            // prefix copied from earlier snapshots
 	items  []session.Item // the screen's part of Live, as last read
 	echo   *session.Item  // the prompt sent, until the transcript has it
 	after  string         // the transcript's last prompt when echo was sent
@@ -116,7 +117,12 @@ func (pc *paneChat) live(l paneLive, g vt.Grid) {
 	}
 	if turn != "" && l.p != nil {
 		// why: Codex can draw its reply's last rows over again from further up; the rows read so far stay until the screen catches up.
-		if rows, cells := stitch(pc.lv.rows, pc.lv.cells, lv); rows != nil {
+		if rows, cells, prefix := stitch(pc.lv.rows, pc.lv.cells, lv); rows != nil {
+			// Copy newly scrolled-off rows once so each one doesn't retain a whole screen.
+			for i := pc.lv.owned; i < prefix; i++ {
+				cells[i] = slices.Clone(cells[i])
+			}
+			pc.lv.owned = prefix
 			pc.lv.rows, pc.lv.cells = rows, cells
 		}
 		pc.lv.items = pc.liveItems(turn, lv)
@@ -217,12 +223,13 @@ func (pc *paneChat) called(turn, command string) bool {
 // paragraphs only once the second has rows of its own. It is nil for a
 // screen with no block and for one whose block starts off the screen and
 // overlaps nothing read before, which the chat cannot place.
-func stitch(rows []string, cells [][]vt.Cell, lv agent.Live) ([]string, [][]vt.Cell) {
+// The third result counts the rows retained from the previous screen.
+func stitch(rows []string, cells [][]vt.Cell, lv agent.Live) ([]string, [][]vt.Cell, int) {
 	if lv.Top || len(lv.Rows) == 0 {
-		return lv.Rows, lv.Cells
+		return lv.Rows, lv.Cells, 0
 	}
 	if len(rows) == 0 {
-		return nil, nil
+		return nil, nil, 0
 	}
 	known, seen := texts(rows), texts(lv.Rows)
 	same := func(a, b int) bool {
@@ -237,10 +244,10 @@ func stitch(rows []string, cells [][]vt.Cell, lv agent.Live) ([]string, [][]vt.C
 			continue
 		}
 		if slices.EqualFunc(known[i:], seen[:n], same) {
-			return append(slices.Clone(rows[:known[i]]), lv.Rows[seen[0]:]...), append(slices.Clone(cells[:known[i]]), lv.Cells[seen[0]:]...)
+			return append(slices.Clone(rows[:known[i]]), lv.Rows[seen[0]:]...), append(slices.Clone(cells[:known[i]]), lv.Cells[seen[0]:]...), known[i]
 		}
 	}
-	return nil, nil
+	return nil, nil, 0
 }
 
 // texts are the indexes of rows that are not blank.

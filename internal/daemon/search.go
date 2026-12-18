@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/flow"
@@ -57,21 +59,25 @@ func (d *Daemon) searchAll(ctx context.Context, q proto.SearchAll, emit func(pro
 		res[i].done = make(chan struct{})
 	}
 	sctx, stop := context.WithCancel(ctx)
-	defer stop() // a search that ends early stops the panes still searching
-	go func() {
-		sem := make(chan struct{}, searchWorkers)
-		for i, p := range panes {
-			select {
-			case sem <- struct{}{}:
-			case <-sctx.Done():
-				return
-			}
-			go func() {
-				defer func() { <-sem; close(res[i].done) }()
-				res[i].lines, res[i].more = searchHistory(sctx, p.pane, q.Query, searchPerPane)
-			}()
+	var workers sync.WaitGroup
+	var next atomic.Int64
+	defer workers.Wait()
+	defer stop()
+	for range min(searchWorkers, len(panes)) {
+		if sctx.Err() != nil {
+			return
 		}
-	}()
+		workers.Go(func() {
+			for sctx.Err() == nil {
+				i := int(next.Add(1) - 1)
+				if i >= len(panes) {
+					return
+				}
+				res[i].lines, res[i].more = searchHistory(sctx, panes[i].pane, q.Query, searchPerPane)
+				close(res[i].done)
+			}
+		})
+	}
 	for i, p := range panes {
 		if ctx.Err() != nil {
 			return
@@ -87,7 +93,7 @@ func (d *Daemon) searchAll(ctx context.Context, q proto.SearchAll, emit func(pro
 		}
 		matches, extra := res[i].lines, res[i].more
 		if room := maxMatches - total; len(matches) > room {
-			matches, extra = matches[:room], true
+			matches, extra = matches[len(matches)-room:], true
 		}
 		more = more || extra
 		batch := make([]proto.SessionMatch, 0, len(matches))
@@ -102,6 +108,7 @@ func (d *Daemon) searchAll(ctx context.Context, q proto.SearchAll, emit func(pro
 		send(batch)
 	}
 	stop()
+	workers.Wait()
 	for _, p := range panes {
 		if ctx.Err() != nil {
 			return
