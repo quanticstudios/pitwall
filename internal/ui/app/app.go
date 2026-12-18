@@ -441,7 +441,10 @@ type ui struct {
 	// panes' sizes were sent for; quit is Later: close, leaving the daemon.
 	epoch                                  int
 	linkOK, linkLater, linkLogin, linkCopy widget.Clickable
-	zoomChip                               widget.Clickable // the fullscreen pane's chip: a click gives the panes back
+	zoomChip                               widget.Clickable   // the fullscreen pane's chip: a click gives the panes back
+	tabRows                                []widget.Clickable // the tab switcher's rows, in its order
+	tabScroll, tabScrollTag                int                // the tab switcher list's scroll, and its wheel's tag
+	tabCur                                 string             // the tab the switcher's list last followed
 	linkBackdrop                           int
 	relaunchTried, quit, offline           bool
 

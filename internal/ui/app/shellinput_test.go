@@ -592,3 +592,42 @@ func TestAddFolderMatchClick(t *testing.T) {
 		t.Fatalf("matches after the click: %v", m.matches)
 	}
 }
+
+// TestTabSwitcherClick: a click on a row of the pinned tab switcher goes
+// to that tab and closes the switcher.
+func TestTabSwitcherClick(t *testing.T) {
+	h := newRouterUI(t)
+	st := h.b.State()
+	ws := h.u.nav.visible(&st)
+	if len(ws) < 2 {
+		t.Fatalf("%d tabs", len(ws))
+	}
+	h.u.nav.pinned = true
+	h.frame()
+	if len(h.u.tabRows) < len(ws) {
+		t.Fatalf("%d clickable rows, want %d", len(h.u.tabRows), len(ws))
+	}
+	h.u.tabRows[1].Click()
+	h.frame()
+	h.frame()
+	if h.u.nav.workspace != ws[1].ID || h.u.nav.switcherVisible() {
+		t.Fatalf("at %s, switcher shown %v; want %s and closed", h.u.nav.workspace, h.u.nav.switcherVisible(), ws[1].ID)
+	}
+}
+
+// TestFollowScroll: the switcher's list scrolls just enough to show the
+// current row, and never past its ends.
+func TestFollowScroll(t *testing.T) {
+	for _, c := range []struct{ scroll, top, bot, view, total, want int }{
+		{0, 10, 40, 100, 300, 0},    // in view
+		{0, 150, 180, 100, 300, 80}, // below: its bottom at the view's
+		{120, 50, 80, 100, 300, 50}, // above: its top at the view's
+		{500, 10, 40, 100, 300, 10}, // past the end, then above
+		{-5, 10, 40, 100, 300, 0},   // never negative
+		{40, 10, 40, 100, 80, 0},    // all fits
+	} {
+		if got := followScroll(c.scroll, c.top, c.bot, c.view, c.total); got != c.want {
+			t.Errorf("followScroll(%d, %d, %d, %d, %d) = %d, want %d", c.scroll, c.top, c.bot, c.view, c.total, got, c.want)
+		}
+	}
+}
