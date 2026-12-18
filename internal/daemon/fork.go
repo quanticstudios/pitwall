@@ -3,11 +3,13 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
@@ -36,6 +38,13 @@ func (d *Daemon) tryForkPane(ctx context.Context, m proto.ForkPane) error {
 }
 
 func (d *Daemon) forkPane(ctx context.Context, m proto.ForkPane) error {
+	return d.forkPaneWith(ctx, m, nil)
+}
+
+// forkPaneWith is forkPane, which with carry moves the source checkout's
+// changes into the new worktree before the fork starts there; a failed
+// carry removes the worktree it made.
+func (d *Daemon) forkPaneWith(ctx context.Context, m proto.ForkPane, carry func(ctx context.Context, from, tree string) error) error {
 	d.mu.Lock()
 	i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == m.Pane })
 	if i < 0 {
@@ -92,9 +101,26 @@ func (d *Daemon) forkPane(ctx context.Context, m proto.ForkPane) error {
 		if i < 0 {
 			return fmt.Errorf("no worktree at %s", source)
 		}
+		if carry != nil && i != 0 {
+			return fmt.Errorf("%s is a worktree already: only an agent in a repository's main checkout moves to a worktree", source)
+		}
 		root = trees[0].Path
 		if dir, _, wt, problems, err = d.worktree(ctx, root, m.Worktree, model.WorktreeFrom{Ref: trees[i].Head}); err != nil {
 			return err
+		}
+		if carry != nil {
+			if err := carry(ctx, source, dir); err != nil {
+				if errors.Is(err, gitstat.ErrMoveIncomplete) {
+					return err // the worktree holds the changes now
+				}
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+				defer cancel()
+				// why: the carry left source as it was; the worktree is this call's.
+				if rerr := d.o.RemoveWorktree(cleanup, root, dir, true, true); rerr != nil {
+					return fmt.Errorf("%w; worktree cleanup for %s: %v", err, dir, rerr)
+				}
+				return err
+			}
 		}
 	}
 	if p.Provider == model.ProviderCodex && (m.Worktree != "" || fallback || relative || selector == "") {

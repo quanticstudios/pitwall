@@ -384,7 +384,12 @@ const Version = 18
 //
 // Level 148 added LoadMsg (LoadMsgLevel): a load-only change reaches a GUI as
 // its State.Load alone, not a whole StateMsg.
-const Level = 148
+//
+// Level 149 added MoveToWorktree and ChatHandoff (HandoffLevel).
+const Level = 149
+
+// HandoffLevel added MoveToWorktree and ChatHandoff.
+const HandoffLevel = 149
 
 // WorkspaceImageLevel added WorkspaceImage and WorkspaceImageResult.
 const WorkspaceImageLevel = 147
@@ -726,6 +731,8 @@ func Since(msg any) int {
 		return FacesLevel
 	case CacheRecap:
 		return CacheRecapLevel
+	case MoveToWorktree, ChatHandoff:
+		return HandoffLevel
 	case ReopenSignOff:
 		return StagesLevel
 	case AskStatus:
@@ -1810,6 +1817,7 @@ var Messages = []any{
 	SendResult{},
 	ReopenSignOff{},
 	CacheRecap{},
+	MoveToWorktree{}, ChatHandoff{},
 	AgentAvatar{}, AgentAvatarResult{},
 	CouncilStart{}, CouncilStop{}, CouncilSend{},
 	WorkspaceImage{}, WorkspaceImageResult{},
@@ -1958,6 +1966,31 @@ type ChatPin struct {
 // Chat's, or in a new worktree named Worktree made from Chat's branch.
 // Chat does not change. The result names the new chat.
 type ChatFork struct{ Chat, Turn, Worktree string }
+
+// MoveToWorktree moves the idle chat, or agent pane, Chat (a chat's id or
+// a pane's) out of a repository's main checkout into a new worktree named
+// Name, made from the checkout's HEAD. The checkout's uncommitted changes,
+// staged, unstaged and untracked, go along (gitstat.MoveChanges), and the
+// checkout is left clean, with its changes also kept in a git stash entry.
+// The chat or the pane's agent then forks into a new tab in the worktree,
+// as ChatFork and ForkPane with a Worktree do; the source tab stays. The
+// daemon answers a ChatResult, which names the new chat for a chat; its
+// Message says where the checkout's copy went. A conflict, a changed
+// submodule or a nested repository refuses the move, changing nothing.
+type MoveToWorktree struct{ Chat, Name string }
+
+// ChatHandoff opens a new chat in the folder of Chat (a chat's id or an
+// agent pane's) on Provider, Model and Effort, whose first message is a
+// recap of Chat that the daemon writes with no model call: what the user
+// asked, the open tasks, the files changed, the last reply, the branch,
+// HEAD and the uncommitted files. An empty Provider keeps Chat's, with
+// its model and effort when those are empty too ("continue in a fresh
+// thread"). Chat does not change. The result names the new chat.
+type ChatHandoff struct {
+	Chat          string
+	Provider      model.Provider
+	Model, Effort string
+}
 
 // ChatRewind drops Turn (its id, or its number from 1) and every turn
 // after it: the files go back to Turn's checkpoint, refused as Undo turn
