@@ -194,17 +194,18 @@ type Transcript struct {
 	aideBtn widget.Clickable
 	aide    bool // Open in aide was clicked, until OpenAide takes it
 
-	older  bool           // Older said there is history before the oldest item
-	head   string         // the oldest item's id in the last frame
-	anchor string         // the item of the first row in view in the last frame
-	topH   int            // the height of the space above the rows when last laid out
-	frame  int            // frames laid out
-	selAt  map[string]int // the frame each selectable was last drawn in
-	msg    msgState       // the prompts' hover buttons, the find bar and side questions
-	cite   citeState      // the selection's toolbar and a quote's reveal, see cite.go
-	mm     minimap        // the marks at the right edge
-	bar    barState       // the scrollbar at the right edge
-	away   away           // the Since you left card's jump and dismissal
+	older     bool           // Older said there is history before the oldest item
+	head      string         // the oldest item's id in the last frame
+	anchor    string         // the item of the first row in view in the last frame
+	anchorSeg rowSeg         // which piece of it that row drew
+	topH      int            // the height of the space above the rows when last laid out
+	frame     int            // frames laid out
+	selAt     map[string]int // the frame each selectable was last drawn in
+	msg       msgState       // the prompts' hover buttons, the find bar and side questions
+	cite      citeState      // the selection's toolbar and a quote's reveal, see cite.go
+	mm        minimap        // the marks at the right edge
+	bar       barState       // the scrollbar at the right edge
+	away      away           // the Since you left card's jump and dismissal
 }
 
 // Answer is an approval answered with its buttons or keys.

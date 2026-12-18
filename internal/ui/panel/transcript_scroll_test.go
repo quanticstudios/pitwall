@@ -239,3 +239,38 @@ func TestScrollbarWheel(t *testing.T) {
 		t.Fatal("the bar's press started a selection")
 	}
 }
+
+// TestStreamKeepsPlaceInLog: a reader scrolled up with an open work
+// log's first call as the top row keeps it when new output arrives at the
+// end, though the Worked line above it starts with the same item.
+func TestStreamKeepsPlaceInLog(t *testing.T) {
+	s := &session.Snapshot{SessionID: "s", SessionState: session.StateRunning, Running: true}
+	for k := range 3 {
+		turn := fmt.Sprint("t", k)
+		s.Content = append(s.Content, session.Item{ID: fmt.Sprint("p", k), Kind: session.KindUserPrompt, Text: "go", TurnID: &turn})
+		for i := range 6 {
+			s.Content = append(s.Content,
+				session.Item{ID: fmt.Sprint("c", k, i), Kind: session.KindToolCall, TurnID: &turn, Tool: &session.ToolCall{ToolName: "Bash", Command: fmt.Sprint("make ", i), Status: "completed", Output: strings.Repeat("ok\n", 10)}},
+				session.Item{ID: fmt.Sprint("a", k, i), Kind: session.KindAssistantText, Text: "Step done.", TurnID: &turn})
+		}
+		s.Content = append(s.Content, session.Item{ID: fmt.Sprint("r", k), Kind: session.KindAssistantText, Text: strings.Repeat("The reply goes on.\n\n", 20), TurnID: &turn})
+	}
+	f := &approvalFrames{s: s}
+	f.tr.ToolCalls = ToolsAll
+	f.frame()
+	f.frame()
+	at := slices.IndexFunc(f.tr.rows, func(r trow) bool { return r.seg == segItem && r.i == 15 })
+	if at < 1 || rowItem(f.tr.rows[at-1]) != 15 {
+		t.Fatalf("want the log's first call as row %d under a row of the same item", at)
+	}
+	f.tr.list.Position.First, f.tr.list.Position.Offset, f.tr.list.Position.BeforeEnd = at+1, 5, true
+	f.frame()
+	f.frame()
+	turn := "t2"
+	s.Content = append(s.Content, session.Item{ID: "more", Kind: session.KindAssistantText, Text: "More output.", TurnID: &turn})
+	f.frame()
+	f.frame()
+	if p := f.tr.list.Position; p.First != at+1 || p.Offset != 5 {
+		t.Fatalf("new output moved the view to row %d (offset %d); want row %d, offset 5", p.First-1, p.Offset, at)
+	}
+}
