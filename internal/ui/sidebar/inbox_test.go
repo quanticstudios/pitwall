@@ -2,6 +2,7 @@ package sidebar
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -521,8 +522,9 @@ func TestSettleStaleClick(t *testing.T) {
 }
 
 // The cached inbox matches a fresh build across state changes, a snooze
-// ending, a usage-limit reset and the working shelf, reuses its sections
-// while nothing it reads changes, and never writes the cached activities.
+// ending, the clock going back, a prompt cache running out, a usage-limit
+// reset and the working shelf, reuses its sections while nothing it reads
+// changes, and never writes the cached activities.
 func TestInboxCache(t *testing.T) {
 	now := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
 	st := inboxState(now)
@@ -531,6 +533,8 @@ func TestInboxCache(t *testing.T) {
 	st.Activities[4].Detail = "You've hit your session limit · resets 9:30am (UTC)"
 	// a works in one pane and failed in another: the tree shows the failure, the inbox the work.
 	st.Activities = append(st.Activities, model.Activity{PaneID: "pa2", WorkspaceID: "a", Provider: model.ProviderClaude, State: model.StateError, UpdatedAt: now})
+	// u's idle Claude Code pane runs out of prompt cache two minutes in.
+	st.Panes = append(st.Panes, model.Pane{ID: "pu", WorkspaceID: "u", Provider: model.ProviderClaude, CacheExpires: now.Add(2 * time.Minute)})
 	reset := time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
 	s := Sidebar{Inbox: true, WorkingShelf: true, Rev: 1}
 	check := func(step string, at time.Time) *inboxCache {
@@ -538,21 +542,21 @@ func TestInboxCache(t *testing.T) {
 		v := s.sessionView(layout.Context{Now: at}, theme.Dark(), &st, "", "")
 		fresh := Sidebar{Inbox: true, WorkingShelf: s.WorkingShelf}
 		w := fresh.viewOf(layout.Context{Now: at}, theme.Dark(), &st, "", "")
-		same := v.inbox && maps.Equal(v.secOf, w.secOf) && maps.Equal(v.need, w.need)
+		same := v.inbox && maps.Equal(v.secOf, w.secOf) && maps.Equal(v.need, w.need) && maps.Equal(v.cold, w.cold)
 		for i := range v.sections {
 			same = same && slices.Equal(v.sections[i], w.sections[i])
 		}
 		if !same {
-			t.Fatalf("%s: cached %v %v, fresh %v %v", step, v.sections, v.need, w.sections, w.need)
+			t.Fatalf("%s: cached %v %v cold %v, fresh %v %v cold %v", step, v.sections, v.need, v.cold, w.sections, w.need, w.cold)
 		}
 		for id, a := range w.activity {
-			if b := v.activity[id]; (a == nil) != (b == nil) || a != nil && a.WorkspaceID != b.WorkspaceID {
+			if b := v.activity[id]; (a == nil) != (b == nil) || a != nil && !reflect.DeepEqual(*a, *b) {
 				t.Fatalf("%s: %s shows %+v, fresh %+v", step, id, b, a)
 			}
 		}
 		base := buildView(layout.Context{Now: at}, theme.Dark(), &st, "", "", false)
 		for id, a := range base.activity {
-			if b := s.cache.v.activity[id]; (a == nil) != (b == nil) || a != nil && (a.PaneID != b.PaneID || a.State != b.State) {
+			if b := s.cache.v.activity[id]; (a == nil) != (b == nil) || a != nil && !reflect.DeepEqual(*a, *b) {
 				t.Fatalf("%s: the cached view's activity of %s is %+v, built %+v", step, id, b, a)
 			}
 		}
@@ -564,6 +568,12 @@ func TestInboxCache(t *testing.T) {
 	}
 	if c := check("snooze ends", now.Add(time.Minute)); c == first || c.until != reset {
 		t.Fatalf("after the snooze ends: same cache %v, until %v", c == first, c.until)
+	}
+	check("clock back", now.Add(30*time.Second)) // u snoozes again
+	check("snooze ends again", now.Add(time.Minute))
+	check("cache cold", now.Add(2*time.Minute))
+	if v := s.sessionView(layout.Context{Now: now.Add(2 * time.Minute)}, theme.Dark(), &st, "", ""); !v.cold["u"] {
+		t.Fatal("u's prompt cache ran out and its row does not say so")
 	}
 	limited := check("before the reset", reset.Add(-time.Second))
 	if check("limit reset", reset) == limited {

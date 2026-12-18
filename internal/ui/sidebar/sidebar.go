@@ -666,16 +666,18 @@ func (s *Sidebar) sessionView(gtx layout.Context, th *theme.Theme, all *model.St
 		st := all.View(session)
 		return s.viewOf(gtx, th, &st, session, active)
 	}
-	if c := s.cache; c == nil || c.key != key {
+	now := gtx.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if c := s.cache; c == nil || c.key != key || stale(c.built, c.until, now) {
 		st := all.View(session)
-		s.cache = &viewCache{key: key, v: buildView(gtx, th, &st, session, active, s.SeparateWorkers)}
+		v := buildView(gtx, th, &st, session, active, s.SeparateWorkers)
+		s.cache = &viewCache{key: key, v: v, built: v.now, until: coldExpiry(&st, v.now)}
 	}
 	// why: sectionView replaces top, hosts and parts, so a copy keeps the cached ones.
 	v := *s.cache.v
-	v.th, v.now = th, gtx.Now
-	if v.now.IsZero() {
-		v.now = time.Now()
-	}
+	v.th, v.now = th, now
 	if s.Inbox && !s.TreeOnly {
 		s.cachedInbox(&v)
 	}
@@ -683,16 +685,35 @@ func (s *Sidebar) sessionView(gtx layout.Context, th *theme.Theme, all *model.St
 	return &v
 }
 
+// stale reports whether a cache built at built and good until until (zero
+// for no end) no longer holds at now: its end passed, or the clock went
+// back past its build.
+func stale(built, until, now time.Time) bool {
+	return now.Before(built) || !until.IsZero() && !now.Before(until)
+}
+
+// coldExpiry is the soonest prompt-cache end after now in st, when a row's
+// cold mark (CacheCold) can turn on with no new state; zero for none.
+func coldExpiry(st *model.State, now time.Time) time.Time {
+	var at time.Time
+	for _, p := range st.Panes {
+		if t := p.CacheExpires; t.After(now) && (at.IsZero() || t.Before(at)) {
+			at = t
+		}
+	}
+	return at
+}
+
 // cachedInbox is toInbox over v, a copy of the cached view, reusing the
 // last frame's sections until WorkingShelf changes or the clock passes a
-// snooze end or a usage-limit reset. It never writes the cached activity
-// map: toInbox gets a copy of it.
+// snooze end or a usage-limit reset, or goes back past the sort. It never
+// writes the cached activity map: toInbox gets a copy of it.
 func (s *Sidebar) cachedInbox(v *view) {
 	c := s.cache
-	if ib := c.inbox; ib == nil || ib.shelf != s.WorkingShelf || !ib.until.IsZero() && !v.now.Before(ib.until) {
+	if ib := c.inbox; ib == nil || ib.shelf != s.WorkingShelf || stale(ib.built, ib.until, v.now) {
 		v.activity = maps.Clone(v.activity)
 		s.toInbox(v)
-		c.inbox = &inboxCache{shelf: s.WorkingShelf, until: inboxExpiry(v), activity: v.activity,
+		c.inbox = &inboxCache{shelf: s.WorkingShelf, built: v.now, until: inboxExpiry(v), activity: v.activity,
 			sections: v.sections, secOf: v.secOf, need: v.need}
 		return
 	}
@@ -734,22 +755,24 @@ type viewKey struct {
 }
 
 // viewCache is the last view built while Rev was set, before sectionView,
-// and the inbox sorted from it.
+// and the inbox sorted from it. It was built at built and holds until
+// until, the next prompt-cache end (zero for none).
 type viewCache struct {
-	key   viewKey
-	v     *view
-	inbox *inboxCache
+	key          viewKey
+	v            *view
+	built, until time.Time
+	inbox        *inboxCache
 }
 
 // inboxCache is what toInbox gave the cached view, for WorkingShelf as
-// shelf, good until until (zero for as long as the view).
+// shelf, sorted at built and good until until (zero for as long as the view).
 type inboxCache struct {
-	shelf    bool
-	until    time.Time
-	activity map[string]*model.Activity
-	sections [secCount][]string
-	secOf    map[string]section
-	need     map[string]status
+	shelf        bool
+	built, until time.Time
+	activity     map[string]*model.Activity
+	sections     [secCount][]string
+	secOf        map[string]section
+	need         map[string]status
 }
 
 // newView is st indexed with workers folded into their parents' rows.

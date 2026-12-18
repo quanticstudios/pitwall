@@ -154,6 +154,39 @@ func TestMarkSeen(t *testing.T) {
 	}
 }
 
+// Clearing Unseen ahead of the daemon changes what the sidebar shows with
+// the same state version, so it raises the sidebar's Rev, which drops its
+// cached tree and inbox; so does the clearing stopping.
+func TestMarkSeenRaisesSidebarRev(t *testing.T) {
+	b := NewFakeBackend()
+	u := &ui{b: b, panes: map[string]*paneUI{}}
+	st := b.State() // one snapshot throughout: the backend's version never changes
+	u.nav.sync(&st)
+	u.nav.selectWorkspace(&st, "w1", "c") // c holds an unseen OSC notification
+	frame := func() uint64 {
+		s := st
+		u.markSeen(&s)
+		u.syncSidebarRev(&s)
+		return u.sidebar.Rev
+	}
+	unfocused := frame()
+	if unfocused == 0 {
+		t.Fatal("the fake backend's state has no version")
+	}
+	u.winFocused = true
+	seen := frame()
+	if seen == unfocused {
+		t.Fatal("markSeen cleared c's Unseen and the sidebar kept its cache")
+	}
+	if frame() != seen {
+		t.Fatal("the same local clearing raised the Rev again")
+	}
+	u.winFocused = false
+	if frame() == seen {
+		t.Fatal("c shows unseen again and the sidebar kept its cache")
+	}
+}
+
 // TestJumpAttentionOrder: unseen panes newest first, finished turns last, then
 // the seen ones by state priority.
 func TestJumpAttentionOrder(t *testing.T) {
