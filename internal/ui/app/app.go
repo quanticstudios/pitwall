@@ -531,7 +531,7 @@ func (u *ui) send(msg any) bool {
 		_, typed := msg.(proto.Input)
 		if r := (Refusal{}); errors.As(err, &r) {
 			u.sendFailed(r.Error())
-		} else if !u.offline && u.link().State == LinkUp && !typed && byUser(msg) {
+		} else if !u.offline && u.link().State == LinkUp && !typed && byUser(msg) && !errors.As(err, new(ConnLost)) {
 			// Something the user did failed. Keys and background traffic
 			// stay out: the disconnected dialog explains a lost connection.
 			u.sendFailed(err.Error())
@@ -979,11 +979,13 @@ func (u *ui) layout(gtx gl.Context) {
 	if u.pal.open {
 		u.panel.view.Blur()
 	}
-	if u.paletteEditable() {
+	// While the link is down the disconnected dialog holds focus; an
+	// overlay taking it back each frame would make them trade it forever.
+	if !u.offline && u.paletteEditable() {
 		if !gtx.Focused(&u.pal.ed) {
 			gtx.Execute(key.FocusCmd{Tag: &u.pal.ed})
 		}
-	} else if (u.nav.tabMode || u.nav.paneMode || u.sw.open || u.nav.agents.isOpen() || u.browser.open || u.pal.open || u.hints.on || u.sidebar.Focused() && !u.sidebar.Editing()) && !gtx.Focused(&u.modeTag) {
+	} else if !u.offline && (u.nav.tabMode || u.nav.paneMode || u.sw.open || u.nav.agents.isOpen() || u.browser.open || u.pal.open || u.hints.on || u.sidebar.Focused() && !u.sidebar.Editing()) && !gtx.Focused(&u.modeTag) {
 		gtx.Execute(key.FocusCmd{Tag: &u.modeTag})
 	}
 	paint.Fill(gtx.Ops, u.th.Bg)

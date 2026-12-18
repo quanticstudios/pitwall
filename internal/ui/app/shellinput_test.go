@@ -338,6 +338,18 @@ func TestSendErrorsShow(t *testing.T) {
 	if u.sends.err != "host box: not connected" {
 		t.Fatalf("a failed rename showed %q", u.sends.err)
 	}
+	u.sends.err = ""
+	u.send(proto.MonitorWatch{WorkspaceID: "w1"})
+	if u.sends.err != "" {
+		t.Fatalf("a monitor watch, background traffic, showed %q", u.sends.err)
+	}
+	// A connection that just went: the disconnected dialog says so, and a
+	// notice would outlive the reconnect.
+	u.b.(*failing).err = ConnLost{Err: errors.New("write unix: broken pipe")}
+	u.send(proto.RenameWorkspace{WorkspaceID: "w1", Name: "x"})
+	if u.sends.err != "" {
+		t.Fatalf("a lost connection showed %q", u.sends.err)
+	}
 	u.sends.err, u.offline = "", true
 	u.send(proto.RenameWorkspace{WorkspaceID: "w1", Name: "x"})
 	if u.sends.err != "" {
@@ -373,5 +385,34 @@ func TestOfflineFits(t *testing.T) {
 		if text != tc.text || icon != tc.icon {
 			t.Errorf("room %d: %q icon %v, want %q icon %v", tc.room, text, icon, tc.text, tc.icon)
 		}
+	}
+}
+
+// TestOfflineOverOverlay: a link that drops while an overlay is open
+// leaves key focus on the disconnected dialog frame after frame, instead
+// of the overlay and the dialog taking it in turn, and Enter retries.
+func TestOfflineOverOverlay(t *testing.T) {
+	for name, open := range map[string]func(u *ui){
+		"session switcher": func(u *ui) { st := u.b.State(); u.sw.openAt(&st, u.nav.session, "pick", time.Now()) },
+		"palette":          func(u *ui) { u.pal.open, u.pal.openedAt = true, time.Now() },
+		"tab mode":         func(u *ui) { u.nav.tabMode = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &linked{FakeBackend: NewFakeBackend(), link: Link{Epoch: 1}}
+			h := newRouterUIOn(t, b, b.FakeBackend)
+			open(h.u)
+			h.frame()
+			b.link = Link{Epoch: 1, State: LinkDown, Note: "connection lost"}
+			for i := range 5 {
+				h.frame()
+				if i > 0 && !h.r.Source().Focused(&h.u.linkBackdrop) {
+					t.Fatalf("frame %d: the disconnected dialog lost key focus", i)
+				}
+			}
+			h.keys(press(key.NameReturn, 0), up(key.NameReturn, 0))
+			if b.reconnects != 1 {
+				t.Fatalf("Enter: %d reconnects, want 1", b.reconnects)
+			}
+		})
 	}
 }

@@ -58,7 +58,7 @@ func TestLegacyKey(t *testing.T) {
 		{"=", key.ModCtrl, ""}, {"0", key.ModCtrl, ""}, {"1", key.ModCtrl, ""}, {"9", key.ModCtrl, ""},
 		{".", key.ModCtrl, ""}, {",", key.ModCtrl, ""}, {";", key.ModCtrl, ""}, {"'", key.ModCtrl, ""},
 		{"=", key.ModCtrl | key.ModAlt, ""}, {"Ж", key.ModCtrl, ""},
-		{"2", key.ModCtrl, "\x00"}, {"8", key.ModCtrl, "\x7f"}, {"/", key.ModCtrl, "\x1f"},
+		{"2", key.ModCtrl, "\x00"}, {"`", key.ModCtrl, "\x00"}, {"8", key.ModCtrl, "\x7f"}, {"/", key.ModCtrl, "\x1f"},
 	} {
 		if got := Key(key.Event{Name: tc.name, Modifiers: tc.mods}, vt.Modes{}); string(got) != tc.want {
 			t.Errorf("%v+%s: %q, want %q", tc.mods, tc.name, got, tc.want)

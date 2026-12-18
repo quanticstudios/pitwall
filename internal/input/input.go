@@ -194,7 +194,7 @@ func legacyKey(e key.Event, m vt.Modes) []byte {
 				r = upper - 'A' + 1
 			case r >= '[' && r <= '_':
 				r &= 31
-			case r == ' ' || r == '@' || r == '2':
+			case r == ' ' || r == '@' || r == '2' || r == '`':
 				r = 0
 			case r == '3':
 				r = 27

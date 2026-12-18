@@ -222,3 +222,11 @@ func (u *ui) layoutLink(gtx gl.Context, st *model.State, l Link) {
 		return gl.Flex{Axis: gl.Vertical}.Layout(gtx, kids...)
 	})
 }
+
+// ConnLost is a Send error meaning the connection to the daemon is gone.
+// The window leaves it to the disconnected dialog: a notice would repeat
+// it, and outlive the reconnect.
+type ConnLost struct{ Err error }
+
+func (c ConnLost) Error() string { return c.Err.Error() }
+func (c ConnLost) Unwrap() error { return c.Err }

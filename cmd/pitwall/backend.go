@@ -304,7 +304,7 @@ func (b *backend) Send(msg any) error {
 	b.outMu.Lock()
 	if err := b.outErr; err != nil {
 		b.outMu.Unlock()
-		return err
+		return app.ConnLost{Err: err}
 	}
 	b.out = enqueue(b.out, msg)
 	if n := len(b.out); n > backedUp {
@@ -342,7 +342,7 @@ func (b *backend) sendSync(msg any, wait time.Duration) error {
 	b.outMu.Lock()
 	if err := b.outErr; err != nil {
 		b.outMu.Unlock()
-		return err
+		return app.ConnLost{Err: err}
 	}
 	b.out = append(enqueue(b.out, msg), syncBarrier{ch: ch})
 	done, wake := b.done, b.outWake
