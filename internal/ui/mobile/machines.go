@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"strings"
@@ -639,10 +640,11 @@ func redButton(gtx C, th *theme.Theme, c *widget.Clickable, s string) D {
 // unpairMachine removes m here and ends this phone's pairing on it, so the
 // computer no longer lists the phone. Removing never waits on the machine:
 // one offline, or too old to unpair, keeps the pairing until it is revoked
-// in its Settings, Phone, and the app says so.
+// in its Settings, Phone, and the app says so. One that already revoked the
+// phone answers ErrUnpaired, which is the outcome asked for.
 func (a *App) unpairMachine(m phone.Machine) {
 	a.do(m.ID, func(ctx context.Context, c *phone.Client) error { return c.Unpair(ctx) }, func(err error) {
-		if err == nil {
+		if err == nil || errors.Is(err, phone.ErrUnpaired) {
 			return
 		}
 		msg := "Removed " + m.Name + " here, but its pitwall still lists this phone: revoke it in Settings, Phone there."

@@ -16,7 +16,13 @@ import (
 
 // TestRemoveMachineUnpairs: removing a machine in Machines also ends the
 // phone's pairing there, so the computer no longer lists it.
-func TestRemoveMachineUnpairs(t *testing.T) {
+func TestRemoveMachineUnpairs(t *testing.T) { removeMachine(t, false) }
+
+// TestRemoveRevokedMachine: removing a machine whose pitwall already revoked
+// this phone is no failure, so the app does not ask to revoke it there.
+func TestRemoveRevokedMachine(t *testing.T) { removeMachine(t, true) }
+
+func removeMachine(t *testing.T, revoked bool) {
 	srv := &remote.Server{Dir: t.TempDir(), Items: func() []remote.Item { return nil }}
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -27,6 +33,12 @@ func TestRemoveMachineUnpairs(t *testing.T) {
 	creds, err := phone.Pair(t.Context(), ts.URL+"/", code, "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if revoked {
+		devs, _ := remote.Devices(srv.Dir)
+		if _, err := remote.Revoke(srv.Dir, devs[0].ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ms := []phone.Machine{{ID: "d", Name: "desktop", Creds: creds}}
 	a := &App{th: Theme(), dir: t.TempDir(), w: new(app.Window), ui: make(chan func(), 16), machines: true,
@@ -50,5 +62,8 @@ func TestRemoveMachineUnpairs(t *testing.T) {
 	}
 	if devs, _ := remote.Devices(srv.Dir); len(devs) != 0 {
 		t.Fatalf("the computer still lists %+v", devs)
+	}
+	if a.list.note != "" || a.pair.note != "" {
+		t.Fatalf("notes %q / %q", a.list.note, a.pair.note)
 	}
 }

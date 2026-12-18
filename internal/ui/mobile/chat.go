@@ -189,6 +189,8 @@ type entryRow struct {
 	toolCached  bool
 	toolDetab   string
 	toolLines   int              // lines in toolDetab
+	toolW       int              // the width toolMore was measured at, 0 for none
+	toolMore    bool             // toolDetab wraps past the first 40 rows
 	allOut      bool             // the output shows past its first 40 lines
 	moreOut     widget.Clickable // Show all
 }
@@ -1010,6 +1012,7 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 				r.toolArg, r.toolOut, r.toolDone = e.Arg, e.Out, e.Done
 				r.toolDetab, r.toolCached = mdview.Detab(out), true
 				r.toolLines = strings.Count(r.toolDetab, "\n") + 1
+				r.toolW = 0
 			}
 			if r.moreOut.Clicked(gtx) {
 				r.allOut = true
@@ -1031,7 +1034,17 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 				layout.Rigid(func(gtx C) D {
 					return box(gtx, th.SurfaceSecondary, th.BorderSubtle, 14, layout.Inset{Left: 14, Right: 14, Top: 12, Bottom: 12}, func(gtx C) D {
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						return widget.Label{MaxLines: maxLines, Truncator: "…", LineHeight: monoSize, LineHeightScale: 1.4}.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg))
+						lbl := widget.Label{MaxLines: maxLines, Truncator: "…", LineHeight: monoSize, LineHeightScale: 1.4}
+						d := lbl.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg))
+						if !r.allOut && r.toolW != gtx.Constraints.Max.X {
+							// Wrapped rows count toward MaxLines too: one row more is taller only when the text was cut.
+							rec := op.Record(gtx.Ops)
+							lbl.MaxLines = shown + 1
+							r.toolMore = lbl.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg)).Size.Y > d.Size.Y
+							rec.Stop()
+							r.toolW = gtx.Constraints.Max.X
+						}
+						return d
 					})
 				}),
 				layout.Rigid(func(gtx C) D {
@@ -1040,8 +1053,11 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 					}
 					return layout.Flex{}.Layout(gtx,
 						layout.Rigid(func(gtx C) D {
-							if r.allOut || r.toolLines <= shown {
+							if r.allOut || !r.toolMore {
 								return D{}
+							}
+							if r.toolLines <= shown {
+								return linkButton(gtx, th, &r.moreOut, "Show all")
 							}
 							return linkButton(gtx, th, &r.moreOut, fmt.Sprintf("Show all %d lines", r.toolLines))
 						}),
