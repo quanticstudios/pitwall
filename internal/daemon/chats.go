@@ -207,6 +207,10 @@ func (d *Daemon) chatRequest(ctx context.Context, m any) (any, bool) {
 		return d.chatNew(ctx, m), true
 	case proto.ChatFork:
 		return d.chatFork(ctx, m), true
+	case proto.MoveToWorktree:
+		return d.moveToWorktree(ctx, m), true
+	case proto.ChatHandoff:
+		return d.chatHandoff(ctx, m), true
 	case proto.ChatArchive:
 		return chatResult(m.Chat, "", "", d.chatArchive(m)), true
 	case proto.ChatUnarchive:
@@ -333,6 +337,9 @@ type forkSeed struct {
 	// profileEnv is the account folders the chat saved, which the fork
 	// keeps even after config edits or drops its profile.
 	profileEnv []string
+	// carry moves the changes of the checkout at from into the fork's new
+	// worktree tree before the provider starts (MoveToWorktree).
+	carry func(ctx context.Context, from, tree string) error
 }
 
 // startFetchTimeout bounds start's fetch of its base or pull request.
@@ -434,6 +441,11 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 				return invalid("%v; worktree cleanup for %s: %v", cause, path, err)
 			}
 			return cause
+		}
+		if seed != nil && seed.carry != nil {
+			if err := seed.carry(wctx, root, path); err != nil {
+				return chatResult("", "", "", rollback(chatError{"conflict", err.Error()}))
+			}
 		}
 		if wt.Setup != "" {
 			// shortcut: a chat tab has no shell to type setup into, so it does not run; add a runner and the repo's ask (docs/managed-sessions.md, attach).
@@ -615,6 +627,12 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 // a worktree made from its branch, with the chat's settings and its
 // transcript through the turn. The chat does not change.
 func (d *Daemon) chatFork(ctx context.Context, m proto.ChatFork) proto.ChatResult {
+	return d.chatForkWith(ctx, m, nil)
+}
+
+// chatForkWith is chatFork, which with mv makes the worktree from mv.head
+// and carries the source checkout's changes into it.
+func (d *Daemon) chatForkWith(ctx context.Context, m proto.ChatFork, mv *moveSeed) proto.ChatResult {
 	src, err := d.chat(m.Chat)
 	if err != nil {
 		return chatResult(m.Chat, "", "", err)
@@ -662,6 +680,9 @@ func (d *Daemon) chatFork(ctx context.Context, m proto.ChatFork) proto.ChatResul
 		n.SessionID = d.st.SessionOf(w.ID)
 		if m.Worktree != "" {
 			n.Dir, n.Worktree, n.Base = cmp.Or(w.WorktreeRoot, cfg.Cwd), m.Worktree, w.Branch
+			if mv != nil {
+				n.Base, seed.carry = mv.head, mv.carry
+			}
 		}
 	}
 	if i := slices.IndexFunc(d.st.Chats, func(x model.Chat) bool { return x.ID == src.id }); i >= 0 {

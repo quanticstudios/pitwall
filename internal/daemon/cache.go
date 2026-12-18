@@ -118,6 +118,22 @@ const (
 // the last reply, the open tasks, the files changed, the branch, and the
 // old session to resume.
 func cacheRecap(s session.Snapshot, branch, oldSession string) string {
+	var b strings.Builder
+	b.WriteString("# Recap of an earlier Claude Code session\n\n")
+	b.WriteString("pitwall wrote this from the session's transcript when it restarted the chat with /clear, so the new session starts without re-reading the old context.\n\n")
+	if branch != "" {
+		fmt.Fprintf(&b, "Branch: %s\n", branch)
+	}
+	if oldSession != "" {
+		fmt.Fprintf(&b, "Earlier session: %s (claude --resume %s restores it whole)\n", oldSession, oldSession)
+	}
+	b.WriteString(recapBody(s))
+	return b.String()
+}
+
+// recapBody is a recap's sections from s: what the user asked, the open
+// tasks, the files changed and the last reply.
+func recapBody(s session.Snapshot) string {
 	var prompts, files []string
 	var tasks []session.Task
 	reply := ""
@@ -154,14 +170,6 @@ func cacheRecap(s session.Snapshot, branch, oldSession string) string {
 	}
 	prompts = prompts[max(0, len(prompts)-recapPrompts):]
 	var b strings.Builder
-	b.WriteString("# Recap of an earlier Claude Code session\n\n")
-	b.WriteString("pitwall wrote this from the session's transcript when it restarted the chat with /clear, so the new session starts without re-reading the old context.\n\n")
-	if branch != "" {
-		fmt.Fprintf(&b, "Branch: %s\n", branch)
-	}
-	if oldSession != "" {
-		fmt.Fprintf(&b, "Earlier session: %s (claude --resume %s restores it whole)\n", oldSession, oldSession)
-	}
 	if len(prompts) > 0 {
 		b.WriteString("\n## What the user asked, in order\n\n")
 		for _, p := range prompts {

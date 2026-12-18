@@ -209,6 +209,28 @@ func TestMoveChangesRefuses(t *testing.T) {
 	}
 }
 
+// TestMoveChangesPreparedCopy carries an untracked file that [worktrees]
+// copy put in the worktree already, and refuses a worktree with changes
+// of its own.
+func TestMoveChangesPreparedCopy(t *testing.T) {
+	parallel(t)
+	from, tree := moveRepo(t)
+	writeFile(t, from, ".env", "KEY=1\n")
+	writeFile(t, tree, ".env", "KEY=1\n")
+	if _, err := MoveChanges(context.Background(), from, tree); err != nil {
+		t.Fatal(err)
+	}
+	from, tree = moveRepo(t)
+	writeFile(t, from, ".env", "KEY=1\n")
+	writeFile(t, tree, "stray.txt", "x\n")
+	if _, err := MoveChanges(context.Background(), from, tree); err == nil || !strings.Contains(err.Error(), "already has changes") {
+		t.Fatalf("MoveChanges = %v, want a refusal of the changed worktree", err)
+	}
+	if got := readFile(t, from, ".env"); got != "KEY=1\n" {
+		t.Errorf("from's .env = %q", got)
+	}
+}
+
 func TestMoveChangesKeepsExecutableBit(t *testing.T) {
 	parallel(t)
 	from, tree := moveRepo(t)

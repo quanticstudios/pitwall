@@ -55,7 +55,10 @@ func MoveChanges(ctx context.Context, from, tree string) (stash string, err erro
 	}
 	if st, err := moveStatus(ctx, tree); err != nil {
 		return "", err
-	} else if len(st) > 0 {
+	} else if slices.ContainsFunc(st, func(e moveEntry) bool {
+		// A [worktrees] copy of one of from's untracked files may be there already.
+		return e.kind != '?' || !slices.ContainsFunc(pre, func(p moveEntry) bool { return p.rec == e.rec })
+	}) {
 		return "", errors.New("move to worktree: the worktree already has changes")
 	}
 	if len(pre) == 0 {
