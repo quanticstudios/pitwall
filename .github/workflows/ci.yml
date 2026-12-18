@@ -41,14 +41,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - id: gomod
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-mod
+          key: go-mod-linux-${{ hashFiles('go.mod', 'go.sum', 'third_party/x-vt/go.mod', 'third_party/x-vt/go.sum') }}
       # why: the two daemon shards compile the same packages.
       - id: gocache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ runner.temp }}/go-build
-            ${{ runner.temp }}/go-mod
-          key: go-linux-${{ startsWith(matrix.shard, 'daemon-') && 'daemon' || matrix.shard }}-${{ hashFiles('go.sum', '**/*.go') }}
+          path: ${{ runner.temp }}/go-build
+          key: go-linux-${{ startsWith(matrix.shard, 'daemon-') && 'daemon' || matrix.shard }}-${{ hashFiles('go.mod', 'go.sum', 'third_party/x-vt/go.mod', 'third_party/x-vt/go.sum', 'scripts/ts-tags.txt', '**/*.go') }}
           restore-keys: go-linux-${{ startsWith(matrix.shard, 'daemon-') && 'daemon' || matrix.shard }}-
       # why: internal/agent runs the generated pi and OpenCode guards, and fails without node here.
       - if: matrix.shard == 'rest'
@@ -120,11 +123,11 @@ jobs:
           go -C third_party/x-vt test -race -timeout 5m ./...
       - name: Test the rest
         if: matrix.shard == 'rest'
-        run: go test -race -timeout 10m $(go list ./... | grep -v -e '/internal/daemon$' -e '/cmd/pitwall$' -e '/internal/ui/' -e '/internal/vt$' -e '/internal/e2e$')
+        run: go test -race -timeout 10m $(go list ./... | grep -Ev -e '/internal/daemon$' -e '/cmd/pitwall$' -e '/internal/ui(/|$)' -e '/internal/vt$' -e '/internal/e2e$')
       # why: it builds pitwall releases, so it runs once, beside the others.
       - name: Release drill
         if: matrix.shard == 'drill'
-        run: go test -race -count=1 -timeout 10m -run '^TestUpdateDrill$' ./cmd/pitwall
+        run: go test -race -timeout 10m -run '^TestUpdateDrill$' ./cmd/pitwall
       # why: testenv.Main moves HOME, so a test that finds the home some other way shows up here.
       - name: No test wrote pitwall's files under HOME
         if: matrix.shard != 'lint'
@@ -133,13 +136,17 @@ jobs:
             if [ -e "$HOME/$d" ]; then echo "::error::a test wrote ~/$d"; exit 1; fi
           done
       # why: a pull request's caches would crowd main's out of the repository's 10 GB.
-      - if: github.event_name == 'push' && steps.gocache.outputs.cache-hit != 'true'
+      - if: github.event_name == 'push' && matrix.shard == 'lint' && steps.gomod.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ runner.temp }}/go-build
-            ${{ runner.temp }}/go-mod
+          path: ${{ runner.temp }}/go-mod
+          key: ${{ steps.gomod.outputs.cache-primary-key }}
+      - if: github.event_name == 'push' && matrix.shard != 'daemon-mz' && steps.gocache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-build
           key: ${{ steps.gocache.outputs.cache-primary-key }}
 
   # The check main requires: every linux-test shard passed.
@@ -297,13 +304,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - id: gomod
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-mod
+          key: go-mod-macos-${{ hashFiles('go.mod', 'go.sum', 'third_party/x-vt/go.mod', 'third_party/x-vt/go.sum') }}
       - id: gocache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ runner.temp }}/go-build
-            ${{ runner.temp }}/go-mod
-          key: go-macos-${{ matrix.shard }}-${{ hashFiles('go.sum', '**/*.go') }}
+          path: ${{ runner.temp }}/go-build
+          key: go-macos-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum', 'third_party/x-vt/go.mod', 'third_party/x-vt/go.sum', 'scripts/ts-tags.txt', '**/*.go') }}
           restore-keys: go-macos-${{ matrix.shard }}-
       - name: Build, vet and test the platform-independent packages
         if: matrix.shard == 'build'
@@ -315,7 +325,7 @@ jobs:
           sh scripts/get_test.sh
       - name: Release drill
         if: matrix.shard == 'drill'
-        run: go test -count=1 -v -run 'TestUpdateDrill|TestFinishUpdate' ./cmd/pitwall
+        run: go test -v -run 'TestUpdateDrill|TestFinishUpdate' ./cmd/pitwall
       # why: the macOS suite has never passed; drop continue-on-error after its first green run.
       - name: Test cmd/pitwall
         if: matrix.shard == 'cmd'
@@ -326,13 +336,17 @@ jobs:
         continue-on-error: true
         run: go test -timeout 5m $(go list ./... | grep -v '/cmd/pitwall$')
       # why: a pull request's caches would crowd main's out of the repository's 10 GB.
+      - if: github.event_name == 'push' && matrix.shard == 'build' && steps.gomod.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-mod
+          key: ${{ steps.gomod.outputs.cache-primary-key }}
       - if: github.event_name == 'push' && steps.gocache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ runner.temp }}/go-build
-            ${{ runner.temp }}/go-mod
+          path: ${{ runner.temp }}/go-build
           key: ${{ steps.gocache.outputs.cache-primary-key }}
 
   # The check main requires, under its old matrix name.
@@ -419,7 +433,7 @@ jobs:
         run: go test -timeout 5m ./internal/ui/... ./internal/e2e
       - name: Test the rest
         if: matrix.shard == 'rest'
-        run: go test -timeout 5m $(go list ./... | grep -v -e '/internal/daemon$' -e '/internal/gitstat$' -e '/cmd/pitwall$' -e '/internal/ui/' -e '/internal/e2e$')
+        run: go test -timeout 5m $(go list ./... | grep -Ev -e '/internal/daemon$' -e '/internal/gitstat$' -e '/cmd/pitwall$' -e '/internal/ui(/|$)' -e '/internal/e2e$')
       - name: get.ps1
         if: matrix.shard == 'build'
         # why: the runner's Windows PowerShell 5.1 crashed loading its own assembly.
