@@ -49,7 +49,6 @@ type crewSheet struct {
 	scrim    widget.Clickable
 	body     widget.Clickable // absorbs taps between controls on the sheet
 	closeBtn widget.Clickable
-	fleetBtn widget.Clickable // opens the Fleet screen, while the machine has a fleet
 	list     layout.List
 	lanes    map[string]*crewLaneUI
 }
@@ -223,11 +222,6 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 		s.open = false
 		return
 	}
-	if s.fleetBtn.Clicked(gtx) && env.OpenFleet != nil {
-		s.open = false
-		env.OpenFleet("")
-		return
-	}
 	now := env.now()
 	if env.FleetLane != nil {
 		fleetMinuteTick(gtx, now)
@@ -333,12 +327,6 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 						return midFlex(gtx,
 							layout.Flexed(1, func(gtx C) D {
 								return label(gtx, th, weight(th.UIFont, font.SemiBold), 16.5, th.Fg, 1, "Crew · "+strconv.Itoa(len(items)))
-							}),
-							layout.Rigid(func(gtx C) D {
-								if env.OpenFleet == nil {
-									return D{}
-								}
-								return crewIconButton(gtx, th, &s.fleetBtn, "maximize-2", 17, th.Muted)
 							}),
 							layout.Rigid(func(gtx C) D {
 								return crewIconButton(gtx, th, &s.closeBtn, "x", 18, th.Muted)
@@ -1963,6 +1951,12 @@ func crewLegendRow(gtx C, th *theme.Theme, entries []crew.LegendEntry) D {
 		}
 		return wrap(gtx, 10, ws)
 	})
+}
+
+const circleCheckPath = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M9 12l2 2 4-4"
+
+func circleCheckIcon(gtx C, size unit.Dp, col color.NRGBA) D {
+	return sidebar.IconPath(gtx, circleCheckPath, gtx.Dp(size), col)
 }
 
 func crewLegendSwatch(gtx C, th *theme.Theme, st model.LaneState) D {

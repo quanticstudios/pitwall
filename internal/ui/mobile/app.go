@@ -101,9 +101,8 @@ type App struct {
 	usage usageView
 
 	// fleetSnaps are each machine's fleets as its stream sent them last;
-	// fleetUI is the Fleet screen.
+	// a fleet worker's Crew lane reads its timebox meter from them.
 	fleetSnaps map[string][]graph.Snapshot
-	fleetUI    fleetView
 }
 
 // link is one paired machine's stream and how it is going.
@@ -275,7 +274,7 @@ func (a *App) setMachines(ms []phone.Machine) {
 		a.st, a.session = model.State{}, ""
 		a.sb.Rev++
 		a.chat, a.chatM, a.machines = nil, "", false
-		a.fleetSnaps, a.fleetUI = nil, fleetView{}
+		a.fleetSnaps = nil
 		a.closeReader()
 		return
 	}
@@ -290,7 +289,6 @@ func (a *App) setMachines(ms []phone.Machine) {
 		}
 	}
 	a.fleetSnaps = snaps
-	a.fleetUI.projection.valid = false
 	a.fleet = f
 	a.refresh()
 	for _, m := range ms {
@@ -351,9 +349,6 @@ func (a *App) removeMachine(id, why string) {
 	if a.chatM == id {
 		a.chat, a.chatM = nil, ""
 	}
-	if a.fleetUI.retM == id {
-		a.fleetUI.ret, a.fleetUI.retM = nil, ""
-	}
 	if a.reader.machine == id {
 		a.closeReader()
 	}
@@ -383,7 +378,6 @@ func (a *App) renameMachine(id, name string) {
 	}
 	a.fleet.Machines = ms
 	a.links[id].m = ms[i]
-	a.fleetUI.projection.valid = false
 }
 
 // refresh takes the fleet's merged list and keeps the session shown.
@@ -427,25 +421,15 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 	}
 	switch e.Name {
 	case "hello":
-		if c := a.fleetUI.ret; c != nil && a.fleetUI.retM == l.m.ID && c.pane == e.Pane {
-			c.resuming = true
-		}
 		l.hello = e.Hello
 		if !e.Hello.Fleet {
 			delete(a.fleetSnaps, l.m.ID) // a daemon older than fleets: Crew only
-			a.fleetUI.projection.valid = false
-		} else {
-			a.refreshFleetMessages(l.m.ID)
 		}
 	case "fleet-plan", "fleet-lanes":
 		if a.fleetSnaps == nil {
 			a.fleetSnaps = map[string][]graph.Snapshot{}
 		}
 		a.fleetSnaps[l.m.ID] = e.Fleet
-		a.fleetUI.projection.valid = false
-		a.syncWatches()
-	case "fleet-message":
-		a.fleetMessage(l.m.ID, e.Message)
 	case "tabs":
 		reconnected := !l.online
 		l.online, l.offline, l.retryAt, l.synced = true, "", time.Time{}, time.Now()
@@ -469,21 +453,8 @@ func (a *App) chatEvent(machine string, e phone.Event) {
 	if e.Pane == "" {
 		return
 	}
-	v := &a.fleetUI
 	c := a.chat
 	if c == nil || a.chatM != machine || c.pane != e.Pane {
-		c = v.ret
-		if c == nil || v.retM != machine || c.pane != e.Pane {
-			c = nil
-		}
-	}
-	if e.Name == "feed" {
-		m, pane := a.fleetFeedPane()
-		if m == machine && pane == e.Pane {
-			v.sheet.feed, v.sheet.feedPane = e.Feed.ToFlow(), pane
-		}
-	}
-	if c == nil {
 		return
 	}
 	switch e.Name {
@@ -502,12 +473,6 @@ func (a *App) watchedPane(machine string) string {
 	if a.chatM == machine && a.chat != nil {
 		return a.chat.pane
 	}
-	if m, pane := a.fleetFeedPane(); m == machine && pane != "" {
-		return pane
-	}
-	if a.fleetUI.retM == machine {
-		return a.fleetUI.ret.pane
-	}
 	return ""
 }
 
@@ -516,9 +481,6 @@ func (a *App) syncWatches() {
 		pane := a.watchedPane(m)
 		if l.watching == pane {
 			continue
-		}
-		if c := a.fleetUI.ret; c != nil && a.fleetUI.retM == m && l.watching == c.pane {
-			c.resuming = true
 		}
 		l.watching = pane
 		if l.conn != nil {
@@ -563,7 +525,7 @@ func (a *App) insertStart(id int) {
 func (a *App) insertImage(id int, b []byte, err error) {
 	c := a.inserts[id]
 	delete(a.inserts, id)
-	if c == nil || c != a.chat && c != a.fleetUI.ret {
+	if c == nil || c != a.chat {
 		return
 	}
 	c.cmp.inserts--
@@ -692,23 +654,8 @@ func (a *App) chatLayout(gtx C) {
 	t, open := a.tab()
 	l := a.links[a.chatM]
 	env := a.envFor(l, t, open)
-	if a.machineHasFleet(l.m.ID) {
-		env.OpenFleet = func(id string) {
-			origin := a.chat
-			a.post(func() {
-				if a.chat != origin {
-					return
-				}
-				a.leaveChat()
-				a.fleetUI.ret, a.fleetUI.retM = a.chat, a.chatM
-				a.chat, a.chatM = nil, ""
-				a.openFleet(id)
-			})
-		}
-		env.FleetLane = func(tab string) *graph.Lane {
-			_, fl, _ := findLane(a.fleetSnaps, phone.NS(l.m.ID, tab))
-			return fl
-		}
+	if l.hello.Fleet {
+		env.FleetLane = func(tab string) *graph.Lane { return findLane(a.fleetSnaps, phone.NS(l.m.ID, tab)) }
 	}
 	if l.offline != "" {
 		env.Offline = offlineStatus(l.offline, l.retryAt, gtx.Now)
@@ -723,12 +670,11 @@ func (a *App) chatLayout(gtx C) {
 	}
 }
 
-// envFor is the chat env of tab t on l's machine, for the chat and for
-// the Fleet sheet's Crew drawer.
+// envFor is the chat env of tab t on l's machine.
 func (a *App) envFor(l *link, t remote.Tab, open bool) chatEnv {
 	env := chatEnv{Tab: t, Open: open, Online: l.online, Models: l.hello.Models, Efforts: l.hello.Efforts,
 		CanClose: l.hello.Close, CanRestart: l.hello.Restart, CanScreen: l.hello.Screen, CanKey: l.hello.Key, CanStop: l.hello.Stop,
-		CanPress: l.hello.Press, CanForm: l.hello.Form, CanPeek: l.hello.Peek, CanAskStatus: l.hello.AskStatus,
+		CanPress: l.hello.Press, CanForm: l.hello.Form, CanPeek: l.hello.Peek,
 		Attach: l.hello.Upload && t.Attach && canPickImage,
 		PickImage: func(clip bool, done func([]byte, error)) {
 			pickImage(clip, func(b []byte, err error) { a.post(func() { done(b, err) }) })
@@ -749,8 +695,8 @@ func (a *App) envFor(l *link, t remote.Tab, open bool) chatEnv {
 
 // screen names what the window shows, so a frame can tell it changed.
 type screen struct {
-	pairing, machines, manual, scanning, terminal, form, crew, fleet bool
-	untrusted, chat, menu, reader, lane                              string
+	pairing, machines, manual, scanning, terminal, form, crew bool
+	untrusted, chat, menu, reader                             string
 }
 
 func (a *App) screen() screen {
@@ -763,7 +709,7 @@ func (a *App) screen() screen {
 	if a.chat != nil {
 		pane, terminal, crew = a.chat.pane, a.chat.scr.open, a.chat.sheet.open
 	}
-	return screen{a.fleet == nil || a.adding, a.machines, a.pair.manual, a.pair.scanning, terminal, a.form.on, crew, a.fleetUI.open, a.pair.untrusted, pane, a.list.menu, reader, a.fleetUI.sel}
+	return screen{a.fleet == nil || a.adding, a.machines, a.pair.manual, a.pair.scanning, terminal, a.form.on, crew, a.pair.untrusted, pane, a.list.menu, reader}
 }
 
 // keyboardInsetMin distinguishes an open soft keyboard from Android's gesture
@@ -802,21 +748,6 @@ func (a *App) layout(gtx C) {
 			}
 			if ke, ok := ev.(key.Event); ok && ke.State == key.Press && a.reader.v != nil {
 				a.readerBack()
-				a.w.Invalidate()
-			}
-		}
-		return
-	case (a.chat == nil || a.links[a.chatM] == nil) && a.fleetUI.open:
-		a.fleetLayout(gtx)
-		// Back, or Esc on a desktop, closes the messages dropdown, then
-		// the sheet, then the Fleet screen.
-		for {
-			ev, ok := gtx.Event(key.Filter{Name: key.NameBack}, key.Filter{Name: key.NameEscape})
-			if !ok {
-				break
-			}
-			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-				a.fleetBack()
 				a.w.Invalidate()
 			}
 		}

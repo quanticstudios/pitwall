@@ -302,7 +302,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/pair", sameOrigin(http.HandlerFunc(s.pair)))
 	if s.Fleet != nil {
 		mux.Handle("GET /api/fleet", sameOrigin(s.authed(s.fleetSnapshot)))
-		mux.Handle("GET /api/fleet/messages", sameOrigin(s.authed(s.fleetMessages)))
 	}
 	if s.Tabs != nil {
 		mux.Handle("GET /api/stream", sameOrigin(s.authed(s.stream)))

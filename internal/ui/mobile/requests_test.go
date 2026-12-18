@@ -276,8 +276,11 @@ func TestSplitQuestion(t *testing.T) {
 	}
 }
 
-func TestFleetBarMatchesTriageCounts(t *testing.T) {
-	ms := []phone.Machine{{ID: "m1", Name: "pho7on"}, {ID: "m2", Name: "qs-box"}}
+// TestHomeListShowsAgentStatesWithoutFleetRow: the home list has no Fleet
+// row even when a machine serves a fleet with failed lanes; each failed,
+// blocked or needs-you agent shows its state on its own row instead.
+func TestHomeListShowsAgentStatesWithoutFleetRow(t *testing.T) {
+	ms := []phone.Machine{{ID: "m1", Name: "desktop"}, {ID: "m2", Name: "box"}}
 	a := &App{
 		th:    theme.Dark(),
 		fleet: phone.NewFleet(ms),
@@ -286,86 +289,47 @@ func TestFleetBarMatchesTriageCounts(t *testing.T) {
 			"m2": {m: ms[1], online: true, hello: phone.Hello{Fleet: true}},
 		},
 	}
+	a.list.feed = true
 	a.fleet.Set("m1", []remote.Tab{
-		{ID: "w1", Item: remote.Item{Pane: "p1", Tab: "dusan/eng-3892", Agent: "claude", Session: "main", State: "completed"},
+		{ID: "w1", Item: remote.Item{Pane: "p1", Tab: "fix-login", Agent: "claude", Session: "main", State: "completed"},
 			Inbox: []model.InboxItem{{Kind: model.InboxCI, WorkspaceID: "w1", Text: "CI failed: server, check"}}},
+		{ID: "w-ask", Item: remote.Item{Pane: "p-ask", Tab: "approve-me", Agent: "claude", Session: "main", State: string(model.StatePendingApproval), At: 10},
+			Inbox: []model.InboxItem{{Kind: model.InboxApproval, WorkspaceID: "w-ask", PaneID: "p-ask", At: 10, Text: "go test"}}},
+		{ID: "w-err", Item: remote.Item{Pane: "p-err", Tab: "errored", Agent: "codex", Session: "main", State: string(model.StateError), Detail: "API error"}},
 	})
 	a.fleet.Set("m2", []remote.Tab{
-		{ID: "w2", Item: remote.Item{Pane: "p2", Tab: "eng-3862-sidebar-state", Agent: "codex", Session: "main", State: "completed"},
-			Inbox: []model.InboxItem{{Kind: model.InboxCI, WorkspaceID: "w2", Text: "CI failed: windows-test (rest)"}}},
-		{ID: "w3", Item: remote.Item{Pane: "p3", Tab: "eng-3706-ci", Agent: "codex", Session: "main", State: "completed"},
-			Inbox: []model.InboxItem{{Kind: model.InboxCI, WorkspaceID: "w3", Text: "CI failed: test, javascript"}}},
+		{ID: "w2", Item: remote.Item{Pane: "p2", Tab: "sidebar-state", Agent: "codex", Session: "main", State: "completed"},
+			Inbox: []model.InboxItem{{Kind: model.InboxCI, WorkspaceID: "w2", Text: "CI failed: windows-test"}}},
 	})
-	// Fleet graph disagrees on purpose: 2 silent/needs-you lanes and only 2 failed lanes.
 	a.fleetSnaps = map[string][]graph.Snapshot{
 		"m2": {{Graph: graph.Graph{Repos: []graph.Repo{{Root: "m2/pitwall", Base: "main", Groups: []graph.Group{{Name: graph.OwnGroup, Lanes: []*graph.Lane{
 			{ID: "m2/w2", Workspace: "m2/w2", State: model.LaneFailed, Stage: graph.StageCI, Attention: graph.AttentionFailed},
-			{ID: "m2/w3", Workspace: "m2/w3", State: model.LaneFailed, Stage: graph.StageCI, Attention: graph.AttentionFailed},
-			{ID: "m2/w4", Workspace: "m2/w4", State: model.LaneNeedsYou, Stage: graph.StageWorking, Attention: graph.AttentionNeedsYou, Silent: true},
-			{ID: "m2/w5", Workspace: "m2/w5", State: model.LaneNeedsYou, Stage: graph.StageWorking, Attention: graph.AttentionNeedsYou, Silent: true},
 		}}}}}}}},
 	}
 	a.refresh()
 
-	labelsOf := func(draw func(C) D) []string {
-		var r input.Router
-		var ops op.Ops
-		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: zoom, PxPerSp: zoom}, Constraints: layout.Exact(image.Pt(390, 780))}
-		draw(gtx)
-		r.Frame(&ops)
-		var out []string
-		for _, n := range r.AppendSemantics(nil) {
-			if n.Desc.Label != "" {
-				out = append(out, n.Desc.Label)
-			}
+	var r input.Router
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(390, 1600))}
+	a.listLayout(gtx)
+	r.Frame(&ops)
+	var labels []string
+	for _, n := range r.AppendSemantics(nil) {
+		if n.Desc.Label != "" {
+			labels = append(labels, n.Desc.Label)
 		}
-		return out
 	}
-	hasSuffix := func(labels []string, suffix string) bool {
-		return slices.ContainsFunc(labels, func(s string) bool { return strings.HasSuffix(s, suffix) })
+	for _, l := range labels {
+		if l == "Fleet" || strings.HasSuffix(l, " failed") && !strings.HasPrefix(l, "CI failed") {
+			t.Fatalf("home list still shows the Fleet row: %q in %q", l, labels)
+		}
 	}
-
-	// 0 live requests, 3 CI failures: chip and list agree.
-	bar := labelsOf(a.fleetBar)
-	feed := labelsOf(a.triageLayout)
-	if hasSuffix(bar, "needs you") || !slices.Contains(bar, "3 failed") {
-		t.Fatalf("fleetBar = %q, want 3 failed and no needs-you pill", bar)
+	for _, want := range []string{"1 needs you", "Needs you", "Blocked", "fix-login", "CI failed: server, check", "sidebar-state", "CI failed: windows-test", "errored", "Stopped: API error"} {
+		if !slices.Contains(labels, want) {
+			t.Errorf("home list lacks %q: %q", want, labels)
+		}
 	}
-	if !slices.Contains(feed, "No live requests") || a.needsYouCount() != 0 {
-		t.Fatalf("triage = %q, badge = %d, want No live requests / 0", feed, a.needsYouCount())
-	}
-
-	// Add 1 live approval and 1 agent error: both chip and list update together.
-	a.fleet.Set("m1", append(a.fleet.TabsOf("m1"),
-		remote.Tab{ID: "w-ask", Item: remote.Item{Pane: "p-ask", Tab: "approve-me", Agent: "claude", Session: "main", State: string(model.StatePendingApproval), At: 10},
-			Inbox: []model.InboxItem{{Kind: model.InboxApproval, WorkspaceID: "w-ask", PaneID: "p-ask", At: 10, Text: "go test"}}},
-		remote.Tab{ID: "w-err", Item: remote.Item{Pane: "p-err", Tab: "errored", Agent: "codex", Session: "main", State: string(model.StateError)}},
-	))
-	a.refresh()
-	bar = labelsOf(a.fleetBar)
-	feed = labelsOf(a.triageLayout)
-	if !slices.Contains(bar, "1 needs you") || !slices.Contains(bar, "4 failed") {
-		t.Fatalf("fleetBar = %q, want 1 needs you and 4 failed", bar)
-	}
-	if !slices.Contains(feed, "1 needs you") || a.needsYouCount() != 1 {
-		t.Fatalf("triage = %q, badge = %d, want 1 needs you / 1", feed, a.needsYouCount())
-	}
-
-	// Deferring the live request removes it from both chip and list.
-	a.setLater(a.triageItems()[0], true)
-	bar = labelsOf(a.fleetBar)
-	feed = labelsOf(a.triageLayout)
-	if hasSuffix(bar, "needs you") || !slices.Contains(bar, "4 failed") {
-		t.Fatalf("deferred fleetBar = %q, want only 4 failed", bar)
-	}
-	if !slices.Contains(feed, "No live requests") || a.needsYouCount() != 0 {
-		t.Fatalf("deferred triage = %q, badge = %d, want No live requests / 0", feed, a.needsYouCount())
-	}
-
-	// Taking machines offline drops failed pills too and falls back to worker count.
-	a.links["m1"].online, a.links["m2"].online = false, false
-	bar = labelsOf(a.fleetBar)
-	if hasSuffix(bar, "needs you") || hasSuffix(bar, "failed") || !slices.Contains(bar, "4 workers") {
-		t.Fatalf("offline fleetBar = %q, want 4 workers and no alert pills", bar)
+	if a.needsYouCount() != 1 {
+		t.Errorf("needs-you badge = %d, want 1", a.needsYouCount())
 	}
 }

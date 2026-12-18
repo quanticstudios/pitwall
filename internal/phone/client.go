@@ -20,7 +20,6 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
-	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/repoicon"
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -390,10 +389,9 @@ type Event struct {
 	Hello    Hello
 	Tabs     []remote.Tab
 	Entries  Entries
-	Commands []session.Command  // the chat's / menu
-	Feed     *remote.Feed       // the chat's subagent feed for Crew
-	Fleet    []fleet.Snapshot   // fleet-plan and fleet-lanes replace this machine's fleet
-	Message  model.FleetMessage // fleet-message adds or updates one delivery
+	Commands []session.Command // the chat's / menu
+	Feed     *remote.Feed      // the chat's subagent feed for Crew
+	Fleet    []fleet.Snapshot  // fleet-plan and fleet-lanes replace this machine's fleet
 }
 
 // streamIdle drops a stream that sent nothing, not even the server's ping
@@ -442,11 +440,8 @@ func (c *Client) Stream(ctx context.Context, pane string, on func(Event)) error 
 				if e.Name == "hello" && !conn.IsZero() && first.After(conn) {
 					e.Hello.Latency = first.Sub(conn)
 				}
-				switch e.Name {
-				case "fleet-plan", "fleet-lanes":
+				if e.Name == "fleet-plan" || e.Name == "fleet-lanes" {
 					c.namespaceFleet(e.Fleet)
-				case "fleet-message":
-					e.Message = c.namespaceMessage(e.Message)
 				}
 				on(e)
 			}
@@ -487,8 +482,6 @@ func decodeEvent(name string, data []byte) (Event, bool) {
 		return e, ok
 	case "fleet-plan", "fleet-lanes":
 		v = &e.Fleet
-	case "fleet-message":
-		v = &e.Message
 	default:
 		return e, false
 	}

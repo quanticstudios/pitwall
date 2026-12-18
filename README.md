@@ -195,8 +195,8 @@ Phone and give it an address the phone can reach, as
 (arm64, Android 9 or later) and scan the QR code `pitwall remote pair`
 shows. The app lists every tab from every computer you pair. Tap one to read
 its agent's chat, send a message even mid-turn, or answer an approval or a
-question. Its Fleet screen lists your workers by stack, with the ones that
-need you on top. [The guide](docs/phone.md#android-app) covers pictures,
+question. Agents that need you, failed or stopped show it on their own
+rows. [The guide](docs/phone.md#android-app) covers pictures,
 markdown, updates and model controls.
 
 On an iPhone, or with no app, the same pairing opens

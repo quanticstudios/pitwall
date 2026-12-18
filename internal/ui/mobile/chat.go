@@ -1,7 +1,6 @@
 package mobile
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -50,7 +49,6 @@ type chatAPI interface {
 	Answer(ctx context.Context, pane string, at int64, allow bool) error
 	Press(ctx context.Context, pane string, at int64, label string) error
 	FormAnswer(ctx context.Context, id, button string, cancel bool) error
-	AskStatus(ctx context.Context, tab, pane string) error
 	Question(ctx context.Context, pane, id string, option int, text string) error
 	Approve(ctx context.Context, chat, request, decision, reason string) error
 	Input(ctx context.Context, chat, request string, answers map[string][]string) error
@@ -86,9 +84,9 @@ type chatEnv struct {
 	// CanScreen, CanKey and CanStop are the machine serving the Screen
 	// view, its keys and Stop; an older daemon serves none.
 	CanScreen, CanKey, CanStop bool
-	// CanPress, CanForm, CanPeek and CanAskStatus are the machine serving
-	// Crew's menu press, button-only form answer, worker peek and ask-status routes.
-	CanPress, CanForm, CanPeek, CanAskStatus bool
+	// CanPress, CanForm and CanPeek are the machine serving Crew's menu
+	// press, button-only form answer and worker peek routes.
+	CanPress, CanForm, CanPeek bool
 	// Host is the machine the tab runs on, "" for the paired computer
 	// itself; Hosts are the machines, for the tag's color and up state.
 	Host  string
@@ -107,10 +105,8 @@ type chatEnv struct {
 	// OpenTab opens a worker's tab (a report card's or a Crew lane's) by
 	// its id on the tab's machine, false when that tab is gone.
 	OpenTab func(tab string) bool
-	// OpenFleet opens the Fleet screen, with a lane's sheet when its State
-	// id is not ""; nil while the machine has no fleet. FleetLane is a
-	// worker tab's fleet lane by its id on the tab's machine, nil for none.
-	OpenFleet func(lane string)
+	// FleetLane is a worker tab's fleet lane by its id on the tab's
+	// machine, nil for none; nil while the machine has no fleet.
 	FleetLane func(tab string) *graph.Lane
 }
 
@@ -125,7 +121,6 @@ func (e *chatEnv) now() time.Time {
 type chatView struct {
 	*chatDraft
 	pane       string
-	resuming   bool // the stream watched a Fleet worker while this chat sat behind Fleet
 	data       phone.Chat
 	tab        remote.Tab
 	tabUpdates uint64
@@ -210,19 +205,6 @@ func newChat(pane string) chatView {
 
 // reset starts the chat over with a "reset" event.
 func (c *chatView) reset(e phone.Entries) {
-	if c.resuming {
-		c.resuming = false
-		if len(e.Entries) > 0 {
-			first := e.Entries[0]
-			i, ok := slices.BinarySearchFunc(c.data.Entries, first, func(a, b flow.Entry) int {
-				return cmp.Compare(a.Seq, b.Seq)
-			})
-			if ok && c.data.Entries[i].At == first.At && c.data.Entries[i].Kind == first.Kind {
-				c.add(e)
-				return
-			}
-		}
-	}
 	c.data.Reset(e)
 	c.feed = nil
 	c.gen++

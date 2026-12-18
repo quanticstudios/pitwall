@@ -371,12 +371,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 		fl.Flush()
 		return true
 	}
-	var fleetWake <-chan model.FleetMessage
-	if s.Fleet != nil && r.URL.Query().Get("fleet") == "1" {
-		var stop func()
-		fleetWake, stop = s.Fleet.Watch()
-		defer stop()
-	}
+	wantFleet := s.Fleet != nil && r.URL.Query().Get("fleet") == "1"
 	if !send("hello", map[string]any{"device": d.Name, "version": s.Version, "web": s.Web != nil, "models": Models, "efforts": Efforts, "upload": s.Upload != nil, "files": s.Folder != nil,
 		"start": s.Start != nil, "close": s.CloseTab != nil, "restart": s.Restart != nil,
 		"screen": s.Screen != nil, "key": s.Key != nil, "stop": s.Stop != nil,
@@ -426,7 +421,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 		if pane != "" && chat && !s.chatEvents(&view, tabs, pane, send) {
 			return
 		}
-		if fleetWake != nil && fleetChanged && !s.Fleet.fleetEvent(s.now(), &lastFleet, send) {
+		if wantFleet && fleetChanged && !s.Fleet.fleetEvent(s.now(), &lastFleet, send) {
 			return
 		}
 		fresh, chat, fleetChanged = false, false, false
@@ -438,10 +433,6 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 			time.Sleep(tabsSettle)
 			fresh, fleetChanged = true, true
 			watch() // a pane whose agent named its transcript since
-		case m, ok := <-fleetWake:
-			if !ok || !s.deviceLive(d) || !send("fleet-message", m) {
-				return
-			}
 		case <-wake:
 			chat = true
 		case <-poll.C:
