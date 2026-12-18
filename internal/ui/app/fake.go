@@ -13,6 +13,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
@@ -37,6 +38,7 @@ type FakeBackend struct {
 	nextID   int
 	seen     map[string]time.Time // pane -> when SeePane last named it
 	tree     proto.WorktreeInfo   // the reply to the last WorktreeQuery
+	hand     []chatin.Result      // HandoffResults' answers
 	stray    []model.Orphan       // worktrees no tab uses, for Clean up worktrees
 	clipHost string               // the host of st.Clipboard, see SetClipboard
 }

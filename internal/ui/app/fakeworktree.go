@@ -5,6 +5,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 )
 
 // fakeStray is two worktrees of web-app that no tab uses, one with
@@ -15,6 +16,15 @@ func fakeStray(now time.Time) []model.Orphan {
 		{Root: root, Path: root + "/.worktrees/old-spike", Branch: "old-spike", Committed: now.Add(-9 * 24 * time.Hour)},
 		{Root: root, Path: root + "/.worktrees/try-vite-6", Branch: "try-vite-6", Committed: now.Add(-50 * time.Hour), Dirty: true},
 	}
+}
+
+// HandoffResults implements HandoffResulter.
+func (f *FakeBackend) HandoffResults() []chatin.Result {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.hand
+	f.hand = nil
+	return r
 }
 
 // Worktree implements Worktreer.

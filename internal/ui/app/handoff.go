@@ -12,6 +12,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -80,8 +81,51 @@ func (u *ui) confirmMove() {
 		m.wt.err = "The worktree's name needs a letter or digit"
 		return
 	}
-	u.send(proto.MoveToWorktree{Chat: src, Name: name})
+	u.send(proto.MoveToWorktree{Chat: src, Name: name, Changed: r.Changed, Previewed: true})
 	m.close()
+}
+
+// HandoffResulter is optionally implemented by a Backend: the daemon's
+// answers to the window's MoveToWorktree and ChatHandoff that the window
+// shows itself, each once: a move's refusal, and what an agent pane's
+// answer says, which no chat view may be drawing.
+type HandoffResulter interface {
+	HandoffResults() []chatin.Result
+}
+
+// takeHandoffs shows the backend's HandoffResults: a refused move opens
+// its confirmation again, with the refusal and a fresh preview, and the
+// rest are the window's notice.
+func (u *ui) takeHandoffs(st *model.State) {
+	h, ok := u.b.(HandoffResulter)
+	if !ok {
+		return
+	}
+	for _, r := range h.HandoffResults() {
+		if m, ok := r.Req.(proto.MoveToWorktree); ok && r.Message != "" && u.modal.kind == modalNone {
+			if u.openMove(st, sourceTab(st, m.Chat), m.Chat); u.modal.kind == modalMove {
+				f := &u.modal.wt
+				f.name.SetText(m.Name)
+				f.name.SetCaret(f.name.Len(), f.name.Len())
+				f.err = r.Message
+				continue
+			}
+		}
+		u.sendFailed(cmp.Or(r.Message, r.Note))
+	}
+}
+
+// sourceTab is the tab of chat or agent pane id.
+func sourceTab(st *model.State, id string) string {
+	for _, w := range st.Workspaces {
+		if w.Chat == id {
+			return w.ID
+		}
+	}
+	if p := findPane(st, id); p != nil {
+		return p.WorkspaceID
+	}
+	return ""
 }
 
 // moveUsers is a line for each other tab in the checkout: its name and the

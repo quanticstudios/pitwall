@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/app"
@@ -551,5 +552,37 @@ func TestChatRedraw(t *testing.T) {
 	b.chats["c"].stale = true
 	if got := b.ChatRedraw("c"); got != app.ChatPoll {
 		t.Fatalf("a missed push: %v, want ChatPoll", got)
+	}
+}
+
+// TestHandoffResults: a MoveToWorktree's or ChatHandoff's answer takes
+// that request off its source's queue, whichever chat the answer names, so
+// a refusal never answers another request on the chat. A move's refusal and
+// an agent pane's answers go to the window; a chat's handoff refusal to its
+// composer.
+func TestHandoffResults(t *testing.T) {
+	b := &backend{chatReq: map[string][]any{}, chatOut: map[string][]chatin.Result{}}
+	b.state.Panes = []model.Pane{{ID: "p"}}
+	move, hand, send := proto.MoveToWorktree{Chat: "c", Name: "iso"}, proto.ChatHandoff{Chat: "c"}, proto.ChatSend{Chat: "c", Text: "hi"}
+	pmove, phand := proto.MoveToWorktree{Chat: "p", Name: "iso"}, proto.ChatHandoff{Chat: "p", Provider: model.ProviderCodex}
+	for _, m := range []any{hand, move, send, pmove, phand} {
+		if id, ok := chatOf(m); ok {
+			b.chatReq[id] = append(b.chatReq[id], m)
+		}
+	}
+	b.chatAnswered(proto.ChatResult{Chat: "new", Source: "c"})                                   // the handoff opened chat new
+	b.chatAnswered(proto.ChatResult{Chat: "c", Source: "c", Code: "conflict", Message: "stale"}) // the move refused
+	b.chatAnswered(proto.ChatResult{Chat: "c", Code: "busy", Message: "a turn runs"})            // the send refused
+	b.chatAnswered(proto.ChatResult{Source: "p", Message: "Moved to /r/.worktrees/iso"})
+	b.chatAnswered(proto.ChatResult{Chat: "p", Source: "p", Code: "provider", Message: "no codex"})
+	if got, want := b.ChatResults("c"), []chatin.Result{{Req: send, Message: "a turn runs"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("chat results %+v, want %+v", got, want)
+	}
+	want := []chatin.Result{{Req: move, Message: "stale"}, {Req: pmove, Note: "Moved to /r/.worktrees/iso"}, {Req: phand, Message: "no codex"}}
+	if got := b.HandoffResults(); !reflect.DeepEqual(got, want) {
+		t.Errorf("window results %+v, want %+v", got, want)
+	}
+	if len(b.chatReq) != 0 || b.HandoffResults() != nil {
+		t.Errorf("left %v", b.chatReq)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
 
@@ -54,8 +55,39 @@ func TestMoveToWorktreeConfirm(t *testing.T) {
 	}
 	u.modal.wt.name.SetText("iso")
 	u.confirmModal(&st)
-	if got := b.Sent(); len(got) != 2 || got[1] != (proto.MoveToWorktree{Chat: "c1", Name: "iso"}) || u.modal.kind != modalNone {
+	if got := b.Sent(); len(got) != 2 || !reflect.DeepEqual(got[1], proto.MoveToWorktree{Chat: "c1", Name: "iso", Changed: []string{"a.txt"}, Previewed: true}) || u.modal.kind != modalNone {
 		t.Fatalf("sent %v, modal %v", got, u.modal.kind)
+	}
+}
+
+// TestMoveRefusedReopens: a refused move opens its confirmation again with
+// the refusal, the name it had and a fresh preview, so a stale list is
+// redrawn; an agent pane's handoff answer is a window notice.
+func TestMoveRefusedReopens(t *testing.T) {
+	b := NewFakeBackend()
+	u := &ui{b: b}
+	st := handoffState()
+	st.Panes = []model.Pane{{ID: "p1", WorkspaceID: "w1"}}
+	stale := "Files changed since the preview; check the list again"
+	b.hand = []chatin.Result{
+		{Req: proto.MoveToWorktree{Chat: "c1", Name: "iso", Previewed: true}, Message: stale},
+		{Req: proto.ChatHandoff{Chat: "p1"}, Message: "the agent is working"},
+	}
+	u.takeHandoffs(&st)
+	if u.modal.kind != modalMove || u.modal.then != "c1" || u.modal.wt.name.Text() != "iso" || u.modal.wt.err != stale {
+		t.Fatalf("modal %v for %v, name %q, err %q", u.modal.kind, u.modal.then, u.modal.wt.name.Text(), u.modal.wt.err)
+	}
+	if got := b.Sent(); len(got) != 1 || got[0] != (proto.WorktreeQuery{Move: "c1"}) {
+		t.Fatalf("sent %v, want the preview asked again", got)
+	}
+	if u.sends.err != "the agent is working" {
+		t.Errorf("window notice %q", u.sends.err)
+	}
+	// With another dialog open, the refusal is a window notice.
+	b.hand = []chatin.Result{{Req: proto.MoveToWorktree{Chat: "c1", Name: "iso"}, Message: stale}}
+	u.takeHandoffs(&st)
+	if u.sends.err != stale || len(b.Sent()) != 1 {
+		t.Errorf("window notice %q, sent %v", u.sends.err, b.Sent())
 	}
 }
 

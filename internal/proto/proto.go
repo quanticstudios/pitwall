@@ -2003,7 +2003,14 @@ type ChatFork struct{ Chat, Turn, Worktree string }
 // daemon answers a ChatResult, which names the new chat for a chat, and
 // Chat when it refuses; its Message says where the checkout's copy went. A conflict, a changed
 // submodule or a nested repository refuses the move, changing nothing.
-type MoveToWorktree struct{ Chat, Name string }
+// With Previewed, Changed is the files the confirmation listed (a
+// WorktreeInfo's Changed), and the move is refused, changing nothing,
+// when the checkout's uncommitted files are no longer those.
+type MoveToWorktree struct {
+	Chat, Name string
+	Changed    []string
+	Previewed  bool
+}
 
 // ChatHandoff opens a new chat in the folder of Chat (a chat's id or an
 // agent pane's) on Provider, Model and Effort, whose first message is a
@@ -2118,6 +2125,9 @@ type ChatResult struct {
 	Turn    string // ChatSend: the turn it started, "" when queued
 	Code    string // "" on success; not-found, conflict, busy, unsupported, provider, invalid
 	Message string
+	// Source is the Chat of the MoveToWorktree or ChatHandoff this
+	// answers, whose success names another chat (MovePreviewLevel).
+	Source string
 }
 
 // ChatDeltas carries a chat's contents as session.Snapshot and

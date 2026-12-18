@@ -432,3 +432,41 @@ func TestMovePreviewOffTheLoop(t *testing.T) {
 		}
 	}
 }
+
+// TestMoveRefusesStalePreview: a move that carries the files its
+// confirmation listed is refused, changing nothing, when the checkout's
+// uncommitted files changed since; with the list as it is now it moves.
+func TestMoveRefusesStalePreview(t *testing.T) {
+	for _, pane := range []bool{false, true} {
+		t.Run(fmt.Sprint("pane ", pane), func(t *testing.T) {
+			d, _ := moveDaemon(t, &spyProvider{})
+			repo := moveRepo(t)
+			var src string
+			if pane {
+				src = movePane(t, d, repo)
+			} else {
+				src = chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "one"}).Chat
+				waitUntil(t, "turn one", func() bool { c := chatSummary(d, src); return c.Turns == 1 && c.State == session.StateReady })
+			}
+			shown := d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: src}).Changed
+			must(t, os.WriteFile(filepath.Join(repo, "late.txt"), []byte("late\n"), 0o600))
+			before := gitIn(t, repo, "status", "--porcelain")
+
+			r := chatDo(t, d, proto.MoveToWorktree{Chat: src, Name: "iso", Changed: shown, Previewed: true})
+			if r.Code == "" || r.Message != "Files changed since the preview; check the list again" || r.Source != src {
+				t.Fatalf("move: %+v, want the stale preview refused", r)
+			}
+			if got := gitIn(t, repo, "status", "--porcelain"); got != before {
+				t.Errorf("checkout %q, want %q", got, before)
+			}
+			if _, err := os.Stat(filepath.Join(repo, ".worktrees", "iso")); !os.IsNotExist(err) {
+				t.Errorf("worktree left: %v", err)
+			}
+
+			shown = d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: src}).Changed
+			if r := chatDo(t, d, proto.MoveToWorktree{Chat: src, Name: "iso", Changed: shown, Previewed: true}); r.Code != "" || r.Source != src {
+				t.Fatalf("move with the list as it is: %+v", r)
+			}
+		})
+	}
+}

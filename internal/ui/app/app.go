@@ -1106,6 +1106,7 @@ func (u *ui) layout(gtx gl.Context) {
 	fo.Pop()
 	u.syncMonitors(&st)
 	u.takeSends(pgtx, &st)
+	u.takeHandoffs(&st)
 	u.tickReplyImage()
 	if n := u.updates.takeNote(); n != "" {
 		u.sendFailed(n)

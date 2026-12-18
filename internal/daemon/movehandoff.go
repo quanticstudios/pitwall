@@ -21,14 +21,36 @@ type moveSeed struct {
 	carry func(ctx context.Context, from, tree string) error
 }
 
+// staleMove is the refusal of a move whose confirmation listed other files.
+var staleMove = chatError{"conflict", "Files changed since the preview; check the list again"}
+
 // moveToWorktree answers proto.MoveToWorktree.
 func (d *Daemon) moveToWorktree(ctx context.Context, m proto.MoveToWorktree) proto.ChatResult {
+	r := d.moveTo(ctx, m)
+	if r.Code != "" {
+		r.Chat = m.Chat // a refusal names the source
+	}
+	r.Source = m.Chat
+	return r
+}
+
+// moveTo is moveToWorktree before its result names the source.
+func (d *Daemon) moveTo(ctx context.Context, m proto.MoveToWorktree) proto.ChatResult {
 	if gitstat.Slug(m.Name) == "" {
 		return chatResult(m.Chat, "", "", invalid("the worktree's name needs a letter or digit"))
 	}
 	var from, tree, stash string
 	carry := func(ctx context.Context, src, dst string) error {
 		var err error
+		if m.Previewed {
+			now, err := gitstat.Status(ctx, src)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(slices.Sorted(slices.Values(now)), slices.Sorted(slices.Values(m.Changed))) {
+				return staleMove
+			}
+		}
 		from, tree = src, dst
 		stash, err = gitstat.MoveChanges(ctx, src, dst)
 		return err
@@ -269,6 +291,13 @@ const handoffFiles = 40
 
 // chatHandoff answers proto.ChatHandoff.
 func (d *Daemon) chatHandoff(ctx context.Context, m proto.ChatHandoff) proto.ChatResult {
+	r := d.handoff(ctx, m)
+	r.Source = m.Chat
+	return r
+}
+
+// handoff is chatHandoff before its result names the source.
+func (d *Daemon) handoff(ctx context.Context, m proto.ChatHandoff) proto.ChatResult {
 	var body, dir, ws string
 	var from model.Provider
 	var n proto.ChatNew
