@@ -278,14 +278,7 @@ func UsesSystemFonts(f config.Font) bool {
 	if monoFam == "" {
 		monoFam = config.DefaultMonoFamily
 	}
-	return !strings.EqualFold(uiFam, uiFamily) || !strings.EqualFold(monoFam, monoFamily) || len(f.MonoFallback) > 0 || !monoAtDir()
-}
-
-// monoAtDir reports whether JetBrains Mono's regular face is under
-// monoDir, Arch's path, where New reads it without the system font index.
-var monoAtDir = func() bool {
-	_, err := os.Stat(monoDir + monoFiles[0].file)
-	return err == nil
+	return !strings.EqualFold(uiFam, uiFamily) || !strings.EqualFold(monoFam, monoFamily) || len(f.MonoFallback) > 0
 }
 
 // NerdAlias is the short family name fontscan indexes Nerd Fonts v3 under
@@ -484,11 +477,6 @@ func loadFonts(uiFam, monoFam string, fallback []string) fontSet {
 	faces = append(faces, symFaces...)
 	for _, fs := range jb {
 		monoFaces = append(monoFaces, fs...)
-	}
-	if len(monoFaces) == 0 && mono.Typeface == monoFamily && !monoAtDir() {
-		// why: other distributions, macOS and Windows install it elsewhere;
-		// the system index finds it there.
-		monoFaces = systemFaces(monoFamily, font.Normal, font.Bold)
 	}
 	if len(monoFaces) == 0 {
 		mono = font.Font{Typeface: "Go Mono"}

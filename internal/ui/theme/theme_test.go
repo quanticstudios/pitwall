@@ -289,35 +289,6 @@ func TestDarkUIWeightsDiffer(t *testing.T) {
 	}
 }
 
-// TestMonoFromSystemIndex: with JetBrains Mono missing at Arch's path,
-// the default config asks the system font index for it before Go Mono.
-func TestMonoFromSystemIndex(t *testing.T) {
-	base, _ := config.Builtin("aide-dark")
-	origScan, origFonts, origAt := scanSystemFonts, sysFonts, monoAtDir
-	fontMu.Lock()
-	origCache := fontCache
-	fontMu.Unlock()
-	t.Cleanup(func() {
-		scanSystemFonts, sysOnce, sysFonts, monoAtDir = origScan, sync.Once{}, origFonts, origAt
-		fontMu.Lock()
-		fontCache = origCache
-		fontMu.Unlock()
-	})
-	for _, at := range []bool{true, false} {
-		monoAtDir = func() bool { return at }
-		var scans int
-		sysOnce, sysFonts = sync.Once{}, nil
-		scanSystemFonts = func(*fontscan.FontMap) { scans++ }
-		fontMu.Lock()
-		fontCache = map[string]fontSet{}
-		fontMu.Unlock()
-		_, _ = New(base, config.Font{})
-		if (scans > 0) == at || UsesSystemFonts(config.Font{}) == at {
-			t.Errorf("mono at Arch's path %v: scanned %d times, UsesSystemFonts %v", at, scans, UsesSystemFonts(config.Font{}))
-		}
-	}
-}
-
 func TestUsesSystemFontsMatchesNew(t *testing.T) {
 	base, ok := config.Builtin("aide-dark")
 	if !ok {
@@ -354,9 +325,6 @@ func TestUsesSystemFontsMatchesNew(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// A machine without JetBrains Mono at Arch's path looks it up
-			// in the system font index.
-			tc.want = tc.want || !monoAtDir()
 			if got := UsesSystemFonts(tc.font); got != tc.want {
 				t.Fatalf("UsesSystemFonts(%+v) = %v, want %v", tc.font, got, tc.want)
 			}
