@@ -109,6 +109,24 @@ func TestMentionWordDelete(t *testing.T) {
 	}
 }
 
+// TestMentionLeft: Left after a picked mention moves one character at a
+// time back into and past it; only draft tokens step whole.
+func TestMentionLeft(t *testing.T) {
+	h := newHarness(t)
+	h.paths = []string{"main.go"}
+	h.typ("look at @ma")
+	h.press(key.NameReturn, 0)
+	if h.c.Text() != "look at @main.go " {
+		t.Fatalf("picked %q", h.c.Text())
+	}
+	for _, want := range []int{16, 15, 14} {
+		h.press(key.NameLeftArrow, 0)
+		if s, e := h.c.ed.Selection(); s != want || e != want {
+			t.Fatalf("Left: caret %d-%d, want %d", s, e, want)
+		}
+	}
+}
+
 func TestBranchChip(t *testing.T) {
 	h := newHarness(t)
 	h.branch = "v030-composer"

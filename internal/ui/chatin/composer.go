@@ -752,9 +752,10 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 		}
 		// A token right before the caret goes whole on Backspace, and on a
 		// word delete with only spaces after it.
-		tok, word := -1, -1
+		tok, word, left := -1, -1, -1
 		if t := []rune(c.Text()); start == end && end <= len(t) {
 			tok = c.draft.TokenBefore(string(t), end)
+			left = tok // Left steps whole over draft tokens only; a mention is plain text
 			k := end
 			for k > 0 && t[k-1] == ' ' {
 				k--
@@ -767,7 +768,10 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 			tok = c.mentionBefore(t, end)
 		}
 		if tok >= 0 {
-			fs = append(fs, key.Filter{Focus: ed, Name: key.NameDeleteBackward}, key.Filter{Focus: ed, Name: key.NameLeftArrow})
+			fs = append(fs, key.Filter{Focus: ed, Name: key.NameDeleteBackward})
+		}
+		if left >= 0 {
+			fs = append(fs, key.Filter{Focus: ed, Name: key.NameLeftArrow})
 		}
 		// A token right after the caret goes whole on Delete, and Right
 		// steps over it, as Left does over one before.
@@ -882,8 +886,8 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 			case e.Modifiers != 0:
 			case e.Name == key.NameRightArrow && after >= 0:
 				ed.SetCaret(after, after)
-			case e.Name == key.NameLeftArrow && tok >= 0 && start == end:
-				ed.SetCaret(tok, tok)
+			case e.Name == key.NameLeftArrow && left >= 0:
+				ed.SetCaret(left, left)
 			case env.Key != nil:
 				env.Key(string(e.Name))
 			}
