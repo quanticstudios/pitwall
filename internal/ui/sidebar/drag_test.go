@@ -100,7 +100,7 @@ type dragHarness struct {
 }
 
 func newDragHarness(t *testing.T) *dragHarness {
-	h := &dragHarness{t: t, now: time.Unix(1e9, 0), th: theme.Dark()}
+	h := &dragHarness{t: t, now: time.Unix(1e9, 0)}
 	h.st = model.State{
 		Projects: []model.Project{{ID: "g1", Name: "one"}, {ID: "g2", Name: "two"}},
 		Workspaces: []model.Workspace{
@@ -115,6 +115,9 @@ func newDragHarness(t *testing.T) *dragHarness {
 }
 
 func (h *dragHarness) frame() []Event {
+	if h.th == nil {
+		h.th = theme.Dark()
+	}
 	h.ops.Reset()
 	gtx := layout.Context{Ops: &h.ops, Source: h.r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Constraints: layout.Exact(image.Pt(288, 800)), Now: h.now}

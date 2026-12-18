@@ -125,7 +125,7 @@ type replyHarness struct {
 }
 
 func newReplyHarness(t *testing.T) *replyHarness {
-	h := &replyHarness{t: t, th: theme.Dark(), st: model.State{
+	h := &replyHarness{t: t, st: model.State{
 		Workspaces: []model.Workspace{{ID: "w", Name: "Session"}, {ID: "x", Name: "Other"}, {ID: "sh", Name: "logs"}},
 		Panes:      []model.Pane{{ID: "p", WorkspaceID: "w", Provider: model.ProviderClaude}, {ID: "q", WorkspaceID: "x", Provider: model.ProviderCodex}, {ID: "t", WorkspaceID: "sh"}},
 		Activities: []model.Activity{
@@ -139,6 +139,9 @@ func newReplyHarness(t *testing.T) *replyHarness {
 }
 
 func (h *replyHarness) frame() []Event {
+	if h.th == nil {
+		h.th = theme.Dark()
+	}
 	h.ops.Reset()
 	gtx := layout.Context{Ops: &h.ops, Source: h.r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Constraints: layout.Exact(image.Pt(288, 700)), Now: time.Now()}
