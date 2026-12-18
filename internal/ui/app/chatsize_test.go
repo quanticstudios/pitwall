@@ -152,20 +152,21 @@ func TestChatSizeKeys(t *testing.T) {
 			}
 			st = b.State()
 			u.nav.sync(&st)
-			if u.nav.chatTextKey = u.chatTextKeys(&st); hasCtrlEq(u.nav.keyFilters(&st)) {
-				t.Errorf("%s: Ctrl+= taken from the TUI", name)
+			// The terminal view keeps Ctrl+=, which sizes its terminal text.
+			if u.nav.chatTextKey = u.chatTextKeys(&st); u.nav.chatTextKey || !hasCtrlEq(u.nav.keyFilters(&st)) {
+				t.Errorf("%s: in the terminal view the chat takes Ctrl+= or the window leaves it", name)
 			}
 		}
 	}
 
-	// A shell tab: Ctrl+= is the pane's.
+	// A shell tab: Ctrl+= is the window's, for the terminal text.
 	b := &chatBackend{FakeBackend: NewFakeBackend()}
 	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide}}
 	st := b.State()
 	u.nav.sync(&st)
 	u.nav.selectWorkspace(&st, "w1", "")
-	if u.nav.chatTextKey = u.chatTextKeys(&st); hasCtrlEq(u.nav.keyFilters(&st)) {
-		t.Error("Ctrl+= taken from a shell")
+	if u.nav.chatTextKey = u.chatTextKeys(&st); u.nav.chatTextKey || !hasCtrlEq(u.nav.keyFilters(&st)) {
+		t.Error("in a shell tab the chat takes Ctrl+= or the window leaves it")
 	}
 }
 

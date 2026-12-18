@@ -108,7 +108,7 @@ conventional:
 | Ctrl+Shift+H                            | Move the keyboard into the sidebar, or back to the pane   |
 | Ctrl+Shift+L                            | Show or hide the agent panel                              |
 | Alt+T                                   | On a chat tab or a pane running Claude Code: flip between the chat and the TUI |
-| Ctrl+= / Ctrl+- / Ctrl+0                | In a chat: text a point bigger (Ctrl++ too) / smaller / back to the interface size |
+| Ctrl+= / Ctrl+- / Ctrl+0                | Text a point bigger (Ctrl++ too) / smaller / back: a chat's to the interface size, a terminal's to 13 |
 | Ctrl+Shift+R                            | Review the tab's changes: comment, then send to its agent |
 | Ctrl+Shift+U                            | Go to the tab that needs you, newest first, in any session |
 | Ctrl+Alt+U                             | Jump to the pane you last sent an agent prompt, across sessions |
@@ -164,7 +164,7 @@ aide:
 | Ctrl+Shift+B                      | Move the keyboard into the sidebar, or back to the pane |
 | Ctrl+Shift+L                      | Show or hide the agent panel                   |
 | Alt+T                             | On a chat tab or a pane running Claude Code: flip between the chat and the TUI |
-| Ctrl+= / Ctrl+- / Ctrl+0          | In a chat: text a point bigger (Ctrl++ too) / smaller / back to the interface size |
+| Ctrl+= / Ctrl+- / Ctrl+0          | Text a point bigger (Ctrl++ too) / smaller / back: a chat's to the interface size, a terminal's to 13 |
 | Ctrl+Shift+R                      | Review the tab's changes and comment on them   |
 | Alt+U                             | Go to the tab that needs you, newest first, in any session |
 | Ctrl+Alt+U                             | Jump to the pane you last sent an agent prompt, across sessions |

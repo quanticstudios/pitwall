@@ -492,7 +492,8 @@ Ctrl+= (or Ctrl++) and Ctrl+- (Cmd in the mac preset) step it a point at a
 time between 6 and 48 and write it here, and Ctrl+0 removes it again. A
 change keeps the message you were reading at the top; Settings, Chat
 text size, does the same, and Chat code size sets `chat_code_size`. The keys are `chat_text_bigger`,
-`chat_text_smaller` and `chat_text_reset` under `[keys]`.
+`chat_text_smaller` and `chat_text_reset` under `[keys]`. On a terminal pane the same keys step
+`mono_size` instead, and Ctrl+0 sets it back to 13.
 
 `[appearance]` has `reduce_motion` (default `false`). On, dialogs, menus,
 hover cards, hover fills and the pane focus border change at once instead

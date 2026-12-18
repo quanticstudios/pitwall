@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"log"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -503,6 +504,29 @@ type ui struct {
 	mon monitors // Monitor tabs' views, see monitor.go
 }
 
+// stepMonoSize runs a chat_text_ action on the terminal text: shows the
+// new size now and keeps it in config.toml's [font] mono_size, as the
+// Settings stepper does; reset removes the key.
+func (u *ui) stepMonoSize(action string) {
+	size := float64(u.th.MonoSize)
+	switch action {
+	case "chat_text_bigger":
+		size = min(48, math.Round(size)+1)
+	case "chat_text_smaller":
+		size = max(6, math.Round(size)-1)
+	default:
+		size = config.DefaultMonoSize
+	}
+	u.th.MonoSize, u.cfg.Font.MonoSize = unit.Sp(size), size
+	path := cmp.Or(u.cfg.Path, config.Path())
+	u.writeConfig("terminal size", func() error {
+		if size == config.DefaultMonoSize {
+			return config.RemoveKey(path, "font", "mono_size")
+		}
+		return config.SetKey(path, "font", "mono_size", config.Number(size))
+	})
+}
+
 // resizes keeps a window drag to a log line a second per pane.
 var resizes = logs.Limiter{Every: time.Second}
 
@@ -716,6 +740,8 @@ func (u *ui) openRequested(st *model.State, now time.Time) {
 		u.nav.chatText = ""
 		if u.chatTextKeys(st) {
 			u.stepChatSize(a, now)
+		} else {
+			u.stepMonoSize(a)
 		}
 	}
 	if u.nav.chatTerminal {

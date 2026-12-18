@@ -140,9 +140,9 @@ type Keys struct {
 	ShowMachineLoad  Binding `toml:"show_machine_load" group:"Window" doc:"Show machine load: show CPU, memory and disk for each machine at the foot of the sidebar"`
 	HideMachineLoad  Binding `toml:"hide_machine_load" group:"Window" doc:"Hide machine load: hide the sidebar footer's machine load strip and overload warnings"`
 	TogglePanel      Binding `toml:"toggle_panel" group:"Agents" doc:"Show or hide the agent panel. It follows the agent in the focused pane"`
-	ChatBigger       Binding `toml:"chat_text_bigger" group:"Agents" doc:"Make the desktop chat's text bigger by a point, and keep it in [font] chat_size. The window takes this key only on a chat tab or a pane showing its chat"`
-	ChatSmaller      Binding `toml:"chat_text_smaller" group:"Agents" doc:"Make the desktop chat's text smaller by a point, as chat_text_bigger does"`
-	ChatReset        Binding `toml:"chat_text_reset" group:"Agents" doc:"Reset the desktop chat's text size to follow ui_size"`
+	ChatBigger       Binding `toml:"chat_text_bigger" group:"Agents" doc:"Make the desktop chat's text bigger by a point, and keep it in [font] chat_size. On a terminal it makes the terminal text bigger instead, kept in [font] mono_size"`
+	ChatSmaller      Binding `toml:"chat_text_smaller" group:"Agents" doc:"Make the desktop chat's or terminal's text smaller by a point, as chat_text_bigger does"`
+	ChatReset        Binding `toml:"chat_text_reset" group:"Agents" doc:"Reset the desktop chat's text size to follow ui_size, or the terminal's to the default"`
 	ChatTerminal     Binding `toml:"chat_terminal" group:"Agents" doc:"Flip a Claude chat's tab between the chat and Claude Code's own TUI on the same conversation, for /config, /login and other screens the chat cannot draw; on a pane running Claude Code, flip it between the chat and its TUI. The window takes this key only on a chat tab or such a pane"`
 	RestartRecap     Binding `toml:"restart_recap" group:"Agents" doc:"Restart from recap: when the tab's Claude Code sits idle, /clear its session and start the new one from a recap pitwall writes from the transcript, with no model call, so the next message does not re-read an expired prompt cache. The old session stays resumable"`
 	ViewDiff         Binding `toml:"view_diff" group:"Review" doc:"View diff: the review view of the tab's changes since its default branch, committed or not, where you comment on lines and send the comments to the tab's agent"`

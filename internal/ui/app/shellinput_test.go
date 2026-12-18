@@ -416,3 +416,32 @@ func TestOfflineOverOverlay(t *testing.T) {
 		})
 	}
 }
+
+// TestTerminalTextZoom: the chat text keys size a terminal's text too.
+// Ctrl+= and Ctrl+- step [font] mono_size there and Ctrl+0 puts it back;
+// none of them reaches the pane.
+func TestTerminalTextZoom(t *testing.T) {
+	h := newRouterUI(t)
+	h.u.nav.keys = conventional
+	h.u.cfg.Path = filepath.Join(t.TempDir(), "config.toml")
+	h.frame()
+	start := h.u.th.MonoSize
+	h.keys(press("=", key.ModCtrl), up("=", key.ModCtrl))
+	h.frame()
+	if got := h.u.th.MonoSize; got != start+1 {
+		t.Fatalf("Ctrl+=: terminal text %v, want %v", got, start+1)
+	}
+	h.keys(press("-", key.ModCtrl), press("-", key.ModCtrl))
+	h.frame()
+	if got := h.u.th.MonoSize; got != start-1 {
+		t.Fatalf("Ctrl+- twice: terminal text %v, want %v", got, start-1)
+	}
+	h.keys(press("0", key.ModCtrl))
+	h.frame()
+	if got := h.u.th.MonoSize; got != config.DefaultMonoSize {
+		t.Fatalf("Ctrl+0: terminal text %v, want the default", got)
+	}
+	if got := h.typed(); got != "" {
+		t.Fatalf("the pane got %q", got)
+	}
+}
