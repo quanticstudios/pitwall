@@ -861,6 +861,61 @@ func TestPaneAnswerClaude2352Review(t *testing.T) {
 	}
 }
 
+// TestPaneAnswerClaude2352SameHeader: two questions sharing a header give the
+// 2.1.352 review two rows under one name. Neither row may stand in for the
+// other's answer: the card keeps what was picked, and a changed step sent on
+// review stops instead of being skipped as already taken.
+func TestPaneAnswerClaude2352SameHeader(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	d.mu.Lock()
+	d.st.Panes[0].Provider = model.ProviderClaude
+	d.st.Activities = []model.Activity{{PaneID: "a", Provider: model.ProviderClaude, State: model.StateAwaitingInput, UpdatedAt: time.Now()}}
+	d.mu.Unlock()
+	qs := []session.Question{
+		{ID: "items", Header: "Pick", Prompt: "Which items?", Multi: true, Options: []session.PromptOption{{Label: "Apple"}, {Label: "Cheese"}, {Label: "Ham"}}},
+		{ID: "one", Header: "Pick", Prompt: "Which one?", Options: []session.PromptOption{{Label: "Apple"}, {Label: "Pear"}}},
+	}
+	tui := newFakeStepTUI(f.pane(0), model.ProviderClaude, qs)
+	tui.askBar, tui.headerReview = true, true
+	f.pane(0).mu.Lock()
+	f.pane(0).screen = tui.draw()
+	f.pane(0).mu.Unlock()
+
+	pc, l, ok := d.paneChatOf("a")
+	if !ok {
+		t.Fatal("no pane chat")
+	}
+	pc.mu.Lock()
+	pc.snap.PendingUserInputs = []session.InputRequest{{ID: "ask-1", Questions: qs}}
+	pc.catchUp(l)
+	pc.mu.Unlock()
+	answer := func(step int, vals ...string) error {
+		return d.paneAnswer("a", l, proto.ChatAnswer{Chat: "a", Request: "ask-1", Step: "answer", Target: step, Answers: map[string][]string{qs[step].ID: vals}})
+	}
+	if err := answer(0, "Cheese", "Ham"); err != nil {
+		t.Fatalf("step 0: %v", err)
+	}
+	if err := answer(1, "Apple"); err != nil {
+		t.Fatalf("step 1: %v", err)
+	}
+	pc.mu.Lock()
+	pc.catchUp(l)
+	in := pc.snap.PendingUserInputs
+	pc.mu.Unlock()
+	if tui.page != 2 || len(in) != 1 || !reflect.DeepEqual(in[0].Answered, map[string][]string{"items": {"Cheese", "Ham"}, "one": {"Apple"}}) {
+		t.Fatalf("at review: page %d, %+v", tui.page, in)
+	}
+	if err := answer(0, "Apple"); err == nil || !strings.Contains(err.Error(), "stopped without guessing") {
+		t.Fatalf("changed step on review: %v", err)
+	}
+	if err := d.paneAnswer("a", l, proto.ChatAnswer{Chat: "a", Request: "ask-1", Step: "submit", Target: 2}); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if tui.page != -1 || !reflect.DeepEqual(tui.ans, []string{"Cheese, Ham", "Apple"}) {
+		t.Fatalf("final: page %d ans %q", tui.page, tui.ans)
+	}
+}
+
 // TestPaneChatClaude21339MultiQuestionWithHeldFollowUp: a Claude Code 2.1.339
 // TUI pane in chat view with a queued follow-up held in the queue still opens
 // PendingUserInputs for a multi-question AskUserQuestion ("Ask  OAuth  Passkeys

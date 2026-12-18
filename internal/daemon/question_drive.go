@@ -261,10 +261,15 @@ func syntheticStep(a *liveAsk, q *agent.Question) int {
 	return clampStep(a.step, n, false)
 }
 
-// reviewAnswer is sq's answer on review page q, or nil when q does not show it.
-func reviewAnswer(q *agent.Question, sq session.Question) []string {
-	// why: Claude Code 2.1.352 lists answers by header, earlier ones by question
-	raw := cmp.Or(q.ReviewAns[sq.Prompt], q.ReviewAns[sq.Header])
+// reviewAnswer is qs[i]'s answer on review page q, or nil when q does not show it.
+func reviewAnswer(q *agent.Question, qs []session.Question, i int) []string {
+	sq := qs[i]
+	raw := q.ReviewAns[sq.Prompt]
+	// why: Claude Code 2.1.352 lists answers by header, earlier ones by question;
+	// a header two questions share names neither, as its rows collapse into one
+	if raw == "" && !slices.ContainsFunc(qs, func(o session.Question) bool { return o.ID != sq.ID && o.Header == sq.Header }) {
+		raw = q.ReviewAns[sq.Header]
+	}
 	if raw == "" {
 		return nil
 	}
@@ -274,7 +279,7 @@ func reviewAnswer(q *agent.Question, sq session.Question) []string {
 func syncLiveAnswers(a *liveAsk, q *agent.Question, step int) {
 	if q.Review {
 		for i, sq := range a.questions {
-			if ans := reviewAnswer(q, sq); ans != nil {
+			if ans := reviewAnswer(q, a.questions, i); ans != nil {
 				a.answered[sq.ID] = ans
 				if i < len(a.done) {
 					a.done[i] = true
@@ -555,7 +560,7 @@ func (d *Daemon) driveAnswerStep(id string, p questionPane, prov model.Provider,
 		return errors.New("pick or type an answer first")
 	}
 	q := agent.ReadQuestion(prov, p.Snapshot())
-	if q != nil && q.Review && slices.Equal(reviewAnswer(q, qs[step]), vals) {
+	if q != nil && q.Review && slices.Equal(reviewAnswer(q, qs, step), vals) {
 		return nil // why: the TUI already took this answer and moved on, as after a resend
 	}
 	if err := verifyQuestionStep(prov, q, qs, step); err != nil {

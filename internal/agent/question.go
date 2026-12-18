@@ -64,7 +64,7 @@ var (
 	codexHeaderRe    = regexp.MustCompile(`^Question\s+(\d+)/(\d+)(?:\s+\((\d+)\s+unanswered\))?`)
 	agyHeaderRe      = regexp.MustCompile(`^Question\s+(\d+)/(\d+):\s*(.+)$`)
 	ruleRowRe        = regexp.MustCompile(`^[─━-]{8,}$`)
-	reviewRowRe      = regexp.MustCompile(`^(\S[^:]*):\s{2,}(\S.*)$`)
+	reviewRowRe      = regexp.MustCompile(`^(\S.*?):\s{2,}(\S.*)$`)
 )
 
 // ReadQuestion reads Claude Code's, Codex's, or Antigravity's active terminal

@@ -1,0 +1,10 @@
+────────────────────────────────────────────────────────────────────────────────
+  Ask  Q1: Color ✔   Q2: Size ✔   Submit
+
+  Q1: Color:  Blue (Recommended)
+  Q2: Size:   Medium (Recommended)
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

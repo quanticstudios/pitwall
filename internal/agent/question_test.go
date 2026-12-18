@@ -35,8 +35,9 @@ func TestReadQuestion(t *testing.T) {
 		{"21339-single", "Email sign-in codes need a sender.", 3, false, true, false, 1, false},
 		{"21339-multi", "Users can sign in with an email code and OAuth.", 2, false, true, false, 2, false},
 		{"21339-review", "Review your answers", 2, false, false, false, 2, true},
-		{"2352-review", "Color:", 2, false, false, false, 3, true},       // 2.1.352: "Header:  answer" rows, no title
-		{"2352-review-wrap", "Layout:", 2, false, false, false, 2, true}, // a long answer wraps under its column
+		{"2352-review", "Color:", 2, false, false, false, 3, true},           // 2.1.352: "Header:  answer" rows, no title
+		{"2352-review-wrap", "Layout:", 2, false, false, false, 2, true},     // a long answer wraps under its column
+		{"2352-review-colon", "Q1: Color:", 2, false, false, false, 2, true}, // a header with a colon of its own
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			g := screenFixture(t, "claude-ask-"+tc.file+".txt")
@@ -99,6 +100,10 @@ func TestReadQuestion(t *testing.T) {
 	if q := ReadQuestion(model.ProviderClaude, screenFixture(t, "claude-ask-2352-review-wrap.txt")); q == nil || !q.Review ||
 		!maps.Equal(q.ReviewAns, map[string]string{"Layout": "A two-column layout with the navigation on the left and the content filling the rest of the width (Recommended)", "Theme": "Light (Recommended)"}) {
 		t.Fatalf("2.1.352 wrapped review: %+v", q)
+	}
+	if q := ReadQuestion(model.ProviderClaude, screenFixture(t, "claude-ask-2352-review-colon.txt")); q == nil || !q.Review ||
+		!maps.Equal(q.ReviewAns, map[string]string{"Q1: Color": "Blue (Recommended)", "Q2: Size": "Medium (Recommended)"}) {
+		t.Fatalf("2.1.352 review, colon in a header: %+v", q)
 	}
 	for _, f := range []string{"claude-idle.txt", "claude-permission.txt", "claude-spinner.txt"} {
 		if q := ReadQuestion(model.ProviderClaude, screenFixture(t, f)); q != nil {
