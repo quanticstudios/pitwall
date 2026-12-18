@@ -131,16 +131,17 @@ func modeBadge(gtx layout.Context, th *theme.Theme, bg color.NRGBA, n int) layou
 }
 
 // blockedCount is the number of live tabs and workers in the current session
-// whose own activity waits on the user or errored. A snoozed or settled tab
-// and the workers under it count as the board's badge counts them: not at
-// all, so snoozing or settling one drops the count at once.
+// whose own activity waits on the user or errored, as the Inbox lists them.
+// A snoozed or settled tab does not count. With workers folded into their
+// parent's row (the default), its workers go with it; with SeparateWorkers
+// each has its own row and counts on its own, as on the board.
 func blockedCount(v *view) int {
 	if v == nil {
 		return 0
 	}
 	n := 0
 	for id := range v.activity {
-		if v.putAway(id) { // the tab's own snooze or settle only, as board.NeedCount: the board shows a worker under a snoozed parent
+		if v.putAway(id) || !v.separate && v.rootOf[id] != "" && v.putAway(v.rootOf[id]) {
 			continue
 		}
 		var a *model.Activity

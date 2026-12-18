@@ -145,8 +145,9 @@ func TestModeBarBlockedBadge(t *testing.T) {
 	}
 
 	// Snoozing a blocked tab and settling another drop both from the count.
-	// A blocked worker under a snoozed parent still counts: the board shows
-	// it on its own card. The count is the board badge's, board.NeedCount.
+	// A blocked worker under a snoozed parent counts only with its own row
+	// (SeparateWorkers), as on the board; folded into the parent's row, the
+	// default, it is put away with it and the Inbox shows no row for it.
 	for i := range st.Workspaces {
 		switch st.Workspaces[i].ID {
 		case "w-input":
@@ -159,12 +160,20 @@ func TestModeBarBlockedBadge(t *testing.T) {
 	}
 	for _, inbox := range []bool{false, true} {
 		s.Inbox = inbox
-		if n := blockedCount(s.sessionView(layout.Context{Now: now}, th, &st, "s1", "w-work")); n != 2 {
-			t.Fatalf("inbox=%v, one snoozed, one settled, one under a snoozed parent: blockedCount = %d, want 2", inbox, n)
+		for _, separate := range []bool{false, true} {
+			s.SeparateWorkers = separate
+			want := 1
+			if separate {
+				want = 2
+			}
+			if n := blockedCount(s.sessionView(layout.Context{Now: now}, th, &st, "s1", "w-work")); n != want {
+				t.Fatalf("inbox=%v separate=%v, one snoozed, one settled, one under a snoozed parent: blockedCount = %d, want %d", inbox, separate, n, want)
+			}
 		}
 	}
-	// The board counts the same tabs, less w-err: it puts errors under
-	// Failed, where the Inbox counts them as blocked.
+	s.SeparateWorkers = false
+	// The board, which shows every worker on its own card, counts as
+	// SeparateWorkers does, less w-err: it puts errors under Failed.
 	s1 := st
 	s1.Workspaces = slices.DeleteFunc(slices.Clone(st.Workspaces), func(w model.Workspace) bool { return w.SessionID != "s1" })
 	if n := board.NeedCount(&s1, nil, now); n != 1 {
