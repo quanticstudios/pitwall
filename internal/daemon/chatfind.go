@@ -25,8 +25,16 @@ func (d *Daemon) chatFind(m proto.ChatFind) proto.ChatFindResult {
 		out.Hits, out.More, err = pc.find(l, q, maxFindHits)
 	} else if c, e := d.chat(m.Chat); e != nil {
 		err = e
-	} else if !c.do(func() { out.Hits, out.More = session.Find(c.snap.Content, q, maxFindHits) }) {
-		err = chatError{"not-found", "chat " + m.Chat + " is closed"}
+	} else {
+		// A snapshot's items are never changed in place (session.Apply
+		// copies), so the search runs off the chat's loop and holds up
+		// none of its updates.
+		var items []session.Item
+		if c.do(func() { items = c.snap.Content }) {
+			out.Hits, out.More = session.Find(items, q, maxFindHits)
+		} else {
+			err = chatError{"not-found", "chat " + m.Chat + " is closed"}
+		}
 	}
 	if err != nil {
 		out.Hits, out.More, out.Err = nil, false, err.Error()
