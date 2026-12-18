@@ -13,6 +13,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/ui/mdview"
@@ -38,6 +39,35 @@ type hlBlock struct {
 	lines     int
 	cut       int // bytes of code in its first foldAt lines, all of it when it does not fold
 	run       string
+	numFor    numKey // what numW was measured for
+	numW      int    // the widest line number's width
+	gut       gutter // the line numbers as last drawn
+}
+
+type numKey struct {
+	st     tstyle
+	shaper *text.Shaper
+	metric unit.Metric
+}
+
+// gutter is a code block's line numbers recorded once: a still chat
+// replays them with the code (paintSel) instead of shaping a label per
+// line each frame.
+type gutter struct {
+	key   gutKey
+	ops   *op.Ops
+	call  op.CallOp
+	frame int // the transcript frame that last used it
+}
+
+// gutKey is all the gutter's drawing reads, the code's layout included:
+// its text, style and the width it wraps to.
+type gutKey struct {
+	numKey
+	shown                   string
+	quiet, surface          color.NRGBA
+	o                       image.Point
+	px, numW, gw, bh, wrapW int
 }
 
 func newHL(lang, src string) *hlBlock {
@@ -148,10 +178,13 @@ func (d *cdraw) codeBlock(gtx layout.Context, r *reply, key, lang, src string) l
 	wrap := plain && d.t.toggled(gtx, "wrap:"+key, false)
 	numW, gw := 0, 0
 	if plain && h.lines >= numsFrom {
-		_, nd := measure(gtx, func(gtx layout.Context) layout.Dimensions {
-			return d.lbl(gtx, th.MonoFont, d.mono().size, th.Muted, strings.Repeat("0", len(strconv.Itoa(h.lines))))
-		})
-		numW = nd.Size.X
+		if nk := (numKey{d.mono(), th.Shaper, gtx.Metric}); h.numFor != nk || h.numW == 0 {
+			_, nd := measure(gtx, func(gtx layout.Context) layout.Dimensions {
+				return d.lbl(gtx, th.MonoFont, nk.st.size, th.Muted, strings.Repeat("0", len(strconv.Itoa(h.lines))))
+			})
+			h.numFor, h.numW = nk, nd.Size.X
+		}
+		numW = h.numW
 		gw = numW + gtx.Dp(theme.SpaceM)
 	}
 	g := gtx
@@ -219,7 +252,7 @@ func (d *cdraw) codeBlock(gtx layout.Context, r *reply, key, lang, src string) l
 	at(gtx, image.Pt(w-gtx.Dp(theme.Space2XS)-bd.Size.X, (hh-bd.Size.Y)/2), func(gtx layout.Context) layout.Dimensions { bc.Add(gtx.Ops); return bd })
 	at(gtx, image.Pt(1, hh), func(gtx layout.Context) layout.Dimensions { body.Add(gtx.Ops); return bar })
 	if gw > 0 {
-		d.lineNumbers(gtx, sl, shown, image.Pt(1, hh), px, numW, gw, bh)
+		d.lineNumbers(gtx, h, sl, shown, image.Pt(1, hh), px, numW, gw, bh, g.Constraints.Max.X)
 	}
 	if folds {
 		y := hh + bar.Size.Y
@@ -238,10 +271,27 @@ func (d *cdraw) codeBlock(gtx layout.Context, r *reply, key, lang, src string) l
 // lineNumbers draws each of shown's lines' number in the gutter gw wide
 // left of the code at o, bh tall, on the card's color so code scrolled
 // sideways goes under it; a wrapped line is numbered on its first row.
-func (d *cdraw) lineNumbers(gtx layout.Context, sl *widget.Selectable, shown string, o image.Point, px, numW, gw, bh int) {
+// Unchanged since the frame before, it replays h's recorded gutter.
+func (d *cdraw) lineNumbers(gtx layout.Context, h *hlBlock, sl *widget.Selectable, shown string, o image.Point, px, numW, gw, bh, wrapW int) {
 	th := d.th
-	paint.FillShape(gtx.Ops, th.Surface, clip.Rect{Min: o, Max: o.Add(image.Pt(px+gw-gtx.Dp(theme.Space2XS), bh))}.Op())
 	st := d.mono()
+	k := gutKey{numKey{st, th.Shaper, gtx.Metric}, shown, th.TextQuiet, th.Surface, o, px, numW, gw, bh, wrapW}
+	g, frame := &h.gut, d.t.frame
+	if g.ops != nil && g.key == k {
+		g.frame = frame
+		g.call.Add(gtx.Ops)
+		return
+	}
+	switch {
+	case g.ops == nil || g.frame == frame:
+		g.ops = new(op.Ops) // this frame's ops may still call the old ones
+	default:
+		g.ops.Reset() // the window drew the frame that called them
+	}
+	rec := gtx
+	rec.Ops = g.ops
+	m := op.Record(rec.Ops)
+	paint.FillShape(rec.Ops, th.Surface, clip.Rect{Min: o, Max: o.Add(image.Pt(px+gw-gtx.Dp(theme.Space2XS), bh))}.Op())
 	py := gtx.Dp(theme.SpaceM)
 	var rg []widget.Region
 	start, n := 0, 0
@@ -254,6 +304,8 @@ func (d *cdraw) lineNumbers(gtx layout.Context, sl *widget.Selectable, shown str
 			continue
 		}
 		r := rg[0]
-		d.onBaseAt(gtx, th.MonoFont, st, th.TextQuiet, strconv.Itoa(n), o.X+px+numW, o.Y+py+r.Bounds.Max.Y-r.Baseline, true)
+		d.onBaseAt(rec, th.MonoFont, st, th.TextQuiet, strconv.Itoa(n), o.X+px+numW, o.Y+py+r.Bounds.Max.Y-r.Baseline, true)
 	}
+	g.call, g.key, g.frame = m.Stop(), k, frame
+	g.call.Add(gtx.Ops)
 }
