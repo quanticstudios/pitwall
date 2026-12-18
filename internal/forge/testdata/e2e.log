@@ -1,0 +1,12 @@
+e2e	Set up job	﻿2026-10-08T13:58:41.1234567Z Current runner version: 2.337.0
+e2e	Run pytest	2026-10-08T14:03:01.0000000Z ============================= FAILURES =============================
+e2e	Run pytest	2026-10-08T14:03:01.1000000Z ___________________________ test_checkout ___________________________
+e2e	Run pytest	2026-10-08T14:03:01.2000000Z     def test_checkout():
+e2e	Run pytest	2026-10-08T14:03:01.3000000Z >       assert total(cart) == 30
+e2e	Run pytest	2026-10-08T14:03:01.4000000Z E       assert 25 == 30
+e2e	Run pytest	2026-10-08T14:03:01.5000000Z E        +  where 25 = total([10, 15])
+e2e	Run pytest	2026-10-08T14:03:01.6000000Z 
+e2e	Run pytest	2026-10-08T14:03:01.7000000Z tests/test_cart.py:18: AssertionError
+e2e	Run pytest	2026-10-08T14:03:01.8000000Z =========================== short test summary info ===========================
+e2e	Run pytest	2026-10-08T14:03:01.9000000Z FAILED tests/test_cart.py::test_checkout - assert 25 == 30
+e2e	Run pytest	2026-10-08T14:03:02.0000000Z ##[error]Process completed with exit code 1.

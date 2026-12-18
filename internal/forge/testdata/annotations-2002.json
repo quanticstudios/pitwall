@@ -1,0 +1,5 @@
+[
+  {"path": "internal/store/store.go", "blob_href": "https://github.com/example/widgets/blob/abc/internal/store/store.go", "start_line": 41, "end_line": 41, "start_column": 2, "end_column": 2, "annotation_level": "failure", "title": "", "message": "undefined: saveAll", "raw_details": ""},
+  {"path": "web/src/app.ts", "blob_href": "https://github.com/example/widgets/blob/abc/web/src/app.ts", "start_line": 7, "end_line": 9, "start_column": null, "end_column": null, "annotation_level": "warning", "title": "lint", "message": "'unused' is assigned a value but never used.", "raw_details": ""},
+  {"path": ".github", "blob_href": "https://github.com/example/widgets/blob/abc/.github", "start_line": 1, "end_line": 1, "start_column": null, "end_column": null, "annotation_level": "failure", "title": "", "message": "Process completed with exit code 1.", "raw_details": ""}
+]
