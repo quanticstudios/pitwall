@@ -335,3 +335,40 @@ func TestFindOpensHidden(t *testing.T) {
 		t.Errorf("code: block open %v, %d marks; open %v", tr.open["fold:a1/1"], f.drawn["a1"], tr.open)
 	}
 }
+
+// TestFindOpensWorked: with only failed calls showing, a match in a
+// finished turn's completed call opens the turn's Worked line, which
+// folds by default there, so the call's row draws its mark.
+func TestFindOpensWorked(t *testing.T) {
+	th := theme.Dark()
+	turn := "t1"
+	s := &session.Snapshot{SessionID: "c", SessionState: session.StateReady, Content: []session.Item{
+		{ID: "p1", Kind: session.KindUserPrompt, Text: "go", TurnID: &turn},
+		{ID: "b1", Kind: session.KindToolCall, TurnID: &turn, Tool: &session.ToolCall{ToolName: "Bash", Command: "make", Status: "completed", Output: "the needle line"}},
+		{ID: "b2", Kind: session.KindToolCall, TurnID: &turn, Tool: &session.ToolCall{ToolName: "Bash", Command: "ls", Status: "completed", Output: "ok"}},
+		{ID: "a1", Kind: session.KindAssistantText, Text: "Done.", TurnID: &turn},
+	}}
+	tr := Transcript{ToolCalls: ToolsFailed}
+	var ops op.Ops
+	now := time.Now()
+	frame := func(at time.Duration) {
+		for i := range 4 {
+			transcriptFrame(&tr, th, s, &ops, now.Add(at+time.Duration(i)*time.Millisecond))
+		}
+	}
+	frame(0)
+	if slices.ContainsFunc(tr.rows, func(r trow) bool { return r.seg == segItem }) {
+		t.Fatal("the turn's calls show before the find; want them folded")
+	}
+	tr.OpenFind()
+	tr.msg.find.SetQuery("needle")
+	frame(time.Second)
+	frame(2 * time.Second)
+	f := &tr.msg.find
+	if len(f.hits) != 1 || f.hits[0].item != "b1" {
+		t.Fatalf("needle: hits %+v", f.hits)
+	}
+	if f.drawn["b1"] == 0 {
+		t.Error("the call's match drew no mark: its turn's work stayed folded")
+	}
+}
