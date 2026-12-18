@@ -3,6 +3,7 @@
 package term
 
 import (
+	"encoding/binary"
 	"hash/maphash"
 	"image"
 	"image/color"
@@ -67,7 +68,8 @@ type View struct {
 	// (vt.Grid.Images); nil draws none.
 	Images func(key uint64) (vt.Image, bool)
 
-	contextAt *image.Point
+	contextAt   *image.Point
+	contextLink string // the link under the last right click
 
 	pics     map[picKey]paint.ImageOp // the images drawn last frame
 	th       *theme.Theme
@@ -124,18 +126,23 @@ type View struct {
 	inside    bool        // the pointer is over the pane
 	ptr       image.Point // the cell under the pointer
 	hover     link        // the link drawn hovered, while hoverOn
-	hoverY    int
 	hoverOn   bool
 	linkPress bool   // a Ctrl+click opened a link; its drag and release go nowhere
 	open      string // the link this frame's Ctrl+click asks to open
 	links     []link // scratch for rowLinks
-	hovLinks  []link // the hovered links on the row being drawn
+	lineLk    []link // scratch for lineLinks: the links on rows lkY0..lkY1
+	lkY0      int
+	lkY1      int
+	lkKeep    bool     // in drawRows, where the grid can't change: lineLk may be reused
+	sums      []uint64 // a hash of each row's cells, this frame
+	hovLinks  []link   // the hovered links on the row being drawn
 	linkBuf   []byte
 
 	scrollPx          float32 // wheel distance not yet a whole line
 	scrollLines       int
 	prompts           int // prompt jumps asked for, > 0 back
 	scrollOff, scrMax int
+	bar               scrollBar
 	pushed            uint64 // proto.Frame's ScrollPushed
 	top               uint64 // the line the frame's top row shows
 
@@ -198,7 +205,7 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, g *vt.Grid, m vt.Mode
 	v.hoverOn = false
 	if v.Links && ctrlDown && v.inside {
 		if l, ok := v.linkAt(g, v.ptr); ok {
-			v.hover, v.hoverY, v.hoverOn = l, v.ptr.Y, true
+			v.hover, v.hoverOn = l, true
 		}
 	}
 
@@ -393,6 +400,12 @@ func (v *View) drawRows(ops *op.Ops, g *vt.Grid, n, h int) {
 	if n == 0 {
 		return // Gio can't make a zero-width texture
 	}
+	v.lkKeep, v.lkY0 = true, -1
+	defer func() { v.lkKeep = false }()
+	v.sums = v.sums[:0]
+	for y := range g.Rows {
+		v.sums = append(v.sums, v.hashCells(g.Cells[y*g.Cols:(y+1)*g.Cols]))
+	}
 	order := make([]placed, 0, h)
 	jobs := v.jobs[:0] // keeps each job's buffers
 	shown := v.sel.Expand(vt.GridLines(g, v.top))
@@ -409,30 +422,23 @@ func (v *View) drawRows(ops *op.Ops, g *vt.Grid, n, h int) {
 			switch {
 			case v.hover.osc:
 				v.links = oscLinks(v.links[:0], cells)
-			case y == v.hoverY:
-				v.links, v.linkBuf = rowLinks(v.links[:0], v.linkBuf, cells)
+			case y >= v.hover.at.Y && y <= v.hover.last:
+				v.links = v.lineLinks(v.links[:0], g, y)
 			default:
 				v.links = v.links[:0]
 			}
 			for _, l := range v.links {
-				if v.hovered(l, y) {
+				if v.hovered(l) {
 					v.hovLinks = append(v.hovLinks, l)
 				}
 			}
 		}
-		v.found = v.found[:0]
-		if v.find != nil {
-			v.found = v.find.Row(v.found, 0, cells)
-		}
+		cur := v.finds(g, y)
 		v.lit = v.lit[:0]
 		if v.hintsOn {
 			v.lit = v.hintLit(v.lit, y)
 		}
-		cur := -1
-		if y == v.findCur.Y {
-			cur = v.findCur.X
-		}
-		k := v.hashRow(cells, s0, s1, v.hovLinks, cur)
+		k := v.hashRow(g, y, n, s0, s1, v.hovLinks, cur)
 		r, ok := v.rows[k]
 		if !ok {
 			if r, ok = v.prev[k]; ok {
@@ -446,7 +452,7 @@ func (v *View) drawRows(ops *op.Ops, g *vt.Grid, n, h int) {
 				}
 				j := &jobs[len(jobs)-1]
 				j.r, j.cells = r, cells
-				v.prepare(j, s0, s1, y, cur)
+				v.prepare(j, g, s0, s1, y, cur)
 			}
 			v.rows[k] = r
 		}
@@ -490,6 +496,56 @@ func (v *View) drawRows(ops *op.Ops, g *vt.Grid, n, h int) {
 	v.rows, v.prev = v.prev, v.rows
 }
 
+// noCur is finds' column for a row without the current match. A match
+// that runs into a row from the one above has a negative column, so -1
+// can't mean none.
+const noCur = math.MinInt32
+
+// finds sets v.found to row y's find matches and returns the column the
+// current one starts at, or noCur. A match that starts on a row above and
+// runs into row y over soft wraps is there too, its Col negative: where it
+// starts, counted from row y's first cell.
+func (v *View) finds(g *vt.Grid, y int) int {
+	v.found = v.found[:0]
+	if v.find == nil {
+		return noCur
+	}
+	tail := v.find.Tail()
+	for y0 := y - 1; y0 >= 0 && wrapsAt(g, y0) && (y-y0-1)*g.Cols < tail; y0-- {
+		back := (y - y0) * g.Cols
+		n := len(v.found)
+		v.found = v.find.Wrapped(v.found, 0, wrappedRow(g, y0, tail), g.Cols)
+		keep := v.found[:n]
+		for _, m := range v.found[n:] {
+			if m.Col+m.Cols > back {
+				m.Col -= back
+				keep = append(keep, m)
+			}
+		}
+		v.found = keep
+	}
+	v.found = v.find.Wrapped(v.found, 0, wrappedRow(g, y, tail), g.Cols)
+	if c := v.findCur; c.Y >= 0 && y >= c.Y {
+		return c.X - (y-c.Y)*g.Cols
+	}
+	return noCur
+}
+
+// wrapsAt reports whether row y of g soft-wraps into row y+1.
+func wrapsAt(g *vt.Grid, y int) bool {
+	return y >= 0 && y+1 < g.Rows && y < len(g.Wrapped) && g.Wrapped[y]
+}
+
+// wrappedRow is row y of g and, while it soft-wraps, up to tail cells of
+// the rows it wraps into.
+func wrappedRow(g *vt.Grid, y, tail int) []vt.Cell {
+	end, most := (y+1)*g.Cols, (y+1)*g.Cols+tail
+	for j := y; wrapsAt(g, j) && end < most; j++ {
+		end = min(end+g.Cols, most)
+	}
+	return g.Cells[y*g.Cols : end]
+}
+
 // take returns a w x h row image from the pool or a new one.
 func (v *View) take(w, h int) *rowImg {
 	for i := len(v.free) - 1; i >= 0; i-- {
@@ -505,14 +561,14 @@ func (v *View) take(w, h int) *rowImg {
 
 // prepare resolves the job's styles and glyphs on the UI goroutine. y is
 // the row, for the hovered link; v.found are its find matches, and cur
-// the column of the current one or -1.
-func (v *View) prepare(j *rowJob, s0, s1, y, cur int) {
+// the column of the current one or noCur.
+func (v *View) prepare(j *rowJob, g *vt.Grid, s0, s1, y, cur int) {
 	j.st = v.resolveStyles(j.st[:0], j.cells, s0, s1)
 	if v.Links {
-		v.links, v.linkBuf = rowLinks(v.links[:0], v.linkBuf, j.cells)
+		v.links = v.lineLinks(v.links[:0], g, y)
 		for _, l := range v.links {
-			hot := v.hovered(l, y)
-			for x := l.x0; x < l.x1; x++ {
+			hot := v.hovered(l)
+			for x := l.x0; x < min(l.x1, len(j.st)); x++ {
 				if hot {
 					j.st[x].fg, j.st[x].deco = v.th.Blue, j.st[x].deco|vt.Underline
 				} else {
@@ -524,13 +580,16 @@ func (v *View) prepare(j *rowJob, s0, s1, y, cur int) {
 	// Matches show in yellow, the current one solid; a selection shows
 	// over them.
 	for _, m := range v.found {
-		for x := m.Col; x < min(m.Col+m.Cols, len(j.st)); x++ {
+		for x := max(m.Col, 0); x < min(m.Col+m.Cols, len(j.st)); x++ {
 			switch {
 			case x >= s0 && x < s1:
 			case m.Col == cur:
 				j.st[x].bg, j.st[x].fg = v.th.Yellow, v.th.TermBg
 			default:
-				j.st[x].bg = theme.Mix(v.th.TermBg, v.th.Yellow, 0.3)
+				// The tint can sink a yellow or dim foreground: pull it
+				// toward the terminal's text color until it reads.
+				bg := theme.Mix(v.th.TermBg, v.th.Yellow, 0.3)
+				j.st[x].bg, j.st[x].fg = bg, theme.Readable(v.th.TermFg, j.st[x].fg, bg)
 			}
 		}
 	}
@@ -547,17 +606,19 @@ func (v *View) prepare(j *rowJob, s0, s1, y, cur int) {
 	}
 }
 
-// hashRow keys a row image: its cells, selection, whether links show, the
-// hovered links on it, and its find matches (v.found) with the current one
-// at column cur.
-func (v *View) hashRow(cells []vt.Cell, s0, s1 int, hov []link, cur int) uint64 {
+// hashRow keys row y's image, n cells wide: its cells (v.sums), selection,
+// whether links show, the hovered links on it, and its find matches
+// (v.found) with the current one at column cur. A row of a wrapped line
+// adds the cells of the rows lineLinks reads for it, as a URL can run into
+// it from them.
+func (v *View) hashRow(g *vt.Grid, y, n, s0, s1 int, hov []link, cur int) uint64 {
 	var h maphash.Hash
 	h.SetSeed(v.seed)
 	var b [16]byte
 	put := func(i int, x uint32) {
 		b[i], b[i+1], b[i+2], b[i+3] = byte(x), byte(x>>8), byte(x>>16), byte(x>>24)
 	}
-	put(0, uint32(len(cells)))
+	put(0, uint32(n))
 	put(4, uint32(s0))
 	put(8, uint32(s1))
 	h.Write(b[:12])
@@ -568,6 +629,16 @@ func (v *View) hashRow(cells []vt.Cell, s0, s1 int, hov []link, cur int) uint64 
 		put(0, uint32(l.x0))
 		put(4, uint32(l.x1))
 		h.Write(b[:8])
+	}
+	if v.Links && (wrapsAt(g, y-1) || wrapsAt(g, y)) {
+		y0, y1 := lineRows(g, y)
+		h.WriteByte(4) // apart from the hovered links
+		put(0, uint32(y-y0))
+		put(4, uint32(y1-y))
+		h.Write(b[:8])
+		for _, sum := range v.sums[y0 : y1+1] {
+			h.Write(binary.LittleEndian.AppendUint64(b[:0], sum))
+		}
 	}
 	if len(v.found) > 0 {
 		h.WriteByte(2) // apart from the hovered links
@@ -587,11 +658,20 @@ func (v *View) hashRow(cells []vt.Cell, s0, s1 int, hov []link, cur int) uint64 
 			h.Write(b[:8])
 		}
 	}
+	h.Write(binary.LittleEndian.AppendUint64(b[:0], v.sums[y]))
+	return h.Sum64()
+}
+
+// hashCells hashes a row's cells for hashRow.
+func (v *View) hashCells(cells []vt.Cell) uint64 {
+	var h maphash.Hash
+	h.SetSeed(v.seed)
+	var b [12]byte
 	for _, c := range cells {
-		put(0, uint32(c.FG))
-		put(4, uint32(c.BG))
-		put(8, uint32(c.Attrs)|uint32(c.Width)<<16|uint32(len(c.Content))<<24)
-		h.Write(b[:12])
+		binary.LittleEndian.PutUint32(b[0:], uint32(c.FG))
+		binary.LittleEndian.PutUint32(b[4:], uint32(c.BG))
+		binary.LittleEndian.PutUint32(b[8:], uint32(c.Attrs)|uint32(c.Width)<<16|uint32(len(c.Content))<<24)
+		h.Write(b[:])
 		h.WriteString(c.Content)
 		if c.Link != "" {
 			h.WriteString(c.Link)
@@ -759,22 +839,6 @@ func (v *View) cursor(ops *op.Ops, g *vt.Grid, c vt.Cursor, focused bool) {
 		paint.PaintOp{}.Add(ops)
 		t.Pop()
 	}
-}
-
-// scrollbar draws aide's overlay thumb on the right edge while the view is
-// scrolled back: 6dp wide, 2dp from the edge, white at 14%.
-func (v *View) scrollbar(gtx layout.Context, size image.Point, rows int) {
-	if v.scrollOff <= 0 || v.scrMax <= 0 {
-		return
-	}
-	w, in := gtx.Dp(6), gtx.Dp(2)
-	track := size.Y - 2*in
-	total := v.scrMax + rows
-	th := min(track, max(gtx.Dp(24), track*rows/total))
-	top := in + (track-th)*(v.scrMax-min(v.scrollOff, v.scrMax))/v.scrMax
-	r := image.Rect(size.X-in-w, top, size.X-in, top+th)
-	c := theme.Mix(v.th.TermBg, v.th.TermFg, 0.14)
-	paint.FillShape(gtx.Ops, c, clip.UniformRRect(r, w/2).Op(gtx.Ops))
 }
 
 // blockRect is the filled part of a block element in eighths of a cell.

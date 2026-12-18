@@ -258,7 +258,7 @@ func (u *ui) drawHooksNotice(gtx gl.Context, p *paneUI, r layout.Rect) {
 // a box centred in r, at its bottom or, with top, at its top, fading in
 // from shownAt. Presses on the box never reach what lies under it, which
 // tag stands for. It draws nothing when r is too narrow.
-func (u *ui) actionPill(gtx gl.Context, r layout.Rect, top bool, text string, ok *widget.Clickable, okLabel string, no *widget.Clickable, noLabel string, tag event.Tag, shownAt time.Time) {
+func (u *ui) actionPill(gtx gl.Context, r layout.Rect, top bool, text string, ok *widget.Clickable, okLabel string, no *widget.Clickable, noLabel string, tag event.Tag, shownAt time.Time) (bottom int) {
 	th := u.th
 	msg, ms := textCall(gtx, th, th.UIFont, th.Sp(theme.Body), th.Fg, text)
 	rec := func(c *widget.Clickable, k kit.Kind, label string) (op.CallOp, image.Point) {
@@ -271,7 +271,7 @@ func (u *ui) actionPill(gtx gl.Context, r layout.Rect, top bool, text string, ok
 	pad, gap := gtx.Dp(theme.SpaceM), gtx.Dp(theme.SpaceM)
 	box := image.Pt(pad+ms.X+gap+is.X+gtx.Dp(theme.SpaceXS)+hs.X+gtx.Dp(theme.SpaceS), max(ms.Y, is.Y)+2*gtx.Dp(theme.SpaceS))
 	if box.X+gtx.Dp(theme.SpaceXL) > r.W {
-		return
+		return 0
 	}
 	at := image.Pt(r.X+(r.W-box.X)/2, r.Y+r.H-box.Y-gtx.Dp(theme.SpaceL))
 	if top {
@@ -301,6 +301,7 @@ func (u *ui) actionPill(gtx gl.Context, r layout.Rect, top bool, text string, ok
 	o = op.Offset(image.Pt(x+is.X+gtx.Dp(theme.SpaceXS), (box.Y-hs.Y)/2)).Push(gtx.Ops)
 	hide.Add(gtx.Ops)
 	o.Pop()
+	return at.Y + box.Y
 }
 
 // hooksShownAt is when the pane notices first showed, for their fade.

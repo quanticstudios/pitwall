@@ -13,6 +13,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
 
@@ -89,9 +90,9 @@ type ring struct {
 const ringPulse = 600 * time.Millisecond
 
 // ringWidth is the ring's width in dp, since after it appeared: 2dp
-// steady, swelling to 4dp and back twice first.
+// steady, swelling to 4dp and back twice first unless motion is reduced.
 func ringWidth(since time.Duration) float32 {
-	if since < 0 || since >= 2*ringPulse {
+	if since < 0 || since >= 2*ringPulse || anim.Reduced() {
 		return 2
 	}
 	return 2 + 2*float32(math.Sin(math.Pi*float64(since%ringPulse)/float64(ringPulse)))
@@ -110,7 +111,7 @@ func (u *ui) attentionRing(gtx gl.Context, id string, a model.Activity, frame im
 		u.rings[id] = r
 	}
 	since := gtx.Now.Sub(r.at)
-	if since < 2*ringPulse {
+	if since < 2*ringPulse && !anim.Reduced() {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	w := float32(gtx.Dp(1)) * ringWidth(since)

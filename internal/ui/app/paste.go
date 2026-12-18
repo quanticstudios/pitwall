@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -250,26 +251,41 @@ func (u *ui) dropFiles(e app.FileDropEvent) {
 	}
 	st := u.b.State()
 	if ws := findWorkspace(&st, u.nav.workspace); ws != nil && ws.Chat != "" && !chatTerminal(&st, ws.Chat) {
-		// A chat tab shows no panes: the images go to its composer.
+		// A chat tab shows no panes: the images go to its composer, other
+		// files in as @ mentions.
 		cmp, env := u.composer(&st, ws.Chat), chatin.Env{Images: u.link().Level >= proto.ChatAttachLevel, Invalidate: u.invalidate}
-		for _, path := range e.Paths {
+		images, mentions := dropSplit(e.Paths, ws.Path)
+		for _, path := range images {
 			cmp.Reading(env, func(context.Context) ([]byte, error) { return readDroppedImage(path) })
 		}
+		if len(mentions) > 0 {
+			cmp.Mention(mentions)
+		}
+		u.invalidate()
 		return
 	}
 	for id, p := range u.panes {
 		if !e.Position.In(p.rect) || findPane(&st, id) == nil {
 			continue
 		}
+		pn := findPane(&st, id)
 		if ws := findWorkspace(&st, u.nav.workspace); u.paneChatShown(&st, ws, id) {
 			// A pane chat takes them in its composer, as a chat tab does.
 			cmp, env := u.composer(&st, id), chatin.Env{Images: true, Invalidate: u.invalidate}
-			for _, path := range e.Paths {
+			dir := pn.Cwd
+			if dir == "" && ws != nil {
+				dir = ws.Path
+			}
+			images, mentions := dropSplit(e.Paths, dir)
+			for _, path := range images {
 				cmp.Reading(env, func(context.Context) ([]byte, error) { return readDroppedImage(path) })
 			}
+			if len(mentions) > 0 {
+				cmp.Mention(mentions)
+			}
+			u.invalidate()
 			return
 		}
-		pn := findPane(&st, id)
 		if curHost() != "" && model.IsAgent(pn.Provider) {
 			p.dropFiles = append(p.dropFiles, e.Paths...)
 		} else {
@@ -280,6 +296,28 @@ func (u *ui) dropFiles(e app.FileDropEvent) {
 		}
 		return
 	}
+}
+
+// dropSplit sorts paths dropped on a chat into images, by their
+// extension, and the rest, which the composer mentions: relative to dir
+// when under it, a folder with a slash after it.
+func dropSplit(paths []string, dir string) (images, mentions []string) {
+	for _, p := range paths {
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+			images = append(images, p)
+			continue
+		}
+		m := p
+		if r, err := filepath.Rel(dir, p); dir != "" && err == nil && r != "." && !strings.HasPrefix(r, "..") {
+			m = filepath.ToSlash(r)
+		}
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			m += "/"
+		}
+		mentions = append(mentions, m)
+	}
+	return images, mentions
 }
 
 func readDroppedImage(path string) ([]byte, error) {

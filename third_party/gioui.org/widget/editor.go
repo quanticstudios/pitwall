@@ -7,6 +7,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -378,6 +379,8 @@ func (e *Editor) processKey(gtx layout.Context) (EditorEvent, bool) {
 		key.Filter{Focus: e, Name: key.NameReturn, Optional: key.ModShift},
 
 		key.Filter{Focus: e, Name: "Z", Required: key.ModShortcut, Optional: key.ModShift},
+		// pitwall: Ctrl+Y redoes off macOS, as on Windows and most Linux apps.
+		key.Filter{Focus: e, Name: "Y", Required: key.ModShortcut},
 		key.Filter{Focus: e, Name: "C", Required: key.ModShortcut},
 		key.Filter{Focus: e, Name: "V", Required: key.ModShortcut},
 		key.Filter{Focus: e, Name: "X", Required: key.ModShortcut},
@@ -416,6 +419,12 @@ func (e *Editor) processKey(gtx layout.Context) (EditorEvent, bool) {
 			e.ime.composition = key.Range(ke)
 		case key.Event:
 			if !gtx.Focused(e) || ke.State != key.Press {
+				break
+			}
+			// pitwall: a key while an input method composes is the
+			// input method's (Enter commits the candidate): it must not
+			// submit or move the unfinished text.
+			if e.Composing() {
 				break
 			}
 			if !e.ReadOnly && e.Submit && (ke.Name == key.NameReturn || ke.Name == key.NameEnter) {
@@ -551,6 +560,12 @@ func (e *Editor) command(gtx layout.Context, k key.Event) (EditorEvent, bool) {
 		// Select all
 		case "A":
 			e.text.SetCaret(0, e.text.Len())
+		case "Y":
+			if !e.ReadOnly && runtime.GOOS != "darwin" {
+				if ev, ok := e.redo(); ok {
+					return ev, ok
+				}
+			}
 		case "Z":
 			if !e.ReadOnly {
 				if k.Modifiers.Contain(key.ModShift) {
@@ -841,6 +856,16 @@ func (e *Editor) paintComposition(gtx layout.Context, material op.CallOp) {
 		paint.PaintOp{}.Add(gtx.Ops)
 		stack.Pop()
 	}
+}
+
+// Composing reports whether an input method is composing text in the
+// editor: its range is set and not empty.
+//
+// pitwall: callers that take Enter, Tab or the arrows themselves check it
+// so they leave those keys to the input method.
+func (e *Editor) Composing() bool {
+	r := e.ime.composition
+	return r.Start >= 0 && r.End > r.Start
 }
 
 // compositionBounds returns the part of the composing text visible in the editor.

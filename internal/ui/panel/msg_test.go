@@ -45,22 +45,22 @@ func TestFindRecount(t *testing.T) {
 		item("a2", session.KindAssistantText, "Deployed. The deploy took 3 s."),
 	}}
 	f := finder{FindBar: FindBar{on: true}, cur: -1, q: session.Fold("DEPLOY")}
-	if !f.recount(s) || len(f.hits) != 3 || f.recount(s) {
-		t.Fatalf("hits %+v: want 3, counted once", f.hits)
+	if !f.recount(s) || len(f.hits) != 4 || f.recount(s) {
+		t.Fatalf("hits %+v: want 4, the command's too, counted once", f.hits)
 	}
-	f.cur = 1 // a2's first
+	f.cur = 2 // a2's first
 	s.Content = append([]session.Item{item("p1", session.KindUserPrompt, "how do I deploy?"), item("a1", session.KindAssistantText, "Run make deploy.")}, s.Content...)
 	f.recount(s)
-	if len(f.hits) != 5 || f.hits[f.cur].item != "a2" || f.hits[f.cur].n != 0 || f.hits[f.cur].i != 4 {
+	if len(f.hits) != 6 || f.hits[f.cur].item != "a2" || f.hits[f.cur].n != 0 || f.hits[f.cur].i != 4 {
 		t.Fatalf("after a page: cur %d of %+v", f.cur, f.hits)
 	}
-	if got := f.counted(true); got != "4 of 5+" {
+	if got := f.counted(true); got != "5 of 6+" {
 		t.Errorf("count %q", got)
 	}
 	s.Content[4].Text += " Deploy again?"
 	s.Content[4].UpdatedAt = "later"
 	f.recount(s)
-	if len(f.hits) != 6 {
+	if len(f.hits) != 7 {
 		t.Errorf("after an edit: %d hits", len(f.hits))
 	}
 	f.q = session.Fold("nothing like it")

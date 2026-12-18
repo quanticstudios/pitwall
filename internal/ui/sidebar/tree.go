@@ -21,6 +21,9 @@ func rowLines(gtx layout.Context, th *theme.Theme) (l1, l2 int) {
 	return gtx.Sp(th.Sp(theme.Body) * 1.5), gtx.Sp(th.Sp(theme.Caption) * 1.5)
 }
 
+// groupHeadH is a group header's height in dp, and its drop highlight's.
+const groupHeadH = 32
+
 // rowHeight is a tab row's height: py-2, line 1, gap-1, line 2, py-2.
 func rowHeight(gtx layout.Context, th *theme.Theme) int {
 	l1, l2 := rowLines(gtx, th)
@@ -79,7 +82,7 @@ func (s *Sidebar) place(gtx layout.Context, v *view) ([]elem, int) {
 			}
 			y += gtx.Dp(6) // pt-1.5, the first group's too
 			head := y
-			y += gtx.Dp(32)
+			y += gtx.Dp(groupHeadH)
 			gi := len(out)
 			out = append(out, elem{kind: 'g', id: id, group: id, x: in, top: top, bot: y, head: head})
 			if s.isExpanded(id) {

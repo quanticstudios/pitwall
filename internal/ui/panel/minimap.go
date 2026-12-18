@@ -41,6 +41,7 @@ const (
 	markPrompt markKind = iota
 	markError
 	markQuestion
+	markPlan
 )
 
 // mmMark is one mark: the row it jumps to, what it is, and its line.
@@ -67,6 +68,7 @@ type minimap struct {
 	hover    int // the mark under the pointer, -1 for none
 	hoverY   int // the pointer's y in the strip
 	in       bool
+	scrub    bool // the primary button went down on the rail and holds
 	marks    []mmMark
 	marksKey mmKey
 	marksSet bool
@@ -78,6 +80,10 @@ func minimapMarks(rows []trow, s *session.Snapshot) []mmMark {
 	var out []mmMark
 	for k := range rows {
 		r := &rows[k]
+		if r.res != nil && r.b.kind == blockAsk && r.b.lo < len(s.Content) && s.Content[r.b.lo].Tool != nil { // an answered question's line
+			out = append(out, mmMark{k, markQuestion, questionLine(s.Content[r.b.lo].Tool)})
+			continue
+		}
 		if r.isTail() || r.res != nil {
 			continue
 		}
@@ -93,8 +99,12 @@ func minimapMarks(rows []trow, s *session.Snapshot) []mmMark {
 				out = append(out, mmMark{k, markError, firstLine(strings.TrimSpace(it.Text))})
 			}
 		case r.seg == segItem:
-			if c := s.Content[r.i].Tool; c != nil && c.ToolName == "AskUserQuestion" {
+			switch c := s.Content[r.i].Tool; {
+			case c == nil:
+			case c.ToolName == "AskUserQuestion":
 				out = append(out, mmMark{k, markQuestion, questionLine(c)})
+			case c.ToolName == "ExitPlanMode":
+				out = append(out, mmMark{k, markPlan, strings.TrimLeft(firstLine(strings.TrimSpace(session.FindText(&s.Content[r.i]))), "# ")})
 			}
 		}
 	}
@@ -129,7 +139,7 @@ func questionLine(c *session.ToolCall) string {
 
 // markLabel is a mark's hover text, as T3 Code's "Jump to message".
 func markLabel(m mmMark) string {
-	what := map[markKind]string{markPrompt: "message", markError: "error", markQuestion: "question"}[m.kind]
+	what := map[markKind]string{markPrompt: "message", markError: "error", markQuestion: "question", markPlan: "plan"}[m.kind]
 	if m.text == "" {
 		return "Jump to " + what
 	}
@@ -190,7 +200,7 @@ func (t *Transcript) drawMinimap(gtx layout.Context, d *cdraw, s *session.Snapsh
 	strip := image.Rect(size.X-gtx.Dp(mmInset)-hitW, top-gtx.Dp(theme.SpaceS), size.X-gtx.Dp(mmInset), top+h+gtx.Dp(theme.SpaceS))
 
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &m.tag, Kinds: pointer.Enter | pointer.Move | pointer.Leave | pointer.Press | pointer.Cancel})
+		ev, ok := gtx.Event(pointer.Filter{Target: &m.tag, Kinds: pointer.Enter | pointer.Move | pointer.Leave | pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
 		if !ok {
 			break
 		}
@@ -200,13 +210,24 @@ func (t *Transcript) drawMinimap(gtx layout.Context, d *cdraw, s *session.Snapsh
 		}
 		switch e.Kind {
 		case pointer.Leave, pointer.Cancel:
-			m.in = false
+			m.in, m.scrub = false, false
+		case pointer.Release:
+			m.scrub = false
 		case pointer.Enter, pointer.Move:
 			m.in, m.hoverY = true, int(e.Position.Y)
-		case pointer.Press:
-			if e.Buttons != pointer.ButtonPrimary {
+		case pointer.Press, pointer.Drag:
+			if e.Kind == pointer.Press {
+				if e.Buttons != pointer.ButtonPrimary {
+					break
+				}
+				// The rail holds the press, so a drag down it scrubs the marks
+				// and selects no text.
+				gtx.Execute(pointer.GrabCmd{Tag: &m.tag, ID: e.PointerID})
+				m.scrub = true
+			} else if !m.scrub {
 				break
 			}
+			m.in, m.hoverY = true, int(e.Position.Y)
 			k := mmIndex(n, h, int(e.Position.Y)-top) // the position is in the transcript's space
 			t.jumpTo(gtx, marks[k].row)
 		}
@@ -265,7 +286,7 @@ func markColor(th *theme.Theme, k markKind, hover, inView bool) color.NRGBA {
 	switch k {
 	case markError:
 		c, a = th.Readable(th.Red, th.Bg), 0.7
-	case markQuestion:
+	case markQuestion, markPlan:
 		c, a = th.Readable(th.Yellow, th.Bg), 0.7
 	}
 	switch {

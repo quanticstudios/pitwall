@@ -164,3 +164,33 @@ func TestPiPCard(t *testing.T) {
 		t.Fatalf("d on screen: showing %v, live %v; want d at its tab's scroll", b.panes, b.live)
 	}
 }
+
+// TestPiPCloseTarget: the card's × takes presses 28dp across, past its
+// 14dp icon.
+func TestPiPCloseTarget(t *testing.T) {
+	b := &viewRec{FakeBackend: NewFakeBackend()}
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: conventional}}
+	var r input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		gtx := gl.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: gl.Exact(image.Pt(1280, 800)), Now: time.Now()}
+		u.layout(gtx)
+		r.Frame(&ops)
+	}
+	frame()
+	u.nav.pip = "d"
+	frame()
+	card := u.pip.card.Add(u.contentOrigin)
+	// The icon's centre is 10dp+7dp in from the right, 14dp down; press
+	// 11dp left of it.
+	at := f32.Pt(float32(card.Max.X-10-7-11), float32(card.Min.Y+14))
+	r.Queue(pointer.Event{Kind: pointer.Press, Position: at, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse},
+		pointer.Event{Kind: pointer.Release, Position: at, Source: pointer.Mouse})
+	frame()
+	frame()
+	if u.nav.pip != "" {
+		t.Fatal("a press beside the × did not close the card")
+	}
+}

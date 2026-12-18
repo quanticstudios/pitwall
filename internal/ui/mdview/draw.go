@@ -55,6 +55,10 @@ type Doc struct {
 	// by al: the chat draws it as its own selectable text. nil draws it
 	// here.
 	Cell func(gtx gl.Context, block, row, col int, size unit.Sp, header bool, al text.Alignment) gl.Dimensions
+	// Select makes text and code selectable, a drag selecting and Ctrl+C
+	// copying, highlights code blocks and gives each a Copy button: the
+	// reader's. Off, a drag on the phone scrolls.
+	Select bool
 
 	blocks  []Block
 	th      *theme.Theme
@@ -69,6 +73,33 @@ type Doc struct {
 	natural map[int][]int      // a table's columns, unwrapped
 	cellOps op.Ops
 	cellTxt richtext.InteractiveText
+	// The <details> folds: each one's summary block, the reader's
+	// toggles and their clicks, by fold number.
+	sums  map[int]int
+	open  map[int]bool
+	folds map[int]*widget.Clickable
+	// With Select: the texts by key, code blocks' at N -1; the one with
+	// key focus last frame; the link under the pointer; code blocks'
+	// Copy buttons and the last one clicked.
+	sels        map[part]*selText
+	focused     *widget.Selectable
+	hover       string
+	copies      map[int]*widget.Clickable
+	copiedAt    time.Time
+	copiedBlock int
+	// marks are the find bar's matches by text, markCur the current one.
+	marks   map[part][][2]int
+	markCur hit
+	// zoom, when set, opens block's image n, or its flowchart for -1, in
+	// the reader's lightbox. source has the flowcharts shown as their
+	// source, by block; shape counts its changes, which change heights.
+	zoom    func(block, n int)
+	source  map[int]bool
+	srcBtns map[int]*widget.Clickable
+	shape   int
+	// below is how far the view's bottom is under the block drawn, 0
+	// when not known: a tooltip that does not fit there goes above.
+	below int
 }
 
 // part is a text or image link in block Block: N 0 is the block's own
@@ -94,15 +125,29 @@ type Pic struct {
 // Sideways is a code block's or a table's sideways scroll, when it is
 // wider than the column.
 type Sideways struct {
-	g   gesture.Scroll
-	x   int
-	bar int // the bar's tag
+	// Fade, when set, is the color the content's cut edges fade into, so
+	// a cut line reads as one that goes on.
+	Fade color.NRGBA
+	g    gesture.Scroll
+	x    int
+	bar  int // the bar's tag
+	grab int // where on the thumb the pointer took it
 }
 
 // Set makes b the blocks drawn, dropping the old ones' state.
 func (d *Doc) Set(b []Block) {
 	d.blocks = b
 	d.texts, d.styles, d.clicks, d.wide, d.natural, d.graphs, d.tips = nil, nil, nil, nil, nil, nil, nil
+	d.sums, d.open, d.folds, d.sels, d.copies = nil, nil, nil, nil, nil
+	d.source, d.srcBtns = nil, nil
+}
+
+// Update is Set for the same document reloaded or still streaming: it
+// keeps the folds the reader opened or shut.
+func (d *Doc) Update(b []Block) {
+	open := d.open
+	d.Set(b)
+	d.open = open
 }
 
 // Blocks are the blocks drawn.
@@ -111,7 +156,7 @@ func (d *Doc) Blocks() []Block { return d.blocks }
 // prep follows a change of theme or scale.
 func (d *Doc) prep(gtx gl.Context, th *theme.Theme) {
 	if d.th != th || d.metric != gtx.Metric {
-		d.th, d.metric, d.mono, d.natural, d.styles = th, gtx.Metric, MonoScale(th), nil, nil
+		d.th, d.metric, d.mono, d.natural, d.styles, d.sels = th, gtx.Metric, MonoScale(th), nil, nil, nil
 	}
 }
 
@@ -142,23 +187,40 @@ func (d *Doc) Layout(gtx gl.Context, th *theme.Theme) gl.Dimensions {
 	d.prep(gtx, th)
 	body := gtx.Sp(d.size(th))
 	y := 0
-	for i := range d.blocks {
+	shown := d.shown()
+	for k, i := range shown {
 		t := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
 		dims := d.Block(gtx, th, i)
 		t.Pop()
-		g := gap(d.blocks, i, body)
-		d.bars(gtx, th, i, image.Pt(0, y), dims.Size.Y, dims.Size.Y+g)
+		next := -1
+		if k+1 < len(shown) {
+			next = shown[k+1]
+		}
+		g := gap(d.blocks, i, next, body)
+		d.bars(gtx, th, i, next, image.Pt(0, y), dims.Size.Y, dims.Size.Y+g)
 		y += dims.Size.Y + g
 	}
 	return gl.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, y)}
 }
 
-// gap is the space after block i.
-func gap(doc []Block, i, body int) int {
-	if i+1 >= len(doc) {
+// shown is the blocks that show, in order: those in no closed fold.
+func (d *Doc) shown() []int {
+	out := make([]int, 0, len(d.blocks))
+	for i := range d.blocks {
+		if d.Shown(i) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// gap is the space after block i, before block next; none when next is
+// -1, the end.
+func gap(doc []Block, i, next, body int) int {
+	if next < 0 {
 		return 0
 	}
-	b, n := &doc[i], &doc[i+1]
+	b, n := &doc[i], &doc[next]
 	switch {
 	case n.Kind == Heading && n.Level <= 2:
 		return body * 2
@@ -173,14 +235,14 @@ func gap(doc []Block, i, body int) int {
 }
 
 // bars draws the block quote bars beside block i at at, own high, or
-// joined high for a quote the next block is in too.
-func (d *Doc) bars(gtx gl.Context, th *theme.Theme, i int, at image.Point, own, joined int) {
+// joined high for a quote block next, the one drawn after, is in too.
+func (d *Doc) bars(gtx gl.Context, th *theme.Theme, i, next int, at image.Point, own, joined int) {
 	for q := 1; q <= d.blocks[i].Quote; q++ {
 		h := own
-		if i+1 < len(d.blocks) && d.blocks[i+1].Quote >= q {
+		if next >= 0 && d.blocks[next].Quote >= q {
 			h = joined
 		}
-		x := at.X + (q-1)*gtx.Dp(16)
+		x := at.X + d.depth(i)*gtx.Dp(foldIndent) + (q-1)*gtx.Dp(16)
 		paint.FillShape(gtx.Ops, th.BorderStrong, clip.Rect{Min: image.Pt(x, at.Y), Max: image.Pt(x+gtx.Dp(3), at.Y+h)}.Op())
 	}
 }
@@ -195,7 +257,7 @@ func indent(gtx gl.Context, b *Block) int {
 func (d *Doc) Block(gtx gl.Context, th *theme.Theme, i int) gl.Dimensions {
 	d.prep(gtx, th)
 	b := &d.blocks[i]
-	in := indent(gtx, b)
+	in := indent(gtx, b) + d.depth(i)*gtx.Dp(foldIndent)
 	w := gtx.Constraints.Max.X - in
 	if w <= 0 {
 		return gl.Dimensions{}
@@ -211,6 +273,10 @@ func (d *Doc) Block(gtx gl.Context, th *theme.Theme, i int) gl.Dimensions {
 	var dims gl.Dimensions
 	switch b.Kind {
 	case Para:
+		if b.Summary {
+			dims = d.summary(gtx, th, i, b, fg)
+			break
+		}
 		dims = d.text(gtx, th, part{i, 0}, b.Spans, body, fg, false)
 		d.marker(gtx, th, b)
 	case Heading:
@@ -229,17 +295,28 @@ func (d *Doc) Block(gtx gl.Context, th *theme.Theme, i int) gl.Dimensions {
 			dims.Size.Y = y + 1
 		}
 	case Code:
-		dims = d.code(gtx, th, i, b.Text)
+		dims = d.code(gtx, th, i, b.Text, b.Lang)
 	case Mermaid:
-		if b.Graph != nil {
+		if b.Graph != nil && !d.source[i] {
 			dims = d.graph(gtx, th, b.Graph)
+			if d.zoom != nil {
+				d.zoomClick(gtx, part{i, -1}, image.Point{}, dims.Size)
+			}
+			if d.Select {
+				d.sourceButton(gtx, th, i, w)
+			}
+			break
+		}
+		if b.Graph != nil { // its source, by the button that shows it
+			dims = d.code(gtx, th, i, b.Text, "")
+			d.sourceButton(gtx, th, i, w-gtx.Dp(theme.SpaceXS)-gtx.Dp(24))
 			break
 		}
 		noteSize := d.noteSize(th)
 		nh := gtx.Sp(noteSize) * 3 / 2
 		label(gtx, th, image.Point{}, nh, w, th.UIFont, noteSize, th.TextQuiet, b.Note)
 		ct := op.Offset(image.Pt(0, nh)).Push(gtx.Ops)
-		cd := d.code(gtx, th, i, b.Text)
+		cd := d.code(gtx, th, i, b.Text, "")
 		ct.Pop()
 		dims = gl.Dimensions{Size: image.Pt(w, nh+cd.Size.Y)}
 	case Table:
@@ -320,6 +397,14 @@ func (d *Doc) clicked(gtx gl.Context, st *richtext.InteractiveText) {
 // text draws spans wrapped to the width, taking link clicks; key names
 // its click state.
 func (d *Doc) text(gtx gl.Context, th *theme.Theme, key part, spans []Span, size unit.Sp, c color.NRGBA, heading bool) gl.Dimensions {
+	if d.Select {
+		return d.selText(gtx, th, key, spans, size, c, heading, text.Start, 0)
+	}
+	return d.richText(gtx, th, key, spans, size, c, heading)
+}
+
+// richText is text without selection.
+func (d *Doc) richText(gtx gl.Context, th *theme.Theme, key part, spans []Span, size unit.Sp, c color.NRGBA, heading bool) gl.Dimensions {
 	st := d.state(key)
 	d.clicked(gtx, st)
 	lh, ls := d.lineHeight(size)
@@ -378,16 +463,34 @@ func (d *Doc) rich(th *theme.Theme, spans []Span, size unit.Sp, c color.NRGBA, h
 }
 
 // code draws a code block on a panel, its lines unwrapped: a line wider
-// than the column scrolls sideways.
-func (d *Doc) code(gtx gl.Context, th *theme.Theme, i int, s string) gl.Dimensions {
+// than the column scrolls sideways. With Select it is highlighted as
+// lang, selectable, and has a Copy button.
+func (d *Doc) code(gtx gl.Context, th *theme.Theme, i int, s, lang string) gl.Dimensions {
 	w := gtx.Constraints.Max.X
 	pad := gtx.Dp(theme.SpaceM)
 	lg := gtx
 	lg.Constraints = gl.Constraints{Max: image.Pt(1<<20, 1<<24)}
 	m := op.Record(gtx.Ops)
 	t := op.Offset(image.Pt(pad, pad)).Push(gtx.Ops)
-	lh, ls := d.lineHeight(d.size(th) * 0.875)
-	dl := widget.Label{LineHeight: lh, LineHeightScale: ls}.Layout(lg, th.Shaper, th.MonoFont, d.size(th)*0.875, Detab(s), colorCall(gtx, th.Fg))
+	size := d.size(th) * 0.875
+	lh, ls := d.lineHeight(size)
+	var dl gl.Dimensions
+	if d.Select {
+		st := d.codeState(th, i, s, lang)
+		sl := &st.sl
+		sl.SetText(st.txt)
+		sl.Styles, sl.Colors, sl.LineHeight, sl.LineHeightScale = st.styles, st.colors, lh, ls
+		tm := op.Record(gtx.Ops)
+		dl = sl.Layout(lg, th.Shaper, th.MonoFont, size, colorCall(gtx, th.Fg), colorCall(gtx, selColor(th)))
+		tc := tm.Stop()
+		st.rg = d.paintMarks(gtx, th, part{i, -1}, sl, st.rg)
+		tc.Add(gtx.Ops)
+		if sl.Focused() {
+			d.focused = sl
+		}
+	} else {
+		dl = widget.Label{LineHeight: lh, LineHeightScale: ls}.Layout(lg, th.Shaper, th.MonoFont, size, Detab(s), colorCall(gtx, th.Fg))
+	}
 	t.Pop()
 	call := m.Stop()
 	h := dl.Size.Y + 2*pad
@@ -395,6 +498,10 @@ func (d *Doc) code(gtx gl.Context, th *theme.Theme, i int, s string) gl.Dimensio
 	paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(image.Rect(0, 0, w, h), rad).Op(gtx.Ops))
 	extra := d.sideways(gtx, th, i, w, h, max(w, dl.Size.X+2*pad), rad, call)
 	frame(gtx, image.Pt(w, h), rad, th.BorderSubtle)
+	if d.Select {
+		in := gtx.Dp(theme.SpaceXS)
+		d.copyButton(gtx, th, i, w-in, in, s) // the source, tabs and all
+	}
 	return gl.Dimensions{Size: image.Pt(w, h+extra)}
 }
 
@@ -415,6 +522,10 @@ func (d *Doc) sideways(gtx gl.Context, th *theme.Theme, key, w, h, cw, rad int, 
 	if s == nil {
 		s = &Sideways{}
 		d.wide[key] = s
+	}
+	s.Fade = th.Bg
+	if d.blocks[key].Kind != Table {
+		s.Fade = th.Surface
 	}
 	return s.Layout(gtx, th, w, h, cw, rad, content)
 }
@@ -442,7 +553,16 @@ func (s *Sideways) Layout(gtx gl.Context, th *theme.Theme, w, h, cw, rad int, co
 			break
 		}
 		if e, ok := ev.(pointer.Event); ok {
-			s.x = min(max((int(e.Position.X)-rad-thumb/2)*over/free, 0), over)
+			px := int(e.Position.X)
+			if e.Kind == pointer.Press {
+				// a press on the thumb drags it from there, one beside it
+				// centers it under the pointer
+				s.grab = thumb / 2
+				if at := px - rad - free*s.x/over; at >= 0 && at < thumb {
+					s.grab = at
+				}
+			}
+			s.x = min(max((px-rad-s.grab)*over/free, 0), over)
 		}
 	}
 	cl := clip.UniformRRect(image.Rect(0, 0, w, h), rad).Push(gtx.Ops)
@@ -450,6 +570,17 @@ func (s *Sideways) Layout(gtx gl.Context, th *theme.Theme, w, h, cw, rad int, co
 	t := op.Offset(image.Pt(-s.x, 0)).Push(gtx.Ops)
 	content.Add(gtx.Ops)
 	t.Pop()
+	if s.Fade.A != 0 {
+		fw := min(gtx.Dp(theme.SpaceL), w/4)
+		clear := s.Fade
+		clear.A = 0
+		if s.x > 0 {
+			fade(gtx, image.Rect(0, 0, fw, h), s.Fade, clear)
+		}
+		if s.x < over {
+			fade(gtx, image.Rect(w-fw, 0, w, h), clear, s.Fade)
+		}
+	}
 	cl.Pop()
 	x := rad + free*s.x/over
 	r := image.Rect(x, h+in, x+thumb, h+bh-in)
@@ -459,6 +590,14 @@ func (s *Sideways) Layout(gtx gl.Context, th *theme.Theme, w, h, cw, rad int, co
 	pointer.CursorDefault.Add(gtx.Ops)
 	bar.Pop()
 	return bh
+}
+
+// fade fills r with a gradient from left's color at its left edge to
+// right's at its right.
+func fade(gtx gl.Context, r image.Rectangle, left, right color.NRGBA) {
+	defer clip.Rect(r).Push(gtx.Ops).Pop()
+	paint.LinearGradientOp{Stop1: f32.Pt(float32(r.Min.X), 0), Color1: left, Stop2: f32.Pt(float32(r.Max.X), 0), Color2: right}.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
 }
 
 // minColumn is the narrowest a table's column gets before the table
@@ -530,9 +669,13 @@ func (d *Doc) table(gtx gl.Context, th *theme.Theme, i int, b *Block) gl.Dimensi
 				dm = d.Cell(cg, i, ri, c, size, ri == 0, al)
 			} else {
 				key := part{i, 1 + ri*cols + c}
-				st := d.state(key)
-				d.clicked(gtx, st)
-				dm = richtext.TextStyle{State: st, Styles: d.styled(key, th, cell, size, th.Fg, ri == 0), Shaper: th.Shaper, Alignment: al, LineHeightScale: 1.2}.Layout(cg)
+				if d.Select {
+					dm = d.selText(cg, th, key, cell, size, th.Fg, ri == 0, al, 1.2)
+				} else {
+					st := d.state(key)
+					d.clicked(gtx, st)
+					dm = richtext.TextStyle{State: st, Styles: d.styled(key, th, cell, size, th.Fg, ri == 0), Shaper: th.Shaper, Alignment: al, LineHeightScale: 1.2}.Layout(cg)
+				}
 			}
 			calls[c] = cm.Stop()
 			h = max(h, dm.Size.Y)
@@ -605,6 +748,62 @@ func fitColumns(natural []int, w, least int) []int {
 	return out
 }
 
+// zoomClick makes a box sz at at a click that opens p in the lightbox:
+// p.N is an image's index, -1 for a flowchart.
+func (d *Doc) zoomClick(gtx gl.Context, p part, at, sz image.Point) {
+	c := d.clicks[p]
+	if c == nil {
+		if d.clicks == nil {
+			d.clicks = map[part]*widget.Clickable{}
+		}
+		c = &widget.Clickable{}
+		d.clicks[p] = c
+	}
+	for c.Clicked(gtx) {
+		d.zoom(p.Block, p.N)
+	}
+	t := op.Offset(at).Push(gtx.Ops)
+	cg := gtx
+	cg.Constraints = gl.Exact(sz)
+	kit.Clickable(cg, c, func(gtx gl.Context) gl.Dimensions { return gl.Dimensions{Size: sz} })
+	t.Pop()
+}
+
+// sourceButton draws the button that shows flowchart i as its source,
+// or back as a chart, its right edge at right.
+func (d *Doc) sourceButton(gtx gl.Context, th *theme.Theme, i, right int) {
+	if d.srcBtns == nil {
+		d.srcBtns = map[int]*widget.Clickable{}
+	}
+	c := d.srcBtns[i]
+	if c == nil {
+		c = &widget.Clickable{}
+		d.srcBtns[i] = c
+	}
+	for c.Clicked(gtx) {
+		if d.source == nil {
+			d.source = map[int]bool{}
+		}
+		d.source[i] = !d.source[i]
+		d.shape++
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	path := "m16 18 6-6-6-6M8 6l-6 6 6 6" // code
+	if d.source[i] {
+		path = "M3 3h7v7H3zM14 14h7v7h-7zM10 6.5h4v11" // two boxes and a line: the chart
+	}
+	m := op.Record(gtx.Ops)
+	bd := kit.IconButton(gtx, th, c, kit.Ghost, kit.Small, func(gtx gl.Context, col color.NRGBA, size int) {
+		sidebar.IconPath(gtx, path, size, col)
+	})
+	call := m.Stop()
+	in := gtx.Dp(theme.SpaceXS)
+	t := op.Offset(image.Pt(right-in-bd.Size.X, in)).Push(gtx.Ops)
+	paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(image.Rectangle{Max: bd.Size}, gtx.Dp(theme.RadiusControl)).Op(gtx.Ops))
+	call.Add(gtx.Ops)
+	t.Pop()
+}
+
 // imgName is what an image is called in a line in its place.
 func imgName(im Img) string {
 	if im.Alt != "" {
@@ -665,7 +864,11 @@ func (d *Doc) images(gtx gl.Context, th *theme.Theme, i int, b *Block) gl.Dimens
 				lt := op.Offset(image.Pt(px+is+py, py)).Push(gtx.Ops)
 				call.Add(gtx.Ops)
 				lt.Pop()
-				tip.layout(gtx, th, sz, pic.Note)
+				below := 0
+				if d.below > 0 {
+					below = d.below - at.Y
+				}
+				tip.layout(gtx, th, sz, pic.Note, -at.X, w-at.X, below)
 				t.Pop()
 			}
 		}
@@ -674,6 +877,9 @@ func (d *Doc) images(gtx gl.Context, th *theme.Theme, i int, b *Block) gl.Dimens
 		}
 		at := image.Pt(x, y)
 		draw(at)
+		if im.Link == "" && d.zoom != nil && pic.Size != (image.Point{}) {
+			d.zoomClick(gtx, part{i, k}, at, sz)
+		}
 		if im.Link != "" {
 			c := d.clicks[part{i, k}]
 			if c == nil {
@@ -767,16 +973,48 @@ func (d *Doc) graph(gtx gl.Context, th *theme.Theme, g *Graph) gl.Dimensions {
 		d.graphs[g] = c
 	}
 	pl := c.pl
-	scale := min(float32(1), float32(w-2*pad)/float32(max(pl.Size.X, 1)))
-	dw, dh := int(float32(pl.Size.X)*scale), int(float32(pl.Size.Y)*scale)
+	// Subgraphs' boxes, around their nodes and the subgraphs in them,
+	// a title line above; the chart grows to hold them.
+	gpad, gtitle := gtx.Dp(theme.SpaceS), gtx.Sp(th.Sp(theme.Small))*3/2
+	boxes := make([]image.Rectangle, len(g.Groups))
+	for k := len(g.Groups) - 1; k >= 0; k-- {
+		for _, nd := range g.Groups[k].Nodes {
+			boxes[k] = boxes[k].Union(pl.Nodes[nd])
+		}
+		if !boxes[k].Empty() {
+			boxes[k] = image.Rect(boxes[k].Min.X-gpad, boxes[k].Min.Y-gpad-gtitle, boxes[k].Max.X+gpad, boxes[k].Max.Y+gpad)
+			if p := g.Groups[k].Parent; p >= 0 {
+				boxes[p] = boxes[p].Union(boxes[k])
+			}
+		}
+	}
+	bounds := image.Rectangle{Max: pl.Size}
+	for _, b := range boxes {
+		bounds = bounds.Union(b)
+	}
+	scale := min(float32(1), float32(w-2*pad)/float32(max(bounds.Dx(), 1)))
+	dw, dh := int(float32(bounds.Dx())*scale), int(float32(bounds.Dy())*scale)
 	r := image.Rect(0, 0, w, dh+2*pad)
 	rad := gtx.Dp(theme.RadiusPopover)
 	paint.FillShape(gtx.Ops, panel, clip.UniformRRect(r, rad).Op(gtx.Ops))
 	frame(gtx, r.Max, rad, th.BorderSubtle)
 	cl := clip.UniformRRect(r, rad).Push(gtx.Ops)
 	defer cl.Pop()
-	a := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(scale, scale)).Offset(f32.Pt(float32((w-dw)/2), float32(pad)))).Push(gtx.Ops)
+	a := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(-bounds.Min.X), float32(-bounds.Min.Y))).Scale(f32.Point{}, f32.Pt(scale, scale)).Offset(f32.Pt(float32((w-dw)/2), float32(pad)))).Push(gtx.Ops)
 	defer a.Pop()
+	for k, b := range boxes {
+		if b.Empty() {
+			continue
+		}
+		rr := clip.UniformRRect(b, gtx.Dp(theme.RadiusCard))
+		paint.FillShape(gtx.Ops, theme.Mix(panel, th.Fg, 0.04), rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
+		lg := lgtx
+		lg.Constraints = gl.Constraints{Max: image.Pt(max(b.Dx()-2*gpad, 0), gtitle)}
+		t := op.Offset(b.Min.Add(image.Pt(gpad, gpad/2))).Push(gtx.Ops)
+		widget.Label{MaxLines: 1, Truncator: "…"}.Layout(lg, th.Shaper, semibold(th.UIFont), th.Sp(theme.Small), g.Groups[k].Label, colorCall(gtx, th.Muted))
+		t.Pop()
+	}
 
 	stroke := float32(gtx.Dp(1.5))
 	head := float32(gtx.Dp(8))
@@ -900,6 +1138,18 @@ func shape(gtx gl.Context, s Shape, r image.Rectangle, fill, ring color.NRGBA, w
 	paint.FillShape(gtx.Ops, ring, clip.Stroke{Path: path, Width: width}.Op())
 }
 
+// tipPlace is where a tooltip box goes for a target sz at the origin:
+// under it, moved left to end by right but never left of left, and above
+// it when a positive below leaves no room under it.
+func tipPlace(sz, box image.Point, left, right, below, gap int) image.Point {
+	x := max(min(0, right-box.X), left)
+	y := sz.Y + gap
+	if below > 0 && y+box.Y > below {
+		y = -gap - box.Y
+	}
+	return image.Pt(x, y)
+}
+
 // tipDelay is how long the pointer rests on a missing image before its
 // tooltip shows, as the type spec sets for tooltips.
 const tipDelay = 500 * time.Millisecond
@@ -926,8 +1176,10 @@ func (d *Doc) tip(p part) *hoverTip {
 
 // layout takes hover over a target sz at the origin and, once the
 // pointer has rested on it for tipDelay, draws text under it over
-// everything, as pitwall's tooltips look.
-func (t *hoverTip) layout(gtx gl.Context, th *theme.Theme, sz image.Point, text string) {
+// everything, as pitwall's tooltips look: wrapped and kept between left
+// and right, and above the target when it does not fit below, a
+// positive below.
+func (t *hoverTip) layout(gtx gl.Context, th *theme.Theme, sz image.Point, text string, left, right, below int) {
 	cl := clip.Rect{Max: sz}.Push(gtx.Ops)
 	on := t.h.Update(gtx.Source)
 	t.h.Add(gtx.Ops)
@@ -945,13 +1197,13 @@ func (t *hoverTip) layout(gtx gl.Context, th *theme.Theme, sz image.Point, text 
 	}
 	m := op.Record(gtx.Ops)
 	lg := gtx
-	lg.Constraints = gl.Constraints{Max: image.Pt(1<<20, 1<<20)}
-	lc := op.Record(gtx.Ops)
-	dl := widget.Label{MaxLines: 1}.Layout(lg, th.Shaper, th.UIFont, th.Sp(theme.Small), text, colorCall(gtx, th.Fg))
-	call := lc.Stop()
 	pad := image.Pt(gtx.Dp(theme.SpaceS), gtx.Dp(theme.SpaceXS))
+	lg.Constraints = gl.Constraints{Max: image.Pt(max(right-left-2*pad.X, 1), 1<<20)}
+	lc := op.Record(gtx.Ops)
+	dl := widget.Label{MaxLines: 4, Truncator: "…"}.Layout(lg, th.Shaper, th.UIFont, th.Sp(theme.Small), text, colorCall(gtx, th.Fg))
+	call := lc.Stop()
 	box := dl.Size.Add(pad.Mul(2))
-	o := op.Offset(image.Pt(0, sz.Y+gtx.Dp(theme.SpaceXS))).Push(gtx.Ops)
+	o := op.Offset(tipPlace(sz, box, left, right, below, gtx.Dp(theme.SpaceXS))).Push(gtx.Ops)
 	kit.Surface(gtx, image.Rectangle{Max: box}, gtx.Dp(theme.RadiusControl), kit.Floating, th.BorderStrong, th.SurfaceElevated)
 	lo := op.Offset(pad).Push(gtx.Ops)
 	call.Add(gtx.Ops)

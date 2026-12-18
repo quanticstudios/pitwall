@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"gioui.org/io/key"
 	gl "gioui.org/layout"
@@ -161,6 +162,24 @@ func refMatches(cands []string, text string) []string {
 	return out[:min(len(out), maxPicks)]
 }
 
+// commonPrefix is the start every one of ss shares, ignoring case, in the
+// first one's case.
+func commonPrefix(ss []string) string {
+	if len(ss) == 0 {
+		return ""
+	}
+	p := []rune(ss[0])
+	for _, s := range ss[1:] {
+		r := []rune(s)
+		n := 0
+		for n < min(len(p), len(r)) && unicode.ToLower(p[n]) == unicode.ToLower(r[n]) {
+			n++
+		}
+		p = p[:n]
+	}
+	return string(p)
+}
+
 // worktreeEvents handles the New worktree tab dialog's fields and buttons
 // and reports whether Enter asked to confirm.
 func (u *ui) worktreeEvents(gtx gl.Context) (confirm bool) {
@@ -168,7 +187,7 @@ func (u *ui) worktreeEvents(gtx gl.Context) (confirm bool) {
 	for {
 		ev, ok := gtx.Event(
 			key.Filter{Focus: &f.name, Name: key.NameEscape},
-			key.Filter{Focus: &f.name, Name: key.NameTab},
+			key.Filter{Focus: &f.name, Name: key.NameTab, Optional: key.ModShift},
 		)
 		if !ok {
 			break
@@ -177,6 +196,10 @@ func (u *ui) worktreeEvents(gtx gl.Context) (confirm bool) {
 			if e.Name == key.NameEscape {
 				m.close()
 				return false
+			}
+			if e.Modifiers.Contain(key.ModShift) {
+				m.tab(gtx, nil, true) // back round to the buttons
+				continue
 			}
 			gtx.Execute(key.FocusCmd{Tag: &f.ref})
 		}
@@ -185,7 +208,7 @@ func (u *ui) worktreeEvents(gtx gl.Context) (confirm bool) {
 	for {
 		ev, ok := gtx.Event(
 			key.Filter{Focus: &f.ref, Name: key.NameEscape},
-			key.Filter{Focus: &f.ref, Name: key.NameTab},
+			key.Filter{Focus: &f.ref, Name: key.NameTab, Optional: key.ModShift},
 		)
 		if !ok {
 			break
@@ -195,9 +218,30 @@ func (u *ui) worktreeEvents(gtx gl.Context) (confirm bool) {
 				m.close()
 				return false
 			}
-			if ms := refMatches(candidates(r, f.kind), f.ref.Text()); len(ms) == 1 {
-				f.ref.SetText(ms[0])
-				n := len([]rune(ms[0]))
+			if e.Modifiers.Contain(key.ModShift) {
+				if f.kind == model.FromNew {
+					gtx.Execute(key.FocusCmd{Tag: &f.name})
+				} else {
+					m.tab(gtx, nil, true) // no name field: back round to the buttons
+				}
+				continue
+			}
+			// Tab takes the one match, else completes as far as every
+			// branch starting with the text agrees.
+			text := f.ref.Text()
+			var starts []string
+			for _, c := range candidates(r, f.kind) {
+				if strings.HasPrefix(strings.ToLower(c), strings.ToLower(text)) {
+					starts = append(starts, c)
+				}
+			}
+			p := commonPrefix(starts)
+			if ms := refMatches(candidates(r, f.kind), text); len(ms) == 1 {
+				p = ms[0]
+			}
+			if len(p) > len(text) {
+				f.ref.SetText(p)
+				n := len([]rune(p))
 				f.ref.SetCaret(n, n)
 			}
 		}

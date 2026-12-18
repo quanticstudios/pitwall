@@ -11,7 +11,7 @@ func TestSearchContextAndASCII(t *testing.T) {
 		text := "Error error ERROR in old output"
 		f := NewFinder(query)
 		want := f.Row(nil, 42, cellsOf(text))
-		if got := f.asciiRow(nil, 42, text); !reflect.DeepEqual(got, want) {
+		if got := f.asciiRow(nil, 42, text, len(text)); !reflect.DeepEqual(got, want) {
 			t.Fatalf("ASCII %q: %v, want %v", query, got, want)
 		}
 	}
@@ -171,5 +171,50 @@ func TestSearchAfterReflow(t *testing.T) {
 				t.Fatalf("at %d cols: lines out of order %v", w, got)
 			}
 		}
+	}
+}
+
+// TestSearchAcrossWraps: a query that a soft wrap splits over two rows is
+// found, on the row it starts on, with Cols running into the next row; a
+// hard line break still splits it, on screen and in history.
+func TestSearchAcrossWraps(t *testing.T) {
+	e := New(10, 3, nil)
+	// "https://example.com/x" wraps after 10 columns; "split" + CRLF + "here"
+	// does not.
+	feed(e, "https://example.com/x\r\nsplit\r\nhere\r\n")
+	want := []Match{{Line: 0, Col: 0, Cols: 21}}
+	if got, _ := e.Search("https://example.com/x", 10); !reflect.DeepEqual(got, want) {
+		t.Fatalf("across the wrap: %v, want %v", got, want)
+	}
+	if got, _ := e.Search("ple.com", 10); !reflect.DeepEqual(got, []Match{{Line: 1, Col: 2, Cols: 7}}) {
+		t.Fatalf("inside the second row: %v", got)
+	}
+	if got, _ := e.Search("example", 10); !reflect.DeepEqual(got, []Match{{Line: 0, Col: 8, Cols: 7}}) {
+		t.Fatalf("over the first wrap: %v", got)
+	}
+	if got, _ := e.Search("splithere", 10); len(got) != 0 {
+		t.Fatalf("across a line break: %v", got)
+	}
+	// Scrolled into history, packed as ASCII, it still matches.
+	feed(e, "a\r\nb\r\nc\r\nd\r\n")
+	if got, _ := e.Search("example", 10); !reflect.DeepEqual(got, []Match{{Line: 0, Col: 8, Cols: 7}}) {
+		t.Fatalf("in history: %v", got)
+	}
+
+	// A styled row in history keeps cells; the wrap still joins.
+	e = New(6, 2, nil)
+	feed(e, "\x1b[1m漢字abcd\x1b[0mef\r\nx\r\ny\r\nz\r\n") // 漢字ab|cdef
+	if got, _ := e.Search("bcd", 10); !reflect.DeepEqual(got, []Match{{Line: 0, Col: 5, Cols: 3}}) {
+		t.Fatalf("styled history: %v", got)
+	}
+}
+
+func TestFinderWrapped(t *testing.T) {
+	f := NewFinder("abc")
+	cells := cellsOf("xxab" + "cxxabc")
+	// The row is 4 cells; the rest is the row it wraps into.
+	got := f.Wrapped(nil, 3, cells, 4)
+	if want := []Match{{Line: 3, Col: 2, Cols: 3}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("wrapped: %v, want %v (a match starting in the next row is that row's)", got, want)
 	}
 }

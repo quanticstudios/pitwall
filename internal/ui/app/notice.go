@@ -81,8 +81,9 @@ func (u *ui) drawNotice(gtx gl.Context) {
 	h := max(ts.Y, is) + 2*pad.Y
 	box := image.Pt(pad.X+is+gap+ts.X+pad.X, h)
 	r := u.noticeIn
-	at := image.Pt(r.Min.X+(r.Dx()-box.X)/2, r.Max.Y-box.Y-gtx.Dp(24))
+	at := toastAt(r, box, gtx.Dp(24))
 
+	defer clip.Rect(r).Push(gtx.Ops).Pop() // a pane narrower than the text cuts it, not its neighbours
 	defer paint.PushOpacity(gtx.Ops, alpha).Pop()
 	defer op.Offset(at).Push(gtx.Ops).Pop()
 	rad := gtx.Dp(6)
@@ -100,10 +101,18 @@ func (u *ui) drawNotice(gtx gl.Context) {
 	o.Pop()
 }
 
+// toastAt is where a toast of size box goes in r: centred, gap above its
+// bottom, and inside r when r is too narrow or short to centre it in.
+func toastAt(r image.Rectangle, box image.Point, gap int) image.Point {
+	x := max(r.Min.X, r.Min.X+(r.Dx()-box.X)/2)
+	y := max(r.Min.Y, r.Max.Y-box.Y-gap)
+	return image.Pt(x, y)
+}
+
 // drawStateNotice draws the daemon's State.Notice top-centre in the pane
-// area gtx fills: an alert icon, the text wrapped to four lines and a close
-// button, which hides it here at once and sends DismissNotice.
-func (u *ui) drawStateNotice(gtx gl.Context, text string) {
+// area gtx fills, below top: an alert icon, the text wrapped to four lines
+// and a close button, which hides it here at once and sends DismissNotice.
+func (u *ui) drawStateNotice(gtx gl.Context, text string, top int) {
 	if text != u.dismissed {
 		u.dismissed = ""
 	}
@@ -142,7 +151,7 @@ func (u *ui) drawStateNotice(gtx gl.Context, text string) {
 	call := m.Stop()
 	box := image.Pt(w, max(ts.Y, is)+2*pad.Y)
 
-	defer op.Offset(image.Pt((gtx.Constraints.Max.X-w)/2, margin)).Push(gtx.Ops).Pop()
+	defer op.Offset(image.Pt((gtx.Constraints.Max.X-w)/2, max(margin, top+gtx.Dp(theme.SpaceS)))).Push(gtx.Ops).Pop()
 	rad := gtx.Dp(6)
 	paint.FillShape(gtx.Ops, th.Border, clip.UniformRRect(image.Rectangle{Max: box}, rad).Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(image.Rect(1, 1, box.X-1, box.Y-1), rad-1).Op(gtx.Ops))
@@ -155,15 +164,20 @@ func (u *ui) drawStateNotice(gtx gl.Context, text string) {
 	o = op.Offset(image.Pt(pad.X+is+gap, pad.Y)).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	o.Pop()
-	o = op.Offset(image.Pt(box.X-pad.X-is, pad.Y)).Push(gtx.Ops)
+	// The close button takes presses 28dp across around its 16dp icon.
+	hit := gtx.Dp(28)
+	o = op.Offset(image.Pt(box.X-pad.X-is/2-hit/2, pad.Y+is/2-hit/2)).Push(gtx.Ops)
 	bgtx := gtx
-	bgtx.Constraints = gl.Exact(image.Pt(is, is))
+	bgtx.Constraints = gl.Exact(image.Pt(hit, hit))
 	kit.Clickable(bgtx, &u.dismiss, func(gtx gl.Context) gl.Dimensions {
 		c := th.Muted
 		if u.dismiss.Hovered() {
 			c = th.Fg
 		}
-		return sidebar.Icon(gtx, "x", is, c)
+		io := op.Offset(image.Pt((hit-is)/2, (hit-is)/2)).Push(gtx.Ops)
+		sidebar.Icon(gtx, "x", is, c)
+		io.Pop()
+		return gl.Dimensions{Size: image.Pt(hit, hit)}
 	})
 	o.Pop()
 }

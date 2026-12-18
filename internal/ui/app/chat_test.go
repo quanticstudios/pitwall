@@ -113,8 +113,9 @@ func TestChatTranscripts(t *testing.T) {
 	}
 }
 
-// TestChatComposerKeys: 2 typed into the empty composer answers the
-// chat's newest approval through its transcript, and leaves no draft.
+// TestChatComposerKeys: a letter typed with an approval waiting stays in
+// the draft; 2 typed into the empty composer answers the chat's newest
+// approval through its transcript, and leaves no draft.
 func TestChatComposerKeys(t *testing.T) {
 	old := findAide
 	findAide = func() []string { return nil }
@@ -141,6 +142,15 @@ func TestChatComposerKeys(t *testing.T) {
 	for range 3 {
 		frame()
 	}
+	// Letters stay a prompt's first word, even with an approval waiting.
+	r.Queue(key.EditEvent{Text: "y"})
+	frame()
+	frame()
+	if c := u.composers["c1"]; c == nil || c.Text() != "y" || slices.ContainsFunc(b.Sent(), func(m any) bool { _, ok := m.(proto.ChatApprove); return ok }) {
+		t.Fatalf("y answered the approval: sent %+v", b.Sent())
+	}
+	u.composers["c1"].SetText("")
+	frame()
 	r.Queue(key.EditEvent{Text: "2"})
 	frame()
 	frame()

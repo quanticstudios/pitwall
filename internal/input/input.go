@@ -194,7 +194,7 @@ func legacyKey(e key.Event, m vt.Modes) []byte {
 				r = upper - 'A' + 1
 			case r >= '[' && r <= '_':
 				r &= 31
-			case r == ' ' || r == '@' || r == '2':
+			case r == ' ' || r == '@' || r == '2' || r == '`':
 				r = 0
 			case r == '3':
 				r = 27
@@ -204,10 +204,12 @@ func legacyKey(e key.Event, m vt.Modes) []byte {
 				r = 29
 			case r == '6' || r == '~':
 				r = 30
-			case r == '7' || r == '/':
-				r = 31
+			case r == '7' || r == '/' || r == '-':
+				r = 31 // Ctrl+- types Ctrl+_, as in xterm
 			case r == '8' || r == '?':
 				r = 127
+			default:
+				return nil // no control character: typing the bare key would be wrong
 			}
 		}
 		result = string(r)

@@ -709,6 +709,9 @@ func (c *Composer) events(gtx layout.Context, env Env) {
 // routes a key by the filters of the frame before.
 func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 	ed := &c.ed
+	if ed.Composing() { // the input method's keys: Enter commits its candidate, not the prompt
+		return
+	}
 	qmods := env.QueueEditMods
 	if qmods == 0 {
 		qmods = key.ModAlt
@@ -749,9 +752,10 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 		}
 		// A token right before the caret goes whole on Backspace, and on a
 		// word delete with only spaces after it.
-		tok, word := -1, -1
+		tok, word, left := -1, -1, -1
 		if t := []rune(c.Text()); start == end && end <= len(t) {
 			tok = c.draft.TokenBefore(string(t), end)
+			left = tok // Left steps whole over draft tokens only; a mention is plain text
 			k := end
 			for k > 0 && t[k-1] == ' ' {
 				k--
@@ -765,6 +769,18 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 		}
 		if tok >= 0 {
 			fs = append(fs, key.Filter{Focus: ed, Name: key.NameDeleteBackward})
+		}
+		if left >= 0 {
+			fs = append(fs, key.Filter{Focus: ed, Name: key.NameLeftArrow})
+		}
+		// A token right after the caret goes whole on Delete, and Right
+		// steps over it, as Left does over one before.
+		after := -1
+		if start == end {
+			after = c.draft.TokenAfter(c.Text(), end)
+		}
+		if after >= 0 {
+			fs = append(fs, key.Filter{Focus: ed, Name: key.NameDeleteForward}, key.Filter{Focus: ed, Name: key.NameRightArrow})
 		}
 		if c.suggestion(env) != "" {
 			fs = append(fs, key.Filter{Focus: ed, Name: key.NameTab})
@@ -866,8 +882,20 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 		case key.NameDownArrow:
 			c.recallStep(env, false)
 		case key.NameLeftArrow, key.NameRightArrow:
-			if e.Modifiers == 0 && env.Key != nil {
+			switch {
+			case e.Modifiers != 0:
+			case e.Name == key.NameRightArrow && after >= 0:
+				ed.SetCaret(after, after)
+			case e.Name == key.NameLeftArrow && left >= 0:
+				ed.SetCaret(left, left)
+			case env.Key != nil:
 				env.Key(string(e.Name))
+			}
+		case key.NameDeleteForward:
+			if after >= 0 && e.Modifiers == 0 {
+				ed.SetCaret(end, after)
+				ed.Insert("")
+				c.draft.Sync(c.Text())
 			}
 		case key.NameDeleteBackward:
 			if e.Modifiers != 0 {
@@ -1374,7 +1402,7 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 				if fixed || modeUnknown(env.Snap) {
 					return layout.Dimensions{}
 				}
-				d := c.roundIconButton(gtx, th, &c.modeBtn, modeIcon, ModeName(mode), modeCol)
+				d := c.modeButton(gtx, th, mode, modeCol, modeIcon)
 				c.tip(gtx, th, &c.modeBtn, d.Size, modeTip, false)
 				anchor(&c.modeBtn, d.Size, gtx.Dp(theme.SpaceXS))
 				return d
@@ -1453,10 +1481,33 @@ func modelChipLabel(p model.Provider, mdl, eff string) string {
 	if mdl != "" {
 		label = ModelName(mdl)
 	}
-	if EffortsOf(p) != nil {
+	if EffortsOf(p) != nil && eff != "" && eff != "default" { // unset is the model's default: no "· Effort" placeholder
 		label += " · " + EffortName(eff)
 	}
 	return label
+}
+
+// modeLabel is the text beside the mode icon: the mode's short name, so
+// Bypass reads as a word and not only a red shield; "" for the default.
+func modeLabel(m string) string {
+	switch m {
+	case ModeBypass:
+		return "Bypass"
+	case ModePlan:
+		return "Plan"
+	case ModeAccept, "accept-edits":
+		return "Accept edits"
+	}
+	return ""
+}
+
+// modeButton is the mode control: the round icon, or with a mode other
+// than the default, the icon and its name.
+func (c *Composer) modeButton(gtx layout.Context, th *theme.Theme, mode string, col color.NRGBA, icon string) layout.Dimensions {
+	if l := modeLabel(mode); l != "" {
+		return c.pick(gtx, th, &c.modeBtn, icon, l, col, false)
+	}
+	return c.roundIconButton(gtx, th, &c.modeBtn, icon, ModeName(mode), col)
 }
 
 // modeLook is the mode button's color, icon and tooltip for mode m. Bypass

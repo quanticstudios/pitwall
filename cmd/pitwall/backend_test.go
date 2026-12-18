@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -471,5 +472,15 @@ func TestBackendLoadMsg(t *testing.T) {
 		if !reflect.DeepEqual(s.Load, load) {
 			t.Fatalf("load = %+v, want %+v", s.Load, load)
 		}
+	}
+}
+
+// TestSendConnLost: Send on a connection that is gone says so with
+// app.ConnLost, which the window leaves to the disconnected dialog.
+func TestSendConnLost(t *testing.T) {
+	b := newBackend(nil, "")
+	err := b.Send(proto.RenameWorkspace{WorkspaceID: "w1", Name: "x"})
+	if !errors.As(err, new(app.ConnLost)) {
+		t.Fatalf("Send while disconnected: %v (%T), want app.ConnLost", err, err)
 	}
 }

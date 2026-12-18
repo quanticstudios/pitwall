@@ -19,7 +19,7 @@ import (
 // in both views reads one clock, so they share a phase, and the window
 // wakes BreathTick apart only while a frame drew one in view.
 const (
-	BreathTick   = 100 * time.Millisecond
+	BreathTick   = 40 * time.Millisecond // 25 fps while a ring breathes in view; divides breathPeriod
 	breathPeriod = 2400 * time.Millisecond
 	// BreathStill is the ring's alpha under reduce_motion.
 	BreathStill = 0.35

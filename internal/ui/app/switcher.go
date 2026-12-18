@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -104,6 +106,17 @@ func (u *ui) drawSwitcher(gtx gl.Context, st *model.State) {
 		return
 	}
 	ease := anim.At(gtx, u.shownAt, anim.Menu)
+	for i := range min(len(ws), len(u.tabRows)) {
+		for u.tabRows[i].Clicked(gtx) {
+			u.nav.selectWorkspace(st, ws[i].ID, "")
+			u.nav.pinned = false
+			gtx.Execute(op.InvalidateCmd{})
+			return
+		}
+	}
+	if len(u.tabRows) < len(ws) {
+		u.tabRows = make([]widget.Clickable, len(ws))
+	}
 
 	activities := map[string][]model.Activity{}
 	for _, a := range st.Activities {
@@ -146,7 +159,13 @@ func (u *ui) drawSwitcher(gtx gl.Context, st *model.State) {
 		kx -= gtx.Dp(4)
 	}
 	y += pad
+	headCall := body.Stop()
+	listTop := y
 
+	// The rows are recorded from 0 and scroll under the header.
+	list := op.Record(gtx.Ops)
+	y = 0
+	curTop, curBot := 0, 0
 	lastGroup := "-"
 	for i, w := range ws {
 		if g := groupOf(st, w); g != lastGroup {
@@ -199,8 +218,16 @@ func (u *ui) drawSwitcher(gtx gl.Context, st *model.State) {
 		brCall, brSz := textCall(lgtx, th, th.MonoFont, th.Sp(theme.Caption), th.Muted, where)
 		rowH := nameSz.Y + brSz.Y + 2*rowPad.Y
 		if current {
+			curTop, curBot = y, y+rowH
 			paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.UniformRRect(image.Rect(0, y, inner, y+rowH), gtx.Dp(4)).Op(gtx.Ops))
+		} else if u.tabRows[i].Hovered() {
+			paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.SurfaceElevated, 0.5), clip.UniformRRect(image.Rect(0, y, inner, y+rowH), gtx.Dp(4)).Op(gtx.Ops))
 		}
+		rg := cgtx
+		rg.Constraints = gl.Exact(image.Pt(inner, rowH))
+		ro := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+		kit.Clickable(rg, &u.tabRows[i], func(gtx gl.Context) gl.Dimensions { return gl.Dimensions{Size: gtx.Constraints.Max} })
+		ro.Pop()
 		mo := op.Offset(image.Pt(rowPad.X, y+rowPad.Y+(nameSz.Y-mark)/2)).Push(gtx.Ops)
 		sidebar.TabMark(gtx, st, w, mark, th.Muted, th.Fg)
 		mo.Pop()
@@ -219,9 +246,25 @@ func (u *ui) drawSwitcher(gtx gl.Context, st *model.State) {
 		}
 		y += rowH + gtx.Dp(4)
 	}
-	bodyCall := body.Stop()
+	listCall := list.Stop()
 
-	h := min(y+2*pad, gtx.Constraints.Max.Y-2*pad)
+	h := min(listTop+y+2*pad, gtx.Constraints.Max.Y-2*pad)
+	view := h - 2*pad - listTop
+	for {
+		e, ok := gtx.Event(pointer.Filter{Target: &u.tabScrollTag, Kinds: pointer.Scroll, ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20}})
+		if !ok {
+			break
+		}
+		if pe, ok := e.(pointer.Event); ok {
+			u.tabScroll += int(pe.Scroll.Y)
+		}
+	}
+	if u.tabCur != u.nav.workspace {
+		u.tabCur = u.nav.workspace
+		u.tabScroll = followScroll(u.tabScroll, curTop, curBot, view, y)
+	} else {
+		u.tabScroll = max(0, min(u.tabScroll, y-view))
+	}
 	x := gtx.Constraints.Max.X - gtx.Dp(16) - width + int(float32(gtx.Dp(12))*(1-ease))
 	top := (gtx.Constraints.Max.Y - h) / 2
 	defer paint.PushOpacity(gtx.Ops, ease).Pop()
@@ -233,5 +276,22 @@ func (u *ui) drawSwitcher(gtx gl.Context, st *model.State) {
 	kit.Surface(gtx, card, r, kit.Floating, theme.Mix(th.Surface, th.Fg, 0.16), th.Surface)
 	defer clip.UniformRRect(card.Inset(1), r-1).Push(gtx.Ops).Pop()
 	defer op.Offset(image.Pt(pad, pad)).Push(gtx.Ops).Pop()
-	bodyCall.Add(gtx.Ops)
+	headCall.Add(gtx.Ops)
+	defer clip.Rect{Min: image.Pt(-pad, listTop), Max: image.Pt(inner+pad, h-2*pad)}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &u.tabScrollTag)
+	defer op.Offset(image.Pt(0, listTop-u.tabScroll)).Push(gtx.Ops).Pop()
+	listCall.Add(gtx.Ops)
+}
+
+// followScroll is scroll moved just enough to show the rows top to bot
+// of a list total tall in a view that tall, and kept inside the list.
+func followScroll(scroll, top, bot, view, total int) int {
+	scroll = max(0, min(scroll, total-view))
+	if bot > scroll+view {
+		scroll = bot - view
+	}
+	if top < scroll {
+		scroll = top
+	}
+	return max(0, min(scroll, total-view))
 }

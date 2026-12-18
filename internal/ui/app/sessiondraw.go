@@ -165,7 +165,7 @@ func (u *ui) drawSessions(gtx gl.Context, st *model.State) {
 	}
 	listTop, listBot := y, h-footH-pad-newH
 	rows := s.rows(st)
-	rowH, gap := gtx.Dp(56), gtx.Dp(4)
+	rowH, gap := textDp(gtx, th, 56), gtx.Dp(4)
 	n := len(rows)
 	if s.mode == modeNew {
 		n++
@@ -179,9 +179,12 @@ func (u *ui) drawSessions(gtx gl.Context, st *model.State) {
 	if s.mode == modeNew {
 		selI = len(rows)
 	}
+	listRect := image.Rect(0, listTop, w, listBot)
+	s.list.handleScroll(gtx, listRect, n, rowH, gap)
 	hy := s.list.update(gtx, selI, n, rowH, gap, listTop, listBot-listTop)
 	hl := image.Rect(pad, hy, pad+listW, hy+rowH)
-	lc := clip.Rect{Min: image.Pt(0, listTop), Max: image.Pt(w, listBot)}.Push(gtx.Ops)
+	lc := clip.Rect(listRect).Push(gtx.Ops)
+	event.Op(gtx.Ops, &s.list.tag) // on the list's clip, so the wheel reaches it over the rows
 	if selI >= 0 {
 		u.highlight(gtx, hl, false)
 	}
@@ -269,7 +272,7 @@ func (u *ui) sessionRow(gtx gl.Context, st *model.State, x model.Session, i int,
 	})
 
 	px := gtx.Dp(12)
-	l1, l2 := gtx.Dp(9), gtx.Dp(31)
+	l1, l2 := textDp(gtx, th, 9), textDp(gtx, th, 31)
 	// The number keycap, 1-9.
 	numW := gtx.Dp(20)
 	if i < 9 && !s.filtering {
