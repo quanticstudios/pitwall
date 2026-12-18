@@ -277,10 +277,12 @@ func (d *cdraw) box(gtx layout.Context, b monoBox) layout.Dimensions {
 		}
 		bar := image.Rect(x, h-gtx.Dp(1)-thick, x+tw, h-gtx.Dp(1))
 		paint.FillShape(gtx.Ops, c, clip.UniformRRect(bar, bar.Dy()/2).Op(gtx.Ops))
+		pass := pointer.PassOp{}.Push(gtx.Ops) // the wheel still scrolls the box
 		strip := clip.Rect{Min: image.Pt(textX, h-gtx.Dp(barStrip)), Max: image.Pt(textX+viewW, h)}.Push(gtx.Ops)
 		gioevent.Op(gtx.Ops, &bs.tag)
 		pointer.CursorDefault.Add(gtx.Ops)
 		strip.Pop()
+		pass.Pop()
 	}
 
 	// Copy: in the header bar, else at the box's top right.

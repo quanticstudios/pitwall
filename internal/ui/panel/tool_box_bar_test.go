@@ -18,7 +18,8 @@ import (
 )
 
 // TestMonoBoxBarDrags: a box wider than its column scrolls sideways when
-// its bar is dragged, to the far end and back.
+// its bar is dragged, to the far end and back, and when the wheel turns
+// sideways over the bar.
 func TestMonoBoxBarDrags(t *testing.T) {
 	var tr Transcript
 	tr.init()
@@ -39,6 +40,15 @@ func TestMonoBoxBarDrags(t *testing.T) {
 	frame()
 	frame()
 	y := float32(dims.Size.Y - 3)
+	// A sideways wheel over the bar's strip scrolls the box as it does
+	// over the text.
+	frame(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(200, y), Scroll: f32.Pt(300, 0)})
+	frame()
+	if got := tr.tool.offs["out"]; got == 0 {
+		t.Fatal("a sideways wheel over the bar left the box unscrolled")
+	}
+	frame(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(200, y), Scroll: f32.Pt(-3000, 0)})
+	frame()
 	frame(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(20, y)})
 	frame(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(399, y)})
 	far := tr.tool.offs["out"]

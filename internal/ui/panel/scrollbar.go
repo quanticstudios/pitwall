@@ -108,8 +108,11 @@ func (t *Transcript) drawScrollbar(gtx layout.Context, th *theme.Theme, size ima
 	}
 	r := image.Rect(size.X-in-w, y, size.X-in, y+thumb)
 	paint.FillShape(gtx.Ops, c, clip.UniformRRect(r, w/2).Op(gtx.Ops))
+	// The wheel passes through to the list; a press grabs the pointer.
+	pass := pointer.PassOp{}.Push(gtx.Ops)
 	cl := clip.Rect(image.Rect(size.X-gtx.Dp(barStrip), 0, size.X, size.Y)).Push(gtx.Ops)
 	gioevent.Op(gtx.Ops, &b.tag)
 	pointer.CursorDefault.Add(gtx.Ops)
 	cl.Pop()
+	pass.Pop()
 }

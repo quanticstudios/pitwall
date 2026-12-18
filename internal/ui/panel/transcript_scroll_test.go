@@ -218,3 +218,24 @@ func TestTurnEndKeepsPlace(t *testing.T) {
 		t.Fatalf("after the turn ended the view is at row %d (offset %d) of %d; want the reply, offset 40", p.First-1, p.Offset, len(f.tr.rows))
 	}
 }
+
+// TestScrollbarWheel: the wheel scrolls the chat with the pointer over
+// the scrollbar's strip as it does over the text, and a press on the
+// strip still starts no text selection.
+func TestScrollbarWheel(t *testing.T) {
+	for _, x := range []float32{500, 1000 - 4} {
+		f := scrollChat()
+		f.frame() // the list takes the wheel from its third frame
+		f.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(x, 400), Scroll: f32.Pt(0, -300)})
+		f.frame()
+		f.frame()
+		if !f.tr.list.Position.BeforeEnd {
+			t.Fatalf("wheel up at x=%v: the view stayed at the end", x)
+		}
+	}
+	f := scrollChat()
+	f.drag(f32.Pt(1000-4, 400), f32.Pt(1000-4, 300))
+	if f.tr.span.drag {
+		t.Fatal("the bar's press started a selection")
+	}
+}
