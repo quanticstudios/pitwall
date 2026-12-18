@@ -631,3 +631,54 @@ func TestFollowScroll(t *testing.T) {
 		}
 	}
 }
+
+// TestWorktreeTabCompletes: in the New worktree dialog Tab on the branch
+// field completes as far as every match agrees, and Shift+Tab goes back
+// to the name field.
+func TestWorktreeTabCompletes(t *testing.T) {
+	h := newRouterUI(t)
+	st := h.b.State()
+	h.u.openNewWorktree(&st, "g2")
+	h.u.setKind(model.FromRemote)
+	f := &h.u.modal.wt
+	for _, c := range []struct{ in, want string }{
+		{"origin/f", "origin/feat/"},         // the matches' common start
+		{"saved", "origin/feat/saved-carts"}, // the one match
+	} {
+		f.ref.SetText(c.in)
+		h.frame()
+		h.focus(&f.ref)
+		h.keys(press(key.NameTab, 0))
+		if got := f.ref.Text(); got != c.want {
+			t.Fatalf("Tab after %q gave %q, want %q", c.in, got, c.want)
+		}
+	}
+	h.keys(press(key.NameTab, key.ModShift))
+	if !h.r.Source().Focused(&h.u.modal.ok) {
+		t.Fatal("Shift+Tab on the branch field with no name field: the last button is not focused")
+	}
+	h.u.setKind(model.FromNew)
+	h.frame()
+	h.focus(&f.ref)
+	h.keys(press(key.NameTab, key.ModShift))
+	if !h.r.Source().Focused(&f.name) {
+		t.Fatal("Shift+Tab on the base field left the name field unfocused")
+	}
+}
+
+func TestCommonPrefix(t *testing.T) {
+	for _, c := range []struct {
+		in   []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"origin/feat/a"}, "origin/feat/a"},
+		{[]string{"origin/feat/a", "origin/feat/b"}, "origin/feat/"},
+		{[]string{"Feat/x", "feat/y"}, "Feat/"}, // case ignored, the first one's case kept
+		{[]string{"aé1", "aé2"}, "aé"},
+	} {
+		if got := commonPrefix(c.in); got != c.want {
+			t.Errorf("commonPrefix(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
