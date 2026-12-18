@@ -33,7 +33,7 @@ func linearServer(t *testing.T, body string) (*httptest.Server, *atomic.Int32) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Authorization") != testLinearKey {
-			// Recorded from Linear: a bad key is a 400 with this error.
+			// The shape Linear documents for a bad key: a 400 with this error.
 			w.WriteHeader(http.StatusBadRequest)
 			io.WriteString(w, `{"errors":[{"message":"Authentication required, not authenticated","extensions":{"type":"authentication error","code":"AUTHENTICATION_ERROR","statusCode":401,"userPresentableMessage":"You need to authenticate to access this operation."}}]}`)
 			return

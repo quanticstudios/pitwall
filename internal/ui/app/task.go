@@ -186,7 +186,11 @@ func (is *taskIssues) load(p taskProject, invalidate func()) {
 		if is.cache == nil {
 			is.cache = map[string]issueAnswer{}
 		}
-		is.cache[key] = a
+		delete(is.cache, key)
+		// A source that is not set up stays so; a failure, such as the network, may not.
+		if !issueFailed(ghErr, forge.ErrNoGH) && !issueFailed(linErr, forge.ErrNoLinear, forge.ErrLinearAuth) {
+			is.cache[key] = a
+		}
 		if is.gen == gen {
 			is.list, is.hint, is.loading = a.list, a.hint, false
 		}
@@ -195,6 +199,11 @@ func (is *taskIssues) load(p taskProject, invalidate func()) {
 			invalidate()
 		}
 	}()
+}
+
+// issueFailed is whether err is a failure other than the settled ones.
+func issueFailed(err error, settled ...error) bool {
+	return err != nil && !slices.ContainsFunc(settled, func(s error) bool { return errors.Is(err, s) })
 }
 
 // issueHint is the line under the issue field after a fetch that found n
@@ -206,7 +215,7 @@ func issueHint(n int, gh, linear error) string {
 	case n > 0:
 		return ""
 	case errors.Is(gh, forge.ErrNoGH) && errors.Is(linear, forge.ErrNoLinear):
-		return "Sign in to gh in a GitHub repository, or set LINEAR_API_KEY, to start from an issue."
+		return "Issues come from a GitHub repository on this machine, or set LINEAR_API_KEY."
 	case gh != nil && !errors.Is(gh, forge.ErrNoGH):
 		return "Could not load issues: " + gh.Error()
 	case linear != nil && !errors.Is(linear, forge.ErrNoLinear):

@@ -597,7 +597,7 @@ func waitIssues(t *testing.T, d *taskDialog) {
 // Linear's branch name, else its key and title.
 func TestTaskLinearIssue(t *testing.T) {
 	linear := []forge.Issue{
-		{Key: "ENG-123", Title: "Fix login redirect", URL: "https://linear.app/example/issue/ENG-123", Body: "It loops.", Branch: "eng-123-fix-login-redirect"},
+		{Key: "ENG-123", Title: "Fix login redirect", URL: "https://linear.app/example/issue/ENG-123", Body: "It loops.", Branch: "alex/eng-123-login-loop"},
 		{Key: "ENG-7", Title: "Dark theme", URL: "https://linear.app/example/issue/ENG-7"},
 	}
 	defer func(f func(context.Context, string) ([]forge.Issue, error), l func(context.Context) ([]forge.Issue, error)) {
@@ -614,7 +614,7 @@ func TestTaskLinearIssue(t *testing.T) {
 		t.Fatalf("issue matches %q", got)
 	}
 	d.take(&d.issue, "ENG-123 Fix login redirect")
-	if d.prompt.Text() != linear[0].Prompt() || d.name.Text() != "eng-123-fix-login-redirect" {
+	if d.prompt.Text() != linear[0].Prompt() || d.name.Text() != "alex/eng-123-login-loop" {
 		t.Fatalf("prompt %q, name %q", d.prompt.Text(), d.name.Text())
 	}
 	d.take(&d.issue, "ENG-7 Dark theme")
@@ -636,7 +636,7 @@ func TestTaskIssueHint(t *testing.T) {
 		gh, linear error
 		want       string
 	}{
-		{0, forge.ErrNoGH, forge.ErrNoLinear, "Sign in to gh in a GitHub repository, or set LINEAR_API_KEY, to start from an issue."},
+		{0, forge.ErrNoGH, forge.ErrNoLinear, "Issues come from a GitHub repository on this machine, or set LINEAR_API_KEY."},
 		{3, nil, forge.ErrLinearAuth, "Linear refused LINEAR_API_KEY. Check the key."},
 		{0, boom, forge.ErrNoLinear, "Could not load issues: network down"},
 		{0, forge.ErrNoGH, boom, "Could not load issues: network down"},
@@ -670,7 +670,7 @@ func TestTaskIssueLoadingAndCache(t *testing.T) {
 	}
 	close(release)
 	waitIssues(t, d)
-	if _, _, hint := d.issueState(); hint != "Sign in to gh in a GitHub repository, or set LINEAR_API_KEY, to start from an issue." {
+	if _, _, hint := d.issueState(); hint != "Issues come from a GitHub repository on this machine, or set LINEAR_API_KEY." {
 		t.Fatalf("hint %q", hint)
 	}
 	d.pickProject(0, nil)
@@ -682,5 +682,24 @@ func TestTaskIssueLoadingAndCache(t *testing.T) {
 	waitIssues(t, d)
 	if calls.Load() != 2 {
 		t.Fatalf("%d fetches after the cache expired", calls.Load())
+	}
+}
+
+// A fetch that failed, such as a network error, is not reused: picking the
+// project again asks again. An unconfigured source's answer is reused.
+func TestTaskIssueFailedNotCached(t *testing.T) {
+	var calls atomic.Int32
+	defer func(f func(context.Context, string) ([]forge.Issue, error)) { listIssues = f }(listIssues)
+	listIssues = func(context.Context, string) ([]forge.Issue, error) {
+		calls.Add(1)
+		return nil, errors.New("network down")
+	}
+	d := &taskDialog{projects: []taskProject{{dir: t.TempDir(), git: true}}}
+	d.pickProject(0, nil)
+	waitIssues(t, d)
+	d.pickProject(0, nil)
+	waitIssues(t, d)
+	if _, _, hint := d.issueState(); calls.Load() != 2 || hint != "Could not load issues: network down" {
+		t.Fatalf("%d fetches, hint %q", calls.Load(), hint)
 	}
 }
