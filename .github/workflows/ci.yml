@@ -26,10 +26,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: echo "GOFLAGS=-tags=novulkan,$(cat scripts/ts-tags.txt)" >> "$GITHUB_ENV"
+      # why: setup-go keys its cache on go.sum alone, so every shard here, core
+      # and handoff shared one snapshot, saved by whichever job finished first
+      # after go.sum last changed, and compiled most of the module again: the
+      # rest shard's race build is 345s cold and 42s warm on four cores. Each
+      # shard keeps its own build cache now; main saves it, a pull request
+      # starts from main's. -count=1 keeps every test running: the e2e tests
+      # build cmd/pitwall themselves, so a cached pass could hide a change.
+      - run: |
+          echo "GOFLAGS=-tags=novulkan,$(cat scripts/ts-tags.txt) -count=1" >> "$GITHUB_ENV"
+          echo "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$RUNNER_TEMP/go-mod" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
+          cache: false
+      # why: the two daemon shards compile the same packages.
+      - id: gocache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/go-build
+            ${{ runner.temp }}/go-mod
+          key: go-linux-${{ startsWith(matrix.shard, 'daemon-') && 'daemon' || matrix.shard }}-${{ hashFiles('go.sum', '**/*.go') }}
+          restore-keys: go-linux-${{ startsWith(matrix.shard, 'daemon-') && 'daemon' || matrix.shard }}-
       # why: internal/agent runs the generated pi and OpenCode guards, and fails without node here.
       - if: matrix.shard == 'rest'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -112,6 +132,14 @@ jobs:
           for d in .local/state/pitwall .config/pitwall .cache/pitwall; do
             if [ -e "$HOME/$d" ]; then echo "::error::a test wrote ~/$d"; exit 1; fi
           done
+      - if: steps.gocache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/go-build
+            ${{ runner.temp }}/go-mod
+          key: ${{ steps.gocache.outputs.cache-primary-key }}
 
   # The check main requires: every linux-test shard passed.
   linux:
@@ -259,10 +287,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: echo "GOFLAGS=-tags=novulkan,$(cat scripts/ts-tags.txt)" >> "$GITHUB_ENV"
+      # why: as in linux-test, one build cache per shard.
+      - run: |
+          echo "GOFLAGS=-tags=novulkan,$(cat scripts/ts-tags.txt) -count=1" >> "$GITHUB_ENV"
+          echo "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$RUNNER_TEMP/go-mod" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
+          cache: false
+      - id: gocache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/go-build
+            ${{ runner.temp }}/go-mod
+          key: go-macos-${{ matrix.shard }}-${{ hashFiles('go.sum', '**/*.go') }}
+          restore-keys: go-macos-${{ matrix.shard }}-
       - name: Build, vet and test the platform-independent packages
         if: matrix.shard == 'build'
         run: |
@@ -283,6 +324,14 @@ jobs:
         if: matrix.shard == 'rest'
         continue-on-error: true
         run: go test -timeout 5m $(go list ./... | grep -v '/cmd/pitwall$')
+      - if: steps.gocache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/go-build
+            ${{ runner.temp }}/go-mod
+          key: ${{ steps.gocache.outputs.cache-primary-key }}
 
   # The check main requires, under its old matrix name.
   other:
@@ -306,7 +355,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [daemon-ah, daemon-ip, daemon-qz, gitstat, cmd, rest]
+        shard: [daemon-ah, daemon-ip, daemon-qz, gitstat, cmd, build, ui, rest]
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -331,7 +380,7 @@ jobs:
           echo "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
           echo "GOMODCACHE=$RUNNER_TEMP/go-mod" >> "$GITHUB_ENV"
       # why: only the module cache, which no test holds open (see cache: false
-      # above). rest builds and vets ./..., so its modules cover every shard;
+      # above). build builds and vets ./..., so its modules cover every shard;
       # it alone saves.
       - id: gomod
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -355,15 +404,22 @@ jobs:
       - name: Test cmd
         if: matrix.shard == 'cmd'
         run: go test -timeout 10m ./cmd/pitwall
-      - name: Test the rest, build, vet and get.ps1
-        if: matrix.shard == 'rest'
+      # why: one shard did all three in 463s, the run's floor: building and
+      # vetting took 228s of it, and the window's tests most of the rest.
+      - name: Build and vet
+        if: matrix.shard == 'build'
         run: |
           go build ./...
           go vet ./...
           go test gioui.org/app
-          go test -timeout 5m $(go list ./... | grep -v -e '/internal/daemon$' -e '/internal/gitstat$' -e '/cmd/pitwall$')
-      - name: get.ps1
+      - name: Test the window
+        if: matrix.shard == 'ui'
+        run: go test -timeout 5m ./internal/ui/... ./internal/e2e
+      - name: Test the rest
         if: matrix.shard == 'rest'
+        run: go test -timeout 5m $(go list ./... | grep -v -e '/internal/daemon$' -e '/internal/gitstat$' -e '/cmd/pitwall$' -e '/internal/ui/' -e '/internal/e2e$')
+      - name: get.ps1
+        if: matrix.shard == 'build'
         # why: the runner's Windows PowerShell 5.1 crashed loading its own assembly.
         shell: pwsh
         run: |
@@ -381,7 +437,7 @@ jobs:
         run: |
           Get-Process | Where-Object { $_.ProcessName -like '*.test' -or $_.ProcessName -like 'pitwall*' } | Stop-Process -Force -ErrorAction SilentlyContinue
           exit 0
-      - if: matrix.shard == 'rest' && steps.gomod.outputs.cache-hit != 'true'
+      - if: matrix.shard == 'build' && steps.gomod.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

@@ -119,10 +119,13 @@ type replyHarness struct {
 	r   input.Router
 	ops op.Ops
 	st  model.State
+	// th is built once: theme.Dark makes a new shaper, whose empty cache
+	// shaped every label again on each frame.
+	th *theme.Theme
 }
 
 func newReplyHarness(t *testing.T) *replyHarness {
-	h := &replyHarness{t: t, st: model.State{
+	h := &replyHarness{t: t, th: theme.Dark(), st: model.State{
 		Workspaces: []model.Workspace{{ID: "w", Name: "Session"}, {ID: "x", Name: "Other"}, {ID: "sh", Name: "logs"}},
 		Panes:      []model.Pane{{ID: "p", WorkspaceID: "w", Provider: model.ProviderClaude}, {ID: "q", WorkspaceID: "x", Provider: model.ProviderCodex}, {ID: "t", WorkspaceID: "sh"}},
 		Activities: []model.Activity{
@@ -139,7 +142,7 @@ func (h *replyHarness) frame() []Event {
 	h.ops.Reset()
 	gtx := layout.Context{Ops: &h.ops, Source: h.r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Constraints: layout.Exact(image.Pt(288, 700)), Now: time.Now()}
-	_, events := h.s.Layout(gtx, theme.Dark(), &h.st, "", "x")
+	_, events := h.s.Layout(gtx, h.th, &h.st, "", "x")
 	h.r.Frame(&h.ops)
 	return slices.Clone(events)
 }

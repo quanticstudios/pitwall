@@ -334,10 +334,14 @@ func TestToolsDropdown(t *testing.T) {
 			if p, ok := found[target()]; ok && hovers(p) {
 				return click(p)
 			}
-			for y := y0; y < y1; y += 6 {
-				for x := 300; x < 1600; x += 10 {
-					if p := f32.Pt(float32(x), float32(y)); hovers(p) {
-						return click(p)
+			// A coarse pass first: every probe lays out a whole frame,
+			// and the fine pass alone took thousands of them.
+			for _, step := range []image.Point{{32, 12}, {10, 6}} {
+				for y := y0; y < y1; y += step.Y {
+					for x := 300; x < 1600; x += step.X {
+						if p := f32.Pt(float32(x), float32(y)); hovers(p) {
+							return click(p)
+						}
 					}
 				}
 			}
