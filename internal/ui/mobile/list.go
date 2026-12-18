@@ -508,8 +508,12 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		if len(a.newLinks()) > 0 {
 			msg = "No tabs are open. Use the box below to start one."
 		}
-		if shown == nil || !shown.online {
+		switch {
+		case shown == nil:
 			msg = ""
+		case !shown.online:
+			// why: the offline bar above says why; a blank body read as a broken app
+			msg = shown.m.Name + " is offline. Tabs show here once it connects."
 		}
 		return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg) }), 0
 	}
