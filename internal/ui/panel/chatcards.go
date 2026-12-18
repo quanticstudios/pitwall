@@ -3,6 +3,7 @@ package panel
 import (
 	"cmp"
 	"image"
+	"image/color"
 	"slices"
 	"strconv"
 	"strings"
@@ -239,9 +240,14 @@ func endLine(s *session.Snapshot) (msg string, stopped bool) {
 // card is a request card in the needs-you yellow: an icon and title, then
 // body.
 func (d *cdraw) card(gtx layout.Context, ic, title string, body layout.Widget) layout.Dimensions {
+	return d.toneCard(gtx, ic, title, d.th.Yellow, body)
+}
+
+// toneCard is card in accent tone: red for a destructive request.
+func (d *cdraw) toneCard(gtx layout.Context, ic, title string, tone color.NRGBA, body layout.Widget) layout.Dimensions {
 	th := d.th
 	w := gtx.Constraints.Max.X
-	yellow := th.Readable(th.Yellow, th.Surface)
+	yellow := th.Readable(tone, th.Surface)
 	g := gtx
 	g.Constraints = layout.Constraints{Max: image.Pt(max(0, w-2*gtx.Dp(cardPadX)), gtx.Constraints.Max.Y)}
 	call, dims := measure(g, func(gtx layout.Context) layout.Dimensions {
@@ -257,7 +263,7 @@ func (d *cdraw) card(gtx layout.Context, ic, title string, body layout.Widget) l
 		)
 	})
 	h := dims.Size.Y + 2*gtx.Dp(cardPadY)
-	rrect(gtx, image.Rect(0, 0, w, h), gtx.Dp(10), th.Surface, theme.Mix(th.Surface, th.Yellow, 0.3))
+	rrect(gtx, image.Rect(0, 0, w, h), gtx.Dp(10), th.Surface, theme.Mix(th.Surface, tone, 0.3))
 	at(gtx, image.Pt(gtx.Dp(cardPadX), gtx.Dp(cardPadY)), func(gtx layout.Context) layout.Dimensions { call.Add(gtx.Ops); return dims })
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
@@ -278,7 +284,11 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 	what, why := requestWhat(a, d.t.Dir), approvalWhy(a)
 	e := d.t.reasonField(a.ID)
 	diff := d.requestDiffBox(a)
-	return d.card(gtx, "shield", d.requestTitle(a), func(gtx layout.Context) layout.Dimensions {
+	ic, title, tone, danger := "shield", d.requestTitle(a), th.Yellow, approvalDanger(a)
+	if danger { // red, and Allow no longer the button a habit presses
+		ic, title, tone = "circle-alert", d.agent()+" wants to run a destructive command", th.Red
+	}
+	return d.toneCard(gtx, ic, title, tone, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return vstack(gtx, gtx.Dp(theme.SpaceS),
 			func(gtx layout.Context) layout.Dimensions {
@@ -302,7 +312,7 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 			func(gtx layout.Context) layout.Dimensions {
 				return wrapRow(gtx, gtx.Dp(theme.SpaceS),
 					func(gtx layout.Context) layout.Dimensions {
-						return d.keyButton(gtx, &bs[0], true, "Allow", d.t.capFor(a.ID, "1"), true)
+						return d.keyButton(gtx, &bs[0], !danger, "Allow", d.t.capFor(a.ID, "1"), true)
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						if a.NoSession { // the prompt has no such answer

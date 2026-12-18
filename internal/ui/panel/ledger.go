@@ -389,12 +389,16 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 	e := d.t.reasonField(a.ID)
 	w := gtx.Constraints.Max.X
 	px, py := gtx.Dp(theme.SpaceM), gtx.Dp(theme.SpaceS+theme.Space2XS)
-	bg := theme.Mix(th.Bg, th.Yellow, 0.06)
-	ring := theme.Mix(th.Surface, th.Yellow, 0.30)
-	yellow := th.Readable(th.Yellow, bg)
+	danger := approvalDanger(a)
+	tone, ic, title := th.Yellow, "shield", d.requestTitle(a)
+	if danger { // red, and Allow no longer the button a habit presses
+		tone, ic, title = th.Red, "circle-alert", d.agent()+" wants to run a destructive command"
+	}
+	bg := theme.Mix(th.Bg, tone, 0.06)
+	ring := theme.Mix(th.Surface, tone, 0.30)
+	yellow := th.Readable(tone, bg)
 	innerW := max(0, w-2*px)
 
-	title := d.requestTitle(a)
 	if why != "" {
 		title += " · " + why
 	}
@@ -402,7 +406,7 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 		return vstack(gtx, gtx.Dp(theme.SpaceXS+theme.Space2XS),
 			func(gtx layout.Context) layout.Dimensions {
 				return hrow(gtx, gtx.Dp(theme.SpaceS),
-					func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, "shield", gtx.Dp(14), yellow) },
+					func(gtx layout.Context) layout.Dimensions { return sidebar.Icon(gtx, ic, gtx.Dp(14), yellow) },
 					func(gtx layout.Context) layout.Dimensions {
 						g := gtx
 						g.Constraints.Max.X = max(0, gtx.Constraints.Max.X-gtx.Dp(14)-gtx.Dp(theme.SpaceS))
@@ -421,7 +425,7 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 	}
 	btns := []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions {
-			return d.keyButton(gtx, &bs[0], true, "Allow", d.t.capFor(a.ID, "1"), true)
+			return d.keyButton(gtx, &bs[0], !danger, "Allow", d.t.capFor(a.ID, "1"), true)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			if a.NoSession {
