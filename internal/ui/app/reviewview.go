@@ -46,6 +46,8 @@ var (
 	stageFiles   = gitstat.StageFiles
 	readTurn     = gitstat.LatestTurn
 	readTurnDiff = gitstat.TurnDiff
+	readCommits  = gitstat.BranchCommits
+	readCommit   = gitstat.CommitDiff
 	undoTurn     = gitstat.UndoTurn
 	redoTurn     = gitstat.RedoTurn
 )
@@ -116,9 +118,16 @@ type reviewView struct {
 	// unstaged and staged files, over the other two; inStage says files
 	// are that.
 	stageScope, inStage bool
-	failed              string           // the last undo, redo or staging's error, which a read does not clear
-	busy                bool             // an undo, redo or staging runs
-	agentState          model.AgentState // the tab's agent's, which rereads This turn when it changes
+	// commitScope asks for Commit, one commit of the branch against its
+	// parent, over the other three; commitPick is the commit asked for, ""
+	// for the newest. commits is the branch's, newest first, and inCommit
+	// the commit files are of, "" when they are another scope's.
+	commitScope          bool
+	commitPick, inCommit string
+	commits              []gitstat.CommitSummary
+	failed               string           // the last undo, redo or staging's error, which a read does not clear
+	busy                 bool             // an undo, redo or staging runs
+	agentState           model.AgentState // the tab's agent's, which rereads This turn when it changes
 
 	sel         int    // the selected file
 	selPath     string // its File.Key, which keeps the selection across reads
@@ -129,6 +138,18 @@ type reviewView struct {
 	rowsKey     string // the path and hash rows are of
 	rowsDirty   bool
 	scrollTo    int // a row to scroll into view next frame, -1 for none
+	// split asks for the Split layout, wide says the diff had the room for
+	// it when last drawn, and rowsSplit is the layout rows are in.
+	split, wide, rowsSplit bool
+	pairs                  []int                 // the rows' file's review.Pairs
+	words                  map[int][]review.Span // its lines' changed words, filled as they draw
+	// viewed reports whether a file is marked reviewed at its change, which
+	// folds its diff; nil folds none. openViewed is the reviewed files
+	// shown anyway, by File.Key, at the hash they were opened at.
+	viewed     func(*review.File) bool
+	openViewed map[string]string
+	// extras hang blocks under the diff's lines; see lineExtra.
+	extras []lineExtra
 
 	fileList, diffList gl.List
 	fileClick          map[string]*widget.Clickable
@@ -148,6 +169,8 @@ type reviewView struct {
 	send, pr, pager, opinion, mark, discard, showHuge widget.Clickable
 	branchScope, thisTurn, undo, redo                 widget.Clickable
 	staging, stageFile                                widget.Clickable
+	commitBtn, olderCommit, newerCommit               widget.Clickable // the Commit scope and its steps
+	splitBtn, showViewed                              widget.Clickable
 	baseBtn                                           widget.Clickable // the base in the header: opens bases
 	bases                                             basePicker
 	prChip                                            widget.Clickable // the PR status in the header: opens the pull request
@@ -181,6 +204,7 @@ func (r *reviewView) show(ws, dir, base string, turn bool, invalidate func()) {
 	r.loaded, r.err, r.files = false, "", nil
 	r.turnScope, r.inTurn, r.turn = turn, false, gitstat.Turn{}
 	r.stageScope, r.inStage, r.pick = false, false, base
+	r.commitScope, r.commitPick, r.inCommit, r.commits = false, "", "", nil
 	ctx, cancel := context.WithCancel(context.Background())
 	r.stop, r.kick = cancel, make(chan struct{}, 1)
 	gen, kick := r.gen, r.kick
@@ -193,11 +217,47 @@ func (r *reviewView) show(ws, dir, base string, turn bool, invalidate func()) {
 // else Branch, from a fresh read.
 func (r *reviewView) setScope(turn, stage bool) {
 	r.mu.Lock()
-	if r.turnScope != turn || r.stageScope != stage {
-		r.turnScope, r.stageScope, r.loaded, r.files = turn, stage, false, nil
+	if r.turnScope != turn || r.stageScope != stage || r.commitScope {
+		r.turnScope, r.stageScope, r.commitScope, r.loaded, r.files = turn, stage, false, false, nil
 	}
 	r.mu.Unlock()
 	r.reload()
+}
+
+// setCommit shows the Commit scope on commit rev, "" for the newest, from
+// a fresh read.
+func (r *reviewView) setCommit(rev string) {
+	r.mu.Lock()
+	if !r.commitScope || r.commitPick != rev {
+		r.commitScope, r.commitPick, r.loaded, r.files = true, rev, false, nil
+	}
+	r.mu.Unlock()
+	r.reload()
+}
+
+// stepCommit moves the Commit scope d commits older, or newer for a
+// negative d, and reports false when there is none that way.
+func (r *reviewView) stepCommit(d int) bool {
+	r.mu.Lock()
+	i := slices.IndexFunc(r.commits, func(c gitstat.CommitSummary) bool { return c.SHA == r.inCommit })
+	ok := r.commitScope && i >= 0 && i+d >= 0 && i+d < len(r.commits)
+	var rev string
+	if ok {
+		rev = r.commits[i+d].SHA
+	}
+	r.mu.Unlock()
+	if ok {
+		r.setCommit(rev)
+	}
+	return ok
+}
+
+// commitState is the branch's commits, newest first, and the one the
+// files shown are of, "" when they are another scope's.
+func (r *reviewView) commitState() ([]gitstat.CommitSummary, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.commits, r.inCommit
 }
 
 // setBase diffs the Branch scope from base, "" for the default branch,
@@ -255,6 +315,9 @@ func (r *reviewView) markRoot(root string) string {
 	if _, in, _ := r.turnState(); in {
 		return root + "\x00turn"
 	}
+	if _, c := r.commitState(); c != "" {
+		return root + "\x00commit"
+	}
 	return root
 }
 
@@ -296,12 +359,14 @@ func (r *reviewView) load(ctx context.Context, gen int, ws, dir string, kick cha
 	var p gitstat.Patch
 	var files []review.File
 	var errText string
-	read := ""     // the checkpoint files are the turn diff against, "" for none
+	read := "" // the checkpoint files are the turn diff against, "" for none
+	var cr commitRead
 	kicked := true // the first read, or a kick
 	for {
 		c, cancel := context.WithTimeout(ctx, filesWait)
 		r.mu.Lock()
 		want, stage, pick := r.turnScope, r.stageScope, r.pick
+		commit, commitPick := r.commitScope && !r.stageScope, r.commitPick
 		r.mu.Unlock()
 		if pick != "" && !stage && branchRef(c, dir, pick) == "" { // the picked branch is gone
 			r.mu.Lock()
@@ -318,10 +383,41 @@ func (r *reviewView) load(ctx context.Context, gen int, ws, dir string, kick cha
 		if err != nil {
 			turn = gitstat.Turn{} // no checkpoint to show
 		}
-		in := want && turn.Rev != "" && !stage
+		in := want && turn.Rev != "" && !stage && !commit
+		if !commit {
+			cr = commitRead{}
+		}
 		if stage {
 			read, parsed = "", nil
 			p, files, errText = stagedFiles(c, dir)
+		} else if commit {
+			read = ""
+			cs, err := readCommits(c, dir, pick)
+			rev := commitPick
+			if !slices.ContainsFunc(cs, func(x gitstat.CommitSummary) bool { return x.SHA == rev }) {
+				rev = ""
+				if len(cs) > 0 {
+					rev = cs[0].SHA
+				}
+			}
+			cr.asked, cr.pick, cr.list = true, commitPick, cs
+			switch {
+			case err != nil:
+				p, files, errText, cr.shown = gitstat.Patch{}, nil, err.Error(), ""
+			case rev == "":
+				p, files, errText, cr.shown = gitstat.Patch{}, nil, "", ""
+			case rev != cr.shown || kicked:
+				// why: a commit's diff never changes, so a tick reads only the list.
+				files, errText, cr.shown = nil, "", ""
+				if p, err = readCommit(c, dir, rev); err != nil {
+					errText = err.Error()
+				} else {
+					if parsed == nil || !bytes.Equal(last, p.Diff) {
+						parsed, last = review.Parse(p.Diff), p.Diff
+					}
+					files, cr.shown = slices.Clip(parsed), rev
+				}
+			}
 		} else if !in || kicked || turn.Rev != read {
 			// why: a turn's diff snapshots the files again, so a tick
 			// reads it only for a new turn; a kick, such as the agent
@@ -353,7 +449,7 @@ func (r *reviewView) load(ctx context.Context, gen int, ws, dir string, kick cha
 		if ctx.Err() != nil {
 			return
 		}
-		r.update(gen, p, files, errText, turn, in, stage, pick, invalidate)
+		r.update(gen, p, files, errText, turn, in, stage, pick, cr, invalidate)
 		kicked = false
 		select {
 		case <-ctx.Done():
@@ -365,13 +461,26 @@ func (r *reviewView) load(ctx context.Context, gen int, ws, dir string, kick cha
 	}
 }
 
-func (r *reviewView) update(gen int, p gitstat.Patch, files []review.File, err string, turn gitstat.Turn, in, stage bool, pick string, invalidate func()) {
+// commitRead is what a read in the Commit scope found: asked says it was
+// one, pick is the commit it was asked for, shown the one its files are
+// of, list the branch's commits.
+type commitRead struct {
+	asked       bool
+	pick, shown string
+	list        []gitstat.CommitSummary
+}
+
+func (r *reviewView) update(gen int, p gitstat.Patch, files []review.File, err string, turn gitstat.Turn, in, stage bool, pick string, cr commitRead, invalidate func()) {
 	r.mu.Lock()
-	// A read of the scope or base asked for before a switch is dropped.
-	current := r.gen == gen && stage == r.stageScope && in == (r.turnScope && turn.Rev != "" && !stage) && pick == r.pick
-	changed := current && (!r.loaded || r.err != err || r.base != p.Base || r.turn != turn || r.inTurn != in || r.inStage != stage || !sameFiles(r.files, files))
+	// A read of the scope, base or commit asked for before a switch is dropped.
+	commit := r.commitScope && !r.stageScope
+	current := r.gen == gen && stage == r.stageScope && in == (r.turnScope && turn.Rev != "" && !stage && !commit) && pick == r.pick &&
+		cr.asked == commit && (!commit || cr.pick == r.commitPick)
+	changed := current && (!r.loaded || r.err != err || r.base != p.Base || r.turn != turn || r.inTurn != in || r.inStage != stage ||
+		r.inCommit != cr.shown || !slices.Equal(r.commits, cr.list) || !sameFiles(r.files, files))
 	if changed {
 		r.loaded, r.err, r.base, r.root, r.files, r.turn, r.inTurn, r.inStage = true, err, p.Base, p.Root, files, turn, in, stage
+		r.inCommit, r.commits = cr.shown, cr.list
 	}
 	r.mu.Unlock()
 	if changed {
@@ -453,19 +562,63 @@ func (r *reviewView) huge(f *review.File) bool {
 	return f.Add+f.Del > hugeLines && !r.shownHuge[f.Path]
 }
 
-// rowsOf is f's rows as the view draws them now.
+// rowsOf is f's rows as the view draws them now: in the Split layout when
+// it is asked for and the diff is wide enough, else Unified.
 func (r *reviewView) rowsOf(f *review.File) []review.Row {
-	if key := f.Key() + "\x00" + f.Hash; !r.rowsDirty && r.rows != nil && key == r.rowsKey {
+	key, split := f.Key()+"\x00"+f.Hash, r.split && r.wide
+	if !r.rowsDirty && r.rows != nil && key == r.rowsKey && split == r.rowsSplit {
 		return r.rows
 	}
-	r.rowsDirty, r.rowsKey = false, f.Key()+"\x00"+f.Hash
-	if f.Binary || r.huge(f) {
-		r.rows = []review.Row{}
+	if key != r.rowsKey {
+		r.words = nil
+	}
+	r.rowsDirty, r.rowsKey, r.rowsSplit = false, key, split
+	if f.Binary || r.huge(f) || r.folded(f) {
+		r.rows, r.pairs = []review.Row{}, nil
 		return r.rows
 	}
 	open := r.opened[f.Key()]
+	r.pairs = review.Pairs(f.Lines)
 	r.rows = review.Rows(f.Lines, reviewCtx, func(first int) bool { return open[first] })
+	if split {
+		r.rows = review.Split(r.rows, r.pairs)
+	}
 	return r.rows
+}
+
+// splitMinWidth is the narrowest diff, in dp, that the Split layout
+// shows in; a narrower one falls back to Unified.
+const splitMinWidth = 900
+
+// folded reports whether f's diff is folded away: it is marked reviewed
+// at its current change and was not opened since.
+func (r *reviewView) folded(f *review.File) bool {
+	return r.viewed != nil && r.openViewed[f.Key()] != f.Hash && r.viewed(f)
+}
+
+// openFolded shows reviewed file f's diff until it changes again.
+func (r *reviewView) openFolded(f *review.File) {
+	if r.openViewed == nil {
+		r.openViewed = map[string]string{}
+	}
+	r.openViewed[f.Key()], r.rowsDirty = f.Hash, true
+}
+
+// wordsAt is the changed words of line i of f, the file rows are of:
+// review.Words between it and its pair, worked out once per pair.
+func (r *reviewView) wordsAt(f *review.File, i int) []review.Span {
+	if i >= len(r.pairs) || r.pairs[i] < 0 {
+		return nil
+	}
+	if s, ok := r.words[i]; ok {
+		return s
+	}
+	if r.words == nil {
+		r.words = map[int][]review.Span{}
+	}
+	del, add := min(i, r.pairs[i]), max(i, r.pairs[i])
+	r.words[del], r.words[add] = review.Words(reviewText(f.Lines[del]), reviewText(f.Lines[add]))
+	return r.words[i]
 }
 
 // openFold shows the unchanged lines from first on.
@@ -479,9 +632,10 @@ func (r *reviewView) openFold(path string, first int) {
 	r.opened[path][first], r.rowsDirty = true, true
 }
 
-// lineRow is the row showing line i, or -1.
+// lineRow is the row showing line i, or -1: in Split, a paired added
+// line's row is its deleted partner's.
 func lineRow(rows []review.Row, i int) int {
-	return slices.IndexFunc(rows, func(r review.Row) bool { return r.Kind == 'l' && r.Line == i })
+	return slices.IndexFunc(rows, func(r review.Row) bool { return r.Kind == 'l' && (r.Line == i || r.Pair == i && i > 0) })
 }
 
 // moveLine moves the selected line d rows up or down among the lines
@@ -829,6 +983,17 @@ func (u *ui) openReview(st *model.State, id, file string) {
 	done := as == model.StateCompleted || as == model.StatePROpen
 	u.review.show(id, st.LivePath(*ws), u.nav.pickOf(st, id), done, invalidate)
 	u.review.selPath, u.review.agentState = file, agentStateOf(st, ws)
+	u.watchViewed()
+}
+
+// watchViewed folds the diff of each file marked reviewed, as markReviewed
+// keeps the marks: in gui.json, so they last across restarts.
+func (u *ui) watchViewed() {
+	r := &u.review
+	r.viewed = func(f *review.File) bool {
+		_, _, root, _, _ := r.snapshot()
+		return u.reviewed(r.markRoot(root), f)
+	}
 }
 
 // agentStateOf is the state of tab ws's agent, "" for none.
@@ -863,6 +1028,7 @@ func (u *ui) markReviewed(root string, files []review.File, f *review.File, on b
 	if on {
 		marks[f.Path] = f.Hash
 	}
+	u.review.rowsDirty = true // a mark folds the diff
 	if len(marks) == 0 {
 		delete(u.gui.Reviewed, root)
 	} else {
@@ -1004,7 +1170,7 @@ func (u *ui) stageHunk(f *review.File, unstage, whole bool) {
 			log.Printf("review: %s %s: %q", strings.ToLower(verb), f.Path, err)
 		}
 		p, files, errText := stagedFiles(ctx, dir)
-		r.update(gen, p, files, errText, turn, false, true, pick, invalidate)
+		r.update(gen, p, files, errText, turn, false, true, pick, commitRead{}, invalidate)
 		r.mu.Lock()
 		r.busy = false
 		if err != nil {
@@ -1039,7 +1205,7 @@ func (u *ui) reviewKeys(gtx gl.Context, st *model.State) {
 	}
 	// why: Gio gives key focus only to a tag with a FocusFilter.
 	filters := []event.Filter{key.FocusFilter{Target: &r.tag}, key.Filter{Name: key.NameEscape}}
-	for _, k := range []key.Name{"J", "K", "N", "P", "C", "B"} {
+	for _, k := range []key.Name{"J", "K", "N", "P", "C", "B", "[", "]"} {
 		filters = append(filters, key.Filter{Focus: &r.tag, Name: k})
 	}
 	filters = append(filters,
@@ -1105,6 +1271,12 @@ func (u *ui) reviewKeys(gtx gl.Context, st *model.State) {
 			r.startComment()
 		case "B":
 			u.openBases(st)
+		case "[", "]":
+			d := 1 // ] steps to an older commit
+			if e.Name == "[" {
+				d = -1
+			}
+			r.stepCommit(d)
 		case "S", "U":
 			u.stageHunk(f, e.Name == "U", e.Modifiers.Contain(key.ModShift))
 		}

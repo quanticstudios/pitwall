@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Review: a Split button lays the diff out side by side when it is at least 900 dp wide, Commit steps through the branch's commits one at a time (`[` and `]`), changed words inside a changed line get a stronger tint, and a file marked reviewed folds its diff until it changes again.
 - Terminal: panes parse agent output with about 89% fewer allocations and about 16% less CPU. Repeated characters share one string, mode switches and erases cost less, and the emulator no longer records which lines changed, which nothing read.
 - Settings: new rows for whether Claude Code, Codex and Antigravity open as a chat or a terminal, the pull request merge method, archive on merge, the conflict radar, checkpoints kept, saved scrollback, terminal images, the open-path command, hint patterns and screen pattern updates.
 - Settings: the category column and the narrow category menu scroll in a short window, the theme, font and Ghostty theme lists stay inside the window and take the arrow keys, Home, End and typed letters, the font list shows every installed family, quick clicks on a switch or a stepper no longer save the same value twice, - and + stop at a stepper's limits and step a line height of 1.1 to 1.15, not 1.1500000000000001, a stepper takes a typed number and fits its largest value at any text size, Esc closes the preset editor before Settings, and Dim inactive panes and Summaries are switches.

@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -57,6 +58,12 @@ func (u *ui) drawReview(gtx gl.Context, st *model.State) {
 	}
 	if state == reviewEmpty && r.staged() {
 		line = "No uncommitted changes."
+	}
+	if cs, _ := r.commitState(); state == reviewEmpty && r.commitScope {
+		line = "No changes in this commit."
+		if len(cs) == 0 {
+			line = "No commits since " + gitstat.BranchName(base) + "."
+		}
 	}
 	switch state {
 	case reviewFailed:
@@ -250,20 +257,40 @@ func (u *ui) reviewHeader(gtx gl.Context, st *model.State, files []review.File, 
 	for r.staging.Clicked(gtx) {
 		r.setScope(false, true)
 	}
+	for r.commitBtn.Clicked(gtx) {
+		r.setCommit("")
+	}
+	for r.olderCommit.Clicked(gtx) {
+		r.stepCommit(1)
+	}
+	for r.newerCommit.Clicked(gtx) {
+		r.stepCommit(-1)
+	}
+	commits, inCommit := r.commitState()
 	type scope struct {
 		c     *widget.Clickable
 		label string
 		on    bool
 	}
-	scopes := []scope{{&r.branchScope, "Branch", !r.stageScope && !(r.turnScope && turn.Rev != "")}}
+	commitOn := r.commitScope && !r.stageScope
+	scopes := []scope{{&r.branchScope, "Branch", !r.stageScope && !commitOn && !(r.turnScope && turn.Rev != "")}}
 	if turn.Rev != "" {
-		scopes = append(scopes, scope{&r.thisTurn, "This turn", r.turnScope && !r.stageScope})
+		scopes = append(scopes, scope{&r.thisTurn, "This turn", r.turnScope && !r.stageScope && !commitOn})
 	}
-	for _, b := range append(scopes, scope{&r.staging, "Staging", r.stageScope}) {
+	scopes = append(scopes, scope{&r.staging, "Staging", r.stageScope}, scope{&r.commitBtn, "Commit", commitOn})
+	if at := slices.IndexFunc(commits, func(c gitstat.CommitSummary) bool { return c.SHA == inCommit }); commitOn && at >= 0 {
+		// ‹ steps to a newer commit, › to an older one, as [ and ] do.
+		scopes = append(scopes, scope{&r.newerCommit, "‹", at > 0}, scope{&r.olderCommit, "›", at+1 < len(commits)})
+	}
+	for _, b := range scopes {
 		m := op.Record(gtx.Ops)
 		gg := gtx
 		gg.Constraints.Min = image.Point{}
-		d := kit.Button(gg, th, b.c, map[bool]kit.Kind{true: kit.Primary, false: kit.Secondary}[b.on], kit.Small, b.label)
+		kind := map[bool]kit.Kind{true: kit.Primary, false: kit.Secondary}[b.on]
+		if b.c == &r.newerCommit || b.c == &r.olderCommit {
+			kind = kit.Ghost.When(b.on)
+		}
+		d := kit.Button(gg, th, b.c, kind, kit.Small, b.label)
 		call := m.Stop()
 		o := op.Offset(image.Pt(left, pad+(rowH-d.Size.Y)/2)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
@@ -290,6 +317,10 @@ func (u *ui) reviewHeader(gtx gl.Context, st *model.State, files []review.File, 
 	}
 	if b != "" && (b != branch || r.picked() != "") && !inTurn && !r.staged() {
 		parts = append(parts, part{th.Muted, "into " + b, true})
+	}
+	if at := slices.IndexFunc(commits, func(c gitstat.CommitSummary) bool { return c.SHA == inCommit }); at >= 0 {
+		c := commits[at]
+		parts = append(parts, part{th.Fg, fmt.Sprintf("%s %s · %d of %d", c.ShortSHA, c.Subject, at+1, len(commits)), false})
 	}
 	if loaded {
 		n := fmt.Sprintf("%d files", len(files))
@@ -331,6 +362,9 @@ func (u *ui) reviewHeader(gtx gl.Context, st *model.State, files []review.File, 
 	}
 	if status == "" && inTurn && turn.Moved {
 		status = "Undo is off: HEAD moved since the turn started, and undo never touches commits."
+	}
+	if status == "" && inCommit != "" {
+		status = "[ newer commit · ] older commit · j/k file · n/p hunk · ↑/↓ line · c comments · Esc closes"
 	}
 	if status == "" && r.staged() {
 		status = "s stages the hunk, u unstages it, Shift for the whole file · j/k file · n/p hunk · ↑/↓ line · Esc closes"
@@ -600,9 +634,15 @@ func (u *ui) reviewDiff(gtx gl.Context, files []review.File, f *review.File, roo
 	for r.mark.Clicked(gtx) {
 		u.markReviewed(mark, files, f, !done)
 		done = !done
+		gtx.Execute(op.InvalidateCmd{}) // the file list drew before this click
 	}
 	_, inTurn, _ := r.turnState()
+	_, inCommit := r.commitState()
 	stage := r.staged()
+	r.wide = w >= gtx.Dp(splitMinWidth)
+	for r.splitBtn.Clicked(gtx) {
+		r.split = !r.split
+	}
 	for r.discard.Clicked(gtx) {
 		r.askDiscard(f)
 		u.modal.open(modalDiscard, r.ws)
@@ -617,15 +657,17 @@ func (u *ui) reviewDiff(gtx gl.Context, files []review.File, f *review.File, roo
 		c     *widget.Clickable
 		label string
 	}{{&r.discard, "Discard changes"}, {&r.mark, map[bool]string{false: "Mark reviewed", true: "Reviewed"}[done]},
-		{&r.stageFile, map[bool]string{false: "Stage file", true: "Unstage file"}[f.Staged]}} {
+		{&r.stageFile, map[bool]string{false: "Stage file", true: "Unstage file"}[f.Staged]},
+		{&r.splitBtn, map[bool]string{false: "Split", true: "Unified"}[r.split && r.wide]}} {
 		switch {
-		case b.c == &r.discard && (inTurn || stage): // Undo turn is This turn's way back
+		case b.c == &r.discard && (inTurn || stage || inCommit != ""): // Undo turn is This turn's way back
 			continue
-		case (b.c == &r.stageFile) != stage:
+		case b.c == &r.stageFile && !stage:
 			continue
 		}
 		m := op.Record(gtx.Ops)
-		d := u.reviewButton(gtx, b.c, b.label, true, false)
+		// Split is off while the diff is too narrow for it.
+		d := u.reviewButton(gtx, b.c, b.label, b.c != &r.splitBtn || r.wide, false)
 		call := m.Stop()
 		x -= d.Size.X
 		o := op.Offset(image.Pt(x, (headH-d.Size.Y)/2)).Push(gtx.Ops)
@@ -652,6 +694,16 @@ func (u *ui) reviewDiff(gtx gl.Context, files []review.File, f *review.File, roo
 		top += gtx.Dp(8)
 	}
 	body := image.Rect(0, top, w, gtx.Constraints.Max.Y)
+	if r.folded(f) {
+		u.reviewMessage(gtx, body, th.Muted, "Reviewed. The diff stays folded until the file changes again.")
+		for r.showViewed.Clicked(gtx) {
+			r.openFolded(f)
+		}
+		o := op.Offset(body.Min.Add(image.Pt(gtx.Dp(24), gtx.Dp(56)))).Push(gtx.Ops)
+		u.reviewButton(gtx, &r.showViewed, "Show the diff", true, false)
+		o.Pop()
+		return
+	}
 	if f.Binary || r.huge(f) || f.Status == 'U' {
 		msg := "Binary file, not shown."
 		switch {
@@ -689,7 +741,11 @@ func (u *ui) reviewDiff(gtx gl.Context, files []review.File, f *review.File, roo
 	lg := gtx
 	lg.Constraints = gl.Exact(body.Size())
 	m := u.lineMetrics(lg, f)
+	split := r.rowsSplit
 	r.diffList.Layout(lg, len(rows), func(gtx gl.Context, i int) gl.Dimensions {
+		if split && rows[i].Kind == 'l' {
+			return u.reviewSplitRow(gtx, f, rows[i], m, notes, root)
+		}
 		return u.reviewRow(gtx, f, rows[i], m, notes, root)
 	})
 	o.Pop()
@@ -760,8 +816,75 @@ func (u *ui) reviewRow(gtx gl.Context, f *review.File, row review.Row, m lineMet
 		})
 	}
 	i := row.Line
-	l := f.Lines[i]
-	gc, lc := r.gutterClick[i], r.lineClick[i]
+	gc, lc := r.lineClicks(gtx, i)
+	h := m.h
+	u.reviewLine(gtx, f, i, image.Rect(0, 0, w, h), m, sideBoth)
+	clickArea(gtx, gc, image.Rect(0, 0, gutter, h))
+	clickArea(gtx, lc, image.Rect(gutter, 0, w, h))
+	y := u.underLines(gtx, f, []int{i}, gutter, h, notes, root)
+	return gl.Dimensions{Size: image.Pt(w, y)}
+}
+
+// reviewSplitRow draws an 'l' row of the Split layout: the old file's
+// line on the left, the new file's on the right, an unchanged line on
+// both, and under it what hangs under its lines.
+func (u *ui) reviewSplitRow(gtx gl.Context, f *review.File, row review.Row, m lineMetrics, notes map[int][]*note, root string) gl.Dimensions {
+	th := u.th
+	w, h := gtx.Constraints.Max.X, m.h
+	half := w / 2
+	left, right := row.Line, row.Line
+	switch f.Lines[row.Line].Kind {
+	case '-':
+		right = -1
+		if row.Pair > 0 {
+			right = row.Pair
+		}
+	case '+':
+		left = -1
+	}
+	lr, rr := image.Rect(0, 0, half, h), image.Rect(half+1, 0, w, h)
+	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(half, 0), Max: image.Pt(half+1, h)}.Op())
+	for _, side := range []struct {
+		i    int
+		rect image.Rectangle
+		side byte
+	}{{left, lr, sideOld}, {right, rr, sideNew}} {
+		if side.i < 0 {
+			paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Fg, 0.03), clip.Rect(side.rect).Op())
+			continue
+		}
+		u.reviewLine(gtx, f, side.i, side.rect, m, side.side)
+	}
+	if left == right { // unchanged: the left gutter comments, the rest of the row selects
+		gc, lc := u.review.lineClicks(gtx, left)
+		clickArea(gtx, gc, image.Rect(0, 0, m.num, h))
+		clickArea(gtx, lc, image.Rect(m.num, 0, w, h))
+		y := u.underLines(gtx, f, []int{left}, m.num, h, notes, root)
+		return gl.Dimensions{Size: image.Pt(w, y)}
+	}
+	lines := make([]int, 0, 2)
+	for _, side := range []struct {
+		i    int
+		rect image.Rectangle
+	}{{left, lr}, {right, rr}} {
+		if side.i < 0 {
+			continue
+		}
+		gc, lc := u.review.lineClicks(gtx, side.i)
+		gutter := side.rect.Min.X + m.num
+		clickArea(gtx, gc, image.Rect(side.rect.Min.X, 0, gutter, h))
+		clickArea(gtx, lc, image.Rect(gutter, 0, side.rect.Max.X, h))
+		lines = append(lines, side.i)
+	}
+	y := u.underLines(gtx, f, lines, m.num, h, notes, root)
+	return gl.Dimensions{Size: image.Pt(w, y)}
+}
+
+// lineClicks is line i's gutter and line clickables, after taking their
+// clicks: the gutter's selects the line and opens the comment field, the
+// line's selects it; Shift extends the selection.
+func (r *reviewView) lineClicks(gtx gl.Context, i int) (gc, lc *widget.Clickable) {
+	gc, lc = r.gutterClick[i], r.lineClick[i]
 	if gc == nil {
 		if r.gutterClick == nil {
 			r.gutterClick, r.lineClick = map[int]*widget.Clickable{}, map[int]*widget.Clickable{}
@@ -786,18 +909,46 @@ func (u *ui) reviewRow(gtx gl.Context, f *review.File, row review.Row, m lineMet
 		r.setLine(i, c.Modifiers.Contain(key.ModShift))
 		r.editing, r.focus = false, true
 	}
+	return gc, lc
+}
 
-	bg, numBg, markC := th.Surface, th.Surface, th.Muted
+// clickArea lays c out over rect.
+func clickArea(gtx gl.Context, c *widget.Clickable, rect image.Rectangle) {
+	defer op.Offset(rect.Min).Push(gtx.Ops).Pop()
+	g := gtx
+	g.Constraints = gl.Exact(rect.Size())
+	kit.Clickable(g, c, func(gtx gl.Context) gl.Dimensions { return gl.Dimensions{Size: rect.Size()} })
+}
+
+// The number columns reviewLine draws.
+const (
+	sideBoth = iota // Unified: the old and the new number
+	sideOld         // Split's left half: the old number
+	sideNew         // Split's right half: the new number
+)
+
+// reviewLine draws line i of f into rect: its tint, its number columns as
+// side says, its mark, its changed words, find's matches and its text.
+func (u *ui) reviewLine(gtx gl.Context, f *review.File, i int, rect image.Rectangle, m lineMetrics, side byte) {
+	th, r := u.th, &u.review
+	l := f.Lines[i]
+	defer clip.Rect(rect).Push(gtx.Ops).Pop()
+	defer op.Offset(rect.Min).Push(gtx.Ops).Pop()
+	w, h := rect.Dx(), rect.Dy()
+	gutter := m.num
+	if side == sideBoth {
+		gutter = 2 * m.num
+	}
+	bg, numBg, markC, word := th.Surface, th.Surface, th.Muted, th.Surface
 	switch l.Kind {
 	case '+':
-		bg, numBg, markC = theme.Mix(th.Surface, th.Green, 0.10), theme.Mix(th.Surface, th.Green, 0.16), th.Green
+		bg, numBg, markC, word = theme.Mix(th.Surface, th.Green, 0.10), theme.Mix(th.Surface, th.Green, 0.16), th.Green, theme.Mix(th.Surface, th.Green, 0.30)
 	case '-':
-		bg, numBg, markC = theme.Mix(th.Surface, th.Red, 0.10), theme.Mix(th.Surface, th.Red, 0.16), th.Red
+		bg, numBg, markC, word = theme.Mix(th.Surface, th.Red, 0.10), theme.Mix(th.Surface, th.Red, 0.16), th.Red, theme.Mix(th.Surface, th.Red, 0.30)
 	}
 	if lo, hi := r.span(); r.cur >= 0 && i >= lo && i <= hi {
-		bg, numBg = theme.Mix(bg, th.Primary, 0.16), theme.Mix(numBg, th.Primary, 0.3)
+		bg, numBg, word = theme.Mix(bg, th.Primary, 0.16), theme.Mix(numBg, th.Primary, 0.3), theme.Mix(word, th.Primary, 0.16)
 	}
-	h := m.h
 	paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, numBg, clip.Rect{Max: image.Pt(gutter, h)}.Op())
 	num := func(n, right int) {
@@ -805,52 +956,74 @@ func (u *ui) reviewRow(gtx gl.Context, f *review.File, row review.Row, m lineMet
 			drawRight(gtx, th, image.Pt(right, h), th.MonoFont, u.monoSize(), th.Muted, fmt.Sprint(n))
 		}
 	}
-	num(l.Old, m.num-gtx.Dp(8))
-	num(l.New, 2*m.num-gtx.Dp(8))
+	switch side {
+	case sideBoth:
+		num(l.Old, m.num-gtx.Dp(8))
+		num(l.New, 2*m.num-gtx.Dp(8))
+	case sideOld:
+		num(l.Old, m.num-gtx.Dp(8))
+	default:
+		num(l.New, m.num-gtx.Dp(8))
+	}
 	if l.Kind != ' ' {
 		drawMid(gtx, th, image.Pt(gutter+gtx.Dp(6), h), th.MonoFont, u.monoSize(), markC, string(rune(l.Kind)), w)
+	}
+	x := gutter + m.mark
+	for _, s := range r.wordsAt(f, i) {
+		if s.From >= maxLineRunes {
+			break
+		}
+		paint.FillShape(gtx.Ops, word, clip.UniformRRect(image.Rect(x+s.From*m.cw, gtx.Dp(1), x+min(s.To, maxLineRunes)*m.cw, h-gtx.Dp(1)), gtx.Dp(2)).Op(gtx.Ops))
 	}
 	text := reviewText(l)
 	if utf8.RuneCountInString(text) > maxLineRunes {
 		text = string([]rune(text)[:maxLineRunes])
 	}
 	if rf := &r.find; len(rf.q) > 0 {
-		panel.Mark(gtx, th, text, rf.q, rf.current(r.sel, i), gutter+m.mark, gtx.Dp(1), m.cw, h-2*gtx.Dp(1))
+		panel.Mark(gtx, th, text, rf.q, rf.current(r.sel, i), x, gtx.Dp(1), m.cw, h-2*gtx.Dp(1))
 	}
-	drawMid(gtx, th, image.Pt(gutter+m.mark, h), th.MonoFont, u.monoSize(), th.Fg, text, w)
-	o := op.Offset(image.Point{}).Push(gtx.Ops)
-	gg := gtx
-	gg.Constraints = gl.Exact(image.Pt(gutter, h))
-	kit.Clickable(gg, gc, func(gtx gl.Context) gl.Dimensions {
-		return gl.Dimensions{Size: image.Pt(gutter, h)}
-	})
-	o.Pop()
-	o = op.Offset(image.Pt(gutter, 0)).Push(gtx.Ops)
-	lg := gtx
-	lg.Constraints = gl.Exact(image.Pt(w-gutter, h))
-	kit.Clickable(lg, lc, func(gtx gl.Context) gl.Dimensions { return gl.Dimensions{Size: image.Pt(w-gutter, h)} })
-	o.Pop()
+	drawMid(gtx, th, image.Pt(x, h), th.MonoFont, u.monoSize(), th.Fg, text, w)
+}
 
-	// Comments and the comment field hang under the line, past the gutter.
-	y := h
+// lineExtra draws a block under line i of f, as wide as gtx allows at
+// most, and returns its size, zero for nothing. It is how a feature hangs
+// something under a diff line, such as a CI annotation: append one to
+// reviewView.extras. underLines calls each for every line a row shows, in
+// Unified and in Split, after the line's comments and before the comment
+// field.
+type lineExtra func(gtx gl.Context, f *review.File, i int) gl.Dimensions
+
+// underLines draws what hangs under a row showing lines, from x on and
+// from y down: each line's comments, the extras, and the comment field
+// when it is open there. It returns the row's height with them.
+func (u *ui) underLines(gtx gl.Context, f *review.File, lines []int, x, y int, notes map[int][]*note, root string) int {
+	r := &u.review
+	h := y
 	ng := gtx
-	ng.Constraints = gl.Constraints{Max: image.Pt(min(w-gutter-gtx.Dp(24), gtx.Dp(720)), gtx.Constraints.Max.Y)}
-	for _, n := range notes[i] {
-		o := op.Offset(image.Pt(gutter+gtx.Dp(12), y+gtx.Dp(6))).Push(gtx.Ops)
-		d := u.reviewNote(ng, root, n, false)
+	ng.Constraints = gl.Constraints{Max: image.Pt(max(0, min(gtx.Constraints.Max.X-x-gtx.Dp(24), gtx.Dp(720))), gtx.Constraints.Max.Y)}
+	put := func(draw func(gtx gl.Context) gl.Dimensions) {
+		o := op.Offset(image.Pt(x+gtx.Dp(12), y+gtx.Dp(6))).Push(gtx.Ops)
+		d := draw(ng)
 		o.Pop()
-		y += d.Size.Y + gtx.Dp(6)
+		if d.Size.Y > 0 {
+			y += d.Size.Y + gtx.Dp(6)
+		}
 	}
-	if r.editing && i == r.editTo {
-		o := op.Offset(image.Pt(gutter+gtx.Dp(12), y+gtx.Dp(6))).Push(gtx.Ops)
-		d := u.reviewField(ng, f)
-		o.Pop()
-		y += d.Size.Y + gtx.Dp(6)
+	for _, i := range lines {
+		for _, n := range notes[i] {
+			put(func(gtx gl.Context) gl.Dimensions { return u.reviewNote(gtx, root, n, false) })
+		}
+		for _, extra := range r.extras {
+			put(func(gtx gl.Context) gl.Dimensions { return extra(gtx, f, i) })
+		}
+		if r.editing && i == r.editTo {
+			put(func(gtx gl.Context) gl.Dimensions { return u.reviewField(gtx, f) })
+		}
 	}
 	if y > h {
 		y += gtx.Dp(6)
 	}
-	return gl.Dimensions{Size: image.Pt(w, y)}
+	return y
 }
 
 // hunkButton is Stage hunk, or Unstage hunk for a staged file, at the

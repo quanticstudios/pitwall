@@ -692,6 +692,19 @@ Untracked, added, deleted, renamed and binary files, and files over 3,000
 changed lines, stage whole. A file a merge left in conflict heads Unstaged;
 staging it, once you have resolved it, marks it resolved.
 
+Commit, last in the header, shows one commit of the branch at a time,
+against its parent: the newest first, then `]` and the › button step to
+an older one and `[` and ‹ back. The header names the commit and where it
+sits, such as "89d53bb Tune the limiter · 1 of 2". Marks made there are
+kept apart from the branch's.
+
+The Split button over a file's diff puts the old file on the left and the
+new one on the right, each deleted line beside the added line it became.
+It needs a diff at least 900 dp wide; a narrower one stays unified until
+there is room again. In both layouts the words that changed inside a
+deleted or added line get a stronger tint than the rest of the line. Lines
+over 256 words keep the line tint alone.
+
 Click a line number, or press c on the selected lines, to comment;
 Shift+click a second line number to comment on the lines between. Enter
 saves the comment under its last line. "Send N comments to claude" types
@@ -704,9 +717,11 @@ Queued until then, and Sent after. Comments still queued when the agent's pane
 closes go back to pending. A sent comment goes away once the agent changes its
 lines.
 
-Mark reviewed checks a file off in the list. pitwall remembers the mark per
-worktree and per change, in `gui.json` in the state directory, so a file the
-agent changes again comes back unchecked. Discard changes, after a dialog,
+Mark reviewed checks a file off in the list and folds its diff, with a
+Show the diff button to open it again. pitwall remembers the mark per
+worktree and per change, in `gui.json` in the state directory, so the mark
+and the fold last across restarts, and a file the agent changes again
+comes back unchecked and unfolded. Discard changes, after a dialog,
 puts the file back as it is at the merge base with `git restore`, on disk
 and staged, or deletes an untracked file. The header shows the branch, its
 base and the totals, Create pull request, and Open in pager, which runs the
