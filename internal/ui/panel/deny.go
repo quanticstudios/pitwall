@@ -84,15 +84,20 @@ func (t *Transcript) reasonEvents(gtx layout.Context, pending map[string]bool) {
 	}
 }
 
-// Typing reports whether a reason field or a plan's comment field is
-// open and unsent: it holds the
-// keys, so the window's composer leaves them to it.
+// Typing reports whether a reason field, a plan's comment field or a
+// question's Other field is open and unsent: it holds the keys, so the
+// window's composer leaves them to it.
 func (t *Transcript) Typing() bool {
 	if t.plan != nil && t.plan.edit != nil && !t.sent[t.plan.id] {
 		return true
 	}
 	for id := range t.reasons {
 		if !t.sent[id] {
+			return true
+		}
+	}
+	for id, a := range t.asks {
+		if q := a.active; !t.sent[id] && q >= 0 && q < len(a.pick) && q < len(a.opts) && a.pick[q] == len(a.opts[q])-1 {
 			return true
 		}
 	}

@@ -550,9 +550,22 @@ func (d *cdraw) askReview(gtx layout.Context, in session.InputRequest, a *ask) l
 	)
 }
 
+// answerButton is whether a card's footer has a button to press: a
+// one-question single-select card answers on a pick, so it has one only
+// while Other is picked and waits for its text.
+func answerButton(a *ask, qs []session.Question, multiStep bool) bool {
+	if multiStep || len(qs) != 1 || qs[0].Multi {
+		return true
+	}
+	return len(a.pick) > 0 && a.pick[0] == len(qs[0].Options)
+}
+
 // askFooter lays out Back on the left (when past step 0) and a primary
 // Next or Submit button on the right.
 func (d *cdraw) askFooter(gtx layout.Context, a *ask, qs []session.Question, step int, multiStep bool) layout.Dimensions {
+	if !answerButton(a, qs, multiStep) {
+		return layout.Dimensions{}
+	}
 	w := gtx.Constraints.Max.X
 	var leftCall op.CallOp
 	var leftDim layout.Dimensions
