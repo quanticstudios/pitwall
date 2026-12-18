@@ -192,6 +192,28 @@ func TestRevoke(t *testing.T) {
 	}
 }
 
+// TestRevokeIDFirst: an id names its own device even when an older device is
+// named that id, so unpair never revokes another phone.
+func TestRevokeIDFirst(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	pairAt := func(name string, at time.Time) Device {
+		code, err := Pair(dir, name, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, d, err := redeem(dir, code, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	a := pairAt("a", now)
+	pairAt(a.ID, now.Add(-time.Hour)) // older, so listed first
+	if d, err := Revoke(dir, a.ID); err != nil || d.Name != "a" {
+		t.Fatalf("revoked %+v, %v", d, err)
+	}
+}
+
 func TestClean(t *testing.T) {
 	for in, want := range map[string]string{
 		"fix the tests":                   "fix the tests",
