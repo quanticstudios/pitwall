@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,5 +218,46 @@ func TestSearchAllPortTab(t *testing.T) {
 	d.searchAll(context.Background(), proto.SearchAll{Query: "needle"}, func(r proto.SearchAllResult) { got = append(got, r.Matches...) })
 	if len(got) != 1 || got[0].Snippet != "needle in a port tab" {
 		t.Errorf("matches %+v, want the port tab's line", got)
+	}
+}
+
+// gatedSearchPane's search waits up to 2s for gate, then finds line 1.
+type gatedSearchPane struct {
+	*fakePane
+	gate, started chan struct{}
+	timedOut      bool
+}
+
+func (p *gatedSearchPane) Search(string, int) ([]vt.Match, bool) {
+	close(p.started)
+	if p.gate != nil {
+		select {
+		case <-p.gate:
+		case <-time.After(2 * time.Second):
+			p.timedOut = true
+		}
+	}
+	return []vt.Match{{Line: 1}}, false
+}
+
+func (p *gatedSearchPane) Text(vt.Selection) string { return "hit" }
+
+// TestSearchAllPanesTogether: a slow pane's scrollback search does not
+// hold back the next pane's, and the batches still come in tab order.
+func TestSearchAllPanesTogether(t *testing.T) {
+	b := &gatedSearchPane{fakePane: &fakePane{}, started: make(chan struct{})}
+	a := &gatedSearchPane{fakePane: &fakePane{}, started: make(chan struct{}), gate: b.started}
+	d := &Daemon{panes: map[string]Pane{"a": a, "b": b}, st: model.State{Panes: []model.Pane{{ID: "a", WorkspaceID: "w"}, {ID: "b", WorkspaceID: "w"}}}}
+	var order []string
+	d.searchAll(context.Background(), proto.SearchAll{Query: "hit"}, func(r proto.SearchAllResult) {
+		for _, m := range r.Matches {
+			order = append(order, m.Pane)
+		}
+	})
+	if a.timedOut {
+		t.Error("pane b's search waited for pane a's")
+	}
+	if !slices.Equal(order, []string{"a", "b"}) {
+		t.Errorf("matches from %v, want a then b", order)
 	}
 }

@@ -15,6 +15,9 @@ import (
 // tells the user to narrow the query when a source has more matches.
 const searchPerPane = 100
 
+// searchWorkers is how many panes' scrollback one search reads at once.
+const searchWorkers = 8
+
 type searchPane struct {
 	meta model.Pane
 	pane Pane
@@ -42,7 +45,34 @@ func (d *Daemon) searchAll(ctx context.Context, q proto.SearchAll, emit func(pro
 			emit(proto.SearchAllResult{ID: q.ID, Matches: matches})
 		}
 	}
-	for _, p := range panes {
+	// Each scrollback search holds its pane's lock and none other, so the
+	// panes search side by side; their batches still go out in tab order.
+	type found struct {
+		lines []vt.SearchLine
+		more  bool
+		done  chan struct{}
+	}
+	res := make([]found, len(panes))
+	for i := range res {
+		res[i].done = make(chan struct{})
+	}
+	sctx, stop := context.WithCancel(ctx)
+	defer stop() // a search that ends early stops the panes still searching
+	go func() {
+		sem := make(chan struct{}, searchWorkers)
+		for i, p := range panes {
+			select {
+			case sem <- struct{}{}:
+			case <-sctx.Done():
+				return
+			}
+			go func() {
+				defer func() { <-sem; close(res[i].done) }()
+				res[i].lines, res[i].more = searchHistory(sctx, p.pane, q.Query, searchPerPane)
+			}()
+		}
+	}()
+	for i, p := range panes {
 		if ctx.Err() != nil {
 			return
 		}
@@ -50,7 +80,15 @@ func (d *Daemon) searchAll(ctx context.Context, q proto.SearchAll, emit func(pro
 			more = true
 			break
 		}
-		matches, extra := searchHistory(ctx, p.pane, q.Query, min(searchPerPane, maxMatches-total))
+		select {
+		case <-res[i].done:
+		case <-ctx.Done():
+			return
+		}
+		matches, extra := res[i].lines, res[i].more
+		if room := maxMatches - total; len(matches) > room {
+			matches, extra = matches[:room], true
+		}
 		more = more || extra
 		batch := make([]proto.SessionMatch, 0, len(matches))
 		now := time.Now()
@@ -63,6 +101,7 @@ func (d *Daemon) searchAll(ctx context.Context, q proto.SearchAll, emit func(pro
 		total += len(batch)
 		send(batch)
 	}
+	stop()
 	for _, p := range panes {
 		if ctx.Err() != nil {
 			return
