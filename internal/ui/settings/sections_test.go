@@ -99,6 +99,9 @@ func TestConfigSectionRows(t *testing.T) {
 	if s.Chat.Claude || s.Chat.Codex || s.Chat.Antigravity {
 		t.Errorf("chat modes: claude %v codex %v agy %v, want terminal for all", s.Chat.Claude, s.Chat.Codex, s.Chat.Antigravity)
 	}
+	if s.ConflictRadar || s.UpdateScreenPatterns {
+		t.Errorf("after a click each: conflict radar %v, screen pattern updates %v; want both off", s.ConflictRadar, s.UpdateScreenPatterns)
+	}
 	if !s.ArchiveOnMerge || s.KeepTurns != config.DefaultKeepTurns+5 || s.MergeMethod != "rebase" {
 		t.Errorf("git: archive %v keep %d merge %q", s.ArchiveOnMerge, s.KeepTurns, s.MergeMethod)
 	}
@@ -117,5 +120,59 @@ func TestConfigSectionRows(t *testing.T) {
 		if !strings.Contains(string(b), line) {
 			t.Errorf("the edits lost %q:\n%s", line, b)
 		}
+	}
+}
+
+// TestHintPatternsLossyReadOnly: when config.toml holds a hint pattern
+// with a space, or one that does not compile, the row has no field that
+// could save the list back split or short, and the file stays as it was.
+func TestHintPatternsLossyReadOnly(t *testing.T) {
+	for name, list := range map[string]string{
+		"space":   `["foo bar", "ENG-\\d+"]`,
+		"invalid": `["(bad", "ENG-\\d+"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			body := "[terminal]\nhint_patterns = " + list + "\n"
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			d := &pageDriver{size: image.Pt(1000, 9000)}
+			d.p.Show(path)
+			d.p.focusSearch = false
+			s, probs := config.LoadFile(path)
+			d.s = s
+			for _, pr := range probs {
+				d.probs = append(d.probs, pr.String())
+			}
+			d.p.cat = catTerminal
+			d.frame()
+			d.frame()
+			if d.p.lists["terminal.hint_patterns"] != nil {
+				t.Fatal("the hint patterns row has a field that would rewrite the list")
+			}
+			if b, _ := os.ReadFile(path); string(b) != body {
+				t.Fatalf("the file changed:\n%s", b)
+			}
+		})
+	}
+}
+
+// TestKeepTurnsTakesLargeCounts: Checkpoints kept takes 5000, as config
+// does; it has no top limit there.
+func TestKeepTurnsTakesLargeCounts(t *testing.T) {
+	d := newPage(t, 1000, 9000)
+	d.p.cat = catAgents
+	d.frame()
+	f := d.p.fl.nums["git.keep_turns"]
+	if f == nil {
+		t.Fatal("no Checkpoints kept field")
+	}
+	d.r.Source().Execute(key.FocusCmd{Tag: &f.e})
+	d.frame()
+	f.e.SetText("5000")
+	d.key(key.NameReturn)
+	if b, _ := os.ReadFile(d.p.path()); !strings.Contains(string(b), "keep_turns = 5000\n") {
+		t.Fatalf("typing 5000 saved:\n%s\nerror %q", b, d.p.err)
 	}
 }

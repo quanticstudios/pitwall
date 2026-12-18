@@ -24,12 +24,13 @@ import (
 // pageDriver lays out the whole page through a router, as the window
 // does: Keys first, then Layout.
 type pageDriver struct {
-	p    Page
-	r    input.Router
-	ops  op.Ops
-	size image.Point
-	s    config.Settings
-	res  Result
+	p     Page
+	r     input.Router
+	ops   op.Ops
+	size  image.Point
+	s     config.Settings
+	probs []string // config problems, as the window passes them
+	res   Result
 }
 
 func newPage(t *testing.T, w, h int) *pageDriver {
@@ -48,7 +49,7 @@ func (d *pageDriver) frame() {
 	if r := d.p.Keys(gtx); r != None {
 		d.res = r
 	}
-	if r := d.p.Layout(gtx, theme.Dark(), d.s, nil); r != None {
+	if r := d.p.Layout(gtx, theme.Dark(), d.s, d.probs); r != None {
 		d.res = r
 	}
 	d.r.Frame(&d.ops)

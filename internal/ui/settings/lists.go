@@ -2,13 +2,16 @@ package settings
 
 import (
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	gl "gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 // listField is a single-line editor for a string-array key: its items
@@ -87,6 +90,24 @@ func tomlArray(items []string) string {
 		q[i] = config.Quote(it)
 	}
 	return "[" + strings.Join(q, ", ") + "]"
+}
+
+// hintPatterns is the hint patterns field, or a note to edit config.toml
+// when the field would lose patterns: it splits at spaces, and the
+// settings keep only the patterns that compile, so saving any edit would
+// split one with a space and drop one that does not compile.
+func (p *Page) hintPatterns() gl.Widget {
+	srcs := patternSources(p.s.HintPatterns)
+	lossy := slices.ContainsFunc(srcs, func(s string) bool { return strings.ContainsFunc(s, unicode.IsSpace) }) ||
+		slices.ContainsFunc(p.probs, func(pr string) bool { return strings.Contains(pr, " terminal.hint_patterns[") })
+	if !lossy {
+		return p.listField("terminal", "hint_patterns", srcs, true, checkPattern, `ENG-\d+`, 260)
+	}
+	return func(gtx gl.Context) gl.Dimensions {
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(260))
+		return p.para(gtx, p.th.UIFont, p.th.Sp(theme.Small), p.th.Muted,
+			"A pattern has a space or does not compile, so edit hint_patterns in config.toml.")
+	}
 }
 
 // patternSources are compiled patterns' own text.

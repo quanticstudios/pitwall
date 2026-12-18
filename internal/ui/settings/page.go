@@ -1463,7 +1463,7 @@ func (p *Page) terminal() []section {
 		{label: "Open paths with", desc: "The command that opens a path in a popup, such as bat --paging=always; the path goes last. Empty uses the desktop opener.", extra: "open_path popup viewer pager bat",
 			control: p.listField("terminal", "open_path", p.s.OpenPath, false, nil, "Desktop opener", 260)},
 		{label: "Hint patterns", desc: "More patterns for hints mode, as Go regular expressions separated by spaces; write a space in one as \\s. A group labels its text. They win over the built-in ones.", extra: "hint_patterns hints regex regexp ticket",
-			control: p.listField("terminal", "hint_patterns", patternSources(p.s.HintPatterns), true, checkPattern, `ENG-\d+`, 260)},
+			control: p.hintPatterns()},
 		{label: "Colors", desc: "From the theme. Set them under [theme.terminal] in config.toml, or in a custom theme.", extra: "palette ansi colour",
 			control: p.palette},
 	}}}, p.machines()...)
@@ -1604,7 +1604,7 @@ func (p *Page) agents() []section {
 		{label: "Conflict radar", desc: "Mark tabs on different branches of one repository that change the same files: amber, or red when merging them would conflict.", extra: "git conflict_radar overlap files branches",
 			control: p.toggle("git", "conflict_radar", p.s.ConflictRadar)},
 		{label: "Checkpoints kept", desc: "File checkpoints each tab keeps for rewinding; 0 keeps every turn until the tab closes.", extra: "git keep_turns rewind checkpoint undo",
-			control: p.stepper("Checkpoints kept", "git", "keep_turns", float64(p.s.KeepTurns), 0, 1000, 5, config.DefaultKeepTurns)},
+			control: p.stepper("Checkpoints kept", "git", "keep_turns", float64(p.s.KeepTurns), 0, 1_000_000, 5, config.DefaultKeepTurns)},
 	}}}
 }
 
