@@ -55,7 +55,7 @@ func TestPaneMenu(t *testing.T) {
 			case "escape":
 				r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
 			default:
-				at := f32.Pt(150, 100+4+4*32+16) // the fifth row, the editor's
+				at := f32.Pt(150, 100+4+3*32+16) // the fourth row, the editor's
 				if action == "outside" {
 					at = f32.Pt(20, 20)
 				}
@@ -164,17 +164,19 @@ func TestPaneMenuAndHints(t *testing.T) {
 
 // TestPaneMenuArrowSelection verifies Up/Down arrow selection with Add to
 // chat first and Open scrollback in editor last, so Enter activates the
-// selected row.
+// selected row, and that no row is picked until an arrow picks one: an
+// Enter right after the right-click runs nothing.
 func TestPaneMenuArrowSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		keys     []key.Name
 		wantEdit bool
+		wantOpen bool
 	}{
-		{"default-row-0-add-to-chat", []key.Name{key.NameReturn}, false},
-		{"down-selects-copy", []key.Name{key.NameDownArrow, key.NameReturn}, false},
-		{"down-up-returns-to-add", []key.Name{key.NameDownArrow, key.NameUpArrow, key.NameReturn}, false},
-		{"up-wraps-to-edit", []key.Name{key.NameUpArrow, key.NameReturn}, true},
+		{"enter-runs-nothing", []key.Name{key.NameReturn}, false, true},
+		{"down-selects-add", []key.Name{key.NameDownArrow, key.NameReturn}, false, false},
+		{"down-down-up-returns-to-add", []key.Name{key.NameDownArrow, key.NameDownArrow, key.NameUpArrow, key.NameReturn}, false, false},
+		{"up-selects-edit", []key.Name{key.NameUpArrow, key.NameReturn}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, u, frame, queue := formWindow(t)
@@ -210,8 +212,8 @@ func TestPaneMenuArrowSelection(t *testing.T) {
 			for _, k := range tc.keys {
 				queue(key.Event{Name: k, State: key.Press})
 			}
-			if u.paneMenu.pane != "" {
-				t.Fatalf("menu stayed open: %q", u.paneMenu.pane)
+			if open := u.paneMenu.pane != ""; open != tc.wantOpen {
+				t.Fatalf("menu open = %v, want %v", open, tc.wantOpen)
 			}
 			gotEdit := len(sentOf[proto.EditScrollback](b)) > 0
 			if gotEdit != tc.wantEdit {
@@ -222,10 +224,10 @@ func TestPaneMenuArrowSelection(t *testing.T) {
 }
 
 // TestPaneMenuRows: with nothing selected and no link under the click the
-// menu has Paste, Select all, Find, Clear and the editor; Clear clears the
-// pane and Find opens the find bar on it.
+// menu has Paste, Select all, Find and the editor, and no Clear, which
+// can't be undone; Find opens the find bar on the pane.
 func TestPaneMenuRows(t *testing.T) {
-	b, u, frame, queue := formWindow(t)
+	_, u, frame, queue := formWindow(t)
 	pane := u.nav.focused()
 	open := func() {
 		u.paneMenu.close()
@@ -238,20 +240,15 @@ func TestPaneMenuRows(t *testing.T) {
 	for _, r := range u.paneMenu.rows {
 		labels = append(labels, r.label)
 	}
-	if want := []string{"Paste", "Select all", "Find", "Clear", "Open scrollback in editor"}; !slices.Equal(labels, want) {
+	if want := []string{"Paste", "Select all", "Find", "Open scrollback in editor"}; !slices.Equal(labels, want) {
 		t.Fatalf("rows %q, want %q", labels, want)
 	}
-	down := func(n int) {
-		for range n {
+	down := func(n int) { // picks row n and runs it
+		for range n + 1 {
 			queue(key.Event{Name: key.NameDownArrow, State: key.Press})
 		}
 		queue(key.Event{Name: key.NameReturn, State: key.Press})
 	}
-	down(3)
-	if got := sentOf[proto.ClearPane](b); len(got) != 1 || got[0].Pane != pane {
-		t.Fatalf("Clear sent %+v", got)
-	}
-	open()
 	down(2)
 	if u.find.pane != pane {
 		t.Fatalf("Find opened the bar on %q, want %q", u.find.pane, pane)

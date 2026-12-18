@@ -37,6 +37,8 @@ type scrollBar struct {
 	pill      image.Rectangle // the jump-to-bottom pill; empty while hidden
 	pillN     int             // the line count its image shows
 	pillLabel string          // and its text
+	labels    [2]string       // the long and short labels for labelsN lines
+	labelsN   int
 	pillImg   *image.RGBA
 	pillOp    paint.ImageOp
 }
@@ -137,15 +139,19 @@ func (v *View) scrollbar(gtx layout.Context, size image.Point, rows int) {
 func (v *View) drawPill(gtx layout.Context, size image.Point) {
 	b := &v.bar
 	cw, ch := v.cell.X, v.cell.Y
-	lines := "lines"
-	if v.scrollOff == 1 {
-		lines = "line"
+	if b.labels[0] == "" || b.labelsN != v.scrollOff {
+		lines := "lines"
+		if v.scrollOff == 1 {
+			lines = "line"
+		}
+		b.labels = [2]string{fmt.Sprintf("%d %s up · Jump to bottom ↓", v.scrollOff, lines), fmt.Sprintf("%d up ↓", v.scrollOff)}
+		b.labelsN = v.scrollOff
 	}
 	padX, padY, in, right := cw, ch/4, gtx.Dp(12), gtx.Dp(16)
 	h := ch + 2*padY
 	var label string
 	var n, w int
-	for _, l := range []string{fmt.Sprintf("%d %s up · Jump to bottom ↓", v.scrollOff, lines), fmt.Sprintf("%d up ↓", v.scrollOff)} {
+	for _, l := range b.labels {
 		label, n = l, len([]rune(l))
 		if w = n*cw + 2*padX; w+in+right <= size.X {
 			break

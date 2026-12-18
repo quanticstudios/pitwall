@@ -636,6 +636,18 @@ func TestPaneKeys(t *testing.T) {
 	}
 }
 
+// TestShiftHomeEndUnbound: no preset takes Shift+Home or Shift+End, which
+// vim, readline and the agents' text boxes use to select.
+func TestShiftHomeEndUnbound(t *testing.T) {
+	for _, p := range Presets {
+		for _, n := range []key.Name{key.NameHome, key.NameEnd} {
+			if a := Preset(p).Action(key.Event{Name: n, Modifiers: key.ModShift}); a != "" {
+				t.Errorf("%s binds Shift+%s to %s", p, n, a)
+			}
+		}
+	}
+}
+
 // TestHintPatterns checks hint_patterns compiles each pattern, drops one
 // that does not compile with a problem, and that the hints keys are bound.
 func TestHintPatterns(t *testing.T) {

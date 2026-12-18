@@ -2,12 +2,15 @@ package term
 
 import (
 	"image"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
@@ -95,11 +98,20 @@ func TestScrollbarPointer(t *testing.T) {
 	}
 }
 
-// TestScrollEnds: Shift+Home scrolls to the oldest line and Shift+End to
-// the live screen, and neither reaches the program.
+// TestScrollEnds: unbound, as in every preset, Shift+Home and Shift+End
+// reach the program; bound, they scroll to the oldest line and the live
+// screen, and the program gets nothing.
 func TestScrollEnds(t *testing.T) {
-	p := newPane(t)
 	g := grid("x")
+	p := newPane(t)
+	for _, n := range []key.Name{key.NameHome, key.NameEnd} {
+		if in := p.frame(g, key.Event{Name: n, Modifiers: key.ModShift, State: key.Press}); in == "" || p.v.ScrollDelta() != 0 {
+			t.Errorf("unbound Shift+%s: scrolled, program got %q", n, in)
+		}
+	}
+	s, _ := config.LoadFile(writeFile(t, "[keys]\nscroll_to_top = \"Shift+Home\"\nscroll_to_bottom = \"Shift+End\"\n"))
+	p = newPane(t)
+	p.v.Keys = s.Keys
 	for _, tc := range []struct {
 		name key.Name
 		want int
@@ -108,5 +120,32 @@ func TestScrollEnds(t *testing.T) {
 		if d := p.v.ScrollDelta(); d != tc.want || in != "" {
 			t.Errorf("Shift+%s: scrolled %d, program got %q", tc.name, d, in)
 		}
+	}
+}
+
+// writeFile writes body to a config.toml in a temporary folder.
+func writeFile(t *testing.T, body string) string {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestPillAllocs: a frame scrolled back allocates no more than one at the
+// live screen; the pill builds its labels only when the count changes.
+func TestPillAllocs(t *testing.T) {
+	var v View
+	th, g := testTheme(), grid("x")
+	gtx := testContext(image.Pt(400, 300))
+	allocs := func(off int) float64 {
+		v.SetScroll(off, 100, 1000)
+		return testing.AllocsPerRun(20, func() {
+			gtx.Ops.Reset()
+			v.Layout(gtx, th, g, vt.Modes{}, true)
+		})
+	}
+	if live, back := allocs(0), allocs(40); back > live || v.bar.pill.Empty() {
+		t.Errorf("allocs per frame: %v scrolled back, %v at the live screen; pill %v", back, live, v.bar.pill)
 	}
 }

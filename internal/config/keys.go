@@ -194,7 +194,6 @@ var presets = map[string]struct {
 			"new_task":         {"Ctrl+Shift+A"},
 			"pane_prefix":      {"Ctrl+P"},
 			"session_switcher": {"Alt+S"}, "session_next": {"Alt+]"}, "session_prev": {"Alt+["},
-			"scroll_to_top": {"Shift+Home"}, "scroll_to_bottom": {"Shift+End"},
 		},
 	},
 	"conventional": {
@@ -228,7 +227,6 @@ var presets = map[string]struct {
 			"new_task":         {"Ctrl+Shift+A"},
 			"session_switcher": {"Ctrl+Shift+S"}, "session_new": {"Ctrl+Shift+N"},
 			"session_next": {"Ctrl+Shift+]"}, "session_prev": {"Ctrl+Shift+["},
-			"scroll_to_top": {"Shift+Home"}, "scroll_to_bottom": {"Shift+End"},
 		},
 	},
 	// mac is conventional with its Ctrl+Shift keys on Cmd (Super), and
@@ -266,7 +264,6 @@ var presets = map[string]struct {
 			"new_task":         {"Super+Shift+A"},
 			"session_switcher": {"Super+S"}, "session_new": {"Super+N"},
 			"session_next": {"Super+]"}, "session_prev": {"Super+["},
-			"scroll_to_top": {"Shift+Home"}, "scroll_to_bottom": {"Shift+End"},
 		},
 	},
 }

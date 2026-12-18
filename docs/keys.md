@@ -60,6 +60,11 @@ alternate screen, such as vim or an agent TUI, it does nothing. It is unbound
 in every preset; bind it under `[keys]` or run **Clear pane** from the command
 palette.
 
+`scroll_to_top` and `scroll_to_bottom` scroll the focused pane to the oldest
+line of its scrollback or back to the live screen. Both are unbound in every
+preset, so Shift+Home and Shift+End keep reaching the program; bind them under
+`[keys]`, for example `scroll_to_top = "Shift+Home"`.
+
 `show_machine_load` and `hide_machine_load` set `[sidebar] machine_load` to
 `"always"` or `"off"`. Both are unbound in every preset; bind them under
 `[keys]` or run **Show machine load** and **Hide machine load** from the
@@ -123,7 +128,6 @@ conventional:
 | Ctrl+Shift+X                            | Copy mode: select and copy with the keyboard              |
 | Ctrl+Backspace                          | Delete the word before the cursor (sends Ctrl+W)          |
 | Shift+PageUp / Shift+PageDown           | Scroll back / forward one page                            |
-| Shift+Home / Shift+End                  | Scroll to the oldest line / the live screen               |
 | Ctrl+Shift+F                            | Find in the pane's scrollback                             |
 | Ctrl+Shift+I                            | Insert file paths at the cursor                           |
 | Ctrl+Shift+G                            | Hints: label URLs, paths, hashes, #numbers and IPs to copy or open |
@@ -196,7 +200,6 @@ aide:
 | Ctrl+Shift+X                      | Copy mode                                      |
 | Ctrl+Backspace                    | Delete the word before the cursor (sends Ctrl+W) |
 | Shift+PageUp / Shift+PageDown     | Scroll back / forward one page                 |
-| Shift+Home / Shift+End            | Scroll to the oldest line / the live screen    |
 | Ctrl+Shift+F                      | Find in the pane's scrollback                  |
 | Ctrl+Shift+I                      | Insert file paths at the cursor                |
 | Ctrl+Shift+G                      | Hints in the focused pane                      |
@@ -239,7 +242,6 @@ mac:
 | Ctrl+V in Claude Code or Codex          | Paste text or an image, as Cmd+V does there               |
 | Cmd+Shift+X                             | Copy mode                                                 |
 | Shift+PageUp / Shift+PageDown           | Scroll back / forward one page                            |
-| Shift+Home / Shift+End                  | Scroll to the oldest line / the live screen               |
 | Cmd+F                                   | Find in the pane's scrollback                             |
 | Cmd+Shift+I                             | Insert file paths at the cursor                           |
 | Cmd+Shift+G                             | Hints in the focused pane                                 |

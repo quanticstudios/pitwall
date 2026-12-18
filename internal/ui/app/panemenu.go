@@ -24,13 +24,15 @@ type paneMenu struct {
 	at      image.Point
 	outside int
 	// The rows' buttons. edit and add are the original two.
-	edit, add, openLink, copyLink, copy, paste, all, find, clear widget.Clickable
-	sel                                                          int
-	requested, focused                                           bool
-	rows                                                         []menuRow // scratch, rebuilt each frame
+	edit, add, openLink, copyLink, copy, paste, all, find widget.Clickable
+	// sel is the row the arrows picked, -1 until they pick one, so an Enter
+	// right after the menu opens runs nothing.
+	sel                int
+	requested, focused bool
+	rows               []menuRow // scratch, rebuilt each frame
 }
 
-func (m *paneMenu) close() { m.pane, m.sel, m.requested, m.focused = "", 0, false, false }
+func (m *paneMenu) close() { m.pane, m.sel, m.requested, m.focused = "", -1, false, false }
 
 // menuRow is one row of the pane menu: its button, a lucide icon path, its
 // label and what it does.
@@ -43,8 +45,8 @@ type menuRow struct {
 
 // paneMenuRows lists the menu for a pane: Add to chat first when the
 // selection can go to a chat, as T3 Code's terminal menu has it; the link
-// right-clicked; Copy while text is selected; then Paste, Select all,
-// Find, Clear and the editor.
+// right-clicked; Copy while text is selected; then Paste, Select all, Find
+// and the editor. Clear, which can't be undone, stays in the palette.
 func (u *ui) paneMenuRows(gtx gl.Context, st *model.State, rows []menuRow) []menuRow {
 	m := &u.paneMenu
 	id := m.pane
@@ -77,7 +79,6 @@ func (u *ui) paneMenuRows(gtx gl.Context, st *model.State, rows []menuRow) []men
 			u.nav.setFocus(id)
 			u.openFind()
 		}},
-		menuRow{&m.clear, icEraser, "Clear", func() { u.send(proto.ClearPane{Pane: id}) }},
 		menuRow{&m.edit, icPencilRow, "Open scrollback in editor", func() { u.editScrollback(st, id) }},
 	)
 }
@@ -93,8 +94,8 @@ func (u *ui) layoutPaneMenu(gtx gl.Context, st *model.State) {
 	}
 	m.rows = u.paneMenuRows(gtx, st, m.rows[:0])
 	n := len(m.rows)
-	if m.sel < 0 || m.sel >= n {
-		m.sel = 0
+	if m.sel >= n {
+		m.sel = -1
 	}
 	if !m.requested {
 		gtx.Execute(key.FocusCmd{Tag: m})
@@ -131,12 +132,15 @@ func (u *ui) layoutPaneMenu(gtx gl.Context, st *model.State) {
 			}
 			switch e.Name {
 			case key.NameUpArrow:
-				m.sel = (m.sel + n - 1) % n
+				m.sel = (max(m.sel, 0) + n - 1) % n // from none, the last row
 				continue
 			case key.NameDownArrow:
 				m.sel = (m.sel + 1) % n
 				continue
 			case key.NameReturn, key.NameEnter:
+				if m.sel < 0 {
+					continue
+				}
 				activate(m.sel)
 				return
 			}
@@ -208,7 +212,6 @@ const (
 	icPaste        = "M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"
 	icSelectAll    = "M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8h8M7 12h10M7 16h6"
 	icFindRow      = "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16zM21 21l-4.3-4.3"
-	icEraser       = "m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21M22 21H7M5 11l9 9"
 	icPencilRow    = "M21.17 6.81a2.83 2.83 0 0 0-4-4L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5zM15 5l4 4"
 )
 
