@@ -206,10 +206,11 @@ func TestStateColors(t *testing.T) {
 	th := &theme.Theme{Sidebar: theme.Hex("#08090c"), Red: theme.Hex("#ff6b6b"), Yellow: theme.Hex("#ffc533"),
 		Blue: theme.Hex("#57c1ff"), Purple: theme.Hex("#bd93ff"), Green: theme.Hex("#59d499"),
 		Primary: theme.Hex("#2997ff"), SurfaceSecondary: theme.Hex("#1c1f26")}
+	th.StatePROpen = theme.Hex("#4fbf88")
 	for s, want := range map[model.AgentState]any{
 		model.StateError: th.Red, model.StatePendingApproval: th.Yellow, model.StateAwaitingInput: th.Yellow,
 		model.StateWorking: th.Blue, model.StateConnecting: th.Blue, model.StateWatching: th.Blue, model.StatePlanReady: th.Purple,
-		model.StateCompleted: th.Green, model.StateTerminalRunning: th.Green,
+		model.StateCompleted: th.Green, model.StateTerminalRunning: th.Green, model.StatePROpen: th.StatePROpen,
 	} {
 		if got := StateColor(th, s); got != want {
 			t.Errorf("StateColor(%s) = %v, want %v", s, got, want)
@@ -463,6 +464,35 @@ func TestHrowDropsOpt(t *testing.T) {
 	gtx := layout.Context{Ops: new(op.Ops), Constraints: layout.Constraints{Max: image.Pt(60, 10)}}
 	if got := hrowFit(gtx, 10, 0, item{w: box(30)}, item{opt: true, w: squeeze}).Size.X; got != 30 {
 		t.Errorf("width %d, want 30: the squeezed opt dropped", got)
+	}
+}
+
+// A shrink item with a min keeps that much before the opt items get room,
+// so a branch name is cut, never crushed away by the chips after it.
+func TestHrowShrinkMin(t *testing.T) {
+	box := func(w int) layout.Widget {
+		return func(layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(w, 10)} }
+	}
+	var got int
+	branch := func(gtx layout.Context) layout.Dimensions {
+		got = min(120, gtx.Constraints.Max.X)
+		return layout.Dimensions{Size: image.Pt(got, 10)}
+	}
+	gtx := layout.Context{Ops: new(op.Ops), Constraints: layout.Constraints{Max: image.Pt(100, 10)}}
+	// Without the min the two chips take all 100px and the branch none.
+	hrowFit(gtx, 10, 0, item{shrink: true, min: 40, w: branch}, item{opt: true, w: box(50)}, item{opt: true, w: box(50)})
+	if got != 50 {
+		t.Errorf("branch %d wide, want 50 with one chip dropped", got)
+	}
+	hrowFit(gtx, 10, 0, item{shrink: true, w: branch}, item{opt: true, w: box(50)}, item{opt: true, w: box(50)})
+	if got != 0 {
+		t.Errorf("branch without a min %d wide, want 0", got)
+	}
+	short := func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(min(20, gtx.Constraints.Max.X), 10)}
+	}
+	if w := hrowFit(gtx, 10, 0, item{shrink: true, min: 40, w: short}, item{opt: true, w: box(80)}).Size.X; w != 100 {
+		t.Errorf("a short branch reserved more than itself: row %d, want 100", w)
 	}
 }
 

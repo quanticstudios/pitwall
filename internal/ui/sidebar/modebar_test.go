@@ -16,6 +16,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/board"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -141,6 +142,42 @@ func TestModeBarBlockedBadge(t *testing.T) {
 		if got := render(); !slices.Contains(got, "Tree") || !slices.Contains(got, "Inbox") || !slices.Contains(got, "4") {
 			t.Fatalf("inbox=%v with 4 blocked: labels=%q, want Tree, Inbox, and badge 4", inbox, got)
 		}
+	}
+
+	// Snoozing a blocked tab and settling another drop both from the count.
+	// A blocked worker under a snoozed parent counts only with its own row
+	// (SeparateWorkers), as on the board; folded into the parent's row, the
+	// default, it is put away with it and the Inbox shows no row for it.
+	for i := range st.Workspaces {
+		switch st.Workspaces[i].ID {
+		case "w-input":
+			st.Workspaces[i].SnoozedUntil = now.Add(time.Hour)
+		case "w-plan":
+			st.Workspaces[i].Settled = now
+		case "w-work":
+			st.Workspaces[i].SnoozedUntil = now.Add(time.Hour)
+		}
+	}
+	for _, inbox := range []bool{false, true} {
+		s.Inbox = inbox
+		for _, separate := range []bool{false, true} {
+			s.SeparateWorkers = separate
+			want := 1
+			if separate {
+				want = 2
+			}
+			if n := blockedCount(s.sessionView(layout.Context{Now: now}, th, &st, "s1", "w-work")); n != want {
+				t.Fatalf("inbox=%v separate=%v, one snoozed, one settled, one under a snoozed parent: blockedCount = %d, want %d", inbox, separate, n, want)
+			}
+		}
+	}
+	s.SeparateWorkers = false
+	// The board, which shows every worker on its own card, counts as
+	// SeparateWorkers does, less w-err: it puts errors under Failed.
+	s1 := st
+	s1.Workspaces = slices.DeleteFunc(slices.Clone(st.Workspaces), func(w model.Workspace) bool { return w.SessionID != "s1" })
+	if n := board.NeedCount(&s1, nil, now); n != 1 {
+		t.Fatalf("board.NeedCount = %d for the same tabs, want 1: the worker under the snoozed parent", n)
 	}
 
 	// Verify chip contrast across every built-in theme on both active and inactive segment fills.

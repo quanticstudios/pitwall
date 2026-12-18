@@ -24,6 +24,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/board"
 	"github.com/quanticstudios/pitwall/internal/ui/fleet"
 	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/panel"
@@ -73,6 +74,14 @@ func fleetWindow(t *testing.T, router ...**input.Router) (*ui, *FakeFleet, func(
 		}
 		return s
 	}, frame, func(tag any) bool { return r.Source().Focused(tag) }
+}
+
+// armAnswers runs frames, 16ms apart, until a worker's ask has shown for
+// board.Arming and its answers take keys.
+func armAnswers(frame func()) {
+	for range int(board.Arming/(16*time.Millisecond)) + 2 {
+		frame()
+	}
 }
 
 // paneHasKeys reports whether the focused pane's terminal holds the
@@ -171,7 +180,7 @@ func TestFleetFindTakesFocus(t *testing.T) {
 }
 
 func TestFleetApprovalShortcuts(t *testing.T) {
-	u, b, keys, _, _ := fleetWindow(t)
+	u, b, keys, frame, _ := fleetWindow(t)
 	for i := range b.st.Activities {
 		a := &b.st.Activities[i]
 		if a.WorkspaceID == "orch" || a.WorkspaceID == "w3" {
@@ -181,6 +190,7 @@ func TestFleetApprovalShortcuts(t *testing.T) {
 	keys(press("F", ctrlAlt), press("Y", key.ModCtrl|key.ModShift))
 	u.fleet.view.Selected = "w3"
 	keys(press("D", key.ModCtrl|key.ModShift)) // The inspector has not drawn the selection yet.
+	armAnswers(frame)
 	keys(press("Y", key.ModCtrl|key.ModShift), press("D", key.ModCtrl|key.ModShift))
 	var answers []proto.Answer
 	for _, m := range b.Sent() {
@@ -194,8 +204,8 @@ func TestFleetApprovalShortcuts(t *testing.T) {
 }
 
 // TestFleetEscPeekThenFleet: Space peeks at the selected worker over the
-// map, Esc closes the peek and leaves Fleet, a second Esc closes Fleet
-// and the keyboard is the pane's again.
+// map, Esc closes the peek and leaves Fleet, a second Esc closes the
+// inspector, a third closes Fleet and the keyboard is the pane's again.
 func TestFleetEscPeekThenFleet(t *testing.T) {
 	u, _, keys, _, focused := fleetWindow(t)
 	u.fleet.view.Selected = "w3"
@@ -208,8 +218,12 @@ func TestFleetEscPeekThenFleet(t *testing.T) {
 		t.Fatalf("first Esc: peek %q, fleet %v; want the peek closed, Fleet open", u.nav.peek, u.fleet.on)
 	}
 	keys(press(key.NameEscape, 0))
+	if u.fleet.view.Selected != "" || !u.fleet.on {
+		t.Fatalf("second Esc: selected %q, fleet %v; want the inspector closed, Fleet open", u.fleet.view.Selected, u.fleet.on)
+	}
+	keys(press(key.NameEscape, 0))
 	if u.fleet.on {
-		t.Fatal("second Esc left Fleet open")
+		t.Fatal("third Esc left Fleet open")
 	}
 	if !paneHasKeys(u, focused) {
 		t.Fatal("after Fleet closed the pane did not get the keyboard back")
@@ -1015,10 +1029,11 @@ func TestFleetSwitchRedraws(t *testing.T) {
 	}
 }
 
-// TestFleetKeyAnswersNewSelection: y and d answer a worker selected the
-// frame before, against the options of the frame they arrive in.
+// TestFleetKeyAnswersNewSelection: y and d answer a worker selected
+// before, once its ask has armed, against the options of the frame they
+// arrive in.
 func TestFleetKeyAnswersNewSelection(t *testing.T) {
-	u, b, keys, _, _ := fleetWindow(t)
+	u, b, keys, frame, _ := fleetWindow(t)
 	for i := range b.st.Activities {
 		if a := &b.st.Activities[i]; a.WorkspaceID == "w3" || a.WorkspaceID == "w5" {
 			a.State, a.Detail, a.Options = model.StatePendingApproval, "Allow bash?", nil
@@ -1030,8 +1045,10 @@ func TestFleetKeyAnswersNewSelection(t *testing.T) {
 		t.Fatalf("mode %v, want Triage", u.fleet.view.Mode)
 	}
 	u.fleet.view.Selected = "w3"
+	armAnswers(frame)
 	keys(press("Y", 0))
 	u.fleet.view.Selected = "w5"
+	armAnswers(frame)
 	keys(press("D", 0))
 	var answers []proto.Answer
 	for _, m := range b.Sent() {

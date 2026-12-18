@@ -114,7 +114,7 @@ func checkText(s model.CheckState) string {
 func PRChip(gtx layout.Context, th *theme.Theme, pr model.PR, base color.NRGBA) layout.Dimensions {
 	col := PRColor(th, pr)
 	bg := theme.Mix(base, col, 0.14)
-	h := gtx.Dp(16.5) // a pill's height
+	h := th.Dp(gtx.Metric, 16.5) // a pill's height
 	m := op.Record(gtx.Ops)
 	gtx.Constraints.Min = image.Point{}
 	gtx.Constraints.Max.Y = h

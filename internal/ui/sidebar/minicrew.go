@@ -21,14 +21,14 @@ import (
 )
 
 // LaneColor is the mark color of a Crew lane in state st, its worker in
-// WorkRail group g: amber waits on you, red is stuck, blue moves, purple
-// has a PR open, green merged, soft green done, muted idle.
+// WorkRail group g: amber waits on you, red is stuck, blue moves, then
+// the PR colors every view shares: StatePROpen, StateMerged, StateDone.
 func LaneColor(th *theme.Theme, st model.LaneState, g model.WorkGroup) color.NRGBA {
 	switch st {
 	case model.LanePROpen:
-		return th.Purple
+		return th.StatePROpen
 	case model.LaneMerged:
-		return th.Green
+		return th.StateMerged
 	case model.LaneDone:
 		return th.StateDone
 	case model.LaneIdle:
@@ -75,15 +75,15 @@ func LaneSegment(gtx layout.Context, th *theme.Theme, r image.Rectangle, rad int
 	case model.LaneWorking:
 		col = theme.Mix(bg, th.Blue, 0.55)
 	case model.LanePROpen:
-		col = theme.Mix(bg, th.Purple, 0.60)
+		col = th.StatePROpen
 	case model.LaneNeedsYou:
 		col = theme.Mix(bg, th.Yellow, 0.80)
 	case model.LaneFailed:
 		col = theme.Mix(bg, th.Red, 0.70)
 	case model.LaneDone:
-		col = theme.Mix(bg, th.Green, 0.55)
+		col = th.StateDone
 	case model.LaneMerged:
-		col = th.Green
+		col = th.StateMerged
 	default:
 		col = theme.Mix(bg, th.Muted, 0.45)
 	}

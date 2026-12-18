@@ -10,6 +10,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+
+	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 // Elevation levels: a hover card, a menu or popover, a dialog or overlay.
@@ -36,18 +38,30 @@ var shadows = [...]struct {
 // Shadow draws the shadow of a surface at rect with corner radius r at
 // elevation level, under where the surface goes.
 func Shadow(gtx layout.Context, rect image.Rectangle, r, level int) {
+	shadow(gtx, rect, r, level, 1)
+}
+
+// lightShadow scales a shadow's alpha under a light surface, where the
+// dark theme's would read as a smudge.
+const lightShadow = 0.5
+
+func shadow(gtx layout.Context, rect image.Rectangle, r, level int, scale float32) {
 	s := shadows[min(max(level, Raised), Modal)]
 	at := rect.Add(image.Pt(0, gtx.Dp(s.drop)))
 	for _, l := range s.layers {
 		g := gtx.Dp(l.spread)
-		paint.FillShape(gtx.Ops, color.NRGBA{A: l.alpha}, clip.UniformRRect(at.Inset(-g), r+g).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, color.NRGBA{A: uint8(float32(l.alpha) * scale)}, clip.UniformRRect(at.Inset(-g), r+g).Op(gtx.Ops))
 	}
 }
 
-// Surface draws a floating surface at rect: its shadow, a 1px ring and the
-// fill.
+// Surface draws a floating surface at rect: its shadow, lighter under a
+// light fill, a 1px ring and the fill.
 func Surface(gtx layout.Context, rect image.Rectangle, r, level int, ring, fill color.NRGBA) {
-	Shadow(gtx, rect, r, level)
+	scale := float32(1)
+	if theme.Light(fill) {
+		scale = lightShadow
+	}
+	shadow(gtx, rect, r, level, scale)
 	paint.FillShape(gtx.Ops, ring, clip.UniformRRect(rect, r).Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, fill, clip.UniformRRect(rect.Inset(1), max(r-1, 0)).Op(gtx.Ops))
 }

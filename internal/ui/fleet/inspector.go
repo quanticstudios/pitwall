@@ -32,6 +32,7 @@ import (
 // messages, and the presets it can be respawned as.
 type Inspect struct {
 	Question    string        // "" for none
+	AskedAt     time.Time     // when the ask came: its activity's UpdatedAt; a new one re-arms the answers
 	Options     []crew.Option // crew.QuestionOptions for the worker
 	Feedback    string        // a sent answer's note, such as "sending…"
 	FeedbackErr bool
@@ -95,6 +96,7 @@ const (
 // inspector is the inspector's state between frames.
 type inspector struct {
 	show, peek, respawn widget.Clickable
+	close               widget.Clickable // the × in the head
 	yes, no             widget.Clickable
 	opts                []widget.Clickable
 	rows                []widget.Clickable
@@ -117,17 +119,27 @@ func InspectorWidth(gtx layout.Context, w int) int {
 func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *graph.Lane, base string, r image.Rectangle) (Act, bool) {
 	in := &v.insp
 	// The buttons clicked were drawn for the lane shown last frame.
-	act := v.triageClicks(gtx, f, l, in.lane != l.ID)
+	stale := in.lane != l.ID
+	act := v.triageClicks(gtx, f, l, stale)
 	act.Lane = l.ID
-	if in.lane != l.ID {
+	if stale {
 		in.lane, in.pick, in.open = l.ID, "", false
 		in.list.Position = layout.Position{}
 	}
 	for in.show.Clicked(gtx) {
-		act.Kind = ActShow
+		if !stale {
+			act.Kind = ActShow
+		}
 	}
 	for in.peek.Clicked(gtx) {
-		act.Kind = ActPeek
+		if !stale {
+			act.Kind = ActPeek
+		}
+	}
+	for in.close.Clicked(gtx) {
+		if !stale {
+			v.closeInspector()
+		}
 	}
 	for in.respawn.Clicked(gtx) {
 		in.open, in.pick = !in.open, ""
@@ -151,7 +163,7 @@ func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *gr
 	}
 	for i, o := range f.Inspect.Options {
 		for in.opts[i].Clicked(gtx) {
-			if !o.Disabled {
+			if !o.Disabled && !stale && v.armed {
 				act.Kind, act.Option = ActAnswer, i
 			}
 		}
@@ -172,7 +184,7 @@ func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *gr
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				in.list.Axis = layout.Vertical
 				var secs []layout.Widget
-				secs, questionRow = inspSections(th, f, l, base, in)
+				secs, questionRow = inspSections(th, f, l, base, in, v.armed)
 				if b := v.triageBlock(th, f, l); b != nil {
 					at := 2
 					if l.Title != "" {
@@ -230,7 +242,7 @@ func (v *View) drawInspector(gtx layout.Context, th *theme.Theme, f Frame, l *gr
 // inspSections are the inspector's blocks top to bottom: head, title, meter,
 // question (if open), cast (for named/staged lanes), messages, crew, and facts.
 // It also returns the section index of the question block, or -1 if absent.
-func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *inspector) ([]layout.Widget, int) {
+func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *inspector, armed bool) ([]layout.Widget, int) {
 	var out []layout.Widget
 	questionRow := -1
 	out = append(out, func(gtx layout.Context) layout.Dimensions {
@@ -250,6 +262,11 @@ func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *insp
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return statePill(gtx, th, l, clockDelta(gtx.Now, f.Now))
 			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return kit.IconButton(gtx, th, &in.close, kit.Ghost, kit.Small, crossIcon)
+				})
+			}),
 		)
 	})
 	if l.Title != "" {
@@ -258,7 +275,7 @@ func inspSections(th *theme.Theme, f Frame, l *graph.Lane, base string, in *insp
 	out = append(out, func(gtx layout.Context) layout.Dimensions { return meter(gtx, th, l, f.Now) })
 	if f.Inspect.SignOff == nil && (f.Inspect.Question != "" || len(f.Inspect.Options) > 0 || f.Inspect.Feedback != "") {
 		questionRow = len(out)
-		out = append(out, func(gtx layout.Context) layout.Dimensions { return question(gtx, th, f.Inspect, in.opts) })
+		out = append(out, func(gtx layout.Context) layout.Dimensions { return question(gtx, th, f.Inspect, in.opts, armed) })
 	}
 	if len(l.Stages) > 0 || l.Agent != "" || l.Face != nil {
 		out = append(out, section(th, "Cast"), func(gtx layout.Context) layout.Dimensions {
@@ -610,7 +627,7 @@ func MeterText(l *graph.Lane, now time.Time) (string, string) {
 }
 
 // question is the worker's open question with Crew's answer buttons.
-func question(gtx layout.Context, th *theme.Theme, q Inspect, btns []widget.Clickable) layout.Dimensions {
+func question(gtx layout.Context, th *theme.Theme, q Inspect, btns []widget.Clickable, armed bool) layout.Dimensions {
 	m := op.Record(gtx.Ops)
 	d := layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		var ws []layout.FlexChild
@@ -622,7 +639,8 @@ func question(gtx layout.Context, th *theme.Theme, q Inspect, btns []widget.Clic
 				return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return wrap(gtx, 6, len(q.Options), func(gtx layout.Context, i int) layout.Dimensions {
 						o := q.Options[i]
-						return kit.Button(gtx, th, &btns[i], kit.Secondary.When(!o.Disabled), kit.Small, o.Label)
+						k, hint := optionLook(o)
+						return kit.ButtonHint(gtx, th, &btns[i], k.When(!o.Disabled && armed), kit.Small, o.Label, hint)
 					})
 				})
 			}))
@@ -645,6 +663,27 @@ func question(gtx layout.Context, th *theme.Theme, q Inspect, btns []widget.Clic
 	paint.FillShape(gtx.Ops, theme.Mix(th.Sidebar, th.Yellow, 0.07), clip.UniformRRect(r.Inset(1), rr-1).Op(gtx.Ops))
 	call.Add(gtx.Ops)
 	return d
+}
+
+// optionLook is how an answer button draws: an approval's Allow as the
+// primary action with its y key, Deny as a danger one with d, the rest
+// as plain buttons.
+func optionLook(o crew.Option) (kit.Kind, string) {
+	switch {
+	case o.Approval && o.Allow:
+		return kit.Primary, "y"
+	case o.Approval:
+		return kit.Danger, "d"
+	}
+	return kit.Secondary, ""
+}
+
+// crossIcon is a close ×, size px square, in c.
+func crossIcon(gtx layout.Context, c color.NRGBA, size int) { sidebar.Icon(gtx, "x", size, c) }
+
+// closeInspector drops the selection, which closes the inspector.
+func (v *View) closeInspector() {
+	v.Selected, v.insp.pick, v.insp.open, v.tri.zoom = "", "", false, 0
 }
 
 // posts lists messages, newest first, "None yet" for none.

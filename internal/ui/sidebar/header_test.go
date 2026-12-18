@@ -37,3 +37,25 @@ func TestHeaderButtonsFitWithHost(t *testing.T) {
 		}
 	}
 }
+
+// TestHeaderSessionNameWithHost: a long ssh host tag leaves the session
+// name a readable start, not a sliver beside the logo.
+func TestHeaderSessionNameWithHost(t *testing.T) {
+	var s Sidebar
+	s.Host = "build-server.example.com"
+	var r input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(288, headerH))}
+		s.header(gtx, theme.Dark(), "swift-otter")
+		r.Frame(&ops)
+	}
+	frame()
+	r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(18+22+6+60, headerH/2)})
+	frame()
+	if !s.sessions.Hovered() {
+		t.Error("the session name is under 60dp wide beside a long host")
+	}
+}

@@ -442,9 +442,9 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 				}}}
 				if c.add > 0 || c.del > 0 {
 					items = append(items, item{w: func(gtx layout.Context) layout.Dimensions {
-						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Green, fmt.Sprintf("+%d", c.add))
+						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Readable(th.Green, bg), fmt.Sprintf("+%d", c.add))
 					}}, item{w: func(gtx layout.Context) layout.Dimensions {
-						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Red, fmt.Sprintf("-%d", c.del))
+						return label(gtx, th, semibold(th.UIFont), th.Sp(theme.Caption), th.Readable(th.Red, bg), fmt.Sprintf("-%d", c.del))
 					}})
 				}
 				if c.conflicts {
@@ -695,6 +695,12 @@ func detailLabel(gtx layout.Context, th *theme.Theme, c color.NRGBA, txt string)
 }
 
 // drawHover draws the open card beside the sidebar of width w, its top
+// holds reports whether the pointer on card c keeps it open: it has
+// something to click, a dev-server URL included, or crew to scroll.
+func (c card) holds(port crewPort) bool {
+	return len(c.radar) > 0 || c.sendFails != nil || c.sendNotes != nil || len(c.crew) > 0 || port.max > 0 || c.url != ""
+}
+
 // level with the hovered row (cardY) and kept inside the height h.
 func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 	id := s.hover.shown
@@ -755,7 +761,7 @@ func (s *Sidebar) drawHover(gtx layout.Context, v *view, w, h int) {
 	}
 	size := drawCard(gtx, v.th, c, alpha)
 	s.crewMax = port.max
-	if len(c.radar) > 0 || c.sendFails != nil || c.sendNotes != nil || len(c.crew) > 0 || port.max > 0 {
+	if c.holds(port) {
 		// The pointer on the card keeps it open for its buttons and its
 		// crew's scroll; the area passes presses on to them.
 		pass := pointer.PassOp{}.Push(gtx.Ops)

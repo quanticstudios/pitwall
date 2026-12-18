@@ -69,11 +69,11 @@ func (s *Sidebar) boardCard(gtx layout.Context, th *theme.Theme, st *model.State
 	}
 	o := at(0)
 	g := gtx
-	g.Constraints = layout.Exact(image.Pt(inner, gtx.Dp(20)))
+	g.Constraints = layout.Exact(image.Pt(inner, th.Dp(gtx.Metric, 20)))
 	line(s.cardTitle(g, th, st, card, base), gtx.Dp(3))
 	o.Pop()
 	o = at(ind)
-	g.Constraints = layout.Exact(image.Pt(inner-ind, gtx.Dp(17)))
+	g.Constraints = layout.Exact(image.Pt(inner-ind, th.Dp(gtx.Metric, 17)))
 	line(s.cardWhere(g, th, st, card), 0)
 	o.Pop()
 	if body := s.cardBody(gtx, th, st, card, cs, base, inner-ind); body != nil {
@@ -165,7 +165,7 @@ func (s *Sidebar) workerOf(gtx layout.Context, th *theme.Theme, st *model.State,
 	if w := findWS(st, parent); w != nil {
 		name = Title(*w)
 	}
-	return hrowFit(gtx, gtx.Dp(16), gtx.Dp(5),
+	return hrowFit(gtx, th.Dp(gtx.Metric, 16), gtx.Dp(5),
 		item{w: func(gtx layout.Context) layout.Dimensions {
 			return drawIcon(gtx, icWorker, gtx.Dp(11), th.TextQuiet, 0)
 		}},
@@ -447,7 +447,7 @@ func (s *Sidebar) cardBody(gtx layout.Context, th *theme.Theme, st *model.State,
 			text(prLine(pr), said, 2)
 		}
 		parts = append(parts, func(gtx layout.Context) layout.Dimensions {
-			return hrowFit(gtx, gtx.Dp(24), gtx.Dp(6),
+			return hrowFit(gtx, th.Dp(gtx.Metric, 24), gtx.Dp(6),
 				item{w: func(gtx layout.Context) layout.Dimensions {
 					return kit.Button(gtx, th, &cs.open, kit.Ghost, kit.Small, "Open PR")
 				}},
@@ -458,7 +458,7 @@ func (s *Sidebar) cardBody(gtx layout.Context, th *theme.Theme, st *model.State,
 	case card.Kind == board.KindTask:
 		text(taskWhen(card.Task, s.now), said, 2)
 		parts = append(parts, func(gtx layout.Context) layout.Dimensions {
-			return hrowFit(gtx, gtx.Dp(24), gtx.Dp(6),
+			return hrowFit(gtx, th.Dp(gtx.Metric, 24), gtx.Dp(6),
 				item{w: func(gtx layout.Context) layout.Dimensions {
 					return kit.Button(gtx, th, &cs.open, kit.Ghost, kit.Small, "Start now")
 				}},
@@ -572,7 +572,7 @@ func paneDir(st *model.State, card board.Card) string {
 // tab and why. Unarmed, they draw faded and take no clicks.
 func (s *Sidebar) approvalButtons(th *theme.Theme, card board.Card, cs *boardCard, base color.NRGBA, armed bool) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(24)
+		h := th.Dp(gtx.Metric, 24)
 		ans := card.Answers()
 		switch ans {
 		case board.AnswerLong, board.AnswerGuard, board.AnswerUnknown:
@@ -637,7 +637,7 @@ func (s *Sidebar) approvalButtons(th *theme.Theme, card board.Card, cs *boardCar
 // sidebar draws them, on a line of their own, then a way to the tab.
 func (s *Sidebar) choiceRow(th *theme.Theme, card board.Card, cs *boardCard, base color.NRGBA, armed bool, openText string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(24)
+		h := th.Dp(gtx.Metric, 24)
 		y := 0
 		if n := len(card.Act.Buttons); n > 0 {
 			b := answerBtns{choices: &cs.choices}
@@ -664,7 +664,7 @@ func (s *Sidebar) choiceRow(th *theme.Theme, card board.Card, cs *boardCard, bas
 // buttonRow is an optional pill in col and a ghost button to the tab.
 func (s *Sidebar) buttonRow(th *theme.Theme, cs *boardCard, base color.NRGBA, c *widget.Clickable, text string, col color.NRGBA, openText string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(24)
+		h := th.Dp(gtx.Metric, 24)
 		var items []item
 		if c != nil {
 			items = append(items, item{w: pillButton(c, th, base, h, text, col)})
@@ -767,10 +767,10 @@ func (s *Sidebar) fleetBox(th *theme.Theme, st *model.State, card board.Card) la
 			{board.NeedsYou, icCircleAlert, th.Yellow, "need you"},
 			{board.Failed, icCircleX, th.Red, "failed"},
 			{board.Working, icLoader, th.Blue, "working"},
-			{board.PROpen, icGitPullRequest, th.Blue, "PR open"},
+			{board.PROpen, icGitPullRequest, th.StatePROpen, "PR open"},
 			{board.Done, icCircleCheck, th.Green, "done"},
 		}
-		x, y, lh := 0, bh+gtx.Dp(6), gtx.Dp(18)
+		x, y, lh := 0, bh+gtx.Dp(6), th.Dp(gtx.Metric, 18)
 		for _, wd := range words {
 			cnt := card.Fleet[wd.col]
 			if cnt == 0 {

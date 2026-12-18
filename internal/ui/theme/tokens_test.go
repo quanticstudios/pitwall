@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"gioui.org/unit"
+
 	"github.com/quanticstudios/pitwall/internal/config"
 )
 
@@ -218,6 +220,9 @@ func TestStateTokenContrast(t *testing.T) {
 		if d := rgbDist(th.StateDone, th.StateMerged); d < 50 {
 			t.Errorf("%s: StateDone (%v) too close to StateMerged (%v): RGB dist %.1f, want >= 50", name, th.StateDone, th.StateMerged, d)
 		}
+		if d := rgbDist(th.StateDone, th.StatePROpen); d < 40 {
+			t.Errorf("%s: StateDone (%v) too close to StatePROpen (%v): RGB dist %.1f, want >= 40", name, th.StateDone, th.StatePROpen, d)
+		}
 		if d := rgbDist(th.StateDone, th.StateIdle); d < 25 {
 			t.Errorf("%s: StateDone (%v) too close to StateIdle (%v): RGB dist %.1f, want >= 25", name, th.StateDone, th.StateIdle, d)
 		}
@@ -235,5 +240,47 @@ func BenchmarkReadable(b *testing.B) {
 	for b.Loop() {
 		_ = th.Readable(th.Primary, bg)
 		_ = Readable(th.Fg, th.Muted, bg, th.Bg, th.SurfaceSecondary)
+	}
+}
+
+// TestPressedPastHover: on every built-in theme a held control reads a step
+// past a hovered one on an elevated surface, and a light theme's floating
+// surface is lighter than its background while hover darkens it.
+func TestPressedPastHover(t *testing.T) {
+	for _, name := range config.Themes {
+		c, _ := config.Builtin(name)
+		th, err := New(c, config.Font{})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if Contrast(th.Pressed, th.SurfaceElevated) <= Contrast(th.HoverElevated, th.SurfaceElevated) {
+			t.Errorf("%s: pressed %v is no further from the elevated surface than hover %v", name, th.Pressed, th.HoverElevated)
+		}
+		if !th.IsLight() {
+			continue
+		}
+		if luminance(th.Hover) >= luminance(th.Bg) {
+			t.Errorf("%s: hover %v does not darken the background %v", name, th.Hover, th.Bg)
+		}
+		if name == "aide-light" && luminance(th.SurfaceElevated) <= luminance(th.Bg) {
+			t.Errorf("aide-light: the elevated surface %v is darker than the background %v", th.SurfaceElevated, th.Bg)
+		}
+	}
+	if Dark().IsLight() {
+		t.Error("aide-dark is light")
+	}
+}
+
+// TestDpScales: Dp is plain dp at the default UI size and grows with it.
+func TestDpScales(t *testing.T) {
+	m := unit.Metric{PxPerDp: 2, PxPerSp: 2}
+	th := Dark()
+	th.TextSize = 13
+	if got := th.Dp(m, 24); got != 48 {
+		t.Errorf("24dp at 13sp: %dpx, want 48", got)
+	}
+	th.TextSize = 16
+	if got := th.Dp(m, 26); got != 64 {
+		t.Errorf("26dp at 16sp: %dpx, want 64", got)
 	}
 }

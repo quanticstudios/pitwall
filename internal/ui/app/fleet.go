@@ -914,6 +914,9 @@ func (u *ui) inspect(w *panel.Worker, l *graph.Lane, g graph.Graph, fs model.Sta
 	var in fleet.Inspect
 	if w != nil && w.State == model.LaneNeedsYou {
 		in.Question = crew.QuestionText(w)
+		if w.Activity != nil {
+			in.AskedAt = w.Activity.UpdatedAt
+		}
 		in.Options = crew.QuestionOptions(w, u.canAnswer(), u.link().Level >= proto.Since(proto.Press{}), remote.Answerable)
 	}
 	in.Feedback, in.FeedbackErr = u.panel.view.SendFeedback(l.ID)
