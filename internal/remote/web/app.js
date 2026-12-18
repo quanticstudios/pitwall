@@ -92,27 +92,64 @@ function unpaired(msg) {
   const go = el('button', 'btn primary', 'Pair');
   go.style.flex = 'none';
   form.append(input, go);
-  form.onsubmit = (e) => { e.preventDefault(); pair(input.value); };
+  const note = el('p', 'note bad');
+  note.hidden = true;
+  let wait = 0;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (go.disabled) return;
+    go.disabled = true;
+    go.textContent = 'Pairing…';
+    note.hidden = true;
+    const err = await pair(input.value, true);
+    if (!err) return;
+    // why: a typo should cost one character to fix, not the whole code
+    go.textContent = 'Pair';
+    note.hidden = false;
+    note.textContent = err.message[0].toUpperCase() + err.message.slice(1);
+    if (err.status !== 429) {
+      go.disabled = false;
+      input.focus();
+      return;
+    }
+    let left = 60; // the server's limit: a minute
+    const tick = () => {
+      if (left <= 0) { clearInterval(wait); go.disabled = false; note.hidden = true; input.focus(); return; }
+      note.textContent = 'Too many tries. Try again in ' + left + ' s.';
+      left--;
+    };
+    clearInterval(wait);
+    tick();
+    wait = setInterval(tick, 1000);
+  };
   msg = msg ? msg[0].toUpperCase() + msg.slice(1) : 'This phone is not paired.';
-  box.append(el('p', '', msg), how, form);
+  box.append(el('p', '', msg), how, form, note);
   list.replaceChildren(box);
   document.title = 'pitwall';
 }
 
-async function pair(code) {
+// pair trades code for a token and connects. From the form (inForm) a
+// failure comes back as the error, with its HTTP status, so the form stays.
+async function pair(code, inForm) {
   code = code.toUpperCase().replace(/[^A-Z2-7]/g, '');
   try {
     const r = await fetch('/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
-    if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
+    if (!r.ok) {
+      const err = new Error((await r.text()).trim() || r.statusText);
+      err.status = r.status;
+      throw err;
+    }
     saveToken((await r.json()).token);
   } catch (e) {
     // why: a pairing link opened again must not drop the token it already gave; a dead one still gets 401 below
-    if (token) { connect(); return; }
+    if (token) { connect(); return null; }
+    if (inForm) return e;
     unpaired(e.message);
-    return;
+    return null;
   }
   connect();
   setupPush();
+  return null;
 }
 
 async function api(path, body) {
