@@ -9,6 +9,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/gesture"
+	gioevent "gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -55,7 +56,8 @@ const maxShown = 5000
 // toolState is the tool rows' own state in a Transcript.
 type toolState struct {
 	scrolls map[string]*gesture.Scroll
-	offs    map[string]int // sideways scroll by box id
+	offs    map[string]int       // sideways scroll by box id
+	bars    map[string]*barState // the sideways bars' drags by box id
 	shells  shells
 	views   map[string]viewCache
 	zoom    zoomed
@@ -157,6 +159,45 @@ func (d *cdraw) box(gtx layout.Context, b monoBox) layout.Dimensions {
 	off := min(ts.offs[b.id], maxOff)
 	off += sc.Update(gtx.Metric, gtx.Source, gtx.Now, gesture.Horizontal, pointer.ScrollRange{Min: -off, Max: maxOff - off}, pointer.ScrollRange{})
 	off = min(max(off, 0), maxOff)
+	// The bar under the text drags it too: a press puts the thumb there.
+	if ts.bars == nil {
+		ts.bars = map[string]*barState{}
+	}
+	bs := ts.bars[b.id]
+	if bs == nil {
+		bs = new(barState)
+		ts.bars[b.id] = bs
+	}
+	tw := 0
+	if maxOff > 0 && viewW > 0 {
+		tw = max(gtx.Dp(24), viewW*viewW/td.Size.X)
+	}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &bs.tag, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
+		if !ok {
+			break
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok || maxOff <= 0 {
+			continue
+		}
+		switch e.Kind {
+		case pointer.Release, pointer.Cancel:
+			bs.held = false
+			continue
+		case pointer.Press:
+			if e.Buttons != pointer.ButtonPrimary {
+				continue
+			}
+			gtx.Execute(pointer.GrabCmd{Tag: &bs.tag, ID: e.PointerID}) // no text selection under it
+			bs.held = true
+		case pointer.Drag:
+			if !bs.held {
+				continue
+			}
+		}
+		off = min(max((int(e.Position.X)-textX-tw/2)*maxOff/max(viewW-tw, 1), 0), maxOff)
+	}
 	ts.offs[b.id] = off
 
 	rad := gtx.Dp(theme.RadiusControl)
@@ -227,11 +268,19 @@ func (d *cdraw) box(gtx layout.Context, b monoBox) layout.Dimensions {
 	area := clip.Rect{Min: image.Pt(0, hh), Max: image.Pt(w, h)}.Push(gtx.Ops)
 	sc.Add(gtx.Ops)
 	area.Pop()
-	if maxOff > 0 && viewW > 0 {
-		tw := max(gtx.Dp(24), viewW*viewW/td.Size.X)
+	if tw > 0 {
 		x := textX + off*(viewW-tw)/maxOff
-		bar := image.Rect(x, h-gtx.Dp(4), x+tw, h-gtx.Dp(1))
-		paint.FillShape(gtx.Ops, th.BorderStrong, clip.UniformRRect(bar, bar.Dy()/2).Op(gtx.Ops))
+		thick := gtx.Dp(3)
+		c := th.BorderStrong
+		if bs.held {
+			thick, c = gtx.Dp(5), theme.Mix(th.BorderStrong, th.Fg, 0.3)
+		}
+		bar := image.Rect(x, h-gtx.Dp(1)-thick, x+tw, h-gtx.Dp(1))
+		paint.FillShape(gtx.Ops, c, clip.UniformRRect(bar, bar.Dy()/2).Op(gtx.Ops))
+		strip := clip.Rect{Min: image.Pt(textX, h-gtx.Dp(barStrip)), Max: image.Pt(textX+viewW, h)}.Push(gtx.Ops)
+		gioevent.Op(gtx.Ops, &bs.tag)
+		pointer.CursorDefault.Add(gtx.Ops)
+		strip.Pop()
 	}
 
 	// Copy: in the header bar, else at the box's top right.
