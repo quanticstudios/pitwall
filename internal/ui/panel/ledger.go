@@ -443,7 +443,8 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 		return hrow(gtx, gtx.Dp(6), btns...)
 	})
 	colGap := gtx.Dp(theme.SpaceL)
-	sideBySide := e == nil && innerW-actDims.Size.X-colGap >= gtx.Dp(180)
+	diff := d.requestDiffBox(a)
+	sideBySide := e == nil && diff == nil && innerW-actDims.Size.X-colGap >= gtx.Dp(180)
 
 	bodyCall, bodyDims := measure(g, func(gtx layout.Context) layout.Dimensions {
 		if sideBySide {
@@ -457,6 +458,12 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 		}
 		return vstack(gtx, gtx.Dp(theme.SpaceS),
 			left,
+			func(gtx layout.Context) layout.Dimensions {
+				if diff == nil {
+					return layout.Dimensions{}
+				}
+				return diff(gtx)
+			},
 			func(gtx layout.Context) layout.Dimensions { return wrapRow(gtx, gtx.Dp(6), btns...) },
 			func(gtx layout.Context) layout.Dimensions {
 				if e == nil {

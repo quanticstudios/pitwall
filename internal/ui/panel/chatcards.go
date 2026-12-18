@@ -50,6 +50,39 @@ func requestWhat(a session.Approval, dir string) string {
 	return r.ToolName
 }
 
+// requestDiff is a pending file change's lines, from the request's diff
+// or its tool's input, nil for other requests or one that carries none.
+func requestDiff(a session.Approval) []diffLine {
+	r := a.Request
+	if r == nil || a.RequestType != session.RequestFileChange {
+		return nil
+	}
+	return diffLines(&session.ToolCall{ToolName: r.ToolName, Input: r.Input, Diff: r.Diff})
+}
+
+// reqDiffID keys a pending file change's diff box.
+func reqDiffID(id string) string { return "reqdiff:" + id }
+
+// requestDiffBox is a pending file change's diff as an edit row shows it,
+// so what Allow lets through is read before it is allowed; nil when the
+// request has no diff.
+func (d *cdraw) requestDiffBox(a session.Approval) layout.Widget {
+	id := reqDiffID(a.ID)
+	if d.t.diffs == nil {
+		d.t.diffs = map[string]diffCache{}
+	}
+	c, ok := d.t.diffs[id]
+	if !ok { // a request's content does not change while it waits
+		c = diffCache{lines: requestDiff(a)}
+		d.t.diffs[id] = c
+	}
+	if len(c.lines) == 0 {
+		return nil
+	}
+	v := toolView{toolSummary: toolSummary{arg: relPath(d.t.Dir, a.Request.FilePath), kind: "edit", path: true}}
+	return func(gtx layout.Context) layout.Dimensions { return d.diffBox(gtx, id, v, c.lines) }
+}
+
 // approvalWhy is an approval card's muted line under what it runs: the
 // request's detail, unless that only restates the title and the command,
 // as Claude's "Bash: git push" or a provider's "Edit needs approval".
@@ -244,6 +277,7 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 	}
 	what, why := requestWhat(a, d.t.Dir), approvalWhy(a)
 	e := d.t.reasonField(a.ID)
+	diff := d.requestDiffBox(a)
 	return d.card(gtx, "shield", d.requestTitle(a), func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return vstack(gtx, gtx.Dp(theme.SpaceS),
@@ -252,6 +286,12 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 					return layout.Dimensions{}
 				}
 				return d.monoBox(gtx, "req:"+a.ID, what)
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				if diff == nil {
+					return layout.Dimensions{}
+				}
+				return diff(gtx)
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				if why == "" {
