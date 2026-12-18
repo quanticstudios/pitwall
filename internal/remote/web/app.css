@@ -28,6 +28,7 @@ header h1 { font-size: 20px; font-weight: 650; margin: 0; flex: 1; }
 .status { color: var(--muted); font-size: 13px; }
 .offline { flex: none; font-size: 13px; color: var(--muted); text-align: center; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .offline[hidden] { display: none; }
+.offline .retry { min-height: 44px; margin: -12px 0; padding: 0 12px; border: 0; background: none; color: var(--primary); font: inherit; font-weight: 600; }
 
 .scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; min-height: 0; }
 .pad { padding: 8px max(12px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }

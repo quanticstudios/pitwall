@@ -181,7 +181,9 @@ function failure(status, msg) {
 
 // ---- The stream: Server-Sent Events read through fetch, which carries the token.
 
-function offline(on) {
+// offline shows or hides the offline bars; why and the wait say what
+// dropped and when the page tries again, and Retry tries now.
+function offline(on, why, ms) {
   disconnected = on;
   $('send').disabled = on || imageSending;
   asks.inert = on;
@@ -189,7 +191,15 @@ function offline(on) {
     document.title = 'pitwall';
     list.querySelectorAll('.needs').forEach((row) => row.classList.remove('needs'));
   }
-  document.querySelectorAll('.offline').forEach((o) => { o.hidden = !on; });
+  document.querySelectorAll('.offline').forEach((o) => {
+    o.hidden = !on;
+    if (!on) return;
+    const again = el('button', 'retry', 'Retry');
+    again.type = 'button';
+    again.onclick = () => { backoff = 1000; connect(); };
+    const text = 'Offline' + (why ? ': ' + why : '') + (ms ? ', reconnecting in ' + Math.round(ms / 1000) + ' s' : ', reconnecting');
+    o.replaceChildren(el('span', '', text + ' '), again);
+  });
 }
 
 // connect opens the one stream, for the open chat's pane if any.
@@ -198,6 +208,7 @@ function connect() {
   if (ctrl) ctrl.abort();
   const my = new AbortController();
   ctrl = my;
+  let why = '';
   (async () => {
     try {
       const r = await fetch('/api/stream' + (pane ? '?pane=' + encodeURIComponent(pane) : ''), {
@@ -220,9 +231,10 @@ function connect() {
           buf = buf.slice(i + 2);
         }
       }
-    } catch (e) { /* aborted or dropped: below */ }
+      why = 'the stream ended';
+    } catch (e) { why = e.message; /* aborted or dropped: below */ }
     if (my !== ctrl || my.signal.aborted) return;
-    offline(true);
+    offline(true, why, backoff);
     retry = setTimeout(connect, backoff);
     backoff = Math.min(backoff * 2, 15000);
   })();
