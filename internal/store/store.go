@@ -148,7 +148,8 @@ func saveHistory(path string, panes []model.Pane) (map[string]string, bool, erro
 		sum := sha256.Sum256(p.History.Data)
 		name := hex.EncodeToString(sum[:]) + ".gz"
 		file := filepath.Join(dir, name)
-		if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		// A file of the wrong size was damaged outside pitwall: write it again.
+		if fi, err := os.Stat(file); errors.Is(err, os.ErrNotExist) || err == nil && fi.Size() != int64(len(p.History.Data)) {
 			if err := WriteAtomic(file, p.History.Data); err != nil {
 				return nil, false, fmt.Errorf("save pane history: %w", err)
 			}
@@ -206,8 +207,8 @@ func loadHistory(file string, s *model.State, refs map[string]string) {
 
 // cleanHistory removes the history files that neither a snapshot nor a
 // file named path* (the state, path.prev, set-aside path.bad-*) names. It
-// removes none when the state or a snapshot cannot be read; a set-aside file
-// that cannot be read is damaged and never loads, so it does not count.
+// removes none when the state or a snapshot cannot be read; any other path*
+// file that cannot be read never loads, so it does not count.
 func cleanHistory(path string) {
 	dir := historyDir(path)
 	entries, err := os.ReadDir(dir)
@@ -232,7 +233,14 @@ func cleanHistory(path string) {
 	used := map[string]bool{}
 	for _, f := range files {
 		refs, err := historyRefs(f)
-		if errors.Is(err, os.ErrNotExist) || err != nil && strings.HasPrefix(filepath.Base(f), base+".bad-") {
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		// Only an unreadable state or snapshot stops cleanup. Any other
+		// path* file that cannot be read (a set-aside .bad-*, or a stray
+		// state.json.lock) never loads, so its names do not count.
+		if err != nil && f != path && filepath.Dir(f) == filepath.Clean(stateDir) {
+			log.Printf("clean history: skipping %s: %q", f, err)
 			continue
 		}
 		if err != nil {

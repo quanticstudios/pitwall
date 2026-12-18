@@ -259,3 +259,59 @@ func TestHistoryAllowsOnlyTextAndSGR(t *testing.T) {
 		}
 	}
 }
+
+// A history file damaged outside pitwall is written again, and a stray
+// unreadable state.json* file does not stop cleanup.
+func TestHistoryRepairAndStrayFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	pack := func(text string) *model.PaneHistory {
+		h, err := PackHistory(80, text+"\r\n", time.Unix(1, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	s := model.State{Workspaces: []model.Workspace{{ID: "w"}}, Panes: []model.Pane{{ID: "p", History: pack("one")}}}
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(historyDir(path))
+	if len(entries) != 1 {
+		t.Fatalf("history files %v", entries)
+	}
+	one := filepath.Join(historyDir(path), entries[0].Name())
+	if err := os.WriteFile(one, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.Panes[0].History == nil {
+		t.Fatalf("damaged history not repaired: %v", err)
+	}
+	if text, err := UnpackHistory(got.Panes[0].History); err != nil || strings.TrimSpace(text) != "one" {
+		t.Fatalf("damaged history not repaired: %q, %v", text, err)
+	}
+
+	if err := os.WriteFile(path+".lock", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(SnapshotDir(path)); err != nil {
+		t.Fatal(err)
+	}
+	s.Panes[0].History = pack("two")
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(SnapshotDir(path)); err != nil {
+		t.Fatal(err)
+	}
+	s.Panes[0].History = pack("three")
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(one); !os.IsNotExist(err) {
+		t.Errorf("a stray state.json.lock kept an unused history file: %v", err)
+	}
+}
