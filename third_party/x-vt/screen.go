@@ -210,9 +210,10 @@ func (s *Screen) fillNarrow(c *uv.Cell, area uv.Rectangle) {
 	if c != nil {
 		cell = *c
 	}
-	x0, x1 := area.Min.X, area.Max.X-1
+	x0 := area.Min.X
 	for y := area.Min.Y; y < area.Max.Y; y++ {
 		l := s.buf.Lines[y]
+		x1 := min(area.Max.X, len(l)) - 1 // Line.Set skips columns past a short row
 		l.Set(x0, &cell)
 		for x := x0 + 1; x < x1; x++ {
 			l[x] = cell
