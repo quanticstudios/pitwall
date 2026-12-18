@@ -387,6 +387,45 @@ func Layout(g Graph, o Options) Diagram {
 	return d
 }
 
+// Clip is d as Layout places it with Options.Top and Bottom set to top and
+// bottom: the headers, rings, lanes and nodes that reach into the window.
+// It shares the kept items' paths with d; rails are copied.
+func (d Diagram) Clip(top, bottom float32) Diagram {
+	visible := func(y0, y1 float32) bool { return y1 > top && y0 < bottom }
+	pathVisible := func(path []Point) bool {
+		for i := 1; i < len(path); i++ {
+			if visible(min(path[i-1].Y, path[i].Y), max(path[i-1].Y, path[i].Y)) {
+				return true
+			}
+		}
+		return false
+	}
+	out := d
+	out.Rails = slices.Clone(d.Rails)
+	out.Headers, out.Lanes, out.Rings, out.Nodes = nil, nil, nil, nil
+	for _, h := range d.Headers {
+		if visible(h.Box.Min.Y, h.Box.Max.Y) {
+			out.Headers = append(out.Headers, h)
+		}
+	}
+	for _, rb := range d.Rings {
+		if visible(rb.At.Y-hitHalf, rb.Label.Max.Y) || pathVisible(rb.Tail) || rb.HasBar && visible(rb.Bar[0].Y, rb.Bar[1].Y) {
+			out.Rings = append(out.Rings, rb)
+		}
+	}
+	for _, lb := range d.Lanes {
+		if visible(lb.Hit.Min.Y, lb.Hit.Max.Y) || pathVisible(lb.Path) {
+			out.Lanes = append(out.Lanes, lb)
+		}
+	}
+	for _, n := range d.Nodes {
+		if visible(n.Box.Min.Y, n.Box.Max.Y) {
+			out.Nodes = append(out.Nodes, n)
+		}
+	}
+	return out
+}
+
 // StageX is the x of a stage's station; Merged is the base rail.
 func (d *Diagram) StageX(s Stage) float32 {
 	if s < StageClaimed {

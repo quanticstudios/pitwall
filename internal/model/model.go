@@ -976,27 +976,45 @@ func (s *State) Ordered(session string) []Workspace {
 			groups[p.ID] = true
 		}
 	}
-	inGroup := map[string][]Workspace{}
-	loose := map[string]Workspace{}
-	kids := s.Workers(session)
-	for _, w := range s.Workspaces {
-		switch {
-		case w.SessionID != session, s.Root(w) != "":
+	// Indexes into s.Workspaces: a Workspace is near 1 KB, and the sidebar
+	// orders a session's tabs every frame.
+	inGroup := map[string][]int{}
+	loose := map[string]int{}
+	kids := map[string][]int{} // as Workers has them
+	n := 0
+	for i := range s.Workspaces {
+		w := &s.Workspaces[i]
+		if w.SessionID != session {
+			continue
+		}
+		n++
+		switch r := s.Root(*w); {
+		case r != "":
+			kids[r] = append(kids[r], i)
 		case groups[w.ProjectID]:
-			inGroup[w.ProjectID] = append(inGroup[w.ProjectID], w)
+			inGroup[w.ProjectID] = append(inGroup[w.ProjectID], i)
 		default:
-			loose[w.ID] = w
+			loose[w.ID] = i
 		}
 	}
-	var out []Workspace
+	out := make([]Workspace, 0, n)
+	add := func(i int) {
+		out = append(out, s.Workspaces[i])
+		for _, k := range kids[s.Workspaces[i].ID] {
+			out = append(out, s.Workspaces[k])
+		}
+	}
 	for _, id := range s.TopOrder(session) {
-		tops := inGroup[id]
-		if w, ok := loose[id]; ok {
-			tops = []Workspace{w}
+		if i, ok := loose[id]; ok {
+			add(i)
+			continue
 		}
-		for _, w := range tops {
-			out = append(append(out, w), kids[w.ID]...)
+		for _, i := range inGroup[id] {
+			add(i)
 		}
+	}
+	if len(out) == 0 {
+		return nil // as before: callers encode it
 	}
 	return out
 }

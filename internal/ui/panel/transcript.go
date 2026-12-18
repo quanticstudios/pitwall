@@ -154,9 +154,11 @@ type Transcript struct {
 	focus  int // the transcript's own key focus tag
 	drawn  []*widget.Selectable
 	// drawnWas is the frame before's drawn, kept for its array
-	drawnWas []*widget.Selectable
-	span     textSel     // the selection, see selection.go
-	size     image.Point // the transcript's, in the last frame
+	drawnWas  []*widget.Selectable
+	span      textSel                            // the selection, see selection.go
+	painted   map[*widget.Selectable]*paintedSel // the selectables drawn last frame, see paintSel
+	unpainted []*paintedSel                      // dropped from painted, to reuse
+	size      image.Point                        // the transcript's, in the last frame
 
 	answer       map[string]*[3]widget.Clickable // per pending approval, one per decisions entry
 	sent         map[string]bool                 // requests answered here that the chat has not resolved yet
@@ -768,7 +770,7 @@ func (a *ask) answerFor(q session.Question, i int) ([]string, bool) {
 // thumbnails' lock, which a decode may hold, is never overwritten.
 func (t *Transcript) init() {
 	t.open, t.clicks, t.sels, t.selAt = map[string]bool{}, map[string]*widget.Clickable{}, map[string]*widget.Selectable{}, map[string]int{}
-	t.docs, t.copied = map[string]*reply{}, map[string]time.Time{}
+	t.docs, t.copied, t.painted = map[string]*reply{}, map[string]time.Time{}, map[*widget.Selectable]*paintedSel{}
 	t.answer, t.sent, t.asks = map[string]*[3]widget.Clickable{}, map[string]bool{}, map[string]*ask{}
 	t.reasons = map[string]*widget.Editor{}
 	t.list.Axis = layout.Vertical
@@ -968,6 +970,14 @@ func (t *Transcript) layoutChat(gtx layout.Context, th *theme.Theme, s *session.
 	prev := t.drawn
 	t.now, t.live, t.wakeAt, t.laid, t.drawn, t.drawnWas, t.size = gtx.Now, false, time.Time{}, 0, t.drawnWas[:0], prev, size
 	t.frame++
+	for sl, p := range t.painted {
+		if p.frame < t.frame-1 {
+			delete(t.painted, sl)
+			if len(t.unpainted) < 64 { // their ops keep their size for the next ones
+				t.unpainted = append(t.unpainted, p)
+			}
+		}
+	}
 	t.settle(gtx, s)
 	t.findUpdate(gtx, s)
 	if t.aideBtn.Clicked(gtx) && aide {

@@ -30,6 +30,7 @@ takes `--dry-run`.
 - Docs: the README, site and docs pages show pitwall's current look again, with alt text to match. `docs/media/demo/README.md` has the current capture steps. (ENG-3947)
 - Docs: the docs pages' screenshots show pitwall's current look too, and `docs/media/demo/docs/` has the scripts and shot tests that redraw them. (ENG-3947)
 - Docs: the rest of the README images are retaken too, and each one's setup is a script under `docs/media/demo/` that runs in its own HOME, config and Codex folders. (ENG-3947)
+- Rendering: a chat held still redraws its code blocks and other text from the frame before, about 6 times faster with code in view. Each window frame orders the sidebar's tabs without copying every tab three times (about 67 KB less per frame), and the fleet map lays itself out once a frame instead of twice.
 
 ## v0.6.3
 

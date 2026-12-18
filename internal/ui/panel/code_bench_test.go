@@ -47,3 +47,19 @@ func BenchmarkTranscriptCode(b *testing.B) {
 		transcriptFrame(&tr, th, s, &ops, now.Add(time.Duration(i)*time.Millisecond))
 	}
 }
+
+// BenchmarkTranscriptCodeIdle is one frame of the same chat held still
+// halfway up, as while another part of the window animates.
+func BenchmarkTranscriptCodeIdle(b *testing.B) {
+	th := theme.Dark()
+	s := codeChat(200)
+	var tr Transcript
+	var ops op.Ops
+	now := time.Now()
+	transcriptFrame(&tr, th, s, &ops, now)
+	mid := len(tr.rows) / 2
+	for i := 0; b.Loop(); i++ {
+		tr.list.Position.First, tr.list.Position.BeforeEnd = mid, true
+		transcriptFrame(&tr, th, s, &ops, now.Add(time.Duration(i)*time.Millisecond))
+	}
+}

@@ -451,3 +451,26 @@ func TestLaneBlocks(t *testing.T) {
 		t.Errorf("titles at %v and %v (%q %q), want one column", a.TitleX, b.TitleX, b.Ticket, b.Title)
 	}
 }
+
+// TestClipMatchesWindowedLayout: clipping the whole diagram to a window
+// keeps what Layout with that window places, so a view laid out once can
+// clip instead of laying out again.
+func TestClipMatchesWindowedLayout(t *testing.T) {
+	f := many(30)
+	f.tab("p", "", "/q", "main")
+	f.tab("x", "p", "/q", "x")
+	g := f.build()
+	for _, msgs := range []bool{false, true} {
+		o := Options{Width: 900, Messages: msgs}
+		all := Layout(g, o)
+		for top := float32(-40); top < all.Height+40; top += 37 {
+			for _, h := range []float32{1, 60, 400} {
+				w := o
+				w.Top, w.Bottom = top, top+h
+				if got, want := all.Clip(w.Top, w.Bottom), Layout(g, w); !reflect.DeepEqual(got, want) {
+					t.Fatalf("messages %v, window %v..%v: clip %+v, want %+v", msgs, w.Top, w.Bottom, got, want)
+				}
+			}
+		}
+	}
+}

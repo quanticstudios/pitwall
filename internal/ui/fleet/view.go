@@ -259,8 +259,7 @@ func (v *View) Layout(gtx layout.Context, th *theme.Theme, f Frame) Result {
 			visTop = max(0, visTop-2*graph.Pitch)
 			visBot += 2 * graph.Pitch
 		}
-		o.Top, o.Bottom = visTop, visBot
-		v.d = graph.Layout(f.Graph, o)
+		v.d = full.Clip(visTop, visBot)
 	}
 	frameMotion.apply(&v.d)
 	v.drawnH = frameMotion.height

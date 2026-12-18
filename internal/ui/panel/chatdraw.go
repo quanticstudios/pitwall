@@ -3,11 +3,13 @@ package panel
 import (
 	"image"
 	"image/color"
+	"slices"
 	"strconv"
 	"strings"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -57,16 +59,77 @@ func (d *cdraw) selectable(gtx layout.Context, sl *widget.Selectable, st tstyle,
 	if sl.Alignment == text.Start {
 		gtx.Constraints.Min = image.Point{} // an aligned text lines up in the width it gets
 	}
-	g := gtx
-	g.Source = gtx.Source.Disabled()
-	m := op.Record(gtx.Ops)
-	dims := sl.Layout(g, d.th.Shaper, st.f, st.size, material(gtx, st.c), material(gtx, d.selColor()))
-	call := m.Stop()
+	call, dims := d.t.paintSel(gtx, d.th.Shaper, sl, st, d.selColor(), txt)
 	d.t.span.size[sl] = dims.Size
 	d.t.marks(gtx, d, sl, txt) // under the text
 	d.t.flashMark(gtx, d, sl, txt)
 	call.Add(gtx.Ops)
 	return dims
+}
+
+// paintedSel is a selectable's ops as its last layout recorded them, with
+// all that layout read. Painting a code block's glyphs is most of a still
+// frame, so a selectable whose inputs did not change replays them.
+type paintedSel struct {
+	key    paintKey
+	colors []widget.TextColor
+	styles []text.Style
+	ops    *op.Ops
+	call   op.CallOp
+	dims   layout.Dimensions
+	frame  int // the transcript frame that last used it
+}
+
+type paintKey struct {
+	txt            string
+	shaper         *text.Shaper
+	st             tstyle
+	sel            color.NRGBA
+	cons           layout.Constraints
+	metric         unit.Metric
+	locale         system.Locale
+	align          text.Alignment
+	maxLines       int
+	truncator      string
+	wrap           text.WrapPolicy
+	lineHeight     unit.Sp
+	from, to       int // the selection
+	paintUnfocused bool
+}
+
+// paintSel lays sl out in st as Selectable.Layout does, without events,
+// and returns its ops and size; unchanged from the frame before, it
+// replays that frame's ops.
+func (t *Transcript) paintSel(gtx layout.Context, sh *text.Shaper, sl *widget.Selectable, st tstyle, selC color.NRGBA, txt string) (op.CallOp, layout.Dimensions) {
+	from, to := sl.Selection()
+	k := paintKey{txt, sh, st, selC, gtx.Constraints, gtx.Metric, gtx.Locale, sl.Alignment, sl.MaxLines, sl.Truncator, sl.WrapPolicy, sl.LineHeight, from, to, sl.PaintSelectionWhenUnfocused}
+	p := t.painted[sl]
+	if p != nil && p.key == k && slices.Equal(p.colors, sl.Colors) && slices.Equal(p.styles, sl.Styles) {
+		p.frame = t.frame
+		return p.call, p.dims
+	}
+	switch {
+	case p == nil:
+		if n := len(t.unpainted); n > 0 {
+			p, t.unpainted = t.unpainted[n-1], t.unpainted[:n-1]
+			p.ops.Reset() // last called two frames ago or more
+		} else {
+			p = &paintedSel{ops: new(op.Ops)}
+		}
+		t.painted[sl] = p
+	case p.frame == t.frame:
+		p.ops = new(op.Ops) // this frame's ops still call the old ones
+	default:
+		p.ops.Reset() // the window drew the frame that called them
+	}
+	g := gtx
+	g.Ops, g.Source = p.ops, gtx.Source.Disabled()
+	m := op.Record(g.Ops)
+	p.dims = sl.Layout(g, sh, st.f, st.size, material(g, st.c), material(g, selC))
+	p.call = m.Stop()
+	p.key, p.frame = k, t.frame
+	p.colors, p.styles = append(p.colors[:0], sl.Colors...), append(p.styles[:0], sl.Styles...)
+	return p.call, p.dims
 }
 
 // selLine draws one line of txt as lbl does, but selectable as the
