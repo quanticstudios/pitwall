@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -429,6 +430,9 @@ func TestTerminalTextZoom(t *testing.T) {
 	h := newRouterUI(t)
 	h.u.nav.keys = conventional
 	h.u.cfg.Path = filepath.Join(t.TempDir(), "config.toml")
+	// The saves run on the writer goroutine: wait for them before
+	// TempDir's cleanup, or Windows refuses the rename and the removal.
+	t.Cleanup(h.u.cfgWrite.flush)
 	h.frame()
 	start := h.u.th.MonoSize
 	h.keys(press("-", key.ModCtrl))
@@ -443,6 +447,10 @@ func TestTerminalTextZoom(t *testing.T) {
 	run("chat_text_bigger")
 	if got := h.u.th.MonoSize; got != start+1 {
 		t.Fatalf("bigger: terminal text %v, want %v", got, start+1)
+	}
+	h.u.cfgWrite.flush()
+	if b, err := os.ReadFile(h.u.cfg.Path); err != nil || !strings.Contains(string(b), "mono_size") {
+		t.Fatalf("bigger saved %q, %v", b, err)
 	}
 	run("chat_text_smaller")
 	run("chat_text_smaller")
