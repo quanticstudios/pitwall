@@ -84,6 +84,7 @@ type dragState struct {
 	relAt      time.Time
 	fromY, toY float32   // the glide, content px
 	scrollAt   time.Time // the last frame the edge scroll moved, zero when it rests
+	scrollRem  float32   // the edge scroll's px not yet moved
 }
 
 // slide eases an element's offset from its drawn position to a target.
@@ -720,7 +721,7 @@ func (s *Sidebar) dragOverlay(gtx layout.Context, v *view, size image.Point) boo
 	if !s.drag.scrollAt.IsZero() {
 		dt = min(max(now.Sub(s.drag.scrollAt), 0), 3*scrollFrame)
 	}
-	step := func(depth int) int { return edgeStep(gtx.Dp(12), depth, edge, dt) }
+	step := func(depth int) int { return s.drag.edgeStep(gtx.Dp(12), depth, edge, dt) }
 	switch {
 	case py < edge:
 		s.drag.scrollAt = now
@@ -731,7 +732,7 @@ func (s *Sidebar) dragOverlay(gtx layout.Context, v *view, size image.Point) boo
 		s.list.Position.Offset += step(py - size.Y + edge)
 		return true
 	}
-	s.drag.scrollAt = time.Time{}
+	s.drag.scrollAt, s.drag.scrollRem = time.Time{}, 0
 	_, lifting := anim.Progress(s.drag.since, now, liftDur) // done at once under reduce_motion
 	return lifting
 }
@@ -739,11 +740,15 @@ func (s *Sidebar) dragOverlay(gtx layout.Context, v *view, size image.Point) boo
 // scrollFrame is the frame the drag's edge scroll speed is given for.
 const scrollFrame = time.Second / 60
 
-// edgeStep is how far the edge scroll moves in dt with the pointer depth
-// px into an edge band edge px deep: up to top px per scrollFrame, at
-// least 1.
-func edgeStep(top, depth, edge int, dt time.Duration) int {
-	return max(1, int(float32(top*depth/edge)*float32(dt)/float32(scrollFrame)))
+// edgeStep is how many whole px the edge scroll moves in dt with the
+// pointer depth px into an edge band edge px deep: top px per scrollFrame
+// at the outer edge, at least 1, with the fraction kept for the next frame
+// so short frames lose nothing.
+func (d *dragState) edgeStep(top, depth, edge int, dt time.Duration) int {
+	d.scrollRem += max(1, float32(top*depth)/float32(edge)) * float32(dt) / float32(scrollFrame)
+	n := int(d.scrollRem)
+	d.scrollRem -= float32(n)
+	return n
 }
 
 // badgeCount is the number on the lifted row: the tabs carried, or a
