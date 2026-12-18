@@ -58,6 +58,34 @@ func TestPhonePair(t *testing.T) {
 	}
 }
 
+// TestPhonePairTailscale: with only built-in Tailscale on, Pair shows once
+// Tailscale serves the page, and its QR code points at the tailnet address,
+// never the loopback listen address, with no self-signed fingerprint.
+func TestPhonePairTailscale(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	var p Page
+	p.ph.dir = filepath.Join(dir, "remote")
+	p.Show(path)
+	p.th = theme.Dark()
+	os.WriteFile(path, []byte("[remote]\ntls = true\n[remote.tailscale]\nenabled = true\n"), 0o644)
+	p.s, _ = config.LoadFile(path)
+	if rows := p.phone()[0].rows; len(rows) != 1 {
+		t.Fatalf("tailscale starting: %d rows, want only the toggle", len(rows))
+	}
+	if err := remote.WriteTailscaleStatus(p.ph.dir, remote.TailscaleStatus{Enabled: true, State: remote.TailscaleRunning, URL: "https://pitwall-box.tail1.ts.net/"}); err != nil {
+		t.Fatal(err)
+	}
+	rows := p.phone()[0].rows
+	if len(rows) != 2 || rows[1].label != "Pair a phone" {
+		t.Fatalf("tailscale running rows: %+v", rows)
+	}
+	p.pairPhone()
+	if p.ph.code == nil || !strings.HasPrefix(p.ph.url, "https://pitwall-box.tail1.ts.net/#pair=") || p.ph.fp != "" {
+		t.Fatalf("pairing %q fp %q", p.ph.url, p.ph.fp)
+	}
+}
+
 // TestPhoneTailscaleSettings verifies the built-in Tailscale controls in
 // Settings -> Phone across off, needs_login, running, error, and saved-state
 // states.

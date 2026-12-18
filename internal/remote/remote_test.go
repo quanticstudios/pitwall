@@ -499,3 +499,36 @@ func TestTabsParent(t *testing.T) {
 		t.Fatalf("tabs %v; want %v", got, want)
 	}
 }
+
+// With [remote] url unset and built-in Tailscale running, the pairing link
+// points at the tailnet's HTTPS address, which a phone reaches, never the
+// loopback listen address; [remote] url still wins when set.
+func TestPairURLInPrefersTailnet(t *testing.T) {
+	dir := t.TempDir()
+	loop := config.RemoteSettings{Listen: "127.0.0.1:7777", Tailscale: config.RemoteTailscaleSettings{Enabled: true}}
+	if got := PairURLIn(dir, loop, "ABC"); got != "http://127.0.0.1:7777/#pair=ABC" {
+		t.Errorf("no status yet: %q", got)
+	}
+	if err := WriteTailscaleStatus(dir, TailscaleStatus{Enabled: true, State: TailscaleStarting}); err != nil {
+		t.Fatal(err)
+	}
+	if got := PairURLIn(dir, loop, "ABC"); got != "http://127.0.0.1:7777/#pair=ABC" {
+		t.Errorf("starting: %q", got)
+	}
+	if err := WriteTailscaleStatus(dir, TailscaleStatus{Enabled: true, State: TailscaleRunning, URL: "https://pitwall.tail1.ts.net"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := PairURLIn(dir, loop, "ABC"); got != "https://pitwall.tail1.ts.net/#pair=ABC" {
+		t.Errorf("running: %q", got)
+	}
+	set := loop
+	set.URL = "https://box.example.com"
+	if got := PairURLIn(dir, set, "ABC"); got != "https://box.example.com/#pair=ABC" {
+		t.Errorf("[remote] url: %q", got)
+	}
+	off := loop
+	off.Tailscale.Enabled = false
+	if got := PairURLIn(dir, off, "ABC"); got != "http://127.0.0.1:7777/#pair=ABC" {
+		t.Errorf("tailscale off: %q", got)
+	}
+}

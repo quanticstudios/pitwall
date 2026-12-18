@@ -61,6 +61,18 @@ func TestParseScan(t *testing.T) {
 	}
 }
 
+// The tailnet address's QR code in Settings, Phone has no pairing code:
+// the error says where the code is instead of leaving the user stuck.
+func TestParseScanAddressOnly(t *testing.T) {
+	_, _, err := ParseScan("https://pitwall-box.tail1.ts.net/")
+	if !errors.Is(err, ErrNotPairing) || !strings.Contains(err.Error(), "Pair") {
+		t.Errorf("ParseScan(address) = %v; want ErrNotPairing that points at Pair", err)
+	}
+	if _, _, err := ParseScan("WIFI:T:WPA;S:home;;"); err != ErrNotPairing {
+		t.Errorf("ParseScan(wifi) = %v; want plain ErrNotPairing", err)
+	}
+}
+
 func TestMachinesFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "app")
 	if ms, err := LoadMachines(dir); err != nil || ms != nil {

@@ -134,3 +134,23 @@ func URL(s config.RemoteSettings) string {
 // PairURL is URL with code in its fragment, which browsers never send to
 // a server.
 func PairURL(s config.RemoteSettings, code string) string { return URL(s) + "#pair=" + code }
+
+// TailnetURL is the HTTPS address built-in Tailscale serves the page on,
+// as the daemon last wrote it to dir, "" unless it is on and running.
+func TailnetURL(dir string, s config.RemoteSettings) string {
+	st, ok := ReadTailscaleStatus(dir)
+	if !s.Tailscale.Enabled || !ok || st.State != TailscaleRunning || st.URL == "" {
+		return ""
+	}
+	return strings.TrimRight(st.URL, "/") + "/"
+}
+
+// PairURLIn is PairURL, except that with [remote] url unset and built-in
+// Tailscale running it uses the tailnet address, which a phone reaches,
+// in place of the listen address.
+func PairURLIn(dir string, s config.RemoteSettings, code string) string {
+	if u := TailnetURL(dir, s); s.URL == "" && u != "" {
+		return u + "#pair=" + code
+	}
+	return PairURL(s, code)
+}

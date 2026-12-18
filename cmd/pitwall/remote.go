@@ -68,27 +68,34 @@ func runRemote(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) >= 1 && args[0] == "pair":
 		s, _ := config.Load()
-		if !s.Remote.Enabled {
+		tsURL := remote.TailnetURL(dir, s.Remote)
+		switch {
+		case !s.Remote.Enabled && !s.Remote.Tailscale.Enabled:
 			fmt.Fprintf(stderr, "pitwall: the phone page is off; set enabled = true under [remote] in %s, or turn it on in Settings, Phone\n", config.Path())
+			return 1
+		case !s.Remote.Enabled && tsURL == "":
+			// why: only the tailnet serves the page, and it has no address to pair over yet.
+			fmt.Fprintln(stderr, "pitwall: built-in Tailscale is not serving the phone page yet; pitwall remote tailscale status says why")
 			return 1
 		}
 		code, err := remote.Pair(dir, strings.Join(args[1:], " "), time.Now())
 		if err != nil {
 			return fail(err)
 		}
-		url := remote.PairURL(s.Remote, code)
+		url := remote.PairURLIn(dir, s.Remote, code)
 		c, err := qr.Encode(url)
 		if err != nil {
 			return fail(err)
 		}
 		fmt.Fprint(stdout, c)
 		fmt.Fprintf(stdout, "\nScan this with your phone, or open:\n  %s\nor enter the code %s on the page.\n\nIt pairs %q once, within %.0f minutes.\n", url, code, remote.PairName(dir, time.Now()), remote.PairTTL.Minutes())
-		if s.Remote.TLS {
+		viaTailnet := s.Remote.URL == "" && tsURL != "" // Tailscale's certificate, on an address phones reach
+		if s.Remote.TLS && !viaTailnet {
 			if _, fp, err := remote.Cert(dir); err == nil {
 				fmt.Fprintf(stdout, "The page's certificate is pitwall's own. Before you trust it, check its SHA-256 is\n  %s\n", fp)
 			}
 		}
-		if host, port, _ := net.SplitHostPort(s.Remote.Listen); s.Remote.URL == "" && config.Loopback(host) {
+		if host, port, _ := net.SplitHostPort(s.Remote.Listen); s.Remote.URL == "" && !viaTailnet && config.Loopback(host) {
 			fmt.Fprintf(stdout, "\nThat address is this computer's own. Put the page on your tailnet with\n  pitwall remote tailscale on\nor\n  tailscale serve --bg %s\nand set url under [remote] to the https address it prints, then pair again.\n", port)
 		}
 	case len(args) == 1 && args[0] == "devices":
