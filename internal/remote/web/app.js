@@ -719,8 +719,9 @@ function renderChatState() {
   const meta = $('cmeta');
   meta.replaceChildren();
   if (t) meta.append(pillOf(t), [agentName(t.agent), t.picker ? '' : prettyModel(model)].filter(Boolean).join(' · '));
-  pick.hidden = !(t && t.picker);
-  pick.textContent = prettyModel(model) || 'Model';
+  const lists = pickLists(t);
+  pick.hidden = !(t && (lists.model.length || lists.effort.length || lists.mode.length));
+  pick.textContent = lists.model.length ? prettyModel(model) || 'Model' : lists.effort.length ? t.effort || 'Effort' : modeNames[t && t.mode] || 'Mode';
   $('scrbtn').hidden = !(t && !t.chat && hello.screen);
   $('tmenu').hidden = !(t && (hello.close || hello.restart && t.exited));
   const running = !!t && (t.state === 'working' || t.state === 'connecting');
@@ -1607,11 +1608,23 @@ function updatePending(t) {
   pending = pending.filter((p) => !p.gone);
 }
 
-// ---- Model and effort, typed as /model and /effort.
+// ---- Model, effort and permission mode, typed as /model, /effort and /mode.
 
-function choices(box, what, values) {
+// modeNames are the permission modes' labels, as the desktop's chip names them.
+const modeNames = {
+  default: 'Default', acceptEdits: 'Accept edits', plan: 'Plan', bypassPermissions: 'Bypass permissions', auto: 'Auto',
+  'accept-edits': 'Accept edits', 'read-only': 'Read only', 'ask-for-approval': 'Ask for approval', 'approve-for-me': 'Approve for me', 'full-access': 'Full access',
+};
+
+// pickLists are what the open tab's agent takes, as its tab lists them; the page offers nothing else.
+const pickLists = (t) => ({ model: (t && t.models) || [], effort: (t && t.efforts) || [], mode: (t && t.modes) || [] });
+
+function choices(box, head, what, values, t) {
+  box.hidden = head.hidden = !values.length;
+  const on = (v) => what === 'model' ? prettyModel(model) === prettyModel(v) : v === (what === 'effort' ? t.effort : t.mode);
+  const name = (v) => what === 'model' ? prettyModel(v) : what === 'mode' ? modeNames[v] || v : v;
   box.replaceChildren(...values.map((v) => {
-    const b = el('button', 'btn' + (what === 'model' && prettyModel(model) === prettyModel(v) ? ' on' : ''), what === 'model' ? prettyModel(v) : v);
+    const b = el('button', 'btn' + (on(v) ? ' on' : ''), name(v));
     b.onclick = () => {
       const note = $('mnote');
       const all = sheet.querySelectorAll('.choices .btn');
@@ -1629,9 +1642,14 @@ function choices(box, what, values) {
 }
 
 pick.onclick = () => {
-  choices($('models'), 'model', hello.models || []);
-  choices($('efforts'), 'effort', hello.efforts || []);
-  $('mnote').textContent = 'Claude Code takes these at its input box, between turns.';
+  const t = tabOf(pane);
+  if (!t) return;
+  const l = pickLists(t);
+  choices($('models'), $('mhead'), 'model', l.model, t);
+  choices($('efforts'), $('ehead'), 'effort', l.effort, t);
+  choices($('modes'), $('phead'), 'mode', l.mode, t);
+  $('mnote').className = 'note';
+  $('mnote').textContent = (agentName(t.agent) || 'The agent') + ' takes these at its input box, between turns.';
   sheet.hidden = false;
   $('mclose').focus();
 };
