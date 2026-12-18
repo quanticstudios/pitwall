@@ -682,3 +682,45 @@ func TestCommonPrefix(t *testing.T) {
 		}
 	}
 }
+
+// TestPaletteOwnKey: Search all sessions and Peek at tab each close on
+// their own key, and the palette header shows that key.
+func TestPaletteOwnKey(t *testing.T) {
+	for _, c := range []struct {
+		action string
+		open   func(p *palette)
+	}{
+		{"search_all", func(p *palette) { p.search = true }},
+		{"peek_tab", func(p *palette) { p.tabs, p.peek = true, true }},
+		{"tab_search", func(p *palette) { p.tabs = true }},
+		{"insert_path", func(p *palette) { p.files = true }},
+		{"command_palette", func(p *palette) {}},
+	} {
+		var p palette
+		c.open(&p)
+		if got := p.own(); got != c.action {
+			t.Errorf("own() = %q, want %q", got, c.action)
+		}
+	}
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("[keys]\npreset = \"aide\"\nsearch_all = \"F7\"\npeek_tab = \"F8\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, probs := config.LoadFile(cfgPath)
+	if len(probs) != 0 {
+		t.Fatalf("config problems: %v", probs)
+	}
+	h := newRouterUI(t)
+	h.u.nav.keys = loaded.Keys
+	st := h.b.State()
+	h.u.pal.open, h.u.pal.search = true, true
+	h.u.searchAllKey(&st, press("F7", 0))
+	if h.u.pal.open {
+		t.Error("search_all's key left Search all sessions open")
+	}
+	h.u.pal = palette{open: true, tabs: true, peek: true}
+	h.u.tabSearchKey(&st, press("F8", 0))
+	if h.u.pal.open {
+		t.Error("peek_tab's key left Peek at tab open")
+	}
+}

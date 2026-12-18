@@ -219,7 +219,7 @@ func (u *ui) tabSearchKey(st *model.State, e key.Event) {
 	}
 	rows := u.tabSearchRows(st)
 	switch {
-	case e.Name == key.NameEscape || u.nav.bind().Action(e) == "tab_search":
+	case e.Name == key.NameEscape || u.nav.bind().Action(e) == p.own():
 		p.close()
 	case e.Name == key.NameReturn || e.Name == key.NameEnter:
 		if p.sel < len(rows) {

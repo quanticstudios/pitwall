@@ -133,14 +133,7 @@ func (u *ui) drawPalette(gtx gl.Context, st *model.State) {
 	o = op.Offset(image.Pt(pad+tsz.X+gtx.Dp(8), y+gtx.Dp(2))).Push(gtx.Ops)
 	cc.Add(gtx.Ops)
 	o.Pop()
-	own := "command_palette"
-	if p.tabs {
-		own = "tab_search"
-	}
-	if p.files {
-		own = "insert_path"
-	}
-	if k := firstChord(b.Global[own]); k != "" {
+	if k := firstChord(b.Global[p.own()]); k != "" {
 		kc, ks := keycap(gtx, th, k)
 		o := op.Offset(image.Pt(pad+inner-ks.X, y)).Push(gtx.Ops)
 		kc.Add(gtx.Ops)
@@ -317,4 +310,19 @@ func (u *ui) paletteRow(gtx gl.Context, c *widget.Clickable, e paletteEntry, que
 	o := op.Offset(image.Pt(x+gtx.Dp(10), (size.Y-gsz.Y)/2)).Push(gtx.Ops)
 	gc.Add(gtx.Ops)
 	o.Pop()
+}
+
+// own is the action that opens the palette's mode, and closes it again.
+func (p *palette) own() string {
+	switch {
+	case p.search:
+		return "search_all"
+	case p.tabs && p.peek:
+		return "peek_tab"
+	case p.tabs:
+		return "tab_search"
+	case p.files:
+		return "insert_path"
+	}
+	return "command_palette"
 }
