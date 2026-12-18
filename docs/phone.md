@@ -9,7 +9,7 @@ phone talks to your computer over your own network. On Android, the
 [app](#android-app) shows the same tabs and chats, from several computers
 at once; download it from the latest release.
 
-<img src="media/phone.webp" alt="The phone page's tab list: a working Claude Code tab, a finished one, a Codex tab asking approval and a pi tab asking a question in group api, a shell, and a failed tab in session infra" width="300"> <img src="media/phone-chat.webp" alt="A Claude Code tab's chat mid-turn: a reply, a failed go test call opened to its output, a code block, and a running call under a Working line" width="300">
+<img src="media/phone.webp" alt="The phone page's tab list: a notifications banner, DEMO with a Ship the v1.4 release orchestrator and four worker tabs (one waiting for input, one working with 1 queued, one with CI running, one done), group api with Add rate limits asking approval and Review the PR asking a question, Fix the checkout race working and Speed up the search index done" width="300"> <img src="media/phone-chat.webp" alt="A Claude Code tab's chat mid-turn: header with Working, Opus 5.5, terminal screen and menu buttons, the user prompt, a failed go test call opened to its command and DATA RACE output, Read cart.go, a reply with inline code and a Go code block, Edit cart.go, and the message box with Queue a message, Stop and Send" width="300">
 
 It is off until you turn it on. The easiest way to reach it from your
 phone is pitwall's built-in Tailscale support, which needs neither
@@ -372,7 +372,7 @@ it does:
 - changes Claude Code's model and effort for that session only, the model
   and effort of an Antigravity tab, and the permission mode of both.
 
-<img src="media/phone-app-list.webp" alt="The Android app's tab list: a Waiting on you row, then the demo session's tabs on two machines, box and laptop, each under a line with its name and latency; box's api group holds Add rate limits waiting for approval with Allow and Deny, and Review the PR asking for input with Reply" width="300"> <img src="media/phone-app-chat.webp" alt="The Android app's chat for Fix the checkout race on box: a failed go test call, a reply with inline code, a numbered list and a Go code block, an Edit call and a running go test call, then the message box with Opus 5.5 and effort buttons" width="300">
+<img src="media/phone-app-list.webp" alt="The Android app's Tabs screen: large Tabs title over the demo session picker and 2 waiting badge, a rounded sheet listing box at 497 ms with its api group (Add rate limits waiting for approval with Allow and Deny, Review the PR waiting for input), Fix the checkout race working, Update the README done, Port the docs site parked, and laptop at 18 ms, above a floating New tab on box bar and the Tabs, Agents and Usage bottom bar" width="300"> <img src="media/phone-app-chat.webp" alt="The Android app's chat for Fix the checkout race on box: round back, live state ring and menu buttons, a Worked 2 tools 1 failed group with a failed Bash go test call and Read cart.go, a reply with inline code, a numbered list, Copy and Quote buttons, a user follow-up bubble, a running go test call, and the floating composer with +, permission shield, combined Opus 5.5 · High picker and Stop button" width="300">
 
 ### Install the Android app
 
@@ -476,7 +476,7 @@ defer it. The phone remembers that choice across restarts and leaves the tab
 out of the active count. Tap **Undo** under **Later** to restore it. A new
 request restores it automatically.
 
-<img src="media/phone-app-agents.webp" alt="Agents shows two active requests above a stopped agent marked Blocked" width="300">
+<img src="media/phone-app-agents.webp" alt="The Android app's Agents screen: large Agents title over main and 2 need you, a Needs you section with arke (Later, Why?, Open) and billing (Deny and Allow), Blocked with since-you-left, Working, a floating Start an agent bar and the Tabs, Agents and Usage bottom bar" width="300">
 
 | Where you are            | Back                                         |
 | ------------------------ | -------------------------------------------- |

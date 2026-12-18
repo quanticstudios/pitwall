@@ -29,8 +29,8 @@ with made-up tabs. Nothing here is a real repo, person or session.
 To take the images:
 
 ```sh
-go build -o /tmp/pwbin/pitwall ./cmd/pitwall
-go test -c -o /tmp/pwbin/pitwall.test ./cmd/pitwall   # takes PITWALL_TEST_SIZE
+mise exec -- go build -o /tmp/pwbin/pitwall ./cmd/pitwall
+mise exec -- go test -c -o /tmp/pwbin/pitwall.test ./cmd/pitwall   # takes PITWALL_TEST_SIZE
 env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH sh docs/media/demo/run.sh /tmp/pwbin/pitwall
 ```
 
@@ -38,10 +38,20 @@ Then run the `agent-ws run pwmedia -- env -u PITWALL_SOCKET ...` line it
 prints, from a shell with your own environment: every temp variable goes after
 `--`, never into agent-ws itself, and the `-u`s keep a shell inside pitwall
 from pointing the window at your own daemon. Set `PITWALL_TEST_SIZE` to the
-image's size. The window draws about once a second while it is hidden, so
-wait two seconds after a click before a shot. `agent-ws shot pwmedia` takes the display; crop with
-ImageMagick and save as WebP at the size and quality the image it replaces
-uses. When done:
+image's size (`1600x1000` for `chat.webp`, `chat-tools.webp`, `rtop.png` and
+`rbot.png`; `1100x800` for `l1.png`; `1280x800` for `agents-talk.webp`). The
+window draws about once a second while it is hidden, so wait two seconds after
+a click before a shot. Notes for current builds:
+
+- In `Retry failed webhooks`, expand the `Changed ...` rollup row to show the
+  individual tool rows, and click the `Edit` chevron (not the file path chip,
+  which opens the side File pane) to open the diff inline.
+- In `Multi-currency invoices`, Codex opens in desktop chat mode by default;
+  click `Terminal` (or press `Alt+T` in the Codex pane) so `codex`'s TUI
+  appears on the right for `agents-talk.webp`.
+
+`agent-ws shot pwmedia` takes the display; crop with ImageMagick or Pillow and
+save as WebP at the size and quality the image it replaces uses. When done:
 
 ```sh
 kill "$(cat /tmp/pwmedia/daemon.pid)"; agent-ws down pwmedia
