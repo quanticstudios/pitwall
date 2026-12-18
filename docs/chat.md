@@ -408,10 +408,11 @@ started it, **Agent** or **Terminal**, the process name and its pid.
   headless browser and puts a 1280x800 screenshot in the draft. If the page
   logged `console.error`, threw an uncaught exception or got an HTTP 400 or
   higher answer while it loaded, those lines go in too, as one terminal
-  excerpt. It uses Chromium, Chrome, Brave or Edge, whichever it finds
+  excerpt. An `alert`, `confirm` or `prompt` the page opens is accepted
+  and noted there too. It uses Chromium, Chrome, Brave or Edge, whichever it finds
   first on `PATH` or in its usual install folder, with a throwaway profile
-  that is deleted afterwards; no window opens. It gives up after 15
-  seconds.
+  that is deleted afterwards, also when the window closes mid-capture;
+  no window opens. It gives up after 15 seconds.
 - **Open** opens it in your browser. A tab on another machine has no Open
   and no Capture, unless the dev proxy forwards its ports: its localhost is
   not yours.

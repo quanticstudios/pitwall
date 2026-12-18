@@ -51,8 +51,12 @@ const (
 	maxError      = 2000 // bytes of one error
 )
 
-// loadWait is a var for tests.
-var loadWait = 8 * time.Second
+// loadWait, and maxCapture, Capture's limit whatever its caller's
+// context, are vars for tests.
+var (
+	loadWait   = 8 * time.Second
+	maxCapture = time.Minute
+)
 
 // flags start the browser headless, so no window ever opens, with no
 // first-run work; a var so tests can add --no-sandbox.
@@ -104,6 +108,8 @@ func installed() []string {
 // in it, and returns its screenshot and errors. The browser, its helpers
 // and the profile are gone when it returns, ctx's end included.
 func Capture(ctx context.Context, page string) (Shot, error) {
+	ctx, stop := context.WithTimeout(ctx, maxCapture)
+	defer stop()
 	bin := findBrowser()
 	if bin == "" {
 		return Shot{}, ErrNoBrowser
@@ -129,7 +135,11 @@ func Capture(ctx context.Context, page string) (Shot, error) {
 	defer cancel()
 	cmd := exec.CommandContext(bctx, bin, append(slices.Clone(flags), "--user-data-dir="+dir, "--remote-debugging-port=0", "about:blank")...)
 	childproc.Bound(cmd) // cancel takes its helpers too
+	dieWithParent(cmd)
 	cmd.Stderr = w
+	if socketFits(dir) { // its own temp files go with the profile, even when it is killed
+		cmd.Env = append(os.Environ(), "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
+	}
 	err = cmd.Start()
 	w.Close()
 	if err != nil {
@@ -160,6 +170,13 @@ func Capture(ctx context.Context, page string) (Shot, error) {
 	}
 	go io.Copy(io.Discard, br) // a full stderr pipe would stall the browser
 	return drive(ctx, ws, page)
+}
+
+// socketFits reports whether Chromium's singleton socket, in a temp folder
+// it makes inside dir, stays within the 104 bytes macOS allows a socket
+// path (Linux allows 108).
+func socketFits(dir string) bool {
+	return len(dir)+len("/org.chromium.Chromium.XXXXXX/SingletonSocket") < 104
 }
 
 // devToolsURL reads the browser's stderr up to the line that gives its
@@ -381,7 +398,8 @@ func (o remoteObject) String() string {
 	return o.Type
 }
 
-// event notes what went wrong in the page's session.
+// event notes what went wrong in the page's session, and answers its
+// dialogs.
 func (c *cdp) event(m message) {
 	if m.SessionID != c.session || c.session == "" {
 		return
@@ -415,6 +433,17 @@ func (c *cdp) event(m message) {
 		if e := p.Details.Exception; e != nil && e.Description != "" {
 			line = "Uncaught " + e.Description
 		}
+	case "Page.javascriptDialogOpening":
+		// The page waits on an alert, confirm or prompt until it is
+		// answered, so load and the shot would never come. The answer's
+		// reply is skipped like any id call isn't waiting for.
+		var p struct {
+			Message string `json:"message"`
+		}
+		json.Unmarshal(m.Params, &p)
+		b, _ := json.Marshal(map[string]any{"id": c.id.Add(1), "method": "Page.handleJavaScriptDialog", "params": map[string]any{"accept": true}, "sessionId": c.session})
+		writeFrame(c.nc, opText, b, true)
+		line = "dialog: " + p.Message
 	case "Network.responseReceived":
 		var p struct {
 			Response struct {

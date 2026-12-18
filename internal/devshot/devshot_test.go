@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -30,6 +31,22 @@ type fakeCDP struct {
 	answers map[string]string
 	mu      sync.Mutex
 	calls   []string // method and its params
+	// A dialog event blocks the page as Chromium does: nothing more comes
+	// until Page.handleJavaScriptDialog.
+	dialog bool
+	held   []string
+}
+
+// send writes s, or holds it while a dialog is open.
+func (f *fakeCDP) send(nc io.Writer, s string) {
+	if f.dialog {
+		f.held = append(f.held, s)
+		return
+	}
+	writeFrame(nc, opText, []byte(s), false)
+	if strings.Contains(s, `"Page.javascriptDialogOpening"`) {
+		f.dialog = true
+	}
 }
 
 func (f *fakeCDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,10 +88,20 @@ func (f *fakeCDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if m.SessionID != "" {
 			ans += `,"sessionId":"` + m.SessionID + `"`
 		}
-		writeFrame(nc, opText, []byte(ans+`}`), false)
+		if m.Method == "Page.handleJavaScriptDialog" {
+			f.dialog = false
+			writeFrame(nc, opText, []byte(ans+`}`), false)
+			held := f.held
+			f.held = nil
+			for _, h := range held {
+				f.send(nc, h)
+			}
+			continue
+		}
+		f.send(nc, ans+`}`)
 		if m.Method == "Page.navigate" {
 			for _, e := range f.events {
-				writeFrame(nc, opText, []byte(e), false)
+				f.send(nc, e)
 			}
 		}
 	}
@@ -150,6 +177,37 @@ func TestDriveCollectsPageErrorsAndShot(t *testing.T) {
 		return strings.HasPrefix(c, "Page.navigate ") && strings.Contains(c, `"url":"http://localhost:5173/settings"`)
 	}) {
 		t.Fatalf("no navigate to the page: %q", f.calls)
+	}
+}
+
+// TestDriveAnswersDialogs: an alert or confirm blocks the page until it
+// is answered; drive accepts each and notes it.
+func TestDriveAnswersDialogs(t *testing.T) {
+	f := &fakeCDP{
+		answers: map[string]string{
+			"Target.createTarget":    `"result":{"targetId":"T1"}`,
+			"Target.attachToTarget":  `"result":{"sessionId":"S1"}`,
+			"Page.captureScreenshot": `"result":{"data":"` + base64.StdEncoding.EncodeToString(tinyPNG(t)) + `"}`,
+		},
+		events: []string{
+			`{"method":"Page.javascriptDialogOpening","sessionId":"S1","params":{"url":"http://localhost:5173/","message":"Leave this page?","type":"confirm"}}`,
+			`{"method":"Page.loadEventFired","sessionId":"S1","params":{"timestamp":1}}`,
+		},
+	}
+	ws := serveCDP(t, f)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	got, err := drive(ctx, ws, "http://localhost:5173/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Errors, []string{"dialog: Leave this page?"}) {
+		t.Fatalf("Errors = %q", got.Errors)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Contains(f.calls, `Page.handleJavaScriptDialog {"accept":true}`) {
+		t.Fatalf("the dialog was not accepted: %q", f.calls)
 	}
 }
 
@@ -239,19 +297,92 @@ func TestDevToolsURL(t *testing.T) {
 	}
 }
 
-// TestCaptureLive shoots a real page in headless Chromium when one is
-// installed.
-func TestCaptureLive(t *testing.T) {
+// liveBrowser skips t without a browser to start.
+func liveBrowser(t *testing.T) {
+	t.Helper()
 	if findBrowser() == "" || testing.Short() {
 		t.Skip("no Chromium")
 	}
 	if os.Getenv("CI") != "" {
-		defer func(f []string) { flags = f }(flags)
+		old := flags
+		t.Cleanup(func() { flags = old })
 		flags = append(slices.Clone(flags), "--no-sandbox") // why: CI runners' AppArmor refuses Chromium's sandbox; the page is our own, on loopback
 	}
+}
+
+// hangingPage serves a page whose load never ends.
+func hangingPage(t *testing.T) string {
+	t.Helper()
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<!doctype html><h1>loading</h1><script src="/never.js"></script>`)
+		if r.URL.Path == "/never.js" {
+			select {
+			case <-stop:
+			case <-r.Context().Done():
+			}
+		}
+	}))
+	t.Cleanup(func() { close(stop); srv.Close() })
+	return srv.URL + "/"
+}
+
+// shortTemp points TMPDIR at a new folder short enough for Chromium's
+// socket inside a profile inside it, and returns it.
+func shortTemp(t *testing.T) string {
+	t.Helper()
+	tmp, err := os.MkdirTemp("", "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tmp) })
+	if !socketFits(filepath.Join(tmp, "pitwall-shot-1234567890")) {
+		t.Skipf("TMPDIR %s is too long for Chromium's socket", tmp)
+	}
+	t.Setenv("TMPDIR", tmp)
+	return tmp
+}
+
+// TestCaptureHangingPage: a page that never loads ends at Capture's own
+// limit whatever the caller's context, and the killed browser leaves
+// nothing in TMPDIR.
+func TestCaptureHangingPage(t *testing.T) {
+	liveBrowser(t)
+	page := hangingPage(t)
+	tmp := shortTemp(t)
+	defer func(l, w time.Duration) { maxCapture, loadWait = l, w }(maxCapture, loadWait)
+	maxCapture, loadWait = 2*time.Second, time.Minute
+	start := time.Now()
+	_, err := Capture(context.Background(), page)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the deadline", err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("Capture took %s", d)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) > 0 {
+		t.Errorf("the killed browser left %s in TMPDIR", left[0].Name())
+	}
+}
+
+// TestCaptureShortSocket: Chromium's temp files go in the profile only
+// when its socket's path still fits.
+func TestCaptureShortSocket(t *testing.T) {
+	if !socketFits("/tmp/pitwall-shot-1234567890") {
+		t.Fatal("a profile in /tmp is too long")
+	}
+	if socketFits("/" + strings.Repeat("d", 60) + "/pitwall-shot-1234567890") {
+		t.Fatal("a socket over 104 bytes fits")
+	}
+}
+
+// TestCaptureLive shoots a real page in headless Chromium when one is
+// installed.
+func TestCaptureLive(t *testing.T) {
+	liveBrowser(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `<!doctype html><body style="background:#c00"><h1>hi</h1><script src="/gone.js"></script><script>console.error("broken", 7); setTimeout(() => { throw new Error("late") }, 0)</script></body>`)
+		io.WriteString(w, `<!doctype html><body style="background:#c00"><h1>hi</h1><script src="/gone.js"></script><script>alert("hi"); console.error("broken", 7); setTimeout(() => { throw new Error("late") }, 0)</script></body>`)
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -274,7 +405,7 @@ func TestCaptureLive(t *testing.T) {
 		t.Fatalf("shot is %v, want %dx%d", b, width, height)
 	}
 	joined := strings.Join(got.Errors, "\n")
-	for _, w := range []string{"console.error: broken 7", "Uncaught Error: late", "HTTP 404 Not Found: " + srv.URL + "/gone.js"} {
+	for _, w := range []string{"dialog: hi", "console.error: broken 7", "Uncaught Error: late", "HTTP 404 Not Found: " + srv.URL + "/gone.js"} {
 		if !strings.Contains(joined, w) {
 			t.Errorf("Errors lack %q:\n%s", w, joined)
 		}

@@ -208,6 +208,8 @@ func Run(b Backend) error {
 				u.stashes.flush() // a draft stashed just before the window closed
 			}
 			u.cfgWrite.flush() // a config edit queued just before the window closed
+			// A running capture's browser and profile go before the process.
+			u.captures.close(3 * time.Second)
 			return e.Err
 		case app.ViewEvent:
 			// app.WaylandViewEvent, app.X11ViewEvent, app.Win32ViewEvent...

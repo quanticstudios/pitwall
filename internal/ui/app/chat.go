@@ -237,7 +237,7 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 			}
 			u.send(m)
 		}
-		u.takeCaptures(id, cmp, t)
+		u.takeCaptures(st, id, cmp, t)
 		for _, a := range t.ServerActions() {
 			if a.Open != "" {
 				u.openTabLink(st, ws.ID, a.Open)
