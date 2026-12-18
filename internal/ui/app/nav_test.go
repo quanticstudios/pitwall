@@ -76,7 +76,8 @@ func TestNav(t *testing.T) {
 		t.Fatal("Shift+Alt showed the switcher")
 	}
 
-	// Panes cycle in reading order (a | b over c) and wrap; arrows mirror H/L.
+	// Panes cycle in reading order (a | b over c) and wrap; arrows move
+	// by where the panes are.
 	for _, want := range []string{"b", "c", "a"} {
 		n.key(&st, press("L", alt))
 		check("L", "w1", want)
@@ -84,9 +85,11 @@ func TestNav(t *testing.T) {
 	n.key(&st, press("H", alt))
 	check("H wraps", "w1", "c")
 	n.key(&st, press(key.NameRightArrow, alt))
-	check("right mirrors L", "w1", "a")
+	check("right of c: no pane, the key is the pane's", "w1", "c")
 	n.key(&st, press(key.NameLeftArrow, alt))
-	check("left mirrors H", "w1", "c")
+	check("left of c", "w1", "a")
+	n.key(&st, press("H", alt))
+	check("H wraps back", "w1", "c")
 
 	// Each tab remembers its focused pane.
 	n.key(&st, press("J", alt))
