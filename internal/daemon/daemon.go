@@ -1301,7 +1301,9 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			continue
 		}
 		if q, ok := m.(proto.WorktreeQuery); ok {
-			c.queue(d.worktreeQuery(ctx, q)) // a reply to this client alone
+			// A reply to this client alone, off the loop: a move preview waits
+			// on other tabs' chats and runs git, and the keys sent after it must not.
+			go func() { c.queue(d.worktreeQuery(ctx, q)) }()
 			continue
 		}
 		if h, ok := m.(proto.HostCheck); ok {

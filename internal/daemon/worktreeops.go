@@ -87,7 +87,7 @@ func (d *Daemon) worktreeQuery(ctx context.Context, q proto.WorktreeQuery) proto
 	var err error
 	switch {
 	case q.Move != "":
-		r.Changed, r.UsedBy, r.Touched, err = d.movePreview(ctx, q.Move)
+		r.Changed, r.Others, err = d.movePreview(ctx, q.Move)
 	case q.ProjectID != "":
 		d.mu.Lock()
 		i := slices.IndexFunc(d.st.Projects, func(p model.Project) bool { return p.ID == q.ProjectID && p.Kind == model.ProjectGit })

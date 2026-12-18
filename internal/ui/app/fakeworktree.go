@@ -40,8 +40,7 @@ func (f *FakeBackend) worktreeQuery(q proto.WorktreeQuery) proto.WorktreeInfo {
 		r.Orphans = append([]model.Orphan(nil), f.stray...)
 	case q.Move != "":
 		r.Changed = []string{"src/auth/oauth.ts", "src/auth/oauth.test.ts", "notes.md"}
-		r.UsedBy = []string{"docs pass", "lint fixes"}
-		r.Touched = map[string][]string{"docs pass": {"notes.md"}}
+		r.Others = []proto.MoveTab{{ID: "w2", Name: "docs pass", Transcript: true, Touched: []string{"notes.md"}}, {ID: "w3", Name: "lint fixes"}}
 	}
 	return r
 }

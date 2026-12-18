@@ -100,10 +100,16 @@ func TestMoveOffered(t *testing.T) {
 }
 
 // TestMoveUsers: the confirmation names each other tab in the checkout
-// with the uncommitted files it edited, which the move takes too.
+// with the uncommitted files it edited, which the move takes too; a tab
+// without a transcript says there was nothing to check, and two tabs of
+// one name keep a line each.
 func TestMoveUsers(t *testing.T) {
-	r := proto.WorktreeInfo{UsedBy: []string{"api", "notes"}, Touched: map[string][]string{"api": {"go.mod", "server.go"}}}
-	want := []string{"api: go.mod, server.go", "notes: its transcript edited none of these files"}
+	r := proto.WorktreeInfo{Others: []proto.MoveTab{
+		{ID: "w2", Name: "api", Transcript: true, Touched: []string{"go.mod", "server.go"}},
+		{ID: "w3", Name: "api", Transcript: true},
+		{ID: "w4", Name: "shell"},
+	}}
+	want := []string{"api: go.mod, server.go", "api: its transcript edited none of these files", "shell: no transcript to check"}
 	if got := moveUsers(r); !slices.Equal(got, want) {
 		t.Errorf("moveUsers = %q, want %q", got, want)
 	}

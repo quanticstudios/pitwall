@@ -156,6 +156,7 @@ proto.MonitorSample{Snapshot sample.Snapshot; Table procs.Table; Tabs map[string
 proto.MonitorWatch{WorkspaceID string; Interval time.Duration}
 proto.MoveGroup{GroupID string; Before string}
 proto.MoveSession{WorkspaceID string; GroupID string; Before string}
+proto.MoveTab{ID string; Name string; Transcript bool; Touched []string}
 proto.MoveToWorktree{Chat string; Name string}
 proto.NewGroup{Name string; WorkspaceIDs []string}
 proto.NewSession{Profile string; Name string; Cwd string; GroupID string; SessionID string; Cmd []string; FromPane string; Loose bool; ParentPane string; Env []string; Monitor bool; ID string; ParentTab string}
@@ -224,7 +225,7 @@ proto.TmuxResult{Output string; Error string}
 proto.View{Panes []string; Live []string}
 proto.WorkspaceImage{Workspace string; Path string; MaxWidth int; ModTime int64}
 proto.WorkspaceImageResult{Workspace string; Path string; MaxWidth int; Data []uint8; ModTime int64; Unchanged bool; Err string}
-proto.WorktreeInfo{Query proto.WorktreeQuery; Err string; Default string; Local []string; Remote []string; GitHub bool; Changed []string; Unmerged bool; UsedBy []string; Touched map[string][]string; Orphans []model.Orphan; Teardown string}
+proto.WorktreeInfo{Query proto.WorktreeQuery; Err string; Default string; Local []string; Remote []string; GitHub bool; Changed []string; Unmerged bool; UsedBy []string; Others []proto.MoveTab; Orphans []model.Orphan; Teardown string}
 proto.WorktreeQuery{ProjectID string; WorkspaceID string; Orphans bool; Move string}
 sample.CPU{Total float64; Threads []float64; Cores []sample.Core; Dies []sample.Die; MHz float64; PowerW float64; TempC float64}
 sample.Core{ID int; Die int; Threads []int}

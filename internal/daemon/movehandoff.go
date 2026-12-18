@@ -151,9 +151,9 @@ func (d *Daemon) checkoutTabs(ctx context.Context, dir, except string) []checkou
 }
 
 // movePreview answers a WorktreeQuery's Move: the uncommitted files a
-// move of chat or agent pane id would carry, the other tabs working in its
-// checkout, and, by their names, which of those files each one edited.
-func (d *Daemon) movePreview(ctx context.Context, id string) (changed, users []string, touched map[string][]string, err error) {
+// move of chat or agent pane id would carry, and the other tabs working in
+// its checkout, each with which of those files its transcripts edited.
+func (d *Daemon) movePreview(ctx context.Context, id string) (changed []string, others []proto.MoveTab, err error) {
 	var dir, ws string
 	if c, cerr := d.chat(id); cerr == nil {
 		c.do(func() { dir, ws = c.cfg.Cwd, c.cfg.Workspace })
@@ -161,28 +161,24 @@ func (d *Daemon) movePreview(ctx context.Context, id string) (changed, users []s
 		dir, ws = d.paneDir(id)
 	}
 	if _, err := d.mainCheckout(ctx, dir); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	root, _ := d.o.RepoRoot(ctx, dir)
 	if changed, err = gitstat.Status(ctx, root); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	for _, t := range d.checkoutTabs(ctx, dir, ws) {
-		users = append(users, t.name)
-		if files := changedOf(root, changed, d.tabEdits(t.id)); len(files) > 0 {
-			if touched == nil {
-				touched = map[string][]string{}
-			}
-			touched[t.name] = slices.Compact(slices.Sorted(slices.Values(append(touched[t.name], files...))))
-		}
+		edits, read := d.tabEdits(t.id)
+		touched := changedOf(root, changed, edits)
+		others = append(others, proto.MoveTab{ID: t.id, Name: t.name, Transcript: read, Touched: slices.Compact(slices.Sorted(slices.Values(touched)))})
 	}
-	slices.Sort(users)
-	return changed, slices.Compact(users), touched, nil
+	slices.SortFunc(others, func(a, b proto.MoveTab) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
+	return changed, others, nil
 }
 
 // tabEdits is the files tab ws's chat and agent panes' transcripts edited,
-// as absolute paths.
-func (d *Daemon) tabEdits(ws string) []string {
+// as absolute paths, and whether the tab has any such transcript.
+func (d *Daemon) tabEdits(ws string) (files []string, read bool) {
 	var chatID string
 	var panes []model.Pane
 	d.mu.Lock()
@@ -195,13 +191,13 @@ func (d *Daemon) tabEdits(ws string) []string {
 		}
 	}
 	d.mu.Unlock()
-	var out []string
-	add := func(dir string, files []string) {
-		for _, f := range files {
+	add := func(dir string, edited []string) {
+		read = true
+		for _, f := range edited {
 			if !filepath.IsAbs(f) {
 				f = filepath.Join(dir, f)
 			}
-			out = append(out, f)
+			files = append(files, f)
 		}
 	}
 	if c, err := d.chat(chatID); err == nil {
@@ -215,7 +211,7 @@ func (d *Daemon) tabEdits(ws string) []string {
 			pc.mu.Unlock()
 		}
 	}
-	return out
+	return files, read
 }
 
 // changedOf is the entries of changed, git status paths relative to root,

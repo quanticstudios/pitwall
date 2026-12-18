@@ -5,12 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -356,14 +357,36 @@ func TestMovePreview(t *testing.T) {
 	if got := strings.Join(r.Changed, " "); got != "a.txt b.txt README.md new.txt" {
 		t.Errorf("Changed = %q", got)
 	}
-	if got := strings.Join(r.UsedBy, ","); got != strings.Join(slices.Sorted(slices.Values([]string{name, "plain"})), ",") {
-		t.Errorf("UsedBy = %q, want %s and plain", got, name)
+	// A second plain tab of the same name, as a rename can leave it, keeps
+	// a line of its own.
+	must(t, d.handle(context.Background(), proto.NewSession{Cwd: repo, Name: "plain2"}))
+	d.mu.Lock()
+	for i := range d.st.Workspaces {
+		if d.st.Workspaces[i].Name == "plain2" {
+			d.st.Workspaces[i].Name = "plain"
+		}
 	}
-	if got := r.Touched[name]; len(got) != 1 || got[0] != "README.md" {
-		t.Errorf("Touched[%s] = %q, want README.md", name, got)
+	d.mu.Unlock()
+	r = d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: src})
+	if len(r.Others) != 3 {
+		t.Fatalf("Others = %+v, want %s and two plain tabs", r.Others, name)
 	}
-	if got := r.Touched["plain"]; len(got) != 0 {
-		t.Errorf("Touched[plain] = %q, want none", got)
+	for _, o := range r.Others {
+		switch {
+		case o.ID == w.ID:
+			if o.Name != name || !o.Transcript || len(o.Touched) != 1 || o.Touched[0] != "README.md" {
+				t.Errorf("editor %+v, want README.md touched", o)
+			}
+		case o.Name != "plain" || o.Transcript || len(o.Touched) != 0:
+			t.Errorf("plain tab %+v, want no transcript", o)
+		}
+	}
+	ids := map[string]bool{}
+	for _, o := range r.Others {
+		ids[o.ID] = true
+	}
+	if len(ids) != 3 {
+		t.Errorf("tabs share an id: %+v", r.Others)
 	}
 
 	side := filepath.Join(repo, ".worktrees", "side")
@@ -371,5 +394,41 @@ func TestMovePreview(t *testing.T) {
 	in := chatDo(t, d, proto.ChatNew{Dir: side, Prompt: "one"}).Chat
 	if r := d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: in}); !strings.Contains(r.Err, "worktree already") {
 		t.Errorf("preview from a worktree: %+v", r)
+	}
+}
+
+// TestMovePreviewOffTheLoop: a move preview that waits on a busy chat does
+// not hold up what the same connection sends after it.
+func TestMovePreviewOffTheLoop(t *testing.T) {
+	d, _ := moveDaemon(t, &spyProvider{})
+	repo := moveRepo(t)
+	src := chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "one"}).Chat
+	waitUntil(t, "turn one", func() bool { c := chatSummary(d, src); return c.Turns == 1 && c.State == session.StateReady })
+	c, err := d.chat(src)
+	must(t, err)
+	held, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	go c.run(func() { close(held); <-release })
+	<-held
+
+	server, client := net.Pipe()
+	defer client.Close()
+	client.SetDeadline(time.Now().Add(10 * time.Second))
+	go d.serveConn(context.Background(), server)
+	conn := proto.NewConn(client)
+	for _, m := range []any{proto.Hello{Kind: "cli", Version: proto.Version, Level: proto.Level}, proto.WorktreeQuery{Move: src}, proto.Text{Pane: "none"}} {
+		must(t, conn.Send(m))
+	}
+	for {
+		m, err := conn.Recv()
+		if err != nil {
+			t.Fatalf("no reply to Text while a move preview waits: %v", err)
+		}
+		if _, ok := m.(proto.WorktreeInfo); ok {
+			t.Fatal("the preview answered while its chat was held")
+		}
+		if e, ok := m.(proto.Error); ok && strings.Contains(e.Message, "no pane none") {
+			return
+		}
 	}
 }

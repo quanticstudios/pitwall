@@ -387,12 +387,15 @@ const Version = 18
 //
 // Level 149 added MoveToWorktree and ChatHandoff (HandoffLevel).
 //
-// Level 150 added WorktreeQuery.Move and WorktreeInfo.Touched
+// Level 150 added WorktreeQuery.Move, WorktreeInfo.Others,
+// MoveToWorktree.Changed and Previewed, and ChatResult.Source
 // (MovePreviewLevel).
 const Level = 150
 
-// MovePreviewLevel added WorktreeQuery.Move and WorktreeInfo.Touched: what
-// a MoveToWorktree would carry, for its confirmation.
+// MovePreviewLevel added WorktreeQuery.Move and WorktreeInfo.Others: what
+// a MoveToWorktree would carry, for its confirmation; MoveToWorktree's
+// Changed and Previewed, which refuse a move of files the confirmation
+// did not list; and ChatResult.Source.
 const MovePreviewLevel = 150
 
 // HandoffLevel added MoveToWorktree and ChatHandoff.
@@ -1116,14 +1119,23 @@ type WorktreeInfo struct {
 	Unmerged bool
 	UsedBy   []string // other tabs whose folders are in this worktree
 	// For Move: Changed is the checkout's uncommitted files, which move;
-	// UsedBy the other tabs working in the checkout, whose earlier changes
-	// move too; Touched, by UsedBy's name, those of Changed that the tab's
-	// transcripts edited. Err is why the move would be refused.
-	Touched map[string][]string
+	// Others the other tabs working in the checkout, whose earlier changes
+	// move too. Err is why the checkout cannot move; a busy agent is
+	// refused only when the move is sent.
+	Others []MoveTab
 	// For Orphans, every git group's in the daemon.
 	Orphans []model.Orphan
 	// Teardown is the repo command that needs approval for WorkspaceID.
 	Teardown string
+}
+
+// MoveTab is another tab working in the checkout a move leaves: its id
+// and name, whether it has a transcript pitwall reads (a chat or an agent
+// pane), and those of the moving files that transcript edited.
+type MoveTab struct {
+	ID, Name   string
+	Transcript bool
+	Touched    []string
 }
 
 // DeleteWorktree removes the worktree at Path under <Root>/.worktrees/,

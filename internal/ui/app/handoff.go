@@ -87,12 +87,15 @@ func (u *ui) confirmMove() {
 // moveUsers is a line for each other tab in the checkout: its name and the
 // uncommitted files its transcripts edited, which the move takes too.
 func moveUsers(r proto.WorktreeInfo) []string {
-	lines := make([]string, len(r.UsedBy))
-	for i, name := range r.UsedBy {
-		if files := r.Touched[name]; len(files) > 0 {
-			lines[i] = name + ": " + strings.Join(files, ", ")
-		} else {
-			lines[i] = name + ": its transcript edited none of these files"
+	lines := make([]string, len(r.Others))
+	for i, o := range r.Others {
+		switch {
+		case len(o.Touched) > 0:
+			lines[i] = o.Name + ": " + strings.Join(o.Touched, ", ")
+		case !o.Transcript:
+			lines[i] = o.Name + ": no transcript to check"
+		default:
+			lines[i] = o.Name + ": its transcript edited none of these files"
 		}
 	}
 	return lines
@@ -156,7 +159,7 @@ func (u *ui) moveBody(gtx gl.Context, ws *model.Workspace) gl.Dimensions {
 			kids = append(kids, mono(p))
 		}
 	}
-	if ok && r.Err == "" && len(r.UsedBy) > 0 {
+	if ok && r.Err == "" && len(r.Others) > 0 {
 		kids = append(kids, space(12), note("warn", "Other tabs work in this checkout. The changes they made there move too, and what they change after the move stays here:"), space(2))
 		for _, l := range moveUsers(r) {
 			kids = append(kids, mono(l))
