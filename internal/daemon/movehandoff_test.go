@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -205,6 +207,10 @@ func TestChatHandoff(t *testing.T) {
 	if cfg := chatConfig(t, d, r.Chat); cfg.Provider != model.ProviderClaude || cfg.Model != "opus" {
 		t.Errorf("fresh thread config %+v", cfg)
 	}
+	// A refusal names the source, whose composer shows it.
+	if r := chatDo(t, d, proto.ChatHandoff{Chat: src, Provider: model.ProviderPi}); r.Code != "unsupported" || r.Chat != src {
+		t.Errorf("handoff to a provider pitwall cannot run: %+v", r)
+	}
 	if r := chatDo(t, d, proto.ChatHandoff{Chat: "missing"}); r.Code != "not-found" {
 		t.Errorf("handoff of a missing chat: %+v", r)
 	}
@@ -318,10 +324,52 @@ func TestMovePaneCodexElsewhere(t *testing.T) {
 	d.mu.Unlock()
 
 	r := chatDo(t, d, proto.MoveToWorktree{Chat: pane, Name: "iso"})
-	if r.Code == "" || !strings.Contains(r.Message, "worktree already") {
-		t.Fatalf("move: %+v, want a refusal", r)
+	if r.Code == "" || !strings.Contains(r.Message, "worktree already") || r.Chat != pane {
+		t.Fatalf("move: %+v, want a refusal that names the pane", r)
 	}
 	if got := gitIn(t, linked, "status", "--porcelain"); got != "?? wip.txt" {
 		t.Errorf("linked worktree %q", got)
+	}
+}
+
+// TestMovePreview: before a move the daemon lists the checkout's
+// uncommitted files and the other tabs working in it, each with the
+// uncommitted files its transcript edited; from a worktree it says why the
+// move would be refused.
+func TestMovePreview(t *testing.T) {
+	d, _ := moveDaemon(t, &spyProvider{})
+	repo := moveRepo(t)
+	must(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte("readme\n"), 0o600))
+	src := chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "one"}).Chat
+	editor := chatDo(t, d, proto.ChatNew{Dir: repo, Prompt: "tools"}).Chat
+	for _, id := range []string{src, editor} {
+		waitUntil(t, "turn one", func() bool { c := chatSummary(d, id); return c.Turns == 1 && c.State == session.StateReady })
+	}
+	must(t, d.handle(context.Background(), proto.NewSession{Cwd: repo, Name: "plain"}))
+	w := chatTab(t, d, editor)
+	name := cmp.Or(w.Label, w.Name, w.ID)
+
+	r := d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: src})
+	if r.Err != "" {
+		t.Fatalf("preview: %s", r.Err)
+	}
+	if got := strings.Join(r.Changed, " "); got != "a.txt b.txt README.md new.txt" {
+		t.Errorf("Changed = %q", got)
+	}
+	if got := strings.Join(r.UsedBy, ","); got != strings.Join(slices.Sorted(slices.Values([]string{name, "plain"})), ",") {
+		t.Errorf("UsedBy = %q, want %s and plain", got, name)
+	}
+	if got := r.Touched[name]; len(got) != 1 || got[0] != "README.md" {
+		t.Errorf("Touched[%s] = %q, want README.md", name, got)
+	}
+	if got := r.Touched["plain"]; len(got) != 0 {
+		t.Errorf("Touched[plain] = %q, want none", got)
+	}
+
+	side := filepath.Join(repo, ".worktrees", "side")
+	gitIn(t, repo, "worktree", "add", "-q", "--detach", side)
+	in := chatDo(t, d, proto.ChatNew{Dir: side, Prompt: "one"}).Chat
+	if r := d.worktreeQuery(context.Background(), proto.WorktreeQuery{Move: in}); !strings.Contains(r.Err, "worktree already") {
+		t.Errorf("preview from a worktree: %+v", r)
 	}
 }

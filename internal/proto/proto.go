@@ -386,7 +386,14 @@ const Version = 18
 // its State.Load alone, not a whole StateMsg.
 //
 // Level 149 added MoveToWorktree and ChatHandoff (HandoffLevel).
-const Level = 149
+//
+// Level 150 added WorktreeQuery.Move and WorktreeInfo.Touched
+// (MovePreviewLevel).
+const Level = 150
+
+// MovePreviewLevel added WorktreeQuery.Move and WorktreeInfo.Touched: what
+// a MoveToWorktree would carry, for its confirmation.
+const MovePreviewLevel = 150
 
 // HandoffLevel added MoveToWorktree and ChatHandoff.
 const HandoffLevel = 149
@@ -1085,11 +1092,13 @@ type DeleteWorkspace struct {
 // alone with a WorktreeInfo: with ProjectID, what a new worktree of that
 // git group can start from; with WorkspaceID, what deleting that tab's
 // worktree would lose; with Orphans, after git worktree prune in every git
-// group's repo, the worktrees no tab uses.
+// group's repo, the worktrees no tab uses; with Move, a chat's or an agent
+// pane's id, what a MoveToWorktree of it would carry (MovePreviewLevel).
 type WorktreeQuery struct {
 	ProjectID   string
 	WorkspaceID string
 	Orphans     bool
+	Move        string
 }
 
 // WorktreeInfo answers Query. Err is why the daemon could not.
@@ -1106,6 +1115,11 @@ type WorktreeInfo struct {
 	Changed  []string
 	Unmerged bool
 	UsedBy   []string // other tabs whose folders are in this worktree
+	// For Move: Changed is the checkout's uncommitted files, which move;
+	// UsedBy the other tabs working in the checkout, whose earlier changes
+	// move too; Touched, by UsedBy's name, those of Changed that the tab's
+	// transcripts edited. Err is why the move would be refused.
+	Touched map[string][]string
 	// For Orphans, every git group's in the daemon.
 	Orphans []model.Orphan
 	// Teardown is the repo command that needs approval for WorkspaceID.
@@ -1974,8 +1988,8 @@ type ChatFork struct{ Chat, Turn, Worktree string }
 // checkout is left clean, with its changes also kept in a git stash entry.
 // The chat or the pane's agent then forks into a new tab in the worktree,
 // as ChatFork and ForkPane with a Worktree do; the source tab stays. The
-// daemon answers a ChatResult, which names the new chat for a chat; its
-// Message says where the checkout's copy went. A conflict, a changed
+// daemon answers a ChatResult, which names the new chat for a chat, and
+// Chat when it refuses; its Message says where the checkout's copy went. A conflict, a changed
 // submodule or a nested repository refuses the move, changing nothing.
 type MoveToWorktree struct{ Chat, Name string }
 
@@ -1985,7 +1999,8 @@ type MoveToWorktree struct{ Chat, Name string }
 // asked, the open tasks, the files changed, the last reply, the branch,
 // HEAD and the uncommitted files. An empty Provider keeps Chat's, with
 // its model and effort when those are empty too ("continue in a fresh
-// thread"). Chat does not change. The result names the new chat.
+// thread"). Chat does not change. The result names the new chat, or
+// Chat when the daemon refuses.
 type ChatHandoff struct {
 	Chat          string
 	Provider      model.Provider

@@ -63,41 +63,63 @@ func (d *Daemon) moveToWorktree(ctx context.Context, m proto.MoveToWorktree) pro
 		}
 		return r
 	}
+	// A refusal names the pane, so the window shows it in the pane's chat.
 	if _, busy, err := d.ready(m.Chat); err != nil || busy {
 		if err == nil {
 			err = chatError{"busy", "the agent is working; move it once it is idle"}
 		}
-		return chatResult("", "", "", err)
+		return chatResult(m.Chat, "", "", err)
 	}
+	dir, ws := d.paneDir(m.Chat)
+	if _, err := d.mainCheckout(ctx, dir); err != nil {
+		return chatResult(m.Chat, "", "", err)
+	}
+	others := d.checkoutUsers(ctx, dir, ws)
+	if err := d.forkPaneWith(ctx, proto.ForkPane{Pane: m.Chat, Worktree: m.Name}, carry); err != nil {
+		return chatResult(m.Chat, "", "", err)
+	}
+	return chatResult("", "", movedNote(from, tree, stash, others), nil)
+}
+
+// paneDir is pane id's live folder, or its tab's, and its tab.
+func (d *Daemon) paneDir(id string) (dir, ws string) {
 	d.mu.Lock()
-	dir, ws := "", ""
-	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == m.Chat }); i >= 0 {
+	defer d.mu.Unlock()
+	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == id }); i >= 0 {
 		p := d.liveCwd(d.st.Panes[i])
 		dir, ws = p.Cwd, p.WorkspaceID
 		if w := d.workspace(p.WorkspaceID); w != nil {
 			dir = cmp.Or(dir, w.Path)
 		}
 	}
-	d.mu.Unlock()
-	if _, err := d.mainCheckout(ctx, dir); err != nil {
-		return chatResult("", "", "", err)
-	}
-	others := d.checkoutUsers(ctx, dir, ws)
-	if err := d.forkPaneWith(ctx, proto.ForkPane{Pane: m.Chat, Worktree: m.Name}, carry); err != nil {
-		return chatResult("", "", "", err)
-	}
-	return chatResult("", "", movedNote(from, tree, stash, others), nil)
+	return dir, ws
 }
+
+// checkoutTab is a tab working in a checkout: its id and name.
+type checkoutTab struct{ id, name string }
 
 // checkoutUsers names the tabs, other than except, whose folders, or
 // whose panes' live folders, are in the checkout dir is in rather than in
 // a worktree of it: what they write there after a move stays there.
 func (d *Daemon) checkoutUsers(ctx context.Context, dir, except string) []string {
+	var names []string
+	for _, t := range d.checkoutTabs(ctx, dir, except) {
+		names = append(names, t.name)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// checkoutTabs is checkoutUsers' tabs, once each.
+func (d *Daemon) checkoutTabs(ctx context.Context, dir, except string) []checkoutTab {
 	root, ok := d.o.RepoRoot(ctx, dir)
 	if !ok {
 		return nil
 	}
-	type use struct{ name, path string }
+	type use struct {
+		tab  checkoutTab
+		path string
+	}
 	var uses []use
 	d.mu.Lock()
 	add := func(w *model.Workspace, path string) {
@@ -106,7 +128,7 @@ func (d *Daemon) checkoutUsers(ctx context.Context, dir, except string) []string
 			if w.NameSet {
 				name = w.Name
 			}
-			uses = append(uses, use{name, path})
+			uses = append(uses, use{checkoutTab{w.ID, name}, path})
 		}
 	}
 	for i := range d.st.Workspaces {
@@ -118,15 +140,102 @@ func (d *Daemon) checkoutUsers(ctx context.Context, dir, except string) []string
 		}
 	}
 	d.mu.Unlock()
-	var names []string
+	var tabs []checkoutTab
 	for _, u := range uses {
 		// why: a folder under the root can be a worktree of it, such as .worktrees/<name>.
-		if r, ok := d.o.RepoRoot(ctx, u.path); ok && samePath(r, root) {
-			names = append(names, u.name)
+		if r, ok := d.o.RepoRoot(ctx, u.path); ok && samePath(r, root) && !slices.Contains(tabs, u.tab) {
+			tabs = append(tabs, u.tab)
 		}
 	}
-	slices.Sort(names)
-	return slices.Compact(names)
+	return tabs
+}
+
+// movePreview answers a WorktreeQuery's Move: the uncommitted files a
+// move of chat or agent pane id would carry, the other tabs working in its
+// checkout, and, by their names, which of those files each one edited.
+func (d *Daemon) movePreview(ctx context.Context, id string) (changed, users []string, touched map[string][]string, err error) {
+	var dir, ws string
+	if c, cerr := d.chat(id); cerr == nil {
+		c.do(func() { dir, ws = c.cfg.Cwd, c.cfg.Workspace })
+	} else {
+		dir, ws = d.paneDir(id)
+	}
+	if _, err := d.mainCheckout(ctx, dir); err != nil {
+		return nil, nil, nil, err
+	}
+	root, _ := d.o.RepoRoot(ctx, dir)
+	if changed, err = gitstat.Status(ctx, root); err != nil {
+		return nil, nil, nil, err
+	}
+	for _, t := range d.checkoutTabs(ctx, dir, ws) {
+		users = append(users, t.name)
+		if files := changedOf(root, changed, d.tabEdits(t.id)); len(files) > 0 {
+			if touched == nil {
+				touched = map[string][]string{}
+			}
+			touched[t.name] = slices.Compact(slices.Sorted(slices.Values(append(touched[t.name], files...))))
+		}
+	}
+	slices.Sort(users)
+	return changed, slices.Compact(users), touched, nil
+}
+
+// tabEdits is the files tab ws's chat and agent panes' transcripts edited,
+// as absolute paths.
+func (d *Daemon) tabEdits(ws string) []string {
+	var chatID string
+	var panes []model.Pane
+	d.mu.Lock()
+	if w := d.workspace(ws); w != nil {
+		chatID = w.Chat
+	}
+	for _, p := range d.st.Panes {
+		if p.WorkspaceID == ws && model.PaneChat(p) {
+			panes = append(panes, d.liveCwd(p))
+		}
+	}
+	d.mu.Unlock()
+	var out []string
+	add := func(dir string, files []string) {
+		for _, f := range files {
+			if !filepath.IsAbs(f) {
+				f = filepath.Join(dir, f)
+			}
+			out = append(out, f)
+		}
+	}
+	if c, err := d.chat(chatID); err == nil {
+		c.do(func() { add(c.cfg.Cwd, editedFiles(c.snap)) })
+	}
+	for _, p := range panes {
+		if pc, l, ok := d.paneChatOf(p.ID); ok {
+			pc.mu.Lock()
+			_ = pc.catchUp(l) // why: a transcript that cannot be read names what was read
+			add(p.Cwd, editedFiles(pc.snap))
+			pc.mu.Unlock()
+		}
+	}
+	return out
+}
+
+// changedOf is the entries of changed, git status paths relative to root,
+// that the absolute paths files name or are under (an untracked folder).
+// shortcut: a path through a symlink to root does not match; resolve both sides if a transcript ever names one.
+func changedOf(root string, changed, files []string) []string {
+	var out []string
+	for _, f := range files {
+		rel, err := filepath.Rel(root, f)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		for _, c := range changed {
+			if rel == c || strings.HasSuffix(c, "/") && strings.HasPrefix(rel, c) {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
 }
 
 // mainCheckout is the HEAD of dir's repository when dir is in its main
@@ -206,7 +315,11 @@ func (d *Daemon) chatHandoff(ctx context.Context, m proto.ChatHandoff) proto.Cha
 	d.mu.Unlock()
 	n.Dir = dir
 	n.Prompt = handoffRecap(ctx, title, from, branch, dir, body)
-	return d.chatCreate(ctx, n, nil)
+	r := d.chatCreate(ctx, n, nil)
+	if r.Code != "" {
+		r.Chat = m.Chat // a refusal names the source, whose composer shows it
+	}
+	return r
 }
 
 // handoffRecap is a new chat's first message: the recap body of the chat
