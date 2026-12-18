@@ -5,6 +5,7 @@ import (
 	"image"
 	"strings"
 
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	gl "gioui.org/layout"
 	"gioui.org/op"
@@ -87,9 +88,12 @@ func (u *ui) drawAgentSwitcher(gtx gl.Context, st *model.State) {
 
 	listTop, listBot := head, h-footH-pad
 	listW := w - 2*pad
+	listRect := image.Rect(0, listTop, w, listBot)
+	s.list.handleScroll(gtx, listRect, len(rows), rowH, gap)
 	hy := s.list.update(gtx, sel, len(rows), rowH, gap, listTop, listBot-listTop)
 	hl := image.Rect(pad, hy, pad+listW, hy+rowH)
-	lc := clip.Rect{Min: image.Pt(0, listTop), Max: image.Pt(w, listBot)}.Push(gtx.Ops)
+	lc := clip.Rect(listRect).Push(gtx.Ops)
+	event.Op(gtx.Ops, &s.list.tag) // on the list's clip, so the wheel reaches it over the rows
 	if sel >= 0 {
 		u.highlight(gtx, hl, false)
 	}

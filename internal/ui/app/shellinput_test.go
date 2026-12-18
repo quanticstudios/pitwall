@@ -5,6 +5,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -722,5 +723,36 @@ func TestPaletteOwnKey(t *testing.T) {
 	h.u.tabSearchKey(&st, press("F8", 0))
 	if h.u.pal.open {
 		t.Error("peek_tab's key left Peek at tab open")
+	}
+}
+
+// TestSessionSwitcherWheel: the mouse wheel scrolls a session list too
+// long for the switcher, and the command palette's, with the pointer over
+// a row.
+func TestSessionSwitcherWheel(t *testing.T) {
+	h := newRouterUI(t)
+	h.b.mu.Lock()
+	for i := range 30 {
+		h.b.st.Sessions = append(h.b.st.Sessions, model.Session{ID: "many" + strconv.Itoa(i), Name: "many-" + strconv.Itoa(i)})
+	}
+	h.b.mu.Unlock()
+	st := h.b.State()
+	h.u.sw.openAt(&st, h.u.nav.session, "pick", time.Now().Add(-time.Second))
+	h.frame()
+	h.frame()
+	h.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(640, 400), Scroll: f32.Pt(0, 120)})
+	h.frame()
+	if h.u.sw.list.scroll <= 0 {
+		t.Fatal("the wheel did not scroll the session list")
+	}
+	h.u.sw.close()
+	// The command palette's list, over its rows.
+	h.u.pal.open, h.u.pal.openedAt = true, time.Now().Add(-time.Second)
+	h.frame()
+	h.frame()
+	h.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(640, 400), Scroll: f32.Pt(0, 120)})
+	h.frame()
+	if h.u.pal.list.scroll <= 0 {
+		t.Fatal("the wheel did not scroll the command palette over its rows")
 	}
 }

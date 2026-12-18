@@ -179,9 +179,12 @@ func (u *ui) drawSessions(gtx gl.Context, st *model.State) {
 	if s.mode == modeNew {
 		selI = len(rows)
 	}
+	listRect := image.Rect(0, listTop, w, listBot)
+	s.list.handleScroll(gtx, listRect, n, rowH, gap)
 	hy := s.list.update(gtx, selI, n, rowH, gap, listTop, listBot-listTop)
 	hl := image.Rect(pad, hy, pad+listW, hy+rowH)
-	lc := clip.Rect{Min: image.Pt(0, listTop), Max: image.Pt(w, listBot)}.Push(gtx.Ops)
+	lc := clip.Rect(listRect).Push(gtx.Ops)
+	event.Op(gtx.Ops, &s.list.tag) // on the list's clip, so the wheel reaches it over the rows
 	if selI >= 0 {
 		u.highlight(gtx, hl, false)
 	}

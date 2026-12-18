@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 
+	"gioui.org/io/event"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -160,7 +161,7 @@ func (u *ui) drawPalette(gtx gl.Context, st *model.State) {
 	hy := p.list.update(gtx, sel, len(rows), rowH, gap, listTop, listBot-listTop)
 	hl := image.Rect(pad, hy, pad+inner, hy+rowH)
 	lc := clip.Rect(listRect).Push(gtx.Ops)
-	p.list.scrollArea(gtx, listRect)
+	event.Op(gtx.Ops, &p.list.tag) // on the list's clip, so the wheel reaches it over the rows
 	if sel >= 0 {
 		u.highlight(gtx, hl, false)
 	}
