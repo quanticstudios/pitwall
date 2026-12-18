@@ -219,6 +219,12 @@ func denseGrid(cols, rows, seed, colors int) *vt.Grid {
 }
 
 func benchLayout(b *testing.B, changing bool, colors int, hover bool) {
+	benchFrames(b, changing, colors, hover, false)
+}
+
+// benchFrames is benchLayout; wrap joins every ten rows into one soft-wrapped
+// line, with links on.
+func benchFrames(b *testing.B, changing bool, colors int, hover, wrap bool) {
 	var v View
 	if hover { // Ctrl held over a text URL on row 5
 		ctrlDown = true
@@ -233,6 +239,13 @@ func benchLayout(b *testing.B, changing bool, colors int, hover bool) {
 	if hover {
 		for x, r := range "see https://example.com/a here" {
 			frames[0].Cells[5*250+x] = vt.Cell{Content: string(r), Width: 1}
+		}
+	}
+	if wrap {
+		v.Links = true
+		frames[0].Wrapped = make([]bool, 70)
+		for y := range frames[0].Wrapped {
+			frames[0].Wrapped[y] = y%10 != 9
 		}
 	}
 	if changing {
@@ -262,6 +275,10 @@ func BenchmarkLayoutStatic(b *testing.B) { benchLayout(b, false, 216, false) }
 // BenchmarkLayoutHover is BenchmarkLayoutStatic with the pointer over a
 // text URL, so every frame looks for links.
 func BenchmarkLayoutHover(b *testing.B) { benchLayout(b, false, 216, true) }
+
+// BenchmarkLayoutWrapLinks is BenchmarkLayoutStatic with links on and the
+// rows soft-wrapped into ten-row lines, whose links span rows.
+func BenchmarkLayoutWrapLinks(b *testing.B) { benchFrames(b, false, 216, false, true) }
 
 // BenchmarkLayoutAllRowsChanged redraws a 250x70 grid where every row
 // differs from the previous frame, the worst case for the row cache.

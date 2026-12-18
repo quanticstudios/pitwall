@@ -1,6 +1,7 @@
 package term
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"slices"
@@ -152,6 +153,32 @@ func TestCtrlClickLink(t *testing.T) {
 	v.Links = false
 	if in := frame(mouse, click(10, 0, key.ModCtrl)...); in == "" || v.OpenLink() != "" {
 		t.Errorf("Links off: input %q", in)
+	}
+}
+
+// TestWrappedLinkRedraw checks a row whose own cells stay the same is
+// redrawn when a URL from the row above starts running over the wrap into
+// it: its cached image, drawn without the link, would show no underline.
+func TestWrappedLinkRedraw(t *testing.T) {
+	th := testTheme()
+	before := wrapped(`go plain text  \`, `ple.com/x and`)
+	after := wrapped(`go https://exam\`, `ple.com/x and`)
+	draw := func(v *View, g *vt.Grid) [][]byte {
+		v.Layout(testContext(image.Pt(400, 300)), th, g, vt.Modes{}, true)
+		var rows [][]byte
+		for _, r := range v.prev { // drawRows swaps the frame's rows into prev
+			rows = append(rows, r.img.Pix)
+		}
+		return rows
+	}
+	stale := &View{Links: true}
+	draw(stale, before)
+	got := draw(stale, after)
+	want := draw(&View{Links: true}, after)
+	for _, w := range want {
+		if !slices.ContainsFunc(got, func(g []byte) bool { return bytes.Equal(g, w) }) {
+			t.Fatal("a row kept the image drawn before the URL ran into it")
+		}
 	}
 }
 

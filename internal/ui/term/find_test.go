@@ -18,11 +18,10 @@ func TestFindHighlight(t *testing.T) {
 	// row is row y's image as drawn with the current match at column cur.
 	row := func(y, cur int) *image.RGBA {
 		t.Helper()
-		cells := g.Cells[y*g.Cols : (y+1)*g.Cols]
 		if c := v.finds(g, y); c != cur && !(cur < 0 && c == noCur) {
 			t.Fatalf("row %d: current match at %d, want %d", y, c, cur)
 		}
-		r := v.prev[v.hashRow(cells, -1, -1, nil, v.finds(g, y))] // drawRows swaps the frame's rows into prev
+		r := v.prev[v.hashRow(g, y, g.Cols, -1, -1, nil, v.finds(g, y))] // drawRows swaps the frame's rows into prev
 		if r == nil {
 			t.Fatalf("row %d with the current match at %d was not drawn", y, cur)
 		}
@@ -79,7 +78,7 @@ func TestFindHighlightAcrossWrap(t *testing.T) {
 		v.Layout(testContext(image.Pt(400, 300)), th, g, vt.Modes{}, true)
 		bg := func(y, col int) color.NRGBA {
 			t.Helper()
-			r := v.prev[v.hashRow(g.Cells[y*g.Cols:(y+1)*g.Cols], -1, -1, nil, v.finds(g, y))]
+			r := v.prev[v.hashRow(g, y, g.Cols, -1, -1, nil, v.finds(g, y))]
 			if r == nil {
 				t.Fatalf("row %d not drawn", y)
 			}

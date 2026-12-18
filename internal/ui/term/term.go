@@ -3,6 +3,7 @@
 package term
 
 import (
+	"encoding/binary"
 	"hash/maphash"
 	"image"
 	"image/color"
@@ -128,9 +129,12 @@ type View struct {
 	linkPress bool   // a Ctrl+click opened a link; its drag and release go nowhere
 	open      string // the link this frame's Ctrl+click asks to open
 	links     []link // scratch for rowLinks
-	lineLk    []link // scratch for lineLinks
-	wrapLk    []link // the links on the row being drawn, when it is part of a wrapped line
-	hovLinks  []link // the hovered links on the row being drawn
+	lineLk    []link // scratch for lineLinks: the links on rows lkY0..lkY1
+	lkY0      int
+	lkY1      int
+	lkKeep    bool     // in drawRows, where the grid can't change: lineLk may be reused
+	sums      []uint64 // a hash of each row's cells, this frame
+	hovLinks  []link   // the hovered links on the row being drawn
 	linkBuf   []byte
 
 	scrollPx          float32 // wheel distance not yet a whole line
@@ -394,6 +398,12 @@ func (v *View) drawRows(ops *op.Ops, g *vt.Grid, n, h int) {
 	if n == 0 {
 		return // Gio can't make a zero-width texture
 	}
+	v.lkKeep, v.lkY0 = true, -1
+	defer func() { v.lkKeep = false }()
+	v.sums = v.sums[:0]
+	for y := range g.Rows {
+		v.sums = append(v.sums, v.hashCells(g.Cells[y*g.Cols:(y+1)*g.Cols]))
+	}
 	order := make([]placed, 0, h)
 	jobs := v.jobs[:0] // keeps each job's buffers
 	shown := v.sel.Expand(vt.GridLines(g, v.top))
@@ -421,18 +431,12 @@ func (v *View) drawRows(ops *op.Ops, g *vt.Grid, n, h int) {
 				}
 			}
 		}
-		// A wrapped row's links depend on its neighbours, which its key
-		// does not hold otherwise.
-		v.wrapLk = v.wrapLk[:0]
-		if v.Links && (wrapsAt(g, y-1) || wrapsAt(g, y)) {
-			v.wrapLk = v.lineLinks(v.wrapLk, g, y)
-		}
 		cur := v.finds(g, y)
 		v.lit = v.lit[:0]
 		if v.hintsOn {
 			v.lit = v.hintLit(v.lit, y)
 		}
-		k := v.hashRow(cells, s0, s1, v.hovLinks, cur)
+		k := v.hashRow(g, y, n, s0, s1, v.hovLinks, cur)
 		r, ok := v.rows[k]
 		if !ok {
 			if r, ok = v.prev[k]; ok {
@@ -600,17 +604,19 @@ func (v *View) prepare(j *rowJob, g *vt.Grid, s0, s1, y, cur int) {
 	}
 }
 
-// hashRow keys a row image: its cells, selection, whether links show, the
-// hovered links on it, the links on it when it is wrapped (v.wrapLk), and its find matches (v.found) with the current one
-// at column cur.
-func (v *View) hashRow(cells []vt.Cell, s0, s1 int, hov []link, cur int) uint64 {
+// hashRow keys row y's image, n cells wide: its cells (v.sums), selection,
+// whether links show, the hovered links on it, and its find matches
+// (v.found) with the current one at column cur. A row of a wrapped line
+// adds the cells of the rows lineLinks reads for it, as a URL can run into
+// it from them.
+func (v *View) hashRow(g *vt.Grid, y, n, s0, s1 int, hov []link, cur int) uint64 {
 	var h maphash.Hash
 	h.SetSeed(v.seed)
 	var b [16]byte
 	put := func(i int, x uint32) {
 		b[i], b[i+1], b[i+2], b[i+3] = byte(x), byte(x>>8), byte(x>>16), byte(x>>24)
 	}
-	put(0, uint32(len(cells)))
+	put(0, uint32(n))
 	put(4, uint32(s0))
 	put(8, uint32(s1))
 	h.Write(b[:12])
@@ -622,12 +628,14 @@ func (v *View) hashRow(cells []vt.Cell, s0, s1 int, hov []link, cur int) uint64 
 		put(4, uint32(l.x1))
 		h.Write(b[:8])
 	}
-	if len(v.wrapLk) > 0 {
+	if v.Links && (wrapsAt(g, y-1) || wrapsAt(g, y)) {
+		y0, y1 := lineRows(g, y)
 		h.WriteByte(4) // apart from the hovered links
-		for _, l := range v.wrapLk {
-			put(0, uint32(l.x0))
-			put(4, uint32(l.x1))
-			h.Write(b[:8])
+		put(0, uint32(y-y0))
+		put(4, uint32(y1-y))
+		h.Write(b[:8])
+		for _, sum := range v.sums[y0 : y1+1] {
+			h.Write(binary.LittleEndian.AppendUint64(b[:0], sum))
 		}
 	}
 	if len(v.found) > 0 {
@@ -648,11 +656,20 @@ func (v *View) hashRow(cells []vt.Cell, s0, s1 int, hov []link, cur int) uint64 
 			h.Write(b[:8])
 		}
 	}
+	h.Write(binary.LittleEndian.AppendUint64(b[:0], v.sums[y]))
+	return h.Sum64()
+}
+
+// hashCells hashes a row's cells for hashRow.
+func (v *View) hashCells(cells []vt.Cell) uint64 {
+	var h maphash.Hash
+	h.SetSeed(v.seed)
+	var b [12]byte
 	for _, c := range cells {
-		put(0, uint32(c.FG))
-		put(4, uint32(c.BG))
-		put(8, uint32(c.Attrs)|uint32(c.Width)<<16|uint32(len(c.Content))<<24)
-		h.Write(b[:12])
+		binary.LittleEndian.PutUint32(b[0:], uint32(c.FG))
+		binary.LittleEndian.PutUint32(b[4:], uint32(c.BG))
+		binary.LittleEndian.PutUint32(b[8:], uint32(c.Attrs)|uint32(c.Width)<<16|uint32(len(c.Content))<<24)
+		h.Write(b[:])
 		h.WriteString(c.Content)
 		if c.Link != "" {
 			h.WriteString(c.Link)

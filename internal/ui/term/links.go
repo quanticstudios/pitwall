@@ -92,8 +92,19 @@ func rowLinks(dst []link, buf []byte, cells []vt.Cell) ([]link, []byte) {
 	}
 	// Most rows have no link: look before copying the row to a string.
 	// why: urlStart and mdPath ignore case, so the look must too ("Www.", ".Md").
-	url := bytes.Contains(buf, []byte("://")) || containsFold(buf, "www.")
-	md := containsFold(buf, ".md") || containsFold(buf, ".markdown")
+	url := bytes.Contains(buf, []byte("://"))
+	md := false
+	// "www." and ".md" both hold a dot: look only around the dots, which
+	// IndexByte finds far faster than a byte-by-byte search.
+	for i := 0; !(url && md); i++ {
+		j := bytes.IndexByte(buf[i:], '.')
+		if j < 0 {
+			break
+		}
+		i += j
+		url = url || i >= 3 && hasFold(buf[i-3:], "www")
+		md = md || hasFold(buf[i:], ".md") || hasFold(buf[i:], ".markdown")
+	}
 	if !url && !md {
 		return dst, buf
 	}
@@ -173,18 +184,30 @@ func textURLs(dst []link, s string) []link {
 	return dst
 }
 
-// lineLinks appends the links on row y of g to dst, found in the line the
-// row is part of: joined with the rows it soft-wraps from and into, up to
-// hintsWrapRows each way, so a URL a wrap splits opens whole.
-func (v *View) lineLinks(dst []link, g *vt.Grid, y int) []link {
-	y0, y1 := y, y
+// lineRows is the rows lineLinks reads for row y: up to hintsWrapRows of
+// the wrapped line on each side.
+func lineRows(g *vt.Grid, y int) (y0, y1 int) {
+	y0, y1 = y, y
 	for y0 > 0 && y-y0 < hintsWrapRows && wrapsAt(g, y0-1) {
 		y0--
 	}
 	for y1-y < hintsWrapRows && wrapsAt(g, y1) {
 		y1++
 	}
-	v.lineLk, v.linkBuf = rowLinks(v.lineLk[:0], v.linkBuf, g.Cells[y0*g.Cols:(y1+1)*g.Cols])
+	return y0, y1
+}
+
+// lineLinks appends the links on row y of g to dst, found in the line the
+// row is part of: joined with the rows it soft-wraps from and into, up to
+// hintsWrapRows each way, so a URL a wrap splits opens whole.
+func (v *View) lineLinks(dst []link, g *vt.Grid, y int) []link {
+	y0, y1 := lineRows(g, y)
+	// Every row of a short wrapped line scans the same rows: drawRows
+	// keeps the scan for the frame instead of redoing it per row.
+	if !v.lkKeep || y0 != v.lkY0 || y1 != v.lkY1 {
+		v.lineLk, v.linkBuf = rowLinks(v.lineLk[:0], v.linkBuf, g.Cells[y0*g.Cols:(y1+1)*g.Cols])
+		v.lkY0, v.lkY1 = y0, y1
+	}
 	off := (y - y0) * g.Cols
 	for _, l := range v.lineLk {
 		if l.x1 <= off || l.x0 >= off+g.Cols {
@@ -225,16 +248,16 @@ func (v *View) hovered(l link) bool {
 	return l.at == h.at
 }
 
-// containsFold reports whether b contains sub, ASCII case ignored; sub is lower case.
-func containsFold(b []byte, sub string) bool {
-	for i := 0; i+len(sub) <= len(b); i++ {
-		j := 0
-		for j < len(sub) && b[i+j]|0x20 == sub[j] { // sub's bytes are letters, '.' and ':', which |0x20 keeps
-			j++
-		}
-		if j == len(sub) {
-			return true
+// hasFold reports whether b starts with sub, ASCII case ignored; sub is
+// lower case.
+func hasFold(b []byte, sub string) bool {
+	if len(b) < len(sub) {
+		return false
+	}
+	for j := range len(sub) {
+		if b[j]|0x20 != sub[j] { // sub's bytes are letters and '.', which |0x20 keeps
+			return false
 		}
 	}
-	return false
+	return true
 }
