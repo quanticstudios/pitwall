@@ -475,11 +475,6 @@ func statePillContent(gtx C, th *theme.Theme, bg, fg color.NRGBA, text, icon str
 	return D{Size: size}
 }
 
-// clickableStatePill wraps statePill in a clickable with a pressed tint.
-func clickableStatePill(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color.NRGBA, text string) D {
-	return clickableIconPill(gtx, th, c, bg, fg, text, "", text)
-}
-
 func clickableIconPill(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color.NRGBA, text, icon, description string) D {
 	return c.Layout(gtx, func(gtx C) D {
 		semantic.LabelOp(description).Add(gtx.Ops)
@@ -490,6 +485,35 @@ func clickableIconPill(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color
 		}
 		return statePillContent(gtx, th, fill, fg, text, icon)
 	})
+}
+
+// minTap is the least a control takes to tap, in real dp.
+const minTap unit.Dp = 44
+
+// tapPill draws a state pill that acts as a button: the pill stays 22dp,
+// and c's tap area grows around it to minTap high and by padX each side,
+// past the size it returns, the pill's own. Callers keep 2*padX between
+// pills, so their tap areas never overlap.
+func tapPill(gtx C, th *theme.Theme, c *widget.Clickable, padX unit.Dp, bg, fg color.NRGBA, text string) D {
+	gtx.Constraints.Min = image.Point{}
+	m := op.Record(gtx.Ops)
+	d := statePill(gtx, th, bg, fg, text)
+	m.Stop()
+	px, py := gtx.Dp(padX), max(0, (gtx.Dp(minTap)-d.Size.Y+1)/2)
+	defer op.Offset(image.Pt(-px, -py)).Push(gtx.Ops).Pop()
+	c.Layout(gtx, func(gtx C) D {
+		semantic.LabelOp(text).Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		fill := bg
+		if c.Pressed() {
+			fill = theme.Mix(fill, fg, 0.16)
+		}
+		off := op.Offset(image.Pt(px, py)).Push(gtx.Ops)
+		statePill(gtx, th, fill, fg, text)
+		off.Pop()
+		return D{Size: d.Size.Add(image.Pt(2*px, 2*py))}
+	})
+	return d
 }
 
 // pillButton draws a 40dp-tall full-radius button used in Needs you cards.

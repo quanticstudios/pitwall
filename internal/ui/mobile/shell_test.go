@@ -16,6 +16,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -575,5 +576,53 @@ func TestWorkerToggleFitsBesideApprovalActions(t *testing.T) {
 	}
 	if toggle.Empty() || allow.Empty() || toggle.Max.X+10 > allow.Min.X {
 		t.Fatalf("want 10dp between worker toggle %v and approval actions %v", toggle, allow)
+	}
+}
+
+// TestInlineAnswerTouchTargets: a row's Allow and Deny each take a 44dp
+// square of taps, which neither shares with the other, and go when the
+// machine is offline, as a dimmed row's answer could only fail.
+func TestInlineAnswerTouchTargets(t *testing.T) {
+	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
+	a := proposalTabsApp(Theme(), now)
+	a.w, a.ui = new(app.Window), make(chan func(), 64)
+	a.fleet.Client("b").Server = ":"
+	var r input.Router
+	at := func() (allow, deny image.Point) {
+		runShellFrame(a, &r, now)
+		// The clickable's node comes first, its text's after.
+		for _, n := range r.AppendSemantics(nil) {
+			switch {
+			case n.Desc.Label == "Allow" && allow == image.Point{}:
+				allow = n.Desc.Bounds.Min
+			case n.Desc.Label == "Deny" && deny == image.Point{}:
+				deny = n.Desc.Bounds.Min
+			}
+		}
+		return allow, deny
+	}
+	b := a.list.tabBtn(phone.NS("b", "rate"))
+	allow, deny := at()
+	if allow == (image.Point{}) || deny == (image.Point{}) {
+		t.Fatal("no inline Allow and Deny")
+	}
+	for _, c := range []struct {
+		name   string
+		origin image.Point
+		btn    *widget.Clickable
+	}{{"Allow", allow, &b.allow}, {"Deny", deny, &b.deny}} {
+		for _, d := range []image.Point{{1, 1}, {43, 1}, {1, 43}, {43, 43}} {
+			before := len(c.btn.History())
+			p := c.origin.Add(d)
+			tapAt(&r, func() { runShellFrame(a, &r, now) }, f32.Pt(float32(p.X), float32(p.Y)))
+			if len(c.btn.History()) == before {
+				t.Errorf("%s: a tap %v into its 44dp square at %v missed it", c.name, d, c.origin)
+			}
+			a.dock.busy, a.chat = nil, nil // undo what the tap started, so the next one finds the row
+		}
+	}
+	a.links["b"].online = false
+	if allow, deny := at(); allow != (image.Point{}) || deny != (image.Point{}) {
+		t.Errorf("offline machine still offers Allow at %v, Deny at %v", allow, deny)
 	}
 }

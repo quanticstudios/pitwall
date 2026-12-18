@@ -817,7 +817,9 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 		return D{}
 	}
 	b := l.tabBtn(w.ID)
-	canAnswer := !t.Exited && t.Answer && t.State == string(model.StatePendingApproval)
+	// why: an offline machine's row is dimmed, and an answer to it could only fail.
+	online := a.links[m.ID] != nil && a.links[m.ID].online
+	canAnswer := online && !t.Exited && t.Answer && t.State == string(model.StatePendingApproval)
 	canRestart := !canAnswer && a.restartable(w.ID)
 
 	allowTap := canAnswer && b.allow.Clicked(gtx)
@@ -896,36 +898,30 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 				}),
 				layout.Rigid(layout.Spacer{Width: 10}.Layout),
 				layout.Rigid(func(gtx C) D {
+					// An inline action stands in for the state pill, which it
+					// would crowd: its tap area spans the row's height.
+					const gap = 12
+					switch {
+					case canAnswer:
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								return tapPill(gtx, th, &b.allow, gap/2, theme.Mix(th.Surface, th.Green, 0.14), th.Green, "Allow")
+							}),
+							layout.Rigid(layout.Spacer{Width: gap}.Layout),
+							layout.Rigid(func(gtx C) D {
+								return tapPill(gtx, th, &b.deny, gap/2, theme.Mix(th.Surface, th.Red, 0.14), th.Red, "Deny")
+							}),
+						)
+					case canRestart:
+						return tapPill(gtx, th, &b.restart, gap/2, theme.Mix(th.Surface, th.Blue, 0.14), th.Blue, "Restart")
+					}
 					var rightKids []layout.FlexChild
 					if pillText != "" {
 						rightKids = append(rightKids, layout.Rigid(func(gtx C) D {
 							return statePill(gtx, th, pillBg, pillFg, pillText)
 						}))
 					}
-					switch {
-					case canAnswer:
-						rightKids = append(rightKids,
-							layout.Rigid(layout.Spacer{Height: 5}.Layout),
-							layout.Rigid(func(gtx C) D {
-								return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx C) D {
-										return clickableStatePill(gtx, th, &b.allow, theme.Mix(th.Surface, th.Green, 0.14), th.Green, "Allow")
-									}),
-									layout.Rigid(layout.Spacer{Width: 4}.Layout),
-									layout.Rigid(func(gtx C) D {
-										return clickableStatePill(gtx, th, &b.deny, theme.Mix(th.Surface, th.Red, 0.14), th.Red, "Deny")
-									}),
-								)
-							}),
-						)
-					case canRestart:
-						rightKids = append(rightKids,
-							layout.Rigid(layout.Spacer{Height: 5}.Layout),
-							layout.Rigid(func(gtx C) D {
-								return clickableStatePill(gtx, th, &b.restart, theme.Mix(th.Surface, th.Blue, 0.14), th.Blue, "Restart")
-							}),
-						)
-					case ageText != "":
+					if ageText != "" {
 						rightKids = append(rightKids,
 							layout.Rigid(layout.Spacer{Height: 5}.Layout),
 							layout.Rigid(func(gtx C) D {
