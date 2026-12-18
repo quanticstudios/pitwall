@@ -449,3 +449,57 @@ func TestDropdownSearchEditAndEnterSameFrame(t *testing.T) {
 		t.Fatalf("picked=%q open=%v; want %q, false", picked, open, "Echo")
 	}
 }
+
+// TestDropdownHomeEndPage: Home and End go to the first and last rows,
+// PageUp and PageDown stop there instead of wrapping.
+func TestDropdownHomeEndPage(t *testing.T) {
+	h := newDD() // starts on row 1
+	h.key(key.NameEnd)
+	if h.d.hi != 2 {
+		t.Fatalf("End: row %d, want 2", h.d.hi)
+	}
+	h.key(key.NamePageDown)
+	if h.d.hi != 2 {
+		t.Fatalf("PageDown at the end: row %d, want 2", h.d.hi)
+	}
+	h.key(key.NameHome)
+	if h.d.hi != 0 {
+		t.Fatalf("Home: row %d, want 0", h.d.hi)
+	}
+	h.key(key.NamePageUp)
+	h.key(key.NameEnter)
+	if h.picked != 0 {
+		t.Fatalf("PageUp at the top then Enter picked %d, want 0", h.picked)
+	}
+}
+
+// TestDropdownTypeAhead: typing a row's first letters goes to it, and the
+// same letter again goes to the next row it starts.
+func TestDropdownTypeAhead(t *testing.T) {
+	h := newDD() // Off, When busy, Always; starts on row 1
+	h.key("A")
+	if h.d.hi != 2 {
+		t.Fatalf("A: row %d, want 2 (Always)", h.d.hi)
+	}
+	h.key("W")
+	if h.d.hi != 2 {
+		t.Fatalf("AW matches nothing: row %d, want it to stay on 2", h.d.hi)
+	}
+	h.d.typedAt = time.Time{} // a second passed
+	h.key("O")
+	h.key(key.NameEnter)
+	if h.picked != 0 {
+		t.Fatalf("O then Enter picked %d, want 0 (Off)", h.picked)
+	}
+}
+
+func TestWalkPickable(t *testing.T) {
+	items := []DropdownItem{{Header: true}, {Label: "a"}, {Label: "b", Disabled: true}, {Label: "c"}, {Label: "d"}}
+	for _, c := range []struct{ cur, step, want int }{
+		{-1, 5, 4}, {-1, -5, 1}, {1, 1, 3}, {1, 2, 4}, {4, 9, 4}, {3, -9, 1},
+	} {
+		if got := walkPickable(items, c.cur, c.step); got != c.want {
+			t.Errorf("walk(%d, %d) = %d, want %d", c.cur, c.step, got, c.want)
+		}
+	}
+}

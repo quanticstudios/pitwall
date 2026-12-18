@@ -6,7 +6,6 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -108,10 +107,7 @@ func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, w
 		f = &numField{}
 		p.fl.nums[id] = f
 	}
-	format := config.Number
-	if whole {
-		format = func(n float64) string { return strconv.FormatInt(int64(n), 10) }
-	}
+	format := config.Number // a fraction in the file shows as is until stepped
 	set := func(n float64) {
 		if n != v {
 			if n == def {
@@ -125,7 +121,12 @@ func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, w
 		}
 		f.show(format(v))
 	}
-	return p.stepperOf(table, k, v, step, def, func(n float64) {
+	if s, ok := p.pending[id]; ok { // a write still in flight
+		if n, ok := config.ParseNumber(s); ok {
+			v = n
+		}
+	}
+	return p.stepperOf(table, k, v, lo, hi, step, def, func(n float64) {
 		set(min(hi, max(lo, n)))
 	}, func(gtx gl.Context) gl.Dimensions {
 		th, e := p.th, &f.e
@@ -147,14 +148,18 @@ func (p *Page) numStepper(table, k, name string, v, lo, hi, step, def float64, w
 				p.err = numRange(name, format(lo), format(hi), whole)
 				f.show(format(v))
 			} else {
-				set(n)
+				p.pend(id, format(n), func() { set(n) })
 			}
 		} else if !focused || e.Text() == f.saved {
 			f.show(format(v))
 		}
 		f.focused = focused
 		g := gtx
-		g.Constraints = gl.Exact(image.Pt(gtx.Dp(56), gtx.Dp(28)))
+		// As wide as the top value at this text size, so 10000 never shows as 1000C.
+		m := op.Record(gtx.Ops)
+		top := p.text(gtx, th.UIFont, th.Sp(theme.Body), th.Fg, format(hi))
+		m.Stop()
+		g.Constraints = gl.Exact(image.Pt(max(gtx.Dp(56), top.Size.X+gtx.Dp(16)), p.ctl(gtx, 28)))
 		return gl.Center.Layout(g, func(gtx gl.Context) gl.Dimensions {
 			return e.Layout(gtx, th.Shaper, th.UIFont, th.Sp(theme.Body), colorOp(gtx, th.Fg), colorOp(gtx, theme.Mix(th.SurfaceElevated, th.Primary, 0.35)))
 		})
@@ -198,7 +203,7 @@ func (p *Page) fleet() []section {
 				extra: "fleet lane preset fallbacks order " + l.Name, wide: true, control: p.laneEditor(table, l.Listed),
 				below: p.problemsAt(table+".preset", table+".fallbacks")},
 			row{label: title + " timebox", desc: "Minutes a " + l.Name + " worker may run with no pull request open before pitwall nudges it once. 0 turns it off.",
-				extra: "fleet lane timebox nudge minutes " + l.Name, control: p.stepper(table, "timebox", l.Timebox.Minutes(), 0, 1440, 5, config.DefaultTimeboxes[i]),
+				extra: "fleet lane timebox nudge minutes " + l.Name, control: p.stepper(title+" timebox", table, "timebox", l.Timebox.Minutes(), 0, 1440, 5, config.DefaultTimeboxes[i]),
 				below: p.problemsAt(table + ".timebox")})
 	}
 	lanes = append(lanes, row{label: "New preset", desc: "For a model or effort no preset runs yet. Opens the preset editor in Settings, Agents.",

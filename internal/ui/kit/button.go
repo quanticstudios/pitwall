@@ -1,12 +1,15 @@
 // Package kit holds the drawing pieces every surface shares: the button,
-// popover placement and elevation.
+// popover placement and elevation, the tooltip and the scrollbar.
 package kit
 
 import (
 	"image"
 	"image/color"
+	"sync"
+	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -15,6 +18,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -112,6 +116,59 @@ func lookOf(gtx layout.Context, th *theme.Theme, c *widget.Clickable, k Kind) lo
 	return l
 }
 
+// fades holds each live button's eased colors, keyed by its clickable,
+// because Button's signature has nowhere else to keep them.
+var fades = struct {
+	sync.Mutex
+	m map[*widget.Clickable]*fade
+}{m: map[*widget.Clickable]*fade{}}
+
+type fade struct {
+	fill, ring, fg anim.Color
+	tip            Tooltip // IconButtonTip's
+	seen           time.Time
+}
+
+// eased is l with its colors easing over anim.Hover from where c's last
+// frame left them, so hover and press fills fade instead of jumping.
+func eased(gtx layout.Context, c *widget.Clickable, l look) look {
+	fades.Lock()
+	defer fades.Unlock()
+	f := fadeOf(gtx, c)
+	l.fill = f.fill.Get(gtx, l.fill, anim.Hover)
+	l.ring = f.ring.Get(gtx, l.ring, anim.Hover)
+	l.fg = f.fg.Get(gtx, l.fg, anim.Hover)
+	return l
+}
+
+// fadeOf is c's entry in fades, made on first use; call it holding fades.
+func fadeOf(gtx layout.Context, c *widget.Clickable) *fade {
+	f := fades.m[c]
+	if f == nil {
+		if len(fades.m) >= 256 { // drop buttons not drawn for a second
+			for k, v := range fades.m {
+				if gtx.Now.Sub(v.seen) > time.Second {
+					delete(fades.m, k)
+				}
+			}
+		}
+		f = new(fade)
+		fades.m[c] = f
+	}
+	f.seen = gtx.Now
+	return f
+}
+
+// describe gives the current clip area a button's role, label and enabled
+// state for screen readers.
+func describe(gtx layout.Context, label string, live bool) {
+	semantic.Button.Add(gtx.Ops)
+	if label != "" {
+		semantic.LabelOp(label).Add(gtx.Ops)
+	}
+	semantic.EnabledOp(live).Add(gtx.Ops)
+}
+
 // Button draws a button labeled label in c and returns its size. A
 // pressed one moves its label down 1dp, a disabled one draws at half
 // opacity and takes no input, and a focused one has a ring 2dp outside.
@@ -135,6 +192,9 @@ func button(gtx layout.Context, th *theme.Theme, c *widget.Clickable, k Kind, s 
 	h, pad, ts := s.metrics(th)
 	gtx.Constraints.Min = image.Point{}
 	l := lookOf(gtx, th, c, k)
+	if l.live {
+		l = eased(gtx, c, l)
+	}
 	m := op.Record(gtx.Ops)
 	f := th.UIFont
 	f.Weight = font.Medium
@@ -155,6 +215,7 @@ func button(gtx layout.Context, th *theme.Theme, c *widget.Clickable, k Kind, s 
 		size.X = gtx.Constraints.Max.X
 	}
 	draw := func(gtx layout.Context) layout.Dimensions {
+		describe(gtx, label, l.live)
 		r := gtx.Dp(theme.RadiusControl)
 		rect := image.Rectangle{Max: size}
 		if l.focus {
@@ -171,6 +232,7 @@ func button(gtx layout.Context, th *theme.Theme, c *widget.Clickable, k Kind, s 
 	}
 	if !l.live {
 		defer paint.PushOpacity(gtx.Ops, 0.5).Pop()
+		defer clip.Rect{Max: size}.Push(gtx.Ops).Pop() // the area describe labels
 		return draw(gtx)
 	}
 	return Clickable(gtx, c, draw)

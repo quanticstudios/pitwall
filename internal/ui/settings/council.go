@@ -1136,7 +1136,7 @@ func (p *Page) councilVerdictDropdown(c config.CouncilSettings) gl.Widget {
 
 func (p *Page) councilSitOutStepper(c config.CouncilSettings) gl.Widget {
 	v := c.SitOutAt
-	return p.stepperOf("council", "sit_out_at", v, 5, config.DefaultCouncilSitOutAt, func(n float64) {
+	return p.stepperOf("council", "sit_out_at", v, 0, 100, 5, config.DefaultCouncilSitOutAt, func(n float64) {
 		n = math.Round(min(100, max(0, n)))
 		if n == config.DefaultCouncilSitOutAt {
 			p.save("council", "sit_out_at", nil)

@@ -69,7 +69,7 @@ func (p *Page) columns(gtx gl.Context, q string) {
 		o.Pop()
 		return
 	}
-	pad, fh := gtx.Dp(theme.SpaceL), gtx.Dp(32)
+	pad, fh := gtx.Dp(theme.SpaceL), p.ctl(gtx, 32)
 	barH := fh + 2*gtx.Dp(theme.SpaceM)
 	cg := gtx
 	cg.Constraints = gl.Exact(image.Pt(size.X, max(0, size.Y-barH-1)))
@@ -159,8 +159,13 @@ func (p *Page) catPopover(gtx gl.Context, q string, trigger image.Rectangle, siz
 	}
 	counts := p.counts(q)
 	pad, rowH := gtx.Dp(theme.SpaceXS), gtx.Dp(30)+gtx.Dp(theme.Space2XS)
-	panel := image.Pt(max(trigger.Dx(), gtx.Dp(220)), 2*pad+len(categories)*rowH)
-	at := kit.Place(trigger, panel, image.Rectangle{Max: size}, kit.BelowStart, gtx.Dp(theme.SpaceXS), gtx.Dp(theme.SpaceS))
+	gap, margin := gtx.Dp(theme.SpaceXS), gtx.Dp(theme.SpaceS)
+	full := 2*pad + len(categories)*rowH
+	// A short window keeps the list under the trigger, scrolling, rather
+	// than clipping Timing, Phone and About off its foot.
+	room := max(size.Y-trigger.Max.Y-gap-margin, 2*pad+3*rowH)
+	panel := image.Pt(max(trigger.Dx(), gtx.Dp(220)), min(full, room))
+	at := kit.Place(trigger, panel, image.Rectangle{Max: size}, kit.BelowStart, gap, margin)
 
 	m := op.Record(gtx.Ops)
 	bg := clip.Rect{Min: image.Pt(-1<<14, -1<<14), Max: image.Pt(1<<14, 1<<14)}.Push(gtx.Ops)
@@ -172,15 +177,34 @@ func (p *Page) catPopover(gtx gl.Context, q string, trigger image.Rectangle, siz
 	pa := clip.Rect(rect).Push(gtx.Ops)
 	event.Op(gtx.Ops, &p.ddPanel)
 	pa.Pop()
-	for i := range categories {
-		ro := op.Offset(image.Pt(pad, pad+i*rowH)).Push(gtx.Ops)
+	in := rect.Inset(pad)
+	lo := op.Offset(in.Min).Push(gtx.Ops)
+	cl := clip.Rect{Max: in.Size()}.Push(gtx.Ops)
+	lg := gtx
+	lg.Constraints = gl.Exact(in.Size())
+	p.catList.Axis = gl.Vertical
+	rw := catRowWidth(gtx, panel.X, pad, full > panel.Y)
+	p.catList.Layout(lg, len(categories), func(gtx gl.Context, i int) gl.Dimensions {
 		g := gtx
-		g.Constraints = gl.Exact(image.Pt(panel.X-2*pad, gtx.Dp(30)))
+		g.Constraints = gl.Exact(image.Pt(rw, gtx.Dp(30)))
 		p.catRow(g, i, q, counts)
-		ro.Pop()
-	}
+		return gl.Dimensions{Size: image.Pt(in.Dx(), rowH)}
+	})
+	cl.Pop()
+	lo.Pop()
+	p.catBar.List(gtx, th, rect, &p.catList, len(categories))
 	o.Pop()
 	op.Defer(gtx.Ops, m.Stop())
+}
+
+// catRowWidth is how wide the menu's rows are in a panel w wide: inside
+// its padding, and when the list scrolls, clear of the scrollbar's press
+// strip, which would take clicks on their right edges.
+func catRowWidth(gtx gl.Context, w, pad int, scrolls bool) int {
+	if scrolls {
+		return w - gtx.Dp(kit.ScrollbarStrip) - pad
+	}
+	return w - 2*pad
 }
 
 // counts is how many rows of each category match q, nil without one.

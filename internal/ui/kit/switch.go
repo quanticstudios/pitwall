@@ -34,14 +34,19 @@ func Switch(gtx layout.Context, th *theme.Theme, c *widget.Clickable, on bool) l
 		}
 		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(image.Rectangle{Max: sz}, sz.Y/2).Op(gtx.Ops))
 		paint.FillShape(gtx.Ops, track, clip.UniformRRect(image.Rect(1, 1, sz.X-1, sz.Y-1), sz.Y/2-1).Op(gtx.Ops))
-		fg := th.Muted
-		if on {
-			fg = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-		}
-		paint.FillShape(gtx.Ops, fg, clip.UniformRRect(image.Rect(x, in, x+knob, in+knob), knob/2).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, switchKnob(th, on), clip.UniformRRect(image.Rect(x, in, x+knob, in+knob), knob/2).Op(gtx.Ops))
 		if gtx.Focused(c) {
 			FocusRing(gtx, th, image.Rectangle{Max: sz}, sz.Y/2)
 		}
 		return layout.Dimensions{Size: hit}
 	})
+}
+
+// switchKnob is the knob's color: OnPrimary on the Primary track when on,
+// so a light Primary keeps a readable knob.
+func switchKnob(th *theme.Theme, on bool) color.NRGBA {
+	if on {
+		return th.OnPrimary
+	}
+	return th.Muted
 }

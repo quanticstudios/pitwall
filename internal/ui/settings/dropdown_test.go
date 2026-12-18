@@ -32,9 +32,9 @@ func TestDropdownEscKeepsSearch(t *testing.T) {
 	}
 	frame()
 	r.Source().Execute(key.FocusCmd{Tag: &p.search})
-	p.search.SetText("dim")
+	p.search.SetText("machine")
 	frame()
-	p.dd = "pick:appearance.dim_inactive_panes"
+	p.dd = "pick:sidebar.machine_load"
 	p.ddKit.Open(time.Now())
 	frame()
 	frame()

@@ -3,7 +3,9 @@ package kit
 import (
 	"image"
 	"image/color"
+	"strings"
 	"time"
+	"unicode"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -48,7 +50,10 @@ type DropdownStyle struct {
 
 // Dropdown is the open list of a dropdown control: rows of choices that
 // close on a press anywhere outside, which still reaches what is under
-// it. Up and Down move a keyboard row, Enter picks it, Esc closes, and
+// it. Up and Down move a keyboard row, Home and End go to the first and
+// last (without Search, where they move the caret), PageUp and PageDown a
+// list's height, typing letters goes to the next row they start (without
+// Search), Enter picks it, Esc closes, and
 // closing gives the keyboard back to what had it before. The caller owns
 // whether it is open and draws the trigger; call Open when it opens and
 // Close when it shuts the list itself.
@@ -84,6 +89,8 @@ type Dropdown struct {
 	panel         int
 	list          layout.List
 	rect          image.Rectangle // where Layout last drew the list
+	typed         string          // type-ahead: letters typed in the last second
+	typedAt       time.Time
 }
 
 // Open readies d for a list opening now: the keyboard moves to it on its
@@ -188,6 +195,8 @@ func (d *Dropdown) UpdateSearch(gtx layout.Context) string {
 			key.Filter{Focus: d.Search, Name: key.NameReturn},
 			key.Filter{Focus: d.Search, Name: key.NameEnter},
 			key.Filter{Focus: d.Search, Name: key.NameEscape},
+			key.Filter{Focus: d.Search, Name: key.NamePageUp},
+			key.Filter{Focus: d.Search, Name: key.NamePageDown},
 		)
 		if !ok {
 			break
@@ -555,8 +564,11 @@ func (d *Dropdown) keys(gtx layout.Context, target event.Tag, items []DropdownIt
 	if target == d {
 		filters = append(filters, key.FocusFilter{Target: target})
 	}
-	for _, k := range []key.Name{key.NameUpArrow, key.NameDownArrow, key.NameReturn, key.NameEnter, key.NameEscape} {
+	for _, k := range []key.Name{key.NameUpArrow, key.NameDownArrow, key.NameReturn, key.NameEnter, key.NameEscape, key.NameHome, key.NameEnd, key.NamePageUp, key.NamePageDown} {
 		filters = append(filters, key.Filter{Focus: target, Name: k})
+	}
+	if target == d {
+		filters = append(filters, key.Filter{Focus: target, Optional: key.ModShift}) // type-ahead letters
 	}
 	names := d.pendingKeys
 	d.pendingKeys = nil
@@ -587,7 +599,68 @@ func (d *Dropdown) keys(gtx layout.Context, target event.Tag, items []DropdownIt
 				d.keyed = true
 				d.hi = next
 			}
+		case key.NameHome, key.NameEnd, key.NamePageUp, key.NamePageDown:
+			page := max(d.list.Position.Count-1, 1)
+			step := map[key.Name]int{key.NameHome: -len(items), key.NameEnd: len(items), key.NamePageUp: -page, key.NamePageDown: page}[name]
+			if next := walkPickable(items, d.hi, step); next >= 0 {
+				d.keyed = true
+				d.hi = next
+			}
+		default:
+			if next := d.typeAhead(gtx.Now, items, string(name)); next >= 0 {
+				d.keyed = true
+				d.hi = next
+			}
 		}
 	}
 	return -1, false
+}
+
+// walkPickable is the pickable row up to |step| pickable rows from cur,
+// toward the end for a positive step, stopping at the first or last
+// instead of wrapping; -1 when there is none.
+func walkPickable(items []DropdownItem, cur, step int) int {
+	dir := 1
+	if step < 0 {
+		dir, step = -1, -step
+	}
+	best := -1
+	if cur >= 0 && cur < len(items) && items[cur].pickable() {
+		best = cur
+	}
+	i := cur
+	if i < 0 && dir < 0 {
+		i = len(items)
+	}
+	for i += dir; i >= 0 && i < len(items) && step > 0; i += dir {
+		if items[i].pickable() {
+			best, step = i, step-1
+		}
+	}
+	return best
+}
+
+// typeAhead adds key name k, a letter or digit, to what was typed in the
+// last second and returns the next pickable row whose label starts with
+// it, from the keyboard row on; -1 for another key or no match.
+func (d *Dropdown) typeAhead(now time.Time, items []DropdownItem, k string) int {
+	r := []rune(k)
+	if len(r) != 1 || !unicode.IsLetter(r[0]) && !unicode.IsDigit(r[0]) {
+		return -1
+	}
+	if now.Sub(d.typedAt) > time.Second {
+		d.typed = ""
+	}
+	d.typed, d.typedAt = d.typed+strings.ToLower(k), now
+	from := max(d.hi, 0)
+	if len([]rune(d.typed)) == 1 {
+		from++ // a single letter again cycles through the rows it starts
+	}
+	for j := range len(items) {
+		i := (from + j) % len(items)
+		if items[i].pickable() && strings.HasPrefix(strings.ToLower(items[i].Label), d.typed) {
+			return i
+		}
+	}
+	return -1
 }
