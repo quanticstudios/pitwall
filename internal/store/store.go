@@ -386,7 +386,12 @@ func ListSnapshots(path string) []string {
 // exists but cannot be read.
 func listSnapshots(path string) ([]string, error) {
 	entries, err := os.ReadDir(SnapshotDir(path))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) {
+		// why: Windows reports a file in the folder's place as "path not found"; absent means Lstat agrees.
+		if _, lerr := os.Lstat(SnapshotDir(path)); !errors.Is(lerr, os.ErrNotExist) {
+			return nil, err
+		}
+	} else if err != nil {
 		return nil, err
 	}
 	var names []string
