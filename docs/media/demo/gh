@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Fake gh CLI for demo screenshots: serves canned PR, review, and check-run REST/GraphQL responses."""
+import json
+import os
+import sys
+
+FIXTURES_PATH = os.environ.get("DEMO_GH_FIXTURES")
+if not FIXTURES_PATH or not os.path.exists(FIXTURES_PATH):
+    sys.exit(1)
+
+with open(FIXTURES_PATH) as f:
+    DATA = json.load(f)
+
+
+def http_ok(body):
+    payload = json.dumps(body)
+    sys.stdout.write(
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: application/json\r\n"
+        "X-RateLimit-Limit: 5000\r\n"
+        "X-RateLimit-Remaining: 4999\r\n"
+        "X-RateLimit-Reset: 4102444800\r\n"
+        "\r\n"
+        + payload
+    )
+    sys.exit(0)
+
+
+args = sys.argv[1:]
+if len(args) >= 2 and args[0] == "api":
+    # GraphQL reviewDecision query
+    if "graphql" in args:
+        number = None
+        for i, a in enumerate(args):
+            if a in ("-F", "-f") and i + 1 < len(args) and args[i + 1].startswith("number="):
+                number = args[i + 1].split("=", 1)[1]
+        decision = DATA.get("decisions", {}).get(str(number), "")
+        if "--jq" in args:
+            sys.stdout.write(decision + "\n")
+        else:
+            sys.stdout.write(json.dumps({"data": {"repository": {"pullRequest": {"reviewDecision": decision}}}}))
+        sys.exit(0)
+
+    # REST GET with --include
+    path = None
+    for a in reversed(args[1:]):
+        if not a.startswith("-") and ":" not in a and a != "GET":
+            path = a.lstrip("/")
+            break
+    if path is None:
+        sys.exit(1)
+
+    routes = DATA.get("rest", {})
+    if path in routes:
+        http_ok(routes[path])
+    # Fallback match without query string for pulls?state=all&head=...
+    for pat, val in routes.items():
+        if pat.endswith("*") and path.startswith(pat[:-1]):
+            http_ok(val)
+    if "/check-runs" in path:
+        http_ok({"check_runs": []})
+    if "/status" in path:
+        http_ok({"statuses": []})
+    if "/reviews" in path:
+        http_ok([])
+    if "/pulls?" in path:
+        http_ok([])
+    if "/git/commits/" in path:
+        http_ok({"committer": {"date": "2026-12-18T12:00:00Z"}})
+    if "/git/ref/heads/" in path:
+        http_ok({"object": {"sha": DATA.get("main_sha", "0" * 40)}})
+    http_ok({})
+
+sys.exit(1)

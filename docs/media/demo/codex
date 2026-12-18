@@ -1,5 +1,50 @@
 #!/bin/sh
 set -u
+[ -f .demo-env ] && . ./.demo-env
+if [ -n "${DEMO_STATE:-}" ]; then
+	state=$DEMO_STATE
+	prompt=${DEMO_PROMPT:-Fix the failing test}
+	sid=${DEMO_SESSION:-$(cat /proc/sys/kernel/random/uuid)}
+	hook() {
+		printf '{"hook_event_name":"%s","session_id":"%s","cwd":"%s","permission_mode":"default"%s}' \
+			"$1" "$sid" "$PWD" "$2" | pitwall hook codex
+	}
+	hook SessionStart ',"source":"startup"'
+	hook UserPromptSubmit ",\"prompt\":\"$prompt\""
+	case $state in
+	done) hook Stop ",\"last_assistant_message\":\"${DEMO_REPLY:-Done.}\"" ;;
+	error) hook StopFailure ",\"error\":\"${DEMO_ERROR:-Turn failed}\",\"last_assistant_message\":\"${DEMO_ERROR:-Turn failed}\"" ;;
+	approval)
+		hook PermissionRequest ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"${DEMO_COMMAND:-go test ./...}\"}"
+		;;
+	input)
+		hook Notification ",\"notification_type\":\"elicitation_dialog\",\"message\":\"${DEMO_QUESTION:-Need input before proceeding}\""
+		;;
+	esac
+	printf '\033[2J\033[H'
+	printf ' ╭───────────────────────────────────────────────╮\n'
+	printf ' │ \033[1m>_ OpenAI Codex\033[0m (v0.160.0)                    │\n'
+	printf ' │ model: gpt-6.2-sol high                       │\n'
+	printf ' ╰───────────────────────────────────────────────╯\n\n'
+	printf '› %s\n\n' "$prompt"
+	case $state in
+	done) printf '• %s\n' "${DEMO_REPLY:-Done.}" ;;
+	error) printf '✖ %s\n' "${DEMO_ERROR:-Turn failed}" ;;
+	approval)
+		printf 'Would you like to run the following command?\n  %s\n› 1. Yes, proceed (y)\n' "${DEMO_COMMAND:-go test ./...}"
+		if [ "${DEMO_ALWAYS:-0}" = "1" ]; then
+			printf '  2. Yes, and don'\''t ask again for this session (a)\n  3. No (n)\n'
+		else
+			printf '  2. No (n)\n'
+		fi
+		;;
+	input) printf '• %s\n' "${DEMO_QUESTION:-Need input before proceeding}" ;;
+	*) printf '• Working…\n' ;;
+	esac
+	while IFS= read -r _; do :; done
+	exit 0
+fi
+
 c='\033[36m' b='\033[1m' d='\033[2m' r='\033[0m'
 from='[pitwall: message from claude in #6.1; reply with:'
 reply='pitwall send @8c1f3a90b27d4e15 "..."]'

@@ -210,7 +210,7 @@ footer a { color: var(--muted); }
   </div>
 
   <div class="shot hero-shot">
-    <img src="media/pitwall-hero.webp" width="1600" height="800" alt="Three views of pitwall split by blue lines. On the left, the window: the sidebar of session acme has Tree and Inbox tabs, six demo tabs (Retry failed webhooks done on webhook-retry, Failed deliveries page working, Add rate limits waiting for approval with Allow and Deny, Queue for invoice PDFs asking a question with Reply, npm run dev, and Multi-currency invoices with 2 agents) and a local machine load strip at the bottom. Beside it, the Retry failed webhooks chat ends with Claude's reply: a sentence on retrying with exponential backoff and full jitter, a table of six attempts with their base delay, when each is sent and the total so far, a syntax-highlighted ts code block with a Copy button holding nextDelay, three bullets and a line about the migration, above a collapsed Inbox 2 for you bar. The composer under it shows a cache-expired notice with Restart from recap, the red Bypass permissions shield icon, a combined Opus 5.5 · High chip, the context ring and Send. Top right, the Failed deliveries page chat mid-turn: its open work log holds Thought for 4s, Start the dev server running npm run dev, and two Explore subagent cards, Find the dashboard's delivery queries with its answer and Find how the API could requeue a delivery with 4 calls, above a Tasks checklist with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress. Bottom right, an Edit row of src/webhooks/deliver.ts, +11 −5, open to its syntax-highlighted diff with old and new line numbers, removed lines in red and added lines in green">
+    <img src="media/pitwall-hero.webp" width="1600" height="800" alt="Three views of pitwall split by blue lines. On the left, the window: the sidebar of session acme has Tree and Inbox tabs, six demo tabs (Retry failed webhooks done on webhook-retry, Failed deliveries page working, Add rate limits waiting for approval with Allow and Deny, Queue for invoice PDFs asking a question with Reply, npm run dev, and Multi-currency invoices with 2 agents) and a local machine load strip at the bottom. Beside it, the Retry failed webhooks chat ends with Claude's reply: a sentence on retrying with exponential backoff and full jitter, a table of six attempts with their base delay, when each is sent and the total so far, a syntax-highlighted ts code block with a Copy button holding nextDelay, three bullets and a line about the migration, above a collapsed Inbox 2 for you bar. The composer under it shows the red Bypass permissions shield icon, a combined Opus 5.5 · High chip, the context ring and Send. Top right, the Failed deliveries page chat mid-turn: its open work log holds Thought for 4s, Start the dev server running npm run dev, and two Explore subagent cards, Find the dashboard's delivery queries with its answer and Find how the API could requeue a delivery with 4 calls, above a Tasks checklist with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress. Bottom right, an Edit row of src/webhooks/deliver.ts, +11 −5, open to its syntax-highlighted diff with old and new line numbers, removed lines in red and added lines in green">
   </div>
 </div>
 
@@ -245,7 +245,7 @@ scoop install pitwall</code></pre>
       <p>Codex and Antigravity panes become the chat the same way: type <code>codex</code> or <code>agy</code> in a shell, and the pane turns into a chat once its first hook names the session.</p>
       <div class="shot chat-shot"><img src="media/chat.webp" width="1600" height="1000" loading="lazy" alt="The pitwall window with a Claude Code chat mid-turn in the Failed deliveries page tab. An Effort set to high divider sits above the prompt, which asks for a Failed deliveries page with the dead-lettered webhooks, their last error and a Retry button. The open work log, headed Agent · Find how the API could requeue a delivery · 2:46, holds Thought for 4s, Start the dev server running npm run dev in the background, and two Explore subagent cards: Find the dashboard's delivery queries, done in 22s with its answer, and Find how the API could requeue a delivery, running for 2m 46s with its 4 calls folded inside. Below it, a Tasks card reads 1 of 5, with Start the dev server crossed off and Finding how the dashboard reads deliveries in progress, then Claude's note that useDeliveries(status) already filters by status. Above the composer sit the task progress strip (1 of 5) and an Inbox 2 for you dock with Deny and Allow for Add rate limits and Open for Queue for invoice PDFs. The composer shows Working... 2m 57s and Enter queues · Ctrl+Enter steers, with the red Bypass permissions shield icon, a combined Opus 5.5 · High chip, the context ring and a Stop button"></div>
       <div class="chat-points">
-        <p><strong>The composer</strong>Chips for the model, the effort and the permission mode, Bypass in red, and a meter of how full the context is. A pasted image shows as a thumbnail and an <code>[Image #1]</code> token in your text. While Claude works, <kbd>Enter</kbd> queues a message and <kbd>Ctrl+Enter</kbd> sends it now. <code>/</code> lists the slash commands.</p>
+        <p><strong>The composer</strong>A combined model · effort chip, a permission shield icon (red in Bypass mode), and a context ring showing how full the context is. A pasted image shows as a thumbnail and an <code>[Image #1]</code> token in your text. While Claude works, <kbd>Enter</kbd> queues a message and <kbd>Ctrl+Enter</kbd> steers it into the running turn. <code>/</code> lists the slash commands.</p>
         <p><strong>The transcript</strong>It follows Claude as it writes. Each turn's work rolls up into one line, such as "Worked 1m 23s · 8 tools · 2 files". Replies render as markdown: tables, lists, code with a Copy button, diffs.</p>
         <p><strong>Each tool call has its own view</strong>An edit's diff with line numbers, a command's colored output and its background shells, the paths Read, Grep and Glob touched, a web search's sources, an MCP call's arguments and result.</p>
         <p><strong>The rest of the session shows too</strong>Todo checklists, subagents as cards, "Thought for 12s", your slash commands as chips, a divider where the conversation was compacted, notices, and each turn's time, tokens and cost. Huge old chats open at once.</p>
@@ -278,7 +278,7 @@ scoop install pitwall</code></pre>
             <h3>See every agent at a glance</h3>
             <p><strong>Every tab's row says what its agent is doing: Working, Input, Approval, Plan, Done or Error.</strong> A tab with three agents in split panes lists each on its own line.</p>
             <p>The row also shows the branch, the lines changed, and the pull request with its CI and review. Merge it from the tab's menu; once merged, Archive closes the tab and removes its worktree and branch.</p>
-            <p><strong>The inbox view sorts agents by what they need from you.</strong> The button left of + in the sidebar's header switches to it: Pinned, Waiting on you, Working, Snoozed, Settled, then shells. Snooze a tab until later, and an approval, question, plan or failure wakes it early. A tab settles when its pull request merges or after three days without agent activity.</p>
+            <p><strong>The inbox view sorts agents by what they need from you.</strong> The Tree and Inbox tabs below the sidebar's header switch to it: Pinned, Waiting on you, Working, Snoozed, Settled, then shells. Snooze a tab until later, and an approval, question, plan or failure wakes it early. A tab settles when its pull request merges or after three days without agent activity.</p>
           </div>
           <div>
             <h3>Get to the one that needs you</h3>
@@ -289,14 +289,14 @@ scoop install pitwall</code></pre>
           </div>
         </div>
         <div class="media">
-          <div class="shot tall"><img src="media/sidebar.webp" width="288" height="580" loading="lazy" alt="The sidebar of a shared session: Waiting on you lists two tabs, a This machine divider sits over a Working tab, an Approval with Allow and Deny and an Input with Reply, and a box divider with its latency sits over box's Working Codex tab, a Done tab and npm run dev"></div>
+          <div class="shot tall"><img src="media/sidebar.webp" width="288" height="700" loading="lazy" alt="The sidebar of a shared session: Tree and Inbox tabs over Waiting on you listing two tabs, a This machine divider over a Working tab, an Approval with Allow and Deny and an Input with Reply, and a box divider with its latency over box's Working Codex tab, a Done tab and npm run dev"></div>
         </div>
       </div>
 
       <div class="feature">
         <div class="text">
           <h3>See every agent on one board</h3>
-          <p><strong>The board lays out every agent tab as a card, in columns by what it needs from you:</strong> Needs you, Failed, Working, PR open, Done and Queued. Open it with the button beside the inbox button or <kbd>Ctrl+Shift+M</kbd>.</p>
+          <p><strong>The board lays out every agent tab as a card, in columns by what it needs from you:</strong> Needs you, Failed, Working, PR open, Done and Queued. Open it with the board button in the sidebar's header or <kbd>Ctrl+Shift+M</kbd>.</p>
           <p>An approval card shows the whole command with Allow and Deny, and a question card its options. Workers fold into their orchestrator's card unless they need you. Scope it to one group, the ungrouped tabs or a host.</p>
         </div>
         <div class="media">
@@ -321,7 +321,7 @@ scoop install pitwall</code></pre>
       <div class="feature">
         <div class="text">
           <h3>Run a fleet of workers</h3>
-          <p><strong>Ask Claude Code or Codex to split a job and it starts one worker per task, each in its own worktree, under its own tab.</strong> Each worker gets a small row under the orchestrator's, with its state and Allow and Deny when it asks. The orchestrator's row counts them, as in "3 workers · 1 approval", and takes the most urgent state among them. Click the count to fold them away; a worker that asks for you stays. Click a worker's row to watch or type into it.</p>
+          <p><strong>Ask Claude Code or Codex to split a job and it starts one worker per task, each in its own worktree, under its own tab.</strong> Each worker gets a small row under the orchestrator's, with its state and Allow and Deny when it asks. The orchestrator's row counts them beside its time, in blue while one works, and takes the most urgent state among them. Click the chevron under its title to fold them away; a worker that asks for you stays. Click a worker's row to watch or type into it.</p>
           <p>The orchestrator waits with <code>pitwall wait --children</code>. It stops at the first worker that asks a question, and <kbd>Ctrl+Shift+U</kbd> takes you to it. When a worker's pull request merges, Archive removes its tab, worktree and branch.</p>
           <p><code>pitwall hooks install</code> teaches both agents these commands, so "split this across three workers" is all you have to say.</p>
           <p>Settings, Appearance, Sidebar, Workers gives each worker a full row of its own instead, behind a bar of their states on the orchestrator's row, as in these pictures.</p>
@@ -333,7 +333,7 @@ pitwall wait --children \
   --until done --timeout 30m</code></pre>
         </div>
         <div class="media stack">
-          <div class="shot tall"><img src="media/fleet-folded.webp" width="288" height="316" loading="lazy" alt="The sidebar with the Billing epic fleet folded into one row: a bar of five worker segments and counts of 2 needing you, 1 failed, 1 working and 1 done, above a rate limiting tab and a collapsed web-app group"></div>
+          <div class="shot tall"><img src="media/fleet-folded.webp" width="288" height="340" loading="lazy" alt="The sidebar with the Billing epic fleet folded into one row: a bar of five worker segments and counts of 2 needing you, 1 failed, 1 working and 1 done, above a rate limiting tab and a collapsed web-app group"></div>
           <div class="shot tall"><img src="media/workers.webp" width="288" height="800" loading="lazy" alt="The same fleet unfolded: a Billing epic tab running Claude Code with a bar of five worker segments, and its five workers indented under it: Render invoice PDFs done, Retry failed webhooks waiting for input with a Reply button, Rate limit the API working, Refund flow waiting for approval with Always, Allow and Deny, and Mid-cycle plan change with an error"></div>
         </div>
       </div>
@@ -389,7 +389,7 @@ pitwall worktree new chat-tables \
           <p><strong>Clean up what a worktree started.</strong> Set <code>teardown</code>, such as <code>docker compose down</code>, under <code>[worktrees]</code>, and it runs with the worktree's ports before pitwall removes the folder. A failure keeps the worktree and says why. A command from a repo's <code>.pitwall/worktree.toml</code> needs your yes each time, since anyone can put code in a repo you clone. Without a yes, pitwall skips it, shows what it would have run and removes the worktree.</p>
         </div>
         <div class="media">
-          <div class="shot"><img src="media/conflict.webp" width="600" height="430" loading="lazy" alt="The hover card of the Retry failed webhooks tab: pull request #217 open with review required, build passed and test running, a red warning that it conflicts with the rate limiting tab in src/server/router.ts and which to merge first, its ports and the command it asks to run"></div>
+          <div class="shot"><img src="media/conflict.webp" width="600" height="455" loading="lazy" alt="The hover card of the Retry failed webhooks tab: pull request #217 open with review required, build passed and test running, a red warning that it conflicts with the rate limiting tab in src/server/router.ts and which to merge first, its ports and the command it asks to run"></div>
         </div>
       </div>
 
@@ -412,7 +412,7 @@ pitwall worktree new chat-tables \
         </div>
         <div class="media stack">
           <div class="shot"><img src="media/agent-errors.webp" width="1280" height="800" loading="lazy" alt="Settings, Agent errors over 30 days: 131 errors from Claude Code, Codex, Gemini, OpenCode and pi, about 34.6K tokens. The top cause is zsh: command not found at 29%, above a chart of errors per day by kind"></div>
-          <div class="shot"><img src="media/timing.webp" width="1280" height="800" loading="lazy" alt="Settings, Timing over 30 days: tests took 16% of turn time, the model 32% and waiting on you 6%, over 106 turns in 9 tabs; a stacked bar of where the time goes and a chart of agent hours per day"></div>
+          <div class="shot"><img src="media/timing.webp" width="1280" height="800" loading="lazy" alt="Settings, Timing over 30 days: tests took 16% of turn time, the model 32% and waiting on you 6%, over 106 turns in 9 tabs; a stacked bar of where the time goes and a CI and gh section showing time in gh pr checks"></div>
         </div>
       </div>
 
@@ -423,7 +423,7 @@ pitwall worktree new chat-tables \
           <p>Settings, Usage also adds up what the last 7, 30 or 90 days would cost at API prices, per agent and per day. The agent panel shows each session's tokens and how full its context is, and lists every subagent, Claude Code workflow runs included, with what it was asked.</p>
         </div>
         <div class="media">
-          <div class="shot"><img src="media/usage.webp" width="1280" height="992" loading="lazy" alt="Settings, Usage beside the sidebar: Claude Code's 5-hour window at 72% with the time it would reach 100%, its weekly window at 48%, Codex's windows at 34% and 61%, and $735.23 over 30 days split between Claude Code and Codex with a daily cost chart. The sidebar's footer shows each agent's fullest window, 5h at 72% and 7d at 61%."></div>
+          <div class="shot"><img src="media/usage.webp" width="1280" height="992" loading="lazy" alt="Settings, Usage beside the sidebar: Claude Code's 5-hour window at 72% with the time it would reach 100%, its weekly window at 48%, Codex's windows at 34% and 61%, and $735.42 over 30 days split between Claude Code and Codex with a daily cost chart. The sidebar's footer shows each agent's fullest window, 5h at 72% and 7d at 61%."></div>
         </div>
       </div>
 
@@ -483,7 +483,7 @@ pitwall send "$pane" -- "Critique plan.md"</code></pre>
           <p><strong>Closing a tab or pane asks first when its agent is working or waiting on you mid-turn.</strong> The dialog names the tab and agents, once for the whole close. Turn it off in Settings, Appearance, Confirm close, or with <code>[appearance] confirm_close = false</code>.</p>
         </div>
         <div class="media">
-          <div class="shot tall"><img src="media/tabs.webp" width="288" height="570" loading="lazy" alt="The sidebar with pinned and colored tabs: a pinned blue rate limiting tab with its pull request ready, a red Retry failed webhooks tab waiting for approval, a pinned green Add dark mode tab whose pull request merged, and a violet Fix the checkout race tab waiting for input"></div>
+          <div class="shot tall"><img src="media/tabs.webp" width="288" height="660" loading="lazy" alt="The sidebar with pinned and colored tabs: a pinned blue rate limiting tab with its pull request ready, a red Retry failed webhooks tab waiting for approval, a pinned green Add dark mode tab whose pull request merged, and a violet Fix the checkout race tab waiting for input"></div>
         </div>
       </div>
 

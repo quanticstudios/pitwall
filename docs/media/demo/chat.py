@@ -403,7 +403,7 @@ def main():
         with open(os.path.join(out, name), "w") as f:
             f.write(body)
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
-    webhook_retry(retry, now - datetime.timedelta(minutes=14)).write(os.path.join(out, "webhook-retry.jsonl"))
+    webhook_retry(retry, now - datetime.timedelta(minutes=2)).write(os.path.join(out, "webhook-retry.jsonl"))
     t, sub, tool = failed_page(page, now - datetime.timedelta(minutes=2))
     t.write(os.path.join(out, "failed-page.jsonl"))
     agents = os.path.join(out, "failed-page", "subagents")
