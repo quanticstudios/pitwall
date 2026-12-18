@@ -6,6 +6,7 @@ package sidebar
 import (
 	"image"
 	"image/color"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -659,8 +661,7 @@ func (s *Sidebar) viewOf(gtx layout.Context, th *theme.Theme, st *model.State, s
 // reuses the last frame's state and indexes while they still hold.
 func (s *Sidebar) sessionView(gtx layout.Context, th *theme.Theme, all *model.State, session, active string) *view {
 	key := viewKey{s.Rev, session, active, s.SeparateWorkers}
-	// invariant: toInbox writes into the indexes, so the inbox's are never cached.
-	if s.Rev == 0 || s.Inbox && !s.TreeOnly {
+	if s.Rev == 0 {
 		s.cache = nil
 		st := all.View(session)
 		return s.viewOf(gtx, th, &st, session, active)
@@ -675,8 +676,53 @@ func (s *Sidebar) sessionView(gtx layout.Context, th *theme.Theme, all *model.St
 	if v.now.IsZero() {
 		v.now = time.Now()
 	}
+	if s.Inbox && !s.TreeOnly {
+		s.cachedInbox(&v)
+	}
 	s.sectionView(&v)
 	return &v
+}
+
+// cachedInbox is toInbox over v, a copy of the cached view, reusing the
+// last frame's sections until WorkingShelf changes or the clock passes a
+// snooze end or a usage-limit reset. It never writes the cached activity
+// map: toInbox gets a copy of it.
+func (s *Sidebar) cachedInbox(v *view) {
+	c := s.cache
+	if ib := c.inbox; ib == nil || ib.shelf != s.WorkingShelf || !ib.until.IsZero() && !v.now.Before(ib.until) {
+		v.activity = maps.Clone(v.activity)
+		s.toInbox(v)
+		c.inbox = &inboxCache{shelf: s.WorkingShelf, until: inboxExpiry(v), activity: v.activity,
+			sections: v.sections, secOf: v.secOf, need: v.need}
+		return
+	}
+	ib := c.inbox
+	v.inbox = true
+	v.activity, v.sections, v.secOf, v.need = ib.activity, ib.sections, ib.secOf, ib.need
+}
+
+// inboxExpiry is when v's inbox sections can next change with no new
+// state: the soonest snooze end or usage-limit reset after v.now, zero
+// for never.
+func inboxExpiry(v *view) time.Time {
+	var at time.Time
+	soonest := func(t time.Time) {
+		if t.After(v.now) && (at.IsZero() || t.Before(at)) {
+			at = t
+		}
+	}
+	for _, w := range v.st.Workspaces {
+		soonest(w.SnoozedUntil)
+	}
+	for _, acts := range v.acts {
+		for _, a := range acts {
+			if a.State == model.StateError {
+				_, resets, _ := agent.UsageLimit(a.Detail, v.now)
+				soonest(resets)
+			}
+		}
+	}
+	return at
 }
 
 // viewKey is what a cached view was built for.
@@ -687,10 +733,23 @@ type viewKey struct {
 	separate bool
 }
 
-// viewCache is the last view built while Rev was set, before sectionView.
+// viewCache is the last view built while Rev was set, before sectionView,
+// and the inbox sorted from it.
 type viewCache struct {
-	key viewKey
-	v   *view
+	key   viewKey
+	v     *view
+	inbox *inboxCache
+}
+
+// inboxCache is what toInbox gave the cached view, for WorkingShelf as
+// shelf, good until until (zero for as long as the view).
+type inboxCache struct {
+	shelf    bool
+	until    time.Time
+	activity map[string]*model.Activity
+	sections [secCount][]string
+	secOf    map[string]section
+	need     map[string]status
 }
 
 // newView is st indexed with workers folded into their parents' rows.
