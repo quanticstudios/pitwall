@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ type phonePage struct {
 	until   time.Time
 	fp      string // the certificate's SHA-256, with tls
 	note    string // what happened last: paired, revoked, or an error
+	armed   string // the device whose Revoke was tapped once, to confirm
 	test    pushTest
 
 	tsShowQR bool    // show QR code of the built-in Tailscale HTTPS URL
@@ -80,9 +82,18 @@ func (p *Page) pairing(now time.Time) {
 	p.ph.code = nil
 	before := len(p.ph.devices)
 	p.readDevices()
-	if len(p.ph.devices) > before {
+	switch {
+	case len(p.ph.devices) > before:
 		p.ph.note = "Paired " + p.ph.name + "."
+	case !now.Before(p.ph.until):
+		p.ph.note = "The code expired. Pair shows a new one."
 	}
+}
+
+// pairLeft is how long the code shown still works, as "Expires in 8:30.".
+func (p *Page) pairLeft(now time.Time) string {
+	left := max(0, int(p.ph.until.Sub(now)/time.Second))
+	return fmt.Sprintf("Expires in %d:%02d.", left/60, left%60)
 }
 
 func (p *Page) phone() []section {
@@ -126,6 +137,9 @@ func (p *Page) phone() []section {
 	if p.ph.code != nil {
 		_, code, _ := strings.Cut(p.ph.url, "#pair=")
 		pair.label, pair.desc = "Scan with your phone", fmt.Sprintf("Or open %s, or enter %s on the page. It pairs %q once, until %s.", p.ph.url, code, p.ph.name, p.ph.until.Format("15:04"))
+		if u, err := url.Parse(p.ph.url); err == nil && config.Loopback(u.Hostname()) {
+			pair.desc = "This address reaches only this computer, so a phone cannot open it: turn on Built-in Tailscale below, or set url under [remote]. " + pair.desc
+		}
 		if p.ph.fp != "" {
 			pair.desc += " The page's certificate SHA-256 is " + p.ph.fp + "."
 		}
@@ -138,15 +152,34 @@ func (p *Page) phone() []section {
 			if p.ph.code == nil {
 				return note(gtx)
 			}
-			return gl.Inset{Top: 12}.Layout(gtx, func(gtx gl.Context) gl.Dimensions { return drawQR(gtx, p.ph.code) })
+			return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+					return gl.Inset{Top: 6}.Layout(gtx, func(gtx gl.Context) gl.Dimensions {
+						return p.para(gtx, th.UIFont, th.Sp(theme.Small), th.Muted, p.pairLeft(now))
+					})
+				}),
+				gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+					return gl.Inset{Top: 12}.Layout(gtx, func(gtx gl.Context) gl.Dimensions { return drawQR(gtx, p.ph.code) })
+				}),
+			)
 		}
 	}
 	rows = append(rows, pair)
 	var devs []row
 	for _, d := range p.ph.devices {
+		label := "Revoke"
+		if p.ph.armed == d.ID {
+			label = "Confirm revoke"
+		}
 		devs = append(devs, row{label: d.Name, desc: "Paired " + d.Paired.Local().Format("2 Jan 2006, 15:04") + ". Its id is " + d.ID + ".",
 			extra: "device revoke unpair phone",
-			control: btn("rrevoke:"+d.ID, "Revoke", danger, func() {
+			control: btn("rrevoke:"+d.ID, label, danger, func() {
+				// why: a revoked phone has to pair again from scratch, so one stray click must not do it.
+				if p.ph.armed != d.ID {
+					p.ph.armed = d.ID
+					return
+				}
+				p.ph.armed = ""
 				if _, err := remote.Revoke(p.phoneDir(), d.ID); err != nil {
 					p.ph.note = err.Error()
 				} else {
