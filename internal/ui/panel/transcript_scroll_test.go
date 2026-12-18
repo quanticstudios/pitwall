@@ -2,7 +2,9 @@ package panel
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"gioui.org/f32"
@@ -182,5 +184,37 @@ func TestMinimapAnsweredMarks(t *testing.T) {
 		if !slices.Contains(got, w) {
 			t.Errorf("marks %q, want %q among them", got, w)
 		}
+	}
+}
+
+// TestTurnEndKeepsPlace: a reader scrolled up to a running turn's reply
+// keeps it in view when the turn ends and its work rolls up above it.
+func TestTurnEndKeepsPlace(t *testing.T) {
+	turn := "t1"
+	s := &session.Snapshot{SessionID: "s", SessionState: session.StateRunning, Running: true}
+	s.Content = append(s.Content, session.Item{ID: "p", Kind: session.KindUserPrompt, Text: "go", TurnID: &turn})
+	for i := range 40 {
+		s.Content = append(s.Content,
+			session.Item{ID: fmt.Sprint("a", i), Kind: session.KindAssistantText, Text: fmt.Sprintf("Step %d done.\n\nNext I check the tests, line two\n\nand three.", i), TurnID: &turn},
+			session.Item{ID: fmt.Sprint("c", i), Kind: session.KindToolCall, TurnID: &turn, Tool: &session.ToolCall{ToolName: "Bash", Command: fmt.Sprint("make ", i), Status: "completed", Output: "ok"}})
+	}
+	s.Content = append(s.Content, session.Item{ID: "r", Kind: session.KindAssistantText, Text: strings.Repeat("The reply goes on.\n\n", 60), TurnID: &turn})
+	f := &approvalFrames{s: s}
+	f.tr.ToolCalls = ToolsAll
+	f.frame()
+	f.frame()
+	at := slices.IndexFunc(f.tr.rows, func(r trow) bool { return r.seg == segReply })
+	if at < 20 {
+		t.Fatalf("the reply is row %d; want the work above it in rows", at)
+	}
+	f.tr.list.Position.First, f.tr.list.Position.Offset, f.tr.list.Position.BeforeEnd = at+1, 40, true
+	f.frame()
+	f.frame()
+	s.Running, s.SessionState = false, session.StateReady
+	f.frame()
+	f.frame()
+	p := f.tr.list.Position
+	if p.First < 1 || p.First > len(f.tr.rows) || f.tr.rows[p.First-1].seg != segReply || p.Offset != 40 {
+		t.Fatalf("after the turn ended the view is at row %d (offset %d) of %d; want the reply, offset 40", p.First-1, p.Offset, len(f.tr.rows))
 	}
 }

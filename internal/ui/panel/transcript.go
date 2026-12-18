@@ -1078,6 +1078,11 @@ func (t *Transcript) layoutChat(gtx layout.Context, th *theme.Theme, s *session.
 		}
 		t.rowsKey, t.rowsSet = rk, true
 		t.rowsGen++
+		// Rows came or went above the reader scrolled up, as a turn's work
+		// rolls up when it ends: the row they read stays where it was.
+		if added == 0 && t.list.Position.BeforeEnd && t.rowsGen > 1 {
+			t.keepPlace(s)
+		}
 	}
 	if d.ledger {
 		t.attachLedgerTail(d)
