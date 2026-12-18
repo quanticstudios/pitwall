@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // fillRows writes a different text on every row, with a wide character and
@@ -180,4 +181,115 @@ func mustSnapshot(t *testing.T, s string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// TestWriteHotPathAllocs checks that the sequences a TUI repeats on every
+// frame parse without allocating once the emulator is warm: non-ASCII text,
+// DEC modes numbered 256 and up, and sequences no handler takes while no
+// logger is set.
+func TestWriteHotPathAllocs(t *testing.T) {
+	for _, s := range []string{
+		"\x1b[H─│⠼✳ é中 text",
+		"\x1b[?2026h\x1b[?2026l\x1b[?2004h\x1b[?1004h\x1b[?1004l",
+		"\x1b[5;7y", // CSI nobody handles
+		"\x1b#9",    // ESC nobody handles
+	} {
+		e := NewEmulator(80, 24)
+		_, _ = e.WriteString(s)
+		if n := testing.AllocsPerRun(50, func() { _, _ = e.WriteString(s) }); n != 0 {
+			t.Errorf("%q: %v allocs per write", s, n)
+		}
+	}
+}
+
+// TestGraphemeCacheCollisions writes more distinct characters than the
+// grapheme cache holds, twice, so slots are reused, and checks every cell.
+func TestGraphemeCacheCollisions(t *testing.T) {
+	const w, h = 40, 20
+	var want []string
+	var b []rune
+	for r := rune(0x4e00); len(b) < w/2*h; r += 7 {
+		b = append(b, r)
+	}
+	for y := range h {
+		want = append(want, string(b[y*w/2:(y+1)*w/2]))
+	}
+	e := NewEmulator(w, h)
+	for range 2 {
+		_, _ = e.WriteString("\x1b[H" + string(b))
+	}
+	for y, row := range want {
+		got := ""
+		for x := 0; x < w; x += 2 {
+			got += e.CellAt(x, y).Content
+		}
+		if got != row {
+			t.Fatalf("row %d: %q, want %q", y, got, row)
+		}
+	}
+}
+
+// TestDecMode checks that every number maps to the mode of that number.
+func TestDecMode(t *testing.T) {
+	for n := range 10000 {
+		if m := decMode(n); m != ansi.DECMode(n) {
+			t.Fatalf("decMode(%d) = %v", n, m)
+		}
+	}
+}
+
+// TestFillAreaMatchesCellByCell checks that Screen.FillArea leaves exactly
+// the cells upstream's cell-by-cell fill does, for every span over rows of
+// wide characters at both alignments, so wide characters cut at either edge
+// are blanked the same way.
+func TestFillAreaMatchesCellByCell(t *testing.T) {
+	const w, h = 9, 2
+	bg := &uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: ansi.Red}}
+	for _, c := range []*uv.Cell{nil, bg, {Content: "x", Width: 1}, {Content: "中", Width: 2}} {
+		for x0 := 0; x0 <= w; x0++ {
+			for x1 := x0; x1 <= w+1; x1++ {
+				e := NewEmulator(w, h)
+				_, _ = e.WriteString("中中中中a\r\nb中中中中")
+				s := e.scr
+				ref := &uv.Buffer{Lines: make([]uv.Line, h)}
+				for y, l := range s.buf.Lines {
+					ref.Lines[y] = slices.Clone(l)
+				}
+				area := uv.Rect(x0, 0, x1-x0, h)
+				ref.FillArea(c, area)
+				s.FillArea(c, area)
+				if !reflect.DeepEqual(s.buf.Lines, ref.Lines) {
+					t.Fatalf("cell %v, x %d..%d:\n got %q\nwant %q", c, x0, x1, uv.Lines(s.buf.Lines).String(), uv.Lines(ref.Lines).String())
+				}
+				for y := range h {
+					if x1 > x0 && x0 < w && s.buf.Touched[y] == nil {
+						t.Fatalf("x %d..%d: row %d not touched", x0, x1, y)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestDisableTouched checks that an emulator that stops tracking touched
+// lines reports none, yet ends with the same cells as one that tracks them,
+// and still draws every row.
+func TestDisableTouched(t *testing.T) {
+	const out = "ab\x1b[41m\x1b[K中\r\n\x1b[0mx\x1b[2;1H\x1b[1Lline\x1b[?1049hal\x1b[2Jt\x1b[?1049lend"
+	want := NewEmulator(8, 3)
+	_, _ = want.WriteString(out)
+	got := NewEmulator(8, 3)
+	got.DisableTouched()
+	_, _ = got.WriteString(out)
+	if n := len(got.Touched()); n != 0 {
+		t.Fatalf("%d touched lines after DisableTouched", n)
+	}
+	if !reflect.DeepEqual(got.scr.buf.Lines, want.scr.buf.Lines) {
+		t.Fatalf("cells differ:\n got %q\nwant %q", uv.Lines(got.scr.buf.Lines).String(), uv.Lines(want.scr.buf.Lines).String())
+	}
+	drawn := uv.NewScreenBuffer(8, 3)
+	got.Draw(drawn, drawn.Bounds())
+	if s := drawn.String(); s != uv.Lines(want.scr.buf.Lines).String() {
+		t.Fatalf("drew %q, want %q", s, uv.Lines(want.scr.buf.Lines).String())
+	}
 }

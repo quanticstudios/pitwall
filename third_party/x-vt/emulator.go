@@ -78,6 +78,10 @@ type Emulator struct {
 	// pitwall: autoWrap mirrors modes[ModeAutoWrap], read on every
 	// character; every write to modes updates it.
 	autoWrap bool
+	// pitwall: graphemes holds recent cluster strings so a cell gets a
+	// shared string instead of a new one per character; a TUI repaints the
+	// same box-drawing and spinner characters on every frame.
+	graphemes [256]string
 }
 
 var _ Terminal = (*Emulator)(nil)
@@ -177,12 +181,27 @@ func (e *Emulator) WidthMethod() uv.WidthMethod {
 	return ansi.WcWidth
 }
 
+// DisableTouched stops recording which lines change, on both screens; Touched
+// then returns nil and Draw redraws every row. pitwall reads cells directly
+// and never asks what changed, and the record cost a compare and an update
+// on every cell written.
+func (e *Emulator) DisableTouched() {
+	for i := range e.scrs {
+		e.scrs[i].untouched = true
+		e.scrs[i].buf.Touched = nil
+	}
+}
+
 // Draw implements the [uv.Drawable] interface.
 func (e *Emulator) Draw(scr uv.Screen, area uv.Rectangle) {
 	bg := uv.EmptyCell
 	bg.Style.Bg = e.BackgroundColor()
 	screen.FillArea(scr, &bg, area)
-	for y := range e.Touched() {
+	rows := len(e.Touched())
+	if e.scr.untouched { // pitwall: nothing records which rows changed
+		rows = e.Height()
+	}
+	for y := range rows {
 		if y < 0 || y >= e.Height() {
 			continue
 		}

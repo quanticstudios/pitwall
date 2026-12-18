@@ -10,7 +10,8 @@ import (
 
 func (e *Emulator) handleCsi(cmd ansi.Cmd, params ansi.Params) {
 	e.flushGrapheme() // Flush any pending grapheme before handling CSI sequences.
-	if !e.handlers.handleCsi(cmd, params) {
+	// pitwall: the arguments allocated with no logger
+	if !e.handlers.handleCsi(cmd, params) && e.logger != nil {
 		e.logf("unhandled sequence: CSI %q", paramsString(cmd, params))
 	}
 }
@@ -21,7 +22,7 @@ func (e *Emulator) handleRequestMode(params ansi.Params, isAnsi bool) {
 		return
 	}
 
-	var mode ansi.Mode = ansi.DECMode(n)
+	mode := decMode(n) // pitwall
 	if isAnsi {
 		mode = ansi.ANSIMode(n)
 	}

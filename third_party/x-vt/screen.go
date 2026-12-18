@@ -21,6 +21,9 @@ type Screen struct {
 	scrollback *Scrollback
 	// flags holds each row's LineFlags; it moves with the rows.
 	flags []LineFlags
+	// pitwall: untouched skips recording touched lines; see
+	// Emulator.DisableTouched.
+	untouched bool
 }
 
 // NewScreen creates a new screen.
@@ -53,6 +56,9 @@ func (s *Screen) Bounds() uv.Rectangle {
 
 // Touched returns touched lines in the screen buffer.
 func (s *Screen) Touched() []*uv.LineData {
+	if s.untouched { // pitwall: rarer paths still record some
+		return nil
+	}
 	return s.buf.Touched
 }
 
@@ -68,6 +74,10 @@ func (s *Screen) CellAt(x int, y int) *uv.Cell {
 
 // SetCell sets the cell at the given x, y position.
 func (s *Screen) SetCell(x, y int, c *uv.Cell) {
+	if s.untouched { // pitwall: skip the compare and the touch record
+		s.buf.Buffer.SetCell(x, y, c)
+		return
+	}
 	s.buf.SetCell(x, y, c)
 }
 
@@ -175,11 +185,40 @@ func (s *Screen) Fill(c *uv.Cell) {
 // FillArea fills the given area with the given cell. A row filled up to the
 // right margin no longer wraps.
 func (s *Screen) FillArea(c *uv.Cell, area uv.Rectangle) {
-	s.buf.FillArea(c, area)
+	if c == nil || c.Width == 1 {
+		s.fillNarrow(c, area)
+	} else {
+		s.buf.FillArea(c, area)
+	}
 	s.touchArea(area)
 	if area.Max.X >= s.buf.Width() {
 		for y := max(area.Min.Y, 0); y < min(area.Max.Y, len(s.flags)); y++ {
 			s.flags[y] &^= LineWrapped
+		}
+	}
+}
+
+// pitwall: fillNarrow fills area with a one-column cell. Upstream sets every
+// cell through Line.Set, which looks for a wide character under each one.
+// A wide character cut by the fill can only reach outside it at the first or
+// last column (no cell the emulator writes is more than two columns wide),
+// so only those two go through Line.Set; the cells between are assigned.
+// RenderBuffer.FillArea also touched each row a second time.
+func (s *Screen) fillNarrow(c *uv.Cell, area uv.Rectangle) {
+	area = area.Intersect(s.buf.Bounds())
+	cell := uv.EmptyCell
+	if c != nil {
+		cell = *c
+	}
+	x0, x1 := area.Min.X, area.Max.X-1
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		l := s.buf.Lines[y]
+		l.Set(x0, &cell)
+		for x := x0 + 1; x < x1; x++ {
+			l[x] = cell
+		}
+		if x1 > x0 {
+			l.Set(x1, &cell)
 		}
 	}
 }
@@ -483,6 +522,9 @@ func (s *Screen) blankCell() *uv.Cell {
 
 // touchArea marks all lines in the given area as touched.
 func (s *Screen) touchArea(area uv.Rectangle) {
+	if s.untouched { // pitwall
+		return
+	}
 	for y := area.Min.Y; y < area.Max.Y; y++ {
 		s.buf.TouchLine(area.Min.X, y, area.Max.X-area.Min.X)
 	}

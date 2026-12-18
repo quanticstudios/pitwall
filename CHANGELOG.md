@@ -32,6 +32,7 @@ takes `--dry-run`.
 - Docs: the docs pages' screenshots show pitwall's current look too, and `docs/media/demo/docs/` has the scripts and shot tests that redraw them. (ENG-3947)
 - Docs: the rest of the README images are retaken too, and each one's setup is a script under `docs/media/demo/` that runs in its own HOME, config and Codex folders. (ENG-3947)
 - Rendering: a chat held still redraws its code blocks and other text from the frame before, about 6 times faster with code in view. Each window frame orders the sidebar's tabs without copying every tab three times (about 67 KB less per frame), and the fleet map lays itself out once a frame instead of twice.
+- Terminal: panes parse agent output with about 89% fewer allocations and about 15% less CPU. Repeated characters share one string, mode switches and erases cost less, and the emulator no longer records which lines changed, which nothing read.
 
 ## v0.6.3
 

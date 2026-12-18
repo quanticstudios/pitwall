@@ -65,10 +65,25 @@ func (e *Emulator) flushGrapheme() {
 		if len(cluster) == 0 {
 			break
 		}
-		e.handleGrapheme(string(cluster), width)
+		e.handleGrapheme(e.graphemeString(cluster), width) // pitwall: was string(cluster)
 		graphemes = graphemes[len(cluster):]
 	}
 	e.grapheme = e.grapheme[:0] // Reset the grapheme buffer.
+}
+
+// pitwall: graphemeString returns b as a string, reusing the one in its
+// cache slot when that holds the same bytes. Comparing against string(b)
+// does not allocate; only a miss does.
+func (e *Emulator) graphemeString(b []byte) string {
+	h := uint(len(b))
+	for _, c := range b {
+		h = h*31 + uint(c)
+	}
+	slot := &e.graphemes[h%uint(len(e.graphemes))]
+	if *slot != string(b) {
+		*slot = string(b)
+	}
+	return *slot
 }
 
 // handleGrapheme handles UTF-8 graphemes.

@@ -104,6 +104,47 @@ sink against a buffering emulator, the alternate screen, and DECAWM through
 CSI, reset and a snapshot round trip. `BenchmarkWrite` and
 `BenchmarkWriteScroll` in `internal/vt` measure it.
 
+## Patch: interned graphemes, unboxed modes, no touch record
+
+Measured on `BenchmarkWrite` (recorded Claude and Codex output), these and a
+title cache in `internal/vt` cut allocations from 106,188 to 11,227 per run
+and CPU time by about 16%.
+
+`flushGrapheme` converts each cluster through `graphemeString`, which keeps
+the last string seen in each of 256 slots picked by a hash of the bytes and
+returns it when the bytes match. `string(cluster)` was 42% of allocations: a
+TUI repaints the same box-drawing and spinner characters every frame. Cells
+share the strings, which never change.
+
+`handleMode` and `handleRequestMode` get their `ansi.Mode` from `decMode`,
+which returns the package constant for each DEC mode numbered 256 or more
+that x/ansi names (and 1007). Converting a number of 256 or more to the
+interface allocated, and programs toggle synchronized output (2026) twice a
+frame: 24% of allocations. Other numbers still convert as before.
+
+`handleCsi`, `handleEsc` and `handleDcs` build their "unhandled sequence"
+log line only when a logger is set, as `setMode` already did.
+
+`Screen.FillArea` with a one-column cell (every erase) goes through
+`fillNarrow`: the first and last column of each row go through `Line.Set`,
+which blanks a wide character cut at either edge, and the columns between
+are assigned. Upstream ran `Line.Set` on every cell (13% of CPU), and
+`RenderBuffer.FillArea` touched each row a second time. This relies on no
+cell being more than two columns wide, which holds for every cell the
+emulator writes. Wide fill cells keep the upstream path.
+
+`Emulator.DisableTouched` stops both screens recording touched lines:
+`Screen.SetCell` writes through the plain `Buffer`, skipping the compare and
+the record, and `touchArea` returns at once. `Touched` returns nil, and
+`Draw` then redraws every row. pitwall calls it in `internal/vt.New`; it
+never reads `Touched` and never calls `Draw`. This was about 5% of CPU.
+
+`hotpath_test.go` covers these: `TestWriteHotPathAllocs` (zero allocations
+for non-ASCII text, high DEC modes and unhandled CSI and ESC),
+`TestGraphemeCacheCollisions`, `TestDecMode`, `TestFillAreaMatchesCellByCell`
+(against upstream's cell-by-cell fill at every span over wide characters)
+and `TestDisableTouched` (same cells as a tracking emulator, and `Draw`).
+
 ## Why option 3
 
 On 2026-10-02, `go list -m -versions github.com/charmbracelet/x/vt` returns
