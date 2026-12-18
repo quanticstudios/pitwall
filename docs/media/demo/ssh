@@ -6,17 +6,61 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
 BOX_DIR = os.environ["DEMO_BOX_DIR"]
 PID_FILE = os.path.join(BOX_DIR, "relay.pid")
 
 
-def kill_relay():
+def proc_comm(pid):
+    try:
+        with open(f"/proc/{pid}/comm") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def read_relay_pid():
+    if os.path.islink(PID_FILE) or not os.path.isfile(PID_FILE):
+        return None
     try:
         pid = int(open(PID_FILE).read().strip())
-        os.kill(pid, signal.SIGTERM)
-    except Exception:
-        pass
+    except (OSError, ValueError):
+        try:
+            os.unlink(PID_FILE)
+        except OSError:
+            pass
+        return None
+    if pid <= 0 or not proc_comm(pid).startswith("python"):
+        try:
+            os.unlink(PID_FILE)
+        except OSError:
+            pass
+        return None
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        try:
+            os.unlink(PID_FILE)
+        except OSError:
+            pass
+        return None
+    return pid
+
+
+def kill_relay():
+    pid = read_relay_pid()
+    if pid is not None:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        for _ in range(20):
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                break
+            time.sleep(0.05)
     try:
         os.unlink(PID_FILE)
     except FileNotFoundError:
@@ -24,6 +68,9 @@ def kill_relay():
 
 
 def serve_relay(local_sock, remote_sock):
+    delay_s = max(0.0, float(os.environ.get("DEMO_SSH_DELAY_MS", "0")) / 1000.0)
+    if os.path.isdir(local_sock):
+        raise IsADirectoryError(local_sock)
     try:
         os.unlink(local_sock)
     except FileNotFoundError:
@@ -46,12 +93,14 @@ def serve_relay(local_sock, remote_sock):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
-    def pipe(a, b):
+    def pipe(a, b, delay=0.0):
         try:
             while True:
                 data = a.recv(65536)
                 if not data:
                     break
+                if delay > 0:
+                    time.sleep(delay)
                 b.sendall(data)
         except Exception:
             pass
@@ -72,8 +121,8 @@ def serve_relay(local_sock, remote_sock):
         except Exception:
             cli.close()
             continue
-        threading.Thread(target=pipe, args=(cli, rem), daemon=True).start()
-        threading.Thread(target=pipe, args=(rem, cli), daemon=True).start()
+        threading.Thread(target=pipe, args=(cli, rem, delay_s), daemon=True).start()
+        threading.Thread(target=pipe, args=(rem, cli, 0.0), daemon=True).start()
 
 
 def main():
@@ -101,16 +150,21 @@ def main():
             i += 1
     if i < len(args) and args[i] == "--":
         i += 1
-    # args[i] is destination, args[i+1:] is remote command
     cmd = args[i + 1 :]
 
     if op == "check":
-        sys.exit(0 if os.path.exists(PID_FILE) else 255)
+        sys.exit(0 if read_relay_pid() is not None else 255)
     if op == "cancel":
         kill_relay()
         sys.exit(0)
     if op == "forward":
+        if ":" not in fwd:
+            sys.stderr.write("demo ssh: missing -L local:remote\n")
+            sys.exit(1)
         local_sock, remote_sock = fwd.split(":", 1)
+        if os.path.isdir(local_sock):
+            sys.stderr.write(f"demo ssh: {local_sock} is a directory\n")
+            sys.exit(1)
         kill_relay()
         p = subprocess.Popen(
             [sys.executable, os.path.abspath(__file__), "--relay", local_sock, remote_sock],
@@ -121,15 +175,28 @@ def main():
         )
         with open(PID_FILE, "w") as f:
             f.write(str(p.pid))
-        # Wait briefly for listener socket to exist.
-        import time
+        ready = False
         for _ in range(50):
-            if os.path.exists(local_sock):
+            if p.poll() is not None:
+                break
+            if os.path.exists(local_sock) and not os.path.isdir(local_sock):
+                ready = True
                 break
             time.sleep(0.02)
+        if not ready or p.poll() is not None:
+            try:
+                p.terminate()
+            except OSError:
+                pass
+            try:
+                os.unlink(PID_FILE)
+            except OSError:
+                pass
+            sys.stderr.write("demo ssh: relay failed to start\n")
+            sys.exit(1)
         sys.exit(0)
 
-    # Run remote command against the box daemon's XDG environment.
+    # Run remote command against the box daemon's isolated XDG and agent environment.
     env = os.environ.copy()
     home = os.path.join(os.path.dirname(BOX_DIR), "home")
     if not os.path.isdir(home):
@@ -141,7 +208,10 @@ def main():
         "XDG_DATA_HOME": os.path.join(BOX_DIR, "data"),
         "XDG_STATE_HOME": os.path.join(BOX_DIR, "state"),
         "XDG_CACHE_HOME": os.path.join(BOX_DIR, "cache"),
-        "CLAUDE_CONFIG_DIR": os.path.join(home, ".claude"),
+        "CLAUDE_CONFIG_DIR": os.path.join(BOX_DIR, "claude"),
+        "CODEX_HOME": os.path.join(BOX_DIR, "codex"),
+        "PI_CODING_AGENT_DIR": os.path.join(BOX_DIR, "pi"),
+        "OPENCODE_CONFIG_DIR": os.path.join(BOX_DIR, "opencode"),
     })
     for k in ("PITWALL_SOCKET", "PITWALL_PANE", "PITWALL_ATTACH"):
         env.pop(k, None)

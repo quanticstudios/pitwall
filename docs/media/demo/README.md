@@ -6,6 +6,9 @@ session.
 
 ## Shared stubs
 
+- `lib.sh` holds the shared shell helpers sourced by the setup scripts:
+  `/tmp/pwmedia*` root guard, comm-verified PID stop, isolated `HOME`/`XDG_*`/
+  `CLAUDE_CONFIG_DIR`/`CODEX_HOME` setup, daemon startup, and bounded waits.
 - `claude` stands in for Claude Code in a pane. It sources `.demo-env` from
   `$PWD` if present, sends the hooks a real session sends (naming its
   transcript when `DEMO_TRANSCRIPT` is set), and draws a small TUI for Alt+T.
@@ -19,7 +22,8 @@ session.
 - `gh` serves canned GitHub REST and GraphQL responses from
   `$DEMO_GH_FIXTURES` for PR chips, reviews, and check runs.
 - `ssh` routes a `box` `[[hosts]]` entry (`window = true`) to a second local
-  pitwall daemon under `$DEMO_BOX_DIR` using a local Unix-socket relay.
+  pitwall daemon under `$DEMO_BOX_DIR` using a local Unix-socket relay
+  (optional `DEMO_SSH_DELAY_MS` adds a fixed round-trip delay).
 
 ## Build the binaries once
 
@@ -113,9 +117,10 @@ env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH sh docs/media/demo/revie
 env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH sh docs/media/demo/workers.sh /tmp/pwbin/pitwall
 ```
 
-- Open at `900x800`: crop `288x340` for `fleet-folded.webp`, then click the
-  chevron left of `Billing epic`'s worker bar to unfold all five workers and
-  crop `288x800` for `workers.webp`.
+- Open at `900x800` (`Billing epic` starts folded and `web-app` collapsed):
+  crop `288x340` for `fleet-folded.webp`, then click the chevron left of
+  `Billing epic`'s worker bar to unfold all five workers and crop `288x800` for
+  `workers.webp`.
 - Cleanup: `kill "$(cat /tmp/pwmedia-workers/daemon.pid)"; agent-ws down pwworkers`
 
 ## Pinned/colored tabs and conflict hover card (`tabs.webp`, `conflict.webp`)
@@ -133,8 +138,8 @@ env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH sh docs/media/demo/tabs.
 env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH sh docs/media/demo/tabs.sh --conflict /tmp/pwbin/pitwall
 ```
 
-- `tabs.webp`: open at `900x700`, expand `web-app`, fold `Ship the billing
-  API`, wait ~5s for PR polling and conflict radar, crop `288x660`.
+- `tabs.webp`: open at `900x800`, fold `Ship the billing API`, expand
+  `web-app`, wait ~5s for PR polling and conflict radar, crop `288x728`.
 - `conflict.webp`: run with `--conflict`, open at `900x700`, dismiss the top
   conflict banner, press `Alt+T` for TUI background, hover `Retry failed
   webhooks` (move twice, 1px apart, wait 3s), crop `0,95,600,550` (600x455).

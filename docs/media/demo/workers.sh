@@ -2,22 +2,17 @@
 set -eu
 pitwall=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 demo=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=docs/media/demo/lib.sh
+. "$demo/lib.sh"
 R=${PWMEDIA_WORKERS:-/tmp/pwmedia-workers}
-[ -f "$R/daemon.pid" ] && kill "$(cat "$R/daemon.pid")" 2>/dev/null && sleep 1
-rm -rf "$R"
-mkdir -p "$R/home" "$R/run" "$R/bin" "$R/config" "$R/data" "$R/state" "$R/cache"
-chmod 700 "$R/run"
+demo_check_root "$R"
+demo_stop_pid "$R/daemon.pid" pitwall
+demo_clean_root "$R"
+demo_init_env "$R"
 cp "$pitwall" "$R/bin/pitwall"
 cp "$demo/claude" "$R/bin/claude"
 cp "$demo/codex" "$R/bin/codex"
 chmod +x "$R/bin/claude" "$R/bin/codex"
-
-export HOME="$R/home" XDG_RUNTIME_DIR="$R/run" XDG_CONFIG_HOME="$R/config" XDG_DATA_HOME="$R/data"
-export XDG_STATE_HOME="$R/state" XDG_CACHE_HOME="$R/cache" CLAUDE_CONFIG_DIR="$R/home/.claude"
-export PATH="$R/bin:/usr/bin:/bin" GIT_AUTHOR_NAME=demo GIT_AUTHOR_EMAIL=demo@example.com
-export GIT_COMMITTER_NAME=demo GIT_COMMITTER_EMAIL=demo@example.com
-unset PITWALL_SOCKET PITWALL_PANE PITWALL_ATTACH
-mkdir -p "$CLAUDE_CONFIG_DIR" "$XDG_CONFIG_HOME/pitwall"
 cat >"$XDG_CONFIG_HOME/pitwall/config.toml" <<'EOF'
 [dev_proxy]
 enabled = false
@@ -102,18 +97,7 @@ DEMO_STATE=done
 DEMO_PROMPT="Add dark mode"
 EOF
 
-start_daemon() {
-	setsid "$R/bin/pitwall" daemon </dev/null >"$R/daemon.log" 2>&1 &
-	echo $! >"$R/daemon.pid"
-	i=0
-	until "$R/bin/pitwall" ls >/dev/null 2>&1; do
-		i=$((i + 1))
-		[ $i -lt 50 ] || { echo "daemon did not start; see $R/daemon.log" >&2; exit 1; }
-		sleep 0.2
-	done
-}
-
-start_daemon
+demo_start_daemon "$R"
 
 "$R/bin/pitwall" new -n "Billing epic" "$api/.worktrees/billing-epic" -- \
 	env DEMO_STATE=working DEMO_PROMPT="Coordinate the billing epic" claude >/dev/null
@@ -134,11 +118,11 @@ PITWALL_PANE="$parent_pane" "$R/bin/pitwall" new -n "Mid-cycle plan change" "$ap
 "$R/bin/pitwall" new -n "Add dark mode" "$web" -- \
 	env DEMO_STATE=done DEMO_PROMPT="Add dark mode" claude >/dev/null
 "$R/bin/pitwall" session rename acme
-sleep 1
+demo_wait_tabs "$R/bin/pitwall" 8
 
 # Stop daemon cleanly, put tabs into acme-api and web-app groups in state.json, and restart.
-kill "$(cat "$R/daemon.pid")"
-sleep 1
+demo_stop_pid "$R/daemon.pid" pitwall
+demo_wait_file "$XDG_STATE_HOME/pitwall/state.json"
 python3 - "$XDG_STATE_HOME/pitwall/state.json" "$api" "$web" <<'PY'
 import json, sys
 path, api, web = sys.argv[1:]
@@ -157,7 +141,7 @@ with open(path, "w") as f:
     json.dump(doc, f)
 PY
 
-start_daemon
+demo_start_daemon "$R"
 echo "daemon pid $(cat "$R/daemon.pid"); stop it with: kill \$(cat $R/daemon.pid)"
-echo "open the window at 900x800, collapse web-app, crop 288x800 for workers.webp, then fold Billing epic and crop 288x340 for fleet-folded.webp:"
-echo "  cd $api && agent-ws run pwworkers -- env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH HOME=$HOME XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR XDG_CONFIG_HOME=$XDG_CONFIG_HOME XDG_DATA_HOME=$XDG_DATA_HOME XDG_STATE_HOME=$XDG_STATE_HOME XDG_CACHE_HOME=$XDG_CACHE_HOME CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR PATH=$PATH PITWALL_TEST_MAIN=1 PITWALL_TEST_SIZE=900x800 <pitwall.test>"
+echo "open the window at 900x800: crop 288x340 for fleet-folded.webp, then click the chevron left of Billing epic's worker bar to unfold all five workers and crop 288x800 for workers.webp:"
+echo "  cd $api && agent-ws run pwworkers -- env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH HOME=$HOME XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR XDG_CONFIG_HOME=$XDG_CONFIG_HOME XDG_DATA_HOME=$XDG_DATA_HOME XDG_STATE_HOME=$XDG_STATE_HOME XDG_CACHE_HOME=$XDG_CACHE_HOME CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR CODEX_HOME=$CODEX_HOME PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR OPENCODE_CONFIG_DIR=$OPENCODE_CONFIG_DIR PATH=$PATH PITWALL_TEST_MAIN=1 PITWALL_TEST_SIZE=900x800 <pitwall.test>"

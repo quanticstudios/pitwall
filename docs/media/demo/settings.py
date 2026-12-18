@@ -13,6 +13,17 @@ def iso(t):
     return t.astimezone(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def day_slots_back(now, days_ago, count, step_minutes):
+    """Return count timestamps on the day days_ago before now, never in the future."""
+    if count <= 0:
+        return []
+    day_end = now - datetime.timedelta(days=days_ago, seconds=1)
+    midnight = day_end.replace(hour=0, minute=0, second=0, microsecond=0)
+    avail_s = max(0, int((day_end - midnight).total_seconds()))
+    step_s = min(step_minutes * 60, avail_s // count) if avail_s > 0 else 0
+    return [day_end - datetime.timedelta(seconds=step_s * (count - 1 - i)) for i in range(count)]
+
+
 def write_errors(path, now):
     # 131 errors across 30 days: 105 commands, 21 tool calls, 5 API errors;
     # Claude Code 83, Codex 35, Gemini 6, OpenCode 4, pi 3; ~34.6K tokens.
@@ -65,18 +76,17 @@ def write_errors(path, now):
     ci = ti = ai = pi = 0
     events = []
     # Target ~34.6K tokens -> ~138,400 runes total -> ~1056 runes per event.
-    start_day = now - datetime.timedelta(days=29)
     for d_idx, total in enumerate(day_counts):
         t_cnt = tool_days.get(d_idx, 0)
         a_cnt = api_days.get(d_idx, 0)
         c_cnt = total - t_cnt - a_cnt
-        base_t = (start_day + datetime.timedelta(days=d_idx)).replace(hour=10, minute=0, second=0, microsecond=0)
+        slots = day_slots_back(now, 29 - d_idx, total, 17)
         slot = 0
         for _ in range(c_cnt):
             cmd, out, ex = cmds[ci]
             ci += 1
             events.append({
-                "v": 1, "t": iso(base_t + datetime.timedelta(minutes=slot * 17)),
+                "v": 1, "t": iso(slots[slot]),
                 "pane": f"p{d_idx}", "tab": f"t{d_idx % 9}", "name": "acme-api", "branch": "main",
                 "provider": providers[pi], "kind": "command", "tool": "Bash",
                 "command": cmd, "output": out, "exit": ex, "size": 1060,
@@ -87,7 +97,7 @@ def write_errors(path, now):
             tool, out = tools[ti]
             ti += 1
             events.append({
-                "v": 1, "t": iso(base_t + datetime.timedelta(minutes=slot * 17)),
+                "v": 1, "t": iso(slots[slot]),
                 "pane": f"p{d_idx}", "tab": f"t{d_idx % 9}", "name": "acme-api", "branch": "main",
                 "provider": providers[pi], "kind": "tool", "tool": tool,
                 "output": out, "size": 1040,
@@ -98,7 +108,7 @@ def write_errors(path, now):
             out = apis[ai]
             ai += 1
             events.append({
-                "v": 1, "t": iso(base_t + datetime.timedelta(minutes=slot * 17)),
+                "v": 1, "t": iso(slots[slot]),
                 "pane": f"p{d_idx}", "tab": f"t{d_idx % 9}", "name": "acme-api", "branch": "main",
                 "provider": providers[pi], "kind": "api",
                 "output": out, "size": 1080,
@@ -139,10 +149,9 @@ def write_timing(path, now):
     ]
 
     events = []
-    start_day = now - datetime.timedelta(days=29)
     idx = 0
     for d_idx, n in enumerate(day_turns):
-        base_t = (start_day + datetime.timedelta(days=d_idx)).replace(hour=9, minute=30, second=0, microsecond=0)
+        slots = day_slots_back(now, 29 - d_idx, n, 25)
         for j in range(n):
             tid, tname, branch, prov = tabs[idx % len(tabs)]
             # Vary turn length around 14m median (840_000 ms), p90 around 23m
@@ -162,7 +171,7 @@ def write_timing(path, now):
             read_ms = int(ms * 0.12)
             edit_ms = int(ms * 0.12)
             wait_ms = ms - (model_ms + test_ms + build_ms + ci_ms + shell_ms + read_ms + edit_ms)
-            end_t = base_t + datetime.timedelta(minutes=25 * (j + 1))
+            end_t = slots[j]
             start_t = end_t - datetime.timedelta(milliseconds=ms)
             ev = {
                 "v": 3, "t": iso(end_t), "kind": "turn",
@@ -217,13 +226,10 @@ def write_usage(home, state_dir, now):
     scale = 677.56 / sum(claude_daily)
     claude_dir = os.path.join(home, ".claude", "projects", "-home-demo-src-api")
     os.makedirs(claude_dir, exist_ok=True)
-    start_day = now - datetime.timedelta(days=29)
     sid_n = 0
     for d_idx, dollars in enumerate(claude_daily):
         day_dollars = dollars * scale
-        day_t = (start_day + datetime.timedelta(days=d_idx)).replace(hour=14, minute=0, second=0, microsecond=0)
-        if day_t > now - datetime.timedelta(minutes=5):
-            day_t = now - datetime.timedelta(minutes=10)
+        slots = day_slots_back(now, 29 - d_idx, 3, 5)
         # 3 sessions per day = 90 sessions total
         for s_idx in range(3):
             sid_n += 1
@@ -236,7 +242,7 @@ def write_usage(home, state_dir, now):
             cr_tok = int((part * 0.40) / 0.20 * 1_000_000)
             rec = {
                 "type": "assistant",
-                "timestamp": iso(day_t + datetime.timedelta(minutes=s_idx * 5)),
+                "timestamp": iso(slots[s_idx]),
                 "requestId": f"req_{sid}",
                 "sessionId": sid,
                 "message": {
@@ -266,7 +272,7 @@ def write_usage(home, state_dir, now):
     resets_7d = int((now + datetime.timedelta(days=2, hours=2)).timestamp())
     for d_idx, dollars in enumerate(codex_daily):
         day_dollars = dollars * cscale
-        day_dt = (start_day + datetime.timedelta(days=d_idx)).replace(hour=13, minute=0, second=0, microsecond=0)
+        day_dt = now - datetime.timedelta(days=29 - d_idx, minutes=43)
         if d_idx == 29:
             day_dt = codex_seen
         sub = os.path.join(home, ".codex", "sessions", day_dt.strftime("%Y/%m/%d"))

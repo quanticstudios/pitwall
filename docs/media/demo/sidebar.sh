@@ -2,13 +2,15 @@
 set -eu
 pitwall=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 demo=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=docs/media/demo/lib.sh
+. "$demo/lib.sh"
 R=${PWMEDIA_SIDEBAR:-/tmp/pwmedia-sidebar}
+demo_check_root "$R"
 for d in "$R/local" "$R/box"; do
-	[ -f "$d/daemon.pid" ] && kill "$(cat "$d/daemon.pid")" 2>/dev/null || true
+	demo_stop_pid "$d/daemon.pid" pitwall
 done
-[ -f "$R/box/relay.pid" ] && kill "$(cat "$R/box/relay.pid")" 2>/dev/null || true
-sleep 1
-rm -rf "$R"
+demo_stop_pid "$R/box/relay.pid" 'python*'
+demo_clean_root "$R"
 mkdir -p "$R/bin"
 cp "$pitwall" "$R/bin/pitwall"
 cp "$demo/claude" "$R/bin/claude"
@@ -18,8 +20,10 @@ chmod +x "$R/bin/claude" "$R/bin/codex" "$R/bin/ssh"
 
 init_side() {
 	side=$1
-	mkdir -p "$R/home/acme-api" "$R/home/web-app" "$R/home/.claude" "$side/run" "$side/config/pitwall" "$side/data" "$side/state/pitwall" "$side/cache"
-	chmod 700 "$side/run"
+	mkdir -p "$R/home/acme-api" "$R/home/web-app" "$side/run" "$side/config/pitwall" \
+		"$side/data" "$side/state/pitwall" "$side/cache" \
+		"$side/claude" "$side/codex" "$side/pi" "$side/opencode"
+	chmod 700 "$side/run" "$side/claude" "$side/codex" "$side/pi" "$side/opencode"
 }
 
 init_side "$R/local"
@@ -59,13 +63,17 @@ done = false
 failed = false
 EOF
 
+delay_ms=${DEMO_SSH_DELAY_MS:-37}
+
 run_side() {
 	side=$1
 	shift
 	env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH \
 		HOME="$R/home" XDG_RUNTIME_DIR="$side/run" XDG_CONFIG_HOME="$side/config" \
 		XDG_DATA_HOME="$side/data" XDG_STATE_HOME="$side/state" XDG_CACHE_HOME="$side/cache" \
-		CLAUDE_CONFIG_DIR="$R/home/.claude" DEMO_BOX_DIR="$R/box" \
+		CLAUDE_CONFIG_DIR="$side/claude" CODEX_HOME="$side/codex" \
+		PI_CODING_AGENT_DIR="$side/pi" OPENCODE_CONFIG_DIR="$side/opencode" \
+		DEMO_BOX_DIR="$R/box" DEMO_SSH_DELAY_MS="$delay_ms" \
 		PATH="$R/bin:/usr/bin:/bin" "$@"
 }
 
@@ -90,8 +98,24 @@ run_side "$R/box" "$R/bin/pitwall" new -n "Add dark mode" "$R/home/web-app" -- \
 run_side "$R/box" "$R/bin/pitwall" new -n "npm run dev" "$R/home/web-app" -- \
 	sh -c 'printf "  VITE v6.2.0  ready in 380 ms\n"; exec cat' >/dev/null
 run_side "$R/box" "$R/bin/pitwall" session rename acme
-sleep 1
-box_sid=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"]["Sessions"][0]["ID"])' "$R/box/state/pitwall/state.json")
+i=0
+box_sid=
+while [ -z "$box_sid" ]; do
+	box_sid=$(python3 - "$R/box/state/pitwall/state.json" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    s = json.load(open(sys.argv[1]))["state"]["Sessions"][0]
+    if s.get("Name") == "acme" and s.get("ID"):
+        print(s["ID"])
+except Exception:
+    pass
+PY
+)
+	[ -n "$box_sid" ] && break
+	i=$((i + 1))
+	[ "$i" -lt 50 ] || { echo "box state.json did not record acme session" >&2; exit 1; }
+	sleep 0.1
+done
 
 # Seed local's acme session already linked to box's acme session as a shared session.
 python3 - "$R/local/state/pitwall/state.json" "$box_sid" <<'PY'
@@ -123,4 +147,4 @@ run_side "$R/local" "$R/bin/pitwall" new -n "Fix the checkout race" "$R/home/web
 
 echo "daemons: local=$(cat "$R/local/daemon.pid") box=$(cat "$R/box/daemon.pid")"
 echo "open the window at 900x760, select 'Ship the billing API', and crop 288x700 for sidebar.webp:"
-echo "  cd $R/home/acme-api && agent-ws run pwsidebar -- env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH HOME=$R/home XDG_RUNTIME_DIR=$R/local/run XDG_CONFIG_HOME=$R/local/config XDG_DATA_HOME=$R/local/data XDG_STATE_HOME=$R/local/state XDG_CACHE_HOME=$R/local/cache CLAUDE_CONFIG_DIR=$R/home/.claude DEMO_BOX_DIR=$R/box PATH=$R/bin:/usr/bin:/bin PITWALL_TEST_MAIN=1 PITWALL_TEST_SIZE=900x760 <pitwall.test>"
+echo "  cd $R/home/acme-api && agent-ws run pwsidebar -- env -u PITWALL_SOCKET -u PITWALL_PANE -u PITWALL_ATTACH HOME=$R/home XDG_RUNTIME_DIR=$R/local/run XDG_CONFIG_HOME=$R/local/config XDG_DATA_HOME=$R/local/data XDG_STATE_HOME=$R/local/state XDG_CACHE_HOME=$R/local/cache CLAUDE_CONFIG_DIR=$R/local/claude CODEX_HOME=$R/local/codex PI_CODING_AGENT_DIR=$R/local/pi OPENCODE_CONFIG_DIR=$R/local/opencode DEMO_BOX_DIR=$R/box DEMO_SSH_DELAY_MS=$delay_ms PATH=$R/bin:/usr/bin:/bin PITWALL_TEST_MAIN=1 PITWALL_TEST_SIZE=900x760 <pitwall.test>"
