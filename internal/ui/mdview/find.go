@@ -3,6 +3,7 @@ package mdview
 import (
 	"image"
 	"image/color"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -34,6 +35,7 @@ type finder struct {
 	q     string // the text hits are for
 	gen   int    // the View.docGen hits are for
 	hits  []hit
+	m     map[part][][2]int // hits by text, built once per hits
 	cur   int
 	jump  bool // scroll to the current hit
 	close widget.Clickable
@@ -82,7 +84,7 @@ func findAll(doc []Block, q string) []hit {
 			rs[k] = unicode.ToLower(rs[k])
 		}
 		for k := 0; k+len(needle) <= len(rs); {
-			if string(rs[k:k+len(needle)]) == string(needle) {
+			if slices.Equal(rs[k:k+len(needle)], needle) {
 				out = append(out, hit{key, k, k + len(needle)})
 				k += len(needle)
 				continue
@@ -121,7 +123,7 @@ func (f *finder) update(doc []Block, gen int) {
 	}
 	// a reload keeps the place; new text goes to its first match
 	f.jump = q != f.q && q != ""
-	f.q, f.gen, f.hits = q, gen, findAll(doc, q)
+	f.q, f.gen, f.hits, f.m = q, gen, findAll(doc, q), nil
 	if f.jump || f.cur >= len(f.hits) {
 		f.cur = 0
 	}
@@ -134,10 +136,13 @@ func (f *finder) marks(d *Doc) {
 	if !f.on || len(f.hits) == 0 {
 		return
 	}
-	d.marks = map[part][][2]int{}
-	for _, h := range f.hits {
-		d.marks[h.key] = append(d.marks[h.key], [2]int{h.lo, h.hi})
+	if f.m == nil {
+		f.m = map[part][][2]int{}
+		for _, h := range f.hits {
+			f.m[h.key] = append(f.m[h.key], [2]int{h.lo, h.hi})
+		}
 	}
+	d.marks = f.m
 	d.markCur = f.hits[f.cur]
 }
 

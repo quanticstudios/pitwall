@@ -515,19 +515,25 @@ func (v *View) Keys(gtx gl.Context) {
 	// why: Gio gives key focus only to a tag with a FocusFilter.
 	filters := []event.Filter{key.FocusFilter{Target: &v.tag}, key.Filter{Name: key.NameEscape}}
 	// The text a drag selected has the focus, for its Ctrl+C; the
-	// reader's keys still scroll, Shift+arrows still select.
-	tags := []event.Tag{&v.tag}
-	if v.d.focused != nil {
-		tags = append(tags, v.d.focused)
+	// reader's keys still scroll, Shift+arrows still select. The
+	// lightbox holds every key but Escape.
+	var tags []event.Tag
+	if !v.box.on {
+		tags = append(tags, &v.tag)
+		if v.d.focused != nil {
+			tags = append(tags, v.d.focused)
+			// why: "/" opens the bar from its text, which goes to the
+			// focus; the reader takes it from the selection first.
+			filters = append(filters, key.Filter{Focus: v.d.focused, Name: "/"})
+		}
+		filters = append(filters,
+			key.Filter{Focus: &v.find.ed, Name: key.NameReturn, Optional: key.ModShift},
+			key.Filter{Focus: &v.find.ed, Name: key.NameEnter, Optional: key.ModShift},
+			key.Filter{Focus: &v.find.ed, Name: "F", Required: key.ModShortcut})
 	}
-	filters = append(filters,
-		key.Filter{Focus: &v.find.ed, Name: key.NameReturn, Optional: key.ModShift},
-		key.Filter{Focus: &v.find.ed, Name: key.NameEnter, Optional: key.ModShift},
-		key.Filter{Focus: &v.find.ed, Name: "F", Required: key.ModShortcut})
 	for _, tag := range tags {
 		filters = append(filters,
-			key.Filter{Focus: tag, Name: "F", Required: key.ModShortcut},
-			key.Filter{Focus: tag, Name: "/"})
+			key.Filter{Focus: tag, Name: "F", Required: key.ModShortcut})
 		for _, n := range []key.Name{"J", "K", key.NameUpArrow, key.NameDownArrow, key.NamePageUp, key.NamePageDown, key.NameHome, key.NameEnd} {
 			filters = append(filters, key.Filter{Focus: tag, Name: n})
 		}
@@ -542,6 +548,12 @@ func (v *View) Keys(gtx gl.Context) {
 		ev, ok := gtx.Event(filters...)
 		if !ok {
 			return
+		}
+		if e, ok := ev.(key.EditEvent); ok && e.Text == "/" && !v.box.on {
+			// why: opened from the key press, the bar would get this
+			// text too, as Wayland and X11 send it after the key.
+			v.find.open(gtx)
+			continue
 		}
 		e, ok := ev.(key.Event)
 		if !ok || e.State != key.Press {
@@ -564,8 +576,10 @@ func (v *View) Keys(gtx gl.Context) {
 			}
 			v.Close()
 			return
-		case "F", "/":
+		case "F":
 			v.find.open(gtx)
+		case "/":
+			gtx.Execute(key.FocusCmd{Tag: &v.tag})
 		case key.NameReturn, key.NameEnter:
 			v.find.step(e.Modifiers.Contain(key.ModShift))
 		case "J", key.NameDownArrow:
@@ -610,7 +624,9 @@ func (v *View) Layout(gtx gl.Context, th *theme.Theme) {
 	paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Max: size}.Op())
 	hh := gtx.Dp(44)
 	v.d.Select = true // a mouse: a drag selects, the wheel scrolls
-	v.d.zoom = v.box.show
+	if v.d.zoom == nil {
+		v.d.zoom = v.box.show // once: a method value allocates
+	}
 	v.body(gtx, th, image.Rect(0, hh+1, size.X, size.Y))
 	v.header(gtx, th, image.Rect(0, 0, size.X, hh))
 	if v.box.on {

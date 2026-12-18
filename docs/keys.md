@@ -572,5 +572,8 @@ The [markdown reader](usage.md#markdown-reader) opens from a Ctrl+click on a
 markdown file in a pane. j/k or Down/Up scroll a little, Space and
 PageDown/PageUp a screen, Shift+Space and PageUp back. g or Home goes to the
 top, Shift+G or End to the bottom. Backspace returns to the file a link came
-from. Drag over text to select it, and Ctrl+C (Cmd+C in mac) copies the
-selection. Escape closes the reader.
+from, Shift+Backspace goes forward again. Drag over text to select it, and
+Ctrl+C (Cmd+C in mac) copies the selection. Ctrl+F or / opens the find bar;
+Enter goes to the next match, Shift+Enter to the one before. Escape closes
+the lightbox, the outline or the find bar, whichever is open, and then the
+reader.

@@ -57,3 +57,67 @@ func TestFindBar(t *testing.T) {
 		t.Errorf("a second Escape left the reader open")
 	}
 }
+
+// TestFindSlash: "/" opens the find bar without typing itself into it,
+// with or without a selection. Wayland and X11 send the key, then its
+// text as an EditEvent to whatever holds the focus by then.
+func TestFindSlash(t *testing.T) {
+	for _, sel := range []bool{false, true} {
+		rd := newReader(t, "Hello selectable world needle\n\n"+longTail(), 400)
+		if sel {
+			rd.selectFirst()
+			rd.frame() // the reader hears the selection's keys a frame after the release
+		}
+		rd.r.Queue(key.Event{Name: "/", State: key.Press}, key.EditEvent{Text: "/"})
+		rd.frame()
+		rd.frame()
+		if !rd.v.find.on {
+			t.Fatalf("selection %v: / did not open the bar", sel)
+		}
+		rd.r.Queue(key.EditEvent{Text: "abc"})
+		rd.frame()
+		if got := rd.v.find.ed.Text(); got != "abc" {
+			t.Errorf("selection %v: the bar holds %q after / and abc, want abc", sel, got)
+		}
+	}
+}
+
+// TestFindAfterSelect: Ctrl+F with a selection leaves the focus in the
+// find bar, so typing goes there.
+func TestFindAfterSelect(t *testing.T) {
+	rd := newReader(t, "Hello selectable world needle\n\n"+longTail(), 400)
+	rd.selectFirst()
+	rd.frame() // the reader hears the selection's keys a frame after the release
+	rd.r.Queue(key.Event{Name: "F", Modifiers: key.ModShortcut, State: key.Press})
+	rd.frame()
+	rd.frame()
+	rd.r.Queue(key.EditEvent{Text: "abc"})
+	rd.frame()
+	if got := rd.v.find.ed.Text(); got != "abc" {
+		t.Errorf("typed into the find bar after a selection: %q, want abc", got)
+	}
+}
+
+// TestFindMarksOnce: the open bar hands the reader its matches each
+// frame without building them again, and a new search rebuilds them.
+func TestFindMarksOnce(t *testing.T) {
+	doc := Parse([]byte("one needle\n\ntwo needle needle\n"))
+	var f finder
+	var d Doc
+	f.on = true
+	f.ed.SetText("needle")
+	f.update(doc, 1)
+	f.marks(&d)
+	if n := testing.AllocsPerRun(20, func() { f.marks(&d) }); n != 0 {
+		t.Errorf("marks allocates %v times a frame", n)
+	}
+	if len(d.marks[part{1, 0}]) != 2 {
+		t.Fatalf("marks %v", d.marks)
+	}
+	f.ed.SetText("one")
+	f.update(doc, 1)
+	f.marks(&d)
+	if len(d.marks) != 1 || len(d.marks[part{0, 0}]) != 1 {
+		t.Errorf("after a new search: marks %v", d.marks)
+	}
+}

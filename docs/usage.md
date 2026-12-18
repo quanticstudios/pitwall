@@ -1548,20 +1548,31 @@ reason.
 
 A ` ```mermaid ` block with a flowchart (`graph` or `flowchart`, any
 direction) is drawn as a diagram: boxes, rounded boxes, stadiums, diamonds
-and circles, with arrow labels and dotted or thick arrows. Subgraphs are
-drawn as plain nodes and `style` lines are ignored. Other diagram types,
+and circles, with arrow labels and dotted or thick arrows. A subgraph is
+a titled box around its nodes, an arrow from a node to itself is a loop
+beside it, and `style` lines are ignored. Other diagram types,
 and flowcharts of more than 200 nodes or 500 arrows, show as code with a
 note saying so.
 
 A click on a link to another markdown file opens it in the reader, and the
-back arrow or Backspace returns to the file before. Other links open as
+back arrow or Backspace returns to the file before; the forward arrow or
+Shift+Backspace goes to the file you came back from. Other links open as
 they do in a pane. The reader checks the file twice a second and draws it
 again when it changes, at the same scroll position.
 
 - j/k or Down/Up scroll a little, Space and PageDown/PageUp a screen
   (Shift+Space back up), g or Home goes to the top, Shift+G or End to the
   bottom. The mouse wheel and the scrollbar scroll too.
-- Escape or the × button closes the reader, and the pane has the keys
+- Ctrl+F or / opens the find bar. It highlights every match, the current
+  one stronger; Enter goes to the next and Shift+Enter to the one before,
+  opening a closed `<details>` to show it.
+- The list button in the header shows the outline of the headings down to
+  level 3; a click goes to one. The other header buttons find, copy the
+  file's path and open the file in its app.
+- A click on an image or a flowchart opens it in a lightbox: the wheel
+  zooms and a drag pans. A flowchart's button shows its source and back.
+- Escape closes the lightbox, then the outline, then the find bar, then
+  the reader; the × button closes the reader, and the pane has the keys
   again. Switching tabs closes it as well.
 
 A markdown file printed in a pane of another machine (`pitwall --host`,

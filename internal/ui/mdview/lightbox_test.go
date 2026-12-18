@@ -74,3 +74,20 @@ func TestBoxSource(t *testing.T) {
 		t.Errorf("remote image: %q", got)
 	}
 }
+
+// TestLightboxHoldsKeys: while the lightbox is open, J and Ctrl+F do
+// not reach the reader behind it.
+func TestLightboxHoldsKeys(t *testing.T) {
+	rd := newReader(t, "```mermaid\ngraph TD\nA --> B\nB --> C\n```\n\n"+longTail(), 500)
+	click(&rd.r, rd.top(0).Add(f32.Pt(100, 40)))
+	rd.frame()
+	rd.frame()
+	if !rd.v.box.on {
+		t.Fatal("setup: the lightbox did not open")
+	}
+	rd.r.Queue(key.Event{Name: "J", State: key.Press}, key.Event{Name: "F", Modifiers: key.ModShortcut, State: key.Press})
+	rd.frame()
+	if rd.v.scroll != 0 || rd.v.find.on {
+		t.Errorf("behind the lightbox: scroll %d, find bar %v", rd.v.scroll, rd.v.find.on)
+	}
+}
