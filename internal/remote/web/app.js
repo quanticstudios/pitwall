@@ -69,6 +69,7 @@ function denied(msg) {
 
 function unpaired(msg) {
   authed = false;
+  $('unpair').hidden = true;
   saveToken('');
   if (ctrl) ctrl.abort();
   ctrl = null;
@@ -207,6 +208,7 @@ function event(block) {
       full.hidden = !v.web;
       $('newbtn').hidden = !v.start;
       $('device').textContent = v.device || '';
+      $('unpair').hidden = !token; // a tailnet identity has no pairing to undo
       if (!pushInit) {
         pushInit = true;
         setupPush();
@@ -2111,3 +2113,23 @@ $('nback').onclick = () => {
   if (history.state && history.state.new) history.back();
   else { showList(); connect(); }
 };
+
+// ---- Unpair this phone: two taps, so a stray one never signs it out.
+
+{
+  const box = $('unpair'), b = box.querySelector('button');
+  let armed = 0;
+  const reset = () => { clearTimeout(armed); armed = 0; b.textContent = 'Unpair this phone'; b.disabled = false; };
+  b.onclick = () => {
+    if (!armed) {
+      b.textContent = 'Tap again to unpair';
+      armed = setTimeout(reset, 4000);
+      return;
+    }
+    clearTimeout(armed);
+    b.disabled = true;
+    api('/api/unpair', {})
+      .then(() => { reset(); unpaired('Unpaired. Pair again with a new code from pitwall to come back.'); })
+      .catch((e) => { reset(); if (e.message !== 'unpaired') { b.textContent = 'Could not unpair: ' + e.message; } });
+  };
+}

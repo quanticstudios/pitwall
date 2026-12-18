@@ -255,3 +255,5 @@ form.composer[hidden] { display: none; }
 .metarow .pick { position: relative; flex: none; max-width: 55%; min-height: 24px; padding: 0 8px; font-size: 12px; }
 .metarow .pick::after { content: ""; position: absolute; inset: -10px -2px; }
 .krow:first-child { grid-template-columns: 1fr 1fr 1.6fr 1.3fr 1.2fr; }
+.unpair { display: flex; justify-content: center; margin-top: 24px; }
+.unpair .btn { min-height: 44px; }
