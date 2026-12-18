@@ -5,6 +5,7 @@
 | Saved tabs          | `~/.local/state/pitwall/state.json` (`$XDG_STATE_HOME`)       |
 | Saved tab backups   | `state.json.prev`, `state.json.bad-<time>` and `state.json.restored-<time>` next to it |
 | Saved tab snapshots | `~/.local/state/pitwall/snapshots/state-<time>.json`, the newest 48 (`pitwall snapshots`) |
+| Saved pane history  | `~/.local/state/pitwall/history/<sha256>.gz`, shared by `state.json`, its backups and its snapshots |
 | Logs                | `~/.local/state/pitwall/gui.log`, `daemon.log` and `crash.log` (`pitwall logs`) |
 | Agent errors log    | `~/.local/state/pitwall/errors.jsonl` (Settings, Agent errors) |
 | Timing log          | `~/.local/state/pitwall/timing.jsonl` (Settings, Timing)      |
@@ -52,8 +53,13 @@ Set `[terminal] persist_scrollback` to a whole number from 0 to 200000 to
 change the row limit; 0 disables capture and restore. The daemon reads this
 setting at each save and restore. A byte limit of 4 MiB per pane can reduce
 the number of saved rows when lines contain long text or many colors.
-History uses gzip inside `state.json`, so rolling snapshots carry the same
-history as the state they copy. The daemon captures history every 30 seconds
+Each pane's history is a gzip file in the `history` folder next to
+`state.json`, named by the SHA-256 of its contents. `state.json`, its backups
+and the snapshots name the files they use, so a snapshot shares the files
+of the state it copies, and a save writes only history that changed. A file
+goes once no snapshot or `state.json*` file names it. A backup of your saved
+tabs must include the `history` folder: a state file copied without it
+restores its tabs without their history. The daemon captures history every 30 seconds
 and before shutdown or sleep. The one-second saves after tab changes reuse
 the last checkpoint. A daemon crash can lose output since that checkpoint.
 Capture and compression run outside the daemon's lock for client requests.
@@ -81,10 +87,15 @@ Self-reported agents can supply an exact resume command with
 `state.json` format 10 and clears it when the agent releases the pane or
 the pane returns to an idle shell.
 
-pitwall never deletes saved tabs it cannot read. Before it upgrades
-`state.json` to a newer format, it copies the old file to `state.json.prev`,
-so you can copy it back for an older pitwall. A damaged `state.json`, or one a
-newer pitwall saved, moves to `state.json.bad-<time>`, and pitwall starts
+pitwall never deletes saved tabs it cannot read. When the daemon starts and
+upgrades `state.json` to a newer format, it first copies the old file to
+`state.json.prev`, so you can copy it back for an older pitwall. A live
+`pitwall update` hands the running panes to the new daemon without loading
+the file, so it leaves no `state.json.prev`. To go back after a live update
+to a pitwall that keeps history inside `state.json`, stop the daemon and
+restore a snapshot taken before the update, as [Snapshots](#snapshots)
+shows. A damaged `state.json`, or one a newer pitwall saved, moves to
+`state.json.bad-<time>`, and pitwall starts
 without those tabs and says so at the top of the window until you close the
 notice. When a later pitwall can read a `state.json.bad-<time>` file, as
 after you update past the version that saved it, it adds that file's tabs to

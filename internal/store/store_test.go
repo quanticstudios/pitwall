@@ -36,9 +36,21 @@ func TestPath(t *testing.T) {
 }
 
 func TestLoadV0326State(t *testing.T) {
-	st, err := Load(filepath.Join("testdata", "state-v0.3.26.json"))
+	// A copy: Load writes state.json.prev next to the file it migrates.
+	data, err := os.ReadFile(filepath.Join("testdata", "state-v0.3.26.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join("testdata", "state-v0.3.26.json.prev")); !os.IsNotExist(err) {
+		t.Fatalf("the test wrote into testdata: %v", err)
 	}
 	if len(st.Workspaces) != 1 || len(st.Panes) != 1 || st.Version != 42 || st.Fleet != nil {
 		t.Fatalf("legacy state: %+v", st)

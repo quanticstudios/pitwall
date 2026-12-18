@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	mrand "math/rand/v2"
 	"os"
@@ -55,9 +56,10 @@ const formatVersion = 11
 
 type snapshot struct {
 	FormatVersion int `json:"format_version"`
-	// Histories names each pane's history file in historyDir. It comes
-	// before State so historyRefs stops reading at State.
-	Histories map[string]string `json:"histories,omitempty"`
+	// Histories names each pane's history file in historyDir. Save always
+	// writes it, null when empty, between FormatVersion and State, so
+	// historyRefs can stop reading at State.
+	Histories map[string]string `json:"histories"`
 	State     *model.State      `json:"state"`
 }
 
@@ -138,6 +140,8 @@ func historyDir(file string) string {
 // can never point at a partial file.
 func saveHistory(path string, panes []model.Pane) (map[string]string, bool, error) {
 	dir := historyDir(path)
+	_, err := os.Stat(dir)
+	created := errors.Is(err, os.ErrNotExist)
 	var refs map[string]string
 	wrote := false
 	for i := range panes {
@@ -150,7 +154,7 @@ func saveHistory(path string, panes []model.Pane) (map[string]string, bool, erro
 		file := filepath.Join(dir, name)
 		// A file of the wrong size was damaged outside pitwall: write it again.
 		if fi, err := os.Stat(file); errors.Is(err, os.ErrNotExist) || err == nil && fi.Size() != int64(len(p.History.Data)) {
-			if err := WriteAtomic(file, p.History.Data); err != nil {
+			if err := writeAtomic(file, p.History.Data, false); err != nil {
 				return nil, false, fmt.Errorf("save pane history: %w", err)
 			}
 			wrote = true
@@ -164,6 +168,18 @@ func saveHistory(path string, panes []model.Pane) (map[string]string, bool, erro
 			refs = map[string]string{}
 		}
 		refs[p.ID] = name
+	}
+	// why: a rename whose folder sync failed in an earlier save is not on
+	// disk yet either, so every save that names a file syncs the folder.
+	if refs != nil {
+		if err := syncDir(dir); err != nil {
+			return nil, false, fmt.Errorf("save pane history: %w", err)
+		}
+		if created {
+			if err := syncDir(filepath.Dir(dir)); err != nil {
+				return nil, false, fmt.Errorf("save pane history: %w", err)
+			}
+		}
 	}
 	return refs, wrote, nil
 }
@@ -207,8 +223,10 @@ func loadHistory(file string, s *model.State, refs map[string]string) {
 
 // cleanHistory removes the history files that neither a snapshot nor a
 // file named path* (the state, path.prev, set-aside path.bad-*) names. It
-// removes none when the state or a snapshot cannot be read; any other path*
-// file that cannot be read never loads, so it does not count.
+// removes none when the state, a snapshot or the snapshot folder cannot be
+// read, or when a path* file cannot be read; a path* file that reads but is
+// not a state file (a damaged .bad-*, a stray state.json.lock) never loads,
+// so its names do not count.
 func cleanHistory(path string) {
 	dir := historyDir(path)
 	entries, err := os.ReadDir(dir)
@@ -227,7 +245,12 @@ func cleanHistory(path string) {
 			files = append(files, filepath.Join(stateDir, e.Name()))
 		}
 	}
-	for _, n := range ListSnapshots(path) {
+	snaps, err := listSnapshots(path)
+	if err != nil {
+		log.Printf("clean history: %q", err)
+		return
+	}
+	for _, n := range snaps {
 		files = append(files, filepath.Join(SnapshotDir(path), n))
 	}
 	used := map[string]bool{}
@@ -236,10 +259,7 @@ func cleanHistory(path string) {
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		// Only an unreadable state or snapshot stops cleanup. Any other
-		// path* file that cannot be read (a set-aside .bad-*, or a stray
-		// state.json.lock) never loads, so its names do not count.
-		if err != nil && f != path && filepath.Dir(f) == filepath.Clean(stateDir) {
+		if errors.Is(err, errNotState) && f != path && filepath.Dir(f) == filepath.Clean(stateDir) {
 			log.Printf("clean history: skipping %s: %q", f, err)
 			continue
 		}
@@ -251,42 +271,94 @@ func cleanHistory(path string) {
 			used[name] = true
 		}
 	}
+	var unused []string
 	for _, e := range entries {
 		if n := e.Name(); historyName(n) && !used[n] {
-			if err := os.Remove(filepath.Join(dir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				log.Printf("clean history: %q", err)
-			}
+			unused = append(unused, n)
+		}
+	}
+	if len(unused) == 0 {
+		return
+	}
+	// why: a snapshot whose removal is not on disk yet could come back
+	// after a crash and name a file removed here.
+	if err := syncDir(SnapshotDir(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("clean history: %q", err)
+		return
+	}
+	for _, n := range unused {
+		if err := os.Remove(filepath.Join(dir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("clean history: %q", err)
 		}
 	}
 }
 
+// errNotState is historyRefs' error for a file it read that is not a
+// state file.
+var errNotState = errors.New("not a state file")
+
+// readErr keeps the error of the last read that failed, so historyRefs can
+// tell an I/O error from a file that does not decode.
+type readErr struct {
+	r   io.Reader
+	err error
+}
+
+func (r *readErr) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if err != nil && err != io.EOF {
+		r.err = err
+	}
+	return n, err
+}
+
 // historyRefs reads the history file names of the state file or snapshot at
-// file, stopping at its state, which saved files put after them.
+// file. It stops at the state, which Save writes after them: a file with no
+// names before its state must say it is format 10 or older, which had none.
 func historyRefs(file string) (map[string]string, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	dec := json.NewDecoder(f)
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return nil, fmt.Errorf("not a state file: %v", err)
+	r := &readErr{r: f}
+	bad := func(err error) error {
+		if r.err != nil {
+			return r.err
+		}
+		return fmt.Errorf("%w: %v", errNotState, err)
 	}
+	dec := json.NewDecoder(r)
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, bad(err)
+	}
+	version := 0
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
-			return nil, err
+			return nil, bad(err)
 		}
 		switch key {
 		case "histories":
 			var refs map[string]string
-			return refs, dec.Decode(&refs)
+			if err := dec.Decode(&refs); err != nil {
+				return nil, bad(err)
+			}
+			return refs, nil
 		case "state":
+			if version < 1 || version > 10 {
+				return nil, fmt.Errorf("state before histories in format version %d", version)
+			}
 			return nil, nil
+		case "format_version":
+			if err := dec.Decode(&version); err != nil {
+				return nil, bad(err)
+			}
+			continue
 		}
 		var skip json.RawMessage
 		if err := dec.Decode(&skip); err != nil {
-			return nil, err
+			return nil, bad(err)
 		}
 	}
 	return nil, nil
@@ -306,14 +378,24 @@ func SnapshotDir(path string) string { return filepath.Join(filepath.Dir(path), 
 // ListSnapshots returns the snapshot file names in SnapshotDir(path),
 // oldest first.
 func ListSnapshots(path string) []string {
-	entries, _ := os.ReadDir(SnapshotDir(path))
+	names, _ := listSnapshots(path)
+	return names
+}
+
+// listSnapshots is ListSnapshots with the error of a snapshot folder that
+// exists but cannot be read.
+func listSnapshots(path string) ([]string, error) {
+	entries, err := os.ReadDir(SnapshotDir(path))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	var names []string
 	for _, e := range entries {
 		if n := e.Name(); strings.HasPrefix(n, "state-") && strings.HasSuffix(n, ".json") {
 			names = append(names, n)
 		}
 	}
-	return names // ReadDir sorts by name, and names sort by time
+	return names, nil // ReadDir sorts by name, and names sort by time
 }
 
 // newest is when the newest snapshot was taken, zero when there is none.
@@ -418,7 +500,10 @@ func keep(path string, data []byte) error {
 
 // WriteAtomic writes data to path through a temp file and a rename, so a
 // crash leaves the old file or the new one. The file is 0600.
-func WriteAtomic(path string, data []byte) error {
+func WriteAtomic(path string, data []byte) error { return writeAtomic(path, data, true) }
+
+// writeAtomic is WriteAtomic; without sync, the caller syncs the folder.
+func writeAtomic(path string, data []byte, sync bool) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -441,6 +526,14 @@ func WriteAtomic(path string, data []byte) error {
 	if err := os.Rename(f.Name(), path); err != nil {
 		return err
 	}
+	if !sync {
+		return nil
+	}
+	return syncDir(dir)
+}
+
+// syncDir makes the renames in dir durable. A variable so tests can fail it.
+var syncDir = func(dir string) error {
 	// Windows can't fsync a directory (Access is denied); NTFS journals the rename.
 	if runtime.GOOS == "windows" {
 		return nil
