@@ -188,6 +188,9 @@ type entryRow struct {
 	toolDone    bool
 	toolCached  bool
 	toolDetab   string
+	toolLines   int              // lines in toolDetab
+	allOut      bool             // the output shows past its first 40 lines
+	moreOut     widget.Clickable // Show all
 }
 
 // Share the draft with pending send callbacks, without keeping the transcript.
@@ -1006,13 +1009,51 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 				}
 				r.toolArg, r.toolOut, r.toolDone = e.Arg, e.Out, e.Done
 				r.toolDetab, r.toolCached = mdview.Detab(out), true
+				r.toolLines = strings.Count(r.toolDetab, "\n") + 1
 			}
-			return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx C) D {
-				return box(gtx, th.SurfaceSecondary, th.BorderSubtle, 14, layout.Inset{Left: 14, Right: 14, Top: 12, Bottom: 12}, func(gtx C) D {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return widget.Label{MaxLines: 40, Truncator: "…", LineHeight: monoSize, LineHeightScale: 1.4}.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg))
-				})
-			})
+			if r.moreOut.Clicked(gtx) {
+				r.allOut = true
+			}
+			if r.copyBtn.Clicked(gtx) {
+				gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(e.Out))})
+				r.copiedUntil = gtx.Now.Add(1500 * time.Millisecond)
+			}
+			copied := gtx.Now.Before(r.copiedUntil)
+			if copied {
+				gtx.Execute(op.InvalidateCmd{At: r.copiedUntil})
+			}
+			const shown = 40
+			maxLines := shown
+			if r.allOut {
+				maxLines = 0
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx C) D {
+					return box(gtx, th.SurfaceSecondary, th.BorderSubtle, 14, layout.Inset{Left: 14, Right: 14, Top: 12, Bottom: 12}, func(gtx C) D {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return widget.Label{MaxLines: maxLines, Truncator: "…", LineHeight: monoSize, LineHeightScale: 1.4}.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg))
+					})
+				}),
+				layout.Rigid(func(gtx C) D {
+					if e.Out == "" {
+						return layout.Spacer{Height: 8}.Layout(gtx)
+					}
+					return layout.Flex{}.Layout(gtx,
+						layout.Rigid(func(gtx C) D {
+							if r.allOut || r.toolLines <= shown {
+								return D{}
+							}
+							return linkButton(gtx, th, &r.moreOut, fmt.Sprintf("Show all %d lines", r.toolLines))
+						}),
+						layout.Rigid(func(gtx C) D {
+							if copied {
+								return linkButton(gtx, th, &r.copyBtn, "Copied")
+							}
+							return linkButton(gtx, th, &r.copyBtn, "Copy output")
+						}),
+					)
+				}),
+			)
 		}),
 	)
 }
