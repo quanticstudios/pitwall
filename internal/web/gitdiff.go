@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -138,7 +139,11 @@ func readGitDiff(id, typ, dir string, req gitDiffRequest) map[string]any {
 	if len(opts.Paths) > 1000 {
 		return result(id, "invalid", "paths accepts at most 1000 entries")
 	}
+	total := 0
 	for _, path := range opts.Paths {
+		if total += len(path); len(path) > maxDiffPath || total > maxDiffPaths {
+			return result(id, "invalid", fmt.Sprintf("a path is at most %d bytes, and all of them %d", maxDiffPath, maxDiffPaths))
+		}
 		if !gitstat.ValidDiffPath(path) {
 			return result(id, "invalid", "paths must be repository-relative")
 		}
@@ -174,6 +179,11 @@ func readGitDiff(id, typ, dir string, req gitDiffRequest) map[string]any {
 	}
 	return reply
 }
+
+// maxDiffPath is Linux's PATH_MAX, so no real path is longer, and
+// maxDiffPaths bounds them all, well under the 2 MiB the kernel allows
+// git's arguments (E2BIG).
+const maxDiffPath, maxDiffPaths = 4096, 256 << 10
 
 func untrackedFiles(paths []string) []map[string]string {
 	out := make([]map[string]string, 0, len(paths))

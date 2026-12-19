@@ -245,6 +245,9 @@ type mail struct {
 	resumeSkills map[string]bool
 	// typing is the notify channel of the letter deliver is currently pasting.
 	typing map[string]chan sendOutcome
+	// admit is, per pane, the release of the checkout lease the last
+	// prompt typed there holds until its agent works (holdCheckout).
+	admit map[string]func()
 }
 
 func newMail() mail {
@@ -944,8 +947,7 @@ func (d *Daemon) deliver(pane string) {
 			d.mu.Unlock()
 			return
 		}
-		// shortcut: holds the checkout a fixed paneAdmit after typing, not until the agent's hook says it works; wire the hook if writes answer busy too often.
-		time.AfterFunc(paneAdmit, release)
+		d.holdCheckout(pane, release)
 	}
 	n := 1
 	if l.chat != "" {

@@ -49,6 +49,7 @@ func TestBuiltins(t *testing.T) {
 // only cwd's.
 func TestSkills(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", dir) // a .git above TMPDIR is no repo of the fixture's
 	home, cx, proj := filepath.Join(dir, "home"), filepath.Join(dir, "home", ".codex"), filepath.Join(dir, "proj")
 	write := func(p, s string) {
 		t.Helper()

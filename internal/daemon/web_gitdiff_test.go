@@ -159,6 +159,8 @@ func TestWebGitDiffReviewErrors(t *testing.T) {
 		{map[string]any{"type": "gitDiff", "scope": "commit", "commit": "012345abcdef"}, "not-found", "012345abcdef"},
 		{map[string]any{"type": "gitFileContents", "path": "tracked.txt", "ref": "missing-ref"}, "not-found", "missing-ref"},
 		{map[string]any{"type": "gitDiff", "scope": "uncommitted", "paths": slices.Repeat([]string{"tracked.txt"}, 1001)}, "invalid", "1000"},
+		{map[string]any{"type": "gitDiff", "scope": "uncommitted", "paths": []string{strings.Repeat("a", 4097)}}, "invalid", "4096"},
+		{map[string]any{"type": "gitDiff", "scope": "uncommitted", "paths": slices.Repeat([]string{strings.Repeat("a", 4000)}, 100)}, "invalid", "262144"},
 		{map[string]any{"type": "gitDiff", "scope": "uncommitted"}, "tooLarge", "output"},
 	} {
 		tc.args["sessionId"] = session
@@ -219,6 +221,12 @@ func TestWebGitReadsStayInTabRepository(t *testing.T) {
 	homeChat := chatDo(t, d, proto.ChatNew{Dir: outside}).Chat
 	if r := read(homeChat, "private.txt"); r["code"] != "refused" {
 		t.Errorf("read in home repository: %v", r)
+	}
+	// A repo above HOME holds it too: refused as well.
+	t.Setenv("HOME", filepath.Join(outside, "me"))
+	t.Setenv("USERPROFILE", filepath.Join(outside, "me"))
+	if r := read(homeChat, "private.txt"); r["code"] != "refused" {
+		t.Errorf("read in a repository above home: %v", r)
 	}
 	other := gitRepo(t)
 	writeGitReadFile(t, other, "private.txt", "different repository\n")

@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -13,7 +15,26 @@ import (
 
 func checkSidebarFrames(t *testing.T, clients ...*wsClient) {
 	t.Helper()
-	root := webtest.LoadSchema(t)
+	checkFrames(t, webtest.LoadSchema(t), clients...)
+}
+
+// checkV050Frames checks a legacy client's frames against the v0.5.0
+// schema Arke pins, not the current one.
+func checkV050Frames(t *testing.T, clients ...*wsClient) {
+	t.Helper()
+	data, err := os.ReadFile("../web/testdata/pitwall-v0.5.0.web-protocol.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]any
+	if err := json.Unmarshal(data, &root); err != nil {
+		t.Fatal(err)
+	}
+	checkFrames(t, root, clients...)
+}
+
+func checkFrames(t *testing.T, root map[string]any, clients ...*wsClient) {
+	t.Helper()
 	for _, c := range clients {
 		c.mu.Lock()
 		frames := slices.Clone(c.pushed)
@@ -181,7 +202,8 @@ func TestWebSidebarPushes(t *testing.T) {
 	addr := webOn(t, d)
 	legacy := dialWeb(t, addr, "legacy")
 	c, _ := dialWebHello(t, addr, "sidebar", webToken, "sidebarState")
-	defer checkSidebarFrames(t, legacy, c)
+	defer checkSidebarFrames(t, c)
+	defer checkV050Frames(t, legacy)
 	subscribe := map[string]any{"type": "subscribeSessions"}
 	for _, client := range []*wsClient{legacy, c} {
 		if got := client.call(subscribe); got["ok"] != true {

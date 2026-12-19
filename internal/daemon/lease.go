@@ -19,9 +19,32 @@ type checkoutLease struct {
 
 var leases checkoutLease
 
-// paneAdmit is how long a prompt sent to an agent's pane keeps its
-// checkout from git writes, time for the agent's hook to say it works.
-var paneAdmit = 5 * time.Second
+// paneAdmit is the longest a prompt typed into an agent's pane keeps its
+// checkout from git writes when the agent's hook never says it works:
+// sendStart, past which send takes the prompt as dropped too.
+var paneAdmit = sendStart
+
+// holdCheckout keeps the checkout lease a prompt typed into pane took
+// until the agent's hook says it works (admitted) or paneAdmit passes.
+// Callers hold d.mu.
+func (d *Daemon) holdCheckout(pane string, release func()) {
+	d.admitted(pane) // an earlier prompt's hold the agent never reported
+	once := sync.OnceFunc(release)
+	if d.mail.admit == nil {
+		d.mail.admit = map[string]func(){}
+	}
+	d.mail.admit[pane] = once
+	time.AfterFunc(paneAdmit, once)
+}
+
+// admitted ends pane's holdCheckout: its agent works, or it is gone.
+// Callers hold d.mu.
+func (d *Daemon) admitted(pane string) {
+	if release := d.mail.admit[pane]; release != nil {
+		delete(d.mail.admit, pane)
+		release()
+	}
+}
 
 // write takes checkout for a git write; false while another write or a
 // turn's admission holds it.

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // Paths are where a repo keeps its icon, best first, an SVG before a
@@ -77,16 +78,19 @@ func Read(root, file string) ([]byte, error) {
 }
 
 // Root is the folder at or above dir that holds .git, a worktree's own
-// included, or "" outside a repo.
+// included, or "" outside a repo. Like git, it looks in dir, then goes up
+// but never into a folder GIT_CEILING_DIRECTORIES lists.
 func Root(dir string) string {
 	if dir == "" {
 		return ""
 	}
+	ceilings := filepath.SplitList(os.Getenv("GIT_CEILING_DIRECTORIES"))
 	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
 		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
 			return d
 		}
-		if filepath.Dir(d) == d {
+		up := filepath.Dir(d)
+		if up == d || slices.ContainsFunc(ceilings, func(c string) bool { return c != "" && filepath.Clean(c) == up }) {
 			return ""
 		}
 	}

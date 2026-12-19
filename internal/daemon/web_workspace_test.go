@@ -566,14 +566,20 @@ func TestChatForkAccount(t *testing.T) {
 	set(nil)
 	fork("profile removed", first)
 
-	// The source's tab closed before the fork looks it up.
+	// The source's tab closed before the fork looks it up; put back, it
+	// joins the fork's tab rather than replacing it.
 	d.mu.Lock()
-	ws := d.st.Workspaces
-	d.st.Workspaces = slices.DeleteFunc(slices.Clone(ws), func(w model.Workspace) bool { return w.Chat == src })
+	var gone []model.Workspace
+	d.st.Workspaces = slices.DeleteFunc(d.st.Workspaces, func(w model.Workspace) bool {
+		if w.Chat == src {
+			gone = append(gone, w)
+		}
+		return w.Chat == src
+	})
 	d.mu.Unlock()
 	fork("tab gone", first)
 	d.mu.Lock()
-	d.st.Workspaces = ws
+	d.st.Workspaces = append(d.st.Workspaces, gone...)
 	d.mu.Unlock()
 
 	// A fork racing a real archive of its source: it fails, or runs under
@@ -589,7 +595,9 @@ func TestChatForkAccount(t *testing.T) {
 			t.Errorf("a fork racing an archive runs under %q", cfg.Env)
 		}
 	}
-	<-archived
+	if r := <-archived; r.Code != "" {
+		t.Errorf("the archive racing a fork: %+v", r)
+	}
 	set(nil)
 
 	// A source saved without folders, whose profile config lacks.
@@ -607,4 +615,11 @@ func TestChatForkAccount(t *testing.T) {
 	}
 	set(map[string]config.Profile{"work": {ClaudeConfigDir: second}})
 	fork("no folders, profile back", second)
+	// The source stays as it was: its folders come from config when it
+	// next starts, not from a fork of it.
+	var env []string
+	c.run(func() { env = c.cfg.ProfileEnv })
+	if len(env) != 0 {
+		t.Errorf("forking saved %q into the source", env)
+	}
 }

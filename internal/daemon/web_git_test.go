@@ -493,7 +493,8 @@ func TestGitTurnLease(t *testing.T) {
 
 // TestPaneSendGitLease: a prompt for an agent's pane waits in its queue
 // while a git write holds its checkout, is typed once the write ends, and
-// then keeps writes out until the agent has had time to say it works.
+// then keeps writes out until the agent's hook says it works, or past
+// paneAdmit when it never does.
 func TestPaneSendGitLease(t *testing.T) {
 	d, p := agyPaneDaemon(t, model.StateCompleted, agyScreenFixture(t, "antigravity-idle.txt"))
 	cwd := t.TempDir()
@@ -517,9 +518,42 @@ func TestPaneSendGitLease(t *testing.T) {
 	if got := gotAfter(t, p, 0, len("add a test")); !strings.Contains(got, "add a test") {
 		t.Fatalf("typed %q after the write ended", got)
 	}
+	time.Sleep(200 * time.Millisecond)
 	if _, ok := leases.write(checkout); ok {
-		t.Fatal("a git write started right after a prompt was sent")
+		t.Fatal("a git write started before the agent said it works")
 	}
+	// The fakes' Derive reads a payload as the state it names.
+	must(t, d.agentEvent(context.Background(), proto.AgentEvent{Pane: "a", Provider: model.ProviderAntigravity, Payload: []byte(model.StateWorking)}))
+	release, ok = leases.write(checkout)
+	if !ok {
+		t.Fatal("the agent said it works and git writes still wait")
+	}
+	release()
+
+	// An agent that never says it works holds writes off paneAdmit only.
+	old := paneAdmit
+	paneAdmit = 300 * time.Millisecond
+	t.Cleanup(func() { paneAdmit = old })
+	d.mu.Lock()
+	a := &d.st.Activities[d.activityIndex("a")]
+	a.State, a.UpdatedAt = model.StateCompleted, time.Now()
+	d.mu.Unlock()
+	n := len(p.got())
+	r, _ = d.chatRequest(context.Background(), proto.ChatSend{Chat: "a", Text: "and another"})
+	if res := r.(proto.ChatResult); res.Code != "" {
+		t.Fatalf("second send: %+v", res)
+	}
+	gotAfter(t, p, n, len("and another"))
+	if _, ok := leases.write(checkout); ok {
+		t.Fatal("a git write started right after the second prompt")
+	}
+	waitUntil(t, "paneAdmit to pass", func() bool {
+		release, ok := leases.write(checkout)
+		if ok {
+			release()
+		}
+		return ok
+	})
 }
 
 // TestStartFetchBaseAndPR: start's fetchBase makes the worktree from

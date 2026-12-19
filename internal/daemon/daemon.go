@@ -2406,6 +2406,7 @@ func (d *Daemon) dropPane(id string) Pane {
 		d.queuesChanged()
 	}
 	delete(d.mail.typed, id)
+	d.admitted(id)
 	delete(d.mail.keyAt, id)
 	delete(d.repeats, id)
 	delete(d.mail.sent, id)
@@ -2602,6 +2603,9 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		derived = false
 	}
 	activity, mapped := d.o.Derive(nil, m.Provider, m.Payload, now)
+	if mapped && activity.State == model.StateWorking {
+		d.admitted(p.ID) // the prompt's turn runs: its own busy check now keeps git writes out
+	}
 	// Repeated work hooks restart silence; idle reminders and slash commands do not.
 	if q := d.quiet[p.ID]; q != nil && mapped && activity.State != "" {
 		q.since = now

@@ -73,3 +73,35 @@ func TestRead(t *testing.T) {
 		t.Errorf("a 64 MiB icon: allocated %d bytes to refuse it, want at most %d", got, 8*Max)
 	}
 }
+
+// TestRootCeiling: Root stops below a GIT_CEILING_DIRECTORIES entry, as
+// git does, so a .git above one is not the repo; it still finds a .git
+// at or below it, and in the folder it starts from.
+func TestRootCeiling(t *testing.T) {
+	top := t.TempDir()
+	deep := filepath.Join(top, "a", "b")
+	if err := os.MkdirAll(filepath.Join(top, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", "")
+	if got := Root(deep); got != top {
+		t.Fatalf("no ceiling: %q, want %q", got, top)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", "/nonexistent"+string(os.PathListSeparator)+filepath.Join(top, "a"))
+	if got := Root(deep); got != "" {
+		t.Fatalf("under a ceiling: %q, want none", got)
+	}
+	if err := os.Mkdir(filepath.Join(deep, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := Root(deep); got != deep {
+		t.Fatalf("a .git below the ceiling: %q, want %q", got, deep)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", top)
+	if got := Root(top); got != top {
+		t.Fatalf("starting at the ceiling: %q, want %q", got, top)
+	}
+}

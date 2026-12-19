@@ -20,6 +20,7 @@ import (
 // path reaches a file: only hashes of files repoicon lists are served.
 func TestIcons(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", root) // a .git above TMPDIR is no repo of the fixture's
 	repo := filepath.Join(root, "repo")
 	png := append([]byte("\x89PNG\r\n\x1a\n"), "pixels"...)
 	for name, data := range map[string][]byte{
