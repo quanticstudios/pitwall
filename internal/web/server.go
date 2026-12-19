@@ -136,7 +136,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 func (s *Server) run(c *conn, from string) {
 	pingEvery, pongWait := pingInterval, pongTimeout
 	if !s.add(c) {
-		c.close(1001, "daemon exiting")
+		c.closeDrain(1001, "daemon exiting")
 		return
 	}
 	defer s.remove(c)
@@ -145,7 +145,7 @@ func (s *Server) run(c *conn, from string) {
 		var ce closeErr
 		if errors.As(err, &ce) {
 			log.Printf("web: %s refused: %q", from, ce.reason)
-			c.close(ce.code, ce.reason)
+			c.closeDrain(ce.code, ce.reason)
 		}
 		return
 	}
@@ -347,7 +347,7 @@ func (s *Server) serve(c *conn) error {
 		msg, err := c.read()
 		var ce closeErr
 		if errors.As(err, &ce) {
-			c.close(ce.code, ce.reason)
+			c.closeDrain(ce.code, ce.reason)
 			return err
 		}
 		if err != nil {
