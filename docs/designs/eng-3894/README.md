@@ -415,6 +415,8 @@ Each needs the owner's written acceptance before the step that carries it
 enables its command. Round 2 closed A3 (fs.md) and added A7 and A8; the
 Sol review found no other residual it could close.
 
+The owner accepted A1, A2 and A4 to A8 on 2026-12-19.
+
 | # | Residual | Steps | Why it is accepted |
 | --- | --- | --- | --- |
 | A1 | A swap of `<top>/.git` (main checkout) to another repo's git folder and back, inside one git run. | fs search (`ls-files`), export (`rev-parse`, `bundle create`, `write-tree`, `diff-tree`), branch deletion (`push`) | B3 checks before and after. fs search reopens every listed name through the handle, so another repo's names fail to open. Export and the push read only; a swap-and-back would have to land inside one run's reads, and the bytes go to a client that holds `git.write`. No design runs a git that writes outside the tab's own objects through that path. |
