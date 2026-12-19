@@ -12,7 +12,8 @@ import (
 var ErrRefMoved = errors.New("the branch moved since you looked: nothing was deleted, look again")
 
 // DeleteRefIf deletes ref in the repository at dir only while it is at
-// expected, which git checks under the ref's lock (B5).
+// expected, which git checks under the ref's lock (B5). A symbolic ref is
+// deleted itself, never the branch it names.
 func DeleteRefIf(ctx context.Context, dir, ref, expected string) error {
 	if expected == "" || !strings.HasPrefix(ref, "refs/") {
 		return fmt.Errorf("delete %q needs a full ref and the commit it is at", ref)
@@ -22,7 +23,7 @@ func DeleteRefIf(ctx context.Context, dir, ref, expected string) error {
 		return err
 	}
 	r := newRunner(ctx, root)
-	if _, err := r.write(ctx, root, "", "update-ref", "-d", ref, expected); err != nil {
+	if _, err := r.write(ctx, root, "", "update-ref", "--no-deref", "-d", ref, expected); err != nil {
 		// why: git says why in words only; a ref at another commit is the stale case.
 		if now, rerr := r.git(ctx, root, "rev-parse", "--verify", "--quiet", ref); rerr == nil && strings.TrimSpace(now) != expected {
 			return ErrRefMoved

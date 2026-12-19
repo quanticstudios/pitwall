@@ -67,6 +67,18 @@ func (c *Cmd) done() {
 	c.release = nil
 }
 
+// AfterWait runs f on Wait's error once the checks before it ran, and
+// answers what f returns.
+func (c *Cmd) AfterWait(f func(error) error) {
+	prev := c.after
+	c.after = func(err error) error {
+		if prev != nil {
+			err = prev(err)
+		}
+		return f(err)
+	}
+}
+
 // failed is a Cmd whose Start answers err.
 func failed(err error) *Cmd {
 	return &Cmd{Cmd: &exec.Cmd{Err: err}}

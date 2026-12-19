@@ -469,6 +469,7 @@ func (d *Daemon) webMoveWorkspace(ctx context.Context, req web.WorktreeRequest) 
 		if w := d.workspace(p.ws.ID); w != nil {
 			// Ports stay: the provider's environment still names them.
 			w.Path, w.RepoRoot, w.WorktreeRoot, w.Branch = dir, root, "", ""
+			w.Trust, w.TrustLost = nil, "" // the new folder earns its own (B2)
 			d.changed()
 		}
 		d.mu.Unlock()

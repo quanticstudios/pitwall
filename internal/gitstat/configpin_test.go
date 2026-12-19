@@ -47,6 +47,21 @@ func TestGitConfigFixedKeys(t *testing.T) {
 	}
 }
 
+// TestGitProxyFirstMatch: with a gitProxy of the person's for one host,
+// one the repo adds for another host does not run: git takes the first
+// match, so the repo's runs unless the variable switches them all off.
+func TestGitProxyFirstMatch(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "[core]\n\tgitProxy = "+p.script("global")+" for only.invalid\n")
+	ctx := context.Background()
+	r := newRunner(ctx, root)
+	mustPlain(t, root, "config", "--add", "core.gitProxy", p.script("repo")+" for example.invalid")
+	r.gitWith(ctx, root, quiet, "", "ls-remote", "--", "git://example.invalid/x.git")
+	if ran := p.ran(); slices.Contains(ran, "repo") {
+		t.Fatalf("ran %v: the repo's proxy ran", ran)
+	}
+}
+
 // TestGitCredentialHelperReset: a credential helper the repo adds after
 // the scan does not run; the person's does.
 func TestGitCredentialHelperReset(t *testing.T) {

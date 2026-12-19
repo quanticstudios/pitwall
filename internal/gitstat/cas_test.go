@@ -70,3 +70,17 @@ func TestDeleteRemoteBranchIfMoved(t *testing.T) {
 		t.Fatal("a branch name that reads as an option was taken")
 	}
 }
+
+// TestDeleteRefIfSymbolic: a branch made a symbolic ref to another at the
+// same commit is deleted itself, never the branch it points to.
+func TestDeleteRefIfSymbolic(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	head := revParse(t, root, "HEAD")
+	mustPlain(t, root, "branch", "keep")
+	mustPlain(t, root, "symbolic-ref", "refs/heads/topic", "refs/heads/keep")
+	DeleteRefIf(context.Background(), root, "refs/heads/topic", head)
+	if revParse(t, root, "refs/heads/keep") != head {
+		t.Fatal("deleting topic deleted the branch it points to")
+	}
+}

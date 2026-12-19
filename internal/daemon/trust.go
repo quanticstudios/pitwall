@@ -59,36 +59,40 @@ func (h localCtl) NewTab(ctx context.Context, m proto.NewTab) (string, error) {
 // trustNew records w's origin from ctx and gives w the Trust it gets:
 // a local tab whose folder is a repo top, and a worktree the daemon made
 // (worktree) whose repo's common dir is the git folder of a tab already
-// trusted. A web or phone tab gets none of its own. Callers hold d.mu.
-func (d *Daemon) trustNew(ctx context.Context, w *model.Workspace, worktree bool) {
+// trusted. A web or phone tab gets none of its own. top is repoTop of
+// w's folder, read before the caller took d.mu, which it holds.
+func (d *Daemon) trustNew(ctx context.Context, w *model.Workspace, worktree bool, top *pinned.Repo) {
 	w.Origin, w.Trust, w.TrustLost = originOf(ctx), nil, ""
-	if w.Origin != model.OriginLocal && !worktree {
+	if top == nil || w.Origin != model.OriginLocal && !worktree {
 		return
 	}
-	r, ok := repoTop(w.Path, w.RepoRoot)
-	if ok && (w.Origin == model.OriginLocal || d.trustedGitDir(r.CommonDirID)) {
-		w.Trust = &r
+	if w.Origin == model.OriginLocal || d.trustedGitDir(top.CommonDirID) {
+		w.Trust = top
 	}
 }
 
 // repoTop is the trusted record of path when it is the repo top git calls
-// root.
-func repoTop(path, root string) (pinned.Repo, bool) {
+// root, nil otherwise.
+func repoTop(path, root string) *pinned.Repo {
 	if path == "" || root == "" {
-		return pinned.Repo{}, false
+		return nil
 	}
 	r, err := pinned.Trust(path)
 	if err != nil {
-		return pinned.Repo{}, false
+		return nil
 	}
-	top, err := filepath.EvalSymlinks(root)
-	return r, err == nil && top == r.Path
+	if top, err := filepath.EvalSymlinks(root); err != nil || top != r.Path {
+		return nil
+	}
+	return &r
 }
 
-// trustedGitDir reports whether a trusted tab's git folder has id.
+// trustedGitDir reports whether a trusted tab's git folder has id. A
+// chat's tab lends none: an imported chat's folder is never trusted, and
+// telling one apart needs its loop, not d.mu.
 func (d *Daemon) trustedGitDir(id pinned.ID) bool {
 	for _, w := range d.st.Workspaces {
-		if w.Trust != nil && w.Trust.GitDirID == id {
+		if w.Trust != nil && w.Chat == "" && w.Trust.GitDirID == id {
 			return true
 		}
 	}
@@ -131,8 +135,8 @@ func (d *Daemon) allowWebAccess(ctx context.Context, m proto.AllowWebAccess) err
 	path := w.Path
 	d.mu.Unlock()
 	root, _ := d.o.RepoRoot(ctx, path)
-	r, ok := repoTop(path, root)
-	if !ok {
+	r := repoTop(path, root)
+	if r == nil {
 		return chatError{"refused", path + " is not the top of a git repository"}
 	}
 	d.mu.Lock()
@@ -140,7 +144,7 @@ func (d *Daemon) allowWebAccess(ctx context.Context, m proto.AllowWebAccess) err
 	if w = d.workspace(m.WorkspaceID); w == nil || w.Path != path {
 		return chatError{"conflict", "the tab moved while pitwall checked its folder"}
 	}
-	w.Trust, w.TrustLost = &r, ""
+	w.Trust, w.TrustLost = r, ""
 	d.changed()
 	return nil
 }
@@ -158,9 +162,18 @@ func (d *Daemon) webTrust(ws string) (*os.Root, pinned.Repo, error) {
 		return nil, pinned.Repo{}, chatError{"not-found", "no tab " + ws}
 	}
 	trust, lost, path, chatID := w.Trust, w.TrustLost, filepath.Clean(w.Path), w.Chat
+	d.mu.Unlock()
+	if trust != nil && trust.Path != path {
+		// why: a tab moved to another folder keeps no say over the old one.
+		if real, err := filepath.EvalSymlinks(path); err != nil || real != trust.Path {
+			trust = nil
+		}
+	}
+	d.mu.Lock()
 	if trust == nil && lost == "" {
 		for _, o := range d.st.Workspaces {
-			if o.Trust != nil && o.Trust.Path == path {
+			// A chat's tab lends none (trustedGitDir).
+			if o.Trust != nil && o.Chat == "" && o.Trust.Path == path {
 				trust = o.Trust
 				break
 			}

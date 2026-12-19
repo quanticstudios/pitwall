@@ -206,12 +206,12 @@ func envConfig(ctx context.Context, dir string, env []string) ([]string, []confi
 	}
 	config = append(config, conditional...)
 	personal := slices.ContainsFunc(out, func(kv string) bool { return strings.HasPrefix(kv, "GIT_PROXY_COMMAND=") })
-	if !personal && !slices.ContainsFunc(config, func(e configEntry) bool { return e.trusted && e.key == "core.gitproxy" }) {
-		// why: git takes the first core.gitProxy that matches, so a later
-		// command-line value cannot beat one the repository adds; this
-		// variable beats them all. shortcut: with a gitProxy of the
-		// person's, one the repository adds for another host still runs on
-		// git:// URLs; set GIT_PROXY_COMMAND if that matters.
+	if !personal {
+		// why: git takes the first core.gitProxy that matches, so neither a
+		// later command-line value nor the person's own entry for another
+		// host stops one the repository adds; this variable switches them
+		// all off. A person's core.gitProxy does not apply to pitwall's git
+		// (git:// URLs only); GIT_PROXY_COMMAND in pitwall's environment does.
 		out = append(out, "GIT_PROXY_COMMAND=")
 	}
 	over := append(pinnedPrograms(config), overridesFrom(config)...)

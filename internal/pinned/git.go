@@ -88,7 +88,8 @@ func CheckGitDir(root *os.Root, r Repo) error {
 	if err := gitDirs(root, &got, false); err != nil {
 		return errors.Join(errGitDir, err)
 	}
-	if got.GitDirID != r.GitDirID || got.CommonDirID != r.CommonDirID {
+	// why: git runs on the stored paths; the walk above has no links, so equal paths make those the folders whose IDs matched.
+	if got.GitDirID != r.GitDirID || got.CommonDirID != r.CommonDirID || got.GitDir != r.GitDir || got.CommonDir != r.CommonDir {
 		return errGitDir
 	}
 	return nil
@@ -174,7 +175,8 @@ func readGitFile(root *os.Root, name string, fi fs.FileInfo) (string, error) {
 	if fi.Mode().Type() != 0 {
 		return "", notFolder(name, name, fi.Mode())
 	}
-	f, err := root.Open(name)
+	// why: a FIFO swapped in after the Lstat would block a plain open, under the daemon's lock.
+	f, err := root.OpenFile(name, os.O_RDONLY|nonblock, 0)
 	if err != nil {
 		return "", walkError(name, name, err)
 	}
@@ -223,9 +225,13 @@ func absPath(base, p string, resolve bool) (string, error) {
 // different answer turns a success into conflict: that is a diagnostic,
 // it sees a swap still in place, not one undone in time.
 //
-// env is the environment of gitstat.Env for r.Path, nil for the daemon's:
-// it keeps the runner's settings (hooks off, no fsmonitor, no prompt).
+// env is the environment of gitstat.Env for r.Path, which keeps the
+// runner's settings (hooks off, no fsmonitor, no prompt); nil is refused.
+// Run git through gitstat.PinnedGit, which also applies the deny check.
 func Git(ctx context.Context, root *os.Root, r Repo, env []string, args ...string) *Cmd {
+	if env == nil {
+		return failed(errorf("invalid", "pinned.Git needs the guard's environment: run it through gitstat.PinnedGit"))
+	}
 	if err := CheckGitDir(root, r); err != nil {
 		return failed(err)
 	}
@@ -238,9 +244,6 @@ func Git(ctx context.Context, root *os.Root, r Repo, env []string, args ...strin
 	if cmd.Err != nil {
 		cmd.done()
 		return cmd
-	}
-	if env == nil {
-		env = os.Environ()
 	}
 	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")

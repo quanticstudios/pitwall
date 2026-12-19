@@ -1989,6 +1989,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	}
 
 	failedStart := false
+	top := repoTop(path, root) // its file reads stay off d.mu
 	d.mu.Lock()
 	defer func() {
 		users := d.st.WorktreeUsers(path, "")
@@ -2066,7 +2067,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 			}
 		}
 	}
-	d.trustNew(ctx, &w, owned != "")
+	d.trustNew(ctx, &w, owned != "", top)
 	d.st.Workspaces = append(d.st.Workspaces, w)
 	err = nil
 	if len(problems) > 0 {

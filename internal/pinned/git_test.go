@@ -56,7 +56,7 @@ func runGit(t *testing.T, r Repo, args ...string) (string, error) {
 		return "", err
 	}
 	defer root.Close()
-	cmd := Git(context.Background(), root, r, nil, args...)
+	cmd := Git(context.Background(), root, r, os.Environ(), args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	err = cmd.Run()
@@ -150,7 +150,7 @@ func TestPinnedGitDirFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	cmd := Git(context.Background(), root, r, nil, "log", "--format=%s")
+	cmd := Git(context.Background(), root, r, os.Environ(), "log", "--format=%s")
 	cmd.Stdout = &out
 	if err := cmd.Run(); code(err) != "refused" || out.Len() > 0 {
 		t.Fatalf("git through a planted gitfile = %q, %v, want refused", out.String(), err)
@@ -340,7 +340,7 @@ func TestHandlesReleased(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := Git(ctx, root, r, nil, "-c", "alias.wait=!sleep 5", "wait")
+		cmd := Git(ctx, root, r, os.Environ(), "-c", "alias.wait=!sleep 5", "wait")
 		if i%2 == 0 {
 			cancel()
 		} else {
@@ -362,5 +362,51 @@ func TestHandlesReleased(t *testing.T) {
 	}
 	if n := children(t); n != 0 {
 		t.Fatalf("%d children left after the runs", n)
+	}
+}
+
+// TestPinnedGitStoredPathsReplaced: the common dir moved with the gitfile
+// following it, and another folder put at its old path, keeps every ID
+// the gitfile reaches; git runs on the stored paths, so it is refused.
+func TestPinnedGitStoredPathsReplaced(t *testing.T) {
+	isolateGit(t)
+	dir := tempDir(t)
+	repo := newRepo(t, dir, "a")
+	tree := filepath.Join(dir, "tree")
+	gitT(t, repo, "worktree", "add", "-q", "-b", "side", tree)
+	r, err := Trust(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(repo, ".git-moved")
+	if err := os.Rename(filepath.Join(repo, ".git"), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: "+filepath.Join(moved, "worktrees", "tree")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	newRepo(t, dir, "b")
+	if err := os.Rename(filepath.Join(dir, "b", ".git"), filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runGit(t, r, "log", "--format=%s"); code(err) != "refused" {
+		t.Fatalf("git with its stored common dir replaced = %q, %v, want refused", out, err)
+	}
+}
+
+// TestGitNeedsGuardEnv: Git without the guard's environment does not run.
+func TestGitNeedsGuardEnv(t *testing.T) {
+	isolateGit(t)
+	r, err := Trust(newRepo(t, tempDir(t), "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := r.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := Git(context.Background(), root, r, nil, "status").Run(); code(err) != "invalid" {
+		t.Fatalf("Git with no environment = %v, want invalid", err)
 	}
 }

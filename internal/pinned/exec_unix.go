@@ -16,6 +16,9 @@ import (
 // children: pitwall __exec-in <path> <args...>, with the folder as fd 3.
 const ExecInArg = "__exec-in"
 
+// nonblock opens a file without waiting on a FIFO's writer.
+const nonblock = unix.O_NONBLOCK
+
 // why: in init, so every binary that links pinned, its test binaries too,
 // is the helper, and the helper runs before any other package's main.
 func init() {

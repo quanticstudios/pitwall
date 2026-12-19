@@ -279,3 +279,30 @@ func TestTrustSurvivesRestart(t *testing.T) {
 		t.Fatalf("an unchanged repo lost its trust: %q", got.TrustLost)
 	}
 }
+
+// TestTrustFollowsFolder: a trusted tab moved to another folder keeps no
+// trust there, and a chat's tab lends its trust to no other tab.
+func TestTrustFollowsFolder(t *testing.T) {
+	d, gui, c := trustDaemon(t)
+	repo := realRepo(t)
+	w := localTab(t, gui, d, repo)
+	other := t.TempDir()
+	d.mu.Lock()
+	d.workspace(w.ID).Path = other
+	d.mu.Unlock()
+	if err := webTrusted(t, d, w.ID); !refusedWith(err, "not trusted") {
+		t.Fatalf("webTrust of a moved tab = %v, want refused", err)
+	}
+	d.mu.Lock()
+	d.workspace(w.ID).Path, d.workspace(w.ID).Chat = repo, "chat-1"
+	d.mu.Unlock()
+	startIn(t, c, map[string]any{"dir": repo})
+	st := snapshot(d)
+	i := slices.IndexFunc(st.Workspaces, func(o model.Workspace) bool { return o.Path == repo && o.ID != w.ID })
+	if i < 0 {
+		t.Fatalf("no web tab: %+v", st.Workspaces)
+	}
+	if err := webTrusted(t, d, st.Workspaces[i].ID); !refusedWith(err, "not trusted") {
+		t.Fatalf("a chat's tab lent its trust: %v", err)
+	}
+}
