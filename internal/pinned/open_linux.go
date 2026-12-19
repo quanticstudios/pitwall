@@ -24,10 +24,9 @@ func walk(top string, parts []string, abs string) (*os.Root, error) {
 		return nil, walkError(abs, top, err)
 	}
 	for i, part := range parts {
-		var st unix.Stat_t
-		err := unix.Fstatat(fd, part, &st, unix.AT_SYMLINK_NOFOLLOW)
-		if err == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR {
-			err = notFolder(abs, part, modeOf(st.Mode))
+		want, mode, err := statID(fd, part, unix.AT_SYMLINK_NOFOLLOW)
+		if err == nil && mode&unix.S_IFMT != unix.S_IFDIR {
+			err = notFolder(abs, part, modeOf(mode))
 		}
 		if err != nil {
 			unix.Close(fd)
@@ -46,8 +45,10 @@ func walk(top string, parts []string, abs string) (*os.Root, error) {
 		if err != nil {
 			return nil, walkError(abs, part, err)
 		}
-		var got unix.Stat_t
-		if err := unix.Fstat(next, &got); err != nil || got.Dev != st.Dev || got.Ino != st.Ino {
+		// why: the whole ID, birth time included, so an inode reused between the check and the open is refused.
+		got, _, err := statID(next, "", unix.AT_EMPTY_PATH)
+		opened(part, &got)
+		if err != nil || got != want {
 			unix.Close(next)
 			return nil, changed(abs)
 		}
@@ -60,13 +61,14 @@ func walk(top string, parts []string, abs string) (*os.Root, error) {
 	if err != nil {
 		return nil, walkError(abs, abs, err)
 	}
-	var want, got unix.Stat_t
-	f, err := root.Open(".")
-	if err == nil {
-		err = unix.Fstat(int(f.Fd()), &got)
+	want, _, err := statID(fd, "", unix.AT_EMPTY_PATH)
+	var got ID
+	f, err2 := root.Open(".")
+	if err2 == nil {
+		got, _, err2 = statID(int(f.Fd()), "", unix.AT_EMPTY_PATH)
 		f.Close()
 	}
-	if err != nil || unix.Fstat(fd, &want) != nil || got.Dev != want.Dev || got.Ino != want.Ino {
+	if err != nil || err2 != nil || got != want {
 		root.Close()
 		return nil, changed(abs)
 	}
@@ -83,29 +85,33 @@ func modeOf(mode uint32) os.FileMode {
 	return os.ModeIrregular
 }
 
+// birthTimes: an ID here needs the birth time.
+const birthTimes = true
+
 // IDOf is the ID of the file f holds.
 func IDOf(f *os.File) (ID, error) {
-	return idAt(int(f.Fd()), "", unix.AT_EMPTY_PATH)
+	id, _, err := statID(int(f.Fd()), "", unix.AT_EMPTY_PATH)
+	return needBirth(id, err)
 }
 
 // IDAt is the ID of name in the folder dir holds, not following a link.
 func IDAt(dir *os.File, name string) (ID, error) {
-	return idAt(int(dir.Fd()), name, unix.AT_SYMLINK_NOFOLLOW)
+	id, _, err := statID(int(dir.Fd()), name, unix.AT_SYMLINK_NOFOLLOW)
+	return needBirth(id, err)
 }
 
-func idAt(fd int, name string, flags int) (ID, error) {
+// statID is the ID and mode of name at fd, its birth time 0 when the file
+// system reports none.
+func statID(fd int, name string, flags int) (ID, uint32, error) {
 	var st unix.Statx_t
 	if err := statx(fd, name, flags, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &st); err != nil {
-		return ID{}, &os.PathError{Op: "statx", Path: name, Err: err}
+		return ID{}, 0, &os.PathError{Op: "statx", Path: name, Err: err}
 	}
-	if st.Mask&unix.STATX_BTIME == 0 {
-		return ID{}, errorf("unsupported", "this file system reports no birth time, so pitwall cannot tell this folder from one made later at its path")
+	id := ID{Dev: unix.Mkdev(st.Dev_major, st.Dev_minor), Ino: [2]uint64{st.Ino}}
+	if st.Mask&unix.STATX_BTIME != 0 {
+		id.Birth = st.Btime.Sec*1e9 + int64(st.Btime.Nsec)
 	}
-	return ID{
-		Dev:   unix.Mkdev(st.Dev_major, st.Dev_minor),
-		Ino:   [2]uint64{st.Ino},
-		Birth: st.Btime.Sec*1e9 + int64(st.Btime.Nsec),
-	}, nil
+	return id, uint32(st.Mode), nil
 }
 
 // links is how many names the file f holds has.
@@ -116,3 +122,6 @@ func links(f *os.File) (uint64, error) {
 	}
 	return uint64(st.Nlink), nil
 }
+
+// plain: Lstat refused links, and a folder on Linux is no reparse point.
+func plain(*os.Root) bool { return true }

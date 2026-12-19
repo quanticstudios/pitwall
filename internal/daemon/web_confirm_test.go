@@ -21,7 +21,7 @@ func TestTokenSingleUse(t *testing.T) {
 	}
 
 	token, expires := c.issue("removeWorktree s1", target)
-	if !expires.Equal(now.Add(confirmFor)) {
+	if !expires.Equal(now.Add(2 * time.Minute)) {
 		t.Fatalf("expires %v, want two minutes on", expires)
 	}
 	if err := c.take(token, "removeWorktree s1", []pinned.ID{{Dev: 1, Ino: [2]uint64{2}, Birth: 4}}); !stale(err) {
@@ -43,10 +43,11 @@ func TestTokenSingleUse(t *testing.T) {
 		t.Fatalf("second confirm = %v, want stale", err)
 	}
 
+	// A token is dead at its expiry, not a moment after.
 	token, _ = c.issue("removeWorktree s1", target)
-	now = now.Add(confirmFor + time.Second)
+	now = now.Add(2 * time.Minute)
 	if err := c.take(token, "removeWorktree s1", target); !stale(err) {
-		t.Fatalf("expired confirm = %v, want stale", err)
+		t.Fatalf("confirm at the expiry = %v, want stale", err)
 	}
 	if len(c.tokens) != 0 {
 		t.Fatalf("%d tokens kept after use and expiry", len(c.tokens))

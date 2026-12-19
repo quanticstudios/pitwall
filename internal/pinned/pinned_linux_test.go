@@ -3,6 +3,7 @@ package pinned
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -77,6 +78,39 @@ func TestPinnedIDNoBirthTime(t *testing.T) {
 	}
 	if _, err := Trust(dir); code(err) != "unsupported" {
 		t.Fatalf("Trust without a birth time = %v, want unsupported", err)
+	}
+}
+
+// TestRepoOpenNoBirthTime: a trusted repo whose file system stops
+// reporting birth times (remounted over NFS) answers unsupported with the
+// reason, not refused, so a web command can say which capability is
+// missing.
+func TestRepoOpenNoBirthTime(t *testing.T) {
+	isolateGit(t)
+	r, err := Trust(newRepo(t, tempDir(t), "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeStatx(t, 0, 0)
+	if err := r.Verify(); code(err) != "unsupported" || !strings.Contains(err.Error(), "birth time") {
+		t.Fatalf("Verify without a birth time = %v (%s), want unsupported", err, code(err))
+	}
+}
+
+// TestRepoVerifyBirthTime: Repo.Verify refuses a top with the trusted
+// (dev, ino) and another birth time, for that reason alone: the git
+// folder kept its ID too.
+func TestRepoVerifyBirthTime(t *testing.T) {
+	isolateGit(t)
+	repo := newRepo(t, tempDir(t), "a")
+	fakeStatx(t, unix.STATX_BTIME, 100)
+	r, err := Trust(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeStatx(t, unix.STATX_BTIME, 200)
+	if err := r.Verify(); code(err) != "refused" || !strings.Contains(err.Error(), "was replaced") {
+		t.Fatalf("Verify of a top with another birth time = %v, want refused: replaced", err)
 	}
 }
 

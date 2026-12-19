@@ -80,8 +80,9 @@ func (d *Daemon) addSession(ctx context.Context, m proto.NewSession, after strin
 		return fmt.Errorf("%s is not a directory", path)
 	}
 	branch, _ := d.o.Branch(ctx, path)
-	root := d.repoRoot(ctx, path)
-	top := repoTop(path, root) // its file reads stay off d.mu
+	gitTop := d.gitRoot(ctx, path)
+	root := cmp.Or(gitTop, path)
+	top := repoTop(path, gitTop) // its file reads stay off d.mu
 
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -36,6 +36,12 @@ func (e *Error) Error() string { return e.msg }
 // Code is the web protocol's code for e.
 func (e *Error) Code() string { return e.code }
 
+// isCode reports whether err is an *Error with code.
+func isCode(err error, code string) bool {
+	var e *Error
+	return errors.As(err, &e) && e.code == code
+}
+
 func errorf(code, format string, a ...any) error {
 	return &Error{code, fmt.Sprintf(format, a...)}
 }
@@ -48,6 +54,38 @@ func checked(part string) {
 	if afterCheck != nil {
 		afterCheck(part)
 	}
+}
+
+// afterOpen, when set, sees each element's ID read through its new
+// handle before Open compares it with the one checked, so tests can fake
+// an ID that differs in one field only.
+var afterOpen func(part string, id *ID)
+
+func opened(part string, id *ID) {
+	if afterOpen != nil {
+		afterOpen(part, id)
+	}
+}
+
+// needBirth refuses id when the file system reports no birth time, where
+// birthTimes says one is part of the ID. Open's walk compares elements
+// without it, so a repo below a mount without birth times still opens; the
+// folder it answers needs one.
+func needBirth(id ID, err error) (ID, error) {
+	if err == nil && birthTimes && id.Birth == 0 {
+		return ID{}, errorf("unsupported", "this file system reports no birth time, so pitwall cannot tell this folder from one made later at its path")
+	}
+	return id, err
+}
+
+// idIn is the ID of name in the folder root holds, not following a link.
+func idIn(root *os.Root, name string) (ID, error) {
+	d, err := root.Open(".")
+	if err != nil {
+		return ID{}, err
+	}
+	defer d.Close()
+	return IDAt(d, name)
 }
 
 // Open opens abs, a clean absolute path, one element at a time from the

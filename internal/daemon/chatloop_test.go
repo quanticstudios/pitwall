@@ -42,9 +42,12 @@ func TestChatRenameArchiveReadOnLoop(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The archive's read too runs beside the writer, which stops once the
+	// chat's loop has ended.
+	err = d.chatArchive(proto.ChatArchive{Chat: r.Chat})
 	close(stop)
 	wg.Wait()
-	if err := d.chatArchive(proto.ChatArchive{Chat: r.Chat}); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := d.chatRename(proto.ChatRename{Chat: r.Chat, Title: "gone"}); err == nil {

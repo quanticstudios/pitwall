@@ -9,9 +9,10 @@ import (
 )
 
 // Cmd is an exec.Cmd that Command started in a held folder. Use its Start,
-// Wait, Run and Output, not the embedded ones: they release what Command
-// holds for the child (the Windows path chain, Git's folder handle) once
-// Wait returns, and run Git's check after the run.
+// Wait, Run, Output and CombinedOutput, not the embedded exec.Cmd's: they
+// release what Command holds for the child (the Windows path chain, Git's
+// folder handle) once Wait returns, and run Git's check after the run. A
+// Cmd that is never started must be closed.
 type Cmd struct {
 	*exec.Cmd
 	release []func()
@@ -52,6 +53,7 @@ func (c *Cmd) Run() error {
 // Output runs c and returns its standard output.
 func (c *Cmd) Output() ([]byte, error) {
 	if c.Stdout != nil {
+		c.done()
 		return nil, errors.New("pinned: Stdout already set")
 	}
 	var out bytes.Buffer
@@ -59,6 +61,22 @@ func (c *Cmd) Output() ([]byte, error) {
 	err := c.Run()
 	return out.Bytes(), err
 }
+
+// CombinedOutput runs c and returns its standard output and error.
+func (c *Cmd) CombinedOutput() ([]byte, error) {
+	if c.Stdout != nil || c.Stderr != nil {
+		c.done()
+		return nil, errors.New("pinned: Stdout or Stderr already set")
+	}
+	var out bytes.Buffer
+	c.Stdout, c.Stderr = &out, &out
+	err := c.Run()
+	return out.Bytes(), err
+}
+
+// Close releases what c holds without running it. It does nothing once
+// Wait returned, or for a Cmd whose Start failed.
+func (c *Cmd) Close() { c.done() }
 
 func (c *Cmd) done() {
 	for i := len(c.release) - 1; i >= 0; i-- {

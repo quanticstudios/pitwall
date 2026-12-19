@@ -426,6 +426,7 @@ func takeover(uc *net.UnixConn, conn *proto.Conn, o Options) (*Daemon, *net.Unix
 	}
 	d := fromState(o, b.State)
 	d.loadHistory()
+	d.recheckTrust() // as NewWith does: the old daemon's Trust may be stale (B2)
 	var ln *net.UnixListener
 	var in []arrival
 	release := func() {

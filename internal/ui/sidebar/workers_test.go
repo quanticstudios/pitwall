@@ -219,20 +219,35 @@ func TestCloseFinishedWorkersMenu(t *testing.T) {
 	}
 }
 
-// TestAllowWebAccessMenu: a repo tab with no trust offers Allow web
-// access, which sends the event; a trusted tab and a chat's do not.
+// TestAllowWebAccessMenu: a repo top's tab with no trust offers Allow web
+// access, which sends the event: a chat's tab and one whose path reaches
+// the top through a symlink too. A trusted tab and one in a folder below
+// the top do not.
 func TestAllowWebAccessMenu(t *testing.T) {
 	h := newWorkersHarness(t, false, true)
-	h.st.Workspaces[1].Path, h.st.Workspaces[1].RepoRoot = "/r", "/r"
 	h.st.Stats = map[string]model.BranchStats{"x": {}}
 	h.s.AllowWeb = true
-	h.s.menuWS = "x"
-	h.frame()
-	h.s.menuItem[actAllowWeb].Click()
-	events := h.frame()
-	if !slices.ContainsFunc(events, func(e Event) bool { v, ok := e.(AllowWebAccess); return ok && v.WorkspaceID == "x" }) {
-		t.Fatalf("menu click sent %v", events)
+	offered := func(path, root, chat string) bool {
+		h.st.Workspaces[1].Path, h.st.Workspaces[1].RepoRoot, h.st.Workspaces[1].Chat = path, root, chat
+		h.s.menuWS = "x"
+		h.frame()
+		h.s.menuItem[actAllowWeb].Click()
+		return slices.ContainsFunc(h.frame(), func(e Event) bool { v, ok := e.(AllowWebAccess); return ok && v.WorkspaceID == "x" })
 	}
+	for _, c := range []struct {
+		path, root, chat string
+		want             bool
+	}{
+		{"/r", "/r", "", true},
+		{"/r", "/r", "chat-1", true},
+		{"/home/me/r", "/var/home/me/r", "", true},
+		{"/r/sub", "/r", "", false},
+	} {
+		if got := offered(c.path, c.root, c.chat); got != c.want {
+			t.Errorf("tab in %s (top %s, chat %q): offered %t, want %t", c.path, c.root, c.chat, got, c.want)
+		}
+	}
+	h.st.Workspaces[1].Path, h.st.Workspaces[1].RepoRoot, h.st.Workspaces[1].Chat = "/r", "/r", ""
 	h.st.Workspaces[1].Trust = &pinned.Repo{Path: "/r"}
 	h.s.menuWS = "x"
 	h.frame()

@@ -97,6 +97,116 @@ func TestLocalTabTrusted(t *testing.T) {
 	if w := localTab(t, gui, d, sub); w.Trust != nil {
 		t.Fatalf("a tab below the repo top got %+v", w.Trust)
 	}
+	// A folder git does not call a repo top, though it holds an empty .git.
+	fake := filepath.Join(t.TempDir(), "fake")
+	os.MkdirAll(filepath.Join(fake, ".git"), 0o755)
+	fake, _ = filepath.EvalSymlinks(fake)
+	if w := localTab(t, gui, d, fake); w.Trust != nil {
+		t.Fatalf("a folder whose repo lookup failed got %+v", w.Trust)
+	}
+}
+
+// TestLocalWorktreeInUntrustedRepo: a worktree the daemon makes for the
+// local user is trusted only when a trusted tab's git folder is its
+// repo's common dir, as one a web client starts.
+func TestLocalWorktreeInUntrustedRepo(t *testing.T) {
+	d, gui, _ := trustDaemon(t)
+	repo := realRepo(t)
+	if err := gui.request(proto.AddProject{Path: repo}); err != "" {
+		t.Fatal(err)
+	}
+	st := snapshot(d)
+	p := st.Projects[slices.IndexFunc(st.Projects, func(p model.Project) bool { return p.Root == repo })]
+	tree := func(name string) model.Workspace {
+		if err := gui.request(proto.NewWorkspace{ProjectID: p.ID, Name: name}); err != "" {
+			t.Fatal(err)
+		}
+		gui.waitState("the worktree tab "+name, func(s model.State) bool {
+			return slices.ContainsFunc(s.Workspaces, func(w model.Workspace) bool { return w.Name == name })
+		})
+		st := snapshot(d)
+		return st.Workspaces[slices.IndexFunc(st.Workspaces, func(w model.Workspace) bool { return w.Name == name })]
+	}
+	if w := tree("wt1"); w.Origin != model.OriginLocal || w.Trust != nil {
+		t.Fatalf("a local worktree in an untrusted repo: origin %q, trust %+v", w.Origin, w.Trust)
+	}
+	localTab(t, gui, d, repo)
+	if w := tree("wt2"); w.Trust == nil {
+		t.Fatal("a local worktree in a trusted repo got no trust")
+	}
+}
+
+// TestImportedChatNeverTrusted: an imported chat's tab records no Trust,
+// whether the local user unarchives it or picks Allow web access, so the
+// record holds what webTrust enforces.
+func TestImportedChatNeverTrusted(t *testing.T) {
+	d, _, c := trustDaemon(t)
+	repo := realRepo(t)
+	sid := "7a1b2c3d-0000-4000-8000-0000000000a1"
+	okData(t, c.call(map[string]any{"type": "import", "sessionId": sid, "dir": repo, "provider": "claude",
+		"snapshot": map[string]any{"sessionId": sid, "provider": "claude"}}))
+	local := withOrigin(context.Background(), model.OriginLocal)
+	if r := d.chatUnarchive(local, proto.ChatUnarchive{Chat: sid}); r.Code != "" {
+		t.Fatal(r.Message)
+	}
+	st := snapshot(d)
+	i := slices.IndexFunc(st.Workspaces, func(w model.Workspace) bool { return w.Chat == sid })
+	if i < 0 || st.Workspaces[i].Trust != nil {
+		t.Fatalf("the imported chat's tab: %+v", st.Workspaces)
+	}
+	if err := d.allowWebAccess(local, proto.AllowWebAccess{WorkspaceID: st.Workspaces[i].ID}); !refusedWith(err, "imported") {
+		t.Fatalf("Allow web access for an imported chat = %v, want refused", err)
+	}
+	if w := tabIn(t, d, repo); w.Trust != nil {
+		t.Fatalf("after Allow web access: %+v", w)
+	}
+}
+
+// TestChatTabLends: a chat the local user starts in a repo top is trusted
+// like any local tab, and a web tab in that folder is served as its repo.
+func TestChatTabLends(t *testing.T) {
+	d, _, c := trustDaemon(t)
+	repo := realRepo(t)
+	r := d.chatNew(withOrigin(context.Background(), model.OriginLocal), proto.ChatNew{Dir: repo, Provider: model.ProviderClaude})
+	if r.Code != "" {
+		t.Fatal(r.Message)
+	}
+	st := snapshot(d)
+	i := slices.IndexFunc(st.Workspaces, func(w model.Workspace) bool { return w.Chat != "" && w.Path == repo })
+	if i < 0 || st.Workspaces[i].Trust == nil {
+		t.Fatalf("a local chat in a repo top: %+v", st.Workspaces)
+	}
+	startIn(t, c, map[string]any{"dir": repo})
+	st = snapshot(d)
+	j := slices.IndexFunc(st.Workspaces, func(w model.Workspace) bool { return w.Origin == model.OriginWeb && w.Path == repo })
+	if j < 0 {
+		t.Fatalf("no web tab: %+v", st.Workspaces)
+	}
+	if err := webTrusted(t, d, st.Workspaces[j].ID); err != nil {
+		t.Fatalf("a web tab beside a trusted chat = %v", err)
+	}
+}
+
+// TestWebTabBorrowsByID: a web tab whose folder is a trusted tab's,
+// spelled through a symlink, is served as that repo: the match is by the
+// folder's ID, not its path's spelling.
+func TestWebTabBorrowsByID(t *testing.T) {
+	d, gui, c := trustDaemon(t)
+	repo := realRepo(t)
+	local := localTab(t, gui, d, repo)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skip("no symlinks:", err)
+	}
+	startIn(t, c, map[string]any{"dir": link})
+	st := snapshot(d)
+	i := slices.IndexFunc(st.Workspaces, func(w model.Workspace) bool { return w.Origin == model.OriginWeb })
+	if i < 0 || st.Workspaces[i].Path == repo || st.Workspaces[i].ID == local.ID {
+		t.Skipf("the web start resolved the link: %+v", st.Workspaces)
+	}
+	if err := webTrusted(t, d, st.Workspaces[i].ID); err != nil {
+		t.Fatalf("a web tab in a trusted repo through a link = %v", err)
+	}
 }
 
 // TestWebStartGivesNoTrust: a tab a web client starts gives no trust of
@@ -280,10 +390,10 @@ func TestTrustSurvivesRestart(t *testing.T) {
 	}
 }
 
-// TestTrustFollowsFolder: a trusted tab moved to another folder keeps no
-// trust there, and a chat's tab lends its trust to no other tab.
+// TestTrustFollowsFolder: a trusted tab whose folder is now another one
+// keeps no trust there.
 func TestTrustFollowsFolder(t *testing.T) {
-	d, gui, c := trustDaemon(t)
+	d, gui, _ := trustDaemon(t)
 	repo := realRepo(t)
 	w := localTab(t, gui, d, repo)
 	other := t.TempDir()
@@ -292,17 +402,5 @@ func TestTrustFollowsFolder(t *testing.T) {
 	d.mu.Unlock()
 	if err := webTrusted(t, d, w.ID); !refusedWith(err, "not trusted") {
 		t.Fatalf("webTrust of a moved tab = %v, want refused", err)
-	}
-	d.mu.Lock()
-	d.workspace(w.ID).Path, d.workspace(w.ID).Chat = repo, "chat-1"
-	d.mu.Unlock()
-	startIn(t, c, map[string]any{"dir": repo})
-	st := snapshot(d)
-	i := slices.IndexFunc(st.Workspaces, func(o model.Workspace) bool { return o.Path == repo && o.ID != w.ID })
-	if i < 0 {
-		t.Fatalf("no web tab: %+v", st.Workspaces)
-	}
-	if err := webTrusted(t, d, st.Workspaces[i].ID); !refusedWith(err, "not trusted") {
-		t.Fatalf("a chat's tab lent its trust: %v", err)
 	}
 }

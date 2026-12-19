@@ -3,6 +3,7 @@ package pinned
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,6 +182,39 @@ func TestPinnedGitDirLinkedRedirect(t *testing.T) {
 	}
 }
 
+// TestTrustOtherLayouts: a gitfile that is not a linked worktree's, such
+// as a submodule's (no commondir) or one whose admin folder is not under
+// <common>/worktrees, is neither of B2's two layouts and is refused.
+func TestTrustOtherLayouts(t *testing.T) {
+	isolateGit(t)
+	dir := tempDir(t)
+	repo := newRepo(t, dir, "a")
+	// A submodule's layout: the gitfile names a git folder of its own.
+	sub := filepath.Join(dir, "sub")
+	mkdir(t, sub)
+	if err := os.Rename(filepath.Join(newRepo(t, dir, "s"), ".git"), filepath.Join(repo, ".git", "modules-s")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, ".git"), []byte("gitdir: "+filepath.Join(repo, ".git", "modules-s")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Trust(sub); code(err) != "refused" {
+		t.Fatalf("Trust of a gitfile without commondir = %v, want refused", err)
+	}
+	// A linked worktree whose admin folder moved out of <common>/worktrees.
+	tree := filepath.Join(dir, "tree")
+	gitT(t, repo, "worktree", "add", "-q", "-b", "side", tree)
+	admin := filepath.Join(dir, "admin")
+	if err := os.Rename(filepath.Join(repo, ".git", "worktrees", "tree"), admin); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(admin, "commondir"), []byte(filepath.Join(repo, ".git")+"\n"), 0o644)
+	os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: "+admin+"\n"), 0o644)
+	if _, err := Trust(tree); code(err) != "refused" {
+		t.Fatalf("Trust of an admin folder outside worktrees = %v, want refused", err)
+	}
+}
+
 // TestPinnedGitDirHardLink: a gitfile with a second link, which an agent
 // could rewrite through a name pitwall does not check, is refused.
 func TestPinnedGitDirHardLink(t *testing.T) {
@@ -294,28 +328,31 @@ func TestRepoIDRecloneSameInode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ino uint64
-	for range 20 {
+	reused := false
+	for range 50 {
 		os.RemoveAll(repo)
 		newRepo(t, dir, "a")
-		_, id, err := Open(repo)
+		root, id, err := Open(repo)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ino = id.Ino[0]; ino == r.ID.Ino[0] {
+		root.Close()
+		if reused = id.Dev == r.ID.Dev && id.Ino == r.ID.Ino; reused {
 			break
 		}
 	}
-	if ino != r.ID.Ino[0] {
-		t.Log("the file system gave the new top another inode; the fake in TestPinnedIDBirthTime covers reuse")
+	if !reused {
+		t.Skip("the file system gave the new top another inode each time; TestRepoVerifyBirthTime fakes the reuse")
 	}
-	if err := r.Verify(); code(err) != "refused" {
-		t.Fatalf("Verify of a recloned repo = %v, want refused", err)
+	// The top's own ID refuses it, before the new .git is looked at.
+	if err := r.Verify(); code(err) != "refused" || !strings.Contains(err.Error(), "was replaced") {
+		t.Fatalf("Verify of a recloned repo = %v, want refused: replaced", err)
 	}
 }
 
-// TestHandlesReleased: 200 failing and 200 cancelled runs of each building
-// block leave the process's handle and child counts where they started.
+// TestHandlesReleased: 200 failing runs and 200 runs cancelled once their
+// child is up, a grandchild still running under it, leave the process's
+// handle and child counts where they started.
 func TestHandlesReleased(t *testing.T) {
 	isolateGit(t)
 	dir := tempDir(t)
@@ -328,27 +365,13 @@ func TestHandlesReleased(t *testing.T) {
 	runGit(t, r, "status")
 	Open(filepath.Join(dir, "missing"))
 	start := openFDs(t)
-	for i := range 200 {
+	for range 200 {
 		if root, _, err := Open(filepath.Join(dir, "missing")); err == nil {
 			root.Close()
 		}
 		if _, err := runGit(t, r, "no-such-command"); err == nil {
 			t.Fatal("a failing git succeeded")
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		root, err := r.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd := Git(ctx, root, r, os.Environ(), "-c", "alias.wait=!sleep 5", "wait")
-		if i%2 == 0 {
-			cancel()
-		} else {
-			time.AfterFunc(time.Millisecond, cancel)
-		}
-		cmd.Run()
-		root.Close()
-		cancel()
 		if top, _, err := Open(dir); err == nil {
 			if d, err := top.Open("."); err == nil {
 				RenameNoReplace(d, "missing", d, "other")
@@ -356,12 +379,53 @@ func TestHandlesReleased(t *testing.T) {
 			}
 			top.Close()
 		}
+		cancelledRun(t, r)
 	}
 	if got := openFDs(t); got > start {
 		t.Fatalf("%d handles open after the runs, %d before", got, start)
 	}
 	if n := children(t); n != 0 {
 		t.Fatalf("%d children left after the runs", n)
+	}
+}
+
+// cancelledRun starts a git whose alias runs a shell that starts sleep,
+// waits until the shell says it is up, then cancels it: Wait must return
+// with the context's error.
+func cancelledRun(t *testing.T, r Repo) {
+	t.Helper()
+	root, err := r.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := Git(ctx, root, r, os.Environ(), "-c", "alias.wait=!echo up; sleep 30", "wait")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		cmd.Close()
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line := make([]byte, 3)
+	if _, err := io.ReadFull(out, line); err != nil || string(line) != "up\n" {
+		cancel()
+		cmd.Wait()
+		t.Fatalf("the child said %q, %v", line, err)
+	}
+	cancel()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a cancelled run succeeded")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Wait did not return after the cancel")
 	}
 }
 

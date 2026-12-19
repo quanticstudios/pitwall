@@ -19,11 +19,14 @@ type fileAttributeTagInfo struct {
 	ReparseTag     uint32
 }
 
-// samePlain reports whether root holds the folder fi describes, and that
-// folder is no reparse point: Root.OpenRoot follows a link that stays in
-// the volume, so a junction swapped in after the Lstat would open its
-// target.
-func samePlain(root *os.Root, fi os.FileInfo) bool {
+// birthTimes: the 128-bit file ID is not reused while a handle holds it.
+const birthTimes = false
+
+// plain reports whether root holds a folder that is no reparse point:
+// Root.OpenRoot follows a link that stays in the volume, so a junction
+// swapped in after the Lstat would open its target. The caller compares
+// IDs, never os.SameFile, whose 64-bit index is not unique on ReFS.
+func plain(root *os.Root) bool {
 	f, err := root.Open(".")
 	if err != nil {
 		return false
@@ -33,14 +36,11 @@ func samePlain(root *os.Root, fi os.FileInfo) bool {
 	if windows.GetFileInformationByHandleEx(windows.Handle(f.Fd()), windows.FileAttributeTagInfo, (*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag))) != nil {
 		return false
 	}
-	if tag.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || tag.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
-		return false
-	}
-	st, err := f.Stat()
-	// why: SameFile compares the 64-bit index only; the reparse check is
-	// what refuses a link, this catches a plain folder swapped in.
-	return err == nil && os.SameFile(fi, st)
+	return tag.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 && tag.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
 }
+
+func rawIDOf(f *os.File) (ID, error)                { return IDOf(f) }
+func rawIDAt(dir *os.File, name string) (ID, error) { return IDAt(dir, name) }
 
 // IDOf is the ID of the file f holds: its volume serial and 128-bit file
 // ID. The 64-bit index os.SameFile uses is not unique on ReFS.

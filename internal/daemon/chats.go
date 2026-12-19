@@ -481,6 +481,9 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		title = seed.title
 	}
 	c := d.newChat(newUUID(), prov, title)
+	if seed != nil && seed.importedCwd {
+		ctx = withoutTrust(ctx) // a fork of an imported chat keeps its folder imported
+	}
 	err := d.addSession(ctx, proto.NewSession{Name: m.Name, Cwd: dir, SessionID: m.SessionID, GroupID: m.GroupID, ParentPane: m.ParentPane, Profile: tabProfile}, "", nil, func(w *model.Workspace) {
 		if ports != nil {
 			ports(w)
@@ -610,6 +613,9 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 		err = fmt.Errorf("its config.json is chat %s", cfg.ID)
 	}
 	c := d.newChat(m.Chat, d.o.Providers[cfg.Provider], cfg.Title)
+	if cfg.ImportedCwd || cfg.Imported {
+		ctx = withoutTrust(ctx) // an imported chat's folder never gets Trust (B2)
+	}
 	if err == nil {
 		err = d.addSession(ctx, proto.NewSession{Cwd: cfg.Cwd}, "", nil, func(w *model.Workspace) {
 			w.Chat = c.id

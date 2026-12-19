@@ -284,6 +284,7 @@ func TestRejects(t *testing.T) {
 		{"findInChat without query", `{"type": "findInChat", "id": "1", "sessionId": "s"}`, `missing "query"`},
 		{"failed result without code", `{"type": "result", "id": "1", "ok": false}`, `missing "code"`},
 		{"warning not text", `{"type": "result", "id": "1", "ok": true, "warning": 3}`, `is not string`},
+		{"warning on an error", `{"type": "result", "id": "1", "ok": false, "code": "conflict", "message": "x", "warning": "y"}`, `is not one of`},
 		{"seq 0", delta(`"seq": 0, "type": "input.resolve", "requestId": "r"`), `below 1`},
 		{"fractional seq", delta(`"seq": 1.5, "type": "input.resolve", "requestId": "r"`), `is not integer`},
 		{"unknown delta type", delta(`"seq": 2, "type": "item.remove", "itemId": "i"`), `not one of`},

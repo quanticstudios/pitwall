@@ -135,9 +135,6 @@ func TestOpenSymlinkSwap(t *testing.T) {
 // TestOpenFolderSwap: an element replaced by another folder after the
 // check is refused, so the root handed back is the folder pitwall checked.
 func TestOpenFolderSwap(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("an open folder cannot be renamed on Windows")
-	}
 	dir := tempDir(t)
 	mkdir(t, filepath.Join(dir, "a"))
 	mkdir(t, filepath.Join(dir, "b"))
@@ -157,6 +154,33 @@ func TestOpenFolderSwap(t *testing.T) {
 	}
 	if code(err) != "conflict" {
 		t.Fatalf("Open = %v (%s), want conflict", err, code(err))
+	}
+}
+
+// TestOpenComparesWholeID: an element whose handle has another ID than
+// the one checked through its parent is refused, even when only the birth
+// time or the high half of a Windows file ID differs: (dev, ino) and
+// os.SameFile's 64-bit index would take it for the same folder.
+func TestOpenComparesWholeID(t *testing.T) {
+	dir := tempDir(t)
+	mkdir(t, filepath.Join(dir, "a"))
+	defer func() { afterOpen = nil }()
+	for name, bump := range map[string]func(*ID){
+		"birth time":      func(id *ID) { id.Birth++ },
+		"128-bit file ID": func(id *ID) { id.Ino[1]++ },
+	} {
+		afterOpen = func(part string, id *ID) {
+			if part == "a" {
+				bump(id)
+			}
+		}
+		root, _, err := Open(filepath.Join(dir, "a"))
+		if err == nil {
+			root.Close()
+		}
+		if code(err) != "conflict" {
+			t.Errorf("%s differs: Open = %v (%s), want conflict", name, err, code(err))
+		}
 	}
 }
 

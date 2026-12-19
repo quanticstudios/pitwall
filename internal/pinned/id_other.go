@@ -6,10 +6,12 @@ import "os"
 
 var errNoID = errorf("unsupported", "pitwall binds folder identities only on Linux, macOS and Windows")
 
-func samePlain(root *os.Root, fi os.FileInfo) bool {
-	st, err := root.Stat(".")
-	return err == nil && os.SameFile(fi, st)
-}
+const birthTimes = true
+
+func plain(*os.Root) bool { return false }
+
+func rawIDOf(*os.File) (ID, error)         { return ID{}, errNoID }
+func rawIDAt(*os.File, string) (ID, error) { return ID{}, errNoID }
 
 // IDOf is unsupported here.
 func IDOf(*os.File) (ID, error) { return ID{}, errNoID }

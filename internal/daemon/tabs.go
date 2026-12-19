@@ -406,10 +406,17 @@ func (d *Daemon) projectAt(session, path string) string {
 
 // repoRoot is the git toplevel of path, or path outside a repo.
 func (d *Daemon) repoRoot(ctx context.Context, path string) string {
-	if root, ok := d.o.RepoRoot(ctx, path); ok && root != "" {
+	return cmp.Or(d.gitRoot(ctx, path), path)
+}
+
+// gitRoot is the repo top git gives for path, "" when git gives none:
+// repoRoot's fallback to path is no answer from git, and B2 trusts only
+// a top git confirmed.
+func (d *Daemon) gitRoot(ctx context.Context, path string) string {
+	if root, ok := d.o.RepoRoot(ctx, path); ok {
 		return root
 	}
-	return path
+	return ""
 }
 
 // setTitle records a pane's title, cleaned, and pushes state only when the

@@ -2037,6 +2037,10 @@
           "properties": {
             "ok": {
               "const": false
+            },
+            "warning": {
+              "enum": [],
+              "description": "Never with ok false: an error means the command changed nothing, so it has no commit point left undone."
             }
           },
           "required": [

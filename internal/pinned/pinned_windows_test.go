@@ -24,9 +24,32 @@ func openFDs(t *testing.T) int {
 	return int(n)
 }
 
-// children is 0: Windows leaves no zombie to count, and the job object
-// test in childproc checks that descendants stop.
-func children(*testing.T) int { return 0 }
+// children counts this process's descendants still running, from a
+// snapshot of the process list.
+func children(t *testing.T) int {
+	t.Helper()
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(snap)
+	parent := map[uint32]uint32{}
+	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		parent[e.ProcessID] = e.ParentProcessID
+	}
+	self, n := uint32(os.Getpid()), 0
+	for pid := range parent {
+		// why: a bounded climb, since a reused PID can make the parent links loop.
+		for p, i := parent[pid], 0; p != 0 && i < 64; p, i = parent[p], i+1 {
+			if p == self {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
 
 // testDirs are the folders the Windows tests run in: the temp folder's
 // file system, and a ReFS Dev Drive when PITWALL_TEST_REFS names one.
@@ -124,28 +147,48 @@ func TestPinnedShareMode(t *testing.T) {
 }
 
 // TestRenameRetrySharingViolation: a handle held for 200 ms, as Defender
-// holds one, delays the rename; it is retried and succeeds.
+// holds one, delays the rename; it is retried and succeeds. The first
+// attempt met the hold: the rename waited at least one retry gap.
 func TestRenameRetrySharingViolation(t *testing.T) {
 	for _, dir := range testDirs(t) {
 		if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		d := openDir(t, dir)
 		held, err := os.Open(filepath.Join(dir, "f")) // no FILE_SHARE_DELETE
 		if err != nil {
 			t.Fatal(err)
 		}
+		start := time.Now()
 		time.AfterFunc(200*time.Millisecond, func() { held.Close() })
-		d := openDir(t, dir)
 		if err := RenameNoReplace(d, "f", d, "g"); err != nil {
 			t.Fatalf("%s: rename after a short hold = %v", dir, err)
+		}
+		if waited := time.Since(start); waited < renameGap {
+			t.Fatalf("%s: the rename took %v: its first attempt did not meet the hold", dir, waited)
 		}
 	}
 }
 
 // TestRenameInUseVsDenied: a file another program keeps open answers
-// conflict, in use; one whose DELETE access is denied answers refused.
+// conflict, in use, and so does a folder with a file open inside it, whose
+// open for DELETE succeeds and whose rename Windows answers with access
+// denied; one whose DELETE access is denied answers refused.
 func TestRenameInUseVsDenied(t *testing.T) {
 	for _, dir := range testDirs(t) {
+		mkdir(t, filepath.Join(dir, "busydir"))
+		os.WriteFile(filepath.Join(dir, "busydir", "f"), nil, 0o644)
+		inside, err := os.Open(filepath.Join(dir, "busydir", "f"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bd := openDir(t, dir)
+		err = RenameNoReplace(bd, "busydir", bd, "busydir2")
+		inside.Close()
+		if code(err) != "conflict" || !strings.Contains(err.Error(), "in use") {
+			t.Errorf("%s: rename of a folder with a file open in it = %v, want conflict, in use", dir, err)
+		}
+
 		os.WriteFile(filepath.Join(dir, "busy"), nil, 0o644)
 		held, err := os.Open(filepath.Join(dir, "busy"))
 		if err != nil {

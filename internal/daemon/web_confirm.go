@@ -51,7 +51,7 @@ func (c *confirmations) issue(key string, ids []pinned.ID) (token string, expire
 	if c.tokens == nil {
 		c.tokens = map[string]confirmation{}
 	}
-	maps.DeleteFunc(c.tokens, func(_ string, t confirmation) bool { return now.After(t.expires) })
+	maps.DeleteFunc(c.tokens, func(_ string, t confirmation) bool { return !now.Before(t.expires) })
 	c.tokens[token] = confirmation{key, slices.Clone(ids), now.Add(confirmFor)}
 	return token, now.Add(confirmFor)
 }
@@ -64,7 +64,7 @@ func (c *confirmations) take(token, key string, ids []pinned.ID) error {
 	t, ok := c.tokens[token]
 	delete(c.tokens, token)
 	c.mu.Unlock()
-	if !ok || c.clock().After(t.expires) || t.key != key || !slices.Equal(t.ids, ids) {
+	if !ok || !c.clock().Before(t.expires) || t.key != key || !slices.Equal(t.ids, ids) {
 		return chatError{"conflict", staleConfirm}
 	}
 	return nil

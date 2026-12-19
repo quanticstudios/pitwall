@@ -1865,6 +1865,7 @@ func (d *Daemon) addProject(ctx context.Context, m proto.AddProject) error {
 	if kind == model.ProjectFolder {
 		d.st.Workspaces = append(d.st.Workspaces, model.Workspace{
 			ID: newID(), SessionID: session, ProjectID: p.ID, Name: p.Name, Path: root, RepoRoot: root, UpdatedAt: time.Now(),
+			Origin: originOf(ctx), // no Trust: a folder project is no repo top (B2)
 		})
 	}
 	d.changed()
@@ -1970,7 +1971,8 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 		}
 		owned = p.Root
 	}
-	root := d.repoRoot(ctx, path)
+	gitTop := d.gitRoot(ctx, path)
+	root := cmp.Or(gitTop, path)
 	if namedAgent != nil {
 		if err = d.finalizeNamedAgent(namedAgent, path, &m); err != nil {
 			if owned != "" {
@@ -1989,7 +1991,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	}
 
 	failedStart := false
-	top := repoTop(path, root) // its file reads stay off d.mu
+	top := repoTop(path, gitTop) // its file reads stay off d.mu
 	d.mu.Lock()
 	defer func() {
 		users := d.st.WorktreeUsers(path, "")

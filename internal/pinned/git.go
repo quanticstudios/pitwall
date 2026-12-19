@@ -56,6 +56,9 @@ func Trust(dir string) (Repo, error) {
 // git folders r recorded: refused, with the reason, if not.
 func (r Repo) Open() (*os.Root, error) {
 	root, id, err := Open(r.Path)
+	if isCode(err, "unsupported") {
+		return nil, err // a capability missing here, not a folder that changed
+	}
 	if err != nil {
 		return nil, errors.Join(errorf("refused", "%s is not the folder this tab was trusted with", r.Path), err)
 	}
@@ -85,7 +88,9 @@ func (r Repo) Verify() error {
 // GitDirID, and whose admin folder's commondir reaches CommonDirID.
 func CheckGitDir(root *os.Root, r Repo) error {
 	got := Repo{Path: r.Path}
-	if err := gitDirs(root, &got, false); err != nil {
+	if err := gitDirs(root, &got, false); isCode(err, "unsupported") {
+		return err
+	} else if err != nil {
 		return errors.Join(errGitDir, err)
 	}
 	// why: git runs on the stored paths; the walk above has no links, so equal paths make those the folders whose IDs matched.
@@ -108,6 +113,10 @@ func gitDirs(root *os.Root, r *Repo, resolve bool) error {
 	}
 	switch fi.Mode().Type() {
 	case fs.ModeDir:
+		want, err := idIn(root, ".git")
+		if err != nil {
+			return walkError(filepath.Join(r.Path, ".git"), ".git", err)
+		}
 		gd, err := root.OpenRoot(".git")
 		if err != nil {
 			return walkError(filepath.Join(r.Path, ".git"), ".git", err)
@@ -118,7 +127,7 @@ func gitDirs(root *os.Root, r *Repo, resolve bool) error {
 			return err
 		}
 		// why: OpenRoot follows a link that stays in root; a swap after the Lstat shows here.
-		if st, err := gd.Stat("."); err != nil || !os.SameFile(fi, st) {
+		if r.GitDirID != want || !plain(gd) {
 			return changed(r.GitDir)
 		}
 		r.CommonDir, r.CommonDirID = r.GitDir, r.GitDirID
@@ -146,9 +155,8 @@ func gitDirs(root *os.Root, r *Repo, resolve bool) error {
 	r.GitDirID = id
 	cfi, err := admin.Lstat("commondir")
 	if errors.Is(err, fs.ErrNotExist) {
-		// A submodule's gitfile: its git folder is its own common dir.
-		r.CommonDir, r.CommonDirID = r.GitDir, r.GitDirID
-		return nil
+		// A submodule's gitfile, whose git folder is its own common dir: not one of B2's two layouts.
+		return errorf("refused", "%s is not a linked worktree's admin folder: it has no commondir", r.GitDir)
 	}
 	if err != nil {
 		return walkError(filepath.Join(r.GitDir, "commondir"), "commondir", err)
@@ -159,6 +167,9 @@ func gitDirs(root *os.Root, r *Repo, resolve bool) error {
 	}
 	if r.CommonDir, err = absPath(r.GitDir, common, resolve); err != nil {
 		return err
+	}
+	if filepath.Dir(r.GitDir) != filepath.Join(r.CommonDir, "worktrees") {
+		return errorf("refused", "%s is not a linked worktree's admin folder: it is not in %s", r.GitDir, filepath.Join(r.CommonDir, "worktrees"))
 	}
 	cr, cid, err := Open(r.CommonDir)
 	if err != nil {
@@ -175,6 +186,10 @@ func readGitFile(root *os.Root, name string, fi fs.FileInfo) (string, error) {
 	if fi.Mode().Type() != 0 {
 		return "", notFolder(name, name, fi.Mode())
 	}
+	want, err := idIn(root, name)
+	if err != nil {
+		return "", walkError(name, name, err)
+	}
 	// why: a FIFO swapped in after the Lstat would block a plain open, under the daemon's lock.
 	f, err := root.OpenFile(name, os.O_RDONLY|nonblock, 0)
 	if err != nil {
@@ -182,7 +197,10 @@ func readGitFile(root *os.Root, name string, fi fs.FileInfo) (string, error) {
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !os.SameFile(fi, st) || !st.Mode().IsRegular() {
+	if err != nil || !st.Mode().IsRegular() {
+		return "", changed(name)
+	}
+	if got, err := IDOf(f); err != nil || got != want {
 		return "", changed(name)
 	}
 	// why: a second name could be rewritten where pitwall does not look.
@@ -217,11 +235,33 @@ func absPath(base, p string, resolve bool) (string, error) {
 	return p, nil
 }
 
+// Check is Git's check before and after git: the folder root holds is r's
+// top, and r's stored paths, which git is given, still walk to r's
+// folders. Checking .git through root alone would pass a top moved away
+// and replaced at its path. Run it before any other git for r, such as a
+// config read.
+func (r Repo) Check(root *os.Root) error {
+	if id, err := RootID(root); err != nil || id != r.ID {
+		return errorf("refused", "%s is not the folder this tab was trusted with", r.Path)
+	}
+	return r.Verify()
+}
+
+// GitEnv is env with git pointed at r's stored folders: GIT_DIR,
+// GIT_COMMON_DIR and GIT_WORK_TREE, which beat a planted core.worktree,
+// and GIT_CEILING_DIRECTORIES at the top's parent. Variables that would
+// point git elsewhere are dropped.
+func (r Repo) GitEnv(env []string) []string {
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains([]string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"}, name)
+	})
+	return append(env, "GIT_DIR="+r.GitDir, "GIT_COMMON_DIR="+r.CommonDir, "GIT_WORK_TREE="+r.Path, "GIT_CEILING_DIRECTORIES="+filepath.Dir(r.Path))
+}
+
 // Git returns git with args, to run in the repo top root holds, which must
-// be r's (Repo.Open). Before it starts, CheckGitDir; it sets GIT_DIR,
-// GIT_COMMON_DIR and GIT_WORK_TREE to r's resolved paths, which beat a
-// planted core.worktree, and GIT_CEILING_DIRECTORIES to the top's parent,
-// so no discovery climbs out. After git exits it checks again, and a
+// be r's (Repo.Open). Before it starts, Check; GitEnv points it at r's
+// resolved paths, so no discovery climbs out. After git exits it checks again, and a
 // different answer turns a success into conflict: that is a diagnostic,
 // it sees a swap still in place, not one undone in time.
 //
@@ -232,7 +272,7 @@ func Git(ctx context.Context, root *os.Root, r Repo, env []string, args ...strin
 	if env == nil {
 		return failed(errorf("invalid", "pinned.Git needs the guard's environment: run it through gitstat.PinnedGit"))
 	}
-	if err := CheckGitDir(root, r); err != nil {
+	if err := r.Check(root); err != nil {
 		return failed(err)
 	}
 	dir, err := root.Open(".")
@@ -245,13 +285,9 @@ func Git(ctx context.Context, root *os.Root, r Repo, env []string, args ...strin
 		cmd.done()
 		return cmd
 	}
-	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains([]string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"}, name)
-	})
-	cmd.Env = append(env, "GIT_DIR="+r.GitDir, "GIT_COMMON_DIR="+r.CommonDir, "GIT_WORK_TREE="+r.Path, "GIT_CEILING_DIRECTORIES="+filepath.Dir(r.Path))
+	cmd.Env = r.GitEnv(env)
 	cmd.after = func(err error) error {
-		if err == nil && CheckGitDir(root, r) != nil {
+		if err == nil && r.Check(root) != nil {
 			return errorf("conflict", "the repo's git folder changed while git ran")
 		}
 		return err

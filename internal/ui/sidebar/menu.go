@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -191,9 +192,15 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 }
 
 // offersAllowWeb is whether ws's menu has Allow web access: a repo top's
-// tab the daemon does not trust for web access.
+// tab, a chat's included, the daemon does not trust for web access. The
+// daemon decides whether the folder is the top; this only hides the item
+// in a folder below it.
+//
+// shortcut: equal last names stand for "the top through a symlink"
+// (RepoRoot is git's resolved path); a subfolder named as its repo still
+// shows the item and the daemon refuses it with the reason.
 func (s *Sidebar) offersAllowWeb(ws model.Workspace) bool {
-	return s.AllowWeb && ws.Trust == nil && ws.Chat == "" && ws.Path != "" && ws.Path == ws.RepoRoot
+	return s.AllowWeb && ws.Trust == nil && ws.Path != "" && ws.RepoRoot != "" && filepath.Base(ws.Path) == filepath.Base(ws.RepoRoot)
 }
 
 // flyRow is one entry of a menu's flyout.
