@@ -283,6 +283,7 @@ func TestRejects(t *testing.T) {
 		{"searchChats limit past 100", `{"type": "searchChats", "id": "1", "query": "q", "limit": 101}`, `above 100`},
 		{"findInChat without query", `{"type": "findInChat", "id": "1", "sessionId": "s"}`, `missing "query"`},
 		{"failed result without code", `{"type": "result", "id": "1", "ok": false}`, `missing "code"`},
+		{"warning not text", `{"type": "result", "id": "1", "ok": true, "warning": 3}`, `is not string`},
 		{"seq 0", delta(`"seq": 0, "type": "input.resolve", "requestId": "r"`), `below 1`},
 		{"fractional seq", delta(`"seq": 1.5, "type": "input.resolve", "requestId": "r"`), `is not integer`},
 		{"unknown delta type", delta(`"seq": 2, "type": "item.remove", "itemId": "i"`), `not one of`},
@@ -437,6 +438,7 @@ func TestSchemaLiveFields(t *testing.T) {
 		`{"type": "updateQueue", "id": "2", "sessionId": "s", "action": "now", "messageId": "m1"}`,
 		`{"type": "updateQueue", "id": "3", "sessionId": "s", "action": "separate", "messageId": "m1"}`,
 		`{"type": "updateQueue", "id": "4", "sessionId": "s", "action": "together", "messageId": "m1"}`,
+		`{"type": "result", "id": "5", "ok": true, "warning": "the trash was not flushed; pitwall finishes it at the next start"}`,
 	} {
 		var v any
 		if err := json.Unmarshal([]byte(frame), &v); err != nil {

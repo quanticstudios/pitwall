@@ -59,6 +59,9 @@ type CloseTab struct{ WorkspaceID string }
 // CloseDoneWorkers closes the finished children of a parent tab.
 type CloseDoneWorkers struct{ WorkspaceID string }
 
+// AllowWebAccess trusts a tab's repo for web access (proto.AllowWebAccess).
+type AllowWebAccess struct{ WorkspaceID string }
+
 // SetTabOptions pins or unpins a tab and sets its color id, "" for none.
 type SetTabOptions struct {
 	WorkspaceID string

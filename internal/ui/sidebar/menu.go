@@ -127,6 +127,13 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 			entries = append(entries, menuEntry{c: &s.menuItem[actPR], icon: icGitPullRequest, text: "Create pull request", off: pr != "", hint: pr})
 		}
 		entries = append(entries, s.opinionEntries(v, ws)...)
+		if s.offersAllowWeb(ws) {
+			e := menuEntry{c: &s.menuItem[actAllowWeb], icon: icExternal, text: "Allow web access"}
+			if ws.TrustLost != "" {
+				e.hint = "folder changed"
+			}
+			entries = append(entries, e)
+		}
 	}
 	if e, ok := s.councilEntry(ws, !git); ok {
 		entries = append(entries, e)
@@ -181,6 +188,12 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 		rows = append(rows, flyRow{c: c, icon: projectIcon(g.Icon), iconCol: th.ProjectColor(g.Color), text: g.Name})
 	}
 	s.flyout(gtx, th, anchor, at, tops[move], rows)
+}
+
+// offersAllowWeb is whether ws's menu has Allow web access: a repo top's
+// tab the daemon does not trust for web access.
+func (s *Sidebar) offersAllowWeb(ws model.Workspace) bool {
+	return s.AllowWeb && ws.Trust == nil && ws.Chat == "" && ws.Path != "" && ws.Path == ws.RepoRoot
 }
 
 // flyRow is one entry of a menu's flyout.

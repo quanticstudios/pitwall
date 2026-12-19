@@ -1650,6 +1650,10 @@
         "message": {
           "type": "string"
         },
+        "warning": {
+          "type": "string",
+          "description": "With ok true: the change happened, and something after its commit point (a cleanup, a flush, a follow-up step) did not; pitwall finishes it at its next start."
+        },
         "data": {
           "type": "object",
           "required": [],

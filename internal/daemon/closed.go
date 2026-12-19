@@ -181,6 +181,7 @@ func (d *Daemon) reopenTab(ctx context.Context, m proto.ReopenTab) error {
 	}
 	w.Tabs = []model.Tab{{ID: newID(), Layout: &layout.Node{Pane: p.ID}}}
 	w.ActiveTab = w.Tabs[0].ID
+	recheck(&w) // as a start does: the folder may have changed while the tab was closed
 	d.st.Workspaces = append(d.st.Workspaces, w)
 	d.st.Panes = append(d.st.Panes, p)
 	if err := d.restorePane(p, nil); err != nil {

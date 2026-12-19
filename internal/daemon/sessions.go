@@ -171,6 +171,7 @@ func (d *Daemon) addSession(ctx context.Context, m proto.NewSession, after strin
 		d.st.Sessions = d.st.Sessions[:sessions] // drop one made for this tab
 		return err
 	}
+	d.trustNew(ctx, &w, w.WorktreeRoot != "") // a chat's worktree comes through prep
 	d.st.Workspaces = slices.Insert(d.st.Workspaces, at, w)
 	d.rememberStart(w, m.ParentPane)
 	if after != "" && m.GroupID == "" {

@@ -11,6 +11,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/pinned"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -215,5 +216,28 @@ func TestCloseFinishedWorkersMenu(t *testing.T) {
 	events := h.frame()
 	if !slices.ContainsFunc(events, func(e Event) bool { v, ok := e.(CloseDoneWorkers); return ok && v.WorkspaceID == "o" }) {
 		t.Fatalf("menu click sent %v", events)
+	}
+}
+
+// TestAllowWebAccessMenu: a repo tab with no trust offers Allow web
+// access, which sends the event; a trusted tab and a chat's do not.
+func TestAllowWebAccessMenu(t *testing.T) {
+	h := newWorkersHarness(t, false, true)
+	h.st.Workspaces[1].Path, h.st.Workspaces[1].RepoRoot = "/r", "/r"
+	h.st.Stats = map[string]model.BranchStats{"x": {}}
+	h.s.AllowWeb = true
+	h.s.menuWS = "x"
+	h.frame()
+	h.s.menuItem[actAllowWeb].Click()
+	events := h.frame()
+	if !slices.ContainsFunc(events, func(e Event) bool { v, ok := e.(AllowWebAccess); return ok && v.WorkspaceID == "x" }) {
+		t.Fatalf("menu click sent %v", events)
+	}
+	h.st.Workspaces[1].Trust = &pinned.Repo{Path: "/r"}
+	h.s.menuWS = "x"
+	h.frame()
+	h.s.menuItem[actAllowWeb].Click()
+	if events := h.frame(); slices.ContainsFunc(events, func(e Event) bool { _, ok := e.(AllowWebAccess); return ok }) {
+		t.Fatalf("a trusted tab offered Allow web access: %v", events)
 	}
 }

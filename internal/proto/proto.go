@@ -390,7 +390,21 @@ const Version = 18
 // Level 150 added WorktreeQuery.Move, WorktreeInfo.Others,
 // MoveToWorktree.Changed and Previewed, and ChatResult.Source
 // (MovePreviewLevel).
-const Level = 150
+//
+// Level 151 added AllowWebAccess and model.Workspace.Origin, Trust and
+// TrustLost (TrustLevel, ENG-3894).
+const Level = 151
+
+// TrustLevel added AllowWebAccess.
+const TrustLevel = 151
+
+// AllowWebAccess trusts tab WorkspaceID's folder for web access as a new
+// local tab's: the tab menu's Allow web access, the only way back after a
+// start dropped the tab's Trust. The daemon takes it only from the local
+// socket.
+type AllowWebAccess struct {
+	WorkspaceID string
+}
 
 // MovePreviewLevel added WorktreeQuery.Move and WorktreeInfo.Others: what
 // a MoveToWorktree would carry, for its confirmation; MoveToWorktree's
@@ -789,6 +803,8 @@ func Since(msg any) int {
 		return SkillshareLevel
 	case CloseDoneWorkers:
 		return CloseDoneWorkersLevel
+	case AllowWebAccess:
+		return TrustLevel
 	case NewSession:
 		if m.ID != "" || m.ParentTab != "" {
 			return RemoteWorkerLevel
@@ -1830,6 +1846,7 @@ var Messages = []any{
 	SessionLink{}, SessionOrder{},
 	MonitorWatch{}, MonitorSample{},
 	CloseDoneWorkers{},
+	AllowWebAccess{},
 	Skillshare{}, SkillshareResult{},
 	SetOrigin{},
 	RemoteWorkers{}, Reparent{},

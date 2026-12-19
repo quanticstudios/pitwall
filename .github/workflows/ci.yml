@@ -321,7 +321,7 @@ jobs:
           go build ./...
           go vet ./...
           go test gioui.org/app
-          go test ./internal/agent ./internal/pane ./internal/model ./internal/layout ./internal/input
+          go test ./internal/agent ./internal/pane ./internal/model ./internal/layout ./internal/input ./internal/pinned ./internal/childproc
           sh scripts/get_test.sh
       - name: Release drill
         if: matrix.shard == 'drill'

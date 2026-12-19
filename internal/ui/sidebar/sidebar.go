@@ -42,7 +42,9 @@ type Sidebar struct {
 	RemoteDevProxyPort int // local dev proxy port forwarding remote tabs; zero hides remote port links
 	// Forks is whether the daemon supports terminal forks.
 	CloseDoneWorkers bool
-	Forks            bool
+	// AllowWeb is whether the daemon takes Allow web access.
+	AllowWeb bool
+	Forks    bool
 	// Recap is whether the daemon takes Restart from recap.
 	Recap bool
 	// Moves is whether the daemon takes Move to worktree with its preview.
@@ -389,6 +391,7 @@ const (
 	actSidebar
 	actRecap
 	actMoveWorktree
+	actAllowWeb
 	actCount
 )
 

@@ -21,3 +21,7 @@ func ownGroup(cmd *exec.Cmd) {
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 }
+
+func start(cmd *exec.Cmd) (func(), error) {
+	return func() {}, cmd.Start()
+}

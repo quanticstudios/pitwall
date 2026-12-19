@@ -2834,6 +2834,18 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 A client treats a code it does not know as a failure with `message` to
 show.
 
+A command that changes something has one commit point, named in its
+section. A failure or a cancel before it undoes what the command did and
+answers a code. After it the answer is `ok: true`, a cancel is ignored,
+and a step left undone, such as a cleanup or a flush, adds a `warning`
+for a person; pitwall finishes that step at its next start. So a client
+never sees a code for a change that happened, nor `ok` for one that did
+not. A client that does not know `warning` loses nothing but the note.
+
+```json
+{"type": "result", "id": "7", "ok": true, "warning": "the trash was not emptied: pitwall empties it at its next start", "data": {}}
+```
+
 `error` is for a frame the server cannot tie to a command: not JSON, or no
 `id`. The connection stays open.
 

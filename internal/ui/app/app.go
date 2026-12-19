@@ -839,6 +839,7 @@ func (u *ui) layout(gtx gl.Context) {
 	u.sidebar.TabSidebar = u.nav.sidebarTabs
 	u.sidebar.GroupSidebar = u.nav.sidebarFolders
 	u.sidebar.CloseDoneWorkers = u.link().Level >= proto.CloseDoneWorkersLevel
+	u.sidebar.AllowWeb = u.link().Level >= proto.TrustLevel
 	u.sidebar.Forks = u.link().Level >= proto.ForkLevel
 	u.sidebar.Recap = u.link().Level >= proto.CacheRecapLevel
 	u.sidebar.Moves = u.canMove()
@@ -1380,6 +1381,8 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.send(proto.MoveGroup{GroupID: e.GroupID, Before: e.Before})
 	case sidebar.CloseDoneWorkers:
 		u.send(proto.CloseDoneWorkers{WorkspaceID: e.WorkspaceID})
+	case sidebar.AllowWebAccess:
+		u.send(proto.AllowWebAccess{WorkspaceID: e.WorkspaceID})
 	case sidebar.CloseTab:
 		u.sendOrAsk(st, proto.CloseTab{WorkspaceID: e.WorkspaceID})
 	case sidebar.Peek:

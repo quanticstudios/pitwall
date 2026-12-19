@@ -327,6 +327,10 @@ func (s *Sidebar) update(gtx layout.Context, v *view) {
 			s.events = append(s.events, NewTab{After: id})
 			s.closeMenus()
 		}
+		if s.menuItem[actAllowWeb].Clicked(gtx) && v.st.Workspace(id) != nil && s.offersAllowWeb(*v.st.Workspace(id)) {
+			s.events = append(s.events, AllowWebAccess{WorkspaceID: id})
+			s.closeMenus()
+		}
 		if s.menuItem[actCloseDoneWorkers].Clicked(gtx) && hasFinishedWorkers(v.st, id) {
 			s.events = append(s.events, CloseDoneWorkers{WorkspaceID: id})
 			s.closeMenus()
