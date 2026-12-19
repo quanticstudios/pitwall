@@ -10,9 +10,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// fileRenameInfo is FILE_RENAME_INFO with a one-character name; the name
-// runs on past the struct.
-type fileRenameInfo struct {
+// fileRenameInformation is FILE_RENAME_INFORMATION with a one-character
+// name; the name runs on past the struct.
+type fileRenameInformation struct {
 	ReplaceIfExists uint32 // a BOOLEAN in a DWORD-sized union
 	RootDirectory   windows.Handle
 	FileNameLength  uint32
@@ -61,12 +61,19 @@ func renameOnce(from *os.File, name string, to *os.File, newName string) (inUse 
 		return false, err
 	}
 	n = n[:len(n)-1]
-	buf := make([]byte, unsafe.Offsetof(fileRenameInfo{}.FileName)+uintptr(len(n))*2+2)
-	info := (*fileRenameInfo)(unsafe.Pointer(&buf[0]))
+	buf := make([]byte, unsafe.Offsetof(fileRenameInformation{}.FileName)+uintptr(len(n))*2+2)
+	info := (*fileRenameInformation)(unsafe.Pointer(&buf[0]))
 	info.RootDirectory = windows.Handle(to.Fd())
 	info.FileNameLength = uint32(len(n) * 2)
 	copy(unsafe.Slice(&info.FileName[0], len(n)), n)
-	err = windows.SetFileInformationByHandle(h, windows.FileRenameInfo, &buf[0], uint32(len(buf)))
+	// why: not SetFileInformationByHandle, which turns the name into a DOS
+	// path under the current folder, so a name relative to RootDirectory
+	// fails with ERROR_INVALID_PARAMETER. os.Root's rename calls this too.
+	var iosb windows.IO_STATUS_BLOCK
+	err = windows.NtSetInformationFile(h, &iosb, &buf[0], uint32(len(buf)), windows.FileRenameInformation)
+	if st, ok := err.(windows.NTStatus); ok {
+		err = st.Errno()
+	}
 	switch {
 	case err == nil:
 		return false, nil

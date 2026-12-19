@@ -126,10 +126,22 @@ func TestPinnedIrregular(t *testing.T) {
 func TestPinnedShareMode(t *testing.T) {
 	dir := tempDir(t)
 	mkdir(t, filepath.Join(dir, "up", "work"))
-	d := openDir(t, filepath.Join(dir, "up", "work"))
+	root, _, err := Open(filepath.Join(dir, "up", "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := root.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cmd := Command(ctx, d, "powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 30")
+	// why: Windows refuses to rename a folder while any handle is open
+	// inside it, so the test's own handles would hold "up" for the whole
+	// test; from here only Command's chain and the child hold it.
+	d.Close()
+	root.Close()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

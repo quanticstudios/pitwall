@@ -74,7 +74,8 @@ func TestTrustMainCheckout(t *testing.T) {
 	if r.Path != repo || r.GitDir != filepath.Join(repo, ".git") || r.CommonDir != r.GitDir || r.GitDirID != r.CommonDirID || r.ID.IsZero() {
 		t.Fatalf("Trust = %+v", r)
 	}
-	if out, err := runGit(t, r, "rev-parse", "--show-toplevel"); err != nil || out != repo {
+	// Git for Windows prints the top level with forward slashes.
+	if out, err := runGit(t, r, "rev-parse", "--show-toplevel"); err != nil || filepath.FromSlash(out) != repo {
 		t.Fatalf("rev-parse = %q, %v", out, err)
 	}
 }
@@ -274,7 +275,7 @@ func TestPinnedCoreWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitT(t, repo, "config", "core.worktree", other)
-	if out, err := runGit(t, r, "rev-parse", "--show-toplevel"); err != nil || out != repo {
+	if out, err := runGit(t, r, "rev-parse", "--show-toplevel"); err != nil || filepath.FromSlash(out) != repo {
 		t.Fatalf("rev-parse = %q, %v, want %s", out, err, repo)
 	}
 	if out, err := runGit(t, r, "ls-files"); err != nil || out != "a.txt" {
