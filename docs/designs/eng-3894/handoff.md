@@ -2,8 +2,10 @@
 
 ENG-3860. Refused at `internal/web/worktree.go:47`. The last served code
 is `ExportHandoff` in `internal/gitstat/handoff.go` at `9f19495f` and
-`ApplyHandoff` at `aca1eb98`. Revised after the Opus review: export
-takes ex-1 to ex-3 and ships alone; apply stays refused (ap-1 to ap-7).
+`ApplyHandoff` at `aca1eb98`. Revised after the Opus review (export
+ex-1 to ex-3 and ships alone; apply stays refused, ap-1 to ap-7) and the
+Sol review (ho-s1 to ho-s7). Every finding of both is answered in
+[Response to the reviews](#response-to-the-reviews).
 
 ## Threats
 
@@ -41,14 +43,15 @@ takes ex-1 to ex-3 and ships alone; apply stays refused (ap-1 to ap-7).
    - `git ls-files -z --cached --others --exclude-standard` lists the
      names; it runs no program with `core.fsmonitor=false`.
    - Each name is opened through the handle walk of fs.md (the same
-     element rules). A regular file is read through its handle and its
-     blob ID computed in Go (`blob <size>\0` plus the bytes, hashed with
-     the repo's object format). A symlink's blob is its target, read with
+     element rules). A regular file is read through its handle, turned
+     into git's form as "What a handoff carries" says, and its blob ID
+     computed in Go (`blob <size>\0` plus those bytes, hashed with the
+     repo's object format). A symlink's blob is its target, read with
      `Root.Readlink`. A gitlink keeps HEAD's entry. A name that fails to
      open is left out, as a deletion if HEAD has it.
    - Only blobs that differ from HEAD's entry (`ls-tree -r -z HEAD`) are
      written, each with `git hash-object -w --no-filters --stdin` fed from
-     the bytes already read. Bytes count against the export limit as they
+     the bytes already converted. Bytes count against the export limit as they
      are read, so a huge untracked file stops the export at the limit.
    - A private index under the daemon's temp folder: `read-tree HEAD`,
      then `update-index --index-info` with one line per changed, new or
@@ -60,7 +63,88 @@ takes ex-1 to ex-3 and ships alone; apply stays refused (ap-1 to ap-7).
 5. Output limit: a writer type with its own `[]byte` field and a `Write`
    method, no embedded buffer, so `io.Copy` cannot bypass it. Past the
    limit it cancels the git command's context, which kills git, and
-   returns `ErrHandoffSize` (H5).
+   returns `ErrHandoffSize` (H5). Exactly the limit is accepted; one byte
+   more is `ErrHandoffSize`.
+6. Cancellation. When the connection closes, the context kills git, the
+   private index and the bundle file are removed through the temp
+   folder's handle, every handle closes (README B8), and nothing is sent.
+   Export writes nothing in the repo but blobs from step 4, which are
+   unreferenced objects git's own gc drops; the checkout, the real index
+   and every ref are as they were, on success and on failure.
+
+### What a handoff carries (Sol ho-s1)
+
+The handoff gains `format: 1` and `objectFormat` (`sha1` or `sha256`). A
+handoff without `format` is the one `9f19495f` made and means the same.
+A reader refuses a `format` it does not know.
+
+The patch carries git's own bytes, the bytes `git add` would store, not
+the bytes on this machine's disk. So it applies the same on Linux, macOS
+and Windows, and the receiving side's checkout turns them into its own
+platform's form. Export reads raw bytes through handles and turns them
+into git's form itself, without running a program:
+
+- Line endings. Pitwall applies git's end-of-line rules on the way in
+  (`convert.c`, `crlf_to_git`): `core.autocrlf`, `core.eol` and the
+  `text` and `eol` attributes, `text=auto`'s binary detection (a NUL in
+  the first 8000 bytes, or a lone CR), and git's rule that a file whose
+  blob in HEAD already holds a CR is not converted. Attributes come from
+  `git check-attr -z --stdin text eol filter ident working-tree-encoding`
+  pinned in the root handle, which runs no program. `TestExportEOLMatchesGitAdd`
+  checks pitwall's blob against `git hash-object --path` in a scratch
+  repo for every case. Git for Windows sets `core.autocrlf=true` by
+  default, so this is the common case there, not an edge.
+- Conversions pitwall does not do: a changed path whose attributes set
+  `filter`, `ident` or `working-tree-encoding` answers `unsupported` with
+  the paths, "git would convert these files with a program or an
+  encoding pitwall does not run". The attributes are read once, so an
+  agent that changes them during the export only changes how its own
+  bytes are labelled: no program runs either way (B7).
+- Modes. With `core.filemode=true` the executable bit comes from the
+  file's `fstat`: 100755 or 100644. With `core.filemode=false` (Windows
+  by default) a path keeps HEAD's mode, and a new file is 100644.
+- Symlinks. With `core.symlinks=true` a symlink's blob is its target from
+  `Root.Readlink`. With `core.symlinks=false` (Windows without the
+  right), a regular file at a path HEAD has as 120000 is read as the
+  target, which is what git checked out there, and keeps mode 120000.
+- Names. The names git lists, as git stores them: UTF-8, NFC on macOS
+  where `core.precomposeunicode` is on by default. A name that is not
+  valid UTF-8, or on Windows has an unpaired surrogate, is left out and
+  listed in `skipped`. On a case-insensitive volume, two index names that
+  open the same file (equal `pinned.ID`) answer `unsupported` with both
+  names, since one file cannot carry two contents.
+- Gitlinks keep HEAD's entry. A submodule's own changes are not carried;
+  the result lists the submodules.
+
+### Snapshot or capture (Sol ho-s2)
+
+A handoff is a per-file capture of a tree that may be changing, not a
+snapshot of the whole tree at one moment. What it does promise:
+
+- HEAD is read once, as H, at the start. The bundle, the private index
+  and the patch are all relative to H. After the export, HEAD is read
+  again; a different commit answers `conflict`, "HEAD moved during the
+  export".
+- Each file is read once, through one handle. Its size and modification
+  time from `fstat` before and after the read must match; a mismatch
+  reads it once more, and a second mismatch answers `conflict` with the
+  path. A file is never sent torn.
+- Two files changed by one save of the agent's can land on either side
+  of the capture. The result says `capture: "per-file"`, and the docs say
+  to export from an idle chat.
+
+### Repository states (Sol ho-s3)
+
+| State | Export |
+| --- | --- |
+| HEAD on a branch, or detached, at a commit | served |
+| HEAD unborn (no commit yet) | `invalid`, "the repo has no commits" |
+| A merge, rebase, cherry-pick, revert or bisect in progress (`MERGE_HEAD`, `rebase-merge/`, `rebase-apply/`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`, looked up through the git folder's handle) | `unsupported`, "finish the <operation> first": a patch cannot carry it |
+| Unmerged index entries (`ls-files -u` not empty) | `unsupported`, same reason |
+| Sparse checkout: `skip-worktree` entries (`ls-files -t` tag `S`) | served; those paths keep HEAD's entry, they are not deletions |
+| A shallow repo whose base is outside its history | `ErrHandoffSize` or `unsupported`, "the repo is shallow; push the branch first" |
+| Submodules | served; gitlinks keep HEAD's entry (above) |
+| `sha256` object format | served; `objectFormat` says so |
 
 ## applyHandoff
 
@@ -184,9 +268,20 @@ Before this design comes back for review:
 
 ## Operating systems
 
-Same steps everywhere. On Windows the root and `.worktrees` handles are
-held for the whole apply, so those folders cannot be renamed during step 6
-at all. Symlinks follow `core.symlinks` as above.
+Export (Sol ho-s4). The steps are the same everywhere; what differs is
+what the disk holds, and "What a handoff carries" turns it into git's
+form. Export enters `welcome.capabilities` on an OS once its row passes
+in a gating job.
+
+| OS | Tested in CI | Behaviour that differs |
+| --- | --- | --- |
+| Linux | ext4 | Executable bit from `fstat`; symlinks read as links. |
+| macOS | APFS case-insensitive and a case-sensitive image | NFC names from `core.precomposeunicode`; an NFD name on disk is found under its NFC spelling. Two index names differing in case open one file on the default volume and answer `unsupported`; on the case-sensitive image they are two files. |
+| Windows | NTFS and ReFS | `core.filemode=false`: HEAD's modes kept, new files 100644, so a new script cannot be marked executable from Windows. `core.autocrlf=true`: CRLF turned back into LF as git would. `core.symlinks=false`: link files read as targets. Names round-trip as UTF-8. B3's held handle chain and job object as everywhere. |
+
+Apply, if it comes back: on Windows the root and `.worktrees` handles
+are held for the whole apply, so those folders cannot be renamed during
+step 6. Symlinks follow `core.symlinks` as above.
 
 ## What stays refused
 
@@ -224,3 +319,46 @@ initialization. Export ships alone (Opus ap-7).
 | `TestExportCapCopy`: a bundle over the limit through `io.Copy`; `ErrHandoffSize` and the buffer never exceeds the limit | H5 | l3 recheck2 #4 |
 | `TestExportIndexNotByPath`: `.git/index` replaced with a symlink to a large file, then a FIFO; the export is unaffected | H6 | new |
 | `TestHandoffProviders`: a round trip for each provider the exporter emits validates against the schema | H7 | l3 recheck #6 |
+| `TestExportFixtureKinds`: a binary file, an executable file, a symlink, a new file, a deleted file and a gitlink; the patch applied with `git apply --cached` on the bundle's commit gives the tree `git add -A` gives in a scratch copy | format | Sol ho-s5 |
+| `TestExportEOLMatchesGitAdd`: `core.autocrlf` true, input and false; `text=auto`, `eol=crlf`, `-text`; a binary file with CR; a HEAD blob that already holds CR; pitwall's blob equals `git hash-object --path` for each | format | Sol ho-s1, ho-s4 |
+| `TestExportRefusesConversions`: a changed path with `filter=lfs`, then `ident`, then `working-tree-encoding=UTF-16`; `unsupported` with the path; no program runs | format | Sol ho-s1 |
+| `TestExportModes`: with `core.filemode` true and false; `TestExportSymlinksOff`: `core.symlinks=false` and a link file | format | Sol ho-s4 |
+| `TestExportRoundTrip`: the same fixture exported in the Linux, macOS and Windows gating jobs gives one tree ID, checked in as the expected value | format | Sol ho-s5 |
+| `TestExportEmptyRepo` (`invalid`), `TestExportNoBase` (whole history over the limit: `ErrHandoffSize`), `TestExportInProgress` (merge, rebase, cherry-pick), `TestExportUnmerged`, `TestExportShallowNoBase`, `TestExportSparse` | states | Sol ho-s3, ho-s5 |
+| `TestExportSizeBoundary`: a bundle plus patch of exactly the limit is sent; one byte more is `ErrHandoffSize` | limit | Sol ho-s5 |
+| `TestExportCancel`: the connection closes during `bundle create`, then during hashing; git is gone, the temp files are gone, the handle count is back | cancel | Sol ho-s5 |
+| `TestExportLeavesCheckout`: `.git/index`, `HEAD`, every ref and every work-tree file are byte-identical before and after, on success and on each failure above | state | Sol ho-s5 |
+| `TestExportTornFile`: a file rewritten in place during the read is read again; rewritten twice, `conflict` with its path | capture | Sol ho-s2 |
+| `TestExportHeadMoved`: a commit lands during the export; `conflict` | capture | Sol ho-s2 |
+| `TestExportCaseCollision` (macOS runner disk, NTFS): `A` and `a` in the index; `unsupported` with both | names | Sol ho-s4 |
+| `TestExportFormatField`: `format: 1` and `objectFormat` are present; a reader given `format: 2` refuses | format | Sol ho-s1 |
+| `TestRefusedCommandsAbsent` (README): `applyHandoff` is absent from `welcome.capabilities` on every OS | refused | Sol ho-s6 |
+
+## Response to the reviews
+
+### Opus review (`eng-3894-opus-design-review.md`, at `37799600`)
+
+| # | Finding | Outcome | Change |
+| --- | --- | --- | --- |
+| ex-1 | Export follows a redirected git folder | Closed, README A1 | `pinned.Git`; `TestExportGitDirRedirect`. |
+| ex-2 | The filter refusal is check-then-act | Closed | The index is built with `hash-object --no-filters` from handle reads; the filter refusal is dropped for export. |
+| ex-3 | A whole-history bundle hits the cap | Closed | The basis is the merge base with the upstream, else the default branch; with none, `ErrHandoffSize` with "push the branch first". |
+| ap-1 | Path validation for the writer (`verify_path`, fsck) | Kept refused | "What would have to change", items 2 and 3. |
+| ap-2 | Windows reserved names | Kept refused | Item 3. |
+| ap-3 | Step 6's "could make itself" is wrong for a sandboxed agent | Kept refused; wording fixed | Step 6 and item 1. |
+| ap-4 | X1 for the fetch and the admin write | Kept refused | Item 1. |
+| ap-5 | X2 for `update-index --refresh` | Kept refused | Item 5. |
+| ap-6 | Normalization collisions | Kept refused | Items 3 and 4. |
+| ap-7 | Ship export alone | Done | README build plan. |
+
+### Sol review (`eng-3894-sol-design-review.md`, at `df2fd6ee`)
+
+| # | Finding | Outcome | Change |
+| --- | --- | --- | --- |
+| ho-s1 | The format's compatibility contract: raw bytes or platform-converted checkout contents | Closed | "What a handoff carries": git's bytes, `format` and `objectFormat`, git's end-of-line rules applied by pitwall, other conversions refused. |
+| ho-s2 | A consistent snapshot or a best-effort capture | Closed | "Snapshot or capture": per-file capture, HEAD fixed, no torn files. |
+| ho-s3 | Which repository states export supports | Closed | "Repository states". |
+| ho-s4 | Platform section beyond identities: modes, symlinks, normalization and case, line endings, Unicode | Closed; Sol picked over Opus | Opus found nothing beyond X4 and X6. Sol is right that a handoff is a data format read on another OS, so its platform rules are part of the design: OS table. |
+| ho-s5 | Tests: kinds fixture, empty repo and no base, size boundaries and cancel, round trip across OSes, checkout unchanged, apply absent | Closed | The tests above. |
+| ho-s6 | Keep apply refused | Agreed | `TestRefusedCommandsAbsent`. |
+| ho-s7 | Use the shared access and process building blocks | Agreed | No change: B1, B3, B8. |

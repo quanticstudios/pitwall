@@ -3,8 +3,10 @@
 ENG-3861. Refused at `internal/web/projects.go:19`. The last served code is
 `clone` in `internal/web/fs.go`, `fs_pin_linux.go` and
 `internal/gitstat/clone.go` at `bf0525bc`. There it ran on Linux only and
-answered `unsupported` elsewhere. Revised after the Opus review: findings
-cl-1 to cl-4, and X2, X5, X6 through the README's building blocks.
+answered `unsupported` elsewhere. Revised after the Opus review (cl-1 to
+cl-4, and X2, X5, X6 through the README's building blocks) and the Sol
+review (cl-s1 to cl-s8). Every finding of both is answered in
+[Response to the reviews](#response-to-the-reviews).
 
 ## Threats
 
@@ -82,6 +84,56 @@ sandbox could write the same bytes itself, so the clone gives it nothing.
    `Root.RemoveAll` from the parent handle. A name the agent made itself
    never has a record, so the daemon never removes it.
 
+### What a published clone holds (Sol cl-s1)
+
+`git clone` probes the file system it checks out on and writes what it
+found into the new repo's config: `core.filemode`, `core.symlinks`,
+`core.ignorecase` and, on macOS, `core.precomposeunicode`. The clone runs
+in the state folder, which can be another file system than the
+destination. So before publication the daemon probes the destination
+parent through its handle, with temporary files it makes and removes
+there: does a mode change to 0755 stick, does `Root.Symlink` work, does
+`a` open as `A`. It then sets those four keys in the staging repo with
+`git config` pinned in the staging handle, which is private. Both
+publication paths do this; on the rename path the result is the same as
+git's own probe unless the destination folder has per-folder case
+folding (ext4 `chattr +F`, Windows `fsutil` case-sensitive folders).
+
+The rename path moves git's checkout unchanged. The copy path copies:
+
+| Kind | Copied as | Not copied |
+| --- | --- | --- |
+| Folder | `Mkdir` 0755 through the parent handle | ACLs, extended attributes, times |
+| Regular file | `O_CREATE\|O_EXCL`, bytes, then mode 0644 or 0755 from the source's executable bit; on Windows the mode is not kept, as git there does with `core.filemode=false` | extended attributes, times, sparse regions (written out in full) |
+| Symlink | `Root.Symlink` with the same target | nothing; a destination that cannot hold symlinks (the probe above) answers `unsupported`, "this folder's file system cannot hold the repo's symlinks", before the copy starts |
+| Anything else (a FIFO, a socket, a device, a hard link) | refused, the copy fails | git makes none in a fresh clone |
+
+Times are not kept, so the first `git status` in the published repo
+refreshes the index's stat data; git does that on its own. Two names that
+differ only in case collide on a case-insensitive destination: the
+second `O_EXCL` fails, the copy is removed through its handle, and the
+answer is `conflict`, "the repo has names that collide on this folder's
+file system".
+
+### Commit point, cancellation and recovery (Sol cl-s2)
+
+The no-replace rename onto the final name is the commit point (README
+B9). Before it, a cancel (the connection closes) or a failure removes
+what this clone made and answers the error. After it, the clone is
+published: cancellation is ignored, the answer is `ok`, and a failed
+cleanup (the staging folder or the copy record not removed) adds
+`warning` with what was left and that the next start removes it.
+
+| Interrupted in | Left behind | Next start |
+| --- | --- | --- |
+| staging (git running) | `clones/<random>` in the state folder | removed through the state folder's handle |
+| copy path, before the final rename | a copy record and `.pitwall-clone-<random>` in the parent | the record is matched by parent ID and folder ID, and the folder removed (step 5) |
+| after the final rename, before the record is deleted | a record naming a folder that no longer exists | the record is dropped; the published clone is kept |
+| after publication, before the staging folder is gone | `clones/<random>`, now empty or holding nothing of value | removed |
+
+Every step at start is safe to run twice: each removes only what still
+matches its record, and a missing name is success.
+
 ### Git and the network
 
 Kept from `bf0525bc` and `internal/gitstat/clone.go`:
@@ -99,14 +151,25 @@ Kept from `bf0525bc` and `internal/gitstat/clone.go`:
 - ssh (C12). `GIT_SSH_COMMAND` is the person's own command with
   ` -o BatchMode=yes` appended: their global or system `core.sshCommand`
   (B7, never a repo's), else `GIT_SSH_COMMAND` from the daemon's
-  environment, else `ssh`. The review suggested appending because "ssh
-  accepts the last `-o`"; ssh in fact keeps the first value it gets for
-  each option (`ssh_config(5)`). Appending is still right, since it keeps
-  the person's program and arguments, but a command that sets
-  `BatchMode=no` itself wins. That is the person's own setting. The daemon
-  runs in its own session with no controlling terminal (`detach`,
-  `cmd/pitwall/sys_unix.go:33`), so ssh has no tty to prompt on, and the
-  deadline kills it.
+  environment, else `ssh`. The Opus review suggested appending because
+  "ssh accepts the last `-o`"; ssh in fact keeps the first value it gets
+  for each option (`ssh_config(5)`), so a command that sets
+  `BatchMode=no` itself wins. Appending is still right, since it keeps
+  the person's program and arguments.
+- No prompt is a tested outcome, not a flag (Sol cl-s3; where Opus and
+  Sol differ, Sol is picked, because the appended option is exactly what
+  the person's own command can undo). What holds it: the daemon's git
+  has no controlling terminal (Unix: `detach`,
+  `cmd/pitwall/sys_unix.go:33`, puts the daemon in its own session;
+  Windows: the daemon has no console and git starts with
+  `CREATE_NO_WINDOW`), so ssh and git cannot open a tty to prompt on;
+  the askpass variables above are empty; and the deadline kills the
+  process group or job. The supported configurations are the person's
+  own ssh with any `ssh_config`, an ssh agent, and an HTTPS credential
+  helper that honours `credential.interactive=never`. For each, a test
+  shows the clone either succeeds or fails within the deadline with no
+  prompt (`TestCloneNoPromptMatrix`). The residual is a helper that opens
+  a window of its own (C3).
 - stderr drained to the end on every exit; progress frames go through the
   deadline-aware queue (`queueControl` with the clone's context), so the
   end of git never waits on a slow client (C2).
@@ -116,14 +179,18 @@ Kept from `bf0525bc` and `internal/gitstat/clone.go`:
 A credential helper that pops a window anyway stays a residual of C3: it
 is the user's own helper, and the deadline kills it.
 
-## Operating systems
+## Operating systems (Sol cl-s4 to cl-s6)
 
-- Linux, macOS: served once B1, B3, B4 and B7 land.
-- Windows: served once the job object and the handle-relative
-  no-replace rename pass their tests, and the README's manual ReFS and
-  OneDrive runs pass for the destination walk (X4, X6). Until then
-  `gitClone` stays out of `welcome.capabilities` there and answers
-  `unsupported`, as today.
+`gitClone` is in `welcome.capabilities` on an OS only once that OS's row
+passes in a gating CI job (README "Shared acceptance criteria").
+
+| OS | Tested in CI | Behaviour that differs | Fails closed when |
+| --- | --- | --- | --- |
+| Linux | Same-volume publication on ext4; cross-volume publication from the state folder on ext4 to a tmpfs workspace (`EXDEV`, copy path); a bind mount of one file system at two paths in a user namespace (`EXDEV` with equal `st_dev`, C10) | `__exec-in` helper; `renameat2(RENAME_NOREPLACE)` | `EINVAL`/`ENOSYS` from `renameat2`: `unsupported`; no birth time on the destination: `unsupported` |
+| macOS | The runner's APFS and a case-sensitive APFS image; the helper starts git; the executable bit survives both publication paths | `renameatx_np(RENAME_EXCL)` through `x/sys/unix` (already in `go.mod`); no cgo needed | as Linux |
+| Windows | NTFS and a ReFS Dev Drive VHD; job object kills `ssh.exe` and a credential helper started by git; the handle-relative rename; a destination folder another program holds (sharing violation); symlinks with and without Developer Mode; case-insensitive collisions | Job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so descendants die even if the daemon dies; `SetFileInformationByHandle(FileRenameInfo)`; symlinks need `SeCreateSymbolicLinkPrivilege` or Developer Mode | no symlink right and the repo has symlinks: `unsupported` before the copy; a sharing violation after B4's retries: `conflict`, as B4 says |
+
+Until its row passes, an OS keeps answering `unsupported`, as today.
 
 ## What stays refused
 
@@ -152,3 +219,39 @@ Nothing beyond the Windows gate above.
 | `TestCloneDaemonGate`: through the daemon, a swapped tab folder is refused, and a tab a web `start` made is refused | C7 | l4 recheck5 High #1, Opus X5 |
 | The staging tests pass the stage path over a channel and run under `-race` | C8 | l4 recheck3 #3 |
 | `TestCloneCapabilities`: `gitClone` is in `welcome` exactly on the OSes this file clears | gating | l4 recheck3 New 2 |
+| `TestClonePublishedContents`: one fixture repo (an executable file, a symlink, a binary file, a nested folder) published by the rename path and by the copy path; `git status --porcelain` is empty in both and `ls-files -s` modes match | contents | Sol cl-s1, cl-s7 |
+| `TestCloneProbeSetsConfig`: a case-insensitive destination (macOS runner disk, NTFS) gets `core.ignorecase=true` when the staging folder is case-sensitive | contents | Sol cl-s1 |
+| `TestCloneCaseCollision`: a repo with `A` and `a` published to a case-insensitive folder; `conflict`, nothing left | contents | Sol cl-s6 |
+| `TestCloneCancelAt`: the connection closes during staging, during the copy, just before the final rename, and just after it; before the rename nothing is left; after it the clone is kept and the answer, logged, is `ok` | cancel | Sol cl-s2, cl-s7 |
+| `TestCloneRecoverAt`: the daemon is killed at each row of the recovery table; the next start leaves exactly what the table says, and a second start changes nothing | recovery | Sol cl-s2, cl-s7 |
+| `TestCloneDiskFull` (Linux, a 1 MiB tmpfs in a user namespace): `ENOSPC` answers the error and leaves nothing; a retry with room succeeds | errors | Sol cl-s7 |
+| `TestClonePermissionDenied`: the destination parent is mode 0555; `refused`, nothing left; a retry after `chmod` succeeds | errors | Sol cl-s7 |
+| `TestCloneHTTPSLocal`: a clone from a local `git http-backend` over HTTPS with a test certificate in `GIT_SSL_CAINFO` succeeds | transport | Sol cl-s7 |
+| `TestCloneNoPromptMatrix`: the person's `core.sshCommand` sets `-o BatchMode=no` and the fake `ssh` tries to read a passphrase from `/dev/tty` (Windows: `CONIN$`); an ssh agent; a credential helper; each succeeds or fails inside the deadline with no prompt | C3 | Sol cl-s3 |
+| `TestCloneNoSurvivors`: the fake `ssh` starts a grandchild that sleeps; after the deadline neither is alive (Unix: `kill(pid, 0)`; Windows: the job's process list is empty) | C2, C3 | Sol cl-s5, cl-s7 |
+| `TestCloneSymlinkRights` (Windows): without Developer Mode a repo with a symlink answers `unsupported` before the copy | contents | Sol cl-s6 |
+
+## Response to the reviews
+
+### Opus review (`eng-3894-opus-design-review.md`, at `37799600`)
+
+| # | Finding | Outcome | Change |
+| --- | --- | --- | --- |
+| cl-1 | No SSH end-to-end test | Closed | `TestCloneSSHEndToEnd` with a fake `ssh` on `PATH`. |
+| cl-2 | `EXDEV` across bind mounts with equal devices | Closed | `EXDEV` from the rename takes the copy path. |
+| cl-3 | A crash leaves `.pitwall-clone-*` in the workspace | Closed | Recorded in state before the copy; removed at start by handle and ID; never by name alone. |
+| cl-4 | `GIT_SSH_COMMAND` overrides the person's `core.sshCommand` | Closed; reasoning corrected | Their global command gets `-o BatchMode=yes` appended. ssh keeps the first value per option, so a person's own `BatchMode=no` wins; the no-prompt guarantee rests on the tested outcome (cl-s3). |
+| X2, X5, X6 | Config scan, provenance, strict walk | Closed in the README | B7, B2, B1. `TestCloneKeepsSSHCommand`, `TestCloneDaemonGate`. |
+
+### Sol review (`eng-3894-sol-design-review.md`, at `df2fd6ee`)
+
+| # | Finding | Outcome | Change |
+| --- | --- | --- | --- |
+| cl-s1 | Specify the copy metadata contract: executable mode, symlinks, unsupported file system features | Closed | "What a published clone holds", including the destination probe that git's own probe would miss. |
+| cl-s2 | Cleanup warnings and cancellation after publication; recovery at each lifecycle stage | Closed | "Commit point, cancellation and recovery". |
+| cl-s3 | Non-interactive behaviour as a tested outcome, not an appended option | Closed; Sol picked over Opus | No tty, empty askpass, deadline; `TestCloneNoPromptMatrix`. |
+| cl-s4 | Linux same-volume, cross-volume and mounted publication | Closed | OS table; `TestClonePublishEXDEV` runs on a real tmpfs and a user-namespace bind mount as well as an injected error. |
+| cl-s5 | macOS helper and executable mode on APFS, case-sensitive too | Closed | OS table; `TestClonePublishedContents` on both volumes. |
+| cl-s6 | Windows job lifetime, sharing failures, symlink privileges, case collisions; keep the gate | Closed | OS table; `TestCloneNoSurvivors`, `TestCloneSymlinkRights`, `TestCloneCaseCollision`. |
+| cl-s7 | Tests: contents and modes of both paths, cancel at each boundary, disk full and permission denied then retry, HTTPS and SSH fixtures with no survivors, restart recovery and idempotence | Closed | The tests above. |
+| cl-s8 | Keep the shared directory-relative abstraction and child-process ownership | Agreed | No change: README B1, B3, B8. |

@@ -3,8 +3,14 @@
 ENG-3860. Refused at `internal/web/worktree.go:47`. The last served code
 is `webRemoveWorktree` at `696b8738` and `webDeleteChat` with
 `web_confirm.go` at `1c79e633`. Setup was served at `9f19495f`. Revised
-after the Opus review: removal takes rw-1 to rw-12 (two cuts), deleteChat
-takes dc-1 to dc-5, and setup stays refused (su-1 to su-5).
+after the Opus review (removal rw-1 to rw-12 with two cuts, deleteChat
+dc-1 to dc-5, setup su-1 to su-5) and the Sol review (wt-s1 to wt-s11).
+Every finding of both is answered in
+[Response to the reviews](#response-to-the-reviews).
+
+Removal and deleteChat are separate deliverables (Sol wt-s1): README
+build steps 5 and 2, one pull request and one review each. Neither needs
+the other's code.
 
 ## removeWorktree
 
@@ -115,6 +121,66 @@ with changes still answers `conflict`, as git would, so the meaning of
 Teardown never runs for a web removal (W6), and the sweeper does not run
 it either.
 
+### The removal record and recovery (Sol wt-s2)
+
+The daemon's record of the tree, in its state folder, is the authority
+after a partial failure. Git's admin files, the trash folder and the
+tab are brought in line with it, never the other way round. The record
+is written with a temporary file and a rename, then flushed, at each
+change of state:
+
+| State | Written | Means |
+| --- | --- | --- |
+| `owned` | when the daemon makes the tree | the tree is at its name; web removal may preview it |
+| `removing` | before step 3, with the trash name, the recovery ref name, the token's HEAD and branch commit | the rename may or may not have happened |
+| `trashed` | after step 7 | the tree is in the trash; the sweeper owns it |
+| `purging` | before the sweeper's first `RemoveAll` | bytes may be partly gone |
+
+The rename in step 3 is the commit point (README B9). A failure before it
+leaves `owned` and answers the error. A failure after it answers `ok`
+with `warning` naming the step that did not finish, and the next start
+finishes it.
+
+At start, for each `removing` record:
+
+- The trash name holds a folder with the record's tree ID: steps 4 to 7
+  run again. Each is safe twice. Step 4 writes the same bytes. Step 5
+  creates the recovery ref with `update-ref <ref> <commit> <zero id>`,
+  and a ref already at that commit counts as done. Step 6's
+  compare-and-delete finds the branch gone or moved and records
+  `branchKept`. Step 7 finds the tab closed or closes it.
+- The original name holds the tree's ID and the trash name is empty: the
+  rename never happened. Back to `owned`.
+- Neither: the record turns `lost`. The sidebar's trash view lists it
+  with its last known names, and nothing is deleted.
+
+A `purging` record goes back to the sweeper, which runs `RemoveAll` again.
+
+Concurrency (Sol wt-s5). Two confirms of one tree serialize on the
+checkout lease; the second finds the token used (README B6) or the name
+gone and answers `conflict`. Removals of two trees take two leases and
+run in parallel; both may make `.trash`, and `Mkdir` with `EEXIST` falls
+back to opening it, which must still be exactly a folder.
+
+### Trash retention, visibility and disk use (Sol wt-s3)
+
+- Retention. The record keeps the wall-clock time of the removal. The
+  sweeper purges an entry once `now - removedAt >= trash_days`. A
+  `removedAt` in the future (the clock went back) is set to now at the
+  next sweep, so the entry gets its full `trash_days` from then. A clock
+  set forward purges early. That is accepted: only the person sets the
+  clock, and the recovery ref outlives the purge.
+- Visibility. The removal result carries `trash`, `purgeAfter` and
+  `recoveryRef`. The sidebar's trash view lists, per repo, each entry
+  with its branch, removal time, purge date and size, the `lost` records,
+  and the recovery refs, with "Empty now" and a delete action per ref.
+- Disk use. The sweeper measures each entry once a day through handles,
+  stopping at one million entries ("over 1,000,000 files"). Trashed
+  trees use disk until the purge; the trash view's total is the number
+  to look at.
+- A purge that fails part way leaves the record `purging`, and the entry
+  is listed as "purge incomplete: <error>". The next sweep retries.
+
 Cut after the Opus review: `treeGate`, the read-write lock every tab
 creation, `moveWorkspace`, `start` and pane spawn took (Opus rw-11). It
 matched folders by path string, so a spawn through an alias skipped it,
@@ -147,13 +213,14 @@ git's ignore rules will see trashed trees for `trash_days` (Opus rw-6).
 
 ### Operating systems
 
-- Linux and macOS: B4 renames; live folders from `Pane.Cwd()`. A build
-  without cgo on macOS counts every live pane as inside (Opus rw-10: no
-  change).
-- Windows: no live-folder step; the rename itself refuses a tree that is
-  any process's folder, with B4's retry for short-lived handles. Cleared
-  after `TestWebRemoveCwdLocked` and `TestWebRemoveRenameRetryWindows`
-  pass.
+| OS | Tested in CI | Behaviour that differs |
+| --- | --- | --- |
+| Linux | ext4; B4 rename; live folders from `/proc` | A process that pitwall cannot see keeps its open files and its folder through the move (README A4). The move is not a purge: the bytes stay until the sweeper's `RemoveAll` (Sol wt-s6). |
+| macOS | APFS; live folders from `proc_pidinfo` (cgo); and a `CGO_ENABLED=0` build in the gating job, where every live pane counts as inside (Opus rw-10, Sol wt-s7) | as Linux for open files |
+| Windows | NTFS and ReFS; no live-folder step; the rename refuses a tree that is any process's folder | B4 tells a folder in use (retried, then `conflict` listing "in use by another program") from a permission error (`refused`, not retried) by which call fails; README B4 (Sol wt-s8) |
+
+Removal enters `welcome.capabilities` on an OS once its row passes in a
+gating job.
 
 ### What stays refused
 
@@ -187,6 +254,16 @@ of trees without a daemon record, and in reftable repos.
 | `TestTrashSweepSkipsUnrecorded`: an agent-made entry in `.trash` survives the sweep | sweeper | Opus rw-1 |
 | `TestTrashExcludedFromSearch` | sweeper | Opus rw-6 |
 | `TestOrphansReadOnly` (kept): index, Git records and chat logs untouched | W9 | l3 recheck (b), recheck2 #6 |
+| `TestWebRemoveRestartAt`: the daemon is killed after the record turns `removing`, after step 3, 4, 5, 6 and 7; the next start reaches `trashed` (or `owned` when step 3 had not run), and a second start changes nothing | record | Sol wt-s2, wt-s4 |
+| `TestWebRemoveLostRecord`: a `removing` record whose tree is at neither name turns `lost`, is listed, and nothing is deleted | record | Sol wt-s2 |
+| `TestWebRemoveSameTreeTwice`: two confirms with one token and with two tokens race; one moves the tree, the other answers `conflict` | concurrency | Sol wt-s5 |
+| `TestWebRemoveTwoTrees`: two trees in one repo removed in parallel with no `.trash` yet; both land in the trash | concurrency | Sol wt-s5 |
+| `TestWebRemoveTokenReuse`: a used token, then an expired one (fake clock); `conflict` both times, nothing moved | tokens | Sol wt-s4 |
+| `TestTrashRetentionBoundary`: an entry one second short of `trash_days` stays, one at it is purged | retention | Sol wt-s4 |
+| `TestTrashClockBack`: `removedAt` in the future is reset to now and the entry kept | retention | Sol wt-s4 |
+| `TestTrashPurgeRetry`: `RemoveAll` fails on a mode 000 folder; the record stays `purging` and listed; after a `chmod` the next sweep removes it | retention | Sol wt-s4 |
+| `TestWebRemoveNoCgoCountsInside` (macOS, `CGO_ENABLED=0`): any live pane makes removal answer `conflict` | OS | Sol wt-s7 |
+| `TestRenameInUseVsDenied` (Windows): a process with its folder in the tree answers `conflict` after the retries; a tree whose ACL denies the daemon `DELETE` answers `refused` at once | OS | Sol wt-s8 |
 
 ## deleteChat
 
@@ -239,6 +316,24 @@ D9).
 - Legacy `archive` with `delete: true` keeps archiving only, as main
   documents.
 
+Generations on failure and repeats (Sol wt-s9). A writer bumps the
+generation as soon as it holds `importMu`, before it writes, and the
+bump stands whether the write then succeeds or fails. A failed import
+can leave a half-made folder, and a counter that skipped failures would
+let a token through over it. A bump that changed nothing costs the
+client one more preview. `Trash` bumps too, so a confirm that moved an
+entry back still invalidates every other token for that chat. A token
+is used by its first confirm, whatever the outcome (README B6), and an
+expired or used one answers `conflict`.
+
+What the client sees (Sol wt-s10). The rename to `.trash-<id>-<random>`
+is the commit point (README B9). Before it, a failure leaves the archive
+where it was and listed as before. After it, the chat is gone from every
+listing, since `Archived` skips dot names, and the answer is `ok`. If
+`RemoveAll` then fails, the answer adds `warning`, "some of the chat's
+files are left; the next start removes them", and the start-up sweep
+does.
+
 Needs `git.write`.
 
 ### Operating systems
@@ -263,6 +358,11 @@ chat has none, and a live one closes its log before the move, as
 | `TestArchiveTakesImportLock`: archive and `ImportNew` of one ID in parallel never leave two folders | D8 | new |
 | `TestTrashLeftoverSwept`: a `.trash-` entry from a simulated crash is gone after start; an `.import-` entry is left to import's cleanup | D10 | Opus dc-3 |
 | `TestLegacyArchiveDeleteArchives` (kept), with the live-state assertion | compat | l3 recheck #4, recheck5 Low |
+| `TestWebDeleteChatFailedImportBumps`: an import that fails part way after the preview; `conflict` | generation | Sol wt-s9 |
+| `TestWebDeleteChatTokenReuse`: a used token, then an expired one; `conflict` | tokens | Sol wt-s9 |
+| `TestWebDeleteChatRemoveFails`: `RemoveAll` fails after the rename; `ok` with `warning`, the chat absent from `Archived` and from the sidebar, and gone after the next start | visible state | Sol wt-s10 |
+| `TestWebDeleteChatRestartAt`: killed after the rename and during `RemoveAll`; the next start leaves no trace and no listing | recovery | Sol wt-s4 |
+| `TestWebDeleteChatConcurrent`: two confirms for one chat (one wins, one `conflict`) and for two chats (both delete) | concurrency | Sol wt-s5 |
 
 ## worktreeSetup and cancelWorktreeSetup
 
@@ -367,3 +467,61 @@ Before this design comes back for review:
 | `TestWebSetupKeyNoFilters`: a clean filter added after the approval never runs | S9 | Opus su-4 |
 | `TestMinimalEnv` (kept) | S1 | l3 review #6 |
 | Schema example check: no preview promised | S6 | l3 recheck3 Low |
+| `TestRefusedCommandsAbsent`, in the gating job of every OS: `worktreeSetup` and `cancelWorktreeSetup` are absent from `welcome.capabilities` and answer `unsupported` | refused | Sol wt-s1 |
+
+## Response to the reviews
+
+### Opus review (`eng-3894-opus-design-review.md`, at `37799600`)
+
+removeWorktree:
+
+| # | Finding | Outcome | Change |
+| --- | --- | --- | --- |
+| rw-1 | The ownership mark in `.git/worktrees/<id>` is forgeable (W1, l3 recheck7 #1 to #3) | Closed for web removal | The daemon's own record, keyed by `pinned.ID`. The mark is a hint. The recheck7 Mediums stay open on main for local removal (README "Outside these designs"). |
+| rw-2 | W7 covers panes only | Closed by honest wording, README A4 | Result text and docs. |
+| rw-3 | `Lstat` before the rename is check-then-act | Closed | Dropped; B4's compare after the move is the authority. |
+| rw-4 | Git in the trash follows a planted gitfile | Closed | Step 4: X1 check, then pitwall writes `gitdir`, `locked` and `HEAD` through handles; no git runs in the trash. |
+| rw-5 | Closing the tab can reach teardown | Closed | `removeWorkspace`, never `killSession`; `TestWebRemoveNoTeardownOnClose`. |
+| rw-6 | `.trash` is visible inside the checkout | Closed | Stated; fs refuses `.worktrees/.trash`. |
+| rw-7 | Recovery refs never expire | Closed by decision | Kept until the person deletes them from the trash view. |
+| rw-8 | Windows indexer handles | Closed | B4 retry. |
+| rw-9 | Windows `Pane.Cwd()` is OSC 7 | Closed | No live-folder step on Windows; the rename refuses. |
+| rw-10 | macOS without cgo | No change; now tested | `TestWebRemoveNoCgoCountsInside`. |
+| rw-11 | Cut `treeGate` | Cut | One live-folder check under the lease, then the rename. |
+| rw-12 | Cut the move back | Cut | A pane that entered in the window works in the trash; `movedFrom` lists it. |
+
+deleteChat:
+
+| # | Finding | Outcome | Change |
+| --- | --- | --- | --- |
+| dc-1 | X3 reuse after two imports | Closed | Generation (README B6). |
+| dc-2 | D9: unarchive, chat, archive keeps the ID | Closed | Generation. |
+| dc-3 | `archive/.trash-*` leaks after a crash | Closed | Swept at start through the archive handle. |
+| dc-4 | Windows indexer handles | Closed | B4 retry. |
+| dc-5 | Keep one of identity and generation | Cut | Identity dropped for chats. |
+
+worktreeSetup and cancelWorktreeSetup (kept refused):
+
+| # | Finding | Outcome |
+| --- | --- | --- |
+| su-1 | Approval from the socket or phone keys is not a person | Precondition 1 |
+| su-2 | Ignored inputs need the owner's acceptance | Precondition 4 |
+| su-3 | `LoadWorktrees` reads by path (`internal/config/worktrees.go:134`) | Precondition 2 |
+| su-4 | The approval key's `add -A` runs clean filters | Precondition 3 |
+| su-5 | Pinning the shell is not the S3 fix | Recorded in "The reviewed design", item 4 |
+
+### Sol review (`eng-3894-sol-design-review.md`, at `df2fd6ee`)
+
+| # | Finding | Outcome | Change |
+| --- | --- | --- | --- |
+| wt-s1 | Review removal and deleteChat as separate deliverables; keep setup and cancel refused | Closed | Separate build steps and pull requests; `TestRefusedCommandsAbsent` on every OS. |
+| wt-s2 | A transaction and recovery contract for removal: which state is authoritative after a partial failure | Closed | "The removal record and recovery": the daemon's record is the authority. |
+| wt-s3 | Trash retention, visibility and disk use clear to the user | Closed | "Trash retention, visibility and disk use". |
+| wt-s4 | Tests: restart at each checkpoint, used and expired tokens, retention boundaries, clock changes, purge retry | Closed | The tests above. |
+| wt-s5 | Concurrent requests for one object and for independent ones | Closed | "Concurrency"; `TestWebRemoveSameTreeTwice`, `TestWebRemoveTwoTrees`, `TestWebDeleteChatConcurrent`. |
+| wt-s6 | Linux and macOS: open files outlive a move; keep move and purge distinct | Closed | OS table and README A4. |
+| wt-s7 | macOS: test the no-cgo behaviour on its own | Closed | `TestWebRemoveNoCgoCountsInside` in the gating job. |
+| wt-s8 | Windows: native tests for sharing; tell transient sharing failures from permission errors | Closed | README B4; `TestRenameInUseVsDenied`. |
+| wt-s9 | Say how generations move on failed operations and repeated requests | Closed | "Generations on failure and repeats". |
+| wt-s10 | A failed archive deletion leaves coherent visible state | Closed | "What the client sees"; `TestWebDeleteChatRemoveFails`. |
+| wt-s11 | Keep recoverable trash even with `treeGate` cut; prefer the generation to folder identity for archived chats | Agreed | No change. Both reviews agree here. |

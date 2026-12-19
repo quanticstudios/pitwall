@@ -1,9 +1,12 @@
 # ENG-3894: bringing back the refused web commands
 
-Status: draft design, revised after the Opus review
-(`~/handoffs/pitwall-reviews/eng-3894-opus-design-review.md`). The ticket
-requires a review by both model families (Sol and Opus) before any code. A
-Sol review of this revision runs next. Nothing here is built.
+Status: draft design, round 2. Round 1 answered the Opus review
+(`~/handoffs/pitwall-reviews/eng-3894-opus-design-review.md`, of
+`37799600`). Round 2 answers the Sol review
+(`~/handoffs/pitwall-reviews/eng-3894-sol-design-review.md`, of
+`df2fd6ee`) and moves each file's answers to the Opus review into that
+file. The ticket requires a review by both model families before any
+code. Nothing here is built.
 
 v0.6.0 answers these commands `unsupported` and leaves them out of
 `welcome.capabilities`:
@@ -19,11 +22,34 @@ v0.6.0 answers these commands `unsupported` and leaves them out of
 | ENG-3859 git | `mergePR` with `deleteBranch` | `internal/daemon/web_git.go:251` | [deleteBranch.md](deleteBranch.md) | build |
 | ENG-3859 git | `gitCommit` of new files | `internal/gitstat/commit.go:358` | [deleteBranch.md](deleteBranch.md#gitcommit-of-new-files-cut) | cut |
 
+## Review status
+
+| Command | Opus verdict | Sol verdict | Status after round 2 |
+| --- | --- | --- | --- |
+| Building blocks B1 to B9 (build step 1) | cross-cutting X1 to X8 | prerequisites, to be reviewed on their own | Fixes in. Own pull request and its own cross-family review before any command step. |
+| `fsListDir`, `fsReadFile`, `fsSearchContent`, `fsWriteFile` | BUILD AFTER FIXES | BUILD AFTER FIXES | Every finding answered in [fs.md](fs.md#response-to-the-reviews). Build step 4. Needs A6. macOS searches tracked files only; Windows waits for one OneDrive run. |
+| `gitClone` | BUILD AFTER FIXES | BUILD AFTER FIXES | Answered in [clone.md](clone.md#response-to-the-reviews). Build step 6, per OS as its row passes. |
+| `removeWorktree` and the trash sweeper | BUILD AFTER FIXES, with cuts | BUILD AFTER FIXES | Answered, cuts made, in [worktrees.md](worktrees.md#response-to-the-reviews). Build step 5. Needs the owner's acceptance of A2, A4, A7. |
+| `deleteChat` | BUILD AFTER FIXES | BUILD AFTER FIXES | Answered in [worktrees.md](worktrees.md#response-to-the-reviews). Build step 2. |
+| `worktreeSetup`, `cancelWorktreeSetup` | KEEP REFUSED | keep refused | Kept refused. |
+| `exportHandoff` | BUILD AFTER FIXES | BUILD AFTER FIXES (export only) | Answered in [handoff.md](handoff.md#response-to-the-reviews). Build step 7. Needs A1. |
+| `applyHandoff` | KEEP REFUSED | keep refused | Kept refused. |
+| `mergePR` with `deleteBranch` | BUILD AFTER FIXES | BUILD AFTER FIXES | Answered in [deleteBranch.md](deleteBranch.md#response-to-the-reviews). Build step 3. Needs A1, A8. |
+| `gitCommit` of new files | KEEP REFUSED (cut the design) | keep cut | Cut. The two-step flow stays. |
+
+"Build step" is the [build plan](#build-plan). "Needs" names the
+[accepted residuals](#accepted-residuals) the owner signs before that
+step enables its command; A5 applies to every command that reads
+`Trust`, which is all of them but `deleteChat`. The next round is a re-review of this revision
+by both families.
+
 The reviews cited are in `~/handoffs/pitwall-reviews/`: `l2-*` for git,
 `l3-*` for worktrees and handoff, `l4-*` for workspace files and clone.
 "l3 recheck2 #3" means finding 3 of `l3-sol-recheck2.md`. "Opus X1" or
-"Opus rw-3" means a finding of the Opus design review, numbered in
-[Response to the Opus review](#response-to-the-opus-review). The last code
+"Opus rw-3" means a finding of the Opus design review, and "Sol fs-s2" or
+"Sol sh-s4" one of the Sol review. Cross-cutting ones (X, sh-s) are
+numbered in this file's responses, the rest in each design file's
+"Response to the reviews". The last code
 each earlier review saw is still in git: `eng-3861-pre-squash-l4` at
 `bf0525bc` (workspace files and clone), `696b8738` (worktree removal with
 tokens), `1c79e633` (deleteChat), `9f19495f` and `aca1eb98` (handoff), and
@@ -198,7 +224,9 @@ git run in a tab's folder, `pinned.Git` (a wrapper over `pinned.Command`):
    parent of the top, so no discovery climbs out.
 3. After git exits, repeats step 1 for every command, and a different
    answer turns a success into `conflict` (for a read, nothing is sent to
-   the client).
+   the client). This is a diagnostic, not a control (Sol sh-s9): it sees a
+   swap that is still in place, not one undone in time. Steps 1 and 2 are
+   the control, and no decision in these designs rests on step 3.
 
 What is left is a swap of a git folder's path, and back, while one git
 runs. Which commands accept that window, and why, is listed under
@@ -235,7 +263,19 @@ again, and the command answers `conflict`. Bytes are deleted only through
 
 On Windows, Defender and the search indexer hold short-lived handles that
 make a rename fail with a sharing violation. B4 retries up to 5 times,
-100 ms apart, before it answers `conflict` (Opus rw-8, dc-4).
+100 ms apart, before it answers `conflict` (Opus rw-8, dc-4). B4 tells a
+thing in use from a thing it may not touch by which call fails (Sol
+wt-s8):
+
+- Opening the source with `DELETE` access fails with
+  `ERROR_ACCESS_DENIED`: the daemon lacks the right. `refused`, no retry.
+- That open fails with `ERROR_SHARING_VIOLATION`, or the open succeeds
+  and `SetFileInformationByHandle` fails with `ERROR_ACCESS_DENIED` or
+  `ERROR_SHARING_VIOLATION` (Windows reports a folder some process is
+  in as access denied): in use. Retried, then `conflict`, "in use by
+  another program".
+
+`TestRenameInUseVsDenied` checks both on NTFS and ReFS.
 
 ### B5. Compare-and-swap for refs
 
@@ -249,7 +289,10 @@ Both fail cleanly when the ref moved.
 
 As at `696b8738` (`internal/daemon/web_confirm.go`): a destructive command
 without `confirm` answers a preview and a single-use token that lasts two
-minutes, kept in the daemon's memory. The token says a person saw the
+minutes, kept in the daemon's memory. A token is used by its first
+confirm, whatever that confirm's outcome, so a confirm that failed
+needs a new preview; a used or expired token answers `conflict` with the
+existing "the confirmation is stale" text (Sol wt-s4, wt-s9). The token says a person saw the
 preview. It is not a second approver, so it never authorizes running a
 command. It binds IDs from B1, never paths or content hashes. Content
 hashes were the source of l3 recheck2 #2, l3 recheck3 #2, l3 recheck4 #1
@@ -286,26 +329,102 @@ start:
   `hash-object --no-filters`, fs search reads through handles). A push and
   a fetch read `credential.<url>.helper`; for those the runner scans the
   repo config again after git exits and, if a program-valued key appeared,
-  answers `conflict` and logs it. That tripwire detects, it does not
-  prevent.
+  answers `conflict` and logs it. That tripwire is a diagnostic: it
+  detects, it does not prevent, and nothing here counts it as a fix (Sol
+  sh-s9).
 
 `gitPush` on main has the same exposure; B7 fixes it in step 1 for every
 caller of the runner.
 
+### B8. Handle and process lifetime (Sol sh-s4)
+
+Every handle a command opens (folders, files, the git folder check's
+handles, B3's Windows chain) belongs to that command's slot goroutine and
+is closed by `defer` on every return path, cancellation included.
+Nothing is kept in daemon state across commands, with two named
+exceptions: clone's staging handle, until publication or cleanup, and
+B3's Windows chain, until `Wait` returns for the child. Every child runs
+under `childproc.Bound` (Unix process group) or a job object with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (Windows), so a cancel kills its
+descendants and a daemon that dies takes them with it on Windows. A
+command ends when its connection closes: its context is cancelled and it
+sends nothing more. `TestHandlesReleased` runs 200 failing and 200
+cancelled requests of each command and checks that the daemon's handle
+count (Linux `/proc/self/fd`, Windows `GetProcessHandleCount`, macOS
+`proc_pidinfo(PROC_PIDLISTFDS)`) and its child count return to where
+they started.
+
+### B9. Commit point and warnings (Sol sh-s10)
+
+Each command that changes something has one commit point, named in its
+file: `fsWriteFile`'s rename, clone's publication rename, removal's
+rename into the trash, deleteChat's rename to `.trash-`, and the merge in
+`mergePR`. Before it, a failure or a cancel undoes what the command did
+and answers an error code. After it, the answer is `ok`, a cancel is
+ignored, and anything left undone (a cleanup, a flush, a follow-up step)
+adds a `warning` string to the result and is finished at the next start.
+A client therefore never sees an error for a change that happened, nor
+`ok` for one that did not. Export changes nothing and has no commit
+point.
+
+## Shared acceptance criteria (Sol review)
+
+These hold for every command, on top of each file's own tests.
+
+1. Support matrix, failing closed (Sol sh-s1, sh-s5). Each design file
+   has a table of the OSes and file systems it is tested on and what
+   differs. A command enters `welcome.capabilities` on an OS only once
+   every row for that OS passes in a CI job that gates the merge. A
+   capability missing at run time (no birth time, no `RENAME_NOREPLACE`,
+   no symlink right) answers `unsupported` for that request, with the
+   reason.
+2. Native tests on each OS, not cross-compiles (Sol sh-s6). CI already
+   runs native `windows-test` shards. The `macos-test` shards for
+   `cmd/pitwall` and "the rest" run with `continue-on-error: true`
+   (`.github/workflows/ci.yml:280`, `:284`) because that suite has never
+   passed, so they gate nothing. The tests of `internal/pinned` and of
+   each command's package go into the gating `build` shard's explicit
+   package list, as `internal/agent` and `internal/pane` already are,
+   before any command is advertised on macOS. File systems the runners
+   lack are made in the job: xfs and btrfs loop images and user-namespace
+   mounts on Linux, a case-sensitive APFS image with `hdiutil` on macOS,
+   a ReFS Dev Drive VHD on Windows (the runner is admin). Only a OneDrive
+   Known Folder Move folder stays a manual run, recorded in the pull
+   request.
+3. Assumptions checked on the Go version in `go.mod` (Sol sh-s7). Every
+   claim here about what Go or the OS does has a test that fails if it
+   stops being true: `TestPinnedShareMode` (Windows share modes),
+   `TestPinnedIDFileIdInfo` (128-bit IDs), `TestPinnedIrregular` (Go
+   reports a junction and a OneDrive placeholder as `ModeIrregular`),
+   `TestRenameInUseVsDenied`, the `RLIMIT_AS` test on Linux and its
+   absence on macOS.
+4. Prerequisites reviewed on their own (Sol sh-s2, sh-s8). Build step 1
+   is its own pull request with its own cross-family review, and no
+   command step starts before it merges. A command step enables its
+   command only once the owner has signed the residuals the status table
+   names for it.
+5. Commands kept refused stay refused (Sol wt-s1, ho-s6, db-s9):
+   `TestRefusedCommandsAbsent` runs in every OS's gating job and checks
+   that `worktreeSetup`, `cancelWorktreeSetup` and `applyHandoff` are
+   absent from `welcome.capabilities` and answer `unsupported`, and that
+   a selective `gitCommit` of a new file answers "stage new files first".
+
 ## Accepted residuals
 
 Each needs the owner's written acceptance before the step that carries it
-ships. The Sol review should test whether any of them can be closed
-instead.
+enables its command. Round 2 closed A3 (fs.md) and added A7 and A8; the
+Sol review found no other residual it could close.
 
 | # | Residual | Steps | Why it is accepted |
 | --- | --- | --- | --- |
 | A1 | A swap of `<top>/.git` (main checkout) to another repo's git folder and back, inside one git run. | fs search (`ls-files`), export (`rev-parse`, `bundle create`, `write-tree`, `diff-tree`), branch deletion (`push`) | B3 checks before and after. fs search reopens every listed name through the handle, so another repo's names fail to open. Export and the push read only; a swap-and-back would have to land inside one run's reads, and the bytes go to a client that holds `git.write`. No design runs a git that writes outside the tab's own objects through that path. |
 | A2 | The recovery ref and the branch CAS in removal run `update-ref` in the main checkout's git folder. | removal steps 5 and 6 | `update-ref` refuses a commit the redirected repo does not have, and `-d <ref> <expected>` refuses unless the other repo has that exact branch at that exact commit. A redirect fails instead of writing. |
-| A3 | `fsSearchContent` listing memory: `ls-files --others` collects every untracked entry before it prints the first. | fs search | The search deadline (10 s) bounds it in time. On Linux the `__exec-in` helper sets `RLIMIT_AS` to 2 GiB for the listing, and on Windows the job object gets `JOB_OBJECT_LIMIT_PROCESS_MEMORY` of 2 GiB. macOS enforces neither; there the deadline is the only bound. |
+| A3 | Closed in round 2. Was: `fsSearchContent` listing memory unbounded on macOS. | fs search | No longer a residual: Linux and Windows cap the listing's memory, and macOS lists tracked files only (fs.md, Sol fs-s2). |
 | A4 | Removal moves a tree from under processes pitwall cannot see (an agent's tool subprocess, an editor, a dev server). Their writes land in the trash and are purged with it. | removal | Nothing is lost until the purge, the result says so, and the sidebar lists the trash. |
 | A5 | No backfill of `Trust` on upgrade (B2). | all | Owner decision the review asked for. |
 | A6 | `fsReadFile` refuses work-tree files with more than one hard link, which pnpm, Bazel and `cp -al` make. | fs | Serving them would serve any file an agent hard-links in (F11). |
+| A7 | A clock set forward purges trashed trees early. | removal sweeper | Only the person sets the clock, and the recovery ref outlives the purge (worktrees.md, Sol wt-s3). |
+| A8 | A pull request opened on the branch in the second between the stacked check and the push. | branch deletion | The push still needs the branch at `expectedHead`, and the result names the branch so it can be restored from the merged pull request (deleteBranch.md step 5). Round 1 accepted it in that file; round 2 lists it here so the owner signs it. |
 
 ## Build plan
 
@@ -316,10 +435,12 @@ design file lists, plus the rows of the
 
 1. Building blocks. `internal/pinned` (B1 `Open` with the ID of the
    table above, the Linux `O_PATH` walk, B3 `Command` and `Git` with the
-   `__exec-in` helper, B4 `RenameNoReplace` with the Windows retry), the
-   Windows job object in `childproc`, B2 `Trust` with origins, the restart
-   check and the "Allow web access" item, B7 in `gitstat`'s runner. No
-   command changes. Also fixes `c.cfg.Workspace` read off the chat loop
+   `__exec-in` helper, B4 `RenameNoReplace` with the Windows retry and
+   the in-use or denied split), the Windows job object in `childproc`, B2
+   `Trust` with origins, the restart check and the "Allow web access"
+   item, B7 in `gitstat`'s runner, B8's handle count test, B9's `warning`
+   field in the schema, and `TestRefusedCommandsAbsent`. No command
+   changes. Reviewed by both families on its own before step 2 starts. Also fixes `c.cfg.Workspace` read off the chat loop
    in `chatRename` and `chatArchive` (`internal/daemon/chats.go:518`,
    `:532`, l4 recheck6 Medium 3), since F7's feed reads the same state.
 2. `deleteChat` ([worktrees.md](worktrees.md#deletechat)): generation
@@ -367,6 +488,11 @@ The per-command race tests are in each design file's table.
 | Opus X7 (reboot, upgrade) | `TestRepoIDRestart`, `TestUpgradeNoBackfill`, `TestAllowWebAccessRestores` | 1 |
 | Opus fs-3, F10 | `TestFSTraverseOnly` (Linux: served; macOS: `refused` with the reason) | 1, 4 |
 | B4 Windows retry | `TestRenameRetrySharingViolation` (Windows: a handle held for 200 ms; the rename succeeds) | 1 |
+| B4 in use or denied (Sol wt-s8) | `TestRenameInUseVsDenied` (Windows, NTFS and ReFS) | 1 |
+| B6 single use (Sol wt-s4) | `TestTokenSingleUse`: a confirm that fails uses the token; a second confirm and an expired one answer `conflict` | 1 |
+| B8 lifetime (Sol sh-s4) | `TestHandlesReleased` per command | 1 to 7 |
+| Go and OS assumptions (Sol sh-s7) | `TestPinnedShareMode`, `TestPinnedIrregular` | 1 |
+| Refused stay refused (Sol) | `TestRefusedCommandsAbsent` on every OS | 1 |
 
 ## Response to the Opus review
 
@@ -389,94 +515,50 @@ the code; "kept refused" points at the list of what must change.
 | X7 | IDs change across reboots; upgrade has no `RepoID` | Closed, owner decision A5 | "Allow web access" restores trust; no backfill proposed, since every command reading `Trust` is refused on v0.6.x. |
 | X8 | Build plan says step 3 needs nothing, but new-files commit used `pinned.Open` | Closed by the cut | Step 3 now names what it needs (B3's check, B7). |
 
-### fs.md
+### Per design
+
+Round 2 moved each file's answers into that file, under "Response to the
+reviews", next to its answers to the Sol review: fs-1 to fs-12 in
+[fs.md](fs.md#response-to-the-reviews), cl-1 to cl-4 in
+[clone.md](clone.md#response-to-the-reviews), rw-1 to rw-12, dc-1 to dc-5
+and su-1 to su-5 in [worktrees.md](worktrees.md#response-to-the-reviews),
+ex-1 to ex-3 and ap-1 to ap-7 in
+[handoff.md](handoff.md#response-to-the-reviews), db-1 to db-5 and nf-1
+to nf-5 in [deleteBranch.md](deleteBranch.md#response-to-the-reviews).
+
+## Response to the Sol review
+
+The Sol review's shared acceptance criteria, numbered sh-s1 to sh-s10 in
+the order the review gives them. Its findings per design are answered in
+each file (fs-s, cl-s, wt-s, ho-s, db-s).
 
 | # | Finding | Outcome | Change |
 | --- | --- | --- | --- |
-| fs-1 | Phone `GET /api/file` bypasses the gate (l4 recheck6 High #2) | Closed | fs.md: `/api/file` goes through `WorkspaceRoot`; `remote.Server.folder`'s `os.OpenRoot` and pin (`internal/remote/file.go:163`) go away. Tabs without `Trust` stop serving files to the phone; recorded in fs.md. Test `TestPhoneFileUsesGate`. |
-| fs-2 | Untracked listing memory is bounded in time, not memory | Accepted in writing, A3 | Memory caps on Linux and Windows; deadline on macOS. |
-| fs-3 | F10: `O_PATH` serves traverse-only ancestors | Closed on Linux | B1. |
-| fs-4 | Schema results table must list home and ancestor refusals | Closed | fs.md "Schema". |
-| fs-5 | `c.cfg.Workspace` read off the loop (l4 recheck6 Medium 3) | Closed | Build step 1 fixes `chats.go:518`, `:532`; F7's feed is a message from the loop; `-race` test. |
-| fs-6 | X1 for search: say why it is safe, test it | Closed | fs.md states it; `TestFSGitDirRedirect` asserts no name outside the handle reaches a reply or an error text. |
-| fs-7 | F6 identities recorded at save time go stale | Closed | The set keeps paths; IDs are computed per request. |
-| fs-8 | `.git` checked at the root only | Closed | Git's `is_ntfs_dotgit`/`is_hfs_dotgit` rules on every element, every OS. |
-| fs-9 | `fsWriteFile` can plant agent config that runs programs | Closed | Writes refuse `.claude/`, `.codex/`, `.gemini/`, `.pitwall/`, `.mcp.json`, `.envrc` at any depth. |
-| fs-10 | Reuse `errLinked`; nlink > 1 refusals | Closed | Reuses `errLinked` (`internal/remote/file.go:30`); A6. |
-| fs-11 | Windows reserved names | Closed | Element rules. |
-| fs-12 | macOS normalization | Closed | Names compared after NFC. |
+| sh-s1 | Name the supported OS and file system pairs; fail closed on a missing capability | Closed | Criterion 1; a table in each file. |
+| sh-s2 | Review the shared pinned API, provenance, limits and lifecycle as prerequisites on their own | Closed | Criterion 4; build step 1. |
+| sh-s3 | Directory-relative APIs with an explicit link policy and stable identities, exclusive publication, bounded children | Agreed | B1 to B4 already do this; no change. |
+| sh-s4 | Who owns each handle and for how long, cancellation included | Closed | B8. |
+| sh-s5 | Advertise capabilities from the tested matrix | Closed | Criterion 1. |
+| sh-s6 | Linux local and mounted; macOS both case modes and cgo; Windows NTFS, ReFS, sharing, reparse points, process lifetime; native tests on each OS | Closed | Criterion 2, including the macOS `continue-on-error` gap; the OS tables. |
+| sh-s7 | Check assumptions against the Go version in use and the native APIs | Closed | Criterion 3. |
+| sh-s8 | Owner acceptance and reviewed prerequisites before a command is enabled | Closed | Criterion 4; the status table's "Needs". |
+| sh-s9 | A postcondition check is a diagnostic, not enforcement | Agreed, wording | B3 step 3 and B7's tripwire say so; no decision rests on them. |
+| sh-s10 | Tell a failure before publication from a success with a cleanup warning | Closed | B9. |
 
-### clone.md
+## Where the reviews disagree
 
-| # | Finding | Outcome | Change |
-| --- | --- | --- | --- |
-| cl-1 | No SSH end-to-end test | Closed | `TestCloneSSHEndToEnd` with a fake `ssh` on `PATH`. |
-| cl-2 | `EXDEV` across bind mounts with equal devices | Closed | `EXDEV` from the rename takes the copy path. |
-| cl-3 | A crash leaves `.pitwall-clone-*` in the workspace | Closed | Recorded in state before the copy; removed at start by handle and ID; never by name alone. |
-| cl-4 | `GIT_SSH_COMMAND` overrides the person's `core.sshCommand` | Closed; reasoning corrected | The person's global command gets `-o BatchMode=yes` appended. ssh takes the first value per option (`ssh_config(5)`), not the last as the review says, so a person's own `BatchMode=no` wins; the daemon's git has no terminal and the deadline kills it. |
+Both reviews reach the same verdicts. They differ in five places, each
+decided in the file named:
 
-### worktrees.md: removeWorktree
+| Topic | Opus | Sol | Picked | Why | Where |
+| --- | --- | --- | --- | --- | --- |
+| Search listing memory on macOS | Bound it or accept it in writing | Make the limit an acceptance criterion | Sol | A limit a test can see beats a residual nobody can; macOS lists tracked files only. | [fs.md](fs.md#fssearchcontent) |
+| Clone's no-prompt guarantee | Append `-o BatchMode=yes` to the person's ssh command | A tested outcome under the supported configurations | Sol | ssh keeps the first value per option, so the appended flag is exactly what the person's command can undo; no tty, no askpass and the deadline are what hold. | [clone.md](clone.md#git-and-the-network) |
+| Handoff on each OS | Nothing beyond X4 and X6 | The format's meaning on each OS | Sol | A handoff is bytes read on another machine; line endings, modes, symlinks and names decide whether it applies. | [handoff.md](handoff.md#what-a-handoff-carries-sol-ho-s1) |
+| deleteBranch on each OS | None | Credentials, termination, encoding, program lookup | Sol | Those run on the local machine and decide the result the client gets. | [deleteBranch.md](deleteBranch.md#operating-systems-sol-db-s8) |
+| How Windows is cleared | Manual runs on a Dev Drive and under OneDrive | Native NTFS and ReFS tests | Sol, for ReFS | The runner can make a Dev Drive VHD, so ReFS moves into CI. OneDrive cannot run in CI and stays one manual run. | Criterion 2 |
 
-| # | Finding | Outcome | Change |
-| --- | --- | --- | --- |
-| rw-1 | The ownership mark in `.git/worktrees/<id>` is forgeable (W1, l3 recheck7 #1 to #3) | Closed for web removal | The daemon keeps its own record of trees it made in its state folder, keyed by `pinned.ID`. The mark is a hint. The recheck7 Mediums stay open on main for local removal; listed under "outside". |
-| rw-2 | W7 covers panes only | Closed by honest wording, A4 | Result text and docs. |
-| rw-3 | `Lstat` before the rename is check-then-act | Closed | Dropped; B4's compare after the move is the authority. |
-| rw-4 | Step 5's git in the trash follows a planted gitfile | Closed | X1 check, then pitwall writes `gitdir`, `locked` and `HEAD` in the admin folder through handles; no git runs in the trash. |
-| rw-5 | Step 8's close can reach teardown | Closed | `killSession` runs `queueTaskCleanup` for a task tab (`internal/daemon/tabs.go:239`), whose cleanup runs teardown (`taskworktree.go:114`). Web removal calls `removeWorkspace` directly. `TestWebRemoveNoTeardownOnClose` uses a task tab. |
-| rw-6 | `.trash` is visible inside the checkout | Closed | Stated; fs walks refuse `.worktrees/.trash` at the root. |
-| rw-7 | Recovery refs never expire | Closed by decision | Kept until the person deletes them; the sidebar's trash view lists them. |
-| rw-8 | Windows indexer handles | Closed | B4 retry. |
-| rw-9 | Windows `Pane.Cwd()` is OSC 7 | Closed | No live-cwd check on Windows; the rename refuses. |
-| rw-10 | macOS without cgo | No change | The review agrees with the design. |
-| rw-11 | Cut `treeGate` | Cut | One live-cwd check under the checkout lease, then the rename. |
-| rw-12 | Cut the move back | Cut | A pane that entered in the window works in the trash; the result lists it. |
-
-### worktrees.md: deleteChat
-
-| # | Finding | Outcome | Change |
-| --- | --- | --- | --- |
-| dc-1 | X3 reuse after two imports | Closed | Generation (B6). |
-| dc-2 | D9: unarchive, chat, archive keeps the ID | Closed | Generation (B6). |
-| dc-3 | `archive/.trash-*` leaks after a crash | Closed | Swept at start through the archive handle. |
-| dc-4 | Windows indexer handles | Closed | B4 retry. |
-| dc-5 | Keep one of identity and generation | Cut | Identity dropped for chats. |
-
-### worktrees.md: worktreeSetup and cancelWorktreeSetup
-
-Kept refused. worktrees.md lists the changes.
-
-| # | Finding | Outcome |
-| --- | --- | --- |
-| su-1 | Approval from the socket or phone keys is not a person | Precondition 1 |
-| su-2 | Ignored inputs need the owner's acceptance | Precondition 4 |
-| su-3 | `LoadWorktrees` reads by path (`internal/config/worktrees.go:134`) | Precondition 2 |
-| su-4 | The approval key's `add -A` runs clean filters | Precondition 3 |
-| su-5 | Pinning the shell is not the S3 fix | Recorded in worktrees.md |
-
-### handoff.md
-
-| # | Finding | Outcome | Change |
-| --- | --- | --- | --- |
-| ex-1 | Export follows a redirected git folder | Closed, A1 | `pinned.Git`. |
-| ex-2 | The filter refusal is check-then-act | Closed | The index is built with `hash-object --no-filters` from handle reads; the filter refusal is dropped for export. |
-| ex-3 | A whole-history bundle hits the cap | Closed | The basis is the merge base with the upstream, else the default branch, as at `9f19495f`; with none, the answer is `ErrHandoffSize` with "push the branch first". The client sends nothing. |
-| ap-1 to ap-6 | Path validation, reserved names, step 6 residual, X1, X2 refresh, normalization collisions | Kept refused | handoff.md "What would have to change". |
-| ap-7 | Ship export alone | Done | Build plan. |
-
-### deleteBranch.md
-
-| # | Finding | Outcome | Change |
-| --- | --- | --- | --- |
-| db-1 | Fork branches | Closed, cut | Refused when the head repo is not the base repo; remote matching removed. |
-| db-2 | Stacked pull requests | Closed | `gh pr list --base <branch> --state open`; non-empty keeps the branch. |
-| db-3 | Option order | Closed | B5's order. |
-| db-4 | Already deleted by GitHub | Closed | A stale-info rejection is followed by `ls-remote`; absent means `branchDeleted: true`. |
-| db-5 | X2 for the push | Closed | B7. |
-| nf-1 to nf-4 | Deletions, index formats, crash lock, Windows retry | Moot | The design is cut. |
-| nf-5 | Cut the new-files design | Cut | Removed. The review asks to document the two-step flow; it already is (`docs/web-protocol.md:2134`). |
-
-### Outside these designs
+## Outside these designs
 
 | Item | Status |
 | --- | --- |
