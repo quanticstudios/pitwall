@@ -73,7 +73,11 @@ func IDAt(dir *os.File, name string) (ID, error) {
 }
 
 // openAt opens name in the folder dir holds with access, the reparse point
-// itself and not its target, sharing everything.
+// itself and not its target, sharing everything. Without
+// FILE_OPEN_FOR_BACKUP_INTENT: with it, a caller whose token has
+// SeBackupPrivilege or SeRestorePrivilege enabled, as an elevated CI
+// runner may, gets the access past the file's DACL, so DELETE denied to
+// the caller would still be granted. NtCreateFile opens a folder without it.
 func openAt(dir windows.Handle, name string, access uint32) (windows.Handle, error) {
 	ntName, err := windows.NewNTUnicodeString(name)
 	if err != nil {
@@ -86,7 +90,7 @@ func openAt(dir windows.Handle, name string, access uint32) (windows.Handle, err
 	err = windows.NtCreateFile(&h, access, &oa, &iosb, nil, 0,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		windows.FILE_OPEN,
-		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_OPEN_FOR_BACKUP_INTENT,
+		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT,
 		0, 0)
 	if st, ok := err.(windows.NTStatus); ok {
 		return 0, st.Errno()

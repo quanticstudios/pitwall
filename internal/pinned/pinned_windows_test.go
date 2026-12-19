@@ -13,15 +13,65 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var getProcessHandleCount = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount")
+var ntQueryObject = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtQueryObject")
 
+// processHandleTableEntryInfo is PROCESS_HANDLE_TABLE_ENTRY_INFO.
+type processHandleTableEntryInfo struct {
+	HandleValue      windows.Handle
+	HandleCount      uintptr
+	PointerCount     uintptr
+	GrantedAccess    uint32
+	ObjectTypeIndex  uint32
+	HandleAttributes uint32
+	Reserved         uint32
+}
+
+// openFDs counts this process's File, Process and Job handles: the kinds
+// pinned and exec open. Not GetProcessHandleCount: each OS thread the Go
+// runtime adds holds six handles of its own (a Thread, two Events, two
+// timers, a WaitCompletionPacket; runtime minit), and a run that needs one
+// more thread grows that count with nothing leaked.
 func openFDs(t *testing.T) int {
 	t.Helper()
-	var n uint32
-	if r, _, err := getProcessHandleCount.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&n))); r == 0 {
-		t.Fatal(err)
+	buf := make([]uint64, 1<<14)
+	for {
+		var need uint32
+		err := windows.NtQueryInformationProcess(windows.CurrentProcess(), windows.ProcessHandleInformation,
+			unsafe.Pointer(&buf[0]), uint32(len(buf)*8), &need)
+		if err == windows.STATUS_INFO_LENGTH_MISMATCH {
+			buf = make([]uint64, need/8+1024)
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		break
 	}
-	return int(n)
+	// PROCESS_HANDLE_SNAPSHOT_INFORMATION: NumberOfHandles, Reserved, Handles.
+	entries := unsafe.Slice((*processHandleTableEntryInfo)(unsafe.Pointer(&buf[2])), buf[0])
+	names := map[uint32]string{}
+	n := 0
+	for _, e := range entries {
+		name, ok := names[e.ObjectTypeIndex]
+		if !ok {
+			// PUBLIC_OBJECT_TYPE_INFORMATION starts with its TypeName; the
+			// name's characters follow in the same buffer.
+			info := make([]uint64, 128)
+			if r, _, _ := ntQueryObject.Call(uintptr(e.HandleValue), 2, // ObjectTypeInformation
+				uintptr(unsafe.Pointer(&info[0])), uintptr(len(info)*8), 0); r != 0 {
+				continue // closed since the snapshot
+			}
+			name = (*windows.NTUnicodeString)(unsafe.Pointer(&info[0])).String()
+			names[e.ObjectTypeIndex] = name
+		}
+		if name == "File" || name == "Process" || name == "Job" {
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("no File, Process or Job handle in the snapshot: its layout is read wrong")
+	}
+	return n
 }
 
 // children counts this process's descendants still running, from a

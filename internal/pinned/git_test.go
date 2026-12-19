@@ -365,6 +365,7 @@ func TestHandlesReleased(t *testing.T) {
 	// One warm-up of each, so lazily opened handles (the executable, DLLs) count as the baseline.
 	runGit(t, r, "status")
 	Open(filepath.Join(dir, "missing"))
+	cancelledRun(t, r)
 	start := openFDs(t)
 	for range 200 {
 		if root, _, err := Open(filepath.Join(dir, "missing")); err == nil {
