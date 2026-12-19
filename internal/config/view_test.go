@@ -2,12 +2,15 @@ package config
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 )
 
 // TestEffectiveRedactsSecrets: every secret a config.toml can hold is
@@ -116,5 +119,96 @@ func TestCheckReadsNoFile(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(path); string(data) != "[keys\n" {
 		t.Errorf("Check changed the file: %q", data)
+	}
+}
+
+// TestEffectiveIsWhatLoads: a value Load rejects reads as what the daemon
+// runs with in its place, and the answer always encodes, NaN or not.
+func TestEffectiveIsWhatLoads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(`
+host_clipboard = { box = "maybe", lab = "allow" }
+
+[font]
+ui_size = nan
+
+[layout]
+pane_gap = inf
+
+[terminal]
+scrollback = 50
+hint_patterns = ["ENG-\\d+", "(("]
+
+[chat]
+claude = "bogus"
+
+[stats]
+exclude = ["bot/*", "["]
+
+[fleet.small]
+timebox = nan
+
+[[agents.preset]]
+name = "fast"
+agent = "claude"
+
+[[agents.preset]]
+name = "noagent"
+
+[[hosts]]
+name = "local"
+
+[[hosts]]
+name = "box"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := LoadFile(path)
+	if s.Font.UISize != DefaultUISize || s.PaneGap != DefaultPaneGap {
+		t.Errorf("Load runs with ui_size %v and pane_gap %v, want the defaults", s.Font.UISize, s.PaneGap)
+	}
+	cfg, probs, _ := Effective(path)
+	if len(probs) < 8 {
+		t.Errorf("problems: %v", probs)
+	}
+	if _, err := json.Marshal(cfg); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+	if err := toml.NewEncoder(&strings.Builder{}).Encode(cfg); err != nil {
+		t.Fatalf("TOML: %v", err)
+	}
+	at := func(keys ...string) any {
+		var v any = cfg
+		for _, k := range keys {
+			v = v.(map[string]any)[k]
+		}
+		return v
+	}
+	names := func(v any) (out []string) {
+		for _, e := range v.([]any) {
+			out = append(out, e.(map[string]any)["name"].(string))
+		}
+		return out
+	}
+	for _, c := range []struct {
+		got, want any
+		keys      string
+	}{
+		{at("font", "ui_size"), float64(DefaultUISize), "font.ui_size"},
+		{at("layout", "pane_gap"), float64(DefaultPaneGap), "layout.pane_gap"},
+		{at("terminal", "scrollback"), float64(DefaultScrollback), "terminal.scrollback"},
+		{at("terminal", "hint_patterns"), []any{`ENG-\d+`}, "terminal.hint_patterns"},
+		{at("chat", "claude"), at("chat", "codex"), "chat.claude"},
+		{at("stats", "exclude"), []any{"bot/*"}, "stats.exclude"},
+		{at("host_clipboard"), map[string]any{"lab": "allow"}, "host_clipboard"},
+		{names(at("agents", "preset")), []string{"fast"}, "agents.preset"},
+		{names(at("hosts")), []string{"box"}, "hosts"},
+	} {
+		if !reflect.DeepEqual(c.got, c.want) {
+			t.Errorf("%s = %#v, want %#v", c.keys, c.got, c.want)
+		}
+	}
+	if tb, ok := at("fleet", "small").(map[string]any)["timebox"].(float64); ok && math.IsNaN(tb) {
+		t.Errorf("fleet.small.timebox is NaN")
 	}
 }

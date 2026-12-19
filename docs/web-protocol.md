@@ -2718,8 +2718,11 @@ config over the protocol, and updating pitwall, are not served yet.
 `doctor` runs `pitwall doctor` on the daemon's host and answers its lines in
 order. `status` is `ok`, `fail`, `warn` or `info`, and `fix` is the command
 that fixes a `fail` or `warn`. `failed` is true when any check failed. One
-`doctor` runs at a time: a second one while it runs gets `busy`. It can take
-seconds, since it asks each `[[hosts]]` machine over ssh.
+`doctor` runs at a time on the daemon, whichever transport sends it: a
+second one while it runs gets `busy`. It can take seconds, since it asks
+each `[[hosts]]` machine over ssh. A doctor that ends any other way than
+with its checks, such as a crash, answers `conflict` with how it ended, and
+one still running after a minute answers `timeout`; neither has checks.
 
 ```json
 {"type": "doctor", "id": "40"}
@@ -2768,8 +2771,10 @@ trying until it restarts.
 ```
 
 `getConfig` answers the daemon's `config.toml` as it applies: every key by
-its TOML name, the file's value over the default, and the default for a key
-the file gets wrong. `path` is the file. `configCheck` has what
+its TOML name, the file's value over the default, and what the daemon runs
+with for a value it rejects: the default, nothing when there is none, and a
+list without the entries it leaves out, such as a `[[agents.preset]]` with a
+problem. A number is never `nan` or `inf`; the config rejects both. `path` is the file. `configCheck` has what
 `pitwall config check` reports: `problems`, and `notes` such as a renamed
 key, each with its `file`, `line` (0 when unknown) and `message`. Secrets
 never leave the daemon: `[remote.tailscale] auth_key` reads `[redacted]`,

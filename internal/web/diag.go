@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -25,9 +26,13 @@ var (
 	doctorTimeout = time.Minute
 )
 
+// ErrDoctorBusy is Diagnostics.Doctor's error while another doctor runs.
+var ErrDoctorBusy = errors.New("doctor is already running")
+
 // Diagnostics is what the diagnostics reads ask the daemon.
 type Diagnostics interface {
-	// Doctor is pitwall doctor's checks, in its order.
+	// Doctor is pitwall doctor's checks, in its order, or an error when
+	// it did not run to its end; ErrDoctorBusy while another one runs.
 	Doctor(ctx context.Context) ([]DoctorCheck, error)
 	// ErrorLog and TimeLog are errors.jsonl's and timing.jsonl's lines
 	// at or after since, oldest first.
@@ -72,17 +77,19 @@ func (s *Server) diag(c *conn, typ, id string, msg []byte) bool {
 	}
 	switch typ {
 	case "doctor":
-		if !s.doctoring.CompareAndSwap(false, true) {
-			c.reply(result(id, "busy", "doctor is already running"))
-			return true
-		}
 		ctx, cancel := context.WithTimeout(s.ctlOf(c).ctx, doctorTimeout)
 		go func() {
-			defer s.doctoring.Store(false)
 			defer cancel()
 			checks, err := s.Diag.Doctor(ctx)
 			if err != nil {
-				c.reply(answer(id, nil, err))
+				code := "conflict"
+				switch {
+				case errors.Is(err, ErrDoctorBusy):
+					code = "busy"
+				case errors.Is(err, context.DeadlineExceeded):
+					code = "timeout"
+				}
+				c.reply(result(id, code, logs.Redact(err.Error())))
 				return
 			}
 			failed := false

@@ -11,7 +11,6 @@ import (
 	"os"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -59,11 +58,10 @@ type Server struct {
 	// both transports; nil serves none.
 	Diag Diagnostics
 
-	doctoring atomic.Bool // a doctor runs; one at a time
-	mu        sync.Mutex
-	conns     map[*conn]bool
-	ctl       map[*conn]*ctl
-	closed    bool
+	mu     sync.Mutex
+	conns  map[*conn]bool
+	ctl    map[*conn]*ctl
+	closed bool
 }
 
 // Handler serves /ws, and Client's bundle, behind the Host and Origin

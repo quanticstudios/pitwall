@@ -353,6 +353,7 @@ type Daemon struct {
 	paneCmd       map[string]*sync.Mutex        // pane: held while a phone slash command goes in
 	awakeWake     chan struct{}                 // wakes keepAwakeLoop on activity changes
 	awake         atomic.Pointer[web.KeepAwake] // keepAwakeLoop's last state, for keepAwake
+	doctoring     atomic.Bool                   // a doctor runs; one at a time on every transport
 	prs           prPoll                        // see pr.go
 	routing       fleetRouting
 	radar         radar     // see radar.go

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,13 +17,14 @@ import (
 )
 
 type fakeDiag struct {
-	path    string
-	release chan struct{} // Doctor waits on it when set
-	mu      sync.Mutex
-	calls   []string
-	since   []time.Time
-	errs    []errlog.Event
-	timing  []timelog.Event
+	path      string
+	release   chan struct{} // Doctor waits on it when set
+	doctorErr error         // Doctor's error when set
+	mu        sync.Mutex
+	calls     []string
+	since     []time.Time
+	errs      []errlog.Event
+	timing    []timelog.Event
 }
 
 func (f *fakeDiag) called(what string) {
@@ -39,6 +41,9 @@ func (f *fakeDiag) Doctor(ctx context.Context) ([]DoctorCheck, error) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+	if f.doctorErr != nil {
+		return nil, f.doctorErr
 	}
 	return []DoctorCheck{{Status: "ok", Text: "daemon: v1"}, {Status: "fail", Text: "hooks: ~/.claude/settings.json needs: added Stop", Fix: "pitwall hooks install"}}, nil
 }
@@ -191,21 +196,22 @@ func TestDiagnosticsReads(t *testing.T) {
 	}
 }
 
-// TestDoctorOneAtATime: a second doctor while one runs is busy.
-func TestDoctorOneAtATime(t *testing.T) {
-	fd := &fakeDiag{release: make(chan struct{})}
-	c, _ := diagClient(t, fd)
-	c.send(t, map[string]any{"type": "doctor", "id": "1"})
-	for !slices.Contains(fd.seen(), "doctor") {
-		time.Sleep(time.Millisecond)
-	}
-	c.send(t, map[string]any{"type": "doctor", "id": "2"})
-	if r := c.json(t); r["id"] != "2" || r["code"] != "busy" {
-		t.Fatalf("second doctor: %v", r)
-	}
-	close(fd.release)
-	if r := c.json(t); r["id"] != "1" || r["ok"] != true {
-		t.Fatalf("first doctor: %v", r)
+// TestDoctorErrors: the daemon's one-at-a-time guard answers busy, and a
+// doctor that failed to run answers its error, never checks.
+func TestDoctorErrors(t *testing.T) {
+	root := loadSchema(t)
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{ErrDoctorBusy, "busy"},
+		{errors.New("pitwall doctor: exit status 2"), "conflict"},
+		{context.DeadlineExceeded, "timeout"},
+	} {
+		c, _ := diagClient(t, &fakeDiag{doctorErr: tc.err})
+		if r := c.ask(t, root, map[string]any{"type": "doctor", "id": "1"}); r["ok"] != false || r["code"] != tc.code || r["data"] != nil {
+			t.Errorf("doctor failing with %v: %v, want %s", tc.err, r, tc.code)
+		}
 	}
 }
 

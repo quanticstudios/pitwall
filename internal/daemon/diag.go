@@ -3,8 +3,10 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,23 +18,39 @@ import (
 
 var _ web.Diagnostics = ctlHub{}
 
+// doctorExe is the pitwall that Doctor runs. A var for tests.
+var doctorExe = os.Executable
+
 // Doctor runs this pitwall's doctor in a process of its own, so a check
-// that hangs or panics cannot take the daemon with it.
+// that hangs or panics cannot take the daemon with it. One runs at a time
+// for the daemon, whichever transport asks.
 func (h ctlHub) Doctor(ctx context.Context) ([]web.DoctorCheck, error) {
-	self, err := os.Executable()
+	if !h.d.doctoring.CompareAndSwap(false, true) {
+		return nil, web.ErrDoctorBusy
+	}
+	defer h.d.doctoring.Store(false)
+	self, err := doctorExe()
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, self, "doctor")
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
-	if _, failed := errors.AsType[*exec.ExitError](err); failed && ctx.Err() == nil {
-		err = nil // doctor exits 1 when a check failed
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
-	if err != nil {
-		return nil, err
+	checks := parseDoctor(string(out))
+	exit, _ := errors.AsType[*exec.ExitError](err)
+	switch {
+	case err == nil && len(checks) > 0:
+	case exit != nil && exit.ExitCode() == 1 && slices.ContainsFunc(checks, func(c web.DoctorCheck) bool { return c.Status == "fail" }):
+		// doctor exits 1 when a check failed
+	case err == nil:
+		return nil, errors.New("pitwall doctor printed no checks")
+	default:
+		return nil, fmt.Errorf("pitwall doctor: %v", err)
 	}
-	return parseDoctor(string(out)), nil
+	return checks, nil
 }
 
 // parseDoctor reads runDoctor's lines: a mark of four, a space, the text,

@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/quanticstudios/pitwall/internal/logs"
@@ -12,22 +14,127 @@ import (
 // NAME and loses its value; any other loses its whole value.
 var secretKeys = map[string]bool{"auth_key": true, "env": true}
 
-// Effective is the config at path as TOML keys and values: the file's
-// over the defaults, a key the file gets wrong at its default, secrets
+// Effective is the config at path as TOML keys and values: what the daemon
+// runs with, so the file's values over the defaults, and in place of a
+// value Load rejects, its default or nothing, as Load does. Secrets are
 // redacted. problems and notes are LoadFile's.
 func Effective(path string) (cfg map[string]any, problems, notes []Problem) {
 	data, err := os.ReadFile(path)
-	s, problems := load(path, data, err)
+	s, problems, bad := load(path, data, err)
 	c := defaults()
 	var renamed []issue
 	parse("config.toml", data, &c, &renamed)
-	return table(reflect.ValueOf(c), ""), problems, s.Notes
+	// Lists Load keeps without their bad entries: what it kept.
+	type list struct {
+		key  string
+		take func()
+	}
+	kept := []list{
+		{"agents.preset", func() { c.Agents.Preset = s.Presets }},
+		{"agents.acp", func() { c.Agents.ACP = s.ACPAgents }},
+		{"agents.skills", func() { c.Agents.Skills = s.AgentSkills }},
+		{"popups", func() { c.Popups = s.Popups }},
+		{"hosts", func() { c.Hosts = s.Hosts }},
+		{"host_clipboard", func() { c.HostClipboard = s.HostClipboard }},
+		{"profiles", func() { c.Profiles = s.Profiles }},
+		{"stats.exclude", func() { c.Stats.Exclude = s.Stats.Exclude }},
+		{"council.seats", func() { c.Council.Seats = s.Council.Seats }},
+		{"models.providers_off", func() { c.Models.ProvidersOff = s.Models.ProvidersOff }},
+		{"worktrees.copy", func() { c.Worktrees.Copy = s.Worktrees.Copy }},
+		{"worktrees.link", func() { c.Worktrees.Link = s.Worktrees.Link }},
+		{"worktrees.sparse_checkout", func() { c.Worktrees.SparseCheckout = s.Worktrees.SparseCheckout }},
+	}
+	for i, l := range []*Lane{&c.Fleet.Small, &c.Fleet.Normal, &c.Fleet.Big} {
+		kept = append(kept, list{"fleet." + LaneNames[i] + ".fallbacks", func() { l.Fallbacks = s.Fleet.Lanes[i].Fallbacks }})
+	}
+	for name, o := range s.AgentOverrides {
+		kept = append(kept, list{"agents." + name + ".skills", func() { a := c.Agents.Overrides[name]; a.Skills = o.Skills; c.Agents.Overrides[name] = a }})
+	}
+	var rest []string
+	for _, p := range bad {
+		i := slices.IndexFunc(kept, func(k list) bool {
+			return p == k.key || strings.HasPrefix(p, k.key+".") || strings.HasPrefix(p, k.key+"[")
+		})
+		if i < 0 {
+			rest = append(rest, p)
+		} else {
+			kept[i].take()
+		}
+	}
+	tree, def := table(reflect.ValueOf(c), ""), table(reflect.ValueOf(defaults()), "")
+	for _, p := range rest {
+		reset(tree, def, p)
+	}
+	return compact(tree).(map[string]any), problems, s.Notes
+}
+
+// dropped marks a list entry reset took out, until compact.
+var dropped = struct{ dropped bool }{true}
+
+// reset puts the key at path in tree back to its value in def, or takes
+// it out when def has none. A path through a list entry, as hosts[1].name,
+// drops the entry, as Load does.
+func reset(tree, def map[string]any, path string) {
+	for tree != nil {
+		k, rest := keyAt(tree, path)
+		switch {
+		case k == "":
+			return
+		case rest == "":
+			if v, ok := def[k]; ok {
+				tree[k] = v
+			} else {
+				delete(tree, k)
+			}
+			return
+		case rest[0] == '[':
+			end := strings.IndexByte(rest, ']')
+			i, err := strconv.Atoi(rest[1:max(end, 1)])
+			if list, ok := tree[k].([]any); ok && err == nil && i >= 0 && i < len(list) {
+				list[i] = dropped
+			}
+			return
+		}
+		tree, _ = tree[k].(map[string]any)
+		def, _ = def[k].(map[string]any)
+		path = rest[1:]
+	}
+}
+
+// keyAt is the longest key of tree that path starts with, ending at a dot,
+// a [ or path's end, and what follows it: a host or model key may hold dots.
+func keyAt(tree map[string]any, path string) (k, rest string) {
+	for name := range tree {
+		if len(name) > len(k) && strings.HasPrefix(path, name) && (len(path) == len(name) || path[len(name)] == '.' || path[len(name)] == '[') {
+			k = name
+		}
+	}
+	return k, path[len(k):]
+}
+
+// compact is v without the entries reset dropped.
+func compact(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			x[k] = compact(e)
+		}
+	case []any:
+		out := x[:0]
+		for _, e := range x {
+			if e != dropped {
+				out = append(out, compact(e))
+			}
+		}
+		return out
+	}
+	return v
 }
 
 // Check is what LoadFile reports for data as the file at path. It reads
 // the themes next to path, and writes nothing.
 func Check(path string, data []byte) (problems, notes []Problem) {
-	s, problems := load(path, data, nil)
+	s, problems, _ := load(path, data, nil)
 	return problems, s.Notes
 }
 

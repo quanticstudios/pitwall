@@ -1,6 +1,10 @@
 package daemon
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -63,5 +67,76 @@ func TestDiagLogs(t *testing.T) {
 	}
 	if ka := none.KeepAwake(); ka != (web.KeepAwake{}) {
 		t.Errorf("KeepAwake without the options: %+v", ka)
+	}
+}
+
+// fakeDoctor is this test binary run as pitwall doctor, which ctlHub.Doctor
+// starts when doctorExe names it.
+func fakeDoctor(mode string) int {
+	fmt.Print("info pitwall test\nok   daemon: v1\n")
+	switch mode {
+	case "ok":
+		return 0
+	case "fail":
+		fmt.Print("FAIL hooks: ~/.claude/settings.json needs: added Stop\n     fix: pitwall hooks install\n")
+		return 1
+	case "exit1": // exit 1 without a failed check: not doctor's finding
+		return 1
+	case "hang":
+		time.Sleep(time.Minute)
+	}
+	return 2 // "crash": a panic's exit, after part of the output
+}
+
+// runFakeDoctor makes ctlHub.Doctor run fakeDoctor in mode.
+func runFakeDoctor(t *testing.T, mode string) {
+	t.Setenv("PITWALL_FAKE_DOCTOR", mode)
+	old := doctorExe
+	doctorExe = func() (string, error) { return os.Args[0], nil }
+	t.Cleanup(func() { doctorExe = old })
+}
+
+// TestDoctorProcess: doctor's checks come back when it passes and when a
+// check fails; any other exit is an error, never a partial list.
+func TestDoctorProcess(t *testing.T) {
+	h := ctlHub{&Daemon{}}
+	runFakeDoctor(t, "ok")
+	if checks, err := h.Doctor(t.Context()); err != nil || len(checks) != 2 || checks[1] != (web.DoctorCheck{Status: "ok", Text: "daemon: v1"}) {
+		t.Errorf("passing doctor: %v %+v", err, checks)
+	}
+	runFakeDoctor(t, "fail")
+	checks, err := h.Doctor(t.Context())
+	if err != nil || len(checks) != 3 || checks[2] != (web.DoctorCheck{Status: "fail", Text: "hooks: ~/.claude/settings.json needs: added Stop", Fix: "pitwall hooks install"}) {
+		t.Errorf("failing check: %v %+v", err, checks)
+	}
+	for _, mode := range []string{"crash", "exit1"} {
+		runFakeDoctor(t, mode)
+		if checks, err := h.Doctor(t.Context()); err == nil || checks != nil {
+			t.Errorf("%s: %v %+v, want an error and no checks", mode, err, checks)
+		}
+	}
+}
+
+// TestDoctorOncePerDaemon: every transport's ctlHub shares one guard, so a
+// second doctor anywhere while one runs is busy.
+func TestDoctorOncePerDaemon(t *testing.T) {
+	d := &Daemon{}
+	runFakeDoctor(t, "hang")
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { _, err := ctlHub{d}.Doctor(ctx); done <- err }()
+	for !d.doctoring.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := (ctlHub{d}).Doctor(t.Context()); !errors.Is(err, web.ErrDoctorBusy) {
+		t.Errorf("second doctor: %v, want ErrDoctorBusy", err)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled doctor: %v", err)
+	}
+	runFakeDoctor(t, "ok")
+	if _, err := (ctlHub{d}).Doctor(t.Context()); err != nil {
+		t.Errorf("doctor after the first ended: %v", err)
 	}
 }
