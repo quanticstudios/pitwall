@@ -16,11 +16,19 @@ import (
 // with no window.
 func TestRunGUIOpensWhenDialFails(t *testing.T) {
 	setupGUITestEnv(t, "")
-	origDial, origApp := guiDial, runApp
+	origDial, origApp, origPreload := guiDial, runApp, preloadFonts
 	stop := make(chan struct{})
+	// why: runGUI's preload goroutine outlives it; a later test's
+	// preloadTheme stub would count its call.
+	preloaded := make(chan struct{})
+	preloadFonts = func() {
+		defer close(preloaded)
+		origPreload()
+	}
 	t.Cleanup(func() {
 		close(stop)
-		guiDial, runApp = origDial, origApp
+		<-preloaded
+		guiDial, runApp, preloadFonts = origDial, origApp, origPreload
 	})
 	calls := 0
 	guiDial = func(string, bool) (*proto.Conn, proto.StateMsg, error) {

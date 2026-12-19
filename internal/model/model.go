@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/layout"
+	"github.com/quanticstudios/pitwall/internal/pinned"
 )
 
 type ProjectKind string
@@ -88,7 +89,19 @@ type Workspace struct {
 	RepoRoot string
 	// RepoCommonDir identifies the Git repository shared by its worktrees.
 	RepoCommonDir string `json:",omitempty"`
-	Detached      bool   // running but hidden from the sidebar until attached
+	// Origin is the listener the request that made the tab came in on:
+	// OriginLocal, OriginWeb or OriginPhone, "" for one the daemon made by
+	// itself or before origins were kept. The daemon sets it, never a
+	// client (docs/designs/eng-3894/README.md, B2).
+	Origin string `json:",omitempty"`
+	// Trust is the repo top a web client may act in through this tab: set
+	// for a local tab whose folder is a repo top, and for a worktree the
+	// daemon made in a repo another tab is trusted for. nil for none.
+	Trust *pinned.Repo `json:",omitempty"`
+	// TrustLost is why the daemon dropped Trust at a start, "" if it did
+	// not. Only the tab menu's Allow web access restores it.
+	TrustLost string `json:",omitempty"`
+	Detached  bool   // running but hidden from the sidebar until attached
 	// Pinned keeps the tab from closing: the daemon refuses CloseTab and
 	// KillSession for it, and an automatic archive skips it, until it is
 	// unpinned.
@@ -1258,3 +1271,10 @@ func GenericTitle(w Workspace, title string, extra ...string) bool {
 	}
 	return false
 }
+
+// Workspace.Origin values.
+const (
+	OriginLocal = "local" // the GUI and the CLI, over the local socket
+	OriginWeb   = "web"   // a web client, over /ws
+	OriginPhone = "phone" // the phone page's New, POST /api/new
+)

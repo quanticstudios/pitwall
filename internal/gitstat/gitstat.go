@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/childproc"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -828,18 +829,30 @@ func gitWith(ctx context.Context, dir string, env []string, stdin string, args .
 }
 
 // output is cmd's stdout, and its stderr in the error of a failed git args.
+// It starts cmd with childproc.Start, so on Windows a cancel also ends the
+// ssh or credential helper git started (B8).
 func output(ctx context.Context, cmd *exec.Cmd, args []string) (string, error) {
-	out, err := cmd.Output()
+	var out, stderr bytes.Buffer
+	cmd.Stdout = &out
+	if cmd.Stderr == nil {
+		cmd.Stderr = &stderr
+	}
+	release, err := childproc.Start(cmd)
+	if err == nil {
+		err = cmd.Wait()
+		release()
+	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return string(out), ctx.Err()
+			return out.String(), ctx.Err()
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return string(out), fmt.Errorf("git %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(string(exit.Stderr)), err)
+			exit.Stderr = stderr.Bytes()
+			return out.String(), fmt.Errorf("git %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(stderr.String()), err)
 		}
 	}
-	return string(out), err
+	return out.String(), err
 }
 
 func exitCode(err error) int {

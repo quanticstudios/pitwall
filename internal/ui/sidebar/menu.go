@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -127,6 +128,13 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 			entries = append(entries, menuEntry{c: &s.menuItem[actPR], icon: icGitPullRequest, text: "Create pull request", off: pr != "", hint: pr})
 		}
 		entries = append(entries, s.opinionEntries(v, ws)...)
+		if s.offersAllowWeb(ws) {
+			e := menuEntry{c: &s.menuItem[actAllowWeb], icon: icExternal, text: "Allow web access"}
+			if ws.TrustLost != "" {
+				e.hint = "folder changed"
+			}
+			entries = append(entries, e)
+		}
 	}
 	if e, ok := s.councilEntry(ws, !git); ok {
 		entries = append(entries, e)
@@ -181,6 +189,18 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 		rows = append(rows, flyRow{c: c, icon: projectIcon(g.Icon), iconCol: th.ProjectColor(g.Color), text: g.Name})
 	}
 	s.flyout(gtx, th, anchor, at, tops[move], rows)
+}
+
+// offersAllowWeb is whether ws's menu has Allow web access: a repo top's
+// tab, a chat's included, the daemon does not trust for web access. The
+// daemon decides whether the folder is the top; this only hides the item
+// in a folder below it.
+//
+// shortcut: equal last names stand for "the top through a symlink"
+// (RepoRoot is git's resolved path); a subfolder named as its repo still
+// shows the item and the daemon refuses it with the reason.
+func (s *Sidebar) offersAllowWeb(ws model.Workspace) bool {
+	return s.AllowWeb && ws.Trust == nil && ws.Path != "" && ws.RepoRoot != "" && filepath.Base(ws.Path) == filepath.Base(ws.RepoRoot)
 }
 
 // flyRow is one entry of a menu's flyout.

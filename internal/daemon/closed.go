@@ -156,6 +156,9 @@ func (d *Daemon) reopenTab(ctx context.Context, m proto.ReopenTab) error {
 		w.ID = c.Tab.ID
 	}
 	w.ProjectID = d.reopenGroup(c, w.SessionID)
+	if path != c.Tab.Path {
+		w.Trust, w.TrustLost = nil, "" // trust is for the folder it was given in (B2)
+	}
 	w.Path, w.Branch, w.RepoRoot = path, branch, root
 	w.Detached, w.Pinned, w.Chat, w.Status, w.Lane = false, false, "", "", model.Lane{}
 	w.Settled, w.SnoozedUntil, w.SnoozedAt = time.Time{}, time.Time{}, time.Time{}
@@ -181,6 +184,7 @@ func (d *Daemon) reopenTab(ctx context.Context, m proto.ReopenTab) error {
 	}
 	w.Tabs = []model.Tab{{ID: newID(), Layout: &layout.Node{Pane: p.ID}}}
 	w.ActiveTab = w.Tabs[0].ID
+	recheck(&w) // as a start does: the folder may have changed while the tab was closed
 	d.st.Workspaces = append(d.st.Workspaces, w)
 	d.st.Panes = append(d.st.Panes, p)
 	if err := d.restorePane(p, nil); err != nil {

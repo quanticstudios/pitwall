@@ -321,7 +321,9 @@ jobs:
           go build ./...
           go vet ./...
           go test gioui.org/app
-          go test ./internal/agent ./internal/pane ./internal/model ./internal/layout ./internal/input
+          go test ./internal/agent ./internal/pane ./internal/model ./internal/layout ./internal/input ./internal/pinned ./internal/childproc
+          # why: ENG-3894 criterion 5, the refused commands stay refused in every OS's gating job; Linux and Windows run it in their daemon shards.
+          go test -run '^TestRefusedCommandsAbsent$' ./internal/daemon
           sh scripts/get_test.sh
       - name: Release drill
         if: matrix.shard == 'drill'
@@ -431,6 +433,21 @@ jobs:
       - name: Test the window
         if: matrix.shard == 'ui'
         run: go test -timeout 5m ./internal/ui/... ./internal/e2e
+      # why: internal/pinned's Windows tests run on NTFS and on ReFS, which
+      # Dev Drive uses and whose 64-bit file index is not unique (ENG-3894
+      # B1, B4). The runner is admin, so diskpart makes a ReFS volume.
+      - name: ReFS volume for internal/pinned
+        if: matrix.shard == 'rest'
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP 'refs.vhdx'
+          $script = Join-Path $env:RUNNER_TEMP 'refs.txt'
+          @("create vdisk file=`"$vhd`" maximum=4096 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk', 'create partition primary', 'format fs=refs quick label=refs', 'assign letter=R') | Set-Content -Encoding ascii $script
+          diskpart /s $script
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ((Get-Volume -DriveLetter R).FileSystemType -ne 'ReFS') { Get-Volume -DriveLetter R; exit 1 }
+          New-Item -ItemType Directory 'R:\pitwall' | Out-Null
+          "PITWALL_TEST_REFS=R:\pitwall" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Test the rest
         if: matrix.shard == 'rest'
         run: go test -timeout 5m $(go list ./... | grep -Ev -e '/internal/daemon$' -e '/internal/gitstat$' -e '/cmd/pitwall$' -e '/internal/ui(/|$)' -e '/internal/e2e$')

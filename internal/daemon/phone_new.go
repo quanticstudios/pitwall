@@ -31,7 +31,7 @@ func (d *Daemon) phoneNewOptions(session string) remote.NewOptions {
 // phoneStart opens the tab t describes through the control commands
 // newTab and worktreeNew, so the phone's tab gets their checks and guard.
 func (d *Daemon) phoneStart(t remote.NewTab) (tab, pane string, err error) {
-	ctx := context.Background()
+	ctx := withOrigin(context.Background(), model.OriginPhone)
 	if !t.Worktree {
 		return web.StartTab(ctx, ctlHub{d}, t.Dir, t.Session, t.Preset, t.Cmd)
 	}

@@ -481,6 +481,9 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		title = seed.title
 	}
 	c := d.newChat(newUUID(), prov, title)
+	if seed != nil && seed.importedCwd {
+		ctx = withoutTrust(ctx) // a fork of an imported chat keeps its folder imported
+	}
 	err := d.addSession(ctx, proto.NewSession{Name: m.Name, Cwd: dir, SessionID: m.SessionID, GroupID: m.GroupID, ParentPane: m.ParentPane, Profile: tabProfile}, "", nil, func(w *model.Workspace) {
 		if ports != nil {
 			ports(w)
@@ -527,13 +530,26 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 	return chatResult(c.id, turn, note, err)
 }
 
+// chatTabID is chat id's tab, read on its loop, which owns c.cfg.
+func (d *Daemon) chatTabID(id string) (string, error) {
+	c, err := d.chat(id)
+	if err != nil {
+		return "", err
+	}
+	var ws string
+	if !c.run(func() { ws = c.cfg.Workspace }) { // run, not do: reading writes nothing
+		return "", chatError{"not-found", "no chat " + id}
+	}
+	return ws, nil
+}
+
 // chatRename names the chat's tab, which retitle copies to the chat.
 func (d *Daemon) chatRename(m proto.ChatRename) error {
-	c, err := d.chat(m.Chat)
+	ws, err := d.chatTabID(m.Chat)
 	if err != nil {
 		return err
 	}
-	if err := d.renameTab(proto.RenameTab{WorkspaceID: c.cfg.Workspace, Name: m.Title}); err != nil {
+	if err := d.renameTab(proto.RenameTab{WorkspaceID: ws, Name: m.Title}); err != nil {
 		return chatError{"conflict", err.Error()}
 	}
 	return nil
@@ -543,11 +559,11 @@ func (d *Daemon) chatRename(m proto.ChatRename) error {
 // chat (removeWorkspace) and archives its folder. shortcut: Delete changes
 // nothing yet; remove an archived chat's folder once a client needs it.
 func (d *Daemon) chatArchive(m proto.ChatArchive) error {
-	c, err := d.chat(m.Chat)
+	ws, err := d.chatTabID(m.Chat)
 	if err != nil {
 		return err
 	}
-	if err := d.killSession(proto.KillSession{WorkspaceID: c.cfg.Workspace}); err != nil {
+	if err := d.killSession(proto.KillSession{WorkspaceID: ws}); err != nil {
 		return chatError{"conflict", err.Error()}
 	}
 	return nil
@@ -597,6 +613,9 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 		err = fmt.Errorf("its config.json is chat %s", cfg.ID)
 	}
 	c := d.newChat(m.Chat, d.o.Providers[cfg.Provider], cfg.Title)
+	if cfg.ImportedCwd || cfg.Imported {
+		ctx = withoutTrust(ctx) // an imported chat's folder never gets Trust (B2)
+	}
 	if err == nil {
 		err = d.addSession(ctx, proto.NewSession{Cwd: cfg.Cwd}, "", nil, func(w *model.Workspace) {
 			w.Chat = c.id

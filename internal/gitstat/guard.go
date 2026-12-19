@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,11 +76,17 @@ func commandWithEnv(ctx context.Context, dir string, env []string, err error, ar
 type runner struct {
 	env []string
 	err error
+	// programs are the repository's own program-valued keys the scan saw,
+	// for the tripwire of a git that reaches a remote.
+	programs map[string]bool
+	// pin, for PinnedGit, points the tripwire's rescan at the pinned
+	// folders (pinned.Repo.GitEnv).
+	pin []string
 }
 
 func newRunner(ctx context.Context, dir string) runner {
-	env, err := Env(ctx, dir, nil)
-	return runner{env: env, err: err}
+	env, config, err := envConfig(ctx, dir, nil)
+	return runner{env: env, err: err, programs: repoPrograms(config)}
 }
 
 func (r runner) git(ctx context.Context, dir string, args ...string) (string, error) {
@@ -87,25 +94,79 @@ func (r runner) git(ctx context.Context, dir string, args ...string) (string, er
 }
 
 func (r runner) gitWith(ctx context.Context, dir string, extraEnv []string, stdin string, args ...string) (string, error) {
-	var cmd *exec.Cmd
 	if r.env == nil && r.err == nil {
-		cmd = Command(ctx, dir, args...)
-		if len(extraEnv) > 0 {
-			cmd.Env = append(cmd.Env, extraEnv...)
-		}
-	} else {
-		env := r.env
-		if len(extraEnv) > 0 {
-			env = append(slices.Clone(r.env), extraEnv...)
-		}
-		cmd = commandWithEnv(ctx, dir, env, r.err, args...)
+		r = newRunner(ctx, dir) // the zero runner scans now, so its tripwire has a baseline
 	}
+	env := r.env
+	if len(extraEnv) > 0 {
+		env = append(slices.Clone(r.env), extraEnv...)
+	}
+	cmd := commandWithEnv(ctx, dir, env, r.err, args...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
 	// why: a credential helper or ssh git starts can hold the output pipe past the deadline.
 	childproc.Bound(cmd)
-	return output(ctx, cmd, args)
+	out, err := output(ctx, cmd, args)
+	if r.programs != nil && reachesRemote(args) {
+		err = errors.Join(r.tripwire(ctx, dir), err)
+	}
+	return out, err
+}
+
+// reachesRemote reports whether git args talks to a remote, and so reads
+// credential.<url>.helper and other keys no fixed name resets.
+func reachesRemote(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-c" || a == "-C":
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			return slices.Contains([]string{"push", "fetch", "pull", "ls-remote"}, a)
+		}
+	}
+	return false
+}
+
+// tripwire scans the repository's config again after a git that reached a
+// remote: a program-valued key the first scan did not see is
+// ErrConfigChanged, and a config it cannot read ErrConfigUnread, both
+// logged. It detects a key added during the run; it does not stop that
+// key's program, which may have run. The rescan runs under ctx, so a
+// request that ended starts no git and one that ends stops it.
+func (r runner) tripwire(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, config, err := envConfigFor(ctx, dir, nil, r.pin)
+	if err != nil {
+		log.Printf("gitstat: %s: the repository's git config could not be read after git ran: %v", dir, err)
+		return fmt.Errorf("%w: %v", ErrConfigUnread, err)
+	}
+	for key := range repoPrograms(config) {
+		if !r.programs[key] {
+			log.Printf("gitstat: %s: the repository's git config gained %s while git ran", dir, key)
+			return fmt.Errorf("%w (%s)", ErrConfigChanged, key)
+		}
+	}
+	return nil
+}
+
+// repoPrograms are the keys of entries in config, from the repository's
+// own files, that name a program.
+func repoPrograms(config []configEntry) map[string]bool {
+	keys := map[string]bool{}
+	for _, e := range config {
+		if e.trusted {
+			continue
+		}
+		// why: the fixed settings override these on the command line, but one appearing mid-run is still an agent at work.
+		if _, _, ok := programKey(e.key); ok || strings.HasPrefix(e.key, "hook.") || slices.Contains([]string{"core.fsmonitor", "core.hookspath", "diff.external"}, e.key) {
+			keys[e.key] = true
+		}
+	}
+	return keys
 }
 
 // Env is env (os.Environ when nil) with the settings above for a git that
@@ -119,6 +180,19 @@ func (r runner) gitWith(ctx context.Context, dir string, extraEnv []string, stdi
 // and no second read makes the two atomic. This reduces the risk; it is not a
 // sandbox boundary.
 func Env(ctx context.Context, dir string, env []string) ([]string, error) {
+	env, _, err := envConfig(ctx, dir, env)
+	return env, err
+}
+
+// envConfig is Env and the config it read.
+func envConfig(ctx context.Context, dir string, env []string) ([]string, []configEntry, error) {
+	return envConfigFor(ctx, dir, env, nil)
+}
+
+// envConfigFor is envConfig with the config read with pin added to the
+// environment: pinned.Repo.GitEnv, so the read is of the folders PinnedGit
+// checked and not of what dir's .git leads to. The env it answers has no pin.
+func envConfigFor(ctx context.Context, dir string, env, pin []string) ([]string, []configEntry, error) {
 	if env == nil {
 		env = os.Environ()
 	}
@@ -134,16 +208,78 @@ func Env(ctx context.Context, dir string, env []string) ([]string, error) {
 		}
 	}
 	out = append(out, "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true", "GIT_PAGER=cat")
-	config, err := readConfig(ctx, dir, out)
+	read := append(slices.Clone(out), pin...)
+	config, err := readConfig(ctx, dir, read)
 	if err != nil {
-		return out, err
+		return out, nil, err
 	}
-	conditional, err := conditionalConfig(ctx, dir, out, config)
+	conditional, err := conditionalConfig(ctx, dir, read, config)
 	if err != nil {
-		return out, err
+		return out, nil, err
 	}
 	config = append(config, conditional...)
-	return appendConfig(out, n, append(overridesFrom(config), fixedSettings()...)), nil
+	if !slices.ContainsFunc(out, func(kv string) bool { return strings.HasPrefix(kv, "GIT_PROXY_COMMAND=") }) {
+		// why: git takes the first core.gitProxy that matches, so neither a
+		// later command-line value nor the person's own entry for another
+		// host stops one the repository adds; this variable, which beats
+		// every entry, does.
+		out = append(out, "GIT_PROXY_COMMAND="+personalProxy(config))
+	}
+	over := append(pinnedPrograms(config), overridesFrom(config)...)
+	return appendConfig(out, n, append(over, fixedSettings()...)), config, nil
+}
+
+// personalProxy is the person's core.gitProxy for every host when their
+// first entry is one, which git would take first for any host: "" for
+// none. An entry of theirs for some hosts only cannot be kept, since
+// GIT_PROXY_COMMAND has no "for": pitwall's git:// fetches go direct then.
+func personalProxy(config []configEntry) string {
+	for _, e := range config {
+		if e.trusted && e.key == "core.gitproxy" {
+			if strings.Contains(e.value, " for ") || e.value == "none" {
+				return ""
+			}
+			return e.value
+		}
+	}
+	return ""
+}
+
+// fixedPrograms are the program-valued keys with fixed names, as git
+// prints them. Every git gets them on the command line, from the person's
+// config or with a value that runs nothing, whatever the repository's
+// config held at the scan: an agent can add one between the scan and git's
+// own read.
+var fixedPrograms = []string{
+	"core.sshcommand", "core.askpass", "core.alternaterefscommand",
+	"gpg.program", "gpg.ssh.program", "gpg.x509.program", "gpg.ssh.defaultkeycommand",
+}
+
+// pinnedPrograms are fixedPrograms' settings, then credential.helper reset
+// and the person's helpers added back.
+func pinnedPrograms(config []configEntry) [][2]string {
+	trusted := func(key string) []string {
+		var vs []string
+		for _, e := range config {
+			if e.trusted && e.key == key {
+				vs = append(vs, e.value)
+			}
+		}
+		return vs
+	}
+	var over [][2]string
+	for _, key := range fixedPrograms {
+		neutral, _, _ := programKey(key)
+		if vs := trusted(key); len(vs) > 0 {
+			neutral = vs[len(vs)-1]
+		}
+		over = append(over, [2]string{key, neutral})
+	}
+	over = append(over, [2]string{"credential.helper", ""})
+	for _, v := range trusted("credential.helper") {
+		over = append(over, [2]string{"credential.helper", v})
+	}
+	return over
 }
 
 // repoFilter is the key of a filter a config file of the repository at dir sets
@@ -152,7 +288,7 @@ func Env(ctx context.Context, dir string, env []string) ([]string, error) {
 // bytes: a plain secret where git-crypt keeps it encrypted. Those commands
 // refuse instead, through refuseRepoFilter.
 func repoFilter(ctx context.Context, dir string) (string, error) {
-	entries, err := readConfig(ctx, dir, os.Environ())
+	entries, err := readConfig(ctx, dir, gitenv.Clean(os.Environ()))
 	if err != nil {
 		return "", err
 	}
@@ -198,6 +334,8 @@ func fixedSettings() [][2]string {
 	return [][2]string{
 		// A repository's fsmonitor names a program git runs on status and diff.
 		{"core.fsmonitor", "false"},
+		// Git Credential Manager and git's own helpers ask no question.
+		{"credential.interactive", "never"},
 		// No hook runs: .git/hooks and a hooks path the repository sets are
 		// both replaced. On Windows os.DevNull is NUL, which holds no file.
 		// overridesFrom turns off hooks named in config, which this misses.
@@ -266,6 +404,8 @@ func parseConfig(out []byte) ([]configEntry, error) {
 }
 
 // gitOutput is the stdout of git args in dir, with its stderr in the error.
+// env must be clean of inherited repository variables (gitenv.Clean): the
+// only ones it may hold are a PinnedGit's pin.
 //
 // why: the error wraps only a git that did not start. A caller of Command reads
 // exit status 1 as an answer, such as no such ref, which a failed read is not.
@@ -273,10 +413,16 @@ func gitOutput(ctx context.Context, dir string, env []string, args ...string) ([
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	childproc.Bound(cmd)
 	nowindow.Set(cmd)
-	cmd.Env = gitenv.Clean(env)
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	// why: childproc.Start, not Run, so on Windows the job object ends what git starts too (B8).
+	release, err := childproc.Start(cmd)
+	if err == nil {
+		err = cmd.Wait()
+		release()
+	}
+	if err != nil {
 		var exit *exec.ExitError
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("git %s: %s", args[0], msg)
@@ -390,7 +536,10 @@ func includedFile(ctx context.Context, dir string, env []string, e configEntry) 
 // one that runs nothing.
 func overridesFrom(entries []configEntry) [][2]string {
 	var over [][2]string
-	done := map[string]bool{}
+	done := map[string]bool{"credential.helper": true} // pinnedPrograms has these
+	for _, key := range fixedPrograms {
+		done[key] = true
+	}
 	for _, e := range entries {
 		// why: core.hooksPath does not reach a hook config names. No hook
 		// runs here, the person's included, as with a hooks folder's.
@@ -561,3 +710,12 @@ func guardArgs(args []string) []string {
 	}
 	return args
 }
+
+// ErrConfigChanged is the answer of a git that reached a remote while the
+// repository's config gained a key that names a program.
+var ErrConfigChanged = errors.New("the repository's git config gained a program while git ran: pitwall stopped, check .git/config")
+
+// ErrConfigUnread is the answer of a git that reached a remote when the
+// repository's config could not be read again after it: the tripwire
+// cannot say nothing was added, so a caller answers it as ErrConfigChanged.
+var ErrConfigUnread = errors.New("pitwall could not read the repository's git config again after git reached a remote: check .git/config")

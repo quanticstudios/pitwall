@@ -614,6 +614,7 @@ func NewWith(o Options) (*Daemon, error) {
 	d.fleetJournal.open(o.FleetMessages)
 	d.loadHistory()
 	d.restoreRepoRoots()
+	d.recheckTrust()
 	d.devProxyStop = d.serveDevProxy()
 	d.mu.Lock() // watchers of already started panes read d.panes
 	defer d.mu.Unlock()
@@ -787,7 +788,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	defer cancel()
 	d.mu.Lock()
 	d.ln, d.stop, d.served = ln, cancel, ctx
-	d.lines = &web.Server{Version: Build, Control: ctlHub{d}, Fleet: ctlHub{d}, Diag: ctlHub{d}, Usage: d.o.Usage}
+	d.lines = &web.Server{Version: Build, Control: localCtl{ctlHub{d}}, Fleet: ctlHub{d}, Diag: ctlHub{d}, Usage: d.o.Usage}
 	d.awakeWake = make(chan struct{}, 1)
 	d.mu.Unlock()
 	context.AfterFunc(ctx, func() {
@@ -1041,6 +1042,7 @@ func (d *Daemon) writeLoop(c *client, done <-chan struct{}) {
 // of any Version is served too, its AgentEvents alone. On Linux a client
 // that opens with '{' speaks the web protocol as JSON lines instead.
 func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
+	ctx = withOrigin(ctx, model.OriginLocal) // the local socket is the local user (B2)
 	var skillshareCalls skillshareCalls
 	defer skillshareCalls.close()
 	var cancelSearch context.CancelFunc
@@ -1649,6 +1651,8 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.forgetTab(m)
 	case proto.DetachSession:
 		return d.editWorkspace(m.WorkspaceID, func(w *model.Workspace) error { w.Detached = m.Detached; return nil })
+	case proto.AllowWebAccess:
+		return d.allowWebAccess(ctx, m)
 	case proto.CloseDoneWorkers:
 		return d.closeDoneWorkers(m.WorkspaceID)
 	case proto.KillSession:
@@ -1861,6 +1865,7 @@ func (d *Daemon) addProject(ctx context.Context, m proto.AddProject) error {
 	if kind == model.ProjectFolder {
 		d.st.Workspaces = append(d.st.Workspaces, model.Workspace{
 			ID: newID(), SessionID: session, ProjectID: p.ID, Name: p.Name, Path: root, RepoRoot: root, UpdatedAt: time.Now(),
+			Origin: originOf(ctx), // no Trust: a folder project is no repo top (B2)
 		})
 	}
 	d.changed()
@@ -1966,7 +1971,8 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 		}
 		owned = p.Root
 	}
-	root := d.repoRoot(ctx, path)
+	gitTop := d.gitRoot(ctx, path)
+	root := cmp.Or(gitTop, path)
 	if namedAgent != nil {
 		if err = d.finalizeNamedAgent(namedAgent, path, &m); err != nil {
 			if owned != "" {
@@ -1985,6 +1991,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	}
 
 	failedStart := false
+	top := repoTop(path, gitTop) // its file reads stay off d.mu
 	d.mu.Lock()
 	defer func() {
 		users := d.st.WorktreeUsers(path, "")
@@ -2062,6 +2069,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 			}
 		}
 	}
+	d.trustNew(ctx, &w, owned != "", top)
 	d.st.Workspaces = append(d.st.Workspaces, w)
 	err = nil
 	if len(problems) > 0 {
