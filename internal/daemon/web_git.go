@@ -110,7 +110,7 @@ func (h chatHub) Git(ctx context.Context, r web.GitRequest) (map[string]any, err
 		err = gitstat.Pull(ctx, dir, r.ExpectedBranch)
 	case "gitInit":
 		err = gitstat.Init(ctx, dir)
-	case "createPR", "editPR", "mergePR":
+	case "createPR", "editPR", "mergePR", "approveWorkflows":
 		return h.prWrite(ctx, r, dir, ws, check)
 	default:
 		return nil, chatError{"unsupported", "pitwall does not serve " + r.Type}
@@ -215,14 +215,16 @@ type ghView struct {
 	HeadRefOid  string `json:"headRefOid"`
 }
 
-// prWrite opens, edits or merges the tab's pull request with gh. Every gh
-// names the repository the poller reads for dir (--repo), never one gh
-// would pick itself. An edit or merge goes ahead only when the pull
+// prWrite opens, edits or merges the tab's pull request with gh, or
+// approves its head's workflow runs. Every gh names the repository the
+// poller reads for dir (--repo), never one gh would pick itself. An edit,
+// merge or approval goes ahead only when the pull
 // request the client saw is in that repository, and GitHub's pull request
 // for the branch the checkout is on now is that one, open, on the tab's
 // branch; a merge also needs its head to be expectedHead, the commit the
-// client saw, and pins it. It never deletes the branch: GitHub cannot
-// delete a ref only while it is at a given commit.
+// client saw, and pins it; so does an approval. It never deletes the
+// branch: GitHub cannot delete a ref only while it is at a given
+// commit.
 // check, when set, meets each gh write's arguments.
 func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, check func([]string) error) (map[string]any, error) {
 	gh := h.d.o.GH
@@ -293,6 +295,9 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		return nil, chatError{"conflict", fmt.Sprintf("pull request #%d shown is in %s, not %s, where the checkout's branch is now: refresh it", seen.Number, cmp.Or(urlRepo(seen.URL), "no repository"), repo)}
 	}
 	out, err := gh(ctx, dir, "pr", "view", branch, "--repo", repo, "--json", "number,state,headRefName,headRefOid")
+	if r.Type == "approveWorkflows" && errors.Is(err, forge.ErrNoGH) {
+		return nil, chatError{"unsupported", "gh is missing or logged out, so pitwall cannot approve workflow runs"}
+	}
 	if err != nil {
 		return nil, forgeError(err)
 	}
@@ -313,10 +318,13 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		return nil, err
 	}
 	if r.ExpectedHead == "" {
-		return nil, chatError{"invalid", "mergePR needs the expectedHead the client shows"}
+		return nil, chatError{"invalid", r.Type + " needs the expectedHead the client shows"}
 	}
 	if v.HeadRefOid != r.ExpectedHead {
 		return nil, chatError{"conflict", fmt.Sprintf("pull request #%d's head is %s now, not the %s shown: refresh it", v.Number, cmp.Or(v.HeadRefOid, "unknown"), r.ExpectedHead)}
+	}
+	if r.Type == "approveWorkflows" {
+		return approveRuns(ctx, repo, v.HeadRefOid, run)
 	}
 	s, _ := config.Load()
 	args := []string{"pr", "merge", n, "--repo", repo, "--" + cmp.Or(r.Method, s.MergeMethod, config.DefaultMergeMethod), "--match-head-commit", v.HeadRefOid}
@@ -327,6 +335,39 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		return nil, err
 	}
 	return nil, nil
+}
+
+// approveRuns approves each workflow run on head that waits for a
+// maintainer's approval (a fork's, or a first-time contributor's), and
+// only those: GitHub lists them by head_sha, and each is checked again.
+// shortcut: reads the first 100 such runs; page if a head ever has more.
+func approveRuns(ctx context.Context, repo, head string, run func(...string) ([]byte, error)) (map[string]any, error) {
+	out, err := run("api", "repos/"+repo+"/actions/runs?status=action_required&per_page=100&head_sha="+url.QueryEscape(head))
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Runs []struct {
+			ID         int64  `json:"id"`
+			HeadSHA    string `json:"head_sha"`
+			Status     string `json:"status"`
+			Conclusion string `json:"conclusion"`
+		} `json:"workflow_runs"`
+	}
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil, chatError{"forge", "gh api actions/runs: " + err.Error()}
+	}
+	approved := 0
+	for _, wr := range list.Runs {
+		if wr.HeadSHA != head || wr.Status != "action_required" && wr.Conclusion != "action_required" {
+			continue
+		}
+		if _, err := run("api", "-X", "POST", "repos/"+repo+"/actions/runs/"+strconv.FormatInt(wr.ID, 10)+"/approve"); err != nil {
+			return nil, err
+		}
+		approved++
+	}
+	return map[string]any{"approved": approved}, nil
 }
 
 // prChecks is the tab's pull request's checks in full, and why the last

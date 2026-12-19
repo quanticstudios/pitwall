@@ -43,7 +43,7 @@ func TestGitScope(t *testing.T) {
 	c, _ := dial(t, hs, "", "")
 	c.send(t, hi(goodToken, Protocol))
 	caps := c.json(t)["capabilities"].([]any)
-	if !slices.Contains(caps, any("gitStatus")) || slices.Contains(caps, any("gitPush")) || slices.Contains(caps, any(GitScope)) || slices.Contains(caps, any("mergePR")) || !slices.Contains(caps, any(RichChecks)) {
+	if !slices.Contains(caps, any("gitStatus")) || slices.Contains(caps, any("gitPush")) || slices.Contains(caps, any(GitScope)) || slices.Contains(caps, any("mergePR")) || slices.Contains(caps, any("approveWorkflows")) || !slices.Contains(caps, any(RichChecks)) {
 		t.Fatalf("plain token capabilities %v", caps)
 	}
 	c.send(t, map[string]any{"type": "gitStatus", "id": "1", "sessionId": "chat-1"})
@@ -70,7 +70,7 @@ func TestGitScope(t *testing.T) {
 	g, _ := dial(t, hs, "", "")
 	g.send(t, hi(gitToken, Protocol))
 	caps = g.json(t)["capabilities"].([]any)
-	if !slices.Contains(caps, any("gitPush")) || !slices.Contains(caps, any(GitScope)) || !slices.Contains(caps, any("listSessions")) || !slices.Contains(caps, any("mergePR")) {
+	if !slices.Contains(caps, any("gitPush")) || !slices.Contains(caps, any(GitScope)) || !slices.Contains(caps, any("listSessions")) || !slices.Contains(caps, any("mergePR")) || !slices.Contains(caps, any("approveWorkflows")) {
 		t.Fatalf("git.write token capabilities %v", caps)
 	}
 	g.send(t, map[string]any{"type": "gitCommit", "id": "4", "sessionId": "chat-1", "message": "m"})
@@ -89,6 +89,10 @@ func TestGitScope(t *testing.T) {
 	g.send(t, map[string]any{"type": "mergePR", "id": "8", "sessionId": "chat-1"})
 	if m := expectResult(t, &v, g, "8", false); m["code"] != "invalid" {
 		t.Fatalf("mergePR without expectedHead: %v", m)
+	}
+	g.send(t, map[string]any{"type": "approveWorkflows", "id": "9", "sessionId": "chat-1"})
+	if m := expectResult(t, &v, g, "9", false); m["code"] != "invalid" {
+		t.Fatalf("approveWorkflows without expectedHead: %v", m)
 	}
 
 	f.mu.Lock()
