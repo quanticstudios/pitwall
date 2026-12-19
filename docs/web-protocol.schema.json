@@ -103,6 +103,12 @@
           "$ref": "#/$defs/suggest"
         },
         {
+          "$ref": "#/$defs/findInChat"
+        },
+        {
+          "$ref": "#/$defs/searchChats"
+        },
+        {
           "$ref": "#/$defs/aside"
         },
         {
@@ -140,6 +146,9 @@
         },
         {
           "$ref": "#/$defs/mergePR"
+        },
+        {
+          "$ref": "#/$defs/approveWorkflows"
         },
         {
           "$ref": "#/$defs/updateQueue"
@@ -1973,8 +1982,11 @@
             },
             "truncated": {
               "type": "boolean",
-              "description": "fsListDir and fsSearchContent: true when the answer stopped at a bound."
+              "description": "fsListDir, fsSearchContent, findInChat and searchChats: true when the answer stopped at a bound, or searchChats at its 30 s."
             },
+            "hits": {"type": "array", "items": {"$ref": "#/$defs/chatHit"}, "description": "findInChat: the hits, oldest first."},
+            "results": {"type": "array", "items": {"$ref": "#/$defs/chatSearchResult"}, "description": "searchChats: the chats, best first."},
+            "approved": {"type": "integer", "minimum": 0, "description": "approveWorkflows: the runs approved."},
             "path": {
               "type": "string",
               "description": "gitClone: the new folder, relative to the workspace."
@@ -4159,6 +4171,18 @@
       },
       "additionalProperties": false
     },
+    "approveWorkflows": {
+      "description": "Approves the workflow runs on the chat's pull request's head that wait for a maintainer (a fork's, or a first-time contributor's), the ones prChecks counts in workflowApprovalsRequired. Needs git.write and expectedHead; pins the repository, the pull request and its head as mergePR does. Answers data.approved.",
+      "type": "object",
+      "required": ["type", "id", "sessionId", "expectedHead"],
+      "properties": {
+        "type": {"const": "approveWorkflows"},
+        "id": {"type": "string"},
+        "sessionId": {"type": "string", "description": "A chat id."},
+        "expectedHead": {"type": "string", "minLength": 1, "description": "The head commit the client shows, its list entry's pr.head; another answers conflict."}
+      },
+      "additionalProperties": false
+    },
     "comment": {
       "description": "A review comment, or a change request's text.",
       "type": "object",
@@ -4423,6 +4447,58 @@
           "minimum": 1,
           "maximum": 500
         }
+      },
+      "additionalProperties": false
+    },
+    "findInChat": {
+      "description": "Finds query in one chat, live or archived, over the text read serves it (a pane chat's redacted). Any token; a chat outside claude and codex needs allProviders. Answers data.hits and data.truncated.",
+      "type": "object",
+      "required": ["type", "id", "sessionId", "query"],
+      "properties": {
+        "type": {"const": "findInChat"},
+        "id": {"type": "string"},
+        "sessionId": {"type": "string", "description": "A chat id."},
+        "query": {"type": "string", "minLength": 1, "description": "1 to 256 characters once trimmed; matched without case."},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "The most matches counted, the newest kept; 200 when left out."}
+      },
+      "additionalProperties": false
+    },
+    "searchChats": {
+      "description": "Finds query in every chat the connection may list, live and archived, ranked by matches, then by the newest update. Any token; without allProviders, chats outside claude and codex are left out. Answers data.results and data.truncated.",
+      "type": "object",
+      "required": ["type", "id", "query"],
+      "properties": {
+        "type": {"const": "searchChats"},
+        "id": {"type": "string"},
+        "query": {"type": "string", "minLength": 1, "description": "1 to 256 characters once trimmed; matched without case."},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "The most chats answered; 20 when left out."}
+      },
+      "additionalProperties": false
+    },
+    "chatHit": {
+      "description": "A chat item's matches: findInChat's hits, and each searchChats result's newest.",
+      "type": "object",
+      "required": ["itemId", "matches", "excerpt", "excerptAt"],
+      "properties": {
+        "itemId": {"type": "string", "description": "The item's id in the chat's snapshot content."},
+        "matches": {"type": "integer", "minimum": 1},
+        "excerpt": {"type": "string", "description": "The line around the item's first match, at most 60 characters before it and 140 from its start."},
+        "excerptAt": {"type": "integer", "minimum": 0, "description": "The first match's offset in excerpt, in Unicode code points."}
+      },
+      "additionalProperties": false
+    },
+    "chatSearchResult": {
+      "description": "A chat searchChats found the query in.",
+      "type": "object",
+      "required": ["sessionId", "title", "archived", "updatedAt", "matches", "more", "hits"],
+      "properties": {
+        "sessionId": {"type": "string"},
+        "title": {"type": "string"},
+        "archived": {"type": "boolean"},
+        "updatedAt": {"type": "string"},
+        "matches": {"type": "integer", "minimum": 1, "description": "Matches counted, at most 100."},
+        "more": {"type": "boolean", "description": "true when the chat has more matches than matches counts."},
+        "hits": {"type": "array", "maxItems": 3, "items": {"$ref": "#/$defs/chatHit"}, "description": "The newest hits, oldest first."}
       },
       "additionalProperties": false
     },

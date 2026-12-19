@@ -2,7 +2,7 @@ package web
 
 // Git (docs/web-protocol.md, Git): a session's branches, status, commits,
 // pushes and pull requests. gitRequest is where they are authorized: reads
-// work with any token; writes, mergePR included, need the git.write scope,
+// work with any token; writes, mergePR and approveWorkflows included, need the git.write scope,
 // which only the token `pitwall web token --grant git.write` adds to
 // web.json carries. A browser session, a paired phone and the plain
 // web.json token never get it.
@@ -32,7 +32,7 @@ type Git interface {
 
 var (
 	gitReads  = []string{"listRefs", "gitStatus", "prChecks", "refreshPR"}
-	gitWrites = []string{"switchBranch", "createBranch", "gitStage", "gitCommit", "gitPush", "gitPull", "gitInit", "createPR", "editPR", "mergePR"}
+	gitWrites = []string{"switchBranch", "createBranch", "gitStage", "gitCommit", "gitPush", "gitPull", "gitInit", "createPR", "editPR", "mergePR", "approveWorkflows"}
 )
 
 // GitRequest is every git command's keys; each reads its own. None names
@@ -151,9 +151,9 @@ func (r *GitRequest) check() string {
 		if r.Draft == nil {
 			return "editPR needs draft"
 		}
-	case "mergePR":
+	case "mergePR", "approveWorkflows":
 		if r.ExpectedHead == "" {
-			return "mergePR needs the expectedHead the client shows"
+			return r.Type + " needs the expectedHead the client shows"
 		}
 		if r.Method != "" && r.Method != "merge" && r.Method != "squash" && r.Method != "rebase" {
 			return `mergePR's method is "merge", "squash" or "rebase"`

@@ -441,6 +441,8 @@ CLI only.
 | `reviewThreads` | the window's Send review comments, without the send | `threads`, `changeRequests` |
 | `prPrompt` | Send failures or Send review comments, without the send | `text` |
 | `mergePR` | the merge dialog's `gh pr merge` | none |
+| `approveWorkflows` | `gh api` on the head's runs that wait for approval | `approved` |
+| `findInChat`, `searchChats` | the window's chat find (`session.Find`), over the text `read` serves | `hits`, `results`, `truncated` |
 | `queryWorktree` | `gitstat.ReadTreeState` on the chat's worktree | `worktree` |
 | `listOrphanWorktrees` | `gitstat.Orphans`, without the prune | `orphans`, `issues` |
 | `removeWorktree` | none: answers `unsupported` | none |
@@ -884,6 +886,57 @@ Runs the daemon's cached headless `ChatSuggest` predictor for `sessionId`
 after `turnId`, returning `data.text` and `data.turnId`. Returns error codes
 `off`, `guarded`, `busy`, `stale`, `not-found`, `unsupported`, or `provider`
 when a suggestion cannot be generated.
+
+### findInChat and searchChats
+
+```json
+{"type": "findInChat", "id": "11i", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "query": "flaky", "limit": 200}
+```
+
+```json
+{"type": "result", "id": "11i", "ok": true, "data": {"hits": [{"itemId": "it-41", "matches": 2, "excerpt": "The resize test is flaky: it sleeps, and a slow runner is flaky.", "excerptAt": 19}], "truncated": false}}
+```
+
+`findInChat` finds `query` in one chat, live or archived, back to its
+start: a chat tab's every item, and a pane chat's transcript, the pages
+`read` has not served yet included. It matches without case, in the text a
+chat's find in the window looks in (prompts, replies, reasoning, command
+output, a tool call's command and edit, a proposed plan). It searches the
+text `read` serves that chat, so a pane chat's is redacted as a phone or
+browser reads it, and a find cannot tell a client a secret `read` hides.
+
+`hits` are the items with a match, oldest first. `itemId` is the item's
+`id` in the chat's snapshot `content`; `excerpt` is the line around the
+item's first match, at most 60 characters before it and 140 from its
+start, and `excerptAt` that match's offset in `excerpt`, in Unicode code
+points. `limit` (1 to 5000, default 200) bounds the matches counted, the
+newest kept; `truncated` is true when it left older ones out.
+
+```json
+{"type": "searchChats", "id": "11j", "query": "flaky", "limit": 20}
+```
+
+```json
+{"type": "result", "id": "11j", "ok": true, "data": {"results": [{"sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "title": "Fix the flaky resize test", "archived": true, "updatedAt": "2026-10-30T09:31:02.418Z", "matches": 4, "more": false, "hits": [{"itemId": "it-41", "matches": 2, "excerpt": "The resize test is flaky: it sleeps, and a slow runner is flaky.", "excerptAt": 19}]}], "truncated": false}}
+```
+
+`searchChats` runs that find in every chat `listSessions` lists the
+connection, live and then archived, and answers the `limit` (1 to 100,
+default 20) chats with the most matches, then the most recently updated.
+It counts at most 100 matches a chat (`more` is true past them) and shows
+each chat's newest 3 hits. `truncated` is true when chats were left out,
+by `limit` or because 30 seconds ran out before every chat was read. Two
+searches run at once at most; a third answers `busy`.
+
+Both need what `read` needs: any token, and `allProviders` in
+`hello.capabilities` for a chat outside claude and codex. Without it,
+`findInChat` on such a chat answers `unsupported` and `searchChats` leaves
+those chats out. A `query` that is empty once trimmed or longer than 256
+characters, a `limit` out of range, and a `findInChat` with no
+`sessionId` answer `invalid`; a chat that is not live or archived answers
+`not-found`. The commands are in `welcome`'s `capabilities` when the
+server can search; an older pitwall leaves them out and answers
+`unsupported`.
 
 ### aside, compact and setGoal
 
@@ -1461,6 +1514,34 @@ after the client looked does not merge unseen. pitwall passes that commit to
 `--match-head-commit`. GitHub's branch rules decide whether it merges:
 pitwall never passes `--admin`, and a refused merge deletes nothing.
 
+### approveWorkflows
+
+```json
+{"type": "approveWorkflows", "id": "25", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "expectedHead": "eb7213d2f00d4e1c9a0b5c6d7e8f9a0b1c2d3e4f"}
+```
+
+```json
+{"type": "result", "id": "25", "ok": true, "data": {"approved": 2}}
+```
+
+It approves the workflow runs on the pull request's head that wait for a
+maintainer, a fork's or a first-time contributor's: the ones
+[prChecks](#prchecks) counts in `workflowApprovalsRequired`. pitwall lists
+them with `gh api repos/<owner/name>/actions/runs?status=action_required&head_sha=<head>`,
+approves each one whose `head_sha` is that head with `gh api -X POST
+repos/<owner/name>/actions/runs/<id>/approve`, and polls the pull request
+again at once. `approved` counts them; 0 when none waited.
+
+It is a [git write](#git) and needs the git.write scope, else `refused`.
+It runs the git write checks and pins the pull request and its head as
+[mergePR](#mergepr) does: `expectedHead` is required (`invalid` without
+it), and a head pushed after the client looked answers `conflict` and
+approves nothing, so a run on a commit the user has not seen never
+starts. A pitwall without `gh`, or whose `gh` is missing or logged out,
+answers `unsupported`; GitHub refusing an approval answers `forge`, and
+the runs approved before it stay approved. It reads the first 100 waiting
+runs on the head.
+
 <a id="control"></a>
 ## Control
 
@@ -2025,7 +2106,7 @@ Who may send what:
 | Command | Plain token, browser session, paired phone | `gitWriteToken` |
 | --- | --- | --- |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR` | yes | yes |
-| every other command in this section, and `mergePR` | `refused` | yes |
+| every other command in this section, `mergePR` and `approveWorkflows` | `refused` | yes |
 
 The reads show what the session list already shows any token (the pull
 request, its checks) plus the checkout's branch, files and redacted push

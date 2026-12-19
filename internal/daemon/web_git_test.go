@@ -303,6 +303,73 @@ func TestGitPRWrites(t *testing.T) {
 	}
 }
 
+// TestApproveWorkflows: approveWorkflows pins the pull request and its
+// head as mergePR does, then approves only the runs on that head that wait
+// for approval. A head pushed after the client looked approves nothing,
+// and so does a pitwall without gh, or whose gh is missing.
+func TestApproveWorkflows(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	a := prRepo(t, "a")
+	var calls []string
+	head := "abc"
+	var ghErr error
+	f := &fakes{statsCalls: map[string]int{}}
+	o := f.options()
+	o.GH = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		switch {
+		case ghErr != nil:
+			return nil, ghErr
+		case args[0] == "pr" && args[1] == "view":
+			return json.Marshal(map[string]any{"number": 9, "state": "OPEN", "headRefName": "fix", "headRefOid": head})
+		case args[0] == "api" && args[1] != "-X":
+			// GitHub's list, with a run on an older head that must not be approved.
+			return []byte(`{"total_count": 3, "workflow_runs": [
+				{"id": 11, "head_sha": "abc", "status": "action_required", "conclusion": null},
+				{"id": 12, "head_sha": "abc", "status": "completed", "conclusion": "action_required"},
+				{"id": 13, "head_sha": "old", "status": "action_required", "conclusion": null}]}`), nil
+		}
+		return nil, nil
+	}
+	d, err := NewWith(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.st.Workspaces = []model.Workspace{{ID: "w", Path: a, Branch: "fix"}}
+	d.st.PRs = map[string]model.PR{"w": {Number: 9, State: model.PROpen, Head: "abc", URL: "https://github.com/o/a/pull/9"}}
+	h := chatHub{d}
+	ctx := context.Background()
+	approve := web.GitRequest{Type: "approveWorkflows", ExpectedHead: "abc"}
+
+	data, err := h.prWrite(ctx, approve, a, "w", nil)
+	want := []string{"pr view fix --repo o/a --json number,state,headRefName,headRefOid",
+		"api repos/o/a/actions/runs?status=action_required&per_page=100&head_sha=abc",
+		"api -X POST repos/o/a/actions/runs/11/approve", "api -X POST repos/o/a/actions/runs/12/approve"}
+	if err != nil || data["approved"] != 2 || !slices.Equal(calls, want) {
+		t.Fatalf("approve: %v, %v, gh\n%q\nwant\n%q", data, err, calls, want)
+	}
+
+	calls, head = nil, "def"
+	if _, err := h.prWrite(ctx, approve, a, "w", nil); code(err) != "conflict" || len(calls) != 1 {
+		t.Fatalf("approve after the head moved: %v, gh %q", err, calls)
+	}
+
+	calls, head, ghErr = nil, "abc", forge.ErrNoGH
+	if _, err := h.prWrite(ctx, approve, a, "w", nil); code(err) != "unsupported" || len(calls) != 1 {
+		t.Fatalf("approve with gh missing: %v, gh %q", err, calls)
+	}
+	d.o.GH = nil
+	if _, err := h.prWrite(ctx, approve, a, "w", nil); code(err) != "unsupported" {
+		t.Fatalf("approve on a pitwall without gh: %v", err)
+	}
+
+	// A guarded tab's deny list meets the approval as it will run.
+	d.o.GH, ghErr, calls = o.GH, nil, nil
+	if _, err := h.prWrite(ctx, approve, a, "w", denyCheck([]string{"gh api -X POST *"})); code(err) != "refused" || slices.ContainsFunc(calls, func(c string) bool { return strings.Contains(c, "POST") }) {
+		t.Fatalf("approve under a deny rule: %v, gh %q", err, calls)
+	}
+}
+
 // TestRefreshPRBatchPoller: with a poller that reads only in batches, the
 // poll loop runs, and refreshPR has it read the tab's pull request again
 // at once, as with one per branch.
