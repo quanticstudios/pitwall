@@ -60,9 +60,14 @@ func canonical(root, path string) (string, string, error) {
 	return r, p, err
 }
 
+// beforePublish runs between writing a mark and publishing it: a test's
+// window for another writer.
+var beforePublish = func() {}
+
 // MarkOwned records that pitwall made root's worktree at path. It
 // writes only inside git's admin folder for the worktree, never through
-// a symlink, and takes a mark already there only when it names path.
+// a symlink, takes a mark already there only when it names path, and
+// never replaces one.
 func MarkOwned(ctx context.Context, root, path string) error {
 	root, path, err := canonical(root, path)
 	if err != nil {
@@ -79,7 +84,8 @@ func MarkOwned(ctx context.Context, root, path string) error {
 	case err == nil || !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("the %s in git's folder for %s is not pitwall's mark for it (%v)", ownedMark, path, err)
 	}
-	// Whole or not at all: a new name with O_EXCL, renamed into place.
+	// Whole or not at all: a new name with O_EXCL, linked into place,
+	// which fails where a rename would replace a mark made meanwhile.
 	tmp := ownedMark + "-" + rand.Text()
 	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -93,7 +99,14 @@ func MarkOwned(ctx context.Context, root, path string) error {
 	if err != nil {
 		return err
 	}
-	return r.Rename(tmp, ownedMark)
+	beforePublish()
+	if err := r.Link(tmp, ownedMark); err != nil {
+		if mark, rerr := readMark(r); rerr == nil && mark == path {
+			return nil // another MarkOwned for path won
+		}
+		return err
+	}
+	return nil
 }
 
 // openAdmin opens git's admin folder for root's worktree at path through
@@ -120,20 +133,30 @@ func openAdmin(ctx context.Context, root, path string) (*os.Root, error) {
 	return c.OpenRoot(rel)
 }
 
-// maxMark bounds the mark readMark reads: a path and a newline.
-const maxMark = 4096
+// maxMark bounds the mark readMark reads: a path and a newline. A
+// Windows path runs to 32,767 UTF-16 units, 3 bytes each at most in UTF-8.
+const maxMark = 128 << 10
 
-// readMark is the path the ownedMark file in r names. It opens the file
-// once and reads that handle: a regular file of at most maxMark bytes,
-// never a FIFO's wait. A missing mark is fs.ErrNotExist.
+// readMark is the path the ownedMark file in r names. It reads the
+// handle it opened: a regular file of at most maxMark bytes, never a
+// FIFO's wait, and the same file Lstat found under the name, so never a
+// symlink's target (os.Root follows links that stay inside it). Only a
+// mark with nothing at its name is fs.ErrNotExist.
 func readMark(r *os.Root) (string, error) {
-	f, err := r.OpenFile(ownedMark, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	lfi, err := r.Lstat(ownedMark)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+	if !lfi.Mode().IsRegular() {
 		return "", fmt.Errorf("%s is not a plain file", ownedMark)
+	}
+	f, err := r.OpenFile(ownedMark, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", fmt.Errorf("%s changed as it was read: %v", ownedMark, err) // %v: not ErrNotExist
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !os.SameFile(fi, lfi) {
+		return "", fmt.Errorf("%s changed as it was read", ownedMark)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxMark+1))
 	switch {

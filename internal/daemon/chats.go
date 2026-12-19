@@ -654,11 +654,11 @@ func (d *Daemon) chatForkWith(ctx context.Context, m proto.ChatFork, mv *moveSee
 			err = chatError{"busy", fmt.Sprintf("turn %d is still running", i+1)}
 			return
 		}
-		if err = d.chatAccount(src); err != nil {
+		// Read, not saved: a fork leaves its source as it was.
+		if seed.profileEnv, err = d.accountEnv(src); err != nil {
 			return // its profile is gone and it has no folders: no fork under another account
 		}
 		cfg, seed.snap, seed.importedCwd = src.cfg, upTo(src.snap, i+1), src.cfg.ImportedCwd || src.cfg.Imported
-		seed.profileEnv = slices.Clone(src.cfg.ProfileEnv)
 		seed.points = map[string]string{}
 		for j := range seed.snap.Turns {
 			t := &seed.snap.Turns[j]

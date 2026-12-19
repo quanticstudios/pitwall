@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"fmt"
+	"slices"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -50,6 +51,19 @@ func (d *Daemon) restoreAccount(c *chat, w *model.Workspace) {
 	c.cfg.Env = d.chatEnv(*w, c)
 }
 
+// accountEnv is chat c's profile folders: those it saved, or config's
+// now, an error when config lacks the profile. Runs on c's loop.
+func (d *Daemon) accountEnv(c *chat) ([]string, error) {
+	if c.cfg.Profile == "" || len(c.cfg.ProfileEnv) > 0 {
+		return slices.Clone(c.cfg.ProfileEnv), nil
+	}
+	env, err := d.chatProfileEnv(c.cfg.Profile)
+	if err != nil || len(env) == 0 {
+		return nil, chatError{"invalid", fmt.Sprintf("the chat's account profile %q is not in config.toml: add it back to resume the chat", c.cfg.Profile)}
+	}
+	return env, nil
+}
+
 // chatAccount is nil when chat c may start its provider, in the chat or
 // the terminal view: it has no profile, or its profile's folders, saved
 // or, when it has none yet, from config now, which it then keeps. A
@@ -59,9 +73,9 @@ func (d *Daemon) chatAccount(c *chat) error {
 	if c.cfg.Profile == "" || len(c.cfg.ProfileEnv) > 0 {
 		return nil
 	}
-	env, err := d.chatProfileEnv(c.cfg.Profile)
-	if err != nil || len(env) == 0 {
-		return chatError{"invalid", fmt.Sprintf("the chat's account profile %q is not in config.toml: add it back to resume the chat", c.cfg.Profile)}
+	env, err := d.accountEnv(c)
+	if err != nil {
+		return err
 	}
 	d.mu.Lock()
 	w := d.workspace(c.cfg.Workspace)

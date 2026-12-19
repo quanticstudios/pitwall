@@ -2027,7 +2027,8 @@ the patch under `patch`.
 
 Send `paths` to filter to literal repository-relative paths. For a rename,
 include both paths to see its complete patch. An empty list selects the
-whole repo. A request can list up to 1,000 paths. Send
+whole repo. A request can list up to 1,000 paths, each at most 4,096
+bytes and 256 KiB together. Send
 `ignoreWhitespace: true` to pass Git's `-w`. An unknown base, ref or
 commit returns `not-found`.
 `gitDiff` also takes `contextLines` from 0 to 10,000, with 3 as the default.

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
@@ -36,15 +37,27 @@ func (h chatHub) GitDiffDir(sessionID string) (string, error) {
 	if !ok || root != startRoot {
 		return "", chatError{"refused", "the tab's live folder is outside its original Git repository"}
 	}
-	home, err := os.UserHomeDir()
-	if err == nil {
-		homeInfo, homeErr := os.Stat(home)
-		rootInfo, rootErr := os.Stat(root)
-		if homeErr == nil && rootErr == nil && os.SameFile(homeInfo, rootInfo) {
-			return "", chatError{"refused", "Git reads are unavailable for a home-directory repository"}
-		}
+	if home, err := os.UserHomeDir(); err == nil && holdsHome(root, home) {
+		return "", chatError{"refused", "Git reads are unavailable for a home-directory repository"}
 	}
 	return root, nil
+}
+
+// holdsHome reports whether root is home or a folder above it, as a
+// dotfiles repo at $HOME, /home or / is.
+func holdsHome(root, home string) bool {
+	ri, err := os.Stat(root)
+	if err != nil {
+		return false
+	}
+	for d := filepath.Clean(home); ; d = filepath.Dir(d) {
+		if fi, err := os.Stat(d); err == nil && os.SameFile(fi, ri) {
+			return true
+		}
+		if filepath.Dir(d) == d {
+			return false
+		}
+	}
 }
 
 func configuredCheckpoint(ctx context.Context, dir, ws string) (string, error) {

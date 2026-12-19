@@ -248,6 +248,7 @@ func (d *Daemon) parkPane(id string, live Pane, note string) {
 	delete(d.holds, id)
 	delete(d.resumed, id)
 	delete(d.mail.typed, id)
+	d.admitted(id)
 	delete(d.mail.resumedReady, id)
 	delete(d.quiet, id)
 	delete(d.park.idle, id)

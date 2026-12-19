@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/quanticstudios/pitwall/internal/repoicon"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/skillshare"
 )
@@ -136,15 +137,11 @@ func skillFiles(codexHome, home, cwd string) []skillFile {
 	type root struct{ dir, prefix, source string }
 	var roots []root
 	if cwd != "" {
-		var dirs []string
-		for d := filepath.Clean(cwd); ; d = filepath.Dir(d) {
-			dirs = append(dirs, d)
-			if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
-				break
-			}
-			if filepath.Dir(d) == d {
-				dirs = dirs[:1]
-				break
+		dirs := []string{filepath.Clean(cwd)}
+		if root := repoicon.Root(cwd); root != "" {
+			for d := dirs[0]; d != root; {
+				d = filepath.Dir(d)
+				dirs = append(dirs, d)
 			}
 		}
 		for _, d := range slices.Backward(dirs) {

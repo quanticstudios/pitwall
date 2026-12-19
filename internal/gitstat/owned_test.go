@@ -75,40 +75,96 @@ func TestOwned(t *testing.T) {
 		must(os.Remove(mark))
 	}
 
-	// A mark that is a symlink to a file elsewhere: MarkOwned neither
-	// writes through it nor takes it, and Owned does not read it.
+	// A mark that is a symlink to a file that names this path, elsewhere
+	// or inside the admin folder (os.Root follows relative links), or a
+	// dangling one: MarkOwned neither writes through it nor takes or
+	// replaces it, and Owned does not read it.
 	outside := filepath.Join(t.TempDir(), "outside")
-	must(os.WriteFile(outside, []byte("keep me\n"), 0o600))
+	must(os.WriteFile(outside, []byte(manual+"\n"), 0o600))
+	must(os.WriteFile(filepath.Join(madmin, "inside"), []byte(manual+"\n"), 0o600))
 	if err := os.Symlink(outside, mark); err != nil {
 		t.Skip("no symlinks:", err)
 	}
-	if err := MarkOwned(ctx, root, manual); err == nil {
-		t.Fatal("marked through a symlink")
+	must(os.Remove(mark))
+	for _, target := range []string{outside, "inside", "missing"} {
+		must(os.Symlink(target, mark))
+		if err := MarkOwned(ctx, root, manual); err == nil {
+			t.Fatalf("took a mark that links to %s", target)
+		}
+		if Owned(ctx, root, manual) {
+			t.Fatalf("a mark that links to %s counts", target)
+		}
+		if got, err := os.Readlink(mark); err != nil || got != target {
+			t.Fatalf("the symlink to %s became %q %v", target, got, err)
+		}
+		must(os.Remove(mark))
 	}
-	if b, _ := os.ReadFile(outside); string(b) != "keep me\n" {
+	if b, _ := os.ReadFile(outside); string(b) != manual+"\n" {
 		t.Fatalf("the file the symlink names changed: %q", b)
 	}
-	if Owned(ctx, root, manual) {
-		t.Fatal("a symlinked mark counts")
+	if _, err := os.Lstat(filepath.Join(madmin, "missing")); !os.IsNotExist(err) {
+		t.Fatalf("wrote through a dangling symlink: %v", err)
 	}
-	must(os.Remove(mark))
 
 	// The admin folder itself a symlink to a folder elsewhere: refused,
-	// and no mark lands there.
+	// no mark lands there, and one put there does not count.
 	away := filepath.Join(t.TempDir(), "admin")
 	must(os.Rename(madmin, away))
 	must(os.Symlink(away, madmin))
 	if err := MarkOwned(ctx, root, manual); err == nil {
 		t.Fatal("marked through a symlinked admin folder")
 	}
-	if _, err := os.Lstat(filepath.Join(away, ownedMark)); !os.IsNotExist(err) {
-		t.Fatalf("a mark landed outside git's folder: %v", err)
+	entries, err := os.ReadDir(away)
+	must(err)
+	if slices.ContainsFunc(entries, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), ownedMark) }) {
+		t.Fatal("a mark landed outside git's folder")
 	}
-	if entries, _ := os.ReadDir(away); slices.ContainsFunc(entries, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), ownedMark) }) {
-		t.Fatal("a temporary mark landed outside git's folder")
-	}
+	must(os.WriteFile(filepath.Join(away, ownedMark), []byte(manual+"\n"), 0o600))
 	if Owned(ctx, root, manual) {
 		t.Fatal("a symlinked admin folder counts")
+	}
+}
+
+// TestMarkRace: a mark another writer publishes while MarkOwned writes
+// its own is left as it is, and MarkOwned fails. Not parallel: the hook
+// is the package's.
+func TestMarkRace(t *testing.T) {
+	ctx := context.Background()
+	root, err := filepath.EvalSymlinks(repo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	feat := filepath.Join(root, ".worktrees", "feat")
+	runGit(t, root, "worktree", "add", "--quiet", "-b", "feat", feat)
+	admin, err := adminDir(ctx, root, feat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark, other := filepath.Join(admin, ownedMark), root+"\n"
+	beforePublish = func() { os.WriteFile(mark, []byte(other), 0o600) }
+	t.Cleanup(func() { beforePublish = func() {} })
+	if err := MarkOwned(ctx, root, feat); err == nil {
+		t.Fatal("replaced a mark published meanwhile")
+	}
+	if b, _ := os.ReadFile(mark); string(b) != other {
+		t.Fatalf("the mark published meanwhile became %q", b)
+	}
+	// One that names the same path is MarkOwned's own outcome.
+	other = feat + "\n"
+	if err := os.Remove(mark); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkOwned(ctx, root, feat); err != nil || !Owned(ctx, root, feat) {
+		t.Fatal("a mark for the same path published meanwhile:", err)
+	}
+}
+
+// TestMarkFitsWindowsPaths: a Windows path runs to 32,767 UTF-16 units,
+// at most 3 bytes each in UTF-8, so any path MarkOwned writes, with its
+// newline, is a mark readMark takes.
+func TestMarkFitsWindowsPaths(t *testing.T) {
+	if maxMark < 32767*3+1 {
+		t.Fatalf("maxMark %d is under the longest Windows path", maxMark)
 	}
 }
 

@@ -93,6 +93,7 @@ func TestFavicon(t *testing.T) {
 		}
 	}
 	repo := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(repo)) // a .git above TMPDIR is no repo of the fixture's
 	write(repo, "apps/web/public/favicon.ico", ico([][]byte{pngOf(t, 16, blue)}, []int{16}))
 	if img := findFavicon(repo); img == nil || at(img) != blue {
 		t.Fatalf("a monorepo app's favicon: %v", img)
