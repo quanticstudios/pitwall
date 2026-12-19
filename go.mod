@@ -13,7 +13,7 @@ require (
 	github.com/charmbracelet/x/conpty v0.2.0
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/charmbracelet/x/vt v0.0.0-20261001101533-953920dd3285
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
 	github.com/go-text/typesetting v0.3.5
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/makiuchi-d/gozxing v0.1.1
@@ -24,7 +24,7 @@ require (
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
-	tailscale.com v1.106.4
+	tailscale.com v1.106.6
 )
 
 require (
