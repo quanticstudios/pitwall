@@ -516,9 +516,14 @@ func Load() (Settings, []Problem) { return LoadFile(Path()) }
 
 // LoadFile reads the config at path and the custom theme it names.
 func LoadFile(path string) (Settings, []Problem) {
+	data, err := os.ReadFile(path)
+	return load(path, data, err)
+}
+
+// load is LoadFile for data, read from path with err.
+func load(path string, data []byte, err error) (Settings, []Problem) {
 	var c Config
 	var probs []Problem
-	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		probs = append(probs, Problem{File: filepath.Base(path), Msg: err.Error()})
 	}

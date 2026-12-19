@@ -115,6 +115,14 @@ func Open(path string) (*Log, error) {
 	return &Log{w: logs.NewWriter("timelog ", r, r), path: path}, nil
 }
 
+// Path is the file l appends to; "" for a nil Log.
+func (l *Log) Path() string {
+	if l == nil {
+		return ""
+	}
+	return l.path
+}
+
 // Add queues e with its commands redacted and cut to cmdLen runes.
 func (l *Log) Add(e Event) {
 	if l == nil {

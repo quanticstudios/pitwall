@@ -32,6 +32,7 @@ ENG-2708 pull requests.
 - [Worktrees, setup and handoff](#worktrees)
 - [Workspace files](#workspace-files)
 - [Sidebar state](#sidebar-state)
+- [Diagnostics and config](#diagnostics)
 - [Results and errors](#results)
 - [aide's SessionTransport](#transport)
 - [Versioning](#versioning)
@@ -164,8 +165,8 @@ before.
 {"type": "close", "code": 4002, "reason": "pitwall speaks protocol 1, client sent 2: update aide or pitwall"}
 ```
 
-- The socket serves [control](#control), [fleet](#fleet) and
-  [usage](#readusage). `welcome` lists the commands it accepts.
+- The socket serves [control](#control), [fleet](#fleet),
+  [usage](#readusage) and the [diagnostics](#diagnostics). `welcome` lists the commands it accepts.
   Neither TCP listener serves the control commands, except `hostCheck`.
 - A daemon from before the JSON socket closes the connection on the first
   line, so a client that reads EOF right after its `hello` has an older
@@ -466,6 +467,7 @@ CLI only.
 | `listSettled` | settled live chats ordered by settle time | `chats`, optional `nextCursor` |
 | `dismissNotice` | `DismissNotice` for the supplied notice key | none |
 | `machineLoad` | the daemon's latest host sample | `load` |
+| `doctor`, `errlog`, `timelog`, `keepAwake`, `getConfig`, `validateConfig` | `pitwall doctor`, `errors.jsonl`, `timing.jsonl`, `[agents] keep_awake`, `config.toml`; see [Diagnostics and config](#diagnostics) | `checks`, `failed`, `errors`, `timing`, `truncated`, `keepAwake`, `config`, `path`, `configCheck` |
 
 ### start
 
@@ -2703,6 +2705,102 @@ when unavailable.
 ```json
 {"type": "machineLoadChanged", "load": {"cpu": 22, "mem": 54, "diskFree": 38, "cpuPegged": false, "seq": 25}}
 ```
+
+<a id="diagnostics"></a>
+## Diagnostics and config
+
+Six reads tell a client what is wrong with the daemon's host and its
+config. None of them changes the daemon, a log or `config.toml`. Every
+transport serves them, and `welcome.capabilities` lists them when the
+daemon does. A client checks for each one before it sends it. Changing the
+config over the protocol, and updating pitwall, are not served yet.
+
+`doctor` runs `pitwall doctor` on the daemon's host and answers its lines in
+order. `status` is `ok`, `fail`, `warn` or `info`, and `fix` is the command
+that fixes a `fail` or `warn`. `failed` is true when any check failed. One
+`doctor` runs at a time: a second one while it runs gets `busy`. It can take
+seconds, since it asks each `[[hosts]]` machine over ssh.
+
+```json
+{"type": "doctor", "id": "40"}
+```
+
+```json
+{"type": "result", "id": "40", "ok": true, "data": {"failed": true, "checks": [{"status": "ok", "text": "daemon: 0.31.0, protocol 1.80"}, {"status": "fail", "text": "hooks: ~/.claude/settings.json needs: added Stop", "fix": "pitwall hooks install --dry-run, then pitwall hooks install; it keeps other tools' entries"}]}}
+```
+
+`errlog` reads `errors.jsonl`, the agents' failed commands and tool calls
+that Settings, Agent errors groups. `timelog` reads `timing.jsonl`, each
+agent turn split into model, tool and wait time, and pull request
+milestones. Both take `since`, an RFC 3339 time (a day ago when left out),
+and `limit`, from 1 to 1000 (200 when left out). They answer the newest
+`limit` lines at or after `since`, oldest first, with `truncated: true`
+when older ones were left out. The lines are the files' own, described in
+the schema; commands and output have their secrets redacted.
+
+```json
+{"type": "errlog", "id": "41", "since": "2026-12-18T09:00:00Z", "limit": 50}
+```
+
+```json
+{"type": "result", "id": "41", "ok": true, "data": {"truncated": false, "errors": [{"v": 1, "t": "2026-12-19T10:02:11.214Z", "pane": "p1", "tab": "t1", "name": "fix-login", "provider": "claude", "kind": "command", "tool": "Bash", "command": "go test ./internal/web", "output": "FAIL github.com/quanticstudios/pitwall/internal/web", "exit": 1, "size": 812}]}}
+```
+
+```json
+{"type": "timelog", "id": "42"}
+```
+
+```json
+{"type": "result", "id": "42", "ok": true, "data": {"truncated": false, "timing": [{"v": 1, "t": "2026-12-19T10:05:00Z", "kind": "turn", "pane": "p1", "provider": "claude", "start": "2026-12-19T10:00:00Z", "end": "done", "ms": 300000, "model": 180000, "wait": 60000, "tools": {"test": 60000}}]}}
+```
+
+`keepAwake` reads `[agents] keep_awake` and `keep_awake_grace`, and whether
+the daemon holds a sleep lock now. `available` is false on a host that
+cannot take one. `failed` means taking the lock failed, and the daemon stops
+trying until it restarts.
+
+```json
+{"type": "keepAwake", "id": "43"}
+```
+
+```json
+{"type": "result", "id": "43", "ok": true, "data": {"keepAwake": {"enabled": true, "graceSeconds": 900, "available": true, "holding": false, "failed": false}}}
+```
+
+`getConfig` answers the daemon's `config.toml` as it applies: every key by
+its TOML name, the file's value over the default, and the default for a key
+the file gets wrong. `path` is the file. `configCheck` has what
+`pitwall config check` reports: `problems`, and `notes` such as a renamed
+key, each with its `file`, `line` (0 when unknown) and `message`. Secrets
+never leave the daemon: `[remote.tailscale] auth_key` reads `[redacted]`,
+each `env` entry of `[[agents.preset]]` and `[[agents.acp]]` keeps its name
+and reads `NAME=[redacted]`, and a value anywhere else that looks like a
+token is redacted as the logs redact it.
+
+```json
+{"type": "getConfig", "id": "44"}
+```
+
+```json
+{"type": "result", "id": "44", "ok": true, "data": {"path": "/home/me/.config/pitwall/config.toml", "config": {"agents": {"max_running": 3, "preset": [{"name": "fast", "agent": "claude", "args": [], "env": ["ANTHROPIC_API_KEY=[redacted]"], "guard": false}]}, "remote": {"tailscale": {"auth_key": "[redacted]"}}}, "configCheck": {"problems": [], "notes": []}}}
+```
+
+The example cuts `config` short; the daemon sends every table.
+
+`validateConfig` checks `text` as the daemon would load it in place of
+`config.toml`, with the same `configCheck`, and writes nothing. A custom
+theme it names is read from the themes folder next to the real file.
+
+```json
+{"type": "validateConfig", "id": "45", "text": "[agents]\nmax_runing = 2\n"}
+```
+
+```json
+{"type": "result", "id": "45", "ok": true, "data": {"configCheck": {"problems": [{"file": "config.toml", "line": 2, "message": "agents.max_runing: unknown key \"max_runing\" in [agents] (did you mean \"max_running\"?)"}], "notes": []}}}
+```
+
+`errlog` and `timelog` with a bad `since` or `limit`, and `validateConfig`
+without `text`, get `invalid`.
 
 <a id="results"></a>
 ## Results and errors

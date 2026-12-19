@@ -192,10 +192,23 @@ func TestServeKeepAwake(t *testing.T) {
 		d.changed()
 		d.mu.Unlock()
 	}
+	holding := func(want bool) {
+		t.Helper()
+		for start := time.Now(); (ctlHub{d}).KeepAwake().Holding != want; time.Sleep(5 * time.Millisecond) {
+			if time.Since(start) > 3*time.Second {
+				t.Fatalf("KeepAwake %+v, want holding %v", (ctlHub{d}).KeepAwake(), want)
+			}
+		}
+		if ka := (ctlHub{d}).KeepAwake(); !ka.Available || ka.Enabled != want || ka.Failed {
+			t.Fatalf("KeepAwake %+v", ka)
+		}
+	}
 	set(model.StateWorking)
 	want("take")
+	holding(true)
 	write(false) // config alone wakes the loop within a second
 	want("release")
+	holding(false)
 	write(true)
 	want("take")
 	set(model.StatePendingApproval)
