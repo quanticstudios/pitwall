@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/web"
 )
 
 type awakeState struct {
@@ -91,6 +92,7 @@ func (d *Daemon) keepAwakeLoop(ctx context.Context) {
 		if err := a.update(ctx, on, d.agentsWorking(), time.Now(), grace, d.o.InhibitIdle); err != nil && ctx.Err() == nil {
 			log.Printf("keep awake: %q; disabled until the daemon restarts", err)
 		}
+		d.awake.Store(&web.KeepAwake{Enabled: on, GraceSeconds: int(grace.Seconds()), Available: true, Holding: a.lock != nil, Failed: a.failed})
 		select {
 		case <-ctx.Done():
 			return

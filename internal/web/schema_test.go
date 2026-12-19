@@ -290,6 +290,9 @@ func TestRejects(t *testing.T) {
 		{"status without running", delta(`"seq": 2, "type": "status", "status": "done", "sessionState": "ready", "detail": null, "lastCompletedAt": null`), `missing "running"`},
 		{"bad sessionState", delta(`"seq": 2, "type": "status", "status": "done", "sessionState": "idle", "running": false, "detail": null, "lastCompletedAt": null`), `not one of`},
 		{"image without data", `{"type": "send", "id": "1", "sessionId": "s", "text": "x", "attachments": [{"kind": "image", "id": "a", "name": "a.png", "mimeType": "image/png", "sizeBytes": 3}]}`, `missing "data"`},
+		{"validateConfig without text", `{"type": "validateConfig", "id": "1"}`, `missing "text"`},
+		{"errlog limit over 1000", `{"type": "errlog", "id": "1", "limit": 1001}`, `above 1000`},
+		{"bad doctor status", `{"type": "result", "id": "1", "ok": true, "data": {"checks": [{"status": "error", "text": "x"}]}}`, `not one of`},
 		{"bad provider signed_in", `{"type": "result", "id": "1", "ok": true, "data": {"providers": [{"id": "claude", "name": "claude", "signed_in": "maybe"}]}}`, `matches none of 2 alternatives`},
 	} {
 		t.Run(c.name, func(t *testing.T) {

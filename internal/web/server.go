@@ -54,6 +54,9 @@ type Server struct {
 	Fleet FleetReader
 	// HostCheck answers hostCheck on both transports without mutating the daemon.
 	HostCheck HostChecker
+	// Diag answers the read-only diagnostics and config reads (diag.go) on
+	// both transports; nil serves none.
+	Diag Diagnostics
 
 	mu     sync.Mutex
 	conns  map[*conn]bool
@@ -322,6 +325,9 @@ func (s *Server) capabilities(lines bool) []string {
 	if !lines && s.HostCheck != nil {
 		out = append(out, "hostCheck")
 	}
+	if s.Diag != nil {
+		out = append(out, diagCommands...)
+	}
 	if lines && s.Control != nil {
 		out = append(out, controlCommands...)
 		if _, ok := s.Control.(fleetControl); ok {
@@ -357,7 +363,7 @@ func (s *Server) serve(c *conn) error {
 		case f.ID == "":
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame has no id"})
 		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.sidebarCommand(c, f.Type, f.ID, msg) || s.gitDiffCommand(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.extraChatCommand(c, f.Type, f.ID, msg) || s.searchCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg) || s.gitCommand(c, f.Type, f.ID, msg) || s.worktreeCommand(c, f.Type, f.ID, msg) || s.workspaceCommand(c, f.Type, f.ID, msg)):
-		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), !c.lines && s.webHostCheck(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
+		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), s.diag(c, f.Type, f.ID, msg), !c.lines && s.webHostCheck(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
 		default:
 			c.reply(result(f.ID, "unsupported", fmt.Sprintf("pitwall does not serve %q yet", f.Type)))
 		}

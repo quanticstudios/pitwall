@@ -364,6 +364,24 @@
           "$ref": "#/$defs/machineLoad"
         },
         {
+          "$ref": "#/$defs/doctor"
+        },
+        {
+          "$ref": "#/$defs/errlog"
+        },
+        {
+          "$ref": "#/$defs/timelog"
+        },
+        {
+          "$ref": "#/$defs/keepAwake"
+        },
+        {
+          "$ref": "#/$defs/getConfig"
+        },
+        {
+          "$ref": "#/$defs/validateConfig"
+        },
+        {
           "$ref": "#/$defs/fsListDir"
         },
         {
@@ -1982,15 +2000,22 @@
             },
             "truncated": {
               "type": "boolean",
-              "description": "fsListDir, fsSearchContent, findInChat and searchChats: true when the answer stopped at a bound, or searchChats at its 30 s."
+              "description": "fsListDir, fsSearchContent, findInChat and searchChats: true when the answer stopped at a bound, or searchChats at its 30 s. errlog and timelog: true when older lines were left out."
             },
             "hits": {"type": "array", "items": {"$ref": "#/$defs/chatHit"}, "description": "findInChat: the hits, oldest first."},
             "results": {"type": "array", "items": {"$ref": "#/$defs/chatSearchResult"}, "description": "searchChats: the chats, best first."},
             "approved": {"type": "integer", "minimum": 0, "description": "approveWorkflows: the runs approved."},
             "path": {
               "type": "string",
-              "description": "gitClone: the new folder, relative to the workspace."
-            }
+              "description": "gitClone: the new folder, relative to the workspace. getConfig: the config.toml the daemon reads."
+            },
+            "checks": {"type": "array", "items": {"$ref": "#/$defs/doctorCheck"}, "description": "doctor"},
+            "failed": {"type": "boolean", "description": "doctor: true when a check failed."},
+            "errors": {"type": "array", "items": {"$ref": "#/$defs/errlogEvent"}, "description": "errlog"},
+            "timing": {"type": "array", "items": {"$ref": "#/$defs/timelogEvent"}, "description": "timelog"},
+            "keepAwake": {"$ref": "#/$defs/keepAwakeState", "description": "keepAwake"},
+            "config": {"type": "object", "description": "getConfig: config.toml's keys and values over the defaults, secrets redacted."},
+            "configCheck": {"$ref": "#/$defs/configCheck", "description": "getConfig and validateConfig"}
           },
           "additionalProperties": false
         }
@@ -8892,6 +8917,443 @@
     "settledNextCursor": {
       "type": "string",
       "description": "listSettled: opaque cursor for the next page, absent on the last page."
+    },
+    "doctor": {
+      "description": "Run pitwall doctor's checks on the daemon's host. Read-only; one at a time.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "doctor"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "errlog": {
+      "description": "Read errors.jsonl: agents' failed commands and tool calls.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "errlog"
+        },
+        "id": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string",
+          "description": "RFC 3339 time; lines at or after it. Default: a day ago."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The most lines, the newest ones. Default 200."
+        }
+      },
+      "additionalProperties": false
+    },
+    "timelog": {
+      "description": "Read timing.jsonl: agent turns and pull request milestones.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "timelog"
+        },
+        "id": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string",
+          "description": "RFC 3339 time; lines at or after it. Default: a day ago."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The most lines, the newest ones. Default 200."
+        }
+      },
+      "additionalProperties": false
+    },
+    "keepAwake": {
+      "description": "Read [agents] keep_awake and whether the daemon holds a sleep lock.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "keepAwake"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "getConfig": {
+      "description": "Read the daemon's config.toml as it applies, secrets redacted.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "getConfig"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "validateConfig": {
+      "description": "Check a config.toml text as the daemon would load it, without writing anything.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "text"
+      ],
+      "properties": {
+        "type": {
+          "const": "validateConfig"
+        },
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "description": "The config.toml to check."
+        }
+      },
+      "additionalProperties": false
+    },
+    "doctorCheck": {
+      "description": "One pitwall doctor line.",
+      "type": "object",
+      "required": [
+        "status",
+        "text"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "ok",
+            "fail",
+            "warn",
+            "info"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "errlogEvent": {
+      "description": "One errors.jsonl line, its command and output redacted.",
+      "type": "object",
+      "required": [
+        "v",
+        "t",
+        "kind"
+      ],
+      "properties": {
+        "v": {
+          "type": "integer"
+        },
+        "t": {
+          "type": "string"
+        },
+        "pane": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "command",
+            "tool",
+            "api"
+          ]
+        },
+        "tool": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "exit": {
+          "type": "integer"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "quiet": {
+          "type": "boolean"
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "ms": {
+          "type": "integer"
+        },
+        "turn": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "timelogEvent": {
+      "description": "One timing.jsonl line: a turn, or a milestone such as a pull request opening. Times in ms.",
+      "type": "object",
+      "required": [
+        "v",
+        "t",
+        "kind"
+      ],
+      "properties": {
+        "v": {
+          "type": "integer"
+        },
+        "t": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "pane": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "ms": {
+          "type": "integer"
+        },
+        "model": {
+          "type": "integer"
+        },
+        "unattributed": {
+          "type": "integer"
+        },
+        "wait": {
+          "type": "integer"
+        },
+        "waits": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "tools": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "reply": {
+          "type": "integer"
+        },
+        "slow": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "command",
+              "kind",
+              "ms"
+            ],
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "ms": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "pr": {
+          "type": "integer"
+        },
+        "ci": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "preset": {
+          "type": "string"
+        },
+        "model_name": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer"
+        },
+        "head": {
+          "type": "string"
+        },
+        "prev_preset": {
+          "type": "string"
+        },
+        "prev_model": {
+          "type": "string"
+        },
+        "first_try": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "keepAwakeState": {
+      "description": "[agents] keep_awake and the sleep lock.",
+      "type": "object",
+      "required": [
+        "enabled",
+        "graceSeconds",
+        "available",
+        "holding",
+        "failed"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "graceSeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "available": {
+          "type": "boolean",
+          "description": "This host can hold a sleep lock."
+        },
+        "holding": {
+          "type": "boolean",
+          "description": "The daemon holds the lock now."
+        },
+        "failed": {
+          "type": "boolean",
+          "description": "Taking the lock failed; keep_awake is off until the daemon restarts."
+        }
+      },
+      "additionalProperties": false
+    },
+    "configCheck": {
+      "description": "config.toml's problems and notes, as pitwall config check reports them.",
+      "type": "object",
+      "required": [
+        "problems",
+        "notes"
+      ],
+      "properties": {
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/configProblem"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/configProblem"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "configProblem": {
+      "type": "object",
+      "required": [
+        "file",
+        "line",
+        "message"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "One problem or note; line 0 when unknown."
     }
   }
 }

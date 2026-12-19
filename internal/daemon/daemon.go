@@ -350,9 +350,11 @@ type Daemon struct {
 	agyListing    sync.Once
 	agyModelsOnce sync.Once
 	agyModelList  string
-	paneCmd       map[string]*sync.Mutex // pane: held while a phone slash command goes in
-	awakeWake     chan struct{}          // wakes keepAwakeLoop on activity changes
-	prs           prPoll                 // see pr.go
+	paneCmd       map[string]*sync.Mutex        // pane: held while a phone slash command goes in
+	awakeWake     chan struct{}                 // wakes keepAwakeLoop on activity changes
+	awake         atomic.Pointer[web.KeepAwake] // keepAwakeLoop's last state, for keepAwake
+	doctoring     atomic.Bool                   // a doctor runs; one at a time on every transport
+	prs           prPoll                        // see pr.go
 	routing       fleetRouting
 	radar         radar     // see radar.go
 	queue         taskQueue // see task.go
@@ -785,7 +787,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	defer cancel()
 	d.mu.Lock()
 	d.ln, d.stop, d.served = ln, cancel, ctx
-	d.lines = &web.Server{Version: Build, Control: ctlHub{d}, Fleet: ctlHub{d}, Usage: d.o.Usage}
+	d.lines = &web.Server{Version: Build, Control: ctlHub{d}, Fleet: ctlHub{d}, Diag: ctlHub{d}, Usage: d.o.Usage}
 	d.awakeWake = make(chan struct{}, 1)
 	d.mu.Unlock()
 	context.AfterFunc(ctx, func() {

@@ -77,7 +77,10 @@ func (e Event) Tokens() int { return e.Size / 4 }
 
 // Log appends events to the file without blocking the caller. A nil Log
 // drops them.
-type Log struct{ w *logs.Writer }
+type Log struct {
+	w    *logs.Writer
+	path string
+}
 
 // Open opens path for appending, 0600 in a 0700 directory.
 func Open(path string) (*Log, error) {
@@ -85,7 +88,15 @@ func Open(path string) (*Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Log{w: logs.NewWriter("errlog ", r, r)}, nil
+	return &Log{w: logs.NewWriter("errlog ", r, r), path: path}, nil
+}
+
+// Path is the file l appends to; "" for a nil Log.
+func (l *Log) Path() string {
+	if l == nil {
+		return ""
+	}
+	return l.path
 }
 
 // Add queues e as Trim leaves it.

@@ -7,6 +7,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -516,9 +517,23 @@ func Load() (Settings, []Problem) { return LoadFile(Path()) }
 
 // LoadFile reads the config at path and the custom theme it names.
 func LoadFile(path string) (Settings, []Problem) {
+	data, err := os.ReadFile(path)
+	s, probs, _ := load(path, data, err)
+	return s, probs
+}
+
+// load is LoadFile for data, read from path with err, and the paths of
+// the config.toml keys it rejected after parsing.
+func load(path string, data []byte, err error) (Settings, []Problem, []string) {
 	var c Config
 	var probs []Problem
-	data, err := os.ReadFile(path)
+	var bad []string
+	at := func(is []issue) []Problem {
+		for _, i := range is {
+			bad = append(bad, i.path)
+		}
+		return locate("config.toml", data, is)
+	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		probs = append(probs, Problem{File: filepath.Base(path), Msg: err.Error()})
 	}
@@ -529,9 +544,9 @@ func LoadFile(path string) (Settings, []Problem) {
 	sort.SliceStable(s.Notes, func(i, j int) bool { return s.Notes[i].Line < s.Notes[j].Line })
 	var issues []issue
 	s.Keys, issues = resolveKeys(c.Keys)
-	probs = append(probs, locate("config.toml", data, issues)...)
+	probs = append(probs, at(issues)...)
 	s.Popups, issues = resolvePopups(c.Popups, s.Keys)
-	probs = append(probs, locate("config.toml", data, issues)...)
+	probs = append(probs, at(issues)...)
 
 	themesDir := filepath.Join(filepath.Dir(path), "themes")
 	themeExists := func(name string) bool {
@@ -557,7 +572,7 @@ func LoadFile(path string) (Settings, []Problem) {
 		}
 		if slot.raw == SystemThemeName || !themeExists(slot.raw) {
 			f := filepath.Join(themesDir, slot.raw+".toml")
-			probs = append(probs, locate("config.toml", data, []issue{{slot.key,
+			probs = append(probs, at([]issue{{slot.key,
 				fmt.Sprintf("no theme %q: not built in (%s) and no %s%s", slot.raw, strings.Join(Themes, ", "), f, suggest(slot.raw, append(slices.Clone(Themes), customThemes(themesDir)...)))}})...)
 			continue
 		}
@@ -588,7 +603,7 @@ func LoadFile(path string) (Settings, []Problem) {
 		case err == nil:
 			base, ok, s.OmarchyTheme = t, true, name
 		case c.Theme.Name == OmarchyName || s.FollowSystem:
-			probs = append(probs, locate("config.toml", data, []issue{{themeKey, "omarchy: " + err.Error() + "; using aide-dark"}})...)
+			probs = append(probs, at([]issue{{themeKey, "omarchy: " + err.Error() + "; using aide-dark"}})...)
 			fallthrough
 		default:
 			s.ThemeName, base, ok = "aide-dark", builtins["aide-dark"], true
@@ -600,7 +615,7 @@ func LoadFile(path string) (Settings, []Problem) {
 		td, err := os.ReadFile(f)
 		switch {
 		case errors.Is(err, os.ErrNotExist) || strings.ContainsAny(s.ThemeName, `/\`):
-			probs = append(probs, locate("config.toml", data, []issue{{themeKey,
+			probs = append(probs, at([]issue{{themeKey,
 				fmt.Sprintf("no theme %q: not built in (%s) and no %s%s", s.ThemeName, strings.Join(Themes, ", "), f, suggest(s.ThemeName, append(slices.Clone(Themes), customThemes(themesDir)...)))}})...)
 			s.ThemeName = "aide-dark"
 		case err != nil:
@@ -624,7 +639,7 @@ func LoadFile(path string) (Settings, []Problem) {
 	}
 	var ti []issue
 	s.Theme, ti = overlay(base, c.Theme, "theme.")
-	probs = append(probs, locate("config.toml", data, ti)...)
+	probs = append(probs, at(ti)...)
 
 	s.Font = c.Font
 	var fi []issue
@@ -806,14 +821,14 @@ func LoadFile(path string) (Settings, []Problem) {
 	if s.Font.MonoFamily == "" {
 		s.Font.MonoFamily = DefaultMonoFamily
 	}
-	probs = append(probs, locate("config.toml", data, fi)...)
+	probs = append(probs, at(fi)...)
 	sort.SliceStable(probs, func(i, j int) bool {
 		if probs[i].File != probs[j].File {
 			return probs[i].File == "config.toml"
 		}
 		return probs[i].Line < probs[j].Line
 	})
-	return s, probs
+	return s, probs, bad
 }
 
 // or is p, or def when p is nil.
@@ -1150,6 +1165,9 @@ func set(f reflect.Value, val any, path string, issues *[]issue) string {
 	case reflect.Float64:
 		switch n := val.(type) {
 		case float64:
+			if math.IsNaN(n) || math.IsInf(n, 0) { // TOML's nan and inf: no setting takes one
+				return "want a finite number"
+			}
 			f.SetFloat(n)
 		case int64:
 			f.SetFloat(float64(n))
