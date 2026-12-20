@@ -430,7 +430,7 @@ func (t *Transcript) Key(name string) bool {
 		opts = len(a.opts[t.askQuestion(a)]) - 1
 	}
 	act, ok := actionFor(name, t.keyReq != "", t.keyNoSession, opts)
-	if !ok {
+	if !ok || act.option == opts && !t.typedAt(t.keyAsk, t.askQuestion(t.asks[t.keyAsk])) {
 		return false
 	}
 	switch {
@@ -590,12 +590,21 @@ func (t *Transcript) Answer(text string) bool {
 		return false
 	}
 	q := a.current()
+	if !t.typedAt(t.keyAsk, q) {
+		return false
+	}
 	a.other[q].SetText(text)
 	if a.multiQ(q) == nil {
 		a.pick[q] = len(a.opts[q]) - 1
 	}
 	t.advanceStep(t.keyAsk)
 	return true
+}
+
+// typedAt reports whether question q of card id takes a typed answer.
+func (t *Transcript) typedAt(id string, q int) bool {
+	qs := t.askQs[id]
+	return q < 0 || q >= len(qs) || typed(qs[q])
 }
 
 // numSteps is how many steps a shows: one per question, plus the Review

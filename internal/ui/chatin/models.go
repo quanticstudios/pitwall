@@ -2,6 +2,7 @@ package chatin
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -332,6 +333,10 @@ func SlashCommand(text string) bool {
 // Placeholder is the empty box's text for a chat with s.
 func Placeholder(s *session.Snapshot) string {
 	switch {
+	case asking(s) && slices.ContainsFunc(s.PendingUserInputs[len(s.PendingUserInputs)-1].Questions, func(q session.Question) bool {
+		return q.AllowCustomAnswer != nil && !*q.AllowCustomAnswer
+	}):
+		return "Pick an answer above" // as the folder trust card, which takes no typed answer
 	case asking(s):
 		return "Pick an answer above, or type your own"
 	case Pending(s):

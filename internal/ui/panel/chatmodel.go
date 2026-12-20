@@ -211,6 +211,9 @@ func actionFor(name string, approval, noSession bool, options int) (keyAction, b
 	return no, false
 }
 
+// typed reports whether q takes a typed answer, its card's Other row.
+func typed(q session.Question) bool { return q.AllowCustomAnswer == nil || *q.AllowCustomAnswer }
+
 // recommended is the option a question marks "(Recommended)", -1 for
 // none.
 func recommended(q session.Question) int {

@@ -187,6 +187,11 @@ func TestPlaceholderAndSlash(t *testing.T) {
 	if p := Placeholder(&session.Snapshot{SessionState: session.StateWaiting, PendingApprovals: []session.Approval{{ID: "a"}}}); p != "Answer above, or type to queue" {
 		t.Errorf("pending: %q", p)
 	}
+	no := false
+	trust := &session.Snapshot{SessionState: session.StateWaiting, PendingUserInputs: []session.InputRequest{{ID: "i", Questions: []session.Question{{ID: "trust", AllowCustomAnswer: &no}}}}}
+	if p := Placeholder(trust); p != "Pick an answer above" {
+		t.Errorf("a question with no typed answer: %q", p)
+	}
 }
 
 func TestSlashWord(t *testing.T) {
