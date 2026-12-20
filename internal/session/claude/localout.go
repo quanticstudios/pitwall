@@ -178,12 +178,7 @@ func (t *Transcript) Dialog(cmd string, at time.Time) []session.Event {
 	if text == "" {
 		return nil
 	}
-	ts := session.Stamp(at)
-	id := "dialog:" + ts
-	chip := t.command(id, cmd)
-	chip.CreatedAt = ts
-	return []session.Event{chip, {Type: session.EventContent, ItemID: id + ":out", Kind: session.KindSystem,
-		Phase: session.PhaseOutput, Text: text, CreatedAt: ts}}
+	return session.Dialog(cmd, text, at)
 }
 
 // local is what the TUI's dialog for /usage, /cost or /status run at at

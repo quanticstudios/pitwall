@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
@@ -494,6 +495,12 @@ func (d *Daemon) phoneSendReport(pane, text string) (remote.SendResult, error) {
 	}
 	if d.paneExited(pane) {
 		return remote.SendResult{}, errors.New("the agent in that tab has exited")
+	}
+	// why: as in the window's chat (paneSend), a usage command shows a card, not the agent's dialog
+	if dialogCommand(proto.ChatSend{Text: text}) {
+		if pc, l, ok := d.paneChatOf(pane); ok && pc.dialog(l, strings.TrimSpace(text)) {
+			return remote.SendResult{Delivered: true}, nil
+		}
 	}
 	notify := make(chan sendOutcome, 1)
 	d.mu.Lock()

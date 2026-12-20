@@ -255,6 +255,16 @@ window's composer lists for that chat. A tab with no live agent has none,
 and neither does any tab of a daemon of v0.3.7 or older, which sends no
 commands.
 
+An agent's usage command, sent alone, shows that agent's plan limits in
+the chat, as it does in the window, and types nothing into the agent:
+Claude Code's `/usage` (and `/cost`, `/status`), Codex's `/status`, and
+Antigravity's `/usage` or `/quota`. Each shows what its agent reports:
+Claude Code's windows as % used, Codex's as % left with its named limits,
+Antigravity's quota groups with what remains and when it refreshes.
+Codex's limits are the latest its rollouts recorded; Antigravity's come
+from `agy usage` run at that moment. With no limits read yet, the command
+goes to the agent as before.
+
 ## Model, effort and mode
 
 A Claude Code tab has a button in its header with the model its latest

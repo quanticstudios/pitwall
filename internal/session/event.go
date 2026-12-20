@@ -234,3 +234,16 @@ type LimitWindow struct {
 
 // Stamp formats t as aide does (JavaScript toISOString): UTC, milliseconds.
 func Stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// DialogID starts the item ids of Dialog's events.
+const DialogID = "dialog:"
+
+// Dialog is a command's chip and its output, for a chat that answers a
+// command run at at itself, as an agent's TUI answers it in a dialog that
+// leaves nothing in the transcript.
+func Dialog(cmd, text string, at time.Time) []Event {
+	ts := Stamp(at)
+	id := DialogID + ts
+	return []Event{{Type: EventContent, ItemID: id, Kind: KindSystem, Phase: PhaseCommand, Text: cmd, CreatedAt: ts},
+		{Type: EventContent, ItemID: id + ":out", Kind: KindSystem, Phase: PhaseOutput, Text: text, CreatedAt: ts}}
+}
