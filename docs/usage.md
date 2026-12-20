@@ -271,9 +271,9 @@ the tab, by typing there in the last 3 seconds, stays yours: the row does not
 change. When the popup closes, the row goes back to what it showed before.
 
 Folder trust also opens a card in the tab's chat, on the desktop and on the
-phone: the folder, and the agent's own options as answers, with no typed
-answer. Picking one presses it as the row's button does, and the card goes
-once the agent moves on.
+phone: the folder, and the agent's own options as answers. Picking one
+presses it as the row's button does, and the card goes once the agent moves
+on. A typed answer is refused and presses nothing.
 
 A popup pitwall cannot answer with a button, such as a multi-select,
 several questions at once, a text field or a pager, shows **Open tab** in

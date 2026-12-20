@@ -134,3 +134,41 @@ func TestTrustCard(t *testing.T) {
 		})
 	}
 }
+
+// TestTrustCardStale: a trust card answered after the screen moved on, to
+// the idle prompt or to another folder's trust prompt, is refused and sends
+// no keys.
+func TestTrustCardStale(t *testing.T) {
+	oldWait := answerWait.set(time.Second)
+	t.Cleanup(func() { answerWait.set(oldWait) })
+	const yes = "Yes, I trust this folder"
+	screen := loadAgentScreen(t, "popups/claude-trust-folder-2-1-352.txt")
+	for _, c := range []struct{ name, next string }{
+		{"idle", loadAgentScreen(t, "claude-idle.txt")},
+		{"another folder", strings.Replace(screen, "/home/tester/.cache/popup-probe/scratch", "/home/tester/.cache/popup-probe/other", 1)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, lp, id := openLive(t, 100)
+			wp := &wideLivePane{lp}
+			d.mu.Lock()
+			d.panes[id] = wp
+			d.mu.Unlock()
+			wp.show(screen, false)
+			waitUntil(t, "trust waits", func() bool { return slices.Contains(d.activityOf(id).Buttons, yes) })
+			inputs, _ := trustCard(t, d, id)
+			if len(inputs) != 1 {
+				t.Fatalf("cards %+v", inputs)
+			}
+			at := d.activityOf(id).UpdatedAt
+			wp.show(c.next, false)
+			waitUntil(t, "moved on", func() bool { return !d.activityOf(id).UpdatedAt.Equal(at) })
+			_, live, _ := d.paneChatOf(id)
+			before := len(lp.got())
+			err := d.paneAnswer(id, live, proto.ChatAnswer{Chat: id, Request: inputs[0].ID, Answers: map[string][]string{"trust": {yes}}})
+			t.Logf("refused: %v", err)
+			if time.Sleep(100 * time.Millisecond); err == nil || lp.got()[before:] != "" {
+				t.Fatalf("stale answer: %v, keys %q", err, lp.got()[before:])
+			}
+		})
+	}
+}
