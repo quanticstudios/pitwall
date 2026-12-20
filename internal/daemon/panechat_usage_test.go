@@ -177,21 +177,33 @@ func TestPaneChatUsageAccount(t *testing.T) {
 	}
 }
 
-// An agy usage command whose read blocks holds up neither the client's
-// other messages nor input to other panes.
-func TestPaneChatUsageOffLoop(t *testing.T) {
-	d, f, _ := remoteDaemon(t)
+// fakeAgy puts an agy running script on PATH, and once the test ends
+// waits for a read of d's still running, which ctx's end stops.
+func fakeAgy(t *testing.T, d *Daemon, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake agy is a shell script")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		for !d.routing.agy.Due(time.Now(), true) {
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+}
+
+// serveAgy serves d on a socket with pane a running agy, and dials it as
+// the window.
+func serveAgy(t *testing.T, d *Daemon) *testClient {
+	t.Helper()
 	d.mu.Lock()
 	d.st.Panes[0].Provider = model.ProviderAntigravity
 	d.st.Activities[d.activityIndex("a")].Provider = model.ProviderAntigravity
 	d.mu.Unlock()
-	paneRead(t, d, "a", session.Snapshot{}, 0)
-	release := make(chan struct{})
-	defer close(release)
-	d.mu.Lock()
-	d.paneChats["a"].usage = func() []flow.Limit { <-release; return nil }
-	d.mu.Unlock()
-
 	dir, err := os.MkdirTemp("", "pw")
 	if err != nil {
 		t.Fatal(err)
@@ -203,9 +215,17 @@ func TestPaneChatUsageOffLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel) // why: runs before fakeAgy's wait, and stops its agy
 	go d.Serve(ctx, ln)
-	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+	return dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+}
+
+// An agy usage command whose read is slow holds up neither the client's
+// other messages nor input to other panes.
+func TestPaneChatUsageOffLoop(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	fakeAgy(t, d, "exec sleep 5")
+	gui := serveAgy(t, d)
 	gui.send(proto.ChatSend{Chat: "a", Text: "/usage"})
 	gui.send(proto.Input{Pane: "c", Data: []byte("x")})
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -221,29 +241,62 @@ func TestPaneChatUsageOffLoop(t *testing.T) {
 	}
 }
 
+// With no limits read yet, agy's /usage goes to agy in its place among
+// the chat's messages, at once, while the read runs in the background.
+func TestPaneChatUsageAgyOrder(t *testing.T) {
+	d, _, _ := remoteDaemon(t)
+	fakeAgy(t, d, "exec sleep 5")
+	gui := serveAgy(t, d)
+	start := time.Now()
+	gui.send(proto.ChatSend{Chat: "a", Text: "/usage"})
+	gui.send(proto.ChatSend{Chat: "a", Text: "hello"})
+	var texts []string
+	for deadline := time.Now().Add(3 * time.Second); len(texts) < 2; time.Sleep(10 * time.Millisecond) {
+		d.mu.Lock()
+		texts = texts[:0]
+		for _, l := range d.mail.queue["a"] {
+			texts = append(texts, l.text)
+		}
+		d.mu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatalf("queued %q", texts)
+		}
+	}
+	if !slices.Equal(texts, []string{"/usage", "hello"}) {
+		t.Fatalf("agy gets %q", texts)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("the sends waited %v on agy usage", time.Since(start))
+	}
+}
+
 // agy's card comes from its last read at once, while a slow agy usage
 // refreshes it.
 func TestPaneChatUsageAgyCached(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake agy is a shell script")
-	}
 	fixture, err := filepath.Abs("../session/antigravity/testdata/usage-1.6.1.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\ncat '"+fixture+"'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	d, _, _ := remoteDaemon(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	fakeAgy(t, d, "cat '"+fixture+"'")
+	t.Cleanup(cancel) // why: runs before fakeAgy's wait, and stops the slow agy
 	d.mu.Lock()
+	d.served = ctx
 	read := d.usageLimits(model.Pane{Provider: model.ProviderAntigravity}, "")
 	d.mu.Unlock()
-	if len(read()) == 0 {
-		t.Fatal("no limits from the fake agy")
+	if l := read(); len(l) != 0 {
+		t.Fatalf("a cold read waited for agy: %d limits", len(l))
 	}
-	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\nsleep 3\n"), 0o700); err != nil {
+	for deadline := time.Now().Add(3 * time.Second); len(d.routing.agy.Cached()) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no limits from the fake agy")
+		}
+	}
+	for !d.routing.agy.Due(time.Now(), true) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.SplitList(os.Getenv("PATH"))[0], "agy"), []byte("#!/bin/sh\nexec sleep 5\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()

@@ -193,17 +193,10 @@ func (d *Daemon) paneProfile(p model.Pane) string {
 	return ""
 }
 
-// agyPane reports whether pane id runs Antigravity.
-func (d *Daemon) agyPane(id string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.paneProvider(id) == model.ProviderAntigravity
-}
-
 // usageLimits reads the limits a Codex or agy pane chat's usage command
 // shows: Codex's of the account its Codex home is, as its rollouts last
-// reported them, and agy's quota groups, the last read at once while a
-// fresh one runs. nil for other agents, and for a pane whose Codex home
+// reported them, and agy's quota groups as last read, while a fresh read
+// runs in the background. nil for other agents, and for a pane whose Codex home
 // or agy HOME pitwall reads no limits for, whose command then goes to
 // the agent. Callers hold d.mu.
 func (d *Daemon) usageLimits(p model.Pane, profile string) func() []flow.Limit {
@@ -241,13 +234,12 @@ func (d *Daemon) usageLimits(p model.Pane, profile string) func() []flow.Limit {
 		if filepath.Clean(homeOf(p.Env)) != filepath.Clean(home) {
 			return nil
 		}
+		ctx := d.stageCtx()
 		return func() []flow.Limit {
-			// why: agy usage takes up to 10 s; a card from the last read beats a late one
-			if l := d.routing.agy.Cached(); len(l) > 0 {
-				go d.routing.agy.Read(context.Background(), true)
-				return l
-			}
-			return d.routing.agy.Read(context.Background(), true)
+			// why: agy usage takes up to 10 s and the chat's messages keep their
+			// order, so the card is the last read; none yet sends the command to agy
+			go d.routing.agy.Read(ctx, true)
+			return d.routing.agy.Cached()
 		}
 	}
 	return nil

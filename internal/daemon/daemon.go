@@ -1382,14 +1382,6 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			go func() { c.queue(d.chatSuggest(ctx, s)) }() // a reply to this client alone, once the agent answered
 			continue
 		}
-		if s, ok := m.(proto.ChatSend); ok && dialogCommand(s) && d.agyPane(s.Chat) {
-			go func() { // why: agy usage may run up to its timeout; other panes' input must not wait
-				if reply, ok := d.chatRequest(ctx, s); ok {
-					c.queue(reply)
-				}
-			}()
-			continue
-		}
 		if a, ok := m.(proto.ChatAwayDismiss); ok {
 			d.mu.Lock()
 			d.awayDrop(a.Chat)

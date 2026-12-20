@@ -261,9 +261,10 @@ Claude Code's `/usage` (and `/cost`, `/status`), Codex's `/status`, and
 Antigravity's `/usage` or `/quota`. Each shows what its agent reports:
 Claude Code's windows as % used, Codex's as % left with its named limits,
 Antigravity's quota groups with what remains and when it refreshes.
-Codex's limits are the latest its rollouts recorded; Antigravity's come
-from `agy usage` run at that moment. With no limits read yet, the command
-goes to the agent as before.
+Codex's limits are the latest its rollouts recorded; Antigravity's are
+the last `agy usage` read, which each `/usage` refreshes in the
+background. With no limits read yet, the command goes to the agent as
+before: the first `/usage` before any read reaches agy itself.
 
 ## Model, effort and mode
 
