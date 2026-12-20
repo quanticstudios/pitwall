@@ -27,22 +27,23 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// usageView is the Usage tab: every paired machine's plan limits and
-// model use, summed. It reads them when the tab opens, on a refresh tap and
+// usageView is the Usage tab: a paired machine's plan limits and model
+// use, with a tab per machine when there are two or more, as each can run
+// its own accounts. It reads them when the tab opens, on a refresh tap and
 // when the window changes, never per frame.
 type usageView struct {
-	list    layout.List
-	days    int // the window: 1, 7 or 30; 0 is 7
-	pick    [3]widget.Clickable
-	refresh widget.Clickable
-	rows    map[string]*widget.Clickable // the models, by provider and model
-	open    map[string]bool              // the models showing their machines
+	list     layout.List
+	days     int // the window: 1, 7 or 30; 0 is 7
+	pick     [3]widget.Clickable
+	machine  string             // the machine tab picked, by id; "" or an unpaired one is the first
+	machines []widget.Clickable // the machine tabs, while there are two or more
+	refresh  widget.Clickable
 
 	gen     int                   // counts reads; an answer of an older one is dropped
 	pending int                   // machines yet to answer
 	got     []*phone.MachineUsage // by the fleet's machine order; nil for none
-	sum     phone.UsageSum        // got, summed
-	notes   []string              // the machines without numbers, and why
+	notes   []string              // by the fleet's machine order: why it has no numbers, "" for none
+	sum     phone.UsageSum        // the picked machine's got, summed
 	at      time.Time             // when the last read started
 }
 
@@ -62,18 +63,6 @@ func (u *usageView) window() int {
 	return u.days
 }
 
-func (u *usageView) row(key string) *widget.Clickable {
-	if u.rows == nil {
-		u.rows, u.open = map[string]*widget.Clickable{}, map[string]bool{}
-	}
-	c := u.rows[key]
-	if c == nil {
-		c = new(widget.Clickable)
-		u.rows[key] = c
-	}
-	return c
-}
-
 // readUsage asks every online machine that serves it for its usage over
 // the window. An offline or older machine gets a note, and none of its
 // earlier numbers count.
@@ -81,23 +70,23 @@ func (a *App) readUsage() {
 	u := &a.usage
 	u.gen++
 	gen, days := u.gen, u.window()
-	u.pending, u.notes, u.sum, u.at = 0, nil, phone.UsageSum{}, time.Now()
+	u.pending, u.sum, u.at = 0, phone.UsageSum{}, time.Now()
 	if a.fleet == nil {
-		u.got = nil
+		u.got, u.notes = nil, nil
 		return
 	}
-	u.got = make([]*phone.MachineUsage, len(a.fleet.Machines))
+	u.got, u.notes = make([]*phone.MachineUsage, len(a.fleet.Machines)), make([]string, len(a.fleet.Machines))
 	for i, m := range a.fleet.Machines {
 		l := a.links[m.ID]
 		switch {
 		case l == nil || !l.online && l.offline == "":
-			u.notes = append(u.notes, "Connecting to "+m.Name+"…")
+			u.notes[i] = "Connecting to " + m.Name + "…"
 			continue
 		case !l.online:
-			u.notes = append(u.notes, m.Name+" is offline. Its usage is not counted.")
+			u.notes[i] = m.Name + " is offline. Its usage shows once it connects."
 			continue
 		case !l.hello.Usage:
-			u.notes = append(u.notes, "Update pitwall on "+m.Name+" to see its usage.")
+			u.notes[i] = "Update pitwall on " + m.Name + " to see its usage."
 			continue
 		}
 		u.pending++
@@ -112,18 +101,43 @@ func (a *App) readUsage() {
 			}
 			u.pending--
 			if err != nil {
-				u.notes = append(u.notes, m.Name+": "+sentence(err.Error()))
+				u.notes[i] = m.Name + ": " + sentence(err.Error())
 				return
 			}
 			u.got[i] = &phone.MachineUsage{Machine: m.Name, UsageReport: rep}
-			var ms []phone.MachineUsage
-			for _, g := range u.got {
-				if g != nil {
-					ms = append(ms, *g)
-				}
-			}
-			u.sum = phone.SumUsage(ms)
+			a.sumUsage()
 		})
+	}
+}
+
+// usageAt is the picked machine tab's place in the fleet's order.
+func (a *App) usageAt() int {
+	if a.fleet != nil {
+		for i, m := range a.fleet.Machines {
+			if m.ID == a.usage.machine {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+// usageNote is why the picked machine shows no numbers, "" when it has
+// them or is still answering.
+func (a *App) usageNote() string {
+	if i := a.usageAt(); i < len(a.usage.notes) {
+		return a.usage.notes[i]
+	}
+	return ""
+}
+
+// sumUsage makes the tab's numbers the picked machine's alone, so one
+// machine's account never shows under another's name.
+func (a *App) sumUsage() {
+	u := &a.usage
+	u.sum = phone.UsageSum{}
+	if i := a.usageAt(); i < len(u.got) && u.got[i] != nil {
+		u.sum = phone.SumUsage([]phone.MachineUsage{*u.got[i]})
 	}
 }
 
@@ -149,6 +163,19 @@ func (a *App) usageLayout(gtx C) D {
 	if u.refresh.Clicked(gtx) {
 		a.readUsage()
 	}
+	var ms []phone.Machine
+	if a.fleet != nil && len(a.fleet.Machines) > 1 {
+		ms = a.fleet.Machines
+	}
+	if len(u.machines) != len(ms) {
+		u.machines = make([]widget.Clickable, len(ms))
+	}
+	for i := range u.machines {
+		if u.machines[i].Clicked(gtx) && a.usageAt() != i {
+			u.machine = ms[i].ID
+			a.sumUsage()
+		}
+	}
 	fillMax(gtx, th.Sidebar)
 	now := gtx.Now
 	if now.IsZero() {
@@ -161,6 +188,13 @@ func (a *App) usageLayout(gtx C) D {
 		}
 	}
 	gap := func(h unit.Dp) layout.Widget { return layout.Spacer{Height: h}.Layout }
+	if len(ms) > 0 {
+		names := make([]string, len(ms))
+		for i, m := range ms {
+			names[i] = m.Name
+		}
+		rows = append(rows, gap(theme.SpaceS), pad(func(gtx C) D { return segmented(gtx, th, u.machines, names, a.usageAt()) }))
+	}
 	// The refresh button heads the tab; the pick heads Models, the only
 	// section it changes, as limits are live windows.
 	rows = append(rows, gap(theme.SpaceS), pad(func(gtx C) D {
@@ -180,39 +214,21 @@ func (a *App) usageLayout(gtx C) D {
 
 	rows = append(rows, gap(theme.SpaceM), pad(func(gtx C) D { return usageHead(gtx, th, "Models") }),
 		pad(a.usagePick), gap(theme.SpaceS))
-	if len(u.sum.Agents) == 0 {
+	if len(u.sum.Agents) == 0 && a.usageNote() == "" {
 		rows = append(rows, pad(func(gtx C) D { return small(gtx, th, th.Muted, a.usageEmpty("No model use in this window.")) }))
 	}
 	for _, ag := range u.sum.Agents {
 		rows = append(rows, pad(func(gtx C) D {
-			return usageLine(gtx, th, nil, ag.Total.Provider, settings.AgentName(ag.Total.Provider), ag.Total, true, false)
+			return usageLine(gtx, th, ag.Total.Provider, settings.AgentName(ag.Total.Provider), ag.Total, true)
 		}))
 		for _, m := range ag.Models {
-			key := string(m.Provider) + "/" + m.Model
-			c := u.row(key)
-			if c.Clicked(gtx) {
-				u.open[key] = !u.open[key]
-			}
-			rows = append(rows, pad(func(gtx C) D {
-				return usageLine(gtx, th, c, "", modelName(m.Model), m, false, u.open[key])
-			}))
-			if u.open[key] {
-				for _, mu := range m.Machines {
-					part := phone.UseSum{Priced: mu.Priced, Costed: mu.Costed, Cost: mu.Cost, Tokens: mu.Tokens}
-					rows = append(rows, pad(func(gtx C) D {
-						return layout.Inset{Left: 30}.Layout(gtx, func(gtx C) D { return usageLine(gtx, th, nil, "", mu.Machine, part, false, false) })
-					}))
-				}
-			}
+			rows = append(rows, pad(func(gtx C) D { return usageLine(gtx, th, "", modelName(m.Model), m, false) }))
 		}
 		rows = append(rows, gap(theme.SpaceS))
 	}
 	if len(u.sum.Agents) > 1 {
 		rows = append(rows, pad(func(gtx C) D { return divider(gtx, th.Border) }),
-			pad(func(gtx C) D { return usageLine(gtx, th, nil, "", "Total", u.sum.Total, true, false) }))
-	}
-	for _, n := range u.notes {
-		rows = append(rows, gap(theme.SpaceS), pad(func(gtx C) D { return small(gtx, th, th.Muted, n) }))
+			pad(func(gtx C) D { return usageLine(gtx, th, "", "Total", u.sum.Total, true) }))
 	}
 	rows = append(rows, gap(theme.SpaceL))
 	u.list.Axis = layout.Vertical
@@ -222,9 +238,14 @@ func (a *App) usageLayout(gtx C) D {
 	})
 }
 
-// usageEmpty is empty, or what the tab says while machines still answer.
+// usageEmpty is empty, why the picked machine has no numbers, or what the
+// tab says while it still answers.
 func (a *App) usageEmpty(empty string) string {
-	if a.usage.pending > 0 {
+	u, i := &a.usage, a.usageAt()
+	switch {
+	case a.usageNote() != "":
+		return a.usageNote()
+	case u.pending > 0 && i < len(u.got) && u.got[i] == nil:
 		return "Reading…"
 	}
 	return empty
@@ -232,15 +253,29 @@ func (a *App) usageEmpty(empty string) string {
 
 // usagePick is the Models window's segmented pick.
 func (a *App) usagePick(gtx C) D {
-	th, u := a.th, &a.usage
+	u := &a.usage
+	var names []string
+	on := 0
+	for i, d := range usageDays {
+		names = append(names, d.name)
+		if u.window() == d.n {
+			on = i
+		}
+	}
+	return segmented(gtx, a.th, u.pick[:], names, on)
+}
+
+// segmented is a segmented pick of names, one clickable each, with the
+// one at on picked.
+func segmented(gtx C, th *theme.Theme, clicks []widget.Clickable, names []string, on int) D {
 	h := gtx.Dp(touch)
 	return box(gtx, th.SurfaceSecondary, th.BorderSubtle, theme.RadiusControl, layout.UniformInset(2), func(gtx C) D {
 		var kids []layout.FlexChild
-		for i := range u.pick {
-			on := u.window() == usageDays[i].n
+		for i := range clicks {
+			on := i == on
 			kids = append(kids, layout.Flexed(1, func(gtx C) D {
-				return u.pick[i].Layout(gtx, func(gtx C) D {
-					semantic.LabelOp(usageDays[i].name).Add(gtx.Ops)
+				return clicks[i].Layout(gtx, func(gtx C) D {
+					semantic.LabelOp(names[i]).Add(gtx.Ops)
 					pointer.CursorPointer.Add(gtx.Ops)
 					size := image.Pt(gtx.Constraints.Max.X, h-gtx.Dp(4))
 					col, f := th.Muted, weight(th.UIFont, font.Medium)
@@ -252,7 +287,7 @@ func (a *App) usagePick(gtx C) D {
 					g.Constraints = layout.Exact(size)
 					layout.Center.Layout(g, func(gtx C) D {
 						gtx.Constraints.Min = image.Point{}
-						return label(gtx, th, f, th.Sp(theme.Small), col, 1, usageDays[i].name)
+						return label(gtx, th, f, th.Sp(theme.Small), col, 1, names[i])
 					})
 					return D{Size: size}
 				})
@@ -342,71 +377,48 @@ func usageWindow(gtx C, th *theme.Theme, l flow.Limit, w flow.Window, now time.T
 }
 
 // usageLine is a row of the Models list: an agent's total with its mark,
-// a model that taps open to its machines, a machine's part, or the grand
-// total. Its cost reads Unpriced for a model without a price, and is
-// blank where no machine shows costs.
-func usageLine(gtx C, th *theme.Theme, c *widget.Clickable, mark model.Provider, name string, s phone.UseSum, bold, open bool) D {
-	draw := func(gtx C) D {
-		h := gtx.Dp(28)
-		if c != nil {
-			h = gtx.Dp(touch)
-		}
-		size := image.Pt(gtx.Constraints.Max.X, h)
-		if c != nil && c.Pressed() {
-			paint.FillShape(gtx.Ops, th.Pressed, clip.Rect{Max: size}.Op())
-		}
-		f, col := th.UIFont, th.Fg
-		if bold {
-			f = weight(f, font.SemiBold)
-		}
-		if c == nil && !bold {
-			col = th.Muted // a machine's part
-		}
-		cost := settings.Money(s.Cost)
-		costCol := col
-		switch {
-		case !s.Priced:
-			cost, costCol = "Unpriced", th.Muted
-		case !s.Costed:
-			cost = ""
-		}
-		g := gtx
-		g.Constraints = layout.Exact(size)
-		layout.W.Layout(g, func(gtx C) D {
-			gtx.Constraints.Min.Y = 0 // else the name grows to the row and draws at its top
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx C) D {
-					switch {
-					case mark != "":
-						is := gtx.Dp(14)
-						sidebar.AgentMark(gtx, mark, is, th.Fg)
-						return D{Size: image.Pt(is+gtx.Dp(8), is)}
-					case c != nil:
-						is := gtx.Dp(12)
-						icon := "chevron-right"
-						if open {
-							icon = "chevron-down"
-						}
-						sidebar.Icon(gtx, icon, is, th.Muted)
-						return D{Size: image.Pt(is+gtx.Dp(6), is)}
-					}
-					return D{}
-				}),
-				layout.Flexed(1, func(gtx C) D { return label(gtx, th, f, th.Sp(theme.Body), col, 1, name) }),
-				layout.Rigid(func(gtx C) D { return cell(gtx, th, f, costCol, 76, cost) }),
-				layout.Rigid(func(gtx C) D { return cell(gtx, th, f, col, 56, settings.Compact(s.Tokens)) }),
-			)
-		})
-		return D{Size: size}
+// a model, or the grand total, bold. Its cost reads Unpriced for a model
+// without a price, and is blank where the machine shows no costs.
+func usageLine(gtx C, th *theme.Theme, mark model.Provider, name string, s phone.UseSum, bold bool) D {
+	h := gtx.Dp(28)
+	if !bold {
+		h = gtx.Dp(touch) // a model keeps the height it had as a tap target
 	}
-	if c == nil {
-		return draw(gtx)
+	size := image.Pt(gtx.Constraints.Max.X, h)
+	f, col := th.UIFont, th.Fg
+	if bold {
+		f = weight(f, font.SemiBold)
 	}
-	return c.Layout(gtx, func(gtx C) D {
-		semantic.LabelOp(name).Add(gtx.Ops)
-		pointer.CursorPointer.Add(gtx.Ops)
-		return draw(gtx)
+	cost := settings.Money(s.Cost)
+	costCol := col
+	switch {
+	case !s.Priced:
+		cost, costCol = "Unpriced", th.Muted
+	case !s.Costed:
+		cost = ""
+	}
+	g := gtx
+	g.Constraints = layout.Exact(size)
+	layout.W.Layout(g, func(gtx C) D {
+		gtx.Constraints.Min.Y = 0 // else the name grows to the row and draws at its top
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx C) D {
+				switch {
+				case mark != "":
+					is := gtx.Dp(14)
+					sidebar.AgentMark(gtx, mark, is, th.Fg)
+					return D{Size: image.Pt(is+gtx.Dp(8), is)}
+				case !bold:
+					return D{Size: image.Pt(gtx.Dp(18), 0)} // a model sits under its agent
+				}
+				return D{}
+			}),
+			layout.Flexed(1, func(gtx C) D { return label(gtx, th, f, th.Sp(theme.Body), col, 1, name) }),
+			layout.Rigid(func(gtx C) D { return cell(gtx, th, f, costCol, 76, cost) }),
+			layout.Rigid(func(gtx C) D { return cell(gtx, th, f, col, 56, settings.Compact(s.Tokens)) }),
+		)
 	})
+	return D{Size: size}
 }
 
 // cell is s right-aligned in w dp.

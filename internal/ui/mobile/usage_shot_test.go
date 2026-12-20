@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -23,18 +24,29 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// usageShot draws the Usage tab over ms's answers, with notes for the
-// machines that gave none, 360 by 780 dp at scale 2, dark, to path.
-func usageShot(t *testing.T, ms []phone.MachineUsage, notes []string, open string, first int, path string) {
+// usageShot draws the Usage tab over got, a machine's answer each in
+// pairing order or nil with its note, on the tab of the machine named pick,
+// 360 by 780 dp at scale 2, dark, to path.
+func usageShot(t *testing.T, got []*phone.MachineUsage, notes []string, pick string, first int, path string) {
 	t.Helper()
-	machines := []phone.Machine{{ID: "m1", Name: "desktop"}, {ID: "m2", Name: "box"}}
-	a := &App{th: theme.Dark(), fleet: phone.NewFleet(machines), links: map[string]*link{"m1": {m: machines[0], online: true}, "m2": {m: machines[1], online: true}}}
-	a.list.usage = true
-	a.usage.sum, a.usage.notes = phone.SumUsage(ms), notes
-	if open != "" {
-		a.usage.row(open)
-		a.usage.open[open] = true
+	a := &App{th: theme.Dark(), links: map[string]*link{}}
+	var machines []phone.Machine
+	for i, g := range got {
+		name := "laptop"
+		if g != nil {
+			name = g.Machine
+		}
+		m := phone.Machine{ID: "m" + strconv.Itoa(i+1), Name: name}
+		machines = append(machines, m)
+		a.links[m.ID] = &link{m: m, online: g != nil}
+		if name == pick {
+			a.usage.machine = m.ID
+		}
 	}
+	a.fleet = phone.NewFleet(machines)
+	a.list.usage = true
+	a.usage.got, a.usage.notes = got, notes
+	a.sumUsage()
 	a.usage.list.Position.First = first // scrolled to the models
 	a.refresh()
 	const scale = 2
@@ -71,9 +83,9 @@ func usageShot(t *testing.T, ms []phone.MachineUsage, notes []string, open strin
 	}
 }
 
-// TestUsageShots renders the Usage tab at 360 dp, dark: two machines with
-// a shared limit and a model opened to its machines, one machine, and none
-// with limits yet, to PITWALL_USAGE_SHOTS for the PR.
+// TestUsageShots renders the Usage tab at 360 dp, dark: three machines'
+// tabs on desktop's, on box's, on an offline laptop's,
+// one machine, and none with limits yet, to PITWALL_USAGE_SHOTS for the PR.
 func TestUsageShots(t *testing.T) {
 	dir := os.Getenv("PITWALL_USAGE_SHOTS")
 	if dir == "" {
@@ -99,9 +111,12 @@ func TestUsageShots(t *testing.T) {
 	older.Seen = now.Add(-time.Hour)
 	box := phone.MachineUsage{Machine: "box", UsageReport: remote.UsageReport{ShowCost: true, Limits: []flow.Limit{older, spark},
 		Models: []remote.ModelUse{mu(model.ProviderClaude, "claude-opus-5-5", true, 120.5, 98_000_000), mu(model.ProviderCodex, "gpt-6.1-terra", false, 0, 12_500_000)}}}
-	usageShot(t, []phone.MachineUsage{desktop, box}, []string{"laptop is offline. Its usage is not counted."}, "claude/claude-opus-5-5", 0, filepath.Join(dir, "usage-two.png"))
-	usageShot(t, []phone.MachineUsage{desktop, box}, []string{"laptop is offline. Its usage is not counted."}, "claude/claude-opus-5-5", 9, filepath.Join(dir, "usage-two-models.png"))
-	usageShot(t, []phone.MachineUsage{desktop}, nil, "", 0, filepath.Join(dir, "usage-one.png"))
-	usageShot(t, []phone.MachineUsage{{Machine: "desktop", UsageReport: remote.UsageReport{ShowCost: false,
-		Models: []remote.ModelUse{mu(model.ProviderClaude, "claude-sonnet-5-5", true, 61.02, 95_400_000)}}}}, nil, "", 0, filepath.Join(dir, "usage-no-limits.png"))
+	three := []*phone.MachineUsage{&desktop, &box, nil}
+	notes := []string{"", "", "laptop is offline. Its usage shows once it connects."}
+	usageShot(t, three, notes, "desktop", 0, filepath.Join(dir, "usage-desktop.png"))
+	usageShot(t, three, notes, "box", 0, filepath.Join(dir, "usage-box.png"))
+	usageShot(t, three, notes, "laptop", 0, filepath.Join(dir, "usage-offline.png"))
+	usageShot(t, []*phone.MachineUsage{&desktop}, []string{""}, "", 0, filepath.Join(dir, "usage-one.png"))
+	usageShot(t, []*phone.MachineUsage{{Machine: "desktop", UsageReport: remote.UsageReport{ShowCost: false,
+		Models: []remote.ModelUse{mu(model.ProviderClaude, "claude-sonnet-5-5", true, 61.02, 95_400_000)}}}}, []string{""}, "", 0, filepath.Join(dir, "usage-no-limits.png"))
 }
