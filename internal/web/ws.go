@@ -227,9 +227,27 @@ func (c *conn) writeRaw(timeout time.Duration, bufs ...[]byte) (int64, error) {
 // connection without waiting for the client's. A client that does not
 // read gets a second to take the frame.
 func (c *conn) close(code int, reason string) {
+	c.sendClose(code, reason)
+	c.nc.Close()
+}
+
+// closeDrain is close for the goroutine that reads c. After the close
+// frame it sends FIN and discards what the client still sends until the
+// client hangs up or a second passes. Closing a socket with unread input
+// sends a reset in place of FIN, and Windows then drops the close frame
+// the client has received but not yet read.
+func (c *conn) closeDrain(code int, reason string) {
+	c.sendClose(code, reason)
+	if cw, ok := c.nc.(interface{ CloseWrite() error }); ok && cw.CloseWrite() == nil {
+		c.nc.SetReadDeadline(time.Now().Add(time.Second))
+		io.Copy(io.Discard, c.br)
+	}
+	c.nc.Close()
+}
+
+func (c *conn) sendClose(code int, reason string) {
 	if c.lines {
 		c.writeRaw(time.Second, mustJSON(map[string]any{"type": "close", "code": code, "reason": reason}), []byte{'\n'})
-		c.nc.Close()
 		return
 	}
 	if len(reason) > 123 {
@@ -238,7 +256,6 @@ func (c *conn) close(code int, reason string) {
 	}
 	p := append(binary.BigEndian.AppendUint16(nil, uint16(code)), reason...)
 	c.writeRaw(time.Second, []byte{0x80 | opClose, byte(len(p))}, p)
-	c.nc.Close()
 }
 
 func trimUTF8(s string, maxBytes int) string {

@@ -142,13 +142,19 @@ func (c *client) json(t *testing.T) map[string]any {
 	return m
 }
 
-// closed reads a close frame and returns its code and reason.
+// closed reads a close frame, then the end of the stream: a reset in its
+// place would lose the frame on Windows, which drops what a socket has
+// received when the reset arrives. It then hangs up, as a client does.
 func (c *client) closed(t *testing.T) (int, string) {
 	t.Helper()
 	op, p := c.recv(t)
 	if op != opClose || len(p) < 2 {
 		t.Fatalf("op %#x %q, want a close", op, p)
 	}
+	if n, err := c.br.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("after close: %d bytes, %v, want EOF", n, err)
+	}
+	c.nc.Close()
 	return int(binary.BigEndian.Uint16(p)), string(p[2:])
 }
 
