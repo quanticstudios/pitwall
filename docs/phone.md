@@ -350,6 +350,8 @@ auto mode questions or an onboarding note, puts its tab in Waiting on you
 with the popup's title and one button per option, as on the desktop. A tap
 reads the screen again and refuses when the popup changed. Answer a popup
 with no safe button, such as a text field or a multi-select, in its tab.
+Folder trust also shows as a card in the tab's chat, with the agent's own
+options.
 
 A chat tab shows what its agent asks in full: the tool and its command or
 file for an approval, the whole text of a plan, and each question of an

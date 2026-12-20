@@ -45,6 +45,25 @@ func (d *Daemon) phoneSpinner(pane, status string, now time.Time) string {
 	return g.pass(status, now)
 }
 
+// trustRequests is the folder-trust card of pane's chat, which the phone
+// answers as a chat's request.
+func (d *Daemon) trustRequests(pane string) []remote.Request {
+	pc, l, ok := d.paneChatOf(pane)
+	if !ok {
+		return nil
+	}
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	_ = pc.catchUp(l) // a chat no client has read yet opens the card here
+	var s session.Snapshot
+	for _, in := range pc.snap.PendingUserInputs {
+		if strings.HasPrefix(in.ID, trustAsk) {
+			s.PendingUserInputs = append(s.PendingUserInputs, in)
+		}
+	}
+	return remote.Requests(s, logs.Redact)
+}
+
 // phoneTabs is every tab the phone lists, with each chat's pending requests
 // read from its loop once d.mu is free.
 func (d *Daemon) phoneTabs() []remote.Tab {
@@ -116,6 +135,9 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 				if err := confirmApproval(a, asked[i], g); err != nil {
 					tabs[i].AllowBlocked = "Allow is unavailable because pitwall cannot confirm this permission prompt. Deny or open it on the desktop."
 				}
+			}
+			if _, ok := agent.TrustPopup(tabs[i].Provider, g); ok {
+				tabs[i].Requests = d.trustRequests(tabs[i].Pane)
 			}
 			tabs[i].Question = agent.ReadQuestion(tabs[i].Provider, g)
 			if q := tabs[i].Question; q != nil {

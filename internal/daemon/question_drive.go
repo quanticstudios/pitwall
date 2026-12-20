@@ -393,6 +393,9 @@ func (d *Daemon) paneAnswer(id string, l paneLive, m proto.ChatAnswer) error {
 	if l.p == nil {
 		return errors.New("the agent exited")
 	}
+	if strings.HasPrefix(in.ID, trustAsk) {
+		return d.pressTrust(id, l, in, m)
+	}
 
 	var err error
 	switch m.Step {
