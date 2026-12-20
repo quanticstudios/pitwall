@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.6.4
 
 - Web protocol: a refused connection (a bad token, a wrong protocol, no hello) gets its close frame and code on Windows too. The daemon now ends the stream with FIN and reads what the client still sends until it hangs up, for up to a second, instead of closing with unread input, which reset the connection and made Windows drop the close frame. (ENG-3959)
 - Web protocol: `findInChat` finds text in one chat, live or archived, and `searchChats` in every chat, ranked by matches, each hit with an excerpt. Both work with any token and search the text `read` serves, so a pane chat's secrets stay redacted. `approveWorkflows` approves the workflow runs waiting on a pull request's head (a fork's or a first-time contributor's), with the git.write token, pinned to the head the client shows as `mergePR` is. (ENG-3634)
