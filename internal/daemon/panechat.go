@@ -23,6 +23,7 @@ import (
 	"gioui.org/io/key"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/input"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -180,9 +181,10 @@ func (d *Daemon) claudeLimit(profile string) func() (flow.Limit, bool) {
 }
 
 // paneProfile is the account profile p runs under: its own
-// PITWALL_PROFILE, else its tab's. Callers hold d.mu.
+// PITWALL_PROFILE, an empty one meaning the default, else its tab's.
+// Callers hold d.mu.
 func (d *Daemon) paneProfile(p model.Pane) string {
-	if v := envGet(p.Env)("PITWALL_PROFILE"); v != "" {
+	if v, ok := config.EnvProfile(p.Env); ok {
 		return v
 	}
 	if w := d.workspace(p.WorkspaceID); w != nil {
@@ -191,17 +193,37 @@ func (d *Daemon) paneProfile(p model.Pane) string {
 	return ""
 }
 
+// agyPane reports whether pane id runs Antigravity.
+func (d *Daemon) agyPane(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.paneProvider(id) == model.ProviderAntigravity
+}
+
 // usageLimits reads the limits a Codex or agy pane chat's usage command
-// shows: Codex's under profile, as its rollouts last reported them, and
-// agy's quota groups from `agy usage` run now. nil for other agents, and
-// for a pane whose Codex home or agy HOME pitwall reads no limits for,
-// whose command then goes to the agent. Callers hold d.mu.
+// shows: Codex's of the account its Codex home is, as its rollouts last
+// reported them, and agy's quota groups, the last read at once while a
+// fresh one runs. nil for other agents, and for a pane whose Codex home
+// or agy HOME pitwall reads no limits for, whose command then goes to
+// the agent. Callers hold d.mu.
 func (d *Daemon) usageLimits(p model.Pane, profile string) func() []flow.Limit {
 	home, _ := os.UserHomeDir()
 	switch p.Provider {
 	case model.ProviderCodex:
-		if h := codexHome(p.Env); profile == "" && h != "" && filepath.Clean(h) != filepath.Join(home, ".codex") { // "": no HOME, as on Windows
-			return nil
+		if h := codexHome(p.Env); h != "" { // "": no HOME, as on Windows, keeps the pane's profile
+			h = filepath.Clean(h)
+			found := h == filepath.Join(home, ".codex")
+			profile = ""
+			if !found && d.o.Profiles != nil {
+				for name, pr := range d.o.Profiles() {
+					if pr.CodexHome != "" && filepath.Clean(pr.CodexHome) == h {
+						profile, found = name, true
+					}
+				}
+			}
+			if !found {
+				return nil
+			}
 		}
 		return func() []flow.Limit {
 			if d.o.Limits == nil {
@@ -219,7 +241,14 @@ func (d *Daemon) usageLimits(p model.Pane, profile string) func() []flow.Limit {
 		if filepath.Clean(homeOf(p.Env)) != filepath.Clean(home) {
 			return nil
 		}
-		return func() []flow.Limit { return d.routing.agy.Read(context.Background(), true) }
+		return func() []flow.Limit {
+			// why: agy usage takes up to 10 s; a card from the last read beats a late one
+			if l := d.routing.agy.Cached(); len(l) > 0 {
+				go d.routing.agy.Read(context.Background(), true)
+				return l
+			}
+			return d.routing.agy.Read(context.Background(), true)
+		}
 	}
 	return nil
 }

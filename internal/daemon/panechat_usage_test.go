@@ -2,12 +2,16 @@ package daemon
 
 import (
 	"context"
+	"net"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -53,6 +57,23 @@ func TestPaneChatUsage(t *testing.T) {
 		}
 		return snap.Content[n-2], snap.Content[n-1]
 	}
+	// The phone: the same card, as the user's command and a reply of its
+	// lines, sent to a pane with no card yet, and nothing queued for it.
+	if code, body := call("POST", "/api/send", `{"pane":"b","text":"/status"}`); code != 200 {
+		t.Fatalf("phone send: %d %s", code, body)
+	}
+	es, _, ok := d.phoneChatEntries("b")
+	if n := len(es); !ok || n < 2 || es[n-2].Kind != flow.EntryUser || es[n-2].Text != "/status" ||
+		es[n-1].Kind != flow.EntryAssistant || es[n-1].Text != "Weekly limit: 99% left\n\nGPT-Spark 5h limit: 97% left" {
+		t.Fatalf("phone entries %+v", es)
+	}
+	d.mu.Lock()
+	queued := d.mail.queue["b"]
+	d.mu.Unlock()
+	if len(queued) != 0 {
+		t.Fatalf("phone send queued %+v", queued)
+	}
+
 	for _, c := range []struct{ pane, cmd, want string }{{"b", "/status", codexCard}, {"a", "/quota", agyCard}, {"a", " /usage ", agyCard}} {
 		time.Sleep(2 * time.Millisecond) // why: a card's id is its millisecond
 		r, _ := d.chatRequest(context.Background(), proto.ChatSend{Chat: c.pane, Text: c.cmd})
@@ -65,16 +86,6 @@ func TestPaneChatUsage(t *testing.T) {
 		}
 	}
 
-	// The phone: the same card, as the user's command and a reply of its
-	// lines.
-	if code, body := call("POST", "/api/send", `{"pane":"b","text":"/status"}`); code != 200 {
-		t.Fatalf("phone send: %d %s", code, body)
-	}
-	es, _, ok := d.phoneChatEntries("b")
-	if n := len(es); !ok || n < 2 || es[n-2].Kind != flow.EntryUser || es[n-2].Text != "/status" ||
-		es[n-1].Kind != flow.EntryAssistant || es[n-1].Text != "Weekly limit: 99% left\n\nGPT-Spark 5h limit: 97% left" {
-		t.Fatalf("phone entries %+v", es)
-	}
 	for i := range 2 {
 		f.pane(i).mu.Lock()
 		in := string(f.pane(i).input)
@@ -107,11 +118,14 @@ func TestPaneChatUsageElse(t *testing.T) {
 	}
 }
 
-// A pane's own env names its account: PITWALL_PROFILE picks that
-// profile's Codex limits, and a Codex home or an agy HOME that is not one
-// pitwall reads limits for shows no card, so the command reaches the agent.
+// A pane's Codex home names its account: ~/.codex the default, a
+// profile's own its limits, and a Codex home or an agy HOME that is not
+// one pitwall reads limits for shows no card, so the command reaches the
+// agent. With no HOME, PITWALL_PROFILE does, an empty one the default.
 func TestPaneChatUsageAccount(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
 	d, _, _ := remoteDaemon(t)
+	home, _ := os.UserHomeDir()
 	d.o.Limits = func() []flow.Limit {
 		return []flow.Limit{
 			{Provider: model.ProviderCodex, Windows: []flow.Window{{Minutes: 300, Used: 10}}},
@@ -119,12 +133,19 @@ func TestPaneChatUsageAccount(t *testing.T) {
 		}
 	}
 	other := filepath.Join(t.TempDir(), "other")
+	work := filepath.Join(t.TempDir(), "work")
+	d.o.Profiles = func() map[string]config.Profile { return map[string]config.Profile{"work": {CodexHome: work}} }
+	d.mu.Lock()
+	d.st.Workspaces[0].Profile = "work"
+	d.mu.Unlock()
 	for _, c := range []struct {
 		pane model.Pane
 		want []float64 // the Used of each limit, nil for no reader
 	}{
-		{model.Pane{Provider: model.ProviderCodex, WorkspaceID: "w"}, []float64{10}},
-		{model.Pane{Provider: model.ProviderCodex, WorkspaceID: "w", Env: []string{"PITWALL_PROFILE=work", "CODEX_HOME=" + other}}, []float64{80}},
+		{model.Pane{Provider: model.ProviderCodex, WorkspaceID: "w", Env: []string{"PITWALL_PROFILE=work", "CODEX_HOME=" + work}}, []float64{80}},
+		{model.Pane{Provider: model.ProviderCodex, WorkspaceID: "w", Env: []string{"CODEX_HOME=" + work}}, []float64{80}}, // a profile with a Codex home, no PITWALL_PROFILE
+		{model.Pane{Provider: model.ProviderCodex, WorkspaceID: "w", Env: []string{"PITWALL_PROFILE=work", "CODEX_HOME=" + filepath.Join(home, ".codex")}}, []float64{10}},
+		{model.Pane{Provider: model.ProviderCodex, WorkspaceID: "w"}, []float64{10}}, // the daemon's Codex home, under a tab of profile work
 		{model.Pane{Provider: model.ProviderCodex, WorkspaceID: "w", Env: []string{"CODEX_HOME=" + other}}, nil},
 		{model.Pane{Provider: model.ProviderAntigravity, WorkspaceID: "w", Env: []string{"HOME=" + other}}, nil},
 		{model.Pane{Provider: model.ProviderClaude, WorkspaceID: "w"}, nil},
@@ -145,5 +166,88 @@ func TestPaneChatUsageAccount(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Fatalf("%s %q: %v, want %v", c.pane.Provider, c.pane.Env, got, c.want)
 		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if p := d.paneProfile(model.Pane{WorkspaceID: "w", Env: []string{"PITWALL_PROFILE="}}); p != "" {
+		t.Errorf("an empty PITWALL_PROFILE is profile %q, want the default", p)
+	}
+	if p := d.paneProfile(model.Pane{WorkspaceID: "w"}); p != "work" {
+		t.Errorf("no PITWALL_PROFILE is profile %q, want the tab's", p)
+	}
+}
+
+// An agy usage command whose read blocks holds up neither the client's
+// other messages nor input to other panes.
+func TestPaneChatUsageOffLoop(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	d.mu.Lock()
+	d.st.Panes[0].Provider = model.ProviderAntigravity
+	d.st.Activities[d.activityIndex("a")].Provider = model.ProviderAntigravity
+	d.mu.Unlock()
+	paneRead(t, d, "a", session.Snapshot{}, 0)
+	release := make(chan struct{})
+	defer close(release)
+	d.mu.Lock()
+	d.paneChats["a"].usage = func() []flow.Limit { <-release; return nil }
+	d.mu.Unlock()
+
+	dir, err := os.MkdirTemp("", "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Serve(ctx, ln)
+	gui := dialHello(t, sock, proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()})
+	gui.send(proto.ChatSend{Chat: "a", Text: "/usage"})
+	gui.send(proto.Input{Pane: "c", Data: []byte("x")})
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		f.pane(2).mu.Lock()
+		in := string(f.pane(2).input)
+		f.pane(2).mu.Unlock()
+		if strings.Contains(in, "x") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("input to another pane waited on agy usage")
+		}
+	}
+}
+
+// agy's card comes from its last read at once, while a slow agy usage
+// refreshes it.
+func TestPaneChatUsageAgyCached(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake agy is a shell script")
+	}
+	fixture, err := filepath.Abs("../session/antigravity/testdata/usage-1.6.1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\ncat '"+fixture+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	d, _, _ := remoteDaemon(t)
+	d.mu.Lock()
+	read := d.usageLimits(model.Pane{Provider: model.ProviderAntigravity}, "")
+	d.mu.Unlock()
+	if len(read()) == 0 {
+		t.Fatal("no limits from the fake agy")
+	}
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\nsleep 3\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if l := read(); len(l) == 0 || time.Since(start) > time.Second {
+		t.Fatalf("%d limits after %v", len(l), time.Since(start))
 	}
 }
