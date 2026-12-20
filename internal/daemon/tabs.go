@@ -125,10 +125,12 @@ func (d *Daemon) removeTab(w *model.Workspace, ti int, gone ...model.Pane) []Pan
 }
 
 // removeWorkspace drops a tab and its panes, and its session when it was
-// the last tab, and records it in State.Closed. gone are its panes already
-// taken out of st.Panes. It removes saved images and deletes checkpoints in
-// the background. Callers hold d.mu.
+// the last tab, and records it in State.Closed. Its finished workers close
+// with it (see closeFinishedWorkers). gone are its panes already taken out
+// of st.Panes. It removes saved images and deletes checkpoints in the
+// background. Callers hold d.mu.
 func (d *Daemon) removeWorkspace(id string, gone ...model.Pane) []Pane {
+	out := d.closeFinishedWorkers(id)
 	if err := os.RemoveAll(pasteDir(id)); err != nil {
 		log.Printf("tab %s: remove pasted images: %v", id, err)
 	}
@@ -153,7 +155,6 @@ func (d *Daemon) removeWorkspace(id string, gone ...model.Pane) []Pane {
 			}
 		}()
 	}
-	var out []Pane
 	for _, p := range d.st.Panes {
 		if p.WorkspaceID == id {
 			out = append(out, d.dropPane(p.ID))

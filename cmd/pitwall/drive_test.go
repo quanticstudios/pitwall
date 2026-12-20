@@ -362,6 +362,33 @@ func TestCLIListTree(t *testing.T) {
 	}
 }
 
+// A worker whose own parent closed hangs, in ls --tree as in the sidebar,
+// under that tab's open parent, while ls --json keeps parent "" for it.
+func TestCLIListTreeClosedParent(t *testing.T) {
+	st := fleetState(model.StateWorking, "").State
+	g := st.Workspaces[2]
+	g.ID, g.Name, g.Parent, g.Tabs = "g", "g", "m", []model.Tab{{ID: "tg", Layout: &layout.Node{Pane: "pg"}}}
+	st.Workspaces = append(st.Workspaces, g)
+	st.Panes = append(st.Panes, model.Pane{ID: "pg", WorkspaceID: "g"})
+	st.Closed = []model.ClosedTab{{ID: "c", Tab: model.Workspace{ID: "m", SessionID: g.SessionID, ProjectID: g.ProjectID, Parent: "o"}}}
+	fakeCLI(t, cliExchange{state: st})
+	code, out, stderr := cliOutput("ls", "--tree")
+	var names []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n")[1:] {
+		f := strings.Fields(l)
+		names = append(names, strings.Join(f[:len(f)-3], " "))
+	}
+	want := "1 orch|2 ├─ w1|3 ├─ w2|4 └─ g|5 x"
+	if code != 0 || strings.Join(names, "|") != want {
+		t.Fatalf("%d %s\n%s\nwant %s", code, stderr, out, want)
+	}
+	for _, tab := range tabsJSON(st, "m", nil) {
+		if tab.Title == "g" && tab.Parent != "" {
+			t.Fatalf("g's parent %q, want the closed tab left out", tab.Parent)
+		}
+	}
+}
+
 func TestCLIListChildren(t *testing.T) {
 	fakeCLI(t, cliExchange{state: fleetState(model.StateWorking, "").State})
 	t.Setenv("PITWALL_PANE", "po")

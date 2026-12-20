@@ -2225,9 +2225,15 @@ func (d *Daemon) deleteWorkspace(ctx context.Context, m proto.DeleteWorkspace) e
 	d.mu.Lock()
 	w := d.workspace(m.WorkspaceID)
 	var ws model.Workspace
+	var closing []Pane
 	if w != nil {
 		ws = *w
 		if ws.WorktreeRoot != "" {
+			// Finished workers in the folder close now, so they don't hold it.
+			closing = d.closeFinishedWorkers(ws.ID)
+			if len(closing) > 0 {
+				d.changed()
+			}
 			if users := d.st.WorktreeUsers(ws.Path, ws.ID); len(users) > 0 {
 				message := "worktree folder is also used by tabs " + strings.Join(users, ", ") + "; removing it leaves those tabs without their folder"
 				if !m.Force {
@@ -2235,6 +2241,7 @@ func (d *Daemon) deleteWorkspace(ctx context.Context, m proto.DeleteWorkspace) e
 					d.st.Notice = "Worktree not removed: " + err.Error()
 					d.changed()
 					d.mu.Unlock()
+					closeAll(closing)
 					return err
 				}
 				log.Print(message)
@@ -2242,6 +2249,7 @@ func (d *Daemon) deleteWorkspace(ctx context.Context, m proto.DeleteWorkspace) e
 		}
 	}
 	d.mu.Unlock()
+	closeAll(closing)
 	if w == nil {
 		return fmt.Errorf("no workspace %s", m.WorkspaceID)
 	}
@@ -2261,7 +2269,7 @@ func (d *Daemon) deleteWorkspace(ctx context.Context, m proto.DeleteWorkspace) e
 	}
 
 	d.mu.Lock()
-	closing := d.removeWorkspace(ws.ID)
+	closing = d.removeWorkspace(ws.ID)
 	d.changed()
 	d.mu.Unlock()
 	closeAll(closing)

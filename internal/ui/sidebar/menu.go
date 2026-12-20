@@ -656,9 +656,11 @@ func baseName(p string) string {
 	return p
 }
 
+// hasFinishedWorkers matches the daemon's closeDoneWorkers: parent's own
+// workers and the ones that hang under it.
 func hasFinishedWorkers(st *model.State, parent string) bool {
 	for _, w := range st.Workspaces {
-		if w.Parent == parent && st.FinishedWorker(w) {
+		if (w.Parent == parent || st.Root(w) == parent) && st.FinishedWorker(w) {
 			return true
 		}
 	}

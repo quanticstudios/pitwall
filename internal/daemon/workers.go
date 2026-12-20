@@ -65,7 +65,7 @@ func (d *Daemon) checkDoneWorkers(now time.Time) {
 	next := map[string]workerClock{}
 	var closing []Pane
 	for _, w := range slices.Clone(st.Workspaces) {
-		if !d.finishedWorker(st, w) {
+		if d.workspace(w.ID) == nil || !d.finishedWorker(st, w) { // closed with its parent
 			continue
 		}
 		focused := false
@@ -103,8 +103,9 @@ func (d *Daemon) checkDoneWorkers(now time.Time) {
 	closeAll(closing)
 }
 
-// closeDoneWorkers rechecks the parent's children under the lock, so a new
-// turn or PR since the menu opened keeps its tab.
+// closeDoneWorkers rechecks the parent's workers under the lock, so a new
+// turn or PR since the menu opened keeps its tab. The workers' own workers
+// count, as they hang under parent in the sidebar.
 func (d *Daemon) closeDoneWorkers(parent string) error {
 	d.mu.Lock()
 	st := d.st
@@ -112,7 +113,7 @@ func (d *Daemon) closeDoneWorkers(parent string) error {
 	st.Activities = d.attended()
 	var closing []Pane
 	for _, w := range slices.Clone(st.Workspaces) {
-		if w.Parent == parent && d.finishedWorker(st, w) {
+		if (w.Parent == parent || st.Root(w) == parent) && d.workspace(w.ID) != nil && d.finishedWorker(st, w) {
 			closing = append(closing, d.removeWorkspace(w.ID)...)
 		}
 	}
@@ -122,6 +123,29 @@ func (d *Daemon) closeDoneWorkers(parent string) error {
 	d.mu.Unlock()
 	closeAll(closing)
 	return nil
+}
+
+// closeFinishedWorkers closes tab id's finished workers, and theirs, as it
+// closes, keeping their replies, so none stays open without its parent.
+// A focused one stays, as checkDoneWorkers leaves it. Callers hold d.mu.
+func (d *Daemon) closeFinishedWorkers(id string) []Pane {
+	if !slices.ContainsFunc(d.st.Workspaces, func(w model.Workspace) bool { return w.Parent == id }) {
+		return nil
+	}
+	st := d.st
+	st.Panes = slices.Clone(st.Panes)
+	st.Activities = d.attended()
+	var out []Pane
+	for _, w := range slices.Clone(st.Workspaces) {
+		if w.Parent != id || w.RemoteParent || d.workspace(w.ID) == nil || !d.finishedWorker(st, w) {
+			continue
+		}
+		if slices.ContainsFunc(st.Panes, func(p model.Pane) bool { return p.WorkspaceID == w.ID && d.shownFocused(p.ID) }) {
+			continue
+		}
+		out = append(out, d.removeWorkspace(w.ID)...)
+	}
+	return out
 }
 
 // keepWorkerResult preserves replies alongside the existing bounded closed

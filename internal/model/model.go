@@ -1046,18 +1046,31 @@ func (s *State) ParentOf(w Workspace) *Workspace {
 	return p
 }
 
-// Root is the tab w hangs under in the sidebar: its Parent's top ancestor,
-// following parents that still exist in w's session and group. "" when w
-// hangs under nothing.
+// Root is the tab w hangs under in the sidebar: its Parent's top ancestor
+// that is still open, following parents in w's session and group through
+// closed tabs too, so a closed worker's own workers stay under its parent.
+// "" when w hangs under nothing.
 func (s *State) Root(w Workspace) string {
 	root := ""
 	for range 16 { // ponytail: depth cap instead of cycle detection; parents only ever point at older tabs
-		p := s.ParentOf(w)
-		if p == nil {
+		if p := s.ParentOf(w); p != nil {
+			w = *p
+			root = w.ID
+			continue
+		}
+		if w.Parent == "" || s.Workspace(w.Parent) != nil {
 			break
 		}
-		w = *p
-		root = w.ID
+		// A closed parent: walk on through it, by ParentOf's rules.
+		i := slices.IndexFunc(s.Closed, func(c ClosedTab) bool { return c.Tab.ID == w.Parent })
+		if i < 0 {
+			break
+		}
+		c := s.Closed[i].Tab
+		if c.SessionID != w.SessionID || c.ProjectID != w.ProjectID && !w.RemoteParent {
+			break
+		}
+		w = c
 	}
 	return root
 }

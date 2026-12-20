@@ -1143,13 +1143,21 @@ func listTabs(out io.Writer, state model.State, session string, only map[string]
 	prefix := map[int]string{} // tree connectors before a tab's name
 	listed := func(i int) bool { return only == nil || only[tabs[i].ID] }
 	if tree {
-		// walk adds tab i and, below it, the listed tabs it opened.
+		// up is the tab t hangs under: the one that opened it, else, when that
+		// closed, its open ancestor, as in the sidebar.
+		up := func(t model.Workspace) string {
+			if slices.ContainsFunc(tabs, func(p model.Workspace) bool { return p.ID == t.Parent }) {
+				return t.Parent
+			}
+			return state.Root(t)
+		}
+		// walk adds tab i and, below it, the listed tabs that hang under it.
 		var walk func(i int, indent string)
 		walk = func(i int, indent string) {
 			rows = append(rows, i)
 			var kids []int
 			for k, t := range tabs {
-				if t.Parent == tabs[i].ID && listed(k) {
+				if up(t) == tabs[i].ID && listed(k) {
 					kids = append(kids, k)
 				}
 			}
@@ -1163,7 +1171,7 @@ func listTabs(out io.Writer, state model.State, session string, only map[string]
 			}
 		}
 		for i, t := range tabs {
-			if p := slices.IndexFunc(tabs, func(p model.Workspace) bool { return p.ID == t.Parent }); listed(i) && (p < 0 || !listed(p)) {
+			if p := slices.IndexFunc(tabs, func(p model.Workspace) bool { return p.ID == up(t) }); listed(i) && (p < 0 || !listed(p)) {
 				walk(i, "")
 			}
 		}
