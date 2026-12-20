@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- The folder trust card no longer shows an "Other: type an answer" row in the window, and the phone's box no longer takes typed text as its answer. (ENG-3963)
 - The phone's Usage screen has a tab per paired machine, each with that machine's own limits and model use, so two Claude accounts no longer mix. (ENG-3962)
 - The folder trust prompt of Claude Code, Codex and Antigravity shows as a card in the chat, on the desktop and the phone, with the agent's own options. (ENG-3960)
 

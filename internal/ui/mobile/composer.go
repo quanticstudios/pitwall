@@ -131,6 +131,9 @@ func idle(t remote.Tab) bool { return !phone.Busy(t) && t.State != "awaiting-inp
 // placeholder is the empty field's text.
 func placeholder(t remote.Tab) string {
 	if answerable(t) {
+		if t.Question == nil && slices.ContainsFunc(t.Requests[len(t.Requests)-1].Questions, untyped) {
+			return "Pick an answer above"
+		}
 		return "Pick an answer above, or type your own"
 	}
 	if busy(t) {

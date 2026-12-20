@@ -695,6 +695,10 @@ func (c *chatView) sendInput(env chatEnv, r remote.Request, rs *reqState, done f
 	})
 }
 
+// untyped reports whether q takes no typed answer, as the folder trust
+// card: the box's text never answers it.
+func untyped(q session.Question) bool { return q.AllowCustomAnswer != nil && !*q.AllowCustomAnswer }
+
 // answerFromBox takes the box's text as the answer to what the tab asks:
 // a terminal question's typed row, or the open question of the newest of
 // a chat tab's requests while it asks nothing else. A draft the box held
@@ -732,7 +736,7 @@ func (c *chatView) answerFromBox(env chatEnv, text string, image bool) bool {
 		return false
 	}
 	r, rs := t.Requests[n-1], k.reqs[n-1]
-	if rs.sent != "" || text == rs.draft || len(r.Questions) == 0 {
+	if rs.sent != "" || text == rs.draft || len(r.Questions) == 0 || slices.ContainsFunc(r.Questions, untyped) {
 		return false
 	}
 	i := rs.step

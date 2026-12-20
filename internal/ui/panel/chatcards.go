@@ -701,6 +701,9 @@ func (d *cdraw) askOptions(gtx layout.Context, a *ask, qi int, q session.Questio
 			})
 		}
 		n := len(q.Options)
+		if !typed(q) {
+			return vstack(gtx, gtx.Dp(theme.SpaceXS), rs...)
+		}
 		otherOn := a.pick[qi] == n
 		if multi != nil {
 			otherOn = strings.TrimSpace(a.other[qi].Text()) != ""

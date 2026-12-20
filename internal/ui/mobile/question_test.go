@@ -277,3 +277,33 @@ func TestIsQuestionCard(t *testing.T) {
 		t.Error("mixed approval + input is not a pure question card")
 	}
 }
+
+// TestPhoneNoTypedAnswer: on a card whose question takes no typed answer,
+// as the folder trust card, the box neither offers nor takes an answer,
+// and a tap on an option still answers; other cards keep the box's answer.
+func TestPhoneNoTypedAnswer(t *testing.T) {
+	api := &inputAPI{}
+	var ops op.Ops
+	gtx := C{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(412, 900)}}
+	no := false
+	trust := session.Question{ID: "trust", Prompt: "Trust this folder?", AllowCustomAnswer: &no,
+		Options: []session.PromptOption{{Label: "Yes, I trust this folder"}, {Label: "No, exit"}}}
+	env := chatEnv{Tab: askTab(askReq("t1", trust)), Open: true, Online: true, Do: func(call func(context.Context, chatAPI) error, done func(error)) {
+		done(call(context.Background(), api))
+	}}
+	cv := newChat("c")
+	c := &cv
+	c.askCard(gtx, Theme(), env)
+	if p := placeholder(env.Tab); p != "Pick an answer above" {
+		t.Fatalf("placeholder %q", p)
+	}
+	if c.answerFromBox(env, "maybe", false) || len(api.inputs) != 0 {
+		t.Fatalf("the box answered a question that takes no typed answer: %v", api.inputs)
+	}
+	c.card.reqs[0].opts[0][0].Click()
+	ops.Reset()
+	c.askCard(gtx, Theme(), env)
+	if want := []map[string][]string{{"trust": {"Yes, I trust this folder"}}}; !reflect.DeepEqual(api.inputs, want) {
+		t.Fatalf("the tap sent %v", api.inputs)
+	}
+}
