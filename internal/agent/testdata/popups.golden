@@ -210,6 +210,11 @@ body: Allow access to this file?
     No, deny access  [move ⏎]
 == agy-tool-confirm-fulldiff.txt
 none
+== agy-trust-folder-1-6-1.txt
+title: Accessing workspace:
+body: /home/tester/.cache/popup-probe/work-probe
+  > Yes, I trust this folder  [move ⏎]
+    No, exit  [move ⏎]
 == agy-trust-folder-orchestrator.txt
 title: Accessing workspace:
 body: /home/tester/Work/pitwall-popups
@@ -434,6 +439,11 @@ body: Restore to the point before you sent this message:
     Summarize from here  [2]
     Summarize up to here  [3]
     Never mind  [4]
+== claude-trust-folder-2-1-352.txt
+title: Accessing workspace:
+body: /home/tester/.cache/popup-probe/scratch
+  > No, exit  [move ⏎]
+    Yes, I trust this folder  [move ⏎]
 == claude-trust-folder.txt
 title: Accessing workspace:
 body: /home/tester/.cache/popup-probe/scratch
@@ -730,6 +740,11 @@ body: Move up/down to live preview themes
 none
 == codex-title.txt
 none
+== codex-trust-folder-0-179.txt
+title: Folder access
+body: /home/tester/.cache/popup-probe/codex-scratch-80
+  > Trust and continue  [move ⏎]
+    Back to Agent Command Center  [move ⏎]
 == codex-trust-folder-80.txt
 title: Folder access
 body: /home/tester/.cache/popup-probe/codex-scratch-80

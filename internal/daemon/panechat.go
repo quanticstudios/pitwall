@@ -445,11 +445,7 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 		case model.StatePlanReady:
 			pc.reduce(pc.tr.Ask(reqID, cmp.Or(a.Detail, agyPlanMsg)))
 		case model.StateAwaitingInput:
-			switch {
-			case liveQ != nil: // syncQuestion below opens the card from the question's pages, all its questions
-			case agent.AgyTrustAsked(g):
-				pc.reduce(pc.tr.Ask(reqID, cmp.Or(a.Detail, agyTrustMsg)))
-			default:
+			if liveQ == nil { // syncQuestion below opens the card from the question's pages, all its questions
 				pc.reduce(pc.tr.Resolve())
 			}
 		}
@@ -461,6 +457,7 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 		pc.reduce(pc.tr.Resolve())
 	}
 	pc.syncQuestion(l, liveQ)
+	pc.syncTrust(l, g, liveQ != nil)
 	pc.offers(l, g)
 	// Claude Code marks a turn's end in the transcript; a hook saying the
 	// agent stopped after the turn began ends one it did not mark.
@@ -520,13 +517,12 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 // the card's line under the command. g is the pane's screen. Callers hold pc.mu.
 func (pc *paneChat) offers(l paneLive, g vt.Grid) {
 	a := l.act
-	agyTrust := pc.prov == model.ProviderAntigravity && a.State == model.StateAwaitingInput
-	if a.State != model.StatePendingApproval && !agyTrust {
+	if a.State != model.StatePendingApproval {
 		return
 	}
 	no := !slices.Contains(a.Buttons, agent.AllowAlways)
 	if pc.prov == model.ProviderAntigravity && l.p != nil {
-		no = agyTrust || !agent.AgyAlwaysOffered(g)
+		no = !agent.AgyAlwaysOffered(g)
 	}
 	reason := ""
 	if pc.prov == model.ProviderClaude && l.p != nil {
@@ -540,6 +536,60 @@ func (pc *paneChat) offers(l paneLive, g vt.Grid) {
 		pc.reduce([]session.Event{{Type: session.EventRequestOpened, RequestID: ap.ID, RequestType: ap.RequestType,
 			Request: ap.Request, Detail: detail, NoSession: no}})
 	}
+}
+
+// trustAsk starts the id of a folder-trust card; the activity's time ends it.
+const trustAsk = "tui-trust-"
+
+// syncTrust keeps the chat's folder-trust card to the agent's trust prompt
+// on g, the pane's screen: one question with the agent's own options and
+// no typed answer, which paneAnswer presses. asking is a question card
+// syncQuestion keeps. Callers hold pc.mu.
+func (pc *paneChat) syncTrust(l paneLive, g vt.Grid, asking bool) {
+	var pp *agent.Popup
+	id := ""
+	if l.p != nil && !asking && l.act.State == model.StateAwaitingInput {
+		if p, ok := agent.TrustPopup(pc.prov, g); ok {
+			pp, id = p, trustAsk+strconv.FormatInt(l.act.UpdatedAt.UnixNano(), 10)
+		}
+	}
+	for _, in := range slices.Clone(pc.snap.PendingUserInputs) {
+		if strings.HasPrefix(in.ID, trustAsk) && in.ID != id {
+			pc.reduce([]session.Event{{Type: session.EventInputResolved, RequestID: in.ID}})
+		}
+	}
+	if pp == nil || slices.ContainsFunc(pc.snap.PendingUserInputs, func(in session.InputRequest) bool { return in.ID == id }) {
+		return
+	}
+	opts := make([]session.PromptOption, len(pp.Options))
+	for i, o := range pp.Options {
+		opts[i] = session.PromptOption{ID: o.Label, Label: o.Label}
+	}
+	typed, prompt := false, "Trust "+pp.Body+"?"
+	pc.reduce([]session.Event{{Type: session.EventInputRequested, RequestID: id, Detail: prompt, Questions: []session.Question{
+		{ID: "trust", Header: pp.Title, Prompt: prompt, Options: opts, AllowCustomAnswer: &typed},
+	}}})
+}
+
+// pressTrust answers the folder-trust card in with the option m picks, as
+// the tab's row button of that name does. A typed answer presses nothing.
+func (d *Daemon) pressTrust(id string, l paneLive, in *session.InputRequest, m proto.ChatAnswer) error {
+	at, err := strconv.ParseInt(strings.TrimPrefix(in.ID, trustAsk), 10, 64)
+	if err != nil || len(in.Questions) != 1 {
+		return errResolved
+	}
+	picked := m.Answers[in.Questions[0].ID]
+	if len(picked) != 1 || !slices.ContainsFunc(in.Questions[0].Options, func(o session.PromptOption) bool { return o.Label == picked[0] }) {
+		return invalid("pick one of the trust prompt's options")
+	}
+	label := picked[0]
+	if l.prov == model.ProviderAntigravity { // agy's row buttons are Enter on its first row, Yes, and Esc
+		label = agent.DontTrust
+		if strings.HasPrefix(picked[0], "Yes") {
+			label = agent.Trust
+		}
+	}
+	return d.pressOffer(id, at, label)
 }
 
 // A pane chat reads its transcript from the end: tailBytes back, to the
@@ -1310,10 +1360,6 @@ func (d *Daemon) paneApprove(id string, l paneLive, m proto.ChatApprove) error {
 			return errors.New("the pane's prompt offers no Allow for this conversation; answer it in its tab")
 		}
 		return d.fleetAnswer(id, m.Decision, d.paneKey(id, p, press("2", p.Modes())))
-	case agy && l.act.State == model.StateAwaitingInput && m.Decision == "allow":
-		return d.pressOffer(id, at, agent.Trust)
-	case agy && l.act.State == model.StateAwaitingInput && m.Decision == "deny":
-		return d.pressOffer(id, at, agent.DontTrust)
 	case m.Decision == "deny" && strings.TrimSpace(m.Reason) != "":
 		return d.fleetAnswer(id, m.Decision, d.pressFeedback(id, at, m.Reason))
 	case m.Decision == "deny":

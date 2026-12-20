@@ -734,6 +734,24 @@ func agyStrip(s string) bool {
 		strings.HasPrefix(s, "default · ") || strings.HasPrefix(s, "accept-edits · ") || strings.Contains(s, "      "))
 }
 
+// trustTitles are the titles of each agent's folder-trust prompt, the
+// dialog it opens in a folder it has not trusted yet.
+var trustTitles = map[model.Provider]string{
+	model.ProviderClaude:      "Accessing workspace:",
+	model.ProviderCodex:       "Folder access",
+	model.ProviderAntigravity: "Accessing workspace:",
+}
+
+// TrustPopup is agent p's folder-trust prompt on screen g: its Body is the
+// folder, its Options the agent's own answers.
+func TrustPopup(p model.Provider, g vt.Grid) (*Popup, bool) {
+	pp, ok := ReadPopup(p, g)
+	if !ok || trustTitles[p] == "" || pp.Title != trustTitles[p] {
+		return nil, false
+	}
+	return pp, true
+}
+
 // PopupRule is the ScreenTrace rule of a state read from a popup.
 const PopupRule = "popup/title"
 

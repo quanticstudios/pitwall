@@ -320,3 +320,21 @@ func TestPopupNotInTranscript(t *testing.T) {
 		t.Errorf("rename field read as popup %q", pp.Title)
 	}
 }
+
+// TestTrustPopup reads the folder-trust prompt of every captured screen
+// that shows one, the current versions' among them, and no other popup.
+func TestTrustPopup(t *testing.T) {
+	files, err := filepath.Glob("testdata/popups/*.txt")
+	if err != nil || len(files) == 0 {
+		t.Fatal(err, files)
+	}
+	for _, f := range files {
+		name := filepath.Base(f)
+		pp, ok := TrustPopup(providerOf(name), popupGrid(t, f))
+		if want := strings.Contains(name, "-trust-folder"); ok != want {
+			t.Errorf("%s: trust prompt %v, want %v", name, ok, want)
+		} else if ok && (!strings.HasPrefix(pp.Body, "/home/tester/") || len(pp.Options) != 2) {
+			t.Errorf("%s: %+v", name, pp)
+		}
+	}
+}
