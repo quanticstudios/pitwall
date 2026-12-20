@@ -22,7 +22,7 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.6.5
 
 - The folder trust card no longer shows an "Other: type an answer" row in the window, and the phone's box no longer takes typed text as its answer. (ENG-3963)
 - The phone's Usage screen has a tab per paired machine, each with that machine's own limits and model use, so two Claude accounts no longer mix. (ENG-3962)
