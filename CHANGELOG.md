@@ -24,7 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
-- The phone's Usage screen has a tab per paired machine, each with that machine's own limits and model use, so two Claude accounts no longer mix.
+- The phone's Usage screen has a tab per paired machine, each with that machine's own limits and model use, so two Claude accounts no longer mix. (ENG-3962)
 
 ## v0.6.4
 

@@ -38,8 +38,6 @@ type usageView struct {
 	machine  string             // the machine tab picked, by id; "" or an unpaired one is the first
 	machines []widget.Clickable // the machine tabs, while there are two or more
 	refresh  widget.Clickable
-	rows     map[string]*widget.Clickable // the models, by provider and model
-	open     map[string]bool              // the models showing their machines
 
 	gen     int                   // counts reads; an answer of an older one is dropped
 	pending int                   // machines yet to answer
@@ -63,18 +61,6 @@ func (u *usageView) window() int {
 		return 7
 	}
 	return u.days
-}
-
-func (u *usageView) row(key string) *widget.Clickable {
-	if u.rows == nil {
-		u.rows, u.open = map[string]*widget.Clickable{}, map[string]bool{}
-	}
-	c := u.rows[key]
-	if c == nil {
-		c = new(widget.Clickable)
-		u.rows[key] = c
-	}
-	return c
 }
 
 // readUsage asks every online machine that serves it for its usage over
@@ -233,31 +219,16 @@ func (a *App) usageLayout(gtx C) D {
 	}
 	for _, ag := range u.sum.Agents {
 		rows = append(rows, pad(func(gtx C) D {
-			return usageLine(gtx, th, nil, ag.Total.Provider, settings.AgentName(ag.Total.Provider), ag.Total, true, false)
+			return usageLine(gtx, th, ag.Total.Provider, settings.AgentName(ag.Total.Provider), ag.Total, true)
 		}))
 		for _, m := range ag.Models {
-			key := string(m.Provider) + "/" + m.Model
-			c := u.row(key)
-			if c.Clicked(gtx) {
-				u.open[key] = !u.open[key]
-			}
-			rows = append(rows, pad(func(gtx C) D {
-				return usageLine(gtx, th, c, "", modelName(m.Model), m, false, u.open[key])
-			}))
-			if u.open[key] {
-				for _, mu := range m.Machines {
-					part := phone.UseSum{Priced: mu.Priced, Costed: mu.Costed, Cost: mu.Cost, Tokens: mu.Tokens}
-					rows = append(rows, pad(func(gtx C) D {
-						return layout.Inset{Left: 30}.Layout(gtx, func(gtx C) D { return usageLine(gtx, th, nil, "", mu.Machine, part, false, false) })
-					}))
-				}
-			}
+			rows = append(rows, pad(func(gtx C) D { return usageLine(gtx, th, "", modelName(m.Model), m, false) }))
 		}
 		rows = append(rows, gap(theme.SpaceS))
 	}
 	if len(u.sum.Agents) > 1 {
 		rows = append(rows, pad(func(gtx C) D { return divider(gtx, th.Border) }),
-			pad(func(gtx C) D { return usageLine(gtx, th, nil, "", "Total", u.sum.Total, true, false) }))
+			pad(func(gtx C) D { return usageLine(gtx, th, "", "Total", u.sum.Total, true) }))
 	}
 	rows = append(rows, gap(theme.SpaceL))
 	u.list.Axis = layout.Vertical
@@ -406,71 +377,48 @@ func usageWindow(gtx C, th *theme.Theme, l flow.Limit, w flow.Window, now time.T
 }
 
 // usageLine is a row of the Models list: an agent's total with its mark,
-// a model that taps open to its machines, a machine's part, or the grand
-// total. Its cost reads Unpriced for a model without a price, and is
-// blank where no machine shows costs.
-func usageLine(gtx C, th *theme.Theme, c *widget.Clickable, mark model.Provider, name string, s phone.UseSum, bold, open bool) D {
-	draw := func(gtx C) D {
-		h := gtx.Dp(28)
-		if c != nil {
-			h = gtx.Dp(touch)
-		}
-		size := image.Pt(gtx.Constraints.Max.X, h)
-		if c != nil && c.Pressed() {
-			paint.FillShape(gtx.Ops, th.Pressed, clip.Rect{Max: size}.Op())
-		}
-		f, col := th.UIFont, th.Fg
-		if bold {
-			f = weight(f, font.SemiBold)
-		}
-		if c == nil && !bold {
-			col = th.Muted // a machine's part
-		}
-		cost := settings.Money(s.Cost)
-		costCol := col
-		switch {
-		case !s.Priced:
-			cost, costCol = "Unpriced", th.Muted
-		case !s.Costed:
-			cost = ""
-		}
-		g := gtx
-		g.Constraints = layout.Exact(size)
-		layout.W.Layout(g, func(gtx C) D {
-			gtx.Constraints.Min.Y = 0 // else the name grows to the row and draws at its top
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx C) D {
-					switch {
-					case mark != "":
-						is := gtx.Dp(14)
-						sidebar.AgentMark(gtx, mark, is, th.Fg)
-						return D{Size: image.Pt(is+gtx.Dp(8), is)}
-					case c != nil:
-						is := gtx.Dp(12)
-						icon := "chevron-right"
-						if open {
-							icon = "chevron-down"
-						}
-						sidebar.Icon(gtx, icon, is, th.Muted)
-						return D{Size: image.Pt(is+gtx.Dp(6), is)}
-					}
-					return D{}
-				}),
-				layout.Flexed(1, func(gtx C) D { return label(gtx, th, f, th.Sp(theme.Body), col, 1, name) }),
-				layout.Rigid(func(gtx C) D { return cell(gtx, th, f, costCol, 76, cost) }),
-				layout.Rigid(func(gtx C) D { return cell(gtx, th, f, col, 56, settings.Compact(s.Tokens)) }),
-			)
-		})
-		return D{Size: size}
+// a model, or the grand total, bold. Its cost reads Unpriced for a model
+// without a price, and is blank where the machine shows no costs.
+func usageLine(gtx C, th *theme.Theme, mark model.Provider, name string, s phone.UseSum, bold bool) D {
+	h := gtx.Dp(28)
+	if !bold {
+		h = gtx.Dp(touch) // a model keeps the height it had as a tap target
 	}
-	if c == nil {
-		return draw(gtx)
+	size := image.Pt(gtx.Constraints.Max.X, h)
+	f, col := th.UIFont, th.Fg
+	if bold {
+		f = weight(f, font.SemiBold)
 	}
-	return c.Layout(gtx, func(gtx C) D {
-		semantic.LabelOp(name).Add(gtx.Ops)
-		pointer.CursorPointer.Add(gtx.Ops)
-		return draw(gtx)
+	cost := settings.Money(s.Cost)
+	costCol := col
+	switch {
+	case !s.Priced:
+		cost, costCol = "Unpriced", th.Muted
+	case !s.Costed:
+		cost = ""
+	}
+	g := gtx
+	g.Constraints = layout.Exact(size)
+	layout.W.Layout(g, func(gtx C) D {
+		gtx.Constraints.Min.Y = 0 // else the name grows to the row and draws at its top
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx C) D {
+				switch {
+				case mark != "":
+					is := gtx.Dp(14)
+					sidebar.AgentMark(gtx, mark, is, th.Fg)
+					return D{Size: image.Pt(is+gtx.Dp(8), is)}
+				case !bold:
+					return D{Size: image.Pt(gtx.Dp(18), 0)} // a model sits under its agent
+				}
+				return D{}
+			}),
+			layout.Flexed(1, func(gtx C) D { return label(gtx, th, f, th.Sp(theme.Body), col, 1, name) }),
+			layout.Rigid(func(gtx C) D { return cell(gtx, th, f, costCol, 76, cost) }),
+			layout.Rigid(func(gtx C) D { return cell(gtx, th, f, col, 56, settings.Compact(s.Tokens)) }),
+		)
 	})
+	return D{Size: size}
 }
 
 // cell is s right-aligned in w dp.

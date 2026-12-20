@@ -27,7 +27,7 @@ import (
 // usageShot draws the Usage tab over got, a machine's answer each in
 // pairing order or nil with its note, on the tab of the machine named pick,
 // 360 by 780 dp at scale 2, dark, to path.
-func usageShot(t *testing.T, got []*phone.MachineUsage, notes []string, pick, open string, first int, path string) {
+func usageShot(t *testing.T, got []*phone.MachineUsage, notes []string, pick string, first int, path string) {
 	t.Helper()
 	a := &App{th: theme.Dark(), links: map[string]*link{}}
 	var machines []phone.Machine
@@ -47,10 +47,6 @@ func usageShot(t *testing.T, got []*phone.MachineUsage, notes []string, pick, op
 	a.list.usage = true
 	a.usage.got, a.usage.notes = got, notes
 	a.sumUsage()
-	if open != "" {
-		a.usage.row(open)
-		a.usage.open[open] = true
-	}
 	a.usage.list.Position.First = first // scrolled to the models
 	a.refresh()
 	const scale = 2
@@ -88,7 +84,7 @@ func usageShot(t *testing.T, got []*phone.MachineUsage, notes []string, pick, op
 }
 
 // TestUsageShots renders the Usage tab at 360 dp, dark: three machines'
-// tabs on desktop's, on box's with a model opened, on an offline laptop's,
+// tabs on desktop's, on box's, on an offline laptop's,
 // one machine, and none with limits yet, to PITWALL_USAGE_SHOTS for the PR.
 func TestUsageShots(t *testing.T) {
 	dir := os.Getenv("PITWALL_USAGE_SHOTS")
@@ -117,10 +113,10 @@ func TestUsageShots(t *testing.T) {
 		Models: []remote.ModelUse{mu(model.ProviderClaude, "claude-opus-5-5", true, 120.5, 98_000_000), mu(model.ProviderCodex, "gpt-6.1-terra", false, 0, 12_500_000)}}}
 	three := []*phone.MachineUsage{&desktop, &box, nil}
 	notes := []string{"", "", "laptop is offline. Its usage shows once it connects."}
-	usageShot(t, three, notes, "desktop", "", 0, filepath.Join(dir, "usage-desktop.png"))
-	usageShot(t, three, notes, "box", "claude/claude-opus-5-5", 0, filepath.Join(dir, "usage-box.png"))
-	usageShot(t, three, notes, "laptop", "", 0, filepath.Join(dir, "usage-offline.png"))
-	usageShot(t, []*phone.MachineUsage{&desktop}, []string{""}, "", "", 0, filepath.Join(dir, "usage-one.png"))
+	usageShot(t, three, notes, "desktop", 0, filepath.Join(dir, "usage-desktop.png"))
+	usageShot(t, three, notes, "box", 0, filepath.Join(dir, "usage-box.png"))
+	usageShot(t, three, notes, "laptop", 0, filepath.Join(dir, "usage-offline.png"))
+	usageShot(t, []*phone.MachineUsage{&desktop}, []string{""}, "", 0, filepath.Join(dir, "usage-one.png"))
 	usageShot(t, []*phone.MachineUsage{{Machine: "desktop", UsageReport: remote.UsageReport{ShowCost: false,
-		Models: []remote.ModelUse{mu(model.ProviderClaude, "claude-sonnet-5-5", true, 61.02, 95_400_000)}}}}, []string{""}, "", "", 0, filepath.Join(dir, "usage-no-limits.png"))
+		Models: []remote.ModelUse{mu(model.ProviderClaude, "claude-sonnet-5-5", true, 61.02, 95_400_000)}}}}, []string{""}, "", 0, filepath.Join(dir, "usage-no-limits.png"))
 }
