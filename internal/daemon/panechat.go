@@ -23,6 +23,7 @@ import (
 	"gioui.org/io/key"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/input"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -92,6 +93,9 @@ type paneChat struct {
 	tip    string
 	// limit is the pane's Claude plan limit, which /usage shows; nil for none.
 	limit func() (flow.Limit, bool)
+	// usage reads the limits Codex's /status or agy's /usage shows; nil
+	// for Claude Code, and when there is no reader.
+	usage func() []flow.Limit
 	// noFiles reads the transcript alone, never a file it names (an import).
 	noFiles bool
 	lv      liveState // what the screen shows ahead of the transcript (live)
@@ -174,6 +178,71 @@ func (d *Daemon) claudeLimit(profile string) func() (flow.Limit, bool) {
 		}
 		return flow.Limit{}, false
 	}
+}
+
+// paneProfile is the account profile p runs under: its own
+// PITWALL_PROFILE, an empty one meaning the default, else its tab's.
+// Callers hold d.mu.
+func (d *Daemon) paneProfile(p model.Pane) string {
+	if v, ok := config.EnvProfile(p.Env); ok {
+		return v
+	}
+	if w := d.workspace(p.WorkspaceID); w != nil {
+		return w.Profile
+	}
+	return ""
+}
+
+// usageLimits reads the limits a Codex or agy pane chat's usage command
+// shows: Codex's of the account its Codex home is, as its rollouts last
+// reported them, and agy's quota groups as last read, while a fresh read
+// runs in the background. nil for other agents, and for a pane whose Codex home
+// or agy HOME pitwall reads no limits for, whose command then goes to
+// the agent. Callers hold d.mu.
+func (d *Daemon) usageLimits(p model.Pane, profile string) func() []flow.Limit {
+	home, _ := os.UserHomeDir()
+	switch p.Provider {
+	case model.ProviderCodex:
+		if h := codexHome(p.Env); h != "" { // "": no HOME, as on Windows, keeps the pane's profile
+			h = filepath.Clean(h)
+			found := h == filepath.Join(home, ".codex")
+			profile = ""
+			if !found && d.o.Profiles != nil {
+				for name, pr := range d.o.Profiles() {
+					if pr.CodexHome != "" && filepath.Clean(pr.CodexHome) == h {
+						profile, found = name, true
+					}
+				}
+			}
+			if !found {
+				return nil
+			}
+		}
+		return func() []flow.Limit {
+			if d.o.Limits == nil {
+				return nil
+			}
+			var out []flow.Limit
+			for _, l := range d.o.Limits() {
+				if l.Provider == model.ProviderCodex && l.Profile == profile {
+					out = append(out, l)
+				}
+			}
+			return out
+		}
+	case model.ProviderAntigravity:
+		if filepath.Clean(homeOf(p.Env)) != filepath.Clean(home) {
+			return nil
+		}
+		ctx := d.stageCtx()
+		return func() []flow.Limit {
+			// why: agy usage takes up to 10 s and the chat's messages keep their
+			// order, so the card is the last read; none yet sends the command to agy
+			go d.routing.agy.Read(ctx, true)
+			return d.routing.agy.Cached()
+		}
+	}
+	return nil
 }
 
 // paneReader turns a pane chat's transcript lines into events:
@@ -287,11 +356,8 @@ func (d *Daemon) paneChatOf(id string) (*paneChat, paneLive, bool) {
 			pc.lastSeq.Store(pc.seq)
 			pc.snap.Revision = pc.seq
 		}
-		if w := d.workspace(p.WorkspaceID); w != nil {
-			pc.limit = d.claudeLimit(w.Profile)
-		} else {
-			pc.limit = d.claudeLimit("")
-		}
+		profile := d.paneProfile(p)
+		pc.limit, pc.usage = d.claudeLimit(profile), d.usageLimits(p, profile)
 		pc.tr = pc.transcript()
 		if d.paneChats == nil {
 			d.paneChats = map[string]*paneChat{}
@@ -1301,29 +1367,53 @@ func (d *Daemon) unechoPane(pane string) {
 	}
 }
 
-// dialogCommand reports whether m is /usage, /cost or /status alone, which
-// a pane chat answers itself.
+// dialogCommand reports whether m is /usage, /cost, /status or /quota
+// alone, which a pane chat may answer itself (dialog).
 func dialogCommand(m proto.ChatSend) bool {
 	switch strings.TrimSpace(m.Text) {
-	case "/usage", "/cost", "/status":
+	case "/usage", "/cost", "/status", "/quota":
 		return len(m.Attachments) == 0 && m.Skill == nil
 	}
 	return false
 }
 
-// dialog adds cmd's chip and card to pc; false when the transcript knows
-// nothing to show.
+// dialog adds cmd's chip and card to pc: Claude Code's /usage, /cost or
+// /status from its transcript, Codex's /status and agy's /usage (/quota)
+// from their limits. false when there is nothing to show, or the command
+// is not one of those for pc's agent.
 func (pc *paneChat) dialog(l paneLive, cmd string) bool {
+	now := time.Now()
+	var lines func([]flow.Limit, time.Time) string
+	switch {
+	case pc.prov == model.ProviderCodex && cmd == "/status":
+		lines = codex.LimitLines
+	case pc.prov == model.ProviderAntigravity && (cmd == "/usage" || cmd == "/quota"):
+		lines = antigravity.LimitLines
+	}
+	if lines != nil {
+		if pc.usage == nil {
+			return false
+		}
+		text := lines(pc.usage(), now) // why: outside pc.mu, agy's reader runs agy
+		if text == "" {
+			return false
+		}
+		pc.mu.Lock()
+		defer pc.mu.Unlock()
+		_ = pc.catchUp(l) // the card goes after what the transcript has, if it reads
+		pc.reduce(session.Dialog(cmd, text, now))
+		return true
+	}
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 	if pc.catchUp(l) != nil {
 		return false
 	}
-	t, ok := pc.tr.(*claude.Transcript) // Codex's commands stay in its TUI
+	t, ok := pc.tr.(*claude.Transcript)
 	if !ok {
 		return false
 	}
-	es := t.Dialog(cmd, time.Now())
+	es := t.Dialog(cmd, now)
 	pc.reduce(es)
 	return es != nil
 }

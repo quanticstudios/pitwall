@@ -26,6 +26,7 @@ takes `--dry-run`.
 
 - The phone's Usage screen has a tab per paired machine, each with that machine's own limits and model use, so two Claude accounts no longer mix. (ENG-3962)
 - The folder trust prompt of Claude Code, Codex and Antigravity shows as a card in the chat, on the desktop and the phone, with the agent's own options. (ENG-3960)
+- Chat: each agent's usage command shows its plan limits in the window's chat and the phone's, in the agent's own words: Claude Code's `/usage`, Codex's `/status` (its windows and named limits, as % left) and Antigravity's `/usage` or `/quota` (each quota group, what remains and when it refreshes). Nothing is typed into the agent's dialog. (ENG-3961)
 
 ## v0.6.4
 

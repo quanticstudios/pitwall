@@ -308,6 +308,18 @@ func phoneEntries(items []session.Item, mdl string) ([]flow.Entry, string) {
 			}
 		case session.KindAssistantText:
 			e.Kind = flow.EntryAssistant
+		case session.KindSystem: // a command the chat answered itself, as /usage
+			switch {
+			case !strings.HasPrefix(it.ID, session.DialogID):
+				continue
+			case it.Phase == session.PhaseCommand:
+				e.Kind = flow.EntryUser
+			case it.Phase == session.PhaseOutput:
+				// why: the phone reads a reply as markdown, which joins lines
+				e.Kind, e.Text = flow.EntryAssistant, strings.ReplaceAll(it.Text, "\n", "\n\n")
+			default:
+				continue
+			}
 		case session.KindToolCall:
 			if it.Tool == nil {
 				continue
