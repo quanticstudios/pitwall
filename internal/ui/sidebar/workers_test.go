@@ -219,6 +219,37 @@ func TestCloseFinishedWorkersMenu(t *testing.T) {
 	}
 }
 
+// A finished sub-agent of a working worker, and one of a closed worker, are
+// the orchestrator's to close too.
+func TestCloseFinishedGrandchildrenMenu(t *testing.T) {
+	st := model.State{
+		Workspaces: []model.Workspace{
+			{ID: "o"}, {ID: "w1", Parent: "o"}, {ID: "g1", Parent: "w1"}, {ID: "g2", Parent: "m"},
+		},
+		Closed: []model.ClosedTab{{ID: "c", Tab: model.Workspace{ID: "m", Parent: "o"}}},
+		Panes: []model.Pane{
+			{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude},
+			{ID: "q1", WorkspaceID: "g1", Provider: model.ProviderClaude},
+			{ID: "q2", WorkspaceID: "g2", Provider: model.ProviderClaude},
+		},
+		Activities: []model.Activity{
+			{PaneID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude, State: model.StateWorking},
+			{PaneID: "q1", WorkspaceID: "g1", Provider: model.ProviderClaude, State: model.StateWorking},
+			{PaneID: "q2", WorkspaceID: "g2", Provider: model.ProviderClaude, State: model.StateWorking},
+		},
+	}
+	if hasFinishedWorkers(&st, "o") {
+		t.Fatal("working sub-agents offered for closing")
+	}
+	for i := 1; i < 3; i++ {
+		st.Activities[i].State = model.StateCompleted
+		if !hasFinishedWorkers(&st, "o") {
+			t.Fatalf("Done sub-agent %s not offered for closing", st.Activities[i].WorkspaceID)
+		}
+		st.Activities[i].State = model.StateWorking
+	}
+}
+
 // TestAllowWebAccessMenu: a repo top's tab with no trust offers Allow web
 // access, which sends the event: a chat's tab and one whose path reaches
 // the top through a symlink too. A trusted tab and one in a folder below
