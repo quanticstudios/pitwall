@@ -22,6 +22,10 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+
+- The phone's Usage screen has a tab per paired machine, each with that machine's own limits and model use, so two Claude accounts no longer mix.
+
 ## v0.6.4
 
 - Web protocol: a refused connection (a bad token, a wrong protocol, no hello) gets its close frame and code on Windows too. The daemon now ends the stream with FIN and reads what the client still sends until it hangs up, for up to a second, instead of closing with unread input, which reset the connection and made Windows drop the close frame. (ENG-3959)

@@ -643,22 +643,24 @@ it serves box's.
 ### Usage
 
 Usage, the third tab of the bottom bar, shows what Settings, Usage shows
-on the desktop, for every paired machine at once. It reads the machines
-when it opens, when the window changes and on the refresh button.
+on the desktop. With two or more paired machines it has a tab per machine,
+named as the Tabs list names it, since each can run its own Claude, Codex
+and Antigravity accounts: a tab shows that machine's numbers alone, from
+its own daemon. The app remembers the picked tab while it runs. It reads
+the machines when it opens, when the window changes and on the refresh
+button.
 
 - **Limits** has a card per agent, account profile and named limit, such as
   Codex GPT-Spark. Each window has a bar, its percent used and when it
-  resets, as Settings words it. A limit several machines report, the same
-  agent, profile and name, shows once: the freshest reading, the machines
-  that report it, and how old it is when it is more than 15 minutes old.
+  resets, as Settings words it, and how old the reading is when it is more
+  than 15 minutes old.
 - **Models** lists each agent's models for Today, 7 days or 30 days, with
-  tokens and cost summed across machines, by cost and then tokens. A tap on
-  a model shows its machines' parts. A total row heads each agent, and a
-  Total row ends the list. A machine with `[usage] show_cost = false`
-  counts its tokens and no cost, and a model without a price reads
+  tokens and cost, by cost and then tokens. A total row heads each agent,
+  and a Total row ends the list. A machine with `[usage] show_cost = false`
+  shows its tokens and no cost, and a model without a price reads
   Unpriced, never $0.
-- A machine that is offline, or whose daemon is older than the app, gets
-  one line saying so, and none of its numbers count.
+- A machine that is offline, or whose daemon is older than the app, says so
+  in its tab in place of numbers.
 
 The app reads `GET /api/usage?days=N`, N from 1 to 90 and 7 when left
 out. It answers `showCost`, the `limits` and the `models` with their
