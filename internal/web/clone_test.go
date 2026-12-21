@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"slices"
 	"strings"
@@ -120,4 +121,116 @@ func TestCloneProgressQueue(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("progress still waits after the clone ended")
 	}
+}
+
+// waitCloner clones nothing: with wait, each GitClone holds until its ctx
+// ends; it reports its start and how its ctx ended.
+type waitCloner struct {
+	*fakeGit
+	wait    bool
+	started chan struct{}
+	ended   chan error
+}
+
+func newWaitCloner(g *fakeGit, wait bool) *waitCloner {
+	return &waitCloner{fakeGit: g, wait: wait, started: make(chan struct{}, 4), ended: make(chan error, 4)}
+}
+
+func (f *waitCloner) CanClone() bool { return true }
+
+func (f *waitCloner) GitClone(ctx context.Context, _, _, _ string, _ func(string, int)) (string, error) {
+	f.started <- struct{}{}
+	if f.wait {
+		<-ctx.Done()
+	}
+	f.ended <- ctx.Err()
+	return "", ctx.Err()
+}
+
+// slotsFree waits for both clone slots to be free.
+func slotsFree(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); len(clones) != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d clone slots still held", len(clones))
+		}
+	}
+}
+
+// TestGitCloneDisconnect: closing the connection cancels a running clone
+// and frees its slot.
+func TestGitCloneDisconnect(t *testing.T) {
+	if !cloneOS {
+		t.Skip("gitClone is not served here")
+	}
+	g, s, hs := gitServer(t)
+	s.GitWrite = fixed(gitToken)
+	f := newWaitCloner(g, true)
+	s.Chats = f
+	c, _ := dial(t, hs, "", "")
+	c.send(t, hi(gitToken, Protocol))
+	c.json(t)
+	c.send(t, map[string]any{"type": "gitClone", "id": "1", "sessionId": "chat-1", "url": "https://example.com/o/r", "path": "r"})
+	<-f.started
+	c.nc.Close()
+	select {
+	case err := <-f.ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the clone's context ended with %v, want canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing the connection did not stop the clone")
+	}
+	slotsFree(t)
+}
+
+// TestGitCloneDeadline: a clone past its deadline answers timeout and
+// frees its slot.
+func TestGitCloneDeadline(t *testing.T) {
+	if !cloneOS {
+		t.Skip("gitClone is not served here")
+	}
+	g, s, hs := gitServer(t)
+	s.GitWrite = fixed(gitToken)
+	f := newWaitCloner(g, true)
+	s.Chats = f
+	old := cloneTimeout
+	cloneTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { cloneTimeout = old })
+	var v viewer
+	c, _ := dial(t, hs, "", "")
+	c.send(t, hi(gitToken, Protocol))
+	c.json(t)
+	c.send(t, map[string]any{"type": "gitClone", "id": "1", "sessionId": "chat-1", "url": "https://example.com/o/r", "path": "r"})
+	if m := expectResult(t, &v, c, "1", false); m["code"] != "timeout" {
+		t.Fatalf("a clone past its deadline: %v, want timeout", m)
+	}
+	if err := <-f.ended; !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the clone's context ended with %v", err)
+	}
+	slotsFree(t)
+}
+
+// TestGitCloneSlotFreeWhileReplyWaits: a clone that ended frees its slot
+// even while its result waits for room on a client that does not read, so
+// two stuck clients cannot hold every slot (C2).
+func TestGitCloneSlotFreeWhileReplyWaits(t *testing.T) {
+	if !cloneOS {
+		t.Skip("gitClone is not served here")
+	}
+	f := newWaitCloner(nil, false)
+	s := &Server{Chats: f}
+	c := newConn(nil, nil, false) // no writer: nothing drains
+	c.gitWrite = true
+	c.mu.Lock()
+	for c.frames < maxFrames {
+		c.push(out{frame: []byte(`{}`)})
+	}
+	c.mu.Unlock()
+	defer close(c.dead)
+	for _, id := range []string{"1", "2"} {
+		s.cloneCommand(c, "gitClone", id, []byte(`{"sessionId":"chat-1","url":"https://example.com/o/r","path":"r"}`))
+		<-f.ended
+	}
+	slotsFree(t)
 }

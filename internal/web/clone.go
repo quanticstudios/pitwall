@@ -70,8 +70,8 @@ func (s *Server) cloneCommand(c *conn, typ, id string, msg []byte) bool {
 		return true
 	}
 	go func() {
-		defer func() { <-clones }()
-		ctx, cancel := context.WithTimeout(context.Background(), cloneTimeout)
+		timeout := cloneTimeout
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		go func() {
 			select {
@@ -81,19 +81,19 @@ func (s *Server) cloneCommand(c *conn, typ, id string, msg []byte) bool {
 			}
 		}()
 		warning, err := cl.GitClone(ctx, f.SessionID, f.URL, f.Path, cloneProgress(ctx, c, id))
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) && err != nil {
-			c.reply(result(id, "timeout", "the clone took over "+cloneTimeout.String()))
-			return
-		}
-		if err != nil {
+		<-clones // why: the clone has ended; its result may wait on a slow client, but not with a slot (C2)
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded) && err != nil:
+			c.reply(result(id, "timeout", "the clone took over "+timeout.String()))
+		case err != nil:
 			c.reply(result(id, code(err), err.Error()))
-			return
+		default:
+			r := ok(id, "", map[string]any{"path": f.Path})
+			if warning != "" {
+				r["warning"] = warning
+			}
+			c.reply(r)
 		}
-		r := ok(id, "", map[string]any{"path": f.Path})
-		if warning != "" {
-			r["warning"] = warning
-		}
-		c.reply(r)
 	}()
 	return true
 }
