@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -728,4 +729,21 @@ func TestPlanOffersTextField(t *testing.T) {
 	if got := Offers(a, g); len(got) != 0 {
 		t.Fatalf("offers %v with the cursor on the text field", got)
 	}
+}
+
+func TestApprovalOptions(t *testing.T){
+ for _,tc:=range []struct{p model.Provider;file,kinds,label string}{
+ {model.ProviderAntigravity,"popups/agy-tool-confirm-url-access","allow allow-session allow-always deny deny-session deny-always","No, and always deny access to 'apple.com' (Persist to settings.json)"},
+ {model.ProviderAntigravity,"popups/agy-tool-confirm-command","allow allow-session allow-always deny","Yes, and always allow for commands that start with 'echo' (Persist to settings.json)"},
+ {model.ProviderAntigravity,"popups/agy-tool-confirm-file-access","allow allow-always deny","Yes, and always allow non-workspace access"},
+ {model.ProviderClaude,"popups/claude-perm-bash-prefix","allow allow-always allow-session deny","No"},
+ {model.ProviderCodex,"tuios-codex-approval","allow allow-always deny","Yes, and don't ask again for this command (a)"},
+ }{
+ g:=popupGrid(t,"testdata/"+tc.file+".txt")
+ got:=ApprovalOptions(tc.p,g)
+ var kinds []string
+ found:=false
+ for i,o:=range got{ kinds=append(kinds,o.Kind);found=found||o.Label==tc.label;if o.ID!=strconv.Itoa(i+1){t.Error(o)} }
+ if strings.Join(kinds," ")!=tc.kinds||!found{t.Errorf("%s (%v): %+v",tc.file,StateOf(tc.p,g),got)}
+ }
 }

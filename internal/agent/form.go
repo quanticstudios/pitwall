@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
@@ -668,4 +669,32 @@ func squeeze(s string) string {
 		}
 		return -1
 	}, s)
+}
+
+// ApprovalOptions reads the numbered choices on the active permission prompt.
+func ApprovalOptions(p model.Provider,g vt.Grid) []session.ApprovalOption {
+ if (p!=model.ProviderAntigravity && p!=model.ProviderClaude && p!=model.ProviderCodex)|| StateOf(p,g)!=model.StatePendingApproval{return nil}
+ rows:=screenRows(g)
+ opts:=formOptions(rows)
+ if len(opts)<2 || !slices.ContainsFunc(opts,func(o formOption)bool{return o.cursor}) {return nil}
+ out:=make([]session.ApprovalOption,len(opts))
+ for i,o:=range opts {
+ label:=o.label
+ for _,row:=range rows[o.row+1:] {
+ line:=strings.TrimSpace(row)
+ if line==""||optionLine.MatchString(row)||menuHint(line)||strings.HasPrefix(strings.ToLower(line),"esc to ")||strings.HasPrefix(line,"Press enter")||ruleOf(line,"─"){break}
+ label+=" "+line
+ }
+ low:=strings.ReplaceAll(strings.ToLower(label),"’","'")
+ kind:="allow"
+ if strings.HasPrefix(low,"no"){kind="deny"}
+ switch {
+ case strings.Contains(low,"in this conversation"),strings.Contains(low,"this session"),strings.Contains(low,"switch to"),strings.Contains(low,"allow all"):
+ kind+="-session"
+ case strings.Contains(low,"always"),strings.Contains(low,"don't ask again"),strings.Contains(low,"persist to"):
+ kind+="-always"
+ }
+ out[i]=session.ApprovalOption{ID:strconv.Itoa(i+1),Label:label,Kind:kind}
+ }
+ return out
 }

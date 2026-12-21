@@ -1,0 +1,15 @@
+URL access
+────────────────────────────────────────────────────────────────────────────────
+
+apple.com
+
+Allow access to this URL?
+> 1. Yes, allow access
+  2. Yes, and always allow access to 'apple.com' in this conversation
+  3. Yes, and always allow access to 'apple.com' (Persist to settings.json)
+  4. No, deny access
+  5. No, and always deny access to 'apple.com' in this conversation
+  6. No, and always deny access to 'apple.com' (Persist to settings.json)
+
+  ↑/↓ Navigate
+esc to cancel

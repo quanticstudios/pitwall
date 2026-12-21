@@ -652,3 +652,10 @@ func TestAgyParentAndMainConversation(t *testing.T) {
 		t.Errorf("sub3 fallback root = %q, want %q", got, mainID)
 	}
 }
+
+func TestAgyApprovalTargets(t *testing.T) {
+ for name,want:=range map[string]string{"url-access":"apple.com","file-access":"Read: /etc/hostname — outside workspace","command":"Approve Bash: echo hi"} {
+ g:=popupGrid(t,"testdata/popups/agy-tool-confirm-"+name+".txt")
+ if got:=AgyPromptDetail(model.StatePendingApproval,g); !strings.Contains(got,want)|| !AgyAlwaysOffered(g){t.Errorf("%s: %q, always %v",name,got,AgyAlwaysOffered(g))}
+ }
+}

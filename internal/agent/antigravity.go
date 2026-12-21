@@ -462,7 +462,7 @@ func AntigravityTranscript(home, conv string) string {
 // command for the rest of the conversation, its option 2. Its folder-trust
 // question has no such row: there, 2 is "No, exit".
 func AgyAlwaysOffered(g vt.Grid) bool {
-	return strings.Contains(ScreenText(g, screenLines), "2. Yes, and always allow in this conversation")
+	return strings.Contains(ScreenText(g, screenLines), "2. Yes, and always allow")
 }
 
 // AgySettings is agy's own settings file under home, where it records the
@@ -606,7 +606,16 @@ func agyApprovalDetail(g vt.Grid) string {
 			askRow = y
 		}
 	}
-	if reqRow >= 0 {
+	if askRow >= 0 && strings.HasPrefix(strings.TrimSpace(rows[askRow]), "Allow access to this ") {
+ var parts []string
+ for y:=askRow-1;y>=0;y-- {
+ line:=strings.TrimSpace(rows[y])
+ if ruleOf(line,"─") || line=="" && len(parts)>0 {break}
+ if line!="" { parts=append(parts,strings.TrimPrefix(line,"Reason: ")) }
+ }
+ if len(parts)>0 { slices.Reverse(parts); return strings.Join(parts," — ") }
+}
+if reqRow >= 0 {
 		header := agySectionHeader(rows, reqRow)
 		var parts []string
 		isCmd := strings.EqualFold(header, "command")

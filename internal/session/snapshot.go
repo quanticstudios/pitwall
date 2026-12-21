@@ -228,6 +228,7 @@ type TurnSummary struct {
 
 // Approval is aide's ManagedSessionPendingApproval.
 type Approval struct {
+Options []ApprovalOption `json:"options,omitempty"`
 	Detail      *string      `json:"detail"`
 	ID          string       `json:"id"`
 	Request     *ToolRequest `json:"request,omitempty"`
@@ -421,4 +422,11 @@ func nonNil[T any](s []T) []T {
 func (s Snapshot) Busy() bool {
 	return s.SessionState == StateRunning || s.SessionState == StateWaiting ||
 		slices.ContainsFunc(s.Turns, func(t TurnSummary) bool { return t.State == TurnRunning })
+}
+
+// ApprovalOption identifies one choice on a provider's permission prompt.
+type ApprovalOption struct {
+ ID string `json:"id"`
+ Label string `json:"label"`
+ Kind string `json:"kind"`
 }

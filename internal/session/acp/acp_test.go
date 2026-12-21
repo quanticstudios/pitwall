@@ -418,7 +418,7 @@ func TestPermissionOptions(t *testing.T) {
 	for _, tc := range []struct {
 		kind     string
 		decision session.Decision
-	}{{"reject_once", session.Decision{}}, {"allow_always", session.Decision{Allow: true, ForSession: true}}, {"reject_always", session.Decision{ForSession: true}}} {
+	}{{"reject_once", session.Decision{}}, {"allow_always", session.Decision{Allow: true, ForSession: true}}, {"reject_always", session.Decision{ForSession: true}} , {"allow_always",session.Decision{Allow:true,Always:true}},{"custom",session.Decision{OptionID:"chosen"}}} {
 		t.Run(tc.kind, func(t *testing.T) {
 			steps := script(t)
 			steps[2].Send = []json.RawMessage{rpc(42, "session/request_permission", map[string]any{"sessionId": "s1", "toolCall": map[string]string{"toolCallId": "t1", "title": "Action", "kind": "execute"}, "options": []map[string]string{{"optionId": "chosen", "name": "Choice", "kind": tc.kind}}})}
@@ -431,7 +431,7 @@ func TestPermissionOptions(t *testing.T) {
 				t.Fatal(err)
 			}
 			e := h.wait(t, session.EventRequestOpened)
-			if e.RequestType != session.RequestCommand {
+			if len(e.Options)!=1 || e.Options[0].Label!="Choice" || e.Options[0].ID!="chosen" || e.RequestType != session.RequestCommand {
 				t.Fatal(e)
 			}
 			if err = h.d.Approve(context.Background(), e.RequestID, tc.decision); err != nil {
