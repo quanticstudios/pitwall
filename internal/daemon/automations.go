@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/control"
+	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
@@ -31,6 +33,11 @@ type automationRunner struct {
 var errLimited = errors.New("automation is cooling down or at its concurrency limit")
 
 func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event, branch, payload, session string) error {
+	ctx, cancel := context.WithTimeout(ctx, queuedTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	prompt := strings.NewReplacer("{{repo}}", a.Repo, "{{event}}", event, "{{branch}}", branch, "{{payload}}", payload).Replace(a.Prompt)
 	if a.Role != "" {
 		prompt = a.Role + "\n" + prompt
@@ -158,14 +165,32 @@ func (d *Daemon) automationEvent(event string, w model.Workspace) {
 	}
 	for _, a := range d.automations.settings.Automations {
 		if a.Enabled && a.Event == event && a.Repo == cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path) {
-			go d.runAutomation(d.served, a, event, w.Branch, w.SessionID)
+			d.runAutomation(d.served, a, event, w.Branch, w.SessionID)
 		}
 	}
 }
 
 func (d *Daemon) runAutomation(ctx context.Context, a config.Automation, event, branch, session string) {
-	if err := d.startAutomation(ctx, a, event, branch, "", session); err != nil && err != errLimited {
-		log.Printf("automation %s: %v", a.Name, err)
+	d.worktreeJobs.Go(func() {
+		if err := d.startAutomation(ctx, a, event, branch, "", session); err != nil && err != errLimited {
+			log.Printf("automation %s: %q", a.Name, logs.Redact(err.Error()))
+		}
+	})
+}
+
+func (d *Daemon) serveAutomationHooks(ctx context.Context, ln net.Listener) func() {
+	srv := &http.Server{Handler: d.automationHooks(ctx), ReadTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16384}
+	var serving sync.WaitGroup
+	serving.Go(func() {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("automation hooks: %q", logs.Redact(err.Error()))
+		}
+	})
+	return func() {
+		defer ln.Close()
+		// Each worktree start shares ctx. Wait for handlers to release their reservations.
+		srv.Shutdown(context.Background())
+		serving.Wait()
 	}
 }
 
@@ -174,16 +199,11 @@ func (d *Daemon) automationLoop(ctx context.Context) {
 		if a.Enabled && a.Webhook != "" {
 			ln, err := net.Listen("tcp4", "127.0.0.1:7391")
 			if err != nil {
-				log.Printf("automation hooks: %v", err)
+				log.Printf("automation hooks: %q", logs.Redact(err.Error()))
 				break
 			}
-			srv := &http.Server{Handler: d.automationHooks(ctx), ReadTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16384}
-			defer srv.Close()
-			go func() {
-				if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-					log.Printf("automation hooks: %v", err)
-				}
-			}()
+			stop := d.serveAutomationHooks(ctx, ln)
+			defer stop()
 			break
 		}
 	}
@@ -196,7 +216,7 @@ func (d *Daemon) automationLoop(ctx context.Context) {
 		case now := <-timer.C:
 			for _, a := range d.automations.settings.Automations {
 				if a.Enabled && a.Matches(now) {
-					go d.runAutomation(ctx, a, "cron", "", "")
+					d.runAutomation(ctx, a, "cron", "", "")
 				}
 			}
 		}

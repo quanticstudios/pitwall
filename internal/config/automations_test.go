@@ -1,6 +1,8 @@
 package config
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -58,5 +60,51 @@ func TestAutomationChecks(t *testing.T) {
 		if s, p := LoadFile(path); len(p) == 0 || len(s.Automations) != 0 {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+}
+
+func TestAutomationSchema(t *testing.T) {
+	var root map[string]any
+	if err := json.Unmarshal(Schema(), &root); err != nil {
+		t.Fatal(err)
+	}
+	forms := root["properties"].(map[string]any)["automations"].(map[string]any)["oneOf"].([]any)
+	seen := map[string]bool{}
+	for _, form := range forms {
+		row := form.(map[string]any)
+		kind := row["type"].(string)
+		seen[kind] = true
+		if kind == "array" {
+			row = row["items"].(map[string]any)
+		}
+		fields := row["properties"].(map[string]any)
+		for key, field := range fields {
+			if doc, _ := field.(map[string]any)["description"].(string); doc == "" {
+				t.Errorf("%s lacks documentation", key)
+			}
+		}
+		if fmt.Sprint(fields["event"].(map[string]any)["enum"]) != "[pr_failed tab_done]" || fields["max_concurrent"].(map[string]any)["minimum"] != float64(1) {
+			t.Error("missing event or concurrency constraints")
+		}
+	}
+	if !seen["array"] || !seen["object"] {
+		t.Fatal(seen)
+	}
+}
+
+func TestEffectiveAutomations(t *testing.T) {
+	path := t.TempDir() + "/config.toml"
+	data := "[[automations]]\nname='build'\nrepo='" + t.TempDir() + "'\nagent='codex'\nprompt='review'\nwebhook='build'\nsecret_env='BUILD_KEY'\n[[automations]]\nname='invalid'"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, problems, _ := Effective(path)
+	rows := cfg["automations"].([]any)
+	if len(problems) != 1 || len(rows) != 1 {
+		t.Fatal(problems, rows)
+	}
+	row := rows[0].(map[string]any)
+	if row["name"] != "build" || row["secret_env"] != "[redacted]" {
+		t.Fatal(row)
 	}
 }

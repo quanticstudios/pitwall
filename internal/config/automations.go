@@ -13,22 +13,22 @@ import (
 )
 
 type AutomationConfig struct {
-	Name          string `toml:"name"`
-	Enabled       *bool  `toml:"enabled"`
-	Repo          string `toml:"repo"`
-	Dir           string `toml:"dir"`
-	Cron          string `toml:"cron"`
-	Webhook       string `toml:"webhook"`
-	SecretEnv     string `toml:"secret_env"`
-	Event         string `toml:"event"`
-	Agent         string `toml:"agent"`
-	Preset        string `toml:"preset"`
-	Role          string `toml:"role"`
-	Prompt        string `toml:"prompt"`
-	BranchPrefix  string `toml:"branch_prefix"`
-	Guarded       *bool  `toml:"guarded"`
-	Cooldown      string `toml:"cooldown"`
-	MaxConcurrent *int   `toml:"max_concurrent"`
+	Name          string `toml:"name" doc:"Unique name for manual runs and logs."`
+	Enabled       *bool  `toml:"enabled" doc:"Allow this automation to run. Defaults to true."`
+	Repo          string `toml:"repo" doc:"Absolute path to the repository."`
+	Dir           string `toml:"dir" doc:"Alias for repo. Set only one."`
+	Cron          string `toml:"cron" doc:"Five-field schedule in local time."`
+	Webhook       string `toml:"webhook" doc:"Name after /api/hooks/ for POST requests."`
+	SecretEnv     string `toml:"secret_env" doc:"Environment variable that holds the webhook bearer token."`
+	Event         string `toml:"event" doc:"Repository event that starts the worker." enum:"pr_failed,tab_done"`
+	Agent         string `toml:"agent" doc:"Agent command to run instead of a preset."`
+	Preset        string `toml:"preset" doc:"Agent preset to use instead of an agent command."`
+	Role          string `toml:"role" doc:"Instructions to prepend to the prompt."`
+	Prompt        string `toml:"prompt" doc:"Worker prompt with optional {{repo}}, {{event}}, {{branch}} and {{payload}} substitutions."`
+	BranchPrefix  string `toml:"branch_prefix" doc:"Prefix for worktree branches. Defaults to the automation name."`
+	Guarded       *bool  `toml:"guarded" doc:"Require guard hooks for workers. Defaults to true."`
+	Cooldown      string `toml:"cooldown" doc:"Minimum time between starts, such as 10m."`
+	MaxConcurrent *int   `toml:"max_concurrent" doc:"Maximum number of simultaneous workers. Defaults to 1." min:"1"`
 }
 
 type Automation struct {
