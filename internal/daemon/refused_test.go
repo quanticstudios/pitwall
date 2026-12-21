@@ -49,7 +49,6 @@ func TestRefusedCommandsAbsent(t *testing.T) {
 		{"type": "fsWriteFile", "sessionId": chat, "path": "a.txt", "text": "x"},
 		{"type": "gitClone", "url": "https://example.invalid/r.git", "dir": dir},
 		{"type": "removeWorktree", "sessionId": chat},
-		{"type": "deleteChat", "sessionId": chat},
 		{"type": "worktreeSetup", "sessionId": chat},
 		{"type": "cancelWorktreeSetup", "sessionId": chat},
 		{"type": "exportHandoff", "sessionId": chat},

@@ -339,10 +339,10 @@ func TestArchiveAndDelete(t *testing.T) {
 	}
 	l.Close()
 
-	if err := Delete(root, "c1"); !errors.Is(err, fs.ErrNotExist) {
+	if err := Trash(root, "c1", Generation(root, "c1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("delete of a live chat: %v", err)
 	}
-	if err := Archive(root, "c1"); err != nil {
+	if _, err := Archive(root, "c1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(live); !errors.Is(err, fs.ErrNotExist) {
@@ -360,21 +360,22 @@ func TestArchiveAndDelete(t *testing.T) {
 	}
 	check(t, live, 3).Close()
 
-	if err := Archive(root, "c1"); err != nil {
+	gen, err := Archive(root, "c1")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Delete(root, "c1"); err != nil {
+	if err := Trash(root, "c1", gen); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "archive", "c1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("archived folder after delete: %v", err)
 	}
-	if err := Archive(root, "c1"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := Archive(root, "c1"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("archive of a deleted chat: %v", err)
 	}
 
 	for _, id := range []string{"", ".", "..", "archive", "../c1", "a/b", "/abs"} {
-		if Archive(root, id) == nil || Unarchive(root, id) == nil || Delete(root, id) == nil {
+		if _, err := Archive(root, id); err == nil || Unarchive(root, id) == nil || Trash(root, id, 0) == nil {
 			t.Errorf("id %q accepted", id)
 		}
 	}

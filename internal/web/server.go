@@ -274,6 +274,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	if _, ok := s.Chats.(Sidebar); ok && c.sidebar {
 		caps = append(caps, sidebarCommands...)
 	}
+	caps = append(caps, s.worktreeWriteCapabilities(c)...)
 	err = s.send(c, map[string]any{
 		"type": "welcome", "protocol": Protocol, "deltaVersion": DeltaVersion,
 		"server":       map[string]string{"name": "pitwall", "version": s.Version},

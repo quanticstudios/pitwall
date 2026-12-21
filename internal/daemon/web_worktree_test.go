@@ -66,42 +66,6 @@ func okData(t *testing.T, r map[string]any) map[string]any {
 	return dataOf(r)
 }
 
-// TestWebDeleteChat: deleteChat answers unsupported, is not in the
-// capabilities and deletes nothing, with or without a token; archive with
-// delete only archives (threads PG-01).
-func TestWebDeleteChat(t *testing.T) {
-	d, c := worktreeWeb(t, "")
-	live := startIn(t, c, map[string]any{"dir": t.TempDir()})
-	archived := startIn(t, c, map[string]any{"dir": t.TempDir()})
-	okData(t, c.call(map[string]any{"type": "archive", "sessionId": archived, "delete": true})) // archives only, as in v0.5.0
-	if r := c.call(map[string]any{"type": "archive", "sessionId": archived, "delete": true}); r["code"] != "not-found" {
-		t.Fatalf("archive with delete of an archived chat, which v0.5.0 answers not-found: %v", r)
-	}
-	caps, _ := c.wait(map[string]any{"type": "welcome"})["capabilities"].([]any)
-	if slices.Contains(caps, any("deleteChat")) {
-		t.Fatalf("capabilities %v", caps)
-	}
-	for _, id := range []string{live, archived} {
-		for _, f := range []map[string]any{
-			{"type": "deleteChat", "sessionId": id},
-			{"type": "deleteChat", "sessionId": id, "confirm": "8d1e4b7a2c5f9e0d3a6b1c4e7f2a5d8b"},
-		} {
-			if r := c.call(f); r["code"] != "unsupported" {
-				t.Fatalf("%v: %v", f, r)
-			}
-		}
-	}
-	if !slices.ContainsFunc(d.state().Chats, func(ch model.Chat) bool { return ch.ID == live }) {
-		t.Fatal("the live chat is no longer live")
-	}
-	if err := d.archived(t.Context(), archived); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc((chatHub{d}).Archived(), func(ch model.Chat) bool { return ch.ID == archived }) {
-		t.Fatal("the archived chat went")
-	}
-}
-
 // TestWebWorktreeQuery: queryWorktree says what a chat's worktree holds.
 // removeWorktree answers unsupported, is not in the capabilities and
 // leaves the worktree. listOrphanWorktrees reads only, and skips a

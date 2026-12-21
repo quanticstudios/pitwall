@@ -30,7 +30,7 @@ v0.6.0 answers these commands `unsupported` and leaves them out of
 | `fsListDir`, `fsReadFile`, `fsSearchContent`, `fsWriteFile` | BUILD AFTER FIXES | BUILD AFTER FIXES | Every finding answered in [fs.md](fs.md#response-to-the-reviews). Build step 4. Needs A6. macOS searches tracked files only; Windows waits for one OneDrive run. |
 | `gitClone` | BUILD AFTER FIXES | BUILD AFTER FIXES | Answered in [clone.md](clone.md#response-to-the-reviews). Build step 6, per OS as its row passes. |
 | `removeWorktree` and the trash sweeper | BUILD AFTER FIXES, with cuts | BUILD AFTER FIXES | Answered, cuts made, in [worktrees.md](worktrees.md#response-to-the-reviews). Build step 5. Needs the owner's acceptance of A2, A4, A7. |
-| `deleteChat` | BUILD AFTER FIXES | BUILD AFTER FIXES | Answered in [worktrees.md](worktrees.md#response-to-the-reviews). Build step 2. |
+| `deleteChat` | BUILD AFTER FIXES | BUILD AFTER FIXES | Built (step 2, PR TBD). In `welcome.capabilities` for a `git.write` connection on every OS. Not yet run: the Windows and macOS tests on their own OS. |
 | `worktreeSetup`, `cancelWorktreeSetup` | KEEP REFUSED | keep refused | Kept refused. |
 | `exportHandoff` | BUILD AFTER FIXES | BUILD AFTER FIXES (export only) | Answered in [handoff.md](handoff.md#response-to-the-reviews). Build step 7. Needs A1. |
 | `applyHandoff` | KEEP REFUSED | keep refused | Kept refused. |

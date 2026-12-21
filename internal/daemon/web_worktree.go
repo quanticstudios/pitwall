@@ -20,10 +20,11 @@ import (
 )
 
 // webWorktrees is the state of the web worktree commands: the imports
-// running.
+// running and deleteChat's preview tokens.
 type webWorktrees struct {
-	mu      sync.Mutex
-	imports int // importTranscripts running
+	mu       sync.Mutex
+	imports  int // importTranscripts running
+	confirms confirmations
 }
 
 // WorktreeCommand serves web.WorktreeControls.
@@ -48,6 +49,8 @@ func (h chatHub) WorktreeCommand(ctx context.Context, typ string, req web.Worktr
 		return d.importTranscript(req)
 	case "moveWorkspace":
 		return d.webMoveWorkspace(ctx, req)
+	case "deleteChat":
+		return d.webDeleteChat(ctx, req)
 	}
 	return nil, chatError{"unsupported", "pitwall does not serve " + typ}
 }

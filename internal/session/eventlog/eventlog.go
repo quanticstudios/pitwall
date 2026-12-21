@@ -284,29 +284,28 @@ func WriteConfig(dir string, c session.Config) error {
 
 func (l *Log) Close() error { return l.f.Close() }
 
-// Archive moves chats/<id> to chats/archive/<id>. Close the chat's Log
-// first: Windows cannot move a folder with an open file in it.
-func Archive(root, id string) error {
-	return move(id, filepath.Join(root, id), filepath.Join(root, "archive", id))
+// Archive moves chats/<id> to chats/archive/<id> under importMu, and
+// answers the chat's generation it set. Close the chat's Log first:
+// Windows cannot move a folder with an open file in it.
+func Archive(root, id string) (uint64, error) {
+	if err := checkID(id); err != nil {
+		return 0, err
+	}
+	importMu.Lock()
+	defer importMu.Unlock()
+	gen := bump(root, id)
+	return gen, move(id, filepath.Join(root, id), filepath.Join(root, "archive", id))
 }
 
 // Unarchive moves chats/archive/<id> back to chats/<id>.
 func Unarchive(root, id string) error {
-	importMu.Lock() // ImportNew's checks of both folders must not straddle the move
-	defer importMu.Unlock()
-	return move(id, filepath.Join(root, "archive", id), filepath.Join(root, id))
-}
-
-// Delete removes an archived chat's folder. A live chat is fs.ErrNotExist.
-func Delete(root, id string) error {
 	if err := checkID(id); err != nil {
 		return err
 	}
-	dir := filepath.Join(root, "archive", id)
-	if _, err := os.Lstat(dir); err != nil {
-		return err
-	}
-	return os.RemoveAll(dir)
+	importMu.Lock() // ImportNew's checks of both folders must not straddle the move
+	defer importMu.Unlock()
+	bump(root, id)
+	return move(id, filepath.Join(root, "archive", id), filepath.Join(root, id))
 }
 
 func move(id, from, to string) error {
@@ -327,13 +326,14 @@ func move(id, from, to string) error {
 
 // checkID refuses an id that is not one plain folder name under root.
 func checkID(id string) error {
-	if id == "archive" || id == "." || !filepath.IsLocal(id) || filepath.Base(id) != id {
+	if id == "archive" || strings.HasPrefix(id, ".") || !filepath.IsLocal(id) || filepath.Base(id) != id { // dot names are import's and Trash's
 		return fmt.Errorf("eventlog: bad chat id %q", id)
 	}
 	return nil
 }
 
-// importMu keeps two imports of one chat from racing over its folders.
+// importMu is held by every writer of chats/<id> and chats/archive/<id>:
+// Import, ImportNew, Archive, Unarchive and Trash.
 var importMu sync.Mutex
 
 // Import writes an archived chat from aide's own store (ENG-2707):
@@ -358,6 +358,7 @@ func importChat(root string, cfg session.Config, s session.Snapshot, replace boo
 	}
 	importMu.Lock()
 	defer importMu.Unlock()
+	bump(root, cfg.ID) // before anything is written: a failed import may leave half a folder
 	if _, err := os.Lstat(filepath.Join(root, cfg.ID)); !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
@@ -424,7 +425,10 @@ func ReadArchived(root, id string) (session.Config, session.Snapshot, int64, err
 		return session.Config{}, session.Snapshot{}, 0, err
 	}
 	dir := filepath.Join(root, "archive", id)
-	// Open makes the folder it is given, so look first.
+	// Open makes the folder it is given, so look first, under importMu: a
+	// Trash between the look and Open would leave a folder without config.json.
+	importMu.Lock()
+	defer importMu.Unlock()
 	if _, err := os.Lstat(filepath.Join(dir, "config.json")); err != nil {
 		return session.Config{}, session.Snapshot{}, 0, err
 	}
