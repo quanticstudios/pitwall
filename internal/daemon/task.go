@@ -319,13 +319,20 @@ func (d *Daemon) pumpQueue(now time.Time) bool {
 	if q.freed == nil {
 		q.freed, q.starting = map[string]int{}, map[string]int{}
 	}
+	automate := len(d.automations.settings.Automations) > 0
+	if automate {
+		d.automations.sawTurns(d.st.Activities)
+	}
 	for id, s := range q.running {
 		if _, ok := active[id]; !ok {
 			q.freed[s]++
-			if len(d.automations.settings.Automations) > 0 {
+			if automate {
 				d.automationDone(id, active)
 			}
 		}
+	}
+	if automate {
+		d.automations.dropTurns(active)
 	}
 	q.running = active
 	queued := map[string]bool{}

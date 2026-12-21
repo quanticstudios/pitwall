@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -23,6 +25,13 @@ func TestAutomationCron(t *testing.T) {
 		{"0 * * *", false, false},
 		{"0 0 31-1 * *", false, false},
 		{"0 0 * 13 *", false, false},
+		{"10-20/5 9 21 * *", true, true},
+		{"15/30 9 * * *", true, true},
+		{"15 9 * * 0,7", true, false},
+		{"15 9 * * 1-5/0", false, false},
+		{"15 9 -1 * *", false, false},
+		{"15 9 1,,2 * *", false, false},
+		{"15 9 * * MON", false, false},
 	} {
 		if err := os.WriteFile(path, []byte("[automations]\nname='check'\nrepo='"+t.TempDir()+"'\nagent='codex'\nprompt='check'\ncron='"+tc.spec+"'"), 0600); err != nil {
 			t.Fatal(err)
@@ -106,5 +115,34 @@ func TestEffectiveAutomations(t *testing.T) {
 	row := rows[0].(map[string]any)
 	if row["name"] != "build" || row["secret_env"] != "[redacted]" {
 		t.Fatal(row)
+	}
+}
+
+// The settings window edits config.toml in place; automation tables survive it.
+func TestSetKeyKeepsAutomations(t *testing.T) {
+	repo := filepath.ToSlash(t.TempDir())
+	row := "name='check'\nrepo='" + repo + "'\nagent='codex'\nprompt='review'\nevent='tab_done'\n"
+	for _, head := range []string{"[automations]\n", "[[automations]]\n"} {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		data := "[font]\nui_size = 12\n\n" + head + row + "# keep me\n"
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetKey(path, "font", "ui_size", "14"); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetKey(path, "keys", "preset", Quote("aide")); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(got), head+row+"# keep me\n") {
+			t.Errorf("%s: automation rows changed:\n%s", head, got)
+		}
+		if s, p := LoadFile(path); len(p) != 0 || len(s.Automations) != 1 || s.Automations[0].Name != "check" {
+			t.Errorf("%s: %v %v\n%s", head, p, s.Automations, got)
+		}
 	}
 }
