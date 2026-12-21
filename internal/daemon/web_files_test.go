@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"github.com/quanticstudios/pitwall/internal/pinned"
 	"net/http/httptest"
@@ -11,30 +12,36 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/session/fake"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
 // filesDaemon is trustDaemon with a home folder of its own, config
 // profiles from *profiles, and a web client with the git.write scope.
-func filesDaemon(t *testing.T, profiles *map[string]config.Profile, mu *sync.Mutex, homeAt ...string) (*Daemon, *testClient, *wsClient, string) {
+func filesDaemon(t *testing.T, profiles *map[string]config.Profile, mu *sync.Mutex, setup ...func(o *Options, home *string)) (*Daemon, *testClient, *wsClient, string) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the fs commands are served on Linux only")
 	}
 	home, _ := filepath.EvalSymlinks(t.TempDir())
-	if len(homeAt) > 0 {
-		home = homeAt[0]
+	var o0 Options
+	for _, f := range setup {
+		f(&o0, &home)
 	}
 	t.Setenv("HOME", home)
 	d, sock, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
 		chatProvider(fake.Options{})(o)
+		if o0.Providers != nil {
+			o.Providers = o0.Providers
+		}
 		o.Chats = t.TempDir()
 		o.RepoRoot, o.Branch = gitstat.RepoRoot, gitBranch
 		o.Profiles = func() map[string]config.Profile {
@@ -250,7 +257,7 @@ func TestFSHomeRefused(t *testing.T) {
 	repo := realRepo(t)
 	home := filepath.Join(repo, "home")
 	os.Mkdir(home, 0o700)
-	d, gui, c, _ := filesDaemon(t, &profiles, &mu, home)
+	d, gui, c, _ := filesDaemon(t, &profiles, &mu, func(_ *Options, h *string) { *h = home })
 	t.Setenv("HOME", t.TempDir())
 	localTab(t, gui, d, repo)
 	chat := startIn(t, c, map[string]any{"dir": repo})
@@ -334,4 +341,142 @@ func idOfPath(t *testing.T, p string) pinned.ID {
 	}
 	r.Close()
 	return id
+}
+
+// heldClose is a provider whose drivers' Close waits for release, and
+// says on closing that it began.
+type heldClose struct {
+	session.Provider
+	closing, release chan struct{}
+}
+
+func (h heldClose) Start(ctx context.Context, cfg session.Config, from session.Origin, emit func(session.Event)) (session.Driver, error) {
+	d, err := h.Provider.Start(ctx, cfg, from, emit)
+	return heldDriver{d, h}, err
+}
+
+type heldDriver struct {
+	session.Driver
+	h heldClose
+}
+
+func (d heldDriver) Close(ctx context.Context) error {
+	select {
+	case d.h.closing <- struct{}{}:
+	default:
+	}
+	<-d.h.release
+	return d.Driver.Close(ctx)
+}
+
+// TestFSAccountArchiveWindow: a chat whose profile config dropped keeps
+// its account folder refused between its archive and its provider's
+// close, and after.
+func TestFSAccountArchiveWindow(t *testing.T) {
+	var mu sync.Mutex
+	held := heldClose{fake.New(fake.Options{}), make(chan struct{}, 1), make(chan struct{})}
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(held.release) }) })
+	profiles := map[string]config.Profile{}
+	d, gui, c, _ := filesDaemon(t, &profiles, &mu, func(o *Options, _ *string) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: held}
+	})
+	repo := realRepo(t)
+	acct := filepath.Join(repo, "acct")
+	os.MkdirAll(acct, 0o700)
+	os.WriteFile(filepath.Join(acct, "auth.json"), []byte("x"), 0o600)
+	localTab(t, gui, d, repo)
+	reader := startIn(t, c, map[string]any{"dir": repo})
+	mu.Lock()
+	profiles = map[string]config.Profile{"work": {ClaudeConfigDir: acct}}
+	mu.Unlock()
+	kept := startIn(t, c, map[string]any{"dir": repo, "profile": "work"})
+	if r := c.call(map[string]any{"type": "send", "sessionId": kept, "text": "hi"}); r["ok"] != true {
+		t.Fatalf("send: %v", r) // the provider starts at the first turn
+	}
+	mu.Lock()
+	profiles = map[string]config.Profile{}
+	mu.Unlock()
+	refused := func(when string) {
+		t.Helper()
+		if r := fsCall(c, "fsReadFile", reader, "acct/auth.json"); r["code"] != "refused" {
+			t.Fatalf("%s: %v, want refused", when, r)
+		}
+	}
+	refused("before the archive")
+	archived := make(chan string, 1)
+	go func() { archived <- gui.request(proto.ChatArchive{Chat: kept}) }()
+	select {
+	case <-held.closing:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the provider's close never began")
+	}
+	refused("between the archive and the provider's close")
+	once.Do(func() { close(held.release) })
+	if err := <-archived; err != "" {
+		t.Fatal(err)
+	}
+	refused("after the archive")
+}
+
+// TestFSAccountSetRace, under -race: requests while config's profiles
+// change, a provider switch notes a folder and fails, and the account
+// folder is renamed back and forth. The folder is never served, by either
+// name, and nothing races.
+func TestFSAccountSetRace(t *testing.T) {
+	var mu sync.Mutex
+	profiles := map[string]config.Profile{}
+	d, gui, c, home := filesDaemon(t, &profiles, &mu)
+	repo := realRepo(t)
+	acct := filepath.Join(repo, "acct")
+	os.MkdirAll(acct, 0o700)
+	os.WriteFile(filepath.Join(acct, "auth.json"), []byte("x"), 0o600)
+	localTab(t, gui, d, repo)
+	reader := startIn(t, c, map[string]any{"dir": repo})
+	d.noteAccount("kept", []string{"CLAUDE_CONFIG_DIR=" + acct})
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			mu.Lock()
+			profiles = map[string]config.Profile{"work": {ClaudeConfigDir: []string{acct, filepath.Join(home, "other")}[i%2]}}
+			mu.Unlock()
+			d.noteAccount("switch", []string{"CODEX_HOME=" + filepath.Join(home, "never-made")}) // a switch that failed to start
+		}
+	})
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			os.Rename(acct, acct+".aside")
+			os.Rename(acct+".aside", acct)
+		}
+	})
+	refusals := 0
+	for i := range 100 {
+		p := []string{"acct/auth.json", "acct.aside/auth.json"}[i%2]
+		r := fsCall(c, "fsReadFile", reader, p)
+		if r["code"] == "refused" {
+			refusals++
+		}
+		if r["ok"] == true {
+			t.Errorf("%s served while the account folder moved", p)
+		}
+		if r["code"] != "refused" && r["code"] != "not-found" && r["code"] != "conflict" {
+			t.Errorf("%s: %v", p, r)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if refusals == 0 {
+		t.Fatal("no request reached the account folder")
+	}
 }

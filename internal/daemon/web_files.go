@@ -158,13 +158,24 @@ func (d *Daemon) noteAccount(id string, env []string) {
 	}
 	a := &d.accounts
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.chats == nil {
 		a.chats = map[string][]string{}
 	}
+	var added []string
 	for _, p := range dirs {
 		if !slices.Contains(a.chats[id], p) {
 			a.chats[id] = append(a.chats[id], p)
+			added = append(added, p)
+		}
+	}
+	a.mu.Unlock()
+	// why: its ID now, while it is where the chat was told, so a folder moved aside before the next request still has a last ID.
+	for _, p := range added {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			if root, id, err := pinned.Open(real); err == nil {
+				root.Close()
+				a.rememberID(filepath.Clean(p), id)
+			}
 		}
 	}
 }

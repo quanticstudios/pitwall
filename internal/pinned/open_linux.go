@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 )
@@ -95,6 +96,16 @@ func modeOf(mode uint32) os.FileMode {
 	return os.ModeIrregular
 }
 
+// noBirthTimes, set by WithoutBirthTimes, drops every birth time.
+var noBirthTimes atomic.Bool
+
+// WithoutBirthTimes is for other packages' tests: until restore runs,
+// every file system reads as one with no birth time (NFS, many FUSE).
+func WithoutBirthTimes() (restore func()) {
+	noBirthTimes.Store(true)
+	return func() { noBirthTimes.Store(false) }
+}
+
 // birthTimes: an ID here needs the birth time.
 const birthTimes = true
 
@@ -118,7 +129,7 @@ func statID(fd int, name string, flags int) (ID, uint32, error) {
 		return ID{}, 0, &os.PathError{Op: "statx", Path: name, Err: err}
 	}
 	id := ID{Dev: unix.Mkdev(st.Dev_major, st.Dev_minor), Ino: [2]uint64{st.Ino}}
-	if st.Mask&unix.STATX_BTIME != 0 {
+	if st.Mask&unix.STATX_BTIME != 0 && !noBirthTimes.Load() {
 		id.Birth = st.Btime.Sec*1e9 + int64(st.Btime.Nsec)
 	}
 	return id, uint32(st.Mode), nil

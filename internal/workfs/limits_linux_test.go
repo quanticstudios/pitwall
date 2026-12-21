@@ -82,3 +82,28 @@ func TestFSOutOfHandles(t *testing.T) {
 		t.Log("busy seen")
 	}
 }
+
+// TestFSHandlesReleased: 200 failed and 200 cancelled requests of every
+// kind leave the process holding the handles it held before.
+func TestFSHandlesReleased(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	write(t, filepath.Join(dir, "a", "f"), "x")
+	os.Link(filepath.Join(dir, "a", "f"), filepath.Join(dir, "a", "hard"))
+	git(t, dir, "add", ".")
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	before := openFDs(t)
+	for i := range 200 {
+		bad := []string{".git/config", "a/gone", "a/hard", "a/f/x", "NUL"}[i%5]
+		r.List(context.Background(), bad, 0)
+		r.Read(bad)
+		r.Write(context.Background(), bad, "y")
+		r.Search(context.Background(), bad, "x", 0, 0)
+		r.List(done, "a", 0)
+		r.Write(done, "a/new", "y")
+		r.Search(done, "", "x", 0, 0)
+	}
+	if after := openFDs(t); after != before {
+		t.Fatalf("%d handles after the requests, %d before", after, before)
+	}
+}
