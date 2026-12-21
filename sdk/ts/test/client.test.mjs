@@ -14,10 +14,10 @@ class Socket {
     this.closed = true;
     this.onclose({ code, reason });
   }
-  welcome() {
+  welcome(capabilities = ["subscribe", "unsubscribe", "listSessions", "read"]) {
     if (!this.closed && !this.sent.length) this.onopen();
     this.receive({ type: "welcome", protocol: 1, deltaVersion: 1,
-      server: { name: "pitwall", version: "0.6.5" }, capabilities: ["subscribe", "unsubscribe", "listSessions", "read"] });
+      server: { name: "pitwall", version: "0.6.5" }, capabilities });
   }
 }
 globalThis.WebSocket = Socket;
@@ -217,4 +217,85 @@ test("retry delay doubles until welcome, resets and stops on close", async t => 
   client.close();
   t.mock.timers.tick(10000);
   assert.equal(Socket.current, last);
+});
+
+for (const data of ["{", '{"type":1}']) {
+  test("invalid frame rejects pending commands and streams " + data, async () => {
+    const client = await openClient(true);
+    const changes = client.deltas("chat")[Symbol.asyncIterator]();
+    const pending = client.listSessions();
+    const waiting = changes.next();
+    Socket.current.onmessage({ data });
+    const error = { constructor: ConnectionError, message: "Invalid frame" };
+    await Promise.all([assert.rejects(pending, error), assert.rejects(waiting, error)]);
+    assert.ok(Socket.current.closed);
+  });
+}
+
+test("bad reconnect welcome rejects the surviving stream and stops retries", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const client = await openClient(true);
+  const changes = client.deltas("chat")[Symbol.asyncIterator]();
+  const pending = client.listSessions();
+  Socket.current.close(1001);
+  await assert.rejects(pending, { constructor: ConnectionError, code: 1001 });
+  t.mock.timers.tick(100);
+  const replacement = Socket.current;
+  replacement.onopen();
+  await assert.rejects(client.listSessions(), { constructor: ConnectionError, message: "Disconnected" });
+  replacement.receive({ type: "welcome", protocol: 2 });
+  await assert.rejects(changes.next(), { constructor: ConnectionError, message: "Expected protocol 1 welcome" });
+  assert.ok(replacement.closed);
+  t.mock.timers.tick(10000);
+  assert.equal(Socket.current, replacement);
+});
+
+test("late open callbacks never send credentials after replacement or close", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const client = await openClient(true);
+  const original = Socket.current;
+  original.close(1001);
+  t.mock.timers.tick(100);
+  original.onopen();
+  client.close();
+  Socket.current.onopen();
+  assert.equal(original.sent.length, 1);
+  assert.deepEqual(Socket.current.sent, []);
+});
+
+test("late close leaves the replacement socket and its requests active", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const client = await openClient(true);
+  const original = Socket.current;
+  original.close(1001);
+  t.mock.timers.tick(100);
+  const replacement = Socket.current;
+  replacement.welcome();
+  const pending = client.listSessions();
+  original.close(1001);
+  replacement.receive({ type: "result", id: replacement.sent.at(-1).id, ok: true, data: { chats: [] } });
+  assert.deepEqual((await pending).data.chats, []);
+  assert.equal(client.welcome.protocol, 1);
+  t.mock.timers.tick(10000);
+  assert.equal(Socket.current, replacement);
+  client.close();
+});
+
+test("events forwards the filter, yields only events and unsubscribes on return", async () => {
+  const opening = connect(options);
+  const socket = Socket.current;
+  socket.welcome(["subscribeEvents", "unsubscribeEvents"]);
+  const client = await opening;
+  const events = client.events({ session: "main" })[Symbol.asyncIterator]();
+  const subscription = socket.sent.at(-1);
+  assert.equal(subscription.type, "subscribeEvents");
+  assert.equal(subscription.session, "main");
+  socket.receive({ type: "result", id: subscription.id, ok: true });
+  socket.receive({ type: "deltas", sessionId: "chat", deltas: [], seq: 5 });
+  const event = { type: "event", event: "tab.opened", session: "main", at: "2026-12-01T10:00:00Z" };
+  socket.receive(event);
+  assert.deepEqual((await events.next()).value, event);
+  await events.return();
+  assert.equal(socket.sent.at(-1).type, "unsubscribeEvents");
+  client.close();
 });
