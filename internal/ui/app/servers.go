@@ -34,9 +34,15 @@ type srvStops struct {
 }
 
 // serverList is the Servers view of a chat in tab ws.
-func (u *ui) serverList(st *model.State, ws *model.Workspace) panel.ServerList {
+func (u *ui) serverList(st *model.State, ws *model.Workspace, id string) panel.ServerList {
 	remote := curHost() != "" || u.hostOf(ws.ID) != ""
 	l := panel.ServerList{List: st.Servers[ws.ID], Remote: remote && u.remoteDevProxyPort() == 0}
+	if !remote && u.cfg.BrowserPersistentProfile {
+		l.ProfileDir = st.LivePath(*ws)
+		if p := findPane(st, id); p != nil && p.Cwd != "" {
+			l.ProfileDir = p.Cwd
+		}
+	}
 	switch {
 	case u.link().Level < proto.ServersLevel:
 		l.Note = "This tab's pitwall daemon is older than this window and does not list servers. Restart pitwall to update it."

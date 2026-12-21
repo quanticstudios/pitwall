@@ -283,7 +283,7 @@ func Level(used, total int64) MeterLevel {
 		return MeterOK
 	case used*100 >= total*(autoCompactPct-5):
 		return MeterDanger
-	case used*4 >= total*3:
+	case session.ContextWarning(used, total):
 		return MeterWarning
 	}
 	return MeterOK

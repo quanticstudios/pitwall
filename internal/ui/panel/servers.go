@@ -38,7 +38,8 @@ type ServerList struct {
 	Note string
 	// Remote: the servers run on another machine, whose localhost a
 	// browser here does not reach, so they have no Open.
-	Remote bool
+	Remote     bool
+	ProfileDir string // Project folder for captures, empty for a temporary profile.
 }
 
 // ServerAction is a click in the Servers view: Open a URL in the default
@@ -267,7 +268,11 @@ func (t *Transcript) serverRow(gtx layout.Context, d *cdraw, p serverPort) layou
 		})
 	case r.phase == srvIdle && !t.Servers.Remote:
 		btns = append(btns, func(gtx layout.Context) layout.Dimensions {
-			return d.iconButton(gtx, t.click("srv:shot:"+k), icCamera, "Capture to chat: a screenshot and the page's errors")
+			tip := "Capture to chat with a temporary profile"
+			if t.Servers.ProfileDir != "" {
+				tip = "Capture to chat with the project profile. Sign in with pitwall browser open"
+			}
+			return d.iconButton(gtx, t.click("srv:shot:"+k), icCamera, tip)
 		})
 	}
 	switch r.phase {

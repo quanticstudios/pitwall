@@ -224,6 +224,11 @@ func (s *State) IsPopup(pane string) bool {
 	return slices.ContainsFunc(s.Workspaces, func(w Workspace) bool { return w.Popup != nil && w.Popup.Pane == pane })
 }
 
+const (
+	RecapPreparing = "preparing"
+	RecapReady     = "ready"
+)
+
 // Chat is a managed session's summary. The daemon keeps it current; the
 // transcript is fetched with proto.ChatRead, never pushed in State. The
 // JSON keys are the web protocol's session list (docs/web-protocol.md).
@@ -248,7 +253,8 @@ type Chat struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 	// Terminal is the pane of the chat's tab running claude --resume while
 	// the tab shows Claude's own TUI (proto.ChatTerminal), "" in the chat.
-	Terminal string `json:"terminal,omitempty"`
+	Terminal     string `json:"terminal,omitempty"`
+	HandoffRecap string `json:"-"` // preparing, ready or empty
 }
 
 // Lane is a fleet worker's lane and what pitwall did about it: at most

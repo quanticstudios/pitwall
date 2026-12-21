@@ -436,3 +436,8 @@ type ApprovalOption struct {
 	Label string `json:"label"`
 	Kind  string `json:"kind"`
 }
+
+// ContextWarning reports whether the context meter has reached 75%.
+func ContextWarning(used, total int64) bool {
+	return total > 0 && used >= total-total/4
+}

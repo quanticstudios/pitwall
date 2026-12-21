@@ -1,7 +1,5 @@
-// Package devshot loads a page in a headless Chromium-family browser over
-// the Chrome DevTools Protocol and returns a screenshot of it with the
-// errors the page logged while it loaded. Stdlib only: it finds a browser
-// already installed and never downloads one.
+// Package devshot captures pages and console errors over DevTools using an
+// installed Chromium browser. Captures can share a project browser or run headless.
 package devshot
 
 import (
@@ -62,7 +60,6 @@ var (
 // first-run work; a var so tests can add --no-sandbox.
 var flags = []string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
 	"--disable-extensions", "--disable-background-networking", "--disable-sync", "--hide-scrollbars", "--mute-audio",
-	"--password-store=basic", "--use-mock-keychain", // why: a keyring lookup over D-Bus held the first request 25s
 	fmt.Sprintf("--window-size=%d,%d", width, height)}
 
 // findBrowser is the browser Capture starts, "" for none; a var for tests.
@@ -108,11 +105,33 @@ func installed() []string {
 // in it, and returns its screenshot and errors. The browser, its helpers
 // and the profile are gone when it returns, ctx's end included.
 func Capture(ctx context.Context, page string) (Shot, error) {
+	return CaptureProject(ctx, page, "")
+}
+
+// CaptureProject reuses the project folder's profile. An empty folder selects a temporary profile.
+func CaptureProject(ctx context.Context, page, project string) (Shot, error) {
 	ctx, stop := context.WithTimeout(ctx, maxCapture)
 	defer stop()
 	bin := findBrowser()
 	if bin == "" {
 		return Shot{}, ErrNoBrowser
+	}
+	if _, err := os.Stat(project); project != "" && os.IsNotExist(err) {
+		project = "" // a removed worktree has no profile to reuse
+	}
+	if project != "" {
+		dir, lock, err := lockProfile(ctx, project)
+		if err != nil {
+			return Shot{}, err
+		}
+		defer lock.Close()
+		if ws := endpoint(ctx, dir); ws != "" {
+			return withBrowser(ctx, ws, func(c *cdp) (Shot, error) { return c.run(ctx, page, true) })
+		}
+		if err = prepare(dir); err != nil {
+			return Shot{}, err
+		}
+		return headless(ctx, bin, page, dir, true)
 	}
 	dir, err := os.MkdirTemp("", "pitwall-shot-")
 	if err != nil {
@@ -126,6 +145,10 @@ func Capture(ctx context.Context, page string) (Shot, error) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}()
+	return headless(ctx, bin, page, dir, false)
+}
+
+func headless(ctx context.Context, bin, page, dir string, persistent bool) (Shot, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return Shot{}, err
@@ -133,11 +156,12 @@ func Capture(ctx context.Context, page string) (Shot, error) {
 	defer r.Close()
 	bctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(bctx, bin, append(slices.Clone(flags), "--user-data-dir="+dir, "--remote-debugging-port=0", "about:blank")...)
+	args := slices.Clone(flags)
+	cmd := exec.CommandContext(bctx, bin, browserArgs(args, dir, "about:blank")...)
 	childproc.Bound(cmd) // cancel takes its helpers too
 	dieWithParent(cmd)
 	cmd.Stderr = w
-	if socketFits(dir) { // its own temp files go with the profile, even when it is killed
+	if !persistent && socketFits(dir) { // its own temp files go with the profile, even when it is killed
 		cmd.Env = append(os.Environ(), "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
 	}
 	err = cmd.Start()
@@ -158,6 +182,9 @@ func Capture(ctx context.Context, page string) (Shot, error) {
 		}
 		cancel()
 		<-exited
+		if persistent {
+			clearBrowserLock(dir, cmd.Process.Pid)
+		}
 	}()
 	context.AfterFunc(bctx, func() { r.Close() }) // a helper holding stderr open can't block the read
 	br := bufio.NewReader(r)
@@ -222,14 +249,19 @@ type message struct {
 // drive opens a page in the browser whose DevTools endpoint is ws, loads
 // page and shoots it.
 func drive(ctx context.Context, ws, page string) (Shot, error) {
+	return withBrowser(ctx, ws, func(c *cdp) (Shot, error) {
+		shot, err := c.run(ctx, page, false)
+		c.write(ctx, []byte(`{"id":0,"method":"Browser.close"}`))
+		return shot, err
+	})
+}
+
+func withBrowser(ctx context.Context, ws string, fn func(*cdp) (Shot, error)) (Shot, error) {
 	nc, br, err := dialWS(ctx, ws)
 	if err != nil {
 		return Shot{}, err
 	}
 	nc.SetDeadline(time.Time{})
-	defer nc.Close()
-	stop := context.AfterFunc(ctx, func() { nc.Close() })
-	defer stop()
 	c := &cdp{nc: nc, msgs: make(chan []byte, 64)}
 	go func() {
 		for {
@@ -247,20 +279,38 @@ func drive(ctx context.Context, ws, page string) (Shot, error) {
 		for range c.msgs {
 		}
 	}()
-	shot, err := c.run(ctx, page)
-	writeFrame(nc, opText, []byte(`{"id":0,"method":"Browser.close"}`), true)
+	shot, err := fn(c)
 	if ctx.Err() != nil {
 		return Shot{}, ctx.Err()
 	}
 	return shot, err
 }
 
-func (c *cdp) run(ctx context.Context, page string) (Shot, error) {
+func (c *cdp) run(ctx context.Context, page string, shared bool) (Shot, error) {
+	var shown []string
+	if shared {
+		shown = c.shownPages(ctx, nil)
+	}
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
-	if err := c.call(ctx, "Target.createTarget", map[string]any{"url": "about:blank"}, &target); err != nil {
+	if err := c.call(ctx, "Target.createTarget", map[string]any{"url": "about:blank", "background": shared}, &target); err != nil {
 		return Shot{}, err
+	}
+	if shared {
+		defer func() {
+			c.session = ""
+			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			c.call(cleanup, "Target.closeTarget", map[string]string{"targetId": target.TargetID}, nil)
+			// Chromium shows the closed tab's neighbour, so bring back the user's tab.
+			still := c.shownPages(cleanup, shown)
+			for _, id := range shown {
+				if !slices.Contains(still, id) {
+					c.call(cleanup, "Target.activateTarget", map[string]string{"targetId": id}, nil)
+				}
+			}
+		}()
 	}
 	var att struct {
 		SessionID string `json:"sessionId"`
@@ -295,6 +345,15 @@ func (c *cdp) run(ctx context.Context, page string) (Shot, error) {
 	var pic struct {
 		Data string `json:"data"`
 	}
+	if shared { // a visible browser draws no frames for a background tab, so the screenshot would wait forever
+		session := c.session
+		c.session = ""
+		err := c.call(ctx, "Target.activateTarget", map[string]string{"targetId": target.TargetID}, nil)
+		c.session = session
+		if err != nil {
+			return Shot{}, err
+		}
+	}
 	if err := c.call(ctx, "Page.captureScreenshot", map[string]any{"format": "png"}, &pic); err != nil {
 		return Shot{}, err
 	}
@@ -304,6 +363,75 @@ func (c *cdp) run(ctx context.Context, page string) (Shot, error) {
 	}
 	c.shot.PNG = b
 	return c.shot, nil
+}
+
+// shownPages is which of ids, or of all pages when ids is nil, are on
+// screen: DevTools has no flag for a window's front tab, so each page is asked.
+func (c *cdp) shownPages(ctx context.Context, ids []string) []string {
+	session := c.session
+	defer func() { c.session = session }()
+	c.session = ""
+	if ids == nil {
+		var list struct {
+			TargetInfos []struct {
+				TargetID string `json:"targetId"`
+				Type     string `json:"type"`
+			} `json:"targetInfos"`
+		}
+		if c.call(ctx, "Target.getTargets", nil, &list) != nil {
+			return nil
+		}
+		for _, t := range list.TargetInfos {
+			if t.Type == "page" {
+				ids = append(ids, t.TargetID)
+			}
+		}
+	}
+	var shown []string
+	for _, id := range ids {
+		var att struct {
+			SessionID string `json:"sessionId"`
+		}
+		if c.call(ctx, "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true}, &att) != nil {
+			continue
+		}
+		var r struct {
+			Result struct {
+				Value string `json:"value"`
+			} `json:"result"`
+		}
+		c.session = att.SessionID
+		ask, cancel := context.WithTimeout(ctx, 500*time.Millisecond) // a frozen tab never answers
+		err := c.call(ask, "Runtime.evaluate", map[string]any{"expression": "document.visibilityState", "returnByValue": true}, &r)
+		cancel()
+		c.session = ""
+		c.call(ctx, "Target.detachFromTarget", map[string]string{"sessionId": att.SessionID}, nil)
+		if err == nil && r.Result.Value == "visible" {
+			shown = append(shown, id)
+		}
+	}
+	return shown
+}
+
+// Interrupt a blocked write without closing the connection needed by Target.closeTarget.
+func (c *cdp) write(ctx context.Context, b []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		c.nc.SetWriteDeadline(time.Now())
+		close(done)
+	})
+	err := writeFrame(c.nc, opText, b, true)
+	if !stop() {
+		<-done
+		c.nc.SetWriteDeadline(time.Time{})
+		if err != nil {
+			return ctx.Err()
+		}
+	}
+	return err
 }
 
 // call sends method to the page's session, once attached, and decodes
@@ -318,7 +446,7 @@ func (c *cdp) call(ctx context.Context, method string, params, out any) error {
 		m["sessionId"] = c.session
 	}
 	b, _ := json.Marshal(m)
-	if err := writeFrame(c.nc, opText, b, true); err != nil {
+	if err := c.write(ctx, b); err != nil {
 		return err
 	}
 	for {
@@ -334,7 +462,7 @@ func (c *cdp) call(ctx context.Context, method string, params, out any) error {
 				continue
 			}
 			if r.ID != id {
-				c.event(r)
+				c.event(ctx, r)
 				continue
 			}
 			if r.Error != nil {
@@ -366,7 +494,7 @@ func (c *cdp) events(ctx context.Context, d time.Duration, until string) error {
 			if json.Unmarshal(p, &r) != nil {
 				continue
 			}
-			c.event(r)
+			c.event(ctx, r)
 			if until != "" && r.Method == until && r.SessionID == c.session {
 				return nil
 			}
@@ -400,7 +528,7 @@ func (o remoteObject) String() string {
 
 // event notes what went wrong in the page's session, and answers its
 // dialogs.
-func (c *cdp) event(m message) {
+func (c *cdp) event(ctx context.Context, m message) {
 	if m.SessionID != c.session || c.session == "" {
 		return
 	}
@@ -442,7 +570,7 @@ func (c *cdp) event(m message) {
 		}
 		json.Unmarshal(m.Params, &p)
 		b, _ := json.Marshal(map[string]any{"id": c.id.Add(1), "method": "Page.handleJavaScriptDialog", "params": map[string]any{"accept": true}, "sessionId": c.session})
-		writeFrame(c.nc, opText, b, true)
+		c.write(ctx, b)
 		line = "dialog: " + p.Message
 	case "Network.responseReceived":
 		var p struct {

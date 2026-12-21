@@ -429,6 +429,7 @@ func (h chatHub) Compact(ctx context.Context, sessionID, instructions string) (t
 		}
 		if comp, ok := c.drv.(compacter); ok {
 			c.compacting, native = true, comp
+			h.d.chatChanged(c)
 			return
 		}
 		if c.cfg.Provider != model.ProviderClaude {

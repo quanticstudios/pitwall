@@ -2,6 +2,7 @@ package devshot
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
@@ -26,8 +27,15 @@ func browsers(t *testing.T, tmp string) int {
 func TestCaptureDiesWithParent(t *testing.T) {
 	liveBrowser(t)
 	if page := os.Getenv("DEVSHOT_ORPHAN"); page != "" { // the dying pitwall
-		go Capture(context.Background(), page)
-		for range 100 {
+		failed := make(chan error, 1)
+		go func() { _, err := Capture(context.Background(), page); failed <- err }()
+		for range 300 { // a loaded machine can take far longer than 10s to start Chromium
+			select {
+			case err := <-failed:
+				fmt.Println("capture ended before its browser was seen:", err)
+				os.Exit(4)
+			default:
+			}
 			if browsers(t, os.Getenv("TMPDIR")) > 0 {
 				time.Sleep(500 * time.Millisecond) // its helpers start too
 				os.Exit(0)
@@ -42,7 +50,7 @@ func TestCaptureDiesWithParent(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the capture never started a browser: %v\n%s", err, out)
 	}
-	for range 50 {
+	for range 100 {
 		if browsers(t, tmp) == 0 {
 			return
 		}

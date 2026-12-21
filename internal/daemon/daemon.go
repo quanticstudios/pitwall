@@ -194,6 +194,7 @@ type Options struct {
 	AutoSendFailures func() bool
 	Head             func(ctx context.Context, dir string) (string, error)
 	Failures         func(ctx context.Context, dir string) ([]forge.FailedCheck, error)
+	HandoffGit       func(context.Context, string) string // nil skips Git in handoff recaps
 	// SuggestNext reads [chat] suggest_next; nil means off.
 	SuggestNext func() bool
 	// AwaySummary reads [chat] away_summary: a Since you left card asks
@@ -503,6 +504,7 @@ func Defaults() Options {
 		Settle:            func() config.SidebarSettings { s, _ := config.Load(); return s.Sidebar },
 		AutoSendFailures:  func() bool { s, _ := config.Load(); return s.AutoSendFailures },
 		Head:              gitHead,
+		HandoffGit:        handoffGit,
 		Failures:          forge.Failures,
 		Fleet:             func() config.Settings { s, _ := config.Load(); return s },
 		DiffStat:          diffStat,
@@ -3071,17 +3073,26 @@ func (d *Daemon) refreshStats(ctx context.Context, only string) {
 		if w == nil {
 			continue
 		}
+		moved := false
 		if w.Branch != g.branch {
-			w.Branch, changed = g.branch, true
+			w.Branch, moved = g.branch, true
 		}
 		old, had := d.st.Stats[id]
 		switch {
 		case !g.repo && had:
 			delete(d.st.Stats, id)
-			changed = true
+			moved = true
 		case g.stats != nil && (!had || old != *g.stats):
-			d.st.Stats[id], changed = *g.stats, true
+			d.st.Stats[id], moved = *g.stats, true
 		}
+		if c := d.chats[w.Chat]; moved && c != nil {
+			go c.run(func() { // a prepared handoff recap names the old branch and stats
+				if c.warm != nil {
+					d.chatChanged(c)
+				}
+			})
+		}
+		changed = changed || moved
 	}
 	if changed {
 		d.changed()

@@ -196,7 +196,8 @@ type Env struct {
 	Recap        bool
 	// Handoff makes the context meter a button whose popover offers
 	// Continue in fresh thread (proto.ChatHandoff).
-	Handoff bool
+	Handoff      bool
+	HandoffRecap string
 }
 
 type imageRead struct {
@@ -1467,7 +1468,7 @@ func (c *Composer) bar(gtx layout.Context, th *theme.Theme, env Env) layout.Dime
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				var d layout.Dimensions
 				if metered {
-					d = c.meter(gtx, th, used, total)
+					d = c.meter(gtx, th, used, total, env.HandoffRecap)
 				} else if win, ok := meterWindow(env.Snap.Usage); ok {
 					d = c.meterUnknown(gtx, th, win)
 				}
@@ -1615,7 +1616,7 @@ func (c *Composer) pick(gtx layout.Context, th *theme.Theme, b *widget.Clickable
 // used, with its percentage beside it only from MeterWarning (75%) up —
 // yellow at warning, red near the auto-compact point. Under the pointer it
 // shows the tokens, the room left before auto-compact and the window.
-func (c *Composer) meter(gtx layout.Context, th *theme.Theme, used, total int64) layout.Dimensions {
+func (c *Composer) meter(gtx layout.Context, th *theme.Theme, used, total int64, recap string) layout.Dimensions {
 	lvl := Level(used, total)
 	col := th.Muted
 	switch lvl {
@@ -1671,14 +1672,29 @@ func (c *Composer) meter(gtx layout.Context, th *theme.Theme, used, total int64)
 				})
 			})
 		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		kids := []layout.FlexChild{
 			line(medium(th.UIFont), th.Sp(theme.Small), th.Muted, "Context"),
 			line(th.UIFont, th.Sp(theme.Body), th.Fg, Tokens(used)+" of "+Tokens(total)+" tokens, "+itoa(pct)+"%"),
 			line(th.UIFont, th.Sp(theme.Small), th.Muted, room),
 			line(th.UIFont, th.Sp(theme.Small), th.Muted, Tokens(total)+" window"),
-		)
+		}
+		if label := RecapLabel(recap); lvl != MeterOK && label != "" {
+			kids = append(kids, line(th.UIFont, th.Sp(theme.Small), th.Muted, label))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 	})
 	return d
+}
+
+// RecapLabel describes the background recap in the meter and handoff dialog.
+func RecapLabel(status string) string {
+	switch status {
+	case model.RecapPreparing:
+		return "Preparing handoff recap…"
+	case model.RecapReady:
+		return "Handoff recap ready"
+	}
+	return ""
 }
 
 // meterMenu is the context meter's popover: the reading its hover card
@@ -1696,7 +1712,11 @@ func (c *Composer) meterMenu(gtx layout.Context, th *theme.Theme, env Env) layou
 	col := th.Fg
 	if used, total, ok := Meter(env.Snap.Usage); ok {
 		kids = append(kids, line(th.UIFont, th.Sp(theme.Body), th.Fg, Tokens(used)+" of "+Tokens(total)+" tokens, "+itoa(Percent(used, total))+"%"))
-		switch Level(used, total) {
+		level := Level(used, total)
+		if label := RecapLabel(env.HandoffRecap); level != MeterOK && label != "" {
+			kids = append(kids, line(th.UIFont, th.Sp(theme.Small), th.Muted, label))
+		}
+		switch level {
 		case MeterWarning:
 			col = th.Readable(th.Yellow, th.SurfaceElevated)
 		case MeterDanger:

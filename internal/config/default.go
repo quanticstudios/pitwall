@@ -40,6 +40,7 @@ func defaults() Config {
 	c.Chat = defaultChat()
 	c.Remote = defaultRemote()
 	c.Web = defaultWeb()
+	c.Browser.PersistentProfile = &on
 	c.DevProxy = defaultDevProxy()
 	c.Notify = defaultNotifications()
 	none := 0.0

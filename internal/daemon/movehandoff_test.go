@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,6 +45,7 @@ func moveDaemon(t *testing.T, spy *spyProvider) (*Daemon, *fakes) {
 	t.Helper()
 	f := &fakes{statsCalls: map[string]int{}}
 	o := f.options()
+	o.HandoffGit = handoffGit
 	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: spy, model.ProviderCodex: spy}
 	o.RepoRoot, o.AddWorktree, o.RemoveWorktree, o.Branch = gitstat.RepoRoot, gitstat.AddWorktree, gitstat.RemoveWorktree, gitBranch
 	return newDaemon(t, o), f
@@ -469,4 +472,210 @@ func TestMoveRefusesStalePreview(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandoffWarmup(t *testing.T) {
+	p := &stubProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	release := make(chan struct{})
+	o.HandoffGit = func(ctx context.Context, _ string) string {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return ""
+	}
+	d := newDaemon(t, o)
+	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	driver := p.driver(t)
+	usage := func(n int64) {
+		driver.event(session.Event{Type: session.EventUsage, ContextTokens: &n, MaxTokens: new(int64(100))})
+	}
+	usage(74)
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "idle", func() bool { return chatSummary(d, id).State == session.StateReady })
+	if got := chatSummary(d, id).HandoffRecap; got != "" {
+		t.Fatalf("at 74%%: %q", got)
+	}
+	usage(75)
+	waitUntil(t, "preparing", func() bool { return chatSummary(d, id).HandoffRecap == "preparing" })
+	data, err := json.Marshal(chatSummary(d, id))
+	close(release)
+	if err != nil || strings.Contains(string(data), "handoffRecap") {
+		t.Fatalf("web chat: %s, %v", data, err)
+	}
+	waitUntil(t, "ready", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+	if r := chatDo(t, d, proto.ChatSend{Chat: id, Text: "second"}); r.Code != "" {
+		t.Fatal(r)
+	}
+	if got := chatSummary(d, id).HandoffRecap; got != "" {
+		t.Fatalf("new turn: %q", got)
+	}
+}
+
+func TestHandoffReusesRecap(t *testing.T) {
+	p := &stubProvider{}
+	spy := &spyProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p, model.ProviderCodex: spy}
+	var calls atomic.Int32
+	dir := t.TempDir()
+	o.HandoffGit = func(_ context.Context, cwd string) string {
+		if cwd != dir {
+			t.Errorf("git dir %q, want %q", cwd, dir)
+		}
+		return fmt.Sprintf("HEAD: %d\n", calls.Add(1))
+	}
+	d := newDaemon(t, o)
+	id := chatDo(t, d, proto.ChatNew{Dir: dir, Prompt: "first"}).Chat
+	c, err := d.chat(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.do(func() { c.cfg.Cwd = "" })
+	driver := p.driver(t)
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "ready", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+	handoff := func(provider model.Provider, want string) {
+		t.Helper()
+		r := chatDo(t, d, proto.ChatHandoff{Chat: id, Provider: provider})
+		if r.Code != "" {
+			t.Fatal(r)
+		}
+		msg := strings.Join(chatItems(t, d, r.Chat), "\n")
+		if !strings.Contains(msg, want) {
+			t.Fatalf("want %q in %q", want, msg)
+		}
+	}
+	handoff("", "HEAD: 1")
+	handoff(model.ProviderCodex, "HEAD: 1")
+	if calls.Load() != 1 {
+		t.Fatalf("built %d recaps", calls.Load())
+	}
+	ws := chatSummary(d, id).WorkspaceID
+	d.mu.Lock()
+	d.workspace(ws).Branch = "new-branch"
+	d.mu.Unlock()
+	handoff(model.ProviderCodex, "Branch: new-branch\nHEAD: 2")
+	if r := chatDo(t, d, proto.ChatSend{Chat: id, Text: "second"}); r.Code != "" {
+		t.Fatal(r)
+	}
+	handoff(model.ProviderCodex, "- second")
+	if calls.Load() != 3 {
+		t.Fatal("missing on-demand recap")
+	}
+}
+
+func TestHandoffCancelsGit(t *testing.T) {
+	p := &stubProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	started := make(chan context.Context, 2)
+	o.HandoffGit = func(ctx context.Context, _ string) string {
+		started <- ctx
+		<-ctx.Done()
+		return "cancelled"
+	}
+	d := newDaemon(t, o)
+	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	driver := p.driver(t)
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	for _, m := range []any{proto.ChatSend{Chat: id, Text: "second"}, proto.ChatArchive{Chat: id}} {
+		driver.end(session.TurnCompleted)
+		select {
+		case ctx := <-started:
+			if r := chatDo(t, d, m); r.Code != "" {
+				t.Fatal(r)
+			}
+			waitUntil(t, "cancelled Git", func() bool { return ctx.Err() != nil })
+		case <-time.After(5 * time.Second):
+			t.Fatal("Git never started")
+		}
+	}
+}
+
+func TestHandoffNativeCompact(t *testing.T) {
+	p := &fullCapProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	d := newDaemon(t, o)
+	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	p.mu.Lock()
+	driver := p.drivers[0]
+	p.mu.Unlock()
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "ready", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+	started, finished := make(chan struct{}), make(chan struct{})
+	driver.mu.Lock()
+	driver.compactStart, driver.compactDone = started, finished
+	driver.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := (chatHub{d}).Compact(t.Context(), id, "")
+		done <- err
+	}()
+	select {
+	case <-started:
+		if got := chatSummary(d, id).HandoffRecap; got != "" {
+			t.Errorf("during compaction: %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		close(finished)
+		t.Fatal("compaction did not start")
+	}
+	close(finished)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "ready after compact", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+}
+
+func TestHandoffWarmupAfterRestart(t *testing.T) {
+	root := t.TempDir()
+	f := &fakes{statsCalls: map[string]int{}}
+	p := &stubProvider{}
+	opts := func(o *Options) {
+		o.Chats = root
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	}
+	d, _, stop := runDaemon(t, f, opts)
+	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	driver := p.driver(t)
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "idle", func() bool { return chatSummary(d, id).HandoffRecap != "" })
+	stop()
+	d, _, stop = runDaemon(t, f, opts)
+	defer stop()
+	if got := chatSummary(d, id); got.ID != id || got.HandoffRecap != "" {
+		t.Fatalf("before read: %+v", got)
+	}
+	chatItems(t, d, id)
+	waitUntil(t, "ready after read", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+}
+
+func TestHandoffWarmupFollowsGit(t *testing.T) {
+	p := &stubProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	var calls atomic.Int32
+	o.HandoffGit = func(context.Context, string) string { calls.Add(1); return "" }
+	d := newDaemon(t, o)
+	dir := filepath.Join(t.TempDir(), "repo") // the fake stats answer for paths ending in repo
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	id := chatDo(t, d, proto.ChatNew{Dir: dir, Prompt: "first"}).Chat
+	driver := p.driver(t)
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "ready", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+	before := calls.Load()
+	d.refreshStats(t.Context(), chatSummary(d, id).WorkspaceID) // the fake's stats change on every read
+	waitUntil(t, "rebuilt after Git changed", func() bool {
+		return calls.Load() > before && chatSummary(d, id).HandoffRecap == "ready"
+	})
 }
