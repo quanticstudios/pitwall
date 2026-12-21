@@ -1,4 +1,4 @@
-18.152
+18.153
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -8,7 +8,7 @@ model.Activity{PaneID string; WorkspaceID string; Provider model.Provider; Sessi
 model.AgentFace{Name string; Title string; Color string; Glyph string; Avatar string}
 model.Away{Chat string; Since time.Time; At time.Time; Replies int; Turns int; Edited []string; EditedN int; Commands int; Failed string; Tests string; Item string; Seq int64; Status string; Needs string; Asking bool}
 model.BranchStats{Additions int; Deletions int; MergeStatus model.MergeStatus; Ahead int; Behind int; Base string; Compare string; DefaultBranch string; Pushed bool}
-model.Chat{ID string; WorkspaceID string; Provider model.Provider; Model string; Effort string; Mode string; Title string; RecentPrompt string; Pinned bool; State string; Pending int; Queued int; QueueHeld string; Turns int; Seq int64; UpdatedAt time.Time; Terminal string}
+model.Chat{ID string; WorkspaceID string; Provider model.Provider; Model string; Effort string; Mode string; Title string; RecentPrompt string; Pinned bool; State string; Pending int; Queued int; QueueHeld string; Turns int; Seq int64; UpdatedAt time.Time; Terminal string; HandoffRecap string}
 model.ChatQueue{N int; Held string}
 model.Check{Name string; State model.CheckState; Status string; URL string; Workflow string; Started time.Time; Finished time.Time}
 model.Clipboard{Seq uint64; Text string}

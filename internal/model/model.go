@@ -248,7 +248,8 @@ type Chat struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 	// Terminal is the pane of the chat's tab running claude --resume while
 	// the tab shows Claude's own TUI (proto.ChatTerminal), "" in the chat.
-	Terminal string `json:"terminal,omitempty"`
+	Terminal     string `json:"terminal,omitempty"`
+	HandoffRecap string `json:"handoffRecap,omitempty"` // preparing, ready or empty
 }
 
 // Lane is a fleet worker's lane and what pitwall did about it: at most

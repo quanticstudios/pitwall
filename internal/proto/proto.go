@@ -397,7 +397,9 @@ const Version = 18
 // Level 152 added ChatApprove.Option: answer a prompt with one of its
 // session.Approval.Options. A client needs no level check, since only a
 // daemon at this level fills Approval.Options.
-const Level = 152
+//
+// Level 153 added model.Chat.HandoffRecap.
+const Level = 153
 
 // TrustLevel added AllowWebAccess.
 const TrustLevel = 151

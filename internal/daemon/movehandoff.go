@@ -299,11 +299,17 @@ func (d *Daemon) chatHandoff(ctx context.Context, m proto.ChatHandoff) proto.Cha
 // handoff is chatHandoff before its result names the source.
 func (d *Daemon) handoff(ctx context.Context, m proto.ChatHandoff) proto.ChatResult {
 	var body, dir, ws string
+	cached := false
 	var from model.Provider
 	var n proto.ChatNew
 	if c, err := d.chat(m.Chat); err == nil {
 		if !c.do(func() {
-			body, dir, ws, from = recapBody(c.snap), c.cfg.Cwd, c.cfg.Workspace, c.cfg.Provider
+			dir, ws, from = c.cfg.Cwd, c.cfg.Workspace, c.cfg.Provider
+			if w := c.warm; w != nil && w.status == "ready" && w.revision == c.snap.Revision && w.dir == dir {
+				body, cached = w.body, true
+			} else {
+				body = recapBody(c.snap)
+			}
 			n = proto.ChatNew{Model: c.cfg.Model, Effort: c.cfg.Effort, Mode: c.cfg.Mode, Profile: c.cfg.Profile}
 		}) {
 			return chatResult(m.Chat, "", "", chatError{"not-found", "chat " + m.Chat + " is closed"})
@@ -339,7 +345,10 @@ func (d *Daemon) handoff(ctx context.Context, m proto.ChatHandoff) proto.ChatRes
 	}
 	d.mu.Unlock()
 	n.Dir = dir
-	n.Prompt = handoffRecap(ctx, title, from, branch, dir, body)
+	if git := d.o.HandoffGit; !cached && git != nil {
+		body = git(ctx, dir) + body
+	}
+	n.Prompt = handoffRecap(title, from, branch, body)
 	r := d.chatCreate(ctx, n, nil)
 	if r.Code != "" {
 		r.Chat = m.Chat // a refusal names the source, whose composer shows it
@@ -349,7 +358,7 @@ func (d *Daemon) handoff(ctx context.Context, m proto.ChatHandoff) proto.ChatRes
 
 // handoffRecap is a new chat's first message: the recap body of the chat
 // it continues, with where the work stands in git.
-func handoffRecap(ctx context.Context, title string, from model.Provider, branch, dir, body string) string {
+func handoffRecap(title string, from model.Provider, branch, body string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Handoff: %s\n\n", cmp.Or(title, "an earlier chat"))
 	fmt.Fprintf(&b, "This continues an earlier %s chat. pitwall wrote the recap below from its transcript, with no model call. "+
@@ -357,6 +366,12 @@ func handoffRecap(ctx context.Context, title string, from model.Provider, branch
 	if branch != "" {
 		fmt.Fprintf(&b, "Branch: %s\n", branch)
 	}
+	b.WriteString(body)
+	return b.String()
+}
+
+func handoffGit(ctx context.Context, dir string) string {
+	var b strings.Builder
 	if dir != "" {
 		if head, err := gitstat.Head(ctx, dir); err == nil {
 			fmt.Fprintf(&b, "HEAD: %.12s\n", head)
@@ -372,6 +387,6 @@ func handoffRecap(ctx context.Context, title string, from model.Provider, branch
 			}
 		}
 	}
-	b.WriteString(body)
+
 	return b.String()
 }
