@@ -86,7 +86,8 @@ func serveRepo(t *testing.T, user, password string) *httptest.Server {
 	return hs
 }
 
-// trustServer makes git trust hs's test certificate.
+// trustServer makes git trust hs's test certificate, and on Windows keeps
+// the checkout's line endings as the repo has them.
 func trustServer(t *testing.T, hs *httptest.Server) {
 	t.Helper()
 	ca := filepath.Join(t.TempDir(), "ca.pem")
@@ -97,9 +98,13 @@ func trustServer(t *testing.T, hs *httptest.Server) {
 	if runtime.GOOS == "windows" {
 		// why: Git for Windows defaults to schannel, which trusts only the
 		// Windows store and ignores the CA file; OpenSSL reads it.
-		t.Setenv("GIT_CONFIG_COUNT", "1")
 		t.Setenv("GIT_CONFIG_KEY_0", "http.sslBackend")
 		t.Setenv("GIT_CONFIG_VALUE_0", "openssl")
+		// why: the runner's git sets core.autocrlf=true, a person's own
+		// choice that a clone honours, so the test turns it off for itself.
+		t.Setenv("GIT_CONFIG_KEY_1", "core.autocrlf")
+		t.Setenv("GIT_CONFIG_VALUE_1", "false")
+		t.Setenv("GIT_CONFIG_COUNT", "2")
 	}
 }
 
