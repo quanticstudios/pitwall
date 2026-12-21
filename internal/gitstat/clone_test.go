@@ -94,6 +94,13 @@ func trustServer(t *testing.T, hs *httptest.Server) {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_SSL_CAINFO", ca)
+	if runtime.GOOS == "windows" {
+		// why: Git for Windows defaults to schannel, which trusts only the
+		// Windows store and ignores the CA file; OpenSSL reads it.
+		t.Setenv("GIT_CONFIG_COUNT", "1")
+		t.Setenv("GIT_CONFIG_KEY_0", "http.sslBackend")
+		t.Setenv("GIT_CONFIG_VALUE_0", "openssl")
+	}
 }
 
 // TestClone, TestCloneHTTPSLocal in clone.md: a clone from a local git
@@ -146,6 +153,9 @@ func TestCloneCommand(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", u, err)
 		}
+		// why: on Windows the unrun command holds the folder's path open,
+		// which fails TempDir's removal.
+		t.Cleanup(cmd.Close)
 		args := strings.Join(cmd.Args, " ")
 		transport, other := "ssh", "https"
 		if strings.HasPrefix(strings.ToLower(u), "https:") {
