@@ -358,6 +358,21 @@ have no gating job yet, so there it answers `unsupported` and stays out of
 - The bundle streams through the capped writer; there is no bundle file.
 - `core.safecrlf` is not applied: where git add would stop on an
   irreversible conversion, the export converts.
+- After the Codex review of the build: every git runs with
+  `GIT_NO_LAZY_FETCH=1`, so a promisor remote added after the runner's
+  config scan cannot start a fetch; a failing git's output goes to the
+  daemon's log, not the client, since it can quote files git read; a repo
+  with `objects/info/alternates` answers `unsupported`, checked through
+  the common dir's handle before any git runs (a file planted after that
+  check is the same window as README A1); and each git's output is read
+  up to 64 MiB, past which the export answers `tooLarge`.
+- Kept as designed, against two review findings: the end-of-line rule and
+  `core.filemode=false` read HEAD's entry, not the real index's, so a
+  change staged and then edited again can come out as git would store it
+  from HEAD; and a file whose bytes equal HEAD's blob is not converted
+  again, as `git add -A` leaves a file whose stat data is clean, though
+  git would renormalize one that was rewritten with the same bytes after
+  a `text` attribute was added.
 - Not built: `TestExportRoundTrip`, `TestExportCaseCollision` (each needs
   the macOS or Windows job), `TestExportPinned` (the tab's walk is
   `webTrust`'s, tested in step 1), `TestHandoffProviders`, and a reader of

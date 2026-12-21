@@ -11,13 +11,16 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"log"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/pinned"
 )
 
@@ -132,6 +135,13 @@ func (x *exporter) close() {
 
 func (x *exporter) export(limit int) (Handoff, error) {
 	h := Handoff{Format: HandoffFormat, Capture: "per-file"}
+	// why: before any git, which would read the files checkState refuses.
+	if err := x.r.Check(x.root); err != nil {
+		return h, err
+	}
+	if err := x.checkState(); err != nil {
+		return h, err
+	}
 	head, err := x.out(nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil {
 		if exitCode(err) == 1 && x.ctx.Err() == nil {
@@ -145,9 +155,6 @@ func (x *exporter) export(limit int) (Handoff, error) {
 	}
 	if x.of = h.ObjectFormat; x.of != "sha1" && x.of != "sha256" {
 		return h, refuse("unsupported", "pitwall does not export a repo with object format %s", x.of)
-	}
-	if err := x.checkState(); err != nil {
-		return h, err
 	}
 	if u, err := x.out(nil, "ls-files", "-u", "-z"); err != nil {
 		return h, err
@@ -231,6 +238,17 @@ func (x *exporter) checkState() error {
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+	}
+	cd, _, err := pinned.Open(x.r.CommonDir)
+	if err != nil {
+		return err
+	}
+	defer cd.Close()
+	// why: git reads alternates wherever a link there leads and quotes its lines; the agent can write the file.
+	if _, err := cd.Lstat(filepath.Join("objects", "info", "alternates")); err == nil {
+		return refuse("unsupported", "the repo borrows objects from another (objects/info/alternates): pitwall does not export it")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	// why: git opens the index by path and waits on a FIFO; checked here so the export answers at once (a swap after this only makes git wait until the client leaves).
 	if fi, err := gd.Lstat("index"); err == nil && !fi.Mode().IsRegular() {
@@ -672,20 +690,28 @@ func removeTemp(tmp string) {
 	parent.RemoveAll(filepath.Base(tmp))
 }
 
+// exportEnv is added to every git the export starts: no lock files, and
+// no lazy fetch, which a promisor remote the agent added after the
+// runner's config scan would answer with a program of its own.
+var exportEnv = []string{"GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1"}
+
 // run runs git with args through PinnedGit, env added, in and out its
-// standard input and output.
+// standard input and output. What git prints on a failure goes to the
+// daemon's log, not to the client: it can quote files git read.
 func (x *exporter) run(ctx context.Context, env []string, in io.Reader, out io.Writer, args ...string) error {
 	cmd := PinnedGit(ctx, x.root, x.r, args...)
-	cmd.Env = append(append(cmd.Env, "GIT_OPTIONAL_LOCKS=0"), env...)
+	cmd.Env = append(append(cmd.Env, exportEnv...), env...)
 	var stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, &limited{w: &stderr, n: 4 << 10}
-	if err := cmd.Run(); err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return fmt.Errorf("git %s: %s: %w", args[0], msg, err)
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" && ctx.Err() == nil {
+			log.Printf("handoff: git %s: %s", args[0], logs.Redact(msg))
 		}
-		return err
+		return fmt.Errorf("git %s failed: %w", args[0], err)
 	}
-	return nil
+	return err
 }
 
 // out is git's standard output, trimmed; in feeds its input.
@@ -694,10 +720,20 @@ func (x *exporter) out(in io.Reader, args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), err
 }
 
+// maxListing bounds what one git's standard output may hold: the names
+// of a repo and their attributes take memory the 8 MiB limit does not
+// count.
+var maxListing = 64 << 20
+
 func (x *exporter) outBytes(env []string, in io.Reader, args ...string) ([]byte, error) {
-	var out bytes.Buffer
-	err := x.run(x.ctx, env, in, &out, args...)
-	return out.Bytes(), err
+	ctx, cancel := context.WithCancel(x.ctx)
+	defer cancel()
+	w := &capped{limit: maxListing, cancel: cancel}
+	err := x.run(ctx, env, in, w, args...)
+	if w.full {
+		return nil, refuse("tooLarge", "git %s lists more than %d MiB, more names than pitwall exports", args[0], maxListing>>20)
+	}
+	return w.buf, err
 }
 
 // stream is git's standard output, at most limit bytes: past them it

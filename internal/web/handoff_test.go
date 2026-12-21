@@ -30,6 +30,8 @@ func (f *fakeHandoff) WorktreeCommand(_ context.Context, typ string, _ WorktreeR
 // on an OS not cleared for it, whatever the token, without reaching the
 // daemon.
 func TestHandoffScope(t *testing.T) {
+	cleared := handoffCleared.Load()
+	t.Cleanup(func() { handoffCleared.Store(cleared) })
 	g, s, hs := gitServer(t)
 	f := &fakeHandoff{fakeGit: g}
 	s.Chats, s.GitWrite = f, fixed(gitToken)
@@ -39,17 +41,15 @@ func TestHandoffScope(t *testing.T) {
 		c.send(t, hi(token, Protocol))
 		caps = c.json(t)["capabilities"].([]any)
 		c.send(t, map[string]any{"type": "exportHandoff", "id": "1", "sessionId": "chat-1"})
-		return caps, expectResult(t, &v, c, "1", token == gitToken && handoffCleared)
+		return caps, expectResult(t, &v, c, "1", token == gitToken && handoffCleared.Load())
 	}
-	if caps, m := call(goodToken); slices.Contains(caps, any("exportHandoff")) || m["code"] != map[bool]string{true: "refused", false: "unsupported"}[handoffCleared] {
+	if caps, m := call(goodToken); slices.Contains(caps, any("exportHandoff")) || m["code"] != map[bool]string{true: "refused", false: "unsupported"}[cleared] {
 		t.Fatalf("plain token: %v %v", caps, m)
 	}
-	if caps, _ := call(gitToken); slices.Contains(caps, any("exportHandoff")) != handoffCleared {
-		t.Fatalf("git.write token on %v: capabilities %v", handoffCleared, caps)
+	if caps, _ := call(gitToken); slices.Contains(caps, any("exportHandoff")) != cleared {
+		t.Fatalf("git.write token on %v: capabilities %v", cleared, caps)
 	}
-	cleared := handoffCleared
-	handoffCleared = false
-	t.Cleanup(func() { handoffCleared = cleared })
+	handoffCleared.Store(false)
 	if caps, m := call(gitToken); slices.Contains(caps, any("exportHandoff")) || m["code"] != "unsupported" {
 		t.Fatalf("an OS not cleared: %v %v", caps, m)
 	}

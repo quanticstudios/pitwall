@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -619,5 +620,46 @@ func TestExportEmbeddedRepo(t *testing.T) {
 	h := mustExport(t, dir)
 	if !slices.Contains(h.Skipped, "inner/") || bytes.Contains(h.Patch, []byte("inner")) || !bytes.Contains(h.Patch, []byte("+two")) {
 		t.Fatalf("skipped %v, patch:\n%s", h.Skipped, h.Patch)
+	}
+}
+
+// TestExportAlternatesRefused: a repo that borrows objects through
+// objects/info/alternates, which git would read wherever a link there
+// leads, is refused, and no line of the file reaches the answer.
+func TestExportAlternatesRefused(t *testing.T) {
+	_, dir := exportRepo(t, map[string]string{"a.txt": "one\n"})
+	secret := filepath.Join(t.TempDir(), "secret")
+	os.WriteFile(secret, []byte("SECRET-LINE\n"), 0o600)
+	os.Symlink(secret, filepath.Join(dir, ".git", "objects", "info", "alternates"))
+	_, err := export(t, dir, 8<<20)
+	if codeOf(err) != "unsupported" || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("export with alternates = %v, want unsupported", err)
+	}
+}
+
+// TestExportHidesGitErrors: what git prints on a failure, which can quote
+// files it read, never reaches the error the client gets.
+func TestExportHidesGitErrors(t *testing.T) {
+	_, dir := exportRepo(t, map[string]string{"a.txt": "one\n"})
+	top, r := pinnedRepo(t, dir)
+	x := &exporter{ctx: context.Background(), root: top, r: r}
+	err := x.run(x.ctx, nil, nil, io.Discard, "rev-parse", "--verify", "SECRET-REF")
+	if err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("a failing git = %v, want an error without its output", err)
+	}
+}
+
+// TestExportListingBounded: git's listings are read up to a bound, past
+// which the export answers tooLarge instead of growing without end.
+func TestExportListingBounded(t *testing.T) {
+	_, dir := exportRepo(t, map[string]string{"a.txt": "one\n"})
+	for i := range 50 {
+		put(t, dir, "many/"+strings.Repeat("n", 100)+strconv.Itoa(i), "")
+	}
+	old := maxListing
+	maxListing = 1 << 10
+	t.Cleanup(func() { maxListing = old })
+	if _, err := export(t, dir, 8<<20); codeOf(err) != "tooLarge" {
+		t.Fatalf("export past the listing bound = %v, want tooLarge", err)
 	}
 }

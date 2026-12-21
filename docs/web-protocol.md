@@ -2605,9 +2605,12 @@ answers `unsupported` and is not in `capabilities`.
 | `refused` | no `git.write` scope; the chat is archived, imported, or its tab is not trusted for web access; the repo's git folder is not the one the tab was trusted with; a changed file has a second hard link |
 | `busy` | a turn is running |
 | `invalid` | the repo has no commits; its index is not a regular file |
-| `unsupported` | not Linux; a merge, rebase, cherry-pick, revert or bisect in progress, or unmerged files; a shallow repo with no base; a changed file whose attributes ask for a `filter`, `ident` or `working-tree-encoding`, named in the message; two names that are one file |
+| `unsupported` | not Linux; a merge, rebase, cherry-pick, revert or bisect in progress, or unmerged files; a shallow repo with no base; a repo that borrows objects through `objects/info/alternates`; a changed file whose attributes ask for a `filter`, `ident` or `working-tree-encoding`, named in the message; two names that are one file |
 | `conflict` | HEAD moved during the export; a file or folder changed while pitwall read it, named; the git folder changed while git ran |
-| `tooLarge` | the bundle and patch, or the changed files read for them, pass 8 MiB; with no base, the message says to push the branch first |
+| `tooLarge` | the bundle and patch, or the changed files read for them, pass 8 MiB; with no base, the message says to push the branch first; git's list of names passes 64 MiB |
+
+A failing git's own output stays in the daemon's log: it can quote files
+git read.
 
 ```json
 {"type": "applyHandoff", "id": "w15", "dir": "/home/me/src/app"}

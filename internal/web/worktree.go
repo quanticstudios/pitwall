@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"sync/atomic"
 )
 
 // WorktreeControls is implemented by a Chats that manages chats' worktrees,
@@ -73,14 +74,16 @@ var handoffCommands = []string{"exportHandoff"}
 
 // handoffCleared: exportHandoff is served on the operating systems whose
 // row of docs/designs/eng-3894/handoff.md passes in a gating job. Only
-// Linux's does so far.
-var handoffCleared = runtime.GOOS == "linux"
+// Linux's does so far. Atomic so a test can turn it off.
+var handoffCleared atomic.Bool
+
+func init() { handoffCleared.Store(runtime.GOOS == "linux") }
 
 const handoffOS = "pitwall exports handoffs only on Linux so far: its tests have not yet passed in a gating job on " + runtime.GOOS
 
 // handoffCapabilities are the handoff commands c may send.
 func (s *Server) handoffCapabilities(c *conn) []string {
-	if _, ok := s.Chats.(WorktreeControls); ok && handoffCleared && c.gitWrite {
+	if _, ok := s.Chats.(WorktreeControls); ok && handoffCleared.Load() && c.gitWrite {
 		return handoffCommands
 	}
 	return nil
@@ -112,7 +115,7 @@ func (s *Server) worktreeCommand(c *conn, typ, id string, msg []byte) bool {
 	}
 	if available && slices.Contains(handoffCommands, typ) {
 		switch {
-		case !handoffCleared:
+		case !handoffCleared.Load():
 			c.reply(result(id, "unsupported", handoffOS))
 			return true
 		case !c.gitWrite:
