@@ -53,6 +53,7 @@ type conn struct {
 	name               string // hello's client.name
 	allProviders       bool   // hello.capabilities includes "allProviders"
 	sidebar            bool   // hello.capabilities includes "sidebarState"
+	refs               bool   // and "refsChanged"
 	nc                 net.Conn
 	br                 *bufio.Reader
 	lines              bool // JSON lines on the daemon's socket, not WebSocket (lines.go)

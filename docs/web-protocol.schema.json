@@ -459,6 +459,9 @@
           "$ref": "#/$defs/machineLoadChanged"
         },
         {
+          "$ref": "#/$defs/refsChanged"
+        },
+        {
           "$ref": "#/$defs/gitCloneProgress"
         }
       ]
@@ -488,7 +491,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Optional client capabilities, each ignored when the server does not know it. Include \"allProviders\" to receive and operate on chats for providers beyond claude, codex, and antigravity, and \"richChecks\" for each check's detail in the session list."
+          "description": "Optional client capabilities, each ignored when the server does not know it. Include \"allProviders\" to receive and operate on chats for providers beyond claude, codex, and antigravity, \"richChecks\" for each check's detail in the session list, and \"refsChanged\" with \"sidebarState\" for refsChanged pushes."
         },
         "client": {
           "type": "object",
@@ -8842,6 +8845,27 @@
               "type": "null"
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "refsChanged": {
+      "description": "A branch in the chat's repo was made, deleted or moved, or a checkout switched: re-read the refs. Sent to clients whose hello has sidebarState and refsChanged.",
+      "type": "object",
+      "required": [
+        "type",
+        "sessionId",
+        "workspaceId"
+      ],
+      "properties": {
+        "type": {
+          "const": "refsChanged"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
         }
       },
       "additionalProperties": false

@@ -264,6 +264,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	c.allProviders = slices.Contains(h.Capabilities, "allProviders")
 	c.extendedChatFrames = h.ExtendedChatFrames
 	c.sidebar = slices.Contains(h.Capabilities, sidebarCapability)
+	c.refs = slices.Contains(h.Capabilities, refsCapability)
 	if !c.lines && pongWait > 0 {
 		c.readTimeout = pongWait
 		c.nc.SetReadDeadline(time.Now().Add(pongWait))
@@ -273,6 +274,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	caps := s.capabilities(c.lines)
 	if _, ok := s.Chats.(Sidebar); ok && c.sidebar {
 		caps = append(caps, sidebarCommands...)
+		caps = append(caps, refsCapability)
 	}
 	caps = append(caps, s.worktreeWriteCapabilities(c)...)
 	err = s.send(c, map[string]any{

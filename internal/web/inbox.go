@@ -13,6 +13,9 @@ import (
 
 const sidebarCapability = "sidebarState"
 
+// refsCapability, with sidebarState, asks for refsChanged pushes.
+const refsCapability = "refsChanged"
+
 var sidebarCommands = []string{"setInbox", "moveSession", "moveGroup", "markRead", "listSettled", "dismissNotice", "machineLoad"}
 
 // Sidebar is the optional live chat sidebar and host telemetry interface.
@@ -27,6 +30,7 @@ type SidebarState struct {
 	Entries    map[string]SidebarEntry // by chat ID
 	Activities []model.Activity        // eligible managed chat notifications
 	Notice     *SidebarNotice
+	Refs       map[string]uint64 // by chat ID: advances when a ref in the chat's repo changes
 }
 
 type SidebarEntry struct {
@@ -243,6 +247,8 @@ func (s *Server) sidebarEntries(chats []model.Chat, metadata map[string]SidebarE
 // sidebarFeed holds the last notice and load sent, and the per-connection
 // activity notification history. Only the writer uses it.
 type sidebarFeed struct {
+	refsOn        bool              // the client asked for refsChanged
+	refs          map[string]uint64 // by visible chat ID, the Refs last seen
 	notice        *SidebarNotice
 	load          *MachineLoad
 	notifications model.Notifications
@@ -262,11 +268,19 @@ func (f *sidebarFeed) frames(state SidebarState, load *MachineLoad, visible []mo
 	}
 	if full {
 		f.notifications = model.Notifications{}
+		f.refs = nil
 	}
 	ids := make(map[string]bool, len(visible))
+	refs := make(map[string]uint64, len(visible))
 	for _, ch := range visible {
 		ids[ch.ID] = true
+		refs[ch.ID] = state.Refs[ch.ID]
+		// A chat new to this client has nothing to re-read yet.
+		if last, seen := f.refs[ch.ID]; f.refsOn && seen && last != refs[ch.ID] {
+			frames = append(frames, mustJSON(map[string]any{"type": "refsChanged", "sessionId": ch.ID, "workspaceId": ch.WorkspaceID}))
+		}
 	}
+	f.refs = refs
 	activities := slices.DeleteFunc(state.Activities, func(a model.Activity) bool { return !ids[a.PaneID] })
 	var notifications []model.Activity
 	f.notifications, notifications = model.DecideNotifications(f.notifications, activities, false, "", time.Now())

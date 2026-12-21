@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"slices"
 	"time"
 
@@ -22,6 +23,7 @@ func (h chatHub) SidebarState() web.SidebarState {
 	out := web.SidebarState{
 		Chats:   slices.Clone(d.st.Chats),
 		Entries: make(map[string]web.SidebarEntry, len(d.st.Chats)),
+		Refs:    maps.Clone(d.chatRefs),
 	}
 	out.Notice = sidebarNotice(d.st.Notice)
 	if len(out.Chats) == 0 {

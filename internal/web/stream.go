@@ -345,7 +345,7 @@ func (s *Server) unsubscribeAll(c *conn) {
 // fails.
 func (s *Server) writer(c *conn, done <-chan struct{}) error {
 	var sent map[string]listed // the list as the client has it
-	var sidebar sidebarFeed
+	sidebar := sidebarFeed{refsOn: c.refs}
 	var sidebarEpoch uint64
 	defer sidebar.schedule(time.Time{})
 	for {
