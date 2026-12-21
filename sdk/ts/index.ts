@@ -48,6 +48,12 @@ export class Connection extends Commands {
       () => this.unsubscribeEvents(), frame => frame.type === "event" ? frame : undefined);
   }
 
+  /** sessions yields the whole list, then its changes; a reconnect sends the whole list again. */
+  sessions(signal?: AbortSignal) {
+    return this.stream("sessions", signal, () => this.subscribeSessions(), () => this.unsubscribeSessions(),
+      frame => frame.type === "sessions" || frame.type === "sessionsChanged" ? frame : undefined);
+  }
+
   deltas(sessionId: string, signal?: AbortSignal, after = 0) {
     return this.stream("chat:" + sessionId, signal, () => this.subscribe({ sessionId, after }),
       () => this.unsubscribe({ sessionId }), frame => {

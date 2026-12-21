@@ -25,7 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
-- TypeScript clients can use `@pitwall/sdk` to send commands and stream chat deltas over WebSocket. (ENG-3986)
+- TypeScript clients can use `@pitwall/sdk` to send commands and stream the session list and chat deltas over WebSocket. (ENG-3986)
 
 ## v0.6.5
 

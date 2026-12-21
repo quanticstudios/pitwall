@@ -43,13 +43,15 @@ before using a command. Pitwall serves `subscribeEvents` only on its local
 control socket. On `/ws`, reading `client.events()` raises `CommandError`
 with code `unsupported`. Use `pitwall events` for pane events.
 
+`client.sessions()` yields the session list, then its changes.
 Use one delta stream per chat.
 Breaking the loop or aborting sends the matching unsubscribe command.
 A removed chat ends its stream. Avoid mixing these streams with manual
 subscribe commands on the same connection.
+Other pushed frames, such as `tabs` and `fleet`, have no stream yet.
 
 With `autoReconnect`, a dropped connection retries the same URL with
-backoff after a successful handshake. Active streams resubscribe.
+backoff after a successful handshake. Active streams resubscribe, and the session list arrives whole again.
 Chat streams resume after the last received sequence. Pending commands reject
 with `ConnectionError`. The SDK never replays them. If the daemon changes
 ports or rejects the token, read web.json again and call `connect` with

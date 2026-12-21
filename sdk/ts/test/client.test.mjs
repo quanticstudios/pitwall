@@ -299,3 +299,27 @@ test("events forwards the filter, yields only events and unsubscribes on return"
   assert.equal(socket.sent.at(-1).type, "unsubscribeEvents");
   client.close();
 });
+
+test("sessions yields the list and its changes, resubscribes on reconnect and unsubscribes on return", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const client = await openClient(true);
+  const socket = Socket.current;
+  const list = client.sessions()[Symbol.asyncIterator]();
+  assert.equal(socket.sent.at(-1).type, "subscribeSessions");
+  socket.receive({ type: "result", id: socket.sent.at(-1).id, ok: true });
+  socket.receive({ type: "deltas", sessionId: "chat", deltas: [], seq: 5 });
+  const full = { type: "sessions", chats: [] };
+  const changed = { type: "sessionsChanged", changed: [], removed: ["chat"] };
+  socket.receive(full);
+  socket.receive(changed);
+  assert.deepEqual((await list.next()).value, full);
+  assert.deepEqual((await list.next()).value, changed);
+  socket.close(1001);
+  t.mock.timers.tick(100);
+  const replacement = Socket.current;
+  replacement.welcome();
+  assert.deepEqual(replacement.sent.map(frame => frame.type), ["hello", "subscribeSessions"]);
+  await list.return();
+  assert.equal(replacement.sent.at(-1).type, "unsubscribeSessions");
+  client.close();
+});
