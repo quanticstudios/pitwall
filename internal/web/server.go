@@ -271,7 +271,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	} else {
 		c.nc.SetReadDeadline(time.Time{})
 	}
-	caps := s.capabilities(c.lines)
+	caps := append(s.capabilities(c.lines), s.worktreeWriteCapabilities(c)...)
 	if _, ok := s.Chats.(Sidebar); ok && c.sidebar {
 		caps = append(caps, sidebarCommands...)
 		caps = append(caps, refsCapability)

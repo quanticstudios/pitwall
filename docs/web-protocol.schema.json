@@ -1666,7 +1666,8 @@
           "required": [],
           "properties": {
             "worktree": {"$ref": "#/$defs/worktreeInfo", "description": "queryWorktree"},
-            "confirm": {"$ref": "#/$defs/confirmation", "description": "deleteChat without confirm: the preview"},
+            "confirm": {"$ref": "#/$defs/confirmation", "description": "deleteChat or removeWorktree without confirm: the preview"},
+            "removal": {"$ref": "#/$defs/worktreeRemoval", "description": "removeWorktree with confirm"},
             "orphans": {"type": "array", "items": {"$ref": "#/$defs/orphanWorktree"}, "description": "listOrphanWorktrees"},
             "issues": {"type": "array", "items": {"type": "string"}, "description": "listOrphanWorktrees: repos that could not be read."},
             "worktreeConfig": {"$ref": "#/$defs/worktreeConfigResult", "description": "worktreeConfig and setWorktreeConfig"},
@@ -7689,7 +7690,7 @@
       "additionalProperties": false
     },
     "removeWorktree": {
-      "description": "Would remove a worktree pitwall made (threads PG-02). pitwall answers unsupported and does not list it in capabilities: what the preview showed can change between its last check and git's removal.",
+      "description": "Moves a worktree this pitwall made, the one a chat's trusted tab is in, into <repo>/.worktrees/.trash (threads PG-02). Needs the git.write scope; served on Linux only, and listed in capabilities only there and with the scope. Without confirm it answers a preview with a token; with it, the move. Nothing is deleted at confirm time: the trash sweeper deletes the files 7 days later.",
       "type": "object",
       "required": [
         "type",
@@ -7704,66 +7705,31 @@
         },
         "sessionId": {
           "type": "string",
-          "description": "A chat id, live or archived."
+          "description": "The chat whose tab is in the worktree. Required: root and path alone answer invalid."
         },
         "root": {
-          "type": "string"
+          "type": "string",
+          "description": "Ignored."
         },
         "path": {
-          "type": "string"
+          "type": "string",
+          "description": "Ignored: send sessionId."
         },
         "removeBranch": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Also delete the worktree's branch, only at the commit the preview saw."
         },
         "force": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Move a worktree with changes too, and interrupt a running turn first."
         },
         "skipTeardown": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Ignored: no teardown runs for a web client."
         },
         "confirm": {
           "type": "string",
-          "description": "Ignored: pitwall answers unsupported with or without it."
-        }
-      },
-      "additionalProperties": false
-    },
-    "confirmation": {
-      "description": "A destructive command's preview: what it would delete, and a token that confirms it once, for 2 minutes. A change to the target since the preview makes the confirm answer conflict. Any client with the scope may send it back: it says a person saw the preview, it is not a second approver.",
-      "type": "object",
-      "required": [
-        "token",
-        "expiresAt",
-        "command"
-      ],
-      "properties": {
-        "token": {
-          "type": "string"
-        },
-        "expiresAt": {
-          "type": "string"
-        },
-        "command": {
-          "enum": [
-            "deleteChat"
-          ]
-        },
-        "sessionId": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string",
-          "description": "The chat's folder, as its tab or archive records it."
-        },
-        "title": {
-          "type": "string"
-        },
-        "archived": {
-          "type": "boolean"
-        },
-        "running": {
-          "type": "boolean",
-          "description": "A turn runs in the live chat: the confirm answers busy unless force is true."
+          "description": "The preview's token."
         }
       },
       "additionalProperties": false
@@ -8082,6 +8048,47 @@
         "dir": {
           "type": "string"
         }
+      },
+      "additionalProperties": false
+    },
+    "confirmation": {
+      "description": "A destructive command's preview: what it would change, and the token that confirms it, for 2 minutes and once. The first confirm uses the token whatever its outcome; a used, expired or mismatched token, or a change to the target since the preview, answers conflict. Any client may send it back, the one that asked included: it says a person saw the preview, it is not a second approver.",
+      "type": "object",
+      "required": ["token", "expiresAt", "command"],
+      "properties": {
+        "token": {"type": "string"},
+        "expiresAt": {"type": "string"},
+        "command": {"enum": ["deleteChat", "removeWorktree"]},
+        "sessionId": {"type": "string"},
+        "path": {"type": "string", "description": "The chat's folder (deleteChat), as its tab or archive records it, or the worktree (removeWorktree)."},
+        "title": {"type": "string", "description": "deleteChat: the chat's title."},
+        "archived": {"type": "boolean", "description": "deleteChat: the chat is archived."},
+        "branch": {"type": "string"},
+        "head": {"type": "string"},
+        "changed": {"type": "array", "items": {"type": "string"}, "description": "Uncommitted and untracked files: without force the confirm answers conflict."},
+        "unreached": {"type": "array", "items": {"type": "string"}, "description": "\"<id> <subject>\" of commits no other ref reaches, which removal keeps under refs/pitwall/removed/."},
+        "running": {"type": "boolean", "description": "A turn runs in the live chat: without force the confirm answers busy."},
+        "users": {"type": "array", "items": {"type": "string"}, "description": "Other tabs whose folder, or whose panes' folder, is in the worktree."},
+        "teardown": {"type": "string", "description": "Always empty: no teardown runs for a web client."},
+        "teardownSkipped": {"type": "string", "description": "The teardown the sidebar would run, which this removal skips."},
+        "trash": {"type": "string", "description": "The folder the worktree moves into."},
+        "purgeAfter": {"type": "string", "description": "When the trash sweeper would delete its files, counted from now."}
+      },
+      "additionalProperties": false
+    },
+    "worktreeRemoval": {
+      "description": "removeWorktree's answer once confirmed: the worktree moved into the trash, and its files stay there until purgeAfter.",
+      "type": "object",
+      "required": ["removed", "trash", "purgeAfter", "movedFrom", "notice"],
+      "properties": {
+        "removed": {"type": "boolean"},
+        "trash": {"type": "string", "description": "Where the worktree is now: <repo>/.worktrees/.trash/<name>-<random>."},
+        "purgeAfter": {"type": "string", "description": "When the trash sweeper deletes its files."},
+        "recoveryRef": {"type": "string", "description": "refs/pitwall/removed/<name>-<random>, at the worktree's HEAD: set when commits only it reached, its branch went, or HEAD moved since the preview. Kept until the person deletes it."},
+        "headMoved": {"type": "boolean", "description": "HEAD moved between the preview and the move; recoveryRef holds the new HEAD."},
+        "branchKept": {"type": "string", "description": "With removeBranch: why the branch was kept, such as it moved since the preview."},
+        "movedFrom": {"type": "array", "items": {"type": "string"}, "description": "Panes whose folder, read after the move, is inside the trash."},
+        "notice": {"type": "string", "description": "That processes pitwall cannot see keep running in the moved tree, and their writes are purged with it."}
       },
       "additionalProperties": false
     },

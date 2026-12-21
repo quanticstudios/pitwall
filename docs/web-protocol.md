@@ -446,7 +446,7 @@ CLI only.
 | `findInChat`, `searchChats` | the window's chat find (`session.Find`), over the text `read` serves | `hits`, `results`, `truncated` |
 | `queryWorktree` | `gitstat.ReadTreeState` on the chat's worktree | `worktree` |
 | `listOrphanWorktrees` | `gitstat.Orphans`, without the prune | `orphans`, `issues` |
-| `removeWorktree` | none: answers `unsupported` | none |
+| `removeWorktree` | none: moves the worktree into `.worktrees/.trash` (Linux, `git.write`) | `confirm`, then `removal` |
 | `deleteChat`, with `git.write` | the chat's archive, through `eventlog.Trash` | `confirm` for a preview; none once confirmed |
 | `worktreeSetup` | none: answers `unsupported` | none |
 | `cancelWorktreeSetup` | none: answers `unsupported` | none |
@@ -2387,19 +2387,55 @@ that was in it. `issues` names repos that could not be read.
 ### removeWorktree
 
 ```json
-{"type": "removeWorktree", "id": "w3", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+{"type": "removeWorktree", "id": "w3", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "removeBranch": true}
 ```
 
 ```json
-{"type": "result", "id": "w3", "ok": false, "code": "unsupported", "message": "pitwall removes worktrees only from this machine: what the preview showed can change between its last check and git's removal"}
+{"type": "result", "id": "w3", "ok": true, "data": {"confirm": {"command": "removeWorktree", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": "/home/me/src/app/.worktrees/feat", "branch": "feat", "head": "4f2a9c1e7b3d5a8f0c6e2b9d1a4f7c3e5b8d0a2c", "changed": [], "unreached": [], "running": false, "users": [], "teardown": "", "teardownSkipped": "make clean", "trash": "/home/me/src/app/.worktrees/.trash", "purgeAfter": "2026-12-28T10:00:00.000Z", "token": "9c2e5a7b1d4f8e0a3c6b9d2f5a8e1c4b", "expiresAt": "2026-12-21T10:02:00.000Z"}}}
 ```
 
-pitwall does not remove a worktree for a web client: `removeWorktree`
-answers `unsupported`, and the server does not list it in
-`capabilities`. Between pitwall's last check and git's removal, a pane
-can enter the worktree, or a file or the branch can change, and no check
-closes that moment. Remove it from the sidebar or a terminal on the
-machine. `queryWorktree` and `listOrphanWorktrees` say what is there.
+```json
+{"type": "removeWorktree", "id": "w4", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "removeBranch": true, "confirm": "9c2e5a7b1d4f8e0a3c6b9d2f5a8e1c4b"}
+```
+
+```json
+{"type": "result", "id": "w4", "ok": true, "data": {"removal": {"removed": true, "trash": "/home/me/src/app/.worktrees/.trash/feat-3a7c9e1f", "purgeAfter": "2026-12-28T10:00:05.000Z", "recoveryRef": "refs/pitwall/removed/feat-b2d4f6a8", "movedFrom": [], "notice": "processes pitwall cannot see, such as an agent's tool, an editor or a dev server, keep running in the moved tree; their writes land in the trash and are purged with it"}}}
+```
+
+Removes the worktree a chat's tab is in. It needs the `git.write`
+scope and is served on Linux only: elsewhere it answers `unsupported`,
+and capabilities list it only on Linux and with the scope. Without
+`confirm` it changes nothing and answers a preview with a token that
+lasts 2 minutes and works once; send the same command with `confirm` to
+remove. A preview of a worktree with `changed` files needs `force` to
+confirm, and `force` also interrupts a running turn.
+
+A web removal deletes nothing at confirm time. Under the checkout lease
+pitwall moves the worktree, in one rename, into
+`<repo>/.worktrees/.trash/<name>-<random>`, writes git's admin files so
+the worktree shows locked and `git worktree prune` keeps it, closes the
+chat's tab, which archives its chat, and runs no teardown. With
+`removeBranch` the branch is deleted only at the commit the preview saw;
+one moved or switched since is kept, and `branchKept` says why.
+`recoveryRef` keeps HEAD when commits only the worktree reached, when its
+branch went, or when HEAD moved since the preview (`headMoved`). A trash
+sweeper deletes the files 7 days after the removal, `purgeAfter`;
+recovery refs stay until the person deletes them.
+
+Only a worktree this pitwall made and recorded can be removed, through a
+tab trusted for web access: a worktree made by hand answers `refused`,
+whatever its admin folder says. Other answers: `conflict` when the
+worktree changed since the preview, holds a live pane, or is renamed or
+replaced in between (the token is used either way), `busy` for a running
+turn without `force`, `unsupported` in a reftable repo.
+
+The rename is the commit point. A step after it that does not finish
+answers `ok: true` with a `warning`, and pitwall finishes it at its next
+start:
+
+```json
+{"type": "result", "id": "w5", "ok": true, "warning": "the worktree is in the trash, but pitwall did not finish: step 4: the moved tree's .git does not lead to its admin folder; it finishes at its next start", "data": {"removal": {"removed": true, "trash": "/home/me/src/app/.worktrees/.trash/feat-3a7c9e1f", "purgeAfter": "2026-12-28T10:00:05.000Z", "movedFrom": [], "notice": "processes pitwall cannot see, such as an agent's tool, an editor or a dev server, keep running in the moved tree; their writes land in the trash and are purged with it"}}}
+```
 
 ### deleteChat
 

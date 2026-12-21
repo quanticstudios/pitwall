@@ -79,6 +79,9 @@ func (d *Daemon) trustNew(ctx context.Context, w *model.Workspace, worktree bool
 	if worktree && d.trustedGitDir(top.CommonDirID) || !worktree && w.Origin == model.OriginLocal {
 		w.Trust = top
 	}
+	if worktree && w.Trust != nil {
+		d.recordTree(*w.Trust) // the record web removal goes by (web_remove.go)
+	}
 }
 
 // repoTop is the trusted record of path when it is the repo top git calls

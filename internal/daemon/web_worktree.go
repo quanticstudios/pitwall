@@ -23,8 +23,8 @@ import (
 // running and deleteChat's preview tokens.
 type webWorktrees struct {
 	mu       sync.Mutex
-	imports  int // importTranscripts running
-	confirms confirmations
+	imports  int           // importTranscripts running
+	confirms confirmations // removeWorktree's preview tokens (B6)
 }
 
 // WorktreeCommand serves web.WorktreeControls.
@@ -53,6 +53,8 @@ func (h chatHub) WorktreeCommand(ctx context.Context, typ string, req web.Worktr
 		return d.webDeleteChat(ctx, req)
 	case "exportHandoff":
 		return d.webExportHandoff(ctx, req)
+	case "removeWorktree":
+		return d.webRemoveWorktree(ctx, req)
 	}
 	return nil, chatError{"unsupported", "pitwall does not serve " + typ}
 }

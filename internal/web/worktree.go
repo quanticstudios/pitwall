@@ -46,9 +46,10 @@ var worktreeCommands = []string{
 	"moveWorkspace",
 }
 
-// worktreeWrites are the worktree commands that need GitScope: they are in
-// the capabilities of a connection with it only.
-var worktreeWrites = []string{"deleteChat"}
+// worktreeWrites are the worktree commands that need GitScope: they change
+// what a web client cannot undo from its side, and they are in the
+// capabilities of a connection with it only.
+var worktreeWrites = []string{"deleteChat", "removeWorktree"}
 
 // unservedWorktree are the worktree commands the schema has that pitwall
 // refuses, with why. They are not in the capabilities.
@@ -60,11 +61,14 @@ var unservedWorktree = map[string]string{
 	// would also be the one that approves it.
 	"worktreeSetup":       setupReason,
 	"cancelWorktreeSetup": setupReason,
-	// Between pitwall's last check and git's removal, a pane can enter
-	// the worktree or a file or the branch can change, and nothing closes
-	// that moment.
-	"removeWorktree": "pitwall removes worktrees only from this machine: what the preview showed can change between its last check and git's removal",
 }
+
+// removeServed is whether this OS serves removeWorktree: only where its
+// tests run in a job that gates the merge (docs/designs/eng-3894/worktrees.md,
+// Operating systems). Elsewhere it answers unsupported.
+var removeServed = runtime.GOOS == "linux"
+
+const removeElsewhere = "pitwall removes worktrees for a web client on Linux only so far: remove it from the sidebar or a terminal on this machine"
 
 const setupReason = "pitwall runs worktree setup only from this machine: a web client cannot approve a command that runs in files an agent wrote"
 
@@ -96,13 +100,15 @@ func (s *Server) worktreeCapabilities() []string {
 	return nil
 }
 
-// worktreeWriteCapabilities are worktreeWrites, for a connection with
-// GitScope.
+// worktreeWriteCapabilities are the worktreeWrites c may send.
 func (s *Server) worktreeWriteCapabilities(c *conn) []string {
-	if _, ok := s.Chats.(WorktreeControls); ok && c.gitWrite {
+	if _, ok := s.Chats.(WorktreeControls); !ok || !c.gitWrite {
+		return nil
+	}
+	if removeServed {
 		return worktreeWrites
 	}
-	return nil
+	return slices.DeleteFunc(slices.Clone(worktreeWrites), func(t string) bool { return t == "removeWorktree" })
 }
 
 // worktreeCommand runs each command on its own goroutine: git, setup and
@@ -113,6 +119,7 @@ func (s *Server) worktreeCommand(c *conn, typ, id string, msg []byte) bool {
 		c.reply(result(id, "unsupported", why))
 		return true
 	}
+	write := slices.Contains(worktreeWrites, typ)
 	if available && slices.Contains(handoffCommands, typ) {
 		switch {
 		case !handoffCleared.Load():
@@ -122,10 +129,14 @@ func (s *Server) worktreeCommand(c *conn, typ, id string, msg []byte) bool {
 			c.reply(result(id, "refused", typ+" needs the git.write scope: connect with the token pitwall web token --grant git.write adds to web.json"))
 			return true
 		}
-	} else if !available || !slices.Contains(worktreeCommands, typ) && !slices.Contains(worktreeWrites, typ) {
+	} else if !available || !slices.Contains(worktreeCommands, typ) && !write {
 		return false
 	}
-	if slices.Contains(worktreeWrites, typ) && !c.gitWrite {
+	switch {
+	case typ == "removeWorktree" && !removeServed:
+		c.reply(result(id, "unsupported", removeElsewhere))
+		return true
+	case write && !c.gitWrite:
 		c.reply(result(id, "refused", typ+" needs the git.write scope: connect with the token pitwall web token --grant git.write adds to web.json"))
 		return true
 	}
